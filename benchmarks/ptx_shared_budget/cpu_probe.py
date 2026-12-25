@@ -147,6 +147,9 @@ def kernels() -> List[Dict[str, Any]]:
         text, facts = kids(s, m)
         jobs.append(("kids/2", text, facts, {}, f"findall, {s} slots, list of {m}"))
     out = run(jobs, (3, 1))
+    prior = R.RowPredicate(R.lower([T.DEFINITION, T.NEAR], "near/4", TREE)).priors[0].src
+    out += [{"kernel": "tree_distance/3, near/4's prior launch", "ops": len(prior["case"]["ops"]),
+             "max_trips": None, **assemble(prior["ptx"], o)} for o in (3, 1)]
     out += run([jobs[2]], (3,), (128, 64))
     return out
 

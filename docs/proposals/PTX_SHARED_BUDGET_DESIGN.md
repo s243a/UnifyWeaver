@@ -1,6 +1,7 @@
 # One size budget across several GPU predicates
 
-**Status:** design for review (dot), Dec 25 2026. Nothing here is built. The
+**Status:** design, Dec 25 2026, with dot's review of the first draft
+(fa660b8) folded in and marked **[dot]**. Nothing here is built. The
 CPU probe behind the numbers is
 [`benchmarks/ptx_shared_budget/cpu_probe.py`](../../benchmarks/ptx_shared_budget/cpu_probe.py).
 
@@ -12,24 +13,24 @@ is a cost to looping, so one pass is better if space is available".
 Each claim is marked:
 
 - **[measured]**: a recorded run, on the GTX 1660 SUPER unless it says CPU.
-- **[documented]**: NVIDIA's or XLA's documentation, listed at the end.
+- **[documented]**: NVIDIA's documentation, listed at the end.
 - **[derived]**: arithmetic on measured or documented numbers.
 - **[conjecture]**: my reasoning, not tested.
 
 ## 1. Recommendation
 
-1. **Don't divide GPU space between separate kernels.** They take turns on
-   the card, and each has all of it while it runs. Looping one predicate
-   leaves no extra room for the next.
-2. **Give a group of predicates one cap on total ops, as a limit on
-   first-call compile time.** That is the cost that does add up across
-   kernels. Every member keeps its single pass while the total fits. When it
-   doesn't, loop the members that lose the least by it.
-3. **No optimizer is needed.** Each recursive predicate has two forms worth
-   choosing between, so trying every combination covers a dozen members.
-   Without a cap there is nothing to share: each predicate decides alone.
-4. **Share repeated work before splitting the budget.** One walk used twice
-   costs half of two walks, with nothing lost at run time.
+1. **Don't divide GPU space between separate kernels.** They take turns, and
+   the one that is running has every register and warp slot to itself. Looping
+   one predicate leaves no extra room for the next.
+2. **Share repeated work first [dot].** Two predicates that need the same
+   distance should launch it once. That removes work instead of moving it.
+3. **Then give a group of predicates one cap on total ops, as a limit on code
+   size.** Code size, and the first-call compile that goes with it, does add
+   up across kernels. Every member keeps its single pass while the total fits.
+   When it doesn't, loop the members that lose the least by it.
+4. **No optimizer is needed.** Each member has a few forms to choose from, so
+   trying every combination is cheap for a group of a few predicates. Without
+   a cap there is nothing to share: each predicate decides alone.
 5. **Leave overlapping kernels out until one GPU check says they help** (§8).
 
 ## 2. What "at once" means on this card
@@ -40,15 +41,19 @@ different things.
 | | In turn (today) | Overlapping | Merged into one kernel |
 |---|---|---|---|
 | How | Launches queued on one stream | Launches on two streams, one process | One body computes both answers |
-| Shared at the same moment | Nothing but device memory | Registers and warp slots | Registers, and the warp's slowest row |
+| Shared at the same moment | Device memory only | Registers and warp slots | Registers, and the warp's slowest row |
 | Adds up over the group | Compile time, tables, code | The same | Ops, trips and live values, in one kernel |
-| Does an op budget describe it? | Yes, as compile time | No | Partly |
+| Does an op budget describe it? | Yes, as code size | No | Partly |
 
-**Today it is the first.** `RowPredicateOp` queues each prior launch and its
-own launch on PyTorch's current stream, and a stream runs its operations in
-order **[documented]**. In JAX, XLA lowers a program to a linear sequence of
-launches **[documented]**; I found nothing in its documentation that promises
-two compute kernels overlapping on one GPU.
+**In PyTorch it is the first.** `RowPredicateOp` queues each prior launch and
+its own launch on the current stream, and a stream runs its operations in
+order **[documented]**. **In JAX I can say less [dot].** The kernel runs on
+whatever stream XLA passes to the FFI call. Launches that depend on each other
+are ordered, but XLA may schedule independent work differently, and only a
+profile would show it.
+
+Taking turns doesn't free memory: weights, tables, code and buffers all stay
+allocated **[dot]**.
 
 **Overlap is allowed, not promised.** Two streams of one process may overlap
 if the hardware has room; two processes only take time slices unless MPS runs
@@ -58,7 +63,7 @@ two kernels can then share an SM. On NVIDIA's forum a moderator says overlap
 needs conditions "not typical of efficient CUDA kernel launches", and that
 aiming for it is mostly misguided.
 
-**One of our launches usually fills the card.** An SM holds 65,536 registers
+**One large batch already fills the card.** An SM holds 65,536 registers
 and at most 32 warps of 32 threads **[documented]**, and this card has 22 SMs
 (1,408 cores at 64 each). So it holds 22,528 rows at once at up to 64
 registers per row, and fewer above that:
@@ -72,12 +77,15 @@ registers per row, and fewer above that:
 | Walk, loop, 2 levels a trip | 338 | 135 | 0 | 8,448 |
 | Walk, loop, 1 level a trip | 241 | 106 | 0 | 11,264 |
 | `findall`, 175 slots, list of 175 | 1,235 | 28 | 0 | 22,528 |
-| `near/4` after its prior launch | 11 | 24 | 0 | 22,528 |
+| `tree_distance/3`, the launch before `near/4` | 344 | 113 | 0 | 11,264 |
+| `near/4` after that launch | 11 | 24 | 0 | 22,528 |
 
 Registers and spills are **[measured]** on CPU with `ptxas` 12.9 for `sm_75`,
 at `-O3` unless marked, and `-O1` above 2,000 ops, as the op does. The last
-column is **[derived]**, assuming registers are handed out 8 at a time. The
-driver's own JIT may allocate differently; §8 reads its numbers.
+column is **[derived]** for our blocks of 128 threads, assuming registers are
+handed out 8 at a time. Spill bytes are what the assembler reports, not
+measured memory traffic **[dot]**. The driver's own JIT may allocate
+differently; §8 reads its numbers.
 
 Three things follow:
 
@@ -117,7 +125,7 @@ for the depth-64 walk **[measured, CPU]**:
 Merging can still pay for small bodies on the same rows, where the launch is
 most of the cost **[conjecture]**. Write that as one predicate; it works now.
 
-## 4. What does add up: compile time
+## 4. What does add up: code size and compile time
 
 Cold first call, driver cache off **[measured]**, from
 [PTX_PREDICATE_BODIES.md](PTX_PREDICATE_BODIES.md) §9.3 and §11.9:
@@ -132,37 +140,42 @@ The cold times come from two separate runs, and each includes the first
 launch.
 
 **One pass is faster warmed, but it has to earn back its compile.** Against
-the 920-op loop it saves 1.09 ms a batch and costs 6.3 s more up front, so it
-pays after about 5,800 batches of 20,000 rows, or **roughly 100 million rows**
-**[derived]**. The driver keeps compiled kernels on disk (1 GiB by default)
-until it is upgraded **[documented]**, so those rows count over the life of
-the cache, not one process. A changed table size changes the PTX and compiles
-again; changed facts of the same size don't **[measured, CPU]**.
+the 920-op loop it saves 1.09 ms a batch and costs 6.3 s more up front, so on
+this workload it pays after about 5,800 batches of 20,000 rows **[derived]**.
+The driver keeps compiled kernels on disk (1 GiB by default) until it is
+upgraded **[documented]**, so those batches count over the life of the cache,
+not one process.
 
-At a fixed JIT level 1 the three timed loop bodies and the single pass took
-0.9 to 1.6 ms per op cold **[derived]**. So total ops is a fair stand-in for the
-group's total cold start, within a factor of two. At the default JIT level it
-is not: 3,345 ops took 20.58 s and 1,793 took 1.19 s.
+That is one predicate, one batch size and one card. It is not a general
+threshold **[dot]**: cache eviction, loading the module in each new process,
+the batch size and a changed table size all move it. A changed table size
+changes the PTX and compiles again; changed facts of the same size don't
+**[measured, CPU]**.
 
-**Break-even barely depends on size [conjecture].** If compile time and warmed
-time both grow with ops, ops cancel, and 100 million rows is the threshold for
-any looped recursion on this card. That rests on one predicate.
+**The cap counts ops, not seconds [dot].** Ops are reproducible. Seconds are
+not: at the default JIT level 3,345 ops took 20.58 s and 1,793 took 1.19 s. At
+a fixed level 1 the three timed loop bodies and the single pass took 0.9 to
+1.6 ms per op **[derived]**, so there the total is a rough guide to cold start.
 
 ## 5. Choosing which members loop
 
 **Without a cap the choice separates.** Total time is a sum over members of
 compile time plus rows times time per row. No member's choice changes
-another's, so each picks its own cheaper form and a joint optimizer has
-nothing to do.
+another's, so a joint optimizer has nothing to do.
 
-**With a cap** the question is which members to loop. Take the loss of
-looping a member as `rows × single-pass ops`: the measured walk loops at 1.5
-times its single pass, and I assume the same ratio elsewhere
-**[conjecture]**, so the constant drops out. No time constants are needed.
+**With a cap** the question is which members to loop. That needs an estimate
+of what looping costs each one, in this order:
 
-I compared rules on 1,500 made-up groups per row, against trying every
-combination. The figure is extra loss, as a share of looping everything
-**[measured, CPU, synthetic]**:
+1. **A measured warm time** for that form, given in the group's options.
+2. **A placeholder:** `rows × single-pass ops`. The walk's loops at 920 and
+   1,793 ops took 1.5 times its single pass, and this assumes the same ratio
+   everywhere. One recursion is too little to rank mixed predicates by
+   **[dot]**, so the export labels it `estimated`, apart from the ops, which
+   are exact.
+
+I compared rules on 1,500 made-up groups per column, two forms per member,
+against trying every combination. The figure is extra loss under the
+placeholder, as a share of looping everything **[measured, CPU, synthetic]**:
 
 | Rule | 3 members, same rows | 8 members, same rows | 3 members, rows vary 1,000-fold | 8 members, rows vary 1,000-fold |
 |---|---:|---:|---:|---:|
@@ -176,8 +189,7 @@ leave out.
 - **Splitting the cap evenly is the wrong rule.** It loops small predicates
   while room goes unused.
 - **The good simple rule is close, and trying everything is simpler still:**
-  12 members are 4,096 sums. So the planner tries every combination, up to 12
-  loopable members, and refuses a larger group with a clear error.
+  12 members with two forms are 4,096 sums.
 - The error in the loss estimate is likely larger than the gap between the
   last rule and the best **[conjecture]**. A solver would add nothing.
 
@@ -188,8 +200,8 @@ leave out.
 ```prolog
 :- ptx_group(ancestry,
        [walk_distance/3, near/4, kids/2],
-       [ max_ops(4000),                       % total over the group
-         expected_rows(walk_distance/3, 5.0e8) ]).   % optional
+       [ max_ops(4000),                          % total over the group
+         expected_rows(walk_distance/3, 1000000) ]).   % optional weight
 ```
 
 Nothing changes in the predicates or their clauses. A predicate outside a
@@ -210,38 +222,57 @@ own and should land first.
 
 ### What the planner does
 
-1. Lower every member alone. If the total is within `max_ops`, stop: every
+1. **Lower every member alone.** If the total is within `max_ops`, stop: every
    member keeps its single pass **[John]**.
-2. Otherwise lower the looped form of each member that has one, with
-   `loop(max_ops(1000))`. At 920 ops the walk ran as fast as at 1,793 (3.32
-   against 3.28 ms) and compiled in half the time, so one small form is
-   enough. A member with no body that small has no looped form.
-3. Of the combinations that fit, take the least total loss (§5). Break ties
-   by fewer looped members, then by declared order. `expected_rows` defaults
-   to the same for every member.
-4. If none fits, refuse: `group_too_large(max_ops(N), smallest_total(S))`.
+2. **Otherwise list each member's other forms [dot]:** the body under its own
+   ceiling if it declares one, the body under `loop(max_ops(1000))`, and its
+   smallest legal body (`levels_per_pass(1)`). Drop repeats, and any form that
+   is larger than another and measured no faster.
+3. **Try every combination without the smallest bodies.** Of those that fit,
+   take the least loss. Ties go to fewer looped members, then to fewer trips,
+   then to declared order.
+4. **Allow the smallest bodies only if nothing fits.** The placeholder rates
+   every loop of a member the same, so it would always pick the smallest, and
+   I found no GPU timing of one: the walk's takes up to 193 trips.
+5. **Refuse, saying what was tried:** `group_too_large(max_ops(N),
+   smallest_offered(S))` is the smallest total among the forms offered, not a
+   proof that no smaller program exists **[dot]**. A group with more than
+   100,000 combinations is refused before the search.
 
 A member with a fixed schedule (`passes(P)`, `levels_per_pass(L)`) keeps it,
-and its ops count. Named prior launches don't count, as in §9.1 there.
+and its ops count.
 
-The export records the cap, the total, each member's form and ops, and the
-form it gave up, so a surprising choice can be read rather than guessed.
+**The total counts every compiled kernel, once each [dot].** That includes the
+prior launches a member needs, and theirs. §9.1's limit leaves priors out
+because it sizes one kernel; a group cap that did so would miss most of
+`near/4`, which is 11 ops after a 344-op `tree_distance/3`. Two members that
+compile the same kernel pay for it once.
+
+The export records the cap, the total, each member's form with its ops and
+its loss (measured or estimated), and the forms it gave up, so a surprising
+choice can be read rather than guessed.
 
 ### What runs
 
-Members stay separate kernels, launched in turn on the caller's stream, each
-with its own status, so answers can't change. The group object adds:
+Members stay separate kernels on the caller's stream, each with its own
+outputs and status. The group object adds:
 
 - **`preload()`**, which compiles every member up front, so the cold cost
   comes at a chosen moment.
-- **One copy of each table.** Every op uploads its own today.
+- **One compiled kernel and one table copy** where two members have the same
+  ones. Every op loads its own today.
 - **One launch of a shared prior.** `near/4` and `weighted_distance/4` each
-  launch `tree_distance/3` for themselves. On the same rows the group can
-  launch it once and give both the answer.
+  launch `tree_distance/3` for themselves today.
 
-The last one matters most. With the walk as the shared step, two consumers
-cost 5,740 ops plus about 11 each instead of 11,486. The bounded grammar work
-saw the same on a larger scale: 55,034 ops written out, 465 shared
+The first two only save code and memory. The third saves work, and needs more
+care **[dot]**. One launch may serve two members only if they give it the same
+input rows, argument mapping, table contents, options and meaning of each
+status. Each member still applies its own order of failures, so one member's
+bad row can't change the other's answer. Results are reused within one call,
+never kept for the next.
+
+Sharing can matter more than any split. The bounded grammar work got 55,034
+ops down to 465 by sharing repeated parts
 ([BOUNDED_GRAMMAR_RELATIONS_PROPOSAL.md](BOUNDED_GRAMMAR_RELATIONS_PROPOSAL.md)
 §2.1). A recursive helper written as clauses can't be a prior launch yet, only
 a named one, so sharing the walk itself needs that proposal's staged
@@ -253,66 +284,64 @@ relations.
 - Automatic merging (§3).
 - Compile time in seconds as the unit. It varies with the driver, the JIT
   level and the machine; ops are reproducible.
-- Memory planning. The largest of these kernels is under 1 MB of code, and
-  the tables are small beside 6 GB.
+- Memory planning. The largest single kernel here is under 1 MB of code.
 
 ## 7. Slices, each its own PR
 
+The order is dot's, and I agree with it.
+
 1. **Refuse unknown options** in `lowered(rows, Opts)`, and correct §9.1's
    spelling.
-2. **Group and cap:** `ptx_group/3`, the planner and the export, in Prolog.
-   CPU tests: the choice against every combination; a group that fits is all
-   single passes; each refusal; each member's answers unchanged.
-3. **Group object:** preload, one copy of each table, one launch of a shared
-   prior. CPU tests for equal answers, then a parity check on the GPU.
+2. **Shared prior launch:** the group object without a cap. CPU tests, each
+   against the members run alone **[dot]**: two consumers with the same rows,
+   and with different rows; a prior that fails late; a missing and an invalid
+   row; and tables changed between calls. Then a parity check on the GPU.
+3. **The cap:** the planner and the export. CPU tests: the choice against
+   every combination; a group that fits is all single passes; a prior's ops
+   counted once; each refusal; each member's answers unchanged.
 
-Slice 3 doesn't need slice 2, and it is the one that removes work. If only one
-gets built, I would pick slice 3's shared launch.
-
-## 8. The GPU check that settles the main question
+## 8. The GPU check on overlapping
 
 **Question:** do two of our kernels finish sooner on two streams than one
 after the other? If not, a budget for room on the card has nothing to manage.
+Slices 1 to 3 don't wait for this **[dot]**.
 
 It would run on John's PC, with John's approval. **Not started.**
 
-1. Load the 920-op walk loop and the 175-slot `findall`, and read
-   `CU_FUNC_ATTRIBUTE_NUM_REGS` and `CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES` from
-   the driver. No launch is needed, and this checks §2's table.
+1. Load the 920-op walk loop and the 175-slot `findall`. Read their registers
+   and local memory from the driver (`CU_FUNC_ATTRIBUTE_NUM_REGS`,
+   `CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES`) and the blocks that fit
+   (`cuOccupancyMaxActiveBlocksPerMultiprocessor` at 128 threads). That needs
+   no launch and checks §2's table.
 2. For walk with walk, walk with `findall` and `findall` with `findall`, at
-   1,024, 4,096, 20,000 and 262,144 rows, time both launches on one stream
-   and then on two, from the first start to the last finish.
-3. Raise the clocks first, rotate the order, take medians of 7 rounds, and
-   compare the outputs outside the timed part, as in §11.9 there.
+   1,024, 4,096, 20,000 and 262,144 rows, run both on one stream and then on
+   two. Both streams wait on one start event, and a third joins their end
+   events for the timing. The host never waits between launches **[dot]**.
+3. **Controls [dot]:** kernels compiled and buffers allocated beforehand,
+   separate output buffers, the same inputs every time, raised clocks, a
+   rotated order, and nothing else on the GPU, Windows included. Record the
+   driver, JIT options, temperature and clocks. Report paired device and wall
+   times with their spread, and a timeline showing real overlap if WSL2's
+   tools give one. Check outputs and statuses outside the timed part.
 
 **Decided in advance:** two streams must be at least 10% faster for some pair
-at 20,000 rows or more to justify designing a register budget. A gain only at
-1,024 or 4,096 rows is worth a note on small batches. Otherwise overlap is
-dropped. I expect no gain at 20,000 rows and up, and a possible one below
-about 2,800 rows, where a walk leaves half the card free **[conjecture]**.
+at 20,000 rows or more, in each of three repeated runs, to justify designing a
+register budget. A gain only at 1,024 or 4,096 rows is worth a note on small
+batches. Otherwise overlap is dropped. I expect no gain at 20,000 rows and up,
+and a possible one below about 2,800 rows, where a walk leaves half the card
+free **[conjecture]**.
 
 **In the same session**, time the walk loop at 1, 2 and 4 levels a trip (241,
 338 and 532 ops). They need fewer registers, so more rows fit at once, but
-take more trips. If one keeps up with the 920-op body, it replaces
-`max_ops(1000)` as the small form, and most caps would stop mattering.
+take more trips. Those times would replace §6 step 4's caution with a number.
 
 ## 9. John's choices
 
-1. **Is a cap on cold start worth having,** or is sharing repeated work
-   (slice 3) enough for now?
-2. **When no row count is given, keep one pass first?** The design does, as
-   John asked. The other way loops first and unrolls only above about 100
-   million expected rows, which starts faster and takes about 1.5 times as long
-   per batch until then.
-3. **Run §8's check on the PC?**
-
-## 10. Questions for dot
-
-1. Is "in turn" the right reading of today's paths, including the JAX FFI one?
-2. Is `rows × single-pass ops` a fair loss when only one recursion is timed?
-3. Is one small form per member enough, or should the planner offer more?
-4. Is the 10% line in §8 the right one, and does anything else there need
-   controlling under WSL2?
+1. **What to build:** all three slices, or the first two and no cap until a
+   real group is too big? I suggest the first two. I know of no group
+   today that needs the cap.
+2. **Run §8's check on the PC?** It decides whether overlapping kernels are
+   worth designing for. Nothing else waits on it.
 
 ## Sources
 
@@ -326,9 +355,7 @@ take more trips. If one keeps up with the 920-op body, it replaces
   and [JIT caching](https://developer.nvidia.com/blog/cuda-pro-tip-understand-fat-binaries-jit-caching/):
   the compute cache, its size, and driver upgrades.
 - [Driver API, execution control](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__EXEC.html):
-  the function attributes in §8.
-- [XLA, from HLO to thunks](https://openxla.org/xla/hlo_to_thunks): the linear
-  sequence of launches.
+  the function attributes in §8, and [occupancy](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__OCCUPANCY.html).
 - [Characterizing Concurrency Mechanisms for NVIDIA GPUs](https://ar5iv.labs.arxiv.org/html/2110.00459):
   how blocks from two streams are placed.
 - [NVIDIA forum, concurrent kernel launches](https://forums.developer.nvidia.com/t/deep-dive-in-concurrent-kernel-launches/70090):
