@@ -334,7 +334,7 @@ r6_clause(bagof_nan_zero_witness,
 r6_expect(bagof_nan_zero_witness, value_differs('', error(existence_error(procedure, bagof/3)))).
 % a proper list against another compound of arity 2: ordered by functor name
 % ('[|]'), never equal, so setof/3 keeps both and bagof/3 does not split the
-% [a] group around h(b,1) (sort/2 keeps today's order, where they are equal)
+% [a] group around h(b,1)
 r6_clause(meta_setof_list_compound,
           (r6_meta_setof_list_compound :-
                G = setof(X, member(X, [h(b,1), [a], h(a,2), 'Z'(a,1), [a,b], z(a,1), [a]]), L),
