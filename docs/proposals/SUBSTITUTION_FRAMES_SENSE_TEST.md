@@ -4,7 +4,7 @@
 
 **Question.** When BERT can see the word *cool*, does the word's own vector move toward *cold* in a temperature sentence and toward *awesome* in a praise sentence, with topic and tone held the same? And does seeing the word add anything beyond what the rest of the sentence already gives away?
 
-**Recommendation.** Compare natural sentence pairs. Keep word swaps, the first version of this proposal, as a second check. Run it as a small untrained readout in the layer-wise export ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)), with its own sentences and its own claims.
+**Recommendation.** Compare natural sentence pairs. Keep word swaps, the first version of this proposal, as a second check. Run it as a small untrained readout with a runner, sentences and claims of its own, apart from the layer-wise work ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)).
 
 ## 1. What is already known, and what isn't
 
@@ -145,7 +145,21 @@ Each step waits for the one before it. Anything that runs BERT waits for John's 
 
 1. **Done.** Trial, redesign, dot's reviews, controlled sentence table, two blind reviews.
 2. **Done.** Table, kept frames and rules frozen with hashes (`python3 examples/visible_word_sense/freeze.py` verifies them).
-3. **Pilot, exploratory.** The crossed set of [#4600](https://github.com/s243a/UnifyWeaver/pull/4600) has only been scored with the word masked. Its 21 *cool* and 23 *sick* families (17 and 15 register-matched, *sick* below the threshold of 16) can test the code and the score. Their masked results helped shape this question, so they can't confirm the answer.
-4. Runner and tests on synthetic data and a tiny random BERT. The export reuses #4606's plumbing. These sentences never enter its training, selection or H1.
-5. One export on John's PC, CPU is enough: the pinned `bert-base-uncased` (`86b5e0934494bd15c9632b12f734a8a67f723594`) and three random-weight copies, a few hundred short sentences.
-6. The swap check, if the main result makes it worth asking.
+3. **Runner and tests**, on made-up states and tiny random BERTs: [`sense_run.py`](../../examples/visible_word_sense/sense_run.py) and [`sense_score.py`](../../examples/visible_word_sense/sense_score.py). No BERT run.
+4. **Pilot, exploratory.** The crossed set of [#4600](https://github.com/s243a/UnifyWeaver/pull/4600) has only been scored with the word masked. Its 21 *cool* and 23 *sick* families (17 and 15 register-matched, *sick* below the threshold of 16) can test the code and the score. Their masked results helped shape this question, so they can't confirm the answer. The pilot has its own unreviewed reference frames, so no frozen sentence, frames included, meets BERT before the lock.
+5. **Lock.** `sense_run.py lock` writes down the code, the encoded frozen sentences and the four models that the pilot used. The frozen export refuses to start without it, or if any of them has changed.
+6. **Frozen run.** One export on John's PC, CPU is enough: the pinned `bert-base-uncased` (`86b5e0934494bd15c9632b12f734a8a67f723594`) and three random-weight copies, 452 short inputs each. These sentences never enter #4606's training, selection or H1.
+7. The swap check, if the main result makes it worth asking.
+
+```bash
+R=examples/visible_word_sense/sense_run.py
+python3 $R export --study pilot  --out DIR_P
+python3 $R score  --study pilot  --states DIR_P --out pilot.json
+python3 $R lock   --states DIR_P
+python3 $R export --study frozen --out DIR_F
+python3 $R score  --study frozen --states DIR_F --out frozen.json
+```
+
+`--tiny` on either export rehearses it with tiny random models. A rehearsal and the pilot report numbers and no decision.
+
+**Read a pass with its size.** The rule asks only whether the interval is above 0. A random network treats related endings alike, so its shift is tiny but can be steady. With a tiny random BERT standing in for the trained one (60 seeds, 2 or 4 layers, 2,000 draws), the rule passed by chance in 5% to 12% of cases per word, with shifts near 0.0001. The rule is frozen and stays as it is. The report gives each random copy's own mean shift beside the trained one, and a pass of that size would not be worth much.
