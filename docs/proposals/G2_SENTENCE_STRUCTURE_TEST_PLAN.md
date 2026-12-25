@@ -1,6 +1,6 @@
 # G2 test plan: does sentence structure improve a search list?
 
-**Status:** Draft, 2026-12-25, revised after dot's review. Not locked, and nothing in the test half has been scored. This fills in section 6.4 of the [bounded grammar proposal](BOUNDED_GRAMMAR_RELATIONS_PROPOSAL.md). Scripts and trial counts are in [`prototypes/sentence_structure_test/`](../../prototypes/sentence_structure_test/README.md).
+**Status:** Draft, 2026-12-25, revised after dot's review and a practice run. Not locked until dot clears this version. Nothing in the test half has been retrieved or scored. This fills in section 6.4 of the [bounded grammar proposal](BOUNDED_GRAMMAR_RELATIONS_PROPOSAL.md). Scripts and trial counts are in [`prototypes/sentence_structure_test/`](../../prototypes/sentence_structure_test/README.md).
 
 **Question.** Take a list of sentences ranked by an embedding. Some mention the right things and the right action but tie them together wrongly. Does knowing *who does it to whom* put more right sentences in the top 10?
 
@@ -51,7 +51,7 @@ So a words-only filter lets through about as many wrong structures as right answ
 
 1. Split every judged paragraph of a query into sentences of 8 to 70 words. Drop exact repeats.
 2. Rank them by cosine with a frozen encoder. Keep the top 50. **Every arm reorders these same 50.**
-3. Choose the encoder and check the depth of 50 on development queries only. `intfloat/e5-base-v2` is the first candidate, since it is already this repository's default for the WordNet experiment.
+3. The encoder is `all-MiniLM-L6-v2`, 22 million parameters and 384 dimensions, mean-pooled, on a CPU (ONNX build served by Chroma, SHA-256 `913d7300…6a16ec3`). It replaces `e5-base-v2`, my first candidate, whose host the cloud workspace can't reach. A stronger encoder could leave less for structure to fix, so the result holds for this one only.
 
 **One sentence is all anyone gets.** The encoder, every arm and every judge see the same sentence and no title. If the sentence needs the title or an earlier sentence to say who acts, its roles are *unknown* and it does not count as right.
 
@@ -69,13 +69,14 @@ An arm sorts by tier first and by cosine inside a tier, so there is no weight to
 | **Gold roles** | 2 *for*, 1 *unknown* with the words present, 0 *against* or words missing | What could structure give at best? |
 | Parsed roles | Same, with roles from spaCy on the CPU | How much of that is reachable today? |
 | Shuffled roles | Gold roles with the two sides swapped at random | Does the structure carry the gain? |
-| Cross-encoder | none, a small public re-ranker | Would an ordinary cheap model do as well? |
 
 - **Unknown falls back to words.** A sentence the parser can't read is never dropped, and no query is left out.
 - **Only a clear mismatch is *against*.** Every occurrence of the action must have its roles filled in and undisputed, and none may state the query. Anything missing or disputed is *unknown*.
 - **Promotion and demotion are also shown apart:** once with only *for* moving sentences, once with both. This is descriptive.
+- **No cross-encoder arm.** An earlier draft had one. Its files are on the same blocked host, so whether an ordinary cheap re-ranker does as well stays open.
 - **The G1 grammar is reported apart.** Its toy word list reads few of these sentences, if any. That is a coverage number, not an arm.
-- The action and product words of each test query are written from the query sentence alone and committed before any sentence is retrieved.
+- The action and product words of each query are written from the query sentence alone. [`words_test.json`](../../prototypes/sentence_structure_test/words_test.json) holds them for the 40 test queries and was written before any of their sentences was retrieved. Each entry also says which role the named side, the product and the open side must fill.
+- **The open side has to be stated too.** "It exports coal to China" doesn't say who, so it is *unknown*.
 
 ## 4. Two kinds of label, kept apart
 
@@ -87,15 +88,13 @@ If a labeller marks "this sentence states the query", that already is the right 
 
 ### Who judges
 
-This is open, and it decides what the result may claim.
+**John chose the audit on 2026-12-25,** before any test sentence was retrieved. The result may be called *model-labelled with a human audit*, not *checked by a person*.
 
-| Route | Work for a person | The result may be called |
-|---|---|---|
-| **Full** | All of the union, about 800 sentences, roughly 3 hours | Checked by a person |
-| **Audit** | 200 sentences drawn evenly by query and label, plus every place where two model readers differ. Under an hour if they differ rarely | Model-labelled with a human audit |
-| **None** | Nothing | Model-labelled only |
-
-The times use the trial readers' guess of 11 to 13 seconds a sentence. No person has been timed. An audit must also report the error rate it finds, and whether plausible corrections in the places where the arms differ could change the decision. The route is picked before any test sentence is retrieved. dot favours the full check if John has the time.
+1. Two Claude readers judge every pair in the pool, blind to arm and rank and to each other.
+2. John judges about 200 pairs without seeing the readers' answers, in one shuffled list: **every pair where they differ**, then **pairs in the top 10 of only one of the two main arms**, since only those can move the result, then at least 40 others. If the second group doesn't fit, it is drawn at random, one query at a time.
+3. John's answer replaces the readers' wherever he gave one.
+4. The report gives his error rate for the readers, for *yes* and *no* apart, and the 95% interval.
+5. **Could label errors change the decision?** In the pairs he didn't see, flip labels at random at the rates he found, 1,000 times, and score again. The report says how often the decision changes. It also says how many of the pairs that can move the result he saw.
 
 ## 5. The measure and the decision
 
@@ -117,14 +116,32 @@ With only 15 families that interval is rough. Two checks go beside it: the estim
 
 **Also reported:** precision@10 for every arm, lower and upper bounds for recall and for the best possible top 10 (only the pooled sentences are judged, so neither is exact), coverage of the parser and of G1, queries with no right sentence, changes that hurt, and CPU time per query.
 
-## 6. Order of work
+## 6. Practice run
 
-1. John picks the judging route in section 4.
-2. On development queries: fix the encoder, the parser, the word lists' format and the matching rule. Run every arm once to find bugs. These numbers are not a result.
+Twelve development queries went through every step once, to find bugs. **These numbers are not a result.** The queries were partly picked by hand, the rules were changed after looking, and nobody checked the labels.
+
+| | Count |
+|---|---|
+| Sentences in the top 50 that pass the word check | 152 of 600 |
+| Two role readers lead to the same verdict | 143 of 152 |
+| Two judges give the same answer | 199 of 204 |
+| Pairs in the pool, of which right | 206, 27 |
+| Pairs that can move the main result | 68 |
+| Queries with no right sentence in the pool | 6 of 12 |
+
+- Changed after looking: *import* no longer matches *important*. "Imported into Germany" now counts for Germany. The larger spaCy model replaced the small one, on single made-up sentences, though both agree with the readers about equally often on these 152.
+- When the rule said *for* and the judges said no, the roles were right but the **kind of thing** was wrong: a development fund for a climate fund, or merchants for a cooperative. Word senses, not structure, would have to catch those.
+- Gold roles beat words by 0.058 in precision@10, all of it from 3 of the 12 queries. That is too few to mean anything, and it changed nothing in the plan.
+- Half of the queries can't show any gain, because no right sentence was found for them. If the test half is like this, an inconclusive answer is likely.
+
+## 7. Order of work
+
+1. Done: John picked the audit.
+2. Done: the practice run in section 6.
 3. Commit the test word lists, the code and the hashes of its inputs. That commit is the lock.
-4. Retrieve, annotate roles, judge, then score once.
+4. Retrieve, annotate roles (two blind Claude readers), judge, John's audit, then score once.
 5. Publish the outcome whatever it is.
 
-The encoder's files can't be downloaded in the cloud workspace, because its network settings block Hugging Face. Step 2 needs either that host allowed or an export from John's PC. Everything else runs on a CPU in the cloud.
+Everything runs on a CPU in the cloud. John's PC is not needed.
 
 A gain here would not by itself justify a bigger GPU grammar (G3). It would show that roles are worth having, and the parser arm would show who can supply them.
