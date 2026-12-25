@@ -1146,7 +1146,7 @@ class FindallTest(unittest.TestCase):
             ("nodecl(X, L) :- findall(Y, likes(X, Y, _), L).\n", "nodecl/2",
              "variable_length_output(findall/3)"),
             (":- ptx_list_output(used/3, 2, max_length(3)).\n"
-             "used(X, L, N) :- findall(Y, likes(X, Y, _), L), length(L, N).\n", "used/3",
+             "used(X, L, N) :- findall(Y, likes(X, Y, _), L), N = L.\n", "used/3",
              "findall_list_used(2)"),
             (":- ptx_list_output(pairs/2, 2, max_length(3)).\n"
              "pairs(X, L) :- findall(Y-W, likes(X, Y, W), L).\n", "pairs/2", "findall_template"),
@@ -1156,9 +1156,6 @@ class FindallTest(unittest.TestCase):
              ":- ptx_list_output(inner/2, 2, max_length(3)).\n"
              "viacallee(X, L) :- inner(X, L).\ninner(X, L) :- findall(Y, likes(X, Y, _), L).\n",
              "viacallee/2", "findall_not_in_top_clause"),
-            (":- ptx_list_output(inagg/2, 2, max_length(3)).\n"
-             "inagg(X, C) :- aggregate_all(count, findall(Y, likes(X, Y, _), _), C).\n",
-             "inagg/2", "findall_not_in_top_clause"),
             (":- ptx_list_output(given/2, 2, max_length(3)).\n"
              "given(X, L) :- findall(Y, likes(X, Y, _), L).\n", "given/2",
              "findall_list_not_fresh"),
@@ -1622,6 +1619,511 @@ all_r(X, L) :- findall(Y, r(X, Y), L).
         at = {i[2] for i in rp.prog.ir if i[0] == "st_list"}
         self.assertGreater(len(at), 1)
         self.assertFalse([i for i in rp.prog.ir if i[:3] == ("setp", "ge", "f32") and i[4] in at])
+
+
+# Reading a list inside the row (note §10.8), on AGG's tables. No predicate
+# here declares a maximum but the ones whose list is a head output.
+LIST_READS = AGG + r"""
+:- mode(n_likes(+, -)).
+:- ptx_id_inputs(n_likes/2, [1]).
+n_likes(X, N) :- findall(Y, likes(X, Y, _), L), length(L, N).
+
+:- mode(item0(+, +, -)).
+:- ptx_id_inputs(item0/3, [1]).
+item0(X, I, W) :- findall(V, likes(X, _, V), L), nth0(I, L, W).
+:- mode(item1(+, +, -)).
+:- ptx_id_inputs(item1/3, [1]).
+item1(X, I, W) :- findall(V, likes(X, _, V), L), nth1(I, L, W).
+
+% Constant indexes: one before the list, the first, one only X = 1 has.
+:- mode(fixed(+, -, -)).
+:- ptx_id_inputs(fixed/3, [1]).
+fixed(X, A, B) :-
+    findall(V, likes(X, _, V), L), nth0(0, L, A), ( nth1(3, L, B) -> true ; B = -1 ).
+:- mode(before(+, -)).
+:- ptx_id_inputs(before/2, [1]).
+before(X, T) :-
+    findall(V, likes(X, _, V), L),
+    ( nth0(-1, L, _) -> T = 1 ; nth1(0, L, _) -> T = 2 ; T = 0 ).
+
+% The last answer, and none of an empty list.
+:- mode(newest(+, -)).
+:- ptx_id_inputs(newest/2, [1]).
+newest(X, W) :- findall(V, likes(X, _, V), L), length(L, N), nth1(N, L, W).
+
+% A head output that is read too. X = 1 has three answers, over the
+% maximum, so no read may give an answer there, not even of the first item.
+:- mode(listed(+, +, -, -, -)).
+:- ptx_id_inputs(listed/5, [1]).
+:- ptx_list_output(listed/5, 3, max_length(2)).
+listed(X, I, L, N, T) :-
+    findall(V, likes(X, _, V), L), length(L, N), ( nth1(I, L, W) -> T = W ; T = 99 ).
+:- mode(capped(+, -, -)).
+:- ptx_id_inputs(capped/3, [1]).
+:- ptx_list_output(capped/3, 2, max_length(0)).
+capped(X, L, T) :- findall(V, likes(X, _, V), L), ( \+ nth0(0, L, _) -> T = 1 ; T = 0 ).
+% Nothing runs on a list over its maximum: at X = 1 the third item would be
+% 7 * 9,000,000, past 2^24, and the row is incomplete, not check_failed.
+:- mode(after_cap(+, -, -)).
+:- ptx_id_inputs(after_cap/3, [1]).
+:- ptx_list_output(after_cap/3, 2, max_length(2)).
+after_cap(X, L, Z) :-
+    findall(V, likes(X, _, V), L), length(L, N), nth1(N, L, W), Z is W * 9000000.
+
+% Bound results: a length to test (negative: SWI raises) and an element.
+:- mode(len_is(+, +, -)).
+:- ptx_id_inputs(len_is/3, [1]).
+len_is(X, N, T) :- findall(V, likes(X, _, V), L), ( length(L, N) -> T = 1 ; T = 0 ).
+:- mode(not_len(+, +, -)).
+:- ptx_id_inputs(not_len/3, [1]).
+not_len(X, N, T) :- ( X > 3, findall(V, likes(X, _, V), L), \+ length(L, N) -> T = 1 ; T = 0 ).
+:- mode(len_neg(+, -)).
+:- ptx_id_inputs(len_neg/2, [1]).
+len_neg(X, T) :- ( X > 3 -> findall(V, likes(X, _, V), L), length(L, -2), T = 1 ; T = 0 ).
+:- mode(item_is(+, +, +, -)).
+:- ptx_id_inputs(item_is/4, [1]).
+item_is(X, I, W, T) :- findall(V, likes(X, _, V), L), ( nth1(I, L, W) -> T = 1 ; T = 0 ).
+:- mode(no_item(+, +, -)).
+:- ptx_id_inputs(no_item/3, [1]).
+no_item(X, I, T) :- findall(V, likes(X, _, V), L), ( \+ nth0(I, L, _) -> T = 1 ; T = 0 ).
+
+% An element of an ID column keys the next lookup; so does the head input
+% itself as the template, whose unknown IDs are caught by the first scan.
+:- mode(friend_count(+, +, -)).
+:- ptx_id_inputs(friend_count/3, [1]).
+friend_count(X, I, C) :-
+    findall(Y, likes(X, Y, _), L), nth1(I, L, F), aggregate_all(count, likes(F, _, _), C).
+:- mode(self_item(+, -)).
+:- ptx_id_inputs(self_item/2, [1]).
+self_item(X, P) :- findall(X, likes(X, _, _), L), nth0(0, L, S), parent(S, P).
+
+% In a callee (called twice), in an aggregate's goal, and read inside
+% another enumeration.
+:- mode(busier(+, +, -)).
+:- ptx_id_inputs(busier/3, [1, 2]).
+busier(X, Y, T) :- degree(X, A), degree(Y, B), ( A > B -> T = 1 ; T = 0 ).
+degree(X, N) :- findall(Y, likes(X, Y, _), L), length(L, N).
+:- mode(well_liked(+, -)).
+:- ptx_id_inputs(well_liked/2, [1]).
+well_liked(X, C) :-
+    aggregate_all(count, ( likes(X, Y, _), findall(Z, likes(Y, Z, _), L), length(L, N), N >= 2 ), C).
+:- mode(picked(+, -)).
+:- ptx_id_inputs(picked/2, [1]).
+:- ptx_list_output(picked/2, 2, max_length(3)).
+picked(X, Ws) :-
+    findall(V, likes(X, _, V), L), findall(W, ( likes(X, I, _), nth1(I, L, W) ), Ws).
+:- mode(best_first(+, -)).
+:- ptx_id_inputs(best_first/2, [1]).
+best_first(X, M) :-
+    aggregate_all(max(W), ( likes(X, Y, _), findall(V, likes(Y, _, V), L), nth0(0, L, W) ), M).
+
+% A list that nothing reads: findall/3 succeeds once, whatever it finds.
+:- mode(unread(+, -)).
+:- ptx_id_inputs(unread/2, [1]).
+unread(X, C) :- aggregate_all(count, findall(Y, likes(X, Y, _), _), C).
+
+% Errors inside findall/3 end the row before any read.
+:- mode(scaled_item(+, +, -)).
+:- ptx_id_inputs(scaled_item/3, [1]).
+scaled_item(X, I, Z) :-
+    findall(V, ( likes(X, Y, _), V is Y * 5000000 ), L), ( nth0(I, L, Z) -> true ; Z = 0 ).
+:- mode(ups_len(+, +, -, -)).
+:- ptx_id_inputs(ups_len/4, [1]).
+ups_len(X, I, N, A) :- findall(B, anc2(X, B), L), length(L, N), nth0(I, L, A).
+% A read that does not run (the untaken branch, or after a failed goal)
+% raises nothing: length(L, N) at a negative N.
+:- mode(untaken(+, +, -)).
+:- ptx_id_inputs(untaken/3, [1]).
+untaken(X, N, T) :-
+    findall(V, likes(X, _, V), L), ( N >= 0 -> ( length(L, N) -> T = 1 ; T = 0 ) ; T = 7 ).
+
+% [dot] on #4612: a negative length after a failure, after a list over its
+% maximum, after an overflow, and reached or not inside an aggregate's goal.
+:- mode(neg_after_fail(+, -)).
+:- ptx_id_inputs(neg_after_fail/2, [1]).
+neg_after_fail(X, 1) :- findall(V, likes(X, _, V), L), nth0(1, L, _), length(L, -1).
+:- mode(neg_after_cap(+, +, -)).
+:- ptx_id_inputs(neg_after_cap/3, [1]).
+:- ptx_list_output(neg_after_cap/3, 3, max_length(2)).
+neg_after_cap(X, N, L) :- findall(V, likes(X, _, V), L), length(L, N).
+:- mode(neg_after_overflow(+, +, -)).
+:- ptx_id_inputs(neg_after_overflow/3, [1]).
+neg_after_overflow(X, N, 1) :-
+    findall(V, ( likes(X, Y, _), V is Y * 5000000 ), L), length(L, N).
+:- mode(neg_nested(+, -)).
+:- ptx_id_inputs(neg_nested/2, [1]).
+neg_nested(X, C) :-
+    aggregate_all(count, ( likes(X, Y, W), findall(Z, likes(Y, Z, _), L),
+                           ( W > 1 -> length(L, -1) ; length(L, N), N > 0 ) ), C).
+
+% Two lists at once, and a list of each level of a recursion that is read
+% after the inner levels have built and read theirs.
+:- mode(two_reads(+, +, -, -)).
+:- ptx_id_inputs(two_reads/4, [1]).
+two_reads(X, I, A, B) :-
+    findall(Y, likes(X, Y, _), Ys), findall(W, likes(X, _, W), Ws),
+    ( nth1(I, Ys, A0) -> A = A0 ; A = -9 ), ( nth1(I, Ws, B0) -> B = B0 ; B = -9 ).
+:- ptx_bound(trail/2, max_depth(4)).
+:- mode(trail(+, -)).
+:- ptx_id_inputs(trail/2, [1]).
+trail(X, S) :-
+    findall(W, likes(X, _, W), L),
+    ( root(X) -> S0 = 0 ; parent(X, P), trail(P, S0) ),
+    length(L, N), ( nth1(N, L, V) -> S is S0 * 10 + V ; S is S0 * 10 + 9 ).
+
+% A key that is one of an ID column's values or a declared head input.
+:- mode(mixed_key(+, +, +, -)).
+:- ptx_id_inputs(mixed_key/4, [1, 2]).
+mixed_key(X, Y, I, P) :- findall(V, candidate(X, Y, V), L), nth0(I, L, K), parent(K, P).
+candidate(X, _, V) :- likes(X, V, _).
+candidate(_, Y, Y).
+
+% Control: a clause each, a branch, an integer template, no answers at all.
+:- mode(tagged_item(+, +, -)).
+:- ptx_id_inputs(tagged_item/3, [2]).
+tagged_item(0, X, A) :- findall(Y, likes(X, Y, _), L), nth0(1, L, A).
+tagged_item(1, X, A) :- findall(W, likes(X, _, W), L), length(L, A).
+:- mode(in_branch(+, -)).
+:- ptx_id_inputs(in_branch/2, [1]).
+in_branch(X, N) :- ( X > 2 -> findall(9, likes(X, _, _), L), length(L, C), N is C + 10 ; N = 0 ).
+:- mode(nothing(+, -, -)).
+:- ptx_id_inputs(nothing/3, [1]).
+nothing(X, N, T) :-
+    X > 0, findall(Y, ( likes(X, Y, _), fail ), L), length(L, N), ( nth0(N, L, _) -> T = 1 ; T = 0 ).
+
+% A walk along the first parent of a list: the element is the next key.
+:- ptx_bound(steps/2, max_depth(4)).
+:- mode(steps(+, -)).
+:- ptx_id_inputs(steps/2, [1]).
+steps(X, D) :-
+    ( root(X) -> D = 0
+    ; findall(P, parent(X, P), L), nth1(1, L, Q), steps(Q, D0), D is D0 + 1 ).
+% A length as the addend: unrolled, with the reason (no range is proved).
+:- ptx_bound(sum_len/2, max_depth(4)).
+:- mode(sum_len(+, -)).
+:- ptx_id_inputs(sum_len/2, [1]).
+sum_len(X, D) :-
+    ( root(X) -> D = 0
+    ; parent(X, P), findall(Y, likes(X, Y, _), L), length(L, N), sum_len(P, D0), D is D0 + N ).
+"""
+LIST_INDEXES = [-M, -2, -1, 0, 1, 2, 3, 4, M, M + 1]
+_XS = [[x] for x in AGG_IDS]
+_XIS = [[x, i] for x in AGG_IDS for i in LIST_INDEXES]
+LIST_READ_CASES = {
+    "n_likes/2": _XS, "item0/3": _XIS, "item1/3": _XIS, "fixed/3": _XS, "before/2": _XS,
+    "newest/2": _XS, "listed/5": _XIS, "capped/3": _XS, "after_cap/3": _XS,
+    "len_is/3": _XIS, "not_len/3": _XIS,
+    "len_neg/2": _XS,
+    "item_is/4": [[x, i, w] for x in (1, 2, 4, 5) for i in (0, 1, 2, 3, 4) for w in (0, 1, 2, 5, 7)],
+    "no_item/3": _XIS, "friend_count/3": _XIS, "self_item/2": _XS,
+    "busier/3": [[x, y] for x in AGG_IDS for y in AGG_IDS], "well_liked/2": _XS, "picked/2": _XS,
+    "best_first/2": _XS, "unread/2": _XS, "scaled_item/3": _XIS, "ups_len/4": _XIS, "untaken/3": _XIS,
+    "tagged_item/3": [[t, x] for t in (0, 1, 2) for x in AGG_IDS], "in_branch/2": _XS,
+    "neg_after_fail/2": _XS, "neg_after_cap/3": _XIS, "neg_after_overflow/3": _XIS,
+    "neg_nested/2": _XS, "two_reads/4": _XIS, "trail/2": _XS,
+    "mixed_key/4": [[x, y, i] for x in AGG_IDS for y in AGG_IDS for i in (-1, 0, 1, 2, 3)],
+    "nothing/3": _XS, "steps/2": _XS, "sum_len/2": _XS,
+}
+
+NEGATIVE_LENGTH = -M - 1          # the value a negative length's failed check reports: not N
+
+# Reads of wit/2's lists (PACK_FACTS): X = 4 has five answers, X = 2 starts
+# with a real 0.
+WIT_READS = PACK_NARROW + """
+:- mode(wit_ends(+, -, -)).
+:- ptx_id_inputs(wit_ends/3, [1]).
+wit_ends(X, A, N) :- findall(Y, wit(X, Y), L), nth0(0, L, A), length(L, N).
+:- mode(wit_out(+, -, -)).
+:- ptx_id_inputs(wit_out/3, [1]).
+:- ptx_list_output(wit_out/3, 2, max_length(5)).
+wit_out(X, L, A) :- findall(Y, wit(X, Y), L), nth0(0, L, A).
+"""
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class ListReadTest(unittest.TestCase):
+    """Note §10.8: length/2, nth0/3 and nth1/3 on a list the row built."""
+
+    def run_pred(self, predicate, rows, options=None):
+        return check(self, [], predicate, AGG_FACTS, rows, program_text=LIST_READS, options=options)
+
+    def answers(self, predicate, rows, options=None):
+        _rp, got, _ = self.run_pred(predicate, rows, options)
+        return [g["outputs"] if g["status"] == "ok" and not int(g["bad"]) else g["status"]
+                for g in got]
+
+    def test_against_swi(self):
+        for pred, rows in LIST_READ_CASES.items():
+            self.run_pred(pred, rows)
+
+    def test_options_agree(self):
+        # The way the list is stored, and the guard on the slots' loads,
+        # change no read; nor does a check of every value (paranoid).
+        for pred in ("listed/5", "capped/3", "picked/2", "item1/3", "friend_count/3"):
+            rows = LIST_READ_CASES[pred]
+            base = None
+            for options in ({}, {"list_pack": "select"}, {"list_reads": "all"}):
+                e = R.lower([], pred, AGG_FACTS, program_text=LIST_READS, options=options)
+                got = R.RowPredicate(e).run_cpu(rows)
+                base = base or got
+                self.assertEqual(got, base, (pred, options))
+                self.assertEqual(R.RowPredicate(e, paranoid=True).run_cpu(rows), base, pred)
+
+    def test_values(self):
+        self.assertEqual(self.answers("n_likes/2", [[x] for x in range(1, 7)]),
+                         [[3], [3], [1], [2], [0], [1]])
+        # likes(4, 1, 0): a real 0 is an answer; past the end is a failure.
+        self.assertEqual(self.answers("item0/3", [[4, 0], [4, 1], [4, 2], [5, 0], [1, 2], [1, -1]]),
+                         [[0], [2], "fail", "fail", [7], "fail"])
+        self.assertEqual(self.answers("item1/3", [[1, 0], [1, 1], [1, 3], [1, 4], [2, 3], [1, -M]]),
+                         ["fail", [5], [7], "fail", [1], "fail"])
+        self.assertEqual(self.answers("newest/2", [[1], [2], [4], [5]]), [[7], [1], [2], "fail"])
+        self.assertEqual(self.answers("steps/2", [[1], [4], [5]]), [[0], [3], [1]])
+
+    def test_documented_example(self):
+        text = AGG + """
+:- ptx_table(depth/2, [key([1])]).
+:- mode(last_like(+, -, -)).
+:- ptx_id_inputs(last_like/3, [1]).
+last_like(X, N, D) :-
+    findall(Y, likes(X, Y, _), L),
+    length(L, N),
+    nth1(N, L, Y),
+    depth(Y, D).
+"""
+        facts = AGG_FACTS + " depth(1, 0). depth(2, 1). depth(3, 2). depth(4, 3)."
+        _rp, got, _ = check(self, [], "last_like/3", facts, _XS, program_text=text)
+        self.assertEqual([g["outputs"] if g["status"] == "ok" else g["status"] for g in got[2:8]],
+                         [[3, 3], [3, 1], [1, 2], [2, 1], "fail", [1, 0]])
+
+    def test_a_capped_list_gives_no_answer(self):
+        # Three answers, max_length(2): incomplete at every index, the ones
+        # that fit included, and for the length.
+        self.assertEqual(set(self.answers("listed/5", [[1, i] for i in range(-1, 5)])),
+                         {"incomplete"})
+        self.assertEqual(self.answers("listed/5", [[4, 1], [4, 2], [4, 3], [5, 1]]),
+                         [[[0, 2], 2, 0], [[0, 2], 2, 2], [[0, 2], 2, 99], [[], 0, 99]])
+        # \+ nth0(0, L, _) must not hold because the list was cut to nothing.
+        self.assertEqual(self.answers("capped/3", [[1], [3], [5]]),
+                         ["incomplete", "incomplete", [[], 1]])
+        self.assertEqual(self.answers("after_cap/3", [[1], [4], [6]]),
+                         ["incomplete", "check_failed", [[1], 9000000]])
+        # The same reads of the same answers with no list output have no maximum.
+        self.assertEqual(self.answers("item1/3", [[1, 3]]), [[7]])
+
+    def test_errors_carry_through(self):
+        # 4 * 5,000,000 is past 2^24 in the third answer of X = 1: no read of
+        # the first two may hide it.
+        self.assertEqual(self.answers("scaled_item/3", [[1, 0], [1, 5], [2, 1], [5, 0]]),
+                         ["check_failed", "check_failed", [10000000], [0]])
+        ups = self.answers("ups_len/4", [[x, 0] for x in range(1, 7)])
+        self.assertIn("incomplete", ups)             # past the recursion's bound
+        self.assertEqual(ups[0], [1, 1])
+        # A negative length raises in SWI: check_failed, not a failure that
+        # an else-branch or \+ would turn into an answer.
+        for pred in ("len_is/3", "not_len/3"):
+            self.assertEqual(self.answers(pred, [[4, -1], [4, 2], [4, 0]]),
+                             ["check_failed"] + ([[1], [0]] if pred == "len_is/3" else [[0], [1]]))
+        self.assertEqual(self.answers("not_len/3", [[2, -1]]), [[0]])       # it did not run
+        self.assertEqual(self.answers("len_neg/2", [[2], [4]]), [[0], "check_failed"])
+        self.assertEqual(self.answers("untaken/3", [[4, -1], [4, 2]]), [[7], [1]])
+
+    def test_negative_length_is_an_error(self):
+        # [dot] on #4612: SWI's domain error. The check that reports it holds
+        # a sentinel, not the length asked for.
+        def raw(pred, row):
+            rp = R.RowPredicate(R.lower([], pred, AGG_FACTS, program_text=LIST_READS))
+            _vals, st, viol, bad = raw_kernel(rp, row)
+            return st, bad, rp.prog.checks[viol].render(bad) if st == R.ROW_CHECK_FAILED else ""
+        for n in (-1, -2, -5, -M):
+            st, bad, text = raw("len_is/3", [4, n])
+            self.assertEqual((st, bad), (R.ROW_CHECK_FAILED, NEGATIVE_LENGTH), n)
+            self.assertIn(f"violated by {NEGATIVE_LENGTH}", text)
+        # What came first decides: a failure, a list over its maximum, and an
+        # overflow in the findall/3 keep their own status and value.
+        self.assertEqual(self.answers("neg_after_fail/2", [[3], [5], [4]]),
+                         ["fail", "fail", "check_failed"])
+        self.assertEqual(self.answers("neg_after_cap/3", [[1, -1], [1, 3], [4, -1], [4, 2]]),
+                         ["incomplete", "incomplete", "check_failed", [[0, 2]]])
+        self.assertEqual(raw("neg_after_cap/3", [1, -1])[0], R.ROW_INCOMPLETE)
+        self.assertEqual(raw("neg_after_overflow/3", [1, -1])[:2], (R.ROW_CHECK_FAILED, 20000000.0))
+        self.assertEqual(raw("neg_after_overflow/3", [2, -1])[:2],
+                         (R.ROW_CHECK_FAILED, NEGATIVE_LENGTH))
+        # Reached in some proof of an aggregate, or in none.
+        self.assertEqual(self.answers("neg_nested/2", [[2], [4], [3], [5], [6]]),
+                         ["check_failed", "check_failed", [1], [0], [1]])
+
+    def test_lists_are_kept_apart(self):
+        self.assertEqual(self.answers("two_reads/4", [[1, 1], [1, 3], [4, 2], [4, 3]]),
+                         [[2, 5], [4, 7], [2, 2], [-9, -9]])
+        # Each level reads its own list after the levels below it: the last
+        # weights of 1, 2, 3, 4 are 7, 1, 1, 2; 5 has none (9).
+        self.assertEqual(self.answers("trail/2", [[1], [2], [3], [4], [5]]),
+                         [[7], [71], [711], [7112], [79]])
+
+    def test_an_element_as_a_key_is_checked(self):
+        # Candidates of X = 3, Y: [3, Y]. An unknown Y is bad(2) whatever I is.
+        _rp, got, _ = self.run_pred("mixed_key/4", [[3, 4, 0], [3, 4, 1], [3, 1, 1], [3, 9, 0]])
+        self.assertEqual([(g["status"], int(g["bad"])) for g in got],
+                         [("ok", 0), ("ok", 0), ("fail", 0), ("ok", 2)])
+        self.assertEqual([g["outputs"][0] for g in got[:2]], [2, 3])
+
+    def test_every_value_is_read(self):
+        # The last answer alone is off the grid: no read of the first item
+        # hides it, guarded or not (paranoid: a check of every value read).
+        for pred in ("wit_ends/3", "wit_out/3"):
+            for options in ({}, {"list_reads": "all"}, {"list_pack": "select"}):
+                e = R.lower([], pred, NARROW_FACTS, program_text=WIT_READS, options=options)
+                rp = R.RowPredicate(e, paranoid=True)
+                self.assertEqual([rp.run_cpu([[x]])[0]["outputs"][-1 if pred == "wit_out/3" else 0]
+                                  for x in (1, 2, 4)], [7, 0, 3])
+                rp.host_tables = poison_late(rp, e)
+                vals, st, _viol, bad = raw_kernel(rp, [4])
+                self.assertEqual((st, bad), (R.ROW_CHECK_FAILED, LATE), (pred, options))
+                self.assertFalse([v for v in vals if v != v])
+                self.assertEqual(raw_kernel(rp, [2])[1], R.ROW_OK)
+
+    def test_a_length_costs_what_the_count_costs(self):
+        # findall + length lowers to the reads and the sum of
+        # aggregate_all(count), and to no op more (the slots' value loads are
+        # guarded unless list_reads is all).
+        def ops(pred, text):
+            e = R.lower([], pred, AGG_FACTS, program_text=text, options={"list_reads": "all"})
+            return e["case"]["ops"]
+        length, count = ops("n_likes/2", LIST_READS), ops("liked/2", AGG)
+        self.assertLessEqual(len(length), len(count))
+        self.assertEqual([o["table"] for o in length if o["op"] == "index_read"],
+                         [o["table"] for o in count if o["op"] == "index_read"])
+        # No column and no store for a list that stays in the clause.
+        for pred in ("n_likes/2", "item1/3"):
+            e = R.lower([], pred, AGG_FACTS, program_text=LIST_READS)
+            self.assertEqual(e["lists"], [])
+            self.assertFalse([o for o in e["case"]["ops"] if o["op"] == "list_store"])
+
+    def test_size(self):
+        # An indexed read adds a few ops per slot, whatever the maximum is.
+        sizes = {}
+        for m in (4, 24):
+            for read in ("true", "nth1(I, L, W)", "nth1(I, L, W), nth0(I, L, V), V >= W"):
+                text = f"""
+:- ptx_id_domain(3).
+:- ptx_table(r/2, [max_answers(24)]).
+:- mode(q(+, +, -)).
+:- ptx_id_inputs(q/3, [1]).
+:- ptx_list_output(q/3, 3, max_length({m})).
+q(X, I, L) :- findall(Y, r(X, Y), L), {read}, I < 100.
+"""
+                facts = " ".join(f"r({1 + k % 3}, {k})." for k in range(72))
+                e = R.lower([], "q/3", facts, program_text=text)
+                sizes[m, read[:4], read.count("nth")] = len(e["case"]["ops"])
+        for m in (4, 24):
+            none, one, two = (sizes[m, "true", 0], sizes[m, "nth1", 1], sizes[m, "nth1", 2])
+            self.assertLessEqual(one - none, 2 * 24 + 6)      # S = 24 slots: a match and a mask
+            self.assertLessEqual(two - one, 2 * 24 + 12)
+        self.assertEqual(sizes[4, "nth1", 1] - sizes[4, "true", 0],
+                         sizes[24, "nth1", 1] - sizes[24, "true", 0])
+
+    def test_looped_passes(self):
+        rows = _XS
+        for options in ({"passes": 2}, {"passes": 5}, {"passes": 2, "in_kernel": True},
+                        {"max_ops": 60}):
+            rp, _got, _ = self.run_pred("steps/2", rows, options)
+            self.assertTrue(rp.loop, options)
+            e = R.lower([], "steps/2", AGG_FACTS, program_text=LIST_READS, options=options)
+            self.assertTrue(e["loop"]["sites"][0]["resumed"], options)
+        self.run_pred("sum_len/2", rows, {"passes": 2})
+        e = R.lower([], "sum_len/2", AGG_FACTS, program_text=LIST_READS, options={"passes": 2})
+        self.assertEqual((e["loop"]["sites"][0]["resumed"], e["loop"]["sites"][0]["reason"]),
+                         (False, "addend_not_constant"))
+
+    def test_random_relations(self):
+        rng = random.Random(1225)
+        for seed in range(4):
+            facts, n = [], 6
+            for x in range(1, n + 1):
+                for _ in range(rng.choice([0, 1, 2, 3, 5, 9])):
+                    facts.append(f"r({x}, {rng.choice([0, 0, 1, -3, 4, M, -M])}, {rng.randint(1, n)}).")
+            rng.shuffle(facts)
+            text = f"""
+:- ptx_id_domain({n}).
+:- ptx_table(r/3, [max_answers(9), ids([3])]).
+:- mode(rd(+, +, +, -, -, -)).
+:- ptx_id_inputs(rd/6, [1]).
+rd(X, I, V, N, A, B) :-
+    findall(Y, ( r(X, Y, _), Y =\\= V ), L), length(L, N),
+    ( nth0(I, L, A0) -> A = A0 ; A = -7 ),
+    findall(K, r(X, _, K), Ks),
+    ( nth1(I, Ks, K1), findall(Z, r(K1, Z, _), Zs), nth1(N, Zs, B0) -> B = B0 ; B = -7 ).
+"""
+            rows = [[x, i, v] for x in range(1, n + 1) for i in range(-1, 11) for v in (0, 4)]
+            _rp, got, _ = check(self, [], "rd/6", " ".join(facts), rows, program_text=text)
+            self.assertEqual({g["status"] for g in got}, {"ok"})
+            self.assertGreater(len({tuple(g["outputs"]) for g in got}), 10, seed)
+
+    def test_the_programs_own_predicates_win(self):
+        # nth1/3 as a fact table (day, slot, room), not the library's.
+        text = """
+:- ptx_id_domain(4).
+:- ptx_table(nth1/3, [key([1, 2])]).
+:- mode(room(+, +, -)).
+:- ptx_id_inputs(room/3, [1, 2]).
+room(D, S, R) :- nth1(D, S, R).
+"""
+        rows = [[d, s] for d in range(0, 6) for s in range(1, 5)]
+        _rp, got, _ = check(self, [], "room/3", "nth1(1, 2, 30). nth1(4, 4, 7).", rows,
+                            program_text=text)
+        self.assertEqual([g["outputs"] for g in got if g["status"] == "ok" and not int(g["bad"])],
+                         [[30], [7]])
+
+    def test_refusals(self):
+        two = ":- mode(p(+, -)).\n:- ptx_id_inputs(p/2, [1]).\n"
+        for text, why in [
+            ("p(X, I) :- findall(Y, likes(X, Y, _), L), nth0(I, L, _).", "list_index_unbound(nth0/3)"),
+            ("p(X, C) :- aggregate_all(count, ( findall(Y, likes(X, Y, _), L), nth1(_, L, _) ), C).",
+             "list_index_unbound(nth1/3)"),
+            ("p(X, N) :- length(L, N), findall(Y, likes(X, Y, _), L).", "list_not_built_here(length/2)"),
+            ("p(X, N) :- length(X, N).", "list_not_built_here(length/2)"),
+            ("p(X, N) :- X > 0, length([], N).", "list_not_built_here(length/2)"),
+            ("p(X, N) :- findall(Y, likes(X, Y, _), L), ( X > 1 -> true ; true ), M = L, length(M, N).",
+             "findall_list_used(local)"),
+            ("p(X, N) :- findall(Y, likes(X, Y, _), L), inner(L, N).\ninner(L, N) :- length(L, N).",
+             "findall_list_used(local)"),
+            ("p(X, T) :- findall(Y, likes(X, Y, _), L), ( L == 0 -> T = 1 ; T = 0 ).",
+             "findall_list_used(local)"),
+            ("p(X, N) :- findall(Y, likes(X, Y, _), L), length(L, L), N = 1.", "findall_list_used(local)"),
+            ("p(X, N) :- findall(Y, likes(X, Y, _), L), findall(L, likes(X, _, _), K), length(K, N).",
+             "findall_list_used(local)"),
+            ("p(X, N) :- ( X > 1 -> findall(Y, likes(X, Y, _), L) ; findall(W, likes(X, _, W), L) ), "
+             "length(L, N).", "findall_list_used(local)"),
+            ("p(X, N) :- ( X > 1 -> findall(Y, likes(X, Y, _), L) ; true ), length(L, N).",
+             "list_not_built_here(length/2)"),
+            ("p(X, W) :- findall(Y, likes(X, Y, _), L), nth0(X + 1, L, W).", "compound_term"),
+            ("p(X, L) :- findall(Y, likes(X, Y, _), L), length(L, _).",
+             "variable_length_output(findall/3)"),
+            ("p(X, N) :- inner(X, L), length(L, N).\ninner(X, L) :- findall(Y, likes(X, Y, _), L).",
+             "findall_not_in_top_clause"),
+            # The list's variable is bound only on the path that built it.
+            ("p(X, N) :- aggregate_all(count, ( likes(X, Y, _), findall(Z, likes(Y, Z, _), L) ), C), "
+             "length(L, N0), N is N0 + C.", "list_not_built_here(length/2)"),
+            ("p(X, N) :- \\+ ( findall(Y, likes(X, Y, _), L), fail ), length(L, N).",
+             "list_not_built_here(length/2)"),
+            ("p(X, N) :- ( findall(Y, likes(X, Y, _), L), X > 9 -> N = 0 ; length(L, N) ).",
+             "list_not_built_here(length/2)"),
+            # One candidate with no ID behind it is enough: a value column, a
+            # constant, or a computed number ([dot] on #4612).
+            ("p(X, P) :- findall(V, c(X, V), L), nth0(0, L, K), parent(K, P).\n"
+             "c(X, V) :- likes(X, V, _).\nc(X, V) :- likes(X, _, V).", "key_not_a_declared_id_input"),
+            ("p(X, P) :- findall(V, c(X, V), L), nth0(0, L, K), parent(K, P).\n"
+             "c(X, V) :- likes(X, V, _).\nc(_, 2).", "key_not_a_declared_id_input"),
+            ("p(X, P) :- findall(V, c(X, V), L), nth0(0, L, K), parent(K, P).\n"
+             "c(X, V) :- likes(X, V, _).\nc(X, V) :- V is X + 1.", "key_not_a_declared_id_input"),
+            # An element with no ID column behind it is no key.
+            ("p(X, C) :- findall(W, likes(X, _, W), L), nth0(0, L, K), parent(K, C).",
+             "key_not_a_declared_id_input"),
+        ]:
+            with self.assertRaises(R.Refused, msg=text) as cm:
+                R.lower([], "p/2", AGG_FACTS, program_text=AGG + two + text + "\n")
+            self.assertIn(why, str(cm.exception), text)
 
 
 def store_case(lists, ops, wires=("at", "v", "w")):
@@ -3491,6 +3993,13 @@ class PtxasTest(unittest.TestCase):
         td = R.lower([DEFINITION], "tree_distance/3", tree_facts(parents),
                      program_text=generic_td_text(16))
         self.assemble(td, 1)
+
+    def test_list_read_kernels_assemble(self):
+        # Note §10.8: a list output that is read, a read inside another
+        # enumeration, and an element as the key of a looped site.
+        for pred, options in (("listed/5", None), ("picked/2", None),
+                              ("steps/2", {"passes": 2, "in_kernel": True})):
+            self.assemble(R.lower([], pred, AGG_FACTS, program_text=LIST_READS, options=options), 3)
 
     def test_list_kernels_assemble(self):
         # Note §10.7: guarded stores and the zero fill, also under the loop.

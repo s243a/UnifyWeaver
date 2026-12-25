@@ -59,7 +59,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-ROLES = ("findall", "count", "select", "findall_all", "select_all")
+ROLES = ("findall", "count", "select", "findall_all", "select_all", "length", "last", "span")
+READERS = ("length", "last", "span")          # --consumers: a list read in the row (section 10.8)
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "src"))
@@ -121,6 +122,27 @@ nups(X, N) :- aggregate_all(count, anc(X, _), N).
     raise ValueError(pred)
 
 
+def readers(pred: str) -> str:
+    """The list consumers of ``--consumers`` on ``pred``'s own goal: the
+    length of the list, its last element (an index known only in the row)
+    and two reads of one list, last minus first; -1 when the list is empty.
+    None of the lists is a kernel output."""
+    goal = {"kids": "child(X, V)", "items": "placed(X, V)", "ups": "anc(X, V)"}[pred]
+    return f"""
+:- mode(length_of(+, -)).
+:- ptx_id_inputs(length_of/2, [1]).
+length_of(X, N) :- findall(V, {goal}, L), length(L, N).
+:- mode(last_of(+, -)).
+:- ptx_id_inputs(last_of/2, [1]).
+last_of(X, E) :- findall(V, {goal}, L), length(L, N), ( nth1(N, L, E0) -> E = E0 ; E = -1 ).
+:- mode(span_of(+, -)).
+:- ptx_id_inputs(span_of/2, [1]).
+span_of(X, D) :-
+    findall(V, {goal}, L), length(L, N),
+    ( nth0(0, L, A), nth1(N, L, E) -> D is E - A ; D = -1 ).
+"""
+
+
 class Reference:
     """Every row's answer from the facts, in SWI's order, for the whole batch."""
 
@@ -157,6 +179,24 @@ class Reference:
         if v is None:
             return {"status": "incomplete", "outputs": None, "bad": 0}
         return {"status": "ok", "outputs": [len(v)], "bad": 0}
+
+    def last(self, x: int) -> Dict[str, Any]:
+        v = self.lists.get(x, [])
+        if v is None:
+            return {"status": "incomplete", "outputs": None, "bad": 0}
+        return {"status": "ok", "outputs": [v[-1] if v else -1], "bad": 0}
+
+    def span(self, x: int) -> Dict[str, Any]:
+        v = self.lists.get(x, [])
+        if v is None:
+            return {"status": "incomplete", "outputs": None, "bad": 0}
+        return {"status": "ok", "outputs": [v[-1] - v[0] if v else -1], "bad": 0}
+
+    def want(self, role: str, x: int) -> Dict[str, Any]:
+        """The answer of a role; a list's length is the count, whatever M is."""
+        if role in ("count", "length"):
+            return self.count(x)
+        return {"last": self.last, "span": self.span}.get(role, self.findall)(x)
 
 
 def same(got: Dict[str, Any], want: Dict[str, Any]) -> bool:
@@ -286,11 +326,15 @@ def classifier_slots(text: str, pi: str) -> Optional[int]:
 
 
 def lower_pair(w: W.Workload, c: Dict[str, Any], *, pack: str = "store",
-               compare: bool = False, reads: str = "guarded") -> Dict[str, Any]:
+               compare: bool = False, reads: str = "guarded",
+               consumers: bool = False) -> Dict[str, Any]:
     """The findall kernel and its count control, and with ``compare`` the
     select packing as a third role (``pack`` is then ``store``). ``reads``
-    is ``list_reads``, or ``both``: every list role again with ``all``."""
+    is ``list_reads``, or ``both``: every list role again with ``all``.
+    ``consumers`` adds the readers of a list the row keeps."""
     text, table = program(c["pred"], n=w.n, s=c["S_declared"], m=c["M"], k=c["K"])
+    if consumers:
+        text += readers(c["pred"])
     facts = facts_for(w, table)
     fpred, cpred, _ = PREDS[c["pred"]]
     out: Dict[str, Any] = {"text": text, "facts": facts}
@@ -305,6 +349,8 @@ def lower_pair(w: W.Workload, c: Dict[str, Any], *, pack: str = "store",
     if reads == "both":
         roles += [(f"{r}_all", fpred, {"list_pack": p, "list_reads": "all"})
                   for r, p in (("findall", "store"), ("select", "select"))]
+    if consumers:
+        roles += [(r, f"{r}_of/2", {"list_reads": first}) for r in READERS]
     for role, p, options in roles:
         t0 = time.perf_counter()
         try:
@@ -339,7 +385,8 @@ def size_stage(args) -> None:
             live = [ref.live(x) for x in w.rows]
             rec: Dict[str, Any] = {"kind": "size", **c, "live": W.live_stats(live),
                                    "share_over_M": round(sum(1 for v in live if v > c["M"]) / len(live), 4)}
-            pair = lower_pair(w, c, pack=args.pack, compare=args.compare, reads=args.reads)
+            pair = lower_pair(w, c, pack=args.pack, compare=args.compare, reads=args.reads,
+                              consumers=args.consumers)
             rec["pack"], rec["reads"] = args.pack, args.reads
             for role in [r for r in ROLES if r in pair]:
                 r = pair[role]
@@ -367,6 +414,11 @@ def parity(w, c, ref, pair, args) -> Dict[str, Any]:
         res["ref_vs_swi"] = sum(same(g, wt) for g, wt in zip(of, want_f)) + \
             sum(same(g, wt) for g, wt in zip(oc, want_c))
         res["of"] = 2 * len(rows)
+        for role in [r for r in READERS if r in pair]:
+            os_ = R.oracle([], f"{role}_of/2", pair["facts"], [[x] for x in rows],
+                           program_text=pair["text"])
+            res["ref_vs_swi"] += sum(same(g, ref.want(role, x)) for g, x in zip(os_, rows))
+            res["of"] += len(rows)
     # The simulator costs about a microsecond per instruction per row.
     budget = max(4, int(args.sim_budget / max(1, pair["findall"]["ptx_instr"])))
     srows = rows[:budget]
@@ -378,13 +430,13 @@ def parity(w, c, ref, pair, args) -> Dict[str, Any]:
     res["sim_vs_ref"] = sum(same(g, ref.findall(x)) for g, x in zip(sf, srows)) + \
         sum(same(g, ref.count(x)) for g, x in zip(sc, srows))
     res["sim_of"] = 2 * len(srows)
-    for role in ("select", "findall_all", "select_all"):
+    for role in ("select", "findall_all", "select_all", *READERS):
         if "rp" not in pair.get(role, {}):
             continue
         n = max(4, int(args.sim_budget / max(1, pair[role]["ptx_instr"])))
         ss = pair[role]["rp"].run_cpu([[x] for x in rows[:n]])
         res[f"{role}_rows"] = len(ss)
-        res["sim_vs_ref"] += sum(same(g, ref.findall(x)) for g, x in zip(ss, rows))
+        res["sim_vs_ref"] += sum(same(g, ref.want(role, x)) for g, x in zip(ss, rows))
         res["sim_of"] += len(ss)
     res["ok"] = res["sim_vs_ref"] == res["sim_of"] and res.get("ref_vs_swi", 0) == res.get("of", 0)
     return res
@@ -428,7 +480,8 @@ def gpu_stage(args) -> None:
             if time.perf_counter() - t_stage > args.stage_budget_s:
                 emit({"kind": "skipped", **c, "reason": "stage wall budget"}, sink)
                 continue
-            pair = lower_pair(w, c, pack=args.pack, compare=args.compare, reads=args.reads)
+            pair = lower_pair(w, c, pack=args.pack, compare=args.compare, reads=args.reads,
+                              consumers=args.consumers)
             base = {"kind": "gpu", **c, "pack": args.pack, "reads": args.reads,
                     "findall_ir_ops": pair["findall"].get("ir_ops"),
                     "count_ir_ops": pair["count"].get("ir_ops")}
@@ -443,7 +496,7 @@ def gpu_stage(args) -> None:
                 # points at proof iteration rather than packing ([dot]).
                 roles = ["count"]
                 base["findall_outcome"] = f"not_attempted: IR ops over --max-ops {args.max_ops}"
-            for extra in [r for r in ("select", "findall_all", "select_all") if r in pair]:
+            for extra in [r for r in ("select", "findall_all", "select_all", *READERS) if r in pair]:
                 base[f"{extra}_ir_ops"] = pair[extra].get("ir_ops")
                 if "export" not in pair[extra]:
                     base[f"{extra}_outcome"] = pair[extra].get("reason")
@@ -461,8 +514,8 @@ def gpu_stage(args) -> None:
             rows = W.sample_rows(w, rmax, args.seed)
             json.dump({**{r: pair[r]["export"] for r in roles}, "roles": specs,
                        "rows": rows, "R": args.R, "warmups": args.warmups, "trials": args.trials,
-                       "want_findall": [ref.findall(x) for x in rows[:args.check_rows]],
-                       "want_count": [ref.count(x) for x in rows[:args.check_rows]],
+                       "want": {r: [ref.want(r, x) for x in rows[:args.check_rows]]
+                                for r in roles},
                        "live": [ref.live(x) for x in rows], "M": c["M"]}, job)
             job.close()
             rec = run_child(job.name, args)
@@ -664,15 +717,14 @@ def child(job_path: str, only: Optional[str] = None) -> None:
         return
     # Correctness gate: the whole checked slice against the reference.
     phase("check")
-    nchk = len(job["want_findall"])
+    nchk = len(next(iter(job["want"].values())))
     xc = torch.tensor([[r] for r in job["rows"][:nchk]], dtype=torch.int64, device=dev)
     bad_rows = {}
     for role in roles:
         outs, bad, st = ops[role](xc)
         outs, bad, st = outs.cpu().tolist(), bad.cpu().tolist(), st.cpu().tolist()
         wrong = 0
-        for o, b, s, want in zip(outs, bad, st, job["want_count" if specs[role]["export"] == "count"
-                                                       else "want_findall"]):
+        for o, b, s, want in zip(outs, bad, st, job["want"][specs[role]["export"]]):
             g = {"status": R.STATUS_NAMES[int(s)], "bad": int(b),
                  "outputs": ops[role].rp.head_values(o)}
             wrong += 0 if same(g, want) else 1
@@ -767,6 +819,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     ap.add_argument("--pack", choices=["store", "select"], default="store",
                     help="the findall role's list packing (PTX_PREDICATE_BODIES.md section 10.7)")
     ap.add_argument("--compare", action="store_true", help="also the select packing, as role 'select'")
+    ap.add_argument("--consumers", action="store_true",
+                    help="also a list read in the row, as roles 'length', 'last' and "
+                         "'span' (last minus first) (section 10.8)")
     ap.add_argument("--reads", choices=["guarded", "all", "both"], default="guarded",
                     help="value reads of the list roles (section 10.7); both needs --compare")
     ap.add_argument("--cold-alone", action="store_true",

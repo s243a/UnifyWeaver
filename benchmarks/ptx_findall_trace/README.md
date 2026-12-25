@@ -232,7 +232,7 @@ On a CUDA machine, from the repo root, with no other GPU work running
 ```bash
 T=benchmarks/ptx_findall_trace/findall_trace.py; O=~/.cache/ptx_findall_trace
 H=benchmarks/ptx_findall_trace/results/stats_bins.json
-python3 examples/ptx_rows/gpu_check.py          # 26 checks; 26 is the packing
+python3 examples/ptx_rows/gpu_check.py          # 26 is the packing
 python3 $T gpu --synthetic powerlaw:2000 --preds kids --M 4,full --R 1024 \
   --compare --jit-levels auto,1 --out $O/pack_smoke.jsonl
 python3 $T gpu --synthetic powerlaw:6000 --preds kids,ups --M 4,full --R 1024,16384,262144 \
@@ -377,3 +377,55 @@ python3 benchmarks/ptx_findall_trace/report.py $O/size_private.jsonl $O/gpu_priv
    under `benchmarks/ptx_findall_trace/results/` with their tables.
    Private size and GPU records stay on the PC; their tables (counts and
    timings only) go in the run's report, not the repo.
+
+## Step 5: reading a list in the row
+
+`length/2`, `nth0/3` and `nth1/3` now read a list inside the row that
+built it ([PTX_PREDICATE_BODIES.md §10.8](../../docs/proposals/PTX_PREDICATE_BODIES.md)).
+`--consumers` adds three roles on each config's own goal, none with a list
+output:
+
+```prolog
+length_of(X, N) :- findall(V, child(X, V), L), length(L, N).
+last_of(X, E)   :- findall(V, child(X, V), L), length(L, N), ( nth1(N, L, E0) -> E = E0 ; E = -1 ).
+span_of(X, D)   :- findall(V, child(X, V), L), length(L, N), ( nth0(0, L, A), nth1(N, L, E) -> D is E - A ; D = -1 ).
+```
+
+CPU sizes are in §10.8; every config's sample matched the reference, SWI and
+the simulator in every role. The GPU run was to answer:
+
+- are the reads right on the device (check 27, and the reference check of
+  each config's first 16,384 rows);
+- does `length` run level with the count control? Those two compute the same
+  answer, so they are the only like-for-like pair;
+- what do one indexed read (`last`) and two (`span`), each a fold over all
+  `S` slots, cost beside the count? The stored list (role `findall`) is
+  there for scale. These compute different things, so their times are the
+  cost of a workload, not a speedup ([dot]). `dense:6000:32` has every slot
+  in use.
+
+**GPU run (550e307, GTX 1660 SUPER, driver 591.74, Dec 25):** the reads are
+right (27 of 27 checks; 0 wrong of 16,384 rows in every role of all three
+workloads, at both JIT levels). `length` runs within 5% of the count, except
+on `dense` at the default JIT (0.149 against 0.121 ms). On 32 slots `last`
+and `span` take at most 0.16 ms more than the count for 262,144 rows, a
+difference between kernels with different answers, not a cost per read
+([dot]). On `powerlaw` (175 slots) `last` is faster than the count in the
+largest batch (4.5 against 12.9 ms) and slower at 16,384 rows; that is
+unexplained, and nothing is chosen from it. Numbers and the follow-up:
+[§10.8](../../docs/proposals/PTX_PREDICATE_BODIES.md); tables:
+[CONSUMERS_TABLES.md](results/CONSUMERS_TABLES.md) and `consumers.jsonl`.
+
+To repeat it on a CUDA machine, from the repo root, with no other GPU work
+running (public synthetic data only):
+
+```bash
+T=benchmarks/ptx_findall_trace/findall_trace.py; O=~/.cache/ptx_findall_trace
+H=benchmarks/ptx_findall_trace/results/stats_bins.json
+B="--preds kids --R 1024,16384,262144 --consumers --jit-levels auto,1 --cold-alone"
+python3 examples/ptx_rows/gpu_check.py          # 27 checks; 27 is the list reads
+python3 $T gpu --synthetic powerlaw:6000 --M 4 $B --out $O/consumers.jsonl
+python3 $T gpu --synthetic matched:6000 --histogram $H --M full $B --out $O/consumers.jsonl
+python3 $T gpu --synthetic dense:6000:32 --M full $B --out $O/consumers.jsonl
+python3 benchmarks/ptx_findall_trace/report.py $O/consumers.jsonl
+```

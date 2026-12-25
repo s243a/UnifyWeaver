@@ -226,6 +226,12 @@ UPS_TAG = T.FINDALL + r"""
 ups_tag(X, S, L, T) :- S is X + 10, findall(A, anc2(X, A), L), T is X + 20.
 """
 
+UPS_READ = T.FINDALL + r"""
+:- mode(ups_read(+, -, -)).
+:- ptx_id_inputs(ups_read/3, [1]).
+ups_read(X, N, A) :- findall(B, anc2(X, B), L), length(L, N), nth1(N, L, A).
+"""
+
 
 @unittest.skipUnless(T.HAVE_SWIPL, "needs swipl")
 class ListHandOffTest(unittest.TestCase):
@@ -276,6 +282,18 @@ class ListHandOffTest(unittest.TestCase):
                          ("incomplete", "ok", "host(swi)", [14, [4, 3, 2, 1], 24]))
         g = got[UPS_ROWS.index([3])]
         self.assertEqual((g["method"], g["outputs"]), ("lowered(rows)", [13, [3, 2, 1], 23]))
+
+    def test_list_read_in_the_row(self):
+        # Note §10.8: the walk under the list runs past the device's bound,
+        # so neither the length nor an item may be answered there; the host
+        # finishes the row.
+        got, device = ChainTest.compare_with_larger_bound(
+            self, "ups_read/3", UPS_READ, T.AGG_FACTS, UPS_ROWS, 2, 20)
+        g, d = got[UPS_ROWS.index([4])], device[UPS_ROWS.index([4])]
+        self.assertEqual((d["status"], g["status"], g["method"], g["outputs"]),
+                         ("incomplete", "ok", "host(swi)", [4, 1]))
+        g = got[UPS_ROWS.index([3])]
+        self.assertEqual((g["method"], g["outputs"]), ("lowered(rows)", [3, 1]))
 
     def test_flat_outputs_round_trip(self):
         _p, chain = chain_for("ups/2", T.AGG_FACTS, program_text=UPS_4)
