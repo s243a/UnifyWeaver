@@ -21,6 +21,7 @@ result about BERT's layers yet.
 | `lens.py` | One projection per layer, the word and sense losses, training |
 | `metrics.py` | Word, sense given the word, joint, angles; the primary rule; the simple baseline for control rows |
 | `export_layers.py` | States at the target for every layer and every distinct encoded input, bound to the pinned model and to the inputs |
+| `replicate_v1.py` | Step 4: the new code on locked run v1's own features, compared with its whole receipt |
 | `synthetic.py` | A made-up world with known answers, for the tests |
 
 With one layer, only the target masked, no word loss and only the inventory's senses in the
@@ -74,11 +75,24 @@ here are for a pilot, which reports this curve for BERT beside a low-rank projec
   `key_exposure` counts, per sense, the rows with a term that pulls toward it and the rows with
   only terms that push. It does not measure the gradient's sign.
 
+## Repeating locked run v1 (`replicate_v1.py`)
+
+Before any new experiment, the new code must give the finished result again. All 36 fits of locked
+run v1 are repeated on its own stored states, with the same split, seed, τ = 0.1, optimizer, epoch
+rule and threshold rule. The projection, the dictionary, the loss and the training are the new
+code's. The old threshold and scoring rules stay, because they belong to the receipt.
+
+The whole receipt is compared: every epoch, threshold, angle, prediction and triplet. Names, whole
+numbers and outcomes must be equal, and other numbers may differ by at most 10⁻⁶. That limit was set on
+made-up states before the real ones were read: there, all 23,512 values agreed and the largest
+difference was 4 × 10⁻¹³. The features must have the hashes in the receipt. If anything differs, we stop.
+
 ## Running
 
 ```bash
 python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_projections -v
 python3 examples/layerwise_word_sense/dictionary_check.py --tiny --out /tmp/check.json   # smoke test
+python3 examples/layerwise_word_sense/replicate_v1.py --rehearse --out /tmp/rehearsal.json   # made-up states, about 10 minutes
 ```
 
 ## Next

@@ -35,6 +35,7 @@ import head as Hd  # noqa: E402
 import lens as Ln  # noqa: E402
 import masking as M  # noqa: E402
 import metrics as Me  # noqa: E402
+import replicate_v1 as Rp  # noqa: E402
 import synthetic as Sy  # noqa: E402
 
 try:
@@ -607,6 +608,80 @@ class PlantedWorld(unittest.TestCase):
         self.assertEqual(r["families"], len(man["families"]))
         same = Me.h1_decision(man, got["mixed"], got["mixed"], locked=man["sha256"], draws=500)
         self.assertEqual((same["partial"]["diff"], same["supported"]), (0.0, False))
+
+
+class Replication(unittest.TestCase):
+    """replicate_v1.py on small made-up states: short fits, one support size."""
+    @classmethod
+    def setUpClass(cls):
+        cls.states, cls.lex, cls.fz, cls.rk = Rp.made_up(dim=40)
+        cls.kw = dict(fz=cls.fz, rk=cls.rk, ks=(2,), epochs=25,
+                      bootstrap={"draws": 200, "seed": 1})
+        cls.old = Rp.L.run(cls.states, cls.lex, **cls.kw)
+        cls.new = Rp.run_new(cls.states, cls.lex, **cls.kw)
+
+    def test_new_head_gives_the_old_report(self):
+        r = Rp.result(self.old, self.new)
+        self.assertTrue(r["reproduced"], r["different"][:3])
+        self.assertGreater(r["values_compared"], 5000)
+        self.assertLess(r["largest_accepted_or_seen_difference"], 1e-9)
+        self.assertIs(Rp.L.Hd.Head, Hd.Head)            # the old head is back in place
+
+    def test_one_epoch_less_is_not_a_reproduction(self):
+        other = Rp.run_new(self.states, self.lex, **{**self.kw, "epochs": 24})
+        self.assertFalse(Rp.result(self.old, other)["reproduced"])
+
+    def test_the_old_loss_never_runs(self):
+        inv = Rp.L.inventory()
+        for arm in Rp.KIND:
+            h = Rp.LensHead(inv, self.lex, arm, 40, tau=0.1, seed=0)
+            with self.assertRaises(RuntimeError):
+                h.loss_and_grads(h.params, None, None, None)
+            np.testing.assert_allclose(h.keys(), Hd.Head(inv, self.lex, arm, 40).keys(), atol=1e-12)
+
+    def test_concept_keys_gradient(self):
+        inv = Rp.L.inventory()
+        dic = Rp.LensHead(inv, self.lex, "untied_concept", 40, tau=0.1, seed=0).lens.dic
+        rng = np.random.default_rng(0)
+        R = dic.init(1)["R"] + 0.05 * rng.normal(size=dic.init(1)["R"].shape)
+        A = rng.normal(size=(len(dic), 40))             # loss = sum(A * keys)
+        g = dic.back({"R": R}, dic.keys({"R": R}), A)["R"]
+        for _ in range(8):
+            ix = tuple(int(rng.integers(n)) for n in R.shape)
+            lo, hi = R.copy(), R.copy()
+            lo[ix] -= 1e-6
+            hi[ix] += 1e-6
+            num = (np.sum(A * dic.keys({"R": hi})) - np.sum(A * dic.keys({"R": lo}))) / 2e-6
+            self.assertAlmostEqual(g[ix], num, places=5)
+
+    def test_comparison_accepts_rounding_and_nothing_else(self):
+        want = {"a": [1, 0.5, None], "b": {"c": "win", "d": True}}
+        same = lambda got: not Rp.compare(want, got)[0]  # noqa: E731
+        self.assertTrue(same({"a": [1, 0.5 + 1e-8, None], "b": {"c": "win", "d": True}}))
+        for got in ({"a": [1, 0.51, None], "b": want["b"]}, {"a": [2, 0.5, None], "b": want["b"]},
+                    {"a": [1, 0.5, 0.0], "b": want["b"]}, {"a": [1, 0.5], "b": want["b"]},
+                    {"a": want["a"], "b": {"c": "tie", "d": True}}, {"a": want["a"], "b": {"c": "win", "d": 1}},
+                    {"a": want["a"]}, {"a": [1, float("nan"), None], "b": want["b"]}):
+            self.assertFalse(same(got), got)
+
+    def test_features_must_come_from_the_pinned_export(self):
+        import export_features as Xf
+        items = [Rp.L.Item(t, w) for t, w in Rp.L.feature_items(self.fz, self.rk)]
+        inv = Rp.L.inventory()
+        with tempfile.TemporaryDirectory() as tmp:
+            p, out = Path(tmp) / "f.npz", Path(tmp) / "r.json"
+            H = np.stack([self.states[i.text, i.word] for i in items]).astype(np.float32)
+            E = np.stack([self.lex[w] for w in inv.words()]).astype(np.float32)
+            words = [i.word for i in items]
+            meta = dict(format=Xf.FORMAT, n=len(items), hidden=40, lex_dim=40, lex_words=inv.words(), words=words,
+                        corpus_sha256=Xf.sha([i.text for i in items]),
+                        items_sha256=Xf.sha([[i.text, i.word] for i in items]),
+                        masked_seq_sha256=[str(i) for i in range(len(items))], H_sha256=Xf.sha(H),
+                        E_sha256=Xf.sha(E), inventory_sha256=Xf.inventory_sha(inv), revision=Rp.L.PINNED["revision"])
+            np.savez(p, H=H, E=E, meta=np.array(json.dumps(meta)))
+            with self.assertRaises(Rp.L.LockRefused):
+                Rp.main(["--features", str(p), "--out", str(out)])
+            self.assertFalse(out.exists())
 
 
 @unittest.skipUnless(HAVE_TORCH, "needs torch and transformers")
