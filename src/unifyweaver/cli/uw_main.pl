@@ -19,6 +19,7 @@
 
 :- use_module(library(process)).
 :- use_module(library(readutil)).
+:- use_module(library(http/json)).
 
 :- dynamic user:file_search_path/2.
 :- dynamic user:library_directory/1.
@@ -312,6 +313,16 @@ uw_dispatch_cmd(doctor, Args0) :-
     uw_apply_template_config(Common),
     uw_doctor,
     halt(0).
+uw_dispatch_cmd(targets, Args0) :-
+    !,
+    maplist(uw_cmd_atom, Args0, Args),
+    (   Args == []
+    ->  true
+    ;   format(user_error, 'error: unexpected arguments for targets: ~w~n', [Args]),
+        halt(1)
+    ),
+    uw_list_packaged_targets,
+    halt(0).
 uw_dispatch_cmd(compile, Args0) :-
     !,
     maplist(uw_cmd_atom, Args0, Args),
@@ -360,6 +371,7 @@ uw_usage :-
 "Usage:
   uw compile --target bash [--output DIR] [template options] FILE.pl Pred/Arity
   uw doctor [template options]
+  uw targets
   uw help
 
 Template options (CLI only; override env of the same name):
@@ -390,7 +402,7 @@ Notes:
 ", []).
 
 %% ----------------------------------------
-%% doctor (SWI + package root only in this PR)
+%% doctor (SWI + package root + archive targets)
 %% ----------------------------------------
 
 uw_doctor :-
@@ -405,7 +417,55 @@ uw_doctor :-
     ),
     format('UnifyWeaver doctor~n', []),
     format('  package root : ~w~n', [Root]),
-    format('  swipl        : ~w  (source=~w)~n', [Swipl, Source]).
+    format('  swipl        : ~w  (source=~w)~n', [Swipl, Source]),
+    uw_doctor_archive_targets(Root).
+
+%% uw_doctor_archive_targets(+Root)
+%  Report packaged compilation targets from archive metadata when present.
+%  Compile remains bash-only; this is informational only.
+uw_doctor_archive_targets(Root) :-
+    uw_archive_metadata(Root, Meta),
+    !,
+    (   get_dict(mode, Meta, Mode) -> true ; Mode = unknown ),
+    (   get_dict(source_commit, Meta, Commit) -> true ; Commit = unknown ),
+    (   get_dict(selected_targets, Meta, Selected) -> true ; Selected = [] ),
+    length(Selected, N),
+    format('  archive mode : ~w~n', [Mode]),
+    format('  source commit: ~w~n', [Commit]),
+    format('  targets (~w) : ~w~n', [N, Selected]).
+uw_doctor_archive_targets(_Root) :-
+    format('  archive mode : (no packaging/archive_metadata.json)~n', []).
+
+%% uw_list_packaged_targets
+%  List targets recorded in the archive metadata (or say metadata is missing).
+uw_list_packaged_targets :-
+    user:unifyweaver_root(Root),
+    (   uw_archive_metadata(Root, Meta)
+    ->  (   get_dict(selected_targets, Meta, Selected) -> true ; Selected = [] ),
+        (   get_dict(mode, Meta, Mode) -> true ; Mode = unknown ),
+        (   get_dict(omitted_targets, Meta, Omitted) -> true ; Omitted = [] ),
+        format('Packaged targets (mode=~w):~n', [Mode]),
+        forall(member(T, Selected), format('  ~w~n', [T])),
+        (   Omitted == []
+        ->  true
+        ;   format('Omitted from this archive:~n', []),
+            forall(member(T, Omitted), format('  ~w~n', [T]))
+        )
+    ;   format(user_error,
+               'error: no packaging/archive_metadata.json in this package~n',
+               []),
+        halt(1)
+    ).
+
+%% uw_archive_metadata(+Root, -Dict)
+uw_archive_metadata(Root, Dict) :-
+    atomic_list_concat([Root, '/packaging/archive_metadata.json'], Path),
+    exists_file(Path),
+    setup_call_cleanup(
+        open(Path, read, In),
+        json_read_dict(In, Dict),
+        close(In)
+    ).
 
 %% ----------------------------------------
 %% compile
