@@ -146,17 +146,30 @@ load_template_from_file(FilePath, TemplateString) :-
     read_file_to_string(FilePath, TemplateString, []).
 
 %% find_template_file(+TemplateName, +Config, -FilePath)
-%  Find template file path based on configuration
+%  Find template file path based on configuration.
+%  Optional template_dirs([Dir1,Dir2,...]) searches those directories in order
+%  (first existing file wins and is committed — no backtracking to a later dir
+%  if that file is unreadable/broken). When template_dirs is absent/empty,
+%  behavior is unchanged: a single template_dir (default 'templates') is used.
 find_template_file(TemplateName, Config, FilePath) :-
     % Check for explicit file_path first
     (   get_option(file_path, Config, none, ExplicitPath),
         ExplicitPath \= none
     ->  FilePath = ExplicitPath
-    ;   % Otherwise construct from template_dir + name + extension
-        get_option(template_dir, Config, 'templates', Dir),
-        get_option(template_extension, Config, '.tmpl.sh', Ext),
+    ;   get_option(template_extension, Config, '.tmpl.sh', Ext),
         atom_string(TemplateName, NameStr),
-        format(string(FilePath), '~w/~w~w', [Dir, NameStr, Ext])
+        (   get_option(template_dirs, Config, [], Dirs),
+            Dirs \= []
+        ->  % Multi-dir search (CLI): missing → try next dir; existing → commit.
+            member(Dir, Dirs),
+            format(string(Candidate), '~w/~w~w', [Dir, NameStr, Ext]),
+            exists_file(Candidate),
+            !,
+            FilePath = Candidate
+        ;   % Legacy / existing callers: single template_dir
+            get_option(template_dir, Config, 'templates', Dir),
+            format(string(FilePath), '~w/~w~w', [Dir, NameStr, Ext])
+        )
     ).
 
 %% save_template_to_cache_file(+TemplateName, +Template, +Config)
@@ -185,10 +198,24 @@ save_template_to_cache_file(TemplateName, Template, Config) :-
 %% ============================================
 
 %% try_source(+Name, +Strategy, +Config, -Template)
-%  Try loading template from specific strategy
+%  Try loading template from specific strategy.
+%  For file: if a path exists (first hit in template_dirs), a read failure is an
+%  error — we do not fall back to a later directory or to another strategy.
+%  If no file exists anywhere, this strategy fails soft so callers can try
+%  generated/cached.
 try_source(Name, file, Config, Template) :-
     find_template_file(Name, Config, Path),
-    load_template_from_file(Path, Template).
+    (   exists_file(Path)
+    ->  (   catch(read_file_to_string(Path, Template, []), Error,
+                  (   print_message(error, Error),
+                      throw(error(template_unreadable(Path), _))
+                  ))
+        ->  true
+        ;   throw(error(template_unreadable(Path), _))
+        )
+    ;   % Legacy single template_dir may yield a non-existent path; soft-fail.
+        fail
+    ).
 
 try_source(Name, cached, _Config, Template) :-
     get_cached_template(Name, Template).
@@ -663,8 +690,16 @@ case_matches(Value, Pattern) :- Value = Pattern.
 %% Compose multiple templates into one
 compose_templates([], _, "") :- !.
 compose_templates([Name|Rest], Dict, Result) :-
-    % Name is a template name (atom); render with default options
-    render_named_template(Name, Dict, [source_order([generated, file])], R1),
+    % Honor configured source_order (CLI may set [file, generated] so packaged /
+    % project template files win). Preserve historical compose behavior when the
+    % stock default is still [generated]-only: try file as a secondary fallback.
+    template_config_default(Cfg),
+    get_option(source_order, Cfg, [generated], Order0),
+    (   Order0 == [generated]
+    ->  Order = [generated, file]
+    ;   Order = Order0
+    ),
+    render_named_template(Name, Dict, [source_order(Order)], R1),
     compose_templates(Rest, Dict, Rs),
     string_concat(R1, Rs, Result).
 
