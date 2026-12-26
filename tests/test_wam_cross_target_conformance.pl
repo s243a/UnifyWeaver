@@ -148,7 +148,7 @@ ct_default_target(elixir).
 %% Directories created by the real-adapter exit-status tests.
 :- dynamic ct_contract_dir/1.
 
-% arg_share / stale_arg / arg_live / arg_part — literal arg/3 lowers to `arg N, Src, Dest`.
+% arg_share / stale_arg / arg_live / arg_part / arg_unify / arg_self — literal arg/3 lowers to `arg N, Src, Dest`.
 % The backends below do not translate that instruction yet, and only
 % that build error is an expected failure.
 % elixir: untranslated `arg` throws unsupported_instruction_tokens at build.
@@ -156,6 +156,8 @@ ct_xfail(elixir, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(elixir, stale_arg, build_error(unsupported_instruction(arg))).
 ct_xfail(elixir, arg_live, build_error(unsupported_instruction(arg))).
 ct_xfail(elixir, arg_part, build_error(unsupported_instruction(arg))).
+ct_xfail(elixir, arg_unify, build_error(unsupported_instruction(arg))).
+ct_xfail(elixir, arg_self, build_error(unsupported_instruction(arg))).
 % Scala: literal `arg 1, Y1, X5` has no parser clause. It used to
 % become Raw("arg 1 Y1 X5"), which the runtime fails. The build now
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode
@@ -164,6 +166,8 @@ ct_xfail(scala, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(scala, stale_arg, build_error(unsupported_instruction(arg))).
 ct_xfail(scala, arg_live, build_error(unsupported_instruction(arg))).
 ct_xfail(scala, arg_part, build_error(unsupported_instruction(arg))).
+ct_xfail(scala, arg_unify, build_error(unsupported_instruction(arg))).
+ct_xfail(scala, arg_self, build_error(unsupported_instruction(arg))).
 % wat: literal `arg N, Src, Dest` has no parser clause. The build
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode
 % is an expected failure.
@@ -171,6 +175,8 @@ ct_xfail(wat, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(wat, stale_arg, build_error(unsupported_instruction(arg))).
 ct_xfail(wat, arg_live, build_error(unsupported_instruction(arg))).
 ct_xfail(wat, arg_part, build_error(unsupported_instruction(arg))).
+ct_xfail(wat, arg_unify, build_error(unsupported_instruction(arg))).
+ct_xfail(wat, arg_self, build_error(unsupported_instruction(arg))).
 % findall_share: the collected V-V pair does not satisfy A == B,
 % and the alias-group pair does not either.
 ct_xfail(c, findall_share).
@@ -230,6 +236,9 @@ ct_xfail(haskell, nan_ident).
 % build_head (2026-12-26): p(f(X, b), X) called as p(Y, a) leaves the X inside
 % Y unbound, so both shapes fail and `wrong` succeeds. The same on wat.
 ct_xfail(haskell, build_head).
+% arg_unify (2026-12-26): the builtin arg/3 (position in a variable) compares
+% a result that is bound in part.
+ct_xfail(haskell, arg_unify, wrong([nvar])).
 ct_xfail(wat, build_head).
 
 %% ct_xfail(Target, ProgramName)
@@ -423,13 +432,7 @@ ct_xfail(wat, build_head).
 %     on the first "/" so put_structure `///2` (integer-div) failed mid
 %     emit of cbi_arith and lower_all_fs never finished. Last-slash parse
 %     (Scala/R/Lua shape) unblocks all three builtins lowers; =/2 already
-%     delegated to step via emit_one_fs(builtin_call). No remaining
-%     fsharp / fsharp_functions ct_xfail or ct_skip.
-%   - arg_part: F#'s Arg step compares a bound result with the argument
-%     instead of unifying them (measured 2026-12-25, dotnet 8.0.134).
-%     run_wam_fsharp_tests.pl runs it.
-ct_xfail(fsharp, arg_part).
-ct_xfail(fsharp_functions, arg_part).
+%     delegated to step via emit_one_fs(builtin_call).
 
 %  ---------------------------------------------------------------
 %  Head-shape programs (wide / nested / emptylist, added 2026-08-06)
@@ -610,6 +613,9 @@ ct_xfail(scala, findall_functor).
 % passes) until those backends support between/3.
 ct_skip(elixir, findall_functor).
 ct_skip(wat, findall_functor).
+% haskell: arg/3 into the argument's own variable binds that variable to
+% itself, and the program loops (2026-12-26).
+ct_skip(haskell, arg_self).
 
 % cond_cut needs a cut barrier of its own for a condition. These targets
 % compile in the legacy cut_ite mode (no ite_use_y_level(true)), where every
