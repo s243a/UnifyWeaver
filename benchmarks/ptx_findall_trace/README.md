@@ -334,8 +334,10 @@ how many such batches it takes before select with all reads is ahead.
 The guard brings store at M = 4 level with the count control and more than
 halves it at full width. Two losses against select remain, both at large
 batches: a narrow list over a wide table, and a table with every slot in
-use. For repeated large batches of either, try `list_pack(select),
-list_reads(all)`. The guard does not help select. Why dense is slower was
+use. For the first, try [splitting the
+batch](#why-one-large-batch-is-slow-on-a-wide-table): store is then ahead on
+this workload. For repeated large batches of the second, try
+`list_pack(select), list_reads(all)`. The guard does not help select. Why dense is slower was
 not measured (§10.7 has a hypothesis), and no threshold for choosing
 automatically follows from one GPU.
 
@@ -411,8 +413,9 @@ on `dense` at the default JIT (0.149 against 0.121 ms). On 32 slots `last`
 and `span` take at most 0.16 ms more than the count for 262,144 rows, a
 difference between kernels with different answers, not a cost per read
 ([dot]). On `powerlaw` (175 slots) `last` is faster than the count in the
-largest batch (4.5 against 12.9 ms) and slower at 16,384 rows; that is
-unexplained, and nothing is chosen from it. Numbers and the follow-up:
+largest batch (4.5 against 12.9 ms) and slower at 16,384 rows; the count is
+the one that slows down, [explained
+below](#why-one-large-batch-is-slow-on-a-wide-table). Numbers:
 [§10.8](../../docs/proposals/PTX_PREDICATE_BODIES.md); tables:
 [CONSUMERS_TABLES.md](results/CONSUMERS_TABLES.md) and `consumers.jsonl`.
 
@@ -466,4 +469,90 @@ python3 $T gpu --synthetic powerlaw:6000 --M 4 $B --out $O/folds.jsonl
 python3 $T gpu --synthetic matched:6000 --histogram $H --M full $B --out $O/folds.jsonl
 python3 $T gpu --synthetic dense:6000:32 --M full $B --out $O/folds.jsonl
 python3 benchmarks/ptx_findall_trace/report.py $O/folds.jsonl
+```
+
+## Why one large batch is slow on a wide table
+
+`last` looked three times faster than the count at 262,144 rows on
+`powerlaw` (step 5 above). The count is the odd one: one launch of 262,144
+rows takes 4.5 times as long as sixteen launches of 16,384. The records since
+Dec 23 imply 3.1 to 3.9 for the count, and about 3.5 for `length` and the
+guarded stored list at `M = 4`. `last` and `select` don't do it.
+
+`batch_split.py` changes the launches and the table layout, never the machine
+code ([dot] on the controls):
+
+- `one`, `split`: single launches of eight sizes, and all rows in launches of
+  8,192 to 65,536;
+- `sorted`: the same keys grouped by key, so neighbours read the same cells;
+- `compact`, `spread`: a quarter and a half of the keys, picked across the
+  fan-outs, in two tables that differ only in where those keys' cells lie:
+  together, or spread over the whole id range. The rows, answers (up to the
+  renumbering) and incomplete rows are the same in both.
+
+Each kernel runs in processes of its own, and every row of every condition is
+checked against the reference (status, raw columns from NaN buffers, no
+failed check). Launches into buffers made beforehand, launches through the op
+and host time are kept apart. The device times span the whole sequence of
+launches, gaps included. Both reports fail on an incomplete receipt or a
+counter the card doesn't have.
+
+**GPU run (e2b1000, GTX 1660 SUPER, driver 591.74, Dec 26):** 0 wrong rows in
+15 processes. Median device ms over three processes (`select` with guarded
+reads):
+
+| condition | count | count, level 1 | `last` | store, `M = 4` | select, `M = 4` |
+|---|---:|---:|---:|---:|---:|
+| one:16384 | 0.173 | 0.191 | 0.316 | 0.198 | 0.619 |
+| one:65536 | 1.462 | 0.760 | 1.149 | 0.828 | 2.457 |
+| one:262144 | 12.213 | 12.087 | 4.419 | 11.978 | 9.690 |
+| split:16384 | 2.743 | 2.580 | 4.606 | 2.823 | 9.959 |
+| split:32768 | 3.169 | 2.547 | 4.527 | 3.126 | 9.857 |
+| sorted | 0.180 | 0.228 | 3.256 | 0.667 | 8.795 |
+| compact:1500 | 2.172 | 2.139 | 3.977 | 2.193 | 9.372 |
+| spread:1500 | 13.129 | 14.290 | 4.399 | 11.155 | 9.735 |
+
+Bytes read from GPU memory per row (Nsight Compute, a separate run from flushed
+caches at base clocks):
+
+| condition | count | count, level 1 | `last` | store, `M = 4` | select, `M = 4` |
+|---|---:|---:|---:|---:|---:|
+| one:16384 | 1,561 | 1,555 | 1,460 | 577 | 3,524 |
+| one:262144 | 6,968 | 6,464 | 1,445 | 6,362 | 3,515 |
+| compact:1500 | 10 | 11 | 809 | 43 | 2,922 |
+| spread:1500 | 7,192 | 7,619 | 1,436 | 5,782 | 3,512 |
+
+All tables: [SPLIT_TABLES.md](results/SPLIT_TABLES.md),
+[SPLIT_COUNTERS.md](results/SPLIT_COUNTERS.md).
+
+**Reading.**
+
+- **Shown:** where the cells lie has a large effect. The same rows and answers
+  take 2.2 or 13.1 ms on the count. Smaller launches help as much, with the table
+  as it is.
+- **Supported:** the 1.5 MB L2 cache is what runs out. The 175 presence
+  columns take 4.2 MB, and memory traffic rises and falls with the time. That
+  rows drift apart inside a large launch is inferred, not measured.
+- **Not enough on its own:** the average number of active warps. The count at
+  level 1 keeps 7.6 on each SM, `last` 7.9, and only the count slows down.
+  Occupancy, scheduling and address translation may still play a part.
+- **Open:** why `last` and `select` keep the same traffic at every batch size.
+  They use all 255 registers and local memory, but the filtered count and sum
+  of #4627 and #4623 show the same sixfold gap between two JIT levels of one
+  PTX, and neither level spills in an offline compile. A second run on those
+  two is planned.
+- **The miss counter** exceeds the read requests here, so no hit rate can be
+  worked out from the two.
+- **Sorting** the keys makes the count 68 times faster in the kernel, but the
+  cost of reordering the rows and putting the answers back was not measured.
+- **For users:** for repeated large batches over a wide table, try launches of
+  16,384 to 32,768 rows. One table on one card supports no threshold, and
+  nothing is split automatically.
+
+```bash
+T=benchmarks/ptx_findall_trace/batch_split.py; O=~/.cache/ptx_findall_trace
+python3 $T run --out $O/split.jsonl          # 5 kernels, 3 processes each; about 5 minutes
+python3 $T report $O/split.jsonl
+python3 $T counters --out-dir $O/counters    # Nsight Compute, a separate run
+python3 $T report-counters $O/counters
 ```

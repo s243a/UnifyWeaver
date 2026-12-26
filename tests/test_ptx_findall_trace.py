@@ -23,6 +23,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(REPO / "benchmarks" / "ptx_findall_trace"))
 
+import batch_split as B  # noqa: E402
 import findall_trace as T  # noqa: E402
 import report as RP  # noqa: E402
 import workloads as W  # noqa: E402
@@ -200,6 +201,113 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual({v["outcome"] for v in r["cold_alone"].values()}, {"ok"})
         self.assertEqual(sorted(r["cold_alone"]), sorted(names))
         self.assertEqual(len(table.splitlines()), 2 + len(names))
+
+    def test_batch_split_layouts(self):
+        """compact and spread hold the same rows and answers; only where the
+        representatives' cells lie differs."""
+        w = W.synthetic("powerlaw", nodes=60)
+        kids = w.children()
+        reps, rep_of = B.representatives(w, 15, 0)
+        self.assertEqual((len(set(reps)), set(rep_of.values())), (15, set(reps)))
+        fans = sorted(len(kids.get(x, [])) for x in range(1, 61))
+        for i, fan in enumerate(sorted(len(kids.get(x, [])) for x in reps)):
+            self.assertTrue(fans[4 * i] <= fan <= fans[4 * i + 3])
+        for stride in (1, 4):
+            lw, new = B.relabel(w, reps, stride)
+            self.assertEqual(sorted(new.values()), list(range(1, 61)))
+            self.assertEqual([new[x] for x in reps], [1 + stride * k for k in range(15)])
+            got = lw.children()
+            for x in range(1, 61):
+                self.assertEqual(got.get(new[x], []), [new[y] for y in kids.get(x, [])])
+        with self.assertRaises(ValueError):
+            B.representatives(w, 7, 0)
+
+    @unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH and not CUDA, "a dry run on CPU torch")
+    def test_batch_split_dry_run(self):
+        argv = ["run", "--workload", "powerlaw:40", "--rows", "40", "--sweep", "8,40", "--split", "16",
+                "--keys", "10", "--warmups", "0", "--trials", "2", "--repeats", "1", "--kernels", "count,findall"]
+
+        def report(path):
+            text = io.StringIO()
+            with contextlib.redirect_stdout(text):
+                code = B.report(str(path))
+            return code, text.getvalue()
+
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "s.jsonl"
+            argv += ["--scratch", d, "--out", str(out)]
+            with contextlib.redirect_stdout(io.StringIO()):
+                # Without CUDA the run fails unless it is asked to be dry.
+                self.assertEqual(B.main(argv), 1)
+            code, text = report(out)
+            self.assertEqual(code, 1)
+            self.assertIn("count, process 0: exit 1", text)
+            out.unlink()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(B.main(argv + ["--dry-run"]), 0)
+            with self.assertRaises(SystemExit):                  # a receipt is never appended to
+                B.main(argv + ["--dry-run"])
+            code, text = report(out)
+            self.assertEqual(code, 0, text)
+            self.assertIn("| split:16 | 40 | 3 |", text)
+            lines = out.read_text().splitlines()
+            recs = [json.loads(line) for line in lines]
+            self.assertEqual(recs[1]["launches"], {"one:8": 1, "one:40": 1, "split:16": 3, "sorted": 1,
+                                                   "compact:10": 1, "spread:10": 1})
+            live = {c: v["live"] for c, v in recs[0]["conditions"].items()}
+            self.assertEqual(live["compact:10"], live["spread:10"])
+            self.assertEqual(live["sorted"], live["one:40"])
+            short = json.loads(lines[2])
+            short["ms"]["op"]["sorted"].pop()
+            bad = [([lines[0], lines[1]], "findall, process 0: 0 records"),
+                   ([lines[0], lines[1], json.dumps(short)], "sorted: 1 op trials")]
+            for text_lines, want in bad:
+                out.write_text("\n".join(text_lines))
+                code, text = report(out)
+                self.assertEqual(code, 1)
+                self.assertIn(want, text)
+            # The raw check notices one wrong answer and one wrong status.
+            args = argparse.Namespace(
+                workload="powerlaw:40", histogram=None, M=4, rows=40, seed=0, warmups=0, trials=2,
+                kernels="count,findall", sweep=[40], split=[16], keys=[10])
+            job = B.build_job(args, Path(d))
+            for name in ("count", "findall"):
+                b = B.Bench(job, Path(d), name, True)
+                for cond, layout in (("split:16", "base"), ("compact:10", "compact:10")):
+                    self.assertEqual((b.wrong(cond), b.op_wrong(cond)), (0, 0))
+                    key = int(b.keys[cond][20])
+                    hits = int((b.keys[cond] == key).sum())
+                    for column in (0, 1):
+                        b.want[layout][key - 1, column] += 1
+                        self.assertEqual(b.wrong(cond), hits, (name, cond, column))
+                        self.assertEqual(b.op_wrong(cond), hits, (name, cond, column))
+                        b.want[layout][key - 1, column] -= 1
+                # The op's path on another layout's table is noticed.
+                b.tables["compact:10"] = b.tables["base"]
+                self.assertGreater(b.op_wrong("compact:10"), 0, name)
+
+    def test_batch_split_counters(self):
+        """Per-row counts from an ncu log, in launch order and not file order."""
+        cols = ["ID", "Kernel Name", *B.METRICS, "launch__registers"]
+        rows = [["", "", "ns"] + ["", "", "", "", "byte", "byte", ""],
+                ["2", "k", "2,000,000", "800", "600", "200", "8", "6400", "0", "56"],
+                ["0", "k", "1", "1", "1", "1", "1", "1", "1", "56"],
+                ["1", "k", "1000000", "400", "390", "10", "4", "320", "0", "56"]]
+        meta = {"kernels": ["count"], "order": ["one:4", "one:4", "one:8"],
+                "conditions": {"one:4": {"rows": 4}, "one:8": {"rows": 8}}}
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as text:
+            (Path(d) / "counters_order.json").write_text(json.dumps(meta))
+            f = Path(d) / "counters_count.csv"
+            body = [",".join(f'"{v}"' for v in r) for r in [cols, *rows]]
+            f.write_text("==PROF== Connected\n" + "\n".join(body) + "\n")
+            self.assertEqual(B.report_counters(d), 0)
+            f.write_text("\n".join(body[:-1]) + "\n")
+            self.assertEqual(B.report_counters(d), 1)
+            f.write_text("\n".join(body).replace('"320"', '"n/a"') + "\n")
+            self.assertEqual(B.report_counters(d), 1)
+        self.assertIn("unsupported or missing: dram__bytes_read.sum", text.getvalue())
+        self.assertIn("| count | one:4 | 1.000 | 100.0 | 2.5 | 1.0 | 80.0 | 0.0 |", text.getvalue())
+        self.assertIn("| count | one:8 | 2.000 | 100.0 | 25.0 | 1.0 | 800.0 | 0.0 |", text.getvalue())
 
 
 if __name__ == "__main__":
