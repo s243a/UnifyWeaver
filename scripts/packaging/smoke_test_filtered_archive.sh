@@ -459,6 +459,34 @@ else
   report FAIL "working tree check"
 fi
 
+echo "== a committed manifest can't drop what every archive needs =="
+if (
+  REPO="$WORKDIR/manifest_repo"
+  KEPT="$WORKDIR/kept-manifest.tar.gz"
+  git clone -q "$ROOT" "$REPO" || exit 1
+  echo 'old archive' > "$KEPT"
+  refuses() {
+    git -C "$REPO" -c user.name=smoke -c user.email=smoke@example.com commit -q -m bad || exit 1
+    ! "$REPO/scripts/build_default_archive.sh" "$KEPT" >"$OUT" 2>"$ERR" || exit 1
+    must_grep "$ERR" -qF "$1"
+    [[ "$(cat "$KEPT")" == 'old archive' ]] || exit 1
+    git -C "$REPO" reset -q --hard "$COMMIT" || exit 1
+  }
+  for entry in init.pl src/ bin/ packaging/default_archive.manifest; do
+    sed -i "\#^$entry\$#d" "$REPO/packaging/default_archive.manifest"
+    git -C "$REPO" add packaging
+    refuses "has to list ${entry%/}"
+  done
+  echo '{}' > "$REPO/packaging/archive_metadata.json"
+  git -C "$REPO" add packaging
+  refuses 'is written by the build'
+  [[ -z "$(find "$WORKDIR" -name 'kept-manifest.tar.gz.*')" ]] || exit 1
+); then
+  report PASS "incomplete manifest and committed metadata rejected; old archive kept"
+else
+  report FAIL "incomplete manifest"
+fi
+
 echo
 echo "Filtered smoke summary: $PASS passed, $FAIL failed (workdir was $WORKDIR)"
 if [[ "$FAIL" -ne 0 ]]; then

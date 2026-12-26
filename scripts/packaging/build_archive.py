@@ -43,6 +43,17 @@ LOAD_DEPS = "src/unifyweaver/core/target_load_deps.pl"
 TARGETS = "src/unifyweaver/targets"
 TEMPLATES = "templates/targets"
 PREFIX = "unifyweaver/"
+# Every archive has these, whatever the manifest says.
+REQUIRED = (
+    "init.pl",
+    "src",
+    "templates",
+    "bin",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    MANIFEST,
+    "packaging/targets",
+)
 
 DEPENDS_RE = re.compile(
     r"^target_module_depends\(\s*(\w+)\s*,\s*\[([^\]]*)\]\s*\)\s*\.", re.MULTILINE
@@ -216,8 +227,12 @@ def manifest_entries(commit: Commit) -> list[str]:
         if not commit.under(entry):
             die(f"manifest entry is not in commit {commit.sha}: {entry}")
         entries.append(entry)
-    if not entries:
-        die(f"no entries in {MANIFEST}")
+    listed = set().union(*(commit.under(e) for e in entries))
+    for path in REQUIRED:
+        if not commit.under(path) or not commit.under(path) <= listed:
+            die(f"{MANIFEST} has to list {path}")
+    if METADATA in commit.files:
+        die(f"{METADATA} is written by the build and can't be in the commit")
     return entries
 
 

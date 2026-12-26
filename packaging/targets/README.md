@@ -64,7 +64,8 @@ exclude = rust
 - Without `--config`, `UW_ARCHIVE_INCLUDE` and `UW_ARCHIVE_EXCLUDE` are the
   defaults. An empty variable counts as unset.
 - A filter that is given but names no target, such as `--include ""`, is an
-  error. It doesn't build everything.
+  error. It doesn't build everything. That holds for a config line or a
+  variable too, even where an option overrides it.
 
 Everything in the archive comes from the commit at HEAD: the files, this
 registry, the load dependencies and the list of targets. Uncommitted changes
