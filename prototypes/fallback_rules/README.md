@@ -89,9 +89,25 @@ John: combine the two. Attention (head 10-2) picks the noun and the type checks 
 | The type may overrule it when no noun gets half of the attention | 53 | 36 |
 
 - **The type was wrong more often than attention.** It rejected attention's pick 13 times, and attention was right in 12 of them: spaCy called *Winsor* a place and *Eron* a company. The one real catch was *he* for *Austria*, where the skier was next.
-- **So the pronoun can correct the type.** *He* pointing at *Winsor* says that Winsor is a person. This is an idea and isn't built.
-- **How sure attention is tells when to trust it.** Adding up the mentions with the same spelling, a noun with at least 80% of the head's attention on nouns was right 33 of 34 times on the seen and 26 of 26 on the fresh. Below that it was 19 of 26 and 10 of 13.
-- The half and 80% marks were chosen after looking, so they need new pronouns.
+- So John asked to let the pronoun correct the type, and to learn when the link is strong enough.
+
+### When attention may overrule the type (`name_types.pl`, `type_gate.py`)
+
+*He* pointing at *Winsor* says that Winsor is a person. For names whose type spoke against the pronoun, Claude read the sentence without seeing the attention and marked whether the link was right (`run/type_conflicts.jsonl`). 82 conflicts from 700 new paragraphs fitted a gate with one input, and 98 from 750 others tested it.
+
+`trust = sigmoid(4.42 + 1.49 * logit(attention))`, where attention is the pronoun's share of ALL of head 10-2's attention that lands on the name.
+
+| On the 98 test conflicts | Right |
+|---|---|
+| Always believe the type | 24 |
+| Always believe attention | 74 |
+| The gate | **91** |
+
+- **Trust is honest:** at 0.95 or more the link was right 46 of 46 times, from 0.5 to 0.95 it was 25 of 29, and below 0.5 it was 3 of 23.
+- **5% of the attention is break-even** and 27% gives a trust of 0.95.
+- **The measure matters.** Attention on nouns alone, scaled to 100%, was the first try and is poor: a right link beat a wrong one in 57% of pairs, against 97% for the share of all attention. In *In October 2009, he was appointed* the month is the only noun, so it got 100% of that and 0.4% of the whole.
+- **What it still gets wrong:** ships that are called *she*, and people who are only named outside the text.
+- The two numbers can start a trainable gate (John). More inputs could be added, such as how sure the parser's type is.
 
 ## Kinds of common nouns (`word_types.py`, `context_types.py`)
 
@@ -173,6 +189,8 @@ python pronoun_look.py RELEVER_DIR ATTENTION_PICKS [LABELS]
 python pronoun_fill.py RELEVER_DIR [LABELS]
 python context_types.py
 python pronoun_both.py RELEVER_DIR [LABELS]
+python name_types.py PARAGRAPHS.json
+python type_gate.py run/type_conflicts.jsonl
 S=../sentence_structure_test
 python from_spacy.py $S/words_test.json CAND_DIR JUDGE_KEY.json LABELS.jsonl OUT.jsonl run/qa_40.jsonl
 python shares.py run/searches_40.jsonl run/practice_12.jsonl

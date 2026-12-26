@@ -1,13 +1,17 @@
 """The answers on small sentences with facts written by hand, the grammar demo, and the shares."""
+import json
 import math
 import os
 import subprocess
 
+import numpy as np
 import pytest
 
 import context_types
+import name_types
 import pronoun_look
 import shares
+import type_gate
 import word_types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -166,6 +170,23 @@ def test_the_type_chooses_before_the_position():
     lines = ['noun(0, 0, 0).', 'noun(0, 0, 3).', 'subject(0, 0, 0).', 'subject(0, 1, 5).', 'at(0, 0, 0).', 'at(0, 3, 0).',
              'at(0, 5, 1).', 'pronoun(0, 5, he).', 'type(0, 0, thing).', 'type(0, 3, person).', 'number(0, 0, one).', 'number(0, 3, one).']
     assert pronoun_look.ask(lines, [(0, 5)])[0, 'by_type'] == 3
+
+
+def test_a_strong_pronoun_link_corrects_a_name():
+    rows = [([('he', 9, 'winsor', .45)], {'winsor': 'place'}),          # strong: a person after all
+            ([('he', 1, 'october', .004)], {'october': 'time'}),        # the only noun around, but a weak link
+            ([('it', 5, 'gavi', .3)], {'gavi': 'person'}), ([('he', 5, 'smith', .3)], {'smith': 'person'})]
+    got = name_types.ask(rows)
+    assert [x[:4] for x in got] == [(0, 'winsor', 'place', 'person'), (2, 'gavi', 'person', 'not_person')]
+    assert all(x[4] > .9 for x in got)
+
+
+def test_the_gate_is_the_one_that_was_learned():
+    with open(f'{HERE}/run/type_conflicts.jsonl', encoding='utf-8') as f:
+        rows = [r for r in map(json.loads, f) if r['set'] == 'fit']
+    w = type_gate.fit(type_gate.logit(np.array([r['attention'] for r in rows])), np.array([r['link right'] for r in rows], float))
+    with open(f'{HERE}/name_types.pl', encoding='utf-8') as f:
+        assert f'gate({w[0]:.2f}, {w[1]:.2f}).' in f.read()
 
 
 def test_one_kind_of_label_is_refused():

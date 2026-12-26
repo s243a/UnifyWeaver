@@ -21,13 +21,13 @@ import pronoun_fill  # noqa: E402
 import pronoun_look  # noqa: E402
 
 
-def ranked(doc, words, attention, i):
+def ranked(doc, words, attention, i, raw=False):
     """[(share of the head's attention on earlier nouns, noun, does its type fit)], best first."""
     import links
     a = links.by_word(attention[9][0].astype(float), words)[1, i]
     bad = pronoun_fill.BAD[pronoun_look.FORMS[doc[i].lower_]]
     nouns = [t for t in doc[:i] if words[t.i] and t.pos_ in ('NOUN', 'PROPN') and t.dep_ not in ('compound', 'amod', 'nmod')]
-    total = sum(a[t.i] for t in nouns) or 1
+    total = 1 if raw else sum(a[t.i] for t in nouns) or 1
     return sorted(((float(a[t.i] / total), t, pronoun_look.kind_of(t) not in bad) for t in nouns), key=lambda x: -x[0])
 
 
