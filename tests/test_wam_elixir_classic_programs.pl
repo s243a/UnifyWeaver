@@ -325,6 +325,35 @@ user:wg(e, 3).
 :- dynamic user:elx_bagof_witness_first/1.
 user:elx_bagof_witness_first(Bag) :- bagof(X, wg(X, Y), Bag).
 
+% The groups of wg/2, one per solution, with the witness and the bag each
+% shared with another variable of the caller. The outputs are unified, so
+% one that is bound already selects its group or fails.
+:- dynamic user:elx_grp/4, user:elx_sgrp/4, user:elx_grp_later/4, user:elx_after/2, user:elx_none/1,
+           user:elx_nomax/1, user:elx_grp_ok/1.
+user:elx_grp(Y, Y, L, L) :- bagof(X, wg(X, Y), L).
+user:elx_sgrp(Y, Y, L, L) :- setof(X, wg(X, Y), L).
+user:elx_grp_later(Y, W, L, M) :- W = Y, M = L, bagof(X, wg(X, Y), L).
+user:elx_after(N, Y) :- elx_grp(Y, _, _, _), Y > N, !.
+user:elx_none(1) :- bagof(X, wg(X, 9), _).
+user:elx_none(2).
+user:elx_nomax(1) :- aggregate_all(max(Y), wg(z, Y), _).
+user:elx_nomax(2).
+user:elx_grp_ok(first) :- elx_grp(Y, W, L, M), Y =:= 1, W =:= 1, L = [a, c], M = [a, c].
+user:elx_grp_ok(second) :- elx_grp(Y, W, L, M), Y =:= 2, W =:= 2, L = [b, d], M = [b, d].
+user:elx_grp_ok(third) :- elx_grp(Y, W, L, M), Y =:= 3, W =:= 3, L = [e], M = [e].
+user:elx_grp_ok(set) :- elx_sgrp(Y, W, L, M), Y =:= 2, W =:= 2, L = [b, d], M = [b, d].
+user:elx_grp_ok(later) :- elx_grp_later(Y, W, L, M), Y =:= 2, W =:= 2, L = [b, d], M = [b, d].
+user:elx_grp_ok(order) :- elx_after(0, A), elx_after(1, B), elx_after(2, C), A =:= 1, B =:= 2, C =:= 3.
+user:elx_grp_ok(bound_witness) :- elx_grp(2, W, L, _), W =:= 2, L = [b, d].
+user:elx_grp_ok(bound_bag) :- elx_grp(Y, W, [b, d], _), Y =:= 2, W =:= 2.
+user:elx_grp_ok(no_answers) :- elx_none(N), N =:= 2.
+user:elx_grp_ok(no_max) :- elx_nomax(N), N =:= 2.
+user:elx_grp_ok(no_answers_first) :- elx_none(N), N =:= 1.
+user:elx_grp_ok(no_max_first) :- elx_nomax(N), N =:= 1.
+user:elx_grp_ok(mixed) :- elx_grp(Y, _, L, _), Y =:= 2, L = [a, c].
+user:elx_grp_ok(fourth) :- elx_grp(Y, _, _, _), Y > 3.
+user:elx_grp_ok(bad_bag) :- elx_grp(_, _, [b, c], _).
+
 % --- User-source enumerating em/2 focused tests ---
 % These verify em/2 itself works as a backtracking enumerator,
 % independent of bagof/setof. Isolates the enumeration mechanism
@@ -746,7 +775,8 @@ test(findall_meta) :-
     % findall(X, bs_int(X), L) via meta-call dispatch. No inline.
     with_elixir_project(
         [user:elx_findall_meta/1, user:bs_int/1],
-        _Opts,
+        % The parallel fan-out collects clauses 2 and 3 twice.
+        [intra_query_parallel(false)],
         TmpDir,
         verify_elixir_args(TmpDir, 'elx_findall_meta/1',
                            ['[1,2,3]'], "true")).
@@ -831,6 +861,26 @@ test(bagof_witness_first_group) :-
         TmpDir,
         verify_elixir_args(TmpDir, 'elx_bagof_witness_first/1',
                            ['[a,c]'], "true")).
+
+% Each shape is a query of its own (an aggregate without answers can skip the
+% rest of its clause, which would hide a fault in an `all` clause), in one
+% Elixir process.
+test(aggregate_groups_all_shapes, Answers == Expected) :-
+    findall(S-"true",
+            member(S, [first, second, third, set, later, order, bound_witness, bound_bag,
+                       no_answers, no_max]),
+            True),
+    findall(S-"false",
+            member(S, [no_answers_first, no_max_first, mixed, fourth, bad_bag]),
+            False),
+    append(True, False, Expected),
+    pairs_keys(Expected, Shapes),
+    with_elixir_project(
+        [user:elx_grp_ok/1, user:elx_grp/4, user:elx_sgrp/4, user:elx_grp_later/4,
+         user:elx_after/2, user:elx_none/1, user:elx_nomax/1, user:wg/2],
+        [inline_bagof_setof(true)],
+        TmpDir,
+        run_elixir_each(TmpDir, 'elx_grp_ok/1', Shapes, Answers)).
 
 % --- User-source enumerating em/2 tests ---
 
@@ -942,6 +992,27 @@ verify_elixir_args(ProjectDir, PredKey, Args, Expected) :-
     ->  true
     ;   throw(error(assertion_error(PredKey, Args, Expected, Actual), _))
     ).
+
+%% run_elixir_each(+ProjectDir, +PredKey, +Args, -Answers)
+%  Answers is Arg-Text for each query PredKey(Arg), in the order of Args.
+run_elixir_each(ProjectDir, PredKey, Args, Answers) :-
+    classic_driver_path(Classic),
+    file_directory_name(Classic, DriverDir),
+    directory_file_path(DriverDir, 'run_classic_each.exs', Src),
+    directory_file_path(ProjectDir, 'run_classic_each.exs', Dst),
+    copy_file(Src, Dst),
+    absolute_file_name(ProjectDir, AbsProjectDir),
+    append(['run_classic_each.exs', 'WamElixirClassic', PredKey], Args, ProcArgs),
+    setup_call_cleanup(
+        process_create(path(elixir), ProcArgs,
+                       [cwd(AbsProjectDir), stdout(pipe(Out)), stderr(null), process(Pid)]),
+        read_string(Out, _, Text),
+        ( close(Out), process_wait(Pid, _) )),
+    split_string(Text, "\n", " \n", Lines),
+    findall(Arg-Answer,
+            ( member(Line, Lines), split_string(Line, " ", "", [ArgS, Answer]),
+              atom_string(Arg, ArgS) ),
+            Answers).
 
 run_elixir_predicate_args(ProjectDir, PredKey, Args, Output) :-
     absolute_file_name(ProjectDir, AbsProjectDir),
