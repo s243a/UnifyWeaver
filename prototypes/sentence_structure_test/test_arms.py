@@ -7,6 +7,7 @@ import pytest
 
 import arms
 import audit
+import panel
 import score
 
 W = {'anchor': 'india\\b', 'thing': 'tea',
@@ -134,3 +135,12 @@ def test_the_person_must_answer_the_audit_list_exactly(tmp_path):
     (tmp_path / 'audit_items.json').write_text('[0, 1]')
     labels = audit.combine(tmp_path, tmp_path / 'a', tmp_path / 'b', tmp_path / 'p')
     assert labels[0] == 'yes' and labels[2] == 'no'
+
+
+@pytest.mark.parametrize('votes, close, moves, expected', [
+    ('yes yes yes yes', False, True, ('yes', False)), ('yes yes yes yes', True, True, ('yes', True)),
+    ('yes yes yes yes', True, False, ('yes', False)), ('yes yes yes no', False, True, ('yes', True)),
+    ('yes yes yes no', False, False, ('yes', False)), ('yes yes no no', False, False, ('unsure', True)),
+    ('unsure unsure unsure no', False, False, ('unsure', True))])
+def test_which_pairs_the_person_sees(votes, close, moves, expected):
+    assert panel.hard(votes.split(), close, moves) == expected
