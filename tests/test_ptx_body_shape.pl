@@ -257,6 +257,8 @@ test(first_of_several, [forall(member(Clause-Slots, [
         (p(X, N) :- ( hop(X, Y, D), D > 3 -> N = Y ; N = 0 ))-6,
         (p(X, X) :- \+ ( hop(X, _, D), D > 3 ))-6,
         (p(X, X) :- once(( hop(X, Y, _), hop(Y, _, D), D > 3 )))-31,
+        (p(X, X) :- once(( hop(X, Y, _), hop(Y, _, _), Y > 3 )))-11,
+        (p(X, X) :- once(hop(X, Y, Y)))-6,
         (p(X, X) :- once(( two(X, Y), Y > 3 )))-2,
         (p(X, X) :- big(X))-3,
         (p(X, X) :- \+ big(X))-3]))]) :-
@@ -269,6 +271,8 @@ test(one_answer_is_no_search, [forall(member(Clause, [
         (p(X, X) :- hop(X, _, _)),
         (p(X, X) :- \+ hop(X, _, _)),
         (p(X, X) :- two(X, _)),
+        (p(X, Y) :- once(hop(X, Y, _))),
+        (p(X, N) :- ( hop(X, Y, _) -> N = Y ; N = 0 )),
         (p(X, N) :- aggregate_all(count, ( hop(X, _, D), D > 3 ), N))]))]) :-
     search_program(Clause, [], P),
     ptx_body_shape(p/2, P, R),

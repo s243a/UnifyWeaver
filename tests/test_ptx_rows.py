@@ -3801,9 +3801,56 @@ class FirstFactTest(PairCase):
         self.p2(goal, [1, 2], options={"max_items": 31})
         with self.assertRaisesRegex(R.Refused, r"list_items_past_limit\(31,"):
             R.lower([], "p/2", PAIR_FACTS, program_text=self.P2 + goal, options={"max_items": 30})
+        # A key's first fact is no search, whether or not it is used after it
+        # ([dot] on #4638); inside a search it is one slot, not five.
         for free in ("aggregate_all(count, ( hop(X, Y, _), hop(Y, _, D), D > 3 ), N)",
-                     "( hop(X, _, _) -> N = 1 ; N = 0 )"):
+                     "( hop(X, _, _) -> N = 1 ; N = 0 )", "once(hop(X, N, _))",
+                     "( hop(X, _, D) -> N = D ; N = 0 )"):
             self.p2(f"p(X, N) :- {free}.", [1, 2], options={"max_items": 1})
+
+    def test_yes_no_calls_take_their_first_proof(self):
+        # The contract's one exception to a retry in SWI's order ([dot] on
+        # #4638): a rule called with nothing left to bind isn't tried again.
+        # Its second clause is off the grid from X = 2 on.
+        rules = "flag(X) :- X > 0.\nflag(X) :- Y is X * 9000000, Y > 0.\n"
+        for body, want in [
+            ("( flag(X), X > 5 -> N = 1 ; N = 0 )", [0, 0, 0, 1]),
+            (r"( \+ ( flag(X), X > 5 ) -> N = 1 ; N = 0 )", [1, 1, 1, 0]),
+            ("( hop(X, Y, _), flag(Y), Y > 5 -> N = Y ; N = 0 )", [6, 6, 0, 0]),
+            ("( some_flag(X), X > 5 -> N = 1 ; N = 0 ).\nsome_flag(X) :- hop(X, Y, _), flag(Y), Y > 0", [0, 0, 0, 1]),
+        ]:
+            self.assertEqual(self.p2(rules + f"p(X, N) :- {body}.", [1, 2, 3, 6])[0], want, body)
+        # No exception where a later proof may matter: an answer that is used,
+        # an answer after an error, and every proof of an aggregate.
+        off = "check_failed"
+        rules += "value(X, 1) :- X > 0.\nvalue(X, Y) :- Y is X * 9000000.\nvalue(_, 9).\n"
+        for body, want in [
+            ("( value(X, V), V > 5 -> N = V ; N = 0 )", [9000000, off]),
+            ("( value(X, V), V < 5 -> N = V ; N = 0 )", [1, 1]),
+            ("( value(X, V), V =:= 9 -> N = V ; N = 0 )", [9, off]),
+            ("( hop(X, Y, _), value(Y, V), V =:= 9 -> N = Y ; N = 0 )", [off, 1]),
+            ("aggregate_all(count, flag(X), N)", [2, off]),
+            ("( hop(X, _, _), aggregate_all(count, flag(X), C), C > 1 -> N = C ; N = 0 )", [2, off]),
+        ]:
+            text = self.P2 + rules + f"p(X, N) :- {body}.\n"
+            _rp, got, _ = check(self, [], "p/2", PAIR_FACTS, [[1], [2]], program_text=text)
+            self.assertEqual([g["outputs"][0] if g["status"] == "ok" else g["status"] for g in got], want, body)
+        # A helper with one answer: SWI's retry finds its other clause's guard
+        # false, so no error is lost. A bounded recursion as a test is not
+        # walked again past its bound.
+        self.assertEqual(self.p2("one(X, V) :- X > 2, V = 1.\none(X, V) :- X =< 2, V is X * 5000000.\n"
+                                 "p(X, N) :- ( one(X, V), V > 6000000 -> N = V ; N = 0 ).", [1, 2, 3])[0],
+                         [0, 10000000, 0])
+        self.assertEqual(self.p2(":- ptx_bound(above/1, max_depth(1)).\nabove(X) :- X > 0.\n"
+                                 "above(X) :- parent(X, P), above(P).\n"
+                                 "p(X, N) :- ( above(X), X > 5 -> N = 1 ; N = 0 ).", [1, 4, 6])[0], [0, 0, 1])
+
+    def test_deep_tests_compile_once_a_level(self):
+        # A recursive test that needs a search: each level is tried as a
+        # lookup once, not once for each try of the level above.
+        rules = (":- ptx_bound(sour/1, max_depth(24)).\nsour(X) :- parent(X, P), sour(P).\n"
+                 "sour(X) :- hop(X, _, D), D < 0.\n")
+        self.assertEqual(self.p2(rules + "p(X, N) :- ( sour(X) -> N = 1 ; N = 0 ).", [1, 4, 6])[0], [1, 1, 1])
 
     def test_paranoid(self):
         for pred in ("fact_over/4", "clause_over/6", "fact_nested/4", "any_fact/5"):
