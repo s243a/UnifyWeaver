@@ -157,7 +157,7 @@ clause_head(C, H) :-
 % clause_use(+Shapes, +Clause, -Use): a foldl/4 in the clause whose step has
 % to be rewritten. Its list's shape is that of the template of the findall/3
 % in the same clause that builds it. A list that comes from a helper, or that
-% the clause's own predicate is given (§10.11), can have any shape that the
+% the clause's own predicate is given (§10.12), can have any shape that the
 % program builds (Shapes): only the call says which, and that may differ from
 % one call to the next. So there is a rewriting for each of them, and the call
 % picks one by its name. One that no call picks is never looked at, whether or

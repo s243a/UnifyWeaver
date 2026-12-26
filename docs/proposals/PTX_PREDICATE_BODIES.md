@@ -32,6 +32,10 @@ site (§10.5). **Exists.**
 list that a `findall/3` in the same clause built, a head output or not
 (§10.8). **Exists**, on the CPU simulator and a GPU (check 27).
 
+**Lists between predicates (Dec 26):** one helper builds a list and others are
+given it (§10.12). **Exists**, on the CPU simulator; GPU check 31 has not run
+yet.
+
 **Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
 of passes, and weighs a loop inside the kernel **[John]**. The limit
 **exists** (§9.6), with dot's review folded in; GPU checks 15 and 16
@@ -310,7 +314,8 @@ caller's. A call to a predicate whose method is a named kernel (like
 `bsearch`) can't be inlined into a Circuit IR row; it runs as its own launch
 on the same stream before the caller, which reads its output column and
 its status **[dot]**. A row whose callee ended `incomplete`, `bad` or
-`check_failed` keeps that status in the caller. **Proposed.**
+`check_failed` keeps that status in the caller. **Proposed.** A list that a
+helper builds or is given is §10.12.
 
 ## 3. How the shapes map to the existing tiers
 
@@ -1355,12 +1360,12 @@ and aggregates inside a looped site: §10.4 and §10.5.
 liked_list(X, L) :- findall(Y, likes(X, Y, _), L).
 ```
 
-- **Where.** In a clause of the predicate being lowered, never a
-  callee's, with the list a head output declared by
+- **Where.** In a clause of the predicate being lowered, or of a helper that
+  hands the list back to it (§10.12), with the list a head output declared by
   `:- ptx_list_output(PI, Pos, max_length(M))`. The list may occur only
   in the head, in the `findall/3` and as the list argument of a goal that
-  reads it (§10.8 to §10.10): a row has no value for a list, so it can't be unified,
-  compared or passed on. A `findall/3` list that is not in the head stays
+  reads it (§10.8 to §10.10) or an argument of a helper (§10.12): a row has no
+  value for a list, so it can't be unified or compared. A `findall/3` list that is not in the head stays
   in the clause (§10.8). The template is a variable that
   the goal or an earlier goal binds, or an integer, or a flat term of
   those such as `Y-W` (§10.9). Anything else stays
@@ -1635,11 +1640,15 @@ level 1, which is its automatic level here:
   (`M = 4`, `S = 175`): store takes 39% longer than select with all reads
   in the kernel at `R = 262,144` (15.0 against 11.7 ms end to end), but a
   third of its time at `R = 16,384`, so the two cross between those batch
-  sizes. A table with every slot in use (`dense`): 2.4 times longer in the
-  kernel at `R = 262,144` (21.3 against 18.6 ms end to end) and 1.5 times at
-  16,384, with store ahead at 1,024. For repeated large batches of such a
-  workload, benchmark `list_pack(select), list_reads(all)` and keep it if
-  it is faster. There is no automatic choice between them: one GPU and
+  sizes. On this workload, try splitting the batch before select (§10.8): in
+  launches of 16,384 rows the same 262,144 rows took store 2.82 ms and
+  guarded select 9.96 (3.05 and 10.70 ms on the host, submit to finish).
+  Select with all reads took 8.67 ms in one launch in the separate run of
+  Dec 24, and was not in this one. A table with every slot in use (`dense`):
+  2.4 times longer in the kernel at `R = 262,144` (21.3 against 18.6 ms end
+  to end) and 1.5 times at 16,384, with store ahead at 1,024. For repeated
+  large batches of that kind, benchmark `list_pack(select),
+  list_reads(all)` and keep it if it is faster. There is no automatic choice between them: one GPU and
   four workloads don't support a threshold **[dot]**.
 - **What this shows and what it doesn't.** With the guard the store kernel
   at `M = 4` drops to the time of the count control, so for store the
@@ -1728,8 +1737,8 @@ last_like(X, N, D) :-
 - **Refused:** an unbound index (`list_index_unbound`: SWI enumerates the
   list); reading a list that no earlier `findall/3` on the path built
   (`list_not_built_here`), which includes a list bound in only one branch;
-  any other use of the list, such as passing it to a predicate, `L = []` or
-  a second `findall/3` into it (`findall_list_used`). A template with several
+  any other use of the list, such as `L = []` or a second `findall/3` into it
+  (`findall_list_used`). Passing it to a predicate is §10.12. A template with several
   fields and a fold over the elements are §10.9; `member/2` is §10.10.
 - **The program's own predicates win.** A program with its own `length/2`,
   `nth0/3` or `nth1/3`, a fact table say, means that one.
@@ -1769,16 +1778,40 @@ default JIT / JIT level 1:
 - On 32 slots `last` and `span` take at most 0.16 ms more than the count
   for 262,144 rows. That is the observed difference in kernel time, not an
   isolated cost of a read: the kernels return different answers **[dot]**.
-- **Unexplained:** on 175 slots `last` does more work than the count and
-  takes a third of its time in the largest batch, though it is slower at
-  16,384 rows (0.361 against 0.233 ms). The trials rotate and reverse the
-  roles and the quartiles don't overlap, which makes a simple order effect
-  less likely; it doesn't rule one out or show a cause, and it is one
-  process and one compile of each kernel **[dot]**. No method or option is
-  chosen from it. A follow-up would repeat it in separate processes on the
-  same inputs, compare the whole 262,144-row batch with the reference (the
-  check covers the first 16,384), and read the compiled kernels' registers,
-  spills and memory traffic.
+- **On 175 slots the count is the odd one, not `last`.** In one launch of
+  262,144 rows the count and the stored list at `M = 4` read 4 to 11 times
+  more from GPU memory per row than in a launch of 16,384. `last` does not.
+
+**Large batches on a wide table** (e2b1000, same card, Dec 26, three
+processes a kernel, every row checked). Median ms for the same 262,144 rows:
+
+| launches | count | count, level 1 | `last` | list stored, `M = 4` | select (guarded), `M = 4` |
+|---|---:|---:|---:|---:|---:|
+| one | 12.21 | 12.09 | 4.42 | 11.98 | 9.69 |
+| 16 of 16,384 | 2.74 | 2.58 | 4.61 | 2.82 | 9.96 |
+
+- **Where the cells lie has a demonstrated effect.** With 1,500 keys that
+  stand for all fan-outs, the count takes 2.17 ms when their cells lie together
+  and 13.13 ms when the same cells are spread over the table. Rows, answers
+  and machine code are the same in both.
+- **The counters agree.** The count reads 6,968 bytes a row from GPU memory
+  in the large launch, 1,561 in the small one, and 10 with the cells together
+  (7,192 spread). `last` reads about 1,450 at both sizes. The 175 presence
+  columns are 4.2 MB and the L2 cache is 1.5 MB. That supports cache capacity:
+  rows drift apart until they want more columns than the cache holds. The
+  drift itself was not measured.
+- **Average active warps alone can't explain it.** At JIT level 1 the count
+  keeps 7.6 of them on each SM and `last` 7.9, and only the count slows
+  down. Occupancy, scheduling and address translation may still play a part
+  **[dot]**, and why `last` escapes is open.
+- **What to do.** For a repeated large batch over a wide table, try launches
+  of 16,384 to 32,768 rows. Here that makes the count and the stored list
+  about 4 times faster, on the host clock too. It does nothing for `last` or
+  select. One table and one card don't support a threshold, so nothing is
+  chosen automatically **[dot]**.
+
+Numbers and how to repeat it: [Why one large batch is
+slow](../../benchmarks/ptx_findall_trace/README.md#why-one-large-batch-is-slow-on-a-wide-table).
 
 Batches of 1,024 and 16,384, and end-to-end times:
 [results](../../benchmarks/ptx_findall_trace/results/CONSUMERS_TABLES.md).
@@ -2025,10 +2058,8 @@ that number, callees and recursion included, before anything is compiled
 author's word that a larger kernel is meant; `N` is at most 2^24. The ops count towards
 `loop(max_ops(N))` as before. A predicate without them has no such limit.
 
-**Refused here:** a list written in the program (`member(X, [1, 2, 3])`), and
-`once/1` over a table's several facts with no list
-(`once(( hop(X, Y, D), D > 3 ))`), which stays `nondeterministic(hop/3)`. A
-program's own `member/2` or `memberchk/2` wins, as for `length/2`.
+**Refused here:** a list written in the program (`member(X, [1, 2, 3])`). The
+first of a table's facts needs no list: §10.11. A program's own `member/2` or `memberchk/2` wins, as for `length/2`.
 
 Sizes (CPU, `findall_trace.py size --items`, on child facts with a made-up
 distance). `scan` counts the children under 0 straight from the facts; `kept`
@@ -2098,6 +2129,175 @@ relations; sizes; refusals), classifier cases in
 `tests/test_ptx_body_shape.pl`, `list_items_ops` and `list_items_past_limit` in
 `tests/test_ptx_row_lower.pl`, the host hand-off in
 `tests/test_ptx_method_policy.py`; GPU check 29.
+
+### 10.11 The first fact or clause that fits
+
+`once/1`, `\+` and conditions over a goal that may have several answers, with
+no list built first. The scope and the pins are **[dot]**'s.
+
+```prolog
+first_far(X, Y) :- once(( hop(X, Y, D), D > 3 )).
+no_far(X)       :- \+ ( hop(X, _, D), D > 3 ).
+far_or(X, N)    :- ( hop(X, Y, D), D > 3 -> N = Y ; N = 0 ).
+% A rule whose clauses overlap, called as a test.
+near(_, 1).
+near(X, Y)      :- hop(X, Y, D), D > 3.
+has_near(X, K)  :- near(X, Y), Y > K.
+```
+
+**A wrong answer before this.** A rule with overlapping clauses was compiled as
+"the first clause that succeeds" wherever its proofs aren't counted. With
+`two(_, 1). two(_, 5).`, the goal `\+ ( two(X, Y), Y > 3 )` succeeded, and
+`big(X) :- two(X, Y), Y > 3` failed as a test, where SWI goes on to the second
+clause. The oracle made the same mistake, so the tests agreed with each other.
+Both now go on, and the tests of this section compare with plain SWI too.
+
+**When a goal is a search.** A goal with at most one answer is compiled as
+before, and its circuit is unchanged. A goal is a search if one of its own
+calls may have several answers: a table with several facts for the bound
+arguments, a rule whose clauses don't exclude each other (S3's proof), or a
+bounded recursion with an answer at each level. A rule called with nothing left
+to bind is a search over its clauses when a goal in them is. A call with at
+most one answer isn't tried again when a goal after it fails, so an error that
+only the retry would reach is not raised.
+
+- *How it compiles.* It is §10.10's search: the enumeration `aggregate_all/3`
+  uses, in SWI's order of clauses and facts, which the first proof ends. Joins,
+  commitment, errors before and after the one found, `maybe_bound` and what
+  `\+` leaves unbound are as there.
+- *A key's first fact.* Where the goal is one table call, and each argument but
+  the key is a new variable that occurs in the call once, no fact can be turned
+  down. Then only the key's first fact is read, for `once(hop(X, Y, _))` as for
+  the yes/no tests `hop(X, _, _)` and `\+ hop(X, _, _)`. A goal after it, a
+  variable used twice or a bound one makes it a search or another key **[dot]**.
+  The key is checked first in either case, so a bad ID still ends the row.
+- *The facts decide.* A table declared with `max_answers(5)` that holds one
+  fact a key is a lookup, as in an aggregate. That is safe because the facts are
+  part of the kernel: other facts are lowered anew, never put in the tables of a
+  kernel that was built for these **[dot]**.
+
+**Size.** `max_items(N)` (§10.10) bounds these searches too: every slot tried,
+joins included, and every call. A predicate with a search has all its slots
+counted, those of its aggregates as well. One with aggregates alone, or that
+reads only a key's first fact, has no such limit, as before.
+
+**Refused:** several answers with nothing that takes the first
+(`nondeterministic(hop/3)`, `overlapping_clauses(near/2, 1-2)`); a recursive
+call for each fact (`unbounded(PI, fanout(hop/3))`); a table with no declared
+bound (`unbounded(PI)`); and the keys an aggregate can't use, such as a bound
+column that is no ID (write `hop(X, Y, D), D =:= K` for `hop(X, Y, K)`).
+
+Sizes (CPU, a made-up table with `S` facts a key):
+
+| `S` | `( member(Y-D, L), D < 0 -> … )` over a list | the same over the facts | `aggregate_all(count, …)` | a key's first fact |
+|---:|---:|---:|---:|---:|
+| 32 | 496 ops | 401 | 365 | 13 |
+| 175 | 2,641 ops | 2,117 | 1,938 | 13 |
+
+So going to the facts directly saves a fifth of the ops. It has not been timed
+on a GPU, and as in §10.10 a row computes every slot, so finding the first one
+early saves no time.
+
+Tests: `FirstFactTest` in `tests/test_ptx_rows.py` (15 predicates against SWI
+through the oracle; the overlapping clauses, tables with no, one and many
+facts, and random relations against plain SWI as well; a key's first fact; the
+limit; resumed passes; refusals), classifier cases in
+`tests/test_ptx_body_shape.pl`; GPU check 30.
+
+### 10.12 Lists between predicates
+
+One predicate builds a list and others use it. This is S6 (§2) for lists; the
+scope and the pins are **[dot]**'s.
+
+```prolog
+nbrs(X, L)  :- findall(Y-D, hop(X, Y, D), L).          % builds it
+tot(L, T)   :- foldl(add, L, 0, T).                    % are given it
+siz(L, N)   :- length(L, N).
+up_down(X, T, N) :- nbrs(X, L), tot(L, T), siz(L, N).
+
+% Clauses that exclude each other may each build one.
+near_or_liked(K, X, L) :- K > 0,  nbrs(X, L).
+near_or_liked(K, X, L) :- K =< 0, findall(Y-W, likes(X, Y, W), L).
+```
+
+No directive is new, and there is still no list value in a row: the callee is
+inlined, and what goes from one clause to the other is the answers' wires.
+
+**Handing a list to a helper costs no op.** The callee's variable stands for
+the same slots, whatever its name or argument position, so `up_down/3` is the
+same size as with everything in one clause. A helper that only hands on a list
+costs nothing either.
+
+- *In the helper* the list may be used as in the clause that built it: read,
+  folded, tried item by item, put in a step's closure, or handed on. The
+  argument is one new variable in the head. `len([], 0)` and `len([_|T], N)`
+  are patterns on a list, and are refused (`list_argument_pattern`).
+- *One helper, several shapes.* `siz/2` may be given a list of `Y-D` in one
+  call and of integers in another. A fold's step is rewritten (§10.9) for the
+  shapes that the program builds, and each call takes the one that its own list
+  has. A shape that a step can't take is an error only at a call with such a
+  list **[dot]**.
+
+**A list from a helper** is one of the caller's lists from then on, with the
+ID status that each answer had.
+
+- *Clauses, and the branches of an if-then-else,* may each build the list if
+  they exclude each other by the classifier's proof (S3). The result is one
+  clause's slots after the other's, each existing only if its clause is the one
+  that succeeded. That is one more op a slot, and a list's slots are the
+  **sum** of the clauses' slots, not the largest: a row computes them all. The
+  classifier and the lowering charge that sum. All must have one shape, in
+  every clause and in both branches.
+- *Clauses that overlap* are refused where one answer is wanted. In Prolog they
+  are two answers, each a list, and not one longer list, equal ones too
+  **[dot]**. Inside `findall/3` or `aggregate_all/3` each list is kept by
+  itself, as a proof of its own.
+- *Two calls of one helper are two lists.* The reads of the table are done
+  again. Build the list once and hand it down.
+- *A list output of the row* may come from a helper, with `ptx_list_output/3`
+  for the row's own predicate. The width is checked where the helper returns:
+  more than `M` answers make the row `incomplete` before any goal after the
+  call, as in §10.4. A helper's own `ptx_list_output/3` counts only when the
+  helper is itself the row's predicate, since elsewhere it has no columns
+  **[dot]**.
+- *What comes first.* The `findall/3` ends in the helper, before any reader
+  starts, so an error in its last answer wins over a reader that fails.
+
+**Size.** Slots add up clause by clause and call by call, so `max_items(N)`
+(§10.10) bounds a predicate whose helpers pass lists, before anything is
+compiled **[dot]**. One that builds and uses its lists in one clause has no
+such limit, as before.
+
+**Refused:**
+
+| what | reason |
+|---|---|
+| a head pattern on a list, `len([], 0)` | `list_argument_pattern(_)` |
+| a clause of the helper that gives something else, or another shape | `list_output_not_a_list_in_every_clause(PI, Pos)` |
+| a list from one branch only, or two shapes | `list_not_in_both_branches(V)`, or `maybe_bound(V)` with no else-list |
+| a list out of `\+`, or out of a goal that is searched for its first proof | `list_not_built_here(_)` |
+| a list compared, unified with another, or used as a value | `findall_list_used(_)`, `findall_list_not_fresh` |
+| a list as the result of a fold | `fold_result_is_a_list(PI)` |
+| a list into or out of a recursion | `list_through_recursion(PI)` |
+
+The last one is a follow-up: lists carried by a recursive call. A list may be
+built, handed to helpers and read before the recursive call, in a looped site
+too, as long as the call itself doesn't carry it.
+
+Sizes (IR ops on a CPU; made-up tables with `S` facts a key; the list is
+counted and its distances summed):
+
+| `S` | all in one clause | one helper builds, two read | built again for each reader | two exclusive clauses build |
+|---:|---:|---:|---:|---:|
+| 32 | 458 | 458 | 656 | 985 |
+| 175 | 2,460 | 2,460 | 3,516 | 5,275 |
+
+Tests: `HelperListTest` in `tests/test_ptx_rows.py` (25 predicates against SWI
+through the oracle, and a sample against plain SWI; one helper with two shapes;
+exclusive clauses and branches that are empty, fail after building or raise;
+list outputs column by column with each packing; error order; resumed passes;
+random relations; sizes and the limit; refusals), classifier cases in
+`tests/test_ptx_body_shape.pl`; GPU check 31.
 
 ## 11. An in-kernel loop
 

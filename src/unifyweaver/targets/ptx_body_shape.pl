@@ -85,7 +85,7 @@
 %       findall(max_length(M), slots(N), Labels)   a list output (§10.4)
 %       findall(local, slots(N), Labels)   a list the clause keeps (§10.8)
 %       findall(returned, slots(N), Labels)   a list a helper hands to its
-%       caller (§10.11)
+%       caller (§10.12)
 %       list_length   list_nth(0|1)   a read of either (§10.8)
 %       list_fold(slots(N), Labels)   foldl/4 over either (§10.9): the
 %       step's labels, run once per slot
@@ -97,7 +97,9 @@
     ptx_body_shape/3,          % +Name/Arity, +Program, -Report
     ptx_body_shape_file/4,     % +File, +Directives, +Name/Arity, -Report
     ptx_body_shape_print/1,    % +Report
-    shape_reason_tier/2        % +Reason, -Tier
+    shape_reason_tier/2,       % +Reason, -Tier
+    ptx_shape_context/2,       % +Program, -Context
+    ptx_clauses_overlap/4      % +Context, +Name/Arity, +Mode, -Overlap
 ]).
 
 :- use_module(library(lists)).
@@ -175,6 +177,18 @@ top_verdict(pred(_, _, Kind, How, _, _, _, _, _, _), Verdict, Det) :-
 
 % ---------------------------------------------------------------------------
 % Program context
+
+%% ptx_shape_context(+Program, -Context)
+%  Program read once, for ptx_clauses_overlap/4.
+ptx_shape_context(Program, Ctx) :- build_ctx(Program, Ctx).
+
+%% ptx_clauses_overlap(+Context, +PI, +Mode, -Overlap)
+%  Overlap is none when every two clauses of PI exclude each other in Mode (a
+%  list of + and -), else I-J, the first two that are not shown to. The proof
+%  is the classifier's own (S3), so its obligations hold here too.
+ptx_clauses_overlap(Ctx, PI, Mode, Overlap) :-
+    pred_clauses(Ctx, PI, Cls),
+    once(exclusive_all(Mode, Ctx, Cls, _, _, Overlap)).
 
 build_ctx(Program, Ctx) :-
     foldl(add_item, Program,
@@ -300,8 +314,8 @@ ground_fact(H-B) :- B == true, ground(H).
 %   Work: work(N, Items). N bounds the slots one call goes over: each fact
 %         slot, list item and call, as often as the proofs before it reach it.
 %         Items is true when a list's items are among them (member/2, §10.10)
-%         or when a list goes from one predicate to another (§10.11)
-%   Lists: Pos-list(Shape, Slots) for each output that is a list (§10.11)
+%         or when a list goes from one predicate to another (§10.12)
+%   Lists: Pos-list(Shape, Slots) for each output that is a list (§10.12)
 %
 % Ctx.list_args holds the same pairs for the inputs that are lists: a call
 % is classified for the shape and the slots of the lists it hands on.
@@ -420,7 +434,7 @@ classify_rules(PI, Mode, Cx, Ctx, Stack, Cls, Pred) :-
     Pred = pred(PI, Mode, Kind, How, Clauses, Obls, Hints, Callees, Work, Lists).
 
 % list_outputs(+PI, +Mode, +ClauseResults, -Lists, -Refused): the outputs
-% that are lists (note §10.11), Pos-list(Shape, Slots). Such an output is a
+% that are lists (note §10.12), Pos-list(Shape, Slots). Such an output is a
 % list of one shape in every clause; its slots are those of all the clauses,
 % one after the other. Refused is why not, or none.
 list_outputs(PI, Mode, CRs, Lists, R) :-
@@ -657,7 +671,7 @@ head_in(H, Env, St0, St, Labels, OutArgs) :-
     reverse(Labels0, Labels),
     reverse(OutArgs0, OutArgs).
 
-% An input that is a list (§10.11) is a variable of the head, met there once
+% An input that is a list (§10.12) is a variable of the head, met there once
 % as an input, and its uses in the clause are those of any list.
 head_arg(Env, P, (+)-A, St0-L-O, St-L-O) :-
     Env = env(_, _, Ctx, _),
@@ -694,7 +708,7 @@ output_arg(St, A, L, [bind(How)|L]) :-
 
 % ---------------------------------------------------------------------------
 % Bodies. Cx is det (one answer per row) or agg (inside an aggregate or a
-% negation: a bounded enumeration is allowed).
+% search for a first proof: a bounded enumeration is allowed).
 
 body(G, _, _, Cx, St0, _, _) :-
     Cx \== agg, maybe_bound(G, St0, V), !,
@@ -737,22 +751,16 @@ goal((C -> T), Env, Counts, Cx, St0, St, [if_then_else(LC, LT, LE)]) :- !,
     if_then_else(C, T, fail, Env, Counts, Cx, St0, St, LC, LT, LE).
 goal((_ ; _), _, _, _, _, _, _) :- !, refuse(disjunction).
 goal((\+ G), Env, Counts, Cx, St0, St, [negation(L)]) :- !,
-    incoming_bound(G, Env, Cx, St0),
-    first_proof(G, Env, Counts, test, St0, SG, L),
-    finite(SG.size),
+    first_proof(G, Env, Counts, Cx, St0, SG, L),
     St1 = St0.put(slots, St0.slots * SG.slots),
     merge_extras(SG, St1, St).
 goal(!, _, _, _, _, _, _) :- !, refuse(cut).
 goal(fail, _, _, _, St, St, [fail]) :- !.
 goal(false, _, _, _, St, St, [fail]) :- !.
-goal(once(G), Env, Counts, Cx, St0, St, L) :-
-    searches(G, Env), !,
-    incoming_bound(G, Env, Cx, St0),
-    first_proof(G, Env, Counts, det, St0, SG, L),
+goal(once(G), Env, Counts, Cx, St0, St, L) :- !,
+    first_proof(G, Env, Counts, Cx, St0, SG, L),
     Slots is St0.slots * SG.slots,
     merge_extras(SG, St0.put(_{slots:Slots, bound:SG.bound, maybe:SG.maybe, lists:SG.lists}), St).
-goal(once(G), Env, Counts, _, St0, St, L) :- !,
-    body(G, Env, Counts, det, St0, St, L).
 goal(X is E, _, _, _, St0, St, [L]) :- !,
     arith_prims(E, St0, Ps),
     (   var(X), \+ is_bound(X, St0)
@@ -868,7 +876,7 @@ user_pred(Ctx, PI) :-
 %   max_length(M)  a list output (note §10.4): L is an output of the predicate
 %                  asked about, in its own clause, declared with
 %                  `:- ptx_list_output(PI, Pos, max_length(M))`;
-%   returned       an output of a helper's clause (§10.11). It is the
+%   returned       an output of a helper's clause (§10.12). It is the
 %                  caller's list then; it has no columns, so no declaration
 %                  and no maximum, whatever the helper has when it is asked
 %                  about itself;
@@ -971,23 +979,36 @@ member_each(PI, Es, N, St0, St) :-
 searches(G, env(_, _, Ctx, _)) :-
     ptx_member_search(G), \+ user_pred(Ctx, member/2).
 
-% incoming_bound(+G, +Env, +Cx, +St): a search is an enumeration, where
-% maybe_bound/3 isn't asked, but what an if-then-else before it may have bound
-% comes from outside it. So that is asked here, for the whole goal ([dot] on
-% #4627).
-incoming_bound(G, Env, Cx, St) :-
-    (   Cx \== agg, searches(G, Env), mentions_maybe(G, St, V)
-    ->  refuse(maybe_bound(V))
-    ;   true
+% first_proof(+G, +Env, +Counts, +Cx, +St0, -SG, -Labels): the goal of once/1,
+% of \+ or of a condition (Cx is the context around it), of which only the
+% first proof matters. One with at most one answer is a body like any other.
+% One that tries a list's items (searches/2), or that is refused because a
+% call in it may have several answers, is a search: an enumeration that stops
+% at its first proof (notes §10.10, §10.11).
+first_proof(G, Env, Counts, Cx, St0, SG, L) :-
+    (   searches(G, Env)
+    ->  search(G, Env, Counts, Cx, St0, SG, L)
+    ;   catch(( sub_body(G, Env, Counts, det, St0, SG0, L0), How = one ),
+              shape_refused(R, W), How = refused(R, W)),
+        (   How == one -> SG = SG0, L = L0
+        ;   several_answers(R) -> search(G, Env, Counts, Cx, St0, SG, L)
+        ;   throw(shape_refused(R, W))
+        )
     ).
 
-% first_proof(+G, +Env, +Counts, +Cx, +St0, -SG, -Labels): the goal of once/1,
-% of \+ or of a condition, of which only the first proof matters. One that
-% tries a list's items (searches/2) is an enumeration that stops there (note
-% §10.10): several proofs are fine, but not a recursion for each of them, and
-% a list built in it can't be read after it. Any other has at most one answer.
-first_proof(G, Env, Counts, _, St0, SG, L) :-
-    searches(G, Env), !,
+% several_answers(?Reason): what a goal with more than one answer is refused
+% for where only one is allowed.
+several_answers(nondeterministic(_)).
+several_answers(overlapping_clauses(_, _)).
+
+% search(...): several proofs are fine, but not a recursion for each of them,
+% and a list built in the search can't be read after it.
+%
+% An enumeration doesn't ask maybe_bound/3, but what an if-then-else before
+% the search may have bound comes from outside it. So that is asked here, for
+% the whole goal ([dot] on #4627).
+search(G, Env, Counts, Cx, St0, SG, L) :-
+    (   Cx \== agg, mentions_maybe(G, St0, V) -> refuse(maybe_bound(V)) ; true ),
     sub_body(G, Env, Counts, agg, St0, SG0, L),
     finite(SG0.size),
     (   SG0.rec > St0.rec, SG0.fanout \== none
@@ -997,9 +1018,7 @@ first_proof(G, Env, Counts, _, St0, SG, L) :-
     length(SG0.lists, NL1), length(St0.lists, NL0), New is NL1 - NL0,
     length(Built, New), append(Built, _, SG0.lists),
     maplist(list_gone, Built, Gone), append(Gone, St0.lists, Ls),
-    SG = SG0.put(_{size:1, fanout:St0.fanout, why:St0.why, lists:Ls}).
-first_proof(G, Env, Counts, Cx, St0, SG, L) :-
-    sub_body(G, Env, Counts, Cx, St0, SG, L).
+    SG = SG0.put(_{size:1, fanout:St0.fanout, why:St0.why, lists:Ls, items:true}).
 
 list_gone(list(L, _, _), list(L, gone, 0)).
 
@@ -1122,8 +1141,7 @@ add_work(N, Calls, St0, St) :-
     ).
 
 if_then_else(C, T, E, Env, Counts, Cx, St0, St, LC, LT, LE) :-
-    incoming_bound(C, Env, Cx, St0),
-    first_proof(C, Env, Counts, det, St0, SC, LC),
+    first_proof(C, Env, Counts, Cx, St0, SC, LC),
     sub_body(T, Env, Counts, Cx, SC, ST, LT),
     sub_body(E, Env, Counts, Cx, St0.put(rec, SC.rec), SE, LE),
     % A branch that ends in fail says nothing about what comes after.
@@ -1153,7 +1171,7 @@ in_vars(Vs, V) :- var_in(V, Vs).
 
 % branch_list(+Then, +Else, +StThen, +StElse, +V, ...): V is bound after an
 % if-then-else. It is a list there when each branch that can succeed has bound
-% it to one, all of one shape (§10.11); its slots are those of both.
+% it to one, all of one shape (§10.12); its slots are those of both.
 branch_list(T, E, ST, SE, V, Ls0, Ls) :-
     (   ends_in_fail(E) -> branch_value(V, ST, A), B = none, One = true
     ;   ends_in_fail(T) -> branch_value(V, SE, A), B = none, One = true
@@ -1237,14 +1255,17 @@ call_goal(G, Callee, Env, Counts, Cx, St0, St, Labels) :-
         mode_head(Callee, CMode, MH),
         add_callee(callee(Callee, MH, named, prior_launch, []), St1, St),
         Labels = [call(Callee, prior_launch)]
-    ;   ( IsTest == true -> CCx = test ; CCx = Cx ),
-        classify_pred(Callee, CMode, TMode, CCx, Ctx.put(list_args, ListArgs), Stack, Pred),
+    ;   CCtx = Ctx.put(list_args, ListArgs),
+        (   IsTest == true
+        ->  classify_test(Callee, CMode, TMode, CCtx, Stack, Pred)
+        ;   classify_pred(Callee, CMode, TMode, Cx, CCtx, Stack, Pred)
+        ),
         Pred = pred(_, _, Kind, How, Clauses, PObls, PHints, PCallees, work(PWork, PItems), ListOuts),
         (   Kind = refused(R) -> throw(shape_refused(R, none)) ; true ),
         call_weight(Kind, IsTest, Cx, Weight, SizeMul, Tag),
         add_work(PWork, St0, StW),
         % A predicate whose helpers pass lists is under max_items(N) too: what
-        % they go over multiplies from call to call (§10.11, [dot]).
+        % they go over multiplies from call to call (§10.12, [dot]).
         (   ( PItems == true ; ListArgs \== [] ; ListOuts \== [] ) -> Items = true
         ;   Items = St0.items
         ),
@@ -1279,7 +1300,7 @@ call_goal(G, Callee, Env, Counts, Cx, St0, St, Labels) :-
     ).
 
 % call_lists(+Args, +Pos, +Callee, +St, -ListArgs): the arguments that are
-% lists here (§10.11), Pos-list(Shape, Slots) in order.
+% lists here (§10.12), Pos-list(Shape, Slots) in order.
 call_lists([], _, _, _, []).
 call_lists([A|As], P, Callee, St, Ls) :-
     P1 is P + 1,
@@ -1302,6 +1323,22 @@ returned_list(ListOuts, Env, Callee, Cx, AM, A, P-St0, P1-St) :-
 list_mode(ListArgs, M0, M, P, P1) :-
     P1 is P + 1,
     ( memberchk(P-list(Shape, _), ListArgs) -> M = list(Shape) ; M = M0 ).
+
+% classify_test(...): a call with nothing left to bind, whose proofs no one
+% counts. Its rules are classified as they are elsewhere. When that fails
+% because a goal in them may have several answers, the call is a search for
+% its first proof (note §10.11): every clause and every answer may be tried.
+% So is one of a recursion that may have several answers: each level's call
+% of the next one has outputs, whether or not the first one's are read.
+classify_test(PI, Mode, TMode, Ctx, Stack, Pred) :-
+    classify_pred(PI, Mode, TMode, det, Ctx, Stack, Pred0),
+    Pred0 = pred(_, _, Kind, How, _, _, _, _, _, _),
+    (   ( Kind = refused(R), several_answers(R) ; How = walk(enumerate(_)) )
+    ->  classify_pred(PI, Mode, TMode, agg, Ctx, Stack,
+                      pred(PI, Mode, Kind1, How1, Cls, Obls, Hints, Callees, work(N, _), Ls)),
+        Pred = pred(PI, Mode, Kind1, How1, Cls, Obls, Hints, Callees, work(N, true), Ls)
+    ;   Pred = Pred0
+    ).
 
 % call_weight(+Kind, +IsTest, +Cx, -Weight, -SizeMultiplier, -Tag)
 call_weight(test(C), _, _, C, 1, test).

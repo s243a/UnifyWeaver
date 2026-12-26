@@ -42,7 +42,7 @@ compares every row with SWI-Prolog (``ptx_row_oracle.pl``): the answer,
 * lists that stay in the row (notes §10.8 to §10.10): ``length/2``, ``nth0/3``
   and ``nth1/3``, lists of flat terms such as ``Y-D``, ``foldl/4``, and
   ``member/2`` and ``memberchk/2`` (note §10.10);
-* lists passed between predicates (note §10.11): a helper that builds one, one
+* lists passed between predicates (note §10.12): a helper that builds one, one
   that is given one, clauses and branches that each build one;
 * the PTX assembles with ``ptxas`` (when available).
 
@@ -3599,8 +3599,6 @@ p(X, S) :-
              "length(K, N).", "list_not_built_here(length/2)"),
             (":- ptx_list_output(p/2, 2, max_length(5)).\np(X, K) :- " + lst +
              "once(( member(Y-_, L), Y > 1, findall(Z, hop(Y, Z, _), K) )).", "findall_not_in_top_clause"),
-            # Several answers of a table, with no list: as before.
-            ("p(X, Y) :- once(( hop(X, Y, D), D > 3 )).", "nondeterministic(hop/3)"),
             # A variable twice in the clause is not a yes/no test.
             ("p(X, N) :- " + lst + "member(V-V, L), N = 1.", "nondeterministic(member/2)"),
             ("p(X, N) :- " + lst + "member(_Y-D, L), N = D.", "nondeterministic(member/2)"),
@@ -3617,7 +3615,255 @@ p(X, S) :-
         ])
 
 
-# Lists between predicates (note §10.11), on PAIRS' tables: nbrs/2 and kids/2
+# The first fact or clause that fits (note §10.11): a goal with several
+# answers under once/1, \+ or a condition, and in a rule called as a test.
+SEARCHES = ITEMS + r"""
+:- mode(fact_over(+, +, -, -)).
+:- ptx_id_inputs(fact_over/4, [1]).
+fact_over(X, K, Y, D) :- once(( hop(X, Y, D), D > K )).
+:- mode(fact_or(+, +, -)).
+:- ptx_id_inputs(fact_or/3, [1]).
+fact_or(X, K, Y) :- ( hop(X, Y0, D), D > K -> Y = Y0 ; Y = -1 ).
+:- mode(no_fact_over(+, +, -)).
+:- ptx_id_inputs(no_fact_over/3, [1]).
+no_fact_over(X, K, Y) :- \+ ( hop(X, Y, D), D > K ), Y = 7.
+% Committed: a then-branch that fails tries no other fact, nor the else.
+:- mode(fact_then(+, +, -)).
+:- ptx_id_inputs(fact_then/3, [1]).
+fact_then(X, K, Y) :- ( hop(X, Y0, D), D > 0 -> D < K, Y = Y0 ; Y = -1 ).
+% The first fact of a key, whatever it is, and whether there is one.
+:- mode(any_fact(+, -, -, -, -)).
+:- ptx_id_inputs(any_fact/5, [1]).
+any_fact(X, Y, N, T, S) :-
+    ( once(hop(X, Y0, _)) -> Y = Y0 ; Y = 0 ), ( hop(X, _, _) -> N = 1 ; N = 0 ),
+    ( \+ hop(X, _, _) -> T = 1 ; T = 0 ), ( once(hop(X, _, S0)), S0 > 3 -> S = S0 ; S = -99 ).
+% Not the first fact: a variable twice, one that is bound, a goal after it.
+:- mode(which_fact(+, +, -, -, -, -)).
+:- ptx_id_inputs(which_fact/6, [1]).
+which_fact(X, K, A, B, C, E) :-
+    ( once(hop(X, Y, Y)) -> A = Y ; A = 0 ), ( \+ hop(X, V, V) -> B = 1 ; B = 0 ),
+    ( hop(X, Y2, D2), D2 =:= K -> C = Y2 ; C = 0 ), ( once(( hop(X, Y3, _), Y3 > K )) -> E = Y3 ; E = 0 ).
+% Two tables, joined: facts in the order SWI tries them.
+:- mode(fact_join(+, +, -, -, -)).
+:- ptx_id_inputs(fact_join/5, [1]).
+fact_join(X, K, Y, Z, W) :- once(( hop(X, Y, _), likes(Y, Z, W), W >= K, \+ hop(Y, Z, _) )).
+% Rules whose clauses overlap, as a helper with an answer and as a test.
+near(_, 1).
+near(X, Y) :- hop(X, Y, D), D > 3.
+near(X, Y) :- X > 2, likes(X, Y, _).
+has_near(X, K) :- near(X, Y), Y > K.
+:- mode(clause_over(+, +, -, -, -, -)).
+:- ptx_id_inputs(clause_over/6, [1]).
+clause_over(X, K, A, B, C, N) :-
+    ( near(X, Y), Y > K -> A = Y ; A = 0 ), ( \+ ( near(X, Z), Z > K ) -> B = 1 ; B = 0 ),
+    ( has_near(X, K) -> C = 1 ; C = 0 ), aggregate_all(count, ( hop(X, V, _), \+ has_near(V, K) ), N).
+:- mode(plain_test(+, +)).
+:- ptx_id_inputs(plain_test/2, [1]).
+plain_test(X, K) :- has_near(X, K), \+ has_near(X, 5).
+% A bounded recursion with an answer at each level is searched level by level.
+:- mode(first_up(+, +, -)).
+:- ptx_id_inputs(first_up/3, [1]).
+first_up(X, K, A) :- ( anc2(X, A0), A0 =< K -> A = A0 ; A = 0 ).
+% The one found is an ID; errors before it end the row, later ones don't run.
+:- mode(fact_deep(+, +, -)).
+:- ptx_id_inputs(fact_deep/3, [1]).
+fact_deep(X, K, P) :- once(( hop(X, Y, _), ups(Y, N), N >= K )), ( parent(Y, P0) -> P = P0 ; P = 0 ).
+:- mode(fact_off(+, +, -)).
+:- ptx_id_inputs(fact_off/3, [1]).
+fact_off(X, K, T) :- ( hop(X, _, D), D * 2000000 > K -> T = 1 ; T = 0 ).
+% Branches inside the search, and searches inside searches and enumerations.
+:- mode(fact_branch(+, +, -)).
+:- ptx_id_inputs(fact_branch/3, [1]).
+fact_branch(X, K, V) :- once(( hop(X, Y, D), ( D > K -> V = Y ; D < 0, V is D * 10 ) )).
+:- mode(fact_nested(+, +, -, -)).
+:- ptx_id_inputs(fact_nested/4, [1]).
+fact_nested(X, K, Y, N) :-
+    ( hop(X, Y0, _), once(( hop(Y0, Z, D), D >= K )), Z =\= X -> Y = Y0 ; Y = 0 ),
+    findall(Z1, ( hop(X, V, _), once(( hop(V, Z1, D1), D1 > K )) ), L), length(L, N).
+% In the clauses of a recursion that may be resumed.
+:- ptx_bound(climb_far/2, max_depth(4)).
+:- mode(climb_far(+, -)).
+:- ptx_id_inputs(climb_far/2, [1]).
+climb_far(X, N) :-
+    ( root(X) -> N = 0
+    ; ( hop(X, _, D), D > 8 -> D < 10 ; true ), \+ ( hop(X, Y, D1), Y > 5, D1 < 0 ),
+      parent(X, P), climb_far(P, N0), N is N0 + 1 ).
+"""
+SEARCH_CASES = {
+    "fact_over/4": _XKS, "fact_or/3": _XKS, "no_fact_over/3": _XKS, "fact_then/3": _XKS,
+    "any_fact/5": _XS, "which_fact/6": _XKS, "fact_join/5": _XKS, "clause_over/6": _XKS,
+    "plain_test/2": _XKS, "first_up/3": _XKS, "fact_deep/3": _XKS,
+    "fact_off/3": [[x, k] for x in AGG_IDS for k in (0, 7999999, 10000000, 16000000)],
+    "fact_branch/3": _XKS, "fact_nested/4": _XKS, "climb_far/2": _XS,
+}
+
+
+def search_lower(pred, options=None):
+    return R.lower([], pred, PAIR_FACTS, program_text=SEARCHES, options=options)
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class FirstFactTest(PairCase):
+    """Note §10.11: the first fact, or clause, that fits."""
+
+    P2 = PAIRS + ":- mode(p(+, -)).\n:- ptx_id_inputs(p/2, [1]).\n"
+
+    def run_pred(self, predicate, rows, options=None):
+        return check(self, [], predicate, PAIR_FACTS, rows, program_text=SEARCHES, options=options)
+
+    def p2(self, clauses, xs, facts=PAIR_FACTS, options=None):
+        """p/2's answers on the row kernel and its export, checked against
+        the oracle and against plain SWI on the author's text."""
+        text = self.P2 + clauses + "\n"
+        rp, got, _ = check(self, [], "p/2", facts, [[x] for x in xs], program_text=text, options=options)
+        got = [g["outputs"][0] if g["status"] == "ok" else g["status"] for g in got]
+        self.assertEqual([str(g) for g in got], swi_direct(text, facts, *[f"p({x}, O)" for x in xs]), clauses)
+        return got, rp.export
+
+    def test_against_swi(self):
+        for pred, rows in SEARCH_CASES.items():
+            self.run_pred(pred, rows)
+
+    def test_values(self):
+        # X = 1's facts: 2-5, 3-(-2), 4-4, 5-(-2), 6-9; X = 4 has none.
+        self.assertEqual(self.answers("fact_over/4", [[1, 3], [1, 5], [1, 9], [2, 0], [4, 0]]),
+                         [[2, 5], [6, 9], "fail", [6, 3], "fail"])
+        self.assertEqual(self.answers("fact_or/3", [[1, 5], [1, 9], [4, 0]]), [[6], [-1], [-1]])
+        self.assertEqual(self.answers("no_fact_over/3", [[1, 9], [1, 0], [4, 0]]), [[7], "fail", [7]])
+        self.assertEqual(self.answers("fact_then/3", [[1, 5], [1, 9], [4, 0]]), ["fail", [2], [-1]])
+        self.assertEqual(self.answers("any_fact/5", [[1], [2], [4]]),
+                         [[2, 1, 0, 5], [1, 1, 0, -99], [0, 0, 1, -99]])
+        self.assertEqual(self.answers("first_up/3", [[2, 1], [2, 2], [3, 0]]), [[1], [2], [0]])
+        # 9 * 2,000,000 is off the grid; 5's fits before it, or it is reached.
+        self.assertEqual(self.answers("fact_off/3", [[1, 7999999], [1, 10000000], [6, 0]]),
+                         [[1], "check_failed", "check_failed"])
+        # Node 4 is past ups/2's bound: found before it, or not.
+        self.assertEqual(self.answers("fact_deep/3", [[1, 1], [1, 2], [1, 3]]), [[1], [2], "incomplete"])
+
+    def test_a_later_clause(self):
+        # A rule with overlapping clauses used to stop at its first clause,
+        # here and in the oracle: \+ held where SWI's fails.
+        rules = "ends(_, 1).\nends(_, 5).\nbig(X) :- ends(X, Y), Y > 3.\n"
+        for body, want in [
+            (r"\+ ( ends(X, Y), Y > 3 ), N = 1", "fail"), ("big(X), N = 1", 1), (r"\+ big(X), N = 1", "fail"),
+            ("( big(X) -> N = 1 ; N = 0 )", 1), (r"( \+ \+ big(X) -> N = 1 ; N = 0 )", 1),
+            ("once(( ends(X, N), N > 3 ))", 5), ("once(ends(X, N))", 1),
+            (r"aggregate_all(count, ( hop(X, _, _), \+ big(X) ), N)", 0),
+            ("aggregate_all(count, ( ends(X, Y), Y > 3 ), N)", 1),
+        ]:
+            self.assertEqual(self.p2(rules + f"p(X, N) :- {body}.", [1])[0], [want], body)
+
+    def test_records(self):
+        # None, one and many facts; equal facts; fewer than declared; the
+        # first, the last or no fact fits.
+        goals = ["once(( hop(X, Y, D), D > 3 )), N is Y * 10 + D", "once(hop(X, N, _))",
+                 r"( \+ hop(X, _, _) -> N = 1 ; N = 0 )", "( hop(X, Y, D), D < 0 -> N = Y ; N = 0 )",
+                 "( hop(X, N0, N0) -> N = N0 ; N = 0 )",
+                 # The first fact's own table is not the one a search or a lookup reads.
+                 "hop(X, _, _), once(( hop(X, N, D), D < 4 ))"]
+        other = "root(1). parent(2, 1). likes(1, 1, 1). bigw(1, 1). hop(6, 6, 6). "
+        for facts in ("", "hop(1, 2, 4).", "hop(1, 2, 4). hop(1, 2, 4).",
+                      "hop(1, 3, 0). hop(1, 3, 3). hop(1, 2, -1). hop(1, 5, 9).",
+                      "hop(1, 2, 4). hop(1, 3, 0). hop(1, 4, 4)."):
+            for goal in goals:
+                self.p2(f"p(X, N) :- {goal}.", [1, 2, 6], other + facts)
+        # A bad ID is still the row's error, though only a fact's presence is asked.
+        _rp, got, _ = self.run_pred("any_fact/5", [[0], [7], [1]])
+        self.assertEqual([g["bad"] for g in got], [1, 1, 0])
+
+    def test_first_fact_alone(self):
+        # Nothing can turn the key's first fact down, so that is all it reads.
+        def lowered(goal, facts=PAIR_FACTS):
+            case = self.p2(f"p(X, N) :- {goal}.", [1, 2, 4], facts)[1]["case"]
+            return len(case["ops"]), sorted(t for t in case["state0"]["tables"] if "hop" in t)
+        ops, first = lowered("once(hop(X, N, _))")
+        self.assertEqual(first, [f"t_hop_3_k1_first_{c}" for c in ("c2", "c3", "present")])
+        self.assertLess(ops, 20)
+        for goal in ("hop(X, _, _), N = 1", "( hop(X, _, _) -> N = 1 ; N = 0 )", r"\+ hop(X, _, _), N = 1"):
+            self.assertEqual(lowered(goal)[1], first, goal)
+        for goal in ("once(( hop(X, N, _), N > 0 ))", "once(hop(X, N, N))", "once(( hop(X, N, _), true ))",
+                     r"( \+ hop(X, V, V) -> N = 1 ; N = 0 )", "V = 2, once(hop(X, V, N))"):
+            self.assertNotIn(first[0], lowered(goal)[1], goal)
+        # Facts with one answer a key are a lookup, whatever was declared. They
+        # are part of the kernel: other facts are lowered anew ([dot]).
+        one = "root(1). parent(2, 1). likes(1, 1, 1). bigw(1, 1). hop(1, 2, 4). hop(2, 3, 1)."
+        goal = "once(( hop(X, N, D), D > 3 ))"
+        self.assertEqual(lowered(goal, one)[1], [f"t_hop_3_k1_{c}" for c in ("c2", "c3", "present")])
+        self.assertIn("t_hop_3_k1_s2_present", lowered(goal, one + " hop(1, 3, 9). hop(2, 4, 9).")[1])
+
+    def test_limit(self):
+        # max_items(N) covers these searches; an aggregate alone has no limit.
+        goal = "p(X, N) :- once(( hop(X, Y, _), hop(Y, N, D), D > 3 ))."
+        self.p2(goal, [1, 2], options={"max_items": 31})
+        with self.assertRaisesRegex(R.Refused, r"list_items_past_limit\(31,"):
+            R.lower([], "p/2", PAIR_FACTS, program_text=self.P2 + goal, options={"max_items": 30})
+        for free in ("aggregate_all(count, ( hop(X, Y, _), hop(Y, _, D), D > 3 ), N)",
+                     "( hop(X, _, _) -> N = 1 ; N = 0 )"):
+            self.p2(f"p(X, N) :- {free}.", [1, 2], options={"max_items": 1})
+
+    def test_paranoid(self):
+        for pred in ("fact_over/4", "clause_over/6", "fact_nested/4", "any_fact/5"):
+            rows = SEARCH_CASES[pred]
+            e = search_lower(pred)
+            self.assertEqual(R.RowPredicate(e, paranoid=True).run_cpu(rows), R.RowPredicate(e).run_cpu(rows), pred)
+
+    def test_looped_passes(self):
+        for options in ({"passes": 2}, {"passes": 5}, {"passes": 2, "in_kernel": True}):
+            rp, got, _ = self.run_pred("climb_far/2", _XS, options)
+            self.assertTrue(rp.export["loop"]["sites"][0]["resumed"], options)
+            self.assertEqual([g["outputs"] for g in got[2:6]], [[0], [1], [2], [3]])
+
+    def test_random_searches(self):
+        rng = random.Random(1229)
+        n = 5
+        for seed in range(3):
+            facts = [f"r({x}, {rng.randint(1, n)}, {rng.choice([0, 1, -3, 4, 4, 9, M, -M])})."
+                     for x in range(1, n + 1) for _ in range(rng.choice([0, 1, 3, 5]))]
+            rng.shuffle(facts)
+            text = f"""
+:- ptx_id_domain({n}).
+:- ptx_table(r/3, [max_answers(5), ids([2])]).
+:- mode(q(+, +, -, -, -, -)).
+:- ptx_id_inputs(q/6, [1]).
+q(X, K, A, B, C, N) :-
+    ( r(X, Z1, V1), V1 >= K, r(Z1, Y1, W1), W1 =< K -> A = Z1, B = Y1 ; A = 0, B = 0 ),
+    ( some(X, K, Z2), Z2 =\\= X -> C = Z2 ; C = -1 ),
+    aggregate_all(count, ( r(X, Z3, V3), \\+ ( r(X, Z3, V4), V4 < V3 ), \\+ under(Z3, V3) ), N).
+some(X, K, Y) :- r(X, Y, V), V > K.
+some(X, K, X) :- K > 0.
+some(X, _, Y) :- r(X, Z, _), r(Z, Y, W), W =:= 4.
+under(X, V) :- some(X, V, Y), r(Y, _, W), W < V.
+"""
+            rows = [[x, k] for x in range(1, n + 1) for k in (-M, 0, 4, 9, M)]
+            _rp, got, _ = check(self, [], "q/6", " ".join(facts), rows, program_text=text)
+            self.assertGreater(len({str(g["outputs"]) for g in got}), 2, seed)
+            for i, out in enumerate(("O, _, _, _", "_, O, _, _", "_, _, O, _", "_, _, _, O")):
+                self.assertEqual([str(g["outputs"][i]) for g in got],
+                                 swi_direct(text, " ".join(facts), *[f"q({x}, {k}, {out})" for x, k in rows]))
+
+    def test_refusals(self):
+        PairListTest.refused(self, [
+            # Several answers for the row, with nothing that takes the first.
+            ("p(X, Y) :- hop(X, Y, D), D > 3.", "nondeterministic(hop/3)"),
+            ("p(X, Y) :- X > 0, by(X, Y).\nby(_, 1).\nby(X, Y) :- X > 2, Y = 2.", "overlapping_clauses(by/2,1-2)"),
+            # A recursion for each fact is not one search.
+            (":- ptx_bound(p/2, max_depth(2)).\np(X, N) :- once(( hop(X, Y, _), p(Y, N) )).",
+             "unbounded(p/2,fanout(hop/3))"),
+            # Bound in one branch only: before the search, or in it.
+            ("p(X, N) :- ( X > 3 -> Z = 1 ; true ), once(( hop(X, Z, D), D > 3 )), N = Z.", "maybe_bound"),
+            (r"p(X, N) :- ( X > 3 -> Z = 1 ; true ), \+ ( hop(X, Z, D), D > 3 ), N = 1.", "maybe_bound"),
+            ("p(X, N) :- ( X > 3 -> Z = 1 ; true ), once(( hop(X, N, D), D > 3, likes(N, Z, _) )).", "maybe_bound"),
+            ("p(X, N) :- once(( hop(X, _, D), ( D > 3 -> Z = 1 ; true ) )), Z = 2, N = Z.", "maybe_bound"),
+            # \+ binds nothing, and a distance is no ID.
+            (r"p(X, N) :- \+ ( hop(X, Y, D), D > 3 ), N = Y.", "refused("),
+            ("p(X, P) :- once(( hop(X, _, D), D > 0 )), parent(D, P).", "key_not_a_declared_id_input"),
+            # The proofs of a fold's step are counted.
+            ("p(X, T) :- findall(Y, hop(X, Y, _), L), foldl(more, L, 0, T).\nmore(Y, A, B) :- hop(Y, _, D), B is A + D.",
+             "nondeterministic"),
+        ], SEARCHES)
+
+
+# Lists between predicates (note §10.12), on PAIRS' tables: nbrs/2 and kids/2
 # build one, tot/2, siz/2 and cnt/2 are given one.
 HELPERS = ITEMS + r"""
 nbrs(X, L) :- findall(Y-D, hop(X, Y, D), L).
@@ -3771,6 +4017,21 @@ downhill(X, N) :-
     ; ( X > 2 -> up_or_loop(X, L) ; findall(P-9, parent(X, P), L) ), nearest_in(L, Q),
       downhill(Q, N0), N is N0 + 1 ).
 up_or_loop(X, L) :- findall(Y-W, up_or(X, Y, W), L).
+
+% With the searches of §10.11: under \+ or a condition the next clause's list,
+% and the next fact, are tried when the first one's won't do.
+:- mode(any_list(+, +, -, -)).
+:- ptx_id_inputs(any_list/4, [1]).
+any_list(X, K, N, F) :-
+    ( two_lists(X, L), siz(L, N0), N0 > K -> N = N0 ; N = -1 ),
+    ( \+ ( two_lists(X, M), tot(M, T), T > K ) -> F = 1 ; F = 0 ).
+% A test that is given a list, and needs its second clause or a later fact.
+:- mode(tested(+, +, -)).
+:- ptx_id_inputs(tested/3, [1]).
+tested(X, K, N) :- nbrs(X, L), ( holds(L, X, K) -> N = 1 ; N = 0 ), ( \+ holds(L, X, 6) -> true ; K > 0 ).
+holds(L, _, K) :- siz(L, K).
+holds(L, _, K) :- tot(L, T), T =:= K.
+holds(L, X, K) :- likes(X, Y, W), memberchk(Y-_, L), W =:= K.
 """
 _KXS = [[k, x] for k in (-2, -1, 0, 1, 2, 5) for x in AGG_IDS]
 HELPER_CASES = {
@@ -3780,7 +4041,22 @@ HELPER_CASES = {
     "branched_out/4": _KXS, "clause_out/3": _KXS, "no_room/2": _XS,
     "late_help/2": _XS, "near_parent/2": _XS, "list_answers/3": _XS, "hop_lists/3": _XS,
     "first_in/4": _XKS, "in_closure/3": _XS, "downhill/2": _XS,
+    "any_list/4": _XKS, "tested/3": _XKS,
 }
+
+# One bad field in the last pair alone (as LATE_FIELD), read in a helper.
+LATE_HELPERS = LATE_FIELD + """
+wits(X, L) :- X > 3, findall(Y-Z, wit(X, Y, Z), L).
+wits(X, L) :- X =< 3, findall(Y-Z, wit(X, Z, Y), L).
+none(L, A) :- nth0(9, L, A-_).
+:- mode(late_help_out(+, -, -)).
+:- ptx_id_inputs(late_help_out/3, [1]).
+:- ptx_list_output(late_help_out/3, 2, max_length(4)).
+late_help_out(X, L, A) :- wits(X, L), none(L, A).
+:- mode(late_help_none(+, -)).
+:- ptx_id_inputs(late_help_none/2, [1]).
+late_help_none(X, A) :- wits(X, L), none(L, A).
+"""
 
 
 def helper_lower(pred, options=None):
@@ -3795,7 +4071,7 @@ def op_kinds(export):
 
 @unittest.skipUnless(HAVE_SWIPL, "needs swipl")
 class HelperListTest(PairCase):
-    """Note §10.11: lists that one predicate builds and another is given."""
+    """Note §10.12: lists that one predicate builds and another is given."""
 
     def run_pred(self, predicate, rows, options=None):
         return check(self, [], predicate, PAIR_FACTS, rows, program_text=HELPERS, options=options)
@@ -3856,6 +4132,12 @@ class HelperListTest(PairCase):
         mine = ["fail" if isinstance(o, str) else "[" + ",".join(map(str, o)) + "]"
                 for o in self.answers("clauses/5", [[k, x] for k in (-1, 0, 1, 2) for x in ids])]
         self.assertEqual(plain, mine)
+        rows = [[x, k] for x in ids for k in (0, 2, 4, 6)]
+        for pred, outs in (("any_list", "A, B"), ("tested", "A")):
+            plain = swi_direct(HELPERS, PAIR_FACTS, *[f"{pred}({x}, {k}, {outs}), O = [{outs}]" for x, k in rows])
+            mine = ["fail" if isinstance(o, str) else "[" + ",".join(map(str, o)) + "]"
+                    for o in self.answers(f"{pred}/{outs.count(',') + 3}", rows)]
+            self.assertEqual(plain, mine, pred)
 
     def test_a_helpers_own_maximum(self):
         # narrow/2 holds one answer when it is the row's predicate. Called, it
@@ -3907,21 +4189,10 @@ class HelperListTest(PairCase):
     def test_every_answer_is_read(self):
         # A value off the grid in the last pair alone ends the row before the
         # list is over its width and before a reader in a helper fails.
-        text = LATE_FIELD + """
-wits(X, L) :- X > 3, findall(Y-Z, wit(X, Y, Z), L).
-wits(X, L) :- X =< 3, findall(Y-Z, wit(X, Z, Y), L).
-none(L, A) :- nth0(9, L, A-_).
-:- mode(q(+, -, -)).
-:- ptx_id_inputs(q/3, [1]).
-:- ptx_list_output(q/3, 2, max_length(4)).
-q(X, L, A) :- wits(X, L), none(L, A).
-:- mode(q2(+, -)).
-:- ptx_id_inputs(q2/2, [1]).
-q2(X, A) :- wits(X, L), none(L, A).
-"""
-        for pred, status in (("q/3", R.ROW_INCOMPLETE), ("q2/2", R.ROW_FAIL)):
+        for pred, status in (("late_help_out/3", R.ROW_INCOMPLETE), ("late_help_none/2", R.ROW_FAIL)):
             for col in ("c2", "c3"):
-                rp = R.RowPredicate(R.lower([], pred, LATE_FIELD_FACTS, program_text=text), paranoid=True)
+                e = R.lower([], pred, LATE_FIELD_FACTS, program_text=LATE_HELPERS)
+                rp = R.RowPredicate(e, paranoid=True)
                 self.assertEqual(raw_row(rp, [4])[1], status)
                 rp.host_tables = late_field(rp, col)
                 self.assertEqual(raw_kernel(rp, [4])[1], R.ROW_CHECK_FAILED, (pred, col))
@@ -4095,6 +4366,8 @@ pair_step(Y-_, A0, A) :- A is A0 + Y.
         with self.assertRaisesRegex(R.Refused, "fold_step_name_taken"):
             R.lower([], "p/2", PAIR_FACTS,
                     program_text=HELPERS + text + "'pair_step/3 on (-)/2 into integers'(7).\n")
+
+
 
 
 def store_case(lists, ops, wires=("at", "v", "w")):
@@ -6012,7 +6285,7 @@ class PtxasTest(unittest.TestCase):
             self.assemble(pair_lower(pred, options), 3)
 
     def test_helper_list_kernels_assemble(self):
-        # Note §10.11: a list output from a helper of two clauses, lists in a
+        # Note §10.12: a list output from a helper of two clauses, lists in a
         # step's closure, and a helper's list before the call of a looped site.
         for pred, options in (("handed_out/3", None), ("handed_out/3", {"list_pack": "select"}),
                               ("in_closure/3", None), ("downhill/2", {"passes": 2, "in_kernel": True})):

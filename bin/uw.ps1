@@ -28,7 +28,6 @@ if (-not [string]::IsNullOrEmpty($env:UNIFYWEAVER_ROOT)) {
     $Root = (Resolve-Path (Join-Path $ScriptDir '..')).Path
 }
 
-$env:UNIFYWEAVER_ROOT = $Root
 $Entry = Join-Path $Root 'src\unifyweaver\cli\uw_main.pl'
 $InitPl = Join-Path $Root 'init.pl'
 
@@ -101,9 +100,6 @@ if ([string]::IsNullOrEmpty($Swipl)) {
     exit 2
 }
 
-$env:UW_RESOLVED_SWIPL = $Swipl
-$env:UW_SWIPL_SOURCE = $SwiplSource
-
 # Only a native executable can supply the process status. A .ps1 leaf, for
 # example, can return without ever updating the caller's LASTEXITCODE.
 if ([IO.Path]::GetExtension($Swipl) -ne '.exe') {
@@ -116,7 +112,14 @@ if ([IO.Path]::GetExtension($Swipl) -ne '.exe') {
 $PSNativeCommandUseErrorActionPreference = $false
 # Fixed quiet entry; never loads init.pl.
 $swiplArgs = @('-q', '-s', $Entry, '--') + $args
+# The child reads these variables. A script shares its caller's environment, so
+# put the caller's values back: a later uw from another folder would otherwise
+# run this package.
+$childEnv = @{ UNIFYWEAVER_ROOT = $Root; UW_RESOLVED_SWIPL = $Swipl; UW_SWIPL_SOURCE = $SwiplSource }
+$callerEnv = @{}
+foreach ($name in $childEnv.Keys) { $callerEnv[$name] = [Environment]::GetEnvironmentVariable($name) }
 try {
+    foreach ($name in $childEnv.Keys) { Set-Item "Env:$name" $childEnv[$name] }
     $global:LASTEXITCODE = $null
     & $Swipl @swiplArgs
     if ($null -eq $global:LASTEXITCODE) {
@@ -127,4 +130,9 @@ try {
 } catch {
     Write-UwError "Failed to launch SWI-Prolog at $Swipl`: $($_.Exception.Message)"
     exit 2
+} finally {
+    foreach ($name in $callerEnv.Keys) {
+        if ($null -eq $callerEnv[$name]) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+        else { Set-Item "Env:$name" $callerEnv[$name] }
+    }
 }
