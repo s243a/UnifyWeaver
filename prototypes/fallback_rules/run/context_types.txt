@@ -1,0 +1,7 @@
+star went to the store. {'person': 0.98, 'thing': 0.02} right
+The star went to the store. {'person': 0.76, 'thing': 0.24} right
+The star is four light years from earth. {'thing': 0.85, 'person': 0.15} right
+The star signed autographs after the show. {'person': 0.6, 'thing': 0.4} right
+The chair asked the members to vote. {'person': 0.63, 'thing': 0.37} right
+He sat down on the chair. {'thing': 1.0, 'person': 0.0} right
+The chair was painted blue. {'thing': 0.99, 'person': 0.01} right

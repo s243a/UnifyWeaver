@@ -58,22 +58,30 @@ This proposes readings and does not settle them. A preposition can also belong t
 
 The left side gives a second reading. In *sold cars under its own marque in Australia* the parser hangs *in Australia* on *marque*, but the word also takes an action, so `place_of_action` offers *sold … in Australia*. On the 40 searches that changed three sentences, two right and one wrong, and none on the practice searches.
 
-## Pronouns by falling back a sentence (`run/pronouns.txt`)
+## Pronouns (`run/pronouns.txt`, `run/fresh_pronouns.txt`)
 
-John's idea: when a subject is a pronoun, look at the subject of the sentence before. `pronouns.pl` does that in three ways, tried on 60 pronouns from Wikipedia paragraphs that Claude had labelled for an earlier look:
+John's ideas, in order: when a subject is a pronoun, look at the subject of the sentence before; then let the type choose. `pronouns.pl` holds the rules. They were written against 60 pronouns that Claude had labelled for an earlier look, then frozen (`b31b62e39`) and run on 39 fresh ones, labelled by Claude before any method was run on them (`fresh_pronouns.json`).
 
-| | 26 subject pronouns: right / wrong / no answer | 34 others: right / wrong / no answer |
+| Right / wrong / no answer | 60 seen | 39 fresh |
 |---|---|---|
-| The subject before, whatever it is | 13 / 9 / 4 | 3 / 18 / 13 |
-| ... if it fits (*he* is a person, *it* is not) | 12 / 5 / 9 | 3 / 10 / 21 |
-| Own clause first, then further back, looking pronouns up on the way | 12 / 5 / 9 | 14 / 12 / 8 |
-| Attention, one head of BERT | 19 / 7 / 0 | 16 / 18 / 0 |
+| Subject of the sentence before, whatever it is | 16 / 27 / 17 | 14 / 19 / 6 |
+| Subject, then object, then further back, if it fits | 26 / 8 / 26 | 20 / 13 / 6 |
+| The type chooses, position breaks ties | 35 / 13 / 12 | 21 / 17 / 1 |
+| BERT head 5-4 (from Clark et al.) | 35 / 25 / 0 | 21 / 18 / 0 |
+| **BERT head 10-2** | 52 / 8 / 0 | **36 / 3 / 0** |
+| Hide the pronoun, BERT picks the noun (`pronoun_fill.py`) | 33 / 27 / 0 | 20 / 19 / 0 |
+| Nearest noun | 12 / 48 / 0 | 9 / 30 / 0 |
 
-- **Subject first, then object.** John's two examples: in *The blue table is my favorite. It is very fancy.* the subject fits, and in *I have a blue table. It is my favorite.* the subject is *I*, so the rule goes on to the object. Both come out right. Among the 60, trying objects gave two more answers, both wrong.
-- **It is right more often than not when it answers:** 26 of 43, against 12 of 60 for the nearest noun.
-- **Agreement is the useful signal.** When the rule and attention pick the same noun, it is right 17 times out of 20. When they differ, the rule is right 9 times out of 23.
-- **Its mistakes are often about type:** *he* went to *stake* and to *chair*, common nouns with no type here.
-- Of the 8 sentences whose only gap in the search look was a pronoun, the paragraph gives a name that fits for 4: *he* to *Tegenkamp*, *she* to *Lentz*, *he* to *Ribéry*, *it* to *Mitsubishi Motors Brasil*. That was read by hand, and the rule isn't joined to the answers yet.
+- **Head 10-2 held up.** It was the best of 144 on the first 60, so that score proved nothing. On the fresh ones it was right 36 times of 39.
+- **Type first did not hold up** as well as it looked. It helps with *he* and *she*. But 28 of the 39 fresh pronouns are *it* or *its*, and nearly every noun in a paragraph is a thing, a place or an organisation.
+- **Rule and head 5-4 agreeing** on the same noun was right 21 of 22 times on the seen and 8 of 9 on the fresh, for the type rule.
+- One of 40 labels was dropped before any rule ran (*resident activities ... their*: the noun is a modifier, which no method offers), and one spelling was added (*dc-10s*).
+- The labels are Claude's and the paragraphs are all Wikipedia. The rules aren't joined to the search answers yet.
+
+## Kinds of common nouns (`word_types.py`, `context_types.py`)
+
+- **The word itself often says it** (John). WordNet files each meaning under person, place, time, group or thing. Of 1,777 common nouns in those paragraphs, 55% have one kind only, 15% have one for over 90% of uses, 26% are mixed and 4% aren't in WordNet.
+- **For the mixed ones the sentence can say it** (John: *Star went to the store* is a person). BERT hides the word and its guesses vote on the kind. All 7 made-up examples in `context_types.py` come out right. They were also used to settle the method: starting from WordNet's use counts instead of level got three wrong, because it counts *chair* as a person 2% of the time.
 
 ## Default rules
 
@@ -145,7 +153,10 @@ On the 40, each search is scored with strengths and weights fitted without it. O
 swipl -q -g demo -t halt grammar_demo.pl
 python -m pytest test_fallback_rules.py
 export BERT_DIR=...      # see ../attention_links
-python pronoun_look.py RELEVER_DIR
+export WNDB=...          # WordNet 3.0, the dict files
+python pronoun_look.py RELEVER_DIR ATTENTION_PICKS [LABELS]
+python pronoun_fill.py RELEVER_DIR [LABELS]
+python context_types.py
 S=../sentence_structure_test
 python from_spacy.py $S/words_test.json CAND_DIR JUDGE_KEY.json LABELS.jsonl OUT.jsonl run/qa_40.jsonl
 python shares.py run/searches_40.jsonl run/practice_12.jsonl
