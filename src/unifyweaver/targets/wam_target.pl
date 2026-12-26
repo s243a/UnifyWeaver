@@ -1758,28 +1758,22 @@ is_builtin_goal(between).
 
 %% expand_aggregate_goals_for_perm_vars(+Goals, -Expanded)
 %  For permanent-variable detection, expand aggregate_all/findall/
-%  bagof/setof into their inner goals + a synthetic "result" goal. This ensures
-%  variables shared between the clause head and the aggregate body
-%  are detected as permanent (appear in >1 "goal").
+%  bagof/setof into the aggregate itself, its inner goals, and a marker
+%  goal that holds the template. This ensures variables shared between
+%  the clause head and the aggregate body are detected as permanent
+%  (appear in >1 "goal").
+%
+%  The marker comes last because the template is read after the inner
+%  goals, once per solution. Without it a variable that is only in the
+%  template (`findall(f(X, _), q(X), L)`, or a head variable there) kept
+%  an X register over the call to q/1 when the aggregate was the
+%  clause's first goal, and the callee could overwrite it.
 expand_aggregate_goals_for_perm_vars([], []).
 expand_aggregate_goals_for_perm_vars([G|Rest], Expanded) :-
-    (   G = aggregate_all(_Template, InnerGoal, _Result)
+    (   inline_aggregate(G, Template, InnerGoal, Result)
     ->  flatten_conjunction(InnerGoal, InnerGoals),
-        % Add the aggregate itself as a separate "goal" so that
-        % variables appearing in the aggregate arguments AND in the
-        % inner body register as permanent (cross-goal).
-        append([G|InnerGoals], RestExpanded, Expanded)
-    ;   G = findall(_Template, InnerGoal, _Result)
-    ->  flatten_conjunction(InnerGoal, InnerGoals),
-        append([G|InnerGoals], RestExpanded, Expanded)
-    ;   wam_inline_bagof_setof_enabled,
-        G = bagof(_Template, InnerGoal, _Result)
-    ->  flatten_conjunction(InnerGoal, InnerGoals),
-        append([G|InnerGoals], RestExpanded, Expanded)
-    ;   wam_inline_bagof_setof_enabled,
-        G = setof(_Template, InnerGoal, _Result)
-    ->  flatten_conjunction(InnerGoal, InnerGoals),
-        append([G|InnerGoals], RestExpanded, Expanded)
+        append([G|InnerGoals], ['$aggregate_end'(Template, Result)|RestExpanded],
+               Expanded)
     ;   ( G = (_;_) ; G = (_->_) )
     ->  % ITE / soft-cut: expose branch goals so variables shared
         %  between the clause head and the ITE branches are detected as

@@ -1110,6 +1110,60 @@ conformance_query(arg_part, 'arp_ok/1', [all], true).
 conformance_query(arg_part, 'arp_ok/1', [wrong], false).
 
 % ============================================================
+% findall_live, findall_live_new, findall_live_sum: a variable that is in the
+% template of an aggregate but not in its goal, and the result variable. Both
+% are read after the goal, so they must be in Y registers when the goal calls
+% a predicate. The aggregate is the first goal of each clause here: in a later
+% goal every variable gets a Y register anyway. arl_clob/8 writes many
+% registers.
+%
+% Three programs, because some targets have an older gap in one of them: an
+% unbound variable inside a compound answer (new), or sum/1 (sum). Only one
+% answer holds an unbound variable: whether two answers keep theirs apart is
+% findall_fresh's question.
+% ============================================================
+:- dynamic user:fll_bare/1, user:fll_head/2, user:fll_head_bare/2, user:fll_ok/1,
+           user:fll_new/1, user:fll_new_ok/1, user:fll_sum/2, user:fll_sum_ok/1.
+user:fll_bare(L) :- findall(_, user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), L).
+user:fll_head(H, L) :- findall(f(X, H), ( user:arl_k(X, _), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), L).
+user:fll_head_bare(H, L) :- findall(H, ( user:arl_k(_, _), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), L).
+user:fll_ok(all) :- user:fll_ok(bare), user:fll_ok(head), user:fll_ok(head_bare).
+user:fll_ok(wrong) :- user:fll_head(h, L), L = [f(_, B)|_], B = k.
+user:fll_ok(bare) :- user:fll_bare(L), L = [Z], Z = new, Z == new.
+user:fll_ok(head) :- user:fll_head(h, L), L = [f(X1, H1), f(X2, H2)], X1 == 1, H1 == h, X2 == 2, H2 == h.
+user:fll_ok(head_bare) :- user:fll_head_bare(h, L), L = [H1, H2], H1 == h, H2 == h.
+
+conformance_program(findall_live, [
+    user:arl_clob/8, user:arl_use/8, user:arl_k/2, user:fll_bare/1, user:fll_head/2,
+    user:fll_head_bare/2, user:fll_ok/1
+]).
+conformance_query(findall_live, 'fll_ok/1', [all], true).
+conformance_query(findall_live, 'fll_ok/1', [bare], true).
+conformance_query(findall_live, 'fll_ok/1', [head], true).
+conformance_query(findall_live, 'fll_ok/1', [head_bare], true).
+conformance_query(findall_live, 'fll_ok/1', [wrong], false).
+
+user:fll_new(L) :- findall(f(X, _), ( user:arl_k(X, two), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), L).
+user:fll_new_ok(all) :- user:fll_new(L), L = [f(X, Z)], X == 2, Z = new, Z == new.
+user:fll_new_ok(wrong) :- user:fll_new(L), L = [f(X, _)], X == 1.
+
+conformance_program(findall_live_new, [
+    user:arl_clob/8, user:arl_use/8, user:arl_k/2, user:fll_new/1, user:fll_new_ok/1
+]).
+conformance_query(findall_live_new, 'fll_new_ok/1', [all], true).
+conformance_query(findall_live_new, 'fll_new_ok/1', [wrong], false).
+
+user:fll_sum(H, S) :- aggregate_all(sum(H), ( user:arl_k(_, _), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), S).
+user:fll_sum_ok(all) :- user:fll_sum(30, S), S =:= 60.
+user:fll_sum_ok(wrong) :- user:fll_sum(30, S), S =:= 30.
+
+conformance_program(findall_live_sum, [
+    user:arl_clob/8, user:arl_use/8, user:arl_k/2, user:fll_sum/2, user:fll_sum_ok/1
+]).
+conformance_query(findall_live_sum, 'fll_sum_ok/1', [all], true).
+conformance_query(findall_live_sum, 'fll_sum_ok/1', [wrong], false).
+
+% ============================================================
 % W3 join / nested-cut regressions (Rattle W3 / #4593)
 %
 % OPT-IN ONLY. Registered as w3_diagnostic_program/2 +

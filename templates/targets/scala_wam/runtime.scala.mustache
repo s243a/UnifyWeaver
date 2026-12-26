@@ -952,7 +952,7 @@ object WamRuntime {
           // caller then sees status=Running with an ununified bag and
           // typically fails at the next instruction. Acceptable for
           // first cut — the WAM compiler always emits matching pairs.
-          if (!unify(s, s.regs(bagReg), bagList)) backtrack(s)
+          if (!unify(s, getReg(s, bagReg), bagList)) backtrack(s)
       }
     }
   }
@@ -1758,7 +1758,7 @@ object WamRuntime {
         // backtrack to look for more body solutions. When backtrack
         // eventually reaches the AggregateCP itself (no more solutions
         // above it), it finalizes and resumes after this EndAggregate.
-        val captured = deepDeref(s, s.regs(templateReg))
+        val captured = deepDeref(s, getReg(s, templateReg))
         var i = 0
         while (i < s.choicePoints.length) {
           s.choicePoints(i).kind match {

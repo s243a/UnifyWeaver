@@ -651,16 +651,11 @@ compile_backtrack_to_elixir(Code) :-
             :setof -> vals |> Enum.sort(&standard_term_compare/2) |> Enum.uniq()
             _ -> vals
           end
-        regs2 =
-          case Map.get(state.regs, result_reg) do
-            {:unbound, id} ->
-              state.regs |> Map.put(id, result_val) |> Map.put(result_reg, result_val)
-            _ ->
-              Map.put(state.regs, result_reg, result_val)
-          end
+        {regs2, y_regs2} =
+          bind_aggregate_result(state.regs, state.y_regs, result_reg, result_val)
         y_regs2 =
           Enum.zip(witness_regs, wvals)
-          |> Enum.reduce(state.y_regs, fn {wr, wv}, acc ->
+          |> Enum.reduce(y_regs2, fn {wr, wv}, acc ->
             if is_integer(wr) and wr >= 201 and wr < 300 do
               case Map.get(acc, wr) do
                 {:unbound, id} -> acc |> Map.put(id, wv) |> Map.put(wr, wv)
@@ -3324,26 +3319,22 @@ compile_aggregate_helpers_to_elixir(Code) :-
       # Bind the result. Meta-call path stores result ref in the CP
       # (agg_result_reg == -1); inline path uses a register index.
       meta_result_ref = Map.get(agg_cp, :meta_result_ref)
-      bound_regs =
+      saved_y_regs = Map.get(agg_cp, :y_regs, %{})
+      {bound_regs, bound_y_regs} =
         if meta_result_ref != nil and agg_cp.agg_result_reg == -1 do
           case meta_result_ref do
             {:unbound, id} ->
-              agg_cp.regs |> Map.put(id, result)
+              {Map.put(agg_cp.regs, id, result), saved_y_regs}
             _ ->
-              agg_cp.regs
+              {agg_cp.regs, saved_y_regs}
           end
         else
-          case Map.get(agg_cp.regs, agg_cp.agg_result_reg) do
-            {:unbound, id} ->
-              agg_cp.regs
-              |> Map.put(id, result)
-              |> Map.put(agg_cp.agg_result_reg, result)
-            _ ->
-              Map.put(agg_cp.regs, agg_cp.agg_result_reg, result)
-          end
+          bind_aggregate_result(agg_cp.regs, saved_y_regs,
+                                agg_cp.agg_result_reg, result)
         end
       restored = %{state |
         regs: bound_regs,
+        y_regs: bound_y_regs,
         heap: agg_cp.heap,
         heap_len: agg_cp.heap_len,
         trail: agg_cp.trail,
@@ -3404,11 +3395,13 @@ compile_aggregate_helpers_to_elixir(Code) :-
   # an iterator CP for remaining groups if any exist.
   defp finalise_witness_group(state, agg_cp, rest_cps, agg_type,
                               wvals, vals, remaining, witness_regs) do
-    bound_regs = bind_result_to_regs(agg_cp, vals)
+    {bound_regs, bound_y_regs} =
+      bind_aggregate_result(agg_cp.regs, Map.get(agg_cp, :y_regs, %{}),
+                            agg_cp.agg_result_reg, vals)
     bound_regs = bind_witness_to_regs(bound_regs, agg_cp, witness_regs, wvals)
     restored = %{state |
       regs: bound_regs,
-      y_regs: bind_witness_to_y_regs(agg_cp, state.y_regs, witness_regs, wvals),
+      y_regs: bind_witness_to_y_regs(bound_y_regs, witness_regs, wvals),
       heap: agg_cp.heap,
       heap_len: agg_cp.heap_len,
       trail: agg_cp.trail,
@@ -3438,15 +3431,26 @@ compile_aggregate_helpers_to_elixir(Code) :-
     restored.cp.(restored)
   end
 
-  defp bind_result_to_regs(agg_cp, result) do
-    case Map.get(agg_cp.regs, agg_cp.agg_result_reg) do
-      {:unbound, id} ->
-        agg_cp.regs
-        |> Map.put(id, result)
-        |> Map.put(agg_cp.agg_result_reg, result)
-      _ ->
-        Map.put(agg_cp.regs, agg_cp.agg_result_reg, result)
-    end
+  # Write the result of an aggregate into its register, and into the
+  # variable that the register holds. A permanent register (201..299) is in
+  # y_regs; the bindings of variables are in regs, where deref_var looks.
+  defp bind_aggregate_result(regs, y_regs, reg, result)
+       when is_integer(reg) and reg >= 201 and reg < 300 do
+    regs =
+      case Map.get(y_regs, reg) do
+        {:unbound, ^reg} -> regs
+        {:unbound, id} -> Map.put(regs, id, result)
+        _ -> regs
+      end
+    {regs, Map.put(y_regs, reg, result)}
+  end
+  defp bind_aggregate_result(regs, y_regs, reg, result) do
+    regs =
+      case Map.get(regs, reg) do
+        {:unbound, id} -> Map.put(regs, id, result)
+        _ -> regs
+      end
+    {Map.put(regs, reg, result), y_regs}
   end
 
   defp bind_witness_to_regs(regs, agg_cp, witness_regs, wvals) do
@@ -3463,8 +3467,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
     end)
   end
 
-  defp bind_witness_to_y_regs(agg_cp, _current_y_regs, witness_regs, wvals) do
-    saved_y = Map.get(agg_cp, :y_regs, %{})
+  defp bind_witness_to_y_regs(saved_y, witness_regs, wvals) do
     Enum.zip(witness_regs, wvals)
     |> Enum.reduce(saved_y, fn {wr, wv}, acc ->
       if is_integer(wr) and wr >= 201 and wr < 300 do

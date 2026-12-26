@@ -623,6 +623,23 @@ ct_xfail(wat, findall_var).
 % elixir: fvr_ok(all) is false, also before init_branch_vars/3. branch_var
 % passes, so the fault is in findall/3.
 ct_xfail(elixir, findall_var).
+
+% findall_live, findall_live_new, findall_live_sum (measured 2026-12-26, all
+% with the variables in Y registers): older gaps in the runtimes.
+% c, scala: aggregate_all(sum(_), _, _) is not a sum: C's begin_aggregate
+% takes findall, bagof and setof only, Scala collects a list for every kind.
+ct_xfail(c, findall_live_sum).
+ct_xfail(scala, findall_live_sum).
+% r, r_functions: a variable left unbound in a compound findall answer cannot
+% be bound afterwards.
+ct_xfail(r, findall_live_new).
+ct_xfail(r_functions, findall_live_new).
+% elixir, wat: a findall answer list does not unify with a written list such
+% as [f(X, H)|_] (see findall_var). On wat `all` alone answers true, but each
+% shape on its own is false.
+ct_xfail(elixir, findall_live).
+ct_xfail(elixir, findall_live_new).
+ct_xfail(wat, findall_live).
 % elixir: cond_cut_all ends in a state that is neither true nor false, cut or
 % no cut: where a nested disjunction or if-then-else ends at the same point as
 % the one around it, the generated code stops. A crash is not a wrong answer,
