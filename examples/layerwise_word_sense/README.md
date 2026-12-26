@@ -30,6 +30,7 @@ reviews. There is no locked rule, so nothing here tests a hypothesis yet.
 | `dev_review.py`, `dev_review_v1_*` | The blind reading sheets, the answers and the gate |
 | `pool_plan.py`, `results/dev_run_plan_v1.json` | Step 5b, everything fixed before a state exists: folds, masks, words, fits, inputs, pinned by two digests |
 | `pool_run.py` | Step 5b, the run: export, fits that can be resumed, the report and the sample size |
+| `pool_report.py` | Step 5b, the report from the finished fits, without touching the code that the receipt names |
 | `synthetic.py` | A made-up world with known answers, for the tests |
 
 With one layer, only the target masked, no word loss and only the inventory's senses in the
@@ -201,9 +202,9 @@ the locked test, and none has been run through BERT.
 
 `dev_review.py freeze claude gemini` rebuilds this from the saved answers. It needs both reviews and records a hash of the test masks.
 
-## Development run (`pool_run.py`, step 5b, not run yet)
+## Development run (`pool_run.py`, step 5b, fits done, report pending)
 
-The code is written and rehearsed. **No sentence of the pool has been run through BERT**, and the real run needs its own go-ahead.
+The pool went through BERT once, on John's PC, on his word. No result has been read yet.
 
 **What is fixed in `pool_plan.py`**, built from the frozen pool, the two reviews and the word list alone:
 
@@ -244,6 +245,11 @@ word that fits is no mistake. BERT's own masked-word head stands beside them, on
 **Sample size:** the whole-sentence half uses δ and assumes no true loss. The partly masked half uses an *assumed* true gain of 0.05, whatever δ is.
 Folds share training sentences, so the result is a planning estimate and promises no power.
 
+**The first run's report step.** On Dec 26 all 35 fits finished on the PC with δ = 0.05, and then `pool_run.py` stopped before it wrote a report. The stored states come
+back as float64, and BERT's masked-word head holds float32. The receipt names the digest of `pool_run.py`, so editing it would cut the fits off from their receipt.
+`pool_report.py` leaves it alone, hands the head the same numbers as float32 after checking that none changes, refuses to fit anything, and names itself in the result.
+`pool_run.py` keeps this fault until that run is done with. The rehearsals had missed it because the head was added after the last full one with a tiny BERT.
+
 **Rehearsals.** On made-up states with known answers, all 35 fits and the report ran. Sense is exactly one half at layer 0 and on identical pairs, and rises
 with the strength built into the made-up layers. The full run also went through the real exporter with a random tiny BERT. Neither says anything about BERT.
 At real size (13 × 768) one epoch takes about 1 second here, so 35 fits take about 10 hours at 1,000 epochs each. Finished fits are kept, so the run can be interrupted.
@@ -258,7 +264,7 @@ python3 examples/layerwise_word_sense/pool_plan.py           # is the plan the p
 # the real run, only on John's word: first the receipt with his delta, then the run
 #   pool_run.py --start --delta D --receipt R.json --states S.npz
 #   pool_run.py --receipt R.json --states S.npz --work DIR --export-only     # once, before any --shard i/n
-#   pool_run.py --receipt R.json --states S.npz --work DIR --out examples/layerwise_word_sense/results/dev_run_v1.json
+#   pool_report.py --receipt R.json --states S.npz --work DIR --out examples/layerwise_word_sense/results/dev_run_v1.json
 python3 examples/layerwise_word_sense/pool_run.py --made-up --limit 60 --work /tmp/w --out /tmp/r.json   # rehearsal, about 10 minutes
 python3 examples/layerwise_word_sense/dictionary_check.py --tiny --out /tmp/check.json   # smoke test
 python3 examples/layerwise_word_sense/replicate_v1.py --rehearse --out /tmp/rehearsal.json   # made-up states, about 10 minutes

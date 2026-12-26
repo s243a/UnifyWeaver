@@ -22,6 +22,7 @@ try:
     import masking as M
     import metrics as Me
     import pool_plan as Pl
+    import pool_report as Rp
     import pool_run as Pr
 except ImportError as e:
     raise unittest.SkipTest(f"needs numpy: {e}")
@@ -442,6 +443,47 @@ class Tiny(unittest.TestCase):
             if ts[i].row.admissible:
                 self.assertEqual(any_[i], float(best in ts[i].row.admissible))
         self.assertEqual(np.isnan(any_).tolist(), [x.row.admissible is None for x in ts])
+
+    def test_the_report_step_works_on_the_real_store_and_the_locked_code_is_untouched(self):
+        """The real main, store and head. pool_run.py alone stops here: float64 states."""
+        seen = {}
+
+        def report(data, got, *, delta, draws, mlm):
+            seen["mlm"], seen["data"] = mlm, data
+            return {"sizing": {}}
+        with tempfile.TemporaryDirectory() as d, mock.patch("builtins.print"), mock.patch.object(Pr, "report", report):
+            f = lambda n: str(Path(d) / n)  # noqa: E731
+            Pr.main(["--tiny", "--start", "--delta", "0.03", "--receipt", f("r"), "--states", f("s.npz")])
+            run = ["--tiny", "--receipt", f("r"), "--states", f("s.npz"), "--work", f("w")]
+            Pr.main([*run, "--export-only"])
+            with self.assertRaisesRegex(SystemExit, "35 fits are missing"):
+                Rp.main([*run, "--out", f("o")])
+            Path(f("w")).mkdir()
+            for x in Pl.fits():
+                (Path(f("w")) / f"{x.name}.npz").touch()
+            with mock.patch.object(Pr, "run_fits", lambda *a, **k: {}):
+                with self.assertRaisesRegex(RuntimeError, "same dtype"):
+                    Pr.main([*run, "--out", f("o")])
+                Rp.main([*run, "--out", f("o")])
+            out = json.loads(Path(f("o")).read_text())
+            self.assertFalse(Path(f("o.part")).exists())
+        self.assertEqual(out["report_step"]["module"], "pool_report.py")
+        self.assertNotIn("pool_report.py", out["receipt"]["code_sha256"])
+        self.assertIs(Pr.bert_mlm, Rp.ORIGINAL)
+        ts = seen["data"].plan.score["sense"]["C2", None]
+        self.assertEqual([len(v) for v in seen["mlm"]], [len(ts)] * 2)
+        self.assertTrue(np.all(np.isfinite(seen["mlm"][0])))
+
+    def test_the_report_step_fits_nothing_and_changes_no_value(self):
+        for flag in ("--start", "--shard", "--export-only", "--delta=0.1"):
+            with self.assertRaisesRegex(SystemExit, "only writes a report"):
+                Rp.main([flag, "--work", "w", "--out", "o"])
+        with self.assertRaisesRegex(ValueError, "only reports"):
+            Rp.no_fit(None, None)
+        good = np.random.default_rng(0).normal(size=(2, 3, 4)).astype(np.float32).astype(np.float64)
+        self.assertEqual(Rp.single(mock.Mock(get=lambda m: good)).get([]).dtype, np.float32)
+        with self.assertRaisesRegex(ValueError, "not a float32"):
+            Rp.single(mock.Mock(get=lambda m: good + 1e-12)).get([])
 
     def test_layer_0_that_depends_on_the_context_is_refused(self):
         H = np.ones((2, 2, 3), np.float32)
