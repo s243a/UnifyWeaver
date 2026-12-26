@@ -1,4 +1,4 @@
-# Layer-wise word–sense projections (steps 2 to 4, and a pilot)
+# Layer-wise word–sense projections (steps 2 to 5b)
 
 Code for [the layer-wise projection design](https://github.com/s243a/UnifyWeaver/pull/4605)
 (`docs/proposals/LAYERWISE_WORD_SENSE_PROJECTIONS.md`, draft #4605): read which word, which
@@ -8,9 +8,9 @@ shared dictionary.
 **Status.** Step 2, the dictionary check, has run on the pinned `bert-base-uncased` input
 table. Step 3, the code, is tested on made-up data and a tiny random BERT. Step 4, the repeat of
 locked run v1 on its stored last-layer states, **reproduced the whole receipt**. A development
-pilot has read all 13 layers on the finished sentences. No new sentence has been run through BERT for
-this experiment. A development pool of new sentences is written and frozen after two blind
-reviews. There is no locked rule, so nothing here tests a hypothesis yet.
+pilot has read all 13 layers on the finished sentences. Step 5, the development pool of new sentences,
+is written, frozen after two blind reviews and run once. It sizes the locked test. There is no locked
+rule yet, so nothing here tests a hypothesis.
 
 ## Files
 
@@ -31,6 +31,7 @@ reviews. There is no locked rule, so nothing here tests a hypothesis yet.
 | `pool_plan.py`, `results/dev_run_plan_v1.json` | Step 5b, everything fixed before a state exists: folds, masks, words, fits, inputs, pinned by two digests |
 | `pool_run.py` | Step 5b, the run: export, fits that can be resumed, the report and the sample size |
 | `pool_report.py` | Step 5b, the report from the finished fits, without touching the code that the receipt names |
+| `plot_dev_run.py` | The development run's figure |
 | `synthetic.py` | A made-up world with known answers, for the tests |
 
 With one layer, only the target masked, no word loss and only the inventory's senses in the
@@ -202,9 +203,48 @@ the locked test, and none has been run through BERT.
 
 `dev_review.py freeze claude gemini` rebuilds this from the saved answers. It needs both reviews and records a hash of the test masks.
 
-## Development run (`pool_run.py`, step 5b, fits done, report pending)
+## Development run (`pool_run.py`, step 5b, done, not evidence)
 
-The pool went through BERT once, on John's PC, on his word. No result has been read yet.
+The pool went through BERT once, on John's PC, on his word, with δ = 0.05.
+
+### What it showed (Dec 26, `results/dev_run_v1.json`, receipt `results/dev_run_receipt_v1.json`)
+
+![Partly masked accuracy by layer, and overconfidence on identical inputs](results/dev_run_v1.png)
+
+**The gate.** All 35 fits settled and none ran past 1,000 epochs. Neither arm is at the ceiling. The mixed minus intact difference has
+an SD over families of 0.043 on whole sentences and 0.053 on partly masked ones. Both are below the floor of 0.1, so the floor decides: **42 families**.
+
+**42 is sized for a true gain of 0.05.** The gain here was smaller. With this SD, 42 families would show a gain of 0.02 only about 65% to 70% of the time.
+The rule keeps the development means out of the size, and it hasn't been changed. The suggestion for the locked test is 80 eligible families, 5 per word, chosen before any test sentence is written.
+The small gain is one reason for it. 80 isn't a promise of 90% power (design, D6).
+
+Shares are means over the 108 families, at layers 0 / 1 / 4 / 7 / 10 / 12. "Partly masked" is C3, C4 and C5 at 15% with a marked clue left, weighed as in H1.
+
+| | 0 | 1 | 4 | 7 | 10 | 12 |
+|---|---|---|---|---|---|---|
+| Sense, whole sentence, trained on whole sentences | 0.50 | 0.86 | 0.94 | 0.96 | 0.95 | 0.96 |
+| Sense, whole sentence, trained on the mixture | 0.50 | 0.89 | 0.93 | 0.96 | 0.96 | 0.97 |
+| The same, raw state and no projection | 0.50 | 0.86 | 0.92 | 0.96 | 0.96 | 0.97 |
+| Word and sense, partly masked, trained on whole sentences | 0.50 | 0.81 | 0.88 | 0.90 | 0.90 | 0.89 |
+| Word and sense, partly masked, trained on the mixture | 0.50 | 0.84 | 0.90 | 0.92 | 0.92 | 0.91 |
+| Sense, partly masked, raw state and no projection | 0.50 | 0.84 | 0.90 | 0.92 | 0.91 | 0.92 |
+| Sense, target hidden, trained on whole sentences | 0.50 | 0.57 | 0.52 | 0.55 | 0.69 | 0.73 |
+| Sense, target hidden, trained on the mixture | 0.50 | 0.79 | 0.88 | 0.91 | 0.95 | 0.93 |
+
+- **Training on the mixture helped a little on partly masked sentences and cost nothing on whole ones.** Averaged over layers 1 to 12: 0.900 against 0.880 partly masked, and 0.939
+  against 0.936 whole. The gain of 0.021 is between 0.016 and 0.024 in every fold and between 0.020 and 0.021 for every seed. This is the direction H1 predicts, on sentences that can't test it.
+- **Sense appears early.** It is at chance at layer 0, 0.89 one layer up, and near its best from layer 7. On whole sentences the last layer is not worse. On partly masked ones it is slightly below layer 7.
+- **The old cue is gone.** Position, length and mask alone give 0.50 to 0.53. In the pilot's old sentences raw states still reached 0.58 to 0.73 with all context hidden. Here each pair has one length and one target place, so they give exactly 0.50.
+- **The projection isn't needed to read the sense.** Raw states against training centroids do as well at most layers. They are told the word and are fitted for each condition apart, so the race isn't
+  like for like, but nothing here shows that the projection reads more sense than this simpler baseline. Its own job is to place word and sense in one dictionary.
+- **The joint score is again nearly the sense score.** The sense words are named in about 99% of these cases or more, so the two differ by at most 0.008 at any layer.
+  With the target visible, H1 is in effect a test of sense on these words. Its rule stays as it is, and both scores are printed.
+- **Doubt has to be taught, and it hardly carries over.** With all context hidden, the mixed arm's log loss is 0.7 to 1.4 above even odds from layer 2 up. Teaching even odds on such inputs brings that to 0.04 or less.
+  On pairs where only the differing WordPieces are hidden, which it never trained on, the excess falls by 0.11 to 0.20 at layers 1 to 4, by about 0.03 from layer 9 up, and stays at 0.4 to 0.6. Training on empty contexts doesn't reliably carry over to other inputs that are the same for both senses.
+- **Naming words never trained on needs many trained words.** At layer 12 it is 0.20 to 0.31 with all other words and 0 to 0.01 with 50 to 200. Rank 64 helps at layer 1 (0.59 against 0.27) and not at layer 12.
+- **Hidden target, layer 12:** the original word is on top in 38% of cases with the mixture, 24% without and 6% for BERT's own masked-word head. Any admissible word: 84%, 62% and 16%.
+  This is no comparison with masked language modelling in general. The arms were trained on this task and these few words, and all three choose among the dictionary's 427 words only.
+- **Weakest words** (whole sentence, mixed, layers 1 to 12): *sick* 0.81, *green* 0.84, *wicked* 0.85, *neat* 0.86, *chilly* 0.87. The other eleven are at 0.95 or above. *cool* has four families only.
 
 **What is fixed in `pool_plan.py`**, built from the frozen pool, the two reviews and the word list alone:
 
@@ -245,7 +285,7 @@ word that fits is no mistake. BERT's own masked-word head stands beside them, on
 **Sample size:** the whole-sentence half uses δ and assumes no true loss. The partly masked half uses an *assumed* true gain of 0.05, whatever δ is.
 Folds share training sentences, so the result is a planning estimate and promises no power.
 
-**The first run's report step.** On Dec 26 all 35 fits finished on the PC with δ = 0.05, and then `pool_run.py` stopped before it wrote a report. The stored states come
+**The report step.** On Dec 26 all 35 fits finished on the PC with δ = 0.05, and then `pool_run.py` stopped before it wrote a report. The stored states come
 back as float64, and BERT's masked-word head holds float32. The receipt names the digest of `pool_run.py`, so editing it would cut the fits off from their receipt.
 `pool_report.py` leaves it alone, hands the head the same numbers as float32 after checking that none changes, refuses to fit anything, and names itself in the result.
 `pool_run.py` keeps this fault until that run is done with. The rehearsals had missed it because the head was added after the last full one with a tiny BERT.
@@ -272,5 +312,4 @@ python3 examples/layerwise_word_sense/replicate_v1.py --rehearse --out /tmp/rehe
 
 ## Next
 
-The development run on the frozen pool, then fresh test families, frozen rules, one export and
-the locked test. Each waits for its own go-ahead.
+Fresh test families, frozen rules, one export and the locked test. Each waits for its own go-ahead.
