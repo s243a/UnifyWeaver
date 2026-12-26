@@ -681,6 +681,12 @@ ct_xfail(elixir, findall_result, wrong([alias, share, bound])).
 ct_xfail(elixir, build_answers, wrong([two, after])).
 ct_xfail(elixir, findall_after, wrong([one_true, one_equal, some_true, two])).
 ct_xfail(elixir, findall_nested, wrong([inner_none, inner_some, called])).
+% elixir: the same parallel run takes the arms of an if-then-else for clauses,
+% so the findall over cor_or/2 crashes ("the choice point ... is gone before
+% its commit"). A crash is not a wrong answer, so it is a skip. All answers
+% are right with intra_query_parallel(false), and ca_order in
+% test_wam_clause_cut_answers.pl asks the question without a findall.
+ct_skip(elixir, cond_cut_all).
 % wat: findall/3 is not implemented (`collect` binds the result to the sum, 0).
 % The queries that it answers as expected (all, alias) are right by chance. On
 % main the 0 went to an overwritten register, so the result stayed unbound and
@@ -691,11 +697,6 @@ ct_xfail(wat, sum_result, wrong([mismatch])).
 ct_xfail(wat, findall_after, wrong([none_true, test_none, one_true, one_equal, some_true, redo,
                                     called, head, two])).
 ct_xfail(wat, findall_nested, wrong([inner_none, inner_some, outer_none, called])).
-% elixir: cond_cut_all ends in a state that is neither true nor false, cut or
-% no cut: where a nested disjunction or if-then-else ends at the same point as
-% the one around it, the generated code stops. A crash is not a wrong answer,
-% so it is a skip. test_wam_clause_cut_answers.pl asks the same question.
-ct_skip(elixir, cond_cut_all).
 
 % ============================================================
 % Toolchain probes
