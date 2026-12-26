@@ -171,6 +171,21 @@ class ReferenceTest(unittest.TestCase):
             self.assertLess(r["total"]["ir_ops"], r["nearest"]["ir_ops"])
             self.assertEqual(r["total"]["S_classifier"], r["count"]["S_classifier"])
 
+    def test_items_size(self):
+        # Step 5: the items of a list that fit, on kids alone.
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "s.jsonl"
+            with contextlib.redirect_stdout(io.StringIO()):
+                T.main(["size", "--synthetic", "powerlaw:60", "--preds", "kids,ups", "--M", "full",
+                        "--items", "--sample", "12", "--out", str(out)])
+            recs = [json.loads(line) for line in out.read_text().splitlines()]
+        kids, ups = [r for r in recs if r["kind"] == "size"]
+        for r in (kids, ups):
+            self.assertTrue(r["parity"]["ok"], r["parity"])
+        self.assertNotIn("kept", ups)
+        self.assertEqual(kids["parity"]["of"], 5 * kids["parity"]["rows"])
+        self.assertLessEqual(kids["kept"]["ir_ops"], kids["scan"]["ir_ops"] + 2 * kids["kept"]["S_classifier"])
+
     def test_role_specs(self):
         args = argparse.Namespace(jit_levels="auto,1")
         ops = {"findall": 1235, "count": 888, "select": 62835}
@@ -188,7 +203,7 @@ class ReferenceTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 T.main(["gpu", "--synthetic", "powerlaw:40", "--preds", "kids", "--M", "full",
                         "--R", "8", "--check-rows", "8", "--warmups", "1", "--trials", "4",
-                        "--compare", "--reads", "both", "--consumers", "--folds",
+                        "--compare", "--reads", "both", "--consumers", "--folds", "--items",
                         "--jit-levels", "auto,1", "--cold-alone",
                         "--scratch", d, "--out", str(out)])
             recs = [json.loads(line) for line in out.read_text().splitlines()]
