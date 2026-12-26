@@ -392,6 +392,48 @@ $$
 
 Both sums are the real-valued chart with `logsumexp`, which already has gradients in JAX. The PTX path has none, so training stays in JAX **[conjecture that it helps]**. BERT scores are not calibrated probabilities, and several scores from one sentence are not independent evidence.
 
+### 6.7 A possible next step: links inside a paragraph
+
+John's idea: let attention inform which earlier mention a word like *they* refers to, and write the conditions on that link as Prolog constraints **[proposed, nothing built]**. Everything above reads one sentence at a time. Plain, narrative text spreads one fact over several short sentences, so it needs such links.
+
+**Why it matters here.** In a screening of RELEVER results for G2, about 40% of the 67 passages that both Claude readers judged right needed a second sentence, the page title or a pronoun to state the fact. No person checked those labels **[probe, uncommitted reading notes]**.
+
+**Unit: one paragraph plus its title.** Topics drift and timelines jump over longer text, so links do not cross a paragraph at first. That is a design choice. Published results fit it loosely: BERT-base coreference was best with 128-token segments (74.4 F1, against 70.7 at 512), and scores fell on longer documents [(Joshi et al., 2019)](https://arxiv.org/abs/1908.09091) **[lit]**.
+
+**Neither source is enough alone.** Clark et al. measured how often each method points to a right earlier mention, on CoNLL-2012 text cut to 128 tokens [(2019, Table 2)](https://arxiv.org/abs/1906.04341) **[lit]**:
+
+| Method | All mentions | Pronouns |
+|---|---|---|
+| Nearest mention | 27% | 29% |
+| Best single attention head in BERT-base | 65% | 64% |
+| Simple rules (string, head word, number, gender and person) | 69% | 70% |
+
+The head was not trained for the task. The paper doesn't say which data it was picked on, so 65% may be flattering. It did not test the head and the rules together, so a gain from joining them is a **[conjecture]**.
+
+```prolog
+mention(P, M, Sentence, Span, Head, Number).   % P: paragraph
+link_candidate(P, M, Earlier, Score, Source).  % Source: an attention head, a rule, a model
+link_candidate(P, M, none, Score, Source).     % always present: no earlier mention fits
+link_allowed(P, M, Earlier) :-                 % exact conditions, never a score
+    before(P, Earlier, M),
+    \+ number_clash(P, M, Earlier),
+    \+ type_clash(P, M, Earlier),
+    \+ same_event_clash(P, M, Earlier).
+```
+
+- **Attention ranks and constraints remove.** A score never becomes an exact bit (section 3).
+- **A clash needs a known fact on both sides.** An unmarked number or type removes nothing. *They* can be one person, and *the company* can be *they*, so number is a weak condition in English.
+- **Don't infer gender from a name.** Use it only when the text states it.
+- **Keep every allowed link.** Each one gives its own interpretation in 6.1. Because the candidate list is a guess, it is never closed: a fact joined through a link may raise a candidate, and never supports *against*.
+- **Time is a separate question.** The order of sentences is not the order of events, so a join does not claim one.
+- **Bound:** the mentions in one paragraph, and at most *k* earlier candidates for each. Links that depend on each other multiply, as in section 3.
+
+**First test, on the CPU, before any search test.** Use text with human-made coreference labels, held out from the choice of head, with separate development and test documents. Compare on the same mentions: nearest mention, rules alone, attention alone, both joined, and a small trained coreference model. The main measure is both joined minus rules alone, resampled by document. Lock the smallest gain worth having first. Report pronouns apart, and how often the constraints remove a right link.
+
+If joining adds nothing over rules, keep the rules. If the small trained model is clearly better at a similar cost, use its scores as the source instead of attention; the constraints stay the same. Attention weights are a convenient signal, not an explanation of what the model used.
+
+Not decided: the labelled text and its licence, the head or mix of heads, and *k*.
+
 ## 7. The budget
 
 Do the costly work once per text, store small integers, and keep the per-query work cheap.
@@ -478,7 +520,9 @@ Kept: CPU reference first, exact spans and determiners, separate parsing and sen
 
 - Biberstein, Li, Devietti, Naik. [Lobster: a GPU-accelerated framework for neurosymbolic programming](https://arxiv.org/abs/2503.21937).
 - Canny, Hall, Klein, 2013. [A multi-teraflop constituency parser using GPUs](https://aclanthology.org/D13-1195/).
+- Clark, Khandelwal, Levy, Manning, 2019. [What does BERT look at? An analysis of BERT's attention](https://arxiv.org/abs/1906.04341).
 - Goodman, 1999. [Semiring parsing](https://aclanthology.org/J99-4004/).
+- Joshi, Levy, Weld, Zettlemoyer, 2019. [BERT for coreference resolution: baselines and analysis](https://arxiv.org/abs/1908.09091).
 - [Princeton WordNet Gloss Corpus](https://wordnetcode.princeton.edu/glosstag.shtml).
 - Ralev et al., 2026. [Training for compositional sensitivity reduces dense retrieval generalization](https://iclr.cc/virtual/2026/10016058).
 - Resnik, 1997. [Selectional preference and sense disambiguation](https://aclanthology.org/W97-0209/).
