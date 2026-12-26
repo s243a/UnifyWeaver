@@ -181,6 +181,62 @@ temporal or independent test set: all other filings in the snapshot were
 available. These are retrospective numbers, not prospective filing accuracy.
 
 
+## Folder keywords in the title cloud (default, `--keyword-weight`)
+
+With `--folder-reps` the scorer also measures `cloud_mask_url_keywords`: each
+folder's cloud vector mixed with a short keyword text,
+
+    folder vector = unit(unit(cloud) + w * unit(e5(T)))
+    T = "passage: " + title + " | " + path + " | " + top-15 TF-IDF keywords
+
+where path is the folder's ancestors, root first, and the keywords come from the
+titles filed in it (`folder_keywords.py`). A folder with no titles gets
+`title | path`, and one with no cloud left is scored by `T` alone. `w` defaults
+to 0.25. `--keyword-weight 0` switches the keywords off: the rep is not measured
+and every other rep is the #4547 one exactly.
+
+- **Held out:** for each ranked bookmark, `T` of every folder holding its URL is
+  rebuilt without those placements' titles, so its own words never reach its
+  answer folder. Document frequencies are those of all titles being scored.
+- **Recorded:** the output's `keywords` block records the weight, the extraction
+  version, the extraction digest, the source digests it was ported from and
+  the encoder revision.
+
+The extraction is ported unchanged from the confirmatory test's
+`editorial_diagnostic.py` (sha256 `c52cc089…`). On John's export it gives the
+same keyword list for all 1,948 folders that have titles.
+
+### Why: the confirmatory keyword test (2026-12-25, John's export)
+
+- **Plan:** written and hashed before the run, at 21:31:40Z (sha256
+  `28e8eaad…2edd0`).
+- **Setup:** 1,000 fresh held-out bookmarks were ranked over all 2,288 folders,
+  scored by e5-base-v2 at pinned revision `f52bf8ec`. A is the #4547 title
+  cloud (`cloud_mask_url`) with those bookmarks removed. B is A with keywords
+  at w = 0.25, extracted from the retained titles only.
+- **Primary:** hit@10 rose from 0.654 to 0.688, +3.4 points, with a 95%
+  interval of [+1.6, +5.3] (folder-clustered bootstrap, 2,000 resamples). The
+  whole interval is above zero, so by the plan's rule keywords help.
+- **Secondary:** hit@50 +2.5 points. Left out of the analysis the 36 queries
+  whose title or URL appears in some `T`, or that duplicate a kept bookmark in
+  their own folder, hit@10 is still +3.5.
+- **Ground truth:** the recorded placement. These numbers say how often the
+  scorer recovers where John filed a bookmark. They make no claim about
+  bookmarks that are genuinely misfiled, and none about hit@1, whose interval
+  includes zero.
+- **Receipt:** `results_keyword_test.json` holds counts, rates and hashes only.
+
+Two earlier, exploratory runs on the same export led to this test:
+
+- **Editorial test:** replacing the cloud with model-written folder editorials
+  failed: hit@10 −6.4 points [−10.1, −2.8] over 800 queries.
+- **Editorial diagnostic:** mixing a weighted text vector into the cloud
+  helped, and keyword text did about as well as the editorials. That is why
+  keywords were the confirmatory test.
+
+Editorials are not part of this scorer. Whether they add anything on top of
+keywords would be a later, opt-in experiment.
+
 ## Held-out calibration of the gate (`calibrate_heldout.py`)
 
 The verdict table above reads its decile edges, clouds and verdicts off the
