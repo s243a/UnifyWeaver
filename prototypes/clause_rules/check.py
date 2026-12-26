@@ -46,6 +46,8 @@ def prolog(docs, tags=False, given=None):
     parts = [lines[i::4] for i in range(4)]
 
     def run(part):
+        if not part:
+            return []
         r = subprocess.run(['swipl', '-q', '-g', 'main', '-t', 'halt', f'{HERE}/clauses.pl'], input='\n'.join(part) + '\n', capture_output=True, text=True, timeout=300)
         assert not r.returncode and not r.stderr, r.stderr[:2000]
         return [json.loads(x) for x in r.stdout.splitlines()]

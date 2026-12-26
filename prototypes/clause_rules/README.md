@@ -40,3 +40,36 @@ python -m pytest test_clauses.py
 - spaCy is the yardstick for the big numbers, and it makes mistakes too. In the *told* column it also gives the uses, so that column favors agreement.
 - Prepositional phrases are skipped, so a place or a time isn't reported.
 - A name such as *Santander Cycles MK* is taken from its capitals.
+
+# Letting BERT score each word's use
+
+John's *Star went to the store*: the sentence says which use a word has. BERT gives each use a share, and the rules, unchanged, read the strongest reading. Only uses that the word table allows can win.
+
+```bash
+export BERT_DIR=... WNDB=...
+python bert_uses.py sentences.json sentences.pt               # some minutes on a CPU: every word with several uses is hidden once
+python use_layer.py fit.json fit.pt layer.pt                  # seconds. fit.pt comes from bert_uses.py with --states
+python choose.py sentences.json sentences.pt run/use_layer.pt
+python -m pytest test_uses.py
+```
+
+- **Filling the blank:** BERT hides the word, and the uses of the words it guesses are the vote. Nothing is trained.
+- **A small layer** (7,690 numbers) on BERT's 8th layer, taught by words with one use only. *Committee* can only be a noun and *wrote* only a past verb. Nobody labelled anything, and spaCy's tags are not used. This is John's "the word also may imply the type".
+- **Both** multiplies the two, and WordNet's share of each use.
+
+1,467 more new sentences, looked at once after commit `fd3dce38e` (`run/test_uses.txt`):
+
+| | Right use, of 6,749 words with several | Of what the rules read, the same as spaCy |
+|---|---|---|
+| WordNet's shares alone | 70% | 70.5% of 1,715 |
+| BERT fills the blank | 85% | 73.6% of 1,657 |
+| The small layer | 86% | 75.9% of 1,588 |
+| **Both** | **87%** | **77.4% of 1,583** |
+| Told the use by spaCy | 100% | 83.8% of 1,502 |
+
+- **BERT closes about half of the gap** to being told each use.
+- **It mostly takes wrong readings away.** The share of all actions that are read the same hardly moves: 35.4% to 35.9%.
+- **By hand:** Claude judged 100 readings that only one of the two methods gave, without seeing which. Of those from BERT, 21 of 28 were right. Of those from WordNet alone, 16 of 72 were (`run/hand_read_100.json`). Nobody else has checked these.
+- **On practice sentences**, teaching the layer from spaCy's tags instead was only 1 point better at the actions, and letting it teach itself on the other words didn't help.
+- *Right use* is measured against spaCy's tags.
+- The layer is small enough to sit in the one PyTorch model of `../trained_heads`. Filling the blank costs one pass of BERT per hidden word, about 4 to 5 per sentence.

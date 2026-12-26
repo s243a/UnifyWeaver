@@ -1,0 +1,5 @@
+WordNet alone                      word uses 70.2% of 6749 | read 1715, same 70.5%, no such action 10.0% | within the rules 63.9% | all 35.4%
+BERT fills the blank               word uses 85.2% of 6749 | read 1657, same 73.6%, no such action 7.4% | within the rules 64.3% | all 35.7%
+layer run/use_layer.pt             word uses 86.4% of 6749 | read 1588, same 75.9%, no such action 5.2% | within the rules 63.7% | all 35.3%
+layer run/use_layer.pt and blank   word uses 87.4% of 6749 | read 1583, same 77.4%, no such action 3.8% | within the rules 64.6% | all 35.9%
+spaCy's tags                       word uses 100.0% of 6749 | read 1502, same 83.8%, no such action 2.1% | within the rules 67.3% | all 36.9%
