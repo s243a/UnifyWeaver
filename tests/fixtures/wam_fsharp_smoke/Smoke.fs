@@ -345,6 +345,65 @@ let scenario_build_target_occupant () =
     // A register, Get in write mode: 7 is the argument being matched.
     assertTrue "GetStructure A3: argument is bound"
                (run (GetStructure ("g", 1, 3)) [UnifyConstant (Atom "a")] 3 = Some (Some g, g))
+    assertTrue "GetList A3: argument is bound"
+               (run (GetList 3) [UnifyConstant (Atom "a"); UnifyConstant (Atom "[]")] 3 = Some (Some l, l))
+
+    // The remaining checks keep the whole state. Register numbers: A1-A99
+    // are 1-99, X1-X99 are 101-199, Y1-Y99 are 201-299.
+    let steps (code: Instruction list) (s0: WamState) =
+        let arr = List.toArray code
+        let ctx = mkContext arr Map.empty
+        Array.fold (fun st i -> Option.bind (fun s -> step ctx s i) st) (Some s0) arr
+    let start () =
+        let regs = Array.create MaxRegs (Unbound -1)
+        regs.[3] <- Unbound 7
+        regs.[105] <- Unbound 7
+        { mkEmptyState () with WsRegs = regs }
+    let bound (s: WamState) = Map.tryFind 7 s.WsBindings
+
+    // Y register, Put: a placeholder too, kept in the environment frame.
+    let y =
+        steps [Allocate] (start ())
+        |> Option.map (putReg 201 (Unbound 7))
+        |> Option.bind (steps [PutStructure ("g", 201, 1); SetConstant (Atom "a")])
+    assertTrue "PutStructure Y1: placeholder is bound"
+               (match y with
+                | Some s -> bound s = Some g && getReg 201 s = Some g
+                | None   -> false)
+
+    // The old argument of A3 is also in X5 and inside the new term. It must
+    // stay free there, and can be bound afterwards.
+    let build = [PutStructure ("g", 3, 2); SetValue 105; SetConstant (Atom "b")]
+    let term = Str ("g", [Unbound 7; Atom "b"])
+    match steps build (start ()) with
+    | Some s ->
+        assertTrue "Put A3 with an alias inside: A3 holds the term" (s.WsRegs.[3] = term)
+        assertTrue "Put A3 with an alias inside: alias stays free"
+                   (bound s = None && getReg 105 s = Some (Unbound 7))
+        match steps [GetConstant (Atom "c", 105)] s with
+        | Some s2 ->
+            assertTrue "Put A3 with an alias inside: alias can be bound later"
+                       (getReg 105 s2 = Some (Atom "c") && bound s2 = Some (Atom "c"))
+        | None ->
+            assertTrue "GetConstant on the alias should succeed" false
+    | None ->
+        assertTrue "Put A3 with an alias inside should succeed" false
+
+    // Backtracking to a choice point made after the build finds the new term
+    // in A3, not the old argument.
+    match steps (build @ [TryMeElsePc 1; PutConstant (Atom "z", 3)]) (start ()) |> Option.bind backtrack with
+    | Some s ->
+        assertTrue "Backtrack to after the Put: A3 holds the term, old argument free"
+                   (s.WsRegs.[3] = term && bound s = None)
+    | None ->
+        assertTrue "Backtrack to after the Put should succeed" false
+    // Backtracking to one made before it finds the old argument, still free.
+    match steps (TryMeElsePc 1 :: build) (start ()) |> Option.bind backtrack with
+    | Some s ->
+        assertTrue "Backtrack to before the Put: A3 holds the old argument, free"
+                   (s.WsRegs.[3] = Unbound 7 && bound s = None)
+    | None ->
+        assertTrue "Backtrack to before the Put should succeed" false
 
 // -- Scenario 10: Arg (specialized arg/3) ----------------------------------
 

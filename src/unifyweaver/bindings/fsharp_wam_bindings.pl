@@ -592,10 +592,11 @@ let putReg (n: int) (v: Value) (s: WamState) : WamState =
         s
 
 /// Empty register n before a Put builds a term into it. An A register
-/// (n < 100) is only argument staging: what it still holds, often a head
-/// variable, has nothing to do with the new term, and addToBuilder would bind
-/// that variable to it. X and Y registers keep their value: there it is the
-/// SetVariable placeholder of an outer term, which addToBuilder must bind.
+/// (A1-A99 are numbers 1-99, X registers start at 101) is only argument
+/// staging: what it still holds, often a head variable, has nothing to do
+/// with the new term, and addToBuilder would bind that variable to it. X and
+/// Y registers keep their value: there it is the SetVariable placeholder of
+/// an outer term, which addToBuilder must bind.
 let clearPutTarget (n: int) (s: WamState) : WamState =
     if n < 100 then putReg n (Unbound -1) s else s
 
