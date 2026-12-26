@@ -1898,14 +1898,39 @@ list as an output, beside the integer `list` of §10.7:
   fields too, and an output of pairs costs one read a slot more than one of
   integers. `test_size` pins all but the constants.
 - **Where the built-in aggregate fits, use it:** `aggregate_all(sum(D), G, T)`
-  is the smaller kernel for a total. The fold is for what an aggregate can't
+  is the smaller kernel for a total, and it says what it means. It is not
+  always the faster one (below). The fold is for what an aggregate can't
   say, such as a minimum that keeps who it was, or a rule for each step.
 - The ops count towards `loop(max_ops(N))`. A fold is not split over passes,
   so when it alone is over the limit the predicate is refused
   (`kernel_too_large`).
 
-**Not measured yet:** the GPU. Check 28 and the benchmark's `--folds` roles
-are written and have only run against the simulator.
+**On the GPU** (GTX 1660 SUPER, driver 591.74, commit 7797cd019; PR #4623
+comment 8088769879): `gpu_check.py` passed 28/28, and no row was wrong in any
+role of the three workloads, each checked on its first 16,384 rows. `sum` and
+`total` give the same answer, so they are the like-for-like pair; `nearest`
+and `pairs` compute other things. Median kernel time in ms at 262,144 rows,
+JIT level default / 1:
+
+| workload | sum | total | nearest | list | pairs |
+|---|---|---|---|---|---|
+| powerlaw:6000, `S` = 175, `M` = 4 | 30.42 / 4.84 | - / 9.79 | - / 24.39 | 12.46 / 12.48 | 15.03 / 12.19 |
+| matched:6000, `S` = `M` = 32 | 0.88 / 0.90 | 0.56 / 0.64 | 2.00 / 2.08 | 1.33 / 1.48 | 2.27 / 3.32 |
+| dense:6000:32, `S` = `M` = 32 | 0.26 / 0.19 | 0.52 / 0.61 | 1.84 / 1.84 | 4.62 / 5.15 | 11.59 / 13.67 |
+
+- At level 1 the fold takes 2.0 times the aggregate's kernel time on powerlaw,
+  3.3 times on dense and 0.7 times on matched. Launch and copies hide most of
+  that on the 32-slot tables: end to end, both take 2.2 to 2.9 ms on each.
+- On powerlaw a kernel above 2,000 ops is compiled at level 1, so `total` and
+  `nearest` have no default-level time.
+- `sum` on powerlaw is 6.3 times slower at the default level than at level 1,
+  and the default is what `RowPredicateOp` picks for its 1,586 ops. At 16,384
+  rows the two levels are equal. It was measured once, and the cause isn't
+  known; the same table's count is slow at this batch too (12.66 / 12.45).
+- Compiling alone takes 4.5 s for `total` and 11.7 s for `nearest` on
+  powerlaw, against 0.4 s for `sum` (level 1), and under 0.7 s for every role
+  on the 32-slot tables.
+- The full tables are in `benchmarks/ptx_findall_trace/results/FOLDS_TABLES.md`.
 
 Tests: `PairListTest` and `FoldTest` in `tests/test_ptx_rows.py` (49
 predicates against SWI through the oracle, and a sample against plain SWI on

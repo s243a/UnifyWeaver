@@ -444,13 +444,20 @@ pairs_of(X, L)   :- findall(C-D, hop(X, C, D), L).          % a list output
 ```
 
 CPU sizes are in §10.9; every sample matched the reference, SWI and the
-simulator in every role. **Not run on a GPU yet.** The run is to answer:
+simulator in every role. Run on a GTX 1660 SUPER at 7797cd019 (PR #4623,
+comment 8088769879; `results/folds.jsonl`, `results/FOLDS_TABLES.md`):
 
-- are pairs and folds right on the device (check 28, and the reference check
-  of each config's first 16,384 rows);
-- what does the fold cost beside the built-in aggregate? `sum` and `total`
-  give the same answer, so they are the only like-for-like pair;
+- pairs and folds are right on the device: check 28 passed, and no row was
+  wrong among each config's first 16,384, in any role;
+- `sum` and `total` give the same answer, so they are the only like-for-like
+  pair. At 262,144 rows and JIT level 1 the fold's kernel takes 9.8 ms against
+  4.8 on powerlaw, 0.61 against 0.19 on dense and 0.64 against 0.90 on
+  matched;
+- at the default level `sum` takes 30.4 ms on powerlaw, 6.3 times its level-1
+  time. Measured once, cause not known;
 - `nearest` and `pairs` are there for scale: they compute other things.
+
+To repeat it, with `T`, `O` and `H` as above:
 
 ```bash
 B="--preds kids --R 1024,16384,262144 --folds --jit-levels auto,1 --cold-alone"
