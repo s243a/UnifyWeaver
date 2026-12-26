@@ -180,8 +180,6 @@ ct_xfail(wat, arg_self, build_error(unsupported_instruction(arg))).
 % findall_share: the collected V-V pair does not satisfy A == B,
 % and the alias-group pair does not either.
 ct_xfail(c, findall_share).
-% elixir: findall_share_ok(ok) and findall_share_alias(ok) are both false.
-ct_xfail(elixir, findall_share).
 % wat: findall_share_ok(ok) and findall_share_alias(ok) are both false.
 ct_xfail(wat, findall_share).
 % c: two different findall answers come back as the same variable.
@@ -190,6 +188,10 @@ ct_xfail(c, findall_fresh).
 ct_xfail(scala, findall_fresh).
 % wat: findall_share_distinct(ok) is false.
 ct_xfail(wat, findall_fresh).
+% elixir: the copy of an answer keeps its unbound variables, so two answers
+% hold the same variable. An older fault: with intra_query_parallel(true) the
+% clause ended with success at the findall, before the comparison.
+ct_xfail(elixir, findall_fresh, wrong([ok])).
 % wat: ctail([tk(a)], a, []) is false. The other nested queries match.
 ct_xfail(wat, nested).
 % wat: both cbuild_chk queries are false.
@@ -608,6 +610,12 @@ ct_xfail(r_functions, findall_functor).
 % scala: findall_functor_apart(ok) answers false (seen in CI; Scala's
 % findall_fresh entry above is the same kind of gap).
 ct_xfail(scala, findall_functor).
+% haskell, fsharp: no between/3, so the findall is empty and length/2 fails.
+% They answered true for as long as an empty findall ended the clause with
+% success (see findall_after).
+ct_xfail(haskell, findall_functor, wrong([ok])).
+ct_xfail(fsharp, findall_functor, wrong([ok])).
+ct_xfail(fsharp_functions, findall_functor, wrong([ok])).
 % elixir: crashes with {:unknown_builtin, "between/3", 3}. wat: TRAP.
 % A crash is not a wrong answer, so these are skips (lost coverage, not
 % passes) until those backends support between/3.
@@ -639,24 +647,19 @@ ct_xfail(wat, cut_caller).
 ct_xfail(wat, findall_var).
 % build_answers needs the same findall/3; build_term passes.
 ct_xfail(wat, build_answers).
-% elixir: a clause that fails after findall/3 succeeds, so `wrong` is true and
-% the other two prove nothing (2026-12-26). On fsharp and haskell that happens
-% only when findall/3 has no answers.
-ct_xfail(elixir, build_answers).
-% elixir: fvr_ok(all) is false, also before init_branch_vars/3. branch_var
-% passes, so the fault is in findall/3.
-ct_xfail(elixir, findall_var).
 
-% findall_live*, findall_result, sum_result (measured 2026-12-26, every query,
-% on main and with the template and result in Y registers). Each entry names
-% the queries that an older fault of the runtime makes wrong; the others must
-% be right. No query that was right on main is wrong now, but for wat `bare`.
-% c: begin_aggregate takes findall, bagof and setof only, so sum/1 fails.
+% findall_live*, findall_result, sum_result, findall_after, findall_nested,
+% count_after (measured 2026-12-26, every query). Each entry names the queries
+% that an older fault of the runtime makes wrong; the others must be right.
+% c: begin_aggregate takes findall, bagof and setof only, so sum/1 and count
+% fail.
 ct_xfail(c, findall_live_sum, wrong([all])).
 ct_xfail(c, sum_result, wrong([alias, share, empty, bound])).
+ct_xfail(c, count_after, wrong([none_true, one_true])).
 % scala: collects a list for every kind of aggregate, also sum/1.
 ct_xfail(scala, findall_live_sum, wrong([all])).
 ct_xfail(scala, sum_result, wrong([alias, share, empty, bound])).
+ct_xfail(scala, count_after, wrong([none_true, one_true])).
 % r, r_functions: a variable left unbound in a compound findall answer cannot
 % be bound afterwards.
 ct_xfail(r, findall_live_new, wrong([all])).
@@ -677,12 +680,13 @@ ct_xfail(haskell, findall_result, wrong([bound, mismatch])).
 ct_xfail(haskell, sum_result, wrong([mismatch])).
 % elixir: a findall over a predicate with several clauses runs them in
 % parallel, and every clause but the first twice, so it answers [2, 2, 1] for
-% [1, 2]. With intra_query_parallel(false) all shapes are right but `empty`:
-% an aggregate whose goal has no answer skips the rest of its clause.
+% [1, 2]. With intra_query_parallel(false) every shape is right.
 ct_xfail(elixir, findall_live, wrong([all, head, head_bare])).
 ct_xfail(elixir, findall_live_new, wrong([all])).
-ct_xfail(elixir, findall_result, wrong([alias, share, empty, bound])).
-ct_xfail(elixir, sum_result, wrong([empty])).
+ct_xfail(elixir, findall_result, wrong([alias, share, bound])).
+ct_xfail(elixir, build_answers, wrong([two, after])).
+ct_xfail(elixir, findall_after, wrong([one_true, one_equal, some_true, two])).
+ct_xfail(elixir, findall_nested, wrong([inner_none, inner_some, called])).
 % elixir: the same parallel run takes the arms of an if-then-else for clauses,
 % so the findall over cor_or/2 crashes ("the choice point ... is gone before
 % its commit"). A crash is not a wrong answer, so it is a skip. All answers
@@ -695,7 +699,10 @@ ct_skip(elixir, cond_cut_all).
 % `bare` and `wrong` could answer true.
 ct_xfail(wat, findall_live, wrong([bare, head, head_bare])).
 ct_xfail(wat, findall_result, wrong([share, empty, bound, mismatch])).
-ct_xfail(wat, sum_result, wrong([empty, mismatch])).
+ct_xfail(wat, sum_result, wrong([mismatch])).
+ct_xfail(wat, findall_after, wrong([none_true, test_none, one_true, one_equal, some_true, redo,
+                                    called, head, two])).
+ct_xfail(wat, findall_nested, wrong([inner_none, inner_some, outer_none, called])).
 
 % ============================================================
 % Toolchain probes

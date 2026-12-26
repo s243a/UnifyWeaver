@@ -194,7 +194,8 @@ target_module_nested_depends(wam_kotlin_target, [
 target_module_nested_depends(wam_llvm_target, [
     'wam_clause_chain',
     'wam_ite_structurer',
-    'wam_llvm_lowered_emitter'
+    'wam_llvm_lowered_emitter',
+    'wam_text_parser'
 ]).
 target_module_nested_depends(wam_lua_target, [
     'wam_clause_chain',
@@ -236,7 +237,8 @@ target_module_nested_depends(wam_scala_target, [
 target_module_nested_depends(wam_wat_target, [
     'wam_clause_chain',
     'wam_ite_structurer',
-    'wam_wat_lowered_emitter'
+    'wam_wat_lowered_emitter',
+    'wam_text_parser'
 ]).
 
 %% ============================================

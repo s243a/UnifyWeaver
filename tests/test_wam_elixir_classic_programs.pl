@@ -995,6 +995,7 @@ verify_elixir_args(ProjectDir, PredKey, Args, Expected) :-
 
 %% run_elixir_each(+ProjectDir, +PredKey, +Args, -Answers)
 %  Answers is Arg-Text for each query PredKey(Arg), in the order of Args.
+%  Throws if the driver did not run to its end.
 run_elixir_each(ProjectDir, PredKey, Args, Answers) :-
     classic_driver_path(Classic),
     file_directory_name(Classic, DriverDir),
@@ -1007,7 +1008,11 @@ run_elixir_each(ProjectDir, PredKey, Args, Answers) :-
         process_create(path(elixir), ProcArgs,
                        [cwd(AbsProjectDir), stdout(pipe(Out)), stderr(null), process(Pid)]),
         read_string(Out, _, Text),
-        ( close(Out), process_wait(Pid, _) )),
+        ( close(Out), process_wait(Pid, Status) )),
+    (   Status == exit(0)
+    ->  true
+    ;   throw(error(elixir_run_failed(Status, PredKey, Args), _))
+    ),
     split_string(Text, "\n", " \n", Lines),
     findall(Arg-Answer,
             ( member(Line, Lines), split_string(Line, " ", "", [ArgS, Answer]),

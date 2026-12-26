@@ -128,6 +128,7 @@ type AggFrame =
       AggValReg:         int
       AggResReg:         int
       AggReturnPC:       int
+      AggOuterAccum:     Value list
       AggMergeStrategy:  MergeStrategy }").
 
 % ============================================================================

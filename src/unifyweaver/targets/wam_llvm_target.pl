@@ -77,6 +77,7 @@
 :- use_module('../core/template_system').
 :- use_module('../bindings/llvm_wam_bindings').
 :- use_module('../targets/wam_target', [compile_predicate_to_wam/3]).
+:- use_module('../targets/wam_text_parser', [wam_check_aggregates/2]).
 :- use_module(wam_llvm_lowered_emitter, [
     wam_llvm_lowerable/3,
     wam_llvm_lowerable_with_closure/4,
@@ -2170,6 +2171,7 @@ parse_wam_to_pass1(Pred/Arity, WamCode, ArityOut, StartPC,
     wam_target:wam_drop_switch_dispatch(WamCode, WamCode1),
     atom_string(WamCode1, WamStr),
     split_string(WamStr, "\n", "", Lines),
+    wam_check_aggregates(Pred/Arity, Lines),
     wam_lines_pass1(Lines, 0, RawInstrs, LocalLabels),
     length(RawInstrs, NumInstrs).
 
@@ -3758,7 +3760,8 @@ wam_llvm_case('begin_aggregate',
   %ba.arr_ptr = getelementptr %ChoicePoint, %ChoicePoint* %ba.cp_slot, i32 0, i32 6
   store i32 %ba.res_reg, i32* %ba.arr_ptr
   %ba.arpc_ptr = getelementptr %ChoicePoint, %ChoicePoint* %ba.cp_slot, i32 0, i32 7
-  store i32 0, i32* %ba.arpc_ptr  ; placeholder, end_aggregate updates this
+  %ba.arpc = call i32 @wam_after_end_aggregate(%WamState* %vm)
+  store i32 %ba.arpc, i32* %ba.arpc_ptr
 
   ; Save heap_top so unwind via wam_finalize_aggregate can rewind.
   %ba.hs_ptr = getelementptr %WamState, %WamState* %vm, i32 0, i32 6
@@ -3777,8 +3780,8 @@ wam_llvm_case('begin_aggregate',
   call void @wam_inc_pc(%WamState* %vm)
   ret i1 true').
 
-% end_aggregate: push value to accumulator, update nearest agg frame's
-% return PC, then fail to trigger backtrack (which calls finalize).
+% end_aggregate: push value to accumulator, then fail to trigger
+% backtrack (which calls finalize).
 % op1 = value_reg_idx
 wam_llvm_case('end_aggregate',
 '  %ea.val_reg = trunc i64 %op1 to i32
@@ -3796,11 +3799,6 @@ wam_llvm_case('end_aggregate',
 
   ; Push value to accumulator
   call void @wam_agg_push(%WamState* %vm, %Value %ea.val)
-
-  ; Update the nearest aggregate frame''s return_pc = current PC + 1
-  %ea.pc = call i32 @wam_get_pc(%WamState* %vm)
-  %ea.ret_pc = add i32 %ea.pc, 1
-  call void @wam_update_agg_return_pc(%WamState* %vm, i32 %ea.ret_pc)
 
   ; Fail to force backtrack — backtrack will check the agg frame and
   ; either re-run inner goals (if there are prior CPs) or finalize.
@@ -19168,6 +19166,7 @@ compile_wam_predicate_to_llvm(Pred/Arity, WamCode, _Options, LLVMCode) :-
     atom_string(Pred, PredStr),
     atom_string(WamCode, WamStr),
     split_string(WamStr, "\n", "", Lines),
+    wam_check_aggregates(Pred/Arity, Lines),
     wam_lines_to_llvm(Lines, 0, LLVMLiterals, LabelEntries),
     % Second pass: resolve switch_deferred terms to real instruction literals
     % while emitting per-switch %SwitchEntry table globals.

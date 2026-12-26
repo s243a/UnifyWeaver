@@ -35,6 +35,7 @@
   ;; the current PC. Cannot be passed through the do_* handler signature
   ;; (which takes only op1/op2), so we stash it in a global.
   (global $wam_code_base (mut i32) (i32.const 0))
+  (global $wam_code_len (mut i32) (i32.const 0))
 
 
   ;; === Data segments: instruction arrays ===

@@ -1048,12 +1048,12 @@ test_fsharp_forkable_strategy_helpers :-
     ).
 
 test_fsharp_fork_par_branches_helpers :-
-    Test = 'WAM-FSharp: removeNearestAggFrame / findOuterEndAggregate / combineParBranchResults / forkParBranches',
+    Test = 'WAM-FSharp: removeNearestAggFrame / findEndAggregate / combineParBranchResults / forkParBranches',
     (   compile_wam_runtime_to_fsharp([], [], Code),
         atom_string(Code, S),
         sub_string(S, _, _, _, "and removeNearestAggFrame (cps: ChoicePoint list) : ChoicePoint list ="),
-        sub_string(S, _, _, _, "and findOuterEndAggregate (ctx: WamContext) (startPC: int) : int ="),
-        sub_string(S, _, _, _, "| EndAggregate _ -> pc + 1"),
+        sub_string(S, _, _, _, "and findEndAggregate (ctx: WamContext) (beginPC: int) : int ="),
+        sub_string(S, _, _, _, "| EndAggregate _ when depth = 0  -> pc + 1"),
         sub_string(S, _, _, _, "and combineParBranchResults (ms: MergeStrategy) (results: Value list) : Value ="),
         %% Per-strategy combiners.
         sub_string(S, _, _, _, "| MergeSum ->"),

@@ -524,6 +524,7 @@ store_it:
 
 @.fmt_heap_oom = private constant [41 x i8] c"FATAL: WAM heap overflow at %d (cap=%d)\0A\00"
 declare void @exit(i32)
+declare void @llvm.trap()
 
 ; Load / store a heap slot by absolute index. Used by the Ref-aware
 ; helpers (@wam_deref_value, @wam_bind_reg) to read/write heap cells
@@ -2429,39 +2430,49 @@ build_finish:
   ret %Value %btail
 }
 
-; Update the agg_return_pc of the nearest aggregate-frame CP.
-define void @wam_update_agg_return_pc(%WamState* %vm, i32 %return_pc) {
+; The PC after the end_aggregate (tag 29) that matches the begin_aggregate
+; (tag 28) at the current PC, skipping the aggregates inside its goal. The
+; frame needs it from the start: a goal without solutions never reaches
+; end_aggregate. Traps if there is none.
+define i32 @wam_after_end_aggregate(%WamState* %vm) {
 entry:
-  %cpn_ptr = getelementptr %WamState, %WamState* %vm, i32 0, i32 13
-  %cpn = load i32, i32* %cpn_ptr
-  %cps_ptr = getelementptr %WamState, %WamState* %vm, i32 0, i32 12
-  %cps = load %ChoicePoint*, %ChoicePoint** %cps_ptr
+  %begin_pc = call i32 @wam_get_pc(%WamState* %vm)
+  %code_ptr = getelementptr %WamState, %WamState* %vm, i32 0, i32 15
+  %code = load %Instruction*, %Instruction** %code_ptr
+  %len_ptr = getelementptr %WamState, %WamState* %vm, i32 0, i32 16
+  %len = load i32, i32* %len_ptr
   br label %loop
 
 loop:
-  %i = phi i32 [%cpn, %entry], [%i_next, %continue]
-  %done = icmp sle i32 %i, 0
-  br i1 %done, label %exit, label %check
+  %pc = phi i32 [ %begin_pc, %entry ], [ %next_pc, %continue ]
+  %depth = phi i32 [ 0, %entry ], [ %next_depth, %continue ]
+  %next_pc = add i32 %pc, 1
+  %inside = icmp slt i32 %next_pc, %len
+  br i1 %inside, label %check, label %overrun
 
 check:
-  %idx = sub i32 %i, 1
-  %cp_ptr = getelementptr %ChoicePoint, %ChoicePoint* %cps, i32 %idx
-  %agg_type_ptr = getelementptr %ChoicePoint, %ChoicePoint* %cp_ptr, i32 0, i32 4
-  %agg_type = load i32, i32* %agg_type_ptr
-  %is_agg = icmp sge i32 %agg_type, 0
-  br i1 %is_agg, label %found, label %continue
+  %tag_ptr = getelementptr %Instruction, %Instruction* %code, i32 %next_pc, i32 0
+  %tag = load i32, i32* %tag_ptr
+  %is_begin = icmp eq i32 %tag, 28
+  %is_end = icmp eq i32 %tag, 29
+  %outermost = icmp eq i32 %depth, 0
+  %matches = and i1 %is_end, %outermost
+  br i1 %matches, label %found, label %continue
 
 continue:
-  %i_next = sub i32 %i, 1
+  %up = zext i1 %is_begin to i32
+  %down = zext i1 %is_end to i32
+  %depth_up = add i32 %depth, %up
+  %next_depth = sub i32 %depth_up, %down
   br label %loop
 
 found:
-  %rpc_ptr = getelementptr %ChoicePoint, %ChoicePoint* %cp_ptr, i32 0, i32 7
-  store i32 %return_pc, i32* %rpc_ptr
-  ret void
+  %return_pc = add i32 %next_pc, 1
+  ret i32 %return_pc
 
-exit:
-  ret void
+overrun:
+  call void @llvm.trap()
+  unreachable
 }
 
 ; === Foreign Predicate Dispatch (M3 scaffolding) ===
