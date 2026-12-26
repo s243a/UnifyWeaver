@@ -2080,6 +2080,7 @@ wam_wat_case(begin_aggregate,
   ;; $agg_active and finalizes instead of failing.
   ;; op1 = (agg_type << 32) | val_reg_index, op2 = res_reg_index.
   (local $agg_type i32) (local $val_reg i32) (local $res_reg i32)
+  (local $end_pc i32) (local $depth i32) (local $tag i32)
   (local.set $val_reg (i32.wrap_i64 (local.get $op1)))
   (local.set $agg_type (i32.wrap_i64 (i64.shr_u (local.get $op1) (i64.const 32))))
   (local.set $res_reg (i32.wrap_i64 (local.get $op2)))
@@ -2093,7 +2094,22 @@ wam_wat_case(begin_aggregate,
   (global.set $agg_res_reg (local.get $res_reg))
   (global.set $agg_sum (i64.const 0))
   (global.set $agg_count (i32.const 0))
-  (global.set $agg_return_pc (i32.const 0))
+  ;; Where to go on is known from the start: a goal without solutions never
+  ;; reaches end_aggregate. Find the matching one (28 = begin_aggregate,
+  ;; 29 = end_aggregate), skipping the aggregates inside the goal.
+  (local.set $end_pc (call $get_pc))
+  (block $found
+    (loop $scan
+      (local.set $end_pc (i32.add (local.get $end_pc) (i32.const 1)))
+      (local.set $tag (call $fetch_instr_tag (global.get $wam_code_base) (local.get $end_pc)))
+      (if (i32.eq (local.get $tag) (i32.const 28))
+        (then (local.set $depth (i32.add (local.get $depth) (i32.const 1)))))
+      (if (i32.eq (local.get $tag) (i32.const 29))
+        (then
+          (br_if $found (i32.eqz (local.get $depth)))
+          (local.set $depth (i32.sub (local.get $depth) (i32.const 1)))))
+      (br $scan)))
+  (global.set $agg_return_pc (i32.add (local.get $end_pc) (i32.const 1)))
   ;; Save caller CP so finalization can restore it. The inner call
   ;; (e.g. my_fact) will overwrite CP; without saving, the proceed
   ;; at the end of the aggregate predicate would jump back into the
@@ -2129,8 +2145,6 @@ wam_wat_case(end_aggregate,
                       (i64.lt_s (local.get $val) (global.get $agg_sum)))
             (then (global.set $agg_sum (local.get $val))))))
   (global.set $agg_count (i32.add (global.get $agg_count) (i32.const 1)))
-  ;; Store the return PC = current PC + 1 (the instruction after end_aggregate)
-  (global.set $agg_return_pc (i32.add (call $get_pc) (i32.const 1)))
   ;; Force-backtrack to try next solution (return 0 = step failed)
   (i32.const 0)').
 

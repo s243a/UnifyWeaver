@@ -3758,7 +3758,8 @@ wam_llvm_case('begin_aggregate',
   %ba.arr_ptr = getelementptr %ChoicePoint, %ChoicePoint* %ba.cp_slot, i32 0, i32 6
   store i32 %ba.res_reg, i32* %ba.arr_ptr
   %ba.arpc_ptr = getelementptr %ChoicePoint, %ChoicePoint* %ba.cp_slot, i32 0, i32 7
-  store i32 0, i32* %ba.arpc_ptr  ; placeholder, end_aggregate updates this
+  %ba.arpc = call i32 @wam_after_end_aggregate(%WamState* %vm)
+  store i32 %ba.arpc, i32* %ba.arpc_ptr
 
   ; Save heap_top so unwind via wam_finalize_aggregate can rewind.
   %ba.hs_ptr = getelementptr %WamState, %WamState* %vm, i32 0, i32 6
@@ -3777,8 +3778,8 @@ wam_llvm_case('begin_aggregate',
   call void @wam_inc_pc(%WamState* %vm)
   ret i1 true').
 
-% end_aggregate: push value to accumulator, update nearest agg frame's
-% return PC, then fail to trigger backtrack (which calls finalize).
+% end_aggregate: push value to accumulator, then fail to trigger
+% backtrack (which calls finalize).
 % op1 = value_reg_idx
 wam_llvm_case('end_aggregate',
 '  %ea.val_reg = trunc i64 %op1 to i32
@@ -3796,11 +3797,6 @@ wam_llvm_case('end_aggregate',
 
   ; Push value to accumulator
   call void @wam_agg_push(%WamState* %vm, %Value %ea.val)
-
-  ; Update the nearest aggregate frame''s return_pc = current PC + 1
-  %ea.pc = call i32 @wam_get_pc(%WamState* %vm)
-  %ea.ret_pc = add i32 %ea.pc, 1
-  call void @wam_update_agg_return_pc(%WamState* %vm, i32 %ea.ret_pc)
 
   ; Fail to force backtrack — backtrack will check the agg frame and
   ; either re-run inner goals (if there are prior CPs) or finalize.

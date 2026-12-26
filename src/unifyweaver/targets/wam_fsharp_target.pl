@@ -478,7 +478,7 @@ and backtrack (s: WamState) : WamState option =
     | [] -> None
     | cp :: rest ->
         match cp.CpAggFrame with
-        | Some af -> finalizeAggregate af.AggReturnPC s
+        | Some _ -> finalizeAggregate s
         | None ->
         match cp.CpBuiltin with
         | Some bs -> resumeBuiltin bs cp rest s
@@ -732,12 +732,14 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                  WsCPs      = newCPs
                  WsCPsLen   = List.length newCPs }
 
-and backtrackInner (_returnPC: int) (s: WamState) : WamState option =
+and backtrackInner (s: WamState) : WamState option =
     match s.WsCPs with
     | cp :: _ when cp.CpAggFrame.IsSome -> None   // reached aggregate frame = done
     | _ -> backtrack s
 
-and finalizeAggregate (returnPC: int) (s: WamState) : WamState option =
+/// Go on after the nearest aggregate, with or without answers.  The frame
+/// holds where that is and the answers that an enclosing aggregate has so far.
+and finalizeAggregate (s: WamState) : WamState option =
     let rec go cps =
         match cps with
         | [] -> None
@@ -763,7 +765,7 @@ and finalizeAggregate (returnPC: int) (s: WamState) : WamState option =
                     // finalize''d state must not alias cp.CpRegs.
                     | _ -> (Array.copy cp.CpRegs, cp.CpBindings, restoredTrail, cp.CpTrailLen)
                 Some { s with
-                         WsPC       = returnPC
+                         WsPC       = af.AggReturnPC
                          WsRegs     = finalRegs
                          WsStack    = cp.CpStack
                          WsBindings = finalBindings
@@ -773,8 +775,8 @@ and finalizeAggregate (returnPC: int) (s: WamState) : WamState option =
                          WsHeapLen  = cp.CpHeapLen
                          WsCP       = cp.CpCP
                          WsCPs      = rest
-                         WsCPsLen   = s.WsCPsLen - 1
-                         WsAggAccum = [] }
+                         WsCPsLen   = List.length rest
+                         WsAggAccum = af.AggOuterAccum }
             | None -> go rest
     go s.WsCPs
 
@@ -2374,7 +2376,8 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpAggFrame = Some { AggType          = aggType
                                        AggValReg        = valReg
                                        AggResReg        = resReg
-                                       AggReturnPC      = 0
+                                       AggReturnPC      = findEndAggregate ctx s0.WsPC
+                                       AggOuterAccum    = s0.WsAggAccum
                                        AggMergeStrategy = inferMergeStrategy aggType }
                    CpBuiltin  = None }
         Some { s0 with
@@ -2385,12 +2388,10 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
 
     | EndAggregate valReg ->
         let v = getReg valReg s |> Option.defaultValue (Integer 0) |> derefVar s.WsBindings
-        let returnPC  = s.WsPC + 1
-        let updatedCPs= updateNearestAggFrame returnPC s.WsCPs
-        let s1 = { s with WsAggAccum = v :: s.WsAggAccum; WsCPs = updatedCPs }
-        match backtrackInner returnPC s1 with
+        let s1 = { s with WsAggAccum = v :: s.WsAggAccum }
+        match backtrackInner s1 with
         | Some s2 -> Some s2
-        | None    -> finalizeAggregate returnPC s1
+        | None    -> finalizeAggregate s1
 
     | BuiltinCall ("functor/3", _) ->
         let t = getReg 1 s
@@ -2908,6 +2909,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
 
     | _ -> None   // fallback for unhandled instructions
 
+/// Set where the nearest aggregate goes on.
 and updateNearestAggFrame (rpc: int) (cps: ChoicePoint list) : ChoicePoint list =
     match cps with
     | [] -> []
@@ -3245,20 +3247,21 @@ and removeNearestAggFrame (cps: ChoicePoint list) : ChoicePoint list =
             | None   -> cp :: go rest
     go cps
 
-/// Scan WcCode forward from a Par* instruction to find the matching
-/// EndAggregate''s return PC (one past the EndAggregate).  Returns 0
-/// (treated as halt by run) on overrun so a malformed chain fails gracefully
-/// rather than indexing out of bounds.  Mirrors wam_haskell_target.pl
-/// findOuterEndAggregate.
-and findOuterEndAggregate (ctx: WamContext) (startPC: int) : int =
-    let lo, hi = 0, ctx.WcCode.Length - 1
-    let rec go pc =
-        if pc < lo || pc > hi then 0
+/// The PC after the EndAggregate that matches the BeginAggregate at beginPC,
+/// skipping the aggregates inside its goal.  The frame needs it from the
+/// start: a goal without answers never reaches EndAggregate.  Returns 0
+/// (halt) if there is none, which the compiler never emits.
+and findEndAggregate (ctx: WamContext) (beginPC: int) : int =
+    let hi = ctx.WcCode.Length - 1
+    let rec go depth pc =
+        if pc > hi then 0
         else
             match ctx.WcCode.[pc] with
-            | EndAggregate _ -> pc + 1
-            | _              -> go (pc + 1)
-    go (startPC + 1)
+            | BeginAggregate _               -> go (depth + 1) (pc + 1)
+            | EndAggregate _ when depth = 0  -> pc + 1
+            | EndAggregate _                 -> go (depth - 1) (pc + 1)
+            | _                              -> go depth (pc + 1)
+    go 0 (beginPC + 1)
 
 /// Combine per-branch aggregate results from forkParBranches into a single
 /// final Value, applying the merge strategy at the cross-branch level.
@@ -3307,6 +3310,10 @@ and combineParBranchResults (ms: MergeStrategy) (results: Value list) : Value =
 and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
                     (parPC: int) (elsePC: int) : WamState option =
     let branchPCs = enumerateParBranches ctx parPC elsePC
+    // A branch halts once its own aggregate is complete.  Going on after the
+    // EndAggregate is for the parent, with the answers of all branches: goals
+    // there that fail on a part of the answers would drop the branch.
+    let branchCPs = updateNearestAggFrame 0 s.WsCPs
     let runBranch pc =
         async {
             // Each branch inherits the aggregate frame in WsCPs so its own
@@ -3316,6 +3323,7 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
             // accumulates its own contribution.
             let snapshot = { s with
                                WsPC       = pc
+                               WsCPs      = branchCPs
                                WsCP       = 0
                                WsCutBar   = 0
                                WsAggAccum = []
@@ -3353,7 +3361,7 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
                 else None))
         |> Array.toList
     let combined = combineParBranchResults af.AggMergeStrategy perBranchValues
-    let retPC = findOuterEndAggregate ctx parPC
+    let retPC = af.AggReturnPC
     // Drop the consumed aggregate frame from WsCPs and bind combined to AggResReg.
     let outerCPs = removeNearestAggFrame s.WsCPs
     let regs = Array.copy s.WsRegs
@@ -3377,7 +3385,7 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
              WsTrailLen = preTrailLen
              WsCPs      = outerCPs
              WsCPsLen   = List.length outerCPs
-             WsAggAccum = [] }
+             WsAggAccum = af.AggOuterAccum }
 
 /// Dispatcher for ParTryMeElse / ParTryMeElsePc.  Checks if we''re inside
 /// a forkable aggregate frame with enough branches; if so, fork.  Otherwise

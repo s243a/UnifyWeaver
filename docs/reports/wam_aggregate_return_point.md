@@ -1,0 +1,69 @@
+# What runs after an aggregate without answers
+
+`findall(X, G, L), Rest`: when `G` has no answers, `L` is `[]` and `Rest`
+decides whether the clause succeeds. On five WAM targets `Rest` did not run.
+
+## The fault
+
+`begin_aggregate` pushes a frame, the goal runs, and `end_aggregate` collects
+each answer and fails, so that the machine comes back for the next one. When
+there are no more, the frame says where to go on. That place was written into
+the frame by `end_aggregate`, and a goal without answers never gets there:
+
+| Target | Place in the frame before the first answer | With no answers |
+|---|---|---|
+| F#, Haskell | 0, which means halt | the query succeeds, whatever `Rest` is |
+| Elixir | the continuation of the clause's caller | the clause succeeds without `Rest`; a loop when there were other answers to try |
+| WAT | 0, the first instruction of the program | the module traps |
+| LLVM | 0, the first instruction of the program | the clause fails |
+
+On Elixir a `findall/3` that runs its clauses in parallel had the same fault
+with answers, because only the copies of the frame in the branches got the
+place.
+
+A query that succeeds too early hides other faults: every test that expects
+success passes.
+
+C, C++, Clojure, Go, JavaScript, Lua, Python, R, Rust and Scala have the place
+from the start or look for it when they need it, and are not affected.
+Kotlin's runtime has no aggregates.
+
+## The fix
+
+`begin_aggregate` finds the matching `end_aggregate`, counting the aggregates
+inside the goal, and the frame has the right place from the start. Elixir does
+it when the code is generated (`link_aggregates/2`), the others when the
+instruction runs. `end_aggregate` no longer writes it.
+
+Four faults were behind it:
+
+- **Haskell and F#:** one accumulator for all aggregates, so an inner aggregate
+  dropped the answers that the outer one had so far. The frame now keeps them.
+- **F#:** a branch of a parallel fan-out went on after the aggregate with its
+  own part of the answers. It now stops there; the parent goes on with all.
+- **Haskell:** `L == []` was false and a clause head `[]` did not match, when
+  `L` came from an aggregate, and neither did `==` with a written list.
+- **Elixir:** the same for `==`.
+
+## Checks
+
+- `tests/test_wam_aggregate_answers.pl` lists every answer of 14 predicates on
+  Elixir, Haskell, F# and LLVM and compares them with SWI-Prolog. A driver in the
+  target's language backtracks into the machine after each answer, so no
+  aggregate is used to look at another. On main 8 to 11 of the 14 are wrong on
+  each target.
+- The conformance programs `findall_after`, `findall_nested` and `count_after`
+  ask about the same shapes on all targets, with as many queries that must fail
+  as there are ways to succeed too early.
+
+## Left as they are
+
+Found on the way, each older and in need of its own change:
+
+- **Shared compiler:** `findall(X, G, [Y])`, a result written as a term in the
+  clause, does not build the term. The answer goes to a register that nothing
+  else reads, and `Y` stays unbound, on every target.
+- **Elixir:** a parallel `findall/3` runs every clause but the first twice.
+- **F#, functions mode:** a goal that fails after a call in the same clause does
+  not retry the call, also without an aggregate.
+- **LLVM, WAT:** one accumulator for nested aggregates. WAT has no list result.

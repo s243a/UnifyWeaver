@@ -242,7 +242,7 @@ user:phase3_cut_barrier(L, Rest) :-
 % deferred finding from #1667. Closed by this PRs structural fix:
 % split_body_at_calls now also splits at end_aggregate, so the
 % post-end_aggregate code lives in its own sub-segment, and
-% end_aggregates lowering uses update_topmost_agg_cp to point the
+% begin_aggregate (set_aggregate_continuation) points the
 % agg frame at it. Finalise tail-calls the post-end_aggregate
 % sub-segment, which can run subsequent body code (including a
 % second findall, deallocate, proceed, etc.).

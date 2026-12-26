@@ -631,26 +631,26 @@ let scenario_combine_par_branch_results () =
     assertTrue "combineParBranchResults findall [[a]; [a]; [b]] = VList [a;a;b]"
                (findallResult = findallExpected)
 
-// -- Scenario 18: findOuterEndAggregate scans forward to EndAggregate -----
+// -- Scenario 18: findEndAggregate finds the matching EndAggregate --------
 
-let scenario_find_outer_end_aggregate () =
+let scenario_find_end_aggregate () =
     let code = [|
         BeginAggregate ("sum", 2, 1)   // PC 0
         ParTryMeElsePc 3               // PC 1
-        Proceed                         // PC 2
-        ParTrustMe                      // PC 3
-        Proceed                         // PC 4
+        BeginAggregate ("count", 4, 3) // PC 2
+        EndAggregate 4                  // PC 3
+        ParTrustMe                      // PC 4
         EndAggregate 2                  // PC 5
-        Proceed                         // PC 6 — retPC
+        Proceed                         // PC 6 — where the outer one goes on
     |]
     let ctx = mkContext code Map.empty
-    let retPC = findOuterEndAggregate ctx 1   // scan from ParTryMeElsePc
-    assertTrue "findOuterEndAggregate: scans forward to EndAggregate's next PC"
-               (retPC = 6)
+    assertTrue "findEndAggregate: skips the aggregate inside the goal"
+               (findEndAggregate ctx 0 = 6)
+    assertTrue "findEndAggregate: the inner aggregate has its own"
+               (findEndAggregate ctx 2 = 4)
     // Overrun: scan from past-the-end => 0 (halt).
-    let retOverrun = findOuterEndAggregate ctx 100
-    assertTrue "findOuterEndAggregate: overrun returns 0"
-               (retOverrun = 0)
+    assertTrue "findEndAggregate: overrun returns 0"
+               (findEndAggregate ctx 100 = 0)
 
 // -- Scenario 19: removeNearestAggFrame drops the nearest agg-frame CP ----
 
@@ -663,7 +663,7 @@ let scenario_remove_nearest_agg_frame () =
         CpAggFrame = None; CpBuiltin = None }
     let aggCP : ChoicePoint = {
         plainCP with CpAggFrame = Some { AggType = "sum"; AggValReg = 2
-                                         AggResReg = 1; AggReturnPC = 0
+                                         AggResReg = 1; AggReturnPC = 0; AggOuterAccum = []
                                          AggMergeStrategy = MergeSum } }
     let cps = [plainCP; aggCP; plainCP]
     let trimmed = removeNearestAggFrame cps
@@ -689,7 +689,7 @@ let scenario_par_step_inside_sequential_aggregate () =
         CpBindings = Map.empty; CpCutBar = 0
         CpB0StackLen = 0
         CpAggFrame = Some { AggType = "unknown"; AggValReg = 2
-                            AggResReg = 1; AggReturnPC = 0
+                            AggResReg = 1; AggReturnPC = 0; AggOuterAccum = []
                             AggMergeStrategy = MergeSequential }
         CpBuiltin = None }
     let s0 = { mkEmptyState () with WsCPs = [aggCP]; WsCPsLen = 1 }
@@ -932,7 +932,7 @@ let main _argv =
     scenario_par_step_aliases_to_sequential ()
     scenario_merge_strategy_helpers ()
     scenario_combine_par_branch_results ()
-    scenario_find_outer_end_aggregate ()
+    scenario_find_end_aggregate ()
     scenario_remove_nearest_agg_frame ()
     scenario_par_step_inside_sequential_aggregate ()
     scenario_fork_sum_via_run ()

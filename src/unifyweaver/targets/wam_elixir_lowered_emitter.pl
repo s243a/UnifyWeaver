@@ -906,10 +906,72 @@ generate_all_segments(Segments, Labels, Suffix, SegCodes) :-
     % emit `clause_X_impl` names while the surface `clause_X` slot is
     % taken by the super-wrapper. For the default Suffix="" path every
     % emitted byte is byte-for-byte identical to the pre-wiring output.
-    maplist(generate_one_segment(Labels, Suffix, Segments), Segments, SegCodesNested),
+    maplist(segment_layout(Suffix, Segments), Segments, Layouts0),
+    link_aggregates(Layouts0, Layouts),
+    maplist(generate_one_segment(Labels, Suffix), Layouts, SegCodesNested),
     append(SegCodesNested, SegCodes).
 
-generate_one_segment(Labels, Suffix, AllSegments, Name-Instrs, ThisSegCodes) :-
+generate_one_segment(Labels, Suffix, layout(FuncName, HeadType, Prefix, SubSegs), ThisSegCodes) :-
+    emit_sub_segments(SubSegs, FuncName, HeadType, Prefix, Labels, Suffix, ThisSegCodes).
+
+%% link_aggregates(+Layouts0, -Layouts)
+%  Name, at each `begin_aggregate`, the function that runs after the matching
+%  `end_aggregate`. The frame needs it from the start: a goal without answers
+%  never reaches `end_aggregate`, and in a parallel fan-out only the copies in
+%  the branches do. The pair can be in different segments (an if-then-else in
+%  the goal), and one end can be emitted twice (a body that is copied into the
+%  retry function); then the continuation in the function of the `begin` wins.
+link_aggregates(Layouts0, Layouts) :-
+    findall(PC-Instr,
+            ( member(layout(_, _, Prefix, SubSegs), Layouts0),
+              ( member(PC-Instr, Prefix) ; member(Seg, SubSegs), member(PC-Instr, Seg) ),
+              aggregate_boundary(Instr) ),
+            Boundaries0),
+    (   Boundaries0 == []
+    ->  Layouts = Layouts0
+    ;   sort(Boundaries0, Boundaries),
+        pair_aggregates(Boundaries, [], Pairs),
+        findall(EndPC-(FuncName-NextFunc),
+                ( member(layout(FuncName, _, _, SubSegs), Layouts0),
+                  nth1(N, SubSegs, Seg),
+                  last(Seg, EndPC-end_aggregate(_)),
+                  format(string(NextFunc), '~w_k~w', [FuncName, N]) ),
+                Continuations),
+        maplist(link_layout(Pairs, Continuations), Layouts0, Layouts)
+    ).
+
+aggregate_boundary(begin_aggregate(_, _, _)).
+aggregate_boundary(begin_aggregate(_, _, _, _)).
+aggregate_boundary(end_aggregate(_)).
+
+%% pair_aggregates(+Boundaries, +OpenBegins, -Pairs)
+%  Pairs is BeginPC-EndPC for each aggregate, nested ones included.
+pair_aggregates([], _, []).
+pair_aggregates([PC-end_aggregate(_) | Rest], [BeginPC | Open], [BeginPC-PC | Pairs]) :-
+    !,
+    pair_aggregates(Rest, Open, Pairs).
+pair_aggregates([PC-_ | Rest], Open, Pairs) :-
+    pair_aggregates(Rest, [PC | Open], Pairs).
+
+link_layout(Pairs, Continuations, layout(FuncName, HeadType, Prefix0, SubSegs0),
+            layout(FuncName, HeadType, Prefix, SubSegs)) :-
+    maplist(link_instr(Pairs, Continuations, FuncName), Prefix0, Prefix),
+    maplist(maplist(link_instr(Pairs, Continuations, FuncName)), SubSegs0, SubSegs).
+
+link_instr(Pairs, Continuations, FuncName, PC-Instr, PC-Linked) :-
+    (   aggregate_boundary(Instr),
+        memberchk(PC-EndPC, Pairs),
+        (   memberchk(EndPC-(FuncName-NextFunc), Continuations)
+        ;   memberchk(EndPC-(_-NextFunc), Continuations)
+        )
+    ->  Linked = begin_aggregate_then(Instr, NextFunc)
+    ;   Linked = Instr
+    ).
+
+%% segment_layout(+Suffix, +AllSegments, +Segment, -Layout)
+%  Layout is layout(FuncName, HeadType, Prefix, SubSegs): what the functions of
+%  the segment are called and which instructions each of them holds.
+segment_layout(Suffix, AllSegments, Name-Instrs, layout(FuncName, HeadType, Prefix, SubSegs)) :-
     segment_func_name(Name, Suffix, FuncName),
     % If this segment's body does not end in a control-transfer
     % instruction, control falls through to the next label in WAM
@@ -954,8 +1016,7 @@ generate_one_segment(Labels, Suffix, AllSegments, Name-Instrs, ThisSegCodes) :-
     ->  BodyInstrs = BodySiblingInstrs
     ;   BodyInstrs = Body1
     ),
-    split_body_at_calls(BodyInstrs, SubSegs),
-    emit_sub_segments(SubSegs, FuncName, HeadType, Prefix, Labels, Suffix, ThisSegCodes).
+    split_body_at_calls(BodyInstrs, SubSegs).
 
 %% maybe_add_fallthrough(+Name, +Instrs, +AllSegments, -Instrs1)
 %  Append a synthetic `jump(NextLabel)` when this segment's last
@@ -1007,11 +1068,9 @@ next_segment_label(Name, AllSegments, NextLabel) :-
 %
 %  Splitting at end_aggregate is what makes multiple findalls in one
 %  clause body compose correctly: the post-end_aggregate code lives
-%  in its own sub-segment, and end_aggregates lowering uses
-%  WamRuntime.update_topmost_agg_cp/2 to point the agg frame at it
-%  before throwing fail. Without this split, the post-end_aggregate
-%  code ends up in the same sub-segment as end_aggregates throw fail
-%  (dead code), and finalise tail-calls a stale agg_cp.cp.
+%  in its own sub-segment, and link_aggregates/2 gives its name to the
+%  agg frame. Without this split, the post-end_aggregate code ends up in
+%  the same sub-segment as end_aggregates throw fail (dead code).
 split_body_at_calls(Instrs, SubSegs) :-
     split_body_at_calls_(Instrs, [], SubSegs).
 
@@ -1107,18 +1166,18 @@ emit_cont_segments([Seg | More], BaseFunc, Idx, Labels, Suffix, [Code | RestCode
 %  tail-calls WamDispatcher.call. The called predicates `proceed`
 %  routes control back to NextFunc rather than collapsing the stack.
 %
-%  For `end_aggregate`: emits pre-end_aggregate instrs, then updates
-%  the topmost agg frames cp via update_topmost_agg_cp/2 to point at
-%  NextFunc, then aggregate_collect, then throws fail. The throw
-%  drives backtrack-to-finalise; finalise tail-calls the now-updated
-%  agg_cp.cp = NextFunc, which is the post-end_aggregate sub-segment.
+%  For `end_aggregate`: emits pre-end_aggregate instrs, then
+%  aggregate_collect, then throws fail. The throw drives
+%  backtrack-to-finalise, and finalise tail-calls the continuation that
+%  `begin_aggregate` has put in the frame (link_aggregates/2), which is
+%  the post-end_aggregate sub-segment.
 %  This lets multiple findalls in one body compose correctly.
 lower_seg_with_continuation(Instrs, NextFunc, Labels, FuncName, Suffix, Body) :-
     append(InitInstrs, [_PC-Last], Instrs),
     (   Last = call(P, _N)
     ->  lower_call_terminator(InitInstrs, P, NextFunc, Labels, FuncName, Suffix, Body)
     ;   Last = end_aggregate(ValReg)
-    ->  lower_end_aggregate_terminator(InitInstrs, ValReg, NextFunc, Labels, FuncName, Suffix, Body)
+    ->  lower_end_aggregate_terminator(InitInstrs, ValReg, Labels, FuncName, Suffix, Body)
     ;   throw(error(unexpected_seg_terminator(Last), lower_seg_with_continuation/6))
     ).
 
@@ -1130,13 +1189,12 @@ lower_call_terminator(InitInstrs, P, NextFunc, Labels, FuncName, Suffix, Body) :
     append(InitExprs, [TailCallCode], AllExprs),
     atomic_list_concat(AllExprs, '\n', Body).
 
-lower_end_aggregate_terminator(InitInstrs, ValReg, NextFunc, Labels, FuncName, Suffix, Body) :-
+lower_end_aggregate_terminator(InitInstrs, ValReg, Labels, FuncName, Suffix, Body) :-
     reg_id(ValReg, ValRegId),
     lower_instr_list(InitInstrs, Labels, FuncName, Suffix, InitExprs),
     format(string(EndAggCode),
-'    state = WamRuntime.update_topmost_agg_cp(state, &~w/1)
-    state = WamRuntime.aggregate_collect(state, ~w)
-    throw({:fail, state})', [NextFunc, ValRegId]),
+'    state = WamRuntime.aggregate_collect(state, ~w)
+    throw({:fail, state})', [ValRegId]),
     append(InitExprs, [EndAggCode], AllExprs),
     atomic_list_concat(AllExprs, '\n', Body).
 
@@ -2242,6 +2300,14 @@ wam_elixir_lower_instr(begin_aggregate(AggTypeStr, ValueReg, ResultReg, WitnessS
     format(string(Code),
 '    state = WamRuntime.push_aggregate_frame(state, :~w, ~w, ~w, ~w)',
         [AggType, ValReg, ResReg, WitnessRegIds]).
+
+% The usual form: link_aggregates/2 has found the function after the
+% matching end_aggregate, where finalise goes on, with or without answers.
+wam_elixir_lower_instr(begin_aggregate_then(Begin, NextFunc), PC, Labels, FuncName, Suffix, Code) :-
+    wam_elixir_lower_instr(Begin, PC, Labels, FuncName, Suffix, PushCode),
+    format(string(Code),
+'~w
+    state = WamRuntime.set_aggregate_continuation(state, &~w/1)', [PushCode, NextFunc]).
 
 % Control flow note: the throw({:fail, state}) here is caught by the
 % enclosing wrap_segment\'s try/catch, which calls WamRuntime.backtrack

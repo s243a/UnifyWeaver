@@ -1211,6 +1211,88 @@ conformance_query(sum_result, 'fsu_ok/1', [empty], true).
 conformance_query(sum_result, 'fsu_ok/1', [bound], true).
 conformance_query(sum_result, 'fsu_ok/1', [mismatch], false).
 
+% findall_after, findall_nested, count_after: what runs after an aggregate. An
+% aggregate succeeds once, also without answers, and the goals after it decide
+% whether the clause does: a runtime that learns where to go on only from the
+% first answer has nowhere to go when there is none. No query uses an
+% aggregate to look at the outcome of another one, but findall_nested, where
+% each may have none. Expected answers are true and false in turn, because a
+% query that succeeds too early is right for every shape that must succeed.
+:- dynamic user:faf_c/2, user:faf_alt/1, user:faf_sub/1, user:faf_nil/1, user:faf_ok/1,
+           user:fan_ok/1, user:fcn_ok/1.
+user:faf_c(1, one).
+user:faf_c(2, two).
+user:faf_alt(V) :- findall(X, user:faf_c(X, three), _), user:faf_c(1, two), V = 1.
+user:faf_alt(2).
+user:faf_sub(L) :- findall(X, user:faf_c(X, three), L).
+user:faf_nil([]).
+
+user:faf_ok(none_true) :- findall(X, user:faf_c(X, three), L), L == [].
+user:faf_ok(none_value) :- findall(X, user:faf_c(X, three), L), L == [1].
+user:faf_ok(none_false) :- findall(X, user:faf_c(X, three), _), user:faf_c(1, two).
+user:faf_ok(test_none) :- findall(X, ( X = 1, X > 1 ), L), L == [].
+user:faf_ok(test_false) :- findall(X, ( X = 1, X > 1 ), _), user:faf_c(1, two).
+user:faf_ok(one_true) :- findall(X, user:faf_c(X, two), L), L = [A], A == 2.
+user:faf_ok(one_equal) :- findall(X, user:faf_c(X, two), L), L == [2].
+user:faf_ok(one_false) :- findall(X, user:faf_c(X, two), _), user:faf_c(1, two).
+user:faf_ok(some_true) :- findall(X, user:faf_c(X, _), L), L = [A, B], A == 1, B == 2.
+user:faf_ok(some_false) :- findall(X, user:faf_c(X, _), _), user:faf_c(1, two).
+user:faf_ok(clause_2) :- user:faf_alt(V), V =:= 2.
+user:faf_ok(clause_1) :- user:faf_alt(V), V =:= 1.
+user:faf_ok(redo) :- user:faf_c(N, _), findall(X, user:faf_c(X, three), L), L == [], N =:= 2.
+user:faf_ok(redo_end) :- user:faf_c(N, _), findall(X, user:faf_c(X, three), L), L == [], N =:= 3.
+user:faf_ok(called) :- user:faf_sub(L), L == [], user:faf_c(1, one).
+user:faf_ok(called_false) :- user:faf_sub(_), user:faf_c(1, two).
+user:faf_ok(head) :- findall(X, user:faf_c(X, three), L), user:faf_nil(L).
+user:faf_ok(two) :- findall(X, user:faf_c(X, three), L), findall(Y, user:faf_c(Y, two), M), L == [], M = [A], A == 2.
+user:faf_ok(two_false) :- findall(X, user:faf_c(X, three), _), findall(Y, user:faf_c(Y, two), _), user:faf_c(1, two).
+conformance_program(findall_after, [user:faf_c/2, user:faf_alt/1, user:faf_sub/1, user:faf_nil/1, user:faf_ok/1]).
+conformance_query(findall_after, 'faf_ok/1', [none_true], true).
+conformance_query(findall_after, 'faf_ok/1', [none_value], false).
+conformance_query(findall_after, 'faf_ok/1', [none_false], false).
+conformance_query(findall_after, 'faf_ok/1', [test_none], true).
+conformance_query(findall_after, 'faf_ok/1', [test_false], false).
+conformance_query(findall_after, 'faf_ok/1', [one_true], true).
+conformance_query(findall_after, 'faf_ok/1', [one_equal], true).
+conformance_query(findall_after, 'faf_ok/1', [one_false], false).
+conformance_query(findall_after, 'faf_ok/1', [some_true], true).
+conformance_query(findall_after, 'faf_ok/1', [some_false], false).
+conformance_query(findall_after, 'faf_ok/1', [clause_2], true).
+conformance_query(findall_after, 'faf_ok/1', [clause_1], false).
+conformance_query(findall_after, 'faf_ok/1', [redo], true).
+conformance_query(findall_after, 'faf_ok/1', [redo_end], false).
+conformance_query(findall_after, 'faf_ok/1', [called], true).
+conformance_query(findall_after, 'faf_ok/1', [called_false], false).
+conformance_query(findall_after, 'faf_ok/1', [head], true).
+conformance_query(findall_after, 'faf_ok/1', [two], true).
+conformance_query(findall_after, 'faf_ok/1', [two_false], false).
+
+user:fan_ok(inner_none) :- findall(N, ( user:faf_c(N, _), findall(Y, user:faf_c(Y, three), M), M == [] ), L), L = [A, B], A == 1, B == 2.
+user:fan_ok(inner_false) :- findall(N, ( user:faf_c(N, _), findall(Y, user:faf_c(Y, three), M), M == [] ), _), user:faf_c(1, two).
+user:fan_ok(inner_some) :- findall(M, ( user:faf_c(_, _), findall(Y, user:faf_c(Y, two), K), K = [M] ), L), L = [A, B], A == 2, B == 2.
+user:fan_ok(outer_none) :- findall(M, ( user:faf_c(_, three), findall(Y, user:faf_c(Y, two), M) ), L), L == [].
+user:fan_ok(outer_false) :- findall(M, ( user:faf_c(_, three), findall(Y, user:faf_c(Y, two), M) ), _), user:faf_c(1, two).
+user:fan_ok(called) :- findall(N, ( user:faf_c(N, _), user:faf_sub(M), M == [] ), L), L = [A, B], A == 1, B == 2.
+user:fan_ok(called_false) :- findall(N, ( user:faf_c(N, _), user:faf_sub(M), M == [] ), _), user:faf_c(1, two).
+conformance_program(findall_nested, [user:faf_c/2, user:faf_sub/1, user:fan_ok/1]).
+conformance_query(findall_nested, 'fan_ok/1', [inner_none], true).
+conformance_query(findall_nested, 'fan_ok/1', [inner_false], false).
+conformance_query(findall_nested, 'fan_ok/1', [inner_some], true).
+conformance_query(findall_nested, 'fan_ok/1', [outer_none], true).
+conformance_query(findall_nested, 'fan_ok/1', [outer_false], false).
+conformance_query(findall_nested, 'fan_ok/1', [called], true).
+conformance_query(findall_nested, 'fan_ok/1', [called_false], false).
+
+user:fcn_ok(none_true) :- aggregate_all(count, user:faf_c(_, three), N), N =:= 0.
+user:fcn_ok(none_false) :- aggregate_all(count, user:faf_c(_, three), _), user:faf_c(1, two).
+user:fcn_ok(one_true) :- aggregate_all(count, user:faf_c(_, two), N), N =:= 1.
+user:fcn_ok(one_false) :- aggregate_all(count, user:faf_c(_, two), _), user:faf_c(1, two).
+conformance_program(count_after, [user:faf_c/2, user:fcn_ok/1]).
+conformance_query(count_after, 'fcn_ok/1', [none_true], true).
+conformance_query(count_after, 'fcn_ok/1', [none_false], false).
+conformance_query(count_after, 'fcn_ok/1', [one_true], true).
+conformance_query(count_after, 'fcn_ok/1', [one_false], false).
+
 % Programs whose every query runs, also under CONFORMANCE_SAMPLE: each query
 % is a shape of its own, and an `all` query can hide one that is wrong.
 conformance_unsampled(findall_live).
@@ -1218,6 +1300,9 @@ conformance_unsampled(findall_live_new).
 conformance_unsampled(findall_live_sum).
 conformance_unsampled(findall_result).
 conformance_unsampled(sum_result).
+conformance_unsampled(findall_after).
+conformance_unsampled(findall_nested).
+conformance_unsampled(count_after).
 
 % ============================================================
 % W3 join / nested-cut regressions (Rattle W3 / #4593)

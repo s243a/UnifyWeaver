@@ -40,7 +40,11 @@
 %%       gracefully if `dotnet` isn't on PATH.
 %%   tests/test_wam_cross_target_conformance.pl
 %%     - only the F# targets on arg_live, arg_part, findall_live*,
-%%       findall_result and sum_result, in both emit modes.
+%%       findall_result, sum_result, findall_after, findall_nested and
+%%       count_after, in both emit modes.
+%%   tests/test_wam_aggregate_answers.pl
+%%     - only the F# targets: every answer of clauses that go on after an
+%%       aggregate, in both emit modes.
 %%   tests/core/test_wam_lmdb_cross_target_conformance.pl
 %%     - builds a tiny int-native LMDB fixture (needs python3 + lmdb) and
 %%       asserts every available target's LMDB category_ancestor benchmark
@@ -150,12 +154,16 @@ fsharp_test('tests/test_wam_cross_target_conformance.pl',
             'F# arg/3 and aggregates over calls (interpreter + functions)',
             (   absolute_file_name(path(dotnet), _, [access(execute), file_errors(fail)])
             ->  setenv('CONFORMANCE_TARGETS', 'fsharp,fsharp_functions'),
-                setenv('CONFORMANCE_PROGRAMS', 'arg_live,arg_part,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result'),
+                setenv('CONFORMANCE_PROGRAMS', 'arg_live,arg_part,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result,findall_after,findall_nested,count_after'),
                 seed_sampler,
                 run_tests([wam_cross_target_conformance:fsharp,
                            wam_cross_target_conformance:fsharp_functions])
             ;   writeln('     skipped: no dotnet')
             )).
+fsharp_test('tests/test_wam_aggregate_answers.pl',
+            'F# answers after an aggregate (interpreter + functions)',
+            run_tests([wam_aggregate_answers:fsharp,
+                       wam_aggregate_answers:fsharp_functions])).
 fsharp_test('tests/core/test_wam_lmdb_cross_target_conformance.pl',
             'WAM LMDB cross-target conformance (F# eager/lazy/cached vs oracle; Rust opt-in)',
             run_tests).

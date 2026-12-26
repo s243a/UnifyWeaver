@@ -1862,7 +1862,7 @@ compile_clauses_fragments([Head-Body|Rest], I, N, Pred, Arity, Options,
     % single-goal bodies.
     % Without an env frame, the post-aggregate continuation has nowhere
     % to retrieve the caller's saved cp from, so finalise_aggregate's
-    % update_topmost_agg_cp + restored.cp.(restored) chain loops back
+    % set_aggregate_continuation + restored.cp.(restored) chain loops back
     % into k2 forever. Also, Cut needs an environment frame to access
     % the cut barrier in some targets (like LLVM).
     % The single-clause path applies the same condition at line ~327;
