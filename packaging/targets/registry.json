@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "classification": {
+    "core": [
+      "init.pl",
+      "bin/",
+      "LICENSE-MIT",
+      "LICENSE-APACHE",
+      "packaging/"
+    ],
+    "shared_src_packages": [
+      "a11y", "binding", "bindings", "cli", "codegen", "compilers",
+      "components", "config", "core", "data", "docs", "examples", "fuzzy",
+      "glue", "grammar", "graph", "helpers", "i18n", "incremental", "layout",
+      "mindmap", "patterns", "runtime", "shell", "sources", "theming",
+      "training", "ui"
+    ],
+    "shared_src_packages_note": "Ambiguous trees (examples, docs, mindmap, ui, glue, graph, …) are classified as shared: always present in filtered archives. Filtering only removes optional compilation targets under targets/ and templates/targets/. The full default archive is unchanged.",
+    "unclaimed_targets_files": "retain_conservatively",
+    "unclaimed_targets_files_note": "Files under src/unifyweaver/targets/ not owned by any packaging target (dynamic/undeclared loads; see target_module_dynamic_load_exceptions/1) are kept in filtered archives so emit-time needs are not silently dropped."
+  },
+  "template_aliases": {
+    "wam_go": ["go_wam"],
+    "wam_rust": ["rust_wam"],
+    "wam_c": ["c_wam"],
+    "wam_cpp": ["cpp_wam"],
+    "wam_python": ["python_wam"],
+    "wam_lua": ["lua_wam"],
+    "wam_r": ["r_wam"],
+    "wam_haskell": ["haskell_wam"],
+    "wam_elixir": ["elixir_wam"],
+    "wam_fsharp": ["fsharp_wam"],
+    "wam_scala": ["scala_wam"],
+    "wam_kotlin": ["kotlin_wam"],
+    "wam_clojure": ["clojure_wam"],
+    "wam_javascript": ["javascript_wam"],
+    "wam_jvm": ["jvm_wam"],
+    "wam_ilasm": ["ilasm_wam"],
+    "wam_llvm": ["llvm_wam", "llvm_wam_wasm"],
+    "wam_wat": ["wat_wam"],
+    "llvm": ["llvm_wam", "llvm_wam_wasm"],
+    "rattle": ["rattle_wam"],
+    "wam": ["wam"]
+  },
+  "extra_sources": {
+    "wam_circuit": [
+      "src/unifyweaver/targets/wam_circuit_ancestry.pl",
+      "src/unifyweaver/targets/wam_circuit_bundle.pl",
+      "src/unifyweaver/targets/wam_circuit_capacity.pl",
+      "src/unifyweaver/targets/wam_circuit_contexts.pl",
+      "src/unifyweaver/targets/wam_circuit_count_gate.pl",
+      "src/unifyweaver/targets/wam_circuit_gates.pl",
+      "src/unifyweaver/targets/wam_circuit_handwired",
+      "src/unifyweaver/targets/wam_circuit_py",
+      "src/unifyweaver/targets/ptx_body_shape.pl",
+      "src/unifyweaver/targets/ptx_fact_load.pl",
+      "src/unifyweaver/targets/ptx_group.pl",
+      "src/unifyweaver/targets/ptx_predicate.pl",
+      "src/unifyweaver/targets/ptx_row_lower.pl",
+      "src/unifyweaver/targets/ptx_row_oracle.pl",
+      "src/unifyweaver/targets/ptx_tree_walk.pl",
+      "src/unifyweaver/targets/declarative_model_builtins.pl",
+      "src/unifyweaver/targets/declarative_model_jax.pl",
+      "src/unifyweaver/targets/declarative_model_spec.pl",
+      "src/unifyweaver/targets/declarative_model_torch.pl",
+      "src/unifyweaver/targets/declarative_number_codec.pl"
+    ],
+    "sql": [
+      "src/unifyweaver/targets/sql_left_join_proto.pl"
+    ],
+    "csharp_query": [
+      "src/unifyweaver/targets/csharp_query_runtime",
+      "src/unifyweaver/targets/csharp_query_runtime_lmdb"
+    ]
+  },
+  "extra_packaging_deps": {},
+  "always_retain_targets_files": [
+    "src/unifyweaver/targets/target_interface.pl",
+    "src/unifyweaver/targets/soft_ancestry.pl"
+  ]
+}
