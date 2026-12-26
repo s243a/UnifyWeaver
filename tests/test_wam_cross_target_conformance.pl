@@ -220,6 +220,10 @@ ct_xfail(haskell, share_eq).
 % `X is nan, X == X`. Classified fact_only=false, first_arg=all_ground.
 ct_xfail(haskell, findall_fresh).
 ct_xfail(haskell, nan_ident).
+% build_head (2026-12-26): p(f(X, b), X) called as p(Y, a) leaves the X inside
+% Y unbound, so `all` is false and `wrong` is true. The same on wat.
+ct_xfail(haskell, build_head).
+ct_xfail(wat, build_head).
 
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.

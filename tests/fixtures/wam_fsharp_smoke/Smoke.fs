@@ -307,6 +307,45 @@ let scenario_put_structure_dyn () =
     | None ->
         assertTrue "PutStructureDyn: non-Atom name returns None" true
 
+// -- Scenario 9b: which old register value a built term is bound to --------
+
+let scenario_build_target_occupant () =
+    // Each run builds a one-argument term into a register that holds the
+    // unbound variable 7, and returns what 7 is bound to afterwards.
+    let run (instr: Instruction) (tail: Instruction list) (reg: int) =
+        let code = List.toArray (instr :: tail)
+        let ctx = mkContext code Map.empty
+        let regs = Array.create MaxRegs (Unbound -1)
+        regs.[1] <- Atom "g"
+        regs.[2] <- Integer 1
+        regs.[reg] <- Unbound 7
+        let s0 = { mkEmptyState () with WsRegs = regs }
+        let final =
+            Array.fold (fun st i -> Option.bind (fun s -> step ctx s i) st) (Some s0) code
+        match final with
+        | Some s -> Some (Map.tryFind 7 s.WsBindings, s.WsRegs.[reg])
+        | None   -> None
+    let one = [SetConstant (Atom "a")]
+    let two = [SetConstant (Atom "a"); SetConstant (Atom "[]")]
+    let g = Str ("g", [Atom "a"])
+    let l = VList [Atom "a"]
+    // A register, Put: 7 is an old argument, and stays unbound.
+    assertTrue "PutStructure A3: old argument stays unbound"
+               (run (PutStructure ("g", 3, 1)) one 3 = Some (None, g))
+    assertTrue "PutList A3: old argument stays unbound"
+               (run (PutList 3) two 3 = Some (None, l))
+    // X register, Put: 7 is the placeholder of an outer term.
+    assertTrue "PutStructure X4: placeholder is bound"
+               (run (PutStructure ("g", 104, 1)) one 104 = Some (Some g, g))
+    assertTrue "PutList X4: placeholder is bound"
+               (run (PutList 104) two 104 = Some (Some l, l))
+    // X register, PutStructureDyn: the target is new, so 7 is left over.
+    assertTrue "PutStructureDyn X4: old value stays unbound"
+               (run (PutStructureDyn (1, 2, 104)) one 104 = Some (None, g))
+    // A register, Get in write mode: 7 is the argument being matched.
+    assertTrue "GetStructure A3: argument is bound"
+               (run (GetStructure ("g", 1, 3)) [UnifyConstant (Atom "a")] 3 = Some (Some g, g))
+
 // -- Scenario 10: Arg (specialized arg/3) ----------------------------------
 
 let scenario_arg_specialized () =
@@ -923,6 +962,7 @@ let main _argv =
     scenario_backtrack_run ()
     scenario_unify_val ()
     scenario_put_structure_dyn ()
+    scenario_build_target_occupant ()
     scenario_arg_specialized ()
     scenario_not_member_list ()
     scenario_not_member_const_atoms ()

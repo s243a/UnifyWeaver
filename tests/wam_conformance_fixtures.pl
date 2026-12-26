@@ -1030,9 +1030,8 @@ conformance_query(goal_cut, 'clg_ok/1', [wrong], false).
 % any other goal: an X register does not outlive the call (goal_var_reg/5 in
 % wam_target.pl). tests/test_wam_target.pl checks the compiled code.
 %
-% No shape builds T while A2 still holds an unbound head variable that T does
-% not contain: F# binds that variable to T, an older fault with or without
-% arg/3 (addToBuilder in fsharp_wam_bindings.pl, "KNOWN OPEN BUG").
+% In alias2, bound2 and mid2 a head variable is still in A2 when T is built
+% there, as in build_term.
 %
 % arl_clob/8 writes many registers. As above, `all` needs every shape right
 % and `wrong` one wrong answer; query arl_ok/1 with a shape's name to find the
@@ -1040,7 +1039,8 @@ conformance_query(goal_cut, 'clg_ok/1', [wrong], false).
 % ============================================================
 :- dynamic user:arl_clob/8, user:arl_use/8, user:arl_k/2, user:arl_one/1, user:arl_two/1,
            user:arl_alias/2, user:arl_bound/2, user:arl_nested/1, user:arl_pair/1,
-           user:arl_mid/2, user:arl_retry/2, user:arl_ok/1.
+           user:arl_mid/2, user:arl_retry/2, user:arl_alias2/2, user:arl_bound2/2, user:arl_mid2/2,
+           user:arl_ok/1.
 user:arl_clob(A, B, C, D, E, F, G, H) :- user:arl_use(H, G, F, E, D, C, B, A), user:arl_use(A, B, C, D, E, F, G, H).
 user:arl_use(_, _, _, _, _, _, _, _).
 user:arl_k(1, one).
@@ -1065,10 +1065,16 @@ user:arl_pair(Y) :-
 user:arl_mid(Y, X) :- T = f(X, b), user:arl_k(X, _), arg(1, T, Z), user:arl_k(Z, W), Y = Z-W.
 % The later call has a second answer.
 user:arl_retry(X, Y) :- T = f(a, b), arg(1, T, Z), user:arl_k(X, W), Y = Z-W.
+user:arl_alias2(V, Y) :-
+    T = f(V, b), arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8),
+    Z == V, V = c, Y = Z.
+user:arl_bound2(Z, Y) :- T = f(a, b), Z = a, arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = Z.
+user:arl_mid2(X, Y) :- T = f(X, b), user:arl_k(X, _), arg(1, T, Z), user:arl_k(Z, W), Y = Z-W.
 
 user:arl_ok(all) :-
     user:arl_ok(one), user:arl_ok(two), user:arl_ok(alias), user:arl_ok(bound),
-    user:arl_ok(nested), user:arl_ok(pair), user:arl_ok(mid), user:arl_ok(retry).
+    user:arl_ok(nested), user:arl_ok(pair), user:arl_ok(mid), user:arl_ok(retry),
+    user:arl_ok(alias2), user:arl_ok(bound2), user:arl_ok(mid2).
 user:arl_ok(wrong) :- user:arl_one(Y), Y = b.
 user:arl_ok(one) :- user:arl_one(Y), Y == a.
 user:arl_ok(two) :- user:arl_two(Y), Y == g(b, f(a, b)).
@@ -1080,11 +1086,15 @@ user:arl_ok(mid) :- user:arl_mid(Y, 2), Y == 2-two.
 user:arl_ok(retry) :-
     findall(X-Y, user:arl_retry(X, Y), L), L = [X1-Y1, X2-Y2],
     X1 == 1, Y1 == a-one, X2 == 2, Y2 == a-two.
+user:arl_ok(alias2) :- user:arl_alias2(V, Y), Y == c, V == c.
+user:arl_ok(bound2) :- user:arl_bound2(_, Y), Y == a, \+ user:arl_bound2(b, _).
+user:arl_ok(mid2) :- user:arl_mid2(2, Y), Y == 2-two.
 
 conformance_program(arg_live, [
     user:arl_clob/8, user:arl_use/8, user:arl_k/2, user:arl_one/1, user:arl_two/1,
     user:arl_alias/2, user:arl_bound/2, user:arl_nested/1, user:arl_pair/1,
-    user:arl_mid/2, user:arl_retry/2, user:arl_ok/1
+    user:arl_mid/2, user:arl_retry/2, user:arl_alias2/2, user:arl_bound2/2, user:arl_mid2/2,
+    user:arl_ok/1
 ]).
 conformance_query(arg_live, 'arl_ok/1', [all], true).
 conformance_query(arg_live, 'arl_ok/1', [wrong], false).
@@ -1108,6 +1118,71 @@ conformance_program(arg_part, [
 ]).
 conformance_query(arg_part, 'arp_ok/1', [all], true).
 conformance_query(arg_part, 'arp_ok/1', [wrong], false).
+
+% ============================================================
+% build_term: a term built in an argument register that still holds a head
+% variable. That variable must not become the term (F# did bind it, unless the
+% term contained it). blt_nested and build_head are the other side: there the
+% variable stands for the term, and must be bound to it.
+%
+% `all` needs every shape right and `wrong` one wrong answer; query blt_ok/1
+% with a shape's name to find the one that fails.
+% ============================================================
+:- dynamic user:blt_sink/1, user:blt_id/2, user:blt_k/1, user:blt_struct/2, user:blt_list/2,
+           user:blt_free/1, user:blt_free_list/1, user:blt_two/2, user:blt_out/2,
+           user:blt_nested/2, user:blt_ok/1.
+user:blt_sink(_).
+user:blt_id(X, X).
+user:blt_k(1).
+user:blt_k(2).
+user:blt_struct(V, Y) :- T = f(V, b), Y = c, user:blt_sink(T).
+user:blt_list(V, Y) :- T = [V, b], Y = c, user:blt_sink(T).
+% The argument of a call: X is in A1.
+user:blt_free(X) :- user:blt_sink(g(7)), var(X).
+user:blt_free_list(X) :- user:blt_sink([7]), var(X).
+% Three answers: the variable is free again on backtracking.
+user:blt_two(Y, Z) :- user:blt_k(X), T = f(X, b), Y = X, Z = T.
+user:blt_two(Y, Z) :- T = [q], Y = 3, Z = T.
+% The term contains one head variable, and the other one is in A2.
+user:blt_out(X, Y) :- user:blt_id(f(X), T), X = 1, Y = T.
+user:blt_nested(V, Y) :- T = f(g(V), [h(V), i]), Y = c-T.
+
+user:blt_ok(all) :-
+    user:blt_ok(struct), user:blt_ok(list), user:blt_ok(free), user:blt_ok(free_list),
+    user:blt_ok(two), user:blt_ok(out), user:blt_ok(nested).
+user:blt_ok(wrong) :- user:blt_struct(a, Y), Y = f(_, _).
+user:blt_ok(struct) :- user:blt_struct(a, Y), Y == c.
+user:blt_ok(list) :- user:blt_list(a, Y), Y == c.
+user:blt_ok(free) :- user:blt_free(_).
+user:blt_ok(free_list) :- user:blt_free_list(_).
+user:blt_ok(two) :-
+    user:blt_ok(two1), user:blt_ok(two2), user:blt_ok(two3).
+user:blt_ok(two1) :- user:blt_two(Y, Z), Y == 1, Z == f(1, b).
+user:blt_ok(two2) :- user:blt_two(Y, Z), Y == 2, Z == f(2, b).
+user:blt_ok(two3) :- user:blt_two(Y, Z), Y == 3, Z == [q].
+user:blt_ok(out) :- user:blt_out(X, Y), X == 1, Y == f(1).
+user:blt_ok(nested) :- user:blt_nested(a, Y), Y == c-f(g(a), [h(a), i]).
+
+conformance_program(build_term, [
+    user:blt_sink/1, user:blt_id/2, user:blt_k/1, user:blt_struct/2, user:blt_list/2,
+    user:blt_free/1, user:blt_free_list/1, user:blt_two/2, user:blt_out/2,
+    user:blt_nested/2, user:blt_ok/1
+]).
+conformance_query(build_term, 'blt_ok/1', [all], true).
+conformance_query(build_term, 'blt_ok/1', [wrong], false).
+
+% build_head: a clause head builds the caller's variable.
+:- dynamic user:blh_struct/2, user:blh_list/2, user:blh_ok/1.
+user:blh_struct(f(X, b), X).
+user:blh_list([X, b], X).
+user:blh_ok(all) :- user:blh_ok(struct), user:blh_ok(list).
+user:blh_ok(wrong) :- user:blh_struct(Y, a), Y = f(b, _).
+user:blh_ok(struct) :- user:blh_struct(Y, a), Y = f(A, B), A == a, B == b.
+user:blh_ok(list) :- user:blh_list(Y, a), Y = [A, B], A == a, B == b.
+
+conformance_program(build_head, [user:blh_struct/2, user:blh_list/2, user:blh_ok/1]).
+conformance_query(build_head, 'blh_ok/1', [all], true).
+conformance_query(build_head, 'blh_ok/1', [wrong], false).
 
 % ============================================================
 % W3 join / nested-cut regressions (Rattle W3 / #4593)

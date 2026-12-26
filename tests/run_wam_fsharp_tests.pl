@@ -39,7 +39,8 @@
 %%       end-to-end + NAF micro-benchmark).  Each sub-case skips
 %%       gracefully if `dotnet` isn't on PATH.
 %%   tests/test_wam_cross_target_conformance.pl
-%%     - only the F# targets on arg_live and arg_part, in both emit modes.
+%%     - only the F# targets on arg_live, arg_part, build_term and build_head,
+%%       in both emit modes.
 %%   tests/core/test_wam_lmdb_cross_target_conformance.pl
 %%     - builds a tiny int-native LMDB fixture (needs python3 + lmdb) and
 %%       asserts every available target's LMDB category_ancestor benchmark
@@ -146,10 +147,10 @@ fsharp_test('tests/core/test_wam_llvm_td3_stream_execution.pl',
 fsharp_test('tests/core/test_wam_fsharp_dotnet_smoke.pl',
             'F# WAM dotnet runtime smoke', run_tests).
 fsharp_test('tests/test_wam_cross_target_conformance.pl',
-            'F# arg/3 results over a later call (interpreter + functions)',
+            'F# arg/3 results and built terms (interpreter + functions)',
             (   absolute_file_name(path(dotnet), _, [access(execute), file_errors(fail)])
             ->  setenv('CONFORMANCE_TARGETS', 'fsharp,fsharp_functions'),
-                setenv('CONFORMANCE_PROGRAMS', 'arg_live,arg_part'),
+                setenv('CONFORMANCE_PROGRAMS', 'arg_live,arg_part,build_term,build_head'),
                 seed_sampler,
                 run_tests([wam_cross_target_conformance:fsharp,
                            wam_cross_target_conformance:fsharp_functions])
