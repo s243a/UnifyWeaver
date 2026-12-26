@@ -306,7 +306,7 @@ G2 was inconclusive, so it gives no reason to put a parser on the GPU for search
 
 **Size.** 3,811 ops for the counts and 5,370 with parse K, against 599 for the probe in 5.1, which had three patterns and no refused constructions. Four patterns alone take 1,203 and 2,847.
 
-**Checked on a GTX 1660 SUPER** (2026-12-26, `examples/ptx_rows/gpu_check_grammar.py` at `bd88c19b`). All 146,702 sentences give G1's whole result, every parse included. The [grammar README](../../src/unifyweaver/grammar/README.md#on-a-gtx-1660-super) has every number and how it was taken. At JIT level 1:
+**Checked on a GTX 1660 SUPER** (2026-12-26, `examples/ptx_rows/gpu_check_grammar.py` at `bd88c19b`). All 146,702 sentences give G1's whole result, every parse included. The [grammar README](../../src/unifyweaver/grammar/README.md#on-a-gtx-1660-super) has the numbers, how they were taken and the receipt. At JIT level 1:
 
 | | Counts | With parse K |
 |---|---:|---:|
@@ -314,8 +314,9 @@ G2 was inconclusive, so it gives no reason to put a parser on the GPU for search
 | Kernel, 262,144 sentences | 15.6 ms | 24.7 ms |
 | The same, from host array to host array | 27.7 ms | 39.6 ms |
 
-- **Against the target in 5.2:** both load in under 5 s and 2 GB at level 1. At the default level the kernel with parse K takes 12.5 s and misses it. Both kernels already use all 255 registers and spill, so a grammar much larger than this one would probably miss it too **[inferred]**.
-- **5.4 still holds.** From text to whole Prolog terms the GPU route is no faster than SWI, because the host spends as long on splitting text and rebuilding trees as SWI does on parsing. The gain is only for sentences that are already word numbers, with counts and statuses as the wanted answer. That is the shape of the filter in section 6.
+- **Against the target in 5.2:** both load in under 5 s and 2 GB at level 1. At the default level the kernel with parse K takes 12.5 s and misses it. Both kernels already use all 255 registers and set local memory aside, so a grammar much larger than this one would probably miss it too **[inferred]**.
+- **5.4 still holds: no text-to-tree end-to-end speedup has been demonstrated.** On one cloud core, splitting text and rebuilding trees took about as long as SWI's own parse. Numbers in and numbers out is the promising use, which is the shape of the filter in section 6. Neither that filter nor the same chart on a CPU has been measured.
+- **Still open:** ways A, B and D, and two planted mistakes in the arithmetic of the parse number that no test sentence shows (see the README).
 
 ## 6. Steps G2 and G4: from structure to a better list
 

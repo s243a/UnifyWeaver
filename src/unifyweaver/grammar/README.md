@@ -169,7 +169,7 @@ Then odd parse numbers and lengths, junk after the end, and wrong answers and la
 
 ### On a GTX 1660 SUPER
 
-One run of `gpu_check_grammar.py` at `bd88c19b`, 2026-12-26 (driver 591.74, PyTorch 2.13.0, CUDA 13.0). The PTX of both kernels has the same hash today (`76cd1bcd…`, `030baf63…`).
+One run of `gpu_check_grammar.py` at `bd88c19b`, 2026-12-26 (driver 591.74, PyTorch 2.13.0, CUDA 13.0). [Its receipt](../../../examples/ptx_rows/results/grammar_gpu_bd88c19b.json) has every number and the full hashes. The check itself was changed a little afterwards, and that version has not run on a card. The compiler was too, but it still gives the same PTX, circuit and tables for all 15 word tables and options of the run, for both kernels.
 
 **Answers: all right.** Every sentence in the table above, from launches into buffers full of junk. Also 7,200 edge rows, every parse of 67,533 sentences in two launches, and no wait for the host inside a launch.
 
@@ -184,18 +184,18 @@ One run of `gpu_check_grammar.py` at `bd88c19b`, 2026-12-26 (driver 591.74, PyTo
 
 These are at JIT level 1, which kernels of this size get by themselves. The batches hold the 67,533 brute-force, shape and splice sentences in random order, repeated or cut to size. Only 1% of them have more than one parse. 16,384 sentences that all have several take 9.0 ms for every parse.
 
-| Kernel | JIT level | First load | Kernel, 262,144 sentences | Local memory per thread |
+| Kernel | JIT level | First load | Kernel, 262,144 sentences | Local memory allocated per thread |
 |---|---|---:|---:|---:|
 | Counts | 1 | 2.1 s | 15.6 ms | 2,864 bytes |
 | Counts | default | 4.2 s | 12.5 ms | 3,328 bytes |
 | With parse K | 1 | 4.6 s | 24.7 ms | 3,664 bytes |
 | With parse K | default | 12.5 s | 27.6 ms | 5,344 bytes |
 
-- **Registers:** all four use 255 per thread and spill the rest to local memory.
+- **Registers:** all four use 255 per thread. The local memory is what the driver sets aside for a thread. How much of it is read and written was not measured.
 - **Level 1** loads faster both times. For the counts alone the default level then runs 20% faster; with parse K it runs 12% slower.
 - **Host memory** stayed under 1.3 GiB. That is only an upper limit, since the reading took in the parent process's peak. The script now reads the process's own.
 
-**Text in, trees out: no faster than SWI.** The kernel is a small part of that work. For the same 67,533 sentences, in CPU time on one cloud core:
+**No text-to-tree end-to-end speedup has been demonstrated.** Preparing and rebuilding on the host outweighs the kernel here. For the same 67,533 sentences, in CPU time on one cloud core:
 
 | Step | Seconds |
 |---|---:|
@@ -203,6 +203,6 @@ These are at JIT level 1, which kernels of this size get by themselves. The batc
 | `encode`, from text to word numbers | about 4 |
 | `decode`, from the kernel's numbers to whole results | 7 to 9 |
 
-On the PC, SWI took 12.4 s for the first and 4.8 s for the second. The kernel needs about 10 ms for them. So the GPU pays off where words are already numbers and numbers are what is wanted, as in a filter that needs statuses and counts beside the embeddings. Whole Prolog terms cost the host as much as parsing did.
+On the PC, SWI took 12.4 s for the first and the check's `encode` 4.8 s. Its `decode` was not timed there. The kernel needs about 10 ms for them, there and back. This says where the time goes with this encoder and decoder, not that SWI is faster in general. Numbers in and numbers out, parse K included, is the promising use. It has not been compared with the same chart on a CPU, or tried in a filter beside embeddings (G5).
 
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.
