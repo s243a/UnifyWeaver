@@ -1,0 +1,13 @@
+84 paragraphs, 6331 words, 144 heads
+marker                   55.7% of strongest targets
+punctuation              13.9% of strongest targets
+itself                    3.9% of strongest targets
+another word (a link)    26.5%
+of the links:                    seen  even pick
+  grammar partner             33.1%     2.5%
+  other, same sentence        30.5%    31.7%
+  neighbour                   13.7%     1.1%
+  other, another sentence     11.3%    60.2%
+  same phrase                  5.9%     1.8%
+  same word again              4.1%     1.8%
+  similar meaning              1.4%     0.9%

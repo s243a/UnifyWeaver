@@ -1,10 +1,10 @@
 # Does the word itself carry its sense? A visible-word test for *sick* and *cool*
 
-**Proposal for UnifyWeaver · Draft. The sentence table and the rules are frozen after two blind reviews. No sentence in it has been run through BERT.**
+**UnifyWeaver · Main test done. The sentence table and the rules were frozen before any vector, and the frozen sentences were run through BERT once. Results are in §8.**
 
 **Question.** When BERT can see the word *cool*, does the word's own vector move toward *cold* in a temperature sentence and toward *awesome* in a praise sentence, with topic and tone held the same? And does seeing the word add anything beyond what the rest of the sentence already gives away?
 
-**Recommendation.** Compare natural sentence pairs. Keep word swaps, the first version of this proposal, as a second check. Run it as a small untrained readout in the layer-wise export ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)), with its own sentences and its own claims.
+**Recommendation.** Compare natural sentence pairs. Keep word swaps, the first version of this proposal, as a second check. Run it as a small untrained readout with a runner, sentences and claims of its own, apart from the layer-wise work ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)).
 
 ## 1. What is already known, and what isn't
 
@@ -83,7 +83,7 @@ Frozen on Dec 25 with the table in [`freeze_v1.json`](../../examples/visible_wor
 - **Families.** Only register-matched families of `pairs_v3` that pass both designated reviews, Claude and Gemini: **21 for *cool* and 27 for *sick***. Each has its own scene, so each is its own bootstrap group. Fewer than 16 for a word means that word is **untestable**, not failed. The table isn't revised again to reach 16.
 - **Layer.** Layer 12, the last, as in #4579 and #4600. Every other layer is a descriptive profile. No layer is picked after the fact, and raw sizes aren't compared across layers.
 - **Primary, for each word on its own:** the visible shift is supported if its 95% family-bootstrap interval is above 0 **and** so is its paired difference from the mean of three random-weight copies.
-- **Added by the word** is always reported, with its paired interval. It is read as a confirmed result only if the primary holds and the interval is above 0. An interval below 0 is reported as the word pulling against context.
+- **Added by the word** is always reported, with its paired interval. It is read as a confirmed result only if the primary holds and the interval is above 0. An interval below 0 is reported as the word pulling against context. If the primary fails, either direction is descriptive.
 - **Random-weight copies:** three, seeds 0, 1 and 2 as in #4579, with the same architecture and tokenizer. Each uses its own references.
 - *sick* and *cool* are never pooled, and one never stands in for the other. "Both words" is claimed only if both pass.
 - Bootstrap: 10,000 draws over families, seed 20261228, the same draws for every model and arm.
@@ -129,7 +129,7 @@ Blind passes label reading and naturalness with the word visible, and register w
 
 The main test was labelled by a fresh Claude session and by Gemini, each blind to the intended sense and to each other. They read the word the same way in 174 of 176 sentences, and only what both keep is frozen. Gemini alone would have kept 23 and 28. Both called every masked context casual. The labels are model-reviewed, not human-checked.
 
-**Why there are three versions.** All revisions followed labels or design review. Nothing has been scored by a model under test.
+**Why there are three versions.** All revisions followed labels or design review, and came before anything was scored by a model under test.
 
 - **Version 1** ([`pairs_v1.py`](../../examples/visible_word_sense/pairs_v1.py)) had natural sentences with different constructions: *"i **got** sick"*, about a person, against *"the track **is** sick"*, about a thing. dot pointed out that grammar alone could separate those. It stays as an audit and a broad, descriptive set. It can't support the controlled claim.
 - **Version 2** ([its labels and text](../../examples/visible_word_sense/review_pairs_v2_claude.jsonl)) had shared openings. Its literal *cool* endings, such as *"we had to go find a heater"*, called for *cold*, so only 9 *cool* families were usable.
@@ -145,7 +145,48 @@ Each step waits for the one before it. Anything that runs BERT waits for John's 
 
 1. **Done.** Trial, redesign, dot's reviews, controlled sentence table, two blind reviews.
 2. **Done.** Table, kept frames and rules frozen with hashes (`python3 examples/visible_word_sense/freeze.py` verifies them).
-3. **Pilot, exploratory.** The crossed set of [#4600](https://github.com/s243a/UnifyWeaver/pull/4600) has only been scored with the word masked. Its 21 *cool* and 23 *sick* families (17 and 15 register-matched, *sick* below the threshold of 16) can test the code and the score. Their masked results helped shape this question, so they can't confirm the answer.
-4. Runner and tests on synthetic data and a tiny random BERT. The export reuses #4606's plumbing. These sentences never enter its training, selection or H1.
-5. One export on John's PC, CPU is enough: the pinned `bert-base-uncased` (`86b5e0934494bd15c9632b12f734a8a67f723594`) and three random-weight copies, a few hundred short sentences.
-6. The swap check, if the main result makes it worth asking.
+3. **Done. Runner and tests**, on made-up states and tiny random BERTs: [`sense_run.py`](../../examples/visible_word_sense/sense_run.py) and [`sense_score.py`](../../examples/visible_word_sense/sense_score.py). No BERT run.
+4. **Done. Pilot, exploratory.** The crossed set of [#4600](https://github.com/s243a/UnifyWeaver/pull/4600) has only been scored with the word masked. Its 21 *cool* and 23 *sick* families (17 and 15 register-matched, *sick* below the threshold of 16) can test the code and the score. Their masked results helped shape this question, so they can't confirm the answer. The pilot has its own unreviewed reference frames, so no frozen sentence, frames included, meets BERT before the lock.
+5. **Done. Lock.** `sense_run.py lock` scores the pilot again, then writes down the code and data files, the encoded frozen sentences with their grouping, the pilot's states and report, and the four models. Its digest is published before the frozen run. The frozen export and its scoring need that digest, and refuse if any of it has changed. A code change means a new pilot.
+6. **Done. Frozen run.** One export on John's PC, CPU is enough: the pinned `bert-base-uncased` (`86b5e0934494bd15c9632b12f734a8a67f723594`) and three random-weight copies, 452 short inputs each. These sentences never enter #4606's training, selection or H1.
+7. The swap check, if the main result makes it worth asking. Not started.
+
+```bash
+R=examples/visible_word_sense/sense_run.py
+python3 $R export --study pilot  --out DIR_P
+python3 $R score  --study pilot  --states DIR_P --out pilot.json
+python3 $R lock   --states DIR_P --report pilot.json   # commit it and publish the digest
+python3 $R export --study frozen --lock-sha DIGEST --out DIR_F
+python3 $R score  --study frozen --lock-sha DIGEST --states DIR_F --out frozen.json
+```
+
+`--tiny` on either export rehearses it with tiny random models. A rehearsal and the pilot report numbers and no decision.
+
+**Read a pass with its size.** The rule asks only whether the interval is above 0. A random network treats related endings alike, so its shift is tiny but can be steady. With a tiny random BERT standing in for the trained one (60 seeds, 2 or 4 layers, 2,000 draws), the rule passed by chance in 5% to 12% of cases per word, with shifts near 0.0001. That is a warning about the rule, not a false-positive rate for BERT. The rule is frozen and has no minimum size. The report gives the signed shift and its interval, in cosine units, for the trained model and for each random copy.
+
+## 8. Results
+
+Run once on John's PC on Dec 26, on CPU, under lock `ac3461a78779854f5937f00dee190f6a9d25f6a7056503c8113755fd6232e91f`. Nothing was changed afterwards. Full report: [`frozen_v1.json`](../../examples/visible_word_sense/results/frozen_v1.json). Pilot: [`pilot_v1.json`](../../examples/visible_word_sense/results/pilot_v1.json).
+
+**The visible word's vector follows its sense for both words. Seeing the word adds to that for *cool*. For *sick* it takes some away.**
+
+Main pairs, layer 12, mean shift in cosine units with the 95% family interval:
+
+| | *cool*, 21 families | *sick*, 27 families |
+|---|---|---|
+| Visible | **+0.124** [0.055, 0.194] | **+0.045** [0.031, 0.060] |
+| Visible minus random mean | +0.126 [0.056, 0.197] | +0.045 [0.031, 0.060] |
+| Masked | +0.002 [−0.017, 0.020] | +0.070 [0.055, 0.086] |
+| **Added by the word** | **+0.122** [0.068, 0.178] | **−0.025** [−0.043, −0.007] |
+| Random copies, visible (seeds 0, 1, 2) | −0.001, −0.003, −0.002 | 0.000, +0.001, 0.000 |
+| Check references, visible | +0.107 [0.044, 0.170] | +0.009 [0.001, 0.018] |
+| Check references, added | +0.094 [0.047, 0.142] | −0.049 [−0.064, −0.035] |
+| Families with a visible shift above 0 | 15 of 21 | 24 of 27 |
+| **Frozen decision** | supported, added by the word confirmed | supported, the word pulls against context |
+
+- ***cool*.** With the word masked, no *net* contrast is detected. That isn't the same as no movement: the two references' parts are +0.027 and −0.024, and they cancel. With the word visible both parts are positive (+0.083 and +0.041). Six families have a visible shift below 0: bus, cave, forest, lake, office and tent. All are places, which was noticed afterwards and is no reason to drop them.
+- ***sick*.** The context alone moves the masked position further than the visible word moves. The visible shift is small and depends on the references: with the check pair (*dizzy*, *amazing*) it is only +0.009, and what the word adds is below 0 with both pairs. Nearly all of the visible shift comes from *ill* (+0.047) and none from *awesome* (−0.001), so the vector moves along the illness side and not toward both references. The pilot's matched pairs gave +0.044 for what the word adds, with 15 families that also differed in grammar. #4579 had the same order as the frozen run: +0.11 visible against +0.17 masked.
+
+**Layers, descriptive only.** What *cool* adds is above 0 from layer 1 on and largest at layer 9 (+0.183). What *sick* adds is above 0 from layer 1 to 9 (largest +0.043, at layer 8), not separated from 0 at layers 10 and 11, and below 0 only at layer 12, where the masked shift goes from +0.035 to +0.070. One possible reason is that the `[MASK]` position turns into a prediction of the missing word near the last layer. This test can't show that, and the primary layer stays 12. Comparing BERT's own word predictions at each layer, on the stored states, could test it later without touching this result.
+
+**Limits.** One model, two words, and sentences written and labelled by models. The reference frames and the three random seeds are fixed, so the intervals cover the choice of families only and say nothing calibrated about other models. The literal and praise endings use different words, so a visible shift shows that context moves the word's vector toward the matching reference. It doesn't show that BERT represents a sense apart from that context.

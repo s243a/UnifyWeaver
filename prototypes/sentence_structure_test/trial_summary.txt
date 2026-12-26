@@ -1,0 +1,8 @@
+sentences 148 queries 15
+same code 122
+same on right or not 147
+right, both 26
+  of those in a paragraph RELEVER marks right 23
+wrong structure, both 27
+  reversed, both 14 largest query 7
+queries with no structure mistake 4

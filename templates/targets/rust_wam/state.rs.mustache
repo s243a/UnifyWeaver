@@ -725,7 +725,31 @@ pub const MAX_REGS: usize = 600;
 /// D121: the A/X register window, `regs[0..AX_REGS]` (A* = 0..99, X* =
 /// 100..199). This is the slice a choice point saves (`save_regs`) and
 /// backtracking resets (`restore_regs`). Y registers live in env frames.
-pub const AX_REGS: usize = 200;
+///
+/// D160: a program with a clause that uses X101 or above (`PROGRAM_MAX_X`)
+/// gets the whole register file as its window (X* = 100..599). With 200 slots
+/// a choice point did not save X101 and up, and code run between the choice
+/// point and the retry could leave its own values there.
+pub const AX_REGS: usize = if crate::PROGRAM_MAX_X > 100 { MAX_REGS } else { 200 };
+
+/// D160: the most arguments a goal or a predicate can have (A1..A200).
+pub const MAX_ARGS: usize = 200;
+
+/// D160: a goal or clause with more than `MAX_ARGS` arguments stops the run
+/// before its arguments are copied or saved. The generator refuses such a
+/// predicate; a goal built at run time gets here.
+#[inline]
+pub fn check_arg_count(n: usize) {
+    if n > MAX_ARGS {
+        arg_count_overflow(n);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn arg_count_overflow(n: usize) -> ! {
+    panic!("wam_rust: a goal has {} arguments; the Rust WAM has room for {} (A1..A{})", n, MAX_ARGS, MAX_ARGS)
+}
 const AX_WORDS: usize = (AX_REGS + 63) / 64;
 
 /// D121: dirty mask over the A/X register window.
@@ -1527,8 +1551,8 @@ mod d121_backtrack_tests {
             match op {
                 0..=11 => {
                     let name = match next() % 4 {
-                        0 => format!("A{}", next() % 160),
-                        1 => format!("X{}", next() % 110),
+                        0 => format!("A{}", 1 + next() % 160),
+                        1 => format!("X{}", next() % 101),
                         2 => format!("Y{}", 1 + next() % 3),
                         _ => format!("A{}", 1 + next() % 6),
                     };
@@ -1693,8 +1717,8 @@ mod d135_clause_cp_arg_save_tests {
                 0..=10 => {
                     let k = lcg(&mut seed);
                     let name = match k % 4 {
-                        0 => format!("A{}", lcg(&mut seed) % 160),
-                        1 => format!("X{}", lcg(&mut seed) % 110),
+                        0 => format!("A{}", 1 + lcg(&mut seed) % 160),
+                        1 => format!("X{}", lcg(&mut seed) % 101),
                         2 => format!("Y{}", 1 + lcg(&mut seed) % 3),
                         _ => format!("A{}", 1 + lcg(&mut seed) % 6),
                     };
@@ -1710,7 +1734,7 @@ mod d135_clause_cp_arg_save_tests {
                 _ => {}
             }
             let full = m.save_regs();
-            for n in [0usize, 1, 2, 3, 7, 99, 100, 150, 199, 200, 250, MAX_REGS + 5] {
+            for n in [0usize, 1, 2, 3, 7, 99, 100, 150, 199, MAX_ARGS] {
                 let want: Vec<(usize, Value)> =
                     full.iter().filter(|(i, _)| *i < n).cloned().collect();
                 assert_eq!(m.save_arg_regs(n), want, "arity {} at step {}", n, step);
@@ -2802,14 +2826,63 @@ mod r1_reg_operand_tests {
         assert_eq!(Reg::from_name("Y01"), None);
     }
 
+    /// D160: a write to the last register of each bank lands, and one past it
+    /// stops the run, by name and by operand.
+    #[test]
+    fn a_write_past_the_registers_stops_the_run() {
+        let last_x = AX_REGS - 100;
+        let good = ["A1".to_string(), format!("A{}", MAX_ARGS), "X1".to_string(), format!("X{}", last_x)];
+        let bad = ["A0".to_string(), format!("A{}", MAX_ARGS + 1), "A600".to_string(), "A601".to_string(),
+                   format!("X{}", last_x + 1), "X501".to_string()];
+        let try_all = |name: &str| -> [bool; 4] {
+            let one = |f: fn(&mut WamState, &str)| {
+                let mut m = WamState::new(vec![], HashMap::new());
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut m, name))).is_ok()
+                    && m.get_reg_raw(name) == Some(Value::Integer(7))
+            };
+            [one(|m, n| m.set_reg(n, Value::Integer(7))),
+             one(|m, n| m.set_reg_str(n, Value::Integer(7))),
+             one(|m, n| m.set_reg_r(Reg::from_name(n).unwrap(), Value::Integer(7))),
+             one(|m, n| m.put_reg_r(Reg::from_name(n).unwrap(), Value::Integer(7)))]
+        };
+        for n in &good {
+            assert_eq!(try_all(n), [true; 4], "{}", n);
+        }
+        for n in &bad {
+            assert_eq!(try_all(n), [false; 4], "{}", n);
+        }
+    }
+
+    #[test]
+    fn the_argument_count_is_checked_before_the_copy() {
+        let args = |n: i64| -> Vec<Value> { (0..n).map(Value::Integer).collect() };
+        let runs = |n: i64, f: fn(&mut WamState, &[Value])| {
+            let mut m = WamState::new(vec![], HashMap::new());
+            let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut m, &args(n)))).is_ok();
+            (ok, m.regs()[0].clone())
+        };
+        let init = |m: &mut WamState, a: &[Value]| m.init_args(a);
+        let goal = |m: &mut WamState, a: &[Value]| {
+            m.call_goal_value(&Value::strv(format!("foo/{}", a.len()), a.to_vec()));
+        };
+        let save = |m: &mut WamState, a: &[Value]| {
+            m.save_arg_regs(a.len());
+        };
+        assert_eq!(runs(200, init), (true, Value::Integer(0)));
+        assert_eq!(runs(201, init), (false, Value::Uninit));
+        assert_eq!(runs(200, goal), (true, Value::Integer(0)));
+        assert_eq!(runs(201, goal), (false, Value::Uninit));
+        assert!(runs(200, save).0);
+        assert!(!runs(201, save).0);
+    }
+
     /// Random register operations through names on one machine and through
     /// decoded registers on another; every register and the trail must stay
     /// equal.
     #[test]
     fn reg_access_matches_name_access() {
-        let pool: Vec<String> = ["A1", "A2", "A3", "A99", "X1", "X5", "X99", "X100", "X150",
-            "Y1", "Y2", "Y7", "Y99", "Y100", "Y4097", "A01", "X007", "_XT0", "_XT3", "A0", "X0",
-            "A600", "X501", "B2"].iter().map(|s| s.to_string()).collect();
+        let pool: Vec<String> = ["A1", "A2", "A3", "A99", "X1", "X5", "X99", "X100", "A150",
+            "Y1", "Y2", "Y7", "Y99", "Y100", "Y4097", "A01", "X007", "_XT0", "_XT3", "X0", "B2"].iter().map(|s| s.to_string()).collect();
         let mut seed: u64 = 0x9E3779B97F4A7C15;
         let mut next = || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
         let mut a = WamState::new(vec![], HashMap::new());
@@ -3449,11 +3522,32 @@ impl WamState {
 
     /// Set an argument register by name.
     pub fn set_reg(&mut self, name: &str, val: Value) {
-        let idx = Self::reg_index(name);
-        if idx < self.regs.len() {
-            self.regs[idx] = val;
-            self.ax_dirty.mark(idx);
+        self.set_reg_str(name, val)
+    }
+
+    /// D160: a flat write at or above slot 200. X101 and up exist only in a
+    /// crate whose program uses them (`AX_REGS`), A201 and up never. A write
+    /// to a register that does not exist stops the run: dropped, it gave a
+    /// wrong answer later. A Y name keeps its old raw slot here (its value
+    /// lives in an environment frame, see `put_reg`).
+    #[cold]
+    #[inline(never)]
+    fn set_high_slot(&mut self, idx: usize, is_a: bool, is_y: bool, val: Value) {
+        if is_y {
+            if idx < self.regs.len() {
+                self.regs[idx] = val;
+                self.ax_dirty.mark(idx);
+            }
+            return;
         }
+        if is_a || idx >= AX_REGS {
+            panic!(
+                "wam_rust: a write to {} slot {} is past the registers of this program (A1..A{}, X1..X{})",
+                if is_a { "argument" } else { "register" }, idx, MAX_ARGS, AX_REGS - 100
+            );
+        }
+        self.regs[idx] = val;
+        self.ax_dirty.mark(idx);
     }
 
     /// Get a register value by name without dereferencing (raw access).
@@ -3473,9 +3567,12 @@ impl WamState {
     /// Set a register value by name (raw access, no Y-register routing).
     pub fn set_reg_str(&mut self, name: &str, val: Value) {
         let idx = Self::reg_index(name);
-        if idx < self.regs.len() {
+        if idx < MAX_ARGS {
             self.regs[idx] = val;
             self.ax_dirty.mark(idx);
+        } else {
+            let first = name.as_bytes().first();
+            self.set_high_slot(idx, first == Some(&b'A'), first == Some(&b'Y'), val);
         }
     }
 
@@ -5299,9 +5396,11 @@ impl WamState {
     #[inline(always)]
     pub fn set_reg_r(&mut self, r: Reg, val: Value) {
         let idx = r.flat();
-        if idx < self.regs.len() {
+        if idx < MAX_ARGS {
             self.regs[idx] = val;
             self.ax_dirty.mark(idx);
+        } else {
+            self.set_high_slot(idx, r.is_a(), r.is_y(), val);
         }
     }
 
@@ -5577,6 +5676,7 @@ impl WamState {
     /// skipped. `restore_ax_regs` is unchanged, so a retry still clears every
     /// other dirty A/X slot. Under `clause_cp_full_save` it is `save_regs()`.
     fn save_arg_regs(&self, arity: usize) -> Vec<(usize, Value)> {
+        check_arg_count(arity);
         if self.clause_cp_full_save {
             return self.save_regs();
         }
@@ -6519,12 +6619,11 @@ impl WamState {
 
     /// Initialize argument registers from a list of values.
     pub fn init_args(&mut self, args: &[Value]) {
+        check_arg_count(args.len());
         for (i, arg) in args.iter().enumerate() {
             // A1->0, A2->1, ... (i is 0-indexed, register index = i)
-            if i < self.regs.len() {
-                self.regs[i] = arg.clone();
-                self.ax_dirty.mark(i);
-            }
+            self.regs[i] = arg.clone();
+            self.ax_dirty.mark(i);
         }
     }
 

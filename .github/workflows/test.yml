@@ -36,6 +36,9 @@ jobs:
         run: |
           swipl -g "use_module('src/unifyweaver/core/constraint_analyzer'), test_constraint_analyzer, halt."
 
+      - name: Run uw CLI archive smoke tests
+        run: bash scripts/packaging/smoke_test_default_archive.sh
+
       - name: Run stream compiler tests
         run: |
           swipl -g "asserta(user:file_search_path(library, 'src/unifyweaver/core')), use_module('src/unifyweaver/core/stream_compiler'), test_stream_compiler, halt."
@@ -43,6 +46,18 @@ jobs:
       - name: Run recursive compiler tests
         run: |
           swipl -g "asserta(user:file_search_path(library, 'src/unifyweaver/core')), use_module('src/unifyweaver/core/recursive_compiler'), test_recursive_compiler, halt."
+
+      - name: Audit target load-dependency declarations
+        run: |
+          python3 scripts/audit_target_load_deps.py
+
+      - name: Run lazy target loading regression tests
+        run: |
+          swipl -q -g "consult('tests/core/test_lazy_target_loading'), (test_lazy_target_loading -> halt(0) ; halt(1))" -t "halt(1)"
+
+      - name: Run lazy target advanced-entry regression tests
+        run: |
+          swipl -q -g "consult('tests/core/test_lazy_target_advanced_entry'), (test_lazy_target_advanced_entry -> halt(0) ; halt(1))" -t "halt(1)"
 
       - name: Fetch maraca-pl (Rattle syntax checker)
         run: git submodule update --init --depth 1 tests/rattle_check/maraca-pl
@@ -525,6 +540,8 @@ jobs:
           python3 -m unittest tests.test_masked_sense_posthoc_angles -v
           python3 -m unittest tests.test_masked_sense_crossed -v
           python3 -m unittest tests.test_masked_sense_crossed_run -v
+          # Visible-word sense test: score, frozen rule, refusals, tiny BERTs end to end.
+          python3 -m unittest tests.test_visible_word_sense -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions
@@ -567,7 +584,7 @@ jobs:
       # W3 join/cut diagnostics (w3_join_bind, w3_cut_*, w3_findall_ctrl) are
       # NOT conformance_program/2 — they are opt-in via
       # tests/test_wam_w3_join_cut_regression.pl. Green CI is not W3 evidence.
-      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,switch_multi,findall_functor,branch_var,findall_var,cond_cut,cond_cut_all,clause_cut,cut_caller,goal_cut
+      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,arg_live,arg_part,switch_multi,findall_functor,branch_var,findall_var,cond_cut,cond_cut_all,clause_cut,cut_caller,goal_cut
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
@@ -728,7 +745,7 @@ jobs:
     timeout-minutes: 30
     env:
       CONFORMANCE_TARGETS: r,r_functions
-      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame,arg_share,stale_arg,switch_multi,branch_var,findall_var
+      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame,arg_share,stale_arg,arg_live,arg_part,switch_multi,branch_var,findall_var
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
 
     steps:
