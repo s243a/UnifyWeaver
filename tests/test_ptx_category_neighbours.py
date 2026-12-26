@@ -6,11 +6,9 @@ GPU stage runs dry on CPU tensors."""
 
 import contextlib
 import io
-import json
 import random
 import shutil
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -70,13 +68,21 @@ class DataTest(unittest.TestCase):
             self.assertEqual([code] + [to[v] if i % 2 == 0 else v for i, v in enumerate(flat)],
                              b.near3(to[x]))
 
+    def test_shuffled_gets_the_same_rows(self):
+        g = C.load("wide_enwiki")
+        h = C.shuffled(g)
+        for pred in ("near/4", "related/3"):
+            a, b = (run.rows_for(x, pred, 500) for x in (g, h))
+            self.assertEqual([[g.names[i - 1] for i in r] for r in a], [[h.names[i - 1] for i in r] for r in b])
+        self.assertTrue(any(C.Reference(h, 32).related(*r) for r in b))
+
     def test_even_has_the_same_size(self):
         g = C.load("wide_enwiki")
         e = C.even(g, 32)
-        self.assertEqual((e.n, e.max_parents, max(e.size.values())), (g.n, 9, 32))
+        self.assertEqual((e.n, e.max_parents, e.max_children), (g.n, 9, 32))
         self.assertEqual((len(e.up), len(e.down)), (len(g.up), len(g.down)))
-        self.assertLess(len(e.links) - len(g.links), 9 + 32)
-        self.assertEqual(len(set(e.links)), len(e.links))
+        self.assertEqual(len(set(e.links)), len(g.links))                      # moved, not added
+        self.assertFalse([1 for c, p in e.links if c == p])
 
     def test_known_answers(self):
         g = graph(SMALL)
@@ -127,6 +133,12 @@ class ParityTest(unittest.TestCase):
             self.assertTrue([1 for x in range(1, g.n + 1) if ref.near3(x)[5]], g.name)
             self.check(g, cap=8, oracle=False)
 
+    def test_no_links(self):
+        g = C.Graph("no links", ["a", "b", "c"], [])
+        self.assertEqual((g.max_children, C.coverage(g, CAP), C.quality(g, CAP)), (0, {"no parent": 3}, {}))
+        self.check(g)
+        self.assertTrue(run.picked_rows(g, C.Reference(g, CAP), "related/3"))
+
     def test_top_three_in_any_order(self):
         # x shares its closest parent with a, b, c and d, and a further one of 6, 7
         # and 8 children with a, b and c: whatever comes first, a, b, c are the three.
@@ -150,32 +162,32 @@ class ParityTest(unittest.TestCase):
             self.assertEqual(low[a]["rp"].run_cpu(rows), low[b]["rp"].run_cpu(rows))
         self.assertIn(C.FOUND, {ref.near(x)[0] for x in range(1, g.n + 1)})
 
-    def test_gpu_stage_dry(self):
-        if not run.R.HAVE_TORCH or run.R.torch.cuda.is_available():
-            self.skipTest("needs torch without CUDA")
+    @unittest.skipUnless(run.R.HAVE_TORCH, "needs torch")
+    def test_gpu_job(self):
         g = graph(SMALL)
         for group in (("related/3", "related_facts/3"), ("near/4", "near3/8")):
             low = run.lower(g, CAP, group)
             job = run.gpu_job(g, CAP, {p: low[p]["export"] for p in group}, [4], 1, 2)
-            with tempfile.NamedTemporaryFile("w", suffix=".json") as fh:
-                fh.write(json.dumps(job))
-                fh.flush()
-                out = io.StringIO()
-                with contextlib.redirect_stdout(out):
-                    run.child(fh.name)
-            res = json.loads(out.getvalue().split("RESULT ", 1)[1])
+            res = run.run_job(job, 300, dry_run=True)
+            self.assertNotIn("error", res)
             for p in group:
-                self.assertEqual((res[p]["wrong"], res[p]["rows"]), (0, len(job["every"])))
-                self.assertEqual(set(res[p]["ms"]["4"]), {"kernel", "op", "e2e"})
-            # The check is not blind: a wrong expected answer is seen.
-            job["want"][group[0]][0]["outputs"] = [12345] * 9
-            with tempfile.NamedTemporaryFile("w", suffix=".json") as fh:
-                fh.write(json.dumps(job))
-                fh.flush()
-                out = io.StringIO()
-                with contextlib.redirect_stdout(out):
-                    run.child(fh.name)
-            self.assertEqual(json.loads(out.getvalue().split("RESULT ", 1)[1])[group[0]]["wrong"], 1)
+                one = res["preds"][p]
+                self.assertEqual((one["wrong"], one["rows"]), (0, len(job["every"])))
+                self.assertEqual(set(one["ms"]["4"]), {"kernel", "op", "e2e"})
+        # One wrong value, a fraction too, fails the job before anything is timed.
+        for wrong in (12345, 0.5):
+            row = job["want"]["near3/8"][0]
+            job["want"]["near3/8"][0] = {**row, "outputs": [*row["outputs"][:-1], wrong]}
+            res = run.run_job(job, 300, dry_run=True)
+            self.assertIn("exit 3", res["error"])
+            self.assertEqual([(one["wrong"], one["ms"]) for one in res["preds"].values()], [(0, {}), (1, {})])
+
+    @unittest.skipIf(run.R.HAVE_TORCH and run.R.torch.cuda.is_available(), "needs no CUDA")
+    def test_gpu_needs_a_gpu(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(run.main(["gpu"]), 1)
+        self.assertIn("no CUDA device", err.getvalue())
+        self.assertIn("exit", run.run_job({"exports": {}, "every": [], "R": []}, 300)["error"])
 
 
 if __name__ == "__main__":

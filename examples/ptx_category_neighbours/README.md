@@ -38,7 +38,8 @@ of 1/5040; the row kernels have whole numbers only.
 A shared parent is one with another child in it. Its children are searched
 only if it has at most `CAP` of them (32 here), and the row says so: code 1 is
 found, 0 is that no neighbour exists, 2 is that the closest shared parent is
-over the cap and was not searched. `W` is then its size.
+over the cap and was not searched. `near/4` and `near_join/4` also give that
+parent's size; `near3/8` gives only the code, and `closest/3` or `near/4` the size.
 
 `near3/8` is an approximation. It looks under one parent, not under all.
 
@@ -67,10 +68,12 @@ cap, 370 have a maintenance category as their closest shared parent
 lists such as `Engineers_by_nationality`.
 
 Two more versions of the same links test the made-up tables used so far
-(`benchmarks/ptx_findall_trace`): *shuffled* is the same graph under random
-IDs, and *even* has as many categories, parents and links but spreads them
-evenly, with one category of 9 parents and one parent of 32 children, so that
-its kernels are as wide. Only the table's contents differ.
+(`benchmarks/ptx_findall_trace`). *Shuffled* is the same graph, and is asked the
+same rows, under random IDs: only where things lie in the tables differs. *Even*
+has as many categories, parents, children and links but spreads them evenly,
+then moves some to make one category of 9 parents and one parent of 32
+children, so that its kernels are as wide. It is another graph with its own
+answers.
 
 ## What it shows so far (CPU)
 
@@ -103,7 +106,7 @@ kernel is 27 wide for it: `related/3` is 3,367 ops, and 903 without that
 category's links. `near3/8` is refused there.
 
 **SWI-Prolog is quick at this size.** It answers `near3/8` for all 14,368
-categories in 0.4 s on one CPU core, less than the GPU kernel takes to compile
+categories in 0.3 to 0.4 s on one CPU core, less than the GPU kernel takes to compile
 (12 s in `ptxas`). The GPU can only pay for many more rows, or for the same
 kernel used again and again. Up to 1,130 children, the slots nobody uses are
 most of a kernel; Prolog only visits the links that are there.
@@ -128,6 +131,10 @@ says today.
 whose width is its widest key is the main thing real links ask more of than
 the made-up ones did.
 
+An empty table is worth a note too: with no links at all the kernels compile
+and are right, but the oracle needs the tables declared `dynamic/1`, as
+`categories.py` does.
+
 ## Running it
 
 From the repo root. `check` needs `swipl`; `gpu` needs PyTorch with CUDA and
@@ -143,12 +150,21 @@ python3 $R gpu --data wide_simplewiki --variants real --preds closest/3,closest_
 python3 $R report $O/check.jsonl $O/gpu.jsonl
 ```
 
-`gpu` starts a fresh process for each pair of predicates. It first compares
-every category's raw outputs, `bad` code and status with the reference (for
-`related/3`, a pair for each category), then times the kernel, the op and the
-whole trip from host rows to host results, the two of a pair in turn. A
-predicate over `--wall-cap-s` (900 s) is recorded as such. Compile and table
-upload times are kept apart.
+`gpu` stops without a CUDA device (`--dry-run` uses the simulator instead). It
+starts a fresh process for each pair of predicates, which first compares every
+category's outputs, `bad` code and status with the reference, as the device
+gives them (for `related/3`, a pair for each category). A wrong row, a missing
+one or a bad exit fails the run, and nothing is timed after a wrong row. Then
+it times three things, the two predicates of a pair in turn:
+
+- *kernel:* the launch alone, on prepared inputs;
+- *op:* `RowPredicateOp` on rows already on the GPU, so also its input checks,
+  its allocations and putting the result together;
+- *end to end:* from rows on the host to results on the host.
+
+Table upload and compile times are recorded apart, and so are the commit and
+hashes of the program, facts, rows and exports. A process over `--wall-cap-s`
+(900 s) is recorded as such.
 
 The CPU records behind this page are in [`results/check.jsonl`](results/check.jsonl).
 Tests: `tests/test_ptx_category_neighbours.py`.

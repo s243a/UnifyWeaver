@@ -14,7 +14,7 @@ import collections
 import random
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -28,7 +28,8 @@ class Graph:
     name: str
     names: List[str]                          # names[i] is category i + 1
     links: List[Tuple[int, int]]              # (child, parent), in fact order
-    relabel: Dict[int, int] = field(default_factory=dict)     # shuffled: old ID -> new ID
+    source: Optional["Graph"] = None          # shuffled: the graph it renumbers ..
+    relabel: Dict[int, int] = field(default_factory=dict)     # .. and its IDs' new ones
 
     def __post_init__(self) -> None:
         self.up: Dict[int, List[int]] = collections.defaultdict(list)
@@ -41,6 +42,10 @@ class Graph:
     @property
     def n(self) -> int:
         return len(self.names)
+
+    @property
+    def max_children(self) -> int:
+        return max(self.size.values(), default=0)
 
     @property
     def max_parents(self) -> int:
@@ -64,7 +69,8 @@ class Graph:
     def program(self, cap: int) -> str:
         """neighbours.pl under the directives these facts need."""
         s = self.max_parents
-        return f""":- ptx_id_domain({self.n}).
+        return f""":- dynamic(broader/4). :- dynamic(ranked/4). :- dynamic(narrower/2).
+:- ptx_id_domain({self.n}).
 :- ptx_table(broader/4, [max_answers({s}), ids([2])]).
 :- ptx_table(ranked/4, [max_answers({s}), ids([2])]).
 :- ptx_table(narrower/2, [max_answers({cap}), ids([2])]).
@@ -92,42 +98,52 @@ def shuffled(g: Graph, seed: int = 0) -> Graph:
     names = [""] * g.n
     for old, k in to.items():
         names[k - 1] = g.names[old - 1]
-    return Graph(f"{g.name}, IDs shuffled", names, [(to[c], to[p]) for c, p in g.links], to)
+    return Graph(f"{g.name}, IDs shuffled", names, [(to[c], to[p]) for c, p in g.links], g, to)
 
 
 def even(g: Graph, cap: int, seed: int = 0) -> Graph:
-    """As many categories, parents, children and links as ``g``, spread evenly;
-    then one child with ``g``'s most parents and one parent with ``cap``
-    children, so that the kernels are as wide as ``g``'s."""
+    """As many categories, parents, children and links as ``g``, spread evenly.
+    Then links are moved, none added, to give one child ``g``'s most parents
+    and one parent ``cap`` children, so that the kernels are as wide."""
     rng = random.Random(seed)
     parents = rng.sample(range(1, g.n + 1), len(g.down))
     children = sorted(rng.sample(range(1, g.n + 1), len(g.up)))
     base, extra = divmod(len(g.links), len(children))
     more = set(rng.sample(children, extra))
     links, at = [], 0
-
-    def give(c: int, k: int, have: Sequence[int] = ()) -> None:
-        nonlocal at
-        mine = set(have)
-        while len(mine) < k:
+    for c in children:
+        mine: set = set()
+        while len(mine) < base + (c in more):
             p = parents[at % len(parents)]
             at += 1
             if p != c and p not in mine:
                 mine.add(p)
                 links.append((c, p))
+    have, ups, downs = set(links), collections.Counter(), collections.Counter()
+    for c, p in links:
+        ups[c] += 1
+        downs[p] += 1
+    child, parent = children[0], next(p for c, p in reversed(links) if c != children[0])
+    spare = list(range(len(links)))
+    rng.shuffle(spare)
 
-    for c in children:
-        give(c, base + (c in more))
-    first = children[0]
-    give(first, g.max_parents, [p for c, p in links if c == first])
-    wide = next(p for p in parents if p != first and (first, p) not in set(links))
-    have = {c for c, p in links if p == wide}
-    for c in children[1:]:
-        if len(have) >= cap:
-            break
-        if c != wide and c not in have and len([1 for a, _ in links if a == c]) < g.max_parents:
-            have.add(c)
-            links.append((c, wide))
+    def move(i: int, to: Tuple[int, int]) -> None:
+        have.remove(links[i])
+        have.add(to)
+        links[i] = to
+
+    for i in spare:                           # from a child that has another parent
+        c, p = links[i]
+        if ups[child] < g.max_parents and ups[c] > 1 and c != child != p and (child, p) not in have:
+            ups[c] -= 1
+            ups[child] += 1
+            move(i, (child, p))
+    for i in spare:                           # from a parent that has another child
+        c, p = links[i]
+        if downs[parent] < cap and downs[p] > 1 and p != parent != c and (c, parent) not in have:
+            downs[p] -= 1
+            downs[parent] += 1
+            move(i, (c, parent))
     return Graph(f"{g.name}, spread evenly", [f"c{i}" for i in range(1, g.n + 1)], links)
 
 

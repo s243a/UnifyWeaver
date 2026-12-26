@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import random
@@ -47,7 +48,10 @@ def variant(g: C.Graph, which: str, cap: int) -> C.Graph:
 def rows_for(g: C.Graph, pred: str, count: Optional[int], seed: int = 0) -> List[List[int]]:
     """``count`` rows: categories, shuffled and repeated as needed, or pairs, of
     which every second one is two children of one parent. ``None``: every
-    category once, or a pair for each."""
+    category once, or a pair for each. A renumbered graph gets the rows of the
+    graph it renumbers, under the new IDs."""
+    if g.source is not None:
+        return [[g.relabel[x] for x in r] for r in rows_for(g.source, pred, count, seed)]
     rng = random.Random(seed)
     count = count or g.n
     xs: List[int] = []
@@ -74,7 +78,7 @@ def picked_rows(g: C.Graph, ref: C.Reference, pred: str, extra: int = 24) -> Lis
     tests = [lambda x: len(g.up.get(x, ())) == g.max_parents, lambda x: len(g.up.get(x, ())) == 1,
              lambda x: x not in g.up, lambda x: x in g.up and x not in size, tied]
     tests += [lambda x, w=w: size.get(x) == w
-              for w in (2, ref.cap - 1, ref.cap, ref.cap + 1, max(size.values()))]
+              for w in (2, ref.cap - 1, ref.cap, ref.cap + 1, max(size.values(), default=0))]
     picks = [next((x for x in xs if t(x)), None) for t in tests]
     picks = list(dict.fromkeys(x for x in picks if x)) + random.Random(1).sample(xs, min(extra, g.n))
     if not pred.startswith("related"):
@@ -88,7 +92,7 @@ def swi_all(g: C.Graph, cap: int, pred: str, rows: Sequence[Sequence[int]]) -> D
     outputs (None where it fails), and the seconds the calls took."""
     name, arity = pred.split("/")
     k = len(rows[0])
-    keep = "\n".join(l for l in g.program(cap).splitlines() if not l.startswith(":-"))
+    keep = "\n".join(l for l in g.program(cap).splitlines() if not l.startswith(":-") or l.startswith(":- dynamic"))
     outs = [f"O{i}" for i in range(int(arity) - k)]
     ins = [f"I{i}" for i in range(k)]
     goal = f"{name}({', '.join(ins + outs)})"
@@ -178,7 +182,7 @@ def check_stage(args) -> bool:
     for data, v, g in graphs(args):
         head = {"data": data, "variant": v, "cap": args.cap}
         emit({"kind": "graph", **head, "categories": g.n,
-              "links": len(g.links), "max_parents": g.max_parents, "max_children": max(g.size.values()),
+              "links": len(g.links), "max_parents": g.max_parents, "max_children": g.max_children,
               "coverage": C.coverage(g, args.cap), "quality": C.quality(g, args.cap)}, args.out)
         ref = C.Reference(g, args.cap)
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
@@ -209,8 +213,49 @@ def gpu_job(g: C.Graph, cap: int, exports: Dict[str, Any], sizes: Sequence[int],
             "warmups": warmups, "trials": trials}
 
 
+def digest(value: Any) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def commit() -> str:
+    """HEAD, with ``+`` when a tracked file differs from it."""
+    git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True,  # noqa: E731
+                                    cwd=str(REPO)).stdout.strip()
+    return git("rev-parse", "HEAD") + ("+" if git("status", "--porcelain", "-uno") else "")
+
+
+def run_job(job: Dict[str, Any], wall_cap_s: float, dry_run: bool = False) -> Dict[str, Any]:
+    """The child's results, or ``error``: a bad exit, a missing predicate or a
+    short count is one, whatever else the child printed."""
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+        json.dump(job, fh)
+    try:
+        done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "child", fh.name]
+                              + (["--dry-run"] if dry_run else []),
+                              capture_output=True, text=True, cwd=str(REPO), timeout=wall_cap_s,
+                              env=dict(os.environ, CUDA_CACHE_DISABLE="1"))
+    except subprocess.TimeoutExpired:
+        return {"error": f"over {wall_cap_s} s"}
+    finally:
+        os.unlink(fh.name)
+    found = [json.loads(l[7:]) for l in done.stdout.splitlines() if l.startswith("RESULT ")]
+    res = found[0] if len(found) == 1 else {}
+    if done.returncode or not res:
+        res["error"] = f"exit {done.returncode}: {done.stderr[-1500:]}"
+    elif set(res["preds"]) != set(job["exports"]):
+        res["error"] = f"results for {sorted(res['preds'])} only"
+    elif any(one["rows"] != len(job["every"]) or set(one["ms"]) != set(map(str, job["R"]))
+             for one in res["preds"].values()):
+        res["error"] = "rows or batch sizes missing"
+    return res
+
+
 def gpu_stage(args) -> bool:
-    fine = True
+    if not args.dry_run and not (R.HAVE_TORCH and R.torch.cuda.is_available()):
+        print("no CUDA device: --dry-run runs the simulator instead (slow)", file=sys.stderr)
+        return False
+    fine, at = True, commit()
     for data, v, g in graphs(args):
         low = lower(g, args.cap, args.preds.split(","))
         for group in (("closest/3", "closest_agg/3"), ("related/3", "related_facts/3"),
@@ -223,37 +268,33 @@ def gpu_stage(args) -> bool:
                 continue
             job = gpu_job(g, args.cap, {p: low[p]["export"] for p in group}, args.R,
                           args.warmups, args.trials)
-            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
-                json.dump(job, fh)
             t = time.perf_counter()
-            try:
-                done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "child", fh.name],
-                                      capture_output=True, text=True, cwd=str(REPO), timeout=args.wall_cap_s,
-                                      env=dict(os.environ, CUDA_CACHE_DISABLE="1"))
-                res = [json.loads(l[7:]) for l in done.stdout.splitlines() if l.startswith("RESULT ")]
-                rec = res[0] if res else {"error": done.stderr[-1500:]}
-            except subprocess.TimeoutExpired:
-                rec = {"error": f"over {args.wall_cap_s} s"}
-            finally:
-                os.unlink(fh.name)
+            rec = run_job(job, args.wall_cap_s, args.dry_run)
+            wall = round(time.perf_counter() - t, 1)
             for p in group:
-                one = rec.get(p, {})
-                wrong = one.get("wrong")
-                fine &= wrong == 0
+                one = rec.get("preds", {}).get(p, {})
+                fine &= not rec.get("error") and one["wrong"] == 0
                 emit({"kind": "gpu", "data": data, "variant": v, "cap": args.cap, "pred": p,
-                      "device": rec.get("device"), "error": rec.get("error"),
-                      "ir_ops": low[p]["ir_ops"], "child_s": round(time.perf_counter() - t, 1), **one},
-                     args.out)
+                      "commit": at, "device": rec.get("device"), "error": rec.get("error"),
+                      "sha256": {"program": digest(low["text"]), "facts": digest(low["facts"]),
+                                 "checked_rows": digest(job["every"]), "timed_rows": digest(job["rows"]),
+                                 "export": digest(low[p]["export"])},
+                      "ir_ops": low[p]["ir_ops"], "child_s": wall, **one}, args.out)
     return fine
 
 
-def child(path: str) -> None:
+def child(path: str, dry_run: bool = False) -> int:
+    """Load, check every row, then time; nothing is timed after a wrong row."""
     import torch
     job = json.loads(Path(path).read_text())
-    cuda = torch.cuda.is_available()
+    cuda = not dry_run
+    if cuda and not torch.cuda.is_available():
+        print("no CUDA device", file=sys.stderr)
+        return 2
     dev = torch.device("cuda", torch.cuda.current_device()) if cuda else torch.device("cpu")
     sync = torch.cuda.synchronize if cuda else (lambda: None)
-    res: Dict[str, Any] = {"device": torch.cuda.get_device_name(dev) if cuda else "cpu (simulator)"}
+    res: Dict[str, Any] = {"device": torch.cuda.get_device_name(dev) if cuda else "cpu (simulator)",
+                           "torch": torch.__version__, "preds": {}}
     ops = {}
     for p, export in job["exports"].items():
         op = ops[p] = R.RowPredicateOp(export)
@@ -265,17 +306,21 @@ def child(path: str) -> None:
         if cuda:
             op._kernel(dev)
         jit_s = time.perf_counter() - t
-        res[p] = {"jit_level": op.jit_opt_level, "jit_s": round(jit_s, 3), "tables_s": round(tables_s, 4)}
-    # Every category first (a pair for each): the raw columns, `bad` and status.
+        res["preds"][p] = {"jit_level": op.jit_opt_level, "jit_s": round(jit_s, 3), "tables_s": round(tables_s, 4)}
+    # Every category first (a pair for each): the raw output columns, `bad` and
+    # status as the device gives them, 0 in every column of a row with no answer.
     x = torch.tensor(job["every"], dtype=torch.int64, device=dev)
     for p, op in ops.items():
-        outs, bad, status = (v.cpu().tolist() for v in op(x))
-        res[p]["rows"] = len(outs)
-        res[p]["wrong"] = sum(
-            [R.STATUS_NAMES[int(s)], int(b), [int(v) for v in o]]
-            != [w["status"], w["bad"], w["outputs"] or [0] * len(o)]
-            for o, b, s, w in zip(outs, bad, status, job["want"][p]))
-        res[p]["ms"] = {}
+        got = [[o, b, s] for o, b, s in zip(*(v.cpu().tolist() for v in op(x)), strict=True)]
+        want = [[w["outputs"] or [0] * op.rp.n_out, w["bad"], R.STATUS_CODES[w["status"]]]
+                for w in job["want"][p]]
+        one = res["preds"][p]
+        one["rows"] = len(got)
+        one["wrong"] = sum(a != b for a, b in zip(got, want, strict=True))     # 1.5 != 1
+        one["ms"] = {}
+    if any(one["wrong"] for one in res["preds"].values()):
+        print("RESULT " + json.dumps(res), flush=True)
+        return 3
     names = list(ops)
     for r in job["R"]:
         host = torch.tensor(job["rows"][:r], dtype=torch.int64)
@@ -296,9 +341,10 @@ def child(path: str) -> None:
                 [v.cpu() for v in op(host.to(dev))]
                 got[p]["e2e"].append((time.perf_counter() - t) * 1e3)
         for p in names:
-            res[p]["ms"][r] = {k: [round(q, 4) for q in statistics.quantiles(v, n=4)]
-                               for k, v in got[p].items()}          # quartiles
+            res["preds"][p]["ms"][str(r)] = {k: [round(q, 4) for q in statistics.quantiles(v, n=4)]
+                                             for k, v in got[p].items()}          # quartiles
     print("RESULT " + json.dumps(res), flush=True)
+    return 0
 
 
 # --------------------------------------------------------------------------
@@ -345,8 +391,9 @@ def report(paths: Sequence[str]) -> bool:
               "JIT s | wrong | " + " | ".join(f"{s:,}" for s in sizes) + " |\n|---|---|---|---:|---|---:|---|"
               + "---|" * len(sizes))
         for r in gpus:
-            if "ms" not in r:
-                print(f"| {r['data']} | {r['variant']} | `{r['pred']}` | {r['ir_ops']} | {r['error']} |")
+            if r["error"]:
+                print(f"| {r['data']} | {r['variant']} | `{r['pred']}` | {r['ir_ops']} | "
+                      f"{r['error'].splitlines()[0]} |")
                 continue
             ms = " | ".join(f"{r['ms'][str(s)]['kernel'][1]:.3f} / {r['ms'][str(s)]['e2e'][1]:.3f}" for s in sizes)
             print(f"| {r['data']} | {r['variant']} | `{r['pred']}` | {r['ir_ops']} | {r['jit_level'] or 'default'} | "
@@ -357,8 +404,7 @@ def report(paths: Sequence[str]) -> bool:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["child"]:
-        child(argv[1])
-        return 0
+        return child(argv[1], "--dry-run" in argv[2:])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("stage", choices=("show", "check", "gpu", "report"))
     ap.add_argument("names", nargs="*", help="show: categories; report: JSON-lines files")
@@ -369,6 +415,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--R", type=lambda s: [int(x) for x in s.split(",")], default=[1024, 16384, 262144])
     ap.add_argument("--warmups", type=int, default=5)
     ap.add_argument("--trials", type=int, default=20)
+    ap.add_argument("--dry-run", action="store_true", help="gpu: the simulator on the CPU, not a GPU")
     ap.add_argument("--wall-cap-s", type=float, default=900)
     ap.add_argument("--sim-budget", type=float, default=2e6, help="simulator instructions times rows")
     ap.add_argument("--jobs", type=int, default=4, help="check: predicates at a time")
