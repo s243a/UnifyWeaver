@@ -338,7 +338,7 @@ fold([X|Xs], S, TS, A0, A, Pos, Ctx) :-
 % has a predicate of that name.
 list_consumer(G, Ctx) :-
     functor(G, N, A),
-    memberchk(N/A, [length/2, nth0/3, nth1/3, foldl/4, member/2]),
+    memberchk(N/A, [length/2, nth0/3, nth1/3, foldl/4, member/2, memberchk/2]),
     \+ memberchk((:- ptx_named(N/A)), Ctx.program),
     \+ memberchk(N/A, Ctx.tables),
     functor(H, N, A),

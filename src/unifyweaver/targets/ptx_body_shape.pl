@@ -647,13 +647,18 @@ goal((C -> T), Env, Counts, Cx, St0, St, [if_then_else(LC, LT, LE)]) :- !,
     if_then_else(C, T, fail, Env, Counts, Cx, St0, St, LC, LT, LE).
 goal((_ ; _), _, _, _, _, _, _) :- !, refuse(disjunction).
 goal((\+ G), Env, Counts, _, St0, St, [negation(L)]) :- !,
-    sub_body(G, Env, Counts, test, St0, SG, L),
+    first_proof(G, Env, Counts, test, St0, SG, L),
     finite(SG.size),
     St1 = St0.put(slots, St0.slots * SG.slots),
     merge_extras(SG, St1, St).
 goal(!, _, _, _, _, _, _) :- !, refuse(cut).
 goal(fail, _, _, _, St, St, [fail]) :- !.
 goal(false, _, _, _, St, St, [fail]) :- !.
+goal(once(G), Env, Counts, _, St0, St, L) :-
+    searches(G, Env), !,
+    first_proof(G, Env, Counts, det, St0, SG, L),
+    Slots is St0.slots * SG.slots,
+    merge_extras(SG, St0.put(_{slots:Slots, bound:SG.bound}), St).
 goal(once(G), Env, Counts, _, St0, St, L) :- !,
     body(G, Env, Counts, det, St0, St, L).
 goal(X is E, _, _, _, St0, St, [L]) :- !,
@@ -712,21 +717,21 @@ goal(G, env(_, _, Ctx, _), _, _, St0, St, [Label]) :-
     ),
     add_bound(Out, St0, St1),
     add_work(N, St1, St).
-goal(G, env(_, _, Ctx, _), _, Cx, St0, St, [list_member(each, slots(N))]) :-
+goal(G, env(_, _, Ctx, _), Counts, Cx, St0, St, [list_member(How, slots(N))]) :-
     list_member(G, E, L, PI), \+ user_pred(Ctx, PI), !,
     list_built(L, PI, St0, Shape, N),
     ( ptx_term_shape(E, Shape, Es) -> true ; refuse(list_element_shape(PI, Shape)) ),
-    ( Cx == agg -> true ; refuse(nondeterministic(PI)) ),
-    % One proof for each item that matches, as SWI counts them, also when
-    % the call has nothing left to bind ([dot]).
-    add_bound(Es, St0, St1),
-    add_work(N, St1, St2),
-    mul_size(St0.size, N, Size),
-    Slots is St0.slots * N,
-    (   N \== 1, St0.fanout == none -> F = PI, W = nondeterministic(PI)
-    ;   F = St0.fanout, W = St0.why
-    ),
-    St = St2.put(_{size:Size, slots:Slots, fanout:F, why:W, items:true}).
+    add_work(N, St0, St1),
+    (   PI == memberchk/2
+    ->  How = first, add_bound(Es, St1.put(items, true), St)
+    ;   Cx == agg
+    ->  How = each, member_each(PI, Es, N, St1, St)
+    ;   % Where no one counts its proofs, a call with nothing left to bind is
+        % a yes/no test, as a table's is.
+        forall(( member(X, Es), var(X), \+ is_bound(X, St0) ), singleton(X, Counts))
+    ->  How = test, St = St1.put(items, true)
+    ;   refuse(nondeterministic(PI))
+    ).
 goal(foldl(S, L, A0, A), Env, Counts, _, St0, St, [list_fold(slots(N), Labels)]) :-
     Env = env(_, _, Ctx, _),
     \+ user_pred(Ctx, foldl/4), !,
@@ -828,6 +833,39 @@ list_consumer(nth1(I, L, E), L, list_nth(1), [I], E).
 % list_member(+Goal, -Element, -List, -PI): the goals that go over a list's
 % items (note §10.10).
 list_member(member(E, L), E, L, member/2).
+list_member(memberchk(E, L), E, L, memberchk/2).
+
+% One proof for each item that matches, as SWI counts them, also when the
+% call has nothing left to bind ([dot]).
+member_each(PI, Es, N, St0, St) :-
+    add_bound(Es, St0, St1),
+    mul_size(St0.size, N, Size),
+    Slots is St0.slots * N,
+    (   N \== 1, St0.fanout == none -> F = PI, W = nondeterministic(PI)
+    ;   F = St0.fanout, W = St0.why
+    ),
+    St = St1.put(_{size:Size, slots:Slots, fanout:F, why:W, items:true}).
+
+% searches(+G, +Env): G is a goal that looks for the first item that fits.
+searches(G, env(_, _, Ctx, _)) :-
+    ptx_member_search(G), \+ user_pred(Ctx, member/2).
+
+% first_proof(+G, +Env, +Counts, +Cx, +St0, -SG, -Labels): the goal of once/1,
+% of \+ or of a condition, of which only the first proof matters. One that
+% tries a list's items (searches/2) is an enumeration that stops there (note
+% §10.10): several proofs are fine, but not a recursion for each of them, and
+% a list built in it can't be read after it. Any other has at most one answer.
+first_proof(G, Env, Counts, _, St0, SG, L) :-
+    searches(G, Env), !,
+    sub_body(G, Env, Counts, agg, St0, SG0, L),
+    finite(SG0.size),
+    (   SG0.rec > St0.rec, SG0.fanout \== none
+    ->  Env = env(PI, _, _, _), refuse(unbounded(PI, fanout(SG0.fanout)))
+    ;   true
+    ),
+    SG = SG0.put(_{size:1, fanout:St0.fanout, why:St0.why, lists:St0.lists}).
+first_proof(G, Env, Counts, Cx, St0, SG, L) :-
+    sub_body(G, Env, Counts, Cx, St0, SG, L).
 
 % list_built(+L, +Reader, +St, -Shape, -Slots): L is a list that a findall/3
 % before this goal, on its path, has built.
@@ -944,7 +982,7 @@ add_work(N, Calls, St0, St) :-
     ).
 
 if_then_else(C, T, E, Env, Counts, Cx, St0, St, LC, LT, LE) :-
-    sub_body(C, Env, Counts, det, St0, SC, LC),
+    first_proof(C, Env, Counts, det, St0, SC, LC),
     sub_body(T, Env, Counts, Cx, SC, ST, LT),
     sub_body(E, Env, Counts, Cx, St0.put(rec, SC.rec), SE, LE),
     intersect_vars(ST.bound, SE.bound, Both),

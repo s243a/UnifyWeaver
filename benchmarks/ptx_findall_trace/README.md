@@ -460,3 +460,35 @@ python3 $T gpu --synthetic matched:6000 --histogram $H --M full $B --out $O/fold
 python3 $T gpu --synthetic dense:6000:32 --M full $B --out $O/folds.jsonl
 python3 benchmarks/ptx_findall_trace/report.py $O/folds.jsonl
 ```
+
+### Trying a list's items
+
+`--items` ([PTX_PREDICATE_BODIES.md §10.10](../../docs/proposals/PTX_PREDICATE_BODIES.md))
+adds three roles on the same distances:
+
+```prolog
+scan_of(X, N)  :- aggregate_all(count, ( step(X, _, D), D < 0 ), N).
+kept_of(X, N)  :- findall(C-D, step(X, C, D), L),
+                  aggregate_all(count, ( member(_-D1, L), D1 < 0 ), N).
+first_of(X, C) :- findall(C1-D1, step(X, C1, D1), L),
+                  ( member(C0-D, L), D < 0 -> C = C0 ; C = -1 ).
+```
+
+CPU sizes are in §10.10; every sample matched the reference, SWI and the
+simulator in every role. **Not run on a GPU yet.** The run is to answer:
+
+- are both forms of `member/2` right on the device (check 29, and the
+  reference check of each config's first 16,384 rows);
+- what does going through a list cost beside going through the facts? `scan`
+  and `kept` give the same answer, so they are the only like-for-like pair;
+- `first` is there for scale. A row's wires are all computed, so stopping at
+  the first item saves no work in a kernel; it is there for its meaning.
+
+```bash
+B="--preds kids --R 1024,16384,262144 --items --jit-levels auto,1 --cold-alone"
+python3 examples/ptx_rows/gpu_check.py          # 29 checks; 29 is member/2
+python3 $T gpu --synthetic powerlaw:6000 --M 4 $B --out $O/items.jsonl
+python3 $T gpu --synthetic matched:6000 --histogram $H --M full $B --out $O/items.jsonl
+python3 $T gpu --synthetic dense:6000:32 --M full $B --out $O/items.jsonl
+python3 benchmarks/ptx_findall_trace/report.py $O/items.jsonl
+```

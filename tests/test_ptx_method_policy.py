@@ -242,6 +242,15 @@ ups_pairs(X, S, L, T) :-
 add_second(_-V, A0, A) :- A is A0 + V.
 """
 
+# Note §10.10: the list's items, counted and searched.
+UPS_ITEMS = T.FINDALL + r"""
+:- mode(ups_items(+, +, -, -)).
+:- ptx_id_inputs(ups_items/4, [1]).
+ups_items(X, K, N, F) :-
+    findall(B, anc2(X, B), L), aggregate_all(count, ( member(B1, L), B1 < K ), N),
+    ( member(B2, L), B2 < K -> F = B2 ; F = 0 ).
+"""
+
 
 @unittest.skipUnless(T.HAVE_SWIPL, "needs swipl")
 class ListHandOffTest(unittest.TestCase):
@@ -304,6 +313,19 @@ class ListHandOffTest(unittest.TestCase):
                          ("incomplete", "ok", "host(swi)", [4, 1]))
         g = got[UPS_ROWS.index([3])]
         self.assertEqual((g["method"], g["outputs"]), ("lowered(rows)", [3, 1]))
+
+    def test_items_tried_in_the_row(self):
+        # Note §10.10: on the device neither a count nor a first item may come
+        # from the part of the list that its bound reaches.
+        rows = [[x, k] for (x,) in UPS_ROWS for k in (1, 3, 9)]
+        got, device = ChainTest.compare_with_larger_bound(
+            self, "ups_items/4", UPS_ITEMS, T.AGG_FACTS, rows, 2, 20)
+        for k, want in ((1, [0, 0]), (3, [2, 2]), (9, [4, 4])):
+            i = rows.index([4, k])
+            self.assertEqual((device[i]["status"], got[i]["status"], got[i]["method"], got[i]["outputs"]),
+                             ("incomplete", "ok", "host(swi)", want))
+        g = got[rows.index([3, 3])]
+        self.assertEqual((g["method"], g["outputs"]), ("lowered(rows)", [2, 2]))
 
     def test_pairs_between_scalars(self):
         got, device = ChainTest.compare_with_larger_bound(

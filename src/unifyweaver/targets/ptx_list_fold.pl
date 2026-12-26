@@ -36,6 +36,7 @@
     ptx_fold_program/3,        % +Program, -Program with the rewritten steps, -Taken
     ptx_term_shape/3,          % +Term, -Shape, -Fields
     ptx_max_fields/1,          % -N
+    ptx_member_search/1,       % +Goal
     ptx_fold_step/6            % +Step, +ElemShape, +AccShape, -PI, -Goal, -Args
 ]).
 
@@ -60,6 +61,17 @@ ptx_term_shape(T, Shape, Fields) :-
         Shape = F/N
     ;   Shape = scalar, Fields = [T]
     ).
+
+%% ptx_member_search(+Goal)
+%  Goal tries a list's items: member/2 is one of the goals that Goal's own
+%  proofs go through. Under once/1, \+ or as an if-then-else's condition such
+%  a goal is a search for its first proof (note §10.10). A member/2 inside
+%  another of those, or in the goal of an aggregate, is that one's.
+ptx_member_search(G) :- var(G), !, fail.
+ptx_member_search((A, B)) :- !, ( ptx_member_search(A) -> true ; ptx_member_search(B) ).
+ptx_member_search((A ; B)) :- !, ( ptx_member_search(A) -> true ; ptx_member_search(B) ).
+ptx_member_search((_ -> T)) :- !, ptx_member_search(T).
+ptx_member_search(member(_, _)).
 
 %% ptx_fold_step(+Step, +ElemShape, +AccShape, -PI, -Goal, -Args)
 %  The goal one element's step runs, with fresh variables for its three

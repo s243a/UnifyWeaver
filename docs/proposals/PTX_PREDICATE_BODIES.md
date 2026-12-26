@@ -1352,7 +1352,7 @@ liked_list(X, L) :- findall(Y, likes(X, Y, _), L).
   callee's, with the list a head output declared by
   `:- ptx_list_output(PI, Pos, max_length(M))`. The list may occur only
   in the head, in the `findall/3` and as the list argument of a goal that
-  reads it (§10.8): a row has no value for a list, so it can't be unified,
+  reads it (§10.8 to §10.10): a row has no value for a list, so it can't be unified,
   compared or passed on. A `findall/3` list that is not in the head stays
   in the clause (§10.8). The template is a variable that
   the goal or an earlier goal binds, or an integer, or a flat term of
@@ -1723,7 +1723,7 @@ last_like(X, N, D) :-
   (`list_not_built_here`), which includes a list bound in only one branch;
   any other use of the list, such as passing it to a predicate, `L = []` or
   a second `findall/3` into it (`findall_list_used`). A template with several
-  fields and a fold over the elements are §10.9; `member/2` is not started.
+  fields and a fold over the elements are §10.9; `member/2` is §10.10.
 - **The program's own predicates win.** A program with its own `length/2`,
   `nth0/3` or `nth1/3`, a fact table say, means that one.
 - **In a recursion.** A list may be built and read before the recursive call
@@ -1914,6 +1914,126 @@ of the last pair; the order of failures and errors; looped passes; random
 relations; refusals), `ListStoreTest.test_fields` for the op, the rewriting in
 `tests/test_ptx_body_shape.pl`, the host hand-off in
 `tests/test_ptx_method_policy.py`; GPU check 28.
+
+### 10.10 Trying a list's items
+
+The last part of step 5 of the [findall design-space
+note](PTX_PROOF_ENUMERATION_DESIGN_SPACE.md) (§5C, §7): `member/2` and
+`memberchk/2` over a list built earlier in the clause. The scope and the pins
+are **[dot]**'s.
+
+```prolog
+% Every item that fits.
+near_ones(X, L2) :-
+    findall(Y-D, hop(X, Y, D), L), findall(Y, ( member(Y-D, L), D < 3 ), L2).
+% How often two lists agree.
+shared(X, Y, N) :-
+    findall(A, hop(X, A, _), LX), findall(B, likes(Y, B, _), LY),
+    aggregate_all(count, ( member(C, LX), member(C, LY) ), N).
+% The first item that fits, and a value looked up by its key.
+first_far(X, Y) :- findall(Y1-D1, hop(X, Y1, D1), L), once(( member(Y-D, L), D > 3 )).
+distance_to(X, Y, D) :- findall(Y1-D1, hop(X, Y1, D1), L), memberchk(Y-D, L).
+```
+
+No directive is new. A row returns one answer, so what `member/2` may do
+depends on who asks for its proofs.
+
+**Every item: inside an enumeration.** In the goal of `findall/3` or
+`aggregate_all/3`, and in what that goal calls, `member/2` is one proof for
+each item that matches, in the list's order.
+
+- *How it compiles.* As a table scan does (§10.1): each answer slot passes its
+  own wires to the rest of the goal, under "this slot exists and matches".
+  The matching is one op an item however many fields are compared, and a new
+  variable costs none, since it is the slot's own wire.
+- *Every match counts,* equal items included, also when the call has nothing
+  left to bind: `member(a, [a, a])` has two proofs, in a callee too **[dot]**.
+- *The pattern* is `nth0/3`'s (§10.9): a new variable, a bound one, an integer
+  or one used twice, field by field. A variable for a whole pair, or another
+  functor, is refused (`list_element_shape`).
+- *ID status* is each slot's own. If one answer the list may hold is no ID,
+  using the item as a key is refused, as for `nth0/3`.
+
+**The first item that fits: `once/1`, `\+` and conditions.** Where the goal of
+one of these tries a list's items, it is compiled as the same enumeration, and
+the first proof ends it. It does that the way an error does, by turning off the
+wire "nothing has ended this yet". So:
+
+- an error in an item before the first that fits ends the row, and one in a
+  later item is never raised, as in SWI. "Found" and "failed" stay separate
+  wires **[dot]**;
+- the choice is committed. `( member(Y, L), Y > 3 -> Y < 5 ; ... )` tries
+  neither the next item nor the else-branch when `Y < 5` fails;
+- `memberchk(P, L), G` takes the first match and fails if `G` does.
+  `once(( member(P, L), G ))` goes on to the first item for which `G` holds;
+- `\+` binds nothing. After the others, a variable is a masked sum over the
+  proofs, built only if the clause mentions it outside the goal;
+- a list built inside the search can't be read after it, and a recursive call
+  for each item is refused (`unbounded(PI, fanout(member/2))`).
+
+**A yes/no test.** `member(X, L)` as a plain goal of the clause, with nothing
+left to bind but variables that occur nowhere else, asks whether `X` is there:
+one count of the matches, compared with 0. `memberchk/2`, and a `once/1`, `\+`
+or condition that is only such a test, cost the same. This is done only where
+the clause's proofs aren't being counted **[dot]**. With something left to
+bind, a plain `member/2` is refused (`nondeterministic(member/2)`): it would
+be several answers for one row.
+
+**What comes first.** The `findall/3` is complete before any item is tried. An
+error in its last answer, or a list output over its width, ends the row even
+if the first item would have fitted.
+
+**Size.** An item may be tried once per proof before it, so two lists of `S`
+items inside each other are `S²` slots. A predicate that uses `member/2` or
+`memberchk/2` is refused (`list_items_past_limit`) when it may go over more
+than `max_items(N)` slots in a row, 16,384 by default. The classifier bounds
+that number, callees and recursion included, before anything is compiled
+**[dot]**, and the lowering counts again as it goes. The ops count towards
+`loop(max_ops(N))` as before. A predicate without them has no such limit.
+
+**Refused here:** a list written in the program (`member(X, [1, 2, 3])`), and
+`once/1` over a table's several facts with no list
+(`once(( hop(X, Y, D), D > 3 ))`), which stays `nondeterministic(hop/3)`. A
+program's own `member/2` or `memberchk/2` wins, as for `length/2`.
+
+Sizes (CPU, `findall_trace.py size --items`, on child facts with a made-up
+distance). `scan` counts the children under 0 straight from the facts; `kept`
+is the same count over the list; `first` is the first such child:
+
+| workload | `S` | IR ops count / scan / kept / first | PTX instructions count / scan / kept / first |
+|---|---:|---|---|
+| powerlaw:6000 | 175 | 888 / 1,938 / 2,113 / 2,641 | 8,516 / 16,566 / 18,141 / 22,006 |
+| matched:6000 | 32 | 173 / 365 / 397 / 496 | 1,652 / 3,124 / 3,412 / 4,131 |
+
+Going through the list costs one op an item more than going through the facts
+once, and reads no table again. So a list pays when it is gone through more
+than once, or when finding its answers took a join.
+
+`shared` with two lists of `S` items (`ptxas` 12.9 for sm_75, on a CPU):
+
+| `S` | slots tried | IR ops | PTX instructions | `ptxas` -O1 / -O3 |
+|---:|---:|---:|---:|---:|
+| 16 | 256 | 469 | 4,216 | 0.1 / 0.1 s |
+| 32 | 1,024 | 1,429 | 12,856 | 0.6 / 0.9 s |
+| 64 | 4,096 | 4,885 | 43,960 | 4.7 / 13.8 s |
+| 125 | 15,625 | 17,146 | 154,309 | 63 / over 100 s |
+
+The last row is about the default limit: that is a guard against an explosion,
+not a promise of a quick compile. Where the second list is a table's facts,
+calling the table with both arguments bound costs `S`, not `S²`.
+
+**Not measured yet:** the GPU. Check 29 and the benchmark's `--items` roles are
+written and have only run against the simulator.
+
+Tests: `MemberTest` and `FirstItemTest` in `tests/test_ptx_rows.py` (44
+predicates against SWI through the oracle, and a sample against plain SWI on
+the author's text; duplicates, two lists in SWI's order, lists of different
+scope, callees; errors before and after the first item that fits; width 0 and
+over the width; `memberchk/2` against `once/1`; looped passes; random
+relations; sizes; refusals), classifier cases in
+`tests/test_ptx_body_shape.pl`, `list_items_ops` and `list_items_past_limit` in
+`tests/test_ptx_row_lower.pl`, the host hand-off in
+`tests/test_ptx_method_policy.py`; GPU check 29.
 
 ## 11. An in-kernel loop
 
