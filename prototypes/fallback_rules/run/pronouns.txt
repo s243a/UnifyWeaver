@@ -8,7 +8,7 @@
 {"title": "Boudha Stupa", "pronoun": "Her", "is": "other", "right": "pukkasi hariti ajima protectress", "plain": null, "typed": null, "fallback": null, "attention": "buddha"}
 {"title": "History of Amazonas", "pronoun": "his", "is": "other", "right": "orellana", "plain": "information", "typed": "information", "fallback": "that", "attention": "orellana"}
 {"title": "Post-click marketing", "pronoun": "their", "is": "other", "right": "managers", "plain": "Sales", "typed": "Sales", "fallback": "customers", "attention": "person"}
-{"title": "Teatr Biuro Podróży", "pronoun": "Their", "is": "other", "right": "ensemble", "plain": "They", "typed": null, "fallback": null, "attention": "ensemble"}
+{"title": "Teatr Biuro Podróży", "pronoun": "Their", "is": "other", "right": "ensemble", "plain": "They", "typed": null, "fallback": "First", "attention": "ensemble"}
 {"title": "Ferndale Refinery", "pronoun": "its", "is": "other", "right": "corporation", "plain": null, "typed": null, "fallback": "ConocoPhillips", "attention": "company"}
 {"title": "Burkina Faso", "pronoun": "It", "is": "subject", "right": "country", "plain": "country", "typed": "country", "fallback": "country", "attention": "art"}
 {"title": "Brazilian Army", "pronoun": "its", "is": "other", "right": "army institution", "plain": null, "typed": null, "fallback": null, "attention": "institution"}
@@ -17,7 +17,7 @@
 {"title": "Michael Starke", "pronoun": "his", "is": "other", "right": "starke", "plain": "He", "typed": null, "fallback": null, "attention": "performer"}
 {"title": "Grameen family of organizations", "pronoun": "he", "is": "subject", "right": "yunus", "plain": "stake", "typed": "stake", "fallback": "stake", "attention": "yunus"}
 {"title": "Corpus Cluniacense", "pronoun": "They", "is": "subject", "right": "translators herman muslim muḥammad", "plain": "translators", "typed": "translators", "fallback": "translators", "attention": "team"}
-{"title": "Giovanna Battaglia Engelbert", "pronoun": "it", "is": "other", "right": "one first", "plain": "Engelbert", "typed": null, "fallback": null, "attention": "company"}
+{"title": "Giovanna Battaglia Engelbert", "pronoun": "it", "is": "other", "right": "one first", "plain": "Engelbert", "typed": null, "fallback": "scion", "attention": "company"}
 {"title": "Panathinaikos B.C.", "pronoun": "They", "is": "subject", "right": "panathinaikos team", "plain": "Panathinaikos", "typed": "Panathinaikos", "fallback": "Panathinaikos", "attention": "panathinaikos"}
 {"title": "Constantine the Great and Christianity", "pronoun": "He", "is": "subject", "right": "emperor", "plain": "emperor", "typed": "emperor", "fallback": "emperor", "attention": "emperor"}
 {"title": "Former Kmart headquarters", "pronoun": "its", "is": "other", "right": "development center", "plain": "University", "typed": "University", "fallback": "land", "attention": "site"}
@@ -69,11 +69,11 @@ subject pronouns: 26
 other pronouns: 34
   plain                     right  3  wrong 18  none 13
   typed                     right  3  wrong 10  none 21
-  fallback                  right 14  wrong 10  none 10
+  fallback                  right 14  wrong 12  none  8
   attention                 right 16  wrong 18  none  0
-  fallback, then attention  right 17  wrong 17  none  0
+  fallback, then attention  right 16  wrong 18  none  0
 
 rule and attention agree, rule right False: 3
 rule and attention agree, rule right True: 17
-they differ, rule right False: 12
+they differ, rule right False: 14
 they differ, rule right True: 9

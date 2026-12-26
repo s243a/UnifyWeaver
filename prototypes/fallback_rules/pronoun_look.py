@@ -38,12 +38,15 @@ def facts(p, doc):
         s = subject(sent.root)
         if s is not None:
             out.append(f'subject({p}, {n}, {s.i}).')
+        o = next((c for c in sent.root.children if c.dep_ == 'dobj'), None)
+        if o is not None:
+            out.append(f'object({p}, {n}, {o.i}).')
         for t in sent:
             form = FORMS.get(t.lower_)
             if form is None and t.pos_ not in ('NOUN', 'PROPN', 'PRON'):
                 continue
             out.append(f'at({p}, {t.i}, {n}).')
-            kind = 'person' if t.ent_type_ == 'PERSON' else 'other' if t.ent_type_ else 'unknown'
+            kind = 'person' if t.ent_type_ == 'PERSON' or t.lower_ in ('i', 'we', 'you') else 'other' if t.ent_type_ else 'unknown'
             many = t.tag_ in ('NNS', 'NNPS') or {'conj', 'cc'} <= {c.dep_ for c in t.children}
             out += [f'type({p}, {t.i}, {kind}).', f"number({p}, {t.i}, {'many' if many else 'one'})."]
             if form:
@@ -57,7 +60,7 @@ def facts(p, doc):
 def ask(lines, wanted):
     """{(paragraph, way): word} for wanted = [(paragraph, pronoun)]."""
     with tempfile.TemporaryDirectory() as d:
-        order = 'subject/3, within/3, at/3, pronoun/3, type/3, number/3'
+        order = 'subject/3, object/3, within/3, at/3, pronoun/3, type/3, number/3'
         with open(f'{d}/facts.pl', 'w') as f:
             f.write(f':- discontiguous {order}.\n' + '\n'.join(lines) + '\n'
                     + '\n'.join(f'wanted({p}, {x}).' for p, x in wanted))
