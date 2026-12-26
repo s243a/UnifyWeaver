@@ -140,3 +140,58 @@ test(scala_still_lowers, [forall(member(PI, [ccs_plain/1, ccs_ite/2]))]) :-
     once(wam_scala_lowerable(user:PI, Text, _)).
 
 :- end_tests(wam_clause_cut_scope).
+
+% --- labels with nothing between them, on Elixir -------------------------
+% Each label becomes a function of its own; body_of/3 is what it holds.
+
+body_of(Code, Func, Body) :-
+    format(string(Head), "  defp ~w(state) do", [Func]),
+    sub_string(Code, B, L, _, Head),
+    Start is B + L,
+    sub_string(Code, Start, _, 0, Rest),
+    (   sub_string(Rest, E, _, _, "\n  defp ") -> sub_string(Rest, 0, E, _, Body) ; Body = Rest ),
+    !.
+
+lowered(Text, Code) :-
+    once(lower_predicate_to_elixir(lab/1, Text, [module_name('M'), ite_use_y_level(true)], Code0)),
+    format(string(Code), "~w", [Code0]).
+
+:- begin_tests(wam_elixir_empty_labels).
+
+test(empty_labels_reach_the_continuation) :-
+    lowered("lab/1:
+    try_me_else L_next
+    allocate
+    jump L_in
+L_in:
+L_mid:
+L_out:
+    deallocate
+    proceed
+L_next:
+    trust_me
+    proceed", Code),
+    body_of(Code, clause_LIn, In), body_of(Code, clause_LMid, Mid), body_of(Code, clause_LOut, Out),
+    assertion(count(In, "clause_LMid(state)", 1)),
+    assertion(count(Mid, "clause_LOut(state)", 1)),
+    % proceed ends the clause: nothing runs on into the next one.
+    assertion(count(Out, "clause_LNext", 0)).
+% A label at the very end needs code, however the clause gets to it.
+test(jump_to_label_at_the_end, throws(error(wam_elixir_label_without_code(_), _))) :-
+    lowered("lab/1:
+    jump L_end
+L_end:", _).
+test(run_into_label_at_the_end, throws(error(wam_elixir_label_without_code(_), _))) :-
+    lowered("lab/1:
+    get_constant a, A1
+L_end:", _).
+test(switch_to_label_at_the_end, throws(error(wam_elixir_label_without_code(_), _))) :-
+    lowered("lab/1:
+    switch_on_constant a:default, b:L_end
+    get_constant a, A1
+    proceed
+L_end:", _).
+test(entry_label_without_code, throws(error(wam_elixir_label_without_code(_), _))) :-
+    lowered("lab/1:", _).
+
+:- end_tests(wam_elixir_empty_labels).

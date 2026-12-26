@@ -229,7 +229,9 @@ def test_folder_reps_output_has_no_titles(tmp_path, capsys):
                  "example.org"):
         assert word not in text.lower()
     rep = json.loads(out.read_text())
-    assert set(rep["folder_reps"][0]["reps"]) == set(tc.FOLDER_REPS)
+    # keywords are on by default (--keyword-weight 0.25)
+    assert set(rep["folder_reps"][0]["reps"]) == set(tc.FOLDER_REPS) | {tc.KEYWORD_REP}
+    assert rep["folder_reps"][0]["keywords"]["weight"] == tc.KEYWORD_WEIGHT
 
 
 def test_unscorable_answers_never_hit_even_on_a_tiny_catalog(tmp_path):

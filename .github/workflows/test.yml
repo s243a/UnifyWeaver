@@ -529,6 +529,10 @@ jobs:
           # A group's shared prior launches (§12), and its GPU check on CPU tensors.
           python3 -m unittest tests/test_ptx_group.py -v
           python3 examples/ptx_rows/gpu_check_group.py --cpu
+          # Bounded grammar G3: the compiled chart against parse_sentence/3, and
+          # its GPU check on the simulator.
+          python3 -m unittest tests/test_grammar_chart.py -v
+          python3 examples/ptx_rows/gpu_check_grammar.py --cpu
           # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
           python3 -m unittest tests/test_ptx_tree_distance_methods.py -v
           # Observed word sense embedding: midpoint geometry, corpus design and a
@@ -545,6 +549,7 @@ jobs:
           python3 -m unittest tests.test_masked_sense_crossed_run -v
           # Visible-word sense test: score, frozen rule, refusals, tiny BERTs end to end.
           python3 -m unittest tests.test_visible_word_sense -v
+          python3 -m unittest tests.test_visible_word_guess -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions
@@ -587,7 +592,7 @@ jobs:
       # W3 join/cut diagnostics (w3_join_bind, w3_cut_*, w3_findall_ctrl) are
       # NOT conformance_program/2 — they are opt-in via
       # tests/test_wam_w3_join_cut_regression.pl. Green CI is not W3 evidence.
-      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,arg_live,arg_part,arg_unify,arg_self,unify_self,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result,switch_multi,findall_functor,branch_var,findall_var,cond_cut,cond_cut_all,clause_cut,cut_caller,goal_cut
+      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,arg_live,arg_part,arg_unify,arg_self,unify_self,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result,switch_multi,findall_functor,branch_var,findall_var,cond_cut,cond_cut_all,nested_end,clause_cut,cut_caller,goal_cut
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
