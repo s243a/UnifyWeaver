@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """How often is the pronoun rule right on the 60 labelled pronouns of ../attention_links/sample.json?
 
-WNDB=<WordNet 3.0 folder> python pronoun_look.py RELEVER_DIR
+WNDB=<WordNet 3.0 folder> python pronoun_look.py RELEVER_DIR ATTENTION_PICKS [LABELS]
+
+ATTENTION_PICKS is the output of ../attention_links/links.py pronouns for the same labels
 """
 import collections
 import json
@@ -101,12 +103,12 @@ def main():
 
     import links
     nlp = spacy.load('en_core_web_md')
-    items = [r for r in links.sample(sys.argv[1]) if r.get('right')]
+    items = [r for r in links.sample(*sys.argv[1:2], *sys.argv[3:]) if r.get('right')]
     docs = [nlp(r['text']) for r in items]
     found = ask([x for p, d in enumerate(docs) for x in facts(p, d)], [(p, r['pronoun']) for p, r in enumerate(items)])
     count = collections.Counter()
     # Attention's pick for the same pronouns, from the earlier run: head 5-4 of BERT base (Clark et al. 2019).
-    with open(f'{HERE}/../attention_links/run/pronouns.txt') as f:
+    with open(sys.argv[2]) as f:
         head = [json.loads(line.rsplit('}', 1)[0] + '}')['picks']['head 5-4'] for line in f if line.startswith('{"title')]
     assert len(head) == len(items)
     for p, (r, d) in enumerate(zip(items, docs)):

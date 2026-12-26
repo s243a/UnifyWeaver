@@ -5,8 +5,10 @@ import subprocess
 
 import pytest
 
+import context_types
 import pronoun_look
 import shares
+import word_types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEARCH = """kind(q, [athlete]).
@@ -139,7 +141,7 @@ def test_a_pronoun_falls_back_to_the_sentence_before():
              'at(0, 5, 2).', 'pronoun(0, 2, he).', 'pronoun(0, 4, he).', 'type(0, 0, person).', 'number(0, 0, one).']
     got = pronoun_look.ask(lines, [(0, 2), (0, 4)][1:])
     assert got[0, 'fallback'] == 0 and (0, 'typed') not in got
-    assert pronoun_look.ask(lines, [(0, 2)]) == {(0, 'plain'): 0, (0, 'typed'): 0, (0, 'fallback'): 0}
+    assert pronoun_look.ask(lines, [(0, 2)]) == {(0, w): 0 for w in pronoun_look.WAYS}
     assert pronoun_look.ask([x.replace('person', 'other') for x in lines], [(0, 2)]) == {(0, 'plain'): 0}
 
 
@@ -147,7 +149,23 @@ def test_the_object_comes_after_the_subject():
     # I (0) have a blue table (4). It (6) is my favorite.
     lines = ['subject(0, 0, 0).', 'object(0, 0, 4).', 'subject(0, 1, 6).', 'at(0, 0, 0).', 'at(0, 4, 0).', 'at(0, 6, 1).',
              'pronoun(0, 6, it).', 'type(0, 0, person).', 'type(0, 4, unknown).', 'number(0, 0, one).', 'number(0, 4, one).']
-    assert pronoun_look.ask(lines, [(0, 6)]) == {(0, 'plain'): 0, (0, 'fallback'): 4}
+    assert pronoun_look.ask(lines, [(0, 6)]) == {(0, 'plain'): 0, (0, 'fallback'): 4, (0, 'by_type'): 4}
+
+
+def test_the_sentence_picks_among_the_words_own_kinds(tmp_path, monkeypatch):
+    (tmp_path / 'index.sense').write_text('star%1:17:00:: 1 1 20\nstar%1:18:00:: 2 2 3\nmoon%1:17:00:: 3 1 5\nactor%1:18:00:: 4 1 5\n')
+    monkeypatch.setenv('WNDB', str(tmp_path))
+    word_types.table.cache_clear()
+    assert word_types.kind('actor') == 'person' and word_types.kind('star') == 'thing' and word_types.kind('zzz') is None
+    assert context_types.vote([('he', .5), ('actors', .2), ('moon', .3)]) == {'person': .7, 'thing': .3}
+    word_types.table.cache_clear()
+
+
+def test_the_type_chooses_before_the_position():
+    # The plan (0) helped Rabi (3). He (5) left.
+    lines = ['noun(0, 0, 0).', 'noun(0, 0, 3).', 'subject(0, 0, 0).', 'subject(0, 1, 5).', 'at(0, 0, 0).', 'at(0, 3, 0).',
+             'at(0, 5, 1).', 'pronoun(0, 5, he).', 'type(0, 0, thing).', 'type(0, 3, person).', 'number(0, 0, one).', 'number(0, 3, one).']
+    assert pronoun_look.ask(lines, [(0, 5)])[0, 'by_type'] == 3
 
 
 def test_one_kind_of_label_is_refused():

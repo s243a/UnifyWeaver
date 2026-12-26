@@ -84,12 +84,6 @@
   "right": "tms"
  },
  {
-  "id": "fcb6a4b6-9c1e-4857-a8f5-5fb4e0c8a121",
-  "title": "Assisted living",
-  "pronoun": 34,
-  "right": "resident"
- },
- {
   "id": "744c186b-8179-4268-a662-5ee832aeb047",
   "title": "Society for the History of Technology",
   "pronoun": 24,
@@ -135,7 +129,7 @@
   "id": "5a0c8a74-b424-4d2c-8511-bb3c63547c9c",
   "title": "McDonnell Douglas DC-10",
   "pronoun": 38,
-  "right": "dc-10 dc"
+  "right": "dc-10 dc-10s"
  },
  {
   "id": "b8b36ec4-0c04-4231-a240-06e5eca913c5",
