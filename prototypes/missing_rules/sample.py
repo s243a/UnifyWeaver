@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""python sample.py RELEVER_DIR sentences.json     # 4,000 Wikipedia sentences, one per article"""
+"""python sample.py RELEVER_DIR sentences.json [from to]     # 4,000 Wikipedia sentences, one per article"""
 import glob
 import gzip
 import json
@@ -38,7 +38,8 @@ def main():
             out.append({'id': i, 'title': title, 'text': r.choice(s)})
     r.shuffle(out)
     print(len(best), 'articles,', len(out), 'with a whole sentence')
-    json.dump(out[:4000], open(sys.argv[2], 'w'), ensure_ascii=False)
+    a, b = map(int, sys.argv[3:5]) if len(sys.argv) > 3 else (0, 4000)
+    json.dump(out[a:b], open(sys.argv[2], 'w'), ensure_ascii=False)
 
 
 if __name__ == '__main__':
