@@ -72,8 +72,9 @@ def gpu_table(recs: List[Dict[str, Any]]) -> str:
 
 
 def compared(r: Dict[str, Any]) -> bool:
-    """A ``--compare`` or ``--consumers`` record: more roles than the pair."""
-    return "select_ir_ops" in r or "length_ir_ops" in r
+    """A ``--compare``, ``--consumers`` or ``--folds`` record: more roles than
+    the pair."""
+    return any(f"{role}_ir_ops" in r for role in ("select", "length", "total"))
 
 
 def compare_table(recs: List[Dict[str, Any]]) -> str:
@@ -83,7 +84,9 @@ def compare_table(recs: List[Dict[str, Any]]) -> str:
     label = {"findall": "store", "select": "select", "count": "count",
              "findall_all": "store, all reads", "select_all": "select, all reads",
              "length": "length read", "last": "last item read",
-             "span": "two items read"}
+             "span": "two items read",
+             "sum": "sum, by aggregate_all", "total": "sum, by foldl over pairs",
+             "nearest": "nearest, by foldl over pairs", "pairs": "store, pairs"}
     for r in recs:
         if r.get("kind") != "gpu" or not compared(r):
             continue
