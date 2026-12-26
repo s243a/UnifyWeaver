@@ -189,7 +189,7 @@ def score(study, man, H, head, tok, min_groups, draws, seed):
                    "step": pick(S.interval(step[:, None], W), 0),
                    "step_from_states": pick(S.interval(moved[:, None], W), 0),
                    "step_from_references": pick(S.interval((step - moved)[:, None], W), 0),
-                   "reference_guesses_itself": own,
+                   "reference_own_word_mean_probability": own,
                    **link(step, before, guess["masked"][:, -1], W),
                    "by_family": {f: {"step": float(step[k]), "before": float(before[k]), "guess": float(guess["masked"][k, -1])}
                                  for k, f in enumerate(fams)}}
