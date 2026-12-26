@@ -24,16 +24,25 @@ TAG = {'NN': 'noun', 'NNS': 'noun', 'NNP': 'name', 'NNPS': 'name', 'JJ': 'adj', 
        'VBD': 'verb(past)', 'VBN': 'verb(part)', 'VBZ': 'verb(pres)', 'VBP': 'verb(base)', 'VB': 'verb(base)', 'VBG': 'verb(ing)', 'CD': 'num'}
 
 
+CONTENT = ('noun', 'name', 'adj', 'adv', 'verb', 'num')
+
+
 def token_uses(t, tags):
     u = words.uses(t.text, t.i == 0)
-    if tags and t.tag_ in TAG and any(k.split('(')[0] in ('noun', 'name', 'adj', 'adv', 'verb', 'num') for k, _ in u):
-        fixed = [(k, s) for k, s in u if k.split('(')[0] not in ('noun', 'name', 'adj', 'adv', 'verb', 'num')]
+    if tags and t.tag_ in TAG and any(k.split('(')[0] in CONTENT for k, _ in u):
+        fixed = [(k, s) for k, s in u if k.split('(')[0] not in CONTENT]
         return fixed + [(TAG[t.tag_], 1.0)]
     return u
 
 
-def prolog(docs, tags=False):
-    lines = [json.dumps([[t.lower_, token_uses(t, tags)] for t in d]) for d in docs]
+def prolog(docs, tags=False, given=None):
+    """Prolog's actions. given: {(sentence, place): {use: share}} takes the place of WordNet's shares."""
+    def uses(k, t):
+        u = token_uses(t, tags)
+        if given and (k, t.i) in given:
+            u = [x for x in u if x[0].split('(')[0] not in CONTENT] + list(given[k, t.i].items())
+        return u
+    lines = [json.dumps([[t.lower_, uses(k, t)] for t in d]) for k, d in enumerate(docs)]
     parts = [lines[i::4] for i in range(4)]
 
     def run(part):
