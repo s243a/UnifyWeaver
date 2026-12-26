@@ -1905,14 +1905,39 @@ list as an output, beside the integer `list` of §10.7:
   fields too, and an output of pairs costs one read a slot more than one of
   integers. `test_size` pins all but the constants.
 - **Where the built-in aggregate fits, use it:** `aggregate_all(sum(D), G, T)`
-  is the smaller kernel for a total. The fold is for what an aggregate can't
+  is the smaller kernel for a total, and it says what it means. It is not
+  always the faster one (below). The fold is for what an aggregate can't
   say, such as a minimum that keeps who it was, or a rule for each step.
 - The ops count towards `loop(max_ops(N))`. A fold is not split over passes,
   so when it alone is over the limit the predicate is refused
   (`kernel_too_large`).
 
-**Not measured yet:** the GPU. Check 28 and the benchmark's `--folds` roles
-are written and have only run against the simulator.
+**On the GPU** (GTX 1660 SUPER, driver 591.74, commit 7797cd019; PR #4623
+comment 8088769879): `gpu_check.py` passed 28/28, and no row was wrong in any
+role of the three workloads, each checked on its first 16,384 rows. `sum` and
+`total` give the same answer, so they are the like-for-like pair; `nearest`
+and `pairs` compute other things. Median kernel time in ms at 262,144 rows,
+JIT level default / 1:
+
+| workload | sum | total | nearest | list | pairs |
+|---|---|---|---|---|---|
+| powerlaw:6000, `S` = 175, `M` = 4 | 30.42 / 4.84 | - / 9.79 | - / 24.39 | 12.46 / 12.48 | 15.03 / 12.19 |
+| matched:6000, `S` = `M` = 32 | 0.88 / 0.90 | 0.56 / 0.64 | 2.00 / 2.08 | 1.33 / 1.48 | 2.27 / 3.32 |
+| dense:6000:32, `S` = `M` = 32 | 0.26 / 0.19 | 0.52 / 0.61 | 1.84 / 1.84 | 4.62 / 5.15 | 11.59 / 13.67 |
+
+- At level 1 the fold takes 2.0 times the aggregate's kernel time on powerlaw,
+  3.3 times on dense and 0.7 times on matched. Launch and copies hide most of
+  that on the 32-slot tables: end to end, both take 2.2 to 2.9 ms on each.
+- On powerlaw a kernel above 2,000 ops is compiled at level 1, so `total` and
+  `nearest` have no default-level time.
+- `sum` on powerlaw is 6.3 times slower at the default level than at level 1,
+  and the default is what `RowPredicateOp` picks for its 1,586 ops. At 16,384
+  rows the two levels are equal. It was measured once, and the cause isn't
+  known; the same table's count is slow at this batch too (12.66 / 12.45).
+- Compiling alone takes 4.5 s for `total` and 11.7 s for `nearest` on
+  powerlaw, against 0.4 s for `sum` (level 1), and under 0.7 s for every role
+  on the 32-slot tables.
+- The full tables are in `benchmarks/ptx_findall_trace/results/FOLDS_TABLES.md`.
 
 Tests: `PairListTest` and `FoldTest` in `tests/test_ptx_rows.py` (49
 predicates against SWI through the oracle, and a sample against plain SWI on
@@ -2033,8 +2058,36 @@ The limit guards against an explosion. It promises neither a quick compile nor
 a fast kernel **[dot]**. Where the second list is a table's facts,
 calling the table with both arguments bound costs `S`, not `S²`.
 
-**Not measured yet:** the GPU. Check 29 and the benchmark's `--items` roles are
-written and have only run against the simulator.
+**On the GPU** (GTX 1660 SUPER, driver 591.74, commit bb515bc2c; PR #4627
+comment 8089047067): `gpu_check.py` passed 29/29, and no row was wrong in any
+role of the three workloads, each checked on its first 16,384 rows. `scan` and
+`kept` give the same answer, so they are the like-for-like pair; `first`
+computes something else. Median kernel time in ms at 262,144 rows, JIT level
+default / 1:
+
+| workload | scan | kept | first | list |
+|---|---|---|---|---|
+| powerlaw:6000, `S` = 175, `M` = 4 | 28.72 / 4.74 | - / 5.61 | - / 17.61 | 13.31 / 13.03 |
+| matched:6000, `S` = `M` = 32 | 1.02 / 0.89 | 0.47 / 0.48 | 0.49 / 0.58 | 1.34 / 1.49 |
+| dense:6000:32, `S` = `M` = 32 | 0.24 / 0.19 | 0.29 / 0.31 | 0.30 / 0.48 | 4.26 / 4.34 |
+
+- At level 1, going through the list takes 1.2 times as long as going through
+  the facts on powerlaw, 1.7 times on dense and 0.5 times on matched. End to
+  end the 32-slot tables take 2.0 to 3.0 ms for every one of these roles.
+- `first` is not cheaper than `kept`: every item's wires are computed whether
+  or not an earlier one fitted. On powerlaw it takes 3.1 times as long.
+- On powerlaw a kernel above 2,000 ops is compiled at level 1, so `kept` and
+  `first` have no default-level time.
+- `scan` on powerlaw is 6.1 times slower at the default level than at level 1,
+  and the default is what `RowPredicateOp` picks for its 1,938 ops. `sum` does
+  the same (§10.9). At 16,384 rows the two levels are equal. The cause isn't
+  known.
+- Compiling alone takes 1.4 s for `kept` and 3.0 s for `first` on powerlaw,
+  against 0.4 s for `scan` (level 1), and about 0.2 s or less for these roles
+  on the 32-slot tables.
+- Two lists inside each other were checked for their answers (check 29) and
+  not timed.
+- The full tables are in `benchmarks/ptx_findall_trace/results/ITEMS_TABLES.md`.
 
 Tests: `MemberTest` and `FirstItemTest` in `tests/test_ptx_rows.py` (48
 predicates against SWI through the oracle, and a sample against plain SWI on
