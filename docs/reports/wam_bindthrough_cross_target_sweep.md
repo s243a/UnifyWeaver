@@ -96,15 +96,15 @@ register class.
    structure that does not contain it. **R: FIXED** (register-class
    gate added alongside the cycle check in `runtime.R.mustache`;
    alias probe flips to true, original battery 12/12, generator-suite
-   failure set identical to the parent tree). **F#: CONFIRMED but
-   LEFT OPEN** — the register-class guard regressed the compiled
-   parser smoke from 42/42 to 1/42 (the F# pipeline, unlike the other
-   eight fixed targets, stages legitimate build placeholders in A
-   registers), so the guard was reverted with the bug documented at
-   the bind site (`fsharp_wam_bindings.pl`, addToBuilder). Needs
-   F#-specific occupant-provenance tracking; probe harness preserved
-   at /tmp/probe_fsharp/gen_alias.pl shape (reproduce from this
-   report).
+   failure set identical to the parent tree). **F#: FIXED later**
+   (2026-12-26). The register-class guard had regressed the compiled
+   parser smoke from 42/42 to 1/42, because F# finishes a head match
+   in write mode (`GetStructure` / `GetList` on an unbound argument)
+   through the same `addToBuilder`, and there the variable in the A
+   register must be bound. The fix is on the other side: `PutStructure`
+   and `PutList` empty an A register before they build into it
+   (`clearPutTarget`). Pinned by the conformance programs `build_term`
+   and `build_head`; the parser smoke stays at 42/42.
 5. **Elixir interpreter mode structurally cannot cross-call**: each
    predicate module embeds only its own code/labels, and the
    call/execute fallbacks resolve against the module-local map and
