@@ -35,6 +35,40 @@ plus templates/runtimes/extra sources.
 The **default** archive (no `--include` / `--exclude`) remains the full
 `packaging/default_archive.manifest` tree and is unchanged in scope.
 
-## Builder
+A target's files are left out only when no selected target needs them.
 
-See `scripts/build_default_archive.sh` and `scripts/packaging/resolve_archive_selection.py`.
+`uw compile --target bash` is part of the core, so it works in every archive.
+Leaving out `bash` only drops the separate `bash_target` module and its templates.
+
+## Building
+
+```bash
+./scripts/build_default_archive.sh                          # every target
+./scripts/build_default_archive.sh --include bash,go out.tar.gz
+./scripts/build_default_archive.sh --exclude rust out.tar.gz
+./scripts/build_default_archive.sh --config my-targets.conf out.tar.gz
+./scripts/build_default_archive.sh --list-targets
+./scripts/build_default_archive.sh --dry-run --include wat  # writes nothing
+```
+
+A config file saves a selection, so the same build is easy to repeat:
+
+```
+# my-targets.conf
+include = bash, go
+exclude = rust
+```
+
+- Both lines are optional, but the file needs at least one.
+- `--include` and `--exclude` override the line of the same name.
+- Without `--config`, `UW_ARCHIVE_INCLUDE` and `UW_ARCHIVE_EXCLUDE` are the
+  defaults. An empty variable counts as unset.
+- A filter that is given but names no target, such as `--include ""`, is an
+  error. It doesn't build everything.
+
+Everything in the archive comes from the commit at HEAD: the files, this
+registry, the load dependencies and the list of targets. Uncommitted changes
+are left out, so commit a new target before you build with it. Owner, modes and
+dates are the ones `git archive` writes, whoever builds.
+
+Building needs Python 3.8 or newer. The archive itself doesn't.

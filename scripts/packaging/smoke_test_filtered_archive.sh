@@ -162,7 +162,7 @@ PY
   must_grep "$OUT" -q 'archive mode : full'
   must_grep "$OUT" -q "source commit: $COMMIT"
   "$DIST/bin/uw" targets >"$OUT" 2>"$ERR" || exit 1
-  must_grep "$OUT" -q 'Packaged targets (mode=full)'
+  must_grep "$OUT" -q 'Target modules in this archive (mode=full)'
   must_grep "$OUT" -q '^  bash$'
   must_grep "$OUT" -q '^  go$'
 ); then
@@ -237,7 +237,7 @@ MIX_ARCH="$WORKDIR/mixed.tar.gz"
 MIX_DIST="$WORKDIR/mix_dist"
 if (
   expect_exit 0 "$BUILD" --include bash,go,wat "$MIX_ARCH" || exit 1
-  must_grep "$ERR" -qi 'auto-included' || must_grep "$ERR" -q 'wat -> llvm' || true
+  must_grep "$OUT" -q 'wat also needs llvm'
   mkdir -p "$MIX_DIST"
   tar -xzf "$MIX_ARCH" -C "$MIX_DIST"
   DIST="$MIX_DIST/unifyweaver"
@@ -313,25 +313,150 @@ else
   report FAIL "rust WAM stack package"
 fi
 
-echo "== uncommitted content never lands in archive =="
+echo "== a filter that names nothing is an error =="
+if (
+  KEPT="$WORKDIR/kept.tar.gz"
+  echo 'old archive' > "$KEPT"
+  : > "$WORKDIR/empty.conf"
+  printf 'include =\n' > "$WORKDIR/blank.conf"
+  for args in '--include|' '--include|,' '--exclude| ' "--config|$WORKDIR/empty.conf" \
+      "--config|$WORKDIR/blank.conf" "--config|$WORKDIR/no-such.conf"; do
+    expect_exit 1 "$BUILD" "${args%%|*}" "${args#*|}" "$KEPT" || exit 1
+    must_grep "$ERR" -Eq '^error: .*(names no target|no include or exclude|cannot read)'
+  done
+  expect_exit 1 env UW_ARCHIVE_INCLUDE=, "$BUILD" "$KEPT" || exit 1
+  [[ "$(cat "$KEPT")" == 'old archive' ]] || exit 1
+  [[ -z "$(find "$WORKDIR" -name 'kept.tar.gz.*')" ]] || exit 1
+  # An empty variable is an unset one, and no filter means every target.
+  expect_exit 0 env UW_ARCHIVE_INCLUDE= "$BUILD" --dry-run || exit 1
+  must_grep "$OUT" -q '"mode": "full"'
+); then
+  report PASS "blank filters rejected; old archive kept; no filter builds everything"
+else
+  report FAIL "blank filters"
+fi
+
+echo "== config file =="
+if (
+  CONF="$WORKDIR/my targets.conf"
+  selected() { python3 -c 'import json, sys; print(*json.load(open(sys.argv[1]))["selected_targets"])' "$OUT"; }
+  # As a Windows editor might save it: byte order mark and CRLF.
+  printf '\xef\xbb\xbf# mine\r\ninclude = bash, go # two\r\n\r\nexclude = rust\r\n' > "$CONF"
+  expect_exit 0 "$BUILD" --dry-run --config "$CONF" || exit 1
+  [[ "$(selected)" == 'bash go' ]] || exit 1
+  expect_exit 0 env UW_ARCHIVE_INCLUDE=wat UW_ARCHIVE_EXCLUDE=go "$BUILD" --dry-run --config "$CONF" || exit 1
+  [[ "$(selected)" == 'bash go' ]] || exit 1
+  expect_exit 0 "$BUILD" --dry-run --config "$CONF" --include awk || exit 1
+  [[ "$(selected)" == 'awk' ]] || exit 1
+  printf 'include = bash\ntargets = go\n' > "$CONF"
+  expect_exit 1 "$BUILD" --dry-run --config "$CONF" || exit 1
+  must_grep "$ERR" -q "my targets.conf:2: expected"
+  printf 'include = bash\ninclude = go\n' > "$CONF"
+  expect_exit 1 "$BUILD" --dry-run --config "$CONF" || exit 1
+  must_grep "$ERR" -q 'given twice'
+); then
+  report PASS "config file read; options override it; bad lines rejected"
+else
+  report FAIL "config file"
+fi
+
+echo "== archive without the bash module =="
+if (
+  NOBASH="$WORKDIR/no-bash.tar.gz"
+  expect_exit 0 "$BUILD" --include awk -- "$NOBASH" || exit 1
+  mkdir -p "$WORKDIR/no_bash" "$WORKDIR/no_bash_out"
+  tar -xzf "$NOBASH" -C "$WORKDIR/no_bash"
+  DIST="$WORKDIR/no_bash/unifyweaver"
+  test ! -e "$DIST/src/unifyweaver/targets/bash_target.pl" || exit 1
+  cd "$BASH_PROJ"
+  expect_exit 0 env UNIFYWEAVER_ROOT="$DIST" "$DIST/bin/uw" \
+    compile --target bash --output "$WORKDIR/no_bash_out" family.pl grandparent/2 || exit 1
+  cmp output/grandparent.sh "$WORKDIR/no_bash_out/grandparent.sh" || exit 1
+); then
+  report PASS "uw compile works without the separate bash module"
+else
+  report FAIL "archive without the bash module"
+fi
+
+echo "== nothing about the builder gets in =="
+if (
+  REF="$WORKDIR/reference.tar"
+  PRIVATE="$WORKDIR/private.tar.gz"
+  # The full archive is git's own, plus the metadata.
+  git -C "$ROOT" archive --format=tar --prefix=unifyweaver/ "$COMMIT" -- init.pl src templates \
+    bin LICENSE-MIT LICENSE-APACHE packaging/default_archive.manifest packaging/targets > "$REF"
+  (umask 077 && "$BUILD" "$PRIVATE" > /dev/null 2>&1) || exit 1
+  tar -tvf "$REF" > "$WORKDIR/ref-list.txt"
+  tar -tvzf "$PRIVATE" > "$WORKDIR/private-all.txt"
+  grep -v 'packaging/archive_metadata.json$' "$WORKDIR/private-all.txt" > "$WORKDIR/private-list.txt"
+  cmp "$WORKDIR/ref-list.txt" "$WORKDIR/private-list.txt" || exit 1
+  must_grep "$WORKDIR/private-all.txt" -Eq '^-rw-rw-r-- root/root .*archive_metadata\.json$'
+  mkdir -p "$WORKDIR/ref_tree" "$WORKDIR/private_tree"
+  tar -xf "$REF" -C "$WORKDIR/ref_tree"
+  tar -xzf "$PRIVATE" -C "$WORKDIR/private_tree"
+  rm "$WORKDIR/private_tree/unifyweaver/packaging/archive_metadata.json"
+  diff -r "$WORKDIR/ref_tree" "$WORKDIR/private_tree" || exit 1
+); then
+  report PASS "owner, modes and content are git's, also with umask 077"
+else
+  report FAIL "builder details in the archive"
+fi
+
+echo "== short git commands; clear error without Python =="
+if (
+  SHIM="$WORKDIR/shim"
+  mkdir -p "$SHIM"
+  # Windows caps a command line at 32767 characters.
+  printf '#!/bin/bash\nargs="$*"\n(( ${#args} < 8000 )) || { echo "command too long" >&2; exit 99; }\nexec %q "$@"\n' \
+    "$(command -v git)" > "$SHIM/git"
+  chmod +x "$SHIM/git"
+  expect_exit 0 env PATH="$SHIM:$PATH" "$BUILD" "$WORKDIR/short.tar.gz" || exit 1
+  expect_exit 0 env PATH="$SHIM:$PATH" "$BUILD" --exclude awk "$WORKDIR/short.tar.gz" || exit 1
+  printf '#!/bin/bash\nexit 9\n' > "$SHIM/python3"
+  cp "$SHIM/python3" "$SHIM/python"
+  chmod +x "$SHIM/python3" "$SHIM/python"
+  expect_exit 1 env PATH="$SHIM:$PATH" "$BUILD" "$WORKDIR/no-python.tar.gz" || exit 1
+  must_grep "$ERR" -q 'needs Python 3.8'
+); then
+  report PASS "git commands stay short; missing Python is reported"
+else
+  report FAIL "command length or Python check"
+fi
+
+echo "== the working tree changes nothing =="
 if (
   REPO="$WORKDIR/dirty_repo"
-  DIRTY="$WORKDIR/dirty-filtered.tar.gz"
   git clone -q "$ROOT" "$REPO" || exit 1
-  # tracked edit + untracked file under packaged paths
+  build() { "$REPO/scripts/build_default_archive.sh" "$@" >"$OUT" 2>"$ERR"; }
+  build --include bash,wat "$WORKDIR/clean.tar.gz" || exit 1
+  # Edited, deleted and new files, the target list's own sources among them.
   echo '% EDITED' >> "$REPO/init.pl"
-  echo untracked > "$REPO/src/unifyweaver/targets/bash_target_UNTRACKED.pl"
-  echo 'sneaky' > "$REPO/src/untracked_pkg.txt"
-  "$REPO/scripts/build_default_archive.sh" --include bash "$DIRTY" >"$OUT" 2>"$ERR" || exit 1
+  sed -i '/^target_module_depends(wat_target/d' "$REPO/src/unifyweaver/core/target_load_deps.pl"
+  echo '{}' > "$REPO/packaging/targets/registry.json"
+  rm "$REPO/src/unifyweaver/targets/llvm_target.pl"
+  echo ':- module(zzz_target, []).' > "$REPO/src/unifyweaver/targets/zzz_target.pl"
+  build --include bash,wat "$WORKDIR/dirty.tar.gz" || exit 1
+  must_grep "$ERR" -q 'uncommitted changes are not included'
   must_grep "$OUT" -q "from commit $(git -C "$REPO" rev-parse HEAD)"
-  tar -tzf "$DIRTY" > "$WORKDIR/dirty-list.txt" || exit 1
-  must_not_grep "$WORKDIR/dirty-list.txt" -E 'UNTRACKED|untracked_pkg'
-  tar -xzOf "$DIRTY" unifyweaver/init.pl > "$WORKDIR/dirty-init.pl" || exit 1
-  must_not_grep "$WORKDIR/dirty-init.pl" 'EDITED'
+  cmp "$WORKDIR/clean.tar.gz" "$WORKDIR/dirty.tar.gz" || exit 1
+  build --list-targets || exit 1
+  must_not_grep "$OUT" -q '^zzz'
+  ! build --include zzz "$WORKDIR/zzz.tar.gz" || exit 1
+  must_grep "$ERR" -q 'unknown target name: zzz'
+  [[ ! -e "$WORKDIR/zzz.tar.gz" ]] || exit 1
+
+  # A commit that lacks a file its own target needs is an error, not a gap.
+  git -C "$REPO" checkout -q -- . || exit 1
+  git -C "$REPO" -c user.name=smoke -c user.email=smoke@example.com \
+    rm -q src/unifyweaver/targets/wam_text_parser.pl || exit 1
+  git -C "$REPO" -c user.name=smoke -c user.email=smoke@example.com commit -q -m 'lose a helper' || exit 1
+  ! build "$WORKDIR/gap.tar.gz" || exit 1
+  must_grep "$ERR" -q 'needs src/unifyweaver/targets/wam_text_parser.pl'
+  [[ ! -e "$WORKDIR/gap.tar.gz" ]] || exit 1
 ); then
-  report PASS "dirty tracked/untracked never packaged"
+  report PASS "same archive from a clean and a dirty checkout; a missing helper is an error"
 else
-  report FAIL "uncommitted content check"
+  report FAIL "working tree check"
 fi
 
 echo

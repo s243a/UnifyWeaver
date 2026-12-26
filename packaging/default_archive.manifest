@@ -14,15 +14,10 @@
 #   - packaging/default_archive.manifest  (this file, for provenance)
 #   - packaging/targets/                  (filtered-archive registry)
 #
-# Build-time metadata (not listed here; appended after git archive):
-#   packaging/archive_metadata.json — selected targets, deps, source commit
+# Added while building:
+#   packaging/archive_metadata.json (selected targets, source commit)
 #
-# Filtered builds (same script):
-#   ./scripts/build_default_archive.sh --include bash[,go,...]
-#   ./scripts/build_default_archive.sh --list-targets
-#   ./scripts/build_default_archive.sh --dry-run --include wat
-# Env defaults: UW_ARCHIVE_INCLUDE, UW_ARCHIVE_EXCLUDE (CLI wins).
-# See packaging/targets/README.md for core/shared/per-target classification.
+# To package only some targets, see packaging/targets/README.md.
 #
 # Excluded from the default archive:
 #   - tests/

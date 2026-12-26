@@ -19,7 +19,6 @@
 
 :- use_module(library(process)).
 :- use_module(library(readutil)).
-:- use_module(library(http/json)).
 
 :- dynamic user:file_search_path/2.
 :- dynamic user:library_directory/1.
@@ -421,36 +420,32 @@ uw_doctor :-
     uw_doctor_archive_targets(Root).
 
 %% uw_doctor_archive_targets(+Root)
-%  Report packaged compilation targets from archive metadata when present.
-%  Compile remains bash-only; this is informational only.
+%  Say which target modules this package holds, when it is a built archive.
 uw_doctor_archive_targets(Root) :-
     uw_archive_metadata(Root, Meta),
     !,
-    (   get_dict(mode, Meta, Mode) -> true ; Mode = unknown ),
-    (   get_dict(source_commit, Meta, Commit) -> true ; Commit = unknown ),
-    (   get_dict(selected_targets, Meta, Selected) -> true ; Selected = [] ),
-    length(Selected, N),
-    format('  archive mode : ~w~n', [Mode]),
-    format('  source commit: ~w~n', [Commit]),
-    format('  targets (~w) : ~w~n', [N, Selected]).
+    length(Meta.selected_targets, N),
+    format('  archive mode : ~w~n', [Meta.mode]),
+    format('  source commit: ~w~n', [Meta.source_commit]),
+    format('  target modules (~w): ~w~n', [N, Meta.selected_targets]).
 uw_doctor_archive_targets(_Root) :-
     format('  archive mode : (no packaging/archive_metadata.json)~n', []).
 
 %% uw_list_packaged_targets
-%  List targets recorded in the archive metadata (or say metadata is missing).
+%  List the target modules in the archive. This is what was packaged, not what
+%  uw can compile: some are helpers that only other targets load, and uw's own
+%  Bash compiler is part of the core.
 uw_list_packaged_targets :-
     user:unifyweaver_root(Root),
     (   uw_archive_metadata(Root, Meta)
-    ->  (   get_dict(selected_targets, Meta, Selected) -> true ; Selected = [] ),
-        (   get_dict(mode, Meta, Mode) -> true ; Mode = unknown ),
-        (   get_dict(omitted_targets, Meta, Omitted) -> true ; Omitted = [] ),
-        format('Packaged targets (mode=~w):~n', [Mode]),
-        forall(member(T, Selected), format('  ~w~n', [T])),
-        (   Omitted == []
+    ->  format('Target modules in this archive (mode=~w):~n', [Meta.mode]),
+        forall(member(T, Meta.selected_targets), format('  ~w~n', [T])),
+        (   Meta.omitted_targets == []
         ->  true
-        ;   format('Omitted from this archive:~n', []),
-            forall(member(T, Omitted), format('  ~w~n', [T]))
-        )
+        ;   format('Left out of this archive:~n', []),
+            forall(member(T, Meta.omitted_targets), format('  ~w~n', [T]))
+        ),
+        format('uw compile itself supports --target bash only, and every archive has it.~n', [])
     ;   format(user_error,
                'error: no packaging/archive_metadata.json in this package~n',
                []),
@@ -458,11 +453,14 @@ uw_list_packaged_targets :-
     ).
 
 %% uw_archive_metadata(+Root, -Dict)
+%  Fails when the package isn't a built archive. JSON is loaded here so that
+%  uw compile works on an SWI-Prolog without the http package.
 uw_archive_metadata(Root, Dict) :-
     atomic_list_concat([Root, '/packaging/archive_metadata.json'], Path),
     exists_file(Path),
+    use_module(library(http/json)),
     setup_call_cleanup(
-        open(Path, read, In),
+        open(Path, read, In, [encoding(utf8)]),
         json_read_dict(In, Dict),
         close(In)
     ).
