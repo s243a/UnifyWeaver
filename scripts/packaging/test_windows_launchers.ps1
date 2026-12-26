@@ -118,6 +118,7 @@ main :- getenv('UW_TEST_EXIT', A), atom_number(A, N), halt(N).
             & $uw compile --target bash --output 'out 1' returns.pl parent/2
             Assert-UwExit 0 "$uw compile"
             Assert-Uw (Test-Path 'out 1\parent.sh') "$uw wrote output"
+            Assert-Uw (!$env:UNIFYWEAVER_ROOT) "$uw left UNIFYWEAVER_ROOT unset"
             Remove-Item 'out 1' -Recurse -ErrorAction SilentlyContinue
             foreach ($file in 'halts.pl','broken.pl') {
                 & $uw compile --target bash --output bad $file parent/2
@@ -130,6 +131,7 @@ main :- getenv('UW_TEST_EXIT', A), atom_number(A, N), halt(N).
         }
         if ($Archive) {
             $package = "$unpacked\unifyweaver"
+            # targets fails unless it runs from the archive: a checkout has no list.
             foreach ($uw in "$package\bin\uw.ps1","$package\bin\uw.cmd") {
                 foreach ($command in 'targets','doctor') {
                     & $uw $command
