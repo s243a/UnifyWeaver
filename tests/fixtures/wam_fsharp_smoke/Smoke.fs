@@ -499,6 +499,57 @@ let scenario_arg_specialized () =
         assertTrue (name + ": mismatch fails")
                    (Option.isNone (run term (Str ("g", [Atom "a"; Atom "c"])) Map.empty))
 
+// -- Scenario 10b: builtins that unify their result (bindOutput) -----------
+
+let scenario_builtin_output_unify () =
+    let start (args: Value list) =
+        let regs = Array.create MaxRegs (Unbound -1)
+        args |> List.iteri (fun i v -> regs.[i + 1] <- v)
+        { mkEmptyState () with WsRegs = regs }
+    let call name (s0: WamState) =
+        let instr = BuiltinCall (name, 3)
+        step (mkContext [| instr |] Map.empty) s0 instr
+    let get v (s: WamState) = derefVar s.WsBindings (Unbound v)
+    let noSelfTrail (s: WamState) =
+        List.length s.WsTrail = s.WsTrailLen
+        && s.WsBindings |> Map.forall (fun v value -> value <> Unbound v)
+
+    // select(X, [a, b, c], Rest), X = 7 and the variable in Rest = 8. All the
+    // answers by backtracking, in order. The first one comes from the builtin
+    // and the others from its choice point (SelectRetry).
+    let answers rest =
+        let rec redo (so: WamState option) acc =
+            match so with
+            | Some s when List.length acc < 10 ->
+                redo (backtrack s) ((get 7 s, get 8 s, s.WsPC, s.WsTrailLen, noSelfTrail s) :: acc)
+            | _ -> List.rev acc
+        redo (call "select/3" (start [Unbound 7; VList [Atom "a"; Atom "b"; Atom "c"]; rest])) []
+    // The rejected X = a leaves no binding and no trail entry behind.
+    assertTrue "select/3, Rest = [a, Y]: exactly (b, c) and (c, b)"
+               (answers (VList [Atom "a"; Unbound 8]) =
+                    [ Atom "b", Atom "c", 1, 2, true
+                      Atom "c", Atom "b", 1, 2, true ])
+    assertTrue "select/3, Rest = [Y, b]: only (c, a)"
+               (answers (VList [Unbound 8; Atom "b"]) = [ Atom "c", Atom "a", 1, 2, true ])
+    assertTrue "select/3, Rest = [Y, Y]: no answer"
+               (answers (VList [Unbound 8; Unbound 8]) = [])
+
+    // Two results that are the same variable: the second one is unified with
+    // the value that the first one just got.
+    assertTrue "functor(0, N, N): N = 0, PC advanced once"
+               (match call "functor/3" (start [Integer 0; Unbound 7; Unbound 7]) with
+                | Some s -> get 7 s = Integer 0 && s.WsPC = 1 && s.WsTrailLen = 1 && noSelfTrail s
+                | None   -> false)
+    let s0 = start [Str ("f", [Atom "a"]); Unbound 7; Unbound 7]
+    assertTrue "functor(f(a), N, N): fails, N stays free"
+               (Option.isNone (call "functor/3" s0)
+                && get 7 s0 = Unbound 7 && s0.WsRegs.[2] = Unbound 7 && s0.WsRegs.[3] = Unbound 7
+                && s0.WsTrailLen = 0)
+
+    // A result register that was never set still fails.
+    assertTrue "arg/3: unset result register fails"
+               (Option.isNone (call "arg/3" (start [Integer 1; Str ("f", [Atom "a"])])))
+
 // -- Scenario 11: NotMemberList (Phase-I) ----------------------------------
 
 let scenario_not_member_list () =
@@ -1062,6 +1113,7 @@ let main _argv =
     scenario_put_structure_dyn ()
     scenario_build_target_occupant ()
     scenario_arg_specialized ()
+    scenario_builtin_output_unify ()
     scenario_not_member_list ()
     scenario_not_member_const_atoms ()
     scenario_vset_family ()
