@@ -1,0 +1,22 @@
+{
+ "tests/fixtures/role_voice_pairs.pl": "33f20502cf4fe7bb49a01ac4ba8b19114e49cd8297ce05d03fe97ca7fbbbc418",
+ "prototypes/sentence_structure_test/parse_roles.py": "40783fcb5cbc42c2c9892125dc7e821f2b2978d721d8edf0d2e78ba9a90d7b04",
+ "prototypes/role_voice_scoring/arms.py": "de1f756a4c4be2fbdcb7079ae0bfffb23011aa9837758afcdea49414eb723d3a",
+ "prototypes/role_voice_scoring/export_pairs.pl": "41195b7baf0738def5c2490611a8ea94b99cb855a1f28a44166c65f63bd728ae",
+ "src/unifyweaver/grammar/bounded_grammar.pl": "922cf9df8e68c18ea66d13f19d89b937b760ca581d6e1e4a212afaae6fb081b3",
+ "src/unifyweaver/grammar/bounded_grammar_rules.pl": "1d22fe6cbed4790a53bedc21c755973009ce13ae8adbe36e48cd544bf31057d9",
+ "src/unifyweaver/grammar/bounded_lexicon.pl": "74f07867544d01744530525068eacd94e067e8740868ff529f885f2c3520f220",
+ "MiniLM/model.onnx": "4f148ba8ae9c2c7fbee4af2b132db8d06c6a6545b47fc83bbb98c3d22b8393e6",
+ "MiniLM/tokenizer.json": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0",
+ "MNLI/config.json": "8257a87d5b4677a17c727ffcd4d1bbc9f0dd4b6ec4e0e2a5af30f94a5e253464",
+ "MNLI/pytorch_model.bin": "5a7be848f7dd81983947515b3209f9b4960d06eac3dde368b1aa7a4b8c0b08b7",
+ "MNLI/vocab.json": "9e7f63c2d15d666b52e21d250d2e513b87c9b713cfa6987a82ed89e5e6e50655",
+ "MNLI/merges.txt": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5",
+ "spacy": "3.8.21",
+ "en_core_web_sm": "3.8.0",
+ "numpy": "2.5.5",
+ "onnxruntime": "1.32.0",
+ "tokenizers": "0.23.3",
+ "torch": "2.16.0",
+ "transformers": "5.27.1"
+}
