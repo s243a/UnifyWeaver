@@ -526,6 +526,10 @@ jobs:
           # A group's shared prior launches (§12), and its GPU check on CPU tensors.
           python3 -m unittest tests/test_ptx_group.py -v
           python3 examples/ptx_rows/gpu_check_group.py --cpu
+          # Bounded grammar G3: the compiled chart against parse_sentence/3, and
+          # its GPU check on the simulator.
+          python3 -m unittest tests/test_grammar_chart.py -v
+          python3 examples/ptx_rows/gpu_check_grammar.py --cpu
           # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
           python3 -m unittest tests/test_ptx_tree_distance_methods.py -v
           # Observed word sense embedding: midpoint geometry, corpus design and a

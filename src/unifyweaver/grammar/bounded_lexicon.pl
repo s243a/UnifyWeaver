@@ -12,31 +12,38 @@
 
 :- module(bounded_lexicon, [
     lex/2,              % lex(?Surface, ?Class)
+    class_shape/2,      % class_shape(-Class, -Lemmas)
     valid_class/1       % valid_class(+Class)
 ]).
 
+:- use_module(library(lists)).
+:- use_module(library(apply)).
+
 :- discontiguous lex/2.
 
-%% valid_class(+Class)
-%  The five shapes a class may have.
-valid_class(determiner(Tag)) :-
-    one_of(Tag, [definite, indefinite_singular, indefinite_quantity]).
-valid_class(adjective(Lemma)) :-
-    atom(Lemma).
-valid_class(noun(Lemma, Number, Countness)) :-
-    atom(Lemma),
-    one_of(Number-Countness, [singular-count, plural-count, singular-mass]).
-valid_class(verb(Lemma, Form, Frame)) :-
-    atom(Lemma),
-    one_of(Form, [past, participle, base]),
-    one_of(Frame, [transitive, motion]).
-valid_class(function(Role)) :-
-    one_of(Role, [to_place, to_infinitive, be_past(singular), be_past(plural),
+%% class_shape(-Class, -Lemmas)
+%  The shapes a class may have, one per solution. Lemmas lists the variables
+%  that hold a dictionary form; everything else is spelled out. Step G3
+%  compiles the rules over these shapes, so its kernel holds for any words.
+class_shape(determiner(Tag), []) :-
+    member(Tag, [definite, indefinite_singular, indefinite_quantity]).
+class_shape(adjective(Lemma), [Lemma]).
+class_shape(noun(Lemma, Number, Countness), [Lemma]) :-
+    member(Number-Countness, [singular-count, plural-count, singular-mass]).
+class_shape(verb(Lemma, Form, Frame), [Lemma]) :-
+    member(Form, [past, participle, base]),
+    member(Frame, [transitive, motion]).
+class_shape(function(Role), []) :-
+    member(Role, [to_place, to_infinitive, be_past(singular), be_past(plural),
                   by, with, and, that, did, not, stop]).
 
-one_of(X, Xs) :-
-    ground(X),
-    memberchk(X, Xs).
+%% valid_class(+Class)
+%  A class has one of those shapes, with atoms as dictionary forms.
+valid_class(Class) :-
+    ground(Class),
+    class_shape(Class, Lemmas),
+    !,
+    maplist(atom, Lemmas).
 
 % Function words. "to" has two uses, and the grammar keeps them apart.
 lex(the,  determiner(definite)).

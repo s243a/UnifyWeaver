@@ -1,0 +1,676 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 John William Creighton (@s243a)
+"""The bounded grammar's GPU kernel against SWI-Prolog (step G3).
+
+The kernel's instruction list runs on the CPU, with PTX's rules
+(``ptx_batch_sim``). Its answers are decoded to the terms that G1's
+``parse_sentence/3`` gives, every parse included, and compared whole. What is
+held here:
+
+* G1's 102 fixtures and the 42,214 sentences of its brute-force test;
+* every pattern and refused construction with every noun phrase shape,
+  sentences spliced from two others, and words that stop a sentence;
+* a word table where one word can be singular, plural and mass at once, so
+  that counting trees and counting derivations really differ;
+* word tables with words of one class only, or of four, which use the default
+  kernel, and every sentence shape with each word in turn made wrong;
+* parse numbers outside the range, words after the end, numbers that are no
+  word, and lengths outside 0 to 16;
+* a changed rule, which must change the kernel and SWI's answers alike;
+* grammars that the chart would get wrong, which must be refused;
+* planted mistakes in the kernel, its answers and its launch.
+
+No GPU here: ``examples/ptx_rows/gpu_check_grammar.py`` repeats the
+comparison on one.
+"""
+
+import concurrent.futures as cf
+import copy
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src" / "unifyweaver" / "targets"))
+
+from wam_circuit_py import grammar_chart as G  # noqa: E402
+from wam_circuit_py.ptx_batch_sim import simulate_rows  # noqa: E402
+from wam_circuit_py.ptx_codegen import simulate_row  # noqa: E402
+from wam_circuit_py.ptx_rows import Refused, RowPredicate  # noqa: E402
+
+try:
+    import torch
+except ImportError:  # pragma: no cover
+    torch = None
+
+HAVE_SWIPL = shutil.which("swipl") is not None
+SHAPES = ["singular, count", "plural, count", "singular, mass"]
+NOUNS = ("cat cats dog dogs sheep giant giants store stores smoke smokes light lights "
+         "saw saws axe axes axis wood milk").split()
+
+
+def rich_words():
+    """A noun for every set of number and mass readings, a *be* that is
+    singular and plural, and an adjective with two dictionary forms."""
+    rows = [f"lex(n{m}, noun(n{m}, {SHAPES[i]}))"
+            for m in range(1, 8) for i in range(3) if m >> i & 1]
+    rows += ["lex(wuz, function(be_past(singular)))", "lex(wuz, function(be_past(plural)))"]
+    rows += [f"lex(quad, adjective(quad{i}))" for i in range(2)]
+    return f"[max_rank(128), extra_words([{', '.join(rows)}])]"
+
+
+def enrich(sentences, seed=3):
+    r = random.Random(seed)
+    adjectives = ("cool", "old", "big", "gray", "grey")
+
+    def swap(w):
+        if w in NOUNS and r.random() < 0.6:
+            return f"n{r.randint(1, 7)}"
+        if w in ("was", "were") and r.random() < 0.5:
+            return "wuz"
+        if w in adjectives and r.random() < 0.6:
+            return "quad"
+        return w
+
+    return [" ".join(swap(w) for w in s.split()) for s in sentences]
+
+
+def splice(sentences, count, seed=7):
+    """The start of one sentence and the end of another."""
+    r = random.Random(seed)
+    pool = [s.split() for s in sentences if s.split()]
+    out = []
+    while len(out) < count:
+        a, b = r.choice(pool), r.choice(pool)
+        words = a[:r.randint(0, len(a))] + b[r.randint(0, len(b)):]
+        if 0 < len(words) <= 16:
+            out.append(" ".join(words))
+    return out
+
+
+def word_table(classes, words):
+    """Options text for ``{word: class numbers}``."""
+    rows = [f"lex({w}, {classes[i].replace('LEMMA', w)})" for w, own in words.items()
+            for i in sorted(own)]
+    return f"[extra_words([{', '.join(rows)}])]"
+
+
+# Pairs of classes that would raise the largest count, and so change the
+# kernel: they let one noun phrase be read in more ways than real words do.
+RAISES = ({0, 2}, {4, 6}, {5, 6})
+
+
+def class_words(classes):
+    """Words that belong to one class only, and words with two classes that
+    seldom meet in English. They compile to the very same kernel. With real
+    words alone, some of its conditions can't be told apart."""
+    n = len(classes)
+    pairs = [{i, (i * 7 + 5) % n} for i in range(n)] + [{3, 8}, {4, 11}, {6, 7}, {7, 8}]
+    own = [{i} for i in range(n)] + [p for p in pairs if len(p) == 2 and p not in RAISES]
+    return {"c" + "x".join(map(str, sorted(o))): o for o in own}
+
+
+def crowded_words(count, seed):
+    """Words with four classes each, again for the very same kernel."""
+    r = random.Random(seed)
+    common = [0, 1, 2, 3, 3, 4, 5, 5, 6, 7, 8, 9, 11, 13, 14, 15, 16, 17]
+    own = []
+    while len(own) < count:
+        o = set()
+        while len(o) < 4:
+            o.add(r.choice(common))
+        if o not in own and not any(p <= o for p in RAISES):
+            own.append(o)
+    return {f"z{i}": o for i, o in enumerate(own)}
+
+
+def swap_words(texts, cases, words, share, seed):
+    """Some words changed for others that have one of their classes."""
+    r = random.Random(seed)
+    number = {c: i for i, c in enumerate(cases["classes"])}
+    own, by_class = {}, {}
+    for w, c in cases["word_classes"]:
+        own.setdefault(w, []).append(number[c])
+    for w, o in words.items():
+        for i in o:
+            by_class.setdefault(i, []).append(w)
+
+    def swap(w):
+        others = by_class.get(r.choice(own[w]), [])
+        return r.choice(others) if others and r.random() < share else w
+
+    return [" ".join(swap(w) for w in t.split()) for t in texts]
+
+
+def one_word_away(texts, words, seed=9):
+    """Each sentence with each of its words in turn changed for any other, or
+    for one that is not in the table."""
+    r = random.Random(seed)
+    names = sorted(words) + ["nosuchword"]
+    out = []
+    for t in texts:
+        ws = t.split()
+        out += [" ".join(ws[:at] + [r.choice(names)] + ws[at + 1:]) for at in range(len(ws))]
+    return out
+
+
+def many_readings(count, seed=5):
+    """Sentences of the four patterns, mostly from words with several uses."""
+    r = random.Random(seed)
+    nouns = "axes axes axes sheep cut saw light giant milk cats".split()
+
+    def np_():
+        return [r.choice(["", "the", "the", "some", "some", "a"]),
+                *(r.choice(["light", "giant", "cut", "big"]) for _ in range(r.choice([0, 1, 2, 2]))),
+                r.choice(nouns)]
+
+    out = set()
+    while len(out) < count:
+        pattern = r.choice("tpmgggg")
+        words = np_()
+        if pattern == "t":
+            words += [r.choice(["saw", "cut", "chased"]), *np_()]
+        elif pattern == "p":
+            words += [r.choice(["was", "were"]), r.choice(["cut", "chased", "seen"]), "by", *np_()]
+        else:
+            words += ["went", "to", *np_()]
+            if pattern == "g":
+                words += ["to", r.choice(["saw", "cut", "light", "buy"]), *np_()]
+        out.add(" ".join(w for w in words if w))
+    return sorted(out)
+
+
+def load_cases():
+    """What ``tests/grammar_chart_cases.pl`` writes."""
+    done = subprocess.run(["swipl", "tests/grammar_chart_cases.pl"], capture_output=True,
+                          text=True, cwd=str(ROOT), check=True)
+    return json.loads(done.stdout)
+
+
+def input_sets(cases):
+    """``{name: [(options, inputs), ...]}``, inputs as Prolog text. The GPU
+    check uses the same ones."""
+    plain = [json.loads(s) for s in cases["sentences"][-3000:]]
+    fixtures = {}
+    for f in cases["fixtures"]:
+        fixtures.setdefault(f["options"], []).append(f["input"])
+    # Up to 64 trees and 1,728 derivations.
+    nouns = [" ".join(f"{det} {adj} n{m}".split()) for m in (1, 2, 4, 7)
+             for det in ("the", "some", "") for adj in ("", "quad", "quad quad")]
+    r = random.Random(5)
+    dense = [f"{r.choice(nouns)} went to {r.choice(nouns)} to buy {r.choice(nouns)}"
+             for _ in range(300)]
+    shapes = [json.loads(s) for s in cases["shapes"]]
+    single, readings = class_words(cases["classes"]), many_readings(20000)
+    crowded = []
+    for seed in (1, 2):
+        words = crowded_words(60, seed)
+        texts = swap_words(readings[seed - 1::2], cases, words, 0.7, seed)
+        crowded.append((word_table(cases["classes"], words), [G.quoted(s) for s in texts]))
+    several = enrich(plain + shapes[::2] + splice(plain, 3000))
+    return {
+        "fixtures": list(fixtures.items()),
+        "brute force": [("[]", cases["sentences"])],
+        "shapes and splices": [("[]", cases["shapes"] + [G.quoted(s) for s in splice(plain, 12000)])],
+        "words with several numbers": [(rich_words(), [G.quoted(s) for s in several + dense])],
+        "one word away": [(word_table(cases["classes"], single),
+                           [G.quoted(s) for s in one_word_away(shapes[::4], single)])],
+        "words with four classes": crowded,
+        "words that stop a sentence": [(cases["new_words"], cases["with_new_words"])],
+    }
+
+
+def check_part(job):
+    export, inputs, options = job
+    chart = G.GrammarChart(export)
+    answers = chart.parse_all(G.encode(inputs, options))
+    return G.compare(inputs, answers, options)
+
+
+def notices(job):
+    """Whether any row's answer differs from the right kernel's."""
+    export, parts = job
+    chart = G.GrammarChart(export)
+    for rows, want, tables in parts:
+        chart.rp.host_tables = tables
+        for at in range(0, len(rows), 8192):
+            try:
+                out, _bad, status = chart.run_cpu(rows[at:at + 8192])
+            except ValueError:
+                return True
+            if status.any() or (out != want[at:at + 8192]).any():
+                return True
+    return False
+
+
+CAUGHT = 21             # of the 24 below
+
+
+def change(ops, rng):
+    """One planted mistake: a wrong sign, term, comparison or table."""
+    while True:
+        op = rng.choice(ops)
+        if op["op"] == "affine" and op["terms"]:
+            if rng.random() < 0.5:
+                op["terms"].pop(rng.randrange(len(op["terms"])))
+            else:
+                rng.choice(op["terms"])["w"] += 1
+            return op
+        if op["op"] == "boolean":
+            expr = op["expr"]
+            while isinstance(expr["args"][-1], dict):
+                expr = expr["args"][-1]
+            expr["op"] = {"lt": "le", "ge": "gt", "gt": "ge", "eq": "ge", "and": "or"}[expr["op"]]
+            return op
+        if op["op"] == "reglu":
+            op["gate"] = op["val"]
+            return op
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class GrammarChartTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = load_cases()
+        cls.sets = input_sets(cls.cases)
+        cls.export = G.lower()
+        cls.chart = G.GrammarChart(cls.export)
+        cls.random = cls.cases["sentences"][-3000:]
+        cls.plain = [json.loads(s) for s in cls.random]
+
+    def hold(self, inputs, options="[]", export=None):
+        """Every input's whole result, in a few processes. Returns how often
+        each status came up."""
+        export = export or (self.export if options == "[]" else G.lower(options))
+        n = min(4, os.cpu_count() or 1)
+        with cf.ProcessPoolExecutor(n) as pool:
+            parts = list(pool.map(check_part, [(export, inputs[i::n], options) for i in range(n)]))
+        wrong = [w for p in parts for w in p["wrong"]]
+        self.assertEqual(wrong[:3], [])
+        self.assertEqual(sum(p["same"] for p in parts), len(inputs))
+        seen = {}
+        for p in parts:
+            for name, count in p["statuses"].items():
+                seen[name] = seen.get(name, 0) + count
+        return seen
+
+    # -- the same answers ------------------------------------------------
+    def test_fixtures(self):
+        groups = self.sets["fixtures"]
+        self.assertEqual(sum(len(inputs) for _, inputs in groups), 102)
+
+        def run(group):
+            options, inputs = group
+            chart = G.GrammarChart(options=options)
+            return G.compare(inputs, chart.parse_all(G.encode(inputs, options)), options)
+
+        with cf.ThreadPoolExecutor(4) as pool:
+            for (options, inputs), got in zip(groups, pool.map(run, groups)):
+                self.assertEqual((options, got["wrong"], got["same"]), (options, [], len(inputs)))
+
+    def hold_set(self, name):
+        (options, inputs), = self.sets[name]
+        return self.hold(inputs, options)
+
+    def test_every_brute_force_sentence(self):
+        seen = self.hold_set("brute force")
+        self.assertEqual(sum(seen.values()), 42214)
+        self.assertEqual(len([s for s in seen if s.startswith("unsupported")]), 11)
+
+    def test_every_shape_and_spliced_sentences(self):
+        self.hold_set("shapes and splices")
+
+    def test_words_with_several_numbers(self):
+        seen = self.hold_set("words with several numbers")
+        self.assertGreater(seen.get("incomplete(cap)", 0), 10)       # more than 16 trees
+
+    def test_one_word_away_from_a_sentence(self):
+        self.assertGreater(self.hold_set("one word away").get("oov(nosuchword)", 0), 100)
+
+    def test_words_with_four_classes(self):
+        for options, inputs in self.sets["words with four classes"]:
+            export = G.lower(options)
+            # Only the tables differ, so this is the default kernel.
+            self.assertEqual(export["case"]["ops"], self.export["case"]["ops"])
+            self.hold(inputs, options, export)
+
+    def test_words_that_stop_a_sentence(self):
+        seen = self.hold_set("words that stop a sentence")
+        for status in ("oov(zebra)", "invalid_candidate", "incomplete(cap)", "incomplete(length)"):
+            self.assertGreater(seen.get(status, 0), 10, status)
+
+    def test_one_tree_two_derivations(self):
+        def counts(text):
+            answer = self.chart.parse_all(G.encode([G.quoted(text)]))[0]
+            return answer[0][2:4], len(answer)
+
+        self.assertEqual(counts("the dog chased the sheep"), ([1, 2], 1))
+        self.assertEqual(counts("the sheep was chased by the dog"), ([1, 1], 1))
+        self.assertEqual(counts("the sheep were chased by the sheep"), ([1, 2], 1))
+        self.assertEqual(counts("the giant saw cut wood"), ([2, 2], 2))
+        self.assertEqual(counts("the axes cut the sheep"), ([2, 4], 2))
+
+    # -- the edges of a row ----------------------------------------------
+    def some_rows(self, count=400):
+        codes = G.encode(self.random[:count] + [G.quoted("the axes cut the axes"), G.quoted("")])
+        return self.chart.rows(codes)[1]
+
+    def test_counts_only_agrees(self):
+        small = G.GrammarChart(options="[parse(false)]")
+        self.assertEqual(small.names, self.chart.names[:5])
+        self.assertLess(len(small.export["case"]["ops"]), len(self.export["case"]["ops"]))
+        _, rows = self.chart.rows(G.encode(self.random + self.cases["shapes"]))
+        np.testing.assert_array_equal(small.run_cpu(rows)[0], self.chart.run_cpu(rows)[0][:, :5])
+
+    def test_parse_number_out_of_range(self):
+        rows = self.some_rows()
+        base = self.chart.run_cpu(rows)[0]
+        trees = base[:, 2]
+        self.assertGreater(int(trees.max()), 3)
+        for k in (trees, trees + 1, np.full_like(trees, -1), np.full_like(trees, 64),
+                  np.full_like(trees, 2 ** 24)):
+            asked = rows.copy()
+            asked[:, 0] = k
+            out, bad, status = self.chart.run_cpu(asked)
+            self.assertFalse(bad.any() or status.any())
+            # The sentence's own answer stands, and no parse is made up.
+            np.testing.assert_array_equal(out[:, :5], base[:, :5])
+            self.assertFalse(out[:, 5:].any())
+        asked = rows[trees > 0].copy()
+        asked[:, 0] = trees[trees > 0] - 1
+        self.assertTrue((self.chart.run_cpu(asked)[0][:, 5] > 0).all())
+
+    def test_words_after_the_end_change_nothing(self):
+        rows = self.some_rows()
+        junk = rows.copy()
+        r = np.random.default_rng(1)
+        past = np.arange(16)[None, :] >= rows[:, 1:2]
+        junk[:, 2:][past] = r.integers(1, 129, size=int(past.sum()))
+        np.testing.assert_array_equal(self.chart.run_cpu(junk)[0], self.chart.run_cpu(rows)[0])
+
+    def test_lengths_and_word_numbers_outside_their_range(self):
+        row = self.chart.rows(G.encode([G.quoted("the cat chased the dog")]))[1][0]
+
+        def run(**changes):
+            r = row.copy()
+            for at, v in changes.items():
+                r[int(at[1:])] = v
+            out, bad, status = self.chart.run_cpu(r[None])
+            return out[0, :5].tolist(), int(bad[0]), int(status[0])
+
+        self.assertEqual(run(), ([0, 0, 1, 1, 0], 0, 0))
+        codes = {name: code for name, code in self.export["statuses"]}
+        self.assertEqual(run(_1=17)[0][:2], [codes["incomplete(length)"], 0])
+        self.assertEqual(run(_1=2 ** 24)[0][:2], [codes["incomplete(length)"], 0])
+        self.assertEqual(run(_1=-1)[0][:2], [codes["malformed"], 0])
+        self.assertEqual(run(_1=0)[0], [codes["no_parse"], 0, 0, 0, 0])
+        self.assertEqual(run(_1=6)[0][:2], [codes["malformed"], 5])   # no word there
+        self.assertEqual(run(_4=2)[0][:2], [codes["oov"], 2])
+        for wrong in (0, -3, 129, 2 ** 40):
+            self.assertEqual(run(_5=wrong), ([0] * 5, 6, 0))          # input 6 is no word
+
+    # -- words are tables, rules are code --------------------------------
+    def test_a_new_word_keeps_the_kernel(self):
+        options = "[extra_words([lex(bat, noun(bat, singular, count)), " \
+                  "lex(duck, noun(duck, singular, count)), lex(duck, verb(duck, base, transitive))])]"
+        grown = G.GrammarChart(options=options)
+        self.assertEqual(grown.ptx, self.chart.ptx)
+        self.assertNotEqual(grown.rp.host_tables, self.chart.rp.host_tables)
+        texts = ["the bat saw a duck", "the bat went to the store to duck the bat"]
+        self.assertEqual(self.hold([G.quoted(t) for t in texts], options, grown.export),
+                         {"complete": 2})
+
+    def test_the_rules_as_text_give_the_same_kernel(self):
+        self.assertEqual(G.GrammarChart(rules="\n".join(G.rules())).ptx, self.chart.ptx)
+
+    def test_a_changed_rule_changes_both(self):
+        # The passive no longer looks at number.
+        rules = G.rules()
+        at = next(i for i, r in enumerate(rules) if r.startswith("sentence(passive"))
+        rules[at] = re.sub(r"be_past\(\w+\)", "be_past(_)", rules[at])
+        text = "\n".join(rules)
+        self.assertNotEqual(rules, G.rules())
+        inputs = [G.quoted(s) for s in
+                  ["the dogs was chased by the cat", "the dog was chased by the cat",
+                   "the sheep was chased by the axes"] + self.plain[::3]]
+        chart = G.GrammarChart(rules=text)
+        answers = chart.parse_all(G.encode(inputs))
+        self.assertEqual(G.compare(inputs, answers, rules=text)["wrong"], [])
+        self.assertEqual(answers[0][0][0], 0)                          # complete now
+        self.assertEqual(self.chart.parse_all(G.encode(inputs[:1]))[0][0][2], 0)
+        self.assertNotEqual(G.compare(inputs, answers)["wrong"], [])   # not G1's any more
+
+    def test_refused_grammars(self):
+        rules = G.rules()
+        noun = next(r for r in rules if r.startswith("noun("))
+        adjective = next(r for r in rules if r.startswith("adjective("))
+        np_rule = next(r for r in rules if r.startswith("np("))
+        whole = "\n".join(rules)
+        for reason, text in {
+            # One tree from two rules: the count of trees would be too high.
+            "two_clauses_one_tree": whole + "\n" + np_rule,
+            # Two trees for the same (no) words: the numbers can't tell them apart.
+            "two_clauses_one_layout": whole + "\ndeterminer(nothing) --> [].",
+            # Rules that look at the word itself, or tie two words together.
+            "unknown_shape": whole + "\nsentence(transitive(V, np(none, [], noun(I, W, cat)), P)) -->"
+                             " noun(noun(I, W, cat), _, _), verb(past, transitive, V), np(P, _).",
+            "looks_inside_a_word": whole.replace(noun, noun.replace("word(A, B,", "word(A, cat,")
+                                                 .replace("noun(A, B, C)", "noun(A, cat, C)")),
+            # A tree that forgets where its word was.
+            "word_without_position": whole.replace(
+                adjective, "adjective(adj(0, W, L)) --> word(_, W, adjective(L))."),
+            # Not a plain sequence of rules, words and known tests.
+            "body": whole + "\nsentence(motion(a, b, c)) --> \\+ np(_, _).",
+            "test": whole + "\nsentence(motion(a, b, c)) --> np(_, _), {foo}.",
+            # A rule that never uses up a word.
+            "endless_rule": whole + "\nunsupported(loop) --> loop.\nloop --> loop.\n"
+                            "loop --> function(stop).",
+            "recursive_tree": "\n".join(r for r in rules if not re.match(r"adjectives\(\[\w", r))
+                              + "\nadjectives([A | As]) --> adjective(A), adjectives(As).",
+        }.items():
+            with self.subTest(reason):
+                with self.assertRaises(Refused) as caught:
+                    G.lower(rules=text)
+                self.assertIn(reason, str(caught.exception))
+
+    def test_a_test_of_the_modules_own_is_refused(self):
+        goal = ("use_module('src/unifyweaver/grammar/grammar_chart'),"
+                "forall(bounded_grammar_rules:grammar_rule(R), assertz(own:grammar_rule(R))),"
+                "assertz((own:agrees(det(_, W, _), _, _) :- W \\== a)),"
+                "catch(grammar_chart_lower([rules(own)], _), error(E, _), (print(E), nl))")
+        done = subprocess.run(["swipl", "-q", "-g", goal, "-t", "halt"], capture_output=True,
+                              text=True, cwd=str(ROOT))
+        self.assertIn("test(agrees(", done.stdout + done.stderr)
+
+    def test_parts_with_no_words_side_by_side(self):
+        # Both parts can be empty at the same place in one tree.
+        rules = "\n".join([
+            "word(I, W, C) --> [token(I, W, Cs)], {member(C, Cs)}.",
+            "sentence(two(X, Y, verb(I, L))) --> part(X), part(Y), word(I, _, verb(L, past, motion)).",
+            "part(none) --> [].", "part(one(I, L)) --> word(I, _, adjective(L)).",
+            "unsupported(stop) --> word(_, _, function(stop))."])
+        chart = G.GrammarChart(rules=rules, paranoid=True)        # checks every wire's range
+        codes = G.encode([G.quoted(t) for t in ("went", "big went", "big old went", "big old big went")])
+        answers = chart.parse_all(codes)
+        self.assertEqual([a[0][2:4] for a in answers], [[1, 1], [2, 2], [1, 1], [0, 0]])
+        places = [[[t // 4096 for t in row[6:9]] for row in a] for a in answers]
+        self.assertEqual(places[:3], [[[3, 0, 0]], [[2, 3, 0], [1, 3, 0]], [[1, 2, 3]]])
+
+    def test_a_count_that_may_not_be_exact_is_refused(self):
+        rows = [f"lex(w, {c})" for c in
+                [f"noun(w{i}, {s})" for i in range(2) for s in SHAPES[:2]]]
+        rows += [f"lex(x, adjective(x{i}))" for i in range(4)]
+        rows += [f"lex(y{f}, verb(y{i}, {f}, {t}))" for i in range(4)
+                 for f, t in (("past", "motion"), ("base", "transitive"))]
+        with self.assertRaises(Refused) as caught:
+            G.lower(f"[extra_words([{', '.join(rows)}])]")
+        self.assertIn("count_above(16777216)", str(caught.exception))
+
+    # -- would a mistake be seen? ----------------------------------------
+    def test_planted_mistakes_are_caught(self):
+        parts = []
+        for name, step in (("words with four classes", 1), ("one word away", 2)):
+            options, inputs = self.sets[name][0]
+            chart = G.GrammarChart(options=options)
+            rows = chart.rows(G.encode(inputs[::step], options))[1]
+            trees = chart.run_cpu(rows)[0][:, 2]
+            rows = np.concatenate([rows] + [np.concatenate(
+                [np.full((int((trees > k).sum()), 1), k), rows[trees > k][:, 1:]], axis=1)
+                for k in range(1, int(trees.max()))])
+            parts.append((rows, chart.run_cpu(rows)[0], chart.rp.host_tables))
+        rng = random.Random(4)
+        jobs = []
+        for _ in range(24):
+            export = copy.deepcopy(self.export)
+            change(export["case"]["ops"][:-3], rng)
+            jobs.append((export, parts))
+        with cf.ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+            caught = sum(pool.map(notices, jobs))
+        # The others make no difference to an answer, such as 2 for 1 in a sum
+        # that is only compared with 0, or need words this kernel has no room
+        # for, or are still missed: README.md says how many.
+        self.assertGreaterEqual(caught, CAUGHT)
+
+    def test_the_comparison_sees_wrong_answers(self):
+        inputs = [G.quoted("the axes cut the axes")]
+        right = self.chart.parse_all(G.encode(inputs))[0]
+        self.assertEqual(G.compare(inputs, [right])["same"], 1)
+        # The number of a parse is its own: the order of the answers is free.
+        self.assertEqual(G.compare(inputs, [right[::-1]])["same"], 1)
+
+        def seen(answers, texts=inputs):
+            try:
+                return G.compare(texts, [answers])["same"] == 0
+            except RuntimeError as e:
+                self.assertIn("grammar_chart_answer", str(e))
+                return True
+
+        self.assertTrue(seen([right[0], right[1], right[1], right[3]]))   # a tree twice
+        self.assertTrue(seen(right[:3]))                                  # one missing
+        # One more in any number of any answer, or of the one answer of a
+        # sentence without a parse.
+        none = self.chart.parse_all(G.encode([G.quoted("cat the")]))[0]
+
+        def one_more(job):
+            answers, texts, k, column = job
+            wrong = copy.deepcopy(answers)
+            wrong[k][column] += 1
+            return seen(wrong, texts)
+
+        jobs = [(right, inputs, k, column) for k in (0, 3) for column in range(22)]
+        jobs += [(none, [G.quoted("cat the")], 0, column) for column in range(22)]
+        with cf.ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+            missed = [job[2:] for job, ok in zip(jobs, pool.map(one_more, jobs)) if not ok]
+        self.assertEqual(missed, [])
+
+    def test_numbers_that_are_not_whole_are_refused(self):
+        for v in (1.5, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                G.whole_numbers(np.array([[0.0, v]], np.float32))
+
+    @unittest.skipIf(torch is None, "needs torch")
+    def test_the_gpu_check_sees_wrong_launches(self):
+        """Its launcher, on a stand-in for the card that writes one mistake."""
+        sys.path.insert(0, str(ROOT / "examples" / "ptx_rows"))
+        import gpu_check_grammar as C
+
+        rows = self.some_rows(20)
+        mistake = {}
+
+        class Card:
+            def launch(this, x, out, status, viol, bad, tables, n, stream):
+                o, s, v = simulate_rows(self.chart.rp.prog, inputs=self.chart.rp.kernel_inputs,
+                                        rows=x.numpy(), outputs=self.chart.rp.kernel_outputs,
+                                        init=self.chart.rp.init, tables=self.chart.rp.host_tables)
+                new = {"out": o.copy(), "status": s, "viol": v.view(np.int32), "bad": np.zeros(n)}
+                for name, buffer in (("out", out), ("status", status), ("viol", viol), ("bad", bad)):
+                    new[name] = new[name].copy()
+                    if mistake.get("in") == name:
+                        new[name][(3, 7) if name == "out" else 3] += mistake["by"]
+                    buffer[:n] = torch.from_numpy(new[name])
+                if mistake.get("in") == "past the end":
+                    out[n] = 0
+
+        raw = C.Raw(self.chart, torch.device("cpu"), kernel=Card(), most=16)
+        want = self.chart.run_cpu(rows)[0]
+        np.testing.assert_array_equal(raw(rows)[0], want)
+        for where, by in (("out", 0.5), ("out", float("nan")), ("status", 1), ("viol", 1),
+                          ("bad", 1.0), ("past the end", 0)):
+            mistake.update({"in": where, "by": by})
+            with self.assertRaises((C.Wrong, ValueError), msg=where):
+                raw(rows)
+        mistake.update({"in": "out", "by": 1})
+        with self.assertRaises(C.Wrong):
+            C.same(raw(rows)[0], want, "one more")
+
+    @unittest.skipIf(torch is None, "needs torch")
+    def test_every_parse_or_an_error(self):
+        small = G.GrammarChart(options="[max_rank(3)]")
+        rows = small.rows(G.encode([G.quoted("the axes cut the axes"), G.quoted("the cat ran")]))[1]
+        with self.assertRaisesRegex(ValueError, "4 parses"):
+            small.enumerate(torch.tensor(rows))
+        with self.assertRaisesRegex(ValueError, "4 parses"):
+            small.parse_all([list(r[1:]) for r in rows.tolist()])
+        rows[1, 5] = 0                                            # no word
+        with self.assertRaisesRegex(ValueError, "row 1: bad 6"):
+            self.chart.enumerate(torch.tensor(rows))
+
+    # -- the kernel itself -----------------------------------------------
+    def test_batch_simulator_agrees_with_the_row_simulator(self):
+        rows = self.some_rows(12)
+        rows[:, 0] = np.arange(len(rows)) % 3
+        for paranoid in (False, True):
+            rp = RowPredicate(self.export, paranoid=paranoid)
+            chart = G.GrammarChart(self.export, paranoid=paranoid)
+            out, _bad, status = chart.run_cpu(rows)
+            for i, row in enumerate(rows.tolist()):
+                vals, st, _v, _b = simulate_row(
+                    rp.prog, inputs=dict(zip(rp.kernel_inputs, map(float, row))),
+                    outputs=rp.kernel_outputs, init=rp.init, tables=rp.host_tables)
+                self.assertEqual((vals[:-1], st), (out[i].tolist(), int(status[i])))
+
+    @unittest.skipIf(torch is None, "needs torch")
+    def test_torch_op_on_the_cpu(self):
+        rows = self.some_rows(6)
+        x = torch.tensor(rows)
+        out, bad, status = self.chart.op(x)
+        want = self.chart.run_cpu(rows)
+        np.testing.assert_array_equal(out.numpy(), want[0])
+        self.assertFalse(bad.any() or status.any())
+        with self.assertRaises(TypeError):
+            self.chart.op(x.to(torch.float32))              # K = 0.5 can't be asked
+
+    @unittest.skipIf(torch is None, "needs torch")
+    def test_every_parse_in_two_launches(self):
+        codes = G.encode([G.quoted(s) for s in
+                          ("the axes cut the sheep", "the cat ran", "the axes cut the axes",
+                           "the cat chased the dog")])
+        want = self.chart.parse_all(codes)
+        first, sentence, k, more = self.chart.enumerate(torch.tensor(self.chart.rows(codes)[1]))
+        got = [[row] for row in first.tolist()]
+        for i, n, row in zip(sentence.tolist(), k.tolist(), more.tolist()):
+            self.assertEqual(n, len(got[i]))
+            got[i].append(row)
+        self.assertEqual(got, want)
+
+    @unittest.skipUnless(shutil.which("ptxas"), "needs ptxas")
+    def test_ptx_assembles(self):
+        for options in ("[]", "[parse(false)]"):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "k.ptx"
+                src.write_text(G.GrammarChart(options=options).ptx)
+                subprocess.run(["ptxas", "-arch=sm_75", "-O1", str(src), "-o", str(Path(tmp) / "k")],
+                               check=True, capture_output=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
