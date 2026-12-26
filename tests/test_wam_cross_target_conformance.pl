@@ -220,6 +220,10 @@ ct_xfail(haskell, share_eq).
 % `X is nan, X == X`. Classified fact_only=false, first_arg=all_ground.
 ct_xfail(haskell, findall_fresh).
 ct_xfail(haskell, nan_ident).
+% build_head (2026-12-26): p(f(X, b), X) called as p(Y, a) leaves the X inside
+% Y unbound, so both shapes fail and `wrong` succeeds. The same on wat.
+ct_xfail(haskell, build_head).
+ct_xfail(wat, build_head).
 
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.
@@ -620,6 +624,12 @@ ct_xfail(wat, cut_caller).
 % return, also `findall(X, p(X), L), L == [1, 2]` on its own (measured
 % 2026-12-24, before and after init_branch_vars/3).
 ct_xfail(wat, findall_var).
+% build_answers needs the same findall/3; build_term passes.
+ct_xfail(wat, build_answers).
+% elixir: a clause that fails after findall/3 succeeds, so `wrong` is true and
+% the other two prove nothing (2026-12-26). On fsharp and haskell that happens
+% only when findall/3 has no answers.
+ct_xfail(elixir, build_answers).
 % elixir: fvr_ok(all) is false, also before init_branch_vars/3. branch_var
 % passes, so the fault is in findall/3.
 ct_xfail(elixir, findall_var).

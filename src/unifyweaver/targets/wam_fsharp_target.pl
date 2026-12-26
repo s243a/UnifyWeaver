@@ -965,13 +965,14 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         // destination''s previous vid to the new term IF doing so
         // doesn''t create a cycle (i.e. vid doesn''t appear inside the
         // new term).  The cycle check lives in addToBuilder (#2400
-        // continuation).
-        let push = pushBuilderIfActive s
+        // continuation).  clearPutTarget first drops what an A register
+        // still holds, which is not such a destination.
+        let push = pushBuilderIfActive (clearPutTarget ai s)
         Some { push with WsPC      = s.WsPC + 1
                          WsBuilder = Some (BuildStruct (fn, ai, arity, [])) }
 
     | PutList ai ->
-        let push = pushBuilderIfActive s
+        let push = pushBuilderIfActive (clearPutTarget ai s)
         Some { push with WsPC      = s.WsPC + 1
                          WsBuilder = Some (BuildList (ai, [])) }
 
@@ -2808,7 +2809,10 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         let mArity = getReg arityReg s
         match mName, mArity with
         | Some (Atom fname), Some (Integer arity) when arity >= 0 ->
-            let push = pushBuilderIfActive s
+            // The compiler takes a new X register for the target, so what
+            // is in it is left over from another clause, never a
+            // placeholder to bind.
+            let push = pushBuilderIfActive (putReg targetReg (Unbound -1) s)
             Some { push with
                      WsPC      = s.WsPC + 1
                      WsBuilder = Some (BuildStruct (fname, targetReg, arity, [])) }

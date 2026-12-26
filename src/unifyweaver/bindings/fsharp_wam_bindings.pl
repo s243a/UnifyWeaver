@@ -591,6 +591,15 @@ let putReg (n: int) (v: Value) (s: WamState) : WamState =
         if n >= 0 && n < s.WsRegs.Length then s.WsRegs.[n] <- v
         s
 
+/// Empty register n before a Put builds a term into it. An A register
+/// (A1-A99 are numbers 1-99, X registers start at 101) is only argument
+/// staging: what it still holds, often a head variable, has nothing to do
+/// with the new term, and addToBuilder would bind that variable to it. X and
+/// Y registers keep their value: there it is the SetVariable placeholder of
+/// an outer term, which addToBuilder must bind.
+let clearPutTarget (n: int) (s: WamState) : WamState =
+    if n < 100 then putReg n (Unbound -1) s else s
+
 /// Set a register value in-place (use only when no snapshot is needed).
 let setReg (n: int) (v: Value) (regs: Value array) : Value array =
     let r = Array.copy regs
@@ -780,19 +789,15 @@ let addToBuilder (value: Value) (s: WamState) : WamState option =
                 | _ -> false
             let s0' =
                 match derefVar s.WsBindings regVal with
-                // KNOWN OPEN BUG (bind-through sweep, side finding 4):
-                // the cycle check alone is NOT sufficient — a goal
-                // structure that does NOT contain the A-register
-                // occupant still aliases it (probe:
-                // `p(X) :- q(g(7)), var(X)` wrong-fails; see
-                // docs/reports/wam_bindthrough_cross_target_sweep.md).
-                // The register-class guard the other 8 targets carry
-                // CANNOT be applied here: unlike their compilers, the
-                // F# pipeline stages legitimate build placeholders in
-                // A registers too (gating on reg >= 100 regressed the
-                // compiled parser smoke from 42/42 to 1/42). Fixing
-                // this needs F#-specific occupant provenance — left
-                // open for the F# stream with the probe attached.
+                // Only a variable that the term stands for gets here:
+                //   - a SetVariable placeholder in an X or Y register,
+                //     filled by a Put;
+                //   - the argument that GetStructure / GetList matches in
+                //     write mode, usually in an A register.
+                // A Put into an A register starts from an empty one
+                // (clearPutTarget), so a head variable left there is safe.
+                // A check on the register class here would be wrong: it
+                // would drop the bindings of the Get instructions.
                 | Unbound vid when vid >= 0 && not (containsVid str) ->
                     { s0 with
                          WsBindings= Map.add vid str s.WsBindings
@@ -847,9 +852,7 @@ let addToBuilder (value: Value) (s: WamState) : WamState option =
                 | _ -> false
             let s0' =
                 match derefVar s.WsBindings regVal with
-                // Same KNOWN OPEN BUG as BuildStruct above (sweep
-                // side finding 4): cycle check only; the register
-                // guard is not applicable to the F# pipeline.
+                // Same variables as for BuildStruct above.
                 | Unbound vid when vid >= 0 && not (containsVid listVal) ->
                     { s0 with
                          WsBindings= Map.add vid listVal s.WsBindings

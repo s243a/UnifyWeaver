@@ -1292,21 +1292,22 @@ emit_one_fs(put_constant(CStr, AiStr), _, SV, SVout, I, _FP) :-
 
 % PutStructure, PutList, SetVariable, SetValue, SetConstant — delegate to step
 % PutStructure / PutList — always-succeed let-bindings.  Both start a fresh
-% build context; pushBuilderIfActive preserves any outer one.  Removed from
+% build context; pushBuilderIfActive preserves any outer one, and
+% clearPutTarget drops what an A register still holds.  Removed from
 % is_match_instr_fs/1 below since they no longer emit match arms.
 emit_one_fs(put_structure(FnStr, AiStr), _PC, SV, SVout, I, _FP) :-
     reg_to_int_fs(AiStr, Ai),
     parse_functor_fs(FnStr, FuncName, Arity),
     escape_dq_fs(FuncName, EscFuncName),
     fresh_sv_fs(SV, SVout),
-    format("~wlet push_~w = pushBuilderIfActive ~w~n", [I, SVout, SV]),
+    format("~wlet push_~w = pushBuilderIfActive (clearPutTarget ~w ~w)~n", [I, SVout, Ai, SV]),
     format("~wlet ~w = { push_~w with WsBuilder = Some (BuildStruct (\"~w\", ~w, ~w, [])) }~n",
            [I, SVout, SVout, EscFuncName, Ai, Arity]).
 
 emit_one_fs(put_list(AiStr), _PC, SV, SVout, I, _FP) :-
     reg_to_int_fs(AiStr, Ai),
     fresh_sv_fs(SV, SVout),
-    format("~wlet push_~w = pushBuilderIfActive ~w~n", [I, SVout, SV]),
+    format("~wlet push_~w = pushBuilderIfActive (clearPutTarget ~w ~w)~n", [I, SVout, Ai, SV]),
     format("~wlet ~w = { push_~w with WsBuilder = Some (BuildList (~w, [])) }~n",
            [I, SVout, SVout, Ai]).
 
