@@ -8,8 +8,8 @@ John asked both questions: why did structure push down sentences that were right
 
 1. **The structure rule was too strict.** None of the 19 good sentences it pushed down was backwards. In 13, the needed name or word stood somewhere else in the sentence.
 2. **The right words are strong evidence, and still wrong two times in three** among the sentences judged.
-3. **Attention mostly points at markers and punctuation.** What remains favours grammar partners and neighbours far more than chance would.
-4. **Attention finds what a pronoun means well above the nearest noun,** on 60 examples. That supports trying it as a ranking hint, with exact constraints beside it.
+3. **Attention mostly points at markers and punctuation.** What remains favours grammar partners and neighbours far more than an even pick would.
+4. **For 60 pronouns, attention picks the right noun three times as often as "take the nearest noun".** That makes it worth testing as a ranking hint, with exact constraints beside it, on fresh text that people have labelled.
 
 ## 1. The 19 good sentences
 
@@ -22,6 +22,8 @@ G2's rule compares who does what to whom with the query. It says *against* when 
 | **The relation is said another way** | 3 | Athletes "sign an NIL deal with Nike", where the rule wants Nike as the sponsor |
 | The sentence says the reverse | 0 | |
 
+Each pair's cause and reason are in [`run/why_demoted.jsonl`](../../prototypes/sentence_structure_test/run/why_demoted.jsonl). This is my diagnosis, not a set of checked labels.
+
 Three of the 13 also failed on status, so status played a part in 6 of the 19.
 
 **The flaw.** A role filled with words that don't mention the target was read as a contradiction. *The elections* doesn't say "not in West Africa". It says nothing about where. In Prolog terms the rule treated "not proved here" as "disproved".
@@ -31,8 +33,8 @@ Three of the 13 also failed on status, so status played a part in 6 of the 19.
 **Rules to try next [conjecture], on new sentences:**
 
 - **Promote only.** Treat every mismatch as unknown. This is the simplest, and it was already G2's leading idea.
-- **Rival only.** Say *against* only when a role names a known rival of the same kind, and the target stands in the opposite role. Two different countries clash. *The elections* and *Kenya* don't.
-- **Status is a separate answer.** *To monitor* gives a purpose. Whether a plan counts depends on the query, so it shouldn't decide the match.
+- **Lower for a rival.** Lower a sentence only when a role names a known rival of the same kind and the target stands in the opposite role. This is a hint for ranking and never an exact *against*. "India exports to the US" doesn't contradict "companies sell in India": both can be true, two countries can share a role, and one place can contain another. An exact *against* needs an explicit contradiction about the same event.
+- **Status is a separate answer.** *To monitor* gives a purpose. Whether a plan counts depends on the query, so report it beside the match. A plan is still not a fact.
 - **Look past the marked verb.** A name in another clause is a reason to say unknown.
 
 ## 2. How far the right words go
@@ -50,47 +52,66 @@ Most of the 178 are not reversals. The words are present and not tied together a
 
 ## 3. What attention links
 
-**Set-up.** BERT base (uncased) on 84 random Wikipedia paragraphs from RELEVER, 6,331 words. For each word in each of the 144 heads, take the one target with the most attention, then name the plainest reason. The scripts are in [`prototypes/attention_links/`](../../prototypes/attention_links/README.md).
+**Set-up.** BERT base (uncased) on 84 random Wikipedia paragraphs from RELEVER, 6,331 words. For each word in each of the 144 heads, take the one target with the most attention, then name the plainest reason. The rules are tried in a fixed order, and the first that fits wins: marker, itself, punctuation, grammar partner, same word, neighbour, same phrase, similar meaning, other. Both marker tokens count as one target. The scripts are in [`prototypes/attention_links/`](../../prototypes/attention_links/README.md).
 
 **About 70% of the strongest targets are not words:** 56% are BERT's own marker tokens and 14% are punctuation. Another 4% are the word itself. Clark et al. (2019) saw the same pull towards markers and punctuation, and suggest that a head looks at a marker when its job doesn't apply.
 
 The other 26% link two different words:
 
-| Reason, first that applies | Share of links | If targets were picked at random |
+| Reason, first that fits | Share of links | An even pick |
 |---|---|---|
 | **Grammar partner** (one governs the other) | 33% | 2.5% |
-| Other word, same sentence | 31% | 30% |
-| **Neighbour** | 14% | 1% |
-| Other word, another sentence | 11% | 62% |
-| Same phrase | 6% | 1.7% |
-| **Same word again** | 4% | 1.4% |
-| Similar meaning | 1.4% | 1.1% |
+| Other word, same sentence | 31% | 32% |
+| **Neighbour** | 14% | 1.1% |
+| Other word, another sentence | 11% | 60% |
+| Same phrase | 6% | 1.8% |
+| **Same word again** | 4% | 1.8% |
+| Similar meaning | 1.4% | 0.9% |
 
-So a good share has a plain reason, and roughly 40% has none that these rules can name. Some of that is reference, which no rule here covers. These examples are from head 10-2:
+*An even pick* chooses evenly among the other words, for exactly the word and head pairs that made a link. Heads and words are not independent of each other, so there is no significance claim here.
+
+So a good share has a plain reason, and roughly 40% is unexplained by these rules. That doesn't make it reference. Some of it is, as in these examples from head 10-2:
 
 - "**He** retired from teaching" → *Rabi*, from another sentence.
 - "damages, for **their** treatment of him" → *government*, and **him** → *Nada*.
 - "A **special** chair was named after him" → *Columbia*, from an earlier sentence. Nothing in the grammar says whose chair it was.
 
-The last kind is the most interesting for us. It is a guess that Prolog could test and never derive.
+The last kind is the most interesting for us. It is a guess that Prolog could test but not derive from grammar.
 
-### Who does the pronoun mean?
+### Letting attention tell Prolog where to look
 
-I took one random pronoun per paragraph and wrote down the right noun before looking at any score. 60 had a noun earlier in the paragraph to point to.
+John's idea: a rule for every grammar partner is hard to write, but attention could tell Prolog where to search for one **[proposed]**. It suits these sentences, because no template has to cover the whole sentence. G1's four templates read none of the 351 test sentences that had the right words.
+
+```prolog
+explained(S, A, B, Rule) :-
+    suggested(S, A, B, _Score),        % from attention, a hint only
+    small_rule(Rule, S, A, B).         % subject-verb, verb-object, owner-owned, same name, ...
+unexplained(S, A, B) :-
+    suggested(S, A, B, _),
+    \+ explained(S, A, B, _).
+```
+
+Each small rule reads a pair of words and exact facts about them, so the search is short. A pair that no rule explains is kept, and patterns that keep returning show which rule to write next. An explained pair says that a rule fits, not that attention was right about why. The facts themselves still need a parser or a tagger.
+
+### Which noun does the pronoun mean?
+
+I took one random pronoun per paragraph and wrote down the right nouns before looking at any score. 60 of the 84 had a labelled noun earlier in the paragraph. The other 24 and their reasons are in [`sample.json`](../../prototypes/attention_links/sample.json): mostly the person is named only in the title. One was my miss, and I left it out rather than add it after seeing scores.
+
+This picks one noun by its spelling. It is not full pronoun resolution: it doesn't check whole mentions, a repeated spelling can pass by luck, and an equally good noun that I didn't list counts as wrong.
 
 | Way to pick the noun | Right, of 60 |
 |---|---|
-| By chance | about 10 |
+| An even pick | about 9 |
 | Nearest noun | 12 |
 | Rollout (heads averaged, layers multiplied) | 14 |
 | First noun in the paragraph | 16 |
-| **Masking** each noun, largest change at the pronoun | 35 |
+| **Masking** one noun at a time, largest change at the pronoun | 35 |
 | **Head 5-4**, the one Clark et al. report | 35 |
 | **All heads, plain average** | 38 |
 
-- **A sum over products of heads did poorly here.** Rollout is a rough stand-in for John's sensitivity idea: it ignores the value matrices and mixes in all layers. Masking measures sensitivity more directly, and did as well as the published head.
+- **A sum over products of heads did poorly here.** Rollout is a rough stand-in for John's sensitivity idea: it ignores the value matrices and mixes in all layers. Masking measures sensitivity more directly, and did as well as the published head. It hid one noun here, not the whole phrase, which is what the [grammar proposal](BOUNDED_GRAMMAR_RELATIONS_PROPOSAL.md) plans.
 - **Another head, 10-2, got 52.** I found it by trying all 144 on these same pronouns, so the number is flattering. It needs new text before anyone relies on it.
-- **Exact constraints could remove a few misses.** Of the 25 that head 5-4 got wrong, 4 clash on a plain fact: *his* → *workers*, *its* → *companies*, *its* → *cars*, and *her* → *party*. Most of the others name a plausible rival, such as *Canada … it* → *India*. Constraints won't fix those.
+- **Constraints could catch a few misses.** Of the 25 that head 5-4 got wrong, 4 are possible clashes of number or type: *his* → *workers*, *its* → *companies*, *its* → *cars*, and *her* → *party*. Most of the others name a plausible rival, such as *Canada … it* → *India*. Constraints won't fix those. Number is a weak test in English, since *the company* can be *they*.
 - **One miss is arguable.** *His* → *performer* in "He is a regular cabaret performer" points to the same person. I left the labels as written.
 
 This is a different task from Clark et al.'s 65%, with other text and other candidates, so the numbers shouldn't be compared.
@@ -99,11 +120,11 @@ This is a different task from Clark et al.'s 65%, with other text and other cand
 
 | Lead | Next step, if wanted |
 |---|---|
-| Promote only, or *against* only for a rival | Lock both rules, then score them once on new sentences |
+| Promote only (simplest), or lower for a rival | Lock the rules, then score them once on new sentences |
 | Averaged heads, head 10-2 and masking as link scores | The planned mechanism test, on text with human-made labels, with the choice made on development text |
-| Links that no grammar rule explains | Read a sample by hand and see which could be written as Prolog conditions |
+| Attention as a pointer for small Prolog rules | Write five or so pair rules, count what they explain, and read the rest by hand |
 
-Nothing here supports a GPU version yet.
+Nothing here supports a GPU version yet, and nothing here shows that attention *explains* a link.
 
 **Limits.** One model, encyclopedia text, 60 pronouns, and one model family doing all the reading. The strongest target is a crude summary of a head, and a large attention weight doesn't prove that the model used the word.
 

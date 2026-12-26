@@ -4,7 +4,8 @@
     BERT_DIR=... python3 links.py kinds RELEVER_DIR        # every word, every head
     BERT_DIR=... python3 links.py pronouns RELEVER_DIR     # 60 pronouns labelled in sample.json
 
-An exploratory look at 84 paragraphs, not a planned test. Heads are numbered layer-head from 1, as in Clark et al.
+An exploratory look at 84 paragraphs, not a planned test. A pick is right when its spelling is on the list of right
+nouns, so this selects one noun token. It does not resolve whole mentions. Heads are numbered layer-head from 1, as in Clark et al.
 """
 import collections
 import glob
@@ -56,7 +57,7 @@ def rollout(attentions):
 
 
 def reason(doc, i, j):
-    """The first rule that explains a link from word i to word j. j == len(doc) is a marker token."""
+    """The first rule that fits a link from word i to word j, in this order. j == len(doc) is either marker token."""
     if j == len(doc):
         return 'marker'
     a, b = doc[i], doc[j]
@@ -97,7 +98,7 @@ def sample(relever):
 def _read(item):
     import spacy
 
-    import bert_numpy as bert
+    import bert
     global NLP
     if 'NLP' not in globals():
         NLP = spacy.load('en_core_web_md')
@@ -106,21 +107,27 @@ def _read(item):
 
 
 def kinds(item):
+    """Counts of what each head's strongest target is, and what an even pick would give for the same words.
+
+    An even pick chooses among the other words that are not punctuation. It is averaged over exactly the word and head
+    pairs whose strongest target was such a word, so both columns describe the same cases.
+    """
     doc, _, words, _, attention = _read(item)
-    seen, chance = collections.Counter(), collections.Counter()
-    looking = [i for i, t in enumerate(doc) if words[i] and not (t.is_punct or t.is_space)]
-    why = {i: [reason(doc, i, j) for j in range(len(doc) + 1)] for i in looking}
-    for i in looking:
-        chance.update(why[i])
-    for layer in attention:
-        best = by_word(layer[0].astype(float), words).argmax(-1)
-        for i in looking:
-            seen.update(why[i][j] for j in best[:, i])
-    return len(looking), seen, chance
+    usable = [i for i, t in enumerate(doc) if words[i] and not (t.is_punct or t.is_space)]
+    seen, even = collections.Counter(), collections.Counter()
+    best = np.concatenate([by_word(layer[0].astype(float), words).argmax(-1) for layer in attention])
+    for i in usable:
+        why = [reason(doc, i, j) for j in range(len(doc) + 1)]
+        got = collections.Counter(why[j] for j in best[:, i])
+        seen.update(got)
+        links, others = sum(v for k, v in got.items() if k not in NOT_LINKS), [j for j in usable if j != i]
+        for j in others:
+            even[why[j]] += links / len(others)
+    return len(usable), seen, even
 
 
 def pronoun(item):
-    import bert_numpy as bert
+    import bert
     doc, e, words, hidden, attention = _read(item)
     i, right = item['pronoun'], set(item['right'].split())
     name = [t.lower_.split('[')[0] for t in doc]                   # "Emirates[citation" is one token
@@ -149,23 +156,22 @@ def main(what, relever):
     with ProcessPoolExecutor(4) as pool:
         if what == 'kinds':
             out = list(pool.map(kinds, items))
-            seen, chance = (sum((r[k] for r in out), collections.Counter()) for k in (1, 2))
-            for c in (seen, chance):
-                c['links'] = sum(v for k, v in c.items() if k not in NOT_LINKS)
-            total = sum(v for k, v in seen.items() if k != 'links')
+            seen, even = (sum((r[k] for r in out), collections.Counter()) for k in (1, 2))
+            total, links = sum(seen.values()), sum(v for k, v in seen.items() if k not in NOT_LINKS)
+            assert np.isclose(sum(even.values()), links)
             print(f'{len(items)} paragraphs, {sum(r[0] for r in out)} words, 144 heads')
             for k in NOT_LINKS:
                 print(f'{k:24s}{seen[k] / total:6.1%} of strongest targets')
-            print(f"{'links':24s}{seen['links'] / total:6.1%}\nof the links:{'':20s}seen  by chance")
+            print(f"{'another word (a link)':24s}{links / total:6.1%}\nof the links:{'':20s}seen  even pick")
             for k, v in seen.most_common():
-                if k not in NOT_LINKS and k != 'links':
-                    print(f"  {k:24s}{v / seen['links']:9.1%}{chance[k] / chance['links']:9.1%}")
+                if k not in NOT_LINKS:
+                    print(f"  {k:24s}{v / links:9.1%}{even[k] / links:9.1%}")
         else:
             out = list(pool.map(pronoun, [r for r in items if 'right' in r]))
             for row, ok, _, _ in out:
                 print(json.dumps(row, ensure_ascii=False), 'head 5-4', 'right' if ok['head 5-4'] else 'WRONG')
             print(len(out), {k: sum(r[1][k] for r in out) for k in out[0][1]},
-                  f'chance {np.mean([r[2] for r in out]):.0%}')
+                  f'even pick {len(out) * np.mean([r[2] for r in out]):.1f}')
             heads = sum(r[3].astype(int) for r in out)
             top = np.argsort(-heads, axis=None, kind='stable')[:5]
             print('best heads, picked after the fact',

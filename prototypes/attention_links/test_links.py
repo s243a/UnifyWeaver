@@ -1,6 +1,8 @@
+import pickle
 import types
 
 import numpy as np
+import pytest
 
 from links import by_word, pieces, reason, rollout
 
@@ -41,3 +43,25 @@ def test_reasons():
     assert [reason(d, 0, j) for j in (0, 1, 4, 5, 8)] == ['itself', 'grammar partner', 'punctuation', 'same word again', 'marker']
     assert reason(d, 7, 3) == 'other, another sentence'
     assert reason(d, 1, 2) == 'neighbour'
+
+
+def test_weights_reader_refuses_code_and_bad_shapes(tmp_path):
+    torch = pytest.importorskip('torch')
+    import bert
+    file = tmp_path / 'w'
+    file.write_bytes(pickle.dumps(print))
+    with file.open('rb') as f, pytest.raises(ValueError, match='not allowed'):
+        bert._TensorsOnly(f).load()
+    raw = torch.arange(6.)
+    assert bert.tensor(raw, 0, (2, 3), (3, 1)).tolist() == [[0, 1, 2], [3, 4, 5]]
+    with pytest.raises(RuntimeError):
+        bert.tensor(raw, 1, (2, 3), (3, 1))
+
+
+def test_pinned_files_only(tmp_path, monkeypatch):
+    pytest.importorskip('torch')
+    import bert
+    (tmp_path / 'vocab.txt').write_text('x')
+    monkeypatch.setenv('BERT_DIR', str(tmp_path))
+    with pytest.raises(ValueError, match='pinned'):
+        bert.path('vocab.txt')

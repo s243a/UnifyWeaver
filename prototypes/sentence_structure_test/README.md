@@ -19,6 +19,7 @@ Inputs to [`G2_SENTENCE_STRUCTURE_TEST_PLAN.md`](../../docs/proposals/G2_SENTENC
 | `panel.py` | Which pairs are hard enough for a person |
 | `run/hashes.json` | Hashes of the frozen shortlists, roles, rankings, model labels and audit list |
 | `run/result.txt`, `run/per_query.json`, `run/person.jsonl` | The scores, per query too, and the person's 29 answers |
+| `run/why_demoted.jsonl` | Written after scoring: why each of 19 right sentences was called *against*, for [this note](../../docs/proposals/G2_WHY_AND_ATTENTION_LINKS.md) |
 | `test_arms.py` | Tests of the rule and the statistics |
 
 ```bash

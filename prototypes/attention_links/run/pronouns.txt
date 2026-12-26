@@ -58,5 +58,5 @@
 {"title": "Özdilek", "pronoun": "It", "right": "company özdilek holding", "picks": {"head 5-4": "company", "all heads, mean": "company", "masking": "özdilek", "rollout": "özdilek", "nearest noun": "linens", "first noun": "özdilek"}} head 5-4 right
 {"title": "Canada–India relations", "pronoun": "it", "right": "canada", "picks": {"head 5-4": "india", "all heads, mean": "canada", "masking": "canada", "rollout": "nijjar", "nearest noun": "canada", "first noun": "tensions"}} head 5-4 WRONG
 {"title": "Economic liberalization", "pronoun": "their", "right": "countries arabia emirates", "picks": {"head 5-4": "countries", "all heads, mean": "countries", "masking": "emirates", "rollout": "emirates", "nearest noun": "need", "first noun": "example"}} head 5-4 right
-60 {'head 5-4': 35, 'all heads, mean': 38, 'masking': 35, 'rollout': 14, 'nearest noun': 12, 'first noun': 16} chance 16%
+60 {'head 5-4': 35, 'all heads, mean': 38, 'masking': 35, 'rollout': 14, 'nearest noun': 12, 'first noun': 16} even pick 9.4
 best heads, picked after the fact [('10-2', 52), ('9-5', 47), ('9-11', 47), ('7-1', 44), ('7-11', 44)]
