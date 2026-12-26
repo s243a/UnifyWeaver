@@ -524,6 +524,9 @@ jobs:
           # Findall workload traces: the reference against SWI, and a dry run of
           # the packing comparison's GPU stage on CPU tensors (§10.7).
           python3 -m unittest tests/test_ptx_findall_trace.py -v
+          # Wikipedia category neighbours: lists of pairs on real links, on
+          # small graphs here (examples/ptx_category_neighbours).
+          python3 -m unittest tests/test_ptx_category_neighbours.py -v
           # The method policy's chain (§4): row kernel, then SWI.
           python3 -m unittest tests/test_ptx_method_policy.py -v
           # A group's shared prior launches (§12), and its GPU check on CPU tensors.

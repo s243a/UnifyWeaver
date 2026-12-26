@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 John William Creighton (@s243a)
+"""CPU checks for examples/ptx_category_neighbours: the Python reference, plain
+SWI, the oracle and the simulator agree on every row of small graphs, and the
+GPU stage runs dry on CPU tensors."""
+
+import contextlib
+import io
+import json
+import random
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "examples" / "ptx_category_neighbours"))
+
+import categories as C  # noqa: E402
+import run  # noqa: E402
+
+CAP = 3
+# d has a closest shared parent of CAP children, g .. j one of CAP + 1, b, c and e
+# one of 2; b and c share two; k's two parents tie; m is an only child twice; n is
+# p8's only child and shares p3b; r and p1 have no parent.
+SMALL = """b p2|c p2|d p3|e p3|f p3|g p4|h p4|i p4|j p4|k p5|k p6|l p5|q p6|m p1|m p7
+n p8|n p3b|o p3b|s p3b|b p3b2|c p3b2|p2 r|p3 r|p4 r|p5 r|p6 r|b p9|e p9"""
+
+
+def graph(text, name="small"):
+    ids, links = {}, []
+    for link in text.replace("\n", "|").split("|"):
+        c, p = link.split()
+        links.append((ids.setdefault(c, len(ids) + 1), ids.setdefault(p, len(ids) + 1)))
+    return C.Graph(name, list(ids), links)
+
+
+def random_graph(seed, n=14, links=30, hub=False):
+    """Random links; with ``hub`` most of them go to two parents."""
+    rng, seen = random.Random(seed), {}
+    while len(seen) < links:
+        c, p = rng.randint(1, n), rng.choice((1, 2)) if hub and rng.random() < 0.6 else rng.randint(1, n)
+        if c != p:
+            seen[c, p] = None
+    return C.Graph(f"random {seed}", [str(i) for i in range(1, n + 1)], list(seen))
+
+
+def every_row(g, pred):
+    xs = range(0, g.n + 2)                                # 0 and N + 1 are no categories
+    return [[x, y] for x in xs for y in xs] if pred.startswith("related") else [[x] for x in xs]
+
+
+class DataTest(unittest.TestCase):
+    def test_slices(self):
+        for name, cats, links, widest in (("wide_enwiki", 14368, 27860, 9), ("wide_simplewiki", 10396, 29818, 27)):
+            g = C.load(name)
+            self.assertEqual((g.n, len(g.links), g.max_parents), (cats, links, widest))
+            self.assertEqual(len(set(g.links)), links)                         # no repeated link
+            self.assertFalse([1 for c, p in g.links if c == p])
+
+    def test_shuffled_is_the_same_graph(self):
+        g = C.load("wide_enwiki")
+        h = C.shuffled(g)
+        self.assertEqual([(g.names[c - 1], g.names[p - 1]) for c, p in g.links],
+                         [(h.names[c - 1], h.names[p - 1]) for c, p in h.links])
+        a, b, to = C.Reference(g, 32), C.Reference(h, 32), {**h.relabel, 0: 0}
+        for x in range(1, g.n + 1, 7):
+            code, *flat = a.near3(x)
+            self.assertEqual([code] + [to[v] if i % 2 == 0 else v for i, v in enumerate(flat)],
+                             b.near3(to[x]))
+
+    def test_even_has_the_same_size(self):
+        g = C.load("wide_enwiki")
+        e = C.even(g, 32)
+        self.assertEqual((e.n, e.max_parents, max(e.size.values())), (g.n, 9, 32))
+        self.assertEqual((len(e.up), len(e.down)), (len(g.up), len(g.down)))
+        self.assertLess(len(e.links) - len(g.links), 9 + 32)
+        self.assertEqual(len(set(e.links)), len(e.links))
+
+    def test_known_answers(self):
+        g = graph(SMALL)
+        ref, i = C.Reference(g, CAP), {name: k for k, name in enumerate(g.names, 1)}
+        self.assertEqual(ref.near(i["b"]), [C.FOUND, i["c"], 2])
+        self.assertEqual(ref.near(i["d"]), [C.FOUND, i["e"], 3])               # CAP children
+        self.assertEqual(ref.near(i["g"]), [C.TOO_WIDE, 0, 4])                 # CAP + 1
+        self.assertEqual(ref.near(i["m"]), [C.NONE, 0, 0])                     # an only child
+        self.assertEqual(ref.near(i["r"]), [C.NONE, 0, 0])                     # no parent
+        self.assertEqual(ref.near(i["n"]), [C.FOUND, i["o"], 3])               # not p8's only child
+        self.assertEqual(ref.near(i["k"]), [C.FOUND, i["l"], 2])               # a tie: the first link
+        self.assertEqual(ref.related(i["b"], i["c"]), 5040)                    # two shared halves
+        self.assertEqual(ref.near3(i["d"]), [C.FOUND, i["e"], 1680, i["f"], 1680, 0, 0])
+        self.assertEqual(sum(C.coverage(g, CAP).values()), g.n)
+
+    def test_more_parents_than_places(self):
+        with self.assertRaises(ValueError):
+            graph("|".join(f"a p{i}" for i in range(C.PLACES + 1))).facts(CAP)
+
+
+@unittest.skipUnless(shutil.which("swipl"), "needs swipl")
+class ParityTest(unittest.TestCase):
+    """Every predicate on every row, unknown IDs included."""
+
+    def check(self, g, cap=CAP, preds=run.PREDS, oracle=True):
+        ref = C.Reference(g, cap)
+        low = run.lower(g, cap, preds)
+        for p in preds:
+            rows = every_row(g, p)
+            want = [run.expect(g, ref, p, r) for r in rows]
+            self.assertIn("rp", low[p], low[p])
+            results = [low[p]["rp"].run_cpu(rows)]
+            if oracle:
+                results.append(run.R.oracle([], p, low["facts"], rows, program_text=low["text"]))
+            for got in results:
+                for r, a, b in zip(rows, got, want):
+                    self.assertTrue(run.T.same(a, b), (g.name, p, r, a, b))
+            good = [r for r in rows if not run.bad_input(g, r)]
+            self.assertEqual(run.swi_all(g, cap, p, good)["answers"], [ref.want(p, r) for r in good], p)
+
+    def test_small(self):
+        self.check(graph(SMALL))
+
+    def test_even_and_hub_heavy(self):
+        # Under a cap of 8 there are third picks, and picks that a later one moves down.
+        for g in (random_graph(1), random_graph(2, hub=True)):
+            ref = C.Reference(g, 8)
+            self.assertTrue([1 for x in range(1, g.n + 1) if ref.near3(x)[5]], g.name)
+            self.check(g, cap=8, oracle=False)
+
+    def test_top_three_in_any_order(self):
+        # x shares its closest parent with a, b, c and d, and a further one of 6, 7
+        # and 8 children with a, b and c: whatever comes first, a, b, c are the three.
+        more = "|".join(f"{c} q{k}" for k, y in ((6, "a"), (7, "b"), (8, "c"))
+                        for c in ["x", y] + [f"f{k}{i}" for i in range(k - 2)])
+        for order in ("abcd", "dcba", "acbd", "bdca"):
+            g = graph("x p|" + "|".join(f"{y} p" for y in order) + "|" + more)
+            i = {name: k for k, name in enumerate(g.names, 1)}
+            want = [C.FOUND] + [v for y, k in (("a", 6), ("b", 7), ("c", 8))
+                                for v in (i[y], 5040 // 5 + 5040 // k)]
+            self.assertEqual(C.Reference(g, 5).near3(i["x"]), want)
+            rp = run.lower(g, 5, ["near3/8"])["near3/8"]["rp"]
+            self.assertEqual(rp.run_cpu([[i["x"]]]), [{"status": "ok", "bad": 0, "outputs": want}])
+
+    def test_pairs_of_forms_agree(self):
+        g = random_graph(3, n=20, links=45)
+        ref = C.Reference(g, 32)
+        for a, b in (("closest/3", "closest_agg/3"), ("near/4", "near_join/4")):
+            rows = [[x] for x in range(1, g.n + 1)]
+            low = run.lower(g, 32, [a, b])
+            self.assertEqual(low[a]["rp"].run_cpu(rows), low[b]["rp"].run_cpu(rows))
+        self.assertIn(C.FOUND, {ref.near(x)[0] for x in range(1, g.n + 1)})
+
+    def test_gpu_stage_dry(self):
+        if not run.R.HAVE_TORCH or run.R.torch.cuda.is_available():
+            self.skipTest("needs torch without CUDA")
+        g = graph(SMALL)
+        for group in (("related/3", "related_facts/3"), ("near/4", "near3/8")):
+            low = run.lower(g, CAP, group)
+            job = run.gpu_job(g, CAP, {p: low[p]["export"] for p in group}, [4], 1, 2)
+            with tempfile.NamedTemporaryFile("w", suffix=".json") as fh:
+                fh.write(json.dumps(job))
+                fh.flush()
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    run.child(fh.name)
+            res = json.loads(out.getvalue().split("RESULT ", 1)[1])
+            for p in group:
+                self.assertEqual((res[p]["wrong"], res[p]["rows"]), (0, len(job["every"])))
+                self.assertEqual(set(res[p]["ms"]["4"]), {"kernel", "op", "e2e"})
+            # The check is not blind: a wrong expected answer is seen.
+            job["want"][group[0]][0]["outputs"] = [12345] * 9
+            with tempfile.NamedTemporaryFile("w", suffix=".json") as fh:
+                fh.write(json.dumps(job))
+                fh.flush()
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    run.child(fh.name)
+            self.assertEqual(json.loads(out.getvalue().split("RESULT ", 1)[1])[group[0]]["wrong"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
