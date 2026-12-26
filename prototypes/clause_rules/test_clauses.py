@@ -30,3 +30,23 @@ def read():
 @pytest.mark.parametrize('text', CASES)
 def test_reading(read, text):
     assert read[text] == CASES[text]
+
+
+JOINED = {
+    'She ran home and won the prize.': ('She', 'won', 'prize'),
+    'The cat that chased the dog was old.': ('cat', 'chased', 'dog'),
+    'They met in the Camellia Bowl, which North Dakota State won.': ('State', 'won', 'Bowl'),
+    'The rule allows owners to sell cars.': ('owners', 'sell', 'cars'),
+    'The city wants to buy the plant.': ('city', 'buy', 'plant'),
+    'After finishing his tour, Dylan embarked on a voyage.': ('Dylan', 'finishing', 'tour'),
+    'The house was built in 1902 and opened by the mayor.': ('house', 'opened', 'mayor'),
+    'He said that the company was old.': ('company', 'was', 'old'),
+    'The report detailing the costs was old.': ('report', 'detailing', 'costs'),
+}
+
+
+def test_joined():
+    nlp = spacy.blank('en')
+    docs = [nlp(s) for s in JOINED]
+    for d, acts in zip(docs, check.prolog(docs, rules='all')):
+        assert JOINED[d.text] in [(d[s - 1].text, d[v - 1].text, d[o - 1].text if isinstance(o, int) else None) for _, v, s, o, _ in acts], d.text

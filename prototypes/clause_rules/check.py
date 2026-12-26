@@ -35,7 +35,7 @@ def token_uses(t, tags):
     return u
 
 
-def prolog(docs, tags=False, given=None):
+def prolog(docs, tags=False, given=None, rules='plain'):
     """Prolog's actions. given: {(sentence, place): {use: share}} takes the place of WordNet's shares."""
     def uses(k, t):
         u = token_uses(t, tags)
@@ -48,7 +48,7 @@ def prolog(docs, tags=False, given=None):
     def run(part):
         if not part:
             return []
-        r = subprocess.run(['swipl', '-q', '-g', 'main', '-t', 'halt', f'{HERE}/clauses.pl'], input='\n'.join(part) + '\n', capture_output=True, text=True, timeout=300)
+        r = subprocess.run(['swipl', '-q', '-g', 'main', '-t', 'halt', f'{HERE}/clauses.pl', '--', rules], input='\n'.join(part) + '\n', capture_output=True, text=True, timeout=300)
         assert not r.returncode and not r.stderr, r.stderr[:2000]
         return [json.loads(x) for x in r.stdout.splitlines()]
     out = [None] * len(lines)
