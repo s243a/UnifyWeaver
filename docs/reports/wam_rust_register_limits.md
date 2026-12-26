@@ -90,3 +90,4 @@ the compiler inlines work on both machines.
   `findall(f(X, _), (member(X, [1, 2]), call(q, X)), L)` the template's own
   variable lives in an X register across `call/2`, and `q/1` may overwrite it.
   The answer then holds a value of `q/1` in place of a fresh variable.
+  Fixed since: `wam_aggregate_template_liveness.md`.

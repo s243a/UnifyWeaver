@@ -42,10 +42,16 @@
 %% nested(+N, -T): a list of N compounds. `V = T` needs X(2*N + 1).
 nested(N, T) :- findall(f(I), between(1, N, I), T).
 
-%% template(+N, +X, -T): N compounds, each with a variable of its own.
-template(N, X, [X|T]) :-
+%% template(+N, +X, +Xs, -T, -G): N compounds, each with a variable of its
+%% own, and a goal that binds X to a member of Xs after it has built N // 3
+%% compounds. The clause then needs about X(5*N/3), next to 2*N scratch
+%% registers for the template: the template's variables are in Y registers,
+%% and the X registers are numbered above those.
+template(N, X, Xs, [X|T], (V = L, member(X, Xs), V = [_|_])) :-
     numlist(1, N, Is),
-    findall(f(I, _), member(I, Is), T).
+    findall(f(I, _), member(I, Is), T),
+    K is N // 3,
+    nested(K, L).
 
 %% wide(+N, -Args)
 wide(N, Args) :- numlist(1, N, Args).
@@ -57,8 +63,8 @@ wide(N, Args) :- numlist(1, N, Args).
 
 rl_program(fits, Name, Cs) :- rl_shape(49, Name, Cs).
 rl_program(fits, x100, [(x100(T) :- T = g(L))]) :- nested(49, L).
-rl_program(fits, tmpl_24, [(tmpl_24(R) :- findall(T, member(X, [1, 2]), R))]) :-
-    template(24, X, T).
+rl_program(fits, tmpl_24, [(tmpl_24(R) :- findall(T, G, R))]) :-
+    template(24, _, [1, 2], T, G).
 rl_program(fits, args_100, Cs) :- rl_args(100, args_100, Cs).
 % Between 100 and 200 arguments a clause fits while it leaves X1.. alone. The
 % first clause fails on its last argument, so the choice point must save them.
@@ -68,17 +74,17 @@ rl_program(fits, args_150, [(args_150(R) :- Q, R = second), Q1, Q]) :-
 rl_program(over, Name, Cs) :- rl_shape(50, Name, Cs).
 rl_program(over, Name, Cs) :- rl_shape(120, Name, Cs).
 rl_program(over, x500, [(x500(T) :- T = g(L))]) :- nested(249, L).
-% The template's scratch registers used to meet its variables here (N = 45),
-% or wrap round (N = 60).
-rl_program(over, Name, [(H :- findall(T, member(X, [1, 2]), R))]) :-
+% The template's scratch registers used to meet the clause's X registers here
+% (N = 45), or wrap round (N = 60).
+rl_program(over, Name, [(H :- findall(T, G, R))]) :-
     member(N, [30, 45, 60, 120]),
-    template(N, X, T),
+    template(N, _, [1, 2], T, G),
     atom_concat(tmpl_, N, Name),
     H =.. [Name, R].
-% X registers above X100 live over a negation that runs a large clause.
-rl_program(over, neg_120, [(neg_120(R) :- findall(T, (member(X, [1, 2]), \+ \+ neg_big(X)), R)),
+% The same, with a negation in the goal that runs another large clause.
+rl_program(over, neg_120, [(neg_120(R) :- findall(T, (G, \+ \+ neg_big(X)), R)),
                            (neg_big(X) :- X > 0, V = L, length(V, 120))]) :-
-    template(120, X, T),
+    template(120, X, [1, 2], T, G),
     nested(120, L).
 
 % findall/4, forall/2, bagof/3 and setof/3 called as goals exist on cells only
@@ -361,10 +367,10 @@ test(args_201, throws(error(representation_error(wam_rust_registers), _))) :-
 % Template scratch registers: left alone while they are clear of the
 % clause's registers, moved above them otherwise.
 test(scratch_unchanged, Wam == Wam0) :-
-    template(25, X, T), fit((rl_t(R) :- findall(T, member(X, [1]), R)), Wam0, Wam).
+    template(25, _, [1], T, G), fit((rl_t(R) :- findall(T, G, R)), Wam0, Wam).
 test(scratch_moved, [forall(member(N, [40, 60, 120])), true(Clash == [])]) :-
-    template(N, X, T),
-    fit((rl_t(R) :- findall(T, member(X, [1]), R)), Wam0, Wam),
+    template(N, _, [1], T, G),
+    fit((rl_t(R) :- findall(T, G, R)), Wam0, Wam),
     Wam \== Wam0,
     \+ sub_string(Wam, _, _, _, "_XT"),
     findall(V, ( set_variable(Wam, V), \+ set_variable(Wam0, V) ), Moved),
@@ -372,7 +378,7 @@ test(scratch_moved, [forall(member(N, [40, 60, 120])), true(Clash == [])]) :-
     findall(V, ( member(V, Set), string_concat(" ", V, S), string_concat(S, ",", S1),
                  sub_string(Wam0, _, _, _, S1) ), Clash).
 test(scratch_too_many, throws(error(representation_error(wam_rust_registers), _))) :-
-    template(170, X, T), fit((rl_t(R) :- findall(T, member(X, [1]), R)), _, _).
+    template(170, _, [1], T, G), fit((rl_t(R) :- findall(T, G, R)), _, _).
 
 % Atoms that read like registers are not registers.
 test(register_like_atoms, true(X < 100)) :-
