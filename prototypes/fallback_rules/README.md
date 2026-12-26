@@ -78,6 +78,21 @@ John's ideas, in order: when a subject is a pronoun, look at the subject of the 
 - One of 40 labels was dropped before any rule ran (*resident activities ... their*: the noun is a modifier, which no method offers), and one spelling was added (*dc-10s*).
 - The labels are Claude's and the paragraphs are all Wikipedia. The rules aren't joined to the search answers yet.
 
+### Attention and type together (`pronoun_both.py`)
+
+John: combine the two. Attention (head 10-2) picks the noun and the type checks it.
+
+| Right | 60 seen | 39 fresh |
+|---|---|---|
+| Attention alone | 52 | 36 |
+| The type may overrule it always | 49 | 33 |
+| The type may overrule it when no noun gets half of the attention | 53 | 36 |
+
+- **The type was wrong more often than attention.** It rejected attention's pick 13 times, and attention was right in 12 of them: spaCy called *Winsor* a place and *Eron* a company. The one real catch was *he* for *Austria*, where the skier was next.
+- **So the pronoun can correct the type.** *He* pointing at *Winsor* says that Winsor is a person. This is an idea and isn't built.
+- **How sure attention is tells when to trust it.** Adding up the mentions with the same spelling, a noun with at least 80% of the head's attention on nouns was right 33 of 34 times on the seen and 26 of 26 on the fresh. Below that it was 19 of 26 and 10 of 13.
+- The half and 80% marks were chosen after looking, so they need new pronouns.
+
 ## Kinds of common nouns (`word_types.py`, `context_types.py`)
 
 - **The word itself often says it** (John). WordNet files each meaning under person, place, time, group or thing. Of 1,777 common nouns in those paragraphs, 55% have one kind only, 15% have one for over 90% of uses, 26% are mixed and 4% aren't in WordNet.
@@ -157,6 +172,7 @@ export WNDB=...          # WordNet 3.0, the dict files
 python pronoun_look.py RELEVER_DIR ATTENTION_PICKS [LABELS]
 python pronoun_fill.py RELEVER_DIR [LABELS]
 python context_types.py
+python pronoun_both.py RELEVER_DIR [LABELS]
 S=../sentence_structure_test
 python from_spacy.py $S/words_test.json CAND_DIR JUDGE_KEY.json LABELS.jsonl OUT.jsonl run/qa_40.jsonl
 python shares.py run/searches_40.jsonl run/practice_12.jsonl
