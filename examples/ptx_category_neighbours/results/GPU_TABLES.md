@@ -4,6 +4,8 @@ GTX 1660 SUPER, driver 591.74, torch 2.13.0+cu130, commit 742670c8c, Dec 26
 2026 ([receipt](https://github.com/s243a/UnifyWeaver/pull/4639#issuecomment-8103528613)).
 Written by `run.py report` from [check_pc.jsonl](check_pc.jsonl) and
 [gpu.jsonl](gpu.jsonl). The first table is the same PC's CPU.
+"Kernel" is the op's launch wrapper on prepared inputs, by CUDA events, with
+its output buffers allocated inside.
 
 | data | links | predicate | IR ops | PTX instructions | lower s | wrong: SWI / oracle / simulator | SWI ms per 1,000 rows |
 |---|---|---|---:|---:|---:|---|---:|

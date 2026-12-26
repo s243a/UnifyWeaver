@@ -18,9 +18,10 @@ Physics: closest shared parent Categories_requiring_diffusion (624 children), ov
 ```
 
 **In short:** every answer is right, on the CPU and on a GTX 1660 SUPER. Lists
-make the kernels smaller and three to fourteen times faster. The GPU answers a
-big batch over a hundred times faster than SWI-Prolog, but preparing a kernel
-costs about as much as answering a million rows in Prolog.
+make the kernels smaller and three to fourteen times faster. Once a kernel is
+ready, the GPU answers a big batch an estimated hundred times faster or more than
+SWI-Prolog would by working each row out again, but preparing the kernel costs
+about as much as a million rows in Prolog.
 
 ## The question
 
@@ -79,9 +80,11 @@ answers.
 
 ## What it shows
 
-**The answers are right.** On the GPU no row was wrong in any of 25 runs: every
-category of each graph (a pair for each, for the two `related` forms), in the op's
-results and in the kernels' own buffers. On the CPU, every predicate on every category, 14,368 English
+**The answers are right.** On the GPU no row was wrong in any of 25 runs. For every
+category of each graph (a pair for each, for the two `related` forms), what the op
+returned equalled the reference, and so did the kernel's own status and, where
+there was an answer, its raw output columns. On the rows picked for their edges
+all four raw buffers equalled the simulator's. On the CPU, every predicate on every category, 14,368 English
 and 10,396 Simple English ones, gives in plain SWI-Prolog what a separate Python
 reference gives; so do the shuffled and even versions. Rows picked for their
 edges (most parents, no parent, an only child, ties, closest shared parents of
@@ -104,10 +107,11 @@ A row kernel has a slot for every answer the tables could give. The join needs
 parent picked from the list keeps its ID status and can be the next key. The
 join takes 25 s to compile for the GPU, the steps 0.4 s.
 
-**They are faster too.** Median kernel time in ms for 262,144 rows, English links
-(end to end in brackets, from rows on the host to results on the host):
+**They are faster too.** Median time in ms for 262,144 rows, English links: the
+launch on prepared inputs (CUDA events), and in brackets end to end, from rows on
+the host to results on the host:
 
-| | with lists | without, or as one join | kernel |
+| | with lists | without, or as one join | launch |
 |---|---:|---:|---:|
 | closest parent | 0.29 (2.4) | 1.57 (3.8) | 5.3 times |
 | related | 0.45 (2.5) | 1.40 (3.6) | 3.1 times |
@@ -119,37 +123,41 @@ the trip there and back, about 1 ms, is nearly all of the time. Prolog on
 the CPU sees it the other way round in one case: `related_facts/3` is quicker
 there than `related/3`, 1.5 against 2.6 ms per 1,000 rows.
 
-**The links' shape hardly matters; the width does.** The same kernels on the
-shuffled and the even links take within 15% of the time on the real ones, but
-for `near/4`, which is 23% slower on shuffled links and 12% on even ones. The
-earlier made-up tables agree with that: this fold over pairs took 1.8 and 2.0 ms on
-their 32 slots (`nearest`, note §10.9), and takes 1.7 on the 27 slots of Simple
-English and 0.29 on the 9 of English. So made-up tables were a fair guide to
-time at a given width. What they didn't show is where a real width comes from.
+**In these graphs the width told more about the time than the links' shape.** At
+the same width, the even links take within 15% of the time on the real ones, and
+the shuffled ones too, but for `near/4`, which is 23% slower. The earlier made-up
+tables fit in: this fold over pairs took 1.8 and 2.0 ms on their 32 slots
+(`nearest`, note §10.9), and takes 1.7 on the 27 slots of Simple English and 0.29
+on the 9 of English. This is no general rule: how a table lies in memory can
+matter much more in a large batch on a wide table (#4626). What the made-up
+tables didn't show is where a real width comes from.
 
 **One category sets the width for all.** In Simple English,
 `September_11_attacks` has 27 parents and no other category has over 13. Every
 kernel is 27 wide for it: `related/3` is 3,367 ops, and 903 without that
 category's links. `near3/8` is refused there.
 
-**When the GPU pays.** On the same PC, SWI-Prolog on one core against the GPU end
-to end, and the time to prepare the kernel (lowering, writing the PTX and
-compiling it):
+**When the GPU could pay.** On the same PC, SWI-Prolog on one core against the GPU
+end to end, and the time to prepare the kernel (lowering, writing the PTX and
+compiling it). These are estimates: SWI answered 14,368 rows, and its times are
+scaled up from those.
 
-| English links | SWI, 262,144 rows (scaled) | GPU, 262,144 rows | to prepare | pays after |
+| English links | SWI, 262,144 rows (scaled) | GPU, 262,144 rows | to prepare | even after about |
 |---|---:|---:|---:|---:|
 | `closest/3` | 0.49 s | 2.4 ms | 2.6 s | 1.4 million rows |
 | `related/3` | 0.69 s | 2.5 ms | 2.5 s | 0.9 million |
 | `near/4` | 0.95 s | 5.3 ms | 4.0 s | 1.1 million |
 | `near3/8` | 3.9 s | 28.7 ms | 15 s | 1.0 million |
 
-SWI's times are scaled from the 14,368 categories it answered, without loading the
-facts. All of them once, for `near3/8`, take Prolog 0.21 s: it only visits the
-links that are there, where a kernel has a slot for every link there could be.
-So one pass over this graph is Prolog's, and the kernel is for asking about it
-some seventy times over, as a training loop does, or for a far bigger graph with the
-same widths. The preparation includes the facts, so it is paid again when they
-change.
+That is 137 to 273 times the throughput once the kernel is ready, against Prolog
+working every row out again. But all the categories once, for `near3/8`, take
+Prolog 0.21 s: it only visits the links that are there, where a kernel has a slot
+for every link there could be. One pass over this graph is Prolog's. And the big
+batch asks about the same 14,368 categories many times; while the links stay as
+they are, a CPU could keep the answers and look them up. So the kernel is for work
+whose rows or scores keep changing, and a larger graph of the same width, which
+should suit it better, was not measured. The preparation includes the facts, so
+it is paid again when they change.
 
 **Two things not explained.** `closest_agg/3` takes 12.8 ms on the Simple English
 links against 1.6 on the English ones, eight times as long for three times
@@ -209,7 +217,8 @@ four buffers must equal the simulator's. A wrong row, a missing one or a bad
 exit fails the run, and nothing is timed after a wrong row. Then it times three
 things, the two predicates of a pair in turn:
 
-- *kernel:* the launch alone, on prepared inputs;
+- *kernel:* the op's launch wrapper on prepared inputs, by CUDA events. It
+  allocates the output buffers, so this is a little more than the kernel;
 - *op:* `RowPredicateOp` on rows already on the GPU, so also its input checks,
   its allocations and putting the result together;
 - *end to end:* from rows on the host to results on the host.
