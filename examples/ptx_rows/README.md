@@ -198,16 +198,21 @@ list over a wide table, or with nearly every slot in use, the older form
 (`"list_pack": "select", "list_reads": "all"`) can be faster: benchmark it.
 `RowPredicate.head_values` reads a row's columns back as a list.
 
-A list can also be used in the row (notes §10.8, §10.9), and then needs no
+A list can also be used in the row (notes §10.8 to §10.10), and then needs no
 declaration. Its elements may be flat terms, such as a neighbour with its
 distance: `length/2`, `nth0/3` and `nth1/3` read it, and `foldl/4` goes
-through it.
+through it. `member/2` tries its items: each of them inside `findall/3` or
+`aggregate_all/3`, or up to the first that fits under `once/1`, `\+` or a
+condition. `memberchk/2` takes the first match.
 
 ```prolog
 nearest(X, Y, D) :-
     findall(Y1-D1, hop(X, Y1, D1), L), nth0(0, L, Y0-D0), foldl(closer, L, Y0-D0, Y-D).
 closer(Y-D, _-D0, Y-D) :- D < D0.
 closer(_-D, Y0-D0, Y0-D0) :- D >= D0.
+
+first_far(X, Y) :-
+    findall(Y1-D1, hop(X, Y1, D1), L), once(( member(Y-D, L), D > 3 )).
 ```
 
 As a head output, a list of pairs is its length and a block of `M` columns for

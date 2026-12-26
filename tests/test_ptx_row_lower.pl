@@ -652,6 +652,27 @@ test(list_read_ops) :-
     length(Uses, 3),
     forall(member(Op, Uses), ( Op.op == boolean, Op.expr.op == and )).
 
+% Note section 10.10: one test an item for a filter's count, whose goal has
+% the item's value and its existence in one op; a list inside the other's is
+% gone over for each of its items, and counted against max_items(N).
+test(list_items_ops) :-
+    Rows = [r(1, 5), r(1, 0), r(1, 5), r(2, 7)],
+    Head = [(:- ptx_id_domain(2)), (:- ptx_table(r/2, [max_answers(3)])),
+            (:- mode(rn(+, +, -))), (:- ptx_id_inputs(rn/3, [1]))],
+    append(Head, [(rn(X, I, N) :- findall(Z, r(X, Z), L), aggregate_all(count, member(I, L), N))], P),
+    ptx_row_lower(rn/3, P, Rows, [], E),
+    findall(Op, ( member(Op, E.case.ops), sub_term(T, Op), T == in_2 ), Uses),
+    length(Uses, 3).
+
+test(list_items_past_limit,
+     [error(ptx_row_refused(list_items_past_limit(16, max_items(15))), _)]) :-
+    P = [(:- ptx_id_domain(2)), (:- ptx_table(r/2, [max_answers(3)])),
+         (:- mode(rn(+, -))), (:- ptx_id_inputs(rn/2, [1])),
+         (rn(X, N) :- findall(Z, r(X, Z), L),
+                      aggregate_all(count, ( member(A, L), member(B, L), A < B ), N))],
+    ptx_row_lower(rn/2, P, [r(1, 5)], [max_items(16)], _),
+    ptx_row_lower(rn/2, P, [r(1, 5)], [max_items(15)], _).
+
 % Note section 10.9: one store per pair, both fields under one guard, and the
 % second block of columns after the first.
 test(list_store_pairs) :-
