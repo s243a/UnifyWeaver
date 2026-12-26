@@ -141,23 +141,29 @@ ct_default_target(elixir).
 %% Directories created by the real-adapter exit-status tests.
 :- dynamic ct_contract_dir/1.
 
-% arg_share / stale_arg — literal arg/3 lowers to `arg N, Src, Dest`.
+% arg_share / stale_arg / arg_live / arg_part — literal arg/3 lowers to `arg N, Src, Dest`.
 % The backends below do not translate that instruction yet, and only
 % that build error is an expected failure.
 % elixir: untranslated `arg` throws unsupported_instruction_tokens at build.
 ct_xfail(elixir, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(elixir, stale_arg, build_error(unsupported_instruction(arg))).
+ct_xfail(elixir, arg_live, build_error(unsupported_instruction(arg))).
+ct_xfail(elixir, arg_part, build_error(unsupported_instruction(arg))).
 % Scala: literal `arg 1, Y1, X5` has no parser clause. It used to
 % become Raw("arg 1 Y1 X5"), which the runtime fails. The build now
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode
 % is an expected failure.
 ct_xfail(scala, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(scala, stale_arg, build_error(unsupported_instruction(arg))).
+ct_xfail(scala, arg_live, build_error(unsupported_instruction(arg))).
+ct_xfail(scala, arg_part, build_error(unsupported_instruction(arg))).
 % wat: literal `arg N, Src, Dest` has no parser clause. The build
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode
 % is an expected failure.
 ct_xfail(wat, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(wat, stale_arg, build_error(unsupported_instruction(arg))).
+ct_xfail(wat, arg_live, build_error(unsupported_instruction(arg))).
+ct_xfail(wat, arg_part, build_error(unsupported_instruction(arg))).
 % findall_share: the collected V-V pair does not satisfy A == B,
 % and the alias-group pair does not either.
 ct_xfail(c, findall_share).
@@ -204,11 +210,6 @@ ct_xfail(haskell, share_eq).
 % false. That is a query mismatch, which is what ct_xfail/2 tolerates.
 % The runtime is left unchanged.
 %
-% arg_share: arg_share_ok/1([ok]) expected true, got false. The goal is
-% `X = f(Y), arg(1, X, A), A == Y`. The compiler log classified
-% arg_share_ok/1 as fact_only=false, first_arg=all_ground, and the
-% project was emit_mode=interpreter (interpreted=2, lowered=0).
-%
 % findall_fresh: findall_share_distinct/1([ok]) expected true, got
 % false. findall of the two review_two/2 answers must keep each pair
 % aliased and the two answers distinct (`P \== R`). findall_share's
@@ -217,11 +218,6 @@ ct_xfail(haskell, share_eq).
 %
 % nan_ident: cnan_ident/1([ok]) expected true, got false. The goal is
 % `X is nan, X == X`. Classified fact_only=false, first_arg=all_ground.
-ct_xfail(haskell, arg_share).
-% stale_arg: not run locally (no GHC). Haskell's Arg step compares a
-% bound Dest with == rather than unifying it, so bound_same may differ.
-% The entry only tolerates a wrong answer, never a crash.
-ct_xfail(haskell, stale_arg).
 ct_xfail(haskell, findall_fresh).
 ct_xfail(haskell, nan_ident).
 
@@ -418,6 +414,11 @@ ct_xfail(haskell, nan_ident).
 %     (Scala/R/Lua shape) unblocks all three builtins lowers; =/2 already
 %     delegated to step via emit_one_fs(builtin_call). No remaining
 %     fsharp / fsharp_functions ct_xfail or ct_skip.
+%   - arg_part: F#'s Arg step compares a bound result with the argument
+%     instead of unifying them (measured 2026-12-25, dotnet 8.0.134).
+%     run_wam_fsharp_tests.pl runs it.
+ct_xfail(fsharp, arg_part).
+ct_xfail(fsharp_functions, arg_part).
 
 %  ---------------------------------------------------------------
 %  Head-shape programs (wide / nested / emptylist, added 2026-08-06)

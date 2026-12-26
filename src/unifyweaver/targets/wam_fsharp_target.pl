@@ -2828,34 +2828,24 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
             match mElem with
             | None -> None
             | Some elem_ ->
-                // Mirror Haskell semantics: if aReg is uninitialized (the
-                // -1 sentinel via getReg = None), insert directly; if it
-                // dereferences to Unbound, also unify by binding; otherwise
-                // require structural equality.
-                if aReg < 0 || aReg >= s.WsRegs.Length then None
-                else
-                    let regSlot = s.WsRegs.[aReg]
-                    match regSlot with
-                    | Unbound -1 ->
-                        // Sentinel = uninitialized — just write the value.
-                        let r = Array.copy s.WsRegs
-                        r.[aReg] <- elem_
-                        Some { s with WsPC = s.WsPC + 1; WsRegs = r }
-                    | _ ->
-                        let dv = derefVar s.WsBindings regSlot
-                        match dv with
-                        | Unbound vid ->
-                            let r = Array.copy s.WsRegs
-                            r.[aReg] <- elem_
-                            Some { s with
-                                     WsPC       = s.WsPC + 1
-                                     WsRegs     = r
-                                     WsBindings = Map.add vid elem_ s.WsBindings
-                                     WsTrail    = { TrailVarId = vid; TrailOldVal = Map.tryFind vid s.WsBindings } :: s.WsTrail
-                                     WsTrailLen = s.WsTrailLen + 1 }
-                        | existing when existing = elem_ ->
-                            Some { s with WsPC = s.WsPC + 1 }
-                        | _ -> None
+                // Mirror Haskell semantics: if aReg is uninitialized (getReg
+                // = None), insert directly; if it dereferences to Unbound,
+                // also unify by binding; otherwise require structural
+                // equality. aReg can be a Y register, so write with putReg.
+                match getReg aReg s with
+                | None ->
+                    let s0 = putReg aReg elem_ s
+                    Some { s0 with WsPC = s.WsPC + 1 }
+                | Some (Unbound vid) ->
+                    let s0 = putReg aReg elem_ s
+                    Some { s0 with
+                             WsPC       = s.WsPC + 1
+                             WsBindings = Map.add vid elem_ s.WsBindings
+                             WsTrail    = { TrailVarId = vid; TrailOldVal = Map.tryFind vid s.WsBindings } :: s.WsTrail
+                             WsTrailLen = s.WsTrailLen + 1 }
+                | Some existing when existing = elem_ ->
+                    Some { s with WsPC = s.WsPC + 1 }
+                | _ -> None
         | None -> None
     | Arg (_, _, _) -> None
 
