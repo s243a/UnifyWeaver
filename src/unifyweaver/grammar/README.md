@@ -141,8 +141,8 @@ print(G.show(texts, answers)[0])                             # result(complete, 
 
 1. **The rules are split into cases at compile time.** `sentence(passive(...))` shares a number between the noun phrase and *was* or *were*. That becomes a singular case and a plural case. The compiler finds the cases by running the rules over word classes, not words.
 2. **Going forward, the chart counts.** It has one number for each phrase and each stretch of words. Each is computed once and shared. There are two charts, one for interpretations and one for derivations, because *the dog chased the sheep* has 1 and 2.
-3. **Going back, it picks parse K.** From the whole sentence down to the words, each choice takes the side that K falls in, using the counts already there. The order is G1's, so K = 0 is `h1`.
-4. **All parses** take a second launch, with one row for each further parse. `enumerate` does that on the device.
+3. **Going back, it picks parse K.** From the whole sentence down to the words, each choice takes the side that K falls in, using the counts already there. K counts along the chart, which need not be G1's order: the decoder puts the parses in that order, and fails if one is missing or comes twice.
+4. **All parses** take a second launch, with one row for each further parse. `enumerate` does that on the device, and raises an error rather than give a list cut short.
 
 A parse number outside the range gives `pattern` 0 and zero tags, and the sentence's own answer stands.
 
@@ -150,8 +150,21 @@ A parse number outside the range gives `pattern` 0 and zero tags, and the senten
 
 **Size.** In Circuit IR operations: 3,811 for the counts and 5,370 with parse K. The four patterns alone take 1,203 and 2,847; the rest is recognising the refused constructions.
 
-**What it refuses to compile** (`domain_error(chart_grammar, Reason)`): a rule that looks at the word itself or ties two words together, two rules that build the same tree, a tree that hides a phrase or a word's position, recursion in the tree, a test it doesn't know, and any grammar or word table whose counts could pass 2^24, where float32 stops being exact.
+**What it refuses to compile** (`domain_error(chart_grammar, Reason)`): a rule that looks at the word itself or ties two words together, two rules that build the same tree, two trees that the numbers couldn't tell apart, a tree that hides a phrase or a word's position, recursion in the tree, any test but `agrees/3` and `member`, and any grammar or word table whose counts could pass 2^24, where float32 stops being exact.
 
-**What the tests compare**, whole results each time: the 102 fixtures, the 42,214 brute-force sentences, 25,319 with every noun phrase shape or spliced from two sentences, 12,960 where a word can be singular, plural and mass at once (up to 64 parses and 1,728 derivations), and 3,000 with words that stop a sentence. Then odd parse numbers and lengths, junk after the end, and planted mistakes, which must be caught.
+**What the tests compare**, whole results each time:
+
+| Sentences | Number |
+|---|---|
+| G1's fixtures and brute-force sentences | 42,316 |
+| Every noun phrase shape, and splices of two sentences | 25,319 |
+| Every fourth shape with each word in turn made wrong, using words of one or two classes | 43,107 |
+| Words with four classes each, up to 16 parses | 20,000 |
+| Words that are singular, plural and mass at once, up to 64 parses and 1,728 derivations | 12,960 |
+| Unknown, broken or too many words | 3,000 |
+
+Then odd parse numbers and lengths, junk after the end, and wrong answers and launches, which the checks must notice.
+
+**How good are the tests?** One wrong number planted at random in the kernel is noticed 21 times out of 24. In a one-off run it was 72 of 80. Of the 8 missed, 4 can't change an answer (three double a term that is only compared with 0, one compares two positions that are never equal). Two were noticed by a longer list of sentences. The last two are in the arithmetic of the parse number, and no sentence was found that shows them.
 
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.

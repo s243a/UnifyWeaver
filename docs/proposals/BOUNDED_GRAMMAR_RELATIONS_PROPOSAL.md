@@ -296,7 +296,7 @@ G2 was inconclusive, so it gives no reason to put a parser on the GPU for search
 | Plan | Built | Why |
 |---|---|---|
 | Parse count and a joint count for a queried event | Interpretations, derivations and parse number K | A demonstration needs the parses. The joint count belongs to the filter, G5 |
-| Rebuild parses on a debug path | The kernel returns parse K, in G1's order | Every parse can then be held against G1 |
+| Rebuild parses on a debug path | The kernel returns parse K, counted along the chart | Every parse can then be held against G1 |
 | One chart, counts of derivations | Two charts, one for each of G1's counts | They differ: *the dog chased the sheep* is 1 and 2 |
 | Compare ways A, B, C and D | Way C only | Still open. This isn't the comparison in 5.2 |
 
@@ -306,7 +306,7 @@ G2 was inconclusive, so it gives no reason to put a parser on the GPU for search
 
 **Size.** 3,811 ops for the counts and 5,370 with parse K, against 599 for the probe in 5.1, which had three patterns and no refused constructions. Four patterns alone take 1,203 and 2,847.
 
-**Checked so far, on the CPU only.** 83,595 sentences give G1's whole result on the PTX simulator. The GPU check, `examples/ptx_rows/gpu_check_grammar.py`, repeats that on the card. It then records for both kernels, at the default JIT level and level 1: cold load, host memory, registers, local memory per thread, kernel time, transfers and warm end-to-end time, for one parse and for all of them. The target of 5 seconds and 2 GB in 5.2 is recorded beside them. **No GPU number exists yet.**
+**Checked so far, on the CPU only.** 146,702 sentences give G1's whole result on the PTX simulator. The GPU check, `examples/ptx_rows/gpu_check_grammar.py`, repeats that on the card. It then records for both kernels, at the default JIT level and level 1: cold load, host memory, registers, local memory per thread, kernel time, transfers and warm end-to-end time, for one parse and for all of them. The target of 5 seconds and 2 GB in 5.2 is recorded beside them. **No GPU number exists yet.**
 
 ## 6. Steps G2 and G4: from structure to a better list
 

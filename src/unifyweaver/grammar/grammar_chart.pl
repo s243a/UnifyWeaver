@@ -464,8 +464,11 @@ add_up(Alts, V) :- findall(V1, member(go(V1, _, _, _), Alts), Vs), total(Vs, V).
 % own parses, from 0, and Place is where the cell sits in the tree. Rank and
 % Place are 0 when Active is 0, unless they are constants.
 %
-% At most one path reaches a cell for one parse: two uses of the same phrase
-% over the same words would have to lie inside each other.
+% At most one path reaches a cell for one parse. Two uses of the same phrase
+% over the same words would have to lie inside each other, and recursion in the
+% tree is refused. Over no words they could lie side by side, so the way down
+% stops at a phrase over no words: it has nothing to tag, and one parse only
+% (check_trees_tell_apart/1).
 % ---------------------------------------------------------------------------
 
 follow(Root, Total, Pattern, Tags) :-
@@ -559,11 +562,12 @@ follow_one(go(_, _, First, Last), A, R, P) :-
     ;   First = at(K1, I1, J1), Last = at(K2, I2, J2, _),
         cell(count, K1, I1, J1, V1), cell(count, K2, I2, J2, V2),
         split_rank(R, V1, V2, R1, R2),
-        assertz(path(K1, I1, J1, A, R1, P)),
+        ( I1 == J1 -> true ; assertz(path(K1, I1, J1, A, R1, P)) ),
         follow_side(Last, A, R2, P)
     ).
 
 follow_side(at(_, _, _, hidden), _, _, _) :- !.
+follow_side(at(_, I, I, _), _, _, _) :- !.
 follow_side(at(K, I, J, Offset), A, R, P) :-
     (   Offset =:= 0 -> P1 = P
     ;   number(P) -> P1 is P + Offset
@@ -855,7 +859,12 @@ encode_input(L, Numbers, Input, Code) :-
 %  up to the number of trees (or the largest K that may be asked for). An
 %  answer is the list of outputs. Results are terms as parse_sentence/3 gives
 %  them, built from the kernel's numbers and the word table alone: no rule is
-%  run. An answer that is no tree of the grammar raises an error.
+%  run.
+%
+%  K counts along the chart, which is not G1's order of parses. So the trees
+%  are put in G1's order here. Nothing else is mended: an error is raised if a
+%  tree comes twice, if the answers for one sentence differ in more than their
+%  parse, if a number is left over, or if an answer is no tree of the grammar.
 grammar_chart_decode(Inputs, Options, Rows, Results) :-
     word_rows(Options, Lexicon),
     option(extra_words(Extra), Options, []),
@@ -864,25 +873,37 @@ grammar_chart_decode(Inputs, Options, Rows, Results) :-
 decode_input(Lexicon, Extra, Input, Rows, Result) :-
     read_input(Input, Read),
     (   Read = stop(Status, Detail)
-    ->  Result = result(Status, Detail, none, [])
+    ->  must_equal(Rows, []),
+        Result = result(Status, Detail, none, [])
     ;   Read = tokens(Tokens),
-        Rows = [[Code, Position, Found, Derivations, Refused | _] | _],
-        status_code(Kind, Code),
-        decode_status(Kind, Position, Found, Refused, Tokens, Extra, Status, Detail),
+        maplist(split_answer, Rows, Heads, Parses0),
+        sort(Heads, Head),
+        must_equal(one_sentence(Head), one_sentence([_])),
+        Head = [[Code, Position, Found, Derivations, Refused]],
+        (   status_code(Kind, Code),
+            decode_status(Kind, Position, Found, Refused, Tokens, Extra, Status, Detail)
+        ->  true
+        ;   throw(error(grammar_chart_answer(status(Code, Position, Refused), none), _))
+        ),
+        setting(max_rank, MaxRank),
+        length(Rows, Asked),
+        Want is max(1, min(Found, MaxRank)),
+        must_equal(Asked, Want),
+        (   Found =:= 0
+        ->  Parses0 = [Zeros], forall(member(Z, Zeros), must_equal(Z, 0)), Trees = []
+        ;   ( Found =< MaxRank -> true ; refuse(more_trees_than(MaxRank)) ),
+            maplist(decode_tree(Lexicon, Tokens), Parses0, Trees)
+        ),
         (   stopped(Kind)
         ->  must_equal(counts(Found, Derivations, Refused), counts(0, 0, 0)),
             Result = result(Status, Detail, none, [])
-        ;   length(Rows, Asked),
-            setting(max_rank, MaxRank),
-            Want is max(1, min(Found, MaxRank)),
-            must_equal(Asked, Want),
-            findall(Tree, ( Found > 0, member([_, _, _, _, _, Pattern | Tags], Rows),
-                            decode_tree(Lexicon, Pattern, Tags, Tree) ), Trees),
+        ;   must_equal(Position, 0),
+            ( memberchk(Kind, [complete, no_parse]) -> must_equal(Refused, 0) ; true ),
             canonical_trees(Trees, Distinct),
             length(Distinct, Different),
+            must_equal(Different, Found),
             setting(max_parses, Max),
             Kept is min(Max, Found),
-            ( Found =< MaxRank -> must_equal(Different, Found) ; refuse(more_trees_than(MaxRank)) ),
             length(First, Kept),
             append(First, _, Distinct),
             numbered_parses(First, Parses),
@@ -890,8 +911,11 @@ decode_input(Lexicon, Extra, Input, Rows, Result) :-
         )
     ).
 
+split_answer([Code, Position, Found, Derivations, Refused | Parse],
+             [Code, Position, Found, Derivations, Refused], Parse).
+
 must_equal(Got, Want) :-
-    ( Got == Want -> true ; throw(error(grammar_chart_answer(Got, Want), _)) ).
+    ( subsumes_term(Want, Got) -> true ; throw(error(grammar_chart_answer(Got, Want), _)) ).
 
 stopped(Kind) :-
     memberchk(Kind, [malformed, incomplete(length), invalid_candidate, oov, incomplete(cap(classes))]).
@@ -911,18 +935,23 @@ decode_status(Kind, Position, _, _, Tokens, Extra, Status, Detail) :-
     nth0(Position, Tokens, Token),
     classify([Token], Extra, Classified),
     check_words(Classified, stop(Status, Detail)),
-    ( Kind = incomplete(cap(_)) -> Status = incomplete(cap) ; functor(Status, Name, _), functor(Kind, Name, _) ).
+    (   Kind = incomplete(cap(_)) -> Status = incomplete(cap)
+    ;   functor(Status, Name, _), functor(Kind, Name, _)
+    ).
 
-% decode_tree(+Lexicon, +Pattern, +Tags, -Tree): Pattern is the clause of
+% decode_tree(+Lexicon, +Tokens, +Answer, -Tree): Pattern is the clause of
 % sentence//1, and each tag says where in the tree a word goes and which row
-% of the word table it uses.
-decode_tree(Lexicon, Pattern, Tags, Tree) :-
+% of the word table it uses. Every tag must be used, and be about its word.
+decode_tree(Lexicon, Tokens, [Pattern | Tags], Tree) :-
     tag_base(Base),
     findall(word(Place, I, W, Class),
             ( nth0(I, Tags, Tag), Tag =\= 0,
               Place is Tag // Base, Row is Tag mod Base,
-              nth1(Row, Lexicon, lex(W, Class)) ), Words),
-    (   build_tree(sentence/1, Pattern, 0, Words, Head), Head = sentence(Tree), ground(Tree)
+              (   nth0(I, Tokens, token(_, W, _)), nth1(Row, Lexicon, lex(W, Class)) -> true
+              ;   throw(error(grammar_chart_answer(Pattern, Tags), _))
+              ) ), Words),
+    (   findall(Head, build_tree(sentence/1, Pattern, 0, Words, Head), [sentence(Tree)]),
+        ground(Tree)
     ->  true
     ;   throw(error(grammar_chart_answer(Pattern, Tags), _))
     ).
@@ -953,4 +982,11 @@ build_part(child(Y, Goal), Low, Words0, Words) :-
     partition([word(P, _, _, _)]>>( P > Low, P =< High ), Words0, Mine, Words),
     clause_rule(Y, C, _, _),
     build_tree(Y, C, Low, Mine, Head),
-    shown_parts_agree(Y, Goal, Head).
+    shown_parts_agree(Y, Goal, Head),
+    spelled_out_parts_agree(Goal, Head).
+
+% A feature that the rule spells out, such as `past`. One that is left open is
+% not looked at: for a word that is both singular and plural in one tree, the
+% kernel names the first such row.
+spelled_out_parts_agree(Goal, Head) :-
+    forall(( arg(K, Goal, G), atomic(G), arg(K, Head, H) ), \+ G \= H).

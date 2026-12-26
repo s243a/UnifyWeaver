@@ -11,30 +11,43 @@ Run on a CUDA machine with swipl, from the repo root:
 The question: does one launch of the compiled grammar give SWI-Prolog's exact
 answer for every sentence? Checks, stopping at the first that fails:
 
-1. every answer: G1's 102 fixtures, its 42,214 brute-force sentences and
-   about 41,000 others, each parse of each ambiguous sentence included. The
-   decoded results must equal ``parse_sentence/3``'s whole terms;
+1. every answer: G1's 102 fixtures, its 42,214 brute-force sentences and about
+   104,000 others, each parse of each ambiguous sentence included. The decoded
+   results must equal ``parse_sentence/3``'s whole terms. These launches go
+   straight to the kernel, into buffers filled with junk. Its status, its
+   check result and its error value must be clean for every row, every output
+   must be a whole number before it is cast, and nothing may be written past
+   the last row;
 2. the kernel that only counts gives the same status and counts;
 3. rows at the edges (parse numbers past the last parse, negative and huge
-   ones, lengths outside 0 to 16, junk words after the end), launched twice
-   into output buffers full of junk, against the simulator bit for bit; and
-   word numbers that are no word;
-4. every parse in two launches, with the parse numbers made on the card;
-5. a warmed call runs with no host sync.
+   ones, lengths outside 0 to 16, junk words after the end), against the
+   simulator bit for bit, twice into the same buffers; and the PyTorch op,
+   which adds the check for word numbers that are no word;
+4. every parse in two launches, with the parse numbers made on the card, and
+   an error in place of a list cut short;
+5. a warmed call of the op runs with no host sync. (Asking for every parse
+   does sync: the host has to know how many there are.)
 
 Then the costs, for each kernel (counts only; counts and parse number K) at
 the driver's default JIT level and at level 1, each in a process of its own
-with ``CUDA_CACHE_DISABLE=1``. Each process first repeats check 3's rows, so a
-kernel is timed only if it is right:
+with ``CUDA_CACHE_DISABLE=1``. Each process first repeats check 3 and 4's
+rows, so a kernel is timed only if it is right:
 
 * the cold load (the driver's compile), the process's peak host memory, the
   kernel's registers and local memory per thread;
 * at 1, 1,024, 16,384 and 262,144 sentences, medians of 7 rounds after 1 s of
-  untimed work: the kernel and the whole op by CUDA events, the upload, the
-  download, and the warm call from host array to host array;
+  untimed work: the kernel into buffers it already has, and the whole op with
+  its checks and buffers, by CUDA events; the upload, the download, and the
+  warm call from host array to host array;
 * the same for every parse of every sentence, on the usual mix and on
-  ambiguous sentences only;
-* PyTorch's peak memory, and what the card reports in use.
+  ambiguous sentences only. This can be many more rows than sentences, so the
+  number is printed;
+* PyTorch's peak memory, and what the card reports in use (by anything).
+
+A process that runs out of time or memory is reported as stopped, with no
+time for it. ``receipt.json`` has the hashes of the PTX and of the compiled
+case, the JIT level, the driver, what the batches were made of and every
+number.
 
 SWI's time for the same sentences on one core is printed for scale. It isn't
 a race: SWI also splits the text and builds the whole result, and the
@@ -48,6 +61,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures as cf
+import hashlib
 import json
 import os
 import resource
@@ -66,11 +80,15 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
 from wam_circuit_py import grammar_chart as G  # noqa: E402
+from wam_circuit_py.ptx_codegen import NO_VIOLATION, ROW_OK  # noqa: E402
 from wam_circuit_py.ptx_rows import RowPredicateOp  # noqa: E402
 
 KERNELS = {"counts only": "[parse(false)]", "counts and parse K": "[]"}
 BATCHES = (1, 1024, 16384, 262144)
 ROUNDS = 7
+JUNK = 7e9
+PAST = 64                       # rows kept after the last one, to see a stray write
+MOST_PARSES = 2_000_000         # more further parses than this are not launched
 
 
 class Wrong(Exception):
@@ -90,10 +108,56 @@ def same(got, want, what) -> None:
                          f"{got[rows[:1]].tolist()} != {want[rows[:1]].tolist()}")
 
 
+class Raw:
+    """The kernel straight into its own buffers, and everything it writes
+    looked at. ``raw(rows)`` answers as ``GrammarChart.run_cpu`` does."""
+
+    def __init__(self, chart, dev, kernel=None, most=65536):
+        self.dev, self.most = dev, most
+        self.rp = chart.rp
+        self.kernel = kernel or chart.op._kernel(dev)
+        self.tables = chart.op._tables_on(dev)
+        n = most + PAST
+        self.out = torch.empty((n, len(self.rp.kernel_outputs)), dtype=torch.float32, device=dev)
+        self.status = torch.empty((n,), dtype=torch.int32, device=dev)
+        self.viol = torch.empty((n,), dtype=torch.int32, device=dev)
+        self.bad = torch.empty((n,), dtype=torch.float64, device=dev)
+
+    def launch(self, x):
+        """Queue one launch on the current stream."""
+        stream = torch.cuda.current_stream(self.dev).cuda_stream if self.dev.type == "cuda" else 0
+        self.kernel.launch(x, self.out, self.status, self.viol, self.bad, self.tables, len(x),
+                           stream)
+
+    def __call__(self, rows, junk=True):
+        outs = []
+        for at in range(0, len(rows), self.most):
+            x = torch.tensor(np.asarray(rows[at:at + self.most]), device=self.dev).to(torch.float32)
+            n = len(x)
+            buffers = (self.out, self.status, self.viol, self.bad)
+            if junk:
+                for b in buffers:
+                    b.fill_(-5 if b.dtype == torch.int32 else JUNK)
+            tails = [b[n:n + PAST].clone() for b in buffers]
+            self.launch(x)
+            out, status, viol, bad = (b[:n].cpu().numpy() for b in buffers)
+            need(all(torch.equal(b[n:n + PAST], t) for b, t in zip(buffers, tails)),
+                 "written past the last row")
+            need((status == ROW_OK).all(), "a row's status is not ok")
+            need((viol.view(np.uint32) == NO_VIOLATION).all(), "a row failed one of its checks")
+            need((bad == 0).all(), "a row's error value is not 0")
+            out = G.whole_numbers(out)
+            need((out[:, -1] == 0).all(), "a row is bad")
+            outs.append(out[:, :-1])
+        out = np.concatenate(outs) if outs else np.zeros((0, len(self.rp.kernel_outputs) - 1), np.int64)
+        return out, np.zeros(len(out), np.int64), np.zeros(len(out), np.int64)
+
+
 # -- the checks ------------------------------------------------------------
 def every_answer(run_of, sets):
-    """Check 1 and 2. Returns the report and the encoded sentences."""
-    report, plain = {}, []
+    """Check 1 and 2. Returns the report, and for the ordinary word table the
+    encoded sentences, their texts and SWI's seconds."""
+    report, plain, texts, swi = {}, [], [], 0.0
     for name, groups in sets.items():
         done = {"sentences": 0, "parses": 0, "swi_seconds": 0.0, "statuses": {}}
         for options, inputs in groups:
@@ -120,10 +184,12 @@ def every_answer(run_of, sets):
                     done["statuses"][s] = done["statuses"].get(s, 0) + n
             if options == "[]" and name != "fixtures":
                 plain.append(first)
+                texts.extend(inputs)
+                swi += sum(p["swi_seconds"] for p in parts)
         report[name] = done
         print(f"  {name}: {done['sentences']} sentences, {done['parses']} parses, all as SWI's",
               flush=True)
-    return report, np.concatenate(plain)
+    return report, np.concatenate(plain), texts, swi
 
 
 def edge_rows(chart, first, count):
@@ -149,33 +215,18 @@ def edge_rows(chart, first, count):
     return r.permutation(np.concatenate(parts))
 
 
-def raw_launch(op, rows, dev):
-    """The kernel alone, twice, into buffers that hold junk, the second time
-    with the rows in the other order. Returns the first launch's outputs."""
-    x = torch.tensor(rows, device=dev).to(torch.float32)
-    n = len(rows)
-    out = torch.full((n, len(op.rp.kernel_outputs)), 7e9, dtype=torch.float32, device=dev)
-    status = torch.full((n,), -5, dtype=torch.int32, device=dev)
-    viol = torch.full((n,), -5, dtype=torch.int32, device=dev)
-    bad = torch.full((n,), 7e9, dtype=torch.float64, device=dev)
-    seen = []
-    for turn in (x, x.flip(0).contiguous()):
-        op._kernel(dev).launch(turn, out, status, viol, bad, op._tables_on(dev), n,
-                               torch.cuda.current_stream(dev).cuda_stream)
-        seen.append((out.cpu().numpy().copy(), status.cpu().numpy().copy()))
-    same(seen[1][0][::-1], seen[0][0], "second launch into the same buffers")
-    need(not seen[0][1].any() and not seen[1][1].any(), "raw launch: a row is not ok")
-    need(not seen[0][0][:, -1].any(), "raw launch: a row is bad")
-    return seen[0][0][:, :-1].astype(np.int64)
-
-
-def edges(chart, rows, dev):
-    want, bad, status = chart.run_cpu(rows)
-    need(not bad.any() and not status.any(), "edge rows: not all good")
+def edges(chart, rows, want, dev):
+    """Check 3 on rows that are all good, then on word numbers that aren't."""
     if dev.type == "cuda":
-        same(raw_launch(chart.op, rows, dev), want, "edge rows")
+        raw = Raw(chart, dev, most=len(rows))
+        same(raw(rows)[0], want, "edge rows")
+        same(raw(rows[::-1].copy(), junk=False)[0][::-1], want, "edge rows, same buffers again")
+        some = slice(None)
     else:
-        same(chart.run_torch(dev)(rows[:6])[0], want[:6], "edge rows")
+        some = slice(6)
+    got = chart.run_torch(dev)(rows[some])
+    same(got[0], want[some], "edge rows through the op")
+    need(not got[1].any() and not got[2].any(), "edge rows through the op: not all good")
     wrong = rows[:4].copy()
     wrong[range(4), [2, 9, 17, 5]] = [0, 129, -7, 2 ** 40]
     got = chart.run_torch(dev)(wrong)
@@ -199,6 +250,16 @@ def two_launches(chart, rows, dev):
     keys = np.concatenate([np.stack([sentence, *more[:, 5:].T], axis=1),
                            np.stack([np.arange(len(rows)), *first[:, 5:].T], axis=1)[trees > 0]])
     need(len(np.unique(keys, axis=0)) == len(keys), "every parse: a parse comes twice")
+    if trees.max() > 1:
+        most, chart.max_rank = chart.max_rank, int(trees.max()) - 1
+        try:
+            chart.enumerate(torch.tensor(rows, device=dev))
+        except ValueError:
+            pass
+        else:
+            raise Wrong("every parse: a list cut short was not reported")
+        finally:
+            chart.max_rank = most
     return len(more)
 
 
@@ -267,6 +328,10 @@ def in_use(dev):
     return total - free
 
 
+def sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def child(args) -> int:
     dev = torch.device(args.device)
     work = np.load(args.work)
@@ -275,7 +340,8 @@ def child(args) -> int:
     op = chart._op = RowPredicateOp(chart.export, jit_opt_level=level)
     rounds, warm = (ROUNDS, 1.0) if dev.type == "cuda" else (1, 0.0)
     report = {"level": args.level, "ops": len(chart.export["case"]["ops"]),
-              "ptx_bytes": len(chart.ptx)}
+              "ptx_bytes": len(chart.ptx), "ptx_sha256": sha(chart.ptx),
+              "case_sha256": sha(json.dumps(chart.export["case"], sort_keys=True))}
 
     def host_mib():
         return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
@@ -292,8 +358,10 @@ def child(args) -> int:
         for name, a in (("registers", attr.CU_FUNC_ATTRIBUTE_NUM_REGS),
                         ("local_bytes_per_thread", attr.CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES)):
             report[name] = int(kernel._check(kernel.cu.cuFuncGetAttribute(a, kernel.fn)))
-        same(raw_launch(op, work["edge"], dev), work[f"want_{args.which}"], "edge rows")
-        report["card_mib_kernel_and_first_launch"] = round((in_use(dev) - used) / 2 ** 20)
+        edges(chart, work["edge"], work[f"want_{args.which}"], dev)
+        if "pattern" in chart.names:
+            two_launches(chart, work["mix"], dev)
+        report["card_mib_after_checks"] = round((in_use(dev) - used) / 2 ** 20)
     report["batches"] = {}
     for name in (("mix", "ambiguous") if "pattern" in chart.names else ("mix",)):
         pool = work[name]
@@ -303,29 +371,34 @@ def child(args) -> int:
             rows = np.resize(pool, (n, pool.shape[1]))
             host = torch.from_numpy(rows)
             x = host.to(dev)
-            xf = x.to(torch.float32)
             out = op(x)[0]
-            steps = {
-                "kernel": (device_ms, lambda: op._launch(xf)),
-                "op": (device_ms, lambda: op(x)),
+            steps = {"op": (device_ms, lambda: op(x))}
+            if dev.type == "cuda":
+                xf, raw = x.to(torch.float32), Raw(chart, dev, most=n)
+                steps["kernel"] = (device_ms, lambda: raw.launch(xf))
+            steps.update({
                 "upload": (host_ms, lambda: host.to(dev)),
                 "download": (host_ms, lambda: out.cpu()),
                 "host to host": (host_ms, lambda: op(host.to(dev))[0].cpu()),
-            }
+            })
+            cell = {}
             if "pattern" in chart.names:
+                cell["further_parses"] = int((out[:, 2] - 1).clamp(min=0).sum())
+            if cell.get("further_parses", MOST_PARSES + 1) <= MOST_PARSES:
                 steps["every parse, on the device"] = (host_ms, lambda: chart.enumerate(x))
                 steps["every parse, host to host"] = (
                     host_ms, lambda: [t.cpu() for t in chart.enumerate(host.to(dev))])
             if dev.type == "cuda":
                 torch.cuda.reset_peak_memory_stats(dev)
-            cell = {"ms": median_of(steps, dev, rounds, warm)}
-            if "pattern" in chart.names:
-                cell["further_parses"] = len(chart.enumerate(x)[1])
+            try:
+                cell["ms"] = median_of(steps, dev, rounds, warm)
+            except torch.cuda.OutOfMemoryError as e:
+                cell.update(ms={}, stopped=str(e)[:200])
             if dev.type == "cuda":
                 cell["torch_peak_mib"] = round(torch.cuda.max_memory_allocated(dev) / 2 ** 20, 1)
                 cell["card_mib_in_use"] = round(in_use(dev) / 2 ** 20)
             report["batches"][f"{name} {n}"] = cell
-            del x, xf, out, steps
+            x = xf = raw = out = steps = None
     print(json.dumps(report))
     return 0
 
@@ -337,12 +410,17 @@ def costs(charts, work_file, out, dev, batches):
         export = out / f"{which.replace(' ', '_')}.json"
         export.write_text(json.dumps(chart.export))
         for level in ("default", "1") if dev.type == "cuda" else ("default",):
-            done = subprocess.run(
-                [sys.executable, str(Path(__file__).resolve()), "--child", "--which",
-                 which.replace(" ", "_"), "--level", level, "--device", str(dev), "--work",
-                 str(work_file), "--export", str(export), "--batches", *map(str, batches)],
-                capture_output=True, text=True, cwd=str(REPO_ROOT), timeout=1200,
-                env=dict(os.environ, CUDA_CACHE_DISABLE="1"))
+            try:
+                done = subprocess.run(
+                    [sys.executable, str(Path(__file__).resolve()), "--child", "--which",
+                     which.replace(" ", "_"), "--level", level, "--device", str(dev), "--work",
+                     str(work_file), "--export", str(export), "--batches", *map(str, batches)],
+                    capture_output=True, text=True, cwd=str(REPO_ROOT), timeout=900,
+                    env=dict(os.environ, CUDA_CACHE_DISABLE="1"))
+            except subprocess.TimeoutExpired:
+                report.append({"kernel": which, "level": level, "stopped": "after 900 s"})
+                print(f"  {which}, JIT level {level}: stopped after 900 s", flush=True)
+                continue
             need(done.returncode == 0,
                  f"{which}, JIT level {level}: {(done.stderr or done.stdout)[-1500:]}")
             r = dict(json.loads(done.stdout.splitlines()[-1]), kernel=which)
@@ -352,9 +430,10 @@ def costs(charts, work_file, out, dev, batches):
                      f", cold load {r['cold_load_s']} s, host peak "
                      f"{r['host_peak_mib']['after']} MiB ({r['host_peak_mib']['before']} before), "
                      f"{r['registers']} registers, {r['local_bytes_per_thread']} local bytes, "
-                     f"{r['card_mib_kernel_and_first_launch']} MiB on the card"))
+                     f"{r['card_mib_after_checks']} MiB on the card"))
             for name, cell in r["batches"].items():
-                print(f"    {name}: " + ", ".join(f"{k} {v[0]}" for k, v in cell["ms"].items())
+                print(f"    {name}: " + (f"stopped: {cell['stopped']}; " if "stopped" in cell else "")
+                      + ", ".join(f"{k} {v[0]}" for k, v in cell["ms"].items())
                       + " ms" + (f"; {cell['further_parses']} further parses"
                                  if "further_parses" in cell else "")
                       + (f"; peak {cell['torch_peak_mib']} MiB" if "torch_peak_mib" in cell
@@ -406,7 +485,7 @@ def main() -> int:
             capture_output=True, text=True).stdout.strip()
 
     def run_of(chart):
-        return chart.run_cpu if args.cpu else chart.run_torch(dev)
+        return chart.run_cpu if args.cpu else Raw(chart, dev)
 
     try:
         sets = T.input_sets(T.load_cases())
@@ -414,7 +493,7 @@ def main() -> int:
             sets = thinned(sets, 40)
         charts = {which: G.GrammarChart(options=options) for which, options in KERNELS.items()}
         full = charts["counts and parse K"]
-        answers, plain = every_answer(run_of, sets)
+        answers, plain, texts, swi_s = every_answer(run_of, sets)
         receipt["answers"] = answers
         print("PASS 1 and 2 every answer; the counting kernel agrees", flush=True)
 
@@ -422,8 +501,11 @@ def main() -> int:
         mix = plain[order]
         trees = full.run_cpu(mix)[0][:, 2]
         edge = edge_rows(full, mix, 40 if args.cpu else 400)
-        for chart in charts.values():
-            edges(chart, edge, dev)
+        wants = {}
+        for which, chart in charts.items():
+            wants[which], bad, status = chart.run_cpu(edge)
+            need(not bad.any() and not status.any(), "edge rows: not all good")
+            edges(chart, edge, wants[which], dev)
         print(f"PASS 3 {len(edge)} edge rows"
               + ("" if args.cpu else ", twice into buffers full of junk"), flush=True)
         few = mix[np.flatnonzero(trees > 1)[:2]] if args.cpu else mix
@@ -436,22 +518,29 @@ def main() -> int:
             print("PASS 5 no host sync", flush=True)
         receipt["checks"] = {"edge_rows": len(edge), "further_parses": further}
 
-        texts = [t for name, groups in sets.items() for o, i in groups
-                 if o == "[]" and name != "fixtures" for t in i]
         t0 = time.perf_counter()
         G.encode(texts)
         encode_s = time.perf_counter() - t0
-        swi_s = sum(answers[k]["swi_seconds"] for k in ("brute force", "shapes and splices"))
         receipt["swi"] = {"sentences": len(texts), "parse_cpu_s": swi_s, "encode_s": encode_s}
         print(f"  SWI on one core: {len(texts)} sentences in {swi_s:.2f} s of CPU time; "
               f"splitting and numbering their words for the kernel took {encode_s:.2f} s")
         work = out / "work.npz"
         np.savez(work, mix=mix, ambiguous=mix[trees > 1], edge=edge,
-                 **{f"want_{which.replace(' ', '_')}": chart.run_cpu(edge)[0]
-                    for which, chart in charts.items()})
+                 **{f"want_{which.replace(' ', '_')}": w for which, w in wants.items()})
+        full_out = full.run_cpu(mix)[0]
+        names = {code: name for name, code in full.export["statuses"]}
+        receipt["batches_are_made_of"] = {
+            "mix": "the sentences of the ordinary word table in random order, repeated or cut "
+                   "to the size", "ambiguous": "those with more than one parse",
+            "sentences": len(mix), "ambiguous_sentences": int((trees > 1).sum()),
+            "parses": int(trees.sum()), "most_parses": int(trees.max()),
+            "statuses": {names[int(c)]: int(n) for c, n in
+                         zip(*np.unique(full_out[:, 0], return_counts=True))},
+            "lengths": {int(c): int(n) for c, n in
+                        zip(*np.unique(mix[:, 1], return_counts=True))}}
         receipt["costs"] = costs(charts, work, out, dev, (1, 3) if args.cpu else BATCHES)
         receipt["verdict"] = "PASS"
-    except Wrong as e:
+    except (Wrong, ValueError, RuntimeError) as e:
         receipt["failure"] = str(e)
         print(f"FAIL {e}")
     finally:

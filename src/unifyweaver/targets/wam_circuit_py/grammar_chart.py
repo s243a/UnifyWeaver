@@ -48,6 +48,15 @@ def _swipl(command: str, request: Mapping[str, Any]) -> Dict[str, Any]:
     return json.loads(done.stdout)
 
 
+def whole_numbers(out: Any) -> np.ndarray:
+    """A kernel's float outputs as integers. Raises if one isn't whole, which
+    a plain cast would hide."""
+    out = np.asarray(out)
+    if not (np.isfinite(out) & (out == np.trunc(out))).all():
+        raise ValueError("the kernel gave a number that is not whole")
+    return out.astype(np.int64)
+
+
 def quoted(sentence: str) -> str:
     """A sentence as the text of a Prolog string."""
     return json.dumps(sentence, ensure_ascii=False)
@@ -121,7 +130,8 @@ class GrammarChart:
             out, status, _viol = simulate_rows(
                 self.rp.prog, inputs=self.rp.kernel_inputs, rows=rows[at:at + chunk],
                 outputs=self.rp.kernel_outputs, init=self.rp.init, tables=self.rp.host_tables)
-            outs.append(out[:, :-1].astype(np.int64))
+            out[status != ROW_OK] = 0
+            outs.append(whole_numbers(out[:, :-1]))
             stats.append(status)
         out = np.concatenate(outs) if outs else np.zeros((0, len(self.names)), np.int64)
         status = np.concatenate(stats) if stats else np.zeros(0, np.int32)
@@ -160,7 +170,8 @@ class GrammarChart:
     def parse_all(self, codes: Sequence[Optional[Sequence[int]]],
                   run: Optional[Callable[..., Any]] = None) -> List[Optional[List[List[int]]]]:
         """Every parse of every input: its answers for K = 0, 1, ...  Raises
-        if the kernel reports a row as bad or not ok."""
+        if the kernel reports a row as bad or not ok, or if a sentence has
+        more parses than can be asked for (``max_rank``)."""
         run = run or self.run_cpu
         kept, first = self.rows(codes)
         out, bad, status = run(first)
@@ -168,7 +179,8 @@ class GrammarChart:
         answers: List[Optional[List[List[int]]]] = [None] * len(codes)
         for j, i in enumerate(kept):
             answers[i] = [out[j].tolist()]
-        trees = np.minimum(out[:, self.names.index("trees")], self.max_rank)
+        trees = out[:, self.names.index("trees")]
+        self._not_too_many(int(trees.max(initial=0)))
         more = np.repeat(np.arange(len(kept)), np.maximum(trees - 1, 0))
         if "pattern" in self.names and len(more):
             again = first[more].copy()
@@ -185,20 +197,37 @@ class GrammarChart:
         """Every parse of ``[batch, 2 + max_words]`` rows with K = 0, on
         ``x``'s device: ``(first, sentence, k, more)``. ``first`` is each
         sentence's answer; ``more`` holds one answer for every further parse,
-        all from one launch, with its sentence and parse number. Reads one
-        number back, how many there are. Rows are taken to be good ones
-        (``encode``'s): ``bad`` and ``status`` are not looked at."""
+        all from one launch, with its sentence and parse number.
+
+        Complete or an error: like ``parse_all`` it raises if a row is bad or
+        not ok, or if a sentence has more than ``max_rank`` parses. It reads
+        back those checks and the number of further parses, so it syncs with
+        the host (``op`` doesn't)."""
         import torch
 
-        first = self.op(x)[0]
-        extra = first[:, self.names.index("trees")].clamp(max=self.max_rank) - 1
-        extra = extra.clamp(min=0).to(torch.int64)
+        first, bad, status = self.op(x)
+        trees = first[:, self.names.index("trees")].to(torch.int64)
+        wrong = ((bad != 0) | (status != ROW_OK)).any()
+        most = trees.max() if len(x) else trees.sum()
+        wrong, most = torch.stack([wrong.to(torch.int64), most]).tolist()
+        if wrong:
+            self._all_ok(bad.cpu().numpy(), status.cpu().numpy())
+        self._not_too_many(most)
+        extra = (trees - 1).clamp(min=0)
         sentence = torch.repeat_interleave(torch.arange(len(x), device=x.device), extra)
         starts = torch.cumsum(extra, 0) - extra
         k = torch.arange(len(sentence), device=x.device) - starts[sentence] + 1
         again = x[sentence]
         again[:, 0] = k
-        return first, sentence, k, self.op(again)[0]
+        more, bad, status = self.op(again)
+        if bool(((bad != 0) | (status != ROW_OK)).any()):
+            self._all_ok(bad.cpu().numpy(), status.cpu().numpy())
+        return first, sentence, k, more
+
+    def _not_too_many(self, trees: int) -> None:
+        if trees > self.max_rank:
+            raise ValueError(f"a sentence has {trees} parses, and parse numbers stop at "
+                             f"{self.max_rank}: lower with a larger max_rank")
 
     @staticmethod
     def _all_ok(bad: np.ndarray, status: np.ndarray) -> None:

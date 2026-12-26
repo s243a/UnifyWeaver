@@ -8,17 +8,19 @@
 %   swipl tests/grammar_chart_cases.pl > cases.json
 %
 %   {"fixtures": [{"id": .., "input": .., "options": ..}, ...],
-%    "sentences": [..], "shapes": [..], "with_new_words": [..], "new_words": ".."}
+%    "sentences": [..], "shapes": [..], "with_new_words": [..], "new_words": "..",
+%    "classes": [..], "word_classes": [[word, class], ..]}
 %
 % Inputs and options are Prolog terms, as text. `sentences` are the ones the
 % brute-force parser settles: every one of up to 5 words over two small
 % vocabularies, and 3,000 random ones. `shapes` has every pattern and refused
 % construction with every choice of determiner or none and number of adjectives
 % (300 choices where there are more), so that long phrases late in a sentence
-% occur too. `with_new_words` are random sentences
-% whose words are partly replaced by a word that is broken, unknown or over
-% the class limit, some of them too long; `new_words` is the options text that
-% defines those words.
+% occur too. `with_new_words` are random sentences whose words are partly
+% replaced by a word that is broken, unknown or over the class limit, some of
+% them too long; `new_words` is the options text that defines those words.
+% `classes` are the shapes a word class may have, with LEMMA for the dictionary
+% form, and `word_classes` says which of them each word of the table has.
 
 :- use_module(library(http/json)).
 :- consult(test_bounded_grammar).
@@ -45,9 +47,17 @@ write_cases :-
     set_random(seed(5)),
     maplist(spoil, Random, Spoilt0),
     maplist(sentence_text, Spoilt0, Spoilt),
-    json_write_dict(user_output, _{fixtures:Fixtures, sentences:Sentences, shapes:Shapes,
+    findall(T, class_text(T, _), Classes),
+    findall([Word, T], ( lex(Word, Class), class_text(T, Shape), \+ Shape \= Class ), WordClasses),
+    json_write_dict(user_output, _{classes:Classes, word_classes:WordClasses,
+                                   fixtures:Fixtures, sentences:Sentences, shapes:Shapes,
                                    with_new_words:Spoilt, new_words:NewWords}, [width(0)]),
     nl.
+
+class_text(Text, Shape) :-
+    bounded_lexicon:class_shape(Shape, Lemmas),
+    \+ \+ ( maplist(=('LEMMA'), Lemmas), format(string(T), "~w", [Shape]), nb_setval(class_text, T) ),
+    nb_getval(class_text, Text).
 
 text(Term, Text) :- format(string(Text), "~q", [Term]).
 

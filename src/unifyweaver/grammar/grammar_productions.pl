@@ -113,7 +113,7 @@ items(Body, _) --> { var(Body) }, !, { refuse(variable_body) }.
 items((A, B), NTs) --> !, items(A, NTs), items(B, NTs).
 items([], _) --> !, [].
 items({Test}, _) --> !,
-    { known_test(Test) -> true ; refuse(test(Test)) },
+    { known_test(Test), \+ own_test(Test) -> true ; refuse(test(Test)) },
     [test(Test)].
 items(word(I, W, C), _) --> !, [leaf(I, W, C)].
 items(Goal, NTs) -->
@@ -121,10 +121,22 @@ items(Goal, NTs) -->
     [child(N/A, Goal)].
 items(Goal, _) --> { refuse(body(Goal)) }.
 
-% Pure tests with a finite set of answers.
+% Pure tests with a finite set of answers. agrees/3 is the one written next to
+% the rules; it never looks at a word or its place.
 known_test(Test) :-
     nonvar(Test),
     memberchk(Test, [agrees(_, _, _), member(_, _), memberchk(_, _)]).
+
+% The rules' module has a test of that name of its own, which could do anything.
+own_test(Test) :-
+    rules_module(Module),
+    predicate_property(Module:Test, defined),
+    predicate_property(Module:Test, implementation_module(From)),
+    \+ memberchk(From, [bounded_grammar_rules, lists, system]).
+
+call_test(agrees(D, N, C)) :- bounded_grammar_rules:agrees(D, N, C).
+call_test(member(X, Xs)) :- member(X, Xs).
+call_test(memberchk(X, Xs)) :- memberchk(X, Xs).
 
 % ---------------------------------------------------------------------------
 % What each argument has to say. A mask is
@@ -274,7 +286,7 @@ run_items([leaf(I, W, C) | Items], [Shape | Keys]) -->
     [I, W], Lemmas,
     run_items(Items, Keys).
 run_items([test(T) | Items], Keys) -->
-    { rules_module(Module), call(Module:T) },
+    { call_test(T) },
     run_items(Items, Keys).
 
 find_answers :-
@@ -345,7 +357,7 @@ shown_parts_agree(X, Goal, Head) :-
     pick_args(Ks, Head, Args).
 
 % A tree must fix the clause that built it, and which words each part covers.
-check_trees_tell_apart(_) :-
+check_trees_tell_apart(Root) :-
     forall(( each_shown(X), clause_rule(X, C1, H1, _), clause_rule(X, C2, H2, _), C1 < C2 ),
            ( copy_term(H1, A), copy_term(H2, B),
              (   shown(X, K, yes), arg(K, A, T1), arg(K, B, T2), \+ T1 = T2 -> true
@@ -353,7 +365,40 @@ check_trees_tell_apart(_) :-
              ) )),
     forall(( each_shown(X), clause_rule(X, C, _, Items), nth1(_, Items, child(Y, _)),
              \+ shows_tree(Y) ),
-           ( one_word(Y) -> true ; refuse(hidden_phrase(X, C, Y)) )).
+           ( one_word(Y) -> true ; refuse(hidden_phrase(X, C, Y)) )),
+    check_places_tell_apart(Root).
+
+% The kernel gives the tree as a place for each word it shows, with the word's
+% class, and only the root's clause by name. So of two clauses for the same
+% part, no two of their layouts may be alike: `determiner(none) --> []` beside
+% `determiner(nothing) --> []` would give one answer for two trees. Parts have
+% places of their own, so it is enough to look at each rule name by itself.
+check_places_tell_apart(Root) :-
+    forall(( each_shown(X), X \== Root,
+             clause_rule(X, C1, _, _), clause_rule(X, C2, _, _), C1 < C2,
+             layout(X, C1, L1), layout(X, C2, L2) ),
+           ( L1 = L2 -> refuse(two_clauses_one_layout(X, C1, C2)) ; true )).
+
+%% layout(+NT, +Clause, -Layout) is nondet.
+%  Place-Class for the words that one tree of the clause shows, by place.
+layout(X, C, Layout) :-
+    clause_rule(X, C, _, Items),
+    parts(Items, Parts),
+    child_refs(tree, X, C, _),                  % refuses a word without its place
+    child_offsets(X, C, Offsets, _),
+    part_layouts(Parts, Offsets, Layout0),
+    keysort(Layout0, Layout).
+
+part_layouts([], [], []).
+part_layouts([_ | Parts], [hidden | Offsets], Layout) :- !,
+    part_layouts(Parts, Offsets, Layout).
+part_layouts([Part | Parts], [Offset | Offsets], Layout) :-
+    (   Part = leaf(_, _, Class0) -> copy_term(Class0, Class), Mine = [0-Class]
+    ;   Part = child(Y, _), clause_rule(Y, C, _, _), layout(Y, C, Mine)
+    ),
+    findall(P-K, ( member(P0-K, Mine), P is P0 + Offset ), Shifted),
+    append(Shifted, Rest, Layout),
+    part_layouts(Parts, Offsets, Rest).
 
 one_word(Y) :-
     forall(clause_rule(Y, _, _, Items),
