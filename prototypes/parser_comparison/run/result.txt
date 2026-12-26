@@ -1,0 +1,30 @@
+transitive          one reading       spaCy agrees on 492 of 512
+passive             one reading       spaCy agrees on 500 of 515
+motion              one reading       spaCy agrees on 466 of 487
+motion              not read by the grammar: {'unsupported(purpose_without_destination)': 10}
+motion and purpose  one reading       spaCy agrees on 413 of 454
+motion and purpose  not read by the grammar: {'unsupported(second_destination)': 22}
+
+transitive, one: spaCy differs, for example
+   Cut gray wood chased smokes. | Cut/VERB/ROOT gray/ADJ/amod wood/NOUN/dobj chased/VERB/dep smokes/NOUN/dobj ./PUNCT/punct
+   The giant saw saw a giant cat. | The/DET/det giant/NOUN/nsubj saw/AUX/aux saw/VERB/ROOT a/DET/det giant/ADJ/amod cat/NOUN/dobj ./PUNCT/punct
+   A giant chased the giant smokes. | A/DET/det giant/NOUN/nsubj chased/VERB/ROOT the/DET/det giant/NOUN/dobj smokes/NOUN/dobj ./PUNCT/punct
+   The cool saw followed a light giant saw. | The/DET/det cool/ADJ/amod saw/NOUN/nsubj followed/VERB/ROOT a/DET/det light/ADJ/amod giant/NOUN/nsubj saw/VERB/ccomp ./PUNCT/punct
+
+passive, one: spaCy differs, for example
+   Cut giant giants were seen by the light dog. | Cut/VERB/csubjpass giant/ADJ/amod giants/NOUN/dobj were/AUX/auxpass seen/VERB/ROOT by/ADP/agent the/DET/det light/ADJ/amod dog/NOUN/pobj ./PUNCT/punct
+   The cut giant was followed by the giant saw. | The/DET/det cut/NOUN/amod giant/NOUN/nsubjpass was/AUX/auxpass followed/VERB/ROOT by/ADP/agent the/DET/det giant/NOUN/pobj saw/VERB/advcl ./PUNCT/punct
+   The milk was seen by the giant cut saw. | The/DET/det milk/NOUN/nsubjpass was/AUX/auxpass seen/VERB/ROOT by/ADP/agent the/DET/det giant/ADJ/amod cut/NOUN/pobj saw/VERB/ccomp ./PUNCT/punct
+   Cut giant cats were seen by the store. | Cut/VERB/csubjpass giant/ADJ/amod cats/NOUN/dobj were/AUX/auxpass seen/VERB/ROOT by/ADP/agent the/DET/det store/NOUN/pobj ./PUNCT/punct
+
+motion, one: spaCy differs, for example
+   A light saw ran to the giant light sheep. | A/DET/det light/NOUN/compound saw/AUX/aux ran/VERB/ROOT to/ADP/prep the/DET/det giant/ADJ/amod light/ADJ/amod sheep/NOUN/pobj ./PUNCT/punct
+   The light saw went to a axe. | The/DET/det light/NOUN/nsubj saw/AUX/aux went/VERB/ROOT to/ADP/prep a/DET/det axe/NOUN/pobj ./PUNCT/punct
+   A light saw ran to some dogs. | A/DET/det light/NOUN/compound saw/AUX/aux ran/VERB/ROOT to/ADP/prep some/DET/det dogs/NOUN/pobj ./PUNCT/punct
+   Light cut milk walked to a old dog. | Light/NOUN/nsubj cut/VERB/ROOT milk/NOUN/nsubj walked/VERB/ccomp to/ADP/prep a/DET/det old/ADJ/amod dog/NOUN/pobj ./PUNCT/punct
+
+motion and purpose, one: spaCy differs, for example
+   Giant light axes walked to a dog to chase cut giant wood. | Giant/ADJ/amod light/ADJ/amod axes/NOUN/nsubj walked/VERB/ROOT to/ADP/prep a/DET/det dog/NOUN/pobj to/PART/aux chase/VERB/advcl cut/VERB/dobj giant/ADJ/amod wood/NOUN/dobj ./PUNCT/punct
+   The light stores went to the giant saw to see the light. | The/DET/det light/ADJ/amod stores/NOUN/nsubj went/VERB/ROOT to/ADP/prep the/DET/det giant/NOUN/pobj saw/VERB/advcl to/PART/aux see/VERB/xcomp the/DET/det light/NOUN/dobj ./PUNCT/punct
+   A light saw ran to the giant sheep to see the big light. | A/DET/det light/NOUN/compound saw/AUX/aux ran/VERB/ROOT to/ADP/prep the/DET/det giant/ADJ/amod sheep/NOUN/pobj to/PART/aux see/VERB/advcl the/DET/det big/ADJ/amod light/NOUN/dobj ./PUNCT/punct
+   Some giants walked to the stores to chase the giant saw. | Some/DET/det giants/NOUN/nsubj walked/VERB/ROOT to/ADP/prep the/DET/det stores/NOUN/pobj to/PART/aux chase/VERB/advcl the/DET/det giant/NOUN/dobj saw/VERB/advcl ./PUNCT/punct
