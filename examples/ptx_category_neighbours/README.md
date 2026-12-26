@@ -17,8 +17,10 @@ Superfluidity: closest shared parent Exotic_matter (2 children)
 Physics: closest shared parent Categories_requiring_diffusion (624 children), over the cap: not searched
 ```
 
-**Status:** every answer agrees on the CPU. The GPU run has not been done, so
-there are no GPU timings here yet.
+**In short:** every answer is right, on the CPU and on a GTX 1660 SUPER. Lists
+make the kernels smaller and three to fourteen times faster. The GPU answers a
+big batch over a hundred times faster than SWI-Prolog, but preparing a kernel
+costs about as much as answering a million rows in Prolog.
 
 ## The question
 
@@ -75,9 +77,11 @@ then moves some to make one category of 9 parents and one parent of 32
 children, so that its kernels are as wide. It is another graph with its own
 answers.
 
-## What it shows so far (CPU)
+## What it shows
 
-**The answers are right.** Every predicate on every category, 14,368 English
+**The answers are right.** On the GPU no row was wrong in any of 25 runs: every
+category of each graph (a pair for each, for the two `related` forms), in the op's
+results and in the kernels' own buffers. On the CPU, every predicate on every category, 14,368 English
 and 10,396 Simple English ones, gives in plain SWI-Prolog what a separate Python
 reference gives; so do the shuffled and even versions. Rows picked for their
 edges (most parents, no parent, an only child, ties, closest shared parents of
@@ -98,18 +102,64 @@ SUPER (`ptxas`, sm_75).
 A row kernel has a slot for every answer the tables could give. The join needs
 9 parents times 32 children, 288 slots. In steps it is 9, then 32, because the
 parent picked from the list keeps its ID status and can be the next key. The
-join takes `ptxas` 35 s, the steps 0.2 s.
+join takes 25 s to compile for the GPU, the steps 0.4 s.
+
+**They are faster too.** Median kernel time in ms for 262,144 rows, English links
+(end to end in brackets, from rows on the host to results on the host):
+
+| | with lists | without, or as one join | kernel |
+|---|---:|---:|---:|
+| closest parent | 0.29 (2.4) | 1.57 (3.8) | 5.3 times |
+| related | 0.45 (2.5) | 1.40 (3.6) | 3.1 times |
+| one neighbour | 2.70 (5.3) | 39.1 (42.7) | 14 times |
+| three neighbours | 24.5 (28.7) | | |
+
+At 1,024 and 16,384 rows the first three list kernels take 0.17 ms or less, and
+the trip there and back, about 1 ms, is nearly all of the time. Prolog on
+the CPU sees it the other way round in one case: `related_facts/3` is quicker
+there than `related/3`, 1.5 against 2.6 ms per 1,000 rows.
+
+**The links' shape hardly matters; the width does.** The same kernels on the
+shuffled and the even links take within 15% of the time on the real ones, but
+for `near/4`, which is 23% slower on shuffled links and 12% on even ones. The
+earlier made-up tables agree with that: this fold over pairs took 1.8 and 2.0 ms on
+their 32 slots (`nearest`, note §10.9), and takes 1.7 on the 27 slots of Simple
+English and 0.29 on the 9 of English. So made-up tables were a fair guide to
+time at a given width. What they didn't show is where a real width comes from.
 
 **One category sets the width for all.** In Simple English,
 `September_11_attacks` has 27 parents and no other category has over 13. Every
 kernel is 27 wide for it: `related/3` is 3,367 ops, and 903 without that
 category's links. `near3/8` is refused there.
 
-**SWI-Prolog is quick at this size.** It answers `near3/8` for all 14,368
-categories in 0.3 to 0.4 s on one CPU core, less than the GPU kernel takes to compile
-(12 s in `ptxas`). The GPU can only pay for many more rows, or for the same
-kernel used again and again. Up to 1,130 children, the slots nobody uses are
-most of a kernel; Prolog only visits the links that are there.
+**When the GPU pays.** On the same PC, SWI-Prolog on one core against the GPU end
+to end, and the time to prepare the kernel (lowering, writing the PTX and
+compiling it):
+
+| English links | SWI, 262,144 rows (scaled) | GPU, 262,144 rows | to prepare | pays after |
+|---|---:|---:|---:|---:|
+| `closest/3` | 0.49 s | 2.4 ms | 2.6 s | 1.4 million rows |
+| `related/3` | 0.69 s | 2.5 ms | 2.5 s | 0.9 million |
+| `near/4` | 0.95 s | 5.3 ms | 4.0 s | 1.1 million |
+| `near3/8` | 3.9 s | 28.7 ms | 15 s | 1.0 million |
+
+SWI's times are scaled from the 14,368 categories it answered, without loading the
+facts. All of them once, for `near3/8`, take Prolog 0.21 s: it only visits the
+links that are there, where a kernel has a slot for every link there could be.
+So one pass over this graph is Prolog's, and the kernel is for asking about it
+some seventy times over, as a training loop does, or for a far bigger graph with the
+same widths. The preparation includes the facts, so it is paid again when they
+change.
+
+**Two things not explained.** `closest_agg/3` takes 12.8 ms on the Simple English
+links against 1.6 on the English ones, eight times as long for three times
+the ops. #4635 looks into two aggregates that are slow in large batches at the
+default compile setting; whether this is the same was not tested. And `near3/8`
+at 1,024 rows takes either under 1 ms or about 2.7 from one launch to the next,
+more than its steady 1.8 at 16,384.
+
+All of this is one run on one PC. The full tables are in
+[results/GPU_TABLES.md](results/GPU_TABLES.md).
 
 ## What was refused or awkward
 
@@ -168,5 +218,7 @@ Table upload and compile times are recorded apart, and so are the commit and
 hashes of the program, facts, rows and exports. A process over `--wall-cap-s`
 (900 s) is recorded as such.
 
-The CPU records behind this page are in [`results/check.jsonl`](results/check.jsonl).
+The records behind this page are in [`results/`](results/): `check.jsonl` is the CPU
+check of all four graphs in the cloud, `check_pc.jsonl` and `gpu.jsonl` are from
+the PC with the GPU.
 Tests: `tests/test_ptx_category_neighbours.py`.
