@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -384,6 +385,21 @@ KEYWORD_REP = "cloud_mask_url_keywords"
 KEYWORD_WEIGHT = 0.25  # the scorer's default (CLI); the confirmatory keyword test's weight
 
 
+def check_keyword_weight(w):
+    """A keyword weight must be a finite number >= 0 (0 switches keywords off)."""
+    w = float(w)
+    if not math.isfinite(w) or w < 0:
+        raise ValueError(f"keyword weight must be finite and >= 0, got {w!r}")
+    return w
+
+
+def _keyword_weight_arg(text):
+    try:
+        return check_keyword_weight(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
 def measure_folder_reps(folders, bookmarks, model_name, batch_size=256, chunk=1024,
                         revision=None, url_counts=None, return_ranks=False,
                         parent=None, keyword_weight=0.0):
@@ -413,11 +429,23 @@ def measure_folder_reps(folders, bookmarks, model_name, batch_size=256, chunk=10
                                T alone where the folder has no cloud left. T of every
                                folder holding the ranked bookmark's URL is rebuilt
                                without those placements' titles, so a bookmark's own
-                               words never reach its answer folder (document
-                               frequencies stay those of all titles being scored)
+                               words never reach its answer folder
 
-    With w = 0 that rep is not measured and every other rep is the #4547 one exactly.
+    The masking is not strict leave-one-out. Document frequencies (IDF) come from
+    all titles being scored, the ranked bookmark's included, so it can still change
+    which terms make another folder's top 15 and their order; and a duplicate of its
+    title under another URL, or the folder and path names, can still carry its words.
+    That is a transductive approximation, fine for this retrospective CLI but not a
+    reproduction of the confirmatory test, which built T from retained titles only.
+    A strictly held-out evaluation would freeze IDF on the retained corpus.
+
+    Masked T strings are built once per (URL, folder), or per placement for a
+    bookmark with no URL, and each distinct string is encoded once.
+
+    With w = 0 that rep is not measured and every other rep is the #4547 one (the
+    output still gains a "keywords" metadata block, so it is not byte-identical).
     """
+    keyword_weight = check_keyword_weight(keyword_weight)
     kw = keyword_weight > 0
     if kw and parent is None:
         raise ValueError("keyword_weight > 0 needs parent for the folder paths")
@@ -471,25 +499,44 @@ def measure_folder_reps(folders, bookmarks, model_name, batch_size=256, chunk=10
         for t, f, _ in titled:
             titles_by.setdefault(f, []).append(t)
         t_strings, dfc, ndoc = fk.folder_texts(f_ids, folders, parent, titles_by)
-        T = unit(encode(t_strings, batch_size).astype(np.float64))
-        V = np.stack([fk.mix(C[k] if has[k] else None, T[k], keyword_weight) for k in range(nf)])
-        # T of each folder holding a query's URL, without that URL's placements
+        # T of each folder holding a query's URL, without that URL's placements: one
+        # string per (URL, folder), or per placement with no URL; every distinct
+        # string, full or masked, is encoded once
         paths = {f: " > ".join(folders[x] for x in fk.ancestors(f, parent)) for f in f_ids}
-        masked_key, masked_txt = {}, []
-        for i, (_, _, u) in enumerate(titled):
-            same = (by_url.get(u) if u else None) or [i]
-            for f in {true_idx[q] for q in same}:
-                gone = {q for q in same if true_idx[q] == f}
-                masked_key[(i, f)] = len(masked_txt)
-                masked_txt.append((f, gone))
         rows_of = {}
         for q, f in enumerate(true_idx):
             rows_of.setdefault(int(f), []).append(q)
-        texts = []
-        for f, gone in masked_txt:
-            left = [titled[q][0] for q in rows_of[int(f)] if q not in gone]
-            texts.append(fk.folder_text(folders[f_ids[f]], paths[f_ids[f]], left, dfc, ndoc))
-        TM = unit(encode(texts, batch_size).astype(np.float64)) if texts else np.zeros((0, D.shape[1]))
+        text_row = {}
+        all_texts = []
+
+        def row_of(txt):
+            if txt not in text_row:
+                text_row[txt] = len(all_texts)
+                all_texts.append(txt)
+            return text_row[txt]
+
+        full_row = [row_of(t) for t in t_strings]
+        mask_of = {}   # query i -> its mask key; key -> {folder: text row}
+        masked_row = {}
+        for i, (_, _, u) in enumerate(titled):
+            key = ("url", u) if u else ("own", i)
+            mask_of[i] = key
+            if key in masked_row:
+                continue
+            same = (by_url.get(u) if u else None) or [i]
+            masked_row[key] = {}
+            for f in sorted({int(true_idx[q]) for q in same}):
+                gone = {q for q in same if true_idx[q] == f}
+                left = [titled[q][0] for q in rows_of[f] if q not in gone]
+                masked_row[key][f] = row_of(
+                    fk.folder_text(folders[f_ids[f]], paths[f_ids[f]], left, dfc, ndoc))
+        TA = unit(encode(all_texts, batch_size).astype(np.float64))
+        T = TA[full_row]
+        V = np.stack([fk.mix(C[k] if has[k] else None, T[k], keyword_weight) for k in range(nf)])
+        kw_counts = {"t_strings": len(t_strings),
+                     "masked_keys": len(masked_row),
+                     "masked_strings": sum(len(v) for v in masked_row.values()),
+                     "distinct_strings_encoded": len(all_texts)}
     no_cloud_own = 0
     no_cloud_url = 0
 
@@ -534,10 +581,10 @@ def measure_folder_reps(folders, bookmarks, model_name, batch_size=256, chunk=10
             sc_kw = Qb @ V.T
             for j, i in enumerate(idx):
                 same = (by_url.get(titled[i][2]) if titled[i][2] else None) or [i]
-                for f in {true_idx[q] for q in same}:
+                for f, r in masked_row[mask_of[i]].items():
                     left = members[f] - sum(1 for q in same if true_idx[q] == f)
                     cloud = unit(S[f] - sum(D[q] for q in same if true_idx[q] == f)) if left > 0 else None
-                    sc_kw[j, f] = Qb[j] @ fk.mix(cloud, TM[masked_key[(i, f)]], keyword_weight)
+                    sc_kw[j, f] = Qb[j] @ fk.mix(cloud, TA[r], keyword_weight)
             scored.append((KEYWORD_REP, sc_kw))
         for m, sc in scored:
             order = np.argsort(-sc, axis=1, kind="stable")
@@ -580,7 +627,9 @@ def measure_folder_reps(folders, bookmarks, model_name, batch_size=256, chunk=10
                      "extraction_source_digests": fk.SOURCE_DIGESTS,
                      "n_kw": fk.N_KW,
                      "encoder": model_name,
-                     "encoder_revision": sha},
+                     "encoder_revision": sha,
+                     "idf": "transductive: all titles being scored",
+                     "encode_counts": kw_counts if kw else None},
         "reps": {},
     }
     for m in reps:
@@ -621,7 +670,7 @@ def main(argv=None):
     ap.add_argument("--out", default=None, help="write the counts JSON here")
     ap.add_argument("--folder-reps", action="store_true",
                     help="also compare folder title vs title cloud (counts only)")
-    ap.add_argument("--keyword-weight", type=float, default=KEYWORD_WEIGHT,
+    ap.add_argument("--keyword-weight", type=_keyword_weight_arg, default=KEYWORD_WEIGHT,
                     help="weight w of the folder keyword vector in the title cloud, "
                          "unit(unit(cloud) + w * unit(e5(T))); 0 switches keywords off "
                          f"(default {KEYWORD_WEIGHT})")

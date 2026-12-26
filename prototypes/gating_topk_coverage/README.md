@@ -192,12 +192,30 @@ folder's cloud vector mixed with a short keyword text,
 where path is the folder's ancestors, root first, and the keywords come from the
 titles filed in it (`folder_keywords.py`). A folder with no titles gets
 `title | path`, and one with no cloud left is scored by `T` alone. `w` defaults
-to 0.25. `--keyword-weight 0` switches the keywords off: the rep is not measured
-and every other rep is the #4547 one exactly.
+to 0.25 and must be finite and at least 0. `--keyword-weight 0` switches the
+keywords off: the rep is not measured and every other rep ranks exactly as in
+#4547 (a test pins the old code's ranks). The output still gains a `keywords`
+metadata block, so it is not byte-identical.
+
+- **Scope:** this is a `--folder-reps` measurement, not a replacement for the
+  other reps or for any downstream filing gate. It is measured by default for
+  whatever encoder is used, but its gain is established only for e5-base-v2 at
+  the pinned revision below. The CLI's default encoder is e5-small-v2, and
+  nothing here says keywords help there.
 
 - **Held out:** for each ranked bookmark, `T` of every folder holding its URL is
-  rebuilt without those placements' titles, so its own words never reach its
-  answer folder. Document frequencies are those of all titles being scored.
+  rebuilt without those placements' titles, so its own titles never reach its
+  answer folder's keywords.
+- **Not strict leave-one-out:** document frequencies (IDF) come from all titles
+  being scored, the held-out bookmark's included, so it can still change which
+  terms make another folder's top 15 and their order. A duplicate title under
+  another URL, or the folder and path names, can also carry its words. This is
+  a transductive approximation for a retrospective CLI. It is not a
+  reproduction of the confirmatory test, which built `T` from retained titles
+  only. A strictly held-out evaluation would freeze IDF on the retained corpus.
+- **Encoded once:** masked `T` strings are built once per (URL, folder), or per
+  placement for a bookmark with no URL, and each distinct string is encoded
+  once. `keywords.encode_counts` records the counts.
 - **Recorded:** the output's `keywords` block records the weight, the extraction
   version, the extraction digest, the source digests it was ported from and
   the encoder revision.
@@ -217,9 +235,10 @@ same keyword list for all 1,948 folders that have titles.
 - **Primary:** hit@10 rose from 0.654 to 0.688, +3.4 points, with a 95%
   interval of [+1.6, +5.3] (folder-clustered bootstrap, 2,000 resamples). The
   whole interval is above zero, so by the plan's rule keywords help.
-- **Secondary:** hit@50 +2.5 points. Left out of the analysis the 36 queries
-  whose title or URL appears in some `T`, or that duplicate a kept bookmark in
-  their own folder, hit@10 is still +3.5.
+- **Secondary:** hit@50 +2.5 points. Leaving out the 36 queries caught by
+  either same-folder check (the held-out title or URL appears in its own
+  folder's `T`, or it duplicates a bookmark kept in that folder), hit@10 is
+  still +3.5.
 - **Ground truth:** the recorded placement. These numbers say how often the
   scorer recovers where John filed a bookmark. They make no claim about
   bookmarks that are genuinely misfiled, and none about hit@1, whose interval
@@ -228,8 +247,9 @@ same keyword list for all 1,948 folders that have titles.
 
 Two earlier, exploratory runs on the same export led to this test:
 
-- **Editorial test:** replacing the cloud with model-written folder editorials
-  failed: hit@10 −6.4 points [−10.1, −2.8] over 800 queries.
+- **Editorial test:** adding model-written folder editorials to the cloud at
+  full weight, unit(unit(cloud) + unit(e5(editorial))), failed: hit@10 −6.4
+  points [−10.1, −2.8] over 800 queries.
 - **Editorial diagnostic:** mixing a weighted text vector into the cloud
   helped, and keyword text did about as well as the editorials. That is why
   keywords were the confirmatory test.

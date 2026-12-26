@@ -160,3 +160,129 @@ def test_cli_keyword_weight_zero_switches_keywords_off(tmp_path):
     rep = json.loads(out.read_text())["folder_reps"][0]
     assert set(rep["reps"]) == set(tc.FOLDER_REPS)
     assert rep["keywords"] == {**rep["keywords"], "weight": 0.0, "measured": False, "rep": None}
+
+
+def test_bad_keyword_weights_are_rejected(tmp_path):
+    folders, bookmarks, parent, audit = tc.parse_export(str(write_fixture(tmp_path)))
+    for w in (float("nan"), float("inf"), -0.1):
+        try:
+            tc.measure_folder_reps(folders, bookmarks, "fake:64", parent=parent, keyword_weight=w)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"weight {w} was accepted")
+    p = write_fixture(tmp_path)
+    for w in ("nan", "inf", "-1"):
+        try:
+            tc.main([str(p), "--model", "fake:64", "--folder-reps", "--keyword-weight", w])
+        except SystemExit as e:
+            assert e.code == 2
+        else:
+            raise AssertionError(f"CLI accepted --keyword-weight {w}")
+
+
+# Ranks of the #4547 scorer (main before this change) on write_fixture with fake:64.
+# U = unscorable. Hard-coded so that w = 0 is checked against the old code, not
+# against a second call of the new code.
+U = int(tc.UNSCORABLE)
+OLD_BASELINE_RANKS = {
+    "title": {"exact": [2, 1, 1, 4, 1], "title": [1, 1, 1, 3, 1], "home": [2, 1, 1, 4, 1]},
+    "cloud_mask_own": {"exact": [3, U, 1, 2, 1], "title": [3, U, 1, 2, 1], "home": [1, U, 1, 2, 1]},
+    "cloud_mask_url": {"exact": [2, U, 1, 2, 1], "title": [2, U, 1, 2, 1], "home": [2, U, 1, 2, 1]},
+    "title_plus_cloud_mask_url": {"exact": [2, 1, 1, 4, 1], "title": [1, 1, 1, 3, 1],
+                                  "home": [2, 1, 1, 4, 1]},
+}
+
+
+def test_weight_zero_reproduces_the_old_baseline_ranks(tmp_path):
+    _, ranks = _run(tmp_path, 0.0)
+    for m, by_g in OLD_BASELINE_RANKS.items():
+        for g, want in by_g.items():
+            assert ranks[m][g].tolist() == want, (m, g)
+
+
+def _dup_url_export(tmp_path):
+    # URL X sits twice in alpha and once in beta, where it is beta's only bookmark,
+    # so masking X leaves beta with no cloud and no titles (title | path fallback)
+    X = "https://example.org/x"
+    body = [tree("t:r", "root"), tree("t:a", "alpha optics"), tree("t:b", "beta optics"),
+            tree("t:c", "gamma kitchen"),
+            ref("t:a", "t:r"), ref("t:b", "t:r"), ref("t:c", "t:r"),
+            page(1, "quantum optics lab", "t:a", X),
+            page(2, "optics bench notes", "t:a", X),
+            page(3, "laser safety rules", "t:a"),
+            page(4, "quantum optics review", "t:b", X),
+            page(5, "baking rye bread", "t:c"),
+            page(6, "sourdough bread starter", "t:c"),
+            page(7, "optics of bread crust", "t:c")]
+    p = tmp_path / "dup.rdf"
+    p.write_text(__import__("test_topk_coverage").RDF.format(body="\n".join(body)))
+    return p
+
+
+def _brute_force_ranks(folders, bookmarks, parent, w):
+    """Independent reference: rebuild every folder from scratch for each query."""
+    enc, _ = tc.load_encoder("fake:64")
+    f_ids = sorted(folders)
+    titled = [(t, f, u) for t, f, u in bookmarks if t.strip()]
+    titles_by = {}
+    for t, f, _ in titled:
+        titles_by.setdefault(f, []).append(t)
+    dfc, ndoc = fk.doc_freq(titles_by)
+    out = []
+    for i, (t, f_true, u) in enumerate(titled):
+        drop = {q for q, (_, _, v) in enumerate(titled) if u and v == u} | {i}
+        q = enc(["query: " + t], 1)[0].astype(np.float64)
+        scores = []
+        for f in f_ids:
+            keep = [q2 for q2, (_, g, _) in enumerate(titled) if g == f and q2 not in drop]
+            path = " > ".join(folders[x] for x in fk.ancestors(f, parent))
+            text = fk.folder_text(folders[f], path, [titled[k][0] for k in keep], dfc, ndoc)
+            tv = fk.unit(enc([text], 1)[0].astype(np.float64))
+            if keep:
+                cloud = fk.unit(enc(["passage: " + titled[k][0] for k in keep], 1)
+                                .astype(np.float64).sum(axis=0))
+                vec = fk.unit(cloud + w * tv)
+            else:
+                vec = tv
+            scores.append(float(q @ vec))
+        order = np.argsort(-np.array(scores), kind="stable")
+        out.append(int(np.where(order == f_ids.index(f_true))[0][0]) + 1)
+    return out
+
+
+def test_duplicate_url_ranks_match_a_brute_force_reference(tmp_path):
+    folders, bookmarks, parent, audit = tc.parse_export(str(_dup_url_export(tmp_path)))
+    for w in (0.25, 1.0):
+        rep, ranks = tc.measure_folder_reps(folders, bookmarks, "fake:64",
+                                            url_counts=audit["_url_counts"], return_ranks=True,
+                                            parent=parent, keyword_weight=w)
+        assert ranks[tc.KEYWORD_REP]["exact"].tolist() == _brute_force_ranks(
+            folders, bookmarks, parent, w), w
+        # no answer is unscorable: beta keeps its title | path vector after the mask
+        assert (ranks[tc.KEYWORD_REP]["exact"] <= len(folders)).all()
+
+
+def test_masked_strings_are_built_and_encoded_once(tmp_path, monkeypatch):
+    folders, bookmarks, parent, audit = tc.parse_export(str(_dup_url_export(tmp_path)))
+    seen = []
+    real = tc.load_encoder
+
+    def spy(name, revision=None):
+        enc, sha = real(name, revision)
+
+        def encode(texts, bs):
+            seen.extend(texts)
+            return enc(texts, bs)
+        return encode, sha
+    monkeypatch.setattr(tc, "load_encoder", spy)
+    rep = tc.measure_folder_reps(folders, bookmarks, "fake:64", url_counts=audit["_url_counts"],
+                                 parent=parent, keyword_weight=0.25)
+    kw_texts = [t for t in seen if " | " in t]
+    assert len(kw_texts) == len(set(kw_texts))          # no string encoded twice
+    counts = rep["keywords"]["encode_counts"]
+    # the three placements of X share one mask key, holding alpha and beta
+    assert counts["masked_keys"] == 5                   # X plus four single-URL bookmarks
+    assert counts["masked_strings"] == 6
+    assert counts["distinct_strings_encoded"] == len(kw_texts)
+    assert rep["keywords"]["idf"].startswith("transductive")
