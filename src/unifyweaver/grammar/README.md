@@ -1,6 +1,6 @@
-# Bounded grammar: the CPU reference parser
+# Bounded grammar: the CPU reference parser and its GPU kernel
 
-Step G1 of the [bounded grammar proposal](../../../docs/proposals/BOUNDED_GRAMMAR_RELATIONS_PROPOSAL.md). It turns a short sentence into who did what to whom, and says plainly when it can't. Plain SWI-Prolog, no BERT and no GPU. It covers a toy grammar and makes no claim about general English.
+Steps G1 and G3 of the [bounded grammar proposal](../../../docs/proposals/BOUNDED_GRAMMAR_RELATIONS_PROPOSAL.md). It turns a short sentence into who did what to whom, and says plainly when it can't. The reference parser is plain SWI-Prolog, with no BERT and no GPU. The same rules also [compile to one GPU kernel](#the-same-grammar-as-a-gpu-kernel-step-g3), held to the reference's exact answers. It covers a toy grammar and makes no claim about general English.
 
 ```bash
 swipl -q -g "use_module('src/unifyweaver/grammar/bounded_grammar'), show_parse('The dog was chased by the cat.')" -t halt
@@ -12,7 +12,9 @@ swipl -q -g run_tests -t halt tests/test_bounded_grammar.pl
 | `bounded_grammar_rules.pl` | The grammar, written once as DCG rules |
 | `bounded_lexicon.pl` | The word table |
 | `bounded_grammar.pl` | `parse_sentence/2,3`: splits text, checks it, parses, writes the result |
-| `indexed_grammar.pl` | Translates the same rules to clauses over row numbers, for step G3 |
+| `indexed_grammar.pl` | Translates the same rules to clauses over row numbers |
+| `grammar_productions.pl` | Step G3: splits the rules into a finite set of cases |
+| `grammar_chart.pl` | Step G3: draws up the kernel's chart from those cases, encodes sentences and decodes answers |
 | [`tests/fixtures/bounded_grammar_fixtures.pl`](../../../tests/fixtures/bounded_grammar_fixtures.pl) | 102 sentences with hand-written answers |
 | [`tests/fixtures/role_voice_pairs.pl`](../../../tests/fixtures/role_voice_pairs.pl) | 127 made-up sentence pairs with answers, for a later comparison step. The parser doesn't use them |
 
@@ -106,10 +108,50 @@ Whole results, so a missing or an extra row fails.
 
 The brute-force parser was written by the same agent from the same description, so it finds coding mistakes, not a wrong idea of what a sentence means.
 
-## For step G3
+## The same grammar as a GPU kernel (step G3)
 
-`show_indexed_grammar/0` prints the translated clauses. A GPU lowering would need to settle three things:
+One launch parses a batch of sentences, one row each. Every answer is held against `parse_sentence/3`, whole. It is a demonstration that Prolog rules can be compiled this way, and makes no claim about speed or search until it is measured.
 
-- **Tables.** `tok(Row, Word)` and `next(Row, Row)` are integer tables already. The class list inside a token would become one table row per word and class, at most 4 each. `end_row/1` marks where a sentence ends.
-- **Rules that use no words.** *No determiner* and *no adjectives* are clauses with equal start and end rows.
-- **Recursion.** The four patterns have none. Two helpers behind `unsupported` do (`more_adjectives`, `rest`), so those names need unrolling by position or can stay on the CPU.
+> **Not yet run on a GPU.** So far the kernel's instruction list runs on the CPU, by PTX's rules (`ptx_batch_sim.py`), and NVIDIA's offline compiler accepts it.
+
+```bash
+python3 -m unittest tests/test_grammar_chart.py -v     # CPU
+python3 examples/ptx_rows/gpu_check_grammar.py         # CUDA machine with swipl
+```
+
+```python
+from wam_circuit_py import grammar_chart as G
+chart = G.GrammarChart()                                     # compiles the rules
+texts = [G.quoted("The giant saw cut wood.")]
+answers = chart.parse_all(G.encode(texts), chart.run_torch("cuda:0"))   # or no 2nd argument: the simulator
+print(G.show(texts, answers)[0])                             # result(complete, none, counts(2, 2), [...])
+```
+
+**Who does what**
+
+| Part | Where |
+|---|---|
+| Splitting text and looking up words, `encode` | SWI-Prolog on the host |
+| Status, position, both counts, whether a refused construction fits, and parse number K | The kernel |
+| Building the tree and its facts from the numbers, `decode` | SWI-Prolog on the host |
+
+**A row** is `K, length, word 1 .. word 16`. **An answer** is `status, position, trees, derivations, refused`, then `pattern, tag 1 .. tag 16` for parse K. A tag is `4096 × place + row of the word table`, so it says which adjective, noun or verb of the tree a word fills and with which dictionary form.
+
+**How it works**
+
+1. **The rules are split into cases at compile time.** `sentence(passive(...))` shares a number between the noun phrase and *was* or *were*. That becomes a singular case and a plural case. The compiler finds the cases by running the rules over word classes, not words.
+2. **Going forward, the chart counts.** It has one number for each phrase and each stretch of words. Each is computed once and shared. There are two charts, one for interpretations and one for derivations, because *the dog chased the sheep* has 1 and 2.
+3. **Going back, it picks parse K.** From the whole sentence down to the words, each choice takes the side that K falls in, using the counts already there. The order is G1's, so K = 0 is `h1`.
+4. **All parses** take a second launch, with one row for each further parse. `enumerate` does that on the device.
+
+A parse number outside the range gives `pattern` 0 and zero tags, and the sentence's own answer stands.
+
+**Words are data, rules are code.** A new word changes only the tables (up to 128 words), so it needs no new kernel. A changed rule gives a new kernel, and the tests check that such a change reaches the kernel and SWI alike.
+
+**Size.** In Circuit IR operations: 3,811 for the counts and 5,370 with parse K. The four patterns alone take 1,203 and 2,847; the rest is recognising the refused constructions.
+
+**What it refuses to compile** (`domain_error(chart_grammar, Reason)`): a rule that looks at the word itself or ties two words together, two rules that build the same tree, a tree that hides a phrase or a word's position, recursion in the tree, a test it doesn't know, and any grammar or word table whose counts could pass 2^24, where float32 stops being exact.
+
+**What the tests compare**, whole results each time: the 102 fixtures, the 42,214 brute-force sentences, 25,319 with every noun phrase shape or spliced from two sentences, 12,960 where a word can be singular, plural and mass at once (up to 64 parses and 1,728 derivations), and 3,000 with words that stop a sentence. Then odd parse numbers and lengths, junk after the end, and planted mistakes, which must be caught.
+
+The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.
