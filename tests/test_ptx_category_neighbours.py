@@ -172,15 +172,40 @@ class ParityTest(unittest.TestCase):
             self.assertNotIn("error", res)
             for p in group:
                 one = res["preds"][p]
-                self.assertEqual((one["wrong"], one["rows"]), (0, len(job["every"])))
+                self.assertEqual((one["wrong"], one["raw_wrong"]), (0, 0))
+                self.assertEqual({one["rows"], one["raw_rows"]}, {len(job["every"])})
                 self.assertEqual(set(one["ms"]["4"]), {"kernel", "op", "e2e"})
-        # One wrong value, a fraction too, fails the job before anything is timed.
-        for wrong in (12345, 0.5):
-            row = job["want"]["near3/8"][0]
-            job["want"]["near3/8"][0] = {**row, "outputs": [*row["outputs"][:-1], wrong]}
-            res = run.run_job(job, 300, dry_run=True)
-            self.assertIn("exit 3", res["error"])
-            self.assertEqual([(one["wrong"], one["ms"]) for one in res["preds"].values()], [(0, {}), (1, {})])
+        # One wrong answer fails the job, and nothing is timed.
+        job["want"]["near3/8"][0]["outputs"] = [12345] * 7
+        res = run.run_job(job, 300, dry_run=True)
+        self.assertIn("exit 3", res["error"])
+        self.assertEqual([(one["wrong"], one["raw_wrong"], one["ms"]) for one in res["preds"].values()],
+                         [(0, 0, {}), (1, 1, {})])
+
+    def test_raw_buffers(self):
+        # A fraction, an unwritten column, a status or a violation that the op's
+        # own cast and masks would hide, in the kernel's buffers.
+        g = graph(SMALL)
+        ref, rows = C.Reference(g, CAP), [[x] for x in range(0, g.n + 2)]
+        rp = run.lower(g, CAP, ["closest/3"])["closest/3"]["rp"]
+        want = [run.expect(g, ref, "closest/3", r) for r in rows]
+        sim = [run.simulated(rp, k) for k in run.kernel_inputs(g, rows)]
+        self.assertEqual(run.wrong_raw(sim, sim, want), 0)
+        found = next(i for i, w in enumerate(want) if w["outputs"])
+        fails = next(i for i, w in enumerate(want) if w["status"] == "fail")
+        for i, (cols, status, viol, value) in (
+                (found, ([sim[found][0][0] + 0.5, *sim[found][0][1:]], *sim[found][1:])),
+                (found, ([float("nan"), *sim[found][0][1:]], *sim[found][1:])),
+                (found, (sim[found][0], -7, *sim[found][2:])),
+                (fails, (sim[fails][0], sim[fails][1], 3, sim[fails][3])),
+                (0, ([7.0, *sim[0][0][1:]], *sim[0][1:]))):             # an unknown ID's row
+            got = [list(e) for e in sim]
+            got[i] = [cols, status, viol, value]
+            self.assertEqual(run.wrong_raw(got, sim, want), 1, got[i])
+        # Past the simulated rows the answers alone still show a fraction.
+        got = [list(e) for e in sim]
+        got[found] = [[sim[found][0][0] + 0.5, *sim[found][0][1:]], *sim[found][1:]]
+        self.assertEqual(run.wrong_raw(got, sim[:0], want), 1)
 
     @unittest.skipIf(run.R.HAVE_TORCH and run.R.torch.cuda.is_available(), "needs no CUDA")
     def test_gpu_needs_a_gpu(self):

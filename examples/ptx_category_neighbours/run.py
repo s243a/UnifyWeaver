@@ -200,14 +200,58 @@ def check_stage(args) -> bool:
 # --------------------------------------------------------------------------
 # gpu: a fresh process for each graph and pair of predicates
 # --------------------------------------------------------------------------
+def kernel_inputs(g: C.Graph, rows: Sequence[Sequence[int]]) -> List[List[float]]:
+    """The rows as the op hands them to its kernel: 0 in place of an unknown ID."""
+    return [[float(x) if 1 <= x <= g.n else 0.0 for x in r] for r in rows]
+
+
+def simulated(rp: R.RowPredicate, kin: Sequence[float]) -> List[Any]:
+    """[output columns with `bad`, status, first violation, its value] of one row."""
+    vals, *rest = R.simulate_row(rp.prog, inputs=dict(zip(rp.kernel_inputs, kin)),
+                                 outputs=rp.kernel_outputs, init=rp.init, tables=rp.host_tables)
+    return [vals, *rest]
+
+
+def launched(op, kins: Sequence[Sequence[float]], dev) -> List[List[Any]]:
+    """The same from the kernel itself, before the op casts or masks anything,
+    in buffers that start as junk, so a column that nothing wrote shows."""
+    torch = R.torch
+    if dev.type != "cuda":
+        return [simulated(op.rp, k) for k in kins]
+    n = len(kins)
+    out = torch.full((n, len(op.rp.kernel_outputs)), float("nan"), device=dev)
+    status, viol = (torch.full((n,), -7, dtype=torch.int32, device=dev) for _ in range(2))
+    value = torch.full((n,), float("nan"), dtype=torch.float64, device=dev)
+    op._kernel(dev).launch(torch.tensor(kins, dtype=torch.float32, device=dev), out, status, viol, value,
+                           op._tables_on(dev), n, torch.cuda.current_stream(dev).cuda_stream)
+    torch.cuda.synchronize()
+    return [list(e) for e in zip(out.cpu().tolist(), status.cpu().tolist(),
+                                 [v & 0xFFFFFFFF for v in viol.cpu().tolist()], value.cpu().tolist())]
+
+
+def wrong_raw(got: Sequence[Sequence[Any]], sim: Sequence[Sequence[Any]],
+              want: Sequence[Dict[str, Any]]) -> int:
+    """Rows whose raw buffers are wrong: the first ones against the simulator's,
+    all four of them; then every known category's against its answer."""
+    bad = {i for i, (a, b) in enumerate(zip(got, sim)) if a != b}
+    for i, (g, w) in enumerate(zip(got, want, strict=True)):
+        if not w["bad"] and (g[1] != R.STATUS_CODES[w["status"]]
+                             or w["status"] == "ok" and g[0] != [*w["outputs"], 0]):
+            bad.add(i)
+    return len(bad)
+
+
 def gpu_job(g: C.Graph, cap: int, exports: Dict[str, Any], sizes: Sequence[int],
             warmups: int, trials: int) -> Dict[str, Any]:
-    """The child's work: predicates that take the same rows. ``every`` is every
-    category (or a pair for each) and the picked rows, unknown IDs included."""
+    """The child's work: predicates that take the same rows. ``every`` is the
+    picked rows, unknown IDs included, and every category (or a pair for each);
+    ``raw`` is the simulator's buffers for the picked ones."""
     ref, first = C.Reference(g, cap), next(iter(exports))
-    every = rows_for(g, first, None) + [r for r in picked_rows(g, ref, first)
-                                        if all(isinstance(x, int) for x in r)]
+    picked = [r for r in picked_rows(g, ref, first) if all(isinstance(x, int) for x in r)]
+    every = picked + rows_for(g, first, None)
     return {"exports": exports, "every": every,
+            "raw": {p: [simulated(R.RowPredicate(e), kin) for kin in kernel_inputs(g, picked)]
+                    for p, e in exports.items()}, "n": g.n,
             "want": {p: [expect(g, ref, p, r) for r in every] for p in exports},
             "rows": rows_for(g, first, max(sizes)), "R": list(sizes),
             "warmups": warmups, "trials": trials}
@@ -215,7 +259,7 @@ def gpu_job(g: C.Graph, cap: int, exports: Dict[str, Any], sizes: Sequence[int],
 
 def digest(value: Any) -> str:
     text = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def commit() -> str:
@@ -245,7 +289,7 @@ def run_job(job: Dict[str, Any], wall_cap_s: float, dry_run: bool = False) -> Di
         res["error"] = f"exit {done.returncode}: {done.stderr[-1500:]}"
     elif set(res["preds"]) != set(job["exports"]):
         res["error"] = f"results for {sorted(res['preds'])} only"
-    elif any(one["rows"] != len(job["every"]) or set(one["ms"]) != set(map(str, job["R"]))
+    elif any(one["rows"] != len(job["every"]) or one["raw_rows"] != len(job["every"]) or set(one["ms"]) != set(map(str, job["R"]))
              for one in res["preds"].values()):
         res["error"] = "rows or batch sizes missing"
     return res
@@ -273,7 +317,7 @@ def gpu_stage(args) -> bool:
             wall = round(time.perf_counter() - t, 1)
             for p in group:
                 one = rec.get("preds", {}).get(p, {})
-                fine &= not rec.get("error") and one["wrong"] == 0
+                fine &= not rec.get("error") and one["wrong"] == one["raw_wrong"] == 0
                 emit({"kind": "gpu", "data": data, "variant": v, "cap": args.cap, "pred": p,
                       "commit": at, "device": rec.get("device"), "error": rec.get("error"),
                       "sha256": {"program": digest(low["text"]), "facts": digest(low["facts"]),
@@ -307,8 +351,9 @@ def child(path: str, dry_run: bool = False) -> int:
             op._kernel(dev)
         jit_s = time.perf_counter() - t
         res["preds"][p] = {"jit_level": op.jit_opt_level, "jit_s": round(jit_s, 3), "tables_s": round(tables_s, 4)}
-    # Every category first (a pair for each): the raw output columns, `bad` and
-    # status as the device gives them, 0 in every column of a row with no answer.
+    # Every category first (a pair for each), twice: the kernel's own buffers, then
+    # what the op makes of them, with 0 in every column of a row with no answer.
+    kins = [[float(v) if 1 <= v <= job["n"] else 0.0 for v in row] for row in job["every"]]
     x = torch.tensor(job["every"], dtype=torch.int64, device=dev)
     for p, op in ops.items():
         got = [[o, b, s] for o, b, s in zip(*(v.cpu().tolist() for v in op(x)), strict=True)]
@@ -316,9 +361,12 @@ def child(path: str, dry_run: bool = False) -> int:
                 for w in job["want"][p]]
         one = res["preds"][p]
         one["rows"] = len(got)
-        one["wrong"] = sum(a != b for a, b in zip(got, want, strict=True))     # 1.5 != 1
+        one["wrong"] = sum(a != b for a, b in zip(got, want, strict=True))
+        raw = launched(op, kins, dev)
+        one["raw_rows"], one["sim_rows"] = len(raw), len(job["raw"][p])
+        one["raw_wrong"] = wrong_raw(raw, job["raw"][p], job["want"][p])       # 1.5 != 1
         one["ms"] = {}
-    if any(one["wrong"] for one in res["preds"].values()):
+    if any(one["wrong"] or one["raw_wrong"] for one in res["preds"].values()):
         print("RESULT " + json.dumps(res), flush=True)
         return 3
     names = list(ops)
@@ -388,7 +436,7 @@ def report(paths: Sequence[str]) -> bool:
     if gpus:
         sizes = sorted({int(k) for r in gpus for k in r.get("ms", {})})
         print("\nMedian kernel / end-to-end ms by batch size:\n\n| data | links | predicate | IR ops | JIT level | "
-              "JIT s | wrong | " + " | ".join(f"{s:,}" for s in sizes) + " |\n|---|---|---|---:|---|---:|---|"
+              "JIT s | wrong: op / raw | " + " | ".join(f"{s:,}" for s in sizes) + " |\n|---|---|---|---:|---|---:|---|"
               + "---|" * len(sizes))
         for r in gpus:
             if r["error"]:
@@ -397,7 +445,7 @@ def report(paths: Sequence[str]) -> bool:
                 continue
             ms = " | ".join(f"{r['ms'][str(s)]['kernel'][1]:.3f} / {r['ms'][str(s)]['e2e'][1]:.3f}" for s in sizes)
             print(f"| {r['data']} | {r['variant']} | `{r['pred']}` | {r['ir_ops']} | {r['jit_level'] or 'default'} | "
-                  f"{r['jit_s']} | {r['wrong']} of {r['rows']:,} | {ms} |")
+                  f"{r['jit_s']} | {r['wrong']} / {r['raw_wrong']} of {r['rows']:,} | {ms} |")
     return True
 
 

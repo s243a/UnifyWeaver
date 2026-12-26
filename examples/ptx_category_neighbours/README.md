@@ -151,11 +151,13 @@ python3 $R report $O/check.jsonl $O/gpu.jsonl
 ```
 
 `gpu` stops without a CUDA device (`--dry-run` uses the simulator instead). It
-starts a fresh process for each pair of predicates, which first compares every
-category's outputs, `bad` code and status with the reference, as the device
-gives them (for `related/3`, a pair for each category). A wrong row, a missing
-one or a bad exit fails the run, and nothing is timed after a wrong row. Then
-it times three things, the two predicates of a pair in turn:
+starts a fresh process for each pair of predicates, which first checks every
+category (for `related/3`, a pair for each) twice: what the op returns, and the
+kernel's own buffers from a direct launch into junk-filled memory, before the op
+casts or masks them. Both must equal the reference, and on the picked rows all
+four buffers must equal the simulator's. A wrong row, a missing one or a bad
+exit fails the run, and nothing is timed after a wrong row. Then it times three
+things, the two predicates of a pair in turn:
 
 - *kernel:* the launch alone, on prepared inputs;
 - *op:* `RowPredicateOp` on rows already on the GPU, so also its input checks,
