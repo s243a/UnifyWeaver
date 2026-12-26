@@ -323,7 +323,11 @@ class ReferenceTest(unittest.TestCase):
                     self.assertEqual((b.wrong(cond), b.op_wrong(cond)), (0, 0), (name, cond))
                     got[cond] = [p[1].tolist() for p in b.parts[cond]]
                 self.assertEqual(got["compact:10"], got["spread:10"])
+                self.assertEqual(list(job["paired"][name]), ["10"])
                 self.assertGreater(len({v[0] for part in got["compact:10"] for v in part}), 1)
+            job["roles"]["sum"]["want"]["spread:10"] = job["roles"]["scan"]["want"]["spread:10"]
+            with self.assertRaises(SystemExit):
+                B.paired(job, Path(d), ["sum", "scan"], [10])
 
     def test_batch_split_counters(self):
         """Per-row counts from an ncu log, in launch order and not file order."""

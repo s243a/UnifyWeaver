@@ -620,19 +620,31 @@ python3 $T counters $A --out-dir $O/jit_counters     # Nsight Compute, a separat
 python3 $T report-counters $O/jit_counters
 ```
 
-The counters stage now also keeps Nsight's reports (`*.ncu-rep`), which hold
-the machine code the driver made and samples of where it waits. They name the
-machine, so they are not committed.
+`compact:N` and `spread:N` are the exact pair: before timing, the job checks
+that both expect the same rows, answer by answer, and the receipt keeps their
+hash. The base table has other keys, so its answers may differ. The counters
+stage runs single launches only: there are no counters for `split`.
 
-How it will be read, set before the run, on the device time of the default
-level over level 1 (6.3 for `sum`, 6.1 for `scan` so far):
+It also keeps Nsight's reports (`*.ncu-rep`), which hold the machine code the
+driver made and samples of where it waits. They name the machine, so they are
+not committed. If the card gives no such samples, that is reported, and
+nothing is said about single instructions.
 
-- **Not reproduced:** below 3 in `one:262144`. Then nothing more is read into it.
-- **Layout and JIT level interact:** at most 1.5 in `split:16384` and in
-  `compact:750`, and still 3 or more in `spread:750`.
-- **Something else:** 3 or more in `split:16384` or `compact:750`. Then the
-  reports say which loads wait, in the driver's own code.
+How it will be read ([dot]), set before the run, for `sum` and `scan` each on
+its own. The ratio is the device time at the default level over level 1 (6.3
+and 6.1 so far), always given with both times:
+
+- **Large gap not replicated:** a ratio below 3 in `one:262144`. Then nothing
+  more is read into that kernel.
+- **Layout and JIT level interact:** a ratio between 2/3 and 1.5 in both
+  `split:16384` and `compact:750`, with the default level's own time there at
+  most half of its time in `one:262144` and `spread:750`, and a ratio of 3 or
+  more in `spread:750`. A ratio near 1 because both are slow doesn't count.
+- **Something else:** a ratio of 3 or more in `split:16384` or `compact:750`.
+  Then the reports are read for which loads wait, in the driver's own code.
+- **A reversal,** below 2/3, is a result of its own.
 - **Anything between** is given as it is, with no cause.
 
 No JIT level or batch size is chosen from this for all kernels: it is one
-table on one card.
+table on one card. If level 1 is still flat at 262,144 rows, a larger batch
+would be a later run of its own.

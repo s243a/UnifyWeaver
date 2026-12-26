@@ -36,7 +36,9 @@
 | select | compact:3000 | 9.890 | 225.7 | 97.9 | 80.1 | 3131.8 | 2493.6 |
 | select | spread:3000 | 10.042 | 248.2 | 110.0 | 80.2 | 3520.6 | 2493.8 |
 
-| kernel | condition | what warps wait for, warps per issuing cycle |
+The three largest of `smsp__average_warps_issue_stalled_<reason>_per_issue_active.ratio`: stalled warps over the cycles with an issue, not how many warps wait at once.
+
+| kernel | condition | reason and ratio |
 |---|---|---|
 | count | one:16384 | lg_throttle 76.9, long_scoreboard 6.1, selected 1.0 |
 | count | one:262144 | lg_throttle 644.1, long_scoreboard 19.9, mio_throttle 15.5 |
