@@ -23,8 +23,9 @@ answer for every sentence? Checks, stopping at the first that fails:
    ones, lengths outside 0 to 16, junk words after the end), against the
    simulator bit for bit, twice into the same buffers; and the PyTorch op,
    which adds the check for word numbers that are no word;
-4. every parse in two launches, with the parse numbers made on the card, and
-   an error in place of a list cut short;
+4. every parse in two launches, with the parse numbers made on the card,
+   against the simulator and against one launch per parse number; and an error
+   in place of a list cut short;
 5. a warmed call of the op runs with no host sync. (Asking for every parse
    does sync: the host has to know how many there are.)
 
@@ -45,7 +46,8 @@ rows, so a kernel is timed only if it is right:
 * PyTorch's peak memory, and what the card reports in use (by anything).
 
 A process that runs out of time or memory is reported as stopped, with no
-time for it. ``receipt.json`` has the hashes of the PTX and of the compiled
+time for it, and the costs as incomplete. That is kept apart from the verdict
+on the answers. ``receipt.json`` has the hashes of the PTX and of the compiled
 case, the JIT level, the driver, what the batches were made of and every
 number.
 
@@ -65,6 +67,7 @@ import hashlib
 import json
 import os
 import resource
+import shutil
 import statistics
 import subprocess
 import sys
@@ -234,11 +237,26 @@ def edges(chart, rows, want, dev):
     need(not got[0].any(), "a number that is no word: outputs not 0")
 
 
-def two_launches(chart, rows, dev):
-    """Check 4, against one launch per parse number."""
+def simulated_parses(chart, rows):
+    """What check 4 must find: ``(first, sentence, k, more)`` as ``enumerate``
+    gives them, from the simulator alone."""
+    first = chart.run_cpu(rows)[0]
+    trees = first[:, 2]
+    asked = [(i, k) for i in np.flatnonzero(trees > 1).tolist() for k in range(1, int(trees[i]))]
+    sentence, k = np.array(asked, np.int64).reshape(-1, 2).T
+    again = rows[sentence].copy()
+    again[:, 0] = k
+    return first, sentence, k, chart.run_cpu(again)[0]
+
+
+def two_launches(chart, rows, want, dev):
+    """Check 4: against the simulator, and against one launch per parse number."""
     run = chart.run_torch(dev)
     first, sentence, k, more = (t.cpu().numpy() for t in
                                 chart.enumerate(torch.tensor(rows, device=dev)))
+    for name, got, w in zip(("first launch", "sentences", "parse numbers", "second launch"),
+                            (first, sentence, k, more), want):
+        same(got, w, f"every parse, against the simulator: {name}")
     same(first, run(rows)[0], "every parse: first launch")
     trees = np.minimum(first[:, 2], chart.max_rank)
     need(len(more) == int(np.maximum(trees - 1, 0).sum()), "every parse: wrong number of rows")
@@ -360,7 +378,7 @@ def child(args) -> int:
             report[name] = int(kernel._check(kernel.cu.cuFuncGetAttribute(a, kernel.fn)))
         edges(chart, work["edge"], work[f"want_{args.which}"], dev)
         if "pattern" in chart.names:
-            two_launches(chart, work["mix"], dev)
+            two_launches(chart, work["mix"], [work[f"parses_{i}"] for i in range(4)], dev)
         report["card_mib_after_checks"] = round((in_use(dev) - used) / 2 ** 20)
     report["batches"] = {}
     for name in (("mix", "ambiguous") if "pattern" in chart.names else ("mix",)):
@@ -384,7 +402,9 @@ def child(args) -> int:
             cell = {}
             if "pattern" in chart.names:
                 cell["further_parses"] = int((out[:, 2] - 1).clamp(min=0).sum())
-            if cell.get("further_parses", MOST_PARSES + 1) <= MOST_PARSES:
+            if cell.get("further_parses", 0) > MOST_PARSES:
+                cell["stopped"] = f"every parse not launched: over {MOST_PARSES} further ones"
+            elif "pattern" in chart.names:
                 steps["every parse, on the device"] = (host_ms, lambda: chart.enumerate(x))
                 steps["every parse, host to host"] = (
                     host_ms, lambda: [t.cpu() for t in chart.enumerate(host.to(dev))])
@@ -474,14 +494,15 @@ def main() -> int:
         return subprocess.run(["git", *a], capture_output=True, text=True,
                               cwd=str(REPO_ROOT)).stdout.strip()
 
-    receipt = {"verdict": "FAIL", "device": "simulator" if args.cpu else
+    receipt = {"answers_verdict": "FAIL", "costs_verdict": "NOT RUN", "device": "simulator" if args.cpu else
                torch.cuda.get_device_name(dev), "torch": torch.__version__,
                "cuda": torch.version.cuda, "commit": git("rev-parse", "HEAD"),
                "changed_files": git("status", "--porcelain", "--untracked-files=no"),
                "checks": {}}
     if not args.cpu:
-        receipt["driver"] = subprocess.run(
-            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+        smi = shutil.which("nvidia-smi") or "/usr/lib/wsl/lib/nvidia-smi"
+        receipt["driver"] = "unknown" if not Path(smi).exists() else subprocess.run(
+            [smi, "--query-gpu=driver_version", "--format=csv,noheader"],
             capture_output=True, text=True).stdout.strip()
 
     def run_of(chart):
@@ -509,7 +530,8 @@ def main() -> int:
         print(f"PASS 3 {len(edge)} edge rows"
               + ("" if args.cpu else ", twice into buffers full of junk"), flush=True)
         few = mix[np.flatnonzero(trees > 1)[:2]] if args.cpu else mix
-        further = two_launches(full, few, dev)
+        parses = simulated_parses(full, few)
+        further = two_launches(full, few, parses, dev)
         print(f"PASS 4 every parse in two launches: {len(few)} sentences, "
               f"{further} further parses", flush=True)
         if not args.cpu:
@@ -525,7 +547,7 @@ def main() -> int:
         print(f"  SWI on one core: {len(texts)} sentences in {swi_s:.2f} s of CPU time; "
               f"splitting and numbering their words for the kernel took {encode_s:.2f} s")
         work = out / "work.npz"
-        np.savez(work, mix=mix, ambiguous=mix[trees > 1], edge=edge,
+        np.savez(work, **{f"parses_{i}": p for i, p in enumerate(parses)}, mix=mix, ambiguous=mix[trees > 1], edge=edge,
                  **{f"want_{which.replace(' ', '_')}": w for which, w in wants.items()})
         full_out = full.run_cpu(mix)[0]
         names = {code: name for name, code in full.export["statuses"]}
@@ -538,16 +560,25 @@ def main() -> int:
                          zip(*np.unique(full_out[:, 0], return_counts=True))},
             "lengths": {int(c): int(n) for c, n in
                         zip(*np.unique(mix[:, 1], return_counts=True))}}
-        receipt["costs"] = costs(charts, work, out, dev, (1, 3) if args.cpu else BATCHES)
-        receipt["verdict"] = "PASS"
+        receipt["answers_verdict"] = "PASS"
+        # Each process below repeats the checks at its JIT level before it
+        # times anything. A wrong answer there takes the PASS back.
+        try:
+            receipt["costs"] = costs(charts, work, out, dev, (1, 3) if args.cpu else BATCHES)
+        except Wrong:
+            receipt["answers_verdict"] = "FAIL"
+            raise
+        stopped = [r for r in receipt["costs"]
+                   if "stopped" in r or any("stopped" in c for c in r["batches"].values())]
+        receipt["costs_verdict"] = "INCOMPLETE" if stopped else "COMPLETE"
     except (Wrong, ValueError, RuntimeError) as e:
         receipt["failure"] = str(e)
         print(f"FAIL {e}")
     finally:
         (out / "receipt.json").write_text(json.dumps(receipt, indent=1) + "\n")
-    print(f"GRAMMAR_{'CPU' if args.cpu else 'GPU'} {receipt['verdict']}, "
-          f"receipt in {out / 'receipt.json'}")
-    return 0 if receipt["verdict"] == "PASS" else 1
+    print(f"GRAMMAR_{'CPU' if args.cpu else 'GPU'} answers {receipt['answers_verdict']}, "
+          f"costs {receipt['costs_verdict']}, receipt in {out / 'receipt.json'}")
+    return 0 if receipt["answers_verdict"] == "PASS" else 1
 
 
 if __name__ == "__main__":
