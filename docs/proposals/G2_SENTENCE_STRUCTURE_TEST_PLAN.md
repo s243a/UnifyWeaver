@@ -1,6 +1,6 @@
 # G2 test plan: does sentence structure improve a search list?
 
-**Status:** Locked at commit `820496389` on 2026-12-25, after dot's review and a practice run. The test sentences are retrieved and labelled by the model readers. **Nothing is scored** until John's audit is in. This fills in section 6.4 of the [bounded grammar proposal](BOUNDED_GRAMMAR_RELATIONS_PROPOSAL.md). Scripts and trial counts are in [`prototypes/sentence_structure_test/`](../../prototypes/sentence_structure_test/README.md).
+**Status:** Locked at commit `820496389` on 2026-12-25, after dot's review and a practice run. The test sentences are retrieved and labelled by the model readers. **Nothing is scored** until John has judged the hard pairs (section 7). This fills in section 6.4 of the [bounded grammar proposal](BOUNDED_GRAMMAR_RELATIONS_PROPOSAL.md). Scripts and trial counts are in [`prototypes/sentence_structure_test/`](../../prototypes/sentence_structure_test/README.md).
 
 **Question.** Take a list of sentences ranked by an embedding. Some mention the right things and the right action but tie them together wrongly. Does knowing *who does it to whom* put more right sentences in the top 10?
 
@@ -149,12 +149,25 @@ None of this used a score, and none has been computed.
 - **Two lines on John's page aren't in the locked codebook.** A well-known name shows its kind, and a headline counts if it names who acts and what they do. Both model readers had judged that way.
 - **G1's toy grammar reads none of the 351 sentences.** 240 are over its 16-word limit and 111 have a word it doesn't know.
 
+### John judges only the hard pairs (2026-12-26)
+
+This replaces the 200-pair audit in section 4. John hadn't answered any pair. He said each one takes thought, and asked to see only the harder ones. No score existed when the rule was written ([`panel.py`](../../prototypes/sentence_structure_test/panel.py), committed before the new readers answered).
+
+1. Two more blind Claude readers judged the 107 pairs that the first two didn't settle or that can move the main result. They also marked the close ones.
+2. **A pair that can move the main result goes to John** unless all four readers agree and neither new reader calls it close. That is 29 of the 80.
+3. **Any other pair goes to John** only if neither *yes* nor *no* has three of the four readers. That is 20. They can't change the main result, so they are optional. One he skips counts as *can't tell* and is scored both ways.
+4. The rest take the readers' answer.
+
+**What it costs.** The other 51 moving pairs rest on four Claude readers who agree, and one model family can share a mistake. So the result may be called *model-labelled, with the hard pairs judged by a person*. The report gives the result with those 51 as bad and as good as possible, as section 4 says. His error rates come from hard pairs, so they overstate the readers' errors on easy ones.
+
+**A limit John pointed out.** The missing fact is often in the sentence before. This test takes one sentence at a time, so it counts such a sentence as *no* and its roles as *unknown*, in every arm. A system that reads the neighbours would find more right answers. This test can't say how many.
+
 ## 8. Order of work
 
 1. Done: John picked the audit.
 2. Done: the practice run in section 6.
 3. Done: the lock, commit `820496389`.
-4. Retrieved, roles annotated and pairs judged. [`run/hashes.json`](../../prototypes/sentence_structure_test/run/hashes.json) fixes those files. Next: John's audit, then score once.
+4. Retrieved, roles annotated and pairs judged. [`run/hashes.json`](../../prototypes/sentence_structure_test/run/hashes.json) fixes those files. Next: John's hard pairs, then score once.
 5. Publish the outcome whatever it is.
 
 Everything runs on a CPU in the cloud. John's PC is not needed.
