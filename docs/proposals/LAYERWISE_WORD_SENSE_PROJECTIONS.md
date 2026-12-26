@@ -1,6 +1,6 @@
 # Layer-wise word–sense projections in frozen BERT
 
-**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run, the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) and it reproduces Part A's locked run v1; a development pilot has read all 13 layers on the old sentences; a development pool of 384 new sentences is written, and 108 of its 128 families passed two blind reviews; no new sentence has been run through BERT for it**
+**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run, the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) and it reproduces Part A's locked run v1; a development pilot has read all 13 layers on the old sentences; a development pool of 384 new sentences is written, 108 of its 128 families passed two blind reviews, and they have been run through BERT once, for development only; the locked test hasn't been written**
 
 **Question.** BERT turns a word into a different vector at every layer. Can one fixed dictionary of word–sense vectors, built from BERT's own word embeddings, be read from *every* hidden layer through a small projection per layer? If so, at what depth can we recover which word it is, which sense it has, and both together?
 
@@ -456,7 +456,20 @@ A dry run of the mask code on made-up sentences of this shape (21 WordPieces, tw
 
 **One receipt, before any state.** It holds John's δ, the model as loaded, the input table, the dictionary, the plan, the code and the library versions. It is written once, the states carry its digest, and every shard and restart must find the same facts. States that are reused are checked again for equal inputs and equal layer 0, not just by their own hash.
 
-**Status (Dec 25).** The plan is pinned by digest and the runner is rehearsed on made-up states and a random tiny BERT ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606), `pool_plan.py` and `pool_run.py`). Nothing has gone through the real BERT.
+**Result (Dec 26): run once on John's PC with δ = 0.05** **[ours]**, development only ([report](https://github.com/s243a/UnifyWeaver/blob/bacb60494/examples/layerwise_word_sense/results/dev_run_v1.json), [receipt](https://github.com/s243a/UnifyWeaver/blob/bacb60494/examples/layerwise_word_sense/results/dev_run_receipt_v1.json), tables and figure in the [code's README](https://github.com/s243a/UnifyWeaver/blob/feat/layerwise-word-sense/examples/layerwise_word_sense/README.md)). All 35 fits settled, none past 1,000 epochs. The report step failed at first on a number type. It was finished by a separate wrapper that leaves the locked code, the states and the fits as they were.
+
+| Average over layers 1 to 12 | Trained on whole sentences | Trained on the mixture |
+|---|---|---|
+| Word and sense, partly masked (C3 to C5, 15%, a marked clue left) | 0.880 | 0.900 |
+| Word and sense, whole sentence | 0.936 | 0.939 |
+
+- **The direction is the one H1 predicts, and the gain is small:** 0.021 on partly masked sentences, 0.016 to 0.024 in every fold, and nothing lost on whole ones. These sentences can't test H1.
+- **Sense by depth** (mixture, whole sentence): 0.50 at layer 0, 0.89 at layer 1, 0.96 at layer 7, 0.97 at layer 12. The last layer isn't worse here, unlike in the pilot.
+- **The projection isn't what makes the sense readable.** Raw states against training centroids do about as well at most layers. They are told the word and are fitted for each condition apart, so this isn't a like-for-like race, but there is no evidence that the projection reads more sense than this simpler baseline. H1 doesn't ask that: it compares two ways of training. To claim a benefit of the projection itself, a matched raw-centroid comparison would have to be fixed beforehand, as a secondary test. Position, length and mask alone give 0.50 to 0.53, so the cue found in the old sentences is gone.
+- **Joint is again close to sense alone.** The sense words are nearly always named when visible, so the two scores differ by at most 0.008 at any layer. **H1 keeps its joint score**, because an endpoint isn't switched after seeing development results. But on these words, with the target visible, it is in effect a test of sense, and both scores are always printed.
+- **Target hidden (C2), layer 12:** the original word is on top in 38% of cases with the mixture and 24% without, and any admissible word in 84% and 62%. BERT's own masked-word head gets 6% and 16% over the same dictionary. That is not a comparison with masked language modelling in general: the projection was trained on this task and these few words.
+- **Taught doubt hardly carries over.** Even odds were taught on C6 only. There the excess log loss falls from 0.7–1.4 to 0.04 or less from layer 2 up. On pairs with only the differing WordPieces hidden it stays at 0.4 to 0.6, and from layer 9 up the teaching moves it by about 0.03. Training on C6 doesn't reliably generalise to other inputs that are the same for both senses.
+- **Words that were never trained on** are named 20% to 31% of the time at layer 12 with all other words as training targets, and 0 to 1% with 50 to 200.
 
 ## D6. From the pool to the locked test
 
@@ -469,6 +482,12 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{e}\right)^2$$
 - The larger *n* of the two halves counts, divided by the share of families that turned out eligible and rounded up. With *e* = 0.05, an SD of 0.1, 0.2 or 0.3 gives 43, 169 or 379 families.
 - The spread between folds and seeds is reported, because H1's bootstrap treats the trained projections as fixed. Folds share training sentences and seeds share everything but the start, so *n* is a planning estimate and not a guaranteed power.
 - The mean differences are printed and marked as development. They don't enter the formula.
+
+**What the pool gives (Dec 26)** **[ours]**: an SD of 0.043 on whole sentences and 0.053 on partly masked ones, with upper ends of 0.048 and 0.056. Both are below 0.1, so the floor decides: ***n* = 42 families** at δ = 0.05. No arm is at the ceiling.
+
+**What 42 can't do.** It has 90% power for a true gain of 0.05. If the true gain is 0.02, 42 families would find it about 65% to 70% of the time at the pool's SD. For 90% it would take about 73 families at the measured SD (0.053), 84 at its upper end (0.056) and 263 at the floor of 0.1 **[math]**. These are powers for one half of H1, not for the joint decision.
+
+**Suggested size: 80 eligible, fresh families, 5 for each word** (dot agrees, Dec 26). 42 stays on record as the rule's minimum. The extra families are a decision to recruit more than the rule asks, made before any test sentence is written or locked. The small gain seen in the pool (0.021) is one reason for it, and we say so. The other is balance over 16 words. 80 is not a promise of 90% power for a gain of 0.02. Nothing else changes: δ, the assumed gain of 0.05 in this formula, and H1's rule for success stay as they are. In the pool 108 of 128 families passed both reviews, and *cool* kept only 4 of 8, so about 7 drafts per word are needed to end with 5.
 
 **If both arms sit at the ceiling** (joint accuracy of at least 0.98 on C3 to C5, averaged over layers 1 to 12), the second half of H1 has nothing left to gain. That comes back to John before a larger corpus is written. The threshold stays as it is.
 
@@ -490,7 +509,7 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{e}\right)^2$$
 4. **Done, reproduced.** Replication check at layer 12, on John's PC on Dec 25 with locked run v1's own stored states. All 23,500 values of the receipt agree, to within 1.4 × 10⁻¹³ against a limit of 10⁻⁶ set beforehand ([`replication_v1.json`](https://github.com/s243a/UnifyWeaver/blob/52c1226/examples/layerwise_word_sense/results/replication_v1.json)) **[ours]**. This checks the code and adds nothing about BERT.
 5. New sentences, in three parts:
    - **5a, done.** The pool is written, reviewed twice and frozen: 108 families, 324 sentences. No BERT.
-   - **5b, code ready.** Run the pool on John's PC, on his separate word.
+   - **5b, done.** The pool went through BERT once on John's PC on Dec 26, on his word, with δ = 0.05. It gives a size of 42 families (D6) and no evidence for any hypothesis.
    - **5c.** Write and review the fresh test families, then freeze and lock the rules, including δ and the sample size.
 6. One export of all 13 layers, the fits and the locked test.
 
@@ -500,6 +519,7 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{e}\right)^2$$
 
 **What is John's to decide**
 
-1. Whether to go on to step 5b: the pool's run on his PC. Its code is written and rehearsed.
-2. δ: how much accuracy on intact sentences may be given up for robustness. Suggested: 0.05. Best fixed before the pool's scores exist (5b).
-3. Later, the size of the locked test that follows: about 170 to 380 fresh families at δ = 0.05 if the spread is 0.2 to 0.3.
+1. **Whether to write the locked test's sentences (step 5c), and how many families:** 80 suggested (5 per word, about 7 drafted per word), 42 is the rule's minimum. Writing and reviewing need no BERT.
+2. Later, on their own yes: locking the rules, and the locked run on his PC.
+
+**Decided:** δ = 0.05 (John, Dec 25), before the pool's scores existed.
