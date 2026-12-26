@@ -1,0 +1,14 @@
+start, PyTorch against SWI: largest difference 0.0
+fit, start                   right 72 of 82, log loss 0.271
+fit, trained, leave one out  right 72 of 82, log loss 0.281
+trained, PyTorch against SWI: largest difference 0.0
+{'d_bias': 0.09, 'd_slope': -0.05, 'w_backed': -0.78, 'w_she': -0.51}
+test, start                  right 91 of 98, log loss 0.184
+test, trained                right 91 of 98, log loss 0.167
+  SS Amerika (1905): she -> amerika (org), trust 0.86 -> 0.81, link wrong
+  R. C. T. Lee: he -> taiwan (place), trust 0.73 -> 0.60, link wrong
+  Rahul Chandran: he -> gahi (org), trust 0.94 -> 0.95, link wrong
+  Janssen COVID-19 vaccine: it -> vaccines (person), trust 0.40 -> 0.46, link right
+  Nicolae Crevedia: he -> crevedia (org), trust 0.30 -> 0.36, link right
+  HMS LST 3002: she -> lst (org), trust 0.68 -> 0.61, link wrong
+  Clara Asunción García: she -> garcía (place), trust 0.49 -> 0.42, link right

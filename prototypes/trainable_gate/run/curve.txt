@@ -1,0 +1,14 @@
+from the learned numbers
+   0 conflicts: right 91.0 of 98, log loss 0.184
+   5 conflicts: right 83.6 of 98, log loss 0.387
+  10 conflicts: right 87.8 of 98, log loss 0.268
+  20 conflicts: right 89.5 of 98, log loss 0.229
+  40 conflicts: right 91.8 of 98, log loss 0.178
+  82 conflicts: right 91.0 of 98, log loss 0.167
+from zero
+   0 conflicts: right 24.0 of 98, log loss 0.693
+   5 conflicts: right 81.7 of 98, log loss 0.615
+  10 conflicts: right 85.7 of 98, log loss 0.378
+  20 conflicts: right 87.8 of 98, log loss 0.346
+  40 conflicts: right 91.5 of 98, log loss 0.246
+  82 conflicts: right 92.0 of 98, log loss 0.239
