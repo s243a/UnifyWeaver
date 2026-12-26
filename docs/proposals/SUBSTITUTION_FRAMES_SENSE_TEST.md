@@ -150,6 +150,7 @@ Each step waits for the one before it. Anything that runs BERT waits for John's 
 5. **Done. Lock.** `sense_run.py lock` scores the pilot again, then writes down the code and data files, the encoded frozen sentences with their grouping, the pilot's states and report, and the four models. Its digest is published before the frozen run. The frozen export and its scoring need that digest, and refuse if any of it has changed. A code change means a new pilot.
 6. **Done. Frozen run.** One export on John's PC, CPU is enough: the pinned `bert-base-uncased` (`86b5e0934494bd15c9632b12f734a8a67f723594`) and three random-weight copies, 452 short inputs each. These sentences never enter #4606's training, selection or H1.
 7. The swap check, if the main result makes it worth asking. Not started.
+8. **Written, not run.** The last-layer check in §9, exploratory.
 
 ```bash
 R=examples/visible_word_sense/sense_run.py
@@ -190,3 +191,33 @@ Main pairs, layer 12, mean shift in cosine units with the 95% family interval:
 **Layers, descriptive only.** What *cool* adds is above 0 from layer 1 on and largest at layer 9 (+0.183). What *sick* adds is above 0 from layer 1 to 9 (largest +0.043, at layer 8), not separated from 0 at layers 10 and 11, and below 0 only at layer 12, where the masked shift goes from +0.035 to +0.070. One possible reason is that the `[MASK]` position turns into a prediction of the missing word near the last layer. This test can't show that, and the primary layer stays 12. Comparing BERT's own word predictions at each layer, on the stored states, could test it later without touching this result.
 
 **Limits.** One model, two words, and sentences written and labelled by models. The reference frames and the three random seeds are fixed, so the intervals cover the choice of families only and say nothing calibrated about other models. The literal and praise endings use different words, so a visible shift shows that context moves the word's vector toward the matching reference. It doesn't show that BERT represents a sense apart from that context.
+
+## 9. Follow-up: is the last layer guessing the word?
+
+**Exploratory. Written after §8 and before any word guess was seen. Not run yet, and it waits for John's word. It can't change §8.**
+
+In §8, what *sick* adds turns negative only at layer 12, because the masked shift jumps there from +0.035 to +0.070. A possible reason: at the last layer the `[MASK]` position becomes a guess of the missing word. The reference words' own vectors are then close to guesses of themselves, so a masked position that guesses *ill* lines up with the *ill* reference.
+
+[`layer_guess.py`](../../examples/visible_word_sense/layer_guess.py) applies BERT's own word-guess head to the vectors saved from the frozen run. No sentence goes through BERT again. The head comes from the same pinned checkpoint, and the states must be the ones behind the published report.
+
+For each family, with the head at layer 12 only:
+
+- **Guess shift:** log p(*ill*) − log p(*awesome*) at the masked position, literal minus praise sentence.
+- **Step:** the masked cosine shift at layer 12 minus the one at layer 11.
+- **Tracks:** the correlation of the two over families.
+
+| Reading, fixed now | When |
+|---|---|
+| No step to explain | the step's 95% interval isn't above 0 (expected for *cool*) |
+| Does not fit | there is a step, but the guess shift isn't above 0 |
+| Open | both are above 0, but the correlation isn't |
+| Fits | all three are above 0 |
+
+The main references decide the reading. The check references are shown beside them, with the same intervals and bootstrap as §3.
+
+**What it can't show.** "Fits" means the explanation survives, not that it is the cause. A sentence with a stronger context could raise both numbers, so the correlation of layer 11's shift with the same guess is reported too. If that is as high, context strength explains the link as well. The head was only trained on layer 12, so its guesses at earlier layers, which the report also lists, are rough. The idea came from the same sentences that test it, so a clear answer would still need new ones.
+
+```bash
+python3 examples/visible_word_sense/layer_guess.py --study frozen --states DIR_F --lock-sha DIGEST --out guess_frozen.json
+python3 examples/visible_word_sense/layer_guess.py --study pilot  --states DIR_P --out guess_pilot.json
+```
