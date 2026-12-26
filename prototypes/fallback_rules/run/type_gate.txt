@@ -1,0 +1,21 @@
+gate: sigmoid(4.42 + 1.49 * logit(attention)), even at 0.049
+
+fit: 82 conflicts, attention right in 63
+  right link ahead of wrong: attention 0.92, share of nouns 0.78
+  right decisions: always attention 63, always the type 19, the gate 72
+  log loss: gate 0.27, one fixed trust 0.54
+  trust 0 to 0.5: right 4 of 17
+  trust 0.5 to 0.8: right 7 of 11
+  trust 0.8 to 0.95: right 13 of 14
+  trust 0.95 to 1: right 39 of 40
+  the old cut-off, 80% of the attention on nouns: right 33 of 36
+
+test: 98 conflicts, attention right in 74
+  right link ahead of wrong: attention 0.97, share of nouns 0.57
+  right decisions: always attention 74, always the type 24, the gate 91
+  log loss: gate 0.18, one fixed trust 0.56
+  trust 0 to 0.5: right 3 of 23
+  trust 0.5 to 0.8: right 6 of 8
+  trust 0.8 to 0.95: right 19 of 21
+  trust 0.95 to 1: right 46 of 46
+  the old cut-off, 80% of the attention on nouns: right 41 of 50
