@@ -265,6 +265,16 @@ rule_call(G, T, Pos, Ctx) :-
     (   get_dict(agg, Ctx, true)
     ->  call(Try)                    % inside an aggregate every proof counts
     ;   once(Try)
+    ),
+    G =.. [_|Args],
+    maplist(returned_list(Ctx), TArgs, Args).
+
+% A list output of the row that a helper's call has bound is held to its
+% declared maximum there, as a findall/3 in the row's own clause is (§10.11).
+returned_list(Ctx, TV, V) :-
+    (   var(TV), is_list(V), list_bound(TV, Ctx, M), M \== none, length(V, N), N > M
+    ->  throw(row_status(incomplete))
+    ;   true
     ).
 
 % rec_level(+PI, +Ctx, -Ctx2): enter a frame of PI. A call of PI inside
@@ -314,10 +324,10 @@ agg_final(min(_), F, F) :- F \== none.
 % findall/3; an error inside G ends the row. More proofs than the
 % declared maximum length of the head output that receives the list make
 % the row incomplete, as a recursion past its bound does. A list that is
-% not in the clause's head stays in the clause and has no maximum (none,
-% note §10.8).
+% not in that predicate's head has no maximum (none): one that stays in its
+% clause (note §10.8), or that a helper hands to its caller (§10.11).
 list_bound(TL, Ctx, M) :-
-    (   get_dict(head, Ctx, PI-TH), arg(Pos, TH, X), X == TL
+    (   get_dict(head, Ctx, PI-TH), Ctx.stack = [PI-0], arg(Pos, TH, X), X == TL
     ->  (   member((:- ptx_list_output(PI, Pos, max_length(M))), Ctx.program)
         ->  true
         ;   throw(error(domain_error(declared_list_output, TL), ptx_row_oracle))

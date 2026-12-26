@@ -659,13 +659,64 @@ test(fold_program_own_foldl) :-
     append(P0, [foldl(_, _, A, A)], P),
     ptx_list_fold:ptx_fold_program(P, P1, Taken), P1 == P, Taken == [].
 
-test(findall_in_callee, [true(Why == findall_not_in_top_clause)]) :-
-    ptx_body_shape(p/2,
-        [ (:- mode(p(+, -))), (:- ptx_list_output(p/2, 2, max_length(4))),
-          (:- ptx_list_output(q/2, 2, max_length(4))),
-          (p(X, L) :- q(X, L)), (q(X, L) :- findall(Y, likes(X, Y), L)),
-          likes(1, 2) ], R),
+% Lists between helpers (note §10.11): a list output may come from a helper,
+% whose own declaration is about the helper as a row of its own.
+test(list_from_a_helper) :-
+    list_helpers(p/2, [(:- ptx_list_output(p/2, 2, max_length(4))), (:- ptx_list_output(q/2, 2, max_length(1))),
+                       (p(X, L) :- q(X, L)), (q(X, L) :- findall(Y, likes(X, Y), L))], R),
+    R.verdict == lowerable,
+    memberchk(callee(q/2, _, det, single_clause, [clause(1, _, Ls)]), R.callees),
+    memberchk(findall(returned, slots(2), _), Ls).
+
+test(list_from_a_helper_undeclared, [true(Why == variable_length_output(q/2))]) :-
+    list_helpers(p/2, [(p(X, L) :- q(X, L)), (q(X, L) :- findall(Y, likes(X, Y), L))], R),
     R.verdict = refused(Why, tier(host)).
+
+% Each call is classified for the lists it hands on: their shape and slots.
+test(list_arguments, [true(Ms == [size(list(scalar), -), size(list((-)/2), -)])]) :-
+    list_helpers(p/2, [(p(X, N) :- findall(Y, likes(X, Y), L), findall(Y-Z, ( likes(X, Y), likes(X, Z) ), K),
+                                   size(L, A), size(K, B), N is A + B),
+                       (size(L, N) :- length(L, N))], R),
+    R.verdict == lowerable,
+    findall(M, member(callee(size/2, M, _, _, _), R.callees), Ms0), msort(Ms0, Ms).
+
+% Two clauses give the slots of both, and what is gone over in a helper counts:
+% 2 facts in each clause's findall/3, 4 items with a call of the step each, and
+% the 3 calls of q/2, size/2 and p/2.
+test(list_slots_add_up, [true(S-W == slots(4)-15)]) :-
+    list_helpers(p/2, [(p(X, N) :- q(X, L), size(L, N)),
+                       (q(X, L) :- X > 1, findall(Y, likes(X, Y), L)),
+                       (q(X, L) :- X =< 1, findall(Y, likes(X, Y), L)),
+                       (size(L, N) :- foldl(tick, L, 0, N)), (tick(_, A, B) :- B is A + 1)], R),
+    R.verdict == lowerable, W = R.item_slots,
+    memberchk(callee(size/2, _, _, _, [clause(1, _, Ls)]), R.callees),
+    memberchk(list_fold(S, _), Ls).
+
+% So do two branches, one of them a condition's list that is let go of.
+test(list_slots_of_branches, [true(S == slots(5))]) :-
+    list_helpers(p/2, [(p(X, N) :- ( q(X, L), size(L, M), M > 1 -> true
+                                   ; X > 1 -> findall(X, X > 2, L) ; q(X, L) ), size(L, N)),
+                       (q(X, L) :- findall(Y, likes(X, Y), L)),
+                       (size(L, N) :- foldl(tick, L, 0, N)), (tick(_, A, B) :- B is A + 1)], R),
+    R.verdict == lowerable,
+    memberchk(callee(size/2, _, _, _, [clause(1, _, Ls)]), R.callees),
+    memberchk(list_fold(S, _), Ls).
+
+% A step over a list from elsewhere gets a rewriting for each shape that the
+% program builds, one that it could not take included.
+test(fold_program_shapes, [true(Ns == [N1, N2])]) :-
+    P0 = [ (p(X, T) :- findall(Y-D, r(X, Y, D), L), tot(L, T)),
+           (q(X, T) :- findall(t(Y), r(X, Y, _), L), length(L, T)),
+           (o(X, T) :- findall(Y, r(X, Y, _), L), length(L, T)),
+           (tot(L, T) :- foldl(s, L, 0, T)),
+           (s(_-D, A0, A) :- A is A0 + D) ],
+    ptx_list_fold:ptx_fold_program(P0, P, []),
+    append(P0, New, P), length(New, 2),
+    N1 = 's/3 on (-)/2 into integers', N2 = 's/3 on t/1 into integers',
+    findall(N, ( member((H :- _), New), functor(H, N, _) ), Ns0), msort(Ns0, Ns).
+
+list_helpers(PI, Clauses, R) :-
+    ptx_body_shape(PI, [(:- mode(p(+, -))), likes(1, 2), likes(1, 3)|Clauses], R).
 
 test(list_output_conflicting_maxima,
      [error(domain_error(one_ptx_list_output_per_position, _))]) :-
