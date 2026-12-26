@@ -1,0 +1,221 @@
+% SPDX-License-Identifier: MIT OR Apache-2.0
+% Copyright (c) 2026 John William Creighton (@s243a)
+%
+% Who did what to whom, as rules that are tried one after another, and an
+% answer that always says which rule gave it or why none did.
+%
+% Part 1 turns a dependency parse into the same event/role facts that
+% src/unifyweaver/grammar writes. Part 2 compares facts with a search and does
+% not know which parser they came from.
+%
+% Input, written by from_spacy.py (S sentence, I word number, Q search):
+%   word(S, I, Lower, Lemma, Pos)      link(S, Child, Name, Head)
+%   date(S, I)                         action(S, I, Row)
+%   hit(S, side|thing, I)              asks(S, Q)
+%   wants(Q, Row, side|thing|other, Roles)    kind(Q, Lemmas)
+% or, from the bounded grammar:  g1(S, Fact)
+
+:- module(fallback_rules, [answer/3, role/5]).
+:- use_module(library(lists)).
+:- discontiguous fills/5.
+:- dynamic([user:word/5, user:link/4, user:date/2, user:action/3, user:hit/3,
+            user:asks/2, user:wants/4, user:kind/2, user:g1/2]).
+
+w(S, I, Lower, Lemma, Pos) :- user:word(S, I, Lower, Lemma, Pos).
+l(S, C, Name, H) :- user:link(S, C, Name, H).
+lower(S, I, W) :- w(S, I, W, _, _).
+
+% ---------------------------------------------------------------------------
+% Part 1. fills(Rule, S, Event, Role, X): word X heads the phrase in that role.
+% The rules are in the order they are tried. Each says how a sentence can put
+% the same relation in different words.
+% ---------------------------------------------------------------------------
+rule_order([bounded_grammar, clause, two_objects, is_a, noun_action, helper_verb, name_inside]).
+
+% The bounded grammar already gives roles.
+fills(bounded_grammar, S, E, Role, X) :- user:g1(S, role(h1, E, Role, X)).
+
+% 1. "Nike sponsors athletes", "Elections are overseen by the commission".
+fills(clause, S, E, Role, X) :-
+    verbal(S, E),
+    (   subject(S, E, X, Voice), ( Voice = active -> Role = agent ; Role = theme ),
+        \+ ( Voice = passive, l(S, _, dobj, E) )
+    ;   l(S, X0, dobj, E), antecedent(S, X0, X), Role = theme
+    ;   l(S, X, dative, E), \+ w(S, X, _, _, 'ADP'), Role = destination
+    ;   around(S, E, E, Role, X)
+    ;   l(S, O, dobj, E), around(S, O, E, Role, X), Role \== theme
+    ).
+
+% 2. "She was awarded an NSF fellowship": the subject receives, the object is given.
+fills(two_objects, S, E, Role, X) :-
+    verbal(S, E), l(S, O, dobj, E), subject(S, E, Who, passive),
+    ( Role = destination, X = Who ; Role = theme, X = O ).
+
+% 3. "Nike is a sponsor of the team", "Nike served as Nadal's sponsor".
+fills(is_a, S, E, Role, X) :-
+    nominal(S, E), w(S, E, _, Lemma, _), one_who(Lemma), stated_of(S, E, Who),
+    (   Role = agent, X = Who
+    ;   Role = theme, l(S, X, poss, E)
+    ).
+
+% 4. "HRW's report on Egypt", "training of clergy", "exports from India".
+fills(noun_action, S, E, Role, X) :-
+    nominal(S, E),
+    (   l(S, X, poss, E), Role = agent
+    ;   l(S, X, compound, E), Role = theme
+    ;   around(S, E, E, Role, X)
+    ;   about(S, E, X), Role = theme
+    ).
+
+% 5. "Nike has endorsement deals with athletes", "the seminary provided training
+%    for clergy": the verb only helps, and the action is a noun.
+fills(helper_verb, S, E, Role, X) :-
+    nominal(S, E), carrier(S, E, N), l(S, N, Link, V), memberchk(Link, [dobj, nsubjpass]),
+    w(S, V, _, Help, _), helper(Help),
+    (   Link = dobj, subject(S, V, X, active), Role = agent
+    ;   around(S, V, V, Role, X), Role \== theme
+    ;   N \== E, around(S, N, E, Role, X)
+    ;   member(P, [N, V]), about(S, P, X), Role = theme
+    ).
+
+% 6. "NSF fellowships": the name in front of the thing says whose it is.
+fills(name_inside, S, E, agent, X) :-
+    ( verbal(S, E) ; nominal(S, E) ),
+    member(R, [clause, two_objects]), fills(R, S, E, theme, T),
+    l(S, X, compound, T), w(S, X, _, _, 'PROPN').
+
+verbal(S, E) :- w(S, E, _, _, P), memberchk(P, ['VERB', 'AUX']).
+nominal(S, E) :- w(S, E, _, _, P), memberchk(P, ['NOUN', 'PROPN']).
+
+helper(V) :- memberchk(V, [provide, offer, have, hold, sign, give, make, receive, do, conduct,
+                           carry, run, include, deliver, get, publish, issue]).
+one_who(Lemma) :- member(End, [er, or]), sub_atom(Lemma, _, 2, 0, End), !.
+
+% The noun that carries the action: "deals" in "endorsement deals".
+carrier(_, E, E).
+carrier(S, E, N) :- l(S, E, compound, N).
+
+stated_of(S, E, Who) :- l(S, E, attr, V), subject(S, V, Who, active).
+stated_of(S, E, Who) :- l(S, E, pobj, P), lower(S, P, as), l(S, P, prep, V), subject(S, V, Who, _).
+
+about(S, H, X) :- l(S, P, prep, H), lower(S, P, W), memberchk(W, [on, with, about]), l(S, X, pobj, P).
+
+% Prepositions of a word. Every one counts, and a date is never a place.
+around(S, Head, E, Role, X) :-
+    l(S, P, Kind, Head), memberchk(Kind, [prep, agent, dative]), l(S, X, pobj, P),
+    \+ user:date(S, X), lower(S, P, W), preposition(W, Kind, S, E, Role).
+
+preposition(by, agent, _, _, agent).
+preposition(by, prep, S, E, agent) :- nominal(S, E).
+preposition(through, _, S, E, agent) :- subject(S, E, _, passive).
+preposition(of, _, S, E, theme) :- nominal(S, E).
+preposition(W, _, _, _, destination) :- memberchk(W, [to, for, into]).
+preposition(from, _, _, _, source).
+preposition(W, _, _, _, place) :- memberchk(W, [in, at, within, across, throughout]).
+
+% The subject, borrowed along "and" and "to" when the verb has none of its own.
+subject(S, V, X, Voice) :- subject(S, V, 6, X, Voice).
+subject(S, V, _, X, Voice) :-
+    l(S, X0, Name, V), memberchk(Name-Voice, [nsubj-active, csubj-active, nsubjpass-passive]), !,
+    antecedent(S, X0, X).
+subject(S, V, _, X, Voice) :-
+    l(S, V, Name, X), memberchk(Name, [acl, relcl]), nominal(S, X), !,
+    ( ends_in_ed(S, V) -> Voice = passive ; Voice = active ).
+subject(S, V, _, X, active) :-          % "sent a mission to monitor": the mission monitors
+    l(S, V, Name, U), memberchk(Name, [xcomp, advcl]), l(S, To, aux, V), lower(S, To, to),
+    w(S, U, _, Sent, _), memberchk(Sent, [send, accredit, invite, ask, allow, enable, help]),
+    l(S, X, dobj, U), !.
+subject(S, V, N, X, Voice) :-
+    N > 0, l(S, V, Name, U), memberchk(Name, [conj, xcomp, advcl, pcomp, ccomp, prep]),
+    N1 is N - 1, subject(S, U, N1, X, Voice).
+
+ends_in_ed(S, V) :- lower(S, V, W), member(End, [ed, en]), sub_atom(W, _, 2, 0, End), !.
+
+antecedent(S, X0, X) :-
+    lower(S, X0, W), memberchk(W, [which, that, who, whom]), clause_head(S, X0, X), !.
+antecedent(_, X, X).
+clause_head(S, I, X) :- l(S, I, relcl, X), !.
+clause_head(S, I, X) :- l(S, I, _, H), clause_head(S, H, X).
+
+%% role(+S, +Event, ?Role, ?X, ?Rule)
+%  A role is taken from the first rule that fills it. Later rules only fill gaps.
+role(S, E, Role, X, Rule) :-
+    member(Role, [agent, theme, destination, source, place]),
+    rule_order(Order), once(( member(Rule, Order), fills(Rule, S, E, Role, _) )),
+    fills(Rule, S, E, Role, X).
+
+% ---------------------------------------------------------------------------
+% Part 2. The answer for one sentence and its search.
+% ---------------------------------------------------------------------------
+
+%% answer(+S, -Answer, -Why)
+%  match      every condition holds. Why lists the rules used.
+%  partial    nothing speaks against it, and Why says what is not stated.
+%  mismatch   the relation is there the other way round, or it did not happen.
+%  unknown    no rule connects the words.
+answer(S, Answer, Why) :-
+    member(Answer, [match, partial, mismatch]),
+    user:action(S, E, Row), user:asks(S, Q),
+    judge(Answer, S, Q, Row, E, Why), !.
+answer(_, unknown, no_rule_connects_them).
+
+judge(match, S, Q, Row, E, Rules) :-
+    connected(S, Q, Row, E, X, R1), happened(S, E),
+    other_side(S, Q, Row, E, X, Y, R2), named(S, Y), right_kind(S, Q, Y),
+    sort([R1, R2], Rules).
+judge(partial, S, Q, Row, E, Why) :-
+    connected(S, Q, Row, E, X, _), happened(S, E),
+    (   other_side(S, Q, Row, E, X, Y, _)
+    ->  lower(S, Y, W), ( named(S, Y) -> Why = other_kind(W) ; Why = who_is(W) )
+    ;   Why = other_side_not_stated
+    ).
+judge(mismatch, S, Q, Row, E, Why) :-
+    (   connected(S, Q, Row, E, _, _), \+ happened(S, E), Why = did_not_happen
+    ;   reversed(S, Q, Row, E, Role), Why = other_way_round(Role)
+    ).
+
+% The searched name and the thing are both in roles the search allows.
+connected(S, Q, Row, E, X, Rule) :-
+    user:wants(Q, Row, side, Roles), role(S, E, Role, X, Rule), memberchk(Role, Roles), holds(S, side, X),
+    ( user:wants(Q, Row, thing, Things), Things \== []
+    -> role(S, E, T, Y, _), memberchk(T, Things), holds(S, thing, Y)
+    ;  true ).
+
+other_side(S, Q, Row, E, X, Y, Rule) :-
+    user:wants(Q, Row, other, Roles), role(S, E, Role, Y, Rule), memberchk(Role, Roles), Y \== X.
+
+named(S, Y) :- w(S, Y, W, _, _), \+ pronoun(W).
+pronoun(W) :- memberchk(W, [it, they, he, she, them, who, which, that, we, this, these, those, him, her,
+                            us, i, you, its, their, his, both]).
+
+% A name is taken on trust. A plain noun has to be the kind that was asked for.
+right_kind(S, _, Y) :- w(S, Y, _, _, 'PROPN'), !.
+right_kind(S, Q, Y) :-
+    user:kind(Q, Kinds), inside(S, Y, I), w(S, I, _, Lemma, _), memberchk(Lemma, Kinds), !.
+
+% The searched name itself is the one acting, where the search has it on the receiving end, or the
+% reverse. "A mission in Liberia" acting does not count as Liberia acting.
+reversed(S, Q, Row, E, Role) :-
+    user:wants(Q, Row, side, Roles), role(S, E, Role, X, _), \+ memberchk(Role, Roles),
+    is_the_name(S, X), opposite(Role, Other), memberchk(Other, Roles),
+    \+ ( role(S, E, R, Y, _), memberchk(R, Roles), holds(S, side, Y) ).
+opposite(agent, theme).         opposite(theme, agent).
+opposite(agent, destination).   opposite(agent, place).
+opposite(source, destination).  opposite(source, place).
+opposite(destination, agent).   opposite(destination, source).
+
+is_the_name(S, X) :- user:hit(S, side, X), !.
+is_the_name(S, X) :- user:hit(S, side, I), l(S, I, compound, X), !.
+
+happened(S, E) :-
+    \+ user:g1(S, event(h1, E, _, intended)),
+    \+ l(S, _, neg, E),
+    \+ ( l(S, A, aux, E), lower(S, A, M), memberchk(M, [will, would, could, may, might, should, shall]) ),
+    \+ ( l(S, E, Name, P), memberchk(Name, [xcomp, acl]), w(S, P, _, Lemma, _), planning(Lemma) ).
+planning(L) :- memberchk(L, [plan, intend, hope, aim, propose, expect, agree, want, seek, try, goal]).
+
+% A hit counts inside a phrase, but not in a clause that hangs off it.
+holds(S, What, X) :- user:hit(S, What, I), up(S, I, X), !.
+inside(S, X, I) :- w(S, I, _, _, _), up(S, I, X).
+up(_, X, X) :- !.
+up(S, I, X) :- l(S, I, Name, H), \+ memberchk(Name, [relcl, acl, advcl]), H \== I, up(S, H, X).
