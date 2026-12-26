@@ -162,7 +162,8 @@ fsharp_test('tests/test_wam_cross_target_conformance.pl',
             )).
 fsharp_test('tests/test_wam_aggregate_answers.pl',
             'F# answers after an aggregate (interpreter + functions)',
-            run_tests([wam_aggregate_answers:fsharp,
+            run_tests([wam_aggregate_answers:unmatched, wam_aggregate_answers:matched,
+                       wam_aggregate_answers:fsharp,
                        wam_aggregate_answers:fsharp_functions])).
 fsharp_test('tests/core/test_wam_lmdb_cross_target_conformance.pl',
             'WAM LMDB cross-target conformance (F# eager/lazy/cached vs oracle; Rust opt-in)',

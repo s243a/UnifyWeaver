@@ -23,15 +23,19 @@
 :- use_module('helpers/smoke_paths', [tmp_root/1]).
 :- use_module('../src/unifyweaver/targets/wam_target').
 :- use_module('../src/unifyweaver/targets/wam_elixir_target', [write_wam_elixir_project/3]).
-:- use_module('../src/unifyweaver/targets/wam_haskell_target', [write_wam_haskell_project/3]).
-:- use_module('../src/unifyweaver/targets/wam_fsharp_target', [write_wam_fsharp_project/3]).
+:- use_module('../src/unifyweaver/targets/wam_haskell_target', [write_wam_haskell_project/3, compile_wam_predicate_to_haskell/4]).
+:- use_module('../src/unifyweaver/targets/wam_fsharp_target', [write_wam_fsharp_project/3, compile_wam_predicate_to_fsharp/4]).
 :- use_module('../src/unifyweaver/targets/wam_llvm_target',
-              [write_wam_llvm_project/3, clear_llvm_foreign_kernel_specs/0]).
+              [write_wam_llvm_project/3, clear_llvm_foreign_kernel_specs/0,
+               compile_wam_predicate_to_llvm/4]).
+:- use_module('../src/unifyweaver/targets/wam_wat_target', [compile_wam_predicate_to_wat/4]).
+:- use_module('../src/unifyweaver/targets/wam_elixir_lowered_emitter', [lower_predicate_to_elixir/4]).
 
 :- dynamic user:agg_c/2, user:agg_none/1, user:agg_some/1, user:agg_fail_none/1,
            user:agg_fail_some/1, user:agg_clauses/1, user:agg_once/1, user:agg_test/1,
            user:agg_caller/1, user:agg_filter/1, user:agg_count/1, user:agg_nested/1,
-           user:agg_nested_some/1, user:agg_nested_fail/1, user:agg_outer_none/1.
+           user:agg_nested_some/1, user:agg_nested_fail/1, user:agg_outer_none/1,
+           user:agg_fail_list/1, user:agg_ite/1, user:agg_ite_fail/1, user:agg_nested_ite/1.
 
 user:agg_c(1, one).
 user:agg_c(2, two).
@@ -43,6 +47,7 @@ user:agg_test(V) :- user:agg_c(V, _), findall(X, ( X = 1, X > 1 ), L), L == [].
 % A goal that fails after it fails the clause, for each of them.
 user:agg_fail_none(V) :- user:agg_c(V, _), findall(X, user:agg_c(X, three), _), user:agg_c(1, two).
 user:agg_fail_some(V) :- user:agg_c(V, _), findall(X, user:agg_c(X, _), _), user:agg_c(1, two).
+user:agg_fail_list(V) :- user:agg_c(V, _), findall(X, user:agg_c(X, _), L), L == [].
 % It succeeds once, and the next clauses still run.
 user:agg_once(V) :- findall(X, user:agg_c(X, three), _), V = 7.
 user:agg_clauses(V) :- findall(X, user:agg_c(X, three), _), V = 10.
@@ -63,10 +68,27 @@ user:agg_nested_fail(V) :-
     user:agg_c(1, two).
 user:agg_outer_none(V) :-
     user:agg_c(V, _), findall(M, ( user:agg_c(_, three), findall(Y, user:agg_c(Y, two), M) ), L), L == [].
+% The aggregate is in a branch, so labels stand between it, the rest of the
+% clause and, in agg_nested_ite, the end of the outer one.
+user:agg_ite(V) :-
+    user:agg_c(V, _),
+    ( V =:= 1 -> findall(X, user:agg_c(X, three), L), L == []
+    ; findall(X, user:agg_c(X, two), L), L = [K], K =:= 2 ),
+    user:agg_c(_, two).
+user:agg_ite_fail(V) :-
+    user:agg_c(V, _),
+    ( V =:= 1 -> findall(X, user:agg_c(X, three), _) ; findall(X, user:agg_c(X, two), _) ),
+    user:agg_c(1, two).
+user:agg_nested_ite(V) :-
+    user:agg_c(V, _),
+    findall(N, ( user:agg_c(N, _),
+                 ( N =:= 1 -> findall(Y, user:agg_c(Y, three), M), M == []
+                 ; findall(Y, user:agg_c(Y, two), M), M = [K], K =:= 2 ) ), L),
+    L = [A, B], A =:= 1, B =:= 2.
 
 queries([agg_none, agg_some, agg_test, agg_fail_none, agg_fail_some, agg_once, agg_clauses,
          agg_caller, agg_filter, agg_count, agg_nested, agg_nested_some, agg_nested_fail,
-         agg_outer_none]).
+         agg_outer_none, agg_fail_list, agg_ite, agg_ite_fail, agg_nested_ite]).
 
 right_answers(Pred, Answers) :-
     Goal =.. [Pred, V],
@@ -77,9 +99,9 @@ indicators([user:agg_c/2 | Indicators]) :-
     findall(user:P/1, member(P, Preds), Indicators).
 
 %% wrong_answers(+Target, -Wrong)
-%  Wrong is Pred-expected(Answers)-got(Answers) for each predicate whose answers
-%  on Target differ from SWI-Prolog's, and Pred-known_wrong_is_right for each
-%  known_wrong/2 entry that can go.
+%  Wrong has Pred-expected(Answers)-got(Answers) for each predicate whose answers
+%  on Target are not those of known_wrong/3, or SWI-Prolog's for all others, and
+%  Pred-known_wrong_is_right for each known_wrong/3 entry that can go.
 wrong_answers(Target, Wrong) :-
     project_dir(Target, Dir),
     setup_call_cleanup(
@@ -89,44 +111,68 @@ wrong_answers(Target, Wrong) :-
           findall(Key, ( member(P, Preds), format(string(Key), '~w/1', [P]) ), Keys),
           run(Target, Dir, Keys, Lines) )),
         delete_directory_and_contents(Dir)),
+    answers_by_key(Keys, Lines, AllGot),
     findall(P-Finding,
-            ( member(P, Preds),
+            ( nth1(I, Preds, P), nth1(I, AllGot, Got),
               right_answers(P, Right),
-              format(string(Key), '~w/1', [P]),
-              (   member(Line, Lines), split_string(Line, " ", " ", [Key | Texts])
-              ->  maplist([T, A]>>( catch(number_string(A, T), _, fail) -> true ; A = T ), Texts, Got)
-              ;   Got = no_output
-              ),
               finding(Target, P, Right, Got, Finding) ),
             Wrong).
 
-finding(Target, P, Right, Right, known_wrong_is_right) :-
-    !,
-    known_wrong(Target, P).
-finding(Target, P, Right, Got, expected(Right)-got(Got)) :-
-    \+ known_wrong(Target, P).
+%% answers_by_key(+Keys, +Lines, -Answers)
+%  Throws unless Lines is one line "<key> <A1> <A2> ..." per key, in order, and
+%  nothing else: a driver that stops early must not count as an answer. A word
+%  such as timeout stays an atom, which no list of expected answers has.
+answers_by_key(Keys, Lines0, Answers) :-
+    exclude(==(""), Lines0, Lines),
+    (   maplist([Key, Line, Got]>>( split_string(Line, " ", "\r", [Key | Texts]),
+                                    maplist(answer, Texts, Got) ),
+                Keys, Lines, Answers)
+    ->  true
+    ;   throw(error(not_one_line_per_predicate(Keys, Lines), _))
+    ).
 
-%% known_wrong(+Target, +Pred)
-%  Older faults, which are not about what runs after an aggregate.
+answer(Text, Answer) :-
+    (   catch(number_string(Answer0, Text), _, fail) -> Answer = Answer0
+    ;   atom_string(Answer, Text)
+    ).
+
+finding(Target, P, Right, Got, Finding) :-
+    (   known_wrong(Target, P, Recorded)
+    ->  (   Got == Right -> Finding = known_wrong_is_right
+        ;   Got \== Recorded, Finding = expected(Recorded)-got(Got)
+        )
+    ;   Got \== Right, Finding = expected(Right)-got(Got)
+    ).
+
+%% known_wrong(+Target, +Pred, -Answers)
+%  Older faults, which are not about what runs after an aggregate, with the
+%  answers that Target gives.
 % elixir_parallel: the parallel fan-out of a findall runs every clause but the
 % first twice, so the lists have repeated elements.
+% haskell_functions: when the first clause of a lowered predicate does not match,
+% the answer of the second one comes twice, also without an aggregate.
 % fsharp_functions: a goal that fails after a call in the same clause does not
 % retry the call. The same clause without an aggregate is wrong too.
 % llvm: one accumulator for all aggregates, so an inner one drops the answers
 % that the outer one has so far.
-known_wrong(elixir_parallel, agg_nested).
-known_wrong(elixir_parallel, agg_nested_some).
-known_wrong(fsharp_functions, agg_filter).
-known_wrong(llvm, agg_nested).
-known_wrong(llvm, agg_nested_some).
+known_wrong(elixir_parallel, agg_nested, []).
+known_wrong(elixir_parallel, agg_nested_some, []).
+known_wrong(elixir_parallel, agg_ite, [1]).
+known_wrong(elixir_parallel, agg_nested_ite, []).
+known_wrong(haskell_functions, agg_clauses, [10, 20, 2, 2]).
+known_wrong(haskell_functions, agg_caller, [10, 20, 2, 2]).
+known_wrong(haskell_functions, agg_nested_some, []).
+known_wrong(haskell_functions, agg_ite, [1, 1]).
+known_wrong(haskell_functions, agg_nested_ite, []).
+known_wrong(fsharp_functions, agg_filter, []).
+known_wrong(llvm, agg_nested, []).
+known_wrong(llvm, agg_nested_some, []).
+known_wrong(llvm, agg_nested_ite, []).
 
 build(elixir, Dir) :- build_elixir(false, Dir).
 build(elixir_parallel, Dir) :- build_elixir(true, Dir).
-build(haskell, Dir) :-
-    indicators(Is),
-    write_wam_haskell_project(Is, [no_kernels(true), module_name('uw-hs-answers'), use_hashmap(false)], Dir),
-    fixture('Main.hs', Src), directory_file_path(Dir, 'src/Main.hs', Dst), copy_file(Src, Dst),
-    run_ok(cabal, ['build', '-v0'], Dir, _).
+build(haskell, Dir) :- build_haskell(interpreter, Dir).
+build(haskell_functions, Dir) :- build_haskell(functions, Dir).
 build(fsharp, Dir) :- build_fsharp(interpreter, Dir).
 build(fsharp_functions, Dir) :- build_fsharp(functions, Dir).
 
@@ -139,6 +185,13 @@ build_elixir(Parallel, Dir) :-
             Pairs),
     write_wam_elixir_project(Pairs, Options, Dir),
     fixture('answers.exs', Src), directory_file_path(Dir, 'answers.exs', Dst), copy_file(Src, Dst).
+
+build_haskell(Mode, Dir) :-
+    indicators(Is),
+    write_wam_haskell_project(Is, [no_kernels(true), module_name('uw-hs-answers'), use_hashmap(false),
+                                   emit_mode(Mode)], Dir),
+    fixture('Main.hs', Src), directory_file_path(Dir, 'src/Main.hs', Dst), copy_file(Src, Dst),
+    run_ok(cabal, ['build', '-v0'], Dir, _).
 
 build_fsharp(Mode, Dir) :-
     setenv('DOTNET_CLI_TELEMETRY_OPTOUT', '1'),
@@ -213,6 +266,7 @@ run(elixir, Dir, Keys, Lines) :-
 run(elixir_parallel, Dir, Keys, Lines) :- run(elixir, Dir, Keys, Lines).
 run(haskell, Dir, Keys, Lines) :-
     run_ok(cabal, ['run', '-v0', 'uw-hs-answers', '--' | Keys], Dir, Lines).
+run(haskell_functions, Dir, Keys, Lines) :- run(haskell, Dir, Keys, Lines).
 run(fsharp, Dir, Keys, Lines) :-
     run_ok(dotnet, ['run', '--no-build', '--' | Keys], Dir, Lines).
 run(fsharp_functions, Dir, Keys, Lines) :- run(fsharp, Dir, Keys, Lines).
@@ -247,13 +301,63 @@ enabled(Target, Tool) :-
 
 :- begin_tests(wam_aggregate_answers).
 
+aggregate_code(Shape, Wam) :-
+    code_lines(Shape, Lines),
+    atomic_list_concat(['p/1:' | Lines], '\n    ', Wam).
+
+code_lines(nested, [B1, B2, 'end_aggregate X4', 'end_aggregate X3', proceed]) :- begins(B1, B2).
+code_lines(no_end, [B1, proceed]) :- begins(B1, _).
+code_lines(inner_only, [B1, B2, 'end_aggregate X4', proceed]) :- begins(B1, B2).
+code_lines(no_begin, ['end_aggregate X3', proceed]).
+code_lines(clause_ends, [B1, proceed, 'end_aggregate X3', proceed]) :- begins(B1, _).
+begins('begin_aggregate count, X3, A1', 'begin_aggregate count, X4, X5').
+
+compile_code(elixir, Wam, Code) :- lower_predicate_to_elixir(p/1, Wam, [module_name(m)], Code).
+compile_code(haskell, Wam, Code) :- compile_wam_predicate_to_haskell(p/1, Wam, [], Code).
+compile_code(fsharp, Wam, Code) :- compile_wam_predicate_to_fsharp(p/1, Wam, [], Code).
+compile_code(llvm, Wam, Code) :- compile_wam_predicate_to_llvm(p/1, Wam, [], Code).
+compile_code(wat, Wam, Code) :- compile_wam_predicate_to_wat(p/1, Wam, [], Code).
+
 % The oracle itself: what the clauses say.
 test(right_answers) :-
     findall(P-A, ( queries(Ps), member(P, Ps), right_answers(P, A) ), All),
     All == [agg_none-[1, 2], agg_some-[1, 2], agg_test-[1, 2], agg_fail_none-[], agg_fail_some-[],
             agg_once-[7], agg_clauses-[10, 20, 2], agg_caller-[10, 20, 2], agg_filter-[1, 2],
             agg_count-[1, 2], agg_nested-[12], agg_nested_some-[12], agg_nested_fail-[],
-            agg_outer_none-[1, 2]].
+            agg_outer_none-[1, 2], agg_fail_list-[], agg_ite-[1, 2], agg_ite_fail-[],
+            agg_nested_ite-[1, 2]].
+
+% Code with an aggregate that does not end, or ends twice, is refused by every
+% target: it must not find the end_aggregate of the next predicate, or go on at
+% PC 0. A nested pair is fine, and each begin_aggregate gets its own end.
+test(unmatched, [forall(( member(Target, [elixir, haskell, fsharp, llvm, wat]),
+                          member(Shape, [no_end, inner_only, no_begin, clause_ends]) )),
+                 throws(error(wam_unmatched_aggregate(_, _), _))]) :-
+    aggregate_code(Shape, Wam), compile_code(Target, Wam, _).
+test(matched, [forall(member(Target, [elixir, haskell, fsharp, llvm, wat]))]) :-
+    once(( aggregate_code(nested, Wam), compile_code(Target, Wam, _) )).
+test(own_continuation) :-
+    once(( aggregate_code(nested, Wam), compile_code(elixir, Wam, Code) )),
+    findall(B, sub_string(Code, B, _, _, "set_aggregate_continuation(state, &clause_P1_k2/1)"), [Outer]),
+    findall(B, sub_string(Code, B, _, _, "set_aggregate_continuation(state, &clause_P1_k1/1)"), [Inner]),
+    Outer < Inner.
+
+% What counts as a complete run, and that a known fault excuses one list only.
+test(one_line_per_predicate) :-
+    answers_by_key(["a/1", "b/1", "c/1"], ["a/1 1 2", "b/1", "c/1 timeout", ""], Answers),
+    Answers == [[1, 2], [], [timeout]].
+test(missing_line, throws(error(not_one_line_per_predicate(_, _), _))) :-
+    answers_by_key(["a/1", "b/1"], ["a/1 1"], _).
+test(repeated_line, throws(error(not_one_line_per_predicate(_, _), _))) :-
+    answers_by_key(["a/1", "b/1"], ["a/1 1", "a/1 1", "b/1"], _).
+test(other_output, throws(error(not_one_line_per_predicate(_, _), _))) :-
+    answers_by_key(["a/1"], ["a/1 1", "crash"], _).
+test(known_wrong_is_exact) :-
+    known_wrong(fsharp_functions, agg_filter, Recorded),
+    \+ finding(fsharp_functions, agg_filter, [1, 2], Recorded, _),
+    forall(member(Got, [[timeout], [undefined], [9 | Recorded]]),
+           finding(fsharp_functions, agg_filter, [1, 2], Got, expected(Recorded)-got(Got))),
+    finding(fsharp_functions, agg_filter, [1, 2], [1, 2], known_wrong_is_right).
 
 test(elixir, [condition(enabled(elixir, elixir)), Wrong == []]) :-
     wrong_answers(elixir, Wrong).
@@ -261,6 +365,8 @@ test(elixir_parallel, [condition(enabled(elixir_parallel, elixir)), Wrong == []]
     wrong_answers(elixir_parallel, Wrong).
 test(haskell, [condition(enabled(haskell, cabal)), Wrong == []]) :-
     wrong_answers(haskell, Wrong).
+test(haskell_functions, [condition(enabled(haskell_functions, cabal)), Wrong == []]) :-
+    wrong_answers(haskell_functions, Wrong).
 test(fsharp, [condition(enabled(fsharp, dotnet)), Wrong == []]) :-
     wrong_answers(fsharp, Wrong).
 test(fsharp_functions, [condition(enabled(fsharp_functions, dotnet)), Wrong == []]) :-

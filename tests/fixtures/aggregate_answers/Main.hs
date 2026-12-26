@@ -1,6 +1,6 @@
 -- Prints every answer of one-argument predicates: a line "<key> <A1> <A1> ..."
 -- for each key on the command line. After an answer the driver backtracks into
--- the machine, so no aggregate takes part. Stops after 20 answers.
+-- the machine, so no aggregate takes part. Prints `more` after 20 answers.
 module Main where
 
 import qualified Data.Map.Strict as Map
@@ -10,6 +10,7 @@ import System.Environment (getArgs)
 import WamTypes
 import WamRuntime
 import Predicates
+import qualified Lowered
 
 main :: IO ()
 main = getArgs >>= mapM_ (\key -> putStrLn (unwords (key : answers key)))
@@ -17,8 +18,9 @@ main = getArgs >>= mapM_ (\key -> putStrLn (unwords (key : answers key)))
 answers :: String -> [String]
 answers key = case Map.lookup key allLabels of
     Nothing -> ["undefined"]
-    Just pc -> take 20 (collect (run ctx (start pc)))
+    Just pc -> limit (collect (run ctx (start pc)))
   where
+    limit xs = take 20 xs ++ ["more" | not (null (drop 20 xs))]
     collect Nothing  = []
     collect (Just s) = display (derefVar (wsBindings s) (Unbound 0)) : collect (backtrack s >>= run ctx)
     display (Integer n) = show n
@@ -32,7 +34,7 @@ ctx = WamContext
   , wcLabels = allLabels
   , wcForeignFacts = Map.empty
   , wcForeignConfig = Map.empty
-  , wcLoweredPredicates = Map.empty
+  , wcLoweredPredicates = Lowered.loweredPredicates
   , wcInternTable = compileTimeAtomTable
   , wcFfiFacts = Map.empty
   , wcFfiWeightedFacts = Map.empty

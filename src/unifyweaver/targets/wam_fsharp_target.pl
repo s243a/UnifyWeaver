@@ -102,7 +102,8 @@
               ]).
 :- use_module('../targets/wam_text_parser',
               [ wam_tokenize_line/2,
-                wam_recognise_instruction/2
+                wam_recognise_instruction/2,
+                wam_check_aggregates/2
               ]).
 :- use_module('../core/prolog_term_parser').
 :- use_module('../core/cpp_runtime_parser_wrappers').
@@ -3253,12 +3254,12 @@ and removeNearestAggFrame (cps: ChoicePoint list) : ChoicePoint list =
 
 /// The PC after the EndAggregate that matches the BeginAggregate at beginPC,
 /// skipping the aggregates inside its goal.  The frame needs it from the
-/// start: a goal without answers never reaches EndAggregate.  Returns 0
-/// (halt) if there is none, which the compiler never emits.
+/// start: a goal without answers never reaches EndAggregate.  Stops the
+/// program if there is none: PC 0 would end the clause with success.
 and findEndAggregate (ctx: WamContext) (beginPC: int) : int =
     let hi = ctx.WcCode.Length - 1
     let rec go depth pc =
-        if pc > hi then 0
+        if pc > hi then failwithf "BeginAggregate at PC %d has no EndAggregate" beginPC
         else
             match ctx.WcCode.[pc] with
             | BeginAggregate _               -> go (depth + 1) (pc + 1)
@@ -4088,6 +4089,7 @@ compile_wam_predicate_to_fsharp(PredIndicator, WamCode, Options, Code) :-
     (   string(WamCode) -> WamStr = WamCode ; atom_string(WamCode, WamStr) ),
     (   member(base_pc(BasePC), Options) -> true ; BasePC = 1 ),
     split_string(WamStr, "\n", "", Lines),
+    wam_check_aggregates(PredIndicator, Lines),
     wam_lines_to_fsharp(Lines, BasePC, InstrExprs, LabelExprs),
     atomic_list_concat(InstrExprs, '\n      ; ', InstrCode),
     atomic_list_concat(LabelExprs, '; ', LabelCode),

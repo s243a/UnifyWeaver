@@ -746,9 +746,14 @@ let scenario_find_end_aggregate () =
                (findEndAggregate ctx 0 = 6)
     assertTrue "findEndAggregate: the inner aggregate has its own"
                (findEndAggregate ctx 2 = 4)
-    // Overrun: scan from past-the-end => 0 (halt).
-    assertTrue "findEndAggregate: overrun returns 0"
-               (findEndAggregate ctx 100 = 0)
+    // No EndAggregate: PC 0 would end the clause with success, so it stops.
+    let unmatched = mkContext [| BeginAggregate ("sum", 2, 1); Proceed |] Map.empty
+    let refused =
+        try
+            step unmatched (mkEmptyState ()) unmatched.WcCode.[0] |> ignore
+            false
+        with _ -> true
+    assertTrue "BeginAggregate without EndAggregate: refused" refused
 
 // -- Scenario 19: removeNearestAggFrame drops the nearest agg-frame CP ----
 
@@ -954,6 +959,7 @@ let scenario_fork_sequential_fallback_dispatch () =
         BeginAggregate ("unknown", 2, 1)   // PC 1
         ParTryMeElsePc 4                    // PC 2 — elsePC = 4
         Proceed                             // PC 3 — branch 1 placeholder
+        EndAggregate 2                      // PC 4
     |]
     let ctx = mkContext code Map.empty
     let s0 = mkResRegState 1
@@ -992,6 +998,7 @@ let scenario_fork_below_min_branches_dispatch () =
         Proceed                             // PC 4
         ParTrustMe                          // PC 5
         Proceed                             // PC 6
+        EndAggregate 2                      // PC 7
     |]
     let ctx = mkContext code Map.empty
     let s0 = mkResRegState 1

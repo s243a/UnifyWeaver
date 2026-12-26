@@ -185,7 +185,7 @@ ct_xfail(wat, findall_fresh).
 % elixir: the copy of an answer keeps its unbound variables, so two answers
 % hold the same variable. An older fault: with intra_query_parallel(true) the
 % clause ended with success at the findall, before the comparison.
-ct_xfail(elixir, findall_fresh).
+ct_xfail(elixir, findall_fresh, wrong([ok])).
 % wat: ctail([tk(a)], a, []) is false. The other nested queries match.
 ct_xfail(wat, nested).
 % wat: both cbuild_chk queries are false.
@@ -610,9 +610,9 @@ ct_xfail(scala, findall_functor).
 % haskell, fsharp: no between/3, so the findall is empty and length/2 fails.
 % They answered true for as long as an empty findall ended the clause with
 % success (see findall_after).
-ct_xfail(haskell, findall_functor).
-ct_xfail(fsharp, findall_functor).
-ct_xfail(fsharp_functions, findall_functor).
+ct_xfail(haskell, findall_functor, wrong([ok])).
+ct_xfail(fsharp, findall_functor, wrong([ok])).
+ct_xfail(fsharp_functions, findall_functor, wrong([ok])).
 % elixir: crashes with {:unknown_builtin, "between/3", 3}. wat: TRAP.
 % A crash is not a wrong answer, so these are skips (lost coverage, not
 % passes) until those backends support between/3.

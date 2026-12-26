@@ -1,7 +1,7 @@
 # Prints every answer of one-argument predicates: a line "<key> <A1> <A1> ..."
 # for each key: `elixir answers.exs <ModuleName> <pred/1> <pred/1> ...`, in a
 # generated project. WamRuntime.next_solution/1 backtracks into the machine
-# after an answer, so no aggregate takes part. Stops after 20 answers; a
+# after an answer, so no aggregate takes part. Prints `more` after 20 answers; a
 # predicate that takes longer than 10 seconds prints `timeout`.
 
 [mod_camel | keys] = System.argv()
@@ -24,7 +24,8 @@ defmodule Answers do
     [display(state.regs[1]) | all(next, n + 1)]
   end
 
-  def all(_, _), do: []
+  def all({:ok, _}, _), do: ["more"]
+  def all(:fail, _), do: []
 
   defp display(n) when is_integer(n), do: Integer.to_string(n)
   defp display(v), do: v |> inspect() |> String.replace(" ", "")

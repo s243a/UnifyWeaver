@@ -77,6 +77,7 @@
 :- use_module('../core/template_system').
 :- use_module('../bindings/llvm_wam_bindings').
 :- use_module('../targets/wam_target', [compile_predicate_to_wam/3]).
+:- use_module('../targets/wam_text_parser', [wam_check_aggregates/2]).
 :- use_module(wam_llvm_lowered_emitter, [
     wam_llvm_lowerable/3,
     wam_llvm_lowerable_with_closure/4,
@@ -2170,6 +2171,7 @@ parse_wam_to_pass1(Pred/Arity, WamCode, ArityOut, StartPC,
     wam_target:wam_drop_switch_dispatch(WamCode, WamCode1),
     atom_string(WamCode1, WamStr),
     split_string(WamStr, "\n", "", Lines),
+    wam_check_aggregates(Pred/Arity, Lines),
     wam_lines_pass1(Lines, 0, RawInstrs, LocalLabels),
     length(RawInstrs, NumInstrs).
 
@@ -19164,6 +19166,7 @@ compile_wam_predicate_to_llvm(Pred/Arity, WamCode, _Options, LLVMCode) :-
     atom_string(Pred, PredStr),
     atom_string(WamCode, WamStr),
     split_string(WamStr, "\n", "", Lines),
+    wam_check_aggregates(Pred/Arity, Lines),
     wam_lines_to_llvm(Lines, 0, LLVMLiterals, LabelEntries),
     % Second pass: resolve switch_deferred terms to real instruction literals
     % while emitting per-switch %SwitchEntry table globals.

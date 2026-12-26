@@ -35,6 +35,7 @@
     wam_recognise_label/2,         % +Tokens, -LabelName
     wam_recognise_instruction/2,   % +Tokens, -Item
     wam_text_to_items/2,           % +WamText, -Items
+    wam_check_aggregates/2,        % +PredIndicator, +Lines
     wam_classify_constant_token/2, % +Token, -Class
     wam_constant_token_is_string/1 % +Token
 ]).
@@ -74,6 +75,40 @@ parse_lines([Line|Rest], Items) :-
 % =====================================================================
 % Tokenizer
 % =====================================================================
+
+%% wam_check_aggregates(+PredIndicator, +Lines) is det.
+%
+%  Throws error(wam_unmatched_aggregate(PredIndicator, Instr), _) unless every
+%  `begin_aggregate` in the WAM text of a predicate has its `end_aggregate`,
+%  nested ones included, and no clause ends in between. A target takes the
+%  place to go on after an aggregate from that pair, and most of them put the
+%  code of all predicates in one array, where a missing `end_aggregate` would
+%  be found in the next predicate.
+wam_check_aggregates(PredIndicator, Lines) :-
+    (   member(Line, Lines), sub_string(Line, _, _, _, "_aggregate")
+    ->  check_aggregates(Lines, [], PredIndicator)
+    ;   true
+    ).
+
+check_aggregates([], Open, PI) :-
+    ( Open = [Begin | _] -> unmatched_aggregate(PI, Begin) ; true ).
+check_aggregates([Line | Lines], Open, PI) :-
+    wam_tokenize_line(Line, Tokens),
+    (   Tokens = ["begin_aggregate" | _]
+    ->  check_aggregates(Lines, [Tokens | Open], PI)
+    ;   Tokens = ["end_aggregate" | _]
+    ->  (   Open = [_ | Outer]
+        ->  check_aggregates(Lines, Outer, PI)
+        ;   unmatched_aggregate(PI, Tokens)
+        )
+    ;   Tokens = [Op | _], memberchk(Op, ["proceed", "execute"]), Open = [Begin | _]
+    ->  unmatched_aggregate(PI, Begin)
+    ;   check_aggregates(Lines, Open, PI)
+    ).
+
+unmatched_aggregate(PI, Tokens) :-
+    atomic_list_concat(Tokens, ' ', Instr),
+    throw(error(wam_unmatched_aggregate(PI, Instr), _)).
 
 %% wam_tokenize_line(+Line, -Tokens) is det.
 %

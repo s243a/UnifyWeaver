@@ -39,7 +39,11 @@ inside the goal, and the frame has the right place from the start. Elixir does
 it when the code is generated (`link_aggregates/2`), the others when the
 instruction runs. `end_aggregate` no longer writes it.
 
-Four faults were behind it:
+Code with an aggregate that does not end is refused when it is generated
+(`wam_check_aggregates/2`), on all five. If such code runs anyway, F# and
+Haskell stop with an error and WAT and LLVM trap, instead of going on at 0.
+
+Five faults were behind it:
 
 - **Haskell and F#:** one accumulator for all aggregates, so an inner aggregate
   dropped the answers that the outer one had so far. The frame now keeps them.
@@ -48,14 +52,17 @@ Four faults were behind it:
 - **Haskell:** `L == []` was false and a clause head `[]` did not match, when
   `L` came from an aggregate, and neither did `==` with a written list.
 - **Elixir:** the same for `==`.
+- **Elixir:** an aggregate as the last goal of an else branch ended the clause
+  without a result, because the function after it was empty.
 
 ## Checks
 
-- `tests/test_wam_aggregate_answers.pl` lists every answer of 14 predicates on
-  Elixir, Haskell, F# and LLVM and compares them with SWI-Prolog. A driver in the
-  target's language backtracks into the machine after each answer, so no
-  aggregate is used to look at another. On main 8 to 11 of the 14 are wrong on
-  each target.
+- `tests/test_wam_aggregate_answers.pl` lists every answer of 18 predicates on
+  Elixir (parallel or not), Haskell and F# (both modes) and LLVM and compares
+  them with SWI-Prolog. A driver in the target's language backtracks into the
+  machine after each answer, so no aggregate is used to look at another. A run
+  counts only if the driver ends well with one line per predicate, and a known
+  fault is listed with the exact answers it gives.
 - The conformance programs `findall_after`, `findall_nested` and `count_after`
   ask about the same shapes on all targets, with as many queries that must fail
   as there are ways to succeed too early.
@@ -69,6 +76,8 @@ Found on the way, each older and in need of its own change:
   else reads, and `Y` stays unbound, on every target.
 - **Elixir:** a parallel `findall/3` runs every clause but the first twice. The
   copy of an answer keeps its unbound variables, so two answers can share one.
+- **Haskell, functions mode:** when the first clause of a lowered predicate does
+  not match, the answer of the second one comes twice.
 - **F#, functions mode:** a goal that fails after a call in the same clause does
   not retry the call, also without an aggregate.
 - **LLVM, WAT:** one accumulator for nested aggregates. WAT has no list result.

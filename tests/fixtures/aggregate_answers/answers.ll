@@ -1,10 +1,11 @@
 ; Prints every answer of one-argument predicates: a line "<key> <A1> <A1> ...".
 ; After an answer the driver backtracks into the machine, so no aggregate takes
-; part. Stops after 20 answers. The test appends this to the generated module
+; part. Prints `more` after 20 answers. The test appends this to the generated module
 ; and adds the keys, the PCs and @main.
 declare i32 @fflush(i8*)
 @ans.int = private constant [6 x i8] c" %lld\00"
 @ans.other = private constant [7 x i8] c" tag%d\00"
+@ans.more = private constant [6 x i8] c" more\00"
 @ans.newline = private constant [2 x i8] c"\0A\00"
 
 define void @ans.print(i8* %key, i32 %pc) {
@@ -25,6 +26,14 @@ entry:
 
 answer:
   %n = phi i32 [ 0, %entry ], [ %n1, %next ]
+  %full = icmp eq i32 %n, 20
+  br i1 %full, label %limit, label %show
+
+limit:
+  call i32 (i8*, ...) @printf(i8* getelementptr ([6 x i8], [6 x i8]* @ans.more, i32 0, i32 0))
+  br label %done
+
+show:
   %v = call %Value @wam_deref_value(%WamState* %vm, %Value %a1)
   %tag = extractvalue %Value %v, 0
   %payload = extractvalue %Value %v, 1
@@ -41,8 +50,7 @@ other:
 
 more:
   %n1 = add i32 %n, 1
-  %again = icmp slt i32 %n1, 20
-  br i1 %again, label %redo, label %done
+  br label %redo
 
 redo:
   %has = call i1 @backtrack(%WamState* %vm)

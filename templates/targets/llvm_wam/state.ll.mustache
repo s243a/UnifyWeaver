@@ -524,6 +524,7 @@ store_it:
 
 @.fmt_heap_oom = private constant [41 x i8] c"FATAL: WAM heap overflow at %d (cap=%d)\0A\00"
 declare void @exit(i32)
+declare void @llvm.trap()
 
 ; Load / store a heap slot by absolute index. Used by the Ref-aware
 ; helpers (@wam_deref_value, @wam_bind_reg) to read/write heap cells
@@ -2432,8 +2433,7 @@ build_finish:
 ; The PC after the end_aggregate (tag 29) that matches the begin_aggregate
 ; (tag 28) at the current PC, skipping the aggregates inside its goal. The
 ; frame needs it from the start: a goal without solutions never reaches
-; end_aggregate. Stops at the end of the code, which run_loop treats as
-; failure; the compiler always emits the pair.
+; end_aggregate. Traps if there is none.
 define i32 @wam_after_end_aggregate(%WamState* %vm) {
 entry:
   %begin_pc = call i32 @wam_get_pc(%WamState* %vm)
@@ -2471,7 +2471,8 @@ found:
   ret i32 %return_pc
 
 overrun:
-  ret i32 %len
+  call void @llvm.trap()
+  unreachable
 }
 
 ; === Foreign Predicate Dispatch (M3 scaffolding) ===

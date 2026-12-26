@@ -37,7 +37,7 @@
 :- use_module(library(pairs), [group_pairs_by_key/2]).
 :- use_module('wam_elixir_utils', [reg_id/2, is_label_part/1, camel_case/2, parse_arity/2,
                                    elixir_scope_cuts/4]).
-:- use_module('../targets/wam_text_parser', [wam_classify_constant_token/2]).
+:- use_module('../targets/wam_text_parser', [wam_classify_constant_token/2, wam_check_aggregates/2]).
 :- use_module('../core/purity_certificate', [analyze_predicate_purity/2, clauses_keep_order/2]).
 :- use_module('../core/predicate_preprocessing',
               [declared_preprocess_metadata/4]).
@@ -60,6 +60,7 @@
 lower_predicate_to_elixir(Pred/Arity, WamCode, Options, Code) :-
     elixir_scope_cuts(Pred/Arity, WamCode, Options, WamStr),
     split_string(WamStr, "\n", "", Lines),
+    wam_check_aggregates(Pred/Arity, Lines),
     collect_labels(Lines, 1, Labels),
     split_into_segments(Lines, 1, Segments0),
     clause_body_segments(Segments0, ClauseSegments),
@@ -959,12 +960,14 @@ link_layout(Pairs, Continuations, layout(FuncName, HeadType, Prefix0, SubSegs0),
     maplist(maplist(link_instr(Pairs, Continuations, FuncName)), SubSegs0, SubSegs).
 
 link_instr(Pairs, Continuations, FuncName, PC-Instr, PC-Linked) :-
-    (   aggregate_boundary(Instr),
-        memberchk(PC-EndPC, Pairs),
-        (   memberchk(EndPC-(FuncName-NextFunc), Continuations)
-        ;   memberchk(EndPC-(_-NextFunc), Continuations)
+    (   aggregate_boundary(Instr), Instr \= end_aggregate(_)
+    ->  (   memberchk(PC-EndPC, Pairs),
+            (   memberchk(EndPC-(FuncName-NextFunc), Continuations)
+            ;   memberchk(EndPC-(_-NextFunc), Continuations)
+            )
+        ->  Linked = begin_aggregate_then(Instr, NextFunc)
+        ;   throw(error(wam_unmatched_aggregate(FuncName, Instr), _))
         )
-    ->  Linked = begin_aggregate_then(Instr, NextFunc)
     ;   Linked = Instr
     ).
 
@@ -1037,15 +1040,14 @@ maybe_add_fallthrough(Name, Instrs, AllSegments, Instrs1) :-
 
 %% is_terminal_instr(+Instr)
 %  Instructions that do not fall through to the next label. `execute`
-%  is a tail call (the current CP is the continuation). `call` is not
-%  listed: its continuation is the next instruction, which may be the
-%  next segment. `end_aggregate` throws fail.
+%  is a tail call (the current CP is the continuation). `call` and
+%  `end_aggregate` are not listed: their continuation is the next
+%  instruction, which may be the next segment.
 is_terminal_instr(proceed).
 is_terminal_instr(execute(_)).
 is_terminal_instr(fail).
 is_terminal_instr(halt).
 is_terminal_instr(jump(_)).
-is_terminal_instr(end_aggregate(_)).
 % A segment consisting of (or ending in) a choice-point head dispatches
 % through the CP / empty-body sibling injection, never via PC fall-through,
 % so it must not receive a synthetic jump.

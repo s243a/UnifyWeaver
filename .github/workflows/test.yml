@@ -719,7 +719,7 @@ jobs:
       - name: Run WAM answers after an aggregate
         if: matrix.target == 'haskell' || matrix.target == 'elixir'
         env:
-          WAM_ANSWERS_TARGETS: ${{ matrix.target == 'elixir' && 'elixir,elixir_parallel' || 'haskell' }}
+          WAM_ANSWERS_TARGETS: ${{ matrix.target == 'elixir' && 'elixir,elixir_parallel' || 'haskell,haskell_functions' }}
         run: |
           swipl -q -g run_tests -t halt tests/test_wam_aggregate_answers.pl
 

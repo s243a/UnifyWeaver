@@ -74,7 +74,8 @@
 :- use_module('../targets/wam_text_parser',
               [ wam_classify_constant_token/2,
                 wam_tokenize_line/2,
-                wam_recognise_instruction/2
+                wam_recognise_instruction/2,
+                wam_check_aggregates/2
               ]).
 :- use_module('../targets/wam_runtime_parser_capability',
              [parser_dependent_body_goal/2, wam_target_runtime_parser/3]).
@@ -1732,13 +1733,14 @@ forkParBranches !ctx !s _strategy !elsePC =
 -- | The PC after the EndAggregate that matches the BeginAggregate at
 -- beginPC, skipping the aggregates inside its goal. The frame needs it
 -- from the start: a goal without answers never reaches EndAggregate.
--- Returns 0 (halt) if there is none, which the compiler never emits.
+-- Stops the program if there is none: PC 0 would end the clause with
+-- success.
 findEndAggregate :: WamContext -> Int -> Int
 findEndAggregate !ctx !beginPC = go (0 :: Int) (beginPC + 1)
   where
     (_, hi) = bounds (wcCode ctx)
     go !depth !pc
-      | pc > hi   = 0
+      | pc > hi   = error ("BeginAggregate at PC " ++ show beginPC ++ " has no EndAggregate")
       | otherwise = case wcCode ctx ! pc of
           BeginAggregate {} -> go (depth + 1) (pc + 1)
           EndAggregate _
@@ -6476,6 +6478,7 @@ compile_predicates_merged_normal(PredIndicator, Pred, Arity, Rest, StartPC, Opti
         format(user_error, '    [F3] ~w/~w: emitting inline_data (~w tuples)~n',
                [Pred, Arity, NTuples])
     ;   % Normal compiled path
+        wam_check_aggregates(Pred/Arity, Lines),
         wam_lines_to_haskell(Lines, StartPC, InstrExprs0, LabelExprs, NextPC),
         maybe_parallelize_instrs(PredIndicator, Options, InstrExprs0, InstrExprs),
         InlineDefs = []
@@ -6911,7 +6914,8 @@ compile_single_predicate_to_haskell(PredIndicator, _Options, Code) :-
     % Parse WAM text into Haskell instruction list and label map
     atom_string(WamCode, WamStr),
     split_string(WamStr, "\n", "", Lines),
-    wam_lines_to_haskell(Lines, 1, InstrExprs, LabelExprs),
+    wam_check_aggregates(PredIndicator, Lines),
+    wam_lines_to_haskell(Lines, 1, InstrExprs, LabelExprs, _),
     atomic_list_concat(InstrExprs, '\n    , ', InstrCode),
     atomic_list_concat(LabelExprs, '\n    , ', LabelCode),
     format(atom(FuncName), '~w_~w', [Pred, Arity]),
@@ -6936,7 +6940,8 @@ compile_wam_predicate_to_haskell(PredIndicator, WamCode, _Options, Code) :-
     ;   atom_string(WamCode, WamStr)
     ),
     split_string(WamStr, "\n", "", Lines),
-    wam_lines_to_haskell(Lines, 1, InstrExprs, LabelExprs),
+    wam_check_aggregates(PredIndicator, Lines),
+    wam_lines_to_haskell(Lines, 1, InstrExprs, LabelExprs, _),
     atomic_list_concat(InstrExprs, '\n    , ', InstrCode),
     atomic_list_concat(LabelExprs, '\n    , ', LabelCode),
     format(atom(FuncName), '~w_~w', [Pred, Arity]),
