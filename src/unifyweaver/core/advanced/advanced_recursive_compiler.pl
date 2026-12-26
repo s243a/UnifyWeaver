@@ -15,6 +15,7 @@
 ]).
 
 :- use_module(library(lists)).
+:- use_module('../target_registry', [ensure_target_for_hooks/1]).
 :- use_module('call_graph', [predicates_in_group/2, build_call_graph/2]).
 :- use_module('scc_detection').
 :- use_module('pattern_matchers', [
@@ -42,6 +43,11 @@
 %  4. Mutual recursion detection (most complex)
 compile_advanced_recursive(Pred/Arity, Options, BashCode) :-
     format('~n=== Advanced Recursive Compilation: ~w/~w ===~n', [Pred, Arity]),
+
+    % Resolve target once and ensure modules/hooks before any try_* path
+    % (covers general recursion, linear→tail Java helpers, multifile patterns).
+    (   member(target(Target), Options) -> true ; Target = bash ),
+    ensure_target_for_hooks(Target),
 
     % Collect skip list from options
     findall(S, (member(skip(S), Options), atom(S)), SkipAtoms),
@@ -521,6 +527,9 @@ contains_call(Goal, Pred) :-
 compile_predicate_group(Predicates, Options, BashCode) :-
     format('~n=== Compiling Predicate Group ===~n'),
     format('Predicates: ~w~n', [Predicates]),
+
+    (   member(target(Target), Options) -> true ; Target = bash ),
+    ensure_target_for_hooks(Target),
 
     % Build call graph for the group
     build_call_graph(Predicates, Graph),
