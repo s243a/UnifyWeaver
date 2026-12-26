@@ -43,6 +43,7 @@
 :- module(wam_conformance_fixtures,
           [ conformance_program/2,
             conformance_query/4,
+            conformance_unsampled/1,
             w3_diagnostic_program/2,
             w3_diagnostic_query/4,
             w3_diagnostic_programs/1
@@ -1162,6 +1163,61 @@ conformance_program(findall_live_sum, [
 ]).
 conformance_query(findall_live_sum, 'fll_sum_ok/1', [all], true).
 conformance_query(findall_live_sum, 'fll_sum_ok/1', [wrong], false).
+
+% findall_result, sum_result: where the result of an aggregate goes. It is
+% unified, after the last answer: with an unbound variable that shares its
+% value (alias, share), with a result for no answers at all (empty), with a
+% term that is bound already (bound), and with one that does not match
+% (mismatch, which must fail). The goal calls a predicate, as above.
+:- dynamic user:fre_alias/2, user:fre_share/2, user:fre_empty/1, user:fre_bound/1, user:fre_ok/1,
+           user:fsu_alias/2, user:fsu_share/2, user:fsu_empty/1, user:fsu_bound/1, user:fsu_ok/1.
+user:fre_alias(L, L) :- findall(X, ( user:arl_k(X, _), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), L).
+user:fre_share(L, M) :- L = M, findall(X, ( user:arl_k(X, _), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), L).
+user:fre_empty(L) :- findall(X, ( user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), user:arl_k(X, three) ), L).
+user:fre_bound(L) :- findall(X, ( user:arl_k(X, _), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), L).
+user:fre_ok(alias) :- user:fre_alias(L, M), L = [X1, X2], X1 == 1, X2 == 2, M = [Y1|_], Y1 == 1.
+user:fre_ok(share) :- user:fre_share(L, M), L = [X1, X2], X1 == 1, X2 == 2, M = [Y1|_], Y1 == 1.
+user:fre_ok(empty) :- user:fre_empty(L), L == [].
+user:fre_ok(bound) :- user:fre_bound([X, 2]), X == 1.
+user:fre_ok(mismatch) :- user:fre_bound([1, 3]).
+
+conformance_program(findall_result, [
+    user:arl_clob/8, user:arl_use/8, user:arl_k/2, user:fre_alias/2, user:fre_share/2,
+    user:fre_empty/1, user:fre_bound/1, user:fre_ok/1
+]).
+conformance_query(findall_result, 'fre_ok/1', [alias], true).
+conformance_query(findall_result, 'fre_ok/1', [share], true).
+conformance_query(findall_result, 'fre_ok/1', [empty], true).
+conformance_query(findall_result, 'fre_ok/1', [bound], true).
+conformance_query(findall_result, 'fre_ok/1', [mismatch], false).
+
+user:fsu_alias(S, S) :- aggregate_all(sum(X), ( user:arl_k(X, _), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), S).
+user:fsu_share(S, T) :- S = T, aggregate_all(sum(X), ( user:arl_k(X, _), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), S).
+user:fsu_empty(S) :- aggregate_all(sum(X), ( user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), user:arl_k(X, three) ), S).
+user:fsu_bound(S) :- aggregate_all(sum(X), ( user:arl_k(X, _), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), S).
+user:fsu_ok(alias) :- user:fsu_alias(S, T), S =:= 3, T =:= 3.
+user:fsu_ok(share) :- user:fsu_share(S, T), S =:= 3, T =:= 3.
+user:fsu_ok(empty) :- user:fsu_empty(S), S =:= 0.
+user:fsu_ok(bound) :- user:fsu_bound(3).
+user:fsu_ok(mismatch) :- user:fsu_bound(4).
+
+conformance_program(sum_result, [
+    user:arl_clob/8, user:arl_use/8, user:arl_k/2, user:fsu_alias/2, user:fsu_share/2,
+    user:fsu_empty/1, user:fsu_bound/1, user:fsu_ok/1
+]).
+conformance_query(sum_result, 'fsu_ok/1', [alias], true).
+conformance_query(sum_result, 'fsu_ok/1', [share], true).
+conformance_query(sum_result, 'fsu_ok/1', [empty], true).
+conformance_query(sum_result, 'fsu_ok/1', [bound], true).
+conformance_query(sum_result, 'fsu_ok/1', [mismatch], false).
+
+% Programs whose every query runs, also under CONFORMANCE_SAMPLE: each query
+% is a shape of its own, and an `all` query can hide one that is wrong.
+conformance_unsampled(findall_live).
+conformance_unsampled(findall_live_new).
+conformance_unsampled(findall_live_sum).
+conformance_unsampled(findall_result).
+conformance_unsampled(sum_result).
 
 % ============================================================
 % W3 join / nested-cut regressions (Rattle W3 / #4593)

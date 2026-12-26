@@ -642,50 +642,19 @@ compile_backtrack_to_elixir(Code) :-
           {:return, result} -> result
         end
 
-      match?({:agg_next_group, _, _, _, _}, cp.pc) ->
-        {:agg_next_group, remaining, witness_regs, result_reg, agg_type} = cp.pc
-        [{wvals, vals} | more] = remaining
-        # Bind this groups result + witnesses, push CP for more.
-        result_val =
-          case agg_type do
-            :setof -> vals |> Enum.sort(&standard_term_compare/2) |> Enum.uniq()
-            _ -> vals
-          end
-        {regs2, y_regs2} =
-          bind_aggregate_result(state.regs, state.y_regs, result_reg, result_val)
-        y_regs2 =
-          Enum.zip(witness_regs, wvals)
-          |> Enum.reduce(y_regs2, fn {wr, wv}, acc ->
-            if is_integer(wr) and wr >= 201 and wr < 300 do
-              case Map.get(acc, wr) do
-                {:unbound, id} -> acc |> Map.put(id, wv) |> Map.put(wr, wv)
-                _ -> Map.put(acc, wr, wv)
-              end
-            else
-              acc
-            end
-          end)
-        regs2 =
-          Enum.zip(witness_regs, wvals)
-          |> Enum.reduce(regs2, fn {wr, wv}, acc ->
-            if is_integer(wr) and wr >= 201 and wr < 300 do
-              acc
-            else
-              case Map.get(acc, wr) do
-                {:unbound, id} -> acc |> Map.put(id, wv) |> Map.put(wr, wv)
-                _ -> Map.put(acc, wr, wv)
-              end
-            end
-          end)
-        state = %{state | regs: regs2, y_regs: y_regs2}
+      match?({:agg_next_group, _, _}, cp.pc) ->
+        {:agg_next_group, remaining, outputs} = cp.pc
+        [group | more] = remaining
+        # The snapshot is the state from before the first group was bound.
         state =
           if more != [] do
-            next_cp = %{cp | pc: {:agg_next_group, more, witness_regs, result_reg, agg_type}}
+            next_cp = %{cp | pc: {:agg_next_group, more, outputs}}
             %{state | choice_points: [next_cp | rest]}
           else
             state
           end
         try do
+          state = bind_aggregate_outputs(state, outputs, group)
           state.cp.(state)
         catch
           {:fail, thrown_state} -> backtrack(thrown_state)
@@ -1171,9 +1140,31 @@ compile_utility_helpers_to_elixir(Code) :-
             end
           _ -> :fail
         end
-      true -> :fail
+      # An aggregate hands back lists and {:struct, f, args} tuples, not
+      # heap cells. They unify with a heap term argument by argument.
+      true ->
+        case {compound_view(state, v1), compound_view(state, v2)} do
+          {{fn1, args1}, {fn2, args2}} ->
+            if fn1 == fn2 or step_get_structure_matches?({:str, fn1}, fn2) do
+              unify_arg_list(state, args1, args2)
+            else
+              :fail
+            end
+          _ -> :fail
+        end
     end
   end
+
+  defp compound_view(_state, [h | t]), do: {"[|]/2", [h, t]}
+  defp compound_view(_state, {:struct, functor, args}), do: {functor, args}
+  defp compound_view(state, {:ref, addr}) do
+    case Map.get(state.heap, addr) do
+      {:str, functor} ->
+        {functor, heap_slice(state, addr + 1, parse_functor_arity(functor))}
+      _ -> nil
+    end
+  end
+  defp compound_view(_state, _), do: nil
 
   # Walk two arg lists pairwise, threading state. Each arg is derefd
   # against the LATEST state so bindings made by earlier unifies are
@@ -3277,6 +3268,8 @@ compile_aggregate_helpers_to_elixir(Code) :-
   defp args_list_lt(_, _), do: true
 
   def finalise_aggregate(state, agg_cp, rest_cps, agg_type) do
+    # The frame is off the stack from here on, also when the aggregate fails.
+    state = restore_aggregate_snapshot(state, agg_cp, rest_cps)
     accum_rev = Enum.reverse(agg_cp.agg_accum)
     witness_regs = Map.get(agg_cp, :agg_witness_regs, [])
     meta_witness_refs = Map.get(agg_cp, :meta_witness_refs, [])
@@ -3289,10 +3282,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
       if accum_rev == [], do: throw({:fail, state})
       groups = group_by_witness(accum_rev, witness_accum_rev, agg_type)
       if groups == [], do: throw({:fail, state})
-      [{first_wvals, first_vals} | remaining] = groups
-      finalise_witness_group(state, agg_cp, rest_cps, agg_type,
-                             first_wvals, first_vals, remaining,
-                             witness_regs)
+      finalise_witness_group(state, agg_cp, groups)
     else
       result =
         case agg_type do
@@ -3316,33 +3306,8 @@ compile_aggregate_helpers_to_elixir(Code) :-
           :min ->
             if accum_rev == [], do: throw({:fail, state}), else: Enum.min(accum_rev)
         end
-      # Bind the result. Meta-call path stores result ref in the CP
-      # (agg_result_reg == -1); inline path uses a register index.
-      meta_result_ref = Map.get(agg_cp, :meta_result_ref)
-      saved_y_regs = Map.get(agg_cp, :y_regs, %{})
-      {bound_regs, bound_y_regs} =
-        if meta_result_ref != nil and agg_cp.agg_result_reg == -1 do
-          case meta_result_ref do
-            {:unbound, id} ->
-              {Map.put(agg_cp.regs, id, result), saved_y_regs}
-            _ ->
-              {agg_cp.regs, saved_y_regs}
-          end
-        else
-          bind_aggregate_result(agg_cp.regs, saved_y_regs,
-                                agg_cp.agg_result_reg, result)
-        end
-      restored = %{state |
-        regs: bound_regs,
-        y_regs: bound_y_regs,
-        heap: agg_cp.heap,
-        heap_len: agg_cp.heap_len,
-        trail: agg_cp.trail,
-        trail_len: agg_cp.trail_len,
-        stack: agg_cp.stack,
-        cp: agg_cp.cp,
-        choice_points: rest_cps
-      }
+      restored =
+        bind_aggregate_outputs(state, aggregate_outputs(agg_cp, []), {[], result})
     # No env-frame pop here. The pop logic from #1661 (which
     # simulated deallocate to handle the case where end_aggregates
     # throw fail bypassed the predicates deallocate) is no longer
@@ -3391,30 +3356,14 @@ compile_aggregate_helpers_to_elixir(Code) :-
     grouped
   end
 
-  # Bind the first witness group result + witness regs, then push
-  # an iterator CP for remaining groups if any exist.
-  defp finalise_witness_group(state, agg_cp, rest_cps, agg_type,
-                              wvals, vals, remaining, witness_regs) do
-    {bound_regs, bound_y_regs} =
-      bind_aggregate_result(agg_cp.regs, Map.get(agg_cp, :y_regs, %{}),
-                            agg_cp.agg_result_reg, vals)
-    bound_regs = bind_witness_to_regs(bound_regs, agg_cp, witness_regs, wvals)
-    restored = %{state |
-      regs: bound_regs,
-      y_regs: bind_witness_to_y_regs(bound_y_regs, witness_regs, wvals),
-      heap: agg_cp.heap,
-      heap_len: agg_cp.heap_len,
-      trail: agg_cp.trail,
-      trail_len: agg_cp.trail_len,
-      stack: agg_cp.stack,
-      cp: agg_cp.cp,
-      choice_points: rest_cps
-    }
+  # Bind the first group and leave a choice point for the others. The
+  # choice point holds the state from before any group is bound.
+  defp finalise_witness_group(restored, agg_cp, [group | remaining]) do
+    outputs = aggregate_outputs(agg_cp, Map.get(agg_cp, :agg_witness_regs, []))
     restored =
       if remaining != [] do
         iter_cp = %{
-          pc: {:agg_next_group, remaining, witness_regs,
-               agg_cp.agg_result_reg, agg_type},
+          pc: {:agg_next_group, remaining, outputs},
           regs: restored.regs,
           y_regs: restored.y_regs,
           heap: restored.heap,
@@ -3428,55 +3377,49 @@ compile_aggregate_helpers_to_elixir(Code) :-
       else
         restored
       end
+    restored = bind_aggregate_outputs(restored, outputs, group)
     restored.cp.(restored)
   end
 
-  # Write the result of an aggregate into its register, and into the
-  # variable that the register holds. A permanent register (201..299) is in
-  # y_regs; the bindings of variables are in regs, where deref_var looks.
-  defp bind_aggregate_result(regs, y_regs, reg, result)
-       when is_integer(reg) and reg >= 201 and reg < 300 do
-    regs =
-      case Map.get(y_regs, reg) do
-        {:unbound, ^reg} -> regs
-        {:unbound, id} -> Map.put(regs, id, result)
-        _ -> regs
-      end
-    {regs, Map.put(y_regs, reg, result)}
-  end
-  defp bind_aggregate_result(regs, y_regs, reg, result) do
-    regs =
-      case Map.get(regs, reg) do
-        {:unbound, id} -> Map.put(regs, id, result)
-        _ -> regs
-      end
-    {Map.put(regs, reg, result), y_regs}
+  defp restore_aggregate_snapshot(state, agg_cp, rest_cps) do
+    %{state |
+      regs: agg_cp.regs,
+      y_regs: Map.get(agg_cp, :y_regs, %{}),
+      heap: agg_cp.heap,
+      heap_len: agg_cp.heap_len,
+      trail: agg_cp.trail,
+      trail_len: agg_cp.trail_len,
+      stack: agg_cp.stack,
+      cp: agg_cp.cp,
+      choice_points: rest_cps
+    }
   end
 
-  defp bind_witness_to_regs(regs, agg_cp, witness_regs, wvals) do
-    Enum.zip(witness_regs, wvals)
-    |> Enum.reduce(regs, fn {wr, wv}, acc ->
-      if is_integer(wr) and wr >= 201 and wr < 300 do
-        acc
-      else
-        case Map.get(agg_cp.regs, wr) do
-          {:unbound, id} -> acc |> Map.put(id, wv) |> Map.put(wr, wv)
-          _ -> Map.put(acc, wr, wv)
-        end
-      end
-    end)
+  # Where the witnesses and the result of an aggregate go: registers for an
+  # inlined one, the variables themselves for a meta-called one
+  # (agg_result_reg == -1).
+  defp aggregate_outputs(%{agg_result_reg: -1} = agg_cp, _witness_regs) do
+    {Map.get(agg_cp, :meta_witness_refs, []), Map.get(agg_cp, :meta_result_ref)}
+  end
+  defp aggregate_outputs(agg_cp, witness_regs) do
+    {Enum.map(witness_regs, &({:reg, &1})), {:reg, agg_cp.agg_result_reg}}
   end
 
-  defp bind_witness_to_y_regs(saved_y, witness_regs, wvals) do
-    Enum.zip(witness_regs, wvals)
-    |> Enum.reduce(saved_y, fn {wr, wv}, acc ->
-      if is_integer(wr) and wr >= 201 and wr < 300 do
-        case Map.get(saved_y, wr) do
-          {:unbound, id} -> acc |> Map.put(id, wv) |> Map.put(wr, wv)
-          _ -> Map.put(acc, wr, wv)
+  # Unify the outputs with one group of answers. An output that is bound
+  # already, or shared with another variable, is treated as in any other
+  # goal; a mismatch fails, and the next group or an older choice point
+  # goes on.
+  defp bind_aggregate_outputs(state, {witnesses, result}, {wvals, vals}) do
+    Enum.zip([result | witnesses], [vals | wvals])
+    |> Enum.reduce(state, fn {output, value}, st ->
+      term =
+        case output do
+          {:reg, reg} -> get_reg(st, reg)
+          _ -> output
         end
-      else
-        acc
+      case unify(st, term, value) do
+        {:ok, st1} -> st1
+        :fail -> throw({:fail, st})
       end
     end)
   end', []).

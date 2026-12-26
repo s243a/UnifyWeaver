@@ -30,7 +30,8 @@
 % coverage accumulates across runs. Knobs (environment variables):
 %   CONFORMANCE_TARGETS  = scala,elixir   limit which backends run
 %   CONFORMANCE_PROGRAMS = member,fib     limit which programs run
-%   CONFORMANCE_SAMPLE   = N              random N queries per program
+%   CONFORMANCE_SAMPLE   = N              random N queries per program (every
+%                          query of a conformance_unsampled/1 program)
 %   CONFORMANCE_SEED     = N              seed the sampler (reproducible)
 %
 % Adding a target = implement ct_toolchain/2 + ct_build/4 + ct_run/5
@@ -624,22 +625,50 @@ ct_xfail(wat, findall_var).
 % passes, so the fault is in findall/3.
 ct_xfail(elixir, findall_var).
 
-% findall_live, findall_live_new, findall_live_sum (measured 2026-12-26, all
-% with the variables in Y registers): older gaps in the runtimes.
-% c, scala: aggregate_all(sum(_), _, _) is not a sum: C's begin_aggregate
-% takes findall, bagof and setof only, Scala collects a list for every kind.
+% findall_live*, findall_result, sum_result (measured 2026-12-26, every query,
+% on main and with the template and result in Y registers). The entries are
+% older faults of the runtimes; no query that was right on main is wrong now,
+% but for wat `bare`, see there.
+% c: begin_aggregate takes findall, bagof and setof only, so sum/1 fails.
 ct_xfail(c, findall_live_sum).
+ct_xfail(c, sum_result).
+% scala: collects a list for every kind of aggregate, also sum/1.
 ct_xfail(scala, findall_live_sum).
+ct_xfail(scala, sum_result).
 % r, r_functions: a variable left unbound in a compound findall answer cannot
 % be bound afterwards.
 ct_xfail(r, findall_live_new).
 ct_xfail(r_functions, findall_live_new).
-% elixir, wat: a findall answer list does not unify with a written list such
-% as [f(X, H)|_] (see findall_var). On wat `all` alone answers true, but each
-% shape on its own is false.
+% python: sum/1 of no answers fails (empty). go: sum/1 into a bound result
+% fails (bound).
+ct_xfail(python, sum_result).
+ct_xfail(go, sum_result).
+% rust (both machines): a bound result is compared with ==, not unified, so
+% findall(X, G, [Y, 2]) fails (bound).
+ct_xfail(rust, findall_result).
+% fsharp, haskell: the result overwrites a bound term (mismatch succeeds, and
+% a variable in the term stays unbound).
+ct_xfail(fsharp, findall_result).
+ct_xfail(fsharp, sum_result).
+ct_xfail(fsharp_functions, findall_result).
+ct_xfail(fsharp_functions, sum_result).
+ct_xfail(haskell, findall_result).
+ct_xfail(haskell, sum_result).
+% elixir: a findall over a predicate with several clauses runs them in
+% parallel, and every clause but the first twice, so it answers [2, 2, 1] for
+% [1, 2]. With intra_query_parallel(false) all shapes are right but `empty`:
+% an aggregate whose goal has no answer skips the rest of its clause.
 ct_xfail(elixir, findall_live).
 ct_xfail(elixir, findall_live_new).
+ct_xfail(elixir, findall_result).
+ct_xfail(elixir, sum_result).
+% wat: findall/3 is not implemented (`collect` binds the result to the sum, 0).
+% On main that 0 went to an overwritten register, so the result stayed unbound
+% and `bare` and `wrong` could answer true.
 ct_xfail(wat, findall_live).
+ct_xfail(wat, findall_live_new).
+ct_xfail(wat, findall_result).
+ct_xfail(wat, sum_result).
 % elixir: cond_cut_all ends in a state that is neither true nor false, cut or
 % no cut: where a nested disjunction or if-then-else ends at the same point as
 % the one around it, the generated code stops. A crash is not a wrong answer,
@@ -1368,7 +1397,8 @@ log_line(Target, Program, Fmt, Args) :-
 
 sampled_queries(Program, Picked) :-
     findall(q(K, A, E), conformance_query(Program, K, A, E), Qs),
-    (   getenv('CONFORMANCE_SAMPLE', NS), atom_number(NS, N), integer(N), N >= 0
+    (   \+ conformance_unsampled(Program),
+        getenv('CONFORMANCE_SAMPLE', NS), atom_number(NS, N), integer(N), N >= 0
     ->  random_subset(Qs, N, Picked)
     ;   Picked = Qs ).
 

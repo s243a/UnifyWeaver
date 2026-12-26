@@ -30,42 +30,77 @@ so both count as used after the inner goals. No instruction is new. Code
 changes for clauses whose first goal is an aggregate: such a variable is now in
 a Y register, and the numbers of later registers shift.
 
-Two runtimes read or wrote those registers without looking whether they are Y
-registers. That was already wrong for an aggregate in a later goal:
+Two runtimes did not expect a Y register there. That was already wrong for an
+aggregate in a later goal:
 
 * **Scala**: `EndAggregate` and the final unification used the flat register
   array. A Y register there can hold a callee's value. They now use `getReg`.
 * **Elixir**: a result in a Y register was written to the X/A map and so was
   lost, and the caller's Y registers were not restored when the aggregate
-  ended. `bind_aggregate_result/4` now does both, also for the later groups of
-  `bagof/3` and `setof/3`.
+  ended. The end of an aggregate now restores the whole snapshot and unifies the
+  result with `unify/3`. Before, it overwrote the register: a variable that
+  shared with it did not follow, and a bound term that did not match was
+  accepted. The groups of `bagof/3` and `setof/3` go the same way, witnesses
+  included, and the choice point for the next group holds the state from before
+  any group is bound. An aggregate that fails (`bagof` or `max` of nothing)
+  takes its frame off the stack, so the next clause is tried. `unify/3` now takes
+  the lists and `{:struct, _, _}` values that an aggregate returns.
 
 ## Measured
 
-Conformance programs `findall_live` (a bare fresh template, a head variable in
-a compound and a bare template), `findall_live_new` (a fresh variable in a
-compound template) and `findall_live_sum`:
+Every query, on main and on this change. `live` is a bare fresh template, a
+head variable in a compound and a bare template; `new` a fresh variable in a
+compound; `sum` a head variable under `sum/1`. `findall_result` and
+`sum_result` ask where the result goes: shared with another variable (alias,
+share), no answers (empty), a bound term that matches (bound) or not
+(mismatch).
 
-| Target | before | after |
-|---|---|---|
-| Rust, Go, Python, JavaScript, C++, F# (both modes), Haskell | all wrong | all right |
-| Scala | all wrong | all right but `sum` (older gap) |
-| C | all wrong | all right but `sum` (older gap) |
-| R (both modes) | all wrong | all right but `new` (older gap) |
-| Elixir | all wrong | `sum` right (older gap in the others) |
-| WAT | `head` answers `wrong` | older gap in `findall_live` |
+| Target | live, new, sum on main | now | results: wrong on main | wrong now |
+|---|---|---|---|---|
+| C++, JavaScript | all wrong | right | none | none |
+| Rust (both machines) | all wrong | right | findall: bound | the same |
+| R (both modes) | all wrong | right but `new` | none | none |
+| Go | all wrong | right | sum: bound | the same |
+| Python | all wrong | right | sum: empty | the same |
+| F# (both modes), Haskell | all wrong | right | findall: bound, mismatch; sum: mismatch | the same |
+| Scala | all wrong | right but `sum` | findall: alias, share, bound; sum: all but mismatch | sum: the same |
+| C | all wrong | right but `sum` | findall: alias, bound, empty; sum: all but mismatch | sum: the same |
+| Elixir | all wrong | `bare` and `sum` right | findall: all; sum: empty, mismatch, share | findall: all but mismatch; sum: empty |
+| WAT | wrong or by chance | `sum` right | findall: all but alias; sum: empty, mismatch | the same |
 
 `tests/test_wam_target.pl` checks the compiled code of twelve shapes in both
 if-then-else modes: `begin_aggregate` names no X register, and none set before
 a call is used after it.
 
+Elixir's grouped results are in `tests/test_wam_elixir_classic_programs.pl`
+(`aggregate_groups_all_shapes`): the exact witness and bag of three groups, their
+order, both shared with other variables or bound beforehand, and aggregates
+without answers. On main all eleven positive shapes fail and one of the three
+negative ones succeeds.
+
+`tests/test_wam_rust_register_limits.pl`: its template examples relied on the
+template's variables being in X registers. Their X registers now come from the
+goal.
+
 ## Not changed
+
+Older faults, entered as expected failures in the conformance suite:
 
 * C has no `sum`; Scala collects a list for every kind of aggregate.
 * R: a variable left unbound inside a compound answer cannot be bound later.
-* Elixir and WAT: a `findall/3` answer list does not unify with a written list.
-  On WAT the conjunction of the shapes answers true although each one alone
-  answers false, so a `true` there proves nothing.
+* Go: `sum` into a bound result fails. Python: `sum` of nothing fails.
+* F# and Haskell overwrite a bound result. Rust compares it with `==` instead of
+  unifying, so `findall(X, G, [Y, 2])` fails.
+* Elixir: `findall` over a predicate with several clauses runs the clauses in
+  parallel, every one but the first twice (its `_branch` and its `Body_branch`
+  function), so it answers `[2, 2, 1]` for `[1, 2]`. With
+  `intra_query_parallel(false)` every shape above is right but `empty`: an
+  aggregate whose goal has no answer skips the rest of its clause.
+  `findall_meta` in `tests/test_wam_elixir_classic_programs.pl` had passed because
+  the wrong list overwrote the expected one; it now runs without the fan-out.
+* WAT: `findall/3` is not implemented, its result is 0. On main the 0 went to an
+  overwritten register, the result stayed unbound, and a check such as `L = [Z]`
+  succeeded by chance.
 * Kotlin's runtime has no `begin_aggregate`. Clojure, Lua and LLVM have no
   conformance adapter. On Clojure the `sum` shape, run by hand, was wrong and is
   right now; for Lua and LLVM only their own suites were run.

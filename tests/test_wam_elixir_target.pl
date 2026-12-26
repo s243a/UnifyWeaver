@@ -2555,10 +2555,10 @@ test_findall_substrate_emits_finalise_aggregate :-
         % Must bind the result into agg_result_reg, restore from
         % snapshot, and tail-call the restored state.cp (no
         % separate :agg_return_cp — see push_aggregate_frame test).
-        sub_string(S, _, _, _, 'bind_aggregate_result(agg_cp.regs, saved_y_regs,'),
-        % a permanent result register is written to y_regs, not regs
-        sub_string(S, _, _, _, '{regs, Map.put(y_regs, reg, result)}'),
-        sub_string(S, _, _, _, 'y_regs: bound_y_regs'),
+        sub_string(S, _, _, _, 'restore_aggregate_snapshot(state, agg_cp, rest_cps)'),
+        sub_string(S, _, _, _, 'y_regs: Map.get(agg_cp, :y_regs, %{})'),
+        % the result is unified: it may be bound or shared already
+        sub_string(S, _, _, _, 'bind_aggregate_outputs(state, aggregate_outputs(agg_cp, []), {[], result})'),
         sub_string(S, _, _, _, 'restored.cp.(restored)')
     ->  pass(Test)
     ;   fail_test(Test, 'finalise_aggregate absent or missing required aggregator handling')

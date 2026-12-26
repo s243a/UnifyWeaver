@@ -325,6 +325,37 @@ user:wg(e, 3).
 :- dynamic user:elx_bagof_witness_first/1.
 user:elx_bagof_witness_first(Bag) :- bagof(X, wg(X, Y), Bag).
 
+% The groups of wg/2, one per solution, with the witness and the bag each
+% shared with another variable of the caller. The outputs are unified, so
+% one that is bound already selects its group or fails.
+:- dynamic user:elx_grp/4, user:elx_sgrp/4, user:elx_grp_later/4, user:elx_after/2, user:elx_none/1,
+           user:elx_nomax/1, user:elx_grp_ok/1.
+user:elx_grp(Y, Y, L, L) :- bagof(X, wg(X, Y), L).
+user:elx_sgrp(Y, Y, L, L) :- setof(X, wg(X, Y), L).
+user:elx_grp_later(Y, W, L, M) :- W = Y, M = L, bagof(X, wg(X, Y), L).
+user:elx_after(N, Y) :- elx_grp(Y, _, _, _), Y > N, !.
+user:elx_none(1) :- bagof(X, wg(X, 9), _).
+user:elx_none(2).
+user:elx_nomax(1) :- aggregate_all(max(Y), wg(z, Y), _).
+user:elx_nomax(2).
+user:elx_grp_ok(all) :-
+    elx_grp_ok(first), elx_grp_ok(second), elx_grp_ok(third), elx_grp_ok(set), elx_grp_ok(later),
+    elx_grp_ok(order), elx_grp_ok(bound_witness), elx_grp_ok(bound_bag), elx_grp_ok(no_answers),
+    elx_grp_ok(no_max).
+user:elx_grp_ok(first) :- elx_grp(Y, W, L, M), Y =:= 1, W =:= 1, L = [a, c], M = [a, c].
+user:elx_grp_ok(second) :- elx_grp(Y, W, L, M), Y =:= 2, W =:= 2, L = [b, d], M = [b, d].
+user:elx_grp_ok(third) :- elx_grp(Y, W, L, M), Y =:= 3, W =:= 3, L = [e], M = [e].
+user:elx_grp_ok(set) :- elx_sgrp(Y, W, L, M), Y =:= 2, W =:= 2, L = [b, d], M = [b, d].
+user:elx_grp_ok(later) :- elx_grp_later(Y, W, L, M), Y =:= 2, W =:= 2, L = [b, d], M = [b, d].
+user:elx_grp_ok(order) :- elx_after(0, A), elx_after(1, B), elx_after(2, C), A =:= 1, B =:= 2, C =:= 3.
+user:elx_grp_ok(bound_witness) :- elx_grp(2, W, L, _), W =:= 2, L = [b, d].
+user:elx_grp_ok(bound_bag) :- elx_grp(Y, W, [b, d], _), Y =:= 2, W =:= 2.
+user:elx_grp_ok(no_answers) :- elx_none(N), N =:= 2.
+user:elx_grp_ok(no_max) :- elx_nomax(N), N =:= 2.
+user:elx_grp_ok(mixed) :- elx_grp(Y, _, L, _), Y =:= 2, L = [a, c].
+user:elx_grp_ok(fourth) :- elx_grp(Y, _, _, _), Y > 3.
+user:elx_grp_ok(bad_bag) :- elx_grp(_, _, [b, c], _).
+
 % --- User-source enumerating em/2 focused tests ---
 % These verify em/2 itself works as a backtracking enumerator,
 % independent of bagof/setof. Isolates the enumeration mechanism
@@ -746,7 +777,8 @@ test(findall_meta) :-
     % findall(X, bs_int(X), L) via meta-call dispatch. No inline.
     with_elixir_project(
         [user:elx_findall_meta/1, user:bs_int/1],
-        _Opts,
+        % The parallel fan-out collects clauses 2 and 3 twice.
+        [intra_query_parallel(false)],
         TmpDir,
         verify_elixir_args(TmpDir, 'elx_findall_meta/1',
                            ['[1,2,3]'], "true")).
@@ -831,6 +863,23 @@ test(bagof_witness_first_group) :-
         TmpDir,
         verify_elixir_args(TmpDir, 'elx_bagof_witness_first/1',
                            ['[a,c]'], "true")).
+
+test(aggregate_groups_all_shapes, Wrong == []) :-
+    with_elixir_project(
+        [user:elx_grp_ok/1, user:elx_grp/4, user:elx_sgrp/4, user:elx_grp_later/4,
+         user:elx_after/2, user:elx_none/1, user:elx_nomax/1, user:wg/2],
+        [inline_bagof_setof(true)],
+        TmpDir,
+        findall(Shape,
+                ( member(Expected-Shapes,
+                         % each query starts Elixir anew, so the shapes that must
+                         % hold go in one; query one by its name to find a fault
+                         ["true"-[all],
+                          "false"-[mixed, fourth, bad_bag]]),
+                  member(Shape, Shapes),
+                  \+ catch(verify_elixir_args(TmpDir, 'elx_grp_ok/1', [Shape], Expected), _, fail)
+                ),
+                Wrong)).
 
 % --- User-source enumerating em/2 tests ---
 
