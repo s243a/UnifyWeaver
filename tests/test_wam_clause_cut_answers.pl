@@ -80,7 +80,9 @@ user:ca_ite(9, next).
 user:ca_shape(ca_neg).
 user:ca_neg(X, Y) :- user:ca_q(X, Y), \+ X = 2.
 user:ca_neg(9, next).
-% The question of the conformance program cond_cut_all, which Elixir skips.
+% The question of the conformance program cond_cut_all, without its findall/3.
+user:ca_shape(ca_order).
+user:ca_order(X, Y) :- ( X = 1 ; X = 2 ; X = 3 ), user:ca_cond1(X, Y).
 user:ca_shape(ca_cond_cut).
 user:ca_cond_cut(X, Y) :- user:ca_p(X), user:ca_cond1(X, Y).
 user:ca_cond1(X, Y) :- ( ( X = 1 ; X = 2, ! ) -> Y = a ; Y = b ).
@@ -91,6 +93,14 @@ user:ca_cond_cut_fail(9, next).
 user:ca_shape(ca_nested).
 user:ca_nested(X, Y) :- user:ca_p(X), ( ( X > 1 -> user:ca_p(Z), Z > 1, ! ; fail ) -> Y = Z ; Y = none ).
 user:ca_nested(9, next).
+
+% A nested construct that ends where the one around it ends.
+user:ca_shape(ca_else_if).
+user:ca_else_if(X, Y) :- user:ca_p(X), ( X > 2 -> Y = c ; X > 1 -> user:ca_q(_, Y) ; Y = a ; Y = b ).
+user:ca_shape(ca_deep).
+user:ca_deep(X, Y) :-
+    user:ca_p(X), ( X > 2 -> Y = 2 ; ( X > 1 -> \+ X = 5, Y = 1 ; ( user:ca_goal(Y) ; Y = 0, ! ; Y = 7 ) ) ).
+user:ca_deep(9, next).
 
 % The two source forms that the legacy text cannot tell apart: a negation, and
 % the same pattern spelled out, whose cut is the clause's.
