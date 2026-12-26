@@ -27,6 +27,7 @@ dot set these rules on Dec 26, 2026, before anything was scored:
 - Keep all 127 pairs in the record. That is 254 directions: 244 with one answer, and 10 `depends`. Report the two kinds apart.
 - Also report the `depends` score without `unclear_it_dog`. Its backward answer, `open`, stays in the 244.
 - Report by group and by scene. Repeated pairs aren't independent samples.
+- First scored on Dec 26, 2026, after the digest was fixed: [role and voice scoring](../../prototypes/role_voice_scoring/README.md).
 - The answers are public. Something built by looking at them gets a regression check here, not a test on unseen sentences.
 
 ## Two pairs, both replaced

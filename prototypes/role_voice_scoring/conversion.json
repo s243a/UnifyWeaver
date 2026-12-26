@@ -1,0 +1,8 @@
+{
+ "tensors": 395,
+ "same tensor under every name": true,
+ "same bytes, read without unpickling": true,
+ "pytorch_model.bin": "5a7be848f7dd81983947515b3209f9b4960d06eac3dde368b1aa7a4b8c0b08b7",
+ "model.safetensors": "ac8384df25d968bc0a25ff2e963135bbf9336a22feb174e3d3f7500436b99033",
+ "convert_weights.py": "69de476a6c9f21e71df6f9b95299883c07a06e7a61bafd42644cfbea6784ba6c"
+}
