@@ -85,7 +85,8 @@ def main():
         open(f'{d}/facts.pl', 'w').write(
             ':- encoding(utf8).\n:- discontiguous word/5, link/4, date/2, action/3, hit/3, asks/2, wants/4, kind/2.\n' + '\n'.join(lines))
         goal = ("forall((asks(S, _)), (fallback_rules:answer(S, A, W), format('~w\\t~w\\t~w~n', [S, A, W])))")
-        done = subprocess.run(['swipl', '-q', '-g', goal, '-t', 'halt', f'{HERE}/rules.pl', f'{d}/facts.pl'],
+        done = subprocess.run(['swipl', '-q', '-g', goal, '-t', 'halt', f'{HERE}/rules.pl', f'{HERE}/defaults.pl',
+                           f'{d}/facts.pl'],
                               capture_output=True, text=True)
     if done.returncode or done.stderr:
         sys.exit(done.stderr[:2000])

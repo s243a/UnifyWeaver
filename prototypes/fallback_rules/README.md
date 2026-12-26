@@ -50,6 +50,12 @@ Right / wrong among the sentences that were labelled:
 - **The gain in matches mostly stayed behind.** 75% of matches are right where the rules were written, and 6 of 12 on the practice searches, which the rules were not written from. The one rule and its word lists were built on those practice searches, which helps it there.
 - **The order of the answers did carry over**: match, partial, unknown, mismatch.
 
+## Default rules
+
+`defaults.pl` holds John's idea from Cyc: when a sentence says that cars are sold and not by whom, assume an automaker. The answer stays `partial`, with `assumed(automaker)` as its reason. A named seller beats the default, and so does *used*. Dealers and former owners are why it stays an assumption. The two examples there change reasons only, not the counts above.
+
+Taking every unnamed other side as the kind asked for would be too generous: of the 45 judged sentences where only that was missing, 14 were right, by labels that ask for somebody to be named.
+
 ## Strengths and shares
 
 `shares.py` gives each answer a strength, how often it was right on the 40 searches, and a softmax inside each search turns strengths into shares, over the sentences with the search's words and not all 50 candidates. The only strengths are four numbers, so sentences with the same answer tie. They are fractions of selected, judged sentences, not calibrated probabilities.
