@@ -8,7 +8,7 @@
 
 ## Result
 
-**Inconclusive.** Knowing who did what to whom did not improve the top 10 over checking that the right words are there. The test is too small to rule out a useful gain.
+**Inconclusive.** Ranking by matched roles did not show an improvement over checking that the right words are there. The test is too small to rule out a useful gain. *Gold roles* here are roles written by two Claude readers, not a perfect reading.
 
 | Arm | Right in the top 10 (precision@10) | Against *words*, 95% interval |
 |---|---|---|
@@ -20,25 +20,26 @@
 | Shuffled roles | 0.175 | −0.023 (−0.056 to +0.016) |
 
 - **The planned decision:** inconclusive. The interval holds both 0 and δ = 0.02. The jackknife (−0.063 to +0.038), leaving out query 3 and counting *can't tell* as right all give the same decision. Gold roles did better on 4 queries, worse on 7 and the same on 29.
-- **Grounded in John's answers alone: unresolved.** He settled 19 of the 80 pairs that can move the result and said *can't tell* on 10 more. The other 61 could swing it from −0.080 to +0.073.
-- **It doesn't hang on his 29 answers.** John says he isn't sure they were good. With the Claude readers' labels on the same 29, the result is −0.0075 (−0.051 to +0.032), also inconclusive. That is a sensitivity check, not a second result.
+- **Grounded in John's answers alone: unresolved.** He settled 19 of the 80 pairs that can move the result and said *can't tell* on 10 more. Setting the other 61 all against or all for the gain moves it from −0.080 to +0.073, and the decision flips between those two scenarios.
+- **The decision is unchanged when his 29 answers are replaced by the readers' labels.** John isn't sure of his answers. He found the sentences dense and hard to judge without context, and thinks he leaned towards *yes*. He gave 14 *yes*, 5 *no* and 10 *can't tell*; the readers gave 14, 13 and 2 on the same pairs. With their labels the result is −0.0075 (−0.051 to +0.032), also inconclusive. That is a sensitivity check, not a second result.
 
 ### What else it shows
 
 These were not the planned measure, so they are leads and not findings.
 
 - **A plain word check did most of the work.** It put 79 right sentences in the top 10s and the encoder alone 47. The word lists were written by hand from each query, so this is what a good word list buys, not what a system gets for free.
-- **Lifting matches helped a little, pushing down mismatches hurt.** Roles that only promote gave +0.015 (0.000 to +0.032), better on 5 queries and worse on none. Roles that only demote gave −0.020 (−0.055 to +0.007).
-- **Why demoting hurts.** 19 of the 54 judged sentences the rule called *against* were right, a higher share than among the *unknown* ones (41 of 181). The relation was often stated by other words in the sentence than the marked action, as in "nine journalists were killed in Mexico for reporting on violence and drug traffic, according to Press freedom group Reporters Without Borders". A clause that doesn't match is not proof that the sentence is wrong. In Prolog terms, failing to prove the relation is not proving its negation.
+- **Lifting matches looked better than pushing down mismatches.** Roles that only promote gave +0.015 (0.000 to +0.032), better on 5 queries and worse on none. That is below δ, and the jackknife spans zero. Roles that only demote gave −0.020 (−0.055 to +0.007).
+- **Some demotions missed another way of saying it.** Among the sentences judged, a selected part of all candidates, 19 of the 54 that the rule called *against* were right, and 41 of the 181 *unknown* ones. The relation was often stated by other words in the sentence than the marked action, as in "nine journalists were killed in Mexico for reporting on violence and drug traffic, according to Press freedom group Reporters Without Borders". A clause that doesn't match is not proof that the sentence is wrong. In Prolog terms, failing to prove the relation is not proving its negation.
 - **Where promoting fails.** 19 of the 57 judged sentences called *for* were wrong. Mostly the kind of thing didn't fit, such as Nike sponsoring teams and not athletes. That is a job for word senses or types.
-- **15 of the 40 queries** had no right sentence in the judged pool, so they could not show any gain.
+- **15 of the 40 queries** had no sentence labelled right in the judged pool.
 
 ### What follows
 
-- **It doesn't justify a bigger grammar or a GPU version (G3) for search.** It doesn't show that structure is useless either.
-- **If roles are used in ranking, let them promote only** and treat a mismatch as unknown. That rule came from looking at this test, so it needs new sentences to be tested on.
+- **Pause the bigger grammar and the GPU version (G3) for search.** This says nothing against the grammar's other uses, and it doesn't show that structure is useless.
+- **The next hypothesis is roles that promote only,** with a mismatch treated as unknown. It came from looking at this test, so it needs new sentences.
+- **Judge a next test by comparison,** as John suggested: in a search, what matters is also what the alternatives were. A person would see what one arm put in the top 10 beside what it pushed out, with the neighbouring sentences, and say which is better.
 
-**Limits.** One small encoder, 40 queries, 15 relation families, single sentences, and labels mostly from one model family. Only judged sentences count, so the best possible top 10 lies somewhere between 0.26 and 1. Ranking took 55 seconds a query on 4 CPU cores, for about 16,000 sentences. The full output is in [`run/result.txt`](../../prototypes/sentence_structure_test/run/result.txt).
+**Limits.** One small encoder, 40 queries, 15 relation families, single sentences, and labels mostly from one model family. Within the frozen 50 and these labels, the best possible top 10 lies between 0.26 and 1. The pool holds 107 sentences labelled right and 1,410 were never judged, so recall in the top 10 is between 5% and 74% for *words* and between 5% and 69% for *gold roles*. Ranking took 55 seconds a query on 4 CPU cores, for about 16,000 sentences. The full output is in [`run/result.txt`](../../prototypes/sentence_structure_test/run/result.txt).
 
 ## 1. The text
 
@@ -63,7 +64,7 @@ The labels are noisier than the effect, so whole paragraphs fail as a test bed.
 | Development | 62 | export, provide, source, supply, support |
 | **Test** | **40** | sell 8, monitor 7, train 4, host 4, fund 4, represent 2, advise 2, lend 2, and seven with 1 |
 
-No passage of a test query has been read. I did use RELEVER's published totals over all its queries. While choosing a text I printed 60 random query sentences, and one of them (id 3) is in the test half. It stays in, and the result is also reported without it.
+No passage of a test query had been read when the plan was locked. I did use RELEVER's published totals over all its queries. While choosing a text I printed 60 random query sentences, and one of them (id 3) is in the test half. It stays in, and the result is also reported without it.
 
 ### Trial on 15 development queries
 
@@ -125,7 +126,7 @@ If a labeller marks "this sentence states the query", that already is the right 
 
 ### Who judges
 
-**John chose the audit on 2026-12-25,** before any test sentence was retrieved. The result may be called *model-labelled with a human audit*, not *checked by a person*.
+**Superseded before scoring by section 7.** John chose the audit on 2026-12-25, before any test sentence was retrieved. The result may be called *model-labelled with a human audit*, not *checked by a person*.
 
 1. Two Claude readers judge every pair in the pool, blind to arm and rank and to each other.
 2. John judges about 200 pairs without seeing the readers' answers, in one shuffled list: **every pair where they differ**, then **every pair in the top 10 of only one of the two main arms**, then others at random up to 200. Pairs in both top 10s cancel, so if he judges all of the second group, no model label is left in the main result. The other scores still rest on the models. If the first two groups pass 230, the second is drawn at random, spread over the readers' *yes* and *no* and over the two arms.
@@ -176,7 +177,7 @@ Twelve development queries went through every step once, to find bugs. **These n
 
 ## 7. After the lock
 
-None of this used a score, and none has been computed.
+All of this happened before anything was scored.
 
 - **Counts.** 351 sentences pass the word check. The pool has 590 pairs, and the two judges agree on 574. Only 80 pairs, in 22 of the 40 queries, can move the main result. John's 200 hold all of them, and all 30 where the judges differ or can't tell.
 - **Scripts.** `score.py` and `audit.py` now also check the run against the frozen shortlists and John's answers against the exact list he was given. dot asked for both. The matching, ranking, picking and decision rules are unchanged.
