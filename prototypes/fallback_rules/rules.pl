@@ -149,9 +149,12 @@ role(S, E, Role, X, Rule) :-
 % ---------------------------------------------------------------------------
 
 %% answer(+S, -Answer, -Why)
-%  match      every condition holds. Why lists the rules used.
-%  partial    nothing speaks against it, and Why says what is not stated.
-%  mismatch   the relation is there the other way round, or it did not happen.
+%  These are kinds of evidence for ranking, not proved facts.
+%  match      every condition is filled. Why lists the rules used, and name_on_trust
+%             when the other side is a name whose kind was not checked.
+%  partial    Why says what is missing, or only_planned.
+%  mismatch   a hint against: the relation is there the other way round (both ways can be
+%             true), or the sentence denies it.
 %  unknown    no rule connects the words.
 answer(S, Answer, Why) :-
     member(Answer, [match, partial, mismatch]),
@@ -160,17 +163,19 @@ answer(S, Answer, Why) :-
 answer(_, unknown, no_rule_connects_them).
 
 judge(match, S, Q, Row, E, Rules) :-
-    connected(S, Q, Row, E, X, R1), happened(S, E),
-    other_side(S, Q, Row, E, X, Y, R2), named(S, Y), right_kind(S, Q, Y),
-    sort([R1, R2], Rules).
+    connected(S, Q, Row, E, X, R1), status(S, E, no_sign_against),
+    other_side(S, Q, Row, E, X, Y, R2), named(S, Y), right_kind(S, Q, Y, Trust),
+    sort([R1, R2 | Trust], Rules).
 judge(partial, S, Q, Row, E, Why) :-
-    connected(S, Q, Row, E, X, _), happened(S, E),
-    (   other_side(S, Q, Row, E, X, Y, _)
+    connected(S, Q, Row, E, X, _), status(S, E, Status), Status \== denied,
+    (   Status == planned
+    ->  Why = only_planned
+    ;   other_side(S, Q, Row, E, X, Y, _)
     ->  lower(S, Y, W), ( named(S, Y) -> Why = other_kind(W) ; Why = who_is(W) )
     ;   Why = other_side_not_stated
     ).
 judge(mismatch, S, Q, Row, E, Why) :-
-    (   connected(S, Q, Row, E, _, _), \+ happened(S, E), Why = did_not_happen
+    (   connected(S, Q, Row, E, _, _), status(S, E, denied), Why = denied
     ;   reversed(S, Q, Row, E, Role), Why = other_way_round(Role)
     ).
 
@@ -188,9 +193,9 @@ named(S, Y) :- w(S, Y, W, _, _), \+ pronoun(W).
 pronoun(W) :- memberchk(W, [it, they, he, she, them, who, which, that, we, this, these, those, him, her,
                             us, i, you, its, their, his, both]).
 
-% A name is taken on trust. A plain noun has to be the kind that was asked for.
-right_kind(S, _, Y) :- w(S, Y, _, _, 'PROPN'), !.
-right_kind(S, Q, Y) :-
+% A plain noun has to be the kind that was asked for. The kind of a name is not known here.
+right_kind(S, _, Y, [name_on_trust]) :- w(S, Y, _, _, 'PROPN'), !.
+right_kind(S, Q, Y, []) :-
     user:kind(Q, Kinds), inside(S, Y, I), w(S, I, _, Lemma, _), memberchk(Lemma, Kinds), !.
 
 % The searched name itself is the one acting, where the search has it on the receiving end, or the
@@ -207,11 +212,15 @@ opposite(destination, agent).   opposite(destination, source).
 is_the_name(S, X) :- user:hit(S, side, X), !.
 is_the_name(S, X) :- user:hit(S, side, I), l(S, I, compound, X), !.
 
-happened(S, E) :-
-    \+ user:g1(S, event(h1, E, _, intended)),
-    \+ l(S, _, neg, E),
-    \+ ( l(S, A, aux, E), lower(S, A, M), memberchk(M, [will, would, could, may, might, should, shall]) ),
-    \+ ( l(S, E, Name, P), memberchk(Name, [xcomp, acl]), w(S, P, _, Lemma, _), planning(Lemma) ).
+% No sign against it is not the same as a stated fact.
+status(S, E, Status) :-
+    (   l(S, _, neg, E) -> Status = denied
+    ;   ( user:g1(S, event(h1, E, _, intended))
+        ; l(S, A, aux, E), lower(S, A, M), memberchk(M, [will, would, could, may, might, should, shall])
+        ; l(S, E, Name, P), memberchk(Name, [xcomp, acl]), w(S, P, _, Lemma, _), planning(Lemma) )
+    ->  Status = planned
+    ;   Status = no_sign_against
+    ).
 planning(L) :- memberchk(L, [plan, intend, hope, aim, propose, expect, agree, want, seek, try, goal]).
 
 % A hit counts inside a phrase, but not in a clause that hangs off it.

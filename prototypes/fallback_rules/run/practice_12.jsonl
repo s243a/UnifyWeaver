@@ -1,7 +1,7 @@
 {"query": "5", "sentence": "ef7db0d1-53ac-4534-b7cb-888557752af4#7", "label": "yes", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.81072998046875}
 {"query": "5", "sentence": "3ba77076-09de-490d-926a-ea4f0c6c8622#25", "label": "no", "one_rule": "unknown", "answer": "partial", "why": "other_side_not_stated", "cosine": 0.7623800039291382}
 {"query": "5", "sentence": "32409ec0-9570-4d57-ae79-51416244035e#11", "label": "yes", "one_rule": "unknown", "answer": "partial", "why": "other_side_not_stated", "cosine": 0.7330899834632874}
-{"query": "5", "sentence": "54e33284-7a97-4cbf-8468-9cff89a93b83#4", "label": "unsure", "one_rule": "match", "answer": "match", "why": "[noun_action]", "cosine": 0.7183099985122681}
+{"query": "5", "sentence": "54e33284-7a97-4cbf-8468-9cff89a93b83#4", "label": "unsure", "one_rule": "match", "answer": "match", "why": "[name_on_trust,noun_action]", "cosine": 0.7183099985122681}
 {"query": "5", "sentence": "34f158fc-4931-4a19-bca5-de5f5da1a6e2#11", "label": "yes", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.7016800045967102}
 {"query": "5", "sentence": "4063be49-bbad-40e5-8aa0-1009b40ce971#12", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6978300213813782}
 {"query": "5", "sentence": "6f86b387-9460-4b87-8dd6-50ee5e07c8f1#6", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6949399709701538}
@@ -18,7 +18,7 @@
 {"query": "234", "sentence": "588993be-3d14-4b1c-be26-faf485548b10#16", "label": "yes", "one_rule": "match", "answer": "partial", "why": "other_kind(products)", "cosine": 0.832830011844635}
 {"query": "234", "sentence": "e861bcf4-e8f7-4ae5-a2b8-180296187226#16", "label": "no", "one_rule": "unknown", "answer": "partial", "why": "other_side_not_stated", "cosine": 0.8047599792480469}
 {"query": "234", "sentence": "e120c61a-6b81-457f-941e-d03efd5c101b#1", "label": "yes", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.790440022945404}
-{"query": "234", "sentence": "588993be-3d14-4b1c-be26-faf485548b10#3", "label": "yes", "one_rule": "match", "answer": "match", "why": "[noun_action]", "cosine": 0.766480028629303}
+{"query": "234", "sentence": "588993be-3d14-4b1c-be26-faf485548b10#3", "label": "yes", "one_rule": "match", "answer": "match", "why": "[name_on_trust,noun_action]", "cosine": 0.766480028629303}
 {"query": "234", "sentence": "4b4df8de-09b8-41e0-850b-19a337fd1ce5#12", "label": "yes", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.7569000124931335}
 {"query": "234", "sentence": "18b06d7b-d2de-4eaf-996b-9d55f054576e#12", "label": "yes", "one_rule": "unknown", "answer": "partial", "why": "other_side_not_stated", "cosine": 0.7446399927139282}
 {"query": "234", "sentence": "985154c4-f2ec-4efa-ac03-e6fd70d1d5bb#7", "label": "unsure", "one_rule": "unknown", "answer": "partial", "why": "other_side_not_stated", "cosine": 0.7397699952125549}
@@ -29,7 +29,7 @@
 {"query": "234", "sentence": "0e19081b-6fad-4efc-9f5e-b57145d1a512#17", "label": "yes", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.7104899883270264}
 {"query": "234", "sentence": "09f34de1-597b-4cc0-8ed9-59e0f9c6646f#1", "label": "not judged", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.703000009059906}
 {"query": "234", "sentence": "18b06d7b-d2de-4eaf-996b-9d55f054576e#6", "label": "yes", "one_rule": "unknown", "answer": "partial", "why": "other_side_not_stated", "cosine": 0.6908100247383118}
-{"query": "234", "sentence": "c578f175-1afe-4635-b995-3534e6f11adc#10", "label": "yes", "one_rule": "mismatch", "answer": "match", "why": "[clause]", "cosine": 0.6896100044250488}
+{"query": "234", "sentence": "c578f175-1afe-4635-b995-3534e6f11adc#10", "label": "yes", "one_rule": "mismatch", "answer": "match", "why": "[clause,name_on_trust]", "cosine": 0.6896100044250488}
 {"query": "234", "sentence": "985154c4-f2ec-4efa-ac03-e6fd70d1d5bb#1", "label": "not judged", "one_rule": "mismatch", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6885200142860413}
 {"query": "234", "sentence": "985154c4-f2ec-4efa-ac03-e6fd70d1d5bb#5", "label": "not judged", "one_rule": "mismatch", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6853200197219849}
 {"query": "234", "sentence": "da85ac3a-e16b-4b09-80e8-87c957bbc5cc#14", "label": "yes", "one_rule": "unknown", "answer": "partial", "why": "other_side_not_stated", "cosine": 0.6806600093841553}
@@ -39,7 +39,7 @@
 {"query": "234", "sentence": "1f2d1189-8dba-4ca3-8796-c233449441fe#0", "label": "not judged", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6741200089454651}
 {"query": "234", "sentence": "ca5c5dd0-5eaf-4359-b209-c2d8d039a682#7", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6727799773216248}
 {"query": "234", "sentence": "543ed181-64b1-4b52-80c8-4debf1b7ddd4#0", "label": "not judged", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6697800159454346}
-{"query": "234", "sentence": "62331d7a-d3f8-4253-8ebf-f43476227882#14", "label": "yes", "one_rule": "match", "answer": "match", "why": "[clause]", "cosine": 0.6684499979019165}
+{"query": "234", "sentence": "62331d7a-d3f8-4253-8ebf-f43476227882#14", "label": "yes", "one_rule": "match", "answer": "match", "why": "[clause,name_on_trust]", "cosine": 0.6684499979019165}
 {"query": "234", "sentence": "dcb77045-8f29-4cc4-a4b4-31ebd356b422#11", "label": "not judged", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6683200001716614}
 {"query": "285", "sentence": "ad3f2188-2c52-41c8-9c26-6ae8456cb203#1", "label": "no", "one_rule": "unknown", "answer": "partial", "why": "who_is(they)", "cosine": 0.8234099745750427}
 {"query": "285", "sentence": "87b02e9b-c302-4d2d-8bab-edc925733b7f#14", "label": "no", "one_rule": "unknown", "answer": "partial", "why": "other_side_not_stated", "cosine": 0.7657300233840942}
@@ -47,7 +47,7 @@
 {"query": "285", "sentence": "d5cf66bc-5697-4665-90a1-510009d60924#2", "label": "yes", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.7592499852180481}
 {"query": "285", "sentence": "79b8d8a7-f7aa-4370-a18c-cbc201a7dde5#6", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.7511399984359741}
 {"query": "285", "sentence": "4d3861ea-6754-4093-9b5a-2685bd4f3d22#6", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.7488300204277039}
-{"query": "285", "sentence": "c410652c-62ad-41c8-8c39-dcafb3e6ead4#7", "label": "yes", "one_rule": "match", "answer": "match", "why": "[clause]", "cosine": 0.7454299926757812}
+{"query": "285", "sentence": "c410652c-62ad-41c8-8c39-dcafb3e6ead4#7", "label": "yes", "one_rule": "match", "answer": "match", "why": "[clause,name_on_trust]", "cosine": 0.7454299926757812}
 {"query": "285", "sentence": "0d3de0af-4941-4a2e-8e28-72be9c82b3e2#18", "label": "yes", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.7427499890327454}
 {"query": "285", "sentence": "331a53c9-8f28-443a-8955-43221a2b7e7c#5", "label": "no", "one_rule": "unknown", "answer": "mismatch", "why": "other_way_round(agent)", "cosine": 0.737339973449707}
 {"query": "285", "sentence": "0f97e82d-5929-4723-9aed-ff737e94d516#5", "label": "no", "one_rule": "mismatch", "answer": "mismatch", "why": "other_way_round(source)", "cosine": 0.7279199957847595}
@@ -72,8 +72,8 @@
 {"query": "285", "sentence": "89ac9e5a-cd02-4d11-a9bd-5c7de77a4861#3", "label": "not judged", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6711300015449524}
 {"query": "285", "sentence": "49d76c09-5e68-4afb-a453-fe744d25176e#18", "label": "not judged", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6703699827194214}
 {"query": "285", "sentence": "5dc39cad-3640-4323-8bc0-d1bd8ffdc34d#3", "label": "not judged", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6693900227546692}
-{"query": "285", "sentence": "aa5eaf6e-542b-45d0-aee8-ad8e6fe01aac#3", "label": "yes", "one_rule": "match", "answer": "match", "why": "[noun_action]", "cosine": 0.6670200228691101}
-{"query": "285", "sentence": "153f6465-ab65-434f-bb77-4996f13ae11a#2", "label": "yes", "one_rule": "match", "answer": "match", "why": "[clause]", "cosine": 0.666450023651123}
+{"query": "285", "sentence": "aa5eaf6e-542b-45d0-aee8-ad8e6fe01aac#3", "label": "yes", "one_rule": "match", "answer": "match", "why": "[name_on_trust,noun_action]", "cosine": 0.6670200228691101}
+{"query": "285", "sentence": "153f6465-ab65-434f-bb77-4996f13ae11a#2", "label": "yes", "one_rule": "match", "answer": "match", "why": "[clause,name_on_trust]", "cosine": 0.666450023651123}
 {"query": "285", "sentence": "fb5e847b-a614-495f-8704-cad374fd9df6#3", "label": "not judged", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.666100025177002}
 {"query": "285", "sentence": "e647ed91-333f-4595-99eb-1443cce1a095#6", "label": "not judged", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6648399829864502}
 {"query": "285", "sentence": "153f6465-ab65-434f-bb77-4996f13ae11a#0", "label": "not judged", "one_rule": "mismatch", "answer": "mismatch", "why": "other_way_round(agent)", "cosine": 0.663640022277832}
@@ -101,7 +101,7 @@
 {"query": "215", "sentence": "d5a6e051-bcd8-41ff-beb6-72c4e7536313#13", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6273800134658813}
 {"query": "215", "sentence": "24753bb7-2792-4a0c-8955-7b32ca3b4c66#1", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6085500121116638}
 {"query": "465", "sentence": "848d28ee-affd-4066-b812-aae37b923419#2", "label": "no", "one_rule": "unknown", "answer": "partial", "why": "other_side_not_stated", "cosine": 0.703499972820282}
-{"query": "465", "sentence": "423cbfa1-6384-4a5d-a54e-335f2ac04702#6", "label": "no", "one_rule": "unknown", "answer": "match", "why": "[clause,name_inside]", "cosine": 0.6909400224685669}
+{"query": "465", "sentence": "423cbfa1-6384-4a5d-a54e-335f2ac04702#6", "label": "no", "one_rule": "unknown", "answer": "match", "why": "[clause,name_inside,name_on_trust]", "cosine": 0.6909400224685669}
 {"query": "465", "sentence": "509f49e1-2f8c-44e9-93d1-68246a4210e4#4", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6900100111961365}
 {"query": "465", "sentence": "d2383e3b-da9a-4d63-b53a-c7da502fe237#1", "label": "no", "one_rule": "mismatch", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6862499713897705}
 {"query": "465", "sentence": "4fe2dc78-eef8-4dc3-b1b0-0fe22f913250#0", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6830300092697144}
@@ -124,8 +124,8 @@
 {"query": "530", "sentence": "f8fbacbb-830d-431f-9a78-ad5fd8616e59#16", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6926400065422058}
 {"query": "530", "sentence": "e093e866-3322-4097-80a3-2db8734cf8a9#1", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6796299815177917}
 {"query": "530", "sentence": "982aede1-ff2c-4ce3-96cf-abe83cc20506#12", "label": "unsure", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6775000095367432}
-{"query": "530", "sentence": "0ec4eba8-1bbe-427d-b583-d2858495c9b5#1", "label": "no", "one_rule": "match", "answer": "match", "why": "[clause]", "cosine": 0.6700299978256226}
-{"query": "530", "sentence": "a9777aa8-c158-4830-bc24-626b7bd4adce#6", "label": "no", "one_rule": "match", "answer": "match", "why": "[clause]", "cosine": 0.6630600094795227}
+{"query": "530", "sentence": "0ec4eba8-1bbe-427d-b583-d2858495c9b5#1", "label": "no", "one_rule": "match", "answer": "match", "why": "[clause,name_on_trust]", "cosine": 0.6700299978256226}
+{"query": "530", "sentence": "a9777aa8-c158-4830-bc24-626b7bd4adce#6", "label": "no", "one_rule": "match", "answer": "match", "why": "[clause,name_on_trust]", "cosine": 0.6630600094795227}
 {"query": "596", "sentence": "e4bfc674-6014-430b-b43c-cd7364810db4#13", "label": "no", "one_rule": "unknown", "answer": "partial", "why": "other_side_not_stated", "cosine": 0.7294999957084656}
 {"query": "596", "sentence": "4d378af5-228f-4675-b1dc-0ec9b29d5d21#16", "label": "no", "one_rule": "unknown", "answer": "partial", "why": "other_side_not_stated", "cosine": 0.7256100177764893}
 {"query": "596", "sentence": "72ca4058-3f3a-4aa1-b86d-8ac5612ddf5b#0", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6953399777412415}
@@ -138,7 +138,7 @@
 {"query": "596", "sentence": "4c002708-d3ce-4b8c-8295-3b75f2f129f4#9", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6805499792098999}
 {"query": "596", "sentence": "71b94716-85d5-433a-a8e9-98dff249880a#4", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6756299734115601}
 {"query": "596", "sentence": "f56da149-f33e-420e-bb89-c10a1501c699#1", "label": "not judged", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6755499839782715}
-{"query": "596", "sentence": "c61ba654-0233-4936-b0eb-6a805056ac71#2", "label": "not judged", "one_rule": "unknown", "answer": "mismatch", "why": "did_not_happen", "cosine": 0.6731899976730347}
+{"query": "596", "sentence": "c61ba654-0233-4936-b0eb-6a805056ac71#2", "label": "not judged", "one_rule": "unknown", "answer": "mismatch", "why": "denied", "cosine": 0.6731899976730347}
 {"query": "596", "sentence": "07080c0d-6df3-46d8-a00d-050dad0f1cb9#2", "label": "yes", "one_rule": "unknown", "answer": "partial", "why": "other_side_not_stated", "cosine": 0.67180997133255}
 {"query": "596", "sentence": "fdd4f91f-1ad0-4377-88fd-6c2a9fa52ee6#2", "label": "not judged", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.6688299775123596}
 {"query": "596", "sentence": "9601e5b1-f37e-450a-b371-ab427f8f6157#5", "label": "no", "one_rule": "match", "answer": "partial", "why": "other_kind(goal)", "cosine": 0.6682299971580505}

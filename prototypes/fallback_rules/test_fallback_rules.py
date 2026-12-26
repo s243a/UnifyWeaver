@@ -3,6 +3,8 @@ import math
 import os
 import subprocess
 
+import pytest
+
 import shares
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -53,10 +55,26 @@ def test_falls_back_to_a_helper_verb(tmp_path):
     assert answer(tmp_path, p + 'action(0, 2, 0). hit(0, side, 0).') == 'match [helper_verb]'
 
 
+def test_denied(tmp_path):
+    p = parse('nike/nike/PROPN/nsubj/3', 'did/do/AUX/aux/3', 'not/not/PART/neg/3', 'sponsor/sponsor/VERB/x/3',
+              'athletes/athlete/NOUN/dobj/3')
+    assert answer(tmp_path, p + 'action(0, 3, 0). hit(0, side, 0).') == 'mismatch denied'
+
+
+def test_a_name_is_marked_as_unchecked(tmp_path):
+    p = parse('nike/nike/PROPN/nsubj/1', 'sponsors/sponsor/VERB/x/1', 'barcelona/barcelona/PROPN/dobj/1')
+    assert answer(tmp_path, p + 'action(0, 1, 0). hit(0, side, 0).') == 'match [clause,name_on_trust]'
+
+
+def test_one_kind_of_label_is_refused():
+    with pytest.raises(ValueError):
+        shares.strengths([{'label': 'yes', 'answer': 'match'}], 'answer')
+
+
 def test_planned(tmp_path):
     p = parse('nike/nike/PROPN/nsubj/2', 'will/will/AUX/aux/2', 'sponsor/sponsor/VERB/x/2',
               'athletes/athlete/NOUN/dobj/2')
-    assert answer(tmp_path, p + 'action(0, 2, 0). hit(0, side, 0).') == 'mismatch did_not_happen'
+    assert answer(tmp_path, p + 'action(0, 2, 0). hit(0, side, 0).') == 'partial only_planned'
 
 
 def test_the_bounded_grammar_gives_the_same_kind_of_facts():
