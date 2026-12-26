@@ -106,9 +106,9 @@ A first look at a verb and the word right after it, as the share of the 144 head
 | Other word governed by the verb | 89 | 19% |
 | No grammar link | 239 | 18% |
 
-- **The averages hardly differ.** Being next to each other explains most of it, and six particles are far too few to judge.
+- **The averages hardly differ.** Being next to each other may explain most of it, though this comparison can't isolate that. These are adjacent pairs as the parser labels them, not checked multi-word verbs. Six particles are far too few to judge, and split ones, as in *spin it off*, are left out.
 - **The order is more promising.** *Succumbs to* (43%), *applies to* (38%) and *retired from* (33%) are near the top of the prepositions. *Dug by*, *given by* and *used by* (13%), where *by* only marks who did it, are near the bottom. Those are examples I picked from the list, not a score.
-- **No list up front [proposed].** Score only pairs that occur, and keep a pair once it has been seen several times above the score of an unrelated neighbour. Longer verbs come from chaining pairs: *put up* and *up with* give *put up with*. Memory then grows with what the text holds, not with every possible combination.
+- **No list up front [proposed].** Score only pairs that occur, and keep a pair once it has scored above an unrelated neighbour in several different documents. Chaining pairs can suggest longer verbs: *put up* and *up with* in the same span suggest *put up with*. That is a proposal to check, not proof of an idiom. Memory then grows with what the text holds, not with every possible combination.
 
 ### Which noun does the pronoun mean?
 
