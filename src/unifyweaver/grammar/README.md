@@ -169,7 +169,7 @@ Then odd parse numbers and lengths, junk after the end, and wrong answers and la
 
 ### On a GTX 1660 SUPER
 
-One run of `gpu_check_grammar.py` at `bd88c19b`, 2026-12-26 (driver 591.74, PyTorch 2.13.0, CUDA 13.0). [Its receipt](../../../examples/ptx_rows/results/grammar_gpu_bd88c19b.json) has every number and the full hashes. The check itself was changed a little afterwards, and that version has not run on a card. The compiler was too, but it still gives the same PTX, circuit and tables for all 15 word tables and options of the run, for both kernels.
+One run of `gpu_check_grammar.py` at `bd88c19b`, 2026-12-26 (driver 591.74, PyTorch 2.13.0, CUDA 13.0). [Its receipt](../../../examples/ptx_rows/results/grammar_gpu_bd88c19b.json) has every number and the full hashes. That file was reconstructed from the receipt printed in the run's log, and has not been compared by hash with the original on the PC. The check itself was changed a little afterwards, and that version has not run on a card. The compiler was too, but it still gives the same PTX, circuit and tables for all 15 word tables and options of the run, for both kernels.
 
 **Answers: all right.** Every sentence in the table above, from launches into buffers full of junk. Also 7,200 edge rows, every parse of 67,533 sentences in two launches, and no wait for the host inside a launch.
 
