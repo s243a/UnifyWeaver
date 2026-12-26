@@ -47,7 +47,8 @@ rows, so a kernel is timed only if it is right:
 
 A process that runs out of time or memory is reported as stopped, with no
 time for it, and the costs as incomplete. That is kept apart from the verdict
-on the answers. ``receipt.json`` has the hashes of the PTX and of the compiled
+on the answers, which is incomplete only if a process stopped before its own
+checks were done. ``receipt.json`` has the hashes of the PTX and of the compiled
 case, the JIT level, the driver, what the batches were made of and every
 number.
 
@@ -89,7 +90,9 @@ from wam_circuit_py.ptx_rows import RowPredicateOp  # noqa: E402
 KERNELS = {"counts only": "[parse(false)]", "counts and parse K": "[]"}
 BATCHES = (1, 1024, 16384, 262144)
 ROUNDS = 7
+LIMIT_S = 900                   # for one kernel at one JIT level
 JUNK = 7e9
+CHECKED = "every answer checked"
 PAST = 64                       # rows kept after the last one, to see a stray write
 MOST_PARSES = 2_000_000         # more further parses than this are not launched
 
@@ -380,6 +383,7 @@ def child(args) -> int:
         if "pattern" in chart.names:
             two_launches(chart, work["mix"], [work[f"parses_{i}"] for i in range(4)], dev)
         report["card_mib_after_checks"] = round((in_use(dev) - used) / 2 ** 20)
+    print(CHECKED, flush=True)                   # the parent sees this even if it stops us
     report["batches"] = {}
     for name in (("mix", "ambiguous") if "pattern" in chart.names else ("mix",)):
         pool = work[name]
@@ -435,15 +439,18 @@ def costs(charts, work_file, out, dev, batches):
                     [sys.executable, str(Path(__file__).resolve()), "--child", "--which",
                      which.replace(" ", "_"), "--level", level, "--device", str(dev), "--work",
                      str(work_file), "--export", str(export), "--batches", *map(str, batches)],
-                    capture_output=True, text=True, cwd=str(REPO_ROOT), timeout=900,
+                    capture_output=True, text=True, cwd=str(REPO_ROOT), timeout=LIMIT_S,
                     env=dict(os.environ, CUDA_CACHE_DISABLE="1"))
-            except subprocess.TimeoutExpired:
-                report.append({"kernel": which, "level": level, "stopped": "after 900 s"})
-                print(f"  {which}, JIT level {level}: stopped after 900 s", flush=True)
+            except subprocess.TimeoutExpired as e:
+                checked = CHECKED.encode() in (e.stdout or b"")
+                report.append({"kernel": which, "level": level, "answers_checked": checked,
+                               "stopped": f"after {LIMIT_S} s"})
+                print(f"  {which}, JIT level {level}: stopped after {LIMIT_S} s, answers "
+                      f"{'right' if checked else 'not checked'}", flush=True)
                 continue
             need(done.returncode == 0,
                  f"{which}, JIT level {level}: {(done.stderr or done.stdout)[-1500:]}")
-            r = dict(json.loads(done.stdout.splitlines()[-1]), kernel=which)
+            r = dict(json.loads(done.stdout.splitlines()[-1]), kernel=which, answers_checked=True)
             report.append(r)
             print(f"  {which}, JIT level {level}: {r['ops']} ops"
                   + ("" if dev.type != "cuda" else
@@ -571,6 +578,8 @@ def main() -> int:
         stopped = [r for r in receipt["costs"]
                    if "stopped" in r or any("stopped" in c for c in r["batches"].values())]
         receipt["costs_verdict"] = "INCOMPLETE" if stopped else "COMPLETE"
+        if not all(r["answers_checked"] for r in receipt["costs"]):
+            receipt["answers_verdict"] = "INCOMPLETE"
     except (Wrong, ValueError, RuntimeError) as e:
         receipt["failure"] = str(e)
         print(f"FAIL {e}")
