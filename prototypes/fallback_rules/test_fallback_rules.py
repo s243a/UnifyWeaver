@@ -5,6 +5,7 @@ import subprocess
 
 import pytest
 
+import pronoun_look
 import shares
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -107,6 +108,19 @@ def test_the_type_on_the_right_settles_the_role(tmp_path):
     assert (done.stdout, done.stderr) == ('5-clause\n', '')
 
 
+def test_a_phrase_that_does_not_fit_is_passed_over(tmp_path):
+    # The search is about Peru, and "in India" comes first.
+    words = ('nike/nike/PROPN/nsubj/1', 'sponsors/sponsor/VERB/x/1', 'athletes/athlete/NOUN/dobj/1',
+             'in/in/ADP/prep/1', 'india/india/PROPN/pobj/3', 'across/across/ADP/prep/1', 'peru/peru/PROPN/pobj/5')
+    facts = (SEARCH.replace('[agent, source, destination]', '[place]').replace('[theme, agent]', '[agent]')
+             + 'type(0, 4, place). type(0, 6, place). action(0, 1, 0). hit(0, side, 6).')
+    f = tmp_path / 'facts.pl'
+    f.write_text(':- discontiguous word/5, link/4, wants/4.\n' + facts.replace('asks(0, q).', 'asks(0, q).\n' + parse(*words)))
+    done = subprocess.run(['swipl', '-q', '-g', "fallback_rules:answer(0, A, W), format('~w ~w', [A, W])",
+                           '-t', 'halt', f'{HERE}/rules.pl', str(f)], capture_output=True, text=True)
+    assert (done.stdout, done.stderr) == ('match [clause,name_on_trust]', '')
+
+
 def test_a_suggestion_is_checked(tmp_path):
     words = ('nike/nike/PROPN/nsubj/1', 'promotes/promote/VERB/x/1', 'sponsorship/sponsorship/NOUN/dobj/1',
              'athletes/athlete/NOUN/dobj/1')
@@ -117,6 +131,16 @@ def test_a_suggestion_is_checked(tmp_path):
         done = subprocess.run(['swipl', '-q', '-g', "suggestion(0, attention, K), write(K)", '-t', 'halt',
                                f'{HERE}/rules.pl', str(f)], capture_output=True, text=True)
         assert (done.stdout, done.stderr) == (want, '')
+
+
+def test_a_pronoun_falls_back_to_the_sentence_before():
+    # Nadal won. He played. His sponsor paid.  "he" (2) is looked up through "Nadal" (0), "his" (4) through "he".
+    lines = ['subject(0, 0, 0).', 'subject(0, 1, 2).', 'subject(0, 2, 5).', 'at(0, 0, 0).', 'at(0, 2, 1).', 'at(0, 4, 2).',
+             'at(0, 5, 2).', 'pronoun(0, 2, he).', 'pronoun(0, 4, he).', 'type(0, 0, person).', 'number(0, 0, one).']
+    got = pronoun_look.ask(lines, [(0, 2), (0, 4)][1:])
+    assert got[0, 'fallback'] == 0 and (0, 'typed') not in got
+    assert pronoun_look.ask(lines, [(0, 2)]) == {(0, 'plain'): 0, (0, 'typed'): 0, (0, 'fallback'): 0}
+    assert pronoun_look.ask([x.replace('person', 'other') for x in lines], [(0, 2)]) == {(0, 'plain'): 0}
 
 
 def test_one_kind_of_label_is_refused():
