@@ -154,10 +154,10 @@ working every row out again. But all the categories once, for `near3/8`, take
 Prolog 0.21 s: it only visits the links that are there, where a kernel has a slot
 for every link there could be. One pass over this graph is Prolog's. And the big
 batch asks about the same 14,368 categories many times; while the links stay as
-they are, a CPU could keep the answers and look them up. So the kernel is for work
-whose rows or scores keep changing, and a larger graph of the same width, which
-should suit it better, was not measured. The preparation includes the facts, so
-it is paid again when they change.
+they are, a CPU could keep the answers and look them up. So the kernel is for more
+different rows than this graph has, such as pairs in `related/3`; a larger
+graph of the same width was not measured. The preparation includes the facts,
+so it is paid again when they change.
 
 **Two things not explained.** `closest_agg/3` takes 12.8 ms on the Simple English
 links against 1.6 on the English ones, eight times as long for three times
