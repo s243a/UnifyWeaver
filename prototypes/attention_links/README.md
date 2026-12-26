@@ -6,8 +6,10 @@ Scripts for sections 3 and 4 of [`G2_WHY_AND_ATTENTION_LINKS.md`](../../docs/pro
 |---|---|
 | `bert.py` | Loads the originally published BERT base weights into Transformers. Checks the file hashes first and never runs pickled code |
 | `links.py` | The kinds of link per head, six ways to pick the noun a pronoun means, and a verb with the word after it |
+| `related.py`, `plot_related.py` | Five ways to score how related two words are, layer by layer, against other pairs the same distance apart |
 | `sample.json` | 84 RELEVER paragraph ids. 60 carry a pronoun's token index and the right nouns, written by Claude before any score was seen |
 | `run/kinds.txt`, `run/pronouns.txt`, `run/verbs.txt` | The output quoted in the note |
+| `run/related.json`, `run/related.png` | The output of `related.py` and its plot |
 | `test_links.py` | Tests of the pooling, rollout, link rules and weights reader. No weights needed |
 
 ```bash
@@ -20,6 +22,8 @@ python3 bert.py                                                   # checks the m
 python3 links.py kinds RELEVER_DIR                                # RELEVER at ed075c6, 20 seconds on 4 cores
 python3 links.py pronouns RELEVER_DIR                             # about a minute
 python3 links.py verbs RELEVER_DIR                                # 20 seconds
+python3 related.py RELEVER_DIR run/related.json                   # 4 minutes
+pip install matplotlib && python3 plot_related.py run/related.json run/related.png
 ```
 
 The first version ran BERT in NumPy. On 21 of the paragraphs its attention agreed with Transformers to within 0.00002, and every count was the same.
