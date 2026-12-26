@@ -111,6 +111,7 @@ about(S, H, X) :- l(S, P, prep, H), lower(S, P, W), memberchk(W, [on, with, abou
 % Prepositions as words with typed arguments, John's idea: "across" has an action on its left and
 % a place on its right. "In" takes several types, and the type on its right settles the role, so
 % "in 2010" can't be a place. thing is a common noun, whose type is not known here.
+% A preposition can also hang on a noun, so a role found this way is a candidate and not the only reading.
 %   takes(Word, Left, Right, Role)
 takes(across,     action, place, place).     takes(across,     action, thing, place).
 takes(throughout, action, place, place).     takes(throughout, action, thing, place).

@@ -1,31 +1,52 @@
-weights {'intercept': -0.65, 'rules': 0.93, 'model / 10': 1.43, 'checked': -0.15}
 
-learned here, all: 95 right, 178 wrong
-  cosine                 right one ahead 0.48 of all pairs, 0.56 of 576 in the same search
-  rules                  right one ahead 0.67 of all pairs, 0.66 of 576 in the same search
-  model                  right one ahead 0.75 of all pairs, 0.76 of 576 in the same search
-  rules + model + check  right one ahead 0.79 of all pairs, 0.80 of 576 in the same search
+the 40 searches, each scored without itself, all: 21 searches with both, 576 pairs
+  right one ahead          by pairs  by search
+  cosine                       0.56       0.50
+  model                        0.76       0.75
+  rules                        0.64       0.62
+  rules + model                0.79       0.76
+  rules + model + check        0.78       0.76
+  model over cosine: by pairs +0.20 (+0.07 to +0.31), by search +0.25 (+0.08 to +0.40)
+  model over rules: by pairs +0.12 (+0.02 to +0.20), by search +0.13 (+0.03 to +0.22)
+  rules + model over model: by pairs +0.03 (+0.00 to +0.05), by search +0.01 (-0.02 to +0.04)
+  rules + model over cosine: by pairs +0.23 (+0.10 to +0.34), by search +0.26 (+0.09 to +0.41)
 
-learned here, no rule answered: 45 right, 128 wrong
-  cosine                 right one ahead 0.39 of all pairs, 0.57 of 153 in the same search
-  rules                  right one ahead 0.50 of all pairs, 0.50 of 153 in the same search
-  model                  right one ahead 0.73 of all pairs, 0.72 of 153 in the same search
-  rules + model + check  right one ahead 0.73 of all pairs, 0.72 of 153 in the same search
-  no rule answered, top quarter by the model: 20 right, 23 wrong
-  no rule answered, ... and checked: 12 right, 18 wrong
-  no rule answered, checked, any score: 24 right, 63 wrong
+the 40 searches, each scored without itself, no rule answered: 20 searches with both, 153 pairs
+  right one ahead          by pairs  by search
+  cosine                       0.57       0.53
+  model                        0.72       0.70
+  rules                        0.50       0.50
+  rules + model                0.72       0.70
+  rules + model + check        0.72       0.70
+  model over cosine: by pairs +0.15 (-0.00 to +0.31), by search +0.16 (-0.08 to +0.39)
+  model over rules: by pairs +0.22 (+0.09 to +0.34), by search +0.20 (+0.06 to +0.33)
+  rules + model over model: by pairs +0.00 (+0.00 to +0.00), by search +0.00 (+0.00 to +0.00)
+  rules + model over cosine: by pairs +0.15 (-0.00 to +0.31), by search +0.16 (-0.08 to +0.39)
+  no rule answered, all: 45 right, 128 wrong
+  no rule answered, checked by Prolog: 24 right, 63 wrong
 
-applied here, all: 26 right, 82 wrong
-  cosine                 right one ahead 0.63 of all pairs, 0.52 of 210 in the same search
-  rules                  right one ahead 0.64 of all pairs, 0.65 of 210 in the same search
-  model                  right one ahead 0.75 of all pairs, 0.63 of 210 in the same search
-  rules + model + check  right one ahead 0.76 of all pairs, 0.72 of 210 in the same search
+the 12 practice searches, fitted on the 40, all: 5 searches with both, 210 pairs
+  right one ahead          by pairs  by search
+  cosine                       0.52       0.57
+  model                        0.63       0.72
+  rules                        0.65       0.59
+  rules + model                0.71       0.71
+  rules + model + check        0.72       0.71
+  model over cosine: by pairs +0.11 (-0.06 to +0.30), by search +0.15 (-0.10 to +0.45)
+  model over rules: by pairs -0.02 (-0.13 to +0.23), by search +0.14 (-0.06 to +0.36)
+  rules + model over model: by pairs +0.08 (-0.04 to +0.13), by search -0.01 (-0.16 to +0.10)
+  rules + model over cosine: by pairs +0.19 (-0.08 to +0.34), by search +0.13 (-0.18 to +0.46)
 
-applied here, no rule answered: 12 right, 53 wrong
-  cosine                 right one ahead 0.80 of all pairs, 0.76 of 63 in the same search
-  rules                  right one ahead 0.50 of all pairs, 0.50 of 63 in the same search
-  model                  right one ahead 0.67 of all pairs, 0.57 of 63 in the same search
-  rules + model + check  right one ahead 0.68 of all pairs, 0.57 of 63 in the same search
-  no rule answered, top quarter by the model: 5 right, 11 wrong
-  no rule answered, ... and checked: 2 right, 7 wrong
-  no rule answered, checked, any score: 6 right, 23 wrong
+the 12 practice searches, fitted on the 40, no rule answered: 4 searches with both, 63 pairs
+  right one ahead          by pairs  by search
+  cosine                       0.76       0.80
+  model                        0.57       0.63
+  rules                        0.50       0.50
+  rules + model                0.57       0.63
+  rules + model + check        0.57       0.63
+  model over cosine: by pairs -0.19 (-0.31 to -0.02), by search -0.16 (-0.28 to -0.04)
+  model over rules: by pairs +0.07 (-0.02 to +0.24), by search +0.13 (+0.03 to +0.24)
+  rules + model over model: by pairs +0.00 (+0.00 to +0.00), by search +0.00 (+0.00 to +0.00)
+  rules + model over cosine: by pairs -0.19 (-0.31 to -0.02), by search -0.16 (-0.28 to -0.04)
+  no rule answered, all: 12 right, 53 wrong
+  no rule answered, checked by Prolog: 6 right, 23 wrong
