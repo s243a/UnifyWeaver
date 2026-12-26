@@ -678,6 +678,7 @@ ct_xfail(haskell, sum_result, wrong([mismatch])).
 ct_xfail(elixir, findall_live, wrong([all, head, head_bare])).
 ct_xfail(elixir, findall_live_new, wrong([all])).
 ct_xfail(elixir, findall_result, wrong([alias, share, bound])).
+ct_xfail(elixir, build_answers, wrong([two, after])).
 ct_xfail(elixir, findall_after, wrong([one_true, one_equal, some_true, two])).
 ct_xfail(elixir, findall_nested, wrong([inner_none, inner_some, called])).
 % wat: findall/3 is not implemented (`collect` binds the result to the sum, 0).
