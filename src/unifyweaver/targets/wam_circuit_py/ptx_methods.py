@@ -47,7 +47,7 @@ appear (note §4). A row still incomplete after the last method stays
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from . import ptx_rows as R
 
@@ -139,8 +139,10 @@ class MethodChain:
         return R.oracle(self.program, self.predicate, self.facts, rows,
                         program_text=self.program_text, options=opts)
 
-    def run_cpu(self, rows: Sequence[Sequence[int]]) -> List[Dict[str, Any]]:
-        """Every row through the methods in order, on the PTX simulator and SWI."""
+    def run_cpu(self, rows: Sequence[Sequence[int]], *,
+                prior: Optional[Callable[..., Any]] = None) -> List[Dict[str, Any]]:
+        """Every row through the methods in order, on the PTX simulator and
+        SWI. ``prior``: ``RowPredicate.run_cpu``'s, by row of ``rows``."""
         rows = [list(r) for r in rows]
         results: List[Optional[Dict[str, Any]]] = [None] * len(rows)
         pending = list(range(len(rows)))
@@ -154,7 +156,10 @@ class MethodChain:
                 # The in-kernel loop takes none: its trips are compiled in
                 # (note §11.10).
                 host_passes = rp.loop and not rp.in_kernel
-                got = rp.run_cpu(todo, passes=rp.default_max_passes if host_passes else None)
+                here = None if prior is None else (
+                    lambda j, k, run, at=pending: prior(at[j], k, run))
+                got = rp.run_cpu(todo, passes=rp.default_max_passes if host_passes else None,
+                                 prior=here)
             else:
                 got = self.host_rows(todo)
             for i, g in zip(pending, got):
@@ -184,12 +189,12 @@ class MethodChainOp:
     def __call__(self, x: "R.torch.Tensor"):
         return self.op(x)
 
-    def checked(self, x: "R.torch.Tensor", *, max_passes: Optional[int] = None
-                ) -> Dict[str, Any]:
+    def checked(self, x: "R.torch.Tensor", *, max_passes: Optional[int] = None,
+                prior: Optional[Callable[..., Any]] = None) -> Dict[str, Any]:
         """``{"outputs", "bad", "status", "method"}``; ``method`` indexes
-        ``method_names``. Synchronizes."""
+        ``method_names``. Synchronizes. ``prior``: ``RowPredicateOp.run``'s."""
         torch = R.torch
-        r = self.op.checked(x, max_passes=max_passes)
+        r = self.op.checked(x, max_passes=max_passes, prior=prior)
         outs, bad, status = r["outputs"], r["bad"], r["status"]
         method = torch.zeros_like(status)
         host = self.chain.host

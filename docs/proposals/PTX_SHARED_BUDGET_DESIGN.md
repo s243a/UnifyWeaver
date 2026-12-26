@@ -1,8 +1,8 @@
 # One size budget across several GPU predicates
 
 **Status:** design, Dec 25 2026, with dot's review of the first draft
-folded in and marked **[dot]**. Nothing here is built. The
-CPU probe behind the numbers is
+folded in and marked **[dot]**. Slices 1 and 2 of §7 are built (#4613,
+#4616; PTX_PREDICATE_BODIES.md §12), the cap is not. The CPU probe behind the numbers is
 [`benchmarks/ptx_shared_budget/cpu_probe.py`](../../benchmarks/ptx_shared_budget/cpu_probe.py).
 
 **The ask [John]** (Dec 24): a predicate should have a maximum size, "because
@@ -213,6 +213,11 @@ leave out.
 Nothing changes in the predicates or their clauses. A predicate outside a
 group behaves as it does today.
 
+Slice 2 names members as goals instead, `[near(a, b, k, _), ...]`, because
+sharing a launch needs to know which columns are the same, and it refuses
+`max_ops` and `expected_rows` until the cap exists (PTX_PREDICATE_BODIES.md
+§12.1).
+
 A limit for one predicate already works in its declaration, checked here:
 
 ```prolog
@@ -221,10 +226,9 @@ A limit for one predicate already works in its declaration, checked here:
 ```
 
 A member keeps that as its own ceiling inside the group. **Watch the
-spelling:** `lowered(rows, [max_ops(2000)])`, which PTX_PREDICATE_BODIES.md
-§9.1 shows, is accepted and ignored, and the walk comes out at 5,740 ops. So
-is any unknown option there. Refusing unknown options is a small fix of its
-own and should land first.
+spelling:** `lowered(rows, [max_ops(2000)])` was accepted and ignored, and
+the walk came out at 5,740 ops, as with any unknown option there. Since #4613
+it is an error.
 
 ### What the planner does
 
@@ -300,9 +304,9 @@ relations.
 
 The order is dot's, and I agree with it.
 
-1. **Refuse unknown options** in `lowered(rows, Opts)`, and correct §9.1's
+1. **Done (#4613). Refuse unknown options** in `lowered(rows, Opts)`, and correct §9.1's
    spelling.
-2. **Shared prior launch:** the group object without a cap. CPU tests, each
+2. **Done (#4616). Shared prior launch:** the group object without a cap. CPU tests, each
    against the members run alone **[dot]**: two consumers with the same rows,
    and with different rows; a prior that fails late; a missing and an invalid
    row; and tables changed between calls. Then a parity check on the GPU.

@@ -1,0 +1,128 @@
+id	answer	reader_1	reader_2	reader_3	reader_4	reader_5
+chase_voice	yes/yes	yes/yes	yes/yes			
+chase_negated_voice	yes/yes	yes/yes	yes/yes			
+chase_swap	open/open	open/open	open/open			
+chase_swap_passive	open/open	open/open	open/open		open/open	open/open
+chase_negated	no/no	no/no	no/no			
+chase_negated_passive	no/no	no/no	no/no			
+chase_negated_swap	open/open	open/open	open/open		open/open	
+chase_agent_left_out	yes/open	yes/open	yes/open			
+chase_nobody_did	open/yes	open/yes	open/yes			
+follow_voice	yes/yes	yes/yes	yes/yes			
+follow_negated_voice	yes/yes	yes/yes	yes/yes			
+follow_swap	open/open	open/open	open/open			
+follow_swap_passive	open/open	open/open	open/open			
+follow_negated	no/no	no/no	no/no			
+follow_negated_passive	no/no	no/no	no/no		no/no	no/no
+follow_negated_swap	open/open	open/open	open/open			
+follow_agent_left_out	open/yes	open/yes	open/yes			
+follow_nobody_did	yes/open	yes/open	yes/open			
+see_voice	yes/yes	yes/yes	yes/yes			
+see_negated_voice	yes/yes	yes/yes	yes/yes			
+see_swap	open/open	open/open	open/open		open/open	
+see_swap_passive	open/open	open/open	open/open			
+see_negated	no/no	no/no	no/no			no/no
+see_negated_passive	no/no	no/no	no/no			
+see_negated_swap	open/open	open/open	open/open			
+see_agent_left_out	yes/open	yes/open	yes/open			
+see_nobody_did	open/yes	open/yes	open/yes			
+help_voice	yes/yes	yes/yes	yes/yes			
+help_negated_voice	yes/yes	yes/yes	yes/yes			
+help_swap	open/open	open/open	open/open			
+help_swap_passive	open/open	open/open	open/open			
+help_negated	no/no	no/no	no/no		no/no	no/no
+help_negated_passive	no/no	no/no	no/no		no/no	no/no
+help_negated_swap	open/open	open/open	open/open			
+help_agent_left_out	open/yes	open/yes	open/yes			
+help_nobody_did	yes/open	yes/open	yes/open			yes/open
+phone_voice	yes/yes	yes/yes	yes/yes			
+phone_negated_voice	yes/yes	yes/yes	yes/yes			yes/yes
+phone_swap	open/open	open/open	open/open			open/open
+phone_swap_passive	open/open	open/open	open/open			
+phone_negated	no/no	no/no	no/no			
+phone_negated_passive	no/no	no/no	no/no			
+phone_negated_swap	open/open	open/open	open/open			
+phone_agent_left_out	yes/open	yes/open	yes/open			
+phone_nobody_did	open/yes	open/yes	open/yes			
+visit_voice	yes/yes	yes/yes	yes/yes		yes/yes	
+visit_negated_voice	yes/yes	yes/yes	yes/yes			yes/yes
+visit_swap	open/open	open/open	open/open		open/open	
+visit_swap_passive	open/open	open/open	open/open		open/open	
+visit_negated	no/no	no/no	no/no			no/no
+visit_negated_passive	no/no	no/no	no/no			
+visit_negated_swap	open/open	open/open	open/open			
+visit_agent_left_out	open/yes	open/yes	open/yes			
+visit_nobody_did	yes/open	yes/open	yes/open			yes/open
+meet_swap	yes/yes	yes/yes	yes/yes			
+married_swap	yes/yes	yes/yes	yes/yes			
+shake_hands_swap	yes/yes	yes/yes	yes/yes			
+meet_negated_swap	no/no	no/no	no/no			
+married_negated_swap	no/no	no/no	no/no			
+beat_swap	no/no				no/no	no/no
+beat_swap_passive	no/no				no/no	no/no
+older_swap	no/no	no/no	no/no		no/no	
+arrive_before_swap	no/no				no/no	no/no
+older_negated_swap	yes/open	yes/open	yes/open		yes/open	
+said_voice	yes/yes	yes/yes	yes/yes			
+said_is_not_so	open/open	open/open	open/open			
+quoted_is_not_so	open/open	open/open	open/open			
+said_does_not_conflict	open/open	open/open	open/open			
+said_or_not	no/no	no/no	no/no			
+not_said_is_not_denied	open/open	open/open	open/open			open/open
+denied_is_not_so	open/open	open/open	open/open		open/open	
+knew_so_it_happened	yes/open	yes/open	yes/open			
+did_not_know_but_it_happened	yes/open	yes/open	yes/open			yes/open
+did_not_know_conflicts	no/no	no/no	no/no			
+if_condition	open/open	open/open	open/open			
+if_result	open/open			open/open		
+because_cause	yes/open	yes/open	yes/open			
+because_result	open/yes	open/yes	open/yes			
+wanted_is_not_did	open/open	open/open	open/open			
+failed_to	no/no	no/no	no/no			
+managed_to	no/no			no/no		
+went_to_buy_is_not_bought	open/open	open/open	open/open			
+went_to_buy_still_went	open/yes	open/yes	open/yes		open/yes	
+chase_not_because_did	depends/depends	depends/depends	depends/depends			
+chase_not_because_did_not	depends/depends	depends/depends	depends/depends			
+chase_because_first_did	no/no	no/no	no/no			
+chase_because_first_did_not	yes/open	yes/open	yes/open		yes/open	
+chase_but_not_because_did	yes/open				yes/open	yes/open
+chase_but_not_because_did_not	no/no				no/no	no/no
+help_not_because_did	depends/depends	depends/depends	depends/depends			depends/depends
+help_not_because_did_not	depends/depends	depends/depends	depends/depends			
+help_because_first_did	no/no	no/no	no/no			
+help_because_first_did_not	yes/open	yes/open	yes/open			
+help_but_not_because_did	yes/open				yes/open	yes/open
+help_but_not_because_did_not	no/no				no/no	no/no
+chase_same_day_negated	no/no	no/no	no/no		no/no	
+chase_other_day_negated	open/open	open/open	open/open			
+chase_other_day	open/open	open/open	open/open			open/open
+chase_same_day_voice	yes/yes	yes/yes	yes/yes			
+chase_day_left_out	open/yes	open/yes	open/yes			
+help_same_day_negated	no/no	no/no	no/no			
+help_other_day_negated	open/open	open/open	open/open		open/open	
+help_other_day	open/open	open/open	open/open			open/open
+help_same_day_voice	yes/yes	yes/yes	yes/yes			
+help_day_left_out	open/yes	open/yes	open/yes			
+undated_not_and_monday	open/open				open/open	open/open
+undated_not_and_not_monday	open/open				open/open	open/open
+not_monday_and_undated	open/open				open/open	open/open
+never_and_monday	no/no				no/no	no/no
+never_and_not_monday	yes/open				yes/open	yes/open
+never_and_undated_not	open/yes				open/yes	open/yes
+before_and_after	yes/yes	yes/yes	yes/yes			yes/yes
+name_repeated	yes/open	yes/open	yes/open		yes/open	
+clear_it	yes/open	yes/open	yes/open			
+clear_it_swapped	open/open	open/open	open/open		open/open	
+unclear_it_dog	depends/open	depends/open	depends/open			
+unclear_it_cat	depends/open	depends/open	depends/open			depends/open
+unclear_it_does_not_matter	yes/open	yes/open	yes/open			yes/open
+two_dogs_negated	open/open	open/open	open/open			
+two_dogs_voice	open/open	open/open	open/open			
+one_sam_voice	yes/yes	yes/yes	yes/yes		yes/yes	
+one_sam_negated	no/no	no/no	no/no			
+two_sams_voice	open/open	open/open	open/open			
+two_sams_negated	open/open	open/open	open/open			open/open
+sam_and_the_nurse	open/open	open/open	open/open		open/open	
+sam_is_the_nurse	yes/yes	yes/yes	yes/yes			
+sam_is_the_nurse_negated	no/no	no/no	no/no			

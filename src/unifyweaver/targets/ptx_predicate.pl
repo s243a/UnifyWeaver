@@ -81,6 +81,7 @@
     ptx_predicate_spec/2,     % ?Name/Arity, -Spec (dict)
     ptx_predicate_export/2,   % +Name/Arity, -Dict (spec + table data)
     ptx_predicate_plan/5,     % +Name/Arity, +Program, +Facts, +Options, -Plan
+    ptx_predicate_inputs/3,   % +Name/Arity, +Program, -Inputs
     ptx_default_methods/1     % -Methods
 ]).
 
@@ -406,6 +407,12 @@ plan_declaration(PI, Program, Decl) :-
     ;   ptx_default_methods(Ms),
         Decl = generic(none, none, Ms, sm_75, frozen, stop)
     ).
+
+%% ptx_predicate_inputs(+PI, +Program, -Inputs)
+%  The inputs([Name-Type, ...]) that a classified predicate declares, or
+%  none.
+ptx_predicate_inputs(PI, Program, Inputs) :-
+    plan_declaration(PI, Program, generic(Inputs, _, _, _, _, _)).
 
 % Declared columns must match the declared mode, when both are given.
 check_interface(PI, Report, Inputs, Outputs) :-
