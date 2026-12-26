@@ -9,6 +9,7 @@
 %   swipl scripts/ptx_rows.pl lower  < in.json > export.json
 %   swipl scripts/ptx_rows.pl oracle < in.json > results.json
 %   swipl scripts/ptx_rows.pl plan   < in.json > plan.json
+%   swipl scripts/ptx_rows.pl group  < in.json > group.json
 %
 % in.json:
 %   {"program": ["file.pl", ...],      clauses and directives, read as terms
@@ -23,7 +24,8 @@
 %                                        list_pack "store" or "select":
 %                                        §10.7;
 %                                        list_reads "guarded" or "all":
-%                                        §10.7)
+%                                        §10.7;
+%                                        max_items: §10.10)
 %    "rows": [[4, 5, 2], ...]}          oracle only
 %
 % oracle also takes "bounds": "off" (lift ptx_bound/2, the host tier of
@@ -31,6 +33,9 @@
 %
 % plan writes ptx_predicate_plan/5's plan (the method policy, note
 % section 4), or {"refused": "<reason>"} when no GPU method is available.
+%
+% group writes ptx_group_plan/5's plan for the group named by "group"
+% (instead of "predicate"), or {"refused": "<reason>"} (note section 12).
 %
 % lower writes the export dict, or {"refused": "<reason>"} when the
 % classifier, a load check or the lowering refuses. oracle writes
@@ -45,9 +50,22 @@
 :- use_module('../src/unifyweaver/targets/ptx_row_oracle').
 :- use_module('../src/unifyweaver/targets/ptx_fact_load').
 :- use_module('../src/unifyweaver/targets/ptx_predicate').
+:- use_module('../src/unifyweaver/targets/ptx_group').
 
 :- initialization(main, main).
 
+main([group]) :- !,
+    json_read_dict(user_input, In),
+    program(In, Program),
+    text_terms(In.get(facts, ""), Facts),
+    atom_string(Name, In.group),
+    options(In, Options0),
+    exclude(oracle_only_option, Options0, Options),
+    catch(ptx_group_plan(Name, Program, Facts, Options, Out),
+          error(E, _),
+          ( refusal_text(E, T), Out = _{refused:T} )),
+    json_write_dict(user_output, Out, [width(0)]),
+    nl.
 main([Cmd]) :-
     json_read_dict(user_input, In),
     program(In, Program),
@@ -84,11 +102,16 @@ oracle_row(PI, Program, Facts, Options, Row, Out) :-
     ptx_row_oracle(PI, Program, Facts, Options, Row, R),
     result_json(R, Out).
 
-result_json(ok(Outs), _{status:ok, outputs:Outs, bad:0}).
+result_json(ok(Outs), _{status:ok, outputs:Js, bad:0}) :- maplist(output_json, Outs, Js).
 result_json(fail, _{status:fail, outputs:[], bad:0}).
 result_json(bad(P), _{status:ok, outputs:[], bad:P}).
 result_json(check_failed, _{status:check_failed, outputs:[], bad:0}).
 result_json(incomplete, _{status:incomplete, outputs:[], bad:0}).
+
+% A list's element that is a flat term (note §10.9) is the list of its fields.
+output_json(O, J) :- ( is_list(O) -> maplist(element_json, O, J) ; J = O ).
+
+element_json(E, J) :- ( compound(E) -> compound_name_arguments(E, _, J) ; J = E ).
 
 refusal_text(E, T) :- format(string(T), "~q", [E]).
 
@@ -116,6 +139,8 @@ read_all(S, Terms) :-
 
 options(In, Options) :-
     O = In.get(options, _{}),
+    forall(get_dict(Key, O, _),
+           (   option_key(Key) -> true ; domain_error(ptx_rows_option, Key) )),
     findall(ids(N), ( get_dict(ids, O, N0), ( N0 == null -> N = none ; N = N0 ) ), O1),
     findall(max_depth(K), get_dict(max_depth, O, K), O2),
     findall(loop(passes(P)), get_dict(passes, O, P), O3),
@@ -130,7 +155,23 @@ options(In, Options) :-
     findall(inference_limit(L), get_dict(inference_limit, O, L), O10),
     findall(list_pack(P), ( get_dict(list_pack, O, P0), atom_string(P, P0) ), O11),
     findall(list_reads(P), ( get_dict(list_reads, O, P0), atom_string(P, P0) ), O12),
-    append([O1, O2, O3, O4, O5, O6, O7, O8, O9, O10, O11, O12], Options).
+    findall(max_items(N), get_dict(max_items, O, N), O13),
+    append([O1, O2, O3, O4, O5, O6, O7, O8, O9, O10, O11, O12, O13], Options).
+
+% Every key options/2 reads; any other is refused, never ignored.
+option_key(ids).
+option_key(max_depth).
+option_key(passes).
+option_key(levels_per_pass).
+option_key(max_ops).
+option_key(plan_work).
+option_key(in_kernel).
+option_key(trips).
+option_key(bounds).
+option_key(inference_limit).
+option_key(list_pack).
+option_key(list_reads).
+option_key(max_items).
 
 in_kernel_json(true, loop(in_kernel)) :- !.
 in_kernel_json(false, loop(host_passes)) :- !.

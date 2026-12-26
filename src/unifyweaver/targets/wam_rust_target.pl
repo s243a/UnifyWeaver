@@ -41,7 +41,12 @@
     wam_classify_constant_token/2,
     wam_tokenize_line/2
 ]).
-:- use_module('../targets/wam_rust_reg', [rust_reg_literal/2]).
+:- use_module('../targets/wam_rust_reg', [
+    rust_reg_literal/2,
+    rust_wam_fit_registers/3,
+    rust_check_arity/1,
+    rust_wam_max_x/2
+]).
 :- use_module('../targets/wam_rust_lowered_emitter', [
     wam_rust_lowerable/3,
     lower_predicate_to_rust/4,
@@ -5856,8 +5861,9 @@ compile_execute_ext_builtin_to_rust(Code) :-
     /// Standard order of terms (pragmatic subset shared with sort/2,
     /// msort/2, compare/3 and the @-comparison family). Numbers compare
     /// by value with Float preceding an equal Integer; atoms textually;
-    /// lists cons-wise (a strict prefix precedes its extension); other
-    /// compounds by arity, then functor name, then args left to right.
+    /// compounds by arity, then functor name, then args left to right, a
+    /// list being the compound `[|](Head, Tail)` (so a strict prefix
+    /// precedes its extension).
     /// Unbound variables order by internal name — stable within a query.
     pub fn term_compare(&self, a: &Value, b: &Value) -> std::cmp::Ordering {
         use std::cmp::Ordering;
@@ -5933,9 +5939,11 @@ compile_execute_ext_builtin_to_rust(Code) :-
                         o => o,
                     }
                 }
-                // List vs Str non-cons compound: lists are ./2, lowest arity 2
-                (Value::List(_), Value::Str(_, args)) => 2usize.cmp(&args.len()),
-                (Value::Str(_, args), Value::List(_)) => args.len().cmp(&2usize),
+                // A list against a non-cons compound: the list is `[|]/2`
+                (Value::List(_), Value::Str(f, args)) => 2usize.cmp(&args.len())
+                    .then_with(|| "[|]".cmp(Self::display_functor_name(f, args.len()).as_str())),
+                (Value::Str(f, args), Value::List(_)) => args.len().cmp(&2usize)
+                    .then_with(|| Self::display_functor_name(f, args.len()).as_str().cmp("[|]")),
                 _ => Ordering::Equal,
             },
         }
@@ -6038,9 +6046,11 @@ compile_execute_ext_builtin_to_rust(Code) :-
                         o => o,
                     }
                 }
-                // List vs Str non-cons compound: lists are ./2, lowest arity 2
-                (Value::List(_), Value::Str(_, args)) => 2usize.cmp(&args.len()),
-                (Value::Str(_, args), Value::List(_)) => args.len().cmp(&2usize),
+                // A list against a non-cons compound: the list is `[|]/2`
+                (Value::List(_), Value::Str(f, args)) => 2usize.cmp(&args.len())
+                    .then_with(|| "[|]".cmp(Self::functor_of_sym(f, args.len()))),
+                (Value::Str(f, args), Value::List(_)) => args.len().cmp(&2usize)
+                    .then_with(|| Self::functor_of_sym(f, args.len()).cmp("[|]")),
                 _ => Ordering::Equal,
             },
         }
@@ -7326,6 +7336,7 @@ compile_execute_meta_builtin_to_rust(Code) :-
 
                         let pred_key = format!("{}", functor);
                         let arity = args.len();
+                        check_arg_count(arity);
                         for (i, arg) in args.iter().enumerate() {
                             self.set_reg(&format!("A{}", i + 1), arg.clone());
                         }
@@ -7930,6 +7941,7 @@ left conjunct; conjunction reported as failed (first-solution meta-call)");
     }
 
     fn call_goal_key(&mut self, key: &str, arity: usize, args: &[Value]) -> bool {
+        check_arg_count(args.len());
         for (i, arg) in args.iter().enumerate() {
             self.set_reg(&format!("A{}", i + 1), arg.clone());
         }
@@ -8901,7 +8913,8 @@ foreign_wrapper_setup(Pred/Arity, WamCode, Options, InstrSetup, Setup, RunExpr) 
         rust_foreign_setup_code(SetupOps, Setup),
         format(string(RunExpr),
             'vm.execute_foreign_predicate("~w", ~w)', [EntryPred, EntryArity])
-    ;   wam_code_to_rust_instructions(WamCode, Pred/Arity, Options, InstrLiterals, LabelLiterals),
+    ;   rust_wam_fit_registers(Pred/Arity, WamCode, FitCode),
+        wam_code_to_rust_instructions(FitCode, Pred/Arity, Options, InstrLiterals, LabelLiterals),
         format(string(InstrSetup),
 '    let code: Vec<Instruction> = vec![
 ~w
@@ -10591,11 +10604,28 @@ pub fn shared_wam_program() -> (Vec<Instruction>, HashMap<String, usize>) {
     % D147: crate-level program_predicate_known/1 and the `unknown` policy
     % referenced by the runtime's unresolved-goal handler.
     rust_unknown_procedure_fn(Predicates, Classified, Options, UnknownCode),
+    % D160: the highest X register, for the machine switch (cell_wam.rs).
+    rust_program_max_x_const(Classified, MaxXCode),
     % (LoweredDispatchCode was built before the shared table, above.)
     rust_label_not_builtin_fn(Predicates, NotBuiltinCode),
-    format(string(Code), "~w\n\n~w\n\n~w\n\n~w\n\n~w",
+    format(string(Code), "~w\n\n~w\n\n~w\n\n~w\n\n~w\n\n~w",
            [Body1, DispatchCode, LoweredDispatchCode, NotBuiltinCode,
-            UnknownCode]).
+            UnknownCode, MaxXCode]).
+
+%% rust_program_max_x_const(+Classified, -Code)
+%  D160: emit `PROGRAM_MAX_X`, the highest X register of the program's WAM
+%  code (shared table and lowered functions).
+rust_program_max_x_const(Classified, Code) :-
+    findall(X, ( member(C, Classified),
+                 rust_r0a_classified_wam(C, _, _, WamCode, _),
+                 rust_wam_max_x(WamCode, X) ), Xs),
+    max_list([0|Xs], MaxX),
+    format(string(Code),
+'/// D160: the highest X register the compiled program uses. A program that
+/// needs more than the heap-cell machine has runs on the `Value` machine
+/// (state::cell_wam::delegate_top_level).
+#[allow(dead_code)]
+pub const PROGRAM_MAX_X: usize = ~w;', [MaxX]).
 
 %% rust_unknown_procedure_fn(+Predicates, +Classified, +Options, -Code)
 %  D147: emit
@@ -12132,6 +12162,8 @@ classify_predicates([PredIndicator|Rest], Options, [Entry|RestEntries]) :-
     (   PredIndicator = Module:Pred/Arity -> true
     ;   PredIndicator = Pred/Arity, Module = user
     ),
+    % D160: whatever the predicate compiles to.
+    rust_check_arity(Pred/Arity),
     % Warn (once, here) if this is a large ground-fact predicate we will NOT
     % inline because it exceeds the cap — it falls through to T4 below, but the
     % right fix is an external fact source.
@@ -12234,7 +12266,9 @@ classify_predicates([PredIndicator|Rest], Options, [Entry|RestEntries]) :-
         % seen inside an if-then-else/disjunction and read after it (Rust
         % only; the shared compiler is unchanged). Feeds both the shared
         % instruction table and the lowered emitter.
-        rust_ite_init_permanent_vars(WamCode0, WamCode),
+        rust_ite_init_permanent_vars(WamCode0, WamCode1),
+        % D160: refuse a predicate whose registers fit neither machine.
+        rust_wam_fit_registers(Pred/Arity, WamCode1, WamCode),
         (   option(foreign_lowering(ForeignSpec), Options),
             rust_foreign_spec(Pred/Arity, ForeignSpec, _, _)
         ->  % Foreign-lowered: compile individually (not shared WAM)

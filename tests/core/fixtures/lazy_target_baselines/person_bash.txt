@@ -1,0 +1,28 @@
+#!/bin/bash
+# person - fact lookup
+declare -A person_data=(
+[alice]=1
+)
+person() {
+  if [[ -n "$2" ]]; then
+    local key="$1:$2"
+    [[ -n "${person_data[$key]}" ]] && echo "$key"
+  else
+    local _m=1
+    for key in "${!person_data[@]}"; do
+      if [[ "$key" == "$1:"* ]]; then echo "$key"; _m=0; fi
+    done
+    return $_m
+  fi
+}
+person_stream() {
+  for key in "${!person_data[@]}"; do
+    echo "$key"
+  done
+}
+person_reverse_stream() {
+  for key in "${!person_data[@]}"; do
+    IFS=":" read -r a b <<< "$key"
+    echo "$b:$a"
+  done
+}

@@ -1758,28 +1758,22 @@ is_builtin_goal(between).
 
 %% expand_aggregate_goals_for_perm_vars(+Goals, -Expanded)
 %  For permanent-variable detection, expand aggregate_all/findall/
-%  bagof/setof into their inner goals + a synthetic "result" goal. This ensures
-%  variables shared between the clause head and the aggregate body
-%  are detected as permanent (appear in >1 "goal").
+%  bagof/setof into the aggregate itself, its inner goals, and a marker
+%  goal that holds the template. This ensures variables shared between
+%  the clause head and the aggregate body are detected as permanent
+%  (appear in >1 "goal").
+%
+%  The marker comes last because the template is read after the inner
+%  goals, once per solution. Without it a variable that is only in the
+%  template (`findall(f(X, _), q(X), L)`, or a head variable there) kept
+%  an X register over the call to q/1 when the aggregate was the
+%  clause's first goal, and the callee could overwrite it.
 expand_aggregate_goals_for_perm_vars([], []).
 expand_aggregate_goals_for_perm_vars([G|Rest], Expanded) :-
-    (   G = aggregate_all(_Template, InnerGoal, _Result)
+    (   inline_aggregate(G, Template, InnerGoal, Result)
     ->  flatten_conjunction(InnerGoal, InnerGoals),
-        % Add the aggregate itself as a separate "goal" so that
-        % variables appearing in the aggregate arguments AND in the
-        % inner body register as permanent (cross-goal).
-        append([G|InnerGoals], RestExpanded, Expanded)
-    ;   G = findall(_Template, InnerGoal, _Result)
-    ->  flatten_conjunction(InnerGoal, InnerGoals),
-        append([G|InnerGoals], RestExpanded, Expanded)
-    ;   wam_inline_bagof_setof_enabled,
-        G = bagof(_Template, InnerGoal, _Result)
-    ->  flatten_conjunction(InnerGoal, InnerGoals),
-        append([G|InnerGoals], RestExpanded, Expanded)
-    ;   wam_inline_bagof_setof_enabled,
-        G = setof(_Template, InnerGoal, _Result)
-    ->  flatten_conjunction(InnerGoal, InnerGoals),
-        append([G|InnerGoals], RestExpanded, Expanded)
+        append([G|InnerGoals], ['$aggregate_end'(Template, Result)|RestExpanded],
+               Expanded)
     ;   ( G = (_;_) ; G = (_->_) )
     ->  % ITE / soft-cut: expose branch goals so variables shared
         %  between the clause head and the ITE branches are detected as
@@ -4436,21 +4430,28 @@ deallocate_before_transfer(ExecCode, Code) :-
     ;   format(string(Code), "    deallocate~n~w", [ExecCode])
     ).
 
+%% goal_var_reg(+Var, +V0, -V1, -Reg, -Prefix) is det.
+%
+%  The register of Var for a goal with a lowering of its own. A variable
+%  first seen here gets the Y register reserved for it (allocate_var/4), if
+%  it is read after a later call, and Prefix initialises it. Taking the next
+%  X register for it lost its value in that call.
+goal_var_reg(Var, V0, V1, Reg, Prefix) :-
+    (   get_var_reg(Var, V0, Reg)
+    ->  V1 = V0,
+        Prefix = ""
+    ;   allocate_var(Var, V0, V1, Reg),
+        format(string(Prefix), "    put_variable ~w, A1", [Reg])
+    ).
+
 %% emit_arg_lowering(+N, +T, +A, +V0, -Vf, -Code)
 %
-%  Emits a single `arg N TReg AReg` WAM instruction. Allocates X
-%  registers for T and A as needed (mirrors the conventions in
-%  emit_put_structure_dyn_lowering/6).
+%  Emits a single `arg N TReg AReg` WAM instruction, with the registers
+%  of T and A as goal_var_reg/5 gives them.
 emit_arg_lowering(N, T, A, V0, Vf, Code) :-
     %% TReg: T must already have a register (precondition: bound). If
     %% not allocated, allocate one and emit put_variable for safety.
-    (   get_var_reg(T, V0, TReg)
-    ->  V1 = V0,
-        TPrefix = ""
-    ;   next_x_reg(V0, TReg, V_temp1),
-        bind_var(T, TReg, V_temp1, V1),
-        format(string(TPrefix), "    put_variable ~w, A1", [TReg])
-    ),
+    goal_var_reg(T, V0, V1, TReg, TPrefix),
     %% AReg: allocate if not present. A fresh register is initialised
     %% with put_variable before `arg` reads it: runtimes unify Dest
     %% with the selected argument, and a register this clause never
@@ -4458,13 +4459,7 @@ emit_arg_lowering(N, T, A, V0, Vf, Code) :-
     %% left in X5 made `arg(1, f(b), A), A == b` fail). A1 is scratch
     %% here: head arguments have already been moved out of the A
     %% registers, and the generic arg/3 path writes A1..A3 the same way.
-    (   get_var_reg(A, V1, AReg)
-    ->  Vf = V1,
-        APrefix = ""
-    ;   next_x_reg(V1, AReg, V_temp2),
-        bind_var(A, AReg, V_temp2, Vf),
-        format(string(APrefix), "    put_variable ~w, A1", [AReg])
-    ),
+    goal_var_reg(A, V1, Vf, AReg, APrefix),
     format(string(ArgCode), "    arg ~w, ~w, ~w", [N, TReg, AReg]),
     exclude(==(""), [TPrefix, APrefix, ArgCode], Lines),
     atomic_list_concat(Lines, '\n', CodeAtom),

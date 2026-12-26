@@ -36,6 +36,9 @@ jobs:
         run: |
           swipl -g "use_module('src/unifyweaver/core/constraint_analyzer'), test_constraint_analyzer, halt."
 
+      - name: Run uw CLI archive smoke tests
+        run: bash scripts/packaging/smoke_test_default_archive.sh
+
       - name: Run stream compiler tests
         run: |
           swipl -g "asserta(user:file_search_path(library, 'src/unifyweaver/core')), use_module('src/unifyweaver/core/stream_compiler'), test_stream_compiler, halt."
@@ -43,6 +46,18 @@ jobs:
       - name: Run recursive compiler tests
         run: |
           swipl -g "asserta(user:file_search_path(library, 'src/unifyweaver/core')), use_module('src/unifyweaver/core/recursive_compiler'), test_recursive_compiler, halt."
+
+      - name: Audit target load-dependency declarations
+        run: |
+          python3 scripts/audit_target_load_deps.py
+
+      - name: Run lazy target loading regression tests
+        run: |
+          swipl -q -g "consult('tests/core/test_lazy_target_loading'), (test_lazy_target_loading -> halt(0) ; halt(1))" -t "halt(1)"
+
+      - name: Run lazy target advanced-entry regression tests
+        run: |
+          swipl -q -g "consult('tests/core/test_lazy_target_advanced_entry'), (test_lazy_target_advanced_entry -> halt(0) ; halt(1))" -t "halt(1)"
 
       - name: Fetch maraca-pl (Rattle syntax checker)
         run: git submodule update --init --depth 1 tests/rattle_check/maraca-pl
@@ -116,6 +131,12 @@ jobs:
       - name: Run PTX method policy tests
         run: |
           swipl -q -g run_tests -t halt tests/test_ptx_method_policy.pl
+
+      # Predicates called together (PTX_PREDICATE_BODIES.md §12):
+      # declarations and plans. The shared launches run in the parity job.
+      - name: Run PTX group tests
+        run: |
+          swipl -q -g run_tests -t halt tests/test_ptx_group.pl
 
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on
@@ -331,6 +352,8 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_grammar_register.pl
           # Bounded grammar G1: hand-written answers, brute force, and the indexed form.
           swipl -q -g run_tests -t halt tests/test_bounded_grammar.pl
+          # Sentence pairs on voice, swapped roles, negation and reference: answers and roles agree.
+          swipl -q -g run_tests -t halt tests/test_role_voice_pairs.pl
 
   wam_circuit_backend_parity:
     name: WAM Circuit backend parity
@@ -500,6 +523,9 @@ jobs:
           python3 -m unittest tests/test_ptx_findall_trace.py -v
           # The method policy's chain (§4): row kernel, then SWI.
           python3 -m unittest tests/test_ptx_method_policy.py -v
+          # A group's shared prior launches (§12), and its GPU check on CPU tensors.
+          python3 -m unittest tests/test_ptx_group.py -v
+          python3 examples/ptx_rows/gpu_check_group.py --cpu
           # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
           python3 -m unittest tests/test_ptx_tree_distance_methods.py -v
           # Observed word sense embedding: midpoint geometry, corpus design and a
@@ -520,6 +546,8 @@ jobs:
           python3 -m unittest tests.test_layerwise_projections -v
           python3 -m unittest tests.test_layerwise_dev_pool -v
           python3 -m unittest tests.test_layerwise_pool_run -v
+          # Visible-word sense test: score, frozen rule, refusals, tiny BERTs end to end.
+          python3 -m unittest tests.test_visible_word_sense -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions
@@ -562,7 +590,7 @@ jobs:
       # W3 join/cut diagnostics (w3_join_bind, w3_cut_*, w3_findall_ctrl) are
       # NOT conformance_program/2 — they are opt-in via
       # tests/test_wam_w3_join_cut_regression.pl. Green CI is not W3 evidence.
-      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,switch_multi,findall_functor,branch_var,findall_var,cond_cut,clause_cut
+      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,arg_live,arg_part,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result,switch_multi,findall_functor,branch_var,findall_var,cond_cut,cond_cut_all,clause_cut,cut_caller,goal_cut
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
@@ -683,6 +711,14 @@ jobs:
         run: |
           swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "seed_sampler,run_tests" -t halt
 
+      - name: Run WAM clause-cut answers
+        if: matrix.target == 'haskell' || matrix.target == 'elixir' || matrix.target == 'scala'
+        env:
+          CUT_ANSWERS_TARGETS: ${{ matrix.target }}
+        run: |
+          swipl -q -g run_tests -t halt tests/test_wam_clause_cut_scope.pl
+          swipl -q -g run_tests -t halt tests/test_wam_clause_cut_answers.pl
+
       - name: Run Rust WAM first-argument dispatch regressions
         if: matrix.target == 'rust'
         run: |
@@ -715,7 +751,7 @@ jobs:
     timeout-minutes: 30
     env:
       CONFORMANCE_TARGETS: r,r_functions
-      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame,arg_share,stale_arg,switch_multi,branch_var,findall_var
+      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame,arg_share,stale_arg,arg_live,arg_part,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result,switch_multi,branch_var,findall_var
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
 
     steps:

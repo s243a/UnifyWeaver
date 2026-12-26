@@ -274,16 +274,13 @@ unaffected. No `Task.Supervisor` + manual cancellation needed for
 the failure path — only `on_timeout: :kill_task` for runaway
 branches.
 
-**Semantic tradeoff stated honestly.** A pure predicate of ≥3
-clauses that contains `!` *and* is called inside a findall-style
-aggregate collection will produce solutions that cut would have
-pruned under sequential evaluation. `forkMinBranches = 3` excludes
-the common cases (2-clause greens like `max/3`); the remaining
-divergence is accepted as the cost of Tier 2, same as Haskell.
-Called outside an aggregate (i.e. via direct `run/1` +
-`next_solution/1` enumeration), the predicate stays sequential via
-the aggregate-frame gate and cut semantics are unchanged from
-Tier 3.
+**A cut that stops later clauses rules out forking.** Pinning keeps
+a branch from cutting its siblings, but sequentially a cut in one
+clause *does* stop the clauses after it. So a predicate where a
+clause before the last has a cut of its own is not forked, in Elixir
+(`tier2_purity_eligible/3`) or Haskell (`maybe_parallelize_instrs/4`);
+see `purity_certificate:cut_prunes_clauses/1`. Until 2026-12 both
+forked it and returned answers the cut should have stopped.
 
 ### Shape of generated Tier-2 code
 

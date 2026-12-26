@@ -1,0 +1,402 @@
+{
+"3": {
+"encoder": 0.3,
+"words": 0.3,
+"word_order": 0.5,
+"gold": 0.3,
+"gold_promote": 0.3,
+"gold_demote": 0.4,
+"parsed": 0.3,
+"shuffled": 0.3
+},
+"25": {
+"encoder": 0.2,
+"words": 0.4,
+"word_order": 0.4,
+"gold": 0.5,
+"gold_promote": 0.5,
+"gold_demote": 0.4,
+"parsed": 0.4,
+"shuffled": 0.5
+},
+"86": {
+"encoder": 0.3,
+"words": 0.4,
+"word_order": 0.3,
+"gold": 0.3,
+"gold_promote": 0.4,
+"gold_demote": 0.4,
+"parsed": 0.3,
+"shuffled": 0.3
+},
+"211": {
+"encoder": 0.1,
+"words": 0.1,
+"word_order": 0.1,
+"gold": 0.1,
+"gold_promote": 0.1,
+"gold_demote": 0.1,
+"parsed": 0.1,
+"shuffled": 0.1
+},
+"218": {
+"encoder": 0.2,
+"words": 0.3,
+"word_order": 0.3,
+"gold": 0.3,
+"gold_promote": 0.3,
+"gold_demote": 0.3,
+"parsed": 0.3,
+"shuffled": 0.3
+},
+"243": {
+"encoder": 0.1,
+"words": 0.2,
+"word_order": 0.3,
+"gold": 0.3,
+"gold_promote": 0.3,
+"gold_demote": 0.2,
+"parsed": 0.2,
+"shuffled": 0.1
+},
+"251": {
+"encoder": 0.1,
+"words": 0.2,
+"word_order": 0.0,
+"gold": 0.4,
+"gold_promote": 0.4,
+"gold_demote": 0.2,
+"parsed": 0.4,
+"shuffled": 0.4
+},
+"306": {
+"encoder": 0.2,
+"words": 0.4,
+"word_order": 0.3,
+"gold": 0.4,
+"gold_promote": 0.4,
+"gold_demote": 0.4,
+"parsed": 0.4,
+"shuffled": 0.4
+},
+"355": {
+"encoder": 0.1,
+"words": 0.2,
+"word_order": 0.1,
+"gold": 0.0,
+"gold_promote": 0.2,
+"gold_demote": 0.0,
+"parsed": 0.1,
+"shuffled": 0.1
+},
+"359": {
+"encoder": 0.1,
+"words": 0.0,
+"word_order": 0.1,
+"gold": 0.1,
+"gold_promote": 0.0,
+"gold_demote": 0.1,
+"parsed": 0.1,
+"shuffled": 0.1
+},
+"435": {
+"encoder": 0.0,
+"words": 0.3,
+"word_order": 0.2,
+"gold": 0.2,
+"gold_promote": 0.3,
+"gold_demote": 0.2,
+"parsed": 0.1,
+"shuffled": 0.2
+},
+"474": {
+"encoder": 0.3,
+"words": 0.3,
+"word_order": 0.3,
+"gold": 0.3,
+"gold_promote": 0.4,
+"gold_demote": 0.2,
+"parsed": 0.3,
+"shuffled": 0.2
+},
+"489": {
+"encoder": 0.1,
+"words": 0.4,
+"word_order": 0.1,
+"gold": 0.2,
+"gold_promote": 0.4,
+"gold_demote": 0.2,
+"parsed": 0.3,
+"shuffled": 0.2
+},
+"520": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"527": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"574": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"585": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"635": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"667": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"707": {
+"encoder": 0.2,
+"words": 0.4,
+"word_order": 0.4,
+"gold": 0.4,
+"gold_promote": 0.4,
+"gold_demote": 0.4,
+"parsed": 0.4,
+"shuffled": 0.4
+},
+"710": {
+"encoder": 0.2,
+"words": 0.3,
+"word_order": 0.3,
+"gold": 0.2,
+"gold_promote": 0.3,
+"gold_demote": 0.2,
+"parsed": 0.2,
+"shuffled": 0.2
+},
+"719": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"725": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"767": {
+"encoder": 0.4,
+"words": 0.4,
+"word_order": 0.3,
+"gold": 0.4,
+"gold_promote": 0.4,
+"gold_demote": 0.4,
+"parsed": 0.3,
+"shuffled": 0.4
+},
+"800": {
+"encoder": 0.1,
+"words": 0.3,
+"word_order": 0.2,
+"gold": 0.3,
+"gold_promote": 0.3,
+"gold_demote": 0.3,
+"parsed": 0.3,
+"shuffled": 0.3
+},
+"816": {
+"encoder": 0.1,
+"words": 0.3,
+"word_order": 0.3,
+"gold": 0.2,
+"gold_promote": 0.3,
+"gold_demote": 0.2,
+"parsed": 0.3,
+"shuffled": 0.1
+},
+"833": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"842": {
+"encoder": 0.2,
+"words": 0.4,
+"word_order": 0.4,
+"gold": 0.4,
+"gold_promote": 0.4,
+"gold_demote": 0.4,
+"parsed": 0.4,
+"shuffled": 0.4
+},
+"865": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"914": {
+"encoder": 0.1,
+"words": 0.3,
+"word_order": 0.3,
+"gold": 0.3,
+"gold_promote": 0.3,
+"gold_demote": 0.3,
+"parsed": 0.3,
+"shuffled": 0.2
+},
+"923": {
+"encoder": 0.5,
+"words": 0.5,
+"word_order": 0.5,
+"gold": 0.5,
+"gold_promote": 0.5,
+"gold_demote": 0.5,
+"parsed": 0.4,
+"shuffled": 0.6
+},
+"924": {
+"encoder": 0.4,
+"words": 0.5,
+"word_order": 0.6,
+"gold": 0.5,
+"gold_promote": 0.6,
+"gold_demote": 0.5,
+"parsed": 0.6,
+"shuffled": 0.4
+},
+"946": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"956": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"963": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"981": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"993": {
+"encoder": 0.4,
+"words": 0.7,
+"word_order": 0.4,
+"gold": 0.5,
+"gold_promote": 0.7,
+"gold_demote": 0.5,
+"parsed": 0.6,
+"shuffled": 0.5
+},
+"1030": {
+"encoder": 0.0,
+"words": 0.0,
+"word_order": 0.0,
+"gold": 0.0,
+"gold_promote": 0.0,
+"gold_demote": 0.0,
+"parsed": 0.0,
+"shuffled": 0.0
+},
+"1041": {
+"encoder": 0.0,
+"words": 0.1,
+"word_order": 0.1,
+"gold": 0.1,
+"gold_promote": 0.1,
+"gold_demote": 0.1,
+"parsed": 0.1,
+"shuffled": 0.1
+},
+"1053": {
+"encoder": 0.0,
+"words": 0.2,
+"word_order": 0.1,
+"gold": 0.2,
+"gold_promote": 0.2,
+"gold_demote": 0.2,
+"parsed": 0.2,
+"shuffled": 0.2
+}
+}

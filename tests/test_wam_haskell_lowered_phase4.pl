@@ -200,9 +200,8 @@ test_emit_cut_inline :-
     Test = 'Phase 4: builtin_call !/0 emits inline cut (not step)',
     WamText = "foo/1:\n    allocate\n    builtin_call !/0, 0\n    deallocate\n    proceed\n",
     lower_predicate_to_haskell(foo/1, WamText, [], lowered(_, _, Code)),
-    (   sub_string(Code, _, _, _, "wsCPsLen"),
-        sub_string(Code, _, _, _, "wsCutBar"),
-        sub_string(Code, _, _, _, "drop drop_")
+    (   sub_string(Code, _, _, _, "cutToClause"),
+        \+ sub_string(Code, _, _, _, "step ctx")
     ->  pass(Test)
     ;   fail_test(Test, 'expected inline cut')
     ).

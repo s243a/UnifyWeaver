@@ -70,7 +70,7 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .backend import FP32_EXACT_INT_MAX
 from .ptx_codegen import (
@@ -165,6 +165,7 @@ class _Prior:
         self.max_depth = int(data["max_depth"])
         self.src = build_kernel_source(self.parents, max_depth=self.max_depth,
                                        target=target, ptx_version=ptx_version)
+        self.target, self.ptx_version = target, ptx_version
         self._torch_op = None
 
     def run_cpu(self, row: Sequence[int], head_inputs: Sequence[int]) -> Tuple[List[float], int, int]:
@@ -180,7 +181,8 @@ class _Prior:
         if self._torch_op is None:
             from .ptx_tree_distance import TreeDistanceOp
 
-            self._torch_op = TreeDistanceOp(self.parents, max_depth=self.max_depth)
+            self._torch_op = TreeDistanceOp(self.parents, max_depth=self.max_depth,
+                                            target=self.target, ptx_version=self.ptx_version)
         return self._torch_op
 
 
@@ -201,6 +203,11 @@ class RowPredicate:
         # Such a position is 1 + M kernel output columns: the length, then
         # the elements padded with 0.
         self.lists = {int(l["position"]): int(l["max_length"]) for l in export.get("lists", [])}
+        # Elements that are flat terms, such as Y-D (note §10.9): head
+        # position -> their functor and arity. The position is then
+        # 1 + M * arity columns, a block of M for each field in turn.
+        self.list_terms = {int(l["position"]): (l["functor"], int(l["fields"]))
+                           for l in export.get("lists", []) if "fields" in l}
         self.ids = export.get("ids")                    # N, or None
         self.id_inputs = [int(p) for p in export.get("id_inputs", [])]
         self.priors = [_Prior(p, target=target, ptx_version=ptx_version) for p in export["priors"]]
@@ -243,19 +250,25 @@ class RowPredicate:
     @property
     def n_out(self) -> int:
         """The number of kernel output columns before ``bad`` (one per head
-        output; 1 + M for a list output of maximum length M)."""
+        output; 1 + M for a list output of maximum length M, 1 + M * N
+        when its elements are flat terms of N fields)."""
         return len(self.outputs) - 1
 
     def head_values(self, flat: Sequence[Any]) -> List[Any]:
         """Kernel output columns as head output values, in head order: an
-        integer each, or for a list output its first ``length`` elements."""
+        integer each, or for a list output its first ``length`` elements. An
+        element that is a flat term is the list of its fields: ``7-2`` is
+        ``[7, 2]``, its functor in ``list_terms``."""
         out: List[Any] = []
         i = 0
         for p in self.head_outputs:
             if p in self.lists:
-                n = int(flat[i])
-                out.append([int(v) for v in flat[i + 1:i + 1 + n]])
-                i += 1 + self.lists[p]
+                n, m = int(flat[i]), self.lists[p]
+                _f, nf = self.list_terms.get(p, (None, 1))
+                cols = [[int(v) for v in flat[i + 1 + k * m:i + 1 + k * m + n]]
+                        for k in range(nf)]
+                out.append([list(e) for e in zip(*cols)] if p in self.list_terms else cols[0])
+                i += 1 + m * nf
             else:
                 out.append(int(flat[i]))
                 i += 1
@@ -271,7 +284,16 @@ class RowPredicate:
                 m = self.lists[p]
                 if not isinstance(v, list) or len(v) > m:
                     raise ValueError(f"output {p}: {v!r} is not a list of at most {m}")
-                flat += [len(v)] + [int(e) for e in v] + [0] * (m - len(v))
+                if p in self.list_terms:
+                    f, nf = self.list_terms[p]
+                    if any(not isinstance(e, (list, tuple)) or len(e) != nf for e in v):
+                        raise ValueError(f"output {p}: {v!r} is not a list of {f}/{nf} terms")
+                    cols = [[e[k] for e in v] for k in range(nf)]
+                else:
+                    cols = [v]
+                flat.append(len(v))
+                for col in cols:
+                    flat += [int(e) for e in col] + [0] * (m - len(v))
             else:
                 flat.append(int(v))
         if len(flat) != self.n_out or len(values) != len(self.head_outputs):
@@ -335,22 +357,31 @@ class RowPredicate:
                 return p
         return 0
 
-    def run_cpu(self, rows: Sequence[Sequence[int]], *, passes: Optional[int] = None
+    def run_cpu(self, rows: Sequence[Sequence[int]], *, passes: Optional[int] = None,
+                prior: Optional[Callable[..., Tuple[List[float], int, int]]] = None
                 ) -> List[Dict[str, Any]]:
         """Every row on the PTX-semantics simulator, composed as described above.
 
         With looped passes, ``passes`` (default: the export's) is the most
         passes a row gets; each result then also has ``resumable`` and
         ``passes`` (the passes it took). With the in-kernel loop the trips
-        are compiled in, so ``passes`` is refused (note §11.10)."""
+        are compiled in, so ``passes`` is refused (note §11.10).
+
+        ``prior(i, k, run)`` gives row ``i``'s result of prior launch ``k``
+        in place of ``run()`` (a group's shared launch, note §12)."""
         if self.in_kernel and passes is not None:
             raise ValueError("the in-kernel loop's trips are compiled in (max_trips "
                              f"{self.in_kernel['max_trips']}); passes={passes} is not "
                              "a trip cap: lower with in_kernel false for host passes")
         n = self.passes if passes is None else passes
-        return [self._row_cpu(list(r), n) for r in rows]
+        if prior is None:
+            return [self._row_cpu(list(r), n) for r in rows]
+        return [self._row_cpu(list(r), n, lambda k, run, i=i: prior(i, k, run))
+                for i, r in enumerate(rows)]
 
-    def _row_cpu(self, row: List[int], passes: int = 1) -> Dict[str, Any]:
+    def _row_cpu(self, row: List[int], passes: int = 1,
+                 prior: Optional[Callable[..., Tuple[List[float], int, int]]] = None
+                 ) -> Dict[str, Any]:
         zero = {"status": "ok", "outputs": [0] * self.n_out, "bad": 0}
         if self.loop:
             zero["resumable"] = False
@@ -364,8 +395,11 @@ class RowPredicate:
         inputs = {f"in_{p}": float(x) for p, x in zip(self.head_inputs, row)}
         decided: Optional[Dict[str, Any]] = None
         prior_ok = 1.0
-        for pr in self.priors:
-            outs, bad, st = pr.run_cpu(row, self.head_inputs)
+        for k, pr in enumerate(self.priors):
+            def run(pr=pr):
+                return pr.run_cpu(row, self.head_inputs)
+
+            outs, bad, st = run() if prior is None else prior(k, run)
             for w, v in zip(pr.out_wires, outs):
                 inputs[w] = v
             if st != ROW_OK or bad != 0:
@@ -415,6 +449,9 @@ except ImportError:  # pragma: no cover
     torch = None  # type: ignore
     HAVE_TORCH = False
 
+INPUT_DTYPES = ((torch.int8, torch.int16, torch.int32, torch.int64, torch.uint8)
+                if HAVE_TORCH else ())
+
 
 class RowPredicateOp:
     """The row op on PyTorch tensors: ``op(x) -> (outputs, bad, status)``.
@@ -456,13 +493,17 @@ class RowPredicateOp:
         return self._kernels[key]
 
     def _tables_on(self, device):
+        from .ptx_tree_distance import on_current_stream
+
         key = str(device)
         if key not in self._tables:
             self._tables[key] = torch.tensor(self.rp.host_tables or [0.0],
                                              dtype=torch.float32, device=device)
-        return self._tables[key]
+        return on_current_stream(self._tables[key])
 
     def _bad_map(self, k: int, pr: _Prior, device):
+        from .ptx_tree_distance import on_current_stream
+
         key = f"{k}:{device}"
         if key not in self._maps:
             size = max([0] + list(pr.bad_map)) + 1
@@ -470,7 +511,7 @@ class RowPredicateOp:
             for j, p in pr.bad_map.items():
                 m[j] = p
             self._maps[key] = torch.tensor(m, dtype=torch.int32, device=device)
-        return self._maps[key]
+        return on_current_stream(self._maps[key])
 
     @property
     def passes(self) -> int:
@@ -565,7 +606,8 @@ class RowPredicateOp:
         return r["outputs"], r["bad"], r["status"]
 
     def checked(self, x: "torch.Tensor", *, max_passes: Optional[int] = None,
-                passes: Optional[int] = None):
+                passes: Optional[int] = None,
+                prior: Optional[Callable[..., Any]] = None):
         """The checked wrapper (note §4, §8.5): the fixed passes, then more
         passes on the resumable rows only, up to ``max_passes`` in all
         (default ``RowPredicate.default_max_passes``: 3, or the bound of a
@@ -573,14 +615,19 @@ class RowPredicateOp:
         stay ``incomplete``. With the in-kernel loop it is the op itself,
         and a pass count or cap is refused (note §11.10)."""
         if self.rp.in_kernel:
-            return self.run(x, passes=passes, max_passes=max_passes)
+            return self.run(x, passes=passes, max_passes=max_passes, prior=prior)
         if max_passes is None:
             max_passes = self.rp.default_max_passes
-        return self.run(x, passes=passes, max_passes=max_passes)
+        return self.run(x, passes=passes, max_passes=max_passes, prior=prior)
 
     def run(self, x: "torch.Tensor", *, passes: Optional[int] = None,
-            max_passes: Optional[int] = None) -> Dict[str, Any]:
-        """``{"outputs", "bad", "status", "resumable", "state"}`` per row."""
+            max_passes: Optional[int] = None,
+            prior: Optional[Callable[..., Any]] = None) -> Dict[str, Any]:
+        """``{"outputs", "bad", "status", "resumable", "state"}`` per row.
+
+        ``prior(k, launch)`` gives prior launch ``k``'s raw ``(out,
+        status)`` in place of ``launch()`` (a group's shared launch, note
+        §12); this op reads them and never writes to them."""
         rp = self.rp
         if rp.in_kernel and (passes is not None or max_passes is not None):
             raise ValueError("the in-kernel loop's trips are compiled in (max_trips "
@@ -594,7 +641,7 @@ class RowPredicateOp:
             raise ValueError(f"expected [batch, {len(rp.head_inputs)}] inputs")
         # Signed integers (and uint8) widen to int64 exactly; wider unsigned
         # types could wrap, so they are refused rather than narrowed.
-        if x.dtype not in (torch.int8, torch.int16, torch.int32, torch.int64, torch.uint8):
+        if x.dtype not in INPUT_DTYPES:
             raise TypeError(f"signed integer inputs required, not {x.dtype}")
         dev = x.device
         x = x.detach().to(torch.int64)
@@ -613,12 +660,16 @@ class RowPredicateOp:
         cols = [xf]
         prior_res = []
         prior_ok = torch.ones((batch,), dtype=torch.bool, device=dev)
-        for pr in rp.priors:
-            # Column by column with Python ints: indexing with a list would
-            # copy an index tensor from the host (a sync, seen on the GPU).
-            ids = torch.stack([xf[:, rp.head_inputs.index(p)] for p in pr.in_positions],
-                              dim=1).contiguous()
-            out, status, _viol, _bad = pr.torch_op().forward_rows(ids)
+        for k, pr in enumerate(rp.priors):
+            def launch(pr=pr):
+                # Column by column with Python ints: indexing with a list
+                # would copy an index tensor from the host (a sync, seen on
+                # the GPU).
+                ids = torch.stack([xf[:, rp.head_inputs.index(p)] for p in pr.in_positions],
+                                  dim=1).contiguous()
+                return pr.torch_op().forward_rows(ids)[:2]
+
+            out, status = launch() if prior is None else prior(k, launch)
             dist = out[:, :1]
             pbad = out[:, 1].to(torch.int32)
             ok_k = (status == ROW_OK) & (pbad == 0)

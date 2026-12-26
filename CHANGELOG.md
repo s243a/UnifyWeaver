@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A clause's `!` stops its later clauses on the Haskell, Elixir and
+  Scala WAM targets.** The three runtimes measured the cut barrier at
+  `allocate`, after `try_me_else` had already pushed the choice point of
+  the next clause, so `p(Y) :- !, Y = a.` still went on to `p(c).` The
+  barrier is now the choice-point height at the call. Elixir and Scala
+  give an if-then-else, `\+` and `once/1` a barrier of their own, so a
+  cut inside a condition and a failing negation no longer reach the
+  clause. Lowered functions and parallel clause forking leave a
+  predicate alone when one of its cuts can stop a later clause.
 - **Cross-target sweep: PutStructure A-register bind-through
   (M139/M140 class) fixed in Go, Scala, Kotlin, Haskell, C, and WAT.**
   After the Rust P4 fix, behavioral probes through every other

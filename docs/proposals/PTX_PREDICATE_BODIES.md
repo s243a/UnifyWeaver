@@ -28,6 +28,10 @@ on the named methods (§5), kept out of the production method list.
 with a maximum length (§10.4), and aggregates inside a looped recursion
 site (§10.5). **Exists.**
 
+**Lists read in the row (Dec 25):** `length/2`, `nth0/3` and `nth1/3` on a
+list that a `findall/3` in the same clause built, a head output or not
+(§10.8). **Exists**, on the CPU simulator and a GPU (check 27).
+
 **Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
 of passes, and weighs a loop inside the kernel **[John]**. The limit
 **exists** (§9.6), with dot's review folded in; GPU checks 15 and 16
@@ -217,6 +221,13 @@ near(A, B, K, T) :-
   neither and is the row's status. Once `C` succeeds the choice is
   committed: if Then fails, the row fails and Else does not run, as with
   Prolog's `->`.
+- **A variable that only one branch binds** can't be used after the
+  if-then-else: `( X > 3 -> Z = 1 ; true ), Z = 2` is refused
+  (`maybe_bound`) **[dot]**. A row has no wire for "bound here, free there".
+  Until #4627 it was taken as free, so that row wrongly succeeded for
+  `X = 5`. A branch that ends in `fail` doesn't count, since nothing follows
+  it, and in the goal of an aggregate each branch goes on with its own
+  bindings, so there it is accepted.
 - `\+ G` with a lowerable `G` **[dot]**: a logical `fail` of `G` becomes
   success, and success becomes `fail`. Every other status of `G`
   (`incomplete`, `bad`, a failed exactness check) passes through unchanged:
@@ -286,7 +297,9 @@ shared(A, B, C) :- aggregate_all(count, (anc(A, X), anc(B, X)), C).
 - `findall/3`, `bagof/3` with list outputs: only with a declared maximum
   length, as a padded output plus a count column. Otherwise refused (the
   proposal's §9 lists variable-length outputs as open). **Exists** for
-  `findall/3` into a head output (§10.4); `bagof/3`, `setof/3` and
+  `findall/3` into a head output (§10.4). A list that only the clause
+  itself reads, with `length/2`, `nth0/3` or `nth1/3`, needs no maximum
+  (§10.8). `bagof/3`, `setof/3` and
   `aggregate_all(bag | set, ...)` stay refused.
 
 ### S6. Calls to other lowerable predicates
@@ -390,8 +403,11 @@ list **[dot]**: it runs in the parity tests only (§5).
   takes the program's `:- ptx_predicate(PI, Opts)` (or one made with
   `ptx_predicate/2`, or the default) and marks each method `available` or
   `skipped` with its reason, in the declared order:
-  - `lowered(rows)` and `lowered(rows, Opts)` run `ptx_row_lower/5` (the
-    method's own options first, so `loop(...)` can be set per method).
+  - `lowered(rows)` and `lowered(rows, Opts)` run `ptx_row_lower/5`. Where
+    `Opts` and the plan's options make the same setting, such as the loop
+    schedule, `Opts` holds. Each list is checked by itself first: an option
+    the lowering does not read, a value it does not take, or one setting
+    given two values is an error **[dot]**.
     Skipped when the classifier refuses, when a load check fails, and for
     a predicate with a named method, where it is a parity check only
     **[dot]**.
@@ -657,7 +673,8 @@ The declared bound `K` keeps its meaning (§6 item 3): a recursive call at
 level `K + 1` that runs makes the row `incomplete`, whatever the passes.
 
 - **Option:** `ptx_row_lower(PI, Program, Facts, [loop(passes(P))], E)`,
-  and in a method list `lowered(rows, [passes(2), max_passes(3)])`.
+  and in a method list `lowered(rows, [loop(passes(2))])`. The cap on
+  passes is the checked wrapper's `max_passes`, not a lowering option.
   Without it, slice 3's full unrolling is unchanged.
 - **Levels per pass:** `L = ceil((K + 1) / P)` by default, so one
   recursion always finishes inside the fixed passes. For `K = 64` and
@@ -953,7 +970,9 @@ performance costs of passes, such as waiting for the slowest row, are in
 ### 9.1 The option
 
 - `ptx_row_lower(PI, Program, Facts, [loop(max_ops(N))], E)`, JSON
-  option `max_ops`, and in a method list `lowered(rows, [max_ops(N)])`.
+  option `max_ops`, and in a method list
+  `lowered(rows, [loop(max_ops(N))])`. An option the lowering does not
+  read, such as `max_ops(N)` without `loop(...)`, is refused.
   An op is one Circuit IR op of the final `case.ops` (a gate), after CSE,
   the count `RowPredicateOp` already uses for its JIT choice. It budgets
   the generated row kernel only, not the named prior launches, which are
@@ -1339,10 +1358,12 @@ liked_list(X, L) :- findall(Y, likes(X, Y, _), L).
 - **Where.** In a clause of the predicate being lowered, never a
   callee's, with the list a head output declared by
   `:- ptx_list_output(PI, Pos, max_length(M))`. The list may occur only
-  in the head and in the `findall/3`: kernel outputs are fixed columns,
-  and nothing in a row can read a list. The template is a variable that
-  the goal or an earlier goal binds, or an integer (compound templates
-  such as `Y-W` are refused). Anything else stays
+  in the head, in the `findall/3` and as the list argument of a goal that
+  reads it (§10.8 to §10.10): a row has no value for a list, so it can't be unified,
+  compared or passed on. A `findall/3` list that is not in the head stays
+  in the clause (§10.8). The template is a variable that
+  the goal or an earlier goal binds, or an integer, or a flat term of
+  those such as `Y-W` (§10.9). Anything else stays
   `variable_length_output(findall/3)`, the classifier's refusal.
 - **How it compiles.** The goal is enumerated as an aggregate's is
   (§10.1): one slot per proof in SWI's order, padding masked on both
@@ -1633,6 +1654,450 @@ SWI, raw columns with every unwritten cell a NaN, the cases above, random
 relations, looped passes, size against `M`, guarded reads with a NaN in
 every absent cell), `list_store_ops` and
 `list_pack_option` in `tests/test_ptx_row_lower.pl`; GPU check 26.
+
+### 10.8 Reading a list in the row
+
+Step 5 of the [findall design-space note](PTX_PROOF_ENUMERATION_DESIGN_SPACE.md)
+(§5C, §7), its first part: a read-only length and an indexed read.
+
+```prolog
+:- mode(last_like(+, -, -)).
+:- ptx_id_inputs(last_like/3, [1]).
+last_like(X, N, D) :-
+    findall(Y, likes(X, Y, _), L),
+    length(L, N),
+    nth1(N, L, Y),                % the last answer; fails when there is none
+    depth(Y, D).                  % likes/3's column 2 holds IDs, so Y is a key
+```
+
+- **What an author writes.** Plain Prolog: `findall/3`, then `length/2`,
+  `nth0/3` or `nth1/3` later in the same clause. No directive is new. A list
+  that is not in the head needs none at all; one that is a head output keeps
+  its `ptx_list_output/3` and can be read as well.
+- **A list that stays in the clause has no declared maximum.** `M` is the
+  width of an output's columns, and this list has no columns. It is not
+  unbounded **[dot]**: the classifier's slot count `S` bounds it, as for
+  `aggregate_all/3`, and the kernel's size limit counts its ops. But every
+  answer is there to be read and nothing is cut off. A position or a length
+  counts slots, so it is an exact f32 integer up to 2^24 of them; a list
+  with more is refused (`list_positions_past_exact_range`) rather than
+  letting a rounded count look like an index **[dot]**. It may also be where a list
+  output may not: in a callee, in the goal of an aggregate or of another
+  `findall/3`, and in a looped site's clauses.
+- **How a read compiles.** As a fold over the answers' slots (§10.1), inside
+  the circuit. `length` is the sum of the existence wires. `nth0` and `nth1`
+  test, for each slot, "exists, and its position is the index", and sum the
+  values under those tests, of which at most one holds: two ops a slot, and
+  one for the running position, which a stored list and a second read share.
+- **Why not load the stored columns back.** The stores of §10.7 are in the
+  same kernel, and a thread does see its own earlier stores. But a list that
+  stays in the clause has no columns, a load would have to be ordered after
+  the stores in a circuit whose other ops are pure and shared, and the
+  columns hold only the first `M` answers. The slots have the same values in
+  registers. A load would be one op where the fold is about `2·S`, so it is
+  the thing to try if several indexed reads of one wide list show up in a
+  real workload.
+- **`findall/3` then `length/2` is the count.** It lowers to the same table
+  reads and one sum as `aggregate_all(count, G, N)`, with no value stored
+  (§5A of the note). Write whichever reads better.
+- **Statuses.** The reads run after the `findall/3`, under its success wire,
+  so they add no way to hide an unfinished list:
+  - a list output with more than `M` answers makes the row `incomplete`
+    before any read: `length(L, N)` never gives `M`, `nth0(0, L, E)` never
+    gives the first element, and `\+ nth0(0, L, _)` never holds;
+  - nothing after such a list runs either, so an error later in the clause
+    doesn't replace `incomplete`;
+  - an error in the goal (`check_failed`, a recursion past its bound, an
+    unknown ID) ends the row the same way, whichever item is asked for;
+  - a read that doesn't run, in an untaken branch or after a failed goal,
+    raises nothing.
+- **Edges, as SWI-Prolog 9 has them.** An index past the end, 0 for `nth1`,
+  or a negative one fails. The index is only compared, never computed with,
+  so ±2^24 is an ordinary index. An element or a length that is already
+  bound is tested. `length(L, N)` with `N` negative raises a domain error in
+  SWI, so the row is `check_failed`, not `fail`, and an else-branch or `\+`
+  can't turn it into an answer. The failed check of such a row reports the
+  value -16,777,217, one past the exact range: a sentinel that means "a
+  negative length", not the `N` that was given **[dot]**. After an earlier
+  failure or error the goal doesn't run, and the first status stands.
+- **An element keeps its column's ID status.** One read from a column
+  declared `ids(Ps)` may key the next lookup or recursive call, as the
+  column's own variable may. Every answer the read could return must have
+  that status **[dot]**: if one clause of the goal gives an ID and another a
+  weight, a constant or a computed number, the element is refused as a key.
+- **Refused:** an unbound index (`list_index_unbound`: SWI enumerates the
+  list); reading a list that no earlier `findall/3` on the path built
+  (`list_not_built_here`), which includes a list bound in only one branch;
+  any other use of the list, such as passing it to a predicate, `L = []` or
+  a second `findall/3` into it (`findall_list_used`). A template with several
+  fields and a fold over the elements are §10.9; `member/2` is §10.10.
+- **The program's own predicates win.** A program with its own `length/2`,
+  `nth0/3` or `nth1/3`, a fact table say, means that one.
+- **In a recursion.** A list may be built and read before the recursive call
+  of a resumed site (§8), and an element may be the call's next key. A length
+  as the *addend* after the call unrolls (`addend_not_constant`): only an
+  aggregate's result has a proved range (§10.5), so write
+  `aggregate_all(count, G, N)` there.
+
+Sizes (CPU, `findall_trace.py size --consumers`; `length` is
+`findall/3` + `length/2`, `last` adds an indexed read at the length, `span`
+a second one, and `list` is the list output at `M` for scale):
+
+| workload | `S` | `M` | IR ops count / length / last / span / list | PTX instructions count / length / last / span / list |
+|---|---:|---:|---|---|
+| powerlaw:6000 `kids/2` | 175 | 4 | 888 / 887 / 1,419 / 1,776 / 1,238 | 8,516 / 8,853 / 11,526 / 13,672 / 10,279 |
+| matched:6000 `kids/2` | 32 | 32 | 173 / 172 / 275 / 346 / 234 | 1,652 / 1,703 / 2,231 / 2,661 / 1,963 |
+| powerlaw:6000 `ups/2` | 16 | 4 | 138 / 137 / 192 / 228 / 170 | 1,213 / 1,200 / 1,620 / 1,966 / 1,363 |
+
+(The `length` kernels have one op fewer than the count and more
+instructions because they guard the reads of the slots' values.) The ops
+count towards `loop(max_ops(N))` like any others.
+
+**On the GPU** (550e307, GTX 1660 SUPER, Dec 25): all 27 GPU checks pass,
+and the first 16,384 rows of each workload match the reference in every
+role at both JIT levels. Median kernel ms of 20 trials at 262,144 rows,
+default JIT / JIT level 1:
+
+| workload | `S` | count | `length` | `last` | `span` | list stored |
+|---|---:|---:|---:|---:|---:|---:|
+| matched:6000 | 32 | 0.459 / 0.459 | 0.465 / 0.452 | 0.469 / 0.468 | 0.470 / 0.465 | 1.337 / 1.485 |
+| dense:6000:32 | 32 | 0.121 / 0.117 | 0.149 / 0.117 | 0.277 / 0.192 | 0.213 / 0.236 | 4.098 / 4.179 |
+| powerlaw:6000 | 175 | 12.935 / 12.597 | 13.530 / 13.139 | 4.476 / 4.977 | 15.435 / 10.079 | 12.242 / 12.370 |
+
+- `length` and the count compute the same answer, and run within 5% of each
+  other, except on `dense` at the default JIT (23%, 0.03 ms).
+- On 32 slots `last` and `span` take at most 0.16 ms more than the count
+  for 262,144 rows. That is the observed difference in kernel time, not an
+  isolated cost of a read: the kernels return different answers **[dot]**.
+- **Unexplained:** on 175 slots `last` does more work than the count and
+  takes a third of its time in the largest batch, though it is slower at
+  16,384 rows (0.361 against 0.233 ms). The trials rotate and reverse the
+  roles and the quartiles don't overlap, which makes a simple order effect
+  less likely; it doesn't rule one out or show a cause, and it is one
+  process and one compile of each kernel **[dot]**. No method or option is
+  chosen from it. A follow-up would repeat it in separate processes on the
+  same inputs, compare the whole 262,144-row batch with the reference (the
+  check covers the first 16,384), and read the compiled kernels' registers,
+  spills and memory traffic.
+
+Batches of 1,024 and 16,384, and end-to-end times:
+[results](../../benchmarks/ptx_findall_trace/results/CONSUMERS_TABLES.md).
+
+Tests: `ListReadTest` in `tests/test_ptx_rows.py` (36 predicates against
+SWI, at indexes from -2^24 to past 2^24; capped lists; the order of errors;
+a list per call and per level of a recursion; every list option; looped
+passes; random relations; refusals), classifier cases in
+`tests/test_ptx_body_shape.pl`, `list_read_ops`, `list_positions_exact` and
+`list_negative_length` in `tests/test_ptx_row_lower.pl`, the host hand-off
+in `tests/test_ptx_method_policy.py`; GPU check 27.
+
+### 10.9 Lists of flat terms, and a fold
+
+The second part of step 5 of the [findall design-space
+note](PTX_PROOF_ENUMERATION_DESIGN_SPACE.md) (§5C, §7): a template with
+fixed fields, and one way to go through a list, `foldl/4`. The scope and the
+pins are **[dot]**'s.
+
+```prolog
+:- mode(nearest(+, -, -)).
+:- ptx_id_inputs(nearest/3, [1]).
+nearest(X, Y, D) :-
+    findall(Y1-D1, hop(X, Y1, D1), L),        % each neighbour with its distance
+    nth0(0, L, Y0-D0),                        % the first is the seed; none: fail
+    foldl(closer, L, Y0-D0, Y-D).
+closer(Y-D, _-D0, Y-D) :- D < D0.
+closer(_-D, Y0-D0, Y0-D0) :- D >= D0.         % the first of those that tie
+
+total(X, T) :- findall(Y-D, hop(X, Y, D), L), foldl(add, L, 0, T).
+add(_-D, A0, A) :- A is A0 + D.
+```
+
+No directive is new, and there is no term on the GPU: a row has a wire for
+each field, never one for the pair.
+
+**The template.**
+
+- *Shape.* A functor of one to eight arguments, its fields, each a variable
+  that the goal or an earlier goal binds, or an integer. `Y-D`, `t(Y, 7, D)`
+  and `Y-Y` are templates; `Y-(D-1)` and `[Y, D]` hold a term in a field and
+  are refused (`findall_template`).
+- *A slot* carries one wire and one ID status per field, and one existence
+  wire for all of them. So a pair is atomic **[dot]**: its fields come from
+  one proof, at one position, and duplicates and order are kept as for
+  integers.
+- *A list output* is its length and then one block of `M` columns per field:
+  `out_P_len, out_P_f1_e1 .. out_P_f1_eM, out_P_f2_e1 ..`, so `1 + M·N`
+  columns for `N` fields. One `list_store` op per answer writes all its
+  fields (`values`) at one position and under one guard, and the zero fill
+  covers every block in the same loop. The export's `lists` entry adds
+  `functor` and `fields`; `RowPredicate.head_values` gives each pair as the
+  list of its fields, `[Y, D]`. When several clauses build the output, their
+  templates must have one shape. More than `M` answers make the row
+  `incomplete` before anything reads or folds the list, as in §10.4. With
+  `max_length(0)` there is only the length, whichever packing is asked for.
+- *Reading.* `nth0(I, L, Y-D)` and `nth1/3` take a pattern of the template's
+  functor and arity, and unify it field by field: a new variable takes the
+  field's value and its ID status, and a bound one, an integer, or a variable
+  the pattern has already used is compared. A field that differs makes the
+  goal fail, as in SWI. A variable for the whole pair, or a pattern of another
+  functor or arity, is refused (`list_element_shape`) rather than lowered to a
+  failure **[dot]**. `length/2` doesn't look at the elements.
+
+**The fold.** `foldl(Step, L, A0, A)` over a list built earlier in the clause,
+of integers or of flat terms.
+
+- *How it compiles.* The step's clauses are inlined once per answer slot, in
+  the answers' order, each under "the fold is still running and this slot
+  exists". A slot with no answer keeps the accumulator. Nothing is
+  reassociated **[dot]**: a running sum is checked at every element, so 9, 8,
+  -8, -9 million is `check_failed` though its total is 0.
+- *What ends it.* The first step that fails or raises, as in SWI: no later
+  slot runs, raises a check or brings the fold back. The `findall/3` is
+  complete before the first step, so an error in its last answer wins over a
+  step that would have failed on the first **[dot]**. No answers give the seed
+  back.
+- *The accumulator* is an integer or a flat term, so the winner keeps its
+  distance. `A0` is bound and `A` is unbound, of the same shape. With `A`
+  bound, SWI would test it inside the last step, before whatever goals follow
+  there, so that form is refused (`fold_result`): fold into a new variable and
+  compare after it.
+- *ID status,* per field, is the merge over the seed and every step
+  **[dot]**. A nearest neighbour seeded from the list's own first pair can key
+  the next lookup or a recursive call. One seeded with 0 can't, even if every
+  step replaces it, and even where a step always runs.
+- *The step* is an atom or a closure whose extra arguments are bound
+  (`foldl(count_over(K), L, 0, N)`). It may look up tables, aggregate, call
+  other rules, or build and fold a list of its own. It must have at most one
+  proof per element, not only one distinct answer: two equal proofs would run
+  the rest of the list twice in SWI, so they are refused
+  (`fold_step_nondeterministic`) rather than cut to the first **[dot]**. A
+  step can't call the predicate its fold is in (`mutual_recursion`).
+- *Flat terms in the step's head.* A row has no wire for `_-D`, so the
+  step's clauses are rewritten for the shapes they are called with
+  (`ptx_list_fold.pl`): `closer(Y-D, _-D0, Y-D)` becomes a clause of a
+  predicate of six arguments, and classifier and lowering see only that one.
+  In a body, a variable that stands for a whole pair may be unified with a
+  pair (`B = Y-D`) or with another such variable; any other use is refused. So
+  is a clause whose argument no element can match (`fold_step_shape`), or
+  where one variable stands for a pair and for an integer. A variable used
+  twice in the head is compared, as in SWI. The new predicate is named
+  `'closer/3 on (-)/2 into (-)/2'`, and that name is reserved: a program that
+  uses it itself is refused (`fold_step_name_taken`) **[dot]**. The oracle
+  does not use the rewriting: it calls the author's clauses.
+- *Where.* Wherever a list can be read: a callee, an aggregate's goal, a
+  branch, under `\+`, before the recursive call of a resumed site. A bounded
+  recursion inside the step is unrolled, and one there keeps the site around
+  the fold unresumed (`nested_recursion`).
+- *A program's own `foldl/4`* wins, as for `length/2`.
+
+Sizes (CPU, `findall_trace.py size --folds`, on child facts with a made-up
+distance column). `sum` is `aggregate_all(sum(D), ...)` and `total` the same
+answer by a fold; `nearest` keeps a child and its distance; `pairs` is the
+list as an output, beside the integer `list` of §10.7:
+
+| workload | `S` | `M` | IR ops count / sum / total / nearest / list / pairs | PTX instructions count / sum / total / nearest / list / pairs |
+|---|---:|---:|---|---|
+| powerlaw:6000 | 175 | 4 | 888 / 1,586 / 2,457 / 5,268 / 1,238 / 1,413 | 8,516 / 13,235 / 21,083 / 39,748 / 10,279 / 13,605 |
+| matched:6000 | 32 | 32 | 173 / 299 / 455 / 978 / 234 / 266 | 1,652 / 2,510 / 3,648 / 7,067 / 1,963 / 2,572 |
+
+- The growth is linear in the slots: 14 ops a slot for `total`, reads
+  included, against 9 for `sum`, and 30 for `nearest`. It is linear in the
+  fields too, and an output of pairs costs one read a slot more than one of
+  integers. `test_size` pins all but the constants.
+- **Where the built-in aggregate fits, use it:** `aggregate_all(sum(D), G, T)`
+  is the smaller kernel for a total, and it says what it means. It is not
+  always the faster one (below). The fold is for what an aggregate can't
+  say, such as a minimum that keeps who it was, or a rule for each step.
+- The ops count towards `loop(max_ops(N))`. A fold is not split over passes,
+  so when it alone is over the limit the predicate is refused
+  (`kernel_too_large`).
+
+**On the GPU** (GTX 1660 SUPER, driver 591.74, commit 7797cd019; PR #4623
+comment 8088769879): `gpu_check.py` passed 28/28, and no row was wrong in any
+role of the three workloads, each checked on its first 16,384 rows. `sum` and
+`total` give the same answer, so they are the like-for-like pair; `nearest`
+and `pairs` compute other things. Median kernel time in ms at 262,144 rows,
+JIT level default / 1:
+
+| workload | sum | total | nearest | list | pairs |
+|---|---|---|---|---|---|
+| powerlaw:6000, `S` = 175, `M` = 4 | 30.42 / 4.84 | - / 9.79 | - / 24.39 | 12.46 / 12.48 | 15.03 / 12.19 |
+| matched:6000, `S` = `M` = 32 | 0.88 / 0.90 | 0.56 / 0.64 | 2.00 / 2.08 | 1.33 / 1.48 | 2.27 / 3.32 |
+| dense:6000:32, `S` = `M` = 32 | 0.26 / 0.19 | 0.52 / 0.61 | 1.84 / 1.84 | 4.62 / 5.15 | 11.59 / 13.67 |
+
+- At level 1 the fold takes 2.0 times the aggregate's kernel time on powerlaw,
+  3.3 times on dense and 0.7 times on matched. Launch and copies hide most of
+  that on the 32-slot tables: end to end, both take 2.2 to 2.9 ms on each.
+- On powerlaw a kernel above 2,000 ops is compiled at level 1, so `total` and
+  `nearest` have no default-level time.
+- `sum` on powerlaw is 6.3 times slower at the default level than at level 1,
+  and the default is what `RowPredicateOp` picks for its 1,586 ops. At 16,384
+  rows the two levels are equal. It was measured once, and the cause isn't
+  known; the same table's count is slow at this batch too (12.66 / 12.45).
+- Compiling alone takes 4.5 s for `total` and 11.7 s for `nearest` on
+  powerlaw, against 0.4 s for `sum` (level 1), and under 0.7 s for every role
+  on the 32-slot tables.
+- The full tables are in `benchmarks/ptx_findall_trace/results/FOLDS_TABLES.md`.
+
+Tests: `PairListTest` and `FoldTest` in `tests/test_ptx_rows.py` (49
+predicates against SWI through the oracle, and a sample against plain SWI on
+the author's text; every list option; raw columns; a bad value in either field
+of the last pair; the order of failures and errors; looped passes; random
+relations; refusals), `ListStoreTest.test_fields` for the op, the rewriting in
+`tests/test_ptx_body_shape.pl`, the host hand-off in
+`tests/test_ptx_method_policy.py`; GPU check 28.
+
+### 10.10 Trying a list's items
+
+The last part of step 5 of the [findall design-space
+note](PTX_PROOF_ENUMERATION_DESIGN_SPACE.md) (§5C, §7): `member/2` and
+`memberchk/2` over a list built earlier in the clause. The scope and the pins
+are **[dot]**'s.
+
+```prolog
+% Every item that fits.
+near_ones(X, L2) :-
+    findall(Y-D, hop(X, Y, D), L), findall(Y, ( member(Y-D, L), D < 3 ), L2).
+% How often two lists agree.
+shared(X, Y, N) :-
+    findall(A, hop(X, A, _), LX), findall(B, likes(Y, B, _), LY),
+    aggregate_all(count, ( member(C, LX), member(C, LY) ), N).
+% The first item that fits, and a value looked up by its key.
+first_far(X, Y) :- findall(Y1-D1, hop(X, Y1, D1), L), once(( member(Y-D, L), D > 3 )).
+distance_to(X, Y, D) :- findall(Y1-D1, hop(X, Y1, D1), L), memberchk(Y-D, L).
+```
+
+No directive is new. A row returns one answer, so what `member/2` may do
+depends on who asks for its proofs.
+
+**Every item: inside an enumeration.** In the goal of `findall/3` or
+`aggregate_all/3`, and in what that goal calls, `member/2` is one proof for
+each item that matches, in the list's order.
+
+- *How it compiles.* As a table scan does (§10.1): each answer slot passes its
+  own wires to the rest of the goal, under "this slot exists and matches".
+  The matching is one op an item however many fields are compared, and a new
+  variable costs none, since it is the slot's own wire.
+- *Every match counts,* equal items included, also when the call has nothing
+  left to bind: `member(a, [a, a])` has two proofs, in a callee too **[dot]**.
+- *The pattern* is `nth0/3`'s (§10.9): a new variable, a bound one, an integer
+  or one used twice, field by field. A variable for a whole pair, or another
+  functor, is refused (`list_element_shape`).
+- *ID status* is each slot's own. If one answer the list may hold is no ID,
+  using the item as a key is refused, as for `nth0/3`.
+
+**The first item that fits: `once/1`, `\+` and conditions.** Where the goal of
+one of these tries a list's items, it is compiled as the same enumeration, and
+the first proof ends it. It does that the way an error does, by turning off the
+wire "nothing has ended this yet". So:
+
+- an error in an item before the first that fits ends the row, and one in a
+  later item is never raised, as in SWI. "Found" and "failed" stay separate
+  wires **[dot]**;
+- the choice is committed. `( member(Y, L), Y > 3 -> Y < 5 ; ... )` tries
+  neither the next item nor the else-branch when `Y < 5` fails;
+- `memberchk(P, L), G` takes the first match and fails if `G` does.
+  `once(( member(P, L), G ))` goes on to the first item for which `G` holds;
+- `\+` binds nothing. After the others, a variable is a masked sum over the
+  proofs, built only if the clause mentions it outside the goal. One that the
+  goal binds on some paths only can't be used after it (`maybe_bound`, S3);
+- a list built inside the search can't be read after it, and a recursive call
+  for each item is refused (`unbounded(PI, fanout(member/2))`).
+
+**A yes/no test.** `member(X, L)` as a plain goal of the clause, with nothing
+left to bind but variables that occur nowhere else, asks whether `X` is there:
+one count of the matches, compared with 0. `memberchk/2`, and a `once/1`, `\+`
+or condition that is only such a test, cost the same. This is done only where
+the clause's proofs aren't being counted **[dot]**. With something left to
+bind, a plain `member/2` is refused (`nondeterministic(member/2)`): it would
+be several answers for one row.
+
+**What comes first.** The `findall/3` is complete before any item is tried. An
+error in its last answer, or a list output over its width, ends the row even
+if the first item would have fitted.
+
+**Size.** An item may be tried once per proof before it, so two lists of `S`
+items inside each other are `S²` slots. A predicate that uses `member/2` or
+`memberchk/2` is refused (`list_items_past_limit`) when it may go over more
+than `max_items(N)` slots in a row, 8,192 by default **[dot]**. The classifier bounds
+that number, callees and recursion included, before anything is compiled
+**[dot]**, and the lowering counts again as it goes. `max_items(N)` is the
+author's word that a larger kernel is meant; `N` is at most 2^24. The ops count towards
+`loop(max_ops(N))` as before. A predicate without them has no such limit.
+
+**Refused here:** a list written in the program (`member(X, [1, 2, 3])`), and
+`once/1` over a table's several facts with no list
+(`once(( hop(X, Y, D), D > 3 ))`), which stays `nondeterministic(hop/3)`. A
+program's own `member/2` or `memberchk/2` wins, as for `length/2`.
+
+Sizes (CPU, `findall_trace.py size --items`, on child facts with a made-up
+distance). `scan` counts the children under 0 straight from the facts; `kept`
+is the same count over the list; `first` is the first such child:
+
+| workload | `S` | IR ops count / scan / kept / first | PTX instructions count / scan / kept / first |
+|---|---:|---|---|
+| powerlaw:6000 | 175 | 888 / 1,938 / 2,113 / 2,641 | 8,516 / 16,566 / 18,141 / 22,006 |
+| matched:6000 | 32 | 173 / 365 / 397 / 496 | 1,652 / 3,124 / 3,412 / 4,131 |
+
+Going through the list costs one op an item more than going through the facts
+once, and reads no table again. So a list pays when it is gone through more
+than once, or when finding its answers took a join.
+
+`shared` with two lists of `S` items (`ptxas` 12.9 for sm_75, on a CPU):
+
+| `S` | slots tried | IR ops | PTX instructions | `ptxas` -O1 / -O3 |
+|---:|---:|---:|---:|---:|
+| 16 | 256 | 469 | 4,216 | 0.1 / 0.1 s |
+| 32 | 1,024 | 1,429 | 12,856 | 0.6 / 0.9 s |
+| 64 | 4,096 | 4,885 | 43,960 | 4.7 / 13.8 s |
+| 88 | 7,744 | 8,821 | 79,384 | 16 / 49 s |
+| 125 | 15,625 | 17,146 | 154,309 | 63 / over 100 s |
+
+88 is about where the default limit is; the last row needs `max_items(20000)`.
+The limit guards against an explosion. It promises neither a quick compile nor
+a fast kernel **[dot]**. Where the second list is a table's facts,
+calling the table with both arguments bound costs `S`, not `S²`.
+
+**On the GPU** (GTX 1660 SUPER, driver 591.74, commit bb515bc2c; PR #4627
+comment 8089047067): `gpu_check.py` passed 29/29, and no row was wrong in any
+role of the three workloads, each checked on its first 16,384 rows. `scan` and
+`kept` give the same answer, so they are the like-for-like pair; `first`
+computes something else. Median kernel time in ms at 262,144 rows, JIT level
+default / 1:
+
+| workload | scan | kept | first | list |
+|---|---|---|---|---|
+| powerlaw:6000, `S` = 175, `M` = 4 | 28.72 / 4.74 | - / 5.61 | - / 17.61 | 13.31 / 13.03 |
+| matched:6000, `S` = `M` = 32 | 1.02 / 0.89 | 0.47 / 0.48 | 0.49 / 0.58 | 1.34 / 1.49 |
+| dense:6000:32, `S` = `M` = 32 | 0.24 / 0.19 | 0.29 / 0.31 | 0.30 / 0.48 | 4.26 / 4.34 |
+
+- At level 1, going through the list takes 1.2 times as long as going through
+  the facts on powerlaw, 1.7 times on dense and 0.5 times on matched. End to
+  end the 32-slot tables take 2.0 to 3.0 ms for every one of these roles.
+- `first` is not cheaper than `kept`: every item's wires are computed whether
+  or not an earlier one fitted. On powerlaw it takes 3.1 times as long.
+- On powerlaw a kernel above 2,000 ops is compiled at level 1, so `kept` and
+  `first` have no default-level time.
+- `scan` on powerlaw is 6.1 times slower at the default level than at level 1,
+  and the default is what `RowPredicateOp` picks for its 1,938 ops. `sum` does
+  the same (§10.9). At 16,384 rows the two levels are equal. The cause isn't
+  known.
+- Compiling alone takes 1.4 s for `kept` and 3.0 s for `first` on powerlaw,
+  against 0.4 s for `scan` (level 1), and about 0.2 s or less for these roles
+  on the 32-slot tables.
+- Two lists inside each other were checked for their answers (check 29) and
+  not timed.
+- The full tables are in `benchmarks/ptx_findall_trace/results/ITEMS_TABLES.md`.
+
+Tests: `MemberTest` and `FirstItemTest` in `tests/test_ptx_rows.py` (48
+predicates against SWI through the oracle, and a sample against plain SWI on
+the author's text; duplicates, two lists in SWI's order, lists of different
+scope, callees; searches inside searches, aliases and ID status; errors before and after the first item that fits; width 0 and
+over the width; `memberchk/2` against `once/1`; looped passes; random
+relations; sizes; refusals), classifier cases in
+`tests/test_ptx_body_shape.pl`, `list_items_ops` and `list_items_past_limit` in
+`tests/test_ptx_row_lower.pl`, the host hand-off in
+`tests/test_ptx_method_policy.py`; GPU check 29.
 
 ## 11. An in-kernel loop
 
@@ -2001,3 +2466,116 @@ before code.
   finishing the rows past the bound, and with the opt-out). The §9 tests
   of host passes (`BudgetTest`, `test_budget_checked_default`) and GPU
   checks 15 and 16 now give `in_kernel: false`.
+
+## 12. Predicates called together
+
+**[John]** (Dec 24): do more than one thing at once in the GPU, within its
+space. The design is
+[PTX_SHARED_BUDGET_DESIGN.md](PTX_SHARED_BUDGET_DESIGN.md) (#4611): separate
+kernels take turns on the card, so what a group can save first is repeated
+work. This is its step 2, one launch of a prior that several predicates
+need. A limit on the group's size comes later, if a group needs one.
+**Exists**, with parity on the simulator and on the GPU (§12.4).
+
+### 12.1 The declaration
+
+```prolog
+:- ptx_group(ancestry,
+       [near(a, b, k, _), weighted_distance(a, b, w, _)],
+       []).
+```
+
+- **An input is a column name.** The same atom in two members is the same
+  column, row by row, so this group is called on `a`, `b`, `k` and `w`.
+- **An output is a variable of its own.** Giving one to another member, or
+  the same one twice, is refused: the group does not unify.
+- **The predicates don't change.** Each member keeps its clauses, its
+  `ptx_predicate/2` declaration and its method list.
+- **Refused:** any group option, so that a size limit written here can't be
+  ignored; a column that two members declare with different types
+  (`inputs([a-node, ...])`); `tree_distance/3` as a member, since it is the
+  launch the members share; a member with no inputs, which has no rows; and a
+  group with a member whose own plan is refused.
+
+### 12.2 What is shared
+
+Both members above start with `tree_distance(A, B, D)`, a named kernel of
+its own (S6). Alone, each launches it. The group launches it once when all
+of these are the same **[dot]**:
+
+- the compiled kernel (its PTX text and initial values);
+- its tables' contents, frozen when the group is built;
+- for each argument, the column and the ID domain it is checked against.
+  The op replaces an ID outside the domain before the launch, so another
+  domain is another launch.
+
+The match is made once, from a copy of the plan. No tensor is hashed or
+compared, so a call still reads nothing back. What the match rests on is
+kept in tuples and read-only mappings, and every call checks that none of it
+was replaced since, on the simulator too; a changed group is refused. That
+guards the match, not every internal change: the lowered programs that the
+simulator runs, and the uploaded tables, must not be written in place. The
+prior's op is built for the member's own target and PTX version and must be
+the planned kernel. `[near(a, b, k, _),
+weighted_distance(b, a, w, _)]` makes two launches: the distance is the
+same, but the position of a bad ID is not.
+
+Launches that differ only in their columns still use one compiled kernel and
+one copy of its tables.
+
+The match covers the priors of one lowered method per member. A method list
+holds at most one, with the host last, so this only refuses a plan edited by
+hand. Lists with several lowered methods would need a match for each
+**[dot]**.
+
+### 12.3 What is not shared
+
+- **Each member composes its own row:** its input checks, its first failure
+  in its own order, its own positions for a bad ID, its own kernel, outputs
+  and status. Only the prior's raw outputs and status are reused, and a
+  member never writes to them.
+- **Each member has its own host tier.** Rows that one leaves `incomplete`
+  go to SWI for that member only.
+- **Nothing is kept between calls.**
+- **Streams are the caller's.** Everything in a call runs on the current
+  stream. Tables are kept from call to call and may be used on another
+  stream than the one they were made on, so each use records the stream
+  (`record_stream`): freed early, their memory waits for that work. This
+  holds for the single-predicate ops as well.
+- **A recursion written as clauses**, such as the parent walk, is part of
+  each member's own kernel, so two members that call it still do it twice.
+
+### 12.4 What exists
+
+- `ptx_group.pl`: `ptx_group/3` and `ptx_group_plan/5`;
+  `swipl scripts/ptx_rows.pl group` writes the plan as JSON.
+- `wam_circuit_py/ptx_group.py`: `MethodGroup` matches the launches
+  (`launches` lists them, with the members that read each) and runs on the
+  simulator. `MethodGroupOp(columns)` is each member's no-sync op, all on
+  the caller's stream, `checked` adds the host tiers, and `preload(device)`
+  compiles every kernel and uploads every table ahead of the first call.
+- Tests: `tests/test_ptx_group.pl` and `tests/test_ptx_group.py`. Every
+  member's results in the group equal the ones it gives alone, on the
+  simulator and on CPU tensors, with the launches counted: equal and
+  different columns, a prior that fails on some rows after or before a
+  member's own inputs do, two priors in either order, another table or ID
+  domain, each thing the match rests on changed after it, host fallback for
+  one member, and inputs changed between calls.
+- `examples/ptx_rows/gpu_check_group.py`: the GPU parity, no-sync and stream
+  checks, one that drops the group while two streams still have its work
+  queued, and a warmed timing against the members one by one. **Measured**
+  on the GTX 1660 SUPER under WSL2 (6b976d1, Dec 25): 5 of 5 pass. With
+  `record_stream` left out (`--control`), the tables' memory was handed out
+  again while both streams still waited, so the check can see an early free.
+  The overwriting ran only after both, so no wrong result was seen from one.
+
+The same run timed the group against its members one by one, on a tree of 7
+nodes, with 2 prior launches in place of 4 (median of 7, range):
+
+| Rows | Group | Members one by one |
+|---|---|---|
+| 20,000 | 3.78 ms (3.68 to 3.97) | 3.98 ms (3.87 to 4.20) |
+| 262,144 | 4.78 ms (4.75 to 4.99) | 5.92 ms (5.85 to 6.07) |
+
+One group, one small tree: the saving is the launches left out, so it grows
+with the prior's share of the work.

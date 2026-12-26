@@ -360,6 +360,90 @@ test(budget_option_default_work) :-
     ptx_row_lower:budget_option([loop(max_ops(10))], budget(10, 200)),
     ptx_row_lower:budget_option([], none).
 
+% ptx_row_lower/5 refuses an option it does not read, a value it does not
+% take, and a second schedule in the same list ([dot] on #4613).
+source_error(Options, E) :-
+    catch(( ptx_row_lower:ptx_row_source(Options), E = none ), error(E, _), true).
+
+test(row_source_refusals) :-
+    forall(member(Os-E, [ [max_ops(9)]-domain_error(ptx_row_option(use(loop(max_ops(9)))), max_ops(9)),
+                          [trips]-domain_error(ptx_row_option(use(loop(trips))), trips),
+                          [bounds(off)]-domain_error(ptx_row_option, bounds(off)),
+                          [loop(passes(2)), loop(max_op(9))]-domain_error(loop_option, max_op(9)),
+                          [loop(passes(0))]-domain_error(loop_option, passes(0)),
+                          [loop(max_ops(x))]-domain_error(max_ops, x),
+                          [plan_work(0)]-domain_error(plan_work, 0),
+                          [max_depth(-1)]-type_error(nonneg, -1),
+                          [max_depth(a)]-type_error(nonneg, a),
+                          [list_reads(some)]-domain_error(list_reads, [some]),
+                          [_]-instantiation_error,
+                          [ids(_)]-instantiation_error,
+                          [loop(passes(_))]-instantiation_error,
+                          [loop(_)]-instantiation_error ]),
+           ( source_error(Os, Got), assertion(Got == E) )).
+
+test(row_source_one_value_per_setting) :-
+    forall(member(S-A-B, [ schedule-loop(passes(2))-loop(levels_per_pass(3)),
+                           schedule-loop(max_ops(9))-loop(passes(2)),
+                           schedule-loop(levels_per_pass(3))-loop(max_ops(9)),
+                           schedule-loop(passes(2))-loop(passes(3)),
+                           max_depth-max_depth(3)-max_depth(9),
+                           plan_work-plan_work(5)-plan_work(6),
+                           list_pack-list_pack(store)-list_pack(select),
+                           list_reads-list_reads(all)-list_reads(guarded) ]),
+           ( source_error([A, ids(4), B], Got),
+             assertion(Got = domain_error(one_ptx_row_option(S), [_, _])),
+             source_error([A, ids(4), A], Same),
+             assertion(Same == none) )),
+    source_error([ids(4), max_depth(0), plan_work(5), loop(max_ops(9)), loop(in_kernel),
+                  loop(trips), list_pack(select), list_reads(all)], none),
+    source_error([loop(max_ops(9)), loop(host_passes)], none),
+    source_error([loop(levels_per_pass(3)), loop(in_kernel)], none).
+
+test(row_options_own_setting_holds) :-
+    forall(member(Own-Plan-Want,
+                  [ [loop(passes(2))]-[loop(max_ops(9)), plan_work(5), loop(host_passes)]
+                        -[loop(passes(2))],
+                    [loop(max_ops(9))]-[loop(passes(2))]-[loop(max_ops(9))],
+                    [loop(max_ops(9))]-[loop(max_ops(7)), plan_work(5), loop(host_passes)]
+                        -[loop(max_ops(9)), loop(host_passes)],
+                    [loop(max_ops(9))]-[plan_work(5), loop(trips)]
+                        -[loop(max_ops(9)), plan_work(5), loop(trips)],
+                    [loop(in_kernel)]-[loop(levels_per_pass(3))]
+                        -[loop(in_kernel), loop(levels_per_pass(3))],
+                    [list_pack(store), max_depth(3)]-[list_pack(select), max_depth(9), ids(4)]
+                        -[list_pack(store), max_depth(3), ids(4)],
+                    []-[loop(passes(2)), ids(4)]-[loop(passes(2)), ids(4)] ]),
+           ( ptx_row_lower:ptx_row_options(Own, Plan, Got), assertion(Got == Want) )).
+
+test(row_options_shadowed_value_still_checked, [error(domain_error(max_ops, 0))]) :-
+    ptx_row_lower:ptx_row_options([loop(passes(2))], [loop(max_ops(0))], _).
+
+test(row_options_shadowed_pair_still_checked,
+     [error(domain_error(one_ptx_row_option(list_pack), _))]) :-
+    ptx_row_lower:ptx_row_options([list_pack(store)], [list_pack(store), list_pack(select)], _).
+
+% max_depth(K) is the bound of the named tree_distance/3 launch, and only
+% for a predicate that makes one: a named declaration it never calls does
+% not count, and its own recursion's bound is ptx_bound/2.
+test(max_depth_needs_a_prior_launch) :-
+    Rec = [(:- mode(up(+, -))), (:- ptx_id_inputs(up/2, [1])),
+           (:- ptx_table(par/2, [key([1]), ids([2])])),
+           (:- ptx_table(root/1, [key([1])])), (:- ptx_bound(up/2, max_depth(3))),
+           (up(X, D) :- ( root(X) -> D = 0 ; par(X, Y), up(Y, D0), D is D0 + 1 ))],
+    F = [root(1), par(2, 1), par(3, 2)],
+    E = domain_error(ptx_max_depth_of_a_prior_launch(use(ptx_bound/2)), max_depth(8)),
+    lower_refusal(up/2, Rec, F, [ids(3)], lowered),
+    lower_refusal(up/2, Rec, F, [ids(3), max_depth(8)], W1),
+    assertion(W1 == E),
+    lower_refusal(up/2, [(:- ptx_named(other/3))|Rec], F, [ids(3), max_depth(8)], W2),
+    assertion(W2 == E),
+    near_program(P),
+    decl_tree(T),
+    ptx_row_lower(near/4, P, T, [max_depth(8)], X),
+    X.priors = [Prior],
+    assertion(Prior.data.max_depth == 8).
+
 % Note §11.4: in_kernel picks its body like host passes (default
 % passes(2)), and with trips it adds the trips output; trips alone is an
 % error; both leave the options budget_option/2 sees. Note §11.10: under
@@ -551,6 +635,76 @@ test(list_store_ops) :-
     [D] = E.case.decls.lists,
     D.name == out_2, D.length == out_2_len, D.elements == [out_2_e1, out_2_e2],
     \+ ( member(W, E.case.decls.wires), W.name == out_2_e1 ).
+
+% Note section 10.8: a read folds over the slots. The index is compared
+% with each slot's position, never computed with; the stores stay as they
+% are, and a list that stays in the clause has none.
+test(list_read_ops) :-
+    Rows = [r(1, 5), r(1, 0), r(1, 5), r(2, 7)],
+    Head = [(:- ptx_id_domain(2)), (:- ptx_table(r/2, [max_answers(3)])),
+            (:- mode(rn(+, +, -))), (:- ptx_id_inputs(rn/3, [1]))],
+    append(Head, [(rn(X, I, Y) :- findall(Z, r(X, Z), L), nth1(I, L, Y))], P),
+    ptx_row_lower(rn/3, P, Rows, [], E),
+    \+ ( member(Op, E.case.ops), Op.op == list_store ),
+    \+ get_dict(lists, E.case.decls, _),
+    E.lists == [],
+    findall(Op, ( member(Op, E.case.ops), sub_term(T, Op), T == in_2 ), Uses),
+    length(Uses, 3),
+    forall(member(Op, Uses), ( Op.op == boolean, Op.expr.op == and )).
+
+% Note section 10.10: one test an item for a filter's count, whose goal has
+% the item's value and its existence in one op; a list inside the other's is
+% gone over for each of its items, and counted against max_items(N).
+test(list_items_ops) :-
+    Rows = [r(1, 5), r(1, 0), r(1, 5), r(2, 7)],
+    Head = [(:- ptx_id_domain(2)), (:- ptx_table(r/2, [max_answers(3)])),
+            (:- mode(rn(+, +, -))), (:- ptx_id_inputs(rn/3, [1]))],
+    append(Head, [(rn(X, I, N) :- findall(Z, r(X, Z), L), aggregate_all(count, member(I, L), N))], P),
+    ptx_row_lower(rn/3, P, Rows, [], E),
+    findall(Op, ( member(Op, E.case.ops), sub_term(T, Op), T == in_2 ), Uses),
+    length(Uses, 3).
+
+test(list_items_past_limit,
+     [error(ptx_row_refused(list_items_past_limit(16, max_items(15))), _)]) :-
+    P = [(:- ptx_id_domain(2)), (:- ptx_table(r/2, [max_answers(3)])),
+         (:- mode(rn(+, -))), (:- ptx_id_inputs(rn/2, [1])),
+         (rn(X, N) :- findall(Z, r(X, Z), L),
+                      aggregate_all(count, ( member(A, L), member(B, L), A < B ), N))],
+    ptx_row_lower(rn/2, P, [r(1, 5)], [max_items(16)], _),
+    ptx_row_lower(rn/2, P, [r(1, 5)], [max_items(15)], _).
+
+% Note section 10.9: one store per pair, both fields under one guard, and the
+% second block of columns after the first.
+test(list_store_pairs) :-
+    P = [(:- ptx_id_domain(2)), (:- ptx_table(r/3, [max_answers(3)])),
+         (:- mode(rs(+, -))), (:- ptx_id_inputs(rs/2, [1])),
+         (:- ptx_list_output(rs/2, 2, max_length(2))),
+         (rs(X, L) :- findall(Y-7, r(X, Y, _), L))],
+    ptx_row_lower(rs/2, P, [r(1, 5, 0), r(1, 0, 0), r(1, 5, 0), r(2, 7, 0)], [], E),
+    findall(Op, ( member(Op, E.case.ops), Op.op == list_store ), Stores),
+    length(Stores, 3),
+    forall(member(Op, Stores), ( Op.values = [_, 7], \+ get_dict(value, Op, _) )),
+    E.outputs == [out_2_len, out_2_f1_e1, out_2_f1_e2, out_2_f2_e1, out_2_f2_e2, bad],
+    [D] = E.case.decls.lists, D.fields == 2,
+    [Ls] = E.lists, Ls.fields == 2, Ls.functor == "-", Ls.max_length == 2.
+
+% [dot] on #4612: a list's positions and length are at most its slots, so
+% they are exact up to 2^24 slots; one more is refused, never rounded.
+test(list_positions_exact) :-
+    ptx_row_lower:list_positions_exact(0),
+    ptx_row_lower:list_positions_exact(16777216),
+    catch(( ptx_row_lower:list_positions_exact(16777217), W = none ),
+          error(ptx_row_refused(W), _), true),
+    W == list_positions_past_exact_range(16777217).
+
+% length/2 at a constant negative length: an op past the exact range.
+test(list_negative_length) :-
+    P = [(:- ptx_id_domain(2)), (:- ptx_table(r/2, [max_answers(3)])),
+         (:- mode(rn(+, -))), (:- ptx_id_inputs(rn/2, [1])),
+         (rn(X, 1) :- findall(Z, r(X, Z), L), length(L, -1))],
+    ptx_row_lower(rn/2, P, [r(1, 5), r(1, 0)], [], E),
+    member(Op, E.case.ops), Op.op == affine, Op.bias == 0,
+    [T1, T2] = Op.terms, T1.w == -16777216, T2.w == -1, T1.x == T2.x, !.
 
 test(list_pack_option) :-
     list_program(P), list_facts(F),

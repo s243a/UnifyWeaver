@@ -232,7 +232,7 @@ On a CUDA machine, from the repo root, with no other GPU work running
 ```bash
 T=benchmarks/ptx_findall_trace/findall_trace.py; O=~/.cache/ptx_findall_trace
 H=benchmarks/ptx_findall_trace/results/stats_bins.json
-python3 examples/ptx_rows/gpu_check.py          # 26 checks; 26 is the packing
+python3 examples/ptx_rows/gpu_check.py          # 26 is the packing
 python3 $T gpu --synthetic powerlaw:2000 --preds kids --M 4,full --R 1024 \
   --compare --jit-levels auto,1 --out $O/pack_smoke.jsonl
 python3 $T gpu --synthetic powerlaw:6000 --preds kids,ups --M 4,full --R 1024,16384,262144 \
@@ -377,3 +377,132 @@ python3 benchmarks/ptx_findall_trace/report.py $O/size_private.jsonl $O/gpu_priv
    under `benchmarks/ptx_findall_trace/results/` with their tables.
    Private size and GPU records stay on the PC; their tables (counts and
    timings only) go in the run's report, not the repo.
+
+## Step 5: reading a list in the row
+
+`length/2`, `nth0/3` and `nth1/3` now read a list inside the row that
+built it ([PTX_PREDICATE_BODIES.md §10.8](../../docs/proposals/PTX_PREDICATE_BODIES.md)).
+`--consumers` adds three roles on each config's own goal, none with a list
+output:
+
+```prolog
+length_of(X, N) :- findall(V, child(X, V), L), length(L, N).
+last_of(X, E)   :- findall(V, child(X, V), L), length(L, N), ( nth1(N, L, E0) -> E = E0 ; E = -1 ).
+span_of(X, D)   :- findall(V, child(X, V), L), length(L, N), ( nth0(0, L, A), nth1(N, L, E) -> D is E - A ; D = -1 ).
+```
+
+CPU sizes are in §10.8; every config's sample matched the reference, SWI and
+the simulator in every role. The GPU run was to answer:
+
+- are the reads right on the device (check 27, and the reference check of
+  each config's first 16,384 rows);
+- does `length` run level with the count control? Those two compute the same
+  answer, so they are the only like-for-like pair;
+- what do one indexed read (`last`) and two (`span`), each a fold over all
+  `S` slots, cost beside the count? The stored list (role `findall`) is
+  there for scale. These compute different things, so their times are the
+  cost of a workload, not a speedup ([dot]). `dense:6000:32` has every slot
+  in use.
+
+**GPU run (550e307, GTX 1660 SUPER, driver 591.74, Dec 25):** the reads are
+right (27 of 27 checks; 0 wrong of 16,384 rows in every role of all three
+workloads, at both JIT levels). `length` runs within 5% of the count, except
+on `dense` at the default JIT (0.149 against 0.121 ms). On 32 slots `last`
+and `span` take at most 0.16 ms more than the count for 262,144 rows, a
+difference between kernels with different answers, not a cost per read
+([dot]). On `powerlaw` (175 slots) `last` is faster than the count in the
+largest batch (4.5 against 12.9 ms) and slower at 16,384 rows; that is
+unexplained, and nothing is chosen from it. Numbers and the follow-up:
+[§10.8](../../docs/proposals/PTX_PREDICATE_BODIES.md); tables:
+[CONSUMERS_TABLES.md](results/CONSUMERS_TABLES.md) and `consumers.jsonl`.
+
+To repeat it on a CUDA machine, from the repo root, with no other GPU work
+running (public synthetic data only):
+
+```bash
+T=benchmarks/ptx_findall_trace/findall_trace.py; O=~/.cache/ptx_findall_trace
+H=benchmarks/ptx_findall_trace/results/stats_bins.json
+B="--preds kids --R 1024,16384,262144 --consumers --jit-levels auto,1 --cold-alone"
+python3 examples/ptx_rows/gpu_check.py          # 27 checks; 27 is the list reads
+python3 $T gpu --synthetic powerlaw:6000 --M 4 $B --out $O/consumers.jsonl
+python3 $T gpu --synthetic matched:6000 --histogram $H --M full $B --out $O/consumers.jsonl
+python3 $T gpu --synthetic dense:6000:32 --M full $B --out $O/consumers.jsonl
+python3 benchmarks/ptx_findall_trace/report.py $O/consumers.jsonl
+```
+
+### Lists of pairs and a fold
+
+`--folds` ([PTX_PREDICATE_BODIES.md §10.9](../../docs/proposals/PTX_PREDICATE_BODIES.md))
+gives each child of `kids` a made-up distance and adds four roles:
+
+```prolog
+sum_of(X, T)     :- aggregate_all(sum(D), hop(X, _, D), T).
+total_of(X, T)   :- findall(C-D, hop(X, C, D), L), foldl(add_distance, L, 0, T).
+nearest_of(X, C) :- findall(C1-D1, hop(X, C1, D1), L),
+                    ( nth0(0, L, C0-D0) -> foldl(closer, L, C0-D0, C-_) ; C = -1 ).
+pairs_of(X, L)   :- findall(C-D, hop(X, C, D), L).          % a list output
+```
+
+CPU sizes are in §10.9; every sample matched the reference, SWI and the
+simulator in every role. Run on a GTX 1660 SUPER at 7797cd019 (PR #4623,
+comment 8088769879; `results/folds.jsonl`, `results/FOLDS_TABLES.md`):
+
+- pairs and folds are right on the device: check 28 passed, and no row was
+  wrong among each config's first 16,384, in any role;
+- `sum` and `total` give the same answer, so they are the only like-for-like
+  pair. At 262,144 rows and JIT level 1 the fold's kernel takes 9.8 ms against
+  4.8 on powerlaw, 0.61 against 0.19 on dense and 0.64 against 0.90 on
+  matched;
+- at the default level `sum` takes 30.4 ms on powerlaw, 6.3 times its level-1
+  time. Measured once, cause not known;
+- `nearest` and `pairs` are there for scale: they compute other things.
+
+To repeat it, with `T`, `O` and `H` as above:
+
+```bash
+B="--preds kids --R 1024,16384,262144 --folds --jit-levels auto,1 --cold-alone"
+python3 examples/ptx_rows/gpu_check.py          # 28 checks; 28 is pairs and folds
+python3 $T gpu --synthetic powerlaw:6000 --M 4 $B --out $O/folds.jsonl
+python3 $T gpu --synthetic matched:6000 --histogram $H --M full $B --out $O/folds.jsonl
+python3 $T gpu --synthetic dense:6000:32 --M full $B --out $O/folds.jsonl
+python3 benchmarks/ptx_findall_trace/report.py $O/folds.jsonl
+```
+
+### Trying a list's items
+
+`--items` ([PTX_PREDICATE_BODIES.md §10.10](../../docs/proposals/PTX_PREDICATE_BODIES.md))
+adds three roles on the same distances:
+
+```prolog
+scan_of(X, N)  :- aggregate_all(count, ( step(X, _, D), D < 0 ), N).
+kept_of(X, N)  :- findall(C-D, step(X, C, D), L),
+                  aggregate_all(count, ( member(_-D1, L), D1 < 0 ), N).
+first_of(X, C) :- findall(C1-D1, step(X, C1, D1), L),
+                  ( member(C0-D, L), D < 0 -> C = C0 ; C = -1 ).
+```
+
+CPU sizes are in §10.10; every sample matched the reference, SWI and the
+simulator in every role. Run on a GTX 1660 SUPER at bb515bc2c (PR #4627,
+comment 8089047067; `results/items.jsonl`, `results/ITEMS_TABLES.md`):
+
+- both forms of `member/2` are right on the device: check 29 passed, and no
+  row was wrong among each config's first 16,384, in any role;
+- `scan` and `kept` give the same answer, so they are the only like-for-like
+  pair. At 262,144 rows and JIT level 1, going through the list takes 5.6 ms
+  against 4.7 from the facts on powerlaw, 0.31 against 0.19 on dense and 0.48
+  against 0.89 on matched;
+- at the default level `scan` takes 28.7 ms on powerlaw, 6.1 times its level-1
+  time, as `sum` does above. Cause not known;
+- `first` is there for scale. A row's wires are all computed, so stopping at
+  the first item saves no work in a kernel; it is there for its meaning.
+
+To repeat it:
+
+```bash
+B="--preds kids --R 1024,16384,262144 --items --jit-levels auto,1 --cold-alone"
+python3 examples/ptx_rows/gpu_check.py          # 29 checks; 29 is member/2
+python3 $T gpu --synthetic powerlaw:6000 --M 4 $B --out $O/items.jsonl
+python3 $T gpu --synthetic matched:6000 --histogram $H --M full $B --out $O/items.jsonl
+python3 $T gpu --synthetic dense:6000:32 --M full $B --out $O/items.jsonl
+python3 benchmarks/ptx_findall_trace/report.py $O/items.jsonl
+```

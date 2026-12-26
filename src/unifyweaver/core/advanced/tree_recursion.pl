@@ -18,6 +18,7 @@
 :- use_module(library(debug)).
 :- use_module(pattern_matchers).
 :- use_module('../template_system').
+:- use_module('../target_registry', [ensure_target_for_hooks/1]).
 
 %% ============================================
 %% PATTERN DETECTION
@@ -130,6 +131,7 @@ compile_tree_recursion(Pred/Arity, Options, Code) :-
     ;   Target = bash
     ),
     debug(recursion_compile, 'Target: ~w', [Target]),
+    ensure_target_for_hooks(Target),
 
     % Detect pattern type (fibonacci checked first — more specific)
     (   is_fibonacci_pattern(Pred/Arity) ->

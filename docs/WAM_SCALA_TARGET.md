@@ -242,7 +242,8 @@ The runtime currently implements:
 
 `call`, `execute`, `proceed`, `jump`, `allocate`, `deallocate`, the
 `get_*` / `put_*` / `set_*` / `unify_*` family, `try_me_else` /
-`retry_me_else` / `trust_me`, `switch_on_constant`, `cut_ite`,
+`retry_me_else` / `trust_me`, `switch_on_constant`, `get_level` / `cut`
+(the commit of an if-then-else, `\+` or `once/1`), `cut_ite`,
 `builtin_call`, `call_foreign`, and `begin_aggregate` /
 `end_aggregate` (the bracketing instructions for `findall/3`).
 

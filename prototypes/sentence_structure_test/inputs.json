@@ -1,0 +1,31 @@
+{
+ "settings": {
+  "depth": 50,
+  "words_per_sentence": [
+   8,
+   70
+  ],
+  "max_tokens": 256,
+  "pooling": "mean",
+  "cosine_decimals": 5,
+  "ties": "lower sentence id",
+  "seed": 20261225
+ },
+ "packages": {
+  "numpy": "2.5.5",
+  "onnxruntime": "1.32.0",
+  "tokenizers": "0.23.3",
+  "spacy": "3.8.21",
+  "en-core-web-md": "3.8.0"
+ },
+ "files": {
+  "model.onnx": "4f148ba8ae9c2c7fbee4af2b132db8d06c6a6545b47fc83bbb98c3d22b8393e6",
+  "tokenizer.json": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0",
+  "queries.json": "dd6e39e4b293a948403041ff6889ac87fc39db6a28cc6ed4c23fd3461a348708",
+  "corpus": "06ad22e48b243f757a8cfb11e1328b45b9064b0a934e0e6264ee010503f9d398",
+  "judged paragraphs, development": "619eeb58a76557a33bdb7219fb139a174c716a50f0292b03e4343f09d2b0e7cc",
+  "judged paragraphs, test": "6ec116ca52296bf7eecde2d72ec2a1cc54e2a1c7cbf9e1c1a247c6321d8130e5",
+  "words_development.json": "4fede706eb0b82fe2f6e10484ba5b51351d2d1ff63e31d6002d47e73128a05c8",
+  "words_test.json": "6c5194cbc678f9eb4659f1a645104a53bc437cbd7c75e2975c0ad938419f1d13"
+ }
+}

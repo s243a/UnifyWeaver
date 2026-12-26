@@ -379,6 +379,17 @@ new one — but it must still replace it. A backend that rebases on `call` only
 will let a `!` in a tail-called predicate destroy its caller's clause
 alternatives.
 
+**`allocate` saves `B0`, it does not measure it.** A clause of a predicate with
+several starts with `try_me_else`, so by its `allocate` the choice point for the
+next clause is already on the stack. A barrier measured there keeps it, and the
+next clause is tried after the cut. Haskell, Elixir and Scala did this until
+2026-12. The `clause_cut` and `cut_caller` conformance programs guard it.
+
+**Clauses with a cut are not independent.** A target that forks the clauses of a
+pure predicate, or tries them one by one in a lowered function, has to run them
+in order when one before the last has a cut of its own
+(`purity_certificate:cut_prunes_clauses/1`).
+
 **Every choice point must snapshot and restore the barrier state**
 (`cut_barrier` and the saved-`B0` stack) alongside the trail mark and
 registers. A hand-written choice-point record that omits them silently deletes

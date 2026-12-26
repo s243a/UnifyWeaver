@@ -27,6 +27,7 @@
 :- use_module(library(debug)).
 :- use_module('../template_system').
 :- use_module('../constraint_analyzer').
+:- use_module('../target_registry', [ensure_target_for_hooks/1]).
 :- use_module('pattern_matchers').
 
 %% compile_linear_pattern/8 is multifile - targets register their own clauses.
@@ -87,6 +88,7 @@ compile_linear_recursion(Pred/Arity, Options, Code) :-
     ;   Target = bash
     ),
     debug(recursion_compile, 'Target: ~w', [Target]),
+    ensure_target_for_hooks(Target),
 
     % Get clauses - use user:clause to access predicates from any module (including test predicates)
     findall(clause(Head, Body), user:clause(Head, Body), Clauses),

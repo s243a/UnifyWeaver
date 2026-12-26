@@ -15,6 +15,7 @@
 :- use_module(library(debug)).
 :- use_module('../template_system').
 :- use_module('../constraint_analyzer').
+:- use_module('../target_registry', [ensure_target_for_hooks/1]).
 :- use_module('pattern_matchers').
 
 %% compile_tail_pattern/9 is multifile - targets register their own clauses.
@@ -49,6 +50,7 @@ compile_tail_recursion(Pred/Arity, Options, Code) :-
     ;   Target = bash
     ),
     debug(recursion_compile, 'Target: ~w', [Target]),
+    ensure_target_for_hooks(Target),
 
     % Apply unique constraint optimization
     % Tail recursive predicates with unique(true) can exit after first result

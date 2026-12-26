@@ -10,7 +10,8 @@
     compile_recursive/3,
     compile_recursive/2,
     is_transitive_closure/5,
-    test_recursive_compiler/0
+    test_recursive_compiler/0,
+    load_all_compiler_targets/0   % compatibility: former eager target imports
 ]).
 
 :- discontiguous compile_transitive_closure/6.
@@ -21,38 +22,18 @@
 :- use_module('advanced/tail_recursion').
 :- use_module('advanced/linear_recursion', except([is_recursive_clause/2])).
 :- use_module(stream_compiler).
-:- use_module('../targets/awk_target').
-:- use_module('../targets/csharp_query_target').
-:- use_module('../targets/csharp_native_target').
-:- use_module('../targets/go_target', [compile_predicate_to_go/3]).
-:- use_module('../targets/rust_target', [compile_predicate_to_rust/3]).
-:- use_module('../targets/java_target', [compile_predicate_to_java/3, write_java_program/2]).
-:- use_module('../targets/kotlin_target', [compile_predicate_to_kotlin/3]).
-:- use_module('../targets/scala_target', [compile_predicate_to_scala/3]).
-:- use_module('../targets/clojure_target', [compile_predicate_to_clojure/3]).
-:- use_module('../targets/clojurescript_target', [compile_predicate_to_clojurescript/3, clojurescript_from_clojure/2]).
-:- use_module('../targets/jython_target', [compile_predicate_to_jython/3]).
-:- use_module('../targets/elixir_target', [compile_predicate_to_elixir/3]).
-:- use_module('../targets/typr_target', [compile_predicate_to_typr/3, compile_recursive_predicate_to_typr/3]).
-:- use_module('../targets/r_target', []).        % registers multifile tail/linear patterns for R
-:- use_module('../targets/c_target', []).        % registers multifile tail/linear patterns for C
-:- use_module('../targets/haskell_target', []).  % registers multifile tail/linear patterns for Haskell
-:- use_module('../targets/fsharp_target', []).   % registers multifile tail/linear patterns for F#
-:- use_module('../targets/lua_target', []).      % registers multifile tail/linear patterns for Lua
-:- use_module('../targets/cpp_target', []).      % registers multifile tail/linear patterns for C++
-:- use_module('../targets/ruby_target', []).     % registers multifile tail/linear patterns for Ruby
-:- use_module('../targets/perl_target', []).     % registers multifile tail/linear patterns for Perl
-:- use_module('../targets/typescript_target', [compile_predicate_to_typescript/3]).
-:- use_module('../targets/python_target', [compile_predicate_to_python/3]).
-:- use_module('../targets/wat_target', []).        % registers multifile hooks for WAT
-:- use_module('../targets/jamaica_target', []).     % registers multifile hooks for Jamaica
-:- use_module('../targets/krakatau_target', []).    % registers multifile hooks for Krakatau
-:- use_module('../targets/llvm_target', []).        % registers multifile hooks for LLVM
-:- use_module('../targets/vbnet_target', []).       % registers multifile hooks for VB.NET
-:- use_module('../targets/ilasm_target', [compile_predicate_to_ilasm/3]).
+% Target modules are loaded on demand via target_registry:ensure_target_available/1
+% at dispatch time (not at recursive_compiler load). Bash stays on stream_compiler
+% / advanced paths and does not load other targets. Call load_all_compiler_targets/0
+% if code previously relied on the side effect of importing ~29 targets here.
+:- use_module(target_registry, [
+    ensure_target_available/1,
+    load_all_compiler_targets/0
+]).
 :- use_module(template_system).
 :- use_module(input_source).
 :- use_module(library(lists)).
+:- use_module(library(option), [option/2, option/3]).
 :- use_module(constraint_analyzer).
 :- use_module(optimizer).
 :- use_module(firewall).
@@ -79,6 +60,11 @@ compile_recursive(Pred/Arity, RuntimeOptions, GeneratedCode) :-
         true
     ;   Target = bash  % Default target
     ),
+
+    % 3b. Load the selected target on demand (bash loads no other targets).
+    %     Done before firewall so a missing target fails with
+    %     target_unavailable instead of after a "validation passed" message.
+    ensure_target_available(Target),
 
     % 4. Validate the request against the firewall.
     (   firewall:enforce_firewall(Pred/Arity, Target, MergedOptions, Firewall)
@@ -116,6 +102,8 @@ merge_options(RuntimeOpts, Constraints, Merged) :-
 %                 (e.g., skip(transitive_closure) to get linear_recursion instead)
 %    skip([P1,P2,...]) — skip multiple patterns
 compile_dispatch(Pred/Arity, FinalOptions, Target, GeneratedCode) :-
+    % Target module already ensured in compile_recursive/3 (idempotent).
+    ensure_target_available(Target),
     format('=== Analyzing ~w/~w ===~n', [Pred, Arity]),
 
     % Check for forced pattern
@@ -133,6 +121,8 @@ compile_dispatch(Pred/Arity, FinalOptions, Target, GeneratedCode) :-
         % the query-plan form (RelationScanNode etc.) instead of
         % falling through to procedural — matching the dispatch the
         % test_recursive_csharp_target tests assume.
+        % csharp_target (loaded via ensure_target_available) pulls in
+        % csharp_native_target; query APIs live on csharp_target.
         (   option(mode(procedural), FinalOptions) ->
             csharp_native_target:compile_predicate_to_csharp(Pred/Arity, FinalOptions, GeneratedCode)
         ;   compile_recursive_csharp_query(Pred/Arity, FinalOptions, GeneratedCode)
@@ -173,9 +163,9 @@ compile_non_recursive(awk, Pred/Arity, FinalOptions, GeneratedCode) :-
 compile_non_recursive(csharp, Pred/Arity, FinalOptions, GeneratedCode) :-
     csharp_native_target:compile_predicate_to_csharp(Pred/Arity, FinalOptions, GeneratedCode).
 compile_non_recursive(go, Pred/Arity, FinalOptions, GeneratedCode) :-
-    compile_predicate_to_go(Pred/Arity, FinalOptions, GeneratedCode).
+    go_target:compile_predicate_to_go(Pred/Arity, FinalOptions, GeneratedCode).
 compile_non_recursive(rust, Pred/Arity, FinalOptions, GeneratedCode) :-
-    compile_predicate_to_rust(Pred/Arity, FinalOptions, GeneratedCode).
+    rust_target:compile_predicate_to_rust(Pred/Arity, FinalOptions, GeneratedCode).
 compile_non_recursive(java, Pred/Arity, FinalOptions, GeneratedCode) :-
     java_target:compile_predicate_to_java(Pred/Arity, FinalOptions, GeneratedCode).
 compile_non_recursive(kotlin, Pred/Arity, FinalOptions, GeneratedCode) :-
@@ -215,7 +205,7 @@ compile_non_recursive(llvm, Pred/Arity, FinalOptions, GeneratedCode) :-
 compile_non_recursive(ilasm, Pred/Arity, FinalOptions, GeneratedCode) :-
     ilasm_target:compile_predicate_to_ilasm(Pred/Arity, FinalOptions, GeneratedCode).
 compile_non_recursive(typr, Pred/Arity, FinalOptions, GeneratedCode) :-
-    compile_predicate_to_typr(Pred/Arity, FinalOptions, GeneratedCode).
+    typr_target:compile_predicate_to_typr(Pred/Arity, FinalOptions, GeneratedCode).
 compile_non_recursive(jython, Pred/Arity, FinalOptions, GeneratedCode) :-
     jython_target:compile_predicate_to_jython(Pred/Arity, FinalOptions, GeneratedCode).
 compile_non_recursive(elixir, Pred/Arity, FinalOptions, GeneratedCode) :-
@@ -243,7 +233,7 @@ compile_advanced(elixir, Pred/Arity, FinalOptions, GeneratedCode) :-
 compile_advanced(r, Pred/Arity, FinalOptions, GeneratedCode) :-
     advanced_recursive_compiler:compile_advanced_recursive(Pred/Arity, [target(r)|FinalOptions], GeneratedCode).
 compile_advanced(typr, Pred/Arity, FinalOptions, GeneratedCode) :-
-    compile_recursive_predicate_to_typr(Pred/Arity, FinalOptions, GeneratedCode).
+    typr_target:compile_recursive_predicate_to_typr(Pred/Arity, FinalOptions, GeneratedCode).
 compile_advanced(python, Pred/Arity, FinalOptions, GeneratedCode) :-
     advanced_recursive_compiler:compile_advanced_recursive(Pred/Arity, [target(python)|FinalOptions], GeneratedCode).
 compile_advanced(go, Pred/Arity, FinalOptions, GeneratedCode) :-
@@ -265,8 +255,8 @@ compile_advanced(Target, Pred/Arity, _FinalOptions, _GeneratedCode) :-
 
 compile_recursive_csharp_query(Pred/Arity, Options, Code) :-
     prepare_csharp_query_options(Options, QueryOptions),
-    (   csharp_query_target:build_query_plan(Pred/Arity, QueryOptions, Plan)
-    ->  csharp_query_target:render_plan_to_csharp(Plan, Code)
+    (   csharp_target:build_query_plan(Pred/Arity, QueryOptions, Plan)
+    ->  csharp_target:render_plan_to_csharp(Plan, Code)
     ;   format(user_error, 'C# query target failed to build plan for ~w.~n', [Pred/Arity]),
         fail
     ).
@@ -869,7 +859,7 @@ compile_transitive_closure(typr, Pred, _Arity, BasePred, Options, GeneratedCode)
     % TODO: Switch to composable templates once TypR-specific dict vars
     % (empty_nodes_expr, from_nodes_expr, to_nodes_expr) are wired in.
     % For now, typr_target.pl handles the full compilation with @{ }@ blocks.
-    compile_predicate_to_typr(Pred/2, [base_pred(BasePred)|Options], GeneratedCode),
+    typr_target:compile_predicate_to_typr(Pred/2, [base_pred(BasePred)|Options], GeneratedCode),
     !.
 
 %% Ruby transitive closure — supports input(Mode) via composable templates

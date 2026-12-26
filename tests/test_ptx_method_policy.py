@@ -226,6 +226,31 @@ UPS_TAG = T.FINDALL + r"""
 ups_tag(X, S, L, T) :- S is X + 10, findall(A, anc2(X, A), L), T is X + 20.
 """
 
+UPS_READ = T.FINDALL + r"""
+:- mode(ups_read(+, -, -)).
+:- ptx_id_inputs(ups_read/3, [1]).
+ups_read(X, N, A) :- findall(B, anc2(X, B), L), length(L, N), nth1(N, L, A).
+"""
+
+# Note §10.9: a list of pairs between scalars, and a fold over it.
+UPS_PAIRS = T.FINDALL + r"""
+:- mode(ups_pairs(+, -, -, -)).
+:- ptx_id_inputs(ups_pairs/4, [1]).
+:- ptx_list_output(ups_pairs/4, 3, max_length(4)).
+ups_pairs(X, S, L, T) :-
+    S is X + 10, findall(B-V, ( anc2(X, B), V is B * 7 ), L), foldl(add_second, L, 0, T).
+add_second(_-V, A0, A) :- A is A0 + V.
+"""
+
+# Note §10.10: the list's items, counted and searched.
+UPS_ITEMS = T.FINDALL + r"""
+:- mode(ups_items(+, +, -, -)).
+:- ptx_id_inputs(ups_items/4, [1]).
+ups_items(X, K, N, F) :-
+    findall(B, anc2(X, B), L), aggregate_all(count, ( member(B1, L), B1 < K ), N),
+    ( member(B2, L), B2 < K -> F = B2 ; F = 0 ).
+"""
+
 
 @unittest.skipUnless(T.HAVE_SWIPL, "needs swipl")
 class ListHandOffTest(unittest.TestCase):
@@ -276,6 +301,42 @@ class ListHandOffTest(unittest.TestCase):
                          ("incomplete", "ok", "host(swi)", [14, [4, 3, 2, 1], 24]))
         g = got[UPS_ROWS.index([3])]
         self.assertEqual((g["method"], g["outputs"]), ("lowered(rows)", [13, [3, 2, 1], 23]))
+
+    def test_list_read_in_the_row(self):
+        # Note §10.8: the walk under the list runs past the device's bound,
+        # so neither the length nor an item may be answered there; the host
+        # finishes the row.
+        got, device = ChainTest.compare_with_larger_bound(
+            self, "ups_read/3", UPS_READ, T.AGG_FACTS, UPS_ROWS, 2, 20)
+        g, d = got[UPS_ROWS.index([4])], device[UPS_ROWS.index([4])]
+        self.assertEqual((d["status"], g["status"], g["method"], g["outputs"]),
+                         ("incomplete", "ok", "host(swi)", [4, 1]))
+        g = got[UPS_ROWS.index([3])]
+        self.assertEqual((g["method"], g["outputs"]), ("lowered(rows)", [3, 1]))
+
+    def test_items_tried_in_the_row(self):
+        # Note §10.10: on the device neither a count nor a first item may come
+        # from the part of the list that its bound reaches.
+        rows = [[x, k] for (x,) in UPS_ROWS for k in (1, 3, 9)]
+        got, device = ChainTest.compare_with_larger_bound(
+            self, "ups_items/4", UPS_ITEMS, T.AGG_FACTS, rows, 2, 20)
+        for k, want in ((1, [0, 0]), (3, [2, 2]), (9, [4, 4])):
+            i = rows.index([4, k])
+            self.assertEqual((device[i]["status"], got[i]["status"], got[i]["method"], got[i]["outputs"]),
+                             ("incomplete", "ok", "host(swi)", want))
+        g = got[rows.index([3, 3])]
+        self.assertEqual((g["method"], g["outputs"]), ("lowered(rows)", [2, 2]))
+
+    def test_pairs_between_scalars(self):
+        got, device = ChainTest.compare_with_larger_bound(
+            self, "ups_pairs/4", UPS_PAIRS, T.AGG_FACTS, UPS_ROWS, 2, 20)
+        g, d = got[UPS_ROWS.index([4])], device[UPS_ROWS.index([4])]
+        self.assertEqual((d["status"], g["status"], g["method"], g["outputs"]),
+                         ("incomplete", "ok", "host(swi)",
+                          [14, [[4, 28], [3, 21], [2, 14], [1, 7]], 70]))
+        g = got[UPS_ROWS.index([3])]
+        self.assertEqual((g["method"], g["outputs"]),
+                         ("lowered(rows)", [13, [[3, 21], [2, 14], [1, 7]], 42]))
 
     def test_flat_outputs_round_trip(self):
         _p, chain = chain_for("ups/2", T.AGG_FACTS, program_text=UPS_4)
@@ -416,6 +477,17 @@ class TorchChainTest(unittest.TestCase):
                     self.assertEqual(r["outputs"][i].tolist(), [4, 4, 3, 2, 1])
                 else:
                     self.assertEqual(R.STATUS_NAMES[int(r["status"][i])], "incomplete")
+
+    def test_checked_packs_host_pairs(self):
+        import torch
+        _p, chain = chain_for("ups_pairs/4", T.AGG_FACTS, program_text=UPS_PAIRS)
+        op = PM.MethodChainOp(chain)
+        r = op.checked(torch.tensor(UPS_ROWS, dtype=torch.int64))
+        for x, flat, method in ((4, [14, 4, 4, 3, 2, 1, 28, 21, 14, 7, 70], "host(swi)"),
+                                (3, [13, 3, 3, 2, 1, 0, 21, 14, 7, 0, 42], "lowered(rows)")):
+            i = UPS_ROWS.index([x])
+            self.assertEqual((R.STATUS_NAMES[int(r["status"][i])], r["outputs"][i].tolist(),
+                              op.method_names[int(r["method"][i])]), ("ok", flat, method))
 
     def test_checked_list_between_scalars(self):
         import torch

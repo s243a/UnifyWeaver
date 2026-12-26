@@ -1,0 +1,99 @@
+# John's answers on the 29 hard pairs: the planned result
+== can't tell = not right: 40 queries, 107 right of 590 pairs
+  precision@10 encoder 0.118  words 0.198  word_order 0.173  gold 0.185  gold_promote 0.212  gold_demote 0.177  parsed 0.185  shuffled 0.175
+  queries with no right sentence in the pool: 15
+gold roles - words: -0.0125  bootstrap [-0.0522, +0.0238]  jackknife [-0.0634, +0.0384]  SD per query 0.076
+  one family left out: -0.0219 to +0.0091; queries better 4, worse 7, same 29
+  DECISION: inconclusive
+encoder - words: -0.0800  bootstrap [-0.1318, -0.0250]  jackknife [-0.1482, -0.0118]  SD per query 0.104
+  one family left out: -0.0875 to -0.0515; queries better 1, worse 19, same 20
+word_order - words: -0.0250  bootstrap [-0.0722, +0.0162]  jackknife [-0.0850, +0.0350]  SD per query 0.093
+  one family left out: -0.0406 to -0.0030; queries better 4, worse 10, same 26
+gold_promote - words: +0.0150  bootstrap [+0.0000, +0.0316]  jackknife [-0.0028, +0.0328]  SD per query 0.043
+  one family left out: +0.0094 to +0.0182; queries better 5, worse 0, same 35
+gold_demote - words: -0.0200  bootstrap [-0.0545, +0.0071]  jackknife [-0.0639, +0.0239]  SD per query 0.065
+  one family left out: -0.0250 to +0.0000; queries better 2, worse 7, same 31
+parsed - words: -0.0125  bootstrap [-0.0377, +0.0163]  jackknife [-0.0444, +0.0194]  SD per query 0.065
+  one family left out: -0.0179 to +0.0000; queries better 3, worse 8, same 29
+shuffled - words: -0.0225  bootstrap [-0.0561, +0.0161]  jackknife [-0.0670, +0.0220]  SD per query 0.080
+  one family left out: -0.0282 to -0.0030; queries better 4, worse 11, same 25
+gold roles - words, without query 3: -0.0128  bootstrap [-0.0524, +0.0250]  jackknife [-0.0647, +0.0391]  SD per query 0.077
+  one family left out: -0.0219 to +0.0094; queries better 4, worse 7, same 28
+== can't tell = right: 40 queries, 137 right of 590 pairs
+  precision@10 encoder 0.158  words 0.247  word_order 0.215  gold 0.235  gold_promote 0.265  gold_demote 0.225  parsed 0.232  shuffled 0.225
+  queries with no right sentence in the pool: 12
+gold roles - words: -0.0125  bootstrap [-0.0467, +0.0235]  jackknife [-0.0566, +0.0316]  SD per query 0.079
+  one family left out: -0.0194 to +0.0061; queries better 4, worse 9, same 27
+  DECISION: inconclusive
+encoder - words: -0.0900  bootstrap [-0.1385, -0.0306]  jackknife [-0.1532, -0.0268]  SD per query 0.113
+  one family left out: -0.1028 to -0.0697; queries better 1, worse 20, same 19
+word_order - words: -0.0325  bootstrap [-0.0645, -0.0000]  jackknife [-0.0730, +0.0080]  SD per query 0.083
+  one family left out: -0.0406 to -0.0182; queries better 3, worse 14, same 23
+gold_promote - words: +0.0175  bootstrap [+0.0000, +0.0355]  jackknife [-0.0016, +0.0366]  SD per query 0.050
+  one family left out: +0.0125 to +0.0212; queries better 5, worse 0, same 35
+gold_demote - words: -0.0225  bootstrap [-0.0519, +0.0083]  jackknife [-0.0617, +0.0167]  SD per query 0.073
+  one family left out: -0.0306 to -0.0061; queries better 2, worse 9, same 29
+parsed - words: -0.0150  bootstrap [-0.0347, +0.0097]  jackknife [-0.0399, +0.0099]  SD per query 0.062
+  one family left out: -0.0205 to -0.0061; queries better 2, worse 8, same 30
+shuffled - words: -0.0225  bootstrap [-0.0524, +0.0182]  jackknife [-0.0640, +0.0190]  SD per query 0.083
+  one family left out: -0.0282 to -0.0061; queries better 4, worse 10, same 26
+gold roles - words, without query 3: -0.0128  bootstrap [-0.0469, +0.0240]  jackknife [-0.0581, +0.0324]  SD per query 0.080
+  one family left out: -0.0200 to +0.0062; queries better 4, worse 9, same 26
+
+# What the labels no person settled could change
+moved pairs the person judged: 29 of 80
+  readers' yes: the person says {'unsure': 4, 'no': 1, 'yes': 9}
+  readers' no: the person says {'yes': 4, 'no': 3, 'unsure': 6}
+  readers' unsure: the person says {'no': 1, 'yes': 1}
+  These pairs were picked for being hard, so they say nothing about the other labels.
+  can't tell = not right
+    -0.0125  bootstrap [-0.0522, +0.0238] inconclusive  jackknife [-0.0634, +0.0384] inconclusive
+  can't tell = right
+    -0.0125  bootstrap [-0.0467, +0.0235] inconclusive  jackknife [-0.0566, +0.0316] inconclusive
+  the 61 pairs no person settled, against the gain
+    -0.0800  bootstrap [-0.1122, -0.0429] no useful gain  jackknife [-0.1194, -0.0406] no useful gain
+  the 61 pairs no person settled, for the gain
+    +0.0725  bootstrap [+0.0462, +0.1000] structure helps  jackknife [+0.0446, +0.1004] structure helps
+human-grounded conclusion: unresolved, the decision depends on them
+
+# Sensitivity check: the Claude readers' labels on the same 29
+== can't tell = not right: 40 queries, 107 right of 590 pairs
+  precision@10 encoder 0.113  words 0.195  word_order 0.170  gold 0.188  gold_promote 0.215  gold_demote 0.180  parsed 0.185  shuffled 0.180
+  queries with no right sentence in the pool: 15
+gold roles - words: -0.0075  bootstrap [-0.0507, +0.0316]  jackknife [-0.0630, +0.0480]  SD per query 0.089
+  one family left out: -0.0187 to +0.0152; queries better 5, worse 6, same 29
+  DECISION: inconclusive
+encoder - words: -0.0825  bootstrap [-0.1377, -0.0211]  jackknife [-0.1549, -0.0101]  SD per query 0.115
+  one family left out: -0.0917 to -0.0545; queries better 1, worse 18, same 21
+word_order - words: -0.0250  bootstrap [-0.0750, +0.0179]  jackknife [-0.0884, +0.0384]  SD per query 0.101
+  one family left out: -0.0438 to -0.0030; queries better 4, worse 9, same 27
+gold_promote - words: +0.0200  bootstrap [+0.0047, +0.0371]  jackknife [+0.0015, +0.0385]  SD per query 0.052
+  one family left out: +0.0154 to +0.0242; queries better 6, worse 0, same 34
+gold_demote - words: -0.0150  bootstrap [-0.0531, +0.0178]  jackknife [-0.0639, +0.0339]  SD per query 0.080
+  one family left out: -0.0222 to +0.0061; queries better 3, worse 6, same 31
+parsed - words: -0.0100  bootstrap [-0.0333, +0.0152]  jackknife [-0.0388, +0.0188]  SD per query 0.063
+  one family left out: -0.0156 to +0.0000; queries better 4, worse 9, same 27
+shuffled - words: -0.0150  bootstrap [-0.0522, +0.0231]  jackknife [-0.0630, +0.0330]  SD per query 0.086
+  one family left out: -0.0205 to +0.0061; queries better 5, worse 8, same 27
+gold roles - words, without query 3: -0.0077  bootstrap [-0.0510, +0.0333]  jackknife [-0.0644, +0.0490]  SD per query 0.090
+  one family left out: -0.0187 to +0.0156; queries better 5, worse 6, same 28
+== can't tell = right: 40 queries, 129 right of 590 pairs
+  precision@10 encoder 0.148  words 0.235  word_order 0.205  gold 0.227  gold_promote 0.250  gold_demote 0.220  parsed 0.223  shuffled 0.223
+  queries with no right sentence in the pool: 13
+gold roles - words: -0.0075  bootstrap [-0.0507, +0.0316]  jackknife [-0.0630, +0.0480]  SD per query 0.089
+  one family left out: -0.0187 to +0.0152; queries better 5, worse 6, same 29
+  DECISION: inconclusive
+encoder - words: -0.0875  bootstrap [-0.1380, -0.0281]  jackknife [-0.1523, -0.0227]  SD per query 0.114
+  one family left out: -0.1000 to -0.0667; queries better 1, worse 19, same 20
+word_order - words: -0.0300  bootstrap [-0.0711, +0.0067]  jackknife [-0.0815, +0.0215]  SD per query 0.094
+  one family left out: -0.0438 to -0.0121; queries better 4, worse 12, same 24
+gold_promote - words: +0.0150  bootstrap [-0.0030, +0.0333]  jackknife [-0.0053, +0.0353]  SD per query 0.053
+  one family left out: +0.0094 to +0.0182; queries better 5, worse 1, same 34
+gold_demote - words: -0.0150  bootstrap [-0.0531, +0.0178]  jackknife [-0.0639, +0.0339]  SD per query 0.080
+  one family left out: -0.0222 to +0.0061; queries better 3, worse 6, same 31
+parsed - words: -0.0125  bootstrap [-0.0340, +0.0119]  jackknife [-0.0389, +0.0139]  SD per query 0.061
+  one family left out: -0.0179 to -0.0030; queries better 3, worse 9, same 28
+shuffled - words: -0.0125  bootstrap [-0.0510, +0.0269]  jackknife [-0.0619, +0.0369]  SD per query 0.085
+  one family left out: -0.0179 to +0.0091; queries better 5, worse 7, same 28
+gold roles - words, without query 3: -0.0077  bootstrap [-0.0510, +0.0333]  jackknife [-0.0644, +0.0490]  SD per query 0.090
+  one family left out: -0.0187 to +0.0156; queries better 5, worse 6, same 28

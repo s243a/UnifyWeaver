@@ -1,0 +1,142 @@
+:- encoding(utf8).
+% SPDX-License-Identifier: MIT OR Apache-2.0
+%
+% What the Elixir, Haskell and Scala WAM targets decide about a cut before any
+% code runs: which predicates may fork or lower, and which choice point each
+% commit names. What the generated code answers is checked by the clause_cut,
+% cut_caller, goal_cut and cond_cut programs in wam_conformance_fixtures.pl.
+%
+% Usage: swipl -g run_tests -t halt tests/test_wam_clause_cut_scope.pl
+
+:- use_module(library(plunit)).
+:- use_module('../src/unifyweaver/core/purity_certificate', [cut_prunes_clauses/1]).
+:- use_module('../src/unifyweaver/targets/wam_target', [compile_predicate_to_wam/3]).
+:- use_module('../src/unifyweaver/targets/wam_elixir_utils', [elixir_scope_cuts/4]).
+:- use_module('../src/unifyweaver/targets/wam_elixir_lowered_emitter', [tier2_purity_eligible/3, lower_predicate_to_elixir/4]).
+:- use_module('../src/unifyweaver/targets/wam_haskell_lowered_emitter', [wam_haskell_lowerable/3]).
+:- use_module('../src/unifyweaver/targets/wam_scala_lowered_emitter', [wam_scala_lowerable/3]).
+
+:- dynamic user:ccs_first/2, user:ccs_branch/2, user:ccs_last/2, user:ccs_local/1,
+           user:ccs_plain/1, user:ccs_neg/1, user:ccs_ite/2, user:ccs_condcut/2,
+           user:ccs_spelled/1, user:ccs_ifcut/2, user:ccs_forced/2.
+user:ccs_first(X, a) :- X > 1, !.
+user:ccs_first(_, b).
+user:ccs_branch(X, Y) :- ( X > 1 -> !, Y = a ; Y = b ).
+user:ccs_branch(_, c).
+user:ccs_last(1, a).
+user:ccs_last(X, b) :- X > 1, !.
+user:ccs_local(X) :- \+ ( X > 1, ! ).
+user:ccs_local(X) :- ( X > 1, ! -> true ; true ).
+user:ccs_local(5).
+user:ccs_plain(a).
+user:ccs_plain(b).
+:- dynamic user:ccs_plain3/1.
+user:ccs_plain3(a).
+user:ccs_plain3(b).
+user:ccs_plain3(X) :- X = c.
+user:ccs_neg(X) :- \+ X > 1.
+user:ccs_neg(7).
+user:ccs_ite(X, Y) :- ( X > 1 -> Y = a ; Y = b ).
+user:ccs_condcut(X, Y) :- ( X > 1, ! -> Y = a ; Y = b ).
+user:ccs_spelled(X) :- ( X > 1, !, fail ; true ).
+user:ccs_spelled(7).
+user:ccs_ifcut(X, Y) :- ( X > 1 -> !, Y = a ; Y = b ).
+
+user:ccs_forced(_, a).
+user:ccs_forced(X, b) :- X > 1, !.
+user:ccs_forced(_, c).
+:- dynamic clause_body_analysis:order_independent/1.
+clause_body_analysis:order_independent(user:ccs_forced/2).
+
+wam(PI, Opts, Text) :-
+    compile_predicate_to_wam(user:PI, Opts, Text0),
+    format(string(Text), "~w", [Text0]).
+
+scoped(PI, Opts, Text) :-
+    wam(PI, Opts, Text0),
+    elixir_scope_cuts(PI, Text0, Opts, Text).
+
+count(Text, Sub, N) :-
+    findall(x, sub_string(Text, _, _, _, Sub), Xs),
+    length(Xs, N).
+
+:- begin_tests(wam_clause_cut_scope).
+
+% --- clauses that must run in order ------------------------------------
+
+test(prunes, [forall(member(PI, [ccs_first/2, ccs_branch/2, user:ccs_spelled/1]))]) :-
+    once(cut_prunes_clauses(PI)).
+test(prunes_nothing, [forall(member(PI, [ccs_last/2, ccs_local/1, ccs_plain/1, ccs_ifcut/2,
+                                         ccs_undefined/3]))]) :-
+    \+ cut_prunes_clauses(PI).
+test(tier2_refuses_pruning_cut) :-
+    \+ tier2_purity_eligible(ccs_first, 2, _).
+test(declaration_does_not_override_a_cut) :-
+    \+ tier2_purity_eligible(ccs_forced, 2, _),
+    wam(ccs_forced/2, [ite_use_y_level(true)], Text),
+    once(lower_predicate_to_elixir(ccs_forced/2, Text, [module_name('M'), ite_use_y_level(true)], Code)),
+    assertion(count(Code, "in_forkable_aggregate_frame?", 0)),
+    wam(ccs_plain3/1, [ite_use_y_level(true)], Text3),
+    once(lower_predicate_to_elixir(ccs_plain3/1, Text3, [module_name('M'), ite_use_y_level(true)], Code3)),
+    assertion(count(Code3, "in_forkable_aggregate_frame?", 1)).
+test(tier2_keeps_plain_clauses) :-
+    once(tier2_purity_eligible(ccs_plain, 1, _)).
+
+% --- the choice point each Elixir commit names --------------------------
+
+test(negation_commit_is_local, [forall(member(Opts, [[], [ite_use_y_level(true)]]))]) :-
+    scoped(ccs_neg/1, Opts, Text),
+    assertion(count(Text, "cut_to_guard", 1)),
+    assertion(count(Text, "!/0", 0)),
+    assertion(count(Text, "get_level", 0)).
+test(ite_commit_is_local, [forall(member(Opts, [[], [ite_use_y_level(true)]]))]) :-
+    scoped(ccs_ite/2, Opts, Text),
+    assertion(count(Text, "cut_to_guard", 1)),
+    assertion(count(Text, "cut_ite", 0)).
+test(clause_cut_stays, [forall(member(PI, [ccs_first/2, ccs_branch/2, ccs_ifcut/2]))]) :-
+    scoped(PI, [ite_use_y_level(true)], Text),
+    assertion(count(Text, "!/0", 1)).
+test(cut_in_condition_keeps_its_guard) :-
+    scoped(ccs_condcut/2, [ite_use_y_level(true)], Text),
+    assertion(count(Text, "cut_above_guard", 1)),
+    assertion(count(Text, "cut_to_guard", 1)),
+    assertion(count(Text, "!/0", 0)).
+test(spelled_out_negation_is_a_clause_cut) :-
+    scoped(ccs_spelled/1, [ite_use_y_level(true)], Text),
+    assertion(count(Text, "!/0", 1)),
+    assertion(count(Text, "cut_to_guard", 0)).
+test(spelled_out_negation_in_legacy_text, throws(error(wam_elixir_ambiguous_cut(ccs_spelled/1), _))) :-
+    scoped(ccs_spelled/1, [], _).
+test(legacy_negation_without_clauses, throws(error(wam_elixir_ambiguous_cut(ccs_unseen/1), _))) :-
+    wam(ccs_neg/1, [], Text),
+    elixir_scope_cuts(ccs_unseen/1, Text, [], _).
+test(legacy_negation_declared) :-
+    wam(ccs_neg/1, [], Text0),
+    elixir_scope_cuts(ccs_unseen/1, Text0, [legacy_negation(true)], Text),
+    assertion(count(Text, "cut_to_guard", 1)).
+test(commit_names_its_own_guard) :-
+    scoped(ccs_neg/1, [ite_use_y_level(true)], Text),
+    split_string(Text, "\n", " ", Lines),
+    member(Cut, Lines), string_concat("cut_to_guard ", L, Cut), !,
+    string_concat("try_me_else ", L, Try),
+    assertion(memberchk(Try, Lines)).
+
+% --- predicates that stay with the interpreter --------------------------
+
+test(haskell_keeps_interpreted, [forall(member(PI, [ccs_first/2, ccs_branch/2, ccs_ifcut/2]))]) :-
+    wam(PI, [ite_use_y_level(true)], Text),
+    \+ wam_haskell_lowerable(PI, Text, _).
+test(haskell_still_lowers, [forall(member(PI, [ccs_plain/1, ccs_ite/2]))]) :-
+    wam(PI, [ite_use_y_level(true)], Text),
+    once(wam_haskell_lowerable(PI, Text, _)).
+test(scala_not_all_clauses_inline) :-
+    wam(ccs_first/2, [ite_use_y_level(true)], Text),
+    \+ wam_scala_lowerable(user:ccs_first/2, Text, multi_clause_n).
+test(scala_keeps_cut_in_condition_interpreted) :-
+    wam(ccs_condcut/2, [ite_use_y_level(true)], Text),
+    \+ wam_scala_lowerable(user:ccs_condcut/2, Text, _).
+test(scala_still_lowers, [forall(member(PI, [ccs_plain/1, ccs_ite/2]))]) :-
+    wam(PI, [ite_use_y_level(true)], Text),
+    once(wam_scala_lowerable(user:PI, Text, _)).
+
+:- end_tests(wam_clause_cut_scope).

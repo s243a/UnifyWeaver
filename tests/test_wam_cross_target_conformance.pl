@@ -30,7 +30,8 @@
 % coverage accumulates across runs. Knobs (environment variables):
 %   CONFORMANCE_TARGETS  = scala,elixir   limit which backends run
 %   CONFORMANCE_PROGRAMS = member,fib     limit which programs run
-%   CONFORMANCE_SAMPLE   = N              random N queries per program
+%   CONFORMANCE_SAMPLE   = N              random N queries per program (every
+%                          query of a conformance_unsampled/1 program)
 %   CONFORMANCE_SEED     = N              seed the sampler (reproducible)
 %
 % Adding a target = implement ct_toolchain/2 + ct_build/4 + ct_run/5
@@ -42,6 +43,9 @@
 % ct_xfail does NOT swallow infrastructure failures:
 %   - ct_xfail/2 tolerates only a genuine query-result mismatch
 %     (and logs XPASS when the answer unexpectedly matches).
+%   - ct_xfail(Target, Program, wrong(Args)) tolerates a mismatch only of the
+%     queries whose argument is in the list Args; the program's other
+%     queries must match.
 %   - ct_xfail(Target, Program, timeout) tolerates only a timeout.
 %   - ct_xfail(Target, Program, build_error(unsupported_instruction(Op)))
 %     tolerates only a build error whose opcode is Op.
@@ -128,6 +132,8 @@ ct_default_target(elixir).
 %% clauses. Declare them dynamic so calls fail cleanly instead of
 %% raising existence_error when no entries remain.
 %% ct_xfail(Target, Program) — tolerate a query-result mismatch only.
+%% ct_xfail(Target, Program, wrong(Args)) — tolerate a mismatch of these
+%%   queries only: a query is named by its one argument.
 %% ct_xfail(Target, Program, timeout) — tolerate a timeout only.
 %% ct_xfail(Target, Program, build_error(unsupported_instruction(Op)))
 %%   — tolerate only a build error whose opcode is Op.
@@ -135,29 +141,36 @@ ct_default_target(elixir).
 :- dynamic ct_xfail/3.
 :- dynamic ct_skip/2.
 :- discontiguous ct_xfail/2.
+:- discontiguous ct_xfail/3.
 %% Set by the xfail-policy regression tests. Empty unless those tests
 %% are running; the harness hooks below only match ct_harness_probe.
 :- dynamic ct_probe_mode/1.
 %% Directories created by the real-adapter exit-status tests.
 :- dynamic ct_contract_dir/1.
 
-% arg_share / stale_arg — literal arg/3 lowers to `arg N, Src, Dest`.
+% arg_share / stale_arg / arg_live / arg_part — literal arg/3 lowers to `arg N, Src, Dest`.
 % The backends below do not translate that instruction yet, and only
 % that build error is an expected failure.
 % elixir: untranslated `arg` throws unsupported_instruction_tokens at build.
 ct_xfail(elixir, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(elixir, stale_arg, build_error(unsupported_instruction(arg))).
+ct_xfail(elixir, arg_live, build_error(unsupported_instruction(arg))).
+ct_xfail(elixir, arg_part, build_error(unsupported_instruction(arg))).
 % Scala: literal `arg 1, Y1, X5` has no parser clause. It used to
 % become Raw("arg 1 Y1 X5"), which the runtime fails. The build now
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode
 % is an expected failure.
 ct_xfail(scala, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(scala, stale_arg, build_error(unsupported_instruction(arg))).
+ct_xfail(scala, arg_live, build_error(unsupported_instruction(arg))).
+ct_xfail(scala, arg_part, build_error(unsupported_instruction(arg))).
 % wat: literal `arg N, Src, Dest` has no parser clause. The build
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode
 % is an expected failure.
 ct_xfail(wat, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(wat, stale_arg, build_error(unsupported_instruction(arg))).
+ct_xfail(wat, arg_live, build_error(unsupported_instruction(arg))).
+ct_xfail(wat, arg_part, build_error(unsupported_instruction(arg))).
 % findall_share: the collected V-V pair does not satisfy A == B,
 % and the alias-group pair does not either.
 ct_xfail(c, findall_share).
@@ -204,11 +217,6 @@ ct_xfail(haskell, share_eq).
 % false. That is a query mismatch, which is what ct_xfail/2 tolerates.
 % The runtime is left unchanged.
 %
-% arg_share: arg_share_ok/1([ok]) expected true, got false. The goal is
-% `X = f(Y), arg(1, X, A), A == Y`. The compiler log classified
-% arg_share_ok/1 as fact_only=false, first_arg=all_ground, and the
-% project was emit_mode=interpreter (interpreted=2, lowered=0).
-%
 % findall_fresh: findall_share_distinct/1([ok]) expected true, got
 % false. findall of the two review_two/2 answers must keep each pair
 % aliased and the two answers distinct (`P \== R`). findall_share's
@@ -217,11 +225,6 @@ ct_xfail(haskell, share_eq).
 %
 % nan_ident: cnan_ident/1([ok]) expected true, got false. The goal is
 % `X is nan, X == X`. Classified fact_only=false, first_arg=all_ground.
-ct_xfail(haskell, arg_share).
-% stale_arg: not run locally (no GHC). Haskell's Arg step compares a
-% bound Dest with == rather than unifying it, so bound_same may differ.
-% The entry only tolerates a wrong answer, never a crash.
-ct_xfail(haskell, stale_arg).
 ct_xfail(haskell, findall_fresh).
 ct_xfail(haskell, nan_ident).
 
@@ -418,6 +421,11 @@ ct_xfail(haskell, nan_ident).
 %     (Scala/R/Lua shape) unblocks all three builtins lowers; =/2 already
 %     delegated to step via emit_one_fs(builtin_call). No remaining
 %     fsharp / fsharp_functions ct_xfail or ct_skip.
+%   - arg_part: F#'s Arg step compares a bound result with the argument
+%     instead of unifying them (measured 2026-12-25, dotnet 8.0.134).
+%     run_wam_fsharp_tests.pl runs it.
+ct_xfail(fsharp, arg_part).
+ct_xfail(fsharp_functions, arg_part).
 
 %  ---------------------------------------------------------------
 %  Head-shape programs (wide / nested / emptylist, added 2026-08-06)
@@ -605,9 +613,16 @@ ct_skip(wat, findall_functor).
 % condition, at its top level or nested, cannot be kept local. The targets
 % with get_level/cut Yn must pass.
 ct_xfail(c, cond_cut).
-ct_xfail(scala, cond_cut).
-ct_xfail(elixir, cond_cut).
 ct_xfail(wat, cond_cut).
+ct_xfail(c, cond_cut_all).
+ct_xfail(wat, cond_cut_all).
+% goal_cut: the same mode gives a negation the clause's cut, so when it
+% fails, the goals before it and the next clause are lost too.
+ct_xfail(c, goal_cut).
+ct_xfail(wat, goal_cut).
+% wat: `!` drops every choice point, the caller's included, and a clause
+% `p(X, Y) :- X > 1, !, ...` whose test fails does not reach the next clause.
+ct_xfail(wat, cut_caller).
 % wat: findall/3 with a goal that calls a user predicate has no answers to
 % return, also `findall(X, p(X), L), L == [1, 2]` on its own (measured
 % 2026-12-24, before and after init_branch_vars/3).
@@ -615,14 +630,55 @@ ct_xfail(wat, findall_var).
 % elixir: fvr_ok(all) is false, also before init_branch_vars/3. branch_var
 % passes, so the fault is in findall/3.
 ct_xfail(elixir, findall_var).
-% elixir, haskell, scala: a plain `!` in a branch leaves the clause's other
-% clauses to be tried, so clc_ok(wrong) succeeds. The shared compiler emits
-% the same code for clause_cut as before init_branch_vars/3, so the fault is
-% each runtime's. Measured on main for elixir and haskell, in CI for scala
-% (2026-12-24). cond_cut still has to pass on haskell.
-ct_xfail(elixir, clause_cut).
-ct_xfail(haskell, clause_cut).
-ct_xfail(scala, clause_cut).
+
+% findall_live*, findall_result, sum_result (measured 2026-12-26, every query,
+% on main and with the template and result in Y registers). Each entry names
+% the queries that an older fault of the runtime makes wrong; the others must
+% be right. No query that was right on main is wrong now, but for wat `bare`.
+% c: begin_aggregate takes findall, bagof and setof only, so sum/1 fails.
+ct_xfail(c, findall_live_sum, wrong([all])).
+ct_xfail(c, sum_result, wrong([alias, share, empty, bound])).
+% scala: collects a list for every kind of aggregate, also sum/1.
+ct_xfail(scala, findall_live_sum, wrong([all])).
+ct_xfail(scala, sum_result, wrong([alias, share, empty, bound])).
+% r, r_functions: a variable left unbound in a compound findall answer cannot
+% be bound afterwards.
+ct_xfail(r, findall_live_new, wrong([all])).
+ct_xfail(r_functions, findall_live_new, wrong([all])).
+% python: sum/1 of no answers fails. go: sum/1 into a bound result fails.
+ct_xfail(python, sum_result, wrong([empty])).
+ct_xfail(go, sum_result, wrong([bound])).
+% rust (both machines): a bound result is compared with ==, not unified, so
+% findall(X, G, [Y, 2]) fails.
+ct_xfail(rust, findall_result, wrong([bound])).
+% fsharp, haskell: the result overwrites a bound term: a mismatch succeeds, and
+% a variable in the term stays unbound.
+ct_xfail(fsharp, findall_result, wrong([bound, mismatch])).
+ct_xfail(fsharp, sum_result, wrong([mismatch])).
+ct_xfail(fsharp_functions, findall_result, wrong([bound, mismatch])).
+ct_xfail(fsharp_functions, sum_result, wrong([mismatch])).
+ct_xfail(haskell, findall_result, wrong([bound, mismatch])).
+ct_xfail(haskell, sum_result, wrong([mismatch])).
+% elixir: a findall over a predicate with several clauses runs them in
+% parallel, and every clause but the first twice, so it answers [2, 2, 1] for
+% [1, 2]. With intra_query_parallel(false) all shapes are right but `empty`:
+% an aggregate whose goal has no answer skips the rest of its clause.
+ct_xfail(elixir, findall_live, wrong([all, head, head_bare])).
+ct_xfail(elixir, findall_live_new, wrong([all])).
+ct_xfail(elixir, findall_result, wrong([alias, share, empty, bound])).
+ct_xfail(elixir, sum_result, wrong([empty])).
+% wat: findall/3 is not implemented (`collect` binds the result to the sum, 0).
+% The queries that it answers as expected (all, alias) are right by chance. On
+% main the 0 went to an overwritten register, so the result stayed unbound and
+% `bare` and `wrong` could answer true.
+ct_xfail(wat, findall_live, wrong([bare, head, head_bare])).
+ct_xfail(wat, findall_result, wrong([share, empty, bound, mismatch])).
+ct_xfail(wat, sum_result, wrong([empty, mismatch])).
+% elixir: cond_cut_all ends in a state that is neither true nor false, cut or
+% no cut: where a nested disjunction or if-then-else ends at the same point as
+% the one around it, the generated code stops. A crash is not a wrong answer,
+% so it is a skip. test_wam_clause_cut_answers.pl asks the same question.
+ct_skip(elixir, cond_cut_all).
 
 % ============================================================
 % Toolchain probes
@@ -786,6 +842,26 @@ test(xfail_build_failure_is_hard, [cleanup(ct_probe_clear)]) :-
     ct_probe_begin(compile, expect_mismatch),
     ct_probe_failures(Compile),
     ct_probe_failure_kind(Compile, 'build failure').
+
+% wrong(Args) tolerates a mismatch of the queries it names, and nothing else.
+test(xfail_wrong_names_its_queries,
+     [setup(assertz(user:ct_xfail(ct_harness_probe, one_arg, wrong([old])))),
+      cleanup(retractall(user:ct_xfail(ct_harness_probe, one_arg, _)))]) :-
+    ct_class_tolerated(ct_harness_probe, one_arg, mismatch, query([old])),
+    \+ ct_class_tolerated(ct_harness_probe, one_arg, mismatch, query([new])),
+    \+ ct_class_tolerated(ct_harness_probe, one_arg, mismatch, query([old, x])),
+    \+ ( member(Class, [timeout, runner_crash, build_failure, missing_toolchain]),
+         ct_class_tolerated(ct_harness_probe, one_arg, Class, query([old])) ),
+    \+ ct_class_tolerated(ct_harness_probe, other, mismatch, query([old])),
+    ct_query_xfail(ct_harness_probe, one_arg, [old]),
+    \+ ct_query_xfail(ct_harness_probe, one_arg, [new]).
+
+% Each name in a wrong(Args) entry is a query of its program.
+test(xfail_wrong_queries_exist, Unknown == []) :-
+    findall(T/P/A,
+            ( ct_xfail(T, P, wrong(As)), member(A, As),
+              \+ conformance_query(P, _, [A], _) ),
+            Unknown).
 
 test(xfail_missing_toolchain_is_hard, [cleanup(ct_probe_clear)]) :-
     ct_probe_begin(missing_toolchain, expect_mismatch),
@@ -1148,12 +1224,12 @@ run_query(Target, Ctx, Program, q(K, A, Expected), In, Out) :-
     (   catch(ct_run(Target, Ctx, K, A, Got), E, ( Got = error(E), true ))
     ->  true ; Got = error(run_failed) ),
     (   Got == Expected
-    ->  (   ct_is_xfail(Target, Program)
+    ->  (   ct_query_xfail(Target, Program, A)
         ->  log_line(Target, Program, "XPASS ~w(~w) matched under xfail", [K, A])
         ;   true ),
         Out = In
     ;   ct_query_failure_class(Got, Class),
-        (   ct_class_tolerated(Target, Program, Class)
+        (   ct_class_tolerated(Target, Program, Class, query(A))
         ->  ct_log_tolerated_query(Target, Program, K, A, Expected, Got, Class),
             Out = In
         ;   ct_format_query_failure(Target, Program, K, A, Expected, Got, Class, F),
@@ -1167,18 +1243,30 @@ ct_is_xfail(Target, Program) :-
 ct_is_xfail(Target, Program) :-
     ct_xfail(Target, Program, _).
 
-%% ct_class_tolerated(+Target, +Program, +Class) is semidet.
+%% ct_query_xfail(+Target, +Program, +Args) is semidet.
+%  As ct_is_xfail/2, for one query: a wrong(_) entry counts only when it
+%  names the query.
+ct_query_xfail(Target, Program, _) :-
+    ct_xfail(Target, Program), !.
+ct_query_xfail(Target, Program, [Arg]) :-
+    ct_xfail(Target, Program, wrong(Args)),
+    memberchk(Arg, Args), !.
+ct_query_xfail(Target, Program, _) :-
+    ct_xfail(Target, Program, Kind),
+    Kind \= wrong(_), !.
+
 %% ct_class_tolerated(+Target, +Program, +Class, +Detail) is semidet.
 %  Class is mismatch | timeout | build_failure | missing_toolchain |
-%  runner_crash. A query mismatch needs ct_xfail/2. A timeout needs
-%  ct_xfail/3 with `timeout`. A build failure needs
+%  runner_crash. A query mismatch needs ct_xfail/2, or ct_xfail/3 with
+%  wrong(Args) that names the query. A timeout needs ct_xfail/3 with
+%  `timeout`. A build failure needs
 %  build_error(unsupported_instruction(Op)) and Detail's opcode must
-%  be Op. Detail is `no_detail` on the query path.
-ct_class_tolerated(Target, Program, Class) :-
-    ct_class_tolerated(Target, Program, Class, no_detail).
-
+%  be Op. Detail is query(Args) on the query path.
 ct_class_tolerated(Target, Program, mismatch, _) :-
     ct_xfail(Target, Program), !.
+ct_class_tolerated(Target, Program, mismatch, query([Arg])) :-
+    ct_xfail(Target, Program, wrong(Args)),
+    memberchk(Arg, Args), !.
 ct_class_tolerated(Target, Program, timeout, _) :-
     ct_xfail(Target, Program, timeout), !.
 ct_class_tolerated(Target, Program, build_failure, Detail) :-
@@ -1346,7 +1434,8 @@ log_line(Target, Program, Fmt, Args) :-
 
 sampled_queries(Program, Picked) :-
     findall(q(K, A, E), conformance_query(Program, K, A, E), Qs),
-    (   getenv('CONFORMANCE_SAMPLE', NS), atom_number(NS, N), integer(N), N >= 0
+    (   \+ conformance_unsampled(Program),
+        getenv('CONFORMANCE_SAMPLE', NS), atom_number(NS, N), integer(N), N >= 0
     ->  random_subset(Qs, N, Picked)
     ;   Picked = Qs ).
 
@@ -1655,9 +1744,10 @@ ct_build(elixir, Preds, Queries, elixir_ctx(Dir, Map)) :-
     synth_wrappers(Queries, WPreds, Map),
     maplist(strip_pred, Preds, BarePreds),
     append(WPreds, BarePreds, AllPreds),
-    ct_compile_preds_to_wam(AllPreds, [], PredWamPairs),
+    ct_compile_preds_to_wam(AllPreds, [ite_use_y_level(true)], PredWamPairs),
     write_wam_elixir_project(PredWamPairs,
-        [ module_name('wam_ct'), emit_mode(lowered), source_module(user) ], Dir),
+        [ module_name('wam_ct'), emit_mode(lowered), source_module(user),
+          ite_use_y_level(true) ], Dir),
     classic_elixir_driver(DriverSrc),
     directory_file_path(Dir, 'run_classic.exs', DriverDst),
     copy_file(DriverSrc, DriverDst).

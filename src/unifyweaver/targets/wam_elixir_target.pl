@@ -55,7 +55,7 @@
                 wam_recognise_instruction/2,
                 wam_text_to_items/2
               ]).
-:- use_module('../targets/wam_elixir_utils', [camel_case/2]).
+:- use_module('../targets/wam_elixir_utils', [camel_case/2, elixir_scope_cuts/4]).
 :- use_module('../core/recursive_kernel_detection',
               [detect_recursive_kernel/4, kernel_config/2]).
 :- use_module('wam_elixir_lowered_emitter', [lower_predicate_to_elixir/4]).
@@ -320,7 +320,7 @@ wam_elixir_case(unify_constant,
 wam_elixir_case(call,
 '      # Fast path: label pre-resolved at codegen to integer PC.
       {:call, target_pc, _n} when is_integer(target_pc) ->
-        %{state | pc: target_pc, cp: state.pc + 1}
+        %{state | pc: target_pc, cp: state.pc + 1, cut_point: state.choice_points}
       # Meta-call call/N — caught BEFORE label lookup so the
       # "call/N" string is dispatched as the meta-call, not
       # treated as a missing user predicate. The `n` field IS
@@ -340,13 +340,14 @@ wam_elixir_case(call,
       {:call, p, _n} when is_binary(p) ->
         case Map.get(state.labels, p) do
           nil -> :fail
-          target_pc -> %{state | pc: target_pc, cp: state.pc + 1}
+          target_pc ->
+            %{state | pc: target_pc, cp: state.pc + 1, cut_point: state.choice_points}
         end').
 
 wam_elixir_case(execute,
 '      # Fast path: label pre-resolved at codegen to integer PC.
       {:execute, target_pc} when is_integer(target_pc) ->
-        %{state | pc: target_pc}
+        %{state | pc: target_pc, cut_point: state.choice_points}
       # Tail-position meta-call call/N. Total arity comes from
       # the op-name suffix (Execute carries no arity field).
       # Integer.parse/1 instead of String.to_integer/1 so a
@@ -366,7 +367,7 @@ wam_elixir_case(execute,
       {:execute, p} when is_binary(p) ->
         case Map.get(state.labels, p) do
           nil -> :fail
-          target_pc -> %{state | pc: target_pc}
+          target_pc -> %{state | pc: target_pc, cut_point: state.choice_points}
         end').
 
 wam_elixir_case(proceed,
@@ -378,7 +379,8 @@ wam_elixir_case(allocate,
         # Save caller\'s Y-regs in the new env so the callee can freely
         # use Y-reg slots (ids 201-299) without clobbering the caller.
         # Y-regs live in their own state field, so swap is O(1).
-        new_env = %{cp: state.cp, y_regs_saved: state.y_regs}
+        # The env also keeps the clause\'s cut barrier (see `cut_to_clause/1`).
+        new_env = %{cp: state.cp, y_regs_saved: state.y_regs, cut_point: state.cut_point}
         %{state | stack: [new_env | state.stack], y_regs: %{}, pc: state.pc + 1}').
 
 wam_elixir_case(deallocate,
@@ -405,6 +407,13 @@ wam_elixir_case(cut_ite,
           [_guard | rest] -> %{state | choice_points: rest, pc: state.pc + 1}
           [] -> %{state | pc: state.pc + 1}
         end').
+
+% The commit of the construct whose try_me_else has this target (see
+% elixir_scope_cuts/4).
+wam_elixir_case(cut_to_guard,
+'      {:cut_to_guard, target, keep} ->
+        target = if is_integer(target), do: target, else: resolve_label(state, target)
+        state |> cut_to_guard(target, keep) |> Map.put(:pc, state.pc + 1)').
 
 wam_elixir_case(jump,
 '      {:jump, target} when is_integer(target) ->
@@ -507,7 +516,53 @@ compile_run_loop_to_elixir(Code) :-
 
 compile_backtrack_to_elixir(Code) :-
     format(string(Code),
-'  @doc "Restore from most recent choice point"
+'  @doc """
+  `!`: drop the choice points pushed since the clause\'s predicate was
+  entered, its own next clauses included. The barrier is in the clause\'s
+  env frame; the compiler gives every clause with a cut one.
+
+  An aggregate frame above the barrier means that the cut is written inside
+  a findall/3 goal of this clause. It is local to that goal, and the frame
+  has to stay for the aggregate to finish.
+
+  The barrier is counted, not restored: a list saved earlier can hold an
+  aggregate frame without the answers collected since.
+  """
+  def cut_to_clause(state) do
+    barrier =
+      case Enum.find(state.stack, &is_map/1) do
+        %{cut_point: saved} -> saved
+        _ -> state.cut_point
+      end
+
+    excess = length(state.choice_points) - length(barrier)
+    %{state | choice_points: drop_choice_points(state.choice_points, excess)}
+  end
+
+  defp drop_choice_points([cp | rest], n) when n > 0 and not is_map_key(cp, :agg_type),
+    do: drop_choice_points(rest, n - 1)
+  defp drop_choice_points(cps, _n), do: cps
+
+  @doc """
+  The commit of an if-then-else, a negation or once/1: drop the choice point
+  its try_me_else pushed and all newer ones. With `keep`, for a cut inside a
+  condition, that choice point itself stays. It is named by `guard` in
+  lowered code and by its target pc in the interpreter.
+  """
+  def cut_to_guard(state, guard, keep) do
+    case find_guard(state.choice_points, guard) do
+      nil -> raise "cut: the choice point of #{inspect(guard)} is gone before its commit"
+      [_ | rest] when not keep -> %{state | choice_points: rest}
+      cps -> %{state | choice_points: cps}
+    end
+  end
+
+  defp find_guard([], _guard), do: nil
+  defp find_guard([%{guard: guard} | _] = cps, guard), do: cps
+  defp find_guard([%{pc: guard} | _] = cps, guard), do: cps
+  defp find_guard([_ | rest], guard), do: find_guard(rest, guard)
+
+  @doc "Restore from most recent choice point"
   def backtrack(state) do
     case state.choice_points do
       [] -> :fail
@@ -556,6 +611,9 @@ compile_backtrack_to_elixir(Code) :-
     |> Map.put(:trail, cp.trail)
     |> Map.put(:trail_len, cp.trail_len)
     |> Map.put(:choice_points, rest)
+    # For the choice point of a clause, `rest` is what there was when the
+    # predicate was entered: the barrier that the next clause has to save.
+    |> Map.put(:cut_point, rest)
 
     cond do
       is_function(cp.pc) ->
@@ -584,55 +642,19 @@ compile_backtrack_to_elixir(Code) :-
           {:return, result} -> result
         end
 
-      match?({:agg_next_group, _, _, _, _}, cp.pc) ->
-        {:agg_next_group, remaining, witness_regs, result_reg, agg_type} = cp.pc
-        [{wvals, vals} | more] = remaining
-        # Bind this groups result + witnesses, push CP for more.
-        result_val =
-          case agg_type do
-            :setof -> vals |> Enum.sort(&standard_term_compare/2) |> Enum.uniq()
-            _ -> vals
-          end
-        regs2 =
-          case Map.get(state.regs, result_reg) do
-            {:unbound, id} ->
-              state.regs |> Map.put(id, result_val) |> Map.put(result_reg, result_val)
-            _ ->
-              Map.put(state.regs, result_reg, result_val)
-          end
-        y_regs2 =
-          Enum.zip(witness_regs, wvals)
-          |> Enum.reduce(state.y_regs, fn {wr, wv}, acc ->
-            if is_integer(wr) and wr >= 201 and wr < 300 do
-              case Map.get(acc, wr) do
-                {:unbound, id} -> acc |> Map.put(id, wv) |> Map.put(wr, wv)
-                _ -> Map.put(acc, wr, wv)
-              end
-            else
-              acc
-            end
-          end)
-        regs2 =
-          Enum.zip(witness_regs, wvals)
-          |> Enum.reduce(regs2, fn {wr, wv}, acc ->
-            if is_integer(wr) and wr >= 201 and wr < 300 do
-              acc
-            else
-              case Map.get(acc, wr) do
-                {:unbound, id} -> acc |> Map.put(id, wv) |> Map.put(wr, wv)
-                _ -> Map.put(acc, wr, wv)
-              end
-            end
-          end)
-        state = %{state | regs: regs2, y_regs: y_regs2}
+      match?({:agg_next_group, _, _}, cp.pc) ->
+        {:agg_next_group, remaining, outputs} = cp.pc
+        [group | more] = remaining
+        # The snapshot is the state from before the first group was bound.
         state =
           if more != [] do
-            next_cp = %{cp | pc: {:agg_next_group, more, witness_regs, result_reg, agg_type}}
+            next_cp = %{cp | pc: {:agg_next_group, more, outputs}}
             %{state | choice_points: [next_cp | rest]}
           else
             state
           end
         try do
+          state = bind_aggregate_outputs(state, outputs, group)
           state.cp.(state)
         catch
           {:fail, thrown_state} -> backtrack(thrown_state)
@@ -1118,9 +1140,31 @@ compile_utility_helpers_to_elixir(Code) :-
             end
           _ -> :fail
         end
-      true -> :fail
+      # An aggregate hands back lists and {:struct, f, args} tuples, not
+      # heap cells. They unify with a heap term argument by argument.
+      true ->
+        case {compound_view(state, v1), compound_view(state, v2)} do
+          {{fn1, args1}, {fn2, args2}} ->
+            if fn1 == fn2 or step_get_structure_matches?({:str, fn1}, fn2) do
+              unify_arg_list(state, args1, args2)
+            else
+              :fail
+            end
+          _ -> :fail
+        end
     end
   end
+
+  defp compound_view(_state, [h | t]), do: {"[|]/2", [h, t]}
+  defp compound_view(_state, {:struct, functor, args}), do: {functor, args}
+  defp compound_view(state, {:ref, addr}) do
+    case Map.get(state.heap, addr) do
+      {:str, functor} ->
+        {functor, heap_slice(state, addr + 1, parse_functor_arity(functor))}
+      _ -> nil
+    end
+  end
+  defp compound_view(_state, _), do: nil
 
   # Walk two arg lists pairwise, threading state. Each arg is derefd
   # against the LATEST state so bindings made by earlier unifies are
@@ -1760,31 +1804,8 @@ compile_utility_helpers_to_elixir(Code) :-
           :fail -> :fail
         end
       {"!/0", 0} ->
-        # Cut: truncate choice_points back to the barrier set at
-        # predicate entry (saved by `allocate` into state.cut_point).
-        # Preserves caller CPs while clearing CPs pushed inside this
-        # clause body.
-        #
-        # Aggregate frames between the current top and cut_point are
-        # PRESERVED as additional cut barriers. Without this, cut
-        # inside a findall body (or in a sub-predicate called from
-        # findall after deallocate restores cut_point to the outer
-        # level) removes the agg frame, causing end_aggregates throw
-        # fail to propagate without finalisation. Closes proposal
-        # section 6 risk 3 — cut x findall interaction.
         new_pc = if is_integer(state.pc), do: state.pc + 1, else: state.pc
-        cut_target_len = length(state.cut_point)
-        current_len = length(state.choice_points)
-        new_cps =
-          if current_len <= cut_target_len do
-            state.choice_points
-          else
-            above_cut_count = current_len - cut_target_len
-            above_cut = Enum.take(state.choice_points, above_cut_count)
-            preserved_aggs = Enum.filter(above_cut, &Map.has_key?(&1, :agg_type))
-            preserved_aggs ++ state.cut_point
-          end
-        %{state | choice_points: new_cps, pc: new_pc}
+        %{cut_to_clause(state) | pc: new_pc}
       {"call/" <> _, n} ->
         # call/N meta-call. Lowered-mode dispatch arrives here via
         # WamDispatcher.call("call/N", state) -> execute_builtin/3
@@ -3247,6 +3268,8 @@ compile_aggregate_helpers_to_elixir(Code) :-
   defp args_list_lt(_, _), do: true
 
   def finalise_aggregate(state, agg_cp, rest_cps, agg_type) do
+    # The frame is off the stack from here on, also when the aggregate fails.
+    state = restore_aggregate_snapshot(state, agg_cp, rest_cps)
     accum_rev = Enum.reverse(agg_cp.agg_accum)
     witness_regs = Map.get(agg_cp, :agg_witness_regs, [])
     meta_witness_refs = Map.get(agg_cp, :meta_witness_refs, [])
@@ -3259,10 +3282,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
       if accum_rev == [], do: throw({:fail, state})
       groups = group_by_witness(accum_rev, witness_accum_rev, agg_type)
       if groups == [], do: throw({:fail, state})
-      [{first_wvals, first_vals} | remaining] = groups
-      finalise_witness_group(state, agg_cp, rest_cps, agg_type,
-                             first_wvals, first_vals, remaining,
-                             witness_regs)
+      finalise_witness_group(state, agg_cp, groups)
     else
       result =
         case agg_type do
@@ -3286,37 +3306,8 @@ compile_aggregate_helpers_to_elixir(Code) :-
           :min ->
             if accum_rev == [], do: throw({:fail, state}), else: Enum.min(accum_rev)
         end
-      # Bind the result. Meta-call path stores result ref in the CP
-      # (agg_result_reg == -1); inline path uses a register index.
-      meta_result_ref = Map.get(agg_cp, :meta_result_ref)
-      bound_regs =
-        if meta_result_ref != nil and agg_cp.agg_result_reg == -1 do
-          case meta_result_ref do
-            {:unbound, id} ->
-              agg_cp.regs |> Map.put(id, result)
-            _ ->
-              agg_cp.regs
-          end
-        else
-          case Map.get(agg_cp.regs, agg_cp.agg_result_reg) do
-            {:unbound, id} ->
-              agg_cp.regs
-              |> Map.put(id, result)
-              |> Map.put(agg_cp.agg_result_reg, result)
-            _ ->
-              Map.put(agg_cp.regs, agg_cp.agg_result_reg, result)
-          end
-        end
-      restored = %{state |
-        regs: bound_regs,
-        heap: agg_cp.heap,
-        heap_len: agg_cp.heap_len,
-        trail: agg_cp.trail,
-        trail_len: agg_cp.trail_len,
-        stack: agg_cp.stack,
-        cp: agg_cp.cp,
-        choice_points: rest_cps
-      }
+      restored =
+        bind_aggregate_outputs(state, aggregate_outputs(agg_cp, []), {[], result})
     # No env-frame pop here. The pop logic from #1661 (which
     # simulated deallocate to handle the case where end_aggregates
     # throw fail bypassed the predicates deallocate) is no longer
@@ -3365,28 +3356,14 @@ compile_aggregate_helpers_to_elixir(Code) :-
     grouped
   end
 
-  # Bind the first witness group result + witness regs, then push
-  # an iterator CP for remaining groups if any exist.
-  defp finalise_witness_group(state, agg_cp, rest_cps, agg_type,
-                              wvals, vals, remaining, witness_regs) do
-    bound_regs = bind_result_to_regs(agg_cp, vals)
-    bound_regs = bind_witness_to_regs(bound_regs, agg_cp, witness_regs, wvals)
-    restored = %{state |
-      regs: bound_regs,
-      y_regs: bind_witness_to_y_regs(agg_cp, state.y_regs, witness_regs, wvals),
-      heap: agg_cp.heap,
-      heap_len: agg_cp.heap_len,
-      trail: agg_cp.trail,
-      trail_len: agg_cp.trail_len,
-      stack: agg_cp.stack,
-      cp: agg_cp.cp,
-      choice_points: rest_cps
-    }
+  # Bind the first group and leave a choice point for the others. The
+  # choice point holds the state from before any group is bound.
+  defp finalise_witness_group(restored, agg_cp, [group | remaining]) do
+    outputs = aggregate_outputs(agg_cp, Map.get(agg_cp, :agg_witness_regs, []))
     restored =
       if remaining != [] do
         iter_cp = %{
-          pc: {:agg_next_group, remaining, witness_regs,
-               agg_cp.agg_result_reg, agg_type},
+          pc: {:agg_next_group, remaining, outputs},
           regs: restored.regs,
           y_regs: restored.y_regs,
           heap: restored.heap,
@@ -3400,45 +3377,49 @@ compile_aggregate_helpers_to_elixir(Code) :-
       else
         restored
       end
+    restored = bind_aggregate_outputs(restored, outputs, group)
     restored.cp.(restored)
   end
 
-  defp bind_result_to_regs(agg_cp, result) do
-    case Map.get(agg_cp.regs, agg_cp.agg_result_reg) do
-      {:unbound, id} ->
-        agg_cp.regs
-        |> Map.put(id, result)
-        |> Map.put(agg_cp.agg_result_reg, result)
-      _ ->
-        Map.put(agg_cp.regs, agg_cp.agg_result_reg, result)
-    end
+  defp restore_aggregate_snapshot(state, agg_cp, rest_cps) do
+    %{state |
+      regs: agg_cp.regs,
+      y_regs: Map.get(agg_cp, :y_regs, %{}),
+      heap: agg_cp.heap,
+      heap_len: agg_cp.heap_len,
+      trail: agg_cp.trail,
+      trail_len: agg_cp.trail_len,
+      stack: agg_cp.stack,
+      cp: agg_cp.cp,
+      choice_points: rest_cps
+    }
   end
 
-  defp bind_witness_to_regs(regs, agg_cp, witness_regs, wvals) do
-    Enum.zip(witness_regs, wvals)
-    |> Enum.reduce(regs, fn {wr, wv}, acc ->
-      if is_integer(wr) and wr >= 201 and wr < 300 do
-        acc
-      else
-        case Map.get(agg_cp.regs, wr) do
-          {:unbound, id} -> acc |> Map.put(id, wv) |> Map.put(wr, wv)
-          _ -> Map.put(acc, wr, wv)
-        end
-      end
-    end)
+  # Where the witnesses and the result of an aggregate go: registers for an
+  # inlined one, the variables themselves for a meta-called one
+  # (agg_result_reg == -1).
+  defp aggregate_outputs(%{agg_result_reg: -1} = agg_cp, _witness_regs) do
+    {Map.get(agg_cp, :meta_witness_refs, []), Map.get(agg_cp, :meta_result_ref)}
+  end
+  defp aggregate_outputs(agg_cp, witness_regs) do
+    {Enum.map(witness_regs, &({:reg, &1})), {:reg, agg_cp.agg_result_reg}}
   end
 
-  defp bind_witness_to_y_regs(agg_cp, _current_y_regs, witness_regs, wvals) do
-    saved_y = Map.get(agg_cp, :y_regs, %{})
-    Enum.zip(witness_regs, wvals)
-    |> Enum.reduce(saved_y, fn {wr, wv}, acc ->
-      if is_integer(wr) and wr >= 201 and wr < 300 do
-        case Map.get(saved_y, wr) do
-          {:unbound, id} -> acc |> Map.put(id, wv) |> Map.put(wr, wv)
-          _ -> Map.put(acc, wr, wv)
+  # Unify the outputs with one group of answers. An output that is bound
+  # already, or shared with another variable, is treated as in any other
+  # goal; a mismatch fails, and the next group or an older choice point
+  # goes on.
+  defp bind_aggregate_outputs(state, {witnesses, result}, {wvals, vals}) do
+    Enum.zip([result | witnesses], [vals | wvals])
+    |> Enum.reduce(state, fn {output, value}, st ->
+      term =
+        case output do
+          {:reg, reg} -> get_reg(st, reg)
+          _ -> output
         end
-      else
-        acc
+      case unify(st, term, value) do
+        {:ok, st1} -> st1
+        :fail -> throw({:fail, st})
       end
     end)
   end', []).
@@ -3474,11 +3455,10 @@ compile_wam_runtime_to_elixir(Options, Code) :-
               # next_solution/1 can rematerialise output regs on every
               # solution (A-regs get clobbered as scratch during clauses).
               arg_vars: [],
-              # cut_point is the choice_points snapshot to restore on `!`.
-              # Saved to the env frame by `allocate`; restored by
-              # `deallocate`. A cut truncates state.choice_points back to
-              # this snapshot — clearing CPs pushed inside the current
-              # predicate body without touching the caller\'s CPs.
+              # cut_point is the choice_points list as it was when the
+              # latest predicate was entered, before that predicate pushed
+              # one for its own next clause. `allocate` saves it to the env
+              # frame, where `!` reads it (see cut_to_clause/1).
               cut_point: [],
               # parallel_depth counts how many Tier-2 parallel fan-outs
               # are currently active on this branch of the search. The
@@ -5464,6 +5444,8 @@ wam_item_parts(retry(L), ["retry", L]).
 wam_item_parts(trust(L), ["trust", L]).
 wam_item_parts(jump(L), ["jump", L]).
 wam_item_parts(cut_ite, ["cut_ite"]).
+wam_item_parts(cut_to_guard(L), ["cut_to_guard", L]).
+wam_item_parts(cut_above_guard(L), ["cut_above_guard", L]).
 wam_item_parts(begin_aggregate(K, V, R), ["begin_aggregate", K, V, R]).
 wam_item_parts(begin_aggregate(K, V, R, W), ["begin_aggregate", K, V, R, W]).
 wam_item_parts(end_aggregate(R), ["end_aggregate", R]).
@@ -5592,6 +5574,15 @@ wam_line_to_elixir_instr(["allocate"], _, '{:allocate, 0}').
 % never commit and execution always backtracked into the else branch
 % (wrong SUCCESS for then-branch failures - the M144 bug class).
 wam_line_to_elixir_instr(["cut_ite"], _, ':cut_ite').
+wam_line_to_elixir_instr([Op, L], LabelsList, Instr) :-
+    ( Op == "cut_to_guard" -> Keep = false ; Op == "cut_above_guard", Keep = true ),
+    !,
+    clean_comma(L, CL),
+    resolve_label(CL, LabelsList, R),
+    (   integer(R)
+    ->  format(string(Instr), '{:cut_to_guard, ~w, ~w}', [R, Keep])
+    ;   format(string(Instr), '{:cut_to_guard, "~w", ~w}', [R, Keep])
+    ).
 wam_line_to_elixir_instr(["jump", L], LabelsList, Instr) :-
     clean_comma(L, CL),
     resolve_label(CL, LabelsList, R),
@@ -6843,7 +6834,7 @@ do_write_wam_elixir_project(Predicates, Options, ProjectDir,
                                     WamCode, IsoWamCode),
             % Elixir has no try/retry/trust: multi-clause switch keys
             % fall through to the try_me_else chain instead.
-            wam_target:wam_drop_switch_dispatch(IsoWamCode, RewrittenWamCode),
+            wam_target:wam_drop_switch_dispatch(IsoWamCode, ChainWamCode),
             (   (   option(kernel_dispatch(true), Options),
                     Mode == lowered,
                     detect_kernel_for_predicate(Pred, Arity, Kernel)
@@ -6851,8 +6842,10 @@ do_write_wam_elixir_project(Predicates, Options, ProjectDir,
                                                 Kernel, PredCode)
                 ;   (   Mode == lowered
                     ->  lower_predicate_to_elixir(Pred/Arity,
-                            RewrittenWamCode, Options, PredCode)
-                    ;   elixir_interpreter_wam_code(RewrittenWamCode, IrMode,
+                            ChainWamCode, Options, PredCode)
+                    ;   % lower_predicate_to_elixir/4 does this itself
+                        elixir_scope_cuts(Pred/Arity, ChainWamCode, Options, RewrittenWamCode),
+                        elixir_interpreter_wam_code(RewrittenWamCode, IrMode,
                             InterpreterWamCode),
                         compile_wam_predicate_to_elixir(Pred/Arity,
                             InterpreterWamCode, Options, PredCode)

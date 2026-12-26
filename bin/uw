@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2025 John William Creighton (@s243a)
+#
+# Optional thin wrapper for packaged / out-of-tree UnifyWeaver use.
+# Does NOT replace checkout workflows, console launchers, or init.pl.
+# Does NOT source a consumer project's .unifyweaver.conf (legacy helper treats it as shell).
+set -euo pipefail
+
+uw_die() {
+  printf 'error: %s\n' "$*" >&2
+  exit 1
+}
+
+uw_die_swipl() {
+  printf 'error: %s\n' "$*" >&2
+  exit 2
+}
+
+# Resolve package root from this shim (bin/ -> root), unless UNIFYWEAVER_ROOT is set.
+if [[ -n "${UNIFYWEAVER_ROOT:-}" ]]; then
+  ROOT="${UNIFYWEAVER_ROOT}"
+else
+  SELF="${BASH_SOURCE[0]}"
+  while [[ -L "$SELF" ]]; do
+    DIR="$(cd -- "$(dirname -- "$SELF")" && pwd)"
+    SELF="$(readlink -- "$SELF")"
+    [[ "$SELF" == /* ]] || SELF="$DIR/$SELF"
+  done
+  BIN_DIR="$(cd -- "$(dirname -- "$SELF")" && pwd)"
+  ROOT="$(cd -- "$BIN_DIR/.." && pwd)"
+fi
+
+export UNIFYWEAVER_ROOT="$ROOT"
+
+ENTRY="$ROOT/src/unifyweaver/cli/uw_main.pl"
+if [[ ! -f "$ENTRY" ]]; then
+  uw_die "CLI entry not found at $ENTRY (is UNIFYWEAVER_ROOT set correctly?)"
+fi
+if [[ ! -f "$ROOT/init.pl" ]]; then
+  uw_die "init.pl missing under package root: $ROOT"
+fi
+
+# SWI discovery: honor SWIPL_CMD; invalid explicit override is an error (no silent fallback).
+# Do not source .unifyweaver.conf. No downloads or installs.
+SWIPL_SOURCE=""
+if [[ -n "${SWIPL_CMD:-}" ]]; then
+  if [[ ! -f "$SWIPL_CMD" ]]; then
+    uw_die_swipl "SWIPL_CMD is set but is not an existing file: $SWIPL_CMD"
+  fi
+  if [[ ! -x "$SWIPL_CMD" ]]; then
+    uw_die_swipl "SWIPL_CMD is set but not executable: $SWIPL_CMD"
+  fi
+  SWIPL="$SWIPL_CMD"
+  SWIPL_SOURCE="SWIPL_CMD"
+else
+  if ! command -v swipl >/dev/null 2>&1; then
+    uw_die_swipl "SWI-Prolog (swipl) not found on PATH. Install SWI-Prolog 9.x, or set SWIPL_CMD to an absolute swipl path."
+  fi
+  SWIPL="$(command -v swipl)"
+  SWIPL_SOURCE="PATH"
+fi
+
+export UW_RESOLVED_SWIPL="$SWIPL"
+export UW_SWIPL_SOURCE="$SWIPL_SOURCE"
+
+# Fixed Prolog entry; pass user inputs as argv after -- (not interpolated -g text).
+# -q keeps interactive init.pl banner off this path (we never load init.pl here).
+exec "$SWIPL" -q -s "$ENTRY" -- "$@"

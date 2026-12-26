@@ -2103,27 +2103,15 @@ impl CellMachine {
         self.atomic_name(a).cmp(self.atomic_name(b))
     }
 
-    /// Whether the list at `d` (a `LIS`) ends in `[]`.
-    fn is_proper_list(&self, mut d: Cell) -> bool {
-        loop {
-            match d.tag() {
-                Tag::Lis => d = self.deref(self.read(d.addr() + 1)),
-                _ => return d == nil(),
-            }
-        }
-    }
-
     pub fn compare_std(&self, a: Cell, b: Cell) -> Ordering {
         self.compare_order::<false>(a, b)
     }
 
     /// SWI-Prolog's standard order, for the cell-only builtins that follow
     /// SWI-Prolog (setof/3, bagof/3). It differs from `compare_std` in the
-    /// numbers (exact integers, NaN, signed zero), in `[]` (before every
-    /// other atom) and in a proper list against another compound of arity 2,
-    /// which `compare_std` calls Equal.
-    /// `compare_std` keeps today's order, which sort/2, msort/2 and the rest
-    /// reproduce.
+    /// numbers (exact integers, NaN, signed zero) and in `[]` (before every
+    /// other atom); there `compare_std` keeps today's order, which sort/2,
+    /// msort/2, compare/3 and the rest share with the `Value` machine.
     pub fn compare_exact(&self, a: Cell, b: Cell) -> Ordering {
         self.compare_order::<true>(a, b)
     }
@@ -2298,11 +2286,11 @@ impl CellMachine {
                     }
                     Ordering::Equal
                 }
-                (Tag::Lis, Tag::Str) | (Tag::Str, Tag::Lis) if EXACT => {
+                (Tag::Lis, Tag::Str) | (Tag::Str, Tag::Lis) => {
                     // A list is the compound '[|]'(Head, Tail), as in
                     // SWI-Prolog: arity, then name, then the arguments.
-                    // Equal here (`list_vs_str`) would let setof/3 drop an
-                    // answer and bagof/3 split a group. A STR is never a cons
+                    // Equal here would let sort/2 and setof/3 drop an answer
+                    // and bagof/3 split a group. A STR is never a cons
                     // (`mk_str`); if one were, its arguments would decide.
                     let view = |d: Cell| {
                         if d.tag() == Tag::Lis {
@@ -2322,28 +2310,8 @@ impl CellMachine {
                     }
                     o
                 }
-                (Tag::Lis, Tag::Str) => self.list_vs_str(da, db),
-                (Tag::Str, Tag::Lis) => self.list_vs_str(db, da).reverse(),
                 _ => Ordering::Equal,
             },
-        }
-    }
-
-    /// `LIS` vs a non-cons `STR` (§7.2): arity n != 2 compares 2 with n; arity
-    /// 2 is Equal for a proper list (today a `Value::List`) and compares
-    /// `"[|]"` with the functor name for a partial list (today a rebuilt
-    /// `"[|]/2"` structure). `compare_exact` orders this pair in
-    /// `compare_step`.
-    fn list_vs_str(&self, lis: Cell, s: Cell) -> Ordering {
-        let f = self.raw(s.addr()).fun_id();
-        let n = f.arity();
-        if n != 2 {
-            return 2u32.cmp(&n);
-        }
-        if self.is_proper_list(lis) {
-            Ordering::Equal
-        } else {
-            "[|]".cmp(f.name_text())
         }
     }
 

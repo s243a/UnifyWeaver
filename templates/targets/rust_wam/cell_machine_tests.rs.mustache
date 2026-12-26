@@ -1336,11 +1336,10 @@ fn compare_exact_orders_nan_signed_zero_and_infinities() {
     assert_eq!(m.compare_std(nz, pz), Equal);
 }
 
-/// `compare_exact` orders a list among the compounds of arity 2 by its
+/// Both comparators order a list among the compounds of arity 2 by its
 /// functor name `"[|]"`, whatever its elements, as SWI-Prolog does.
-/// `compare_std` keeps today's Equal for a proper list.
 #[test]
-fn compare_exact_orders_lists_among_compounds() {
+fn compare_orders_lists_among_compounds() {
     use std::cmp::Ordering::*;
     let mut m = CellMachine::new();
     let f = |n: &str, a: u32| FunctorId::new(intern_atom(n), a);
@@ -1361,11 +1360,9 @@ fn compare_exact_orders_lists_among_compounds() {
     for (i, &a) in want.iter().enumerate() {
         for (j, &b) in want.iter().enumerate() {
             assert_eq!(m.compare_exact(a, b), i.cmp(&j), "compare_exact({}, {})", i, j);
+            assert_eq!(m.compare_std(a, b), i.cmp(&j), "compare_std({}, {})", i, j);
         }
     }
-    // compare_std is unchanged: a proper list Equal to any arity-2 compound
-    assert_eq!(m.compare_std(l1, h), Equal);
-    assert_eq!(m.compare_std(caps, l2), Equal);
     // no constructor makes a STR of a cons functor (mk_str gives a LIS) ...
     let cons = m.mk_str(f("[|]", 2), &[one, nil()]);
     assert_eq!((cons.tag(), m.compare_exact(cons, l1)), (Tag::Lis, Equal));

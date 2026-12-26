@@ -19,6 +19,7 @@
 :- use_module(library(debug)).
 :- use_module('../template_system').
 :- use_module('../constraint_analyzer').
+:- use_module('../target_registry', [ensure_target_for_hooks/1]).
 :- use_module('call_graph').
 :- use_module('scc_detection').
 
@@ -126,6 +127,7 @@ compile_mutual_recursion(Predicates, Options, Code) :-
     ;   Target = bash
     ),
     debug(recursion_compile, 'Target: ~w', [Target]),
+    ensure_target_for_hooks(Target),
 
     % Generate code for the group
     (   compile_mutual_pattern(Target, Predicates, MemoEnabled, MemoStrategy, Code) ->

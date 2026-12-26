@@ -91,13 +91,27 @@
 :- dynamic order_independent/1.
 :- dynamic parallel_safe/1.
 
-%% Multifile hooks for target-specific rendering
+% Lazy-load target modules so multifile rendering hooks are registered when
+% compile_expression/6 (and siblings) are used without going through
+% recursive_compiler dispatch. Uses ensure_target_for_hooks/1 so an
+% unregistered extension target with already-loaded render_* hooks still works.
+:- use_module(target_registry, [ensure_target_for_hooks/1]).
+
+%% Multifile (+ dynamic) hooks for target-specific rendering.
+%% dynamic allows extension modules / tests to assertz clauses for
+%% unregistered targets (see target_registry:ensure_target_for_hooks/1).
 :- multifile render_output_goal/6.      % +Target, +Goal, +VarMap, -Line, -VarName, -VarMapOut
+:- dynamic render_output_goal/6.
 :- multifile render_guard_condition/4.  % +Target, +Goal, +VarMap, -CondStr
+:- dynamic render_guard_condition/4.
 :- multifile render_branch_value/4.     % +Target, +Branch, +VarMap, -ExprStr
+:- dynamic render_branch_value/4.
 :- multifile render_assignment/5.       % +Target, +VarName, +ExprStr, +Indent, -Line
+:- dynamic render_assignment/5.
 :- multifile render_return/4.           % +Target, +VarNames, +Indent, -Line
+:- dynamic render_return/4.
 :- multifile render_ite_block/7.        % +Target, +Cond, +ThenLines, +ElseLines, +Indent, +ReturnVars, -Lines
+:- dynamic render_ite_block/7.
 
 :- use_module(library(lists)).
 :- use_module(purity_certificate).
@@ -812,6 +826,7 @@ compile_multi_clause([Head-Body|Rest], VarMap, Strategy, [Branch|RestBranches]) 
 %  The recursive entry point. Classifies a single goal and dispatches
 %  to target-specific rendering via multifile hooks.
 compile_expression(Target, Goal, VarMap, Code, OutputVars, VarMapOut) :-
+    ensure_target_for_hooks(Target),
     %% Strip module qualification
     (Goal = _Module:InnerGoal -> G = InnerGoal ; G = Goal),
     compile_expression_(Target, G, VarMap, Code, OutputVars, VarMapOut).
@@ -863,6 +878,7 @@ compile_expression_(_Target, _Goal, VarMap, "", [], VarMap).
 %% compile_branch(+Target, +Branch, +VarMap, -Lines, -OutputVars, -VarMapOut)
 %  Compile a branch body (Then or Else) through the full pipeline.
 compile_branch(Target, Branch, VarMap, Lines, OutputVars, VarMapOut) :-
+    ensure_target_for_hooks(Target),
     normalize_goals(Branch, Goals),
     Goals \= [],
     classify_goal_sequence(Goals, VarMap, ClassifiedGoals),
@@ -871,6 +887,7 @@ compile_branch(Target, Branch, VarMap, Lines, OutputVars, VarMapOut) :-
     compile_classified_sequence(Target, ClassifiedGoals, VarMap, Lines, VarMapOut),
     collect_classified_output_vars(ClassifiedGoals, VarMapOut, OutputVars).
 compile_branch(Target, Branch, VarMap, [ExprStr], [ExprStr], VarMap) :-
+    ensure_target_for_hooks(Target),
     render_branch_value(Target, Branch, VarMap, ExprStr),
     !.
 compile_branch(_Target, _Branch, VarMap, [], [], VarMap).
@@ -879,6 +896,7 @@ compile_branch(_Target, _Branch, VarMap, [], [], VarMap).
 %  Render a sequence of classified goals via target hooks.
 compile_classified_sequence(_Target, [], VarMap, [], VarMap).
 compile_classified_sequence(Target, [Classified|Rest], VarMap, Lines, VarMapOut) :-
+    ensure_target_for_hooks(Target),
     compile_classified_goal(Target, Classified, VarMap, MidLines, VarMap1),
     compile_classified_sequence(Target, Rest, VarMap1, RestLines, VarMapOut),
     append(MidLines, RestLines, Lines).

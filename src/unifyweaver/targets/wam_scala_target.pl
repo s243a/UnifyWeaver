@@ -411,6 +411,12 @@ wam_parts_to_scala(["switch_on_constant_a2_fallthrough" | Cases], Lit) :-
 
 % --- ITE soft cut ---
 wam_parts_to_scala(["cut_ite"], 'CutIte').
+wam_parts_to_scala(["get_level", YReg], Lit) :-
+    reg_to_int(YReg, YIdx),
+    format(string(Lit), 'GetLevel(~w)', [YIdx]).
+wam_parts_to_scala(["cut", YReg], Lit) :-
+    reg_to_int(YReg, YIdx),
+    format(string(Lit), 'Cut(~w)', [YIdx]).
 
 % --- Aggregation (findall/3 etc.) ---
 % begin_aggregate Kind, TemplateReg, BagReg
@@ -684,7 +690,7 @@ compile_all_predicates([Pred|Rest], Options, BasePC,
         NewTopLabels = [MainEntry | TopLabelAcc],
         NewAllLabels = [MainEntry | AllLabelAcc]
     ;   % WAM compile
-        compile_predicate_to_wam(P/Arity, [], WamCode),
+        scala_predicate_wamcode(P/Arity, WamCode),
         wam_code_to_scala_data(WamCode, Options, PredInstrs, _LMap, PredSubLabelEntries0),
         length(PredInstrs, PredLen),
         NewPC is BasePC + PredLen,
@@ -1318,12 +1324,17 @@ scala_predicate_is_lowerable(P) :-
     catch(scala_predicate_wamcode(P, WamCode), _, fail),
     catch(wam_scala_lowerable(P, WamCode, _), _, fail).
 
+%% scala_predicate_wamcode(+PredIndicator, -WamCode)
+%  ite_use_y_level(true): an if-then-else and a negation cut to a level of
+%  their own (get_level/cut Yn). Without it `\+ G` is ((G, !, fail) ; true)
+%  with the clause's cut, which would also drop the clause's other choice
+%  points and its next clauses.
 scala_predicate_wamcode(user:Pred/Arity, WamCode) :- !,
-    compile_predicate_to_wam(Pred/Arity, [], WamCode).
+    compile_predicate_to_wam(Pred/Arity, [ite_use_y_level(true)], WamCode).
 scala_predicate_wamcode(Module:Pred/Arity, WamCode) :- !,
-    compile_predicate_to_wam(Module:Pred/Arity, [], WamCode).
+    compile_predicate_to_wam(Module:Pred/Arity, [ite_use_y_level(true)], WamCode).
 scala_predicate_wamcode(Pred/Arity, WamCode) :-
-    compile_predicate_to_wam(Pred/Arity, [], WamCode).
+    compile_predicate_to_wam(Pred/Arity, [ite_use_y_level(true)], WamCode).
 
 %% scala_generate_lowered(+Predicates, +Options, -FunctionsBody, -EntriesBody)
 %  Produces the Scala source for the lowered functions and the
