@@ -32,11 +32,13 @@
 %                                       checked when the facts are loaded
 %   :- ptx_list_output(all/2, 2, max_length(8)).
 %                                       head output 2 of all/2 is a list
-%                                       of at most 8 integers, built by
+%                                       of at most 8 answers, built by
 %                                       one findall/3 in the predicate's
 %                                       own clauses (note S5, §10.4). A
 %                                       list that stays inside a clause
-%                                       needs no declaration (§10.8)
+%                                       needs no declaration (§10.8). An
+%                                       answer is an integer or a flat term
+%                                       such as Y-D (§10.9)
 %   :- dynamic(root/1).                 a fact table with no declared key
 %
 % Static facts in Program are a table too; their functionality is checked
@@ -83,6 +85,8 @@
 %       findall(max_length(M), slots(N), Labels)   a list output (§10.4)
 %       findall(local, slots(N), Labels)   a list the clause keeps (§10.8)
 %       list_length   list_nth(0|1)   a read of either (§10.8)
+%       list_fold(slots(N), Labels)   foldl/4 over either (§10.9): the
+%       step's labels, run once per slot
 %   S6  call(PI, inline, test|det|enum(N))   call(PI, prior_launch)
 %
 % Tested by tests/test_ptx_body_shape.pl.
@@ -98,14 +102,17 @@
 :- use_module(library(apply)).
 :- use_module(library(ordsets)).
 :- use_module(library(pairs)).
+:- use_module(ptx_list_fold).
 
 % ---------------------------------------------------------------------------
 % Entry points
 
 %% ptx_body_shape(+Name/Arity, +Program, -Report)
-ptx_body_shape(PI, Program, Report) :-
-    must_be(list, Program),
-    build_ctx(Program, Ctx),
+ptx_body_shape(PI, Program0, Report) :-
+    must_be(list, Program0),
+    ptx_fold_program(Program0, Program, Taken),   % the steps of folds over flat terms (§10.9)
+    build_ctx(Program, Ctx0),
+    Ctx = Ctx0.put(fold_names_taken, Taken),
     (   PI = Name/Arity, atom(Name), integer(Arity)
     ->  true
     ;   type_error(predicate_indicator, PI)
@@ -115,7 +122,8 @@ ptx_body_shape(PI, Program, Report) :-
     ->  mode_head(PI, Mode, ModeHead),
         once(classify_pred(PI, Mode, det, Ctx, [], Pred)),
         top_verdict(Pred, Verdict, Det),
-        Pred = pred(_, _, _, _, Clauses, Obls0, Hints0, Callees0),
+        Pred = pred(_, _, _, _, Clauses, Obls0, Hints0, Callees0, work(Work, Items)),
+        ( Items == true -> Slots = Work ; Slots = none ),
         sort(Obls0, Obls),
         sort(Hints0, Hints),
         dedup_callees(Callees0, Callees),
@@ -123,12 +131,12 @@ ptx_body_shape(PI, Program, Report) :-
     ;   ModeHead = none,
         Verdict = refused(no_mode(PI), tier(none)),
         Det = none, Shapes = [], Clauses = [], Callees = [],
-        Obls = [], Hints = []
+        Obls = [], Hints = [], Slots = none
     ),
     Report = report{predicate:PI, mode:ModeHead, verdict:Verdict,
                     determinism:Det, role:Role, shapes:Shapes,
                     clauses:Clauses, callees:Callees,
-                    obligations:Obls, hints:Hints}.
+                    obligations:Obls, hints:Hints, item_slots:Slots}.
 
 %% ptx_body_shape_file(+File, +Directives, +Name/Arity, -Report)
 %  Read File's clauses (without loading it) and add Directives, a list of
@@ -153,7 +161,7 @@ read_terms(In, Terms) :-
         read_terms(In, Rest)
     ).
 
-top_verdict(pred(_, _, Kind, How, _, _, _, _), Verdict, Det) :-
+top_verdict(pred(_, _, Kind, How, _, _, _, _, _), Verdict, Det) :-
     (   Kind = refused(R)
     ->  Verdict = refused(R, tier(T)), shape_reason_tier(R, T), Det = none
     ;   Kind = enum(_, Why)
@@ -284,9 +292,12 @@ ground_fact(H-B) :- B == true, ground(H).
 % ---------------------------------------------------------------------------
 % Classifying a predicate for one mode
 %
-% pred(PI, Mode, Kind, How, Clauses, Obligations, Hints, Callees)
+% pred(PI, Mode, Kind, How, Clauses, Obligations, Hints, Callees, Work)
 %   Kind: test(Cost) | det(Cost) | enum(Size, Why) | refused(Reason)
 %   Size: an integer, or unbounded(Why)
+%   Work: work(N, Items). N bounds the slots one call goes over: each fact
+%         slot, list item and call, as often as the proofs before it reach it.
+%         Items is true when a list's items are among them (member/2, §10.10)
 
 classify_pred(PI, Mode, Cx, Ctx, Stack, Pred) :-
     classify_pred(PI, Mode, Mode, Cx, Ctx, Stack, Pred).
@@ -296,13 +307,28 @@ classify_pred(PI, Mode, TMode, Cx, Ctx, Stack, Pred) :-
     ->  classify_table(PI, TMode, TK, Cx, Pred)
     ;   pred_clauses(Ctx, PI, Cls), Cls \== []
     ->  classify_rules(PI, Mode, Cx, Ctx, Stack, Cls, Pred)
-    ;   Pred = pred(PI, Mode, refused(unknown_predicate(PI)), none, [], [], [], [])
+    ;   Pred = pred(PI, Mode, refused(unknown_predicate(PI)), none, [], [], [], [], work(1, false))
+    ).
+
+% frames(+K, +Calls, -N): the calls of a recursion with K levels below the
+% first, each frame making Calls: 1 + Calls + ... + Calls^K. A declared depth
+% can be large, so the sum stops at 2^53, past any limit it is compared with
+% ([dot] on #4627).
+frames(_, 0, 1) :- !.
+frames(K, 1, N) :- !, N is K + 1.
+frames(K, C, N) :- frames(K, C, 1, N).
+
+frames(K, C, N0, N) :-
+    Cap is 2**53,
+    (   K =:= 0 -> N = N0
+    ;   N0 >= Cap -> N = Cap
+    ;   N1 is 1 + C * N0, K1 is K - 1, frames(K1, C, N1, N)
     ).
 
 % Tables (S1). Outside an aggregate a call with no outputs only asks
 % whether a fact exists. Inside one, it counts proofs, so duplicate facts
 % count as SWI counts them ([dot] on #4515).
-classify_table(PI, Mode, TK, Cx, pred(PI, Mode, Kind, facts, [], Obls, [], [])) :-
+classify_table(PI, Mode, TK, Cx, pred(PI, Mode, Kind, facts, [], Obls, [], [], work(Work, false))) :-
     positions(Mode, +, Bs),
     positions(Mode, -, Os),
     (   TK == declared_with_rules
@@ -312,7 +338,8 @@ classify_table(PI, Mode, TK, Cx, pred(PI, Mode, Kind, facts, [], Obls, [], [])) 
     ;   Bs == []
     ->  Kind = refused(table_axis(PI)), Obls = []
     ;   table_answers(PI, TK, Bs, Kind, Obls)
-    ).
+    ),
+    ( Kind = enum(N, _), integer(N) -> Work = N ; Work = 1 ).
 
 % table_answers(+PI, +TableKind, +BoundPositions, -Kind, -Obligations)
 table_answers(PI, static(Cls), Bs, Kind, []) :-
@@ -379,7 +406,21 @@ classify_rules(PI, Mode, Cx, Ctx, Stack, Cls, Pred) :-
         append(Obls0, Obls1, Obls)
     ),
     maplist(clause_report, CRs, Clauses),
-    Pred = pred(PI, Mode, Kind, How, Clauses, Obls, Hints, Callees).
+    rules_work(How, CRs, Work),
+    Pred = pred(PI, Mode, Kind, How, Clauses, Obls, Hints, Callees, Work).
+
+% A call goes over every clause, and a bounded recursion over them again for
+% each call of itself, level by level.
+rules_work(How, CRs, work(N, Items)) :-
+    findall(W-C, ( member(cr(_, _, X), CRs), W = X.work, C = X.self ), WCs),
+    pairs_keys_values(WCs, Ws, Cs),
+    sum_list(Ws, N0),
+    sum_list(Cs, Calls),
+    (   ( How = walk(unroll(K)) ; How = walk(test(K)) ; How = walk(enumerate(S)), K is S - 1 )
+    ->  frames(K, Calls, Frames), N is (N0 + 1) * Frames
+    ;   N is N0 + 1
+    ),
+    ( member(cr(_, _, X), CRs), X.items == true -> Items = true ; Items = false ).
 
 numlist_for(L, Is) :- length(L, N), numlist(1, N, Is0), ( N == 0 -> Is = [] ; Is = Is0 ).
 
@@ -543,7 +584,8 @@ classify_clause(Env, Cx, I, H-B, cr(I, Result, Extras)) :-
     Env = env(_, Mode, _, _),
     var_counts(H-B, Counts),
     St0 = st{bound:[], size:1, slots:1, rec:0, fanout:none, why:none,
-             obls:[], hints:[], callees:[], head:H, body:B, lists:[]},
+             obls:[], hints:[], callees:[], head:H, body:B, lists:[],
+             work:0, self:0, items:false, maybe:[]},
     catch(( head_in(H, Mode, St0, St1, HLabels, OutArgs),
             body(B, Env, Counts, Cx, St1, St2, BLabels),
             outputs_bound(OutArgs, St2, OLabels),
@@ -598,10 +640,34 @@ output_arg(St, A, L, [bind(How)|L]) :-
 % Bodies. Cx is det (one answer per row) or agg (inside an aggregate or a
 % negation: a bounded enumeration is allowed).
 
+body(G, _, _, Cx, St0, _, _) :-
+    Cx \== agg, maybe_bound(G, St0, V), !,
+    throw(shape_refused(maybe_bound(V), G)).
 body(G, Env, Counts, Cx, St0, St, Labels) :-
     catch(goal(G, Env, Counts, Cx, St0, St, Labels),
           shape_refused(R, W),
           ( W == none -> throw(shape_refused(R, G)) ; throw(shape_refused(R, W)) )).
+
+% maybe_bound(+G, +St, -V): G, no control construct, mentions a variable that
+% an if-then-else before it binds in one branch only. A row has no wire for
+% "bound in this row and free in that one", and to take it as free would let
+% Z = 2 succeed where the branch taken had said Z = 1: refused ([dot] on
+% #4627). In an enumeration each branch goes on by itself, with its own
+% bindings, so there it is no question.
+maybe_bound(G, St, V) :-
+    nonvar(G), \+ control(G),
+    mentions_maybe(G, St, V).
+
+mentions_maybe(G, St, V) :-
+    St.maybe \== [],
+    term_variables(G, Vs), member(V, Vs), var_in(V, St.maybe),
+    \+ is_bound(V, St), !.                    % bound on every path since
+
+control((_, _)).
+control((_ ; _)).
+control((_ -> _)).
+control(\+ _).
+control(once(_)).
 
 goal(V, _, _, _, _, _, _) :- var(V), !, refuse(meta_call(V)).
 goal(true, _, _, _, St, St, []) :- !.
@@ -614,14 +680,21 @@ goal((C -> T ; E), Env, Counts, Cx, St0, St, [if_then_else(LC, LT, LE)]) :- !,
 goal((C -> T), Env, Counts, Cx, St0, St, [if_then_else(LC, LT, LE)]) :- !,
     if_then_else(C, T, fail, Env, Counts, Cx, St0, St, LC, LT, LE).
 goal((_ ; _), _, _, _, _, _, _) :- !, refuse(disjunction).
-goal((\+ G), Env, Counts, _, St0, St, [negation(L)]) :- !,
-    sub_body(G, Env, Counts, test, St0, SG, L),
+goal((\+ G), Env, Counts, Cx, St0, St, [negation(L)]) :- !,
+    incoming_bound(G, Env, Cx, St0),
+    first_proof(G, Env, Counts, test, St0, SG, L),
     finite(SG.size),
     St1 = St0.put(slots, St0.slots * SG.slots),
     merge_extras(SG, St1, St).
 goal(!, _, _, _, _, _, _) :- !, refuse(cut).
 goal(fail, _, _, _, St, St, [fail]) :- !.
 goal(false, _, _, _, St, St, [fail]) :- !.
+goal(once(G), Env, Counts, Cx, St0, St, L) :-
+    searches(G, Env), !,
+    incoming_bound(G, Env, Cx, St0),
+    first_proof(G, Env, Counts, det, St0, SG, L),
+    Slots is St0.slots * SG.slots,
+    merge_extras(SG, St0.put(_{slots:Slots, bound:SG.bound, maybe:SG.maybe}), St).
 goal(once(G), Env, Counts, _, St0, St, L) :- !,
     body(G, Env, Counts, det, St0, St, L).
 goal(X is E, _, _, _, St0, St, [L]) :- !,
@@ -656,25 +729,54 @@ goal(findall(T, G, L), Env, Counts, Cx, St0, St, [findall(Kind, slots(N), Lab)])
     findall_list(Env, L, Cx, St0, Kind),
     sub_body(G, Env, Counts, agg, St0, SG, Lab),
     finite(SG.size),
-    (   integer(T) -> true
-    ;   var(T), is_bound(T, SG) -> true
+    (   ptx_term_shape(T, Shape, Fields),
+        forall(member(X, Fields), ( integer(X) -> true ; var(X), is_bound(X, SG) ))
+    ->  true
     ;   refuse(findall_template(T))
     ),
     N = SG.slots,
     add_bound([L], St0, St1),
-    St2 = St1.put(_{slots:St1.slots * N, lists:[L|St1.lists]}),
+    St2 = St1.put(_{slots:St1.slots * N, lists:[list(L, Shape, N)|St1.lists]}),
     merge_extras(SG, St2, St).
 goal(G, env(_, _, Ctx, _), _, _, St0, St, [Label]) :-
     list_consumer(G, L, Label, Reads, Out),
     functor(G, F, A),
     \+ user_pred(Ctx, F/A), !,                % the program's own length/2 wins
-    (   var(L), var_in(L, St0.lists) -> true ; refuse(list_not_built_here(F/A)) ),
+    list_built(L, F/A, St0, Shape, N),
     maplist(list_index(F/A, St0), Reads),
-    (   var(Out)
-    ->  ( is_bound(Out, St0) -> St = St0 ; add_bound([Out], St0, St) )
-    ;   atomic(Out) -> St = St0
-    ;   refuse(compound_term(Out))
+    (   ( Label == list_length ; Shape == scalar )
+    ->  (   atomic(Out) -> true ; var(Out) -> true ; refuse(compound_term(Out)) )
+    ;   % An element that is a flat term is read into its fields: a row has
+        % no wire for the term itself.
+        ptx_term_shape(Out, Shape, _) -> true
+    ;   refuse(list_element_shape(F/A, Shape))
+    ),
+    add_bound(Out, St0, St1),
+    add_work(N, St1, St).
+goal(G, env(_, _, Ctx, _), Counts, Cx, St0, St, [list_member(How, slots(N))]) :-
+    list_member(G, E, L, PI), \+ user_pred(Ctx, PI), !,
+    list_built(L, PI, St0, Shape, N),
+    ( ptx_term_shape(E, Shape, Es) -> true ; refuse(list_element_shape(PI, Shape)) ),
+    add_work(N, St0, St1),
+    (   PI == memberchk/2
+    ->  How = first, add_bound(Es, St1.put(items, true), St)
+    ;   Cx == agg
+    ->  How = each, member_each(PI, Es, N, St1, St)
+    ;   % Where no one counts its proofs, a call with nothing left to bind is
+        % a yes/no test, as a table's is.
+        forall(( member(X, Es), var(X), \+ is_bound(X, St0) ), singleton(X, Counts))
+    ->  How = test, St = St1.put(items, true)
+    ;   refuse(nondeterministic(PI))
     ).
+goal(foldl(S, L, A0, A), Env, Counts, _, St0, St, [list_fold(slots(N), Labels)]) :-
+    Env = env(_, _, Ctx, _),
+    \+ user_pred(Ctx, foldl/4), !,
+    list_built(L, foldl/4, St0, Shape, N),
+    fold_step(S, Shape, A0, A, Env, Counts, St0, SS, Labels),
+    add_bound(A, St0, St1),
+    St2 = St1.put(slots, St1.slots * N * SS.slots),
+    merge_extras(SS.put(_{work:N * (1 + SS.work), self:N * SS.self}), St2, St).
+goal('$fold_step_shape'(T), _, _, _, _, _, _) :- !, refuse(fold_step_shape(T)).
 goal(G, _, _, _, _, _, _) :-
     functor(G, F, A),
     variable_length(F/A), !,
@@ -743,7 +845,8 @@ list_reads_of(G, L, Ctx, N) :-
     inner_goals(G, Gs), !,
     foldl(add_list_reads(L, Ctx), Gs, 0, N).
 list_reads_of(G, L, Ctx, 1) :-
-    list_consumer(G, L1, _, _, _), L1 == L,
+    (   list_consumer(G, L1, _, _, _) ; list_member(G, _, L1, _) ; G = foldl(_, L1, _, _) ),
+    L1 == L,
     functor(G, F, A), \+ user_pred(Ctx, F/A), !.
 list_reads_of(_, _, _, 0).
 
@@ -762,6 +865,98 @@ inner_goals(aggregate_all(_, A, _), [A]).
 list_consumer(length(L, N), L, list_length, [], N).
 list_consumer(nth0(I, L, E), L, list_nth(0), [I], E).
 list_consumer(nth1(I, L, E), L, list_nth(1), [I], E).
+
+% list_member(+Goal, -Element, -List, -PI): the goals that go over a list's
+% items (note §10.10).
+list_member(member(E, L), E, L, member/2).
+list_member(memberchk(E, L), E, L, memberchk/2).
+
+% One proof for each item that matches, as SWI counts them, also when the
+% call has nothing left to bind ([dot]).
+member_each(PI, Es, N, St0, St) :-
+    add_bound(Es, St0, St1),
+    mul_size(St0.size, N, Size),
+    Slots is St0.slots * N,
+    (   N \== 1, St0.fanout == none -> F = PI, W = nondeterministic(PI)
+    ;   F = St0.fanout, W = St0.why
+    ),
+    St = St1.put(_{size:Size, slots:Slots, fanout:F, why:W, items:true}).
+
+% searches(+G, +Env): G is a goal that looks for the first item that fits.
+searches(G, env(_, _, Ctx, _)) :-
+    ptx_member_search(G), \+ user_pred(Ctx, member/2).
+
+% incoming_bound(+G, +Env, +Cx, +St): a search is an enumeration, where
+% maybe_bound/3 isn't asked, but what an if-then-else before it may have bound
+% comes from outside it. So that is asked here, for the whole goal ([dot] on
+% #4627).
+incoming_bound(G, Env, Cx, St) :-
+    (   Cx \== agg, searches(G, Env), mentions_maybe(G, St, V)
+    ->  refuse(maybe_bound(V))
+    ;   true
+    ).
+
+% first_proof(+G, +Env, +Counts, +Cx, +St0, -SG, -Labels): the goal of once/1,
+% of \+ or of a condition, of which only the first proof matters. One that
+% tries a list's items (searches/2) is an enumeration that stops there (note
+% §10.10): several proofs are fine, but not a recursion for each of them, and
+% a list built in it can't be read after it. Any other has at most one answer.
+first_proof(G, Env, Counts, _, St0, SG, L) :-
+    searches(G, Env), !,
+    sub_body(G, Env, Counts, agg, St0, SG0, L),
+    finite(SG0.size),
+    (   SG0.rec > St0.rec, SG0.fanout \== none
+    ->  Env = env(PI, _, _, _), refuse(unbounded(PI, fanout(SG0.fanout)))
+    ;   true
+    ),
+    SG = SG0.put(_{size:1, fanout:St0.fanout, why:St0.why, lists:St0.lists}).
+first_proof(G, Env, Counts, Cx, St0, SG, L) :-
+    sub_body(G, Env, Counts, Cx, St0, SG, L).
+
+% list_built(+L, +Reader, +St, -Shape, -Slots): L is a list that a findall/3
+% before this goal, on its path, has built.
+list_built(L, Reader, St, Shape, N) :-
+    (   var(L), member(list(L1, Shape, N), St.lists), L1 == L
+    ->  true
+    ;   refuse(list_not_built_here(Reader))
+    ).
+
+% fold_step(+Step, +ElemShape, +A0, +A, ..., -StepState, -Labels): foldl/4's
+% step, classified once for a call whose element and accumulator are bound
+% and whose next accumulator is not (note §10.9).
+%   - A0 is bound, an integer or a flat term, and A an unbound result of the
+%     same shape: with A bound SWI would test it inside the last step, before
+%     goals that come later there.
+%   - The step has at most one proof for each element, not only one distinct
+%     answer: a second proof would run the rest of the list again ([dot]).
+%     So it is classified as inside an aggregate, where every proof counts.
+%   - What the closure adds to the call is bound, and the step is not a
+%     predicate this clause is part of.
+fold_step(S, ES, A0, A, Env, Counts, St0, SS, Labels) :-
+    Env = env(_, _, Ctx, Stack),
+    (   ptx_term_shape(A0, AS, A0s), forall(member(X, A0s), bound_or_atomic(X, St0))
+    ->  true
+    ;   refuse(fold_seed(A0))
+    ),
+    (   ptx_term_shape(A, AS, As), maplist(var, As),
+        \+ ( member(X, As), is_bound(X, St0) ), distinct_vars(As)
+    ->  true
+    ;   refuse(fold_result(A))
+    ),
+    (   nonvar(S), ptx_fold_step(S, ES, AS, PI, G, args(Es, Accs, _))
+    ->  true
+    ;   refuse(meta_call(S))
+    ),
+    PI = New/_,
+    (   memberchk(New, Ctx.fold_names_taken) -> refuse(fold_step_name_taken(New)) ; true ),
+    S =.. [_|Extra],
+    (   member(X, Extra), var(X), \+ is_bound(X, St0) -> refuse(fold_closure_unbound(S)) ; true ),
+    (   memberchk(PI, Stack) -> refuse(mutual_recursion(PI)) ; true ),
+    add_bound([Es, Accs], St0, St1),
+    sub_body(G, Env, Counts, agg, St1, SS, Labels),
+    (   SS.size == 1 -> true ; refuse(fold_step_nondeterministic(PI)) ).
+
+distinct_vars(Vs) :- term_variables(Vs, Us), length(Vs, N), length(Us, N).
 
 % An unbound index enumerates the list in SWI: not one answer.
 list_index(PI, St, I) :-
@@ -808,7 +1003,7 @@ finite(_).
 % slot counts; its bindings are dropped by the caller where Prolog drops
 % them.
 sub_body(G, Env, Counts, Cx, St0, St, L) :-
-    St1 = St0.put(_{size:1, slots:1, obls:[], hints:[], callees:[]}),
+    St1 = St0.put(_{size:1, slots:1, obls:[], hints:[], callees:[], work:0, self:0}),
     body(G, Env, Counts, Cx, St1, St, L).
 
 merge_extras(Sub, St0, St) :-
@@ -816,13 +1011,36 @@ merge_extras(Sub, St0, St) :-
     append(St0.hints, Sub.hints, H),
     append(St0.callees, Sub.callees, C),
     Rec is max(St0.rec, Sub.rec),                 % rec is threaded, not reset
-    St = St0.put(_{obls:O, hints:H, callees:C, rec:Rec}).
+    ( Sub.items == true -> Items = true ; Items = St0.items ),
+    St1 = St0.put(_{obls:O, hints:H, callees:C, rec:Rec, items:Items}),
+    add_work(Sub.work, Sub.self, St1, St).
+
+% add_work(+N, +Calls, ...): N more slots, and Calls more calls of the
+% predicate itself, for each proof that reaches this goal.
+add_work(N, St0, St) :- add_work(N, 0, St0, St).
+
+add_work(N, Calls, St0, St) :-
+    (   integer(St0.size)
+    ->  Work is St0.work + St0.size * N,
+        Self is St0.self + St0.size * Calls,
+        St = St0.put(_{work:Work, self:Self})
+    ;   St = St0                                  % refused later: no bound
+    ).
 
 if_then_else(C, T, E, Env, Counts, Cx, St0, St, LC, LT, LE) :-
-    sub_body(C, Env, Counts, det, St0, SC, LC),
+    incoming_bound(C, Env, Cx, St0),
+    first_proof(C, Env, Counts, det, St0, SC, LC),
     sub_body(T, Env, Counts, Cx, SC, ST, LT),
     sub_body(E, Env, Counts, Cx, St0.put(rec, SC.rec), SE, LE),
-    intersect_vars(ST.bound, SE.bound, Both),
+    % A branch that ends in fail says nothing about what comes after.
+    (   ends_in_fail(E) -> Both = ST.bound
+    ;   ends_in_fail(T) -> Both = SE.bound
+    ;   intersect_vars(ST.bound, SE.bound, Both)
+    ),
+    union_vars(ST.bound, SE.bound, Any),
+    exclude(in_vars(Both), Any, One),
+    union_vars(ST.maybe, SE.maybe, Maybe0),
+    union_vars(Maybe0, One, Maybe),
     union_vars(St0.bound, Both, Bound),
     max_size([ST.size, SE.size], BrSize),
     mul_size(St0.size, BrSize, Size),
@@ -833,7 +1051,14 @@ if_then_else(C, T, E, Env, Counts, Cx, St0, St, LC, LT, LE) :-
     merge_extras(SE, S2, S3),
     Rec is ST.rec + SE.rec - SC.rec,
     branch_fanout(St0, ST, SE, F, W),
-    St = S3.put(_{bound:Bound, size:Size, slots:Slots, rec:Rec, fanout:F, why:W}).
+    St = S3.put(_{bound:Bound, maybe:Maybe, size:Size, slots:Slots, rec:Rec, fanout:F, why:W}).
+
+in_vars(Vs, V) :- var_in(V, Vs).
+
+ends_in_fail(G) :- var(G), !, fail.
+ends_in_fail((_, G)) :- !, ends_in_fail(G).
+ends_in_fail(fail).
+ends_in_fail(false).
 
 branch_fanout(St0, ST, SE, F, W) :-
     (   St0.fanout \== none -> F = St0.fanout, W = St0.why
@@ -886,7 +1111,8 @@ call_goal(G, Callee, Env, Counts, Cx, St0, St, Labels) :-
     (   Callee == Self
     ->  (   CMode == SelfMode -> true ; refuse(mode_changes_in_recursion(Self, SelfMode, CMode)) ),
         Rec is St0.rec + 1,
-        add_bound(Outs, St0.put(rec, Rec), St),
+        add_work(1, 1, St0, St1),
+        add_bound(Outs, St1.put(rec, Rec), St),
         Labels = [recursive_call(Self)]
     ;   memberchk(Callee, Stack)
     ->  refuse(mutual_recursion(Callee))
@@ -897,12 +1123,14 @@ call_goal(G, Callee, Env, Counts, Cx, St0, St, Labels) :-
         Labels = [call(Callee, prior_launch)]
     ;   ( IsTest == true -> CCx = test ; CCx = Cx ),
         classify_pred(Callee, CMode, TMode, CCx, Ctx, Stack, Pred),
-        Pred = pred(_, _, Kind, How, Clauses, PObls, PHints, PCallees),
+        Pred = pred(_, _, Kind, How, Clauses, PObls, PHints, PCallees, work(PWork, PItems)),
         (   Kind = refused(R) -> throw(shape_refused(R, none)) ; true ),
         call_weight(Kind, IsTest, Cx, Weight, SizeMul, Tag),
+        add_work(PWork, St0, StW),
+        ( PItems == true -> Items = true ; Items = St0.items ),
         mul_size(St0.size, SizeMul, Size),
         Slots is St0.slots * Weight,
-        add_bound(Outs, St0.put(_{size:Size, slots:Slots}), St1),
+        add_bound(Outs, StW.put(_{size:Size, slots:Slots, items:Items}), St1),
         (   SizeMul \== 1, St1.fanout == none
         ->  Kind = enum(_, Why), St2 = St1.put(_{fanout:Callee, why:Why})
         ;   St2 = St1
@@ -1076,6 +1304,7 @@ label_in(L, Labels) :-
     ;   L0 = negation(Sub), label_in(L, Sub)
     ;   L0 = aggregate(_, _, Sub), label_in(L, Sub)
     ;   L0 = findall(_, _, Sub), label_in(L, Sub)
+    ;   L0 = list_fold(_, Sub), label_in(L, Sub)
     ).
 
 label_shape(member(_, _), s1).
@@ -1090,10 +1319,12 @@ label_shape(aggregate(_, _, _), s5).
 label_shape(findall(_, _, _), s5).
 label_shape(list_length, s5).
 label_shape(list_nth(_), s5).
+label_shape(list_fold(_, _), s5).
+label_shape(list_member(_, _), s5).
 label_shape(call(_, _, _), s6).
 label_shape(call(_, prior_launch), s6).
 
-pred_shapes(pred(_, _, _, How, Clauses, _, _, _), Callees, Shapes) :-
+pred_shapes(pred(_, _, _, How, Clauses, _, _, _, _), Callees, Shapes) :-
     findall(S, ( member(clause(_, shapes(Ss), _), Clauses), member(S, Ss) ), S0),
     findall(S, ( member(callee(_, _, _, H, Cs), Callees),
                  ( member(clause(_, shapes(Ss), _), Cs), member(S, Ss)
@@ -1122,6 +1353,7 @@ shape_reason_tier(disjunction, wam).
 shape_reason_tier(cut, wam).
 shape_reason_tier(compound_term(_), wam).
 shape_reason_tier(unbound_unification, wam).
+shape_reason_tier(maybe_bound(_), wam).
 shape_reason_tier(mutual_recursion(_), wam).
 shape_reason_tier(mode_changes_in_recursion(_), wam).
 shape_reason_tier(no_primitive(_), host).
@@ -1134,6 +1366,13 @@ shape_reason_tier(findall_list_used(_), host).
 shape_reason_tier(findall_template(_), host).
 shape_reason_tier(list_not_built_here(_), host).
 shape_reason_tier(list_index_unbound(_), host).
+shape_reason_tier(list_element_shape(_, _), host).
+shape_reason_tier(fold_seed(_), host).
+shape_reason_tier(fold_result(_), host).
+shape_reason_tier(fold_closure_unbound(_), host).
+shape_reason_tier(fold_step_shape(_), host).
+shape_reason_tier(fold_step_name_taken(_), host).
+shape_reason_tier(fold_step_nondeterministic(_), host).
 shape_reason_tier(unbounded(_), host).
 shape_reason_tier(unbounded(_, _), host).
 shape_reason_tier(not_exact(_), array).

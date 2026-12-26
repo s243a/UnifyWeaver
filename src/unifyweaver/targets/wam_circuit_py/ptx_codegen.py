@@ -104,10 +104,11 @@ _EXACT_MSG = (
 #   ("check", k, ok_p, src, ty)      first failing check wins; on failure
 #                                    bad = cvt.f64.<ty>(src) (ty f32/s64/None)
 #   ("latch", p)                     latch |= p  (index_read set incomplete)
-#   ("st_list", name, pos_f, src_f, p)
+#   ("st_list", name, pos_f, srcs, p)
 #                                    if p and pos < M: element pos of the
-#                                    row's list output ``name`` = src (row
-#                                    kernels only, note §10.7). p implies
+#                                    row's list output ``name`` = srcs, an
+#                                    f32 register per field (row kernels
+#                                    only, notes §10.7, §10.9). p implies
 #                                    pos >= 0: cvt.rzi.u32 would turn a
 #                                    negative pos into 0, so op_list_store
 #                                    tests it before the conversion
@@ -200,6 +201,13 @@ class CircuitProgram:
     # List outputs written by ``list_store`` ops (note §10.7): name ->
     # (length wire, element column names).
     lists: Dict[str, Tuple[str, List[str]]] = field(default_factory=dict)
+    # Fields per element of a list whose elements are flat terms (note
+    # §10.9): its columns are one block of M per field. 1 when absent.
+    list_fields: Dict[str, int] = field(default_factory=dict)
+
+    def list_width(self, name: str) -> int:
+        """M, the most elements list ``name`` holds."""
+        return len(self.lists[name][1]) // self.list_fields.get(name, 1)
 
     @property
     def n_wires(self) -> int:
@@ -228,10 +236,16 @@ class _Lowerer:
         for w in decls["wires"]:
             self.grids[w["name"]] = (float(w["grid"][0]), float(w["grid"][1]))
         self.lists: Dict[str, Tuple[str, List[str]]] = {}
+        self.list_fields: Dict[str, int] = {}
         for l in decls.get("lists", []):
             if l["name"] in self.lists:               # not collapsed silently ([dot])
                 raise ValueError(f"list {l['name']!r} is declared twice")
             self.lists[l["name"]] = (l["length"], list(l["elements"]))
+            n = l.get("fields", 1)
+            if type(n) is not int or n < 1 or len(l["elements"]) % n:
+                raise ValueError(f"list {l['name']!r}: {len(l['elements'])} element columns "
+                                 f"do not make blocks for {n!r} fields")
+            self.list_fields[l["name"]] = n
         self.wire_names = list(state0["wires"].keys())
         self.wire_index = {n: i for i, n in enumerate(self.wire_names)}
         self.table_names = list(state0["tables"].keys())
@@ -442,6 +456,7 @@ class _Lowerer:
             iv=self.iv,
             paranoid=self.paranoid,
             lists=self.lists,
+            list_fields=self.list_fields,
         )
 
     def op_affine(self, op: Mapping[str, Any]) -> None:
@@ -643,9 +658,16 @@ class _Lowerer:
         answers before it. A position outside ``0 .. M - 1`` is not stored:
         past the width the row ends ``incomplete``, from the length, and a
         negative one is refused here unless the range analysis proves there
-        is none, as it does for the lowering's counters ([dot])."""
+        is none, as it does for the lowering's counters ([dot]).
+
+        An answer that is a flat term (note §10.9) has ``values``, one per
+        field, stored together: one position, one guard."""
         if op["list"] not in self.lists:
             raise KeyError(f"list_store: no list {op['list']!r}")
+        values = op["values"] if "values" in op else [op["value"]]
+        if len(values) != self.list_fields[op["list"]]:
+            raise ValueError(f"list_store: {len(values)} values for the "
+                             f"{self.list_fields[op['list']]} fields of list {op['list']!r}")
         at = self.read(op["at"])
         self.read_check(f"list_store_at({op['list']})", at)
         when = self.read(op["when"])
@@ -657,9 +679,12 @@ class _Lowerer:
             both = self.reg("pred")
             self.emit("and_p", both, p, nonneg)
             p = both
-        v = self.read(op["value"], p)
-        self.read_check(f"list_store_value({op['list']})", v, active=p)
-        self.emit("st_list", op["list"], at, v, p)
+        srcs = []
+        for value in values:
+            v = self.read(value, p)
+            self.read_check(f"list_store_value({op['list']})", v, active=p)
+            srcs.append(v)
+        self.emit("st_list", op["list"], at, tuple(srcs), p)
 
     def op_boolean(self, op: Mapping[str, Any]) -> None:
         bit_p = self.bool_expr(op["expr"], None)
@@ -1068,12 +1093,14 @@ def simulate(
         elif op == "st_tab":
             tables[ins[1]] = reg[ins[2]]
         elif op == "st_list":
-            _, name, pos, src, p = ins
+            _, name, pos, srcs, p = ins
             if lists is None:
                 raise ValueError(f"list_store ({name}) is only for row kernels")
             at = _cvt_rzi_u32_f32(reg[pos])
-            if reg[p] and at < len(lists[name]):
-                lists[name][at] = reg[src]
+            m = len(lists[name]) // len(srcs)
+            if reg[p] and at < m:
+                for k, src in enumerate(srcs):
+                    lists[name][k * m + at] = reg[src]
         elif op == "mov_f":
             reg[ins[1]] = _f32(float(ins[2]))
         elif op == "mov_d":
@@ -1220,14 +1247,14 @@ def emit_row_ptx(
     def st_tab(pos: int, src: str) -> List[str]:  # pragma: no cover - refused above
         raise ValueError("slot_assign in a row kernel")
 
-    def st_list(name: str, pos: str, src: str, p: str) -> List[str]:
-        m = len(prog.lists[name][1])
+    def st_list(name: str, pos: str, srcs: Sequence[str], p: str) -> List[str]:
+        m = prog.list_width(name)
         return [
             f"    cvt.rzi.u32.f32 %lu, {pos};",
             f"    setp.lt.and.u32 %q, %lu, {m}, {p};",
             "    mad.wide.u32 %la, %lu, 4, %pout;",
-            f"    @%q st.global.f32 [%la+{4 * list_col[name]}], {src};",
-        ]
+        ] + [f"    @%q st.global.f32 [%la+{4 * (list_col[name] + k * m)}], {src};"
+             for k, src in enumerate(srcs)]
 
     body = _emit_body(prog, ld_wire=ld_wire, st_wire=st_wire, st_tab=st_tab, st_list=st_list)
     by_type: Dict[str, List[int]] = {}
@@ -1317,16 +1344,19 @@ def emit_row_ptx(
     ]
     for j, (name, (length, elems)) in enumerate(prog.lists.items()):
         # Zero the columns from the length on, or all of them when the row
-        # has no answer. An ok row's length is at most len(elems).
+        # has no answer, in every field's block. An ok row's length is at
+        # most m.
+        m = prog.list_width(name)
         lines += [
             f"    cvt.rzi.u32.f32 %lu, {final[index[length]]};",
             "    setp.eq.u32 %q, %st, 0;",
             "    selp.u32 %lu, %lu, 0, %q;",
             f"$FILL_{j}:",
-            f"    setp.ge.u32 %q, %lu, {len(elems)};",
+            f"    setp.ge.u32 %q, %lu, {m};",
             f"    @%q bra $FILLED_{j};",
             "    mad.wide.u32 %la, %lu, 4, %pout;",
-            f"    st.global.f32 [%la+{4 * list_col[name]}], {_f32_hex(0.0)};",
+            *[f"    st.global.f32 [%la+{4 * (list_col[name] + c)}], {_f32_hex(0.0)};"
+              for c in range(0, len(elems), m)],
             "    add.u32 %lu, %lu, 1;",
             f"    bra $FILL_{j};",
             f"$FILLED_{j}:",
@@ -1400,8 +1430,10 @@ def simulate_row(
     elem: Dict[str, float] = {}
     for name, (length, elems) in prog.lists.items():
         n = _cvt_rzi_u32_f32(out_slots[index[length]]) if status == ROW_OK else 0
-        for j in range(n, len(elems)):
-            lists[name][j] = 0.0
+        m = prog.list_width(name)
+        for j in range(len(elems)):
+            if j % m >= n:
+                lists[name][j] = 0.0
         elem.update(zip(elems, lists[name]))
     return [elem[n] if n in elem else out_slots[index[n]] for n in outputs], status, viol, bad
 

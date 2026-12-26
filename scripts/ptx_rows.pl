@@ -24,7 +24,8 @@
 %                                        list_pack "store" or "select":
 %                                        §10.7;
 %                                        list_reads "guarded" or "all":
-%                                        §10.7)
+%                                        §10.7;
+%                                        max_items: §10.10)
 %    "rows": [[4, 5, 2], ...]}          oracle only
 %
 % oracle also takes "bounds": "off" (lift ptx_bound/2, the host tier of
@@ -101,11 +102,16 @@ oracle_row(PI, Program, Facts, Options, Row, Out) :-
     ptx_row_oracle(PI, Program, Facts, Options, Row, R),
     result_json(R, Out).
 
-result_json(ok(Outs), _{status:ok, outputs:Outs, bad:0}).
+result_json(ok(Outs), _{status:ok, outputs:Js, bad:0}) :- maplist(output_json, Outs, Js).
 result_json(fail, _{status:fail, outputs:[], bad:0}).
 result_json(bad(P), _{status:ok, outputs:[], bad:P}).
 result_json(check_failed, _{status:check_failed, outputs:[], bad:0}).
 result_json(incomplete, _{status:incomplete, outputs:[], bad:0}).
+
+% A list's element that is a flat term (note §10.9) is the list of its fields.
+output_json(O, J) :- ( is_list(O) -> maplist(element_json, O, J) ; J = O ).
+
+element_json(E, J) :- ( compound(E) -> compound_name_arguments(E, _, J) ; J = E ).
 
 refusal_text(E, T) :- format(string(T), "~q", [E]).
 
@@ -149,7 +155,8 @@ options(In, Options) :-
     findall(inference_limit(L), get_dict(inference_limit, O, L), O10),
     findall(list_pack(P), ( get_dict(list_pack, O, P0), atom_string(P, P0) ), O11),
     findall(list_reads(P), ( get_dict(list_reads, O, P0), atom_string(P, P0) ), O12),
-    append([O1, O2, O3, O4, O5, O6, O7, O8, O9, O10, O11, O12], Options).
+    findall(max_items(N), get_dict(max_items, O, N), O13),
+    append([O1, O2, O3, O4, O5, O6, O7, O8, O9, O10, O11, O12, O13], Options).
 
 % Every key options/2 reads; any other is refused, never ignored.
 option_key(ids).
@@ -164,6 +171,7 @@ option_key(bounds).
 option_key(inference_limit).
 option_key(list_pack).
 option_key(list_reads).
+option_key(max_items).
 
 in_kernel_json(true, loop(in_kernel)) :- !.
 in_kernel_json(false, loop(host_passes)) :- !.

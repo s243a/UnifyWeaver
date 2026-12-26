@@ -1471,13 +1471,16 @@ test_wam_arg_value_kept_over_call :-
 %  instruction, or it uses an X register that was last set before a call.
 al_fault(items(Items), no_arg) :-
     \+ member(arg(_, _, _), Items).
-al_fault(items(Items), stale(X, I)) :-
+al_fault(items(Items), Fault) :-
+    al_stale(Items, Fault).
+al_fault(Code, Code) :- Code \= items(_).
+
+al_stale(Items, stale(X, I)) :-
     append(_, [call(_, _)|Rest], Items),
     append(Before, [I|_], Rest),
     \+ member(call(_, _), Before),
     al_uses(I, X),
     \+ ( member(W, Before), al_sets(W, X) ).
-al_fault(Code, Code) :- Code \= items(_).
 
 al_uses(I, X) :- al_x_arg(I, _, X), \+ al_sets(I, X).
 
@@ -1491,6 +1494,49 @@ al_x_arg(I, N, X) :-
     compound(I), arg(N, I, A), ( atom(A) ; string(A) ),
     text_to_string(A, X), sub_string(X, 0, 1, _, "X"),
     sub_string(X, 1, _, 0, D), catch(number_string(_, D), _, fail).
+
+%% The template of an aggregate and its result variable are read after the
+%% aggregate's goal. When that goal calls a predicate they need Y registers,
+%% also when the aggregate is the clause's first goal and the variable is not
+%% in the aggregate's goal.
+user:at_new(L) :- findall(f(X, _), bv_k(X, _), L).
+user:at_new_twice(L) :- findall(f(X, Z, g(Z)), ( bv_p(X), bv_p(X) ), L).
+user:at_bare(L) :- findall(_, bv_p(1), L).
+user:at_head(H, L) :- findall(f(X, H), bv_p(X), L).
+user:at_head_bare(H, L) :- findall(H, bv_p(_), L).
+user:at_sum(H, S) :- aggregate_all(sum(H), bv_p(_), S).
+user:at_bagof(H, L) :- bagof(f(X, H, _), bv_p(X), L).
+user:at_setof(H, L) :- setof(f(X, H, _), bv_p(X), L).
+user:at_nested(H, L) :- findall(M-H, findall(f(X, H, _), bv_p(X), M), L).
+user:at_once(H, L) :- once(findall(f(X, H, _), bv_p(X), L)).
+user:at_later(H, L) :- bv_p(H), findall(f(X, H, _), bv_p(X), L).
+user:at_qualified(H, L) :- user:findall(f(X, H, _), bv_p(X), L).
+
+test_wam_aggregate_template_kept_over_call :-
+    Test = 'WAM: the template and the result of an aggregate are kept over its goal',
+    findall(P-Opts-Bad,
+            ( member(P, [at_new/1, at_new_twice/1, at_bare/1, at_head/2, at_head_bare/2, at_sum/2,
+                         at_bagof/2, at_setof/2, at_nested/2, at_once/2, at_later/2,
+                         at_qualified/2]),
+              bv_modes(Modes), member(Opts0, Modes),
+              Opts = [inline_bagof_setof(true)|Opts0],
+              bv_code(P, Opts, Code), at_fault(Code, Bad) ),
+            Faults),
+    (   Faults == []
+    ->  pass(Test)
+    ;   fail_test(Test, Faults)
+    ).
+
+%  An aggregate starts and a call follows inside it: begin_aggregate must not
+%  name an X register, and no X register from before a call is used later.
+at_fault(items(Items), no_aggregate) :-
+    \+ ( member(I, Items), functor(I, begin_aggregate, _) ).
+at_fault(items(Items), held(X, I)) :-
+    member(I, Items), functor(I, begin_aggregate, _),
+    al_x_arg(I, _, X).
+at_fault(items(Items), Fault) :-
+    al_stale(Items, Fault).
+at_fault(Code, Code) :- Code \= items(_).
 
 :- dynamic user:nc_or/2, user:nc_and/2, user:nc_then/2, user:nc_deep/2, user:nc_fail/2, user:nc_neg/1,
            user:nc_once/2, user:nc_user/2, user:nc_branch/2, user:nc_disj/2, user:nc_inner_cond/2,
@@ -1580,6 +1626,7 @@ run_tests :-
     test_wam_branch_var_value_is_path_local,
     test_wam_branch_maps_not_unified,
     test_wam_arg_value_kept_over_call,
+    test_wam_aggregate_template_kept_over_call,
     test_wam_branch_vars_set_on_every_path,
     test_wam_branch_var_init_place,
     test_wam_branch_var_check_fails_closed,

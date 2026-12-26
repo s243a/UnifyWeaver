@@ -652,6 +652,42 @@ test(list_read_ops) :-
     length(Uses, 3),
     forall(member(Op, Uses), ( Op.op == boolean, Op.expr.op == and )).
 
+% Note section 10.10: one test an item for a filter's count, whose goal has
+% the item's value and its existence in one op; a list inside the other's is
+% gone over for each of its items, and counted against max_items(N).
+test(list_items_ops) :-
+    Rows = [r(1, 5), r(1, 0), r(1, 5), r(2, 7)],
+    Head = [(:- ptx_id_domain(2)), (:- ptx_table(r/2, [max_answers(3)])),
+            (:- mode(rn(+, +, -))), (:- ptx_id_inputs(rn/3, [1]))],
+    append(Head, [(rn(X, I, N) :- findall(Z, r(X, Z), L), aggregate_all(count, member(I, L), N))], P),
+    ptx_row_lower(rn/3, P, Rows, [], E),
+    findall(Op, ( member(Op, E.case.ops), sub_term(T, Op), T == in_2 ), Uses),
+    length(Uses, 3).
+
+test(list_items_past_limit,
+     [error(ptx_row_refused(list_items_past_limit(16, max_items(15))), _)]) :-
+    P = [(:- ptx_id_domain(2)), (:- ptx_table(r/2, [max_answers(3)])),
+         (:- mode(rn(+, -))), (:- ptx_id_inputs(rn/2, [1])),
+         (rn(X, N) :- findall(Z, r(X, Z), L),
+                      aggregate_all(count, ( member(A, L), member(B, L), A < B ), N))],
+    ptx_row_lower(rn/2, P, [r(1, 5)], [max_items(16)], _),
+    ptx_row_lower(rn/2, P, [r(1, 5)], [max_items(15)], _).
+
+% Note section 10.9: one store per pair, both fields under one guard, and the
+% second block of columns after the first.
+test(list_store_pairs) :-
+    P = [(:- ptx_id_domain(2)), (:- ptx_table(r/3, [max_answers(3)])),
+         (:- mode(rs(+, -))), (:- ptx_id_inputs(rs/2, [1])),
+         (:- ptx_list_output(rs/2, 2, max_length(2))),
+         (rs(X, L) :- findall(Y-7, r(X, Y, _), L))],
+    ptx_row_lower(rs/2, P, [r(1, 5, 0), r(1, 0, 0), r(1, 5, 0), r(2, 7, 0)], [], E),
+    findall(Op, ( member(Op, E.case.ops), Op.op == list_store ), Stores),
+    length(Stores, 3),
+    forall(member(Op, Stores), ( Op.values = [_, 7], \+ get_dict(value, Op, _) )),
+    E.outputs == [out_2_len, out_2_f1_e1, out_2_f1_e2, out_2_f2_e1, out_2_f2_e2, bad],
+    [D] = E.case.decls.lists, D.fields == 2,
+    [Ls] = E.lists, Ls.fields == 2, Ls.functor == "-", Ls.max_length == 2.
+
 % [dot] on #4612: a list's positions and length are at most its slots, so
 % they are exact up to 2^24 slots; one more is refused, never rounded.
 test(list_positions_exact) :-

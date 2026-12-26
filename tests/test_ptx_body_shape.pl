@@ -554,6 +554,111 @@ test(own_length_table) :-
     R.verdict == lowerable,
     clause_labels(R, 1, [lookup(length/2, key([1])), bind(var)]).
 
+% Lists of flat terms and foldl/4 (note §10.9).
+pair_fold([ (:- mode(p(+, -))),
+            (p(X, T) :- findall(Y-D, hop(X, Y, D), L), foldl(add, L, 0, T)),
+            (add(_-D, A0, A) :- A is A0 + D),
+            hop(1, 2, 5), hop(1, 3, 4), hop(2, 3, 4) ]).
+
+test(fold_over_pairs) :-
+    pair_fold(P),
+    ptx_body_shape(p/2, P, R),
+    R.verdict == lowerable, R.determinism = det(single_clause),
+    Step = 'add/3 on (-)/2 into integers'/4,
+    clause_labels(R, 1, [findall(local, slots(2), [scan(hop/3, max(2))]),
+                         list_fold(slots(2), [call(Step, inline, det)]), bind(var)]),
+    memberchk(callee(Step, _, det, _, _), R.callees),
+    memberchk(s5, R.shapes).
+
+test(fold_step_two_proofs, [true(Why = fold_step_nondeterministic(_))]) :-
+    ptx_body_shape(p/2, [ (:- mode(p(+, -))),
+                          (p(X, T) :- findall(Y, likes(X, Y), L), foldl(keep, L, 0, T)),
+                          keep(_, A, A), (keep(Y, A, A) :- Y > 0), likes(1, 2) ], R),
+    R.verdict = refused(Why, tier(host)).
+
+% member/2 over a list (note §10.10): an enumeration like a table scan, in
+% an aggregate's goal and below it; item_slots bounds what a row goes over.
+test(member_slots) :-
+    ptx_body_shape(p/2, [ (:- mode(p(+, -))),
+                          (p(X, N) :- findall(Y-D, hop(X, Y, D), L),
+                                      aggregate_all(count, ( member(Y1-_, L), member(Y1-3, L) ), N)),
+                          hop(1, 2, 3), hop(1, 3, 4), hop(2, 2, 2) ], R),
+    R.verdict == lowerable,
+    clause_labels(R, 1, [findall(local, slots(2), [scan(hop/3, max(2))]),
+                         aggregate(count, slots(4), [list_member(each, slots(2)), list_member(each, slots(2))]),
+                         bind(var)]),
+    R.item_slots =:= 2 + (2 + 2*2) + 1,
+    memberchk(s5, R.shapes).
+
+test(member_in_callee_counts) :-
+    ptx_body_shape(p/2, [ (:- mode(p(+, -))), (p(X, N) :- aggregate_all(count, has(X, 3), N)),
+                          (has(X, D) :- findall(D1, hop(X, _, D1), L), member(D, L)),
+                          hop(1, 2, 3), hop(1, 3, 3) ], R),
+    clause_labels(R, 1, [aggregate(count, slots(2), [call(has/2, inline, enum(2))]), bind(var)]),
+    R.item_slots =:= (2 + 2 + 1) + 1.
+
+% Three levels below the first, two calls at each.
+test(member_slots_of_a_recursion) :-
+    ptx_body_shape(p/2, [ (:- mode(p(+, -))), (:- ptx_bound(p/2, max_depth(3))),
+                          (p(X, N) :- findall(Y, hop(X, Y), L),
+                                      aggregate_all(count, ( member(Y, L), p(Y, _) ), N)),
+                          hop(1, 2), hop(1, 3) ], R),
+    R.item_slots =:= (2 + 2 + 2 + 1) * (1 + 2 + 4 + 8).
+
+% A declared depth of a million with five calls a level: a bound past every
+% limit, not the sum itself ([dot] on #4627).
+test(slots_of_a_deep_recursion) :-
+    deep(5, R5), R5.item_slots >= 2**53, R5.item_slots < 2**70,
+    deep(1, R1), R1.item_slots =:= (1 + 1 + 1 + 1) * 1000001.
+
+deep(Fan, R) :-
+    findall(hop(1, Y), between(1, Fan, Y), Hops),
+    append([ (:- mode(p(+, -))), (:- ptx_bound(p/2, max_depth(1000000))),
+             (p(X, N) :- findall(Y, hop(X, Y), L), aggregate_all(count, ( member(Y, L), p(Y, _) ), N)) ],
+           Hops, P),
+    ptx_body_shape(p/2, P, R).
+
+% A variable bound in one branch only, used after it.
+test(maybe_bound, [true(Why = maybe_bound(_))]) :-
+    ptx_body_shape(p/2, [ (:- mode(p(+, -))), (p(X, Y) :- ( X > 3 -> Z = 1 ; true ), Z = 2, Y = Z) ], R),
+    R.verdict = refused(Why, tier(wam)).
+
+test(failing_branch_binds) :-
+    ptx_body_shape(p/2, [ (:- mode(p(+, -))), (p(X, Y) :- ( X > 3 -> Z = 1 ; X > 1, fail ), Y = Z) ], R),
+    R.verdict == lowerable.
+
+test(no_member_no_item_slots) :-
+    ptx_body_shape(p/2, [ (:- mode(p(+, -))), (p(X, N) :- aggregate_all(count, hop(X, _), N)), hop(1, 2) ], R),
+    R.item_slots == none.
+
+test(member_alone, [true(Why == nondeterministic(member/2))]) :-
+    ptx_body_shape(p/2, [ (:- mode(p(+, -))), (p(X, Y) :- findall(Y1, hop(X, Y1), L), member(Y, L)),
+                          hop(1, 2), hop(1, 3) ], R),
+    R.verdict = refused(Why, tier(wam)).
+
+% The rewritten steps: every argument spread into its fields, a variable for
+% a whole pair split where it is unified, a fact kept a rule, once per use.
+test(fold_program, [nondet]) :-
+    P0 = [ (p(X, B) :- findall(Y-D, r(X, Y, D), L), foldl(s(X), L, 0-0, B)),
+           (q(X, B) :- findall(Y-D, r(X, Y, D), L), foldl(s(1), L, 0-0, B)),
+           (s(K, E, B0, B) :- B0 = _-V0, ( V0 < K -> B = E ; B = B0 )),
+           s(_, 1-2, _, 0-0) ],
+    ptx_list_fold:ptx_fold_program(P0, P, Taken),
+    Taken == [],
+    append(P0, [C1, C2], P),
+    N = 's/4 on (-)/2 into (-)/2',
+    C1 = (H1 :- (B01 = _, B02 = V0), ( V0 < K -> (B1 = E1, B2 = E2) ; (B1 = B01, B2 = B02) )),
+    H1 =.. [N, K, E1, E2, B01, B02, B1, B2],
+    C2 = (H2 :- true, true),
+    H2 =.. [N, _, 1, 2, _, _, 0, 0],
+    % The program given has to be the author's: these names are reserved.
+    ptx_list_fold:ptx_fold_program(P, _, Taken2), Taken2 == [N].
+
+test(fold_program_own_foldl) :-
+    pair_fold(P0),
+    append(P0, [foldl(_, _, A, A)], P),
+    ptx_list_fold:ptx_fold_program(P, P1, Taken), P1 == P, Taken == [].
+
 test(findall_in_callee, [true(Why == findall_not_in_top_clause)]) :-
     ptx_body_shape(p/2,
         [ (:- mode(p(+, -))), (:- ptx_list_output(p/2, 2, max_length(4))),
