@@ -1,0 +1,224 @@
+{"id": "014fd640a9", "fits": ["bitter", "chilly", "cold", "cool", "crisp", "icy", "raw"], "register": "neutral"}
+{"id": "03e38199bf", "fits": ["bitter", "terrible"], "register": "neutral"}
+{"id": "06291b5132", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "0648a02c80", "fits": ["awesome", "brilliant", "excellent", "great", "sick", "wicked"], "register": "casual"}
+{"id": "0696896e45", "fits": ["sweet", "warm", "excellent", "great"], "register": "neutral"}
+{"id": "07162fd95a", "fits": ["green"], "register": "neutral"}
+{"id": "0805643bc1", "fits": ["awesome", "brilliant", "cool", "excellent", "great"], "register": "neutral"}
+{"id": "0813e6d2ac", "fits": ["chilly", "cold", "icy"], "register": "neutral"}
+{"id": "0880b9a2f6", "fits": ["ill", "sick"], "register": "casual"}
+{"id": "08b44654f0", "fits": ["bitter", "chilly", "cold", "icy", "raw", "terrible", "wicked"], "register": "neutral"}
+{"id": "09d628b441", "fits": ["ill", "rough", "sick", "terrible", "weak"], "register": "neutral"}
+{"id": "0a876c6f73", "fits": ["awesome", "brilliant", "funny", "great"], "register": "neutral"}
+{"id": "0b09133f04", "fits": ["awesome", "brilliant", "excellent", "great", "neat"], "register": "neutral"}
+{"id": "0c843d60d6", "fits": ["ill", "rough", "sick", "terrible", "weak"], "register": "neutral"}
+{"id": "0e5f79509a", "fits": ["awesome", "brilliant", "cool", "excellent", "great"], "register": "neutral"}
+{"id": "0f23e50415", "fits": ["chilly", "cold", "icy", "quiet"], "register": "neutral"}
+{"id": "0ffda3caf5", "fits": ["faint", "quiet", "weak"], "register": "neutral"}
+{"id": "100373e329", "fits": ["bitter", "chilly", "cold", "icy"], "register": "neutral"}
+{"id": "106f3815d3", "fits": ["crisp", "excellent", "great"], "register": "neutral"}
+{"id": "117d4a999f", "fits": ["chilly", "cold", "cool", "icy"], "register": "neutral"}
+{"id": "11e815a3c0", "fits": ["dizzy", "green", "ill", "sick"], "register": "neutral"}
+{"id": "12f2954e19", "fits": ["excellent", "great", "solid"], "register": "neutral"}
+{"id": "14bca6a194", "fits": ["awesome", "brilliant", "crisp", "excellent", "great", "hot", "warm"], "register": "neutral"}
+{"id": "163f200e84", "fits": ["bitter", "chilly", "cold", "cool", "icy"], "register": "neutral"}
+{"id": "169376ae88", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "1a59da798d", "fits": ["dizzy", "green", "ill", "sick", "terrible"], "register": "neutral"}
+{"id": "1a94a749eb", "fits": ["bitter", "chilly", "cold", "crisp", "icy"], "register": "neutral"}
+{"id": "1ac223c79f", "fits": ["solid"], "register": "neutral"}
+{"id": "1aeaa249b8", "fits": ["awesome", "brilliant", "excellent", "funny", "great"], "register": "neutral"}
+{"id": "1bb783e088", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "1bca25c48f", "fits": ["terrible", "wicked"], "register": "neutral"}
+{"id": "1ec306a331", "fits": ["sweet"], "register": "neutral"}
+{"id": "1fc34703bf", "fits": ["dizzy", "faint", "ill", "rough", "sick", "terrible", "weak"], "register": "neutral"}
+{"id": "22b7a3a0bc", "fits": ["bitter", "strange", "terrible"], "register": "neutral"}
+{"id": "23a1069bd8", "fits": ["crisp", "excellent", "great", "hot"], "register": "neutral"}
+{"id": "24083c17f6", "fits": ["dizzy", "faint", "ill", "weak"], "register": "neutral"}
+{"id": "25113fdad6", "fits": ["bitter", "terrible"], "register": "neutral"}
+{"id": "2514f71148", "fits": ["bitter", "chilly", "cold", "crisp", "icy"], "register": "neutral"}
+{"id": "26e6c0f44e", "fits": ["cold", "raw"], "register": "neutral"}
+{"id": "275a4d91bb", "fits": ["green", "ill", "sick"], "register": "neutral"}
+{"id": "2855f2890f", "fits": ["chilly", "cold", "icy", "quiet"], "register": "neutral"}
+{"id": "2a4da764de", "fits": ["ill", "rough", "sick", "terrible", "weak"], "register": "neutral"}
+{"id": "2a55763b70", "fits": ["chilly", "cold", "cool", "icy"], "register": "neutral"}
+{"id": "2abc4b25d0", "fits": ["chilly", "cold", "icy"], "register": "neutral"}
+{"id": "2b1d299e97", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "300eb564e2", "fits": ["ill", "sick"], "register": "neutral"}
+{"id": "30877ce112", "fits": ["chilly", "cold", "cool", "icy"], "register": "neutral"}
+{"id": "31c67d01d1", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "3312ca9dd5", "fits": ["awesome", "brilliant", "excellent", "funny", "great"], "register": "neutral"}
+{"id": "36a973a401", "fits": ["ill", "rough", "sick", "terrible", "weak"], "register": "neutral"}
+{"id": "372f4d3861", "fits": ["dizzy", "faint", "ill", "sick", "strange", "terrible", "weak"], "register": "neutral"}
+{"id": "377a193137", "fits": ["chilly", "cold", "icy"], "register": "neutral"}
+{"id": "377b27696b", "fits": ["bitter", "chilly", "cold", "icy", "terrible"], "register": "neutral"}
+{"id": "3931404da5", "fits": ["chilly", "cold", "icy"], "register": "neutral"}
+{"id": "39cc91a77e", "fits": ["brilliant", "terrible"], "register": "neutral"}
+{"id": "3b5e343e9f", "fits": ["chilly", "cold", "cool", "icy"], "register": "neutral"}
+{"id": "3b96783081", "fits": ["dizzy", "ill", "rough", "sick", "terrible", "weak"], "register": "neutral"}
+{"id": "3c0b89cb4f", "fits": ["chilly", "cold", "icy", "strange", "terrible"], "register": "neutral"}
+{"id": "4009e2cd18", "fits": ["chilly", "cold", "icy", "quiet"], "register": "neutral"}
+{"id": "4026765f51", "fits": ["awesome", "brilliant", "excellent", "great", "sick", "wicked"], "register": "casual"}
+{"id": "41cee3004d", "fits": ["sick", "terrible", "wicked"], "register": "neutral"}
+{"id": "422476508e", "fits": ["chilly", "cold", "icy"], "register": "neutral"}
+{"id": "42a1ecd756", "fits": ["dizzy", "faint", "ill", "weak"], "register": "neutral"}
+{"id": "44a8dcd96f", "fits": ["chilly", "cold", "icy", "terrible"], "register": "neutral"}
+{"id": "45c789b0d9", "fits": ["rough"], "register": "neutral"}
+{"id": "46146f2ceb", "fits": ["awesome", "brilliant", "cool", "excellent", "great", "neat"], "register": "neutral"}
+{"id": "473afab9a3", "fits": ["faint", "weak"], "register": "neutral"}
+{"id": "48f5a2ebf7", "fits": ["rough", "terrible"], "register": "neutral"}
+{"id": "4b110dd2b8", "fits": ["awesome", "brilliant", "excellent", "great", "sick", "wicked"], "register": "casual"}
+{"id": "4c05c6267c", "fits": ["awesome", "brilliant", "excellent", "great", "sick", "wicked"], "register": "casual"}
+{"id": "4dd9a18e28", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "4fdcdeca4e", "fits": ["chilly", "cold", "icy"], "register": "neutral"}
+{"id": "5081a0ca00", "fits": ["bitter", "chilly", "cold", "icy", "raw", "rough", "terrible", "wicked"], "register": "neutral"}
+{"id": "510b66fcc9", "fits": ["bitter", "strange", "terrible"], "register": "neutral"}
+{"id": "51fe6b1605", "fits": ["sick", "terrible", "wicked"], "register": "neutral"}
+{"id": "538d66e8e0", "fits": ["dizzy", "faint", "ill", "sick", "weak"], "register": "neutral"}
+{"id": "5407129a9a", "fits": ["awesome", "brilliant", "excellent", "great", "sick", "wicked"], "register": "casual"}
+{"id": "54f8b5e7cf", "fits": ["rough", "terrible"], "register": "neutral"}
+{"id": "555f1e03cb", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "5691f2ca27", "fits": ["brilliant"], "register": "neutral"}
+{"id": "597f1207b0", "fits": ["bitter", "chilly", "cold", "icy"], "register": "neutral"}
+{"id": "598fdf0aca", "fits": ["awesome", "brilliant", "great", "neat"], "register": "neutral"}
+{"id": "59e517bcd4", "fits": ["rough"], "register": "neutral"}
+{"id": "5b07d83bf7", "fits": ["awesome", "brilliant", "funny", "great"], "register": "neutral"}
+{"id": "60cfba297c", "fits": ["hot", "ill", "sick", "weak"], "register": "casual"}
+{"id": "629a5dc65a", "fits": ["brilliant"], "register": "neutral"}
+{"id": "64464cc6dc", "fits": ["chilly", "cold", "icy"], "register": "neutral"}
+{"id": "64e451ae4a", "fits": ["neat"], "register": "neutral"}
+{"id": "66d48b7b9c", "fits": ["awesome", "brilliant", "cool", "great", "neat"], "register": "neutral"}
+{"id": "6719c0f352", "fits": ["funny", "green"], "register": "neutral"}
+{"id": "679224be0d", "fits": ["awesome", "brilliant", "excellent", "great", "sweet"], "register": "neutral"}
+{"id": "6853b37167", "fits": ["chilly", "cold", "cool", "icy"], "register": "neutral"}
+{"id": "6a092ba9e6", "fits": ["brilliant"], "register": "neutral"}
+{"id": "6a22841e29", "fits": ["bitter", "chilly", "cold", "icy"], "register": "neutral"}
+{"id": "6a8844faec", "fits": ["bitter", "terrible"], "register": "neutral"}
+{"id": "6c19baf1ca", "fits": ["dizzy", "faint", "ill", "sick", "strange", "terrible", "weak"], "register": "neutral"}
+{"id": "6ce6f5b6ed", "fits": ["ill", "rough", "sick", "terrible", "weak"], "register": "neutral"}
+{"id": "6dff25cd04", "fits": ["terrible", "wicked"], "register": "neutral"}
+{"id": "6eabca55ba", "fits": ["cold", "raw", "terrible"], "register": "neutral"}
+{"id": "6f9c5a629a", "fits": ["awesome", "brilliant", "cool", "excellent", "great"], "register": "neutral"}
+{"id": "701b257aaa", "fits": ["dizzy", "faint", "green", "ill", "sick"], "register": "neutral"}
+{"id": "7130c91884", "fits": ["chilly", "icy", "quiet", "strange", "terrible"], "register": "neutral"}
+{"id": "721bb20c4f", "fits": ["faint", "terrible", "weak"], "register": "neutral"}
+{"id": "7247a01b57", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "72e3709515", "fits": ["solid"], "register": "neutral"}
+{"id": "7837894e85", "fits": ["ill", "sick"], "register": "casual"}
+{"id": "797f9a1162", "fits": ["awesome", "brilliant", "excellent", "funny", "great"], "register": "neutral"}
+{"id": "7c3f1ae2ea", "fits": ["chilly", "cold", "icy"], "register": "neutral"}
+{"id": "7c87d3f448", "fits": ["awesome", "brilliant", "cool", "excellent", "great"], "register": "neutral"}
+{"id": "7ccfaf1c87", "fits": ["rough", "terrible"], "register": "neutral"}
+{"id": "7d270f08f7", "fits": ["dizzy", "faint", "green", "ill", "sick", "terrible"], "register": "neutral"}
+{"id": "7d44332655", "fits": ["bitter", "chilly", "cold", "crisp", "icy"], "register": "neutral"}
+{"id": "7e193728b0", "fits": ["chilly", "cold", "icy"], "register": "neutral"}
+{"id": "7e9b2a0003", "fits": ["raw"], "register": "neutral"}
+{"id": "804a4499ff", "fits": ["brilliant"], "register": "neutral"}
+{"id": "827f313bd4", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "85d289a7ab", "fits": ["green"], "register": "neutral"}
+{"id": "8613970b0d", "fits": ["dizzy", "faint", "ill", "weak"], "register": "neutral"}
+{"id": "8890098ca6", "fits": ["chilly", "cold", "icy", "quiet"], "register": "neutral"}
+{"id": "889db9e3ab", "fits": ["awesome", "brilliant", "cool", "excellent", "famous", "great", "neat"], "register": "neutral"}
+{"id": "894df0b492", "fits": ["bitter", "strange", "terrible"], "register": "neutral"}
+{"id": "89a8bd688c", "fits": ["ill", "rough", "sick", "terrible", "weak"], "register": "neutral"}
+{"id": "8b9304284b", "fits": ["faint"], "register": "neutral"}
+{"id": "8bfacb38c8", "fits": ["bitter", "chilly", "cold", "cool", "icy", "quiet"], "register": "neutral"}
+{"id": "8dace1bcc2", "fits": ["faint", "quiet", "weak"], "register": "neutral"}
+{"id": "8ea6a14291", "fits": ["bitter", "chilly", "cold", "icy"], "register": "neutral"}
+{"id": "8ed6882205", "fits": ["bitter", "chilly", "cold", "cool", "crisp", "icy"], "register": "neutral"}
+{"id": "8f25331ca7", "fits": ["crisp", "excellent", "great"], "register": "neutral"}
+{"id": "9259612dc2", "fits": ["bitter", "chilly", "cold", "crisp", "icy"], "register": "neutral"}
+{"id": "938f1894b4", "fits": ["dizzy", "faint", "ill", "rough", "sick", "terrible", "weak"], "register": "neutral"}
+{"id": "97d9cbf103", "fits": ["awesome", "brilliant", "cool", "excellent", "great"], "register": "neutral"}
+{"id": "9964a7fba8", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "99ea77355b", "fits": ["rough"], "register": "neutral"}
+{"id": "9a0ac8bd2b", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "9b417a7001", "fits": ["dizzy", "faint", "ill", "sick", "strange", "terrible", "weak"], "register": "neutral"}
+{"id": "9ebbcaaf76", "fits": ["awesome", "brilliant", "cool", "great", "neat"], "register": "neutral"}
+{"id": "9f86933833", "fits": ["awesome", "brilliant", "busy", "cool", "excellent", "famous", "great", "neat", "sick", "wicked"], "register": "neutral"}
+{"id": "a0726a6a8e", "fits": ["rough"], "register": "neutral"}
+{"id": "a2bb1d19bc", "fits": ["awesome", "brilliant", "cool", "excellent", "great", "sick", "wicked"], "register": "neutral"}
+{"id": "a3fd28fbf6", "fits": ["brilliant", "funny", "great"], "register": "neutral"}
+{"id": "a45268eeb8", "fits": ["awesome", "brilliant", "cool", "excellent", "funny", "great", "neat", "solid"], "register": "neutral"}
+{"id": "a4add3fbc7", "fits": ["bitter", "chilly", "cold", "cool", "icy"], "register": "neutral"}
+{"id": "a5ee241a3a", "fits": ["dizzy", "faint", "green", "ill", "sick"], "register": "neutral"}
+{"id": "a61f6a70ef", "fits": ["neat"], "register": "neutral"}
+{"id": "a659a13ec4", "fits": ["faint"], "register": "neutral"}
+{"id": "a75a3e24d1", "fits": ["cold", "raw"], "register": "neutral"}
+{"id": "a8887c38f6", "fits": ["funny"], "register": "neutral"}
+{"id": "a91a01545f", "fits": ["bitter", "chilly", "cold", "icy", "raw", "rough", "terrible", "wicked"], "register": "neutral"}
+{"id": "a9ba7942c2", "fits": ["dizzy", "faint", "hot", "ill", "sick", "weak"], "register": "neutral"}
+{"id": "aa83b11ae8", "fits": ["awesome", "brilliant", "excellent", "funny", "great"], "register": "neutral"}
+{"id": "ab0028302c", "fits": ["green"], "register": "neutral"}
+{"id": "ac44db48bb", "fits": ["awesome", "brilliant", "cool", "great", "neat"], "register": "neutral"}
+{"id": "acbb5eb929", "fits": ["solid"], "register": "neutral"}
+{"id": "af29ab3685", "fits": ["dizzy", "faint", "ill", "weak"], "register": "neutral"}
+{"id": "b0c1c1d8f2", "fits": ["icy", "solid"], "register": "neutral"}
+{"id": "b1178fcbf3", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "b11cfe6cfb", "fits": ["awesome", "brilliant", "excellent", "famous", "great", "sweet", "warm"], "register": "neutral"}
+{"id": "b2508d9d22", "fits": ["excellent", "great", "sweet"], "register": "neutral"}
+{"id": "b57692dd52", "fits": ["cold", "raw", "terrible"], "register": "neutral"}
+{"id": "b85da13e9c", "fits": ["awesome", "brilliant", "excellent", "great", "sick", "wicked"], "register": "casual"}
+{"id": "bae2241cff", "fits": ["brilliant", "funny", "great"], "register": "neutral"}
+{"id": "bbd4f26a42", "fits": ["cold", "sick", "terrible", "wicked"], "register": "neutral"}
+{"id": "bd15982225", "fits": ["brilliant", "excellent", "great", "solid"], "register": "neutral"}
+{"id": "c062864552", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "c064a1415a", "fits": ["bitter", "chilly", "cold", "cool", "crisp", "icy", "raw"], "register": "neutral"}
+{"id": "c1658ef864", "fits": ["green"], "register": "neutral"}
+{"id": "c2e2a6952f", "fits": ["brilliant"], "register": "neutral"}
+{"id": "c39eeafac7", "fits": ["awesome", "brilliant", "excellent", "funny", "great"], "register": "neutral"}
+{"id": "c4fd6642c0", "fits": ["bitter", "chilly", "cold", "crisp", "icy"], "register": "neutral"}
+{"id": "c53e383657", "fits": ["awesome", "brilliant", "cool", "excellent", "great"], "register": "neutral"}
+{"id": "c58b5828ae", "fits": ["chilly", "cold", "icy"], "register": "neutral"}
+{"id": "c640dc0b71", "fits": ["awesome", "brilliant", "cool", "great"], "register": "neutral"}
+{"id": "c7f3ebc408", "fits": ["awesome", "brilliant", "cool", "excellent", "great"], "register": "neutral"}
+{"id": "c93b9056d5", "fits": ["awesome", "brilliant", "cool", "excellent", "great", "neat", "quiet", "warm"], "register": "neutral"}
+{"id": "cabc59cdb8", "fits": ["cold", "raw"], "register": "neutral"}
+{"id": "cd6ad5bde5", "fits": ["bitter", "chilly", "cold", "icy", "quiet", "terrible"], "register": "neutral"}
+{"id": "ceb25432c0", "fits": ["ill", "sick"], "register": "casual"}
+{"id": "d06bceb9dd", "fits": ["dizzy", "faint", "ill", "rough", "sick", "terrible", "weak"], "register": "neutral"}
+{"id": "d12c099292", "fits": ["awesome", "brilliant", "excellent", "funny", "great"], "register": "neutral"}
+{"id": "d28d445132", "fits": ["bitter", "chilly", "cold", "icy"], "register": "neutral"}
+{"id": "d4773fed47", "fits": ["awesome", "brilliant", "cool", "great", "neat"], "register": "neutral"}
+{"id": "d581cb1f99", "fits": ["great", "neat"], "register": "neutral"}
+{"id": "d622de28ca", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
+{"id": "d72f2ccc25", "fits": ["funny"], "register": "neutral"}
+{"id": "d7a3147a0e", "fits": ["ill", "sick"], "register": "casual"}
+{"id": "d7e6a0dcb1", "fits": ["green"], "register": "neutral"}
+{"id": "d9fadac420", "fits": ["awesome", "brilliant", "excellent", "great", "sweet", "warm"], "register": "neutral"}
+{"id": "da72693394", "fits": ["sweet"], "register": "neutral"}
+{"id": "dd5a27ab52", "fits": ["crisp", "excellent", "great"], "register": "neutral"}
+{"id": "dd6fd65d44", "fits": ["bitter", "chilly", "cold", "icy"], "register": "neutral"}
+{"id": "ddc1430eef", "fits": ["faint", "quiet", "weak"], "register": "neutral"}
+{"id": "de5c4dc8ad", "fits": ["awesome", "brilliant", "excellent", "great", "sick", "wicked"], "register": "casual"}
+{"id": "ded58d49d5", "fits": ["cold", "wicked"], "register": "neutral"}
+{"id": "e15da840ad", "fits": ["bitter", "chilly", "cold", "icy"], "register": "neutral"}
+{"id": "e17b67de98", "fits": ["excellent", "great", "sweet", "warm"], "register": "neutral"}
+{"id": "e19cd6531f", "fits": ["chilly", "cold", "cool"], "register": "neutral"}
+{"id": "e3a84332c7", "fits": ["chilly", "cold", "icy"], "register": "neutral"}
+{"id": "e754c0a89e", "fits": ["hot", "ill", "sick"], "register": "casual"}
+{"id": "e7db6fe534", "fits": ["awesome", "crisp", "excellent", "great", "hot"], "register": "neutral"}
+{"id": "e9ebe5d5cc", "fits": ["dizzy", "faint", "ill", "weak"], "register": "neutral"}
+{"id": "ea272af682", "fits": ["cold", "raw"], "register": "neutral"}
+{"id": "ea88d629e1", "fits": ["bitter", "chilly", "cold", "icy"], "register": "neutral"}
+{"id": "ebb94b7fe0", "fits": ["chilly", "cold", "cool", "raw"], "register": "neutral"}
+{"id": "ec42c07570", "fits": ["awesome", "brilliant", "cool", "excellent", "great"], "register": "neutral"}
+{"id": "ec6487a8af", "fits": ["neat"], "register": "neutral"}
+{"id": "edd46eacf3", "fits": ["awesome", "brilliant", "cool", "excellent", "famous", "great", "sick", "wicked"], "register": "neutral"}
+{"id": "ee810988ab", "fits": ["dizzy", "faint", "ill", "sick", "weak"], "register": "neutral"}
+{"id": "ef50d23df2", "fits": ["bitter", "terrible"], "register": "neutral"}
+{"id": "f0b21b02b7", "fits": ["bitter", "chilly", "cold", "icy"], "register": "neutral"}
+{"id": "f4832d5808", "fits": ["bitter", "chilly", "cold", "cool", "crisp", "icy", "raw"], "register": "neutral"}
+{"id": "f5e9bba63e", "fits": ["bitter", "chilly", "cold", "icy", "rough", "terrible"], "register": "neutral"}
+{"id": "f6ef3c4cb7", "fits": ["neat"], "register": "neutral"}
+{"id": "f86ba58812", "fits": ["bitter", "chilly", "cold", "icy"], "register": "neutral"}
+{"id": "f8732e6443", "fits": ["crisp"], "register": "neutral"}
+{"id": "f89a37b9cf", "fits": ["chilly", "cold", "cool", "icy", "quiet"], "register": "neutral"}
+{"id": "f8f4e0d4a5", "fits": ["sick", "terrible", "wicked"], "register": "neutral"}
+{"id": "fa6c4ffef4", "fits": ["solid"], "register": "neutral"}
+{"id": "fba45de5ec", "fits": ["green", "strange"], "register": "neutral"}
+{"id": "fc419509ca", "fits": ["brilliant", "terrible"], "register": "neutral"}
+{"id": "fc72e63a3d", "fits": ["solid"], "register": "neutral"}
+{"id": "fc969801c4", "fits": ["bitter", "chilly", "cold", "cool", "crisp", "icy", "raw"], "register": "neutral"}
+{"id": "fe604a4e4d", "fits": ["ill", "rough", "sick"], "register": "casual"}
+{"id": "fedd389394", "fits": ["bitter", "chilly", "cold", "icy"], "register": "neutral"}
+{"id": "ffa0288c88", "fits": ["awesome", "brilliant", "excellent", "great"], "register": "neutral"}
