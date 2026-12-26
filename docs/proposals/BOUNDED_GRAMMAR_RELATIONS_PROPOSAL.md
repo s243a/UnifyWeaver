@@ -412,24 +412,37 @@ The head was not trained for the task. The paper doesn't say which data it was p
 
 **From one head to sensitivity.** John's second point: think of attention as sensitivity, meaning how much an earlier token influences the current prediction. That extends past a single head, because influence can be read as a sum over products of attention heads.
 
-- **Where this is exact.** In a model with attention layers only, no layer normalization and the attention patterns held fixed, the output is linear in the tokens and expands into a sum over paths. Two heads in a row act like one head whose pattern is the product of theirs [(Elhage et al., 2021)](https://transformer-circuits.pub/2021/framework/index.html) **[lit]**. Each path also carries the heads' value matrices, not only the attention weights.
-- **Where it is an approximation.** BERT also has feed-forward layers and layer normalization, and changing a token changes the patterns. Real sensitivity includes all of that.
-- **A cheap version exists.** Attention rollout averages the heads, adds the residual link and multiplies the layers [(Abnar and Zuidema, 2020)](https://arxiv.org/abs/2005.00928) **[lit]**. They tried it on masked pronouns in BERT, on two example sentences only: rollout matched the model's own prediction in one of them.
-- **It is already a chart.** Summing products over layered paths is the ×, + row of section 3, with real numbers in the cells:
+**The precise form is the chain rule.** Let $h_\ell(i)$ be token *i* after layer *ℓ*, and $J_\ell(i,j)$ its sensitivity to the input vector of token *j* **[math, pointed out by dot]**:
 
 $$
-I_0=\mathrm{Id},\qquad I_\ell(i,j)=\sum_k \tilde A_\ell(i,k)\,I_{\ell-1}(k,j),
+J_\ell(i,j)=\frac{\partial h_\ell(i)}{\partial h_0(j)},\qquad
+J_\ell(i,j)=\sum_k \frac{\partial h_\ell(i)}{\partial h_{\ell-1}(k)}\,J_{\ell-1}(k,j).
 $$
 
-where $\tilde A_\ell$ is layer $\ell$'s averaged attention with the residual link. In Prolog terms, each cell asks how strongly token *i* reaches token *j* through *ℓ* layers, and shared parts are computed once **[math]**.
+This is a sum over paths of products, and it covers everything in the layer: attention, the way attention patterns shift, feed-forward parts and normalization. Its cells are matrices, so nobody should compute it in full. It says what the cheaper scores approximate.
 
-So there are three scores to compare, all from a frozen model on a CPU: the best single head, rollout, and direct sensitivity. For the last, mask one earlier mention at a time and measure how much the prediction at the pronoun changes. That costs one extra pass per candidate and needs no path assumption. High influence is not the same as reference: a verb can influence a pronoun without being what it refers to, so only mentions are scored.
+- **Products of heads alone are exact in a smaller case.** With attention layers only, no layer normalization and patterns held fixed, the output before any softmax is linear in the input embeddings, apart from biases. Two heads in a row then act like one head whose pattern is the product of theirs [(Elhage et al., 2021)](https://transformer-circuits.pub/2021/framework/index.html) **[lit]**. Each path also carries the product of the heads' value and output matrices.
+- **Attention rollout is a cheap stand-in.** It averages the heads, adds the residual link, scales each row to sum to 1 and multiplies the layers [(Abnar and Zuidema, 2020)](https://arxiv.org/abs/2005.00928) **[lit]**. They tried it on masked pronouns in BERT, on two example sentences only, and rollout matched the model's own prediction in one of them.
+- **Rollout is already a chart.** It is the ×, + row of section 3 with real numbers in the cells, so shared parts are computed once. The recurrence is exact for rollout, not for BERT's true influence **[math]**:
+
+$$
+\tilde A_\ell=\mathrm{rownorm}\big(\mathrm{Id}+\mathrm{mean}_h A_{\ell,h}\big),\qquad
+I_0=\mathrm{Id},\qquad I_\ell(i,j)=\sum_k \tilde A_\ell(i,k)\,I_{\ell-1}(k,j).
+$$
+
+**Three scores to compare**, all from a frozen model on a CPU: the best single head, rollout, and masking. Masking hides one earlier mention at a time and measures the change at the pronoun, at the cost of one extra pass per candidate. It is a finite change, not a derivative, and no proof of reference. Its recipe is fixed before the test:
+
+- The pronoun stays visible, and the score is the change in its hidden state, at a layer and with a distance chosen on development documents. Hiding the pronoun and comparing word predictions asks a different question, so it is reported apart and never mixed in.
+- All word pieces of the candidate are masked in place, so positions don't move.
+- Mentions that are not the referent, matched for length and distance, serve as controls.
+
+High influence is not the same as reference. A verb can influence a pronoun without being what it refers to, so only mentions are scored.
 
 **Links as relations**
 
 ```prolog
 mention(P, M, Source, Span, Head).             % P: paragraph; Source: sentence(N) or title
-link_candidate(P, M, Earlier, Score, From).    % From: head, rollout, sensitivity, rule, model
+link_candidate(P, M, Earlier, Score, From).    % From: head, rollout, masking, rule, model
 link_choice(P, M, abstain).                    % always allowed
 link_choice(P, M, to(Earlier)) :-
     link_candidate(P, M, Earlier, _, _),
