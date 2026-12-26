@@ -161,6 +161,11 @@ def distance(x: int, c: int) -> int:
     return (7919 * c + 104729 * x) % 1001 - 500
 
 
+def edge_distance(w: W.Workload, x: int, c: int) -> int:
+    """``distance`` by the nodes' first IDs, so a renumbered graph keeps it."""
+    return distance(w.names[x], w.names[c]) if w.names else distance(x, c)
+
+
 def folds(w: W.Workload, s: int, m: int) -> Tuple[str, str]:
     """The ``--folds`` predicates, and their facts: hop/3 is child/2 with a
     distance. ``sum`` and ``total`` give the same answer."""
@@ -184,7 +189,7 @@ closer(C-D, C0-D0, C1-D1) :- ( D < D0 -> C1 = C, D1 = D ; C1 = C0, D1 = D0 ).
 :- ptx_list_output(pairs_of/2, 2, max_length({m})).
 pairs_of(X, L) :- findall(C-D, hop(X, C, D), L).
 """
-    return text, " ".join(f"hop({p}, {c}, {distance(p, c)})." for p, c in w.child)
+    return text, " ".join(f"hop({p}, {c}, {edge_distance(w, p, c)})." for p, c in w.child)
 
 
 def items(w: W.Workload, s: int) -> Tuple[str, str]:
@@ -204,14 +209,14 @@ kept_of(X, N) :-
 first_of(X, C) :-
     findall(C1-D1, step(X, C1, D1), L), ( member(C0-D, L), D < 0 -> C = C0 ; C = -1 ).
 """
-    return text, " ".join(f"step({p}, {c}, {distance(p, c)})." for p, c in w.child)
+    return text, " ".join(f"step({p}, {c}, {edge_distance(w, p, c)})." for p, c in w.child)
 
 
 class Reference:
     """Every row's answer from the facts, in SWI's order, for the whole batch."""
 
     def __init__(self, w: W.Workload, pred: str, m: int, k: int) -> None:
-        self.pred, self.m, self.k = pred, m, k
+        self.w, self.pred, self.m, self.k = w, pred, m, k
         if pred == "kids":
             self.lists = w.children()
         elif pred == "items":
@@ -258,7 +263,7 @@ class Reference:
 
     def fold(self, role: str, x: int) -> Dict[str, Any]:
         """The ``--folds`` roles (``kids`` only, whose lists are complete)."""
-        pairs = [[c, distance(x, c)] for c in self.lists.get(x, [])]
+        pairs = [[c, edge_distance(self.w, x, c)] for c in self.lists.get(x, [])]
         if role == "pairs":
             if len(pairs) > self.m:
                 return {"status": "incomplete", "outputs": None, "bad": 0}
@@ -271,7 +276,7 @@ class Reference:
 
     def item(self, role: str, x: int) -> Dict[str, Any]:
         """The ``--items`` roles (``kids`` only)."""
-        near = [c for c in self.lists.get(x, []) if distance(x, c) < 0]
+        near = [c for c in self.lists.get(x, []) if edge_distance(self.w, x, c) < 0]
         out = (near[0] if near else -1) if role == "first" else len(near)
         return {"status": "ok", "outputs": [out], "bad": 0}
 
@@ -415,12 +420,13 @@ def classifier_slots(text: str, pi: str) -> Optional[int]:
 def lower_pair(w: W.Workload, c: Dict[str, Any], *, pack: str = "store",
                compare: bool = False, reads: str = "guarded",
                consumers: bool = False, fold: bool = False,
-               item: bool = False) -> Dict[str, Any]:
+               item: bool = False, only: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """The findall kernel and its count control, and with ``compare`` the
     select packing as a third role (``pack`` is then ``store``). ``reads``
     is ``list_reads``, or ``both``: every list role again with ``all``.
     ``consumers`` adds the readers of a list the row keeps, ``fold`` and
-    ``item`` the ``--folds`` and ``--items`` roles (``kids`` only)."""
+    ``item`` the ``--folds`` and ``--items`` roles (``kids`` only); ``only``
+    lowers just the named roles."""
     text, table = program(c["pred"], n=w.n, s=c["S_declared"], m=c["M"], k=c["K"])
     if consumers:
         text += readers(c["pred"])
@@ -453,6 +459,8 @@ def lower_pair(w: W.Workload, c: Dict[str, Any], *, pack: str = "store",
     if item:
         roles += [(r, f"{r}_of/2", {} if r == "scan" else {"list_reads": first}) for r in ITEMS]
     for role, p, options in roles:
+        if only is not None and role not in only:
+            continue
         t0 = time.perf_counter()
         try:
             e = R.lower([], p, facts, program_text=text, options=options)

@@ -68,7 +68,9 @@ import workloads as W  # noqa: E402
 R = F.R
 KERNELS = ("count", "count@1", "last", "findall", "select")
 SWEEP = [8192, 16384, 24576, 32768, 49152, 65536, 131072, 262144]
-SECTIONS = ("LaunchStats", "Occupancy", "WarpStateStats", "SchedulerStats", "MemoryWorkloadAnalysis")
+SECTIONS = ("LaunchStats", "Occupancy", "WarpStateStats", "SchedulerStats", "MemoryWorkloadAnalysis",
+            "SourceCounters")
+STALL = "smsp__average_warps_issue_stalled_"
 METRICS = ("gpu__time_duration.sum", "lts__t_sectors_op_read.sum",
            "lts__t_sectors_op_read_lookup_hit.sum", "lts__t_sectors_op_read_lookup_miss.sum",
            "lts__t_sectors_op_write.sum", "dram__bytes_read.sum", "dram__bytes_write.sum")
@@ -105,7 +107,8 @@ def representatives(w: W.Workload, n: int, seed: int) -> Tuple[List[int], Dict[i
 
 def relabel(w: W.Workload, reps: Sequence[int], stride: int) -> Tuple[W.Workload, Dict[int, int]]:
     """The same graph with ``reps[j]`` numbered ``1 + j * stride`` and the
-    other nodes in the ids left over; facts keep their order."""
+    other nodes in the ids left over; facts keep their order, and ``names``
+    the first ids, which the made-up distances go by."""
     new = {x: 1 + j * stride for j, x in enumerate(reps)}
     used = set(new.values())
     free = iter([i for i in range(1, w.n + 1) if i not in used])
@@ -113,7 +116,7 @@ def relabel(w: W.Workload, reps: Sequence[int], stride: int) -> Tuple[W.Workload
         if x not in new:
             new[x] = next(free)
     return W.Workload(name=w.name, n=w.n, child=[(new[p], new[c]) for p, c in w.child],
-                      rows=list(w.rows)), new
+                      rows=list(w.rows), names={i: x for x, i in new.items()}), new
 
 
 def build_job(args, d: Path) -> Dict[str, Any]:
@@ -149,7 +152,8 @@ def build_job(args, d: Path) -> Dict[str, Any]:
     job: Dict[str, Any] = {"config": c, "conditions": conds, "warmups": args.warmups, "trials": args.trials,
                            "seed": args.seed, "kernels": {}, "roles": {r: {"tables": {}, "want": {}} for r in roles}}
     for layout, lw in layouts.items():
-        pair = F.lower_pair(lw, c, compare=True, consumers=True)
+        pair = F.lower_pair(lw, c, compare=True, consumers=True, fold=any(r in F.FOLDS for r in roles),
+                            item=any(r in F.ITEMS for r in roles), only=roles)
         ref = F.Reference(lw, "kids", c["M"], 0)
         for role in roles:
             rp, jr = pair[role]["rp"], job["roles"][role]
@@ -459,6 +463,15 @@ def report(path: str) -> int:
                 cells.append(f"{statistics.median(m):.3f} ({min(m):.3f} to {max(m):.3f})")
             print(f"| {c} | " + " | ".join(cells) + " |")
         print()
+    pairs = [n for n in names if f"{n}@1" in names]
+    if pairs:
+        print("**Device ms, the kernel at its own JIT level over the same PTX at level 1**\n\n| condition | "
+              + " | ".join(pairs) + " |\n|---|" + "---:|" * len(pairs))
+        for c in conds:
+            mid = {n: statistics.median(statistics.median(r["ms"]["kernel"][c]) for r in recs if r["kernel"] == n)
+                   for n in names}
+            print(f"| {c} | " + " | ".join(f"{mid[n] / mid[n + '@1']:.2f}" for n in pairs) + " |")
+        print()
     print("| condition | rows | launches | distinct keys | live answers mean / p99 / max | share empty | "
           "share over M |\n|---|---:|---:|---:|---|---:|---:|")
     for c, v in conds.items():
@@ -490,9 +503,11 @@ def counters(args) -> int:
         for name in args.kernels.split(","):
             dest = out / f"counters_{name.replace('@', '_level')}.csv"
             # Replays start from flushed caches at base clocks, so these are
-            # counts, not the warm timing of the run stage.
+            # counts, not the warm timing of the run stage. The exported
+            # report also holds the driver's own machine code and samples of
+            # where it stalls; it names the machine, so it stays there.
             cmd = ["ncu", "--csv", "--page", "raw", "--print-units", "base", "--log-file", str(dest),
-                   "--replay-mode", "kernel", "--cache-control", "all", "--clock-control", "base",
+                   "--export", str(dest.with_suffix("")), "--replay-mode", "kernel", "--cache-control", "all", "--clock-control", "base",
                    "--kernel-name", R.KERNEL_NAME, "--metrics", ",".join(METRICS)]
             for s in SECTIONS:
                 cmd += ["--section", s]
@@ -535,7 +550,7 @@ def report_counters(d: str) -> int:
     def num(r, k):
         return float(r[k].replace(",", ""))
 
-    shown = ("registers", "warps_active", "long_scoreboard")
+    shown = ("registers", "warps_active")
     data = {n: read_counters(Path(d) / f"counters_{n.replace('@', '_level')}.csv") for n in meta["kernels"]}
     for name, got in data.items():
         if len(got) != len(meta["order"]) or missing(got):
@@ -544,14 +559,19 @@ def report_counters(d: str) -> int:
             return 1
     print("| kernel | condition | ms | L2 read sectors a row | L2 read misses a row | L2 write sectors a row | "
           "DRAM read bytes a row | DRAM write bytes a row |\n|---|---|" + "---:|" * 6)
-    rest = []
+    rest, stalls = [], []
     for name, got in data.items():
         for cond, r in list(zip(meta["order"], got))[1:]:
             n = meta["conditions"][cond]["rows"]
             print(f"| {name} | {cond} | {num(r, METRICS[0]) / 1e6:.3f} | " + " | ".join(
                 f"{num(r, k) / n:.1f}" for k in (METRICS[1], METRICS[3], METRICS[4], METRICS[5], METRICS[6])) + " |")
+            why = sorted(((num(r, k), k[len(STALL):].partition("_per_")[0]) for k, v in r.items()
+                          if k.startswith(STALL) and v and "_not_issued" not in k), reverse=True)
+            stalls.append(f"| {name} | {cond} | " + ", ".join(f"{k} {v:.1f}" for v, k in why[:3]) + " |")
             rest += [f"| {name} | {cond} | {k} | {v} |" for k, v in r.items()
                      if v and any(s in k.lower() for s in shown)]
+    print("\n| kernel | condition | what warps wait for, warps per issuing cycle |\n|---|---|---|\n"
+          + "\n".join(stalls))
     print("\n| kernel | condition | counter | value |\n|---|---|---|---:|\n" + "\n".join(rest))
     return 0
 

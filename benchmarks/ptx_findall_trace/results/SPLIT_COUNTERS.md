@@ -36,6 +36,44 @@
 | select | compact:3000 | 9.890 | 225.7 | 97.9 | 80.1 | 3131.8 | 2493.6 |
 | select | spread:3000 | 10.042 | 248.2 | 110.0 | 80.2 | 3520.6 | 2493.8 |
 
+| kernel | condition | what warps wait for, warps per issuing cycle |
+|---|---|---|
+| count | one:16384 | lg_throttle 76.9, long_scoreboard 6.1, selected 1.0 |
+| count | one:262144 | lg_throttle 644.1, long_scoreboard 19.9, mio_throttle 15.5 |
+| count | sorted | not_selected 4.2, math_pipe_throttle 4.1, no_instruction 1.8 |
+| count | compact:1500 | lg_throttle 146.5, long_scoreboard 7.1, mio_throttle 3.3 |
+| count | spread:1500 | lg_throttle 656.4, long_scoreboard 20.2, mio_throttle 14.9 |
+| count | compact:3000 | lg_throttle 218.8, long_scoreboard 9.3, mio_throttle 4.6 |
+| count | spread:3000 | lg_throttle 599.1, long_scoreboard 18.7, mio_throttle 15.2 |
+| count@1 | one:16384 | lg_throttle 37.4, long_scoreboard 1.4, selected 1.0 |
+| count@1 | one:262144 | lg_throttle 152.5, long_scoreboard 10.2, drain 2.8 |
+| count@1 | sorted | selected 1.0, wait 1.0, not_selected 0.4 |
+| count@1 | compact:1500 | lg_throttle 34.3, long_scoreboard 1.7, selected 1.0 |
+| count@1 | spread:1500 | lg_throttle 194.7, long_scoreboard 13.7, drain 3.7 |
+| count@1 | compact:3000 | lg_throttle 38.0, long_scoreboard 1.8, selected 1.0 |
+| count@1 | spread:3000 | lg_throttle 186.3, long_scoreboard 12.9, mio_throttle 3.5 |
+| last | one:16384 | long_scoreboard 18.1, lg_throttle 4.2, no_instruction 3.3 |
+| last | one:262144 | long_scoreboard 18.3, lg_throttle 4.3, no_instruction 3.6 |
+| last | sorted | long_scoreboard 13.2, no_instruction 3.6, wait 1.6 |
+| last | compact:1500 | long_scoreboard 16.6, no_instruction 3.6, lg_throttle 3.3 |
+| last | spread:1500 | long_scoreboard 18.4, lg_throttle 4.3, no_instruction 3.7 |
+| last | compact:3000 | long_scoreboard 17.7, lg_throttle 3.7, no_instruction 3.6 |
+| last | spread:3000 | long_scoreboard 18.3, lg_throttle 4.3, no_instruction 3.6 |
+| findall | one:16384 | long_scoreboard 47.9, wait 2.2, selected 1.0 |
+| findall | one:262144 | long_scoreboard 283.5, lg_throttle 11.6, no_instruction 6.0 |
+| findall | sorted | long_scoreboard 13.0, wait 2.2, not_selected 1.1 |
+| findall | compact:1500 | long_scoreboard 53.1, no_instruction 7.0, wait 2.2 |
+| findall | spread:1500 | long_scoreboard 269.2, lg_throttle 11.1, no_instruction 4.0 |
+| findall | compact:3000 | long_scoreboard 125.9, lg_throttle 4.8, no_instruction 4.3 |
+| findall | spread:3000 | long_scoreboard 295.5, lg_throttle 11.5, no_instruction 6.5 |
+| select | one:16384 | long_scoreboard 18.8, no_instruction 3.2, wait 1.9 |
+| select | one:262144 | long_scoreboard 19.4, no_instruction 3.0, wait 1.9 |
+| select | sorted | long_scoreboard 16.4, no_instruction 3.2, wait 1.9 |
+| select | compact:1500 | long_scoreboard 17.9, no_instruction 3.3, wait 1.9 |
+| select | spread:1500 | long_scoreboard 19.4, no_instruction 3.0, wait 1.9 |
+| select | compact:3000 | long_scoreboard 18.9, no_instruction 3.2, wait 1.9 |
+| select | spread:3000 | long_scoreboard 19.3, no_instruction 3.0, wait 1.9 |
+
 | kernel | condition | counter | value |
 |---|---|---|---:|
 | count | one:16384 | device__attribute_max_registers_per_block | 65536 |
@@ -53,7 +91,6 @@
 | count | one:16384 | sm__warps_active.sum.pct_of_peak_sustained_active | 46.23 |
 | count | one:16384 | sm__warps_active.sum.per_cycle_active | 325.44 |
 | count | one:16384 | smsp__average_warps_active_per_inst_executed.ratio | 88.93 |
-| count | one:16384 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 6.14 |
 | count | one:16384 | smsp__warps_active.avg.peak_sustained | 8 |
 | count | one:16384 | smsp__warps_active.avg.per_cycle_active | 3.61 |
 | count | one:16384 | smsp__warps_active.max.peak_sustained | 8 |
@@ -77,7 +114,6 @@
 | count | one:262144 | sm__warps_active.sum.pct_of_peak_sustained_active | 95.18 |
 | count | one:262144 | sm__warps_active.sum.per_cycle_active | 670.08 |
 | count | one:262144 | smsp__average_warps_active_per_inst_executed.ratio | 673.81 |
-| count | one:262144 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 19.87 |
 | count | one:262144 | smsp__warps_active.avg.peak_sustained | 8 |
 | count | one:262144 | smsp__warps_active.avg.per_cycle_active | 7.42 |
 | count | one:262144 | smsp__warps_active.max.peak_sustained | 8 |
@@ -101,7 +137,6 @@
 | count | sorted | sm__warps_active.sum.pct_of_peak_sustained_active | 93.57 |
 | count | sorted | sm__warps_active.sum.per_cycle_active | 658.75 |
 | count | sorted | smsp__average_warps_active_per_inst_executed.ratio | 12.79 |
-| count | sorted | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 0.78 |
 | count | sorted | smsp__warps_active.avg.peak_sustained | 8 |
 | count | sorted | smsp__warps_active.avg.per_cycle_active | 7.51 |
 | count | sorted | smsp__warps_active.max.peak_sustained | 8 |
@@ -125,7 +160,6 @@
 | count | compact:1500 | sm__warps_active.sum.pct_of_peak_sustained_active | 95.37 |
 | count | compact:1500 | sm__warps_active.sum.per_cycle_active | 671.43 |
 | count | compact:1500 | smsp__average_warps_active_per_inst_executed.ratio | 160.07 |
-| count | compact:1500 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 7.07 |
 | count | compact:1500 | smsp__warps_active.avg.peak_sustained | 8 |
 | count | compact:1500 | smsp__warps_active.avg.per_cycle_active | 7.64 |
 | count | compact:1500 | smsp__warps_active.max.peak_sustained | 8 |
@@ -149,7 +183,6 @@
 | count | spread:1500 | sm__warps_active.sum.pct_of_peak_sustained_active | 95.62 |
 | count | spread:1500 | sm__warps_active.sum.per_cycle_active | 673.15 |
 | count | spread:1500 | smsp__average_warps_active_per_inst_executed.ratio | 744.87 |
-| count | spread:1500 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 20.24 |
 | count | spread:1500 | smsp__warps_active.avg.peak_sustained | 8 |
 | count | spread:1500 | smsp__warps_active.avg.per_cycle_active | 7.73 |
 | count | spread:1500 | smsp__warps_active.max.peak_sustained | 8 |
@@ -173,7 +206,6 @@
 | count | compact:3000 | sm__warps_active.sum.pct_of_peak_sustained_active | 95.16 |
 | count | compact:3000 | sm__warps_active.sum.per_cycle_active | 669.94 |
 | count | compact:3000 | smsp__average_warps_active_per_inst_executed.ratio | 224.14 |
-| count | compact:3000 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 9.32 |
 | count | compact:3000 | smsp__warps_active.avg.peak_sustained | 8 |
 | count | compact:3000 | smsp__warps_active.avg.per_cycle_active | 7.51 |
 | count | compact:3000 | smsp__warps_active.max.peak_sustained | 8 |
@@ -197,7 +229,6 @@
 | count | spread:3000 | sm__warps_active.sum.pct_of_peak_sustained_active | 95.19 |
 | count | spread:3000 | sm__warps_active.sum.per_cycle_active | 670.13 |
 | count | spread:3000 | smsp__average_warps_active_per_inst_executed.ratio | 694.06 |
-| count | spread:3000 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 18.66 |
 | count | spread:3000 | smsp__warps_active.avg.peak_sustained | 8 |
 | count | spread:3000 | smsp__warps_active.avg.per_cycle_active | 7.10 |
 | count | spread:3000 | smsp__warps_active.max.peak_sustained | 8 |
@@ -221,7 +252,6 @@
 | count@1 | one:16384 | sm__warps_active.sum.pct_of_peak_sustained_active | 22.86 |
 | count@1 | one:16384 | sm__warps_active.sum.per_cycle_active | 160.90 |
 | count@1 | one:16384 | smsp__average_warps_active_per_inst_executed.ratio | 42.36 |
-| count@1 | one:16384 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 1.37 |
 | count@1 | one:16384 | smsp__warps_active.avg.peak_sustained | 8 |
 | count@1 | one:16384 | smsp__warps_active.avg.per_cycle_active | 1.81 |
 | count@1 | one:16384 | smsp__warps_active.max.peak_sustained | 8 |
@@ -245,7 +275,6 @@
 | count@1 | one:262144 | sm__warps_active.sum.pct_of_peak_sustained_active | 23.85 |
 | count@1 | one:262144 | sm__warps_active.sum.per_cycle_active | 167.92 |
 | count@1 | one:262144 | smsp__average_warps_active_per_inst_executed.ratio | 180.03 |
-| count@1 | one:262144 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 10.22 |
 | count@1 | one:262144 | smsp__warps_active.avg.peak_sustained | 8 |
 | count@1 | one:262144 | smsp__warps_active.avg.per_cycle_active | 2.44 |
 | count@1 | one:262144 | smsp__warps_active.max.peak_sustained | 8 |
@@ -269,7 +298,6 @@
 | count@1 | sorted | sm__warps_active.sum.pct_of_peak_sustained_active | 24.00 |
 | count@1 | sorted | sm__warps_active.sum.per_cycle_active | 168.93 |
 | count@1 | sorted | smsp__average_warps_active_per_inst_executed.ratio | 3.57 |
-| count@1 | sorted | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 0.40 |
 | count@1 | sorted | smsp__warps_active.avg.peak_sustained | 8 |
 | count@1 | sorted | smsp__warps_active.avg.per_cycle_active | 1.94 |
 | count@1 | sorted | smsp__warps_active.max.peak_sustained | 8 |
@@ -293,7 +321,6 @@
 | count@1 | compact:1500 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.25 |
 | count@1 | compact:1500 | sm__warps_active.sum.per_cycle_active | 170.72 |
 | count@1 | compact:1500 | smsp__average_warps_active_per_inst_executed.ratio | 39.97 |
-| count@1 | compact:1500 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 1.68 |
 | count@1 | compact:1500 | smsp__warps_active.avg.peak_sustained | 8 |
 | count@1 | compact:1500 | smsp__warps_active.avg.per_cycle_active | 1.94 |
 | count@1 | compact:1500 | smsp__warps_active.max.peak_sustained | 8 |
@@ -317,7 +344,6 @@
 | count@1 | spread:1500 | sm__warps_active.sum.pct_of_peak_sustained_active | 23.72 |
 | count@1 | spread:1500 | sm__warps_active.sum.per_cycle_active | 167.01 |
 | count@1 | spread:1500 | smsp__average_warps_active_per_inst_executed.ratio | 221.92 |
-| count@1 | spread:1500 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 13.67 |
 | count@1 | spread:1500 | smsp__warps_active.avg.peak_sustained | 8 |
 | count@1 | spread:1500 | smsp__warps_active.avg.per_cycle_active | 1.90 |
 | count@1 | spread:1500 | smsp__warps_active.max.peak_sustained | 8 |
@@ -341,7 +367,6 @@
 | count@1 | compact:3000 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.06 |
 | count@1 | compact:3000 | sm__warps_active.sum.per_cycle_active | 169.39 |
 | count@1 | compact:3000 | smsp__average_warps_active_per_inst_executed.ratio | 44.73 |
-| count@1 | compact:3000 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 1.75 |
 | count@1 | compact:3000 | smsp__warps_active.avg.peak_sustained | 8 |
 | count@1 | compact:3000 | smsp__warps_active.avg.per_cycle_active | 1.84 |
 | count@1 | compact:3000 | smsp__warps_active.max.peak_sustained | 8 |
@@ -365,7 +390,6 @@
 | count@1 | spread:3000 | sm__warps_active.sum.pct_of_peak_sustained_active | 23.70 |
 | count@1 | spread:3000 | sm__warps_active.sum.per_cycle_active | 166.82 |
 | count@1 | spread:3000 | smsp__average_warps_active_per_inst_executed.ratio | 210.38 |
-| count@1 | spread:3000 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 12.87 |
 | count@1 | spread:3000 | smsp__warps_active.avg.peak_sustained | 8 |
 | count@1 | spread:3000 | smsp__warps_active.avg.per_cycle_active | 1.82 |
 | count@1 | spread:3000 | smsp__warps_active.max.peak_sustained | 8 |
@@ -389,7 +413,6 @@
 | last | one:16384 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.61 |
 | last | one:16384 | sm__warps_active.sum.per_cycle_active | 173.28 |
 | last | one:16384 | smsp__average_warps_active_per_inst_executed.ratio | 28.45 |
-| last | one:16384 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 18.11 |
 | last | one:16384 | smsp__warps_active.avg.peak_sustained | 8 |
 | last | one:16384 | smsp__warps_active.avg.per_cycle_active | 1.92 |
 | last | one:16384 | smsp__warps_active.max.peak_sustained | 8 |
@@ -413,7 +436,6 @@
 | last | one:262144 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.80 |
 | last | one:262144 | sm__warps_active.sum.per_cycle_active | 174.59 |
 | last | one:262144 | smsp__average_warps_active_per_inst_executed.ratio | 29.13 |
-| last | one:262144 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 18.32 |
 | last | one:262144 | smsp__warps_active.avg.peak_sustained | 8 |
 | last | one:262144 | smsp__warps_active.avg.per_cycle_active | 1.98 |
 | last | one:262144 | smsp__warps_active.max.peak_sustained | 8 |
@@ -437,7 +459,6 @@
 | last | sorted | sm__warps_active.sum.pct_of_peak_sustained_active | 24.89 |
 | last | sorted | sm__warps_active.sum.per_cycle_active | 175.23 |
 | last | sorted | smsp__average_warps_active_per_inst_executed.ratio | 20.96 |
-| last | sorted | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 13.23 |
 | last | sorted | smsp__warps_active.avg.peak_sustained | 8 |
 | last | sorted | smsp__warps_active.avg.per_cycle_active | 1.98 |
 | last | sorted | smsp__warps_active.max.peak_sustained | 8 |
@@ -461,7 +482,6 @@
 | last | compact:1500 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.80 |
 | last | compact:1500 | sm__warps_active.sum.per_cycle_active | 174.59 |
 | last | compact:1500 | smsp__average_warps_active_per_inst_executed.ratio | 26.33 |
-| last | compact:1500 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 16.57 |
 | last | compact:1500 | smsp__warps_active.avg.peak_sustained | 8 |
 | last | compact:1500 | smsp__warps_active.avg.per_cycle_active | 1.98 |
 | last | compact:1500 | smsp__warps_active.max.peak_sustained | 8 |
@@ -485,7 +505,6 @@
 | last | spread:1500 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.78 |
 | last | spread:1500 | sm__warps_active.sum.per_cycle_active | 174.44 |
 | last | spread:1500 | smsp__average_warps_active_per_inst_executed.ratio | 29.12 |
-| last | spread:1500 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 18.37 |
 | last | spread:1500 | smsp__warps_active.avg.peak_sustained | 8 |
 | last | spread:1500 | smsp__warps_active.avg.per_cycle_active | 1.97 |
 | last | spread:1500 | smsp__warps_active.max.peak_sustained | 8 |
@@ -509,7 +528,6 @@
 | last | compact:3000 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.80 |
 | last | compact:3000 | sm__warps_active.sum.per_cycle_active | 174.58 |
 | last | compact:3000 | smsp__average_warps_active_per_inst_executed.ratio | 28.04 |
-| last | compact:3000 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 17.69 |
 | last | compact:3000 | smsp__warps_active.avg.peak_sustained | 8 |
 | last | compact:3000 | smsp__warps_active.avg.per_cycle_active | 1.99 |
 | last | compact:3000 | smsp__warps_active.max.peak_sustained | 8 |
@@ -533,7 +551,6 @@
 | last | spread:3000 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.78 |
 | last | spread:3000 | sm__warps_active.sum.per_cycle_active | 174.45 |
 | last | spread:3000 | smsp__average_warps_active_per_inst_executed.ratio | 29.08 |
-| last | spread:3000 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 18.30 |
 | last | spread:3000 | smsp__warps_active.avg.peak_sustained | 8 |
 | last | spread:3000 | smsp__warps_active.avg.per_cycle_active | 1.98 |
 | last | spread:3000 | smsp__warps_active.max.peak_sustained | 8 |
@@ -557,7 +574,6 @@
 | findall | one:16384 | sm__warps_active.sum.pct_of_peak_sustained_active | 67.30 |
 | findall | one:16384 | sm__warps_active.sum.per_cycle_active | 473.80 |
 | findall | one:16384 | smsp__average_warps_active_per_inst_executed.ratio | 51.94 |
-| findall | one:16384 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 47.86 |
 | findall | one:16384 | smsp__warps_active.avg.peak_sustained | 8 |
 | findall | one:16384 | smsp__warps_active.avg.per_cycle_active | 5.64 |
 | findall | one:16384 | smsp__warps_active.max.peak_sustained | 8 |
@@ -581,7 +597,6 @@
 | findall | one:262144 | sm__warps_active.sum.pct_of_peak_sustained_active | 95.44 |
 | findall | one:262144 | sm__warps_active.sum.per_cycle_active | 671.87 |
 | findall | one:262144 | smsp__average_warps_active_per_inst_executed.ratio | 302.35 |
-| findall | one:262144 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 283.50 |
 | findall | one:262144 | smsp__warps_active.avg.peak_sustained | 8 |
 | findall | one:262144 | smsp__warps_active.avg.per_cycle_active | 7.86 |
 | findall | one:262144 | smsp__warps_active.max.peak_sustained | 8 |
@@ -605,7 +620,6 @@
 | findall | sorted | sm__warps_active.sum.pct_of_peak_sustained_active | 96.54 |
 | findall | sorted | sm__warps_active.sum.per_cycle_active | 679.65 |
 | findall | sorted | smsp__average_warps_active_per_inst_executed.ratio | 18.86 |
-| findall | sorted | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 13.00 |
 | findall | sorted | smsp__warps_active.avg.peak_sustained | 8 |
 | findall | sorted | smsp__warps_active.avg.per_cycle_active | 7.66 |
 | findall | sorted | smsp__warps_active.max.peak_sustained | 8 |
@@ -629,7 +643,6 @@
 | findall | compact:1500 | sm__warps_active.sum.pct_of_peak_sustained_active | 93.69 |
 | findall | compact:1500 | sm__warps_active.sum.per_cycle_active | 659.59 |
 | findall | compact:1500 | smsp__average_warps_active_per_inst_executed.ratio | 63.58 |
-| findall | compact:1500 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 53.10 |
 | findall | compact:1500 | smsp__warps_active.avg.peak_sustained | 8 |
 | findall | compact:1500 | smsp__warps_active.avg.per_cycle_active | 7.41 |
 | findall | compact:1500 | smsp__warps_active.max.peak_sustained | 8 |
@@ -653,7 +666,6 @@
 | findall | spread:1500 | sm__warps_active.sum.pct_of_peak_sustained_active | 95.74 |
 | findall | spread:1500 | sm__warps_active.sum.per_cycle_active | 674.03 |
 | findall | spread:1500 | smsp__average_warps_active_per_inst_executed.ratio | 272.39 |
-| findall | spread:1500 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 269.20 |
 | findall | spread:1500 | smsp__warps_active.avg.peak_sustained | 8 |
 | findall | spread:1500 | smsp__warps_active.avg.per_cycle_active | 7.65 |
 | findall | spread:1500 | smsp__warps_active.max.peak_sustained | 8 |
@@ -677,7 +689,6 @@
 | findall | compact:3000 | sm__warps_active.sum.pct_of_peak_sustained_active | 95.32 |
 | findall | compact:3000 | sm__warps_active.sum.per_cycle_active | 671.02 |
 | findall | compact:3000 | smsp__average_warps_active_per_inst_executed.ratio | 136.89 |
-| findall | compact:3000 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 125.89 |
 | findall | compact:3000 | smsp__warps_active.avg.peak_sustained | 8 |
 | findall | compact:3000 | smsp__warps_active.avg.per_cycle_active | 7.38 |
 | findall | compact:3000 | smsp__warps_active.max.peak_sustained | 8 |
@@ -701,7 +712,6 @@
 | findall | spread:3000 | sm__warps_active.sum.pct_of_peak_sustained_active | 95.19 |
 | findall | spread:3000 | sm__warps_active.sum.per_cycle_active | 670.17 |
 | findall | spread:3000 | smsp__average_warps_active_per_inst_executed.ratio | 325.06 |
-| findall | spread:3000 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 295.47 |
 | findall | spread:3000 | smsp__warps_active.avg.peak_sustained | 8 |
 | findall | spread:3000 | smsp__warps_active.avg.per_cycle_active | 7.62 |
 | findall | spread:3000 | smsp__warps_active.max.peak_sustained | 8 |
@@ -725,7 +735,6 @@
 | select | one:16384 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.26 |
 | select | one:16384 | sm__warps_active.sum.per_cycle_active | 170.76 |
 | select | one:16384 | smsp__average_warps_active_per_inst_executed.ratio | 26.68 |
-| select | one:16384 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 18.83 |
 | select | one:16384 | smsp__warps_active.avg.peak_sustained | 8 |
 | select | one:16384 | smsp__warps_active.avg.per_cycle_active | 1.93 |
 | select | one:16384 | smsp__warps_active.max.peak_sustained | 8 |
@@ -749,7 +758,6 @@
 | select | one:262144 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.83 |
 | select | one:262144 | sm__warps_active.sum.per_cycle_active | 174.84 |
 | select | one:262144 | smsp__average_warps_active_per_inst_executed.ratio | 27.25 |
-| select | one:262144 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 19.39 |
 | select | one:262144 | smsp__warps_active.avg.peak_sustained | 8 |
 | select | one:262144 | smsp__warps_active.avg.per_cycle_active | 1.98 |
 | select | one:262144 | smsp__warps_active.max.peak_sustained | 8 |
@@ -773,7 +781,6 @@
 | select | sorted | sm__warps_active.sum.pct_of_peak_sustained_active | 24.92 |
 | select | sorted | sm__warps_active.sum.per_cycle_active | 175.43 |
 | select | sorted | smsp__average_warps_active_per_inst_executed.ratio | 24.40 |
-| select | sorted | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 16.36 |
 | select | sorted | smsp__warps_active.avg.peak_sustained | 8 |
 | select | sorted | smsp__warps_active.avg.per_cycle_active | 1.98 |
 | select | sorted | smsp__warps_active.max.peak_sustained | 8 |
@@ -797,7 +804,6 @@
 | select | compact:1500 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.94 |
 | select | compact:1500 | sm__warps_active.sum.per_cycle_active | 175.58 |
 | select | compact:1500 | smsp__average_warps_active_per_inst_executed.ratio | 26.09 |
-| select | compact:1500 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 17.89 |
 | select | compact:1500 | smsp__warps_active.avg.peak_sustained | 8 |
 | select | compact:1500 | smsp__warps_active.avg.per_cycle_active | 1.98 |
 | select | compact:1500 | smsp__warps_active.max.peak_sustained | 8 |
@@ -821,7 +827,6 @@
 | select | spread:1500 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.94 |
 | select | spread:1500 | sm__warps_active.sum.per_cycle_active | 175.57 |
 | select | spread:1500 | smsp__average_warps_active_per_inst_executed.ratio | 27.24 |
-| select | spread:1500 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 19.40 |
 | select | spread:1500 | smsp__warps_active.avg.peak_sustained | 8 |
 | select | spread:1500 | smsp__warps_active.avg.per_cycle_active | 1.98 |
 | select | spread:1500 | smsp__warps_active.max.peak_sustained | 8 |
@@ -845,7 +850,6 @@
 | select | compact:3000 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.91 |
 | select | compact:3000 | sm__warps_active.sum.per_cycle_active | 175.33 |
 | select | compact:3000 | smsp__average_warps_active_per_inst_executed.ratio | 26.88 |
-| select | compact:3000 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 18.92 |
 | select | compact:3000 | smsp__warps_active.avg.peak_sustained | 8 |
 | select | compact:3000 | smsp__warps_active.avg.per_cycle_active | 1.98 |
 | select | compact:3000 | smsp__warps_active.max.peak_sustained | 8 |
@@ -869,7 +873,6 @@
 | select | spread:3000 | sm__warps_active.sum.pct_of_peak_sustained_active | 24.96 |
 | select | spread:3000 | sm__warps_active.sum.per_cycle_active | 175.70 |
 | select | spread:3000 | smsp__average_warps_active_per_inst_executed.ratio | 27.26 |
-| select | spread:3000 | smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio | 19.28 |
 | select | spread:3000 | smsp__warps_active.avg.peak_sustained | 8 |
 | select | spread:3000 | smsp__warps_active.avg.per_cycle_active | 1.98 |
 | select | spread:3000 | smsp__warps_active.max.peak_sustained | 8 |

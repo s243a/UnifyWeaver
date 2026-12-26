@@ -595,3 +595,44 @@ python3 $T report $O/split.jsonl
 python3 $T counters --out-dir $O/counters    # Nsight Compute, a separate run
 python3 $T report-counters $O/counters
 ```
+
+### Second run, planned: the sum and the filtered count
+
+`sum` (`--folds`) and `scan` (`--items`) are slow in one large batch only at
+the driver's default JIT level: 30.4 and 28.7 ms on `powerlaw` against 4.8 and
+4.7 at level 1, from the same PTX. The plain count takes 12 ms at both. So
+there may be two effects, or one that each compile meets at another batch
+size: the count at the default level is already 1.9 times slower than at level
+1 in launches of 65,536 rows (table above), and about equal from 131,072.
+
+The same script times them, with the made-up distances kept when the nodes are
+renumbered. The PTX is the one of the runs above, and only the JIT level, the
+launches and the layout change. A row reads 350 columns here, so 750 keys take
+as much of the L2 cache (1.05 MB) as 1,500 do for the count, and 1,500 keys
+(2.1 MB) no longer fit.
+
+```bash
+T=benchmarks/ptx_findall_trace/batch_split.py; O=~/.cache/ptx_findall_trace
+A="--kernels count,count@1,sum,sum@1,scan,scan@1 --keys 750,1500"
+python3 $T run $A --sweep 16384,32768,65536,131072,262144 --split 16384 --out $O/jit.jsonl
+python3 $T report $O/jit.jsonl
+python3 $T counters $A --out-dir $O/jit_counters     # Nsight Compute, a separate run
+python3 $T report-counters $O/jit_counters
+```
+
+The counters stage now also keeps Nsight's reports (`*.ncu-rep`), which hold
+the machine code the driver made and samples of where it waits. They name the
+machine, so they are not committed.
+
+How it will be read, set before the run, on the device time of the default
+level over level 1 (6.3 for `sum`, 6.1 for `scan` so far):
+
+- **Not reproduced:** below 3 in `one:262144`. Then nothing more is read into it.
+- **Layout and JIT level interact:** at most 1.5 in `split:16384` and in
+  `compact:750`, and still 3 or more in `spread:750`.
+- **Something else:** 3 or more in `split:16384` or `compact:750`. Then the
+  reports say which loads wait, in the driver's own code.
+- **Anything between** is given as it is, with no cause.
+
+No JIT level or batch size is chosen from this for all kernels: it is one
+table on one card.
