@@ -240,9 +240,47 @@ thread_local! {
     static IN_CELLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The highest X register of the cell machine (X<n> is slot n + 99).
+pub const CELLS_MAX_X: usize = NREGS - 100;
+
+/// D160: `max_x` (the program's highest X register) fits the cell machine.
+pub const fn program_fits(max_x: usize) -> bool {
+    max_x <= CELLS_MAX_X
+}
+
+/// Whether a top-level run executes on cells: `UW_WAM_CELLS` is set and the
+/// program's registers fit. A program with a clause too large for the cell
+/// machine runs on the `Value` machine instead, and says so once. The two
+/// differ in one capability: findall/4, forall/2, bagof/3 and setof/3 called
+/// as goals (D158) exist on cells only. On the `Value` machine they raise
+/// existence_error, so the fallback gives an error there, never another
+/// answer.
 pub fn delegate_top_level() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("UW_WAM_CELLS").is_some()) && IN_CELLS.with(|c| c.get()) == 0
+    *ON.get_or_init(|| {
+        let asked = std::env::var_os("UW_WAM_CELLS").is_some();
+        let fits = program_fits(crate::PROGRAM_MAX_X);
+        if asked && !fits {
+            eprintln!(
+                "wam_rust: this program has a clause that uses register X{}; the heap-cell machine has X1..X{}, so the program runs on the Value machine (no findall/4, forall/2, bagof/3 or setof/3 through call/N there: existence_error)",
+                crate::PROGRAM_MAX_X, CELLS_MAX_X
+            );
+        }
+        asked && fits
+    }) && IN_CELLS.with(|c| c.get()) == 0
+}
+
+/// An A/X slot past the register file (D160). A dropped write would give a
+/// wrong answer later, so it stops the run. Compiled programs never get here
+/// (`delegate_top_level`); hand-built code or a goal with more than 200
+/// arguments can.
+#[cold]
+#[inline(never)]
+fn reg_overflow(i: usize) -> ! {
+    panic!(
+        "wam_rust cells: register slot {} is past the {} A/X slots of the heap-cell machine (A1..A{}, X1..X{})",
+        i, NREGS, NREGS, CELLS_MAX_X
+    )
 }
 
 /// The constant table of a program, built once per program (`Arc` identity)
@@ -857,7 +895,10 @@ impl CellWam {
         let cells = self.load_args(args);
         self.aux_mut().reset_query();
         for (i, &c) in cells.iter().enumerate() {
-            if i < NREGS && c != UNINIT {
+            if i >= NREGS {
+                reg_overflow(i);
+            }
+            if c != UNINIT {
                 self.m.set_reg(i, c);
             }
         }
@@ -879,13 +920,17 @@ impl CellWam {
         let out = self.m.new_var_named(VarName::parse(out_name));
         self.out = out;
         for (i, &c) in cells.iter().enumerate() {
-            if i < NREGS && c != UNINIT {
+            if i >= NREGS {
+                reg_overflow(i);
+            }
+            if c != UNINIT {
                 self.m.set_reg(i, c);
             }
         }
-        if cells.len() < NREGS {
-            self.m.set_reg(cells.len(), out);
+        if cells.len() >= NREGS {
+            reg_overflow(cells.len());
         }
+        self.m.set_reg(cells.len(), out);
         self.m.cp = 0;
         self.m.pc = target as u32;
         let ok = self.run();
@@ -933,7 +978,7 @@ impl CellWam {
         }
         let i = r.flat();
         if i >= NREGS {
-            return None;
+            reg_overflow(i);
         }
         let c = self.m.reg(i);
         if c == UNINIT {
@@ -943,14 +988,16 @@ impl CellWam {
         }
     }
 
-    /// `set_reg_r`: the flat slot; a Y register is out of range (dropped).
+    /// `set_reg_r`: the flat slot; a Y register is out of range (dropped). A
+    /// slot past the file stops the run (`reg_overflow`), here and in `rflat`.
     #[inline]
     fn wflat(&mut self, r: Reg, c: Cell) {
         if !r.is_y() {
             let i = r.flat();
-            if i < NREGS {
-                self.m.set_reg(i, c);
+            if i >= NREGS {
+                reg_overflow(i);
             }
+            self.m.set_reg(i, c);
         }
     }
 
@@ -1197,6 +1244,16 @@ impl CellWam {
 
     fn clause_save(&self) -> RegSave {
         RegSave::Dirty
+    }
+
+    /// The save of a clause choice point that keeps A1..A<arity> only (R0a).
+    fn clause_save_args(&self, arity: usize) -> RegSave {
+        check_arg_count(arity);
+        if self.clause_cp_full_save {
+            RegSave::Dirty
+        } else {
+            RegSave::Args(arity as u8)
+        }
     }
 
     fn try_clause(&mut self, alt: usize, save: RegSave) {
@@ -1889,7 +1946,7 @@ impl CellWam {
             }
             I::TryMeElseArgs(label, arity) => match self.labels.get(label) {
                 Some(&alt) => {
-                    let save = if self.clause_cp_full_save { RegSave::Dirty } else { RegSave::Args(*arity as u8) };
+                    let save = self.clause_save_args(*arity);
                     self.try_clause(alt, save);
                     self.m.pc = pc + 1;
                     true
@@ -1897,7 +1954,7 @@ impl CellWam {
                 None => false,
             },
             I::TryMeElsePcArgs(alt, arity) => {
-                let save = if self.clause_cp_full_save { RegSave::Dirty } else { RegSave::Args(*arity as u8) };
+                let save = self.clause_save_args(*arity);
                 self.try_clause(*alt, save);
                 self.m.pc = pc + 1;
                 true
@@ -2575,7 +2632,10 @@ impl CellWam {
                 aux.cp = self.m.cp as usize;
             }
         }
-        for i in 0..nargs.min(NREGS) {
+        if nargs > NREGS {
+            reg_overflow(nargs - 1);
+        }
+        for i in 0..nargs {
             let c = self.m.reg(i);
             if c != UNINIT {
                 let v = self.export_named(c, &mut names);
@@ -3104,10 +3164,12 @@ impl CellWam {
     /// predicate through a nested run (halt sentinel cp = 0), then the
     /// dynamic database.
     fn call_goal_key(&mut self, name: &str, arity: usize, args: &[Cell]) -> bool {
+        check_arg_count(args.len());
         for (i, &a) in args.iter().enumerate() {
-            if i < NREGS {
-                self.m.set_reg(i, a);
+            if i >= NREGS {
+                reg_overflow(i);
             }
+            self.m.set_reg(i, a);
         }
         let saved_pc = self.m.pc;
         let key = format!("{}/{}", name, arity);
@@ -3737,7 +3799,10 @@ impl CellWam {
                     None => return false,
                 };
                 for i in 0..s.f.arity() {
-                    let r = if (i as usize) < NREGS { self.m.reg(i as usize) } else { UNINIT };
+                    if i as usize >= NREGS {
+                        reg_overflow(i as usize);
+                    }
+                    let r = self.m.reg(i as usize);
                     if r == UNINIT {
                         return false;
                     }
@@ -3960,7 +4025,8 @@ impl CellWam {
                 true
             }
             (name, _) => {
-                for i in 0..n.min(NREGS as u32) {
+                check_arg_count(n as usize);
+                for i in 0..n {
                     let a = self.m.arg(s, i);
                     self.m.set_reg(i as usize, a);
                 }
@@ -4812,21 +4878,24 @@ impl CellWam {
         }
         let mut k = ins.len();
         for (i, &c) in ins.iter().enumerate() {
-            if i < NREGS {
-                w.m.set_reg(i, c);
+            if i >= NREGS {
+                reg_overflow(i);
             }
+            w.m.set_reg(i, c);
         }
         if let Some(d) = extra {
             let x = w.m.import(ImportPolicy::PreserveName).detached(d)[0];
-            if k < NREGS {
-                w.m.set_reg(k, x);
+            if k >= NREGS {
+                reg_overflow(k);
             }
+            w.m.set_reg(k, x);
             k += 1;
         }
         let v = w.m.new_var_named(VarName::parse(out_name));
-        if k < NREGS {
-            w.m.set_reg(k, v);
+        if k >= NREGS {
+            reg_overflow(k);
         }
+        w.m.set_reg(k, v);
         w.m.pc = pc as u32;
         let mut out = Vec::new();
         if w.run() {
@@ -5340,7 +5409,10 @@ impl CellWam {
         for i in from..cands.len() {
             let cols = &rows[cands[i]];
             let n = cols.len();
-            if (0..n).any(|j| j >= NREGS || self.m.reg(j) == UNINIT) {
+            if n > NREGS {
+                reg_overflow(n - 1);
+            }
+            if (0..n).any(|j| self.m.reg(j) == UNINIT) {
                 continue;
             }
             let s = self.m.open_scope(ScopePolicy::ATTEMPT);
@@ -5491,9 +5563,10 @@ impl<'a> KernelDriver<'a> {
             }
             sess.cell(&v).unwrap_or(UNINIT)
         };
-        if i < NREGS {
-            cw.m.set_reg(i, c);
+        if i >= NREGS {
+            reg_overflow(i);
         }
+        cw.m.set_reg(i, c);
     }
 
     /// Call the foreign kernel (on the coprocessor; its choice points become

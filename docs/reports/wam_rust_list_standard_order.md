@@ -55,4 +55,5 @@ with such a compound.
 * **Cells only:** the flat register file has 200 slots (`NREGS`), and a write
   to a higher X register is dropped without an error. A clause with about 50
   or more nested terms, such as `T = [f(0), ..., f(49)]`, then fails or loses
-  part of a term. The `Value` machine runs it correctly.
+  part of a term. The `Value` machine runs it correctly. Fixed in D160
+  (`docs/reports/wam_rust_register_limits.md`).
