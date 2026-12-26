@@ -460,6 +460,45 @@ let scenario_arg_specialized () =
     | None ->
         assertTrue "Arg: out-of-range N returns None" true
 
+    // The result register is unified with the argument. Variable 7 is in the
+    // term g(7, b), 8 in the result, and both ways to call arg/3 are run: the
+    // instruction, and the builtin with its position in A1.
+    let ways =
+        [ "Arg", 3, 4, Arg (1, 3, 4)
+          "Arg into Y1", 3, 201, Arg (1, 3, 201)
+          "arg/3", 2, 3, BuiltinCall ("arg/3", 3) ]
+    let term = Str ("f", [Str ("g", [Unbound 7; Atom "b"])])
+    for (name, tReg, resReg, instr) in ways do
+        let run (t: Value) (result: Value) (bindings: Map<int, Value>) =
+            let ctx = mkContext [| instr |] Map.empty
+            let regs = Array.create MaxRegs (Unbound -1)
+            regs.[1] <- Integer 1
+            regs.[tReg] <- t
+            let s0 = { mkEmptyState () with WsRegs = regs; WsBindings = bindings }
+            step ctx (putReg resReg result s0) instr
+        let get v (s: WamState) = derefVar s.WsBindings (Unbound v)
+        match run term (Str ("g", [Atom "a"; Unbound 8])) Map.empty with
+        | Some s ->
+            assertTrue (name + ": both sides partly bound are unified")
+                       (s.WsPC = 1 && get 7 s = Atom "a" && get 8 s = Atom "b")
+            assertTrue (name + ": both bindings are on the trail")
+                       (s.WsTrailLen = 2 && List.length s.WsTrail = 2)
+        | None ->
+            assertTrue (name + ": partly bound result should succeed") false
+        // The argument got its value after the term was built.
+        assertTrue (name + ": argument bound later matches")
+                   (match run (Str ("f", [Unbound 7])) (Atom "a") (Map.ofList [7, Atom "a"]) with
+                    | Some s -> s.WsPC = 1 && s.WsTrailLen = 0
+                    | None   -> false)
+        // The result is the argument's own variable. Bound to itself it would
+        // make derefVar loop, so look at the map and not through it.
+        assertTrue (name + ": own variable stays free")
+                   (match run (Str ("f", [Unbound 7])) (Unbound 7) Map.empty with
+                    | Some s -> s.WsPC = 1 && Map.isEmpty s.WsBindings
+                    | None   -> false)
+        assertTrue (name + ": mismatch fails")
+                   (Option.isNone (run term (Str ("g", [Atom "a"; Atom "c"])) Map.empty))
+
 // -- Scenario 11: NotMemberList (Phase-I) ----------------------------------
 
 let scenario_not_member_list () =
