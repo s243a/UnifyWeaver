@@ -66,6 +66,24 @@ Taking every unnamed other side as the kind asked for would be too generous: of 
 - A right sentence scores above a wrong one of the same search 65% of the time on the 40, against 58% for the one rule and 56% for cosine. On the practice searches: 65%, 59% and 52%, from 5 searches that have both kinds. Resampling whole searches, the gain over the one rule includes zero in both, so it could be nothing. The pairs are not independent.
 - Sentences labelled *can't tell* never get a match on the 40 searches, and 14 of 19 are *unknown*. Their share is below that of the wrong ones there (0.68 against 0.90 of an even split), and between right and wrong on the practice searches (1.14, with 1.52 and 0.93).
 
+## When every rule fails: attention as a pointer (`run/suggestions.txt`)
+
+John's idea: let attention suggest a pair of words, and let Prolog check it. For each action word, `suggest.py` takes the five content words with the strongest attention (BERT base, layer 5, mean over heads, fixed before looking) and, to compare with, the five nearest. Prolog keeps a suggestion when the name's place in the sentence allows the role, nothing denies the action, and the other side is suggested too and is a name or the kind asked for.
+
+Right / wrong among the judged sentences that no rule answered:
+
+| | 40 searches | 12 practice searches |
+|---|---|---|
+| All of them | 47 / 129 (27% right) | 12 / 53 (18%) |
+| Attention | 14 / 53 (21%) | 6 / 19 (24%) |
+| Attention, checked | 6 / 15 (29%) | 2 / 4 (33%) |
+| Nearest words | 24 / 76 (24%) | 3 / 30 (9%) |
+| Nearest words, checked | 8 / 20 (29%) | 1 / 9 (10%) |
+
+**It did not help here.** On the 40 searches a suggested sentence is no more likely to be right than any other, and the numbers on the practice searches are too small to say otherwise. Within a search, the right sentence has the stronger attention link in 0.36 and 0.35 of pairs, below a coin toss.
+
+A likely reason, not tested: attention shows that two words belong together, not who does what. "Marina Picasso To Auction Two Picasso Masterpieces" links the right words and is wrong. In the good sentences left over, the name is often far from the action, or the action has another wording that a link inside the sentence can't recognise. Only one layer and one way of scoring were tried.
+
 ## Limits
 
 - **Each role is filled on its own**, by the first rule that can, so an answer may join roles that no single reading supports. A later rule can't yet correct an earlier wrong one.
@@ -77,9 +95,11 @@ Taking every unnamed other side as the kind asked for would be too generous: of 
 ```bash
 swipl -q -g demo -t halt grammar_demo.pl
 python -m pytest test_fallback_rules.py
+export BERT_DIR=...      # see ../attention_links
 S=../sentence_structure_test
 python from_spacy.py $S/words_test.json CAND_DIR JUDGE_KEY.json LABELS.jsonl OUT.jsonl
 python shares.py run/searches_40.jsonl run/practice_12.jsonl
+python suggestions.py run/searches_40.jsonl
 ```
 
 The candidate sentences are RELEVER text and are not stored here; `../sentence_structure_test` rebuilds them.

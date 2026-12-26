@@ -15,12 +15,12 @@
 %   wants(Q, Row, side|thing|other, Roles)    kind(Q, Lemmas)
 % or, from the bounded grammar:  g1(S, Fact)
 
-:- module(fallback_rules, [answer/3, role/5]).
+:- module(fallback_rules, [answer/3, role/5, suggestion/3]).
 :- use_module(library(lists)).
 :- discontiguous fills/5.
 :- dynamic([user:word/5, user:link/4, user:date/2, user:action/3, user:hit/3,
             user:asks/2, user:wants/4, user:kind/2, user:g1/2,
-            user:usually/3, user:unless/3]).
+            user:usually/3, user:unless/3, user:suggests/4]).
 
 w(S, I, Lower, Lemma, Pos) :- user:word(S, I, Lower, Lemma, Pos).
 l(S, C, Name, H) :- user:link(S, C, Name, H).
@@ -231,6 +231,38 @@ status(S, E, Status) :-
     ;   Status = no_sign_against
     ).
 planning(L) :- memberchk(L, [plan, intend, hope, aim, propose, expect, agree, want, seek, try, goal]).
+
+% ---------------------------------------------------------------------------
+% Part 3. When every rule fails. suggests(S, By, E, X): By (attention, or nearness to compare with)
+% puts X among the five words closest to the action E. A suggestion is only a place to look.
+% ---------------------------------------------------------------------------
+
+%% suggestion(+S, +By, -Kept)
+%  plain    the searched name is suggested for the action.
+%  checked  and Prolog finds nothing against it: its place in the sentence allows the role the
+%           search wants, the action isn't denied, and the other side, also suggested, is a name
+%           or the kind that was asked for.
+suggestion(S, By, checked) :-
+    user:asks(S, Q), user:action(S, E, Row), \+ status(S, E, denied),
+    user:suggests(S, By, E, X), user:hit(S, side, X), user:wants(Q, Row, side, Roles), may_have(S, X, Roles),
+    user:suggests(S, By, E, Y), \+ user:hit(S, side, Y), \+ user:hit(S, thing, Y), \+ user:action(S, Y, _),
+    nominal(S, Y), named(S, Y), right_kind(S, Q, Y, _), user:wants(Q, Row, other, Others),
+    may_have(S, Y, Others), !.
+suggestion(S, By, plain) :-
+    user:action(S, E, _), user:suggests(S, By, E, X), user:hit(S, side, X), !.
+
+% The role that a word's own place in the sentence shows, if it shows one, is among Roles.
+may_have(S, X, Roles) :- top(S, X, T), ( shows(S, T, Role) -> memberchk(Role, Roles) ; true ).
+
+top(S, X, T) :- l(S, X, Name, H), memberchk(Name, [compound, poss, amod, nmod]), nominal(S, H), !, top(S, H, T).
+top(_, X, X).
+
+shows(S, X, Role) :- l(S, X, pobj, P), lower(S, P, W), sign(W, Role).
+shows(S, X, agent) :- l(S, X, nsubj, _).
+shows(S, X, theme) :- l(S, X, Name, _), memberchk(Name, [dobj, nsubjpass]).
+sign(W, Role) :- member(Role-Words, [place-[in, at, within, across, throughout], destination-[to, for, into],
+                                     source-[from], agent-[by, through], theme-[of, on, about, with]]),
+                 memberchk(W, Words).
 
 % A hit counts inside a phrase, but not in a clause that hangs off it.
 holds(S, What, X) :- user:hit(S, What, I), up(S, I, X), !.
