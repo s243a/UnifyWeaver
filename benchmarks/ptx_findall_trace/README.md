@@ -449,13 +449,31 @@ fit on the GPU as for `last`, and at JIT level 1 it still takes 12.6 ms.
 The hypothesis, not yet measured: with more rows than the GPU holds at once,
 rows at different points of the kernel want different columns, and the 175
 presence columns together (4.2 MB) don't fit in the 1.5 MB L2 cache.
-`batch_split.py` tests it without changing a kernel: the same rows in smaller
-launches, the same launch over fewer ids, and batch sizes in between; each
-kernel in processes of its own, every row checked against the reference.
+`batch_split.py` tests it without changing the machine code ([dot] on the
+controls):
+
+- the same rows in launches of 8,192 to 65,536, and single launches of eight
+  sizes;
+- the same keys grouped by key, so neighbours read the same cells;
+- a quarter and a half of the keys, picked across the fan-outs, in two tables
+  that differ only in where those keys' cells lie: packed together, or spread
+  over the whole id range. The rows, answers and incomplete rows are the
+  same in both.
+
+Each kernel runs in processes of its own, and every row of every condition is
+checked against the reference (status, raw columns from NaN buffers, no
+failed check). Launches into buffers made beforehand, launches through the op
+and host time are kept apart, and `report` fails on an incomplete receipt.
+
+If only the packed table is fast, the footprint of the reads is the cause;
+fewer L2 misses a row would then support the cache over address
+translation, without ruling the second out. If one change helps and another
+doesn't, the evidence is mixed and is reported as that.
 
 ```bash
 T=benchmarks/ptx_findall_trace/batch_split.py; O=~/.cache/ptx_findall_trace
 python3 $T run --out $O/split.jsonl          # 5 kernels, 3 processes each
 python3 $T report $O/split.jsonl
-python3 $T counters --out-dir $O/counters    # Nsight Compute: L2 hits, DRAM bytes
+python3 $T counters --out-dir $O/counters    # Nsight Compute, a separate run
+python3 $T report-counters $O/counters
 ```
