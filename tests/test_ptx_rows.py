@@ -3373,7 +3373,8 @@ q(X, N) :- findall(Y, r(X, Y), L), aggregate_all(count, ( {goal} ), N).
             big("member(Y, L), member(Y, L)")
         big("member(Y, L), member(Y, L)", {"max_items": 50000})
         big("r(X, Y), r(X, Z), Y =< Z")
-        for bad in (0, -1, "many"):
+        item_lower("shared/3", {"max_items": M})
+        for bad in (0, -1, "many", M + 1, 2 ** 60):
             with self.assertRaisesRegex(Exception, "max_items"):
                 item_lower("shared/3", {"max_items": bad})
 
@@ -3563,6 +3564,16 @@ q(X, N) :- findall(Y-Z, r(X, Y, Z), L), {goal}.
             ("p(X, N) :- ( X > 3 -> Z = 1 ; true ), findall(Z, hop(X, Z, _), L), length(L, N).", "maybe_bound"),
             ("p(X, N) :- ( X > 3 -> Z = 1 ; true ), ( hop(X, 1, Z) -> N = 1 ; N = 0 ).", "maybe_bound"),
         ])
+        # Bound before a search, which is an enumeration of its own ([dot] on
+        # #4627): X = 5 fails in SWI, whose Z is 1, and 1 has no hop with 2.
+        lst = "p(X, Y) :- findall(A, hop(X, A, _), L), ( X > 3 -> Z = 1 ; true ), "
+        first = "once(( member(Z, L), Z = 2 )), Y = Z."
+        self.assertEqual(swi_direct(PAIRS + lst + first, PAIR_FACTS, "p(5, O)", "p(1, O)"), ["fail", "2"])
+        self.refused([(lst + text, "maybe_bound") for text in (
+            first, "\\+ ( member(Z, L), Z = 2 ), Y = 1.", "( member(Z, L), Z = 2 -> Y = 1 ; Y = 0 ).",
+            "once(( member(A, L), once(( member(Z, L), Z = 2 )) )), Y = A.",
+            "\\+ member(Z, L), Y = 1.", "memberchk(Z, L), Y = 1.",
+            "once(( member(A, L), ( A > 3 -> A = Z ; true ) )), Y = A.")])
         # In an enumeration each branch goes on with its own bindings.
         text = ITEMS + """
 :- mode(p(+, -)).
@@ -3571,6 +3582,15 @@ p(X, S) :- aggregate_all(sum(V), ( hop(X, Y, D), ( D > 3 -> Z = 1 ; true ), Z = 
 """
         _rp, got, _ = check(self, [], "p/2", PAIR_FACTS, [[x] for x in range(1, 7)], program_text=text)
         self.assertEqual([g["outputs"] for g in got][:2], [[12], [19]])
+        # And in a search, for what is bound and used on one path of it.
+        text = ITEMS + """
+:- mode(p(+, -)).
+:- ptx_id_inputs(p/2, [1]).
+p(X, S) :-
+    findall(Y-D, hop(X, Y, D), L), once(( member(Y1-D1, L), ( D1 > 3 -> Z = 1 ; true ), Z = 2, D1 < 9 )), S is Y1 + Z.
+"""
+        _rp, got, _ = check(self, [], "p/2", PAIR_FACTS, [[x] for x in range(1, 7)], program_text=text)
+        self.assertEqual([g["outputs"] for g in got][:2], [[5], [3]])
 
     def test_refusals(self):
         lst = "findall(Y1-D1, hop(X, Y1, D1), L), "

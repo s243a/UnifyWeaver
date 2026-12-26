@@ -143,7 +143,7 @@ fp32_exact_max(16777216).
 %  list_reads(guarded) (the default) or list_reads(all): whether a table
 %  scan under findall/3 reads a slot's value cells only where the slot has
 %  a fact (note §10.7).
-%  max_items(N) (default 8192): refuse a predicate that uses member/2 when
+%  max_items(N) (default 8192, at most 2^24): refuse a predicate that uses member/2 when
 %  its goals may go over more than N slots in a row (note §10.10).
 %  Under loop(max_ops(N)) the in-kernel loop is the default when the
 %  limit forces passes (note §11.10); loop(host_passes) keeps host passes.
@@ -260,7 +260,12 @@ row_option(max_depth(K)) :- !, must_be(nonneg, K).
 row_option(plan_work(W)) :- !, at_least_one(W, plan_work, W).
 row_option(list_pack(P)) :- !, list_pack([list_pack(P)], _).
 row_option(list_reads(R)) :- !, list_reads([list_reads(R)], _).
-row_option(max_items(N)) :- !, at_least_one(N, max_items, N).
+% At most 2^24, as many as a row can count exactly, and below the 2^53 where
+% the classifier's bound of a deep recursion stops ([dot] on #4627).
+row_option(max_items(N)) :- !,
+    at_least_one(N, max_items, N),
+    fp32_exact_max(M),
+    ( N =< M -> true ; domain_error(max_items, N) ).
 row_option(loop(L)) :- !, row_loop(L).
 row_option(O) :-
     ( row_schedule(O) ; row_mode(O) ), !,

@@ -655,9 +655,13 @@ body(G, Env, Counts, Cx, St0, St, Labels) :-
 % #4627). In an enumeration each branch goes on by itself, with its own
 % bindings, so there it is no question.
 maybe_bound(G, St, V) :-
-    St.maybe \== [],
     nonvar(G), \+ control(G),
-    term_variables(G, Vs), member(V, Vs), var_in(V, St.maybe), !.
+    mentions_maybe(G, St, V).
+
+mentions_maybe(G, St, V) :-
+    St.maybe \== [],
+    term_variables(G, Vs), member(V, Vs), var_in(V, St.maybe),
+    \+ is_bound(V, St), !.                    % bound on every path since
 
 control((_, _)).
 control((_ ; _)).
@@ -676,7 +680,8 @@ goal((C -> T ; E), Env, Counts, Cx, St0, St, [if_then_else(LC, LT, LE)]) :- !,
 goal((C -> T), Env, Counts, Cx, St0, St, [if_then_else(LC, LT, LE)]) :- !,
     if_then_else(C, T, fail, Env, Counts, Cx, St0, St, LC, LT, LE).
 goal((_ ; _), _, _, _, _, _, _) :- !, refuse(disjunction).
-goal((\+ G), Env, Counts, _, St0, St, [negation(L)]) :- !,
+goal((\+ G), Env, Counts, Cx, St0, St, [negation(L)]) :- !,
+    incoming_bound(G, Env, Cx, St0),
     first_proof(G, Env, Counts, test, St0, SG, L),
     finite(SG.size),
     St1 = St0.put(slots, St0.slots * SG.slots),
@@ -684,8 +689,9 @@ goal((\+ G), Env, Counts, _, St0, St, [negation(L)]) :- !,
 goal(!, _, _, _, _, _, _) :- !, refuse(cut).
 goal(fail, _, _, _, St, St, [fail]) :- !.
 goal(false, _, _, _, St, St, [fail]) :- !.
-goal(once(G), Env, Counts, _, St0, St, L) :-
+goal(once(G), Env, Counts, Cx, St0, St, L) :-
     searches(G, Env), !,
+    incoming_bound(G, Env, Cx, St0),
     first_proof(G, Env, Counts, det, St0, SG, L),
     Slots is St0.slots * SG.slots,
     merge_extras(SG, St0.put(_{slots:Slots, bound:SG.bound, maybe:SG.maybe}), St).
@@ -880,6 +886,16 @@ member_each(PI, Es, N, St0, St) :-
 searches(G, env(_, _, Ctx, _)) :-
     ptx_member_search(G), \+ user_pred(Ctx, member/2).
 
+% incoming_bound(+G, +Env, +Cx, +St): a search is an enumeration, where
+% maybe_bound/3 isn't asked, but what an if-then-else before it may have bound
+% comes from outside it. So that is asked here, for the whole goal ([dot] on
+% #4627).
+incoming_bound(G, Env, Cx, St) :-
+    (   Cx \== agg, searches(G, Env), mentions_maybe(G, St, V)
+    ->  refuse(maybe_bound(V))
+    ;   true
+    ).
+
 % first_proof(+G, +Env, +Counts, +Cx, +St0, -SG, -Labels): the goal of once/1,
 % of \+ or of a condition, of which only the first proof matters. One that
 % tries a list's items (searches/2) is an enumeration that stops there (note
@@ -1012,6 +1028,7 @@ add_work(N, Calls, St0, St) :-
     ).
 
 if_then_else(C, T, E, Env, Counts, Cx, St0, St, LC, LT, LE) :-
+    incoming_bound(C, Env, Cx, St0),
     first_proof(C, Env, Counts, det, St0, SC, LC),
     sub_body(T, Env, Counts, Cx, SC, ST, LT),
     sub_body(E, Env, Counts, Cx, St0.put(rec, SC.rec), SE, LE),

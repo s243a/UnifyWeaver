@@ -1997,7 +1997,7 @@ items inside each other are `S²` slots. A predicate that uses `member/2` or
 than `max_items(N)` slots in a row, 8,192 by default **[dot]**. The classifier bounds
 that number, callees and recursion included, before anything is compiled
 **[dot]**, and the lowering counts again as it goes. `max_items(N)` is the
-author's word that a larger kernel is meant. The ops count towards
+author's word that a larger kernel is meant; `N` is at most 2^24. The ops count towards
 `loop(max_ops(N))` as before. A predicate without them has no such limit.
 
 **Refused here:** a list written in the program (`member(X, [1, 2, 3])`), and
