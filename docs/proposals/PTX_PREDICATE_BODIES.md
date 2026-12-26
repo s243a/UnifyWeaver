@@ -1628,11 +1628,14 @@ level 1, which is its automatic level here:
   (`M = 4`, `S = 175`): store takes 39% longer than select with all reads
   in the kernel at `R = 262,144` (15.0 against 11.7 ms end to end), but a
   third of its time at `R = 16,384`, so the two cross between those batch
-  sizes. A table with every slot in use (`dense`): 2.4 times longer in the
-  kernel at `R = 262,144` (21.3 against 18.6 ms end to end) and 1.5 times at
-  16,384, with store ahead at 1,024. For repeated large batches of such a
-  workload, benchmark `list_pack(select), list_reads(all)` and keep it if
-  it is faster. There is no automatic choice between them: one GPU and
+  sizes. That loss is the large-batch effect of §10.8: in launches of 16,384
+  rows store takes 2.82 ms for the same 262,144 rows, against 8.7 to 10.0
+  for select in any run here (guarded or all reads, split or not), so split
+  the batch before trying select. A table with every slot in use (`dense`):
+  2.4 times longer in the kernel at `R = 262,144` (21.3 against 18.6 ms end
+  to end) and 1.5 times at 16,384, with store ahead at 1,024. For repeated
+  large batches of that kind, benchmark `list_pack(select),
+  list_reads(all)` and keep it if it is faster. There is no automatic choice between them: one GPU and
   four workloads don't support a threshold **[dot]**.
 - **What this shows and what it doesn't.** With the guard the store kernel
   at `M = 4` drops to the time of the count control, so for store the
@@ -1762,16 +1765,39 @@ default JIT / JIT level 1:
 - On 32 slots `last` and `span` take at most 0.16 ms more than the count
   for 262,144 rows. That is the observed difference in kernel time, not an
   isolated cost of a read: the kernels return different answers **[dot]**.
-- **Unexplained:** on 175 slots `last` does more work than the count and
-  takes a third of its time in the largest batch, though it is slower at
-  16,384 rows (0.361 against 0.233 ms). The trials rotate and reverse the
-  roles and the quartiles don't overlap, which makes a simple order effect
-  less likely; it doesn't rule one out or show a cause, and it is one
-  process and one compile of each kernel **[dot]**. No method or option is
-  chosen from it. A follow-up would repeat it in separate processes on the
-  same inputs, compare the whole 262,144-row batch with the reference (the
-  check covers the first 16,384), and read the compiled kernels' registers,
-  spills and memory traffic.
+- **On 175 slots the count is the odd one, not `last`.** In one launch of
+  262,144 rows the count and the stored list at `M = 4` read 4 to 11 times
+  more from GPU memory per row than in a launch of 16,384. `last` does not.
+
+**Large batches on a wide table** (e2b1000, same card, Dec 26, three
+processes a kernel, every row checked). Median ms for the same 262,144 rows:
+
+| launches | count | count, level 1 | `last` | list stored, `M = 4` | select (guarded), `M = 4` |
+|---|---:|---:|---:|---:|---:|
+| one | 12.21 | 12.09 | 4.42 | 11.98 | 9.69 |
+| 16 of 16,384 | 2.74 | 2.58 | 4.61 | 2.82 | 9.96 |
+
+- **The cause is the memory the table reads touch.** With 1,500 keys that
+  stand for all fan-outs, the count takes 2.17 ms when their cells lie together
+  and 13.13 ms when the same cells are spread over the table. Rows, answers
+  and machine code are the same in both.
+- **The counters agree.** The count reads 6,968 bytes a row from GPU memory
+  in the large launch, 1,561 in the small one, and 10 with the cells together
+  (7,192 spread). `last` reads about 1,450 at both sizes. The 175 presence
+  columns are 4.2 MB and the L2 cache is 1.5 MB. This fits rows drifting apart
+  until they want more columns than the cache holds. The drift itself was not
+  measured, and address translation is not ruled out.
+- **Not the number of rows at once.** At JIT level 1 the count keeps 7.6
+  warps active on each SM and `last` 7.9, and only the count slows down. Why
+  `last` escapes is open.
+- **What to do.** For a repeated large batch over a wide table, try launches
+  of 16,384 to 32,768 rows. Here that makes the count and the stored list
+  about 4 times faster, on the host clock too. It does nothing for `last` or
+  select. One table and one card don't support a threshold, so nothing is
+  chosen automatically **[dot]**.
+
+Numbers and how to repeat it: [Why one large batch is
+slow](../../benchmarks/ptx_findall_trace/README.md#why-one-large-batch-is-slow-on-a-wide-table).
 
 Batches of 1,024 and 16,384, and end-to-end times:
 [results](../../benchmarks/ptx_findall_trace/results/CONSUMERS_TABLES.md).
