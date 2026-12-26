@@ -1,0 +1,242 @@
+[
+ {
+  "id": "2b85df93-25be-46da-b78f-2c1da1efbfe7",
+  "title": "National Palace of Culture",
+  "pronoun": 23,
+  "right": "centre"
+ },
+ {
+  "id": "b74cfb5a-66eb-4ce4-b152-e5165751bd84",
+  "title": "Apiary Laboratory",
+  "pronoun": 79,
+  "right": "building laboratory apiary"
+ },
+ {
+  "id": "868ec5ed-a30a-430f-80e0-5af6a3f14c83",
+  "title": "Colwall Park Racecourse",
+  "pronoun": 46,
+  "right": "racecourse"
+ },
+ {
+  "id": "e86353e3-a1c8-436c-94c5-66c6537941a1",
+  "title": "Linear programming",
+  "pronoun": 82,
+  "right": "programming"
+ },
+ {
+  "id": "e3a16c1e-7b67-43aa-966f-8960f4a3edc1",
+  "title": "Augmented reality",
+  "pronoun": 67,
+  "right": "reality system"
+ },
+ {
+  "id": "8e1a767e-8629-4857-b7f3-54fb8770196e",
+  "title": "Domestic Security Enhancement Act of 2003",
+  "pronoun": 80,
+  "right": "center integrity"
+ },
+ {
+  "id": "210be753-df72-4a0a-8569-d3d0c9d51648",
+  "title": "Seacology",
+  "pronoun": 49,
+  "right": "organization seacology"
+ },
+ {
+  "id": "268e5ad8-fb0d-4f8b-a0b6-e4ee1a475162",
+  "title": "MDMA",
+  "pronoun": 64,
+  "right": "mdma drug"
+ },
+ {
+  "id": "a8dc5e99-2fbe-4b6e-ac5a-15fa4fc8a093",
+  "title": "Homeowner association",
+  "pronoun": 86,
+  "right": "hoas"
+ },
+ {
+  "id": "4e2c2ea5-cf44-4e1e-a29c-fa64dd623e8d",
+  "title": "Northern Triangle of Central America",
+  "pronoun": 60,
+  "right": "emigrants"
+ },
+ {
+  "id": "c2bba04f-b1bd-48f7-80da-198e7df5383f",
+  "title": "Mattheus de Haan",
+  "pronoun": 74,
+  "right": "haan"
+ },
+ {
+  "id": "7f139e54-7ce9-4829-a1a0-f69dd0badd63",
+  "title": "Comverse Technology",
+  "pronoun": 25,
+  "right": "technology comverse"
+ },
+ {
+  "id": "26aeac71-3e23-497e-a5b6-2e0519243eb6",
+  "title": "Kyoto",
+  "pronoun": 49,
+  "right": "kyoto"
+ },
+ {
+  "id": "b7fb32c4-e442-4290-a67d-f14325365fc0",
+  "title": "TMS Entertainment",
+  "pronoun": 77,
+  "right": "tms"
+ },
+ {
+  "id": "fcb6a4b6-9c1e-4857-a8f5-5fb4e0c8a121",
+  "title": "Assisted living",
+  "pronoun": 34,
+  "right": "resident"
+ },
+ {
+  "id": "744c186b-8179-4268-a662-5ee832aeb047",
+  "title": "Society for the History of Technology",
+  "pronoun": 24,
+  "right": "technology"
+ },
+ {
+  "id": "1622b7f1-1edf-4d17-84fb-ec3c917753ae",
+  "title": "Hacker International",
+  "pronoun": 90,
+  "right": "pig"
+ },
+ {
+  "id": "39feef4d-a3d3-4837-b835-1380ec1aab84",
+  "title": "Robert Bruner",
+  "pronoun": 18,
+  "right": "bruner"
+ },
+ {
+  "id": "453d4a7a-2de2-47d1-a5b6-bc324c924249",
+  "title": "New York City Center",
+  "pronoun": 49,
+  "right": "center city"
+ },
+ {
+  "id": "91fe90f2-fdea-41df-bdc5-592c4388def7",
+  "title": "Curio maximus",
+  "pronoun": 40,
+  "right": "curio"
+ },
+ {
+  "id": "8f5dbe12-985f-44c9-a612-92c980f4605a",
+  "title": "Port of Felixstowe",
+  "pronoun": 55,
+  "right": "port"
+ },
+ {
+  "id": "3d6ad259-bfd7-49cc-85c9-869837334697",
+  "title": "Manchester Ship Canal",
+  "pronoun": 99,
+  "right": "holdings peel"
+ },
+ {
+  "id": "5a0c8a74-b424-4d2c-8511-bb3c63547c9c",
+  "title": "McDonnell Douglas DC-10",
+  "pronoun": 38,
+  "right": "dc-10 dc"
+ },
+ {
+  "id": "b8b36ec4-0c04-4231-a240-06e5eca913c5",
+  "title": "Sodium–sulfur battery",
+  "pronoun": 76,
+  "right": "batteries"
+ },
+ {
+  "id": "3cc33db9-9b2f-4898-8201-181cb1adab49",
+  "title": "Kyiv",
+  "pronoun": 25,
+  "right": "kyiv"
+ },
+ {
+  "id": "0093e091-585e-4d43-affb-56b28263572d",
+  "title": "Economy of Malaysia",
+  "pronoun": 27,
+  "right": "malaysia"
+ },
+ {
+  "id": "ae6ad15d-5111-4072-bce9-d0a7903b5d5c",
+  "title": "Mount Sinai Hospital (Philadelphia, Pennsylvania)",
+  "pronoun": 41,
+  "right": "hospital sinai"
+ },
+ {
+  "id": "f3474fff-7e9c-42ab-a4a4-3417b7943971",
+  "title": "Luita",
+  "pronoun": 16,
+  "right": "camec"
+ },
+ {
+  "id": "ab60b920-21c0-46fc-8f60-68cee1a8a91e",
+  "title": "Malaysia",
+  "pronoun": 18,
+  "right": "country"
+ },
+ {
+  "id": "74b57c10-604b-4a98-9462-a13d89b25f5a",
+  "title": "Task Force 60",
+  "pronoun": 85,
+  "right": "group"
+ },
+ {
+  "id": "9eff9ca0-9c14-4b94-9d91-1a3faac96c50",
+  "title": "Tea production in Sri Lanka",
+  "pronoun": 69,
+  "right": "lanka"
+ },
+ {
+  "id": "7b5e7a7b-a354-40a9-bda9-b3e1d743874c",
+  "title": "Buddhist Cultural Centre",
+  "pronoun": 82,
+  "right": "centre center"
+ },
+ {
+  "id": "f8eb9d28-401c-4154-9cdb-e05a2258fcce",
+  "title": "Freehold Regional High School District",
+  "pronoun": 16,
+  "right": "school schools"
+ },
+ {
+  "id": "b0f8e84d-2ff5-4d64-aa08-439ffaf82ed5",
+  "title": "Golden Temple",
+  "pronoun": 79,
+  "right": "complex gurdwara"
+ },
+ {
+  "id": "bf4283cf-2334-4df5-8a41-d8b4156bd9e3",
+  "title": "Coalition for Peace through Security",
+  "pronoun": 20,
+  "right": "leigh lewis"
+ },
+ {
+  "id": "ff6bc991-f435-4c75-a720-c106d1b6f8a1",
+  "title": "Richard Winsor",
+  "pronoun": 33,
+  "right": "winsor"
+ },
+ {
+  "id": "5525f0b6-daa8-4047-8a5b-c9043e383fc4",
+  "title": "Dino Ciani",
+  "pronoun": 46,
+  "right": "competition"
+ },
+ {
+  "id": "61f6aaf9-e1a5-4ae3-b009-c26d1289ddbf",
+  "title": "Digital privacy",
+  "pronoun": 18,
+  "right": "commission ftc"
+ },
+ {
+  "id": "3a7243fc-e174-4a3c-9919-a84ebecc2236",
+  "title": "Cité Scolaire Internationale Europole",
+  "pronoun": 20,
+  "right": "europole"
+ },
+ {
+  "id": "86a203a8-5f9b-4263-9773-fdbe60fcd375",
+  "title": "Laura van der Heijden (musician)",
+  "pronoun": 61,
+  "right": "laura"
+ }
+]
