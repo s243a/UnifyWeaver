@@ -66,6 +66,37 @@ def test_a_name_is_marked_as_unchecked(tmp_path):
     assert answer(tmp_path, p + 'action(0, 1, 0). hit(0, side, 0).') == 'match [clause,name_on_trust]'
 
 
+CARS = SEARCH.replace('athlete', 'automaker') + 'usually(sell, car, automaker). unless(sell, car, used).\n'
+
+
+def sold(tmp_path, *words):
+    f = tmp_path / 'facts.pl'
+    facts = parse(*words) + 'action(0, 2, 0). hit(0, side, 4).'
+    f.write_text(':- discontiguous word/5, link/4, hit/3, action/3, wants/4.\n'
+                 + CARS.replace('[agent, source, destination]', '[place]').replace('[theme, agent]', '[agent]') + facts)
+    done = subprocess.run(['swipl', '-q', '-g', "fallback_rules:answer(0, A, W), format('~w ~w', [A, W])",
+                           '-t', 'halt', f'{HERE}/rules.pl', str(f)], capture_output=True, text=True)
+    assert not done.stderr, done.stderr
+    return done.stdout
+
+
+def test_a_default_stays_an_assumption(tmp_path):
+    assert sold(tmp_path, 'cars/car/NOUN/nsubjpass/2', 'are/be/AUX/auxpass/2', 'sold/sell/VERB/x/2',
+                'in/in/ADP/prep/2', 'brazil/brazil/PROPN/pobj/3') == 'partial assumed(automaker)'
+
+
+def test_used_cars_lose_the_default(tmp_path):
+    words = ('used/used/ADJ/amod/1', 'cars/car/NOUN/nsubjpass/2', 'sold/sell/VERB/x/2',
+             'in/in/ADP/prep/2', 'brazil/brazil/PROPN/pobj/3')
+    assert sold(tmp_path, *words) == 'partial other_side_not_stated'
+
+
+def test_a_named_seller_beats_the_default(tmp_path):
+    words = ('cars/car/NOUN/nsubjpass/2', 'are/be/AUX/auxpass/2', 'sold/sell/VERB/x/2', 'in/in/ADP/prep/2',
+             'brazil/brazil/PROPN/pobj/3', 'by/by/ADP/agent/2', 'dealers/dealer/NOUN/pobj/5')
+    assert sold(tmp_path, *words) == 'partial other_kind(dealers)'
+
+
 def test_one_kind_of_label_is_refused():
     with pytest.raises(ValueError):
         shares.strengths([{'label': 'yes', 'answer': 'match'}], 'answer')

@@ -19,7 +19,8 @@
 :- use_module(library(lists)).
 :- discontiguous fills/5.
 :- dynamic([user:word/5, user:link/4, user:date/2, user:action/3, user:hit/3,
-            user:asks/2, user:wants/4, user:kind/2, user:g1/2]).
+            user:asks/2, user:wants/4, user:kind/2, user:g1/2,
+            user:usually/3, user:unless/3]).
 
 w(S, I, Lower, Lemma, Pos) :- user:word(S, I, Lower, Lemma, Pos).
 l(S, C, Name, H) :- user:link(S, C, Name, H).
@@ -172,6 +173,8 @@ judge(partial, S, Q, Row, E, Why) :-
     ->  Why = only_planned
     ;   other_side(S, Q, Row, E, X, Y, _)
     ->  lower(S, Y, W), ( named(S, Y) -> Why = other_kind(W) ; Why = who_is(W) )
+    ;   by_default(S, Q, E, Kind)
+    ->  Why = assumed(Kind)
     ;   Why = other_side_not_stated
     ).
 judge(mismatch, S, Q, Row, E, Why) :-
@@ -188,6 +191,12 @@ connected(S, Q, Row, E, X, Rule) :-
 
 other_side(S, Q, Row, E, X, Y, Rule) :-
     user:wants(Q, Row, other, Roles), role(S, E, Role, Y, Rule), memberchk(Role, Roles), Y \== X.
+
+% Nobody is named, but the search's kind is the usual one (defaults.pl). It stays an assumption.
+by_default(S, Q, E, Kind) :-
+    w(S, E, _, Verb, _), role(S, E, theme, T, _), inside(S, T, I), w(S, I, _, Thing, _),
+    user:usually(Verb, Thing, Kind), user:kind(Q, Kinds), memberchk(Kind, Kinds),
+    \+ ( user:unless(Verb, Thing, Word), inside(S, T, J), w(S, J, _, Word, _) ), !.
 
 named(S, Y) :- w(S, Y, W, _, _), \+ pronoun(W).
 pronoun(W) :- memberchk(W, [it, they, he, she, them, who, which, that, we, this, these, those, him, her,
