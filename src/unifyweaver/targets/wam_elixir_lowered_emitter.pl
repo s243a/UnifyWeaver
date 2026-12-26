@@ -969,12 +969,29 @@ generate_one_segment(Labels, Suffix, AllSegments, Name-Instrs, ThisSegCodes) :-
 %  An empty segment falls through too. It is a label with another label
 %  right after it: the end of an if-then-else or a disjunction that is the
 %  last goal of an else-arm or a right arm, where the outer one ends too.
+%  An empty segment at the very end has nothing to go on to. Code that can
+%  reach it is malformed: that is an error here, not a `nil` at run time.
 maybe_add_fallthrough(Name, Instrs, AllSegments, Instrs1) :-
     (   \+ ( last(Instrs, _-LastInstr), is_terminal_instr(LastInstr) ),
         next_segment_label(Name, AllSegments, NextLabel)
     ->  append(Instrs, [fallthrough-jump(NextLabel)], Instrs1)
+    ;   Instrs == [],
+        reachable_segment(Name, AllSegments)
+    ->  throw(error(wam_elixir_label_without_code(Name), maybe_add_fallthrough/4))
     ;   Instrs1 = Instrs
     ).
+
+%% reachable_segment(+Name, +AllSegments) is semidet.
+%  An instruction names the label, or the segment before it runs on into it.
+reachable_segment(Name, AllSegments) :-
+    member(_-Instrs, AllSegments),
+    member(_-Instr, Instrs),
+    ( Instr = jump(Name) ; Instr = try_me_else(Name) ; Instr = retry_me_else(Name) ),
+    !.
+reachable_segment(Name, AllSegments) :-
+    append(_, [_-Instrs, Name-_ | _], AllSegments),
+    \+ ( last(Instrs, _-LastInstr), is_terminal_instr(LastInstr) ),
+    !.
 
 %% is_terminal_instr(+Instr)
 %  Instructions that do not fall through to the next label. `execute`
