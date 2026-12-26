@@ -75,8 +75,9 @@ a call is used after it.
 Elixir's grouped results are in `tests/test_wam_elixir_classic_programs.pl`
 (`aggregate_groups_all_shapes`): the exact witness and bag of three groups, their
 order, both shared with other variables or bound beforehand, and aggregates
-without answers. On main all eleven positive shapes fail and one of the three
-negative ones succeeds.
+without answers. On main all ten shapes that must succeed fail, and one of the
+five that must fail succeeds. Each shape is a query of its own; they share one
+Elixir process (`tests/elixir_e2e/run_classic_each.exs`).
 
 `tests/test_wam_rust_register_limits.pl`: its template examples relied on the
 template's variables being in X registers. Their X registers now come from the
@@ -84,7 +85,9 @@ goal.
 
 ## Not changed
 
-Older faults, entered as expected failures in the conformance suite:
+Older faults, entered in the conformance suite as expected failures of the
+queries that they make wrong (`ct_xfail(Target, Program, wrong(Queries))`); the
+other queries of the same program must be right:
 
 * C has no `sum`; Scala collects a list for every kind of aggregate.
 * R: a variable left unbound inside a compound answer cannot be bound later.
