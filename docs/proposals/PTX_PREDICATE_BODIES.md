@@ -1628,10 +1628,11 @@ level 1, which is its automatic level here:
   (`M = 4`, `S = 175`): store takes 39% longer than select with all reads
   in the kernel at `R = 262,144` (15.0 against 11.7 ms end to end), but a
   third of its time at `R = 16,384`, so the two cross between those batch
-  sizes. That loss is the large-batch effect of §10.8: in launches of 16,384
-  rows store takes 2.82 ms for the same 262,144 rows, against 8.7 to 10.0
-  for select in any run here (guarded or all reads, split or not), so split
-  the batch before trying select. A table with every slot in use (`dense`):
+  sizes. On this workload, try splitting the batch before select (§10.8): in
+  launches of 16,384 rows the same 262,144 rows took store 2.82 ms and
+  guarded select 9.96 (3.05 and 10.70 ms on the host, submit to finish).
+  Select with all reads took 8.67 ms in one launch in the separate run of
+  Dec 24, and was not in this one. A table with every slot in use (`dense`):
   2.4 times longer in the kernel at `R = 262,144` (21.3 against 18.6 ms end
   to end) and 1.5 times at 16,384, with store ahead at 1,024. For repeated
   large batches of that kind, benchmark `list_pack(select),
@@ -1777,19 +1778,20 @@ processes a kernel, every row checked). Median ms for the same 262,144 rows:
 | one | 12.21 | 12.09 | 4.42 | 11.98 | 9.69 |
 | 16 of 16,384 | 2.74 | 2.58 | 4.61 | 2.82 | 9.96 |
 
-- **The cause is the memory the table reads touch.** With 1,500 keys that
+- **Where the cells lie has a demonstrated effect.** With 1,500 keys that
   stand for all fan-outs, the count takes 2.17 ms when their cells lie together
   and 13.13 ms when the same cells are spread over the table. Rows, answers
   and machine code are the same in both.
 - **The counters agree.** The count reads 6,968 bytes a row from GPU memory
   in the large launch, 1,561 in the small one, and 10 with the cells together
   (7,192 spread). `last` reads about 1,450 at both sizes. The 175 presence
-  columns are 4.2 MB and the L2 cache is 1.5 MB. This fits rows drifting apart
-  until they want more columns than the cache holds. The drift itself was not
-  measured, and address translation is not ruled out.
-- **Not the number of rows at once.** At JIT level 1 the count keeps 7.6
-  warps active on each SM and `last` 7.9, and only the count slows down. Why
-  `last` escapes is open.
+  columns are 4.2 MB and the L2 cache is 1.5 MB. That supports cache capacity:
+  rows drift apart until they want more columns than the cache holds. The
+  drift itself was not measured.
+- **Average active warps alone can't explain it.** At JIT level 1 the count
+  keeps 7.6 of them on each SM and `last` 7.9, and only the count slows
+  down. Occupancy, scheduling and address translation may still play a part
+  **[dot]**, and why `last` escapes is open.
 - **What to do.** For a repeated large batch over a wide table, try launches
   of 16,384 to 32,768 rows. Here that makes the count and the stored list
   about 4 times faster, on the host clock too. It does nothing for `last` or

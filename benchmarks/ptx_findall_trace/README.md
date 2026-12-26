@@ -334,9 +334,9 @@ how many such batches it takes before select with all reads is ahead.
 The guard brings store at M = 4 level with the count control and more than
 halves it at full width. Two losses against select remain, both at large
 batches: a narrow list over a wide table, and a table with every slot in
-use. The first is [a large-batch
-effect](#why-one-large-batch-is-slow-on-a-wide-table): split the batch, and
-store is ahead. For repeated large batches of the second, try
+use. For the first, try [splitting the
+batch](#why-one-large-batch-is-slow-on-a-wide-table): store is then ahead on
+this workload. For repeated large batches of the second, try
 `list_pack(select), list_reads(all)`. The guard does not help select. Why dense is slower was
 not measured (§10.7 has a hypothesis), and no threshold for choosing
 automatically follows from one GPU.
@@ -489,23 +489,24 @@ All tables: [SPLIT_TABLES.md](results/SPLIT_TABLES.md),
 
 **Reading.**
 
-- **Shown:** where the cells lie decides it. The same rows and answers take
-  2.2 or 13.1 ms on the count. Smaller launches help as much, with the table
+- **Shown:** where the cells lie has a large effect. The same rows and answers
+  take 2.2 or 13.1 ms on the count. Smaller launches help as much, with the table
   as it is.
 - **Supported:** the 1.5 MB L2 cache is what runs out. The 175 presence
-  columns take 4.2 MB, and memory traffic rises and falls with the time.
-  Address translation is not ruled out, and that rows drift apart inside a
-  large launch is inferred, not measured.
-- **Ruled out as the whole cause:** how many rows run at once. The count at
-  level 1 keeps 7.6 warps active on each SM, `last` 7.9, and only the count
-  slows down.
+  columns take 4.2 MB, and memory traffic rises and falls with the time. That
+  rows drift apart inside a large launch is inferred, not measured.
+- **Not enough on its own:** the average number of active warps. The count at
+  level 1 keeps 7.6 on each SM, `last` 7.9, and only the count slows down.
+  Occupancy, scheduling and address translation may still play a part.
 - **Open:** why `last` and `select` keep the same traffic at every batch size.
   They use all 255 registers and local memory, but the filtered count and sum
   of #4627 and #4623 show the same sixfold gap between two JIT levels of one
   PTX, and neither level spills in an offline compile. A second run on those
   two is planned.
-- **The miss counter** counts sectors filled from memory, more than the read
-  requests, so misses and reads don't add up to a hit rate.
+- **The miss counter** exceeds the read requests here, so no hit rate can be
+  worked out from the two.
+- **Sorting** the keys makes the count 68 times faster in the kernel, but the
+  cost of reordering the rows and putting the answers back was not measured.
 - **For users:** for repeated large batches over a wide table, try launches of
   16,384 to 32,768 rows. One table on one card supports no threshold, and
   nothing is split automatically.
