@@ -174,6 +174,9 @@ solve(findall(T, G, L), findall(_, TG, TL), Pos, Ctx) :- !,
     findall(T, solve(G, TG, Pos, Ctx2), Xs),
     length(Xs, N),
     (   M \== none, N > M -> throw(row_status(incomplete)) ; L = Xs ).
+solve(member(X, L), _, _, Ctx) :-        % every match, as SWI's library gives them
+    list_consumer(member(X, L), Ctx), !,
+    lists:member(X, L).
 solve(G, _, _, Ctx) :-
     G \= foldl(_, _, _, _),
     list_consumer(G, Ctx), !,
@@ -335,7 +338,7 @@ fold([X|Xs], S, TS, A0, A, Pos, Ctx) :-
 % has a predicate of that name.
 list_consumer(G, Ctx) :-
     functor(G, N, A),
-    memberchk(N/A, [length/2, nth0/3, nth1/3, foldl/4]),
+    memberchk(N/A, [length/2, nth0/3, nth1/3, foldl/4, member/2, memberchk/2]),
     \+ memberchk((:- ptx_named(N/A)), Ctx.program),
     \+ memberchk(N/A, Ctx.tables),
     functor(H, N, A),

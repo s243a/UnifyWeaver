@@ -150,6 +150,10 @@ Checks, each printed as PASS / FAIL:
     totals, the nearest pair, steps that fail or leave the f32 grid in the
     middle; a fold's result as the next key of a resumed recursion; one bad
     field in the last pair alone; and lists of width 0.
+29. note §10.10: member/2 and memberchk/2 (``ITEM_CASES``, ``FIND_CASES``),
+    the same way: every item that fits, two lists, the first that fits, an
+    error before or after it; both in a resumed recursion's clauses; one bad
+    field in the last item alone.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -1343,6 +1347,44 @@ def main() -> int:
             assert raw[3][1] == R.ROW_OK and raw[3][0][0] == 0, raw[3]
             two = R.ROW_INCOMPLETE if pred == "no_pairs/2" else R.ROW_CHECK_FAILED
             assert [raw[2][1], raw[1][1]] == [R.ROW_INCOMPLETE, two], raw
+
+    @check("a list's items, tried in turn (note §10.10)")
+    def _29():
+        kinds = set()
+        both = [{}, {"list_pack": "select", "list_reads": "all"}]
+        for pred, rows in {**T.ITEM_CASES, **T.FIND_CASES}.items():
+            want = R.oracle([], pred, T.PAIR_FACTS, rows, program_text=T.ITEMS)
+            for opts in both:
+                op = R.RowPredicateOp(T.item_lower(pred, opts))
+                got = gpu_results(op, rows, dev)
+                for g in got:
+                    g["outputs"] = op.rp.head_values(g["outputs"])
+                compare(f"{pred} {opts}", got, want)
+                raw_check(f"{pred} {opts}", op, [r for r in rows if all(map(R.exact_input, r))])
+                kinds |= {(g["status"], g["bad"] > 0) for g in got}
+        assert {("ok", False), ("ok", True), ("fail", False), ("incomplete", False),
+                ("check_failed", False)} <= kinds, kinds
+        # At every level of a resumed recursion: all that fit, and the first.
+        for pred, opts in itertools.product(("low_path/2", "climb_first/2"), (
+                {"passes": 2}, {"passes": 5}, {"passes": 2, "in_kernel": True},
+                {"passes": 5, "in_kernel": True})):
+            rows = {**T.ITEM_CASES, **T.FIND_CASES}[pred]
+            want = R.oracle([], pred, T.PAIR_FACTS, rows, program_text=T.ITEMS)
+            op = R.RowPredicateOp(T.item_lower(pred, opts))
+            compare(f"{pred} {opts}", gpu_results(op, rows, dev), want)
+            raw_check(f"{pred} {opts}", op, rows)
+        # The list's last item alone off the grid: no item before it, and no
+        # first match, hides that.
+        for pred, (opts, col) in itertools.product(("late_item_sum/2", "late_item_chk/2"),
+                                                   itertools.product(both, ("c2", "c3"))):
+            export = R.lower([], pred, T.LATE_FIELD_FACTS, program_text=T.LATE_ITEMS, options=opts)
+            op = R.RowPredicateOp(export, paranoid=True)
+            _s, got = raw_check(f"{pred} {opts}", op, [[4], [2]])
+            assert [g[1] for g in got] == [R.ROW_OK, R.ROW_OK], got
+            op = R.RowPredicateOp(export, paranoid=True)
+            op.rp.host_tables = T.late_field(op.rp, col)
+            _s, got = raw_check(f"{pred} {opts} {col}", op, [[4], [2]])
+            assert [g[1] for g in got] == [R.ROW_CHECK_FAILED, R.ROW_OK], got
 
     passed = 0
     for name, fn in checks:

@@ -39,8 +39,9 @@ compares every row with SWI-Prolog (``ptx_row_oracle.pl``): the answer,
   addendum's ``tree_distance/3`` lowered from its clauses against SWI, the
   definition and the builder and ancestry kernels, and ``near/4`` with
   and without its named method;
-* lists that stay in the row (notes §10.8, §10.9): ``length/2``, ``nth0/3``
-  and ``nth1/3``, lists of flat terms such as ``Y-D``, and ``foldl/4``;
+* lists that stay in the row (notes §10.8 to §10.10): ``length/2``, ``nth0/3``
+  and ``nth1/3``, lists of flat terms such as ``Y-D``, ``foldl/4``, and
+  ``member/2`` and ``memberchk/2`` (note §10.10);
 * the PTX assembles with ``ptxas`` (when available).
 
 GPU checks are in ``examples/ptx_rows/gpu_check.py``.
@@ -2098,7 +2099,7 @@ room(D, S, R) :- nth1(D, S, R).
             ("p(X, N) :- ( X > 1 -> findall(Y, likes(X, Y, _), L) ; findall(W, likes(X, _, W), L) ), "
              "length(L, N).", "findall_list_used(local)"),
             ("p(X, N) :- ( X > 1 -> findall(Y, likes(X, Y, _), L) ; true ), length(L, N).",
-             "list_not_built_here(length/2)"),
+             "maybe_bound"),
             ("p(X, W) :- findall(Y, likes(X, Y, _), L), nth0(X + 1, L, W).", "compound_term"),
             ("p(X, L) :- findall(Y, likes(X, Y, _), L), length(L, _).",
              "variable_length_output(findall/3)"),
@@ -2891,6 +2892,732 @@ foldl(A, B, C, D) :- D is A * 100 + B * 10 + C.
             ("p(X, P) :- " + lst + "nth0(0, L, A-B), foldl(mixed, L, A-B, Q-_), parent(Q, P).\n"
              "mixed(Y-D, Y0-D0, Q-D) :- ( D < D0 -> Q = Y ; D0 > 5 -> Q = D ; Q = Y0 ).",
              "key_not_a_declared_id_input"),
+        ])
+
+
+# member/2 on a list the row built (note §10.10), on PAIRS' tables. Here it is
+# the goal of an aggregate_all/3 or a findall/3, where every match counts.
+ITEMS = PAIRS + r"""
+% The items that fit, in order and as often as they are there; the rest.
+:- mode(items_below(+, +, -, -)).
+:- ptx_id_inputs(items_below/4, [1]).
+:- ptx_list_output(items_below/4, 3, max_length(5)).
+items_below(X, K, L2, N) :-
+    findall(Y-D, hop(X, Y, D), L), findall(D-Y, ( member(Y-D, L), D < K ), L2),
+    aggregate_all(count, ( member(_-D1, L), D1 >= K ), N).
+% A value that is bound already: a proof for each time it is there.
+:- mode(times_there(+, +, -)).
+:- ptx_id_inputs(times_there/3, [1]).
+times_there(X, D, N) :- findall(D1, hop(X, _, D1), L), aggregate_all(count, member(D, L), N).
+:- mode(all_times(+, -)).
+:- ptx_id_inputs(all_times/2, [1]).
+all_times(X, N) :-
+    findall(D, hop(X, _, D), L), length(L, N0), aggregate_all(count, member(_, L), N1),
+    aggregate_all(count, ( member(D, L), member(D, L) ), N2), N is ( N0 * 10 + N1 ) * 100 + N2.
+% The same through a callee: it still counts twice ([dot]).
+:- mode(callee_times(+, +, -)).
+:- ptx_id_inputs(callee_times/3, [1]).
+callee_times(X, D, N) :- aggregate_all(count, has_distance(X, D), N).
+has_distance(X, D) :- findall(D1, hop(X, _, D1), L), member(D, L).
+:- mode(callee_items(+, +, -)).
+:- ptx_id_inputs(callee_items/3, [1]).
+:- ptx_list_output(callee_items/3, 3, max_length(5)).
+callee_items(X, K, L) :- findall(Y, far_from(X, K, Y), L).
+far_from(X, K, Y) :- findall(Y1-D1, hop(X, Y1, D1), L), member(Y-D, L), D > K.
+% Patterns: a constant field, one variable twice, a field another goal bound.
+:- mode(patterns(+, +, -, -, -)).
+:- ptx_id_inputs(patterns/5, [1]).
+patterns(X, K, A, B, C) :-
+    findall(Y-D, hop(X, Y, D), L), aggregate_all(count, member(_-0, L), A),
+    aggregate_all(sum(V), member(V-V, L), B), aggregate_all(count, ( E is K + 1, member(_-E, L) ), C).
+:- mode(threes(+, -, -)).
+:- ptx_id_inputs(threes/3, [1]).
+threes(X, A, B) :-
+    findall(t(D, 7, Y), hop(X, Y, D), L), aggregate_all(sum(D1), member(t(D1, 7, _), L), A),
+    aggregate_all(count, member(t(_, 8, _), L), B).
+% Two lists: every pair of items in SWI's order, and those that agree.
+:- mode(all_pairs(+, +, -)).
+:- ptx_id_inputs(all_pairs/3, [1, 2]).
+:- ptx_list_output(all_pairs/3, 3, max_length(9)).
+all_pairs(X, Y, L) :-
+    findall(A, hop(X, A, _), LX), findall(B, likes(Y, B, _), LY),
+    findall(A1-B1, ( member(A1, LX), member(B1, LY) ), L).
+:- mode(shared(+, +, -)).
+:- ptx_id_inputs(shared/3, [1, 2]).
+shared(X, Y, N) :-
+    findall(A, hop(X, A, _), LX), findall(B, likes(Y, B, _), LY),
+    aggregate_all(count, ( member(C, LX), member(C, LY) ), N).
+% A list of its own for each item of another; both in scope at once.
+:- mode(own_lists(+, -)).
+:- ptx_id_inputs(own_lists/2, [1]).
+own_lists(X, S) :-
+    findall(Y, likes(X, Y, _), LX),
+    aggregate_all(sum(V), ( member(Y, LX), findall(Z-D, hop(Y, Z, D), LY),
+                            member(Z1-D1, LY), member(W, LX), V is D1 * 10 + W + Z1 ), S).
+% An item from an ID column keys a table; one item a level up a recursion.
+:- mode(item_parents(+, -)).
+:- ptx_id_inputs(item_parents/2, [1]).
+:- ptx_list_output(item_parents/2, 2, max_length(5)).
+item_parents(X, L2) :- findall(D-Y, hop(X, Y, D), L), findall(P, ( member(_-Y, L), parent(Y, P) ), L2).
+:- mode(item_likes(+, -)).
+:- ptx_id_inputs(item_likes/2, [1]).
+item_likes(X, S) :-
+    findall(Y, hop(X, Y, _), L), aggregate_all(sum(W), ( member(Y, L), likes(Y, _, W) ), S).
+:- ptx_bound(ups/2, max_depth(2)).
+ups(X, N) :- ( root(X) -> N = 0 ; parent(X, P), ups(P, N0), N is N0 + 1 ).
+:- mode(item_depths(+, -)).
+:- ptx_id_inputs(item_depths/2, [1]).
+item_depths(X, S) :- findall(Y, hop(X, Y, _), L), aggregate_all(sum(N), ( member(Y, L), ups(Y, N) ), S).
+% max and min fail on no item; if-then-else, \+ and an aggregate per item.
+:- mode(ends(+, +, -, -)).
+:- ptx_id_inputs(ends/4, [1]).
+ends(X, K, A, B) :-
+    findall(Y-D, hop(X, Y, D), L), aggregate_all(max(D1), ( member(_-D1, L), D1 =\= K ), A),
+    aggregate_all(min(D2), ( member(_-D2, L), D2 =\= K ), B).
+:- mode(per_item(+, -)).
+:- ptx_id_inputs(per_item/2, [1]).
+per_item(X, S) :-
+    findall(Y-D, hop(X, Y, D), L),
+    aggregate_all(sum(V), ( member(Y-D, L), \+ root(Y), ( D < 0 -> A is 0 - D ; A = D ),
+                            aggregate_all(count, ( member(_-D1, L), D1 < D ), R), V is A * 10 + R ), S).
+% The list is an output too, over its width for X = 1: no item is tried.
+:- mode(out_items(+, -, -)).
+:- ptx_id_inputs(out_items/3, [1]).
+:- ptx_list_output(out_items/3, 2, max_length(4)).
+out_items(X, L, S) :- findall(Y-D, hop(X, Y, D), L), aggregate_all(sum(D1), member(_-D1, L), S).
+:- mode(no_items(+, -, -)).
+:- ptx_id_inputs(no_items/3, [1]).
+:- ptx_list_output(no_items/3, 2, max_length(0)).
+no_items(X, L, N) :- findall(D, hop(X, _, D), L), aggregate_all(count, member(_, L), N).
+% Errors: in the last answer of the list, which wins over what an item would
+% do; and in the goals after member/2, where the first in SWI's order wins.
+:- mode(late_item(+, -)).
+:- ptx_id_inputs(late_item/2, [1]).
+late_item(X, N) :-
+    findall(V, ( likes(X, Y, W), V is Y * W * 700000 ), L),
+    aggregate_all(count, ( member(V, L), V < 0, ups(4, _) ), N).
+:- mode(item_errors(+, +, -)).
+:- ptx_id_inputs(item_errors/3, [1]).
+item_errors(X, K, N) :-
+    findall(Y-D, hop(X, Y, D), L),
+    aggregate_all(count, ( member(Y-D, L), ( D =:= K -> ups(Y, _) ; true ), _ is D * 2000000 ), N).
+% In a fold's step, and in the clauses of a looped site, before its call.
+:- mode(in_step(+, -)).
+:- ptx_id_inputs(in_step/2, [1]).
+in_step(X, T) :- findall(Y, likes(X, Y, _), L), foldl(low_hops, L, 0, T).
+low_hops(Y, A0, A) :-
+    findall(D, hop(Y, _, D), L), aggregate_all(count, ( member(D, L), D < 4 ), N), A is A0 * 10 + N.
+:- ptx_bound(low_path/2, max_depth(4)).
+:- mode(low_path(+, -)).
+:- ptx_id_inputs(low_path/2, [1]).
+low_path(X, N) :-
+    ( root(X) -> N = 0
+    ; findall(Y-D, hop(X, Y, D), L), aggregate_all(count, ( member(Y-D, L), D > Y ), C), C < 2,
+      parent(X, P), low_path(P, N0), N is N0 + 1 ).
+"""
+_XYS = [[x, y] for x in AGG_IDS for y in AGG_IDS]
+ITEM_CASES = {
+    "items_below/4": _XKS, "times_there/3": _XKS, "all_times/2": _XS, "callee_times/3": _XKS,
+    "callee_items/3": _XKS, "patterns/5": _XKS, "threes/3": _XS,
+    "all_pairs/3": _XYS, "shared/3": _XYS, "own_lists/2": _XS,
+    "item_parents/2": _XS, "item_likes/2": _XS, "item_depths/2": _XS, "ends/4": _XKS, "per_item/2": _XS,
+    "out_items/3": _XS, "no_items/3": _XS, "late_item/2": _XS, "item_errors/3": _XKS,
+    "in_step/2": _XS, "low_path/2": _XS,
+}
+
+
+# The first item that fits (note §10.10): member/2 under once/1, \+ or a
+# condition, member/2 with nothing left to bind, and memberchk/2.
+ITEMS += r"""
+:- mode(first_over(+, +, -, -)).
+:- ptx_id_inputs(first_over/4, [1]).
+first_over(X, K, Y, D) :- findall(Y1-D1, hop(X, Y1, D1), L), once(( member(Y-D, L), D > K )).
+:- mode(first_or(+, +, -)).
+:- ptx_id_inputs(first_or/3, [1]).
+first_or(X, K, Y) :-
+    findall(Y1-D1, hop(X, Y1, D1), L), ( member(Y0-D, L), D > K -> Y = Y0 ; Y = -1 ).
+:- mode(none_over(+, +, -)).
+:- ptx_id_inputs(none_over/3, [1]).
+none_over(X, K, N) :-
+    findall(Y1-D1, hop(X, Y1, D1), L), \+ ( member(_-D, L), D > K ), length(L, N).
+% memberchk/2 takes the first match; once/1 goes on to one that fits too.
+:- mode(distance_to(+, +, -)).
+:- ptx_id_inputs(distance_to/3, [1]).
+distance_to(X, Y, D) :- findall(Y1-D1, hop(X, Y1, D1), L), memberchk(Y-D, L).
+:- mode(chk_or_once(+, +, -, -)).
+:- ptx_id_inputs(chk_or_once/4, [1]).
+chk_or_once(X, K, A, B) :-
+    findall(Y1-D1, hop(X, Y1, D1), L),
+    ( memberchk(Y-_, L), Y > K -> A = Y ; A = 0 ), ( once(( member(Z-_, L), Z > K )) -> B = Z ; B = 0 ).
+% The condition is committed: a then-branch that fails doesn't try the next
+% item, nor the else-branch.
+:- mode(committed(+, +, -)).
+:- ptx_id_inputs(committed/3, [1]).
+committed(X, K, Y) :- findall(Y1-D1, hop(X, Y1, D1), L), ( member(Y0-D, L), D > 0 -> D < K, Y = Y0 ; Y = -1 ).
+:- mode(chk_then(+, +, -)).
+:- ptx_id_inputs(chk_then/3, [1]).
+chk_then(X, K, D) :- findall(D1-Y1, hop(X, Y1, D1), L), memberchk(D-_, L), D < K.
+% A yes/no test, bound or with only _ left: once, however often it is there.
+:- mode(is_there(+, +, -, -, -)).
+:- ptx_id_inputs(is_there/5, [1]).
+is_there(X, D, A, B, C) :-
+    findall(Y1-D1, hop(X, Y1, D1), L), ( member(_-D, L) -> A = 1 ; A = 0 ),
+    ( memberchk(D-_, L) -> B = 1 ; B = 0 ), ( \+ member(_-_, L) -> C = 1 ; C = 0 ).
+:- mode(has_d(+, +)).
+:- ptx_id_inputs(has_d/2, [1]).
+has_d(X, D) :- findall(D1, hop(X, _, D1), L), member(D, L), D < 9.
+% \+ exports nothing: Y is still free after it.
+:- mode(not_bound(+, +, -)).
+:- ptx_id_inputs(not_bound/3, [1]).
+not_bound(X, K, Y) :- findall(Y1, hop(X, Y1, _), L), \+ ( member(Y, L), Y > K ), Y = 7.
+% Errors: one before the first that fits ends the row, one after it is never
+% raised; the list's own come first even so. ups/2 is past its bound at 4.
+:- mode(first_deep(+, +, -)).
+:- ptx_id_inputs(first_deep/3, [1]).
+first_deep(X, K, Y) :- findall(Y1, hop(X, Y1, _), L), once(( member(Y, L), ups(Y, N), N >= K )).
+:- mode(any_big(+, +, -)).
+:- ptx_id_inputs(any_big/3, [1]).
+any_big(X, K, T) :-
+    findall(D, hop(X, _, D), L), ( \+ ( member(D, L), D * 2000000 > K ) -> T = 0 ; T = 1 ).
+:- mode(late_found(+, -)).
+:- ptx_id_inputs(late_found/2, [1]).
+late_found(X, T) :-
+    findall(V, ( likes(X, Y, W), V is Y * W * 700000 ), L), ( member(V, L), V > 0 -> T = 1 ; T = 0 ).
+:- mode(found_in_part(+, -, -)).
+:- ptx_id_inputs(found_in_part/3, [1]).
+:- ptx_list_output(found_in_part/3, 2, max_length(4)).
+found_in_part(X, L, T) :- findall(Y, hop(X, Y, _), L), ( member(2, L) -> T = 1 ; T = 0 ).
+% The one found is an ID: it keys a table, a recursion and the next search.
+:- mode(first_parent(+, +, -)).
+:- ptx_id_inputs(first_parent/3, [1]).
+first_parent(X, K, P) :-
+    findall(D1-Y1, hop(X, Y1, D1), L), once(( member(D-Y, L), D < K, Y > 1 )), parent(Y, P).
+:- mode(two_steps(+, -, -)).
+:- ptx_id_inputs(two_steps/3, [1]).
+two_steps(X, Y, Z) :-
+    findall(A, hop(X, A, _), LX), once(( member(Y, LX), Y =\= X )),
+    findall(B, hop(Y, B, _), LY), once(( member(Z, LY), \+ member(Z, LX) )).
+% Two lists, a table with several facts and a callee inside one search.
+:- mode(first_common(+, +, -)).
+:- ptx_id_inputs(first_common/3, [1, 2]).
+first_common(X, Y, C) :-
+    findall(A, hop(X, A, _), LX), findall(B, likes(Y, B, _), LY), once(( member(C, LX), member(C, LY) )).
+:- mode(first_liker(+, +, -, -)).
+:- ptx_id_inputs(first_liker/4, [1]).
+first_liker(X, K, Y, W) :- findall(A, hop(X, A, _), L), once(( member(Y, L), likes(Y, _, W), W > K )).
+:- mode(first_far(+, -)).
+:- ptx_id_inputs(first_far/2, [1]).
+first_far(X, Y) :- findall(A, hop(X, A, _), L), once(( member(Y, L), far_from(Y, 2, Z), Z > 1 )).
+% Different branches inside the search bind the same variable.
+:- mode(either_way(+, +, -)).
+:- ptx_id_inputs(either_way/3, [1]).
+either_way(X, K, V) :-
+    findall(Y1-D1, hop(X, Y1, D1), L), once(( member(Y-D, L), ( D > K -> V = Y ; D < 0, V is D * 10 ) )).
+% What a search binds, used only in the head of a callee that is inlined, and
+% by the goals after a search inside a search ([dot] on #4627).
+:- mode(callee_head(+, +, -, -)).
+:- ptx_id_inputs(callee_head/4, [1]).
+callee_head(X, K, S, N) :-
+    ( pick(X, K, Y, D) -> S is Y * 10 + D ; S = -99 ), aggregate_all(count, ( hop(X, Z, _), pick(Z, K, _, _) ), N).
+pick(X, K, Y, D) :- findall(Y1-D1, hop(X, Y1, D1), L), once(( member(Y-D, L), D > K )).
+:- mode(nested_pick(+, +, -, -)).
+:- ptx_id_inputs(nested_pick/4, [1]).
+nested_pick(X, K, Y, Z) :-
+    findall(A, hop(X, A, _), LX),
+    once(( member(Y, LX), findall(B-D, hop(Y, B, D), LY), once(( member(Z-D1, LY), D1 >= K )), Z =\= Y )).
+% An alias of the item, set before and after a test that some items fail, is
+% as good a key as the item.
+:- mode(alias_parent(+, +, -)).
+:- ptx_id_inputs(alias_parent/3, [1]).
+alias_parent(X, K, S) :-
+    findall(Y1-D1, hop(X, Y1, D1), L),
+    ( member(Y-D, L), A = Y, D < K, B = A, B > 1 -> parent(A, P), parent(B, Q), S is P * 10 + Q ; S = 0 ).
+% A branch that fails leaves the other's bindings.
+:- mode(fail_branch(+, +, -)).
+:- ptx_id_inputs(fail_branch/3, [1]).
+fail_branch(X, K, S) :-
+    findall(Y1-D1, hop(X, Y1, D1), L), ( memberchk(Y-K, L) -> Z = Y ; K > 4, fail ),
+    ( K < 0 -> fail ; W = Z ), Z = W, S is Z + W.
+% Searches inside an enumeration, in a fold's step, and in a looped site.
+:- mode(who_reaches(+, -)).
+:- ptx_id_inputs(who_reaches/2, [1]).
+:- ptx_list_output(who_reaches/2, 2, max_length(5)).
+who_reaches(X, L) :-
+    findall(Y, ( hop(X, Y, _), findall(Z-D, hop(Y, Z, D), K), once(( member(Z1-D1, K), D1 >= 2 )), Z1 < 6,
+                 \+ memberchk(Y-_, K) ), L).
+:- mode(chk_step(+, -)).
+:- ptx_id_inputs(chk_step/2, [1]).
+chk_step(X, T) :- findall(Y, hop(X, Y, _), L), foldl(second, L, 0, T).
+second(Y, A0, A) :- findall(Z-D, hop(Y, Z, D), L), ( memberchk(1-D, L) -> A is A0 * 10 + D ; A = A0 ).
+:- ptx_bound(climb_first/2, max_depth(4)).
+:- mode(climb_first(+, -)).
+:- ptx_id_inputs(climb_first/2, [1]).
+climb_first(X, N) :-
+    ( root(X) -> N = 0
+    ; findall(D-Y, hop(X, Y, D), L), ( member(D0-_, L), D0 > 8 -> D0 < 9 ; true ),
+      parent(X, P), climb_first(P, N0), N is N0 + 1 ).
+"""
+FIND_CASES = {
+    "first_over/4": _XKS, "first_or/3": _XKS, "none_over/3": _XKS, "distance_to/3": _XKS,
+    "chk_or_once/4": _XKS, "committed/3": _XKS, "chk_then/3": _XKS, "is_there/5": _XKS, "has_d/2": _XKS,
+    "not_bound/3": _XKS, "first_deep/3": _XKS,
+    "any_big/3": [[x, k] for x in AGG_IDS for k in (0, 7999999, 10000000, 16000000)],
+    "late_found/2": _XS, "found_in_part/3": _XS, "first_parent/3": _XKS, "two_steps/3": _XS,
+    "first_common/3": _XYS, "first_liker/4": _XKS, "first_far/2": _XS, "either_way/3": _XKS,
+    "callee_head/4": _XKS, "nested_pick/4": _XKS, "alias_parent/3": _XKS, "fail_branch/3": _XKS,
+    "who_reaches/2": _XS, "chk_step/2": _XS, "climb_first/2": _XS,
+}
+
+
+# The first item's second field, by a sum and by the first match, on
+# late_field/4's facts.
+LATE_ITEMS = LATE_FIELD + """
+:- mode(late_item_sum(+, -)).
+:- ptx_id_inputs(late_item_sum/2, [1]).
+late_item_sum(X, S) :- findall(Y-Z, wit(X, Y, Z), L), aggregate_all(sum(Z), member(1-Z, L), S).
+:- mode(late_item_chk(+, -)).
+:- ptx_id_inputs(late_item_chk/2, [1]).
+late_item_chk(X, S) :- findall(Y-Z, wit(X, Y, Z), L), ( memberchk(1-Z, L) -> S = Z ; S = 5 ).
+"""
+
+
+def item_lower(pred, options=None):
+    return R.lower([], pred, PAIR_FACTS, program_text=ITEMS, options=options)
+
+
+class ItemCase(PairCase):
+    """Runs ITEMS; its subclasses hold the tests."""
+
+    def run_pred(self, predicate, rows, options=None):
+        return check(self, [], predicate, PAIR_FACTS, rows, program_text=ITEMS, options=options)
+
+    def refused(self, cases):
+        PairListTest.refused(self, cases, ITEMS)
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class MemberTest(ItemCase):
+    """Note §10.10: member/2 in an enumeration, one proof per item that fits."""
+
+    def test_against_swi(self):
+        for pred, rows in ITEM_CASES.items():
+            self.run_pred(pred, rows)
+
+    def test_values(self):
+        ids = [[x] for x in range(1, 7)]
+        # In the list's order, and as often as they are there.
+        self.assertEqual(self.answers("items_below/4", [[1, 5], [2, 4], [2, 0], [4, 9]]),
+                         [[[[-2, 3], [4, 4], [-2, 5]], 2], [[[0, 1], [3, 6], [3, 6]], 0], [[], 3], [[], 0]])
+        # A bound item counts once for each time it is there, in the clause and
+        # through a callee: -2 is there twice for X = 1, 3 twice for X = 2.
+        for pred in ("times_there/3", "callee_times/3"):
+            self.assertEqual(self.answers(pred, [[1, -2], [1, 5], [2, 3], [2, 1], [4, 0]]),
+                             [[2], [1], [2], [0], [0]], pred)
+        # 5 items; 2 * 2 + 1 + 1 + 1 pairs that agree.
+        self.assertEqual(self.answers("all_times/2", ids), [[5507], [3305], [1101], [0], [3303], [4404]])
+        # The left list is the outer loop.
+        self.assertEqual(self.answers("all_pairs/3", [[5, 4], [2, 4], [4, 4], [1, 1]]),
+                         [[[[5, 1], [5, 2], [2, 1], [2, 2], [1, 1], [1, 2]]],
+                          [[[1, 1], [1, 2], [6, 1], [6, 2], [6, 1], [6, 2]]], [[]], "incomplete"])
+        self.assertEqual(self.answers("shared/3", [[1, 1], [5, 2], [4, 1], [3, 5]]), [[3], [3], [0], [0]])
+        self.assertEqual(self.answers("item_parents/2", [[1], [2], [6]]),
+                         [[[1, 2, 3, 1, 1]], [[1, 1]], [[1, 2, 3]]])
+        self.assertEqual(self.answers("ends/4", [[1, 9], [2, 3], [3, 3], [4, 0]]),
+                         [[5, -2], [0, 0], "fail", "fail"])
+
+    def test_plain_swi(self):
+        cases = [("items_below({}, 4, O, _)", "items_below/4", [4]), ("callee_items({}, 2, O)", "callee_items/3", [2]),
+                 ("all_times({}, O)", "all_times/2", []), ("own_lists({}, O)", "own_lists/2", []),
+                 ("all_pairs({}, 4, O)", "all_pairs/3", [4]), ("item_likes({}, O)", "item_likes/2", []),
+                 ("per_item({}, O)", "per_item/2", []), ("in_step({}, O)", "in_step/2", []),
+                 ("low_path({}, O)", "low_path/2", [])]
+        for goal, pred, rest in cases:
+            xs = [2, 3, 4, 5, 6]
+            plain = swi_direct(ITEMS, PAIR_FACTS, *[goal.format(x) for x in xs])
+            mine = []
+            for o in self.answers(pred, [[x, *rest] for x in xs]):
+                o = o if isinstance(o, str) else o[0]
+                mine.append("[" + ",".join("-".join(map(str, e)) if isinstance(e, list) else str(e) for e in o) + "]"
+                            if isinstance(o, list) else str(o))
+            self.assertEqual("".join(plain).replace("--", "- -"), "".join(mine).replace("--", "- -"), pred)
+
+    def test_a_list_over_its_width(self):
+        # Five items for X = 1, max_length(4): no sum of the first four.
+        self.assertEqual(self.answers("out_items/3", [[1], [5], [4]]),
+                         ["incomplete", [[[5, 5], [2, 2], [1, -1]], 6], [[], 0]])
+        self.assertEqual(self.answers("no_items/3", [[1], [4]]), ["incomplete", [[], 0]])
+
+    def test_the_first_error_wins(self):
+        # The list's third answer is past 2^24; its second item would have gone
+        # past the recursion's bound.
+        self.assertEqual(self.answers("late_item/2", [[1], [2]]), ["check_failed", [0]])
+        # X = 1: 9 * 2,000,000 at the last item. The item with distance 4 is
+        # node 4, past the bound, before it; no other item is.
+        self.assertEqual(self.answers("item_errors/3", [[1, 9], [1, 4], [1, 5], [2, 3], [4, 4]]),
+                         ["check_failed", "incomplete", "check_failed", [3], [0]])
+        # X = 6: 9 is the first item, before node 4 at -9.
+        self.assertEqual(self.answers("item_errors/3", [[6, -9]]), ["check_failed"])
+
+    def test_options_agree(self):
+        for pred in ("items_below/4", "all_pairs/3", "out_items/3", "item_errors/3"):
+            rows, base = ITEM_CASES[pred], None
+            for options in ({}, {"list_pack": "select"}, {"list_reads": "all"}, {"max_items": 400}):
+                e = item_lower(pred, options)
+                got = R.RowPredicate(e).run_cpu(rows)
+                base = base or got
+                self.assertEqual(got, base, (pred, options))
+                self.assertEqual(R.RowPredicate(e, paranoid=True).run_cpu(rows), base, pred)
+
+    def test_every_item_is_read(self):
+        # The last pair alone is off the grid: no item before it hides it.
+        for pred, two in (("late_item_sum/2", 0), ("late_item_chk/2", 5)):
+            for col in ("c2", "c3"):
+                rp = R.RowPredicate(R.lower([], pred, LATE_FIELD_FACTS, program_text=LATE_ITEMS), paranoid=True)
+                self.assertEqual([g["outputs"] for g in rp.run_cpu([[4], [2]])], [[-1], [two]])
+                rp.host_tables = late_field(rp, col)
+                self.assertEqual(raw_kernel(rp, [4])[1], R.ROW_CHECK_FAILED, (pred, col))
+
+    def test_looped_passes(self):
+        for options in ({"passes": 2}, {"passes": 5}, {"passes": 2, "in_kernel": True}):
+            rp, got, _ = self.run_pred("low_path/2", _XS, options)
+            self.assertTrue(rp.export["loop"]["sites"][0]["resumed"], options)
+            self.assertEqual([g["outputs"] for g in got[2:6]], [[0], [1], [2], [3]])
+
+    def test_random_relations(self):
+        rng = random.Random(1226)
+        n = 5
+        for seed in range(3):
+            facts = [f"r({x}, {rng.randint(1, n)}, {rng.choice([0, 1, -3, 4, 4, 9, M, -M])})."
+                     for x in range(1, n + 1) for _ in range(rng.choice([0, 1, 3, 6]))]
+            rng.shuffle(facts)
+            text = f"""
+:- ptx_id_domain({n}).
+:- ptx_table(r/3, [max_answers(6), ids([2])]).
+:- mode(q(+, +, -, -, -)).
+:- ptx_id_inputs(q/5, [1]).
+:- ptx_list_output(q/5, 3, max_length(7)).
+q(X, K, L3, N, S) :-
+    findall(V-Z, r(X, Z, V), L), findall(Y, r(X, Y, _), L1),
+    findall(Z-W, ( member(V-Z, L), V =\\= K, member(Z, L1), r(Z, Y, W), Y > Z ), L3),
+    aggregate_all(count, ( member(V1-A, L), member(V1-B, L), A < B ), N),
+    aggregate_all(sum(P), ( member(K-Z2, L), member(Z3, L1), P is Z2 * Z3 ), S).
+"""
+            rows = [[x, k] for x in range(1, n + 1) for k in (0, 4, 9, M)]
+            _rp, got, _ = check(self, [], "q/5", " ".join(facts), rows, program_text=text)
+            self.assertGreater(len({str(g["outputs"]) for g in got}), 4, seed)
+
+    def test_the_programs_own_member_wins(self):
+        # member/2 as a fact table: (club, person), not the library's.
+        text = """
+:- ptx_id_domain(4).
+:- ptx_table(member/2, [max_answers(3), ids([2])]).
+:- mode(p(+, -)).
+:- ptx_id_inputs(p/2, [1]).
+p(X, S) :- aggregate_all(sum(Y), member(X, Y), S).
+"""
+        _rp, got, _ = check(self, [], "p/2", "member(1, 2). member(1, 4). member(3, 1).", [[1], [2], [3]],
+                            program_text=text)
+        self.assertEqual([g["outputs"] for g in got], [[6], [0], [1]])
+        # As clauses it is theirs too: refused as they are, or compiled as they
+        # are, never replaced ([dot]).
+        two = ":- mode(p(+, -)).\n:- ptx_id_inputs(p/2, [1]).\n"
+        with self.assertRaisesRegex(R.Refused, "findall_list_used"):
+            R.lower([], "p/2", PAIR_FACTS, program_text=PAIRS + two + """
+p(X, N) :- findall(Y, hop(X, Y, _), L), aggregate_all(count, member(_, L), N).
+member(X, [X|_]).
+member(X, [_|T]) :- member(X, T).
+""")
+        _rp, got, _ = check(self, [], "p/2", PAIR_FACTS, [[1], [4]], program_text=PAIRS + two + """
+p(X, N) :- aggregate_all(count, member(X, 3), N).
+member(X, Y) :- X < Y.
+member(X, Y) :- X < Y + 2.
+""")
+        self.assertEqual([g["outputs"] for g in got], [[2], [1]])
+
+    def test_size(self):
+        # One op an item, whatever its test, and none for its count; a list
+        # inside a list multiplies.
+        def ops(s, goal):
+            text = f"""
+:- ptx_id_domain(2).
+:- ptx_table(r/2, [max_answers({s})]).
+:- mode(q(+, -)).
+:- ptx_id_inputs(q/2, [1]).
+q(X, N) :- findall(Y, r(X, Y), L), findall(Z, r(X, Z), K), aggregate_all(count, ( {goal} ), N).
+"""
+            facts = " ".join(f"r({1 + k % 2}, {k})." for k in range(2 * s))
+            return len(R.lower([], "q/2", facts, program_text=text)["case"]["ops"])
+        base = {s: ops(s, "member(_, L)") for s in (4, 8, 16)}
+        self.assertEqual(base[16] - base[8], 2 * (base[8] - base[4]))
+        for s in (4, 8, 16):
+            self.assertLessEqual(ops(s, "member(Y, L), member(Y, K)") - base[s], s * s + s)
+
+    def test_item_limit(self):
+        # shared/3 goes over 5 fact slots, 3 more, 5 items and 5 * 3.
+        for n in (400, 29):
+            item_lower("shared/3", {"max_items": n})
+        with self.assertRaisesRegex(R.Refused, r"list_items_past_limit\(\d+,max_items\(20\)\)"):
+            item_lower("shared/3", {"max_items": 20})
+        # The default refuses 200 * 200 before a circuit is built; without
+        # member/2 there is no such limit.
+        def big(goal, options=None):
+            text = f"""
+:- ptx_id_domain(2).
+:- ptx_table(r/2, [max_answers(200)]).
+:- mode(q(+, -)).
+:- ptx_id_inputs(q/2, [1]).
+q(X, N) :- findall(Y, r(X, Y), L), aggregate_all(count, ( {goal} ), N).
+"""
+            return R.lower([], "q/2", "r(1, 5).", program_text=text, options=options)
+        with self.assertRaisesRegex(R.Refused, r"list_items_past_limit\(40\d\d\d,max_items\(8192\)\)"):
+            big("member(Y, L), member(Y, L)")
+        big("member(Y, L), member(Y, L)", {"max_items": 50000})
+        big("r(X, Y), r(X, Z), Y =< Z")
+        item_lower("shared/3", {"max_items": M})
+        for bad in (0, -1, "many", M + 1, 2 ** 60):
+            with self.assertRaisesRegex(Exception, "max_items"):
+                item_lower("shared/3", {"max_items": bad})
+
+    def test_refusals(self):
+        lst = "findall(Y-D, hop(X, Y, D), L), "
+        self.refused([
+            # More than one answer for a row.
+            ("p(X, Y) :- " + lst + "member(Y-_, L).", "nondeterministic(member/2)"),
+            ("p(X, Y) :- one_of(X, Y).\none_of(X, Y) :- " + lst + "member(Y-_, L).", "nondeterministic(member/2)"),
+            ("p(X, T) :- " + lst + "foldl(s(X), L, 0, T).\n"
+             "s(X, Y-_, _, Z) :- findall(Z1, likes(X, Z1, _), K), member(Y, K), Z = Y.",
+             "fold_step_nondeterministic"),
+            # An item of another shape, or a variable for a whole pair.
+            ("p(X, N) :- " + lst + "aggregate_all(count, member(_, L), N).", "list_element_shape(member/2"),
+            ("p(X, N) :- " + lst + "aggregate_all(count, member(_+_, L), N).", "list_element_shape(member/2"),
+            ("p(X, N) :- findall(D, hop(X, _, D), L), aggregate_all(count, member(_-_, L), N).",
+             "list_element_shape(member/2"),
+            ("p(X, N) :- " + lst + "aggregate_all(count, member(_-(1-2), L), N).", "list_element_shape(member/2"),
+            # Not a list this clause has built, or a second use of it.
+            ("p(X, N) :- aggregate_all(count, member(X, [1, 2, 3]), N).", "list_not_built_here(member/2)"),
+            ("p(X, N) :- aggregate_all(count, member(_, X), N).", "list_not_built_here(member/2)"),
+            ("p(X, N) :- aggregate_all(count, ( member(Y, L), findall(Y, hop(X, Y, _), L) ), N).",
+             "list_not_built_here(member/2)"),
+            ("p(X, N) :- " + lst + "aggregate_all(count, member(L, L), N).", "findall_list_used(local)"),
+            ("p(X, N) :- " + lst + "inner(L, N).\ninner(L, N) :- aggregate_all(count, member(_, L), N).",
+             "findall_list_used(local)"),
+            # An item that may not be an ID is no key.
+            ("p(X, S) :- " + lst + "aggregate_all(sum(P), ( member(_-K, L), parent(K, P) ), S).",
+             "key_not_a_declared_id_input"),
+            ("p(X, S) :- findall(V, c(X, V), L), aggregate_all(sum(P), ( member(K, L), parent(K, P) ), S).\n"
+             "c(X, V) :- hop(X, V, _).\nc(X, V) :- hop(X, _, V).", "key_not_a_declared_id_input"),
+            # Its own recursion for every item.
+            (":- ptx_bound(p/2, max_depth(2)).\np(X, N) :- " + lst + "member(Y-_, L), p(Y, N).",
+             "nondeterministic(member/2)"),
+        ])
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class FirstItemTest(ItemCase):
+    """Note §10.10: the first item that fits, and yes/no tests of a list."""
+
+    def test_against_swi(self):
+        for pred, rows in FIND_CASES.items():
+            self.run_pred(pred, rows)
+
+    def test_values(self):
+        # X = 1's items: 2-5, 3-(-2), 4-4, 5-(-2), 6-9.
+        self.assertEqual(self.answers("first_over/4", [[1, 3], [1, 5], [1, 9], [2, 0], [4, 0]]),
+                         [[2, 5], [6, 9], "fail", [6, 3], "fail"])
+        # memberchk/2 stops at the first match, 2; once/1 goes on to one over K.
+        self.assertEqual(self.answers("chk_or_once/4", [[1, 1], [1, 2], [1, 4], [1, 9]]),
+                         [[2, 2], [0, 3], [0, 5], [0, 0]])
+        self.assertEqual(self.answers("chk_then/3", [[1, 9], [1, 5], [1, 0]]), [[5], "fail", "fail"])
+        # X = 1: the condition holds for 2-5, which is not under 5; 4-4 would be.
+        # X = 4 has no item, so the else-branch runs.
+        self.assertEqual(self.answers("committed/3", [[1, 5], [1, 9], [4, 0]]), ["fail", [2], [-1]])
+        # -2 is there twice for X = 1; one answer, and it is no output.
+        self.assertEqual(self.answers("is_there/5", [[1, -2], [1, 2], [2, 0], [4, 0]]),
+                         [[1, 0, 0], [0, 1, 0], [1, 0, 0], [0, 0, 1]])
+        self.assertEqual(self.answers("has_d/2", [[1, -2], [1, 9], [1, 3]]), [[], "fail", "fail"])
+        self.assertEqual(self.answers("not_bound/3", [[1, 9], [1, 0]]), [[7], "fail"])
+        self.assertEqual(self.answers("either_way/3", [[1, 4], [1, 5], [1, 9]]), [[2], [-20], [-20]])
+        self.assertEqual(self.answers("chk_step/2", [[1], [6]]), [[-1], [0]])
+
+    def test_plain_swi(self):
+        cases = [("first_over({}, 3, O, _)", "first_over/4", [3]), ("chk_or_once({}, 3, _, O)", "chk_or_once/4", [3]),
+                 ("committed({}, 9, O)", "committed/3", [9]), ("two_steps({}, _, O)", "two_steps/3", []),
+                 ("either_way({}, 5, O)", "either_way/3", [5]), ("first_far({}, O)", "first_far/2", []),
+                 ("first_common({}, 1, O)", "first_common/3", [1]), ("climb_first({}, O)", "climb_first/2", []),
+                 ("chk_step({}, O)", "chk_step/2", [])]
+        for goal, pred, rest in cases:
+            xs = [1, 2, 3, 4, 5, 6]
+            at = [a.strip(" )") for a in goal.split("(")[1].split(",")].index("O") - 1 - len(rest)
+            mine = [o if isinstance(o, str) else str(o[at]) for o in self.answers(pred, [[x, *rest] for x in xs])]
+            self.assertEqual("".join(swi_direct(ITEMS, PAIR_FACTS, *[goal.format(x) for x in xs])).replace("--", "- -"),
+                             "".join(mine).replace("--", "- -"), pred)
+
+    def test_errors_up_to_the_first_that_fits(self):
+        # Node 4 is past ups/2's bound. Found at 2 or 3 before it, or not.
+        self.assertEqual(self.answers("first_deep/3", [[1, 1], [1, 2], [1, 3], [6, 3], [2, 3]]),
+                         [[2], [3], "incomplete", "incomplete", "fail"])
+        # 9 * 2,000,000 is past 2^24: never computed where 5's fits, and an
+        # error, not "none", where nothing before it does.
+        self.assertEqual(self.answers("any_big/3", [[1, 9999999], [1, 10000000], [6, 0], [2, 6000000]]),
+                         [[1], "check_failed", "check_failed", [0]])
+        # The list's own errors, and its width, come before the first item.
+        self.assertEqual(self.answers("late_found/2", [[1], [2]]), ["check_failed", [1]])
+        self.assertEqual(self.answers("found_in_part/3", [[1], [6]]), ["incomplete", [[1, 2, 3, 4], 1]])
+
+    def test_options_agree(self):
+        for pred in ("first_over/4", "first_deep/3", "who_reaches/2", "found_in_part/3"):
+            rows, base = FIND_CASES[pred], None
+            for options in ({}, {"list_pack": "select"}, {"list_reads": "all"}):
+                e = item_lower(pred, options)
+                got = R.RowPredicate(e).run_cpu(rows)
+                base = base or got
+                self.assertEqual(got, base, (pred, options))
+                self.assertEqual(R.RowPredicate(e, paranoid=True).run_cpu(rows), base, pred)
+
+    def test_looped_passes(self):
+        for options in ({"passes": 2}, {"passes": 5}, {"passes": 2, "in_kernel": True}):
+            rp, got, _ = self.run_pred("climb_first/2", _XS, options)
+            self.assertTrue(rp.export["loop"]["sites"][0]["resumed"], options)
+            self.assertEqual([g["outputs"] for g in got[2:6]], [[0], [1], [2], [3]])
+
+    def test_random_searches(self):
+        rng = random.Random(1228)
+        n = 5
+        for seed in range(3):
+            facts = [f"r({x}, {rng.randint(1, n)}, {rng.choice([0, 1, -3, 4, 4, 9, M, -M])})."
+                     for x in range(1, n + 1) for _ in range(rng.choice([0, 1, 3, 6]))]
+            rng.shuffle(facts)
+            text = f"""
+:- ptx_id_domain({n}).
+:- ptx_table(r/3, [max_answers(6), ids([2])]).
+:- mode(q(+, +, -, -, -, -)).
+:- ptx_id_inputs(q/6, [1]).
+q(X, K, A, B, C, N) :-
+    findall(V-Z, r(X, Z, V), L),
+    ( member(V1-Z1, L), V1 >= K, r(Z1, Y1, W1), W1 =< K -> A = Z1, B is Y1 + V1 * 0 ; A = 0, B = 0 ),
+    ( memberchk(K-Z2, L) -> C = Z2 ; C = -1 ),
+    aggregate_all(count, ( member(V3-Z3, L), \\+ ( member(V4-Z3, L), V4 < V3 ) ), N).
+"""
+            rows = [[x, k] for x in range(1, n + 1) for k in (-M, 0, 4, 9, M)]
+            _rp, got, _ = check(self, [], "q/6", " ".join(facts), rows, program_text=text)
+            self.assertGreater(len({str(g["outputs"]) for g in got}), 2, seed)
+
+    def test_the_programs_own_predicates_win(self):
+        # member/2 is a fact table; memberchk/2 stays the library's, as in SWI.
+        text = """
+:- ptx_id_domain(4).
+:- ptx_table(member/2, [max_answers(3), ids([2])]).
+:- mode(p(+, +, -)).
+:- ptx_id_inputs(p/3, [1]).
+p(X, K, T) :- findall(Y, member(X, Y), L), ( memberchk(K, L) -> T = 1 ; T = 0 ).
+"""
+        facts = "member(1, 2). member(1, 4). member(3, 1)."
+        _rp, got, _ = check(self, [], "p/3", facts, [[1, 4], [1, 3], [2, 1], [3, 1]], program_text=text)
+        self.assertEqual([g["outputs"] for g in got], [[1], [0], [0], [1]])
+        # Their memberchk/2 is not a list goal either.
+        _rp, got, _ = check(self, [], "p/2", PAIR_FACTS, [[1], [4]], program_text=PAIRS + """
+:- mode(p(+, -)).
+p(X, N) :- ( memberchk(X, 3) -> N = 1 ; N = 0 ).
+memberchk(X, Y) :- X < Y.
+""")
+        self.assertEqual([g["outputs"] for g in got], [[1], [0]])
+
+    def test_size(self):
+        # A test costs one op an item; a search three, and one more for each
+        # variable that is read after it.
+        def ops(s, goal):
+            text = f"""
+:- ptx_id_domain(2).
+:- ptx_table(r/3, [max_answers({s})]).
+:- mode(q(+, -)).
+:- ptx_id_inputs(q/2, [1]).
+q(X, N) :- findall(Y-Z, r(X, Y, Z), L), {goal}.
+"""
+            facts = " ".join(f"r({1 + k % 2}, {k}, {k % 3})." for k in range(2 * s))
+            return len(R.lower([], "q/2", facts, program_text=text)["case"]["ops"])
+        def slope(goal):
+            a, b, c = (ops(s, goal) for s in (4, 8, 16))
+            self.assertEqual(c - b, 2 * (b - a), goal)
+            return (b - a) // 4
+        test = slope("memberchk(3-_, L), N = 1")
+        self.assertEqual(slope("( member(3-_, L) -> N = 1 ; N = 0 )"), test)
+        self.assertEqual(slope("\\+ member(3-_, L), N = 1"), test)
+        self.assertLessEqual(slope("memberchk(3-N, L)") - test, 3)
+        self.assertLessEqual(slope("memberchk(A-B, L), N is A + B") - test, 4)
+
+    def test_a_variable_that_may_be_bound(self):
+        # [dot] on #4627: Z is the first item or free, and SWI tells the two
+        # apart (X = 1 fails, X = 4 gives 2), so it is refused, never free.
+        lst = "p(X, Y) :- findall(A, hop(X, A, _), L), "
+        after = "Z = 7, Y = Z."
+        plain = swi_direct(PAIRS + lst + "( member(Z, L) -> true ; true ), " + after, PAIR_FACTS,
+                           "p(1, O)", "p(4, O)")
+        self.assertEqual(plain, ["fail", "7"])
+        self.refused([(lst + text + after, "maybe_bound") for text in (
+            "( member(Z, L) -> true ; true ), ", "( memberchk(Z, L) -> true ; true ), ",
+            "( X > 3 -> Z = 1 ; true ), ", "( X > 3 -> true ; Z = 1 ), ",
+            "( X > 3 -> ( X > 4 -> Z = 1 ; true ) ; Z = 2 ), ",
+            "( X > 3 -> Z = 1 ; true ), ( X > 4 -> true ; Z = 2 ), ",
+            "once(( member(A, L), ( A > 3 -> Z = 1 ; true ) )), ")])
+        self.refused([
+            ("p(X, N) :- ( X > 3 -> Z = 1 ; true ), aggregate_all(count, hop(X, Z, _), N).", "maybe_bound"),
+            ("p(X, N) :- ( X > 3 -> Z = 1 ; true ), findall(Z, hop(X, Z, _), L), length(L, N).", "maybe_bound"),
+            ("p(X, N) :- ( X > 3 -> Z = 1 ; true ), ( hop(X, 1, Z) -> N = 1 ; N = 0 ).", "maybe_bound"),
+        ])
+        # Bound before a search, which is an enumeration of its own ([dot] on
+        # #4627): X = 5 fails in SWI, whose Z is 1, and 1 has no hop with 2.
+        lst = "p(X, Y) :- findall(A, hop(X, A, _), L), ( X > 3 -> Z = 1 ; true ), "
+        first = "once(( member(Z, L), Z = 2 )), Y = Z."
+        self.assertEqual(swi_direct(PAIRS + lst + first, PAIR_FACTS, "p(5, O)", "p(1, O)"), ["fail", "2"])
+        self.refused([(lst + text, "maybe_bound") for text in (
+            first, "\\+ ( member(Z, L), Z = 2 ), Y = 1.", "( member(Z, L), Z = 2 -> Y = 1 ; Y = 0 ).",
+            "once(( member(A, L), once(( member(Z, L), Z = 2 )) )), Y = A.",
+            "\\+ member(Z, L), Y = 1.", "memberchk(Z, L), Y = 1.",
+            "once(( member(A, L), ( A > 3 -> A = Z ; true ) )), Y = A.")])
+        # In an enumeration each branch goes on with its own bindings.
+        text = ITEMS + """
+:- mode(p(+, -)).
+:- ptx_id_inputs(p/2, [1]).
+p(X, S) :- aggregate_all(sum(V), ( hop(X, Y, D), ( D > 3 -> Z = 1 ; true ), Z = 2, V is Y + Z ), S).
+"""
+        _rp, got, _ = check(self, [], "p/2", PAIR_FACTS, [[x] for x in range(1, 7)], program_text=text)
+        self.assertEqual([g["outputs"] for g in got][:2], [[12], [19]])
+        # And in a search, for what is bound and used on one path of it.
+        text = ITEMS + """
+:- mode(p(+, -)).
+:- ptx_id_inputs(p/2, [1]).
+p(X, S) :-
+    findall(Y-D, hop(X, Y, D), L), once(( member(Y1-D1, L), ( D1 > 3 -> Z = 1 ; true ), Z = 2, D1 < 9 )), S is Y1 + Z.
+"""
+        _rp, got, _ = check(self, [], "p/2", PAIR_FACTS, [[x] for x in range(1, 7)], program_text=text)
+        self.assertEqual([g["outputs"] for g in got][:2], [[5], [3]])
+
+    def test_refusals(self):
+        lst = "findall(Y1-D1, hop(X, Y1, D1), L), "
+        self.refused([
+            # A recursion for each item is not one search.
+            (":- ptx_bound(p/2, max_depth(2)).\np(X, N) :- " + lst + "once(( member(Y-_, L), p(Y, N) )).",
+             "unbounded(p/2,fanout(member/2))"),
+            # A list built in the search is gone after it, and no output.
+            ("p(X, N) :- " + lst + "once(( member(Y-_, L), findall(Z, hop(Y, Z, _), K), length(K, 3) )), "
+             "length(K, N).", "list_not_built_here(length/2)"),
+            (":- ptx_list_output(p/2, 2, max_length(5)).\np(X, K) :- " + lst +
+             "once(( member(Y-_, L), Y > 1, findall(Z, hop(Y, Z, _), K) )).", "findall_not_in_top_clause"),
+            # Several answers of a table, with no list: as before.
+            ("p(X, Y) :- once(( hop(X, Y, D), D > 3 )).", "nondeterministic(hop/3)"),
+            # A variable twice in the clause is not a yes/no test.
+            ("p(X, N) :- " + lst + "member(V-V, L), N = 1.", "nondeterministic(member/2)"),
+            ("p(X, N) :- " + lst + "member(_Y-D, L), N = D.", "nondeterministic(member/2)"),
+            # Bound in one branch of the search only, and used after it.
+            ("p(X, N) :- " + lst + "once(( member(Y-_, L), ( Y > 3 -> Z = 1 ; true ) )), Z = 2, N = Z.",
+             "maybe_bound"),
+            # The one found is an ID only if every one that may be found is.
+            ("p(X, P) :- " + lst + "once(( member(Y-D, L), ( D > 4 -> K = Y ; K = D ) )), parent(K, P).",
+             "key_not_a_declared_id_input"),
+            ("p(X, P) :- " + lst + "memberchk(_-K, L), parent(K, P).", "key_not_a_declared_id_input"),
+            ("p(X, D) :- memberchk(X-D, X).", "list_not_built_here(memberchk/2)"),
+            ("p(X, D) :- X > 0, memberchk(D, [1, 2]).", "list_not_built_here(memberchk/2)"),
+            ("p(X, D) :- " + lst + "memberchk(D, L).", "list_element_shape(memberchk/2"),
         ])
 
 
@@ -4801,6 +5528,9 @@ class PtxasTest(unittest.TestCase):
     def test_pair_and_fold_kernels_assemble(self):
         # Note §10.9: two columns stored per answer, folds, and a fold whose
         # result is the next key of the in-kernel loop.
+        for pred, options in (("first_over/4", None), ("own_lists/2", None), ("who_reaches/2", None),
+                              ("climb_first/2", {"passes": 2, "in_kernel": True})):
+            self.assemble(item_lower(pred, options), 3)
         for pred, options in (("near_swapped/4", None), ("all_of_it/5", None), ("reaches/2", None),
                               ("chase/2", {"passes": 2, "in_kernel": True})):
             self.assemble(pair_lower(pred, options), 3)
