@@ -1,0 +1,20 @@
+seven rules              read 1545 of 3210: same 78.3%, other subject 11.3%, other object 6.4%, no such action 3.9% | all actions read the same 37.7%
+with the six             read 2658 of 3210: same 75.7%, other subject 12.3%, other object 7.0%, no such action 5.1% | all actions read the same 62.7%
+the same, spaCy's uses   read 2567 of 3210: same 80.5%, other subject 11.3%, other object 5.8%, no such action 2.4% | all actions read the same 64.4%
+  with_object         369 of 432   the same
+  is_was              297 of 373   the same
+  no_object           272 of 324   the same
+  passive             243 of 290   the same
+  to_verb             183 of 243   the same
+  ing                 148 of 237   the same
+  short_passive       124 of 172   the same
+  and_verb             90 of 165   the same
+  relative            112 of 150   the same
+  short_ing            58 of 114   the same
+  passive_by           56 of 69    the same
+  and_base             11 of 21    the same
+  and_passive          17 of 20    the same
+  passive_as           13 of 16    the same
+  to_passive           10 of 15    the same
+  opening               6 of 9     the same
+  relative_object       3 of 8     the same

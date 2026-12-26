@@ -73,3 +73,37 @@ python -m pytest test_uses.py
 - **On practice sentences**, teaching the layer from spaCy's tags instead was only 1 point better at the actions, and letting it teach itself on the other words didn't help.
 - *Right use* is measured against spaCy's tags.
 - The layer is small enough to sit in the one PyTorch model of `../trained_heads`. Filling the blank costs one pass of BERT per hidden word, about 4 to 5 per sentence.
+
+# Six rules that join clauses
+
+They sit in the same `clauses.pl` and are used with `-- all`. The seven rules alone still give the results above.
+
+```bash
+python joined.py sentences.json sentences.pt      # a minute or less
+```
+
+| Rule | Example |
+|---|---|
+| Short clause on a noun | a scheme *based in Milan*, a report *detailing costs* |
+| *Who*, *which*, *that* | the cat *that ran*, a bowl *which Dakota won* |
+| Two predicates | she ran *and won*, was built *and opened* |
+| Verb with a verb, or a purpose | began *to run*, left *to study law* |
+| Subordinate clause with no subject | *after finishing his tour*, Dylan ... |
+| *Said that* | he said *that the company was old* |
+
+**Borrowing.** A clause with no subject takes the one of the action before it. If the verb before it acts on its object, as in *allows owners to sell*, it takes that object. If nothing comes before, it takes the next subject.
+
+**The yardstick.** spaCy leaves *won* in *she ran and won* without a subject. `joined.py` follows its tree to the subject that is meant, and doesn't score the subject where the tree doesn't say.
+
+1,456 new sentences with 3,210 actions, looked at once after commit `fe6ac49c7` (`run/test_joined.txt`). BERT scores the word uses in the first two rows:
+
+| | Read | Of those, the same as spaCy | Of all actions, read the same |
+|---|---|---|---|
+| Seven rules | 1,545 | 78.3% | 37.7% |
+| **With the six** | 2,658 | 75.7% | **62.7%** |
+| With the six, told each use by spaCy | 2,567 | 80.5% | 64.4% |
+
+- **The six rules bring many more actions at a small cost in accuracy.**
+- **They are less reliable than the seven.** Claude read 80 of their readings without seeing spaCy's, and 59 were right (`run/hand_read_joined_80.json`). Nobody else has checked these.
+- **Half of the disagreements are about the subject.** *The department is overseen by the Governor, acting as superintendent* gives the department and not the Governor. *And won* agrees in 90 of 165 and *-ing* clauses in 148 of 237, against 369 of 432 for a plain verb with an object.
+- A fixed rule picks the nearest candidate. Which noun or verb a clause belongs to often depends on meaning.
