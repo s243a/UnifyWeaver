@@ -91,11 +91,28 @@ unexplained(S, A, B) :-
     \+ explained(S, A, B, _).
 ```
 
-Each small rule reads a pair of words and exact facts about them, so the search is short. A pair that no rule explains is kept, and patterns that keep returning show which rule to write next. An explained pair says that a rule fits, not that attention was right about why. The facts themselves still need a parser or a tagger.
+Each small rule reads a pair of words and exact facts about them, so the search is short. *Unexplained* means only that none of these rules matched. It is never evidence against a sentence. A pair that no rule explains is kept, and patterns that keep returning show which rule to write next. An explained pair says that a rule fits, not that attention was right about why. The facts themselves still need a parser or a tagger.
+
+### Verbs of more than one word
+
+John's next point: attention may suggest verbs of several words, such as *spin off* or *apply to*. A parser can mark them too, but a list of every such pair or triple grows fast, and we may not have one up front.
+
+A first look at a verb and the word right after it, as the share of the 144 heads in which the second word's strongest other word is the verb:
+
+| Second word | Pairs | Share of heads |
+|---|---|---|
+| Particle, as in *spin off* | 6 | 24% |
+| Preposition, as in *applies to* | 186 | 23% |
+| Other word governed by the verb | 89 | 19% |
+| No grammar link | 239 | 18% |
+
+- **The averages hardly differ.** Being next to each other explains most of it, and six particles are far too few to judge.
+- **The order is more promising.** *Succumbs to* (43%), *applies to* (38%) and *retired from* (33%) are near the top of the prepositions. *Dug by*, *given by* and *used by* (13%), where *by* only marks who did it, are near the bottom. Those are examples I picked from the list, not a score.
+- **No list up front [proposed].** Score only pairs that occur, and keep a pair once it has been seen several times above the score of an unrelated neighbour. Longer verbs come from chaining pairs: *put up* and *up with* give *put up with*. Memory then grows with what the text holds, not with every possible combination.
 
 ### Which noun does the pronoun mean?
 
-I took one random pronoun per paragraph and wrote down the right nouns before looking at any score. 60 of the 84 had a labelled noun earlier in the paragraph. The other 24 and their reasons are in [`sample.json`](../../prototypes/attention_links/sample.json): mostly the person is named only in the title. One was my miss, and I left it out rather than add it after seeing scores.
+I took one random pronoun per paragraph, from after its 15th word, and wrote down the right nouns before looking at any score. While labelling I saw the 45 words before the pronoun and 8 after, not the whole paragraph. 60 of the 84 had a labelled noun earlier in the paragraph. The other 24 and their reasons are in [`sample.json`](../../prototypes/attention_links/sample.json): mostly the person is named only in the title. One was my miss, and I left it out rather than add it after seeing scores.
 
 This picks one noun by its spelling. It is not full pronoun resolution: it doesn't check whole mentions, a repeated spelling can pass by luck, and an equally good noun that I didn't list counts as wrong.
 
@@ -122,7 +139,7 @@ This is a different task from Clark et al.'s 65%, with other text and other cand
 |---|---|
 | Promote only (simplest), or lower for a rival | Lock the rules, then score them once on new sentences |
 | Averaged heads, head 10-2 and masking as link scores | The planned mechanism test, on text with human-made labels, with the choice made on development text |
-| Attention as a pointer for small Prolog rules | Write five or so pair rules, count what they explain, and read the rest by hand |
+| Attention as a pointer for small Prolog rules | Find rules on development paragraphs. On fresh ones, count what they explain and how often they match wrongly, beside pairs picked at the same distances without attention |
 
 Nothing here supports a GPU version yet, and nothing here shows that attention *explains* a link.
 

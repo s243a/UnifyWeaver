@@ -5,9 +5,9 @@ Scripts for sections 3 and 4 of [`G2_WHY_AND_ATTENTION_LINKS.md`](../../docs/pro
 | File | What it is |
 |---|---|
 | `bert.py` | Loads the originally published BERT base weights into Transformers. Checks the file hashes first and never runs pickled code |
-| `links.py` | The kinds of link per head, and six ways to pick the noun a pronoun means |
+| `links.py` | The kinds of link per head, six ways to pick the noun a pronoun means, and a verb with the word after it |
 | `sample.json` | 84 RELEVER paragraph ids. 60 carry a pronoun's token index and the right nouns, written by Claude before any score was seen |
-| `run/kinds.txt`, `run/pronouns.txt` | The output quoted in the note |
+| `run/kinds.txt`, `run/pronouns.txt`, `run/verbs.txt` | The output quoted in the note |
 | `test_links.py` | Tests of the pooling, rollout, link rules and weights reader. No weights needed |
 
 ```bash
@@ -19,6 +19,7 @@ export BERT_DIR=$PWD/bert OMP_NUM_THREADS=1
 python3 bert.py                                                   # checks the model
 python3 links.py kinds RELEVER_DIR                                # RELEVER at ed075c6, 20 seconds on 4 cores
 python3 links.py pronouns RELEVER_DIR                             # about a minute
+python3 links.py verbs RELEVER_DIR                                # 20 seconds
 ```
 
 The first version ran BERT in NumPy. On 21 of the paragraphs its attention agreed with Transformers to within 0.00002, and every count was the same.

@@ -3,6 +3,7 @@
 
     BERT_DIR=... python3 links.py kinds RELEVER_DIR        # every word, every head
     BERT_DIR=... python3 links.py pronouns RELEVER_DIR     # 60 pronouns labelled in sample.json
+    BERT_DIR=... python3 links.py verbs RELEVER_DIR        # a verb and the word right after it
 
 An exploratory look at 84 paragraphs, not a planned test. A pick is right when its spelling is on the list of right
 nouns, so this selects one noun token. It does not resolve whole mentions. Heads are numbered layer-head from 1, as in Clark et al.
@@ -126,6 +127,24 @@ def kinds(item):
     return len(usable), seen, even
 
 
+def verbs(item):
+    """For a verb and the word right after it: the share of heads whose strongest other word, from the second, is the verb."""
+    doc, _, words, _, attention = _read(item)
+    a = np.concatenate([by_word(x[0].astype(float), words)[..., :-1] for x in attention])
+    usable = np.array([bool(words[i]) and not (t.is_punct or t.is_space) for i, t in enumerate(doc)])
+    a[:, :, ~usable] = 0
+    a[:, range(len(doc)), range(len(doc))] = 0
+    out = []
+    for v, t in zip(doc, doc[1:]):
+        if v.pos_ != 'VERB' or not (usable[v.i] and usable[t.i]):
+            continue
+        kind = ('particle' if t.dep_ == 'prt' else 'preposition' if t.dep_ in ('prep', 'agent') else 'other'
+                ) if t.head == v else 'no grammar link' if v.head != t else None
+        if kind:
+            out.append((kind, f'{v.lower_} {t.lower_}', float((a[:, t.i].argmax(-1) == v.i).mean())))
+    return out
+
+
 def pronoun(item):
     import bert
     doc, e, words, hidden, attention = _read(item)
@@ -166,6 +185,14 @@ def main(what, relever):
             for k, v in seen.most_common():
                 if k not in NOT_LINKS:
                     print(f"  {k:24s}{v / links:9.1%}{even[k] / links:9.1%}")
+        elif what == 'verbs':
+            out = sorted((x for r in pool.map(verbs, items) for x in r), key=lambda x: -x[2])
+            for kind in ('particle', 'preposition', 'other', 'no grammar link'):
+                rows = [x for x in out if x[0] == kind]
+                print(f'{kind:16s} n={len(rows):3d}  {np.mean([x[2] for x in rows]):.0%} of heads')
+                if kind in ('particle', 'preposition'):
+                    text = [f'{pair} {share:.0%}' for _, pair, share in rows]
+                    print('   highest:', ', '.join(text[:8]), '\n   lowest:', ', '.join(text[-8:]))
         else:
             out = list(pool.map(pronoun, [r for r in items if 'right' in r]))
             for row, ok, _, _ in out:

@@ -1,0 +1,8 @@
+particle         n=  6  24% of heads
+   highest: closed down 29%, spin off 28%, called back 27%, come by 26%, open up 18%, carried out 15% 
+   lowest: closed down 29%, spin off 28%, called back 27%, come by 26%, open up 18%, carried out 15%
+preposition      n=186  23% of heads
+   highest: succumbs to 43%, unregulated in 43%, applies to 38%, starting with 35%, according to 35%, built at 35%, reappraised since 34%, retired from 33% 
+   lowest: realized due 13%, working as 13%, dug by 13%, given by 13%, used by 13%, playback on 12%, treated as 12%, sailing in 8%
+other            n= 89  19% of heads
+no grammar link  n=239  18% of heads

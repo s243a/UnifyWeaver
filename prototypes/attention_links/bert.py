@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """BERT base (uncased) from the originally published file, run by Hugging Face Transformers.
 
-The file is an old-style pickle that PyTorch's safe loader refuses. This reads it with a reader that accepts tensors
-only, after checking the pinned hashes, and never runs code from it. BERT_DIR holds weights.bin and vocab.txt (see the
-README).
+The file is an old-style pickle that PyTorch's safe loader refuses. This reads that one pinned file, after checking its
+hash, with a reader that accepts tensors only and never runs code from it. It is not a general safe pickle loader.
+BERT_DIR holds weights.bin and vocab.txt (see the README).
 
     BERT_DIR=... python3 bert.py      # checks: word guesses, and a head whose job is published
 """
 import collections
 import hashlib
+import io
 import os
 import pickle
 import struct
@@ -34,22 +35,23 @@ class _TensorsOnly(pickle.Unpickler):
         raise ValueError(f'not allowed in a weights file: {module}.{name}')
 
 
-def path(name):
-    file = os.path.join(os.environ['BERT_DIR'], name)
-    with open(file, 'rb') as f:
-        if hashlib.file_digest(f, 'sha256').hexdigest() != SHA256[name]:
-            raise ValueError(f'{name} is not the pinned file')
-    return file
+def pinned(name):
+    """The file's bytes, once their hash is checked. Callers use these bytes and don't open the file again."""
+    with open(os.path.join(os.environ['BERT_DIR'], name), 'rb') as f:
+        data = f.read()
+    if hashlib.sha256(data).hexdigest() != SHA256[name]:
+        raise ValueError(f'{name} is not the pinned file')
+    return data
 
 
 def read_weights():
-    with open(path('weights.bin'), 'rb') as f:
-        for _ in range(3):                                      # magic number, version, system info
-            _TensorsOnly(f).load()
-        entries, keys, raw = _TensorsOnly(f).load(), _TensorsOnly(f).load(), {}
-        for key in keys:
-            count, = struct.unpack('<q', f.read(8))
-            raw[key] = torch.frombuffer(bytearray(f.read(4 * count)), dtype=torch.float32)
+    f = io.BytesIO(pinned('weights.bin'))
+    for _ in range(3):                                          # magic number, version, system info
+        _TensorsOnly(f).load()
+    entries, keys, raw = _TensorsOnly(f).load(), _TensorsOnly(f).load(), {}
+    for key in keys:
+        count, = struct.unpack('<q', f.read(8))
+        raw[key] = torch.frombuffer(bytearray(f.read(4 * count)), dtype=torch.float32)
     return {name.replace('gamma', 'weight').replace('beta', 'bias'): tensor(raw[key], offset, size, stride)
             for name, ((_, key), offset, size, stride) in entries.items()}
 
@@ -75,7 +77,8 @@ def model():
 @lru_cache
 def tokenizer():
     from tokenizers import BertWordPieceTokenizer
-    return BertWordPieceTokenizer(path('vocab.txt'), lowercase=True)
+    words = pinned('vocab.txt').decode().splitlines()
+    return BertWordPieceTokenizer({w: i for i, w in enumerate(words)}, lowercase=True)
 
 
 def run(ids):

@@ -64,4 +64,4 @@ def test_pinned_files_only(tmp_path, monkeypatch):
     (tmp_path / 'vocab.txt').write_text('x')
     monkeypatch.setenv('BERT_DIR', str(tmp_path))
     with pytest.raises(ValueError, match='pinned'):
-        bert.path('vocab.txt')
+        bert.pinned('vocab.txt')
