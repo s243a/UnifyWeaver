@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How often is the pronoun rule right on the 60 labelled pronouns of ../attention_links/sample.json?
 
-python pronoun_look.py RELEVER_DIR
+WNDB=<WordNet 3.0 folder> python pronoun_look.py RELEVER_DIR
 """
 import collections
 import json
@@ -10,12 +10,15 @@ import subprocess
 import sys
 import tempfile
 
+import word_types
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, f'{HERE}/../attention_links')
 
 FORMS = {'he': 'he', 'him': 'he', 'his': 'he', 'himself': 'he', 'she': 'she', 'her': 'she', 'hers': 'she',
          'it': 'it', 'its': 'it', 'itself': 'it', 'they': 'they', 'them': 'they', 'their': 'they', 'themselves': 'they'}
-WAYS = ('plain', 'typed', 'fallback')
+WAYS = ('plain', 'typed', 'fallback', 'by_type')
+NAME = {'PERSON': 'person', 'NORP': 'person', 'ORG': 'org', 'GPE': 'place', 'LOC': 'place', 'FAC': 'place', 'DATE': 'time', 'TIME': 'time'}
 
 
 def subject(verb):
@@ -32,6 +35,16 @@ def clause_subject(token):
             return None
 
 
+def kind_of(t):
+    if t.lower_ in ('i', 'we', 'you'):
+        return 'person'
+    if t.pos_ == 'PRON':
+        return 'pointer'      # that, which, one: names nothing by itself
+    if t.ent_type_:
+        return NAME.get(t.ent_type_, 'thing')
+    return word_types.kind(t.lemma_) or 'unknown' if t.pos_ == 'NOUN' else 'unknown'
+
+
 def facts(p, doc):
     out = []
     for n, sent in enumerate(doc.sents):
@@ -46,7 +59,9 @@ def facts(p, doc):
             if form is None and t.pos_ not in ('NOUN', 'PROPN', 'PRON'):
                 continue
             out.append(f'at({p}, {t.i}, {n}).')
-            kind = 'person' if t.ent_type_ == 'PERSON' or t.lower_ in ('i', 'we', 'you') else 'other' if t.ent_type_ else 'unknown'
+            kind = kind_of(t)
+            if t.pos_ in ('NOUN', 'PROPN') and t.dep_ != 'compound':
+                out.append(f'noun({p}, {n}, {t.i}).')
             many = t.tag_ in ('NNS', 'NNPS') or {'conj', 'cc'} <= {c.dep_ for c in t.children}
             out += [f'type({p}, {t.i}, {kind}).', f"number({p}, {t.i}, {'many' if many else 'one'})."]
             if form:
@@ -60,11 +75,11 @@ def facts(p, doc):
 def ask(lines, wanted):
     """{(paragraph, way): word} for wanted = [(paragraph, pronoun)]."""
     with tempfile.TemporaryDirectory() as d:
-        order = 'subject/3, object/3, within/3, at/3, pronoun/3, type/3, number/3'
+        order = 'noun/3, subject/3, object/3, within/3, at/3, pronoun/3, type/3, number/3'
         with open(f'{d}/facts.pl', 'w') as f:
             f.write(f':- discontiguous {order}.\n' + '\n'.join(lines) + '\n'
                     + '\n'.join(f'wanted({p}, {x}).' for p, x in wanted))
-        goal = ('forall((wanted(P, X), member(W, [plain, typed, fallback]), refers(W, P, X, Y)), '
+        goal = ('forall((wanted(P, X), member(W, [plain, typed, fallback, by_type]), refers(W, P, X, Y)), '
                 "format('~w ~w ~w~n', [P, W, Y]))")
         done = subprocess.run(['swipl', '-q', '-g', goal, '-t', 'halt', f'{HERE}/pronouns.pl', f'{d}/facts.pl'],
                               capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
