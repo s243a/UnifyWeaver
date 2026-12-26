@@ -97,6 +97,16 @@ def test_a_named_seller_beats_the_default(tmp_path):
     assert sold(tmp_path, *words) == 'partial other_kind(dealers)'
 
 
+def test_the_type_on_the_right_settles_the_role(tmp_path):
+    words = ('holden/holden/PROPN/nsubj/1', 'sold/sell/VERB/x/1', 'in/in/ADP/prep/1', '2010/2010/NUM/pobj/2',
+             'across/across/ADP/prep/1', 'australia/australia/PROPN/pobj/4')
+    f = tmp_path / 'facts.pl'
+    f.write_text(':- discontiguous word/5, link/4.\n' + parse(*words) + 'type(0, 3, time). type(0, 5, place).')
+    done = subprocess.run(['swipl', '-q', '-g', 'forall(role(0, 1, place, X, R), writeln(X-R))', '-t', 'halt',
+                           f'{HERE}/rules.pl', str(f)], capture_output=True, text=True)
+    assert (done.stdout, done.stderr) == ('5-clause\n', '')
+
+
 def test_a_suggestion_is_checked(tmp_path):
     words = ('nike/nike/PROPN/nsubj/1', 'promotes/promote/VERB/x/1', 'sponsorship/sponsorship/NOUN/dobj/1',
              'athletes/athlete/NOUN/dobj/1')

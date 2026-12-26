@@ -21,10 +21,10 @@ Sorted by hand, by one agent, one main cause each (`run/causes.jsonl`). Labels a
 
 `rules.pl` has two parts that meet at `role(Sentence, Event, Role, Word)`, the facts that [`src/unifyweaver/grammar`](../../src/unifyweaver/grammar) writes.
 
-1. **Filling roles.** `clause`, then `two_objects`, `is_a`, `noun_action`, `helper_verb`, `name_inside`. A later rule only fills a role that the earlier ones left empty.
+1. **Filling roles.** `clause`, then `two_objects`, `is_a`, `noun_action`, `helper_verb`, `name_inside`, `place_of_action`. A later rule only fills a role that the earlier ones left empty.
 2. **Answering.** `match`; `partial`, with what is missing (`who_is(he)`, `other_kind(teams)`, `other_side_not_stated`, `only_planned`); `mismatch`, when the relation is the other way round or denied; `unknown`. Every answer names its rule or its reason.
 
-These are kinds of evidence for ranking, not proved facts. No sign of *not* or *will* doesn't make a sentence a fact, both directions of a relation can be true, and a name on the other side is taken on trust (`name_on_trust`, 25 of 41 matches).
+These are kinds of evidence for ranking, not proved facts. No sign of *not* or *will* doesn't make a sentence a fact, both directions of a relation can be true, and a name on the other side is taken on trust (`name_on_trust`, 25 of 42 matches).
 
 Part 2 does not know which parser made the facts. `grammar_demo.pl` runs it on the bounded grammar:
 
@@ -41,14 +41,20 @@ Right / wrong among the sentences that were labelled:
 
 | | One rule, 40 searches | Fallback, 40 searches | One rule, 12 practice | Fallback, 12 practice |
 |---|---|---|---|---|
-| Match | 26 / 26 | 30 / 10 | 6 / 8 | 6 / 6 |
-| Partial | | 16 / 30 | | 8 / 19 |
-| Unknown | 55 / 131 | 47 / 129 | 19 / 67 | 12 / 53 |
+| Match | 26 / 26 | 31 / 10 | 6 / 8 | 6 / 6 |
+| Partial | | 17 / 31 | | 8 / 19 |
+| Unknown | 55 / 131 | 45 / 128 | 19 / 67 | 12 / 53 |
 | Mismatch | 14 / 21 | 2 / 9 | 1 / 7 | 0 / 4 |
 
-- **Most good sentences still get no answer.** Of the 69, 10 now match, 10 are partial, 47 are unknown and 2 are still a mismatch.
-- **The gain in matches mostly stayed behind.** 75% of matches are right where the rules were written, and 6 of 12 on the practice searches, which the rules were not written from. The one rule and its word lists were built on those practice searches, which helps it there.
+- **Most good sentences still get no answer.** Of the 69, 11 now match, 11 are partial, 45 are unknown and 2 are still a mismatch.
+- **The gain in matches mostly stayed behind.** 76% of matches are right where the rules were written, and 6 of 12 on the practice searches, which the rules were not written from. The one rule and its word lists were built on those practice searches, which helps it there.
 - **The order of the answers did carry over**: match, partial, unknown, mismatch.
+
+## Prepositions with typed arguments
+
+John's idea: *across* has an action on its left and a place on its right. `takes(Word, Left, Right, Role)` in `rules.pl` says so for each preposition, and the type on the right settles the role: *in Brazil* is a place and *in 2010* a time. Types come from spaCy's names. A common noun (*across the region*) has no type here, so it is let through; word senses could type it.
+
+The left side gives a second reading. In *sold cars under its own marque in Australia* the parser hangs *in Australia* on *marque*, but the word also takes an action, so `place_of_action` offers *sold … in Australia*. On the 40 searches that changed three sentences, two right and one wrong, and none on the practice searches.
 
 ## Default rules
 
@@ -60,11 +66,11 @@ Taking every unnamed other side as the kind asked for would be too generous: of 
 
 `shares.py` gives each answer a strength, how often it was right on the 40 searches, and a softmax inside each search turns strengths into shares, over the sentences with the search's words and not all 50 candidates. The only strengths are four numbers, so sentences with the same answer tie. They are fractions of selected, judged sentences, not calibrated probabilities.
 
-- **Keep both numbers.** Shares always add up to one, so a search with nothing good still has a biggest share. The strength shows that. The rules found a match in 21 of 36 searches and 6 of 11 practice searches; in the others the honest output is that nothing matched.
+- **Keep both numbers.** Shares always add up to one, so a search with nothing good still has a biggest share. The strength shows that. The rules found a match in 22 of 36 searches and 6 of 11 practice searches; in the others the honest output is that nothing matched.
 - **The softmax changes no order.** What follows measures the four strengths, not the softmax.
 
-- A right sentence scores above a wrong one of the same search 65% of the time on the 40, against 58% for the one rule and 56% for cosine. On the practice searches: 65%, 59% and 52%, from 5 searches that have both kinds. Resampling whole searches, the gain over the one rule includes zero in both, so it could be nothing. The pairs are not independent.
-- Sentences labelled *can't tell* never get a match on the 40 searches, and 14 of 19 are *unknown*. Their share is below that of the wrong ones there (0.68 against 0.90 of an even split), and between right and wrong on the practice searches (1.14, with 1.52 and 0.93).
+- A right sentence scores above a wrong one of the same search 66% of the time on the 40, against 58% for the one rule and 56% for cosine. On the practice searches: 65%, 59% and 52%, from 5 searches that have both kinds. Resampling whole searches, the gain over the one rule includes zero in both, so it could be nothing. The pairs are not independent.
+- Sentences labelled *can't tell* never get a match on the 40 searches, and 14 of 19 are *unknown*. Their share is below that of the wrong ones there (0.67 against 0.89 of an even split), and between right and wrong on the practice searches (1.15, with 1.54 and 0.93).
 
 ## When every rule fails: attention as a pointer (`run/suggestions.txt`)
 
@@ -74,15 +80,34 @@ Right / wrong among the judged sentences that no rule answered:
 
 | | 40 searches | 12 practice searches |
 |---|---|---|
-| All of them | 47 / 129 (27% right) | 12 / 53 (18%) |
-| Attention | 14 / 53 (21%) | 6 / 19 (24%) |
+| All of them | 45 / 128 (26% right) | 12 / 53 (18%) |
+| Attention | 14 / 52 (21%) | 6 / 19 (24%) |
 | Attention, checked | 6 / 15 (29%) | 2 / 4 (33%) |
-| Nearest words | 24 / 76 (24%) | 3 / 30 (9%) |
+| Nearest words | 24 / 75 (24%) | 3 / 30 (9%) |
 | Nearest words, checked | 8 / 20 (29%) | 1 / 9 (10%) |
 
-**It did not help here.** On the 40 searches a suggested sentence is no more likely to be right than any other, and the numbers on the practice searches are too small to say otherwise. Within a search, the right sentence has the stronger attention link in 0.36 and 0.35 of pairs, below a coin toss.
+**It did not help here.** On the 40 searches a suggested sentence is no more likely to be right than any other, and the numbers on the practice searches are too small to say otherwise. Within a search, the right sentence has the stronger attention link in 0.37 and 0.35 of pairs, below a coin toss.
 
 A likely reason, not tested: attention shows that two words belong together, not who does what. "Marina Picasso To Auction Two Picasso Masterpieces" links the right words and is wrong. In the good sentences left over, the name is often far from the action, or the action has another wording that a link inside the sentence can't recognise. Only one layer and one way of scoring were tried.
+
+## A model that reads the search and the sentence together (`run/qa.txt`)
+
+`qa.py` asks each search as a question (`questions.json`, written from the searches alone) of each sentence. The model is BERT large trained on SQuAD 1.1 by its publishers, and nothing was trained or tuned here. It points at the words that answer, with a raw score. It never says that there is no answer.
+
+How often a right sentence scores above a wrong one of the same search:
+
+| | 40 searches (576 pairs, 21 searches) | 12 practice searches (210 pairs, 5 searches) |
+|---|---|---|
+| Cosine | 0.56 | 0.52 |
+| Rules | 0.66 | 0.65 |
+| The model | 0.76 | 0.63 |
+| Rules and model | 0.79, each search scored with weights from the others | 0.72, weights from the 40 |
+
+- **The model beats cosine on the 40 searches:** +0.07 to +0.31 when whole searches are resampled. Against the rules it is −0.01 to +0.18, and on the practice searches nothing is settled.
+- **It reaches the sentences that no rule answers:** 0.72 there on the 40 searches, and 0.57 on the practice searches. It points at *Kevin Durant* in "Apparel companies also sponsor professional athletes such as Kevin Durant who receives $30 million per year from Nike".
+- **Checking its answer with Prolog didn't help** as written: 24 right and 63 wrong pass the check, 28% against 26% for all. The check only asks for a name or the right kind. It does not compare roles, because in these sentences no rule filled them.
+- **Its mistakes are the ones roles are for.** For countries importing gas from Qatar, it gives its highest score to "with the exception of Qatar, Persian Gulf countries are short of natural gas".
+- These are the sentences with the search's words, mostly labelled by Claude readers, and exploratory.
 
 ## Limits
 
@@ -97,9 +122,11 @@ swipl -q -g demo -t halt grammar_demo.pl
 python -m pytest test_fallback_rules.py
 export BERT_DIR=...      # see ../attention_links
 S=../sentence_structure_test
-python from_spacy.py $S/words_test.json CAND_DIR JUDGE_KEY.json LABELS.jsonl OUT.jsonl
+python from_spacy.py $S/words_test.json CAND_DIR JUDGE_KEY.json LABELS.jsonl OUT.jsonl run/qa_40.jsonl
 python shares.py run/searches_40.jsonl run/practice_12.jsonl
 python suggestions.py run/searches_40.jsonl
+QA_DIR=... python qa.py $S/words_test.json CAND_DIR run/qa_40.jsonl
+python qa_look.py run/searches_40.jsonl run/qa_40.jsonl run/practice_12.jsonl run/qa_12.jsonl
 ```
 
 The candidate sentences are RELEVER text and are not stored here; `../sentence_structure_test` rebuilds them.

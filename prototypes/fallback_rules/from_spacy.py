@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write spaCy's parse and the search words as Prolog facts, run rules.pl, and count the answers.
 
-python from_spacy.py WORDS.json CAND_DIR JUDGE_KEY.json LABELS.jsonl [OUT.jsonl]
+python from_spacy.py WORDS.json CAND_DIR JUDGE_KEY.json LABELS.jsonl [OUT.jsonl [QA.jsonl]]
 Only sentences with the search's words are used, as in ../sentence_structure_test.
 """
 import collections
@@ -20,6 +20,9 @@ import parse_roles  # noqa: E402
 import suggest  # noqa: E402
 
 ROLE = {'doer': 'agent', 'acted': 'theme', 'to': 'destination', 'from': 'source', 'place': 'place'}
+# The types that spaCy's names give. A common noun gets none.
+TYPE = {'GPE': 'place', 'LOC': 'place', 'FAC': 'place', 'DATE': 'time', 'TIME': 'time', 'ORG': 'org', 'PERSON': 'person',
+        'MONEY': 'money', 'PERCENT': 'money'}
 # Words that name an organisation without saying which kind.
 GENERIC = ['company', 'firm', 'organization', 'organisation', 'group', 'agency', 'service', 'institution']
 
@@ -40,7 +43,7 @@ def search_kinds(nlp, query):
     return sorted({first.lemma_.lower(), *GENERIC})
 
 
-def facts(nlp, words, cand):
+def facts(nlp, words, cand, points):
     """The Prolog facts, and (event, id, cosine, one-rule verdict) for each sentence."""
     out, rows, links = [], [], []
     for event, w in words.items():
@@ -67,8 +70,8 @@ def facts(nlp, words, cand):
                 out.append(f'word({s}, {t.i}, {q(t.lower_)}, {q(t.lemma_.lower())}, {q(t.pos_)}).')
                 if t.head.i != t.i:
                     out.append(f'link({s}, {t.i}, {q(t.dep_)}, {t.head.i}).')
-                if t.ent_type_ in ('DATE', 'TIME'):
-                    out.append(f'date({s}, {t.i}).')
+                if t.ent_type_ in TYPE:
+                    out.append(f'type({s}, {t.i}, {TYPE[t.ent_type_]}).')
             acts = [doc.char_span(a, b, alignment_mode='expand').root.i for a, b, *_ in spots]
             out += [f'action({s}, {i}, {seen[tuple(slots)]}).' for i, (_, _, *slots) in zip(acts, spots)]
             side = {t.i for m in arms.re.finditer(rf"\b(?:{w['anchor']})", text, arms.re.I)
@@ -76,6 +79,9 @@ def facts(nlp, words, cand):
             found, link = suggest.partners(doc, acts, side)
             out += [f'suggests({s}, {by}, {e}, {x}).' for by, e, x in found]
             links.append(link)
+            if (event, r['id']) in points:
+                a, b = points[event, r['id']]
+                out.append(f"points({s}, {doc.char_span(a, b, alignment_mode='expand').root.i}).")
             for name, pattern in (('side', w['anchor']), ('thing', w['thing'])):
                 for m in arms.re.finditer(rf'\b(?:{pattern})', text, arms.re.I) if pattern else ():
                     span = doc.char_span(m.start(), m.end(), alignment_mode='expand')
@@ -86,13 +92,16 @@ def facts(nlp, words, cand):
 def main():
     words, cand, key, labels = sys.argv[1:5]
     nlp = spacy.load('en_core_web_md')
-    lines, rows, links = facts(nlp, json.load(open(words)), cand)
+    points = {}
+    if len(sys.argv) > 6:
+        points = {(r['query'], r['sentence']): (r['start'], r['end']) for r in map(json.loads, open(sys.argv[6]))}
+    lines, rows, links = facts(nlp, json.load(open(words)), cand, points)
     with tempfile.TemporaryDirectory() as d:
         open(f'{d}/facts.pl', 'w').write(
-            ':- encoding(utf8).\n:- discontiguous word/5, link/4, date/2, action/3, hit/3, asks/2, wants/4, kind/2, suggests/4.\n' + '\n'.join(lines))
+            ':- encoding(utf8).\n:- discontiguous word/5, link/4, type/3, action/3, hit/3, asks/2, wants/4, kind/2, suggests/4, points/2.\n' + '\n'.join(lines))
         goal = ("forall((asks(S, _)), (fallback_rules:answer(S, A, W), "
             "(suggestion(S, attention, P) -> true ; P = none), (suggestion(S, nearness, N) -> true ; N = none), "
-            "format('~w\\t~w\\t~w\\t~w\\t~w~n', [S, A, W, P, N])))")
+            "pointed(S, K), format('~w\\t~w\\t~w\\t~w\\t~w\\t~w~n', [S, A, W, P, N, K])))")
         done = subprocess.run(['swipl', '-q', '-g', goal, '-t', 'halt', f'{HERE}/rules.pl', f'{HERE}/defaults.pl',
                            f'{d}/facts.pl'],
                               capture_output=True, text=True)
@@ -110,7 +119,7 @@ def main():
         table['fallback'][new[i][0], lab] += 1
         answers.append({'query': event, 'sentence': sid, 'label': lab, 'one_rule': names[old],
                         'answer': new[i][0], 'why': new[i][1], 'cosine': cosine,
-                        'attention': new[i][2], 'nearness': new[i][3], 'link': links[i]})
+                        'attention': new[i][2], 'nearness': new[i][3], 'pointed': new[i][4], 'link': links[i]})
     if len(sys.argv) > 5:
         open(sys.argv[5], 'w').writelines(json.dumps(a) + '\n' for a in answers)
     print(f'{len(rows)} sentences with the words')
