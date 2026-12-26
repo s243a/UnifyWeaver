@@ -7,9 +7,9 @@
 %
 % bounded_grammar_fixtures.pl says what single sentences mean. This file says
 % how two sentences compare. All of it is made up. One Claude session wrote
-% the sentences and the answers, and others read them blind; see
-% role_voice_pairs_readings.tsv and role_voice_pairs_disputes.md. No person
-% has checked it yet. Nothing has been scored on it.
+% the sentences and the answers. Other Claude sessions and Gemini read them
+% blind; see role_voice_pairs_readings.tsv and role_voice_pairs_disputes.md.
+% No person has checked it yet. Nothing has been scored on it.
 %
 % It can show that a mechanism works, not that it helps on real text. Six
 % scenes repeat the same nine pairs, so those are not 54 separate samples.

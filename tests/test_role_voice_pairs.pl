@@ -190,7 +190,8 @@ test(parser_refuses_negation) :-
     assertion(Status == unsupported(negation)).
 
 % One row of blind readings per pair, in the same order, with this file's
-% answer and at least one reader, and no reader who disagrees.
+% answer and at least one Claude reader and Gemini. Every reader agrees, except
+% where role_voice_pairs_disputes.md records it.
 test(readings_match_the_pairs) :-
     source_file(role_voice_pairs:pair_count(_), File),
     file_directory_name(File, Dir),
@@ -203,9 +204,14 @@ test(readings_match_the_pairs) :-
                          format(string(Answer), "~w/~w", [F, K]) ), Pairs),
     assertion(Rows == Pairs),
     forall(member(L, Lines),
-           ( split_string(L, "\t", "", [_, Answer | Cells]),
-             exclude(==(""), Cells, Read),
-             assertion(length(Cells, 5)),
-             assertion(sort(Read, [Answer])) )).
+           ( split_string(L, "\t", "", [Id, Answer | Cells]),
+             assertion(length(Cells, 6)),
+             append(Claude0, [Gemini], Cells),
+             exclude(==(""), Claude0, Claude),
+             assertion(sort(Claude, [Answer])),
+             ( disputed(Id, Other) -> true ; Other = Answer ),
+             assertion(Gemini == Other) )).
+
+disputed("unclear_it_dog", "yes/open").
 
 :- end_tests(role_voice_pairs).
