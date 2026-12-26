@@ -6,9 +6,13 @@
 PyTorch's own restricted loader refuses files this old. So the reader here allows tensors and
 nothing else. Then the file is walked again without unpickling anything, to check that the new
 file holds exactly the same bytes. The old file keeps a layer's query, key and value in one block.
+
+This was run once, in a throwaway cloud machine, and conversion.json is its receipt. It opens an
+old pickle, so don't run it on your own computer. Scoring only needs the safetensors file.
 """
 import collections
 import hashlib
+import json
 import os
 import pickle
 import pickletools
@@ -61,10 +65,19 @@ def main(folder):
     reader.Unpickler, reader.load = OnlyTensors, lambda f, **k: OnlyTensors(f, **k).load()
     tensors = torch.load(old, map_location='cpu', weights_only=False, pickle_module=reader)
     save_file({k: v.contiguous().clone() for k, v in tensors.items()}, new)
-    if blocks_of(load_file(new)) != stored(old):
+    again = load_file(new)
+    names_match = again.keys() == tensors.keys() and all(
+        again[k].dtype == v.dtype and torch.equal(again[k], v) for k, v in tensors.items())
+    if not names_match or blocks_of(again) != stored(old):
         os.remove(new)
         sys.exit('the new file does not hold the same tensors')
-    print(f'{len(tensors)} tensors, the same bytes in both files')
+    receipt = {'tensors': len(tensors), 'same tensor under every name': True,
+               'same bytes, read without unpickling': True}
+    for label, path in (('pytorch_model.bin', old), ('model.safetensors', new),
+                        ('convert_weights.py', __file__)):
+        with open(path, 'rb') as f:
+            receipt[label] = hashlib.file_digest(f, 'sha256').hexdigest()
+    print(json.dumps(receipt, indent=1))
 
 
 if __name__ == '__main__':
