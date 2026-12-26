@@ -113,6 +113,8 @@ about(S, H, X) :- l(S, P, prep, H), lower(S, P, W), memberchk(W, [on, with, abou
 % "in 2010" can't be a place. thing is a common noun, whose type is not known here.
 % A preposition can also hang on a noun, so a role found this way is a candidate and not the only reading.
 %   takes(Word, Left, Right, Role)
+% The order is the order they are tried in. For "in", John puts place before time, because time has
+% "during" as a word of its own.
 takes(across,     action, place, place).     takes(across,     action, thing, place).
 takes(throughout, action, place, place).     takes(throughout, action, thing, place).
 takes(throughout, action, time,  time).
@@ -122,6 +124,7 @@ takes(in,         action, place, place).     takes(in,         action, thing, pl
 takes(in,         action, org,   place).     takes(in,         action, time,  time).
 takes(at,         action, place, place).     takes(at,         action, thing, place).
 takes(at,         action, org,   place).     takes(at,         action, time,  time).
+takes(during,     action, time,  time).      takes(during,     action, thing, time).
 takes(W, action, T, destination) :- member(W, [to, for, into]), member(T, [place, org, person, thing]).
 takes(W, action, time, time) :- member(W, [to, for, from, by]).
 takes(from,       action, T, source) :- member(T, [place, org, person, thing]).
@@ -165,11 +168,12 @@ clause_head(S, I, X) :- l(S, I, relcl, X), !.
 clause_head(S, I, X) :- l(S, I, _, H), clause_head(S, H, X).
 
 %% role(+S, +Event, ?Role, ?X, ?Rule)
-%  A role is taken from the first rule that fills it. Later rules only fill gaps.
+%  Every candidate for a role, in the order of the rules, John's idea of falling back within a
+%  sentence. If "in 2010" doesn't fit, Prolog backtracks to "across Australia", and if no word that
+%  one rule offers fits, to the next rule. Nothing found first shuts out what comes later.
 role(S, E, Role, X, Rule) :-
-    member(Role, [agent, theme, destination, source, place]),
-    rule_order(Order), once(( member(Rule, Order), fills(Rule, S, E, Role, _) )),
-    fills(Rule, S, E, Role, X).
+    member(Role, [agent, theme, destination, source, place, time]),
+    rule_order(Order), member(Rule, Order), fills(Rule, S, E, Role, X).
 
 % ---------------------------------------------------------------------------
 % Part 2. The answer for one sentence and its search.

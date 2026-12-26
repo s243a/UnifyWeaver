@@ -1,0 +1,79 @@
+{"title": "Youssef Nada", "pronoun": "him", "is": "other", "right": "nada", "plain": "Court", "typed": null, "fallback": "government", "attention": "nada"}
+{"title": "Swedish Armed Forces", "pronoun": "its", "is": "other", "right": "sweden", "plain": "Sweden", "typed": "Sweden", "fallback": "Sweden", "attention": "sweden"}
+{"title": "Enlargement of NATO", "pronoun": "their", "is": "other", "right": "states", "plain": "Ukraine", "typed": "Ukraine", "fallback": "states", "attention": "ukraine"}
+{"title": "Hugh of Ibelin", "pronoun": "his", "is": "other", "right": "hugh", "plain": "Hugh", "typed": "Hugh", "fallback": "life", "attention": "hugh"}
+{"title": "Gary Kowalski (politician)", "pronoun": "He", "is": "subject", "right": "kowalski", "plain": "Kowalski", "typed": "Kowalski", "fallback": "Kowalski", "attention": "kowalski"}
+{"title": "Georgios Voulgarakis", "pronoun": "his", "is": "other", "right": "voulgarakis", "plain": null, "typed": null, "fallback": "Voulgarakis", "attention": "voulgarakis"}
+{"title": "Cash-for-Honours scandal", "pronoun": "it", "is": "subject", "right": "service", "plain": "it", "typed": null, "fallback": null, "attention": "decision"}
+{"title": "Boudha Stupa", "pronoun": "Her", "is": "other", "right": "pukkasi hariti ajima protectress", "plain": null, "typed": null, "fallback": null, "attention": "buddha"}
+{"title": "History of Amazonas", "pronoun": "his", "is": "other", "right": "orellana", "plain": "information", "typed": "information", "fallback": "that", "attention": "orellana"}
+{"title": "Post-click marketing", "pronoun": "their", "is": "other", "right": "managers", "plain": "Sales", "typed": "Sales", "fallback": "customers", "attention": "person"}
+{"title": "Teatr Biuro Podróży", "pronoun": "Their", "is": "other", "right": "ensemble", "plain": "They", "typed": null, "fallback": null, "attention": "ensemble"}
+{"title": "Ferndale Refinery", "pronoun": "its", "is": "other", "right": "corporation", "plain": null, "typed": null, "fallback": "ConocoPhillips", "attention": "company"}
+{"title": "Burkina Faso", "pronoun": "It", "is": "subject", "right": "country", "plain": "country", "typed": "country", "fallback": "country", "attention": "art"}
+{"title": "Brazilian Army", "pronoun": "its", "is": "other", "right": "army institution", "plain": null, "typed": null, "fallback": null, "attention": "institution"}
+{"title": "Ash Grove Cement Company", "pronoun": "it", "is": "subject", "right": "company manufacturer", "plain": "Company", "typed": "Company", "fallback": "Company", "attention": "company"}
+{"title": "Orchestre National Bordeaux Aquitaine", "pronoun": "its", "is": "other", "right": "orchestra", "plain": null, "typed": null, "fallback": "orchestra", "attention": "orchestra"}
+{"title": "Michael Starke", "pronoun": "his", "is": "other", "right": "starke", "plain": "He", "typed": null, "fallback": null, "attention": "performer"}
+{"title": "Grameen family of organizations", "pronoun": "he", "is": "subject", "right": "yunus", "plain": "stake", "typed": "stake", "fallback": "stake", "attention": "yunus"}
+{"title": "Corpus Cluniacense", "pronoun": "They", "is": "subject", "right": "translators herman muslim muḥammad", "plain": "translators", "typed": "translators", "fallback": "translators", "attention": "team"}
+{"title": "Giovanna Battaglia Engelbert", "pronoun": "it", "is": "other", "right": "one first", "plain": "Engelbert", "typed": null, "fallback": null, "attention": "company"}
+{"title": "Panathinaikos B.C.", "pronoun": "They", "is": "subject", "right": "panathinaikos team", "plain": "Panathinaikos", "typed": "Panathinaikos", "fallback": "Panathinaikos", "attention": "panathinaikos"}
+{"title": "Constantine the Great and Christianity", "pronoun": "He", "is": "subject", "right": "emperor", "plain": "emperor", "typed": "emperor", "fallback": "emperor", "attention": "emperor"}
+{"title": "Former Kmart headquarters", "pronoun": "its", "is": "other", "right": "development center", "plain": "University", "typed": "University", "fallback": "land", "attention": "site"}
+{"title": "National Integration Party (Costa Rica)", "pronoun": "her", "is": "other", "right": "villegas one", "plain": "It", "typed": null, "fallback": "party", "attention": "party"}
+{"title": "High Tech Gays v. Defense Industrial Security Clearance Office", "pronoun": "their", "is": "other", "right": "branch", "plain": null, "typed": null, "fallback": null, "attention": "court"}
+{"title": "Indolent T cell lymphoproliferative disorder of the gastrointestinal tract", "pronoun": "it", "is": "subject", "right": "itcld gt disorder itcld-gt", "plain": "disorder", "typed": "disorder", "fallback": "disorder", "attention": "disorder"}
+{"title": "John E. Kozar", "pronoun": "its", "is": "other", "right": "association", "plain": "work", "typed": "work", "fallback": "Association", "attention": "association"}
+{"title": "1983–84 FIS Alpine Ski World Cup", "pronoun": "he", "is": "subject", "right": "girardelli skier", "plain": null, "typed": null, "fallback": null, "attention": "girardelli"}
+{"title": "E. Kyle Datta", "pronoun": "He", "is": "subject", "right": "datta", "plain": "Datta", "typed": "Datta", "fallback": "Datta", "attention": "master"}
+{"title": "Primeiro Comando da Capital", "pronoun": "them", "is": "other", "right": "rivals", "plain": null, "typed": null, "fallback": "Initiative", "attention": "rivals"}
+{"title": "MEVAS Bank", "pronoun": "its", "is": "other", "right": "branch", "plain": "Bank", "typed": "Bank", "fallback": "branch", "attention": "bank"}
+{"title": "GAVI", "pronoun": "its", "is": "other", "right": "gavi", "plain": null, "typed": null, "fallback": null, "attention": "companies"}
+{"title": "Annona squamosa", "pronoun": "its", "is": "other", "right": "atemoya fruit hybrid", "plain": "fruit", "typed": "fruit", "fallback": "fruit", "attention": "fruit"}
+{"title": "C. L. Max Nikias", "pronoun": "He", "is": "subject", "right": "nikias president", "plain": "He", "typed": null, "fallback": null, "attention": "president"}
+{"title": "Sohonet", "pronoun": "its", "is": "other", "right": "sohonet", "plain": "platform", "typed": "platform", "fallback": "Sohonet", "attention": "sohonet"}
+{"title": "Amazon Prime Video", "pronoun": "it", "is": "subject", "right": "video", "plain": "service", "typed": "service", "fallback": "service", "attention": "service"}
+{"title": "Ministry of Health and Medical Education", "pronoun": "its", "is": "other", "right": "equipment", "plain": "government", "typed": "government", "fallback": "Department", "attention": "iran"}
+{"title": "Rick Houenipwela", "pronoun": "his", "is": "other", "right": "houenipwela hou", "plain": "he", "typed": null, "fallback": "Houenipwela", "attention": "workers"}
+{"title": "List of 24 episodes", "pronoun": "it", "is": "subject", "right": "fox", "plain": null, "typed": null, "fallback": null, "attention": "fox"}
+{"title": "Isidor Rabi", "pronoun": "He", "is": "subject", "right": "rabi", "plain": "chair", "typed": "chair", "fallback": "chair", "attention": "rabi"}
+{"title": "Sweden", "pronoun": "It", "is": "subject", "right": "sweden", "plain": "Sweden", "typed": "Sweden", "fallback": "Sweden", "attention": "sweden"}
+{"title": "Proportional Representation League", "pronoun": "its", "is": "other", "right": "representation", "plain": null, "typed": null, "fallback": null, "attention": "league"}
+{"title": "Alternative assessment", "pronoun": "It", "is": "subject", "right": "assessment", "plain": "Some", "typed": "Some", "fallback": "Some", "attention": "process"}
+{"title": "8th Armored Brigade (People's Republic of China)", "pronoun": "its", "is": "other", "right": "division brigade", "plain": null, "typed": null, "fallback": "division", "attention": "division"}
+{"title": "The Salvation Army", "pronoun": "it", "is": "subject", "right": "army", "plain": null, "typed": null, "fallback": null, "attention": "army"}
+{"title": "306th Strategic Wing", "pronoun": "its", "is": "other", "right": "sw", "plain": null, "typed": null, "fallback": null, "attention": "extender"}
+{"title": "V1974 Cygni", "pronoun": "It", "is": "subject", "right": "shell", "plain": "shell", "typed": "shell", "fallback": "shell", "attention": "shell"}
+{"title": "Louisville Public Media", "pronoun": "its", "is": "other", "right": "group", "plain": "stations", "typed": null, "fallback": "group", "attention": "group"}
+{"title": "Dan Rather", "pronoun": "he", "is": "subject", "right": "rather", "plain": null, "typed": null, "fallback": null, "attention": "rather"}
+{"title": "Brian Simpson (politician)", "pronoun": "He", "is": "subject", "right": "son", "plain": "he", "typed": null, "fallback": null, "attention": "son"}
+{"title": "William Shakespeare", "pronoun": "his", "is": "other", "right": "shakespeare", "plain": null, "typed": null, "fallback": "that", "attention": "shakespeare"}
+{"title": "Dassault Rafale", "pronoun": "It", "is": "subject", "right": "rafale", "plain": "Rafale", "typed": "Rafale", "fallback": "Rafale", "attention": "rafale"}
+{"title": "Sample sale", "pronoun": "their", "is": "other", "right": "shoppers", "plain": "sales", "typed": "sales", "fallback": "Shoppers", "attention": "users"}
+{"title": "Kei car", "pronoun": "its", "is": "other", "right": "version fortwo", "plain": "cars", "typed": null, "fallback": "version", "attention": "cars"}
+{"title": "Blair Tuke", "pronoun": "He", "is": "subject", "right": "tuke member", "plain": "Tuke", "typed": "Tuke", "fallback": "Tuke", "attention": "tuke"}
+{"title": "List of Black Rock Shooter episodes", "pronoun": "its", "is": "other", "right": "disney", "plain": "theme", "typed": "theme", "fallback": "Disney", "attention": "anime"}
+{"title": "Lawrence Eron", "pronoun": "He", "is": "subject", "right": "eron", "plain": "Eron", "typed": null, "fallback": null, "attention": "eron"}
+{"title": "Özdilek", "pronoun": "It", "is": "subject", "right": "company özdilek holding", "plain": "activities", "typed": null, "fallback": null, "attention": "company"}
+{"title": "Canada–India relations", "pronoun": "it", "is": "subject", "right": "canada", "plain": "India", "typed": "India", "fallback": "India", "attention": "india"}
+{"title": "Economic liberalization", "pronoun": "their", "is": "other", "right": "countries arabia emirates", "plain": null, "typed": null, "fallback": null, "attention": "countries"}
+
+subject pronouns: 26
+  plain                     right 13  wrong  9  none  4
+  typed                     right 12  wrong  5  none  9
+  fallback                  right 12  wrong  5  none  9
+  attention                 right 19  wrong  7  none  0
+  fallback, then attention  right 20  wrong  6  none  0
+
+other pronouns: 34
+  plain                     right  3  wrong 18  none 13
+  typed                     right  3  wrong 10  none 21
+  fallback                  right 14  wrong 10  none 10
+  attention                 right 16  wrong 18  none  0
+  fallback, then attention  right 17  wrong 17  none  0
+
+rule and attention agree, rule right False: 3
+rule and attention agree, rule right True: 17
+they differ, rule right False: 12
+they differ, rule right True: 9
