@@ -176,7 +176,8 @@ L_next:
     assertion(count(Mid, "clause_LOut(state)", 1)),
     % proceed ends the clause: nothing runs on into the next one.
     assertion(count(Out, "clause_LNext", 0)).
-test(reachable_label_at_the_end, throws(error(wam_elixir_label_without_code(_), _))) :-
+% A label at the very end needs code, however the clause gets to it.
+test(jump_to_label_at_the_end, throws(error(wam_elixir_label_without_code(_), _))) :-
     lowered("lab/1:
     jump L_end
 L_end:", _).
@@ -184,10 +185,13 @@ test(run_into_label_at_the_end, throws(error(wam_elixir_label_without_code(_), _
     lowered("lab/1:
     get_constant a, A1
 L_end:", _).
-test(unreachable_label_at_the_end) :-
+test(switch_to_label_at_the_end, throws(error(wam_elixir_label_without_code(_), _))) :-
     lowered("lab/1:
+    switch_on_constant a:default, b:L_end
     get_constant a, A1
     proceed
 L_end:", _).
+test(entry_label_without_code, throws(error(wam_elixir_label_without_code(_), _))) :-
+    lowered("lab/1:", _).
 
 :- end_tests(wam_elixir_empty_labels).
