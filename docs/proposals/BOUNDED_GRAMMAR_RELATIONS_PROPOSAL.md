@@ -398,9 +398,9 @@ John's idea: let attention inform which earlier mention a word like *they* refer
 
 **Why it matters here.** In a screening of RELEVER results for G2, about 40% of the 67 passages that both Claude readers judged right needed a second sentence, the page title or a pronoun to state the fact. No person checked those labels **[probe, uncommitted reading notes]**.
 
-**Unit: one paragraph plus its title.** Topics drift and timelines jump over longer text, so links do not cross a paragraph at first. That is a design choice. Published results fit it loosely: BERT-base coreference was best with 128-token segments (74.4 F1, against 70.7 at 512), and scores fell on longer documents [(Joshi et al., 2019)](https://arxiv.org/abs/1908.09091) **[lit]**.
+**Unit: one paragraph plus its title.** Topics drift and timelines jump over longer text, so links do not cross a paragraph at first. This is a deliberate small starting point, not a finding that paragraphs are the best unit. BERT-base coreference did best with segments of at most 128 word pieces (74.4 F1 on OntoNotes development, against 70.7 at 512) [(Joshi et al., 2019)](https://arxiv.org/abs/1908.09091) **[lit]**, so a short context at least costs little there. A mention taken from the title is marked as such.
 
-**Neither source is enough alone.** Clark et al. measured how often each method points to a right earlier mention, on CoNLL-2012 text cut to 128 tokens [(2019, Table 2)](https://arxiv.org/abs/1906.04341) **[lit]**:
+**Neither source is enough alone.** For mentions known to refer back, Clark et al. measured how often each method points to a right earlier mention, on CoNLL-2012 text cut to 128 tokens. That is easier than full coreference, where the mentions must be found too [(2019, Table 2)](https://arxiv.org/abs/1906.04341) **[lit]**:
 
 | Method | All mentions | Pronouns |
 |---|---|---|
@@ -410,29 +410,60 @@ John's idea: let attention inform which earlier mention a word like *they* refer
 
 The head was not trained for the task. The paper doesn't say which data it was picked on, so 65% may be flattering. It did not test the head and the rules together, so a gain from joining them is a **[conjecture]**.
 
+**From one head to sensitivity.** John's second point: think of attention as sensitivity, meaning how much an earlier token influences the current prediction. That extends past a single head, because influence can be read as a sum over products of attention heads.
+
+- **Where this is exact.** In a model with attention layers only, no layer normalization and the attention patterns held fixed, the output is linear in the tokens and expands into a sum over paths. Two heads in a row act like one head whose pattern is the product of theirs [(Elhage et al., 2021)](https://transformer-circuits.pub/2021/framework/index.html) **[lit]**. Each path also carries the heads' value matrices, not only the attention weights.
+- **Where it is an approximation.** BERT also has feed-forward layers and layer normalization, and changing a token changes the patterns. Real sensitivity includes all of that.
+- **A cheap version exists.** Attention rollout averages the heads, adds the residual link and multiplies the layers [(Abnar and Zuidema, 2020)](https://arxiv.org/abs/2005.00928) **[lit]**. They tried it on masked pronouns in BERT, on two example sentences only: rollout matched the model's own prediction in one of them.
+- **It is already a chart.** Summing products over layered paths is the ×, + row of section 3, with real numbers in the cells:
+
+$$
+I_0=\mathrm{Id},\qquad I_\ell(i,j)=\sum_k \tilde A_\ell(i,k)\,I_{\ell-1}(k,j),
+$$
+
+where $\tilde A_\ell$ is layer $\ell$'s averaged attention with the residual link. In Prolog terms, each cell asks how strongly token *i* reaches token *j* through *ℓ* layers, and shared parts are computed once **[math]**.
+
+So there are three scores to compare, all from a frozen model on a CPU: the best single head, rollout, and direct sensitivity. For the last, mask one earlier mention at a time and measure how much the prediction at the pronoun changes. That costs one extra pass per candidate and needs no path assumption. High influence is not the same as reference: a verb can influence a pronoun without being what it refers to, so only mentions are scored.
+
+**Links as relations**
+
 ```prolog
-mention(P, M, Sentence, Span, Head, Number).   % P: paragraph
-link_candidate(P, M, Earlier, Score, Source).  % Source: an attention head, a rule, a model
-link_candidate(P, M, none, Score, Source).     % always present: no earlier mention fits
-link_allowed(P, M, Earlier) :-                 % exact conditions, never a score
+mention(P, M, Source, Span, Head).             % P: paragraph; Source: sentence(N) or title
+link_candidate(P, M, Earlier, Score, From).    % From: head, rollout, sensitivity, rule, model
+link_choice(P, M, abstain).                    % always allowed
+link_choice(P, M, to(Earlier)) :-
+    link_candidate(P, M, Earlier, _, _),
     before(P, Earlier, M),
-    \+ number_clash(P, M, Earlier),
-    \+ type_clash(P, M, Earlier),
-    \+ same_event_clash(P, M, Earlier).
+    \+ known_clash(P, M, Earlier).
 ```
 
-- **Attention ranks and constraints remove.** A score never becomes an exact bit (section 3).
-- **A clash needs a known fact on both sides.** An unmarked number or type removes nothing. *They* can be one person, and *the company* can be *they*, so number is a weak condition in English.
+- **Scores rank and constraints remove.** A score never becomes an exact bit (section 3).
+- **`abstain` is not a claim that nothing earlier fits.** Record the reason apart: a first mention, a link outside the paragraph, or no candidate left.
+- **A clash needs a known, incompatible fact on both sides.** A number or type guessed by a model is only a hint to the ranking. *They* can be one person, and *the company* can be *they*.
+- **Being in the same event is not a clash.** *She hired herself* has one person in two roles.
 - **Don't infer gender from a name.** Use it only when the text states it.
-- **Keep every allowed link.** Each one gives its own interpretation in 6.1. Because the candidate list is a guess, it is never closed: a fact joined through a link may raise a candidate, and never supports *against*.
+- **Keep every allowed link**, each as its own interpretation in 6.1. The candidate list is a guess, so it is never closed, even when all kept links agree. A fact joined through a link carries that link as its source. It may raise a candidate and never establishes *for* or *against* in the exact sense. A contradiction proved without the link still counts.
 - **Time is a separate question.** The order of sentences is not the order of events, so a join does not claim one.
-- **Bound:** the mentions in one paragraph, and at most *k* earlier candidates for each. Links that depend on each other multiply, as in section 3.
+- **Bound:** at most *k* earlier candidates per mention, and a cap on interpretations, because links that depend on each other multiply. Reaching a cap is `incomplete`, never a contradiction.
 
-**First test, on the CPU, before any search test.** Use text with human-made coreference labels, held out from the choice of head, with separate development and test documents. Compare on the same mentions: nearest mention, rules alone, attention alone, both joined, and a small trained coreference model. The main measure is both joined minus rules alone, resampled by document. Lock the smallest gain worth having first. Report pronouns apart, and how often the constraints remove a right link.
+**First test: the mechanism alone, on the CPU, apart from G2.** Use text with human-made coreference labels, split into development and test documents. The head, the kind of score, tie-breaks, *k* and the stopping rule are chosen on development documents only.
 
-If joining adds nothing over rules, keep the rules. If the small trained model is clearly better at a similar cost, use its scores as the source instead of attention; the constraints stay the same. Attention weights are a convenient signal, not an explanation of what the model used.
+| Arm | Question it answers |
+|---|---|
+| Nearest mention | Floor |
+| Rules alone | How far do the constraints and simple matching get? |
+| Influence score alone | What does the frozen model know? |
+| **Both joined** | The proposal |
+| Small trained coreference model, same context | Would an ordinary model do as well? |
 
-Not decided: the labelled text and its licence, the head or mix of heads, and *k*.
+- Every arm sees the same mention spans, the same candidates and the same cap. Results on hand-marked mentions and on detected mentions are reported apart.
+- **Main measure:** top-1 accuracy, joined minus rules alone, resampled by document, with every eligible mention in the denominator. Joined minus influence alone shows what the constraints add.
+- Also report how often a right candidate is in the list before and after the constraints, abstentions, wrong links, pronouns apart, and right links that fall outside the paragraph.
+- Lock the smallest gain worth having first.
+
+If the joined arm shows no useful gain, the evidence doesn't justify its extra cost and the rules stay. That would not prove the two equal. If the small trained model is clearly better at a similar cost, use its scores as the source; the constraints stay the same. Attention weights are a convenient signal, not an explanation of what the model used.
+
+Not decided: the labelled text and its licence, and the size of *k*.
 
 ## 7. The budget
 
@@ -518,9 +549,11 @@ Kept: CPU reference first, exact spans and determiners, separate parsing and sen
 
 **Checked for this document:**
 
+- Abnar, Zuidema, 2020. [Quantifying attention flow in transformers](https://arxiv.org/abs/2005.00928).
 - Biberstein, Li, Devietti, Naik. [Lobster: a GPU-accelerated framework for neurosymbolic programming](https://arxiv.org/abs/2503.21937).
 - Canny, Hall, Klein, 2013. [A multi-teraflop constituency parser using GPUs](https://aclanthology.org/D13-1195/).
 - Clark, Khandelwal, Levy, Manning, 2019. [What does BERT look at? An analysis of BERT's attention](https://arxiv.org/abs/1906.04341).
+- Elhage et al., 2021. [A mathematical framework for transformer circuits](https://transformer-circuits.pub/2021/framework/index.html).
 - Goodman, 1999. [Semiring parsing](https://aclanthology.org/J99-4004/).
 - Joshi, Levy, Weld, Zettlemoyer, 2019. [BERT for coreference resolution: baselines and analysis](https://arxiv.org/abs/1908.09091).
 - [Princeton WordNet Gloss Corpus](https://wordnetcode.princeton.edu/glosstag.shtml).
