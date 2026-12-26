@@ -37,7 +37,7 @@ These were not the planned measure, so they are leads and not findings.
 
 - **Pause the bigger grammar and the GPU version (G3) for search.** This says nothing against the grammar's other uses, and it doesn't show that structure is useless.
 - **The next hypothesis is roles that promote only,** with a mismatch treated as unknown. It came from looking at this test, so it needs new sentences.
-- **Judge a next test by comparison,** as John suggested: in a search, what matters is also what the alternatives were. A person would see what one arm put in the top 10 beside what it pushed out, with the neighbouring sentences, and say which is better.
+- **Judge a next test by comparison.** This follows from John's point that in a search it also matters what the alternatives were. A person would see what one arm put in the top 10 beside what it pushed out, with the neighbouring sentences, and say which is better.
 
 **Limits.** One small encoder, 40 queries, 15 relation families, single sentences, and labels mostly from one model family. Within the frozen 50 and these labels, the best possible top 10 lies between 0.26 and 1. The pool holds 107 sentences labelled right and 1,410 were never judged, so recall in the top 10 is between 5% and 74% for *words* and between 5% and 69% for *gold roles*. Ranking took 55 seconds a query on 4 CPU cores, for about 16,000 sentences. The full output is in [`run/result.txt`](../../prototypes/sentence_structure_test/run/result.txt).
 
