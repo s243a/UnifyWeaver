@@ -30,9 +30,10 @@ def main():
     if sys.argv[1] == '--score':
         import check
         import joined
-        docs = [d for _, d in check.count.load(sys.argv[2])]
+        place = {r['id']: k for k, r in enumerate(json.load(open(sys.argv[2])))}
+        kept = [(place[r['id']], d) for r, d in check.count.load(sys.argv[2])]                     # leaves out headings and lists
         got = {int(k): v for p in sys.argv[3:] for k, v in json.load(open(p)).items()}
-        joined.report('one model', docs, [got[k] for k in range(len(docs))])
+        joined.report('one model', [d for _, d in kept], [got[k] for k, _ in kept])
         return
     rows = json.load(open(sys.argv[1]))
     part, parts = map(int, sys.argv[3:5]) if len(sys.argv) > 3 else (0, 1)

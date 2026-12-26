@@ -59,7 +59,7 @@ def uses(word, first, scores):
     several = {k: s for k, s in u if k.split('(')[0] in CONTENT}
     if len(several) < 2:
         return u
-    v = {k: float(scores[CLASSES.index(k)]) * s for k, s in several.items()}
+    v = {k: float(scores[CLASSES.index(k)].detach()) * s for k, s in several.items()}
     total = sum(v.values()) or 1
     v = {k: x / total for k, x in v.items()}
     return [x for x in u if x[0] not in several] + [(k, x) for k, x in v.items() if x >= min(LEAST, max(v.values()))]

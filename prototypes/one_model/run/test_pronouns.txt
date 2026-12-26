@@ -1,0 +1,8 @@
+spaCy      right 116 of 122 | right noun in the table 121 | 10.4 nouns each | log loss where it is there 0.134
+    trust 0 to 0.5: 4 of 5
+    trust 0.5 to 0.8: 41 of 42
+    trust 0.8 to 1: 71 of 75
+our rules  right 116 of 122 | right noun in the table 122 | 10.8 nouns each | log loss where it is there 0.148
+    trust 0 to 0.5: 9 of 9
+    trust 0.5 to 0.8: 41 of 43
+    trust 0.8 to 1: 66 of 70
