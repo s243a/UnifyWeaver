@@ -39,6 +39,9 @@ jobs:
       - name: Run uw CLI archive smoke tests
         run: bash scripts/packaging/smoke_test_default_archive.sh
 
+      - name: Run filtered archive smoke tests
+        run: bash scripts/packaging/smoke_test_filtered_archive.sh
+
       - name: Run stream compiler tests
         run: |
           swipl -g "asserta(user:file_search_path(library, 'src/unifyweaver/core')), use_module('src/unifyweaver/core/stream_compiler'), test_stream_compiler, halt."

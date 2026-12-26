@@ -124,6 +124,36 @@ main :- getenv('UW_TEST_EXIT', A), atom_number(A, N), halt(N).
                 Assert-UwExit 1 "$uw $file"
                 Assert-Uw (!(Test-Path bad)) "$uw $file wrote no output"
             }
+            & $uw compile --target go --output bad returns.pl parent/2
+            Assert-UwExit 1 "$uw target other than bash"
+            Assert-Uw (!(Test-Path bad)) "$uw target other than bash wrote no output"
+        }
+        if ($Archive) {
+            $package = "$unpacked\unifyweaver"
+            foreach ($uw in "$package\bin\uw.ps1","$package\bin\uw.cmd") {
+                foreach ($command in 'targets','doctor') {
+                    & $uw $command
+                    Assert-UwExit 0 "$uw $command"
+                }
+            }
+            # A target that was left out is unavailable, not a missing-file error.
+            Set-Content "$root\load_go.pl" @'
+:- initialization(main, main).
+main :-
+    current_prolog_flag(argv, Argv), last(Argv, Registry),
+    use_module(Registry),
+    catch((target_registry:ensure_target_available(go), Exit = 0), Error, true),
+    (   nonvar(Exit) -> true
+    ;   Error = error(target_unavailable(go), _) -> Exit = 3
+    ;   print_message(error, Error), Exit = 1
+    ),
+    halt(Exit).
+'@
+            $meta = Get-Content -Raw "$package\packaging\archive_metadata.json" | ConvertFrom-Json
+            $expected = if ($meta.selected_targets -contains 'go') { 0 } else { 3 }
+            $registry = "$package\src\unifyweaver\core\target_registry.pl".Replace('\', '/')
+            & $Swipl "$root\load_go.pl" -- $registry
+            Assert-UwExit $expected "Load go from the $($meta.mode) archive"
         }
         $running = 1..2 | ForEach-Object {
             $child = Start-Process "$bin\uw.cmd" "compile --target bash --output both$_ returns.pl parent/2" -PassThru -NoNewWindow

@@ -312,6 +312,16 @@ uw_dispatch_cmd(doctor, Args0) :-
     uw_apply_template_config(Common),
     uw_doctor,
     halt(0).
+uw_dispatch_cmd(targets, Args0) :-
+    !,
+    maplist(uw_cmd_atom, Args0, Args),
+    (   Args == []
+    ->  true
+    ;   format(user_error, 'error: unexpected arguments for targets: ~w~n', [Args]),
+        halt(1)
+    ),
+    uw_list_packaged_targets,
+    halt(0).
 uw_dispatch_cmd(compile, Args0) :-
     !,
     maplist(uw_cmd_atom, Args0, Args),
@@ -360,6 +370,7 @@ uw_usage :-
 "Usage:
   uw compile --target bash [--output DIR] [template options] FILE.pl Pred/Arity
   uw doctor [template options]
+  uw targets
   uw help
 
 Template options (CLI only; override env of the same name):
@@ -390,7 +401,7 @@ Notes:
 ", []).
 
 %% ----------------------------------------
-%% doctor (SWI + package root only in this PR)
+%% doctor (SWI + package root + archive targets)
 %% ----------------------------------------
 
 uw_doctor :-
@@ -405,7 +416,54 @@ uw_doctor :-
     ),
     format('UnifyWeaver doctor~n', []),
     format('  package root : ~w~n', [Root]),
-    format('  swipl        : ~w  (source=~w)~n', [Swipl, Source]).
+    format('  swipl        : ~w  (source=~w)~n', [Swipl, Source]),
+    uw_doctor_archive_targets(Root).
+
+%% uw_doctor_archive_targets(+Root)
+%  Say which target modules this package holds, when it is a built archive.
+uw_doctor_archive_targets(Root) :-
+    uw_archive_metadata(Root, Meta),
+    !,
+    length(Meta.selected_targets, N),
+    format('  archive mode : ~w~n', [Meta.mode]),
+    format('  source commit: ~w~n', [Meta.source_commit]),
+    format('  target modules (~w): ~w~n', [N, Meta.selected_targets]).
+uw_doctor_archive_targets(_Root) :-
+    format('  archive mode : (no packaging/archive_metadata.json)~n', []).
+
+%% uw_list_packaged_targets
+%  List the target modules in the archive. This is what was packaged, not what
+%  uw can compile: some are helpers that only other targets load, and uw's own
+%  Bash compiler is part of the core.
+uw_list_packaged_targets :-
+    user:unifyweaver_root(Root),
+    (   uw_archive_metadata(Root, Meta)
+    ->  format('Target modules in this archive (mode=~w):~n', [Meta.mode]),
+        forall(member(T, Meta.selected_targets), format('  ~w~n', [T])),
+        (   Meta.omitted_targets == []
+        ->  true
+        ;   format('Left out of this archive:~n', []),
+            forall(member(T, Meta.omitted_targets), format('  ~w~n', [T]))
+        ),
+        format('uw compile itself supports --target bash only, and every archive has it.~n', [])
+    ;   format(user_error,
+               'error: no packaging/archive_metadata.json in this package~n',
+               []),
+        halt(1)
+    ).
+
+%% uw_archive_metadata(+Root, -Dict)
+%  Fails when the package isn't a built archive. JSON is loaded here so that
+%  uw compile works on an SWI-Prolog without the http package.
+uw_archive_metadata(Root, Dict) :-
+    atomic_list_concat([Root, '/packaging/archive_metadata.json'], Path),
+    exists_file(Path),
+    use_module(library(http/json)),
+    setup_call_cleanup(
+        open(Path, read, In, [encoding(utf8)]),
+        json_read_dict(In, Dict),
+        close(In)
+    ).
 
 %% ----------------------------------------
 %% compile
