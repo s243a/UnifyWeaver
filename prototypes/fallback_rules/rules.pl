@@ -10,17 +10,17 @@
 %
 % Input, written by from_spacy.py (S sentence, I word number, Q search):
 %   word(S, I, Lower, Lemma, Pos)      link(S, Child, Name, Head)
-%   date(S, I)                         action(S, I, Row)
+%   type(S, I, place|time|money|org|person)      action(S, I, Row)
 %   hit(S, side|thing, I)              asks(S, Q)
 %   wants(Q, Row, side|thing|other, Roles)    kind(Q, Lemmas)
 % or, from the bounded grammar:  g1(S, Fact)
 
-:- module(fallback_rules, [answer/3, role/5, suggestion/3]).
+:- module(fallback_rules, [answer/3, role/5, suggestion/3, pointed/2]).
 :- use_module(library(lists)).
 :- discontiguous fills/5.
-:- dynamic([user:word/5, user:link/4, user:date/2, user:action/3, user:hit/3,
+:- dynamic([user:word/5, user:link/4, user:type/3, user:action/3, user:hit/3,
             user:asks/2, user:wants/4, user:kind/2, user:g1/2,
-            user:usually/3, user:unless/3, user:suggests/4]).
+            user:usually/3, user:unless/3, user:suggests/4, user:points/2]).
 
 w(S, I, Lower, Lemma, Pos) :- user:word(S, I, Lower, Lemma, Pos).
 l(S, C, Name, H) :- user:link(S, C, Name, H).
@@ -31,7 +31,8 @@ lower(S, I, W) :- w(S, I, W, _, _).
 % The rules are in the order they are tried. Each says how a sentence can put
 % the same relation in different words.
 % ---------------------------------------------------------------------------
-rule_order([bounded_grammar, clause, two_objects, is_a, noun_action, helper_verb, name_inside]).
+rule_order([bounded_grammar, clause, two_objects, is_a, noun_action, helper_verb, name_inside,
+            place_of_action]).
 
 % The bounded grammar already gives roles.
 fills(bounded_grammar, S, E, Role, X) :- user:g1(S, role(h1, E, Role, X)).
@@ -85,6 +86,12 @@ fills(name_inside, S, E, agent, X) :-
     member(R, [clause, two_objects]), fills(R, S, E, theme, T),
     l(S, X, compound, T), w(S, X, _, _, 'PROPN').
 
+% 7. "sold cars under its own marque in Australia": the parser hung "in Australia" on "marque", but
+%    "in" and "across" with a place can go with the action too, so that is a second reading.
+fills(place_of_action, S, E, place, X) :-
+    verbal(S, E), user:type(S, X, place), l(S, X, pobj, P), lower(S, P, W), takes(W, action, place, place),
+    l(S, P, prep, N), N \== E, up(S, N, E).
+
 verbal(S, E) :- w(S, E, _, _, P), memberchk(P, ['VERB', 'AUX']).
 nominal(S, E) :- w(S, E, _, _, P), memberchk(P, ['NOUN', 'PROPN']).
 
@@ -101,18 +108,36 @@ stated_of(S, E, Who) :- l(S, E, pobj, P), lower(S, P, as), l(S, P, prep, V), sub
 
 about(S, H, X) :- l(S, P, prep, H), lower(S, P, W), memberchk(W, [on, with, about]), l(S, X, pobj, P).
 
-% Prepositions of a word. Every one counts, and a date is never a place.
+% Prepositions as words with typed arguments, John's idea: "across" has an action on its left and
+% a place on its right. "In" takes several types, and the type on its right settles the role, so
+% "in 2010" can't be a place. thing is a common noun, whose type is not known here.
+%   takes(Word, Left, Right, Role)
+takes(across,     action, place, place).     takes(across,     action, thing, place).
+takes(throughout, action, place, place).     takes(throughout, action, thing, place).
+takes(throughout, action, time,  time).
+takes(within,     action, place, place).     takes(within,     action, thing, place).
+takes(within,     action, time,  time).
+takes(in,         action, place, place).     takes(in,         action, thing, place).
+takes(in,         action, org,   place).     takes(in,         action, time,  time).
+takes(at,         action, place, place).     takes(at,         action, thing, place).
+takes(at,         action, org,   place).     takes(at,         action, time,  time).
+takes(W, action, T, destination) :- member(W, [to, for, into]), member(T, [place, org, person, thing]).
+takes(W, action, time, time) :- member(W, [to, for, from, by]).
+takes(from,       action, T, source) :- member(T, [place, org, person, thing]).
+takes(by,         passive, T, agent) :- member(T, [place, org, person, thing]).
+takes(through,    passive, T, agent) :- member(T, [org, person]).
+takes(of,         noun_action, T, theme) :- member(T, [place, org, person, thing]).
+
 around(S, Head, E, Role, X) :-
     l(S, P, Kind, Head), memberchk(Kind, [prep, agent, dative]), l(S, X, pobj, P),
-    \+ user:date(S, X), lower(S, P, W), preposition(W, Kind, S, E, Role).
+    lower(S, P, W), type(S, X, Right), takes(W, Left, Right, Role), is_left(Left, Kind, S, E).
 
-preposition(by, agent, _, _, agent).
-preposition(by, prep, S, E, agent) :- nominal(S, E).
-preposition(through, _, S, E, agent) :- subject(S, E, _, passive).
-preposition(of, _, S, E, theme) :- nominal(S, E).
-preposition(W, _, _, _, destination) :- memberchk(W, [to, for, into]).
-preposition(from, _, _, _, source).
-preposition(W, _, _, _, place) :- memberchk(W, [in, at, within, across, throughout]).
+type(S, X, T) :- ( user:type(S, X, T0) -> T = T0 ; T = thing ).
+
+is_left(action, _, _, _).
+is_left(noun_action, _, S, E) :- nominal(S, E).
+is_left(passive, agent, _, _) :- !.
+is_left(passive, _, S, E) :- ( nominal(S, E) ; subject(S, E, _, passive) ), !.
 
 % The subject, borrowed along "and" and "to" when the verb has none of its own.
 subject(S, V, X, Voice) :- subject(S, V, 6, X, Voice).
@@ -250,6 +275,15 @@ suggestion(S, By, checked) :-
     may_have(S, Y, Others), !.
 suggestion(S, By, plain) :-
     user:action(S, E, _), user:suggests(S, By, E, X), user:hit(S, side, X), !.
+
+%% pointed(+S, -Kept)
+%  The same check for a model that read the question and the sentence together and pointed at word X
+%  as the answer (qa.py): X is a name or the kind asked for, and is neither the searched name nor
+%  only a pronoun, and the action isn't denied.
+pointed(S, checked) :-
+    user:points(S, X), user:asks(S, Q), nominal(S, X), named(S, X), \+ user:hit(S, side, X),
+    right_kind(S, Q, X, _), \+ ( user:action(S, E, _), status(S, E, denied) ), !.
+pointed(_, not_kept).
 
 % The role that a word's own place in the sentence shows, if it shows one, is among Roles.
 may_have(S, X, Roles) :- top(S, X, T), ( shows(S, T, Role) -> memberchk(Role, Roles) ; true ).

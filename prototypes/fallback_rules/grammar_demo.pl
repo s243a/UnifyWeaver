@@ -2,7 +2,7 @@
 %   swipl -q -g demo -t halt grammar_demo.pl
 :- use_module('../../src/unifyweaver/grammar/bounded_grammar').
 :- use_module(rules).
-:- dynamic word/5, link/4, date/2, action/3, hit/3, asks/2, wants/4, kind/2, g1/2.
+:- dynamic word/5, link/4, type/3, action/3, hit/3, asks/2, wants/4, kind/2, g1/2.
 
 % The search: "cats that chased a dog".
 kind(q, [cat]).

@@ -7,9 +7,9 @@ unknown         55     131       15          49
 mismatch        14      21        3           6
 
 fallback     right   wrong  unclear  not judged
-match           30      10        0           1
-partial         16      30        4           7
-unknown         47     129       14          46
+match           31      10        0           1
+partial         17      31        4           7
+unknown         45     128       14          46
 mismatch         2       9        1           5
 
 Practice searches
@@ -29,18 +29,18 @@ mismatch         0       4        1           5
 
 Strengths and shares, 40 searches
 one_rule  match 0.49  partial 0.35  unknown 0.30  mismatch 0.39
-answer    match 0.71  partial 0.35  unknown 0.27  mismatch 0.23
+answer    match 0.72  partial 0.35  unknown 0.26  mismatch 0.23
 cosine    right one ahead 0.56 of 576 pairs in the same search
 one rule  right one ahead 0.58 of 576 pairs in the same search
-fallback  right one ahead 0.65 of 576 pairs in the same search
-searches with a match: 21 of 36; in the others, say that nothing matched
-share against an even split: yes 1.44 (95)  no 0.90 (178)  unsure 0.68 (19)  not judged 0.71 (59)
+fallback  right one ahead 0.66 of 576 pairs in the same search
+searches with a match: 22 of 36; in the others, say that nothing matched
+share against an even split: yes 1.47 (95)  no 0.89 (178)  unsure 0.67 (19)  not judged 0.69 (59)
 
 Strengths from the 40, used on the practice searches
 one_rule  match 0.49  partial 0.35  unknown 0.30  mismatch 0.39
-answer    match 0.71  partial 0.35  unknown 0.27  mismatch 0.23
+answer    match 0.72  partial 0.35  unknown 0.26  mismatch 0.23
 cosine    right one ahead 0.52 of 210 pairs in the same search
 one rule  right one ahead 0.59 of 210 pairs in the same search
 fallback  right one ahead 0.65 of 210 pairs in the same search
 searches with a match: 6 of 11; in the others, say that nothing matched
-share against an even split: yes 1.52 (26)  no 0.93 (82)  unsure 1.14 (11)  not judged 0.72 (33)
+share against an even split: yes 1.54 (26)  no 0.93 (82)  unsure 1.15 (11)  not judged 0.70 (33)
