@@ -380,8 +380,10 @@ grow_spans(Top) :-
     ).
 
 parts_span(Parts, Top, Min, Max) :-
-    foldl([Id-_, A0-B0, A-B]>>( span(Id, X, Y), A is min(Top, A0 + X), B is min(Top, B0 + Y) ),
-          Parts, 0-0, Min-Max).
+    foldl(add_span(Top), Parts, 0-0, Min-Max).
+
+add_span(Top, Id-_, A0-B0, A-B) :-
+    span(Id, X, Y), A is min(Top, A0 + X), B is min(Top, B0 + Y).
 
 % ---------------------------------------------------------------------------
 % The chart. cell(Key, I, J) counts the ways in which Key covers words I up
@@ -979,11 +981,13 @@ build_part(child(Y, Goal), Low, Words0, Words) :-
     findall(Width, ( clause_rule(Y, C, _, _), child_offsets(Y, C, _, Width) ), Widths),
     max_list(Widths, Width),
     High is Low + Width,
-    partition([word(P, _, _, _)]>>( P > Low, P =< High ), Words0, Mine, Words),
+    partition(word_between(Low, High), Words0, Mine, Words),
     clause_rule(Y, C, _, _),
     build_tree(Y, C, Low, Mine, Head),
     shown_parts_agree(Y, Goal, Head),
     spelled_out_parts_agree(Goal, Head).
+
+word_between(Low, High, word(P, _, _, _)) :- P > Low, P =< High.
 
 % A feature that the rule spells out, such as `past`. One that is left open is
 % not looked at: for a word that is both singular and plural in one tree, the

@@ -672,6 +672,24 @@ class GrammarChartTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "row 1: bad 6"):
             self.chart.enumerate(torch.tensor(rows))
 
+    def test_it_works_in_a_program_that_uses_lambdas(self):
+        """With library(yall) loaded first, SWI compiles lambdas in place, and
+        one that uses a variable from around it would lose its value."""
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp) / "first.pl"
+            first.write_text(":- use_module(library(yall)).\n")
+
+            def script(command, **request):
+                done = subprocess.run(["swipl", "-f", str(first), str(G.SCRIPT), command],
+                                      input=json.dumps(request), capture_output=True, text=True)
+                self.assertEqual((done.returncode, done.stderr), (0, ""))
+                return json.loads(done.stdout)
+
+            self.assertEqual(script("lower"), self.export)
+            texts = [G.quoted("The giant saw cut wood."), G.quoted("the cat sat")]
+            rows = [a or [] for a in self.chart.parse_all(G.encode(texts))]
+            self.assertEqual(script("compare", inputs=texts, rows=rows)["same"], 2)
+
     # -- the kernel itself -----------------------------------------------
     def test_batch_simulator_agrees_with_the_row_simulator(self):
         rows = self.some_rows(12)

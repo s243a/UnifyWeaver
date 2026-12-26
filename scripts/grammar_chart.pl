@@ -56,7 +56,7 @@ run(compare, In, Options,
     inputs(In, Inputs),
     grammar_chart_decode(Inputs, Options, In.rows, Got),
     statistics(cputime, T0),
-    maplist([Input, Want]>>parse_sentence(Input, Options, Want), Inputs, Wants),
+    maplist(parse_with(Options), Inputs, Wants),
     statistics(cputime, T1),
     Seconds is T1 - T0,
     foldl(different, Inputs, Got, Wants, Wrong, []),
@@ -72,6 +72,8 @@ run(rules, _, _, _{rules:Texts}) :- !,
                  with_output_to(string(T), portray_clause(R)) ), Texts).
 run(Command, _, _, _) :-
     domain_error(grammar_chart_command, Command).
+
+parse_with(Options, Input, Result) :- parse_sentence(Input, Options, Result).
 
 different(Input, Got, Want, Wrong0, Wrong) :-
     (   Got == Want -> Wrong0 = Wrong
