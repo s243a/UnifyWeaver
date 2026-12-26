@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 John William Creighton (@s243a)
+"""WNDB=... python -m pytest test_clauses.py      # needs swipl and spaCy's tokenizer, no model"""
+import pytest
+import spacy
+
+import check
+
+CASES = {
+    'In 1986, a monument in his honour was erected in Marchena.': [('monument', 'erected', None)],
+    'He worked in Milan.': [('He', 'worked', None)],
+    'Butler had represented Israel in 1999.': [('Butler', 'represented', 'Israel')],
+    'The dog did not chase the cat.': [('dog', 'chase', 'cat')],
+    'The city was old.': [('city', 'was', 'old')],
+    'Wang was named the artist of the year by the city.': [('Wang', 'named', 'artist')],
+    'Plans for the house were designed by Leroy Buffington.': [('Plans', 'designed', 'Buffington')],
+    'USAID, a governmental agency in Washington, has built 14 clinics.': [('USAID', 'built', 'clinics')],
+    'The clock was removed in 2016 by the city.': [('clock', 'removed', 'city')],
+}
+
+
+@pytest.fixture(scope='module')
+def read():
+    nlp = spacy.blank('en')
+    docs = [nlp(s) for s in CASES]
+    return {d.text: [(d[s - 1].text, d[v - 1].text, d[o - 1].text if isinstance(o, int) else None) for _, v, s, o, _ in acts]
+            for d, acts in zip(docs, check.prolog(docs))}
+
+
+@pytest.mark.parametrize('text', CASES)
+def test_reading(read, text):
+    assert read[text] == CASES[text]

@@ -1,0 +1,9 @@
+1439 sentences, 3242 actions, 1311 within the seven rules
+within the rules, read the same: 65.3%
+all actions, read the same: 37.2%
+of the 1682 actions we read: {'same': '71.8%', 'no such action': '9.7%', 'other subject': '9.6%', 'other object': '9.0%'}
+  strength 0 to 0.05: 6 of 30 the same
+  strength 0.05 to 0.3: 64 of 157 the same
+  strength 0.3 to 0.6: 315 of 454 the same
+  strength 0.6 to 0.9: 242 of 321 the same
+  strength 0.9 to 1: 580 of 720 the same

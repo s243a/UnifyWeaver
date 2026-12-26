@@ -1,0 +1,42 @@
+# Seven grammar rules that read one action at a time
+
+`../missing_rules` found that no Wikipedia sentence can be read whole by the bounded grammar, but that seven simple rules could read many of the actions in it if they may skip the rest. John asked for those rules. They are in `clauses.pl`, in a grammar of their own. `src/unifyweaver/grammar`, which the GPU parser uses, is not changed.
+
+```bash
+export WNDB=<WordNet 3.0 folder>
+python check.py sentences.json            # against spaCy, a few seconds
+python check.py sentences.json --tags     # spaCy says which use each word has
+python -m pytest test_clauses.py
+```
+
+## How it reads
+
+`subject, skip, verb group, object`. For "USAID, a governmental agency in Washington, has built 14 clinics" the answer is USAID, built, clinics.
+
+- **The seven rules:** names, pronouns, *is* and *was*, passives without *by*, verbs without an object, present tense, helper verbs. Passives with *by* were there before.
+- **Skipping falls back in order:** nothing, then phrases like *of Peru*, then whatever stands between two commas or in brackets.
+- **Every use of a word is tried.** `words.py` gives the uses without looking at the sentence: *plans* is a noun or a verb, with the share of each from WordNet's counts.
+- **Each reading has a strength:** the share of its rarest word use. The strongest reading wins, and no word is used in two ways.
+
+## Result (`run/test.txt`, `run/test_tags.txt`)
+
+1,439 new Wikipedia sentences with 3,242 actions. The rules were written on other sentences and frozen in commit `e13e6d314` before this one run.
+
+| | From the words alone | Told each word's use |
+|---|---|---|
+| Of what they read, the same as spaCy | 72% of 1,682 | 83% of 1,503 |
+| Of the 1,311 actions within the seven rules, read the same | 65% | 69% |
+| Of all 3,242 actions, read the same | 37% | 39% |
+
+- *The same* means the same verb, subject and object.
+- **By hand:** Claude read 80 of the answers without seeing spaCy's, and 67 were right (`run/hand_read_80.json`). spaCy agreed with 63 of the 80. Nobody else has checked these.
+- **Strength helps only at the low end.** Below 0.3, 37% agree with spaCy. From 0.9, 81% do.
+- **The word's use is the biggest single cause of wrong readings.** *Fuel tanks* was read as fuel that tanks. Telling the parser each use takes away about 40% of the disagreements.
+- Other causes: a list as the subject (*T17, T15 and T16 were moved* gives T16), an adjective before a skipped word (*is an American multinational company* gives American), and *that* clauses.
+- **Speed:** about 1 second for the 1,439 sentences, on four CPU cores.
+
+## Limits
+
+- spaCy is the yardstick for the big numbers, and it makes mistakes too. In the *told* column it also gives the uses, so that column favors agreement.
+- Prepositional phrases are skipped, so a place or a time isn't reported.
+- A name such as *Santander Cycles MK* is taken from its capitals.
