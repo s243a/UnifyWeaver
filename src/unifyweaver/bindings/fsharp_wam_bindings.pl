@@ -615,27 +615,6 @@ let derefHeap (heap: Value list) (v: Value) : Value option =
         else None
     | _ -> Some v
 
-/// Bind an output register without advancing PC.
-/// Succeeds if register is unbound or already equals val.
-let bindOutput (reg: int) (value: Value) (s: WamState) : WamState option =
-    let regVal = if reg >= 0 && reg < s.WsRegs.Length then s.WsRegs.[reg] else Unbound -1
-    match regVal with
-    | Unbound -1 -> None
-    | v ->
-        let dv = derefVar s.WsBindings v
-        match dv with
-        | Unbound vid ->
-            let r = Array.copy s.WsRegs
-            r.[reg] <- value
-            Some { s with
-                     WsRegs     = r
-                     WsBindings = Map.add vid value s.WsBindings
-                     WsTrail    = { TrailVarId = vid
-                                    TrailOldVal = Map.tryFind vid s.WsBindings } :: s.WsTrail
-                     WsTrailLen = s.WsTrailLen + 1 }
-        | existing when existing = value -> Some s
-        | _ -> None
-
 // ============================================================================
 // ISO error-term constructors.  Mirror the Python/Elixir/C++ shapes:
 //   error(ErrorTerm, Context) where Context is an unbound var for v1.

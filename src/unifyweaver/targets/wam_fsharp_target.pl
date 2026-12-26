@@ -2834,24 +2834,13 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
             match mElem with
             | None -> None
             | Some elem_ ->
-                // Mirror Haskell semantics: if aReg is uninitialized (getReg
-                // = None), insert directly; if it dereferences to Unbound,
-                // also unify by binding; otherwise require structural
-                // equality. aReg can be a Y register, so write with putReg.
+                // An aReg that was never set takes the argument. Anything
+                // else is unified with it: the result may be bound, bound
+                // in part, or the same variable. aReg can be a Y register,
+                // so write with putReg.
                 match getReg aReg s with
-                | None ->
-                    let s0 = putReg aReg elem_ s
-                    Some { s0 with WsPC = s.WsPC + 1 }
-                | Some (Unbound vid) ->
-                    let s0 = putReg aReg elem_ s
-                    Some { s0 with
-                             WsPC       = s.WsPC + 1
-                             WsBindings = Map.add vid elem_ s.WsBindings
-                             WsTrail    = { TrailVarId = vid; TrailOldVal = Map.tryFind vid s.WsBindings } :: s.WsTrail
-                             WsTrailLen = s.WsTrailLen + 1 }
-                | Some existing when existing = elem_ ->
-                    Some { s with WsPC = s.WsPC + 1 }
-                | _ -> None
+                | None -> Some { putReg aReg elem_ s with WsPC = s.WsPC + 1 }
+                | Some existing -> unifyVal elem_ existing s
         | None -> None
     | Arg (_, _, _) -> None
 
@@ -2943,6 +2932,8 @@ and unifyTerms (a: Value) (b: Value) (s: WamState) : WamState option =
             WsTrail    = { TrailVarId = vid; TrailOldVal = Map.tryFind vid st.WsBindings } :: st.WsTrail
             WsTrailLen = st.WsTrailLen + 1 }
     match a, b with
+    // The same variable: binding it to itself would make derefVar loop.
+    | Unbound va, Unbound vb when va = vb -> Some s
     | Unbound vid, v -> Some (bindUnbound vid v s)
     | v, Unbound vid -> Some (bindUnbound vid v s)
     // [] equivalences.
@@ -2976,6 +2967,13 @@ and unifyTerms (a: Value) (b: Value) (s: WamState) : WamState option =
         go args1 args2 s
     | x, y when x = y -> Some s
     | _               -> None
+
+/// Unify the output register of a builtin with its result, without advancing
+/// PC. The register may be unbound, bound, or bound in part.
+and bindOutput (reg: int) (value: Value) (s: WamState) : WamState option =
+    match getReg reg s with
+    | None          -> None
+    | Some existing -> unifyTerms existing value s
 
 and flattenList (s: WamState) (v: Value) : Value list option =
     // Walk a list in either runtime encoding (VList xs OR a Str ''[|]''

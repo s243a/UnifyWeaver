@@ -460,6 +460,96 @@ let scenario_arg_specialized () =
     | None ->
         assertTrue "Arg: out-of-range N returns None" true
 
+    // The result register is unified with the argument. Variable 7 is in the
+    // term g(7, b), 8 in the result, and both ways to call arg/3 are run: the
+    // instruction, and the builtin with its position in A1.
+    let ways =
+        [ "Arg", 3, 4, Arg (1, 3, 4)
+          "Arg into Y1", 3, 201, Arg (1, 3, 201)
+          "arg/3", 2, 3, BuiltinCall ("arg/3", 3) ]
+    let term = Str ("f", [Str ("g", [Unbound 7; Atom "b"])])
+    for (name, tReg, resReg, instr) in ways do
+        let run (t: Value) (result: Value) (bindings: Map<int, Value>) =
+            let ctx = mkContext [| instr |] Map.empty
+            let regs = Array.create MaxRegs (Unbound -1)
+            regs.[1] <- Integer 1
+            regs.[tReg] <- t
+            let s0 = { mkEmptyState () with WsRegs = regs; WsBindings = bindings }
+            step ctx (putReg resReg result s0) instr
+        let get v (s: WamState) = derefVar s.WsBindings (Unbound v)
+        match run term (Str ("g", [Atom "a"; Unbound 8])) Map.empty with
+        | Some s ->
+            assertTrue (name + ": both sides partly bound are unified")
+                       (s.WsPC = 1 && get 7 s = Atom "a" && get 8 s = Atom "b")
+            assertTrue (name + ": both bindings are on the trail")
+                       (s.WsTrailLen = 2 && List.length s.WsTrail = 2)
+        | None ->
+            assertTrue (name + ": partly bound result should succeed") false
+        // The argument got its value after the term was built.
+        assertTrue (name + ": argument bound later matches")
+                   (match run (Str ("f", [Unbound 7])) (Atom "a") (Map.ofList [7, Atom "a"]) with
+                    | Some s -> s.WsPC = 1 && s.WsTrailLen = 0
+                    | None   -> false)
+        // The result is the argument's own variable. Bound to itself it would
+        // make derefVar loop, so look at the map and not through it.
+        assertTrue (name + ": own variable stays free")
+                   (match run (Str ("f", [Unbound 7])) (Unbound 7) Map.empty with
+                    | Some s -> s.WsPC = 1 && Map.isEmpty s.WsBindings
+                    | None   -> false)
+        assertTrue (name + ": mismatch fails")
+                   (Option.isNone (run term (Str ("g", [Atom "a"; Atom "c"])) Map.empty))
+
+// -- Scenario 10b: builtins that unify their result (bindOutput) -----------
+
+let scenario_builtin_output_unify () =
+    let start (args: Value list) =
+        let regs = Array.create MaxRegs (Unbound -1)
+        args |> List.iteri (fun i v -> regs.[i + 1] <- v)
+        { mkEmptyState () with WsRegs = regs }
+    let call name (s0: WamState) =
+        let instr = BuiltinCall (name, 3)
+        step (mkContext [| instr |] Map.empty) s0 instr
+    let get v (s: WamState) = derefVar s.WsBindings (Unbound v)
+    let noSelfTrail (s: WamState) =
+        List.length s.WsTrail = s.WsTrailLen
+        && s.WsBindings |> Map.forall (fun v value -> value <> Unbound v)
+
+    // select(X, [a, b, c], Rest), X = 7 and the variable in Rest = 8. All the
+    // answers by backtracking, in order. The first one comes from the builtin
+    // and the others from its choice point (SelectRetry).
+    let answers rest =
+        let rec redo (so: WamState option) acc =
+            match so with
+            | Some s when List.length acc < 10 ->
+                redo (backtrack s) ((get 7 s, get 8 s, s.WsPC, s.WsTrailLen, noSelfTrail s) :: acc)
+            | _ -> List.rev acc
+        redo (call "select/3" (start [Unbound 7; VList [Atom "a"; Atom "b"; Atom "c"]; rest])) []
+    // The rejected X = a leaves no binding and no trail entry behind.
+    assertTrue "select/3, Rest = [a, Y]: exactly (b, c) and (c, b)"
+               (answers (VList [Atom "a"; Unbound 8]) =
+                    [ Atom "b", Atom "c", 1, 2, true
+                      Atom "c", Atom "b", 1, 2, true ])
+    assertTrue "select/3, Rest = [Y, b]: only (c, a)"
+               (answers (VList [Unbound 8; Atom "b"]) = [ Atom "c", Atom "a", 1, 2, true ])
+    assertTrue "select/3, Rest = [Y, Y]: no answer"
+               (answers (VList [Unbound 8; Unbound 8]) = [])
+
+    // Two results that are the same variable: the second one is unified with
+    // the value that the first one just got.
+    assertTrue "functor(0, N, N): N = 0, PC advanced once"
+               (match call "functor/3" (start [Integer 0; Unbound 7; Unbound 7]) with
+                | Some s -> get 7 s = Integer 0 && s.WsPC = 1 && s.WsTrailLen = 1 && noSelfTrail s
+                | None   -> false)
+    let s0 = start [Str ("f", [Atom "a"]); Unbound 7; Unbound 7]
+    assertTrue "functor(f(a), N, N): fails, N stays free"
+               (Option.isNone (call "functor/3" s0)
+                && get 7 s0 = Unbound 7 && s0.WsRegs.[2] = Unbound 7 && s0.WsRegs.[3] = Unbound 7
+                && s0.WsTrailLen = 0)
+
+    // A result register that was never set still fails.
+    assertTrue "arg/3: unset result register fails"
+               (Option.isNone (call "arg/3" (start [Integer 1; Str ("f", [Atom "a"])])))
+
 // -- Scenario 11: NotMemberList (Phase-I) ----------------------------------
 
 let scenario_not_member_list () =
@@ -1030,6 +1120,7 @@ let main _argv =
     scenario_put_structure_dyn ()
     scenario_build_target_occupant ()
     scenario_arg_specialized ()
+    scenario_builtin_output_unify ()
     scenario_not_member_list ()
     scenario_not_member_const_atoms ()
     scenario_vset_family ()

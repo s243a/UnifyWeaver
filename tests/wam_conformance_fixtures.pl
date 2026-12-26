@@ -1150,7 +1150,6 @@ conformance_query(arg_live, 'arl_ok/1', [wrong], false).
 :- dynamic user:arp_open/1, user:arp_alias/2, user:arp_ok/1.
 user:arp_open(Y) :- T = f(g(a)), Z = g(X), arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = X-Z.
 user:arp_alias(V, Y) :- T = f(g(V)), Z = g(X), arg(1, T, Z), user:arl_k(V, W), Y = X-W.
-user:arp_ok(all) :- user:arp_ok(open), user:arp_ok(alias).
 user:arp_ok(open) :- user:arp_open(Y), Y == a-g(a).
 user:arp_ok(alias) :-
     findall(V-Y, user:arp_alias(V, Y), L), L = [V1-Y1, V2-Y2],
@@ -1161,8 +1160,79 @@ conformance_program(arg_part, [
     user:arl_clob/8, user:arl_use/8, user:arl_k/2,
     user:arp_open/1, user:arp_alias/2, user:arp_ok/1
 ]).
-conformance_query(arg_part, 'arp_ok/1', [all], true).
+conformance_query(arg_part, 'arp_ok/1', [open], true).
+conformance_query(arg_part, 'arp_ok/1', [alias], true).
 conformance_query(arg_part, 'arp_ok/1', [wrong], false).
+
+% ============================================================
+% arg_unify: arg/3 unifies its result with the argument, whatever either side
+% holds already. The variables get their values before or after the call. Each
+% shape is a query of its own, as in arg_live. arg_part has the partly bound
+% result over a call.
+%
+% nvar takes the position from a variable, which is the builtin and not the
+% instruction with a literal position.
+% ============================================================
+:- dynamic user:aru_two/1, user:aru_ok/1.
+user:aru_two(2).
+% The argument got its value after the term was built.
+user:aru_ok(late) :- T = f(V, b), V = a, Z = a, arg(1, T, Z), T == f(a, b).
+user:aru_ok(late_part) :- T = f(g(V), b), V = a, Z = g(a), arg(1, T, Z), T == f(g(a), b).
+% Two free variables become one.
+user:aru_ok(free) :- T = f(V, b), Z = W, arg(1, T, Z), var(W), W = a, V == a.
+% Both sides have a hole.
+user:aru_ok(both) :- T = f(g(a, Y), b), Z = g(X, c), arg(1, T, Z), X == a, Y == c.
+user:aru_ok(same) :- T = f(g(Y, Y), b), Z = g(X, c), arg(1, T, Z), X == c, Y == c.
+user:aru_ok(list) :- T = f([a|R], b), Z = [X, c], arg(1, T, Z), X == a, R = [Q], Q == c.
+user:aru_ok(tail) :- T = [a, b], Z = [X], arg(2, T, Z), X == b.
+user:aru_ok(nvar) :- user:aru_two(N), T = f(a, g(b, Y)), Z = g(X, c), arg(N, T, Z), X == b, Y == c.
+% A mismatch fails, and leaves nothing behind.
+user:aru_ok(undo) :- T = f(g(Y, b), c), ( Z = g(a, d), arg(1, T, Z) -> fail ; true ), var(Y).
+user:aru_ok(mismatch) :- T = f(g(a), b), Z = g(b), arg(1, T, Z).
+user:aru_ok(mismatch_same) :- T = f(g(Y, Y), b), Z = g(c, d), arg(1, T, Z).
+
+conformance_program(arg_unify, [user:aru_two/1, user:aru_ok/1]).
+conformance_query(arg_unify, 'aru_ok/1', [Shape], true) :-
+    member(Shape, [late, late_part, free, both, same, list, tail, nvar, undo]).
+conformance_query(arg_unify, 'aru_ok/1', [mismatch], false).
+conformance_query(arg_unify, 'aru_ok/1', [mismatch_same], false).
+
+% arg_self: the result is the argument's own variable, which must stay free.
+:- dynamic user:ars_ok/1.
+user:ars_ok(self) :- T = f(V, b), Z = V, arg(1, T, Z), var(V), V = a, Z == a.
+user:ars_ok(nvar_self) :- user:aru_two(N), T = f(a, V), Z = V, arg(N, T, Z), var(V), V = b, Z == b.
+user:ars_ok(wrong) :- T = f(V, b), Z = V, arg(1, T, Z), V = a, Z == b.
+
+conformance_program(arg_self, [user:aru_two/1, user:ars_ok/1]).
+conformance_query(arg_self, 'ars_ok/1', [self], true).
+conformance_query(arg_self, 'ars_ok/1', [nvar_self], true).
+conformance_query(arg_self, 'ars_ok/1', [wrong], false).
+
+% unify_self: a free variable unified with itself stays free. (F# bound it to
+% itself, and then looped.)
+:- dynamic user:uns_ok/1.
+user:uns_ok(alias) :- X = Y, X = Y, var(X), X = a, Y == a.
+user:uns_ok(term) :- T = f(X, b), T = f(X, b), var(X), X = a, T == f(a, b).
+user:uns_ok(wrong) :- X = Y, X = Y, X = a, Y == b.
+
+conformance_program(unify_self, [user:uns_ok/1]).
+conformance_query(unify_self, 'uns_ok/1', [alias], true).
+conformance_query(unify_self, 'uns_ok/1', [term], true).
+conformance_query(unify_self, 'uns_ok/1', [wrong], false).
+
+% output_unify: other builtins whose result is bound in part. Only the F# job
+% runs it: Python, Haskell, C, Elixir and WAT get some of these wrong.
+:- dynamic user:ouu_ok/1.
+user:ouu_ok(univ) :- T = f(a, b), L = [F, X, b], T =.. L, F == f, X == a.
+user:ouu_ok(append) :- L = [X, b], append([a], [b], L), X == a.
+user:ouu_ok(reverse) :- L = [X, a], reverse([a, b], L), X == b.
+user:ouu_ok(copy) :- S = f(a, _), C = f(X, b), copy_term(S, C), X == a.
+user:ouu_ok(mismatch) :- L = [_, c], append([a], [b], L).
+
+conformance_program(output_unify, [user:ouu_ok/1]).
+conformance_query(output_unify, 'ouu_ok/1', [Shape], true) :-
+    member(Shape, [univ, append, reverse, copy]).
+conformance_query(output_unify, 'ouu_ok/1', [mismatch], false).
 
 % ============================================================
 % build_term: a term built in an argument register that still holds a head
