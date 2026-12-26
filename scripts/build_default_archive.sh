@@ -175,7 +175,14 @@ tar -tzf "$OUT" | sed -n '1,20p' || true
 if [[ "$MODE" == "filtered" ]]; then
   echo "Selected targets:"
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ", ", ".join(d["selected_targets"]))' "$JSON_OUT"
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); a=d.get("auto_included_dependencies") or {};
-print("Auto-included deps:" if a else "Auto-included deps: (none)");
-[print(f"  {k} -> {\", \".join(v)}") for k,v in sorted(a.items())]' "$JSON_OUT"
+  python3 - "$JSON_OUT" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1])).get("auto_included_dependencies") or {}
+if not a:
+    print("Auto-included deps: (none)")
+else:
+    print("Auto-included deps:")
+    for k, v in sorted(a.items()):
+        print(f"  {k} -> {', '.join(v)}")
+PY
 fi

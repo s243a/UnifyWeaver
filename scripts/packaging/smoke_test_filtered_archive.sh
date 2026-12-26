@@ -95,10 +95,15 @@ if (
   expect_exit 0 env UW_ARCHIVE_INCLUDE=wat "$BUILD" --dry-run || exit 1
   must_grep "$OUT" -q '"wat"'
   must_grep "$OUT" -q '"llvm"'
-  # CLI wins over env
+  # CLI wins over env (selected_targets must be bash-only, not wat)
   expect_exit 0 env UW_ARCHIVE_INCLUDE=wat "$BUILD" --dry-run --include bash || exit 1
-  must_grep "$OUT" -q '"bash"'
-  must_not_grep "$OUT" -q '"wat"'
+  python3 - "$OUT" <<'PY' || exit 1
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["requested_include"] == ["bash"], d
+assert d["selected_targets"] == ["bash"], d
+assert "wat" not in d["selected_targets"]
+PY
   # Exclude via env
   expect_exit 1 env UW_ARCHIVE_INCLUDE=wat UW_ARCHIVE_EXCLUDE=llvm \
     "$BUILD" --dry-run || exit 1
