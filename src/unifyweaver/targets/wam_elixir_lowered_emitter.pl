@@ -965,12 +965,18 @@ generate_one_segment(Labels, Suffix, AllSegments, Name-Instrs, ThisSegCodes) :-
 %  An else-arm whose last opcode is `call` falls through to the
 %  continuation label; without the jump the post-call continuation
 %  is an empty function and `run/1` returns nil.
+%
+%  An empty segment falls through too. It is a label with another label
+%  right after it: the end of an if-then-else or a disjunction that is the
+%  last goal of an else-arm or a right arm, where the outer one ends too.
+%  An empty segment at the very end has nothing to go on to. The compiler
+%  never writes one, so it is an error here and not a `nil` at run time.
 maybe_add_fallthrough(Name, Instrs, AllSegments, Instrs1) :-
-    (   Instrs \= [],
-        last(Instrs, _-LastInstr),
-        \+ is_terminal_instr(LastInstr),
+    (   \+ ( last(Instrs, _-LastInstr), is_terminal_instr(LastInstr) ),
         next_segment_label(Name, AllSegments, NextLabel)
     ->  append(Instrs, [fallthrough-jump(NextLabel)], Instrs1)
+    ;   Instrs == []
+    ->  throw(error(wam_elixir_label_without_code(Name), maybe_add_fallthrough/4))
     ;   Instrs1 = Instrs
     ).
 

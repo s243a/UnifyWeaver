@@ -903,6 +903,44 @@ conformance_program(cond_cut_all, [user:cor_or/2, user:cor_ok/1]).
 conformance_query(cond_cut_all, 'cor_ok/1', [all], true).
 conformance_query(cond_cut_all, 'cor_ok/1', [wrong], false).
 
+% An if-then-else, a disjunction or a negation as the last goal of an else-arm
+% or a right arm ends where the one around it ends: two labels with nothing
+% between them. An `else if` is the common case.
+:- dynamic user:nen_p/1, user:nen_q/2, user:nen_chain/2, user:nen_or/1, user:nen_neg/2,
+           user:nen_once/2, user:nen_call/2, user:nen_deep/2, user:nen_ok/1.
+user:nen_p(1).
+user:nen_p(2).
+user:nen_p(3).
+user:nen_q(1, a).
+user:nen_q(2, b).
+user:nen_q(3, c).
+user:nen_chain(X, Y) :- ( X =:= 1 -> Y = a ; X =:= 2 -> Y = b ; Y = c ).
+user:nen_or(Y) :- ( X = 1 ; X = 2 ; X = 3 ), user:nen_q(X, Y).
+user:nen_neg(X, Y) :- ( X > 1 -> Y = big ; Y = small, \+ X = 5 ).
+user:nen_once(X, Y) :- ( X > 5 -> Y = none ; once(user:nen_q(_, Y)) ).
+user:nen_call(X, Y) :- ( X > 2 -> Y = c ; ( X > 1 -> user:nen_q(X, Y) ; user:nen_q(_, Y) ) ).
+user:nen_deep(X, Y) :-
+    ( X > 3 -> Y = 3 ; ( X > 2 -> Y = 2 ; ( X > 1 -> Y = 1 ; ( user:nen_p(Y) ; Y = 0 ) ) ) ).
+
+user:nen_ok(all) :-
+    user:nen_chain(1, Y1), Y1 == a, user:nen_chain(2, Y2), Y2 == b, user:nen_chain(3, Y3), Y3 == c,
+    user:nen_or(Y4), Y4 == c, user:nen_neg(1, Y5), Y5 == small, user:nen_once(1, Y6), Y6 == a,
+    user:nen_call(1, Y7), Y7 == c, user:nen_call(2, Y8), Y8 == b, user:nen_deep(1, Y9), Y9 == 0.
+user:nen_ok(wrong) :- user:nen_chain(2, Y), Y \== b.
+user:nen_ok(wrong) :- user:nen_chain(3, Y), Y \== c.
+user:nen_ok(wrong) :- user:nen_or(Y), Y == d.
+user:nen_ok(wrong) :- user:nen_neg(1, Y), Y \== small.
+user:nen_ok(wrong) :- user:nen_once(1, Y), Y \== a.
+user:nen_ok(wrong) :- user:nen_call(2, Y), Y \== b.
+user:nen_ok(wrong) :- user:nen_deep(3, Y), Y \== 2.
+
+conformance_program(nested_end, [
+    user:nen_p/1, user:nen_q/2, user:nen_chain/2, user:nen_or/1, user:nen_neg/2,
+    user:nen_once/2, user:nen_call/2, user:nen_deep/2, user:nen_ok/1
+]).
+conformance_query(nested_end, 'nen_ok/1', [all], true).
+conformance_query(nested_end, 'nen_ok/1', [wrong], false).
+
 % A cut anywhere in a clause body, a branch included (unlike one in a
 % condition), is the clause's: it stops the predicate's later clauses and the
 % goals before it, and nothing of the caller's.
@@ -991,7 +1029,8 @@ conformance_query(cut_caller, 'clr_ok/1', [wrong], false).
 % only. The legacy cut_ite mode compiles \+ G with the clause's cut, so a
 % failing negation there also stops the goals before it and the next clause.
 :- dynamic user:clg_p/1, user:clg_next/1, user:clg_before/1, user:clg_multi/1,
-           user:clg_both/1, user:clg_once/1, user:clg_ite/2, user:clg_cut/2, user:clg_ok/1.
+           user:clg_both/1, user:clg_once/1, user:clg_ite/2, user:clg_cut/2, user:clg_in_neg/1,
+           user:clg_in_cond/2, user:clg_ok/1.
 user:clg_p(1).
 user:clg_p(2).
 user:clg_next(a) :- \+ user:clg_p(1).
@@ -1005,11 +1044,15 @@ user:clg_once(X) :- user:clg_p(X), once(user:clg_p(_)).
 user:clg_ite(X, Y) :- user:clg_p(X), ( user:clg_p(Z), Z > 1 -> Y = Z ; Y = 0 ).
 user:clg_cut(X, Y) :- \+ user:clg_p(X), !, Y = no.
 user:clg_cut(_, yes).
+% The negated goal or the condition is a disjunction inside a disjunction.
+user:clg_in_neg(X) :- ( user:clg_p(X) ; X = 3 ), \+ ( X = 1 ; X = 2 ; X = 5 ).
+user:clg_in_cond(X, Y) :- user:clg_p(X), ( ( X = 7 ; ( X = 1 ; X = 8 ) ) -> Y = in ; Y = out ).
 
 user:clg_ok(all) :-
     user:clg_next(Y1), Y1 == b, user:clg_before(Y2), Y2 == 2, user:clg_multi(Y3), Y3 == 2,
     user:clg_both(Y4), Y4 == 2, user:clg_once(Y5), Y5 == 2, user:clg_ite(X6, Y6), X6 == 2, Y6 == 2,
-    user:clg_cut(1, Y7), Y7 == yes, user:clg_cut(5, Y8), Y8 == no.
+    user:clg_cut(1, Y7), Y7 == yes, user:clg_cut(5, Y8), Y8 == no,
+    user:clg_in_neg(Y9), Y9 == 3, user:clg_in_cond(X10, Y10), X10 == 2, Y10 == out.
 user:clg_ok(wrong) :- user:clg_next(Y), Y == a.
 user:clg_ok(wrong) :- user:clg_before(Y), Y == 1.
 user:clg_ok(wrong) :- user:clg_multi(Y), Y == 1.
@@ -1017,10 +1060,13 @@ user:clg_ok(wrong) :- user:clg_both(Y), Y \== 2.
 user:clg_ok(wrong) :- user:clg_ite(_, Y), Y \== 2.
 user:clg_ok(wrong) :- user:clg_cut(1, Y), Y == no.
 user:clg_ok(wrong) :- user:clg_cut(5, Y), Y == yes.
+user:clg_ok(wrong) :- user:clg_in_neg(X), X \== 3.
+user:clg_ok(wrong) :- user:clg_in_cond(1, Y), Y \== in.
 
 conformance_program(goal_cut, [
     user:clg_p/1, user:clg_next/1, user:clg_before/1, user:clg_multi/1, user:clg_both/1,
-    user:clg_once/1, user:clg_ite/2, user:clg_cut/2, user:clg_ok/1
+    user:clg_once/1, user:clg_ite/2, user:clg_cut/2, user:clg_in_neg/1,
+    user:clg_in_cond/2, user:clg_ok/1
 ]).
 conformance_query(goal_cut, 'clg_ok/1', [all], true).
 conformance_query(goal_cut, 'clg_ok/1', [wrong], false).
