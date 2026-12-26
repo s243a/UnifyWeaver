@@ -72,7 +72,7 @@
 {"query": "218", "sentence": "212eddd3-5ff8-4fa6-8faf-3ac2170a0d9f#17", "label": "not judged", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.7130299806594849}
 {"query": "218", "sentence": "69be9fc6-962d-4289-8dcc-7db9d4f140f8#19", "label": "not judged", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.7099000215530396}
 {"query": "243", "sentence": "3b5ad2a7-fd11-4b6f-b261-561e013569b7#3", "label": "no", "one_rule": "mismatch", "answer": "mismatch", "why": "other_way_round(source)", "cosine": 0.7692899703979492}
-{"query": "243", "sentence": "0688294f-956d-4421-9b0d-167d58ae0ef9#12", "label": "no", "one_rule": "unknown", "answer": "partial", "why": "other_side_not_stated", "cosine": 0.7630299925804138}
+{"query": "243", "sentence": "0688294f-956d-4421-9b0d-167d58ae0ef9#12", "label": "no", "one_rule": "unknown", "answer": "partial", "why": "assumed(automaker)", "cosine": 0.7630299925804138}
 {"query": "243", "sentence": "6ced9253-afad-484e-866c-0e77854031d4#8", "label": "yes", "one_rule": "match", "answer": "partial", "why": "other_kind(carmakers)", "cosine": 0.7457200288772583}
 {"query": "243", "sentence": "2653689f-b615-4122-a88b-8ccdef7a2d63#0", "label": "no", "one_rule": "unknown", "answer": "unknown", "why": "no_rule_connects_them", "cosine": 0.7164300084114075}
 {"query": "243", "sentence": "4eb7f83d-2465-451a-ba8b-9f6ff84444a2#48", "label": "unsure", "one_rule": "unknown", "answer": "mismatch", "why": "other_way_round(agent)", "cosine": 0.7076399922370911}
