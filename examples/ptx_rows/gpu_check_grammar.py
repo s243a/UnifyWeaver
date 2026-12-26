@@ -353,76 +353,94 @@ def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def no_memory(e) -> str:
+    return "out of GPU memory: " + " ".join(str(e).split())[:200]
+
+
+def card_checks(chart, work, which, dev, report) -> None:
+    """Loads the kernel, notes what that took, and repeats checks 3 and 4."""
+    if dev.type != "cuda":
+        return
+
+    def host_mib():
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+
+    torch.zeros(1, device=dev)
+    sync(dev)
+    before, used = host_mib(), in_use(dev)
+    t0 = time.perf_counter()
+    kernel = chart._op._kernel(dev)
+    report["cold_load_s"] = round(time.perf_counter() - t0, 3)
+    report["host_peak_mib"] = {"before": round(before), "after": round(host_mib())}
+    attr = kernel.cu.CUfunction_attribute
+    for name, a in (("registers", attr.CU_FUNC_ATTRIBUTE_NUM_REGS),
+                    ("local_bytes_per_thread", attr.CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES)):
+        report[name] = int(kernel._check(kernel.cu.cuFuncGetAttribute(a, kernel.fn)))
+    edges(chart, work["edge"], work[f"want_{which}"], dev)
+    if "pattern" in chart.names:
+        two_launches(chart, work["mix"], [work[f"parses_{i}"] for i in range(4)], dev)
+    report["card_mib_after_checks"] = round((in_use(dev) - used) / 2 ** 20)
+
+
+def time_batch(chart, rows, dev, cell) -> None:
+    """The times of one batch, written into ``cell``."""
+    op = chart._op
+    rounds, warm = (ROUNDS, 1.0) if dev.type == "cuda" else (1, 0.0)
+    host = torch.from_numpy(rows)
+    x = host.to(dev)
+    out = op(x)[0]
+    steps = {"op": (device_ms, lambda: op(x))}
+    if dev.type == "cuda":
+        xf, raw = x.to(torch.float32), Raw(chart, dev, most=len(rows))
+        steps["kernel"] = (device_ms, lambda: raw.launch(xf))
+    steps.update({
+        "upload": (host_ms, lambda: host.to(dev)),
+        "download": (host_ms, lambda: out.cpu()),
+        "host to host": (host_ms, lambda: op(host.to(dev))[0].cpu()),
+    })
+    if "pattern" in chart.names:
+        cell["further_parses"] = int((out[:, 2] - 1).clamp(min=0).sum())
+        if cell["further_parses"] > MOST_PARSES:
+            cell["stopped"] = f"every parse not launched: over {MOST_PARSES} further ones"
+        else:
+            steps["every parse, on the device"] = (host_ms, lambda: chart.enumerate(x))
+            steps["every parse, host to host"] = (
+                host_ms, lambda: [t.cpu() for t in chart.enumerate(host.to(dev))])
+    cell["ms"] = median_of(steps, dev, rounds, warm)
+
+
 def child(args) -> int:
     dev = torch.device(args.device)
     work = np.load(args.work)
     chart = G.GrammarChart(json.loads(Path(args.export).read_text()))
     level = None if args.level == "default" else int(args.level)
-    op = chart._op = RowPredicateOp(chart.export, jit_opt_level=level)
-    rounds, warm = (ROUNDS, 1.0) if dev.type == "cuda" else (1, 0.0)
-    report = {"level": args.level, "ops": len(chart.export["case"]["ops"]),
+    chart._op = RowPredicateOp(chart.export, jit_opt_level=level)
+    report = {"level": args.level, "answers_checked": False, "batches": {},
+              "ops": len(chart.export["case"]["ops"]),
               "ptx_bytes": len(chart.ptx), "ptx_sha256": sha(chart.ptx),
               "case_sha256": sha(json.dumps(chart.export["case"], sort_keys=True))}
-
-    def host_mib():
-        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
-
-    if dev.type == "cuda":
-        torch.zeros(1, device=dev)
-        sync(dev)
-        before, used = host_mib(), in_use(dev)
-        t0 = time.perf_counter()
-        kernel = op._kernel(dev)
-        report["cold_load_s"] = round(time.perf_counter() - t0, 3)
-        report["host_peak_mib"] = {"before": round(before), "after": round(host_mib())}
-        attr = kernel.cu.CUfunction_attribute
-        for name, a in (("registers", attr.CU_FUNC_ATTRIBUTE_NUM_REGS),
-                        ("local_bytes_per_thread", attr.CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES)):
-            report[name] = int(kernel._check(kernel.cu.cuFuncGetAttribute(a, kernel.fn)))
-        edges(chart, work["edge"], work[f"want_{args.which}"], dev)
-        if "pattern" in chart.names:
-            two_launches(chart, work["mix"], [work[f"parses_{i}"] for i in range(4)], dev)
-        report["card_mib_after_checks"] = round((in_use(dev) - used) / 2 ** 20)
+    try:
+        card_checks(chart, work, args.which, dev, report)
+    except torch.cuda.OutOfMemoryError as e:             # any other error still fails
+        print(json.dumps(dict(report, stopped=no_memory(e))))
+        return 0
+    report["answers_checked"] = True
     print(CHECKED, flush=True)                   # the parent sees this even if it stops us
-    report["batches"] = {}
     for name in (("mix", "ambiguous") if "pattern" in chart.names else ("mix",)):
         pool = work[name]
         for n in args.batches:
             if name == "ambiguous" and n != sorted(args.batches)[len(args.batches) // 2]:
                 continue
-            rows = np.resize(pool, (n, pool.shape[1]))
-            host = torch.from_numpy(rows)
-            x = host.to(dev)
-            out = op(x)[0]
-            steps = {"op": (device_ms, lambda: op(x))}
-            if dev.type == "cuda":
-                xf, raw = x.to(torch.float32), Raw(chart, dev, most=n)
-                steps["kernel"] = (device_ms, lambda: raw.launch(xf))
-            steps.update({
-                "upload": (host_ms, lambda: host.to(dev)),
-                "download": (host_ms, lambda: out.cpu()),
-                "host to host": (host_ms, lambda: op(host.to(dev))[0].cpu()),
-            })
-            cell = {}
-            if "pattern" in chart.names:
-                cell["further_parses"] = int((out[:, 2] - 1).clamp(min=0).sum())
-            if cell.get("further_parses", 0) > MOST_PARSES:
-                cell["stopped"] = f"every parse not launched: over {MOST_PARSES} further ones"
-            elif "pattern" in chart.names:
-                steps["every parse, on the device"] = (host_ms, lambda: chart.enumerate(x))
-                steps["every parse, host to host"] = (
-                    host_ms, lambda: [t.cpu() for t in chart.enumerate(host.to(dev))])
+            cell = report["batches"][f"{name} {n}"] = {"ms": {}}
             if dev.type == "cuda":
                 torch.cuda.reset_peak_memory_stats(dev)
             try:
-                cell["ms"] = median_of(steps, dev, rounds, warm)
+                time_batch(chart, np.resize(pool, (n, pool.shape[1])), dev, cell)
             except torch.cuda.OutOfMemoryError as e:
-                cell.update(ms={}, stopped=str(e)[:200])
+                cell["stopped"] = no_memory(e)
             if dev.type == "cuda":
                 cell["torch_peak_mib"] = round(torch.cuda.max_memory_allocated(dev) / 2 ** 20, 1)
                 cell["card_mib_in_use"] = round(in_use(dev) / 2 ** 20)
-            report["batches"][f"{name} {n}"] = cell
-            x = xf = raw = out = steps = None
     print(json.dumps(report))
     return 0
 
@@ -450,8 +468,12 @@ def costs(charts, work_file, out, dev, batches):
                 continue
             need(done.returncode == 0,
                  f"{which}, JIT level {level}: {(done.stderr or done.stdout)[-1500:]}")
-            r = dict(json.loads(done.stdout.splitlines()[-1]), kernel=which, answers_checked=True)
+            r = dict(json.loads(done.stdout.splitlines()[-1]), kernel=which)
             report.append(r)
+            if "stopped" in r:
+                print(f"  {which}, JIT level {level}: stopped, {r['stopped']}; answers not checked",
+                      flush=True)
+                continue
             print(f"  {which}, JIT level {level}: {r['ops']} ops"
                   + ("" if dev.type != "cuda" else
                      f", cold load {r['cold_load_s']} s, host peak "
@@ -580,6 +602,9 @@ def main() -> int:
         receipt["costs_verdict"] = "INCOMPLETE" if stopped else "COMPLETE"
         if not all(r["answers_checked"] for r in receipt["costs"]):
             receipt["answers_verdict"] = "INCOMPLETE"
+    except torch.cuda.OutOfMemoryError as e:             # before every answer was compared
+        receipt.update(answers_verdict="INCOMPLETE", stopped=no_memory(e))
+        print(f"STOPPED {receipt['stopped']}")
     except (Wrong, ValueError, RuntimeError) as e:
         receipt["failure"] = str(e)
         print(f"FAIL {e}")

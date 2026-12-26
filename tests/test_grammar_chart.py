@@ -24,8 +24,11 @@ No GPU here: ``examples/ptx_rows/gpu_check_grammar.py`` repeats the
 comparison on one.
 """
 
+import argparse
 import concurrent.futures as cf
+import contextlib
 import copy
+import io
 import json
 import os
 import random
@@ -36,6 +39,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -611,6 +615,50 @@ class GrammarChartTests(unittest.TestCase):
         mistake.update({"in": "out", "by": 1})
         with self.assertRaises(C.Wrong):
             C.same(raw(rows)[0], want, "one more")
+
+    @unittest.skipIf(torch is None, "needs torch")
+    def test_the_gpu_check_tells_no_memory_from_a_wrong_answer(self):
+        """Out of memory before or after a process's own checks, and other errors."""
+        sys.path.insert(0, str(ROOT / "examples" / "ptx_rows"))
+        import gpu_check_grammar as C
+
+        charts = {"counts and parse K": self.chart}
+        memory = torch.cuda.OutOfMemoryError("CUDA out of memory.\nTried to allocate 2 GiB")
+
+        def costs(**broken):
+            """C.costs, with its process run here and one of its steps failing."""
+            def run(cmd, **_):
+                args = argparse.Namespace(**{k: cmd[cmd.index("--" + k) + 1] for k in
+                                             ("which", "level", "device", "work", "export")},
+                                          batches=[2, 3])
+                printed = io.StringIO()
+                with contextlib.redirect_stdout(printed):
+                    try:
+                        code, err = C.child(args), ""
+                    except RuntimeError as e:
+                        code, err = 1, str(e)
+                return subprocess.CompletedProcess(cmd, code, printed.getvalue(), err)
+
+            with tempfile.TemporaryDirectory() as tmp:
+                np.savez(Path(tmp) / "work.npz", mix=self.some_rows(3), ambiguous=self.some_rows(3))
+                with mock.patch.object(C.subprocess, "run", run), \
+                        mock.patch.multiple(C, **broken), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    return C.costs(charts, Path(tmp) / "work.npz", Path(tmp),
+                                   torch.device("cpu"), (2, 3))[0]
+
+        before = costs(card_checks=mock.Mock(side_effect=memory))
+        self.assertFalse(before["answers_checked"])
+        self.assertIn("out of GPU memory", before["stopped"])
+        after = costs(time_batch=mock.Mock(side_effect=memory))
+        self.assertTrue(after["answers_checked"])
+        self.assertNotIn("stopped", after)
+        self.assertTrue(after["batches"])
+        for cell in after["batches"].values():
+            self.assertIn("out of GPU memory", cell["stopped"])
+        for step in ("card_checks", "time_batch"):
+            with self.assertRaisesRegex(C.Wrong, "something else"):
+                costs(**{step: mock.Mock(side_effect=RuntimeError("something else"))})
 
     @unittest.skipIf(torch is None, "needs torch")
     def test_every_parse_or_an_error(self):
