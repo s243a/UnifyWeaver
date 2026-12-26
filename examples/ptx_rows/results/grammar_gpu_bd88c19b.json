@@ -1,0 +1,949 @@
+{
+ "answers_verdict": "PASS",
+ "costs_verdict": "COMPLETE",
+ "device": "NVIDIA GeForce GTX 1660 SUPER",
+ "torch": "2.13.0+cu130",
+ "cuda": "13.0",
+ "commit": "bd88c19b76faf93a4278a8d342f6d52492364bdc",
+ "changed_files": "",
+ "checks": {
+  "edge_rows": 7200,
+  "further_parses": 841
+ },
+ "driver": "591.74",
+ "answers": {
+  "fixtures": {
+   "sentences": 102,
+   "parses": 51,
+   "swi_seconds": 0.018352000000000118,
+   "statuses": {
+    "complete": 40,
+    "incomplete(length)": 3,
+    "malformed": 4,
+    "no_parse": 24,
+    "oov(quickly)": 1,
+    "unsupported(purpose_without_motion)": 1,
+    "unsupported(relative_clause)": 2,
+    "unsupported(too_many_adjectives)": 3,
+    "unsupported(with_phrase)": 2,
+    "oov(?)": 1,
+    "unsupported(coordination)": 3,
+    "unsupported(purpose_without_destination)": 1,
+    "unsupported(second_sentence)": 2,
+    "oov(didn't)": 1,
+    "oov(nurse)": 1,
+    "unsupported(negation)": 1,
+    "unsupported(second_destination)": 1,
+    "oov(zebra)": 1,
+    "unsupported(agentless_passive)": 1,
+    "unsupported(second_purpose)": 1,
+    "incomplete(cap)": 3,
+    "oov(yak)": 1,
+    "invalid_candidate": 4
+   }
+  },
+  "brute force": {
+   "sentences": 42214,
+   "parses": 2266,
+   "swi_seconds": 6.1657151,
+   "statuses": {
+    "complete": 1606,
+    "no_parse": 39561,
+    "unsupported(agentless_passive)": 52,
+    "unsupported(coordination)": 55,
+    "unsupported(negation)": 108,
+    "unsupported(purpose_without_destination)": 142,
+    "unsupported(purpose_without_motion)": 90,
+    "unsupported(relative_clause)": 84,
+    "unsupported(second_destination)": 123,
+    "unsupported(second_purpose)": 49,
+    "unsupported(second_sentence)": 121,
+    "unsupported(too_many_adjectives)": 102,
+    "unsupported(with_phrase)": 121
+   }
+  },
+  "shapes and splices": {
+   "sentences": 25319,
+   "parses": 1469,
+   "swi_seconds": 6.242646599999999,
+   "statuses": {
+    "complete": 1157,
+    "no_parse": 12023,
+    "unsupported(agentless_passive)": 30,
+    "unsupported(coordination)": 4649,
+    "unsupported(negation)": 75,
+    "unsupported(purpose_without_destination)": 148,
+    "unsupported(purpose_without_motion)": 407,
+    "unsupported(relative_clause)": 2567,
+    "unsupported(second_destination)": 334,
+    "unsupported(second_purpose)": 325,
+    "unsupported(second_sentence)": 425,
+    "unsupported(too_many_adjectives)": 1832,
+    "unsupported(with_phrase)": 1347
+   }
+  },
+  "words with several numbers": {
+   "sentences": 12960,
+   "parses": 3946,
+   "swi_seconds": 4.580080499999999,
+   "statuses": {
+    "complete": 939,
+    "incomplete(cap)": 24,
+    "no_parse": 8931,
+    "unsupported(agentless_passive)": 84,
+    "unsupported(coordination)": 1083,
+    "unsupported(negation)": 72,
+    "unsupported(purpose_without_destination)": 95,
+    "unsupported(purpose_without_motion)": 126,
+    "unsupported(relative_clause)": 629,
+    "unsupported(second_destination)": 151,
+    "unsupported(second_purpose)": 66,
+    "unsupported(second_sentence)": 156,
+    "unsupported(too_many_adjectives)": 234,
+    "unsupported(with_phrase)": 370
+   }
+  },
+  "one word away": {
+   "sentences": 43107,
+   "parses": 142,
+   "swi_seconds": 14.487839999999998,
+   "statuses": {
+    "complete": 87,
+    "no_parse": 37917,
+    "oov(nosuchword)": 805,
+    "unsupported(coordination)": 1768,
+    "unsupported(negation)": 4,
+    "unsupported(purpose_without_destination)": 14,
+    "unsupported(purpose_without_motion)": 96,
+    "unsupported(relative_clause)": 887,
+    "unsupported(second_destination)": 89,
+    "unsupported(second_purpose)": 128,
+    "unsupported(second_sentence)": 323,
+    "unsupported(too_many_adjectives)": 580,
+    "unsupported(with_phrase)": 409
+   }
+  },
+  "words with four classes": {
+   "sentences": 20000,
+   "parses": 4630,
+   "swi_seconds": 11.5642731,
+   "statuses": {
+    "complete": 1846,
+    "no_parse": 17150,
+    "unsupported(purpose_without_destination)": 129,
+    "unsupported(purpose_without_motion)": 92,
+    "unsupported(second_destination)": 220,
+    "unsupported(second_purpose)": 17,
+    "unsupported(too_many_adjectives)": 545,
+    "unsupported(agentless_passive)": 1
+   }
+  },
+  "words that stop a sentence": {
+   "sentences": 3000,
+   "parses": 283,
+   "swi_seconds": 0.4789725,
+   "statuses": {
+    "complete": 229,
+    "incomplete(cap)": 321,
+    "incomplete(length)": 176,
+    "invalid_candidate": 1054,
+    "no_parse": 645,
+    "oov(zebra)": 356,
+    "unsupported(agentless_passive)": 11,
+    "unsupported(coordination)": 16,
+    "unsupported(negation)": 24,
+    "unsupported(purpose_without_destination)": 25,
+    "unsupported(purpose_without_motion)": 19,
+    "unsupported(relative_clause)": 17,
+    "unsupported(second_destination)": 32,
+    "unsupported(second_purpose)": 12,
+    "unsupported(second_sentence)": 21,
+    "unsupported(too_many_adjectives)": 17,
+    "unsupported(with_phrase)": 25
+   }
+  }
+ },
+ "swi": {
+  "sentences": 67533,
+  "parse_cpu_s": 12.408361699999999,
+  "encode_s": 4.793698103050701
+ },
+ "batches_are_made_of": {
+  "mix": "the sentences of the ordinary word table in random order, repeated or cut to the size",
+  "ambiguous": "those with more than one parse",
+  "sentences": 67533,
+  "ambiguous_sentences": 685,
+  "parses": 3735,
+  "most_parses": 4,
+  "statuses": {
+   "complete": 2763,
+   "unsupported": 13186,
+   "no_parse": 51584
+  },
+  "lengths": {
+   "0": 1,
+   "1": 323,
+   "2": 600,
+   "3": 1637,
+   "4": 7707,
+   "5": 32300,
+   "6": 1290,
+   "7": 1611,
+   "8": 1887,
+   "9": 2196,
+   "10": 2386,
+   "11": 2464,
+   "12": 2414,
+   "13": 2399,
+   "14": 2453,
+   "15": 2639,
+   "16": 3226
+  }
+ },
+ "costs": [
+  {
+   "level": "default",
+   "ops": 3811,
+   "ptx_bytes": 900544,
+   "ptx_sha256": "76cd1bcd82b4c71cb15cf011d15c0e7d8df03dc18155807143ab0350b789575e",
+   "case_sha256": "315cc809af2b9ccf5c1a0adf9f47c4577a4cb3c710b8a2e9bb1e12dbc8be8054",
+   "cold_load_s": 4.198,
+   "host_peak_mib": {
+    "before": 1302,
+    "after": 1302
+   },
+   "registers": 255,
+   "local_bytes_per_thread": 3328,
+   "card_mib_after_checks": 52,
+   "batches": {
+    "mix 1": {
+     "ms": {
+      "op": [
+       1.6383,
+       1.5667,
+       1.771
+      ],
+      "kernel": [
+       0.1086,
+       0.1058,
+       0.1214
+      ],
+      "upload": [
+       0.0659,
+       0.0596,
+       0.0882
+      ],
+      "download": [
+       0.0631,
+       0.0601,
+       0.0781
+      ],
+      "host to host": [
+       2.0252,
+       1.9969,
+       2.1998
+      ]
+     },
+     "torch_peak_mib": 0.0,
+     "card_mib_in_use": 1074
+    },
+    "mix 1024": {
+     "ms": {
+      "op": [
+       1.7452,
+       1.7163,
+       1.9108
+      ],
+      "kernel": [
+       0.2024,
+       0.185,
+       0.2377
+      ],
+      "upload": [
+       0.0923,
+       0.0753,
+       0.1037
+      ],
+      "download": [
+       0.0693,
+       0.0633,
+       0.0716
+      ],
+      "host to host": [
+       2.1656,
+       2.0909,
+       2.2207
+      ]
+     },
+     "torch_peak_mib": 0.7,
+     "card_mib_in_use": 1074
+    },
+    "mix 16384": {
+     "ms": {
+      "op": [
+       2.3284,
+       2.2936,
+       2.5313
+      ],
+      "kernel": [
+       0.8333,
+       0.81,
+       0.8389
+      ],
+      "upload": [
+       0.3415,
+       0.3347,
+       0.4079
+      ],
+      "download": [
+       0.113,
+       0.1097,
+       0.1228
+      ],
+      "host to host": [
+       3.0471,
+       3.0067,
+       3.2076
+      ]
+     },
+     "torch_peak_mib": 11.5,
+     "card_mib_in_use": 1094
+    },
+    "mix 262144": {
+     "ms": {
+      "op": [
+       17.4222,
+       17.3899,
+       17.4434
+      ],
+      "kernel": [
+       12.5303,
+       12.5238,
+       18.3909
+      ],
+      "upload": [
+       5.7067,
+       5.3034,
+       5.9022
+      ],
+      "download": [
+       0.8318,
+       0.8096,
+       0.9425
+      ],
+      "host to host": [
+       23.9829,
+       23.7357,
+       26.9524
+      ]
+     },
+     "torch_peak_mib": 184.0,
+     "card_mib_in_use": 1278
+    }
+   },
+   "kernel": "counts only",
+   "answers_checked": true
+  },
+  {
+   "level": "1",
+   "ops": 3811,
+   "ptx_bytes": 900544,
+   "ptx_sha256": "76cd1bcd82b4c71cb15cf011d15c0e7d8df03dc18155807143ab0350b789575e",
+   "case_sha256": "315cc809af2b9ccf5c1a0adf9f47c4577a4cb3c710b8a2e9bb1e12dbc8be8054",
+   "cold_load_s": 2.129,
+   "host_peak_mib": {
+    "before": 1302,
+    "after": 1302
+   },
+   "registers": 255,
+   "local_bytes_per_thread": 2864,
+   "card_mib_after_checks": 42,
+   "batches": {
+    "mix 1": {
+     "ms": {
+      "op": [
+       1.6481,
+       1.605,
+       1.6743
+      ],
+      "kernel": [
+       0.127,
+       0.1249,
+       0.1826
+      ],
+      "upload": [
+       0.0623,
+       0.0585,
+       0.0864
+      ],
+      "download": [
+       0.0645,
+       0.0572,
+       0.0725
+      ],
+      "host to host": [
+       2.0964,
+       2.0232,
+       2.5975
+      ]
+     },
+     "torch_peak_mib": 0.0,
+     "card_mib_in_use": 1064
+    },
+    "mix 1024": {
+     "ms": {
+      "op": [
+       1.7844,
+       1.6977,
+       2.7161
+      ],
+      "kernel": [
+       0.2087,
+       0.2042,
+       0.2488
+      ],
+      "upload": [
+       0.1042,
+       0.0801,
+       0.2323
+      ],
+      "download": [
+       0.0677,
+       0.0596,
+       0.0919
+      ],
+      "host to host": [
+       2.1758,
+       2.1068,
+       3.2143
+      ]
+     },
+     "torch_peak_mib": 0.7,
+     "card_mib_in_use": 1064
+    },
+    "mix 16384": {
+     "ms": {
+      "op": [
+       2.7776,
+       2.5689,
+       2.863
+      ],
+      "kernel": [
+       1.0283,
+       0.9782,
+       1.0674
+      ],
+      "upload": [
+       0.4906,
+       0.4277,
+       0.6107
+      ],
+      "download": [
+       0.1467,
+       0.1224,
+       0.2126
+      ],
+      "host to host": [
+       3.4651,
+       3.3988,
+       3.8787
+      ]
+     },
+     "torch_peak_mib": 11.5,
+     "card_mib_in_use": 1084
+    },
+    "mix 262144": {
+     "ms": {
+      "op": [
+       20.5165,
+       20.4493,
+       21.4366
+      ],
+      "kernel": [
+       15.5647,
+       15.2822,
+       15.9497
+      ],
+      "upload": [
+       6.0375,
+       5.0294,
+       7.7147
+      ],
+      "download": [
+       0.9799,
+       0.8084,
+       1.5456
+      ],
+      "host to host": [
+       27.6791,
+       26.9047,
+       34.2072
+      ]
+     },
+     "torch_peak_mib": 184.0,
+     "card_mib_in_use": 1268
+    }
+   },
+   "kernel": "counts only",
+   "answers_checked": true
+  },
+  {
+   "level": "default",
+   "ops": 5370,
+   "ptx_bytes": 1415838,
+   "ptx_sha256": "030baf63912b10549251d408774ba2f85502c2bfd3b4b0713fbb4797db995f19",
+   "case_sha256": "31a6bde678cf4385a035d92be102ca0840d197a52e382edd7fe6f6fa2d10a1be",
+   "cold_load_s": 12.498,
+   "host_peak_mib": {
+    "before": 1302,
+    "after": 1302
+   },
+   "registers": 255,
+   "local_bytes_per_thread": 5344,
+   "card_mib_after_checks": 160,
+   "batches": {
+    "mix 1": {
+     "further_parses": 0,
+     "ms": {
+      "op": [
+       1.7246,
+       1.6248,
+       1.8843
+      ],
+      "kernel": [
+       0.1693,
+       0.1657,
+       0.1816
+      ],
+      "upload": [
+       0.0668,
+       0.0609,
+       0.0964
+      ],
+      "download": [
+       0.0686,
+       0.0594,
+       0.0963
+      ],
+      "host to host": [
+       2.1712,
+       2.0905,
+       2.3519
+      ],
+      "every parse, on the device": [
+       3.4445,
+       3.3494,
+       3.9096
+      ],
+      "every parse, host to host": [
+       3.4542,
+       3.408,
+       3.6204
+      ]
+     },
+     "torch_peak_mib": 0.1,
+     "card_mib_in_use": 1182
+    },
+    "mix 1024": {
+     "further_parses": 11,
+     "ms": {
+      "op": [
+       2.0406,
+       1.9888,
+       2.0729
+      ],
+      "kernel": [
+       0.376,
+       0.334,
+       0.3937
+      ],
+      "upload": [
+       0.1008,
+       0.0877,
+       0.1361
+      ],
+      "download": [
+       0.0953,
+       0.0808,
+       0.1187
+      ],
+      "host to host": [
+       2.5712,
+       2.437,
+       3.1279
+      ],
+      "every parse, on the device": [
+       5.5874,
+       5.3936,
+       6.2049
+      ],
+      "every parse, host to host": [
+       6.3104,
+       5.5594,
+       6.9065
+      ]
+     },
+     "torch_peak_mib": 1.1,
+     "card_mib_in_use": 1182
+    },
+    "mix 16384": {
+     "further_parses": 205,
+     "ms": {
+      "op": [
+       3.3707,
+       3.3343,
+       3.6152
+      ],
+      "kernel": [
+       1.78,
+       1.765,
+       1.8324
+      ],
+      "upload": [
+       0.4141,
+       0.3846,
+       0.4486
+      ],
+      "download": [
+       0.2763,
+       0.2485,
+       0.3295
+      ],
+      "host to host": [
+       4.263,
+       4.2469,
+       4.3597
+      ],
+      "every parse, on the device": [
+       6.3202,
+       6.2271,
+       6.4135
+      ],
+      "every parse, host to host": [
+       7.2464,
+       6.9586,
+       7.386
+      ]
+     },
+     "torch_peak_mib": 17.6,
+     "card_mib_in_use": 1182
+    },
+    "mix 262144": {
+     "further_parses": 3267,
+     "ms": {
+      "op": [
+       32.8909,
+       32.6308,
+       33.0442
+      ],
+      "kernel": [
+       27.6058,
+       27.3761,
+       27.865
+      ],
+      "upload": [
+       6.4245,
+       5.1675,
+       7.6667
+      ],
+      "download": [
+       3.6557,
+       3.1369,
+       5.1541
+      ],
+      "host to host": [
+       43.2294,
+       42.1774,
+       45.9246
+      ],
+      "every parse, on the device": [
+       37.4082,
+       36.9842,
+       38.1886
+      ],
+      "every parse, host to host": [
+       48.0248,
+       46.5056,
+       51.8589
+      ]
+     },
+     "torch_peak_mib": 274.3,
+     "card_mib_in_use": 1450
+    },
+    "ambiguous 16384": {
+     "further_parses": 20114,
+     "ms": {
+      "op": [
+       3.3913,
+       3.335,
+       3.5124
+      ],
+      "kernel": [
+       1.7741,
+       1.7565,
+       1.8531
+      ],
+      "upload": [
+       0.4086,
+       0.3963,
+       0.4924
+      ],
+      "download": [
+       0.2593,
+       0.2517,
+       0.323
+      ],
+      "host to host": [
+       4.403,
+       4.2824,
+       4.7496
+      ],
+      "every parse, on the device": [
+       8.407,
+       8.3754,
+       8.5214
+      ],
+      "every parse, host to host": [
+       9.5883,
+       9.3804,
+       9.8181
+      ]
+     },
+     "torch_peak_mib": 25.2,
+     "card_mib_in_use": 1450
+    }
+   },
+   "kernel": "counts and parse K",
+   "answers_checked": true
+  },
+  {
+   "level": "1",
+   "ops": 5370,
+   "ptx_bytes": 1415838,
+   "ptx_sha256": "030baf63912b10549251d408774ba2f85502c2bfd3b4b0713fbb4797db995f19",
+   "case_sha256": "31a6bde678cf4385a035d92be102ca0840d197a52e382edd7fe6f6fa2d10a1be",
+   "cold_load_s": 4.642,
+   "host_peak_mib": {
+    "before": 1302,
+    "after": 1302
+   },
+   "registers": 255,
+   "local_bytes_per_thread": 3664,
+   "card_mib_after_checks": 124,
+   "batches": {
+    "mix 1": {
+     "further_parses": 0,
+     "ms": {
+      "op": [
+       1.7744,
+       1.6589,
+       2.1954
+      ],
+      "kernel": [
+       0.1873,
+       0.1705,
+       0.213
+      ],
+      "upload": [
+       0.0816,
+       0.0613,
+       0.1526
+      ],
+      "download": [
+       0.0852,
+       0.0592,
+       0.1147
+      ],
+      "host to host": [
+       2.644,
+       2.0553,
+       3.4422
+      ],
+      "every parse, on the device": [
+       3.4127,
+       3.31,
+       5.8727
+      ],
+      "every parse, host to host": [
+       3.77,
+       3.5173,
+       5.3893
+      ]
+     },
+     "torch_peak_mib": 0.1,
+     "card_mib_in_use": 1146
+    },
+    "mix 1024": {
+     "further_parses": 11,
+     "ms": {
+      "op": [
+       1.8471,
+       1.8,
+       1.9079
+      ],
+      "kernel": [
+       0.3614,
+       0.3395,
+       0.3771
+      ],
+      "upload": [
+       0.1144,
+       0.0878,
+       0.1302
+      ],
+      "download": [
+       0.0899,
+       0.0787,
+       0.1126
+      ],
+      "host to host": [
+       2.2672,
+       2.2402,
+       2.3787
+      ],
+      "every parse, on the device": [
+       4.7358,
+       4.6822,
+       4.7554
+      ],
+      "every parse, host to host": [
+       5.0115,
+       4.9241,
+       5.2305
+      ]
+     },
+     "torch_peak_mib": 1.1,
+     "card_mib_in_use": 1146
+    },
+    "mix 16384": {
+     "further_parses": 205,
+     "ms": {
+      "op": [
+       3.1285,
+       3.0817,
+       4.6227
+      ],
+      "kernel": [
+       1.6128,
+       1.5999,
+       1.6606
+      ],
+      "upload": [
+       0.4742,
+       0.4171,
+       0.5594
+      ],
+      "download": [
+       0.2885,
+       0.2559,
+       0.3579
+      ],
+      "host to host": [
+       4.1347,
+       4.036,
+       5.2771
+      ],
+      "every parse, on the device": [
+       6.1647,
+       5.8986,
+       6.9169
+      ],
+      "every parse, host to host": [
+       6.959,
+       6.6568,
+       9.6493
+      ]
+     },
+     "torch_peak_mib": 17.6,
+     "card_mib_in_use": 1146
+    },
+    "mix 262144": {
+     "further_parses": 3267,
+     "ms": {
+      "op": [
+       30.0511,
+       29.8879,
+       30.2294
+      ],
+      "kernel": [
+       24.6532,
+       24.5163,
+       24.7466
+      ],
+      "upload": [
+       5.8858,
+       4.9508,
+       6.4558
+      ],
+      "download": [
+       3.4368,
+       3.136,
+       3.932
+      ],
+      "host to host": [
+       39.6188,
+       39.0151,
+       49.1457
+      ],
+      "every parse, on the device": [
+       33.7506,
+       33.597,
+       33.8587
+      ],
+      "every parse, host to host": [
+       42.0179,
+       41.8967,
+       42.7444
+      ]
+     },
+     "torch_peak_mib": 274.3,
+     "card_mib_in_use": 1414
+    },
+    "ambiguous 16384": {
+     "further_parses": 20114,
+     "ms": {
+      "op": [
+       3.1051,
+       3.0661,
+       3.167
+      ],
+      "kernel": [
+       1.5924,
+       1.5795,
+       1.6303
+      ],
+      "upload": [
+       0.4113,
+       0.3932,
+       0.4718
+      ],
+      "download": [
+       0.2627,
+       0.2549,
+       0.3588
+      ],
+      "host to host": [
+       4.0273,
+       3.9653,
+       5.2048
+      ],
+      "every parse, on the device": [
+       7.8135,
+       7.643,
+       8.6626
+      ],
+      "every parse, host to host": [
+       8.972,
+       8.6103,
+       9.2076
+      ]
+     },
+     "torch_peak_mib": 25.2,
+     "card_mib_in_use": 1414
+    }
+   },
+   "kernel": "counts and parse K",
+   "answers_checked": true
+  }
+ ]
+}
