@@ -1,10 +1,44 @@
-# G2 test plan: does sentence structure improve a search list?
+# G2: does sentence structure improve a search list?
 
-**Status:** Locked at commit `820496389` on 2026-12-25, after dot's review and a practice run. The test sentences are retrieved and labelled by the model readers. **Nothing is scored** until John has judged the hard pairs (section 7). This fills in section 6.4 of the [bounded grammar proposal](BOUNDED_GRAMMAR_RELATIONS_PROPOSAL.md). Scripts and trial counts are in [`prototypes/sentence_structure_test/`](../../prototypes/sentence_structure_test/README.md).
+**Status:** Scored once on 2026-12-26. **Inconclusive**, see [Result](#result). The plan was locked at commit `820496389` before any test sentence was retrieved, and its judging route was amended before scoring (section 7). This fills in section 6.4 of the [bounded grammar proposal](BOUNDED_GRAMMAR_RELATIONS_PROPOSAL.md). Scripts and trial counts are in [`prototypes/sentence_structure_test/`](../../prototypes/sentence_structure_test/README.md).
 
 **Question.** Take a list of sentences ranked by an embedding. Some mention the right things and the right action but tie them together wrongly. Does knowing *who does it to whom* put more right sentences in the top 10?
 
 **What the answer will cover.** Single sentences, and relations where the two sides could plausibly swap, such as *export*, *sell* or *train*. It says nothing about paragraphs, other relations or bookmark titles.
+
+## Result
+
+**Inconclusive.** Knowing who did what to whom did not improve the top 10 over checking that the right words are there. The test is too small to rule out a useful gain.
+
+| Arm | Right in the top 10 (precision@10) | Against *words*, 95% interval |
+|---|---|---|
+| Encoder alone | 0.118 | −0.080 (−0.132 to −0.025) |
+| **Words** | 0.198 | |
+| Word order | 0.173 | −0.025 (−0.072 to +0.016) |
+| **Gold roles** | 0.185 | **−0.0125 (−0.052 to +0.024)** |
+| Parsed roles (spaCy) | 0.185 | −0.013 (−0.038 to +0.016) |
+| Shuffled roles | 0.175 | −0.023 (−0.056 to +0.016) |
+
+- **The planned decision:** inconclusive. The interval holds both 0 and δ = 0.02. The jackknife (−0.063 to +0.038), leaving out query 3 and counting *can't tell* as right all give the same decision. Gold roles did better on 4 queries, worse on 7 and the same on 29.
+- **Grounded in John's answers alone: unresolved.** He settled 19 of the 80 pairs that can move the result and said *can't tell* on 10 more. The other 61 could swing it from −0.080 to +0.073.
+- **It doesn't hang on his 29 answers.** John says he isn't sure they were good. With the Claude readers' labels on the same 29, the result is −0.0075 (−0.051 to +0.032), also inconclusive. That is a sensitivity check, not a second result.
+
+### What else it shows
+
+These were not the planned measure, so they are leads and not findings.
+
+- **A plain word check did most of the work.** It put 79 right sentences in the top 10s and the encoder alone 47. The word lists were written by hand from each query, so this is what a good word list buys, not what a system gets for free.
+- **Lifting matches helped a little, pushing down mismatches hurt.** Roles that only promote gave +0.015 (0.000 to +0.032), better on 5 queries and worse on none. Roles that only demote gave −0.020 (−0.055 to +0.007).
+- **Why demoting hurts.** 19 of the 54 judged sentences the rule called *against* were right, a higher share than among the *unknown* ones (41 of 181). The relation was often stated by other words in the sentence than the marked action, as in "nine journalists were killed in Mexico for reporting on violence and drug traffic, according to Press freedom group Reporters Without Borders". A clause that doesn't match is not proof that the sentence is wrong. In Prolog terms, failing to prove the relation is not proving its negation.
+- **Where promoting fails.** 19 of the 57 judged sentences called *for* were wrong. Mostly the kind of thing didn't fit, such as Nike sponsoring teams and not athletes. That is a job for word senses or types.
+- **15 of the 40 queries** had no right sentence in the judged pool, so they could not show any gain.
+
+### What follows
+
+- **It doesn't justify a bigger grammar or a GPU version (G3) for search.** It doesn't show that structure is useless either.
+- **If roles are used in ranking, let them promote only** and treat a mismatch as unknown. That rule came from looking at this test, so it needs new sentences to be tested on.
+
+**Limits.** One small encoder, 40 queries, 15 relation families, single sentences, and labels mostly from one model family. Only judged sentences count, so the best possible top 10 lies somewhere between 0.26 and 1. Ranking took 55 seconds a query on 4 CPU cores, for about 16,000 sentences. The full output is in [`run/result.txt`](../../prototypes/sentence_structure_test/run/result.txt).
 
 ## 1. The text
 
@@ -169,8 +203,8 @@ This replaces the 200-pair audit in section 4. John hadn't answered any pair. He
 1. Done: John picked the audit.
 2. Done: the practice run in section 6.
 3. Done: the lock, commit `820496389`.
-4. Retrieved, roles annotated and pairs judged. [`run/hashes.json`](../../prototypes/sentence_structure_test/run/hashes.json) fixes those files. Next: John's hard pairs, then score once.
-5. Publish the outcome whatever it is.
+4. Retrieved, roles annotated and pairs judged. [`run/hashes.json`](../../prototypes/sentence_structure_test/run/hashes.json) fixes those files. John judged the hard pairs, and it was scored once.
+5. Published above.
 
 Everything runs on a CPU in the cloud. John's PC is not needed.
 

@@ -1,6 +1,6 @@
 # Sentence structure test (G2)
 
-Inputs to [`G2_SENTENCE_STRUCTURE_TEST_PLAN.md`](../../docs/proposals/G2_SENTENCE_STRUCTURE_TEST_PLAN.md). **The test half is retrieved and labelled, but not scored.**
+Inputs to [`G2_SENTENCE_STRUCTURE_TEST_PLAN.md`](../../docs/proposals/G2_SENTENCE_STRUCTURE_TEST_PLAN.md). **Result: inconclusive.** Gold roles minus words is −0.0125 in precision@10 (−0.052 to +0.024).
 
 | File | What it is |
 |---|---|
@@ -18,6 +18,7 @@ Inputs to [`G2_SENTENCE_STRUCTURE_TEST_PLAN.md`](../../docs/proposals/G2_SENTENC
 | `audit.py`, `score.py` | The pairs a person checks, and the decision |
 | `panel.py` | Which pairs are hard enough for a person |
 | `run/hashes.json` | Hashes of the frozen shortlists, roles, rankings, model labels and audit list |
+| `run/result.txt`, `run/per_query.json`, `run/person.jsonl` | The scores, per query too, and the person's 29 answers |
 | `test_arms.py` | Tests of the rule and the statistics |
 
 ```bash
