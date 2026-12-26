@@ -344,8 +344,11 @@ main :- current_prolog_flag(argv, Argv), ( memberchk(all, Argv) -> R = all ; R =
 
 answer(L) :-
     atom_json_dict(L, Ls, []),
-    findall(tok(I, W, Us), ( nth1(I, Ls, [W0, Us0]), atom_string(W, W0),
-                             findall(C-S, ( member([C0, S], Us0), term_to_atom(C, C0) ), Us) ), Ts),
-    actions(Ts, As),
+    tokens(Ls, Ts), actions(Ts, As),
     findall([R, V, S, O, X], member(act(R, V, S, O, X), As), Out),
     json_write(current_output, Out, [width(0)]), nl.
+
+%% tokens(+Json, -Tokens)
+tokens(Ls, Ts) :-
+    findall(tok(I, W, Us), ( nth1(I, Ls, [W0, Us0]), atom_string(W, W0),
+                             findall(C-S, ( member([C0, S], Us0), term_to_atom(C, C0) ), Us) ), Ts).
