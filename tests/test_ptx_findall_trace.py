@@ -23,6 +23,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(REPO / "benchmarks" / "ptx_findall_trace"))
 
+import batch_split as B  # noqa: E402
 import findall_trace as T  # noqa: E402
 import report as RP  # noqa: E402
 import workloads as W  # noqa: E402
@@ -181,6 +182,41 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual({v["outcome"] for v in r["cold_alone"].values()}, {"ok"})
         self.assertEqual(sorted(r["cold_alone"]), sorted(names))
         self.assertEqual(len(table.splitlines()), 2 + len(names))
+
+    def test_batch_split_conditions(self):
+        rows = [5, 7, 2000, 1501]
+        self.assertEqual(B.batch_of("one:2", rows), ([5, 7], 2))
+        self.assertEqual(B.batch_of("split:2", rows), (rows, 2))
+        self.assertEqual(B.batch_of("keys:1500", rows), ([5, 7, 500, 1], 4))
+
+    @unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH and not CUDA, "a dry run on CPU torch")
+    def test_batch_split_dry_run(self):
+        argv = ["run", "--workload", "powerlaw:40", "--rows", "40", "--sweep", "8,40", "--split", "16",
+                "--keys", "9", "--warmups", "1", "--trials", "2", "--repeats", "1"]
+        with tempfile.TemporaryDirectory() as d:
+            out, text = Path(d) / "s.jsonl", io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(B.main(argv + ["--scratch", d, "--out", str(out)]), 0)
+            with contextlib.redirect_stdout(text):
+                B.report([str(out)])
+            recs = [json.loads(line) for line in out.read_text().splitlines()]
+            # The whole-batch check notices one wrong reference answer.
+            args = argparse.Namespace(
+                workload="powerlaw:40", histogram=None, M=4, rows=40, seed=0, warmups=1, trials=2,
+                kernels="count,last", sweep=[40], split=[16], keys=[])
+            job = B.build_job(args)
+        self.assertEqual([r["kernel"] for r in recs], list(B.KERNELS))
+        for r in recs:
+            self.assertEqual(r["wrong"], {"one:8": 0, "one:40": 0, "split:16": 0, "keys:9": 0}, r)
+            self.assertEqual(len(r["ms"]["split:16"]), 2)
+        self.assertIn("| split:16 |", text.getvalue())
+        for name in ("count", "last"):
+            _t, _c, op, _k, batches = B.setup(job, name)
+            keys, parts = batches["split:16"]
+            self.assertEqual([len(p) for p in parts], [16, 16, 8])
+            self.assertEqual(B.check(job, op, name, keys, parts), 0)
+            job["want"][name][keys[20] - 1] = {"status": "ok", "outputs": [999], "bad": 0}
+            self.assertEqual(B.check(job, op, name, keys, parts), keys.count(keys[20]))
 
 
 if __name__ == "__main__":

@@ -429,3 +429,33 @@ python3 $T gpu --synthetic matched:6000 --histogram $H --M full $B --out $O/cons
 python3 $T gpu --synthetic dense:6000:32 --M full $B --out $O/consumers.jsonl
 python3 benchmarks/ptx_findall_trace/report.py $O/consumers.jsonl
 ```
+
+## Why one large batch is slow on a wide table
+
+`last` looked three times faster than the count at 262,144 rows on
+`powerlaw` (step 5 above). The records already here say the count is the odd
+one, and that it is older than the list readers: sixteen launches of 16,384
+rows should take 16 × 0.233 = 3.7 ms, and one launch of the same number takes
+12.9. The same ratio, 3.3 to 3.9, shows in the records from Dec 23 on for
+the count, `length` and the guarded stored list at `M = 4`. For `last`,
+`span` and `select`, which use every register and spill, it is 0.8 to 1.0.
+On 32 slots every kernel is below 1.
+
+`last` does not read less: compiled offline with `ptxas` it has the count's
+175 presence loads and 175 more behind a guard. Registers alone don't explain
+it either: at `ptxas -O1` the count needs 189 of them, so about as few rows
+fit on the GPU as for `last`, and at JIT level 1 it still takes 12.6 ms.
+
+The hypothesis, not yet measured: with more rows than the GPU holds at once,
+rows at different points of the kernel want different columns, and the 175
+presence columns together (4.2 MB) don't fit in the 1.5 MB L2 cache.
+`batch_split.py` tests it without changing a kernel: the same rows in smaller
+launches, the same launch over fewer ids, and batch sizes in between; each
+kernel in processes of its own, every row checked against the reference.
+
+```bash
+T=benchmarks/ptx_findall_trace/batch_split.py; O=~/.cache/ptx_findall_trace
+python3 $T run --out $O/split.jsonl          # 5 kernels, 3 processes each
+python3 $T report $O/split.jsonl
+python3 $T counters --out-dir $O/counters    # Nsight Compute: L2 hits, DRAM bytes
+```
