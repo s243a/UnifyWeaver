@@ -1,0 +1,19 @@
+40 searches
+176 sentences without an answer, 47 right (27%)
+suggested by                 right wrong  share right
+attention                       14    53          21%
+attention and checked            6    15          29%
+nearness                        24    76          24%
+nearness and checked             8    20          29%
+attention: right one has the stronger link 0.44 of all pairs, 0.36 of 163 in the same search
+nearness: right one has the stronger link 0.44 of all pairs, 0.40 of 163 in the same search
+
+Practice searches
+65 sentences without an answer, 12 right (18%)
+suggested by                 right wrong  share right
+attention                        6    19          24%
+attention and checked            2     4          33%
+nearness                         3    30           9%
+nearness and checked             1     9          10%
+attention: right one has the stronger link 0.59 of all pairs, 0.35 of 63 in the same search
+nearness: right one has the stronger link 0.32 of all pairs, 0.20 of 63 in the same search

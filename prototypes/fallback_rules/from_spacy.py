@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, f'{HERE}/../sentence_structure_test')
 import arms  # noqa: E402
 import parse_roles  # noqa: E402
+import suggest  # noqa: E402
 
 ROLE = {'doer': 'agent', 'acted': 'theme', 'to': 'destination', 'from': 'source', 'place': 'place'}
 # Words that name an organisation without saying which kind.
@@ -41,7 +42,7 @@ def search_kinds(nlp, query):
 
 def facts(nlp, words, cand):
     """The Prolog facts, and (event, id, cosine, one-rule verdict) for each sentence."""
-    out, rows = [], []
+    out, rows, links = [], [], []
     for event, w in words.items():
         top = json.load(open(f'{cand}/{event}.json')) if os.path.exists(f'{cand}/{event}.json') else None
         if not top:
@@ -68,29 +69,36 @@ def facts(nlp, words, cand):
                     out.append(f'link({s}, {t.i}, {q(t.dep_)}, {t.head.i}).')
                 if t.ent_type_ in ('DATE', 'TIME'):
                     out.append(f'date({s}, {t.i}).')
-            for start, end, *slots in spots:
-                out.append(f"action({s}, {doc.char_span(start, end, alignment_mode='expand').root.i}, {seen[tuple(slots)]}).")
+            acts = [doc.char_span(a, b, alignment_mode='expand').root.i for a, b, *_ in spots]
+            out += [f'action({s}, {i}, {seen[tuple(slots)]}).' for i, (_, _, *slots) in zip(acts, spots)]
+            side = {t.i for m in arms.re.finditer(rf"\b(?:{w['anchor']})", text, arms.re.I)
+                    for t in doc.char_span(m.start(), m.end(), alignment_mode='expand')}
+            found, link = suggest.partners(doc, acts, side)
+            out += [f'suggests({s}, {by}, {e}, {x}).' for by, e, x in found]
+            links.append(link)
             for name, pattern in (('side', w['anchor']), ('thing', w['thing'])):
                 for m in arms.re.finditer(rf'\b(?:{pattern})', text, arms.re.I) if pattern else ():
                     span = doc.char_span(m.start(), m.end(), alignment_mode='expand')
                     out += [f'hit({s}, {name}, {t.i}).' for t in span]
-    return sorted(set(out)), rows
+    return sorted(set(out)), rows, links
 
 
 def main():
     words, cand, key, labels = sys.argv[1:5]
     nlp = spacy.load('en_core_web_md')
-    lines, rows = facts(nlp, json.load(open(words)), cand)
+    lines, rows, links = facts(nlp, json.load(open(words)), cand)
     with tempfile.TemporaryDirectory() as d:
         open(f'{d}/facts.pl', 'w').write(
-            ':- encoding(utf8).\n:- discontiguous word/5, link/4, date/2, action/3, hit/3, asks/2, wants/4, kind/2.\n' + '\n'.join(lines))
-        goal = ("forall((asks(S, _)), (fallback_rules:answer(S, A, W), format('~w\\t~w\\t~w~n', [S, A, W])))")
+            ':- encoding(utf8).\n:- discontiguous word/5, link/4, date/2, action/3, hit/3, asks/2, wants/4, kind/2, suggests/4.\n' + '\n'.join(lines))
+        goal = ("forall((asks(S, _)), (fallback_rules:answer(S, A, W), "
+            "(suggestion(S, attention, P) -> true ; P = none), (suggestion(S, nearness, N) -> true ; N = none), "
+            "format('~w\\t~w\\t~w\\t~w\\t~w~n', [S, A, W, P, N])))")
         done = subprocess.run(['swipl', '-q', '-g', goal, '-t', 'halt', f'{HERE}/rules.pl', f'{HERE}/defaults.pl',
                            f'{d}/facts.pl'],
                               capture_output=True, text=True)
     if done.returncode or done.stderr:
         sys.exit(done.stderr[:2000])
-    new = {int(s): (a, why) for s, a, why in (x.split('\t') for x in done.stdout.splitlines())}
+    new = {int(s): rest for s, *rest in (x.split('\t') for x in done.stdout.splitlines())}
     where = json.load(open(key))
     label = {tuple(where[r['n']]): r['right'] for r in map(json.loads, open(labels))}
     table = {'one rule': collections.Counter(), 'fallback': collections.Counter()}
@@ -101,7 +109,8 @@ def main():
         table['one rule'][names[old], lab] += 1
         table['fallback'][new[i][0], lab] += 1
         answers.append({'query': event, 'sentence': sid, 'label': lab, 'one_rule': names[old],
-                        'answer': new[i][0], 'why': new[i][1], 'cosine': cosine})
+                        'answer': new[i][0], 'why': new[i][1], 'cosine': cosine,
+                        'attention': new[i][2], 'nearness': new[i][3], 'link': links[i]})
     if len(sys.argv) > 5:
         open(sys.argv[5], 'w').writelines(json.dumps(a) + '\n' for a in answers)
     print(f'{len(rows)} sentences with the words')

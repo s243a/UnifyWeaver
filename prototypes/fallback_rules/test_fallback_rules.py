@@ -97,6 +97,18 @@ def test_a_named_seller_beats_the_default(tmp_path):
     assert sold(tmp_path, *words) == 'partial other_kind(dealers)'
 
 
+def test_a_suggestion_is_checked(tmp_path):
+    words = ('nike/nike/PROPN/nsubj/1', 'promotes/promote/VERB/x/1', 'sponsorship/sponsorship/NOUN/dobj/1',
+             'athletes/athlete/NOUN/dobj/1')
+    facts = SEARCH + parse(*words) + 'action(0, 2, 0). hit(0, side, 0). suggests(0, attention, 2, 0).\n'
+    for extra, want in (('', 'plain'), ('suggests(0, attention, 2, 3).', 'checked')):
+        f = tmp_path / 'facts.pl'
+        f.write_text(':- discontiguous word/5, link/4, hit/3, action/3, wants/4, suggests/4.\n' + facts + extra)
+        done = subprocess.run(['swipl', '-q', '-g', "suggestion(0, attention, K), write(K)", '-t', 'halt',
+                               f'{HERE}/rules.pl', str(f)], capture_output=True, text=True)
+        assert (done.stdout, done.stderr) == (want, '')
+
+
 def test_one_kind_of_label_is_refused():
     with pytest.raises(ValueError):
         shares.strengths([{'label': 'yes', 'answer': 'match'}], 'answer')
