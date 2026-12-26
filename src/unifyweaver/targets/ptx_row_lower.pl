@@ -143,7 +143,7 @@ fp32_exact_max(16777216).
 %  list_reads(guarded) (the default) or list_reads(all): whether a table
 %  scan under findall/3 reads a slot's value cells only where the slot has
 %  a fact (note §10.7).
-%  max_items(N) (default 16384): refuse a predicate that uses member/2 when
+%  max_items(N) (default 8192): refuse a predicate that uses member/2 when
 %  its goals may go over more than N slots in a row (note §10.10).
 %  Under loop(max_ops(N)) the in-kernel loop is the default when the
 %  limit forces passes (note §11.10); loop(host_passes) keeps host passes.
@@ -2727,7 +2727,7 @@ count_items(Slots, Ctx, St0, St) :-
     St = St0.put(items, N).
 
 max_items(Options, N) :-
-    (   memberchk(max_items(N0), Options) -> N = N0 ; N = 16384 ).
+    (   memberchk(max_items(N0), Options) -> N = N0 ; N = 8192 ).
 
 % item_match(+Pats, +Values, +IdStatuses, +Env0, -Env, -Conds): Conds are
 % the tests that the item is an instance of the pattern: boolean

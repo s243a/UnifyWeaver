@@ -605,6 +605,28 @@ test(member_slots_of_a_recursion) :-
                           hop(1, 2), hop(1, 3) ], R),
     R.item_slots =:= (2 + 2 + 2 + 1) * (1 + 2 + 4 + 8).
 
+% A declared depth of a million with five calls a level: a bound past every
+% limit, not the sum itself ([dot] on #4627).
+test(slots_of_a_deep_recursion) :-
+    deep(5, R5), R5.item_slots >= 2**53, R5.item_slots < 2**70,
+    deep(1, R1), R1.item_slots =:= (1 + 1 + 1 + 1) * 1000001.
+
+deep(Fan, R) :-
+    findall(hop(1, Y), between(1, Fan, Y), Hops),
+    append([ (:- mode(p(+, -))), (:- ptx_bound(p/2, max_depth(1000000))),
+             (p(X, N) :- findall(Y, hop(X, Y), L), aggregate_all(count, ( member(Y, L), p(Y, _) ), N)) ],
+           Hops, P),
+    ptx_body_shape(p/2, P, R).
+
+% A variable bound in one branch only, used after it.
+test(maybe_bound, [true(Why = maybe_bound(_))]) :-
+    ptx_body_shape(p/2, [ (:- mode(p(+, -))), (p(X, Y) :- ( X > 3 -> Z = 1 ; true ), Z = 2, Y = Z) ], R),
+    R.verdict = refused(Why, tier(wam)).
+
+test(failing_branch_binds) :-
+    ptx_body_shape(p/2, [ (:- mode(p(+, -))), (p(X, Y) :- ( X > 3 -> Z = 1 ; X > 1, fail ), Y = Z) ], R),
+    R.verdict == lowerable.
+
 test(no_member_no_item_slots) :-
     ptx_body_shape(p/2, [ (:- mode(p(+, -))), (p(X, N) :- aggregate_all(count, hop(X, _), N)), hop(1, 2) ], R),
     R.item_slots == none.

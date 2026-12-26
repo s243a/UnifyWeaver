@@ -221,6 +221,13 @@ near(A, B, K, T) :-
   neither and is the row's status. Once `C` succeeds the choice is
   committed: if Then fails, the row fails and Else does not run, as with
   Prolog's `->`.
+- **A variable that only one branch binds** can't be used after the
+  if-then-else: `( X > 3 -> Z = 1 ; true ), Z = 2` is refused
+  (`maybe_bound`) **[dot]**. A row has no wire for "bound here, free there".
+  Until #4627 it was taken as free, so that row wrongly succeeded for
+  `X = 5`. A branch that ends in `fail` doesn't count, since nothing follows
+  it, and in the goal of an aggregate each branch goes on with its own
+  bindings, so there it is accepted.
 - `\+ G` with a lowerable `G` **[dot]**: a logical `fail` of `G` becomes
   success, and success becomes `fail`. Every other status of `G`
   (`incomplete`, `bad`, a failed exactness check) passes through unchanged:
@@ -1967,7 +1974,8 @@ wire "nothing has ended this yet". So:
 - `memberchk(P, L), G` takes the first match and fails if `G` does.
   `once(( member(P, L), G ))` goes on to the first item for which `G` holds;
 - `\+` binds nothing. After the others, a variable is a masked sum over the
-  proofs, built only if the clause mentions it outside the goal;
+  proofs, built only if the clause mentions it outside the goal. One that the
+  goal binds on some paths only can't be used after it (`maybe_bound`, S3);
 - a list built inside the search can't be read after it, and a recursive call
   for each item is refused (`unbounded(PI, fanout(member/2))`).
 
@@ -1986,9 +1994,10 @@ if the first item would have fitted.
 **Size.** An item may be tried once per proof before it, so two lists of `S`
 items inside each other are `S²` slots. A predicate that uses `member/2` or
 `memberchk/2` is refused (`list_items_past_limit`) when it may go over more
-than `max_items(N)` slots in a row, 16,384 by default. The classifier bounds
+than `max_items(N)` slots in a row, 8,192 by default **[dot]**. The classifier bounds
 that number, callees and recursion included, before anything is compiled
-**[dot]**, and the lowering counts again as it goes. The ops count towards
+**[dot]**, and the lowering counts again as it goes. `max_items(N)` is the
+author's word that a larger kernel is meant. The ops count towards
 `loop(max_ops(N))` as before. A predicate without them has no such limit.
 
 **Refused here:** a list written in the program (`member(X, [1, 2, 3])`), and
@@ -2016,19 +2025,21 @@ than once, or when finding its answers took a join.
 | 16 | 256 | 469 | 4,216 | 0.1 / 0.1 s |
 | 32 | 1,024 | 1,429 | 12,856 | 0.6 / 0.9 s |
 | 64 | 4,096 | 4,885 | 43,960 | 4.7 / 13.8 s |
+| 88 | 7,744 | 8,821 | 79,384 | 16 / 49 s |
 | 125 | 15,625 | 17,146 | 154,309 | 63 / over 100 s |
 
-The last row is about the default limit: that is a guard against an explosion,
-not a promise of a quick compile. Where the second list is a table's facts,
+88 is about where the default limit is; the last row needs `max_items(20000)`.
+The limit guards against an explosion. It promises neither a quick compile nor
+a fast kernel **[dot]**. Where the second list is a table's facts,
 calling the table with both arguments bound costs `S`, not `S²`.
 
 **Not measured yet:** the GPU. Check 29 and the benchmark's `--items` roles are
 written and have only run against the simulator.
 
-Tests: `MemberTest` and `FirstItemTest` in `tests/test_ptx_rows.py` (44
+Tests: `MemberTest` and `FirstItemTest` in `tests/test_ptx_rows.py` (48
 predicates against SWI through the oracle, and a sample against plain SWI on
 the author's text; duplicates, two lists in SWI's order, lists of different
-scope, callees; errors before and after the first item that fits; width 0 and
+scope, callees; searches inside searches, aliases and ID status; errors before and after the first item that fits; width 0 and
 over the width; `memberchk/2` against `once/1`; looped passes; random
 relations; sizes; refusals), classifier cases in
 `tests/test_ptx_body_shape.pl`, `list_items_ops` and `list_items_past_limit` in

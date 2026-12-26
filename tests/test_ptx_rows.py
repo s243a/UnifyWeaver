@@ -2099,7 +2099,7 @@ room(D, S, R) :- nth1(D, S, R).
             ("p(X, N) :- ( X > 1 -> findall(Y, likes(X, Y, _), L) ; findall(W, likes(X, _, W), L) ), "
              "length(L, N).", "findall_list_used(local)"),
             ("p(X, N) :- ( X > 1 -> findall(Y, likes(X, Y, _), L) ; true ), length(L, N).",
-             "list_not_built_here(length/2)"),
+             "maybe_bound"),
             ("p(X, W) :- findall(Y, likes(X, Y, _), L), nth0(X + 1, L, W).", "compound_term"),
             ("p(X, L) :- findall(Y, likes(X, Y, _), L), length(L, _).",
              "variable_length_output(findall/3)"),
@@ -3113,6 +3113,31 @@ first_far(X, Y) :- findall(A, hop(X, A, _), L), once(( member(Y, L), far_from(Y,
 :- ptx_id_inputs(either_way/3, [1]).
 either_way(X, K, V) :-
     findall(Y1-D1, hop(X, Y1, D1), L), once(( member(Y-D, L), ( D > K -> V = Y ; D < 0, V is D * 10 ) )).
+% What a search binds, used only in the head of a callee that is inlined, and
+% by the goals after a search inside a search ([dot] on #4627).
+:- mode(callee_head(+, +, -, -)).
+:- ptx_id_inputs(callee_head/4, [1]).
+callee_head(X, K, S, N) :-
+    ( pick(X, K, Y, D) -> S is Y * 10 + D ; S = -99 ), aggregate_all(count, ( hop(X, Z, _), pick(Z, K, _, _) ), N).
+pick(X, K, Y, D) :- findall(Y1-D1, hop(X, Y1, D1), L), once(( member(Y-D, L), D > K )).
+:- mode(nested_pick(+, +, -, -)).
+:- ptx_id_inputs(nested_pick/4, [1]).
+nested_pick(X, K, Y, Z) :-
+    findall(A, hop(X, A, _), LX),
+    once(( member(Y, LX), findall(B-D, hop(Y, B, D), LY), once(( member(Z-D1, LY), D1 >= K )), Z =\= Y )).
+% An alias of the item, set before and after a test that some items fail, is
+% as good a key as the item.
+:- mode(alias_parent(+, +, -)).
+:- ptx_id_inputs(alias_parent/3, [1]).
+alias_parent(X, K, S) :-
+    findall(Y1-D1, hop(X, Y1, D1), L),
+    ( member(Y-D, L), A = Y, D < K, B = A, B > 1 -> parent(A, P), parent(B, Q), S is P * 10 + Q ; S = 0 ).
+% A branch that fails leaves the other's bindings.
+:- mode(fail_branch(+, +, -)).
+:- ptx_id_inputs(fail_branch/3, [1]).
+fail_branch(X, K, S) :-
+    findall(Y1-D1, hop(X, Y1, D1), L), ( memberchk(Y-K, L) -> Z = Y ; K > 4, fail ),
+    ( K < 0 -> fail ; W = Z ), Z = W, S is Z + W.
 % Searches inside an enumeration, in a fold's step, and in a looped site.
 :- mode(who_reaches(+, -)).
 :- ptx_id_inputs(who_reaches/2, [1]).
@@ -3139,6 +3164,7 @@ FIND_CASES = {
     "any_big/3": [[x, k] for x in AGG_IDS for k in (0, 7999999, 10000000, 16000000)],
     "late_found/2": _XS, "found_in_part/3": _XS, "first_parent/3": _XKS, "two_steps/3": _XS,
     "first_common/3": _XYS, "first_liker/4": _XKS, "first_far/2": _XS, "either_way/3": _XKS,
+    "callee_head/4": _XKS, "nested_pick/4": _XKS, "alias_parent/3": _XKS, "fail_branch/3": _XKS,
     "who_reaches/2": _XS, "chk_step/2": _XS, "climb_first/2": _XS,
 }
 
@@ -3343,7 +3369,7 @@ q(X, N) :- findall(Y, r(X, Y), L), findall(Z, r(X, Z), K), aggregate_all(count, 
 q(X, N) :- findall(Y, r(X, Y), L), aggregate_all(count, ( {goal} ), N).
 """
             return R.lower([], "q/2", "r(1, 5).", program_text=text, options=options)
-        with self.assertRaisesRegex(R.Refused, r"list_items_past_limit\(40\d\d\d,max_items\(16384\)\)"):
+        with self.assertRaisesRegex(R.Refused, r"list_items_past_limit\(40\d\d\d,max_items\(8192\)\)"):
             big("member(Y, L), member(Y, L)")
         big("member(Y, L), member(Y, L)", {"max_items": 50000})
         big("r(X, Y), r(X, Z), Y =< Z")
@@ -3518,6 +3544,34 @@ q(X, N) :- findall(Y-Z, r(X, Y, Z), L), {goal}.
         self.assertLessEqual(slope("memberchk(3-N, L)") - test, 3)
         self.assertLessEqual(slope("memberchk(A-B, L), N is A + B") - test, 4)
 
+    def test_a_variable_that_may_be_bound(self):
+        # [dot] on #4627: Z is the first item or free, and SWI tells the two
+        # apart (X = 1 fails, X = 4 gives 2), so it is refused, never free.
+        lst = "p(X, Y) :- findall(A, hop(X, A, _), L), "
+        after = "Z = 7, Y = Z."
+        plain = swi_direct(PAIRS + lst + "( member(Z, L) -> true ; true ), " + after, PAIR_FACTS,
+                           "p(1, O)", "p(4, O)")
+        self.assertEqual(plain, ["fail", "7"])
+        self.refused([(lst + text + after, "maybe_bound") for text in (
+            "( member(Z, L) -> true ; true ), ", "( memberchk(Z, L) -> true ; true ), ",
+            "( X > 3 -> Z = 1 ; true ), ", "( X > 3 -> true ; Z = 1 ), ",
+            "( X > 3 -> ( X > 4 -> Z = 1 ; true ) ; Z = 2 ), ",
+            "( X > 3 -> Z = 1 ; true ), ( X > 4 -> true ; Z = 2 ), ",
+            "once(( member(A, L), ( A > 3 -> Z = 1 ; true ) )), ")])
+        self.refused([
+            ("p(X, N) :- ( X > 3 -> Z = 1 ; true ), aggregate_all(count, hop(X, Z, _), N).", "maybe_bound"),
+            ("p(X, N) :- ( X > 3 -> Z = 1 ; true ), findall(Z, hop(X, Z, _), L), length(L, N).", "maybe_bound"),
+            ("p(X, N) :- ( X > 3 -> Z = 1 ; true ), ( hop(X, 1, Z) -> N = 1 ; N = 0 ).", "maybe_bound"),
+        ])
+        # In an enumeration each branch goes on with its own bindings.
+        text = ITEMS + """
+:- mode(p(+, -)).
+:- ptx_id_inputs(p/2, [1]).
+p(X, S) :- aggregate_all(sum(V), ( hop(X, Y, D), ( D > 3 -> Z = 1 ; true ), Z = 2, V is Y + Z ), S).
+"""
+        _rp, got, _ = check(self, [], "p/2", PAIR_FACTS, [[x] for x in range(1, 7)], program_text=text)
+        self.assertEqual([g["outputs"] for g in got][:2], [[12], [19]])
+
     def test_refusals(self):
         lst = "findall(Y1-D1, hop(X, Y1, D1), L), "
         self.refused([
@@ -3536,7 +3590,7 @@ q(X, N) :- findall(Y-Z, r(X, Y, Z), L), {goal}.
             ("p(X, N) :- " + lst + "member(_Y-D, L), N = D.", "nondeterministic(member/2)"),
             # Bound in one branch of the search only, and used after it.
             ("p(X, N) :- " + lst + "once(( member(Y-_, L), ( Y > 3 -> Z = 1 ; true ) )), Z = 2, N = Z.",
-             "output_not_bound"),
+             "maybe_bound"),
             # The one found is an ID only if every one that may be found is.
             ("p(X, P) :- " + lst + "once(( member(Y-D, L), ( D > 4 -> K = Y ; K = D ) )), parent(K, P).",
              "key_not_a_declared_id_input"),

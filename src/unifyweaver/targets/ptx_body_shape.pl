@@ -311,9 +311,19 @@ classify_pred(PI, Mode, TMode, Cx, Ctx, Stack, Pred) :-
     ).
 
 % frames(+K, +Calls, -N): the calls of a recursion with K levels below the
-% first, each frame making Calls: 1 + Calls + ... + Calls^K.
-frames(0, _, 1) :- !.
-frames(K, C, N) :- K1 is K - 1, frames(K1, C, N1), N is 1 + C * N1.
+% first, each frame making Calls: 1 + Calls + ... + Calls^K. A declared depth
+% can be large, so the sum stops at 2^53, past any limit it is compared with
+% ([dot] on #4627).
+frames(_, 0, 1) :- !.
+frames(K, 1, N) :- !, N is K + 1.
+frames(K, C, N) :- frames(K, C, 1, N).
+
+frames(K, C, N0, N) :-
+    Cap is 2**53,
+    (   K =:= 0 -> N = N0
+    ;   N0 >= Cap -> N = Cap
+    ;   N1 is 1 + C * N0, K1 is K - 1, frames(K1, C, N1, N)
+    ).
 
 % Tables (S1). Outside an aggregate a call with no outputs only asks
 % whether a fact exists. Inside one, it counts proofs, so duplicate facts
@@ -575,7 +585,7 @@ classify_clause(Env, Cx, I, H-B, cr(I, Result, Extras)) :-
     var_counts(H-B, Counts),
     St0 = st{bound:[], size:1, slots:1, rec:0, fanout:none, why:none,
              obls:[], hints:[], callees:[], head:H, body:B, lists:[],
-             work:0, self:0, items:false},
+             work:0, self:0, items:false, maybe:[]},
     catch(( head_in(H, Mode, St0, St1, HLabels, OutArgs),
             body(B, Env, Counts, Cx, St1, St2, BLabels),
             outputs_bound(OutArgs, St2, OLabels),
@@ -630,10 +640,30 @@ output_arg(St, A, L, [bind(How)|L]) :-
 % Bodies. Cx is det (one answer per row) or agg (inside an aggregate or a
 % negation: a bounded enumeration is allowed).
 
+body(G, _, _, Cx, St0, _, _) :-
+    Cx \== agg, maybe_bound(G, St0, V), !,
+    throw(shape_refused(maybe_bound(V), G)).
 body(G, Env, Counts, Cx, St0, St, Labels) :-
     catch(goal(G, Env, Counts, Cx, St0, St, Labels),
           shape_refused(R, W),
           ( W == none -> throw(shape_refused(R, G)) ; throw(shape_refused(R, W)) )).
+
+% maybe_bound(+G, +St, -V): G, no control construct, mentions a variable that
+% an if-then-else before it binds in one branch only. A row has no wire for
+% "bound in this row and free in that one", and to take it as free would let
+% Z = 2 succeed where the branch taken had said Z = 1: refused ([dot] on
+% #4627). In an enumeration each branch goes on by itself, with its own
+% bindings, so there it is no question.
+maybe_bound(G, St, V) :-
+    St.maybe \== [],
+    nonvar(G), \+ control(G),
+    term_variables(G, Vs), member(V, Vs), var_in(V, St.maybe), !.
+
+control((_, _)).
+control((_ ; _)).
+control((_ -> _)).
+control(\+ _).
+control(once(_)).
 
 goal(V, _, _, _, _, _, _) :- var(V), !, refuse(meta_call(V)).
 goal(true, _, _, _, St, St, []) :- !.
@@ -658,7 +688,7 @@ goal(once(G), Env, Counts, _, St0, St, L) :-
     searches(G, Env), !,
     first_proof(G, Env, Counts, det, St0, SG, L),
     Slots is St0.slots * SG.slots,
-    merge_extras(SG, St0.put(_{slots:Slots, bound:SG.bound}), St).
+    merge_extras(SG, St0.put(_{slots:Slots, bound:SG.bound, maybe:SG.maybe}), St).
 goal(once(G), Env, Counts, _, St0, St, L) :- !,
     body(G, Env, Counts, det, St0, St, L).
 goal(X is E, _, _, _, St0, St, [L]) :- !,
@@ -985,7 +1015,15 @@ if_then_else(C, T, E, Env, Counts, Cx, St0, St, LC, LT, LE) :-
     first_proof(C, Env, Counts, det, St0, SC, LC),
     sub_body(T, Env, Counts, Cx, SC, ST, LT),
     sub_body(E, Env, Counts, Cx, St0.put(rec, SC.rec), SE, LE),
-    intersect_vars(ST.bound, SE.bound, Both),
+    % A branch that ends in fail says nothing about what comes after.
+    (   ends_in_fail(E) -> Both = ST.bound
+    ;   ends_in_fail(T) -> Both = SE.bound
+    ;   intersect_vars(ST.bound, SE.bound, Both)
+    ),
+    union_vars(ST.bound, SE.bound, Any),
+    exclude(in_vars(Both), Any, One),
+    union_vars(ST.maybe, SE.maybe, Maybe0),
+    union_vars(Maybe0, One, Maybe),
     union_vars(St0.bound, Both, Bound),
     max_size([ST.size, SE.size], BrSize),
     mul_size(St0.size, BrSize, Size),
@@ -996,7 +1034,14 @@ if_then_else(C, T, E, Env, Counts, Cx, St0, St, LC, LT, LE) :-
     merge_extras(SE, S2, S3),
     Rec is ST.rec + SE.rec - SC.rec,
     branch_fanout(St0, ST, SE, F, W),
-    St = S3.put(_{bound:Bound, size:Size, slots:Slots, rec:Rec, fanout:F, why:W}).
+    St = S3.put(_{bound:Bound, maybe:Maybe, size:Size, slots:Slots, rec:Rec, fanout:F, why:W}).
+
+in_vars(Vs, V) :- var_in(V, Vs).
+
+ends_in_fail(G) :- var(G), !, fail.
+ends_in_fail((_, G)) :- !, ends_in_fail(G).
+ends_in_fail(fail).
+ends_in_fail(false).
 
 branch_fanout(St0, ST, SE, F, W) :-
     (   St0.fanout \== none -> F = St0.fanout, W = St0.why
@@ -1291,6 +1336,7 @@ shape_reason_tier(disjunction, wam).
 shape_reason_tier(cut, wam).
 shape_reason_tier(compound_term(_), wam).
 shape_reason_tier(unbound_unification, wam).
+shape_reason_tier(maybe_bound(_), wam).
 shape_reason_tier(mutual_recursion(_), wam).
 shape_reason_tier(mode_changes_in_recursion(_), wam).
 shape_reason_tier(no_primitive(_), host).
