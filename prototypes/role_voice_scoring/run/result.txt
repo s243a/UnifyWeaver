@@ -1,0 +1,76 @@
+"spaCy roles", "our parser" and "written roles" are the word rule plus the role check.
+
+Directions right                                always open          words    spaCy roles     our parser  written roles  trained model
+  all (244)                                             111            150            181            162            178            147
+  without an extra fact (226)                           103            150            181            162            178            139
+  with an extra fact, not shown to any arm (18)              8              0              0              0              0              8
+
+By answer                                       always open          words    spaCy roles     our parser  written roles  trained model
+  yes (71)                                                0             63             59             63             57             54
+  no (62)                                                 0             40             38             40             36             62
+  open (111)                                            111             47             84             59             85             31
+
+Decision sets                                   always open          words    spaCy roles     our parser  written roles  trained model
+  swapped roles (36)                                     36              0             36             12             36              0
+    second sentence positive (24)                        24              0             24             12             24              0
+    second sentence negated (12)                         12              0             12              0             12              0
+  voice (24)                                              0             24             24             24             24             24
+    positive (12)                                         0             12             12             12             12             12
+    negated (12)                                          0             12             12             12             12             12
+
+By group                                        always open          words    spaCy roles     our parser  written roles  trained model
+  voice (24)                                              0             24             24             24             24             24
+  swap (24)                                              24              0             24             12             24              0
+  negation (36)                                          12             24             36             24             36             24
+  left_out (24)                                          12             24             24             24             24             12
+  swap_control (20)                                       1             10              4             10              1             13
+  scope (38)                                             23             21             21             21             21             25
+  negation_scope (16)                                     4              2              2              2              2             16
+  time (34)                                              18             30             30             30             30             20
+  reference (28)                                         17             15             16             15             16             13
+
+By scene, its nine pairs                        always open          words    spaCy roles     our parser  written roles  trained model
+  chase (18)                                              8             12             18             16             18             10
+  follow (18)                                             8             12             18             16             18             10
+  see (18)                                                8             12             18             16             18             10
+  help (18)                                               8             12             18             12             18             10
+  phone (18)                                              8             12             18             12             18             10
+  visit (18)                                              8             12             18             12             18             10
+
+Both sentences read by our parser               always open          words    spaCy roles     our parser  written roles  trained model
+  directions (24)                                        17              9             21             21             21              8
+
+Pairs with both directions right                always open          words    spaCy roles     our parser  written roles  trained model
+  all (121)                                              40             68             84             74             82             68
+  without an extra fact (112)                            36             68             84             74             82             64
+
+Same claim (yes both ways)                      always open          words    spaCy roles     our parser  written roles  trained model
+  found, of the real ones (21)                            0             20             18             20             17             16
+  false alarms, of the others (100)                       0             19              4             13              3              6
+
+Conflict (no both ways)                         always open          words    spaCy roles     our parser  written roles  trained model
+  found, of the real ones (31)                            0             20             19             20             18             31
+  false alarms, of the others (90)                        0             13              7             13              6             32
+
+Against words alone: fixed, broken (all 244; without an extra fact)
+  spaCy roles            37    6      37    6
+  our parser             12    0      12    0
+  written roles          38   10      38   10
+  trained model          33   36      25   36
+
+Mechanism check, spaCy roles: swapped 36 of 36 (needs 30), voice 24 of 24 (needs 22): pass
+
+What the arms say on the 10 "depends" directions (none can answer "depends"); in brackets, without unclear_it_dog
+  always open         yes 0 (0), no 0 (0), open 10 (9)
+  words               yes 4 (3), no 0 (0), open 6 (6)
+  spaCy roles         yes 4 (3), no 0 (0), open 6 (6)
+  our parser          yes 4 (3), no 0 (0), open 6 (6)
+  written roles       yes 4 (3), no 0 (0), open 6 (6)
+  trained model       yes 4 (3), no 4 (4), open 2 (2)
+
+Cosine of the two sentences (MiniLM), one number a pair, no cut-off
+  voice     12 pairs: 0.939 to 0.986, mean 0.964
+  swapped   12 pairs: 0.948 to 0.992, mean 0.982
+  negated   12 pairs: 0.637 to 0.836, mean 0.745
+  the same claim in the other voice scores above the swap: 2 of 12
+  the same claim in the other voice scores above the denial: 12 of 12
