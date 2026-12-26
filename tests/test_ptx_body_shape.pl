@@ -244,7 +244,53 @@ test(enumeration_in_condition) :-
     td_program([(:- mode(has_anc(+, -))),
                 (has_anc(X, T) :- ( anc(X, A), A > 3 -> T = 1 ; T = 0 ))], P),
     ptx_body_shape(has_anc/2, P, R),
-    refused(R, nondeterministic(anc/2), wam).
+    R.verdict == lowerable.                   % a search for the first (note 10.11)
+
+% Note 10.11: the first of several answers. Two clauses that overlap, and a
+% table with several facts a key.
+search_program(Clause, Extra, P) :-
+    append([(:- mode(p(+, -))), (:- ptx_table(hop/3, [max_answers(5)])),
+            two(_, 1), two(_, 5), (big(X) :- two(X, Y), Y > 3), Clause], Extra, P).
+
+test(first_of_several, [forall(member(Clause-Slots, [
+        (p(X, Y) :- once(( hop(X, Y, D), D > 3 )))-6,
+        (p(X, N) :- ( hop(X, Y, D), D > 3 -> N = Y ; N = 0 ))-6,
+        (p(X, X) :- \+ ( hop(X, _, D), D > 3 ))-6,
+        (p(X, X) :- once(( hop(X, Y, _), hop(Y, _, D), D > 3 )))-31,
+        (p(X, X) :- once(( hop(X, Y, _), hop(Y, _, _), Y > 3 )))-11,
+        (p(X, X) :- once(hop(X, Y, Y)))-6,
+        (p(X, X) :- once(( two(X, Y), Y > 3 )))-2,
+        (p(X, X) :- big(X))-3,
+        (p(X, X) :- \+ big(X))-3]))]) :-
+    search_program(Clause, [], P),
+    ptx_body_shape(p/2, P, R),
+    R.verdict == lowerable,
+    R.item_slots == Slots.
+
+test(one_answer_is_no_search, [forall(member(Clause, [
+        (p(X, X) :- hop(X, _, _)),
+        (p(X, X) :- \+ hop(X, _, _)),
+        (p(X, X) :- two(X, _)),
+        (p(X, Y) :- once(hop(X, Y, _))),
+        (p(X, N) :- ( hop(X, Y, _) -> N = Y ; N = 0 )),
+        (p(X, Y) :- once(far(X, Y))),          % no declared bound: one slot is read
+        (p(X, N) :- aggregate_all(count, ( hop(X, _, D), D > 3 ), N))]))]) :-
+    search_program(Clause, [(:- ptx_table(far/2, []))], P),
+    ptx_body_shape(p/2, P, R),
+    R.verdict == lowerable,
+    R.item_slots == none.
+
+test(search_refused, [forall(member(Clause-Why, [
+        (p(X, Y) :- hop(X, Y, D), D > 3)-nondeterministic(hop/3),
+        (p(X, Y) :- two(X, Y), Y > 3)-overlapping_clauses(two/2, 1-2),
+        (p(X, X) :- once(( far(X, Y), Y > 3 )))-unbounded(far/2),
+        (p(X, 1) :- once(( hop(X, Y, _), p(Y, _) )))-unbounded(p/2, fanout(hop/3)),
+        (p(X, X) :- climb(X))-unbounded(climb/1, fanout(hop/3))]))]) :-
+    search_program(Clause, [(:- ptx_table(far/2, [])), (:- ptx_bound(p/2, max_depth(2))),
+                            (:- ptx_bound(climb/1, max_depth(2))),
+                            (climb(X) :- hop(X, Y, _), climb(Y))], P),
+    ptx_body_shape(p/2, P, R),
+    R.verdict = refused(Got, _), Got == Why.
 
 test(cut) :-
     ptx_body_shape(p/2, [ (:- mode(p(+, -))), (p(X, Y) :- X > 0, !, Y = 1), (p(_, 0)) ], R),

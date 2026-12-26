@@ -143,8 +143,9 @@ fp32_exact_max(16777216).
 %  list_reads(guarded) (the default) or list_reads(all): whether a table
 %  scan under findall/3 reads a slot's value cells only where the slot has
 %  a fact (note §10.7).
-%  max_items(N) (default 8192, at most 2^24): refuse a predicate that uses member/2 when
-%  its goals may go over more than N slots in a row (note §10.10).
+%  max_items(N) (default 8192, at most 2^24): refuse a predicate that uses member/2, or
+%  searches facts or clauses for the first that fits, when its goals may go over more than
+%  N slots in a row (notes §10.10, §10.11).
 %  Under loop(max_ops(N)) the in-kernel loop is the default when the
 %  limit forces passes (note §11.10); loop(host_passes) keeps host passes.
 %
@@ -183,15 +184,17 @@ ptx_row_lower(PI, Program0, Facts, Options, Export) :-
     id_inputs(PI, Report.mode, Program, N, IdPos),
     in_kernel_option(Options, InKernel, Options1),
     budget_option(Options1, Budget),
-    Ctx0 = ctx{program:Program, tables:Loaded0.tables, n:N, checked:Checked,
+    ptx_shape_context(Program, Shape),
+    Ctx0 = ctx{program:Program, shape:Shape, tables:Loaded0.tables, n:N, checked:Checked,
                named:Named, options:Options1, id_inputs:IdPos, loop:none},
     findall(P, member((:- ptx_named(P)), Program), Named),
-    (   Budget == none
-    ->  loop_option(Options1, Loop),
-        Ctx = Ctx0.put(loop, Loop),
-        once(compile_top(PI, Report.mode, Ctx, Export00))
-    ;   budget_compile(PI, Report.mode, Ctx0, Budget, Export00)
-    ),
+    catch(( Budget == none
+          ->  loop_option(Options1, Loop),
+              Ctx = Ctx0.put(loop, Loop),
+              once(compile_top(PI, Report.mode, Ctx, Export00))
+          ;   budget_compile(PI, Report.mode, Ctx0, Budget, Export00)
+          ),
+          ptx_several_answers(Why), refuse(Why)),
     in_kernel_export(InKernel, Export00, Export0),
     maplist(term_text, Checked, CheckedText),
     ( N == none -> NJ = null ; NJ = N ),
@@ -348,6 +351,12 @@ is_mode_of(N/A, (:- mode(S))) :- functor(S, N, A).
 
 refuse(Why) :-
     throw(error(ptx_row_refused(Why), context(ptx_row_lower/5, _))).
+
+% several(+Why): a goal compiled for its only answer may have more. The
+% nearest goal of which only the first proof matters catches it and is
+% compiled as a search (note §10.11); with none around it, the predicate is
+% refused with Why.
+several(Why) :- throw(ptx_several_answers(Why)).
 
 term_text(T, S) :- format(string(S), "~q", [T]).
 
@@ -906,17 +915,11 @@ goal((C -> T ; E), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :- !,
 goal((C -> T), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :- !,
     ite(C, T, fail, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
 goal((_ ; _), _, _, _, _, _, _, _, _, _, _) :- !, refuse(disjunction).
-goal(\+ G, R, Ctx, Stack, Env, Env, Ok, [GOk], Bs, St0, St) :-
-    searches(G, Ctx), !,
-    search(none, G, R, Ctx, Stack, Env, _, GOk, [Ok], Bs, St0, St).
 goal(\+ G, R, Ctx, Stack, Env, Env, Ok, [GOk], Bs, St0, St) :- !,
-    goal(G, R, Ctx, Stack, Env, _, GOk, GF, Bs, St0, St1),
+    first_proof(none, G, R, Ctx, Stack, Env, _, GOk, GF, Bs, St0, St1),
     bool_sum(GF, Ok, St1, St).
-goal(once(G), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
-    searches(G, Ctx), !,
-    search(once(G), G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
 goal(once(G), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :- !,
-    goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
+    first_proof(once(G), G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
 goal('$head'(H, A), R, _, _, Env0, Env, Ok, Fs, [], St0, St) :- !,
     head_match(H, A, R, Env0, Env, Ok, Fs, St0, St).
 goal(X is E, R, _, _, Env0, Env, Ok, Fs, [], St0, St) :- !,
@@ -957,7 +960,7 @@ goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     fold_list(S, L, A0, A, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
 goal(G, R, Ctx, _, Env0, Env, Ok, Fs, [], St0, St) :-
     G = member(E, L), list_goal(G, Ctx), !,
-    Env = Env0,                         % a test: the classifier refuses others here
+    (   outer_vars(G, Ctx, Env0, []) -> Env = Env0 ; several(nondeterministic(member/2)) ),
     list_has(E, L, member/2, R, Ctx, Env0, Ok, Fs, St0, St).
 goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     G = memberchk(E, L), list_goal(G, Ctx), !,
@@ -971,8 +974,33 @@ goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     (   memberchk(N/A, Ctx.named)
     ->  refuse(prior_launch_not_leading(N/A))
     ;   memberchk(N/A-Rows, Ctx.tables)
-    ->  lookup(G, N/A, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St)
-    ;   memberchk('$site'(N/A, S, L, Lvl), Stack),
+    ->  catch(lookup(every, G, N/A, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St),
+              ptx_several_answers(Why),
+              (   first_fact(G, Ctx, Env0), outer_vars(G, Ctx, Env0, [])
+              ->  lookup(first, G, N/A, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St)
+              ;   several(Why)
+              ))
+    ;   pred_clauses(Ctx, N/A, []), \+ memberchk(N/A-_, Stack)
+    ->  refuse(no_primitive(N/A))
+    ;   outer_vars(G, Ctx, Env0, [])         % a test: its first proof is enough
+    ->  % Once a rule has needed a search, so do the calls of it in that
+        % search: to try each first would double the work at every level.
+        ( get_dict(searched, Ctx, Ss) -> true ; Ss = [] ),
+        (   memberchk(N/A, Ss) -> true
+        ;   catch(( rule(G, N/A, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St), Done = true ),
+                  ptx_several_answers(_), true)
+        ),
+        (   Done == true -> true
+        ;   Env = Env0,
+            search(none, '$clauses'(G), R, Ctx.put(searched, [N/A|Ss]), Stack, Env0, _, Ok, Fs, Bs, St0, St)
+        )
+    ;   one_answer(G, N/A, Ctx, Env0),
+        rule(G, N/A, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St)
+    ).
+
+% A call of a rule, compiled for one answer: the first clause that succeeds.
+rule(G, N/A, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    (   memberchk('$site'(N/A, S, L, Lvl), Stack),
         memberchk(N/A-Level, Stack)
     ->  rec_bound(N/A, Ctx, K),
         site_call(G, N/A, Level, S, L, Lvl, K, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St)
@@ -987,10 +1015,18 @@ goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     ;   Ctx.loop \== none, bounded(Ctx, N/A), \+ in_recursion(Ctx, Stack),
         \+ memberchk('$agg', Stack)
     ->  site(G, N/A, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St)
-    ;   pred_clauses(Ctx, N/A, Cls), Cls \== []
-    ->  call_clauses(G, Cls, R, Ctx, [N/A-0|Stack], Env0, Env, Ok, Fs, Bs, St0, St)
-    ;   refuse(no_primitive(N/A))
+    ;   pred_clauses(Ctx, N/A, Cls),
+        call_clauses(G, Cls, R, Ctx, [N/A-0|Stack], Env0, Env, Ok, Fs, Bs, St0, St)
     ).
+
+% one_answer(+G, +PI, +Ctx, +Env): the clauses of a call whose answer is used
+% exclude each other, by the classifier's own proof. Else a goal after it may
+% need a later clause's answer: \+ ( two(Y), Y > 3 ) with two(1). two(5).
+one_answer(G, PI, Ctx, Env) :-
+    G =.. [_|Args],
+    findall(M, ( member(A, Args), ( bound_term(Env, A) -> M = (+) ; M = (-) ) ), Mode),
+    ptx_clauses_overlap(Ctx.shape, PI, Mode, Overlap),
+    (   Overlap == none -> true ; several(overlapping_clauses(PI, Overlap)) ).
 
 % The declared bound of a recursion (the classifier refuses one without).
 rec_bound(PI, Ctx, K) :-
@@ -2235,7 +2271,7 @@ aggregate_(Cap, Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     % (§10.5).
     Saved = St0.agg,
     S1 = St0.put(agg, agg(R, [], [])),
-    enum(G, R, Ctx, ['$agg'|Stack], Env0, k_collect(Op, E), S1, S2),
+    enum(G, R, Ctx.put(first, false), ['$agg'|Stack], Env0, k_collect(Op, E), S1, S2),
     S2.agg = agg(Alive, Slots0, Errs0),
     % The slots emitted, before the reduction, against the planner's range.
     agg_range_check(Cap, Op, Slots0, S2),
@@ -2386,7 +2422,7 @@ findall_slots(Op, Fields, G, R, Ctx, Stack, Env0, Alive, Slots, Bs, St0, St) :-
     list_reads(Ctx.options, Reads),
     Saved = St0.agg,
     S1 = St0.put(agg, agg(R, [], [])),
-    enum(G, R, Ctx.put(slot_reads, Reads), ['$agg'|Stack], Env0, k_collect(Op, Fields), S1, S2),
+    enum(G, R, Ctx.put(_{slot_reads:Reads, first:false}), ['$agg'|Stack], Env0, k_collect(Op, Fields), S1, S2),
     S2.agg = agg(Alive, Slots0, Errs0),
     length(Slots0, NS),
     list_positions_exact(NS),
@@ -2663,6 +2699,37 @@ member_slot(Pats, R, Env0, K, e(O, Vs, Ps, _), St0, St) :-
 
 searches(G, Ctx) :- ptx_member_search(G), list_goal(member(_, _), Ctx).
 
+% first_proof(+Whole, +G, ...): the goal of once/1 (a condition's too) or of
+% \+, of which only the first proof matters. A goal with at most one answer is
+% compiled as it stands. One that may have several, by its clauses or by the
+% facts loaded, is a search over them (note §10.11). For a table call alone,
+% with new variables in every place but its key, that is the key's first fact:
+% nothing in the call or after it in G can turn that one down ([dot]).
+first_proof(Whole, G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    (   searches(G, Ctx)
+    ->  search(Whole, G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St)
+    ;   catch(goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St),
+              ptx_several_answers(_),
+              (   first_fact(G, Ctx, Env0)
+              ->  functor(G, N, A), memberchk(N/A-Rows, Ctx.tables),
+                  lookup(first, G, N/A, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St)
+              ;   search(Whole, G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St)
+              ))
+    ).
+
+% first_fact(+G, +Ctx, +Env): any fact with the key of the table call G is an
+% answer of it: each other argument is a variable, not bound yet, and in G
+% once.
+first_fact(G, Ctx, Env) :-
+    callable(G), functor(G, N, A),
+    memberchk(N/A-_, Ctx.tables),
+    scan_key(G, N/A, Ctx, Env, Args, Key),
+    length(Args, L), numlist(1, L, Is0),
+    subtract(Is0, Key, Is),
+    maplist(arg_of(Args), Is, Xs),
+    distinct_vars(Xs),
+    \+ ( member(X, Xs), env_bound(Env, X) ).
+
 % When G is the item alone and binds none of them, it is only a test that
 % some item matches (list_has/10).
 
@@ -2673,7 +2740,7 @@ search(Whole, G, R, Ctx, _, Env0, Env0, Ok, Fs, [], St0, St) :-
 search(Whole, G, R, Ctx, Stack, Env0, Env, Ok, [Alive], Bs, St0, St) :-
     Saved = St0.agg,
     S1 = St0.put(agg, agg(R, [], [])),
-    enum(G, R, Ctx, ['$agg'|Stack], Env0, k_first, S1, S2),
+    enum(G, R, Ctx.put(first, true), ['$agg'|Stack], Env0, k_first, S1, S2),
     S2.agg = agg(Alive, Proofs0, Errs0),
     reverse(Proofs0, Proofs),
     reverse(Errs0, Bs),
@@ -2726,6 +2793,9 @@ item_hit(Pats, Env0, e(O, Vs, Ps, _), Ts0-St0, Ts-St) :-
 % also holds where a list is gone over again for each proof of a recursion.
 count_items(Slots, Ctx, St0, St) :-
     length(Slots, S),
+    add_items(S, Ctx, St0, St).
+
+add_items(S, Ctx, St0, St) :-
     N is St0.items + S,
     max_items(Ctx.options, Max),
     (   N =< Max -> true ; refuse(list_items_past_limit(N, max_items(Max))) ),
@@ -2892,10 +2962,15 @@ enum(G, R, Ctx, _, Env0, K, St0, St) :-
 enum('$list_member'(E, L, PI), R, Ctx, _, Env0, K, St0, St) :- !,
     enum_member(E, L, PI, R, Ctx, Env0, K, St0, St).
 enum(G, R, Ctx, Stack, Env0, K, St0, St) :-
-    ( det_goal(G) -> true ; list_goal(G, Ctx) ), !,
+    ( det_goal(G) -> true ; list_goal(G, Ctx) -> true ; yes_no(G, Ctx, Env0) ), !,
     det_step(G, R, Ctx, Stack, Env0, Env, Ok, _, St0, S1),
     (   Ok == 0 -> St = S1 ; cont(K, Ok, Env, S1, St) ).
+enum('$clauses'(G), R, Ctx, Stack, Env0, K, St0, St) :- !,    % a test's own search
+    enum_call(G, R, Ctx, Stack, Env0, K, St0, St).
 enum(G, R, Ctx, Stack, Env0, K, St0, St) :-
+    enum_call(G, R, Ctx, Stack, Env0, K, St0, St).
+
+enum_call(G, R, Ctx, Stack, Env0, K, St0, St) :-
     callable(G),
     functor(G, N, A),
     (   memberchk(N/A, Ctx.named)
@@ -2913,6 +2988,18 @@ enum(G, R, Ctx, Stack, Env0, K, St0, St) :-
         ;   enum_clauses(G, Cls, R, Ctx, [N/A-0|Stack], Env0, K, St0, St)
         )
     ;   refuse(no_primitive(N/A))
+    ).
+
+% yes_no(+G, +Ctx, +Env): in a search for a first proof (not in an aggregate,
+% where every proof counts), a call with nothing left to bind is a test. A
+% second proof of it would leave the goals after it as they were, so the first
+% is taken and it isn't tried again (note §10.11).
+yes_no(G, Ctx, Env) :-
+    get_dict(first, Ctx, true),
+    callable(G), functor(G, N, A), \+ memberchk(N/A, Ctx.named),
+    outer_vars(G, Ctx, Env, []),
+    (   memberchk(N/A-_, Ctx.tables) -> first_fact(G, Ctx, Env)
+    ;   pred_clauses(Ctx, N/A, [_|_])
     ).
 
 det_goal(\+ _).
@@ -3063,10 +3150,15 @@ enum_table(G, PI, Rows, R, Ctx, Stack, Env0, K, St0, St) :-
         S1.agg = agg(A1, _, _),
         b_and_list([Run, A1|KValid], Live, S1, S2),
         key_index(KWs, Live, N, Idx, S2, S3),
-        scan_tables(PI, Key, Cols, Rows, N, M, Ctx.program, SlotTabs, S3, S4),
+        scan_tables(PI, Key, Cols, Rows, N, M, Ctx.program, SlotTabs, S3, S3a),
+        % A search's slots count toward max_items(N) (note §10.11).
+        (   get_dict(first, Ctx, true)
+        ->  First = true, add_items(M, Ctx, S3a, S4)
+        ;   First = false, S4 = S3a
+        ),
         id_columns(PI, Ctx, IdCols),
         ( get_dict(slot_reads, Ctx, Reads) -> true ; Reads = all ),
-        foldl(scan_slot(Args, Env0, Idx, Live, IdCols, Reads, K), SlotTabs, S4, St)
+        foldl(scan_slot(First, Args, Env0, Idx, Live, IdCols, Reads, K), SlotTabs, S4, St)
     ).
 
 scan_key(G, PI, Ctx, Env0, Args, Key) :-
@@ -3092,13 +3184,14 @@ clumped_count([K|T], [N|Ns]) :-
 same_prefix(K, [K1|T], N0, N, Rest) :- K1 == K, !, N1 is N0 + 1, same_prefix(K, T, N1, N, Rest).
 same_prefix(_, Rest, N, N, Rest).
 
-scan_slot(Args, Env0, Idx, Live, IdCols, Reads, K, tab(Present, ColTabs), St0, St) :-
+scan_slot(First, Args, Env0, Idx, Live, IdCols, Reads, K, tab(Present, ColTabs), St0, St) :-
     read_table(Present, Idx, 1, Pres, St0, S1),
     ( Reads == guarded -> When = Pres ; When = 1 ),
     findall(C, member(C-_, ColTabs), Cols),
     foldl(col_read(Args, Env0, Idx, When, ColTabs, IdCols), Cols, Env0-[]-S1, Env-Eqs-S2),
     S2.agg = agg(A, _, _),                 % an earlier slot's proof may have ended it
-    b_and_list([Live, A, Pres|Eqs], Ok, S2, S3),
+    b_and_list([Live, A, Pres|Eqs], Ok, S2, S3a),
+    ( First == true -> S3 = S3a.put(under, Ok-A) ; S3 = S3a ),    % saves k_first an op
     (   Ok == 0 -> St = S3 ; cont(K, Ok, Env, S3, St) ).
 
 % scan_tables: for slot j = 1..M, present_j[idx] (the key value has a
@@ -3149,7 +3242,11 @@ slot_row(GA, I, J, Row) :-
 % ---------------------------------------------------------------------------
 % Lookups (S1)
 
-lookup(G, PI, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St) :-
+% lookup(+Which, +G, ...): Which is every, for a call with at most one answer
+% for a key in the facts loaded, or first, for one that takes the key's first
+% fact of several (first_fact/3).
+
+lookup(Which, G, PI, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St) :-
     G =.. [_|Args],
     findall(I, ( nth1(I, Args, A), bound_term(Env0, A) ), Bound),
     (   member((:- ptx_table(PI, Opts)), Ctx.program),
@@ -3171,13 +3268,20 @@ lookup(G, PI, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St) :-
     bad_terms(KValid, KPos, R, 1, Bs, S0, S1),
     b_and_list([R|KValid], Live, S1, S2),
     key_index(KWs, Live, N, Idx, S2, S4),
-    table_for(PI, Key, Cols, Rows, N, Ctx.program, tab(Present, ColTabs), S4, S5),
+    table_for(Which, PI, Key, Cols, Rows, N, Ctx.program, tab(Present, ColTabs), S4, S5),
     read_table(Present, Idx, 1, Pres, S5, S6),
     id_columns(PI, Ctx, IdCols),
-    foldl(col_read(Args, Env0, Idx, 1, ColTabs, IdCols), Cols, Env0-[]-S6, Env-Eqs-S7),
+    (   Which == first                   % only what something after it reads
+    ->  outer_vars(G, Ctx, Env0, Vs),
+        include(arg_among(Args, Vs), Cols, Reads)
+    ;   Reads = Cols
+    ),
+    foldl(col_read(Args, Env0, Idx, 1, ColTabs, IdCols), Reads, Env0-[]-S6, Env-Eqs-S7),
     b_and_list([Live, Pres|Eqs], Ok, S7, S8),
     b_minus(Live, Ok, F, S8, St),
     Fs = [F].
+
+arg_among(Args, Vs, C) :- nth1(C, Args, A), member(V, Vs), V == A, !.
 
 key_arg(Args, Env, N, PI, P, W, Valid, Pos) :-
     nth1(P, Args, A),
@@ -3275,21 +3379,22 @@ col_read(Args, Env0, Idx, When, ColTabs, IdCols, C, Env-Eqs-St0, Env1-Eqs1-St) :
 
 % Dense tables for (PI, Key): present[idx] and one column per other
 % argument, idx = (k1 - 1) or (k1 - 1) * N + (k2 - 1).
-table_for(PI, Key, Cols, Rows, N, Program, Tab, St0, St) :-
-    (   memberchk((PI-Key)-Tab, St0.tabkey)
+table_for(Which, PI, Key, Cols, Rows, N, Program, Tab, St0, St) :-
+    ( Which == every -> TKey = PI-Key, Tail = '' ; TKey = first(PI-Key), Tail = '_first' ),
+    (   memberchk(TKey-Tab, St0.tabkey)
     ->  St = St0
     ;   length(Key, KL),
         Size is N ** KL,
-        build_table(Rows, Key, Cols, N, Size, PI, PVals, ColVals),
+        build_table(Which, Rows, Key, Cols, N, Size, PI, PVals, ColVals),
         check_id_columns(Program, PI, Rows, N),
         PI = Name/Ar,
         atomic_list_concat(Key, '_', KT),
-        format(atom(Base), 't_~w_~w_k~w', [Name, Ar, KT]),
+        format(atom(Base), 't_~w_~w_k~w~w', [Name, Ar, KT, Tail]),
         format(atom(PT), '~w_present', [Base]),
         add_table(PT, PVals, St0, S1),
         foldl(add_col(Base), ColVals, ColTabs, S1, S2),
         Tab = tab(PT, ColTabs),
-        St = S2.put(tabkey, [(PI-Key)-Tab|S2.tabkey])
+        St = S2.put(tabkey, [TKey-Tab|S2.tabkey])
     ).
 
 add_col(Base, C-Vals, C-T, St0, St) :-
@@ -3301,7 +3406,7 @@ add_table(Name, Vals, St0, St) :-
     max_list([0|Vals], Hi),
     St = St0.put(tables, [t(Name, Vals, Lo, Hi)|St0.tables]).
 
-build_table(Rows, Key, Cols, N, Size, PI, PVals, ColVals) :-
+build_table(Which, Rows, Key, Cols, N, Size, PI, PVals, ColVals) :-
     findall(Idx-Row,
             ( member(Row, Rows), Row =.. [_|As],
               maplist(arg_of(As), Key, KVs),
@@ -3311,8 +3416,11 @@ build_table(Rows, Key, Cols, N, Size, PI, PVals, ColVals) :-
               ),
               flat_index(KVs, N, Idx) ),
             IRs0),
-    msort(IRs0, IRs),
-    check_functional(IRs, Cols, PI),
+    (   Which == every
+    ->  msort(IRs0, IRs),
+        check_functional(IRs, Cols, PI)
+    ;   keysort(IRs0, IRs)                   % stable: memberchk/2 below finds the first fact
+    ),
     Max is Size - 1,
     findall(P, ( between(0, Max, I), ( memberchk(I-_, IRs) -> P = 1 ; P = 0 ) ), PVals),
     findall(C-Vals,
@@ -3340,12 +3448,12 @@ flat_index([K1, K2], N, I) :- I is (K1 - 1) * N + (K2 - 1).
 
 % Rows that share a key must agree on every other column (a set of
 % identical rows is fine for a test; anything else is not a function of
-% the key, and the classifier would have refused it).
+% the key: one lookup can't answer the call).
 check_functional([], _, _).
 check_functional([I-R1|T], Cols, PI) :-
     (   T = [I2-R2|_], I2 == I,
         member(C, Cols), arg(C, R1, V1), arg(C, R2, V2), V1 \== V2
-    ->  refuse(not_a_function_of_key(PI, R1, R2))
+    ->  several(not_a_function_of_key(PI, R1, R2))
     ;   check_functional(T, Cols, PI)
     ).
 

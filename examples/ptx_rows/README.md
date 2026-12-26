@@ -203,7 +203,8 @@ declaration. Its elements may be flat terms, such as a neighbour with its
 distance: `length/2`, `nth0/3` and `nth1/3` read it, and `foldl/4` goes
 through it. `member/2` tries its items: each of them inside `findall/3` or
 `aggregate_all/3`, or up to the first that fits under `once/1`, `\+` or a
-condition. `memberchk/2` takes the first match.
+condition. `memberchk/2` takes the first match. The first fact or clause that
+fits needs no list (note §10.11): `once(( hop(X, Y, D), D > 3 ))`.
 
 ```prolog
 nearest(X, Y, D) :-

@@ -154,6 +154,10 @@ Checks, each printed as PASS / FAIL:
     the same way: every item that fits, two lists, the first that fits, an
     error before or after it; both in a resumed recursion's clauses; one bad
     field in the last item alone.
+30. note §10.11: the first fact, or clause, that fits (``SEARCH_CASES``), the
+    same way: a filter after the scan, joins, a key's first fact alone, rules
+    whose clauses overlap, errors before or after the one found, and a search
+    in a resumed recursion's clauses.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -1385,6 +1389,21 @@ def main() -> int:
             op.rp.host_tables = T.late_field(op.rp, col)
             _s, got = raw_check(f"{pred} {opts} {col}", op, [[4], [2]])
             assert [g[1] for g in got] == [R.ROW_CHECK_FAILED, R.ROW_OK], got
+
+    @check("the first fact or clause that fits (note §10.11)")
+    def _30():
+        kinds = set()
+        loops = [{"passes": 2}, {"passes": 5}, {"passes": 2, "in_kernel": True}, {"passes": 5, "in_kernel": True}]
+        for pred, rows in T.SEARCH_CASES.items():
+            want = R.oracle([], pred, T.PAIR_FACTS, rows, program_text=T.SEARCHES)
+            for opts in [{}] + (loops if pred == "climb_far/2" else []):
+                op = R.RowPredicateOp(T.search_lower(pred, opts))
+                got = gpu_results(op, rows, dev)
+                compare(f"{pred} {opts}", got, want)
+                raw_check(f"{pred} {opts}", op, rows)
+                kinds |= {(g["status"], g["bad"] > 0) for g in got}
+        assert {("ok", False), ("ok", True), ("fail", False), ("incomplete", False),
+                ("check_failed", False)} <= kinds, kinds
 
     passed = 0
     for name, fn in checks:

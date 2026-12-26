@@ -24,11 +24,19 @@
 %                  at level D is level D + 1, and a call at level K + 1
 %                  ends the row (slice 3, note S4)
 %
-% Each call of a rule commits to its first answer (outside aggregates), as Prolog's
-% ( B1 -> true ; B2 -> true ; ... ) does. The classifier has proved there
-% is at most one, so the answer is the same; committing also keeps a
-% retry of a later clause from walking into the bound after an answer
-% was found, which the row kernel never does.
+% Each call of a rule commits to its first answer (outside aggregates and
+% searches), as Prolog's ( B1 -> true ; B2 -> true ; ... ) does. The
+% classifier has proved there is at most one, so the answer is the same;
+% committing also keeps a retry of a later clause from walking into the bound
+% after an answer was found, which the row kernel never does.
+%
+% The goal of once/1, of \+ and of a condition, and the clauses of a rule
+% that is called, are solved as SWI solves them (agg: search): a goal in them
+% that fails goes back to the next answer of the goal before it. One exception
+% is part of the contract (note §10.11, [dot]): a call of a rule with nothing
+% left to bind, but variables that occur nowhere else in the clause, is a
+% yes/no test. It takes its first proof, so an error that only a second one
+% would reach is not raised. In an aggregate (agg: true) every proof counts.
 %
 % It is written apart from ptx_row_lower.pl on purpose: a small
 % interpreter over the clauses (if-then-else, negation, conjunction,
@@ -48,6 +56,7 @@
 ]).
 
 :- use_module(library(lists)).
+:- use_module(library(occurs)).
 :- use_module(library(apply)).
 :- use_module(ptx_fact_load).
 
@@ -127,6 +136,8 @@ exact(X) :- integer(X), fp32_exact_max(M), X >= -M, X =< M.
 
 load_module(Program, Facts, M) :-
     gensym(ptx_row_oracle_m, M),
+    forall(( member((:- ptx_table(N/A, _)), Program), atom(N), integer(A) ),
+           M:dynamic(N/A)),                       % a table may have no facts
     forall(member(C, Program), add_clause(M, C)),
     forall(member(F, Facts), assertz(M:F)).
 
@@ -151,13 +162,17 @@ solve((A, B), (TA, TB), Pos, Ctx) :- !,
     solve(A, TA, Pos, Ctx),
     solve(B, TB, Pos, Ctx).
 solve((C -> T ; E), (TC -> TT ; TE), Pos, Ctx) :- !,
-    (   solve(C, TC, Pos, Ctx) -> solve(T, TT, Pos, Ctx) ; solve(E, TE, Pos, Ctx) ).
+    Ctx1 = Ctx.put(agg, search),
+    (   solve(C, TC, Pos, Ctx1) -> solve(T, TT, Pos, Ctx) ; solve(E, TE, Pos, Ctx) ).
 solve((C -> T), (TC -> TT), Pos, Ctx) :- !,
-    (   solve(C, TC, Pos, Ctx) -> solve(T, TT, Pos, Ctx) ).
+    Ctx1 = Ctx.put(agg, search),
+    (   solve(C, TC, Pos, Ctx1) -> solve(T, TT, Pos, Ctx) ).
 solve(\+ G, \+ TG, Pos, Ctx) :- !,
-    \+ solve(G, TG, Pos, Ctx).
+    Ctx1 = Ctx.put(agg, search),
+    \+ solve(G, TG, Pos, Ctx1).
 solve(once(G), once(TG), Pos, Ctx) :- !,
-    once(solve(G, TG, Pos, Ctx)).
+    Ctx1 = Ctx.put(agg, search),
+    once(solve(G, TG, Pos, Ctx1)).
 solve(X is E, _, _, _) :- !,
     eval(E, V),
     (   var(X) -> X = V ; eval(X, VX), VX =:= V ).
@@ -255,17 +270,29 @@ rule_call(G, T, Pos, Ctx) :-
     (   Cls == [] -> existence_error(procedure, N/A) ; true ),
     rec_level(N/A, Ctx, Ctx2),
     T =.. [_|TArgs],
+    ( get_dict(agg, Ctx, true) -> Mode = true ; Mode = search ),
     Try = ( member(Cl, Cls),
             copy_term(Cl, H-B),
             copy_term(Cl, TH-TB),
             TH =.. [_|THArgs],
             head_positions(THArgs, TArgs, Pos, Pos2),
             H = G,
-            solve(B, TB, Pos2, Ctx2.put(head, N/A-TH)) ),
-    (   get_dict(agg, Ctx, true)
-    ->  call(Try)                    % inside an aggregate every proof counts
+            solve(B, TB, Pos2, Ctx2.put(_{head:N/A-TH, clause:TH-TB, agg:Mode})) ),
+    (   (   get_dict(agg, Ctx, true) -> true     % inside an aggregate every proof counts
+        ;   get_dict(agg, Ctx, search), \+ yes_no(G, T, Ctx)
+        )
+    ->  call(Try)
     ;   once(Try)
     ).
+
+% yes_no(+G, +T, +Ctx): each variable of the call G that is still free stands
+% where the template T has a variable that the clause mentions nowhere else.
+yes_no(G, T, Ctx) :-
+    get_dict(clause, Ctx, C),
+    G =.. [_|Args], T =.. [_|TArgs],
+    forall(( nth1(I, Args, A), \+ ground(A) ),
+           ( nth1(I, TArgs, V), var(V),
+             occurrences_of_var(V, T, N), occurrences_of_var(V, C, N) )).
 
 % rec_level(+PI, +Ctx, -Ctx2): enter a frame of PI. A call of PI inside
 % one of its own frames is a recursive call, one level deeper; past the
