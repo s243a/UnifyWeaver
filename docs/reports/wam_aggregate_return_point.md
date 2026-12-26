@@ -22,7 +22,11 @@ with answers, because only the copies of the frame in the branches got the
 place.
 
 A query that succeeds too early hides other faults: every test that expects
-success passes.
+success passes. Two conformance programs were such tests and are now expected
+failures. `findall_functor` on Haskell and F#: neither has `between/3`, so its
+`findall/3` had no answers and the clause succeeded there. `findall_fresh` on
+Elixir: two answers hold the same unbound variable, but with parallel clauses
+the clause succeeded at the `findall/3`.
 
 C, C++, Clojure, Go, JavaScript, Lua, Python, R, Rust and Scala have the place
 from the start or look for it when they need it, and are not affected.
@@ -63,7 +67,8 @@ Found on the way, each older and in need of its own change:
 - **Shared compiler:** `findall(X, G, [Y])`, a result written as a term in the
   clause, does not build the term. The answer goes to a register that nothing
   else reads, and `Y` stays unbound, on every target.
-- **Elixir:** a parallel `findall/3` runs every clause but the first twice.
+- **Elixir:** a parallel `findall/3` runs every clause but the first twice. The
+  copy of an answer keeps its unbound variables, so two answers can share one.
 - **F#, functions mode:** a goal that fails after a call in the same clause does
   not retry the call, also without an aggregate.
 - **LLVM, WAT:** one accumulator for nested aggregates. WAT has no list result.
