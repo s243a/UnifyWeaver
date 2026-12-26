@@ -110,9 +110,9 @@ The brute-force parser was written by the same agent from the same description, 
 
 ## The same grammar as a GPU kernel (step G3)
 
-One launch parses a batch of sentences, one row each. Every answer is held against `parse_sentence/3`, whole. It is a demonstration that Prolog rules can be compiled this way, and makes no claim about speed or search until it is measured.
+One launch parses a batch of sentences, one row each. Every answer is held against `parse_sentence/3`, whole. It is a demonstration that Prolog rules can be compiled this way. It makes no claim about search.
 
-> **Not yet run on a GPU.** So far the kernel's instruction list runs on the CPU, by PTX's rules (`ptx_batch_sim.py`), and NVIDIA's offline compiler accepts it.
+> **It runs on a GPU.** On 2026-12-26 a GTX 1660 SUPER gave SWI's whole answer for all 146,702 test sentences ([numbers below](#on-a-gtx-1660-super)). CI has no GPU: there the kernel's instruction list runs on the CPU, by PTX's rules (`ptx_batch_sim.py`).
 
 ```bash
 python3 -m unittest tests/test_grammar_chart.py -v     # CPU
@@ -166,5 +166,43 @@ A parse number outside the range gives `pattern` 0 and zero tags, and the senten
 Then odd parse numbers and lengths, junk after the end, and wrong answers and launches, which the checks must notice.
 
 **How good are the tests?** One wrong number planted at random in the kernel is noticed 21 times out of 24. In a one-off run it was 72 of 80. Of the 8 missed, 4 can't change an answer (three double a term that is only compared with 0, one compares two positions that are never equal). Two were noticed by a longer list of sentences. The last two are in the arithmetic of the parse number, and no sentence was found that shows them.
+
+### On a GTX 1660 SUPER
+
+One run of `gpu_check_grammar.py` at `bd88c19b`, 2026-12-26 (driver 591.74, PyTorch 2.13.0, CUDA 13.0). The PTX of both kernels has the same hash today (`76cd1bcd…`, `030baf63…`).
+
+**Answers: all right.** Every sentence in the table above, from launches into buffers full of junk. Also 7,200 edge rows, every parse of 67,533 sentences in two launches, and no wait for the host inside a launch.
+
+**Times.** Medians in ms, for sentences already turned into word numbers. "There and back" is from host array to host array.
+
+| Sentences in one launch | Counts: kernel | Counts: there and back | With parse K: kernel | With parse K: there and back | Every parse: there and back |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 0.13 | 2.1 | 0.19 | 2.6 | 3.8 |
+| 1,024 | 0.21 | 2.2 | 0.36 | 2.3 | 5.0 |
+| 16,384 | 1.03 | 3.5 | 1.61 | 4.1 | 7.0 |
+| 262,144 | 15.6 | 27.7 | 24.7 | 39.6 | 42.0 |
+
+These are at JIT level 1, which kernels of this size get by themselves. The batches hold the 67,533 brute-force, shape and splice sentences in random order, repeated or cut to size. Only 1% of them have more than one parse. 16,384 sentences that all have several take 9.0 ms for every parse.
+
+| Kernel | JIT level | First load | Kernel, 262,144 sentences | Local memory per thread |
+|---|---|---:|---:|---:|
+| Counts | 1 | 2.1 s | 15.6 ms | 2,864 bytes |
+| Counts | default | 4.2 s | 12.5 ms | 3,328 bytes |
+| With parse K | 1 | 4.6 s | 24.7 ms | 3,664 bytes |
+| With parse K | default | 12.5 s | 27.6 ms | 5,344 bytes |
+
+- **Registers:** all four use 255 per thread and spill the rest to local memory.
+- **Level 1** loads faster both times. For the counts alone the default level then runs 20% faster; with parse K it runs 12% slower.
+- **Host memory** stayed under 1.3 GiB. That is only an upper limit, since the reading took in the parent process's peak. The script now reads the process's own.
+
+**Text in, trees out: no faster than SWI.** The kernel is a small part of that work. For the same 67,533 sentences, in CPU time on one cloud core:
+
+| Step | Seconds |
+|---|---:|
+| `parse_sentence/3`, from text to whole results | 10 to 13 |
+| `encode`, from text to word numbers | about 4 |
+| `decode`, from the kernel's numbers to whole results | 7 to 9 |
+
+On the PC, SWI took 12.4 s for the first and 4.8 s for the second. The kernel needs about 10 ms for them. So the GPU pays off where words are already numbers and numbers are what is wanted, as in a filter that needs statuses and counts beside the embeddings. Whole Prolog terms cost the host as much as parsing did.
 
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.

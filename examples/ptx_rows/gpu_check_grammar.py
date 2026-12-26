@@ -67,7 +67,7 @@ import concurrent.futures as cf
 import hashlib
 import json
 import os
-import resource
+import re
 import shutil
 import statistics
 import subprocess
@@ -363,7 +363,9 @@ def card_checks(chart, work, which, dev, report) -> None:
         return
 
     def host_mib():
-        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+        """This process's own peak. (ru_maxrss would start at the parent's.)"""
+        line = re.search(r"VmHWM:\s+(\d+) kB", Path("/proc/self/status").read_text())
+        return int(line[1]) / 1024
 
     torch.zeros(1, device=dev)
     sync(dev)

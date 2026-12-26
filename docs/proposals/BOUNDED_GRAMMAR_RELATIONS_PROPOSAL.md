@@ -1,6 +1,6 @@
 # Bounded grammar as a shared relation: a small parser, one GPU pass, and a filter beyond cosine
 
-**Status:** Draft, 2026-12-25, revised after dot's review. Step G1 is built in [`src/unifyweaver/grammar`](../../src/unifyweaver/grammar/README.md), and section 4 describes it as built. A G3 parser demonstration is built in the same folder and checked on the CPU; section 5.5 says how it differs from the plan. Nothing else in section 9 is implemented here. The numbers come from small CPU probes in [`prototypes/bounded_grammar_probe/`](../../prototypes/bounded_grammar_probe/README.md); no kernel was timed on a GPU and no BERT model was run.
+**Status:** Draft, 2026-12-25, revised after dot's review. Step G1 is built in [`src/unifyweaver/grammar`](../../src/unifyweaver/grammar/README.md), and section 4 describes it as built. A G3 parser demonstration is built in the same folder and has run on a GTX 1660 SUPER; section 5.5 says how it differs from the plan and what was measured. Nothing else in section 9 is implemented here. The numbers come from small CPU probes in [`prototypes/bounded_grammar_probe/`](../../prototypes/bounded_grammar_probe/README.md); apart from section 5.5, no kernel was timed on a GPU, and no BERT model was run.
 
 **Starts from:** the Notion proposal *Bounded Prolog grammar: CPU parser, GPU lowering and sense constraints* and its companion *Sense-aware grammar*, by John and dot. Section 10 lists where this document departs from them and why.
 
@@ -306,7 +306,16 @@ G2 was inconclusive, so it gives no reason to put a parser on the GPU for search
 
 **Size.** 3,811 ops for the counts and 5,370 with parse K, against 599 for the probe in 5.1, which had three patterns and no refused constructions. Four patterns alone take 1,203 and 2,847.
 
-**Checked so far, on the CPU only.** 146,702 sentences give G1's whole result on the PTX simulator. The GPU check, `examples/ptx_rows/gpu_check_grammar.py`, repeats that on the card. It then records for both kernels, at the default JIT level and level 1: cold load, host memory, registers, local memory per thread, kernel time, transfers and warm end-to-end time, for one parse and for all of them. The target of 5 seconds and 2 GB in 5.2 is recorded beside them. **No GPU number exists yet.**
+**Checked on a GTX 1660 SUPER** (2026-12-26, `examples/ptx_rows/gpu_check_grammar.py` at `bd88c19b`). All 146,702 sentences give G1's whole result, every parse included. The [grammar README](../../src/unifyweaver/grammar/README.md#on-a-gtx-1660-super) has every number and how it was taken. At JIT level 1:
+
+| | Counts | With parse K |
+|---|---:|---:|
+| First load | 2.1 s | 4.6 s |
+| Kernel, 262,144 sentences | 15.6 ms | 24.7 ms |
+| The same, from host array to host array | 27.7 ms | 39.6 ms |
+
+- **Against the target in 5.2:** both load in under 5 s and 2 GB at level 1. At the default level the kernel with parse K takes 12.5 s and misses it. Both kernels already use all 255 registers and spill, so a grammar much larger than this one would probably miss it too **[inferred]**.
+- **5.4 still holds.** From text to whole Prolog terms the GPU route is no faster than SWI, because the host spends as long on splitting text and rebuilding trees as SWI does on parsing. The gain is only for sentences that are already word numbers, with counts and statuses as the wanted answer. That is the shape of the filter in section 6.
 
 ## 6. Steps G2 and G4: from structure to a better list
 
@@ -541,7 +550,7 @@ flowchart LR
 |---|---|---|
 | **G1** (built) | DCG, lexical table, reviewed fixtures, statuses, translation to indexed clauses | Exact match on all fixtures |
 | **G2** | Natural test set, and the filter test with hand labels | The three-way rule in 6.4 |
-| **G3** (demonstration built, see 5.5; not yet run on a GPU) | Shared chart lowering and the four-way comparison | Exact parity, then the rule in 5.2 |
+| **G3** (demonstration built and run on a GPU, see 5.5; ways A, B and D not compared) | Shared chart lowering and the four-way comparison | Exact parity, then the rule in 5.2 |
 | **G4** | BERT readings, then parser output, in place of hand labels | Loss against G2 reported source by source |
 | **G5** | Verdicts and re-ranking next to the vectors | Same list as the CPU path, with timings |
 | **G6** | Learned compatibility | Beats G5 on held-out word families |
