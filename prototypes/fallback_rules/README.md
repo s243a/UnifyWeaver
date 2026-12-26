@@ -66,11 +66,12 @@ John's idea: when a subject is a pronoun, look at the subject of the sentence be
 |---|---|---|
 | The subject before, whatever it is | 13 / 9 / 4 | 3 / 18 / 13 |
 | ... if it fits (*he* is a person, *it* is not) | 12 / 5 / 9 | 3 / 10 / 21 |
-| Own clause first, then further back, looking pronouns up on the way | 12 / 5 / 9 | 14 / 10 / 10 |
+| Own clause first, then further back, looking pronouns up on the way | 12 / 5 / 9 | 14 / 12 / 8 |
 | Attention, one head of BERT | 19 / 7 / 0 | 16 / 18 / 0 |
 
-- **It is right more often than not when it answers:** 26 of 41, against 12 of 60 for the nearest noun.
-- **Agreement is the useful signal.** When the rule and attention pick the same noun, it is right 17 times out of 20. When they differ, the rule is right 9 times out of 21.
+- **Subject first, then object.** John's two examples: in *The blue table is my favorite. It is very fancy.* the subject fits, and in *I have a blue table. It is my favorite.* the subject is *I*, so the rule goes on to the object. Both come out right. Among the 60, trying objects gave two more answers, both wrong.
+- **It is right more often than not when it answers:** 26 of 43, against 12 of 60 for the nearest noun.
+- **Agreement is the useful signal.** When the rule and attention pick the same noun, it is right 17 times out of 20. When they differ, the rule is right 9 times out of 23.
 - **Its mistakes are often about type:** *he* went to *stake* and to *chair*, common nouns with no type here.
 - Of the 8 sentences whose only gap in the search look was a pronoun, the paragraph gives a name that fits for 4: *he* to *Tegenkamp*, *she* to *Lentz*, *he* to *Ribéry*, *it* to *Mitsubishi Motors Brasil*. That was read by hand, and the rule isn't joined to the answers yet.
 

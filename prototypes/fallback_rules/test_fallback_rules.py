@@ -143,6 +143,13 @@ def test_a_pronoun_falls_back_to_the_sentence_before():
     assert pronoun_look.ask([x.replace('person', 'other') for x in lines], [(0, 2)]) == {(0, 'plain'): 0}
 
 
+def test_the_object_comes_after_the_subject():
+    # I (0) have a blue table (4). It (6) is my favorite.
+    lines = ['subject(0, 0, 0).', 'object(0, 0, 4).', 'subject(0, 1, 6).', 'at(0, 0, 0).', 'at(0, 4, 0).', 'at(0, 6, 1).',
+             'pronoun(0, 6, it).', 'type(0, 0, person).', 'type(0, 4, unknown).', 'number(0, 0, one).', 'number(0, 4, one).']
+    assert pronoun_look.ask(lines, [(0, 6)]) == {(0, 'plain'): 0, (0, 'fallback'): 4}
+
+
 def test_one_kind_of_label_is_refused():
     with pytest.raises(ValueError):
         shares.strengths([{'label': 'yes', 'answer': 'match'}], 'answer')
