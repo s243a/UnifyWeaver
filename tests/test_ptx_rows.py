@@ -3788,6 +3788,13 @@ class FirstFactTest(PairCase):
         for goal in ("once(( hop(X, N, _), N > 0 ))", "once(hop(X, N, N))", "once(( hop(X, N, _), true ))",
                      r"( \+ hop(X, V, V) -> N = 1 ; N = 0 )", "V = 2, once(hop(X, V, N))"):
             self.assertNotIn(first[0], lowered(goal)[1], goal)
+        # One slot needs no declared bound; a scan does ([dot] on #4638).
+        wide = ":- ptx_table(wide/2, [ids([2])]).\n"
+        facts = PAIR_FACTS + " wide(1, 4). wide(1, 2). wide(1, 6). wide(2, 5)."
+        self.assertEqual(self.p2(wide + "p(X, N) :- once(wide(X, N)).", [1, 2, 3], facts)[0], [4, 5, "fail"])
+        for goal in ("once(( wide(X, N), N < 4 ))", r"\+ ( wide(X, Y), Y < 4 ), N = 1"):
+            with self.assertRaisesRegex(R.Refused, r"unbounded\(wide/2\)"):
+                R.lower([], "p/2", facts, program_text=self.P2 + wide + f"p(X, N) :- {goal}.")
         # Facts with one answer a key are a lookup, whatever was declared. They
         # are part of the kernel: other facts are lowered anew ([dot]).
         one = "root(1). parent(2, 1). likes(1, 1, 1). bigw(1, 1). hop(1, 2, 4). hop(2, 3, 1)."

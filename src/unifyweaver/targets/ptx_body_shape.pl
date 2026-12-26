@@ -927,8 +927,9 @@ several_answers(overlapping_clauses(_, _)).
 
 % first_fact(+G, +Env, +St0, -SG, -Labels): G is one table call, and each
 % argument that isn't bound is a variable that occurs in it once. The key's
-% first fact is the answer, whatever it is, so nothing is searched. What the
-% declaration says of the facts is checked as for any call.
+% first fact is the answer, whatever it is, so nothing is searched, and a table
+% with no declared bound is fine: one slot is read however many facts there
+% are ([dot]). What a declaration says of the facts is checked as for any call.
 first_fact(G, env(_, _, Ctx, _), St0, SG, [first(PI, key(Bs))]) :-
     callable(G), functor(G, F, A), PI = F/A,
     \+ memberchk(named(PI), Ctx.named),

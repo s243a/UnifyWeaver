@@ -2164,6 +2164,8 @@ to bind is a search over its clauses when a goal in them is.
   the yes/no tests `hop(X, _, _)` and `\+ hop(X, _, _)`. A goal after it, a
   variable used twice or a bound one makes it a search or another key **[dot]**.
   The key is checked first in either case, so a bad ID still ends the row.
+  One slot is read however many facts a key has, so the table needs no declared
+  bound for it, as it never did for `\+ hop(X, _, _)`; a scan does **[dot]**.
 - *A yes/no call takes its first proof.* In a search, as in a plain body, a rule
   called with nothing left to bind (but variables that occur nowhere else)
   isn't tried again when a goal after it fails. Another proof of it would bind
@@ -2185,8 +2187,8 @@ reads only a key's first fact, has no such limit, as before.
 
 **Refused:** several answers with nothing that takes the first
 (`nondeterministic(hop/3)`, `overlapping_clauses(near/2, 1-2)`); a recursive
-call for each fact (`unbounded(PI, fanout(hop/3))`); a table with no declared
-bound (`unbounded(PI)`); and the keys an aggregate can't use, such as a bound
+call for each fact (`unbounded(PI, fanout(hop/3))`); a scan of a table with no
+declared bound (`unbounded(PI)`); and the keys an aggregate can't use, such as a bound
 column that is no ID (write `hop(X, Y, D), D =:= K` for `hop(X, Y, K)`).
 
 Sizes (CPU, a made-up table with `S` facts a key):

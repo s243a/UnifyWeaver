@@ -273,8 +273,9 @@ test(one_answer_is_no_search, [forall(member(Clause, [
         (p(X, X) :- two(X, _)),
         (p(X, Y) :- once(hop(X, Y, _))),
         (p(X, N) :- ( hop(X, Y, _) -> N = Y ; N = 0 )),
+        (p(X, Y) :- once(far(X, Y))),          % no declared bound: one slot is read
         (p(X, N) :- aggregate_all(count, ( hop(X, _, D), D > 3 ), N))]))]) :-
-    search_program(Clause, [], P),
+    search_program(Clause, [(:- ptx_table(far/2, []))], P),
     ptx_body_shape(p/2, P, R),
     R.verdict == lowerable,
     R.item_slots == none.
