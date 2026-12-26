@@ -2157,9 +2157,7 @@ before, and its circuit is unchanged. A goal is a search if one of its own
 calls may have several answers: a table with several facts for the bound
 arguments, a rule whose clauses don't exclude each other (S3's proof), or a
 bounded recursion with an answer at each level. A rule called with nothing left
-to bind is a search over its clauses when a goal in them is. A call with at
-most one answer isn't tried again when a goal after it fails, so an error that
-only the retry would reach is not raised.
+to bind is a search over its clauses when a goal in them is.
 
 - *How it compiles.* It is §10.10's search: the enumeration `aggregate_all/3`
   uses, in SWI's order of clauses and facts, which the first proof ends. Joins,
@@ -2171,20 +2169,31 @@ only the retry would reach is not raised.
   the yes/no tests `hop(X, _, _)` and `\+ hop(X, _, _)`. A goal after it, a
   variable used twice or a bound one makes it a search or another key **[dot]**.
   The key is checked first in either case, so a bad ID still ends the row.
+  One slot is read however many facts a key has, so the table needs no declared
+  bound for it, as it never did for `\+ hop(X, _, _)`; a scan does **[dot]**.
+- *A yes/no call takes its first proof.* In a search, as in a plain body, a rule
+  called with nothing left to bind (but variables that occur nowhere else)
+  isn't tried again when a goal after it fails. Another proof of it would bind
+  nothing, so the answer is SWI's, and the one difference is an error that only
+  the retry would reach: it is not raised **[dot]**. This is the contract's only
+  exception. A call whose answer is used is retried clause by clause and fact by
+  fact, and raises what SWI's order reaches. In an aggregate every proof
+  counts, yes/no calls included.
 - *The facts decide.* A table declared with `max_answers(5)` that holds one
   fact a key is a lookup, as in an aggregate. That is safe because the facts are
   part of the kernel: other facts are lowered anew, never put in the tables of a
   kernel that was built for these **[dot]**.
 
 **Size.** `max_items(N)` (§10.10) bounds these searches too: every slot tried,
-joins included, and every call. A predicate with a search has all its slots
+joins included, and every call; a table asked only whether it has a fact is one
+slot. A predicate with a search has all its slots
 counted, those of its aggregates as well. One with aggregates alone, or that
 reads only a key's first fact, has no such limit, as before.
 
 **Refused:** several answers with nothing that takes the first
 (`nondeterministic(hop/3)`, `overlapping_clauses(near/2, 1-2)`); a recursive
-call for each fact (`unbounded(PI, fanout(hop/3))`); a table with no declared
-bound (`unbounded(PI)`); and the keys an aggregate can't use, such as a bound
+call for each fact (`unbounded(PI, fanout(hop/3))`); a scan of a table with no
+declared bound (`unbounded(PI)`); and the keys an aggregate can't use, such as a bound
 column that is no ID (write `hop(X, Y, D), D =:= K` for `hop(X, Y, K)`).
 
 Sizes (CPU, a made-up table with `S` facts a key):
@@ -2201,7 +2210,8 @@ early saves no time.
 Tests: `FirstFactTest` in `tests/test_ptx_rows.py` (15 predicates against SWI
 through the oracle; the overlapping clauses, tables with no, one and many
 facts, and random relations against plain SWI as well; a key's first fact; the
-limit; resumed passes; refusals), classifier cases in
+limit; the yes/no exception beside calls it doesn't cover; a recursive test 24
+levels deep; resumed passes; refusals), classifier cases in
 `tests/test_ptx_body_shape.pl`; GPU check 30.
 
 ### 10.12 Lists between predicates
@@ -2292,7 +2302,7 @@ counted and its distances summed):
 | 32 | 458 | 458 | 656 | 985 |
 | 175 | 2,460 | 2,460 | 3,516 | 5,275 |
 
-Tests: `HelperListTest` in `tests/test_ptx_rows.py` (25 predicates against SWI
+Tests: `HelperListTest` in `tests/test_ptx_rows.py` (26 predicates against SWI
 through the oracle, and a sample against plain SWI; one helper with two shapes;
 exclusive clauses and branches that are empty, fail after building or raise;
 list outputs column by column with each packing; error order; resumed passes;

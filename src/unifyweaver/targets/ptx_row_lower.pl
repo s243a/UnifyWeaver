@@ -1009,9 +1009,17 @@ goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     ;   pred_clauses(Ctx, N/A, []), \+ memberchk(N/A-_, Stack)
     ->  refuse(no_primitive(N/A))
     ;   outer_vars(G, Ctx, Env0, [])         % a test: its first proof is enough
-    ->  catch(rule(G, N/A, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St),
-              ptx_several_answers(_),
-              ( Env = Env0, search(none, G, R, Ctx, Stack, Env0, _, Ok, Fs, Bs, St0, St) ))
+    ->  % Once a rule has needed a search, so do the calls of it in that
+        % search: to try each first would double the work at every level.
+        ( get_dict(searched, Ctx, Ss) -> true ; Ss = [] ),
+        (   memberchk(N/A, Ss) -> true
+        ;   catch(( rule(G, N/A, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St), Done = true ),
+                  ptx_several_answers(_), true)
+        ),
+        (   Done == true -> true
+        ;   Env = Env0,
+            search(none, '$clauses'(G), R, Ctx.put(searched, [N/A|Ss]), Stack, Env0, _, Ok, Fs, Bs, St0, St)
+        )
     ;   one_answer(G, N/A, Ctx, Env0),
         rule(G, N/A, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St)
     ).
@@ -2310,7 +2318,7 @@ aggregate_(Cap, Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     % (§10.5).
     Saved = St0.agg,
     S1 = St0.put(agg, agg(R, [], [])),
-    enum(G, R, Ctx, ['$agg'|Stack], Env0, k_collect(Op, E), S1, S2),
+    enum(G, R, Ctx.put(first, false), ['$agg'|Stack], Env0, k_collect(Op, E), S1, S2),
     S2.agg = agg(Alive, Slots0, Errs0),
     % The slots emitted, before the reduction, against the planner's range.
     agg_range_check(Cap, Op, Slots0, S2),
@@ -2493,7 +2501,7 @@ findall_slots(Op, Fields, G, R, Ctx, Stack, Env0, Alive, Slots, Bs, St0, St) :-
     list_reads(Ctx.options, Reads),
     Saved = St0.agg,
     S1 = St0.put(agg, agg(R, [], [])),
-    enum(G, R, Ctx.put(slot_reads, Reads), ['$agg'|Stack], Env0, k_collect(Op, Fields), S1, S2),
+    enum(G, R, Ctx.put(_{slot_reads:Reads, first:false}), ['$agg'|Stack], Env0, k_collect(Op, Fields), S1, S2),
     S2.agg = agg(Alive, Slots0, Errs0),
     length(Slots0, NS),
     list_positions_exact(NS),
@@ -3041,10 +3049,15 @@ enum(G, R, Ctx, _, Env0, K, St0, St) :-
 enum('$list_member'(E, L, PI), R, Ctx, _, Env0, K, St0, St) :- !,
     enum_member(E, L, PI, R, Ctx, Env0, K, St0, St).
 enum(G, R, Ctx, Stack, Env0, K, St0, St) :-
-    ( det_goal(G) -> true ; list_goal(G, Ctx) ), !,
+    ( det_goal(G) -> true ; list_goal(G, Ctx) -> true ; yes_no(G, Ctx, Env0) ), !,
     det_step(G, R, Ctx, Stack, Env0, Env, Ok, _, St0, S1),
     (   Ok == 0 -> St = S1 ; cont(K, Ok, Env, S1, St) ).
+enum('$clauses'(G), R, Ctx, Stack, Env0, K, St0, St) :- !,    % a test's own search
+    enum_call(G, R, Ctx, Stack, Env0, K, St0, St).
 enum(G, R, Ctx, Stack, Env0, K, St0, St) :-
+    enum_call(G, R, Ctx, Stack, Env0, K, St0, St).
+
+enum_call(G, R, Ctx, Stack, Env0, K, St0, St) :-
     callable(G),
     functor(G, N, A),
     (   memberchk(N/A, Ctx.named)
@@ -3062,6 +3075,18 @@ enum(G, R, Ctx, Stack, Env0, K, St0, St) :-
         ;   enum_clauses(G, Cls, R, Ctx, [N/A-0|Stack], Env0, K, St0, St)
         )
     ;   refuse(no_primitive(N/A))
+    ).
+
+% yes_no(+G, +Ctx, +Env): in a search for a first proof (not in an aggregate,
+% where every proof counts), a call with nothing left to bind is a test. A
+% second proof of it would leave the goals after it as they were, so the first
+% is taken and it isn't tried again (note §10.11).
+yes_no(G, Ctx, Env) :-
+    get_dict(first, Ctx, true),
+    callable(G), functor(G, N, A), \+ memberchk(N/A, Ctx.named),
+    outer_vars(G, Ctx, Env, []),
+    (   memberchk(N/A-_, Ctx.tables) -> first_fact(G, Ctx, Env)
+    ;   pred_clauses(Ctx, N/A, [_|_])
     ).
 
 det_goal(\+ _).

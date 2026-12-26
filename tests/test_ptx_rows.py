@@ -3784,6 +3784,13 @@ class FirstFactTest(PairCase):
         for goal in ("once(( hop(X, N, _), N > 0 ))", "once(hop(X, N, N))", "once(( hop(X, N, _), true ))",
                      r"( \+ hop(X, V, V) -> N = 1 ; N = 0 )", "V = 2, once(hop(X, V, N))"):
             self.assertNotIn(first[0], lowered(goal)[1], goal)
+        # One slot needs no declared bound; a scan does ([dot] on #4638).
+        wide = ":- ptx_table(wide/2, [ids([2])]).\n"
+        facts = PAIR_FACTS + " wide(1, 4). wide(1, 2). wide(1, 6). wide(2, 5)."
+        self.assertEqual(self.p2(wide + "p(X, N) :- once(wide(X, N)).", [1, 2, 3], facts)[0], [4, 5, "fail"])
+        for goal in ("once(( wide(X, N), N < 4 ))", r"\+ ( wide(X, Y), Y < 4 ), N = 1"):
+            with self.assertRaisesRegex(R.Refused, r"unbounded\(wide/2\)"):
+                R.lower([], "p/2", facts, program_text=self.P2 + wide + f"p(X, N) :- {goal}.")
         # Facts with one answer a key are a lookup, whatever was declared. They
         # are part of the kernel: other facts are lowered anew ([dot]).
         one = "root(1). parent(2, 1). likes(1, 1, 1). bigw(1, 1). hop(1, 2, 4). hop(2, 3, 1)."
@@ -3797,9 +3804,56 @@ class FirstFactTest(PairCase):
         self.p2(goal, [1, 2], options={"max_items": 31})
         with self.assertRaisesRegex(R.Refused, r"list_items_past_limit\(31,"):
             R.lower([], "p/2", PAIR_FACTS, program_text=self.P2 + goal, options={"max_items": 30})
+        # A key's first fact is no search, whether or not it is used after it
+        # ([dot] on #4638); inside a search it is one slot, not five.
         for free in ("aggregate_all(count, ( hop(X, Y, _), hop(Y, _, D), D > 3 ), N)",
-                     "( hop(X, _, _) -> N = 1 ; N = 0 )"):
+                     "( hop(X, _, _) -> N = 1 ; N = 0 )", "once(hop(X, N, _))",
+                     "( hop(X, _, D) -> N = D ; N = 0 )"):
             self.p2(f"p(X, N) :- {free}.", [1, 2], options={"max_items": 1})
+
+    def test_yes_no_calls_take_their_first_proof(self):
+        # The contract's one exception to a retry in SWI's order ([dot] on
+        # #4638): a rule called with nothing left to bind isn't tried again.
+        # Its second clause is off the grid from X = 2 on.
+        rules = "flag(X) :- X > 0.\nflag(X) :- Y is X * 9000000, Y > 0.\n"
+        for body, want in [
+            ("( flag(X), X > 5 -> N = 1 ; N = 0 )", [0, 0, 0, 1]),
+            (r"( \+ ( flag(X), X > 5 ) -> N = 1 ; N = 0 )", [1, 1, 1, 0]),
+            ("( hop(X, Y, _), flag(Y), Y > 5 -> N = Y ; N = 0 )", [6, 6, 0, 0]),
+            ("( some_flag(X), X > 5 -> N = 1 ; N = 0 ).\nsome_flag(X) :- hop(X, Y, _), flag(Y), Y > 0", [0, 0, 0, 1]),
+        ]:
+            self.assertEqual(self.p2(rules + f"p(X, N) :- {body}.", [1, 2, 3, 6])[0], want, body)
+        # No exception where a later proof may matter: an answer that is used,
+        # an answer after an error, and every proof of an aggregate.
+        off = "check_failed"
+        rules += "value(X, 1) :- X > 0.\nvalue(X, Y) :- Y is X * 9000000.\nvalue(_, 9).\n"
+        for body, want in [
+            ("( value(X, V), V > 5 -> N = V ; N = 0 )", [9000000, off]),
+            ("( value(X, V), V < 5 -> N = V ; N = 0 )", [1, 1]),
+            ("( value(X, V), V =:= 9 -> N = V ; N = 0 )", [9, off]),
+            ("( hop(X, Y, _), value(Y, V), V =:= 9 -> N = Y ; N = 0 )", [off, 1]),
+            ("aggregate_all(count, flag(X), N)", [2, off]),
+            ("( hop(X, _, _), aggregate_all(count, flag(X), C), C > 1 -> N = C ; N = 0 )", [2, off]),
+        ]:
+            text = self.P2 + rules + f"p(X, N) :- {body}.\n"
+            _rp, got, _ = check(self, [], "p/2", PAIR_FACTS, [[1], [2]], program_text=text)
+            self.assertEqual([g["outputs"][0] if g["status"] == "ok" else g["status"] for g in got], want, body)
+        # A helper with one answer: SWI's retry finds its other clause's guard
+        # false, so no error is lost. A bounded recursion as a test is not
+        # walked again past its bound.
+        self.assertEqual(self.p2("one(X, V) :- X > 2, V = 1.\none(X, V) :- X =< 2, V is X * 5000000.\n"
+                                 "p(X, N) :- ( one(X, V), V > 6000000 -> N = V ; N = 0 ).", [1, 2, 3])[0],
+                         [0, 10000000, 0])
+        self.assertEqual(self.p2(":- ptx_bound(above/1, max_depth(1)).\nabove(X) :- X > 0.\n"
+                                 "above(X) :- parent(X, P), above(P).\n"
+                                 "p(X, N) :- ( above(X), X > 5 -> N = 1 ; N = 0 ).", [1, 4, 6])[0], [0, 0, 1])
+
+    def test_deep_tests_compile_once_a_level(self):
+        # A recursive test that needs a search: each level is tried as a
+        # lookup once, not once for each try of the level above.
+        rules = (":- ptx_bound(sour/1, max_depth(24)).\nsour(X) :- parent(X, P), sour(P).\n"
+                 "sour(X) :- hop(X, _, D), D < 0.\n")
+        self.assertEqual(self.p2(rules + "p(X, N) :- ( sour(X) -> N = 1 ; N = 0 ).", [1, 4, 6])[0], [1, 1, 1])
 
     def test_paranoid(self):
         for pred in ("fact_over/4", "clause_over/6", "fact_nested/4", "any_fact/5"):
@@ -3952,6 +4006,13 @@ times_big(K, _-D, A0, A) :- A is A0 + D * K * 1000000.
 :- ptx_list_output(clause_out/3, 3, max_length(5)).
 clause_out(K, X, L) :- K > 0, nbrs(X, L), siz(L, N), N > K.
 clause_out(K, X, L) :- K =< 0, findall(Y-W, likes(X, Y, W), L).
+% A condition stores the helper's list and then fails; what the else branch
+% stores is shorter, or empty ([dot]).
+:- mode(cond_out(+, +, -, -)).
+:- ptx_id_inputs(cond_out/4, [2]).
+:- ptx_list_output(cond_out/4, 3, max_length(5)).
+cond_out(K, X, L, N) :-
+    ( nbrs(X, L), siz(L, M), M > K -> true ; findall(Y-W, ( likes(X, Y, W), W > 2 ), L) ), siz(L, N).
 :- mode(no_room(+, -)).
 :- ptx_id_inputs(no_room/2, [1]).
 :- ptx_list_output(no_room/2, 2, max_length(0)).
@@ -4038,7 +4099,7 @@ HELPER_CASES = {
     "up_down/3": _XS, "by_hand/3": _XS, "far_away/3": _XS, "two_shapes/4": _XS, "both_near/4": _XYS,
     "clauses/5": _KXS, "branches/4": _KXS, "or_else/4": _KXS, "or_fail/3": _KXS,
     "narrow/2": _XS, "wider/2": _XS, "not_out/2": _XS, "handed_out/3": _KXS,
-    "branched_out/4": _KXS, "clause_out/3": _KXS, "no_room/2": _XS,
+    "branched_out/4": _KXS, "clause_out/3": _KXS, "cond_out/4": _KXS, "no_room/2": _XS,
     "late_help/2": _XS, "near_parent/2": _XS, "list_answers/3": _XS, "hop_lists/3": _XS,
     "first_in/4": _XKS, "in_closure/3": _XS, "downhill/2": _XS,
     "any_list/4": _XKS, "tested/3": _XKS,
@@ -4152,7 +4213,7 @@ class HelperListTest(PairCase):
         # Every column: the clause's own list from position 0, then stored 0s,
         # whichever packing; only 0s where the row has no answer.
         for options in ({}, {"list_pack": "select"}, {"list_reads": "all"}):
-            for pred in ("handed_out/3", "clause_out/3", "branched_out/4", "wider/2", "no_room/2"):
+            for pred in ("handed_out/3", "clause_out/3", "cond_out/4", "branched_out/4", "wider/2", "no_room/2"):
                 rows = HELPER_CASES[pred]
                 e = helper_lower(pred, options)
                 got = R.RowPredicate(e).run_cpu(rows)
@@ -4166,6 +4227,11 @@ class HelperListTest(PairCase):
                     self.assertFalse([v for v in vals if v != v], (pred, row))
                     if st != R.ROW_OK and rp.prog.lists:
                         self.assertFalse([vals[i] for i in list_elem_columns(rp) if vals[i]], (pred, row))
+            # Five neighbours stored, and then two others or none.
+            rp = R.RowPredicate(helper_lower("cond_out/4", options))
+            self.assertEqual(raw_row(rp, [2, 1]), ([5, 2, 3, 4, 5, 6, 5, -2, 4, -2, 9, 5, 0], R.ROW_OK))
+            self.assertEqual(raw_row(rp, [5, 1]), ([2, 2, 4, 0, 0, 0, 5, 7, 0, 0, 0, 2, 0], R.ROW_OK))
+            self.assertEqual(raw_row(rp, [5, 3]), ([0] * 13, R.ROW_OK))
             rp = R.RowPredicate(helper_lower("handed_out/3", options))
             self.assertEqual(raw_row(rp, [-1, 1]), ([3, 2, 3, 4, 0, 5, -2, 7, 0, 0], R.ROW_OK))
             self.assertEqual(raw_row(rp, [2, 2]), ([3, 1, 6, 6, 0, 0, 3, 3, 0, 0], R.ROW_OK))
