@@ -129,12 +129,25 @@ def test_the_person_must_answer_the_audit_list_exactly(tmp_path):
     ids = [f's{i:02}' for i in range(20)]
     a = {n: 'no' for n in range(10)}
     write_run(tmp_path, {'5': {'gold': ids, 'words': ids}}, a, a, {0: 'yes', 1: 'no'})
-    (tmp_path / 'audit_items.json').write_text('[0, 1, 2]')
+    (tmp_path / 'audit_items.json').write_text('[0]')
     with pytest.raises(AssertionError, match='audit list'):
         audit.combine(tmp_path, tmp_path / 'a', tmp_path / 'b', tmp_path / 'p')
     (tmp_path / 'audit_items.json').write_text('[0, 1]')
     labels = audit.combine(tmp_path, tmp_path / 'a', tmp_path / 'b', tmp_path / 'p')
     assert labels[0] == 'yes' and labels[2] == 'no'
+    # Pair 2 can't move the result, so it may be left out.
+    (tmp_path / 'audit_items.json').write_text('[0, 1, 2]')
+    labels = audit.combine(tmp_path, tmp_path / 'a', tmp_path / 'b', tmp_path / 'p')
+    assert labels[2] == 'unsure'
+
+
+def test_a_pair_that_matters_needs_an_answer(tmp_path):
+    ids = [f's{i:02}' for i in range(20)]
+    a = {n: 'no' for n in range(15)}
+    write_run(tmp_path, {'5': {'gold': ids[5:] + ids[:5], 'words': ids}}, a, a, {5: 'no'})
+    (tmp_path / 'audit_items.json').write_text('[0, 5]')
+    with pytest.raises(AssertionError, match='matter'):
+        audit.combine(tmp_path, tmp_path / 'a', tmp_path / 'b', tmp_path / 'p')
 
 
 @pytest.mark.parametrize('votes, close, moves, expected', [

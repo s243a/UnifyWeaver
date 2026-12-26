@@ -158,7 +158,9 @@ This replaces the 200-pair audit in section 4. John hadn't answered any pair. He
 3. **Any other pair goes to John** only if neither *yes* nor *no* has three of the four readers. That is 20. They can't change the main result, so they are optional. One he skips counts as *can't tell* and is scored both ways.
 4. The rest take the readers' answer.
 
-**What it costs.** The other 51 moving pairs rest on four Claude readers who agree, and one model family can share a mistake. So the result may be called *model-labelled, with the hard pairs judged by a person*. The report gives the result with those 51 as bad and as good as possible, as section 4 says. His error rates come from hard pairs, so they overstate the readers' errors on easy ones.
+**What it costs.** The other 51 moving pairs rest on four Claude readers who agree, and one model family can share a mistake. So the result may be called *model-labelled, with the hard pairs judged by a person*.
+
+**Two conclusions, as dot asked.** The first uses all the labels. The second is grounded in the person alone: it sets every moving pair John didn't settle, his *can't tell* included, against the gain and then for it, with the same bootstrap and jackknife. If the decision changes anywhere, it is reported as *unresolved*. The 51 alone allow a range of 12.75 points, so *unresolved* is likely. The random flips of section 4 are dropped, because errors on hard pairs say nothing about the easy ones.
 
 **A limit John pointed out.** The missing fact is often in the sentence before. This test takes one sentence at a time, so it counts such a sentence as *no* and its roles as *unknown*, in every arm. A system that reads the neighbours would find more right answers. This test can't say how many.
 

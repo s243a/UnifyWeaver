@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Pick the pairs a person checks, then see whether label errors could change the decision.
+"""Pick the pairs a person checks, then see what the labels no person settled could change.
 
     python3 audit.py pick    RUN_DIR JUDGE_A JUDGE_B           > audit_items.json
     python3 audit.py combine RUN_DIR JUDGE_A JUDGE_B PERSON    > labels.jsonl
     python3 audit.py stress  eligible_queries.json RUN_DIR JUDGE_A JUDGE_B PERSON
+
+pick made the first list of 200. panel.py replaced it, see section 7 of the plan.
 
 A pair is moved when it is in the top 10 of only one of the two main arms. Shared pairs cancel,
 so only moved pairs can change the main result. The person gets, in one shuffled list:
@@ -17,11 +19,9 @@ import json
 import random
 import sys
 
-import numpy as np
-
 import score
 
-TOTAL, LIMIT, SEED, RUNS = 200, 230, 20261225, 1000
+TOTAL, LIMIT, SEED = 200, 230, 20261225
 
 
 def load(run, a, b):
@@ -63,61 +63,52 @@ def pick(run, a, b):
 
 
 def combine(run, a, b, person):
-    _, key, first, split, _ = load(run, a, b)
+    """The model answers with the person's on top. A pair on the person's list that can't move the
+    main result may be left out and counts as "can't tell". The others may not."""
+    _, key, first, split, side = load(run, a, b)
     human = score.read_labels(person, len(key), partial=True)
     items = json.load(open(f'{run}/audit_items.json'))
     assert split <= set(items) and len(set(items)) == len(items)
-    assert set(human) == set(items), f'{len(set(items) ^ set(human))} pairs differ from the audit list'
-    return {n: human.get(n, first[n]) for n in range(len(key))}
+    assert set(human) <= set(items), 'an answer is not on the audit list'
+    missing = set(items) - set(human)
+    assert not missing & set(side), f'{len(missing & set(side))} pairs that matter have no answer'
+    return {n: human.get(n, 'unsure' if n in missing else first[n]) for n in range(len(key))}
 
 
 def stress(eligible, run, a, b, person):
+    """The main result with every label no person settled as bad, then as good, as possible."""
     order, key, first, split, side = load(run, a, b)
     human = score.read_labels(person, len(key), partial=True)
     final, family = combine(run, a, b, person), score.families(eligible)
     events = sorted(order)
-    unseen = sorted(set(side) - set(human))
     print(f'moved pairs the person judged: {len(set(side) & set(human))} of {len(side)}')
-    for name, group in (('moved', set(side)), ('other', set(range(len(key))) - set(side))):
-        for said in ('yes', 'no'):
-            seen = [n for n in sorted(human) if n in group - split and first[n] == said]
-            print(f"  {name}, readers' {said}: the person says {dict(collections.Counter(human[n] for n in seen))}"
-                  f' on {len(seen)} seen of {sum(first[n] == said for n in group - split)}')
+    for said in ('yes', 'no', 'unsure'):
+        seen = collections.Counter(human[n] for n in human if n in side and first[n] == said)
+        print(f"  readers' {said}: the person says {dict(seen)}")
+    print('  These pairs were picked for being hard, so they say nothing about the other labels.')
 
-    def decision(label, counts, draws=score.DRAWS):
+    def result(right):
         gain = collections.Counter()
         for n, way in side.items():
-            gain[key[n][0]] += (label[n] in counts) * (1 if way == 'enters' else -1) / 10
-        est, boot, _, _ = score.intervals([gain[e] for e in events], [family[e] for e in events], draws)
-        return f'{est:+.4f} {score.decide(*boot, est)}'
+            gain[key[n][0]] += (n in right) * (1 if way == 'enters' else -1) / 10
+        est, boot, jack, _ = score.intervals([gain[e] for e in events], [family[e] for e in events])
+        one, two = score.decide(*boot, est), score.decide(*jack, est)
+        print(f'    {est:+.4f}  bootstrap [{boot[0]:+.4f}, {boot[1]:+.4f}] {one}  '
+              f'jackknife [{jack[0]:+.4f}, {jack[1]:+.4f}] {two}')
+        return {one, two}
 
+    decisions = set()
     for name, counts in score.POLICIES:
-        print(f'== {name}: {decision(final, counts)}')
-        if not unseen:
-            print('  every moved pair was judged by the person, so no model label is in this result')
-            continue
-        worst = {**final, **{n: 'no' if side[n] == 'enters' else 'yes' for n in unseen}}
-        best = {**final, **{n: 'yes' if side[n] == 'enters' else 'no' for n in unseen}}
-        print(f'  if all {len(unseen)} unseen moved labels were as bad as possible: '
-              f'{decision(worst, counts)}; as good as possible: {decision(best, counts)}')
-        rates = {}
-        for n in set(side) - split:
-            w, t = rates.setdefault((first[n], side[n]), [0, 0])
-            if n in human:
-                # "Can't tell" is an error only under the policy that scores it the other way.
-                rates[first[n], side[n]] = [w + ((human[n] in counts) != (first[n] in counts)), t + 1]
-        for stratum, (_, t) in sorted(rates.items()):
-            if not t:
-                print(f'  no {stratum} pair was judged: its flip rate below is only the prior')
-        rng, seen = np.random.default_rng(SEED), collections.Counter()
-        for _ in range(RUNS):
-            rate = {s: rng.beta(w + .5, t - w + .5) for s, (w, t) in sorted(rates.items())}
-            now = dict(final)
-            for n in unseen:
-                if rng.random() < rate[first[n], side[n]]:
-                    now[n] = 'no' if now[n] == 'yes' else 'yes'
-            seen[decision(now, counts, 1000).split(' ', 1)[1]] += 1
-        print(f'  assumed random flips at the rates seen on moved pairs, {RUNS} times: {dict(seen)}')
+        print(f'  {name}')
+        decisions |= result({n for n in side if final[n] in counts})
+    open_pairs = {n for n in side if human.get(n, 'unsure') == 'unsure'}
+    fixed = {n for n in side if n not in open_pairs and human[n] == 'yes'}
+    print(f'  the {len(open_pairs)} pairs no person settled, against the gain')
+    decisions |= result(fixed | {n for n in open_pairs if side[n] == 'leaves'})
+    print(f'  the {len(open_pairs)} pairs no person settled, for the gain')
+    decisions |= result(fixed | {n for n in open_pairs if side[n] == 'enters'})
+    print('human-grounded conclusion:',
+          decisions.pop() if len(decisions) == 1 else 'unresolved, the decision depends on them')
 
 
 if __name__ == '__main__':

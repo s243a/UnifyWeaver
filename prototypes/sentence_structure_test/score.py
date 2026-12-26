@@ -7,6 +7,7 @@ LABELS has {"n": pair, "right": "yes" | "no" | "unsure"} for each pair in RUN_DI
 """
 import argparse
 import collections
+import hashlib
 import json
 import os
 
@@ -47,6 +48,10 @@ def load_run(run):
         frozen = {r['id'] for r in json.load(open(f'{run}/cand/{e}.json'))['top']}
         assert all(set(ids) == frozen for ids in arms.values()), f'{e}: not the frozen shortlist'
         assert all(len(set(ids)) == len(ids) for ids in arms.values()), f'{e}: repeated sentence'
+    if halves == {'test'}:
+        for name, digest in json.load(open(f'{here}/run/hashes.json')).items():
+            with open(f'{run}/{name}', 'rb') as f:
+                assert hashlib.sha256(f.read()).hexdigest() == digest, f'{name} is not the frozen file'
     assert set(key) == {(e, s) for e in order for ids in order[e].values() for s in ids[:10]}
     return order, key
 
