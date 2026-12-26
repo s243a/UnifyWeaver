@@ -1,0 +1,33 @@
+2857 sentences with a subject and a verb; 1003 have 16 words or fewer
+read today, if every word were known: 0
+rules needed per sentence: {1: 14, 2: 25, 3: 131, 4: 266, 5: 366, 6: 413, 7: 429, 8: 345, 9: 294, 10: 227, 11: 142, 12: 74, 13: 65, 14: 34, 15: 14, 16: 13, 17: 2, 18: 2, 19: 1}
+
+rule                              sentences that need it    read once added (other half)
+names                                        2613   91%                        8    1%
+is and was                                    847   30%                        9    1%
+a phrase on a noun                           2020   71%                       21    1%
+numbers and dates                            1370   48%                       27    2%
+a phrase on a verb                           2144   75%                       45    3%
+passive without by                            728   25%                       66    5%
+lists of nouns                               1248   44%                       85    6%
+other determiners                             999   35%                      107    7%
+adverbs                                      1038   36%                      144   10%
+pronouns                                      861   30%                      202   14%
+present tense                                 619   22%                      248   17%
+verbs without an object                       861   30%                      295   21%
+subordinate clauses                           764   27%                      365   26%
+two predicates or sentences                   605   21%                      431   30%
+a second name after a comma                   740   26%                      526   37%
+short clauses on a noun                       537   19%                      613   43%
+who, which, that clauses                      499   17%                      683   48%
+helper verbs                                  482   17%                      788   55%
+brackets                                      411   14%                      890   62%
+verb with a verb                              390   14%                     1025   72%
+time without a preposition                    304   11%                     1132   79%
+said that                                     275   10%                     1227   86%
+more than 2 adjectives                         95    3%                     1263   88%
+not                                           102    4%                     1307   92%
+verb with a particle                           91    3%                     1354   95%
+anything else                                  74    3%                     1387   97%
+verb with two objects                          30    1%                     1403   98%
+there is                                       39    1%                     1428  100%
