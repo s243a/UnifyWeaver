@@ -19,7 +19,15 @@ Gemini gave the same answers on 126 of 127 pairs.
 |---|---|---|---|
 | `unclear_it_dog`: "The dog chased the cat because it was hungry." / "The dog was hungry." | depends/open | yes/open, "assuming it refers to the dog" | **Kept.** "It" can be the cat. Gemini says so itself on the sister pair, "The cat was hungry.", which it answers depends/open like the file |
 
-A scorer should count this pair apart, or leave it out.
+## When something is scored on the set
+
+dot set these rules on Dec 26, 2026, before anything was scored:
+
+- Fix the set's digest, the scoring rules and the denominators first.
+- Keep all 127 pairs in the record. That is 254 directions: 244 with one answer, and 10 `depends`. Report the two kinds apart.
+- Also report the `depends` score without `unclear_it_dog`. Its backward answer, `open`, stays in the 244.
+- Report by group and by scene. Repeated pairs aren't independent samples.
+- The answers are public. Something built by looking at them gets a regression check here, not a test on unseen sentences.
 
 ## Two pairs, both replaced
 
