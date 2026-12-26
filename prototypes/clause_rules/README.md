@@ -107,3 +107,33 @@ python joined.py sentences.json sentences.pt      # a minute or less
 - **They are less reliable than the seven.** Claude read 80 of their readings without seeing spaCy's, and 59 were right (`run/hand_read_joined_80.json`). Nobody else has checked these.
 - **Half of the disagreements are about the subject.** *The department is overseen by the Governor, acting as superintendent* gives the department and not the Governor. *And won* agrees in 90 of 165 and *-ing* clauses in 148 of 237, against 369 of 432 for a plain verb with an object.
 - A fixed rule picks the nearest candidate. Which noun or verb a clause belongs to often depends on meaning.
+
+# Attention votes on whose clause it is
+
+About half of the disagreements above are about the subject. John asked to let attention choose it. For each joined clause, every noun, name and pronoun in the sentence is a candidate:
+
+`score(noun) = 2 if the rule picks it + sum over 288 of weight * log(attention + 0.001) + five facts from the grammar`
+
+The 288 are BERT's 144 heads, from the verb to the noun and back. They start at 0, so it starts as the borrowing rule, and training decides how far attention may overrule it. A softmax gives the trust.
+
+```bash
+python whose.py sentences.json sentences.pt clauses.pt                  # BERT once per sentence
+python whose_train.py practice.pt [more.pt] run/whose.pt                # seconds
+python whose_test.py sentences.json clauses.pt run/whose.pt
+```
+
+The heads learned from spaCy's subjects in 1,863 joined clauses, so unlike the small layer above, this one has a teacher. In practice the facts from the grammar added nothing.
+
+1,427 new sentences, looked at once after commit `d87268a00` (`run/test_whose.txt`):
+
+| | Same subject as spaCy, 917 joined clauses | Same reading as spaCy, of all that is read |
+|---|---|---|
+| The borrowing rule | 77.4% | 76.1% |
+| Attention votes | 81.7% | 77.3% |
+
+- **It changed the subject in 145 of 1,163 joined clauses.** spaCy names a subject in 98 of them: 56 changes went to it and 17 away from it.
+- **By hand it looks better than that.** Claude judged 80 of the changes, seeing both nouns but not which method picked which. Attention's was right in 70, the rule's in 2, and neither in 8 (`run/hand_whose_80.json`). In several of them spaCy has it wrong. Nobody else has checked these.
+- **The trust means something:** at 0.9 or more it agrees with spaCy in 442 of 455, and below 0.5 in 34 of 76.
+- No single head does it. The largest weights are 5-11, 7-2 and 6-4, all small.
+- Clauses with *who*, *which* and *that* didn't gain against spaCy: 118 of 155 before and after.
+- It still gives *department* for *The department is overseen by the Governor, acting as State Superintendent*, at a trust of 0.89.
