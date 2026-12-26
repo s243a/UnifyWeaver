@@ -542,6 +542,7 @@ jobs:
           python3 -m unittest tests.test_masked_sense_crossed_run -v
           # Visible-word sense test: score, frozen rule, refusals, tiny BERTs end to end.
           python3 -m unittest tests.test_visible_word_sense -v
+          python3 -m unittest tests.test_visible_word_guess -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions

@@ -150,6 +150,7 @@ Each step waits for the one before it. Anything that runs BERT waits for John's 
 5. **Done. Lock.** `sense_run.py lock` scores the pilot again, then writes down the code and data files, the encoded frozen sentences with their grouping, the pilot's states and report, and the four models. Its digest is published before the frozen run. The frozen export and its scoring need that digest, and refuse if any of it has changed. A code change means a new pilot.
 6. **Done. Frozen run.** One export on John's PC, CPU is enough: the pinned `bert-base-uncased` (`86b5e0934494bd15c9632b12f734a8a67f723594`) and three random-weight copies, 452 short inputs each. These sentences never enter #4606's training, selection or H1.
 7. The swap check, if the main result makes it worth asking. Not started.
+8. **Written, not run.** The last-layer check in §9, exploratory.
 
 ```bash
 R=examples/visible_word_sense/sense_run.py
@@ -190,3 +191,43 @@ Main pairs, layer 12, mean shift in cosine units with the 95% family interval:
 **Layers, descriptive only.** What *cool* adds is above 0 from layer 1 on and largest at layer 9 (+0.183). What *sick* adds is above 0 from layer 1 to 9 (largest +0.043, at layer 8), not separated from 0 at layers 10 and 11, and below 0 only at layer 12, where the masked shift goes from +0.035 to +0.070. One possible reason is that the `[MASK]` position turns into a prediction of the missing word near the last layer. This test can't show that, and the primary layer stays 12. Comparing BERT's own word predictions at each layer, on the stored states, could test it later without touching this result.
 
 **Limits.** One model, two words, and sentences written and labelled by models. The reference frames and the three random seeds are fixed, so the intervals cover the choice of families only and say nothing calibrated about other models. The literal and praise endings use different words, so a visible shift shows that context moves the word's vector toward the matching reference. It doesn't show that BERT represents a sense apart from that context.
+
+## 9. Follow-up: is the last layer guessing the word?
+
+**Exploratory. Written after §8 and before any word guess was seen. Not run yet, and it waits for John's word. It can't change §8.**
+
+In §8, what *sick* adds turns negative only at layer 12, because the masked shift jumps there from +0.035 to +0.070. A possible reason is that the `[MASK]` position turns into a guess of the missing word at the last layer.
+
+[`layer_guess.py`](../../examples/visible_word_sense/layer_guess.py) applies BERT's own word-guess head to the vectors saved from the frozen run. No sentence goes through BERT again. First it checks that the states, code, inputs and models are the ones in the published lock and report, and that they give the published shifts again. The head must come from the same pinned checkpoint, and nothing replaces it if it can't be loaded.
+
+For each family, with the head at layer 12 only:
+
+- **Guess shift:** log p(*ill*) − log p(*awesome*) at the masked position, literal minus praise sentence.
+- **Step:** the masked cosine shift at layer 12 minus the one at layer 11.
+- **Tracks:** the correlation of the two over families.
+- **Before:** the same correlation for layer 11's shift. A sentence with a strong context could raise the shift at both layers and the guess with it.
+
+| Reading, fixed now | When, by 95% intervals |
+|---|---|
+| No clear positive step | the step isn't above 0 (expected for *cool*) |
+| Does not fit | there is a step, but the guess shift is at or below 0 |
+| Unresolved | the guess shift's interval includes 0 |
+| Open | the guess shift is above 0, but *tracks* isn't, or it isn't defined |
+| Compatible | *tracks* is above 0 too |
+| Specific | *tracks* is also above *before*, as a paired difference |
+
+The main references decide the reading. The check references are shown beside them, with the same intervals and bootstrap as §3. The report also gives the correlation with layer 11's shift held constant, the mean probabilities of the words, and the most likely guesses. It splits the step into the part from the masked vectors, with layer 12's references held fixed, and the part from the references changing between the layers.
+
+**What it can't show.**
+
+- Even "specific" doesn't make the guess the cause. Step and guess are both read from the same layer-12 vector.
+- With 27 families, a correlation needs to be roughly 0.4 or more to stand out. "Open" can happen even if the idea is right.
+- The guess shift is a preference between two words. Both can still be unlikely.
+- The head was only trained on layer 12, so its guesses at earlier layers, which the report also lists, are rough.
+- The idea came from the same sentences that test it. A clear answer still needs new ones.
+
+```bash
+G=examples/visible_word_sense/layer_guess.py
+python3 $G --study frozen --states DIR_F --lock-sha DIGEST --out guess_frozen.json
+python3 $G --study pilot  --states DIR_P --lock-sha DIGEST --out guess_pilot.json
+```
