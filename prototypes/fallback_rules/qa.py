@@ -39,6 +39,8 @@ def model():
 
 def answer(m, question, text):
     e = bert.tokenizer().encode(question, text)
+    if 1 not in [t for t, s in zip(e.type_ids, e.special_tokens_mask) if not s]:
+        raise ValueError('no words to point at')
     if len(e.ids) > 512:
         raise ValueError('too long')
     with torch.inference_mode():

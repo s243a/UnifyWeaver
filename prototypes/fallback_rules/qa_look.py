@@ -4,6 +4,7 @@
 python qa_look.py ANSWERS_LEARN.jsonl QA_LEARN.jsonl ANSWERS_APPLY.jsonl QA_APPLY.jsonl
 """
 import math
+import random
 import sys
 
 import numpy as np
@@ -16,11 +17,6 @@ def merged(answers, qa):
     return [{**r, 'qa': score[r['query'], r['sentence']]} for r in read(answers)]
 
 
-def ahead(rows, score):
-    yes, no = ([score(r) for r in rows if r['label'] == lab] for lab in ('yes', 'no'))
-    return sum((a > b) + (a == b) / 2 for a in yes for b in no) / (len(yes) * len(no))
-
-
 def logistic(x, y, ridge=1.0, steps=50):
     """Newton's method, with a small pull towards zero on everything but the intercept."""
     x = np.c_[np.ones(len(x)), x]
@@ -31,28 +27,69 @@ def logistic(x, y, ridge=1.0, steps=50):
     return w
 
 
+def fit(rows, check):
+    """Strengths and weights from these rows. Returns a score. check adds whether Prolog kept the model's answer."""
+    odds = {a: math.log(p / (1 - p)) for a, p in strengths(rows, 'answer').items()}
+    row = lambda r: [odds[r['answer']], r['qa'] / 10] + [float(r['pointed'] == 'checked')] * check
+    judged = [r for r in rows if r['label'] in ('yes', 'no')]
+    w = logistic(np.array([row(r) for r in judged]), np.array([r['label'] == 'yes' for r in judged], float))
+    return lambda r: float(w[0] + w[1:] @ row(r)), odds
+
+
+def left_out(rows, check):
+    """Every search is scored by strengths and weights fitted without it."""
+    fitted = {q: fit([r for r in rows if r['query'] != q], check) for q in {r['query'] for r in rows}}
+    return lambda r: fitted[r['query']][0](r), lambda r: fitted[r['query']][1][r['answer']]
+
+
+def per_search(rows, ways):
+    out = {}
+    for q in sorted({r['query'] for r in rows}):
+        part = [r for r in rows if r['query'] == q]
+        got = {way: right_first(part, score) for way, score in ways.items()}
+        if got['model'][1]:
+            out[q] = {way: won for way, (won, _) in got.items()} | {'n': got['model'][1]}
+    return out
+
+
+def resampled(searches, a, b, by_pairs, draws=4000):
+    """The gain of a over b, and its middle 95% when whole searches are drawn again."""
+    rows = list(searches.values())
+    weigh = lambda x: x['n'] if by_pairs else 1
+    gain = lambda s: sum((x[a] - x[b]) * weigh(x) for x in s) / sum(map(weigh, s))
+    rng = random.Random(1)
+    d = sorted(gain(rng.choices(rows, k=len(rows))) for _ in range(draws))
+    return gain(rows), d[int(draws * .025)], d[int(draws * .975)]
+
+
 def main():
     learn, use = merged(*sys.argv[1:3]), merged(*sys.argv[3:5])
-    odds = {a: math.log(p / (1 - p)) for a, p in strengths(learn, 'answer').items()}
-    both = lambda r: [odds[r['answer']], r['qa'] / 10, float(r['pointed'] == 'checked')]
-    judged = [r for r in learn if r['label'] in ('yes', 'no')]
-    w = logistic(np.array([both(r) for r in judged]), np.array([r['label'] == 'yes' for r in judged], float))
-    ways = {'cosine': lambda r: r['cosine'], 'rules': lambda r: odds[r['answer']], 'model': lambda r: r['qa'],
-            'rules + model + check': lambda r: float(w[0] + w[1:] @ both(r))}
-    print('weights', dict(zip(('intercept', 'rules', 'model / 10', 'checked'), w.round(2).tolist())))
-    for name, rows in (('learned here', learn), ('applied here', use)):
+    mix, odds = fit(learn, False)
+    checked, _ = fit(learn, True)
+    mix_out, rules_out = left_out(learn, False)
+    checked_out, _ = left_out(learn, True)
+    simple = {'cosine': lambda r: r['cosine'], 'model': lambda r: r['qa']}
+    for name, rows, ways in (
+            ('the 40 searches, each scored without itself', learn,
+             {**simple, 'rules': rules_out, 'rules + model': mix_out, 'rules + model + check': checked_out}),
+            ('the 12 practice searches, fitted on the 40', use,
+             {**simple, 'rules': lambda r: odds[r['answer']], 'rules + model': mix, 'rules + model + check': checked})):
         left = [r for r in rows if r['answer'] == 'unknown']
         for what, part in (('all', rows), ('no rule answered', left)):
-            print(f"\n{name}, {what}: {sum(r['label'] == 'yes' for r in part)} right, {sum(r['label'] == 'no' for r in part)} wrong")
-            for way, score in ways.items():
-                won, n = right_first(part, score)
-                print(f'  {way:22} right one ahead {ahead(part, score):.2f} of all pairs, {won:.2f} of {n} in the same search')
-        top = sorted((r for r in left if r['label'] in ('yes', 'no')), key=lambda r: -r['qa'])
-        for what, part in (('top quarter by the model', top[:len(top) // 4]),
-                           ('... and checked', [r for r in top[:len(top) // 4] if r['pointed'] == 'checked']),
-                           ('checked, any score', [r for r in top if r['pointed'] == 'checked'])):
-            y = sum(r['label'] == 'yes' for r in part)
-            print(f'  no rule answered, {what}: {y} right, {len(part) - y} wrong')
+            got = per_search(part, ways)
+            pairs = sum(x['n'] for x in got.values())
+            print(f'\n{name}, {what}: {len(got)} searches with both, {pairs} pairs')
+            print(f"  {'right one ahead':24}{'by pairs':>9}{'by search':>11}")
+            for way in ways:
+                print(f"  {way:24}{sum(x[way] * x['n'] for x in got.values()) / pairs:9.2f}"
+                      f'{sum(x[way] for x in got.values()) / len(got):11.2f}')
+            for a, b in (('model', 'cosine'), ('model', 'rules'), ('rules + model', 'model'), ('rules + model', 'cosine')):
+                print(f'  {a} over {b}: ' + ', '.join(
+                    '{} {:+.2f} ({:+.2f} to {:+.2f})'.format(k, *resampled(got, a, b, v))
+                    for k, v in (('by pairs', True), ('by search', False))))
+        for what, part in (('all', left), ('checked by Prolog', [r for r in left if r['pointed'] == 'checked'])):
+            c = [r['label'] for r in part]
+            print(f"  no rule answered, {what}: {c.count('yes')} right, {c.count('no')} wrong")
 
 
 if __name__ == '__main__':

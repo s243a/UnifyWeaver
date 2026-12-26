@@ -54,6 +54,8 @@ Right / wrong among the sentences that were labelled:
 
 John's idea: *across* has an action on its left and a place on its right. `takes(Word, Left, Right, Role)` in `rules.pl` says so for each preposition, and the type on the right settles the role: *in Brazil* is a place and *in 2010* a time. Types come from spaCy's names. A common noun (*across the region*) has no type here, so it is let through; word senses could type it.
 
+This proposes readings and does not settle them. A preposition can also belong to a noun: *sold cars to a dealer in Australia* doesn't say where the sale was.
+
 The left side gives a second reading. In *sold cars under its own marque in Australia* the parser hangs *in Australia* on *marque*, but the word also takes an action, so `place_of_action` offers *sold … in Australia*. On the 40 searches that changed three sentences, two right and one wrong, and none on the practice searches.
 
 ## Default rules
@@ -94,20 +96,25 @@ A likely reason, not tested: attention shows that two words belong together, not
 
 `qa.py` asks each search as a question (`questions.json`, written from the searches alone) of each sentence. The model is BERT large trained on SQuAD 1.1 by its publishers, and nothing was trained or tuned here. It points at the words that answer, with a raw score. It never says that there is no answer.
 
-How often a right sentence scores above a wrong one of the same search:
+How often a right sentence scores above a wrong one of the same search, over all such pairs:
 
 | | 40 searches (576 pairs, 21 searches) | 12 practice searches (210 pairs, 5 searches) |
 |---|---|---|
 | Cosine | 0.56 | 0.52 |
-| Rules | 0.66 | 0.65 |
+| Rules | 0.64 | 0.65 |
 | The model | 0.76 | 0.63 |
-| Rules and model | 0.79, each search scored with weights from the others | 0.72, weights from the 40 |
+| Rules and model | 0.79 | 0.71 |
 
-- **The model beats cosine on the 40 searches:** +0.07 to +0.31 when whole searches are resampled. Against the rules it is −0.01 to +0.18, and on the practice searches nothing is settled.
-- **It reaches the sentences that no rule answers:** 0.72 there on the 40 searches, and 0.57 on the practice searches. It points at *Kevin Durant* in "Apparel companies also sponsor professional athletes such as Kevin Durant who receives $30 million per year from Nike".
+On the 40, each search is scored with strengths and weights fitted without it. On the practice searches they come from the 40. `run/qa.txt` also counts every search equally.
+
+- **The model beats cosine on the 40 searches:** +0.20 (+0.07 to +0.31 when whole searches are resampled), and the rules by +0.12 (+0.02 to +0.20). On the practice searches nothing is settled.
+- **The rules add little to the model:** +0.03 by pairs, and +0.01 (−0.02 to +0.04) when every search counts the same.
+- **Where no rule answers** it reaches 0.72 on the 40 searches. On the 4 practice searches with such pairs it reaches 0.57, and cosine does better there (0.76).
+- It points at *Kevin Durant* in "Apparel companies also sponsor professional athletes such as Kevin Durant who receives $30 million per year from Nike".
 - **Checking its answer with Prolog didn't help** as written: 24 right and 63 wrong pass the check, 28% against 26% for all. The check only asks for a name or the right kind. It does not compare roles, because in these sentences no rule filled them.
 - **Its mistakes are the ones roles are for.** For countries importing gas from Qatar, it gives its highest score to "with the exception of Qatar, Persian Gulf countries are short of natural gas".
-- These are the sentences with the search's words, mostly labelled by Claude readers, and exploratory.
+- The raw score orders sentences. It is not a confidence.
+- These are the sentences with the search's words, mostly labelled by Claude readers, and exploratory. A fair confirmation would need new searches, about 50 with both right and wrong sentences (dot's estimate, for a gain of 0.15), with questions, candidates and measures fixed first and blind labels.
 
 ## Limits
 
