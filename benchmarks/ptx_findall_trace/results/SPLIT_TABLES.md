@@ -88,6 +88,28 @@ powerlaw:6000, S = 175, M = 4, seed 0, v0.1-11404-ge2b100053baf5398a46c262d61f74
 | compact:3000 | 1.37 |
 | spread:3000 | 0.94 |
 
+**Share of all timed sequences (on the device, both kinds) that took more than twice the fastest one of either level**
+
+| condition | count | count@1 |
+|---|---:|---:|
+| one:8192 | 7% | 8% |
+| one:16384 | 1% | 1% |
+| one:24576 | 0% | 0% |
+| one:32768 | 4% | 1% |
+| one:49152 | 45% | 2% |
+| one:65536 | 91% | 21% |
+| one:131072 | 100% | 81% |
+| one:262144 | 0% | 0% |
+| split:8192 | 1% | 0% |
+| split:16384 | 0% | 0% |
+| split:32768 | 0% | 0% |
+| split:65536 | 97% | 3% |
+| sorted | 0% | 3% |
+| compact:1500 | 0% | 0% |
+| spread:1500 | 0% | 0% |
+| compact:3000 | 2% | 7% |
+| spread:3000 | 0% | 0% |
+
 | condition | rows | launches | distinct keys | live answers mean / p99 / max | share empty | share over M |
 |---|---:|---:|---:|---|---:|---:|
 | one:8192 | 8,192 | 1 | 6,000 | 1.009 / 13 / 175 | 0.6641 | 0.0498 |

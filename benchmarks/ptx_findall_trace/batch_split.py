@@ -493,6 +493,14 @@ def report(path: str) -> int:
             mid = {n: statistics.median(statistics.median(r["ms"]["kernel"][c]) for r in recs if r["kernel"] == n)
                    for n in names}
             print(f"| {c} | " + " | ".join(f"{mid[n] / mid[n + '@1']:.2f}" for n in pairs) + " |")
+        both = [m for n in pairs for m in (n, n + "@1")]
+        print("\n**Share of all timed sequences (on the device, both kinds) that took more than twice the fastest one "
+              "of either level**\n\n| condition | " + " | ".join(both) + " |\n|---|" + "---:|" * len(both))
+        for c in conds:
+            ms = {n: [x for r in recs if r["kernel"] == n for k in ("kernel", "op") for x in r["ms"][k][c]] for n in both}
+            print(f"| {c} | " + " | ".join(
+                f"{sum(x > 2 * min(ms[n.partition('@')[0]] + ms[n.partition('@')[0] + '@1']) for x in ms[n]) / len(ms[n]):.0%}"
+                for n in both) + " |")
         print()
     print("| condition | rows | launches | distinct keys | live answers mean / p99 / max | share empty | "
           "share over M |\n|---|---:|---:|---:|---|---:|---:|")
@@ -536,6 +544,9 @@ def counters(args) -> int:
             p = subprocess.run(cmd + [sys.executable, str(Path(__file__).resolve()), "child-counters",
                                       str(d / "job.json"), name, "gpu"],
                                capture_output=True, text=True, timeout=args.wall_cap_s)
+            if dest.exists():                          # the log names the report's folder
+                dest.write_text("".join(ln for ln in dest.read_text().splitlines(True)
+                                        if not ln.startswith("==PROF== Report:")))
             got = read_counters(dest) if dest.exists() else []
             ok = p.returncode == 0 and len(got) == len(order) and not missing(got)
             bad += not ok

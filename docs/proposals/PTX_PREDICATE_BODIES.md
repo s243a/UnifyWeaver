@@ -1804,6 +1804,12 @@ processes a kernel, every row checked). Median ms for the same 262,144 rows:
   about 4 times faster, on the host clock too. It does nothing for `last` or
   select. One table and one card don't support a threshold, so nothing is
   chosen automatically **[dot]**.
+- **JIT level 1 is no remedy.** The filtered count and the sum (§10.9, §10.10)
+  are about 6 times faster at level 1 in one launch of 262,144 rows, and equal
+  to the default level in 16 launches or with the cells together. But level 1
+  can slow down as well: with some layouts the same launch of the same kernel
+  takes 5 ms or 28 ms, at random. Launches of 16,384 rows were never slow, at
+  either level (affa9bc, Dec 26).
 
 Numbers and how to repeat it: [Why one large batch is
 slow](../../benchmarks/ptx_findall_trace/README.md#why-one-large-batch-is-slow-on-a-wide-table).
@@ -1960,8 +1966,9 @@ JIT level default / 1:
   `nearest` have no default-level time.
 - `sum` on powerlaw is 6.3 times slower at the default level than at level 1,
   and the default is what `RowPredicateOp` picks for its 1,586 ops. At 16,384
-  rows the two levels are equal. It was measured once, and the cause isn't
-  known; the same table's count is slow at this batch too (12.66 / 12.45).
+  rows the two levels are equal. In 16 launches of 16,384 rows they are equal
+  too (5.3 / 5.2 ms for all 262,144), so it is the large-batch slowdown of
+  §10.8, which the default level meets here every time and level 1 seldom.
 - Compiling alone takes 4.5 s for `total` and 11.7 s for `nearest` on
   powerlaw, against 0.4 s for `sum` (level 1), and under 0.7 s for every role
   on the 32-slot tables.
@@ -2108,8 +2115,9 @@ default / 1:
   `first` have no default-level time.
 - `scan` on powerlaw is 6.1 times slower at the default level than at level 1,
   and the default is what `RowPredicateOp` picks for its 1,938 ops. `sum` does
-  the same (§10.9). At 16,384 rows the two levels are equal. The cause isn't
-  known.
+  the same (§10.9). At 16,384 rows the two levels are equal, and so they are
+  in 16 such launches (5.1 / 5.3 ms): it is the large-batch slowdown of §10.8.
+  Level 1 had it in 5% of these launches, and in 64% with another layout.
 - Compiling alone takes 1.4 s for `kept` and 3.0 s for `first` on powerlaw,
   against 0.4 s for `scan` (level 1), and about 0.2 s or less for these roles
   on the 32-slot tables.
