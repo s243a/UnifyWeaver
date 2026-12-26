@@ -91,8 +91,9 @@ def order(fids):
 def choose(eligible):
     """{"chosen", "reserves", "short"}: five families per word in the fixed order.
     `short` names the words that have too few; with any, nothing is chosen."""
-    by = {w: order(f for f in set(eligible) if f.split("/")[0] == w) for w in P.SENSES}
-    if sum(map(len, by.values())) != len(set(eligible)):
+    eligible = set(eligible)
+    by = {w: order(f for f in eligible if f.split("/")[0] == w) for w in P.SENSES}
+    if sum(map(len, by.values())) != len(eligible):
         raise ValueError("a family of an unknown word")
     short = {w: len(v) for w, v in by.items() if len(v) < PER_WORD}
     return {"chosen": [] if short else [f for v in by.values() for f in v[:PER_WORD]],

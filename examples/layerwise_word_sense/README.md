@@ -32,6 +32,8 @@ rule yet, so nothing here tests a hypothesis.
 | `pool_run.py` | Step 5b, the run: export, fits that can be resumed, the report and the sample size |
 | `pool_report.py` | Step 5b, the report from the finished fits, without touching the code that the receipt names |
 | `plot_dev_run.py` | The development run's figure |
+| `locked_pool.py`, `locked_pool_v1.txt` | Step 5c: 336 new sentences in 112 candidate families for the locked test, and the fixed rule that picks 80 |
+| `locked_review.py`, `locked_review_v1_*` | Their two blind reviews and the gate |
 | `synthetic.py` | A made-up world with known answers, for the tests |
 
 With one layer, only the target masked, no word loss and only the inventory's senses in the
@@ -297,10 +299,12 @@ At real size (13 × 768) one epoch takes about 1 second here, so 35 fits take ab
 ## Running
 
 ```bash
-python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_projections tests.test_layerwise_dev_pool tests.test_layerwise_pool_run -v
+python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_projections tests.test_layerwise_dev_pool tests.test_layerwise_pool_run tests.test_layerwise_locked_pool -v
 python3 examples/layerwise_word_sense/dev_pool.py            # rules and mask count
 python3 examples/layerwise_word_sense/dev_review.py gate     # who passes, from the saved answers
 python3 examples/layerwise_word_sense/pool_plan.py           # is the plan the pinned one?
+python3 examples/layerwise_word_sense/locked_pool.py         # the locked test's candidates: rules and mask count
+python3 examples/layerwise_word_sense/locked_review.py gate  # which 80 families both reviews and the fixed order give
 # the real run, only on John's word: first the receipt with his delta, then the run
 #   pool_run.py --start --delta D --receipt R.json --states S.npz
 #   pool_run.py --receipt R.json --states S.npz --work DIR --export-only     # once, before any --shard i/n
