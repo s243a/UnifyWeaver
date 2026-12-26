@@ -196,28 +196,38 @@ Main pairs, layer 12, mean shift in cosine units with the 95% family interval:
 
 **Exploratory. Written after §8 and before any word guess was seen. Not run yet, and it waits for John's word. It can't change §8.**
 
-In §8, what *sick* adds turns negative only at layer 12, because the masked shift jumps there from +0.035 to +0.070. A possible reason: at the last layer the `[MASK]` position becomes a guess of the missing word. The reference words' own vectors are then close to guesses of themselves, so a masked position that guesses *ill* lines up with the *ill* reference.
+In §8, what *sick* adds turns negative only at layer 12, because the masked shift jumps there from +0.035 to +0.070. A possible reason is that the `[MASK]` position turns into a guess of the missing word at the last layer.
 
-[`layer_guess.py`](../../examples/visible_word_sense/layer_guess.py) applies BERT's own word-guess head to the vectors saved from the frozen run. No sentence goes through BERT again. The head comes from the same pinned checkpoint, and the states must be the ones behind the published report.
+[`layer_guess.py`](../../examples/visible_word_sense/layer_guess.py) applies BERT's own word-guess head to the vectors saved from the frozen run. No sentence goes through BERT again. First it checks that the states, code, inputs and models are the ones in the published lock and report, and that they give the published shifts again. The head must come from the same pinned checkpoint, and nothing replaces it if it can't be loaded.
 
 For each family, with the head at layer 12 only:
 
 - **Guess shift:** log p(*ill*) − log p(*awesome*) at the masked position, literal minus praise sentence.
 - **Step:** the masked cosine shift at layer 12 minus the one at layer 11.
 - **Tracks:** the correlation of the two over families.
+- **Before:** the same correlation for layer 11's shift. A sentence with a strong context could raise the shift at both layers and the guess with it.
 
-| Reading, fixed now | When |
+| Reading, fixed now | When, by 95% intervals |
 |---|---|
-| No step to explain | the step's 95% interval isn't above 0 (expected for *cool*) |
-| Does not fit | there is a step, but the guess shift isn't above 0 |
-| Open | both are above 0, but the correlation isn't |
-| Fits | all three are above 0 |
+| No clear positive step | the step isn't above 0 (expected for *cool*) |
+| Does not fit | there is a step, but the guess shift is at or below 0 |
+| Unresolved | the guess shift's interval includes 0 |
+| Open | the guess shift is above 0, but *tracks* isn't, or it isn't defined |
+| Compatible | *tracks* is above 0 too |
+| Specific | *tracks* is also above *before*, as a paired difference |
 
-The main references decide the reading. The check references are shown beside them, with the same intervals and bootstrap as §3.
+The main references decide the reading. The check references are shown beside them, with the same intervals and bootstrap as §3. The report also gives the correlation with layer 11's shift held constant, the mean probabilities of the words, and the most likely guesses. It splits the step into the part from the masked vectors, with layer 12's references held fixed, and the part from the references changing between the layers.
 
-**What it can't show.** "Fits" means the explanation survives, not that it is the cause. A sentence with a stronger context could raise both numbers, so the correlation of layer 11's shift with the same guess is reported too. If that is as high, context strength explains the link as well. The head was only trained on layer 12, so its guesses at earlier layers, which the report also lists, are rough. The idea came from the same sentences that test it, so a clear answer would still need new ones.
+**What it can't show.**
+
+- Even "specific" doesn't make the guess the cause. Step and guess are both read from the same layer-12 vector.
+- With 27 families, a correlation needs to be roughly 0.4 or more to stand out. "Open" can happen even if the idea is right.
+- The guess shift is a preference between two words. Both can still be unlikely.
+- The head was only trained on layer 12, so its guesses at earlier layers, which the report also lists, are rough.
+- The idea came from the same sentences that test it. A clear answer still needs new ones.
 
 ```bash
-python3 examples/visible_word_sense/layer_guess.py --study frozen --states DIR_F --lock-sha DIGEST --out guess_frozen.json
-python3 examples/visible_word_sense/layer_guess.py --study pilot  --states DIR_P --out guess_pilot.json
+G=examples/visible_word_sense/layer_guess.py
+python3 $G --study frozen --states DIR_F --lock-sha DIGEST --out guess_frozen.json
+python3 $G --study pilot  --states DIR_P --lock-sha DIGEST --out guess_pilot.json
 ```

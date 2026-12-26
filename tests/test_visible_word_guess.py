@@ -42,7 +42,7 @@ class Tok:
         return [f"t{i}" for i in ids]
 
 
-def toy(guess, seed=0):
+def toy(guess, seed=0, before=lambda a: 0 * a + 0.4):
     """N families. Dimensions 0 to 4 are the output words, 5 and 6 the directions of
     the reference states. At the last layer the masked state of family f moves by
     a[f] along the reference, and by guess(a)[f] along its output word."""
@@ -62,7 +62,7 @@ def toy(guess, seed=0):
             H[n, :, 5 + praise] += 5
         elif arm == "masked":
             f = int(i.split("/")[0][1:])
-            H[n, -2, 5 + praise] += 0.4
+            H[n, -2, 5 + praise] += before(a)[f]
             H[n, -1, 5 + praise] += a[f]
             H[n, -1, [1 + praise, 3 + praise]] += b[f]
     study = {"words": {"w": {"sets": {"main": fams}, "references": refs}}}
@@ -70,17 +70,25 @@ def toy(guess, seed=0):
     return study, man, H
 
 
-def read_toy(guess, **kw):
-    study, man, H = toy(guess)
+def read_toy(guess, before=lambda a: 0 * a + 0.4, **kw):
+    study, man, H = toy(guess, before=before)
     return G.score(study, man, H, torch.nn.Identity(), Tok(), **{"min_groups": 16, "draws": 400, "seed": 3, **kw})["w"]
 
 
 class Reading(unittest.TestCase):
     def test_guess_drives_the_step(self):
         got = read_toy(lambda a, rng: a)["layers"]["main"]
-        self.assertTrue(got["reading"].startswith("fits"), got["reading"])
+        self.assertTrue(got["reading"].startswith("specific"), got["reading"])
         self.assertGreater(got["tracks"]["low"], 0.9)
-        self.assertLess(got["layer_before_tracks"]["mean"], 0.6)    # the same pull in every family there
+        self.assertLess(got["before"]["mean"], 0.6)     # the same pull in every family there
+        self.assertAlmostEqual(got["tracks_minus_before"]["mean"], got["tracks"]["mean"] - got["before"]["mean"])
+        self.assertGreater(got["tracks_given_before"]["low"], 0.9)
+
+    def test_strong_context_drives_both_layers(self):
+        # The layer before already follows the guess as closely: compatible, not specific.
+        got = read_toy(lambda a, rng: a, before=lambda a: a / 4)["layers"]["main"]
+        self.assertGreater(got["before"]["low"], 0.9)
+        self.assertTrue(got["reading"].startswith("compatible"), got["reading"])
 
     def test_guess_unrelated_to_the_step(self):
         got = read_toy(lambda a, rng: rng.permutation(a))["layers"]["main"]
@@ -90,14 +98,39 @@ class Reading(unittest.TestCase):
     def test_no_guess(self):
         got = read_toy(lambda a, rng: 0 * a)["layers"]["main"]
         self.assertGreater(got["step"]["low"], 0)
+        self.assertLess(got["guess"]["masked"]["low"][-1], 0)
+        self.assertTrue(got["reading"].startswith("unresolved"), got["reading"])
+
+    def test_opposite_guess(self):
+        got = read_toy(lambda a, rng: -a)["layers"]["main"]
         self.assertTrue(got["reading"].startswith("does not fit"), got["reading"])
 
     def test_every_branch(self):
-        up, flat = {"low": 0.1}, {"low": -0.1}
-        for args, want in (((up, up, up, 15), "too few"), ((flat, up, up, 16), "no step"),
-                           ((up, flat, up, 16), "does not fit"), ((up, up, flat, 16), "open"),
-                           ((up, up, up, 16), "fits"), (({"low": 0.0}, up, up, 16), "no step")):
-            self.assertTrue(G.read(*args, 16).startswith(want), args)
+        up, flat, down = {"low": .1, "high": .3}, {"low": -.1, "high": .1}, {"low": -.3, "high": 0.0}
+        both = {"tracks": up, "tracks_minus_before": up}
+        for step, guess, links, n, want in (
+                (up, up, both, 15, "not read"), (flat, up, both, 16, "no clear positive step"),
+                (down, up, both, 16, "no clear positive step"), (up, down, both, 16, "does not fit"),
+                (up, flat, both, 16, "unresolved"), (up, up, both | {"tracks": flat}, 16, "open"),
+                (up, up, both | {"tracks": None}, 16, "open"),
+                (up, up, both | {"tracks_minus_before": flat}, 16, "compatible"),
+                (up, up, both | {"tracks_minus_before": None}, 16, "compatible"), (up, up, both, 16, "specific")):
+            self.assertTrue(G.read(step, guess, links, n, 16).startswith(want), want)
+
+    def test_step_splits_into_states_and_references(self):
+        study, man, H = toy(lambda a, rng: a)
+        got = G.score(study, man, H, torch.nn.Identity(), Tok(), 16, 400, 3)["w"]["layers"]["main"]
+        self.assertAlmostEqual(got["step"]["mean"],
+                               got["step_from_states"]["mean"] + got["step_from_references"]["mean"], places=12)
+        self.assertLess(abs(got["step_from_references"]["mean"]), 0.02)     # the references hardly move here
+        for n, x in enumerate(man["inputs"]):       # now only the references turn, toward the masked shift
+            if x["id"].startswith("main"):
+                H[n, -2, 7] += 8
+            elif x["arm"] == "masked":
+                H[n, -1] = H[n, -2]
+        got = G.score(study, man, H, torch.nn.Identity(), Tok(), 16, 400, 3)["w"]["layers"]["main"]
+        self.assertGreater(got["step_from_references"]["low"], 0.05)
+        self.assertEqual(got["step_from_states"]["mean"], 0)
 
     def test_guess_shift_by_hand(self):
         # The identity head: guess shift = 2 b, whatever the other words do.
@@ -126,14 +159,23 @@ class Reading(unittest.TestCase):
         self.assertGreater(m[-2], 0.05)
         self.assertAlmostEqual(got["step"]["mean"], m[-1] - m[-2], places=12)
 
-    def test_correlation(self):
+    def test_link(self):
         rng = np.random.default_rng(0)
-        x, y = rng.standard_normal((2, 30))
-        W = S.weights(30, 50, 1)
-        self.assertAlmostEqual(G.correlation(x, y, W)["mean"], np.corrcoef(x, y)[0, 1], places=12)
-        self.assertAlmostEqual(G.correlation(x, -2 * x, W)["high"], -1, places=9)
-        with self.assertRaisesRegex(ValueError, "spread"):
-            G.correlation(x, 0 * x, W)
+        g, b = rng.standard_normal((2, 30))
+        x = g + b + rng.standard_normal(30)
+        got = G.link(x, b, g, S.weights(30, 50, 1))
+        c = np.corrcoef([x, b, g])
+        self.assertAlmostEqual(got["tracks"]["mean"], c[0, 2], places=12)
+        self.assertAlmostEqual(got["before"]["mean"], c[1, 2], places=12)
+        fit = lambda y: y - np.polyval(np.polyfit(b, y, 1), b)      # noqa: E731
+        self.assertAlmostEqual(got["tracks_given_before"]["mean"], np.corrcoef(fit(x), fit(g))[0, 1], places=9)
+        self.assertAlmostEqual(G.link(-g, b, g, S.weights(30, 50, 1))["tracks"]["high"], -1, places=9)
+
+    def test_undefined_correlation_claims_nothing(self):
+        x, W = np.arange(30.0), S.weights(30, 50, 1)
+        self.assertEqual(set(G.link(x, x[::-1] ** 2, 0 * x, W).values()) - {None}, set())
+        W[7] = np.eye(30)[4]        # one draw that holds a single family
+        self.assertIsNone(G.link(x, x ** 2, x ** 3, W)["tracks"])
 
     def test_overlap_and_top_words(self):
         got = read_toy(lambda a, rng: a)
@@ -233,6 +275,52 @@ class Head(unittest.TestCase):
         with self.assertRaises(SystemExit):
             G.main(["--study", "frozen", "--states", str(self.dir / "states"), "--out", str(out)])
 
+    def published(self, name):
+        """What the real export of a study wrote, as its committed report has it."""
+        lock = json.loads(R.LOCK.read_text())
+        rep = json.loads((G.R.HERE / "results" / f"{name}_v1.json").read_text())
+        metas = {n: dict(copy.deepcopy(m), code_sha256=lock["code_sha256"],
+                         lock_sha256=lock["locked_sha256"] if name == "frozen" else None)
+                 for n, m in rep["models"].items()}
+        study = R.STUDIES[name]()
+        return study, {"sha256": rep["manifest_sha256"], "structure_sha256": R.structure_sha(study)}, metas, \
+            lock["locked_sha256"]
+
+    def test_committed_reports_and_lock_agree(self):
+        for name in R.STUDIES:
+            study, man, metas, digest = self.published(name)
+            G.check_published(name, study, man, metas, digest)
+            for change in (lambda m, x: m["random_1"]["arrays_sha256"].update(token="0" * 64),
+                           lambda m, x: m["trained"]["identity"].update(weights_sha256="0" * 64),
+                           lambda m, x: [v.update(code_sha256={}) for v in m.values()],
+                           lambda m, x: x.update(sha256="0" * 64)):
+                m, x = copy.deepcopy(metas), dict(man)
+                change(m, x)
+                with self.assertRaises(ValueError):
+                    G.check_published(name, study, x, m, digest)
+            with self.assertRaisesRegex(ValueError, "published lock"):
+                G.check_published(name, study, man, metas, None)
+
+    def test_pilot_report_must_be_the_locked_one(self):
+        study, man, metas, digest = self.published("pilot")
+        rep = json.loads((R.HERE / "results" / "pilot_v1.json").read_text())
+        path = self.dir / "pilot_v1.json"
+        path.write_text(json.dumps(rep))
+        G.check_published("pilot", study, man, metas, digest, path)
+        rep["words"]["sick"]["sets"]["main"]["families"] += 1
+        path.write_text(json.dumps(rep))
+        with self.assertRaisesRegex(ValueError, "pilot report"):
+            G.check_published("pilot", study, man, metas, digest, path)
+
+    def test_cosines_must_be_the_published_ones(self):
+        study, H = R.frozen_study(), self.models["trained"]["token"]
+        index = {(x["id"], x["arm"]): n for n, x in enumerate(self.man["inputs"])}
+        rep = {"words": S.score(study, self.models, index, layer=2, draws=20, seed=1, min_groups=16, decision=False)}
+        G.check_cosines(study, self.man, H, rep)
+        rep["words"]["sick"]["sets"]["main"]["check_references"]["masked"]["mean"][2] += 1e-6
+        with self.assertRaisesRegex(ValueError, "sick, check, masked"):
+            G.check_cosines(study, self.man, H, rep)
+
     def test_only_the_published_states(self):
         metas = copy.deepcopy(self.metas)
         for m in metas.values():
@@ -240,9 +328,10 @@ class Head(unittest.TestCase):
         with mock.patch.object(R, "load_states", return_value=(R.frozen_study(), self.man, self.models, metas)):
             with self.assertRaisesRegex(ValueError, "published lock"):
                 G.run("frozen", "x", "0" * 64)
-            with mock.patch.object(R, "check_exported"), mock.patch.object(R, "read_lock"), \
-                    self.assertRaisesRegex(ValueError, "behind the published result"):
-                G.run("frozen", "x")
+            with mock.patch.object(R, "check_exported"), mock.patch.object(G, "load_head") as head, \
+                    self.assertRaisesRegex(ValueError, "behind the published report"):
+                G.run("frozen", "x", json.loads(R.LOCK.read_text())["locked_sha256"])
+            head.assert_not_called()
 
     def test_the_lock_still_holds(self):
         lock = json.loads(R.LOCK.read_text())
