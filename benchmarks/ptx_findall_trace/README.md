@@ -457,13 +457,15 @@ controls):
 - the same keys grouped by key, so neighbours read the same cells;
 - a quarter and a half of the keys, picked across the fan-outs, in two tables
   that differ only in where those keys' cells lie: packed together, or spread
-  over the whole id range. The rows, answers and incomplete rows are the
-  same in both.
+  over the whole id range. The rows, answers (up to the renumbering) and
+  incomplete rows are the same in both.
 
 Each kernel runs in processes of its own, and every row of every condition is
 checked against the reference (status, raw columns from NaN buffers, no
 failed check). Launches into buffers made beforehand, launches through the op
-and host time are kept apart, and `report` fails on an incomplete receipt.
+and host time are kept apart. The device times span the whole sequence of
+launches, gaps included. Both reports fail on an incomplete receipt or a
+counter the card doesn't have.
 
 If only the packed table is fast, the footprint of the reads is the cause;
 fewer L2 misses a row would then support the cache over address

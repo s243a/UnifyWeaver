@@ -255,13 +255,17 @@ class ReferenceTest(unittest.TestCase):
             for name in ("count", "findall"):
                 b = B.Bench(job, Path(d), name, True)
                 for cond, layout in (("split:16", "base"), ("compact:10", "compact:10")):
-                    self.assertEqual(b.wrong(cond), 0)
+                    self.assertEqual((b.wrong(cond), b.op_wrong(cond)), (0, 0))
                     key = int(b.keys[cond][20])
                     hits = int((b.keys[cond] == key).sum())
                     for column in (0, 1):
                         b.want[layout][key - 1, column] += 1
                         self.assertEqual(b.wrong(cond), hits, (name, cond, column))
+                        self.assertEqual(b.op_wrong(cond), hits, (name, cond, column))
                         b.want[layout][key - 1, column] -= 1
+                # The op's path on another layout's table is noticed.
+                b.tables["compact:10"] = b.tables["base"]
+                self.assertGreater(b.op_wrong("compact:10"), 0, name)
 
     def test_batch_split_counters(self):
         """Per-row counts from an ncu log, in launch order and not file order."""
@@ -280,6 +284,9 @@ class ReferenceTest(unittest.TestCase):
             self.assertEqual(B.report_counters(d), 0)
             f.write_text("\n".join(body[:-1]) + "\n")
             self.assertEqual(B.report_counters(d), 1)
+            f.write_text("\n".join(body).replace('"320"', '"n/a"') + "\n")
+            self.assertEqual(B.report_counters(d), 1)
+        self.assertIn("unsupported or missing: dram__bytes_read.sum", text.getvalue())
         self.assertIn("| count | one:4 | 1.000 | 100.0 | 2.5 | 1.0 | 80.0 | 0.0 |", text.getvalue())
         self.assertIn("| count | one:8 | 2.000 | 100.0 | 25.0 | 1.0 | 800.0 | 0.0 |", text.getvalue())
 

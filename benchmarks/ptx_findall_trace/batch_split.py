@@ -19,8 +19,8 @@ leave the machine code alone test it ([dot] on the controls):
                 answers with neighbours reading the same cells
     compact:L   one launch over L representative keys, picked across the
                 fan-outs, in a table that numbers them 1..L
-    spread:L    the same representatives, answers and row order in a table
-                that numbers them evenly over the whole id range
+    spread:L    the same representatives, answers (up to the renumbering) and row
+                order in a table that numbers them evenly over the whole id range
 
 ``compact`` and ``spread`` differ only in where the same cells lie, so that
 pair isolates the footprint of the table reads. It does not tell the L2
@@ -35,7 +35,9 @@ Each kernel runs in fresh processes of its own (``--repeats`` of them).
 Every row of every condition is compared with the Python reference first
 (status, raw columns from NaN buffers, no failed check). ``kernel`` times
 are launches into buffers made beforehand; ``op`` times go through
-``RowPredicateOp._launch``, which makes four buffers a launch. ``report``
+``RowPredicateOp._launch``, which makes four buffers a launch. Both span the
+whole sequence of launches, gaps between submissions included, so for
+``split`` they are not a sum of isolated kernel times. ``report``
 fails on a missing or failed process. Public synthetic data only.
 """
 
@@ -260,13 +262,12 @@ class Bench:
             out.copy_(o), status.copy_(s), viol.fill_(NO_VIOLATION), bad.zero_()
             self.launches += 1
 
-    def go_op(self, cond: str) -> None:
+    def go_op(self, cond: str) -> List[Tuple[Any, Any]]:
         """The same through the op, which makes four buffers a launch."""
         self.op._tables[str(self.dev)] = self.tables[self.job["conditions"][cond]["layout"]]
         if not self.cuda:
             self.op.rp.host_tables = self.tables[self.job["conditions"][cond]["layout"]].tolist()
-        for part in self.parts[cond]:
-            self.op._launch(part[0])
+        return [self.op._launch(part[0]) for part in self.parts[cond]]
 
     def wrong(self, cond: str) -> int:
         """Rows whose raw results differ from the reference, after a launch
@@ -276,11 +277,21 @@ class Bench:
             out.fill_(float("nan")), status.fill_(-9), viol.fill_(0), bad.fill_(float("nan"))
         self.go(cond)
         out, status, viol, bad = (t.cat([p[i] for p in self.parts[cond]]) for i in range(1, 5))
+        return int((~(self.agrees(cond, out, status) & (viol == NO_VIOLATION) & (bad == 0))).sum())
+
+    def op_wrong(self, cond: str) -> int:
+        """The same check on the op's path, so that its timing can't have
+        read another layout's table."""
+        got = self.go_op(cond)
+        out, status = (self.torch.cat([g[i] for g in got]) for i in range(2))
+        return int((~self.agrees(cond, out, status)).sum())
+
+    def agrees(self, cond: str, out, status):
+        """Per row: the reference's status and, where that is ok, its raw
+        columns. The columns of any other row are unspecified."""
         want = self.want[self.job["conditions"][cond]["layout"]][self.keys[cond] - 1]
-        fine = (status == want[:, 0]) & (viol == NO_VIOLATION) & (bad == 0)
         ok = want[:, 0] == R.STATUS_CODES["ok"]
-        fine &= ~ok | (out == want[:, 1:]).all(dim=1)
-        return int((~fine).sum())
+        return (status == want[:, 0]) & (~ok | (out == want[:, 1:]).all(dim=1))
 
 
 def child(job_path: str, name: str, dry: str) -> None:
@@ -291,14 +302,15 @@ def child(job_path: str, name: str, dry: str) -> None:
         "kernel": name, "ir_ops": b.role["ir_ops"], "ptx_sha256": b.role["ptx_sha256"],
         "jit_opt_level": b.op.jit_opt_level, "torch": b.torch.__version__,
         "gpu": b.torch.cuda.get_device_name() if b.cuda else "none (dry run)", **b.compiled,
-        "before": gpu_state(), "wrong": {}, "launches": {}}
+        "before": gpu_state(), "wrong": {}, "op_wrong": {}, "launches": {}}
     for c in conds:
         n = b.launches
         res["wrong"][c] = b.wrong(c)
         res["launches"][c] = b.launches - n
-    if any(res["wrong"].values()):
+        res["op_wrong"][c] = b.op_wrong(c)
+    if any(res["wrong"].values()) or any(res["op_wrong"].values()):
         print("RESULT " + json.dumps(res), flush=True)
-        raise SystemExit(f"wrong rows: {res['wrong']}")
+        raise SystemExit(f"wrong rows: {res['wrong']}, through the op: {res['op_wrong']}")
     sync = b.torch.cuda.synchronize if b.cuda else (lambda: None)
     for c in conds:
         for _ in range(job["warmups"]):
@@ -410,8 +422,9 @@ def problems(head: Dict[str, Any], recs: Sequence[Dict[str, Any]]) -> List[str]:
                 out.append(f"{who}: exit {r.get('exit')}")
                 continue
             for c, want in conds.items():
-                if r["wrong"].get(c) != 0:
-                    out.append(f"{who}, {c}: {r['wrong'].get(c)} wrong rows")
+                for k in ("wrong", "op_wrong"):
+                    if r[k].get(c) != 0:
+                        out.append(f"{who}, {c}: {k} {r[k].get(c)}")
                 if r["launches"].get(c) != want["launches"]:
                     out.append(f"{who}, {c}: {r['launches'].get(c)} launches, not {want['launches']}")
                 for k in ("kernel", "op", "wall"):
@@ -436,7 +449,7 @@ def report(path: str) -> int:
     print(f"{head['workload']}, S = {head['S']}, M = {head['M']}, seed {head['seed']}, {head['commit']}; "
           f"{head['repeats']} processes a kernel, {head['trials']} trials each; {recs[0]['gpu']}, "
           f"torch {recs[0]['torch']}, driver {recs[0]['before'].get('driver_version', '?')}\n")
-    for kind, title in (("kernel", "Device ms, buffers made beforehand"), ("op", "Device ms through the op"),
+    for kind, title in (("kernel", "Device ms of the launch sequence, buffers made beforehand"), ("op", "Device ms of the launch sequence through the op"),
                         ("wall", "Host wall ms, submit to finish")):
         print(f"**{title}**\n\n| condition | " + " | ".join(names) + " |\n|---|" + "---:|" * len(names))
         for c in conds:
@@ -486,7 +499,8 @@ def counters(args) -> int:
             p = subprocess.run(cmd + [sys.executable, str(Path(__file__).resolve()), "child-counters",
                                       str(d / "job.json"), name, "gpu"],
                                capture_output=True, text=True, timeout=args.wall_cap_s)
-            ok = p.returncode == 0 and dest.exists() and len(read_counters(dest)) == len(order)
+            got = read_counters(dest) if dest.exists() else []
+            ok = p.returncode == 0 and len(got) == len(order) and not missing(got)
             bad += not ok
             print(f"{name}: {'ok' if ok else 'FAILED'}, {dest}", flush=True)
             if not ok:
@@ -504,22 +518,34 @@ def read_counters(path: Path) -> List[Dict[str, str]]:
     return sorted(rows, key=lambda r: int(r["ID"]))
 
 
+def missing(rows: Sequence[Dict[str, str]]) -> List[str]:
+    """The primary metrics some launch has no number for."""
+    def number(v):
+        try:
+            return float((v or "").replace(",", "")) >= 0        # nan is not
+        except ValueError:
+            return False
+    return [m for m in METRICS if not all(number(r.get(m)) for r in rows)]
+
+
 def report_counters(d: str) -> int:
     """Absolute counts per row, not hit rates alone ([dot])."""
     meta = json.loads((Path(d) / "counters_order.json").read_text())
 
     def num(r, k):
-        return float(r[k].replace(",", "")) if r.get(k) else float("nan")
+        return float(r[k].replace(",", ""))
 
     shown = ("registers", "warps_active", "long_scoreboard")
+    data = {n: read_counters(Path(d) / f"counters_{n.replace('@', '_level')}.csv") for n in meta["kernels"]}
+    for name, got in data.items():
+        if len(got) != len(meta["order"]) or missing(got):
+            print(f"INCOMPLETE: {name} has {len(got)} of {len(meta['order'])} launches; "
+                  f"unsupported or missing: {', '.join(missing(got)) or 'none'}. Draw nothing from these counters.")
+            return 1
     print("| kernel | condition | ms | L2 read sectors a row | L2 read misses a row | L2 write sectors a row | "
           "DRAM read bytes a row | DRAM write bytes a row |\n|---|---|" + "---:|" * 6)
     rest = []
-    for name in meta["kernels"]:
-        got = read_counters(Path(d) / f"counters_{name.replace('@', '_level')}.csv")
-        if len(got) != len(meta["order"]):
-            print(f"INCOMPLETE: {name} has {len(got)} of {len(meta['order'])} launches")
-            return 1
+    for name, got in data.items():
         for cond, r in list(zip(meta["order"], got))[1:]:
             n = meta["conditions"][cond]["rows"]
             print(f"| {name} | {cond} | {num(r, METRICS[0]) / 1e6:.3f} | " + " | ".join(
