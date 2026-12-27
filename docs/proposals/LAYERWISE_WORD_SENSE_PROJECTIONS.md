@@ -497,14 +497,15 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{e}\right)^2$$
 
 **The rule, fixed before any review.** 112 new families, 7 per word. A family is eligible if it passes both blind reviews and keeps a clue under H1's masks. The first five eligible families of each word in a SHA-256 order make the 80. If any word has fewer than five, there is no set.
 
-**The result (Dec 27): no set** **[ours]**. 95 of 112 are eligible. *chilly* has 3, *icy* 4 and *green* 3, and the other 13 words have 5 to 7. Both readers found the intended sense in all 224 sense sentences. The losses are mostly Gemini calling a sentence awkward: *chilly* or *icy* for an unfriendly place, and "was green" for nauseous. The [code draft](https://github.com/s243a/UnifyWeaver/pull/4606) keeps every dropped family with its reason. No model has seen any of these sentences.
+**The result (Dec 27): no set** **[ours]**. 95 of 112 are eligible. *chilly* has 3, *icy* 4 and *green* 3, and the other 13 words have 5 to 7. Both readers found the intended sense in all 224 sense sentences. The losses are mostly Gemini calling a sentence awkward: *chilly* or *icy* for an unfriendly place, and "was green" for nauseous. The [code draft](https://github.com/s243a/UnifyWeaver/pull/4606) keeps every dropped family with its reason. No BERT model under test has seen any of these sentences.
 
 **Proposed amendment: one top-up round** (dot agrees; not started; John's to approve before anything is written).
 
 - Ten new candidate families for each of the three short words, in fresh scenes. The number is fixed now. At the first round's pass rate of 3 in 7, five candidates would give two more only about 71% of the time and ten about 97%, if families pass independently **[math]**. From counts this small, that is a reason for ten and not a forecast.
-- The same writing rules, masks, two blind reviews and repair allowance. No change after the last review.
+- The same writing rules, masks and two blind reviews. The repair allowance is the first round's: at most two repair rounds during Claude's review and none after Gemini's.
 - Eligible families keep their place and order. New ones fill only the 2, 1 and 2 empty places, in a SHA-256 order of their own.
 - If a word is still short, it comes back to John. There is no third round, and the sample isn't quietly made smaller.
+- For the record: 15 rough drafts for these words were made in the minutes before this rule was agreed. They are discarded, and neither their sentences nor their scenes or templates will be used.
 
 **What this does to the claim.** Families are dropped for how they read and for their clue marks, never for a score from BERT or from H1. The test then speaks for sentences that two readers find natural and whose clues survive the masks, and not for every use of these words.
 
