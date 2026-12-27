@@ -529,6 +529,8 @@ jobs:
           python3 -m unittest tests/test_ptx_category_neighbours.py -v
           # The same with the parent of fewest descendants: counts, selector, cycle cuts.
           python3 -m unittest tests/test_ptx_category_descendants.py -v
+          # .. and by distance and breadth in meaning, on made-up vectors.
+          python3 -m unittest tests/test_ptx_category_meaning.py -v
           # The method policy's chain (§4): row kernel, then SWI.
           python3 -m unittest tests/test_ptx_method_policy.py -v
           # A group's shared prior launches (§12), and its GPU check on CPU tensors.
