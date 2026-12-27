@@ -6,6 +6,7 @@ import os
 import spacy
 import torch
 
+import artifacts
 import check
 import choose
 import bert_uses
@@ -19,7 +20,7 @@ def test_reads_with_bert():
     import bert
     tok, net = bert.tokenizer(), bert.model()
     docs = [spacy.blank('en')(s) for s in CASES]
-    layer = torch.load(os.path.join(check.HERE, 'run', 'use_layer.pt'))
+    layer = artifacts.learned(os.path.join(check.HERE, 'run', 'use_layer.pt'), 'use_layer')
     states = {}
     for k, d in enumerate(docs):
         ids, spans = bert_uses.pieces(tok, d)

@@ -12,6 +12,7 @@ import sys
 
 import torch
 
+import artifacts
 import check
 import choose
 import joined
@@ -41,7 +42,7 @@ def before(acts, v):
 
 
 def uses(docs, data):
-    layer = torch.load(f'{check.HERE}/run/use_layer.pt')
+    layer = artifacts.learned(f'{check.HERE}/run/use_layer.pt', 'use_layer')
     return choose.given(docs, data, layer, guess=bool(data['guess']))
 
 
@@ -51,7 +52,7 @@ def main():
     import bert
     tok, net = bert.tokenizer(), bert.model()
     docs = [d for _, d in check.count.load(sys.argv[1])]
-    g = uses(docs, torch.load(sys.argv[2]))
+    g = uses(docs, artifacts.data(sys.argv[2]))
     acts = check.prolog(docs, given=g, rules='all')
     asks = {k: [a for a in x if a[0] in JOINS and isinstance(a[2], int)] for k, x in enumerate(acts)}
     ks = [k for k in asks if asks[k]]

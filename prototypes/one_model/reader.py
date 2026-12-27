@@ -24,6 +24,7 @@ from torch import nn
 HERE = os.path.dirname(os.path.abspath(__file__))
 for x in ('attention_links', 'clause_rules', 'trained_heads'):
     sys.path.insert(0, os.path.join(HERE, '..', x))
+import artifacts                                                           # noqa: E402
 import use_layer                                                           # noqa: E402
 import whose_train                                                         # noqa: E402
 import words                                                               # noqa: E402
@@ -62,7 +63,9 @@ def uses(word, first, scores, least=LEAST):
     v = {k: float(scores[CLASSES.index(k)].detach()) * s for k, s in several.items()}
     total = sum(v.values()) or 1
     v = {k: x / total for k, x in v.items()}
-    return [x for x in u if x[0] not in several] + [(k, x) for k, x in v.items() if x >= min(least, max(v.values()))]
+    # After a helper the grammar adds the two shares up ("has played"), so a rare participle stays while the past form does.
+    enough = {k: x + (v.get('verb(past)', 0) if k == 'verb(part)' else 0) for k, x in v.items()}
+    return [x for x in u if x[0] not in several] + [(k, x) for k, x in v.items() if enough[k] >= min(least, max(v.values()))]
 
 
 def tables(sentences, ask=()):
@@ -117,7 +120,7 @@ class Reader(nn.Module):
         c = os.path.join(HERE, '..')
         with open(f'{c}/trained_heads/run/weights.json') as f:
             pronoun = torch.tensor(json.load(f))
-        return cls(bert.model().bert, bert.tokenizer(), torch.load(layer), pronoun, torch.load(f'{c}/clause_rules/run/whose.pt')['weights'])
+        return cls(bert.model().bert, bert.tokenizer(), artifacts.learned(layer, 'use_layer'), pronoun, artifacts.learned(f'{c}/clause_rules/run/whose.pt', 'whose')['weights'])
 
     def look(self, text):
         """BERT, once."""

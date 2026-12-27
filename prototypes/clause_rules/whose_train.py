@@ -12,6 +12,8 @@ import sys
 
 import torch
 
+import artifacts
+
 START, FOLDS, HEADS = 2.0, 6, 288
 KINDS = [('short_passive', 'short_ing', 'relative'), ('and_verb', 'and_passive', 'and_active', 'and_base'), ('to_verb', 'to_passive'), ('ing', 'opening')]
 FACTS = 5                                       # the rule's pick, subject before, object before, nearest noun before, any noun after
@@ -84,7 +86,7 @@ def measure(w, D):
 
 
 def main():
-    rows = [r for p in sys.argv[1:-1] for r in usable(torch.load(p)['rows'])]
+    rows = [r for p in sys.argv[1:-1] for r in usable(artifacts.data(p)['rows'])]
     # One sentence stays in one fold.
     fold = [r['k'] % FOLDS for r in rows]
     D = pack(rows)

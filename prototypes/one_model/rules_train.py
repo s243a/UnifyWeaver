@@ -6,27 +6,26 @@
 python rules_train.py out.pt practice.json practice.pt sentences.json sentences.pt [more.json more.pt ...]
 (the .pt files are from ../clause_rules/bert_uses.py)
 
-Prolog lists every reading of a sentence and the word uses that each one rests on. PyTorch works out the strength of a
-reading again, as the smallest share among those uses, so the loss on readings reaches the shares and the layer.
-The answers say only who did what to whom. Nothing tells the layer what use any word has.
-
-For each verb the readings compete: loss = -log(share of the total strength that the right readings have). "Not a verb
-here" competes too, with the strength of the word's other uses.
+Prolog lists the readings of a sentence and the word uses that each one rests on, down to uses with a share of 0.003 and
+readings with a strength of 0.001. The list stays as it is during training. PyTorch works out the strengths again
+(rule_loss.py), so the loss reaches the shares and the layer. Prolog's search isn't differentiated and no rule is learned.
+The answers are spaCy's: who did what to whom. Nothing tells the layer what use a word has, but where no reading says the
+answer, it learns that the word is a verb. A borrowed subject isn't checked, only the object.
 """
 import sys
 
 import torch
 
 from reader import CLASSES, CONTENT, HERE, tables, uses                    # first: it finds the folders
+import artifacts
 import check
 import joined
+import rule_loss
 import use_layer
 import words
 
 LEAST = .003                                                               # rarer uses than when reading, so that they can come back
-SHARP = 0.25                                                               # below 1, a weak reading still gets a lesson. Best of 0.12 to 4 in practice
 PULL = .003                                                                # how hard the layer is held where it was
-OTHER = .1                                                                 # for a word that can only be a verb, so that a weak right reading is raised
 
 
 def content(t):
@@ -36,7 +35,7 @@ def content(t):
 
 def load(path, states):
     docs = [d for _, d in check.count.load(path)]
-    return docs, torch.load(states)['states']
+    return docs, artifacts.data(states)['states']
 
 
 def lines(docs, states, layer, least=None):
@@ -53,15 +52,15 @@ def measure(name, docs, states, layer):
 
 
 class Lessons:
-    """All readings of all sentences as flat arrays: word -> uses -> readings -> verbs."""
+    """The readings of all sentences as flat arrays: word -> uses -> readings -> verbs."""
 
     def __init__(self, docs, states, layer):
         X, prior, row = [], [], {}
-        rests, reading = [], []                                            # one line per use that a reading rests on
-        fixed = []                                                         # the smallest share that isn't up to the layer
-        verb, good = [], []                                                # of each reading
-        other = []                                                         # of each verb: the word's row
-        for k, (d, some) in enumerate(zip(docs, tables(lines(docs, states, layer, LEAST), ('readings',)))):
+        rests, reading, fixed = [], [], []
+        verb, good, other = [], [], []
+        self.source = []                                                   # (sentence, Prolog's reading), in the order of the strengths
+        given = lines(docs, states, layer, LEAST)
+        for k, (d, some) in enumerate(zip(docs, tables(given, ('readings',)), strict=True)):
             answer = joined.truth(d)
 
             def place(i):
@@ -77,23 +76,16 @@ class Lessons:
             for r in some:
                 by.setdefault(r[1] - 1, []).append(r)
             for v, rs in by.items():
-                ok = [right(r, answer.get(v)) for r in rs]
                 if place(v) is None and v not in answer:
                     continue                                               # "is" and the like can only be a verb
-                if v in answer and not any(ok):
-                    ok = [True] * len(rs)                                  # the grammar can't read it, but something happens here
-                for r, g in zip(rs, ok):
-                    n, low = len(verb), 1.0
-                    for i, c, s in r[5]:
-                        p = place(i - 1)
-                        if p is None or c not in CLASSES:
-                            low = min(low, s)
-                        else:
-                            rests.append((p, CLASSES.index(c)))
-                            reading.append(n)
+                for r, g in zip(rs, rule_loss.labels(rs, answer.get(v))):
+                    uses_, low = rule_loss.split(r, lambda i: dict(given[k][i - 1][1]) if place(i - 1) is not None else None, CLASSES)
+                    rests += [(place(i - 1), a, b) for i, a, b in uses_]
+                    reading += [len(verb)] * len(uses_)
                     fixed.append(low)
                     verb.append(len(other))
                     good.append(g)
+                    self.source.append((k, r))
                 other.append((row.get((k, v), -1), v not in answer))
         self.X, self.prior = torch.stack(X).float(), torch.stack(prior)
         self.rests, self.reading = torch.tensor(rests).T, torch.tensor(reading)
@@ -105,25 +97,14 @@ class Lessons:
         p = use_layer.scores(layer, self.X) * self.prior
         return p / p.sum(1, keepdim=True).clamp(min=1e-30)
 
+    def strengths(self, P):
+        return rule_loss.strengths(P, *self.rests, self.reading, self.fixed)
+
     def loss(self, layer):
         """One number per verb."""
         P = self.shares(layer)
-        s = torch.scatter_reduce(self.fixed, 0, self.reading, P[self.rests[0], self.rests[1]], 'amin')
-        s = (s + 1e-4) ** SHARP
-        zero = torch.zeros(len(self.word))
-        ours = zero.index_add(0, self.verb, s * self.good)
-        total = zero.index_add(0, self.verb, s)
-        rest = torch.where(self.word < 0, OTHER, P[self.word][:, ~self.isverb].sum(1) + 1e-4) ** SHARP
-        return (total + rest).log() - torch.where(self.none, rest, ours).log()
-
-
-def right(r, a):
-    """Does the reading say what the answer says? A borrowed subject isn't known yet, so only the object counts."""
-    if a is None:
-        return False
-    _, _, s, o, _, _ = r
-    s, o = (x - 1 if isinstance(x, int) else None for x in (s, o))
-    return o == a[1] and (r[2] == 'borrowed' or a[0] in (joined.ANY, s))
+        rest = torch.where(self.word < 0, rule_loss.OTHER, P[self.word][:, ~self.isverb].sum(1))
+        return rule_loss.verb_loss(self.strengths(P), self.good, self.verb, rest, self.none)
 
 
 def train(lessons, layer, pull, steps=60):
@@ -147,7 +128,7 @@ def train(lessons, layer, pull, steps=60):
 
 def main():
     out, *paths = sys.argv[1:]
-    layer = torch.load(f'{HERE}/../clause_rules/run/use_layer.pt')
+    layer = artifacts.learned(f'{HERE}/../clause_rules/run/use_layer.pt', 'use_layer')
     data = [load(*paths[i:i + 2]) for i in range(0, len(paths), 2)]
     practice, rest = data[0], data[1:]
     held, lessons = Lessons(*practice, layer), [Lessons(*x, layer) for x in rest]

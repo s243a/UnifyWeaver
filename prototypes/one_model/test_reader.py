@@ -63,9 +63,12 @@ def test_training_goes_through_the_rules(net):
     states = [torch.stack([net.look(x).states] * (at + 1)).detach() for x in text]
     layer = net.layer | {'layer': at}
     x = R.Lessons(docs, states, layer)
-    P = x.shares(layer)
-    s = torch.scatter_reduce(x.fixed, 0, x.reading, P[x.rests[0], x.rests[1]], 'amin')
+    # Each strength is that of the same reading in Prolog: same sentence, verb and uses.
     ours = R.tables(R.lines(docs, states, layer, R.LEAST), ('readings',))
-    assert len(s) and all(any(abs(float(v) - r[4]) < .02 for some in ours for r in some) for v in s)
+    assert len(x.source) == len(x.verb) and all(r in ours[k] for k, r in x.source)
+    assert x.strengths(x.shares(layer)).tolist() == pytest.approx([r[4] for _, r in x.source], abs=1e-5)
+    for n, (_, r) in enumerate(x.source):
+        rests = x.rests[:, x.reading == n].T.tolist()
+        assert [R.CLASSES[a] for _, a, _ in rests] == [c for i, c, _ in r[5] if c in R.CLASSES and R.content(docs[x.source[n][0]][i - 1])]
     before, after = x.loss(layer).mean(), x.loss(R.train([x], layer, .003, 20)).mean()
     assert after < before

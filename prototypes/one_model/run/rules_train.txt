@@ -1,6 +1,6 @@
-9278 verbs to learn from, 14773 readings; 2673 verbs held out
-loss before: 0.405
-before                   read 2459 of 2941: same 74.8%, other subject 11.7%, other object 6.8%, no such action 6.8% | all actions read the same 62.6%
-loss after: 0.309
-through the rules        read 2374 of 2941: same 79.4%, other subject 11.5%, other object 6.6%, no such action 2.4% | all actions read the same 64.1%
+9281 verbs to learn from, 14794 readings; 2673 verbs held out
+loss before: 0.403
+before                   read 2462 of 2941: same 74.9%, other subject 11.7%, other object 6.7%, no such action 6.7% | all actions read the same 62.7%
+loss after: 0.305
+through the rules        read 2389 of 2941: same 79.0%, other subject 11.8%, other object 6.8%, no such action 2.4% | all actions read the same 64.2%
 told each use by spaCy   read 2462 of 2941: same 76.4%, other subject 11.6%, other object 6.5%, no such action 5.6% | all actions read the same 63.9%

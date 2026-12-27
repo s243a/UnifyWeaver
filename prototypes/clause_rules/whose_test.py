@@ -9,6 +9,7 @@ import sys
 
 import torch
 
+import artifacts
 import check
 import joined
 import whose_train as T
@@ -27,7 +28,7 @@ def vote(rows, w):
 
 def main():
     docs = [d for _, d in check.count.load(sys.argv[1])]
-    data, w = torch.load(sys.argv[2]), torch.load(sys.argv[3])['weights']
+    data, w = artifacts.data(sys.argv[2]), artifacts.learned(sys.argv[3], 'whose')['weights']
     rows = data['rows']
     votes = vote(rows, w)
     new = {(r['k'], r['v'] + 1): b + 1 for r, (b, _) in zip(rows, votes)}

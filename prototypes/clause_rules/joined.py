@@ -12,6 +12,7 @@ import sys
 
 import torch
 
+import artifacts
 import check
 import choose
 
@@ -63,7 +64,7 @@ def truth(d):
 
 def compare(docs, read):
     rows = []
-    for k, (d, acts) in enumerate(zip(docs, read)):
+    for k, (d, acts) in enumerate(zip(docs, read, strict=True)):
         ours = {v - 1: (s - 1 if isinstance(s, int) else None, o - 1 if isinstance(o, int) else None, rule, round(x, 3)) for rule, v, s, o, x in acts}
         theirs = truth(d)
         for v in sorted(set(ours) | set(theirs)):
@@ -85,8 +86,8 @@ def report(name, docs, acts):
 
 def main():
     docs = [d for _, d in check.count.load(sys.argv[1])]
-    data = torch.load(sys.argv[2])
-    g = choose.given(docs, data, torch.load(f'{check.HERE}/run/use_layer.pt'), guess=True)
+    data = artifacts.data(sys.argv[2])
+    g = choose.given(docs, data, artifacts.learned(f'{check.HERE}/run/use_layer.pt', 'use_layer'), guess=True)
     report('seven rules', docs, check.prolog(docs, given=g, rules='plain'))
     acts = check.prolog(docs, given=g, rules='all')
     rows = report('with the six', docs, acts)

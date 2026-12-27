@@ -10,6 +10,7 @@ import sys
 
 import torch
 
+import artifacts
 import check
 import use_layer
 from bert_uses import CLASSES, content
@@ -59,11 +60,11 @@ def report(name, docs, g, tags=False):
 
 def main():
     docs = [d for _, d in check.count.load(sys.argv[1])]
-    data = torch.load(sys.argv[2])
+    data = artifacts.data(sys.argv[2])
     report('WordNet alone', docs, None)
     report('BERT fills the blank', docs, given(docs, data, guess=True))
     for path in sys.argv[3:]:
-        layer = torch.load(path)
+        layer = artifacts.learned(path, 'use_layer')
         report(f'layer {path}', docs, given(docs, data, layer))
         report(f'layer {path} and blank', docs, given(docs, data, layer, guess=True))
     report("spaCy's tags", docs, None, tags=True)

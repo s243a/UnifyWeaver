@@ -13,6 +13,7 @@ import sys
 
 import torch
 
+import artifacts
 import check
 from bert_uses import CLASSES, LAYERS, content
 
@@ -59,7 +60,7 @@ def scores(layer, X):
 def main():
     docs = [d for _, d in check.count.load(sys.argv[1])]
     n = int(sys.argv[4]) if len(sys.argv) > 4 else 8
-    X, y = lessons(docs, torch.load(sys.argv[2])['states'], LAYERS.index(n))
+    X, y = lessons(docs, artifacts.data(sys.argv[2])['states'], LAYERS.index(n))
     print({CLASSES[k]: v for k, v in sorted(collections.Counter(y.tolist()).items())})
     torch.save({**fit(X, y), 'layer': LAYERS.index(n)}, sys.argv[3])
 

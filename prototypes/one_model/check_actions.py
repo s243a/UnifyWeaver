@@ -13,7 +13,7 @@ import sys
 
 import torch
 
-from reader import HERE, Reader, fill, use_layer
+from reader import HERE, Reader, artifacts, fill, use_layer
 
 
 def finished(net, seen):
@@ -35,8 +35,28 @@ def read(texts, layers):
         for name in out:
             if name != 'as it was':
                 for t in seen:
-                    t.scores = use_layer.scores(torch.load(name), t.states)
+                    t.scores = use_layer.scores(artifacts.learned(name, 'use_layer'), t.states)
             out[name] += finished(net, seen)
+    return out
+
+
+def together(parts, ids):
+    """The parts of one run as {layer: {article id: actions}}. Every id once, no id missing, one action per verb."""
+    out = {}
+    for name in parts[0]:
+        got = {}
+        for p in parts:
+            if set(p) != set(parts[0]):
+                raise ValueError('the parts were read with different layers')
+            for i, acts in p[name]:
+                if i in got:
+                    raise ValueError(f'{i} was read twice')
+                if len({a[1] for a in acts}) != len(acts):
+                    raise ValueError(f'{i} has two actions for one verb')
+                got[i] = acts
+        if set(got) != set(ids) or len(set(ids)) != len(ids):
+            raise ValueError(f'{len(set(ids) - set(got))} sentences missing, {len(set(got) - set(ids))} unknown, {len(ids) - len(set(ids))} repeated')
+        out[name] = got
     return out
 
 
@@ -44,12 +64,12 @@ def main():
     if sys.argv[1] == '--score':
         import check
         import joined
-        place = {r['id']: k for k, r in enumerate(json.load(open(sys.argv[2])))}
-        kept = [(place[r['id']], d) for r, d in check.count.load(sys.argv[2])]                     # leaves out headings and lists
-        parts = [json.load(open(p)) for p in sys.argv[3:]]
-        for name in parts[0]:
-            got = {int(k): v for p in parts for k, v in p[name].items()}
-            joined.report(name.rsplit('/', 1)[-1], [d for _, d in kept], [got[k] for k, _ in kept])
+        ids = [r['id'] for r in json.load(open(sys.argv[2]))]
+        got = together([json.load(open(p)) for p in sys.argv[3:]], ids)
+        kept = check.count.load(sys.argv[2])                               # leaves out headings and lists
+        print(f'{len(ids)} texts, {len(kept)} of them sentences')
+        for name in got:
+            joined.report(name.rsplit('/', 1)[-1], [d for _, d in kept], [got[name][r['id']] for r, _ in kept])
         return
     args = sys.argv[1:]
     layers = args[args.index('--layers') + 1:] if '--layers' in args else []
@@ -57,7 +77,7 @@ def main():
     rows = json.load(open(args[0]))
     part, parts = map(int, args[2:4]) if len(args) > 2 else (0, 1)
     ks = list(range(len(rows)))[part::parts]
-    json.dump({name: dict(zip(ks, x)) for name, x in read([rows[k]['text'] for k in ks], layers).items()}, open(args[1], 'w'))
+    json.dump({name: [[rows[k]['id'], a] for k, a in zip(ks, x, strict=True)] for name, x in read([rows[k]['text'] for k in ks], layers).items()}, open(args[1], 'w'))
 
 
 if __name__ == '__main__':
