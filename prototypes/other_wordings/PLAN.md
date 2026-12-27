@@ -64,3 +64,7 @@ The first run, before the shortlists were complete, showed a gap in one of Prolo
 ## Limits known now
 
 One encoder, one model, Wikipedia sentences, searches written by an AI model, and labels from one model family that could share the scoring model's idea of "implies". The searches ask for a kind of thing on the open side, and few of them have a natural reverse, so this says little about searches where direction decides.
+
+## Added after the first two readers and before any scoring
+
+Reader B said that most right answers in searches 1040 and 1048 are bare names, such as "Permanent Mission of Austria to the United Nations in Geneva", and that the codebook doesn't settle those. Both readers counted them as right. The labels stay, and the primary comparison is also given without these two searches.
