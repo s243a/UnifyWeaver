@@ -1,6 +1,6 @@
 # What each number rests on
 
-For the nine folders of this work. Labels and hand readings are Claude's throughout, and nobody else has checked them. Commits are on the branch of PR #4646 and stay reachable there after a squash merge (`git fetch origin pull/4646/head`).
+For the nine folders of this work. Labels and hand readings are Claude's throughout, and nobody else has checked them. Commits are on the branch of PR #4646 and stay reachable there after a squash merge (`git fetch origin pull/4646/head`). The last two rows belong to PR #4663 in the same way.
 
 ## Three kinds of evidence
 
@@ -25,6 +25,8 @@ For the nine folders of this work. Labels and hand readings are Claude's through
 | `one_model`: actions, one pass of BERT | Reused | `9ae8b2d9c` | 10000-12000 | 3,240 actions |
 | `one_model`: trained through the rules, first version | One run, superseded | `7253d183f` | 12000-14000 | 3,453 actions |
 | `one_model`: trained through the rules, second version | One run | `877e1f678` | 14000-16000 | 3,255 actions |
+| `clause_rules`: names with a present-tense verb, "most of", "$259M" | One run | `d444d35fb` | 16000-18000 | 3,246 actions |
+| `fallback_rules`: our reader on the search sentences | Exploratory | – | The same 40 and 12 searches, all seen | 36 and 11 searches with matching sentences |
 
 ## The sentence sets
 

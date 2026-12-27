@@ -18,9 +18,11 @@
 :- module(fallback_rules, [answer/3, role/5, suggestion/3, pointed/2]).
 :- use_module(library(lists)).
 :- discontiguous fills/5.
+% A word can have two possible heads when the facts come from from_reader.py, so a way up can meet itself.
+:- table up/3, clause_head/3.
 :- dynamic([user:word/5, user:link/4, user:type/3, user:action/3, user:hit/3,
             user:asks/2, user:wants/4, user:kind/2, user:g1/2,
-            user:usually/3, user:unless/3, user:suggests/4, user:points/2]).
+            user:usually/3, user:unless/3, user:suggests/4, user:points/2, user:unsure/2]).
 
 w(S, I, Lower, Lemma, Pos) :- user:word(S, I, Lower, Lemma, Pos).
 l(S, C, Name, H) :- user:link(S, C, Name, H).
@@ -164,8 +166,8 @@ ends_in_ed(S, V) :- lower(S, V, W), member(End, [ed, en]), sub_atom(W, _, 2, 0, 
 antecedent(S, X0, X) :-
     lower(S, X0, W), memberchk(W, [which, that, who, whom]), clause_head(S, X0, X), !.
 antecedent(_, X, X).
-clause_head(S, I, X) :- l(S, I, relcl, X), !.
-clause_head(S, I, X) :- l(S, I, _, H), clause_head(S, H, X).
+clause_head(S, I, X) :- l(S, I, relcl, X).
+clause_head(S, I, X) :- l(S, I, Name, H), Name \== relcl, clause_head(S, H, X).
 
 %% role(+S, +Event, ?Role, ?X, ?Rule)
 %  Every candidate for a role, in the order of the rules, John's idea of falling back within a
@@ -208,7 +210,7 @@ judge(partial, S, Q, Row, E, Why) :-
     ;   Why = other_side_not_stated
     ).
 judge(mismatch, S, Q, Row, E, Why) :-
-    (   connected(S, Q, Row, E, _, _), status(S, E, denied), Why = denied
+    (   status(S, E, denied), surely_connected(S, Q, Row, E), Why = denied
     ;   reversed(S, Q, Row, E, Role), Why = other_way_round(Role)
     ).
 
@@ -218,6 +220,14 @@ connected(S, Q, Row, E, X, Rule) :-
     ( user:wants(Q, Row, thing, Things), Things \== []
     -> role(S, E, T, Y, _), memberchk(T, Things), holds(S, thing, Y)
     ;  true ).
+
+% A denial speaks against a sentence only when no required role rests on an unsure link (from_reader.py).
+surely_connected(S, Q, Row, E) :-
+    user:wants(Q, Row, side, Roles), role(S, E, Role, X, _), memberchk(Role, Roles), surely_holds(S, side, X),
+    ( user:wants(Q, Row, thing, Things), Things \== []
+    -> role(S, E, T, Y, _), memberchk(T, Things), surely_holds(S, thing, Y)
+    ;  true ), !.
+surely_holds(S, What, X) :- \+ user:unsure(S, X), user:hit(S, What, I), \+ user:unsure(S, I), up(S, I, X), !.
 
 other_side(S, Q, Row, E, X, Y, Rule) :-
     user:wants(Q, Row, other, Roles), role(S, E, Role, Y, Rule), memberchk(Role, Roles), Y \== X.
@@ -241,6 +251,7 @@ right_kind(S, Q, Y, []) :-
 % reverse. "A mission in Liberia" acting does not count as Liberia acting.
 reversed(S, Q, Row, E, Role) :-
     user:wants(Q, Row, side, Roles), role(S, E, Role, X, _), \+ memberchk(Role, Roles),
+    \+ user:unsure(S, X),                      % from_reader.py: a link that is one of two, or a pronoun's noun
     is_the_name(S, X), opposite(Role, Other), memberchk(Other, Roles),
     \+ ( role(S, E, R, Y, _), memberchk(R, Roles), holds(S, side, Y) ).
 opposite(agent, theme).         opposite(theme, agent).
@@ -306,5 +317,5 @@ sign(W, Role) :- member(Role-Words, [place-[in, at, within, across, throughout],
 % A hit counts inside a phrase, but not in a clause that hangs off it.
 holds(S, What, X) :- user:hit(S, What, I), up(S, I, X), !.
 inside(S, X, I) :- w(S, I, _, _, _), up(S, I, X).
-up(_, X, X) :- !.
+up(_, X, X).
 up(S, I, X) :- l(S, I, Name, H), \+ memberchk(Name, [relcl, acl, advcl]), H \== I, up(S, H, X).
