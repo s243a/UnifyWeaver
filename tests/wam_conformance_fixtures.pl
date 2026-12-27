@@ -1950,6 +1950,108 @@ conformance_query(bagof_result, 'bgr_ok/1', [nested], true).
 conformance_query(bagof_result, 'bgr_ok/1', [nested_next], true).
 conformance_query(bagof_result, 'bgr_ok/1', [hat], true).
 
+% ============================================================
+% make_term — a term built, or taken apart, with =../2 and functor/3 when the
+% clause proves that the result is unbound (var(T)) and the name bound. The
+% shared compiler has an instruction for that which most targets do not know.
+% In the shapes univ ... two a call binds T first, from inside a term.
+% ============================================================
+:- dynamic user:mkt_c/1, user:mkt_name/1, user:mkt_new/1, user:mkt_ok/1.
+:- style_check(-no_effect).    % var(T) of a new T
+user:mkt_c(f(g(1))).
+user:mkt_name(g).
+user:mkt_name(h).
+user:mkt_new(T) :- var(T), N = g, T =.. [N, 1].
+user:mkt_new(T) :- var(T), N = h, functor(T, N, 1).
+user:mkt_ok(univ) :- var(T), N = g, user:mkt_c(f(T)), T =.. [N, A], A =:= 1.
+user:mkt_ok(univ_name) :- var(T), N = h, user:mkt_c(f(T)), T =.. [N, _].
+user:mkt_ok(univ_arity) :- var(T), N = g, user:mkt_c(f(T)), T =.. [N, _, _].
+user:mkt_ok(functor) :- var(T), N = g, user:mkt_c(f(T)), functor(T, N, 1), T = g(A), A =:= 1.
+user:mkt_ok(functor_name) :- var(T), N = h, user:mkt_c(f(T)), functor(T, N, 1).
+user:mkt_ok(make) :- var(T), N = g, T =.. [N, 7], T = g(A), A =:= 7.
+user:mkt_ok(make_arg) :- var(T), N = g, T =.. [N, 7], T = g(8).
+user:mkt_ok(make_share) :- var(T), N = g, T =.. [N, X, X], T = g(3, Y), Y =:= 3.
+user:mkt_ok(make_atom) :- var(T), N = g, T =.. [N], T == g.
+user:mkt_ok(make_functor) :- var(T), N = g, functor(T, N, 2), T = g(1, B), B = 2, B =:= 2.
+user:mkt_ok(make_functor_arity) :- var(T), N = g, functor(T, N, 2), T = g(_).
+user:mkt_ok(take) :- T = g(5, x), T =.. [N, A, _], N == g, A =:= 5.
+user:mkt_ok(take_name) :- T = g(5, x), T =.. [h, _, _].
+user:mkt_ok(take_functor) :- T = g(5, x), functor(T, N, A), N == g, A =:= 2.
+user:mkt_ok(take_functor_arity) :- T = g(5, x), functor(T, g, 3).
+% What is built and what is taken apart share their variables, with the
+% instruction (after var(T)) and with the builtin.
+user:mkt_ok(round_univ) :- T = g(1, h(X), X), T =.. L, U =.. L, U = g(A, h(3), B), A =:= 1, B =:= 3.
+user:mkt_ok(round_functor) :- T = g(1, 2), functor(T, N, A), functor(U, N, A), U = g(5, 6), functor(U, M, B), M == g, B =:= 2.
+user:mkt_ok(later_arg) :- var(T), N = g, T =.. [N, X], X = 4, T = g(Y), Y =:= 4.
+user:mkt_ok(later_term) :- var(T), N = g, T =.. [N, X], T = g(4), X =:= 4.
+user:mkt_ok(later_call) :- user:mkt_name(N), T =.. [N, X, X], X = 4, T = g(Y, Z), Y =:= 4, Z =:= 4.
+user:mkt_ok(later_take) :- T = g(X, X), T =.. [_, A, B], A = 4, X =:= 4, B =:= 4.
+user:mkt_ok(later_functor) :- var(T), N = g, functor(T, N, 1), T = g(X), X = 4, T = g(Y), Y =:= 4.
+user:mkt_ok(next_clause) :- user:mkt_new(T), T = h(_).
+user:mkt_ok(next_name) :- user:mkt_name(N), T =.. [N, 1], T = h(_).
+user:mkt_ok(next_none) :- user:mkt_new(T), T = g(2).
+user:mkt_ok(bound_arg) :- T = g(1), user:mkt_name(N), T =.. [N, 2].
+user:mkt_ok(number) :- T =.. [7], T =:= 7, functor(U, 7, 0), U =:= 7, U =.. [A], A =:= 7, functor(U, B, C), B =:= 7, C =:= 0.
+user:mkt_ok(list_term) :- T = [1, 2], T =.. [_, H, _], H =:= 1, functor(T, _, A), A =:= 2.
+% T is unbound at first, but U is the same variable.
+user:mkt_ok(alias) :- var(T), T = U, U = g(1), N = g, T =.. [N, A], A =:= 1.
+user:mkt_ok(alias_call) :- T = U, var(T), user:mkt_c(f(U)), N = g, T =.. [N, A], A =:= 1.
+user:mkt_ok(alias_inside) :- S = g(T), var(T), S =.. [g, h(1)], N = h, T =.. [N, A], A =:= 1.
+user:mkt_ok(alias_name) :- T = U, var(T), U = g(1), N = h, functor(T, N, 1).
+% SWI-Prolog raises an error for these. There must be no answer.
+user:mkt_ok(open_list) :- L = [g|_], _ =.. L.
+user:mkt_ok(open_name) :- _ =.. [_, 1].
+user:mkt_ok(term_name) :- N = g(1), _ =.. [N, 1].
+user:mkt_ok(open_only) :- _ =.. [_].
+user:mkt_ok(term_only) :- N = g(1), _ =.. [N].
+user:mkt_ok(number_name) :- var(T), N is 3 + 4, T =.. [N, 1].
+user:mkt_ok(open_zero) :- functor(_, _, 0).
+user:mkt_ok(term_zero) :- N = g(1), functor(_, N, 0).
+user:mkt_ok(open_arity) :- functor(_, g, _).
+:- style_check(+no_effect).
+conformance_program(make_term, [user:mkt_c/1, user:mkt_name/1, user:mkt_new/1, user:mkt_ok/1]).
+conformance_query(make_term, 'mkt_ok/1', [univ], true).
+conformance_query(make_term, 'mkt_ok/1', [univ_name], false).
+conformance_query(make_term, 'mkt_ok/1', [univ_arity], false).
+conformance_query(make_term, 'mkt_ok/1', [functor], true).
+conformance_query(make_term, 'mkt_ok/1', [functor_name], false).
+conformance_query(make_term, 'mkt_ok/1', [make], true).
+conformance_query(make_term, 'mkt_ok/1', [make_arg], false).
+conformance_query(make_term, 'mkt_ok/1', [make_share], true).
+conformance_query(make_term, 'mkt_ok/1', [make_atom], true).
+conformance_query(make_term, 'mkt_ok/1', [make_functor], true).
+conformance_query(make_term, 'mkt_ok/1', [make_functor_arity], false).
+conformance_query(make_term, 'mkt_ok/1', [take], true).
+conformance_query(make_term, 'mkt_ok/1', [take_name], false).
+conformance_query(make_term, 'mkt_ok/1', [take_functor], true).
+conformance_query(make_term, 'mkt_ok/1', [take_functor_arity], false).
+conformance_query(make_term, 'mkt_ok/1', [round_univ], true).
+conformance_query(make_term, 'mkt_ok/1', [round_functor], true).
+conformance_query(make_term, 'mkt_ok/1', [later_arg], true).
+conformance_query(make_term, 'mkt_ok/1', [later_term], true).
+conformance_query(make_term, 'mkt_ok/1', [later_call], true).
+conformance_query(make_term, 'mkt_ok/1', [later_take], true).
+conformance_query(make_term, 'mkt_ok/1', [later_functor], true).
+conformance_query(make_term, 'mkt_ok/1', [next_clause], true).
+conformance_query(make_term, 'mkt_ok/1', [next_name], true).
+conformance_query(make_term, 'mkt_ok/1', [next_none], false).
+conformance_query(make_term, 'mkt_ok/1', [bound_arg], false).
+conformance_query(make_term, 'mkt_ok/1', [number], true).
+conformance_query(make_term, 'mkt_ok/1', [list_term], true).
+conformance_query(make_term, 'mkt_ok/1', [alias], true).
+conformance_query(make_term, 'mkt_ok/1', [alias_call], true).
+conformance_query(make_term, 'mkt_ok/1', [alias_inside], true).
+conformance_query(make_term, 'mkt_ok/1', [alias_name], false).
+conformance_query(make_term, 'mkt_ok/1', [open_list], false).
+conformance_query(make_term, 'mkt_ok/1', [open_name], false).
+conformance_query(make_term, 'mkt_ok/1', [term_name], false).
+conformance_query(make_term, 'mkt_ok/1', [open_only], false).
+conformance_query(make_term, 'mkt_ok/1', [term_only], false).
+conformance_query(make_term, 'mkt_ok/1', [number_name], false).
+conformance_query(make_term, 'mkt_ok/1', [open_zero], false).
+conformance_query(make_term, 'mkt_ok/1', [term_zero], false).
+conformance_query(make_term, 'mkt_ok/1', [open_arity], false).
+
 % Programs whose every query runs, also under CONFORMANCE_SAMPLE: each query
 % is a shape of its own, and an `all` query can hide one that is wrong.
 conformance_unsampled(arg_live).
@@ -1972,6 +2074,7 @@ conformance_unsampled(agg_num).
 conformance_unsampled(agg_big).
 conformance_unsampled(bagof_sum).
 conformance_unsampled(bagof_result).
+conformance_unsampled(make_term).
 conformance_unsampled(bagof_inner).
 
 % ============================================================

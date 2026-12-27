@@ -600,8 +600,7 @@ ct_xfail(wat, nan_ident).
 % functor(T, f, 8) bound to f(b,...); every saved answer must still be
 % unbound. Rust passes since its findall answers got their own "_FA"
 % names. The failures below are older gaps, the same on main:
-% python: findall over between/3 does not return its answers, and
-% `functor(T, f, 2), T = f(b, b)` fails.
+% python: findall over between/3 does not return its answers.
 ct_xfail(python, findall_functor).
 % c, r, r_functions: findall_functor_apart(ok) answers false.
 ct_xfail(c, findall_functor).
@@ -712,7 +711,7 @@ ct_xfail(rust, bagof_inner, wrong([in_findall])).
 % floats and lists.
 % c, r: a number beyond the range of an int is not exact, or a float. javascript:
 % an integer keeps its low 32 bits. r: a called bagof/3 cannot run a findall/3 or
-% aggregate_all/3 in its goal. go: no groups. cpp, javascript: the groups come in
+% aggregate_all/3 in its goal. go: no groups. cpp: the groups come in
 % the order they are found, not sorted by the free variables (find_first).
 ct_xfail(c, agg_num, wrong([sum_half, sum_whole, sum_ints, max_int, max_float, min_int, min_float, tie_max_int, tie_max_float, tie_min_int, tie_min_float, set_atoms, set_ints])).
 ct_xfail(scala, agg_num, wrong([tie_max_int, tie_max_float, tie_min_int, tie_min_float, sum_half, sum_whole, sum_ints, max_int, max_float, min_int, min_float, max_none, min_none, set_atoms, set_ints])).
@@ -728,12 +727,18 @@ ct_xfail(r, bagof_sum, wrong([bag, bag_next, set, set_next, all])).
 ct_xfail(r_functions, bagof_sum, wrong([bag, bag_next, set, set_next, all])).
 ct_xfail(go, bagof_sum, wrong([bag, bag_next, set, set_next])).
 ct_xfail(cpp, bagof_result, wrong([find_first])).
-ct_xfail(javascript, bagof_result, wrong([find_first])).
 ct_xfail(go, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, nested_next])).
 ct_xfail(c, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, nested_next, hat])).
 ct_xfail(scala, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, nested_next, hat])).
 ct_xfail(r, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, hat])).
 ct_xfail(r_functions, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, hat])).
+% make_term. haskell: a structure is stored as g/1 and the atom as g, so a term
+% that =../2 or functor/3 builds is not the one in the source, nor is the name
+% that they take from one. And the list that =../2 makes does not unify with one
+% in the source (later_take, number, list_term).
+ct_xfail(haskell, make_term, wrong([univ, functor, make, make_share, make_functor, take, take_functor,
+    round_functor, later_arg, later_term, later_call, later_take, later_functor, next_clause, next_name,
+    number, list_term, alias, alias_call, alias_inside])).
 % No bagof/3 and setof/3: the shared compiler says so.
 ct_xfail(Target, Program, build_error(unsupported_aggregate(bagof/3))) :-
     member(Target, [python, haskell, fsharp, fsharp_functions, wat]),

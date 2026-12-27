@@ -300,7 +300,7 @@ wam_haskell_indicator_in_list(_Mod:Pred/Arity, HotPreds) :-
 
 % Compile WAM code on demand for the lowerability check and emission.
 wam_haskell_predicate_wamcode(PredIndicator, WamCode) :-
-    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([])], WamCode).
+    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([]), put_structure_dyn(true)], WamCode).
 
 % ============================================================================
 % PHASE F1: FACT PREDICATE CLASSIFICATION
@@ -3102,7 +3102,7 @@ step !_ctx s (BuiltinCall "functor/3" _) =
       in case (nArg, aArg) of
         (Just nameVal, Just (Integer arity)) | arity >= 0 ->
           let mBuilt = if arity == 0
-                then Just (nameVal, wsVarCounter s)
+                then if isAtomicTerm nameVal then Just (nameVal, wsVarCounter s) else Nothing
                 else case nameVal of
                   Atom fname ->
                     let c0 = wsVarCounter s
@@ -3282,9 +3282,10 @@ step !_ctx s (BuiltinCall "=../2" _) =
         Just (VList items) ->
           let mBuilt = case items of
                 [] -> Nothing
-                [x] -> Just x
-                (Atom fname : rest) -> Just (Str fname rest)
-                _ -> Nothing
+                (x : rest) -> case derefVar (wsBindings s) x of
+                  Atom fname | not (null rest) -> Just (Str fname rest)
+                  name | null rest && isAtomicTerm name -> Just name
+                  _ -> Nothing
           in case mBuilt of
             Nothing -> Nothing
             Just built -> Just (s
@@ -3327,6 +3328,14 @@ step !_ctx s (BuiltinCall "copy_term/2" _) =
 
 -- Fallback for unhandled instructions
 step _ _ _ = Nothing
+
+-- | An atom or a number: what a term without arguments can be.
+isAtomicTerm :: Value -> Bool
+isAtomicTerm (Atom _) = True
+isAtomicTerm (Integer _) = True
+isAtomicTerm (Float _) = True
+isAtomicTerm (VList []) = True
+isAtomicTerm _ = False
 
 -- | Lax succ helper: X>=0 -> Y=X+1; Y>0 -> X=Y-1; else fail.
 succLax :: WamState -> Maybe WamState
@@ -6632,7 +6641,7 @@ compile_predicates_merged([PredIndicator|Rest], StartPC, Options, AllInstrs, All
 
 compile_predicates_merged_normal(PredIndicator, Pred, Arity, Rest, StartPC, Options,
                                  AllInstrs, AllLabels, AllComments, AllInlineDefs) :-
-    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([])], WamCode),
+    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([]), put_structure_dyn(true)], WamCode),
     format(user_error, '  ~w/~w: compiled to WAM (PC=~w)~n', [Pred, Arity, StartPC]),
     atom_string(WamCode, WamStr),
     split_string(WamStr, "\n", "", Lines),
@@ -7090,7 +7099,7 @@ compile_single_predicate_to_haskell(PredIndicator, _Options, Code) :-
     (   PredIndicator = _Module:Pred/Arity -> true
     ;   PredIndicator = Pred/Arity
     ),
-    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([])], WamCode),
+    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([]), put_structure_dyn(true)], WamCode),
     format(user_error, '  ~w/~w: compiled to WAM~n', [Pred, Arity]),
     % Parse WAM text into Haskell instruction list and label map
     atom_string(WamCode, WamStr),

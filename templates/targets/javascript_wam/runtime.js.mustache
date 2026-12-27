@@ -985,6 +985,7 @@ function builtin_functor(program, state) {
     if (typeof name !== "object" || name === null || name.tag === "unbound") return false;
     let built;
     if (arity.val === 0) {
+      if (name.tag === "struct") return false;
       built = name;
     } else {
       if (name.tag !== "atom") return false;
@@ -1028,7 +1029,9 @@ function builtin_univ(program, state) {
     if (items === null || items.length === 0) return false;
     let built;
     if (items.length === 1) {
-      built = items[0];
+      built = Runtime.deref(state, items[0]);
+      if (typeof built !== "object" || built === null
+          || built.tag === "unbound" || built.tag === "struct") return false;
     } else {
       const name = Runtime.deref(state, items[0]);
       if (typeof name !== "object" || name === null || name.tag !== "atom") return false;
@@ -1345,9 +1348,14 @@ aggregate_result = function (kind, items, intern_table) {
     }
     return best;
   }
-  if (kind === "set" || kind === "setof") {
+  if (kind === "set") {
     return Runtime.list_from_terms(
       sort_unique_terms(intern_table, empty_cmp_state(), items),
+      intern_table);
+  }
+  if (kind === "setof") {
+    return Runtime.list_from_terms(
+      sort_unique_bagof_terms(intern_table, empty_cmp_state(), items),
       intern_table);
   }
   return Runtime.list_from_terms(items, intern_table);
@@ -1411,12 +1419,70 @@ function compare_terms(intern, state, a, b) {
   return 0;
 }
 
+// bagof/3 and setof/3 only. SWI 9.0.4 standard order treats an integer
+// and a float of the same value as distinct: the float is smaller
+// (compare(2, 2.0) = >). compare_terms stays unchanged for sort/3,
+// compare/3, and aggregate_all(set).
+function compare_bagof_terms(intern, state, a, b) {
+  a = Runtime.deref(state, a);
+  b = Runtime.deref(state, b);
+  const ca = term_class_rank(a);
+  const cb = term_class_rank(b);
+  if (ca !== cb) return ca < cb ? -1 : 1;
+  if (ca === 0) {
+    if (a.name === b.name) return 0;
+    return a.name < b.name ? -1 : 1;
+  }
+  if (ca === 1) {
+    if (a.val !== b.val) return a.val < b.val ? -1 : 1;
+    if (a.tag === b.tag) return 0;
+    if (a.tag === "float") return -1;
+    return 1;
+  }
+  if (ca === 2) {
+    if (a.val === b.val) return 0;
+    return a.val < b.val ? -1 : 1;
+  }
+  if (ca === 3) {
+    const na = Runtime.string_of(intern, a.id);
+    const nb = Runtime.string_of(intern, b.id);
+    if (na === nb) return 0;
+    return na < nb ? -1 : 1;
+  }
+  if (ca === 4) {
+    const aa = (a.args || []).length;
+    const ba = (b.args || []).length;
+    if (aa !== ba) return aa < ba ? -1 : 1;
+    const fa = Runtime.functor_name(intern, a.fid);
+    const fb = Runtime.functor_name(intern, b.fid);
+    if (fa !== fb) return fa < fb ? -1 : 1;
+    for (let i = 0; i < aa; i++) {
+      const c = compare_bagof_terms(intern, state, a.args[i], b.args[i]);
+      if (c !== 0) return c;
+    }
+    return 0;
+  }
+  return 0;
+}
+
 function sort_unique_terms(intern, state, items) {
   const copy = items.slice();
   copy.sort(function (x, y) { return compare_terms(intern, state, x, y); });
   const out = [];
   for (let i = 0; i < copy.length; i++) {
     if (i === 0 || compare_terms(intern, state, copy[i], copy[i - 1]) !== 0) {
+      out.push(copy[i]);
+    }
+  }
+  return out;
+}
+
+function sort_unique_bagof_terms(intern, state, items) {
+  const copy = items.slice();
+  copy.sort(function (x, y) { return compare_bagof_terms(intern, state, x, y); });
+  const out = [];
+  for (let i = 0; i < copy.length; i++) {
+    if (i === 0 || compare_bagof_terms(intern, state, copy[i], copy[i - 1]) !== 0) {
       out.push(copy[i]);
     }
   }
@@ -1439,13 +1505,38 @@ function normalize_agg_entries(collected) {
 function witness_tuples_equal(intern, state, a, b) {
   if (!a || !b || a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (compare_terms(intern, state, a[i], b[i]) !== 0) return false;
+    if (compare_bagof_terms(intern, state, a[i], b[i]) !== 0) return false;
   }
   return true;
 }
 
-// Encounter order of first solution per group (SWI), not sort-by-witness.
-function group_by_witness(intern, state, entries, kind) {
+// reverseWitnesses is true for the inline aggregate path: the shared
+// compiler stores those registers in reverse source order. It is false
+// for the called builtin path: collect_witness_cells walks left to right.
+// Stored witnesses and bindings are left in the order each caller uses.
+function compare_witness_tuples(intern, state, a, b, reverseWitnesses) {
+  const aa = a || [];
+  const bb = b || [];
+  const n = Math.min(aa.length, bb.length);
+  if (reverseWitnesses) {
+    for (let i = n - 1; i >= 0; i--) {
+      const c = compare_bagof_terms(intern, state, aa[i], bb[i]);
+      if (c !== 0) return c;
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      const c = compare_bagof_terms(intern, state, aa[i], bb[i]);
+      if (c !== 0) return c;
+    }
+  }
+  if (aa.length === bb.length) return 0;
+  return aa.length < bb.length ? -1 : 1;
+}
+
+// Group in encounter order so bagof keeps solution order inside a group,
+// then sort the groups by Prolog standard order of the witness tuple
+// (SWI 9.0.4). setof still sorts and deduplicates inside each group.
+function group_by_witness(intern, state, entries, kind, reverseWitnesses) {
   const groups = [];
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
@@ -1460,7 +1551,15 @@ function group_by_witness(intern, state, entries, kind) {
     if (found) found.templates.push(e.template);
     else groups.push({ witnesses: w, templates: [e.template] });
   }
-  if (kind === "setof" || kind === "set") {
+  groups.sort(function (g1, g2) {
+    return compare_witness_tuples(
+      intern, state, g1.witnesses, g2.witnesses, reverseWitnesses);
+  });
+  if (kind === "setof") {
+    for (let g = 0; g < groups.length; g++) {
+      groups[g].templates = sort_unique_bagof_terms(intern, state, groups[g].templates);
+    }
+  } else if (kind === "set") {
     for (let g = 0; g < groups.length; g++) {
       groups[g].templates = sort_unique_terms(intern, state, groups[g].templates);
     }
@@ -1516,7 +1615,7 @@ function finalize_aggregate(program, state, cp) {
   if (grouped && entries.length === 0) return Runtime.backtrack(state);
 
   if (hasWitnesses) {
-    const groups = group_by_witness(intern, cmpState, entries, kind);
+    const groups = group_by_witness(intern, cmpState, entries, kind, true);
     if (groups.length === 0) return Runtime.backtrack(state);
     const first = groups[0];
     push_remaining_groups(state, cp, groups.slice(1), intern);
@@ -2959,7 +3058,7 @@ function builtin_findall_family(program, state, pred) {
   if ((name === "bagof" || name === "setof") && rows.length === 0) return false;
   if ((name === "bagof" || name === "setof") && witnessCells.length > 0) {
     const groups = group_by_witness(
-      program.intern_table, empty_cmp_state(), rows, kind);
+      program.intern_table, empty_cmp_state(), rows, kind, false);
     if (groups.length === 0) return false;
     const first = groups[0];
     const rest = groups.slice(1);

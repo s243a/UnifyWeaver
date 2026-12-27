@@ -439,7 +439,8 @@ class GroupTest(unittest.TestCase):
             return t
         kernel = mock.Mock()
         kernel.launch.side_effect = lambda *a, **k: seen.append(("launch", a[-1]))
-        x = mock.Mock(device=dev, shape=(3, 4))
+        x = mock.MagicMock(device=dev, shape=(3, 4))
+        x.contiguous.return_value = x.__getitem__.return_value = x
         with mock.patch.object(TD, "torch") as td, mock.patch.object(R, "torch") as rows:
             s = td.cuda.current_stream.return_value
             rows.cuda.current_stream.return_value = s
@@ -450,8 +451,11 @@ class GroupTest(unittest.TestCase):
             prior.forward_rows(x)
             op._launch(x)
             op._bad_map(0, op.rp.priors[0], dev)
+            op.rows_per_launch = 2                    # 3 rows: two launches
+            op._launch(x)
+        own = [("own tables", s), ("launch", s.cuda_stream)]
         self.assertEqual(seen, [("prior tables", s), ("launch", s.cuda_stream),
-                                ("own tables", s), ("launch", s.cuda_stream), ("bad map", s)])
+                                *own, ("bad map", s), *own, *own])
 
     # -- the host tier --------------------------------------------------------
     def test_host_fallback(self):

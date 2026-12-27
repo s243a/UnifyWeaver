@@ -172,10 +172,14 @@ Checks, each printed as PASS / FAIL:
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
+
+``--rows-per-launch N`` runs the same checks with every row op splitting its
+batches into launches of at most ``N`` rows.
 """
 
 from __future__ import annotations
 
+import functools
 import itertools
 import random
 import sys
@@ -1605,4 +1609,6 @@ if __name__ == "__main__":
         sys.exit(cold_compiles())
     if sys.argv[1:] == ["--cold-in-kernel"]:
         sys.exit(cold_in_kernel())
+    if sys.argv[1:2] == ["--rows-per-launch"]:
+        R.RowPredicateOp = functools.partial(R.RowPredicateOp, rows_per_launch=int(sys.argv[2]))
     sys.exit(main())

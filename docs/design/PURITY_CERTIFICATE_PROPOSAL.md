@@ -201,6 +201,8 @@ verdicts; targets consume them and decide what to do.
   predicate's clauses directly; it does not chase transitive calls.
   "Calls a user predicate" is treated as `unknown` unless that user
   predicate has its own certificate (declared or analyzed).
+  *Changed later:* the blacklist analyzer follows calls, because a helper
+  that prints made its caller look pure. See the specification, section 9.
 - **Proving termination.** Orthogonal concern.
 - **Unifying every safety analysis in the project.** The C# need-closure
   check, termination bounds, mode inference — these stay separate.
