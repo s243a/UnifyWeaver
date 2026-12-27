@@ -468,13 +468,20 @@ class RowPredicateOp:
     """
 
     def __init__(self, export: Mapping[str, Any], *, jit_opt_level: Any = "auto",
-                 **kw: Any) -> None:
+                 rows_per_launch: Optional[int] = None, **kw: Any) -> None:
         """``jit_opt_level``: the CUDA JIT optimization level (0-4) for the
         own kernel; "auto" uses 1 for kernels of more than
         ``LARGE_KERNEL_OPS`` ops and the driver's default otherwise; None
-        always uses the driver's default."""
+        always uses the driver's default.
+
+        ``rows_per_launch``: the own kernel runs a larger batch in launches
+        of at most this many rows, one after another on the same stream,
+        with the same results. None, the default, is one launch for the
+        batch. Try 16,384 for large batches over a wide table (note §10.8).
+        Prior launches are not split."""
         if not HAVE_TORCH:
             raise ImportError("torch is required for RowPredicateOp")
+        self.rows_per_launch = rows_per_launch
         self.rp = RowPredicate(export, **kw)
         if jit_opt_level == "auto":
             jit_opt_level = 1 if len(self.rp.case["ops"]) > LARGE_KERNEL_OPS else None
@@ -482,6 +489,16 @@ class RowPredicateOp:
         self._tables: Dict[str, Any] = {}
         self._kernels: Dict[str, Any] = {}
         self._maps: Dict[str, Any] = {}
+
+    @property
+    def rows_per_launch(self) -> Optional[int]:
+        return self._rows_per_launch
+
+    @rows_per_launch.setter
+    def rows_per_launch(self, n: Optional[int]) -> None:
+        if n is not None and (type(n) is not int or n < 1):
+            raise ValueError(f"rows_per_launch is a positive int or None, not {n!r}")
+        self._rows_per_launch = n
 
     def _kernel(self, device):
         from .ptx_tree_distance import _CudaRowKernel
@@ -518,29 +535,37 @@ class RowPredicateOp:
         return self.rp.passes
 
     def _launch(self, kin: "torch.Tensor"):
-        """One launch of the own kernel on every row of ``kin``:
-        (outputs [batch, n_kernel_outputs] float32, status int32)."""
-        rp = self.rp
+        """The own kernel on every row of ``kin``, in launches of at most
+        ``rows_per_launch`` rows: (outputs [batch, n_kernel_outputs]
+        float32, status int32)."""
         dev = kin.device
         batch = int(kin.shape[0])
-        out = torch.empty((batch, len(rp.kernel_outputs)), dtype=torch.float32, device=dev)
+        out = torch.empty((batch, len(self.rp.kernel_outputs)), dtype=torch.float32, device=dev)
         status = torch.empty((batch,), dtype=torch.int32, device=dev)
-        if batch:
-            if dev.type == "cuda":
-                viol = torch.empty((batch,), dtype=torch.int32, device=dev)
-                badv = torch.empty((batch,), dtype=torch.float64, device=dev)
-                stream = torch.cuda.current_stream(dev)
-                self._kernel(dev).launch(kin.contiguous(), out, status, viol, badv,
-                                         self._tables_on(dev), batch, stream.cuda_stream)
-            else:
-                names = rp.kernel_inputs
-                for i, row in enumerate(kin.tolist()):
-                    vals, st, _vi, _bd = simulate_row(rp.prog, inputs=dict(zip(names, row)),
-                                                      outputs=rp.kernel_outputs, init=rp.init,
-                                                      tables=rp.host_tables)
-                    out[i] = torch.tensor(vals, dtype=torch.float32)
-                    status[i] = st
+        size = min(batch, self.rows_per_launch or batch)
+        # What a check saw is not read here, so the launches share the buffers.
+        viol = torch.empty((size,), dtype=torch.int32, device=dev)
+        badv = torch.empty((size,), dtype=torch.float64, device=dev)
+        kin = kin.contiguous()
+        for i in range(0, batch, size or 1):
+            self._launch_rows(kin[i:i + size], out[i:i + size], status[i:i + size], viol, badv)
         return out, status
+
+    def _launch_rows(self, kin: "torch.Tensor", out: "torch.Tensor", status: "torch.Tensor",
+                     viol: "torch.Tensor", badv: "torch.Tensor") -> None:
+        """One launch, on every row of ``kin``, into ``out`` and ``status``."""
+        rp, dev = self.rp, kin.device
+        if dev.type == "cuda":
+            self._kernel(dev).launch(kin, out, status, viol, badv, self._tables_on(dev),
+                                     int(kin.shape[0]), torch.cuda.current_stream(dev).cuda_stream)
+            return
+        names = rp.kernel_inputs
+        for i, row in enumerate(kin.tolist()):
+            vals, st, _vi, _bd = simulate_row(rp.prog, inputs=dict(zip(names, row)),
+                                              outputs=rp.kernel_outputs, init=rp.init,
+                                              tables=rp.host_tables)
+            out[i] = torch.tensor(vals, dtype=torch.float32)
+            status[i] = st
 
     def _passes(self, kin_base: "torch.Tensor", passes: int, max_passes: int,
                 eligible: "torch.Tensor"):

@@ -6516,6 +6516,48 @@ class TorchOpTest(unittest.TestCase):
         export = R.lower([DEFINITION, NEAR], "weighted_distance/4", tree_facts(DECL_TREE))
         self.same_as_run_cpu(export, [[4, 5, 3], [9, 5, 1], [4, 7, 4000000], [2, 3, M + 1]])
 
+    def test_rows_per_launch(self):
+        # The same rows, split or not: a prior launch, host passes with a
+        # retry of the rows still resumable, and the in-kernel loop.
+        near = [[a, b, k] for a in (-1, 0, 1, 4, 7, 8) for b in (0, 2, 5, 9) for k in (0, 2)] + [[1, 2, M + 1]]
+        walk = [[a, b] for a in range(0, 32, 3) for b in range(1, 31, 5)]
+
+        def walker(**options):
+            return R.lower([], "walk_distance/3", tree_facts(random_tree(30, 1)), program_text=walk_text(6),
+                           options=options)
+
+        for export, rows, cap in (
+                (R.lower([DEFINITION, NEAR], "near/4", tree_facts(DECL_TREE)), near, {}),
+                (walker(passes=2), walk, {"max_passes": 8}),
+                (walker(passes=2, in_kernel=True, trips=True), walk, {})):
+            x, results = torch.tensor(rows), {}
+            for size in (None, 1, 7, len(rows) - 1, len(rows), len(rows) + 1):
+                op, sizes = R.RowPredicateOp(export, rows_per_launch=size), []
+                one = op._launch_rows
+                op._launch_rows = lambda *a: (sizes.append([len(t) for t in a[:3]]), one(*a))[1]
+                results[size] = op.checked(x, **cap)
+                want = []
+                for n in [len(rows)] * (2 if cap else 1) + (op.last_retried if cap else []):
+                    want += [min(size or n, n - i) for i in range(0, n, size or n)]
+                self.assertEqual(sizes, [[n] * 3 for n in want])
+                for k in ("outputs", "bad", "status", "resumable"):
+                    self.assertTrue(torch.equal(results[size][k], results[None][k]), (size, k))
+            self.assertGreater(len(results[None]["status"].unique()) + int(results[None]["bad"].any()), 1)
+            empty = R.RowPredicateOp(export, rows_per_launch=7)(x[:0])
+            self.assertEqual([len(t) for t in empty], [0, 0, 0])
+        for wrong in (0, -1, True, 16384.0, "16384"):
+            with self.assertRaisesRegex(ValueError, "rows_per_launch"):
+                R.RowPredicateOp(export, rows_per_launch=wrong)
+            with self.assertRaisesRegex(ValueError, "rows_per_launch"):
+                op.rows_per_launch = wrong
+        self.assertEqual(op.rows_per_launch, len(walk) + 1)
+
+    def test_rows_per_launch_seams(self):
+        # The GPU check's own checks, on the simulator.
+        path = REPO_ROOT / "examples" / "ptx_rows" / "gpu_check_rows_per_launch.py"
+        done = subprocess.run([sys.executable, str(path), "--cpu"], capture_output=True, text=True)
+        self.assertIn("ROWS_PER_LAUNCH_CPU PASS 3/3", done.stdout, done.stderr)
+
 
 @unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")
 class TorchStablePackTest(unittest.TestCase):
