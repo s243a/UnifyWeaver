@@ -902,6 +902,31 @@ class GrammarChartTests(unittest.TestCase):
                     G.lower(rules=text)
                 self.assertIn(reason, str(caught.exception))
 
+    def test_nesting_that_the_places_cannot_tell_apart(self):
+        """All nested phrases have the same places. A rule is refused if two of
+        its trees could then have the same places in the same order."""
+        whole = "\n".join(G.rules())
+        nested = "\n".join(G.rules("[nested(true)]"))
+        few = "\n".join(r for r in G.rules() if not re.match(r"adjectives\(\[\w", r))
+        for reason, text in {
+            # "a b c" as (a b) c and as a (b c).
+            "clauses_start_alike(np/2": whole + "\nnp(pair(A, B), N) --> np(A, N), np(B, N).",
+            # A word in front that the tree doesn't show doesn't help.
+            "clauses_start_alike(np/2,1,2)": whole + "\nnp(pair(A, B), N) --> function(to_place), np(A, N), np(B, N).",
+            # Two ways in: the noun phrase, and now its clause.
+            "entered_as([clause/2,np/2])": nested + "\nsentence(late(V, C, D)) --> verb(past, motion, V),"
+                                           " clause(C, singular), np(D, _).",
+            # One adjective or two, and then more of the same. This one would do no
+            # harm, but the check doesn't look far enough ahead to see it.
+            "part_has_no_clear_end(adjectives/1": few + "\nadjectives(more(As, A)) --> some(As), adjectives(A)."
+                                                  "\nsome(one(A)) --> adjective(A)."
+                                                  "\nsome(two(A, B)) --> adjective(A), adjective(B).",
+        }.items():
+            with self.subTest(reason):
+                with self.assertRaises(Refused) as caught:
+                    G.lower(rules=text)
+                self.assertIn(reason, str(caught.exception))
+
     def test_a_list_of_any_length(self):
         """Adjectives without the limit of 2: a tree that holds its own kind."""
         rules = [r for r in G.rules() if not re.match(r"adjectives\(\[\w|unsupported\(too_many", r)]

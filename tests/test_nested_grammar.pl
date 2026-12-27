@@ -14,7 +14,7 @@
 %   swipl -q -g "run_tests([nested_answers,nested_brute_force,cut_counts])" -t halt tests/test_nested_grammar.pl
 
 :- ensure_loaded(test_bounded_grammar).
-:- use_module('../src/unifyweaver/grammar/grammar_chart', [with_grammar/2]).
+:- use_module('../src/unifyweaver/grammar/grammar_chart', [with_grammar/2, grammar_chart_lower/2]).
 
 % ---------------------------------------------------------------------------
 % Hand-written answers. answer(Sentence, Status, Derivations, Readings), each
@@ -373,23 +373,70 @@ test(random_sentences) :-
 % built(+Goal, +Inputs, +Given, ?V, -Value): Goal makes V out of the wires
 % Inputs, and Value is what V holds when each input has its Given number.
 built(Goal, Inputs, Given, V, Value) :-
+    operations(Goal, Inputs, V, Lines),
+    pairs_keys_values(Start, Inputs, Given),
+    foldl(work_out, Lines, Start, End),
+    ( V = V1-V2 -> value_of(End, V1, X1), value_of(End, V2, X2), Value = X1-X2 ; value_of(End, V, Value) ).
+
+:- dynamic made/2, made_table/2.
+
+% The operations don't depend on the numbers given, so they are made once.
+operations(Goal, Inputs, V, Lines) :-
+    copy_term(Goal-V, Key), numbervars(Key, 0, _), term_to_atom(Key, Name),
+    ( made(Name, _) -> true ; make_operations(Name, Goal, Inputs, V) ),
+    made(Name, V-Lines).
+
+make_operations(Name, Goal, Inputs, V) :-
     with_grammar([nested(true)],
         ( forall(member(W, Inputs), assertz(grammar_chart:wire_range(W, 0, 16000000))),
-          call(grammar_chart:Goal),
+          ( memberchk(Goal, [ranks(_, _), split(_), cut_times(_, _, _)]) -> call(Goal) ; call(grammar_chart:Goal) ),
           findall(N-(W-Op), grammar_chart:op_line(N, W, Op), Lines0), keysort(Lines0, Lines),
-          pairs_keys_values(Start, Inputs, Given),
-          foldl(work_out, Lines, Start, End),
-          value_of(End, V, Value) )).
+          forall(( grammar_chart:data_table(T, _, Values, _), \+ made_table(T, _) ),
+                 ( Row =.. [row | Values], assertz(made_table(T, Row)) )),
+          assertz(made(Name, V-Lines)) )).
+
+ranks_of([], _, [], []).
+ranks_of([N | Ns], K, [Bit | Bits], [R | Rs]) :-
+    (   integer(K), K < N -> Bit = 1, R = K, Rest = taken
+    ;   Bit = 0, R = 0, ( integer(K) -> Rest is K - N ; Rest = K )
+    ),
+    ranks_of(Ns, Rest, Bits, Rs).
+
+cut_times(A, B, V) :-
+    retract(grammar_chart:wire_range(B, _, _)), assertz(grammar_chart:wire_range(B, 0, 15)),
+    grammar_chart:at_most_enough(A, Cut), grammar_chart:times(Cut, B, V).
 
 work_out(_-(W-Op), Known, [W-V | Known]) :- op_value(Op, Known, V).
 
 op_value(times(A, B), Known, V) :- value_of(Known, A, X), value_of(Known, B, Y), V is X * Y.
 op_value(linear(Bias, Terms), Known, V) :-
     foldl([X-K, S0, S]>>( value_of(Known, X, Y), S is S0 + K * Y ), Terms, Bias, V).
-op_value(bit(lt(A, B)), Known, V) :-
-    value_of(Known, A, X), value_of(Known, B, Y), ( X < Y -> V = 1 ; V = 0 ).
+op_value(bit(E), Known, V) :- truth(E, Known, V).
+op_value(read(Table, Index), Known, V) :-
+    value_of(Known, Index, I), made_table(Table, Row), I1 is I + 1, arg(I1, Row, V).
 
+truth(and(A, B), Known, V) :- !, truth(A, Known, X), truth(B, Known, Y), V is X * Y.
+truth(lt(A, B), Known, V) :- !, value_of(Known, A, X), value_of(Known, B, Y), ( X < Y -> V = 1 ; V = 0 ).
+truth(ge(A, B), Known, V) :- !, value_of(Known, A, X), value_of(Known, B, Y), ( X >= Y -> V = 1 ; V = 0 ).
+truth(W, Known, V) :- value_of(Known, W, V).
+
+value_of(Known, Ws, Vs) :- is_list(Ws), !, maplist(value_of(Known), Ws, Vs).
 value_of(Known, W, V) :- ( number(W) -> V = W ; memberchk(W-V, Known) ).
+
+% ranks(-Bits, -Ranks): the choice among three alternatives with a, b and c
+% parses, for parse k of the phrase, and k's number among those of the chosen.
+ranks(Bits, Ranks) :-
+    retract(grammar_chart:wire_range(k, _, _)), assertz(grammar_chart:wire_range(k, 0, 63)),
+    findall(go(W, W, none, at(W, 0, 1, 0)), member(W, [a, b, c]), Gos),
+    grammar_chart:follow_each(Gos, a, 0, 1, k, 0, Chosen),
+    findall(Bit, ( member(W, [a, b, c]), memberchk(W-Bit, Chosen) ), Bits),
+    findall(R, ( member(W, [a, b, c]), grammar_chart:path(W, 0, 1, _, R, _) ), Ranks).
+
+% split(-Sides): parse k of a phrase whose two parts have a and b parses.
+split([R1, R2]) :-
+    retract(grammar_chart:wire_range(k, _, _)), assertz(grammar_chart:wire_range(k, 0, 63)),
+    retract(grammar_chart:wire_range(b, _, _)), assertz(grammar_chart:wire_range(b, 0, 262144)),
+    grammar_chart:split_rank(k, a, b, R1, R2).
 
 made_up_count(N) :- grammar_chart:enough(E), member(D, [-1, 0, 1]), N is E + D.
 made_up_count(N) :- member(N, [0, 1, 63, 64, 524288, 16000000]).
@@ -401,12 +448,37 @@ test(sum, [forall(( made_up_count(A), made_up_count(B) )), nondet]) :-
     built(total([a, b], V), [a, b], [A, B], V, Got),
     True is A + B,
     ( True < E -> assertion(Got == True) ; assertion(Got >= E) ),
+    assertion(Got =< True),
     assertion(Got < 16777216).
 
 % The K-th parse: whether K is among the first A + B, for each K that can be asked.
 test(rank, [forall(( made_up_count(A), made_up_count(B) )), nondet]) :-
     built(count_so_far(a, b, V), [a, b], [A, B], V, Got),
     forall(between(0, 63, K), ( K < Got -> assertion(K < A + B) ; assertion(K >= A + B) )).
+
+% The same through the code that follows parse K: which of three alternatives it
+% takes, and with which rank. K is asked only if there are that many parses.
+test(alternative, [forall(( made_up_count(A), made_up_count(B), member(C, [0, 1, 1048576]) )), nondet]) :-
+    forall(( member(K, [0, 1, 2, 62, 63]), K < A + B + C ),
+           ( ranks_of([A, B, C], K, Bits, Ranks),
+             built(ranks(BitWs, RankWs), [k, a, b, c], [K, A, B, C], BitWs-RankWs, Got),
+             assertion(Got == Bits-Ranks) )).
+
+test(split, [forall(( made_up_count(A), member(B, [1, 2, 62, 63, 64, 65, 262144]) )), nondet]) :-
+    forall(( member(K, [0, 1, 2, 62, 63]), K < A * B ),
+           ( R1 is K // B, R2 is K mod B,
+             built(split(Ws), [k, a, b], [K, A, B], Ws, Got),
+             assertion(Got == [R1, R2]) )).
+
+% A cut count times nothing is nothing, and times something still a lower bound.
+test(product_of_a_cut_count, [forall(( made_up_count(A), member(B, [0, 1, 2, 15]) )), nondet]) :-
+    built(cut_times(a, b, V), [a, b], [A, B], V, Got),
+    grammar_chart:enough(E), True is A * B, Least is min(A, E) * B,
+    assertion(Got == Least), assertion(Got =< True).
+
+test(limits, [forall(member(O, [max_parses(4097), max_rank(1025)])),
+              throws(error(domain_error(chart_grammar, more_than_nested_phrases_allow(_, _)), _))]) :-
+    grammar_chart_lower([nested(true), parse(false), O], _).
 
 test(product_is_refused, [throws(error(domain_error(chart_grammar, count_above(_)), _))]) :-
     built(times(a, b, V), [a, b], [1, 1], V, _).

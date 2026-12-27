@@ -83,7 +83,8 @@ next_number(Name, N) :-
 %    parse(Bool)          also return parse number K of the sentence (true);
 %    max_words(N)         longest sentence (16);
 %    max_parses(N)        more trees than this give incomplete(cap) (16);
-%    max_rank(N)          K must be below this (64);
+%    max_rank(N)          K must be below this (64). With nested phrases there
+%                         are limits on both: nested_limit/2;
 %    extra_words(Rows)    lex/2 rows used beside the word table;
 %    word_capacity(N)     room in the tables (128), so that a new word fits
 %                         into them without another kernel;
@@ -109,6 +110,7 @@ with_grammar(Options, Goal) :-
         clear_chart,
         ( load_productions(Module, Shapes, sentence/1),
           load_settings(Options),
+          check_nested_limits,
           load_words(Lexicon),
           call(Goal) ),
         clear_chart).
@@ -276,10 +278,20 @@ sum_of_most(Values, Mosts) :-
 %  With nested phrases the bounds pass what float32 holds exactly, though no
 %  real sentence comes near. So a term of such a sum stops at enough/1. Every
 %  count is a sum of products of counts, so one below enough/1 is exact, and
-%  any other means "at least that many", in the answer too. The status looks at
-%  the trees alone, and a number of trees that was cut is far above max_parses,
-%  so it is incomplete(cap) all the same.
+%  any other is a lower bound, in the answer too. (It can be more than enough/1
+%  itself: the sum of two cut terms is left as it is.) The status looks at the
+%  trees alone, so max_parses has to be below enough/1 for incomplete(cap) to
+%  follow from a cut number of trees, and max_rank for parse K to be right.
+%  Nothing follows for the derivations of a sentence that is complete.
 enough(1048576).        % 2^20
+nested_limit(max_parses, 4096).
+nested_limit(max_rank, 1024).
+
+check_nested_limits :-
+    (   has_nested_parts, nested_limit(Name, Most), setting(Name, N), N > Most
+    ->  refuse(more_than_nested_phrases_allow(Name, Most))
+    ;   true
+    ).
 
 at_most_enough(V, Capped) :-
     enough(Enough),
@@ -507,8 +519,9 @@ add_up(Alts, V) :- findall(V1, member(go(V1, _, _, _), Alts), Vs), total(Vs, V).
 % Place are 0 when Active is 0, unless they are constants.
 %
 % At most one path reaches a cell for one parse. Two uses of the same phrase
-% over the same words would have to lie inside each other, and recursion in the
-% tree is refused. Over no words they could lie side by side, so the way down
+% over the same words would have to lie inside each other. A phrase that holds
+% one of its own kind over the same words is refused as an endless rule, so an
+% inner one covers fewer words. Over no words they could lie side by side, so the way down
 % stops at a phrase over no words: it has nothing to tag, and one parse only
 % (check_trees_tell_apart/1).
 % ---------------------------------------------------------------------------

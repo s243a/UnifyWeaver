@@ -365,16 +365,134 @@ shown_parts_agree(X, Goal, Head) :-
     pick_args(Ks, Goal, Args),
     pick_args(Ks, Head, Args).
 
-% Nested phrases of all kinds would share one set of places, and only the order
-% of the words tells them apart. So there may be one kind.
-check_one_kind_of_nesting :-
+% ---------------------------------------------------------------------------
+% Phrases inside phrases of their own kind
+%
+% All nested phrases use the same places, so a place no longer says how deep a
+% word is. The words of a tree with their places, read from left to right, must
+% still tell which tree it is: np(pair(A, B)) --> np(A), np(B) would give "a b
+% c" the same places for both bracketings. So such a rule is accepted only if a
+% reader who sees one place at a time always knows which clause comes next and
+% where each part ends. That is the LL(1) condition on the grammar whose words
+% are the places. A grammar that meets it is never ambiguous. It is a stricter
+% test than needed, and it refuses some rules that would do no harm.
+%
+% The reader works on instances, NT-From: a rule name and where its places
+% start. Parts that hold no nested phrase have a finite set of layouts, which
+% check_places_tell_apart/1 compares. Here such a part is one piece:
+%   plain(Firsts, Places, End)   Firsts are the places it can start at. End is
+%                  `clear` if no layout is the beginning of another, as with a
+%                  noun phrase, which ends at its noun. Otherwise it is `open`
+%   open(Instance) a part that can hold a nested phrase
+% ---------------------------------------------------------------------------
+
+check_nesting(Root) :-
     findall(Ring, ( clause_rule(X, _, _, _), ring(X, Ring) ), Rings0),
     sort(Rings0, Rings),
-    ( Rings = [_, _ | _] -> refuse(recursive_tree(Rings)) ; true ).
+    (   Rings = [] -> true
+    ;   ( Rings = [Ring] -> true ; refuse(recursive_tree(Rings)) ),
+        findall(Y, ( clause_rule(Z, _, _, Items), \+ memberchk(Z, Ring),
+                     member(child(Y, _), Items), memberchk(Y, Ring) ), Ys),
+        sort(Ys, Entries),
+        ( Entries = [_] -> true ; refuse(recursive_tree(entered_as(Entries))) ),
+        part_width(child(Root, _), Nested),
+        findall(I-C-Pieces, reached(Root, Nested, I, C, Pieces), Cs0),
+        sort(Cs0, Cs),
+        grow_places(Cs, [], Known),
+        forall(member(I-C-Pieces, Cs), parts_end_clearly(I, C, Pieces, Known)),
+        forall(( member(I-C1-P1, Cs), I \== Root-0, member(I-C2-P2, Cs), C1 < C2 ),
+               clauses_start_apart(I, C1-P1, C2-P2, Known))
+    ).
+
+% Every clause of every instance, as pieces.
+reached(Root, Nested, I, C, Pieces) :-
+    all_instances([Root-0], Nested, [], Is),
+    member(I, Is),
+    clause_pieces(I, Nested, C, Pieces).
+
+all_instances([], _, Is, Is).
+all_instances([I | Todo], Nested, Seen, Is) :-
+    (   memberchk(I, Seen) -> all_instances(Todo, Nested, Seen, Is)
+    ;   findall(J, ( clause_pieces(I, Nested, _, Ps), member(open(J), Ps) ), Js),
+        append(Js, Todo, Todo1),
+        all_instances(Todo1, Nested, [I | Seen], Is)
+    ).
+
+clause_pieces(X-From, Nested, C, Pieces) :-
+    clause_rule(X, C, _, Items),
+    parts(Items, Parts),
+    child_offsets(X, C, Offsets, _),
+    findall(Piece, ( nth1(N, Parts, Part), nth1(N, Offsets, Offset), Offset \== hidden,
+                     piece(Part, Offset, From, Nested, Piece) ), Pieces).
+
+piece(child(Y, _), nested, _, Nested, open(Y-Nested)) :- !.
+piece(leaf(_, _, _), Offset, From, _, plain([P], [P], clear)) :- !, P is From + Offset.
+piece(child(Y, _), Offset, From, _, Piece) :-
+    P is From + Offset,
+    (   holds_nested(Y) -> Piece = open(Y-P)
+    ;   findall(Ps, ( clause_rule(Y, C, _, _), word_layout(Y, C, L),
+                      findall(Q, ( member(P0-_, L), Q is P + P0 ), Ps) ), Ls0),
+        sort(Ls0, Ls),
+        findall(F, member([F | _], Ls), Fs0), sort(Fs0, Fs),
+        append(Ls, All0), sort(All0, All),
+        ( member(L1, Ls), member(L2, Ls), L1 \== L2, append(L1, _, L2) -> End = open ; End = clear ),
+        ( Ls = [[]] -> Piece = plain([], [], open) ; Piece = plain(Fs, All, End) )
+    ).
+
+holds_nested(Y) :-
+    ( ring(Y, _) ; reaches(Y, Z), ring(Z, _) ), !.
+
+% Known is an ordered set of
+%   first(I, P)    a tree of the instance can start at place P
+%   none(I)        it can show no word at all
+%   next(I, P)     place P can come right after it
+grow_places(Cs, Known0, Known) :-
+    findall(Fact, ( member(I-_-Pieces, Cs), place_fact(I, Pieces, Known0, Fact) ), Facts),
+    sort(Facts, New),
+    ord_union(Known0, New, Known1),
+    ( Known1 == Known0 -> Known = Known0 ; grow_places(Cs, Known1, Known) ).
+
+place_fact(I, Pieces, Known, Fact) :-
+    (   first_of(Pieces, Known, P), Fact = first(I, P)
+    ;   may_be_empty(Pieces, Known), Fact = none(I)
+    ;   append(_, [open(J) | After], Pieces), comes_next(After, I, Known, P), Fact = next(J, P)
+    ).
+
+first_of([Piece | Pieces], Known, P) :-
+    (   places_of(Piece, Known, P)
+    ;   may_be_empty([Piece], Known), first_of(Pieces, Known, P)
+    ).
+
+places_of(plain(Firsts, _, _), _, X) :- member(X, Firsts).
+places_of(open(I), Known, X) :- member(first(I, X), Known).
+
+may_be_empty(Pieces, Known) :-
+    forall(member(Piece, Pieces),
+           ( Piece = plain(_, _, open) ; Piece = open(I), memberchk(none(I), Known) )).
+
+% What can follow in the clause, or after the instance I when the clause ends.
+comes_next(After, I, Known, P) :-
+    (   first_of(After, Known, P)
+    ;   may_be_empty(After, Known), member(next(I, P), Known)
+    ).
+
+% A part without an end of its own ends where a place that isn't its own comes.
+parts_end_clearly(I, C, Pieces, Known) :-
+    (   append(_, [plain(_, Places, open) | After], Pieces), comes_next(After, I, Known, X), memberchk(X, Places)
+    ->  I = NT-_, refuse(recursive_tree(part_has_no_clear_end(NT, C)))
+    ;   true
+    ).
+
+clauses_start_apart(I, C1-P1, C2-P2, Known) :-
+    (   comes_next(P1, I, Known, X), comes_next(P2, I, Known, X)
+    ->  I = NT-_, refuse(recursive_tree(clauses_start_alike(NT, C1, C2)))
+    ;   may_be_empty(P1, Known), may_be_empty(P2, Known)
+    ->  I = NT-_, refuse(recursive_tree(clauses_start_alike(NT, C1, C2)))
+    ;   true
+    ).
 
 % A tree must fix the clause that built it, and which words each part covers.
 check_trees_tell_apart(Root) :-
-    check_one_kind_of_nesting,
     forall(( each_shown(X), clause_rule(X, C1, H1, _), clause_rule(X, C2, H2, _), C1 < C2 ),
            ( copy_term(H1, A), copy_term(H2, B),
              (   shown(X, K, yes), arg(K, A, T1), arg(K, B, T2), \+ T1 = T2 -> true
@@ -383,7 +501,8 @@ check_trees_tell_apart(Root) :-
     forall(( each_shown(X), clause_rule(X, C, _, Items), nth1(_, Items, child(Y, _)),
              \+ shows_tree(Y) ),
            ( one_word(Y) -> true ; refuse(hidden_phrase(X, C, Y)) )),
-    check_places_tell_apart(Root).
+    check_places_tell_apart(Root),
+    check_nesting(Root).
 
 % The kernel gives the tree as a place for each word it shows, with the word's
 % class, and only the root's clause by name. So of two clauses for the same
@@ -399,12 +518,16 @@ check_places_tell_apart(Root) :-
 %% layout(+NT, +Clause, -Layout) is nondet.
 %  Place-Class for the words that one tree of the clause shows, by place.
 layout(X, C, Layout) :-
+    word_layout(X, C, Layout0),
+    keysort(Layout0, Layout).
+
+% The same in the order of the words.
+word_layout(X, C, Layout) :-
     clause_rule(X, C, _, Items),
     parts(Items, Parts),
     child_refs(tree, X, C, _),                  % refuses a word without its place
     child_offsets(X, C, Offsets, _),
-    part_layouts(Parts, Offsets, Layout0),
-    keysort(Layout0, Layout).
+    part_layouts(Parts, Offsets, Layout).
 
 part_layouts([], [], []).
 part_layouts([_ | Parts], [hidden | Offsets], Layout) :- !,
@@ -413,7 +536,7 @@ part_layouts([_ | Parts], [nested | Offsets], Layout) :- !,
     part_layouts(Parts, Offsets, Layout).
 part_layouts([Part | Parts], [Offset | Offsets], Layout) :-
     (   Part = leaf(_, _, Class0) -> copy_term(Class0, Class), Mine = [0-Class]
-    ;   Part = child(Y, _), clause_rule(Y, C, _, _), layout(Y, C, Mine)
+    ;   Part = child(Y, _), clause_rule(Y, C, _, _), word_layout(Y, C, Mine)
     ),
     findall(P-K, ( member(P0-K, Mine), P is P0 + Offset ), Shifted),
     append(Shifted, Rest, Layout),

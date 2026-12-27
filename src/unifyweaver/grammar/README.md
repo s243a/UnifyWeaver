@@ -153,7 +153,7 @@ A parse number outside the range gives `pattern` 0 and zero tags, and the senten
 
 **Size.** In Circuit IR operations: 3,811 for the counts and 5,370 with parse K. The four patterns alone take 1,203 and 2,847; the rest is recognising the refused constructions.
 
-**What it refuses to compile** (`domain_error(chart_grammar, Reason)`): a rule that looks at the word itself or ties two words together, two rules that build the same tree, two trees that the numbers couldn't tell apart, a tree that hides a phrase or a word's position, recursion in the tree (except one kind of phrase that can hold itself, as [below](#sentences-inside-sentences)), any test but `agrees/3` and `member`, and any grammar or word table whose counts could pass 2^24, where float32 stops being exact.
+**What it refuses to compile** (`domain_error(chart_grammar, Reason)`): a rule that looks at the word itself or ties two words together, two rules that build the same tree, two trees that the numbers couldn't tell apart, a tree that hides a phrase or a word's position, recursion in the tree (except where the order of the words settles it, as [below](#sentences-inside-sentences)), any test but `agrees/3` and `member`, and any grammar or word table whose counts could pass 2^24, where float32 stops being exact.
 
 **What the tests compare**, whole results each time:
 
@@ -353,13 +353,15 @@ A clause about the place, such as *the store that the cat went to*, isn't in the
 
 Counting grows 2.4 times, but following parse K down through every possible depth in straight-line code grows 4.8 times. **That kernel is for checking on a CPU, and neither has run on a card.** The plan is a reader that opens one level of a parse in each pass of a loop, up to a cap on the passes. A parse that isn't fully open by then would be marked unfinished, with its counts still exact.
 
-**Counts stop at 2^20.** The compiler can't show that nested counts stay below 2^24, though no sentence comes near. So a sum is cut there, and a count of 2^20 or more means "at least that many". Trees that many are `incomplete(cap)` anyway. A word table that could still pass 2^24 is refused.
+**Counts at or above 2^20 are lower bounds.** The compiler can't show that nested counts stay below 2^24, though no sentence comes near. So where a sum could pass 2^24, each of its terms is cut at 2^20. A smaller count is exact, and any other means "at least that many". That many trees are always `incomplete(cap)`, since `max_parses` has to be 4,096 or less here, and `max_rank` 1,024 or less. For the derivations the status says nothing: a `complete` sentence can have a lower bound there. A word table or grammar that could still pass 2^24 is refused.
+
+**Which rules may hold themselves.** All nested phrases use the same numbers for their places in the tree, so the order of the words has to say which phrase is which. The compiler accepts such a rule only if someone reading one place at a time always knows which rule comes next and where each part ends (the LL(1) condition, on places). Relative clauses pass, and so does a list of adjectives of any length. `np(pair(A, B)) --> np(A), np(B)` is refused, because *a b c* would look the same with either pair inside. So is a second kind of phrase that holds itself, or a second way into the same kind. The check is strict and also refuses some harmless rules.
 
 **What the tests compare:**
 
 - The Prolog parser with 21 hand-written answers, and with a second parser on 22,530 sentences: every one of up to 6 words over five words, and 3,000 random ones with up to 4 clauses inside each other. The second parser shares the word table and the lists of patterns with the tests of G1. It doesn't share code with the rules. Both were written by the same agent.
 - The kernel with `parse_sentence/3`, whole results with every tree and fact, on about 12,500 sentences with *that*, 2,000 with odder words and 6,000 plain ones.
-- The cut counts, on made-up numbers around 2^20: no real sentence gets there.
+- The cut counts and what parse number K does with them, on made-up numbers around 2^20: no real sentence gets there.
 
 `FactReader` refuses a nested grammar for now, because its tables have a row for each place in a tree. `decode` and `show` give the facts, on the host.
 
