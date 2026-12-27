@@ -180,21 +180,27 @@ def load(name):
     return json.load(open(f'{HERE}/{name}'), object_pairs_hook=pairs_once)
 
 
-def whole(texts, rows, model, chosen):
+def whole(texts, rows, model, chosen, action):
     """Stops unless there is exactly one reading and one finite pair of scores for each frozen text, and each lift has its frozen direction."""
     keys = [key(r) for r in rows]
     if len(set(keys)) != len(keys) or set(keys) != set(texts) or set(model) != set(texts):
         raise SystemExit('the readings, the scores and the texts are not the same sentences, once each')
+    if any(r['relation'] != action[r['pair']] or r['old'] not in ([0, 0], [0, 1], [1, 0], [1, 1]) for r in rows):
+        raise SystemExit('a reading has another action, or an old answer that is not 0 or 1')
     if any(set(m) != set(WAYS) or not all(isinstance(x, (int, float)) and math.isfinite(x) for x in m.values()) for m in model.values()):
         raise SystemExit('a score is missing')
     if {key(r): lift(r) for r in rows if lift(r)} != chosen['lifts'] or {key(r) for r in rows if not lift(r)} != set(chosen['others']):
         raise SystemExit('a lift has another direction than when it was drawn')
 
 
+def actions():
+    return {p['id']: p['relation'] for p in load('pairs.json')}
+
+
 def freeze(cand):
     import fresh
     now = inputs(cand)
-    whole(now['texts'], load('run/read.json'), load('run/model.json'), load('selection.json'))
+    whole(now['texts'], load('run/read.json'), load('run/model.json'), load('selection.json'), actions())
     old = {p['relation'] for f in ('../who_did_what/practice.json', '../who_did_what/test.json', '../noun_rules/pairs.json') for p in load(f)}
     if old & {p['relation'] for p in load('pairs.json')} or fresh.seen() & {k.split(' ')[1] for k in now['texts']}:
         raise SystemExit('an action or a sentence was used before')
@@ -231,8 +237,29 @@ def table(rows, model, label, title, unsure=None):
     return out
 
 
-def say(x):
-    return ' none ' if x is None else f'{x:+.3f}'
+def say(x, how='+.3f'):
+    return 'none' if x is None else format(x, how)
+
+
+def kept_share(name, right):
+    """The share of right (or false) lifts that a check keeps, None when there are none."""
+    def share(some):
+        of = [k[name] for _, ok, k in some if ok == right]
+        return sum(of) / len(of) if of else None
+    return share
+
+
+def report(out):
+    print(verdict(out))
+    for name in out[0][2] if out else ():
+        print(name)
+        for what, right in (('right', True), ('false', False)):
+            share = kept_share(name, right)
+            of = [k[name] for _, ok, k in out if ok == right]
+            low, high, _ = interval(out, share)
+            print(f"   keeps {sum(of):3} of {len(of):3} {what} lifts, {say(share(out), '.0%')} ({say(low, '.0%')} to {say(high, '.0%')})")
+        low, high, empty = interval(out, lambda x: gain(x, name))
+        print(f'   gain {say(gain(out, name))} ({say(low)} to {say(high)}; {empty:.1%} of the draws have no value)')
 
 
 def score(cand):
@@ -240,7 +267,7 @@ def score(cand):
     if open(f'{HERE}/run/votes.sha256').read().strip() != sha(f'{HERE}/run/votes.json'):
         raise SystemExit('the votes changed after they were locked')
     rows, model, votes, chosen, texts = load('run/read.json'), load('run/model.json'), load('run/votes.json'), load('selection.json'), load('frozen.json')['texts']
-    whole(texts, rows, model, chosen)
+    whole(texts, rows, model, chosen, actions())
     a, b, c = unpack(votes)
     if {' '.join(k) for k in a} != set(texts):
         raise SystemExit('the votes are not on the frozen sentences')
@@ -250,14 +277,7 @@ def score(cand):
         print(f"{what}: {sum(p[what] for p in chosen['pairs'].values())}", end='; ')
     print(f"other sentences: {len(chosen['others'])}; lifts nobody could settle: {sum(label[r['pair'], r['sentence']][lift(r)] == 'unsure' for r in drawn)}")
     out = table(rows, model, label, 'PRIMARY')
-    print(verdict(out))
-    total = collections.Counter(ok for _, ok, _ in out)
-    for name in CHECKS:
-        kept = collections.Counter(ok for _, ok, k in out if k[name])
-        low, high, empty = interval(out, lambda x: gain(x, name))
-        r_low, r_high, _ = interval(out, lambda x: (sum(k[name] for _, ok, k in x if ok) / sum(ok for _, ok, _ in x)) if any(ok for _, ok, _ in x) else None)
-        print(f'{name:22} keeps {kept[True]:3} of {total[True]} right ({kept[True] / max(1, total[True]):.0%}, {r_low:.0%} to {r_high:.0%}) and {kept[False]:3} of {total[False]} false '
-              f'({kept[False] / max(1, total[False]):.0%}); gain {say(gain(out, name))} ({say(low)} to {say(high)}; {empty:.1%} empty draws)')
+    report(out)
     for x, y in (('the check', 'kind without grammar'), ('the check', 'model alone'), ('model and the check', 'model alone'), ('the guess', 'the check')):
         def less(some):
             p, q = gain(some, x), gain(some, y)

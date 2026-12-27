@@ -1,6 +1,6 @@
 # Plan: check the other party before Prolog lifts a sentence
 
-Written before any new sentence was read, and changed once after dot's review, also before. The question: when a rule in [`../noun_rules/rules.pl`](../noun_rules/rules.pl) says who did what, does checking the **other** party keep the right answers and drop the false ones?
+Written before any new sentence was read, and changed twice after dot's reviews, also before. The question: when a rule in [`../noun_rules/rules.pl`](../noun_rules/rules.pl) says who did what, does checking the **other** party keep the right answers and drop the false ones?
 
 ## The check
 
@@ -18,7 +18,7 @@ It only withholds a lift. It never adds one, never turns one round, and never co
 
 `kinds.py` has two versions, both fixed now:
 
-- **The check (PRIMARY)** is careful. *Wrong* is only an amount or a date, a common noun that WordNet gives no meaning that could fit, or a country where a company or a body is asked for. Names are hardly ever wrong. "Georgia", "Jordan", a bank, an agency, a hospital, an army and a nation's adjective before a firm are unknown wherever they could be either.
+- **The check (PRIMARY)** is a careful heuristic, not an infallible one: WordNet can miss what a word means in its sentence. *Wrong* is only an amount or a date, a common noun that WordNet gives no meaning that could fit, or a country where a company or a body is asked for. Names are hardly ever wrong. "Georgia", "Jordan", a bank, an agency, a hospital, an army and a nation's adjective before a firm are unknown wherever they could be either.
 - **The guess** also believes the noun that a name's Wikipedia article opens with (`names.py`, 270,000 names), a name's last word ("Ford **Foundation**"), and the usual meaning of a noun. It is a prediction, reported beside the check.
 
 Both were written while looking at the 3,174 sentences that the earlier tests used up. There the check keeps 140 of 152 right lifts and 125 of 172 false ones, and the guess 123 and 78. That flatters them. At the same loss of right lifts, the model alone keeps 78 and 54 false ones, so it is the one to beat.
@@ -26,7 +26,7 @@ Both were written while looking at the 3,174 sentences that the earlier tests us
 ## The test
 
 - **New sentences.** 90 pairs of an action and a name, with 34 actions that no earlier test used (`fresh.py`). For each pair, up to 60 sentences with the action's words are drawn by chance.
-- **Only lifts are judged.** The check can only take away what the rules lift. The readers get up to 8 lifted sentences of a pair, by chance, mixed with 60 that no rule lifts, so that a packet doesn't show what the rules said. `selection.json` has the seed, every drawn id with its direction, and the counts for each pair.
+- **Only lifts are judged.** The check can only take away what the rules lift. The readers get up to 8 lifted sentences of a pair, by chance, mixed with 60 that no rule lifts, so that a packet doesn't show what the rules said. `selection.json` has the seed, every drawn id with its direction, the counts for each pair, and hashes of the whole pool and of the rules' answer to every sentence in it.
 - **Readers.** Two blind readers with the codebook of `../who_did_what`, and a third where they differ or can't tell. All are Claude, so the labels aren't a person's.
 - **Right or false.** A lift is right when the readers say that the sentence states that direction, and false when they say it doesn't. The ones they can't settle are left out and counted.
 

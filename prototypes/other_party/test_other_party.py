@@ -136,9 +136,45 @@ def test_gain_and_verdict(monkeypatch):
     assert result.lift({'old': [1, 1]}) is None and result.lift({'old': [0, 1]}) == 'to'
 
 
+@pytest.mark.parametrize('lifts, says', [(some(50, 0, 0, 0), 'none'), (some(0, 0, 30, 20), 'none'), ([], 'inconclusive'), (some(95, 5, 40, 60), 'the check helps')])
+def test_the_report_prints_with_a_class_missing(monkeypatch, capsys, lifts, says):
+    import result
+    monkeypatch.setattr(result, 'DRAWS', 100)
+    result.report(lifts)
+    out = capsys.readouterr().out
+    assert says in out and ('inconclusive' in out) == (says != 'the check helps')
+
+
+def pool(tmp_path, change=lambda rows, texts: None):
+    import fresh
+    texts = [{'id': f's{i}', 'text': f'text {i}'} for i in range(70)]
+    rows = [{**row(('clause', 'clause'), 'right', (int(i < 5), 0)), 'sentence': f's{i}'} for i in range(70)]
+    change(rows, texts)
+    (tmp_path / 'pool').mkdir()
+    (tmp_path / 'pool' / 'c00.json').write_text(json.dumps({'top': texts}))
+    (tmp_path / 'read.json').write_text(json.dumps(rows))
+    (tmp_path / 'pairs.json').write_text(json.dumps([{'id': 'c00', 'relation': 'inspect', 'x': 'Boeing', 'anchor': 'boeing'}]))
+    fresh.lifted(*(str(tmp_path / n) for n in ('pairs.json', 'pool', 'read.json', 'cand', 'mine.json', 'selection.json')))
+    return json.load(open(tmp_path / 'selection.json'))
+
+
+def test_the_draw_records_the_whole_pool(tmp_path):
+    got = pool(tmp_path)
+    assert set(got['lifts'].values()) == {'by'} and got['pairs']['c00'] == {'pool': 70, 'one direction': 5, 'both directions': 0, 'drawn': 5}
+    assert len(got['others']) == 60 and len(got['sha256 of every old answer in the pool']) == 64
+
+
+@pytest.mark.parametrize('change', [
+    lambda rows, texts: rows.append(rows[0]), lambda rows, texts: texts.append(texts[0]), lambda rows, texts: rows.pop(),
+    lambda rows, texts: rows[0].update(relation='hire'), lambda rows, texts: rows[0].update(old=[1])])
+def test_the_draw_refuses_a_pool_that_does_not_fit(tmp_path, change):
+    with pytest.raises(SystemExit):
+        pool(tmp_path, change)
+
+
 def good():
     rows = [row(('clause', 'clause'), 'right', sentence='s'), row(('clause', 'clause'), 'wrong', (0, 0), 't')]
-    return {'c00 s': 'x', 'c00 t': 'y'}, rows, {'c00 s': {'by': 1.0, 'to': 0.5}, 'c00 t': {'by': 1.0, 'to': 0.5}}, {'lifts': {'c00 s': 'by'}, 'others': ['c00 t']}
+    return {'c00 s': 'x', 'c00 t': 'y'}, rows, {'c00 s': {'by': 1.0, 'to': 0.5}, 'c00 t': {'by': 1.0, 'to': 0.5}}, {'lifts': {'c00 s': 'by'}, 'others': ['c00 t']}, {'c00': 'inspect'}
 
 
 def test_nothing_is_counted_on_missing_doubled_or_changed_rows(tmp_path, monkeypatch):
@@ -150,14 +186,16 @@ def test_nothing_is_counted_on_missing_doubled_or_changed_rows(tmp_path, monkeyp
         change(*parts)
         with pytest.raises(SystemExit):
             result.whole(*parts)
-    stops(lambda t, rows, m, c: rows.pop())
-    stops(lambda t, rows, m, c: rows.append(rows[0]))
-    stops(lambda t, rows, m, c: rows[0].update(old=[0, 1]))
-    stops(lambda t, rows, m, c: rows[1].update(old=[1, 0]))
-    stops(lambda t, rows, m, c: m.pop('c00 t'))
-    stops(lambda t, rows, m, c: m.update({'c00 u': {'by': 1, 'to': 1}}))
-    stops(lambda t, rows, m, c: m['c00 s'].update(by=float('nan')))
-    stops(lambda t, rows, m, c: m['c00 s'].pop('to'))
+    stops(lambda t, rows, m, c, a: rows.pop())
+    stops(lambda t, rows, m, c, a: rows.append(rows[0]))
+    stops(lambda t, rows, m, c, a: rows[0].update(old=[0, 1]))
+    stops(lambda t, rows, m, c, a: rows[1].update(old=[1, 0]))
+    stops(lambda t, rows, m, c, a: rows[1].update(old=[2, 0]))
+    stops(lambda t, rows, m, c, a: rows[1].update(relation='hire'))
+    stops(lambda t, rows, m, c, a: m.pop('c00 t'))
+    stops(lambda t, rows, m, c, a: m.update({'c00 u': {'by': 1, 'to': 1}}))
+    stops(lambda t, rows, m, c, a: m['c00 s'].update(by=float('nan')))
+    stops(lambda t, rows, m, c, a: m['c00 s'].pop('to'))
     monkeypatch.setattr(result, 'HERE', str(tmp_path))
     (tmp_path / 'x.json').write_text('{"a": 1, "a": 2}')
     with pytest.raises(SystemExit):

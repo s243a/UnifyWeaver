@@ -82,13 +82,26 @@ def draw(pairs, work, target):
     print(n, 'sentences')
 
 
+def once(rows):
+    """A dictionary, unless a key stands there twice."""
+    out = dict(rows)
+    if len(out) != len(rows):
+        raise SystemExit('a sentence of a pair stands there twice')
+    return out
+
+
+def digest(rows):
+    return hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest()
+
+
 def lifted(pairs, pool, read, target, mine, receipt):
     """Draws the sentences for the readers. receipt gets the drawn ids with the direction of each lift, and the counts for every pair."""
     os.makedirs(target, exist_ok=True)
-    rows, rng = {(r['pair'], r['sentence']): r for r in json.load(open(read))}, random.Random(SEED)
-    pairs = json.load(open(pairs))
-    texts = {(p['id'], r['id']): r['text'] for p in pairs for r in json.load(open(f"{pool}/{p['id']}.json"))['top']}
-    if set(rows) != set(texts):
+    pairs, rng = json.load(open(pairs)), random.Random(SEED)
+    rows = once([((r['pair'], r['sentence']), r) for r in json.load(open(read))])
+    texts = once([((p['id'], r['id']), r['text']) for p in pairs for r in json.load(open(f"{pool}/{p['id']}.json"))['top']])
+    action = {p['id']: p['relation'] for p in pairs}
+    if set(rows) != set(texts) or any(r['relation'] != action[r['pair']] or r['old'] not in ([0, 0], [0, 1], [1, 0], [1, 1]) for r in rows.values()):
         raise SystemExit('the readings are not of this pool')
     way = {k: None if r['old'][0] == r['old'][1] else 'by' if r['old'][0] else 'to' for k, r in rows.items()}
     keep, counts = [], {}
@@ -105,9 +118,9 @@ def lifted(pairs, pool, read, target, mine, receipt):
             json.dump({'pair': p['id'], 'top': top}, f, indent=0, ensure_ascii=False)
     with open(mine, 'w') as f:
         f.write('[\n' + ',\n'.join(json.dumps(rows[k], ensure_ascii=False) for k in sorted(keep + others)) + '\n]\n')
-    whole = hashlib.sha256(json.dumps(sorted([*k, t] for k, t in texts.items())).encode()).hexdigest()
     with open(receipt, 'w') as f:
-        json.dump({'seed': SEED, 'at most of a pair': LIFTED, 'sha256 of the pool': whole, 'pairs': counts,
+        json.dump({'seed': SEED, 'at most of a pair': LIFTED, 'sha256 of the pool': digest([*k, t] for k, t in texts.items()),
+                   'sha256 of every old answer in the pool': digest([*k, *r['old']] for k, r in rows.items()), 'pairs': counts,
                    'lifts': {' '.join(k): way[k] for k in sorted(keep)}, 'others': [' '.join(k) for k in sorted(others)]}, f, indent=0)
     print(len(keep), 'of', sum(c['one direction'] for c in counts.values()), 'lifts, and', len(others), 'others')
 
