@@ -649,17 +649,20 @@ ct_xfail(wat, findall_var).
 ct_xfail(wat, build_answers).
 
 % findall_live*, findall_result, sum_result, findall_after, findall_nested,
-% count_after (measured 2026-12-26, every query). Each entry names the queries
-% that an older fault of the runtime makes wrong; the others must be right.
+% count_after, findall_term, count_term (measured 2026-12-26, every query).
+% Each entry names the queries that an older fault of the runtime makes wrong;
+% the others must be right.
 % c: begin_aggregate takes findall, bagof and setof only, so sum/1 and count
 % fail.
 ct_xfail(c, findall_live_sum, wrong([all])).
 ct_xfail(c, sum_result, wrong([alias, share, empty, bound])).
 ct_xfail(c, count_after, wrong([none_true, one_true])).
+ct_xfail(c, count_term, wrong([count, none])).
 % scala: collects a list for every kind of aggregate, also sum/1.
 ct_xfail(scala, findall_live_sum, wrong([all])).
 ct_xfail(scala, sum_result, wrong([alias, share, empty, bound])).
 ct_xfail(scala, count_after, wrong([none_true, one_true])).
+ct_xfail(scala, count_term, wrong([count, none])).
 % r, r_functions: a variable left unbound in a compound findall answer cannot
 % be bound afterwards.
 ct_xfail(r, findall_live_new, wrong([all])).
@@ -687,6 +690,20 @@ ct_xfail(elixir, findall_result, wrong([alias, share, bound])).
 ct_xfail(elixir, build_answers, wrong([two, after])).
 ct_xfail(elixir, findall_after, wrong([one_true, one_equal, some_true, two])).
 ct_xfail(elixir, findall_nested, wrong([inner_none, inner_some, called])).
+ct_xfail(elixir, findall_term, wrong([one, two, tail, known, struct, template, branch, redo])).
+% bagof_term: no bagof/3 and setof/3 here, so the call fails; on wat and
+% elixir it crashes, which is not a wrong answer. r, r_functions: bagof/3 calls
+% its goal as a term, and a findall/3 in such a goal fails.
+ct_xfail(python, bagof_term, wrong([bag, set, hat])).
+ct_xfail(c, bagof_term, wrong([bag, set, hat])).
+ct_xfail(r, bagof_term, wrong([bag, set, hat])).
+ct_xfail(r_functions, bagof_term, wrong([bag, set, hat])).
+ct_xfail(haskell, bagof_term, wrong([bag, set, hat])).
+ct_xfail(scala, bagof_term, wrong([bag, set, hat])).
+ct_xfail(fsharp, bagof_term, wrong([bag, set, hat])).
+ct_xfail(fsharp_functions, bagof_term, wrong([bag, set, hat])).
+ct_skip(wat, bagof_term).
+ct_skip(elixir, bagof_term).
 % wat: findall/3 is not implemented (`collect` binds the result to the sum, 0).
 % The queries that it answers as expected (all, alias) are right by chance. On
 % main the 0 went to an overwritten register, so the result stayed unbound and
@@ -697,6 +714,8 @@ ct_xfail(wat, sum_result, wrong([mismatch])).
 ct_xfail(wat, findall_after, wrong([none_true, test_none, one_true, one_equal, some_true, redo,
                                     called, head, two])).
 ct_xfail(wat, findall_nested, wrong([inner_none, inner_some, outer_none, called])).
+ct_xfail(wat, findall_term, wrong([one, two, tail, nil, known, struct, template, cond, branch, inner,
+                                   redo])).
 
 % ============================================================
 % Toolchain probes
@@ -1768,7 +1787,25 @@ ct_build(elixir, Preds, Queries, elixir_ctx(Dir, Map)) :-
           ite_use_y_level(true) ], Dir),
     classic_elixir_driver(DriverSrc),
     directory_file_path(Dir, 'run_classic.exs', DriverDst),
-    copy_file(DriverSrc, DriverDst).
+    copy_file(DriverSrc, DriverDst),
+    ct_elixir_precompile(Dir).
+
+%% ct_elixir_precompile(+Dir)
+%  Compiles the project once for all its queries: the driver uses ebin/ if it is
+%  there. Compiling is most of a query's time, and all of it counts towards the
+%  time limit in ct_run/5. If it fails, every query compiles the sources itself
+%  and reports the error as before.
+ct_elixir_precompile(Dir) :-
+    directory_file_path(Dir, ebin, Ebin),
+    directory_file_path(Dir, 'lib/*.ex', Pattern),
+    expand_file_name(Pattern, Files0),
+    maplist([F, Abs]>>absolute_file_name(F, Abs), Files0, Files),
+    make_directory(Ebin),
+    (   exe_on_path(elixirc),
+        run_proc_out(timeout, ['300', elixirc, '-o', ebin | Files], Dir, 0, _)
+    ->  true
+    ;   delete_directory_and_contents(Ebin)
+    ).
 
 %% Contract: exit 0 and stdout exactly `true` or `false`. The classic
 %% driver prints `error: <inspect>` and exits 0 when run/1 returns

@@ -1327,11 +1327,9 @@ escape_wam_dquote_char(C, [C]).
 
 %% compile_single_clause_wam(+Clause, +Options, -Code)
 compile_single_clause_wam(Head-Body, Options, Code) :-
-    set_clause_binding_context(Head, Body),
+    clause_goals(Head, Body, Goals),
     set_clause_visited_context(Head),
     Head =.. [_|Args],
-    normalize_goals(Body, Goals0),
-    init_branch_vars(Head, Goals0, Goals),
     empty_varmap(V0),
     % Force permanent variable allocation when the body contains a
     % Call (including aggregate_all/findall whose inner goals contain
@@ -1393,6 +1391,19 @@ compile_single_clause_wam(Head-Body, Options, Code) :-
 %% needs no init and its code is unchanged: both arms write the same Yn.
 %% ---------------------------------------------------------------------
 
+%% clause_goals(+Head, +Body, -Goals)
+%  The goals to compile for a clause. Sets the clause's binding context, from
+%  the same goals: compile_goals/5 looks a goal up there by its position.
+clause_goals(Head, Body, Goals) :-
+    normalize_goals(Body, Goals0),
+    var_result_goals(Goals0, Goals1),
+    (   Goals1 == Goals0
+    ->  Body1 = Body
+    ;   goals_conjunction(Goals1, Body1)
+    ),
+    set_clause_binding_context(Head, Body1),
+    init_branch_vars(Head, Goals1, Goals).
+
 %% init_branch_vars(+Head, +Goals0, -Goals)
 %  Goals0 come back as they are when the body has no construct that needs
 %  an init.
@@ -1402,6 +1413,77 @@ init_branch_vars(Head, Goals0, Goals) :-
     ->  term_variables(Head, Seen),
         init_goals(Goals0, Seen, [], Goals)
     ;   Goals = Goals0
+    ).
+
+%% var_result_goals(+Goals0, -Goals)
+%  An aggregate puts its result in a register, so a result written as a term
+%  is unified with it in a goal of its own:
+%
+%   findall(X, G, [Y])   becomes   findall(X, G, R), R = [Y]
+%
+%  Also inside the constructs that are compiled in line. This comes before
+%  the binding analysis, init_goals/4 and the choice of permanent variables,
+%  which then see R and the use of Y after the aggregate. Goals without such
+%  a result come back as they are.
+%
+%  R is not a variable of the source, so an enclosing bagof/3 or setof/3 must
+%  not group by it: its goal becomes R^Goal. The variables of the term are
+%  left to find_free_witnesses/3.
+var_result_goals(Goals0, Goals) :-
+    var_result_goals(Goals0, Goals, _, []).
+
+%  Rs-Rs0: the new result variables in Goals that are not hidden there.
+var_result_goals([], [], Rs, Rs).
+var_result_goals([G0|Gs0], Gs, Rs, Rs0) :-
+    (   inline_construct(G0)
+    ->  var_result_construct(G0, G, Unify, Rs, Rs1),
+        append([G|Unify], Gs1, Gs)
+    ;   Gs = [G0|Gs1],
+        Rs = Rs1
+    ),
+    var_result_goals(Gs0, Gs1, Rs1, Rs0).
+
+var_result_construct((A0 -> B0), (A -> B), [], Rs, Rs0) :- !,
+    var_result_conj(A0, A, Rs, Rs1),
+    var_result_conj(B0, B, Rs1, Rs0).
+var_result_construct((A0 ; B0), (A ; B), [], Rs, Rs0) :- !,
+    var_result_conj(A0, A, Rs, Rs1),
+    var_result_conj(B0, B, Rs1, Rs0).
+var_result_construct(\+ G0, \+ G, [], Rs, Rs0) :- !,
+    var_result_conj(G0, G, Rs, Rs0).
+var_result_construct(once(G0), once(G), [], Rs, Rs0) :- !,
+    var_result_conj(G0, G, Rs, Rs0).
+var_result_construct(forall(C0, A0), forall(C, A), [], Rs, Rs0) :- !,
+    var_result_conj(C0, C, Rs, Rs1),
+    var_result_conj(A0, A, Rs1, Rs0).
+var_result_construct(Agg0, Agg, Unify, Rs, Rs0) :-
+    inline_aggregate(Agg0, Template, Goal0, Result0),
+    Agg0 =.. [Name|_],
+    (   memberchk(Name, [bagof, setof])
+    ->  var_result_inner(Goal0, Goal1, Inner, []),
+        foldl([R, G, R^G]>>true, Inner, Goal1, Goal),
+        Rs = Rs1
+    ;   var_result_inner(Goal0, Goal, Rs, Rs1)
+    ),
+    (   var(Result0)
+    ->  Result = Result0, Unify = [], Rs1 = Rs0
+    ;   Unify = [Result = Result0], Rs1 = [Result|Rs0]
+    ),
+    Agg =.. [Name, Template, Goal, Result].
+
+var_result_inner(Goal0, Goal, Rs, Rs0) :-
+    (   nonvar(Goal0), Goal0 = Vs^Inner0
+    ->  var_result_inner(Inner0, Inner, Rs, Rs0),
+        Goal = Vs^Inner
+    ;   var_result_conj(Goal0, Goal, Rs, Rs0)
+    ).
+
+var_result_conj(Conj0, Conj, Rs, Rs0) :-
+    scoped_conjuncts(Conj0, Goals0),
+    var_result_goals(Goals0, Goals, Rs, Rs0),
+    (   Goals == Goals0
+    ->  Conj = Conj0
+    ;   goals_conjunction(Goals, Conj)
     ).
 
 %% not_init_marker(+Goal)
@@ -1851,11 +1933,9 @@ compile_clauses_fragments([Head-Body|Rest], I, N, Pred, Arity, Options,
                [Pred, Arity, I, Pred, Arity, Next, Pred, Arity, I])
     ),
     % Compile clause body — pre-assign Yi for permanent vars before head
-    set_clause_binding_context(Head, Body),
+    clause_goals(Head, Body, Goals),
     set_clause_visited_context(Head),
     Head =.. [_|Args],
-    normalize_goals(Body, Goals0),
-    init_branch_vars(Head, Goals0, Goals),
     empty_varmap(V0),
     % Force permanent variable allocation when the body contains a Call
     % or aggregate (findall/aggregate_all), or a Cut (!/0), even for
@@ -2078,66 +2158,30 @@ compile_goals([Goal|Rest], V0, HasEnv, Vf, Code) :-
     compile_goals(Rest, V1, HasEnv, Vf, RestCode),
     join_goal_codes(InitCode, RestCode, Code).
 compile_goals([Goal|Rest], V0, HasEnv, Vf, Code) :-
+    (   inline_construct(Goal)
+    ->  b_setval(wam_clause_in_construct, true)
+    ;   true
+    ),
     % Check for aggregate_all/findall/bagof/setof first — these are
     % always compiled inline.
     (   Goal = aggregate_all(Template, InnerGoal, Result)
     ->  compile_aggregate_all(Template, InnerGoal, Result, V0, V1, GoalCode),
-        (   Rest == []
-        ->  Vf = V1,
-            (   HasEnv == yes
-            ->  format(string(Code), "~w~n    deallocate~n    proceed", [GoalCode])
-            ;   format(string(Code), "~w~n    proceed", [GoalCode])
-            )
-        ;   compile_goals(Rest, V1, HasEnv, Vf, RestCode),
-            format(string(Code), "~w~n~w", [GoalCode, RestCode])
-        )
+        compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
     ;   Goal = findall(Template, InnerGoal, Result)
     ->  compile_findall(Template, InnerGoal, Result, V0, V1, GoalCode),
-        (   Rest == []
-        ->  Vf = V1,
-            (   HasEnv == yes
-            ->  format(string(Code), "~w~n    deallocate~n    proceed", [GoalCode])
-            ;   format(string(Code), "~w~n    proceed", [GoalCode])
-            )
-        ;   compile_goals(Rest, V1, HasEnv, Vf, RestCode),
-            format(string(Code), "~w~n~w", [GoalCode, RestCode])
-        )
+        compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
     ;   wam_inline_bagof_setof_enabled,
         Goal = bagof(Template, InnerGoal, Result)
     ->  compile_bagof(Template, InnerGoal, Result, V0, V1, GoalCode),
-        (   Rest == []
-        ->  Vf = V1,
-            (   HasEnv == yes
-            ->  format(string(Code), "~w~n    deallocate~n    proceed", [GoalCode])
-            ;   format(string(Code), "~w~n    proceed", [GoalCode])
-            )
-        ;   compile_goals(Rest, V1, HasEnv, Vf, RestCode),
-            format(string(Code), "~w~n~w", [GoalCode, RestCode])
-        )
+        compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
     ;   wam_inline_bagof_setof_enabled,
         Goal = setof(Template, InnerGoal, Result)
     ->  compile_setof(Template, InnerGoal, Result, V0, V1, GoalCode),
-        (   Rest == []
-        ->  Vf = V1,
-            (   HasEnv == yes
-            ->  format(string(Code), "~w~n    deallocate~n    proceed", [GoalCode])
-            ;   format(string(Code), "~w~n    proceed", [GoalCode])
-            )
-        ;   compile_goals(Rest, V1, HasEnv, Vf, RestCode),
-            format(string(Code), "~w~n~w", [GoalCode, RestCode])
-        )
+        compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
     % If-then-else: (Cond -> Then ; Else)
     ;   Goal = (CondGoal -> ThenGoal ; ElseGoal)
     ->  compile_if_then_else(CondGoal, ThenGoal, ElseGoal, V0, V1, HasEnv, GoalCode),
-        (   Rest == []
-        ->  Vf = V1,
-            (   HasEnv == yes
-            ->  format(string(Code), "~w~n    deallocate~n    proceed", [GoalCode])
-            ;   format(string(Code), "~w~n    proceed", [GoalCode])
-            )
-        ;   compile_goals(Rest, V1, HasEnv, Vf, RestCode),
-            format(string(Code), "~w~n~w", [GoalCode, RestCode])
-        )
+        compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
     % Negation-as-failure: \+ G. Rewrite to ((G, !, fail) ; true) so
     % the existing disjunction compiler handles the bookkeeping.
     % `!/0` cuts to the env frame''s cut_barrier (set by allocate to
@@ -2189,28 +2233,12 @@ compile_goals([Goal|Rest], V0, HasEnv, Vf, Code) :-
     % (which is what bare ->/2 does).
     ;   Goal = (CondGoal -> ThenGoal)
     ->  compile_if_then_else(CondGoal, ThenGoal, fail, V0, V1, HasEnv, GoalCode),
-        (   Rest == []
-        ->  Vf = V1,
-            (   HasEnv == yes
-            ->  format(string(Code), "~w~n    deallocate~n    proceed", [GoalCode])
-            ;   format(string(Code), "~w~n    proceed", [GoalCode])
-            )
-        ;   compile_goals(Rest, V1, HasEnv, Vf, RestCode),
-            format(string(Code), "~w~n~w", [GoalCode, RestCode])
-        )
+        compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
     % Bare disjunction: (A ; B) without ->
     ;   Goal = (LeftGoal ; RightGoal),
         \+ (LeftGoal = (_ -> _))
     ->  compile_disjunction(LeftGoal, RightGoal, V0, V1, HasEnv, GoalCode),
-        (   Rest == []
-        ->  Vf = V1,
-            (   HasEnv == yes
-            ->  format(string(Code), "~w~n    deallocate~n    proceed", [GoalCode])
-            ;   format(string(Code), "~w~n    proceed", [GoalCode])
-            )
-        ;   compile_goals(Rest, V1, HasEnv, Vf, RestCode),
-            format(string(Code), "~w~n~w", [GoalCode, RestCode])
-        )
+        compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
     % once(G) — succeed once with G''s first solution, fail if G has
     % none. Desugars to (G -> true): if-then-else with Else=fail
     % already gives the right semantics (bare ->/2 fails on Cond
@@ -2293,6 +2321,20 @@ compile_goals([Goal|Rest], V0, HasEnv, Vf, Code) :-
         compile_goals(Rest, V1, HasEnv, Vf, RestCode),
         format(string(Code), "~w~n~w", [GoalCode, RestCode])
     ).
+
+%% compile_goals_after_construct(+Rest, +GoalCode, +V1, +HasEnv, -Vf, -Code)
+%  GoalCode is the code of a goal that was compiled in line, and one source
+%  goal of the clause, whatever it consists of.
+compile_goals_after_construct([], GoalCode, V, HasEnv, V, Code) :- !,
+    (   HasEnv == yes
+    ->  format(string(Code), "~w~n    deallocate~n    proceed", [GoalCode])
+    ;   format(string(Code), "~w~n    proceed", [GoalCode])
+    ).
+compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code) :-
+    b_setval(wam_clause_in_construct, false),
+    advance_clause_goal_idx,
+    compile_goals(Rest, V1, HasEnv, Vf, RestCode),
+    format(string(Code), "~w~n~w", [GoalCode, RestCode]).
 
 %% compile_aggregate_all(+Template, +InnerGoal, +Result, +V0, -Vf, -Code)
 %  Compile aggregate_all(Template, Goal, Result) to WAM instructions.
@@ -4051,11 +4093,16 @@ set_clause_binding_context(Head, Body) :-
         Bindings = []
     ),
     b_setval(wam_clause_binding_records, Bindings),
-    b_setval(wam_clause_goal_idx, 1).
+    b_setval(wam_clause_goal_idx, 1),
+    b_setval(wam_clause_in_construct, false).
 
 %% current_clause_binding_env(-BeforeEnv)
 %  Returns the BeforeEnv of the goal currently being compiled. Defaults
 %  to the empty env when no analysis is in scope.
+%
+%  The records are per clause goal. For a goal inside a construct that is
+%  compiled in line this is what holds before the construct: what is bound
+%  there stays bound, but an unbound variable may be bound by now.
 current_clause_binding_env(BeforeEnv) :-
     (   catch(b_getval(wam_clause_binding_records, Bindings), _, fail)
     ->  true
@@ -4066,7 +4113,10 @@ current_clause_binding_env(BeforeEnv) :-
     ;   Idx = 1
     ),
     (   member(goal_binding(Idx, Env, _), Bindings)
-    ->  BeforeEnv = Env
+    ->  (   catch(b_getval(wam_clause_in_construct, true), _, fail)
+        ->  exclude([_-unbound]>>true, Env, BeforeEnv)
+        ;   BeforeEnv = Env
+        )
     ;   binding_state_analysis:empty_binding_env(BeforeEnv)
     ).
 
