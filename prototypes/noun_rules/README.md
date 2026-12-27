@@ -16,7 +16,7 @@ An action that wasn't carried out ("would not impose", "neither joined") no long
 
 ## Tried on new sentences
 
-30 new actions, such as *embargo*, *tariff* and *siege*, with 40 names and 774 Wikipedia sentences. The rules, the sentences and what is counted were fixed at commit `3abf39f5f` before anyone read a sentence (`frozen.json`). Two blind readers agreed on 98.1% (kappa 0.92), and a third settled 22. All are Claude, and no person has checked them.
+30 new actions, such as *embargo*, *tariff* and *siege*, in 40 pairs with 32 names, and 774 Wikipedia sentences. The rules, the sentences and what is counted were fixed at commit `3abf39f5f` before anyone read a sentence (`frozen.json`). Two blind readers agreed on 98.1% (kappa 0.92), and a third settled 22. All are Claude, and no person has checked them.
 
 | *match*, or *partial* when only the kind of the other side differs | Old rules | New rules |
 |---|---|---|
