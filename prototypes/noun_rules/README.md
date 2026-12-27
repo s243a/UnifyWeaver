@@ -58,7 +58,7 @@ dot found these by reading the rules, not the test. None is repaired yet, so tha
 
 ## What follows
 
-- **First, check the other party.** In 12 of the 20 new false matches it is missing or of the wrong kind. A known wrong kind, or no named party, should keep a sentence from being lifted. An unknown kind should stay unknown: spaCy's ORG alone doesn't say that something is a company.
+- **First, check the other party** (tried since, with no gain shown: [other_party](../other_party/README.md)). In 12 of the 20 new false matches it is missing or of the wrong kind. A known wrong kind, or no named party, should keep a sentence from being lifted. An unknown kind should stay unknown: spaCy's ORG alone doesn't say that something is a company.
 - **Repair the table above,** with an example for each that must not match.
 - **Then train a gate,** if these simple checks leave something to learn.
 - These sentences are used up as a test. Repairs need new ones.

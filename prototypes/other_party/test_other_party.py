@@ -146,7 +146,7 @@ def test_the_report_prints_with_a_class_missing(monkeypatch, capsys, lifts, says
 
 
 def pool(tmp_path, change=lambda rows, texts: None):
-    import fresh
+    fresh = pytest.importorskip('fresh', reason='needs numpy and spaCy', exc_type=ImportError)
     texts = [{'id': f's{i}', 'text': f'text {i}'} for i in range(70)]
     rows = [{**row(('clause', 'clause'), 'right', (int(i < 5), 0)), 'sentence': f's{i}'} for i in range(70)]
     change(rows, texts)
@@ -203,7 +203,7 @@ def test_nothing_is_counted_on_missing_doubled_or_changed_rows(tmp_path, monkeyp
 
 
 def test_no_action_of_an_earlier_test():
-    import fresh
+    fresh = pytest.importorskip('fresh', reason='needs numpy and spaCy', exc_type=ImportError)
     assert not set(fresh.NEW) & set(fresh.OLD_NAMES) and {p['relation'] for p in json.load(open(f'{HERE}/pairs.json'))} <= set(fresh.NEW)
     for f in ('who_did_what/practice.json', 'who_did_what/test.json', 'noun_rules/pairs.json'):
         assert not {p['relation'] for p in json.load(open(f'{HERE}/../{f}'))} & set(fresh.NEW)
