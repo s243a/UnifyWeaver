@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A cut after a call under an aggregate works on the Haskell WAM target.**
+  With `h(Y) :- q(Y), !.`, `findall(Y, h(Y), L)` gave every answer of `q/1`,
+  and counts and sums took them all. A call now runs its clauses in order
+  while a cut is still to come, in the clause itself or in one that called
+  it. A call inside a `catch/3` goal under `findall/3` could end the query
+  without an answer, for the same reason: its clauses ran in parallel where
+  they could not reach the aggregate.
 - **`findall/3` gives each answer once and in order on the Elixir WAM
   target.** For the facts `p(1). p(2). p(3).`, `findall(X, p(X), L)` could
   give `[3,3,2,2,1]`: the parallel run took the body of an indexed clause for

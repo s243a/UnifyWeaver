@@ -1563,7 +1563,7 @@ forkMinBranches = 3
 forkOrSequential :: WamContext -> WamState -> Either String Int -> Maybe WamState
 forkOrSequential !ctx s elseTarget =
   case currentAggMergeStrategy s of
-    Just ms | isForkableStrategy ms ->
+    Just ms | isForkableStrategy ms, forkKeepsAnswers ctx s ->
       let elsePC = case elseTarget of
             Right pc -> pc
             Left lbl -> fromMaybe (-1) (Map.lookup lbl (wcLabels ctx))
@@ -1605,6 +1605,58 @@ isForkableStrategy MergeFindall   = True
 isForkableStrategy MergeBag       = True
 isForkableStrategy MergeSet       = True
 isForkableStrategy _              = False
+
+-- | Whether branches of the call at hand give the aggregate the answers that
+-- the clauses in order give it. Looks at every place where an answer goes on
+-- before it reaches the aggregate frame on top: after this call, and after
+-- the calls of the clauses that it was made from, up to the one with the
+-- aggregate. Those are the frames pushed since the aggregate frame, and the
+-- frame below them is the one of the clause with the aggregate. What comes
+-- behind the aggregate does not matter here.
+--
+-- Not if a `!` can still run at one of them. It drops the alternatives of the
+-- calls before it, and a branch cannot drop those that the others run. Not if
+-- one is PC 0 either: catch/3 and \\+ run their goal on its own up to there,
+-- so a branch would end before it has an answer for the aggregate.
+forkKeepsAnswers :: WamContext -> WamState -> Bool
+forkKeepsAnswers !ctx s = case wsCPs s of
+  cp : _ -> let pushed = length (wsStack s) - length (cpStack cp)
+                after = wsCP s : [pc | EnvFrame pc _ _ <- wsStack s]
+            in all (\\pc -> pc /= 0 && not (cutAhead ctx pc)) (take (pushed + 1) after)
+  []     -> False
+
+-- | A `!` of the clause can run from pc on. The way there may backtrack into
+-- an else-arm or the right arm of a disjunction. It ends where the clause ends
+-- and at the end of the aggregate goal that pc is in. An aggregate after pc
+-- keeps a `!` in its goal to itself.
+cutAhead :: WamContext -> Int -> Bool
+cutAhead !ctx !pc0 = go IS.empty [pc0]
+  where
+    (lo, hi) = bounds (wcCode ctx)
+    label l = maybe [] (: []) (Map.lookup l (wcLabels ctx))
+    go _ [] = False
+    go !seen (pc : pcs)
+      | pc < lo || pc > hi || IS.member pc seen = go seen pcs
+      | otherwise = case wcCode ctx ! pc of
+          BuiltinCall "!/0" _ -> True
+          BuiltinCall "fail/0" _ -> on []
+          Proceed          -> on []
+          Execute _        -> on []
+          ExecutePc _      -> on []
+          EndAggregate _   -> on []
+          BeginAggregate {} -> on [findEndAggregate ctx pc]
+          Jump l           -> on (label l)
+          JumpPc p         -> on [p]
+          TryMeElse l      -> on (pc + 1 : label l)
+          TryMeElsePc p    -> on [pc + 1, p]
+          RetryMeElse l    -> on (pc + 1 : label l)
+          RetryMeElsePc p  -> on [pc + 1, p]
+          ParTryMeElse l   -> on (pc + 1 : label l)
+          ParTryMeElsePc p -> on [pc + 1, p]
+          ParRetryMeElse l -> on (pc + 1 : label l)
+          ParRetryMeElsePc p -> on [pc + 1, p]
+          _                -> on [pc + 1]
+      where on next = go (IS.insert pc seen) (next ++ pcs)
 
 -- | Enumerate the entry PCs of every branch in a Par* choice-point
 -- chain. The chain is laid out as:

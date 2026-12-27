@@ -305,6 +305,10 @@ context information.
 - Sequential semantics are unchanged. `ParTryMeElse` falls back to
   `TryMeElse` semantics when work-estimate is below threshold or
   parallelism is disabled at runtime (`+RTS -N1`).
+  It also does so when the branches could not give the answers that the
+  clauses in order give (`forkKeepsAnswers`): a `!` can still run between the
+  call and the aggregate, which drops what the call has left, or the call is
+  in a goal that `catch/3` or `\+` runs on its own.
 - The lowered-emitter path is unaffected. Lowered functions don't go
   through choice points; they're either fully native or call back into
   the WAM run loop for unsupported operations.
