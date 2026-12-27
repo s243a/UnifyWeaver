@@ -25,6 +25,7 @@ import numpy as np
 TOPICS = 64
 PARTS = 10_000                # a cost of 0..1 as a whole number for the kernels
 EQUAL_SIZE = 100              # entropy at equal size looks at no more categories than this
+DIGITS = 9                    # numbers are ranked, and totals compared, after rounding to this
 
 
 # --------------------------------------------------------------------------
@@ -187,6 +188,8 @@ def fit(x: np.ndarray, rounds: int = 100) -> np.ndarray:
     Refuses numbers that are not finite, columns that say the same or nothing, a search
     that doesn't settle, and a first weight that isn't positive."""
     x = np.asarray(x, dtype=np.float64)
+    if not len(x):
+        raise NoFit("no links to fit on")
     if not np.isfinite(x).all():
         raise NoFit("a value is not finite")
     if np.linalg.matrix_rank(x) < x.shape[1]:
@@ -217,15 +220,16 @@ def right(s: np.ndarray) -> np.ndarray:
 # The two signals, on one scale
 # --------------------------------------------------------------------------
 class Rank:
-    """The share of a list below a value, those equal to it counting half."""
+    """The share of a list below a value, those equal to it counting half. Two values with
+    nothing of the list between them tie, and stay tied."""
 
     def __init__(self, values: Sequence[float]) -> None:
-        self.sorted = np.sort(np.round(np.asarray(values, dtype=np.float64), 9))
+        self.sorted = np.sort(np.round(np.asarray(values, dtype=np.float64), DIGITS))
 
     def __call__(self, x):
         if not len(self.sorted):
             return np.full(np.shape(x), 0.5)
-        x = np.round(x, 9)
+        x = np.round(x, DIGITS)
         low, high = (np.searchsorted(self.sorted, x, side) for side in ("left", "right"))
         return (low + high) / (2 * len(self.sorted))
 
@@ -251,9 +255,11 @@ class Shares:
 
 @dataclass
 class Choice:
-    """The links one arm cuts, and the groups where its scores tied."""
+    """The links one arm cuts, and the groups where its scores tied. ``collapsed`` are
+    those of them where breadth did differ, but no free link lay between."""
     links: List[int]
     tied: List[int] = field(default_factory=list)
+    collapsed: List[int] = field(default_factory=list)
 
 
 class Meaning:
@@ -280,32 +286,39 @@ class Meaning:
     def keep(self, w: Weights) -> Dict[int, float]:
         """How much each link of a smallest cut deserves to stay, 0..1."""
         rank = Rank(w.size * self.free.size + w.topics * self.free.topics)
-        out = {}
-        for k in {k for c in self.cuts for s in c.optimal for k in s}:
-            p, c = self.below.arcs[k]
-            points = rank(self.breadth(self.below.bits(p), w) - self.breadth(self.below.bits(c), w))
-            out[k] = float(w.distance * (1 - self.far(self.distance[k])) + (1 - w.distance) * points)
-        return out
+        return {k: float(w.distance * (1 - self.far(self.distance[k])) + (1 - w.distance) * rank(d))
+                for k, d in self.broader(w).items()}
+
+    def broader(self, w: Weights) -> Dict[int, float]:
+        """For each link of a smallest cut, the parent's breadth less the child's."""
+        wide = lambda v: self.breadth(self.below.bits(v), w)  # noqa: E731
+        return {k: wide(self.below.arcs[k][0]) - wide(self.below.arcs[k][1])
+                for k in sorted({k for c in self.cuts for s in c.optimal for k in s})}
 
     def cut(self, w: Optional[Weights]) -> Choice:
         """One smallest set for each group: the one whose links deserve least to stay,
         the first in the file on a tie. ``None`` is the baseline, file order alone."""
         if w is None:
             return Choice(sorted(k for c in self.cuts for k in c.links))
-        keep, out, tied = self.keep(w), [], []
+        keep, broader, out, tied, collapsed = self.keep(w), self.broader(w), [], [], []
         for i, c in enumerate(self.cuts):
-            total = [round(math.fsum(keep[k] for k in s), 9) for s in c.optimal]
+            total = [round(math.fsum(keep[k] for k in s), DIGITS) for s in c.optimal]
             out += c.optimal[total.index(min(total))]
             if total.count(min(total)) > 1:
                 tied.append(i)
-        return Choice(sorted(out), tied)
+                raw = {round(math.fsum(broader[k] for k in s), DIGITS)
+                       for s, t in zip(c.optimal, total) if t == min(total)}
+                if w.distance < 1 and len(raw) > 1:
+                    collapsed.append(i)
+        return Choice(sorted(out), tied, collapsed)
 
     # ---- Part 2: which parent to pick (section 5)
     def costs(self, cut: Sequence[int], cap: int, shares: Shares = Shares()) -> List[int]:
         """For each link, the parent's cost for that child, 0..PARTS: the shares of its
         ranks in distance, in categories below and in entropy, among the links to an
         eligible parent. Any other link has PARTS, and is never picked. What is below is
-        counted on the graph without ``cut``."""
+        counted on the graph without ``cut``. Rounded to a whole number, a half to the
+        even one."""
         g, arcs, gone = self.g, self.below.arcs, set(cut)
         if not K.acyclic(g.n, arcs, cut):
             raise ValueError("the links cut leave a cycle")

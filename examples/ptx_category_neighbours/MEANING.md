@@ -19,8 +19,13 @@ sets of `cycle_cuts.py`; without weights it returns the baseline's own.
 the span was in `spans/4`, and `closest_span/3` and `near_span/4` run unchanged. The two
 kernels have the same number of IR ops as with spans.
 
-**Refusals.** The weights are not given if a value isn't finite, if counts and topics can't be
-told apart, if the fit doesn't settle, or if the count weight isn't above 0. A cut that leaves a
+**The gate** decides on unrounded numbers and writes the weights it accepts to its file: counts
+alone if topics didn't pass. `changes` reads them from there and never fits.
+
+**Refusals.** Vectors are checked before use: hashes, titles, shape, finite numbers, the graphs
+they were made for and, without `--exploratory`, the pinned encoder on the CPU, 64 topics and the
+same clean commit. The weights are not given if a value isn't finite, if counts and topics can't be
+told apart, if there are no links, if the fit doesn't settle, or if the count weight isn't above 0. A cut that leaves a
 cycle, or a group whose smallest cuts were not all found, is an error.
 
 ## Running it
@@ -28,13 +33,16 @@ cycle, or a group whose smallest cuts were not all found, is an error.
 ```bash
 X=examples/ptx_category_neighbours
 python3 $X/encode_titles.py --fake --out fake.npz      # made-up vectors, to try the code
-python3 $X/meaning_run.py check fake.npz               # needs swipl, about a minute
-python3 $X/meaning_run.py changes fake.npz
+python3 $X/meaning_run.py check fake.npz --exploratory # needs swipl, about a minute
+python3 $X/meaning_run.py gate fake.npz --exploratory --out gate.json
+python3 $X/meaning_run.py changes fake.npz --exploratory --gate gate.json
 python3 -m unittest tests/test_ptx_category_meaning.py
 ```
 
-`the_plans_encoder` is false in the output unless the vectors come from the pinned e5 with 64
-topics. Such output tries the code and is no result, so none is kept here.
+`exploratory` is then true in the output, which only shows that the code runs. None is kept here.
+
+The planned run, not yet made, leaves out `--fake` and `--exploratory`. It needs the pinned e5 in
+the local Hugging Face cache, and uses the CPU only.
 
 ## Checked so far (CPU)
 
@@ -42,4 +50,5 @@ topics. Such output tries the code and is no result, so none is kept here.
   SWI-Prolog equals Python, 0 wrong, and so do the rows simulated on the GPU kernel.
 - Every arm cuts 8 links on each graph and leaves no cycle.
 - Tests: entropy at equal size against every possible draw; the cut against trying every set of
-  links on small graphs; topics and cuts that don't depend on the order or the numbering.
+  links on small graphs; topics and cuts that don't depend on the order or the numbering; a file of
+  vectors changed in each way it is checked for.

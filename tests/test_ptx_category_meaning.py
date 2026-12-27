@@ -6,13 +6,20 @@ size against trying every set, the pick's cost through descendants.pl as it is (
 SWI, the oracle, the simulator and Python), and weights that are refused."""
 
 import collections
+import contextlib
+import io
 import itertools
+import json
 import math
+import os
 import random
 import shutil
 import sys
+import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "examples" / "ptx_category_neighbours"), str(REPO / "tests")]
@@ -21,6 +28,7 @@ import categories as C  # noqa: E402
 import compare as Q  # noqa: E402
 import cycle_cuts as K  # noqa: E402
 import descendants as D  # noqa: E402
+import encode_titles as E  # noqa: E402
 import meaning as M  # noqa: E402
 import meaning_run as R  # noqa: E402
 import numpy as np  # noqa: E402
@@ -138,6 +146,8 @@ class FitTest(unittest.TestCase):
                          (np.c_[x[:, 0], 0 * x[:, 0]], "apart"), (abs(x), "singular|settled"), (-x, "positive")):
             with self.assertRaisesRegex(M.NoFit, why):
                 M.fit(bad)
+        with self.assertRaisesRegex(M.NoFit, "no links"):
+            M.fit(np.zeros((0, 2)))
         with self.assertRaisesRegex(M.NoFit, "settled"):
             M.fit(x, rounds=1)
 
@@ -176,6 +186,15 @@ class CutTest(unittest.TestCase):
         self.assertEqual(m.cut(M.Weights(1, 0, 0)).tied, [0])
         for w in (M.Weights(1, 0.5, 0.5), M.Weights(0, 1, 0)):
             self.assertEqual((links(g, m.cut(w).links), m.cut(w).tied), (["b a"], []))
+
+    def test_a_collapsed_tie_stays_and_is_reported(self):
+        # Breadth differs, but every free link has the same difference, above both.
+        g = base.graph("b a|a b|c a|d a|e b|f b")
+        topic = [int(name == "e") for name in g.names]
+        m = M.Meaning(g, made_up(g)[0], topic)
+        got = m.cut(M.Weights(1, 0.5, 0))
+        self.assertEqual((got.links, got.tied, got.collapsed), (m.cut(None).links, [0], [0]))
+        self.assertEqual(m.cut(M.Weights(1, 0, 0)).collapsed, [])                    # counts really tie
 
     def test_distance_decides_where_breadth_ties(self):
         # Round a > b > c > a, nothing else below: the link between the two furthest apart goes.
@@ -319,11 +338,157 @@ class GateTest(unittest.TestCase):
             got = R.gate(self.free(rng, 4000, topics), self.free(rng, 4000, topics), np.ones(4000, bool), 200)
             self.assertEqual(got["topics_pass"], want, got)
 
+    def test_a_hair_is_decided_unrounded(self):
+        rng = np.random.default_rng(8)
+        fit = self.free(rng, 4000, 1.0)
+        got = R.gate(fit, self.free(rng, 4000, 1.0), np.ones(4000, bool), 50)
+        self.assertEqual(got["accepted_weights"], dict(zip(("size", "topics"), got["counts and topics"]["weights"])))
+        self.assertNotEqual(got["counts and topics"]["weights"][1], round(got["counts and topics"]["weights"][1], 6))
+        with mock.patch.object(R.np, "percentile", return_value=np.array([1e-12, 1.0])):
+            self.assertTrue(R.gate(fit, fit, np.ones(4000, bool), 5)["topics_pass"])
+        with mock.patch.object(R.np, "percentile", return_value=np.array([0.0, 1.0])):
+            failed = R.gate(fit, fit, np.ones(4000, bool), 5)
+        self.assertEqual((failed["topics_pass"], failed["accepted_weights"]), (False, {"size": 1.0, "topics": 0.0}))
+
+    def test_no_links_to_score(self):
+        f = self.free(np.random.default_rng(9), 40, 1)
+        with self.assertRaisesRegex(M.NoFit, "score"):
+            R.gate(f, f, np.zeros(40, bool))
+
     def test_it_repeats(self):
         a, b = (R.gate(self.free(np.random.default_rng(6), 400, 1), self.free(np.random.default_rng(7), 400, 1),
                        np.arange(400) % 3 > 0, 50) for _ in range(2))
         self.assertEqual(a, b)
         self.assertEqual(a["links"], 266)
+
+
+class TitlesTest(unittest.TestCase):
+    """The file of vectors, on a tiny pair of graphs."""
+
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in E.GRAPHS:
+            folder = self.dir / "data" / "benchmark" / name
+            folder.mkdir(parents=True)
+            (folder / "category_parent.tsv").write_text(
+                "child\tparent\n" + "".join(f"{c}\t{p}\n" for c, p in (("b_1", "a"), ("c", "a"), (name, "c"))))
+        self.enterContext(mock.patch.object(C, "REPO", self.dir))
+        self.clean = {"commit": "f" * 40, "changed_files": 0}
+        self.enterContext(mock.patch.object(E, "git_head", lambda: dict(self.clean)))
+        self.titles, self.path = E.all_titles(), self.dir / "t.npz"
+        self.about = {"encoder": E.MODEL, "revision": E.REVISION, "prefix": E.PREFIX, "device": "cpu",
+                      "files": {"model.safetensors": "0"}, "versions": {"torch": "2"}, "git": dict(self.clean)}
+        self.vectors = M.unit(np.random.default_rng(0).normal(size=(len(self.titles), E.NUMBERS))).astype(np.float32)
+
+    def test_a_planned_file_is_read_back(self):
+        E.save(self.path, self.titles, self.vectors, self.about)
+        titles, vectors, _ = E.load(self.path, planned=True)
+        self.assertEqual(titles, ["a", "b_1", "c", "wide_enwiki", "wide_simplewiki"])
+        self.assertTrue((vectors == self.vectors).all())
+
+    def test_saved_wrong(self):
+        """Consistent files that are not the plan's. Only the plan minds, but for the last five."""
+        nan, long, short = self.vectors.copy(), self.vectors.copy(), self.vectors[:, :64]
+        nan[0, 0], long[1] = np.nan, 2 * long[1]
+        t, v = self.titles, self.vectors
+        for why, titles, vectors, change, always in (
+                ("encoder", t, v, {"encoder": "fake"}, False), ("revision", t, v, {"revision": "main"}, False),
+                ("prefix", t, v, {"prefix": ""}, False), ("device", t, v, {"device": "cuda"}, False),
+                ("numbers", t, short, {}, False), ("length", t, long, {}, False), ("files", t, v, {"files": {}}, False),
+                ("versions", t, v, {"versions": {}}, False),
+                ("clean", t, v, {"git": {"commit": "f", "changed_files": 1}}, False),
+                ("finite", t, nan, {}, True), ("exactly", t[:-1], v[:-1], {}, True),
+                ("exactly", t[::-1], v, {}, True), ("exactly", [*t[:-1], t[0]], v, {}, True),
+                ("one vector", t, v[:-1], {}, True)):
+            E.save(self.path, titles, vectors, {**self.about, **change})
+            with self.assertRaisesRegex(E.BadTitles, why):
+                E.load(self.path, planned=True)
+            if always:
+                with self.assertRaisesRegex(E.BadTitles, why):
+                    E.load(self.path)
+            else:
+                E.load(self.path)
+
+    def test_changed_afterwards(self):
+        E.save(self.path, self.titles, self.vectors, self.about)
+        with np.load(self.path) as z:
+            was = dict(z)
+        other = self.vectors.copy()
+        other[2, 3] = np.nextafter(other[2, 3], 1, dtype=np.float32)
+        about = json.loads(str(was["about"]))
+        for why, change in (("vectors were changed", {"vectors": other}),
+                            ("titles were changed", {"titles": np.array(["A", *self.titles[1:]])}),
+                            ("32-bit", {"vectors": self.vectors.astype(np.float64)}),
+                            ("other graphs", {"about": json.dumps({**about, "graphs": {}})})):
+            np.savez(self.path, **{**was, **change})
+            with self.assertRaisesRegex(E.BadTitles, why):
+                E.load(self.path)
+
+    def test_too_few_topics_or_another_commit(self):
+        E.save(self.path, self.titles, self.vectors, self.about)
+        with self.assertRaisesRegex(E.BadTitles, "5 topics"):                        # five titles
+            R.Titles(self.path)
+        self.assertEqual(R.Titles(self.path, exploratory=True).kind["k"], 5)
+        with mock.patch.object(M, "TOPICS", 5):
+            R.Titles(self.path, 5)
+            self.clean["commit"] = "e" * 40
+            with self.assertRaisesRegex(E.BadTitles, "commit"):
+                R.Titles(self.path, 5)
+
+    def test_changes_reads_the_gates_weights(self):
+        E.save(self.path, self.titles, self.vectors, self.about)
+        t = R.Titles(self.path, 3, exploratory=True)
+        gate = {"kind": "gate", **t.kind, "topics_pass": True, "accepted_weights": {"size": 0.7, "topics": 0.3}}
+        path = self.dir / "gate.json"
+
+        def read(**change):
+            path.write_text(json.dumps({**gate, **change}))
+            return R.accepted(path, t)
+        self.assertEqual(read(), M.Weights(0.7, 0.3))
+        self.assertEqual(read(topics_pass=False, accepted_weights={"size": 1.0, "topics": 0.0}), M.Weights(1, 0))
+        for why, change in (("did not pass", {"topics_pass": False}), ("another k", {"k": 64}),
+                            ("exploratory", {"exploratory": False}), ("another centres", {"centres_sha256": "0"}),
+                            ("other vectors", {"titles": {**t.about, "vectors_sha256": "0"}})):
+            with self.assertRaisesRegex(E.BadTitles, why):
+                read(**change)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            R.main(["changes", str(self.path), "--exploratory"])                     # no gate, no weights
+
+    def test_e5_stays_on_the_cpu_and_offline(self):
+        """With stand-ins for the two libraries: what they are asked for."""
+        folder, seen = self.dir / E.REVISION, {}
+        folder.mkdir()
+        (folder / "model.safetensors").write_bytes(b"weights")
+
+        class Model:
+            where = "cpu"
+
+            def __init__(self, path, **how):
+                seen.update(path=path, how=how, env={k: os.environ.get(k) for k in (
+                    "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "CUDA_VISIBLE_DEVICES")})
+
+            def parameters(self):
+                return [types.SimpleNamespace(device=types.SimpleNamespace(type=self.where))]
+
+            def encode(self, texts, **how):
+                seen.update(texts=texts, encode=how)
+                return np.ones((len(texts), 2), dtype=np.float32)
+        hub = types.SimpleNamespace(snapshot_download=lambda name, **how: seen.update(name=name, hub=how) or str(folder))
+        with mock.patch.dict(sys.modules, huggingface_hub=hub,
+                             sentence_transformers=types.SimpleNamespace(SentenceTransformer=Model)), \
+                mock.patch.dict(os.environ):
+            _, about = E.e5(["Sound"], 8)
+            Model.where = "cuda"
+            with self.assertRaisesRegex(E.BadTitles, "cuda"):
+                E.e5(["Sound"], 8)
+            with mock.patch.object(E, "REVISION", "0" * 40), self.assertRaisesRegex(E.BadTitles, "pinned"):
+                E.e5(["Sound"], 8)
+        self.assertEqual((seen["name"], seen["texts"]), (E.MODEL, ["query: Sound"]))
+        self.assertTrue(seen["hub"]["local_files_only"])
+        self.assertEqual(seen["how"], {"device": "cpu", "trust_remote_code": False})
+        self.assertEqual((seen["encode"]["device"], seen["encode"]["normalize_embeddings"]), ("cpu", True))
+        self.assertEqual(seen["env"], {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "CUDA_VISIBLE_DEVICES": ""})
+        self.assertEqual((about["device"], list(about["files"])), ("cpu", ["model.safetensors"]))
 
 
 if __name__ == "__main__":
