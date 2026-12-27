@@ -23,6 +23,9 @@ ready, the GPU answers a big batch an estimated hundred times faster or more tha
 SWI-Prolog would by working each row out again, but preparing the kernel costs
 about as much as a million rows in Prolog.
 
+For a step-by-step explanation of the Prolog pairs, parent selection and GPU
+comparison, see [Finding the most specific parent](MOST_SPECIFIC_PARENT.md).
+
 ## The question
 
 A parent category with few children says more about them than one with many. So
