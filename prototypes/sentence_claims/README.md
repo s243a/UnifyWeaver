@@ -1,6 +1,6 @@
 # What a sentence claims
 
-**Scored once, on Dec 27, 2026, on sentence pairs the rules' author hadn't read. All three pass marks are met: 289 of 333 directions right, against 220 for the role check.** It's a result about short made-up sentences, not real text.
+**Scored once, on Dec 27, 2026, with rules frozen before their author saw a test pair. All three pass marks are met: 289 of 333 directions right, against 220 for the role check.** It's a result about short made-up sentences, not real text.
 
 "Alice said that the dog chased the cat" doesn't claim that the dog chased the cat. "The dog failed to catch the cat" claims that it didn't. The [role and voice scoring](../role_voice_scoring/README.md) found that about half of what the role check still gets wrong is of this sort. This step marks each event in a sentence:
 
@@ -18,7 +18,7 @@
 - **[`claims.pl`](claims.pl)** marks the events, from the outside in, and compares two sentences event by event. Prolog rules, nothing trained.
 - **[`claim_words.pl`](claim_words.pl)** says what outer words do: *noticed that* takes its clause as fact, *failed to* denies it, *forgot to* denies it and *did not forget to* claims it.
 
-**A word that isn't in the table claims nothing about its clause.** So a gap leaves the answer `open`. It never makes a conflict.
+**A word that isn't in the table claims nothing about its clause.** So a gap in the table by itself leads to `open`, not to a conflict. A wrong parse or another rule can still lead to a wrong answer.
 
 ```bash
 python3 read.py "Nobody noticed that the dog had left without eating."   # shows the marks
@@ -39,7 +39,7 @@ It doesn't know that *met* works both ways or that two people can't both be olde
 
 - **Claims against events: 61 fixed, 22 broken, so 39 more right.** The 95% range over families is 13 to 67.
 - **The gain is in knowing when a sentence doesn't settle something.** It is right on 144 of the 146 `open` directions. It is not better than events at finding a `yes` or a `no`: 71 and 74, against 73 and 76.
-- **It almost never says a wrong yes or no:** 4 times, against 61 for the role check. It says `open` when it doesn't know, so it misses more than the trained model does.
+- **It almost never says a wrong yes or no:** 4 times, against 61 for the role check. When it does say yes or no, it is right 145 of 149 times (97%), against 149 of 210 (71%) for events. The price is that it finds 145 of the 187 yes and no answers, against 149. The trained model finds 178.
 - **By kind,** the most is gained on *nobody, never, not true*, *wished or tried* and *settles the action*. On what "not" reaches it does no better than events, and worse than the trained model (10 against 16 of 18).
 - **Gemini gave the same answer on 351 of the 352 directions.** Leaving that one out, or using Gemini's answer, changes no count by more than one.
 
