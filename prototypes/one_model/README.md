@@ -68,12 +68,13 @@ For each verb: `loss = -log(strength of the right readings / strength of the lis
 - The list leaves out word uses with a share below 0.003 and readings with a strength below 0.001.
 - Only the word-use layer was fitted here, 7,690 numbers. BERT, the heads and the rules stayed as they were. When reading, the shares go to Prolog as plain numbers.
 - The answers are spaCy's: who did what to whom. No word's use is given.
+- The fixed discounts and caps that Prolog applied when it listed the readings stay fixed too. The strengths equal Prolog's at the start of training. They were not compared with a fresh search at each step.
 - Where no reading says the answer, all of them count as right. That is a weaker lesson: only that the word is a verb.
 - A subject that a clause borrows isn't checked in training, only its object.
 
 ```bash
-python rules_train.py run/rules_layer.pt practice.json practice.pt sentences.json sentences.pt ...     # about a minute
-python check_actions.py sentences.json out.json --layers run/rules_layer.pt run/rules_layer_told.pt
+python rules_train.py /tmp/rules_layer.pt practice.json practice.pt sentences.json sentences.pt ...     # about a minute
+python check_actions.py sentences.json out.json --layers /tmp/rules_layer.pt /tmp/rules_layer_told.pt      # or the pinned ones in run/
 python check_actions.py --score sentences.json out.json
 ```
 
@@ -90,6 +91,7 @@ One run on 1,468 new sentences after commit `877e1f678` (`run/test_rules_2.txt`)
 - **It gains in both columns over the layer it started from,** by 1.4 points of all actions and 3.3 points of those read. Part of the second gain is that it reads fewer.
 - **Against training on the tags, the gain over all actions is only 0.4 points.** What differs is that fewer of its readings have no counterpart in spaCy.
 - The second row is a layer *trained* on tags. It is not given any tag when it reads.
+- **These rows compare whole training recipes, not one loss with another.** Training through the rules starts from the layer as it was, keeps its normalization, uses L-BFGS and is pulled back to that start. Training on tags starts afresh, with its own normalization, AdamW and a pull to zero. A comparison with the same start and optimizer, on new articles, is still to do.
 - **By hand:** it changed 244 readings. Claude judged 80 without knowing which was which: after is better in 50, before in 15, and 15 are unclear (`run/hand_rules_2_80.json`). This is a look at the changed readings only, by the agent that built it. It isn't an accuracy, and nobody else has checked it.
 - *The committee plans the attack and cut the ropes*: *cut* went from mostly base form to 92% or more past form.
 - Pronouns didn't change: 116 of 122 (`run/test_pronouns_rules_layer.txt`).

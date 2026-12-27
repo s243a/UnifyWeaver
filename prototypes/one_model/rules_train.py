@@ -4,7 +4,7 @@
 """Train the word-use layer through the Prolog rules.
 
 python rules_train.py out.pt practice.json practice.pt sentences.json sentences.pt [more.json more.pt ...]
-(the .pt files are from ../clause_rules/bert_uses.py)
+(the .pt files are from ../clause_rules/bert_uses.py. Write out.pt outside run/, whose files are pinned by hash.)
 
 Prolog lists the readings of a sentence and the word uses that each one rests on, down to uses with a share of 0.003 and
 readings with a strength of 0.001. The list stays as it is during training. PyTorch works out the strengths again
