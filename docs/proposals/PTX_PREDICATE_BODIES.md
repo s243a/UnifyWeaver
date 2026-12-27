@@ -1810,7 +1810,9 @@ processes a kernel, every row checked). Median ms for the same 262,144 rows:
   chosen automatically **[dot]**. `RowPredicateOp(export,
   rows_per_launch=16384)` splits the batch itself; the default is one launch.
   Host passes and the in-kernel loop are split in the same way, launches of a
-  named method are not. The option has run on the CPU simulator only.
+  named method are not. On the GPU (abfb23e, Dec 27) all checks passed with it,
+  and it made the count, the sum and the filtered count of 262,144 rows 4.2,
+  5.8 and 5.3 times faster than one launch, as splitting by hand does.
 - **JIT level 1 is not a reliable remedy.** The sum and the filtered count
   (§10.9, §10.10) are about 6 times faster at level 1 in one launch of 262,144
   rows, and within 30% of the default level in 16 launches or with the cells

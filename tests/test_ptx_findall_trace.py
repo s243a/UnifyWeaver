@@ -294,6 +294,8 @@ class ReferenceTest(unittest.TestCase):
             old = {k: v for k, v in recs[0].items() if k != "schema"}
             out.write_text("\n".join([json.dumps(old)] + uncounted))
             self.assertEqual(report(out)[0], 0)
+            for schema in (None, 0, 1, 3, "2"):
+                bad.append(([json.dumps(dict(old, schema=schema))] + lines[1:], f"schema {schema!r}"))
             for text_lines, want in bad:
                 out.write_text("\n".join(text_lines))
                 code, text = report(out)

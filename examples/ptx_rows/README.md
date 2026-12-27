@@ -129,8 +129,9 @@ inside the kernel, with its size independent of the bound, is later work.
 
 One very large batch over a wide table can take several times longer than the
 same rows in smaller launches (note §10.8). `RowPredicateOp(export,
-rows_per_launch=16384)` splits the batch itself, with the same results. It is
-off by default.
+rows_per_launch=16384)` splits the batch itself, with the same results. On one
+wide table and one card that made 262,144 rows 4 to 6 times faster. It is off
+by default.
 
 ## Looped passes (note §8)
 

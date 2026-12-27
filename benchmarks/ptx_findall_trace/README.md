@@ -672,8 +672,8 @@ more in `spread:750`.
   layout, but it is not a reliable remedy across the layouts tested **[dot]**.
   It is one table on one card, so nothing is chosen automatically.
   `RowPredicateOp(export, rows_per_launch=16384)` splits a batch when asked
-  to. The runs above split it by hand, one op launch for each part. `split:N`
-  now goes through that option on the op's path; no GPU run has used it yet.
+  to. The runs above split it by hand, one op launch for each part; the next
+  one uses the option.
 
 ```bash
 T=benchmarks/ptx_findall_trace/batch_split.py; O=~/.cache/ptx_findall_trace
@@ -687,3 +687,41 @@ python3 $T report-counters $O/jit_counters
 The counters stage runs single launches only, so there are no counters for
 `split`. It leaves Nsight's reports (`*.ncu-rep`) next to the logs. They name
 the machine, so they are not committed.
+
+### Third run: the op splits the batch itself
+
+`split:N` on the op's path now goes through `rows_per_launch=N`, and the
+launches the op makes are counted (16 for each split batch, 1 for the others).
+The prepared kernel is still split by hand.
+
+**GPU run (abfb23e, same card and driver, Dec 27):** 0 wrong rows in 9
+processes. Median device ms over three processes, default JIT level, 262,144
+rows; the split takes launches of 16,384:
+
+| kernel | op, one launch | op, `rows_per_launch` | times faster | split by hand |
+|---|---:|---:|---:|---:|
+| `count` | 11.779 | 2.825 | 4.2 | 2.776 |
+| `sum` | 31.414 | 5.372 | 5.8 | 5.311 |
+| `scan` | 27.055 | 5.131 | 5.3 | 5.155 |
+
+On the host clock, submit to finish, the op is 4.4, 5.9 and 5.2 times faster.
+All tables: [SPLIT_OPTION_TABLES.md](results/SPLIT_OPTION_TABLES.md).
+
+The answers were checked separately, before the timing: 4 of 4 checks of the
+seams between launches (`examples/ptx_rows/gpu_check_rows_per_launch.py`) and
+all 31 row-kernel checks with launches of 97 rows (`gpu_check.py
+--rows-per-launch 97`). PyTorch's own detector found no host sync between the
+launches; it is a prototype and can miss some.
+
+- **The option costs about what splitting by hand does,** within 2% here.
+- **The default level has two speeds as well** (seen after the run): 2 of the
+  120 large `scan` launches took under half the median, the fastest 5.4 ms.
+  The second run had none in 120. None of the 360 split sequences took twice
+  the fastest of its kernel.
+- It is the same table and the same card as before, so the default stays one
+  launch.
+
+```bash
+python3 $T run --kernels count,sum,scan --sweep 262144 --split 16384 --keys 750 --out $O/split_option.jsonl
+python3 $T report $O/split_option.jsonl
+```

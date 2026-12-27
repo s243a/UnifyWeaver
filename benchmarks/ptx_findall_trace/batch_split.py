@@ -452,6 +452,8 @@ def run(args) -> int:
 def problems(head: Dict[str, Any], recs: Sequence[Dict[str, Any]]) -> List[str]:
     """Everything that makes a receipt incomplete."""
     out, conds = [], head["conditions"]
+    if head.get("schema", 2) != 2:
+        return [f"schema {head['schema']!r}: this report reads schema 2, or a header without one (from before the op could split)"]
     for n in head["kernels"]:
         for rep in range(head["repeats"]):
             got = [r for r in recs if r["kernel"] == n and r["repeat"] == rep]
@@ -467,7 +469,7 @@ def problems(head: Dict[str, Any], recs: Sequence[Dict[str, Any]]) -> List[str]:
                 for k in ("wrong", "op_wrong"):
                     if r[k].get(c) != 0:
                         out.append(f"{who}, {c}: {k} {r[k].get(c)}")
-                for k in ("launches", "op_launches")[:head.get("schema", 1)]:
+                for k in ("launches", "op_launches") if "schema" in head else ("launches",):
                     if r.get(k, {}).get(c) != want["launches"]:
                         out.append(f"{who}, {c}: {r.get(k, {}).get(c)} {k}, not {want['launches']}")
                 for k in ("kernel", "op", "wall"):
