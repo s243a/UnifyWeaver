@@ -262,5 +262,17 @@ facts.sentence[giant_cut.any(1)]                             # empty for "The gi
 
 **What the tests compare:** all the facts of all 12,787 parses of the test sentences above. For each K the reference rebuilds tree K and takes G1's facts for it, and all of a sentence's facts together must be what `parse_sentence/3` gives. Any one of 200-odd changes to the tables is noticed.
 
+**Times**, on four cores of a cloud Xeon at 2.3 GHz, without a GPU, from Python strings to the columns of every parse ([numbers](../../../examples/ptx_rows/results/grammar_facts_cloud_2026-12-27.json)). Medians of 7 in ms:
+
+| Sentences | Usual mix (4% have a parse) | Every sentence has a parse, 2 on average |
+|---:|---:|---:|
+| 1 | 1.0 | 1.0 |
+| 1,024 | 3.1 | 4.9 |
+| 16,384 | 20 | 34 |
+| 262,144 | 328 | 824 |
+
+- **Against SWI-Prolog:** `parse_sentence/3` takes 0.30 ms of one core for each of the 9,440 sentences in the last column, trees and facts included. At that rate 262,144 would take 79 s on one core, against 0.82 s here on four. The larger batches repeat the 9,440.
+- **For a single sentence Prolog is faster:** 0.3 against 1.0 ms.
+- **This is text to facts, not text to trees.** The columns hold the same information as G1's facts, but nothing here writes Prolog terms. It has not run on a GPU yet.
 
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.
