@@ -112,9 +112,12 @@ shape_text(F/N, T) :- format(atom(T), '~q', [F/N]).
 ptx_fold_program(P0, P, Taken) :-
     (   defines(P0, foldl/4)
     ->  P = P0, Taken = []
-    ;   findall(U, ( member(C, P0), clause_use(C, U) ), Us0),
+    ;   findall(S, ( member(C, P0), sub_term(FA, C), nonvar(FA), FA = findall(T, _, _),
+                     ptx_term_shape(T, S, _) ), Shapes0),
+        sort(Shapes0, Shapes),
+        findall(U, ( member(C, P0), clause_use(Shapes, C, U) ), Us0),
         sort(Us0, Us),
-        add_steps(Us, P0, [], Names, [], Added),
+        add_steps(Us, Shapes, P0, [], Names, [], Added),
         include(names_in(P0), Names, Taken),
         (   Added == [] -> P = P0 ; append(P0, Added, P) )
     ).
@@ -131,19 +134,19 @@ defines(P, N/A) :-
     ;   member((:- dynamic(Ds)), P), sub_term(X, Ds), X == N/A
     ), !.
 
-add_steps([], _, Names, Names, Added, Added).
-add_steps([use(Name/A, ES, AS)|Us], P0, Names0, Names, Added0, Added) :-
+add_steps([], _, _, Names, Names, Added, Added).
+add_steps([use(Name/A, ES, AS)|Us], Shapes, P0, Names0, Names, Added0, Added) :-
     step_name(Name/A, ES, AS, New),
     (   memberchk(New, Names0)
-    ->  add_steps(Us, P0, Names0, Names, Added0, Added)
+    ->  add_steps(Us, Shapes, P0, Names0, Names, Added0, Added)
     ;   functor(H, Name, A),
         findall(C, ( member(C1, P0), clause_head(C1, H1), subsumes_term(H, H1),
                      step_clause(C1, New, A, ES, AS, C) ), Cs),
         append(Added0, Cs, Added1),
         % A step may fold too, over lists of its own.
-        findall(U, ( member(C, Cs), clause_use(C, U) ), Us1),
+        findall(U, ( member(C, Cs), clause_use(Shapes, C, U) ), Us1),
         append(Us, Us1, Us2),
-        add_steps(Us2, P0, [New|Names0], Names, Added1, Added)
+        add_steps(Us2, Shapes, P0, [New|Names0], Names, Added1, Added)
     ).
 
 clause_head(C, H) :-
@@ -151,16 +154,24 @@ clause_head(C, H) :-
     ( C = (H0 :- _) -> H = H0 ; H = C ),
     callable(H).
 
-% clause_use(+Clause, -Use): a foldl/4 in the clause whose step has to be
-% rewritten. Its list's shape is that of the template of the findall/3 in
-% the same clause that builds it (the classifier refuses a second one).
-clause_use(C, use(Name/A, ES, AS)) :-
+% clause_use(+Shapes, +Clause, -Use): a foldl/4 in the clause whose step has
+% to be rewritten. Its list's shape is that of the template of the findall/3
+% in the same clause that builds it. A list that comes from a helper, or that
+% the clause's own predicate is given (§10.12), can have any shape that the
+% program builds (Shapes): only the call says which, and that may differ from
+% one call to the next. So there is a rewriting for each of them, and the call
+% picks one by its name. One that no call picks is never looked at, whether or
+% not the step could take its shape ([dot]).
+clause_use(Shapes, C, use(Name/A, ES, AS)) :-
     C = (_ :- B),
     sub_term(G, B), nonvar(G), G = foldl(S, L, A0, _),
     var(L), callable(S), S \= _:_,
-    sub_term(FA, B), nonvar(FA), FA = findall(T, _, L1), L1 == L,
-    ptx_term_shape(T, ES, _),
     ptx_term_shape(A0, AS, _),
+    (   findall(ES1, ( sub_term(FA, B), nonvar(FA), FA = findall(T, _, L1), L1 == L,
+                       ptx_term_shape(T, ES1, _) ), ESs), ESs \== []
+    ->  member(ES, ESs)
+    ;   member(ES, Shapes)
+    ),
     \+ ( ES == scalar, AS == scalar ),
     S =.. [Name|Extra], length(Extra, K), A is K + 3.
 

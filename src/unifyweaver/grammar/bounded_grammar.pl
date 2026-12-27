@@ -100,14 +100,16 @@ check_input(Input, Extra, Checked) :-
 %% read_input(+Input, -Read) is det.
 %  Read is tokens(Tokens), or stop(malformed, Detail).
 read_input(Input, Read) :-
-    (   \+ input_tokens(Input, _)
-    ->  Read = stop(malformed, input)
-    ;   input_tokens(Input, Tokens),
-        (   first_broken_token(Tokens, I)
+    (   input_tokens(Input, Tokens)
+    ->  (   given_tokens(Input),        % tokenize/2 makes no broken ones
+            first_broken_token(Tokens, I)
         ->  Read = stop(malformed, token(I))
         ;   Read = tokens(Tokens)
         )
+    ;   Read = stop(malformed, input)
     ), !.
+
+given_tokens(tokens(_)).
 
 input_tokens(Input, Tokens) :-
     nonvar(Input),

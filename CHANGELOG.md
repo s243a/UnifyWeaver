@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its clauses ran in parallel, and the cut stopped none of the others. A call
   now runs its clauses in order while a cut is still to come, in the clause
   itself or in one that called it.
+- **A cut after a call keeps the caller's other answers on the F# WAM
+  target.** Backtracking into a call that had returned did not bring back
+  its caller's cut barrier, and neither did the end of a `findall/3`, a
+  `catch/3` or a call such as `is_lax/2`. A later `!` then dropped choice
+  points of the callers, or kept its own. A cut inside the goal of a
+  `catch/3` did the same, and a clause that ended in `catch/3`
+  ended the whole query there.
 - **F# lowered functions (`emit_mode(functions)`) give every answer.** When
   a goal after a call failed, the call was not asked for its next answer,
   and reaching a second clause could crash; a predicate with a plain `!`
