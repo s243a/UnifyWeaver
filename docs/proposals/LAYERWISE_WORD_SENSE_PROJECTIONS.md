@@ -1,6 +1,6 @@
 # Layer-wise word–sense projections in frozen BERT
 
-**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run, the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) and it reproduces Part A's locked run v1; a development pilot has read all 13 layers on the old sentences; a development pool of 384 new sentences is written, 108 of its 128 families passed two blind reviews, and they have been run through BERT once, for development only; a first round of candidates for the locked test left three of the 16 words short, so there is no test set yet**
+**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run, the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) and it reproduces Part A's locked run v1; a development pilot has read all 13 layers on the old sentences; a development pool of 384 new sentences is written, 108 of its 128 families passed two blind reviews, and they have been run through BERT once, for development only; the locked test's 48 families are written, reviewed and picked, but its rules aren't locked and it hasn't run**
 
 **Question.** BERT turns a word into a different vector at every layer. Can one fixed dictionary of word–sense vectors, built from BERT's own word embeddings, be read from *every* hidden layer through a small projection per layer? If so, at what depth can we recover which word it is, which sense it has, and both together?
 
@@ -493,23 +493,21 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{e}\right)^2$$
 
 **Nothing is wasted.** After the pool has done its job, its families can be training and validation data for the locked run. Only the test families must be new.
 
-## D7. The locked test's candidates: first round
+## D7. The locked test's families
 
 **The rule, fixed before any review.** 112 new families, 7 per word. A family is eligible if it passes both blind reviews and keeps a clue under H1's masks. The first five eligible families of each word in a SHA-256 order make the 80. If any word has fewer than five, there is no set.
 
-**The result (Dec 27): no set** **[ours]**. 95 of 112 are eligible. *chilly* has 3, *icy* 4 and *green* 3, and the other 13 words have 5 to 7. Both readers found the intended sense in all 224 sense sentences. The losses are mostly Gemini calling a sentence awkward: *chilly* or *icy* for an unfriendly place, and "was green" for nauseous. The [code draft](https://github.com/s243a/UnifyWeaver/pull/4606) keeps every dropped family with its reason. No BERT model under test has seen any of these sentences.
+**The result (Dec 27): three words fell short** **[ours]**. 95 of 112 are eligible. *chilly* has 3, *icy* 4 and *green* 3, and the other 13 words have 5 to 7. Both readers found the intended sense in all 224 sense sentences. The losses are mostly Gemini calling a sentence awkward: *chilly* or *icy* for an unfriendly place, and "was green" for nauseous. The [code draft](https://github.com/s243a/UnifyWeaver/pull/4606) keeps every dropped family with its reason. No BERT model under test has seen any of these sentences.
 
-**Proposed amendment: one top-up round** (dot agrees; not started; John's to approve before anything is written).
+**The amendment: 48 families, three per word** (John, Dec 27). A single top-up round of 30 new candidates was proposed and dot agreed with it. John chose the smaller set, which the 95 already cover. The change came after both reviews and before any BERT model under test had seen a sentence.
 
-- Ten new candidate families for each of the three short words, in fresh scenes. The number is fixed now. At the first round's pass rate of 3 in 7, five candidates would give two more only about 71% of the time and ten about 97%, if families pass independently **[math]**. From counts this small, that is a reason for ten and not a forecast.
-- The same writing rules, masks and two blind reviews. The repair allowance is the first round's: at most two repair rounds during Claude's review and none after Gemini's.
-- Eligible families keep their place and order. New ones fill only the 2, 1 and 2 empty places, in a SHA-256 order of their own.
-- If a word is still short, it comes back to John. There is no third round, and the sample isn't quietly made smaller.
-- For the record: 15 rough drafts for these words were made in the minutes before this rule was agreed. They are discarded, and neither their sentences nor their scenes or templates will be used.
+- **Main set:** the first three eligible families of each word, in the SHA-256 order fixed before the reviews. H1 is tested on these 48 alone, with every word weighing the same.
+- **Held:** the other 47 eligible families. No BERT model reads them in any part of this test: no states, training, epoch picking or report. The run's manifest must refuse them. They can serve a later test with its own approval, and they can't rescue H1.
+- **Awkward:** the 14 families that failed for reading awkwardly and for nothing else. John wants to see how BERT does on such sentences. That is a side look with no claim: it is small, and half of it is *chilly* and *icy*. The same fitted models and mask rules, with counts for word, sense and both by word and condition, beside the main families of the same seven words. The sentences that were really flagged are shown apart from their partners. No interval, test or tuning, in a file of its own. Awkwardness wasn't assigned at random, so a difference wouldn't show that it is the cause.
+- **What it costs.** At the pool's spread, 48 families find a true gain of 0.02 about 70% to 74% of the time, 80 would about 89% to 92% **[math]** (normal approximation, with the pool's SD of 0.053 and its upper end of 0.056). For a gain of 0.05 it is above 90% even at the floor of 0.1. All of these are for the partly masked half of H1. So a miss on this test would not show that there is no small gain.
+- For the record: 15 rough drafts for the top-up were made in the minutes before its rule was agreed. They are discarded.
 
 **What this does to the claim.** Families are dropped for how they read and for their clue marks, never for a score from BERT or from H1. The test then speaks for sentences that two readers find natural and whose clues survive the masks, and not for every use of these words.
-
-**The alternative** is 3 families for each word, 48 in all, which the 95 already cover. That is above the minimum of 42, but weaker for a gain as small as the pool's.
 
 ---
 
@@ -528,7 +526,7 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{e}\right)^2$$
 5. New sentences, in three parts:
    - **5a, done.** The pool is written, reviewed twice and frozen: 108 families, 324 sentences. No BERT.
    - **5b, done.** The pool went through BERT once on John's PC on Dec 26, on his word, with δ = 0.05. It gives a size of 42 families (D6) and no evidence for any hypothesis.
-   - **5c, first round done, three words short (D7).** Write and review the fresh test families, then freeze and lock the rules, including δ and the sample size.
+   - **5c, sentences done (D7).** 48 fresh test families are fixed. Still to do: write and lock the rules and code of the run, including δ and the sample size.
 6. One export of all 13 layers, the fits and the locked test.
 
 **Cost.** One sentence variant takes about 40 KB for 13 layers. BERT is frozen, so each distinct masked sentence is run once and stored. The model download is blocked in the cloud sessions, so steps 2, 4 and 6 run on John's PC.
@@ -537,7 +535,7 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{e}\right)^2$$
 
 **What is John's to decide**
 
-1. **The one top-up round (D7):** 30 new candidate families for *chilly*, *icy* and *green*, or 48 families from the ones that already pass. Neither needs BERT.
-2. Later, on their own yes: locking the rules, and the locked run on his PC.
+1. **Writing and locking the rules and code of the locked run.** No BERT.
+2. Later, on its own yes: the locked run on his PC.
 
-**Decided:** δ = 0.05 (John, Dec 25), before the pool's scores existed. 80 families, 5 per word (John, Dec 26), before any test sentence existed.
+**Decided:** δ = 0.05 (John, Dec 25), before the pool's scores existed. 80 families, 5 per word (John, Dec 26), before any test sentence existed, then 48, 3 per word (John, Dec 27), after the reviews and before any BERT run (D7).
