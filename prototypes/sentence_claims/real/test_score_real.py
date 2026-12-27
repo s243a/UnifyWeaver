@@ -45,7 +45,7 @@ assert [m[0] for m in s.marks({'scope': thin, 'ordinary': thin})][1:] == ['incon
 
 real = [json.loads(line) for line in s.lines_of('statements.jsonl')]
 s.check_draw(real)
-assert sum(r['statement'] == '=' for r in real) == 14
+assert sum(r['statement'] == '=' for r in real) == 17
 assert refused(lambda d: d[0].update(type='denied' if d[0]['type'] != 'denied' else 'plain'))
 assert refused(lambda d: d[0].update(sent_id=d[3]['sent_id']))
 assert refused(lambda d: d[0].update(sentence_sha='0' * 16))

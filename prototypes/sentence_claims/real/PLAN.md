@@ -7,7 +7,7 @@ Written Dec 27, 2026, before any statement was written or scored. dot checked it
 ## Sentences
 
 - **Source:** the [GUM corpus](https://github.com/amir-zeldes/gum) at `1d999e5a0327`: Wikinews news and interviews, academic articles, and OpenStax textbooks, 73 documents.
-- **The sentences stay out of this repository.** Wikinews is CC BY 2.5, but several OpenStax books now say CC BY-NC-SA, and I couldn't confirm the licence of every article. So the files here hold each sentence's GUM id, address and digest, and the scorer reads the text from a copy of GUM. The statements reuse the sentences' words. 14 of the 420 came out the same as their sentence, which is then short and plain. They are written `=` here. (Corrected after the statements were written. The first version of this plan called every source CC BY and kept the text. Which sentences were drawn didn't change.)
+- **The sentences stay out of this repository.** Wikinews is CC BY 2.5, but several OpenStax books now say CC BY-NC-SA, and I couldn't confirm the licence of every article. So the files here hold each sentence's GUM id, address and digest, and the scorer reads the text from a copy of GUM. The statements reuse the sentences' words. 17 of the 420 have the same words as their sentence, which is then short and plain. They are written `=` here, and `changes` gives the case or punctuation that differs in 3 of them. (Corrected after the statements were written. The first version of this plan called every source CC BY and kept the text. Which sentences were drawn didn't change.)
 - **Drawn by a script, `draw.py`, with a fixed seed.** A sentence can be drawn if GUM's annotators marked it as a statement, it ends in a full stop and it has 6 to 40 words. That leaves 1,881. No one picks by reading.
 - **Two samples, reported apart.**
   - *Ordinary:* 60 sentences, one per document. One verb in each is picked at random.
@@ -50,7 +50,7 @@ Marks 2 and 3 are about the counts seen, not a guarantee, so their ranges and to
 
 On the made-up pairs the same three numbers were 4 against 61, 97%, and 97% (145 of 149).
 
-Also reported, for each sample and kind: answers right, share of yes and no answers found, how often each arm answers at all, fixed and broken against events, and a hand-sorted list of the misses. As a second look: the same counts with only the answers all three readers agreed on, with two-of-three answers for the ones left out, with Gemini's answers alone, and without the 14 statements that are the same as their sentence.
+Also reported, for each sample and kind: answers right, share of yes and no answers found, how often each arm answers at all, fixed and broken against events, and a hand-sorted list of the misses. As a second look: the same counts with only the answers all three readers agreed on, with two-of-three answers for the ones left out, with Gemini's answers alone, and without the 17 statements that have the same words as their sentence.
 
 **Why 140 sentences.** In a rough simulation with events wrong on a fifth of the scope questions, all three marks are met 96 times in 100 if claims' yes and no answers are really right 95% of the time, 70 in 100 at 93%, and 12 in 100 at 89%. So a pass means clearly good, and a narrow fail on mark 2 can be chance. More sentences would mostly add reading for John.
 

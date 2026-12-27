@@ -102,9 +102,11 @@ def load(gum):
     for r in rows:
         r |= given[r['id']] | {'sentence': text[r['sent_id']]}
         assert hashlib.sha256(r['sentence'].encode()).hexdigest()[:16] == r['sentence_sha']
-        r['identical'] = r['statement'] == '='  # the statement is the sentence itself
+        r['identical'] = r['statement'] == '='  # the sentence itself, but for case or marks
         if r['identical']:
             r['statement'] = r['sentence']
+            for old, new in r.get('changes', []):
+                r['statement'] = r['statement'].replace(old, new)
         three = [r[k] for k in READERS]
         assert set(three) <= allowed and r['john'] in allowed | {'', 'left out'}
         r['agreed'] = len(set(three)) == 1
