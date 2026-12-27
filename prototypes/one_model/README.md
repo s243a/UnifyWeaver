@@ -14,6 +14,7 @@ export BERT_DIR=... WNDB=...                     # see ../attention_links and ..
 python reader.py "Maria thanked the driver because he had waited. The company sold the old plant after it lost money for years."
 python check_pronouns.py RELEVER_DIR pronouns.json
 python check_actions.py sentences.json out.json && python check_actions.py --score sentences.json out.json
+python time_reader.py out.json                   # how long each step takes, and the GPU memory
 python -m pytest                                 # test_table.py and test_rule_loss.py also run in CI
 ```
 
@@ -55,6 +56,45 @@ So one pass of BERT is nearly as good. A paragraph of three sentences takes abou
 - **Prolog runs outside PyTorch,** as a separate program that lists the readings. PyTorch works out their strength again (next section), so training passes through what the rules found but can't make them find something new.
 - The table holds the strongest readings only, so a wrong reading can't be recovered by a vote.
 - *The Oslo Metro is a rapid transit system serving Oslo* gives *Metro is Oslo*: *serving* is read as part of the noun phrase.
+
+## Speed and memory (`time_reader.py`)
+
+A timing experiment on made-up texts: 64 paragraphs (256 sentences, 5,264 words, `timing_texts.json`). It says nothing about accuracy and isn't a general speedup.
+
+One run on John's GTX 1660 SUPER (6 GB) and i7-10700KF, 4 CPU threads, at commit `84161e5c9` (`run/gpu_timing.json` is the printed summary, with the hash of the full file). Seconds for all 64 paragraphs, median of 3 trials on the CPU and 7 on the GPU:
+
+| | 1 at a time | 8 | 32 |
+|---|---:|---:|---:|
+| CPU | 4.89 | 3.94 | 4.54 |
+| GPU | 1.17 | 1.01 | 1.00 |
+| GPU, half precision | 3.92 | 2.89 | 2.83 |
+
+- **Every trial with timed steps read the same** as the CPU, one paragraph at a time, half precision included. The whole-call times above come from separate calls of the same reader, whose answers aren't kept.
+- **At 8 paragraphs at a time the GPU was 3.9 times as fast** as this CPU: about 250 sentences a second.
+- **Where that 1.01 s goes, roughly:** BERT 0.54, word pieces to words 0.19, Prolog 0.17 (17%), everything else 0.11. The steps are timed apart, so they don't add up exactly. If Prolog took no time, reading would be about 1.2 times as fast. Prolog runs as four processes side by side, and just starting and stopping one takes about 0.07 s, so part of its share isn't the rules at all.
+- **Half precision was 2.9 times slower** on this card, nearly all of it in BERT. The cause wasn't looked for. It does use less memory.
+- **Memory for reading** 8 at a time: 516 MiB allocated at the peak, 288 at half precision.
+- **Training steps:** every size that was tried fits. The loss is made up and Prolog isn't in these steps. With AdamW on all of BERT:
+
+| Paragraphs | Seconds | Peak allocated, MiB | Peak reserved, MiB | Free on the card afterwards, MiB |
+|---|---:|---:|---:|---:|
+| 8 | 0.27 | 2,213 | 2,502 | 2,604 |
+| 16 | 0.51 | 2,816 | 3,130 | 1,976 |
+| 32 | 1.16 | 3,963 | 4,412 | 229 |
+| 1 of 425 words | 0.41 | 2,496 | 2,526 | 2,580 |
+
+So 32 leaves little room on this PC. The largest batch that fits wasn't looked for.
+
+What it measures:
+
+- **Reading,** 1, 8 and 32 paragraphs at a time, on the CPU, the GPU and the GPU at half precision. Each step is timed apart, waiting for the GPU after each, and the whole call is timed again with one wait at the end. Every trial's actions and pronouns are compared with the CPU's, one paragraph at a time. A difference at half precision is a result to report. At full precision a number that isn't finite stops the run.
+- **Training steps,** 1 to 32 paragraphs and one text of 425 words, with a made-up loss: once forward and backward only, and once in training mode with an AdamW step on all of BERT, which needs more memory. The rate is 0, so BERT doesn't change.
+- **Memory:** what PyTorch uses and what it holds, before and at the peak, and what the driver says is free. PyTorch may take what is free at the start less 300 MiB. That limits PyTorch's own store, not everything on the card, and WSL may still page.
+- **What runs where:** BERT and the step from word pieces to words are on the GPU. Prolog, the small word-use layer and the votes are on the CPU.
+- **Left out:** cutting the text into words and looking up their uses. They are prepared in the file, so the machine needs neither spaCy nor WordNet.
+- The made-up sentences are a little easier for Prolog than Wikipedia's: 0.7 ms each against 0.9 ms.
+
+For three short sentences Prolog is about half, because one word through it already takes 0.06 s.
 
 ## Training through the rules (`rules_train.py`, `rule_loss.py`)
 

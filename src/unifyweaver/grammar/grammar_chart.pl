@@ -21,7 +21,10 @@
 :- module(grammar_chart, [
     grammar_chart_lower/2,      % grammar_chart_lower(+Options, -Export)
     grammar_chart_encode/3,     % grammar_chart_encode(+Inputs, +Options, -Codes)
-    grammar_chart_decode/4      % grammar_chart_decode(+Inputs, +Options, +Rows, -Results)
+    grammar_chart_decode/4,     % grammar_chart_decode(+Inputs, +Options, +Rows, -Results)
+    with_grammar/2,             % with_grammar(+Options, :Goal)
+    word_rows/2,                % word_rows(+Options, -Rows)
+    decoded_trees/3             % decoded_trees(+Input, +Rows, -Trees)
 ]).
 
 :- use_module(library(lists)).
@@ -116,6 +119,7 @@ load_settings(Options) :-
     assertz(setting(max_parses, P)),
     assertz(setting(max_rank, R)),
     assertz(setting(parse, Parse)),
+    assertz(setting(options, Options)),
     default_word_capacity(C0), option(word_capacity(Capacity), Options, C0),
     assertz(setting(word_capacity, Capacity)).
 
@@ -778,7 +782,7 @@ export(Outputs, WordWires, Words, WordCount, Export) :-
     WordFrom = 3,
     findall(P, ( member(P, HeadInputs), P >= WordFrom ), IdInputs),
     append(OutWires, [bad], KernelOutputs),
-    findall([W, Id], member(W-Id, Words), WordList),
+    findall([Text, Id], ( member(W-Id, Words), atom_string(W, Text) ), WordList),
     findall([Text, Code], ( status_code(S, Code), format(string(Text), "~w", [S]) ), Statuses),
     setting(max_words, L), setting(max_parses, Cap), setting(max_rank, MaxRank),
     chart_size(Size),
@@ -913,6 +917,18 @@ decode_input(Lexicon, Extra, Input, Rows, Result) :-
             Result = result(Status, Detail, counts(Found, Derivations), Parses)
         )
     ).
+
+%% decoded_trees(+Input, +Rows, -Trees) is det.
+%  The tree of each answer, in the order of K. Call it inside with_grammar/2.
+decoded_trees(Input, Rows, Trees) :-
+    read_input(Input, Read),
+    setting(options, Options),
+    word_rows(Options, Rows0),
+    Lexicon =.. [rows | Rows0],
+    findall(Tree,
+            ( Read = tokens(Tokens), member(Row, Rows), split_answer(Row, _, Parse),
+              Parse \= [0 | _], decode_tree(Lexicon, Tokens, Parse, Tree) ),
+            Trees).
 
 split_answer([Code, Position, Found, Derivations, Refused | Parse],
              [Code, Position, Found, Derivations, Refused], Parse).
