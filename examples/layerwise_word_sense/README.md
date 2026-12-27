@@ -1,4 +1,4 @@
-# Layer-wise word–sense projections (steps 2 to 5b)
+# Layer-wise word–sense projections (steps 2 to 5c)
 
 Code for [the layer-wise projection design](https://github.com/s243a/UnifyWeaver/pull/4605)
 (`docs/proposals/LAYERWISE_WORD_SENSE_PROJECTIONS.md`, draft #4605): read which word, which
@@ -9,8 +9,9 @@ shared dictionary.
 table. Step 3, the code, is tested on made-up data and a tiny random BERT. Step 4, the repeat of
 locked run v1 on its stored last-layer states, **reproduced the whole receipt**. A development
 pilot has read all 13 layers on the finished sentences. Step 5, the development pool of new sentences,
-is written, frozen after two blind reviews and run once. It sizes the locked test. There is no locked
-rule yet, so nothing here tests a hypothesis.
+is written, frozen after two blind reviews and run once. It sizes the locked test. The first round of
+the locked test's candidate sentences is written and reviewed, and three words fell short, so there is no
+test set and no locked rule yet. Nothing here tests a hypothesis.
 
 ## Files
 
@@ -295,6 +296,31 @@ back as float64, and BERT's masked-word head holds float32. The receipt names th
 **Rehearsals.** On made-up states with known answers, all 35 fits and the report ran. Sense is exactly one half at layer 0 and on identical pairs, and rises
 with the strength built into the made-up layers. The full run also went through the real exporter with a random tiny BERT. Neither says anything about BERT.
 At real size (13 × 768) one epoch takes about 1 second here, so 35 fits take about 10 hours at 1,000 epochs each. Finished fits are kept, so the run can be interrupted.
+
+## Candidates for the locked test (`locked_pool.py`, step 5c, first round: no set)
+
+John chose 80 families, 5 for each word. 112 were written, 7 per word, under the pool's rules, plus one: no sentence or
+scene of the pool, of Part A or of the visible-word test comes back. **No model has seen them.** Before any review, `locked_pool.py` fixed how the
+80 are picked: the first five eligible families of each word in a SHA-256 order, and **no set at all if a word has fewer than five**.
+
+**Result (Dec 27, `results/locked_pool_freeze_v1.json`): the rule stopped it.**
+
+- **95 of 112 families pass both blind reviews.** Claude's passes 110 after two repair rounds, Gemini's passes 97. No family fails both.
+- **Three words are short:** *chilly* has 3, *icy* 4 and *green* 3. The other 13 words have 5 to 7.
+- **Why:** Gemini reads the intended sense in all 224 sense sentences, as Claude does, but finds 14 of them awkward. Seven use *chilly* or *icy* for an
+  unfriendly place ("the hall was icy"), and three use "was green" for nauseous, where it expects "looked" or "turned".
+- The two agree on 517 of 552 clue items. On 112 masked sentences both get 88 of 88 right with a marked clue left. Without one, Claude gets 20 of 24 and Gemini 20 of 24, with one wrong answer in all.
+- **Masks:** all 112 keep a clue in C3, C4 and C5 at 15%. 61% of C3 masks cut a word, so C3 and C4 stay separate.
+- The dropped families and the reasons stay in the file. None is repaired or comes back.
+
+**Proposed: one top-up round, not started.** It changes the construction rule after a failed first round, so it needs John's yes before a sentence is written. dot agrees with it.
+
+1. Ten new candidate families for each of the three short words, in scenes used nowhere before.
+2. The same writing rules, masks, two blind reviews and repair allowance.
+3. Families that already pass keep their place and their order. New ones fill only the empty places (*chilly* 2, *icy* 1, *green* 2), in a SHA-256 order of their own, fixed beforehand.
+4. If a word is still short, it stops and goes back to John. There is no third round.
+
+The choice so far rests on the reviews and the clue marks alone, never on BERT or on H1's scores. It does narrow what the test speaks for: sentences that two readers find natural, with clues that survive the masks.
 
 ## Running
 

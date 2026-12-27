@@ -85,7 +85,11 @@ class Reviews(unittest.TestCase):
         want = json.loads((HERE / "results" / "locked_pool_freeze_v1.json").read_text())
         got = json.loads(json.dumps(L.freeze(R.REVIEWERS, F)))
         self.assertEqual(got, want)
-        self.assertTrue(want["go_on"])
+
+    def test_the_first_round_left_three_words_short_and_chose_nothing(self):
+        want = json.loads((HERE / "results" / "locked_pool_freeze_v1.json").read_text())
+        self.assertEqual((want["eligible"], want["go_on"], want["chosen"]), (95, False, []))
+        self.assertEqual(want["short"], {"chilly": 3, "icy": 4, "green": 3})
 
     def test_sheets_are_written_for_every_kind(self):
         with tempfile.TemporaryDirectory() as d:
