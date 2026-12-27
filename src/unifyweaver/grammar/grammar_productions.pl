@@ -36,6 +36,8 @@
     child_refs/4,               % child_refs(+Mode, +NT, +Clause, -Refs)
     child_offsets/4,            % child_offsets(+NT, +Clause, -Offsets, -Width)
     part_width/2,               % part_width(+Part, -Width)
+    nested_part/2,              % nested_part(+NT, +Part)
+    has_nested_parts/0,
     parts/2,                    % parts(+Items, -Parts)
     keys_of/2,                  % keys_of(+Ref, -Keys)
     key_values/4,               % key_values(+Mode, +Ref, +Universe, -Sets)
@@ -62,7 +64,9 @@
     shown/3,            % (NT, ArgNumber, yes|no): does the root's tree show it?
     values_memo/3,
     width_memo/2,
-    offsets_memo/4.
+    offsets_memo/4,
+    ring_memo/2,        % (NT, NTs that hold it and that it holds)
+    assumed/2.          % (NT, Universe): simple_ref/2 is at work on it
 
 refuse(What) :-
     throw(error(domain_error(chart_grammar, What), _)).
@@ -70,7 +74,8 @@ refuse(What) :-
 clear_productions :-
     maplist(retractall, [rules_module(_), clause_rule(_, _, _, _), shape(_, _), demand(_, _, _),
                          answer(_, _), prod(_, _, _, _), shown(_, _, _),
-                         values_memo(_, _, _), width_memo(_, _), offsets_memo(_, _, _, _)]).
+                         values_memo(_, _, _), width_memo(_, _), offsets_memo(_, _, _, _),
+                         assumed(_, _), ring_memo(_, _)]).
 
 %% load_productions(+Module, +Shapes, +Root) is det.
 %  Module:grammar_rule/1 gives the (Head --> Body) terms, and tests such as
@@ -360,8 +365,16 @@ shown_parts_agree(X, Goal, Head) :-
     pick_args(Ks, Goal, Args),
     pick_args(Ks, Head, Args).
 
+% Nested phrases of all kinds would share one set of places, and only the order
+% of the words tells them apart. So there may be one kind.
+check_one_kind_of_nesting :-
+    findall(Ring, ( clause_rule(X, _, _, _), ring(X, Ring) ), Rings0),
+    sort(Rings0, Rings),
+    ( Rings = [_, _ | _] -> refuse(recursive_tree(Rings)) ; true ).
+
 % A tree must fix the clause that built it, and which words each part covers.
 check_trees_tell_apart(Root) :-
+    check_one_kind_of_nesting,
     forall(( each_shown(X), clause_rule(X, C1, H1, _), clause_rule(X, C2, H2, _), C1 < C2 ),
            ( copy_term(H1, A), copy_term(H2, B),
              (   shown(X, K, yes), arg(K, A, T1), arg(K, B, T2), \+ T1 = T2 -> true
@@ -395,6 +408,8 @@ layout(X, C, Layout) :-
 
 part_layouts([], [], []).
 part_layouts([_ | Parts], [hidden | Offsets], Layout) :- !,
+    part_layouts(Parts, Offsets, Layout).
+part_layouts([_ | Parts], [nested | Offsets], Layout) :- !,
     part_layouts(Parts, Offsets, Layout).
 part_layouts([Part | Parts], [Offset | Offsets], Layout) :-
     (   Part = leaf(_, _, Class0) -> copy_term(Class0, Class), Mine = [0-Class]
@@ -446,10 +461,48 @@ shown_flags([A | As], Vs, [Flag | Flags]) :-
     ( var(A), holds(Vs, A) -> Flag = y ; Flag = n ),
     shown_flags(As, Vs, Flags).
 
+%% nested_part(+NT, +Part) is semidet.
+%  The part is a phrase of a kind that the rule itself stands in, such as the
+%  noun phrase in a relative clause. Of the kinds that hold each other in
+%  turn, the one that is entered from outside counts: a noun phrase holds a
+%  clause, and only the noun phrase in that clause is nested.
+nested_part(X, child(Y, _)) :-
+    ring(Y, Ring), memberchk(X, Ring),
+    once(( clause_rule(Z, _, _, Items), \+ memberchk(Z, Ring), member(child(Y, _), Items) )).
+
+% The kinds of phrase that Y holds and that hold Y, Y among them. It fails if
+% there are none.
+ring(Y, Ring) :-
+    (   ring_memo(Y, Ring0) -> true
+    ;   ( shows_tree(Y) -> findall(Z, ( reaches(Y, Z), reaches(Z, Y) ), Zs), sort(Zs, Ring0) ; Ring0 = [] ),
+        assertz(ring_memo(Y, Ring0))
+    ),
+    Ring0 \== [], Ring = Ring0.
+
+reaches(X, Y) :-
+    grow_reach([X], [], Found), member(Y, Found).
+
+grow_reach([], Found, Found).
+grow_reach([X | Xs], Found0, Found) :-
+    findall(Y, ( clause_rule(X, _, _, Items), member(child(Y, _), Items), \+ memberchk(Y, Found0) ), Ys0),
+    sort(Ys0, Ys),
+    append(Found0, Ys, Found1),
+    append(Xs, Ys, Todo),
+    grow_reach(Todo, Found1, Found).
+
+has_nested_parts :-
+    clause_rule(X, _, _, Items), member(Item, Items), nested_part(X, Item), !.
+
 %% child_offsets(+NT, +Clause, -Offsets, -Width) is det.
 %  A number for every place in the tree where a word can go. Offsets has one
 %  entry per part of the body: `hidden`, or where the part's numbers start.
 %  Places are numbered in the order in which the tree lists them.
+%
+%  A phrase inside a phrase of its own kind is `nested`. A tree with those has
+%  no end of places, so all nested phrases use the same numbers, and the order
+%  of the words says which phrase is which. For that, each clause of such a
+%  rule has numbers of its own: the first word of the phrase then names the
+%  clause, and with it all that follows.
 child_offsets(X, C, Offsets, Width) :-
     (   offsets_memo(X, C, Offsets0, Width0) -> true
     ;   find_child_offsets(X, C, Offsets0, Width0),
@@ -465,9 +518,17 @@ find_child_offsets(X, C, Offsets, Width) :-
     findall(At-N, ( nth1(N, Parts, Part), tree_place(Part, Vs, At) ), Places0),
     keysort(Places0, Places),
     pairs_values(Places, Order),
-    findall(W, ( member(N, Order), nth1(N, Parts, P), part_width(P, W) ), Widths),
-    starts(Order, Widths, 0, Width, Starts),
-    findall(O, ( nth1(N, Parts, _), ( memberchk(N-O0, Starts) -> O = O0 ; O = hidden ) ), Offsets).
+    findall(W, ( member(N, Order), nth1(N, Parts, P),
+                 ( nested_part(X, P) -> W = 0 ; part_width(P, W) ) ), Widths),
+    (   C > 1, ring(X, _)
+    ->  Before is C - 1, child_offsets(X, Before, _, From)
+    ;   From = 0
+    ),
+    starts(Order, Widths, From, Width, Starts),
+    findall(O, ( nth1(N, Parts, P),
+                 (   \+ memberchk(N-_, Starts) -> O = hidden
+                 ;   nested_part(X, P) -> O = nested
+                 ;   memberchk(N-O, Starts) ) ), Offsets).
 
 starts([], [], Width, Width, []).
 starts([N | Ns], [W | Ws], From, Width, [N-From | Starts]) :-
@@ -514,12 +575,23 @@ key_values(tree, word(How), U, Sets) :- !,
                  sort(Ks, K1), nonempty_subset(K1, S) ), Sets0),
     sort(Sets0, Sets).
 key_values(tree, nt(X), U, Sets) :-
-    (   values_memo(X, U, Sets0) -> ( Sets0 == busy -> refuse(recursive_tree(X)) ; Sets = Sets0 )
-    ;   assertz(values_memo(X, U, busy)),
-        findall(R, ( clause_rule(X, C, _, _), clause_value(tree, X, C, U, R, _) ), Rs),
-        sort(Rs, Sets),
-        retract(values_memo(X, U, busy)),
+    (   values_memo(X, U, Sets0) -> ( Sets0 = busy(Sets1) -> Sets = Sets1 ; Sets = Sets0 )
+    ;   grow_key_values(X, U, [], Sets),
         assertz(values_memo(X, U, Sets))
+    ).
+
+% For a phrase that can hold another of its kind: what is known so far stands
+% in for the inner one, until nothing new comes out.
+grow_key_values(X, U, Known, Sets) :-
+    ( ring(X, Ring) -> true ; Ring = [X] ),
+    forall(( member(Y, Ring), values_memo(Y, V, Old), Old \= busy(_) ), retract(values_memo(Y, V, Old))),
+    setup_call_cleanup(
+        assertz(values_memo(X, U, busy(Known))),
+        findall(R, ( clause_rule(X, C, _, _), clause_value(tree, X, C, U, R, _) ), Rs),
+        retract(values_memo(X, U, busy(Known)))),
+    sort(Rs, Found),
+    (   ( Found == Known ; Ring = [X], \+ ring(X, _) ) -> Sets = Found
+    ;   grow_key_values(X, U, Found, Sets)
     ).
 
 nonempty_subset(Set, Sub) :- sub(Set, Sub), Sub \== [].
@@ -574,6 +646,11 @@ simple_ref(nt(X), U) :-
     simple_children(X, U).
 
 simple_children(X, U) :-
+    assumed(X, U), !.
+simple_children(X, U) :-
+    setup_call_cleanup(assertz(assumed(X, U)), simple_children_(X, U), retract(assumed(X, U))).
+
+simple_children_(X, U) :-
     forall(( clause_rule(X, C, _, _), child_universes(X, C, U, Us) ),
            ( child_refs(tree, X, C, Refs), maplist(simple_ref, Refs, Us) )).
 
