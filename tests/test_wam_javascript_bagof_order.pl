@@ -30,6 +30,9 @@
 :- dynamic user:bo_item/1.
 :- dynamic user:bo_q/2.
 :- dynamic user:bo_cnt/2.
+:- dynamic user:bo_nf/2.
+:- dynamic user:bo_fn/2.
+:- dynamic user:bo_repw/2.
 :- dynamic user:bo_print_num_bag/0.
 :- dynamic user:bo_print_num_set/0.
 :- dynamic user:bo_print_age_bag/0.
@@ -52,11 +55,23 @@
 :- dynamic user:bo_print_nest_set/0.
 :- dynamic user:bo_print_find_first/0.
 :- dynamic user:bo_print_count_bag/0.
+:- dynamic user:bo_print_nf_bag/0.
+:- dynamic user:bo_print_fn_bag/0.
+:- dynamic user:bo_print_nf_set/0.
+:- dynamic user:bo_print_fn_set/0.
+:- dynamic user:bo_print_setof_int_float/0.
+:- dynamic user:bo_print_bagof_int_float/0.
+:- dynamic user:bo_print_repw_bag/0.
+:- dynamic user:bo_print_repw_set/0.
+:- dynamic user:bo_print_caret_bag/0.
+:- dynamic user:bo_print_caret_set/0.
+:- dynamic user:bo_type_tag/2.
+:- dynamic user:bo_write_typed/1.
 
 order_preds([
     user:bo_n/2, user:bo_age/2, user:bo_w/2, user:bo_c/2, user:bo_p/3,
     user:bo_t/4, user:bo_u/2, user:bo_m/2, user:bo_rep/2, user:bo_item/1, user:bo_q/2,
-    user:bo_cnt/2,
+    user:bo_cnt/2, user:bo_nf/2, user:bo_fn/2, user:bo_repw/2,
     user:bo_print_num_bag/0, user:bo_print_num_set/0,
     user:bo_print_age_bag/0, user:bo_print_age_set/0,
     user:bo_print_w_bag/0, user:bo_print_w_set/0,
@@ -68,7 +83,13 @@ order_preds([
     user:bo_print_rep_bag/0, user:bo_print_rep_set/0,
     user:bo_print_bt_bag/0, user:bo_print_bt_set/0,
     user:bo_print_nest_bag/0, user:bo_print_nest_set/0,
-    user:bo_print_find_first/0, user:bo_print_count_bag/0
+    user:bo_print_find_first/0, user:bo_print_count_bag/0,
+    user:bo_print_nf_bag/0, user:bo_print_fn_bag/0,
+    user:bo_print_nf_set/0, user:bo_print_fn_set/0,
+    user:bo_print_setof_int_float/0, user:bo_print_bagof_int_float/0,
+    user:bo_print_repw_bag/0, user:bo_print_repw_set/0,
+    user:bo_print_caret_bag/0, user:bo_print_caret_set/0,
+    user:bo_type_tag/2, user:bo_write_typed/1
 ]).
 
 install_order_program :-
@@ -77,6 +98,7 @@ install_order_program :-
               user:bo_c(_, _), user:bo_p(_, _, _), user:bo_t(_, _, _, _), user:bo_u(_, _),
               user:bo_m(_, _), user:bo_rep(_, _), user:bo_item(_),
               user:bo_q(_, _), user:bo_cnt(_, _),
+              user:bo_nf(_, _), user:bo_fn(_, _), user:bo_repw(_, _),
               user:bo_print_num_bag, user:bo_print_num_set,
               user:bo_print_age_bag, user:bo_print_age_set,
               user:bo_print_w_bag, user:bo_print_w_set,
@@ -88,7 +110,13 @@ install_order_program :-
               user:bo_print_rep_bag, user:bo_print_rep_set,
               user:bo_print_bt_bag, user:bo_print_bt_set,
               user:bo_print_nest_bag, user:bo_print_nest_set,
-              user:bo_print_find_first, user:bo_print_count_bag
+              user:bo_print_find_first, user:bo_print_count_bag,
+              user:bo_print_nf_bag, user:bo_print_fn_bag,
+              user:bo_print_nf_set, user:bo_print_fn_set,
+              user:bo_print_setof_int_float, user:bo_print_bagof_int_float,
+              user:bo_print_repw_bag, user:bo_print_repw_set,
+              user:bo_print_caret_bag, user:bo_print_caret_set,
+              user:bo_type_tag(_, _), user:bo_write_typed(_)
             ]),
     % Encounter order is 10, then 2, then -3, then 2.5. Prolog numeric
     % order is -3, 2, 2.5, 10. Lexicographic string order would put
@@ -215,7 +243,64 @@ install_order_program :-
     assertz((user:bo_print_count_bag :-
         bagof(X, ( user:bo_item(X), aggregate_all(count, user:bo_cnt(X, _), K) ), L),
         write(K-L), nl, fail)),
-    assertz(user:bo_print_count_bag).
+    assertz(user:bo_print_count_bag),
+    % write/1 prints 2 and 2.0 alike, so these printers tag the type.
+    % Encounter order 2 then 2.0, and 2.0 then 2. SWI groups the float
+    % first: compare(2, 2.0) = >.
+    assertz(user:bo_nf(2, a)),
+    assertz(user:bo_nf(2.0, b)),
+    assertz(user:bo_fn(2.0, b)),
+    assertz(user:bo_fn(2, a)),
+    assertz((user:bo_type_tag(K, int) :- integer(K))),
+    assertz((user:bo_type_tag(K, float) :- float(K))),
+    assertz((user:bo_write_typed(L) :-
+        findall(Tag, ( member(X, L), user:bo_type_tag(X, Tag) ), Tags),
+        write(Tags))),
+    assertz((user:bo_print_nf_bag :-
+        bagof(X, user:bo_nf(K, X), L),
+        user:bo_type_tag(K, Tag),
+        write(Tag-L), nl, fail)),
+    assertz(user:bo_print_nf_bag),
+    assertz((user:bo_print_fn_bag :-
+        bagof(X, user:bo_fn(K, X), L),
+        user:bo_type_tag(K, Tag),
+        write(Tag-L), nl, fail)),
+    assertz(user:bo_print_fn_bag),
+    assertz((user:bo_print_nf_set :-
+        setof(X, user:bo_nf(K, X), L),
+        user:bo_type_tag(K, Tag),
+        write(Tag-L), nl, fail)),
+    assertz(user:bo_print_nf_set),
+    assertz((user:bo_print_fn_set :-
+        setof(X, user:bo_fn(K, X), L),
+        user:bo_type_tag(K, Tag),
+        write(Tag-L), nl, fail)),
+    assertz(user:bo_print_fn_set),
+    assertz((user:bo_print_setof_int_float :-
+        setof(X, member(X, [2, 2.0, 2, 2.0]), L),
+        user:bo_write_typed(L), nl)),
+    assertz((user:bo_print_bagof_int_float :-
+        bagof(X, member(X, [2, 2.0, 2]), L),
+        user:bo_write_typed(L), nl)),
+    % K occurs twice in the goal and is still one witness. bagof keeps
+    % encounter order and duplicates inside the group.
+    assertz(user:bo_repw(k, 3)),
+    assertz(user:bo_repw(j, 2)),
+    assertz(user:bo_repw(k, 1)),
+    assertz(user:bo_repw(k, 3)),
+    assertz((user:bo_print_repw_bag :-
+        bagof(V, ( user:bo_repw(K, V), K = K ), L), write(K-L), nl, fail)),
+    assertz(user:bo_print_repw_bag),
+    assertz((user:bo_print_repw_set :-
+        setof(V, ( user:bo_repw(K, V), K = K ), L), write(K-L), nl, fail)),
+    assertz(user:bo_print_repw_set),
+    % A is existential, so groups follow the remaining witness B.
+    assertz((user:bo_print_caret_bag :-
+        bagof(X, A^(user:bo_p(A, B, X)), L), write(B-L), nl, fail)),
+    assertz(user:bo_print_caret_bag),
+    assertz((user:bo_print_caret_set :-
+        setof(X, A^(user:bo_p(A, B, X)), L), write(B-L), nl, fail)),
+    assertz(user:bo_print_caret_set).
 
 run_node(Dir, Key, Exit, Out) :-
     directory_file_path(Dir, 'js', JsDir),
@@ -349,5 +434,113 @@ test(backtrack_nested_and_find_first, [setup(install_order_program)]) :-
     swi_printer_stdout(bo_print_count_bag, CountOut),
     answer_lines(CountOut, CountLines),
     assertion(CountLines == ["1-[b]", "2-[a,c]"]).
+
+test(int_float_witnesses_and_setof, [setup(install_order_program)]) :-
+    check_printer(bo_print_nf_bag),
+    check_printer(bo_print_fn_bag),
+    check_printer(bo_print_nf_set),
+    check_printer(bo_print_fn_set),
+    check_printer(bo_print_setof_int_float),
+    check_printer(bo_print_bagof_int_float),
+    swi_printer_stdout(bo_print_nf_bag, NfOut),
+    answer_lines(NfOut, NfLines),
+    assertion(NfLines == ["float-[b]", "int-[a]"]),
+    swi_printer_stdout(bo_print_fn_bag, FnOut),
+    answer_lines(FnOut, FnLines),
+    assertion(FnLines == ["float-[b]", "int-[a]"]),
+    swi_printer_stdout(bo_print_setof_int_float, SetOut),
+    answer_lines(SetOut, SetLines),
+    assertion(SetLines == ["[float,int]"]),
+    swi_printer_stdout(bo_print_bagof_int_float, BagOut),
+    answer_lines(BagOut, BagLines),
+    assertion(BagLines == ["[int,float,int]"]).
+
+test(repeated_witness_and_caret, [setup(install_order_program)]) :-
+    check_printer(bo_print_repw_bag),
+    check_printer(bo_print_repw_set),
+    check_printer(bo_print_caret_bag),
+    check_printer(bo_print_caret_set),
+    swi_printer_stdout(bo_print_repw_bag, RepOut),
+    answer_lines(RepOut, RepLines),
+    assertion(RepLines == ["j-[2]", "k-[3,1,3]"]),
+    swi_printer_stdout(bo_print_caret_bag, CareOut),
+    answer_lines(CareOut, CareLines),
+    assertion(CareLines == ["1-[y,w]", "2-[x,z]"]).
+
+test(called_two_witness_order, [setup(install_order_program)]) :-
+    Dir = 'output/js_wam_bagof_order',
+    compile_order_project(Dir),
+    called_runtime_lines(Dir, bagof, BagLines),
+    called_runtime_lines(Dir, setof, SetLines),
+    assertion(BagLines == ["a-1-[y]", "a-2-[z]", "b-1-[w]", "b-2-[x]"]),
+    assertion(SetLines == ["a-1-[y]", "a-2-[z]", "b-1-[w]", "b-2-[x]"]),
+    swi_called_two_witness(SwiLines),
+    assertion(SwiLines == BagLines).
+
+swi_called_two_witness(Lines) :-
+    findall(Line,
+            ( bagof(X, member(A-B-X, [b-2-x, a-1-y, a-2-z, b-1-w]), L),
+              format(string(Line), '~w-~w-~w', [A, B, L])
+            ),
+            Lines).
+
+called_runtime_lines(Dir, Kind, Lines) :-
+    directory_file_path(Dir, 'js', JsDir),
+    directory_file_path(JsDir, 'called_bagof_order.js', Script),
+    write_called_bagof_script(Script),
+    atom_string(Kind, KindStr),
+    process_create(path(node), ['called_bagof_order.js', KindStr],
+        [cwd(JsDir), stdout(pipe(O)), stderr(pipe(E)), process(Pid)]),
+    read_string(O, _, Stdout),
+    read_string(E, _, Stderr),
+    close(O), close(E),
+    process_wait(Pid, exit(Exit)),
+    assertion(Exit =:= 0),
+    assertion(Stderr == ""),
+    answer_lines(Stdout, Lines).
+
+write_called_bagof_script(Script) :-
+    setup_call_cleanup(
+        open(Script, write, Out),
+        write(Out,
+'const path = require("path");
+const runtime = require(path.join(__dirname, "wam_runtime.js"));
+const Runtime = runtime.Runtime;
+const I = runtime.I;
+const kind = process.argv[2];
+const intern = Runtime.new_intern_table([]);
+const program = {
+  instructions: [null, I.BuiltinCall(kind, 3), I.Proceed()],
+  labels: {},
+  intern_table: intern,
+  fact_sources: {},
+  inline_facts: {},
+  indexed_atom_fact2: {},
+  foreign_handlers: {}
+};
+Runtime.resolve_program(program);
+const state = Runtime.new_state();
+const parsed = Runtime.parse_term_with_vars(
+  program,
+  kind + "(X, member(-(A, -(B, X)), [-(b, -(2, x)), -(a, -(1, y)), -(a, -(2, z)), -(b, -(1, w))]), L)",
+  state
+);
+if (parsed === null) {
+  process.stderr.write("parse failed\\n");
+  process.exit(1);
+}
+Runtime.put_reg(state, 1, parsed.term.args[0]);
+Runtime.put_reg(state, 2, parsed.term.args[1]);
+Runtime.put_reg(state, 3, parsed.term.args[2]);
+state.pc = 1;
+Runtime.collect_run(program, state, function (s) {
+  process.stdout.write(
+    Runtime.term_to_string(program, s, parsed.vars.A) + "-" +
+    Runtime.term_to_string(program, s, parsed.vars.B) + "-" +
+    Runtime.term_to_string(program, s, parsed.vars.L) + "\\n"
+  );
+});
+'),
+        close(Out)).
 
 :- end_tests(js_wam_bagof_order).
