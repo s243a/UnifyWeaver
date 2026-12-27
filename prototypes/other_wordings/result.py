@@ -3,13 +3,15 @@
 # Copyright (c) 2026 John William Creighton (s243a)
 """Score the arms' orders against the labels, as PLAN.md says.
 
-    python3 result.py ORDERS.json LABELS.json      # LABELS: {"search sentence": "yes" | "no" | "unsure"}
+    python3 result.py ORDERS.json VOTES.json      # VOTES: {reader: {"search sentence": "yes" | "no" | "unsure"}}
 """
+import collections
 import json
 import random
 import statistics
 import sys
 
+import freeze
 import orders
 
 TOP, DRAWS, SEED = 10, 10000, 20261227
@@ -68,20 +70,34 @@ def compare(m, a, b, size=None):
     return text + (f' -> {decision(low, mean, high, size)} (size {size})' if size else '')
 
 
-def report(rows, labels):
-    lines = []
-    for unsure in ('no', 'yes'):
-        m = measure(rows, labels, unsure)
-        lines.append(f"\nunsure counted as {unsure}: {len(m['words']['precision'])} searches, {len(m['words']['recall'])} "
-                     f"with a right sentence, {len(m['words']['wins'])} with both")
-        lines.append(f"{'':16}{'right in top 10':>16}{'recall':>9}{'right above wrong':>19}{'wrong brought in':>18}")
-        for arm, v in m.items():
-            mean = {k: statistics.mean(x.values()) for k, x in v.items()}
-            lines.append(f"{arm:16}{mean['precision'] * TOP:>16.2f}{mean['recall']:>9.3f}{mean['wins']:>19.3f}"
-                         f"{mean['wrong brought in']:>18.2f}")
-        lines += ['planned: ' + compare(m, *p) for p in PLANNED] + ['also: ' + compare(m, *p) for p in SIDE]
-    return '\n'.join(lines)
+def table(rows, labels, unsure):
+    m = measure(rows, labels, unsure)
+    lines = [f"{len(m['words']['precision'])} searches, {len(m['words']['recall'])} with a right sentence, "
+             f"{len(m['words']['wins'])} with both", f"{'':16}{'right in top 10':>16}{'recall':>9}{'right above wrong':>19}{'wrong brought in':>18}"]
+    for arm, v in m.items():
+        mean = {k: statistics.mean(x.values()) for k, x in v.items()}
+        lines.append(f"{arm:16}{mean['precision'] * TOP:>16.2f}{mean['recall']:>9.3f}{mean['wins']:>19.3f}"
+                     f"{mean['wrong brought in']:>18.2f}")
+    return lines + [f'{n}: ' + compare(m, *p) for n, p in zip(('PRIMARY', 'SECOND'), PLANNED)] + \
+        ['also: ' + compare(m, *p) for p in SIDE]
+
+
+def fired(rows, labels):
+    """What Prolog said, beside the votes, for candidates with and without the search's words."""
+    count = collections.Counter((r['words'], r['answer'], labels[f"{r['query']} {r['sentence']}"]) for r in rows)
+    return [f"{'has the words' if w else 'other words':15}{a:10}" + ''.join(f'{v} {count[w, a, v]:<6}' for v in ('yes', 'no', 'unsure'))
+            for w, a in sorted({k[:2] for k in count}, reverse=True)]
+
+
+def report(rows, votes):
+    out = ['\nSETTLED, unsure counted as wrong'] + table(rows, votes['settled'], 'no')
+    out += ['\nSETTLED, unsure counted as right'] + table(rows, votes['settled'], 'yes')
+    for name in ('A', 'B'):
+        out += [f'\nREADER {name} alone, unsure counted as wrong'] + table(rows, votes[name], 'no')
+    return '\n'.join(out + ['\nWHAT PROLOG SAID'] + fired(rows, votes['settled']))
 
 
 if __name__ == '__main__':
-    print(report(json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))))
+    rows, votes = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+    freeze.complete(rows, {k: votes[k] for k in ('settled', 'A', 'B')}, json.load(open(f'{freeze.HERE}/frozen.json'))['shortlist'])
+    print(report(rows, votes))

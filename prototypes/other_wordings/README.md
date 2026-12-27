@@ -10,4 +10,6 @@ Does a ready-made model that judges whether a sentence implies the search improv
 | `wording.py` | the two models: RoBERTa on MNLI (chosen) and BERT on SQuAD |
 | `judge.py` | packets for the blind readers, and their answers put together |
 | `orders.py` | what each arm needs to order the candidates, read without labels |
+| `freeze.py` | records every input (`frozen.json`) and stops a run on anything else |
 | `result.py` | the measures and the decision |
+| `direction.py` | a separate test of who did it to whom (`direction.json`) |

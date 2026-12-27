@@ -5,7 +5,8 @@
 
     python3 judge.py packets CAND_DIR OUT_DIR READER FIRST LAST     # searches FIRST..LAST-1 of searches.json
     python3 judge.py third CAND_DIR ANSWER_DIR OUT_DIR              # the pairs where A and B differ or can't tell
-    python3 judge.py labels CAND_DIR ANSWER_DIR LABELS.json         # two of three say so, or unsure
+    python3 judge.py labels CAND_DIR ANSWER_DIR VOTES.json          # every reader's votes, and what two of three say
+    python3 judge.py audit CAND_DIR VOTES.json AUDIT.txt            # 60 pairs for an outside reader
 
 A packet shows a search and its sentences in an order drawn for that reader, with no rank and no score. A reader
 answers one line per sentence: "14.3 yes", "14.4 no" or "14.5 unsure".
@@ -99,12 +100,34 @@ def labels(cand, folder, target):
     a, b = answers(cand, folder, 'A'), answers(cand, folder, 'B')
     c = answers(cand, folder, 'C', open_pairs(a, b))
     out = {k: settle(a[k], b[k], c.get(k)) for k in a}
-    json.dump({f'{e} {s}': v for (e, s), v in out.items()}, open(target, 'w'), indent=0)
+    votes = {'settled': out, 'A': a, 'B': b, 'C': c}
+    json.dump({name: {f'{e} {s}': x for (e, s), x in v.items()} for name, v in votes.items()}, open(target, 'w'), indent=0)
     n = len(a)
     chance = sum(sum(x == v for x in a.values()) * sum(x == v for x in b.values()) for v in SAYS) / n ** 2
     same = sum(a[k] == b[k] for k in a) / n
     print(n, 'pairs; A and B agree on', f'{same:.1%}, kappa {(same - chance) / (1 - chance):.2f};', dict(collections.Counter(out.values())))
 
 
+def audit(cand, votes, target, each=30):
+    """A fixed sample for someone outside this model family: 30 settled as right and 30 as not, from different searches."""
+    said, rng, blocks, used = json.load(open(votes))['settled'], random.Random(SEED), [], set()
+    for kind in ('yes', 'no'):
+        pool = sorted(k for k, v in said.items() if v == kind)
+        rng.shuffle(pool)
+        kept = 0
+        for k in pool:
+            e = k.split(' ')[0]
+            if e not in used and kept < int(each):
+                used.add(e)
+                kept += 1
+                blocks.append(k)
+    rng.shuffle(blocks)
+    with open(target, 'w') as f:
+        for k in blocks:
+            e, s = k.split(' ')
+            query, rows = shuffled(cand, 'audit', e)
+            f.write(f'SEARCH {e}: {query}\n' + ''.join(f"{e}.{n} {r['text']}\n" for n, r in enumerate(rows, 1) if r['id'] == s) + '\n')
+
+
 if __name__ == '__main__':
-    {'packets': packets, 'third': third, 'labels': labels}[sys.argv[1]](*sys.argv[2:])
+    {'packets': packets, 'third': third, 'labels': labels, 'audit': audit}[sys.argv[1]](*sys.argv[2:])

@@ -3,12 +3,13 @@
 # Copyright (c) 2026 John William Creighton (s243a)
 """What each arm needs to order the candidates: the word check, Prolog's answer and the model's score. No label is read.
 
-    BERT_DIR=... MNLI_DIR=... python3 orders.py WORDS.json QUESTIONS.json CAND_DIR OUT.json
+    BERT_DIR=... MNLI_DIR=... ENCODER_DIR=... QUICK_DIR=... python3 orders.py CAND_DIR OUT.json
 """
 import json
 import os
 import sys
 
+import freeze
 import wording  # noqa: F401  (puts the neighbouring prototypes on the path)
 
 OPENING = 'one'
@@ -31,7 +32,8 @@ def main(words, questions, cand, target):
     import arms
     import from_spacy
     words, questions = json.load(open(words)), json.load(open(questions))
-    words = {e: w for e, w in words.items() if os.path.exists(f'{cand}/{e}.json')}
+    if set(words) != set(questions):
+        raise ValueError('the words and the questions are not for the same searches')
     lines, found, _ = from_spacy.facts(spacy.load('en_core_web_md'), words, cand, {})
     told = from_spacy.run(lines)
     answer = {(e, sid): told[i][0] for i, (e, sid, *_) in enumerate(found)}
@@ -50,4 +52,5 @@ def main(words, questions, cand, target):
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:])
+    freeze.check(sys.argv[1])
+    main(f'{freeze.HERE}/words.json', f'{freeze.HERE}/questions.json', *sys.argv[1:])
