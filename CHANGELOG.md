@@ -84,7 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Module:Goal` as its goal or recovery. The WAM text reader also dropped the
   name of a `','/2` term. Such a goal now gives the answers it gives in a
   clause, with a local cut, and `call((fail, 1))` is a `type_error(callable, _)`.
-  An aggregate as a term stops with an error.
+  An aggregate as a term stops with an error, and so does `Module:Goal` for a
+  predicate that the project has from another module.
 - **`once(G)` and `forall(G, T)` with a variable goal compile on every WAM
   target.** They ran out of stack in the shared compiler.
 - **An if-then-else commits to its first answer on the F# WAM target.** The

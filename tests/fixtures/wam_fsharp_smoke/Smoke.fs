@@ -1240,9 +1240,29 @@ let scenario_called_terms () =
                (notMember (Integer 4) [ Integer 1; Atom "a" ] && not (notMember (Atom "a") [ Integer 1; Atom "a" ])
                 && notMember (f (Integer 2)) [ f (Unbound 5) ] && not (notMember (f (Integer 1)) [ f (Unbound 5) ])
                 && not (notMember (Unbound 6) [ Integer 1 ]))
-    assertTrue "Called term: a module name says nothing here" (holds (Str (":", [ Atom "m"; conj (Str (":", [ Atom "n"; is 1 ])) (is 1) ])))
+    // rel/2 is a predicate of alpha, only/1 one of user.
+    let modules =
+        mkContext [| Fail; Proceed |] (Map.ofList [ for name in [ "rel/2"; "alpha:rel/2"; "only/1"; "user:only/1" ] -> name, 1 ])
+    let inM m goal = Str (":", [ m; goal ])
+    let enters goal =
+        try (runGoal modules (callGoal goal None start)).Value.WsPC = 1
+        with Failure message when message.Contains "of another module" -> false
+    let rel, only = Str ("rel", [ Atom "k" ]), Atom "only"
+    let add goal = Str ("call", [ goal; Unbound 8 ])
+    let alpha, beta, user = Atom "alpha", Atom "beta", Atom "user"
+    assertTrue "Called term: a module name that is that of the predicate, or none"
+               ([ add (inM alpha rel); add rel; add (inM user only); add only; inM beta (add (inM alpha rel)); inM alpha (Str ("once", [ add rel ])) ]
+                |> List.forall enters)
+    assertTrue "Called term: stops for a predicate of another module"
+               ([ add (inM beta rel); add (inM user rel); add (inM alpha only); inM alpha (add (inM beta rel)); inM beta (Str ("once", [ add rel ]))
+                  Str ("->", [ Atom "true"; inM beta (add rel) ]) ]
+                |> List.forall (enters >> not))
+    assertTrue "Called term: a builtin is in every module" (holds (inM (Atom "m") (conj (inM (Atom "n") (is 1)) (is 1))))
     let thrown goal = try call goal |> ignore; None with WamException (Str ("error", [ e; _ ])) -> Some e
     let mixed = conj failing (Integer 1)
+    assertTrue "Called term: a module name has to be one"
+               (thrown (inM (Unbound 9) (is 1)) = Some (Atom "instantiation_error") && thrown (add (inM (Unbound 9) only)) = Some (Atom "instantiation_error")
+                && thrown (conj failing (inM (Integer 1) (is 1))) = Some (Str ("type_error", [ Atom "module"; Integer 1 ])))
     assertTrue "Called term: not callable, before any of it runs"
                (thrown mixed = Some (Str ("type_error", [ Atom "callable"; mixed ])) && thrown (Unbound 5) = Some (Atom "instantiation_error"))
     assertTrue "Called term: an aggregate stops with an error"

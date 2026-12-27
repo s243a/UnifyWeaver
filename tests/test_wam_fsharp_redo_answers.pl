@@ -625,16 +625,52 @@ user:rd_goal_recovery_throws(V) :- user:rd_c(A), catch(catch(rd_throws(A), rd(E)
 user:rd(rd_goal_aside).
 user:rd_goal_aside(V) :- user:rd_c(A), catch(( rd_c(B), rd_above(B, L), rd_digits(L, 0, D) ), _, D = 0), V is 1000 * A + 100 * B + D.
 user:rd_above(B, L) :- findall(C, ( rd_c(C), C > B ), L).
+% A goal that is made at run time, with choice points of its caller, of its own
+% before and after a cut, of a builtin and of an aggregate around it.
+user:rd_made(cut, ( rd_c(N), !, rd_c(T) ), N, T).
+user:rd_made(open, ( rd_c(N), rd_c(T) ), N, T).
+user:rd_made(builtin, ( fail ; member(N, [3, 1, 2]), N =\= 1, rd_c(T), T < N ), N, T).
+user:rd_made(builtin_cut, ( N = 9, T = 9, fail ; member(N, [1, 3, 2]), N > 1, !, member(T, [N, 7]) ; N = 8, T = 8 ), N, T).
+user:rd(rd_made_cut).
+user:rd_made_cut(V) :- user:rd_c(A), rd_made(cut, G, N, T), call(G), V is 100 * A + 10 * N + T.
+user:rd(rd_made_open).
+user:rd_made_open(V) :- user:rd_c(A), rd_made(open, G, N, T), call(G), V is 100 * A + 10 * N + T.
+user:rd(rd_made_caller_cut).
+user:rd_made_caller_cut(V) :- user:rd_c(A), rd_mcc(A, V).
+user:rd_mcc(A, V) :- rd_c(B), rd_made(open, G, N, T), call(G), !, V is 1000 * A + 100 * B + 10 * N + T.
+user:rd_mcc(_, 0).
+user:rd(rd_made_builtin).
+user:rd_made_builtin(V) :- user:rd_c(A), member(K, [builtin, builtin_cut]), rd_made(K, G, N, T), call(G), V is 100 * A + 10 * N + T.
+user:rd(rd_made_findall).
+user:rd_made_findall(V) :- user:rd_c(A), member(K, [builtin, builtin_cut, cut]), findall(X, rd_mfa(K, X), L), rd_digits(L, A, V).
+user:rd_mfa(K, X) :- member(X0, [1, 2]), rd_made(K, G, N, T), call(G), X is X0 + N + T.
+% A module name: the predicates of the project that are not in user.
+rd_alpha:rd_rel(k, 1).
+rd_alpha:rd_rel(k, 2).
+rd_alpha:rd_rel(m, 3).
+user:rd(rd_module).
+user:rd_module(V) :- user:rd_c(A), member(G, [rd_alpha:rd_rel(k), rd_alpha:rd_rel(m), user:rd_two_of(A)]), call(G, X), ( number(X) -> V is 10 * A + X ; V = A ).
+user:rd(rd_module_variable).
+user:rd_module_variable(V) :- user:rd_c(A), rd_same(M, rd_alpha), G = rd_rel(k, X), call(M:G), V is 10 * A + X.
+user:rd(rd_module_body).
+user:rd_module_body(V) :-
+    user:rd_c(A), rd_same(M, rd_alpha),
+    member(G, [M:( rd_rel(_, X), X > 1 ), M:once(rd_rel(_, X)), M:( rd_rel(m, X) -> true ; X = 9 ), M:( \+ rd_rel(n, _), X = 5 ),
+               M:call(rd_rel(k), X), M:( user:rd_c(X), rd_rel(k, X) ), M:catch(rd_rel(k, X), _, true), M:( H = rd_rel(m, X), H ),
+               M:( forall(rd_rel(k, Y), Y < 3), X = 6 ), M:member(X, [7, 8]), M:user:rd_c(X), M:ignore(( rd_rel(k, X), X > 1 ))]),
+    call(G), V is 10 * A + X.
 % What is not a goal. The whole of it is checked before any of it runs, except
 % for a variable.
 user:rd(rd_goal_error).
 user:rd_goal_error(V) :-
     member(G-N, [1-1, ( fail, 1 )-2, ( rd_c(_), \+ 1 )-3, _-4, ( rd_c(_), _ )-5, ( fail, _ )-6, ( true ; 1 )-7, (user:_)-8,
-                 ( Z = 1, Z )-9, call(1, 2)-10, call(_, 2)-11, call((1 -> true))-12]),
+                 ( Z = 1, Z )-9, call(1, 2)-10, call(_, 2)-11, call((1 -> true))-12, call(_:rd_c(_))-13,
+                 ( rd_c(_), 1:rd_c(_) )-14, ( fail, _:rd_c(_) )-15]),
     catch(( G, E = none ), error(F, _), rd_error(F, E)), rd_error_number(E, M), V is 10 * N + M.
 user:rd_error(F, F).
 user:rd_error_number(none, 0).
 user:rd_error_number(instantiation_error, 1).
+user:rd_error_number(type_error(module, 1), 9).
 user:rd_error_number(type_error(callable, C), N) :- ( number(C) -> N = 2 ; functor(C, _, N0), N is N0 + 2 ).
 
 % An index that jumps into the clause chain, with the caller's choice point on
@@ -801,7 +837,8 @@ right_answers(Name, Answers) :-
     findall(V, user:Goal, Answers).
 
 indicators(Is) :-
-    findall(user:N/A, ( current_predicate(user:N/A), sub_atom(N, 0, _, _, rd_) ), Is0),
+    findall(M:N/A, ( member(M, [user, rd_alpha]), current_predicate(M:N/A), sub_atom(N, 0, _, _, rd_),
+                     functor(H, N, A), \+ predicate_property(M:H, imported_from(_)) ), Is0),
     sort(Is0, Is).
 
 build(Mode, Dir) :-

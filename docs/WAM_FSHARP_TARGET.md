@@ -466,10 +466,17 @@ defines step branches for:
 
 A goal that is a term (the arguments of `call/N` and `catch/3`, a variable as
 a goal) can be a conjunction, a disjunction, an if-then-else, `\+/1`, `!`,
-`once/1`, `ignore/1`, `forall/2` or `Module:Goal`, as well as a predicate or a
-builtin. A cut in it is local to it. An aggregate such as `findall/3` or a soft
-cut (`*->`) as a term stops the program with an error: put it in a predicate of
-its own.
+`once/1`, `ignore/1` or `forall/2`, as well as a predicate or a builtin. A cut
+in it is local to it. An unknown predicate fails, as it does when a clause calls
+it. An aggregate such as `findall/3` or a soft cut (`*->`) as a term stops the
+program with an error: put it in a predicate of its own.
+
+There is one name space for the predicates of a project, so there is no real
+module dispatch. `Module:Goal` as a term calls a predicate only if the project
+took it from that module (`user` when the indicator has none), and a builtin
+with any module name. For a predicate of another module the program stops with
+an error, also where SWI-Prolog would find it in `user`. A module name in the
+source of a clause is dropped by the shared compiler, as on the other targets.
 
 **ISO error variants:** Each of `is/2`, the six arithmetic comparisons
 (`>`, `<`, `>=`, `=<`, `=:=`, `=\\=`), and `succ/2` ships in three

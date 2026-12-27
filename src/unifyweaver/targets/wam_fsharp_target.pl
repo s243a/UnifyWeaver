@@ -2977,6 +2977,9 @@ and runGoal (ctx: WamContext) (s: WamState) : WamState option =
         | CutTo keep :: rest -> go rest { s with WsCPs = List.skip (depth - keep) s.WsCPs; WsCPsLen = keep }
         | CallTerm goal :: rest -> go (RunBody (bodyOf s goal, depth) :: rest) s
         | RunBody (body, keep) :: rest ->
+        // The module name is that of the goals in the arguments too.
+        let m, body = match body with Str (":", [ Atom m; g ]) -> Some m, g | _ -> None, body
+        let own = inModule m
         match body with
         | Atom "true" -> go rest s
         | Atom "fail" | Atom "false" -> backtrack s
@@ -2986,65 +2989,90 @@ and runGoal (ctx: WamContext) (s: WamState) : WamState option =
         | Str (";", [ Str ("->", [ c; t ]); e ]) ->
             go (RunBody (c, depth + 1) :: CutTo depth :: RunBody (t, keep) :: rest) (orElse (RunBody (e, keep) :: rest) s)
         | Str (";", [ a; b ]) -> go (RunBody (a, keep) :: rest) (orElse (RunBody (b, keep) :: rest) s)
-        | Str (("\\\\+" | "not"), [ g ]) -> go [ CallTerm g; CutTo depth; RunBody (Atom "fail", 0) ] (orElse rest s)
+        | Str (("\\\\+" | "not"), [ g ]) -> go [ CallTerm (own g); CutTo depth; RunBody (Atom "fail", 0) ] (orElse rest s)
         | Str ("forall", [ c; a ]) ->
-            go [ CallTerm c; CallTerm (Str ("\\\\+", [ a ])); CutTo depth; RunBody (Atom "fail", 0) ] (orElse rest s)
-        | Str ("once", [ g ]) -> go (CallTerm g :: CutTo depth :: rest) s
-        | Str ("ignore", [ g ]) -> go (CallTerm g :: CutTo depth :: rest) (orElse rest s)
-        | Str ("call", [ g ]) -> go (CallTerm g :: rest) s
-        | Str ("call", g :: extra) -> go (CallTerm (addArguments s g extra) :: rest) s
-        | Atom name -> call name [] rest s
-        | Str (name, args) -> call name args rest s
+            go [ CallTerm (own c); CallTerm (own (Str ("\\\\+", [ a ]))); CutTo depth; RunBody (Atom "fail", 0) ] (orElse rest s)
+        | Str ("once", [ g ]) -> go (CallTerm (own g) :: CutTo depth :: rest) s
+        | Str ("ignore", [ g ]) -> go (CallTerm (own g) :: CutTo depth :: rest) (orElse rest s)
+        | Str ("call", [ g ]) -> go (CallTerm (own g) :: rest) s
+        | Str ("call", g :: extra) -> go (CallTerm (addArguments s (own g) extra) :: rest) s
+        | Str ("catch", [ g; catcher; recovery ]) -> call None "catch" [ own g; catcher; own recovery ] rest s
+        | Atom name -> call m name [] rest s
+        | Str (name, args) -> call m name args rest s
         | other -> failwithf "not a goal: %A" other
     // The last call of a goal needs no frame, unless it is one of a catch/3.
-    and call name args rest s =
+    and call m name args rest s =
         let ret = if rest.IsEmpty && frame.CfCatcher.IsNone then endGoal frame s else goingOn rest s
-        match enterGoal ctx name args ret with
+        match enterGoal ctx m name args ret with
         | Some next -> Some next
         | None -> backtrack ret
     go frame.CfSteps s
 
-/// Call a predicate or a builtin, to go on in `ret`.  The compiler puts an
-/// aggregate in line, so as a term one has no code to run, and stops here.
-and enterGoal (ctx: WamContext) (name: string) (args: Value list) (ret: WamState) : WamState option =
-    let regs = Array.create MaxRegs (Unbound -1)
-    args |> List.iteri (fun i arg -> regs.[i + 1] <- derefVar ret.WsBindings arg)
+/// Call a predicate or a builtin, to go on in `ret`.  Stops the program for what
+/// it cannot run right: an aggregate, which the compiler only puts in line, and a
+/// predicate of another module than `m`, because there is one name space here.
+/// A builtin is in every module.
+and enterGoal (ctx: WamContext) (m: string option) (name: string) (args: Value list) (ret: WamState) : WamState option =
     let arity = List.length args
     let key = sprintf "%s/%d" name arity
-    let instr =
-        if Map.containsKey key ctx.WcLabels || Map.containsKey key ctx.WcLoweredPredicates
-        then Call (key, arity)
-        else BuiltinCall (key, arity)
-    match instr, key with
-    | BuiltinCall _, ("findall/3" | "findall/4" | "bagof/3" | "setof/3" | "aggregate_all/3" | "*->/2") ->
+    let isPredicate =
+        Map.containsKey key ctx.WcLabels || Map.containsKey key ctx.WcLoweredPredicates
+        || (arity = 2 && Map.containsKey name ctx.WcForeignFacts)
+    match m, key with
+    | Some m, _ when isPredicate && not (Map.containsKey (m + ":" + key) ctx.WcLabels) ->
+        failwithf "the F# runtime has no %s:%s, but a %s of another module" m key key
+    | _, ("findall/3" | "findall/4" | "bagof/3" | "setof/3" | "aggregate_all/3" | "*->/2") when not isPredicate ->
         failwithf "the F# runtime cannot call %s as a term" key
     | _ -> ()
-    step ctx { ret with WsPC = ret.WsPC - 1; WsRegs = regs } instr
+    let regs = Array.create MaxRegs (Unbound -1)
+    args |> List.iteri (fun i arg -> regs.[i + 1] <- derefVar ret.WsBindings arg)
+    step ctx { ret with WsPC = ret.WsPC - 1; WsRegs = regs }
+        (if isPredicate then Call (key, arity) else BuiltinCall (key, arity))
 
-/// The body of a goal, ready to run: without module names, and with a variable
-/// as call/1 of it.  The control structure is that of the call, so what a
+/// The body of a goal, ready to run: control constructs, and at the leaves
+/// goals with the module name that holds for them, if there is one.  A variable
+/// is call/1 of it.  The control structure is that of the call, so what a
 /// variable gets later is a goal of its own.  Throws what call/1 throws.
 and bodyOf (s: WamState) (goal: Value) : Value =
-    let rec body v =
+    let rec body m v =
         match derefVar s.WsBindings v with
-        | Unbound _ as v -> Str ("call", [ v ])
+        | Unbound _ as v -> Str ("call", [ inModule m v ])
         | Str (("," | ";" | "->" | "\\\\+" as name), args) when args.Length = (if name = "\\\\+" then 1 else 2) ->
-            Str (name, List.map body args)
-        | Str (":", [ _; g ]) -> body g
-        | Atom _ | Str _ as v -> v
+            Str (name, List.map (body m) args)
+        | Str (":", [ q; g ]) as v ->
+            match derefVar s.WsBindings q with
+            | Atom name -> body (Some name) g
+            | Unbound _ -> Str ("call", [ v ])
+            | other -> throwIsoError s (makeTypeError "module" other)
+        | Atom _ | Str _ as v -> inModule m v
         | _ -> throwIsoError s (makeTypeError "callable" goal)
-    match derefVar s.WsBindings goal with
-    | Unbound _ -> throwIsoError s (makeInstantiationError ())
-    | goal -> body goal
+    let rec known v =
+        match derefVar s.WsBindings v with
+        | Unbound _ -> throwIsoError s (makeInstantiationError ())
+        | Str (":", [ q; g ]) -> known q; known g
+        | _ -> ()
+    known goal
+    body None goal
+
+and inModule (m: string option) (goal: Value) : Value =
+    match m with
+    | Some name -> Str (":", [ Atom name; goal ])
+    | None -> goal
 
 /// The goal of call/N: a closure with its extra arguments.
 and addArguments (s: WamState) (closure: Value) (extra: Value list) : Value =
-    match derefVar s.WsBindings closure with
-    | Atom name -> Str (name, extra)
-    | Str (":", [ _; g ]) -> addArguments s g extra
-    | Str (name, args) -> Str (name, args @ extra)
-    | Unbound _ -> throwIsoError s (makeInstantiationError ())
-    | other -> throwIsoError s (makeTypeError "callable" other)
+    let rec add m v =
+        match derefVar s.WsBindings v with
+        | Atom name -> inModule m (Str (name, extra))
+        | Str (":", [ q; g ]) ->
+            match derefVar s.WsBindings q with
+            | Atom name -> add (Some name) g
+            | Unbound _ -> throwIsoError s (makeInstantiationError ())
+            | other -> throwIsoError s (makeTypeError "module" other)
+        | Str (name, args) -> inModule m (Str (name, args @ extra))
+        | Unbound _ -> throwIsoError s (makeInstantiationError ())
+        | other -> throwIsoError s (makeTypeError "callable" other)
+    add None closure
 
 /// The goal of `frame` has returned.  Its choice points stay, and backtracking
 /// to one of them brings the frame back.
@@ -4152,13 +4180,17 @@ emit_multi_wrap_list_fs([output(_, Type)|Rest], I) :-
 %  Converts WAM assembly text for a single predicate into F# source defining
 %  an Instruction list and a labels map.  Mirrors wam_haskell_target's
 %  compile_wam_predicate_to_haskell/4 but emits F# discriminated-union syntax.
+%  The label Module:Pred/Arity is for a called term with a module name
+%  (enterGoal). The code itself has one name space.
 compile_wam_predicate_to_fsharp(PredIndicator, WamCode, Options, Code) :-
-    (   PredIndicator = _M:Pred/Arity -> true ; PredIndicator = Pred/Arity ),
+    (   PredIndicator = Module:Pred/Arity -> true ; PredIndicator = Pred/Arity, Module = user ),
     (   string(WamCode) -> WamStr = WamCode ; atom_string(WamCode, WamStr) ),
     (   member(base_pc(BasePC), Options) -> true ; BasePC = 1 ),
     split_string(WamStr, "\n", "", Lines),
     wam_check_aggregates(PredIndicator, Lines),
-    wam_lines_to_fsharp(Lines, BasePC, InstrExprs, LabelExprs),
+    wam_lines_to_fsharp(Lines, BasePC, InstrExprs, LabelExprs0),
+    format(string(ModuleLabel), '("~w:~w/~w", ~w)', [Module, Pred, Arity, BasePC]),
+    append(LabelExprs0, [ModuleLabel], LabelExprs),
     atomic_list_concat(InstrExprs, '\n      ; ', InstrCode),
     atomic_list_concat(LabelExprs, '; ', LabelCode),
     atom_string(Pred, PredStr),
