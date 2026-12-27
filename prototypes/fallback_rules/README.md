@@ -21,7 +21,7 @@ Sorted by hand, by one agent, one main cause each (`run/causes.jsonl`). Labels a
 
 `rules.pl` has two parts that meet at `role(Sentence, Event, Role, Word)`, the facts that [`src/unifyweaver/grammar`](../../src/unifyweaver/grammar) writes.
 
-1. **Filling roles.** `clause`, then `two_objects`, `is_a`, `noun_action`, `helper_verb`, `name_inside`, `place_of_action`. Prolog backtracks through every word that a rule offers and then through the later rules, so a phrase that doesn't fit the search is passed over and does not block the next one (John's fallback within a sentence).
+1. **Filling roles.** `clause`, then `two_objects`, `is_a`, `noun_action`, `helper_verb`, `name_inside`, `place_of_action`, and five for actions that are nouns ([noun_rules](../noun_rules/README.md)). The results below were made before those five. Prolog backtracks through every word that a rule offers and then through the later rules, so a phrase that doesn't fit the search is passed over and does not block the next one (John's fallback within a sentence).
 2. **Answering.** `match`; `partial`, with what is missing (`who_is(he)`, `other_kind(teams)`, `other_side_not_stated`, `only_planned`); `mismatch`, when the relation is the other way round or denied; `unknown`. Every answer names its rule or its reason.
 
 These are kinds of evidence for ranking, not proved facts. No sign of *not* or *will* doesn't make a sentence a fact, both directions of a relation can be true, and a name on the other side is taken on trust (`name_on_trust`, 29 of 46 matches).
