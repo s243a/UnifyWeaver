@@ -1,0 +1,47 @@
+Directions right                        always open          words          roles         events         claims  trained model
+  one answer (333)                              146            204            220            250            289            251
+  "depends" (19)                                  0              0              0              0             11              0
+
+Right, by answer                        always open          words          roles         events         claims  trained model
+  yes (95)                                        0             62             52             73             71             88
+  no (92)                                         0             58             58             76             74             90
+  open (146)                                    146             84            110            101            144             73
+
+Right, by kind                          always open          words          roles         events         claims  trained model
+  reported (32)                                  18             21             23             22             28             22
+  thought (32)                                   17             23             23             25             26             24
+  taken as fact (32)                             12             29             31             32             30             27
+  taken as fact, denied (32)                     13             15             17             32             32             26
+  settles the action (32)                        13             14             15             18             27             25
+  wished or tried (32)                           21             18             19             20             30             24
+  if, might, probably (32)                       17             19             18             17             25             20
+  because, after, without (27)                    9             20             21             21             20             24
+  what "not" reaches (18)                         6             11             11             11             10             16
+  nobody, never, not true (32)                    9             10             13             23             32             18
+  plain (32)                                     11             24             29             29             29             25
+
+Said yes, wrongly                       always open          words          roles         events         claims  trained model
+  not yes (238)                                   0             60             31             26              2             23
+
+Said no, wrongly                        always open          words          roles         events         claims  trained model
+  not no (241)                                    0             39             30             35              2             52
+
+Said open                               always open          words          roles         events         claims  trained model
+  one answer (333)                              333            114            162            123            180             80
+
+Said depends                            always open          words          roles         events         claims  trained model
+  one answer (333)                                0              0              0              0              4              0
+
+Fixed and broken, and the gain with a 95% range drawing families; in brackets, drawing them within each kind
+  claims against events          61 fixed  22 broken   39  13 to 67  (17 to 63)
+  claims against roles           88 fixed  19 broken   69  39 to 100  (47 to 91)
+  events against roles           46 fixed  16 broken   30  10 to 52  (16 to 45)
+  claims against trained model   79 fixed  41 broken   38  11 to 64  (17 to 59)
+
+Gemini gives the same answer on 351 of 352 directions
+  without the ones it disputes (332): always open 145, words 203, roles 219, events 249, claims 288, trained model 251; claims against events 39, 13 to 67
+  with Gemini's answers instead (333): always open 145, words 203, roles 219, events 249, claims 288, trained model 252; claims against events 39, 13 to 67
+
+pass: better than events, whole range above 0
+pass: fewer wrong yes or no than roles
+pass: at most 2 behind events on the plain pairs

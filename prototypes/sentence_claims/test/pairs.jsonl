@@ -1,0 +1,176 @@
+{"id": "f01_1", "family": "f01", "kind": 1, "a": "Boris claimed that the monkey stole the purse.", "b": "The monkey stole the purse.", "forward": "open", "backward": "open"}
+{"id": "f01_2", "family": "f01", "kind": 1, "a": "Boris claimed that the purse was stolen by the monkey.", "b": "Boris claimed that the monkey stole the purse.", "forward": "yes", "backward": "yes"}
+{"id": "f01_3", "family": "f01", "kind": 1, "a": "Boris claimed that the monkey stole the purse.", "b": "Boris did not claim that the monkey stole the purse.", "forward": "no", "backward": "no"}
+{"id": "f01_4", "family": "f01", "kind": 1, "a": "Boris claimed that the purse was stolen.", "b": "Boris claimed that the monkey stole the purse.", "forward": "open", "backward": "yes"}
+{"id": "f02_1", "family": "f02", "kind": 1, "a": "The sailor mended the net.", "b": "The captain told Rosa that the sailor mended the net.", "forward": "open", "backward": "open"}
+{"id": "f02_2", "family": "f02", "kind": 1, "a": "The captain told Rosa that the sailor mended the net.", "b": "Rosa was told that the sailor mended the net.", "forward": "yes", "backward": "open"}
+{"id": "f02_3", "family": "f02", "kind": 1, "a": "The captain told Rosa that the net was mended.", "b": "The captain told Rosa that the sailor mended the net.", "forward": "open", "backward": "yes"}
+{"id": "f02_4", "family": "f02", "kind": 1, "a": "The captain told Rosa that the sailor mended the net.", "b": "The net was not mended by the sailor.", "forward": "open", "backward": "open"}
+{"id": "f03_1", "family": "f03", "kind": 1, "a": "The teacher wrote that Lena did not climb the tower.", "b": "Lena did not climb the tower.", "forward": "open", "backward": "open"}
+{"id": "f03_2", "family": "f03", "kind": 1, "a": "The teacher wrote that Lena did not climb the tower.", "b": "The tower was climbed by Lena.", "forward": "open", "backward": "open"}
+{"id": "f03_3", "family": "f03", "kind": 1, "a": "The teacher wrote that the tower was not climbed by Lena.", "b": "The teacher wrote that Lena did not climb the tower.", "forward": "yes", "backward": "yes"}
+{"id": "f03_4", "family": "f03", "kind": 1, "a": "The teacher did not write that Lena did not climb the tower.", "b": "The teacher wrote that Lena did not climb the tower.", "forward": "no", "backward": "no"}
+{"id": "f04_1", "family": "f04", "kind": 1, "a": "The council closed the bridge.", "b": "The mayor announced that the council closed the bridge.", "forward": "open", "backward": "open"}
+{"id": "f04_2", "family": "f04", "kind": 1, "a": "It was announced by the mayor that the council closed the bridge.", "b": "The mayor announced that the council closed the bridge.", "forward": "yes", "backward": "yes"}
+{"id": "f04_3", "family": "f04", "kind": 1, "a": "The mayor announced that the council closed the bridge.", "b": "The mayor announced that the bridge was closed.", "forward": "yes", "backward": "open"}
+{"id": "f04_4", "family": "f04", "kind": 1, "a": "The mayor announced that the council closed the bridge.", "b": "The council announced that the mayor closed the bridge.", "forward": "open", "backward": "open"}
+{"id": "f05_1", "family": "f05", "kind": 2, "a": "Nina hoped that the postman delivered the parcel.", "b": "The postman delivered the parcel.", "forward": "open", "backward": "open"}
+{"id": "f05_2", "family": "f05", "kind": 2, "a": "Somebody hoped that the postman delivered the parcel.", "b": "Nina hoped that the postman delivered the parcel.", "forward": "open", "backward": "yes"}
+{"id": "f05_3", "family": "f05", "kind": 2, "a": "Nina did not hope that the postman delivered the parcel.", "b": "Nina hoped that the postman delivered the parcel.", "forward": "no", "backward": "no"}
+{"id": "f05_4", "family": "f05", "kind": 2, "a": "Nina hoped that the postman delivered the parcel.", "b": "Nina hoped that the parcel was delivered by the postman.", "forward": "yes", "backward": "yes"}
+{"id": "f06_1", "family": "f06", "kind": 2, "a": "Otto doubted that the goose bit the farmer.", "b": "The goose did not bite the farmer.", "forward": "open", "backward": "open"}
+{"id": "f06_2", "family": "f06", "kind": 2, "a": "The farmer was bitten by the goose.", "b": "Otto doubted that the goose bit the farmer.", "forward": "open", "backward": "open"}
+{"id": "f06_3", "family": "f06", "kind": 2, "a": "Otto doubted that the goose bit the farmer.", "b": "The farmer bit the goose.", "forward": "open", "backward": "open"}
+{"id": "f06_4", "family": "f06", "kind": 2, "a": "Otto did not doubt that the goose bit the farmer.", "b": "Otto doubted that the goose bit the farmer.", "forward": "no", "backward": "no"}
+{"id": "f07_1", "family": "f07", "kind": 2, "a": "The tailor burned the coat.", "b": "The judge wrongly believed that the tailor burned the coat.", "forward": "no", "backward": "no"}
+{"id": "f07_2", "family": "f07", "kind": 2, "a": "The judge wrongly believed that the tailor burned the coat.", "b": "The tailor did not burn the coat.", "forward": "yes", "backward": "open"}
+{"id": "f07_3", "family": "f07", "kind": 2, "a": "The judge believed that the tailor burned the coat.", "b": "The judge wrongly believed that the tailor burned the coat.", "forward": "open", "backward": "yes"}
+{"id": "f07_4", "family": "f07", "kind": 2, "a": "The judge wrongly believed that the tailor burned the coat.", "b": "The coat was not burned.", "forward": "open", "backward": "open"}
+{"id": "f08_1", "family": "f08", "kind": 2, "a": "The butler hid the key.", "b": "The detective correctly suspected that the butler hid the key.", "forward": "open", "backward": "yes"}
+{"id": "f08_2", "family": "f08", "kind": 2, "a": "The detective correctly suspected that the butler hid the key.", "b": "The key was not hidden by the butler.", "forward": "no", "backward": "no"}
+{"id": "f08_3", "family": "f08", "kind": 2, "a": "The detective correctly suspected that the butler hid the key.", "b": "The detective suspected that the butler hid the key.", "forward": "yes", "backward": "open"}
+{"id": "f08_4", "family": "f08", "kind": 2, "a": "The butler suspected that the detective hid the key.", "b": "The detective correctly suspected that the butler hid the key.", "forward": "open", "backward": "open"}
+{"id": "f09_1", "family": "f09", "kind": 3, "a": "Marta knew that the plumber broke the sink.", "b": "The plumber broke the sink.", "forward": "yes", "backward": "open"}
+{"id": "f09_2", "family": "f09", "kind": 3, "a": "The plumber did not break the sink.", "b": "Marta knew that the plumber broke the sink.", "forward": "no", "backward": "no"}
+{"id": "f09_3", "family": "f09", "kind": 3, "a": "Marta knew that the plumber broke the sink.", "b": "Marta did not know that the plumber broke the sink.", "forward": "no", "backward": "no"}
+{"id": "f09_4", "family": "f09", "kind": 3, "a": "Somebody broke the sink.", "b": "Marta knew that the plumber broke the sink.", "forward": "open", "backward": "yes"}
+{"id": "f10_1", "family": "f10", "kind": 3, "a": "The owner noticed that the clerk swept the shop.", "b": "The shop was not swept.", "forward": "no", "backward": "no"}
+{"id": "f10_2", "family": "f10", "kind": 3, "a": "The owner noticed that the clerk swept the shop.", "b": "The clerk noticed that the owner swept the shop.", "forward": "open", "backward": "open"}
+{"id": "f10_3", "family": "f10", "kind": 3, "a": "The clerk swept the shop.", "b": "The owner noticed that the clerk swept the shop.", "forward": "open", "backward": "yes"}
+{"id": "f10_4", "family": "f10", "kind": 3, "a": "The owner noticed that the shop was swept.", "b": "The owner noticed that the clerk swept the shop.", "forward": "open", "backward": "yes"}
+{"id": "f11_1", "family": "f11", "kind": 3, "a": "Victor sold the violin.", "b": "Victor regretted selling the violin.", "forward": "open", "backward": "yes"}
+{"id": "f11_2", "family": "f11", "kind": 3, "a": "Victor did not sell the violin.", "b": "Victor regretted selling the violin.", "forward": "no", "backward": "no"}
+{"id": "f11_3", "family": "f11", "kind": 3, "a": "Victor regretted selling the violin.", "b": "The violin was sold by Victor.", "forward": "yes", "backward": "open"}
+{"id": "f11_4", "family": "f11", "kind": 3, "a": "Victor regretted selling the violin.", "b": "Victor regretted not selling the violin.", "forward": "no", "backward": "no"}
+{"id": "f12_1", "family": "f12", "kind": 3, "a": "The principal found out that the janitor insulted the coach.", "b": "The janitor insulted the coach.", "forward": "yes", "backward": "open"}
+{"id": "f12_2", "family": "f12", "kind": 3, "a": "The coach insulted the janitor.", "b": "The principal found out that the janitor insulted the coach.", "forward": "open", "backward": "open"}
+{"id": "f12_3", "family": "f12", "kind": 3, "a": "The principal found out that the janitor insulted the coach.", "b": "The principal found out that the coach was insulted.", "forward": "yes", "backward": "open"}
+{"id": "f12_4", "family": "f12", "kind": 3, "a": "The coach was not insulted by the janitor.", "b": "The principal found out that the janitor insulted the coach.", "forward": "no", "backward": "no"}
+{"id": "f13_1", "family": "f13", "kind": 4, "a": "The pilot did not realize that the mechanic dropped the wrench.", "b": "The mechanic dropped the wrench.", "forward": "yes", "backward": "open"}
+{"id": "f13_2", "family": "f13", "kind": 4, "a": "The pilot did not realize that the mechanic dropped the wrench.", "b": "The mechanic did not drop the wrench.", "forward": "no", "backward": "no"}
+{"id": "f13_3", "family": "f13", "kind": 4, "a": "The pilot realized that the mechanic dropped the wrench.", "b": "The pilot did not realize that the mechanic dropped the wrench.", "forward": "no", "backward": "no"}
+{"id": "f13_4", "family": "f13", "kind": 4, "a": "The wrench was dropped by the pilot.", "b": "The pilot did not realize that the mechanic dropped the wrench.", "forward": "open", "backward": "open"}
+{"id": "f14_1", "family": "f14", "kind": 4, "a": "The apples were picked by the neighbor.", "b": "Emma was not aware that the neighbor picked the apples.", "forward": "open", "backward": "yes"}
+{"id": "f14_2", "family": "f14", "kind": 4, "a": "Emma was not aware that the neighbor picked the apples.", "b": "The apples were not picked.", "forward": "no", "backward": "no"}
+{"id": "f14_3", "family": "f14", "kind": 4, "a": "Emma was aware that the neighbor picked the apples.", "b": "Emma was not aware that the neighbor picked the apples.", "forward": "no", "backward": "no"}
+{"id": "f14_4", "family": "f14", "kind": 4, "a": "Emma was not aware that the neighbor picked the apples.", "b": "The apples were picked.", "forward": "yes", "backward": "open"}
+{"id": "f15_1", "family": "f15", "kind": 4, "a": "Karl did not forget that the lawyer thanked the bishop.", "b": "The lawyer thanked the bishop.", "forward": "yes", "backward": "open"}
+{"id": "f15_2", "family": "f15", "kind": 4, "a": "The bishop was not thanked.", "b": "Karl did not forget that the lawyer thanked the bishop.", "forward": "no", "backward": "no"}
+{"id": "f15_3", "family": "f15", "kind": 4, "a": "The bishop thanked the lawyer.", "b": "Karl did not forget that the lawyer thanked the bishop.", "forward": "open", "backward": "open"}
+{"id": "f15_4", "family": "f15", "kind": 4, "a": "Karl did not forget that the lawyer thanked the bishop.", "b": "The bishop was thanked.", "forward": "yes", "backward": "open"}
+{"id": "f16_1", "family": "f16", "kind": 4, "a": "The gardener greeted the priest.", "b": "The widow was not surprised that the gardener greeted the priest.", "forward": "open", "backward": "yes"}
+{"id": "f16_2", "family": "f16", "kind": 4, "a": "The widow was not surprised that the gardener greeted the priest.", "b": "The priest was not greeted by the gardener.", "forward": "no", "backward": "no"}
+{"id": "f16_3", "family": "f16", "kind": 4, "a": "The widow was not surprised that the gardener greeted the priest.", "b": "The widow was not surprised that the priest greeted the gardener.", "forward": "open", "backward": "open"}
+{"id": "f16_4", "family": "f16", "kind": 4, "a": "The priest was greeted.", "b": "The widow was not surprised that the gardener greeted the priest.", "forward": "open", "backward": "yes"}
+{"id": "f17_1", "family": "f17", "kind": 5, "a": "Felix managed to lift the anvil in the yard.", "b": "Felix lifted the anvil.", "forward": "yes", "backward": "open"}
+{"id": "f17_2", "family": "f17", "kind": 5, "a": "The anvil was not lifted.", "b": "Felix managed to lift the anvil in the yard.", "forward": "no", "backward": "no"}
+{"id": "f17_3", "family": "f17", "kind": 5, "a": "Felix managed to lift the anvil in the yard.", "b": "Felix did not manage to lift the anvil in the yard.", "forward": "no", "backward": "no"}
+{"id": "f17_4", "family": "f17", "kind": 5, "a": "Felix managed to lift the anvil.", "b": "Felix managed to lift the anvil in the yard.", "forward": "open", "backward": "yes"}
+{"id": "f18_1", "family": "f18", "kind": 5, "a": "The hiker and the scout failed to reach the cabin.", "b": "The scout did not reach the cabin.", "forward": "yes", "backward": "open"}
+{"id": "f18_2", "family": "f18", "kind": 5, "a": "The cabin was reached by the hiker.", "b": "The hiker and the scout failed to reach the cabin.", "forward": "no", "backward": "no"}
+{"id": "f18_3", "family": "f18", "kind": 5, "a": "The hiker and the scout failed to reach the cabin.", "b": "Somebody reached the cabin.", "forward": "open", "backward": "open"}
+{"id": "f18_4", "family": "f18", "kind": 5, "a": "The hiker failed to reach the cabin.", "b": "The hiker and the scout failed to reach the cabin.", "forward": "open", "backward": "yes"}
+{"id": "f19_1", "family": "f19", "kind": 5, "a": "The cook did not salt the soup.", "b": "The cook forgot to salt the soup.", "forward": "open", "backward": "yes"}
+{"id": "f19_2", "family": "f19", "kind": 5, "a": "The cook forgot to salt the soup.", "b": "The soup was salted by the cook.", "forward": "no", "backward": "no"}
+{"id": "f19_3", "family": "f19", "kind": 5, "a": "The soup was not salted.", "b": "The cook forgot to salt the soup.", "forward": "open", "backward": "open"}
+{"id": "f19_4", "family": "f19", "kind": 5, "a": "The cook forgot to salt the soup.", "b": "The soup was not salted by the cook.", "forward": "yes", "backward": "open"}
+{"id": "f20_1", "family": "f20", "kind": 5, "a": "The witness did not fail to sign the form.", "b": "The witness signed the form.", "forward": "yes", "backward": "yes"}
+{"id": "f20_2", "family": "f20", "kind": 5, "a": "The witness did not fail to sign the form.", "b": "The form was not signed by the witness.", "forward": "no", "backward": "no"}
+{"id": "f20_3", "family": "f20", "kind": 5, "a": "Somebody failed to sign the form.", "b": "The witness did not fail to sign the form.", "forward": "open", "backward": "open"}
+{"id": "f20_4", "family": "f20", "kind": 5, "a": "The form was signed.", "b": "The witness did not fail to sign the form.", "forward": "open", "backward": "yes"}
+{"id": "f21_1", "family": "f21", "kind": 6, "a": "The barber shaved the soldier.", "b": "Ines wanted the barber to shave the soldier.", "forward": "open", "backward": "open"}
+{"id": "f21_2", "family": "f21", "kind": 6, "a": "Ines wanted the barber to shave the soldier.", "b": "The barber did not shave the soldier.", "forward": "open", "backward": "open"}
+{"id": "f21_3", "family": "f21", "kind": 6, "a": "Ines wanted the barber to shave the soldier.", "b": "Ines did not want the barber to shave the soldier.", "forward": "no", "backward": "no"}
+{"id": "f21_4", "family": "f21", "kind": 6, "a": "Ines wanted the soldier to shave the barber.", "b": "Ines wanted the barber to shave the soldier.", "forward": "open", "backward": "open"}
+{"id": "f22_1", "family": "f22", "kind": 6, "a": "The thief tried to open the safe with a hammer.", "b": "The thief opened the safe.", "forward": "open", "backward": "open"}
+{"id": "f22_2", "family": "f22", "kind": 6, "a": "The safe was not opened.", "b": "The thief tried to open the safe with a hammer.", "forward": "open", "backward": "open"}
+{"id": "f22_3", "family": "f22", "kind": 6, "a": "The thief tried to open the safe with a hammer.", "b": "The thief tried to open the safe.", "forward": "yes", "backward": "open"}
+{"id": "f22_4", "family": "f22", "kind": 6, "a": "The thief did not try to open the safe with a hammer.", "b": "The thief tried to open the safe with a hammer.", "forward": "no", "backward": "no"}
+{"id": "f23_1", "family": "f23", "kind": 6, "a": "The boat was rented by Dora.", "b": "Dora planned to rent the boat.", "forward": "open", "backward": "open"}
+{"id": "f23_2", "family": "f23", "kind": 6, "a": "Dora planned to rent the boat.", "b": "Dora did not rent the boat.", "forward": "open", "backward": "open"}
+{"id": "f23_3", "family": "f23", "kind": 6, "a": "Somebody planned to rent the boat.", "b": "Dora planned to rent the boat.", "forward": "open", "backward": "yes"}
+{"id": "f23_4", "family": "f23", "kind": 6, "a": "Dora planned to rent the boat.", "b": "Dora did not plan to rent the boat.", "forward": "no", "backward": "no"}
+{"id": "f24_1", "family": "f24", "kind": 6, "a": "The general ordered the cadet to dig the trench.", "b": "The cadet dug the trench.", "forward": "open", "backward": "open"}
+{"id": "f24_2", "family": "f24", "kind": 6, "a": "The general ordered the cadet to dig the trench.", "b": "The cadet was ordered by the general to dig the trench.", "forward": "yes", "backward": "yes"}
+{"id": "f24_3", "family": "f24", "kind": 6, "a": "The cadet did not dig the trench.", "b": "The general ordered the cadet to dig the trench.", "forward": "open", "backward": "open"}
+{"id": "f24_4", "family": "f24", "kind": 6, "a": "The cadet was ordered to dig the trench.", "b": "The general ordered the cadet to dig the trench.", "forward": "open", "backward": "yes"}
+{"id": "f25_1", "family": "f25", "kind": 7, "a": "If the shepherd rang the bell, the goats entered the barn.", "b": "The shepherd rang the bell.", "forward": "open", "backward": "open"}
+{"id": "f25_2", "family": "f25", "kind": 7, "a": "The shepherd rang the bell, but the goats did not enter the barn.", "b": "If the shepherd rang the bell, the goats entered the barn.", "forward": "no", "backward": "no"}
+{"id": "f25_3", "family": "f25", "kind": 7, "a": "If the goats entered the barn, the shepherd rang the bell.", "b": "If the shepherd rang the bell, the goats entered the barn.", "forward": "open", "backward": "open"}
+{"id": "f25_4", "family": "f25", "kind": 7, "a": "If the shepherd rang the bell, the goats entered the barn.", "b": "If the shepherd rang the bell, the barn was entered by the goats.", "forward": "yes", "backward": "yes"}
+{"id": "f26_1", "family": "f26", "kind": 7, "a": "The ferry might have hit the rock in the fog.", "b": "The ferry hit the rock.", "forward": "open", "backward": "open"}
+{"id": "f26_2", "family": "f26", "kind": 7, "a": "The ferry might have hit the rock.", "b": "The ferry might have hit the rock in the fog.", "forward": "open", "backward": "yes"}
+{"id": "f26_3", "family": "f26", "kind": 7, "a": "The rock might have been hit by the ferry in the fog.", "b": "The ferry might have hit the rock in the fog.", "forward": "yes", "backward": "yes"}
+{"id": "f26_4", "family": "f26", "kind": 7, "a": "The ferry might have hit the rock in the fog.", "b": "Something hit the rock in the fog.", "forward": "open", "backward": "open"}
+{"id": "f27_1", "family": "f27", "kind": 7, "a": "The duke caught the falcon.", "b": "The duke supposedly caught the falcon.", "forward": "open", "backward": "open"}
+{"id": "f27_2", "family": "f27", "kind": 7, "a": "The duke supposedly caught the falcon.", "b": "The falcon was not caught by the duke.", "forward": "open", "backward": "open"}
+{"id": "f27_3", "family": "f27", "kind": 7, "a": "The falcon was supposedly caught by the duke.", "b": "The duke supposedly caught the falcon.", "forward": "yes", "backward": "yes"}
+{"id": "f27_4", "family": "f27", "kind": 7, "a": "The duke supposedly caught the falcon.", "b": "Supposedly, the duke caught the falcon.", "forward": "yes", "backward": "yes"}
+{"id": "f28_1", "family": "f28", "kind": 7, "a": "Unless the mason came, the roof was not repaired.", "b": "The mason did not come, but the roof was repaired.", "forward": "no", "backward": "no"}
+{"id": "f28_2", "family": "f28", "kind": 7, "a": "The mason did not come.", "b": "Unless the mason came, the roof was not repaired.", "forward": "open", "backward": "open"}
+{"id": "f28_3", "family": "f28", "kind": 7, "a": "Unless the mason came, the roof was not repaired.", "b": "The roof was repaired.", "forward": "open", "backward": "open"}
+{"id": "f28_4", "family": "f28", "kind": 7, "a": "Unless the mason came, nobody repaired the roof.", "b": "Unless the mason came, the roof was not repaired.", "forward": "yes", "backward": "yes"}
+{"id": "f29_1", "family": "f29", "kind": 8, "a": "The miller moved the wagon.", "b": "Although the river rose quickly, the miller moved the wagon.", "forward": "open", "backward": "yes"}
+{"id": "f29_2", "family": "f29", "kind": 8, "a": "Although the river rose quickly, the miller moved the wagon.", "b": "The river did not rise.", "forward": "no", "backward": "no"}
+{"id": "f29_3", "family": "f29", "kind": 8, "a": "The river rose quickly, but the miller did not move the wagon.", "b": "Although the river rose quickly, the miller moved the wagon.", "forward": "no", "backward": "no"}
+{"id": "f29_4", "family": "f29", "kind": 8, "a": "Although the river rose quickly, the miller moved the wagon.", "b": "The river rose quickly.", "forward": "yes", "backward": "open"}
+{"id": "f30_1", "family": "f30", "kind": 8, "a": "The umpire did not stop the match because the crowd shouted.", "b": "The umpire stopped the match.", "forward": "depends", "backward": "depends"}
+{"id": "f30_2", "family": "f30", "kind": 8, "a": "The umpire did not stop the match.", "b": "The umpire did not stop the match because the crowd shouted.", "forward": "depends", "backward": "depends"}
+{"id": "f30_3", "family": "f30", "kind": 8, "a": "The umpire stopped the match because the crowd shouted.", "b": "The umpire did not stop the match because the crowd shouted.", "forward": "no", "backward": "no"}
+{"id": "f30_4", "family": "f30", "kind": 8, "a": "The umpire did not stop the match because the crowd shouted.", "b": "The match was stopped.", "forward": "depends", "backward": "open"}
+{"id": "f31_1", "family": "f31", "kind": 8, "a": "Edgar solved the puzzle without cheating.", "b": "Edgar solved the puzzle.", "forward": "yes", "backward": "open"}
+{"id": "f31_2", "family": "f31", "kind": 8, "a": "Edgar did not cheat.", "b": "Edgar solved the puzzle without cheating.", "forward": "open", "backward": "yes"}
+{"id": "f31_3", "family": "f31", "kind": 8, "a": "Edgar solved the puzzle without cheating.", "b": "Edgar solved the puzzle by cheating.", "forward": "no", "backward": "no"}
+{"id": "f31_4", "family": "f31", "kind": 8, "a": "Edgar solved the puzzle and did not cheat.", "b": "Edgar solved the puzzle without cheating.", "forward": "yes", "backward": "yes"}
+{"id": "f32_1", "family": "f32", "kind": 8, "a": "The old rooster crowed.", "b": "The farmhand milked the cow after the old rooster crowed.", "forward": "open", "backward": "yes"}
+{"id": "f32_2", "family": "f32", "kind": 8, "a": "The farmhand did not milk the cow.", "b": "The farmhand milked the cow after the old rooster crowed.", "forward": "no", "backward": "no"}
+{"id": "f32_3", "family": "f32", "kind": 8, "a": "The farmhand milked the cow after the old rooster crowed.", "b": "The cow was milked.", "forward": "yes", "backward": "open"}
+{"id": "f32_4", "family": "f32", "kind": 8, "a": "The farmhand milked the cow after the old rooster crowed.", "b": "Somebody milked the cow before the old rooster crowed.", "forward": "open", "backward": "open"}
+{"id": "f33_1", "family": "f33", "kind": 9, "a": "Simon invited the twins.", "b": "Simon did not invite the twins because the aunt complained.", "forward": "depends", "backward": "depends"}
+{"id": "f33_2", "family": "f33", "kind": 9, "a": "Simon did not invite the twins because the aunt complained.", "b": "The twins were invited by Simon.", "forward": "depends", "backward": "depends"}
+{"id": "f33_3", "family": "f33", "kind": 9, "a": "Simon did not invite the twins because the aunt complained.", "b": "Simon did not invite the twins.", "forward": "depends", "backward": "depends"}
+{"id": "f33_4", "family": "f33", "kind": 9, "a": "Simon invited the twins because the aunt complained.", "b": "Simon did not invite the twins because the aunt complained.", "forward": "no", "backward": "no"}
+{"id": "f34_1", "family": "f34", "kind": 9, "a": "Agnes lit the stove but not the lantern.", "b": "The stove was lit by Agnes.", "forward": "yes", "backward": "open"}
+{"id": "f34_2", "family": "f34", "kind": 9, "a": "Agnes did not light the lantern.", "b": "Agnes lit the stove but not the lantern.", "forward": "open", "backward": "yes"}
+{"id": "f34_3", "family": "f34", "kind": 9, "a": "Agnes lit the stove but not the lantern.", "b": "Agnes lit the lantern but not the stove.", "forward": "no", "backward": "no"}
+{"id": "f34_4", "family": "f34", "kind": 9, "a": "The stove was lit, but the lantern was not.", "b": "Agnes lit the stove but not the lantern.", "forward": "open", "backward": "open"}
+{"id": "f35_1", "family": "f35", "kind": 9, "a": "None of the tourists boarded the bus.", "b": "All the tourists did not board the bus.", "forward": "yes", "backward": "depends"}
+{"id": "f35_2", "family": "f35", "kind": 9, "a": "All the tourists did not board the bus.", "b": "Some of the tourists boarded the bus.", "forward": "depends", "backward": "depends"}
+{"id": "f35_3", "family": "f35", "kind": 9, "a": "All the tourists boarded the bus.", "b": "All the tourists did not board the bus.", "forward": "no", "backward": "no"}
+{"id": "f35_4", "family": "f35", "kind": 9, "a": "All the tourists did not board the bus.", "b": "Not all the tourists boarded the bus.", "forward": "yes", "backward": "depends"}
+{"id": "f36_1", "family": "f36", "kind": 9, "a": "Greta did not lock the gate to annoy the hunter.", "b": "Greta locked the gate.", "forward": "depends", "backward": "depends"}
+{"id": "f36_2", "family": "f36", "kind": 9, "a": "Greta did not lock the gate to annoy the hunter.", "b": "Greta locked the gate to annoy the hunter.", "forward": "no", "backward": "no"}
+{"id": "f36_3", "family": "f36", "kind": 9, "a": "Greta did not lock the gate.", "b": "Greta did not lock the gate to annoy the hunter.", "forward": "depends", "backward": "depends"}
+{"id": "f36_4", "family": "f36", "kind": 9, "a": "Greta annoyed the hunter.", "b": "Greta did not lock the gate to annoy the hunter.", "forward": "open", "backward": "open"}
+{"id": "f37_1", "family": "f37", "kind": 10, "a": "Somebody fed the parrot.", "b": "Nobody fed the parrot.", "forward": "no", "backward": "no"}
+{"id": "f37_2", "family": "f37", "kind": 10, "a": "Nobody fed the parrot.", "b": "The parrot was not fed.", "forward": "yes", "backward": "yes"}
+{"id": "f37_3", "family": "f37", "kind": 10, "a": "Nobody was fed by the parrot.", "b": "Nobody fed the parrot.", "forward": "open", "backward": "open"}
+{"id": "f37_4", "family": "f37", "kind": 10, "a": "Nobody fed the parrot.", "b": "It was not true that nobody fed the parrot.", "forward": "no", "backward": "no"}
+{"id": "f38_1", "family": "f38", "kind": 10, "a": "Ivan rode the pony on Friday.", "b": "Ivan never rode the pony.", "forward": "no", "backward": "no"}
+{"id": "f38_2", "family": "f38", "kind": 10, "a": "Ivan did not ride the pony on Friday.", "b": "Ivan never rode the pony.", "forward": "open", "backward": "yes"}
+{"id": "f38_3", "family": "f38", "kind": 10, "a": "Ivan never rode the pony.", "b": "The pony was never ridden by Ivan.", "forward": "yes", "backward": "yes"}
+{"id": "f38_4", "family": "f38", "kind": 10, "a": "Ivan never rode the pony.", "b": "The pony was never ridden.", "forward": "open", "backward": "yes"}
+{"id": "f39_1", "family": "f39", "kind": 10, "a": "Neither Omar nor Bella cleaned the oven.", "b": "Omar cleaned the oven.", "forward": "no", "backward": "no"}
+{"id": "f39_2", "family": "f39", "kind": 10, "a": "Bella did not clean the oven.", "b": "Neither Omar nor Bella cleaned the oven.", "forward": "open", "backward": "yes"}
+{"id": "f39_3", "family": "f39", "kind": 10, "a": "Neither Omar nor Bella cleaned the oven.", "b": "The oven was cleaned.", "forward": "open", "backward": "open"}
+{"id": "f39_4", "family": "f39", "kind": 10, "a": "The oven was not cleaned.", "b": "Neither Omar nor Bella cleaned the oven.", "forward": "yes", "backward": "open"}
+{"id": "f40_1", "family": "f40", "kind": 10, "a": "It was false that the baron did not forge the will.", "b": "The baron forged the will.", "forward": "yes", "backward": "yes"}
+{"id": "f40_2", "family": "f40", "kind": 10, "a": "The will was not forged by the baron.", "b": "It was false that the baron did not forge the will.", "forward": "no", "backward": "no"}
+{"id": "f40_3", "family": "f40", "kind": 10, "a": "It was false that the baron did not forge the will.", "b": "It was true that the baron forged the will.", "forward": "yes", "backward": "yes"}
+{"id": "f40_4", "family": "f40", "kind": 10, "a": "The will was forged.", "b": "It was false that the baron did not forge the will.", "forward": "open", "backward": "yes"}
+{"id": "f41_1", "family": "f41", "kind": 11, "a": "The uncle was tickled by the nephew.", "b": "The nephew tickled the uncle.", "forward": "yes", "backward": "yes"}
+{"id": "f41_2", "family": "f41", "kind": 11, "a": "The nephew tickled the uncle.", "b": "The uncle tickled the nephew.", "forward": "open", "backward": "open"}
+{"id": "f41_3", "family": "f41", "kind": 11, "a": "The nephew did not tickle the uncle.", "b": "The nephew tickled the uncle.", "forward": "no", "backward": "no"}
+{"id": "f41_4", "family": "f41", "kind": 11, "a": "The nephew tickled the uncle.", "b": "The uncle was tickled.", "forward": "yes", "backward": "open"}
+{"id": "f42_1", "family": "f42", "kind": 11, "a": "The grey horse beat the brown horse in the race.", "b": "The brown horse beat the grey horse in the race.", "forward": "no", "backward": "no"}
+{"id": "f42_2", "family": "f42", "kind": 11, "a": "The brown horse was beaten.", "b": "The grey horse beat the brown horse in the race.", "forward": "open", "backward": "yes"}
+{"id": "f42_3", "family": "f42", "kind": 11, "a": "The grey horse was not beaten by the brown horse in the race.", "b": "The grey horse beat the brown horse in the race.", "forward": "open", "backward": "yes"}
+{"id": "f42_4", "family": "f42", "kind": 11, "a": "The grey horse beat the brown horse in the race.", "b": "The brown horse was beaten by the grey horse in the race.", "forward": "yes", "backward": "yes"}
+{"id": "f43_1", "family": "f43", "kind": 11, "a": "The statue was washed by the intern in the courtyard.", "b": "The intern washed the statue.", "forward": "yes", "backward": "open"}
+{"id": "f43_2", "family": "f43", "kind": 11, "a": "The intern did not wash the statue.", "b": "The statue was washed by the intern in the courtyard.", "forward": "no", "backward": "no"}
+{"id": "f43_3", "family": "f43", "kind": 11, "a": "The statue was washed by the intern in the courtyard.", "b": "The statue was washed in the courtyard.", "forward": "yes", "backward": "open"}
+{"id": "f43_4", "family": "f43", "kind": 11, "a": "The intern washed the statue in the courtyard.", "b": "The statue was washed by the intern in the courtyard.", "forward": "yes", "backward": "yes"}
+{"id": "f44_1", "family": "f44", "kind": 11, "a": "The tenant called the landlord.", "b": "The tenant did not call the landlord on Monday.", "forward": "open", "backward": "open"}
+{"id": "f44_2", "family": "f44", "kind": 11, "a": "The tenant did not call the landlord on Monday.", "b": "The tenant called the landlord on Monday.", "forward": "no", "backward": "no"}
+{"id": "f44_3", "family": "f44", "kind": 11, "a": "The landlord was not called by the tenant on Monday.", "b": "The tenant did not call the landlord on Monday.", "forward": "yes", "backward": "yes"}
+{"id": "f44_4", "family": "f44", "kind": 11, "a": "The tenant did not call the landlord on Monday.", "b": "The landlord did not call the tenant on Monday.", "forward": "open", "backward": "open"}
