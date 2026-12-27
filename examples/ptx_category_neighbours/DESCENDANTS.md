@@ -159,6 +159,11 @@ and compare the cuts with trying every set of links.
 | `near/4` / `near_span/4` | 891 / 1,152 | 1,647 / 2,430 | 6.2 / 6.5 |
 | `near3/8` / `near3_span/8` | 15,689 / 15,848 | both refused | 22 / 24 |
 
+Read the first line with care: `closest/3` takes any parent, `closest_span/3` only
+one with 2 to `CAP` children. They answer different questions, so their sizes and
+times don't compare two ways to one answer. The `near` forms do the same work under
+a parent picked another way.
+
 `near3_span/8` is refused on Simple English for the reason `near3/8` is: one
 category with 27 parents. On English it is close to the same limit. With the children
 beside the span in one list it was one item over the 8,192, so the list holds the
@@ -172,7 +177,31 @@ Preparing the counts, in plain Python on one core of a cloud machine (medians of
 | the checking walks | 440 ms / 3 MB | 582 ms / 2 MB |
 | the fewest links | 23 ms / 3 MB | 43 ms / 2 MB |
 
-The whole process peaks at 68 MB and 56 MB, the links and Python included. Nothing here has run on a GPU yet.
+The whole process peaks at 68 MB and 56 MB, the links and Python included.
+
+**On the GPU** (GTX 1660 SUPER, driver 591.74, commit f8266fbe9, Dec 27 2026), no
+row was wrong in any of the 10 kernels, in what the op returned or in the kernel's own
+buffers. Only the two `near3` forms on Simple English were refused, as expected.
+Median kernel time in ms, end to end in brackets:
+
+| links | predicate | JIT level | 1,024 rows | 16,384 | 262,144 |
+|---|---|---|---:|---:|---:|
+| English | `closest/3` | default | 0.06 (1.1) | 0.07 (1.2) | 0.28 (2.4) |
+| | `closest_span/3` | default | 0.07 (1.0) | 0.13 (1.2) | 2.12 (4.6) |
+| | `near/4` | default | 0.07 (1.4) | 0.17 (1.2) | 2.71 (5.6) |
+| | `near_span/4` | default | 0.08 (1.2) | 0.15 (1.1) | 1.13 (4.0) |
+| | `near3/8` | 1 | 0.56 (1.6) | 1.59 (3.3) | 26.4 (32.2) |
+| | `near3_span/8` | 1 | 0.57 (1.7) | 1.81 (3.1) | 26.9 (32.1) |
+| Simple English | `closest/3` | default | 0.08 (1.1) | 0.19 (1.1) | 1.76 (4.5) |
+| | `closest_span/3` | default | 0.10 (1.0) | 0.24 (1.2) | 3.08 (6.1) |
+| | `near/4` | default | 0.11 (1.2) | 0.25 (1.4) | 2.57 (5.6) |
+| | `near_span/4` | 1 | 0.15 (1.2) | 0.40 (1.5) | 4.86 (8.2) |
+
+Picking by span costs `near3` next to nothing. For `near/4` the largest batch goes both
+ways: the span form takes less than half the time on English, though it has more
+ops, and nearly twice the time on Simple English, where its size also puts it at another
+compile setting. The cause was not looked into, and it is one run on one PC, so this says
+nothing general about speed.
 
 ## The data
 
@@ -190,11 +219,12 @@ python3 $E/compare.py report $O/compare.jsonl
 python3 $E/run.py check --by descendants --data wide_enwiki,wide_simplewiki --variants real,shuffled \
   --out $O/check_descendants.jsonl                               # CPU, needs swipl, a few minutes
 python3 $E/run.py gpu --by descendants --data wide_enwiki,wide_simplewiki --variants real \
-  --out $O/gpu_descendants.jsonl                                 # needs CUDA; not run yet
+  --out $O/gpu_descendants.jsonl                                 # needs CUDA, about 5 minutes
 ```
 
 `gpu` runs each control beside its new form, with the checks and timings
 README.md describes. The records behind this page are
-[`results/compare.jsonl`](results/compare.jsonl) and
-[`results/check_descendants.jsonl`](results/check_descendants.jsonl). Tests:
+[`results/compare.jsonl`](results/compare.jsonl),
+[`results/check_descendants.jsonl`](results/check_descendants.jsonl) (both CPU, in the
+cloud) and [`results/gpu_descendants.jsonl`](results/gpu_descendants.jsonl). Tests:
 `tests/test_ptx_category_descendants.py`.
