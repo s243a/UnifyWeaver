@@ -714,10 +714,11 @@ all 31 row-kernel checks with launches of 97 rows (`gpu_check.py
 launches; it is a prototype and can miss some.
 
 - **The option costs about what splitting by hand does,** within 2% here.
-- **The default level has two speeds as well** (seen after the run): 2 of the
-  120 large `scan` launches took under half the median, the fastest 5.4 ms.
-  The second run had none in 120. None of the 360 split sequences took twice
-  the fastest of its kernel.
+- **Two unusually fast sequences at the default level [dot]** (seen after the
+  run): of the 120 large `scan` launches, two took 5.4 and 6.1 ms against a
+  median of 27. The second run had none in 120, and two are too few to call a
+  second speed. None of the 360 split sequences took twice the fastest of its
+  kernel.
 - It is the same table and the same card as before, so the default stays one
   launch.
 
