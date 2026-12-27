@@ -40,9 +40,9 @@
 %%       gracefully if `dotnet` isn't on PATH.
 %%   tests/test_wam_cross_target_conformance.pl
 %%     - only the F# targets on arg_live, arg_part, arg_unify, arg_self,
-%%       unify_self, output_unify, build_term, build_answers, build_head,
+%%       unify_self, output_unify, make_term, build_term, build_answers, build_head,
 %%       findall_live*, findall_result, sum_result, findall_after,
-%%       findall_nested, count_after, findall_term, count_term, bagof_term,
+%%       findall_nested, count_after, findall_term, count_term, bagof_term, bagof_result,
 %%       agg_inner, agg_expr, agg_num, clause_redo, redo_facts, redo_frame, branch_mk, nested_end and
 %%       clause_cut, in both emit modes.
 %%   tests/test_wam_aggregate_answers.pl
@@ -160,7 +160,7 @@ fsharp_test('tests/test_wam_cross_target_conformance.pl',
             'F# arg/3, built terms, aggregates and redo into calls (interpreter + functions)',
             (   absolute_file_name(path(dotnet), _, [access(execute), file_errors(fail)])
             ->  setenv('CONFORMANCE_TARGETS', 'fsharp,fsharp_functions'),
-                setenv('CONFORMANCE_PROGRAMS', 'arg_live,arg_part,arg_unify,arg_self,unify_self,output_unify,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result,findall_after,findall_nested,count_after,findall_term,count_term,bagof_term,agg_inner,agg_expr,agg_num,clause_redo,redo_facts,redo_frame,branch_mk,nested_end,clause_cut'),
+                setenv('CONFORMANCE_PROGRAMS', 'arg_live,arg_part,arg_unify,arg_self,unify_self,output_unify,make_term,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result,findall_after,findall_nested,count_after,findall_term,count_term,bagof_term,bagof_result,agg_inner,agg_expr,agg_num,clause_redo,redo_facts,redo_frame,branch_mk,nested_end,clause_cut'),
                 seed_sampler,
                 run_tests([wam_cross_target_conformance:fsharp,
                            wam_cross_target_conformance:fsharp_functions])

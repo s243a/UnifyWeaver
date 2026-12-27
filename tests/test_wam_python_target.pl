@@ -2372,7 +2372,7 @@ test(generated_project_runs_term_builtins) :-
 			run_generated_query(ProjectDir, 'term_demo/0', Output),
 			once(sub_string(Output, _, _, _, "A1 = g")),
 			once(sub_string(Output, _, _, _, "A3 = 7")),
-			once(sub_string(Output, _, _, _, "A4 = f/2")),
+			once(sub_string(Output, _, _, _, "A4 = f\n")),
 			once(sub_string(Output, _, _, _, "A5 = 2"))
 		),
 		cleanup_tmp_dir(ProjectDir)).
