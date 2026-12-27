@@ -46,9 +46,17 @@ WANTED, KEPT = 40, 20
 pick_pairs.LEAST = 3
 
 
+ANCHOR = {   # other ways to write a name, and its adjective
+    'European Union': r'european union|(?-i:EU)\b', 'UNHCR': r'unhcr|un refugee agency|united nations high commissioner for refugees',
+    'Turkey': r'turk(ey|ish)|türkiye', 'Palestine': r'palestin', 'Tesla': r'(?-i:Tesla)\b', 'World Health Organization': r'world health organi[sz]ation|(?-i:WHO)\b',
+    'Vietnam': r'vietnam', 'Ghana': r'ghana', 'Ireland': r'ireland|irish', 'Italy': r'ital(y|ian)', 'Sierra Leone': r'sierra leone',
+    'Ukraine': r'ukrain', 'Greece': r'gree(ce|k)', 'Spotify': r'spotify', 'North Korea': r'north korea|(?-i:DPRK)\b', 'Disney': r'disney',
+    'UNESCO': r'unesco', 'European Commission': r'european commission'}
+
+
 def pick(counts, target):
     out = pick_pairs.draw(json.load(open(counts)), NEW, WANTED, set())
-    rows = [{'id': f'n{i:02}', 'relation': k, 'x': n, 'anchor': re.escape(n).replace('\\ ', ' ')} for i, (k, n) in enumerate(out)]
+    rows = [{'id': f'n{i:02}', 'relation': k, 'x': n, 'anchor': ANCHOR.get(n, n.lower())} for i, (k, n) in enumerate(out)]
     open(target, 'w').write('[\n' + ',\n'.join(json.dumps(r, ensure_ascii=False) for r in rows) + '\n]\n')
     print(len(rows), 'pairs,', len({r['relation'] for r in rows}), 'actions,', len({r['x'] for r in rows}), 'names')
 
