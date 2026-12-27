@@ -1,0 +1,9 @@
+the borrowing rule       read 2658 of 3240: same 76.1%, other subject 12.5%, other object 6.8%, no such action 4.5% | all actions read the same 62.5%
+attention votes          read 2658 of 3240: same 77.3%, other subject 11.0%, other object 7.1%, no such action 4.5% | all actions read the same 63.4%
+917 joined clauses with a subject in spaCy: the rule 77.4%, attention 81.7%
+98 changed: 56 to spaCy's, 17 away from it
+  trust 0 to 0.5: 34 of 76
+  trust 0.5 to 0.7: 87 of 144
+  trust 0.7 to 0.9: 186 of 242
+  trust 0.9 to 1: 442 of 455
+{'ing': '122 to 129 of 161', 'short_passive': '125 to 131 of 171', 'and_verb': '108 to 120 of 144', 'to_verb': '139 to 150 of 167', 'and_passive': '15 to 16 of 16', 'opening': '8 to 10 of 10', 'short_ing': '50 to 51 of 66', 'relative': '118 to 118 of 155', 'and_base': '20 to 20 of 22', 'to_passive': '4 to 3 of 4', 'and_active': '1 to 1 of 1'}

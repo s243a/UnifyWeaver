@@ -3169,7 +3169,7 @@ test_par_wrap_segment_emits_super_wrapper :-
             % normally. Without the stamp, an inner findalls accum
             % would leak up as the branchs return value.
             sub_string(Code, _, _, _, '[parent_agg_cp | rest_cps] = state.choice_points'),
-            sub_string(Code, _, _, _, 'stamped_parent = Map.put(parent_agg_cp, :branch_sentinel, true)'),
+            sub_string(Code, _, _, _, 'stamped_parent = Map.merge(parent_agg_cp, %{branch_sentinel: true, agg_accum: []})'),
             sub_string(Code, _, _, _, 'choice_points: [stamped_parent | rest_cps]'),
             % Parent merges branch contributions, then throws fail to
             % drive the parents standard finalise flow on the merged

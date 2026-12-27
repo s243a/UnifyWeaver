@@ -33,8 +33,7 @@ list that a `findall/3` in the same clause built, a head output or not
 (§10.8). **Exists**, on the CPU simulator and a GPU (check 27).
 
 **Lists between predicates (Dec 26):** one helper builds a list and others are
-given it (§10.12). **Exists**, on the CPU simulator; GPU check 31 has not run
-yet.
+given it (§10.12). **Exists**, on the CPU simulator and a GPU (check 31).
 
 **Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
 of passes, and weighs a loop inside the kernel **[John]**. The limit
@@ -2307,7 +2306,9 @@ through the oracle, and a sample against plain SWI; one helper with two shapes;
 exclusive clauses and branches that are empty, fail after building or raise;
 list outputs column by column with each packing; error order; resumed passes;
 random relations; sizes and the limit; refusals), classifier cases in
-`tests/test_ptx_body_shape.pl`; GPU check 31.
+`tests/test_ptx_body_shape.pl`; GPU check 31. `gpu_check.py` passed 31/31 on a
+GTX 1660 SUPER (driver 591.74, commit 6eca85488), for answers only: nothing here
+has been timed on a GPU.
 
 ## 11. An in-kernel loop
 

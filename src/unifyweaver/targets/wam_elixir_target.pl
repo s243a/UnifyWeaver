@@ -2755,6 +2755,18 @@ compile_aggregate_helpers_to_elixir(Code) :-
   end
 
   @doc """
+  True if the newest choice point is the frame of a findall or an
+  aggregate_all: the goal has left no alternative and is not inside a
+  condition. The Tier-2 wrapper forks only then. Each branch gets the
+  choice points as they are, so it would take the alternatives of an
+  earlier goal once per branch, and a condition would commit inside a
+  branch, where the choice point that it cuts back to is not the parent\'s.
+  """
+  def aggregate_frame_on_top?(%{choice_points: [%{agg_type: type} | _]}),
+    do: type in [:findall, :aggregate_all]
+  def aggregate_frame_on_top?(_state), do: false
+
+  @doc """
   Append branch results to the nearest aggregate frame\'s accumulator.
   Used by the Tier-2 wrapper after `Task.async_stream` fully exhausts
   all branches — each branch produces a list of solutions, and the
@@ -2891,33 +2903,19 @@ compile_aggregate_helpers_to_elixir(Code) :-
   end
 
   @doc """
-  Update the topmost aggregate frames :cp field to a new continuation.
-  Called by end_aggregate-terminated sub-segments to point the agg
-  frame at the post-end_aggregate sub-segment, so finalise tail-calls
-  the right code after enumeration completes.
+  Point the aggregate frame that was just pushed at the function after
+  the matching end_aggregate, where finalise goes on.
 
-  Without this, agg_cp.cp captures whatever state.cp was at
-  begin_aggregate push time — usually terminal_cp for top-level
-  predicates, or the outer callers continuation for nested findall.
-  Neither is correct when the user clauses body has multiple findalls
-  in sequence: finalise of the first findall would jump past the
-  remaining body code (to terminal_cp or the outer caller), making
-  the second findalls setup dead code.
-
-  By updating agg_cp.cp at end_aggregate time, finalise jumps to the
-  immediate post-end_aggregate sub-segment, which can run subsequent
-  body code (including a second findall, deallocate, proceed, etc.).
+  The state.cp that the frame captured is where the clause returns to.
+  Finalising with that would jump past the rest of the clause: a goal
+  after the aggregate could not make the clause fail, and a second
+  findall would be dead code. It has to be known at the push, not at
+  end_aggregate: a goal without answers never gets there, and in a
+  parallel fan-out only the copies of the frame in the branches do.
   """
-  def update_topmost_agg_cp(state, new_cp) do
-    {updated_cps, _updated} =
-      Enum.map_reduce(state.choice_points, false, fn cp, updated ->
-        cond do
-          updated -> {cp, updated}
-          Map.has_key?(cp, :agg_type) -> {Map.put(cp, :cp, new_cp), true}
-          true -> {cp, updated}
-        end
-      end)
-    %{state | choice_points: updated_cps}
+  def set_aggregate_continuation(state, next) do
+    [agg_cp | rest] = state.choice_points
+    %{state | choice_points: [%{agg_cp | cp: next} | rest]}
   end
 
   @doc """
@@ -2987,8 +2985,9 @@ compile_aggregate_helpers_to_elixir(Code) :-
                          merge_into_aggregate/2 also writes here for
                          the Tier-2 parallel-fan-out path.
 
-  state.cp is captured as :cp; finalise restores it then tail-calls
-  via the restored state.cp (no separate :agg_return_cp field — the
+  state.cp is captured as :cp, which compiled code replaces with the
+  function after end_aggregate (set_aggregate_continuation/2); finalise
+  restores it then tail-calls via the restored state.cp (no separate :agg_return_cp field — the
   proposal §4.1 listed one, but they would always equal :cp at push
   time, so the duplication was dropped during implementation).
   The .pc field is set to nil because aggregate frames have no
@@ -3148,6 +3147,11 @@ compile_aggregate_helpers_to_elixir(Code) :-
         eq_heap_vs_struct(state, a, b, seen)
       match?({:struct, _, _}, a) and match?({:heap_str, _, _}, b) ->
         eq_heap_vs_struct(state, b, a, seen)
+      match?({:struct, _, _}, a) and match?({:struct, _, _}, b) ->
+        {:struct, fa, args_a} = a
+        {:struct, fb, args_b} = b
+        fa == fb and length(args_a) == length(args_b) and
+          Enum.all?(Enum.zip(args_a, args_b), fn {x, y} -> terms_equal?(state, x, y, seen) end)
       true -> false
     end
   end
@@ -3161,11 +3165,19 @@ compile_aggregate_helpers_to_elixir(Code) :-
   end
   defp eq_view(state, {:ref, addr} = ref) do
     case Map.get(state.heap, addr) do
-      {:str, functor} -> {:heap_str, addr, functor}
+      {:str, functor} -> {:heap_str, addr, eq_functor(functor)}
       _ -> ref
     end
   end
+  # An aggregate hands back native lists: the same terms as "[]" and as the
+  # cons cells that a clause builds, which put_list calls "./2".
+  defp eq_view(_state, []), do: "[]"
+  defp eq_view(_state, [h | t]), do: {:struct, "[|]/2", [h, t]}
+  defp eq_view(_state, {:struct, functor, args}), do: {:struct, eq_functor(functor), args}
   defp eq_view(_state, val), do: val
+
+  defp eq_functor("./2"), do: "[|]/2"
+  defp eq_functor(functor), do: functor
 
   defp eq_paired_args(_state, _aa, _ba, 0, _seen), do: true
   defp eq_paired_args(state, aa, ba, n, seen) when n > 0 do
@@ -3315,8 +3327,8 @@ compile_aggregate_helpers_to_elixir(Code) :-
     # the post-end_aggregate sub-segment ALWAYS contains the
     # predicates deallocate (or, for findalls in the middle of a
     # body, more body code that eventually reaches deallocate).
-    # agg_cp.cp now points at that sub-segment thanks to
-    # update_topmost_agg_cp/2. The natural deallocate handles env
+    # agg_cp.cp points at that sub-segment thanks to
+    # set_aggregate_continuation/2. The natural deallocate handles env
     # cleanup correctly for all cases: single-level findall (k2 =
     # deallocate+proceed), nested findall (inner_k2 = deallocate
     # restoring outer_k1 as cp, then proceed jumps to outer_k1),
@@ -3325,7 +3337,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
     #
     # Removing the pop also fixes the multi-findall-in-one-body
     # bug: the prior pop overwrote agg_cp.cp with env.cp during
-    # restoration, defeating update_topmost_agg_cp.
+    # restoration, defeating set_aggregate_continuation.
       restored.cp.(restored)
     end
   end

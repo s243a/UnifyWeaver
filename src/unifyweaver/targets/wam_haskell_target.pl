@@ -74,7 +74,8 @@
 :- use_module('../targets/wam_text_parser',
               [ wam_classify_constant_token/2,
                 wam_tokenize_line/2,
-                wam_recognise_instruction/2
+                wam_recognise_instruction/2,
+                wam_check_aggregates/2
               ]).
 :- use_module('../targets/wam_runtime_parser_capability',
              [parser_dependent_body_goal/2, wam_target_runtime_parser/3]).
@@ -1327,7 +1328,7 @@ backtrack s = case wsCPs s of
   [] -> Nothing
   (cp : rest) ->
     -- 1. Aggregate frame: finalize
-    case cpAggFrame cp of { Just af -> finalizeAggregate (afReturnPC af) s; Nothing ->
+    case cpAggFrame cp of { Just _ -> finalizeAggregate s; Nothing ->
     -- 2. Builtin state: resume (fact_retry etc.)
     case cpBuiltin cp of { Just bs -> resumeBuiltin bs cp rest s; Nothing ->
     -- 3. Normal: restore from CP
@@ -1477,29 +1478,23 @@ ffiTupleMatches outputs values
 -- | Backtrack skipping past the aggregate_frame CP. If the top CP is
 -- an aggregate frame, return Nothing (inner solutions exhausted).
 -- Otherwise, normal backtrack.
-backtrackInner :: Int -> WamState -> Maybe WamState
-backtrackInner returnPC s = case wsCPs s of
+backtrackInner :: WamState -> Maybe WamState
+backtrackInner s = case wsCPs s of
   (cp : _)
     | Just _ <- cpAggFrame cp -> Nothing  -- reached aggregate frame = done
     | otherwise -> backtrack s
   [] -> Nothing
 
 -- | Finalize an aggregate: pop CPs to the aggregate frame, apply the
--- aggregation function, bind the result register.
--- | Update only the nearest aggregate frame CP with returnPC. O(k) where
--- k is the number of inner CPs above the aggregate frame, not O(n) over all CPs.
-updateNearestAggFrame :: Int -> [ChoicePoint] -> [ChoicePoint]
-updateNearestAggFrame _ [] = []
-updateNearestAggFrame rpc (cp:rest) = case cpAggFrame cp of
-  Just af -> cp { cpAggFrame = Just af { afReturnPC = rpc } } : rest
-  Nothing -> cp : updateNearestAggFrame rpc rest
-
-finalizeAggregate :: Int -> WamState -> Maybe WamState
-finalizeAggregate returnPC s = go (wsCPsLen s) (wsCPs s)
+-- aggregation function, bind the result register, and go on after the
+-- aggregate, with or without answers. The frame holds where that is and
+-- the answers that an enclosing aggregate has so far.
+finalizeAggregate :: WamState -> Maybe WamState
+finalizeAggregate s = go (wsCPsLen s) (wsCPs s)
   where
     go _ [] = Nothing
     go n (cp : rest) = case cpAggFrame cp of
-      Just (AggFrame typ _valReg resReg _ _) ->
+      Just (AggFrame typ _valReg resReg returnPC outerAccum _) ->
         let accum = reverse (wsAggAccum s)
             result = applyAggregation typ accum
             -- Restore the CP snapshot state so we can read Y-registers
@@ -1530,7 +1525,7 @@ finalizeAggregate returnPC s = go (wsCPsLen s) (wsCPs s)
                   , wsCP = cpCP cp
                   , wsCPs = rest
                   , wsCPsLen = n - 1
-                  , wsAggAccum = []
+                  , wsAggAccum = outerAccum
                   }
       Nothing -> go (n - 1) rest  -- skip non-aggregate CPs
     putRegStack rid val [] = []
@@ -1683,7 +1678,7 @@ runBranchForFork !ctx !parent !branchPC =
                  -- internal solutions, keep exploring. Otherwise the
                  -- branch is exhausted — return its contribution
                  -- without finalizing the outer aggregate.
-                 in case backtrackInner (wsPC s + 1) s1 of
+                 in case backtrackInner s1 of
                       Just s2 -> runBranchLoop s2
                       Nothing -> wsAggAccum s1
                -- Suppress nested forks: redirect Par* to sequential
@@ -1731,30 +1726,27 @@ forkParBranches !ctx !s _strategy !elsePC =
       -- these per the aggregate''s afType (which matches the
       -- strategy — sum folds as sum, count counts, etc.).
       combined = s { wsAggAccum = allValues ++ wsAggAccum s }
-      -- finalizeAggregate wants the returnPC. For the outer aggregate
-      -- this is the PC just after the matching EndAggregate. We
-      -- locate it by scanning forward from wsPC s (the ParTryMeElse)
-      -- for the first EndAggregate. All Par* branches share this
-      -- returnPC because they share the enclosing BeginAggregate.
-      retPC = findOuterEndAggregate ctx (wsPC s)
-  in case finalizeAggregate retPC combined of
+  in case finalizeAggregate combined of
        Just sf -> sf
        Nothing -> combined  -- shouldn''t happen; defensive
 
--- | Scan forward from the given PC looking for the first EndAggregate.
--- Returns the PC immediately after it (the aggregate''s return
--- target). Returns 0 on overrun; finalizeAggregate handles that
--- gracefully via its CP walk.
-findOuterEndAggregate :: WamContext -> Int -> Int
-findOuterEndAggregate !ctx !startPC =
-    let (_, hi) = bounds (wcCode ctx)
-    in go (startPC + 1) hi
+-- | The PC after the EndAggregate that matches the BeginAggregate at
+-- beginPC, skipping the aggregates inside its goal. The frame needs it
+-- from the start: a goal without answers never reaches EndAggregate.
+-- Stops the program if there is none: PC 0 would end the clause with
+-- success.
+findEndAggregate :: WamContext -> Int -> Int
+findEndAggregate !ctx !beginPC = go (0 :: Int) (beginPC + 1)
   where
-    go !pc !hi
-      | pc > hi   = 0
+    (_, hi) = bounds (wcCode ctx)
+    go !depth !pc
+      | pc > hi   = error ("BeginAggregate at PC " ++ show beginPC ++ " has no EndAggregate")
       | otherwise = case wcCode ctx ! pc of
-          EndAggregate _ -> pc + 1
-          _              -> go (pc + 1) hi
+          BeginAggregate {} -> go (depth + 1) (pc + 1)
+          EndAggregate _
+            | depth == 0 -> pc + 1
+            | otherwise  -> go (depth - 1) (pc + 1)
+          _ -> go depth (pc + 1)
 
 -- | Phase 4.4: parallel negation check with race-to-cancel.
 -- Spawn each branch as an async action; the first to return True
@@ -2068,7 +2060,7 @@ step :: WamContext -> WamState -> Instruction -> Maybe WamState
 step !ctx s (GetConstant c ai) =
   let val = derefVar (wsBindings s) <$> IM.lookup ai (wsRegs s)
   in case val of
-    Just v | v == c -> Just (s { wsPC = wsPC s + 1 })
+    Just v | sameConstant c v -> Just (s { wsPC = wsPC s + 1 })
     Just (Unbound vid) ->
       Just (s { wsPC = wsPC s + 1
               , wsRegs = IM.insert ai c (wsRegs s)
@@ -2540,20 +2532,19 @@ step !ctx s (BuiltinCall "=/2" _) =
 -- the catch-all Nothing (even X = a, X == a failed) -- the class-7 gap
 -- found by the bind-through probe sweep. derefDeep makes the compare
 -- structural through the binding table; distinct unbound vids stay
--- unequal, matching ISO ==/2. (Cons-spelling caveat: a VList and an
--- equivalent Str cons chain do not compare equal -- same limitation as
--- unifyVal had before its aliasing arms; acceptable for the guard use.)
+-- unequal, matching ISO ==/2. consSpelling makes a VList (what an
+-- aggregate hands back) equal to the same list built in a clause.
 step !ctx s (BuiltinCall "==/2" _) =
   case (IM.lookup 1 (wsRegs s), IM.lookup 2 (wsRegs s)) of
     (Just a, Just b)
-      | derefDeep (wsBindings s) a == derefDeep (wsBindings s) b ->
+      | consSpelling (derefDeep (wsBindings s) a) == consSpelling (derefDeep (wsBindings s) b) ->
           Just (s { wsPC = wsPC s + 1 })
     _ -> Nothing
 
 step !ctx s (BuiltinCall "\\\\==/2" _) =
   case (IM.lookup 1 (wsRegs s), IM.lookup 2 (wsRegs s)) of
     (Just a, Just b)
-      | derefDeep (wsBindings s) a /= derefDeep (wsBindings s) b ->
+      | consSpelling (derefDeep (wsBindings s) a) /= consSpelling (derefDeep (wsBindings s) b) ->
           Just (s { wsPC = wsPC s + 1 })
     _ -> Nothing
 
@@ -2898,7 +2889,9 @@ step !ctx s (BeginAggregate typ valReg resReg) =
         , cpHeapLen  = wsHeapLen s
         , cpBindings = wsBindings s
         , cpCutBar   = wsCutBar s
-        , cpAggFrame = Just (AggFrame typ valReg resReg 0
+        , cpAggFrame = Just (AggFrame typ valReg resReg
+                                      (findEndAggregate ctx (wsPC s))
+                                      (wsAggAccum s)
                                       (inferMergeStrategy typ))
         , cpBuiltin = Nothing
         , cpLevels = IM.empty
@@ -2909,16 +2902,13 @@ step !ctx s (BeginAggregate typ valReg resReg) =
              , wsAggAccum = []
              })
 
--- end_aggregate: collect value, store returnPC in nearest aggregate frame, force backtrack
+-- end_aggregate: collect value, force backtrack
 step !ctx s (EndAggregate valReg) =
   let val = derefVar (wsBindings s) $ fromMaybe (Integer 0) (getReg valReg s)
-      returnPC = wsPC s + 1
-      -- Update only the nearest (first) aggregate frame CP, not all CPs
-      updatedCPs = updateNearestAggFrame returnPC (wsCPs s)
-      s1 = s { wsAggAccum = val : wsAggAccum s, wsCPs = updatedCPs }
-  in case backtrackInner returnPC s1 of
+      s1 = s { wsAggAccum = val : wsAggAccum s }
+  in case backtrackInner s1 of
     Just s2 -> Just s2
-    Nothing -> finalizeAggregate returnPC s1
+    Nothing -> finalizeAggregate s1
 
 -- functor/3: A1 = T, A2 = N, A3 = A. Read and construct modes
 -- are dispatched on A1''s tag after dereferencing.
@@ -3257,7 +3247,7 @@ stepST _ regs !pw (PutConstant c ai) = do
 stepST _ regs !pw (GetConstant c ai) = do
   v <- readArray regs ai
   let !dv = derefVar (pwBindings pw) v
-  if dv == c
+  if sameConstant c dv
     then return $ Just pw { pwPC = pwPC pw + 1 }
     else case dv of
       Unbound vid -> do
@@ -5415,6 +5405,20 @@ derefDeep bindings v = case derefVar bindings v of
   VList items -> VList (map (derefDeep bindings) items)
   other -> other
 
+-- | One spelling for lists: a VList becomes the cons cells it stands for,
+-- ending in the atom [].
+consSpelling :: Value -> Value
+consSpelling (VList items) =
+  foldr (\\x t -> Str atomDot [consSpelling x, t]) (Atom atomNil) items
+consSpelling (Str fn args) = Str fn (map consSpelling args)
+consSpelling v = v
+
+-- | Is the (dereferenced) value the constant? An aggregate without
+-- answers gives VList [], a written [] is the atom.
+sameConstant :: Value -> Value -> Bool
+sameConstant c (VList []) = c == Atom atomNil || c == VList []
+sameConstant c v = c == v
+
 -- | Check if a value contains any unbound variables after dereferencing.
 hasUnboundDeep :: IM.IntMap Value -> Value -> Bool
 hasUnboundDeep bindings v = case derefVar bindings v of
@@ -5990,6 +5994,7 @@ data AggFrame = AggFrame
   , afValueReg  :: !Int            -- register ID holding value per solution
   , afResultReg :: !Int            -- register ID for final result
   , afReturnPC  :: !Int            -- PC after end_aggregate
+  , afOuterAccum :: ![Value]       -- answers so far of an enclosing aggregate
   , afMergeStrategy :: !MergeStrategy  -- Phase 4.2: derived from afType;
                                        -- carried on the frame so inner
                                        -- ParTryMeElse choice points can
@@ -6473,6 +6478,7 @@ compile_predicates_merged_normal(PredIndicator, Pred, Arity, Rest, StartPC, Opti
         format(user_error, '    [F3] ~w/~w: emitting inline_data (~w tuples)~n',
                [Pred, Arity, NTuples])
     ;   % Normal compiled path
+        wam_check_aggregates(Pred/Arity, Lines),
         wam_lines_to_haskell(Lines, StartPC, InstrExprs0, LabelExprs, NextPC),
         maybe_parallelize_instrs(PredIndicator, Options, InstrExprs0, InstrExprs),
         InlineDefs = []
@@ -6908,7 +6914,8 @@ compile_single_predicate_to_haskell(PredIndicator, _Options, Code) :-
     % Parse WAM text into Haskell instruction list and label map
     atom_string(WamCode, WamStr),
     split_string(WamStr, "\n", "", Lines),
-    wam_lines_to_haskell(Lines, 1, InstrExprs, LabelExprs),
+    wam_check_aggregates(PredIndicator, Lines),
+    wam_lines_to_haskell(Lines, 1, InstrExprs, LabelExprs, _),
     atomic_list_concat(InstrExprs, '\n    , ', InstrCode),
     atomic_list_concat(LabelExprs, '\n    , ', LabelCode),
     format(atom(FuncName), '~w_~w', [Pred, Arity]),
@@ -6933,7 +6940,8 @@ compile_wam_predicate_to_haskell(PredIndicator, WamCode, _Options, Code) :-
     ;   atom_string(WamCode, WamStr)
     ),
     split_string(WamStr, "\n", "", Lines),
-    wam_lines_to_haskell(Lines, 1, InstrExprs, LabelExprs),
+    wam_check_aggregates(PredIndicator, Lines),
+    wam_lines_to_haskell(Lines, 1, InstrExprs, LabelExprs, _),
     atomic_list_concat(InstrExprs, '\n    , ', InstrCode),
     atomic_list_concat(LabelExprs, '\n    , ', LabelCode),
     format(atom(FuncName), '~w_~w', [Pred, Arity]),

@@ -873,7 +873,7 @@ emit_one(get_constant(CStr, AiStr), _PC, SV, SVout, I, _FP) :-
     format("~wlet val_~w = derefVar (wsBindings ~w) <$> IM.lookup ~w (wsRegs ~w)~n",
            [I, SVout, SV, Ai, SV]),
     format("~w~w <- case val_~w of~n", [I, SVout, SVout]),
-    format("~w  Just v | v == (~w) -> Just ~w~n", [I, HC, SV]),
+    format("~w  Just v | sameConstant (~w) v -> Just ~w~n", [I, HC, SV]),
     format("~w  Just (Unbound vid) ->~n", [I]),
     format("~w    Just (~w { wsRegs = IM.insert ~w (~w) (wsRegs ~w)~n",
            [I, SV, Ai, HC, SV]),

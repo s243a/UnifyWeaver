@@ -49,15 +49,12 @@ test_fsharp_helper_functions_present :-
     Test = 'WAM-FSharp: term-builtin helpers generated',
     (   fsharp_wam_type_header(Code),
         atom_string(Code, S),
-        %% bindOutput: non-PC-advancing register-binding helper used
-        %% by functor/3, arg/3, =../2 for output positions.
-        sub_string(S, _, _, _, "bindOutput"),
         %% copyTermWalk: recursive walker for copy_term/2 that threads
         %% (counter, varMap) to preserve variable sharing.
         sub_string(S, _, _, _, "copyTermWalk"),
         sub_string(S, _, _, _, "copyTermArgs")
     ->  pass(Test)
-    ;   fail_test(Test, 'Missing bindOutput / copyTermWalk / copyTermArgs helpers')
+    ;   fail_test(Test, 'Missing copyTermWalk / copyTermArgs helpers')
     ).
 
 test_fsharp_functor_builtin_present :-
@@ -80,8 +77,10 @@ test_fsharp_arg_builtin_present :-
         sub_string(S, _, _, _, "BuiltinCall (\"arg/3\""),
         %% 1-based indexing into Str args list.
         sub_string(S, _, _, _, "List.item (idx - 1) args"),
-        %% bindOutput on register A3.
-        sub_string(S, _, _, _, "bindOutput 3 a s")
+        %% The result is unified with register A3, not compared.
+        sub_string(S, _, _, _, "bindOutput 3 a s"),
+        sub_string(S, _, _, _, "| Some existing -> unifyTerms existing value s"),
+        sub_string(S, _, _, _, "| Some existing -> unifyVal elem_ existing s")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing arg/3 step case patterns')
     ).
@@ -1049,12 +1048,12 @@ test_fsharp_forkable_strategy_helpers :-
     ).
 
 test_fsharp_fork_par_branches_helpers :-
-    Test = 'WAM-FSharp: removeNearestAggFrame / findOuterEndAggregate / combineParBranchResults / forkParBranches',
+    Test = 'WAM-FSharp: removeNearestAggFrame / findEndAggregate / combineParBranchResults / forkParBranches',
     (   compile_wam_runtime_to_fsharp([], [], Code),
         atom_string(Code, S),
         sub_string(S, _, _, _, "and removeNearestAggFrame (cps: ChoicePoint list) : ChoicePoint list ="),
-        sub_string(S, _, _, _, "and findOuterEndAggregate (ctx: WamContext) (startPC: int) : int ="),
-        sub_string(S, _, _, _, "| EndAggregate _ -> pc + 1"),
+        sub_string(S, _, _, _, "and findEndAggregate (ctx: WamContext) (beginPC: int) : int ="),
+        sub_string(S, _, _, _, "| EndAggregate _ when depth = 0  -> pc + 1"),
         sub_string(S, _, _, _, "and combineParBranchResults (ms: MergeStrategy) (results: Value list) : Value ="),
         %% Per-strategy combiners.
         sub_string(S, _, _, _, "| MergeSum ->"),

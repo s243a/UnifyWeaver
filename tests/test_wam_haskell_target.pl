@@ -840,7 +840,7 @@ test_haskell_fork_helpers_present :-
         sub_string(S, _, _, _, "enumerateParBranches"),
         sub_string(S, _, _, _, "runBranchForFork"),
         sub_string(S, _, _, _, "forkParBranches"),
-        sub_string(S, _, _, _, "findOuterEndAggregate")
+        sub_string(S, _, _, _, "findEndAggregate")
     ->  pass(Test)
     ;   fail_test(Test, 'Phase 4.2 fork helper(s) missing')
     ).

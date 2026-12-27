@@ -102,7 +102,8 @@
               ]).
 :- use_module('../targets/wam_text_parser',
               [ wam_tokenize_line/2,
-                wam_recognise_instruction/2
+                wam_recognise_instruction/2,
+                wam_check_aggregates/2
               ]).
 :- use_module('../core/prolog_term_parser').
 :- use_module('../core/cpp_runtime_parser_wrappers').
@@ -365,11 +366,10 @@ lower_all_fs([], _, _, _, []).
 lower_all_fs([P|Rest], BasePCMap, DetectedKernels, Options, [Entry|RestEntries]) :-
     wam_fsharp_predicate_wamcode(P, WamCode),
     predicate_base_pc_fs(P, BasePCMap, BasePC),
-    pairs_keys(DetectedKernels, ForeignKeys),
     % Thread the user Options (t9_min_rows / t9_max_rows / fact_table_inline)
     % so lower_predicate_to_fsharp can apply the T9 fact-table inline.
     lower_predicate_to_fsharp(P, WamCode,
-        [base_pc(BasePC), foreign_preds(ForeignKeys)|Options], Entry),
+        [base_pc(BasePC)|Options], Entry),
     lower_all_fs(Rest, BasePCMap, DetectedKernels, Options, RestEntries).
 
 
@@ -478,7 +478,7 @@ and backtrack (s: WamState) : WamState option =
     | [] -> None
     | cp :: rest ->
         match cp.CpAggFrame with
-        | Some af -> finalizeAggregate af.AggReturnPC s
+        | Some _ -> finalizeAggregate s
         | None ->
         match cp.CpBuiltin with
         | Some bs -> resumeBuiltin bs cp rest s
@@ -732,12 +732,14 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                  WsCPs      = newCPs
                  WsCPsLen   = List.length newCPs }
 
-and backtrackInner (_returnPC: int) (s: WamState) : WamState option =
+and backtrackInner (s: WamState) : WamState option =
     match s.WsCPs with
     | cp :: _ when cp.CpAggFrame.IsSome -> None   // reached aggregate frame = done
     | _ -> backtrack s
 
-and finalizeAggregate (returnPC: int) (s: WamState) : WamState option =
+/// Go on after the nearest aggregate, with or without answers.  The frame
+/// holds where that is and the answers that an enclosing aggregate has so far.
+and finalizeAggregate (s: WamState) : WamState option =
     let rec go cps =
         match cps with
         | [] -> None
@@ -763,7 +765,7 @@ and finalizeAggregate (returnPC: int) (s: WamState) : WamState option =
                     // finalize''d state must not alias cp.CpRegs.
                     | _ -> (Array.copy cp.CpRegs, cp.CpBindings, restoredTrail, cp.CpTrailLen)
                 Some { s with
-                         WsPC       = returnPC
+                         WsPC       = af.AggReturnPC
                          WsRegs     = finalRegs
                          WsStack    = cp.CpStack
                          WsBindings = finalBindings
@@ -773,8 +775,8 @@ and finalizeAggregate (returnPC: int) (s: WamState) : WamState option =
                          WsHeapLen  = cp.CpHeapLen
                          WsCP       = cp.CpCP
                          WsCPs      = rest
-                         WsCPsLen   = s.WsCPsLen - 1
-                         WsAggAccum = [] }
+                         WsCPsLen   = List.length rest
+                         WsAggAccum = af.AggOuterAccum }
             | None -> go rest
     go s.WsCPs
 
@@ -965,13 +967,14 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         // destination''s previous vid to the new term IF doing so
         // doesn''t create a cycle (i.e. vid doesn''t appear inside the
         // new term).  The cycle check lives in addToBuilder (#2400
-        // continuation).
-        let push = pushBuilderIfActive s
+        // continuation).  clearPutTarget first drops what an A register
+        // still holds, which is not such a destination.
+        let push = pushBuilderIfActive (clearPutTarget ai s)
         Some { push with WsPC      = s.WsPC + 1
                          WsBuilder = Some (BuildStruct (fn, ai, arity, [])) }
 
     | PutList ai ->
-        let push = pushBuilderIfActive s
+        let push = pushBuilderIfActive (clearPutTarget ai s)
         Some { push with WsPC      = s.WsPC + 1
                          WsBuilder = Some (BuildList (ai, [])) }
 
@@ -2374,7 +2377,8 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpAggFrame = Some { AggType          = aggType
                                        AggValReg        = valReg
                                        AggResReg        = resReg
-                                       AggReturnPC      = 0
+                                       AggReturnPC      = findEndAggregate ctx s0.WsPC
+                                       AggOuterAccum    = s0.WsAggAccum
                                        AggMergeStrategy = inferMergeStrategy aggType }
                    CpBuiltin  = None }
         Some { s0 with
@@ -2385,12 +2389,10 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
 
     | EndAggregate valReg ->
         let v = getReg valReg s |> Option.defaultValue (Integer 0) |> derefVar s.WsBindings
-        let returnPC  = s.WsPC + 1
-        let updatedCPs= updateNearestAggFrame returnPC s.WsCPs
-        let s1 = { s with WsAggAccum = v :: s.WsAggAccum; WsCPs = updatedCPs }
-        match backtrackInner returnPC s1 with
+        let s1 = { s with WsAggAccum = v :: s.WsAggAccum }
+        match backtrackInner s1 with
         | Some s2 -> Some s2
-        | None    -> finalizeAggregate returnPC s1
+        | None    -> finalizeAggregate s1
 
     | BuiltinCall ("functor/3", _) ->
         let t = getReg 1 s
@@ -2808,7 +2810,10 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         let mArity = getReg arityReg s
         match mName, mArity with
         | Some (Atom fname), Some (Integer arity) when arity >= 0 ->
-            let push = pushBuilderIfActive s
+            // The compiler takes a new X register for the target, so what
+            // is in it is left over from another clause, never a
+            // placeholder to bind.
+            let push = pushBuilderIfActive (putReg targetReg (Unbound -1) s)
             Some { push with
                      WsPC      = s.WsPC + 1
                      WsBuilder = Some (BuildStruct (fname, targetReg, arity, [])) }
@@ -2828,24 +2833,13 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
             match mElem with
             | None -> None
             | Some elem_ ->
-                // Mirror Haskell semantics: if aReg is uninitialized (getReg
-                // = None), insert directly; if it dereferences to Unbound,
-                // also unify by binding; otherwise require structural
-                // equality. aReg can be a Y register, so write with putReg.
+                // An aReg that was never set takes the argument. Anything
+                // else is unified with it: the result may be bound, bound
+                // in part, or the same variable. aReg can be a Y register,
+                // so write with putReg.
                 match getReg aReg s with
-                | None ->
-                    let s0 = putReg aReg elem_ s
-                    Some { s0 with WsPC = s.WsPC + 1 }
-                | Some (Unbound vid) ->
-                    let s0 = putReg aReg elem_ s
-                    Some { s0 with
-                             WsPC       = s.WsPC + 1
-                             WsBindings = Map.add vid elem_ s.WsBindings
-                             WsTrail    = { TrailVarId = vid; TrailOldVal = Map.tryFind vid s.WsBindings } :: s.WsTrail
-                             WsTrailLen = s.WsTrailLen + 1 }
-                | Some existing when existing = elem_ ->
-                    Some { s with WsPC = s.WsPC + 1 }
-                | _ -> None
+                | None -> Some { putReg aReg elem_ s with WsPC = s.WsPC + 1 }
+                | Some existing -> unifyVal elem_ existing s
         | None -> None
     | Arg (_, _, _) -> None
 
@@ -2908,6 +2902,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
 
     | _ -> None   // fallback for unhandled instructions
 
+/// Set where the nearest aggregate goes on.
 and updateNearestAggFrame (rpc: int) (cps: ChoicePoint list) : ChoicePoint list =
     match cps with
     | [] -> []
@@ -2936,6 +2931,8 @@ and unifyTerms (a: Value) (b: Value) (s: WamState) : WamState option =
             WsTrail    = { TrailVarId = vid; TrailOldVal = Map.tryFind vid st.WsBindings } :: st.WsTrail
             WsTrailLen = st.WsTrailLen + 1 }
     match a, b with
+    // The same variable: binding it to itself would make derefVar loop.
+    | Unbound va, Unbound vb when va = vb -> Some s
     | Unbound vid, v -> Some (bindUnbound vid v s)
     | v, Unbound vid -> Some (bindUnbound vid v s)
     // [] equivalences.
@@ -2969,6 +2966,13 @@ and unifyTerms (a: Value) (b: Value) (s: WamState) : WamState option =
         go args1 args2 s
     | x, y when x = y -> Some s
     | _               -> None
+
+/// Unify the output register of a builtin with its result, without advancing
+/// PC. The register may be unbound, bound, or bound in part.
+and bindOutput (reg: int) (value: Value) (s: WamState) : WamState option =
+    match getReg reg s with
+    | None          -> None
+    | Some existing -> unifyTerms existing value s
 
 and flattenList (s: WamState) (v: Value) : Value list option =
     // Walk a list in either runtime encoding (VList xs OR a Str ''[|]''
@@ -3245,20 +3249,21 @@ and removeNearestAggFrame (cps: ChoicePoint list) : ChoicePoint list =
             | None   -> cp :: go rest
     go cps
 
-/// Scan WcCode forward from a Par* instruction to find the matching
-/// EndAggregate''s return PC (one past the EndAggregate).  Returns 0
-/// (treated as halt by run) on overrun so a malformed chain fails gracefully
-/// rather than indexing out of bounds.  Mirrors wam_haskell_target.pl
-/// findOuterEndAggregate.
-and findOuterEndAggregate (ctx: WamContext) (startPC: int) : int =
-    let lo, hi = 0, ctx.WcCode.Length - 1
-    let rec go pc =
-        if pc < lo || pc > hi then 0
+/// The PC after the EndAggregate that matches the BeginAggregate at beginPC,
+/// skipping the aggregates inside its goal.  The frame needs it from the
+/// start: a goal without answers never reaches EndAggregate.  Stops the
+/// program if there is none: PC 0 would end the clause with success.
+and findEndAggregate (ctx: WamContext) (beginPC: int) : int =
+    let hi = ctx.WcCode.Length - 1
+    let rec go depth pc =
+        if pc > hi then failwithf "BeginAggregate at PC %d has no EndAggregate" beginPC
         else
             match ctx.WcCode.[pc] with
-            | EndAggregate _ -> pc + 1
-            | _              -> go (pc + 1)
-    go (startPC + 1)
+            | BeginAggregate _               -> go (depth + 1) (pc + 1)
+            | EndAggregate _ when depth = 0  -> pc + 1
+            | EndAggregate _                 -> go (depth - 1) (pc + 1)
+            | _                              -> go depth (pc + 1)
+    go 0 (beginPC + 1)
 
 /// Combine per-branch aggregate results from forkParBranches into a single
 /// final Value, applying the merge strategy at the cross-branch level.
@@ -3307,6 +3312,10 @@ and combineParBranchResults (ms: MergeStrategy) (results: Value list) : Value =
 and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
                     (parPC: int) (elsePC: int) : WamState option =
     let branchPCs = enumerateParBranches ctx parPC elsePC
+    // A branch halts once its own aggregate is complete.  Going on after the
+    // EndAggregate is for the parent, with the answers of all branches: goals
+    // there that fail on a part of the answers would drop the branch.
+    let branchCPs = updateNearestAggFrame 0 s.WsCPs
     let runBranch pc =
         async {
             // Each branch inherits the aggregate frame in WsCPs so its own
@@ -3316,6 +3325,7 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
             // accumulates its own contribution.
             let snapshot = { s with
                                WsPC       = pc
+                               WsCPs      = branchCPs
                                WsCP       = 0
                                WsCutBar   = 0
                                WsAggAccum = []
@@ -3353,7 +3363,7 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
                 else None))
         |> Array.toList
     let combined = combineParBranchResults af.AggMergeStrategy perBranchValues
-    let retPC = findOuterEndAggregate ctx parPC
+    let retPC = af.AggReturnPC
     // Drop the consumed aggregate frame from WsCPs and bind combined to AggResReg.
     let outerCPs = removeNearestAggFrame s.WsCPs
     let regs = Array.copy s.WsRegs
@@ -3377,7 +3387,7 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
              WsTrailLen = preTrailLen
              WsCPs      = outerCPs
              WsCPsLen   = List.length outerCPs
-             WsAggAccum = [] }
+             WsAggAccum = af.AggOuterAccum }
 
 /// Dispatcher for ParTryMeElse / ParTryMeElsePc.  Checks if we''re inside
 /// a forkable aggregate frame with enough branches; if so, fork.  Otherwise
@@ -3455,30 +3465,58 @@ and callIndexedFact2 (ctx: WamContext) (pred: string) (s: WamState) : WamState o
             | _ -> None
         | _ -> None
 
-/// Dispatch a Call to another predicate for use by lowered functions.
+/// Push the choice point that a predicate''s TryMeElse pushes, for its lowered
+/// function. It keeps the registers of s; the returned state gets a copy,
+/// because putReg writes in place.
+and pushClauseCP (nextPC: int) (s: WamState) : WamState =
+    let cp = { CpNextPC   = nextPC
+               CpRegs     = s.WsRegs
+               CpStack    = s.WsStack
+               CpCP       = s.WsCP
+               CpTrailLen = s.WsTrailLen
+               CpHeapLen  = s.WsHeapLen
+               CpBindings = s.WsBindings
+               CpCutBar   = s.WsCutBar
+               CpB0StackLen = List.length s.WsB0Stack
+               CpAggFrame = None
+               CpBuiltin  = None }
+    { s with WsRegs = Array.copy s.WsRegs; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
+
+/// What a lowered function does when its last clause fails.
+and noClause () : WamState option = None
+
+/// The first argument as a lowered function dispatches on it, with the empty
+/// list spelled as get_constant spells it.
+and firstArgKey (s: WamState) : Value option =
+    match getReg 1 s |> Option.map (derefVar s.WsBindings) with
+    | Some (VList []) -> Some (Atom "[]")
+    | key -> key
+
+/// Proceed''s return, without the jump, for a lowered fact table: every answer
+/// goes back to the caller, so the caller''s cut barrier comes back first.
+and returnToCaller (s: WamState) : WamState =
+    match s.WsB0Stack with
+    | top :: rest -> { s with WsCP = 0; WsCutBar = top; WsB0Stack = rest }
+    | []          -> { s with WsCP = 0; WsCutBar = 0 }
+
+/// Call a predicate from outside the run loop and run it to its first answer.
 and dispatchCall (ctx: WamContext) (pred: string) (sc: WamState) : WamState option =
     try
-        match Map.tryFind pred ctx.WcLoweredPredicates with
-        | Some fn -> fn ctx sc
-        | None ->
-        match callIndexedFact2 ctx pred sc with
-        | Some sr -> Some sr
-        | None ->
-        match Map.tryFind pred ctx.WcLabels with
-        | Some pc ->
-            // Save the caller''s intended return PC and set WsCP = 0 before
-            // entering run.  Without this, the called predicate''s outermost
-            // Proceed sets WsPC = WsCP (the caller''s post-call PC), so the
-            // interpreter loop keeps executing the CALLER''s WAM continuation
-            // -- which is wrong when the caller is a lowered function that
-            // intends to handle its own continuation in F#.  Resetting WsCP
-            // to 0 makes Proceed stop the run loop (run returns on WsPC = 0);
-            // we restore WsCP before handing control back so the lowered
-            // caller''s subsequent Allocate sees the right value.
-            let savedCP = sc.WsCP
-            match run ctx { sc with WsPC = pc; WsCP = 0 } with
-            | Some sf -> Some { sf with WsCP = savedCP }
+        // WsCP = 0 makes the predicate''s outermost Proceed stop the run loop
+        // (run returns on WsPC = 0); the caller gets its own WsCP back.
+        let s0 = { sc with WsCP = 0 }
+        let entered =
+            match Map.tryFind pred ctx.WcLoweredPredicates with
+            | Some fn -> fn ctx s0
+            | None ->
+            match callIndexedFact2 ctx pred s0 with
+            | Some sr -> Some sr
+            | None ->
+            match Map.tryFind pred ctx.WcLabels with
+            | Some pc -> Some { s0 with WsPC = pc }
             | None    -> None
+        match entered |> Option.bind (run ctx) with
+        | Some sf -> Some { sf with WsCP = sc.WsCP }
         | None    -> None
     with
     | WamException term ->
@@ -3497,6 +3535,11 @@ and callForeign (ctx: WamContext) (pred: string) (sc: WamState) : WamState optio
     executeForeign ctx pred false sc
 
 {{execute_foreign}}
+
+/// The labels that calls are resolved to: not those of lowered predicates, so
+/// that `step` finds the call unresolved and enters the lowered function.
+let callLabels (lowered: Map<string, WamContext -> WamState -> WamState option>) (labels: Map<string, int>) : Map<string, int> =
+    lowered |> Map.fold (fun acc pred _ -> Map.remove pred acc) labels
 
 /// Resolve Call instructions at load time:
 ///   - Foreign predicates → CallForeign
@@ -4076,6 +4119,7 @@ compile_wam_predicate_to_fsharp(PredIndicator, WamCode, Options, Code) :-
     (   string(WamCode) -> WamStr = WamCode ; atom_string(WamCode, WamStr) ),
     (   member(base_pc(BasePC), Options) -> true ; BasePC = 1 ),
     split_string(WamStr, "\n", "", Lines),
+    wam_check_aggregates(PredIndicator, Lines),
     wam_lines_to_fsharp(Lines, BasePC, InstrExprs, LabelExprs),
     atomic_list_concat(InstrExprs, '\n      ; ', InstrCode),
     atomic_list_concat(LabelExprs, '; ', LabelCode),

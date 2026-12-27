@@ -1,0 +1,60 @@
+{"title": "National Palace of Culture", "pronoun": "It", "is": "subject", "right": "centre", "plain": "centre", "typed": "centre", "fallback": "centre", "by_type": "centre", "attention": "centre"}
+{"title": "Apiary Laboratory", "pronoun": "it", "is": "subject", "right": "building laboratory apiary", "plain": "apiary", "typed": "apiary", "fallback": "apiary", "by_type": "building", "attention": "program"}
+{"title": "Colwall Park Racecourse", "pronoun": "its", "is": "other", "right": "racecourse", "plain": "racing", "typed": "racing", "fallback": "area", "by_type": "area", "attention": "racecourse"}
+{"title": "Linear programming", "pronoun": "It", "is": "subject", "right": "programming", "plain": "Industries", "typed": null, "fallback": "transportation", "by_type": "transportation", "attention": "programs"}
+{"title": "Augmented reality", "pronoun": "it", "is": "subject", "right": "reality system", "plain": "information", "typed": "information", "fallback": "information", "by_type": "information", "attention": "system"}
+{"title": "Domestic Security Enhancement Act of 2003", "pronoun": "its", "is": "other", "right": "center integrity", "plain": null, "typed": null, "fallback": "Center", "by_type": "Center", "attention": "legislation"}
+{"title": "Seacology", "pronoun": "it", "is": "subject", "right": "organization seacology", "plain": "organization", "typed": "organization", "fallback": "organization", "by_type": "budget", "attention": "organization"}
+{"title": "MDMA", "pronoun": "it", "is": "subject", "right": "mdma drug", "plain": "Canada", "typed": "Canada", "fallback": "Canada", "by_type": "Canada", "attention": "drug"}
+{"title": "Homeowner association", "pronoun": "they", "is": "subject", "right": "hoas", "plain": "association", "typed": "association", "fallback": "association", "by_type": "association", "attention": "homes"}
+{"title": "Northern Triangle of Central America", "pronoun": "they", "is": "subject", "right": "emigrants", "plain": "Research", "typed": null, "fallback": null, "by_type": "levels", "attention": "emigrants"}
+{"title": "Mattheus de Haan", "pronoun": "He", "is": "subject", "right": "haan", "plain": "Haan", "typed": "Haan", "fallback": "Haan", "by_type": "Haan", "attention": "haan"}
+{"title": "Comverse Technology", "pronoun": "its", "is": "other", "right": "technology comverse", "plain": "Technology", "typed": "Technology", "fallback": "Technology", "by_type": "Technology", "attention": "companies"}
+{"title": "Kyoto", "pronoun": "its", "is": "other", "right": "kyoto", "plain": "company", "typed": "company", "fallback": "Kyoto", "by_type": "Kyoto", "attention": "company"}
+{"title": "TMS Entertainment", "pronoun": "it", "is": "subject", "right": "tms", "plain": null, "typed": null, "fallback": null, "by_type": "Elite", "attention": "tms"}
+{"title": "Society for the History of Technology", "pronoun": "its", "is": "other", "right": "technology", "plain": "societies", "typed": null, "fallback": "Society", "by_type": "Society", "attention": "society"}
+{"title": "Hacker International", "pronoun": "it", "is": "subject", "right": "pig", "plain": "relationship", "typed": "relationship", "fallback": "relationship", "by_type": "relationship", "attention": "pig"}
+{"title": "Robert Bruner", "pronoun": "his", "is": "other", "right": "bruner", "plain": "He", "typed": null, "fallback": null, "by_type": "professor", "attention": "bruner"}
+{"title": "New York City Center", "pronoun": "it", "is": "subject", "right": "center city", "plain": "CCMD", "typed": "CCMD", "fallback": "CCMD", "by_type": "Center", "attention": "foundation"}
+{"title": "Curio maximus", "pronoun": "he", "is": "subject", "right": "curio", "plain": "Fornacalia", "typed": null, "fallback": null, "by_type": "maximus", "attention": "priest"}
+{"title": "Port of Felixstowe", "pronoun": "its", "is": "other", "right": "port", "plain": "strike", "typed": "strike", "fallback": "port", "by_type": "port", "attention": "members"}
+{"title": "Manchester Ship Canal", "pronoun": "their", "is": "other", "right": "holdings peel", "plain": "traffic", "typed": "traffic", "fallback": "plans", "by_type": "plans", "attention": "vessels"}
+{"title": "McDonnell Douglas DC-10", "pronoun": "its", "is": "other", "right": "dc-10 dc-10s", "plain": "Boeing", "typed": "Boeing", "fallback": "Boeing", "by_type": "Boeing", "attention": "dc-10s"}
+{"title": "Sodium–sulfur battery", "pronoun": "They", "is": "subject", "right": "batteries", "plain": "batteries", "typed": "batteries", "fallback": "batteries", "by_type": "batteries", "attention": "batteries"}
+{"title": "Kyiv", "pronoun": "Its", "is": "other", "right": "kyiv", "plain": "Kyiv", "typed": "Kyiv", "fallback": "Kyiv", "by_type": "Kyiv", "attention": "ukraine"}
+{"title": "Economy of Malaysia", "pronoun": "its", "is": "other", "right": "malaysia", "plain": "Malaysia", "typed": "Malaysia", "fallback": "Malaysia", "by_type": "Malaysia", "attention": "indonesia"}
+{"title": "Mount Sinai Hospital (Philadelphia, Pennsylvania)", "pronoun": "its", "is": "other", "right": "hospital sinai", "plain": "purchase", "typed": "purchase", "fallback": "Hospital", "by_type": "Hospital", "attention": "hospital"}
+{"title": "Luita", "pronoun": "its", "is": "other", "right": "camec", "plain": null, "typed": null, "fallback": "CAMEC", "by_type": "CAMEC", "attention": "camec"}
+{"title": "Malaysia", "pronoun": "its", "is": "other", "right": "country", "plain": "head", "typed": "head", "fallback": "economy", "by_type": "economy", "attention": "country"}
+{"title": "Task Force 60", "pronoun": "It", "is": "subject", "right": "group", "plain": "Group", "typed": "Group", "fallback": "Group", "by_type": "Group", "attention": "group"}
+{"title": "Tea production in Sri Lanka", "pronoun": "its", "is": "other", "right": "lanka", "plain": "planting", "typed": "planting", "fallback": "planting", "by_type": "planting", "attention": "lanka"}
+{"title": "Buddhist Cultural Centre", "pronoun": "its", "is": "other", "right": "centre center", "plain": null, "typed": null, "fallback": "Center", "by_type": "Center", "attention": "school"}
+{"title": "Freehold Regional High School District", "pronoun": "They", "is": "subject", "right": "school schools", "plain": "School", "typed": "School", "fallback": "School", "by_type": "School", "attention": "schools"}
+{"title": "Golden Temple", "pronoun": "its", "is": "other", "right": "complex gurdwara", "plain": "people", "typed": null, "fallback": "complex", "by_type": "complex", "attention": "langar"}
+{"title": "Coalition for Peace through Security", "pronoun": "them", "is": "other", "right": "leigh lewis", "plain": "Leigh", "typed": "Leigh", "fallback": "CPS", "by_type": "CPS", "attention": "mps"}
+{"title": "Richard Winsor", "pronoun": "He", "is": "subject", "right": "winsor", "plain": "Winsor", "typed": null, "fallback": null, "by_type": null, "attention": "winsor"}
+{"title": "Dino Ciani", "pronoun": "it", "is": "subject", "right": "competition", "plain": "Competition", "typed": "Competition", "fallback": "Competition", "by_type": "Competition", "attention": "concerto"}
+{"title": "Digital privacy", "pronoun": "its", "is": "other", "right": "commission ftc", "plain": null, "typed": null, "fallback": "Commission", "by_type": "Commission", "attention": "commission"}
+{"title": "Cité Scolaire Internationale Europole", "pronoun": "it", "is": "subject", "right": "europole", "plain": null, "typed": null, "fallback": null, "by_type": "Europole", "attention": "partnerships"}
+{"title": "Laura van der Heijden (musician)", "pronoun": "She", "is": "subject", "right": "laura", "plain": "Laura", "typed": "Laura", "fallback": "Laura", "by_type": "Laura", "attention": "laura"}
+
+subject pronouns: 20
+  plain                     right 10  wrong  8  none  2
+  typed                     right  9  wrong  5  none  6
+  fallback                  right  9  wrong  6  none  5
+  by_type                   right 10  wrong  9  none  1
+  attention                 right 13  wrong  7  none  0
+  fallback, then attention  right 12  wrong  8  none  0
+
+other pronouns: 19
+  plain                     right  4  wrong 11  none  4
+  typed                     right  4  wrong  8  none  7
+  fallback                  right 11  wrong  7  none  1
+  by_type                   right 11  wrong  8  none  0
+  attention                 right  8  wrong 11  none  0
+  fallback, then attention  right 12  wrong  7  none  0
+
+rule and attention agree, rule right False: 1
+rule and attention agree, rule right True: 9
+they differ, rule right False: 12
+they differ, rule right True: 11

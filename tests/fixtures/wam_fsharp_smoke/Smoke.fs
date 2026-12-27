@@ -307,6 +307,104 @@ let scenario_put_structure_dyn () =
     | None ->
         assertTrue "PutStructureDyn: non-Atom name returns None" true
 
+// -- Scenario 9b: which old register value a built term is bound to --------
+
+let scenario_build_target_occupant () =
+    // Each run builds a one-argument term into a register that holds the
+    // unbound variable 7, and returns what 7 is bound to afterwards.
+    let run (instr: Instruction) (tail: Instruction list) (reg: int) =
+        let code = List.toArray (instr :: tail)
+        let ctx = mkContext code Map.empty
+        let regs = Array.create MaxRegs (Unbound -1)
+        regs.[1] <- Atom "g"
+        regs.[2] <- Integer 1
+        regs.[reg] <- Unbound 7
+        let s0 = { mkEmptyState () with WsRegs = regs }
+        let final =
+            Array.fold (fun st i -> Option.bind (fun s -> step ctx s i) st) (Some s0) code
+        match final with
+        | Some s -> Some (Map.tryFind 7 s.WsBindings, s.WsRegs.[reg])
+        | None   -> None
+    let one = [SetConstant (Atom "a")]
+    let two = [SetConstant (Atom "a"); SetConstant (Atom "[]")]
+    let g = Str ("g", [Atom "a"])
+    let l = VList [Atom "a"]
+    // A register, Put: 7 is an old argument, and stays unbound.
+    assertTrue "PutStructure A3: old argument stays unbound"
+               (run (PutStructure ("g", 3, 1)) one 3 = Some (None, g))
+    assertTrue "PutList A3: old argument stays unbound"
+               (run (PutList 3) two 3 = Some (None, l))
+    // X register, Put: 7 is the placeholder of an outer term.
+    assertTrue "PutStructure X4: placeholder is bound"
+               (run (PutStructure ("g", 104, 1)) one 104 = Some (Some g, g))
+    assertTrue "PutList X4: placeholder is bound"
+               (run (PutList 104) two 104 = Some (Some l, l))
+    // X register, PutStructureDyn: the target is new, so 7 is left over.
+    assertTrue "PutStructureDyn X4: old value stays unbound"
+               (run (PutStructureDyn (1, 2, 104)) one 104 = Some (None, g))
+    // A register, Get in write mode: 7 is the argument being matched.
+    assertTrue "GetStructure A3: argument is bound"
+               (run (GetStructure ("g", 1, 3)) [UnifyConstant (Atom "a")] 3 = Some (Some g, g))
+    assertTrue "GetList A3: argument is bound"
+               (run (GetList 3) [UnifyConstant (Atom "a"); UnifyConstant (Atom "[]")] 3 = Some (Some l, l))
+
+    // The remaining checks keep the whole state. Register numbers: A1-A99
+    // are 1-99, X1-X99 are 101-199, Y1-Y99 are 201-299.
+    let steps (code: Instruction list) (s0: WamState) =
+        let arr = List.toArray code
+        let ctx = mkContext arr Map.empty
+        Array.fold (fun st i -> Option.bind (fun s -> step ctx s i) st) (Some s0) arr
+    let start () =
+        let regs = Array.create MaxRegs (Unbound -1)
+        regs.[3] <- Unbound 7
+        regs.[105] <- Unbound 7
+        { mkEmptyState () with WsRegs = regs }
+    let bound (s: WamState) = Map.tryFind 7 s.WsBindings
+
+    // Y register, Put: a placeholder too, kept in the environment frame.
+    let y =
+        steps [Allocate] (start ())
+        |> Option.map (putReg 201 (Unbound 7))
+        |> Option.bind (steps [PutStructure ("g", 201, 1); SetConstant (Atom "a")])
+    assertTrue "PutStructure Y1: placeholder is bound"
+               (match y with
+                | Some s -> bound s = Some g && getReg 201 s = Some g
+                | None   -> false)
+
+    // The old argument of A3 is also in X5 and inside the new term. It must
+    // stay free there, and can be bound afterwards.
+    let build = [PutStructure ("g", 3, 2); SetValue 105; SetConstant (Atom "b")]
+    let term = Str ("g", [Unbound 7; Atom "b"])
+    match steps build (start ()) with
+    | Some s ->
+        assertTrue "Put A3 with an alias inside: A3 holds the term" (s.WsRegs.[3] = term)
+        assertTrue "Put A3 with an alias inside: alias stays free"
+                   (bound s = None && getReg 105 s = Some (Unbound 7))
+        match steps [GetConstant (Atom "c", 105)] s with
+        | Some s2 ->
+            assertTrue "Put A3 with an alias inside: alias can be bound later"
+                       (getReg 105 s2 = Some (Atom "c") && bound s2 = Some (Atom "c"))
+        | None ->
+            assertTrue "GetConstant on the alias should succeed" false
+    | None ->
+        assertTrue "Put A3 with an alias inside should succeed" false
+
+    // Backtracking to a choice point made after the build finds the new term
+    // in A3, not the old argument.
+    match steps (build @ [TryMeElsePc 1; PutConstant (Atom "z", 3)]) (start ()) |> Option.bind backtrack with
+    | Some s ->
+        assertTrue "Backtrack to after the Put: A3 holds the term, old argument free"
+                   (s.WsRegs.[3] = term && bound s = None)
+    | None ->
+        assertTrue "Backtrack to after the Put should succeed" false
+    // Backtracking to one made before it finds the old argument, still free.
+    match steps (TryMeElsePc 1 :: build) (start ()) |> Option.bind backtrack with
+    | Some s ->
+        assertTrue "Backtrack to before the Put: A3 holds the old argument, free"
+                   (s.WsRegs.[3] = Unbound 7 && bound s = None)
+    | None ->
+        assertTrue "Backtrack to before the Put should succeed" false
+
 // -- Scenario 10: Arg (specialized arg/3) ----------------------------------
 
 let scenario_arg_specialized () =
@@ -361,6 +459,96 @@ let scenario_arg_specialized () =
         assertTrue "Arg: out-of-range N should fail" false
     | None ->
         assertTrue "Arg: out-of-range N returns None" true
+
+    // The result register is unified with the argument. Variable 7 is in the
+    // term g(7, b), 8 in the result, and both ways to call arg/3 are run: the
+    // instruction, and the builtin with its position in A1.
+    let ways =
+        [ "Arg", 3, 4, Arg (1, 3, 4)
+          "Arg into Y1", 3, 201, Arg (1, 3, 201)
+          "arg/3", 2, 3, BuiltinCall ("arg/3", 3) ]
+    let term = Str ("f", [Str ("g", [Unbound 7; Atom "b"])])
+    for (name, tReg, resReg, instr) in ways do
+        let run (t: Value) (result: Value) (bindings: Map<int, Value>) =
+            let ctx = mkContext [| instr |] Map.empty
+            let regs = Array.create MaxRegs (Unbound -1)
+            regs.[1] <- Integer 1
+            regs.[tReg] <- t
+            let s0 = { mkEmptyState () with WsRegs = regs; WsBindings = bindings }
+            step ctx (putReg resReg result s0) instr
+        let get v (s: WamState) = derefVar s.WsBindings (Unbound v)
+        match run term (Str ("g", [Atom "a"; Unbound 8])) Map.empty with
+        | Some s ->
+            assertTrue (name + ": both sides partly bound are unified")
+                       (s.WsPC = 1 && get 7 s = Atom "a" && get 8 s = Atom "b")
+            assertTrue (name + ": both bindings are on the trail")
+                       (s.WsTrailLen = 2 && List.length s.WsTrail = 2)
+        | None ->
+            assertTrue (name + ": partly bound result should succeed") false
+        // The argument got its value after the term was built.
+        assertTrue (name + ": argument bound later matches")
+                   (match run (Str ("f", [Unbound 7])) (Atom "a") (Map.ofList [7, Atom "a"]) with
+                    | Some s -> s.WsPC = 1 && s.WsTrailLen = 0
+                    | None   -> false)
+        // The result is the argument's own variable. Bound to itself it would
+        // make derefVar loop, so look at the map and not through it.
+        assertTrue (name + ": own variable stays free")
+                   (match run (Str ("f", [Unbound 7])) (Unbound 7) Map.empty with
+                    | Some s -> s.WsPC = 1 && Map.isEmpty s.WsBindings
+                    | None   -> false)
+        assertTrue (name + ": mismatch fails")
+                   (Option.isNone (run term (Str ("g", [Atom "a"; Atom "c"])) Map.empty))
+
+// -- Scenario 10b: builtins that unify their result (bindOutput) -----------
+
+let scenario_builtin_output_unify () =
+    let start (args: Value list) =
+        let regs = Array.create MaxRegs (Unbound -1)
+        args |> List.iteri (fun i v -> regs.[i + 1] <- v)
+        { mkEmptyState () with WsRegs = regs }
+    let call name (s0: WamState) =
+        let instr = BuiltinCall (name, 3)
+        step (mkContext [| instr |] Map.empty) s0 instr
+    let get v (s: WamState) = derefVar s.WsBindings (Unbound v)
+    let noSelfTrail (s: WamState) =
+        List.length s.WsTrail = s.WsTrailLen
+        && s.WsBindings |> Map.forall (fun v value -> value <> Unbound v)
+
+    // select(X, [a, b, c], Rest), X = 7 and the variable in Rest = 8. All the
+    // answers by backtracking, in order. The first one comes from the builtin
+    // and the others from its choice point (SelectRetry).
+    let answers rest =
+        let rec redo (so: WamState option) acc =
+            match so with
+            | Some s when List.length acc < 10 ->
+                redo (backtrack s) ((get 7 s, get 8 s, s.WsPC, s.WsTrailLen, noSelfTrail s) :: acc)
+            | _ -> List.rev acc
+        redo (call "select/3" (start [Unbound 7; VList [Atom "a"; Atom "b"; Atom "c"]; rest])) []
+    // The rejected X = a leaves no binding and no trail entry behind.
+    assertTrue "select/3, Rest = [a, Y]: exactly (b, c) and (c, b)"
+               (answers (VList [Atom "a"; Unbound 8]) =
+                    [ Atom "b", Atom "c", 1, 2, true
+                      Atom "c", Atom "b", 1, 2, true ])
+    assertTrue "select/3, Rest = [Y, b]: only (c, a)"
+               (answers (VList [Unbound 8; Atom "b"]) = [ Atom "c", Atom "a", 1, 2, true ])
+    assertTrue "select/3, Rest = [Y, Y]: no answer"
+               (answers (VList [Unbound 8; Unbound 8]) = [])
+
+    // Two results that are the same variable: the second one is unified with
+    // the value that the first one just got.
+    assertTrue "functor(0, N, N): N = 0, PC advanced once"
+               (match call "functor/3" (start [Integer 0; Unbound 7; Unbound 7]) with
+                | Some s -> get 7 s = Integer 0 && s.WsPC = 1 && s.WsTrailLen = 1 && noSelfTrail s
+                | None   -> false)
+    let s0 = start [Str ("f", [Atom "a"]); Unbound 7; Unbound 7]
+    assertTrue "functor(f(a), N, N): fails, N stays free"
+               (Option.isNone (call "functor/3" s0)
+                && get 7 s0 = Unbound 7 && s0.WsRegs.[2] = Unbound 7 && s0.WsRegs.[3] = Unbound 7
+                && s0.WsTrailLen = 0)
+
+    // A result register that was never set still fails.
+    assertTrue "arg/3: unset result register fails"
+               (Option.isNone (call "arg/3" (start [Integer 1; Str ("f", [Atom "a"])])))
 
 // -- Scenario 11: NotMemberList (Phase-I) ----------------------------------
 
@@ -631,26 +819,31 @@ let scenario_combine_par_branch_results () =
     assertTrue "combineParBranchResults findall [[a]; [a]; [b]] = VList [a;a;b]"
                (findallResult = findallExpected)
 
-// -- Scenario 18: findOuterEndAggregate scans forward to EndAggregate -----
+// -- Scenario 18: findEndAggregate finds the matching EndAggregate --------
 
-let scenario_find_outer_end_aggregate () =
+let scenario_find_end_aggregate () =
     let code = [|
         BeginAggregate ("sum", 2, 1)   // PC 0
         ParTryMeElsePc 3               // PC 1
-        Proceed                         // PC 2
-        ParTrustMe                      // PC 3
-        Proceed                         // PC 4
+        BeginAggregate ("count", 4, 3) // PC 2
+        EndAggregate 4                  // PC 3
+        ParTrustMe                      // PC 4
         EndAggregate 2                  // PC 5
-        Proceed                         // PC 6 — retPC
+        Proceed                         // PC 6 — where the outer one goes on
     |]
     let ctx = mkContext code Map.empty
-    let retPC = findOuterEndAggregate ctx 1   // scan from ParTryMeElsePc
-    assertTrue "findOuterEndAggregate: scans forward to EndAggregate's next PC"
-               (retPC = 6)
-    // Overrun: scan from past-the-end => 0 (halt).
-    let retOverrun = findOuterEndAggregate ctx 100
-    assertTrue "findOuterEndAggregate: overrun returns 0"
-               (retOverrun = 0)
+    assertTrue "findEndAggregate: skips the aggregate inside the goal"
+               (findEndAggregate ctx 0 = 6)
+    assertTrue "findEndAggregate: the inner aggregate has its own"
+               (findEndAggregate ctx 2 = 4)
+    // No EndAggregate: PC 0 would end the clause with success, so it stops.
+    let unmatched = mkContext [| BeginAggregate ("sum", 2, 1); Proceed |] Map.empty
+    let refused =
+        try
+            step unmatched (mkEmptyState ()) unmatched.WcCode.[0] |> ignore
+            false
+        with _ -> true
+    assertTrue "BeginAggregate without EndAggregate: refused" refused
 
 // -- Scenario 19: removeNearestAggFrame drops the nearest agg-frame CP ----
 
@@ -663,7 +856,7 @@ let scenario_remove_nearest_agg_frame () =
         CpAggFrame = None; CpBuiltin = None }
     let aggCP : ChoicePoint = {
         plainCP with CpAggFrame = Some { AggType = "sum"; AggValReg = 2
-                                         AggResReg = 1; AggReturnPC = 0
+                                         AggResReg = 1; AggReturnPC = 0; AggOuterAccum = []
                                          AggMergeStrategy = MergeSum } }
     let cps = [plainCP; aggCP; plainCP]
     let trimmed = removeNearestAggFrame cps
@@ -689,7 +882,7 @@ let scenario_par_step_inside_sequential_aggregate () =
         CpBindings = Map.empty; CpCutBar = 0
         CpB0StackLen = 0
         CpAggFrame = Some { AggType = "unknown"; AggValReg = 2
-                            AggResReg = 1; AggReturnPC = 0
+                            AggResReg = 1; AggReturnPC = 0; AggOuterAccum = []
                             AggMergeStrategy = MergeSequential }
         CpBuiltin = None }
     let s0 = { mkEmptyState () with WsCPs = [aggCP]; WsCPsLen = 1 }
@@ -856,6 +1049,7 @@ let scenario_fork_sequential_fallback_dispatch () =
         BeginAggregate ("unknown", 2, 1)   // PC 1
         ParTryMeElsePc 4                    // PC 2 — elsePC = 4
         Proceed                             // PC 3 — branch 1 placeholder
+        EndAggregate 2                      // PC 4
     |]
     let ctx = mkContext code Map.empty
     let s0 = mkResRegState 1
@@ -894,6 +1088,7 @@ let scenario_fork_below_min_branches_dispatch () =
         Proceed                             // PC 4
         ParTrustMe                          // PC 5
         Proceed                             // PC 6
+        EndAggregate 2                      // PC 7
     |]
     let ctx = mkContext code Map.empty
     let s0 = mkResRegState 1
@@ -923,7 +1118,9 @@ let main _argv =
     scenario_backtrack_run ()
     scenario_unify_val ()
     scenario_put_structure_dyn ()
+    scenario_build_target_occupant ()
     scenario_arg_specialized ()
+    scenario_builtin_output_unify ()
     scenario_not_member_list ()
     scenario_not_member_const_atoms ()
     scenario_vset_family ()
@@ -932,7 +1129,7 @@ let main _argv =
     scenario_par_step_aliases_to_sequential ()
     scenario_merge_strategy_helpers ()
     scenario_combine_par_branch_results ()
-    scenario_find_outer_end_aggregate ()
+    scenario_find_end_aggregate ()
     scenario_remove_nearest_agg_frame ()
     scenario_par_step_inside_sequential_aggregate ()
     scenario_fork_sum_via_run ()

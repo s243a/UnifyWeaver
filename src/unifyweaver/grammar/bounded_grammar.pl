@@ -18,7 +18,10 @@
     parse_sentence/3,       % parse_sentence(+Input, +Options, -Result)
     tokenize/2,             % tokenize(+Text, -Tokens)
     classify/3,             % classify(+Tokens, +ExtraWords, -Classified)
+    read_input/2,           % read_input(+Input, -Read)
+    check_words/2,          % check_words(+Classified, -Checked)
     canonical_trees/2,      % canonical_trees(+Trees, -Distinct)
+    numbered_parses/2,      % numbered_parses(+Trees, -Parses)
     keyed_facts/3,          % keyed_facts(+Key, +Result, -Rows)
     show_parse/1            % show_parse(+Input)
 ]).
@@ -40,7 +43,10 @@ default_max_parses(16).
 %
 %  Input is a string or atom, or tokens(List) as made by tokenize/2.
 %  Options: extra_words(Rows), lex/2 rows used beside the word table;
-%           max_parses(N), how many parses may be returned.
+%           max_parses(N), how many parses may be returned;
+%           rules(Module), another module with sentence//1 and unsupported//1.
+%           The tests of step G3 use it to change a rule. Trees must keep the
+%           shapes of the four patterns.
 %
 %  Result is result(Status, Detail, Counts, Parses). Counts is `none` when
 %  the sentence was stopped before parsing, otherwise
@@ -60,7 +66,8 @@ parse_sentence(Input, Options, Result) :-
     (   Checked = stop(Status, Detail)
     ->  Result = result(Status, Detail, none, [])
     ;   Checked = ready(Classified),
-        parse_classified(Classified, MaxParses, Result)
+        option(rules(Module), Options, bounded_grammar_rules),
+        parse_classified(Module, Classified, MaxParses, Result)
     ).
 
 must_be_word_row(Row) :-
@@ -77,20 +84,30 @@ must_be_word_row(Row) :-
 %  Checked is stop(Status, Detail) or ready(Classified). The shape of the
 %  input comes first, then its length, and only then the words.
 check_input(Input, Extra, Checked) :-
-    (   \+ input_tokens(Input, _)
-    ->  Checked = stop(malformed, input)
-    ;   input_tokens(Input, Tokens),
-        first_broken_token(Tokens, I)
-    ->  Checked = stop(malformed, token(I))
-    ;   input_tokens(Input, Tokens),
+    read_input(Input, Read),
+    (   Read = stop(_, _)
+    ->  Checked = Read
+    ;   Read = tokens(Tokens),
         length(Tokens, Words),
         max_words(Max),
-        Words > Max
-    ->  Checked = stop(incomplete(length), words(Words, Max))
-    ;   input_tokens(Input, Tokens),
-        classify(Tokens, Extra, Classified),
-        check_words(Classified, Checked)
+        (   Words > Max
+        ->  Checked = stop(incomplete(length), words(Words, Max))
+        ;   classify(Tokens, Extra, Classified),
+            check_words(Classified, Checked)
+        )
     ).
+
+%% read_input(+Input, -Read) is det.
+%  Read is tokens(Tokens), or stop(malformed, Detail).
+read_input(Input, Read) :-
+    (   \+ input_tokens(Input, _)
+    ->  Read = stop(malformed, input)
+    ;   input_tokens(Input, Tokens),
+        (   first_broken_token(Tokens, I)
+        ->  Read = stop(malformed, token(I))
+        ;   Read = tokens(Tokens)
+        )
+    ), !.
 
 input_tokens(Input, Tokens) :-
     nonvar(Input),
@@ -120,6 +137,8 @@ classify(Tokens, Extra, Classified) :-
 classify_token(Extra, token(I, Word, _), token(I, Word, Classes)) :-
     findall(Class, ( lex(Word, Class) ; member(lex(Word, Class), Extra) ), Classes).
 
+%% check_words(+Classified, -Checked) is det.
+%  Checked is stop(Status, Detail) or ready(Classified).
 check_words(Classified, Checked) :-
     (   member(token(I, Word, Classes), Classified),
         append(Before, [Class | _], Classes),
@@ -147,8 +166,8 @@ bad_class(Class, Before) :-
 % ---------------------------------------------------------------------------
 
 %  phrase/2 succeeds only when the rules use up every word.
-parse_classified(Tokens, MaxParses, result(Status, Detail, counts(Found, Derivations), Parses)) :-
-    findall(Tree, phrase(sentence(Tree), Tokens), Trees),
+parse_classified(Module, Tokens, MaxParses, result(Status, Detail, counts(Found, Derivations), Parses)) :-
+    findall(Tree, phrase(Module:sentence(Tree), Tokens), Trees),
     length(Trees, Derivations),
     canonical_trees(Trees, Distinct),
     length(Distinct, Found),
@@ -159,13 +178,18 @@ parse_classified(Tokens, MaxParses, result(Status, Detail, counts(Found, Derivat
         append(Kept, _, Distinct)
     ;   Kept = Distinct,
         Detail = none,
-        (   phrase(unsupported(Name), Tokens) -> Status = unsupported(Name)
+        (   phrase(Module:unsupported(Name), Tokens) -> Status = unsupported(Name)
         ;   Kept == []                        -> Status = no_parse
         ;   Status = complete
         )
     ),
+    numbered_parses(Kept, Parses).
+
+%% numbered_parses(+Trees, -Parses) is det.
+%  Name the trees h1, h2, ... and write down the facts of each.
+numbered_parses(Trees, Parses) :-
     findall(parse(H, Tree, Facts),
-            ( nth1(N, Kept, Tree), atom_concat(h, N, H), tree_facts(H, Tree, Facts) ),
+            ( nth1(N, Trees, Tree), atom_concat(h, N, H), tree_facts(H, Tree, Facts) ),
             Parses).
 
 %% canonical_trees(+Trees, -Distinct) is det.

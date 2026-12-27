@@ -103,7 +103,7 @@ let assertTrue (name: string) (cond: bool) =
 let mkContext () =
     let foreignPreds : string list = []
     let resolvedCode =
-        resolveCallInstrs allLabels foreignPreds (Array.toList allCode)
+        resolveCallInstrs (callLabels loweredPredicates allLabels) foreignPreds (Array.toList allCode)
         |> List.toArray
     { WcCode              = resolvedCode
       WcLabels            = allLabels

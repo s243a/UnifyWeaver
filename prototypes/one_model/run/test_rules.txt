@@ -1,0 +1,3 @@
+as it was                read 2807 of 3453: same 75.2%, other subject 10.1%, other object 8.0%, no such action 6.7% | all actions read the same 61.1%
+rules_layer.pt           read 2724 of 3453: same 79.5%, other subject 9.7%, other object 8.1%, no such action 2.7% | all actions read the same 62.7%
+rules_layer_told.pt      read 2799 of 3453: same 77.2%, other subject 9.6%, other object 7.9%, no such action 5.4% | all actions read the same 62.6%

@@ -903,6 +903,44 @@ conformance_program(cond_cut_all, [user:cor_or/2, user:cor_ok/1]).
 conformance_query(cond_cut_all, 'cor_ok/1', [all], true).
 conformance_query(cond_cut_all, 'cor_ok/1', [wrong], false).
 
+% An if-then-else, a disjunction or a negation as the last goal of an else-arm
+% or a right arm ends where the one around it ends: two labels with nothing
+% between them. An `else if` is the common case.
+:- dynamic user:nen_p/1, user:nen_q/2, user:nen_chain/2, user:nen_or/1, user:nen_neg/2,
+           user:nen_once/2, user:nen_call/2, user:nen_deep/2, user:nen_ok/1.
+user:nen_p(1).
+user:nen_p(2).
+user:nen_p(3).
+user:nen_q(1, a).
+user:nen_q(2, b).
+user:nen_q(3, c).
+user:nen_chain(X, Y) :- ( X =:= 1 -> Y = a ; X =:= 2 -> Y = b ; Y = c ).
+user:nen_or(Y) :- ( X = 1 ; X = 2 ; X = 3 ), user:nen_q(X, Y).
+user:nen_neg(X, Y) :- ( X > 1 -> Y = big ; Y = small, \+ X = 5 ).
+user:nen_once(X, Y) :- ( X > 5 -> Y = none ; once(user:nen_q(_, Y)) ).
+user:nen_call(X, Y) :- ( X > 2 -> Y = c ; ( X > 1 -> user:nen_q(X, Y) ; user:nen_q(_, Y) ) ).
+user:nen_deep(X, Y) :-
+    ( X > 3 -> Y = 3 ; ( X > 2 -> Y = 2 ; ( X > 1 -> Y = 1 ; ( user:nen_p(Y) ; Y = 0 ) ) ) ).
+
+user:nen_ok(all) :-
+    user:nen_chain(1, Y1), Y1 == a, user:nen_chain(2, Y2), Y2 == b, user:nen_chain(3, Y3), Y3 == c,
+    user:nen_or(Y4), Y4 == c, user:nen_neg(1, Y5), Y5 == small, user:nen_once(1, Y6), Y6 == a,
+    user:nen_call(1, Y7), Y7 == c, user:nen_call(2, Y8), Y8 == b, user:nen_deep(1, Y9), Y9 == 0.
+user:nen_ok(wrong) :- user:nen_chain(2, Y), Y \== b.
+user:nen_ok(wrong) :- user:nen_chain(3, Y), Y \== c.
+user:nen_ok(wrong) :- user:nen_or(Y), Y == d.
+user:nen_ok(wrong) :- user:nen_neg(1, Y), Y \== small.
+user:nen_ok(wrong) :- user:nen_once(1, Y), Y \== a.
+user:nen_ok(wrong) :- user:nen_call(2, Y), Y \== b.
+user:nen_ok(wrong) :- user:nen_deep(3, Y), Y \== 2.
+
+conformance_program(nested_end, [
+    user:nen_p/1, user:nen_q/2, user:nen_chain/2, user:nen_or/1, user:nen_neg/2,
+    user:nen_once/2, user:nen_call/2, user:nen_deep/2, user:nen_ok/1
+]).
+conformance_query(nested_end, 'nen_ok/1', [all], true).
+conformance_query(nested_end, 'nen_ok/1', [wrong], false).
+
 % A cut anywhere in a clause body, a branch included (unlike one in a
 % condition), is the clause's: it stops the predicate's later clauses and the
 % goals before it, and nothing of the caller's.
@@ -991,7 +1029,8 @@ conformance_query(cut_caller, 'clr_ok/1', [wrong], false).
 % only. The legacy cut_ite mode compiles \+ G with the clause's cut, so a
 % failing negation there also stops the goals before it and the next clause.
 :- dynamic user:clg_p/1, user:clg_next/1, user:clg_before/1, user:clg_multi/1,
-           user:clg_both/1, user:clg_once/1, user:clg_ite/2, user:clg_cut/2, user:clg_ok/1.
+           user:clg_both/1, user:clg_once/1, user:clg_ite/2, user:clg_cut/2, user:clg_in_neg/1,
+           user:clg_in_cond/2, user:clg_ok/1.
 user:clg_p(1).
 user:clg_p(2).
 user:clg_next(a) :- \+ user:clg_p(1).
@@ -1005,11 +1044,15 @@ user:clg_once(X) :- user:clg_p(X), once(user:clg_p(_)).
 user:clg_ite(X, Y) :- user:clg_p(X), ( user:clg_p(Z), Z > 1 -> Y = Z ; Y = 0 ).
 user:clg_cut(X, Y) :- \+ user:clg_p(X), !, Y = no.
 user:clg_cut(_, yes).
+% The negated goal or the condition is a disjunction inside a disjunction.
+user:clg_in_neg(X) :- ( user:clg_p(X) ; X = 3 ), \+ ( X = 1 ; X = 2 ; X = 5 ).
+user:clg_in_cond(X, Y) :- user:clg_p(X), ( ( X = 7 ; ( X = 1 ; X = 8 ) ) -> Y = in ; Y = out ).
 
 user:clg_ok(all) :-
     user:clg_next(Y1), Y1 == b, user:clg_before(Y2), Y2 == 2, user:clg_multi(Y3), Y3 == 2,
     user:clg_both(Y4), Y4 == 2, user:clg_once(Y5), Y5 == 2, user:clg_ite(X6, Y6), X6 == 2, Y6 == 2,
-    user:clg_cut(1, Y7), Y7 == yes, user:clg_cut(5, Y8), Y8 == no.
+    user:clg_cut(1, Y7), Y7 == yes, user:clg_cut(5, Y8), Y8 == no,
+    user:clg_in_neg(Y9), Y9 == 3, user:clg_in_cond(X10, Y10), X10 == 2, Y10 == out.
 user:clg_ok(wrong) :- user:clg_next(Y), Y == a.
 user:clg_ok(wrong) :- user:clg_before(Y), Y == 1.
 user:clg_ok(wrong) :- user:clg_multi(Y), Y == 1.
@@ -1017,10 +1060,13 @@ user:clg_ok(wrong) :- user:clg_both(Y), Y \== 2.
 user:clg_ok(wrong) :- user:clg_ite(_, Y), Y \== 2.
 user:clg_ok(wrong) :- user:clg_cut(1, Y), Y == no.
 user:clg_ok(wrong) :- user:clg_cut(5, Y), Y == yes.
+user:clg_ok(wrong) :- user:clg_in_neg(X), X \== 3.
+user:clg_ok(wrong) :- user:clg_in_cond(1, Y), Y \== in.
 
 conformance_program(goal_cut, [
     user:clg_p/1, user:clg_next/1, user:clg_before/1, user:clg_multi/1, user:clg_both/1,
-    user:clg_once/1, user:clg_ite/2, user:clg_cut/2, user:clg_ok/1
+    user:clg_once/1, user:clg_ite/2, user:clg_cut/2, user:clg_in_neg/1,
+    user:clg_in_cond/2, user:clg_ok/1
 ]).
 conformance_query(goal_cut, 'clg_ok/1', [all], true).
 conformance_query(goal_cut, 'clg_ok/1', [wrong], false).
@@ -1031,17 +1077,16 @@ conformance_query(goal_cut, 'clg_ok/1', [wrong], false).
 % any other goal: an X register does not outlive the call (goal_var_reg/5 in
 % wam_target.pl). tests/test_wam_target.pl checks the compiled code.
 %
-% No shape builds T while A2 still holds an unbound head variable that T does
-% not contain: F# binds that variable to T, an older fault with or without
-% arg/3 (addToBuilder in fsharp_wam_bindings.pl, "KNOWN OPEN BUG").
+% In alias2, bound2 and mid2 a head variable is still in A2 when T is built
+% there, as in build_term.
 %
-% arl_clob/8 writes many registers. As above, `all` needs every shape right
-% and `wrong` one wrong answer; query arl_ok/1 with a shape's name to find the
-% one that fails.
+% arl_clob/8 writes many registers. Each shape is a query of its own, and
+% `wrong` needs one wrong answer.
 % ============================================================
 :- dynamic user:arl_clob/8, user:arl_use/8, user:arl_k/2, user:arl_one/1, user:arl_two/1,
            user:arl_alias/2, user:arl_bound/2, user:arl_nested/1, user:arl_pair/1,
-           user:arl_mid/2, user:arl_retry/2, user:arl_ok/1.
+           user:arl_mid/2, user:arl_retry/2, user:arl_alias2/2, user:arl_bound2/2, user:arl_mid2/2,
+           user:arl_ok/1.
 user:arl_clob(A, B, C, D, E, F, G, H) :- user:arl_use(H, G, F, E, D, C, B, A), user:arl_use(A, B, C, D, E, F, G, H).
 user:arl_use(_, _, _, _, _, _, _, _).
 user:arl_k(1, one).
@@ -1066,10 +1111,12 @@ user:arl_pair(Y) :-
 user:arl_mid(Y, X) :- T = f(X, b), user:arl_k(X, _), arg(1, T, Z), user:arl_k(Z, W), Y = Z-W.
 % The later call has a second answer.
 user:arl_retry(X, Y) :- T = f(a, b), arg(1, T, Z), user:arl_k(X, W), Y = Z-W.
+user:arl_alias2(V, Y) :-
+    T = f(V, b), arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8),
+    Z == V, V = c, Y = Z.
+user:arl_bound2(Z, Y) :- T = f(a, b), Z = a, arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = Z.
+user:arl_mid2(X, Y) :- T = f(X, b), user:arl_k(X, _), arg(1, T, Z), user:arl_k(Z, W), Y = Z-W.
 
-user:arl_ok(all) :-
-    user:arl_ok(one), user:arl_ok(two), user:arl_ok(alias), user:arl_ok(bound),
-    user:arl_ok(nested), user:arl_ok(pair), user:arl_ok(mid), user:arl_ok(retry).
 user:arl_ok(wrong) :- user:arl_one(Y), Y = b.
 user:arl_ok(one) :- user:arl_one(Y), Y == a.
 user:arl_ok(two) :- user:arl_two(Y), Y == g(b, f(a, b)).
@@ -1078,16 +1125,23 @@ user:arl_ok(bound) :- user:arl_bound(_, Y), Y == a, \+ user:arl_bound(b, _).
 user:arl_ok(nested) :- user:arl_nested(Y), Y == h(g(a), a).
 user:arl_ok(pair) :- user:arl_pair(Y), Y == a-b.
 user:arl_ok(mid) :- user:arl_mid(Y, 2), Y == 2-two.
+user:arl_ok(retry1) :- user:arl_retry(X, Y), X == 1, Y == a-one.
 user:arl_ok(retry) :-
     findall(X-Y, user:arl_retry(X, Y), L), L = [X1-Y1, X2-Y2],
     X1 == 1, Y1 == a-one, X2 == 2, Y2 == a-two.
+user:arl_ok(alias2) :- user:arl_alias2(V, Y), Y == c, V == c.
+user:arl_ok(bound2) :- user:arl_bound2(_, Y), Y == a, \+ user:arl_bound2(b, _).
+user:arl_ok(mid2) :- user:arl_mid2(2, Y), Y == 2-two.
 
 conformance_program(arg_live, [
     user:arl_clob/8, user:arl_use/8, user:arl_k/2, user:arl_one/1, user:arl_two/1,
     user:arl_alias/2, user:arl_bound/2, user:arl_nested/1, user:arl_pair/1,
-    user:arl_mid/2, user:arl_retry/2, user:arl_ok/1
+    user:arl_mid/2, user:arl_retry/2, user:arl_alias2/2, user:arl_bound2/2, user:arl_mid2/2,
+    user:arl_ok/1
 ]).
-conformance_query(arg_live, 'arl_ok/1', [all], true).
+conformance_query(arg_live, 'arl_ok/1', [Shape], true) :-
+    member(Shape, [one, two, alias, bound, nested, pair, mid, retry1, retry,
+                   alias2, bound2, mid2]).
 conformance_query(arg_live, 'arl_ok/1', [wrong], false).
 
 % arg_part: arg/3 into a result that is bound in part. It must unify with the
@@ -1096,7 +1150,6 @@ conformance_query(arg_live, 'arl_ok/1', [wrong], false).
 :- dynamic user:arp_open/1, user:arp_alias/2, user:arp_ok/1.
 user:arp_open(Y) :- T = f(g(a)), Z = g(X), arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = X-Z.
 user:arp_alias(V, Y) :- T = f(g(V)), Z = g(X), arg(1, T, Z), user:arl_k(V, W), Y = X-W.
-user:arp_ok(all) :- user:arp_ok(open), user:arp_ok(alias).
 user:arp_ok(open) :- user:arp_open(Y), Y == a-g(a).
 user:arp_ok(alias) :-
     findall(V-Y, user:arp_alias(V, Y), L), L = [V1-Y1, V2-Y2],
@@ -1107,8 +1160,252 @@ conformance_program(arg_part, [
     user:arl_clob/8, user:arl_use/8, user:arl_k/2,
     user:arp_open/1, user:arp_alias/2, user:arp_ok/1
 ]).
-conformance_query(arg_part, 'arp_ok/1', [all], true).
+conformance_query(arg_part, 'arp_ok/1', [open], true).
+conformance_query(arg_part, 'arp_ok/1', [alias], true).
 conformance_query(arg_part, 'arp_ok/1', [wrong], false).
+
+% ============================================================
+% arg_unify: arg/3 unifies its result with the argument, whatever either side
+% holds already. The variables get their values before or after the call. Each
+% shape is a query of its own, as in arg_live. arg_part has the partly bound
+% result over a call.
+%
+% nvar takes the position from a variable, which is the builtin and not the
+% instruction with a literal position.
+% ============================================================
+:- dynamic user:aru_two/1, user:aru_ok/1.
+user:aru_two(2).
+% The argument got its value after the term was built.
+user:aru_ok(late) :- T = f(V, b), V = a, Z = a, arg(1, T, Z), T == f(a, b).
+user:aru_ok(late_part) :- T = f(g(V), b), V = a, Z = g(a), arg(1, T, Z), T == f(g(a), b).
+% Two free variables become one.
+user:aru_ok(free) :- T = f(V, b), Z = W, arg(1, T, Z), var(W), W = a, V == a.
+% Both sides have a hole.
+user:aru_ok(both) :- T = f(g(a, Y), b), Z = g(X, c), arg(1, T, Z), X == a, Y == c.
+user:aru_ok(same) :- T = f(g(Y, Y), b), Z = g(X, c), arg(1, T, Z), X == c, Y == c.
+user:aru_ok(list) :- T = f([a|R], b), Z = [X, c], arg(1, T, Z), X == a, R = [Q], Q == c.
+user:aru_ok(tail) :- T = [a, b], Z = [X], arg(2, T, Z), X == b.
+user:aru_ok(nvar) :- user:aru_two(N), T = f(a, g(b, Y)), Z = g(X, c), arg(N, T, Z), X == b, Y == c.
+% A mismatch fails, and leaves nothing behind.
+user:aru_ok(undo) :- T = f(g(Y, b), c), ( Z = g(a, d), arg(1, T, Z) -> fail ; true ), var(Y).
+user:aru_ok(mismatch) :- T = f(g(a), b), Z = g(b), arg(1, T, Z).
+user:aru_ok(mismatch_same) :- T = f(g(Y, Y), b), Z = g(c, d), arg(1, T, Z).
+
+conformance_program(arg_unify, [user:aru_two/1, user:aru_ok/1]).
+conformance_query(arg_unify, 'aru_ok/1', [Shape], true) :-
+    member(Shape, [late, late_part, free, both, same, list, tail, nvar, undo]).
+conformance_query(arg_unify, 'aru_ok/1', [mismatch], false).
+conformance_query(arg_unify, 'aru_ok/1', [mismatch_same], false).
+
+% arg_self: the result is the argument's own variable, which must stay free.
+:- dynamic user:ars_ok/1.
+user:ars_ok(self) :- T = f(V, b), Z = V, arg(1, T, Z), var(V), V = a, Z == a.
+user:ars_ok(nvar_self) :- user:aru_two(N), T = f(a, V), Z = V, arg(N, T, Z), var(V), V = b, Z == b.
+user:ars_ok(wrong) :- T = f(V, b), Z = V, arg(1, T, Z), V = a, Z == b.
+
+conformance_program(arg_self, [user:aru_two/1, user:ars_ok/1]).
+conformance_query(arg_self, 'ars_ok/1', [self], true).
+conformance_query(arg_self, 'ars_ok/1', [nvar_self], true).
+conformance_query(arg_self, 'ars_ok/1', [wrong], false).
+
+% unify_self: a free variable unified with itself stays free. (F# bound it to
+% itself, and then looped.)
+:- dynamic user:uns_ok/1.
+user:uns_ok(alias) :- X = Y, X = Y, var(X), X = a, Y == a.
+user:uns_ok(term) :- T = f(X, b), T = f(X, b), var(X), X = a, T == f(a, b).
+user:uns_ok(wrong) :- X = Y, X = Y, X = a, Y == b.
+
+conformance_program(unify_self, [user:uns_ok/1]).
+conformance_query(unify_self, 'uns_ok/1', [alias], true).
+conformance_query(unify_self, 'uns_ok/1', [term], true).
+conformance_query(unify_self, 'uns_ok/1', [wrong], false).
+
+% output_unify: other builtins whose result is bound in part. Only the F# job
+% runs it: Python, Haskell, C, Elixir and WAT get some of these wrong.
+:- dynamic user:ouu_ok/1.
+user:ouu_ok(univ) :- T = f(a, b), L = [F, X, b], T =.. L, F == f, X == a.
+user:ouu_ok(append) :- L = [X, b], append([a], [b], L), X == a.
+user:ouu_ok(reverse) :- L = [X, a], reverse([a, b], L), X == b.
+user:ouu_ok(copy) :- S = f(a, _), C = f(X, b), copy_term(S, C), X == a.
+user:ouu_ok(mismatch) :- L = [_, c], append([a], [b], L).
+
+conformance_program(output_unify, [user:ouu_ok/1]).
+conformance_query(output_unify, 'ouu_ok/1', [Shape], true) :-
+    member(Shape, [univ, append, reverse, copy]).
+conformance_query(output_unify, 'ouu_ok/1', [mismatch], false).
+
+% ============================================================
+% clause_redo: a goal after a call rejects the answer, so the call must give its
+% next one, through a rule, a last call or a builtin as well. A clause that
+% fails, a cut, and what the callers hold must survive that. The F# functions
+% mode lost the later answers or crashed on most of these. Only the F# job runs
+% this program and redo_facts.
+:- dynamic user:crd_k/1, user:crd_pair/2, user:crd_mid/1, user:crd_last/1, user:crd_two/2,
+           user:crd_mem/1, user:crd_sel/2, user:crd_regs/3, user:crd_cond/3, user:crd_if/2,
+           user:crd_empty/2, user:crd_count/1, user:crd_not/1, user:crd_first/1, user:crd_one/1, user:crd_det/2,
+           user:crd_or/1, user:crd_ok/1.
+user:crd_k(1).
+user:crd_k(2).
+user:crd_k(3).
+user:crd_pair(1, one).
+user:crd_pair(2, two).
+user:crd_pair(1, uno).
+user:crd_mid(X) :- user:crd_k(Y), X is Y * 10.
+user:crd_last(X) :- X = Y, user:crd_k(Y).
+user:crd_two(X, Y) :- user:crd_mid(X), user:crd_last(Y), X > 10.
+user:crd_mem(X) :- member(X, [1, 2, 3]), X > 1.
+user:crd_sel(X, R) :- append([a, b], [c], L), select(X, L, R), X \== a.
+user:crd_regs(X, Y, R) :- X > Y, R = X.
+user:crd_regs(X, Y, R) :- R = X-Y.
+user:crd_cond(X, Y, R) :- ( X > Y -> R = gt(X, Y) ; R = le(X, Y) ).
+user:crd_if(X, R) :- ( user:crd_pair(X, _) -> R = found ; R = missing ).
+user:crd_empty([], none).
+user:crd_empty(a, atom).
+user:crd_count(0).
+user:crd_count(N) :- N > 0, M is N - 1, user:crd_count(M).
+user:crd_not(X) :- X > 0, !, fail.
+user:crd_not(_).
+user:crd_first(X) :- user:crd_k(X), !.
+user:crd_first(9).
+user:crd_one(1).
+user:crd_det(X, Y) :- user:crd_one(X), !, Y = a.
+user:crd_det(_, b).
+user:crd_or(X) :- ( X = 1, ! ; X = 2 ).
+user:crd_or(3).
+
+user:crd_ok(second) :- user:crd_k(X), X == 2.
+user:crd_ok(last) :- user:crd_k(X), X == 3.
+user:crd_ok(later_clause) :- user:crd_pair(X, two), X == 2.
+user:crd_ok(same_key) :- user:crd_pair(1, Y), Y == uno.
+user:crd_ok(rule) :- user:crd_mid(X), X == 30.
+user:crd_ok(last_call) :- user:crd_last(X), X == 3.
+user:crd_ok(two_calls) :- user:crd_two(X, Y), X == 30, Y == 2.
+user:crd_ok(member) :- user:crd_mem(X), X == 3.
+user:crd_ok(select) :- user:crd_sel(X, R), X == c, R == [a, b].
+user:crd_ok(clause_args) :- user:crd_regs(1, 2, R), R == 1-2.
+user:crd_ok(cond_args) :- user:crd_cond(1, 2, R), R == le(1, 2).
+user:crd_ok(empty_list) :- append([], [], L), user:crd_empty(L, R), R == none.
+user:crd_ok(deep) :- user:crd_count(20000).
+user:crd_ok(cut_own) :- user:crd_k(X), user:crd_first(Y), X == 2, Y == 1.
+user:crd_ok(cut_after_call) :- user:crd_det(1, Y), Y == a.
+user:crd_ok(cut_fail) :- user:crd_not(5).
+user:crd_ok(cut_answers) :- user:crd_first(X), X > 1.
+user:crd_ok(cut_clauses) :- user:crd_det(1, Y), Y == b.
+user:crd_ok(cut_branch) :- user:crd_or(X), X > 1.
+user:crd_ok(one_match) :- user:crd_if(2, R), R == missing.
+user:crd_ok(none) :- user:crd_k(X), user:crd_mid(Y), Y < X.
+
+conformance_program(clause_redo, [
+    user:crd_k/1, user:crd_pair/2, user:crd_mid/1, user:crd_last/1, user:crd_two/2,
+    user:crd_mem/1, user:crd_sel/2, user:crd_regs/3, user:crd_cond/3, user:crd_if/2,
+    user:crd_empty/2, user:crd_count/1, user:crd_not/1, user:crd_first/1, user:crd_one/1, user:crd_det/2,
+    user:crd_or/1, user:crd_ok/1
+]).
+conformance_query(clause_redo, 'crd_ok/1', [Shape], true) :-
+    member(Shape, [second, last, later_clause, same_key, rule, last_call, two_calls, member,
+                   select, clause_args, cond_args, empty_list, deep, cut_own, cut_after_call]).
+conformance_query(clause_redo, 'crd_ok/1', [Shape], false) :-
+    member(Shape, [cut_fail, cut_answers, cut_clauses, cut_branch, one_match, none]).
+
+% redo_facts: the same for a table of facts, which F# keeps out of the clause
+% code from 64 rows on.
+:- dynamic user:rdf_row/2, user:rdf_det/2, user:rdf_ok/1.
+:- forall(between(1, 70, N), ( K is N mod 7, assertz(user:rdf_row(K, N)) )).
+user:rdf_det(K, Y) :- user:rdf_row(K, _), !, Y = a.
+user:rdf_det(_, b).
+user:rdf_ok(second) :- user:rdf_row(3, N), N == 10.
+user:rdf_ok(free_key) :- user:rdf_row(K, N), N > 60, K == 0.
+user:rdf_ok(cut_after_call) :- user:rdf_det(3, Y), Y == a.
+user:rdf_ok(cut_clauses) :- user:rdf_det(3, Y), Y == b.
+
+conformance_program(redo_facts, [user:rdf_row/2, user:rdf_det/2, user:rdf_ok/1]).
+conformance_query(redo_facts, 'rdf_ok/1', [Shape], true) :-
+    member(Shape, [second, free_key, cut_after_call]).
+conformance_query(redo_facts, 'rdf_ok/1', [cut_clauses], false).
+
+% ============================================================
+% build_term: a term built in an argument register that still holds a head
+% variable. That variable must not become the term (F# did bind it, unless the
+% term contained it). blt_nested and build_head are the other side: there the
+% variable stands for the term, and must be bound to it.
+%
+% Each shape is a query of its own, as in arg_live. two1 and after1 look at the
+% first answer; build_answers checks all of them, with findall/3.
+% ============================================================
+:- dynamic user:blt_sink/1, user:blt_id/2, user:blt_k/1, user:blt_struct/2, user:blt_list/2,
+           user:blt_free/1, user:blt_free_list/1, user:blt_two/2, user:blt_out/2,
+           user:blt_nested/2, user:blt_inside/2, user:blt_after/3, user:blt_ok/1.
+user:blt_sink(_).
+user:blt_id(X, X).
+user:blt_k(1).
+user:blt_k(2).
+user:blt_struct(V, Y) :- T = f(V, b), Y = c, user:blt_sink(T).
+user:blt_list(V, Y) :- T = [V, b], Y = c, user:blt_sink(T).
+% The argument of a call: X is in A1.
+user:blt_free(X) :- user:blt_sink(g(7)), var(X).
+user:blt_free_list(X) :- user:blt_sink([7]), var(X).
+% Three answers: the variable is free again on backtracking.
+user:blt_two(Y, Z) :- user:blt_k(X), T = f(X, b), Y = X, Z = T.
+user:blt_two(Y, Z) :- T = [q], Y = 3, Z = T.
+% The term contains one head variable, and the other one is in A2.
+user:blt_out(X, Y) :- user:blt_id(f(X), T), X = 1, Y = T.
+user:blt_nested(V, Y) :- T = f(g(V), [h(V), i]), Y = c-T.
+% Y is in A2 and inside the term, and gets its value afterwards.
+user:blt_inside(R, Y) :- T = f(Y, b), Y = c, R = T.
+% The call after the build has two answers.
+user:blt_after(V, Y, R) :- T = f(V, b), user:blt_k(Y), R = T.
+
+user:blt_ok(wrong) :- user:blt_struct(a, Y), Y = f(_, _).
+user:blt_ok(struct) :- user:blt_struct(a, Y), Y == c.
+user:blt_ok(list) :- user:blt_list(a, Y), Y == c.
+user:blt_ok(free) :- user:blt_free(_).
+user:blt_ok(free_list) :- user:blt_free_list(_).
+user:blt_ok(two1) :- user:blt_two(Y, Z), Y == 1, Z == f(1, b).
+user:blt_ok(out) :- user:blt_out(X, Y), X == 1, Y == f(1).
+user:blt_ok(nested) :- user:blt_nested(a, Y), Y == c-f(g(a), [h(a), i]).
+user:blt_ok(inside) :- user:blt_inside(R, Y), Y == c, R == f(c, b).
+user:blt_ok(after1) :- user:blt_after(a, Y, R), Y == 1, R == f(a, b).
+
+conformance_program(build_term, [
+    user:blt_sink/1, user:blt_id/2, user:blt_k/1, user:blt_struct/2, user:blt_list/2,
+    user:blt_free/1, user:blt_free_list/1, user:blt_two/2, user:blt_out/2,
+    user:blt_nested/2, user:blt_inside/2, user:blt_after/3, user:blt_ok/1
+]).
+conformance_query(build_term, 'blt_ok/1', [Shape], true) :-
+    member(Shape, [struct, list, free, free_list, two1, out, nested, inside,
+                   after1]).
+conformance_query(build_term, 'blt_ok/1', [wrong], false).
+
+% build_answers: all the answers of blt_two and blt_after, in order. The lists
+% are taken apart as in arg_live.
+:- dynamic user:blt_all/1.
+user:blt_all(two) :-
+    findall(Y-Z, user:blt_two(Y, Z), L), L = [Y1-Z1, Y2-Z2, Y3-Z3],
+    Y1 == 1, Z1 == f(1, b), Y2 == 2, Z2 == f(2, b), Y3 == 3, Z3 == [q].
+user:blt_all(after) :-
+    findall(Y-R, user:blt_after(a, Y, R), L), L = [Y1-R1, Y2-R2],
+    Y1 == 1, R1 == f(a, b), Y2 == 2, R2 == f(a, b).
+user:blt_all(wrong) :- findall(Y-Z, user:blt_two(Y, Z), L), L = [_, _].
+
+conformance_program(build_answers, [
+    user:blt_k/1, user:blt_two/2, user:blt_after/3, user:blt_all/1
+]).
+conformance_query(build_answers, 'blt_all/1', [two], true).
+conformance_query(build_answers, 'blt_all/1', [after], true).
+conformance_query(build_answers, 'blt_all/1', [wrong], false).
+
+% build_head: a clause head builds the caller's variable.
+:- dynamic user:blh_struct/2, user:blh_list/2, user:blh_ok/1.
+user:blh_struct(f(X, b), X).
+user:blh_list([X, b], X).
+user:blh_ok(wrong) :- user:blh_struct(Y, a), Y = f(b, _).
+user:blh_ok(struct) :- user:blh_struct(Y, a), Y = f(A, B), A == a, B == b.
+user:blh_ok(list) :- user:blh_list(Y, a), Y = [A, B], A == a, B == b.
+
+conformance_program(build_head, [user:blh_struct/2, user:blh_list/2, user:blh_ok/1]).
+conformance_query(build_head, 'blh_ok/1', [struct], true).
+conformance_query(build_head, 'blh_ok/1', [list], true).
+conformance_query(build_head, 'blh_ok/1', [wrong], false).
 
 % ============================================================
 % findall_live, findall_live_new, findall_live_sum: a variable that is in the
@@ -1211,13 +1508,101 @@ conformance_query(sum_result, 'fsu_ok/1', [empty], true).
 conformance_query(sum_result, 'fsu_ok/1', [bound], true).
 conformance_query(sum_result, 'fsu_ok/1', [mismatch], false).
 
+% findall_after, findall_nested, count_after: what runs after an aggregate. An
+% aggregate succeeds once, also without answers, and the goals after it decide
+% whether the clause does: a runtime that learns where to go on only from the
+% first answer has nowhere to go when there is none. No query uses an
+% aggregate to look at the outcome of another one, but findall_nested, where
+% each may have none. Expected answers are true and false in turn, because a
+% query that succeeds too early is right for every shape that must succeed.
+:- dynamic user:faf_c/2, user:faf_alt/1, user:faf_sub/1, user:faf_nil/1, user:faf_ok/1,
+           user:fan_ok/1, user:fcn_ok/1.
+user:faf_c(1, one).
+user:faf_c(2, two).
+user:faf_alt(V) :- findall(X, user:faf_c(X, three), _), user:faf_c(1, two), V = 1.
+user:faf_alt(2).
+user:faf_sub(L) :- findall(X, user:faf_c(X, three), L).
+user:faf_nil([]).
+
+user:faf_ok(none_true) :- findall(X, user:faf_c(X, three), L), L == [].
+user:faf_ok(none_value) :- findall(X, user:faf_c(X, three), L), L == [1].
+user:faf_ok(none_false) :- findall(X, user:faf_c(X, three), _), user:faf_c(1, two).
+user:faf_ok(test_none) :- findall(X, ( X = 1, X > 1 ), L), L == [].
+user:faf_ok(test_false) :- findall(X, ( X = 1, X > 1 ), _), user:faf_c(1, two).
+user:faf_ok(one_true) :- findall(X, user:faf_c(X, two), L), L = [A], A == 2.
+user:faf_ok(one_equal) :- findall(X, user:faf_c(X, two), L), L == [2].
+user:faf_ok(one_false) :- findall(X, user:faf_c(X, two), _), user:faf_c(1, two).
+user:faf_ok(some_true) :- findall(X, user:faf_c(X, _), L), L = [A, B], A == 1, B == 2.
+user:faf_ok(some_false) :- findall(X, user:faf_c(X, _), _), user:faf_c(1, two).
+user:faf_ok(clause_2) :- user:faf_alt(V), V =:= 2.
+user:faf_ok(clause_1) :- user:faf_alt(V), V =:= 1.
+user:faf_ok(redo) :- user:faf_c(N, _), findall(X, user:faf_c(X, three), L), L == [], N =:= 2.
+user:faf_ok(redo_end) :- user:faf_c(N, _), findall(X, user:faf_c(X, three), L), L == [], N =:= 3.
+user:faf_ok(called) :- user:faf_sub(L), L == [], user:faf_c(1, one).
+user:faf_ok(called_false) :- user:faf_sub(_), user:faf_c(1, two).
+user:faf_ok(head) :- findall(X, user:faf_c(X, three), L), user:faf_nil(L).
+user:faf_ok(two) :- findall(X, user:faf_c(X, three), L), findall(Y, user:faf_c(Y, two), M), L == [], M = [A], A == 2.
+user:faf_ok(two_false) :- findall(X, user:faf_c(X, three), _), findall(Y, user:faf_c(Y, two), _), user:faf_c(1, two).
+conformance_program(findall_after, [user:faf_c/2, user:faf_alt/1, user:faf_sub/1, user:faf_nil/1, user:faf_ok/1]).
+conformance_query(findall_after, 'faf_ok/1', [none_true], true).
+conformance_query(findall_after, 'faf_ok/1', [none_value], false).
+conformance_query(findall_after, 'faf_ok/1', [none_false], false).
+conformance_query(findall_after, 'faf_ok/1', [test_none], true).
+conformance_query(findall_after, 'faf_ok/1', [test_false], false).
+conformance_query(findall_after, 'faf_ok/1', [one_true], true).
+conformance_query(findall_after, 'faf_ok/1', [one_equal], true).
+conformance_query(findall_after, 'faf_ok/1', [one_false], false).
+conformance_query(findall_after, 'faf_ok/1', [some_true], true).
+conformance_query(findall_after, 'faf_ok/1', [some_false], false).
+conformance_query(findall_after, 'faf_ok/1', [clause_2], true).
+conformance_query(findall_after, 'faf_ok/1', [clause_1], false).
+conformance_query(findall_after, 'faf_ok/1', [redo], true).
+conformance_query(findall_after, 'faf_ok/1', [redo_end], false).
+conformance_query(findall_after, 'faf_ok/1', [called], true).
+conformance_query(findall_after, 'faf_ok/1', [called_false], false).
+conformance_query(findall_after, 'faf_ok/1', [head], true).
+conformance_query(findall_after, 'faf_ok/1', [two], true).
+conformance_query(findall_after, 'faf_ok/1', [two_false], false).
+
+user:fan_ok(inner_none) :- findall(N, ( user:faf_c(N, _), findall(Y, user:faf_c(Y, three), M), M == [] ), L), L = [A, B], A == 1, B == 2.
+user:fan_ok(inner_false) :- findall(N, ( user:faf_c(N, _), findall(Y, user:faf_c(Y, three), M), M == [] ), _), user:faf_c(1, two).
+user:fan_ok(inner_some) :- findall(M, ( user:faf_c(_, _), findall(Y, user:faf_c(Y, two), K), K = [M] ), L), L = [A, B], A == 2, B == 2.
+user:fan_ok(outer_none) :- findall(M, ( user:faf_c(_, three), findall(Y, user:faf_c(Y, two), M) ), L), L == [].
+user:fan_ok(outer_false) :- findall(M, ( user:faf_c(_, three), findall(Y, user:faf_c(Y, two), M) ), _), user:faf_c(1, two).
+user:fan_ok(called) :- findall(N, ( user:faf_c(N, _), user:faf_sub(M), M == [] ), L), L = [A, B], A == 1, B == 2.
+user:fan_ok(called_false) :- findall(N, ( user:faf_c(N, _), user:faf_sub(M), M == [] ), _), user:faf_c(1, two).
+conformance_program(findall_nested, [user:faf_c/2, user:faf_sub/1, user:fan_ok/1]).
+conformance_query(findall_nested, 'fan_ok/1', [inner_none], true).
+conformance_query(findall_nested, 'fan_ok/1', [inner_false], false).
+conformance_query(findall_nested, 'fan_ok/1', [inner_some], true).
+conformance_query(findall_nested, 'fan_ok/1', [outer_none], true).
+conformance_query(findall_nested, 'fan_ok/1', [outer_false], false).
+conformance_query(findall_nested, 'fan_ok/1', [called], true).
+conformance_query(findall_nested, 'fan_ok/1', [called_false], false).
+
+user:fcn_ok(none_true) :- aggregate_all(count, user:faf_c(_, three), N), N =:= 0.
+user:fcn_ok(none_false) :- aggregate_all(count, user:faf_c(_, three), _), user:faf_c(1, two).
+user:fcn_ok(one_true) :- aggregate_all(count, user:faf_c(_, two), N), N =:= 1.
+user:fcn_ok(one_false) :- aggregate_all(count, user:faf_c(_, two), _), user:faf_c(1, two).
+conformance_program(count_after, [user:faf_c/2, user:fcn_ok/1]).
+conformance_query(count_after, 'fcn_ok/1', [none_true], true).
+conformance_query(count_after, 'fcn_ok/1', [none_false], false).
+conformance_query(count_after, 'fcn_ok/1', [one_true], true).
+conformance_query(count_after, 'fcn_ok/1', [one_false], false).
+
 % Programs whose every query runs, also under CONFORMANCE_SAMPLE: each query
 % is a shape of its own, and an `all` query can hide one that is wrong.
+conformance_unsampled(arg_live).
+conformance_unsampled(build_term).
+conformance_unsampled(build_answers).
 conformance_unsampled(findall_live).
 conformance_unsampled(findall_live_new).
 conformance_unsampled(findall_live_sum).
 conformance_unsampled(findall_result).
 conformance_unsampled(sum_result).
+conformance_unsampled(findall_after).
+conformance_unsampled(findall_nested).
+conformance_unsampled(count_after).
 
 % ============================================================
 % W3 join / nested-cut regressions (Rattle W3 / #4593)

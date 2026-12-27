@@ -148,7 +148,7 @@ ct_default_target(elixir).
 %% Directories created by the real-adapter exit-status tests.
 :- dynamic ct_contract_dir/1.
 
-% arg_share / stale_arg / arg_live / arg_part — literal arg/3 lowers to `arg N, Src, Dest`.
+% arg_share / stale_arg / arg_live / arg_part / arg_unify / arg_self — literal arg/3 lowers to `arg N, Src, Dest`.
 % The backends below do not translate that instruction yet, and only
 % that build error is an expected failure.
 % elixir: untranslated `arg` throws unsupported_instruction_tokens at build.
@@ -156,6 +156,8 @@ ct_xfail(elixir, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(elixir, stale_arg, build_error(unsupported_instruction(arg))).
 ct_xfail(elixir, arg_live, build_error(unsupported_instruction(arg))).
 ct_xfail(elixir, arg_part, build_error(unsupported_instruction(arg))).
+ct_xfail(elixir, arg_unify, build_error(unsupported_instruction(arg))).
+ct_xfail(elixir, arg_self, build_error(unsupported_instruction(arg))).
 % Scala: literal `arg 1, Y1, X5` has no parser clause. It used to
 % become Raw("arg 1 Y1 X5"), which the runtime fails. The build now
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode
@@ -164,6 +166,8 @@ ct_xfail(scala, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(scala, stale_arg, build_error(unsupported_instruction(arg))).
 ct_xfail(scala, arg_live, build_error(unsupported_instruction(arg))).
 ct_xfail(scala, arg_part, build_error(unsupported_instruction(arg))).
+ct_xfail(scala, arg_unify, build_error(unsupported_instruction(arg))).
+ct_xfail(scala, arg_self, build_error(unsupported_instruction(arg))).
 % wat: literal `arg N, Src, Dest` has no parser clause. The build
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode
 % is an expected failure.
@@ -171,11 +175,11 @@ ct_xfail(wat, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(wat, stale_arg, build_error(unsupported_instruction(arg))).
 ct_xfail(wat, arg_live, build_error(unsupported_instruction(arg))).
 ct_xfail(wat, arg_part, build_error(unsupported_instruction(arg))).
+ct_xfail(wat, arg_unify, build_error(unsupported_instruction(arg))).
+ct_xfail(wat, arg_self, build_error(unsupported_instruction(arg))).
 % findall_share: the collected V-V pair does not satisfy A == B,
 % and the alias-group pair does not either.
 ct_xfail(c, findall_share).
-% elixir: findall_share_ok(ok) and findall_share_alias(ok) are both false.
-ct_xfail(elixir, findall_share).
 % wat: findall_share_ok(ok) and findall_share_alias(ok) are both false.
 ct_xfail(wat, findall_share).
 % c: two different findall answers come back as the same variable.
@@ -184,6 +188,10 @@ ct_xfail(c, findall_fresh).
 ct_xfail(scala, findall_fresh).
 % wat: findall_share_distinct(ok) is false.
 ct_xfail(wat, findall_fresh).
+% elixir: the copy of an answer keeps its unbound variables, so two answers
+% hold the same variable. An older fault: with intra_query_parallel(true) the
+% clause ended with success at the findall, before the comparison.
+ct_xfail(elixir, findall_fresh, wrong([ok])).
 % wat: ctail([tk(a)], a, []) is false. The other nested queries match.
 ct_xfail(wat, nested).
 % wat: both cbuild_chk queries are false.
@@ -227,6 +235,13 @@ ct_xfail(haskell, share_eq).
 % `X is nan, X == X`. Classified fact_only=false, first_arg=all_ground.
 ct_xfail(haskell, findall_fresh).
 ct_xfail(haskell, nan_ident).
+% build_head (2026-12-26): p(f(X, b), X) called as p(Y, a) leaves the X inside
+% Y unbound, so both shapes fail and `wrong` succeeds. The same on wat.
+ct_xfail(haskell, build_head).
+% arg_unify (2026-12-26): the builtin arg/3 (position in a variable) compares
+% a result that is bound in part.
+ct_xfail(haskell, arg_unify, wrong([nvar])).
+ct_xfail(wat, build_head).
 
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.
@@ -419,13 +434,7 @@ ct_xfail(haskell, nan_ident).
 %     on the first "/" so put_structure `///2` (integer-div) failed mid
 %     emit of cbi_arith and lower_all_fs never finished. Last-slash parse
 %     (Scala/R/Lua shape) unblocks all three builtins lowers; =/2 already
-%     delegated to step via emit_one_fs(builtin_call). No remaining
-%     fsharp / fsharp_functions ct_xfail or ct_skip.
-%   - arg_part: F#'s Arg step compares a bound result with the argument
-%     instead of unifying them (measured 2026-12-25, dotnet 8.0.134).
-%     run_wam_fsharp_tests.pl runs it.
-ct_xfail(fsharp, arg_part).
-ct_xfail(fsharp_functions, arg_part).
+%     delegated to step via emit_one_fs(builtin_call).
 
 %  ---------------------------------------------------------------
 %  Head-shape programs (wide / nested / emptylist, added 2026-08-06)
@@ -601,11 +610,20 @@ ct_xfail(r_functions, findall_functor).
 % scala: findall_functor_apart(ok) answers false (seen in CI; Scala's
 % findall_fresh entry above is the same kind of gap).
 ct_xfail(scala, findall_functor).
+% haskell, fsharp: no between/3, so the findall is empty and length/2 fails.
+% They answered true for as long as an empty findall ended the clause with
+% success (see findall_after).
+ct_xfail(haskell, findall_functor, wrong([ok])).
+ct_xfail(fsharp, findall_functor, wrong([ok])).
+ct_xfail(fsharp_functions, findall_functor, wrong([ok])).
 % elixir: crashes with {:unknown_builtin, "between/3", 3}. wat: TRAP.
 % A crash is not a wrong answer, so these are skips (lost coverage, not
 % passes) until those backends support between/3.
 ct_skip(elixir, findall_functor).
 ct_skip(wat, findall_functor).
+% haskell: arg/3 into the argument's own variable binds that variable to
+% itself, and the program loops (2026-12-26).
+ct_skip(haskell, arg_self).
 
 % cond_cut needs a cut barrier of its own for a condition. These targets
 % compile in the legacy cut_ite mode (no ite_use_y_level(true)), where every
@@ -627,20 +645,21 @@ ct_xfail(wat, cut_caller).
 % return, also `findall(X, p(X), L), L == [1, 2]` on its own (measured
 % 2026-12-24, before and after init_branch_vars/3).
 ct_xfail(wat, findall_var).
-% elixir: fvr_ok(all) is false, also before init_branch_vars/3. branch_var
-% passes, so the fault is in findall/3.
-ct_xfail(elixir, findall_var).
+% build_answers needs the same findall/3; build_term passes.
+ct_xfail(wat, build_answers).
 
-% findall_live*, findall_result, sum_result (measured 2026-12-26, every query,
-% on main and with the template and result in Y registers). Each entry names
-% the queries that an older fault of the runtime makes wrong; the others must
-% be right. No query that was right on main is wrong now, but for wat `bare`.
-% c: begin_aggregate takes findall, bagof and setof only, so sum/1 fails.
+% findall_live*, findall_result, sum_result, findall_after, findall_nested,
+% count_after (measured 2026-12-26, every query). Each entry names the queries
+% that an older fault of the runtime makes wrong; the others must be right.
+% c: begin_aggregate takes findall, bagof and setof only, so sum/1 and count
+% fail.
 ct_xfail(c, findall_live_sum, wrong([all])).
 ct_xfail(c, sum_result, wrong([alias, share, empty, bound])).
+ct_xfail(c, count_after, wrong([none_true, one_true])).
 % scala: collects a list for every kind of aggregate, also sum/1.
 ct_xfail(scala, findall_live_sum, wrong([all])).
 ct_xfail(scala, sum_result, wrong([alias, share, empty, bound])).
+ct_xfail(scala, count_after, wrong([none_true, one_true])).
 % r, r_functions: a variable left unbound in a compound findall answer cannot
 % be bound afterwards.
 ct_xfail(r, findall_live_new, wrong([all])).
@@ -661,24 +680,23 @@ ct_xfail(haskell, findall_result, wrong([bound, mismatch])).
 ct_xfail(haskell, sum_result, wrong([mismatch])).
 % elixir: a findall over a predicate with several clauses runs them in
 % parallel, and every clause but the first twice, so it answers [2, 2, 1] for
-% [1, 2]. With intra_query_parallel(false) all shapes are right but `empty`:
-% an aggregate whose goal has no answer skips the rest of its clause.
+% [1, 2]. With intra_query_parallel(false) every shape is right.
 ct_xfail(elixir, findall_live, wrong([all, head, head_bare])).
 ct_xfail(elixir, findall_live_new, wrong([all])).
-ct_xfail(elixir, findall_result, wrong([alias, share, empty, bound])).
-ct_xfail(elixir, sum_result, wrong([empty])).
+ct_xfail(elixir, findall_result, wrong([alias, share, bound])).
+ct_xfail(elixir, build_answers, wrong([two, after])).
+ct_xfail(elixir, findall_after, wrong([one_true, one_equal, some_true, two])).
+ct_xfail(elixir, findall_nested, wrong([inner_none, inner_some, called])).
 % wat: findall/3 is not implemented (`collect` binds the result to the sum, 0).
 % The queries that it answers as expected (all, alias) are right by chance. On
 % main the 0 went to an overwritten register, so the result stayed unbound and
 % `bare` and `wrong` could answer true.
 ct_xfail(wat, findall_live, wrong([bare, head, head_bare])).
 ct_xfail(wat, findall_result, wrong([share, empty, bound, mismatch])).
-ct_xfail(wat, sum_result, wrong([empty, mismatch])).
-% elixir: cond_cut_all ends in a state that is neither true nor false, cut or
-% no cut: where a nested disjunction or if-then-else ends at the same point as
-% the one around it, the generated code stops. A crash is not a wrong answer,
-% so it is a skip. test_wam_clause_cut_answers.pl asks the same question.
-ct_skip(elixir, cond_cut_all).
+ct_xfail(wat, sum_result, wrong([mismatch])).
+ct_xfail(wat, findall_after, wrong([none_true, test_none, one_true, one_equal, some_true, redo,
+                                    called, head, two])).
+ct_xfail(wat, findall_nested, wrong([inner_none, inner_some, outer_none, called])).
 
 % ============================================================
 % Toolchain probes

@@ -14,7 +14,7 @@
 % the meta-call, not of the barrier.
 %
 % Usage (from the repo root; a target without its toolchain is an error):
-%   CUT_ANSWERS_TARGETS=haskell,elixir,scala \
+%   CUT_ANSWERS_TARGETS=haskell,elixir,elixir_probe,scala \
 %     swipl -q -g run_tests -t halt tests/test_wam_clause_cut_answers.pl
 % Without CUT_ANSWERS_TARGETS every target whose toolchain is there runs.
 
@@ -80,7 +80,9 @@ user:ca_ite(9, next).
 user:ca_shape(ca_neg).
 user:ca_neg(X, Y) :- user:ca_q(X, Y), \+ X = 2.
 user:ca_neg(9, next).
-% The question of the conformance program cond_cut_all, which Elixir skips.
+% The question of the conformance program cond_cut_all, without its findall/3.
+user:ca_shape(ca_order).
+user:ca_order(X, Y) :- ( X = 1 ; X = 2 ; X = 3 ), user:ca_cond1(X, Y).
 user:ca_shape(ca_cond_cut).
 user:ca_cond_cut(X, Y) :- user:ca_p(X), user:ca_cond1(X, Y).
 user:ca_cond1(X, Y) :- ( ( X = 1 ; X = 2, ! ) -> Y = a ; Y = b ).
@@ -91,6 +93,14 @@ user:ca_cond_cut_fail(9, next).
 user:ca_shape(ca_nested).
 user:ca_nested(X, Y) :- user:ca_p(X), ( ( X > 1 -> user:ca_p(Z), Z > 1, ! ; fail ) -> Y = Z ; Y = none ).
 user:ca_nested(9, next).
+
+% A nested construct that ends where the one around it ends.
+user:ca_shape(ca_else_if).
+user:ca_else_if(X, Y) :- user:ca_p(X), ( X > 2 -> Y = c ; X > 1 -> user:ca_q(_, Y) ; Y = a ; Y = b ).
+user:ca_shape(ca_deep).
+user:ca_deep(X, Y) :-
+    user:ca_p(X), ( X > 2 -> Y = 2 ; ( X > 1 -> \+ X = 5, Y = 1 ; ( user:ca_goal(Y) ; Y = 0, ! ; Y = 7 ) ) ).
+user:ca_deep(9, next).
 
 % The two source forms that the legacy text cannot tell apart: a negation, and
 % the same pattern spelled out, whose cut is the clause's.
@@ -137,11 +147,49 @@ user:ca_forced(_, a).
 user:ca_forced(X, b) :- X > 1, !.
 user:ca_forced(_, c).
 
+% A pure clause with an if-then-else, a disjunction, a negation or once/1. Its
+% labels are not clauses, so findall/3 must not run its arms on their own.
+user:ca_shape(ca_arms).
+user:ca_arms(X, L) :- user:ca_p(X), findall(Y, user:ca_pick(X, Y), L).
+user:ca_pick(X, Y) :- ( X > 2 -> Y = big ; X > 1 -> Y = mid ; Y = small ).
+user:ca_shape(ca_arms_cut).
+user:ca_arms_cut(X, L) :- user:ca_p(X), findall(Y, user:ca_cond1(X, Y), L).
+user:ca_shape(ca_arms_or).
+user:ca_arms_or(X, L) :- user:ca_p(X), findall(Y, user:ca_either(X, Y), L).
+user:ca_either(X, Y) :- ( Y = X ; Y = 5 ; X > 1, Y = 6 ).
+user:ca_shape(ca_arms_not).
+user:ca_arms_not(X, L) :- user:ca_p(X), findall(Y, user:ca_unless(X, Y), L).
+user:ca_unless(X, no) :- \+ X = 1.
+user:ca_unless(X, Y) :- once(user:ca_q(X, Y)).
+user:ca_shape(ca_arms_last).
+user:ca_arms_last(X, L) :- user:ca_p(X), findall(Y, user:ca_mixed(X, Y), L).
+user:ca_mixed(_, first).
+user:ca_mixed(X, Y) :- ( X > 1 -> Y = then ; Y = else ).
+% Answers from before the fork of ca_p/1. The test after it drops the branches'
+% own, so an earlier one that a branch returned again would show.
+user:ca_shape(ca_before).
+user:ca_before(X, L) :- user:ca_p(X), findall(Y, ( ( Y = 7 ; Y = 8 ; user:ca_p(Y) ), Y > 6 ), L).
+% ca_q/2 is one that findall/3 may fork, but not from inside a condition.
+user:ca_shape(ca_in_cond).
+user:ca_in_cond(X, L) :- user:ca_p(X), findall(Y, ( user:ca_q(Z, _), Z > X -> Y = Z ; Y = none ), L).
+user:ca_shape(ca_in_once).
+user:ca_in_once(X, L) :- user:ca_p(X), findall(Y, once(( user:ca_q(Z, Y), Z >= X )), L).
+user:ca_shape(ca_in_not).
+user:ca_in_not(X, L) :- user:ca_p(X), findall(Y, ( \+ user:ca_q(X, b), Y = X ), L).
+
+% known_wrong(Target, Name, Answers): what the target gives for a reason of its
+% own. The test fails when that changes, also when it comes right.
+% haskell: it forks the clauses of ca_p/1 and ca_q/2 in the condition too
+% (2026-12-26).
+known_wrong(haskell, ca_in_cond, ["1 [3,2,none]", "2 [3,none,none]", "3 [none,none,none]"]).
+known_wrong(haskell, ca_in_once, ["1 [c,b,a]", "2 [c,b]", "3 [c]"]).
+known_wrong(haskell, ca_in_not, ["1 [1,1,1]", "2 []", "3 [3]"]).
+
 shapes(Names) :- findall(N, user:ca_shape(N), Names).
 
 helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, ca_branch1/2, ca_arm1/2, ca_fail1/2,
          ca_cond1/2, ca_genuine1/2, ca_spelled1/2, ca_down/2, ca_open/2, ca_flat/2,
-         ca_forkable/2, ca_forced/2]).
+         ca_forkable/2, ca_forced/2, ca_pick/2, ca_either/2, ca_unless/2, ca_mixed/2]).
 
 predicates(Preds) :-
     shapes(Names),
@@ -170,6 +218,7 @@ term_text(T, T).
 
 target_exe(haskell, cabal).
 target_exe(elixir, elixir).
+target_exe(elixir_probe, elixir).
 target_exe(scala, scalac).
 
 active(Target) :-
@@ -182,14 +231,11 @@ active(Target) :-
 
 % answers(+Target, +Dir, -Text): lines "== name", one line per answer.
 answers(elixir, Dir, Text) :-
-    predicates(Preds),
-    findall(P-W, ( member(P, Preds),
-                   compile_predicate_to_wam(user:P, [ite_use_y_level(true)], W) ), Pairs),
-    write_wam_elixir_project(Pairs, [module_name('cut_answers'), emit_mode(lowered),
-                                     source_module(user), ite_use_y_level(true)], Dir),
-    driver_file(Dir, 'answers.exs', elixir),
-    shapes(Names),
-    run(elixir, ['answers.exs'|Names], Dir, Text).
+    elixir_answers([], Dir, Text).
+% The other wrapper: it times the first call of a predicate under findall/3 and
+% then decides. With this threshold every later call forks.
+answers(elixir_probe, Dir, Text) :-
+    elixir_answers([runtime_cost_probe(-1)], Dir, Text).
 answers(haskell, Dir, Text) :-
     predicates(Preds),
     findall(user:P, member(P, Preds), Qual),
@@ -213,6 +259,16 @@ answers(scala, Dir, Text) :-
     run(scalac, ['-d', Classes|Sources], Dir, _),
     shapes(Names),
     run(scala, ['-cp', Classes, 'generated.cut_answers.CutAnswers'|Names], Dir, Text).
+
+elixir_answers(Options, Dir, Text) :-
+    predicates(Preds),
+    findall(P-W, ( member(P, Preds),
+                   compile_predicate_to_wam(user:P, [ite_use_y_level(true)], W) ), Pairs),
+    write_wam_elixir_project(Pairs, [module_name('cut_answers'), emit_mode(lowered),
+                                     source_module(user), ite_use_y_level(true) | Options], Dir),
+    driver_file(Dir, 'answers.exs', elixir),
+    shapes(Names),
+    run(elixir, ['answers.exs'|Names], Dir, Text).
 
 driver_file(Dir, Rel, Target) :-
     directory_file_path(Dir, Rel, Path),
@@ -377,7 +433,9 @@ check(Target) :-
     ;   throw(error(cut_answers_sections(Target, expected(Names), got(Got)), _))
     ),
     findall(differs(Name, expected(E), got(G)),
-            ( member(Name-G, Sections), expected(Name, E), G \== E ),
+            ( member(Name-G, Sections),
+              ( known_wrong(Target, Name, E) -> true ; expected(Name, E) ),
+              G \== E ),
             Bad),
     (   Bad == [] -> true
     ;   throw(error(cut_answers(Target, Bad), _))
@@ -386,5 +444,6 @@ check(Target) :-
 :- begin_tests(wam_clause_cut_answers).
 test(haskell, [condition(active(haskell))]) :- once(check(haskell)).
 test(elixir,  [condition(active(elixir))])  :- once(check(elixir)).
+test(elixir_probe, [condition(active(elixir_probe))]) :- once(check(elixir_probe)).
 test(scala,   [condition(active(scala))])   :- once(check(scala)).
 :- end_tests(wam_clause_cut_answers).

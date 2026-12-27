@@ -37,7 +37,7 @@
 :- use_module(library(pairs), [group_pairs_by_key/2]).
 :- use_module('wam_elixir_utils', [reg_id/2, is_label_part/1, camel_case/2, parse_arity/2,
                                    elixir_scope_cuts/4]).
-:- use_module('../targets/wam_text_parser', [wam_classify_constant_token/2]).
+:- use_module('../targets/wam_text_parser', [wam_classify_constant_token/2, wam_check_aggregates/2]).
 :- use_module('../core/purity_certificate', [analyze_predicate_purity/2, clauses_keep_order/2]).
 :- use_module('../core/predicate_preprocessing',
               [declared_preprocess_metadata/4]).
@@ -60,6 +60,7 @@
 lower_predicate_to_elixir(Pred/Arity, WamCode, Options, Code) :-
     elixir_scope_cuts(Pred/Arity, WamCode, Options, WamStr),
     split_string(WamStr, "\n", "", Lines),
+    wam_check_aggregates(Pred/Arity, Lines),
     collect_labels(Lines, 1, Labels),
     split_into_segments(Lines, 1, Segments0),
     clause_body_segments(Segments0, ClauseSegments),
@@ -906,10 +907,74 @@ generate_all_segments(Segments, Labels, Suffix, SegCodes) :-
     % emit `clause_X_impl` names while the surface `clause_X` slot is
     % taken by the super-wrapper. For the default Suffix="" path every
     % emitted byte is byte-for-byte identical to the pre-wiring output.
-    maplist(generate_one_segment(Labels, Suffix, Segments), Segments, SegCodesNested),
+    maplist(segment_layout(Suffix, Segments), Segments, Layouts0),
+    link_aggregates(Layouts0, Layouts),
+    maplist(generate_one_segment(Labels, Suffix), Layouts, SegCodesNested),
     append(SegCodesNested, SegCodes).
 
-generate_one_segment(Labels, Suffix, AllSegments, Name-Instrs, ThisSegCodes) :-
+generate_one_segment(Labels, Suffix, layout(FuncName, HeadType, Prefix, SubSegs), ThisSegCodes) :-
+    emit_sub_segments(SubSegs, FuncName, HeadType, Prefix, Labels, Suffix, ThisSegCodes).
+
+%% link_aggregates(+Layouts0, -Layouts)
+%  Name, at each `begin_aggregate`, the function that runs after the matching
+%  `end_aggregate`. The frame needs it from the start: a goal without answers
+%  never reaches `end_aggregate`, and in a parallel fan-out only the copies in
+%  the branches do. The pair can be in different segments (an if-then-else in
+%  the goal), and one end can be emitted twice (a body that is copied into the
+%  retry function); then the continuation in the function of the `begin` wins.
+link_aggregates(Layouts0, Layouts) :-
+    findall(PC-Instr,
+            ( member(layout(_, _, Prefix, SubSegs), Layouts0),
+              ( member(PC-Instr, Prefix) ; member(Seg, SubSegs), member(PC-Instr, Seg) ),
+              aggregate_boundary(Instr) ),
+            Boundaries0),
+    (   Boundaries0 == []
+    ->  Layouts = Layouts0
+    ;   sort(Boundaries0, Boundaries),
+        pair_aggregates(Boundaries, [], Pairs),
+        findall(EndPC-(FuncName-NextFunc),
+                ( member(layout(FuncName, _, _, SubSegs), Layouts0),
+                  nth1(N, SubSegs, Seg),
+                  last(Seg, EndPC-end_aggregate(_)),
+                  format(string(NextFunc), '~w_k~w', [FuncName, N]) ),
+                Continuations),
+        maplist(link_layout(Pairs, Continuations), Layouts0, Layouts)
+    ).
+
+aggregate_boundary(begin_aggregate(_, _, _)).
+aggregate_boundary(begin_aggregate(_, _, _, _)).
+aggregate_boundary(end_aggregate(_)).
+
+%% pair_aggregates(+Boundaries, +OpenBegins, -Pairs)
+%  Pairs is BeginPC-EndPC for each aggregate, nested ones included.
+pair_aggregates([], _, []).
+pair_aggregates([PC-end_aggregate(_) | Rest], [BeginPC | Open], [BeginPC-PC | Pairs]) :-
+    !,
+    pair_aggregates(Rest, Open, Pairs).
+pair_aggregates([PC-_ | Rest], Open, Pairs) :-
+    pair_aggregates(Rest, [PC | Open], Pairs).
+
+link_layout(Pairs, Continuations, layout(FuncName, HeadType, Prefix0, SubSegs0),
+            layout(FuncName, HeadType, Prefix, SubSegs)) :-
+    maplist(link_instr(Pairs, Continuations, FuncName), Prefix0, Prefix),
+    maplist(maplist(link_instr(Pairs, Continuations, FuncName)), SubSegs0, SubSegs).
+
+link_instr(Pairs, Continuations, FuncName, PC-Instr, PC-Linked) :-
+    (   aggregate_boundary(Instr), Instr \= end_aggregate(_)
+    ->  (   memberchk(PC-EndPC, Pairs),
+            (   memberchk(EndPC-(FuncName-NextFunc), Continuations)
+            ;   memberchk(EndPC-(_-NextFunc), Continuations)
+            )
+        ->  Linked = begin_aggregate_then(Instr, NextFunc)
+        ;   throw(error(wam_unmatched_aggregate(FuncName, Instr), _))
+        )
+    ;   Linked = Instr
+    ).
+
+%% segment_layout(+Suffix, +AllSegments, +Segment, -Layout)
+%  Layout is layout(FuncName, HeadType, Prefix, SubSegs): what the functions of
+%  the segment are called and which instructions each of them holds.
+segment_layout(Suffix, AllSegments, Name-Instrs, layout(FuncName, HeadType, Prefix, SubSegs)) :-
     segment_func_name(Name, Suffix, FuncName),
     % If this segment's body does not end in a control-transfer
     % instruction, control falls through to the next label in WAM
@@ -954,8 +1019,7 @@ generate_one_segment(Labels, Suffix, AllSegments, Name-Instrs, ThisSegCodes) :-
     ->  BodyInstrs = BodySiblingInstrs
     ;   BodyInstrs = Body1
     ),
-    split_body_at_calls(BodyInstrs, SubSegs),
-    emit_sub_segments(SubSegs, FuncName, HeadType, Prefix, Labels, Suffix, ThisSegCodes).
+    split_body_at_calls(BodyInstrs, SubSegs).
 
 %% maybe_add_fallthrough(+Name, +Instrs, +AllSegments, -Instrs1)
 %  Append a synthetic `jump(NextLabel)` when this segment's last
@@ -965,26 +1029,31 @@ generate_one_segment(Labels, Suffix, AllSegments, Name-Instrs, ThisSegCodes) :-
 %  An else-arm whose last opcode is `call` falls through to the
 %  continuation label; without the jump the post-call continuation
 %  is an empty function and `run/1` returns nil.
+%
+%  An empty segment falls through too. It is a label with another label
+%  right after it: the end of an if-then-else or a disjunction that is the
+%  last goal of an else-arm or a right arm, where the outer one ends too.
+%  An empty segment at the very end has nothing to go on to. The compiler
+%  never writes one, so it is an error here and not a `nil` at run time.
 maybe_add_fallthrough(Name, Instrs, AllSegments, Instrs1) :-
-    (   Instrs \= [],
-        last(Instrs, _-LastInstr),
-        \+ is_terminal_instr(LastInstr),
+    (   \+ ( last(Instrs, _-LastInstr), is_terminal_instr(LastInstr) ),
         next_segment_label(Name, AllSegments, NextLabel)
     ->  append(Instrs, [fallthrough-jump(NextLabel)], Instrs1)
+    ;   Instrs == []
+    ->  throw(error(wam_elixir_label_without_code(Name), maybe_add_fallthrough/4))
     ;   Instrs1 = Instrs
     ).
 
 %% is_terminal_instr(+Instr)
 %  Instructions that do not fall through to the next label. `execute`
-%  is a tail call (the current CP is the continuation). `call` is not
-%  listed: its continuation is the next instruction, which may be the
-%  next segment. `end_aggregate` throws fail.
+%  is a tail call (the current CP is the continuation). `call` and
+%  `end_aggregate` are not listed: their continuation is the next
+%  instruction, which may be the next segment.
 is_terminal_instr(proceed).
 is_terminal_instr(execute(_)).
 is_terminal_instr(fail).
 is_terminal_instr(halt).
 is_terminal_instr(jump(_)).
-is_terminal_instr(end_aggregate(_)).
 % A segment consisting of (or ending in) a choice-point head dispatches
 % through the CP / empty-body sibling injection, never via PC fall-through,
 % so it must not receive a synthetic jump.
@@ -1007,11 +1076,9 @@ next_segment_label(Name, AllSegments, NextLabel) :-
 %
 %  Splitting at end_aggregate is what makes multiple findalls in one
 %  clause body compose correctly: the post-end_aggregate code lives
-%  in its own sub-segment, and end_aggregates lowering uses
-%  WamRuntime.update_topmost_agg_cp/2 to point the agg frame at it
-%  before throwing fail. Without this split, the post-end_aggregate
-%  code ends up in the same sub-segment as end_aggregates throw fail
-%  (dead code), and finalise tail-calls a stale agg_cp.cp.
+%  in its own sub-segment, and link_aggregates/2 gives its name to the
+%  agg frame. Without this split, the post-end_aggregate code ends up in
+%  the same sub-segment as end_aggregates throw fail (dead code).
 split_body_at_calls(Instrs, SubSegs) :-
     split_body_at_calls_(Instrs, [], SubSegs).
 
@@ -1107,18 +1174,18 @@ emit_cont_segments([Seg | More], BaseFunc, Idx, Labels, Suffix, [Code | RestCode
 %  tail-calls WamDispatcher.call. The called predicates `proceed`
 %  routes control back to NextFunc rather than collapsing the stack.
 %
-%  For `end_aggregate`: emits pre-end_aggregate instrs, then updates
-%  the topmost agg frames cp via update_topmost_agg_cp/2 to point at
-%  NextFunc, then aggregate_collect, then throws fail. The throw
-%  drives backtrack-to-finalise; finalise tail-calls the now-updated
-%  agg_cp.cp = NextFunc, which is the post-end_aggregate sub-segment.
+%  For `end_aggregate`: emits pre-end_aggregate instrs, then
+%  aggregate_collect, then throws fail. The throw drives
+%  backtrack-to-finalise, and finalise tail-calls the continuation that
+%  `begin_aggregate` has put in the frame (link_aggregates/2), which is
+%  the post-end_aggregate sub-segment.
 %  This lets multiple findalls in one body compose correctly.
 lower_seg_with_continuation(Instrs, NextFunc, Labels, FuncName, Suffix, Body) :-
     append(InitInstrs, [_PC-Last], Instrs),
     (   Last = call(P, _N)
     ->  lower_call_terminator(InitInstrs, P, NextFunc, Labels, FuncName, Suffix, Body)
     ;   Last = end_aggregate(ValReg)
-    ->  lower_end_aggregate_terminator(InitInstrs, ValReg, NextFunc, Labels, FuncName, Suffix, Body)
+    ->  lower_end_aggregate_terminator(InitInstrs, ValReg, Labels, FuncName, Suffix, Body)
     ;   throw(error(unexpected_seg_terminator(Last), lower_seg_with_continuation/6))
     ).
 
@@ -1130,13 +1197,12 @@ lower_call_terminator(InitInstrs, P, NextFunc, Labels, FuncName, Suffix, Body) :
     append(InitExprs, [TailCallCode], AllExprs),
     atomic_list_concat(AllExprs, '\n', Body).
 
-lower_end_aggregate_terminator(InitInstrs, ValReg, NextFunc, Labels, FuncName, Suffix, Body) :-
+lower_end_aggregate_terminator(InitInstrs, ValReg, Labels, FuncName, Suffix, Body) :-
     reg_id(ValReg, ValRegId),
     lower_instr_list(InitInstrs, Labels, FuncName, Suffix, InitExprs),
     format(string(EndAggCode),
-'    state = WamRuntime.update_topmost_agg_cp(state, &~w/1)
-    state = WamRuntime.aggregate_collect(state, ~w)
-    throw({:fail, state})', [NextFunc, ValRegId]),
+'    state = WamRuntime.aggregate_collect(state, ~w)
+    throw({:fail, state})', [ValRegId]),
     append(InitExprs, [EndAggCode], AllExprs),
     atomic_list_concat(AllExprs, '\n', Body).
 
@@ -1437,6 +1503,9 @@ lower_instr_list([PC-Instr|Rest], Labels, FuncName, Suffix, [Expr|Exprs]) :-
 %
 %   - checks `in_forkable_aggregate_frame?/1` — outside a forkable
 %     aggregate (findall / aggregate_all), falls back to sequential;
+%   - checks `aggregate_frame_on_top?/1` — a branch returns when it
+%     backtracks into the aggregate frame, so no other choice point may
+%     come first; if one does, falls back to sequential;
 %   - checks `parallel_depth > 0` — nested forks suppressed, fall back;
 %   - otherwise pins the cut barrier, increments parallel_depth, fans
 %     out via `Task.async_stream` with a per-branch try/catch so CPS
@@ -1445,10 +1514,12 @@ lower_instr_list([PC-Instr|Rest], Labels, FuncName, Suffix, [Expr|Exprs]) :-
 %     crash the parent process on any BEAM node, not just termux), and
 %     hands full-exhaustion branch results to `merge_into_aggregate/2`.
 %
-% Three static gates at Prolog level:
+% Four static gates at Prolog level:
 %   1. `intra_query_parallel(false)` option absent — runtime kill-switch.
 %   2. `tier2_purity_eligible/3` succeeds (purity ≥ 0.85, verdict pure).
 %   3. Segment count ≥ 3 — matches Haskell\'s `forkMinBranches`.
+%   4. `only_clause_segments/1` — every segment becomes a branch, so none
+%      may be a part of a clause, such as an arm of an if-then-else.
 %
 % Wired into `render_compiled_module/8` via the `Suffix` parameter
 % threaded through the segment-emission pipeline. On gate-pass the
@@ -1469,6 +1540,7 @@ par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     \+ option(intra_query_parallel(false), Options),
     tier2_purity_eligible(Pred, Arity, _Cert),
     length(Segments, N), N >= 3,
+    only_clause_segments(Segments),
     % Cost-aware gate: opt-in via `forkMinCost(N)` Option. The
     % per-clause body is statically scored (1 unit baseline, 5 for
     % calls/builtin_calls, 10 for begin_aggregate, etc.); only the
@@ -1512,6 +1584,44 @@ par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     ;   emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchFuncs, Code)
     ).
 par_wrap_segment(_Pred, _Segments, _Options, "").
+
+%% only_clause_segments(+Segments) is semidet.
+%  The segments are the clauses of the predicate, each at the label that the
+%  one before it names as its alternative, and nothing else. A clause may have
+%  its body at a label of its own (L_p_2_3: trust_me, then L_p_2_3_body:).
+%  An if-then-else, a disjunction or a negation has labels and a choice point
+%  inside its clause. An arm on its own is no clause: it needs what the clause
+%  did before it, and whether it may run depends on the condition.
+only_clause_segments([_-Instrs | Rest]) :-
+    choice_instrs(Instrs, [try_me_else(Next)]),
+    clause_chain(Next, Rest).
+
+clause_chain(Label, [Name-Instrs | Rest0]) :-
+    same_label(Label, Name),
+    choice_instrs(Instrs, [Choice]),
+    (   Rest0 = [Body-BodyInstrs | Rest1],
+        string_concat(Name, "_body", BodyName),
+        same_label(BodyName, Body),
+        choice_instrs(BodyInstrs, [])
+    ->  Rest = Rest1
+    ;   Rest = Rest0
+    ),
+    clause_chain_next(Choice, Rest).
+
+clause_chain_next(trust_me, []).
+clause_chain_next(retry_me_else(Next), Rest) :-
+    clause_chain(Next, Rest).
+
+choice_instrs(Instrs, Choices) :-
+    findall(Instr,
+            ( member(_-Instr, Instrs),
+              memberchk(Instr, [try_me_else(_), retry_me_else(_), trust_me])
+            ),
+            Choices).
+
+same_label(A, B) :-
+    atom_string(A, S),
+    atom_string(B, S).
 
 %% predicate_cost(+Segments, -Cost)
 %  Static per-execution cost estimate for a Tier-2 candidates worst-
@@ -1602,6 +1712,11 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
       not WamRuntime.in_forkable_aggregate_frame?(state) ->
         ~w(state)
 
+      # A choice point above the aggregate frame, such as the one of a
+      # condition or of an earlier goal, belongs to none of the branches.
+      not WamRuntime.aggregate_frame_on_top?(state) ->
+        ~w(state)
+
       Map.get(state, :parallel_depth, 0) > 0 ->
         ~w(state)
 
@@ -1621,8 +1736,11 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
         # super-wrapper for parent-side merge. Without this, a
         # nested findall inside a branch would leak its accum up
         # as the branchs return value.
+        #
+        # A branch starts with no solutions: merge_into_aggregate/2
+        # keeps the ones that the parent has.
         [parent_agg_cp | rest_cps] = state.choice_points
-        stamped_parent = Map.put(parent_agg_cp, :branch_sentinel, true)
+        stamped_parent = Map.merge(parent_agg_cp, %{branch_sentinel: true, agg_accum: []})
 
         branch_state = %{state |
           branch_mode: true,
@@ -1685,7 +1803,7 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
         throw({:fail, merged})
     end
   end',
-    [EntryFunc, EntryImplFunc, EntryImplFunc, BranchListInner]).
+    [EntryFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, BranchListInner]).
 
 %% emit_par_tier2_wrapper_with_probe(+EntryFunc, +EntryImplFunc,
 %%   +BranchImplFuncs, +PredKey, +ThresholdUs, -Code)
@@ -1714,6 +1832,11 @@ emit_par_tier2_wrapper_with_probe(EntryFunc, EntryImplFunc, BranchImplFuncs,
       not WamRuntime.in_forkable_aggregate_frame?(state) ->
         ~w(state)
 
+      # A choice point above the aggregate frame, such as the one of a
+      # condition or of an earlier goal, belongs to none of the branches.
+      not WamRuntime.aggregate_frame_on_top?(state) ->
+        ~w(state)
+
       Map.get(state, :parallel_depth, 0) > 0 ->
         ~w(state)
 
@@ -1732,7 +1855,7 @@ emit_par_tier2_wrapper_with_probe(EntryFunc, EntryImplFunc, BranchImplFuncs,
 
           :go_parallel ->
             [parent_agg_cp | rest_cps] = state.choice_points
-            stamped_parent = Map.put(parent_agg_cp, :branch_sentinel, true)
+            stamped_parent = Map.merge(parent_agg_cp, %{branch_sentinel: true, agg_accum: []})
 
             branch_state = %{state |
               branch_mode: true,
@@ -1770,7 +1893,7 @@ emit_par_tier2_wrapper_with_probe(EntryFunc, EntryImplFunc, BranchImplFuncs,
         end
     end
   end',
-    [EntryFunc, EntryImplFunc, EntryImplFunc, PredKey,
+    [EntryFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, PredKey,
      EntryImplFunc, EntryImplFunc, PredKey, ThresholdUs, BranchListInner]).
 
 % ============================================================================
@@ -2242,6 +2365,14 @@ wam_elixir_lower_instr(begin_aggregate(AggTypeStr, ValueReg, ResultReg, WitnessS
     format(string(Code),
 '    state = WamRuntime.push_aggregate_frame(state, :~w, ~w, ~w, ~w)',
         [AggType, ValReg, ResReg, WitnessRegIds]).
+
+% The usual form: link_aggregates/2 has found the function after the
+% matching end_aggregate, where finalise goes on, with or without answers.
+wam_elixir_lower_instr(begin_aggregate_then(Begin, NextFunc), PC, Labels, FuncName, Suffix, Code) :-
+    wam_elixir_lower_instr(Begin, PC, Labels, FuncName, Suffix, PushCode),
+    format(string(Code),
+'~w
+    state = WamRuntime.set_aggregate_continuation(state, &~w/1)', [PushCode, NextFunc]).
 
 % Control flow note: the throw({:fail, state}) here is caught by the
 % enclosing wrap_segment\'s try/catch, which calls WamRuntime.backtrack

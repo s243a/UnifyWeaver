@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **F# lowered functions (`emit_mode(functions)`) give every answer.** When
+  a goal after a call failed, the call was not asked for its next answer,
+  and reaching a second clause could crash; a predicate with a plain `!`
+  could not be generated at all. A lowered function now runs a clause up to
+  its first call and hands over to the run loop there, with the choice
+  point for the next clause in place. Calls made by the run loop now enter
+  lowered functions too.
+- **`findall/3` over if-then-else code on the Elixir WAM target.** The
+  parallel run took every label of a predicate for a clause, so it ran the
+  arms of an if-then-else, a disjunction, `\+` or `once/1` on their own: a
+  wrong list or a crash. Such a predicate now runs in order. So does a call
+  inside a condition, or after a goal with answers left.
+- **`else if` chains work on the Elixir WAM target.** An if-then-else,
+  disjunction or negation that is the last goal of an else-arm or a right
+  arm ends where the one around it ends. The lowered code stopped there, so
+  `( X =:= 1 -> Y = a ; X =:= 2 -> Y = b ; Y = c )` ended without an answer
+  for every arm but the first.
 - **A clause's `!` stops its later clauses on the Haskell, Elixir and
   Scala WAM targets.** The three runtimes measured the cut barrier at
   `allocate`, after `try_me_else` had already pushed the choice point of

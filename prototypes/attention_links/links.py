@@ -86,8 +86,8 @@ def _find(job):
         return {r['_id']: r['text'].strip().lstrip('. ') for r in map(json.loads, f) if r['_id'] in wanted}
 
 
-def sample(relever):
-    with open(f'{HERE}/sample.json') as f:
+def sample(relever, path=f'{HERE}/sample.json'):
+    with open(path) as f:
         items = json.load(f)
     wanted, text = {r['id'] for r in items}, {}
     with ProcessPoolExecutor() as pool:
@@ -161,7 +161,7 @@ def pronoun(item):
     at = words[i][0]
     change = np.linalg.norm(bert.run(masked)[0][-1][:, at] - hidden[-1][0, at], axis=1)
     order = np.arange(len(nouns))
-    score = {'head 5-4': a[4, 3], 'all heads, mean': a.mean((0, 1)), 'masking': change,
+    score = {'head 5-4': a[4, 3], 'head 10-2': a[9, 1], 'all heads, mean': a.mean((0, 1)), 'masking': change,
              'rollout': by_word(rollout([x[0] for x in attention]), words)[i][nouns],
              'nearest noun': order, 'first noun': -order}
     pick = {k: int(v.argmax()) for k, v in score.items()}
@@ -170,9 +170,9 @@ def pronoun(item):
             {k: bool(good[v]) for k, v in pick.items()}, good.mean(), good[a.argmax(-1)])
 
 
-def main(what, relever):
-    items = sample(relever)
-    with ProcessPoolExecutor(4) as pool:
+def main(what, relever, *path):
+    items = sample(relever, *path)
+    with ProcessPoolExecutor(3) as pool:
         if what == 'kinds':
             out = list(pool.map(kinds, items))
             seen, even = (sum((r[k] for r in out), collections.Counter()) for k in (1, 2))
