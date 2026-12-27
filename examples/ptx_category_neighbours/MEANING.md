@@ -42,9 +42,15 @@ Simple English links, scored on 15,508 English ones under 3,986 parents:
 
 Without any title that is also in Simple English (10,984 links) the gain is +0.02 (-0.11 to +0.16).
 
-- **Entropy does tell parent from child, but it says what the count already says.** The two
-  correlate at 0.80. The interval includes 0, so by the rule set beforehand topics leave the
-  cost of a cut, and arm B goes on with distance and counts.
+- **Entropy showed no gain in direction here.** It is strongly correlated with the counts
+  (r = 0.80), and the interval includes 0. That isn't proof that the two say the same. The log
+  loss was slightly worse with topics (0.2875 against 0.2829). By the rule set beforehand,
+  topics leave the cost of a cut, and arm B goes on with distance and counts.
+- **The gate looks only at links outside cycles.** Inside them the two can part: of the 6 cycles of
+  just two categories, counts and entropy keep opposite links in 3 (`Sound` and `Acoustics`,
+  `Kinematics` and `Mechanisms_(engineering)`, `New_media_art` and `Interactive_art`), the same one in 2,
+  and neither decides 1. Which is right hasn't been judged. This was noticed after the run and
+  changes no rule.
 - **What is left of meaning in the cuts is distance, and it changes little.** Against counts alone
   it moves the cut in 1 English and 2 Simple English groups, of the 12 that have a choice. (With
   topics out, `meaning` and `without topics` in the output are the same rule.)
@@ -64,7 +70,8 @@ The whole output is in [`results/meaning_gate.json`](results/meaning_gate.json) 
 [`results/meaning_changes.jsonl`](results/meaning_changes.jsonl). The title vectors (28 MB,
 SHA-256 `a648013224806a6ba1899850b770e4e948255758c07df3c3a96a21736707b98e`) are not kept in the repo.
 The three commands took 1 minute 38 seconds and each ended with exit code 0. K = 32 and K = 128,
-which the design lists for development, were not run.
+which the design lists for development, were not run and are left out: they can't rescue this gate.
+The gate also ran before steps 1 and 2 of the design's order, which need a judge.
 
 ## Running it
 
