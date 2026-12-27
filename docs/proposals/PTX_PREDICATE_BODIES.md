@@ -33,7 +33,9 @@ list that a `findall/3` in the same clause built, a head output or not
 (§10.8). **Exists**, on the CPU simulator and a GPU (check 27).
 
 **Lists between predicates (Dec 26):** one helper builds a list and others are
-given it (§10.12). **Exists**, on the CPU simulator and a GPU (check 31).
+given it (§10.12). **Exists**, on the CPU simulator and a GPU (check 31). A
+recursion can be given one and hand it on (§10.13). **Exists**, on the CPU
+simulator and a GPU (check 32).
 
 **Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
 of passes, and weighs a loop inside the kernel **[John]**. The limit
@@ -314,7 +316,7 @@ caller's. A call to a predicate whose method is a named kernel (like
 on the same stream before the caller, which reads its output column and
 its status **[dot]**. A row whose callee ended `incomplete`, `bad` or
 `check_failed` keeps that status in the caller. **Proposed.** A list that a
-helper builds or is given is §10.12.
+helper builds or is given is §10.12, and one that a recursion hands on §10.13.
 
 ## 3. How the shapes map to the existing tiers
 
@@ -2298,11 +2300,11 @@ such limit, as before.
 | a list out of `\+`, or out of a goal that is searched for its first proof | `list_not_built_here(_)` |
 | a list compared, unified with another, or used as a value | `findall_list_used(_)`, `findall_list_not_fresh` |
 | a list as the result of a fold | `fold_result_is_a_list(PI)` |
-| a list into or out of a recursion | `list_through_recursion(PI)` |
+| a list that a recursion returns | `list_through_recursion(PI)` |
 
-The last one is a follow-up: lists carried by a recursive call. A list may be
-built, handed to helpers and read before the recursive call, in a looped site
-too, as long as the call itself doesn't carry it.
+A list that a recursion is given and hands on is §10.13. One that a clause
+builds, hands to helpers and reads before its recursive call, without the call
+carrying it, is as here, in a looped site too.
 
 Sizes (IR ops on a CPU; made-up tables with `S` facts a key; the list is
 counted and its distances summed):
@@ -2320,6 +2322,75 @@ random relations; sizes and the limit; refusals), classifier cases in
 `tests/test_ptx_body_shape.pl`; GPU check 31. `gpu_check.py` passed 31/31 on a
 GTX 1660 SUPER (driver 591.74, commit 6eca85488), for answers only: nothing here
 has been timed on a GPU.
+
+### 10.13 A list handed on by a recursion
+
+A recursion is given a list and reads it at every level. The scope and the
+pins are **[dot]**'s.
+
+```prolog
+:- ptx_bound(up_in/3, max_depth(4)).
+% The nearest one of Y and those above it that is in the list.
+up_in(Y, L, A) :- ( memberchk(Y-_, L) -> A = Y ; parent(Y, P), up_in(P, L, A) ).
+nearest_named(X, Y, A) :- findall(Z-D, hop(X, Z, D), L), up_in(Y, L, A).
+```
+
+**The same list at every level.** A recursive call hands on each list that its
+clause has received: the same variable, at the same argument, and no other
+list. So the shape and the slots are those of the first call, at every level.
+Shape alone isn't enough: a second list of the same shape is another list, and
+two that change places would be a state that changes from level to level
+**[dot]**. Every recursive call in the body is looked at, in a branch, under
+`\+` or in an aggregate as well.
+
+**What it costs.** Nothing for handing the list on. The recursion is unrolled to
+its bound, as in §8, and each level binds the callee's variable to the same
+slots, as a helper does (§10.12). The circuit is, op for op, the one of `K + 1`
+helpers written out by hand. Each level's readers are compiled again, but ops
+that are the same at every level are shared: `length(L, N)` is computed once.
+
+- *Where.* Wherever such a recursion may stand: one answer, yes or no, or every
+  answer; under `once/1`, `\+` and conditions, in `findall/3` and
+  `aggregate_all/3`, and in a fold's step, with the list in its closure. There
+  may be several lists, and one recursion may be given lists of two shapes in
+  two calls. A clause may build lists of its own at each level as well.
+- *Never resumed.* The state between passes has no list, so such a recursion
+  is unrolled to its bound in every pass, with the reason `list_argument` in
+  the export. Others in the same row are resumed as before. A kernel over
+  `max_ops(N)` for this reason is refused, not split.
+- *Past the bound* the row is `incomplete`, whatever the list holds. An error at
+  a level that isn't reached is not raised.
+
+**Size.** `max_items(N)` (§10.10) counts what a level goes over, lists that it
+builds itself included, times the `K + 1` levels, and refuses before anything is
+compiled. A deep bound over a long list soon meets the default of 8192: 175
+items tried at each of the 65 levels of `max_depth(64)` are 11,375.
+
+**Refused:**
+
+| what | reason |
+|---|---|
+| another list at that argument, or none, or two that change places | `list_changes_in_recursion(PI, Pos)` |
+| a list that the recursion returns, one that it was given included | `list_through_recursion(PI)` |
+| two recursive calls on one path, or by way of another predicate | `nonlinear_recursion(PI)`, `mutual_recursion(PI)`, as before |
+
+Sizes (IR ops on a CPU; made-up tables with `S` facts a key; `K + 1` levels):
+
+| `S` | `K` | the list and its length alone | `memberchk/2` a level | `length/2` a level | a fold a level |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 4 | 60 | 167 | 110 | 759 |
+| 8 | 16 | 60 | 431 | 242 | 2,451 |
+| 32 | 4 | 204 | 431 | 254 | 2,943 |
+| 32 | 16 | 204 | 983 | 386 | 9,531 |
+
+Tests: `RecursiveListTest` in `tests/test_ptx_rows.py` (17 predicates against
+SWI through the oracle, and most against plain SWI; the circuit against helpers
+written out; every bound from below the depth to past it, with a full, an empty
+and a slotless list; the exact count that `max_items(N)` allows; both packings
+and junk in empty slots; beside recursions that passes resume; random facts and
+trees; refusals), classifier cases in `tests/test_ptx_body_shape.pl`; GPU check
+32. `gpu_check.py` passed 32/32 on a GTX 1660 SUPER (driver 591.74) at
+d8fa7adbc, Dec 27. Nothing here has been timed.
 
 ## 11. An in-kernel loop
 
