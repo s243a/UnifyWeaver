@@ -262,18 +262,22 @@ facts.sentence[giant_cut.any(1)]                             # empty for "The gi
 
 **What the tests compare:** all the facts of all 12,787 parses of the test sentences above. For each K the reference rebuilds tree K and takes G1's facts for it. Separately, a sentence's parses taken together, in any order, must have the facts that `parse_sentence/3` gives. G1 numbers its parses in its own order, so K itself is not compared with it. Any one of 200-odd changes to the tables is noticed.
 
-**Times**, on four cores of a cloud Xeon at 2.3 GHz, without a GPU, from Python strings to the columns of every parse ([numbers](../../../examples/ptx_rows/results/grammar_facts_cloud_2026-12-27.json)). Medians of 7 in ms:
+**Times**, from Python strings to the columns of every parse in host memory. One run of `grammar_cpu_vs_gpu.py` at `d70b279c`, 2026-12-27, on the i7-10700KF and GTX 1660 SUPER of the tables above ([numbers](../../../examples/ptx_rows/results/grammar_facts_pc_d70b279c.json)). It first checked all facts of 18,518 parses against G1's, and that both devices give the same columns. Medians of 7 in ms:
 
-| Sentences | Usual mix (4% have a parse) | Every sentence has a parse, 2 on average |
-|---:|---:|---:|
-| 1 | 1.0 | 1.0 |
-| 1,024 | 3.1 | 4.9 |
-| 16,384 | 20 | 34 |
-| 262,144 | 328 | 824 |
+| Sentences | Usual mix, CPU | Usual mix, GPU | Every sentence parses, CPU | Every sentence parses, GPU |
+|---:|---:|---:|---:|---:|
+| 1 | 2.3 | 8.7 | 2.1 | 9.9 |
+| 1,024 | 5.0 | 11.4 | 9.1 | 12.8 |
+| 16,384 | 25 | 16 | 76 | 25 |
+| 262,144 | 456 | 85 | 1,028 | 170 |
+
+In the usual mix 4% of the sentences have a parse. In the other batch every one does, 2 on average.
 
 - **What is timed:** splitting the text, the kernel, a second launch for the further parses, the lookups, and copying the columns to host memory. Setting up and writing Prolog terms are left out.
-- **SWI-Prolog, for scale:** `parse_sentence/3` takes 0.30 ms of one core for each of the 9,440 sentences in the last column. At that rate 262,144 would take 79 s. That is worked out, not measured, on one core and not four, and its output is trees and terms, not columns. So it isn't a measured speedup for the same output. The larger batches repeat the 9,440.
-- **For a single sentence Prolog is faster:** 0.3 against 1.0 ms.
-- **This is text to facts, not text to trees.** The columns hold the same information as G1's facts, but nothing here writes Prolog terms. It has not run on a GPU yet.
+- **The lookups are a small part on the card:** 9 ms for 262,144 answers that are already there (K = 0 only), against about 146 ms on the CPU.
+- **The CPU's times moved a lot in this run.** The 1,028 ms is the median of rounds from 983 to 1,830, and the GPU's 170 of rounds from 145 to 198. The CPU uses 8 threads for the kernel and 4 for the PyTorch steps, which were not tuned for it. Four cores of a cloud Xeon took 824 ms ([numbers](../../../examples/ptx_rows/results/grammar_facts_cloud_2026-12-27.json)).
+- **SWI-Prolog, for scale:** on the same PC `parse_sentence/3` takes 0.42 ms of one core for each of the 9,440 sentences in that batch. At that rate 262,144 would take 111 s. That is worked out, not measured, on one core, and its output is trees and terms, not columns. So it isn't a measured speedup for the same output. The larger batches repeat the 9,440.
+- **For a single sentence Prolog is the fastest:** 0.4 ms, against 2 on the CPU and 10 on the GPU.
+- **This is text to facts, not text to trees.** The columns hold the same information as G1's facts, but nothing here writes Prolog terms.
 
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.
