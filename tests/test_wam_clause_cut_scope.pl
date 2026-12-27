@@ -112,6 +112,9 @@ user:cse_outer(L) :- findall(Y, ( ccs_plain3(Y), Y = b ), L), nl.
 user:cse_not(X) :- ccs_plain3(X), \+ ( write(X), fail ).
 user:cse_unknown(X, G) :- ccs_plain3(X), call(G), ccs_plain3(X), X = a.
 user:cse_pure(X, Y) :- ccs_plain3(X), \+ X = a, ccs_plain3(Y), X = Y.
+% A predicate that is not in user, called by one that has a side effect.
+user:cse_elsewhere(X) :- cse_say(x), ccs_plain3(X), cse_mod:cse_hidden(X).
+cse_mod:cse_hidden(X) :- write(X).
 user:cse_declared(X) :- ccs_plain3(X), write(X).
 clause_body_analysis:order_independent(user:cse_declared/1).
 
@@ -258,7 +261,7 @@ test(effect_ahead_of_a_call,
      [forall(( member(PI-Notes, [ cse_seq/2-[yes, no], cse_tail/1-[yes], cse_else/2-[no],
                                   cse_either/1-[no], cse_before/1-[no, no], cse_inner/2-[yes, yes],
                                   cse_outer/1-[no], cse_not/1-[yes], cse_unknown/2-[yes, no, no],
-                                  cse_pure/2-[], cse_declared/1-[] ]),
+                                  cse_elsewhere/1-[yes, yes], cse_pure/2-[], cse_declared/1-[] ]),
                member(Opts, [[], [ite_use_y_level(true)]]) ))]) :-
     cuts_ahead(PI, Opts, Got),
     assertion(Got == Notes).

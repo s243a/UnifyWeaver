@@ -961,13 +961,16 @@ ordering_pcs(PredIndicator, Code, PCs) :-
               ) ),
             PCs).
 
+% The code names a predicate without its module. One that is not in user, where
+% may_have_effect/1 looks, may do anything.
+instr_may_have_effect(builtin_call(Op, _)) :- !,
+    once(( \+ split_pred_arity(Op, _, _)
+         ; split_pred_arity(Op, Name, Arity), may_have_effect(Name/Arity) )).
 instr_may_have_effect(Instr) :-
-    ( Instr = builtin_call(Op, _) ; Instr = call(Op, _) ; Instr = execute(Op) ),
-    !,
-    (   split_pred_arity(Op, Name, Arity)
-    ->  may_have_effect(Name/Arity)
-    ;   true
-    ).
+    ( Instr = call(Op, _) ; Instr = execute(Op) ), !,
+    once(( \+ split_pred_arity(Op, _, _)
+         ; split_pred_arity(Op, Name, Arity),
+           ( \+ catch(current_predicate(user:Name/Arity), _, fail) ; may_have_effect(Name/Arity) ) )).
 
 split_pred_arity(Op, Name, Arity) :-
     atom_string(OpAtom, Op),
