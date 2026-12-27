@@ -259,18 +259,13 @@ fork_helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, fk_above1/1, fk_passed1/1, 
 
 % known_wrong(Target, Name, Answers): what the target gives for a reason of its
 % own. The test fails when that changes, also when it comes right.
-% haskell: it forks the clauses of ca_p/1 and ca_q/2 in the condition too
-% (2026-12-26).
-known_wrong(haskell, ca_in_cond, ["1 [3,2,none]", "2 [3,none,none]", "3 [none,none,none]"]).
-known_wrong(haskell, ca_in_once, ["1 [c,b,a]", "2 [c,b]", "3 [c]"]).
-known_wrong(haskell, ca_in_not, ["1 [1,1,1]", "2 []", "3 [3]"]).
 % haskell: a cut after a call comes too late there too, and call/1 in a clause
-% that findall/3 runs has no answer (2026-12-26).
-known_wrong(haskell, ca_late, ["1 [3,2,1]", "2 [3,2]", "3 [3]"]).
-known_wrong(haskell, ca_late_goal, ["1 [c,b,a]", "2 [c,b]", "3 [c]"]).
-known_wrong(haskell, ca_late_caller, ["1 [3,2,1]", "2 [3,2]", "3 [3]"]).
-known_wrong(haskell, ca_late_arm, ["1 [3,2,1]", "2 [3,2,1]", "3 [3,2,1]"]).
-known_wrong(haskell, ca_late_two, ["1 [c,b,a]", "2 [c,b]", "3 [c]"]).
+% that findall/3 runs has no answer (2026-12-27).
+known_wrong(haskell, ca_late, ["1 [1,2,3]", "2 [2,3]", "3 [3]"]).
+known_wrong(haskell, ca_late_goal, ["1 [a,b,c]", "2 [b,c]", "3 [c]"]).
+known_wrong(haskell, ca_late_caller, ["1 [1,2,3]", "2 [2,3]", "3 [3]"]).
+known_wrong(haskell, ca_late_arm, ["1 [1,2,3]", "2 [1,2,3]", "3 [1,2,3]"]).
+known_wrong(haskell, ca_late_two, ["1 [a,b,c]", "2 [b,c]", "3 [c]"]).
 known_wrong(haskell, ca_late_meta, ["1 []", "2 []", "3 []"]).
 
 shapes(Names) :- findall(N, user:ca_shape(N), Names).

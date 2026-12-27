@@ -3334,7 +3334,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
       result =
         case agg_type do
           t when t in [:collect, :findall, :aggregate_all, :bag] -> accum_rev
-          :set -> Enum.uniq(accum_rev)
+          :set -> accum_rev |> Enum.sort(&standard_term_compare/2) |> Enum.uniq()
           :bagof ->
             if accum_rev == [],
               do: throw({:fail, state}),
@@ -3349,9 +3349,9 @@ compile_aggregate_helpers_to_elixir(Code) :-
           :sum -> Enum.sum(accum_rev)
           :count -> length(accum_rev)
           :max ->
-            if accum_rev == [], do: throw({:fail, state}), else: Enum.max(accum_rev)
+            if accum_rev == [], do: throw({:fail, state}), else: best_number(accum_rev, &>/2)
           :min ->
-            if accum_rev == [], do: throw({:fail, state}), else: Enum.min(accum_rev)
+            if accum_rev == [], do: throw({:fail, state}), else: best_number(accum_rev, &</2)
         end
       restored =
         bind_aggregate_outputs(state, aggregate_outputs(agg_cp, []), {[], result})
@@ -3375,6 +3375,19 @@ compile_aggregate_helpers_to_elixir(Code) :-
     # restoration, defeating set_aggregate_continuation.
       restored.cp.(restored)
     end
+  end
+
+  # max and min of aggregate_all/3. An integer is compared with a float as a
+  # float, and of an equal integer and float it is the float, as in SWI-Prolog.
+  defp best_number(numbers, better) do
+    Enum.reduce(numbers, fn
+      n, best when is_integer(n) and is_float(best) ->
+        if better.(n * 1.0, best), do: n, else: best
+      n, best when is_float(n) and is_integer(best) ->
+        if better.(best * 1.0, n), do: best, else: n
+      n, best ->
+        if better.(n, best), do: n, else: best
+    end)
   end
 
   # Group solutions by witness-variable equality. Returns a list of

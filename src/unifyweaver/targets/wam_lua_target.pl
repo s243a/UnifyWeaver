@@ -540,7 +540,7 @@ compile_all_predicates([Pred|Rest], Options, EmitMode, IrMode, BasePC,
 compile_lua_predicate_wam(PredIndicator, wam_text, WamCode) :-
     compile_predicate_to_wam_text(PredIndicator, [ite_use_y_level(true)], WamCode).
 compile_lua_predicate_wam(PredIndicator, wam_items_bridge, WamCode) :-
-    compile_predicate_to_wam_items(PredIndicator, [ite_use_y_level(true)], WamCode).
+    compile_predicate_to_wam_items(PredIndicator, [ite_use_y_level(true), called_aggregates([])], WamCode).
 
 lua_fact_source_spec(P, Arity, Options, Spec) :-
     Arity =:= 2,

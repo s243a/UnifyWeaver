@@ -213,9 +213,20 @@
         }
     }
 
-    /// aggregate_all/3 called as a goal: the shared compiler inlines it only
-    /// as a clause-body goal, so inside a findall/3 goal, an if-then-else,
-    /// a disjunction or a meta-call it arrives as `call aggregate_all/3`.
+    /// Whether n takes the place of best in max or min. Of an equal integer
+    /// and float it is the float, as in SWI-Prolog.
+    fn aggregate_replaces(n: &Value, best: &Value, want_max: bool) -> bool {
+        if let (Value::Integer(a), Value::Integer(b)) = (n, best) {
+            return if want_max { a > b } else { a < b };
+        }
+        let (a, b) = (Self::aggregate_as_f64(n), Self::aggregate_as_f64(best));
+        let tie = matches!((n, best), (Value::Float(_), Value::Integer(_))) && a == b;
+        tie || if want_max { a > b } else { a < b }
+    }
+
+    /// aggregate_all/3 called as a goal: from a meta-call, and where the
+    /// shared compiler does not inline it inside a branch or an aggregate
+    /// (inline_inner_aggregate/1: max(X, W), a cut or a variable goal).
     /// Templates as SWI-Prolog's library(aggregate): count, sum(E), max(E),
     /// min(E) (E evaluated), max(X, W), min(X, W) (result max(X, W) /
     /// min(X, W), X a number), bag(T), set(T). max/min of no solutions fail;
@@ -276,8 +287,7 @@
                     best = match best {
                         None => Some(n),
                         Some(b) => {
-                            let (x, y) = (Self::aggregate_as_f64(&n), Self::aggregate_as_f64(&b));
-                            if (want_max && x > y) || (!want_max && x < y) { Some(n) } else { Some(b) }
+                            if Self::aggregate_replaces(&n, &b, want_max) { Some(n) } else { Some(b) }
                         }
                     };
                 }

@@ -2784,6 +2784,7 @@ impl CellWam {
         // R-1b: put the enclosing frame's accumulator back first.
         let acc = std::mem::replace(&mut self.agg_acc, outer);
         let values = |acc: &[Detached]| -> Vec<Value> { acc.iter().map(|d| d.root_value(0)).collect() };
+        // Of an equal integer and float it is the float, as in SWI-Prolog.
         let num_best = |vals: Vec<Value>, want_max: bool| -> Option<Value> {
             let mut best: Option<Value> = None;
             for current in vals {
@@ -2797,7 +2798,7 @@ impl CellWam {
                                 if want_max { (*a as f64) > *b } else { (*a as f64) < *b }
                             }
                             (Value::Float(a), Value::Integer(b)) => {
-                                if want_max { *a > (*b as f64) } else { *a < (*b as f64) }
+                                if want_max { *a >= (*b as f64) } else { *a <= (*b as f64) }
                             }
                             _ => false,
                         };
@@ -2936,7 +2937,7 @@ impl CellWam {
                                     if want_max { (*a as f64) > *b } else { (*a as f64) < *b }
                                 }
                                 (Value::Float(a), Value::Integer(b)) => {
-                                    if want_max { *a > (*b as f64) } else { *a < (*b as f64) }
+                                    if want_max { *a >= (*b as f64) } else { *a <= (*b as f64) }
                                 }
                                 _ => false,
                             };
@@ -4506,8 +4507,7 @@ impl CellWam {
                     best = Some(match best {
                         None => n,
                         Some(b) => {
-                            let (x, y) = (n.as_f64(), b.as_f64());
-                            if (want_max && x > y) || (!want_max && x < y) { n } else { b }
+                            if n.replaces(b, want_max) { n } else { b }
                         }
                     });
                 }
@@ -4820,6 +4820,16 @@ impl AggNum {
             AggNum::I(n) => n as f64,
             AggNum::F(f) => f,
         }
+    }
+
+    /// Of an equal integer and float it is the float, as in SWI-Prolog.
+    fn replaces(self, best: AggNum, want_max: bool) -> bool {
+        if let (AggNum::I(a), AggNum::I(b)) = (self, best) {
+            return if want_max { a > b } else { a < b };
+        }
+        let (a, b) = (self.as_f64(), best.as_f64());
+        let tie = matches!((self, best), (AggNum::F(_), AggNum::I(_))) && a == b;
+        tie || if want_max { a > b } else { a < b }
     }
 }
 

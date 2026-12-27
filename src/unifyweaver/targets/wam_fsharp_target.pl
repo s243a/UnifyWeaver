@@ -208,10 +208,10 @@ wam_fsharp_predicate_wamcode(PI, WamCode) :-
     %% "WAM target: no clauses for user:foo/2" for library
     %% predicates.
     (   PI = user:Pred/Arity
-    ->  wam_target:compile_predicate_to_wam(Pred/Arity, [], WamCode)
+    ->  wam_target:compile_predicate_to_wam(Pred/Arity, [called_aggregates([])], WamCode)
     ;   PI = _Module:_Pred/_Arity
-    ->  wam_target:compile_predicate_to_wam(PI, [], WamCode)
-    ;   wam_target:compile_predicate_to_wam(PI, [], WamCode)
+    ->  wam_target:compile_predicate_to_wam(PI, [called_aggregates([])], WamCode)
+    ;   wam_target:compile_predicate_to_wam(PI, [called_aggregates([])], WamCode)
     ).
 
 % ============================================================================
@@ -758,8 +758,10 @@ and finalizeAggregate (s: WamState) : WamState option =
         | cp :: rest ->
             match cp.CpAggFrame with
             | Some af ->
-                let accum  = List.rev s.WsAggAccum
-                let result = applyAggregation af.AggType accum
+                match applyAggregation af.AggType (List.rev s.WsAggAccum) with
+                // The aggregate fails: go on with what is below its frame.
+                | None -> backtrack { s with WsCPs = rest; WsCPsLen = List.length rest; WsAggAccum = af.AggOuterAccum }
+                | Some result ->
                 let cpState= { s with WsRegs = cp.CpRegs; WsStack = cp.CpStack; WsBindings = cp.CpBindings }
                 let resVal = getReg af.AggResReg cpState
                 let diff   = s.WsTrailLen - cp.CpTrailLen
@@ -794,15 +796,43 @@ and finalizeAggregate (s: WamState) : WamState option =
             | None -> go rest
     go s.WsCPs
 
-and applyAggregation (typ: string) (vals: Value list) : Value =
+/// None: the aggregate fails, as max and min of no answers or of something
+/// not a number do.
+and applyAggregation (typ: string) (vals: Value list) : Value option =
+    let isNumber = function Integer _ | Float _ -> true | _ -> false
+    let toFloat = function Integer n -> float n | Float f -> f | _ -> 0.0
+    // The number itself, so an integer stays one. Of an equal integer and
+    // float it is the float.
+    let best sign =
+        let pick a b =
+            let order =
+                match a, b with
+                | Integer x, Integer y -> compare y x
+                | _ -> compare (toFloat b) (toFloat a)
+            match b with
+            | Float _ when order = 0 -> b
+            | _ when order = sign -> b
+            | _ -> a
+        if List.isEmpty vals || not (List.forall isNumber vals) then None
+        else Some (List.reduce pick vals)
     match typ with
     | "sum" ->
-        let toNum = function Integer n -> float n | Float f -> f | _ -> 0.0
-        let s = List.sumBy toNum vals
-        if float (int s) = s then Integer (int s) else Float s
-    | "count"   -> Integer (List.length vals)
-    | "collect" -> VList vals
-    | _         -> VList vals'.
+        // Exact until the first float, or the first sum that does not fit.
+        let add a b =
+            match a, b with
+            | Integer x, Integer y when int64 x + int64 y = int64 (x + y) -> Integer (x + y)
+            | _ -> Float (toFloat a + toFloat b)
+        Some (List.fold add (Integer 0) vals)
+    | "count"   -> Some (Integer (List.length vals))
+    | "max"     -> best 1
+    | "min"     -> best -1
+    | "set"     ->
+        let addNew acc v =
+            match acc with
+            | last :: _ when compareValue last v = 0 -> acc
+            | _ -> v :: acc
+        Some (VList (List.sortWith compareValue vals |> List.fold addNew [] |> List.rev))
+    | _         -> Some (VList vals)'.
 
 % ============================================================================
 % PHASE 3: Step Function

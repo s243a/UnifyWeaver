@@ -37,7 +37,13 @@
            user:agg_nested_some/1, user:agg_nested_fail/1, user:agg_outer_none/1,
            user:agg_fail_list/1, user:agg_ite/1, user:agg_ite_fail/1, user:agg_nested_ite/1,
            user:agg_term/1, user:agg_term_short/1, user:agg_term_nil/1, user:agg_term_count/1,
-           user:agg_term_cond/1, user:agg_term_inner/1.
+           user:agg_term_cond/1, user:agg_term_inner/1,
+           user:agg_in_cond/1, user:agg_in_arms/1, user:agg_in_fail/1, user:agg_in_nested/1,
+           user:agg_in_once/1, user:agg_expr_sum/1, user:agg_d/1, user:agg_e/2,
+           user:agg_in_drop_max/1, user:agg_in_drop_min/1, user:agg_in_drop_sum/1,
+           user:agg_all_out/1, user:agg_all_out_min/1, user:agg_all_out_alone/1, user:agg_some_out/1,
+           user:agg_fork_after/1, user:agg_fork_list/1, user:agg_fork_once/1, user:agg_fork_ite/1,
+           user:agg_fork_neg/1, user:agg_fork_two/1.
 
 user:agg_c(1, one).
 user:agg_c(2, two).
@@ -96,17 +102,71 @@ user:agg_term_cond(V) :-
     user:agg_c(V, _), ( findall(X, ( user:agg_c(X, two), X =:= V ), []) -> true ; fail ).
 user:agg_term_inner(V) :-
     findall(K, ( user:agg_c(1, _), findall(Y, user:agg_c(Y, two), [K]) ), [V]).
+% aggregate_all/3 inside a branch or another aggregate, with the caller's other
+% answers and goals after it.
+user:agg_in_cond(V) :-
+    user:agg_c(V, _), ( aggregate_all(count, user:agg_c(_, three), N), N > 0 -> fail ; true ).
+user:agg_in_arms(V) :-
+    user:agg_c(W, _),
+    ( W =:= 1 -> aggregate_all(count, user:agg_c(_, three), V)
+    ; aggregate_all(max(X), user:agg_c(X, _), V) ),
+    user:agg_c(_, two).
+user:agg_in_fail(V) :-
+    user:agg_c(V, _), ( V =:= 1 -> aggregate_all(max(X), user:agg_c(X, three), _) ; true ).
+user:agg_in_nested(V) :-
+    aggregate_all(sum(C), ( user:agg_c(_, _), aggregate_all(count, user:agg_c(_, _), C) ), V).
+user:agg_in_once(V) :-
+    user:agg_c(V, _), once(( user:agg_c(X, _), aggregate_all(count, user:agg_c(_, two), N), X > N )).
+user:agg_expr_sum(V) :- user:agg_c(_, _), aggregate_all(sum(X * 2), user:agg_c(X, _), V).
+% The inner max or min has no answers for 2, after the outer aggregate has its
+% first answer: that one stays, the next one comes, and so do the caller's.
+user:agg_d(1).
+user:agg_d(2).
+user:agg_d(3).
+user:agg_e(1, 5).
+user:agg_e(3, 7).
+user:agg_in_drop_max(V) :-
+    user:agg_c(V, _),
+    findall(N, ( user:agg_d(N), aggregate_all(max(X), user:agg_e(N, X), _) ), L),
+    L = [A, B], A =:= 1, B =:= 3.
+user:agg_in_drop_min(V) :-
+    user:agg_c(V, _),
+    findall(M, ( user:agg_d(N), aggregate_all(min(X), user:agg_e(N, X), M) ), L),
+    L = [A, B], A =:= 5, B =:= 7.
+user:agg_in_drop_sum(V) :-
+    user:agg_c(_, _),
+    aggregate_all(sum(N), ( user:agg_d(N), aggregate_all(max(X), user:agg_e(N, X), _) ), V).
+% Every answer of a goal with three clauses is rejected by the goal after it:
+% the max or min fails, without other answers of the caller and with them.
+user:agg_all_out_alone(V) :- V = 1, aggregate_all(max(N), ( user:agg_d(N), N > 5 ), _).
+user:agg_all_out(V) :- user:agg_c(V, _), aggregate_all(max(N), ( user:agg_d(N), N > 5 ), _).
+user:agg_all_out_min(V) :- user:agg_c(V, _), aggregate_all(min(N), ( user:agg_d(N), N > 5 ), _).
+user:agg_some_out(V) :- user:agg_c(V, _), aggregate_all(max(N), ( user:agg_d(N), N * V > 5 ), _).
+% The three clauses come after a goal that has another answer.
+user:agg_fork_after(V) :- aggregate_all(count, ( user:agg_c(_, _), user:agg_d(_) ), V).
+user:agg_fork_list(V) :-
+    user:agg_c(V, _), findall(K-N, ( user:agg_c(K, _), user:agg_d(N) ), L),
+    L = [_, _, _, K-N|_], K =:= 2, N =:= 1.
+% They are in a condition, once/1 or \+, which takes the first answer.
+user:agg_fork_once(V) :- aggregate_all(count, once(user:agg_d(_)), V).
+user:agg_fork_ite(V) :- aggregate_all(count, ( user:agg_d(_) -> true ; fail ), V).
+user:agg_fork_neg(V) :- aggregate_all(count, ( user:agg_c(_, _), \+ user:agg_d(9) ), V).
+user:agg_fork_two(V) :- aggregate_all(count, ( user:agg_d(_), user:agg_d(_) ), V).
 
 queries([agg_none, agg_some, agg_test, agg_fail_none, agg_fail_some, agg_once, agg_clauses,
          agg_caller, agg_filter, agg_count, agg_nested, agg_nested_some, agg_nested_fail,
          agg_outer_none, agg_fail_list, agg_ite, agg_ite_fail, agg_nested_ite, agg_term,
-         agg_term_short, agg_term_nil, agg_term_count, agg_term_cond, agg_term_inner]).
+         agg_term_short, agg_term_nil, agg_term_count, agg_term_cond, agg_term_inner,
+         agg_in_cond, agg_in_arms, agg_in_fail, agg_in_nested, agg_in_once, agg_expr_sum,
+         agg_in_drop_max, agg_in_drop_min, agg_in_drop_sum, agg_all_out, agg_all_out_min,
+         agg_all_out_alone, agg_some_out, agg_fork_after, agg_fork_list, agg_fork_once,
+         agg_fork_ite, agg_fork_neg, agg_fork_two]).
 
 right_answers(Pred, Answers) :-
     Goal =.. [Pred, V],
     findall(V, user:Goal, Answers).
 
-indicators([user:agg_c/2 | Indicators]) :-
+indicators([user:agg_c/2, user:agg_d/1, user:agg_e/2 | Indicators]) :-
     queries(Preds),
     findall(user:P/1, member(P, Preds), Indicators).
 
@@ -166,12 +226,15 @@ finding(Target, P, Right, Got, Finding) :-
 % A goal that fails after a call in a findall drops its answers: agg_term_cond is
 % as wrong with a variable for the result, compared with [] afterwards.
 % llvm: one accumulator for all aggregates, so an inner one drops the answers
-% that the outer one has so far.
+% that the outer one has so far; max/1 of no answers is 0.
 known_wrong(elixir_parallel, agg_nested, []).
 known_wrong(elixir_parallel, agg_nested_some, []).
 known_wrong(elixir_parallel, agg_ite, [1]).
 known_wrong(elixir_parallel, agg_nested_ite, []).
 known_wrong(elixir_parallel, agg_term, []).
+known_wrong(elixir_parallel, agg_in_drop_max, []).
+known_wrong(elixir_parallel, agg_in_drop_min, []).
+known_wrong(elixir_parallel, agg_fork_list, []).
 known_wrong(haskell_functions, agg_clauses, [10, 20, 2, 2]).
 known_wrong(haskell_functions, agg_caller, [10, 20, 2, 2]).
 known_wrong(haskell_functions, agg_nested_some, []).
@@ -181,9 +244,20 @@ known_wrong(haskell_functions, agg_term, []).
 known_wrong(haskell_functions, agg_term_count, []).
 known_wrong(haskell_functions, agg_term_cond, [1, 2]).
 known_wrong(haskell_functions, agg_term_inner, []).
+known_wrong(haskell_functions, agg_in_arms, [0, 0, 2, 2]).
+known_wrong(haskell_functions, agg_in_once, [2]).
 known_wrong(llvm, agg_nested, []).
 known_wrong(llvm, agg_nested_some, []).
 known_wrong(llvm, agg_nested_ite, []).
+known_wrong(llvm, agg_in_nested, [2]).
+known_wrong(llvm, agg_in_fail, [1, 2]).
+known_wrong(llvm, agg_in_drop_max, []).
+known_wrong(llvm, agg_in_drop_min, []).
+known_wrong(llvm, agg_in_drop_sum, [3, 3]).
+known_wrong(llvm, agg_all_out, [1, 2]).
+known_wrong(llvm, agg_all_out_min, [1, 2]).
+known_wrong(llvm, agg_all_out_alone, [1]).
+known_wrong(llvm, agg_some_out, [1, 2]).
 
 build(elixir, Dir) :- build_elixir(false, Dir).
 build(elixir_parallel, Dir) :- build_elixir(true, Dir).
@@ -342,7 +416,13 @@ test(right_answers) :-
             agg_count-[1, 2], agg_nested-[12], agg_nested_some-[12], agg_nested_fail-[],
             agg_outer_none-[1, 2], agg_fail_list-[], agg_ite-[1, 2], agg_ite_fail-[],
             agg_nested_ite-[1, 2], agg_term-[2, 2], agg_term_short-[], agg_term_nil-[1, 2],
-            agg_term_count-[1, 2], agg_term_cond-[1], agg_term_inner-[2]].
+            agg_term_count-[1, 2], agg_term_cond-[1], agg_term_inner-[2],
+            agg_in_cond-[1, 2], agg_in_arms-[0, 2], agg_in_fail-[2], agg_in_nested-[4],
+            agg_in_once-[1, 2], agg_expr_sum-[6, 6],
+            agg_in_drop_max-[1, 2], agg_in_drop_min-[1, 2], agg_in_drop_sum-[4, 4],
+            agg_all_out-[], agg_all_out_min-[], agg_all_out_alone-[], agg_some_out-[2],
+            agg_fork_after-[6], agg_fork_list-[1, 2], agg_fork_once-[1], agg_fork_ite-[1],
+            agg_fork_neg-[2], agg_fork_two-[9]].
 
 % Code with an aggregate that does not end, or ends twice, is refused by every
 % target: it must not find the end_aggregate of the next predicate, or go on at

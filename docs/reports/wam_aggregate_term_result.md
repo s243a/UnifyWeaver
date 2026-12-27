@@ -75,6 +75,6 @@ Found on the way, in the shared compiler:
 - `aggregate_all/3`, `bagof/3` and `setof/3` inside a branch or inside the goal
   of another aggregate are not compiled in line. They become calls to
   predicates of those names; of six targets tried, only Rust runs such an
-  `aggregate_all/3`.
+  `aggregate_all/3`. Fixed since: `wam_inner_aggregates.md`.
 - In the binding analysis, a variable inside a term in a call, `c(f(T))`, still
   counts as unbound afterwards.

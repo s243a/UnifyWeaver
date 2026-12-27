@@ -236,6 +236,36 @@ r6_clause(agg_inner,
                findall(p(K, C), ( member(K, [a, b, c]), aggregate_all(count, r6p(K, _), C) ), L),
                write(L), nl)).
 r6_expect(agg_inner, all3).
+% the compiler leaves these to the builtins: a cut, a goal that is a variable,
+% max(X, W); in the clause body, as its last goal, and in a branch
+r6_clause(agg_not_in_line,
+          (r6_agg_not_in_line :-
+               aggregate_all(count, ( member(_, [a, b, c]), ! ), C1),
+               G = member(X, [4, 9, 2]),
+               aggregate_all(sum(X), G, S),
+               aggregate_all(max(Y, W), member(p(Y, W), [p(1, a), p(3, b), p(2, c)]), M),
+               findall(X, G, L),
+               ( aggregate_all(min(Y, W), member(p(Y, W), [p(1, a), p(3, b)]), N) -> true ; N = none ),
+               write([C1, S, M, L, N]), nl,
+               r6_agg_last(G, X))).
+r6_clause(agg_not_in_line,
+          (r6_agg_last(G, X) :-
+               aggregate_all(bag(X), G, B), write(B), nl, aggregate_all(count, G, 3))).
+r6_expect(agg_not_in_line, all3).
+% bagof/3 around an aggregate with an expression groups by K only
+r6_clause(bagof_sum,
+          (r6_bagof_sum :-
+               F = 2,
+               findall(p(K, L), bagof(s(X, S), ( r6q(K, X), aggregate_all(sum(Y * F), member(Y, [1, X]), S) ), L), R),
+               write(R), nl)).
+r6_expect(bagof_sum, value_differs('', error(existence_error(procedure, bagof/3)))).
+% and by the result of a findall/3 or count
+r6_clause(bagof_result,
+          (r6_bagof_result :-
+               findall(p(K, L), bagof(X, ( member(X, [a, b, c]), findall(Y, member(X-Y, [a-2, b-1, c-2]), K) ), L), R),
+               findall(p(K, L), setof(X, ( member(X, [a, b, c]), aggregate_all(count, member(X, [a, b, a]), K) ), L), S),
+               write([R, S]), nl)).
+r6_expect(bagof_result, value_differs('', error(existence_error(procedure, bagof/3)))).
 r6_clause(meta_aggregate_all,
           (r6_meta_aggregate_all :-
                G1 = aggregate_all(sum(X), member(X, [1, 2, 3]), S), call(G1),
@@ -270,7 +300,8 @@ r6_clause(bagof_caret,
                findall(L, bagof(X, K^r6q(K, X), L), R),
                findall(L2, setof(X2, K2^r6q(K2, X2), L2), S),
                write([R, S]), nl)).
-r6_expect(bagof_caret, value_differs('', error(existence_error(procedure, bagof/3)))).
+% no free variables, so in line in the findall/3 goal (D164): both engines
+r6_expect(bagof_caret, all3).
 r6_clause(bagof_two_witnesses,
           (r6_bagof_two_witnesses :-
                findall(p(K, T, L), bagof(N, r6r(K, N, T), L), R), write(R), nl)).

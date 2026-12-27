@@ -1173,6 +1173,7 @@ wam_instruction_arm('Instruction::ParAggregate(agg_type, enum_label, body_label,
                         if saw_float { Value::Float(sum_f) } else { Value::Integer(sum_i) }
                     }
                     "max" => {
+                        // Of an equal integer and float it is the float (SWI-Prolog).
                         let mut best: Option<Value> = None;
                         for val in &__vals {
                             let current = self.deref_var(&self.deref_heap(val));
@@ -1182,7 +1183,7 @@ wam_instruction_arm('Instruction::ParAggregate(agg_type, enum_label, body_label,
                                     (Value::Integer(a), Value::Integer(b)) if a > b => Some(current),
                                     (Value::Float(a), Value::Float(b)) if a > b => Some(current),
                                     (Value::Integer(a), Value::Float(b)) if (*a as f64) > *b => Some(current),
-                                    (Value::Float(a), Value::Integer(b)) if *a > (*b as f64) => Some(current),
+                                    (Value::Float(a), Value::Integer(b)) if *a >= (*b as f64) => Some(current),
                                     _ => Some(prev.clone()),
                                 },
                             };
@@ -1199,7 +1200,7 @@ wam_instruction_arm('Instruction::ParAggregate(agg_type, enum_label, body_label,
                                     (Value::Integer(a), Value::Integer(b)) if a < b => Some(current),
                                     (Value::Float(a), Value::Float(b)) if a < b => Some(current),
                                     (Value::Integer(a), Value::Float(b)) if (*a as f64) < *b => Some(current),
-                                    (Value::Float(a), Value::Integer(b)) if *a < (*b as f64) => Some(current),
+                                    (Value::Float(a), Value::Integer(b)) if *a <= (*b as f64) => Some(current),
                                     _ => Some(prev.clone()),
                                 },
                             };
@@ -5469,6 +5470,7 @@ compile_resume_builtin_to_rust(Code) :-
                         Value::list(items)
                     }
                     "max" => {
+                        // Of an equal integer and float it is the float (SWI-Prolog).
                         let mut best: Option<Value> = None;
                         for val in &acc {
                             let current = self.deref_var(&self.deref_heap(val));
@@ -5479,7 +5481,7 @@ compile_resume_builtin_to_rust(Code) :-
                                         (Value::Integer(a), Value::Integer(b)) if a > b => Some(current),
                                         (Value::Float(a), Value::Float(b)) if a > b => Some(current),
                                         (Value::Integer(a), Value::Float(b)) if (*a as f64) > *b => Some(current),
-                                        (Value::Float(a), Value::Integer(b)) if *a > (*b as f64) => Some(current),
+                                        (Value::Float(a), Value::Integer(b)) if *a >= (*b as f64) => Some(current),
                                         _ => Some(prev.clone()),
                                     }
                                 }
@@ -5500,7 +5502,7 @@ compile_resume_builtin_to_rust(Code) :-
                                         (Value::Integer(a), Value::Integer(b)) if a < b => Some(current),
                                         (Value::Float(a), Value::Float(b)) if a < b => Some(current),
                                         (Value::Integer(a), Value::Float(b)) if (*a as f64) < *b => Some(current),
-                                        (Value::Float(a), Value::Integer(b)) if *a < (*b as f64) => Some(current),
+                                        (Value::Float(a), Value::Integer(b)) if *a <= (*b as f64) => Some(current),
                                         _ => Some(prev.clone()),
                                     }
                                 }
@@ -8484,9 +8486,10 @@ rust_agg_reduce(set, Expr) :- !,
 
 % max/min share a fold; Cmp is the Rust comparison operator (">" or "<").
 % Mirrors the interpreter's aggregate_frame max/min (Integer/Float mixed).
+% Of an equal integer and float it is the float, as in SWI-Prolog.
 rust_agg_minmax_reduce(Cmp, Expr) :-
     format(string(Expr),
-"{ let mut __best: Option<Value> = None; for v in &__vals { let __take = match &__best { None => true, Some(p) => match (v, p) { (Value::Integer(a), Value::Integer(b)) => a ~w b, (Value::Float(a), Value::Float(b)) => a ~w b, (Value::Integer(a), Value::Float(b)) => (*a as f64) ~w *b, (Value::Float(a), Value::Integer(b)) => *a ~w (*b as f64), _ => false } }; if __take { __best = Some(v.clone()); } } __best.unwrap_or(Value::list(vec![])) }",
+"{ let mut __best: Option<Value> = None; for v in &__vals { let __take = match &__best { None => true, Some(p) => match (v, p) { (Value::Integer(a), Value::Integer(b)) => a ~w b, (Value::Float(a), Value::Float(b)) => a ~w b, (Value::Integer(a), Value::Float(b)) => (*a as f64) ~w *b, (Value::Float(a), Value::Integer(b)) => *a ~w= (*b as f64), _ => false } }; if __take { __best = Some(v.clone()); } } __best.unwrap_or(Value::list(vec![])) }",
            [Cmp, Cmp, Cmp, Cmp]).
 
 % Partition the project predicate list: predicates whose body is a
@@ -12258,9 +12261,15 @@ classify_predicates([PredIndicator|Rest], Options, [Entry|RestEntries]) :-
         % witness-free semantics (fail on empty; setof sorts and dedups);
         % a non-empty ISO witness list refuses to compile, loudly.
         ( memberchk(inline_bagof_setof(_), WamOptions0)
-        -> WamOptions = WamOptions0
-        ;  WamOptions = [inline_bagof_setof(true)|WamOptions0]
+        -> WamOptions1 = WamOptions0
+        ;  WamOptions1 = [inline_bagof_setof(true)|WamOptions0]
         ),
+        % Inside a branch or an aggregate such groups stay a call: the cell
+        % engine runs bagof/3 and setof/3 as goals.
+        % Both engines run aggregate_all/3 and findall/3 as goals too, with any
+        % goal and template.
+        WamOptions = [inline_inner_groups(false),
+                      called_aggregates([aggregate_all, findall, bagof, setof])|WamOptions1],
         wam_target:compile_predicate_to_wam(Module:Pred/Arity, WamOptions, WamCode0),
         % R-1c: initialise, before the guard, every permanent variable first
         % seen inside an if-then-else/disjunction and read after it (Rust

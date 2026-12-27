@@ -337,15 +337,37 @@ and copyTermArgs (c: int) (m: Map<int,int>) (xs: Value list) : Value list * int 
 // Aggregation helpers
 // ----------------------------------------------------------------------------
 
-let applyAggregation (typ: string) (vals: Value list) : Value =
+/// None: the aggregate fails, as max and min of no answers or of something
+/// not a number do.
+let applyAggregation (typ: string) (vals: Value list) : Value option =
+    let isNumber = function Integer _ | Float _ -> true | _ -> false
+    let toFloat = function Integer n -> float n | Float f -> f | _ -> 0.0
+    // The number itself, so an integer stays one. Of an equal integer and
+    // float it is the float.
+    let best sign =
+        let pick a b =
+            let order =
+                match a, b with
+                | Integer x, Integer y -> compare y x
+                | _ -> compare (toFloat b) (toFloat a)
+            match b with
+            | Float _ when order = 0 -> b
+            | _ when order = sign -> b
+            | _ -> a
+        if List.isEmpty vals || not (List.forall isNumber vals) then None
+        else Some (List.reduce pick vals)
     match typ with
     | "sum" ->
-        let toNum = function Integer n -> float n | Float f -> f | _ -> 0.0
-        let s = List.sumBy toNum vals
-        if float (int s) = s then Integer (int s) else Float s
-    | "count"   -> Integer (List.length vals)
-    | "collect" -> VList vals
-    | _         -> VList vals
+        // Exact until the first float, or the first sum that does not fit.
+        let add a b =
+            match a, b with
+            | Integer x, Integer y when int64 x + int64 y = int64 (x + y) -> Integer (x + y)
+            | _ -> Float (toFloat a + toFloat b)
+        Some (List.fold add (Integer 0) vals)
+    | "count"   -> Some (Integer (List.length vals))
+    | "max"     -> best 1
+    | "min"     -> best -1
+    | _         -> Some (VList vals)
 
 // ----------------------------------------------------------------------------
 // Backtrack and aggregate finalisation
@@ -453,7 +475,9 @@ and finalizeAggregate (returnPC: int) (s: WamState) : WamState option =
             match cp.CpAggFrame with
             | None -> go rest
             | Some af ->
-                let result = applyAggregation af.AggType (List.rev s.WsAggAccum)
+                match applyAggregation af.AggType (List.rev s.WsAggAccum) with
+                | None -> backtrack { s with WsCPs = rest; WsCPsLen = s.WsCPsLen - 1; WsAggAccum = [] }
+                | Some result ->
                 let diff   = s.WsTrailLen - cp.CpTrailLen
                 let restoredTrail = List.skip diff s.WsTrail
                 let finalRegs, finalBindings, finalTrail, finalTrailLen =
