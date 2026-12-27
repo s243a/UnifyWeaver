@@ -661,6 +661,7 @@ top_output(Args, Env, Ok, I, Ws-St0, [Out|Ws]-St) :-
     ).
 
 % The element columns of list output I: e1 .. eM, or f1_e1 .. f1_eM, f2_e1 ..
+list_columns(empty, I, M, Ws) :- list_columns(scalar, I, M, Ws).
 list_columns(scalar, I, M, Ws) :-
     findall(W, ( between(1, M, J), format(atom(W), 'out_~d_e~d', [I, J]) ), Ws).
 list_columns(_/N, I, M, Ws) :-
@@ -668,6 +669,7 @@ list_columns(_/N, I, M, Ws) :-
                  format(atom(W), 'out_~d_f~d_e~d', [I, K, J]) ), Ws).
 
 shape_size(scalar, 1).
+shape_size(empty, 1).                       % its columns are those of integers (§10.14)
 shape_size(_/N, N).
 
 out_wire(Ok, W, X, St0, St) :-
@@ -816,44 +818,61 @@ bind_out_chain(Results, V, Env0-St0, Env-St) :-
     findall(O-W, member(O-W-_, OWPs), OWs),
     findall(P, member(_-_-P, OWPs), Ps),
     (   Ps = [P0|Ps1] -> foldl(pos_merge, Ps1, P0, Pos) ; Pos = none ),
-    merge_answers(OWs, Out, St0, St),
+    (   OWs == [], member(res(_, E1), Results), env_get(E1, V, W1, _), W1 = list(_, _, _, _)
+    ->  Out = W1, St = St0                    % never reached, and still a list
+    ;   merge_answers(OWs, Out, St0, St)
+    ),
     env_put(Env0, V, Out, Pos, Env).
 
 % merge_answers(+OkWires, -Out): the answer of the clause that succeeded
 % (the Ok wires are exclusive). A list output (§10.4) merges its length
-% and each element the same way; its elements have one shape (§10.9). A list
-% with no columns is its slots (merge_slots/4).
+% and each element the same way; its elements have one shape (§10.9), and an
+% empty list goes with any (§10.14): it has no element to add. A list with no
+% columns is its slots (merge_slots/4).
 merge_answers(OWs, Out, St0, St) :-
-    (   OWs = [_-list(slots, none, Shape, _)|_]
-    ->  (   forall(member(_-W, OWs), W = list(slots, none, Shape, _))
+    (   OWs = [_-list(slots, none, _, _)|_]
+    ->  one_shape(OWs, Shape),
+        (   forall(member(_-W, OWs), W = list(slots, none, _, _))
         ->  true ; refuse(list_output_not_a_list_in_every_clause)
         ),
         merge_slots(OWs, Slots, St0, St),
         Out = list(slots, none, Shape, Slots)
-    ;   OWs = [_-list(_, stored(Pos, M), Shape, _)|_]
+    ;   OWs = [_-list(_, stored(Pos, M), _, _)|_]
     ->  % §10.7: the clause that succeeded stored last, so only the length
         % is merged.
-        (   forall(member(_-W, OWs), W = list(_, stored(Pos, M), Shape, _))
+        one_shape(OWs, Shape),
+        (   forall(member(_-W, OWs), W = list(_, stored(Pos, M), _, _))
         ->  true ; refuse(list_output_not_a_list_in_every_clause)
         ),
         findall(O-C, member(O-list(C, _, _, _), OWs), OCs),
         merge_answers(OCs, C1, St0, St),
         Out = list(C1, stored(Pos, M), Shape, merged)
-    ;   OWs = [_-list(_, Es0, Shape, _)|_]
-    ->  length(Es0, M),
-        (   forall(member(_-W, OWs), ( W = list(_, Es, Shape, _), length(Es, M) ))
+    ;   OWs = [_-list(_, _, _, _)|_]
+    ->  one_shape(OWs, Shape),
+        include(has_shape(Shape), OWs, EWs), EWs = [_-list(_, Es0, _, _)|_],
+        length(Es0, M),
+        (   forall(member(_-list(_, Es, _, _), EWs), length(Es, M))
         ->  true ; refuse(list_output_not_a_list_in_every_clause)
         ),
         findall(O-C, member(O-list(C, _, _, _), OWs), OCs),
         merge_answers(OCs, C1, St0, S1),
         (   M =:= 0 -> Js = [] ; numlist(1, M, Js) ),
-        foldl(merge_elem(OWs), Js, Es1, S1, St),
+        foldl(merge_elem(EWs), Js, Es1, S1, St),
         Out = list(C1, Es1, Shape, merged)
     ;   member(_-list(_, _, _, _), OWs)
     ->  refuse(list_output_not_a_list_in_every_clause)
     ;   foldl(masked_term, OWs, []-St0, Ts-S1),
         sum(Ts, 0, Out, value, S1, St)
     ).
+
+one_shape(OWs, Shape) :-
+    (   findall(S, ( member(_-W, OWs), ( W = list(_, _, S0, _) -> S = S0 ; S = none ) ), Ss),
+        ptx_list_shapes(Ss, Shape), Shape \== none
+    ->  true
+    ;   refuse(list_output_not_a_list_in_every_clause)
+    ).
+
+has_shape(Shape, _-list(_, _, Shape, _)).
 
 % merge_slots(+OkLists, -Slots): the slots of a list that one of several
 % clauses or branches has built (note §10.12), one clause's after the other's.
@@ -961,6 +980,13 @@ goal(G, R, _, _, Env, Env, Ok, Fs, [], St0, St) :-
     expr(X, R, Env, WX, St0, St1),
     expr(Y, R, Env, WY, St1, St2),
     test(Op, WX, WY, R, Ok, Fs, St2, St).
+goal(X = Y, R, Ctx, Stack, Env0, Env, Ok, [], Bs, St0, St) :-
+    ( V = X, L = Y ; V = Y, L = X ),
+    var(V), ptx_written_list(L, _), !,
+    (   env_bound(Env0, V) -> refuse(findall_list_not_fresh) ; true ),
+    written_list(L, Env0, W),
+    env_put(Env0, V, W, none, Env1),
+    returned_list(Ctx, Stack, R, V, r(Env1, R, [])-St0, r(Env, Ok, Bs)-St).
 goal(X = Y, R, _, _, Env0, Env, Ok, Fs, [], St0, St) :- !,
     unify(X, Y, R, Env0, Env, Ok, Fs, St0, St).
 goal(X == Y, R, _, _, Env, Env, Ok, Fs, [], St0, St) :- !,
@@ -1045,7 +1071,7 @@ rule(G, N/A, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
         call_clauses(G, Cls, R, Ctx, [N/A-0|Stack], Env0, Env1, Ok1, Fs, Bs1, St0, St1),
         G =.. [_|Args],
         out_vars(Args, Env0, Outs),
-        foldl(returned_list(Ctx, Stack), Outs, r(Env1, Ok1, Bs1)-St1, r(Env, Ok, Bs)-St)
+        foldl(returned_list(Ctx, Stack, R), Outs, r(Env1, Ok1, Bs1)-St1, r(Env, Ok, Bs)-St)
     ).
 
 % one_answer(+G, +PI, +Ctx, +Env): the clauses of a call whose answer is used
@@ -1621,7 +1647,8 @@ no(Why) :- throw(plan_no(Why)).
 plan_checks(PI, Ctx, K, OutPos, Args, Env0, Aggs, Marked) :-
     % The state between passes has no list, so a recursion that is given one is
     % unrolled to its bound in every pass (note §10.13).
-    (   member(A0, Args), var(A0), env_get(Env0, A0, list(_, _, _, _), _)
+    (   member(A0, Args),
+        ( var(A0) -> env_get(Env0, A0, list(_, _, _, _), _) ; ptx_written_list(A0, _) )
     ->  no(list_argument)
     ;   true
     ),
@@ -2112,9 +2139,12 @@ both_wires(Env, X, Y, WX, WY) :-
     ).
 
 % A list (note §10.12) is handed on as it is: the callee's variable stands
-% for the caller's slots, and no op is emitted.
+% for the caller's slots, and no op is emitted. So is one written in the call
+% (§10.14).
 head_match(H, A, R, Env0, Env, Ok, Fs, St, St) :-
-    var(A), env_get(Env0, A, L, P), L = list(_, _, _, _), !,
+    (   var(A) -> env_get(Env0, A, L, P), L = list(_, _, _, _)
+    ;   ptx_written_list(A, _), written_list(A, Env0, L), P = none
+    ), !,
     (   var(H), \+ env_bound(Env0, H) -> true ; refuse(findall_list_used(argument)) ),
     env_put(Env0, H, L, P, Env), Ok = R, Fs = [].
 head_match(H, A, R, Env0, Env, Ok, Fs, St0, St) :-
@@ -2155,12 +2185,18 @@ ite(C, T, E, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
 % Variables bound after the if-then-else: those bound in both branches,
 % or all of one branch's when the other never succeeds.
 merge_envs(Env0, TOk-EnvT, EOk-EnvE, Env, St0, St) :-
-    (   EOk == 0 -> Env = EnvT, St = St0
+    (   EOk == 0, TOk == 0                    % neither is ever reached: after a written
+    ->  new_vars(EnvT, EnvE, Vs),             % list over its width, say (§10.14)
+        include(binds_one_of(Vs), EnvE, More),
+        append(More, EnvT, Env), St = St0
+    ;   EOk == 0 -> Env = EnvT, St = St0
     ;   TOk == 0 -> Env = EnvE, St = St0
     ;   new_vars(Env0, EnvT, NT),
         include(env_bound(EnvE), NT, Both),
         foldl(merge_var(TOk-EnvT, EOk-EnvE), Both, Env0-St0, Env-St)
     ).
+
+binds_one_of(Vs, V-_) :- memberchk_eq(V, Vs).
 
 new_vars(Env0, Env, Vs) :-
     pairs_keys(Env, Ks),
@@ -2466,19 +2502,22 @@ list_output_of(L, Ctx, [PI-0], Builder, Pos, M) :-
     ;   refuse(variable_length_output(Builder))
     ).
 
-% returned_list(+Ctx, +Stack, +V, ...): V is an output of a helper that the
-% clause has just called. When it is a list and V a list output of the row,
-% the list is stored now, from its slots, and one over its maximum makes the
-% row incomplete before any goal after the call (note §10.12), as a
-% findall/3 in the clause itself would.
-returned_list(Ctx, Stack, V, r(Env0, Ok0, Bs0)-St0, r(Env, Ok, Bs)-St) :-
+% returned_list(+Ctx, +Stack, +R, +V, ...): V is an output of a helper that
+% the clause has just called under R, or it was bound to a written list there.
+% When it is a list and V a list output of the row, the list is stored now,
+% from its slots, and one over its maximum makes the row incomplete before any
+% goal after it (note §10.12), as a findall/3 in the clause itself would.
+% An item of a written list (§10.14) exists on every row, also on one that
+% doesn't get here, so it is stored under R. (Without stores the columns are
+% masked where they are merged and put out.)
+returned_list(Ctx, Stack, R, V, r(Env0, Ok0, Bs0)-St0, r(Env, Ok, Bs)-St) :-
     env_get(Env0, V, W, _),
     (   W = list(slots, none, Shape, Slots0),
         list_output_of(V, Ctx, Stack, call, Pos, M)
     ->  list_out_pack(Pos, M, Ctx, Pack, _),
         (   Pack == store
         ->  format(atom(Name), 'out_~d', [Pos]),
-            foldl(store_returned(Name), Slots0, Slots, 0-St0, Count-S1),
+            foldl(store_returned(Name, R), Slots0, Slots, 0-St0, Count-S1),
             Elems = stored(Pos, M)
         ;   foldl(mask_returned, Slots0, Slots, St0, S0),
             shape_size(Shape, NF),
@@ -2489,7 +2528,8 @@ returned_list(Ctx, Stack, V, r(Env0, Ok0, Bs0)-St0, r(Env, Ok, Bs)-St) :-
     ;   Env = Env0, Ok = Ok0, Bs = Bs0, St = St0
     ).
 
-store_returned(Name, e(O, Vs, Ps, _), e(O, Vs, Ps, Next), P0-St0, Next-St) :-
+store_returned(Name, R, e(O0, Vs, Ps, _), e(O, Vs, Ps, Next), P0-St0, Next-St) :-
+    ( O0 == 1 -> O = R ; O = O0 ),
     store_at(Name, O, Vs, P0, Next, St0, St).
 
 mask_returned(e(O, Vs0, Ps, _), e(O, Vs, Ps, none), St0, St) :- foldl(mask(O), Vs0, Vs, St0, St).
@@ -2603,7 +2643,31 @@ read_list(nth1(I, L, E), R, Env0, Env, Ok, Fs, St0, St) :-
 list_slots_of(L, PI, Env, Count, Shape, Slots) :-
     (   var(L), env_get(Env, L, list(Count, _, Shape, Slots), _), is_list(Slots)
     ->  true
+    ;   ptx_written_list(L, _)
+    ->  written_list(L, Env, list(Count, _, Shape, Slots))
     ;   refuse(list_not_built_here(PI))
+    ).
+
+% written_list(+L, +Env, -List): a list written in the program (note §10.14)
+% as the list value of its items: a slot for each, there on every row, with the
+% wires and the ID statuses of its fields. No op is emitted. What reads the
+% list runs under its own wire, as the slots of a helper with one clause are
+% read. An integer is no ID by its value alone ([dot]): used as a key where the
+% item is told from the others, it is checked as a constant there.
+written_list(L, Env, list(slots, none, Shape, Slots)) :-
+    ptx_written_list(L, W),
+    (   W = items(Shape, Items) -> true ; W = no(Why), refuse(Why) ),
+    length(Items, NS),
+    list_positions_exact(NS),
+    maplist(written_slot(Env), Items, Slots).
+
+written_slot(Env, Fields, e(1, Vs, Ps, none)) :-
+    maplist(written_field(Env), Fields, Vs, Ps).
+
+written_field(Env, X, W, P) :-
+    (   var(X) -> ( env_get(Env, X, W0, P) -> true ; refuse(list_item_unbound) ),
+        ( W0 = list(_, _, _, _) -> refuse(list_item) ; W = W0 )
+    ;   exact_const(X), W = X, P = none
     ).
 
 % negative_length(+N, +R): the row is check_failed where the goal runs
@@ -2625,7 +2689,7 @@ negative_length(N, R, St0, St) :-
 % included, and the read fails when one differs.
 read_nth(Base, I, Shape, Slots, E, R, Env0, Env, Ok, Fs, St0, St) :-
     (   bound_term(Env0, I) -> true ; refuse(list_index_unbound) ),
-    (   ptx_term_shape(E, Shape, Pats) -> true ; refuse(list_element_shape(Shape)) ),
+    (   ptx_item_fields(E, Shape, Pats) -> true ; refuse(list_element_shape(Shape)) ),
     term_wire(Env0, I, WI),
     foldl(nth_slot(Base, WI), Slots, nth(0, [])-St0, nth(_, Hits)-S1),
     findall(H-1, member(h(H, _, _), Hits), HTs),
@@ -2760,7 +2824,7 @@ next_acc(Go, Env, X, W0-P0, W-P, St0, St) :-
 
 enum_member(E, L, PI, R, Ctx, Env0, K, St0, St) :-
     list_slots_of(L, PI, Env0, _, Shape, Slots),
-    (   ptx_term_shape(E, Shape, Pats) -> true ; refuse(list_element_shape(PI, Shape)) ),
+    (   ptx_item_fields(E, Shape, Pats) -> true ; refuse(list_element_shape(PI, Shape)) ),
     count_items(Slots, Ctx, St0, S1),
     foldl(member_slot(Pats, R, Env0, K), Slots, S1, St).
 
@@ -2863,7 +2927,7 @@ occurs_outside(G, C, V) :-
 % after it: the matches are counted, not told apart.
 list_has(E, L, PI, R, Ctx, Env0, Ok, [F], St0, St) :-
     list_slots_of(L, PI, Env0, _, Shape, Slots),
-    (   ptx_term_shape(E, Shape, Pats) -> true ; refuse(list_element_shape(PI, Shape)) ),
+    (   ptx_item_fields(E, Shape, Pats) -> true ; refuse(list_element_shape(PI, Shape)) ),
     count_items(Slots, Ctx, St0, S1),
     foldl(item_hit(Pats, Env0), Slots, []-S1, Ts-S2),
     sum(Ts, 0, Count, value, S2, S3),

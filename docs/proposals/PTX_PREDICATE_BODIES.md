@@ -37,6 +37,10 @@ given it (§10.12). **Exists**, on the CPU simulator and a GPU (check 31). A
 recursion can be given one and hand it on (§10.13). **Exists**, on the CPU
 simulator and a GPU (check 32).
 
+**Written lists (Dec 27):** a list written in the program, `[1, X, 3]`, wherever
+a built one can be read (§10.14). **Exists** on the CPU simulator; its GPU check
+(33) has not run yet.
+
 **Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
 of passes, and weighs a loop inside the kernel **[John]**. The limit
 **exists** (§9.6), with dot's review folded in; GPU checks 15 and 16
@@ -316,7 +320,8 @@ caller's. A call to a predicate whose method is a named kernel (like
 on the same stream before the caller, which reads its output column and
 its status **[dot]**. A row whose callee ended `incomplete`, `bad` or
 `check_failed` keeps that status in the caller. **Proposed.** A list that a
-helper builds or is given is §10.12, and one that a recursion hands on §10.13.
+helper builds or is given is §10.12, one that a recursion hands on §10.13, and
+one written in the program §10.14.
 
 ## 3. How the shapes map to the existing tiers
 
@@ -1738,8 +1743,8 @@ last_like(X, N, D) :-
 - **Refused:** an unbound index (`list_index_unbound`: SWI enumerates the
   list); reading a list that no earlier `findall/3` on the path built
   (`list_not_built_here`), which includes a list bound in only one branch;
-  any other use of the list, such as `L = []` or a second `findall/3` into it
-  (`findall_list_used`). Passing it to a predicate is §10.12. A template with several
+  any other use of the list, such as `M = L` (`findall_list_used`), or a second
+  goal that binds it (`findall_list_not_fresh`). Passing it to a predicate is §10.12. A template with several
   fields and a fold over the elements are §10.9; `member/2` is §10.10.
 - **The program's own predicates win.** A program with its own `length/2`,
   `nth0/3` or `nth1/3`, a fact table say, means that one.
@@ -2068,8 +2073,8 @@ that number, callees and recursion included, before anything is compiled
 author's word that a larger kernel is meant; `N` is at most 2^24. The ops count towards
 `loop(max_ops(N))` as before. A predicate without them has no such limit.
 
-**Refused here:** a list written in the program (`member(X, [1, 2, 3])`). The
-first of a table's facts needs no list: §10.11. A program's own `member/2` or `memberchk/2` wins, as for `length/2`.
+A list written in the program, `member(X, [1, 2, 3])`, is §10.14. The first of a
+table's facts needs no list: §10.11. A program's own `member/2` or `memberchk/2` wins, as for `length/2`.
 
 Sizes (CPU, `findall_trace.py size --items`, on child facts with a made-up
 distance). `scan` counts the children under 0 straight from the facts; `kept`
@@ -2391,6 +2396,96 @@ and junk in empty slots; beside recursions that passes resume; random facts and
 trees; refusals), classifier cases in `tests/test_ptx_body_shape.pl`; GPU check
 32. `gpu_check.py` passed 32/32 on a GTX 1660 SUPER (driver 591.74) at
 d8fa7adbc, Dec 27. Nothing here has been timed.
+
+### 10.14 Lists written in the program
+
+`[1, 2, 3]` in a rule, wherever a list that the row has built may be read. The
+scope and the pins are **[dot]**'s.
+
+```prolog
+small(K)    :- memberchk(K, [1, 2, 3]).
+price(I, V) :- nth1(I, [10, 25, 40], V).
+% Bound variables may be items, and pairs too.
+either_of(X, K, S) :- aggregate_all(sum(Y), ( member(Y-W, [X-1, K-2, 7-1]), W < 2 ), S).
+% Beside a built list, and given to a helper.
+pick(K, X, T) :- ( K > 0 -> L = [X-1, X-1] ; nbrs(X, L) ), tot(L, T).
+```
+
+**A written list is one more source of slots.** A built list is its answers'
+slots: does it exist, its fields' wires, their ID status. A written one has a
+slot an item, each of which exists. No op computes it, and the readers of §10.8
+to §10.10 are unchanged. So:
+
+- *Where.* In the goal that reads it, for all six readers; by `L = [...]`, with
+  `L` new, for the goals after it; as an argument of a helper (§10.12), or of the
+  first call of a recursion (§10.13); in the closure of a fold's step. All of
+  these give the same circuit.
+- *Items* are integers, variables bound before the goal, or flat terms of those
+  (`X-3`), all of one shape. Equal items are items of their own: each is a proof
+  of `member/2`, in the order written.
+- *What is known before the row runs is settled there.* `length([a list], N)` is
+  a number, and an item that can't match drops out.
+- *A list output of the row* may be `L = [...]` too, with its
+  `ptx_list_output/3`. More than `M` items make the row `incomplete` there,
+  before any goal after it, as a `findall/3` with too many answers does. The items
+  are stored only on a row that gets there.
+
+**`[]` has no slots, and goes with any list** **[dot]**. In an if-then-else or in
+exclusive clauses it takes the shape of the list beside it, whichever comes
+first, and no item is made up for it. A fold over it gives the seed back, an ID
+if that is one, and its step is never looked at. A list output that can only be
+empty has the columns of a list of integers.
+
+**ID status.** A bound variable brings its own. An integer is not an ID because
+it lies in `1..N` **[dot]**. Where the item is alone, as in `member(Y, [2, X]),
+hop(Y, Z, _)`, an integer used as a key is checked when the row is compiled, as
+one written in the call is (`constant_key_outside_ids`). Where the row has to tell
+which item it is, as after `nth0(I, [2, 3], Y)` with `I` an input, `Y` is no key.
+
+**Size.** Writing a list is free. Each goal that reads one goes over all its
+items, once for each proof before it, as for a built list: `max_items(N)`
+(§10.10) counts them the same, wherever the list is written. A list of two
+branches has the items of both.
+
+**Refused:**
+
+| what | reason |
+|---|---|
+| a list with an open tail, `[1, 2\|T]` | `list_tail_open` |
+| an atom, a float, a list or a nested term as an item | `list_item(X)` |
+| a variable that isn't bound yet: SWI would share it with what it is matched with | `list_item_unbound(V)` |
+| items of two shapes, `[1, 2-3]` | `list_items_differ(Shapes)` |
+| an integer outside ±2^24 | `not_exact(N)` |
+| `L = [...]` with `L` bound | `findall_list_not_fresh` |
+| `[A, B] = [X, 1]`, or a list in a rule's head | `compound_term(_)`, `list_argument_pattern(_)` |
+| a list in a fact | `list_not_built_here(_)` where it is read |
+| two lists compared | `findall_list_used(_)` |
+| a written list as a recursive call's argument, the one it was given included | `list_changes_in_recursion(PI, Pos)` |
+
+Sizes (IR ops on a CPU; `S` items, written, or built from `S` facts of a key):
+
+| goal over the list | written, `S` = 4 | built | written, `S` = 32 | built |
+|---|---:|---:|---:|---:|
+| none | 7 | 31 | 7 | 171 |
+| `memberchk(K, L)` as a condition | 16 | 40 | 44 | 208 |
+| `nth0(K, L, N)` | 18 | 46 | 74 | 270 |
+| `aggregate_all(count, member(K, L), N)` | 13 | 37 | 41 | 205 |
+| `aggregate_all(count, ( member(Y, L), Y > K ), N)` | 29 | 61 | 169 | 397 |
+| `foldl(st, L, K, N)` | 34 | 67 | 230 | 459 |
+
+Trying a written list's items costs, op for op, what a helper with a clause for
+each item does. For a long table of constants, facts with a key are cheaper: one
+read, not an op an item.
+
+Tests: `WrittenListTest` in `tests/test_ptx_rows.py` (22 predicates against SWI
+through the oracle and against plain SWI; the same circuit from the three places
+a list can be written; widths from 0 to past the list, with a failure or an error
+after it; empty lists beside integers and pairs in both orders; both packings,
+and junk in empty slots; the edges of the exact range; the exact count that
+`max_items(N)` allows; ID status; resumed passes; random programs; refusals),
+classifier cases in `tests/test_ptx_body_shape.pl`, `written_list_ops` in
+`tests/test_ptx_row_lower.pl`; GPU check 33, which has passed on the simulator
+only.
 
 ## 11. An in-kernel loop
 

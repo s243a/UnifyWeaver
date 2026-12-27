@@ -87,6 +87,8 @@
 %       findall(local, slots(N), Labels)   a list the clause keeps (§10.8)
 %       findall(returned, slots(N), Labels)   a list a helper hands to its
 %       caller (§10.12)
+%       written_list(Kind, slots(N))   L = [...] with N items; Kind as for
+%       findall (§10.14)
 %       list_length   list_nth(0|1)   a read of either (§10.8)
 %       list_fold(slots(N), Labels)   foldl/4 over either (§10.9): the
 %       step's labels, run once per slot
@@ -456,7 +458,7 @@ list_output(CRs, P, List, Bad0, Bad) :-
     sort(Ls, Set),
     (   Set == [none]
     ->  List = none, Bad = Bad0
-    ;   findall(S, member(list(S, _), Set), Ss), sort(Ss, [Shape]),
+    ;   findall(S, member(list(S, _), Set), Ss), ptx_list_shapes(Ss, Shape),
         \+ memberchk(none, Set)
     ->  findall(N, member(list(_, N), Ls), Ns), sum_list(Ns, N1),
         List = P-list(Shape, N1), Bad = Bad0
@@ -779,6 +781,13 @@ goal(G, _, _, _, St, St, [compare(Op, Ps)]) :-
     functor(G, Op, _),
     arith_prims(X, St, PX), arith_prims(Y, St, PY),
     ord_union(PX, PY, Ps).
+goal(X = Y, Env, _, Cx, St0, St, [L]) :-
+    written_goal(X = Y, V, W), !,
+    (   is_bound(V, St0) -> refuse(findall_list_not_fresh) ; true ),
+    list_home(Env, V, Cx, St0, (=)/2, Kind),
+    written_items(W, St0, Shape, N),
+    add_list(V, Shape, N, St0, St),
+    L = written_list(Kind, slots(N)).
 goal(X = Y, _, _, _, St0, St, [L]) :- !, unify_goal(X, Y, St0, St, L).
 goal(X == Y, _, _, _, St, St, [compare(==, [])]) :- !, both_bound(X, Y, St).
 goal(X \== Y, _, _, _, St, St, [compare(\==, [])]) :- !, both_bound(X, Y, St).
@@ -819,7 +828,7 @@ goal(G, env(_, _, Ctx, _), _, _, St0, St, [Label]) :-
     ->  (   atomic(Out) -> true ; var(Out) -> true ; refuse(compound_term(Out)) )
     ;   % An element that is a flat term is read into its fields: a row has
         % no wire for the term itself.
-        ptx_term_shape(Out, Shape, _) -> true
+        ptx_item_fields(Out, Shape, _) -> true
     ;   refuse(list_element_shape(F/A, Shape))
     ),
     add_bound(Out, St0, St1),
@@ -827,7 +836,7 @@ goal(G, env(_, _, Ctx, _), _, _, St0, St, [Label]) :-
 goal(G, env(_, _, Ctx, _), Counts, Cx, St0, St, [list_member(How, slots(N))]) :-
     list_member(G, E, L, PI), \+ user_pred(Ctx, PI), !,
     list_built(L, PI, St0, Shape, N),
-    ( ptx_term_shape(E, Shape, Es) -> true ; refuse(list_element_shape(PI, Shape)) ),
+    ( ptx_item_fields(E, Shape, Es) -> true ; refuse(list_element_shape(PI, Shape)) ),
     add_work(N, St0, St1),
     (   PI == memberchk/2
     ->  How = first, add_bound(Es, St1.put(items, true), St)
@@ -878,7 +887,8 @@ user_pred(Ctx, PI) :-
     ), !.
 
 % list_home(+Env, +L, +Cx, +St, +Builder, -Kind): L is about to be bound to a
-% list, by a findall/3 or by a call of a helper that returns one. Kind is
+% list, by a findall/3, by L = [...] or by a call of a helper that returns one.
+% Kind is
 %   max_length(M)  a list output (note §10.4): L is an output of the predicate
 %                  asked about, in its own clause, declared with
 %                  `:- ptx_list_output(PI, Pos, max_length(M))`;
@@ -937,6 +947,9 @@ list_places_of(G, L, Ctx, N) :-
     inner_goals(G, Gs), !,
     foldl(add_list_places(L, Ctx), Gs, 0, N0),
     ( G = findall(_, _, L1), L1 == L -> N is N0 + 1 ; N = N0 ).
+list_places_of(G, L, _, N) :-
+    written_goal(G, V, _), !,
+    ( V == L -> N = 1 ; N = 0 ).
 list_places_of(G, L, Ctx, N) :-
     callable(G), list_places(G, Ctx, Ts), !,
     count_eq(Ts, L, N).
@@ -1050,12 +1063,30 @@ list_gone(list(L, _, _), list(L, gone, 0)).
 
 % list_built(+L, +Reader, +St, -Shape, -Slots): L is a list that a findall/3
 % or a helper before this goal, on its path, has built, or that the clause's
-% predicate has received.
+% predicate has received, or one written here (note §10.14).
 list_built(L, Reader, St, Shape, N) :-
     (   var(L), member(list(L1, Shape, N), St.lists), L1 == L, Shape \== gone
     ->  true
+    ;   ptx_written_list(L, W)
+    ->  written_items(W, St, Shape, N)
     ;   refuse(list_not_built_here(Reader))
     ).
+
+% written_goal(+G, -V, -Written): G is V = [...], or [...] = V, for a variable
+% V. The list is all there is to it: V is bound to it, or G is refused.
+written_goal(G, V, W) :-
+    nonvar(G), ( G = (V = T) ; G = (T = V) ),
+    var(V), ptx_written_list(T, W), !.
+
+% written_items(+Written, +St, -Shape, -Slots): each item is there, so there is
+% a slot for each. A variable in one is bound before the list is reached: SWI
+% would share an unbound one with whatever the item is matched with.
+written_items(no(Why), _, _, _) :- refuse(Why).
+written_items(items(Shape, Items), St, Shape, N) :-
+    term_variables(Items, Vs),
+    (   member(V, Vs), \+ is_bound(V, St) -> refuse(list_item_unbound(V)) ; true ),
+    (   member(V, Vs), is_list_var(V, St) -> refuse(list_item(V)) ; true ),
+    length(Items, N).
 
 % fold_step(+Step, +ElemShape, +A0, +A, ..., -StepState, -Labels): foldl/4's
 % step, classified once for a call whose element and accumulator are bound
@@ -1068,6 +1099,8 @@ list_built(L, Reader, St, Shape, N) :-
 %     So it is classified as inside an aggregate, where every proof counts.
 %   - What the closure adds to the call is bound, and the step is not a
 %     predicate this clause is part of.
+%   - An empty list has no element: the step isn't looked at, and there is
+%     nothing to say about the closure either.
 fold_step(S, ES, A0, A, Env, Counts, St0, SS, Labels) :-
     Env = env(_, _, Ctx, Stack),
     (   ptx_term_shape(A0, AS, A0s), forall(member(X, A0s), bound_or_atomic(X, St0))
@@ -1079,6 +1112,12 @@ fold_step(S, ES, A0, A, Env, Counts, St0, SS, Labels) :-
     ->  true
     ;   refuse(fold_result(A))
     ),
+    (   ES == empty
+    ->  sub_body(true, Env, Counts, agg, St0, SS, Labels)
+    ;   fold_step_(S, ES, AS, Ctx, Stack, Env, Counts, St0, SS, Labels)
+    ).
+
+fold_step_(S, ES, AS, Ctx, Stack, Env, Counts, St0, SS, Labels) :-
     (   nonvar(S), ptx_fold_step(S, ES, AS, PI, G, args(Es, Accs, Nexts))
     ->  true
     ;   refuse(meta_call(S))
@@ -1205,7 +1244,7 @@ branch_list(T, E, ST, SE, V, Ls0, Ls) :-
     ),
     (   A == none, B == none -> Ls = Ls0
     ;   One == true -> A = list(S, N), Ls = [list(V, S, N)|Ls0]
-    ;   A = list(S, N1), B = list(S1, N2), S1 == S
+    ;   A = list(S1, N1), B = list(S2, N2), ptx_list_shapes([S1, S2], S)
     ->  N is N1 + N2, Ls = [list(V, S, N)|Ls0]
     ;   refuse(list_not_in_both_branches(V))
     ).
@@ -1258,7 +1297,8 @@ both_bound(X, Y, St) :-
 call_goal(G, Callee, Env, Counts, Cx, St0, St, Labels) :-
     Env = env(Self, SelfMode, Ctx, Stack),
     G =.. [_|As],
-    maplist(arg_mode(St0, Counts, Cx), As, AMs),
+    (   list_places(G, Ctx, _) -> Lists = true ; Lists = false ),    % its arguments may be lists
+    maplist(arg_mode(St0, Counts, Cx, Lists), As, AMs),
     maplist(callee_mode, AMs, CMode),
     maplist(table_mode, AMs, TMode),
     (   memberchk(out, AMs) -> IsTest = false
@@ -1266,7 +1306,7 @@ call_goal(G, Callee, Env, Counts, Cx, St0, St, Labels) :-
     ;   IsTest = true
     ),
     out_vars(As, AMs, Outs),
-    call_lists(As, 1, Callee, St0, ListArgs),
+    (   Lists == true -> call_lists(As, 1, Callee, St0, ListArgs) ; ListArgs = [] ),
     (   Callee == Self
     ->  (   CMode == SelfMode -> true ; refuse(mode_changes_in_recursion(Self, SelfMode, CMode)) ),
         lists_unchanged(Self, G, St0.head, ListArgs, Ctx.list_args),
@@ -1330,7 +1370,7 @@ call_goal(G, Callee, Env, Counts, Cx, St0, St, Labels) :-
 call_lists([], _, _, _, []).
 call_lists([A|As], P, Callee, St, Ls) :-
     P1 is P + 1,
-    (   is_list_var(A, St)
+    (   ( is_list_var(A, St) ; ptx_written_list(A, _) )
     ->  list_built(A, Callee, St, Shape, N), Ls = [P-list(Shape, N)|Ls1]
     ;   Ls = Ls1
     ),
@@ -1395,13 +1435,14 @@ add_callee(C, St0, St) :- St = St0.put(callees, [C|St0.callees]).
 
 % Arguments: in (bound or constant), out (unbound), void (a singleton the
 % body never reads; outside an aggregate it makes the call a test).
-arg_mode(St, Counts, Cx, A, M) :-
+arg_mode(St, Counts, Cx, Lists, A, M) :-
     (   var(A)
     ->  (   is_bound(A, St) -> M = in
         ;   Cx \== agg, singleton(A, Counts) -> M = void
         ;   M = out
         )
     ;   atomic(A) -> M = in
+    ;   Lists == true, A = [_|_] -> M = in     % a written list (§10.14)
     ;   refuse(compound_term(A))
     ).
 
@@ -1546,6 +1587,7 @@ label_shape(negation(_), s3).
 label_shape(recursive_call(_), s4).
 label_shape(aggregate(_, _, _), s5).
 label_shape(findall(_, _, _), s5).
+label_shape(written_list(_, _), s5).
 label_shape(list_length, s5).
 label_shape(list_nth(_), s5).
 label_shape(list_fold(_, _), s5).
@@ -1599,6 +1641,10 @@ shape_reason_tier(list_not_in_both_branches(_), host).
 shape_reason_tier(list_through_recursion(_), host).
 shape_reason_tier(list_changes_in_recursion(_, _), host).
 shape_reason_tier(list_not_built_here(_), host).
+shape_reason_tier(list_tail_open, host).
+shape_reason_tier(list_item(_), host).
+shape_reason_tier(list_item_unbound(_), host).
+shape_reason_tier(list_items_differ(_), host).
 shape_reason_tier(list_index_unbound(_), host).
 shape_reason_tier(list_element_shape(_, _), host).
 shape_reason_tier(fold_seed(_), host).

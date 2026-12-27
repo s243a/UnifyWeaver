@@ -790,6 +790,32 @@ test(recursion_mode_changes, [true(V = refused(mode_changes_in_recursion(w/2, [+
                          (w(X, N) :- X > 3, N = 1), (w(X, N) :- X =< 3, w(_, N))], R),
     V = R.verdict.
 
+% A list written in the program (note §10.14) is a list with a slot an item, in
+% the goal that reads it, by L = [...] or as a helper's argument. Reading it is
+% counted there, writing it isn't: 3 items; the call of size/2 and 3 items for
+% each of its two readers; the 2 facts' items and 2 more for each. With the 2
+% facts and the call of p/2 that is 19.
+test(written_list, [true(W-MH-Ls == 19-size(list(scalar), -)-[written_list(local, slots(2)), findall(local, slots(2), [scan(likes/2, max(2))])])]) :-
+    list_helpers(p/2, [(p(X, N) :- L = [X, 7], findall(Y, likes(X, Y), K),
+                                   aggregate_all(count, member(X, [1, X, 3]), A), size([X, 1, X], B),
+                                   aggregate_all(count, ( member(Z, K), member(Z, L) ), C), N is A + B + C),
+                       (size(M, N) :- length(M, N), memberchk(1, M))], R),
+    R.verdict == lowerable, W = R.item_slots,
+    R.clauses = [clause(1, shapes(_), [L1, L2|_])], Ls = [L1, L2],
+    memberchk(callee(size/2, MH, _, _, _), R.callees).
+
+% An empty list has the shape of the one beside it, whichever comes first.
+test(written_list_shapes, [true(Ss == [(-)/2, (-)/2, scalar, empty])]) :-
+    findall(S, ( member(A-B, [[]-[X-1], [X-1, 2-X]-[], []-[X], []-[]]),
+                 list_helpers(p/2, [(p(X, N) :- ( X > 1 -> L = A ; L = B ), size(L, N)), (size(L, N) :- length(L, N))], R),
+                 R.verdict == lowerable, memberchk(callee(size/2, size(list(S), -), _, _, _), R.callees) ), Ss).
+
+test(written_list_refused, [true(Whys == [list_tail_open, list_item(a), list_item([]), list_item_unbound('$VAR'(2)),
+                                          list_items_differ([scalar, (-)/2])])]) :-
+    findall(Why, ( member(L, [[1, 2|_], [1, a], [[]], [1, _], [1, 2-3]]),
+                   list_helpers(p/2, [(p(X, N) :- X > 0, length(L, N))], R),
+                   R.verdict = refused(Why, tier(host)) ), Whys).
+
 list_helpers(PI, Clauses, R) :-
     ptx_body_shape(PI, [(:- mode(p(+, -))), likes(1, 2), likes(1, 3)|Clauses], R).
 
