@@ -72,6 +72,26 @@ user:ccs_forced(_, c).
 :- dynamic clause_body_analysis:order_independent/1.
 clause_body_analysis:order_independent(user:ccs_forced/2).
 
+% Calls with and without a `!` still to come.
+:- dynamic user:ccs_seq/2, user:ccs_then/2, user:ccs_else/2, user:ccs_way/2,
+           user:ccs_other/2, user:ccs_inner/2, user:ccs_outer/2, user:ccs_nocut/2.
+user:ccs_seq(X, Y) :- ccs_plain3(X), X \= a, ccs_plain3(Y), !, ccs_plain(X), ccs_plain(Y), X = Y.
+user:ccs_then(X, Y) :- ccs_plain3(Y), ( X > 1 -> ! ; true ).
+user:ccs_else(X, Y) :- ccs_plain3(Y), ( X > 1 -> true ; X < 0 -> true ; ! ).
+user:ccs_way(X, Y) :- ( X > 1 -> ccs_plain3(Y), Y = a ; ccs_plain3(Y), ! ).
+user:ccs_other(X, Y) :- ccs_plain3(Y), X = 1.
+user:ccs_other(X, Y) :- ccs_plain3(Y), X = 2, !.
+user:ccs_inner(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), ! ), L).
+user:ccs_outer(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), Y \= a ), L), !.
+user:ccs_nocut(X, Y) :- ccs_plain3(X), ccs_plain3(Y), X = Y.
+% Goals that are only known at run time.
+:- dynamic user:ccs_goal/2, user:ccs_meta1/1, user:ccs_meta2/1, user:ccs_meta3/1, user:ccs_meta4/1.
+user:ccs_goal(Y, ccs_plain3(Y)).
+user:ccs_meta1(Y) :- ccs_goal(Y, G), call(G), !.
+user:ccs_meta2(Y) :- ccs_goal(Y, G), catch(G, _, true), !.
+user:ccs_meta3(Y) :- ccs_goal(Y, G), _^G, !.
+user:ccs_meta4(Y) :- ccs_goal(Y, G), G, !.
+
 wam(PI, Opts, Text) :-
     compile_predicate_to_wam(user:PI, Opts, Text0),
     format(string(Text), "~w", [Text0]).
@@ -88,6 +108,25 @@ forks(PI, Opts, N) :-
     wam(PI, Opts, Text),
     once(lower_predicate_to_elixir(PI, Text, [module_name('M') | Opts], Code)),
     assertion(count(Code, "in_forkable_aggregate_frame?", N)).
+
+% What the lowered code notes before each call, in the order of the calls. The
+% body of a clause that has a label of its own is in the code twice.
+cuts_ahead(PI, Opts, Notes) :-
+    wam(PI, Opts, Text),
+    once(lower_predicate_to_elixir(PI, Text, [module_name('M'), intra_query_parallel(false) | Opts], Code)),
+    Call = "note_cut_ahead(state, ",
+    findall(Note,
+            ( sub_string(Code, B, L, _, Call), At is B + L,
+              sub_string(Code, At, 4, _, Arg),
+              ( Arg == "true" -> Note = yes ; Note = no ) ),
+            Notes).
+
+switch_only(Switch, Allocate, Code) :-
+    format(string(Text),
+           "p/2:\n    ~w\n    proceed\nL_x:\n~w    call q/1, 1\n    builtin_call !/0, 0\n    proceed\n",
+           [Switch, Allocate]),
+    once(lower_predicate_to_elixir(p/2, Text, [module_name('M'), ite_use_y_level(true),
+                                               intra_query_parallel(false)], Code)).
 
 :- begin_tests(wam_clause_cut_scope).
 
@@ -122,6 +161,40 @@ test(tier2_forks_clauses,
      [forall(( member(PI, [ccs_plain3/1, ccs_indexed/2, ccs_mixed/2, ccs_calls/2]),
                member(Opts, [[], [ite_use_y_level(true)]]) ))]) :-
     forks(PI, Opts, 1).
+
+% A `!` after a call drops the clauses that the callee has left, so Elixir may
+% not have given them to branches. Only the way from the call to the end of its
+% clause, or of the findall/3 goal that it is in, counts.
+test(cut_ahead_of_a_call,
+     [forall(( member(PI-Notes, [ ccs_seq/2-[yes, yes, no, no], ccs_then/2-[yes],
+                                  ccs_else/2-[yes], ccs_way/2-[no, yes],
+                                  ccs_other/2-[no, yes, yes], ccs_inner/2-[no, yes],
+                                  ccs_outer/2-[yes, no], ccs_nocut/2-[],
+                                  ccs_meta1/1-[yes, yes], ccs_meta2/1-[yes, yes],
+                                  ccs_meta3/1-[yes, yes], ccs_meta4/1-[yes, yes] ]),
+               member(Opts, [[], [ite_use_y_level(true)]]) ))]) :-
+    cuts_ahead(PI, Opts, Got),
+    assertion(Got == Notes).
+
+% The note goes into the frame on top, so the clause has to have one.
+test(cut_ahead_needs_a_frame, throws(error(wam_elixir_call_without_frame(_), _))) :-
+    wam(ccs_seq/2, [ite_use_y_level(true)], Text0),
+    split_string(Text0, "\n", "", Lines0),
+    exclude([L]>>sub_string(L, _, _, _, "allocate"), Lines0, Lines),
+    atomic_list_concat(Lines, '\n', Text),
+    lower_predicate_to_elixir(ccs_seq/2, Text, [module_name('M'), ite_use_y_level(true)], _).
+% Also when only an indexing instruction leads to the call.
+test(cut_ahead_needs_a_frame_after_a_switch,
+     [forall(member(Switch, ["switch_on_constant a:L_x", "switch_on_constant_a2 a:default b:L_x",
+                             "switch_on_constant_fallthrough a:L_x", "switch_on_structure f/1:L_x",
+                             "switch_on_term 1 a:L_x 0 none", "switch_on_term 0 1 f/1:L_x none",
+                             "switch_on_term_a2 0 0 L_x"])),
+      throws(error(wam_elixir_call_without_frame(_), _))]) :-
+    switch_only(Switch, "", Code),
+    assertion(Code == none).
+test(cut_ahead_with_a_frame_after_a_switch) :-
+    switch_only("switch_on_constant a:L_x", "    allocate\n", Code),
+    assertion(count(Code, "note_cut_ahead(state, true)", 1)).
 
 % --- the choice point each Elixir commit names --------------------------
 
