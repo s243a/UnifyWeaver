@@ -2787,6 +2787,10 @@ compile_aggregate_helpers_to_elixir(Code) :-
   Those clauses have the env frames pushed since the aggregate frame, and the
   goal is in the one below them. The frames further down go on after the
   aggregate: a cut there does not concern its solutions.
+
+  A findall/3 that call/N runs has no clause of its own. The frame below is
+  then the one of the clause with the call/N, so a cut after that runs the
+  goal in order without need. That costs time, not answers.
   """
   def cut_ahead?(%{choice_points: [%{agg_type: _, stack: outer} | _], stack: stack}) do
     envs = Enum.filter(stack, &is_map/1)

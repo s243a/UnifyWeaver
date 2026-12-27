@@ -121,6 +121,13 @@ cuts_ahead(PI, Opts, Notes) :-
               ( Arg == "true" -> Note = yes ; Note = no ) ),
             Notes).
 
+switch_only(Switch, Allocate, Code) :-
+    format(string(Text),
+           "p/2:\n    ~w\n    proceed\nL_x:\n~w    call q/1, 1\n    builtin_call !/0, 0\n    proceed\n",
+           [Switch, Allocate]),
+    once(lower_predicate_to_elixir(p/2, Text, [module_name('M'), ite_use_y_level(true),
+                                               intra_query_parallel(false)], Code)).
+
 :- begin_tests(wam_clause_cut_scope).
 
 % --- clauses that must run in order ------------------------------------
@@ -176,6 +183,18 @@ test(cut_ahead_needs_a_frame, throws(error(wam_elixir_call_without_frame(_), _))
     exclude([L]>>sub_string(L, _, _, _, "allocate"), Lines0, Lines),
     atomic_list_concat(Lines, '\n', Text),
     lower_predicate_to_elixir(ccs_seq/2, Text, [module_name('M'), ite_use_y_level(true)], _).
+% Also when only an indexing instruction leads to the call.
+test(cut_ahead_needs_a_frame_after_a_switch,
+     [forall(member(Switch, ["switch_on_constant a:L_x", "switch_on_constant_a2 a:default b:L_x",
+                             "switch_on_constant_fallthrough a:L_x", "switch_on_structure f/1:L_x",
+                             "switch_on_term 1 a:L_x 0 none", "switch_on_term 0 1 f/1:L_x none",
+                             "switch_on_term_a2 0 0 L_x"])),
+      throws(error(wam_elixir_call_without_frame(_), _))]) :-
+    switch_only(Switch, "", Code),
+    assertion(Code == none).
+test(cut_ahead_with_a_frame_after_a_switch) :-
+    switch_only("switch_on_constant a:L_x", "    allocate\n", Code),
+    assertion(count(Code, "note_cut_ahead(state, true)", 1)).
 
 % --- the choice point each Elixir commit names --------------------------
 

@@ -202,7 +202,8 @@ user:ca_late6(X, Y) :- call(ca_p(Y)), Y >= X, !.
 % How often a predicate forks on Elixir, next to its answers: a call with a cut
 % ahead must not, and a cut that does not concern the call must not stop it.
 % ca_forks(Name, Forks): Name/2 is queried once, with both arguments unbound.
-% The answers are compared as sets, since a fork repeats some (a known fault).
+% With a fork the answers are compared as sets, since it repeats some (a known
+% fault). Without one they have to be the same list.
 :- discontiguous user:ca_forks/2.
 % The cut is behind the findall/3.
 user:ca_forks(fk_behind, 1).
@@ -599,7 +600,7 @@ fork_counts(Options, Bad) :-
               fork_answers(Name, Answers),
               format(string(Last), "forks ~w", [Forks]),
               append(Answers, [Last], Want),
-              \+ ( maplist(same_set, Want, Got) ) ),
+              \+ ( Forks == 0 -> Got == Want ; maplist(same_set, Want, Got) ) ),
             Bad).
 
 % SWI-Prolog does not run ^/2 as a goal.

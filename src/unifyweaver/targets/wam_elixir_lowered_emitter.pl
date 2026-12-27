@@ -973,6 +973,15 @@ flows_to(Instr, _, Targets, To) :-
     ( Instr = jump(L) ; Instr = try_me_else(L) ; Instr = retry_me_else(L) ),
     atom_string(L, Name),
     memberchk(Name-To, Targets).
+% An indexing instruction names labels as `key:label`, and the one for lists as
+% a token of its own.
+flows_to(Instr, _, Targets, To) :-
+    is_switch_instr_pc(_-Instr),
+    arg(1, Instr, Tokens),
+    member(Token, Tokens),
+    ( split_last_colon(Token, _, L) ; L = Token ),
+    atom_string(L, Name),
+    memberchk(Name-To, Targets).
 flows_to(Instr, PC, _, To) :-
     \+ memberchk(Instr, [proceed, execute(_), fail, halt, jump(_)]),
     To is PC + 1.
