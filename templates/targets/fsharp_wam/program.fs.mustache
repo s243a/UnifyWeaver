@@ -104,7 +104,7 @@ let buildFullAtomInternTable (code: Instruction array) (extraAtoms: string seq) 
         match instr with
         | GetConstant (Atom a, _) -> atoms.Add(a) |> ignore
         | PutConstant (Atom a, _) -> atoms.Add(a) |> ignore
-        | SwitchOnConstantPc table -> for (k, _) in table.CiAtoms do atoms.Add(k) |> ignore
+        | SwitchOnConstantPc (table, _) -> for (k, _) in table.CiAtoms do atoms.Add(k) |> ignore
         | _ -> ()
     for a in extraAtoms do atoms.Add(a) |> ignore
     let sorted = atoms |> Seq.sort |> Seq.toArray
