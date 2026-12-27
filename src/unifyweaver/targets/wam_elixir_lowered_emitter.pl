@@ -923,12 +923,18 @@ generate_one_segment(Labels, Suffix, layout(FuncName, HeadType, Prefix, SubSegs)
 %  ahead, the callee must leave its alternatives where that `!` can drop them,
 %  so the parallel wrapper runs its clauses in order.
 %
+%  A call without a frame of its clause would write the note in a caller's.
+%  That is an error here. A goal that is only known at run time needs nothing
+%  more: call/N, catch/3 and (^)/2 are `call` instructions too.
+%
 %  A predicate without a `!` stays as it is: its env frames have no mark.
 note_cuts_ahead(Segments0, Labels, Segments) :-
     findall(PC-Instr, ( member(_-Instrs, Segments0), member(PC-Instr, Instrs) ), Code),
     (   memberchk(_-builtin_call("!/0", _), Code)
     ->  list_to_assoc(Code, CodeAt),
         findall(Name-PC, ( member(Label-PC, Labels), atom_string(Label, Name) ), Targets),
+        Code = [Entry-_ | _],
+        calls_have_frames([Entry-no_frame], [], CodeAt, Targets),
         maplist(note_segment_cuts(CodeAt, Targets), Segments0, Segments)
     ;   Segments = Segments0
     ).
@@ -941,6 +947,35 @@ note_segment_cuts(CodeAt, Targets, Name-Instrs0, Name-Instrs) :-
               ;   Out = [PC-Instr | Rest]
               )),
           Instrs0, Instrs, []).
+
+%% calls_have_frames(+Todo, +Seen, +CodeAt, +Targets)
+%  Follow every way through the predicate, with whether the frame of the clause
+%  is there. Backtracking into a label restores what there was at its
+%  try_me_else.
+calls_have_frames([], _, _, _).
+calls_have_frames([At | Todo], Seen, CodeAt, Targets) :-
+    (   At = PC-Frame0,
+        \+ memberchk(At, Seen),
+        get_assoc(PC, CodeAt, Instr)
+    ->  (   Instr = call(P, _), Frame0 == no_frame
+        ->  throw(error(wam_elixir_call_without_frame(P), calls_have_frames/4))
+        ;   Instr == allocate -> Frame = frame
+        ;   Instr == deallocate -> Frame = no_frame
+        ;   Frame = Frame0
+        ),
+        findall(To-Frame, flows_to(Instr, PC, Targets, To), More),
+        append(More, Todo, Todo1),
+        calls_have_frames(Todo1, [At | Seen], CodeAt, Targets)
+    ;   calls_have_frames(Todo, Seen, CodeAt, Targets)
+    ).
+
+flows_to(Instr, _, Targets, To) :-
+    ( Instr = jump(L) ; Instr = try_me_else(L) ; Instr = retry_me_else(L) ),
+    atom_string(L, Name),
+    memberchk(Name-To, Targets).
+flows_to(Instr, PC, _, To) :-
+    \+ memberchk(Instr, [proceed, execute(_), fail, halt, jump(_)]),
+    To is PC + 1.
 
 %% cut_is_ahead(+PC, +CodeAt, +Targets) is semidet.
 %  A `!` can run after the call at PC and drop what the call has left. The way
@@ -964,14 +999,10 @@ cut_is_ahead_([PC | PCs], Seen, CodeAt, Targets) :-
     ).
 
 goes_on_at(Instr, PC, CodeAt, Targets, To) :-
-    (   ( Instr = jump(L) ; Instr = try_me_else(L) ; Instr = retry_me_else(L) ),
-        atom_string(L, Name),
-        memberchk(Name-To, Targets)
-    ;   aggregate_boundary(Instr)
+    (   aggregate_boundary(Instr)
     ->  Instr \= end_aggregate(_),
         after_aggregate(PC, 0, CodeAt, To)
-    ;   \+ memberchk(Instr, [proceed, execute(_), fail, halt, jump(_)]),
-        To is PC + 1
+    ;   flows_to(Instr, PC, Targets, To)
     ).
 
 after_aggregate(PC, Depth0, CodeAt, To) :-

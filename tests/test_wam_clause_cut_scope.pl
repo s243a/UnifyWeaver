@@ -84,6 +84,13 @@ user:ccs_other(X, Y) :- ccs_plain3(Y), X = 2, !.
 user:ccs_inner(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), ! ), L).
 user:ccs_outer(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), Y \= a ), L), !.
 user:ccs_nocut(X, Y) :- ccs_plain3(X), ccs_plain3(Y), X = Y.
+% Goals that are only known at run time.
+:- dynamic user:ccs_goal/2, user:ccs_meta1/1, user:ccs_meta2/1, user:ccs_meta3/1, user:ccs_meta4/1.
+user:ccs_goal(Y, ccs_plain3(Y)).
+user:ccs_meta1(Y) :- ccs_goal(Y, G), call(G), !.
+user:ccs_meta2(Y) :- ccs_goal(Y, G), catch(G, _, true), !.
+user:ccs_meta3(Y) :- ccs_goal(Y, G), _^G, !.
+user:ccs_meta4(Y) :- ccs_goal(Y, G), G, !.
 
 wam(PI, Opts, Text) :-
     compile_predicate_to_wam(user:PI, Opts, Text0),
@@ -155,10 +162,20 @@ test(cut_ahead_of_a_call,
      [forall(( member(PI-Notes, [ ccs_seq/2-[yes, yes, no, no], ccs_then/2-[yes],
                                   ccs_else/2-[yes], ccs_way/2-[no, yes],
                                   ccs_other/2-[no, yes, yes], ccs_inner/2-[no, yes],
-                                  ccs_outer/2-[yes, no], ccs_nocut/2-[] ]),
+                                  ccs_outer/2-[yes, no], ccs_nocut/2-[],
+                                  ccs_meta1/1-[yes, yes], ccs_meta2/1-[yes, yes],
+                                  ccs_meta3/1-[yes, yes], ccs_meta4/1-[yes, yes] ]),
                member(Opts, [[], [ite_use_y_level(true)]]) ))]) :-
     cuts_ahead(PI, Opts, Got),
     assertion(Got == Notes).
+
+% The note goes into the frame on top, so the clause has to have one.
+test(cut_ahead_needs_a_frame, throws(error(wam_elixir_call_without_frame(_), _))) :-
+    wam(ccs_seq/2, [ite_use_y_level(true)], Text0),
+    split_string(Text0, "\n", "", Lines0),
+    exclude([L]>>sub_string(L, _, _, _, "allocate"), Lines0, Lines),
+    atomic_list_concat(Lines, '\n', Text),
+    lower_predicate_to_elixir(ccs_seq/2, Text, [module_name('M'), ite_use_y_level(true)], _).
 
 % --- the choice point each Elixir commit names --------------------------
 

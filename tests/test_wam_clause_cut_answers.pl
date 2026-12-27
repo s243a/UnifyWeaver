@@ -199,6 +199,63 @@ user:ca_shape(ca_late_meta).
 user:ca_late_meta(X, L) :- user:ca_p(X), findall(Y, user:ca_late6(X, Y), L).
 user:ca_late6(X, Y) :- call(ca_p(Y)), Y >= X, !.
 
+% How often a predicate forks on Elixir, next to its answers: a call with a cut
+% ahead must not, and a cut that does not concern the call must not stop it.
+% ca_forks(Name, Forks): Name/2 is queried once, with both arguments unbound.
+% The answers are compared as sets, since a fork repeats some (a known fault).
+:- discontiguous user:ca_forks/2.
+% The cut is behind the findall/3.
+user:ca_forks(fk_behind, 1).
+user:fk_behind(0, L) :- findall(Y, user:ca_p(Y), L), !.
+% And in the caller of the clause that has the findall/3.
+user:ca_forks(fk_above, 1).
+user:fk_above(0, L) :- user:fk_above1(L), !.
+user:fk_above1(L) :- findall(Y, user:ca_p(Y), L).
+% It has run before the second call: the note goes from true to false.
+user:ca_forks(fk_passed, 1).
+user:fk_passed(0, L) :- findall(Y, user:fk_passed1(Y), L).
+user:fk_passed1(Y) :- user:ca_p(X), X > 1, !, user:ca_q(Z, Y), Z >= X.
+% The same after a helper that ends in a tail call and has a cut of its own.
+user:ca_forks(fk_helper, 1).
+user:fk_helper(0, L) :- findall(Y, user:fk_helper1(Y), L).
+user:fk_helper1(Y) :- user:ca_tail2(X), !, user:ca_q(Z, Y), Z > X.
+% And with a cut ahead in the caller, whose note that false must not replace.
+user:ca_forks(fk_owner, 0).
+user:fk_owner(0, L) :- findall(Y, user:fk_owner1(Y), L).
+user:fk_owner1(Y) :- user:fk_passed1(Y), !.
+% A nested findall/3: a cut in the inner goal and one behind the outer. The
+% outer goal forks. The inner call has the cut ahead.
+user:ca_forks(fk_inner, 1).
+user:fk_inner(0, L) :- findall(X, ( user:ca_q(X, _), findall(Y, ( user:ca_p(Y), ! ), M), M = [1] ), L), !.
+% A cut in the outer goal behind the inner findall/3. The outer goal has
+% alternatives left when the inner one forks.
+user:ca_forks(fk_outer, 1).
+user:fk_outer(0, L) :- findall(X, ( user:ca_q(X, _), findall(Y, user:ca_p(Y), M), M = [_|_], ! ), L).
+% The same with the cut in the caller of the clause that has the inner one.
+user:ca_forks(fk_both, 1).
+user:fk_both(0, L) :- findall(X, user:fk_both1(X), L).
+user:fk_both1(X) :- user:fk_both2(X), !.
+user:fk_both2(X) :- findall(Y, user:ca_p(Y), M), M = [_|_], user:ca_q(X, _).
+% A goal that is only known at run time.
+user:ca_forks(fk_call, 0).
+user:fk_call(0, L) :- findall(Y, user:fk_call1(Y), L).
+user:fk_call1(Y) :- user:fk_goal(Y, G), call(G), Y > 1, !.
+user:fk_goal(Y, ca_p(Y)).
+user:ca_forks(fk_extra, 0).
+user:fk_extra(0, L) :- findall(Y, user:fk_extra1(Y), L).
+user:fk_extra1(Y) :- user:fk_name(P), call(P, Y), Y > 1, !.
+user:fk_name(ca_p).
+user:ca_forks(fk_catch, 0).
+user:fk_catch(0, L) :- findall(Y, user:fk_catch1(Y), L).
+user:fk_catch1(Y) :- user:fk_goal(Y, G), catch(G, _, true), Y > 1, !.
+user:ca_forks(fk_exists, 0).
+user:fk_exists(0, L) :- findall(Y, user:fk_exists1(Y), L).
+user:fk_exists1(Y) :- user:fk_goal(Y, G), _^G, Y > 1, !.
+
+fork_helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, fk_above1/1, fk_passed1/1, fk_helper1/1,
+              fk_owner1/1, fk_both1/1, fk_both2/1, fk_call1/1, fk_goal/2, fk_extra1/1, fk_name/1,
+              fk_catch1/1, fk_exists1/1]).
+
 % known_wrong(Target, Name, Answers): what the target gives for a reason of its
 % own. The test fails when that changes, also when it comes right.
 % haskell: it forks the clauses of ca_p/1 and ca_q/2 in the condition too
@@ -293,13 +350,16 @@ answers(scala, Dir, Text) :-
 
 elixir_answers(Options, Dir, Text) :-
     predicates(Preds),
-    findall(P-W, ( member(P, Preds),
-                   compile_predicate_to_wam(user:P, [ite_use_y_level(true)], W) ), Pairs),
-    write_wam_elixir_project(Pairs, [module_name('cut_answers'), emit_mode(lowered),
-                                     source_module(user), ite_use_y_level(true) | Options], Dir),
+    elixir_project(Preds, Options, Dir),
     driver_file(Dir, 'answers.exs', elixir),
     shapes(Names),
     run(elixir, ['answers.exs'|Names], Dir, Text).
+
+elixir_project(Preds, Options, Dir) :-
+    findall(P-W, ( member(P, Preds),
+                   compile_predicate_to_wam(user:P, [ite_use_y_level(true)], W) ), Pairs),
+    write_wam_elixir_project(Pairs, [module_name('cut_answers'), emit_mode(lowered),
+                                     source_module(user), ite_use_y_level(true) | Options], Dir).
 
 driver_file(Dir, Rel, Target) :-
     directory_file_path(Dir, Rel, Path),
@@ -353,10 +413,20 @@ defmodule Answers do
   def all(other, _), do: IO.puts("odd end: " <> String.slice(inspect(other), 0, 60))
 end
 
+# With FORKS set, the last line says how often a parallel wrapper has merged
+# its branches, which it does once per fork. The first round is not shown: the
+# wrapper with a cost probe never forks the first call of a predicate.
+merge = {WamRuntime, :merge_into_aggregate, 2}
+forks = System.get_env("FORKS")
+module = fn name -> Module.concat(["CutAnswers", Macro.camelize(name)]) end
+if forks,
+  do: for(name <- System.argv(), do: module.(name).run([{:unbound, make_ref()}, {:unbound, make_ref()}]))
 for name <- System.argv() do
   IO.puts("== " <> name)
-  mod = Module.concat(["CutAnswers", Macro.camelize(name)])
+  mod = module.(name)
+  if forks, do: 1 = :erlang.trace_pattern(merge, true, [:local, :call_count])
   Answers.all(mod.run([{:unbound, make_ref()}, {:unbound, make_ref()}]), 50)
+  if forks, do: IO.puts("forks #{elem(:erlang.trace_info(merge, :call_count), 1)}")
 end
 ').
 driver(haskell, '
@@ -508,7 +578,42 @@ env_frames(Lines) :-
     split_string(Out, "\n", "\r ", Lines0),
     exclude(==(""), Lines0, Lines).
 
+% fork_counts(+Options, -Bad): the predicates of ca_forks/2 with other answers
+% or another number of forks than they should have.
+fork_counts(Options, Bad) :-
+    findall(N, user:ca_forks(N, _), Names),
+    fork_helpers(Helpers),
+    findall(N/2, member(N, Names), Shapes),
+    append(Shapes, Helpers, Preds),
+    tmp_file(cut_forks, Dir), make_directory_path(Dir),
+    setup_call_cleanup(setenv('FORKS', '1'),
+        ( elixir_project(Preds, Options, Dir),
+          driver_file(Dir, 'answers.exs', elixir),
+          run(elixir, ['answers.exs'|Names], Dir, Text) ),
+        ( unsetenv('FORKS'), delete_directory_and_contents(Dir) )),
+    sections(Text, Sections),
+    assertion(pairs_keys(Sections, Names)),
+    findall(differs(Name, expected(Want), got(Got)),
+            ( member(Name-Got, Sections),
+              user:ca_forks(Name, Forks),
+              fork_answers(Name, Answers),
+              format(string(Last), "forks ~w", [Forks]),
+              append(Answers, [Last], Want),
+              \+ ( maplist(same_set, Want, Got) ) ),
+            Bad).
+
+% SWI-Prolog does not run ^/2 as a goal.
+fork_answers(fk_exists, Lines) :- !, expected(fk_call, Lines).
+fork_answers(Name, Lines) :- expected(Name, Lines).
+
+same_set(A, B) :- line_set(A, S), line_set(B, S).
+line_set(Line, Set) :- split_string(Line, " ,[]", "", Parts), sort(Parts, Set).
+
 :- begin_tests(wam_clause_cut_answers).
+test(elixir_forks, [condition(active(elixir))]) :-
+    fork_counts([], Bad), assertion(Bad == []).
+test(elixir_probe_forks, [condition(active(elixir_probe))]) :-
+    fork_counts([runtime_cost_probe(-1)], Bad), assertion(Bad == []).
 test(elixir_cut_ahead, [condition(active(elixir))]) :-
     env_frames(Lines),
     assertion(Lines == ["true", "true", "true", "false", "false", "false", "false", "true"]).
