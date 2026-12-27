@@ -541,11 +541,11 @@ This holds for these 16 words, in short made-up sentences of matched length. The
 **Secondary, exploratory, uncorrected** **[ours]**:
 
 - **H2 isn't supported.** Sense is already 0.94 at layer 1, and later layers add 0.011 (-0.016 to 0.042).
-- **H3 holds:** word identity is 1.00 at every layer.
-- **H4 holds:** neither free dictionary was clearly better at any layer. That isn't equivalence.
+- **H3 holds:** word identity is 1.00 at every layer, on whole sentences with the word visible.
+- **H4's criterion is met:** no clear advantage for either free dictionary at any layer. That is no evidence that they are equal.
 - **H5 isn't supported.** No entry reached its anchor, with or without the word loss. The word loss does matter for word identity: 0.76 higher with it.
-- **H7 holds:** the even-odds arm is less overconfident on inputs it wasn't taught, by 0.19 (0.13 to 0.26), but still 0.29 to 0.61 above even odds.
-- **Projection against raw states holds:** +0.027 (0.001 to 0.054) on whole sentences and +0.042 (0.023 to 0.064) on partly hidden ones. In the development run the two were about level, so this one deserves a test of its own before anyone relies on it.
+- **H7 holds:** on inputs it wasn't taught, the even-odds arm's log loss above log 2 is 0.19 nats lower (0.13 to 0.26). It still has 0.29 to 0.61 left, so it isn't calibrated to even odds.
+- **Projection against raw states holds:** +0.027 (0.001 to 0.054) on whole sentences and +0.042 (0.023 to 0.064) on partly hidden ones. In the development run the two were about level, so this one needs its own confirmation, with matched training and selection, before anyone relies on it.
 
 ---
 
@@ -574,6 +574,6 @@ This holds for these 16 words, in short made-up sentences of matched length. The
 
 **What is John's to decide**
 
-1. **What comes next, if anything.** The 48 families are spent. The 47 held ones are still unread by any BERT model under test.
+1. **What comes next, if anything.** The 48 families are spent. The 47 held ones are still unread by any BERT model under test. John raised two ideas: whether higher layers say more about several words together, starting with pairs, and whether the depth where sense stops improving is a good place to freeze. Neither is planned yet; the README has a note on each.
 
 **Decided:** δ = 0.05 (John, Dec 25), before the pool's scores existed. 80 families, 5 per word (John, Dec 26), before any test sentence existed, then 48, 3 per word (John, Dec 27), after the reviews and before any BERT run (D7).
