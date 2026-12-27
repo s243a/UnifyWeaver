@@ -1308,6 +1308,12 @@ function cmp_ord(a, b) {
   return 0;
 }
 
+function is_float_term(t) {
+  return typeof t === "object" && t !== null && t.tag === "float";
+}
+
+// null: max and min of nothing, so the aggregate fails. The number of max and
+// min is the term itself; of an equal integer and float it is the float.
 aggregate_result = function (kind, items, intern_table) {
   kind = kind || "collect";
   if (kind === "count") return V.Int(items.length);
@@ -1318,7 +1324,7 @@ aggregate_result = function (kind, items, intern_table) {
       const n = numeric_value(items[i]);
       if (n !== null) {
         total += n;
-        if (typeof n === "number" && !Number.isInteger(n)) sawFloat = true;
+        if (is_float_term(items[i]) || !Number.isInteger(n)) sawFloat = true;
       }
     }
     if (sawFloat) return V.Float(total);
@@ -1331,12 +1337,13 @@ aggregate_result = function (kind, items, intern_table) {
       const n = numeric_value(items[i]);
       if (n !== null && (bestN === null
           || (kind === "min" && n < bestN)
-          || (kind === "max" && n > bestN))) {
+          || (kind === "max" && n > bestN)
+          || (n === bestN && is_float_term(items[i])))) {
         best = items[i];
         bestN = n;
       }
     }
-    return best || Runtime.list_from_terms([], intern_table);
+    return best;
   }
   if (kind === "set" || kind === "setof") {
     return Runtime.list_from_terms(
@@ -1525,7 +1532,7 @@ function finalize_aggregate(program, state, cp) {
   for (let i = 0; i < entries.length; i++) templates.push(entries[i].template);
   if (grouped && templates.length === 0) return Runtime.backtrack(state);
   const bag = aggregate_result(kind, templates, intern);
-  if (bind_or_compare(state, cp.bag_reg, bag, program) !== true) {
+  if (bag === null || bind_or_compare(state, cp.bag_reg, bag, program) !== true) {
     return Runtime.backtrack(state);
   }
   state.pc = cp.next_pc;
@@ -2976,7 +2983,7 @@ function builtin_findall_family(program, state, pred) {
   const items = [];
   for (let i = 0; i < rows.length; i++) items.push(rows[i].template);
   const bag = aggregate_result(kind, items, program.intern_table);
-  return bind_or_compare(state, 3, bag, program);
+  return bag !== null && bind_or_compare(state, 3, bag, program);
 }
 
 function builtin_between(program, state) {

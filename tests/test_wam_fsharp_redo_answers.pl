@@ -262,6 +262,92 @@ user:rd_index(V) :- user:rd_c(A), user:rd_q(3, B), V is 100 * A + B.
 user:rd_q(1, 10).
 user:rd_q(3, 20).
 user:rd_q(_, 30).
+user:rd(rd_index_miss).
+user:rd_index_miss(V) :- user:rd_c(A), user:rd_q(7, B), V is 100 * A + B.
+user:rd(rd_index_free).
+user:rd_index_free(V) :- user:rd_c(A), user:rd_q(_, B), V is 100 * A + B.
+user:rd(rd_index_fails).
+user:rd_index_fails(V) :- user:rd_c(A), user:rd_q(3, B), B > 20, V is 100 * A + B.
+user:rd(rd_index_rules).
+user:rd_index_rules(V) :- user:rd_c(A), user:rd_r(two, B), V is 100 * A + B.
+user:rd_r(one, B) :- user:rd_c(B).
+user:rd_r(two, B) :- user:rd_c(C), B is 10 * C.
+user:rd_r(three, B) :- user:rd_c(B).
+user:rd_r(_, B) :- user:rd_c(C), B is 20 * C.
+user:rd(rd_index_cut).
+user:rd_index_cut(V) :- user:rd_c(A), user:rd_rc2(two, B), V is 100 * A + B.
+user:rd_rc2(one, 1).
+user:rd_rc2(two, B) :- user:rd_c(B), B > 1, !.
+user:rd_rc2(_, 9).
+user:rd(rd_index_twice).
+user:rd_index_twice(V) :- user:rd_c(A), user:rd_q(A, B), user:rd_q(B, C), V is 1000 * A + 10 * B + C.
+% The same key in two clauses: every clause of the key, in order.
+user:rd(rd_index_repeat).
+user:rd_index_repeat(V) :- user:rd_c(A), user:rd_m(3, B), V is 100 * A + B.
+user:rd_m(1, 1).
+user:rd_m(3, 2).
+user:rd_m(3, 3).
+user:rd_m(_, 4).
+user:rd(rd_index_repeat_first).
+user:rd_index_repeat_first(V) :- user:rd_c(A), user:rd_mf(3, B), V is 100 * A + B.
+user:rd_mf(3, 1).
+user:rd_mf(1, 2).
+user:rd_mf(3, 3).
+user:rd_mf(_, 4).
+% A number and the atom of its digits are different keys.
+user:rd(rd_index_types).
+user:rd_index_types(V) :- user:rd_c(A), user:rd_ty(3, B), V is 100 * A + B.
+user:rd(rd_index_types_atom).
+user:rd_index_types_atom(V) :- user:rd_c(A), user:rd_ty('3', B), V is 100 * A + B.
+user:rd_ty('3', 1).
+user:rd_ty(3, 2).
+user:rd_ty('3', 3).
+user:rd_ty(_, 4).
+% Structures and lists as keys, alone and beside constants.
+user:rd(rd_index_structure).
+user:rd_index_structure(V) :- user:rd_c(A), user:rd_st(f(A), B), V is 100 * A + B.
+user:rd_st(g(X), X).
+user:rd_st(f(X), B) :- user:rd_c(C), B is X + C.
+user:rd_st(f(_, _), 9).
+user:rd_st(f(X), X).
+user:rd(rd_index_structure_first).
+user:rd_index_structure_first(V) :- user:rd_c(A), user:rd_st(g(A), B), V is 100 * A + B.
+user:rd(rd_index_structure_miss).
+user:rd_index_structure_miss(V) :-
+    user:rd_c(A), member(K, [h(1), f, f(1, 2, 3), f(1, 2)]), user:rd_st(K, B), V is 100 * A + B.
+% Constants, then a variable, then structures: the index has only the constants.
+user:rd(rd_index_prefix).
+user:rd_index_prefix(V) :-
+    user:rd_c(A), A < 3, member(K, [f(1), two, [1], one]), user:rd_pr(K, B), V is 100 * A + B.
+user:rd_pr(one, 1).
+user:rd_pr(two, 2).
+user:rd_pr(_, 3).
+user:rd_pr(f(_), 4).
+user:rd_pr(two, 5).
+user:rd(rd_index_structure_second).
+user:rd_index_structure_second(V) :- user:rd_c(A), user:rd_sa(A, f(A), B), V is 100 * A + B.
+user:rd_sa(_, g(X), X).
+user:rd_sa(_, f(X), X).
+user:rd_sa(_, f(X), B) :- user:rd_c(C), B is X + C.
+user:rd(rd_index_mixed).
+user:rd_index_mixed(V) :-
+    user:rd_c(A), A < 3, member(K, [f(1), [], [1], one, 2, '2', h]), user:rd_mx(K, B), V is 100 * A + B.
+user:rd_mx(one, 1).
+user:rd_mx([], 2).
+user:rd_mx(f(_), 3).
+user:rd_mx([_|_], 4).
+user:rd_mx(2, 5).
+user:rd_mx(one, 6).
+user:rd_mx([_], 7).
+user:rd_mx('2', 8).
+user:rd_mx(f(_), 9).
+user:rd(rd_index_last).
+user:rd_index_last(V) :- user:rd_c(A), user:rd_ck(20, 20), V is 10 * A.
+user:rd(rd_index_repeat_second).
+user:rd_index_repeat_second(V) :- user:rd_c(V), user:rd_ms(5, 5).
+user:rd_ms(_, 1).
+user:rd_ms(_, 5).
+user:rd_ms(5, 5).
 user:rd(rd_index_second).
 user:rd_index_second(V) :- user:rd_c(V), user:rd_g(V, 1).
 user:rd_g(X, 1) :- X > 1.
@@ -289,10 +375,6 @@ known_wrong(functions, rd_catch_recovery_fails, [1, 2, 3]).
 % the else-arm stays.
 known_wrong(interpreter, rd_condition, [in, out]).
 known_wrong(functions, rd_condition, [in, out]).
-% rd_index: the jump lands on a retry_me_else without a choice point of its own,
-% so it changes the caller's.
-known_wrong(interpreter, rd_index, [120]).
-known_wrong(functions, rd_index, [120]).
 % rd_negation, rd_negation_true, rd_negation_call: the commit of a negation cuts the clause.
 known_wrong(interpreter, rd_negation, [1, 1]).
 known_wrong(interpreter, rd_negation_true, []).

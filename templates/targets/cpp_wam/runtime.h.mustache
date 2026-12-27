@@ -463,9 +463,8 @@ struct AggregateFrame {
     // Inlined-path witness registers: stored as names because Y-regs
     // for free witnesses get allocated by put_variable INSIDE the
     // aggregate body, AFTER BeginAggregate fires. EndAggregate resolves
-    // them once into witness_cells on the first iteration, then reuses
-    // the cached cells for later iterations (the env frame keeps the
-    // same Y-reg shared_ptr across body retries).
+    // them into witness_cells at each solution: a put_variable after a
+    // choice point in the body makes a new cell each time.
     std::vector<std::string> witness_regs;
 };
 

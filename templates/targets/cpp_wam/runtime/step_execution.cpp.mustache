@@ -908,12 +908,12 @@ bool WamState::step(const Instruction& instr) {
             // trail-driven mutations don't alter what we collected).
             CellPtr v = get_cell(instr.a);
             f.acc.push_back(deep_copy(*this, *v));
-            // For bagof/setof on the inlined path: resolve witness regs
-            // lazily on the first iteration (they get allocated inside
-            // the aggregate body, after BeginAggregate fired). The env
-            // frame keeps the same Y-reg shared_ptrs across body retries,
-            // so a single resolution is reusable for all later snapshots.
-            if (f.witness_cells.empty() && !f.witness_regs.empty()) {
+            // For bagof/setof on the inlined path: resolve the witness regs
+            // at each solution. They get allocated inside the aggregate
+            // body, and a put_variable after a choice point in it makes a
+            // new cell for each solution.
+            if (!f.witness_regs.empty()) {
+                f.witness_cells.clear();
                 for (auto& rname : f.witness_regs) {
                     CellPtr wc = get_cell(rname);
                     if (wc) f.witness_cells.push_back(wc);
@@ -1230,16 +1230,21 @@ static Value finalize_aggregate(const std::string& kind, const std::vector<Value
         return Value::Integer(sum_i);
     }
     if (kind == "min" || kind == "max") {
-        if (acc.empty()) return Value::Atom("[]");
-        const Value* best = &acc[0];
-        for (std::size_t k = 1; k < acc.size(); ++k) {
-            if (!is_num(acc[k])) return Value{};
-            if (kind == "min" ? (as_d(acc[k]) < as_d(*best))
-                              : (as_d(acc[k]) > as_d(*best))) {
-                best = &acc[k];
+        // The number itself: an integer stays one, and two of them compare
+        // exactly. Of an equal integer and float it is the float.
+        auto less = [&](const Value& a, const Value& b) {
+            if (a.tag == Value::Tag::Integer && b.tag == Value::Tag::Integer) return a.i < b.i;
+            return as_d(a) < as_d(b);
+        };
+        const Value* best = nullptr;  // no answer to pick: fails
+        for (const Value& v : acc) {
+            if (!is_num(v)) return Value{};
+            if (!best || (kind == "min" ? less(v, *best) : less(*best, v))
+                || (v.tag == Value::Tag::Float && !less(v, *best) && !less(*best, v))) {
+                best = &v;
             }
         }
-        return *best;
+        return best ? *best : Value{};
     }
     // "collect" (findall), bagof/setof, and aggregate_all bag/set all
     // build a list. bagof/setof fail on empty; findall and

@@ -5769,8 +5769,8 @@ pass1_parse_predicates([PredInd|Rest], Options, StartPC,
     ;   PredInd = Pred/Arity
     ),
     (   catch(
-            wam_target:compile_predicate_to_wam(PredInd, Options, WamCode0),
-            _, fail)
+            wam_target:compile_predicate_to_wam(PredInd, [called_aggregates([])|Options], WamCode0),
+            Error, wam_target:rethrow_unsupported_aggregate(Error))
     ->  % WAT has no try/retry/trust: multi-clause switch keys fall
         % through to the try_me_else chain instead.
         wam_target:wam_drop_switch_dispatch(WamCode0, WamCode),
@@ -6606,7 +6606,7 @@ wat_generate_lowered(PredData, Options, Functions, Pairs) :-
     ;   findall(Code-Pair,
             ( member(pred_data(Pred/Arity, _, _, _, _), PredData),
               wat_mode_allows_lowering(Mode, Pred/Arity),
-              catch(wam_target:compile_predicate_to_wam(Pred/Arity, Options, WamCode0), _, fail),
+              catch(wam_target:compile_predicate_to_wam(Pred/Arity, [called_aggregates([])|Options], WamCode0), _, fail),
               wam_target:wam_drop_switch_dispatch(WamCode0, WamCode),
               wam_wat_lowerable(Pred/Arity, WamCode, _Reason),
               lower_predicate_to_wat(Pred/Arity, WamCode, Options, lowered(_Key, FuncName, Code)),

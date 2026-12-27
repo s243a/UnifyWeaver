@@ -31,12 +31,18 @@ REPO = HERE.parents[1]
 sys.path[:0] = [str(HERE), str(REPO / "src"), str(REPO / "benchmarks" / "ptx_findall_trace")]
 
 import categories as C  # noqa: E402
+import descendants as D  # noqa: E402
 import findall_trace as T  # noqa: E402
 from unifyweaver.targets.wam_circuit_py import ptx_rows as R  # noqa: E402
 
 # Each pair gives the same answers: with a list, and without or as one join.
 PREDS = ("closest/3", "closest_agg/3", "related/3", "related_facts/3",
          "near/4", "near_join/4", "near3/8")
+# Timed together. With --by descendants, each control beside descendants.pl's form.
+GROUPS = {"children": (("closest/3", "closest_agg/3"), ("related/3", "related_facts/3"),
+                       ("near/4", "near_join/4"), ("near3/8",)),
+          "descendants": (("closest/3", "closest_span/3"), ("near/4", "near_span/4"),
+                          ("near3/8", "near3_span/8"))}
 VARIANTS = ("real", "shuffled", "even")
 
 
@@ -79,6 +85,7 @@ def picked_rows(g: C.Graph, ref: C.Reference, pred: str, extra: int = 24) -> Lis
              lambda x: x not in g.up, lambda x: x in g.up and x not in size, tied]
     tests += [lambda x, w=w: size.get(x) == w
               for w in (2, ref.cap - 1, ref.cap, ref.cap + 1, max(size.values(), default=0))]
+    tests += ref.edges()
     picks = [next((x for x in xs if t(x)), None) for t in tests]
     picks = list(dict.fromkeys(x for x in picks if x)) + random.Random(1).sample(xs, min(extra, g.n))
     if not pred.startswith("related"):
@@ -157,7 +164,8 @@ def graphs(args):
     for data in args.data.split(","):
         g = C.load(data)
         for v in args.variants.split(","):
-            yield data, v, variant(g, v, args.cap)
+            h = variant(g, v, args.cap)
+            yield data, v, D.with_spans(h) if args.by == "descendants" else h
 
 
 # --------------------------------------------------------------------------
@@ -165,7 +173,7 @@ def graphs(args):
 # --------------------------------------------------------------------------
 def parity(g: C.Graph, cap: int, p: str, sim_budget: float) -> Dict[str, Any]:
     """Sizes of ``p``'s kernel, and its picked rows on the oracle and simulator."""
-    ref, low = C.Reference(g, cap), lower(g, cap, [p])
+    ref, low = g.reference(cap), lower(g, cap, [p])
     rec = {k: x for k, x in low[p].items() if k not in ("export", "rp")}
     if "rp" in low[p]:
         rows = picked_rows(g, ref, p)
@@ -183,8 +191,9 @@ def check_stage(args) -> bool:
         head = {"data": data, "variant": v, "cap": args.cap}
         emit({"kind": "graph", **head, "categories": g.n,
               "links": len(g.links), "max_parents": g.max_parents, "max_children": g.max_children,
-              "coverage": C.coverage(g, args.cap), "quality": C.quality(g, args.cap)}, args.out)
-        ref = C.Reference(g, args.cap)
+              "coverage": C.coverage(g, args.cap),
+              **({"quality": C.quality(g, args.cap)} if args.by == "children" else {})}, args.out)
+        ref = g.reference(args.cap)
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
             recs = list(pool.map(lambda p: parity(g, args.cap, p, args.sim_budget), preds))
         for p, rec in zip(preds, recs):                # plain SWI is timed, so one at a time
@@ -246,7 +255,7 @@ def gpu_job(g: C.Graph, cap: int, exports: Dict[str, Any], sizes: Sequence[int],
     """The child's work: predicates that take the same rows. ``every`` is the
     picked rows, unknown IDs included, and every category (or a pair for each);
     ``raw`` is the simulator's buffers for the picked ones."""
-    ref, first = C.Reference(g, cap), next(iter(exports))
+    ref, first = g.reference(cap), next(iter(exports))
     picked = [r for r in picked_rows(g, ref, first) if all(isinstance(x, int) for x in r)]
     every = picked + rows_for(g, first, None)
     return {"exports": exports, "every": every,
@@ -302,8 +311,7 @@ def gpu_stage(args) -> bool:
     fine, at = True, commit()
     for data, v, g in graphs(args):
         low = lower(g, args.cap, args.preds.split(","))
-        for group in (("closest/3", "closest_agg/3"), ("related/3", "related_facts/3"),
-                      ("near/4", "near_join/4"), ("near3/8",)):
+        for group in GROUPS[args.by]:
             group = [p for p in group if p in args.preds.split(",")]
             for p in [p for p in group if "refused" in low[p]]:
                 emit({"kind": "refused", "data": data, "variant": v, "pred": p, **low[p]}, args.out)
@@ -400,19 +408,23 @@ def child(path: str, dry_run: bool = False) -> int:
 # --------------------------------------------------------------------------
 def show(args) -> bool:
     g = C.load(args.data.split(",")[0])
+    g = D.with_spans(g) if args.by == "descendants" else g
     ids = {name: i for i, name in enumerate(g.names, 1)}
     known = [n for n in args.names if n in ids]
     for n in set(args.names) - set(known):
         print(f"{n}: not in {g.name}")
     if known:
-        ref = C.Reference(g, args.cap)
-        near3 = swi_all(g, args.cap, "near3/8", [[ids[n]] for n in known])["answers"]
+        ref, pred = g.reference(args.cap), "near3/8"
+        if args.by == "descendants":
+            ref, pred = ref.by_span, "near3_span/8"
+        near3 = swi_all(g, args.cap, pred, [[ids[n]] for n in known])["answers"]
         for n, (code, *flat) in zip(known, near3):
             if code == C.NONE:
                 print(f"{n}: no parent with another child")
                 continue
             p, w = ref.closest(ids[n], 2)
-            print(f"{n}: closest shared parent {g.names[p - 1]} ({w} children)"
+            print(f"{n}: closest shared parent {g.names[p - 1]} ({w} children"
+                  + (f", {g.span[p]:,} descendants)" if args.by == "descendants" else ")")
                   + (", over the cap: not searched" if code == C.TOO_WIDE else ""))
             for y, s in zip(flat[::2], flat[1::2]):
                 if y:
@@ -458,7 +470,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("names", nargs="*", help="show: categories; report: JSON-lines files")
     ap.add_argument("--data", default="wide_enwiki", help="folders of data/benchmark, comma-separated")
     ap.add_argument("--variants", default=",".join(VARIANTS))
-    ap.add_argument("--preds", default=",".join(PREDS))
+    ap.add_argument("--by", choices=tuple(GROUPS), default="children",
+                    help="what makes a parent close; descendants adds the predicates of descendants.pl")
+    ap.add_argument("--preds", help="comma-separated; default: all")
     ap.add_argument("--cap", type=int, default=32, help="most children of a parent whose children are searched")
     ap.add_argument("--R", type=lambda s: [int(x) for x in s.split(",")], default=[1024, 16384, 262144])
     ap.add_argument("--warmups", type=int, default=5)
@@ -469,6 +483,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--jobs", type=int, default=4, help="check: predicates at a time")
     ap.add_argument("--out", help="append JSON lines here")
     args = ap.parse_args(argv)
+    args.preds = args.preds or ",".join(p for group in GROUPS[args.by] for p in group)
     if args.stage == "report":
         return 0 if report(args.names) else 1
     return 0 if {"show": show, "check": check_stage, "gpu": gpu_stage}[args.stage](args) else 1

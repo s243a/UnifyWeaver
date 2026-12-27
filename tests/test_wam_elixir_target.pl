@@ -2545,13 +2545,13 @@ test_findall_substrate_emits_finalise_aggregate :-
         % All aggregator atoms emitted by compile_aggregate_all/5 must
         % be handled — see wam_target.pl:712 for the alphabet.
         sub_string(S, _, _, _, ':collect, :findall, :aggregate_all, :bag'),
-        sub_string(S, _, _, _, ':set -> Enum.uniq'),
+        sub_string(S, _, _, _, ':set -> accum_rev |> Enum.sort(&standard_term_compare/2) |> Enum.uniq()'),
         sub_string(S, _, _, _, ':sum -> Enum.sum'),
         sub_string(S, _, _, _, ':count -> length'),
         % :max / :min throw {:fail, state} on empty accumulator
         % (canonical Prolog semantics — no identity exists).
-        sub_string(S, _, _, _, 'if accum_rev == [], do: throw({:fail, state}), else: Enum.max(accum_rev)'),
-        sub_string(S, _, _, _, 'if accum_rev == [], do: throw({:fail, state}), else: Enum.min(accum_rev)'),
+        sub_string(S, _, _, _, 'if accum_rev == [], do: throw({:fail, state}), else: best_number(accum_rev, &>/2)'),
+        sub_string(S, _, _, _, 'if accum_rev == [], do: throw({:fail, state}), else: best_number(accum_rev, &</2)'),
         % Must bind the result into agg_result_reg, restore from
         % snapshot, and tail-call the restored state.cp (no
         % separate :agg_return_cp — see push_aggregate_frame test).

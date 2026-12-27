@@ -1,0 +1,206 @@
+Please judge 176 pairs of short sentences. Use only your own reading. Don't search the web, open any repository or run code.
+
+# How to answer a pair
+
+You get two short sentences. Forward: if sentence 1 is true, is sentence 2 true? Backward: if sentence 2 is true, is sentence 1 true? Answer each with one word.
+
+- `yes`: it must be true.
+- `no`: it can't be true.
+- `open`: it could be either. The first doesn't settle it.
+- `depends`: the sentence that is taken as true, or the other one, has two readings, and they give different answers.
+
+Rules for reading:
+
+1. The same words name the same people, animals and things in both sentences. A name and a description may be two people.
+2. Without a day, both sentences are about one occasion, the same in both. If just one of them names a day, "chased" only says that it happened at some time, so "chased on Monday" settles it. "Did not chase" is about one unnamed occasion, so it says nothing about Monday. "Never" covers every day.
+3. More than one thing can happen on an occasion. The dog and the cat can each chase the other, so swapped roles are `open`, unless both can't be true.
+4. Judge what the sentence claims, not what is likely or hinted at. What somebody said, thought or wanted may be false or may not have happened. What somebody knew, or did not know, is taken as fact.
+5. "Did not chase because ..." has two readings: no chase, for that reason, or a chase, but for another reason.
+6. Past "before ..." and "after ..." clauses are taken as things that happened.
+
+# How to reply
+
+Reply with one CSV block and nothing else: a header line, then one line for each pair, in order.
+
+n,forward,backward
+
+"forward" is the answer for "if sentence 1 is true, is sentence 2 true?" and "backward" is the reverse. Use only yes, no, open or depends. Don't add notes, and don't repeat or explain any sentence, because the person who built the program being tested must not see them.
+
+# The pairs
+
+1. The landlord was not called by the tenant on Monday. | The tenant did not call the landlord on Monday.
+2. The uncle was tickled by the nephew. | The nephew tickled the uncle.
+3. The detective correctly suspected that the butler hid the key. | The key was not hidden by the butler.
+4. The judge believed that the tailor burned the coat. | The judge wrongly believed that the tailor burned the coat.
+5. The mayor announced that the council closed the bridge. | The council closed the bridge.
+6. The tower was climbed by Lena. | The teacher wrote that Lena did not climb the tower.
+7. The pilot realized that the mechanic dropped the wrench. | The pilot did not realize that the mechanic dropped the wrench.
+8. Dora planned to rent the boat. | Dora did not plan to rent the boat.
+9. Boris claimed that the monkey stole the purse. | Boris claimed that the purse was stolen.
+10. Karl did not forget that the lawyer thanked the bishop. | The bishop was not thanked.
+11. The soup was salted by the cook. | The cook forgot to salt the soup.
+12. The thief opened the safe. | The thief tried to open the safe with a hammer.
+13. The duke supposedly caught the falcon. | The duke caught the falcon.
+14. The ferry might have hit the rock in the fog. | The rock might have been hit by the ferry in the fog.
+15. Felix managed to lift the anvil in the yard. | Felix managed to lift the anvil.
+16. The apples were not picked. | Emma was not aware that the neighbor picked the apples.
+17. The shepherd rang the bell. | If the shepherd rang the bell, the goats entered the barn.
+18. The brown horse beat the grey horse in the race. | The grey horse beat the brown horse in the race.
+19. All the tourists did not board the bus. | All the tourists boarded the bus.
+20. Greta locked the gate to annoy the hunter. | Greta did not lock the gate to annoy the hunter.
+21. Omar cleaned the oven. | Neither Omar nor Bella cleaned the oven.
+22. Greta annoyed the hunter. | Greta did not lock the gate to annoy the hunter.
+23. The oven was not cleaned. | Neither Omar nor Bella cleaned the oven.
+24. Victor regretted not selling the violin. | Victor regretted selling the violin.
+25. The anvil was not lifted. | Felix managed to lift the anvil in the yard.
+26. The owner noticed that the clerk swept the shop. | The clerk swept the shop.
+27. The river rose quickly. | Although the river rose quickly, the miller moved the wagon.
+28. Neither Omar nor Bella cleaned the oven. | Bella did not clean the oven.
+29. The match was stopped. | The umpire did not stop the match because the crowd shouted.
+30. The duke supposedly caught the falcon. | The falcon was supposedly caught by the duke.
+31. The statue was washed in the courtyard. | The statue was washed by the intern in the courtyard.
+32. The umpire did not stop the match because the crowd shouted. | The umpire stopped the match because the crowd shouted.
+33. Marta knew that the plumber broke the sink. | Marta did not know that the plumber broke the sink.
+34. Nina hoped that the postman delivered the parcel. | Somebody hoped that the postman delivered the parcel.
+35. Rosa was told that the sailor mended the net. | The captain told Rosa that the sailor mended the net.
+36. The landlord did not call the tenant on Monday. | The tenant did not call the landlord on Monday.
+37. The thief tried to open the safe with a hammer. | The safe was not opened.
+38. Unless the mason came, the roof was not repaired. | The roof was repaired.
+39. The intern washed the statue. | The statue was washed by the intern in the courtyard.
+40. The plumber broke the sink. | Marta knew that the plumber broke the sink.
+41. The clerk noticed that the owner swept the shop. | The owner noticed that the clerk swept the shop.
+42. Otto did not doubt that the goose bit the farmer. | Otto doubted that the goose bit the farmer.
+43. Victor regretted selling the violin. | Victor did not sell the violin.
+44. Otto doubted that the goose bit the farmer. | The farmer was bitten by the goose.
+45. The intern washed the statue in the courtyard. | The statue was washed by the intern in the courtyard.
+46. The judge wrongly believed that the tailor burned the coat. | The coat was not burned.
+47. Otto doubted that the goose bit the farmer. | The farmer bit the goose.
+48. The cow was milked. | The farmhand milked the cow after the old rooster crowed.
+49. The general ordered the cadet to dig the trench. | The cadet dug the trench.
+50. The apples were picked. | Emma was not aware that the neighbor picked the apples.
+51. Edgar solved the puzzle without cheating. | Edgar did not cheat.
+52. It was false that the baron did not forge the will. | It was true that the baron forged the will.
+53. Greta did not lock the gate to annoy the hunter. | Greta locked the gate.
+54. The cadet did not dig the trench. | The general ordered the cadet to dig the trench.
+55. If the shepherd rang the bell, the goats entered the barn. | The shepherd rang the bell, but the goats did not enter the barn.
+56. The soup was not salted. | The cook forgot to salt the soup.
+57. The captain told Rosa that the sailor mended the net. | The captain told Rosa that the net was mended.
+58. The teacher wrote that the tower was not climbed by Lena. | The teacher wrote that Lena did not climb the tower.
+59. Felix did not manage to lift the anvil in the yard. | Felix managed to lift the anvil in the yard.
+60. The pilot did not realize that the mechanic dropped the wrench. | The wrench was dropped by the pilot.
+61. Somebody failed to sign the form. | The witness did not fail to sign the form.
+62. The baron forged the will. | It was false that the baron did not forge the will.
+63. Edgar solved the puzzle without cheating. | Edgar solved the puzzle.
+64. Boris did not claim that the monkey stole the purse. | Boris claimed that the monkey stole the purse.
+65. The ferry might have hit the rock. | The ferry might have hit the rock in the fog.
+66. Simon did not invite the twins because the aunt complained. | The twins were invited by Simon.
+67. If the goats entered the barn, the shepherd rang the bell. | If the shepherd rang the bell, the goats entered the barn.
+68. Marta knew that the plumber broke the sink. | The plumber did not break the sink.
+69. Unless the mason came, the roof was not repaired. | The mason did not come, but the roof was repaired.
+70. Felix managed to lift the anvil in the yard. | Felix lifted the anvil.
+71. Ivan rode the pony on Friday. | Ivan never rode the pony.
+72. Supposedly, the duke caught the falcon. | The duke supposedly caught the falcon.
+73. The tenant did not call the landlord on Monday. | The tenant called the landlord.
+74. The shop was not swept. | The owner noticed that the clerk swept the shop.
+75. The river rose quickly, but the miller did not move the wagon. | Although the river rose quickly, the miller moved the wagon.
+76. The farmhand milked the cow after the old rooster crowed. | The farmhand did not milk the cow.
+77. Dora did not rent the boat. | Dora planned to rent the boat.
+78. The widow was not surprised that the gardener greeted the priest. | The priest was greeted.
+79. The goose did not bite the farmer. | Otto doubted that the goose bit the farmer.
+80. The tenant called the landlord on Monday. | The tenant did not call the landlord on Monday.
+81. The lawyer thanked the bishop. | Karl did not forget that the lawyer thanked the bishop.
+82. Agnes lit the lantern but not the stove. | Agnes lit the stove but not the lantern.
+83. The nephew tickled the uncle. | The nephew did not tickle the uncle.
+84. Neither Omar nor Bella cleaned the oven. | The oven was cleaned.
+85. Not all the tourists boarded the bus. | All the tourists did not board the bus.
+86. The parrot was not fed. | Nobody fed the parrot.
+87. The old rooster crowed. | The farmhand milked the cow after the old rooster crowed.
+88. The boat was rented by Dora. | Dora planned to rent the boat.
+89. The pilot did not realize that the mechanic dropped the wrench. | The mechanic dropped the wrench.
+90. The widow was not surprised that the gardener greeted the priest. | The priest was not greeted by the gardener.
+91. Agnes lit the stove but not the lantern. | Agnes did not light the lantern.
+92. The umpire did not stop the match because the crowd shouted. | The umpire stopped the match.
+93. All the tourists did not board the bus. | Some of the tourists boarded the bus.
+94. The owner noticed that the shop was swept. | The owner noticed that the clerk swept the shop.
+95. Simon did not invite the twins because the aunt complained. | Simon did not invite the twins.
+96. The scout did not reach the cabin. | The hiker and the scout failed to reach the cabin.
+97. The cook forgot to salt the soup. | The soup was not salted by the cook.
+98. The coach insulted the janitor. | The principal found out that the janitor insulted the coach.
+99. The gardener greeted the priest. | The widow was not surprised that the gardener greeted the priest.
+100. The witness signed the form. | The witness did not fail to sign the form.
+101. The bishop thanked the lawyer. | Karl did not forget that the lawyer thanked the bishop.
+102. The mechanic did not drop the wrench. | The pilot did not realize that the mechanic dropped the wrench.
+103. Ines wanted the soldier to shave the barber. | Ines wanted the barber to shave the soldier.
+104. The thief tried to open the safe with a hammer. | The thief tried to open the safe.
+105. The judge wrongly believed that the tailor burned the coat. | The tailor burned the coat.
+106. The tailor did not burn the coat. | The judge wrongly believed that the tailor burned the coat.
+107. The principal found out that the janitor insulted the coach. | The janitor insulted the coach.
+108. Marta knew that the plumber broke the sink. | Somebody broke the sink.
+109. Emma was not aware that the neighbor picked the apples. | The apples were picked by the neighbor.
+110. The net was not mended by the sailor. | The captain told Rosa that the sailor mended the net.
+111. Boris claimed that the monkey stole the purse. | The monkey stole the purse.
+112. Victor regretted selling the violin. | Victor sold the violin.
+113. The ferry might have hit the rock in the fog. | Something hit the rock in the fog.
+114. The umpire did not stop the match. | The umpire did not stop the match because the crowd shouted.
+115. The teacher did not write that Lena did not climb the tower. | The teacher wrote that Lena did not climb the tower.
+116. Nina hoped that the postman delivered the parcel. | Nina hoped that the parcel was delivered by the postman.
+117. Lena did not climb the tower. | The teacher wrote that Lena did not climb the tower.
+118. The council announced that the mayor closed the bridge. | The mayor announced that the council closed the bridge.
+119. Ivan never rode the pony. | The pony was never ridden.
+120. The pony was never ridden by Ivan. | Ivan never rode the pony.
+121. The thief did not try to open the safe with a hammer. | The thief tried to open the safe with a hammer.
+122. The cadet was ordered to dig the trench. | The general ordered the cadet to dig the trench.
+123. The barber shaved the soldier. | Ines wanted the barber to shave the soldier.
+124. Unless the mason came, the roof was not repaired. | Unless the mason came, nobody repaired the roof.
+125. The principal found out that the coach was insulted. | The principal found out that the janitor insulted the coach.
+126. The captain told Rosa that the sailor mended the net. | The sailor mended the net.
+127. Although the river rose quickly, the miller moved the wagon. | The miller moved the wagon.
+128. The butler hid the key. | The detective correctly suspected that the butler hid the key.
+129. The statue was washed by the intern in the courtyard. | The intern did not wash the statue.
+130. If the shepherd rang the bell, the goats entered the barn. | If the shepherd rang the bell, the barn was entered by the goats.
+131. The ferry might have hit the rock in the fog. | The ferry hit the rock.
+132. The brown horse was beaten. | The grey horse beat the brown horse in the race.
+133. Somebody planned to rent the boat. | Dora planned to rent the boat.
+134. Boris claimed that the monkey stole the purse. | Boris claimed that the purse was stolen by the monkey.
+135. Somebody fed the parrot. | Nobody fed the parrot.
+136. The hiker and the scout failed to reach the cabin. | The cabin was reached by the hiker.
+137. Simon did not invite the twins because the aunt complained. | Simon invited the twins because the aunt complained.
+138. It was not true that nobody fed the parrot. | Nobody fed the parrot.
+139. The nephew tickled the uncle. | The uncle was tickled.
+140. The butler suspected that the detective hid the key. | The detective correctly suspected that the butler hid the key.
+141. The cadet was ordered by the general to dig the trench. | The general ordered the cadet to dig the trench.
+142. Nina hoped that the postman delivered the parcel. | The postman delivered the parcel.
+143. Emma was not aware that the neighbor picked the apples. | Emma was aware that the neighbor picked the apples.
+144. It was false that the baron did not forge the will. | The will was forged.
+145. Ivan never rode the pony. | Ivan did not ride the pony on Friday.
+146. The mayor announced that the council closed the bridge. | The mayor announced that the bridge was closed.
+147. The detective suspected that the butler hid the key. | The detective correctly suspected that the butler hid the key.
+148. The widow was not surprised that the gardener greeted the priest. | The widow was not surprised that the priest greeted the gardener.
+149. Greta did not lock the gate to annoy the hunter. | Greta did not lock the gate.
+150. The barber did not shave the soldier. | Ines wanted the barber to shave the soldier.
+151. The hiker and the scout failed to reach the cabin. | The hiker failed to reach the cabin.
+152. Unless the mason came, the roof was not repaired. | The mason did not come.
+153. The mayor announced that the council closed the bridge. | It was announced by the mayor that the council closed the bridge.
+154. The farmhand milked the cow after the old rooster crowed. | Somebody milked the cow before the old rooster crowed.
+155. Agnes lit the stove but not the lantern. | The stove was lit by Agnes.
+156. The form was signed. | The witness did not fail to sign the form.
+157. The falcon was not caught by the duke. | The duke supposedly caught the falcon.
+158. The witness did not fail to sign the form. | The form was not signed by the witness.
+159. Nina hoped that the postman delivered the parcel. | Nina did not hope that the postman delivered the parcel.
+160. The cook forgot to salt the soup. | The cook did not salt the soup.
+161. The river did not rise. | Although the river rose quickly, the miller moved the wagon.
+162. Edgar solved the puzzle without cheating. | Edgar solved the puzzle and did not cheat.
+163. The grey horse beat the brown horse in the race. | The brown horse was beaten by the grey horse in the race.
+164. Ines wanted the barber to shave the soldier. | Ines did not want the barber to shave the soldier.
+165. Simon did not invite the twins because the aunt complained. | Simon invited the twins.
+166. It was false that the baron did not forge the will. | The will was not forged by the baron.
+167. The coach was not insulted by the janitor. | The principal found out that the janitor insulted the coach.
+168. Agnes lit the stove but not the lantern. | The stove was lit, but the lantern was not.
+169. All the tourists did not board the bus. | None of the tourists boarded the bus.
+170. The grey horse beat the brown horse in the race. | The grey horse was not beaten by the brown horse in the race.
+171. Edgar solved the puzzle by cheating. | Edgar solved the puzzle without cheating.
+172. The hiker and the scout failed to reach the cabin. | Somebody reached the cabin.
+173. The bishop was thanked. | Karl did not forget that the lawyer thanked the bishop.
+174. The nephew tickled the uncle. | The uncle tickled the nephew.
+175. The violin was sold by Victor. | Victor regretted selling the violin.
+176. Nobody was fed by the parrot. | Nobody fed the parrot.

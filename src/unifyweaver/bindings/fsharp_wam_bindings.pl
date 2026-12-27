@@ -359,7 +359,13 @@ type WamContext =
 
 fsharp_wam_instruction_type :-
     writeln(
-"type Instruction =
+"/// The constants of a switch and the PC of the clause for each, sorted for
+/// binary search.  A number and the atom of its digits are different keys.
+type ConstIndex =
+    { CiAtoms:    (string * int) array
+      CiIntegers: (int * int) array }
+
+type Instruction =
     // Head unification
     | GetConstant    of c: Value * ai: int
     | GetVariable    of xn: int  * ai: int
@@ -418,17 +424,17 @@ fsharp_wam_instruction_type :-
     | ParTrustMe
     // Indexing
     | SwitchOnConstant   of table: Map<Value, string>
-    | SwitchOnConstantPc of table: (string * int) array  // sorted by key, binary search
+    | SwitchOnConstantPc of table: ConstIndex
     // Type-based indexing: dispatch on A1''s type.  Atomic A1 hits
     // constTable; Str (F, args) builds the F-slash-N key and hits
     // structTable; list-shaped A1 jumps to listLabel/listPc.  Every
     // miss falls through to PC+1 (the linear try_me_else chain).
     // Label form is emitted by the WAM text translator; resolveCallInstrs
     // rewrites to the PC form at load time.
-    | SwitchOnTerm   of constTable: (string * string) array
+    | SwitchOnTerm   of constTable: Map<Value, string>
                        * structTable: (string * string) array
                        * listLabel: string
-    | SwitchOnTermPc of constTable: (string * int) array
+    | SwitchOnTermPc of constTable: ConstIndex
                        * structTable: (string * int) array
                        * listPc: int
     // Builtins
@@ -882,6 +888,9 @@ let rec evalArith (bindings: Map<int, Value>) (v: Value) : float option =
         | _ -> None
     | _ -> None
 
+let intKeyOrder =
+    System.Collections.Generic.Comparer<int * int>.Create(fun (a, _) (b, _) -> compare a b)
+
 /// Binary search on a sorted (string * int) array. Returns Some pc or None.
 let binarySearchStr (arr: (string * int) array) (key: string) : int option =
     let mutable lo = 0
@@ -894,6 +903,30 @@ let binarySearchStr (arr: (string * int) array) (key: string) : int option =
         elif cmp < 0 then lo <- mid + 1
         else hi <- mid - 1
     if result >= 0 then Some (snd arr.[result]) else None
+
+/// The PC that a switch has for a value, if any.
+let constIndexPc (index: ConstIndex) (v: Value) : int option =
+    match v with
+    | Atom a     -> binarySearchStr index.CiAtoms a
+    | VList []   -> binarySearchStr index.CiAtoms \"[]\"
+    | Integer n  ->
+        let i = System.Array.BinarySearch(index.CiIntegers, (n, 0), intKeyOrder)
+        if i >= 0 then Some (snd index.CiIntegers.[i]) else None
+    | _ -> None
+
+/// The index of a switch.  A label without a PC (`default`: the first clause)
+/// has no entry, and the call goes on to the clause chain.
+let constIndex (labels: Map<string, int>) (table: Map<Value, string>) : ConstIndex =
+    let entries =
+        table |> Map.toArray
+              |> Array.choose (fun (v, label) ->
+                    Map.tryFind label labels |> Option.map (fun pc -> (v, pc)))
+    { CiAtoms =
+        entries |> Array.choose (function (Atom a, pc) -> Some (a, pc) | _ -> None)
+                |> Array.sortWith (fun (a, _) (b, _) -> System.String.CompareOrdinal(a, b))
+      CiIntegers =
+        entries |> Array.choose (function (Integer n, pc) -> Some (n, pc) | _ -> None)
+                |> Array.sortBy fst }
 
 /// Undo a single trail entry during backtrack.
 let undoBinding (bindings: Map<int, Value>) (e: TrailEntry) : Map<int, Value> =

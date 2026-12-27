@@ -955,30 +955,30 @@ test_haskell_infer_collect_maps_to_findall :-
     ).
 
 test_haskell_apply_aggregation_set_dedup :-
-    Test = 'WAM-Haskell: applyAggregation "set" uses nub for dedup',
+    Test = 'WAM-Haskell: applyAggregation "set" sorts and drops repeats',
     (   compile_wam_runtime_to_haskell([], [], Code),
         atom_string(Code, S),
-        sub_string(S, _, _, _, "applyAggregation \"set\" vals = VList (nub vals)")
+        sub_string(S, _, _, _, "applyAggregation tbl \"set\" vals = Just (VList (sortedSet (sortBy (standardOrder tbl) vals)))")
     ->  pass(Test)
-    ;   fail_test(Test, 'set dedup via nub missing')
+    ;   fail_test(Test, 'sorted set missing')
     ).
 
 test_haskell_apply_aggregation_bag :-
     Test = 'WAM-Haskell: applyAggregation "bag" returns VList vals',
     (   compile_wam_runtime_to_haskell([], [], Code),
         atom_string(Code, S),
-        sub_string(S, _, _, _, "applyAggregation \"bag\" vals = VList vals")
+        sub_string(S, _, _, _, "applyAggregation _ \"bag\" vals = Just (VList vals)")
     ->  pass(Test)
     ;   fail_test(Test, 'bag applyAggregation missing')
     ).
 
 test_haskell_nub_import :-
-    Test = 'WAM-Haskell: Data.List import includes nub',
+    Test = 'WAM-Haskell: Data.List import includes sortBy',
     (   compile_wam_runtime_to_haskell([], [], Code),
         atom_string(Code, S),
-        sub_string(S, _, _, _, "nub")
+        sub_string(S, _, _, _, "import Data.List (isPrefixOf, foldl', sortBy)")
     ->  pass(Test)
-    ;   fail_test(Test, 'nub not imported from Data.List')
+    ;   fail_test(Test, 'sortBy not imported from Data.List')
     ).
 
 test_wam_bag_template_compiles :-
