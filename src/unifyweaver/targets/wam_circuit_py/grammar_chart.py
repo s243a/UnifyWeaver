@@ -66,9 +66,39 @@ def _request(options: str, rules: Optional[str], **more: Any) -> Dict[str, Any]:
     return dict(more, options=options, **({} if rules is None else {"rules": rules}))
 
 
-def rules() -> List[str]:
-    """The grammar's rules, one text each."""
-    return _swipl("rules", {})["rules"]
+def grammar_id(made: Mapping[str, Any]) -> str:
+    """Which grammar an export or a reader's tables belong to: ``"full"``, or
+    the hash of its rules."""
+    return str((made.get("grammar") or {}).get("sha256", "full"))
+
+
+def _reading(command: str, export: Optional[Mapping[str, Any]], options: Optional[str],
+             rules: Optional[str], **more: Any) -> Dict[str, Any]:
+    """A command that gives meaning to a kernel's numbers. With ``export`` the
+    options default to the rules that this kernel leaves out, and options that
+    make another grammar are refused."""
+    if options is None:
+        left_out = ((export or {}).get("grammar") or {}).get("without", [])
+        options = f"[without([{', '.join(left_out)}])]" if left_out else "[]"
+    if export is not None:
+        more["read_with"] = grammar_id(export)
+    out = _swipl(command, _request(options, rules, **more))
+    if "refused" in out:
+        raise Refused(out["refused"])
+    return out
+
+
+def rules(options: str = "[]") -> List[str]:
+    """The grammar's rules, one text each. ``[without([passive])]`` leaves
+    rules out."""
+    return _swipl("rules", _request(options, None))["rules"]
+
+
+def rule_names(options: str = "[]") -> Tuple[List[str], List[str]]:
+    """What each clause of ``sentence//1`` and of ``unsupported//1`` is
+    called, in order. A refused construction may have several clauses."""
+    out = _swipl("rules", _request(options, None))
+    return out["patterns"], out["refusals"]
 
 
 def lower(options: str = "[]", rules: Optional[str] = None) -> Dict[str, Any]:
@@ -87,21 +117,34 @@ def encode(inputs: Sequence[str], options: str = "[]") -> List[Optional[List[int
 
 
 def compare(inputs: Sequence[str], answers: Sequence[Optional[List[List[int]]]],
-            options: str = "[]", rules: Optional[str] = None) -> Dict[str, Any]:
-    """Hold decoded answers against ``parse_sentence/3``, whole result terms."""
-    return _swipl("compare", _request(options, rules, inputs=list(inputs),
-                                      rows=[a or [] for a in answers]))
+            options: Optional[str] = None, rules: Optional[str] = None,
+            export: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """Hold decoded answers against ``parse_sentence/3``, whole result terms.
+
+    The numbers don't say which grammar they come from. Give the kernel's
+    ``export``, or use ``GrammarChart.compare``, and the grammar is checked.
+    Without it, ``options`` and ``rules`` must be the ones the kernel was made
+    with: patterns and refusals are numbered by clause, so another grammar
+    would misread them."""
+    return _reading("compare", export, options, rules, inputs=list(inputs),
+                    rows=[a or [] for a in answers])
 
 
 def show(inputs: Sequence[str], answers: Sequence[Optional[List[List[int]]]],
-         options: str = "[]", rules: Optional[str] = None) -> List[str]:
-    """The decoded results as text."""
-    return _swipl("show", _request(options, rules, inputs=list(inputs),
-                                   rows=[a or [] for a in answers]))["results"]
+         options: Optional[str] = None, rules: Optional[str] = None,
+         export: Optional[Mapping[str, Any]] = None) -> List[str]:
+    """The decoded results as text. ``export`` as in ``compare``."""
+    return _reading("show", export, options, rules, inputs=list(inputs),
+                    rows=[a or [] for a in answers])["results"]
 
 
 class GrammarChart:
-    """The kernel of one compiled chart."""
+    """The kernel of one compiled chart.
+
+    ``grammar`` is None for the full grammar. For any other it says which rules
+    are left out, what its patterns and refusals are called, and the hash of
+    its rules. Look at it before you rely on ``complete``: a smaller grammar
+    says so of sentences that the full one refuses."""
 
     def __init__(self, export: Optional[Mapping[str, Any]] = None, options: str = "[]",
                  rules: Optional[str] = None, **kw: Any) -> None:
@@ -110,7 +153,19 @@ class GrammarChart:
         self.max_rank = int(self.export["max_rank"])
         self.max_words = int(self.export["max_words"])
         self.names: List[str] = list(self.export["output_names"])
+        self.grammar: Optional[Mapping[str, Any]] = self.export.get("grammar")
         self._op = None
+
+    def compare(self, inputs: Sequence[str], answers: Sequence[Optional[List[List[int]]]],
+                options: Optional[str] = None, rules: Optional[str] = None) -> Dict[str, Any]:
+        """``compare`` with this kernel's own grammar. ``options`` are needed
+        only for what the export doesn't hold, such as ``extra_words``."""
+        return compare(inputs, answers, options, rules, self.export)
+
+    def show(self, inputs: Sequence[str], answers: Sequence[Optional[List[List[int]]]],
+             options: Optional[str] = None, rules: Optional[str] = None) -> List[str]:
+        """``show`` with this kernel's own grammar."""
+        return show(inputs, answers, options, rules, self.export)
 
     @property
     def ptx(self) -> str:

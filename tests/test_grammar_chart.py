@@ -17,6 +17,7 @@ held here:
 * parse numbers outside the range, words after the end, numbers that are no
   word, and lengths outside 0 to 16;
 * a changed rule, which must change the kernel and SWI's answers alike;
+* smaller grammars, with any one rule left out on both sides;
 * grammars that the chart would get wrong, which must be refused;
 * planted mistakes in the kernel, its answers and its launch;
 * the same instruction list as C (``c_rows``), and the text step as array
@@ -34,6 +35,7 @@ import contextlib
 import copy
 import io
 import json
+import multiprocessing
 import os
 import random
 import re
@@ -266,7 +268,7 @@ def compared(export, inputs, options):
     chart = G.GrammarChart(export)
     codes = G.encode(inputs, options)
     answers = chart.parse_all(codes)
-    out = G.compare(inputs, answers, options)
+    out = chart.compare(inputs, answers, options)
     out["facts_read"] = 0
     if torch is not None:
         from wam_circuit_py.grammar_facts import FactReader
@@ -279,6 +281,13 @@ def compared(export, inputs, options):
 
 def check_part(job):
     return compared(*job)
+
+
+def fresh_processes():
+    """A pool for ``check_part``, which uses PyTorch: a forked child would hang
+    once an earlier test has started PyTorch's threads in this process."""
+    return cf.ProcessPoolExecutor(min(4, os.cpu_count() or 1),
+                                  mp_context=multiprocessing.get_context("spawn"))
 
 
 def notices(job):
@@ -337,7 +346,7 @@ class GrammarChartTests(unittest.TestCase):
         each status came up."""
         export = export or (self.export if options == "[]" else G.lower(options))
         n = min(4, os.cpu_count() or 1)
-        with cf.ProcessPoolExecutor(n) as pool:
+        with fresh_processes() as pool:
             parts = list(pool.map(check_part, [(export, inputs[i::n], options) for i in range(n)]))
         wrong = [w for p in parts for w in p["wrong"]]
         self.assertEqual(wrong[:3], [])
@@ -594,8 +603,11 @@ class GrammarChartTests(unittest.TestCase):
         self.assertTrue(wrong_facts(chart, FactReader(self.export), inputs, codes, answers, rules=text)[0])
         # A tree that bounded_grammar.pl has no facts for.
         rules[at] = "sentence(slept(V, A)) --> np(A, _), verb(past, motion, V)."
+        text = "\n".join(rules)
         with self.assertRaisesRegex(Refused, "no_facts_for"):
-            FactReader(export, rules="\n".join(rules))
+            FactReader(G.lower(rules=text), rules=text)
+        with self.assertRaisesRegex(Refused, "grammar_of_the_kernel"):
+            FactReader(export, rules=text)
 
     @unittest.skipIf(torch is None, "needs torch")
     def test_every_entry_of_the_fact_tables_matters(self):
@@ -742,6 +754,118 @@ class GrammarChartTests(unittest.TestCase):
         self.assertEqual(answers[0][0][0], 0)                          # complete now
         self.assertEqual(self.chart.parse_all(G.encode(inputs[:1]))[0][0][2], 0)
         self.assertNotEqual(G.compare(inputs, answers)["wrong"], [])   # not G1's any more
+
+    # -- rules left out --------------------------------------------------
+    def test_every_smaller_grammar_against_swi(self):
+        """Each rule left out, on both sides: whole results and all facts."""
+        patterns, refusals = G.rule_names()
+        self.assertEqual((len(patterns), len(set(refusals))), (4, 11))
+        left_out = [[n] for n in [*patterns, *dict.fromkeys(refusals), "refusals"]]
+        left_out += [["passive", "motion", "refusals"], ["motion_purpose", "coordination"]]
+        inputs = self.random[::3] + self.cases["shapes"][::9] + [
+            G.quoted(s) for s in many_readings(20000)[::60]]
+        options = [f"[without([{', '.join(names)}])]" for names in left_out]
+        full = G.compare(inputs, self.chart.parse_all(G.encode(inputs)))["statuses"]
+        with cf.ThreadPoolExecutor(4) as pool:
+            exports = list(pool.map(G.lower, options))
+        with fresh_processes() as pool:
+            jobs = [(e, inputs, o) for e, o in zip(exports, options)]
+            for names, export, got in zip(left_out, exports, pool.map(check_part, jobs)):
+                self.assertEqual((names, got["wrong"][:2], got["same"]), (names, [], len(inputs)))
+                self.assertNotEqual(got["statuses"], full, names)       # these inputs show it
+                self.assertLess(len(export["case"]["ops"]), len(self.export["case"]["ops"]))
+
+    def test_leaving_nothing_out_is_the_same_kernel(self):
+        self.assertEqual(G.lower("[without([])]"), self.export)
+        self.assertEqual(G.lower("[without([passive, refusals])]"),
+                         G.lower("[without([refusals, passive, negation, passive])]"))
+
+    def test_names_that_cannot_be_left_out(self):
+        for options, said in (("[without([past])]", "grammar_rule_name"),
+                              ("[without([transitive, passive, motion, motion_purpose])]",
+                               "grammar_with_a_pattern")):
+            with self.assertRaisesRegex(Refused, said):
+                G.lower(options)
+        with self.assertRaisesRegex(Refused, "rules_or_without"):
+            G.lower("[without([passive])]", rules="\n".join(G.rules()))
+
+    def test_numbers_are_read_with_their_own_grammar(self):
+        """Patterns and refusals are numbered by clause, so without an early
+        one the later ones change their numbers."""
+        from wam_circuit_py import grammar_facts as F
+
+        self.assertNotIn("grammar", self.export)
+        self.assertIsNone(self.chart.grammar)
+        small = G.GrammarChart(options="[without([transitive, second_sentence])]")
+        patterns, refusals = G.rule_names()
+        self.assertEqual(small.grammar["without"], ["second_sentence", "transitive"])
+        self.assertEqual(small.grammar["patterns"], [p for p in patterns if p != "transitive"])
+        self.assertEqual(small.grammar["refusals"], [r for r in refusals if r != "second_sentence"])
+        self.assertEqual(G.lower("[without([refusals])]")["grammar"]["without"], sorted(set(refusals)))
+
+        texts = [G.quoted(t) for t in ("the dog was chased by the cat", "the cat did not chase the dog")]
+        codes = G.encode(texts)
+        answers, theirs = small.parse_all(codes), self.chart.parse_all(codes)
+        self.assertNotEqual(answers[1][0][4], theirs[1][0][4])      # negation has another number
+        chart = G.GrammarChart(json.loads(json.dumps(small.export)))    # only the export is left
+        self.assertEqual(chart.compare(texts, answers)["wrong"], [])
+        passive, negated = chart.show(texts, answers)
+        self.assertTrue(passive.startswith("result(complete,"))
+        self.assertTrue(negated.startswith("result(unsupported(negation),"))
+        self.assertEqual(self.chart.show(texts, theirs), [passive, negated])
+        # Read with another grammar and with nothing to check it against, a refusal gets a wrong name.
+        self.assertIn("unsupported(second_sentence)", G.show(texts[1:], answers[1:])[0])
+
+        for wrong in ("[]", "[without([transitive])]", "[without([transitive, negation])]"):
+            for read in (chart.show, chart.compare):
+                with self.assertRaisesRegex(Refused, "grammar_of_the_kernel"):
+                    read(texts, answers, wrong)
+            with self.assertRaisesRegex(Refused, "grammar_of_the_kernel"):
+                F.facts_of(texts, answers, wrong, export=chart.export)
+            if torch is not None:
+                with self.assertRaisesRegex(Refused, "grammar_of_the_kernel"):
+                    F.FactReader(chart.export, wrong)
+        with self.assertRaisesRegex(Refused, "grammar_of_the_kernel"):
+            self.chart.show(texts, theirs, "[without([transitive])]")
+        if torch is None:
+            return
+        reader, full = F.FactReader(chart.export), F.FactReader(self.export)
+        self.assertEqual((reader.grammar, full.grammar), (chart.grammar, None))
+        self.assertEqual(wrong_facts(chart, reader, texts, codes, answers, options=None,
+                                     want=F.facts_of(texts[:1], answers[:1], export=chart.export)), ([], 1))
+        tables = G._swipl("facts_tables", {"options": "[]"})
+        with self.assertRaisesRegex(Refused, "grammar_of_the_kernel"):
+            F.FactReader(chart.export, tables=tables)
+        with self.assertRaisesRegex(Refused, "grammar_of_the_reader"):
+            full.every_parse(chart, torch.tensor(chart.rows(codes)[1]))
+
+    def test_the_rule_report_names_each_kind_of_change(self):
+        sys.path.insert(0, str(ROOT / "examples" / "ptx_rows"))
+        import grammar_rule_report as R
+
+        code = dict(self.export["statuses"])
+        ok, cap, refused, none = (code[n] for n in (R.COMPLETE, R.TOO_MANY, "unsupported", "no_parse"))
+        #        status, position, trees, derivations, refusal
+        rows = [((ok, 0, 1, 1, 0), (ok, 0, 1, 1, 0), None),
+                ((none, 0, 0, 0, 0), (none, 0, 0, 0, 0), None),
+                ((refused, 0, 0, 0, 2), (refused, 0, 0, 0, 1), None),       # b, in both
+                ((ok, 0, 1, 1, 0), (none, 0, 0, 0, 0), "lost"),
+                ((ok, 0, 2, 2, 0), (ok, 0, 1, 1, 0), "reading missing"),
+                ((cap, 0, 17, 17, 0), (ok, 0, 9, 9, 0), "cut list hidden"),
+                ((refused, 0, 1, 1, 2), (ok, 0, 1, 1, 0), "newly complete"),
+                ((refused, 0, 1, 2, 2), (none, 0, 0, 0, 0), "other reason"),
+                ((refused, 0, 0, 0, 1), (refused, 0, 0, 0, 1), "other reason"),
+                ((none, 2, 0, 0, 0), (none, 3, 0, 0, 0), "other reason"),
+                ((ok, 0, 1, 2, 0), (ok, 0, 1, 1, 0), "counts only"),
+                ((cap, 0, 30, 30, 0), (cap, 0, 20, 20, 0), "counts only"),
+                ((refused, 0, 2, 2, 2), (refused, 0, 1, 1, 1), "counts only")]
+        full, some = (np.array([r[i] for r in rows]) for i in (0, 1))
+        found = R.changes(code, (["a", "b"], ["b"]), full, some)
+        for i, (_, _, kind) in enumerate(rows):
+            self.assertEqual([k for k in R.KINDS if found[k][i]], [kind] if kind else [], rows[i])
+        for more in ((ok, 0, 2, 2, 0), (ok, 0, 1, 2, 0)):           # a tree or a derivation too many
+            with self.assertRaises(R.C.Wrong):
+                R.changes(code, ([], []), full[:1], np.array([more]))
 
     def test_refused_grammars(self):
         rules = G.rules()
