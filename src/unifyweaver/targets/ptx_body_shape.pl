@@ -129,7 +129,7 @@ ptx_body_shape(PI, Program0, Report) :-
     ->  mode_head(PI, Mode, ModeHead),
         once(classify_pred(PI, Mode, det, Ctx, [], Pred)),
         top_verdict(Pred, Verdict, Det),
-        Pred = pred(_, _, _, _, Clauses, Obls0, Hints0, Callees0, work(Work, Items), _),
+        Pred = pred(_, _, _, _, Clauses, Obls0, Hints0, Callees0, work(Work, Items), OutLists),
         ( Items == true -> Slots = Work ; Slots = none ),
         sort(Obls0, Obls),
         sort(Hints0, Hints),
@@ -138,12 +138,13 @@ ptx_body_shape(PI, Program0, Report) :-
     ;   ModeHead = none,
         Verdict = refused(no_mode(PI), tier(none)),
         Det = none, Shapes = [], Clauses = [], Callees = [],
-        Obls = [], Hints = [], Slots = none
+        Obls = [], Hints = [], Slots = none, OutLists = []
     ),
     Report = report{predicate:PI, mode:ModeHead, verdict:Verdict,
                     determinism:Det, role:Role, shapes:Shapes,
                     clauses:Clauses, callees:Callees,
-                    obligations:Obls, hints:Hints, item_slots:Slots}.
+                    obligations:Obls, hints:Hints, item_slots:Slots,
+                    list_outputs:OutLists}.
 
 %% ptx_body_shape_file(+File, +Directives, +Name/Arity, -Report)
 %  Read File's clauses (without loading it) and add Directives, a list of
@@ -760,15 +761,15 @@ goal((C -> T), Env, Counts, Cx, St0, St, [if_then_else(LC, LT, LE)]) :- !,
 goal((_ ; _), _, _, _, _, _, _) :- !, refuse(disjunction).
 goal((\+ G), Env, Counts, Cx, St0, St, [negation(L)]) :- !,
     first_proof(G, Env, Counts, Cx, St0, SG, L),
-    St1 = St0.put(slots, St0.slots * SG.slots),
+    slots_after(St0, SG.slots, St1),
     merge_extras(SG, St1, St).
 goal(!, _, _, _, _, _, _) :- !, refuse(cut).
 goal(fail, _, _, _, St, St, [fail]) :- !.
 goal(false, _, _, _, St, St, [fail]) :- !.
 goal(once(G), Env, Counts, Cx, St0, St, L) :- !,
     first_proof(G, Env, Counts, Cx, St0, SG, L),
-    Slots is St0.slots * SG.slots,
-    merge_extras(SG, St0.put(_{slots:Slots, bound:SG.bound, maybe:SG.maybe, lists:SG.lists}), St).
+    slots_after(St0, SG.slots, St1),
+    merge_extras(SG, St1.put(_{bound:SG.bound, maybe:SG.maybe, lists:SG.lists}), St).
 goal(X is E, _, _, _, St0, St, [L]) :- !,
     arith_prims(E, St0, Ps),
     (   var(X), \+ is_bound(X, St0)
@@ -802,7 +803,7 @@ goal(aggregate_all(Spec, G, R), Env, Counts, _, St0, St, [aggregate(Op, slots(N)
     ->  add_bound([R], St0, St1)
     ;   St1 = St0
     ),
-    St2 = St1.put(slots, St1.slots * N),
+    slots_after(St1, N, St2),
     merge_extras(SG, St2, St).
 goal(findall(T, G, L), Env, Counts, Cx, St0, St, [findall(Kind, slots(N), Lab)]) :- !,
     (   var(L), \+ is_bound(L, St0) -> true ; refuse(findall_list_not_fresh) ),
@@ -816,7 +817,7 @@ goal(findall(T, G, L), Env, Counts, Cx, St0, St, [findall(Kind, slots(N), Lab)])
     ),
     N = SG.slots,
     add_list(L, Shape, N, St0, St1),
-    St2 = St1.put(slots, St1.slots * N),
+    slots_after(St1, N, St2),
     merge_extras(SG, St2, St).
 goal(G, env(_, _, Ctx, _), _, _, St0, St, [Label]) :-
     list_consumer(G, L, Label, Reads, Out),
@@ -854,7 +855,7 @@ goal(foldl(S, L, A0, A), Env, Counts, _, St0, St, [list_fold(slots(N), Labels)])
     list_built(L, foldl/4, St0, Shape, N),
     fold_step(S, Shape, A0, A, Env, Counts, St0, SS, Labels),
     add_bound(A, St0, St1),
-    St2 = St1.put(slots, St1.slots * N * SS.slots),
+    slots_after(St1, N * SS.slots, St2),
     merge_extras(SS.put(_{work:N * (1 + SS.work), self:N * SS.self}), St2, St).
 goal('$fold_step_shape'(T), _, _, _, _, _, _) :- !, refuse(fold_step_shape(T)).
 goal(G, _, _, _, _, _, _) :-
@@ -1193,6 +1194,14 @@ merge_extras(Sub, St0, St) :-
     St1 = St0.put(_{obls:O, hints:H, callees:C, rec:Rec, items:Items}),
     add_work(Sub.work, Sub.self, St1, St).
 
+% slots_after(+St0, +N, -St): a goal that has at most one answer has gone over N
+% slots for each proof before it. There may have been none, of an empty list
+% (§10.14): the proof is still there, and what follows it isn't free ([dot] on
+% #4668).
+slots_after(St0, N, St) :-
+    Slots is St0.slots * max(1, N),
+    St = St0.put(slots, Slots).
+
 % add_work(+N, +Calls, ...): N more slots, and Calls more calls of the
 % predicate itself, for each proof that reaches this goal.
 add_work(N, St0, St) :- add_work(N, 0, St0, St).
@@ -1224,7 +1233,8 @@ if_then_else(C, T, E, Env, Counts, Cx, St0, St, LC, LT, LE) :-
     max_size([ST.size, SE.size], BrSize),
     mul_size(St0.size, BrSize, Size),
     BrSlots is max(ST.slots, SE.slots),
-    Slots is St0.slots * SC.slots * BrSlots,
+    slots_after(St0, SC.slots, StC),
+    Slots is StC.slots * BrSlots,
     merge_extras(SC, St0, S1),
     merge_extras(ST, S1, S2),
     merge_extras(SE, S2, S3),

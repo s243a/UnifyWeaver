@@ -186,7 +186,8 @@ ptx_row_lower(PI, Program0, Facts, Options, Export) :-
     budget_option(Options1, Budget),
     ptx_shape_context(Program, Shape),
     Ctx0 = ctx{program:Program, shape:Shape, tables:Loaded0.tables, n:N, checked:Checked,
-               named:Named, options:Options1, id_inputs:IdPos, loop:none},
+               named:Named, options:Options1, id_inputs:IdPos, loop:none,
+               list_outputs:Report.list_outputs},
     findall(P, member((:- ptx_named(P)), Program), Named),
     catch(( Budget == none
           ->  loop_option(Options1, Loop),
@@ -602,7 +603,7 @@ compile_top(PI, ModeHead, Ctx, Export) :-
     sum_list(IConst, IBias),
     emit(_{op:affine, out:incomplete, bias:IBias, terms:ITerms}, St7a, St7b),
     loop_outputs(Ctx, St7b, St8, LoopExport),
-    foldl(top_output(Args, Env2, Ok), OutPos, []-St8, OutWires0-St9),
+    foldl(top_output(Args, Env2, Ctx.list_outputs, Ok), OutPos, []-St8, OutWires0-St9),
     reverse(OutWires0, OutWires1),
     append(OutWires1, OutWires),
     append(OutWires, [bad], KOut),
@@ -634,15 +635,21 @@ top_input(Args, IdPos, I, Env0-Ws-St0, Env-[W|Ws]-St) :-
 % A head output is one kernel output wire, or for a list output
 % (findall/3, note §10.4) its length then its padded elements; when they
 % are flat terms (§10.9), a block of M columns for each field in turn.
-top_output(Args, Env, Ok, I, Ws-St0, [Out|Ws]-St) :-
+% A list that is empty wherever the row gets to has the columns of the shape
+% it has in the program: what built the other ones may have stored them before
+% it turned out that no row gets past them (§10.14).
+top_output(Args, Env, Lists, Ok, I, Ws-St0, [Out|Ws]-St) :-
     nth1(I, Args, V),
     (   env_get(Env, V, X, _) -> true ; refuse(output_not_bound(I)) ),
-    (   X = list(C, Es, Shape, _)
-    ->  shape_size(Shape, NF),
-        (   Es = stored(Pos, M)                % its stores name position Pos
+    (   X = list(C, Es0, Shape0, _)
+    ->  (   Shape0 == empty, memberchk(I-list(Shape, _), Lists) -> true ; Shape = Shape0 ),
+        shape_size(Shape, NF),
+        (   Es0 = stored(Pos, M)               % its stores name position Pos
         ->  (   Pos == I -> true ; refuse(list_output_at_two_positions(Pos, I)) ),
             Pack = store
-        ;   length(Es, NE), M is NE // NF, Pack = select
+        ;   Shape0 == empty
+        ->  length(Es0, M), findall(E, ( between(1, NF, _), member(E, Es0) ), Es), Pack = select
+        ;   Es = Es0, length(Es, NE), M is NE // NF, Pack = select
         ),
         format(atom(WL), 'out_~d_len', [I]),
         list_columns(Shape, I, M, WEs),
@@ -986,7 +993,7 @@ goal(X = Y, R, Ctx, Stack, Env0, Env, Ok, [], Bs, St0, St) :-
     (   env_bound(Env0, V) -> refuse(findall_list_not_fresh) ; true ),
     written_list(L, Env0, W),
     env_put(Env0, V, W, none, Env1),
-    returned_list(Ctx, Stack, R, V, r(Env1, R, [])-St0, r(Env, Ok, Bs)-St).
+    returned_list(Ctx, Stack, V, r(Env1, R, [])-St0, r(Env, Ok, Bs)-St).
 goal(X = Y, R, _, _, Env0, Env, Ok, Fs, [], St0, St) :- !,
     unify(X, Y, R, Env0, Env, Ok, Fs, St0, St).
 goal(X == Y, R, _, _, Env, Env, Ok, Fs, [], St0, St) :- !,
@@ -1071,7 +1078,7 @@ rule(G, N/A, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
         call_clauses(G, Cls, R, Ctx, [N/A-0|Stack], Env0, Env1, Ok1, Fs, Bs1, St0, St1),
         G =.. [_|Args],
         out_vars(Args, Env0, Outs),
-        foldl(returned_list(Ctx, Stack, R), Outs, r(Env1, Ok1, Bs1)-St1, r(Env, Ok, Bs)-St)
+        foldl(returned_list(Ctx, Stack), Outs, r(Env1, Ok1, Bs1)-St1, r(Env, Ok, Bs)-St)
     ).
 
 % one_answer(+G, +PI, +Ctx, +Env): the clauses of a call whose answer is used
@@ -2502,22 +2509,23 @@ list_output_of(L, Ctx, [PI-0], Builder, Pos, M) :-
     ;   refuse(variable_length_output(Builder))
     ).
 
-% returned_list(+Ctx, +Stack, +R, +V, ...): V is an output of a helper that
-% the clause has just called under R, or it was bound to a written list there.
+% returned_list(+Ctx, +Stack, +V, ...): V is an output of a helper that the
+% clause has just called, or has just been bound to a written list.
 % When it is a list and V a list output of the row, the list is stored now,
 % from its slots, and one over its maximum makes the row incomplete before any
 % goal after it (note §10.12), as a findall/3 in the clause itself would.
 % An item of a written list (§10.14) exists on every row, also on one that
-% doesn't get here, so it is stored under R. (Without stores the columns are
+% doesn't get here or where the helper failed after it, so it is stored under
+% the wire of that success ([dot] on #4668). (Without stores the columns are
 % masked where they are merged and put out.)
-returned_list(Ctx, Stack, R, V, r(Env0, Ok0, Bs0)-St0, r(Env, Ok, Bs)-St) :-
+returned_list(Ctx, Stack, V, r(Env0, Ok0, Bs0)-St0, r(Env, Ok, Bs)-St) :-
     env_get(Env0, V, W, _),
     (   W = list(slots, none, Shape, Slots0),
         list_output_of(V, Ctx, Stack, call, Pos, M)
     ->  list_out_pack(Pos, M, Ctx, Pack, _),
         (   Pack == store
         ->  format(atom(Name), 'out_~d', [Pos]),
-            foldl(store_returned(Name, R), Slots0, Slots, 0-St0, Count-S1),
+            foldl(store_returned(Name, Ok0), Slots0, Slots, 0-St0, Count-S1),
             Elems = stored(Pos, M)
         ;   foldl(mask_returned, Slots0, Slots, St0, S0),
             shape_size(Shape, NF),
@@ -2528,8 +2536,8 @@ returned_list(Ctx, Stack, R, V, r(Env0, Ok0, Bs0)-St0, r(Env, Ok, Bs)-St) :-
     ;   Env = Env0, Ok = Ok0, Bs = Bs0, St = St0
     ).
 
-store_returned(Name, R, e(O0, Vs, Ps, _), e(O, Vs, Ps, Next), P0-St0, Next-St) :-
-    ( O0 == 1 -> O = R ; O = O0 ),
+store_returned(Name, Ok, e(O0, Vs, Ps, _), e(O, Vs, Ps, Next), P0-St0, Next-St) :-
+    ( O0 == 1 -> O = Ok ; O = O0 ),
     store_at(Name, O, Vs, P0, Next, St0, St).
 
 mask_returned(e(O, Vs0, Ps, _), e(O, Vs, Ps, none), St0, St) :- foldl(mask(O), Vs0, Vs, St0, St).

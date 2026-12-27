@@ -1248,6 +1248,19 @@ PACK_OVERLAP = """
 over(T, X, L) :- findall(Y, wit(X, Y), L), T > 0.
 over(_, X, L) :- findall(Z, nil(X, Z), L).
 
+% The same with written lists (§10.14), made by the clause and by its helper.
+:- mode(over_w(+, +, -)).
+:- ptx_id_inputs(over_w/3, [2]).
+:- ptx_list_output(over_w/3, 3, max_length(4)).
+over_w(T, X, L) :- L = [7, X, 9], T > 0.
+over_w(_, X, L) :- ( X =:= 3 -> L = [] ; L = [X] ).
+:- mode(over_h(+, +, -)).
+:- ptx_id_inputs(over_h/3, [2]).
+:- ptx_list_output(over_h/3, 3, max_length(4)).
+over_h(T, X, L) :- three_w(T, X, L).
+over_h(_, X, L) :- ( X =:= 3 -> L = [] ; L = [X] ).
+three_w(T, X, L) :- L = [7, X, 9], T > 0.
+
 :- mode(over3(+, +, -)).
 :- ptx_id_inputs(over3/3, [2]).
 :- ptx_list_output(over3/3, 3, max_length(5)).
@@ -1420,9 +1433,13 @@ class StablePackTest(unittest.TestCase):
         self.assertEqual(raw_row(rp, [1, 1]), ([3, 7, 8, 9, 0, 0], R.ROW_OK))
         # The second clause has no proof: the empty list, nothing left over.
         self.assertEqual(raw_row(rp, [0, 3]), ([0, 0, 0, 0, 0, 0], R.ROW_OK))
-        # Every row of both predicates: SWI's first answer, and the raw
+        for pred in ("over_w", "over_h"):
+            rp = R.RowPredicate(lower_unchecked(f"{pred}/3", f"{pred}(+, +, -)", "store"))
+            self.assertEqual([raw_row(rp, row) for row in ([0, 1], [0, 3], [1, 1])],
+                             [([1, 1, 0, 0, 0, 0], R.ROW_OK), ([0] * 6, R.ROW_OK), ([3, 7, 1, 9, 0, 0], R.ROW_OK)], pred)
+        # Every row of each predicate: SWI's first answer, and the raw
         # columns of the select form.
-        for pred, ts in (("over/3", (0, 1)), ("over3/3", (-1, 0, 1, 2))):
+        for pred, ts in (("over/3", (0, 1)), ("over3/3", (-1, 0, 1, 2)), ("over_w/3", (0, 1)), ("over_h/3", (0, 1))):
             rows = [[t, x] for t in ts for x in PACK_IDS]
             mode = pred.split("/")[0] + "(+, +, -)"
             store, select = (R.RowPredicate(lower_unchecked(pred, mode, p))
@@ -4920,6 +4937,45 @@ settled(X, K, A, B, C) :-
     ( \+ member(2, [1, 2]) -> B = X ; nth0(1, [4, 7], B) ),
     ( member(Y, [1, 2]), Y > 2 -> one_list(K, X, M) ; M = [K-X] ), foldl(addp, M, 1, C).
 
+% A goal that goes over no item still has its one proof, and what comes after
+% it runs: a fold, a count, \+, a condition and a helper's test.
+:- mode(one_proof(+, +, -, -, -, -)).
+:- ptx_id_inputs(one_proof/6, [1]).
+:- ptx_list_output(one_proof/6, 3, max_length(2)).
+one_proof(X, K, L, N, S, P) :-
+    findall(A, foldl(no_step(X), [], K, A), L), aggregate_all(count, foldl(no_step(X), [], K, _), N),
+    findall(B-C, ( aggregate_all(count, member(_, []), B), \+ member(_, []), no_item(X, C) ), M), foldl(addp, M, X, S),
+    findall(Y, ( member(Z, [X, K]), foldl(no_step(Z), [], Z, Y), \+ nothing_in([]) ), Ys), foldl(add2, Ys, 0, P).
+no_item(X, C) :- ( member(Y, []), Y > X -> C = 0 ; C = X ).
+nothing_in(L) :- member(_, L).
+
+% A helper that has made its list and then fails, before one that makes a
+% shorter one or none; and a list that is made where no row comes.
+:- mode(made_and_failed(+, +, -, -)).
+:- ptx_id_inputs(made_and_failed/4, [1]).
+:- ptx_list_output(made_and_failed/4, 3, max_length(4)).
+made_and_failed(X, K, L, N) :-
+    ( three_of(X, K, L) -> N = 3 ; K > -2 -> two_or_none(X, K, L), length(L, N) ; none_of(X, L), N = 9 ).
+three_of(X, K, L) :- L = [X, 7, X], K > 2.
+two_or_none(X, K, L) :- K > 0, L = [K, X, 8], X > 3.
+two_or_none(X, K, L) :- K =< 0, ( K < 0 -> L = [] ; L = [X] ).
+none_of(X, L) :- memberchk(5, [1, 2]), L = [X, X].
+:- mode(no_way(+, +, -, -)).
+:- ptx_id_inputs(no_way/4, [1]).
+:- ptx_list_output(no_way/4, 3, max_length(3)).
+no_way(X, K, L, N) :-
+    ( K > 2 -> ( memberchk(5, [1, 2]) -> none_of(X, L) ; L = [X, X], 1 > 2 ), length(L, N) ; L = [K], N = X ).
+
+% The only branch that a row gets past has no item, and the other one, or a
+% helper's other clause, stores pairs.
+:- mode(only_empty(+, +, -, -)).
+:- ptx_id_inputs(only_empty/4, [1]).
+:- ptx_list_output(only_empty/4, 3, max_length(2)).
+:- ptx_list_output(only_empty/4, 4, max_length(1)).
+only_empty(X, K, L, M) :- ( K =< 2 -> L = [] ; L = [K-X, X-3], 1 > 2 ), pairs_or_none(X, K, M).
+pairs_or_none(X, K, M) :- X > 2, M = [X-K], memberchk(5, [1, 2]).
+pairs_or_none(X, _, M) :- X =< 2, M = [].
+
 % List outputs: of integers, of pairs, of what one clause gives, never an item.
 :- mode(out_list(+, +, -, -)).
 :- ptx_id_inputs(out_list/4, [1]).
@@ -4959,7 +5015,8 @@ _KXS = [[k, x] for k in (-2, 0, 1, 2, 3, 4, 5) for x in (-1, 0, 1, 2, 3)]
 WRITTEN_CASES = {
     "in_goals/8": _XKS, "by_name/8": _XKS, "by_helper/8": _XKS, "not_there/2": _XKS, "every_item/5": _XKS,
     "as_items/4": _XKS, "as_clauses/4": _XKS, "first_item/5": _XKS, "item_error/3": _XKS, "every_error/3": _KXS,
-    "nothing/8": _XKS, "length_is/2": _KXS, "maybe_none/6": _XKS, "some_list/5": _XKS, "settled/5": _XKS,
+    "nothing/8": _XKS, "length_is/2": _KXS, "maybe_none/6": _XKS, "some_list/5": _XKS, "settled/5": _XKS, "one_proof/6": _XKS,
+    "made_and_failed/4": _XKS, "no_way/4": _XKS, "only_empty/4": _XKS,
     "out_list/4": _XKS,
     "out_pairs/3": _XKS, "item_keys/5": _XYS, "up_to/4": _XYS,
     "small/1": [[k] for k in range(-1, 6)], "out_none/2": [[k] for k in range(-1, 6)], "level_list/2": _XS,
@@ -5023,6 +5080,14 @@ class WrittenListTest(PairCase):
         # The first goal fails before the length is looked at.
         self.assertEqual(self.answers("length_is/2", [[0, -1], [1, -1], [1, 2], [1, 3]]),
                          ["fail", "check_failed", [], "fail"])
+        # A goal over no item has its one proof ([Seed], and a count of 1).
+        self.assertEqual(self.answers("one_proof/6", [[1, 3], [1, -2], [2, 0]]),
+                         [[[3], 1, 2, 6], [[-2], 1, 2, 1], [[0], 1, 4, 6]])
+        # At K = 2, 0 and -1 three_of/3 has made its three items when it fails.
+        self.assertEqual(self.answers("made_and_failed/4", [[1, 3], [4, 2], [1, 2], [1, 0], [1, -1], [1, -2]]),
+                         [[[1, 7, 1], 3], [[2, 4, 8], 3], "fail", [[1], 1], [[], 0], "fail"])
+        self.assertEqual(self.answers("no_way/4", [[1, 3], [2, 2]]), ["fail", [[2], 2]])
+        self.assertEqual(self.answers("only_empty/4", [[1, 0], [1, 3], [3, 0]]), [[[], []], "fail", "fail"])
         self.assertEqual(self.answers("small/1", [[0], [1], [3], [4]]), ["fail", [], [], "fail"])
 
     def test_three_ways_to_write_it(self):
@@ -5087,11 +5152,23 @@ class WrittenListTest(PairCase):
                 self.assertEqual(e["lists"][0]["functor"], "-")
                 rp = R.RowPredicate(e, paranoid=True)
                 self.assertEqual([raw_row(rp, [7, k])[0][:5] for k in (0, 1)], [[1, 7, 0, 0, 0], [0] * 5], body)
+            # Also where the pairs never get past their width, or past a goal
+            # that fails on every row.
+            for body, want in (("O is 7, ( O =< 3 -> L = [] ; L = [1-X, 2-X, 3-K] )", [R.ROW_INCOMPLETE] * 2),
+                               ("( K > 0 -> L = [] ; L = [X-K], 1 > 2 )", [R.ROW_FAIL, R.ROW_OK]),
+                               ("( K =< 0 -> L = [X-K], 1 > 2 ; L = [] )", [R.ROW_FAIL, R.ROW_OK]),
+                               ("( 1 > 2 -> L = [X-K] ; L = [] )", [R.ROW_OK] * 2)):
+                _text, e = self.lower_small(body, "", ":- ptx_list_output(p/3, 3, max_length(2)).", options, "p(X, K, L)")
+                self.assertEqual((e["lists"][0]["functor"], len(e["lists"][0]["elements"])), ("-", 4))
+                rp = R.RowPredicate(e, paranoid=True)
+                self.assertEqual([raw_row(rp, [7, k]) for k in (0, 1)], [([0] * 6, st) for st in want], body)
 
     def test_options_agree(self):
         # The raw columns and statuses, however a list is packed and read, and
         # whatever the empty slots of the tables beside it hold.
-        for pred in ("out_list/4", "out_pairs/3", "every_item/5", "maybe_none/6", "some_list/5"):
+        for pred in ("out_list/4", "out_pairs/3", "every_item/5", "maybe_none/6", "some_list/5",
+                     "made_and_failed/4", "no_way/4", "one_proof/6",
+                     "only_empty/4"):
             rows = [r for r in WRITTEN_CASES[pred] if 1 <= r[0] <= 6]
             e = written_lower(pred)
             par = R.RowPredicate(e, paranoid=True)
@@ -5105,6 +5182,11 @@ class WrittenListTest(PairCase):
                 self.assertEqual([g[1] for g in got], [b[1] for b in base], (pred, options))
                 self.assertEqual([g for g in got if g[1] == R.ROW_OK], [b for b in base if b[1] == R.ROW_OK],
                                  (pred, options))
+                # What a helper stored before it failed is in no column.
+                if pred in ("made_and_failed/4", "no_way/4", "only_empty/4"):
+                    self.assertFalse([v for vals, st in base + got if st != R.ROW_OK for v in vals if v], (pred, options))
+        rp = R.RowPredicate(written_lower("made_and_failed/4"), paranoid=True)
+        self.assertEqual([raw_row(rp, row) for row in ((1, 0), (1, -1))], [([1, 1, 0, 0, 0, 1, 0], 0), ([0] * 7, 0)])
 
     def test_looped_passes(self):
         # A list in the clause of a recursion doesn't keep it from being
@@ -5151,6 +5233,16 @@ class WrittenListTest(PairCase):
         limit(1 + 3 + 2 + 3 + 2, "( K > 0 -> L = [1, X, 2] ; L = [X, 1] ), aggregate_all(count, member(K, L), A), "
                                  "( memberchk(X, L) -> N = A ; N = 9 )")
         limit(1 + 5 + 5 + 2, "( K > 0 -> findall(Y, hop(1, Y, _), L) ; L = [X, 1] ), aggregate_all(count, member(K, L), N)")
+        # A goal over an empty list still has its proof, so what follows it is
+        # charged, inside an enumeration too ([dot]): first with a test there,
+        # and a helper has 1 of its own at each proof.
+        one = "foldl(no_step(X), [], K, _)"
+        for goal, more, w in (("K > -9", "", 0), (one, "", 0), ("aggregate_all(count, member(_, []), _)", "", 0),
+                              ("findall(Y, member(Y, []), _)", "", 0), ("\\+ member(_, [])", "", 0),
+                              ("( member(Y, []), Y > 1 -> X > 1 ; true )", "", 0), ("none(X)", "none(X) :- foldl(add2, [], X, _).", 1),
+                              ("\\+ some(X)", "some(X) :- member(Y, []), Y > X.", 1), ("length([], 0)", "", 0)):
+            limit(1 + 2 * w + 2 + 2 * 3 + 2 + 2 * 3, f"findall(A, ( member(A, [1, 2]), {goal}, memberchk(A, [K, X, 2]) ), L), "
+                                                 "aggregate_all(count, ( member(B, L), member(B, [1, X, 3]) ), N)", more)
         # At each level of a recursion.
         for k in (0, 2):
             limit(1 + (1 + 3 + 2 + 1) * (k + 1), "up(X, [1, 2, 3], N)",

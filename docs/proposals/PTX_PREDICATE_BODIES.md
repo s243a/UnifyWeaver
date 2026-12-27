@@ -2428,13 +2428,15 @@ to §10.10 are unchanged. So:
 - *A list output of the row* may be `L = [...]` too, with its
   `ptx_list_output/3`. More than `M` items make the row `incomplete` there,
   before any goal after it, as a `findall/3` with too many answers does. The items
-  are stored only on a row that gets there.
+  are stored only on a row that gets there; those of a helper's list, only where
+  the helper has succeeded, not where it fails after making the list **[dot]**.
 
 **`[]` has no slots, and goes with any list** **[dot]**. In an if-then-else or in
 exclusive clauses it takes the shape of the list beside it, whichever comes
 first, and no item is made up for it. A fold over it gives the seed back, an ID
 if that is one, and its step is never looked at. A list output that can only be
-empty has the columns of a list of integers.
+empty has the columns of a list of integers. One that is a list of pairs in some
+branch has the columns of pairs, also when no row gets past that branch.
 
 **ID status.** A bound variable brings its own. An integer is not an ID because
 it lies in `1..N` **[dot]**. Where the item is alone, as in `member(Y, [2, X]),
@@ -2445,7 +2447,9 @@ which item it is, as after `nth0(I, [2, 3], Y)` with `I` an input, `Y` is no key
 **Size.** Writing a list is free. Each goal that reads one goes over all its
 items, once for each proof before it, as for a built list: `max_items(N)`
 (§10.10) counts them the same, wherever the list is written. A list of two
-branches has the items of both.
+branches has the items of both. A fold, a count, a `findall/3` or a condition over
+`[]` goes over no item, but the proof that reaches it goes on to the next goal,
+and what that one reads is counted **[dot]**.
 
 **Refused:**
 
@@ -2477,12 +2481,13 @@ Trying a written list's items costs, op for op, what a helper with a clause for
 each item does. For a long table of constants, facts with a key are cheaper: one
 read, not an op an item.
 
-Tests: `WrittenListTest` in `tests/test_ptx_rows.py` (22 predicates against SWI
+Tests: `WrittenListTest` in `tests/test_ptx_rows.py` (26 predicates against SWI
 through the oracle and against plain SWI; the same circuit from the three places
 a list can be written; widths from 0 to past the list, with a failure or an error
 after it; empty lists beside integers and pairs in both orders; both packings,
 and junk in empty slots; the edges of the exact range; the exact count that
-`max_items(N)` allows; ID status; resumed passes; random programs; refusals),
+`max_items(N)` allows, after goals over `[]` too; lists that a helper makes before
+it fails; ID status; resumed passes; random programs; refusals),
 classifier cases in `tests/test_ptx_body_shape.pl`, `written_list_ops` in
 `tests/test_ptx_row_lower.pl`; GPU check 33, which has passed on the simulator
 only.

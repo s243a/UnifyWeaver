@@ -804,6 +804,15 @@ test(written_list, [true(W-MH-Ls == 19-size(list(scalar), -)-[written_list(local
     R.clauses = [clause(1, shapes(_), [L1, L2|_])], Ls = [L1, L2],
     memberchk(callee(size/2, MH, _, _, _), R.callees).
 
+% A goal over an empty list goes over no item, but the proof before it is still
+% there: the slots of what follows are the same, and so is its work (3 for the
+% member, 3 * 3 for the memberchk, 3 for the length, with the call of p/2).
+test(written_list_none, [true(Rs == [16-3, 16-3, 16-3, 16-3, 16-3, 16-3])]) :-
+    findall(W-N, ( member(G, [X > 1, foldl(plus, [], X, _), aggregate_all(count, member(_, []), _), findall(Y, member(Y, []), _),
+                              \+ member(_, []), ( member(Y, []), Y > X -> X > 1 ; true )]),
+                   list_helpers(p/2, [(p(X, M) :- findall(A, ( member(A, [1, 2, 3]), G, memberchk(A, [X, 1, 2]) ), L), length(L, M))], R),
+                   W = R.item_slots, R.clauses = [clause(1, shapes(_), [findall(local, slots(N), _)|_])] ), Rs).
+
 % An empty list has the shape of the one beside it, whichever comes first.
 test(written_list_shapes, [true(Ss == [(-)/2, (-)/2, scalar, empty])]) :-
     findall(S, ( member(A-B, [[]-[X-1], [X-1, 2-X]-[], []-[X], []-[]]),
