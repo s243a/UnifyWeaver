@@ -35,7 +35,7 @@ list that a `findall/3` in the same clause built, a head output or not
 **Lists between predicates (Dec 26):** one helper builds a list and others are
 given it (§10.12). **Exists**, on the CPU simulator and a GPU (check 31). A
 recursion can be given one and hand it on (§10.13). **Exists**, on the CPU
-simulator; GPU check 32 is written and hasn't run.
+simulator and a GPU (check 32).
 
 **Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
 of passes, and weighs a loop inside the kernel **[John]**. The limit
@@ -2378,7 +2378,8 @@ written out; every bound from below the depth to past it, with a full, an empty
 and a slotless list; the exact count that `max_items(N)` allows; both packings
 and junk in empty slots; beside recursions that passes resume; random facts and
 trees; refusals), classifier cases in `tests/test_ptx_body_shape.pl`; GPU check
-32, which hasn't run yet.
+32. `gpu_check.py` passed 32/32 on a GTX 1660 SUPER (driver 591.74) at
+d8fa7adbc, Dec 27. Nothing here has been timed.
 
 ## 11. An in-kernel loop
 
