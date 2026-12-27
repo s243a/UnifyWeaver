@@ -1,0 +1,5 @@
+The blue table is my favorite. It is very fancy. | It {'table': 1.0} | only one noun, nothing to learn
+I have a blue table. It is my favorite. | It {'table': 1.0} | only one noun, nothing to learn
+Maria thanked the driver because he had waited. | he {'Maria': 0.03, 'driver': 0.97} | training reaches the heads and BERT: True
+The company sold the old plant after it lost money for years. | it {'company': 0.96, 'plant': 0.04} | training reaches the heads and BERT: True
+numbers in the model: 108,891,792

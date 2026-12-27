@@ -1,0 +1,11 @@
+1863 joined clauses. The rule: 79.7%, log loss 1.092
+grammar facts alone, pull 0.001: 79.9%, log loss 0.750
+heads alone, pull 0.1: 82.6%, log loss 0.556
+heads alone, pull 0.03: 82.4%, log loss 0.566
+heads alone, pull 0.01: 81.7%, log loss 0.595
+heads and facts, pull 0.1: 82.6%, log loss 0.554
+heads and facts, pull 0.03: 82.7%, log loss 0.563
+heads and facts, pull 0.01: 81.7%, log loss 0.591
+heads and facts, pull 0.003: 80.8%, log loss 0.633
+pull 0.1 {'5-11 to the noun': 0.13, '7-2 to the noun': 0.13, '6-4 to the noun': 0.13, '8-9 from the noun': 0.11, '9-11 to the noun': 0.11, '9-5 to the noun': 0.1, '7-5 to the noun': 0.1, '6-9 from the noun': 0.1}
+facts [[2.0, -0.0, 0.1, -0.0, -0.0], [2.0, -0.0, 0.0, -0.0, -0.0], [2.0, 0.0, -0.0, -0.0, -0.0], [2.0, -0.0, -0.0, -0.0, -0.0]]

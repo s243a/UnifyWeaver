@@ -1,0 +1,4 @@
+2000 texts, 1468 of them sentences
+as it was                read 2661 of 3255: same 77.5%, other subject 9.5%, other object 7.6%, no such action 5.4% | all actions read the same 63.3%
+rules_layer.pt           read 2606 of 3255: same 80.8%, other subject 9.4%, other object 7.4%, no such action 2.3% | all actions read the same 64.7%
+rules_layer_told.pt      read 2678 of 3255: same 78.2%, other subject 9.3%, other object 7.4%, no such action 5.2% | all actions read the same 64.3%

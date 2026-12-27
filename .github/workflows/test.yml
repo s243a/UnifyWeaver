@@ -553,6 +553,10 @@ jobs:
           # Visible-word sense test: score, frozen rule, refusals, tiny BERTs end to end.
           python3 -m unittest tests.test_visible_word_sense -v
           python3 -m unittest tests.test_visible_word_guess -v
+          # Clause rules and BERT (prototypes/one_model): Prolog's table, the loss
+          # on its readings and the strict scorer, on made-up words.
+          python3 -m pip install --user pytest
+          python3 -m pytest -q prototypes/one_model/test_table.py prototypes/one_model/test_rule_loss.py prototypes/one_model/test_check_actions.py
 
   wam_c_fact_table:
     name: WAM C fact-table regressions

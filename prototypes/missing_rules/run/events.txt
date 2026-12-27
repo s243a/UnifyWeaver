@@ -1,0 +1,40 @@
+6507 actions in 2857 sentences
+
+rule                                actions that need it    read once added (other half)
+skip what isn't known                        6492  100%                       73    2%
+short clauses on a noun                       620   10%                      299    9%
+names                                        1650   25%                      488   15%
+is and was                                   1026   16%                      720   22%
+subordinate clauses                           900   14%                      918   29%
+verbs without an object                      1108   17%                     1204   37%
+two predicates or sentences                   718   11%                     1406   44%
+passive without by                            813   12%                     1609   50%
+pronouns                                      960   15%                     1870   58%
+verb with a verb                              683   10%                     2137   66%
+present tense                                 737   11%                     2393   74%
+who, which, that clauses                      549    8%                     2591   80%
+helper verbs                                  539    8%                     2793   87%
+said that                                     534    8%                     3051   95%
+numbers and dates                              93    1%                     3089   96%
+not                                            94    1%                     3131   97%
+verb with a particle                           88    1%                     3179   99%
+verb with two objects                          30    0%                     3195   99%
+there is                                       39    1%                     3220  100%
+
+plain clauses first
+skip what isn't known                 2%
+names                                 7%
+pronouns                              9%
+is and was                           18%
+passive without by                   24%
+verbs without an object              31%
+present tense                        36%
+helper verbs                         40%
+short clauses on a noun              49%
+subordinate clauses                  61%
+two predicates or sentences          70%
+who, which, that clauses             77%
+verb with a verb                     87%
+said that                            95%
+
+prepositional phrases per sentence: median 3 , 3 or more in 50%

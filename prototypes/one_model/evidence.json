@@ -1,0 +1,57 @@
+{
+ "sentence_sets": {
+  "0-4000": {
+   "articles": 4000,
+   "use": "missing_rules; no test",
+   "ids_sha256": "4c7d3da8950448c00e8623ce062ce10a9838d2e9f1303b0180484dba5130287f"
+  },
+  "practice": {
+   "articles": 1800,
+   "use": "1,800 of 0-4000: every setting was chosen on these",
+   "ids_sha256": "59d3a7f47938d4cc5ee731179b72f31edc42339bc49260703ad293a07ca60691"
+  },
+  "use lessons": {
+   "articles": 2200,
+   "use": "the other 2,200 of 0-4000: words with one use taught the use layer; later training",
+   "ids_sha256": "0076612fa51ed205dc154ab0d250a42607dd8af07e66f4c7544399864e97ad55"
+  },
+  "4000-6000": {
+   "articles": 2000,
+   "use": "test of the seven rules",
+   "ids_sha256": "8e9f997c0479cdc688283e2978a0399c7cf56beed03e5d3885ad8e220dea3d0e"
+  },
+  "6000-8000": {
+   "articles": 2000,
+   "use": "test of BERT word uses; later training",
+   "ids_sha256": "4e32523abbabaadeacbbf9279345e1e47b864135749471ef0d9eda2c870d763a"
+  },
+  "8000-10000": {
+   "articles": 2000,
+   "use": "test of the six joining rules; later training",
+   "ids_sha256": "9625af53a1b44c60bca8613860799a60706dfaa7968d61ab7be62d1e00961fb0"
+  },
+  "10000-12000": {
+   "articles": 2000,
+   "use": "test of the subject vote; reused, not tuned on, for the first one-model table",
+   "ids_sha256": "a485d429c07ec301c79ba9dd112371f3071cc2d0bb63dab001325fce50d7b0c3"
+  },
+  "12000-14000": {
+   "articles": 2000,
+   "use": "first test of training through the rules (superseded)",
+   "ids_sha256": "c294134b4824d5f6fc1490ab70dee3c3b13e8c633c3234293944f196191e81b3"
+  },
+  "14000-16000": {
+   "articles": 2000,
+   "use": "second test of training through the rules",
+   "ids_sha256": "27ceb3dc1e6d607e75af21d6072c0ea12efad890c3de79b936d406173991ffa9"
+  }
+ },
+ "inputs": {
+  "RELEVER corpus": "ed075c6",
+  "BERT base uncased": "hashes in ../attention_links/bert.py",
+  "WordNet 3.0 zip (nltk_data)": "cbda5ea6eef7f36a97a43d4a75f85e07fccbb4f23657d27b4ccbc93e2646ab59",
+  "spaCy": "3.8.21, en_core_web_md",
+  "torch": "2.16.0",
+  "SWI-Prolog": "9.0.4"
+ }
+}

@@ -1,0 +1,856 @@
+[
+{
+"id": "753eec83-871a-4c13-8fb2-0a86bf390521",
+"title": "Adam Bosworth",
+"pronoun": 22,
+"right": "bosworth president",
+"chars": 343
+},
+{
+"id": "1aeb4adf-e807-4aad-9c39-609202515504",
+"title": "Tashi Tsering (Jamyang Buddhist Centre)",
+"pronoun": 75,
+"right": "rinpoche tsering teacher abbot",
+"chars": 496
+},
+{
+"id": "2703a452-bc99-443f-9d26-2d6bc2341e8e",
+"title": "American Screenwriters Association",
+"pronoun": 16,
+"right": "screenwriters filmmakers",
+"chars": 372
+},
+{
+"id": "9e5ef1c5-34cb-4a1b-ac6e-94fd18581930",
+"title": "Double-beam drawbridge",
+"pronoun": 15,
+"right": "drawbridge bridge",
+"chars": 289
+},
+{
+"id": "1111441a-42e9-441a-8a5d-c9366554ba12",
+"title": "Spotter Network",
+"pronoun": 46,
+"right": "network system sn",
+"chars": 494
+},
+{
+"id": "74a2241d-4b1b-4546-9f68-79c5d62add5a",
+"title": "Dante Minniti",
+"pronoun": 20,
+"right": "minniti astronomer",
+"chars": 331
+},
+{
+"id": "9bf63263-344d-49a5-a754-52f2822790e3",
+"title": "Nikola Pašić",
+"pronoun": 52,
+"right": "pašić minister representative",
+"chars": 461
+},
+{
+"id": "dd41fcc4-1b6b-4fc5-959b-316a32bc6bf3",
+"title": "Jimmy Gownley",
+"pronoun": 54,
+"right": "gownley writer artist",
+"chars": 425
+},
+{
+"id": "761ec601-9d52-4e42-bcac-9b1383f47b61",
+"title": "Stentor Alliance",
+"pronoun": 61,
+"right": "system alliance stentor association",
+"chars": 529
+},
+{
+"id": "5041f6b2-5bf9-4ab4-9741-7673af499912",
+"title": "Douglas H. Paal",
+"pronoun": 22,
+"right": "paal president",
+"chars": 345
+},
+{
+"id": "ffbf5af6-a460-4ba5-b2e7-6952318dd2b2",
+"title": "List of birds of Costa Rica",
+"pronoun": 25,
+"right": "rica country",
+"chars": 329
+},
+{
+"id": "d44a754f-2da1-4f56-adf3-666cbe9bc4a0",
+"title": "Federal Reserve",
+"pronoun": 27,
+"right": "system reserve fed bank",
+"chars": 336
+},
+{
+"id": "12ab71fd-bb99-48f5-a462-320b4c22c10a",
+"title": "The Exorcist",
+"pronoun": 58,
+"right": "girl",
+"chars": 452
+},
+{
+"id": "3b7f8449-b381-4b6c-ae59-e921b029159c",
+"title": "National Federation of Agricultural Workers (Italy)",
+"pronoun": 63,
+"right": "federation union federterra",
+"chars": 440
+},
+{
+"id": "03008bb8-dd3f-400a-98bc-974013b37ee2",
+"title": "FLUX Quartet",
+"pronoun": 35,
+"right": "quartet group",
+"chars": 283
+},
+{
+"id": "b818e8ab-1f60-4d5b-b0c4-ff86cabd5960",
+"title": "Graeme Butler",
+"pronoun": 19,
+"right": "butler architect",
+"chars": 341
+},
+{
+"id": "807ee893-dce1-4f02-974d-42ac50433883",
+"title": "Grootfontein Reformed Church",
+"pronoun": 37,
+"right": "church congregation",
+"chars": 426
+},
+{
+"id": "b56cedbd-e949-4cba-b9c3-4e96488c05f9",
+"title": "Selling away",
+"pronoun": 49,
+"right": "professional representative stockbroker adviser",
+"chars": 511
+},
+{
+"id": "bc6c8b36-9ead-4270-af21-e631502eb604",
+"title": "China–Singapore relations",
+"pronoun": 52,
+"right": "singapore",
+"chars": 519
+},
+{
+"id": "7df16dd3-58aa-4e46-8d36-00b1799f6fd7",
+"title": "Peter Stas",
+"pronoun": 19,
+"right": "stas entrepreneur author",
+"chars": 315
+},
+{
+"id": "2aae84d6-8198-4554-9a71-d85edc13cce6",
+"title": "Roberto Molinelli",
+"pronoun": 31,
+"right": "molinelli composer conductor violist",
+"chars": 366
+},
+{
+"id": "5c920eb1-0657-46f5-b017-8ee189ec3702",
+"title": "Norah Olembo",
+"pronoun": 32,
+"right": "olembo biochemist developer",
+"chars": 412
+},
+{
+"id": "7465dcc8-3285-4702-9caa-fa1d40c1453d",
+"title": "William F. Vendley",
+"pronoun": 64,
+"right": "vendley general member",
+"chars": 379
+},
+{
+"id": "50e71548-77b1-4761-b076-72f1d9208eee",
+"title": "Forward secrecy",
+"pronoun": 35,
+"right": "value secrecy",
+"chars": 412
+},
+{
+"id": "61470cd6-ba68-4aa5-adf6-15ca0b8f5f4d",
+"title": "Ralph Staub",
+"pronoun": 63,
+"right": "staub director writer producer",
+"chars": 456
+},
+{
+"id": "cf370878-fbee-4492-928c-28972307c814",
+"title": "Combustion",
+"pronoun": 66,
+"right": "combustion burning",
+"chars": 428
+},
+{
+"id": "30f27792-363d-48c7-b6a4-5f4ae3e0ff80",
+"title": "UC Santa Barbara Gevirtz Graduate School of Education",
+"pronoun": 40,
+"right": "school",
+"chars": 441
+},
+{
+"id": "95afa87f-d774-42c1-94a7-e69a2ef183e2",
+"title": "Building Back Better",
+"pronoun": 50,
+"right": "back better bbb strategy",
+"chars": 473
+},
+{
+"id": "c5a77d8e-6511-4106-a6e9-d2346bdb3147",
+"title": "Scotland",
+"pronoun": 68,
+"right": "scotland country",
+"chars": 463
+},
+{
+"id": "247e3521-5326-4a0a-95b4-16716849638c",
+"title": "The Marvels",
+"pronoun": 26,
+"right": "marvels film",
+"chars": 335
+},
+{
+"id": "2a7f94f7-89b3-4f99-b5b1-ee30a9a02afc",
+"title": "Golden Temple",
+"pronoun": 14,
+"right": "temple gurdwara",
+"chars": 276
+},
+{
+"id": "5019a1a5-bec8-4d04-a095-89266df5f1dc",
+"title": "UBS",
+"pronoun": 33,
+"right": "ubs ag bank firm",
+"chars": 416
+},
+{
+"id": "258d7465-bb61-4188-91e2-76548f8fe2bd",
+"title": "Jasper Garvida",
+"pronoun": 65,
+"right": "garvida jasper designer",
+"chars": 511
+},
+{
+"id": "618e7e4d-1203-45cb-804e-fda51d16ff35",
+"title": "Aisin–Toyota 8-speed automatic transmission",
+"pronoun": 62,
+"right": "series transmission",
+"chars": 399
+},
+{
+"id": "99ee5be3-5cbc-4e50-90ca-9de847e68589",
+"title": "Hew Raymond Griffiths",
+"pronoun": 58,
+"right": "griffiths",
+"chars": 362
+},
+{
+"id": "c74b1860-0c58-4989-bfd6-2c8355c37ffc",
+"title": "Joseph Ole Lenku",
+"pronoun": 35,
+"right": "lenku politician governor",
+"chars": 344
+},
+{
+"id": "bbe752d1-62fc-4f4d-99aa-83d4eb152cd4",
+"title": "I.G. and Others vs. Slovakia",
+"pronoun": 40,
+"right": "case vs.",
+"chars": 446
+},
+{
+"id": "ff80969d-2700-4caa-9791-95ec20a5b76d",
+"title": "Darqawiyya",
+"pronoun": 75,
+"right": "movement darqawiyya order branch",
+"chars": 493
+},
+{
+"id": "e884f113-a83a-4713-a735-0566328f1663",
+"title": "Economy of the Netherlands",
+"pronoun": 22,
+"right": "netherlands country",
+"chars": 319
+},
+{
+"id": "4601f843-efda-46ca-824f-c63dcf618038",
+"title": "Shabkar Tsokdruk Rangdrol",
+"pronoun": 45,
+"right": "rangdrol shabkar yogi poet",
+"chars": 456
+},
+{
+"id": "be8c2436-7d3a-432d-9e55-503ad7ea85c5",
+"title": "History of Iceland",
+"pronoun": 17,
+"right": "iceland",
+"chars": 313
+},
+{
+"id": "de955799-4f7c-41b0-a34a-2c78c0ef1868",
+"title": "Robert Wysome",
+"pronoun": 51,
+"right": "wysome conductor director pianist organist",
+"chars": 489
+},
+{
+"id": "2dd8f71b-0ab3-46a5-b7e1-ab50b7c4524b",
+"title": "Walt Disney Animation Studios",
+"pronoun": 43,
+"right": "studio studios animation",
+"chars": 434
+},
+{
+"id": "e19b9fc9-fd7f-41d9-86f9-07053d9a0170",
+"title": "Doreen Valiente",
+"pronoun": 40,
+"right": "valiente wiccan author poet",
+"chars": 441
+},
+{
+"id": "baa103a2-c26c-4775-a81e-f46120e9a1d0",
+"title": "Bernie Madoff",
+"pronoun": 49,
+"right": "madoff criminal financier mastermind",
+"chars": 445
+},
+{
+"id": "2ab3d373-e66b-495c-abb8-fe6e092c4c45",
+"title": "Mathieu Ganio",
+"pronoun": 56,
+"right": "ganio étoile danseur",
+"chars": 334
+},
+{
+"id": "594e96d0-109c-466f-b415-e883f4765ece",
+"title": "Mecca Province",
+"pronoun": 69,
+"right": "province",
+"chars": 415
+},
+{
+"id": "ab8195ea-cca6-45d5-b5c5-f16d563570cf",
+"title": "SAGA GIS",
+"pronoun": 26,
+"right": "system gis program",
+"chars": 370
+},
+{
+"id": "53574244-bfb4-446f-846d-2300af1447d6",
+"title": "87th Combat Sustainment Support Battalion (United States)",
+"pronoun": 49,
+"right": "battalion",
+"chars": 397
+},
+{
+"id": "20e99964-4cdc-4959-a1b0-a805891d3549",
+"title": "Andrew Goledzinowski",
+"pronoun": 19,
+"right": "goledzinowski am diplomat ambassador",
+"chars": 343
+},
+{
+"id": "f37fb22e-de43-415e-928b-6b18d380d71c",
+"title": "Country house opera",
+"pronoun": 33,
+"right": "opera",
+"chars": 401
+},
+{
+"id": "d556c3df-9ba7-4dac-bd6f-8ec42d564a7a",
+"title": "European Convention on Human Rights",
+"pronoun": 40,
+"right": "convention echr treaty",
+"chars": 406
+},
+{
+"id": "c69a28d3-c5cf-42ef-9eb3-94833c9d892a",
+"title": "Schengen Area",
+"pronoun": 64,
+"right": "area system element",
+"chars": 549
+},
+{
+"id": "2029f717-4fcd-432b-80a2-03b9a3d5e358",
+"title": "Daniel Press",
+"pronoun": 20,
+"right": "daniel",
+"chars": 301
+},
+{
+"id": "78177470-4fc7-4a7a-ae12-7f175e2f308c",
+"title": "The Bronx",
+"pronoun": 64,
+"right": "bronx",
+"chars": 374
+},
+{
+"id": "b10db621-67f7-46c4-a4dd-33e36e516194",
+"title": "Kithinji Kiragu",
+"pronoun": 55,
+"right": "kiragu kk accountant",
+"chars": 388
+},
+{
+"id": "3ddd4fe0-f25c-48eb-83e0-6f6d717a19b6",
+"title": "Kavin (actor)",
+"pronoun": 52,
+"right": "kavin kavirajan actor",
+"chars": 473
+},
+{
+"id": "6828e994-b2a8-40c1-b0d2-6f807fe2cc14",
+"title": "The Material",
+"pronoun": 38,
+"right": "d'agostino",
+"chars": 379
+},
+{
+"id": "75e25fa0-f9ff-44a7-a99e-81752525731e",
+"title": "Paul-Henri Spaak",
+"pronoun": 58,
+"right": "spaak politician diplomat statesman minister secretary general",
+"chars": 449
+},
+{
+"id": "f784fc06-4771-40dc-bc3d-a39c4043f245",
+"title": "Spider-Man: Homecoming",
+"pronoun": 40,
+"right": "homecoming film",
+"chars": 416
+},
+{
+"id": "5aff4901-f2b6-400d-99c5-afc9369a78a6",
+"title": "Maria Baltazzi",
+"pronoun": 32,
+"right": "baltazzi",
+"chars": 427
+},
+{
+"id": "bf943083-4f6a-47e8-9787-fa306f8189ce",
+"title": "Hurley Group",
+"pronoun": 44,
+"right": "group partnership provider",
+"chars": 415
+},
+{
+"id": "d52fe85b-a900-4513-b890-cad848dc5c80",
+"title": "Marc Swadel",
+"pronoun": 21,
+"right": "swadel director cinematographer writer producer",
+"chars": 305
+},
+{
+"id": "653b9762-22a7-4a66-a567-04a1332229ad",
+"title": "Representation of the People (Ireland) Act 1832",
+"pronoun": 63,
+"right": "voter",
+"chars": 429
+},
+{
+"id": "0d9fd5fb-65ee-49dd-afe0-a2f78e5b7509",
+"title": "Fursan al-Joulan",
+"pronoun": 53,
+"right": "al joulan al-joulan faction fursan",
+"chars": 425
+},
+{
+"id": "6eb9a833-9143-47bc-b8a3-a25f7053a4de",
+"title": "Daou Technology Inc.",
+"pronoun": 56,
+"right": "rae ik-rae ik",
+"chars": 487
+},
+{
+"id": "bfc00114-6fb9-4c06-8391-180ff24a19ce",
+"title": "Kumbh Mela",
+"pronoun": 59,
+"right": "mela pilgrimage",
+"chars": 497
+},
+{
+"id": "c3527875-da92-4223-a439-cb385e57408b",
+"title": "Anthony J. Burshnick",
+"pronoun": 54,
+"right": "burshnick",
+"chars": 478
+},
+{
+"id": "8a54bf99-519f-4bb6-8b2a-4e0d96a6bf77",
+"title": "Versions of Me",
+"pronoun": 53,
+"right": "album",
+"chars": 438
+},
+{
+"id": "987f7961-6469-4f7c-bc17-a69cd8aaeb51",
+"title": "Multi-purpose stadium",
+"pronoun": 50,
+"right": "stadium type concept philosophy",
+"chars": 477
+},
+{
+"id": "b0914a54-fd2a-4000-8421-606dd79ac274",
+"title": "YouTube",
+"pronoun": 49,
+"right": "youtube platform",
+"chars": 450
+},
+{
+"id": "fb4f4b68-bd55-432d-8c20-3966755d3aab",
+"title": "Marie Curie",
+"pronoun": 37,
+"right": "curie",
+"chars": 279
+},
+{
+"id": "c8531526-02b1-4434-aae7-408a4d76a310",
+"title": "Computer Networks Laboratory",
+"pronoun": 71,
+"right": "laboratory lab station",
+"chars": 490
+},
+{
+"id": "4d60731e-a552-4972-aef8-0d07e8aad372",
+"title": "Thom Doucette",
+"pronoun": 37,
+"right": "doucette player",
+"chars": 374
+},
+{
+"id": "1e89cf5b-f5da-4419-9a90-07ffb6e3fe7e",
+"title": "Bibiladeniye Mahanama",
+"pronoun": 46,
+"right": "series",
+"chars": 358
+},
+{
+"id": "58a7ef67-19f4-4b83-a872-1f33b25dba9b",
+"title": "National Association of Muslim Lawyers",
+"pronoun": 61,
+"right": "association naml organization",
+"chars": 402
+},
+{
+"id": "bad563f5-0593-4c41-ad09-9cc7da06bcc1",
+"title": "Low-Frequency Array",
+"pronoun": 49,
+"right": "array lofar telescope",
+"chars": 476
+},
+{
+"id": "3f90d78a-f45c-4810-a6f8-9415806e900c",
+"title": "List of accolades received by Toy Story 3",
+"pronoun": 24,
+"right": "toy story film 3",
+"chars": 322
+},
+{
+"id": "1da072fb-ee5f-4f55-bbe1-09b017ed1024",
+"title": "Time for Inclusive Education",
+"pronoun": 49,
+"right": "charity tie education time",
+"chars": 495
+},
+{
+"id": "61430578-2212-46ad-98f9-f7f7c0c2786c",
+"title": "Parkway Forest",
+"pronoun": 12,
+"right": "forest neighbourhood",
+"chars": 241
+},
+{
+"id": "9f45cde3-6f06-4d21-800b-08631d83394a",
+"title": "Tanja Bakić",
+"pronoun": 22,
+"right": "bakić poet scholar writer translator",
+"chars": 353
+},
+{
+"id": "ba5ae40b-6612-4169-83d9-7e16d3718b20",
+"title": "91st Cavalry Regiment",
+"pronoun": 45,
+"right": "squadron regiment",
+"chars": 505
+},
+{
+"id": "2f501428-3821-4db4-aead-7d66713b8c6c",
+"title": "1989 Australian pilots' dispute",
+"pronoun": 46,
+"right": "federation pilots afap",
+"chars": 443
+},
+{
+"id": "a933b01c-0f9e-4fba-93cf-ae67f6b24b29",
+"title": "Kao Kim Hourn",
+"pronoun": 44,
+"right": "hourn cm diplomat general",
+"chars": 410
+},
+{
+"id": "a6a0d4de-6c37-4d0b-b157-944b171b84cd",
+"title": "DARPA Robotics Challenge",
+"pronoun": 27,
+"right": "challenge drc competition",
+"chars": 346
+},
+{
+"id": "4f7a6bc1-e591-480b-94fd-463ac79d1ede",
+"title": "Saint Paul's Church (Augusta, Georgia)",
+"pronoun": 43,
+"right": "parish",
+"chars": 473
+},
+{
+"id": "5e551559-cc8c-49fd-bcd5-7c5b9f9a0cc9",
+"title": "Antigua and Barbuda–United States relations",
+"pronoun": 46,
+"right": "antigua barbuda",
+"chars": 506
+},
+{
+"id": "a4f157ba-9d3c-44fe-8347-f6a95eb890b0",
+"title": "Tourism in Indonesia",
+"pronoun": 18,
+"right": "indonesia",
+"chars": 315
+},
+{
+"id": "f65d3cde-ca8d-404d-ad86-4aa1a419405d",
+"title": "Alastair Culham",
+"pronoun": 60,
+"right": "culham botanist member curator",
+"chars": 488
+},
+{
+"id": "2bfa8d7d-cc06-45f6-a9a3-148be68091df",
+"title": "Iron Man (2008 film)",
+"pronoun": 29,
+"right": "man film",
+"chars": 357
+},
+{
+"id": "b19b1b09-9b8d-4ac2-bb19-419abca314e3",
+"title": "Daniel Blain",
+"pronoun": 40,
+"right": "blain m.d. physician director",
+"chars": 438
+},
+{
+"id": "eaddc9f5-52ac-47db-b2ee-ac6a1d52e568",
+"title": "Ingmar Lazar",
+"pronoun": 50,
+"right": "lazar prizewinner pianist",
+"chars": 365
+},
+{
+"id": "950724ce-5a01-4bd1-9ebe-402fa30ed95b",
+"title": "ToonTalk",
+"pronoun": 43,
+"right": "toontalk system",
+"chars": 460
+},
+{
+"id": "31d8db5f-db63-40db-b476-777843367077",
+"title": "Music for a Large Ensemble",
+"pronoun": 57,
+"right": "ensemble music piece",
+"chars": 459
+},
+{
+"id": "9b5e1ceb-abe2-46a5-ab4c-87eaf16b0569",
+"title": "Frankfurter Anthologie",
+"pronoun": 38,
+"right": "ranicki reich-ranicki editor",
+"chars": 429
+},
+{
+"id": "34cfe7a3-cb69-45da-9c07-20925c8c7c15",
+"title": "High Frequency Global Communications System",
+"pronoun": 72,
+"right": "system hfgcs network",
+"chars": 484
+},
+{
+"id": "d2d960b5-01bd-4651-9a1d-2c16a4fc12a1",
+"title": "NGC 5053",
+"pronoun": 20,
+"right": "ngc 5053 designation cluster",
+"chars": 334
+},
+{
+"id": "203d1690-4328-4ee6-bdda-86837d8dae2e",
+"title": "Geert Jan Jansen",
+"pronoun": 20,
+"right": "cubitt",
+"chars": 344
+},
+{
+"id": "ba7f3e51-034b-41cb-bb09-1c8c24bd1277",
+"title": "Boļeslavs Maikovskis",
+"pronoun": 53,
+"right": "maikovskis collaborator",
+"chars": 402
+},
+{
+"id": "0dfeda52-6f28-46e0-bde8-2550901ee7f3",
+"title": "Raisio Group",
+"pronoun": 42,
+"right": "raisio",
+"chars": 446
+},
+{
+"id": "191d0782-4a2d-4078-910f-7492dc4076e8",
+"title": "Seung H-Sang",
+"pronoun": 44,
+"right": "sang h-sang architect h",
+"chars": 440
+},
+{
+"id": "f9fff9ee-3646-488d-a0ee-379992fb24d6",
+"title": "ELH",
+"pronoun": 34,
+"right": "elh journal history",
+"chars": 441
+},
+{
+"id": "fc33220a-e35f-4af4-8a93-327ec728af6b",
+"title": "Albert Johnson (jockey)",
+"pronoun": 60,
+"right": "johnson",
+"chars": 432
+},
+{
+"id": "806a766c-7691-48b6-b59d-47d86e6b3a74",
+"title": "1990s in Morocco",
+"pronoun": 44,
+"right": "representative",
+"chars": 466
+},
+{
+"id": "3070ecd8-c6df-44af-9926-2803c931a8d2",
+"title": "Indramat",
+"pronoun": 28,
+"right": "gmbh indramat firm",
+"chars": 399
+},
+{
+"id": "d41261ba-999b-4a56-9955-8a422871b137",
+"title": "Texas Veterinary Medical Diagnostic Laboratory",
+"pronoun": 51,
+"right": "tvmdl laboratory",
+"chars": 494
+},
+{
+"id": "d5321ded-5faa-4a06-8eee-8901f2c1c58c",
+"title": "Sephiroth (Final Fantasy)",
+"pronoun": 47,
+"right": "sephiroth character antagonist soldier coworker superior",
+"chars": 417
+},
+{
+"id": "ab316684-939f-4f64-8fcf-74eb0beb7ec9",
+"title": "Harvest Operations",
+"pronoun": 54,
+"right": "harvest operations corp. company",
+"chars": 461
+},
+{
+"id": "78114fdf-b37e-42dc-8850-3b3c1deb9d3e",
+"title": "Nutritious Rice for the World",
+"pronoun": 31,
+"right": "rice world project",
+"chars": 316
+},
+{
+"id": "89158363-5fd9-4c42-9d8f-13674b96f026",
+"title": "List of best-selling Latin albums in the United States",
+"pronoun": 50,
+"right": "music release",
+"chars": 414
+},
+{
+"id": "83dcaf0f-a896-48ac-b79c-9bd4dc1f29f7",
+"title": "Angola–United States relations",
+"pronoun": 57,
+"right": "u.s.",
+"chars": 507
+},
+{
+"id": "acabc9c1-cf8c-4c4a-8376-97e37beeefe8",
+"title": "List of aircraft operated by Scandinavian Airlines",
+"pronoun": 26,
+"right": "system sas airline",
+"chars": 359
+},
+{
+"id": "f4248751-3933-4862-a563-d5dc667bdf4b",
+"title": "Lake Arpi",
+"pronoun": 44,
+"right": "lake arpi reservoir",
+"chars": 396
+},
+{
+"id": "c914e618-2489-4d91-9d0d-0af2ca33a0af",
+"title": "Louvre Palace",
+"pronoun": 65,
+"right": "palace louvre castle",
+"chars": 462
+},
+{
+"id": "296e00bd-c643-4d4c-9ed6-a206c1e0e82d",
+"title": "Patriarch of Grado",
+"pronoun": 45,
+"right": "jurisdiction",
+"chars": 483
+},
+{
+"id": "1fba74c2-9c6f-4fc6-985e-531e3bf2a257",
+"title": "Hydropower in the Mekong River Basin",
+"pronoun": 54,
+"right": "thailand",
+"chars": 382
+},
+{
+"id": "25d38630-9f7a-461e-8296-ed9cd91dce37",
+"title": "Timeline of entomology since 1900",
+"pronoun": 18,
+"right": "rothschild",
+"chars": 371
+},
+{
+"id": "10d7514c-7916-4847-b090-4e81da3d266e",
+"title": "Martek Biosciences Corporation",
+"pronoun": 13,
+"right": "corporation company",
+"chars": 294
+},
+{
+"id": "616e66bc-ede6-4856-861d-6cae7cdc5baa",
+"title": "Jeep",
+"pronoun": 38,
+"right": "jeep",
+"chars": 415
+},
+{
+"id": "7f1cee13-3153-49f2-8938-a67d0f347622",
+"title": "Transiting Exoplanet Survey Satellite",
+"pronoun": 40,
+"right": "satellite tess telescope",
+"chars": 409
+},
+{
+"id": "1c47abe4-f49e-40bf-909f-c6a01d729e6d",
+"title": "Lexus GS",
+"pronoun": 56,
+"right": "gs car",
+"chars": 501
+},
+{
+"id": "e034584d-fb02-41f4-9b62-e89f65dbf2a2",
+"title": "Mohamedou Ould Slahi",
+"pronoun": 24,
+"right": "statements",
+"chars": 356
+}
+]

@@ -1,0 +1,14 @@
+fit, head 10-2         right 176 of 200, log loss 0.359
+fit, 8 folds, 0.003    right 183 of 200, log loss 0.298
+fit, 8 folds, 0.01     right 185 of 200, log loss 0.256
+fit, 8 folds, 0.03     right 184 of 200, log loss 0.232
+fit, 8 folds, 0.1      right 184 of 200, log loss 0.227
+fit, 8 folds, 0.3      right 180 of 200, log loss 0.242
+fit, 8 folds, 1.0      right 181 of 200, log loss 0.272
+fit, 8 folds, 3.0      right 180 of 200, log loss 0.301
+test, head 10-2        right 93 of 100, log loss 0.293
+test, trained mix      right 94 of 100, log loss 0.173
+  trust 0 to 0.5: right 11 of 14
+  trust 0.5 to 0.8: right 23 of 24
+  trust 0.8 to 1: right 60 of 62
+largest weights {'10-2': 1.01, '7-1': 0.21, '4-11': 0.2, '5-4': 0.19, '10-6': -0.16, '9-11': 0.13, '2-12': 0.13, '9-5': 0.13}

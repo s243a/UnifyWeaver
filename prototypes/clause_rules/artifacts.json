@@ -1,0 +1,6 @@
+{
+ "clause_rules/run/use_layer.pt": "f49caff5a87d74aa7342ac827b6f7f294704a6e5dc28101da7fd46ac041a34d0",
+ "clause_rules/run/whose.pt": "e115ff57e79cffcb39a6b8ad4be722dce5010782125d8f41f9684085bee5933b",
+ "one_model/run/rules_layer.pt": "2ab73745a524d8048fa6d3e7b2d7131b361c3f5e27a0f40b5292c615aaecf589",
+ "one_model/run/rules_layer_told.pt": "b81e471d47b35802d9aaee0183ed0f6794c199f6804d97052ee8d3bd3326a9b9"
+}
