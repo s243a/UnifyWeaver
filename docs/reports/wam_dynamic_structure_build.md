@@ -69,7 +69,7 @@ nothing else and keep it.
   built again, `[g, X, X]`, variables bound before and after on either side, a
   bound result that does not fit, the next clause of the caller, numbers,
   lists, aliases, and input that SWI-Prolog raises an error for.
-- `tests/test_wam_target.pl`: which of 20 clauses may have the instruction, with
+- `tests/test_wam_target.pl`: which of 23 clauses may have the instruction, with
   the option and without. `tests/core/test_binding_state_analysis.pl`: the state
   after 18 goals, and before the last goal of 18 clauses with and without a
   shared variable.
