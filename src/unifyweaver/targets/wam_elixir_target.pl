@@ -2755,6 +2755,18 @@ compile_aggregate_helpers_to_elixir(Code) :-
   end
 
   @doc """
+  True if the newest choice point is the frame of a findall or an
+  aggregate_all: the goal has left no alternative and is not inside a
+  condition. The Tier-2 wrapper forks only then. Each branch gets the
+  choice points as they are, so it would take the alternatives of an
+  earlier goal once per branch, and a condition would commit inside a
+  branch, where the choice point that it cuts back to is not the parent\'s.
+  """
+  def aggregate_frame_on_top?(%{choice_points: [%{agg_type: type} | _]}),
+    do: type in [:findall, :aggregate_all]
+  def aggregate_frame_on_top?(_state), do: false
+
+  @doc """
   Append branch results to the nearest aggregate frame\'s accumulator.
   Used by the Tier-2 wrapper after `Task.async_stream` fully exhausts
   all branches — each branch produces a list of solutions, and the
