@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **F# lowered functions (`emit_mode(functions)`) give every answer.** When
+  a goal after a call failed, the call was not asked for its next answer,
+  and reaching a second clause could crash; a predicate with a plain `!`
+  could not be generated at all. A lowered function now runs a clause up to
+  its first call and hands over to the run loop there, with the choice
+  point for the next clause in place. Calls made by the run loop now enter
+  lowered functions too.
 - **`findall/3` over if-then-else code on the Elixir WAM target.** The
   parallel run took every label of a predicate for a clause, so it ran the
   arms of an if-then-else, a disjunction, `\+` or `once/1` on their own: a

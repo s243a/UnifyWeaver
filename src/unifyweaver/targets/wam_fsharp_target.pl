@@ -366,11 +366,10 @@ lower_all_fs([], _, _, _, []).
 lower_all_fs([P|Rest], BasePCMap, DetectedKernels, Options, [Entry|RestEntries]) :-
     wam_fsharp_predicate_wamcode(P, WamCode),
     predicate_base_pc_fs(P, BasePCMap, BasePC),
-    pairs_keys(DetectedKernels, ForeignKeys),
     % Thread the user Options (t9_min_rows / t9_max_rows / fact_table_inline)
     % so lower_predicate_to_fsharp can apply the T9 fact-table inline.
     lower_predicate_to_fsharp(P, WamCode,
-        [base_pc(BasePC), foreign_preds(ForeignKeys)|Options], Entry),
+        [base_pc(BasePC)|Options], Entry),
     lower_all_fs(Rest, BasePCMap, DetectedKernels, Options, RestEntries).
 
 
@@ -3466,30 +3465,58 @@ and callIndexedFact2 (ctx: WamContext) (pred: string) (s: WamState) : WamState o
             | _ -> None
         | _ -> None
 
-/// Dispatch a Call to another predicate for use by lowered functions.
+/// Push the choice point that a predicate''s TryMeElse pushes, for its lowered
+/// function. It keeps the registers of s; the returned state gets a copy,
+/// because putReg writes in place.
+and pushClauseCP (nextPC: int) (s: WamState) : WamState =
+    let cp = { CpNextPC   = nextPC
+               CpRegs     = s.WsRegs
+               CpStack    = s.WsStack
+               CpCP       = s.WsCP
+               CpTrailLen = s.WsTrailLen
+               CpHeapLen  = s.WsHeapLen
+               CpBindings = s.WsBindings
+               CpCutBar   = s.WsCutBar
+               CpB0StackLen = List.length s.WsB0Stack
+               CpAggFrame = None
+               CpBuiltin  = None }
+    { s with WsRegs = Array.copy s.WsRegs; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
+
+/// What a lowered function does when its last clause fails.
+and noClause () : WamState option = None
+
+/// The first argument as a lowered function dispatches on it, with the empty
+/// list spelled as get_constant spells it.
+and firstArgKey (s: WamState) : Value option =
+    match getReg 1 s |> Option.map (derefVar s.WsBindings) with
+    | Some (VList []) -> Some (Atom "[]")
+    | key -> key
+
+/// Proceed''s return, without the jump, for a lowered fact table: every answer
+/// goes back to the caller, so the caller''s cut barrier comes back first.
+and returnToCaller (s: WamState) : WamState =
+    match s.WsB0Stack with
+    | top :: rest -> { s with WsCP = 0; WsCutBar = top; WsB0Stack = rest }
+    | []          -> { s with WsCP = 0; WsCutBar = 0 }
+
+/// Call a predicate from outside the run loop and run it to its first answer.
 and dispatchCall (ctx: WamContext) (pred: string) (sc: WamState) : WamState option =
     try
-        match Map.tryFind pred ctx.WcLoweredPredicates with
-        | Some fn -> fn ctx sc
-        | None ->
-        match callIndexedFact2 ctx pred sc with
-        | Some sr -> Some sr
-        | None ->
-        match Map.tryFind pred ctx.WcLabels with
-        | Some pc ->
-            // Save the caller''s intended return PC and set WsCP = 0 before
-            // entering run.  Without this, the called predicate''s outermost
-            // Proceed sets WsPC = WsCP (the caller''s post-call PC), so the
-            // interpreter loop keeps executing the CALLER''s WAM continuation
-            // -- which is wrong when the caller is a lowered function that
-            // intends to handle its own continuation in F#.  Resetting WsCP
-            // to 0 makes Proceed stop the run loop (run returns on WsPC = 0);
-            // we restore WsCP before handing control back so the lowered
-            // caller''s subsequent Allocate sees the right value.
-            let savedCP = sc.WsCP
-            match run ctx { sc with WsPC = pc; WsCP = 0 } with
-            | Some sf -> Some { sf with WsCP = savedCP }
+        // WsCP = 0 makes the predicate''s outermost Proceed stop the run loop
+        // (run returns on WsPC = 0); the caller gets its own WsCP back.
+        let s0 = { sc with WsCP = 0 }
+        let entered =
+            match Map.tryFind pred ctx.WcLoweredPredicates with
+            | Some fn -> fn ctx s0
+            | None ->
+            match callIndexedFact2 ctx pred s0 with
+            | Some sr -> Some sr
+            | None ->
+            match Map.tryFind pred ctx.WcLabels with
+            | Some pc -> Some { s0 with WsPC = pc }
             | None    -> None
+        match entered |> Option.bind (run ctx) with
+        | Some sf -> Some { sf with WsCP = sc.WsCP }
         | None    -> None
     with
     | WamException term ->
@@ -3508,6 +3535,11 @@ and callForeign (ctx: WamContext) (pred: string) (sc: WamState) : WamState optio
     executeForeign ctx pred false sc
 
 {{execute_foreign}}
+
+/// The labels that calls are resolved to: not those of lowered predicates, so
+/// that `step` finds the call unresolved and enters the lowered function.
+let callLabels (lowered: Map<string, WamContext -> WamState -> WamState option>) (labels: Map<string, int>) : Map<string, int> =
+    lowered |> Map.fold (fun acc pred _ -> Map.remove pred acc) labels
 
 /// Resolve Call instructions at load time:
 ///   - Foreign predicates → CallForeign

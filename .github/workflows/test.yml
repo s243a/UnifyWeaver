@@ -589,7 +589,8 @@ jobs:
         target: [haskell, python, go, rust, c, cpp, wat, scala, elixir]
     env:
       CONFORMANCE_TARGETS: ${{ matrix.target }}
-      # Every conformance_program/2 but output_unify (F# job). Sampled (CONFORMANCE_SAMPLE) but not
+      # Every conformance_program/2 but output_unify, clause_redo and
+      # redo_facts (F# job). Sampled (CONFORMANCE_SAMPLE) but not
       # subsetted: the program filter used to ignore this variable, so
       # this job already ran the full set.
       # W3 join/cut diagnostics (w3_join_bind, w3_cut_*, w3_findall_ctrl) are

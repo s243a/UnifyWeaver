@@ -7,13 +7,10 @@
 %
 % A multi-clause predicate whose clauses are all supported deterministic
 % bodies but do NOT discriminate on a distinct first-argument constant (so T5
-% declines) now lowers to ALL clauses inline: each clause becomes a
-% `WamState -> WamState option` and the function tries them in order on the
-% SAME input state (`t4clause_1 s_init |> Option.orElseWith (fun () ->
-% t4clause_2 s_init) |> ...`), taking the first Some. F#'s immutability gives
-% a free per-clause restore, so — unlike the imperative targets — no
-% snapshot/restore and no choice point are needed; the interpreter is never
-% entered for the predicate.
+% declines) lowers to ALL clauses inline: each clause becomes a function of the
+% state, and they are tried in order. All but the last run with the choice point
+% for the next clause on the stack, so that backtracking into the predicate goes
+% on there, in the interpreter. The clause_redo conformance program tests that.
 %
 % Pins (BOUND first arg; the payoff is the non-first clauses running natively):
 %   * grade/2 — fact chain with a REPEATED first arg (alice in clauses 1 & 3);
