@@ -156,7 +156,7 @@ class Sentence:
         if self.has(p, 'to') and p + 1 < len(self.doc) and p + 1 in self.verbs or not self.has(p, 'prep', 'to') or p in self.verbs:
             return
         ends = [h for h in self.heads if self.first[h] <= p + 1 <= h]
-        x = min(ends) if ends else p + 1 if p + 1 < len(self.doc) and (self.pos[p + 1] in ('NUM', 'PRON')) else None
+        x = max(ends) if ends else p + 1 if p + 1 < len(self.doc) and (self.pos[p + 1] in ('NUM', 'PRON')) else None
         if x is None or self.start[x] != self.start[p]:
             return
         self.link(self.meant(x), 'pobj', p)

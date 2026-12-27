@@ -172,6 +172,25 @@ On the 40, each search is scored with strengths and weights fitted without it. O
 - The raw score orders sentences. It is not a confidence.
 - These are the sentences with the search's words, mostly labelled by Claude readers, and exploratory. A fair confirmation would need new searches, about 50 with both right and wrong sentences (dot's estimate, for a gain of 0.15), with questions, candidates and measures fixed first and blind labels.
 
+## Our own reader in place of spaCy (`from_reader.py`, `run/reader.txt`)
+
+[The one model](../one_model) reads joined clauses and picks subjects with BERT's attention. Here its actions and nouns are written in the form of spaCy's links, so the same rules answer from either. Fixed rules add what the model doesn't say: which words belong to a noun, which nouns "and" joins, and what a preposition goes with. Where that could be the verb or the noun before it, both links are written, and the rules try both.
+
+Both sets had been looked at before, so this is for learning. `rules.pl` was written from spaCy's mistakes on the 40 searches, which favours spaCy there. What joins the model to the rules was corrected while looking at the results.
+
+| Right / wrong | spaCy, 40 searches | Our reader, 40 | spaCy, 12 practice | Our reader, 12 |
+|---|---|---|---|---|
+| Match | 33 / 12 | 26 / 14 | 6 / 6 | 7 / 9 |
+| Partial | 15 / 30 | 11 / 35 | 8 / 19 | 6 / 13 |
+| Unknown | 45 / 127 | 53 / 117 | 12 / 53 | 13 / 52 |
+| Mismatch | 2 / 9 | 5 / 12 | 0 / 4 | 0 / 8 |
+
+- **It isn't better.** Of the 45 good sentences that spaCy left unknown, our reader matches 1, calls 3 a mismatch and leaves 41 unknown.
+- **Grammar isn't what holds these back.** Of the 41, 21 say it in another wording ("They were the first high school athletes to sign an NIL deal with Nike"), 9 name the search's word elsewhere in the sentence, 5 are headlines, 2 lack the other side or have a pronoun there, and 4 are slips in a parse or in the code.
+- **Where both readers say match,** 23 of 31 judged sentences are right. Where only spaCy does, 10 of 14 are. Where only ours does, 3 of 9 are.
+- **It found a gap in our own rules.** "Germany exports cars" was not read, because a name counted as neither one nor many and so fitted no present-tense verb. That is fixed in `../clause_rules/clauses.pl`, with two smaller ones: "most of the coal" and "80% of the coffee" as subjects, and "$259M" as an object. On 2,000 new Wikipedia sentences the actions read the same as spaCy went from 64.0% to 66.5% (`../clause_rules/run/test_names.txt`).
+- **With the text before each sentence,** a pronoun stands for the noun that the model links it to. That made 1 more right match and 4 more wrong ones. These labels can't settle whether it helps, because they judge each sentence alone: "Over the years, it has trained officers from Kenya ..." is labelled wrong without knowing that "it" is a military academy.
+
 ## Limits
 
 - **Each role is filled on its own**, so an answer may join roles that no single reading supports. Trying every candidate makes that easier: it added two right matches and two wrong ones on the 40 searches, and nothing on the practice searches.
@@ -182,7 +201,7 @@ On the 40, each search is scored with strengths and weights fitted without it. O
 
 ```bash
 swipl -q -g demo -t halt grammar_demo.pl
-python -m pytest test_fallback_rules.py
+python -m pytest test_fallback_rules.py test_from_reader.py
 export BERT_DIR=...      # see ../attention_links
 export WNDB=...          # WordNet 3.0, the dict files
 python pronoun_look.py RELEVER_DIR ATTENTION_PICKS [LABELS]
@@ -193,6 +212,7 @@ python name_types.py PARAGRAPHS.json
 python type_gate.py run/type_conflicts.jsonl
 S=../sentence_structure_test
 python from_spacy.py $S/words_test.json CAND_DIR JUDGE_KEY.json LABELS.jsonl OUT.jsonl run/qa_40.jsonl
+python from_reader.py $S/words_test.json CAND_DIR JUDGE_KEY.json LABELS.jsonl run/reader_40.jsonl [CONTEXT.json]
 python shares.py run/searches_40.jsonl run/practice_12.jsonl
 python suggestions.py run/searches_40.jsonl
 QA_DIR=... python qa.py $S/words_test.json CAND_DIR run/qa_40.jsonl
