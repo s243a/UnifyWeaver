@@ -300,7 +300,7 @@ At real size (13 × 768) one epoch takes about 1 second here, so 35 fits take ab
 ## Candidates for the locked test (`locked_pool.py`, step 5c, first round: no set)
 
 John chose 80 families, 5 for each word. 112 were written, 7 per word, under the pool's rules, plus one: no sentence or
-scene of the pool, of Part A or of the visible-word test comes back. **No model has seen them.** Before any review, `locked_pool.py` fixed how the
+scene of the pool, of Part A or of the visible-word test comes back. **No BERT model under test has seen them.** Before any review, `locked_pool.py` fixed how the
 80 are picked: the first five eligible families of each word in a SHA-256 order, and **no set at all if a word has fewer than five**.
 
 **Result (Dec 27, `results/locked_pool_freeze_v1.json`): the rule stopped it.**
@@ -316,9 +316,11 @@ scene of the pool, of Part A or of the visible-word test comes back. **No model 
 **Proposed: one top-up round, not started.** It changes the construction rule after a failed first round, so it needs John's yes before a sentence is written. dot agrees with it.
 
 1. Ten new candidate families for each of the three short words, in scenes used nowhere before.
-2. The same writing rules, masks, two blind reviews and repair allowance.
+2. The same writing rules, masks and two blind reviews. The repair allowance is the first round's: at most two repair rounds during Claude's review and none after Gemini's.
 3. Families that already pass keep their place and their order. New ones fill only the empty places (*chilly* 2, *icy* 1, *green* 2), in a SHA-256 order of their own, fixed beforehand.
 4. If a word is still short, it stops and goes back to John. There is no third round.
+
+For the record: 15 rough drafts for the three words were made in the minutes before this rule was agreed. They are discarded, and neither their sentences nor their scenes or templates will be used.
 
 The choice so far rests on the reviews and the clue marks alone, never on BERT or on H1's scores. It does narrow what the test speaks for: sentences that two readers find natural, with clues that survive the masks.
 

@@ -1,5 +1,5 @@
 {
- "status": "candidate set; nothing is locked and no model has seen it",
+ "status": "candidate set; nothing is locked and no BERT model under test has seen it",
  "reviewers": [
   "claude",
   "gemini"

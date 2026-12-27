@@ -81,7 +81,7 @@ def freeze(names, families=None):
     pick = T.choose(eligible)
     chosen = [f for f in fams if f.fid in set(pick["chosen"])]
     files = [T.POOL, P.VOCAB] + [path(k, n) for n in sorted(names) for k in KINDS]
-    return {"status": "candidate set; nothing is locked and no model has seen it",
+    return {"status": "candidate set; nothing is locked and no BERT model under test has seen it",
             "reviewers": sorted(names), "pool_sha256": P.digest(fams),
             "files_sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files},
             "eligible": len(eligible), "eligible_by_word": dict(Counter(f.split("/")[0] for f in eligible)),
