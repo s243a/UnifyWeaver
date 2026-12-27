@@ -12,6 +12,7 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import names  # noqa: E402
+import result  # noqa: E402,F401  (first, because ../who_did_what has a result.py too)
 
 encoder = pytest.mark.skipif(not (importlib.util.find_spec('numpy') and importlib.util.find_spec('spacy')), reason='needs numpy and spaCy')
 
