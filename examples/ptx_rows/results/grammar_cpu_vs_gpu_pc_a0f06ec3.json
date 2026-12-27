@@ -1,0 +1,462 @@
+{
+ "commit": "a0f06ec36426ea67d0f7b8c0f398ac00513063e8",
+ "changed_files": "",
+ "inputs_sha256": "154d3de7ea161b486af6f3054cbcd45500e8625a320f4eade39c256630504d2f",
+ "checked_rows_sha256": "6e79e7127d91c345ea4f4c441830250ccf11f11c58820a51c173780bce2e4b74",
+ "rows_checked": 75574,
+ "every": 1,
+ "cpu": "Intel(R) Core(TM) i7-10700KF CPU @ 3.80GHz",
+ "threads_allowed": 8,
+ "compiler_version": "gcc (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0",
+ "torch": "2.13.0+cu130",
+ "torch_threads": 4,
+ "swipl": "SWI-Prolog version 9.2.9 for x86_64-linux",
+ "gpu": "NVIDIA GeForce GTX 1660 SUPER",
+ "kernels": {
+  "counts only": {
+   "export_sha256": "4ed80b2db20cec4d10e51558f3471412518245ed0b7dfc6f6296ea81c40ec868",
+   "ptx_sha256": "76cd1bcd82b4c71cb15cf011d15c0e7d8df03dc18155807143ab0350b789575e",
+   "c_sha256": "fc9f6c023af24f3224f38d578dc72d911717275bad6d6f9c6af387927b5613d3",
+   "lanes": 8,
+   "compiler": [
+    "/usr/bin/gcc",
+    "-O2",
+    "-fno-math-errno",
+    "-ffp-contract=off",
+    "-mavx2"
+   ],
+   "c_compile_s": 2.39,
+   "gpu_load_s": 0.391,
+   "jit_opt_level": 1
+  },
+  "counts and parse K": {
+   "export_sha256": "575cf82ace9d29d9b0b16d943106b8549084c7533ddb3c4bfd1b846ed2e8ce22",
+   "ptx_sha256": "030baf63912b10549251d408774ba2f85502c2bfd3b4b0713fbb4797db995f19",
+   "c_sha256": "0df811cd5f9b781134d05cb9455e844549d2abf32876d671b5ee7e654370c23c",
+   "lanes": 8,
+   "compiler": [
+    "/usr/bin/gcc",
+    "-O2",
+    "-fno-math-errno",
+    "-ffp-contract=off",
+    "-mavx2"
+   ],
+   "c_compile_s": 5.38,
+   "gpu_load_s": 0.127,
+   "jit_opt_level": 1
+  }
+ },
+ "swi": {
+  "sentences": 67533,
+  "encode_s": 1.6124897000000002,
+  "parse_s": 8.332154599999999,
+  "decode_s": 4.4447536,
+  "sentences_that_parse": 2894
+ },
+ "threads_used": {
+  "1 sentences, 1 parts": 1,
+  "1 sentences, 8 parts": 1,
+  "1024 sentences, 1 parts": 1,
+  "1024 sentences, 8 parts": 4,
+  "16384 sentences, 1 parts": 1,
+  "16384 sentences, 8 parts": 8,
+  "262144 sentences, 1 parts": 1,
+  "262144 sentences, 8 parts": 8
+ },
+ "ms": {
+  "1": {
+   "counts only": {
+    "kernel: CPU, 1 thread": [
+     0.0373,
+     0.0264,
+     0.0548
+    ],
+    "kernel: CPU, 8 threads": [
+     0.2199,
+     0.1883,
+     0.2863
+    ],
+    "kernel: GPU": [
+     0.3561,
+     0.2975,
+     0.6038
+    ],
+    "rows to answers: CPU, 1 thread": [
+     0.171,
+     0.1403,
+     0.2326
+    ],
+    "rows to answers: CPU, 8 threads": [
+     0.3416,
+     0.3079,
+     0.4276
+    ],
+    "rows to answers: GPU": [
+     2.8883,
+     2.5734,
+     7.4908
+    ],
+    "text to answers: CPU": [
+     1.1961,
+     1.1308,
+     1.2757
+    ],
+    "text to answers: GPU": [
+     6.1674,
+     6.017,
+     16.4202
+    ]
+   },
+   "counts and parse K": {
+    "kernel: CPU, 1 thread": [
+     0.0374,
+     0.028,
+     0.0595
+    ],
+    "kernel: CPU, 8 threads": [
+     0.2126,
+     0.1889,
+     0.2845
+    ],
+    "kernel: GPU": [
+     0.572,
+     0.4083,
+     1.3029
+    ],
+    "rows to answers: CPU, 1 thread": [
+     0.1808,
+     0.1438,
+     0.2195
+    ],
+    "rows to answers: CPU, 8 threads": [
+     0.3739,
+     0.3509,
+     0.4773
+    ],
+    "rows to answers: GPU": [
+     2.883,
+     2.7901,
+     4.0282
+    ],
+    "text to answers: CPU": [
+     1.1989,
+     1.0632,
+     1.3508
+    ],
+    "text to answers: GPU": [
+     6.4592,
+     6.0631,
+     7.9833
+    ]
+   },
+   "text alone": {
+    "text to rows: CPU": [
+     0.6747,
+     0.6689,
+     0.7956
+    ],
+    "text to rows: GPU": [
+     2.86,
+     2.8187,
+     3.5341
+    ]
+   }
+  },
+  "1024": {
+   "counts only": {
+    "kernel: CPU, 1 thread": [
+     0.4351,
+     0.4178,
+     0.4929
+    ],
+    "kernel: CPU, 8 threads": [
+     0.959,
+     0.7811,
+     1.3708
+    ],
+    "kernel: GPU": [
+     0.2105,
+     0.1809,
+     0.2846
+    ],
+    "rows to answers: CPU, 1 thread": [
+     0.6859,
+     0.6401,
+     1.0802
+    ],
+    "rows to answers: CPU, 8 threads": [
+     1.367,
+     1.0611,
+     1.5452
+    ],
+    "rows to answers: GPU": [
+     2.4692,
+     2.4281,
+     2.9121
+    ],
+    "text to answers: CPU": [
+     3.1698,
+     3.071,
+     3.877
+    ],
+    "text to answers: GPU": [
+     5.7076,
+     5.4097,
+     6.4228
+    ]
+   },
+   "counts and parse K": {
+    "kernel: CPU, 1 thread": [
+     0.6538,
+     0.6458,
+     0.6984
+    ],
+    "kernel: CPU, 8 threads": [
+     1.0705,
+     0.8134,
+     1.2026
+    ],
+    "kernel: GPU": [
+     0.3149,
+     0.291,
+     0.3839
+    ],
+    "rows to answers: CPU, 1 thread": [
+     0.9457,
+     0.8983,
+     0.9895
+    ],
+    "rows to answers: CPU, 8 threads": [
+     1.3504,
+     1.2086,
+     1.4389
+    ],
+    "rows to answers: GPU": [
+     2.5726,
+     2.5448,
+     2.6605
+    ],
+    "text to answers: CPU": [
+     3.2164,
+     3.1666,
+     3.5027
+    ],
+    "text to answers: GPU": [
+     5.7984,
+     5.3551,
+     5.8398
+    ]
+   },
+   "text alone": {
+    "text to rows: CPU": [
+     1.9344,
+     1.7615,
+     2.4355
+    ],
+    "text to rows: GPU": [
+     3.2349,
+     3.0711,
+     4.4177
+    ]
+   }
+  },
+  "16384": {
+   "counts only": {
+    "kernel: CPU, 1 thread": [
+     6.3282,
+     6.2726,
+     6.4116
+    ],
+    "kernel: CPU, 8 threads": [
+     1.7667,
+     1.4673,
+     2.0175
+    ],
+    "kernel: GPU": [
+     1.0364,
+     0.9655,
+     1.1449
+    ],
+    "rows to answers: CPU, 1 thread": [
+     8.3174,
+     8.2129,
+     10.3657
+    ],
+    "rows to answers: CPU, 8 threads": [
+     3.5653,
+     3.4151,
+     3.8677
+    ],
+    "rows to answers: GPU": [
+     4.012,
+     3.9464,
+     4.1431
+    ],
+    "text to answers: CPU": [
+     15.1993,
+     14.677,
+     22.2827
+    ],
+    "text to answers: GPU": [
+     8.2467,
+     7.6377,
+     9.1484
+    ]
+   },
+   "counts and parse K": {
+    "kernel: CPU, 1 thread": [
+     10.0121,
+     9.9116,
+     10.1783
+    ],
+    "kernel: CPU, 8 threads": [
+     2.0268,
+     1.9557,
+     2.2113
+    ],
+    "kernel: GPU": [
+     1.7077,
+     1.5827,
+     1.7541
+    ],
+    "rows to answers: CPU, 1 thread": [
+     12.7301,
+     12.563,
+     12.8457
+    ],
+    "rows to answers: CPU, 8 threads": [
+     4.633,
+     4.4158,
+     5.2104
+    ],
+    "rows to answers: GPU": [
+     4.911,
+     4.7116,
+     5.2162
+    ],
+    "text to answers: CPU": [
+     16.5164,
+     16.2265,
+     20.498
+    ],
+    "text to answers: GPU": [
+     9.0596,
+     8.5561,
+     10.0371
+    ]
+   },
+   "text alone": {
+    "text to rows: CPU": [
+     12.139,
+     11.2796,
+     16.5024
+    ],
+    "text to rows: GPU": [
+     5.6611,
+     5.4168,
+     7.2727
+    ]
+   }
+  },
+  "262144": {
+   "counts only": {
+    "kernel: CPU, 1 thread": [
+     100.8635,
+     98.7966,
+     111.3964
+    ],
+    "kernel: CPU, 8 threads": [
+     19.6961,
+     15.5245,
+     21.7886
+    ],
+    "kernel: GPU": [
+     18.2616,
+     15.6591,
+     19.5067
+    ],
+    "rows to answers: CPU, 1 thread": [
+     132.2095,
+     130.3997,
+     135.62
+    ],
+    "rows to answers: CPU, 8 threads": [
+     52.5343,
+     49.5419,
+     55.796
+    ],
+    "rows to answers: GPU": [
+     35.693,
+     29.6097,
+     47.5992
+    ],
+    "text to answers: CPU": [
+     339.0073,
+     318.3065,
+     390.8863
+    ],
+    "text to answers: GPU": [
+     78.3709,
+     58.8376,
+     93.2078
+    ]
+   },
+   "counts and parse K": {
+    "kernel: CPU, 1 thread": [
+     160.5511,
+     158.9275,
+     161.3984
+    ],
+    "kernel: CPU, 8 threads": [
+     33.6573,
+     28.1639,
+     37.7871
+    ],
+    "kernel: GPU": [
+     32.0563,
+     24.7273,
+     32.4736
+    ],
+    "rows to answers: CPU, 1 thread": [
+     206.8208,
+     201.8182,
+     239.3766
+    ],
+    "rows to answers: CPU, 8 threads": [
+     75.4823,
+     65.9512,
+     92.2524
+    ],
+    "rows to answers: GPU": [
+     53.5112,
+     42.243,
+     63.2499
+    ],
+    "text to answers: CPU": [
+     350.7606,
+     343.0835,
+     504.0616
+    ],
+    "text to answers: GPU": [
+     93.1709,
+     74.8319,
+     107.157
+    ]
+   },
+   "text alone": {
+    "text to rows: CPU": [
+     318.9427,
+     260.5014,
+     360.1693
+    ],
+    "text to rows: GPU": [
+     60.6643,
+     56.4843,
+     155.6671
+    ]
+   }
+  }
+ },
+ "cuda": "13.0",
+ "driver": "591.74"
+}

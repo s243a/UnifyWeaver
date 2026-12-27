@@ -315,8 +315,8 @@ G2 was inconclusive, so it gives no reason to put a parser on the GPU for search
 | The same, from host array to host array | 27.7 ms | 39.6 ms |
 
 - **Against the target in 5.2:** both load in under 5 s and 2 GB at level 1. At the default level the kernel with parse K takes 12.5 s and misses it. Both kernels already use all 255 registers and set local memory aside, so a grammar much larger than this one would probably miss it too **[inferred]**.
-- **5.4 still holds: no text-to-tree end-to-end speedup has been demonstrated.** Splitting text now has a PyTorch version that has not run on a card, and rebuilding a tree still takes longer than SWI's own parse of that sentence. Numbers in and numbers out is the promising use, which is the shape of the filter in section 6. That filter has not been measured.
-- **Compiling alone gets much of the numeric speed (2026-12-27).** The same instructions as C take 27 ms in the kernel for 262,144 sentences on four cloud cores, against 24.7 ms on the GTX 1660 SUPER in another computer. What the GPU adds on the same computer is not measured yet.
+- **5.4 still holds: no text-to-tree end-to-end speedup has been demonstrated.** Splitting text now has a PyTorch version that takes 61 ms on the card for 262,144 sentences, but rebuilding a tree still takes longer than SWI's own parse of that sentence. Numbers in and numbers out is the promising use, which is the shape of the filter in section 6. That filter has not been measured.
+- **Compiling alone gets most of the numeric speed (2026-12-27).** On one PC and for 262,144 sentences, the same instructions as C take 34 ms on 8 CPU threads, and the GPU 32 ms. From rows to answers it is 75 against 54 ms, and from text to answers 351 against 93 ms, where the CPU's text step was not tuned.
 - **Still open:** ways A, B and D, and two planted mistakes in the arithmetic of the parse number that no test sentence shows (see the README).
 
 ## 6. Steps G2 and G4: from structure to a better list
