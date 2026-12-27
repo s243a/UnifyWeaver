@@ -52,6 +52,10 @@ Without any title that is also in Simple English (10,984 links) the gain is +0.0
   `Kinematics` and `Mechanisms_(engineering)`, `New_media_art` and `Interactive_art`), the same one in 2,
   and neither decides 1. Which is right hasn't been judged. This was noticed after the run and
   changes no rule.
+- **The code took out more than the design says.** For what lies below a category, `meaning.py`
+  takes out the links inside *every* group, where the design's text takes out those inside the
+  *own* group. The gate ran with the code as it was, and its result and weights stand for that
+  code only. For the full graph the design's text is the rule, so these weights don't carry over.
 - **What is left of meaning in the cuts is distance, and it changes little.** Against counts alone
   it moves the cut in 1 English and 2 Simple English groups, of the 12 that have a choice. (With
   topics out, `meaning` and `without topics` in the output are the same rule.)
