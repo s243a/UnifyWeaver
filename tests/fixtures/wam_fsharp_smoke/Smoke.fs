@@ -854,6 +854,7 @@ let scenario_remove_nearest_agg_frame () =
         CpBindings = Map.empty; CpCutBar = 0
         CpB0Stack = []
         CpCatchers = []
+        CpLevels   = []
         CpAggFrame = None; CpBuiltin = None }
     let aggCP : ChoicePoint = {
         plainCP with CpAggFrame = Some { AggType = "sum"; AggValReg = 2
@@ -883,6 +884,7 @@ let scenario_par_step_inside_sequential_aggregate () =
         CpBindings = Map.empty; CpCutBar = 0
         CpB0Stack = []
         CpCatchers = []
+        CpLevels   = []
         CpAggFrame = Some { AggType = "unknown"; AggValReg = 2
                             AggResReg = 1; AggReturnPC = 0; AggOuterAccum = []
                             AggMergeStrategy = MergeSequential }
@@ -1126,6 +1128,7 @@ let mkCP (nextPC: int) (aggFrame: AggFrame option) (builtin: BuiltinState option
       CpCutBar   = 0
       CpB0Stack  = []
       CpCatchers = []
+      CpLevels   = []
       CpAggFrame = aggFrame
       CpBuiltin  = builtin }
 
@@ -1193,6 +1196,33 @@ let scenario_catch_invariants () =
                (refused lost (fun () -> recover ctx ball { entered with WsCPs = []; WsCPsLen = 0 }))
     assertTrue "Catch: refuses a stack with others in their place"
                (refused lost (fun () -> recover ctx ball { entered with WsCPs = [ mkCP 9 None None ] }))
+
+let scenario_if_then_else_levels () =
+    // PC 1 is the if-then-else, PC 3 the level of a cut in its condition.
+    let code = [| Fail; GetLevel 201; TryMeElsePc 9; GetLevel 202; Fail; CutLevel 202; CutLevel 201; Fail; Fail; Fail |]
+    let ctx = mkContext code Map.empty
+    let frame = { EfSavedCP = 0; EfYRegs = Map.ofList [ (201, Atom "one"); (202, Atom "two") ]; EfSavedCutBar = 0 }
+    let start = { withCPs [ mkCP 8 None None; mkCP 7 None None ] with WsStack = [ frame ] }
+    let at pc s = (step ctx { s with WsPC = pc } code.[pc]).Value
+    let tried = at 1 start
+    assertTrue "Levels: get_level takes its try_me_else along"
+               (tried.WsPC = 3 && tried.WsCPsLen = 3 && tried.WsCPs.Head.CpNextPC = 9)
+    let entered = at 3 tried
+    assertTrue "Levels: they leave the registers of the environment alone"
+               (entered.WsStack = [ frame ] && entered.WsRegs = start.WsRegs)
+    // What the condition leaves: choice points of calls, and one of a call with
+    // an if-then-else of its own that has not committed.
+    let below = pushClauseCP 6 (pushClauseCP 5 entered)
+    assertTrue "Levels: a cut in the condition keeps the if-then-else"
+               (let s = at 5 below in s.WsCPsLen = 3 && s.WsCPs.Head.CpNextPC = 9 && s.WsPC = 6)
+    assertTrue "Levels: the commit goes back to before the if-then-else"
+               (let s = at 6 below in s.WsCPsLen = 2 && System.Object.ReferenceEquals(s.WsCPs, start.WsCPs))
+    let inner = at 1 below
+    assertTrue "Levels: a cut takes the innermost level of its name"
+               ((at 6 inner).WsCPsLen = below.WsCPsLen && (at 6 (at 6 inner)).WsCPsLen = 2)
+    assertTrue "Levels: refuses a cut without a level"
+               (try at 6 start |> ignore; false
+                with Failure message -> message.Contains "no choice point has its level")
 
 let scenario_switch_into_chain () =
     let labels = Map.ofList [ ("second", 4); ("third", 6); ("body", 7) ]
@@ -1274,6 +1304,7 @@ let main _argv =
     scenario_fork_below_min_branches_dispatch ()
     scenario_chain_choice_point ()
     scenario_catch_invariants ()
+    scenario_if_then_else_levels ()
     scenario_switch_into_chain ()
     let total = passes + fails
     printfn "RESULT %d/%d" passes total

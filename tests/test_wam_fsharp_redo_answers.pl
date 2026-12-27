@@ -395,6 +395,108 @@ user:rd_nc(_).
 user:rd(rd_condition).
 user:rd_condition(V) :- user:rd_ic(1, V).
 user:rd_ic(X, Y) :- ( ( X = 7 ; ( X = 1 ; X = 8 ) ) -> Y = in ; Y = out ).
+% A condition that leaves choice points: a call, a builtin, and both, with the
+% caller's own answers around it.
+user:rd_two_of(1, a).
+user:rd_two_of(2, b).
+user:rd_two_of(1, c).
+user:rd_two_of(3, a).
+user:rd(rd_if_call).
+user:rd_if_call(V) :- user:rd_c(A), ( rd_two_of(A, a) -> rd_c(B) ; B = 9 ), V is 10 * A + B.
+user:rd(rd_if_call_last).
+user:rd_if_call_last(V) :- user:rd_c(A), rd_icl(A, B), V is 10 * A + B.
+user:rd_icl(A, B) :- ( rd_two_of(A, _) -> B = A ; B = 9 ).
+user:rd_icl(_, 8).
+user:rd(rd_if_member).
+user:rd_if_member(V) :- user:rd_c(A), ( member(B, [2, 3, 4]), B > A -> true ; B = 9 ), V is 10 * A + B.
+user:rd(rd_if_only).
+user:rd_if_only(V) :- user:rd_c(A), ( rd_two_of(A, B0) -> B = B0 ), ( B = a -> V = A ; V is A + 10 ).
+% One in the condition, in the then branch and in the else branch of another.
+user:rd(rd_if_nested).
+user:rd_if_nested(V) :- user:rd_c(A), rd_in(A, B), V is 10 * A + B.
+user:rd_in(A, B) :-
+    (   ( rd_two_of(A, c) -> rd_c(X) ; rd_two_of(X, b) ), X > 1
+    ->  ( rd_two_of(X, _), X > A -> B = X ; rd_c(B) )
+    ;   ( rd_two_of(A, a) -> B = 7 ; B = 8 )
+    ).
+user:rd_in(_, 0).
+user:rd(rd_if_chain).
+user:rd_if_chain(V) :- user:rd_c(A), rd_ich(A, B), V is 10 * A + B.
+user:rd_ich(A, B) :- ( rd_two_of(A, b) -> B = 1 ; rd_two_of(A, c) -> B = 2 ; rd_two_of(A, a) -> B = 3 ; B = 4 ).
+% One after the other, with conditions that are tests only.
+user:rd(rd_if_row).
+user:rd_if_row(V) :- user:rd_c(A), rd_irow(A, B), V is 100 * A + B.
+user:rd_irow(A, B) :-
+    ( A > 1 -> X = 2 ; X = 1 ), \+ A > 3, ( A > 2 -> ( X > 1 -> Y = 3 ; Y = 2 ) ; Y = 1 ), B is 10 * X + Y.
+user:rd_irow(_, 0).
+% The condition calls its own predicate, so levels of one name are on the stack
+% for several clauses at once.
+user:rd(rd_if_recursive).
+user:rd_if_recursive(V) :- user:rd_c(A), rd_ir(A, B), V is 100 * A + B.
+user:rd_ir(0, B) :- rd_c(B).
+user:rd_ir(N, B) :- N > 0, M is N - 1, ( rd_ir(M, B0), rd_two_of(B0, _), B0 > 1 -> B is B0 + 10 * N ; B = 5 ).
+user:rd_ir(N, B) :- N > 1, B = N.
+user:rd(rd_if_deep).
+user:rd_if_deep(V) :- user:rd_c(A), rd_id(3000, A, B), V is 10 * A + B.
+user:rd_id(0, _, B) :- rd_c(B).
+user:rd_id(N, A, B) :- N > 0, M is N - 1, ( rd_two_of(A, _) -> rd_id(M, A, B) ; B = 9 ).
+% Cuts: one in a condition is local to it, one in a branch cuts the clause.
+user:rd(rd_if_cut_condition).
+user:rd_if_cut_condition(V) :- user:rd_c(A), rd_icc(A, B), V is 10 * A + B.
+user:rd_icc(A, B) :- ( ( rd_c(B), B > 1, ! ; B = 7 ), B > A -> true ; B = 9 ).
+user:rd_icc(_, 0).
+user:rd(rd_if_cut_first).
+user:rd_if_cut_first(V) :- user:rd_c(A), rd_icf(A, B), V is 10 * A + B.
+user:rd_icf(A, B) :- ( !, rd_c(B), B > A -> true ; B = 9 ).
+user:rd_icf(_, 0).
+user:rd(rd_if_cut_then).
+user:rd_if_cut_then(V) :- user:rd_c(A), rd_ict(A, B), V is 10 * A + B.
+user:rd_ict(A, B) :- rd_c(X), ( rd_two_of(A, c) -> rd_c(B), B > X, ! ; B = X ).
+user:rd_ict(_, 0).
+user:rd(rd_if_cut_else).
+user:rd_if_cut_else(V) :- user:rd_c(A), rd_ice(A, B), V is 10 * A + B.
+user:rd_ice(A, B) :- rd_c(X), ( rd_two_of(A, c) -> B = X ; rd_c(B), B >= A, ! ).
+user:rd_ice(_, 0).
+user:rd(rd_if_cut_nested).
+user:rd_if_cut_nested(V) :- user:rd_c(A), rd_icn(A, B), V is 10 * A + B.
+user:rd_icn(A, B) :- ( ( rd_two_of(A, a) -> rd_c(X), ! ; rd_c(X) ), X >= A -> B = X ; B = 6 ).
+user:rd_icn(_, 0).
+% Negations: of a call with more answers, with a cut, of a negation.
+user:rd(rd_not_call).
+user:rd_not_call(V) :- user:rd_c(A), rd_noc(A), rd_c(B), \+ rd_two_of(B, c), V is 10 * A + B.
+user:rd_noc(X) :- \+ rd_two_of(X, b).
+user:rd_noc(2).
+user:rd(rd_not_cut).
+user:rd_not_cut(V) :- user:rd_c(V), rd_noct(V).
+user:rd_noct(X) :- \+ ( rd_c(Y), Y > 1, !, Y > X ).
+user:rd_noct(1).
+user:rd(rd_not_not).
+user:rd_not_not(V) :- user:rd_c(A), \+ \+ rd_two_of(A, c), rd_c(B), V is 10 * A + B.
+user:rd(rd_not_binds).
+user:rd_not_binds(V) :- user:rd_c(A), \+ ( rd_two_of(X, _), X > 5 ), \+ \+ ( X = 4, X > A ), rd_c(X), V is 10 * A + X.
+user:rd(rd_forall).
+user:rd_forall(V) :- user:rd_c(V), forall(rd_two_of(X, a), X >= V), rd_c(_).
+% The level of a call's commit leaves the variables of its caller alone.
+user:rd(rd_if_caller).
+user:rd_if_caller(V) :- user:rd_c(A), user:rd_c(B), rd_ine(A, B), rd_c(C), C > B, V is 100 * A + 10 * B + C.
+user:rd_ine(_, 1).
+user:rd_ine(A, B) :- \+ rd_two_of(A, B).
+user:rd_ine(A, B) :- ( A > B -> true ; A = B ).
+% With an aggregate or a catch/3 in the condition, and in one of them.
+user:rd(rd_if_findall).
+user:rd_if_findall(V) :- user:rd_c(A), ( findall(X, rd_two_of(A, X), [_, _]) -> rd_c(B) ; B = 9 ), V is 10 * A + B.
+user:rd(rd_if_in_findall).
+user:rd_if_in_findall(V) :- user:rd_c(A), findall(B, rd_iif(A, B), L), rd_digits(L, 0, B), V is 10000 * A + B.
+user:rd_iif(A, B) :- rd_c(X), ( rd_two_of(X, _), X > A -> B = X ; B = 4 ).
+user:rd_iif(_, 5).
+user:rd(rd_if_inline_findall).
+user:rd_if_inline_findall(V) :-
+    user:rd_c(A), findall(B, ( rd_c(X), ( rd_two_of(X, _), X > A -> B = X ; B = 4 ) ), L), rd_digits(L, 0, B1), V is 1000 * A + B1.
+user:rd(rd_if_catch).
+user:rd_if_catch(V) :- user:rd_c(A), ( catch(rd_late(B), rd(E), rd_less(E, B)), B > A -> true ; B = 9 ), V is 10 * A + B.
+user:rd(rd_if_throws).
+user:rd_if_throws(V) :- user:rd_c(A), catch(rd_it(A, B), rd(E), rd_more_than(E, B)), V is 10 * A + B.
+user:rd_it(A, B) :- ( rd_c(X), rd_two_of(X, c), rd_c(B), B > A, rd_throws(B) -> true ; B = 9 ).
 
 % An index that jumps into the clause chain, with the caller's choice point on
 % the stack.
@@ -551,18 +653,9 @@ user:rd_sw(X, 2) :- X = 5.
 user:rd_sw(6, 3).
 user:rd_sw(X, 2) :- X = 7.
 
-%% known_wrong(+Mode, +Name, -Answers)
-%  Older faults of the interpreter mode, with the answers it gives. The
-%  functions mode has them where it leaves the clause to the run loop.
-% rd_condition: cut_ite takes one choice point off, the disjunction's here, so
-% the else-arm stays.
-known_wrong(interpreter, rd_condition, [in, out]).
-known_wrong(functions, rd_condition, [in, out]).
-% rd_negation, rd_negation_true, rd_negation_call: the commit of a negation cuts the clause.
-known_wrong(interpreter, rd_negation, [1, 1]).
-known_wrong(interpreter, rd_negation_true, []).
-known_wrong(interpreter, rd_negation_call, [2, 2]).
-known_wrong(functions, rd_negation_call, [2, 2]).
+%% known_wrong(?Mode, ?Name, ?Answers)
+%  Faults that are left, with the answers they give. None now.
+:- dynamic known_wrong/3.
 
 right_answers(Name, Answers) :-
     Goal =.. [Name, V],

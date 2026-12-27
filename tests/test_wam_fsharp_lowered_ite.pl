@@ -30,8 +30,13 @@ user:fseqite(X, Y, Z) :- ( X > 0 -> Y = pos ; Y = nonpos ),
                          ( X > 5 -> Z = big ; Z = small ).
 user:fnestite(X, Y)   :- ( X > 0 -> ( X > 10 -> Y = big ; Y = small ) ; Y = neg ).
 
+% The WAM text as the F# target compiles it.
+wam_text(PI, W) :-
+    wam_fsharp_target:fsharp_wam_options(Options),
+    compile_predicate_to_wam(user:PI, Options, W).
+
 lowered_code(PI, Code) :-
-    compile_predicate_to_wam(user:PI, [], W),
+    wam_text(PI, W),
     lower_predicate_to_fsharp(PI, W, [], lowered(_, _, Code)).
 
 count_substr(Str, Sub, N) :-
@@ -43,7 +48,7 @@ count_substr(Str, Sub, N) :-
 % The gate now accepts ITE predicates (previously rejected).
 test(all_lowerable) :-
     forall(member(PI, [fite/2, fneg/1, fseqite/3, fnestite/2]),
-           ( compile_predicate_to_wam(user:PI, [], W),
+           ( wam_text(PI, W),
              assertion(wam_fsharp_lowerable(PI, W, _)) )).
 
 % Simple ITE emits an F# match with Some/None arms.
@@ -53,7 +58,7 @@ test(simple_ite_match) :-
     assertion(sub_string(Code, _, _, _, "| Some ")),
     assertion(sub_string(Code, _, _, _, "| None ->")).
 
-% Negation lowers with the !/0-commit shape: then = fail/0, else = true/0.
+% Negation lowers as ( G -> fail ; true ): then = fail/0, else = true/0.
 test(negation_uses_true_fail) :-
     lowered_code(fneg/1, Code),
     assertion(sub_string(Code, _, _, _, "fail/0")),

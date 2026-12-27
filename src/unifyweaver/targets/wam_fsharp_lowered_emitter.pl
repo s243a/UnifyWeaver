@@ -36,7 +36,6 @@
 ]).
 
 :- use_module(library(lists)).
-:- use_module(library(occurs), [sub_term/2]).
 :- use_module(wam_ite_structurer, [structure_ite/2]).
 :- use_module(wam_clause_chain, [clause_chain/2]).
 
@@ -174,10 +173,11 @@ supported_fs(set_constant(_)).
 supported_fs(call(_, _)).
 supported_fs(call_foreign(_, _)).
 supported_fs(builtin_call(_, _)).
-supported_fs(negation_commit).      % from mark_negations_fs/4, only inside a block
 % begin_aggregate/end_aggregate not lowerable — need the run loop for
 % backtrack-driven collection (same constraint as Haskell target).
 supported_fs(cut_ite).
+supported_fs(get_level(_)).
+supported_fs(cut(_)).
 supported_fs(jump(_)).
 supported_fs(retry_me_else(_)).
 supported_fs(trust_me).
@@ -244,9 +244,8 @@ lower_predicate_to_fsharp(PI, WamCode, Opts, lowered(PredName, FuncName, Code)) 
     Offset is BasePC - 1,
     offset_pcs_fs(PCInstrs, Offset, GlobalPCInstrs),
     offset_labels_fs(LabelMap, Offset, GlobalLabelMap),
-    mark_negations_fs(PI, GlobalLabelMap, GlobalPCInstrs, MarkedPCInstrs),
     with_output_to(string(Code),
-        emit_func_fs(FuncName, MarkedPCInstrs, GlobalLabelMap, Opts)).
+        emit_func_fs(FuncName, GlobalPCInstrs, GlobalLabelMap, Opts)).
 
 % --- T9 fact-table inline: classification + emission ------------------------
 
@@ -707,6 +706,11 @@ is_terminal_instr_fs(hand_over).
 %  predicate or can leave a choice point.
 native_prefix_fs([pc(PC, I)|_], _LM, [pc(PC, I)]) :-
     is_terminal_instr_fs(I), !.
+% Without a native block, hand over at the get_level and not after it.
+native_prefix_fs([pc(PC0, get_level(Y)), pc(PC, try_me_else(L))|Rest], LM,
+                 [pc(PC0, get_level(Y))|Prefix]) :-
+    native_block_fs(L, Rest, LM, _, _), !,
+    native_prefix_fs([pc(PC, try_me_else(L))|Rest], LM, Prefix).
 native_prefix_fs([pc(PC, try_me_else(L))|Rest], LM, Prefix) :-
     native_block_fs(L, Rest, LM, Block, After), !,
     append([pc(PC, try_me_else(L))|Block], More, Prefix),
@@ -726,7 +730,15 @@ native_block_fs(ElseLabel, Rest, LM, Block, After) :-
     label_pc_fs(EndLabel, LM, EndPC),
     append(Block, After, Rest),
     After = [pc(EndPC, _)|_], !,
-    forall(member(pc(_, I), Block), native_block_instr_fs(I)).
+    forall(member(pc(_, I), Block), native_block_instr_fs(I)),
+    \+ condition_level_fs([pc(0, try_me_else(ElseLabel))|Block]).
+
+%% condition_level_fs(+PCInstrs) is semidet.
+%  A get_level that is not directly before a try_me_else is there for a cut in a
+%  condition, which a native block can't do.
+condition_level_fs(PCInstrs) :-
+    append(_, [pc(_, get_level(_)), pc(_, Next)|_], PCInstrs),
+    Next \= try_me_else(_), !.
 
 label_pc_fs(LStr, LM, PC) :-
     atom_string(L, LStr),
@@ -736,45 +748,7 @@ label_pc_fs(LStr, LM, PC) :-
 %  A cut in a branch is the clause's, which a native block can't do.
 native_block_instr_fs(I) :- native_instr_fs(I), !.
 native_block_instr_fs(I) :-
-    memberchk(I, [try_me_else(_), trust_me, cut_ite, jump(_)]).
-
-%% mark_negations_fs(+PI, +LabelMap, +PCInstrs0, -PCInstrs)
-%  `\+ G` and a written `( G, !, fail ; true )` have the same WAM text, but the
-%  first commits locally and the second cuts the clause. Only the source tells
-%  them apart: when no clause has a cut inside a control construct, every such
-%  cut is a negation's, and becomes negation_commit. Otherwise, or without the
-%  source, it stays a cut, so the run loop gets the block. This relies on the
-%  WAM text being compiled from the clauses that PI has now.
-mark_negations_fs(PI, LM, PCInstrs0, PCInstrs) :-
-    (   negations_only_fs(PI)
-    ->  mark_negations_fs(PCInstrs0, LM, PCInstrs)
-    ;   PCInstrs = PCInstrs0
-    ).
-
-mark_negations_fs([], _, []).
-mark_negations_fs([pc(PC, I)|Rest], LM, [pc(PC, Marked)|More]) :-
-    (   is_cut_fs(I),
-        Rest = [pc(_, builtin_call("fail/0", _)), pc(_, jump(End)), pc(_, trust_me),
-                pc(TruePC, builtin_call("true/0", _))|_],
-        label_pc_fs(End, LM, EndPC),
-        EndPC =:= TruePC + 1
-    ->  Marked = negation_commit
-    ;   Marked = I
-    ),
-    mark_negations_fs(Rest, LM, More).
-
-negations_only_fs(PI) :-
-    ( PI = Module:Pred/Arity -> true ; PI = Pred/Arity, Module = user ),
-    functor(Head, Pred, Arity),
-    findall(Body, clause(Module:Head, Body), Bodies),
-    Bodies = [_|_],
-    \+ ( member(Body, Bodies), cut_in_construct_fs(Body) ).
-
-cut_in_construct_fs(Goal) :- var(Goal), !, fail.
-cut_in_construct_fs((A, B)) :- !,
-    ( cut_in_construct_fs(A) -> true ; cut_in_construct_fs(B) ).
-cut_in_construct_fs(Goal) :-
-    Goal \== !, sub_term(Sub, Goal), Sub == !, !.
+    memberchk(I, [try_me_else(_), trust_me, cut_ite, get_level(_), cut(_), jump(_)]).
 
 is_cut_fs(builtin_call("!/0", _)).
 
@@ -785,6 +759,7 @@ native_instr_fs(builtin_call(Op, _)) :- !,
 native_instr_fs(I) :-
     supported_fs(I),
     \+ memberchk(I, [try_me_else(_), retry_me_else(_), trust_me, cut_ite, jump(_),
+                      get_level(_), cut(_),
                       call(_, _), call_foreign(_, _), execute(_), proceed, fail]).
 
 %% det_builtin_fs(+Op) is semidet.
@@ -818,18 +793,24 @@ emit_clause_struct_fs(ClausePCs, LabelMap, SV, Ind, Fail) :-
     structure_ite(Stream, Structured),
     emit_structured_fs(Structured, SV, Ind, Fail).
 
+% A get_level is for the run loop: natively a condition leaves no choice point.
+% The end label of the block before it can be on it, so that stays.
 struct_stream_fs([], _LM, []).
 struct_stream_fs([pc(PC, Instr)|Rest], LM, Out) :-
     findall(label(LStr), (member(L-PC, LM), atom_string(L, LStr)), Labels),
-    struct_item_fs(PC, Instr, Item),
-    append(Labels, [Item|More], Out),
+    (   Instr = get_level(_)
+    ->  Items = Labels
+    ;   struct_item_fs(PC, Instr, Item),
+        append(Labels, [Item], Items)
+    ),
+    append(Items, More, Out),
     struct_stream_fs(Rest, LM, More).
 
 struct_item_fs(_PC, try_me_else(L), try_me_else(L)) :- !.
 struct_item_fs(_PC, jump(L),        jump(L))        :- !.
 struct_item_fs(_PC, trust_me,       trust_me)       :- !.
 struct_item_fs(_PC, cut_ite,        cut_ite)        :- !.
-struct_item_fs(_PC, negation_commit, builtin_call("!/0", "0")) :- !.
+struct_item_fs(_PC, cut(Y),         cut(Y))         :- !.
 struct_item_fs(_PC, I,              I)              :- is_cut_fs(I), !.
 struct_item_fs(PC, Instr, pc(PC, Instr)).
 
