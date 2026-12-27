@@ -1106,6 +1106,106 @@ let scenario_fork_below_min_branches_dispatch () =
     | None ->
         assertTrue "BeginAggregate should not fail" false
 
+// -- The choice point of a clause chain ------------------------------------
+//
+// retry_me_else / trust_me and retry / trust work on the choice point that
+// their chain pushed.  With any other on top, or none, they stop the program.
+// A switch that jumps to such a clause gives the call one of its own and
+// leaves the caller's as it is.
+
+let mkCP (nextPC: int) (aggFrame: AggFrame option) (builtin: BuiltinState option) : ChoicePoint =
+    { CpNextPC   = nextPC
+      CpRegs     = Array.create MaxRegs (Unbound -1)
+      CpStack    = []
+      CpCP       = 0
+      CpTrailLen = 0
+      CpHeapLen  = 0
+      CpBindings = Map.empty
+      CpCutBar   = 0
+      CpB0Stack  = []
+      CpAggFrame = aggFrame
+      CpBuiltin  = builtin }
+
+let withCPs (cps: ChoicePoint list) =
+    { mkEmptyState () with WsPC = 1; WsCPs = cps; WsCPsLen = List.length cps }
+
+let scenario_chain_choice_point () =
+    let ctx = mkContext [| Fail; Fail; Fail; Fail |] (Map.ofList [ ("next", 3) ])
+    let aggregate =
+        { AggType = "findall"; AggValReg = 1; AggResReg = 2; AggReturnPC = 3
+          AggOuterAccum = []; AggMergeStrategy = MergeFindall }
+    let chainOps =
+        [ TrustMe; RetryMeElse "next"; RetryMeElsePc 3
+          ParTrustMe; ParRetryMeElse "next"; ParRetryMeElsePc 3
+          Trust "next"; TrustPc 3; Retry "next"; RetryPc 3 ]
+    let caller = mkCP 9 None None
+    let foreign =
+        [ "no choice point", []
+          "the open barrier of a catch", [ mkCP 0 None (Some (GoalBarrier false)); caller ]
+          "the passed barrier of a catch", [ mkCP 0 None (Some (GoalBarrier true)); caller ]
+          "an aggregate", [ mkCP 0 (Some aggregate) None; caller ]
+          "a builtin", [ mkCP 0 None (Some (FactRetry (1, [ "b" ], 3))); caller ] ]
+    for name, cps in foreign do
+        let refused op =
+            try step ctx (withCPs cps) op |> ignore; false
+            with Failure message -> message.Contains "choice point of its chain"
+        assertTrue (sprintf "Clause chain: refuses %s" name) (List.forall refused chainOps)
+    let own = mkCP 2 None None
+    let nextPCs op =
+        step ctx (withCPs [ own; caller ]) op
+        |> Option.map (fun s -> s.WsPC, s.WsCPsLen, s.WsCPs |> List.map (fun cp -> cp.CpNextPC))
+    assertTrue "Clause chain: trust takes its own choice point off"
+               (nextPCs TrustMe = Some (2, 1, [ 9 ]) && nextPCs (TrustPc 3) = Some (3, 1, [ 9 ])
+                && nextPCs (Trust "next") = Some (3, 1, [ 9 ]))
+    assertTrue "Clause chain: retry_me_else moves its own choice point on"
+               (nextPCs (RetryMeElsePc 3) = Some (2, 2, [ 3; 9 ])
+                && nextPCs (RetryMeElse "next") = Some (2, 2, [ 3; 9 ]))
+    assertTrue "Clause chain: retry moves its own choice point on"
+               (nextPCs (RetryPc 3) = Some (3, 2, [ 2; 9 ])
+                && nextPCs (Retry "next") = Some (3, 2, [ 2; 9 ]))
+
+let scenario_switch_into_chain () =
+    let labels = Map.ofList [ ("second", 4); ("third", 6); ("body", 7) ]
+    // PC 4 is the second clause of a chain and PC 6 the last.
+    let run retryOp trustOp switchOp key =
+        let code = [| Fail; switchOp; TryMeElsePc 4; Proceed; retryOp; Proceed; trustOp; Proceed |]
+        let ctx = mkContext code labels
+        let caller = mkCP 9 None None
+        let s0 = withCPs [ caller ]
+        s0.WsRegs.[1] <- key
+        step ctx s0 switchOp
+        |> Option.map (fun s ->
+            s.WsPC, s.WsCPsLen, s.WsCPs |> List.map (fun cp -> cp.CpNextPC),
+            System.Object.ReferenceEquals(List.last s.WsCPs, caller))
+    let constants = Map.ofList [ (Integer 3, "second"); (Atom "3", "third"); (Atom "a", "body"); (Atom "d", "default") ]
+    let structures = [| ("f/1", 4); ("g/1", 6) |]
+    for form, retryOp, trustOp in
+        [ "label", RetryMeElse "third", TrustMe
+          "PC", RetryMeElsePc 6, TrustMe
+          "parallel", ParRetryMeElsePc 6, ParTrustMe ] do
+        for name, switchOp in
+            [ "SwitchOnConstant", SwitchOnConstant constants
+              "SwitchOnConstantPc", SwitchOnConstantPc (constIndex labels constants)
+              "SwitchOnTermPc", SwitchOnTermPc (constIndex labels constants, structures, 4) ] do
+            let enter = run retryOp trustOp switchOp
+            assertTrue (sprintf "%s into a chain (%s): own choice point for retry_me_else" name form)
+                       (enter (Integer 3) = Some (5, 2, [ 6; 9 ], true))
+            assertTrue (sprintf "%s into a chain (%s): none for trust_me" name form)
+                       (enter (Atom "3") = Some (7, 1, [ 9 ], true))
+            let chain = Some (2, 1, [ 9 ], true)
+            assertTrue (sprintf "%s (%s): to a clause body" name form)
+                       (enter (Atom "a") = Some (7, 1, [ 9 ], true))
+            assertTrue (sprintf "%s (%s): on to the chain for the first clause, a miss and a free key" name form)
+                       ([ Atom "d"; Atom "z"; Integer 7; Unbound 5 ] |> List.forall (fun key -> enter key = chain))
+    let enter = run (RetryMeElsePc 6) TrustMe (SwitchOnTermPc (constIndex labels constants, structures, 4))
+    assertTrue "SwitchOnTermPc into a chain: a structure and a list"
+               ([ Str ("f", [ Integer 1 ]); VList [ Integer 1 ] ]
+                |> List.forall (fun key -> enter key = Some (5, 2, [ 6; 9 ], true)))
+    assertTrue "SwitchOnTermPc into a chain: the last structure"
+               (enter (Str ("g", [ Integer 1 ])) = Some (7, 1, [ 9 ], true))
+    assertTrue "SwitchOnTermPc: on to the chain for another arity and the empty list"
+               ([ Str ("f", []); VList [] ] |> List.forall (fun key -> enter key = Some (2, 1, [ 9 ], true)))
+
 [<EntryPoint>]
 let main _argv =
     scenario_put_constant ()
@@ -1137,6 +1237,8 @@ let main _argv =
     scenario_fork_bag_via_run ()
     scenario_fork_sequential_fallback_dispatch ()
     scenario_fork_below_min_branches_dispatch ()
+    scenario_chain_choice_point ()
+    scenario_switch_into_chain ()
     let total = passes + fails
     printfn "RESULT %d/%d" passes total
     if fails > 0 then 1 else 0

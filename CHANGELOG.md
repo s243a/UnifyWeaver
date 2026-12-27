@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   points of the callers, or kept its own. A cut inside the goal of a
   `catch/3` did the same, and a clause that ended in `catch/3`
   ended the whole query there.
+- **First-argument lookup keeps every answer on the F# WAM target.** With a
+  variable clause beside the constants, the jump to a matching clause worked
+  on the caller's choice point, and dropped or changed it. When two clauses
+  had the same constant, only the last was found, and the number `3` and the
+  atom `'3'` were one key. A predicate whose clauses all start with a structure
+  succeeded without running any of them.
 - **F# lowered functions (`emit_mode(functions)`) give every answer.** When
   a goal after a call failed, the call was not asked for its next answer,
   and reaching a second clause could crash; a predicate with a plain `!`

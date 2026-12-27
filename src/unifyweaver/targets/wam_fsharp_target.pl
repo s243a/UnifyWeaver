@@ -71,6 +71,7 @@
 ]).
 
 :- use_module(library(lists)).
+:- use_module(library(assoc)).
 :- use_module(library(pairs)).
 :- use_module(library(option)).
 :- use_module(library(filesex), [make_directory_path/1, directory_file_path/3]).
@@ -519,8 +520,7 @@ and backtrack (s: WamState) : WamState option =
                  // RetryMeElse can modify it (or TrustMe can pop it later).
                }
 
-/// The barrier under a running goal of catch/3.  For a clause that an index
-/// jumped to, it is the same as having no choice point: it is not the clause\'s.
+/// The barrier under a running goal of catch/3.
 and isOpenBarrier (cp: ChoicePoint) : bool =
     match cp.CpBuiltin with
     | Some (GoalBarrier false) -> true
@@ -1195,60 +1195,19 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpBuiltin  = None }
         Some { s with WsPC = s.WsPC + 1; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
 
-    // TrustMe / RetryMeElse: when an indexed SwitchOnConstantPc jumps
-    // directly to a clause that begins with one of these (the WAM
-    // emitter places labels just before Retry/Trust), there''s no
-    // choice point to pop or modify — we''re committing deterministically
-    // to that clause.  Treat the empty-CP case as a no-op advance
-    // instead of failing, so indexed dispatch works (Bug A from PR #2350).
+    // Only backtracking gets to TrustMe / RetryMeElse, so the top choice
+    // point is the one that the clause chain pushed (chainCP).  An index that
+    // jumps to one of these clauses goes past them (enterIndexedClause).
     | TrustMe ->
-        match s.WsCPs with
-        | cp :: rest when not (isOpenBarrier cp) ->
-            Some { s with WsPC = s.WsPC + 1; WsCPs = rest; WsCPsLen = s.WsCPsLen - 1 }
-        | _ -> Some { s with WsPC = s.WsPC + 1 }
+        let _, rest = chainCP s
+        Some { s with WsPC = s.WsPC + 1; WsCPs = rest; WsCPsLen = s.WsCPsLen - 1 }
 
     | RetryMeElse label ->
-        let nextPC = Map.tryFind label ctx.WcLabels |> Option.defaultValue 0
-        match s.WsCPs with
-        | cp :: rest when not (isOpenBarrier cp) ->
-            Some { s with WsPC = s.WsPC + 1; WsCPs = { cp with CpNextPC = nextPC } :: rest }
-        | _ ->
-            // Indexing-bypass synthesis: an instruction like
-            // SwitchOnTerm jumped directly to this clause without
-            // running clause 1''s TryMeElse, so no CP exists yet.
-            // Without synthesis the clause becomes deterministic --
-            // its failure can''t fall back to the next clause.
-            // Symmetric with TrustMe''s "empty CP = no-op advance".
-            let cp = { CpNextPC   = nextPC
-                       CpRegs     = Array.copy s.WsRegs
-                       CpStack    = s.WsStack
-                       CpCP       = s.WsCP
-                       CpTrailLen = s.WsTrailLen
-                       CpHeapLen  = s.WsHeapLen
-                       CpBindings = s.WsBindings
-                       CpCutBar   = s.WsCutBar
-                       CpB0Stack  = s.WsB0Stack
-                       CpAggFrame = None
-                       CpBuiltin  = None }
-            Some { s with WsPC = s.WsPC + 1; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
+        step ctx s (RetryMeElsePc (Map.tryFind label ctx.WcLabels |> Option.defaultValue 0))
 
     | RetryMeElsePc nextPC ->
-        match s.WsCPs with
-        | cp :: rest when not (isOpenBarrier cp) ->
-            Some { s with WsPC = s.WsPC + 1; WsCPs = { cp with CpNextPC = nextPC } :: rest }
-        | _ ->
-            let cp = { CpNextPC   = nextPC
-                       CpRegs     = Array.copy s.WsRegs
-                       CpStack    = s.WsStack
-                       CpCP       = s.WsCP
-                       CpTrailLen = s.WsTrailLen
-                       CpHeapLen  = s.WsHeapLen
-                       CpBindings = s.WsBindings
-                       CpCutBar   = s.WsCutBar
-                       CpB0Stack  = s.WsB0Stack
-                       CpAggFrame = None
-                       CpBuiltin  = None }
-            Some { s with WsPC = s.WsPC + 1; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
+        let cp, rest = chainCP s
+        Some { s with WsPC = s.WsPC + 1; WsCPs = { cp with CpNextPC = nextPC } :: rest }
 
     //
     // Indexed-dispatch chain ops (issue #2400).  Used in chains
@@ -1299,66 +1258,18 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                       WsCPsLen = s.WsCPsLen + 1 }
 
     | RetryPc targetPC ->
-        match s.WsCPs with
-        | cp :: rest ->
-            Some { s with WsPC = targetPC
-                          WsCPs = { cp with CpNextPC = s.WsPC + 1 } :: rest }
-        | [] ->
-            // Should not happen if the chain is well-formed: a
-            // preceding `try` always pushed a CP.  Fall back to
-            // synthesizing one with the current state so we don''t
-            // silently lose backtrack ability.
-            let cp = { CpNextPC   = s.WsPC + 1
-                       CpRegs     = Array.copy s.WsRegs
-                       CpStack    = s.WsStack
-                       CpCP       = s.WsCP
-                       CpTrailLen = s.WsTrailLen
-                       CpHeapLen  = s.WsHeapLen
-                       CpBindings = s.WsBindings
-                       CpCutBar   = s.WsCutBar
-                       CpB0Stack  = s.WsB0Stack
-                       CpAggFrame = None
-                       CpBuiltin  = None }
-            Some { s with WsPC = targetPC
-                          WsCPs = cp :: s.WsCPs
-                          WsCPsLen = s.WsCPsLen + 1 }
+        let cp, rest = chainCP s
+        Some { s with WsPC = targetPC; WsCPs = { cp with CpNextPC = s.WsPC + 1 } :: rest }
 
     | Retry label ->
-        let targetPC = Map.tryFind label ctx.WcLabels |> Option.defaultValue 0
-        match s.WsCPs with
-        | cp :: rest ->
-            Some { s with WsPC = targetPC
-                          WsCPs = { cp with CpNextPC = s.WsPC + 1 } :: rest }
-        | [] ->
-            let cp = { CpNextPC   = s.WsPC + 1
-                       CpRegs     = Array.copy s.WsRegs
-                       CpStack    = s.WsStack
-                       CpCP       = s.WsCP
-                       CpTrailLen = s.WsTrailLen
-                       CpHeapLen  = s.WsHeapLen
-                       CpBindings = s.WsBindings
-                       CpCutBar   = s.WsCutBar
-                       CpB0Stack  = s.WsB0Stack
-                       CpAggFrame = None
-                       CpBuiltin  = None }
-            Some { s with WsPC = targetPC
-                          WsCPs = cp :: s.WsCPs
-                          WsCPsLen = s.WsCPsLen + 1 }
+        step ctx s (RetryPc (Map.tryFind label ctx.WcLabels |> Option.defaultValue 0))
 
     | TrustPc targetPC ->
-        match s.WsCPs with
-        | _ :: rest -> Some { s with WsPC = targetPC
-                                     WsCPs = rest
-                                     WsCPsLen = s.WsCPsLen - 1 }
-        | []        -> Some { s with WsPC = targetPC }
+        let _, rest = chainCP s
+        Some { s with WsPC = targetPC; WsCPs = rest; WsCPsLen = s.WsCPsLen - 1 }
 
     | Trust label ->
-        let targetPC = Map.tryFind label ctx.WcLabels |> Option.defaultValue 0
-        match s.WsCPs with
-        | _ :: rest -> Some { s with WsPC = targetPC
-                                     WsCPs = rest
-                                     WsCPsLen = s.WsCPsLen - 1 }
-        | []        -> Some { s with WsPC = targetPC }
+        step ctx s (TrustPc (Map.tryFind label ctx.WcLabels |> Option.defaultValue 0))
 
     // Phase 4.1 / Phase J — parallel WAM. ParTryMeElse dispatches through
     // forkOrSequential, which forks all branches in parallel when inside a
@@ -1383,31 +1294,16 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // this, indexed dispatch fails outright on any A1 not explicitly
     // listed in the table.
     | SwitchOnConstantPc table ->
-        let valOpt = getReg 1 s
-        match valOpt with
-        | Some (Unbound _) -> Some { s with WsPC = s.WsPC + 1 }
-        | Some (Atom key) ->
-            match binarySearchStr table key with
-            | Some pc -> Some { s with WsPC = pc }
-            | None    -> Some { s with WsPC = s.WsPC + 1 }
-        | Some (Integer n) ->
-            match binarySearchStr table (string n) with
-            | Some pc -> Some { s with WsPC = pc }
-            | None    -> Some { s with WsPC = s.WsPC + 1 }
-        | _ -> Some { s with WsPC = s.WsPC + 1 }
+        match getReg 1 s |> Option.bind (constIndexPc table) with
+        | Some pc -> enterIndexedClause ctx pc s
+        | None    -> Some { s with WsPC = s.WsPC + 1 }
 
     | SwitchOnConstant table ->
-        let valOpt = getReg 1 s
-        match valOpt with
-        | Some (Unbound _) -> Some { s with WsPC = s.WsPC + 1 }
-        | Some v ->
-            match Map.tryFind v table with
-            | Some label ->
-                match Map.tryFind label ctx.WcLabels with
-                | Some pc -> Some { s with WsPC = pc }
-                | None    -> Some { s with WsPC = s.WsPC + 1 }
-            | None -> Some { s with WsPC = s.WsPC + 1 }
-        | None -> Some { s with WsPC = s.WsPC + 1 }
+        match getReg 1 s
+              |> Option.bind (fun v -> Map.tryFind v table)
+              |> Option.bind (fun label -> Map.tryFind label ctx.WcLabels) with
+        | Some pc -> enterIndexedClause ctx pc s
+        | None    -> Some { s with WsPC = s.WsPC + 1 }
 
     // SwitchOnTerm: type-based dispatch on A1.  Emitted by the WAM
     // compiler for predicates with mixed first-arg shapes (atoms,
@@ -1415,35 +1311,19 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // linear try_me_else chain still runs.  The label form is
     // rewritten to SwitchOnTermPc by resolveCallInstrs at load time.
     | SwitchOnTermPc (constTable, structTable, listPc) ->
-        let valOpt = getReg 1 s
-        match valOpt with
-        | Some (Unbound _) -> Some { s with WsPC = s.WsPC + 1 }
-        | Some (Atom a) ->
-            match binarySearchStr constTable a with
-            | Some pc -> Some { s with WsPC = pc }
-            | None    -> Some { s with WsPC = s.WsPC + 1 }
-        | Some (Integer n) ->
-            match binarySearchStr constTable (string n) with
-            | Some pc -> Some { s with WsPC = pc }
-            | None    -> Some { s with WsPC = s.WsPC + 1 }
-        | Some (Str (fn, args)) ->
-            let key = sprintf "%s/%d" fn (List.length args)
-            match binarySearchStr structTable key with
-            | Some pc -> Some { s with WsPC = pc }
-            | None    -> Some { s with WsPC = s.WsPC + 1 }
-        // `VList []` IS the empty list — same as Atom "[]" — so it
-        // should look up "[]" in constTable, NOT jump to the cons-cell
-        // list chain.  Issue #2400 follow-up: without this, parse_op_loop''s
-        // base case `parse_op_loop([], ...)` was bypassed for A1=VList []
-        // and routed to the [H|T] chain whose head GetList read [] as
-        // an empty-list-typed cons (no head) and failed.
-        | Some (VList []) ->
-            match binarySearchStr constTable "[]" with
-            | Some pc -> Some { s with WsPC = pc }
-            | None    -> Some { s with WsPC = s.WsPC + 1 }
-        | Some (VList _) when listPc > 0 ->
-            Some { s with WsPC = listPc }
-        | _ -> Some { s with WsPC = s.WsPC + 1 }
+        let target =
+            match getReg 1 s with
+            | Some (Str (fn, args)) ->
+                binarySearchStr structTable (sprintf "%s/%d" fn (List.length args))
+            // `VList []` IS the empty list — same as Atom "[]" — so it
+            // looks up "[]" in constTable, NOT the cons-cell list chain
+            // (issue #2400 follow-up: parse_op_loop([], ...)).
+            | Some (VList (_ :: _)) when listPc > 0 -> Some listPc
+            | Some v -> constIndexPc constTable v
+            | None -> None
+        match target with
+        | Some pc -> enterIndexedClause ctx pc s
+        | None    -> Some { s with WsPC = s.WsPC + 1 }
 
     | SwitchOnTerm _ ->
         // Should have been rewritten to SwitchOnTermPc by resolveCallInstrs.
@@ -3527,6 +3407,29 @@ and pushClauseCP (nextPC: int) (s: WamState) : WamState =
                CpBuiltin  = None }
     { s with WsRegs = Array.copy s.WsRegs; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
 
+/// The top choice point, for an instruction that works on the one its clause
+/// chain pushed, and those below it.  Without one of a chain on top, the
+/// instruction would change a choice point of the caller, an aggregate or a
+/// builtin, so the program stops.
+and chainCP (s: WamState) : ChoicePoint * ChoicePoint list =
+    match s.WsCPs with
+    | cp :: rest when cp.CpAggFrame.IsNone && cp.CpBuiltin.IsNone -> cp, rest
+    | _ -> failwithf "PC %d: this clause was entered without the choice point of its chain" s.WsPC
+
+/// Jump to the clause that an index found.  In the clause chain, that clause
+/// starts with RetryMeElse or TrustMe.  Those work on the choice point of the
+/// chain, which the jump went past, so the call pushes its own here for the
+/// clauses that follow, and goes on after the instruction.
+and enterIndexedClause (ctx: WamContext) (pc: int) (s: WamState) : WamState option =
+    match ctx.WcCode.[pc] with
+    | RetryMeElsePc nextPC | ParRetryMeElsePc nextPC ->
+        Some { pushClauseCP nextPC s with WsPC = pc + 1 }
+    | RetryMeElse label | ParRetryMeElse label ->
+        let nextPC = Map.tryFind label ctx.WcLabels |> Option.defaultValue 0
+        Some { pushClauseCP nextPC s with WsPC = pc + 1 }
+    | TrustMe | ParTrustMe -> Some { s with WsPC = pc + 1 }
+    | _ -> Some { s with WsPC = pc }
+
 /// What a lowered function does when its last clause fails.
 and noClause () : WamState option = None
 
@@ -3638,17 +3541,7 @@ let resolveCallInstrs (labels: Map<string, int>) (foreignPreds: string list) (in
             | Some pc -> ParRetryMeElsePc pc
             | None    -> ParRetryMeElse label
         | SwitchOnConstant table ->
-            let extractKey = function
-                | Atom s  -> s
-                | Integer n -> string n
-                | v -> sprintf "%A" v
-            let pcTable =
-                table |> Map.toList
-                      |> List.choose (fun (v, label) ->
-                            Map.tryFind label labels |> Option.map (fun pc -> (extractKey v, pc)))
-                      |> List.sortBy fst
-                      |> List.toArray
-            SwitchOnConstantPc pcTable
+            SwitchOnConstantPc (constIndex labels table)
         | SwitchOnTerm (constTable, structTable, listLabel) ->
             // Resolve labels to PCs; entries whose label is unknown
             // (e.g. ` default`, which is dropped above) drop out of
@@ -3660,7 +3553,7 @@ let resolveCallInstrs (labels: Map<string, int>) (foreignPreds: string list) (in
             let listPc =
                 if listLabel = "none" then 0
                 else Map.tryFind listLabel labels |> Option.defaultValue 0
-            SwitchOnTermPc (resolveTable constTable, resolveTable structTable, listPc)
+            SwitchOnTermPc (constIndex labels constTable, resolveTable structTable, listPc)
         | i -> i)'.
 
 % ============================================================================
@@ -4280,7 +4173,7 @@ fs_clean_comma(Str, Clean) :-
 
 %% fs_wam_value(+WamVal, -FsExpr)
 %  WamVal may arrive as a string (typical) or an atom (e.g., from
-%  sub_atom/5 inside fs_parse_switch_entries).  Normalize to a string
+%  sub_atom/5 inside fs_switch_pairs).  Normalize to a string
 %  before calling number_string/2, which throws type_error(list, _)
 %  when given an atom.
 fs_wam_value(Val0, Fs) :-
@@ -4491,13 +4384,11 @@ wam_instr_to_fsharp(["retry", Label], Fs) :-
 wam_instr_to_fsharp(["trust", Label], Fs) :-
     format(string(Fs), 'Trust "~w"', [Label]).
 wam_instr_to_fsharp(["switch_on_constant"|Entries], Fs) :-
-    fs_parse_switch_entries(Entries, FsPairs),
-    atomic_list_concat(FsPairs, '; ', PairsStr),
-    format(string(Fs), 'SwitchOnConstant (Map.ofList [~w])', [PairsStr]).
+    fs_switch_const_table(Entries, Table),
+    format(string(Fs), 'SwitchOnConstant (~w)', [Table]).
 wam_instr_to_fsharp(["switch_on_constant_a2"|Entries], Fs) :-
-    fs_parse_switch_entries(Entries, FsPairs),
-    atomic_list_concat(FsPairs, '; ', PairsStr),
-    format(string(Fs), 'SwitchOnConstant (Map.ofList [~w])', [PairsStr]).
+    fs_switch_const_table(Entries, Table),
+    format(string(Fs), 'SwitchOnConstant (~w)', [Table]).
 %% switch_on_constant_fallthrough is shape-compatible with
 %% switch_on_constant -- both are "match A1 against constants, jump
 %% to label on hit".  The runtime difference (fall through vs fail
@@ -4507,14 +4398,18 @@ wam_instr_to_fsharp(["switch_on_constant_a2"|Entries], Fs) :-
 %% prefix followed by a variable clause; the variable clauses are
 %% reached via the try_me_else chain past PC+1.
 wam_instr_to_fsharp(["switch_on_constant_fallthrough"|Entries], Fs) :-
-    fs_parse_switch_entries(Entries, FsPairs),
-    atomic_list_concat(FsPairs, '; ', PairsStr),
-    format(string(Fs), 'SwitchOnConstant (Map.ofList [~w])', [PairsStr]).
+    fs_switch_const_table(Entries, Table),
+    format(string(Fs), 'SwitchOnConstant (~w)', [Table]).
 %% Symmetric A2 variant -- same handling.
 wam_instr_to_fsharp(["switch_on_constant_a2_fallthrough"|Entries], Fs) :-
-    fs_parse_switch_entries(Entries, FsPairs),
-    atomic_list_concat(FsPairs, '; ', PairsStr),
-    format(string(Fs), 'SwitchOnConstant (Map.ofList [~w])', [PairsStr]).
+    fs_switch_const_table(Entries, Table),
+    format(string(Fs), 'SwitchOnConstant (~w)', [Table]).
+%% switch_on_structure: every clause has a structure as its first argument.
+wam_instr_to_fsharp(["switch_on_structure"|Entries], Fs) :-
+    fs_switch_struct_table(Entries, StructTable),
+    format(string(Fs), 'SwitchOnTerm (Map.empty, ~w, "none")', [StructTable]).
+%% The same for A2. No instruction looks at A2 yet, so every clause is tried.
+wam_instr_to_fsharp(["switch_on_structure_a2"|_], 'SwitchOnConstant Map.empty').
 %% switch_on_term: type-based dispatch on A1.
 %% Format: switch_on_term CLen ConstEntries... SLen StructEntries... ListLabel
 %% emitted by format_switch_on_term/4 in wam_target.pl.  Entries are
@@ -4536,12 +4431,10 @@ wam_instr_to_fsharp(["switch_on_term", CLenS | Rest], Fs) :-
     length(Struct, SLen),
     append(Struct, [ListLabel0], Rest2),
     fs_clean_comma(ListLabel0, ListLabel),
-    fs_parse_switch_term_entries(Const, ConstPairs),
-    fs_parse_switch_term_entries(Struct, StructPairs),
-    fs_term_entries_to_array_literal(ConstPairs, ConstArr),
-    fs_term_entries_to_array_literal(StructPairs, StructArr),
+    fs_switch_const_table(Const, ConstTable),
+    fs_switch_struct_table(Struct, StructTable),
     format(string(Fs), 'SwitchOnTerm (~w, ~w, "~w")',
-           [ConstArr, StructArr, ListLabel]).
+           [ConstTable, StructTable, ListLabel]).
 %% A2 variant -- same shape, dispatches on A2 rather than A1.  The
 %% runtime currently treats A1 and A2 identically (the step handler
 %% inspects register 1); a proper A2 variant is future work.
@@ -4561,12 +4454,10 @@ wam_instr_to_fsharp(["switch_on_term_a2", CLenS | Rest], Fs) :-
     length(Struct, SLen),
     append(Struct, [ListLabel0], Rest2),
     fs_clean_comma(ListLabel0, ListLabel),
-    fs_parse_switch_term_entries(Const, ConstPairs),
-    fs_parse_switch_term_entries(Struct, StructPairs),
-    fs_term_entries_to_array_literal(ConstPairs, ConstArr),
-    fs_term_entries_to_array_literal(StructPairs, StructArr),
+    fs_switch_const_table(Const, ConstTable),
+    fs_switch_struct_table(Struct, StructTable),
     format(string(Fs), 'SwitchOnTerm (~w, ~w, "~w")',
-           [ConstArr, StructArr, ListLabel]).
+           [ConstTable, StructTable, ListLabel]).
 
 wam_instr_to_fsharp(["begin_aggregate", Type, ValReg, ResReg], Fs) :-
     fs_clean_comma(Type, CT), fs_clean_comma(ValReg, CV), fs_clean_comma(ResReg, CR),
@@ -4666,48 +4557,54 @@ wam_instr_to_fsharp(Parts, Fs) :-
     ),
     format(string(Fs), '(* UNKNOWN: ~w *) Proceed', [Joined]).
 
-%% fs_parse_switch_term_entries(+Entries, -Pairs)
+%% fs_switch_const_table(+Entries, -FSharpMap)
+%% fs_switch_struct_table(+Entries, -FSharpArray)
 %
-% Parse "key:label" string entries into (Key, Label) pairs.  Mirrors
-% fs_parse_switch_entries but returns string keys (no value-typing)
-% because SwitchOnTerm always keys by atom-name or "F/N" string.
-% Placed after the wam_instr_to_fsharp clause group so the latter is
-% contiguous; callers are the switch_on_term / switch_on_term_a2
-% clauses above.
-fs_parse_switch_term_entries([], []).
-fs_parse_switch_term_entries([E|Rest], [(K, L)|Pairs]) :-
-    fs_clean_comma(E, ECl),
-    atom_string(EA, ECl),
-    (   sub_atom(EA, Before, 1, _, ':')
-    ->  sub_atom(EA, 0, Before, _, KA),
-        After is Before + 1,
-        sub_atom(EA, After, _, 0, LA),
-        atom_string(KA, K),
-        atom_string(LA, L)
-    ;   K = ECl,
-        L = "default"
+%  The table of a switch, from its "key:label" tokens. A constant keeps its
+%  type (the atom '3' is not the number 3); a structure has the key "F/N". A key
+%  can come more than once, for its clauses in order. The first one counts: the
+%  others follow it in the clause chain. If that is the first clause of all, its
+%  label is "default", which no code has, and the call goes through the chain.
+fs_switch_const_table(Entries, Table) :-
+    fs_switch_pairs(Entries, Pairs0),
+    maplist(fs_switch_const_pair, Pairs0, Pairs),
+    fs_switch_literal(Pairs, '(~w, "~w")', Items),
+    format(string(Table), 'Map.ofList [~w]', [Items]).
+
+fs_switch_struct_table(Entries, Table) :-
+    fs_switch_pairs(Entries, Pairs),
+    fs_switch_literal(Pairs, '("~w", "~w")', Items),
+    format(string(Table), '[| ~w |]', [Items]).
+
+fs_switch_const_pair(Token-Label, Value-Label) :-
+    fs_wam_value(Token, Value).
+
+fs_switch_literal(Pairs, Format, Items) :-
+    empty_assoc(Seen),
+    fs_first_of_key(Pairs, Seen, Firsts),
+    maplist(fs_switch_item(Format), Firsts, Strs),
+    atomic_list_concat(Strs, '; ', Items).
+
+fs_switch_item(Format, Key-Label, Item) :-
+    format(string(Item), Format, [Key, Label]).
+
+fs_first_of_key([], _, []).
+fs_first_of_key([K-L|Pairs], Seen, Firsts) :-
+    (   get_assoc(K, Seen, _)
+    ->  Firsts = Rest, Seen1 = Seen
+    ;   Firsts = [K-L|Rest], put_assoc(K, Seen, true, Seen1)
     ),
-    fs_parse_switch_term_entries(Rest, Pairs).
+    fs_first_of_key(Pairs, Seen1, Rest).
 
-fs_term_entries_to_array_literal([], "[||]") :- !.
-fs_term_entries_to_array_literal(Pairs, Literal) :-
-    maplist([(K, L), S]>>format(string(S), '("~w", "~w")', [K, L]), Pairs, Strs),
-    atomic_list_concat(Strs, '; ', Joined),
-    format(string(Literal), '[| ~w |]', [Joined]).
-
-%% fs_parse_switch_entries(+Entries, -FSharpPairs)
-fs_parse_switch_entries([], []).
-fs_parse_switch_entries([Entry|Rest], [FsPair|FsRest]) :-
+fs_switch_pairs([], []).
+fs_switch_pairs([Entry|Entries], [Key-Label|Pairs]) :-
     fs_clean_comma(Entry, CEntry),
-    (   sub_atom(CEntry, Before, 1, _, ':')
-    ->  sub_atom(CEntry, 0, Before, _, Key),
-        After is Before + 1,
-        sub_atom(CEntry, After, _, 0, Label),
-        fs_wam_value(Key, FsKey),
-        format(string(FsPair), '(~w, "~w")', [FsKey, Label])
-    ;   format(string(FsPair), '(Atom "~w", "default")', [CEntry])
+    (   sub_string(CEntry, Before, 1, After, ":")
+    ->  sub_string(CEntry, 0, Before, _, Key),
+        sub_string(CEntry, _, After, 0, Label)
+    ;   Key = CEntry, Label = "default"
     ),
-    fs_parse_switch_entries(Rest, FsRest).
+    fs_switch_pairs(Entries, Pairs).
 
 % ============================================================================
 % write_wam_fsharp_project/3 — Project Generation
