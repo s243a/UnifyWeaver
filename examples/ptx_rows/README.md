@@ -127,6 +127,11 @@ optimization level and seconds at level 1, so `RowPredicateOp` loads a
 kernel of more than 2,000 ops at level 1 (`jit_opt_level`). A real loop
 inside the kernel, with its size independent of the bound, is later work.
 
+One very large batch over a wide table can take several times longer than the
+same rows in smaller launches (note §10.8). `RowPredicateOp(export,
+rows_per_launch=16384)` splits the batch itself, with the same results. It is
+off by default.
+
 ## Looped passes (note §8)
 
 With the option `passes: P` (`loop(passes(P))` in Prolog), each bounded

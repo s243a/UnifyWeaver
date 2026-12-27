@@ -671,6 +671,9 @@ more in `spread:750`.
   16,384 rows showed no large slowdown here. Level 1 usually helps the original
   layout, but it is not a reliable remedy across the layouts tested **[dot]**.
   It is one table on one card, so nothing is chosen automatically.
+  `RowPredicateOp(export, rows_per_launch=16384)` splits a batch when asked
+  to. The runs above split it by hand, one op launch for each part. `split:N`
+  now goes through that option on the op's path; no GPU run has used it yet.
 
 ```bash
 T=benchmarks/ptx_findall_trace/batch_split.py; O=~/.cache/ptx_findall_trace

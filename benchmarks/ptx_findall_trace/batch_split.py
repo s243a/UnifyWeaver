@@ -249,7 +249,7 @@ class Bench:
 
         self.tables = {ly: load(f) for ly, f in role["tables"].items()}
         self.want = {ly: load(f).view(-1, 1 + role["columns"]) for ly, f in role["want"].items()}
-        self.launches, self.compiled = 0, {}
+        self.launches, self.op_launches, self.compiled = 0, {}, {}
         if self.cuda:
             self.kernel = self.op._kernel(self.dev)
             attr = self.kernel.cu.CUfunction_attribute
@@ -259,10 +259,10 @@ class Bench:
                 getattr(attr, a), self.kernel.fn)) for n, a in (
                     ("registers", "CU_FUNC_ATTRIBUTE_NUM_REGS"),
                     ("local_bytes", "CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES"))}
-        self.parts, self.keys = {}, {}
+        self.parts, self.keys, self.kin = {}, {}, {}
         for cond, c in job["conditions"].items():
             self.keys[cond] = torch.tensor(c["keys"], dtype=torch.int64, device=self.dev)
-            kin = self.keys[cond].to(torch.float32).unsqueeze(1)
+            kin = self.kin[cond] = self.keys[cond].to(torch.float32).unsqueeze(1)
             self.parts[cond] = [self.buffers(kin[i:i + c["chunk"]]) for i in range(0, len(kin), c["chunk"])]
 
     def buffers(self, kin):
@@ -288,11 +288,13 @@ class Bench:
             self.launches += 1
 
     def go_op(self, cond: str) -> List[Tuple[Any, Any]]:
-        """The same through the op, which makes four buffers a launch."""
+        """The same through the op, which makes its own buffers and splits
+        the batch itself (``rows_per_launch``)."""
         self.op._tables[str(self.dev)] = self.tables[self.job["conditions"][cond]["layout"]]
         if not self.cuda:
             self.op.rp.host_tables = self.tables[self.job["conditions"][cond]["layout"]].tolist()
-        return [self.op._launch(part[0]) for part in self.parts[cond]]
+        self.op.rows_per_launch = self.job["conditions"][cond]["chunk"]
+        return [self.op._launch(self.kin[cond])]
 
     def wrong(self, cond: str) -> int:
         """Rows whose raw results differ from the reference, after a launch
@@ -306,8 +308,14 @@ class Bench:
 
     def op_wrong(self, cond: str) -> int:
         """The same check on the op's path, so that its timing can't have
-        read another layout's table."""
-        got = self.go_op(cond)
+        read another layout's table. Counts the op's launches too."""
+        one, n = self.op._launch_rows, []
+        self.op._launch_rows = lambda *a: (n.append(len(a[0])), one(*a))[1]
+        try:
+            got = self.go_op(cond)
+        finally:
+            del self.op._launch_rows
+        self.op_launches[cond] = len(n)
         out, status = (self.torch.cat([g[i] for g in got]) for i in range(2))
         return int((~self.agrees(cond, out, status)).sum())
 
@@ -327,7 +335,7 @@ def child(job_path: str, name: str, dry: str) -> None:
         "kernel": name, "ir_ops": b.role["ir_ops"], "ptx_sha256": b.role["ptx_sha256"],
         "jit_opt_level": b.op.jit_opt_level, "torch": b.torch.__version__,
         "gpu": b.torch.cuda.get_device_name() if b.cuda else "none (dry run)", **b.compiled,
-        "before": gpu_state(), "wrong": {}, "op_wrong": {}, "launches": {}}
+        "before": gpu_state(), "wrong": {}, "op_wrong": {}, "launches": {}, "op_launches": b.op_launches}
     for c in conds:
         n = b.launches
         res["wrong"][c] = b.wrong(c)
@@ -451,8 +459,9 @@ def problems(head: Dict[str, Any], recs: Sequence[Dict[str, Any]]) -> List[str]:
                 for k in ("wrong", "op_wrong"):
                     if r[k].get(c) != 0:
                         out.append(f"{who}, {c}: {k} {r[k].get(c)}")
-                if r["launches"].get(c) != want["launches"]:
-                    out.append(f"{who}, {c}: {r['launches'].get(c)} launches, not {want['launches']}")
+                for k in ("launches", "op_launches"):     # older receipts don't count the op's
+                    if k in r and r[k].get(c) != want["launches"]:
+                        out.append(f"{who}, {c}: {r[k].get(c)} {k}, not {want['launches']}")
                 for k in ("kernel", "op", "wall"):
                     if len(r["ms"][k].get(c, [])) != head["trials"]:
                         out.append(f"{who}, {c}: {len(r['ms'][k].get(c, []))} {k} trials")

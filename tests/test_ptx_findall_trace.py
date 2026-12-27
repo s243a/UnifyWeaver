@@ -274,6 +274,7 @@ class ReferenceTest(unittest.TestCase):
             recs = [json.loads(line) for line in lines]
             self.assertEqual(recs[1]["launches"], {"one:8": 1, "one:40": 1, "split:16": 3, "sorted": 1,
                                                    "compact:10": 1, "spread:10": 1})
+            self.assertEqual(recs[1]["op_launches"], recs[1]["launches"])   # the op split the batch itself
             live = {c: v["live"] for c, v in recs[0]["conditions"].items()}
             self.assertEqual(live["compact:10"], live["spread:10"])
             self.assertEqual(live["sorted"], live["one:40"])
