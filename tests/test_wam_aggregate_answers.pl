@@ -219,22 +219,12 @@ finding(Target, P, Right, Got, Finding) :-
 %% known_wrong(+Target, +Pred, -Answers)
 %  Older faults, which are not about what runs after an aggregate, with the
 %  answers that Target gives.
-% elixir_parallel: the parallel fan-out of a findall runs every clause but the
-% first twice, so the lists have repeated elements.
 % haskell_functions: when the first clause of a lowered predicate does not match,
 % the answer of the second one comes twice, also without an aggregate.
 % A goal that fails after a call in a findall drops its answers: agg_term_cond is
 % as wrong with a variable for the result, compared with [] afterwards.
 % llvm: one accumulator for all aggregates, so an inner one drops the answers
 % that the outer one has so far; max/1 of no answers is 0.
-known_wrong(elixir_parallel, agg_nested, []).
-known_wrong(elixir_parallel, agg_nested_some, []).
-known_wrong(elixir_parallel, agg_ite, [1]).
-known_wrong(elixir_parallel, agg_nested_ite, []).
-known_wrong(elixir_parallel, agg_term, []).
-known_wrong(elixir_parallel, agg_in_drop_max, []).
-known_wrong(elixir_parallel, agg_in_drop_min, []).
-known_wrong(elixir_parallel, agg_fork_list, []).
 known_wrong(haskell_functions, agg_clauses, [10, 20, 2, 2]).
 known_wrong(haskell_functions, agg_caller, [10, 20, 2, 2]).
 known_wrong(haskell_functions, agg_nested_some, []).

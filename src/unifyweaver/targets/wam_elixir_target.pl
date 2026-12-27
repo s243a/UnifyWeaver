@@ -2719,8 +2719,8 @@ compile_utility_helpers_to_elixir(Code) :-
 %  witness-variable semantics that forbid naive parallelisation.
 %
 %  `merge_into_aggregate/2` takes a state and a branch-results list,
-%  locates the nearest aggregate frame, and appends the results to its
-%  accumulator. Returns the updated state.
+%  locates the nearest aggregate frame, and adds the results to its
+%  accumulator in their order. Returns the updated state.
 compile_aggregate_helpers_to_elixir(Code) :-
     format(string(Code),
 '  @doc """
@@ -2802,11 +2802,58 @@ compile_aggregate_helpers_to_elixir(Code) :-
   end
 
   @doc """
-  Append branch results to the nearest aggregate frame\'s accumulator.
-  Used by the Tier-2 wrapper after `Task.async_stream` fully exhausts
-  all branches — each branch produces a list of solutions, and the
-  wrapper hands the flattened list to this function before returning
-  the updated state to the aggregate-wrapper continuation.
+  Run the clause branches of a Tier-2 wrapper in parallel. Returns their
+  solutions as one list, in the order of `branches`, whichever ends first.
+
+  A branch runs until its alternatives are used up. backtrack/1 then reaches
+  the aggregate frame with the branch_sentinel and gives
+  {:branch_exhausted, solutions}, also when the clause has none. It can come
+  thrown as {:return, _}: that is how the indexing of a predicate that the
+  clause called leaves the clause it did not need.
+
+  Nothing else is the end of a branch. A list without the solutions of one
+  branch would look like an answer, so there is no time limit, and whatever
+  else a branch gives, throws or raises comes out here. A Prolog exception
+  reaches the catch/3 around the aggregate that way. With several, it is the
+  one of the first clause.
+  """
+  def run_branches(branches, branch_state) do
+    branches
+    |> Task.async_stream(&run_branch(&1, branch_state),
+         ordered: true, timeout: :infinity, max_concurrency: System.schedulers_online())
+    |> Enum.flat_map(fn
+      {:ok, {:solutions, solutions}} -> solutions
+      {:ok, {kind, reason, trace}} -> :erlang.raise(kind, reason, trace)
+    end)
+  end
+
+  # In the branch\'s own process, where an uncaught throw would end the parent.
+  defp run_branch(branch, branch_state) do
+    result =
+      try do
+        branch.(branch_state)
+      catch
+        :throw, {:return, returned} -> returned
+      end
+
+    case result do
+      {:branch_exhausted, solutions} when is_list(solutions) -> {:solutions, solutions}
+      _ -> raise "a parallel branch ended before its alternatives were used up"
+    end
+  catch
+    :throw, {:fail, _state} ->
+      {:error, RuntimeError.exception("a parallel branch failed outside its aggregate"), __STACKTRACE__}
+    kind, reason -> {kind, reason, __STACKTRACE__}
+  end
+
+  @doc """
+  Add branch results to the nearest aggregate frame\'s accumulator.
+  Used by the Tier-2 wrapper after `run_branches/2` has fully exhausted
+  all branches, before the parent goes on with the aggregate.
+
+  The list is in the order in which the solutions come. The accumulator has
+  the newest one first, as `aggregate_collect/2` leaves it, and
+  `finalise_aggregate/4` turns it round.
 
   If no aggregate frame is present (caller misuse — Tier-2 gate should
   have prevented this), the state is returned unchanged.
@@ -2818,7 +2865,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
           merged -> {cp, merged}
           Map.has_key?(cp, :agg_type) ->
             prior = Map.get(cp, :agg_accum, [])
-            {Map.put(cp, :agg_accum, prior ++ branch_results), true}
+            {Map.put(cp, :agg_accum, Enum.reverse(branch_results, prior)), true}
           true -> {cp, merged}
         end
       end)
@@ -2834,9 +2881,8 @@ compile_aggregate_helpers_to_elixir(Code) :-
 
   Convention matches `aggregate_collect/2`: prepend (O(1)); the final
   `Enum.reverse` in `finalise_aggregate/4` restores encounter order.
-  This is *different* from `merge_into_aggregate/2`, which appends a
-  pre-built list. If the same kernel run uses both helpers in the
-  same call, ordering will be inconsistent — pick one path per call.
+  `merge_into_aggregate/2` keeps the same convention for a pre-built
+  list.
 
   Cost note: each call walks `state.choice_points` to find the
   aggregate frame (O(D) where D is the cp-stack depth). For folds
@@ -6106,7 +6152,8 @@ compile_transitive_distance_dispatch_module(ModuleName, Pred, EdgePred, Code) :-
           3 -> Enum.map(pairs, fn {_t, d} -> d end)
           _ -> pairs
         end
-      # merge_into_aggregate appends; preserve encounter order.
+      # Appended, so finalise_aggregate/4 gives these in reverse order. The
+      # kernels below do the same.
       new_accum = agg_cp.agg_accum ++ contributions
       new_agg_cp = %{agg_cp | agg_accum: new_accum}
       new_state = %{state | choice_points: above ++ [new_agg_cp | below]}

@@ -691,24 +691,12 @@ ct_xfail(fsharp_functions, findall_result, wrong([bound, mismatch])).
 ct_xfail(fsharp_functions, sum_result, wrong([mismatch])).
 ct_xfail(haskell, findall_result, wrong([bound, mismatch])).
 ct_xfail(haskell, sum_result, wrong([mismatch])).
-% elixir: a findall over a predicate with several clauses runs them in
-% parallel, and every clause but the first twice, so it answers [2, 2, 1] for
-% [1, 2]. With intra_query_parallel(false) every shape is right.
-ct_xfail(elixir, findall_live, wrong([all, head, head_bare])).
-ct_xfail(elixir, findall_live_new, wrong([all])).
-ct_xfail(elixir, findall_result, wrong([alias, share, bound])).
-ct_xfail(elixir, build_answers, wrong([two, after])).
-ct_xfail(elixir, findall_after, wrong([one_true, one_equal, some_true, two])).
-ct_xfail(elixir, findall_nested, wrong([inner_none, inner_some, called])).
-ct_xfail(elixir, findall_term, wrong([one, two, tail, known, struct, template, branch, redo])).
 % agg_inner, agg_expr, bagof_inner (measured 2026-12-27, every query): the same
 % faults as in the clause body. c, scala: every kind of aggregate_all/3 collects
 % a list, or fails. wat: no lists, and one accumulator for nested aggregates.
 ct_xfail(c, agg_inner, wrong([bag, after, count, else_arm, findall_in, forall, in_count, in_findall, max, max_expr, min, not_wrong, once, or_arm, redo, set, sum, sum_expr, term, then_arm, zero])).
 ct_xfail(scala, agg_inner, wrong([max_none, after, count, else_arm, findall_in, forall, in_count, in_findall, max, max_expr, min, not_wrong, once, or_arm, redo, set, sum, sum_expr, term, then_arm, zero])).
 ct_xfail(wat, agg_inner, wrong([bag, findall_in, in_count, in_findall, in_findall_none, not_wrong, set])).
-% elixir: the parallel findall/3 repeats answers.
-ct_xfail(elixir, agg_inner, wrong([findall_in, in_findall])).
 ct_xfail(c, agg_expr, wrong([max, min, outside, plain, sum, sum_none, sum_term])).
 ct_xfail(scala, agg_expr, wrong([max, min, outside, plain, plain_none, sum, sum_none, sum_term])).
 ct_xfail(wat, agg_expr, wrong([plain_none])).

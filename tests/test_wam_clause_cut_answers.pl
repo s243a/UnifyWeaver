@@ -202,8 +202,7 @@ user:ca_late6(X, Y) :- call(ca_p(Y)), Y >= X, !.
 % How often a predicate forks on Elixir, next to its answers: a call with a cut
 % ahead must not, and a cut that does not concern the call must not stop it.
 % ca_forks(Name, Forks): Name/2 is queried once, with both arguments unbound.
-% With a fork the answers are compared as sets, since it repeats some (a known
-% fault). Without one they have to be the same list.
+% The answers have to be the same list, with a fork and without.
 :- discontiguous user:ca_forks/2.
 % The cut is behind the findall/3.
 user:ca_forks(fk_behind, 1).
@@ -253,9 +252,83 @@ user:ca_forks(fk_exists, 0).
 user:fk_exists(0, L) :- findall(Y, user:fk_exists1(Y), L).
 user:fk_exists1(Y) :- user:fk_goal(Y, G), _^G, Y > 1, !.
 
+% One branch per clause, each answer once and in clause order. The first clause
+% of fk_slow1/1 has the most to do, so its branch ends last.
+user:ca_forks(fk_plain, 1).
+user:fk_plain(0, L) :- findall(Y, user:ca_q(_, Y), L).
+user:ca_forks(fk_slow, 1).
+user:fk_slow(0, L) :- findall(Y, user:fk_slow1(Y), L).
+user:fk_slow1(Y) :- user:fk_down(3000), user:ca_p(Y).
+user:fk_slow1(4).
+user:fk_slow1(Y) :- user:ca_q(_, Y).
+user:fk_down(0).
+user:fk_down(N) :- N > 0, M is N - 1, user:fk_down(M).
+% Answers that the aggregate has before the fork come first.
+user:ca_forks(fk_before, 1).
+user:fk_before(0, L) :- findall(Y, user:fk_before1(Y), L).
+user:fk_before1(8).
+user:fk_before1(Y) :- user:ca_p(Y).
+% A bound first argument: the indexing would send it to one clause, and a
+% clause with a variable there has to run as well.
+user:ca_forks(fk_bound, 1).
+user:fk_bound(0, L) :- findall(Y, user:fk_index(b, Y), L).
+user:ca_forks(fk_first, 1).
+user:fk_first(0, L) :- findall(Y, user:fk_index(a, Y), L).
+user:ca_forks(fk_nokey, 1).
+user:fk_nokey(0, L) :- findall(Y, user:fk_index(z, Y), L).
+user:ca_forks(fk_unbound, 1).
+user:fk_unbound(0, L) :- findall(X, user:fk_index(X, _), L).
+user:fk_index(a, 1).
+user:fk_index(b, 2).
+user:fk_index(a, 3).
+user:fk_index(b, 4).
+user:ca_forks(fk_vars, 1).
+user:fk_vars(0, L) :- findall(Y, user:fk_open(b, Y), L).
+user:ca_forks(fk_vars_nokey, 1).
+user:fk_vars_nokey(0, L) :- findall(Y, user:fk_open(z, Y), L).
+user:fk_open(_, 1).
+user:fk_open(b, 2).
+user:fk_open(a, 3).
+user:fk_open(_, 4).
+user:fk_open(b, 5).
+user:ca_forks(fk_struct, 1).
+user:fk_struct(0, L) :- findall(Y, user:fk_term(g(2), Y), L).
+user:fk_term(f(_), 1).
+user:fk_term(g(X), X).
+user:fk_term(a, 3).
+user:fk_term(g(_), 4).
+user:fk_term([_|_], 5).
+user:ca_forks(fk_second, 1).
+user:fk_second(0, L) :- findall(X, user:fk_index(X, 3), L).
+% The same answer from two clauses comes twice.
+user:ca_forks(fk_twice, 1).
+user:fk_twice(0, L) :- findall(Y, user:fk_same(Y), L).
+user:fk_same(1).
+user:fk_same(2).
+user:fk_same(1).
+% An exception in one branch goes to the catch/3 around the findall/3. No list
+% without that clause comes out. fk_calm throws nothing: the wrapper with a cost
+% probe decides on a call that comes back.
+user:ca_forks(fk_calm, 1).
+user:fk_calm(0, L) :- findall(Y, user:fk_throw1(no, Y), L).
+user:ca_forks(fk_throw, 1).
+user:fk_throw(0, E) :- catch(fk_throw2(_), E, true).
+user:fk_throw2(L) :- findall(Y, user:fk_throw1(yes, Y), L).
+clause_body_analysis:order_independent(user:fk_throw1/2).
+user:fk_throw1(_, 1).
+user:fk_throw1(T, Y) :- user:ca_p(Y), Y > 2, T = yes, throw(second).
+user:fk_throw1(_, 3).
+user:fk_throw1(yes, _) :- throw(fourth).
+% Two clauses are too few to fork, also when the second has a label for its body.
+user:ca_forks(fk_two, 0).
+user:fk_two(0, L) :- findall(Y, user:fk_pair(Y), L).
+user:fk_pair(1).
+user:fk_pair(2).
+
 fork_helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, fk_above1/1, fk_passed1/1, fk_helper1/1,
               fk_owner1/1, fk_both1/1, fk_both2/1, fk_call1/1, fk_goal/2, fk_extra1/1, fk_name/1,
-              fk_catch1/1, fk_exists1/1]).
+              fk_catch1/1, fk_exists1/1, fk_slow1/1, fk_down/1, fk_before1/1, fk_index/2,
+              fk_open/2, fk_term/2, fk_same/1, fk_throw1/2, fk_throw2/1, fk_pair/1]).
 
 % known_wrong(Target, Name, Answers): what the target gives for a reason of its
 % own. The test fails when that changes, also when it comes right.
@@ -409,10 +482,10 @@ defmodule Answers do
   def all(other, _), do: IO.puts("odd end: " <> String.slice(inspect(other), 0, 60))
 end
 
-# With FORKS set, the last line says how often a parallel wrapper has merged
-# its branches, which it does once per fork. The first round is not shown: the
+# With FORKS set, the last line says how often a parallel wrapper has run its
+# clauses as branches. The first round is not shown: the
 # wrapper with a cost probe never forks the first call of a predicate.
-merge = {WamRuntime, :merge_into_aggregate, 2}
+fork = {WamRuntime, :run_branches, 2}
 forks = System.get_env("FORKS")
 module = fn name -> Module.concat(["CutAnswers", Macro.camelize(name)]) end
 if forks,
@@ -420,9 +493,9 @@ if forks,
 for name <- System.argv() do
   IO.puts("== " <> name)
   mod = module.(name)
-  if forks, do: 1 = :erlang.trace_pattern(merge, true, [:local, :call_count])
+  if forks, do: 1 = :erlang.trace_pattern(fork, true, [:local, :call_count])
   Answers.all(mod.run([{:unbound, make_ref()}, {:unbound, make_ref()}]), 50)
-  if forks, do: IO.puts("forks #{elem(:erlang.trace_info(merge, :call_count), 1)}")
+  if forks, do: IO.puts("forks #{elem(:erlang.trace_info(fork, :call_count), 1)}")
 end
 ').
 driver(haskell, '
@@ -561,15 +634,44 @@ again = WamRuntime.note_cut_ahead(%{stack: [ctx, cut, cut]}, false).stack
 IO.puts(again == [ctx, no, cut])
 ').
 
-env_frames(Lines) :-
+% What run_branches/2 does with each way that a branch can end. The first one
+% is slower than the time limit that Task.async_stream has by default.
+branch_ends_script('
+Code.require_file("wam_runtime.ex", __DIR__)
+done = fn list -> fn _ -> {:branch_exhausted, list} end end
+ask = fn branches ->
+  try do
+    IO.puts("list " <> Enum.join(WamRuntime.run_branches(branches, %{}), ","))
+  catch
+    :error, e -> IO.puts("error " <> Exception.message(e))
+    kind, reason -> IO.puts("#{kind} #{inspect(reason)}")
+  end
+end
+ask.([fn _ -> Process.sleep(5500); {:branch_exhausted, [1, 2]} end, done.([]), done.([3])])
+ask.([done.([1]), fn _ -> throw({:return, {:branch_exhausted, [2]}}) end])
+ask.([done.([1]), fn _ -> {:ok, %{}} end])
+ask.([done.([1]), fn _ -> throw({:return, :fail}) end])
+ask.([done.([1]), fn _ -> throw({:fail, %{}}) end])
+ask.([done.([1]), fn _ -> raise "broken" end])
+ask.([done.([1]), fn _ -> exit(:gone) end])
+ask.([done.([1]), fn _ -> Process.sleep(50); throw({:wam_throw, "a", %{}, 0}) end,
+      fn _ -> throw({:wam_throw, "b", %{}, 0}) end])
+').
+branch_ends([ "list 1,2,3", "list 1,2",
+              "error a parallel branch ended before its alternatives were used up",
+              "error a parallel branch ended before its alternatives were used up",
+              "error a parallel branch failed outside its aggregate",
+              "error broken", "exit :gone", "throw {:wam_throw, \"a\", %{}, 0}" ]).
+
+% runtime_script(+Script, -Lines): what Script prints next to the runtime.
+runtime_script(Script, Lines) :-
     tmp_file(cut_frames, Dir), make_directory_path(Dir),
     compile_wam_runtime_to_elixir([], Runtime),
-    env_frames_script(Script),
     setup_call_cleanup(true,
-        ( forall(member(File-Text, ['wam_runtime.ex'-Runtime, 'frames.exs'-Script]),
+        ( forall(member(File-Text, ['wam_runtime.ex'-Runtime, 'script.exs'-Script]),
                  ( directory_file_path(Dir, File, Path),
                    setup_call_cleanup(open(Path, write, S, [encoding(utf8)]), write(S, Text), close(S)) )),
-          run(elixir, ['frames.exs'], Dir, Out) ),
+          run(elixir, ['script.exs'], Dir, Out) ),
         delete_directory_and_contents(Dir)),
     split_string(Out, "\n", "\r ", Lines0),
     exclude(==(""), Lines0, Lines).
@@ -595,15 +697,12 @@ fork_counts(Options, Bad) :-
               fork_answers(Name, Answers),
               format(string(Last), "forks ~w", [Forks]),
               append(Answers, [Last], Want),
-              \+ ( Forks == 0 -> Got == Want ; maplist(same_set, Want, Got) ) ),
+              Got \== Want ),
             Bad).
 
 % SWI-Prolog does not run ^/2 as a goal.
 fork_answers(fk_exists, Lines) :- !, expected(fk_call, Lines).
 fork_answers(Name, Lines) :- expected(Name, Lines).
-
-same_set(A, B) :- line_set(A, S), line_set(B, S).
-line_set(Line, Set) :- split_string(Line, " ,[]", "", Parts), sort(Parts, Set).
 
 :- begin_tests(wam_clause_cut_answers).
 test(elixir_forks, [condition(active(elixir))]) :-
@@ -611,8 +710,11 @@ test(elixir_forks, [condition(active(elixir))]) :-
 test(elixir_probe_forks, [condition(active(elixir_probe))]) :-
     fork_counts([runtime_cost_probe(-1)], Bad), assertion(Bad == []).
 test(elixir_cut_ahead, [condition(active(elixir))]) :-
-    env_frames(Lines),
+    env_frames_script(Script), runtime_script(Script, Lines),
     assertion(Lines == ["true", "true", "true", "false", "false", "false", "false", "true"]).
+test(elixir_branch_ends, [condition(active(elixir))]) :-
+    branch_ends_script(Script), runtime_script(Script, Lines),
+    branch_ends(Want), assertion(Lines == Want).
 test(haskell, [condition(active(haskell))]) :- once(check(haskell)).
 test(elixir,  [condition(active(elixir))])  :- once(check(elixir)).
 test(elixir_probe, [condition(active(elixir_probe))]) :- once(check(elixir_probe)).

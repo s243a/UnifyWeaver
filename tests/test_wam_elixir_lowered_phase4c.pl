@@ -13,12 +13,8 @@
 %      clause_body_analysis:order_independent/1 so the purity gate
 %      accepts them.
 %
-% Assertions use SET-equality (presence of expected values, ignoring
-% order) because Task.async_stream(ordered: false) returns branch
-% results in non-deterministic completion order. Tier-2's purity gate
-% restricts forkable aggregators to order-independent ones (findall,
-% bag, set, count, sum, max, min — all commutative/associative or
-% multi-set semantics), so order independence is part of the contract.
+% A findall/3 has to give the list that SWI-Prolog gives: each answer
+% once, in clause order, whichever branch ends first.
 %
 % Usage: swipl -g run_tests -t halt tests/test_wam_elixir_lowered_phase4c.pl
 %
@@ -110,7 +106,7 @@ user:phase4c_r1(L) :- findall(X, phase4c_r1_p(X), L).
 % mode. Clause for 'b' has a body that fails (no matching helper);
 % its branch must contribute [] (via :branch_exhausted from
 % branch_backtrack on the empty CP stack), NOT a dropped exception
-% or leaked return shape. Result: set {a, c}, no 'b'.
+% or leaked return shape. Result: [a, c], no 'b'.
 user:phase4c_r6_helper('a').
 % No clause for phase4c_r6_helper('b') — its branch's body fails.
 user:phase4c_r6_helper('c').
@@ -250,13 +246,10 @@ scope_after_label(StdOut, Label, Window) :-
     ;   Window = Tail
     ).
 
-%% Per-scenario assertions — set-equality semantics. Each expected
-%% value must appear; order is non-deterministic.
+%% Per-scenario assertions.
 assert_scenario_parallel_findall(StdOut) :-
     scope_after_label(StdOut, "SCENARIO_PARALLEL_FINDALL", W),
-    sub_string(W, _, _, _, "\"a\""),
-    sub_string(W, _, _, _, "\"b\""),
-    sub_string(W, _, _, _, "\"c\"").
+    sub_string(W, _, _, _, "[\"a\", \"b\", \"c\"]").
 
 assert_scenario_parallel_count(StdOut) :-
     scope_after_label(StdOut, "SCENARIO_PARALLEL_COUNT", W),
@@ -269,19 +262,16 @@ assert_scenario_parallel_max(StdOut) :-
     sub_string(W, _, _, _, "\"c\"").
 
 %% Risk #1: rule-bodied clauses must return cleanly via :branch_exhausted.
-%  All three branch bodies succeed; result set is {a, b, c}.
+%  All three branch bodies succeed; the result is [a, b, c].
 assert_scenario_risk1_rule_body(StdOut) :-
     scope_after_label(StdOut, "SCENARIO_RISK1_RULE_BODY", W),
-    sub_string(W, _, _, _, "\"a\""),
-    sub_string(W, _, _, _, "\"b\""),
-    sub_string(W, _, _, _, "\"c\"").
+    sub_string(W, _, _, _, "[\"a\", \"b\", \"c\"]").
 
 %% Risk #6: branch whose body fails contributes [] (no leak).
 %  'a' and 'c' must appear; 'b' must NOT (its helper has no clause).
 assert_scenario_risk6_branch_fail(StdOut) :-
     scope_after_label(StdOut, "SCENARIO_RISK6_BRANCH_FAIL", W),
-    sub_string(W, _, _, _, "\"a\""),
-    sub_string(W, _, _, _, "\"c\""),
+    sub_string(W, _, _, _, "[\"a\", \"c\"]"),
     \+ sub_string(W, _, _, _, "\"b\"").
 
 %% Per-scenario test wrappers that share captured StdOut/StdErr/ExitCode.
@@ -297,7 +287,7 @@ run_scenario(Test, Assertion, StdOut, StdErr, ExitCode) :-
     ).
 
 run_all_scenarios(StdOut, StdErr, ExitCode) :-
-    run_scenario('Phase 4c: parallel findall(X, phase4c_p(X), L) → set {a, b, c}',
+    run_scenario('Phase 4c: parallel findall(X, phase4c_p(X), L) → [a, b, c]',
                  assert_scenario_parallel_findall,
                  StdOut, StdErr, ExitCode),
     run_scenario('Phase 4c: parallel aggregate_all(count, phase4c_pn(X), N) → 3',
@@ -306,10 +296,10 @@ run_all_scenarios(StdOut, StdErr, ExitCode) :-
     run_scenario('Phase 4c: parallel aggregate_all(max(X), phase4c_p(X), M) → "c"',
                  assert_scenario_parallel_max,
                  StdOut, StdErr, ExitCode),
-    run_scenario('Phase 4 §6 risk #1: rule-bodied Tier-2 branches return cleanly → set {a, b, c}',
+    run_scenario('Phase 4 §6 risk #1: rule-bodied Tier-2 branches return cleanly → [a, b, c]',
                  assert_scenario_risk1_rule_body,
                  StdOut, StdErr, ExitCode),
-    run_scenario('Phase 4 §6 risk #6: branch whose body fails contributes [] → set {a, c}, no b',
+    run_scenario('Phase 4 §6 risk #6: branch whose body fails contributes [] → [a, c], no b',
                  assert_scenario_risk6_branch_fail,
                  StdOut, StdErr, ExitCode).
 
