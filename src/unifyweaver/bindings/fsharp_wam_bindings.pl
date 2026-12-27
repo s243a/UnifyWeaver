@@ -194,15 +194,12 @@ fsharp_wam_choicepoint_type :-
       CpHeapLen  : int
       CpBindings : Map<int, Value>   // O(1) snapshot — immutable tree
       CpCutBar   : int
-      // B0 stack depth at CP creation time (issue #2400 fu).
-      // Call/CallResolved push onto WsB0Stack; Proceed pops.  But
-      // backtrack into this CP must also discard any pushes that
-      // happened after the CP was created (the failed sub-calls'
-      // pushes never reached their Proceed).  CpB0StackLen captures
-      // the depth at TryMeElse time so backtrack can truncate
-      // WsB0Stack back to it — without that the stack grows
-      // unboundedly and subsequent Proceed pops the wrong entry.
-      CpB0StackLen : int
+      // The B0 stack at CP creation time (issue #2400 fu).
+      // Call/CallResolved push onto WsB0Stack; Proceed pops.  Backtracking
+      // into this CP has to drop the pushes of calls that failed since, and
+      // bring back what a Proceed popped since, when the CP belongs to a call
+      // that has returned.  A depth would do for the first only.
+      CpB0Stack  : int list
       CpAggFrame : AggFrame option
       CpBuiltin  : BuiltinState option }").
 

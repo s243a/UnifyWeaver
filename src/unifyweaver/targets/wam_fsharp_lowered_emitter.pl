@@ -743,7 +743,8 @@ native_block_instr_fs(I) :-
 %  first commits locally and the second cuts the clause. Only the source tells
 %  them apart: when no clause has a cut inside a control construct, every such
 %  cut is a negation's, and becomes negation_commit. Otherwise, or without the
-%  source, it stays a cut, so the run loop gets the block.
+%  source, it stays a cut, so the run loop gets the block. This relies on the
+%  WAM text being compiled from the clauses that PI has now.
 mark_negations_fs(PI, LM, PCInstrs0, PCInstrs) :-
     (   negations_only_fs(PI)
     ->  mark_negations_fs(PCInstrs0, LM, PCInstrs)

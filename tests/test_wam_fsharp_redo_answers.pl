@@ -77,6 +77,70 @@ user:rd_cut_then_fail(V) :- user:rd_c(V), user:rd_cut_fail(V).
 user:rd_cut_fail(X) :- X > 1, !, X > 2.
 user:rd_cut_fail(_).
 
+% A cut after a goal that gave its answer on a second try: it takes the choice
+% points of its own clause, and no others.
+user:rd(rd_cut_nested).
+user:rd_cut_nested(V) :- user:rd_c(A), user:rd_outer(B), V is 10 * A + B.
+user:rd_outer(B) :- user:rd_mid(B), B > 1, !.
+user:rd_outer(9).
+user:rd_mid(B) :- user:rd_inner(B), B > 0.
+user:rd_mid(8).
+user:rd_inner(B) :- user:rd_c(B).
+user:rd(rd_cut_two_calls).
+user:rd_cut_two_calls(V) :- user:rd_c(A), user:rd_pair(B), V is 100 * A + B.
+user:rd_pair(V) :- user:rd_c(A), user:rd_c(B), A + B =:= 5, !, V is 10 * A + B.
+user:rd_pair(99).
+user:rd(rd_cut_both).
+user:rd_cut_both(V) :- user:rd_c(A), user:rd_cb(A, V).
+user:rd_cb(A, V) :- user:rd_c(C), user:rd_first(B), C >= A, !, V is 100 * A + 10 * C + B.
+user:rd_cb(_, 99).
+user:rd(rd_cut_clauses).
+user:rd_cut_clauses(V) :- user:rd_first(V).
+user:rd_cut_clauses(V) :- user:rd_c(V), user:rd_first(B), V >= B.
+user:rd_cut_clauses(7).
+user:rd(rd_cut_goal_after).
+user:rd_cut_goal_after(V) :- user:rd_c(A), user:rd_ga(B), V is 10 * A + B.
+user:rd_ga(V) :- user:rd_c(A), A > 1, !, user:rd_c(V), V >= A.
+user:rd_ga(9).
+user:rd(rd_cut_member).
+user:rd_cut_member(V) :- user:rd_c(A), user:rd_cm(B), V is 10 * A + B.
+user:rd_cm(B) :- member(B, [1, 2, 3]), B > 1, !.
+user:rd_cm(9).
+user:rd(rd_cut_table).
+user:rd_cut_table(V) :- user:rd_c(A), user:rd_ct(B), V is 100 * A + B.
+user:rd_ct(B) :- user:rd_f(1, B), B > 11, !.
+user:rd_ct(9).
+user:rd(rd_cut_findall).
+user:rd_cut_findall(V) :- user:rd_c(A), user:rd_cf(B), V is 10 * A + B.
+user:rd_cf(B) :- user:rd_c(B), findall(X, ( user:rd_mid(X), X > 1 ), L), length(L, N), N > B, B > 1, !.
+user:rd_cf(9).
+user:rd(rd_cut_first_findall).
+user:rd_cut_first_findall(V) :- user:rd_c(A), user:rd_cff(B), V is 10 * A + B.
+user:rd_cff(N) :- findall(X, ( user:rd_c(X), X > 1 ), L), length(L, N), !.
+user:rd_cff(9).
+user:rd(rd_cut_catch).
+user:rd_cut_catch(V) :- user:rd_c(A), user:rd_cc3(B), V is 10 * A + B.
+user:rd_cc3(B) :- user:rd_c(B), catch(rd_one(_), _, fail), B > 1, !.
+user:rd_cc3(9).
+user:rd_one(1).
+user:rd(rd_cut_last_catch).
+user:rd_cut_last_catch(V) :- user:rd_c(A), user:rd_cl(B), B > 1, user:rd_first(C), V is 100 * A + 10 * B + C.
+user:rd_cl(B) :- user:rd_c(B), catch(rd_one(_), _, fail).
+user:rd(rd_cut_recovery).
+user:rd_cut_recovery(V) :- user:rd_c(A), user:rd_cr(B), V is 10 * A + B.
+user:rd_cr(B) :- user:rd_c(B), catch(rd_throws(B), _, true), B > 1, !.
+user:rd_cr(9).
+user:rd_throws(B) :- throw(rd(B)).
+% is_lax/2 is a call to a predicate of the runtime, here as the last goal too.
+user:rd(rd_cut_runtime_call).
+user:rd_cut_runtime_call(V) :- user:rd_c(A), user:rd_rc(B), V is 10 * A + B.
+user:rd_rc(B) :- user:rd_c(C), user:rd_lax(D, C), is_lax(B, D + 1), B > 3, !.
+user:rd_rc(9).
+user:rd_lax(D, C) :- user:rd_c(_), is_lax(D, C + 0).
+user:is_lax(X, Expression) :- X is Expression.
+user:rd(rd_catch_redo).
+user:rd_catch_redo(V) :- user:rd_c(A), catch(rd_c(B), _, fail), B > 1, V is 10 * A + B.
+
 % The facts of a table, with the key bound, free and from a call.
 :- forall(between(1, 70, N), ( K is N mod 10, assertz(user:rd_f(K, N)) )).
 user:rd(rd_key_bound).
@@ -133,10 +197,10 @@ user:rd_g(_, 3).
 %% known_wrong(+Mode, +Name, -Answers)
 %  Older faults of the interpreter mode, with the answers it gives. The
 %  functions mode has them where it leaves the clause to the run loop.
-% rd_cut_after_call: backtracking into rd_c/1 does not bring back the barrier that
-% its first return took off, so the cut also drops the caller's choice point.
-known_wrong(interpreter, rd_cut_after_call, [12]).
-known_wrong(functions, rd_cut_after_call, [12]).
+% rd_catch_redo: catch/3 runs its goal to an end of its own, and the choice points
+% that the goal leaves go back to that end instead of the caller.
+known_wrong(interpreter, rd_catch_redo, ['Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0']).
+known_wrong(functions, rd_catch_redo, ['Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0']).
 % rd_index: the jump lands on a retry_me_else without a choice point of its own,
 % so it changes the caller's.
 known_wrong(interpreter, rd_index, [120]).

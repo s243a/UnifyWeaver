@@ -514,7 +514,7 @@ and backtrack (s: WamState) : WamState option =
                  WsHeapLen  = cp.CpHeapLen
                  WsBindings = restoredBindings
                  WsCutBar   = cp.CpCutBar
-                 WsB0Stack  = (let n = List.length s.WsB0Stack - cp.CpB0StackLen in if n > 0 then List.skip n s.WsB0Stack else s.WsB0Stack)
+                 WsB0Stack  = cp.CpB0Stack
                  // WsCPs intentionally unchanged: keep CP on stack so
                  // RetryMeElse can modify it (or TrustMe can pop it later).
                }
@@ -542,7 +542,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                  WsHeapLen  = cp.CpHeapLen
                  WsBindings = newBindings
                  WsCutBar   = cp.CpCutBar
-                 WsB0Stack  = (let n = List.length s.WsB0Stack - cp.CpB0StackLen in if n > 0 then List.skip n s.WsB0Stack else s.WsB0Stack)
+                 WsB0Stack  = cp.CpB0Stack
                  WsCPs      = newCPs
                  WsCPsLen   = List.length newCPs }
     | HopsRetry (_, [], _) ->
@@ -566,7 +566,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                  WsHeapLen  = cp.CpHeapLen
                  WsBindings = newBindings
                  WsCutBar   = cp.CpCutBar
-                 WsB0Stack  = (let n = List.length s.WsB0Stack - cp.CpB0StackLen in if n > 0 then List.skip n s.WsB0Stack else s.WsB0Stack)
+                 WsB0Stack  = cp.CpB0Stack
                  WsCPs      = newCPs
                  WsCPsLen   = List.length newCPs }
     | SelectRetry (_, _, [], _) ->
@@ -587,7 +587,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                              WsHeapLen  = cp.CpHeapLen
                              WsBindings = cp.CpBindings
                              WsCutBar   = cp.CpCutBar
-                             WsB0Stack  = (let n = List.length s.WsB0Stack - cp.CpB0StackLen in if n > 0 then List.skip n s.WsB0Stack else s.WsB0Stack)
+                             WsB0Stack  = cp.CpB0Stack
                              WsPC       = retPC }
         let rec tryNext pairs =
             match pairs with
@@ -611,7 +611,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                                      WsStack    = cp.CpStack
                                      WsCP       = cp.CpCP
                                      WsCutBar   = cp.CpCutBar
-                                     WsB0Stack  = (let n = List.length s.WsB0Stack - cp.CpB0StackLen in if n > 0 then List.skip n s.WsB0Stack else s.WsB0Stack)
+                                     WsB0Stack  = cp.CpB0Stack
                                      WsCPs      = newCPs
                                      WsCPsLen   = List.length newCPs }
         tryNext candidates
@@ -633,7 +633,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                              WsHeapLen  = cp.CpHeapLen
                              WsBindings = cp.CpBindings
                              WsCutBar   = cp.CpCutBar
-                             WsB0Stack  = (let n = List.length s.WsB0Stack - cp.CpB0StackLen in if n > 0 then List.skip n s.WsB0Stack else s.WsB0Stack)
+                             WsB0Stack  = cp.CpB0Stack
                              WsPC       = retPC }
         let rec tryNext cands =
             match cands with
@@ -655,7 +655,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                                  WsStack   = cp.CpStack
                                  WsCP      = cp.CpCP
                                  WsCutBar  = cp.CpCutBar
-                                 WsB0Stack = (let n = List.length s.WsB0Stack - cp.CpB0StackLen in if n > 0 then List.skip n s.WsB0Stack else s.WsB0Stack)
+                                 WsB0Stack = cp.CpB0Stack
                                  WsCPs     = newCPs
                                  WsCPsLen  = List.length newCPs }
         tryNext candidates
@@ -677,7 +677,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                              WsHeapLen  = cp.CpHeapLen
                              WsBindings = cp.CpBindings
                              WsCutBar   = cp.CpCutBar
-                             WsB0Stack  = (let n = List.length s.WsB0Stack - cp.CpB0StackLen in if n > 0 then List.skip n s.WsB0Stack else s.WsB0Stack)
+                             WsB0Stack  = cp.CpB0Stack
                              WsPC       = retPC }
         let arity = List.length args
         let rec tryNext cs =
@@ -697,7 +697,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                                  WsStack   = cp.CpStack
                                  WsCP      = cp.CpCP
                                  WsCutBar  = cp.CpCutBar
-                                 WsB0Stack = (let n = List.length s.WsB0Stack - cp.CpB0StackLen in if n > 0 then List.skip n s.WsB0Stack else s.WsB0Stack)
+                                 WsB0Stack = cp.CpB0Stack
                                  WsCPs     = newCPs
                                  WsCPsLen  = List.length newCPs }
                     | None -> tryNext more
@@ -774,6 +774,8 @@ and finalizeAggregate (s: WamState) : WamState option =
                          WsHeap     = List.take cp.CpHeapLen s.WsHeap
                          WsHeapLen  = cp.CpHeapLen
                          WsCP       = cp.CpCP
+                         WsCutBar   = cp.CpCutBar
+                         WsB0Stack  = cp.CpB0Stack
                          WsCPs      = rest
                          WsCPsLen   = List.length rest
                          WsAggAccum = af.AggOuterAccum }
@@ -1041,11 +1043,10 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // lookup -- which would fail since these aren''t labelled
     // predicates.  Routing through BuiltinCall here picks up the F#
     // step arms for ISO catch/throw/is_iso/is_lax.
+    // The builtin goes on at WsPC + 1 itself, without a Proceed, so nothing
+    // is pushed for it.
     | Call (pred, arity) when isIsoMetaBuiltin pred ->
-        let sc = { s with WsCP      = s.WsPC + 1
-                          WsB0Stack = s.WsCutBar :: s.WsB0Stack
-                          WsCutBar  = s.WsCPsLen }
-        step ctx sc (BuiltinCall (pred, arity))
+        step ctx s (BuiltinCall (pred, arity))
 
     | Call (pred, _arity) ->
         let sc = { s with WsCP      = s.WsPC + 1
@@ -1063,13 +1064,11 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
 
     | Execute pred when isIsoMetaBuiltin pred ->
         // Tail-call meta-builtin: dispatch through BuiltinCall, then
-        // convert the PC+1 advance (past the Execute slot) to WsCP so
-        // control returns to the outer caller as a normal Proceed
-        // would.  Execute itself does not push WsB0Stack, so there''s
-        // nothing to pop here.
+        // Proceed in place of the PC+1 advance (past the Execute slot), so
+        // that control and the cut barrier go back to the outer caller.
         let arity = isoMetaBuiltinArity pred
         match step ctx s (BuiltinCall (pred, arity)) with
-        | Some sNext -> Some { sNext with WsPC = sNext.WsCP }
+        | Some sNext -> step ctx sNext Proceed
         | None -> None
 
     | Execute pred ->
@@ -1165,7 +1164,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpHeapLen  = s.WsHeapLen
                    CpBindings = s.WsBindings
                    CpCutBar   = s.WsCutBar
-                   CpB0StackLen = List.length s.WsB0Stack
+                   CpB0Stack  = s.WsB0Stack
                    CpAggFrame = None
                    CpBuiltin  = None }
         Some { s with WsPC = s.WsPC + 1; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
@@ -1179,7 +1178,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpHeapLen  = s.WsHeapLen
                    CpBindings = s.WsBindings
                    CpCutBar   = s.WsCutBar
-                   CpB0StackLen = List.length s.WsB0Stack
+                   CpB0Stack  = s.WsB0Stack
                    CpAggFrame = None
                    CpBuiltin  = None }
         Some { s with WsPC = s.WsPC + 1; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
@@ -1215,7 +1214,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                        CpHeapLen  = s.WsHeapLen
                        CpBindings = s.WsBindings
                        CpCutBar   = s.WsCutBar
-                       CpB0StackLen = List.length s.WsB0Stack
+                       CpB0Stack  = s.WsB0Stack
                        CpAggFrame = None
                        CpBuiltin  = None }
             Some { s with WsPC = s.WsPC + 1; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
@@ -1233,7 +1232,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                        CpHeapLen  = s.WsHeapLen
                        CpBindings = s.WsBindings
                        CpCutBar   = s.WsCutBar
-                       CpB0StackLen = List.length s.WsB0Stack
+                       CpB0Stack  = s.WsB0Stack
                        CpAggFrame = None
                        CpBuiltin  = None }
             Some { s with WsPC = s.WsPC + 1; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
@@ -1262,7 +1261,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpHeapLen  = s.WsHeapLen
                    CpBindings = s.WsBindings
                    CpCutBar   = s.WsCutBar
-                   CpB0StackLen = List.length s.WsB0Stack
+                   CpB0Stack  = s.WsB0Stack
                    CpAggFrame = None
                    CpBuiltin  = None }
         Some { s with WsPC = targetPC
@@ -1279,7 +1278,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpHeapLen  = s.WsHeapLen
                    CpBindings = s.WsBindings
                    CpCutBar   = s.WsCutBar
-                   CpB0StackLen = List.length s.WsB0Stack
+                   CpB0Stack  = s.WsB0Stack
                    CpAggFrame = None
                    CpBuiltin  = None }
         Some { s with WsPC = targetPC
@@ -1304,7 +1303,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                        CpHeapLen  = s.WsHeapLen
                        CpBindings = s.WsBindings
                        CpCutBar   = s.WsCutBar
-                       CpB0StackLen = List.length s.WsB0Stack
+                       CpB0Stack  = s.WsB0Stack
                        CpAggFrame = None
                        CpBuiltin  = None }
             Some { s with WsPC = targetPC
@@ -1326,7 +1325,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                        CpHeapLen  = s.WsHeapLen
                        CpBindings = s.WsBindings
                        CpCutBar   = s.WsCutBar
-                       CpB0StackLen = List.length s.WsB0Stack
+                       CpB0Stack  = s.WsB0Stack
                        CpAggFrame = None
                        CpBuiltin  = None }
             Some { s with WsPC = targetPC
@@ -2194,7 +2193,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                                                CpHeapLen  = s.WsHeapLen
                                                CpBindings = s.WsBindings
                                                CpCutBar   = s.WsCutBar
-                                               CpB0StackLen = List.length s.WsB0Stack
+                                               CpB0Stack  = s.WsB0Stack
                                                CpAggFrame = None
                                                CpBuiltin  = Some (SelectRetry (1, 3, more, retPC)) }
                                     cp :: s.WsCPs, s.WsCPsLen + 1
@@ -2335,7 +2334,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                                        CpHeapLen  = s.WsHeapLen
                                        CpBindings = s.WsBindings
                                        CpCutBar   = s.WsCutBar
-                                       CpB0StackLen = List.length s.WsB0Stack
+                                       CpB0Stack  = s.WsB0Stack
                                        CpAggFrame = None
                                        CpBuiltin  = Some (MemberRetry (1, rest, retPC)) }
                             cp :: s.WsCPs, s.WsCPsLen + 1
@@ -2373,7 +2372,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpHeapLen  = s0.WsHeapLen
                    CpBindings = s0.WsBindings
                    CpCutBar   = s0.WsCutBar
-                   CpB0StackLen = List.length s0.WsB0Stack
+                   CpB0Stack  = s0.WsB0Stack
                    CpAggFrame = Some { AggType          = aggType
                                        AggValReg        = valReg
                                        AggResReg        = resReg
@@ -2693,7 +2692,9 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                     // Goal succeeded.  Carry bindings/trail/heap forward
                     // (they belong to the caller now), but revert WsRegs
                     // to the catch/3 caller''s regs since the child used
-                    // a fresh register array.  Filter our specific
+                    // a fresh register array, and the return address and
+                    // cut barrier, which the child started without.  Filter our
+                    // specific
                     // catcher frame out by reference identity in case
                     // nested catches pushed their own.
                     let withoutFrame =
@@ -2701,6 +2702,9 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                         |> List.filter (fun f -> not (System.Object.ReferenceEquals(f, frame)))
                     Some { resultState with
                              WsRegs     = s.WsRegs
+                             WsCP       = s.WsCP
+                             WsCutBar   = s.WsCutBar
+                             WsB0Stack  = s.WsB0Stack
                              WsCatchers = withoutFrame
                              WsPC       = s.WsPC + 1 }
                 | None -> None
@@ -3062,7 +3066,7 @@ and factTableAttempt (args: Value list) (cands: Value list) (retPC: int) (s: Wam
                                        CpHeapLen  = s.WsHeapLen
                                        CpBindings = s.WsBindings
                                        CpCutBar   = s.WsCutBar
-                                       CpB0StackLen = List.length s.WsB0Stack
+                                       CpB0Stack  = s.WsB0Stack
                                        CpAggFrame = None
                                        CpBuiltin  = Some (FactTableRetry (args, more, retPC)) }
                             cp :: s.WsCPs, s.WsCPsLen + 1
@@ -3445,7 +3449,7 @@ and callIndexedFact2 (ctx: WamContext) (pred: string) (s: WamState) : WamState o
                                        CpHeapLen  = s.WsHeapLen
                                        CpBindings = s.WsBindings
                                        CpCutBar   = s.WsCutBar
-                                       CpB0StackLen = List.length s.WsB0Stack
+                                       CpB0Stack  = s.WsB0Stack
                                        CpAggFrame = None
                                        CpBuiltin  = Some (FactRetry (vid, rest, retPC)) }
                             cp :: s.WsCPs, s.WsCPsLen + 1
@@ -3477,7 +3481,7 @@ and pushClauseCP (nextPC: int) (s: WamState) : WamState =
                CpHeapLen  = s.WsHeapLen
                CpBindings = s.WsBindings
                CpCutBar   = s.WsCutBar
-               CpB0StackLen = List.length s.WsB0Stack
+               CpB0Stack  = s.WsB0Stack
                CpAggFrame = None
                CpBuiltin  = None }
     { s with WsRegs = Array.copy s.WsRegs; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
@@ -3897,7 +3901,7 @@ emit_stream_binding_multi_fs(OutputRegs, Indent) :-
     format('~w               CpHeapLen  = s.WsHeapLen~n', [Indent]),
     format('~w               CpBindings = s.WsBindings~n', [Indent]),
     format('~w               CpCutBar   = s.WsCutBar~n', [Indent]),
-    format('~w               CpB0StackLen = List.length s.WsB0Stack~n', [Indent]),
+    format('~w               CpB0Stack  = s.WsB0Stack~n', [Indent]),
     format('~w               CpAggFrame = None~n', [Indent]),
     format('~w               CpBuiltin  = Some (FFIStreamRetry (', [Indent]),
     emit_outregs_list_fs(OutputRegs),
