@@ -48,6 +48,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   If that was a key of the table too, the call went to the wrong clause and
   lost answers. The switches now read the right argument, and the
   one for structures, which tried every clause, uses its table.
+- **`catch/3` gives every answer of its goal on the F# WAM target.** Later
+  answers of the goal were lost or came back as unbound variables, what the
+  recovery bound was thrown away, and a recovery that failed could succeed
+  with an answer of the caller. The goal and the recovery now run as calls of
+  the same machine, so backtracking goes into them, and a goal that is asked
+  for another answer is under its `catch/3` again. A `findall/3` around a
+  `catch/3` keeps the answers it has when the goal throws.
 - **F# lowered functions (`emit_mode(functions)`) give every answer.** When
   a goal after a call failed, the call was not asked for its next answer,
   and reaching a second clause could crash; a predicate with a plain `!`

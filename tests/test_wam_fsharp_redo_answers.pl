@@ -209,6 +209,87 @@ user:rd_ck_or(7).
 user:rd_ck_no(B) :- user:rd_ck(20, 20), user:rd_no(B).
 user:rd(rd_catch_redo).
 user:rd_catch_redo(V) :- user:rd_c(A), catch(rd_c(B), _, fail), B > 1, V is 10 * A + B.
+% A goal that throws after it has given answers. The bindings are undone, and the
+% answers that an aggregate around it has are kept.
+user:rd_late(1).
+user:rd_late(2).
+user:rd_late(B) :- B = 3, throw(rd(B)).
+user:rd_late(4).
+user:rd(rd_catch_late).
+user:rd_catch_late(V) :- user:rd_c(A), catch(rd_late(B), rd(E), rd_more_than(E, B)), V is 10 * A + B.
+user:rd_more_than(E, B) :- user:rd_c(C), B is E + C.
+user:rd(rd_catch_late_filter).
+user:rd_catch_late_filter(V) :- user:rd_c(A), catch(rd_late(B), _, rd_recover(B)), B > 2, V is 10 * A + B.
+user:rd(rd_catch_late_findall).
+user:rd_catch_late_findall(V) :-
+    user:rd_c(A), findall(B, catch(rd_late(B), _, rd_recover(B)), L), rd_sum(L, S), V is 100 * A + S.
+user:rd_sum([], 0).
+user:rd_sum([X|Xs], S) :- user:rd_sum(Xs, S0), S is S0 + X.
+% An aggregate that the throw ends, with one around the catch/3.
+user:rd(rd_catch_findall_throws).
+user:rd_catch_findall_throws(V) :-
+    user:rd_c(A), findall(B, ( user:rd_c(C), catch(rd_all(C, B), _, rd_recover(B)) ), L),
+    rd_sum(L, S), V is 100 * A + S.
+user:rd_all(C, B) :- findall(X, ( user:rd_late(X), X > C ), [B|_]).
+% What comes after a catch/3 is not in it, also after the goal has gone on to
+% another answer.
+user:rd(rd_catch_after).
+user:rd_catch_after(V) :- user:rd_c(A), catch(rd_ca(_), rd(E), true), V is 10 * A + E.
+user:rd_ca(B) :- catch(rd_c(B), _, rd_recover(B)), B > 1, throw(rd(B)).
+user:rd(rd_catch_after_last).
+user:rd_catch_after_last(V) :- user:rd_c(A), catch(rd_cal(_), rd(E), true), V is 10 * A + E.
+user:rd_cal(B) :- user:rd_cl(B), throw(rd(B)).
+% The recovery: more answers, a throw of its own, a cut.
+user:rd(rd_catch_recovery_redo).
+user:rd_catch_recovery_redo(V) :- user:rd_c(A), catch(rd_throws(A), _, rd_c(B)), B > 1, V is 10 * A + B.
+user:rd(rd_catch_recovery_throws).
+user:rd_catch_recovery_throws(V) :- user:rd_c(A), catch(rd_crt(A), rd(E), rd_c(B)), V is 100 * A + 10 * E + B.
+user:rd_crt(A) :- catch(rd_throws(A), rd(_), rd_throws(7)).
+user:rd(rd_catch_other).
+user:rd_catch_other(V) :- user:rd_c(A), catch(rd_cot(A), rd(E), true), V is 10 * A + E.
+user:rd_cot(A) :- catch(rd_throws(A), rd(9), true).
+user:rd(rd_catch_catch).
+user:rd_catch_catch(V) :- user:rd_c(A), catch(catch(rd_late(B), rd(9), true), rd(E), rd_more_than(E, B)), V is 10 * A + B.
+user:rd(rd_catch_direct).
+user:rd_catch_direct(V) :- user:rd_c(A), catch(catch(throw(rd(A)), rd(9), true), rd(E), rd_from(E, B)), V is 10 * A + B.
+user:rd_from(E, B) :- user:rd_c(B), B >= E.
+% A variable in the term is a new one, and what the goal bound is free again.
+user:rd(rd_catch_variable).
+user:rd_catch_variable(V) :- user:rd_c(A), catch(rd_tv(A, Z, _), f(X, X, Y), rd_c(Y)), rd_free(Z, W), X = 4, V is 100 * A + 10 * Y + W + X.
+user:rd_tv(A, Z, Y) :- Z = A, throw(f(_, X, Y)), X = 1.
+user:rd_free(Z, 1) :- var(Z).
+user:rd_free(Z, 2) :- nonvar(Z).
+% The last goal of a clause, a builtin with more answers, and cuts.
+user:rd(rd_catch_last).
+user:rd_catch_last(V) :- user:rd_c(A), user:rd_cl2(B), V is 10 * A + B.
+user:rd_cl2(B) :- catch(rd_c(B), _, fail).
+user:rd_cl2(B) :- catch(rd_late(B), _, rd_c(B)).
+user:rd(rd_catch_member).
+user:rd_catch_member(V) :- user:rd_c(A), catch(member(B, [1, 2, 3]), _, fail), B > A, V is 10 * A + B.
+user:rd(rd_catch_then_cut).
+user:rd_catch_then_cut(V) :- user:rd_c(A), user:rd_ctc(B), V is 10 * A + B.
+user:rd_ctc(B) :- catch(rd_late(B), _, fail), B > 1, !.
+user:rd_ctc(9).
+user:rd(rd_catch_cut_in).
+user:rd_catch_cut_in(V) :- user:rd_c(A), user:rd_cci(B), V is 10 * A + B.
+user:rd_cci(B) :- catch(rd_first(B), _, fail).
+user:rd_cci(B) :- catch(rd_late(B), _, fail).
+% A negation as the goal: a throw in it, a catch/3 in it, and a goal in it that
+% fails, which must not go on in the answers of the caller.
+user:rd(rd_catch_negation).
+user:rd_catch_negation(V) :-
+    user:rd_c(A), catch(\+ rd_throws(A), rd(E), rd_c(B)), V is 100 * A + 10 * E + B.
+user:rd(rd_negation_catch).
+user:rd_negation_catch(V) :- user:rd_c(V), catch(\+ rd_ncb(V), _, fail).
+user:rd_ncb(X) :- catch(rd_late(B), _, fail), B > X.
+user:rd(rd_negation_catch_atom).
+user:rd_negation_catch_atom(V) :- user:rd_c(V), catch(\+ rd_none, _, fail).
+user:rd_none :- user:rd_c(X), X > 5.
+% Many in each other.
+user:rd(rd_catch_deep).
+user:rd_catch_deep(V) :- user:rd_c(A), catch(rd_deep(3000, B), rd(E), rd_more_than(E, B)), V is 10 * A + B.
+user:rd_deep(0, B) :- user:rd_late(B).
+user:rd_deep(N, B) :- N > 0, N1 is N - 1, catch(rd_deep(N1, B), rd(9), true), B < 3.
 
 % The facts of a table, with the key bound, free and from a call.
 :- forall(between(1, 70, N), ( K is N mod 10, assertz(user:rd_f(K, N)) )).
@@ -413,20 +494,6 @@ user:rd_sw(X, 2) :- X = 7.
 %% known_wrong(+Mode, +Name, -Answers)
 %  Older faults of the interpreter mode, with the answers it gives. The
 %  functions mode has them where it leaves the clause to the run loop.
-% rd_catch_redo, rd_catch_nested: catch/3 runs its goal to an end of its own, and
-% the choice points that the goal leaves go back to that end instead of the
-% caller.
-known_wrong(interpreter, rd_catch_redo, ['Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0']).
-known_wrong(functions, rd_catch_redo, ['Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0']).
-known_wrong(interpreter, rd_catch_nested, [11, 'Unbound0', 'Unbound0', 21, 'Unbound0', 'Unbound0', 31, 'Unbound0', 'Unbound0']).
-known_wrong(functions, rd_catch_nested, [11, 'Unbound0', 'Unbound0', 21, 'Unbound0', 'Unbound0', 31, 'Unbound0', 'Unbound0']).
-% rd_catch_recovery: what the recovery of a catch/3 binds is lost.
-known_wrong(interpreter, rd_catch_recovery, []).
-known_wrong(functions, rd_catch_recovery, []).
-% rd_catch_recovery_fails: a recovery that fails goes on into the caller's choice
-% points, and what it finds there counts as its success.
-known_wrong(interpreter, rd_catch_recovery_fails, [1, 2, 3]).
-known_wrong(functions, rd_catch_recovery_fails, [1, 2, 3]).
 % rd_condition: cut_ite takes one choice point off, the disjunction's here, so
 % the else-arm stays.
 known_wrong(interpreter, rd_condition, [in, out]).

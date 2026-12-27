@@ -853,6 +853,7 @@ let scenario_remove_nearest_agg_frame () =
         CpCP = 0; CpTrailLen = 0; CpHeapLen = 0
         CpBindings = Map.empty; CpCutBar = 0
         CpB0Stack = []
+        CpCatchers = []
         CpAggFrame = None; CpBuiltin = None }
     let aggCP : ChoicePoint = {
         plainCP with CpAggFrame = Some { AggType = "sum"; AggValReg = 2
@@ -881,6 +882,7 @@ let scenario_par_step_inside_sequential_aggregate () =
         CpCP = 0; CpTrailLen = 0; CpHeapLen = 0
         CpBindings = Map.empty; CpCutBar = 0
         CpB0Stack = []
+        CpCatchers = []
         CpAggFrame = Some { AggType = "unknown"; AggValReg = 2
                             AggResReg = 1; AggReturnPC = 0; AggOuterAccum = []
                             AggMergeStrategy = MergeSequential }
@@ -1123,6 +1125,7 @@ let mkCP (nextPC: int) (aggFrame: AggFrame option) (builtin: BuiltinState option
       CpBindings = Map.empty
       CpCutBar   = 0
       CpB0Stack  = []
+      CpCatchers = []
       CpAggFrame = aggFrame
       CpBuiltin  = builtin }
 
@@ -1141,8 +1144,6 @@ let scenario_chain_choice_point () =
     let caller = mkCP 9 None None
     let foreign =
         [ "no choice point", []
-          "the open barrier of a catch", [ mkCP 0 None (Some (GoalBarrier false)); caller ]
-          "the passed barrier of a catch", [ mkCP 0 None (Some (GoalBarrier true)); caller ]
           "an aggregate", [ mkCP 0 (Some aggregate) None; caller ]
           "a builtin", [ mkCP 0 None (Some (FactRetry (1, [ "b" ], 3))); caller ] ]
     for name, cps in foreign do

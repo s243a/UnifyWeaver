@@ -516,23 +516,13 @@ and backtrack (s: WamState) : WamState option =
                  WsBindings = restoredBindings
                  WsCutBar   = cp.CpCutBar
                  WsB0Stack  = cp.CpB0Stack
+                 WsCatchers = cp.CpCatchers
                  // WsCPs intentionally unchanged: keep CP on stack so
                  // RetryMeElse can modify it (or TrustMe can pop it later).
                }
 
-/// The barrier under a running goal of catch/3.
-and isOpenBarrier (cp: ChoicePoint) : bool =
-    match cp.CpBuiltin with
-    | Some (GoalBarrier false) -> true
-    | _ -> false
-
 and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) (s: WamState) : WamState option =
     match bs with
-    // The goal of a catch/3 has no answer left: its run ends here, and the
-    // choice points below are for the run around it.
-    | GoalBarrier false -> None
-    | GoalBarrier true ->
-        backtrack { s with WsCPs = rest; WsCPsLen = s.WsCPsLen - 1 }
     | FactRetry (_, [], _) ->
         backtrack { s with WsCPs = rest; WsCPsLen = s.WsCPsLen - 1 }
     | FactRetry (vid, v :: vs, retPC) ->
@@ -555,6 +545,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                  WsBindings = newBindings
                  WsCutBar   = cp.CpCutBar
                  WsB0Stack  = cp.CpB0Stack
+                 WsCatchers = cp.CpCatchers
                  WsCPs      = newCPs
                  WsCPsLen   = List.length newCPs }
     | HopsRetry (_, [], _) ->
@@ -579,6 +570,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                  WsBindings = newBindings
                  WsCutBar   = cp.CpCutBar
                  WsB0Stack  = cp.CpB0Stack
+                 WsCatchers = cp.CpCatchers
                  WsCPs      = newCPs
                  WsCPsLen   = List.length newCPs }
     | SelectRetry (_, _, [], _) ->
@@ -600,6 +592,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                              WsBindings = cp.CpBindings
                              WsCutBar   = cp.CpCutBar
                              WsB0Stack  = cp.CpB0Stack
+                             WsCatchers = cp.CpCatchers
                              WsPC       = retPC }
         let rec tryNext pairs =
             match pairs with
@@ -624,6 +617,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                                      WsCP       = cp.CpCP
                                      WsCutBar   = cp.CpCutBar
                                      WsB0Stack  = cp.CpB0Stack
+                                     WsCatchers = cp.CpCatchers
                                      WsCPs      = newCPs
                                      WsCPsLen   = List.length newCPs }
         tryNext candidates
@@ -646,6 +640,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                              WsBindings = cp.CpBindings
                              WsCutBar   = cp.CpCutBar
                              WsB0Stack  = cp.CpB0Stack
+                             WsCatchers = cp.CpCatchers
                              WsPC       = retPC }
         let rec tryNext cands =
             match cands with
@@ -668,6 +663,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                                  WsCP      = cp.CpCP
                                  WsCutBar  = cp.CpCutBar
                                  WsB0Stack = cp.CpB0Stack
+                                 WsCatchers = cp.CpCatchers
                                  WsCPs     = newCPs
                                  WsCPsLen  = List.length newCPs }
         tryNext candidates
@@ -690,6 +686,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                              WsBindings = cp.CpBindings
                              WsCutBar   = cp.CpCutBar
                              WsB0Stack  = cp.CpB0Stack
+                             WsCatchers = cp.CpCatchers
                              WsPC       = retPC }
         let arity = List.length args
         let rec tryNext cs =
@@ -710,6 +707,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                                  WsCP      = cp.CpCP
                                  WsCutBar  = cp.CpCutBar
                                  WsB0Stack = cp.CpB0Stack
+                                 WsCatchers = cp.CpCatchers
                                  WsCPs     = newCPs
                                  WsCPsLen  = List.length newCPs }
                     | None -> tryNext more
@@ -741,6 +739,7 @@ and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) 
                  WsBindings = newBindings
                  WsCutBar   = returnCutBar
                  WsB0Stack  = returnB0Stack
+                 WsCatchers = cp.CpCatchers
                  WsCPs      = newCPs
                  WsCPsLen   = List.length newCPs }
 
@@ -790,6 +789,7 @@ and finalizeAggregate (s: WamState) : WamState option =
                          WsCP       = cp.CpCP
                          WsCutBar   = cp.CpCutBar
                          WsB0Stack  = cp.CpB0Stack
+                         WsCatchers = cp.CpCatchers
                          WsCPs      = rest
                          WsCPsLen   = List.length rest
                          WsAggAccum = af.AggOuterAccum }
@@ -1104,6 +1104,10 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         | Some pc -> Some { sc with WsPC = pc }
         | None    -> None
 
+    // As the last goal, catch/3 goes on where the clause returns to.
+    | Execute "catch/3" ->
+        step ctx s Proceed |> Option.bind (callCatch ctx s)
+
     | Execute pred when isIsoMetaBuiltin pred ->
         // Tail-call meta-builtin: dispatch through BuiltinCall, then
         // Proceed in place of the PC+1 advance (past the Execute slot), so
@@ -1207,6 +1211,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpBindings = s.WsBindings
                    CpCutBar   = s.WsCutBar
                    CpB0Stack  = s.WsB0Stack
+                   CpCatchers = s.WsCatchers
                    CpAggFrame = None
                    CpBuiltin  = None }
         Some { s with WsPC = s.WsPC + 1; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
@@ -1221,6 +1226,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpBindings = s.WsBindings
                    CpCutBar   = s.WsCutBar
                    CpB0Stack  = s.WsB0Stack
+                   CpCatchers = s.WsCatchers
                    CpAggFrame = None
                    CpBuiltin  = None }
         Some { s with WsPC = s.WsPC + 1; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
@@ -1264,6 +1270,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpBindings = s.WsBindings
                    CpCutBar   = s.WsCutBar
                    CpB0Stack  = s.WsB0Stack
+                   CpCatchers = s.WsCatchers
                    CpAggFrame = None
                    CpBuiltin  = None }
         Some { s with WsPC = targetPC
@@ -1281,6 +1288,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpBindings = s.WsBindings
                    CpCutBar   = s.WsCutBar
                    CpB0Stack  = s.WsB0Stack
+                   CpCatchers = s.WsCatchers
                    CpAggFrame = None
                    CpBuiltin  = None }
         Some { s with WsPC = targetPC
@@ -1437,7 +1445,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     //   - integer or float zero divide  -> evaluation_error(zero_divisor)
     //   - non-evaluable atom / unknown functor -> type_error(evaluable, X/N)
     // The actual unwind is via WamException, which propagates up to the
-    // nearest catch/3 try/with (set up by the catch/3 builtin).
+    // nearest catch/3 that takes it (recover).
     | BuiltinCall ("is_iso/2", _) ->
         let expr = s.WsRegs.[2] |> derefVar s.WsBindings
         // Step 1: instantiation check (helper in fsharp_wam_bindings).
@@ -2117,6 +2125,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                                                CpBindings = s.WsBindings
                                                CpCutBar   = s.WsCutBar
                                                CpB0Stack  = s.WsB0Stack
+                                               CpCatchers = s.WsCatchers
                                                CpAggFrame = None
                                                CpBuiltin  = Some (SelectRetry (1, 3, more, retPC)) }
                                     cp :: s.WsCPs, s.WsCPsLen + 1
@@ -2258,6 +2267,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                                        CpBindings = s.WsBindings
                                        CpCutBar   = s.WsCutBar
                                        CpB0Stack  = s.WsB0Stack
+                                       CpCatchers = s.WsCatchers
                                        CpAggFrame = None
                                        CpBuiltin  = Some (MemberRetry (1, rest, retPC)) }
                             cp :: s.WsCPs, s.WsCPsLen + 1
@@ -2296,6 +2306,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpBindings = s0.WsBindings
                    CpCutBar   = s0.WsCutBar
                    CpB0Stack  = s0.WsB0Stack
+                   CpCatchers = s0.WsCatchers
                    CpAggFrame = Some { AggType          = aggType
                                        AggValReg        = valReg
                                        AggResReg        = resReg
@@ -2472,6 +2483,9 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // F# Atom is string-based, so no lookupAtom indirection is needed).
     | BuiltinCall ("\\\\+/1", _) ->
         let goalOpt = getReg 1 s
+        // The goal runs apart: it cannot go back to a choice point from before
+        // it, and a term that it throws is for a catch/3 of the run around it.
+        let apart = { s with WsCPs = []; WsCPsLen = 0; WsCatchers = [] }
         match goalOpt with
         // Fast path: \\+ member(X, L) — walk the list inline.
         | Some (Str ("member", [needle; haystack])) ->
@@ -2496,7 +2510,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                 let dArgs = args |> List.map (derefVar s.WsBindings)
                 let regsSnap = Array.create MaxRegs (Unbound -1)
                 dArgs |> List.iteri (fun i v -> regsSnap.[i + 1] <- v)
-                let snap = { s with WsRegs = regsSnap }
+                let snap = { apart with WsRegs = regsSnap }
                 if pc >= 0 && pc < ctx.WcCode.Length then
                     match ctx.WcCode.[pc] with
                     | ParTryMeElse elseLabel ->
@@ -2518,7 +2532,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
             let goalKey = sprintf "%s/0" fname
             match Map.tryFind goalKey ctx.WcLabels with
             | Some pc ->
-                let snapshot = { s with WsPC = pc; WsCP = 0; WsCutBar = 0 }
+                let snapshot = { apart with WsPC = pc; WsCP = 0; WsCutBar = 0 }
                 match run ctx snapshot with
                 | Some _ -> None
                 | None   -> Some { s with WsPC = s.WsPC + 1 }
@@ -2526,19 +2540,12 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         | _ -> None
 
     // ========================================================================
-    // ISO catch/3 and throw/1 — exception-style non-local control.
+    // ISO catch/3 and throw/1.
     //
-    // catch(Goal, Catcher, Recovery): pushes a CatcherFrame holding a
-    // snapshot of pre-call state, runs Goal recursively via `run`, pops
-    // the frame on normal return.  If Goal (or any nested goal) executes
-    // throw/1, F# raises WamException with the thrown term; the try/with
-    // here catches it, restores the snapshot, unifies Catcher with the
-    // thrown term, and runs Recovery.  Mirrors Python _execute_catch.
-    //
-    // throw(Term): deep-derefs Term through the current bindings and
-    // raises WamException.  Propagates through the run loop until caught
-    // by a catch/3 try/with or by the top-level runPredicate harness
-    // (which prints \"Uncaught Prolog throw: ...\" and returns None).
+    // catch(Goal, Catcher, Recovery) enters Goal in the run loop that it is
+    // in itself (callGoal), so what Goal leaves on the choice point stack is
+    // there for backtracking like that of any call.  throw(Term) raises
+    // WamException with Term dereferenced; `run` looks for the catcher.
     // ========================================================================
     | BuiltinCall (\"throw/1\", _) ->
         // Plain throw/1: pass the user''s term through unchanged.  ISO
@@ -2554,201 +2561,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
             raise (WamException (Atom \"instantiation_error\"))
 
     | BuiltinCall (\"catch/3\", _) ->
-        let goal = getReg 1 s
-        let catcherTerm  = getReg 2 s |> Option.defaultValue (Unbound -1)
-        let recoveryTerm = getReg 3 s |> Option.defaultValue (Unbound -1)
-        let snapshotRegs = Array.copy s.WsRegs
-        let snapshot = { s with WsRegs = snapshotRegs }
-        let frame =
-            { CfCatcherTerm  = catcherTerm
-              CfRecoveryTerm = recoveryTerm
-              CfSnapshot     = snapshot
-              CfSnapshotRegs = snapshotRegs }
-        // Resolve the goal and build a child state to run.  Two
-        // dispatch paths:
-        //   1. Label lookup (user-defined predicate) -> jump to PC and
-        //      run.  This is the common case.
-        //   2. Builtin call (catch/3, throw/1, is_iso/2, is_lax/2, etc.)
-        //      -- the goal name isn''t a label so we fall through to a
-        //      BuiltinCall step.  Needed so nested catch/3 inside the
-        //      caller''s catch goal works, and so is_iso/2 (which the
-        //      WAM compiler emits as Execute, not BuiltinCall) can fire
-        //      its throw.
-        // true/fail are inlined to avoid round-tripping them through
-        // BuiltinCall.
-        // The goal runs on top of a barrier, so that it cannot backtrack
-        // into, or cut, what was there before it.
-        let barred = pushClauseCP 0 s
-        let barredCPs =
-            { List.head barred.WsCPs with CpBuiltin = Some (GoalBarrier false) } :: s.WsCPs
-        let runGoalInChild (goalVal: Value) : WamState option =
-            let runWithArgs goalKey arity (dArgs: Value list) =
-                let regsCh = Array.create MaxRegs (Unbound -1)
-                dArgs |> List.iteri (fun i v -> regsCh.[i + 1] <- v)
-                let child =
-                    { s with
-                        WsRegs     = regsCh
-                        WsCP       = 0
-                        WsCPs      = barredCPs
-                        WsCPsLen   = s.WsCPsLen + 1
-                        WsCutBar   = s.WsCPsLen + 1
-                        WsB0Stack  = []
-                        WsCatchers = frame :: s.WsCatchers }
-                match Map.tryFind goalKey ctx.WcLabels with
-                | Some pc -> run ctx { child with WsPC = pc }
-                | None ->
-                    // Fall through to BuiltinCall dispatch.  The PC is
-                    // immaterial here -- BuiltinCall doesn''t read WsPC
-                    // for dispatch; we set it to 0 so a recursive run
-                    // halts cleanly when the builtin returns.
-                    step ctx { child with WsPC = 0 } (BuiltinCall (goalKey, arity))
-            match goalVal with
-            | Atom \"true\" -> Some s
-            | Atom \"fail\" -> None
-            | Str (fname, args) ->
-                let arity = List.length args
-                let dArgs = args |> List.map (derefVar s.WsBindings)
-                let goalKey = sprintf \"%s/%d\" fname arity
-                runWithArgs goalKey arity dArgs
-            | Atom fname ->
-                let goalKey = sprintf \"%s/0\" fname
-                runWithArgs goalKey 0 []
-            | _ -> None
-        try
-            match goal with
-            | Some g ->
-                match runGoalInChild g with
-                | Some resultState ->
-                    // Goal succeeded.  Carry bindings/trail/heap forward
-                    // (they belong to the caller now), but revert WsRegs
-                    // to the catch/3 caller''s regs since the child used
-                    // a fresh register array, and the return address and
-                    // cut barrier, which the child started without.  Filter our
-                    // specific
-                    // catcher frame out by reference identity in case
-                    // nested catches pushed their own.
-                    let withoutFrame =
-                        resultState.WsCatchers
-                        |> List.filter (fun f -> not (System.Object.ReferenceEquals(f, frame)))
-                    // The choice points that the goal left stay, on a barrier
-                    // that now lets backtracking pass.  The goal cannot take
-                    // the barrier off, so without one here (but for `true`,
-                    // which does not run) the choice points are not to be
-                    // trusted.
-                    let left = resultState.WsCPsLen - s.WsCPsLen - 1
-                    let inlined = System.Object.ReferenceEquals(resultState, s)
-                    if not inlined
-                       && not (left >= 0
-                               && left < List.length resultState.WsCPs
-                               && isOpenBarrier (List.item left resultState.WsCPs)) then
-                        failwithf \"catch/3: the goal %A left the choice points without its barrier\" g
-                    let cps, cpsLen =
-                        if left <= 0 then s.WsCPs, s.WsCPsLen
-                        else
-                            resultState.WsCPs
-                            |> List.mapi (fun i cp ->
-                                if i = left then { cp with CpBuiltin = Some (GoalBarrier true) } else cp),
-                            resultState.WsCPsLen
-                    Some { resultState with
-                             WsCPs      = cps
-                             WsCPsLen   = cpsLen
-                             WsRegs     = s.WsRegs
-                             WsCP       = s.WsCP
-                             WsCutBar   = s.WsCutBar
-                             WsB0Stack  = s.WsB0Stack
-                             WsCatchers = withoutFrame
-                             WsPC       = s.WsPC + 1 }
-                | None -> None
-            | None -> None
-        with
-        | WamException thrown ->
-            // Restore from snapshot, try to unify Catcher with Thrown,
-            // and on success run Recovery.  On unify failure rethrow so
-            // an outer catcher can try.
-            let regsRestored = Array.copy frame.CfSnapshotRegs
-            let restored = { frame.CfSnapshot with WsRegs = regsRestored }
-            // Unify in-place against the restored state''s bindings.
-            let rec unifyTerms (a: Value) (b: Value) (st: WamState) : WamState option =
-                let da = derefVar st.WsBindings a
-                let db = derefVar st.WsBindings b
-                match da, db with
-                | Unbound va, Unbound vb when va = vb -> Some st
-                | Unbound vid, v | v, Unbound vid ->
-                    Some { st with
-                             WsBindings = Map.add vid v st.WsBindings
-                             WsTrail    = { TrailVarId = vid
-                                            TrailOldVal = Map.tryFind vid st.WsBindings } :: st.WsTrail
-                             WsTrailLen = st.WsTrailLen + 1 }
-                | Atom a1, Atom a2 when a1 = a2 -> Some st
-                | Integer i1, Integer i2 when i1 = i2 -> Some st
-                | Float f1, Float f2 when f1 = f2 -> Some st
-                | Str (f1, a1), Str (f2, a2) when f1 = f2 && List.length a1 = List.length a2 ->
-                    let rec walk xs ys st0 =
-                        match xs, ys with
-                        | [], [] -> Some st0
-                        | x :: xr, y :: yr ->
-                            match unifyTerms x y st0 with
-                            | Some st1 -> walk xr yr st1
-                            | None -> None
-                        | _ -> None
-                    walk a1 a2 st
-                | VList l1, VList l2 when List.length l1 = List.length l2 ->
-                    let rec walk xs ys st0 =
-                        match xs, ys with
-                        | [], [] -> Some st0
-                        | x :: xr, y :: yr ->
-                            match unifyTerms x y st0 with
-                            | Some st1 -> walk xr yr st1
-                            | None -> None
-                        | _ -> None
-                    walk l1 l2 st
-                | _ -> None
-            match unifyTerms frame.CfCatcherTerm thrown restored with
-            | Some unified ->
-                // Run the recovery goal in a child state, similar to the
-                // catch''s goal path.  Recovery success advances PC past
-                // catch/3; failure causes catch to fail.
-                let recoveryRun =
-                    match derefVar unified.WsBindings frame.CfRecoveryTerm with
-                    // Common builtin atoms: handle directly without
-                    // requiring a label/builtin dispatch round-trip.
-                    | Atom \"true\"  -> Some unified
-                    | Atom \"fail\"  -> None
-                    | Str (fname, args) ->
-                        let dArgs = args |> List.map (derefVar unified.WsBindings)
-                        let goalKey = sprintf \"%s/%d\" fname (List.length args)
-                        match Map.tryFind goalKey ctx.WcLabels with
-                        | Some pc ->
-                            let regsCh = Array.create MaxRegs (Unbound -1)
-                            dArgs |> List.iteri (fun i v -> regsCh.[i + 1] <- v)
-                            let child =
-                                { unified with
-                                    WsPC      = pc
-                                    WsRegs    = regsCh
-                                    WsCP      = 0
-                                    WsCutBar  = 0
-                                    WsB0Stack = [] }
-                            run ctx child
-                        | None -> None
-                    | Atom fname ->
-                        let goalKey = sprintf \"%s/0\" fname
-                        match Map.tryFind goalKey ctx.WcLabels with
-                        | Some pc ->
-                            let child =
-                                { unified with
-                                    WsPC      = pc
-                                    WsCP      = 0
-                                    WsCutBar  = 0
-                                    WsB0Stack = [] }
-                            run ctx child
-                        | None -> None
-                    | _ -> None
-                match recoveryRun with
-                | Some _ -> Some { unified with WsPC = s.WsPC + 1 }
-                | None   -> None
-            | None ->
-                // Unify failed -- rethrow for outer catcher.
-                raise (WamException thrown)
+        callCatch ctx s { s with WsPC = s.WsPC + 1 }
 
     // ========================================================================
     // Phase I — Haskell-only specialized instructions (perf optimizations).
@@ -3018,6 +2831,7 @@ and factTableAttempt (args: Value list) (cands: Value list) (retPC: int) (s: Wam
                                        CpBindings = s.WsBindings
                                        CpCutBar   = s.WsCutBar
                                        CpB0Stack  = s.WsB0Stack
+                                       CpCatchers = s.WsCatchers
                                        CpAggFrame = None
                                        CpBuiltin  = Some (FactTableRetry (args, more, retPC)) }
                             cp :: s.WsCPs, s.WsCPsLen + 1
@@ -3032,27 +2846,154 @@ and factTableAttempt (args: Value list) (cands: Value list) (retPC: int) (s: Wam
 
 run_loop_fsharp(Code) :-
     Code = '/// Main execution loop. Runs until halt (pc=0), failure, or
-/// cancellation.  WamContext is read-only. Tail-recursive via use of
-/// trampolining.
+/// cancellation.  WamContext is read-only.
 ///
 /// Hard-cancel: when ctx.WcCancellationToken is set and reports
 /// IsCancellationRequested, the loop returns None immediately.  Wired
 /// by runNegationParallel so a successful branch can halt its siblings''
 /// wasted work.  The check is one Map.tryFind + IsCancellationRequested
 /// per iteration when a token is set, zero overhead when not.
+///
+/// A step that throws raises WamException, and the state it started from has
+/// the goals that are running (WsCatchers).  Without a catcher there for the
+/// term, the exception goes on to the run around this one, or to dispatchCall.
 and run (ctx: WamContext) (s: WamState) : WamState option =
-    if s.WsPC = 0 then Some s
-    elif (match ctx.WcCancellationToken with
-          | Some t when t.IsCancellationRequested -> true
-          | _ -> false) then None
-    else
-        let instr = ctx.WcCode.[s.WsPC]
-        match step ctx s instr with
-        | Some s2 -> run ctx s2
-        | None    ->
-            match backtrack s with
-            | Some s2 -> run ctx s2
-            | None    -> None
+    let mutable s = s
+    let mutable running = true
+    let mutable result = None
+    while running do
+        try
+            while running do
+                if s.WsPC <= 0 then
+                    if s.WsPC = 0 then
+                        result <- Some s
+                        running <- false
+                    else s <- endGoal s
+                elif (match ctx.WcCancellationToken with
+                      | Some t when t.IsCancellationRequested -> true
+                      | _ -> false) then running <- false
+                else
+                    match step ctx s ctx.WcCode.[s.WsPC] with
+                    | Some next -> s <- next
+                    | None ->
+                        match backtrack s with
+                        | Some next -> s <- next
+                        | None      -> running <- false
+        with WamException ball ->
+            match recover ctx ball s with
+            | Some next -> s <- next
+            | None      -> running <- false
+    result
+
+/// The PC that a goal of callGoal returns to.  There is no instruction there:
+/// `run` calls endGoal.
+and goalEnd : int = -1
+
+/// catch/3, with its arguments in the registers of s.  It goes on in `ret`.
+and callCatch (ctx: WamContext) (s: WamState) (ret: WamState) : WamState option =
+    match getReg 1 s, getReg 2 s, getReg 3 s with
+    | Some goal, Some catcher, Some recovery -> callGoal ctx goal (Some (catcher, recovery)) ret
+    | _ -> None
+
+/// Enter a goal that is a term, the goal of a catch/3 or its recovery.  When
+/// it returns, the machine goes on in `ret`, with the bindings and choice
+/// points of the goal.  A cut in the goal is local to it.
+and callGoal (ctx: WamContext) (goal: Value) (catcher: (Value * Value) option) (ret: WamState) : WamState option =
+    let enter name (args: Value list) =
+        let frame = { CfCatcher = catcher; CfReturn = { ret with WsRegs = Array.copy ret.WsRegs } }
+        let regs = Array.create MaxRegs (Unbound -1)
+        args |> List.iteri (fun i arg -> regs.[i + 1] <- derefVar ret.WsBindings arg)
+        // One before goalEnd, for a builtin: those go on at the next PC.
+        let s = { ret with
+                    WsPC       = goalEnd - 1
+                    WsRegs     = regs
+                    WsCP       = goalEnd
+                    WsCutBar   = ret.WsCPsLen
+                    WsB0Stack  = []
+                    WsCatchers = frame :: ret.WsCatchers }
+        let arity = List.length args
+        let key = sprintf "%s/%d" name arity
+        let instr =
+            if Map.containsKey key ctx.WcLabels || Map.containsKey key ctx.WcLoweredPredicates
+            then Execute key
+            else BuiltinCall (key, arity)
+        // This step is part of the one that called the goal, so `run` has no
+        // state with the new frame yet.
+        try step ctx s instr
+        with WamException ball ->
+            match caughtBy ball s frame with
+            | Some (caught, recovery) -> callGoal ctx recovery None caught
+            | None -> raise (WamException ball)
+    match derefVar ret.WsBindings goal with
+    | Atom "true" -> Some ret
+    | Atom "fail" -> None
+    | Atom name -> enter name []
+    | Str (name, args) -> enter name args
+    | _ -> None
+
+/// The goal on top has returned.  Its choice points stay, and backtracking to
+/// one of them brings the frame back (CpCatchers).
+and endGoal (s: WamState) : WamState =
+    match s.WsCatchers with
+    | frame :: _ ->
+        let ret = frame.CfReturn
+        { s with
+            WsPC       = ret.WsPC
+            WsRegs     = Array.copy ret.WsRegs
+            WsStack    = ret.WsStack
+            WsCP       = ret.WsCP
+            WsCutBar   = ret.WsCutBar
+            WsB0Stack  = ret.WsB0Stack
+            WsCatchers = ret.WsCatchers }
+    | [] -> failwith "a goal returned that callGoal did not enter"
+
+/// Give a thrown term to the innermost running catch/3 that takes it, and go on
+/// with its recovery.  `s` is the state that the throw left.  None: neither the
+/// recovery nor anything from before that catch/3 has an answer.
+and recover (ctx: WamContext) (ball: Value) (s: WamState) : WamState option =
+    match s.WsCatchers |> List.tryPick (caughtBy ball s) with
+    | None -> raise (WamException ball)
+    | Some (caught, recovery) ->
+        let entered =
+            try Choice1Of2 (callGoal ctx recovery None caught)
+            with WamException next -> Choice2Of2 next
+        match entered with
+        | Choice1Of2 (Some next) -> Some next
+        | Choice1Of2 None -> backtrack caught
+        | Choice2Of2 next -> recover ctx next caught
+
+/// The state of a catch/3 as it was called, with the thrown term unified with
+/// the catcher, and the recovery to call there.  None if the frame is not one
+/// of a catch/3 or the two do not unify.
+and caughtBy (ball: Value) (s: WamState) (frame: CatcherFrame) : (WamState * Value) option =
+    match frame.CfCatcher with
+    | None -> None
+    | Some (catcher, recovery) ->
+        let ret = frame.CfReturn
+        // Bindings are undone, so a variable of the term is a new one.
+        let names = System.Collections.Generic.Dictionary<int, int>()
+        let rec fresh v =
+            match v with
+            | Unbound id ->
+                if not (names.ContainsKey id) then names.[id] <- s.WsVarCounter + names.Count
+                Unbound names.[id]
+            | Str (name, args) -> Str (name, List.map fresh args)
+            | VList items -> VList (List.map fresh items)
+            | _ -> v
+        let ball = fresh ball
+        // An aggregate around the catch/3 keeps the answers it has.  One that
+        // began since is over.
+        let answers =
+            s.WsCPs
+            |> List.truncate (s.WsCPsLen - ret.WsCPsLen)
+            |> List.choose (fun cp -> cp.CpAggFrame)
+            |> List.fold (fun _ af -> af.AggOuterAccum) s.WsAggAccum
+        let undone =
+            { ret with
+                WsRegs       = Array.copy ret.WsRegs
+                WsVarCounter = s.WsVarCounter + names.Count
+                WsAggAccum   = answers }
+        unifyTerms catcher ball undone |> Option.map (fun caught -> caught, recovery)
 
 /// Run multiple seed states in parallel using TPL (System.Threading.Tasks.Parallel).
 /// WamContext is read-only and safely shared across threads.
@@ -3191,6 +3132,13 @@ and currentAggFrame (s: WamState) : AggFrame option =
             | None    -> go rest
     go s.WsCPs
 
+/// Whether a catch/3 goal was entered since the nearest aggregate was.
+and inCatchOfAggregate (s: WamState) : bool =
+    not (List.isEmpty s.WsCatchers)
+    && (match s.WsCPs |> List.tryFind (fun cp -> cp.CpAggFrame.IsSome) with
+        | Some cp -> List.length cp.CpCatchers <> List.length s.WsCatchers
+        | None -> true)
+
 /// Remove the nearest aggregate-frame CP from a CP list.  Used after
 /// forkParBranches consumes the aggregate to drop the frame so subsequent
 /// backtracking doesn''t try to re-finalize it.
@@ -3270,7 +3218,8 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
     // A branch halts once its own aggregate is complete.  Going on after the
     // EndAggregate is for the parent, with the answers of all branches: goals
     // there that fail on a part of the answers would drop the branch.
-    let branchCPs = updateNearestAggFrame 0 s.WsCPs
+    let branchCPs =
+        updateNearestAggFrame 0 s.WsCPs |> List.map (fun cp -> { cp with CpCatchers = [] })
     let runBranch pc =
         async {
             // Each branch inherits the aggregate frame in WsCPs so its own
@@ -3290,13 +3239,9 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
                                // mismatched pop would halt; starting empty
                                // keeps Call/Proceed pairing consistent.
                                WsB0Stack  = []
-                               // Catchers don''t span forks: a throw in a
-                               // forked branch propagates as uncaught
-                               // within the branch, killing it but not
-                               // the parent (whose catch frame holds a
-                               // snapshot of pre-fork state).  Conservative
-                               // choice for v1 -- distributed catch
-                               // across parallel branches is out of scope.
+                               // A throw in a branch leaves its run, and
+                               // Async.Parallel raises it again here, for
+                               // the catchers of the parent.
                                WsCatchers = [] }
             return run ctx snapshot
         }
@@ -3355,7 +3300,9 @@ and forkOrSequential (ctx: WamContext) (s: WamState)
         | Choice1Of2 lbl -> step ctx s (TryMeElse lbl)
         | Choice2Of2 pc  -> step ctx s (TryMeElsePc pc)
     match currentAggFrame s with
-    | Some af when isForkableStrategy af.AggMergeStrategy ->
+    // A branch halts where the predicate returns, so not in a goal of catch/3
+    // that is itself in the aggregate.
+    | Some af when isForkableStrategy af.AggMergeStrategy && not (inCatchOfAggregate s) ->
         let elsePC =
             match elseTarget with
             | Choice2Of2 pc  -> pc
@@ -3401,6 +3348,7 @@ and callIndexedFact2 (ctx: WamContext) (pred: string) (s: WamState) : WamState o
                                        CpBindings = s.WsBindings
                                        CpCutBar   = s.WsCutBar
                                        CpB0Stack  = s.WsB0Stack
+                                       CpCatchers = s.WsCatchers
                                        CpAggFrame = None
                                        CpBuiltin  = Some (FactRetry (vid, rest, retPC)) }
                             cp :: s.WsCPs, s.WsCPsLen + 1
@@ -3433,6 +3381,7 @@ and pushClauseCP (nextPC: int) (s: WamState) : WamState =
                CpBindings = s.WsBindings
                CpCutBar   = s.WsCutBar
                CpB0Stack  = s.WsB0Stack
+               CpCatchers = s.WsCatchers
                CpAggFrame = None
                CpBuiltin  = None }
     { s with WsRegs = Array.copy s.WsRegs; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
@@ -3866,6 +3815,7 @@ emit_stream_binding_multi_fs(OutputRegs, Indent) :-
     format('~w               CpBindings = s.WsBindings~n', [Indent]),
     format('~w               CpCutBar   = s.WsCutBar~n', [Indent]),
     format('~w               CpB0Stack  = s.WsB0Stack~n', [Indent]),
+    format('~w               CpCatchers = s.WsCatchers~n', [Indent]),
     format('~w               CpAggFrame = None~n', [Indent]),
     format('~w               CpBuiltin  = Some (FFIStreamRetry (', [Indent]),
     emit_outregs_list_fs(OutputRegs),
