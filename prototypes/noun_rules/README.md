@@ -79,11 +79,11 @@ dot found these by reading the rules, not the test. None is repaired yet, so tha
 BERT_DIR=... python3 check.py score CAND_DIR run/votes.json answers.json | diff - run/result.txt
 ```
 
-`frozen.json` holds the hashes of both rule files, the pairs, the codebook and all 774 texts, and `check.py` stops on anything else. `receipt.json` holds the hashes of the raw votes, the answers, the result, the freeze itself and the two files that changed after it. A repeat needs those to match too. The run itself was made at `a6db61c72`.
+`frozen.json` holds the hashes of both rule files, the pairs, the codebook and all 774 texts, and `check.py` stops on anything else. `receipt.json` holds the hashes of the raw votes, the answers, the result, the freeze itself and the two files that changed after it. A repeat needs those to match too: other votes are refused before they are read, and other answers before they are written. The run itself was made at `a6db61c72`.
 
 The two files:
 
-- `check.py` got an import line at `a6db61c72`, because it couldn't find a neighbouring module. The readers had answered by then, and nothing had been counted. It was changed once more to use the copy of the rules.
+- `check.py` got an import line at `a6db61c72`, because it couldn't find a neighbouring module. The readers had answered by then, and nothing had been counted. Later changes made it use the copy of the rules and check the receipt.
 - `from_spacy.py` is the original again. The one line it had gained, which marks words such as "Iraqi", is now in `check.py`.
 
 After both, the answers and the result are the same byte for byte. The versions of spaCy and its English model weren't recorded in the freeze. They were the ones in `../who_did_what/frozen.json`, read from the same environment.

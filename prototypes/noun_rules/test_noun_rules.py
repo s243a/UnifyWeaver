@@ -113,3 +113,13 @@ def test_the_rules_are_the_measured_ones_and_the_default_is_unchanged():
 def test_the_recorded_run_is_the_one_in_the_receipt():
     for name, want in json.load(open(f'{HERE}/receipt.json')).items():
         assert hashlib.sha256(open(f'{HERE}/{name}', 'rb').read()).hexdigest() == want, name
+
+
+def test_other_votes_with_the_same_sentences_are_refused(tmp_path):
+    votes = json.load(open(f'{HERE}/run/votes.json'))
+    first = next(iter(votes['A']))
+    votes['A'][first] = 'by' if votes['A'][first] != 'by' else 'to'
+    (tmp_path / 'votes.json').write_text(json.dumps(votes, indent=0))
+    done = subprocess.run([sys.executable, f'{HERE}/check.py', 'score', str(tmp_path), str(tmp_path / 'votes.json'), str(tmp_path / 'out.json')],
+                          capture_output=True, text=True)
+    assert done.returncode and 'not the recorded votes.json' in done.stderr and not (tmp_path / 'out.json').exists()

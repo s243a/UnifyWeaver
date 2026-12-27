@@ -112,10 +112,18 @@ def same(now, then):
         and receipt() == json.load(open(f'{HERE}/receipt.json'))
 
 
+def recorded(name, data):
+    """Stops unless these bytes are the recorded run's."""
+    if hashlib.sha256(data).hexdigest() != json.load(open(f'{HERE}/receipt.json'))[f'run/{name}']:
+        raise SystemExit(f'not the recorded {name}')
+    return data
+
+
 def score(cand, votes, target):
+    votes = recorded('votes.json', open(votes, 'rb').read())
     if not same(inputs(cand), json.load(open(f'{HERE}/frozen.json'))):
         raise SystemExit('the rules, the sentences or the recorded run are not the frozen ones')
-    v = {n: {tuple(k.split(' ')): a for k, a in x.items()} for n, x in json.load(open(votes)).items()}
+    v = {n: {tuple(k.split(' ')): a for k, a in x.items()} for n, x in json.loads(votes).items()}
     settled = judge.settled(v['A'], v['B'], v['C'])
     got, nouns, why = told(cand)
     if set(got) != set(settled):
@@ -127,7 +135,9 @@ def score(cand, votes, target):
         label = 'unsure' if 'unsure' in s.values() else 'both' if s['by'] == s['to'] == 'yes' else 'one' if says else 'neither'
         rows.append({'pair': k[0], 'sentence': k[1], 'action': pair[k[0]]['relation'], 'label': label, 'way': says, 'noun': nouns[k],
                      **got[k], 'why': {n: why[(n, *k)] for n in ('old', 'new')}})
-    json.dump(rows, open(target, 'w'), indent=0)
+    text = recorded('answers.json', json.dumps(rows, indent=0).encode())
+    with open(target, 'wb') as f:
+        f.write(text)
     for name, some in (('all sentences', rows), ('noun sentences', [r for r in rows if r['noun']]), ('verb sentences', [r for r in rows if not r['noun']])):
         one, rest = [r for r in some if r['label'] == 'one'], [r for r in some if r['label'] == 'neither']
         print(f"\n{name}: {len(one)} state one direction, {len(rest)} neither, {sum(r['label'] == 'both' for r in some)} both, {sum(r['label'] == 'unsure' for r in some)} unsure")
