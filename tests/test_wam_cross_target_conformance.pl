@@ -201,43 +201,11 @@ ct_xfail(wat, repeatvar).
 % wat: share_hd_read(yes) is false. The ground `no` queries still match.
 ct_xfail(wat, sharevar).
 
-% Haskell, measured 2026-12-07 (ghc 9.4.7, every query, no sample).
-% The runtime is left unchanged.
-%
-% buildnest: cbuild_chk/1([a]) and cbuild_chk/1([b]) return false.
-% cbuild_one(X, [tk(X)|[]]) is called with the list unbound, so the
-% head has to build `[tk(X)|[]]` and bind the caller; `L == [tk(X)]`
-% then fails. nested's read-mode queries pass, which is why this stays
-% its own program.
-%
-% share_eq: only share_hd_ok/1([ok]) fails. share_hd/1 is the fact
-% share_hd(p(f(W), W)). Ground reads of that fact pass (sharevar's
-% share_hd_read), and the three body-built aliases (share_mk_ok,
-% share_deep_ok, share_sib_ok) pass — they log XPASS under this entry.
-% Calling the fact with an unbound argument does not keep the two
-% occurrences of W as one variable for ==/2. The compiler log for
-% that run classified share_hd/1 as fact_only, first_arg=all_ground.
-ct_xfail(haskell, buildnest).
-ct_xfail(haskell, share_eq).
-
-% Measured 2026-12-12 after merging #4450 (ghc 9.4.7, cabal 3.18.2.0,
-% every query, no sample). Each program built, and the query returned
-% false. That is a query mismatch, which is what ct_xfail/2 tolerates.
-% The runtime is left unchanged.
-%
-% findall_fresh: findall_share_distinct/1([ok]) expected true, got
-% false. findall of the two review_two/2 answers must keep each pair
-% aliased and the two answers distinct (`P \== R`). findall_share's
-% one-answer queries passed in the same run. review_two/2 was
-% classified clauses=3, first_arg=mixed, with Par* choice points.
-%
-% nan_ident: cnan_ident/1([ok]) expected true, got false. The goal is
-% `X is nan, X == X`. Classified fact_only=false, first_arg=all_ground.
-ct_xfail(haskell, findall_fresh).
+% nan_ident, haskell (2026-12-12): cnan_ident/1([ok]) expected true, got false.
+% The goal is `X is nan, X == X`.
 ct_xfail(haskell, nan_ident).
 % build_head (2026-12-26): p(f(X, b), X) called as p(Y, a) leaves the X inside
-% Y unbound, so both shapes fail and `wrong` succeeds. The same on wat.
-ct_xfail(haskell, build_head).
+% Y unbound, so both shapes fail and `wrong` succeeds.
 ct_xfail(wat, build_head).
 
 %% ct_xfail(Target, ProgramName)
@@ -758,6 +726,41 @@ ct_skip(wat, name_goal).
 ct_xfail(Target, same_variable, build_error(unsupported_instruction(arg))) :-
     member(Target, [elixir, scala, wat]).
 ct_xfail(c, same_variable, wrong([copy])).
+% head_answers, head_collect (measured 2026-12-27, every query). wat: a term in a
+% clause head does not reach a caller with an unbound argument (as build_head); its
+% lists and findall/3 as above, and `diff` traps. python, javascript, r, scala: `sh`
+% binds the variable of p(f(W), W) after the call, and f(W) does not see it. scala:
+% no switch_on_structure. thr: catch/3 does not find the clauses of the goal. three:
+% answers of findall/3 share their variables. c, go: aggregates as above.
+ct_xfail(wat, head_answers, wrong([two, two2, nest, lst_len, lst2, sh, app, app_split, app_open, rev, mk,
+    inner, chk, chk2, tree, univ, arith, dbl_twice])).
+ct_xfail(Target, head_answers, wrong([sh])) :-
+    member(Target, [python, javascript, r, r_functions, scala]).
+ct_xfail(go, head_answers, wrong([part2])).
+ct_xfail(c, head_answers, wrong([copy])).
+ct_xfail(elixir, head_answers, wrong([dbl_twice])).
+ct_skip(wat, head_collect).
+ct_xfail(scala, head_collect, build_error(unsupported_instruction(switch_on_structure))).
+ct_xfail(javascript, head_collect, wrong([thr])).
+ct_xfail(go, head_collect, wrong([pair_sum])).
+ct_xfail(c, head_collect, wrong([pair_count, pair_set, pair_sum, thr])).
+ct_xfail(r, head_collect, wrong([three, thr])).
+ct_xfail(r_functions, head_collect, wrong([three, thr])).
+ct_xfail(elixir, head_collect, wrong([three])).
+% catch_goal (measured 2026-12-27, every query). redo: catch/3 gives the first
+% answer of its goal only. two_then_*: where the goal has another answer, the query
+% ends with success. The others: no clauses found for the goal. elixir, python: a
+% failure in the goal of catch/3 ends the program (a skip). wat: no catch/3.
+ct_xfail(Target, catch_goal, wrong([redo])) :-
+    member(Target, [haskell, go, rust]).
+ct_xfail(Target, catch_goal, wrong([some, caught, next, first, redo])) :-
+    member(Target, [scala, javascript, c]).
+ct_xfail(cpp, catch_goal, wrong([two_then_fail, two_then_none])).
+ct_xfail(Target, catch_goal, wrong([caught, two_then_fail, two_then_none])) :-
+    member(Target, [r, r_functions]).
+ct_skip(python, catch_goal).
+ct_skip(elixir, catch_goal).
+ct_skip(wat, catch_goal).
 % No bagof/3 and setof/3: the shared compiler says so.
 ct_xfail(Target, Program, build_error(unsupported_aggregate(bagof/3))) :-
     member(Target, [python, haskell, fsharp, fsharp_functions, wat]),

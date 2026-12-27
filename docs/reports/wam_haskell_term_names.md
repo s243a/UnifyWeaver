@@ -52,9 +52,8 @@ Two faults came to light with it:
 
 ## Left as they are, on Haskell
 
-- A clause whose head has a structure does not hand it to a caller with an unbound
-  argument: for the fact `c(g(1)).`, `c(T), T == g(1)` fails (also `build_head`
-  and `buildnest`).
+- A clause whose head has a structure did not hand it to a caller with an unbound
+  argument. Fixed since, see `wam_haskell_head_terms.md`.
 - The engine with mutable registers (`runMutableRegs`) has the names right too, but
   still fails where a clause goes back into an earlier call, on `catch/3` and on an
   aggregate with a permanent variable.

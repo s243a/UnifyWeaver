@@ -453,6 +453,9 @@ known_wrong_forks(haskell, fk_call, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_extra, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_catch, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_exists, ["0 []", "forks 0"]).
+% haskell: catch/3 gives the first answer of its goal only, so nothing of it is
+% left when the next call forks.
+known_wrong_forks(haskell, fk_caught_left, ["0 [1,2,3]", "forks 1"]).
 % haskell: right answers, and a fork before a goal that may throw.
 known_wrong_forks(haskell, fk_after_slow, ["0 early", "forks 1"]).
 known_wrong_forks(haskell, fk_after_answer, ["0 early", "forks 1"]).

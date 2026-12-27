@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A term in a clause head reaches the caller on the Haskell WAM target.** With
+  the fact `c(g(1))`, `c(T)` left `T` unbound, and so did every predicate that
+  returns a term or a list through its head, such as `append/3`. An aggregate now
+  keeps what is inside its answers, and two answers share no variable. When the
+  goal of `catch/3` fails, the clause goes back into its own earlier goals; it
+  could end the query with success before. See
+  `docs/reports/wam_haskell_head_terms.md`.
 - **The name of a term is an atom on the Haskell WAM target.** A structure was
   stored under `g/1` and the atom under `g`, so `functor(g(5), N, _), N == g`
   failed, a term built with `=../2` or `functor/3` was not the one in the source,

@@ -2168,6 +2168,159 @@ conformance_query(same_variable, 'sva_ok/1', [copy], true).
 conformance_query(same_variable, 'sva_ok/1', [functor], true).
 conformance_query(same_variable, 'sva_ok/1', [bound], false).
 
+% ---- a term in a clause head, and an unbound argument ------------------------
+% The caller has the term, its variables are those of the clause, and an answer
+% that an aggregate collects or an exception carries keeps what is inside it.
+:- dynamic user:hda_c/1, user:hda_two/2, user:hda_nest/1, user:hda_lst/1, user:hda_lst2/1,
+    user:hda_sh/1, user:hda_app/3, user:hda_rev/3, user:hda_pair/1, user:hda_mk/2,
+    user:hda_inner/2, user:hda_three/1, user:hda_thr/1, user:hda_chk/2, user:hda_part/1,
+    user:hda_emp/1, user:hda_tree/2, user:hda_dbl/2, user:hda_ok/1, user:hdc_ok/1.
+
+user:hda_c(g(1)).
+user:hda_two(f(X, b), X).
+user:hda_nest(a(b(C, d(C)), [C, e|_])).
+user:hda_lst([1, 2, 3]).
+user:hda_lst2([X, X|T]) :- T = [z].
+user:hda_sh(p(f(W), W)).
+user:hda_app([], L, L).
+user:hda_app([H|T], L, [H|R]) :- user:hda_app(T, L, R).
+user:hda_rev([], A, A).
+user:hda_rev([H|T], A, R) :- user:hda_rev(T, [H|A], R).
+user:hda_pair(k(1, one)).
+user:hda_pair(k(2, two)).
+user:hda_pair(k(3, three)).
+user:hda_mk(N, s(M)) :- N > 0, K is N - 1, user:hda_mk(K, M).
+user:hda_mk(0, z).
+user:hda_inner([a(X)|T], X) :- T = [].
+user:hda_three(t(_)).
+user:hda_three(t(1)).
+user:hda_three(u(_, _)).
+user:hda_thr(e(X)) :- X = 1, throw(e(X)).
+user:hda_chk(g(X), X).
+user:hda_part(q(_, 2)).
+user:hda_emp([]).
+user:hda_tree(L, n(l(L), l(L))).
+user:hda_dbl([], []).
+user:hda_dbl([X|Xs], [Y|Ys]) :- Y is X * 2, user:hda_dbl(Xs, Ys).
+
+user:hda_ok(two) :- user:hda_two(Y, a), Y = f(A, B), A == a, B == b.
+user:hda_ok(two2) :- user:hda_two(Y, X), X = 7, Y == f(7, b).
+user:hda_ok(nest) :- user:hda_nest(T), T = a(b(X, d(Y)), [Z, E|R]), X == Y, Y == Z, E == e, var(R), X = 1, Z == 1.
+user:hda_ok(nest_no) :- user:hda_nest(a(b(1, d(2)), _)).
+user:hda_ok(lst) :- user:hda_lst(L), L == [1, 2, 3].
+user:hda_ok(lst_len) :- user:hda_lst(L), length(L, N), N =:= 3.
+user:hda_ok(lst_len_no) :- user:hda_lst(L), length(L, 2).
+user:hda_ok(lst2) :- user:hda_lst2(L), L = [A, B, C], A = 5, B == 5, C == z.
+user:hda_ok(sh) :- user:hda_sh(p(F, W)), W = 3, F == f(3).
+user:hda_ok(app) :- user:hda_app([1, 2], [3], L), L == [1, 2, 3].
+user:hda_ok(app_split) :- user:hda_app(X, [3], [1, 2, 3]), X == [1, 2].
+user:hda_ok(app_open) :- user:hda_app(X, _, L), X = [_, _], L = [P, Q|_], P = 1, Q = 2, X == [1, 2].
+user:hda_ok(rev) :- user:hda_rev([1, 2, 3], [], L), L == [3, 2, 1].
+user:hda_ok(mk) :- user:hda_mk(3, T), T == s(s(s(z))).
+user:hda_ok(inner) :- user:hda_inner(L, X), X = 4, L == [a(4)].
+user:hda_ok(chk) :- user:hda_chk(T, 3), T == g(3).
+user:hda_ok(chk2) :- T = h(U), user:hda_chk(U, V), V = 2, T == h(g(2)).
+user:hda_ok(part2) :- X = q(A, B), user:hda_part(X), B == 2, var(A), A = 1, X == q(1, 2).
+user:hda_ok(undo) :- ( user:hda_c(T), T = g(2) ; T = none ), T == none.
+user:hda_ok(undo2) :- ( \+ (user:hda_c(T), T == g(1)) -> fail ; var(T) ).
+user:hda_ok(emp) :- user:hda_emp(L), L == [].
+user:hda_ok(tree) :- user:hda_tree(L, T), L = x, T == n(l(x), l(x)).
+user:hda_ok(copy) :- user:hda_c(T), copy_term(T, U), U == g(1).
+user:hda_ok(univ) :- user:hda_c(T), T =.. L, L == [g, 1].
+user:hda_ok(arith) :- user:hda_sh(p(f(2), W)), X is W + 1, X =:= 3.
+user:hda_ok(dbl_twice) :- user:hda_dbl([1, 2], L), user:hda_dbl(L, M), M == [4, 8].
+
+user:hdc_ok(pair_redo) :- user:hda_pair(K), K = k(3, X), X == three.
+user:hdc_ok(diff) :- user:hda_three(A), user:hda_three(B), A = t(X), B = t(Y), X \== Y, A \== B.
+user:hdc_ok(pair_all) :- findall(K, user:hda_pair(K), L), L == [k(1, one), k(2, two), k(3, three)].
+user:hdc_ok(pair_count) :- aggregate_all(count, user:hda_pair(_), N), N =:= 3.
+user:hdc_ok(pair_set) :- aggregate_all(set(K), user:hda_pair(K), L), L == [k(1, one), k(2, two), k(3, three)].
+user:hdc_ok(pair_sum) :- aggregate_all(sum(N), user:hda_pair(k(N, _)), S), S =:= 6.
+user:hdc_ok(three) :- findall(T, user:hda_three(T), L), L = [t(A), t(B), u(C, D)], var(A), B == 1, C \== D, A = 1, var(C).
+user:hdc_ok(thr) :- catch(hda_thr(_), E, true), E == e(1).
+
+conformance_program(head_answers, [user:hda_c/1, user:hda_two/2, user:hda_nest/1, user:hda_lst/1,
+    user:hda_lst2/1, user:hda_sh/1, user:hda_app/3, user:hda_rev/3,
+    user:hda_mk/2, user:hda_inner/2, user:hda_chk/2, user:hda_part/1,
+    user:hda_emp/1, user:hda_tree/2, user:hda_dbl/2, user:hda_ok/1]).
+conformance_query(head_answers, 'hda_ok/1', [two], true).
+conformance_query(head_answers, 'hda_ok/1', [two2], true).
+conformance_query(head_answers, 'hda_ok/1', [nest], true).
+conformance_query(head_answers, 'hda_ok/1', [nest_no], false).
+conformance_query(head_answers, 'hda_ok/1', [lst], true).
+conformance_query(head_answers, 'hda_ok/1', [lst_len], true).
+conformance_query(head_answers, 'hda_ok/1', [lst_len_no], false).
+conformance_query(head_answers, 'hda_ok/1', [lst2], true).
+conformance_query(head_answers, 'hda_ok/1', [sh], true).
+conformance_query(head_answers, 'hda_ok/1', [app], true).
+conformance_query(head_answers, 'hda_ok/1', [app_split], true).
+conformance_query(head_answers, 'hda_ok/1', [app_open], true).
+conformance_query(head_answers, 'hda_ok/1', [rev], true).
+conformance_query(head_answers, 'hda_ok/1', [mk], true).
+conformance_query(head_answers, 'hda_ok/1', [inner], true).
+conformance_query(head_answers, 'hda_ok/1', [chk], true).
+conformance_query(head_answers, 'hda_ok/1', [chk2], true).
+conformance_query(head_answers, 'hda_ok/1', [part2], true).
+conformance_query(head_answers, 'hda_ok/1', [undo], true).
+conformance_query(head_answers, 'hda_ok/1', [undo2], true).
+conformance_query(head_answers, 'hda_ok/1', [emp], true).
+conformance_query(head_answers, 'hda_ok/1', [tree], true).
+conformance_query(head_answers, 'hda_ok/1', [copy], true).
+conformance_query(head_answers, 'hda_ok/1', [univ], true).
+conformance_query(head_answers, 'hda_ok/1', [arith], true).
+conformance_query(head_answers, 'hda_ok/1', [dbl_twice], true).
+conformance_program(head_collect, [user:hda_pair/1, user:hda_three/1, user:hda_thr/1,
+    user:hdc_ok/1]).
+conformance_query(head_collect, 'hdc_ok/1', [pair_redo], true).
+conformance_query(head_collect, 'hdc_ok/1', [diff], true).
+conformance_query(head_collect, 'hdc_ok/1', [pair_all], true).
+conformance_query(head_collect, 'hdc_ok/1', [pair_count], true).
+conformance_query(head_collect, 'hdc_ok/1', [pair_set], true).
+conformance_query(head_collect, 'hdc_ok/1', [pair_sum], true).
+conformance_query(head_collect, 'hdc_ok/1', [three], true).
+conformance_query(head_collect, 'hdc_ok/1', [thr], true).
+
+% ---- the goal of catch/3 fails, or has another answer ------------------------
+% The clause then goes back into its own earlier goals, once for each answer.
+:- dynamic user:cgo_p/1, user:cgo_big/1, user:cgo_g/2, user:cgo_no/0, user:cgo_two/0,
+    user:cgo_throw/1, user:cgo_ok/1.
+
+user:cgo_p(1).
+user:cgo_p(2).
+user:cgo_p(3).
+user:cgo_big(X) :- X > 5.
+user:cgo_g(1, cgo_p(1)).
+user:cgo_g(2, cgo_p(7)).
+user:cgo_g(3, cgo_p(3)).
+user:cgo_no :- fail.
+user:cgo_two :- user:cgo_p(X), X > 1.
+user:cgo_throw(X) :- X > 1, throw(big(X)).
+user:cgo_ok(fail_all) :- findall(X, ( user:cgo_p(X), catch(cgo_big(X), _, true) ), L), L == [].
+user:cgo_ok(some) :- findall(X, ( user:cgo_g(X, G), catch(G, _, true) ), L), L == [1, 3].
+user:cgo_ok(no_args) :- findall(X, ( user:cgo_p(X), catch(cgo_no, _, true) ), L), L == [].
+user:cgo_ok(caught) :- findall(X-B, ( user:cgo_p(X), catch(cgo_throw(X), big(B), true) ), L), L == [2-2, 3-3].
+user:cgo_ok(after_fail) :- user:cgo_p(X), G = cgo_big(X), catch(G, _, true).
+user:cgo_ok(next) :- user:cgo_p(X), catch(cgo_p(X), _, fail), X = 2.
+user:cgo_ok(first) :- catch(cgo_p(X), _, true), X == 1.
+user:cgo_ok(redo) :- catch(cgo_p(X), _, true), X = 3.
+user:cgo_ok(two_then_fail) :- catch(cgo_two, _, true), fail.
+user:cgo_ok(two_then_none) :- catch(cgo_two, _, true), user:cgo_p(X), X > 5.
+user:cgo_ok(recovery_fail) :- user:cgo_p(X), X > 1, catch(cgo_throw(X), big(_), cgo_big(X)).
+
+conformance_program(catch_goal, [user:cgo_p/1, user:cgo_big/1, user:cgo_g/2, user:cgo_no/0, user:cgo_two/0,
+    user:cgo_throw/1, user:cgo_ok/1]).
+conformance_query(catch_goal, 'cgo_ok/1', [fail_all], true).
+conformance_query(catch_goal, 'cgo_ok/1', [some], true).
+conformance_query(catch_goal, 'cgo_ok/1', [no_args], true).
+conformance_query(catch_goal, 'cgo_ok/1', [caught], true).
+conformance_query(catch_goal, 'cgo_ok/1', [after_fail], false).
+conformance_query(catch_goal, 'cgo_ok/1', [next], true).
+conformance_query(catch_goal, 'cgo_ok/1', [first], true).
+conformance_query(catch_goal, 'cgo_ok/1', [redo], true).
+conformance_query(catch_goal, 'cgo_ok/1', [two_then_fail], false).
+conformance_query(catch_goal, 'cgo_ok/1', [two_then_none], false).
+conformance_query(catch_goal, 'cgo_ok/1', [recovery_fail], false).
+
 % Programs whose every query runs, also under CONFORMANCE_SAMPLE: each query
 % is a shape of its own, and an `all` query can hide one that is wrong.
 conformance_unsampled(arg_live).
@@ -2194,6 +2347,9 @@ conformance_unsampled(make_term).
 conformance_unsampled(term_names).
 conformance_unsampled(name_goal).
 conformance_unsampled(same_variable).
+conformance_unsampled(head_answers).
+conformance_unsampled(head_collect).
+conformance_unsampled(catch_goal).
 conformance_unsampled(bagof_inner).
 
 % ============================================================
