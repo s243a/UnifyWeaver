@@ -182,6 +182,45 @@ class ParityTest(unittest.TestCase):
         self.assertEqual([(one["wrong"], one["raw_wrong"], one["ms"]) for one in res["preds"].values()],
                          [(0, 0, {}), (1, 1, {})])
 
+    @unittest.skipUnless(run.R.HAVE_TORCH, "needs torch")
+    def test_split(self):
+        # 7 rows in launches of 3, 3 and 1 give the one launch's answers; each
+        # timing goes with its launch size, and one wrong timed answer stops it.
+        g, preds = graph(SMALL), ("closest/3", "closest_agg/3")
+        low = run.lower(g, CAP, preds)
+        job = run.gpu_job(g, CAP, {p: low[p]["export"] for p in preds}, [3, 7], 1, 2, [3])
+        self.assertEqual([len(job["timed_want"][p]) for p in preds], [7, 7])
+        res = run.run_job(job, 300, dry_run=True)
+        self.assertNotIn("error", res)
+        for p in preds:
+            one = res["preds"][p]
+            self.assertEqual((one["timed_wrong"], one["split"]["3"]["wrong"]), (0, 0))
+            self.assertEqual((set(one["ms"]), set(one["split"]["3"]["ms"])), ({"3", "7"}, {"7"}))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            run.report_split([{"data": "small", "variant": "real", "pred": p, "error": None, **res["preds"][p]}
+                              for p in preds for _ in range(3)])
+        self.assertEqual(out.getvalue().count("| 7 | 3 |"), 2)
+        job["timed_want"]["closest/3"][6][0] = [12345, 0]
+        res = run.run_job(job, 300, dry_run=True)
+        self.assertIn("exit 3", res["error"])
+        self.assertEqual([(one["wrong"], one["timed_wrong"], one["ms"]) for one in res["preds"].values()],
+                         [(0, 2, {}), (0, 0, {})])
+
+    @unittest.skipUnless(run.R.HAVE_TORCH, "needs torch")
+    def test_launch_sizes(self):
+        class Op:
+            def _launch_rows(self, kin, *rest):
+                pass
+
+            def __call__(self, x):
+                for i in range(0, 7, 3):
+                    self._launch_rows(x[i:i + 3], None)
+                return "out"
+
+        op = Op()
+        self.assertEqual(run.launch_sizes(op, run.R.torch.zeros(7, 1)), ("out", [3, 3, 1]))
+        self.assertNotIn("_launch_rows", vars(op))
+
     def test_raw_buffers(self):
         # A fraction, an unwritten column, a status or a violation that the op's
         # own cast and masks would hide, in the kernel's buffers.

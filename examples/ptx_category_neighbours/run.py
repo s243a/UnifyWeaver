@@ -7,6 +7,7 @@
     python3 $R show Machine_learning Temperature     # answers, by name (SWI)
     python3 $R check --out check.jsonl               # CPU: sizes, SWI and simulator parity
     python3 $R gpu --out gpu.jsonl                   # CUDA: every answer, then timings
+    python3 $R gpu --split 16384,32768 --out s.jsonl # also in smaller launches
     python3 $R report check.jsonl gpu.jsonl          # Markdown tables
 """
 
@@ -250,19 +251,33 @@ def wrong_raw(got: Sequence[Sequence[Any]], sim: Sequence[Sequence[Any]],
     return len(bad)
 
 
+def as_returned(want: Dict[str, Any], n_out: int) -> List[Any]:
+    """A row as the op returns it: 0 in every column when it has no answer."""
+    return [want["outputs"] or [0] * n_out, want["bad"], R.STATUS_CODES[want["status"]]]
+
+
 def gpu_job(g: C.Graph, cap: int, exports: Dict[str, Any], sizes: Sequence[int],
-            warmups: int, trials: int) -> Dict[str, Any]:
+            warmups: int, trials: int, split: Sequence[int] = ()) -> Dict[str, Any]:
     """The child's work: predicates that take the same rows. ``every`` is the
     picked rows, unknown IDs included, and every category (or a pair for each);
-    ``raw`` is the simulator's buffers for the picked ones."""
+    ``raw`` is the simulator's buffers for the picked ones. With ``split``, the
+    rows per launch to try as well, ``timed_want`` is what the op returns for
+    each timed row."""
     ref, first = g.reference(cap), next(iter(exports))
     picked = [r for r in picked_rows(g, ref, first) if all(isinstance(x, int) for x in r)]
-    every = picked + rows_for(g, first, None)
-    return {"exports": exports, "every": every,
+    every, rows = picked + rows_for(g, first, None), rows_for(g, first, max(sizes))
+    timed_want = {}
+    for p in exports if split else ():
+        n_out, seen = int(p.split("/")[1]) - len(rows[0]), {}
+        for r in map(tuple, rows):
+            if r not in seen:
+                seen[r] = as_returned(expect(g, ref, p, r), n_out)
+        timed_want[p] = [seen[tuple(r)] for r in rows]
+    return {"exports": exports, "every": every, "split": list(split), "timed_want": timed_want,
             "raw": {p: [simulated(R.RowPredicate(e), kin) for kin in kernel_inputs(g, picked)]
                     for p, e in exports.items()}, "n": g.n,
             "want": {p: [expect(g, ref, p, r) for r in every] for p in exports},
-            "rows": rows_for(g, first, max(sizes)), "R": list(sizes),
+            "rows": rows, "R": list(sizes),
             "warmups": warmups, "trials": trials}
 
 
@@ -301,6 +316,8 @@ def run_job(job: Dict[str, Any], wall_cap_s: float, dry_run: bool = False) -> Di
     elif any(one["rows"] != len(job["every"]) or one["raw_rows"] != len(job["every"]) or set(one["ms"]) != set(map(str, job["R"]))
              for one in res["preds"].values()):
         res["error"] = "rows or batch sizes missing"
+    elif any(set(one.get("split", {})) != set(map(str, job.get("split", ()))) for one in res["preds"].values()):
+        res["error"] = "splits missing"
     return res
 
 
@@ -319,13 +336,13 @@ def gpu_stage(args) -> bool:
             if not group:
                 continue
             job = gpu_job(g, args.cap, {p: low[p]["export"] for p in group}, args.R,
-                          args.warmups, args.trials)
+                          args.warmups, args.trials, args.split)
             t = time.perf_counter()
             rec = run_job(job, args.wall_cap_s, args.dry_run)
             wall = round(time.perf_counter() - t, 1)
             for p in group:
                 one = rec.get("preds", {}).get(p, {})
-                fine &= not rec.get("error") and one["wrong"] == one["raw_wrong"] == 0
+                fine &= not rec.get("error") and one["wrong"] == one["raw_wrong"] == one.get("timed_wrong", 0) == 0
                 emit({"kind": "gpu", "data": data, "variant": v, "cap": args.cap, "pred": p,
                       "commit": at, "device": rec.get("device"), "error": rec.get("error"),
                       "sha256": {"program": digest(low["text"]), "facts": digest(low["facts"]),
@@ -333,6 +350,16 @@ def gpu_stage(args) -> bool:
                                  "export": digest(low[p]["export"])},
                       "ir_ops": low[p]["ir_ops"], "child_s": wall, **one}, args.out)
     return fine
+
+
+def launch_sizes(op, x) -> Any:
+    """``op(x)``, and the rows of each launch it took."""
+    sizes, inner = [], op._launch_rows
+    op._launch_rows = lambda kin, *a: (sizes.append(int(kin.shape[0])), inner(kin, *a))
+    try:
+        return op(x), sizes
+    finally:
+        del op._launch_rows                            # back to the class's method
 
 
 def child(path: str, dry_run: bool = False) -> int:
@@ -365,8 +392,7 @@ def child(path: str, dry_run: bool = False) -> int:
     x = torch.tensor(job["every"], dtype=torch.int64, device=dev)
     for p, op in ops.items():
         got = [[o, b, s] for o, b, s in zip(*(v.cpu().tolist() for v in op(x)), strict=True)]
-        want = [[w["outputs"] or [0] * op.rp.n_out, w["bad"], R.STATUS_CODES[w["status"]]]
-                for w in job["want"][p]]
+        want = [as_returned(w, op.rp.n_out) for w in job["want"][p]]
         one = res["preds"][p]
         one["rows"] = len(got)
         one["wrong"] = sum(a != b for a, b in zip(got, want, strict=True))
@@ -374,31 +400,52 @@ def child(path: str, dry_run: bool = False) -> int:
         one["raw_rows"], one["sim_rows"] = len(raw), len(job["raw"][p])
         one["raw_wrong"] = wrong_raw(raw, job["raw"][p], job["want"][p])       # 1.5 != 1
         one["ms"] = {}
-    if any(one["wrong"] or one["raw_wrong"] for one in res["preds"].values()):
+    # The largest batch, in one launch and split: every row, and the launches it took.
+    splits = job["split"]
+    if splits:
+        x = torch.tensor(job["rows"], dtype=torch.int64, device=dev)
+        for p, op in ops.items():
+            one = res["preds"][p]
+            one["timed_wrong"], one["split"] = 0, {}
+            for s in [None, *splits]:
+                op.rows_per_launch = s
+                back, sizes = launch_sizes(op, x)
+                if sizes != [min(s or len(x), len(x) - i) for i in range(0, len(x), s or len(x))]:
+                    raise RuntimeError(f"{p}: launches of {sizes} rows for rows_per_launch={s}")
+                got = [[o, b, c] for o, b, c in zip(*(v.cpu().tolist() for v in back), strict=True)]
+                bad = sum(a != b for a, b in zip(got, job["timed_want"][p], strict=True))
+                one["timed_wrong"] += bad
+                if s:
+                    one["split"][str(s)] = {"wrong": bad, "ms": {}}
+            op.rows_per_launch = None
+    if any(one["wrong"] or one["raw_wrong"] or one.get("timed_wrong") for one in res["preds"].values()):
         print("RESULT " + json.dumps(res), flush=True)
         return 3
-    names = list(ops)
     for r in job["R"]:
         host = torch.tensor(job["rows"][:r], dtype=torch.int64)
         x = host.to(dev)
         kin = x.to(torch.float32).contiguous()
-        for p in names:
+        conds = [(p, s) for p in ops for s in [None, *splits] if s is None or s < r]
+        for p, s in conds:
+            ops[p].rows_per_launch = s
             for _ in range(job["warmups"]):
                 ops[p](x)
                 ops[p]._launch(kin)
-        got = {p: {"kernel": [], "op": [], "e2e": []} for p in names}
+        got = {c: {"kernel": [], "op": [], "e2e": []} for c in conds}
         for trial in range(job["trials"]):
-            for p in names if trial % 2 == 0 else names[::-1]:
-                op = ops[p]
-                got[p]["op"].append(T.timed(lambda: op(x), cuda))
-                got[p]["kernel"].append(T.timed(lambda: op._launch(kin), cuda))
+            for p, s in conds if trial % 2 == 0 else conds[::-1]:
+                op, ms = ops[p], got[p, s]
+                op.rows_per_launch = s
+                ms["op"].append(T.timed(lambda: op(x), cuda))
+                ms["kernel"].append(T.timed(lambda: op._launch(kin), cuda))
                 sync()
                 t = time.perf_counter()
                 [v.cpu() for v in op(host.to(dev))]
-                got[p]["e2e"].append((time.perf_counter() - t) * 1e3)
-        for p in names:
-            res["preds"][p]["ms"][str(r)] = {k: [round(q, 4) for q in statistics.quantiles(v, n=4)]
-                                             for k, v in got[p].items()}          # quartiles
+                ms["e2e"].append((time.perf_counter() - t) * 1e3)
+        for (p, s), ms in got.items():
+            one = res["preds"][p]
+            (one["split"][str(s)] if s else one)["ms"][str(r)] = {
+                k: [round(q, 4) for q in statistics.quantiles(v, n=4)] for k, v in ms.items()}  # quartiles
     print("RESULT " + json.dumps(res), flush=True)
     return 0
 
@@ -455,10 +502,39 @@ def report(paths: Sequence[str]) -> bool:
                 print(f"| {r['data']} | {r['variant']} | `{r['pred']}` | {r['ir_ops']} | "
                       f"{r['error'].splitlines()[0]} |")
                 continue
-            ms = " | ".join(f"{r['ms'][str(s)]['kernel'][1]:.3f} / {r['ms'][str(s)]['e2e'][1]:.3f}" for s in sizes)
+            ms = " | ".join(f"{r['ms'][str(s)]['kernel'][1]:.3f} / {r['ms'][str(s)]['e2e'][1]:.3f}"
+                            if str(s) in r["ms"] else "-" for s in sizes)
             print(f"| {r['data']} | {r['variant']} | `{r['pred']}` | {r['ir_ops']} | {r['jit_level'] or 'default'} | "
                   f"{r['jit_s']} | {r['wrong']} / {r['raw_wrong']} of {r['rows']:,} | {ms} |")
+        report_split(gpus)
     return True
+
+
+def report_split(gpus: Sequence[Dict[str, Any]]) -> None:
+    """One launch of the largest batch against the same rows split: the median
+    over the processes (records), and the ratio in each one. ``expected`` is the
+    README's estimate, from the time of one launch of the split's size."""
+    groups: Dict[Any, List[Dict[str, Any]]] = {}
+    for r in gpus:
+        for s in r.get("split") or {} if not r["error"] else {}:
+            groups.setdefault((r["data"], r["variant"], r["pred"], int(s)), []).append(r)
+    if not groups:
+        return
+    print("\nOne launch against launches of fewer rows, ms:\n\n| data | links | predicate | rows | "
+          "rows per launch | kernel: one | split | one / split, each process | expected | "
+          "op: one / split | end to end: one / split |\n|---|---|---|---:|---:|---:|---:|---|---:|---|---|")
+    for (data, v, pred, s), recs in groups.items():
+        big = max(recs[0]["split"][str(s)]["ms"], key=int, default=None)
+        if big is None:                                # no batch larger than the launch
+            continue
+        one = {k: [r["ms"][big][k][1] for r in recs] for k in ("kernel", "op", "e2e")}
+        cut = {k: [r["split"][str(s)]["ms"][big][k][1] for r in recs] for k in one}
+        mid = {k: (statistics.median(one[k]), statistics.median(cut[k])) for k in one}
+        small = [r["ms"][str(s)]["kernel"][1] for r in recs if str(s) in r["ms"]]
+        guess = f"{mid['kernel'][0] / (int(big) / s * statistics.median(small)):.2f}" if small else "-"
+        print(f"| {data} | {v} | `{pred}` | {int(big):,} | {s:,} | {mid['kernel'][0]:.2f} | {mid['kernel'][1]:.2f} | "
+              + ", ".join(f"{a / b:.2f}" for a, b in zip(one["kernel"], cut["kernel"]))
+              + f" | {guess} | {mid['op'][0]:.2f} / {mid['op'][1]:.2f} | {mid['e2e'][0]:.2f} / {mid['e2e'][1]:.2f} |")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -475,6 +551,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--preds", help="comma-separated; default: all")
     ap.add_argument("--cap", type=int, default=32, help="most children of a parent whose children are searched")
     ap.add_argument("--R", type=lambda s: [int(x) for x in s.split(",")], default=[1024, 16384, 262144])
+    ap.add_argument("--split", type=lambda s: [int(x) for x in s.split(",")], default=[], metavar="ROWS,...",
+                    help="gpu: also time the batches in launches of at most this many rows (rows_per_launch)")
     ap.add_argument("--warmups", type=int, default=5)
     ap.add_argument("--trials", type=int, default=20)
     ap.add_argument("--dry-run", action="store_true", help="gpu: the simulator on the CPU, not a GPU")

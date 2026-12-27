@@ -232,6 +232,33 @@ Table upload and compile times are recorded apart, and so are the commit and
 hashes of the program, facts, rows and exports. A process over `--wall-cap-s`
 (900 s) is recorded as such.
 
+### Splitting the large batch (not run yet)
+
+`--split` also times each batch in launches of fewer rows (`rows_per_launch`),
+in the same process and in turn with the one launch. Before anything is timed,
+the answer of every row of the largest batch is checked, unsplit and split, and
+so is the number of launches. A wrong row stops the run.
+
+```bash
+for i in 1 2 3; do                                       # three processes for each pair
+  python3 $R gpu --data wide_simplewiki --variants real --preds closest/3,closest_agg/3,related/3,near/4 \
+    --R 16384,262144 --split 16384,32768 --out $O/split.jsonl
+  python3 $R gpu --variants real --preds closest/3,closest_agg/3,related/3,related_facts/3,near/4 \
+    --R 16384,262144 --split 16384,32768 --out $O/split.jsonl
+done
+python3 $R report $O/split.jsonl
+```
+
+This tests the estimate in
+[When to split a batch](../../benchmarks/ptx_findall_trace/README.md#when-to-split-a-batch)
+on real links. From `gpu.jsonl` it expects one kernel of these nine to gain from
+launches of 16,384 rows: `closest_agg/3` on Simple English, 12.8 ms to about 7.0.
+`near/4` on English should stay about level (1.02), and the other seven should
+take longer, one launch being 0.24 to 0.82 of the estimate. As read here, a split
+helps if one launch takes over 1.1 times as long in all three processes, and
+costs time if it takes under 0.9 times as long in all three. Anything else is
+undecided.
+
 The records behind this page are in [`results/`](results/): `check.jsonl` is the CPU
 check of all four graphs in the cloud, `check_pc.jsonl` and `gpu.jsonl` are from
 the PC with the GPU.
