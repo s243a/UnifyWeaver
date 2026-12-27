@@ -706,14 +706,12 @@ is_terminal_instr_fs(hand_over).
 %  predicate or can leave a choice point.
 native_prefix_fs([pc(PC, I)|_], _LM, [pc(PC, I)]) :-
     is_terminal_instr_fs(I), !.
-% Without a native block, hand over at the get_level and not after it.
-native_prefix_fs([pc(PC0, get_level(Y)), pc(PC, try_me_else(L))|Rest], LM,
-                 [pc(PC0, get_level(Y))|Prefix]) :-
-    native_block_fs(L, Rest, LM, _, _), !,
-    native_prefix_fs([pc(PC, try_me_else(L))|Rest], LM, Prefix).
-native_prefix_fs([pc(PC, try_me_else(L))|Rest], LM, Prefix) :-
-    native_block_fs(L, Rest, LM, Block, After), !,
-    append([pc(PC, try_me_else(L))|Block], More, Prefix),
+native_prefix_fs([Level, Try|Rest], LM, Prefix) :-
+    Level = pc(_, get_level(_)),
+    Try = pc(_, try_me_else(L)),
+    native_block_fs(L, Rest, LM, Block, After),
+    own_commits_fs([Level, Try|Block]), !,
+    append([Level, Try|Block], More, Prefix),
     native_prefix_fs(After, LM, More).
 native_prefix_fs([pc(PC, I)|Rest], LM, [pc(PC, I)|More]) :-
     ( native_instr_fs(I) ; is_cut_fs(I) ), !,
@@ -730,15 +728,22 @@ native_block_fs(ElseLabel, Rest, LM, Block, After) :-
     label_pc_fs(EndLabel, LM, EndPC),
     append(Block, After, Rest),
     After = [pc(EndPC, _)|_], !,
-    forall(member(pc(_, I), Block), native_block_instr_fs(I)),
-    \+ condition_level_fs([pc(0, try_me_else(ElseLabel))|Block]).
+    forall(member(pc(_, I), Block), native_block_instr_fs(I)).
 
-%% condition_level_fs(+PCInstrs) is semidet.
-%  A get_level that is not directly before a try_me_else is there for a cut in a
-%  condition, which a native block can't do.
-condition_level_fs(PCInstrs) :-
-    append(_, [pc(_, get_level(_)), pc(_, Next)|_], PCInstrs),
-    Next \= try_me_else(_), !.
+%% own_commits_fs(+PCInstrs) is semidet.
+%  Every try_me_else has its get_level directly before it, and the first cut
+%  after it goes to that level. structure_ite splits a block at its first
+%  commit, so this is what makes that the block's own. It rules out a condition
+%  with a cut or with an if-then-else of its own.
+own_commits_fs([]).
+own_commits_fs([pc(_, get_level(Y)), pc(_, try_me_else(_))|Rest]) :- !,
+    once(member(pc(_, cut(First)), Rest)),
+    First == Y,
+    own_commits_fs(Rest).
+own_commits_fs([pc(_, I)|Rest]) :-
+    I \= try_me_else(_),
+    I \= get_level(_),
+    own_commits_fs(Rest).
 
 label_pc_fs(LStr, LM, PC) :-
     atom_string(L, LStr),
@@ -748,7 +753,7 @@ label_pc_fs(LStr, LM, PC) :-
 %  A cut in a branch is the clause's, which a native block can't do.
 native_block_instr_fs(I) :- native_instr_fs(I), !.
 native_block_instr_fs(I) :-
-    memberchk(I, [try_me_else(_), trust_me, cut_ite, get_level(_), cut(_), jump(_)]).
+    memberchk(I, [try_me_else(_), trust_me, get_level(_), cut(_), jump(_)]).
 
 is_cut_fs(builtin_call("!/0", _)).
 

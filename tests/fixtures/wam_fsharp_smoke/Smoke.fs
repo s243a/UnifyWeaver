@@ -1220,9 +1220,32 @@ let scenario_if_then_else_levels () =
     let inner = at 1 below
     assertTrue "Levels: a cut takes the innermost level of its name"
                ((at 6 inner).WsCPsLen = below.WsCPsLen && (at 6 (at 6 inner)).WsCPsLen = 2)
+    // Malformed code stops with an error, and leaves the state as it was.
+    let refuses (text: string) pc (s: WamState) =
+        let regs, cps = Array.copy s.WsRegs, s.WsCPs
+        (try at pc s |> ignore; false with Failure message -> message.Contains text)
+        && s.WsRegs = regs && System.Object.ReferenceEquals(s.WsCPs, cps)
     assertTrue "Levels: refuses a cut without a level"
-               (try at 6 start |> ignore; false
-                with Failure message -> message.Contains "no choice point has its level")
+               (refuses "no choice point of this clause has its level" 6 start)
+    // A callee's clause starts here, and its caller has a level of the same name.
+    let callee = { below with WsCutBar = below.WsCPsLen }
+    assertTrue "Levels: refuses the level of a caller"
+               (refuses "no choice point of this clause has its level" 6 callee)
+    assertTrue "Levels: a callee's own level comes before its caller's"
+               (let s = at 6 (at 1 callee) in s.WsCPsLen = below.WsCPsLen
+                                              && System.Object.ReferenceEquals(s.WsCPs, below.WsCPs))
+    let withLevel keep = { tried with WsCPs = { tried.WsCPs.Head with CpLevels = [ (201, keep) ] } :: tried.WsCPs.Tail }
+    assertTrue "Levels: refuses a level that is not at its choice point"
+               ([ 0; 1; 4 ] |> List.forall (fun keep -> refuses "on choice point 3" 6 (withLevel keep)))
+    assertTrue "Levels: a condition's level needs the opening of its if-then-else on top"
+               ([ start                                                  // no level
+                  pushClauseCP 5 tried                                   // a clause of a call
+                  { tried with WsCutBar = tried.WsCPsLen }               // the caller's
+                  { tried with WsCPs = { tried.WsCPs.Head with CpBuiltin = Some (MemberRetry (1, [], 5)) } :: tried.WsCPs.Tail } ]
+                |> List.forall (refuses "not in the condition" 3))
+    assertTrue "Levels: refuses a get_level at the end of the code"
+               (try step ctx { start with WsPC = code.Length - 1 } (GetLevel 201) |> ignore; false
+                with Failure message -> message.Contains "no instruction after it")
 
 let scenario_switch_into_chain () =
     let labels = Map.ofList [ ("second", 4); ("third", 6); ("body", 7) ]

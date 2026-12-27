@@ -436,6 +436,21 @@ user:rd_if_recursive(V) :- user:rd_c(A), rd_ir(A, B), V is 100 * A + B.
 user:rd_ir(0, B) :- rd_c(B).
 user:rd_ir(N, B) :- N > 0, M is N - 1, ( rd_ir(M, B0), rd_two_of(B0, _), B0 > 1 -> B is B0 + 10 * N ; B = 5 ).
 user:rd_ir(N, B) :- N > 1, B = N.
+% Tests only, with an if-then-else or a negation in the condition: through each
+% arm of it, to each arm of the outer one, and a failure after both.
+user:rd(rd_if_tests_nested).
+user:rd_if_tests_nested(V) :- user:rd_c(A), member(X, [0, 1, 2, 5, 7]), rd_itn(X, B), V is 100 * A + 10 * X + B.
+user:rd_itn(X, B) :- ( ( X > 1 -> X < 6 ; X =:= 0 ) -> B = 1 ; B = 2 ), X + B < 9.
+user:rd_itn(X, 3) :- X < 6.
+user:rd(rd_if_tests_not).
+user:rd_if_tests_not(V) :- user:rd_c(A), rd_c(X), rd_itt(X, A, B), V is 100 * A + 10 * X + B.
+user:rd_itt(X, A, B) :- ( \+ X > 1, ( A < 3 -> true ; fail ) -> B = 1 ; \+ \+ X < 3 -> B = 2 ; B = 4 ), B - X =\= 1.
+user:rd_itt(_, _, 3).
+% Tests and arithmetic first, then a condition that calls.
+user:rd(rd_if_after_tests).
+user:rd_if_after_tests(V) :- user:rd_c(A), rd_iat(A, B), V is 10 * A + B.
+user:rd_iat(A, B) :- C is A + 1, ( C > 2 -> D = 0 ; D = 1 ), ( rd_c(X), X > D, X < C -> B = X ; B = 8 ), B > D.
+user:rd_iat(_, 9).
 user:rd(rd_if_deep).
 user:rd_if_deep(V) :- user:rd_c(A), rd_id(3000, A, B), V is 10 * A + B.
 user:rd_id(0, _, B) :- rd_c(B).

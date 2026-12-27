@@ -23,12 +23,25 @@
 :- dynamic user:fneg/1.
 :- dynamic user:fseqite/3.
 :- dynamic user:fnestite/2.
+:- dynamic user:fcondite/2.
+:- dynamic user:fcondneg/2.
+:- dynamic user:fcondcut/2.
+:- dynamic user:fcall/2.
+:- dynamic user:fc/1.
 
 user:fite(X, Y)       :- ( X > 0 -> Y = pos ; Y = nonpos ).
 user:fneg(X)          :- \+ X > 0.
 user:fseqite(X, Y, Z) :- ( X > 0 -> Y = pos ; Y = nonpos ),
                          ( X > 5 -> Z = big ; Z = small ).
 user:fnestite(X, Y)   :- ( X > 0 -> ( X > 10 -> Y = big ; Y = small ) ; Y = neg ).
+% The first commit after the outer try_me_else is not the outer one's.
+user:fcondite(X, Y)   :- ( ( X > 1 -> X < 5 ; X = 0 ) -> Y = in ; Y = out ).
+user:fcondneg(X, Y)   :- ( \+ X > 1 -> Y = low ; Y = high ).
+user:fcondcut(X, Y)   :- ( ( X > 1, ! ; X < 0 ) -> Y = in ; Y = out ).
+% Tests, then a condition that calls.
+user:fcall(X, Y)      :- Z is X + 1, ( user:fc(W), W > Z -> Y = W ; Y = none ).
+user:fc(1).
+user:fc(5).
 
 % The WAM text as the F# target compiles it.
 wam_text(PI, W) :-
@@ -78,5 +91,32 @@ test(nested_match) :-
     % no stray choice-point markers leaked into the emitted code
     assertion(\+ sub_string(Code, _, _, _, "try_me_else")),
     assertion(\+ sub_string(Code, _, _, _, "trust_me")).
+
+% A block whose first commit is another one's is not split: the function goes to
+% the run loop at the get_level of the outer block, having done nothing else.
+test(nested_condition_not_native, [forall(member(PI, [fcondite/2, fcondneg/2, fcondcut/2]))]) :-
+    lowered_code(PI, Code),
+    hands_over_at_level(PI, 1, Code),
+    assertion(\+ sub_string(Code, _, _, _, "match (")).
+
+% And when the condition calls: the code before it runs natively, and the choice
+% points are those of the caller.
+test(calling_condition_not_native) :-
+    lowered_code(fcall/2, Code),
+    hands_over_at_level(fcall/2, 1, Code),
+    assertion(sub_string(Code, _, _, _, "is/2")),
+    assertion(\+ sub_string(Code, _, _, _, ">/2")).
+
+%% hands_over_at_level(+PI, +N, +Code)
+%  Code ends its native part at the PC of the Nth get_level, and does not touch
+%  the choice points.
+hands_over_at_level(PI, N, Code) :-
+    wam_text(PI, W),
+    wam_fsharp_lowered_emitter:parse_wam_text_fs(W, PCInstrs, _),
+    findall(PC, member(pc(PC, get_level(_)), PCInstrs), PCs),
+    nth1(N, PCs, LevelPC),
+    format(string(HandOver), "with WsPC = ~w }\n", [LevelPC]),
+    assertion(sub_string(Code, _, _, _, HandOver)),
+    assertion(\+ sub_string(Code, _, _, _, "WsCPs")).
 
 :- end_tests(wam_fsharp_lowered_ite).

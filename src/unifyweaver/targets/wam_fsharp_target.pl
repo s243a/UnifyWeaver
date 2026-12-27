@@ -1399,33 +1399,42 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // cut in a condition.  The level is the number of choice points to keep.
     // It is not in register Yn, which in a clause without an environment would
     // be the caller''s, but on the choice point of the if-then-else.  Directly
-    // before a try_me_else that is the one which the try_me_else pushes;
-    // elsewhere it comes after that and is the one on top.
+    // before a try_me_else that is the one which the try_me_else pushes.
+    // Elsewhere it is the level of a cut in the condition: the choice point of
+    // this clause''s if-then-else is on top, with the level from its opening.
     | GetLevel reg ->
-        let next = { s with WsPC = s.WsPC + 1 }
-        let pushed =
-            match ctx.WcCode.[next.WsPC] with
-            | TryMeElse _ | TryMeElsePc _ -> step ctx next ctx.WcCode.[next.WsPC]
-            | _ -> Some next
-        pushed |> Option.map (fun p ->
-            match p.WsCPs with
-            | cp :: rest -> { p with WsCPs = { cp with CpLevels = (reg, s.WsCPsLen) :: cp.CpLevels } :: rest }
-            | [] -> failwithf "get_level %d: no choice point to keep it" reg)
+        let nextPC = s.WsPC + 1
+        if nextPC < 0 || nextPC >= ctx.WcCode.Length then
+            failwithf "get_level %d: no instruction after it" reg
+        let tag cp = { cp with CpLevels = (reg, s.WsCPsLen) :: cp.CpLevels }
+        match ctx.WcCode.[nextPC], s.WsCPs with
+        | (TryMeElse _ | TryMeElsePc _ as opening), _ ->
+            step ctx { s with WsPC = nextPC } opening
+            |> Option.map (fun p -> { p with WsCPs = tag p.WsCPs.Head :: p.WsCPs.Tail })
+        | _, cp :: rest when s.WsCPsLen > s.WsCutBar && not cp.CpLevels.IsEmpty
+                             && cp.CpAggFrame.IsNone && cp.CpBuiltin.IsNone ->
+            Some { s with WsPC = nextPC; WsCPs = tag cp :: rest }
+        | _ -> failwithf "get_level %d: not in the condition of an if-then-else" reg
 
-    // The innermost level of that name is this clause''s: an if-then-else takes
-    // its choice point off when it goes on, so a call that has returned left
-    // none with a level.
+    // The innermost level of that name among the choice points of this clause,
+    // which are those above its cut barrier.  Never a caller''s: a cut without a
+    // level of its own stops with an error.  A call that has returned left none
+    // with a level, because an if-then-else takes its choice point off when it
+    // goes on.
     | CutLevel reg ->
-        let level =
-            s.WsCPs |> List.tryPick (fun cp ->
-                cp.CpLevels |> List.tryPick (fun (r, keep) -> if r = reg then Some keep else None))
-        match level with
-        | Some keep ->
-            Some { s with
-                     WsPC     = s.WsPC + 1
-                     WsCPs    = List.skip (s.WsCPsLen - keep) s.WsCPs
-                     WsCPsLen = keep }
-        | None -> failwithf "cut %d: no choice point has its level" reg
+        let rec find depth cps =
+            match cps with
+            | cp :: rest when depth > s.WsCutBar ->
+                match cp.CpLevels |> List.tryFind (fun (r, _) -> r = reg) with
+                | Some (_, keep) -> depth, keep, (if keep = depth then cps else rest)
+                | None -> find (depth - 1) rest
+            | _ -> failwithf "cut %d: no choice point of this clause has its level" reg
+        let depth, keep, kept = find s.WsCPsLen s.WsCPs
+        // The commit takes the if-then-else''s own choice point off as well, and
+        // a cut in the condition keeps it.
+        if keep <> depth && keep <> depth - 1 then
+            failwithf "cut %d: level %d on choice point %d" reg keep depth
+        Some { s with WsPC = s.WsPC + 1; WsCPs = kept; WsCPsLen = keep }
 
     | CutIte ->
         match s.WsCPs with
