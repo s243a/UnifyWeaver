@@ -16,7 +16,9 @@ more things stay with each row, because the facts alone don't say them:
 
 * ``status``: only ``complete`` means that these are all the parses and that no
   left-out construction fits. The rows of an ``unsupported`` sentence are no
-  evidence that something was not said.
+  evidence that something was not said. ``complete`` holds for the grammar of
+  the kernel: ``reader.grammar`` is None for the full one, and otherwise says
+  what was left out. A search must not take one for the other.
 * ``trees``: how many parses the sentence has. They are alternatives.
 
 A sentence without a parse has no row here; its status is in the kernel's own
@@ -26,11 +28,11 @@ answer.
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
-from .grammar_chart import _request, _swipl
+from .grammar_chart import _reading, grammar_id
 from .ptx_rows import Refused
 
 TAG_BASE = 4096
@@ -79,9 +81,12 @@ class Facts:
 
 class FactReader:
     """``reader(rows, numbers)`` for one row per parse, or
-    ``reader.every_parse(chart, rows)`` for a batch of sentences."""
+    ``reader.every_parse(chart, rows)`` for a batch of sentences.
 
-    def __init__(self, export: Dict[str, Any], options: str = "[]", device: str = "cpu",
+    It reads with the grammar of ``export``. ``options``, ``rules`` or
+    ``tables`` of another grammar are refused."""
+
+    def __init__(self, export: Dict[str, Any], options: Optional[str] = None, device: str = "cpu",
                  rules: Optional[str] = None, tables: Optional[Dict[str, Any]] = None) -> None:
         import torch
 
@@ -93,9 +98,10 @@ class FactReader:
         self.words: List[str] = [""] * (int(export["ids"]) + 1)
         for word, number in export["words"]:
             self.words[int(number)] = str(word)
-        t = tables or _swipl("facts_tables", _request(options, rules))
-        if "refused" in t:
-            raise Refused(t["refused"])
+        t = tables or _reading("facts_tables", export, options, rules)
+        if grammar_id(t) != grammar_id(export):
+            raise Refused("domain_error(grammar_of_the_kernel, tables)")
+        self.grammar: Optional[Mapping[str, Any]] = export.get("grammar")
         patterns, rows = t["patterns"], t["rows"]
 
         def numbered(names: Any) -> Tuple[List[str], Dict[Any, int]]:
@@ -193,6 +199,8 @@ class FactReader:
         ``facts`` one row per parse, by sentence and then by K. Every parse or
         an error, as ``GrammarChart.enumerate`` says; like it, this waits for
         the host to know how many there are."""
+        if grammar_id(chart.export) != grammar_id({"grammar": self.grammar}):
+            raise Refused("domain_error(grammar_of_the_reader, chart)")
         torch = self.torch
         first, sentence, k, more = chart.enumerate(rows, op)
         has = torch.nonzero(first[:, self.names.index("trees")] > 0).squeeze(1)
@@ -244,9 +252,10 @@ class FactReader:
 
 
 def facts_of(inputs: Sequence[str], answers: Sequence[Optional[List[List[int]]]],
-             options: str = "[]", rules: Optional[str] = None) -> List[List[List[List[Any]]]]:
+             options: Optional[str] = None, rules: Optional[str] = None,
+             export: Optional[Mapping[str, Any]] = None) -> List[List[List[List[Any]]]]:
     """G1's facts for each parse of each input, in the order of K and in the
     form of ``FactReader.terms``. Raises if they aren't, all together, what
-    ``parse_sentence/3`` gives."""
-    return _swipl("facts", _request(options, rules, inputs=list(inputs),
-                                    rows=[a or [] for a in answers]))["facts"]
+    ``parse_sentence/3`` gives. ``export`` as in ``grammar_chart.compare``."""
+    return _reading("facts", export, options, rules, inputs=list(inputs),
+                    rows=[a or [] for a in answers])["facts"]

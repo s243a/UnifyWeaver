@@ -1,0 +1,22 @@
+[
+{"id": "p00", "relation": "acquire", "x": "Unilever", "anchor": "unilever"},
+{"id": "p01", "relation": "acquire", "x": "Warner Bros", "anchor": "warner bro"},
+{"id": "p02", "relation": "annex", "x": "Austria", "anchor": "austria"},
+{"id": "p03", "relation": "annex", "x": "South Africa", "anchor": "south africa"},
+{"id": "p04", "relation": "attack", "x": "South Africa", "anchor": "south africa"},
+{"id": "p05", "relation": "attack", "x": "Sri Lanka", "anchor": "sri lanka"},
+{"id": "p06", "relation": "buy", "x": "Blackstone", "anchor": "(?-i:Blackstone)\\b"},
+{"id": "p07", "relation": "buy", "x": "Novartis", "anchor": "novartis"},
+{"id": "p08", "relation": "conquer", "x": "Ethiopia", "anchor": "ethiopia"},
+{"id": "p09", "relation": "criticize", "x": "Indonesia", "anchor": "indonesia"},
+{"id": "p10", "relation": "criticize", "x": "Turkey", "anchor": "(?-i:Turkey|Turkish|Turks?\\b)"},
+{"id": "p11", "relation": "defeat", "x": "Ireland", "anchor": "(?-i:Ireland|Irish)"},
+{"id": "p12", "relation": "export", "x": "Fiji", "anchor": "fiji"},
+{"id": "p13", "relation": "export", "x": "Venezuela", "anchor": "venezuela"},
+{"id": "p14", "relation": "invade", "x": "Kuwait", "anchor": "kuwait"},
+{"id": "p15", "relation": "replace", "x": "Boeing", "anchor": "boeing"},
+{"id": "p16", "relation": "replace", "x": "Microsoft", "anchor": "microsoft"},
+{"id": "p17", "relation": "sell", "x": "PayPal", "anchor": "paypal"},
+{"id": "p18", "relation": "sue", "x": "Disney", "anchor": "disney"},
+{"id": "p19", "relation": "sue", "x": "Nintendo", "anchor": "nintendo"}
+]

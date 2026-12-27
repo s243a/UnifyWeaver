@@ -1,0 +1,496 @@
+{
+ "sentences": 86583,
+ "without": {
+  "transitive": {
+   "operations": {
+    "counts": 3545,
+    "parse K": 5002
+   },
+   "lost": 2524,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 0,
+   "other reason": 3232,
+   "counts only": 6,
+   "examples": {
+    "lost": [
+     "a axe bought big grey lights",
+     "some cut big cats saw the giant cats",
+     "wood walked the smokes"
+    ],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [],
+    "other reason": [
+     "a axe bought big smokes and the sheep saw the cool cat",
+     "lights went to a axe to walk the dog and light dogs cut the old axis",
+     "wood went to the old gray store and wood saw cool sheep"
+    ],
+    "counts only": [
+     "a light saw cut light giant axes",
+     "the giant cut light cut cut light cats",
+     "the light light cut giant cut milk"
+    ]
+   }
+  },
+  "passive": {
+   "operations": {
+    "counts": 3318,
+    "parse K": 4559
+   },
+   "lost": 912,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 0,
+   "other reason": 1599,
+   "counts only": 0,
+   "examples": {
+    "lost": [
+     "a axis was chased by smokes",
+     "some light cut cats were chased by the big cut axes",
+     "wood was seen by a big gray axis"
+    ],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [],
+    "other reason": [
+     "a axe walked to smokes to saw wood and giants were chased by dogs",
+     "milk was followed by stores that saw stores",
+     "wood went to the milk to saw some wood and sheep were bought by grey wood"
+    ],
+    "counts only": []
+   }
+  },
+  "motion": {
+   "operations": {
+    "counts": 3718,
+    "parse K": 5242
+   },
+   "lost": 1668,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 188,
+   "other reason": 3264,
+   "counts only": 130,
+   "examples": {
+    "lost": [
+     "a axe ran to the old stores",
+     "some giant giant axes went to some axes",
+     "wood went to the cats"
+    ],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [
+     "a axis went to light old milk to cut giant axes",
+     "some dogs went to cool lights to light giant dogs",
+     "wood went to the big cats to light grey sheep"
+    ],
+    "other reason": [
+     "a axe bought cats and the grey cats ran to cut wood",
+     "milk walked to cool sheep and cut cats saw a saw",
+     "wood went to the sheep . axe"
+    ],
+    "counts only": [
+     "a big big light ran to cut giant stores",
+     "some cut giant milk went to cut cut milk",
+     "the wood walked to light old sheep"
+    ]
+   }
+  },
+  "motion_purpose": {
+   "operations": {
+    "counts": 3419,
+    "parse K": 4245
+   },
+   "lost": 3876,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 0,
+   "other reason": 3318,
+   "counts only": 188,
+   "examples": {
+    "lost": [
+     "a axe ran to the big smoke to cut gray cut lights",
+     "some giant light sheep went to light sheep to buy some axes",
+     "wood went to some giant light stores to saw some gray sheep"
+    ],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [],
+    "other reason": [
+     "a axe chased milk and lights walked to some giants to light gray cats",
+     "lights went to the lights to saw stores and cool smokes went to smokes",
+     "wood went to the milk to saw some wood and sheep were bought by grey wood"
+    ],
+    "counts only": [
+     "a axis went to light old milk to cut giant axes",
+     "some dogs went to cool lights to light giant dogs",
+     "wood went to the big cats to light grey sheep"
+    ]
+   }
+  },
+  "second_sentence": {
+   "operations": {
+    "counts": 3721,
+    "parse K": 5280
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 0,
+   "other reason": 532,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [],
+    "other reason": [
+     "a axe went to the cool light smoke to cut the wood . was",
+     "lights ran to old giant sheep to saw gray big milk . wood",
+     "wood went to the sheep . axe"
+    ],
+    "counts only": []
+   }
+  },
+  "negation": {
+   "operations": {
+    "counts": 3782,
+    "parse K": 5341
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 0,
+   "other reason": 174,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [],
+    "other reason": [
+     "a big gray smoke did not saw dogs",
+     "some axes did not cut some smokes",
+     "wood did not saw dogs"
+    ],
+    "counts only": []
+   }
+  },
+  "coordination": {
+   "operations": {
+    "counts": 3115,
+    "parse K": 4674
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 0,
+   "other reason": 4701,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [],
+    "other reason": [
+     "a axe and old smokes walked big big smokes",
+     "lights went to cool axes and the gray axes went to milk to chase dogs",
+     "wood went to the old gray store and wood saw cool sheep"
+    ],
+    "counts only": []
+   }
+  },
+  "relative_clause": {
+   "operations": {
+    "counts": 3664,
+    "parse K": 5223
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 0,
+   "other reason": 2646,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [],
+    "other reason": [
+     "a axe that chased a store ran to some light gray dogs",
+     "milk that ran to a light walked giant grey cats",
+     "wood went to the gray gray wood to buy lights that saw a giant axe"
+    ],
+    "counts only": []
+   }
+  },
+  "with_phrase": {
+   "operations": {
+    "counts": 3729,
+    "parse K": 5288
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 0,
+   "other reason": 1458,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [],
+    "other reason": [
+     "a axe walked the cut gray dogs with giants",
+     "milk with some cool cats chased a dog",
+     "wood with the cool giant ran to a giant giant"
+    ],
+    "counts only": []
+   }
+  },
+  "agentless_passive": {
+   "operations": {
+    "counts": 3792,
+    "parse K": 5351
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 0,
+   "other reason": 78,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [],
+    "other reason": [
+     "a cat was walked",
+     "grey old cats were chased",
+     "wood was walked"
+    ],
+    "counts only": []
+   }
+  },
+  "second_destination": {
+   "operations": {
+    "counts": 3792,
+    "parse K": 5351
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 188,
+   "other reason": 375,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [
+     "a axis went to light old milk to cut giant axes",
+     "some dogs went to cool lights to light giant dogs",
+     "wood went to the big cats to light grey sheep"
+    ],
+    "other reason": [
+     "a axe ran to the big stores to some giant light sheep",
+     "old stores went to a light dog to a big axis",
+     "wood went to the giants to giant old stores"
+    ],
+    "counts only": []
+   }
+  },
+  "second_purpose": {
+   "operations": {
+    "counts": 3798,
+    "parse K": 5357
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 0,
+   "other reason": 373,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [],
+    "other reason": [
+     "a axe walked to cool cats to cut light gray saws to light wood",
+     "old dogs went to grey old stores to light cool wood to see a light cat",
+     "wood went to a giant gray saw to follow old cool saws to chase giants"
+    ],
+    "counts only": []
+   }
+  },
+  "purpose_without_destination": {
+   "operations": {
+    "counts": 3799,
+    "parse K": 5358
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 130,
+   "other reason": 220,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [
+     "a big big light ran to cut giant stores",
+     "some cut giant milk went to cut cut milk",
+     "the wood walked to light old sheep"
+    ],
+    "other reason": [
+     "a axis ran to buy some cool cats",
+     "old stores ran to cut a big axe",
+     "wood went to cut cut grey cats"
+    ],
+    "counts only": []
+   }
+  },
+  "purpose_without_motion": {
+   "operations": {
+    "counts": 3780,
+    "parse K": 5339
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 0,
+   "other reason": 490,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [],
+    "other reason": [
+     "a axe bought milk to cut a gray saw",
+     "old giants chased the big giants to buy the cool saws",
+     "wood was walked by the cool grey smokes to follow the cool gray dogs"
+    ],
+    "counts only": []
+   }
+  },
+  "too_many_adjectives": {
+   "operations": {
+    "counts": 2697,
+    "parse K": 4256
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 6,
+   "other reason": 1923,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [
+     "a light saw cut light giant axes",
+     "the giant cut light cut cut light cats",
+     "the light light cut giant cut milk"
+    ],
+    "other reason": [
+     "a axe ran to the dog to see cool cool cut grey gray cut old saws",
+     "light cut cats ran to grey cool cut cool sheep",
+     "wood went to some gray light gray cats to light some saws"
+    ],
+    "counts only": []
+   }
+  },
+  "refusals": {
+   "operations": {
+    "counts": 1203,
+    "parse K": 2762
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 324,
+   "other reason": 12970,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [
+     "a axis went to light old milk to cut giant axes",
+     "some dogs went to cool lights to light giant dogs",
+     "wood went to the big cats to light grey sheep"
+    ],
+    "other reason": [
+     "a axe and old smokes walked big big smokes",
+     "lights were cut by some sheep and dogs ran to the saws to walk stores",
+     "wood with the cool giant ran to a giant giant"
+    ],
+    "counts only": []
+   }
+  },
+  "second_sentence, negation, coordination, relative_clause, with_phrase, agentless_passive, second_purpose, purpose_without_motion": {
+   "operations": {
+    "counts": 2518,
+    "parse K": 4077
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 0,
+   "other reason": 10452,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [],
+    "other reason": [
+     "a axe and old smokes walked big big smokes",
+     "milk followed the sheep and a cut gray axis ran to the milk",
+     "wood with the cool giant ran to a giant giant"
+    ],
+    "counts only": []
+   }
+  },
+  "second_sentence, negation, coordination, relative_clause, with_phrase, agentless_passive, second_purpose, purpose_without_motion, too_many_adjectives": {
+   "operations": {
+    "counts": 1245,
+    "parse K": 2804
+   },
+   "lost": 0,
+   "reading missing": 0,
+   "cut list hidden": 0,
+   "newly complete": 6,
+   "other reason": 12375,
+   "counts only": 0,
+   "examples": {
+    "lost": [],
+    "reading missing": [],
+    "cut list hidden": [],
+    "newly complete": [
+     "a light saw cut light giant axes",
+     "the giant cut light cut cut light cats",
+     "the light light cut giant cut milk"
+    ],
+    "other reason": [
+     "a axe and old smokes walked big big smokes",
+     "lights went to grey giant wood and some cool giant cats walked to saws",
+     "wood with the cool giant ran to a giant giant"
+    ],
+    "counts only": []
+   }
+  }
+ },
+ "full": {
+  "operations": {
+   "counts": 3811,
+   "parse K": 5370
+  },
+  "answered": 8980
+ }
+}
