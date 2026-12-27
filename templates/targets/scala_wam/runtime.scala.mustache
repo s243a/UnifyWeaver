@@ -1642,6 +1642,44 @@ object WamRuntime {
           val (copied, _) = copyTerm(s, s.regs(1), Map.empty)
           if (unify(s, s.regs(2), copied)) s.pc += 1 else backtrack(s)
 
+        // functor(T, N, A): take T apart if it is bound, otherwise build
+        // it from N and A.
+        case "functor/3" =>
+          val ok = deref(s.bindings, s.regs(1)) match {
+            case Struct(f, n, _) =>
+              unify(s, s.regs(2), Atom(f)) && unify(s, s.regs(3), IntTerm(n))
+            case Ref(_) =>
+              (deref(s.bindings, s.regs(2)), deref(s.bindings, s.regs(3))) match {
+                case (Atom(f), IntTerm(n)) if n > 0 =>
+                  unify(s, s.regs(1), Struct(f, n, Array.fill[WamTerm](n)(freshVar(s))))
+                case (Ref(_), _) | (Struct(_, _, _), _) => false
+                case (atomic, IntTerm(0)) => unify(s, s.regs(1), atomic)
+                case _ => false
+              }
+            case atomic =>
+              unify(s, s.regs(2), atomic) && unify(s, s.regs(3), IntTerm(0))
+          }
+          if (ok) s.pc += 1 else backtrack(s)
+
+        // T =.. [N | Args]: take T apart if it is bound, otherwise build it
+        // from the list, which must be closed.
+        case "=../2" =>
+          val ok = deref(s.bindings, s.regs(1)) match {
+            case Struct(f, _, args) =>
+              unify(s, s.regs(2), seqToList(program, Atom(f) +: args.toSeq))
+            case Ref(_) =>
+              listToSeq(s, program, s.regs(2)) match {
+                case Some(Seq(Ref(_))) | Some(Seq(Struct(_, _, _))) => false
+                case Some(Seq(atomic)) => unify(s, s.regs(1), atomic)
+                case Some(Atom(f) +: args) =>
+                  unify(s, s.regs(1), Struct(f, args.length, args.toArray))
+                case _ => false
+              }
+            case atomic =>
+              unify(s, s.regs(2), seqToList(program, Seq(atomic)))
+          }
+          if (ok) s.pc += 1 else backtrack(s)
+
         // append(A, B, C):
         //   * concat-mode (A, B both ground): build C and unify
         //   * split-mode  (C ground, at least one of A/B unbound):

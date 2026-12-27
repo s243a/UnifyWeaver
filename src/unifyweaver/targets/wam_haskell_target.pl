@@ -3102,7 +3102,7 @@ step !_ctx s (BuiltinCall "functor/3" _) =
       in case (nArg, aArg) of
         (Just nameVal, Just (Integer arity)) | arity >= 0 ->
           let mBuilt = if arity == 0
-                then Just (nameVal, wsVarCounter s)
+                then if isAtomicTerm nameVal then Just (nameVal, wsVarCounter s) else Nothing
                 else case nameVal of
                   Atom fname ->
                     let c0 = wsVarCounter s
@@ -3282,9 +3282,10 @@ step !_ctx s (BuiltinCall "=../2" _) =
         Just (VList items) ->
           let mBuilt = case items of
                 [] -> Nothing
-                [x] -> Just x
-                (Atom fname : rest) -> Just (Str fname rest)
-                _ -> Nothing
+                (x : rest) -> case derefVar (wsBindings s) x of
+                  Atom fname | not (null rest) -> Just (Str fname rest)
+                  name | null rest && isAtomicTerm name -> Just name
+                  _ -> Nothing
           in case mBuilt of
             Nothing -> Nothing
             Just built -> Just (s
@@ -3327,6 +3328,14 @@ step !_ctx s (BuiltinCall "copy_term/2" _) =
 
 -- Fallback for unhandled instructions
 step _ _ _ = Nothing
+
+-- | An atom or a number: what a term without arguments can be.
+isAtomicTerm :: Value -> Bool
+isAtomicTerm (Atom _) = True
+isAtomicTerm (Integer _) = True
+isAtomicTerm (Float _) = True
+isAtomicTerm (VList []) = True
+isAtomicTerm _ = False
 
 -- | Lax succ helper: X>=0 -> Y=X+1; Y>0 -> X=Y-1; else fail.
 succLax :: WamState -> Maybe WamState

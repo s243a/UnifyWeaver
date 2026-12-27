@@ -735,11 +735,11 @@ ct_xfail(r, bagof_result, wrong([find, find_first, find_next, set, set_next, cou
 ct_xfail(r_functions, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, hat])).
 % make_term. haskell: a structure is stored as g/1 and the atom as g, so a term
 % that =../2 or functor/3 builds is not the one in the source, nor is the name
-% that they take from one. scala: has neither builtin, so they fail. wat: =../2
-% and functor/3 write their result over what is there and never compare it.
-ct_xfail(haskell, make_term, wrong([univ, functor, make, make_share, make_functor, take, take_functor])).
-ct_xfail(scala, make_term, wrong([univ, functor, make, make_share, make_atom, make_functor, take, take_functor])).
-ct_xfail(wat, make_term, wrong([univ, univ_name, univ_arity, functor_name, make, make_share, make_functor, take, take_name, take_functor, take_functor_arity])).
+% that they take from one. And the list that =../2 makes does not unify with one
+% in the source (later_take, number, list_term).
+ct_xfail(haskell, make_term, wrong([univ, functor, make, make_share, make_functor, take, take_functor,
+    round_functor, later_arg, later_term, later_call, later_take, later_functor, next_clause, next_name,
+    number, list_term, alias, alias_call])).
 % No bagof/3 and setof/3: the shared compiler says so.
 ct_xfail(Target, Program, build_error(unsupported_aggregate(bagof/3))) :-
     member(Target, [python, haskell, fsharp, fsharp_functions, wat]),

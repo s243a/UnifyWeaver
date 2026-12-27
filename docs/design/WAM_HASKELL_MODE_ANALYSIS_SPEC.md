@@ -189,6 +189,9 @@ Two paths:
   every argument variable becomes `unknown` after the call.
 - **Variables inside an argument**, as in `c(f(T))`: a call can bind
   them too. `bound` stays, anything else becomes `unknown`.
+- **Aliases**: after a goal that may bind a variable which occurs before the
+  goal, no variable is `unbound`: it can be the same variable, or be part of
+  what that one is bound to. Only `var/1` proves it again.
 
 #### 2.3.8 Control constructs
 

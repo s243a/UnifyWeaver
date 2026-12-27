@@ -6556,6 +6556,7 @@ WamRuntime$call_builtin <- function(program, state, pred, arity) {
         rest <- elems[-1]
         if (length(rest) == 0L) {
           # arity 0: bind T to head (atom or number).
+          if (is.null(head$tag) || !(head$tag %in% c("atom", "int", "float"))) return(FALSE)
           return(WamRuntime$unify(state, raw_t, head))
         }
         if (is.null(head$tag) || head$tag != "atom") return(FALSE)
@@ -6594,6 +6595,7 @@ WamRuntime$call_builtin <- function(program, state, pred, arity) {
       n <- arity_v$val
       if (n == 0L) {
         # arity 0: T must be the atom/number itself.
+        if (is.null(name_v$tag) || !(name_v$tag %in% c("atom", "int", "float"))) return(FALSE)
         return(WamRuntime$unify(state, raw_t, name_v))
       }
       if (n < 0L) return(FALSE)

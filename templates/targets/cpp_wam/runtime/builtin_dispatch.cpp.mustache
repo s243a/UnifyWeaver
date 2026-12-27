@@ -1759,6 +1759,8 @@ bool WamState::builtin(const std::string& op, std::int64_t /*arity*/) {
         if (!(cur && cur->tag == Value::Tag::Atom && cur->s == "[]")) return false;
         if (items.empty()) return false;
         if (items.size() == 1) {
+            // T is the element itself, an atom or a number.
+            if (items[0]->is_unbound() || items[0]->tag == Value::Tag::Compound) return false;
             bind_cell(t, *items[0]);
             pc += 1; return true;
         }

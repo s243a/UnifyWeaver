@@ -31,7 +31,17 @@ Haskell and F# have it:
   `g(1) =.. [N, _], N == g` failed, and so did `T =.. [g, 1], T = g(1)`.
 - C had no `=../2`.
 - C++: `T =.. [g, X, X]` copied the variables of the list, so binding `X`
-  afterwards did not reach `T`.
+  afterwards did not reach `T`. And after `T = U`, a clause head that builds a
+  term in `U` left `T` with that term without its arguments.
+- Scala had neither builtin. With the instruction gone from their code, its
+  programs would have compiled and failed, so it has both now.
+- WAT wrote the result of both over what was there and never compared it. It
+  also used the hash of `g` for the functor of `g(1)`, which is the hash of
+  `g/1`; one is computed from the other now.
+- `_ =.. [_]`, `_ =.. [g(1)]`, `functor(_, _, 0)` and `functor(_, g(1), 0)` are
+  errors in SWI-Prolog. Some of Go, JavaScript, Python, R, C++, Elixir, F# and
+  Haskell took the variable or the term for an answer; they fail now.
+- On C an open list in `=../2` is reported under the name of `=../2`.
 
 The code of the 249 other predicates of the conformance fixtures is the same as
 before, with the options of Haskell and with none.
@@ -45,14 +55,24 @@ variable inside an argument is unknown now after any goal that may bind it: a
 call, with or without modes, `arg/3`, `functor/3`, `=../2`, `copy_term/2`,
 `bagof/3`, `setof/3` and `f(T) = f(X)`. What was bound stays bound.
 
+Two variables can also be the same one. After `T = U, var(T), U = g(1)`, or in
+`p(T, U) :- var(T), U = g(1)` called as `p(X, X)`, `T` is bound. The analysis
+does not track that. So a goal that may bind a variable which was there before
+the goal leaves no variable known to be unbound, and `=../2` is a builtin call
+again. `N = g`, `Y is X + 1` or `arg(1, X, A)` with a new `N`, `Y` or `A` bind
+nothing else and keep it.
+
 ## Checks
 
-- Conformance program `make_term`, 15 queries, all of them in CI, on 14 target
-  and mode pairs: right on Rust, Go, Python, JavaScript, C, C++, Elixir, and both
-  modes of R and F#.
+- Conformance program `make_term`, 40 queries, all of them in CI, on 14 target
+  and mode pairs: right on all but Haskell. They cover terms taken apart and
+  built again, `[g, X, X]`, variables bound before and after on either side, a
+  bound result that does not fit, the next clause of the caller, numbers,
+  lists, aliases, and input that SWI-Prolog raises an error for.
 - `tests/test_wam_target.pl`: which of 20 clauses may have the instruction, with
   the option and without. `tests/core/test_binding_state_analysis.pl`: the state
-  after 18 goals.
+  after 18 goals, and before the last goal of 18 clauses with and without a
+  shared variable.
 
 ## Left as they are
 
@@ -60,12 +80,10 @@ call, with or without modes, `arg/3`, `functor/3`, `=../2`, `copy_term/2`,
   `=../2` and `functor/3` build is not the term in the source, and the name they
   take from a term is not the atom, with or without the instruction. The same
   names are used to look up the goal of `\+/1` and the recovery of `catch/3`.
-- **Scala** has neither builtin.
-- **WAT**: both builtins write their result over what is there and never
-  compare.
-- The analysis does not know that two variables can be the same one:
-  `X = Y, var(Y), X = f(1)` leaves `Y` unbound. It also takes the copy of an
-  unbound variable, and a variable inside a term in the head, for bound.
+- The errors of SWI-Prolog are failures on most targets.
+- `arg/3` on WAT copies an unbound argument and compares terms by address.
+- The analysis takes a variable inside a term in the head for bound.
+- The name of a list is `.` on Rust, F# and Haskell, and `[|]` in SWI-Prolog.
 - `\+ member(X, L)` has instructions of its own (`not_member_list` and others)
   that are no longer emitted, since `\+` is compiled in line. Their three tests
   in `tests/core` fail on main as well.

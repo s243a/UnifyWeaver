@@ -6580,7 +6580,9 @@ typedef struct {
     WamValue value;
 } WamAppendItem;
 
+// op and op_arity name the builtin in the error for a list that is not closed.
 static bool wam_collect_append_list(WamState *state, WamValue list,
+                                     const char *op, int op_arity,
                                      WamAppendItem **items_out, int *count_out) {
     WamValue *cell = wam_deref_ptr(state, &list);
     if (wam_sort_is_nil(cell)) {
@@ -6589,7 +6591,7 @@ static bool wam_collect_append_list(WamState *state, WamValue list,
         return true;
     }
     if (val_is_unbound(*cell) || wam_cons_head_addr(state, cell) < 0) {
-        wam_set_unsupported_builtin(state, "append/3", 3);
+        wam_set_unsupported_builtin(state, op, op_arity);
         return false;
     }
 
@@ -6605,18 +6607,18 @@ static bool wam_collect_append_list(WamState *state, WamValue list,
         if (!wam_sort_cons_head(state, cell, &head_addr)) {
             if (wam_sort_is_nil(cell)) break;
             free(items);
-            wam_set_unsupported_builtin(state, "append/3", 3);
+            wam_set_unsupported_builtin(state, op, op_arity);
             return false;
         }
         if (count >= WAM_SORT_MAX_ITEMS) {
             free(items);
-            wam_set_unsupported_builtin(state, "append/3", 3);
+            wam_set_unsupported_builtin(state, op, op_arity);
             return false;
         }
         if (count >= cap) {
             if (cap > WAM_SORT_MAX_ITEMS / 2) {
                 free(items);
-                wam_set_unsupported_builtin(state, "append/3", 3);
+                wam_set_unsupported_builtin(state, op, op_arity);
                 return false;
             }
             int new_cap = cap * 2;
@@ -6647,7 +6649,7 @@ static bool wam_collect_append_list(WamState *state, WamValue list,
             }
             if (slow == fast) {
                 free(items);
-                wam_set_unsupported_builtin(state, "append/3", 3);
+                wam_set_unsupported_builtin(state, op, op_arity);
                 return false;
             }
         }
@@ -6731,7 +6733,7 @@ static bool wam_execute_univ(WamState *state) {
         return built && wam_unify(state, &state->A[1], &result);
     }
 
-    if (!wam_collect_append_list(state, state->A[1], &items, &count)) return false;
+    if (!wam_collect_append_list(state, state->A[1], "=../2", 2, &items, &count)) return false;
     bool ok = count > 0;
     if (ok) {
         name = *wam_deref_ptr(state, &items[0].value);
@@ -6753,7 +6755,7 @@ static bool wam_execute_univ(WamState *state) {
 static bool wam_execute_append(WamState *state) {
     WamAppendItem *items = NULL;
     int count = 0;
-    if (!wam_collect_append_list(state, state->A[0], &items, &count)) {
+    if (!wam_collect_append_list(state, state->A[0], "append/3", 3, &items, &count)) {
         return false;
     }
 

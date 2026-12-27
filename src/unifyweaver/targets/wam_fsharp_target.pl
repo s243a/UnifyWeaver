@@ -2325,7 +2325,10 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
             match nArg, aArg with
             | Some nameVal, Some (Integer arity) when arity >= 0 ->
                 let mBuilt =
-                    if arity = 0 then Some (nameVal, s.WsVarCounter)
+                    if arity = 0 then
+                        match nameVal with
+                        | Atom _ | Integer _ | Float _ | VList [] -> Some (nameVal, s.WsVarCounter)
+                        | _ -> None
                     else match nameVal with
                          | Atom fname ->
                              let c0    = s.WsVarCounter
@@ -2431,10 +2434,12 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
             | Some items ->
                 let mBuilt =
                     match items with
-                    | []                   -> None
-                    | [x]                  -> Some x
-                    | (Atom fname) :: rest -> Some (Str (fname, rest))
-                    | _                    -> None
+                    | []        -> None
+                    | x :: rest ->
+                        match derefVar s.WsBindings x, rest with
+                        | (Atom _ | Integer _ | Float _ | VList []) as name, [] -> Some name
+                        | Atom fname, _ :: _ -> Some (Str (fname, rest))
+                        | _ -> None
                 match mBuilt with
                 | None       -> None
                 | Some built ->
