@@ -104,7 +104,7 @@
 % ATOM INTERNING TABLE (compile-time)
 % ============================================================================
 % Built during WAM → Haskell compilation. Maps atom strings to integer IDs.
-% Well-known atoms are pre-assigned: true=0, fail=1, []=2, .=3, ""=4.
+% Well-known atoms are pre-assigned: true=0, fail=1, []=2, [|]=3, ""=4.
 
 :- dynamic atom_intern_id/2.    % atom_intern_id(String, IntId)
 :- dynamic atom_intern_next/1.  % atom_intern_next(NextId)
@@ -116,7 +116,7 @@ init_atom_intern_table :-
     assertz(atom_intern_id("true", 0)),
     assertz(atom_intern_id("fail", 1)),
     assertz(atom_intern_id("[]", 2)),
-    assertz(atom_intern_id(".", 3)),
+    assertz(atom_intern_id("[|]", 3)),
     assertz(atom_intern_id("", 4)),
     % Reserve ISO error atoms (5-15). IDs MUST match the atomXxx constants
     % in WamTypes.hs (atomError=5 .. atomUnknown=15).
@@ -153,24 +153,33 @@ intern_atom(AtomStr, Id) :-
         assertz(atom_intern_next(Next1))
     ).
 
-%% intern_struct_functor(+FunctorStr, -Id) is det.
-%  Intern a get_structure/put_structure functor, normalising the list
-%  cons functor to atomDot (".", id 3). The WAM stream names a cons cell
-%  "[|]/2" (occasionally "./2"), while get_list/put_list use atomDot —
-%  so a put_structure cons (Str "[|]/2") and a put_list cons (VList /
-%  Str atomDot) end up with different functor ids and never match or
-%  unify. Folding every cons spelling onto atomDot gives lists ONE
-%  representation. Accepts either the bare functor ("[|]", ".") or the
-%  name/arity form ("[|]/2", "./2").
-intern_struct_functor(FunctorStr, Id) :-
-    (   is_cons_functor(FunctorStr)
-    ->  intern_atom(".", Id)
-    ;   intern_atom(FunctorStr, Id)
-    ).
+%% intern_struct_functor(+FunctorStr, -Id, -Arity) is det.
+%  Intern the name in a get_structure/put_structure operand `Name/Arity`
+%  and give its arity. A structure is stored under its bare name, so the
+%  name in a term and the atom of that name are one id: functor/3 and
+%  =../2 take a name from a term and build a term from an atom. The arity
+%  is the number of arguments of the Str.
+%
+%  The list constructor `[|]` is atomDot (id 3), which get_list and put_list
+%  use too, so lists have one name.
+intern_struct_functor(FunctorStr, Id, Arity) :-
+    split_functor_arity(FunctorStr, Name, Arity),
+    intern_atom(Name, Id).
 
-is_cons_functor(F) :-
-    ( atom(F) -> atom_string(F, S) ; F = S ),
-    memberchk(S, ["[|]", "[|]/2", ".", "./2"]).
+%% split_functor_arity(+FunctorStr, -Name, -Arity) is det.
+%  Split `Name/Arity` at its last slash: the name of `///2` is `//`. An
+%  operand without an arity has arity 0.
+split_functor_arity(FunctorStr, Name, Arity) :-
+    atom_string(FunctorStr, Str),
+    (   sub_string(Str, Before, 1, After, "/"),
+        sub_string(Str, _, After, 0, ArityStr),
+        \+ sub_string(ArityStr, _, _, _, "/"),
+        catch(number_string(Arity, ArityStr), _, fail),
+        integer(Arity)
+    ->  sub_string(Str, 0, Before, _, Name)
+    ;   Name = Str,
+        Arity = 0
+    ).
 
 %% emit_atom_table_haskell(-Code) is det.
 %  Emits the compile-time atom table as Haskell code.
@@ -1841,8 +1850,9 @@ forkParBranches !ctx !s _strategy !elsePC =
   let branchPCs = enumerateParBranches ctx (wsPC s) elsePC
       branchResults = parMap rdeepseq (runBranchForFork ctx s) branchPCs
       -- An accumulator has the last answer first: so has each branch, and
-      -- the last branch comes first.
-      allValues = concat (reverse branchResults)
+      -- the last branch comes first. The branches are waited for in the
+      -- order of the clauses, so of two exceptions the first one is raised.
+      allValues = foldr seq (concat (reverse branchResults)) branchResults
       -- Combine into the current state''s accumulator before
       -- finalizing. finalizeAggregate''s applyAggregation folds
       -- these per the aggregate''s afType (which matches the
@@ -2140,9 +2150,8 @@ intMapFactSource im = FactSource
 -- | Bind an output register to a value WITHOUT advancing PC.
 -- Used by term-inspection builtins that need to bind multiple
 -- output positions in sequence before a single PC advance at the
--- end of the case. If the register is already bound to an equal
--- value, succeeds without side-effects; if it''s bound to an
--- unequal value, fails. Otherwise binds and trails.
+-- end of the case. A register that is already bound is unified with
+-- the value: it may hold variables, or the same list in cons cells.
 bindOutput :: Int -> Value -> WamState -> Maybe WamState
 bindOutput reg val s = case derefVar (wsBindings s) <$> IM.lookup reg (wsRegs s) of
   Just (Unbound vid) -> Just (s
@@ -2151,8 +2160,21 @@ bindOutput reg val s = case derefVar (wsBindings s) <$> IM.lookup reg (wsRegs s)
     , wsTrail = TrailEntry vid (IM.lookup vid (wsBindings s)) : wsTrail s
     , wsTrailLen = wsTrailLen s + 1
     })
-  Just existing | existing == val -> Just s
-  _ -> Nothing
+  Just existing -> unifyTerms existing val s
+  Nothing -> Nothing
+
+-- | The items of a proper list, in either spelling: a VList, or cons
+-- cells that end in []. Nothing for a partial list, for another term, and
+-- for a list whose tail is the list itself: it meets a variable twice.
+properList :: IM.IntMap Value -> Value -> Maybe [Value]
+properList bindings = go IS.empty
+  where
+    go _ (VList items) = Just items
+    go _ (Atom n) | n == atomNil = Just []
+    go seen (Str f [h, t]) | f == atomDot = (h :) <$> go seen t
+    go seen (Unbound vid) | not (IS.member vid seen) =
+      IM.lookup vid bindings >>= go (IS.insert vid seen)
+    go _ _ = Nothing
 
 -- | copy_term/2 walker: recursively copies a Value, mapping each
 -- distinct source variable id to exactly one fresh destination
@@ -2757,8 +2779,10 @@ step !ctx s (BuiltinCall "\\\\+/1" _) =
   let goal = IM.lookup 1 (wsRegs s) >>= derefHeap (wsHeap s)
       tbl = wcInternTable ctx
   in case goal of
-    -- Fast path: \\+ member(X, L) — check functor name via reverse lookup
-    Just (Str fnId [needle, haystack]) | "member" `isPrefixOf` lookupAtom tbl fnId ->
+    -- Fast path: \\+ member(X, L), unless the program has its own member/2
+    Just (Str fnId [needle, haystack])
+      | lookupAtom tbl fnId == "member"
+      , not (Map.member "member/2" (wcLabels ctx)) ->
       let n = derefVar (wsBindings s) needle
           h = derefVar (wsBindings s) haystack
           found = case h of
@@ -3277,9 +3301,9 @@ step !_ctx s (BuiltinCall "=../2" _) =
   in case t of
     Just (Unbound vid) ->
       -- Compose mode: read proper list from A2.
-      let l = derefVar (wsBindings s) <$> IM.lookup 2 (wsRegs s)
+      let l = IM.lookup 2 (wsRegs s) >>= properList (wsBindings s)
       in case l of
-        Just (VList items) ->
+        Just items ->
           let mBuilt = case items of
                 [] -> Nothing
                 (x : rest) -> case derefVar (wsBindings s) x of
@@ -5663,18 +5687,6 @@ isoMetaBuiltinArity pred = case pred of
 
 -- | Evaluate arithmetic expression. InternTable needed for reverse
 -- lookup of atom strings (numeric atom parsing, operator names).
--- Strip a trailing "/<arity>" from a functor name (e.g. "+/2" -> "+",
--- "mod/2" -> "mod"). Must NOT use takeWhile (/= ''/''): operators that
--- contain ''/'' themselves -- "//" (interns as "///2") and "/" ("//2") --
--- would be truncated to "", making integer div and float div evaluate to
--- Nothing and silently failing the whole `is/2` goal.
-bareArithOp :: String -> String
-bareArithOp name =
-  case break (== ''/'') (reverse name) of
-    (revArity, ''/'' : revHead)
-      | not (null revArity) && all (`elem` "0123456789") revArity -> reverse revHead
-    _ -> name
-
 evalArith :: InternTable -> IM.IntMap Value -> Value -> Maybe Double
 evalArith _ _ (Integer n) = Just (fromIntegral n)
 evalArith _ _ (Float f) = Just f
@@ -5683,16 +5695,14 @@ evalArith tbl _ (Atom aid) = case reads (lookupAtom tbl aid) of
   _ -> Nothing
 evalArith tbl bindings (Str opId [a]) = do
   va <- evalArith tbl bindings (derefVar bindings a)
-  let bareOp = bareArithOp (lookupAtom tbl opId)
-  case bareOp of
+  case lookupAtom tbl opId of
     "-" -> Just (negate va)
     "abs" -> Just (abs va)
     _ -> Nothing
 evalArith tbl bindings (Str opId [a, b]) = do
   va <- evalArith tbl bindings (derefVar bindings a)
   vb <- evalArith tbl bindings (derefVar bindings b)
-  let bareOp = bareArithOp (lookupAtom tbl opId)
-  case bareOp of
+  case lookupAtom tbl opId of
     "+" -> Just (va + vb)
     "-" -> Just (va - vb)
     "*" -> Just (va * vb)
@@ -6103,7 +6113,7 @@ atomTrue, atomFail, atomNil, atomDot, atomEmpty :: Int
 atomTrue  = 0
 atomFail  = 1
 atomNil   = 2   -- "[]"
-atomDot   = 3   -- "."
+atomDot   = 3   -- "[|]", the list constructor
 atomEmpty = 4   -- ""
 
 atomError, atomInstantiationError, atomTypeError, atomDomainError :: Int
@@ -7242,9 +7252,8 @@ wam_instr_to_haskell(["put_value", Xn, Ai], Hs) :-
     format(string(Hs), 'PutValue ~w ~w', [XnI, AiI]).
 wam_instr_to_haskell(["put_structure", FN, Ai], Hs) :-
     clean_comma(FN, CFN), clean_comma(Ai, CAi),
-    parse_functor_arity(CFN, Arity),
     reg_name_to_int(CAi, AiI),
-    intern_struct_functor(CFN, FnId),
+    intern_struct_functor(CFN, FnId, Arity),
     format(string(Hs), 'PutStructure ~w ~w ~w', [FnId, AiI, Arity]).
 wam_instr_to_haskell(["put_structure_dyn", NameReg, ArityReg, TargetReg], Hs) :-
     clean_comma(NameReg, CN), clean_comma(ArityReg, CA), clean_comma(TargetReg, CT),
@@ -7366,9 +7375,8 @@ wam_instr_to_haskell(["end_aggregate", ValReg], Hs) :-
     format(string(Hs), 'EndAggregate ~w', [VI]).
 wam_instr_to_haskell(["get_structure", FN, Ai], Hs) :-
     clean_comma(FN, CFN), clean_comma(Ai, CAi),
-    parse_functor_arity(CFN, Arity),
     reg_name_to_int(CAi, AiI),
-    intern_struct_functor(CFN, FnId),
+    intern_struct_functor(CFN, FnId, Arity),
     format(string(Hs), 'GetStructure ~w ~w ~w', [FnId, AiI, Arity]).
 wam_instr_to_haskell(["get_list", Ai], Hs) :-
     clean_comma(Ai, CAi), reg_name_to_int(CAi, AiI),
@@ -7403,18 +7411,6 @@ wam_instr_to_haskell(["trust", _], 'BuiltinCall "fail/0" 0').
 % silently.
 wam_instr_to_haskell(Parts, _) :-
     throw(error(unsupported_instruction_tokens(Parts), wam_instr_to_haskell/2)).
-
-%% parse_functor_arity(+FunctorString, -Arity)
-%  Extract the arity from "name/N" format. Defaults to 0 if no slash.
-parse_functor_arity(FN, Arity) :-
-    atom_string(FNA, FN),
-    (   sub_atom(FNA, Before, 1, _, '/'),
-        After is Before + 1,
-        sub_atom(FNA, After, _, 0, ArityStr),
-        atom_number(ArityStr, Arity)
-    ->  true
-    ;   Arity = 0
-    ).
 
 %% wam_value_to_haskell(+WamVal, -HaskellExpr)
 %  Converts a WAM constant to a Haskell Value constructor.

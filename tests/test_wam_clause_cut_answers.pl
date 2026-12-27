@@ -361,7 +361,6 @@ known_wrong_forks(haskell, fk_call, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_extra, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_catch, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_exists, ["0 []", "forks 0"]).
-known_wrong_forks(haskell, fk_throw, ["forks 0"]).
 % elixir, both wrappers: a predicate that the catch/3 goal calls directly forks
 % there too, and then the query has no answer (2026-12-27).
 known_wrong_forks(Options, fk_caught_left, ["forks 1"]) :- is_list(Options).

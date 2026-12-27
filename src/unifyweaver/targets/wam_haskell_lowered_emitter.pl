@@ -913,13 +913,9 @@ emit_one(get_value(XnStr, AiStr), _PC, SV, SVout, I, _FP) :-
 % ---- GetStructure F Ai — delegate to step ----
 emit_one(get_structure(FnStr, AiStr), PC, SV, SVout, I, _FP) :-
     reg_to_int(AiStr, Ai),
-    % Intern the FULL functor string (e.g. "+/2"), matching the interpreter
-    % codegen (wam_haskell_target's get_structure/put_structure rules). The
-    % lowered and interpreted paths share one runtime intern table, so a bare
-    % "+" here would get a different id than the table's "+/2" and evalArith /
-    % unification would look up the wrong name.
-    parse_functor(FnStr, _FuncName, Arity),
-    wam_haskell_target:intern_struct_functor(FnStr, FnId),
+    % The same name as in the interpreter's instructions: the two paths
+    % share one runtime intern table.
+    wam_haskell_target:intern_struct_functor(FnStr, FnId, Arity),
     fresh_sv(SV, SVout),
     format("~w~w <- step ctx (~w { wsPC = ~w }) (GetStructure ~w ~w ~w)~n",
            [I, SVout, SV, PC, FnId, Ai, Arity]).
@@ -995,10 +991,7 @@ emit_one(put_constant(CStr, AiStr), _, SV, SVout, I, _FP) :-
 % Directly sets wsBuilder, matching step's PutStructure semantics.
 emit_one(put_structure(FnStr, AiStr), _PC, SV, SVout, I, _FP) :-
     reg_to_int(AiStr, Ai),
-    % Intern the FULL functor string (see get_structure above) so the
-    % builder's functor id matches the shared runtime intern table.
-    parse_functor(FnStr, _FuncName, Arity),
-    wam_haskell_target:intern_struct_functor(FnStr, FnId),
+    wam_haskell_target:intern_struct_functor(FnStr, FnId, Arity),
     fresh_sv(SV, SVout),
     format("~wlet ~w = ~w { wsBuilder = BuildStruct ~w ~w ~w [] }~n",
            [I, SVout, SV, FnId, Ai, Arity]).
@@ -1015,9 +1008,10 @@ emit_one(put_list(AiStr), _PC, SV, SVout, I, _FP) :-
 emit_one(set_variable(XnStr), _PC, SV, SVout, I, _FP) :-
     reg_to_int(XnStr, Xn),
     fresh_sv(SV, SVout),
-    format("~w~w <- let vid_ = wsVarCounter ~w~n", [I, SVout, SV]),
-    format("~w           var_ = Unbound vid_~n", [I]),
-    format("~w           sv_ = putReg ~w var_ (~w { wsVarCounter = wsVarCounter ~w + 1 })~n",
+    % Braces: the column of the layout would depend on the length of SVout.
+    format("~w~w <- let { vid_ = wsVarCounter ~w~n", [I, SVout, SV]),
+    format("~w           ; var_ = Unbound vid_~n", [I]),
+    format("~w           ; sv_ = putReg ~w var_ (~w { wsVarCounter = wsVarCounter ~w + 1 }) }~n",
            [I, Xn, SV, SV]),
     format("~w       in addToBuilder var_ sv_~n", [I]).
 
@@ -1264,16 +1258,6 @@ reg_to_int(Reg, Int) :-
     atom_number(NA, Num),
     ( B == 'A' -> Int = Num ; B == 'X' -> Int is Num + 100
     ; B == 'Y' -> Int is Num + 200 ; Int = 0 ).
-
-parse_functor(FnStr, Name, Arity) :-
-    atom_string(FA, FnStr),
-    (   sub_atom(FA, B, 1, _, '/')
-    ->  sub_atom(FA, 0, B, _, Name),
-        B1 is B + 1,
-        sub_atom(FA, B1, _, 0, AS),
-        atom_number(AS, Arity)
-    ;   Name = FA, Arity = 0
-    ).
 
 %% escape_dq(+Str, -Escaped)
 %  Escape backslashes and double quotes for Haskell string literals.
