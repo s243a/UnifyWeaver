@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (s243a)
 """python3 -m pytest prototypes/other_party (the tests on sentences need spaCy, WordNet at $WNDB and SWI-Prolog)."""
+import importlib.util
 import json
 import os
 import shutil
@@ -11,6 +12,8 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import names  # noqa: E402
+
+encoder = pytest.mark.skipif(not (importlib.util.find_spec('numpy') and importlib.util.find_spec('spacy')), reason='needs numpy and spaCy')
 
 
 @pytest.mark.parametrize('title, text, noun', [
@@ -146,7 +149,7 @@ def test_the_report_prints_with_a_class_missing(monkeypatch, capsys, lifts, says
 
 
 def pool(tmp_path, change=lambda rows, texts: None):
-    fresh = pytest.importorskip('fresh', reason='needs numpy and spaCy', exc_type=ImportError)
+    import fresh
     texts = [{'id': f's{i}', 'text': f'text {i}'} for i in range(70)]
     rows = [{**row(('clause', 'clause'), 'right', (int(i < 5), 0)), 'sentence': f's{i}'} for i in range(70)]
     change(rows, texts)
@@ -158,12 +161,14 @@ def pool(tmp_path, change=lambda rows, texts: None):
     return json.load(open(tmp_path / 'selection.json'))
 
 
+@encoder
 def test_the_draw_records_the_whole_pool(tmp_path):
     got = pool(tmp_path)
     assert set(got['lifts'].values()) == {'by'} and got['pairs']['c00'] == {'pool': 70, 'one direction': 5, 'both directions': 0, 'drawn': 5}
     assert len(got['others']) == 60 and len(got['sha256 of every old answer in the pool']) == 64
 
 
+@encoder
 @pytest.mark.parametrize('change', [
     lambda rows, texts: rows.append(rows[0]), lambda rows, texts: texts.append(texts[0]), lambda rows, texts: rows.pop(),
     lambda rows, texts: rows[0].update(relation='hire'), lambda rows, texts: rows[0].update(old=[1])])
@@ -202,8 +207,9 @@ def test_nothing_is_counted_on_missing_doubled_or_changed_rows(tmp_path, monkeyp
         result.load('x.json')
 
 
+@encoder
 def test_no_action_of_an_earlier_test():
-    fresh = pytest.importorskip('fresh', reason='needs numpy and spaCy', exc_type=ImportError)
+    import fresh
     assert not set(fresh.NEW) & set(fresh.OLD_NAMES) and {p['relation'] for p in json.load(open(f'{HERE}/pairs.json'))} <= set(fresh.NEW)
     for f in ('who_did_what/practice.json', 'who_did_what/test.json', 'noun_rules/pairs.json'):
         assert not {p['relation'] for p in json.load(open(f'{HERE}/../{f}'))} & set(fresh.NEW)
