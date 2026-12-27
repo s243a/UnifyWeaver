@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Side effects under `findall/3` keep their order on the Elixir WAM
+  target.** With `findall(X, (p(X), write(X)), L)`, or a `write/1` in a
+  predicate that a clause of `p/1` calls, the text came out in the order in
+  which the parallel clauses got there, and a `call/1` or `catch/3` after
+  `p(X)` could end the query with an error. The check that decides what may run
+  in parallel only looked at the goals of the clause itself. It now looks into
+  if-then-else, negation, the goals that a builtin is given and the predicates
+  that are called, and it knows more builtins with side effects. A goal that is
+  only known at run time counts as unknown. A call also runs its clauses in
+  order when a side effect comes after it. The other targets that use the check
+  (Haskell, C# and Go) get the same answers from it.
 - **A cut after a call under an aggregate works on the Haskell WAM target.**
   With `h(Y) :- q(Y), !.`, `findall(Y, h(Y), L)` gave every answer of `q/1`,
   and counts and sums took them all. A call now runs its clauses in order

@@ -107,6 +107,100 @@ test(pred_no_clauses_unknown) :-
     analyze_predicate_purity(does_not_exist_xyz/3, Cert),
     Cert = purity_cert(unknown, _, _, _).
 
+% One clause that nobody knows does not hide behind a pure one.
+test(pred_one_unknown_clause,
+     [setup(( assertz((user:half_known(1) :- true)), assertz((user:half_known(G) :- call(G))) )),
+      cleanup(retractall(user:half_known(_)))]) :-
+    analyze_predicate_purity(half_known/1, purity_cert(unknown, _, _, _)).
+
+% ----------------------------------------------------------------------------
+% What a goal runs: control constructs, meta-calls, helpers
+% ----------------------------------------------------------------------------
+
+user:pe_say(X) :- write(X).
+user:pe_twice(X) :- user:pe_say(X), user:pe_say(X).
+user:pe_down(0).
+user:pe_down(N) :- N > 0, M is N - 1, user:pe_down(M).
+user:pe_even(0).
+user:pe_even(N) :- N > 0, M is N - 1, user:pe_odd(M).
+user:pe_odd(N) :- N > 0, M is N - 1, ( user:pe_even(M) -> true ; nl, fail ).
+user:pe_run(G) :- call(G).
+user:pe_trusted(X) :- write(X).
+:- dynamic user:pe_loaded_later/1.
+:- dynamic clause_body_analysis:order_independent/1.
+clause_body_analysis:order_independent(user:pe_trusted/1).
+pe_other:helper(X) :- pe_other:inner(X).
+pe_other:inner(X) :- assertz(X).
+pe_other:calm(X) :- X > 1.
+
+verdict(Goal, Verdict) :-
+    analyze_goal_purity(Goal, purity_cert(Verdict0, _, _, _)),
+    ( Verdict0 = impure(Reasons) -> Verdict = Reasons ; Verdict = Verdict0 ).
+
+goal_verdict(( write(a), true ), [io_ops]).
+goal_verdict(( X > 1 -> write(X) ; true ), [io_ops]).
+goal_verdict(( X > 1 -> true ; write(X) ), [io_ops]).
+goal_verdict(( ( X > 1, nl ) -> true ; fail ), [io_ops]).
+goal_verdict(( X > 1 *-> write(X) ; true ), [io_ops]).
+goal_verdict(( X = 1 ; X = 2, nl ), [io_ops]).
+goal_verdict(\+ write(a), [io_ops]).
+goal_verdict(once(nl), [io_ops]).
+goal_verdict(ignore(assertz(a)), [database_mods]).
+goal_verdict(forall(member(X, [1]), print(X)), [io_ops]).
+goal_verdict(findall(X, ( member(X, [1]), print(X) ), _), [io_ops]).
+goal_verdict(bagof(X, Y^( member(X-Y, []), print(Y) ), _), [io_ops]).
+goal_verdict(aggregate_all(count, nl, _), [io_ops]).
+goal_verdict(catch(true, _, nl), [io_ops]).
+goal_verdict(call(write, 1), [io_ops]).
+goal_verdict(call(user:write, 1), [io_ops]).
+goal_verdict(maplist(print, [1]), [io_ops]).
+goal_verdict(maplist([X]>>( X > 1, print(X) ), [1]), [io_ops]).
+goal_verdict(foldl([X, A, B]>>( B is A + X, nl ), [1], 0, _), [io_ops]).
+goal_verdict(phrase(( [a], { nl } ), _), [io_ops]).
+goal_verdict(( nl ; assertz(a) ), [database_mods, io_ops]).
+goal_verdict(( nl, call(_) ), [io_ops]).
+goal_verdict(format(user_error, "a", []), [io_ops]).
+goal_verdict(format(_, "a", []), [io_ops]).
+goal_verdict(halt, [system_ops]).
+goal_verdict(pe_say(1), [io_ops]).
+goal_verdict(pe_twice(1), [io_ops]).
+goal_verdict(pe_even(4), [io_ops]).
+goal_verdict(maplist(pe_say, [1]), [io_ops]).
+goal_verdict(pe_other:helper(a), [database_mods]).
+goal_verdict(maplist(pe_other:helper, [a]), [database_mods]).
+goal_verdict(call(_), unknown).
+goal_verdict(call(_, 1), unknown).
+goal_verdict(maplist(_, [1]), unknown).
+goal_verdict(pe_run(true), unknown).
+goal_verdict(( pe_down(2), 7 ), unknown).
+goal_verdict(( X > 1 -> pe_down(X) ; \+ pe_down(3) ), pure).
+goal_verdict(findall(X, pe_down(X), _), pure).
+goal_verdict(maplist([X]>>pe_down(X), [1]), pure).
+goal_verdict(setof(X, Y^member(X-Y, []), _), pure).
+goal_verdict(format(atom(_), "a", []), pure).
+goal_verdict(pe_other:calm(2), pure).
+goal_verdict(pe_loaded_later(_), pure).
+goal_verdict(pe_nowhere(_), pure).
+goal_verdict(pe_trusted(1), pure).
+
+test(what_a_goal_runs, [forall(goal_verdict(Goal, Want))]) :-
+    once(verdict(Goal, Got)),
+    assertion(Got == Want).
+% The same for a clause that has the goal, and for a predicate with one more.
+test(what_a_clause_runs, [forall(goal_verdict(Goal, Want))]) :-
+    once(analyze_clause_purity(p-( true, Goal ), purity_cert(V, _, _, _))),
+    ( V = impure(Got) -> true ; Got = V ),
+    assertion(Got == Want).
+test(helpers_of_a_predicate_in_its_module) :-
+    analyze_predicate_purity(pe_other:helper/1, purity_cert(impure([database_mods]), _, _, _)),
+    analyze_predicate_purity(pe_other:calm/1, purity_cert(pure, _, _, _)).
+test(may_have_effect, [forall(member(PI, [write/1, nl/0, (\+)/1, call/1, catch/3, findall/3, pe_say/1,
+                                          pe_other:helper/1, pe_run/1, format/3]))]) :-
+    once(may_have_effect(PI)).
+test(has_no_effect, [forall(member(PI, [(is)/2, (!)/0, append/3, pe_down/1, pe_other:calm/1,
+                                        pe_nowhere/1]))]) :-
+    \+ may_have_effect(PI).
+
 % ----------------------------------------------------------------------------
 % Convenience predicates
 % ----------------------------------------------------------------------------

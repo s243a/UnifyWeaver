@@ -224,11 +224,15 @@ Requires runtime support — new predicates in
 - `WamRuntime.aggregate_frame_on_top?(state)` — that frame is the newest
   choice point. A call inside a condition, or after a goal that left
   alternatives, runs in order.
-- `WamRuntime.cut_ahead?(state)` — a clause between the call and the
-  aggregate still has a `!` to run, which drops what the call has left. The
-  emitter notes this in the env frame before each call of a predicate with a
-  `!`. Such a call runs in order. Haskell has no notes: `forkKeepsAnswers`
-  reads the code at the return addresses between the call and the aggregate.
+- `WamRuntime.order_ahead?(state)` — a clause between the call and the
+  aggregate still has a `!` to run, which drops what the call has left, or a
+  side effect, which happens once per answer and in their order. The emitter
+  notes this in the env frame before each call of a predicate with one of them.
+  Such a call runs in order. A goal that is only known at run time counts as a
+  side effect. Haskell has no notes: `forkKeepsAnswers` reads the code at the
+  return addresses between the call and the aggregate. It looks for a `!` only,
+  because the Haskell runtime has no builtin with a side effect. The first one
+  that it gets has to be looked for there too.
 - `WamRuntime.run_branches(branches, branch_state)` — runs each branch in a
   task of its own and returns their solutions in clause order. A branch ends
   by giving `{:branch_exhausted, solutions}`, with an empty list when its

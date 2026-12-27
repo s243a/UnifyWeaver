@@ -67,7 +67,8 @@ the **evidence** (for `pure`).
 **For `impure`:**
 - `io_ops` — `write`, `read`, `format`, `get_char`, etc.
 - `database_mods` — `assert*`, `retract*`.
-- `global_state` — `nb_setval`, `b_setval`.
+- `global_state` — `nb_setval`, `b_setval`, `setarg`, `random`, etc.
+- `system_ops` — `halt`, `shell`, `delete_file`, `setenv`, etc.
 - `cuts_escape` — `!` whose barrier is outside the predicate.
 - `calls_impure_pred(Pred/Arity)` — transitive call to an impure predicate.
 - `unknown_builtin(Name/Arity)` — builtin not in any whitelist/blacklist.
@@ -326,11 +327,13 @@ target policy, not a certificate concern.
 ## 9. Open questions
 
 1. **How do we handle `meta_predicate/1`?** E.g., `findall/3` is
-   pure iff its Goal argument is pure. Current blacklists don't handle
-   this. Options: (a) special-case meta-calls in the analyzer; (b) punt
-   to `unknown` and require user annotation; (c) introduce a
-   "contingent purity" verdict. MVP picks (b); (c) is a future
-   refinement.
+   pure iff its Goal argument is pure. *Answered:* the blacklist analyzer
+   follows what a goal runs (`goal_effects/2`): control constructs, the goals
+   and closures that a builtin or list predicate takes (from its
+   `meta_predicate` declaration, or a table for the libraries), and the clauses
+   of the predicates that are called, across modules. A goal that is only known
+   at run time is `unknown`. A predicate without clauses at compile time, such
+   as one whose facts are loaded later, has no effect.
 
 2. **Caching policy for `analyze_predicate_purity`.** Memoize forever?
    Invalidate on `assertz`? MVP: memoize per-module-load, invalidate

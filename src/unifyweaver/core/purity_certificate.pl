@@ -49,6 +49,7 @@
     purity_confidence/2,              % +PredIndicator, -Confidence
     cut_prunes_clauses/1,             % +PredIndicator
     clauses_keep_order/2,             % +TargetName, +PredIndicator
+    may_have_effect/1,                % +PredIndicator
 
     % Multi-producer resolution
     merge_certificates/2,             % +CertList, -Merged
@@ -195,22 +196,41 @@ analyze_predicate_purity(PredIndicator, Cert) :-
     Cert = Cert0.
 analyze_predicate_purity(_, purity_cert(unknown, inferred, 0.0, [no_producer_matched])).
 
+%% may_have_effect(+PredIndicator) is semidet.
+%  A call of the predicate or builtin, with arguments that nobody knows here,
+%  may read or write something outside its arguments. A goal that takes a goal,
+%  such as call/1 or \+, may run anything.
+may_have_effect(PredIndicator) :-
+    (   PredIndicator = Module:Pred/Arity
+    ->  true
+    ;   PredIndicator = Pred/Arity, Module = user
+    ),
+    functor(Goal, Pred, Arity),
+    \+ analyze_goal_purity(Module:Goal, purity_cert(pure, _, _, _)).
+
 %% analyze_clause_purity(+Head-Body, -Cert)
 %  Certify a single clause. Body-level — walks goals, aggregates
 %  verdicts. Used internally by clause_walk_analyzer.
 analyze_clause_purity(Head-Body, Cert) :-
     normalize_body_goals(Body, Goals),
     maplist(analyze_goal_purity, Goals, GoalCerts),
-    % If any goal is impure, clause is impure.
-    ( memberchk(purity_cert(impure(_), _, _, _), GoalCerts)
-    -> aggregate_impure_reasons(GoalCerts, Reasons),
-       Cert = purity_cert(impure(Reasons), analyzed(clause_walk), 0.9, Reasons)
-    ; memberchk(purity_cert(unknown, _, _, _), GoalCerts)
-    -> collect_unknown_reasons(GoalCerts, Reasons),
-       Cert = purity_cert(unknown, analyzed(clause_walk), 0.5, Reasons)
-    ; Cert = purity_cert(pure, analyzed(clause_walk), 0.9, [blacklist_clean])
-    ),
+    all_of_certs(GoalCerts, Cert),
     _ = Head. % suppress unused-var warning; Head kept for future extensions
+
+%% all_of_certs(+Certs, -Cert)
+%  The verdict on something that runs all of what Certs are about: the goals of
+%  a clause, the clauses of a predicate. One impure part makes it impure, and
+%  one that nobody knows makes it unknown. merge_certificates/2 is for several
+%  opinions on the same thing.
+all_of_certs(Certs, Cert) :-
+    (   memberchk(purity_cert(impure(_), _, _, _), Certs)
+    ->  aggregate_impure_reasons(Certs, Reasons),
+        Cert = purity_cert(impure(Reasons), analyzed(clause_walk), 0.9, Reasons)
+    ;   memberchk(purity_cert(unknown, _, _, _), Certs)
+    ->  collect_unknown_reasons(Certs, Reasons),
+        Cert = purity_cert(unknown, analyzed(clause_walk), 0.5, Reasons)
+    ;   Cert = purity_cert(pure, analyzed(clause_walk), 0.9, [blacklist_clean])
+    ).
 
 % ----- first_matching_cert -----
 first_matching_cert([producer_spec(_Name, _Pri, Analyzer)|Rest], Subject, Kind, Cert) :-
@@ -401,7 +421,9 @@ user_annotation_analyzer(Module:Pred/Arity, predicate, Cert) :-
                           [declared_by_user, order_independent])
     ; Cert = purity_cert(unknown, inferred, 0.0, [no_annotation])
     ).
-user_annotation_analyzer(Goal, goal, Cert) :-
+user_annotation_analyzer(Goal0, goal, Cert) :-
+    callable(Goal0),
+    strip_module(Goal0, _, Goal),
     callable(Goal),
     !,
     functor(Goal, F, A),
@@ -429,15 +451,19 @@ has_parallel_safe(F/A) :-
 % ============================================================================
 
 %% blacklist_analyzer(+Subject, +Kind, -Cert)
-%  Decides purity by checking for known-impure builtins. Matches the
-%  existing clause_body_analysis:is_impure_builtin/1 catalogue.
+%  Decides purity by looking for known-impure builtins, in the goal itself and
+%  in everything that it runs: see goal_effects/2.
 blacklist_analyzer(Goal, goal, Cert) :-
     callable(Goal),
     !,
-    ( impurity_class(Goal, ReasonAtom)
-    -> Cert = purity_cert(impure([ReasonAtom]), analyzed(blacklist), 0.95,
-                          [ReasonAtom])
-    ; Cert = purity_cert(pure, analyzed(blacklist), 0.9, [blacklist_clean])
+    goal_effects(Goal, Effects),
+    findall(R, member(impure(R), Effects), Impure),
+    findall(R, member(unknown(R), Effects), Unknown),
+    (   Impure = [_|_]
+    ->  Cert = purity_cert(impure(Impure), analyzed(blacklist), 0.95, Impure)
+    ;   Unknown = [_|_]
+    ->  Cert = purity_cert(unknown, analyzed(blacklist), 0.3, Unknown)
+    ;   Cert = purity_cert(pure, analyzed(blacklist), 0.9, [blacklist_clean])
     ).
 blacklist_analyzer(Pred/Arity, predicate, Cert) :-
     nonvar(Pred), integer(Arity),
@@ -447,44 +473,221 @@ blacklist_analyzer(Module:Pred/Arity, predicate, Cert) :-
     nonvar(Module),
     !,
     functor(Head, Pred, Arity),
-    findall(Head-Body,
+    findall(Head-(Module:Body),
             catch(clause(Module:Head, Body), _, fail),
             Clauses),
     ( Clauses == []
     -> Cert = purity_cert(unknown, analyzed(blacklist), 0.3,
                           [no_clauses_found])
     ;  maplist(analyze_clause_purity, Clauses, ClauseCerts),
-       merge_certificates(ClauseCerts, Cert)
+       all_of_certs(ClauseCerts, Cert)
     ).
 blacklist_analyzer(_, _, purity_cert(unknown, inferred, 0.0, [unsupported_subject])).
 
+%% goal_effects(+Goal, -Effects)
+%  Effects is the sorted list of what running Goal may do besides binding its
+%  variables: impure(Reason) for a builtin of the catalogue below, unknown(Why)
+%  where nobody can tell. Follows
+%    - both sides of the control constructs, conditions and \+ included,
+%    - the goals and closures that a builtin or a list predicate is given,
+%    - the clauses of every predicate that is called, through any number of
+%      calls and in the module where they are.
+%  A goal or closure that is only known at run time is unknown. A predicate
+%  without clauses here, such as one whose facts are loaded later, has no
+%  effect. A predicate that the user declared parallel or order independent,
+%  and a goal declared parallel_safe, is what the user says.
+goal_effects(Goal, Effects) :-
+    effects_walk([user:Goal], [], Effects0, []),
+    sort(Effects0, Effects).
+
+% effects_walk(+Todo, +Seen, -Effects, ?Tail): Todo has Module:Goal, Seen the
+% predicates whose clauses have been taken.
+effects_walk([], _, Es, Es).
+effects_walk([Module:Goal | Todo], Seen, Es0, Es) :-
+    (   ( var(Goal) ; var(Module) )
+    ->  Es0 = [unknown(goal_known_at_run_time) | Es1],
+        effects_walk(Todo, Seen, Es1, Es)
+    ;   \+ callable(Goal)
+    ->  Es0 = [unknown(not_a_goal) | Es1],
+        effects_walk(Todo, Seen, Es1, Es)
+    ;   Goal = Module1:Goal1
+    ->  effects_walk([Module1:Goal1 | Todo], Seen, Es0, Es)
+    ;   functor(Goal, F, A),
+        ( has_parallel_safe(F/A) ; has_annotation(Module:F/A, parallel) )
+    ->  effects_walk(Todo, Seen, Es0, Es)
+    ;   impurity_class(Goal, domain_specific)
+    ->  Es0 = [impure(domain_specific) | Es1],
+        effects_walk(Todo, Seen, Es1, Es)
+    ;   clauses_of_goal(Module, Goal, Indicator, Bodies)
+    ->  (   memberchk(Indicator, Seen)
+        ->  effects_walk(Todo, Seen, Es0, Es)
+        ;   append(Bodies, Todo, Todo1),
+            effects_walk(Todo1, [Indicator | Seen], Es0, Es)
+        )
+    ;   impurity_class(Goal, Reason)
+    ->  Es0 = [impure(Reason) | Es1],
+        effects_walk(Todo, Seen, Es1, Es)
+    ;   findall(Module:G, goal_runs(Goal, G), Subs),
+        append(Subs, Todo, Todo1),
+        effects_walk(Todo1, Seen, Es0, Es)
+    ).
+
+%% clauses_of_goal(+Module, +Goal, -Indicator, -Bodies) is semidet.
+%  The predicate that Goal calls from Module has clauses of the program.
+%  Fails for the ones of the system and of a library, and for one that is not
+%  defined; nothing is loaded for the question.
+clauses_of_goal(Module, Goal, Home:F/A, Bodies) :-
+    functor(Goal, F, A),
+    catch(current_predicate(Module:F/A), _, fail),
+    functor(Head, F, A),
+    (   predicate_property(Module:Head, imported_from(Home))
+    ->  \+ ( module_property(Home, class(Class)), memberchk(Class, [system, library]) )
+    ;   Home = Module
+    ),
+    (   predicate_property(Home:Head, number_of_rules(0))
+    ->  Bodies = []
+    ;   findall(Home:Body, ( catch(clause(Home:Head, Body), _, fail), Body \== true ), Bodies)
+    ).
+
+%% goal_runs(+Goal, -SubGoal) is nondet.
+%  Goal, a builtin or library predicate, may run SubGoal. SubGoal is unbound
+%  when it is only known at run time.
+goal_runs(_^Goal, Goal) :- !.
+goal_runs(Goal, SubGoal) :-
+    goal_arguments(Goal, Spec),
+    arg(I, Spec, Mode),
+    arg(I, Goal, Arg),
+    (   integer(Mode) -> closure_goal(Arg, Mode, SubGoal)
+    ;   Mode == (^) -> closure_goal(Arg, 0, SubGoal0), without_witnesses(SubGoal0, SubGoal)
+    ;   Mode == (//) -> dcg_goal(Arg, SubGoal)
+    ).
+
+goal_arguments(Goal, Spec) :-
+    functor(Goal, F, A),
+    (   library_meta(F, A, Spec) -> true
+    ;   predicate_property(system:Goal, meta_predicate(Spec))
+    ).
+
+library_meta(F, A, Spec) :-
+    memberchk(F, [maplist, foldl, concurrent_maplist]), A >= 2, !,
+    N is A - 1,
+    functor(Spec, F, A), arg(1, Spec, N).
+library_meta(include, 3, include(1, ?, ?)).
+library_meta(exclude, 3, exclude(1, ?, ?)).
+library_meta(partition, 4, partition(1, ?, ?, ?)).
+library_meta(partition, 6, partition(2, ?, ?, ?, ?, ?)).
+library_meta(convlist, 3, convlist(2, ?, ?)).
+library_meta(predsort, 3, predsort(3, ?, ?)).
+library_meta(aggregate_all, 3, aggregate_all(?, 0, ?)).
+library_meta(aggregate_all, 4, aggregate_all(?, ?, 0, ?)).
+library_meta(aggregate, 3, aggregate(?, ^, ?)).
+library_meta(aggregate, 4, aggregate(?, ?, ^, ?)).
+library_meta(call_with_time_limit, 2, call_with_time_limit(?, 0)).
+library_meta(limit, 2, limit(?, 0)).
+library_meta(offset, 2, offset(?, 0)).
+library_meta(order_by, 2, order_by(?, 0)).
+library_meta(distinct, 1, distinct(0)).
+library_meta(distinct, 2, distinct(?, 0)).
+library_meta(call_nth, 2, call_nth(0, ?)).
+
+without_witnesses(Goal, Goal) :- var(Goal), !.
+without_witnesses(_^Goal0, Goal) :- !, without_witnesses(Goal0, Goal).
+without_witnesses(Goal, Goal).
+
+%% closure_goal(+Closure, +N, -Goal)
+%  Goal is what call/N+1 runs for Closure and N more arguments.
+closure_goal(Closure, _, Closure) :- var(Closure), !.
+closure_goal(Module:Closure, N, Module:Goal) :- !, closure_goal(Closure, N, Goal).
+closure_goal(Closure, 0, Closure) :- \+ Closure = (_>>_), !.
+closure_goal(_/Closure, N, Goal) :- nonvar(Closure), Closure = (_>>_), !,
+    closure_goal(Closure, N, Goal).
+closure_goal(Params>>Body, N, Goal) :- !,
+    (   is_list(Params), length(Params, Taken), Taken < N -> More is N - Taken
+    ;   More = 0
+    ),
+    closure_goal(Body, More, Goal).
+closure_goal(Closure, N, Goal) :-
+    callable(Closure),
+    Closure =.. [F | Args0],
+    length(Extra, N),
+    append(Args0, Extra, Args),
+    Goal =.. [F | Args].
+
+dcg_goal(Body, Goal) :-
+    (   nonvar(Body),
+        catch(dcg_translate_rule((x --> Body), (_ :- Goal0)), _, fail)
+    ->  Goal = Goal0
+    ;   true
+    ).
+
 %% impurity_class(?Goal, ?Reason)
-%  Catalog of impure builtins with their reason atoms. Mirrors
-%  clause_body_analysis:is_impure_builtin/1 but adds reason tags
-%  (io_ops, database_mods, global_state, domain_specific) so consumers
-%  know *why* a predicate is impure, not just *that* it is.
-% I/O Impure
-impurity_class(write(_), io_ops).
-impurity_class(nl, io_ops).
-impurity_class(format(_,_), io_ops).
-impurity_class(read(_), io_ops).
-impurity_class(read_term(_,_), io_ops).
-impurity_class(get_char(_), io_ops).
-impurity_class(get_code(_), io_ops).
-impurity_class(peek_char(_), io_ops).
-impurity_class(peek_code(_), io_ops).
-% Database Impure
-impurity_class(assert(_), database_mods).
-impurity_class(asserta(_), database_mods).
-impurity_class(assertz(_), database_mods).
-impurity_class(retract(_), database_mods).
-impurity_class(retractall(_), database_mods).
-% Global Variable Impure
-impurity_class(nb_setval(_,_), global_state).
-impurity_class(b_setval(_,_), global_state).
-% Target-specific / Domain-specific
-impurity_class(send_message(_,_), domain_specific).
-impurity_class(succ_or_zero(_,_), domain_specific).
+%  Catalog of impure builtins with their reason atoms (io_ops, database_mods,
+%  global_state, system_ops, domain_specific), so consumers know *why* a
+%  predicate is impure, not just *that* it is. What only reads the database, a
+%  global variable, a file or a clock is not here: it does nothing that another
+%  goal could see.
+impurity_class(Goal, Reason) :-
+    callable(Goal), !,
+    functor(Goal, F, A),
+    once(impure_builtin(F/A, Reason)),
+    \+ writes_to_term(Goal).
+impurity_class(Goal, Reason) :-
+    impure_builtin(F/A, Reason),
+    functor(Goal, F, A).
+
+% format/3 to a term of the program and not to a stream.
+writes_to_term(format(Sink, _, _)) :-
+    nonvar(Sink),
+    memberchk(Sink, [atom(_), string(_), codes(_), codes(_, _), chars(_)]).
+
+impure_builtin(PI, Reason) :-
+    impure_builtins(Reason, PIs),
+    member(PI, PIs).
+
+impure_builtins(io_ops, [
+    write/1, write/2, writeln/1, writeln/2, print/1, print/2, writeq/1, writeq/2,
+    write_canonical/1, write_canonical/2, write_term/2, write_term/3, display/1,
+    display/2, portray_clause/1, portray_clause/2, portray_clause/3, listing/0,
+    listing/1, listing/2, print_message/2, print_message_lines/3, message_to_codes/3,
+    nl/0, nl/1, tab/1, tab/2, put_char/1, put_char/2, put_code/1, put_code/2,
+    put_byte/1, put_byte/2, put/1, put/2, format/1, format/2, format/3,
+    ttyflush/0, flush_output/0, flush_output/1, time/1,
+    read/1, read/2, read_term/1, read_term/2, read_term/3, read_clause/3,
+    get_char/1, get_char/2, get_code/1, get_code/2, get_byte/1, get_byte/2,
+    get0/1, get0/2, get/1, get/2, get_single_char/1, skip/1, skip/2,
+    peek_char/1, peek_char/2, peek_code/1, peek_code/2, peek_byte/1, peek_byte/2,
+    peek_string/3, read_pending_codes/3, read_pending_chars/3, prompt/2, prompt1/1,
+    read_line_to_string/2, read_line_to_codes/2, read_line_to_codes/3,
+    read_stream_to_codes/2, read_string/3, read_string/5, copy_stream_data/2,
+    copy_stream_data/3, at_end_of_stream/0, at_end_of_stream/1,
+    open/3, open/4, close/1, close/2, see/1, seen/0, tell/1, append/1, told/0,
+    set_input/1, set_output/1, set_stream/2, set_stream_position/2, seek/4,
+    set_end_of_stream/1,
+    % names of the WAM targets
+    write_to_stream/2, nl_to_stream/1, stream_open/2, read_line/2, stream_close/1 ]).
+impure_builtins(database_mods, [
+    assert/1, assert/2, asserta/1, asserta/2, assertz/1, assertz/2, retract/1,
+    retractall/1, abolish/1, abolish/2, erase/1, recorda/2, recorda/3, recordz/2,
+    recordz/3, (dynamic)/1, (dynamic)/2, consult/1, ensure_loaded/1, load_files/2,
+    make/0, abolish_all_tables/0 ]).
+impure_builtins(global_state, [
+    nb_setval/2, b_setval/2, nb_setarg/3, nb_linkarg/3, nb_linkval/2, setarg/3,
+    flag/3, gensym/2, reset_gensym/0, reset_gensym/1, set_prolog_flag/2,
+    create_prolog_flag/3, op/3, set_random/1, random/1, random/3, random_between/3,
+    random_member/2, random_select/3, random_permutation/2, randseq/3, randset/3,
+    thread_send_message/2, thread_get_message/1, thread_get_message/2,
+    thread_create/2, thread_create/3, thread_create/4, thread_join/1, thread_join/2,
+    mutex_lock/1, mutex_unlock/1 ]).
+impure_builtins(system_ops, [
+    halt/0, halt/1, shell/0, shell/1, shell/2, process_create/3, setenv/2,
+    unsetenv/1, chdir/1, cd/1, working_directory/2, delete_file/1, rename_file/2,
+    make_directory/1, make_directory_path/1, delete_directory/1, tmp_file/2,
+    tmp_file_stream/3, sleep/1,
+    % names of the WAM targets
+    chmod/2, chown/3, truncate/2, symlink/2, link/2, mkfifo/2, umask/2, copy_file/2,
+    write_atom_to_file/2, append_atom_to_file/2, system_to_atom/2, atom_to_system/2,
+    kill/2, nice/1, setpriority/1, setrlimit/2 ]).
+impure_builtins(domain_specific, [ send_message/2, succ_or_zero/2 ]).
 
 % ============================================================================
 % PRODUCER 3: KERNEL REGISTRY (P3)
@@ -559,8 +762,9 @@ kernel_analyzer(_, _, purity_cert(unknown, inferred, 0.0,
 %  decide. Consumers that specifically want whitelist semantics
 %  should use is_whitelist_pure_goal/1 or call whitelist_analyzer/3
 %  directly rather than relying on the chained analyze_goal_purity/2.
-whitelist_analyzer(Goal, goal, Cert) :-
-    callable(Goal),
+whitelist_analyzer(Goal0, goal, Cert) :-
+    callable(Goal0),
+    strip_module(Goal0, _, Goal),
     !,
     ( is_whitelist_pure_goal(Goal)
     -> Cert = purity_cert(pure, analyzed(whitelist), 0.9,
@@ -673,19 +877,20 @@ strip_body_modules(\+ A, \+ SA) :-
 strip_body_modules(Goal, Goal).
 
 %% normalize_body_goals(+Body, -Goals)
-%  Flatten a clause body conjunction into a list of goals.
-%  Duplicates clause_body_analysis:normalize_goals/2 to avoid a
-%  circular dependency (clause_body_analysis becomes a caller of this
-%  module, not the other way round).
-normalize_body_goals(true, []) :- !.
-normalize_body_goals((Left, Right), Goals) :-
-    !,
-    normalize_body_goals(Left, L),
-    normalize_body_goals(Right, R),
-    append(L, R, Goals).
-normalize_body_goals(_Module:Goal, Goals) :- !,
-    normalize_body_goals(Goal, Goals).
-normalize_body_goals(Goal, [Goal]).
+%  Flatten a clause body conjunction into a list of goals. A goal of a module
+%  other than user keeps its qualifier: the helpers that it calls are there.
+normalize_body_goals(Body, Goals) :-
+    body_goals(Body, user, Goals, []).
+
+body_goals(Goal, Module, [Module:Goal | Gs], Gs) :- var(Goal), !.
+body_goals(true, _, Gs, Gs) :- !.
+body_goals((Left, Right), Module, Gs0, Gs) :- !,
+    body_goals(Left, Module, Gs0, Gs1),
+    body_goals(Right, Module, Gs1, Gs).
+body_goals(Module:Goal, _, Gs0, Gs) :- atom(Module), !,
+    body_goals(Goal, Module, Gs0, Gs).
+body_goals(Goal, user, [Goal | Gs], Gs) :- !.
+body_goals(Goal, Module, [Module:Goal | Gs], Gs).
 
 aggregate_impure_reasons(Certs, Reasons) :-
     findall(R,

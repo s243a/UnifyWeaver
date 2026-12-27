@@ -9,7 +9,7 @@
 % Usage: swipl -g run_tests -t halt tests/test_wam_clause_cut_scope.pl
 
 :- use_module(library(plunit)).
-:- use_module('../src/unifyweaver/core/purity_certificate', [cut_prunes_clauses/1]).
+:- use_module('../src/unifyweaver/core/purity_certificate', [cut_prunes_clauses/1, may_have_effect/1]).
 :- use_module('../src/unifyweaver/targets/wam_target', [compile_predicate_to_wam/3]).
 :- use_module('../src/unifyweaver/targets/wam_elixir_utils', [elixir_scope_cuts/4]).
 :- use_module('../src/unifyweaver/targets/wam_elixir_lowered_emitter', [tier2_purity_eligible/3, lower_predicate_to_elixir/4]).
@@ -87,6 +87,34 @@ user:ccs_inner(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), ! ), L).
 user:ccs_outer(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), Y \= a ), L), !.
 user:ccs_nocut(X, Y) :- ccs_plain3(X), ccs_plain3(Y), X = Y.
 % Goals that are only known at run time.
+% Side effects: in an arm, in a predicate that the clause calls, in a goal.
+user:cse_say(X) :- write(X).
+user:cse_goal(X, write(X)).
+user:cse_arm(X) :- ( ccs_plain(X) -> write(X) ; true ).
+user:cse_arm(b).
+user:cse_arm(c).
+user:cse_said(a) :- cse_say(a).
+user:cse_said(b).
+user:cse_said(c).
+user:cse_nested(X) :- findall(Y, ( ccs_plain(Y), nl ), X).
+user:cse_nested(b).
+user:cse_nested(c).
+user:cse_meta(X) :- cse_goal(X, G), call(G).
+user:cse_meta(b).
+user:cse_meta(c).
+user:cse_seq(X, Y) :- ccs_plain3(X), write(X), ccs_plain3(Y), X = Y.
+user:cse_tail(X) :- ccs_plain3(X), cse_say(X).
+user:cse_else(X, Y) :- ( X > 1 -> ccs_plain3(Y) ; write(X), Y = b ).
+user:cse_either(X) :- ( ccs_plain3(X), X = b ; nl, X = c ).
+user:cse_before(X) :- cse_say(x), ccs_plain3(X), X = b.
+user:cse_inner(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), nl ), L).
+user:cse_outer(L) :- findall(Y, ( ccs_plain3(Y), Y = b ), L), nl.
+user:cse_not(X) :- ccs_plain3(X), \+ ( write(X), fail ).
+user:cse_unknown(X, G) :- ccs_plain3(X), call(G), ccs_plain3(X), X = a.
+user:cse_pure(X, Y) :- ccs_plain3(X), \+ X = a, ccs_plain3(Y), X = Y.
+user:cse_declared(X) :- ccs_plain3(X), write(X).
+clause_body_analysis:order_independent(user:cse_declared/1).
+
 :- dynamic user:ccs_goal/2, user:ccs_meta1/1, user:ccs_meta2/1, user:ccs_meta3/1, user:ccs_meta4/1.
 user:ccs_goal(Y, ccs_plain3(Y)).
 user:ccs_meta1(Y) :- ccs_goal(Y, G), call(G), !.
@@ -116,7 +144,7 @@ forks(PI, Opts, N) :-
 cuts_ahead(PI, Opts, Notes) :-
     wam(PI, Opts, Text),
     once(lower_predicate_to_elixir(PI, Text, [module_name('M'), intra_query_parallel(false) | Opts], Code)),
-    Call = "note_cut_ahead(state, ",
+    Call = "note_order_ahead(state, ",
     findall(Note,
             ( sub_string(Code, B, L, _, Call), At is B + L,
               sub_string(Code, At, 4, _, Arg),
@@ -214,7 +242,61 @@ test(cut_ahead_needs_a_frame_after_a_switch,
     assertion(Code == none).
 test(cut_ahead_with_a_frame_after_a_switch) :-
     switch_only("switch_on_constant a:L_x", "    allocate\n", Code),
-    assertion(count(Code, "note_cut_ahead(state, true)", 1)).
+    assertion(count(Code, "note_order_ahead(state, true)", 1)).
+
+% --- side effects --------------------------------------------------------
+
+% A clause with a side effect, wherever it is, keeps the clauses in order.
+test(tier2_refuses_effects, [forall(member(PI, [cse_arm/1, cse_said/1, cse_nested/1, cse_meta/1]))]) :-
+    PI = Name/Arity,
+    \+ tier2_purity_eligible(Name, Arity, _),
+    forks(PI, [ite_use_y_level(true)], 0).
+% After a call, a side effect counts like a `!`. One that comes before the call
+% does not, and neither does one in another arm: a call in the left arm of a
+% disjunction never forks, because of the choice point for the right one.
+test(effect_ahead_of_a_call,
+     [forall(( member(PI-Notes, [ cse_seq/2-[yes, no], cse_tail/1-[yes], cse_else/2-[no],
+                                  cse_either/1-[no], cse_before/1-[no, no], cse_inner/2-[yes, yes],
+                                  cse_outer/1-[no], cse_not/1-[yes], cse_unknown/2-[yes, no, no],
+                                  cse_pure/2-[], cse_declared/1-[] ]),
+               member(Opts, [[], [ite_use_y_level(true)]]) ))]) :-
+    cuts_ahead(PI, Opts, Got),
+    assertion(Got == Notes).
+
+% Every builtin of the WAM targets is in one of two lists: it may do something
+% that another goal can see, or it is one of these. A new one has to go to
+% impure_builtins/2 in purity_certificate.pl or here.
+effect_free([ (!)/0, true/0, fail/0, (=)/2, (=..)/2, (=@=)/2, (\=@=)/2, (@<)/2, (@=<)/2, (@>)/2, (@>=)/2,
+    (is)/2, compare/3, plus/3, functor/3, arg/3, copy_term/2, term_variables/2, unifiable/3,
+    numbervars/3, ground/1, atomic/1, is_list/1, must_be/2, predicate_property/2, between/3,
+    % lists
+    append/3, delete/3, intersection/3, keysort/2, last/2, length/2, list_to_set/2, max_list/2,
+    member/2, memberchk/2, min_list/2, msort/2, nth0/3, nth1/3, numlist/3, pairs_keys/2,
+    pairs_keys_values/3, pairs_values/2, reverse/2, select/3, sort/2, sort/4, subtract/3,
+    sum_list/2, sumlist/2, union/3,
+    % text
+    atom_chars/2, atom_codes/2, atom_concat/3, atom_contains/2, atom_ends_with/2, atom_length/2,
+    atom_number/2, atom_split/3, atom_starts_with/2, atom_string/2, atom_to_term/3,
+    atomic_list_concat/2, atomic_list_concat/3, char_code/2, char_type/2, code_type/2,
+    downcase_atom/2, number_chars/2, number_codes/2, split_string/4, string_chars/2,
+    string_code/3, string_codes/2, string_concat/3, string_length/2, string_to_atom/2,
+    sub_atom/5, term_to_atom/2, upcase_atom/2,
+    % only read: a global variable, the clock, files, the process, the machine
+    b_getval/2, nb_getval/2, cpu_time/1, date_time_stamp/2, format_time/3, get_time/1,
+    monotonic_time/1, stamp_date_time/3, access/2, directory_files/2, exists_directory/1,
+    exists_file/1, file_base_name/2, file_directory_name/2, file_name_extension/3,
+    is_absolute_file_name/1, path_join/3, read_file_to_atom/2, read_link/2, realpath/2,
+    same_file/2, size_file/2, time_file/2, errno/1, strerror/2, getegid/1, getenv/2, geteuid/1,
+    getgid/1, gethostname/1, getlogin/1, getpgrp/1, getpid/1, getppid/1, getpriority/1,
+    getrlimit/2, getuid/1, process_max_rss/1, process_system_time/1, process_user_time/1,
+    uname_machine/1, uname_sysname/1 ]).
+test(every_builtin_is_classified) :-
+    effect_free(Free),
+    findall(F/A, ( clause(wam_target:is_builtin_pred(F, A), true),
+                   \+ may_have_effect(F/A), \+ memberchk(F/A, Free) ), New),
+    assertion(New == []),
+    findall(PI, ( member(PI, Free), may_have_effect(PI) ), Both),
+    assertion(Both == []).
 
 % --- the choice point each Elixir commit names --------------------------
 
