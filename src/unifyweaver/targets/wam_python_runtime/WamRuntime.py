@@ -344,6 +344,11 @@ def _execute_sort_like(state: WamState, dedup: bool) -> bool:
     items = _term_to_list(get_reg(state, 1), state)
     if items is None:
         return False
+    return unify(get_reg(state, 2), _list_from_terms(_sorted_terms(items, dedup, state)), state)
+
+
+def _sorted_terms(items: list, dedup: bool, state: WamState) -> list:
+    """Items in the standard order of terms, without repeats if dedup."""
     sorted_items = sorted(items, key=lambda item: _standard_order_key(item, state))
     if dedup:
         unique: List[Term] = []
@@ -356,7 +361,7 @@ def _execute_sort_like(state: WamState, dedup: bool) -> bool:
                 previous_key = key
                 have_previous = True
         sorted_items = unique
-    return unify(get_reg(state, 2), _list_from_terms(sorted_items), state)
+    return sorted_items
 
 
 def _pair_key(term: 'Term', state: WamState) -> Optional[Tuple]:
@@ -3528,7 +3533,7 @@ def run_wam(code: list, labels: dict, entry: str, state: WamState) -> bool:
             collected = _run_aggregate_body(code, labels, ip, end_pc,
                                              value_reg, state, state.b)
             # Compute aggregate result
-            agg_result = _compute_aggregate(agg_type, collected)
+            agg_result = _compute_aggregate(agg_type, collected, state)
             if agg_result is None:
                 # aggregate of 0 elements fails for sum/min/max, returns [] for collect
                 if agg_type == 'collect':
@@ -4084,7 +4089,7 @@ def _run_aggregate_body(code: list, labels: dict, body_start: int, end_pc: int,
                 continue
             inner_collected = _run_aggregate_body(code, labels, sub_ip, inner_end_pc,
                                                    inner_value_reg, sub, sub.b)
-            inner_result = _compute_aggregate(inner_agg_type, inner_collected)
+            inner_result = _compute_aggregate(inner_agg_type, inner_collected, sub)
             if inner_result is None:
                 if inner_agg_type == 'collect':
                     inner_result = make_atom('[]')
@@ -4126,19 +4131,22 @@ def _run_aggregate_body(code: list, labels: dict, body_start: int, end_pc: int,
     return collected
 
 
-def _compute_aggregate(agg_type: str, values: list):
-    """Compute the aggregate result from a list of collected Term values."""
+def _compute_aggregate(agg_type: str, values: list, state: WamState):
+    """Compute the aggregate result from a list of collected Term values.
+
+    None: the aggregate fails (max and min of nothing, or of a non-number).
+    """
     if agg_type == 'count':
         return Int(len(values))
-    if agg_type == 'collect':
+    if agg_type == 'set':
+        values = _sorted_terms(values, True, state)
+    if agg_type in ('collect', 'bag', 'set'):
         # Build a Prolog list
         result = make_atom('[]')
         for v in reversed(values):
             result = Compound('.', [v, result])
         return result
     if agg_type == 'sum':
-        if not values:
-            return None
         total = 0.0
         for v in values:
             if isinstance(v, Int):

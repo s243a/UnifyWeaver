@@ -270,7 +270,8 @@ r6_clause(bagof_caret,
                findall(L, bagof(X, K^r6q(K, X), L), R),
                findall(L2, setof(X2, K2^r6q(K2, X2), L2), S),
                write([R, S]), nl)).
-r6_expect(bagof_caret, value_differs('', error(existence_error(procedure, bagof/3)))).
+% no free variables, so in line in the findall/3 goal (D164): both engines
+r6_expect(bagof_caret, all3).
 r6_clause(bagof_two_witnesses,
           (r6_bagof_two_witnesses :-
                findall(p(K, T, L), bagof(N, r6r(K, N, T), L), R), write(R), nl)).

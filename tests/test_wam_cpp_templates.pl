@@ -133,7 +133,7 @@ test(main_shim_exact_bytes) :-
 test(runtime_source_exact_bytes, [forall(member(Options,
      [[], [cpp_fact_sources([source(edge/2, lmdb('/tmp/phase3b_lmdb'))])]]))]) :-
     wam_cpp_target:compile_wam_runtime_to_cpp(Options, Runtime),
-    string_length(Runtime, 331074),
+    string_length(Runtime, 331093),
     crypto_data_hash(Runtime, Digest, [algorithm(sha256), encoding(utf8)]),
     % Re-baselined after the D43 CallForeign seek dispatch (dispatch_foreign_call
     % / foreign_try_next + the ForeignNextClause case) was re-applied to the
@@ -163,7 +163,10 @@ test(runtime_source_exact_bytes, [forall(member(Options,
     % Re-baselined AGAIN (PR #4437, arg/3 instruction): runtime
     % 329792->331074. The Arg opcode handler does not depend on the LMDB
     % option, so both runtime variants still share this digest.
-    assertion(Digest == '091519e40c2df85c531c775653e3c341ee0efa4b13d2b0e41387117961bb3355').
+    %
+    % Re-baselined AGAIN (D164, aggregate_all/3 max/1 and min/1 of no answers
+    % fail): runtime 331074->331093. Still option-invariant.
+    assertion(Digest == 'cd67d531aa74b59f5127a72eaa4f23fe45d24b6d2c7e327237480a38a87324d3').
 
 test(program_shell_does_not_rescan_fragments) :-
     cpp_render_template_at_root('templates/targets/cpp_wam', generated_program,

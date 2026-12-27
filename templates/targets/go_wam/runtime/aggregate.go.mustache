@@ -136,7 +136,7 @@ func aggregateResultValue(aggType string, values []Value, count int) (Value, boo
             }
             total += number
         }
-        return &Float{Val: total}, true
+        return aggregateNumber(total, values), true
     case "max":
         if len(values) == 0 {
             return nil, false
@@ -154,7 +154,7 @@ func aggregateResultValue(aggType string, values []Value, count int) (Value, boo
                 best = number
             }
         }
-        return &Float{Val: best}, true
+        return aggregateNumber(best, values), true
     case "min":
         if len(values) == 0 {
             return nil, false
@@ -172,7 +172,7 @@ func aggregateResultValue(aggType string, values []Value, count int) (Value, boo
                 best = number
             }
         }
-        return &Float{Val: best}, true
+        return aggregateNumber(best, values), true
     default:
         return nil, false
     }
@@ -193,6 +193,17 @@ func uniqueAggregateValues(values []Value) []Value {
         }
     }
     return out
+}
+
+// aggregateNumber gives the sum, max or min of values: an integer if all of
+// them are integers, as is/2 gives them.
+func aggregateNumber(number float64, values []Value) Value {
+    for _, value := range values {
+        if _, ok := value.(*Integer); !ok {
+            return &Float{Val: number}
+        }
+    }
+    return &Integer{Val: int64(number)}
 }
 
 func aggregateNumericValue(value Value) (float64, bool) {

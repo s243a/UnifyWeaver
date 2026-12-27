@@ -621,6 +621,11 @@ ct_xfail(fsharp_functions, findall_functor, wrong([ok])).
 % passes) until those backends support between/3.
 ct_skip(elixir, findall_functor).
 ct_skip(wat, findall_functor).
+% wat, elixir: bagof/3 and setof/3 crash (see bagof_term above).
+ct_skip(wat, bagof_term).
+ct_skip(elixir, bagof_term).
+ct_skip(wat, bagof_inner).
+ct_skip(elixir, bagof_inner).
 % haskell: arg/3 into the argument's own variable binds that variable to
 % itself, and the program loops (2026-12-26).
 ct_skip(haskell, arg_self).
@@ -667,9 +672,6 @@ ct_xfail(scala, count_term, wrong([count, none])).
 % be bound afterwards.
 ct_xfail(r, findall_live_new, wrong([all])).
 ct_xfail(r_functions, findall_live_new, wrong([all])).
-% python: sum/1 of no answers fails. go: sum/1 into a bound result fails.
-ct_xfail(python, sum_result, wrong([empty])).
-ct_xfail(go, sum_result, wrong([bound])).
 % rust (both machines): a bound result is compared with ==, not unified, so
 % findall(X, G, [Y, 2]) fails.
 ct_xfail(rust, findall_result, wrong([bound])).
@@ -691,6 +693,29 @@ ct_xfail(elixir, build_answers, wrong([two, after])).
 ct_xfail(elixir, findall_after, wrong([one_true, one_equal, some_true, two])).
 ct_xfail(elixir, findall_nested, wrong([inner_none, inner_some, called])).
 ct_xfail(elixir, findall_term, wrong([one, two, tail, known, struct, template, branch, redo])).
+% agg_inner, agg_expr, bagof_inner (measured 2026-12-27, every query): the same
+% faults as in the clause body. c, scala: every kind of aggregate_all/3 collects
+% a list, or fails. wat: no lists, and one accumulator for nested aggregates.
+ct_xfail(c, agg_inner, wrong([bag, after, count, else_arm, findall_in, forall, in_count, in_findall, max, max_expr, min, not_wrong, once, or_arm, redo, set, sum, sum_expr, term, then_arm, zero])).
+ct_xfail(scala, agg_inner, wrong([max_none, after, count, else_arm, findall_in, forall, in_count, in_findall, max, max_expr, min, not_wrong, once, or_arm, redo, set, sum, sum_expr, term, then_arm, zero])).
+ct_xfail(wat, agg_inner, wrong([bag, findall_in, in_count, in_findall, in_findall_none, not_wrong, set])).
+% elixir: the parallel findall/3 repeats answers.
+ct_xfail(elixir, agg_inner, wrong([findall_in, in_findall])).
+ct_xfail(c, agg_expr, wrong([max, min, outside, plain, sum, sum_none, sum_term])).
+ct_xfail(scala, agg_expr, wrong([max, min, outside, plain, plain_none, sum, sum_none, sum_term])).
+ct_xfail(wat, agg_expr, wrong([plain_none])).
+% c, scala, r: the called bagof/3. python, haskell, fsharp: none. go, rust: in
+% line without groups, or refused by the old engine.
+ct_xfail(c, bagof_inner, wrong([count_in, hat])).
+ct_xfail(scala, bagof_inner, wrong([count_in, hat, set])).
+ct_xfail(python, bagof_inner, wrong([bag, bag_else, count_in, hat, in_findall, set])).
+ct_xfail(haskell, bagof_inner, wrong([bag, bag_else, count_in, hat, in_findall, set])).
+ct_xfail(fsharp, bagof_inner, wrong([bag, bag_else, count_in, hat, in_findall, set])).
+ct_xfail(fsharp_functions, bagof_inner, wrong([bag, bag_else, count_in, hat, in_findall, set])).
+ct_xfail(r, bagof_inner, wrong([count_in, set])).
+ct_xfail(r_functions, bagof_inner, wrong([count_in, set])).
+ct_xfail(go, bagof_inner, wrong([in_findall])).
+ct_xfail(rust, bagof_inner, wrong([in_findall])).
 % bagof_term: no bagof/3 and setof/3 here, so the call fails; on wat and
 % elixir it crashes, which is not a wrong answer. r, r_functions: bagof/3 calls
 % its goal as a term, and a findall/3 in such a goal fails.
@@ -702,8 +727,6 @@ ct_xfail(haskell, bagof_term, wrong([bag, set, hat])).
 ct_xfail(scala, bagof_term, wrong([bag, set, hat])).
 ct_xfail(fsharp, bagof_term, wrong([bag, set, hat])).
 ct_xfail(fsharp_functions, bagof_term, wrong([bag, set, hat])).
-ct_skip(wat, bagof_term).
-ct_skip(elixir, bagof_term).
 % wat: findall/3 is not implemented (`collect` binds the result to the sum, 0).
 % The queries that it answers as expected (all, alias) are right by chance. On
 % main the 0 went to an overwritten register, so the result stayed unbound and

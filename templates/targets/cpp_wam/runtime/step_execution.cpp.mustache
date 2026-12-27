@@ -1230,7 +1230,7 @@ static Value finalize_aggregate(const std::string& kind, const std::vector<Value
         return Value::Integer(sum_i);
     }
     if (kind == "min" || kind == "max") {
-        if (acc.empty()) return Value::Atom("[]");
+        if (acc.empty()) return Value{};  // no answer to pick: fails
         const Value* best = &acc[0];
         for (std::size_t k = 1; k < acc.size(); ++k) {
             if (!is_num(acc[k])) return Value{};

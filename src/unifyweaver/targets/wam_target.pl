@@ -143,6 +143,13 @@ compile_clauses_to_wam(Pred, Arity, Clauses, Options, Code) :-
     ->  b_setval(wam_inline_bagof_setof, true)
     ;   b_setval(wam_inline_bagof_setof, false)
     ),
+    % A target whose code in line cannot give the groups of bagof/3 (one
+    % solution for each binding of the free variables) but whose called one
+    % can opts out: inside a branch or an aggregate the call stays.
+    (   option(inline_inner_groups(false), Options)
+    ->  b_setval(wam_inline_inner_groups, false)
+    ;   b_setval(wam_inline_inner_groups, true)
+    ),
     % M10: \+ G inlines to (G -> fail ; true) by default. Opt out
     % with inline_not_as_failure(false) -- builds a builtin_call
     % \+/1 instead, which the runtime must metacall.
@@ -1416,15 +1423,17 @@ init_branch_vars(Head, Goals0, Goals) :-
     ).
 
 %% var_result_goals(+Goals0, -Goals)
-%  An aggregate puts its result in a register, so a result written as a term
-%  is unified with it in a goal of its own:
+%  Rewrites the aggregates of a clause to what the instructions can do; for
+%  expressions see evaluated_aggregate/2. An aggregate puts its result in a
+%  register, so a result written as a term is unified with it in a goal of
+%  its own:
 %
 %   findall(X, G, [Y])   becomes   findall(X, G, R), R = [Y]
 %
 %  Also inside the constructs that are compiled in line. This comes before
 %  the binding analysis, init_goals/4 and the choice of permanent variables,
 %  which then see R and the use of Y after the aggregate. Goals without such
-%  a result come back as they are.
+%  a result or expression come back as they are.
 %
 %  R is not a variable of the source, so an enclosing bagof/3 or setof/3 must
 %  not group by it: its goal becomes R^Goal. The variables of the term are
@@ -1456,7 +1465,8 @@ var_result_construct(once(G0), once(G), [], Rs, Rs0) :- !,
 var_result_construct(forall(C0, A0), forall(C, A), [], Rs, Rs0) :- !,
     var_result_conj(C0, C, Rs, Rs1),
     var_result_conj(A0, A, Rs1, Rs0).
-var_result_construct(Agg0, Agg, Unify, Rs, Rs0) :-
+var_result_construct(Agg00, Agg, Unify, Rs, Rs0) :-
+    evaluated_aggregate(Agg00, Agg0),
     inline_aggregate(Agg0, Template, Goal0, Result0),
     Agg0 =.. [Name|_],
     (   memberchk(Name, [bagof, setof])
@@ -1470,6 +1480,23 @@ var_result_construct(Agg0, Agg, Unify, Rs, Rs0) :-
     ;   Unify = [Result = Result0], Rs1 = [Result|Rs0]
     ),
     Agg =.. [Name, Template, Goal, Result].
+
+%% evaluated_aggregate(+Agg0, -Agg)
+%  aggregate_all/3 evaluates the expression of sum/1, max/1 and min/1. The
+%  runtimes add up and compare what is in a register, so a compound expression
+%  is evaluated for each answer, as the last goal:
+%
+%   aggregate_all(sum(X * 2), G, S)  becomes  aggregate_all(sum(V), (G, V is X * 2), S)
+evaluated_aggregate(Agg0, Agg) :-
+    (   Agg0 = aggregate_all(Spec0, Goal, Result),
+        nonvar(Spec0),
+        Spec0 =.. [Kind, Expr],
+        memberchk(Kind, [sum, max, min]),
+        compound(Expr)
+    ->  Spec =.. [Kind, Value],
+        Agg = aggregate_all(Spec, ( Goal, Value is Expr ), Result)
+    ;   Agg = Agg0
+    ).
 
 var_result_inner(Goal0, Goal, Rs, Rs0) :-
     (   nonvar(Goal0), Goal0 = Vs^Inner0
@@ -1786,6 +1813,9 @@ goal_contains_negation(Goal) :-
         ( goal_contains_negation(A) -> true ; goal_contains_negation(B) )
     ),
     !.
+
+wam_inline_inner_groups_enabled :-
+    \+ catch(b_getval(wam_inline_inner_groups, false), _, fail).
 
 wam_inline_bagof_setof_enabled :-
     catch(b_getval(wam_inline_bagof_setof, true), _, fail).
@@ -2925,6 +2955,10 @@ compile_inner_call_goals([Goal|Rest], V0, Vf, Code) :-
     ->  compile_findall(Template, InnerGoal, Result, V0, V1, GoalCode),
         compile_inner_call_goals(Rest, V1, Vf, RestCode),
         join_goal_codes(GoalCode, RestCode, Code)
+    ;   inline_inner_aggregate(Goal)
+    ->  compile_inner_aggregate(Goal, V0, V1, GoalCode),
+        compile_inner_call_goals(Rest, V1, Vf, RestCode),
+        join_goal_codes(GoalCode, RestCode, Code)
     % M93b: \+ G inlining for inner goal positions (if-then-else
     % conditions, disjunction arms, etc). Without this, an inner
     % `\+ G' falls through to compile_goal_call which emits
@@ -2960,6 +2994,66 @@ compile_inner_call_goals([Goal|Rest], V0, Vf, Code) :-
         compile_inner_call_goals(Rest, V1, Vf, RestCode),
         join_goal_codes(GoalCode, RestCode, Code)
     ).
+
+%% inline_inner_aggregate(+Goal) is semidet.
+%  Goal, inside a branch or the goal of another aggregate, is an
+%  aggregate_all/3, bagof/3 or setof/3 to compile in line as in a clause
+%  body. As a call it needs a predicate of that name, which few runtimes have.
+%  Where the code in line would be wrong it stays that call: for other
+%  templates than these, a goal that is only known at run time, a cut (it is
+%  local to the goal), and groups if the target takes only calls for them.
+inline_inner_aggregate(Goal) :-
+    nonvar(Goal),
+    (   Goal = aggregate_all(Spec, Inner, _)
+    ->  nonvar(Spec),
+        memberchk(Spec, [count, sum(_), max(_), min(_), bag(_), set(_)])
+    ;   ( Goal = bagof(Template, Inner, _) ; Goal = setof(Template, Inner, _) ),
+        wam_inline_bagof_setof_enabled,
+        (   wam_inline_inner_groups_enabled
+        ->  true
+        ;   find_free_witnesses(Template, Inner, Groups),
+            Groups == []
+        )
+    ),
+    strip_carets(Inner, Plain),
+    \+ visible_cut(Plain),
+    \+ runtime_goal(Plain).
+
+strip_carets(G, Plain) :-
+    (   nonvar(G), G = _^Inner
+    ->  strip_carets(Inner, Plain)
+    ;   Plain = G
+    ).
+
+compile_inner_aggregate(aggregate_all(Spec, Goal, Result), V0, Vf, Code) :-
+    compile_aggregate_all(Spec, Goal, Result, V0, Vf, Code).
+compile_inner_aggregate(bagof(Template, Goal, Result), V0, Vf, Code) :-
+    compile_bagof(Template, Goal, Result, V0, Vf, Code).
+compile_inner_aggregate(setof(Template, Goal, Result), V0, Vf, Code) :-
+    compile_setof(Template, Goal, Result, V0, Vf, Code).
+
+%% runtime_goal(+Goal) is semidet.
+%  A goal that Goal runs is a variable.
+runtime_goal(G0) :-
+    unqualified_goal(G0, G),
+    (   var(G)
+    ->  true
+    ;   control_subgoal(G, Sub),
+        runtime_goal(Sub)
+    ),
+    !.
+
+control_subgoal((A, B), G) :- ( G = A ; G = B ).
+control_subgoal((A ; B), G) :- ( G = A ; G = B ).
+control_subgoal((A -> B), G) :- ( G = A ; G = B ).
+control_subgoal(\+ G, G).
+control_subgoal(once(G), G).
+control_subgoal(forall(A, B), G) :- ( G = A ; G = B ).
+control_subgoal(_^G, G).
+control_subgoal(findall(_, G, _), G).
+control_subgoal(aggregate_all(_, G, _), G).
+control_subgoal(bagof(_, G, _), G).
+control_subgoal(setof(_, G, _), G).
 
 join_goal_codes(GoalCode, "", GoalCode) :- !.
 join_goal_codes(GoalCode, RestCode, Code) :-

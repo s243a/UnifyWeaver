@@ -1308,6 +1308,7 @@ function cmp_ord(a, b) {
   return 0;
 }
 
+// null: max and min of nothing, so the aggregate fails.
 aggregate_result = function (kind, items, intern_table) {
   kind = kind || "collect";
   if (kind === "count") return V.Int(items.length);
@@ -1336,7 +1337,7 @@ aggregate_result = function (kind, items, intern_table) {
         bestN = n;
       }
     }
-    return best || Runtime.list_from_terms([], intern_table);
+    return best;
   }
   if (kind === "set" || kind === "setof") {
     return Runtime.list_from_terms(
@@ -1525,7 +1526,7 @@ function finalize_aggregate(program, state, cp) {
   for (let i = 0; i < entries.length; i++) templates.push(entries[i].template);
   if (grouped && templates.length === 0) return Runtime.backtrack(state);
   const bag = aggregate_result(kind, templates, intern);
-  if (bind_or_compare(state, cp.bag_reg, bag, program) !== true) {
+  if (bag === null || bind_or_compare(state, cp.bag_reg, bag, program) !== true) {
     return Runtime.backtrack(state);
   }
   state.pc = cp.next_pc;
@@ -2976,7 +2977,7 @@ function builtin_findall_family(program, state, pred) {
   const items = [];
   for (let i = 0; i < rows.length; i++) items.push(rows[i].template);
   const bag = aggregate_result(kind, items, program.intern_table);
-  return bind_or_compare(state, 3, bag, program);
+  return bag !== null && bind_or_compare(state, 3, bag, program);
 }
 
 function builtin_between(program, state) {

@@ -337,15 +337,22 @@ and copyTermArgs (c: int) (m: Map<int,int>) (xs: Value list) : Value list * int 
 // Aggregation helpers
 // ----------------------------------------------------------------------------
 
-let applyAggregation (typ: string) (vals: Value list) : Value =
+/// None: the aggregate fails, as max and min of no answers or of something
+/// not a number do.
+let applyAggregation (typ: string) (vals: Value list) : Value option =
+    let best better =
+        let number = function Integer n -> Some (float n) | Float f -> Some f | _ -> None
+        if List.isEmpty vals || List.exists (number >> Option.isNone) vals then None
+        else Some (List.reduce (fun a b -> if better (number b) (number a) then b else a) vals)
     match typ with
     | "sum" ->
         let toNum = function Integer n -> float n | Float f -> f | _ -> 0.0
         let s = List.sumBy toNum vals
-        if float (int s) = s then Integer (int s) else Float s
-    | "count"   -> Integer (List.length vals)
-    | "collect" -> VList vals
-    | _         -> VList vals
+        Some (if float (int s) = s then Integer (int s) else Float s)
+    | "count"   -> Some (Integer (List.length vals))
+    | "max"     -> best (>)
+    | "min"     -> best (<)
+    | _         -> Some (VList vals)
 
 // ----------------------------------------------------------------------------
 // Backtrack and aggregate finalisation
@@ -453,7 +460,9 @@ and finalizeAggregate (returnPC: int) (s: WamState) : WamState option =
             match cp.CpAggFrame with
             | None -> go rest
             | Some af ->
-                let result = applyAggregation af.AggType (List.rev s.WsAggAccum)
+                match applyAggregation af.AggType (List.rev s.WsAggAccum) with
+                | None -> backtrack { s with WsCPs = rest; WsCPsLen = s.WsCPsLen - 1; WsAggAccum = [] }
+                | Some result ->
                 let diff   = s.WsTrailLen - cp.CpTrailLen
                 let restoredTrail = List.skip diff s.WsTrail
                 let finalRegs, finalBindings, finalTrail, finalTrailLen =

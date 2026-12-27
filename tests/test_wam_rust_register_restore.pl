@@ -116,8 +116,8 @@ rr_clause(findall_fail, (rr_findall_fail(X, R) :- findall(Y, ( rr_clob_ok(X), Y 
 rr_clause(findall_some, (rr_findall_some(X, R) :- findall(Y, ( member(Y, [1, 2]), rr_clob_ok(Y) ), L), R = f(X, L))).
 rr_clause(nested_agg,   (rr_nested_agg(X, R) :- findall(c(A, C), ( member(A, [p, q]), rr_count(A, C) ), L), R = r(X, L))).
 rr_clause(nested_agg,   (rr_count(A, C) :- aggregate_all(count, ( rr_clob_ok(A), member(_, [1, 2]) ), C))).
-% the same with aggregate_all/3 written inside the findall/3 goal (compiled
-% as `call aggregate_all/3`, the runtime builtin since bug-fix batch 1, B3)
+% the same with aggregate_all/3 written inside the findall/3 goal (once compiled
+% as `call aggregate_all/3`; in line since D164)
 rr_program(nested_agg_inline, aggregate, rr_nested_agg_inline(a, R), R, true).
 rr_clause(nested_agg_inline, (rr_nested_agg_inline(X, R) :- findall(c(A, C), ( member(A, [p, q]), aggregate_all(count, ( rr_clob_ok(A), member(_, [1, 2]) ), C) ), L), R = r(X, L))).
 rr_clause(nested_findall, (rr_nested_findall(X, R) :- findall(c(A, Bs), ( member(A, [p, q]), findall(B, ( rr_clob_ok(A), member(B, [1, 2]) ), Bs) ), L), R = r(X, L))).
@@ -519,8 +519,8 @@ check_once(Name) :-
 %  functions-mode include/exclude/partition and both modes of foldl and
 %  include_wide: those builtins now read their output registers at entry.
 %  Bug-fix batch 1, B3, did it for nested_agg_inline: aggregate_all/3 written
-%  inside a findall/3 goal is compiled as `call aggregate_all/3`, which is now
-%  a runtime builtin.) None is left.
+%  inside a findall/3 goal was compiled as `call aggregate_all/3`, which became
+%  a runtime builtin; D164 compiles it in line.) None is left.
 :- dynamic rr_known_divergence/3.
 
 %% rr_lowered_out_of_scope(?Name, ?Why)

@@ -1495,9 +1495,11 @@ finalizeAggregate s = go (wsCPsLen s) (wsCPs s)
     go _ [] = Nothing
     go n (cp : rest) = case cpAggFrame cp of
       Just (AggFrame typ _valReg resReg returnPC outerAccum _) ->
-        let accum = reverse (wsAggAccum s)
-            result = applyAggregation typ accum
-            -- Restore the CP snapshot state so we can read Y-registers
+        case applyAggregation typ (reverse (wsAggAccum s)) of
+       -- The aggregate fails: go on with what is below its frame.
+       Nothing -> backtrack s { wsCPs = rest, wsCPsLen = n - 1, wsAggAccum = outerAccum }
+       Just result ->
+        let -- Restore the CP snapshot state so we can read Y-registers
             -- from the stack (cpRegs only has A/X registers).
             cpState = s { wsRegs = cpRegs cp, wsStack = cpStack cp
                         , wsBindings = cpBindings cp }
@@ -1791,19 +1793,32 @@ raceToTrue actions = do
         then return True
         else go (filter (/= completed) as)
 
--- | Apply aggregation function to collected values.
-applyAggregation :: String -> [Value] -> Value
+-- | Apply aggregation function to collected values. Nothing: the aggregate
+-- fails, as max and min of no answers or of something not a number do.
+applyAggregation :: String -> [Value] -> Maybe Value
 applyAggregation "sum" vals =
   let toNum (Integer n) = fromIntegral n
       toNum (Float f) = f
       toNum _ = 0
       s = sum (map toNum vals)
-  in if fromIntegral (round s :: Int) == s then Integer (round s) else Float s
-applyAggregation "count" vals = Integer (length vals)
-applyAggregation "collect" vals = VList vals
-applyAggregation "bag" vals = VList vals
-applyAggregation "set" vals = VList (nub vals)
-applyAggregation _ vals = VList vals
+  in Just (if fromIntegral (round s :: Int) == s then Integer (round s) else Float s)
+applyAggregation "max" vals = bestAggregate (>) vals
+applyAggregation "min" vals = bestAggregate (<) vals
+applyAggregation "count" vals = Just (Integer (length vals))
+applyAggregation "collect" vals = Just (VList vals)
+applyAggregation "bag" vals = Just (VList vals)
+applyAggregation "set" vals = Just (VList (nub vals))
+applyAggregation _ vals = Just (VList vals)
+
+-- | The first value that no other one is better than.
+bestAggregate :: (Double -> Double -> Bool) -> [Value] -> Maybe Value
+bestAggregate better vals = mapM number vals >>= pick
+  where
+    number v@(Integer n) = Just (fromIntegral n, v)
+    number v@(Float f) = Just (f, v)
+    number _ = Nothing
+    pick [] = Nothing
+    pick (x : xs) = Just (snd (foldl (\\a b -> if better (fst b) (fst a) then b else a) x xs))
 
 -- ============================================================================
 -- Foreign Function Interface: native Haskell implementations of expensive

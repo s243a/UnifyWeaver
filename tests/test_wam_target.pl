@@ -1590,6 +1590,95 @@ art_fault(items(Items), Fault) :-
     ).
 art_fault(Code, Code) :- Code \= items(_).
 
+%  aggregate_all/3, bagof/3 and setof/3 inside a branch, a negation or another
+%  aggregate are compiled in line like in a clause body, so no goal calls a
+%  predicate of that name. The ain_call clauses are the ones that keep the
+%  call, because the code in line would not do the same.
+:- dynamic user:ain_p/1, user:ain_q/2, user:ain_cond/1, user:ain_then/1, user:ain_else/1,
+           user:ain_or/1, user:ain_once/1, user:ain_forall/0, user:ain_findall/1, user:ain_count/1,
+           user:ain_bagof/1, user:ain_setof/1, user:ain_hat/1, user:ain_groups/1, user:ain_expr/1,
+           user:ain_top_expr/1, user:ain_neg/0,
+           user:ain_call_cut/1, user:ain_call_cut_hat/1, user:ain_call_var/2, user:ain_call_deep_var/2,
+           user:ain_call_witness/1.
+user:ain_p(1).
+user:ain_q(1, 1).
+user:ain_cond(X) :- ( aggregate_all(count, ain_p(_), N), N > 0 -> X = N ; X = none ).
+user:ain_then(X) :- ( ain_p(1) -> aggregate_all(max(Y), ain_p(Y), X) ; X = none ).
+user:ain_else(X) :- ( ain_p(2) -> X = none ; aggregate_all(bag(Y), ain_p(Y), X) ).
+user:ain_or(X) :- ( ain_p(X) ; aggregate_all(min(Y), ain_p(Y), X) ).
+user:ain_once(X) :- once(aggregate_all(set(Y), ain_p(Y), X)).
+user:ain_forall :- forall(ain_p(X), aggregate_all(count, ain_q(X, _), 1)).
+user:ain_findall(L) :- findall(N, ( ain_p(X), aggregate_all(count, ain_q(X, _), N) ), L).
+user:ain_count(C) :- aggregate_all(count, ( ain_p(X), aggregate_all(sum(Y), ain_q(X, Y), 1) ), C).
+user:ain_bagof(X) :- ( bagof(Y, ain_p(Y), L) -> X = L ; X = none ).
+user:ain_setof(X) :- ( setof(Y, ain_p(Y), L) -> X = L ; X = none ).
+user:ain_hat(X) :- ( setof(Y, K^ain_q(Y, K), L) -> X = L ; X = none ).
+user:ain_groups(X) :- ( bagof(Y, ain_q(Y, _), L) -> X = L ; X = none ).
+user:ain_expr(X) :- ( aggregate_all(sum(Y * 2), ain_p(Y), S) -> X = S ; X = none ).
+user:ain_top_expr(S) :- aggregate_all(max(Y + 1), ain_p(Y), S).
+user:ain_neg :- \+ aggregate_all(count, ain_p(_), 0).
+user:ain_call_cut(X) :- ( aggregate_all(count, ( ain_p(_), ! ), N) -> X = N ; X = none ).
+user:ain_call_cut_hat(X) :- ( bagof(Y, K^( ain_q(Y, K), ! ), L) -> X = L ; X = none ).
+user:ain_call_var(G, X) :- ( aggregate_all(count, G, N) -> X = N ; X = none ).
+user:ain_call_deep_var(G, X) :- ( aggregate_all(count, ( ain_p(_), \+ G ), N) -> X = N ; X = none ).
+user:ain_call_witness(X) :- ( aggregate_all(max(Y, Z), ain_q(Y, Z), M) -> X = M ; X = none ).
+
+ain_inline([ain_cond/1, ain_then/1, ain_else/1, ain_or/1, ain_once/1, ain_forall/0, ain_findall/1,
+            ain_count/1, ain_bagof/1, ain_setof/1, ain_hat/1, ain_groups/1, ain_expr/1,
+            ain_top_expr/1]).
+
+test_wam_inner_aggregates_inline :-
+    Test = 'WAM: aggregate_all, bagof and setof are compiled in line inside branches and aggregates',
+    bv_modes(Modes),
+    ain_inline(Inline),
+    findall(P-Opts,
+            ( member(Opts0, Modes), Opts = [inline_bagof_setof(true)|Opts0],
+              (   member(P, Inline) ; \+ memberchk(inline_not_as_failure(false), Opts0), P = ain_neg/0 ),
+              bv_code(P, Opts, Code),
+              \+ ain_code(Code, inline) ),
+            NotInline),
+    findall(P-Opts,
+            ( member(Opts0, Modes), Opts = [inline_bagof_setof(true)|Opts0],
+              member(P, [ain_call_cut/1, ain_call_cut_hat/1, ain_call_var/2, ain_call_deep_var/2,
+                         ain_call_witness/1]),
+              bv_code(P, Opts, Code),
+              \+ ain_code(Code, call) ),
+            NotCall),
+    findall(P-Opts,
+            ( member(P-Opts, [ain_groups/1-[inline_bagof_setof(true), inline_inner_groups(false)],
+                              ain_bagof/1-[]]),
+              bv_code(P, Opts, Code),
+              \+ ain_code(Code, call) ),
+            NotOption),
+    (   NotInline-NotCall-NotOption == []-[]-[]
+    ->  pass(Test)
+    ;   fail_test(Test, NotInline-NotCall-NotOption)
+    ).
+
+ain_code(items(Items), How) :-
+    (   member(I, Items), I =.. [Op, Pred|_], memberchk(Op, [call, execute, builtin_call]),
+        memberchk(Pred, ["aggregate_all/3", "bagof/3", "setof/3"])
+    ->  How = call
+    ;   member(I, Items), functor(I, begin_aggregate, _)
+    ->  How = inline
+    ).
+
+%  The runtimes add up and compare what is in the register: an expression is
+%  evaluated in the goal of the aggregate.
+test_wam_aggregate_expression_evaluated :-
+    Test = 'WAM: aggregate_all evaluates the expression of sum, max and min',
+    findall(P,
+            ( member(P, [ain_expr/1, ain_top_expr/1]),
+              \+ ( bv_code(P, [], items(Items)),
+                   append(_, [B|After], Items), functor(B, begin_aggregate, _),
+                   append(Body, [end_aggregate(V)|_], After), arg(2, B, V),
+                   append(_, [builtin_call("is/2", _)], Body) ) ),
+            Faults),
+    (   Faults == []
+    ->  pass(Test)
+    ;   fail_test(Test, Faults)
+    ).
+
 %  bagof/3 and setof/3 group by the free variables of their goal. The result
 %  variable that stands for a term is not one of them, wherever it is in the
 %  goal; the source's own variables stay. aw_groups/3 has the number of heads
@@ -1790,6 +1879,8 @@ run_tests :-
     test_wam_arg_value_kept_over_call,
     test_wam_aggregate_template_kept_over_call,
     test_wam_aggregate_term_result,
+    test_wam_inner_aggregates_inline,
+    test_wam_aggregate_expression_evaluated,
     test_wam_aggregate_term_result_witnesses,
     test_wam_binding_context_after_construct,
     test_wam_branch_vars_set_on_every_path,

@@ -12258,9 +12258,12 @@ classify_predicates([PredIndicator|Rest], Options, [Entry|RestEntries]) :-
         % witness-free semantics (fail on empty; setof sorts and dedups);
         % a non-empty ISO witness list refuses to compile, loudly.
         ( memberchk(inline_bagof_setof(_), WamOptions0)
-        -> WamOptions = WamOptions0
-        ;  WamOptions = [inline_bagof_setof(true)|WamOptions0]
+        -> WamOptions1 = WamOptions0
+        ;  WamOptions1 = [inline_bagof_setof(true)|WamOptions0]
         ),
+        % Inside a branch or an aggregate such groups stay a call: the cell
+        % engine runs bagof/3 and setof/3 as goals.
+        WamOptions = [inline_inner_groups(false)|WamOptions1],
         wam_target:compile_predicate_to_wam(Module:Pred/Arity, WamOptions, WamCode0),
         % R-1c: initialise, before the guard, every permanent variable first
         % seen inside an if-then-else/disjunction and read after it (Rust

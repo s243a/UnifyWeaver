@@ -34,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cut inside a condition and a failing negation no longer reach the
   clause. Lowered functions and parallel clause forking leave a
   predicate alone when one of its cuts can stop a later clause.
+- **`aggregate_all/3`, `bagof/3` and `setof/3` work inside a branch or another
+  aggregate on the WAM targets.** `( aggregate_all(count, G, N), N > 0 -> ...
+  ; ... )` always took the else branch, because the aggregate was compiled as a
+  call to a predicate that only Rust has. `aggregate_all(sum(X * 2), G, S)`, and
+  `max/1` and `min/1` of an expression, are now evaluated for each answer.
 - **Cross-target sweep: PutStructure A-register bind-through
   (M139/M140 class) fixed in Go, Scala, Kotlin, Haskell, C, and WAT.**
   After the Rust P4 fix, behavioral probes through every other

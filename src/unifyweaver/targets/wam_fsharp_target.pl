@@ -746,8 +746,10 @@ and finalizeAggregate (s: WamState) : WamState option =
         | cp :: rest ->
             match cp.CpAggFrame with
             | Some af ->
-                let accum  = List.rev s.WsAggAccum
-                let result = applyAggregation af.AggType accum
+                match applyAggregation af.AggType (List.rev s.WsAggAccum) with
+                // The aggregate fails: go on with what is below its frame.
+                | None -> backtrack { s with WsCPs = rest; WsCPsLen = List.length rest; WsAggAccum = af.AggOuterAccum }
+                | Some result ->
                 let cpState= { s with WsRegs = cp.CpRegs; WsStack = cp.CpStack; WsBindings = cp.CpBindings }
                 let resVal = getReg af.AggResReg cpState
                 let diff   = s.WsTrailLen - cp.CpTrailLen
@@ -780,15 +782,28 @@ and finalizeAggregate (s: WamState) : WamState option =
             | None -> go rest
     go s.WsCPs
 
-and applyAggregation (typ: string) (vals: Value list) : Value =
+/// None: the aggregate fails, as max and min of no answers or of something
+/// not a number do.
+and applyAggregation (typ: string) (vals: Value list) : Value option =
+    let best better =
+        let number = function Integer n -> Some (float n) | Float f -> Some f | _ -> None
+        if List.isEmpty vals || List.exists (number >> Option.isNone) vals then None
+        else Some (List.reduce (fun a b -> if better (number b) (number a) then b else a) vals)
     match typ with
     | "sum" ->
         let toNum = function Integer n -> float n | Float f -> f | _ -> 0.0
         let s = List.sumBy toNum vals
-        if float (int s) = s then Integer (int s) else Float s
-    | "count"   -> Integer (List.length vals)
-    | "collect" -> VList vals
-    | _         -> VList vals'.
+        Some (if float (int s) = s then Integer (int s) else Float s)
+    | "count"   -> Some (Integer (List.length vals))
+    | "max"     -> best (>)
+    | "min"     -> best (<)
+    | "set"     ->
+        let addNew acc v =
+            match acc with
+            | last :: _ when compareValue last v = 0 -> acc
+            | _ -> v :: acc
+        Some (VList (List.sortWith compareValue vals |> List.fold addNew [] |> List.rev))
+    | _         -> Some (VList vals)'.
 
 % ============================================================================
 % PHASE 3: Step Function

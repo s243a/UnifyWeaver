@@ -213,9 +213,9 @@
         }
     }
 
-    /// aggregate_all/3 called as a goal: the shared compiler inlines it only
-    /// as a clause-body goal, so inside a findall/3 goal, an if-then-else,
-    /// a disjunction or a meta-call it arrives as `call aggregate_all/3`.
+    /// aggregate_all/3 called as a goal: from a meta-call, and where the
+    /// shared compiler does not inline it inside a branch or an aggregate
+    /// (inline_inner_aggregate/1: max(X, W), a cut or a variable goal).
     /// Templates as SWI-Prolog's library(aggregate): count, sum(E), max(E),
     /// min(E) (E evaluated), max(X, W), min(X, W) (result max(X, W) /
     /// min(X, W), X a number), bag(T), set(T). max/min of no solutions fail;

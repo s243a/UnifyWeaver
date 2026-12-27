@@ -958,7 +958,7 @@ test_haskell_apply_aggregation_set_dedup :-
     Test = 'WAM-Haskell: applyAggregation "set" uses nub for dedup',
     (   compile_wam_runtime_to_haskell([], [], Code),
         atom_string(Code, S),
-        sub_string(S, _, _, _, "applyAggregation \"set\" vals = VList (nub vals)")
+        sub_string(S, _, _, _, "applyAggregation \"set\" vals = Just (VList (nub vals))")
     ->  pass(Test)
     ;   fail_test(Test, 'set dedup via nub missing')
     ).
@@ -967,7 +967,7 @@ test_haskell_apply_aggregation_bag :-
     Test = 'WAM-Haskell: applyAggregation "bag" returns VList vals',
     (   compile_wam_runtime_to_haskell([], [], Code),
         atom_string(Code, S),
-        sub_string(S, _, _, _, "applyAggregation \"bag\" vals = VList vals")
+        sub_string(S, _, _, _, "applyAggregation \"bag\" vals = Just (VList vals)")
     ->  pass(Test)
     ;   fail_test(Test, 'bag applyAggregation missing')
     ).

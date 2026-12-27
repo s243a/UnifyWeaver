@@ -37,7 +37,9 @@
            user:agg_nested_some/1, user:agg_nested_fail/1, user:agg_outer_none/1,
            user:agg_fail_list/1, user:agg_ite/1, user:agg_ite_fail/1, user:agg_nested_ite/1,
            user:agg_term/1, user:agg_term_short/1, user:agg_term_nil/1, user:agg_term_count/1,
-           user:agg_term_cond/1, user:agg_term_inner/1.
+           user:agg_term_cond/1, user:agg_term_inner/1,
+           user:agg_in_cond/1, user:agg_in_arms/1, user:agg_in_fail/1, user:agg_in_nested/1,
+           user:agg_in_once/1, user:agg_expr_sum/1.
 
 user:agg_c(1, one).
 user:agg_c(2, two).
@@ -96,11 +98,28 @@ user:agg_term_cond(V) :-
     user:agg_c(V, _), ( findall(X, ( user:agg_c(X, two), X =:= V ), []) -> true ; fail ).
 user:agg_term_inner(V) :-
     findall(K, ( user:agg_c(1, _), findall(Y, user:agg_c(Y, two), [K]) ), [V]).
+% aggregate_all/3 inside a branch or another aggregate, with the caller's other
+% answers and goals after it.
+user:agg_in_cond(V) :-
+    user:agg_c(V, _), ( aggregate_all(count, user:agg_c(_, three), N), N > 0 -> fail ; true ).
+user:agg_in_arms(V) :-
+    user:agg_c(W, _),
+    ( W =:= 1 -> aggregate_all(count, user:agg_c(_, three), V)
+    ; aggregate_all(max(X), user:agg_c(X, _), V) ),
+    user:agg_c(_, two).
+user:agg_in_fail(V) :-
+    user:agg_c(V, _), ( V =:= 1 -> aggregate_all(max(X), user:agg_c(X, three), _) ; true ).
+user:agg_in_nested(V) :-
+    aggregate_all(sum(C), ( user:agg_c(_, _), aggregate_all(count, user:agg_c(_, _), C) ), V).
+user:agg_in_once(V) :-
+    user:agg_c(V, _), once(( user:agg_c(X, _), aggregate_all(count, user:agg_c(_, two), N), X > N )).
+user:agg_expr_sum(V) :- user:agg_c(_, _), aggregate_all(sum(X * 2), user:agg_c(X, _), V).
 
 queries([agg_none, agg_some, agg_test, agg_fail_none, agg_fail_some, agg_once, agg_clauses,
          agg_caller, agg_filter, agg_count, agg_nested, agg_nested_some, agg_nested_fail,
          agg_outer_none, agg_fail_list, agg_ite, agg_ite_fail, agg_nested_ite, agg_term,
-         agg_term_short, agg_term_nil, agg_term_count, agg_term_cond, agg_term_inner]).
+         agg_term_short, agg_term_nil, agg_term_count, agg_term_cond, agg_term_inner,
+         agg_in_cond, agg_in_arms, agg_in_fail, agg_in_nested, agg_in_once, agg_expr_sum]).
 
 right_answers(Pred, Answers) :-
     Goal =.. [Pred, V],
@@ -166,7 +185,7 @@ finding(Target, P, Right, Got, Finding) :-
 % A goal that fails after a call in a findall drops its answers: agg_term_cond is
 % as wrong with a variable for the result, compared with [] afterwards.
 % llvm: one accumulator for all aggregates, so an inner one drops the answers
-% that the outer one has so far.
+% that the outer one has so far; max/1 of no answers is 0.
 known_wrong(elixir_parallel, agg_nested, []).
 known_wrong(elixir_parallel, agg_nested_some, []).
 known_wrong(elixir_parallel, agg_ite, [1]).
@@ -181,9 +200,13 @@ known_wrong(haskell_functions, agg_term, []).
 known_wrong(haskell_functions, agg_term_count, []).
 known_wrong(haskell_functions, agg_term_cond, [1, 2]).
 known_wrong(haskell_functions, agg_term_inner, []).
+known_wrong(haskell_functions, agg_in_arms, [0, 0, 2, 2]).
+known_wrong(haskell_functions, agg_in_once, [2]).
 known_wrong(llvm, agg_nested, []).
 known_wrong(llvm, agg_nested_some, []).
 known_wrong(llvm, agg_nested_ite, []).
+known_wrong(llvm, agg_in_nested, [2]).
+known_wrong(llvm, agg_in_fail, [1, 2]).
 
 build(elixir, Dir) :- build_elixir(false, Dir).
 build(elixir_parallel, Dir) :- build_elixir(true, Dir).
@@ -342,7 +365,9 @@ test(right_answers) :-
             agg_count-[1, 2], agg_nested-[12], agg_nested_some-[12], agg_nested_fail-[],
             agg_outer_none-[1, 2], agg_fail_list-[], agg_ite-[1, 2], agg_ite_fail-[],
             agg_nested_ite-[1, 2], agg_term-[2, 2], agg_term_short-[], agg_term_nil-[1, 2],
-            agg_term_count-[1, 2], agg_term_cond-[1], agg_term_inner-[2]].
+            agg_term_count-[1, 2], agg_term_cond-[1], agg_term_inner-[2],
+            agg_in_cond-[1, 2], agg_in_arms-[0, 2], agg_in_fail-[2], agg_in_nested-[4],
+            agg_in_once-[1, 2], agg_expr_sum-[6, 6]].
 
 % Code with an aggregate that does not end, or ends twice, is refused by every
 % target: it must not find the end_aggregate of the next predicate, or go on at
