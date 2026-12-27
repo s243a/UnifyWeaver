@@ -9,9 +9,8 @@
 % constant now lowers ALL of its clauses to native F#, selected by a
 % deref-and-match cascade, instead of lowering only clause 1 and reaching
 % clauses 2+ through the interpreter on backtrack. When the first argument is
-% bound this is deterministic dispatch with no interpreter hop; when it is
-% unbound it defers to the interpreter via the same choice-point / backtrack /
-% run fallback the ordinary multi-clause path uses.
+% bound this is deterministic dispatch with no choice point; when it is unbound
+% the clauses are tried in order, each with a choice point for the next one.
 %
 % Pins (the cases preload a BOUND first arg, exercising every clause incl. the
 % non-first ones — the T5 payoff):

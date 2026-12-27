@@ -1235,6 +1235,95 @@ conformance_query(output_unify, 'ouu_ok/1', [Shape], true) :-
 conformance_query(output_unify, 'ouu_ok/1', [mismatch], false).
 
 % ============================================================
+% clause_redo: a goal after a call rejects the answer, so the call must give its
+% next one, through a rule, a last call or a builtin as well. A clause that
+% fails, a cut, and what the callers hold must survive that. The F# functions
+% mode lost the later answers or crashed on most of these. Only the F# job runs
+% this program and redo_facts.
+:- dynamic user:crd_k/1, user:crd_pair/2, user:crd_mid/1, user:crd_last/1, user:crd_two/2,
+           user:crd_mem/1, user:crd_sel/2, user:crd_regs/3, user:crd_cond/3, user:crd_if/2,
+           user:crd_empty/2, user:crd_count/1, user:crd_not/1, user:crd_first/1, user:crd_one/1, user:crd_det/2,
+           user:crd_or/1, user:crd_ok/1.
+user:crd_k(1).
+user:crd_k(2).
+user:crd_k(3).
+user:crd_pair(1, one).
+user:crd_pair(2, two).
+user:crd_pair(1, uno).
+user:crd_mid(X) :- user:crd_k(Y), X is Y * 10.
+user:crd_last(X) :- X = Y, user:crd_k(Y).
+user:crd_two(X, Y) :- user:crd_mid(X), user:crd_last(Y), X > 10.
+user:crd_mem(X) :- member(X, [1, 2, 3]), X > 1.
+user:crd_sel(X, R) :- append([a, b], [c], L), select(X, L, R), X \== a.
+user:crd_regs(X, Y, R) :- X > Y, R = X.
+user:crd_regs(X, Y, R) :- R = X-Y.
+user:crd_cond(X, Y, R) :- ( X > Y -> R = gt(X, Y) ; R = le(X, Y) ).
+user:crd_if(X, R) :- ( user:crd_pair(X, _) -> R = found ; R = missing ).
+user:crd_empty([], none).
+user:crd_empty(a, atom).
+user:crd_count(0).
+user:crd_count(N) :- N > 0, M is N - 1, user:crd_count(M).
+user:crd_not(X) :- X > 0, !, fail.
+user:crd_not(_).
+user:crd_first(X) :- user:crd_k(X), !.
+user:crd_first(9).
+user:crd_one(1).
+user:crd_det(X, Y) :- user:crd_one(X), !, Y = a.
+user:crd_det(_, b).
+user:crd_or(X) :- ( X = 1, ! ; X = 2 ).
+user:crd_or(3).
+
+user:crd_ok(second) :- user:crd_k(X), X == 2.
+user:crd_ok(last) :- user:crd_k(X), X == 3.
+user:crd_ok(later_clause) :- user:crd_pair(X, two), X == 2.
+user:crd_ok(same_key) :- user:crd_pair(1, Y), Y == uno.
+user:crd_ok(rule) :- user:crd_mid(X), X == 30.
+user:crd_ok(last_call) :- user:crd_last(X), X == 3.
+user:crd_ok(two_calls) :- user:crd_two(X, Y), X == 30, Y == 2.
+user:crd_ok(member) :- user:crd_mem(X), X == 3.
+user:crd_ok(select) :- user:crd_sel(X, R), X == c, R == [a, b].
+user:crd_ok(clause_args) :- user:crd_regs(1, 2, R), R == 1-2.
+user:crd_ok(cond_args) :- user:crd_cond(1, 2, R), R == le(1, 2).
+user:crd_ok(empty_list) :- append([], [], L), user:crd_empty(L, R), R == none.
+user:crd_ok(deep) :- user:crd_count(20000).
+user:crd_ok(cut_own) :- user:crd_k(X), user:crd_first(Y), X == 2, Y == 1.
+user:crd_ok(cut_after_call) :- user:crd_det(1, Y), Y == a.
+user:crd_ok(cut_fail) :- user:crd_not(5).
+user:crd_ok(cut_answers) :- user:crd_first(X), X > 1.
+user:crd_ok(cut_clauses) :- user:crd_det(1, Y), Y == b.
+user:crd_ok(cut_branch) :- user:crd_or(X), X > 1.
+user:crd_ok(one_match) :- user:crd_if(2, R), R == missing.
+user:crd_ok(none) :- user:crd_k(X), user:crd_mid(Y), Y < X.
+
+conformance_program(clause_redo, [
+    user:crd_k/1, user:crd_pair/2, user:crd_mid/1, user:crd_last/1, user:crd_two/2,
+    user:crd_mem/1, user:crd_sel/2, user:crd_regs/3, user:crd_cond/3, user:crd_if/2,
+    user:crd_empty/2, user:crd_count/1, user:crd_not/1, user:crd_first/1, user:crd_one/1, user:crd_det/2,
+    user:crd_or/1, user:crd_ok/1
+]).
+conformance_query(clause_redo, 'crd_ok/1', [Shape], true) :-
+    member(Shape, [second, last, later_clause, same_key, rule, last_call, two_calls, member,
+                   select, clause_args, cond_args, empty_list, deep, cut_own, cut_after_call]).
+conformance_query(clause_redo, 'crd_ok/1', [Shape], false) :-
+    member(Shape, [cut_fail, cut_answers, cut_clauses, cut_branch, one_match, none]).
+
+% redo_facts: the same for a table of facts, which F# keeps out of the clause
+% code from 64 rows on.
+:- dynamic user:rdf_row/2, user:rdf_det/2, user:rdf_ok/1.
+:- forall(between(1, 70, N), ( K is N mod 7, assertz(user:rdf_row(K, N)) )).
+user:rdf_det(K, Y) :- user:rdf_row(K, _), !, Y = a.
+user:rdf_det(_, b).
+user:rdf_ok(second) :- user:rdf_row(3, N), N == 10.
+user:rdf_ok(free_key) :- user:rdf_row(K, N), N > 60, K == 0.
+user:rdf_ok(cut_after_call) :- user:rdf_det(3, Y), Y == a.
+user:rdf_ok(cut_clauses) :- user:rdf_det(3, Y), Y == b.
+
+conformance_program(redo_facts, [user:rdf_row/2, user:rdf_det/2, user:rdf_ok/1]).
+conformance_query(redo_facts, 'rdf_ok/1', [Shape], true) :-
+    member(Shape, [second, free_key, cut_after_call]).
+conformance_query(redo_facts, 'rdf_ok/1', [cut_clauses], false).
+
+% ============================================================
 % build_term: a term built in an argument register that still holds a head
 % variable. That variable must not become the term (F# did bind it, unless the
 % term contained it). blt_nested and build_head are the other side: there the

@@ -165,8 +165,6 @@ finding(Target, P, Right, Got, Finding) :-
 % the answer of the second one comes twice, also without an aggregate.
 % A goal that fails after a call in a findall drops its answers: agg_term_cond is
 % as wrong with a variable for the result, compared with [] afterwards.
-% fsharp_functions: a goal that fails after a call in the same clause does not
-% retry the call. The same clause without an aggregate is wrong too.
 % llvm: one accumulator for all aggregates, so an inner one drops the answers
 % that the outer one has so far.
 known_wrong(elixir_parallel, agg_nested, []).
@@ -183,7 +181,6 @@ known_wrong(haskell_functions, agg_term, []).
 known_wrong(haskell_functions, agg_term_count, []).
 known_wrong(haskell_functions, agg_term_cond, [1, 2]).
 known_wrong(haskell_functions, agg_term_inner, []).
-known_wrong(fsharp_functions, agg_filter, []).
 known_wrong(llvm, agg_nested, []).
 known_wrong(llvm, agg_nested_some, []).
 known_wrong(llvm, agg_nested_ite, []).
@@ -373,11 +370,11 @@ test(repeated_line, throws(error(not_one_line_per_predicate(_, _), _))) :-
 test(other_output, throws(error(not_one_line_per_predicate(_, _), _))) :-
     answers_by_key(["a/1"], ["a/1 1", "crash"], _).
 test(known_wrong_is_exact) :-
-    known_wrong(fsharp_functions, agg_filter, Recorded),
-    \+ finding(fsharp_functions, agg_filter, [1, 2], Recorded, _),
+    known_wrong(haskell_functions, agg_ite, Recorded),
+    \+ finding(haskell_functions, agg_ite, [1, 2], Recorded, _),
     forall(member(Got, [[timeout], [undefined], [9 | Recorded]]),
-           finding(fsharp_functions, agg_filter, [1, 2], Got, expected(Recorded)-got(Got))),
-    finding(fsharp_functions, agg_filter, [1, 2], [1, 2], known_wrong_is_right).
+           finding(haskell_functions, agg_ite, [1, 2], Got, expected(Recorded)-got(Got))),
+    finding(haskell_functions, agg_ite, [1, 2], [1, 2], known_wrong_is_right).
 
 test(elixir, [condition(enabled(elixir, elixir)), Wrong == []]) :-
     wrong_answers(elixir, Wrong).
