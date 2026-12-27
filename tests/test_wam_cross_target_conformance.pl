@@ -681,16 +681,6 @@ ct_xfail(fsharp_functions, findall_result, wrong([bound, mismatch])).
 ct_xfail(fsharp_functions, sum_result, wrong([mismatch])).
 ct_xfail(haskell, findall_result, wrong([bound, mismatch])).
 ct_xfail(haskell, sum_result, wrong([mismatch])).
-% elixir: a findall over a predicate with several clauses runs them in
-% parallel, and every clause but the first twice, so it answers [2, 2, 1] for
-% [1, 2]. With intra_query_parallel(false) every shape is right.
-ct_xfail(elixir, findall_live, wrong([all, head, head_bare])).
-ct_xfail(elixir, findall_live_new, wrong([all])).
-ct_xfail(elixir, findall_result, wrong([alias, share, bound])).
-ct_xfail(elixir, build_answers, wrong([two, after])).
-ct_xfail(elixir, findall_after, wrong([one_true, one_equal, some_true, two])).
-ct_xfail(elixir, findall_nested, wrong([inner_none, inner_some, called])).
-ct_xfail(elixir, findall_term, wrong([one, two, tail, known, struct, template, branch, redo])).
 % bagof_term: no bagof/3 and setof/3 here, so the call fails; on wat and
 % elixir it crashes, which is not a wrong answer. r, r_functions: bagof/3 calls
 % its goal as a term, and a findall/3 in such a goal fails.
