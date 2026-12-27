@@ -21,8 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a side effect comes after it. A declaration (`parallel`, `order_independent`,
   `parallel_safe`) settles what the check cannot know, but on Elixir and
   Haskell it no longer makes a predicate parallel whose clauses show a side
-  effect; a message says so. The other targets that use the check (C# and Go)
-  get the stricter answers too.
+  effect; a message says so. C# and Go use the check too. Go still runs goals
+  side by side when a predicate in them has no clauses here.
 - **A cut after a call under an aggregate works on the Haskell WAM target.**
   With `h(Y) :- q(Y), !.`, `findall(Y, h(Y), L)` gave every answer of `q/1`,
   and counts and sums took them all. A call now runs its clauses in order

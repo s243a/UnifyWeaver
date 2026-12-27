@@ -971,14 +971,21 @@ instr_effects(Instr, Effects) :-
     ;   Effects = [unknown(Op)]
     ).
 
-%% code_shows_effect(+Segments) is semidet.
-%  The code of the clauses has a side effect that no declaration can settle.
-code_shows_effect(Segments) :-
+%% code_shows_effect(+PredIndicator, +Cert, +Segments) is semidet.
+%  The code of the clauses has a side effect. The clauses that Cert is about may
+%  not be the ones of this code, and a declaration does not settle an effect.
+code_shows_effect(PredIndicator, Cert, Segments) :-
     member(_-Instrs, Segments),
     member(_-Instr, Instrs),
     instr_effects(Instr, Effects),
     memberchk(impure(_), Effects),
-    !.
+    !,
+    (   Cert = purity_cert(_, declared, _, _)
+    ->  format(user_error,
+               '[WAM-Elixir] ~w is declared parallel, but its code has a side effect: \c
+its clauses run in order.~n', [PredIndicator])
+    ;   true
+    ).
 
 split_pred_arity(Op, Name, Arity) :-
     atom_string(OpAtom, Op),
@@ -1703,10 +1710,10 @@ lower_instr_list([PC-Instr|Rest], Labels, FuncName, Suffix, [Expr|Exprs]) :-
 %  flow) are reachable via the super-wrapper\'s cond arms.
 par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     \+ option(intra_query_parallel(false), Options),
-    tier2_purity_eligible(Pred, Arity, _Cert),
+    tier2_purity_eligible(Pred, Arity, Cert),
     clause_branches(Segments, Branches),
     length(Branches, N), N >= 3,
-    \+ code_shows_effect(Branches),
+    \+ code_shows_effect(Pred/Arity, Cert, Branches),
     % Cost-aware gate: opt-in via `forkMinCost(N)` Option. The
     % per-clause body is statically scored (1 unit baseline, 5 for
     % calls/builtin_calls, 10 for begin_aggregate, etc.); only the

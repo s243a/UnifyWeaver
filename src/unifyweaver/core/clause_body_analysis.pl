@@ -1026,13 +1026,13 @@ goals_are_independent(Goals) :-
     goals_have_disjoint_bindings(Goals).
 
 %% is_pure_goal(+Goal)
-%  True if the goal has no side effects.
-%  Thin wrapper over purity_certificate:analyze_goal_purity/2. The
+%  True if the goal has no side effect that shows. A predicate without
+%  clauses here counts as one without.
+%  Thin wrapper over purity_certificate:goal_shows_no_effect/1. The
 %  impurity catalogue now lives in purity_certificate:impurity_class/2
 %  so both modules share a single source of truth.
 is_pure_goal(Goal) :-
-    purity_certificate:analyze_goal_purity(Goal,
-                                           purity_cert(pure, _, _, _)).
+    purity_certificate:goal_shows_no_effect(Goal).
 
 %% goals_have_disjoint_bindings(+Goals)
 %  Conservative check for disjoint bindings.

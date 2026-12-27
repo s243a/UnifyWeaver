@@ -135,6 +135,7 @@ user:cse_three(a).
 user:cse_three(b).
 user:cse_three(X) :- cse_twin(X).
 user:cse_clean(a).
+clause_body_analysis:order_independent(user:cse_gone/1).
 :- assertz(cse_mod:( cse_twin(X) :- write(X) )),
    assertz(cse_mod:( cse_caller(X) :- ccs_plain3(X), cse_twin(X) )),
    assertz(cse_mod:( cse_three(a) :- write(a) )), assertz(cse_mod:cse_three(b)), assertz(cse_mod:cse_three(c)),
@@ -310,7 +311,7 @@ test(tier2_refuses_effects_of_another_module, [forall(member(Opts, [[], [ite_use
     once(( analyze_predicate_purity(cse_three/1, purity_cert(pure, _, _, _)) )),
     forks(cse_mod:cse_three/1, Opts, 0),
     forks(cse_mod:cse_clean/1, Opts, 1).
-% Also when no predicate of that name is left to look at.
+% Also when only a declaration is left to look at.
 test(tier2_refuses_effects_in_the_code) :-
     wam(cse_mod:cse_three/1, [ite_use_y_level(true)], Text0),
     atomic_list_concat(Parts, cse_three, Text0), atomic_list_concat(Parts, cse_gone, Text),

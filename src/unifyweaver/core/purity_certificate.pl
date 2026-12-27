@@ -52,6 +52,7 @@
     name_effects/2,                   % +Name/Arity, -Effects
     may_have_effect/1,                % +Name/Arity
     effects_settled/1,                % +Name/Arity
+    goal_shows_no_effect/1,           % +Goal
 
     % Multi-producer resolution
     merge_certificates/2,             % +CertList, -Merged
@@ -272,6 +273,20 @@ name_effects(Name/Arity, Effects) :-
 
 may_have_effect(PredIndicator) :-
     name_effects(PredIndicator, [_|_]).
+
+%% goal_shows_no_effect(+Goal) is semidet.
+%  Goal is pure, or the only thing in the way is a predicate that is not known
+%  here. For a target that runs independent goals side by side and gets their
+%  predicates from elsewhere (clause_body_analysis:is_pure_goal/1). It is not
+%  enough to run the clauses of a predicate in parallel.
+goal_shows_no_effect(Goal) :-
+    (   analyze_goal_purity(Goal, purity_cert(pure, _, _, _))
+    ->  true
+    ;   goal_effects(Goal, Effects),
+        forall(member(E, Effects),
+               ( E = unknown(not_known(F/A)), functor(G, F, A),
+                 \+ predicate_property(system:G, defined) ))
+    ).
 
 %% effects_settled(+Name/Arity) is semidet.
 %  Somebody can tell what the clauses of that name do: the user declared it, or

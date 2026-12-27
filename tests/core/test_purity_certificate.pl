@@ -222,6 +222,14 @@ test(what_a_clause_runs, [forall(goal_verdict(Goal, Want))]) :-
     once(analyze_clause_purity(p-( true, Goal ), purity_cert(V, _, _, _))),
     ( V = impure(Got) -> true ; Got = V ),
     assertion(Got == Want).
+% For goals side by side (Go), a predicate from elsewhere is no obstacle.
+test(goals_from_elsewhere) :-
+    assertion(clause_body_analysis:is_pure_goal(pe_nowhere(_))),
+    assertion(clause_body_analysis:is_pure_goal(( pe_down(1), \+ pe_nowhere(_) ))),
+    assertion(\+ clause_body_analysis:is_pure_goal(( pe_nowhere(_), nl ))),
+    assertion(\+ clause_body_analysis:is_pure_goal(pe_say(1))),
+    assertion(\+ clause_body_analysis:is_pure_goal(call(_))),
+    assertion(\+ clause_body_analysis:is_pure_goal(throw(a))).
 % A registered data source has no clauses, but it is known.
 test(registered_source,
      [setup(assertz(dynamic_source_compiler:dynamic_source_def(pe_loaded_later/1, test, []))),
