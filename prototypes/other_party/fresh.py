@@ -7,12 +7,13 @@
     python3 fresh.py pick counts.json pairs.json
     python3 fresh.py scan RELEVER_DIR pairs.json WORK_DIR
     python3 fresh.py draw pairs.json WORK_DIR POOL_DIR        # MANY sentences with the action's words for each pair, by chance
-    python3 fresh.py lifted pairs.json POOL_DIR READ.json CAND_DIR
+    python3 fresh.py lifted pairs.json POOL_DIR POOL_READ.json CAND_DIR run/read.json selection.json
 
-READ.json is what look.py finds in POOL_DIR. The check can only take away what the noun rules lift, so the readers get
+POOL_READ.json is what look.py finds in POOL_DIR. The check can only take away what the noun rules lift, so the readers get
 the sentences that those rules lift, at most LIFTED of a pair, and beside them OTHERS that no rule lifts, so that they
 can't tell from the packet what the rules said.
 """
+import hashlib
 import json
 import os
 import random
@@ -81,23 +82,34 @@ def draw(pairs, work, target):
     print(n, 'sentences')
 
 
-def lifted(pairs, pool, read, target):
+def lifted(pairs, pool, read, target, mine, receipt):
+    """Draws the sentences for the readers. receipt gets the drawn ids with the direction of each lift, and the counts for every pair."""
     os.makedirs(target, exist_ok=True)
-    rows, rng = json.load(open(read)), random.Random(SEED)
-    up, rest = {}, []
-    for r in rows:
-        if r['old'][0] != r['old'][1]:
-            up.setdefault(r['pair'], []).append(r['sentence'])
-        else:
-            rest.append((r['pair'], r['sentence']))
-    keep = {(p, s) for p, some in sorted(up.items()) for s in rng.sample(sorted(some), min(LIFTED, len(some)))}
-    n = len(keep)
-    keep |= set(rng.sample(sorted(rest), min(OTHERS, len(rest))))
-    for p in json.load(open(pairs)):
-        top = [r for r in json.load(open(f"{pool}/{p['id']}.json"))['top'] if (p['id'], r['id']) in keep]
+    rows, rng = {(r['pair'], r['sentence']): r for r in json.load(open(read))}, random.Random(SEED)
+    pairs = json.load(open(pairs))
+    texts = {(p['id'], r['id']): r['text'] for p in pairs for r in json.load(open(f"{pool}/{p['id']}.json"))['top']}
+    if set(rows) != set(texts):
+        raise SystemExit('the readings are not of this pool')
+    way = {k: None if r['old'][0] == r['old'][1] else 'by' if r['old'][0] else 'to' for k, r in rows.items()}
+    keep, counts = [], {}
+    for p in pairs:
+        some = sorted(k for k in rows if k[0] == p['id'])
+        up = [k for k in some if way[k]]
+        drawn = rng.sample(up, min(LIFTED, len(up)))
+        keep += drawn
+        counts[p['id']] = {'pool': len(some), 'one direction': len(up), 'both directions': sum(rows[k]['old'] == [1, 1] for k in some), 'drawn': len(drawn)}
+    others = rng.sample(sorted(k for k in rows if not way[k]), OTHERS)
+    for p in pairs:
+        top = [{'id': s, 'cosine': 0, 'text': texts[i, s]} for i, s in sorted(keep + others) if i == p['id']]
         with open(f"{target}/{p['id']}.json", 'w') as f:
             json.dump({'pair': p['id'], 'top': top}, f, indent=0, ensure_ascii=False)
-    print(n, 'lifted and', len(keep) - n, 'others')
+    with open(mine, 'w') as f:
+        f.write('[\n' + ',\n'.join(json.dumps(rows[k], ensure_ascii=False) for k in sorted(keep + others)) + '\n]\n')
+    whole = hashlib.sha256(json.dumps(sorted([*k, t] for k, t in texts.items())).encode()).hexdigest()
+    with open(receipt, 'w') as f:
+        json.dump({'seed': SEED, 'at most of a pair': LIFTED, 'sha256 of the pool': whole, 'pairs': counts,
+                   'lifts': {' '.join(k): way[k] for k in sorted(keep)}, 'others': [' '.join(k) for k in sorted(others)]}, f, indent=0)
+    print(len(keep), 'of', sum(c['one direction'] for c in counts.values()), 'lifts, and', len(others), 'others')
 
 
 if __name__ == '__main__':

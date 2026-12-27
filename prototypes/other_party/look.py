@@ -5,7 +5,7 @@
 
     NAMES=names.json WNDB=... BERT_DIR=... python3 look.py PAIRS.json CAND_DIR OUT.json
 
-{pair, relation, sentence, kind_somewhere, by: [[rule, other rule, right|wrong|unknown|nobody|same, the word, its kind, from where]], to: [...], old: [by, to]}
+{pair, relation, sentence, kind_somewhere, by: [[rule, other rule, careful, guess, the word, the kind guessed]], to: [...], old: [by, to]}
 "by" asks what X did, "to" what was done to X. old says whether ../noun_rules/rules.pl alone holds for that direction, and
 kind_somewhere whether any phrase but X is of the right kind, whatever its place in the sentence.
 """
@@ -32,13 +32,13 @@ import kinds  # noqa: E402
 
 GOAL = ("forall(asks(S, _), ((fallback_rules:answer(S, A, W) -> true), "
         "(( A == match ; A == partial, W = other_kind(_) ) -> H = 1 ; H = 0), format('old\\t~w\\t~w~n', [S, H]))), "
-        "forall((asks(S, _), party:reading(S, _, R, Y, O, K)), format('reading\\t~w\\t~w\\t~w\\t~w\\t~w~n', [S, R, O, K, Y]))")
+        "forall((asks(S, _), party:reading(S, _, R, Y, O, K, G)), format('reading\\t~w\\t~w\\t~w\\t~w\\t~w\\t~w~n', [S, R, O, K, G, Y]))")
 
 
 def prolog(lines):
     with tempfile.TemporaryDirectory() as d:
         with open(f'{d}/facts.pl', 'w') as f:
-            f.write(':- encoding(utf8).\n:- discontiguous word/5, link/4, type/3, action/3, hit/3, asks/2, wants/4, kind/2, suggests/4, points/2, unsure/2, nation/2, party/3.\n'
+            f.write(':- encoding(utf8).\n:- discontiguous word/5, link/4, type/3, action/3, hit/3, asks/2, wants/4, kind/2, suggests/4, points/2, unsure/2, nation/2, party/4.\n'
                     + '\n'.join(lines))
         done = subprocess.run(['swipl', '-q', '-g', GOAL, '-t', 'halt', f'{HERE}/../noun_rules/rules.pl', f'{HERE}/../fallback_rules/defaults.pl', f'{HERE}/party.pl',
                                f'{d}/facts.pl'], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=100)
@@ -76,11 +76,11 @@ def main(pairs, cand, target):
         mine = {t.i for m in re.finditer(rf"\b(?:{anchor[i]})", doc.text, re.I) for t in doc.char_span(m.start(), m.end(), alignment_mode='expand')}
         for t in doc:
             if t.pos_ in ('NOUN', 'PROPN', 'ADJ', 'NUM', 'SYM'):
-                fit, got, source = kinds.fits(t, kind[i])
-                where[s, t.i] = [t.text, got, source]
-                if fit == 'right' and t.i not in mine and not any(c.i in mine for c in t.children if c.dep_ == 'compound') and (t.pos_ != 'PROPN' or t.dep_ != 'compound'):
+                careful, guess, got = kinds.fits(t, kind[i], anchor[i])
+                where[s, t.i] = [t.text, got]
+                if guess == 'right' and t.i not in mine and (t.pos_ != 'PROPN' or t.dep_ != 'compound'):
                     somewhere.add((i, sid))
-                lines.append(f'party({s}, {t.i}, {fit}).')
+                lines.append(f'party({s}, {t.i}, {careful}, {guess}).')
     out = {(p, s): {'pair': p, 'relation': action[p], 'sentence': s, 'kind_somewhere': False, 'by': [], 'to': [], 'old': [0, 0]} for p in texts for s in texts[p]}
     for k in somewhere:
         out[k]['kind_somewhere'] = True
@@ -90,8 +90,8 @@ def main(pairs, cand, target):
         if what == 'old':
             out[i, sid]['old'][read.WAYS.index(way)] = int(rest[0])
         else:
-            rule, other, fit, y = rest
-            one = [rule, other, fit, *where.get((int(s), int(y)), ['', None, ''])]
+            rule, other, careful, guess, y = rest
+            one = [rule, other, careful, guess, *where.get((int(s), int(y)), ['', None])]
             if one not in out[i, sid][way]:
                 out[i, sid][way].append(one)
     with open(target, 'w') as f:

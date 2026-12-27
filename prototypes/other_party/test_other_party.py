@@ -34,7 +34,7 @@ def test_plain_names():
 
 
 needs = pytest.mark.skipif('WNDB' not in os.environ or not shutil.which('swipl') or not os.environ.get('BERT_DIR'), reason='needs WordNet, SWI-Prolog and BERT')
-TABLE = {'nasa': ['agency'], 'spotify': ['service'], 'sony': ['conglomerate'], 'amazon': ['river', 'company'], 'mercury': ['', 'planet', 'company'], 'haze': ['']}
+TABLE = {'nasa': ['agency'], 'spotify': ['service'], 'sony': ['conglomerate'], 'amazon': ['river', 'company'], 'haze': [''], 'mayo clinic': ['hospital'], 'gates foundation': ['foundation'], 'bank of japan': ['bank']}
 
 
 @pytest.fixture(scope='module')
@@ -46,22 +46,46 @@ def nlp(tmp_path_factory):
 
 
 @needs
-@pytest.mark.parametrize('sentence, word, kind, fit', [
-    ('Boeing inspected the aircraft.', 'aircraft', 'companies', 'wrong'),
-    ('Boeing inspected the supplier.', 'supplier', 'companies', 'right'),
-    ('Boeing audited NASA.', 'NASA', 'companies', 'wrong'),
-    ('Boeing audited NASA.', 'NASA', 'organizations', 'right'),
-    ('Boeing audited Sony.', 'Sony', 'companies', 'right'),
-    ('Russia shelled Ukraine.', 'Ukraine', 'countries', 'right'),
-    ('Russia shelled Ukraine.', 'Ukraine', 'companies', 'wrong'),
-    ('Boeing audited Haze.', 'Haze', 'companies', 'unknown'),                    # nobody knows: never wrong, whatever spaCy calls it
-    ('Boeing audited the retailer Haze.', 'Haze', 'companies', 'right'),
-    ('It received the Nobel Prize in 1954.', 'Prize', 'organizations', 'wrong')])
-def test_the_kind_of_the_other_party(nlp, sentence, word, kind, fit):
+@pytest.mark.parametrize('sentence, word, kind, careful, guess', [
+    ('Boeing inspected the aircraft.', 'aircraft', 'companies', 'wrong', 'wrong'),
+    ('Boeing inspected the supplier.', 'supplier', 'companies', 'right', 'right'),
+    ('Boeing audited NASA.', 'NASA', 'companies', 'unknown', 'wrong'),           # an agency can be a firm
+    ('Boeing audited Sony.', 'Sony', 'companies', 'right', 'right'),
+    ('Russia shelled Ukraine.', 'Ukraine', 'countries', 'right', 'right'),
+    ('Russia shelled Ukraine.', 'Ukraine', 'companies', 'wrong', 'wrong'),
+    ('Boeing audited Haze.', 'Haze', 'companies', 'unknown', None),              # nobody knows, whatever spaCy calls it
+    ('Boeing audited the retailer Haze.', 'Haze', 'companies', 'right', 'right'),
+    ('It paid $5 million.', 'million', 'companies', 'wrong', 'wrong'),
+    ('Nike hired Michael Jordan.', 'Jordan', 'countries', 'unknown', None),
+    ('Nike hired Michael Jordan.', 'Jordan', 'companies', 'unknown', None),
+    ('Russia invaded Georgia.', 'Georgia', 'countries', 'unknown', 'right'),     # the state or the country
+    ('Russia invaded Georgia.', 'Georgia', 'companies', 'unknown', 'wrong'),
+    ('Boeing sued the bank.', 'bank', 'companies', 'unknown', 'right'),          # it may be a central bank
+    ('Boeing sued the hospital.', 'hospital', 'companies', 'unknown', 'wrong'),
+    ('Boeing sued the Gates Foundation.', 'Foundation', 'companies', 'unknown', 'wrong'),
+    ('Iran condemned the German court.', 'court', 'countries', 'unknown', None),
+    ('Iran condemned the German army.', 'army', 'countries', 'right', 'right'),
+    ('Iran condemned the army.', 'army', 'countries', 'unknown', 'right'),       # whose?
+    ('Iran bought it from German firms.', 'firms', 'countries', 'unknown', 'wrong')])
+def test_the_kind_of_the_other_party(nlp, sentence, word, kind, careful, guess):
     import kinds
     kinds.table.cache_clear()
     token = next(t for t in nlp(sentence) if t.text == word)
-    assert kinds.fits(token, kind)[0] == fit
+    got = kinds.fits(token, kind)
+    assert got[0] == careful and guess in (None, got[1])
+
+
+@needs
+@pytest.mark.parametrize('sentence, word, same, careful', [
+    ('Mexico warned Mexico.', 'Mexico', r'mexic(o\b|an)', 'same'),
+    ('Mexico warned New Mexico.', 'Mexico', r'mexic(o\b|an)', None),             # another place with the word in its name
+    ('Airbus sold the Airbus A320.', 'A320', 'airbus', 'unknown'),
+    ('Samsung sued Samsung Electronics.', 'Electronics', 'samsung', 'unknown')])
+def test_the_searched_name_again(nlp, sentence, word, same, careful):
+    import kinds
+    token = [t for t in nlp(sentence) if t.text == word][-1]
+    got = kinds.fits(token, 'companies', same)[0]
+    assert got == careful if careful else got != 'same'
 
 
 @needs
@@ -69,22 +93,20 @@ def test_the_kind_of_the_other_party(nlp, sentence, word, kind, fit):
     ('Boeing inspected the supplier.', ['right']),
     ('Boeing inspected the aircraft.', ['wrong']),
     ('Boeing inspected Haze.', ['unknown']),
-    ('Boeing inspected it.', ['nobody'])])
+    ('Boeing inspected it.', ['unresolved'])])
 def test_readings_carry_the_kind(nlp, tmp_path, sentence, kept):
-    sys.argv = ['look.py']
     import look
     (tmp_path / 'c').mkdir()
     (tmp_path / 'c' / 'x.json').write_text(json.dumps({'top': [{'id': 's', 'cosine': 0, 'text': sentence}]}))
-    (tmp_path / 'p.json').write_text(json.dumps([{'id': 'x', 'relation': 'supply', 'x': 'Boeing', 'anchor': 'boeing'}]))
-    look.ACTIONS['supply'] = look.relations.direct(r'inspect\w*', look.relations.COMPANY, 'inspected')
-    look.relations.TEST = look.ACTIONS
+    (tmp_path / 'p.json').write_text(json.dumps([{'id': 'x', 'relation': 'inspect', 'x': 'Boeing', 'anchor': 'boeing'}]))
+    look.ACTIONS['inspect'] = look.relations.direct(r'inspect\w*', look.relations.COMPANY, 'inspected')
     look.main(str(tmp_path / 'p.json'), str(tmp_path / 'c'), str(tmp_path / 'o.json'))
     got = json.load(open(tmp_path / 'o.json'))[0]
     assert sorted({x[2] for x in got['by']}) == kept and not got['to']
 
 
-def row(rules, fit, old=(1, 0)):
-    return {'pair': 'c00', 'relation': 'inspect', 'sentence': 's', 'kind_somewhere': True, 'old': list(old), 'by': [[*rules, fit, 'w', None, 'noun']], 'to': []}
+def row(rules, fit, old=(1, 0), sentence='s'):
+    return {'pair': 'c00', 'relation': 'inspect', 'sentence': sentence, 'kind_somewhere': True, 'old': list(old), 'by': [[*rules, fit, fit, 'w', None]], 'to': []}
 
 
 def test_an_answer_needs_both_rules_and_no_answer_is_not_an_error():
@@ -97,14 +119,53 @@ def test_an_answer_needs_both_rules_and_no_answer_is_not_an_error():
     assert dict(sets.count(rows, ['clause'], True)) == {'none': 1}
 
 
-def test_gain_is_zero_when_a_check_drops_by_chance():
+def some(right_kept, right_lost, false_kept, false_lost, actions=20):
+    out = [(ok, keep) for ok, keep, n in ((True, True, right_kept), (True, False, right_lost), (False, True, false_kept), (False, False, false_lost)) for _ in range(n)]
+    return [(f'a{i % actions}', ok, {'the check': keep}) for i, (ok, keep) in enumerate(out)]
+
+
+def test_gain_and_verdict(monkeypatch):
     import result
-    some = [('a', right, {'x': keep}) for right in (True, False) for keep in (True, False)]
-    assert result.gain(some, 'x') == 0
-    assert result.gain([('a', True, {'x': True}), ('a', False, {'x': False})], 'x') == 1
+    monkeypatch.setattr(result, 'DRAWS', 300)
+    assert result.gain(some(50, 50, 50, 50), 'the check') == 0
+    assert result.gain(some(50, 0, 0, 0), 'the check') is None                   # one class is missing: no value, not 0
+    assert result.verdict(some(95, 5, 40, 60)) == 'the check helps'
+    assert 'loses too many right ones' in result.verdict(some(60, 40, 5, 95))
+    assert result.verdict(some(50, 50, 50, 50)) == 'no gain shown'
+    assert result.verdict(some(20, 10, 40, 60)).startswith('inconclusive') and result.verdict(some(95, 5, 40, 60, actions=5)).startswith('inconclusive')
     assert result.lift({'old': [1, 1]}) is None and result.lift({'old': [0, 1]}) == 'to'
+
+
+def good():
+    rows = [row(('clause', 'clause'), 'right', sentence='s'), row(('clause', 'clause'), 'wrong', (0, 0), 't')]
+    return {'c00 s': 'x', 'c00 t': 'y'}, rows, {'c00 s': {'by': 1.0, 'to': 0.5}, 'c00 t': {'by': 1.0, 'to': 0.5}}, {'lifts': {'c00 s': 'by'}, 'others': ['c00 t']}
+
+
+def test_nothing_is_counted_on_missing_doubled_or_changed_rows(tmp_path, monkeypatch):
+    import result
+    result.whole(*good())
+
+    def stops(change):
+        parts = good()
+        change(*parts)
+        with pytest.raises(SystemExit):
+            result.whole(*parts)
+    stops(lambda t, rows, m, c: rows.pop())
+    stops(lambda t, rows, m, c: rows.append(rows[0]))
+    stops(lambda t, rows, m, c: rows[0].update(old=[0, 1]))
+    stops(lambda t, rows, m, c: rows[1].update(old=[1, 0]))
+    stops(lambda t, rows, m, c: m.pop('c00 t'))
+    stops(lambda t, rows, m, c: m.update({'c00 u': {'by': 1, 'to': 1}}))
+    stops(lambda t, rows, m, c: m['c00 s'].update(by=float('nan')))
+    stops(lambda t, rows, m, c: m['c00 s'].pop('to'))
+    monkeypatch.setattr(result, 'HERE', str(tmp_path))
+    (tmp_path / 'x.json').write_text('{"a": 1, "a": 2}')
+    with pytest.raises(SystemExit):
+        result.load('x.json')
 
 
 def test_no_action_of_an_earlier_test():
     import fresh
     assert not set(fresh.NEW) & set(fresh.OLD_NAMES) and {p['relation'] for p in json.load(open(f'{HERE}/pairs.json'))} <= set(fresh.NEW)
+    for f in ('who_did_what/practice.json', 'who_did_what/test.json', 'noun_rules/pairs.json'):
+        assert not {p['relation'] for p in json.load(open(f'{HERE}/../{f}'))} & set(fresh.NEW)

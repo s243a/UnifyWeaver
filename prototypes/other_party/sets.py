@@ -34,7 +34,7 @@ def labelled(files):
 
 def answer(row, rules, checked):
     """by, to, or None when the rules find neither or both."""
-    found = [w for w in WAYS if any(x[0] in rules and x[1] in rules and (x[2] in ('right', 'unknown') if checked else x[2] != 'nobody') for x in row[w])]
+    found = [w for w in WAYS if any(x[0] in rules and x[1] in rules and (x[2] in ('right', 'unknown') if checked else x[2] != 'unresolved') for x in row[w])]
     return found[0] if len(found) == 1 else None
 
 

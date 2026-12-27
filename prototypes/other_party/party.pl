@@ -2,24 +2,25 @@
 % Copyright (c) 2026 John William Creighton (@s243a)
 %
 % The check on the other party, on top of ../noun_rules/rules.pl, which it loads and doesn't change.
-%   party(S, I, right|wrong|unknown)   whether word I heads the kind that the search asks for (kinds.py)
+%   party(S, I, Careful, Guess)   right, wrong, same or unknown: whether word I heads the kind that the search asks for (kinds.py)
 
-:- module(party, [reading/6, checked/2]).
-:- dynamic([user:party/3]).
+:- module(party, [reading/7, checked/2]).
+:- dynamic([user:party/4]).
 
-%% reading(?S, -X, -Rule, -Y, -Other, -Kind)
+%% reading(?S, -X, -Rule, -Y, -Other, -Careful, -Guess)
 %  Rule puts the searched name X in its role, and Other puts Y in the other role of the same action.
-reading(S, X, Rule, Y, Other, Kind) :-
+%  unresolved: Y is only a pronoun. Whom it means isn't known, so it is no other party yet and no contradiction.
+reading(S, X, Rule, Y, Other, Careful, Guess) :-
     user:action(S, E, Row), user:asks(S, Q),
     fallback_rules:connected(S, Q, Row, E, X, Rule),
     fallback_rules:status(S, E, no_sign_against),
     fallback_rules:other_side(S, Q, Row, E, X, Y, Other),
-    (   \+ fallback_rules:named(S, Y) -> Kind = nobody           % "it", "who"
-    ;   fallback_rules:is_the_name(S, Y) -> Kind = same           % the searched name again
-    ;   user:party(S, Y, Kind) -> true
-    ;   Kind = unknown
+    (   \+ fallback_rules:named(S, Y) -> Careful = unresolved, Guess = unresolved
+    ;   user:party(S, Y, Careful, Guess) -> true
+    ;   Careful = unknown, Guess = unknown
     ).
 
 %% checked(+S, -Trust)
-%  Prolog goes on to the next reading when a party is of the wrong kind, only a pronoun, or the searched name again.
-checked(S, Trust) :- member(Trust, [right, unknown]), reading(S, _, _, _, _, Trust), !.
+%  Prolog goes on to the next reading when a party is surely of the wrong kind, the searched name again, or only a pronoun.
+%  It withholds an answer, and never speaks against a sentence.
+checked(S, Trust) :- member(Trust, [right, unknown]), reading(S, _, _, _, _, Trust, _), !.
