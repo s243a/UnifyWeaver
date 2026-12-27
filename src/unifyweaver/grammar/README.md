@@ -295,9 +295,11 @@ small = G.GrammarChart(options="[without([passive, coordination])]")
 
 A name is a sentence pattern (`transitive`, `passive`, `motion`, `motion_purpose`), one of the constructions under [What it refuses](#what-it-refuses), or `refusals` for all of those. At least one pattern has to stay. An unknown name is an error.
 
+**`complete` then means complete for the smaller grammar.** Its patterns and refusals are also numbered anew, so the kernel's numbers mustn't be read with another grammar's names. The export says which grammar it is: `small.grammar` holds the names left out, the name of each remaining clause and the hash of the rules (None for the full grammar). `small.show`, `small.compare` and `FactReader(small.export)` read with that grammar, and refuse options or tables of another. The plain functions `G.show`, `G.compare` and `facts_of` check it only if they get `export=`; without it, giving the right options is up to the caller. A search has to look at `reader.grammar` before it relies on a `complete`.
+
 **What goes wrong without a rule.** `examples/ptx_rows/grammar_rule_report.py` compiles each smaller kernel and compares its answers with the full one's. These are 86,583 made-up sentences, of which 8,980 have a complete answer ([all numbers, with examples](../../../examples/ptx_rows/results/grammar_rules_2026-12-27.json)). The counts show which *kinds* of sentence need a rule, not how often real text would. Sizes are Circuit IR operations.
 
-| Left out | Counts kernel | With parse K | Answer lost, and the status says so | Wrongly answered, with no sign |
+| Left out | Counts kernel | With parse K | Answer lost, and the status says so | Newly `complete`, with no sign of the refusal |
 |---|---:|---:|---:|---:|
 | `transitive` | -7% | -7% | 2,524 | 0 |
 | `passive` | -13% | -15% | 912 | 0 |
@@ -311,12 +313,12 @@ A name is a sentence pattern (`transitive`, `passive`, `motion`, `motion_purpose
 | Those 7 and `coordination` | -34% | -24% | 0 | 0 |
 | `refusals`, all 11 | -68% | -49% | 0 | 324 |
 
-- **Leaving out a pattern mostly fails in the open.** Its sentences come back as `no_parse` or `unsupported`, not as a wrong answer.
-- **Leaving out a refusal can fail silently.** *The cat went to cut wood* is then `complete`, with *cut wood* as a place. These refusals are there to say that the list of readings isn't the whole story.
+- **Leaving out a pattern mostly fails in the open.** Its sentences come back as `no_parse` or `unsupported`.
+- **Leaving out a refusal can fail silently.** *The cat went to cut wood* is then `complete`, with *cut wood* as a place. That breaks the full grammar's promise of what `complete` means. Nobody judged whether each of the 324 parses is a wrong reading.
 - **Rules lean on each other.** `second_destination` is written as a `motion` sentence with more after it, so it stops working when `motion` goes. That is where that row's 188 come from. `second_purpose` needs `motion_purpose` in the same way, and several others need some pattern to be there.
-- **Eight refusals changed no answer here**, together either. They only give the reason for a `no_parse`. That is a finding about these sentences and this word table, not a proof.
-- **No reading went missing** from a sentence that both grammars answer. The report has a column for it.
+- **Eight refusals caused no lost and no newly complete answer on these sentences**, together either. They did change the reason given, from the refusal's name to `no_parse`. That is a finding about this workload and this word table, not a proof.
+- **Every change is counted once.** The report has four more columns: a reading missing from a sentence that both answer, a cut list that the smaller grammar calls complete (both 0 here), a changed reason, and a change in the counts alone.
 
-The tests hold 18 smaller grammars against SWI-Prolog with the same rules left out, whole results and facts. Smaller here means fewer operations. Load time, speed and memory of the smaller kernels on a card have not been measured (`--gpu` does that).
+The tests hold 18 smaller grammars against SWI-Prolog with the same rules left out, whole results and facts. Smaller here means fewer operations. Load time, speed and memory of the smaller kernels on a card have not been measured. `--gpu` is there to do that, and has not run on a card yet.
 
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.

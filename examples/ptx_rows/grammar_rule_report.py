@@ -8,24 +8,33 @@
 
 It compiles the grammar once for each sentence pattern and refused construction
 left out (``without([Name])``), once without all refusals, and once without
-those refusals that changed no answer by themselves. Then it holds each smaller
+those refusals that by themselves lose no answer and hide nothing. Then it holds each smaller
 grammar's answers against the full one's. ``--also a,b`` adds a set of names. The sentences are the made-up
 ones of ``tests/test_grammar_chart.py`` for the ordinary word table, so the
 numbers say which *kinds* of sentence a rule matters for, not how often such
 sentences turn up in real text.
 
-For each sentence whose answer changes:
+Every sentence whose numbers change, once the refusals are compared by name, is
+of exactly one kind, the first that fits. "Answered" is ``complete`` with a
+parse.
 
-* **lost**: the full grammar answers it (``complete``, with a parse), the
-  smaller one doesn't, and its status says so;
-* **reading missing**: both answer, but the smaller one has fewer parses.
+* **lost**: the full grammar answers it and the smaller one doesn't. Its status
+  says so;
+* **reading missing**: both answer, and the smaller one has fewer parses.
   Nothing in its answer says that one is gone;
-* **wrongly answered**: the full grammar refuses it or knows that its list is
-  cut, and the smaller one calls its parses complete. Nothing says so here
-  either;
-* **other reason**: neither answers, and the reason given changes.
+* **cut list hidden**: the full grammar says that its list is cut, and the
+  smaller one calls a shorter list complete. Nothing says so here either;
+* **newly complete**: the full grammar refuses it, and the smaller one calls its
+  parses complete, with no sign of the refusal. That is wrong by the full
+  grammar's promise of what ``complete`` means. No person judged whether the
+  parse is a wrong reading of the sentence;
+* **other reason**: neither answers, and the status, its position or the name
+  of the refusal changes;
+* **counts only**: all of that stays, and only the number of trees or of
+  derivations drops.
 
-The two silent kinds are the ones to look at before a rule is dropped.
+The three silent kinds in the middle are the ones to look at before a rule is
+dropped.
 ``tests/test_grammar_chart.py`` holds the smaller kernels against SWI-Prolog
 with the same rules left out; here only the kernels are compared.
 
@@ -56,7 +65,8 @@ import gpu_check_grammar as C  # noqa: E402  (also sets the paths below)
 from wam_circuit_py import grammar_chart as G  # noqa: E402
 
 COMPLETE, TOO_MANY = "complete", "incomplete(cap(parses))"
-KINDS = ("lost", "reading missing", "wrongly answered", "other reason")
+SILENT = ("reading missing", "cut list hidden", "newly complete")
+KINDS = ("lost", *SILENT, "other reason", "counts only")
 
 
 def options_of(left_out, parse) -> str:
@@ -64,9 +74,8 @@ def options_of(left_out, parse) -> str:
 
 
 def compiled(left_out):
-    """Exports with and without parse K, and the refusals' names by clause."""
-    return ([G.lower(options_of(left_out, parse)) for parse in (False, True)],
-            G.rule_names(options_of(left_out, False))[1])
+    """The exports without and with parse K."""
+    return [G.lower(options_of(left_out, parse)) for parse in (False, True)]
 
 
 def answers_of(job):
@@ -77,21 +86,29 @@ def answers_of(job):
 
 
 def changes(code, names, full, some):
-    """``{kind: which rows}`` for two grammars' answers. ``code`` gives the
-    number of a status, and ``names`` each grammar's refusals by clause."""
+    """``{kind: which rows}`` for two grammars' answers, a kernel's first five
+    numbers per row. ``code`` gives the number of a status, and ``names`` each
+    grammar's refusals by clause. Every changed row is of exactly one kind."""
     f, s = full.T, some.T
-    trees, refused = 2, 4
-    answered = [(a[0] == code[COMPLETE]) & (a[trees] > 0) for a in (f, s)]
-    cut = f[0] == code[TOO_MANY]
-    named = [np.array(["", *n])[a[refused]] for n, a in zip(names, (f, s))]
+    status, detail, trees, derivations, refused = range(5)
+    C.need((s[trees] <= f[trees]).all() and (s[derivations] <= f[derivations]).all(),
+           "a smaller grammar has more parses or derivations than the full one")
+    answered = [(a[status] == code[COMPLETE]) & (a[trees] > 0) for a in (f, s)]
+    name = [np.array(["", *n])[a[refused]] for n, a in zip(names, (f, s))]
+    reason = (f[status] != s[status]) | (f[detail] != s[detail]) | (name[0] != name[1])
     fewer = s[trees] < f[trees]
-    C.need((s[trees] <= f[trees]).all(), "a smaller grammar has a parse that the full one lacks")
-    return {
-        "lost": answered[0] & ~answered[1],
-        "reading missing": answered[1] & fewer & (answered[0] | cut),
-        "wrongly answered": answered[1] & ~answered[0] & ~(cut & fewer),
-        "other reason": ~answered[0] & ~answered[1] & ((f[0] != s[0]) | (named[0] != named[1])),
-    }
+    counts = fewer | (s[derivations] < f[derivations])
+    tests = (answered[0] & ~answered[1],
+             answered[0] & answered[1] & fewer,
+             answered[1] & (f[status] == code[TOO_MANY]),
+             answered[1] & ~answered[0],
+             reason,
+             counts)
+    found, left = {}, reason | counts
+    for kind, test in zip(KINDS, tests):
+        found[kind], left = left & test, left & ~test
+    C.need(not left.any(), "a change of no kind")
+    return found
 
 
 def main() -> int:
@@ -120,16 +137,17 @@ def main() -> int:
     def add(choices):
         with cf.ThreadPoolExecutor(4) as pool:
             made.update(zip(choices, pool.map(compiled, choices)))
-        out.update(zip(choices, processes.map(answers_of, [(made[c][0][0], rows) for c in choices])))
+        out.update(zip(choices, processes.map(answers_of, [(made[c][0], rows) for c in choices])))
         for c in choices:
             cell = {"operations": dict(zip(("counts", "parse K"),
-                                           [len(e["case"]["ops"]) for e in made[c][0]]))}
+                                           [len(e["case"]["ops"]) for e in made[c]]))}
             if not c:
                 full = out[c]
                 report["full"] = dict(cell, answered=int(((full[:, 0] == code[COMPLETE])
                                                           & (full[:, 2] > 0)).sum()))
                 continue
-            found = changes(code, (made[()][1], made[c][1]), out[()], out[c])
+            found = changes(code, (refusals, made[c][0]["grammar"]["refusals"]),
+                            out[()][:, :5], out[c][:, :5])
             cell.update({k: int(m.sum()) for k, m in found.items()}, examples={})
             for k, m in found.items():
                 at = np.flatnonzero(m)
@@ -139,8 +157,7 @@ def main() -> int:
 
     single = [(n,) for n in dict.fromkeys(refusals)]
     add([(), *((n,) for n in patterns), *single, ("refusals",)])
-    silent = ("lost", "reading missing", "wrongly answered")
-    spare = tuple(c[0] for c in single if not any(report["without"][c[0]][k] for k in silent))
+    spare = tuple(c[0] for c in single if not any(report["without"][c[0]][k] for k in ("lost", *SILENT)))
     more = [c for c in (spare, *(tuple(a.replace(" ", "").split(",")) for a in args.also))
             if c and c not in made]
     add(more)
@@ -156,7 +173,7 @@ def main() -> int:
               + " | ".join(f"{cell[k]:,}" for k in KINDS) + " |")
     print()
     for name, cell in report["without"].items():
-        for kind in ("reading missing", "wrongly answered"):
+        for kind in SILENT:
             for text in cell["examples"][kind]:
                 print(f"without {name}, {kind}: {text}")
     if args.gpu or args.cpu:
@@ -175,7 +192,7 @@ def timed(made, rows, n, dev):
     x = C.torch.tensor(np.resize(rows, (n, rows.shape[1])), device=dev)
     checked = rows[::7]
     C.sync(dev)
-    for c, (exports, _) in made.items():
+    for c, exports in made.items():
         for which, export in zip(("counts", "parse K"), exports):
             chart = G.GrammarChart(export)
             name = f"{which} without {', '.join(c)}" if c else f"{which}, full"

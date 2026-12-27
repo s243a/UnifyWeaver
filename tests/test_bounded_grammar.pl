@@ -629,6 +629,31 @@ test(the_others_can_go, [forall(example(Name, Text)), nondet]) :-
 test(unknown_name, [throws(error(domain_error(grammar_rule_name, past), _))]) :-
     parse_sentence("The cat chased the dog.", [without([past])], _).
 
+% Also where the sentence is stopped before any rule is used.
+test(wrong_options_on_stopped_input,
+     [forall(( member(Text, ["the cat ran zyx", "", 7]),
+               member(Options-Error, [[without([past])]-grammar_rule_name,
+                                      [without([passive]), rules(bounded_grammar_rules)]-rules_or_without]) )),
+      throws(error(domain_error(Error, _), _))]) :-
+    parse_sentence(Text, Options, _).
+
+test(stopped_input_is_the_same_without_rules,
+     [forall(member(Text, ["the cat ran zyx", 7, "cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat"]))]) :-
+    parse_sentence(Text, Full),
+    parse_sentence(Text, [without([passive, refusals])], Result),
+    assertion(Result == Full).
+
+test(identity) :-
+    grammar_identity([], I0), assertion(I0 == full),
+    grammar_identity([without([])], I1), assertion(I1 == full),
+    grammar_identity([rules(bounded_grammar_rules)], I2), assertion(I2 == full),
+    grammar_identity([without([negation, transitive, negation])], I3),
+    assertion(I3.without == [negation, transitive]),
+    assertion(I3.patterns == [passive, motion, motion_purpose]),
+    assertion(\+ memberchk(negation, I3.refusals)),
+    grammar_identity([without([transitive])], I4),
+    assertion(I3.sha256 \== I4.sha256).
+
 test(no_pattern_left, [throws(error(domain_error(grammar_with_a_pattern, _), _))]) :-
     parse_sentence("The cat chased the dog.",
                    [without([transitive, passive, motion, motion_purpose])], _).

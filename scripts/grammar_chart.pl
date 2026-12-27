@@ -18,6 +18,9 @@
 %           "rows": [[[outputs for K = 0], [K = 1], ...], ...],
 %           "rules": "sentence(...) --> ... ."}   optional: a whole grammar in
 %                                       place of bounded_grammar_rules.pl
+%           "read_with": "full"}        optional: the grammar that the rows come
+%                                       from, "full" or the sha256 of a kernel's
+%                                       own; another one here is refused
 %
 % encode writes [length, word, word, ...] per input, or null for input that
 % the host refuses. compare decodes rows to whole parse_sentence/3 results and
@@ -35,7 +38,7 @@
 :- use_module('../src/unifyweaver/grammar/grammar_chart').
 :- use_module('../src/unifyweaver/grammar/grammar_facts').
 :- use_module('../src/unifyweaver/grammar/bounded_grammar').
-:- use_module('../src/unifyweaver/grammar/bounded_grammar_rules', [rules_in_force/2]).
+:- use_module('../src/unifyweaver/grammar/bounded_grammar_rules', [rules_in_force/2, grammar_identity/2]).
 
 :- initialization(main, main).
 
@@ -46,7 +49,13 @@ main([Command]) :-
     ->  load_rules(Text), Options = [rules(given_rules) | Options0]
     ;   Options = Options0
     ),
-    run(Command, In, Options, Out),
+    (   get_dict(read_with, In, Want),
+        grammar_identity(Options, Identity),
+        ( Identity == full -> Have = full ; Have = Identity.sha256 ),
+        \+ atom_string(Have, Want)
+    ->  Out = _{refused:"domain_error(grammar_of_the_kernel, options)"}
+    ;   run(Command, In, Options, Out)
+    ),
     json_write_dict(user_output, Out, [width(0)]),
     nl.
 

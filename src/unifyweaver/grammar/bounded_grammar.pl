@@ -44,7 +44,8 @@ default_max_parses(16).
 %  Input is a string or atom, or tokens(List) as made by tokenize/2.
 %  Options: extra_words(Rows), lex/2 rows used beside the word table;
 %           max_parses(N), how many parses may be returned;
-%           without(Names), rules to leave out, by the names of rule_name/2;
+%           without(Names), rules to leave out, by the names of rule_name/2.
+%           `complete` then means complete for that smaller grammar;
 %           rules(Module), another module with sentence//1 and unsupported//1.
 %           The tests of step G3 use it to change a rule. Trees must keep the
 %           shapes of the four patterns.
@@ -63,11 +64,11 @@ parse_sentence(Input, Options, Result) :-
     default_max_parses(Default),
     option(max_parses(MaxParses), Options, Default),
     must_be(nonneg, MaxParses),
+    rules_in_force(Options, Module),        % first, so that a wrong name never passes unseen
     check_input(Input, Extra, Checked),
     (   Checked = stop(Status, Detail)
     ->  Result = result(Status, Detail, none, [])
     ;   Checked = ready(Classified),
-        rules_in_force(Options, Module),
         parse_classified(Module, Classified, MaxParses, Result)
     ).
 
