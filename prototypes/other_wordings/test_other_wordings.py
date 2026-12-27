@@ -182,9 +182,10 @@ def test_direction_votes_need_every_statement_once(tmp_path):
     said = [f'{i} yes' for i in range(1, n + 1)]
     (tmp_path / 'direction_A.ans').write_text('\n'.join(said))
     assert len(direction.votes(tmp_path, 'A')) == n
-    (tmp_path / 'direction_A.ans').write_text('\n'.join(said[1:]))
-    with pytest.raises(ValueError):
-        direction.votes(tmp_path, 'A')
+    for bad in (said[1:], said + ['1 no'], said[1:] + ['2 no']):
+        (tmp_path / 'direction_A.ans').write_text('\n'.join(bad))
+        with pytest.raises(ValueError):
+            direction.votes(tmp_path, 'A')
 
 
 @pytest.mark.skipif('BERT_DIR' not in os.environ, reason='from_spacy.py also asks BERT for suggestions')

@@ -7,7 +7,8 @@
     python3 direction.py packets OUT_DIR [direction_2]                       # statements for the blind readers A and B
     BERT_DIR=... MNLI_DIR=... python3 direction.py run ANSWER_DIR [direction_2]   # on the pairs both readers settle
 
-direction.json showed a gap in one Prolog rule, which is now closed. direction_2.json was drawn after that.
+direction.json showed a gap in one Prolog rule, which is now closed. direction_2.json was drawn after that. run saves
+every statement's score, votes and Prolog answer, with the hashes of what it read, in run/.
 
 Each sentence says that X did something to Y, or that Y had it done by X, with a verb that doesn't hold both ways by
 itself. Four statements go with it: the names the right way round and the wrong way round, and the same two with one
@@ -74,15 +75,15 @@ def sample(corpus, work):
         for s in nlp(' '.join(r['text'].split())).sents:
             got = find(s.text) if 8 <= len(s.text.split()) <= 40 and some.search(s.text) else None
             if got and got[1] != got[2]:
-                groups[got[0], got[3]].append((s.text.strip(), *got))
+                groups[got[0], got[3]].append((s.text.strip(), *got, r['_id'], r['title']))
     rng, out = random.Random(SEED), []
     for key in sorted(groups):
         rows = sorted(set(groups[key]))
         rng.shuffle(rows)
         out += rows[:EACH]
     rng.shuffle(out)
-    print('[\n' + ',\n'.join(json.dumps({'text': t, 'verb': v, 'doer': d, 'other': o, 'passive': p}, ensure_ascii=False)
-                             for t, v, d, o, p in out[:MOST]) + '\n]')
+    print('[\n' + ',\n'.join(json.dumps({'text': t, 'verb': v, 'doer': d, 'other': o, 'passive': p, 'source': i, 'title': n}, ensure_ascii=False)
+                             for t, v, d, o, p, i, n in out[:MOST]) + '\n]')
 
 
 def load(which):
@@ -110,9 +111,9 @@ def packets(target, which='direction'):
 
 
 def votes(folder, reader, which='direction'):
-    said = dict(line.split() for line in open(f'{folder}/{which}_{reader}.ans') if line.strip())
-    keys = order(reader, which)
-    if set(said) != {str(n) for n in range(1, len(keys) + 1)} or not set(said.values()) <= {'yes', 'no', 'unsure'}:
+    lines = [line.split() for line in open(f'{folder}/{which}_{reader}.ans') if line.strip()]
+    said, keys = dict(lines), order(reader, which)
+    if len(lines) != len(keys) or set(said) != {str(n) for n in range(1, len(keys) + 1)} or not set(said.values()) <= {'yes', 'no', 'unsure'}:
         raise ValueError(f'reader {reader} has not answered every statement once')
     return {k[:3]: said[str(n)] for n, k in enumerate(keys, 1)}
 
@@ -136,6 +137,7 @@ def prolog(rows):
 
 
 def run(folder, which='direction'):
+    import freeze
     import wording
     rows, a, b = load(which), votes(folder, 'A', which), votes(folder, 'B', which)
     kept = {f: [i for i in range(len(rows)) if a[i, f, 0] == b[i, f, 0] == 'yes' and a[i, f, 1] == b[i, f, 1] == 'no']
@@ -143,6 +145,14 @@ def run(folder, which='direction'):
     keys = asks(which)
     model = dict(zip([k[:3] for k in keys], wording.Entail(os.environ['MNLI_DIR'])([(rows[i]['text'], s) for i, _, _, s in keys])))
     told = prolog(rows)
+    files = [f'{HERE}/{which}.json', f'{HERE}/wording.py', f'{HERE}/../fallback_rules/rules.pl', f'{HERE}/../fallback_rules/from_spacy.py',
+             *(f'{folder}/{which}_{x}.ans' for x in 'AB')]
+    with open(f'{HERE}/run/{which}_scores.json', 'w') as f:
+        json.dump({'sha256': {os.path.basename(p): freeze.sha(p) for p in files}, 'model': wording.SHA256,
+                   'statements': [{'row': i, 'form': form, 'way': 'wrong' if way else 'right', 'statement': s, 'A': a[i, form, way],
+                                   'B': b[i, form, way], 'model': model[i, form, way],
+                                   **({'prolog': told[i, way]} if form == 'open side' else {})} for i, form, way, s in keys]},
+                  f, indent=0, ensure_ascii=False)
     print(len(rows), 'sentences; readers agree on', sum(a[k] == b[k] for k in a), 'of', len(a), 'statements')
     for f, ids in kept.items():
         yes, no = [model[i, f, 0] for i in ids], [model[i, f, 1] for i in ids]

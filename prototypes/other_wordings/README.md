@@ -1,6 +1,6 @@
 # Other wordings
 
-A ready-made model that judges whether a sentence implies the search puts more right sentences in the top 10 than a check that the search's words are there. Prolog's check of who did what added almost nothing to it on these searches, but it notices reversed sentences that the model accepts. The rules of the test were fixed before any new sentence was judged or scored ([PLAN.md](PLAN.md)), and it was run once on 2026-12-27.
+A ready-made model that judges whether a sentence implies the search puts more right sentences in the top 10 than a check that the search's words are there. Prolog's check of who did what added almost nothing to it on these searches, but in a separate test on simple sentences it noticed reversed statements that the model accepted. The rules of the test were fixed before any new sentence was judged or scored ([PLAN.md](PLAN.md)), and it was run once on 2026-12-27.
 
 ## Result: 100 new searches, the same 30 sentences for every arm
 
@@ -26,7 +26,7 @@ The two readers agreed on 97.2% of 3,000 pairs (kappa 0.90), and a third settled
 
 ## Who did it to whom
 
-A separate test on Wikipedia sentences where one name acts on another, such as "InSoft was bought by Netscape". Each is asked as a search the right way round ("At least one of the companies bought InSoft") and the wrong way round ("InSoft bought at least one of the companies"). Only sentences that both blind readers settle are counted.
+A separate diagnostic, picked for sentences where direction matters. It doesn't measure how often the model errs in general. The sentences come from Wikipedia, and in each one name acts on another, such as "InSoft was bought by Netscape". Each is asked as a search the right way round ("At least one of the companies bought InSoft") and the wrong way round ("InSoft bought at least one of the companies"). Only sentences that both blind readers settle are counted.
 
 | | 67 sentences, where a gap in a rule was found and closed | 69 fresh sentences |
 |---|---|---|
@@ -38,13 +38,13 @@ A separate test on Wikipedia sentences where one name acts on another, such as "
 
 With both names given ("InSoft bought Netscape"), the model accepts 6 of 73 wrong ways on the fresh sentences. So it mostly loses the direction when one side is left open, as a search does.
 
-These sentences are easy for a parser: two names around one verb. In the 100 searches the picture is different. Prolog called 37 sentences a mismatch and 11 of them were right, and of the 16 in the model's top 10s, 10 were right. So pushing down mismatches would have hurt there. Few of those searches have a natural reverse.
+These sentences are easy for a parser: two names around one verb. In the 100 searches the picture is different. Prolog called 37 sentences a mismatch and 11 of them were right, and of the 16 in the model's top 10s, 10 were right. dot tried the extreme afterwards, every mismatch below all other candidates: the model's 282 right sentences in the top 10s became 275. That is a look back and not a reason to choose a setting on this test. Few of those searches have a natural reverse.
 
 ## What follows
 
-- For a search list, use the model to judge the wording. The word lists written by hand are no longer needed for that.
+- On a shortlist like this one, the model orders sentences better than the hand-written word lists do. It still needs each search written as a question, and Prolog's part still needs the word lists.
 - Keep Prolog for questions where direction decides, such as who bought whom, and test it there as a check on what the model accepts.
-- An outside reader's blind check of 60 pairs, drawn before scoring (`judge.py audit`), would show whether the labels hold outside this model family.
+- **Still open:** a blind check of 60 pairs by someone outside this model family. The pairs were drawn before scoring (`judge.py audit`), and nobody has judged them yet. Their answers would stand beside the result and change no label.
 
 ## Files
 
@@ -61,4 +61,4 @@ These sentences are easy for a parser: two names around one verb. In the 100 sea
 | `direction.py` | the separate test of who did it to whom (`direction.json`, `direction_2.json`) |
 | `run/` | votes, scores and printed results |
 
-RELEVER's sentences are not stored here, only their ids and hashes. The direction sentences are short quotes from Wikipedia (CC BY-SA).
+RELEVER's sentences are not stored here, only their ids and hashes. The direction sentences are short quotes from Wikipedia (CC BY-SA), each with its article's title and RELEVER's paragraph id. `run/direction_scores.json` and `run/direction_2_scores.json` hold every statement's score, votes and Prolog answer, and the hashes of the files that made them.
