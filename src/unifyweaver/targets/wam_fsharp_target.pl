@@ -1314,35 +1314,35 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     | ParTrustMe            -> step ctx s TrustMe
     | ParRetryMeElsePc pc   -> step ctx s (RetryMeElsePc pc)
 
-    // SwitchOnConstantPc / SwitchOnConstant: indexed dispatch on A1.
+    // SwitchOnConstantPc / SwitchOnConstant: indexed dispatch on A1 or A2.
     // Hits jump to the matching clause; misses fall through to the
     // next instruction (typically TryMeElse) which then runs the linear
     // chain.  Falling through on miss (rather than returning None)
     // mirrors the WAM compiler''s `tom:default` semantics — `default`
     // labels get dropped by resolveCallInstrs, so the table just lacks
     // an entry, and falling through is the right behavior.  Without
-    // this, indexed dispatch fails outright on any A1 not explicitly
+    // this, indexed dispatch fails outright on any key not explicitly
     // listed in the table.
-    | SwitchOnConstantPc table ->
-        match getReg 1 s |> Option.bind (constIndexPc table) with
+    | SwitchOnConstantPc (table, ai) ->
+        match getReg ai s |> Option.bind (constIndexPc table) with
         | Some pc -> enterIndexedClause ctx pc s
         | None    -> Some { s with WsPC = s.WsPC + 1 }
 
-    | SwitchOnConstant table ->
-        match getReg 1 s
+    | SwitchOnConstant (table, ai) ->
+        match getReg ai s
               |> Option.bind (fun v -> Map.tryFind v table)
               |> Option.bind (fun label -> Map.tryFind label ctx.WcLabels) with
         | Some pc -> enterIndexedClause ctx pc s
         | None    -> Some { s with WsPC = s.WsPC + 1 }
 
-    // SwitchOnTerm: type-based dispatch on A1.  Emitted by the WAM
-    // compiler for predicates with mixed first-arg shapes (atoms,
+    // SwitchOnTerm: type-based dispatch on A1 or A2.  Emitted by the WAM
+    // compiler for predicates with mixed shapes there (atoms,
     // compounds, lists, variables).  Falls through on miss so the
     // linear try_me_else chain still runs.  The label form is
     // rewritten to SwitchOnTermPc by resolveCallInstrs at load time.
-    | SwitchOnTermPc (constTable, structTable, listPc) ->
+    | SwitchOnTermPc (constTable, structTable, listPc, ai) ->
         let target =
-            match getReg 1 s with
+            match getReg ai s with
             | Some (Str (fn, args)) ->
                 binarySearchStr structTable (sprintf "%s/%d" fn (List.length args))
             // `VList []` IS the empty list — same as Atom "[]" — so it
@@ -3570,9 +3570,9 @@ let resolveCallInstrs (labels: Map<string, int>) (foreignPreds: string list) (in
             match Map.tryFind label labels with
             | Some pc -> ParRetryMeElsePc pc
             | None    -> ParRetryMeElse label
-        | SwitchOnConstant table ->
-            SwitchOnConstantPc (constIndex labels table)
-        | SwitchOnTerm (constTable, structTable, listLabel) ->
+        | SwitchOnConstant (table, ai) ->
+            SwitchOnConstantPc (constIndex labels table, ai)
+        | SwitchOnTerm (constTable, structTable, listLabel, ai) ->
             // Resolve labels to PCs; entries whose label is unknown
             // (e.g. ` default`, which is dropped above) drop out of
             // the table -- the step handler falls through on miss.
@@ -3583,7 +3583,7 @@ let resolveCallInstrs (labels: Map<string, int>) (foreignPreds: string list) (in
             let listPc =
                 if listLabel = "none" then 0
                 else Map.tryFind listLabel labels |> Option.defaultValue 0
-            SwitchOnTermPc (constIndex labels constTable, resolveTable structTable, listPc)
+            SwitchOnTermPc (constIndex labels constTable, resolveTable structTable, listPc, ai)
         | i -> i)'.
 
 % ============================================================================
@@ -4413,81 +4413,32 @@ wam_instr_to_fsharp(["retry", Label], Fs) :-
     format(string(Fs), 'Retry "~w"', [Label]).
 wam_instr_to_fsharp(["trust", Label], Fs) :-
     format(string(Fs), 'Trust "~w"', [Label]).
+%% switch_on_constant: a key in the table goes to its clause, and any other
+%% goes on to the try_me_else chain.  That is what the _fallthrough forms ask
+%% for too: they have a constant prefix, and a variable clause after it that
+%% only the chain gets to.  The _a2 forms look at the second argument.
 wam_instr_to_fsharp(["switch_on_constant"|Entries], Fs) :-
-    fs_switch_const_table(Entries, Table),
-    format(string(Fs), 'SwitchOnConstant (~w)', [Table]).
+    fs_switch_on_constant(Entries, 1, Fs).
 wam_instr_to_fsharp(["switch_on_constant_a2"|Entries], Fs) :-
-    fs_switch_const_table(Entries, Table),
-    format(string(Fs), 'SwitchOnConstant (~w)', [Table]).
-%% switch_on_constant_fallthrough is shape-compatible with
-%% switch_on_constant -- both are "match A1 against constants, jump
-%% to label on hit".  The runtime difference (fall through vs fail
-%% on miss) is already the SwitchOnConstantPc semantics in the
-%% generated step function, so re-using SwitchOnConstant here is
-%% the right thing.  Emitted when the WAM compiler has a constant
-%% prefix followed by a variable clause; the variable clauses are
-%% reached via the try_me_else chain past PC+1.
+    fs_switch_on_constant(Entries, 2, Fs).
 wam_instr_to_fsharp(["switch_on_constant_fallthrough"|Entries], Fs) :-
-    fs_switch_const_table(Entries, Table),
-    format(string(Fs), 'SwitchOnConstant (~w)', [Table]).
-%% Symmetric A2 variant -- same handling.
+    fs_switch_on_constant(Entries, 1, Fs).
 wam_instr_to_fsharp(["switch_on_constant_a2_fallthrough"|Entries], Fs) :-
-    fs_switch_const_table(Entries, Table),
-    format(string(Fs), 'SwitchOnConstant (~w)', [Table]).
-%% switch_on_structure: every clause has a structure as its first argument.
+    fs_switch_on_constant(Entries, 2, Fs).
+%% switch_on_structure: every clause has a structure as that argument.
 wam_instr_to_fsharp(["switch_on_structure"|Entries], Fs) :-
-    fs_switch_struct_table(Entries, StructTable),
-    format(string(Fs), 'SwitchOnTerm (Map.empty, ~w, "none")', [StructTable]).
-%% The same for A2. No instruction looks at A2 yet, so every clause is tried.
-wam_instr_to_fsharp(["switch_on_structure_a2"|_], 'SwitchOnConstant Map.empty').
-%% switch_on_term: type-based dispatch on A1.
+    fs_switch_on_structure(Entries, 1, Fs).
+wam_instr_to_fsharp(["switch_on_structure_a2"|Entries], Fs) :-
+    fs_switch_on_structure(Entries, 2, Fs).
+%% switch_on_term: type-based dispatch on A1, and switch_on_term_a2 on A2.
 %% Format: switch_on_term CLen ConstEntries... SLen StructEntries... ListLabel
 %% emitted by format_switch_on_term/4 in wam_target.pl.  Entries are
 %% `key:label` strings; "default" entries refer to the first
 %% clause and are stripped by resolveCallInstrs at load time.
-wam_instr_to_fsharp(["switch_on_term", CLenS | Rest], Fs) :-
-    fs_clean_comma(CLenS, CLenT),
-    (   number_string(CLen, CLenT)
-    ->  true
-    ;   throw(error(domain_error(wam_integer, CLenT), wam_instr_to_fsharp/2))
-    ),
-    length(Const, CLen),
-    append(Const, [SLenS|Rest2], Rest),
-    fs_clean_comma(SLenS, SLenT),
-    (   number_string(SLen, SLenT)
-    ->  true
-    ;   throw(error(domain_error(wam_integer, SLenT), wam_instr_to_fsharp/2))
-    ),
-    length(Struct, SLen),
-    append(Struct, [ListLabel0], Rest2),
-    fs_clean_comma(ListLabel0, ListLabel),
-    fs_switch_const_table(Const, ConstTable),
-    fs_switch_struct_table(Struct, StructTable),
-    format(string(Fs), 'SwitchOnTerm (~w, ~w, "~w")',
-           [ConstTable, StructTable, ListLabel]).
-%% A2 variant -- same shape, dispatches on A2 rather than A1.  The
-%% runtime currently treats A1 and A2 identically (the step handler
-%% inspects register 1); a proper A2 variant is future work.
-wam_instr_to_fsharp(["switch_on_term_a2", CLenS | Rest], Fs) :-
-    fs_clean_comma(CLenS, CLenT),
-    (   number_string(CLen, CLenT)
-    ->  true
-    ;   throw(error(domain_error(wam_integer, CLenT), wam_instr_to_fsharp/2))
-    ),
-    length(Const, CLen),
-    append(Const, [SLenS|Rest2], Rest),
-    fs_clean_comma(SLenS, SLenT),
-    (   number_string(SLen, SLenT)
-    ->  true
-    ;   throw(error(domain_error(wam_integer, SLenT), wam_instr_to_fsharp/2))
-    ),
-    length(Struct, SLen),
-    append(Struct, [ListLabel0], Rest2),
-    fs_clean_comma(ListLabel0, ListLabel),
-    fs_switch_const_table(Const, ConstTable),
-    fs_switch_struct_table(Struct, StructTable),
-    format(string(Fs), 'SwitchOnTerm (~w, ~w, "~w")',
-           [ConstTable, StructTable, ListLabel]).
+wam_instr_to_fsharp(["switch_on_term"|Tables], Fs) :-
+    fs_switch_on_term(Tables, 1, Fs).
+wam_instr_to_fsharp(["switch_on_term_a2"|Tables], Fs) :-
+    fs_switch_on_term(Tables, 2, Fs).
 
 wam_instr_to_fsharp(["begin_aggregate", Type, ValReg, ResReg], Fs) :-
     fs_clean_comma(Type, CT), fs_clean_comma(ValReg, CV), fs_clean_comma(ResReg, CR),
@@ -4586,6 +4537,38 @@ wam_instr_to_fsharp(Parts, Fs) :-
     ;   true
     ),
     format(string(Fs), '(* UNKNOWN: ~w *) Proceed', [Joined]).
+
+%% fs_switch_on_constant(+Entries, +Ai, -Fs)
+%% fs_switch_on_structure(+Entries, +Ai, -Fs)
+%% fs_switch_on_term(+Tables, +Ai, -Fs)
+%
+%  The instruction for a switch that looks at argument Ai.
+fs_switch_on_constant(Entries, Ai, Fs) :-
+    fs_switch_const_table(Entries, Table),
+    format(string(Fs), 'SwitchOnConstant (~w, ~w)', [Table, Ai]).
+
+fs_switch_on_structure(Entries, Ai, Fs) :-
+    fs_switch_struct_table(Entries, Table),
+    format(string(Fs), 'SwitchOnTerm (Map.empty, ~w, "none", ~w)', [Table, Ai]).
+
+fs_switch_on_term(Tables, Ai, Fs) :-
+    fs_counted(Tables, Const, Rest),
+    fs_counted(Rest, Struct, [ListLabel0]),
+    fs_clean_comma(ListLabel0, ListLabel),
+    fs_switch_const_table(Const, ConstTable),
+    fs_switch_struct_table(Struct, StructTable),
+    format(string(Fs), 'SwitchOnTerm (~w, ~w, "~w", ~w)',
+           [ConstTable, StructTable, ListLabel, Ai]).
+
+% [N, Entry1, ..., EntryN | Rest]
+fs_counted([LenS|Tokens], Entries, Rest) :-
+    fs_clean_comma(LenS, LenT),
+    (   number_string(Len, LenT)
+    ->  true
+    ;   throw(error(domain_error(wam_integer, LenT), wam_instr_to_fsharp/2))
+    ),
+    length(Entries, Len),
+    append(Entries, Rest, Tokens).
 
 %% fs_switch_const_table(+Entries, -FSharpMap)
 %% fs_switch_struct_table(+Entries, -FSharpArray)
