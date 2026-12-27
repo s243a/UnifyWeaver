@@ -1167,44 +1167,49 @@ let scenario_chain_choice_point () =
 let scenario_switch_into_chain () =
     let labels = Map.ofList [ ("second", 4); ("third", 6); ("body", 7) ]
     // PC 4 is the second clause of a chain and PC 6 the last.
-    let run retryOp trustOp switchOp key =
+    // The switch looks at argument `ai`. The other argument has a key of the
+    // tables too, which must not count.
+    let run ai retryOp trustOp switchOp key =
         let code = [| Fail; switchOp; TryMeElsePc 4; Proceed; retryOp; Proceed; trustOp; Proceed |]
         let ctx = mkContext code labels
         let caller = mkCP 9 None None
         let s0 = withCPs [ caller ]
-        s0.WsRegs.[1] <- key
+        s0.WsRegs.[1] <- Atom "a"
+        s0.WsRegs.[2] <- Atom "a"
+        s0.WsRegs.[ai] <- key
         step ctx s0 switchOp
         |> Option.map (fun s ->
             s.WsPC, s.WsCPsLen, s.WsCPs |> List.map (fun cp -> cp.CpNextPC),
             System.Object.ReferenceEquals(List.last s.WsCPs, caller))
     let constants = Map.ofList [ (Integer 3, "second"); (Atom "3", "third"); (Atom "a", "body"); (Atom "d", "default") ]
     let structures = [| ("f/1", 4); ("g/1", 6) |]
-    for form, retryOp, trustOp in
-        [ "label", RetryMeElse "third", TrustMe
-          "PC", RetryMeElsePc 6, TrustMe
-          "parallel", ParRetryMeElsePc 6, ParTrustMe ] do
-        for name, switchOp in
-            [ "SwitchOnConstant", SwitchOnConstant constants
-              "SwitchOnConstantPc", SwitchOnConstantPc (constIndex labels constants)
-              "SwitchOnTermPc", SwitchOnTermPc (constIndex labels constants, structures, 4) ] do
-            let enter = run retryOp trustOp switchOp
-            assertTrue (sprintf "%s into a chain (%s): own choice point for retry_me_else" name form)
-                       (enter (Integer 3) = Some (5, 2, [ 6; 9 ], true))
-            assertTrue (sprintf "%s into a chain (%s): none for trust_me" name form)
-                       (enter (Atom "3") = Some (7, 1, [ 9 ], true))
-            let chain = Some (2, 1, [ 9 ], true)
-            assertTrue (sprintf "%s (%s): to a clause body" name form)
-                       (enter (Atom "a") = Some (7, 1, [ 9 ], true))
-            assertTrue (sprintf "%s (%s): on to the chain for the first clause, a miss and a free key" name form)
-                       ([ Atom "d"; Atom "z"; Integer 7; Unbound 5 ] |> List.forall (fun key -> enter key = chain))
-    let enter = run (RetryMeElsePc 6) TrustMe (SwitchOnTermPc (constIndex labels constants, structures, 4))
-    assertTrue "SwitchOnTermPc into a chain: a structure and a list"
-               ([ Str ("f", [ Integer 1 ]); VList [ Integer 1 ] ]
-                |> List.forall (fun key -> enter key = Some (5, 2, [ 6; 9 ], true)))
-    assertTrue "SwitchOnTermPc into a chain: the last structure"
-               (enter (Str ("g", [ Integer 1 ])) = Some (7, 1, [ 9 ], true))
-    assertTrue "SwitchOnTermPc: on to the chain for another arity and the empty list"
-               ([ Str ("f", []); VList [] ] |> List.forall (fun key -> enter key = Some (2, 1, [ 9 ], true)))
+    for ai in [ 1; 2 ] do
+        for form, retryOp, trustOp in
+            [ "label", RetryMeElse "third", TrustMe
+              "PC", RetryMeElsePc 6, TrustMe
+              "parallel", ParRetryMeElsePc 6, ParTrustMe ] do
+            for name, switchOp in
+                [ "SwitchOnConstant", SwitchOnConstant (constants, ai)
+                  "SwitchOnConstantPc", SwitchOnConstantPc (constIndex labels constants, ai)
+                  "SwitchOnTermPc", SwitchOnTermPc (constIndex labels constants, structures, 4, ai) ] do
+                let enter = run ai retryOp trustOp switchOp
+                assertTrue (sprintf "%s on A%d into a chain (%s): own choice point for retry_me_else" name ai form)
+                           (enter (Integer 3) = Some (5, 2, [ 6; 9 ], true))
+                assertTrue (sprintf "%s on A%d into a chain (%s): none for trust_me" name ai form)
+                           (enter (Atom "3") = Some (7, 1, [ 9 ], true))
+                let chain = Some (2, 1, [ 9 ], true)
+                assertTrue (sprintf "%s on A%d (%s): to a clause body" name ai form)
+                           (enter (Atom "a") = Some (7, 1, [ 9 ], true))
+                assertTrue (sprintf "%s on A%d (%s): on to the chain for the first clause, a miss and a free key" name ai form)
+                           ([ Atom "d"; Atom "z"; Integer 7; Unbound 5 ] |> List.forall (fun key -> enter key = chain))
+        let enter = run ai (RetryMeElsePc 6) TrustMe (SwitchOnTermPc (constIndex labels constants, structures, 4, ai))
+        assertTrue (sprintf "SwitchOnTermPc on A%d into a chain: a structure and a list" ai)
+                   ([ Str ("f", [ Integer 1 ]); VList [ Integer 1 ] ]
+                    |> List.forall (fun key -> enter key = Some (5, 2, [ 6; 9 ], true)))
+        assertTrue (sprintf "SwitchOnTermPc on A%d into a chain: the last structure" ai)
+                   (enter (Str ("g", [ Integer 1 ])) = Some (7, 1, [ 9 ], true))
+        assertTrue (sprintf "SwitchOnTermPc on A%d: on to the chain for another arity and the empty list" ai)
+                   ([ Str ("f", []); VList [] ] |> List.forall (fun key -> enter key = Some (2, 1, [ 9 ], true)))
 
 [<EntryPoint>]
 let main _argv =

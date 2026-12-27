@@ -57,6 +57,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   had the same constant, only the last was found, and the number `3` and the
   atom `'3'` were one key. A predicate whose clauses all start with a structure
   succeeded without running any of them.
+- **Second-argument lookup looks at the second argument on the F# WAM
+  target.** When the first argument is a variable in every clause, the
+  compiler indexes the second one, but the generated code looked up the first.
+  If that was a key of the table too, the call went to the wrong clause and
+  lost answers. The switches now read the right argument, and the
+  one for structures, which tried every clause, uses its table.
 - **F# lowered functions (`emit_mode(functions)`) give every answer.** When
   a goal after a call failed, the call was not asked for its next answer,
   and reaching a second clause could crash; a predicate with a plain `!`

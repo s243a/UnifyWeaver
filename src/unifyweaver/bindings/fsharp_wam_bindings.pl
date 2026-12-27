@@ -423,20 +423,23 @@ type Instruction =
     | ParRetryMeElse   of label: string
     | ParTrustMe
     // Indexing
-    | SwitchOnConstant   of table: Map<Value, string>
-    | SwitchOnConstantPc of table: ConstIndex
-    // Type-based indexing: dispatch on A1''s type.  Atomic A1 hits
-    // constTable; Str (F, args) builds the F-slash-N key and hits
-    // structTable; list-shaped A1 jumps to listLabel/listPc.  Every
+    // `ai` is the argument to look at: 1, or 2 for the _a2 switches.
+    | SwitchOnConstant   of table: Map<Value, string> * ai: int
+    | SwitchOnConstantPc of table: ConstIndex * ai: int
+    // Type-based indexing: dispatch on the argument''s type.  An atomic one
+    // hits constTable; Str (F, args) builds the F-slash-N key and hits
+    // structTable; a list jumps to listLabel/listPc.  Every
     // miss falls through to PC+1 (the linear try_me_else chain).
     // Label form is emitted by the WAM text translator; resolveCallInstrs
     // rewrites to the PC form at load time.
     | SwitchOnTerm   of constTable: Map<Value, string>
                        * structTable: (string * string) array
                        * listLabel: string
+                       * ai: int
     | SwitchOnTermPc of constTable: ConstIndex
                        * structTable: (string * int) array
                        * listPc: int
+                       * ai: int
     // Builtins
     | BuiltinCall    of name: string * arity: int
     | CutIte
