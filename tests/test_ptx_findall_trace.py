@@ -14,10 +14,12 @@ import contextlib
 import io
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
@@ -282,11 +284,31 @@ class ReferenceTest(unittest.TestCase):
             short["ms"]["op"]["sorted"].pop()
             bad = [([lines[0], lines[1]], "findall, process 0: 0 records"),
                    ([lines[0], lines[1], json.dumps(short)], "sorted: 1 op trials")]
+            short = json.loads(lines[1])
+            del short["op_launches"]
+            uncounted = [json.dumps(short)] + lines[2:]
+            bad.append(([lines[0]] + uncounted, "count, process 0, one:8: None op_launches, not 1"))
+            short["op_launches"] = dict(recs[1]["op_launches"], **{"split:16": 1})
+            bad.append(([lines[0], json.dumps(short)] + lines[2:], "split:16: 1 op_launches, not 3"))
+            # A receipt from before the op's launches were counted.
+            old = {k: v for k, v in recs[0].items() if k != "schema"}
+            out.write_text("\n".join([json.dumps(old)] + uncounted))
+            self.assertEqual(report(out)[0], 0)
             for text_lines, want in bad:
                 out.write_text("\n".join(text_lines))
                 code, text = report(out)
                 self.assertEqual(code, 1)
                 self.assertIn(want, text)
+            # A child that ends well but says nothing is a failed process.
+            out.unlink()
+            real = subprocess.run
+
+            def quiet(cmd, *a, **k):
+                return subprocess.CompletedProcess(cmd, 0, "", "") if "child" in cmd else real(cmd, *a, **k)
+
+            with mock.patch.object(subprocess, "run", quiet), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(B.main(argv + ["--dry-run"]), 1)
+            self.assertIn("count, process 0: exit no result", report(out)[1])
             # The raw check notices one wrong answer and one wrong status.
             args = argparse.Namespace(
                 workload="powerlaw:40", histogram=None, M=4, rows=40, seed=0, warmups=0, trials=2,

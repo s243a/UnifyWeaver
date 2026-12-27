@@ -481,8 +481,6 @@ class RowPredicateOp:
         Prior launches are not split."""
         if not HAVE_TORCH:
             raise ImportError("torch is required for RowPredicateOp")
-        if rows_per_launch is not None and (type(rows_per_launch) is not int or rows_per_launch < 1):
-            raise ValueError(f"rows_per_launch is a positive int or None, not {rows_per_launch!r}")
         self.rows_per_launch = rows_per_launch
         self.rp = RowPredicate(export, **kw)
         if jit_opt_level == "auto":
@@ -491,6 +489,16 @@ class RowPredicateOp:
         self._tables: Dict[str, Any] = {}
         self._kernels: Dict[str, Any] = {}
         self._maps: Dict[str, Any] = {}
+
+    @property
+    def rows_per_launch(self) -> Optional[int]:
+        return self._rows_per_launch
+
+    @rows_per_launch.setter
+    def rows_per_launch(self, n: Optional[int]) -> None:
+        if n is not None and (type(n) is not int or n < 1):
+            raise ValueError(f"rows_per_launch is a positive int or None, not {n!r}")
+        self._rows_per_launch = n
 
     def _kernel(self, device):
         from .ptx_tree_distance import _CudaRowKernel

@@ -6165,6 +6165,15 @@ class TorchOpTest(unittest.TestCase):
         for wrong in (0, -1, True, 16384.0, "16384"):
             with self.assertRaisesRegex(ValueError, "rows_per_launch"):
                 R.RowPredicateOp(export, rows_per_launch=wrong)
+            with self.assertRaisesRegex(ValueError, "rows_per_launch"):
+                op.rows_per_launch = wrong
+        self.assertEqual(op.rows_per_launch, len(walk) + 1)
+
+    def test_rows_per_launch_seams(self):
+        # The GPU check's own checks, on the simulator.
+        path = REPO_ROOT / "examples" / "ptx_rows" / "gpu_check_rows_per_launch.py"
+        done = subprocess.run([sys.executable, str(path), "--cpu"], capture_output=True, text=True)
+        self.assertIn("ROWS_PER_LAUNCH_CPU PASS 3/3", done.stdout, done.stderr)
 
 
 @unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")

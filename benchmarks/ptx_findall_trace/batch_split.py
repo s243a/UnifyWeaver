@@ -35,7 +35,8 @@ Each kernel runs in fresh processes of its own (``--repeats`` of them).
 Every row of every condition is compared with the Python reference first
 (status, raw columns from NaN buffers, no failed check). ``kernel`` times
 are launches into buffers made beforehand; ``op`` times go through
-``RowPredicateOp._launch``, which makes four buffers a launch. Both span the
+``RowPredicateOp._launch``, which makes its own buffers and splits the batch
+itself (``rows_per_launch``). Both span the
 whole sequence of launches, gaps between submissions included, so for
 ``split`` they are not a sum of isolated kernel times. ``report``
 fails on a missing or failed process. Public synthetic data only.
@@ -308,14 +309,15 @@ class Bench:
 
     def op_wrong(self, cond: str) -> int:
         """The same check on the op's path, so that its timing can't have
-        read another layout's table. Counts the op's launches too."""
+        read another layout's table. Keeps the rows of each of the op's
+        launches too."""
         one, n = self.op._launch_rows, []
         self.op._launch_rows = lambda *a: (n.append(len(a[0])), one(*a))[1]
         try:
             got = self.go_op(cond)
         finally:
             del self.op._launch_rows
-        self.op_launches[cond] = len(n)
+        self.op_launches[cond] = n
         out, status = (self.torch.cat([g[i] for g in got]) for i in range(2))
         return int((~self.agrees(cond, out, status)).sum())
 
@@ -335,15 +337,20 @@ def child(job_path: str, name: str, dry: str) -> None:
         "kernel": name, "ir_ops": b.role["ir_ops"], "ptx_sha256": b.role["ptx_sha256"],
         "jit_opt_level": b.op.jit_opt_level, "torch": b.torch.__version__,
         "gpu": b.torch.cuda.get_device_name() if b.cuda else "none (dry run)", **b.compiled,
-        "before": gpu_state(), "wrong": {}, "op_wrong": {}, "launches": {}, "op_launches": b.op_launches}
+        "before": gpu_state(), "wrong": {}, "op_wrong": {}, "launches": {}, "op_launches": {}}
     for c in conds:
         n = b.launches
         res["wrong"][c] = b.wrong(c)
         res["launches"][c] = b.launches - n
         res["op_wrong"][c] = b.op_wrong(c)
+        res["op_launches"][c] = len(b.op_launches[c])
     if any(res["wrong"].values()) or any(res["op_wrong"].values()):
         print("RESULT " + json.dumps(res), flush=True)
         raise SystemExit(f"wrong rows: {res['wrong']}, through the op: {res['op_wrong']}")
+    for c, v in job["conditions"].items():
+        n, size = len(v["keys"]), v["chunk"]
+        if b.op_launches[c] != [min(size, n - i) for i in range(0, n, size)]:
+            raise SystemExit(f"{c}: the op launched {b.op_launches[c]} rows")
     sync = b.torch.cuda.synchronize if b.cuda else (lambda: None)
     for c in conds:
         for _ in range(job["warmups"]):
@@ -391,7 +398,8 @@ def git_head() -> str:
 
 def header(job: Dict[str, Any], args) -> Dict[str, Any]:
     c = job["config"]
-    return {"kind": "split_header", "commit": git_head(), "workload": c["workload"], "S": c["S_declared"],
+    # Schema 2: records have ``op_launches`` ([dot] on #4661).
+    return {"kind": "split_header", "schema": 2, "commit": git_head(), "workload": c["workload"], "S": c["S_declared"],
             "M": c["M"], "rows": args.rows, "seed": args.seed, "repeats": args.repeats,
             "trials": args.trials, "warmups": args.warmups, "kernels": args.kernels.split(","),
             "paired_rows_sha256": job["paired"],
@@ -425,8 +433,8 @@ def run(args) -> int:
                                             str(d / "job.json"), name, "dry" if args.dry_run else "gpu"],
                                            capture_output=True, text=True, timeout=args.wall_cap_s,
                                            env=dict(os.environ, CUDA_CACHE_DISABLE="1"))
-                        rec["exit"] = p.returncode
                         got = [ln[7:] for ln in p.stdout.splitlines() if ln.startswith("RESULT ")]
+                        rec["exit"] = p.returncode if got or p.returncode else "no result"
                         rec.update(json.loads(got[-1]) if got else {})
                         if p.returncode or not got:
                             rec["stderr_tail"] = p.stderr[-1500:]
@@ -459,9 +467,9 @@ def problems(head: Dict[str, Any], recs: Sequence[Dict[str, Any]]) -> List[str]:
                 for k in ("wrong", "op_wrong"):
                     if r[k].get(c) != 0:
                         out.append(f"{who}, {c}: {k} {r[k].get(c)}")
-                for k in ("launches", "op_launches"):     # older receipts don't count the op's
-                    if k in r and r[k].get(c) != want["launches"]:
-                        out.append(f"{who}, {c}: {r[k].get(c)} {k}, not {want['launches']}")
+                for k in ("launches", "op_launches")[:head.get("schema", 1)]:
+                    if r.get(k, {}).get(c) != want["launches"]:
+                        out.append(f"{who}, {c}: {r.get(k, {}).get(c)} {k}, not {want['launches']}")
                 for k in ("kernel", "op", "wall"):
                     if len(r["ms"][k].get(c, [])) != head["trials"]:
                         out.append(f"{who}, {c}: {len(r['ms'][k].get(c, []))} {k} trials")
