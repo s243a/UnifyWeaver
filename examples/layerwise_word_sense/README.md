@@ -9,9 +9,8 @@ shared dictionary.
 table. Step 3, the code, is tested on made-up data and a tiny random BERT. Step 4, the repeat of
 locked run v1 on its stored last-layer states, **reproduced the whole receipt**. A development
 pilot has read all 13 layers on the finished sentences. Step 5, the development pool of new sentences,
-is written, frozen after two blind reviews and run once. It sizes the locked test. The first round of
-the locked test's candidate sentences is written and reviewed, and three words fell short, so there is no
-test set and no locked rule yet. Nothing here tests a hypothesis.
+is written, frozen after two blind reviews and run once. It sizes the locked test. The locked
+test's 48 families are written, reviewed and picked by a fixed order. Its rules aren't locked and it hasn't run, so nothing here tests a hypothesis.
 
 ## Files
 
@@ -35,6 +34,7 @@ test set and no locked rule yet. Nothing here tests a hypothesis.
 | `plot_dev_run.py` | The development run's figure |
 | `locked_pool.py`, `locked_pool_v1.txt` | Step 5c: 336 new sentences in 112 candidate families for the locked test, and the fixed rule that picks 80 |
 | `locked_review.py`, `locked_review_v1_*` | Their two blind reviews and the gate |
+| `locked_set.py` | The 48 families of the locked test, three per word, and the awkward ones kept apart |
 | `synthetic.py` | A made-up world with known answers, for the tests |
 
 With one layer, only the target masked, no word loss and only the inventory's senses in the
@@ -297,13 +297,13 @@ back as float64, and BERT's masked-word head holds float32. The receipt names th
 with the strength built into the made-up layers. The full run also went through the real exporter with a random tiny BERT. Neither says anything about BERT.
 At real size (13 × 768) one epoch takes about 1 second here, so 35 fits take about 10 hours at 1,000 epochs each. Finished fits are kept, so the run can be interrupted.
 
-## Candidates for the locked test (`locked_pool.py`, step 5c, first round: no set)
+## Candidates for the locked test (`locked_pool.py`, `locked_set.py`, step 5c)
 
 John chose 80 families, 5 for each word. 112 were written, 7 per word, under the pool's rules, plus one: no sentence or
 scene of the pool, of Part A or of the visible-word test comes back. **No BERT model under test has seen them.** Before any review, `locked_pool.py` fixed how the
 80 are picked: the first five eligible families of each word in a SHA-256 order, and **no set at all if a word has fewer than five**.
 
-**Result (Dec 27, `results/locked_pool_freeze_v1.json`): the rule stopped it.**
+**Result (Dec 27, `results/locked_pool_freeze_v1.json`): 95 pass, and three words are short.**
 
 - **95 of 112 families pass both blind reviews.** Claude's passes 110 after two repair rounds, Gemini's passes 97. No family fails both.
 - **Three words are short:** *chilly* has 3, *icy* 4 and *green* 3. The other 13 words have 5 to 7.
@@ -313,26 +313,30 @@ scene of the pool, of Part A or of the visible-word test comes back. **No BERT m
 - **Masks:** all 112 keep a clue in C3, C4 and C5 at 15%. 61% of C3 masks cut a word, so C3 and C4 stay separate.
 - The dropped families and the reasons stay in the file. None is repaired or comes back.
 
-**Proposed: one top-up round, not started.** It changes the construction rule after a failed first round, so it needs John's yes before a sentence is written. dot agrees with it.
+**The set (`locked_set.py`, `results/locked_set_v1.json`).** A top-up round of 30 new candidates was proposed, and dot agreed with it. John chose the
+other way on Dec 27: **48 families, three per word**, from the ones that already pass. This amends the rule of five after a failed first round. It was made after both reviews and before any BERT model under test had seen a sentence.
 
-1. Ten new candidate families for each of the three short words, in scenes used nowhere before.
-2. The same writing rules, masks and two blind reviews. The repair allowance is the first round's: at most two repair rounds during Claude's review and none after Gemini's.
-3. Families that already pass keep their place and their order. New ones fill only the empty places (*chilly* 2, *icy* 1, *green* 2), in a SHA-256 order of their own, fixed beforehand.
-4. If a word is still short, it stops and goes back to John. There is no third round.
-
-For the record: 15 rough drafts for the three words were made in the minutes before this rule was agreed. They are discarded, and neither their sentences nor their scenes or templates will be used.
+- **Main set, 48:** the first three eligible families of each word, in the order fixed before the reviews. Nobody picked one by hand. All keep a clue under the H1 masks.
+- **Held, 47:** the other eligible families. No BERT model reads them in any part of this test, and `manifest()` refuses their names. They stay fresh for a later test with its own approval.
+- **Awkward, 14:** families that failed for reading awkwardly and for nothing else. John's idea is to see how BERT does on such sentences. This is a side look, never part of H1,
+  and 14 families that are uneven over the words (four of them *chilly*, three *icy*) can't carry a claim.
+  It will show counts for word, sense and both, by word and mask condition, beside the main families of the same seven words, and the flagged sentences apart from their partners. No interval, no test and no tuning, in a file of its own.
+  Nobody assigned awkwardness at random, so a difference wouldn't show that awkwardness caused it.
+- **The cost:** at the pool's spread, 48 families would show a gain of 0.02 about 70% to 74% of the time, against 89% to 92% for 80 (normal approximation, SD 0.053 to 0.056). A miss would not show that there is no small gain. For a gain of 0.05 it stays above 90%, also at the planning floor of 0.1. These are for the partly masked half of H1 only.
+- 15 rough drafts made for the top-up in the minutes before its rule was agreed are discarded.
 
 The choice so far rests on the reviews and the clue marks alone, never on BERT or on H1's scores. It does narrow what the test speaks for: sentences that two readers find natural, with clues that survive the masks.
 
 ## Running
 
 ```bash
-python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_projections tests.test_layerwise_dev_pool tests.test_layerwise_pool_run tests.test_layerwise_locked_pool -v
+python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_projections tests.test_layerwise_dev_pool tests.test_layerwise_pool_run tests.test_layerwise_locked_pool tests.test_layerwise_locked_set -v
 python3 examples/layerwise_word_sense/dev_pool.py            # rules and mask count
 python3 examples/layerwise_word_sense/dev_review.py gate     # who passes, from the saved answers
 python3 examples/layerwise_word_sense/pool_plan.py           # is the plan the pinned one?
 python3 examples/layerwise_word_sense/locked_pool.py         # the locked test's candidates: rules and mask count
-python3 examples/layerwise_word_sense/locked_review.py gate  # which 80 families both reviews and the fixed order give
+python3 examples/layerwise_word_sense/locked_review.py gate  # what both reviews leave, against the rule of five
+python3 examples/layerwise_word_sense/locked_set.py          # is the set of 48 what the reviews and the order give?
 # the real run, only on John's word: first the receipt with his delta, then the run
 #   pool_run.py --start --delta D --receipt R.json --states S.npz
 #   pool_run.py --receipt R.json --states S.npz --work DIR --export-only     # once, before any --shard i/n
