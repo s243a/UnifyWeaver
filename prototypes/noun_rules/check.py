@@ -26,7 +26,7 @@ import random
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+sys.path[:0] = [HERE, f'{HERE}/../other_wordings']
 import pairs as P  # noqa: E402  (puts the new actions in place of the old ones)
 import judge  # noqa: E402
 
@@ -51,6 +51,7 @@ def freeze(cand, old):
 
 def told(cand, old):
     """{(pair, sentence): {rules: 1 by, -1 to, 0 neither or both}}, and which are noun sentences."""
+    import wording  # noqa: F401  (puts the neighbouring prototypes on the path)
     import from_spacy
     import read
     import spacy
