@@ -189,6 +189,10 @@ mark_subvars_bound(Term, Env0, Env) :-
 %  Updates the binding environment based on the success-conditional
 %  effect of Goal. The fall-through assumption is "all argument
 %  variables become unknown" — most sound, least informative.
+%
+%  A goal can also bind a variable inside one of its arguments: after
+%  c(f(T)) nothing is known of T, unless T was bound before. So a goal
+%  that may bind passes its compound arguments to mark_term_vars_unknown/3.
 
 %% Module-qualified goals: strip the module wrapper and recurse.
 propagate_goal(_M:Goal, Env0, Env) :- !,
@@ -246,25 +250,31 @@ propagate_goal(\==(_, _), Env, Env) :- !.
 %% Term-inspection builtins.
 propagate_goal(functor(T, Name, Arity), Env0, Env) :- !,
     propagate_functor(T, Name, Arity, Env0, Env).
-propagate_goal(arg(_, _, A), Env0, Env) :- !,
+propagate_goal(arg(_, T, A), Env0, Env) :- !,
     %% A's runtime state depends on T's contents — we cannot prove
-    %% bound or unbound. Mark as unknown.
-    set_var_unknown(A, Env0, Env).
+    %% bound or unbound. Mark as unknown. A variable in T may be the
+    %% argument that A is unified with.
+    set_var_unknown(A, Env0, Env1),
+    mark_term_vars_unknown(f(T, A), Env1, Env).
 propagate_goal(=..(T, L), Env0, Env) :- !,
-    propagate_univ(T, L, Env0, Env).
+    mark_inner_vars_unknown([T, L], Env0, Env1),
+    propagate_univ(T, L, Env1, Env).
 propagate_goal(copy_term(_, C), Env0, Env) :- !,
-    set_var_bound(C, Env0, Env).
+    set_result_bound(C, Env0, Env).
 
 %% Aggregate builtins: inner goal analysed in isolation; outer env
-%% only sees the result variable transition to `bound`.
+%% only sees the result variable transition to `bound`. bagof/3 and
+%% setof/3 also bind the free variables of their goal.
 propagate_goal(findall(_T, _G, R), Env0, Env) :- !,
-    set_var_bound(R, Env0, Env).
-propagate_goal(bagof(_T, _G, R), Env0, Env) :- !,
-    set_var_bound(R, Env0, Env).
-propagate_goal(setof(_T, _G, R), Env0, Env) :- !,
-    set_var_bound(R, Env0, Env).
+    set_result_bound(R, Env0, Env).
+propagate_goal(bagof(T, G, R), Env0, Env) :- !,
+    mark_term_vars_unknown(T-G, Env0, Env1),
+    set_result_bound(R, Env1, Env).
+propagate_goal(setof(T, G, R), Env0, Env) :- !,
+    mark_term_vars_unknown(T-G, Env0, Env1),
+    set_result_bound(R, Env1, Env).
 propagate_goal(aggregate_all(_T, _G, R), Env0, Env) :- !,
-    set_var_bound(R, Env0, Env).
+    set_result_bound(R, Env0, Env).
 
 %% Conjunction: sequential composition.
 propagate_goal((A, B), Env0, Env) :- !,
@@ -315,6 +325,21 @@ set_var_bound(Var, Env0, Env) :-
     ;   Env = Env0
     ).
 
+%% set_result_bound(+Result, +Env0, -Env)
+%  Result is unified with a bound term. If it is a term itself, its
+%  variables may be bound by that.
+set_result_bound(Result, Env0, Env) :-
+    (   var(Result)
+    ->  set_binding_state(Env0, Result, bound, Env)
+    ;   mark_term_vars_unknown(Result, Env0, Env)
+    ).
+
+%% mark_inner_vars_unknown(+Terms, +Env0, -Env)
+%  mark_term_vars_unknown/3 for those of Terms that are not variables.
+mark_inner_vars_unknown(Terms, Env0, Env) :-
+    exclude(var, Terms, Compounds),
+    foldl(mark_term_vars_unknown, Compounds, Env0, Env).
+
 set_var_unknown(Var, Env0, Env) :-
     (   var(Var)
     ->  set_binding_state(Env0, Var, unknown, Env)
@@ -325,7 +350,7 @@ set_args_unknown([], Env, Env).
 set_args_unknown([Arg|Rest], Env0, Env) :-
     (   var(Arg)
     ->  set_binding_state(Env0, Arg, unknown, Env1)
-    ;   Env1 = Env0
+    ;   mark_term_vars_unknown(Arg, Env0, Env1)
     ),
     set_args_unknown(Rest, Env1, Env).
 
@@ -335,16 +360,16 @@ apply_call_modes([Arg|Rest], [Mode|RestModes], Env0, Env) :-
     apply_call_mode(Arg, Mode, Env0, Env1),
     apply_call_modes(Rest, RestModes, Env1, Env).
 
-apply_call_mode(_Arg, input, Env, Env) :- !.    % caller required to supply bound
-apply_call_mode(Arg,  output, Env0, Env) :- !,  % callee promises to bind it
-    set_var_bound(Arg, Env0, Env).
-apply_call_mode(_Arg, any, Env, Env) :- !.      % `?` mode: leave at pre-call state
+apply_call_mode(Arg, output, Env0, Env) :- !,   % callee promises to bind it
+    set_result_bound(Arg, Env0, Env).
+apply_call_mode(Arg, _Mode, Env0, Env) :-       % `+`: caller required to supply bound
+    mark_term_vars_unknown(Arg, Env0, Env).     % `?` mode: what is bound stays bound
                                                 % (per WAM_HASKELL_MODE_ANALYSIS_SPEC.md
                                                 % §2.3.7). The user has asserted the
                                                 % predicate is mode-polymorphic, so a
                                                 % proven-bound arg stays proven bound
-                                                % across the call.
-apply_call_mode(_Arg, _Other, Env, Env).
+                                                % across the call. An unbound one, or a
+                                                % variable in the arg, may be bound now.
 
 is_pure_comparison_op(>).
 is_pure_comparison_op(<).
@@ -382,7 +407,8 @@ propagate_unification(X, Y, Env0, Env) :-
 propagate_unification(X, Y, Env0, Env) :-
     nonvar(X), var(Y), !,
     propagate_unification(Y, X, Env0, Env).
-propagate_unification(_, _, Env, Env).
+propagate_unification(X, Y, Env0, Env) :-
+    mark_term_vars_unknown(X-Y, Env0, Env).
 
 mark_term_vars_unknown(Term, Env, Env) :-
     atomic(Term), !.
@@ -400,7 +426,8 @@ mark_term_vars_unknown(Term, Env0, Env) :-
 
 %% propagate_functor(+T, +Name, +Arity, +Env0, -Env)
 %  functor(T, Name, Arity) — pre-cond: at least one of T, Name+Arity bound.
-propagate_functor(T, Name, Arity, Env0, Env) :-
+propagate_functor(T, Name, Arity, EnvIn, Env) :-
+    mark_inner_vars_unknown([T, Name, Arity], EnvIn, Env0),
     get_binding_state(Env0, T, ST),
     get_binding_state(Env0, Name, SN),
     get_binding_state(Env0, Arity, SA),

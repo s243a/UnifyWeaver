@@ -135,7 +135,7 @@ test(main_shim_exact_bytes) :-
 test(runtime_source_exact_bytes, [forall(member(Options,
      [[], [cpp_fact_sources([source(edge/2, lmdb('/tmp/phase3b_lmdb'))])]]))]) :-
     wam_cpp_target:compile_wam_runtime_to_cpp(Options, Runtime),
-    string_length(Runtime, 331341),
+    string_length(Runtime, 331417),
     crypto_data_hash(Runtime, Digest, [algorithm(sha256), encoding(utf8)]),
     % Re-baselined after the D43 CallForeign seek dispatch (dispatch_foreign_call
     % / foreign_try_next + the ForeignNextClause case) was re-applied to the
@@ -169,8 +169,9 @@ test(runtime_source_exact_bytes, [forall(member(Options,
     % Re-baselined AGAIN (D164, aggregate_all/3 max/1 and min/1 of no answers
     % fail, and give the number as it is): runtime 331074->331426;
     % EndAggregate looks up the witness cells at each solution: 331426->331341.
+    % D165, =../2 keeps the cells of the list: 331341->331417.
     % Still option-invariant.
-    assertion(Digest == 'a1f15b4b90fd7df5deaa4528cd79834f3c3a238f0819685e0913e1dac5db98ce').
+    assertion(Digest == 'd2ab6362e1c9103ce87cabb0891d61f00813c5e578138355afff70660a4bd821').
 
 test(program_shell_does_not_rescan_fragments) :-
     cpp_render_template_at_root('templates/targets/cpp_wam', generated_program,

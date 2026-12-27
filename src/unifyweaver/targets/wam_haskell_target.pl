@@ -300,7 +300,7 @@ wam_haskell_indicator_in_list(_Mod:Pred/Arity, HotPreds) :-
 
 % Compile WAM code on demand for the lowerability check and emission.
 wam_haskell_predicate_wamcode(PredIndicator, WamCode) :-
-    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([])], WamCode).
+    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([]), put_structure_dyn(true)], WamCode).
 
 % ============================================================================
 % PHASE F1: FACT PREDICATE CLASSIFICATION
@@ -6539,7 +6539,7 @@ compile_predicates_merged([PredIndicator|Rest], StartPC, Options, AllInstrs, All
 
 compile_predicates_merged_normal(PredIndicator, Pred, Arity, Rest, StartPC, Options,
                                  AllInstrs, AllLabels, AllComments, AllInlineDefs) :-
-    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([])], WamCode),
+    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([]), put_structure_dyn(true)], WamCode),
     format(user_error, '  ~w/~w: compiled to WAM (PC=~w)~n', [Pred, Arity, StartPC]),
     atom_string(WamCode, WamStr),
     split_string(WamStr, "\n", "", Lines),
@@ -6997,7 +6997,7 @@ compile_single_predicate_to_haskell(PredIndicator, _Options, Code) :-
     (   PredIndicator = _Module:Pred/Arity -> true
     ;   PredIndicator = Pred/Arity
     ),
-    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([])], WamCode),
+    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([]), put_structure_dyn(true)], WamCode),
     format(user_error, '  ~w/~w: compiled to WAM~n', [Pred, Arity]),
     % Parse WAM text into Haskell instruction list and label map
     atom_string(WamCode, WamStr),

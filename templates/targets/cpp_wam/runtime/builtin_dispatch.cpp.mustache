@@ -1747,26 +1747,27 @@ bool WamState::builtin(const std::string& op, std::int64_t /*arity*/) {
             if (!unify_cells(l, built)) return false;
             pc += 1; return true;
         }
-        // Build mode: collect list elements from A2.
-        std::vector<Value> items;
+        // Build mode: collect list elements from A2. The arguments are the
+        // cells of the list, so that a variable in it stays the same one.
+        std::vector<CellPtr> items;
         const Value* cur = l.get();
         while (cur && cur->tag == Value::Tag::Compound
                && cur->s == "[|]/2" && cur->args.size() == 2) {
-            items.push_back(*cur->args[0]);
+            items.push_back(cur->args[0]);
             cur = cur->args[1].get();
         }
         if (!(cur && cur->tag == Value::Tag::Atom && cur->s == "[]")) return false;
         if (items.empty()) return false;
         if (items.size() == 1) {
-            bind_cell(t, items[0]);
+            bind_cell(t, *items[0]);
             pc += 1; return true;
         }
-        if (items[0].tag != Value::Tag::Atom) return false;
+        if (items[0]->tag != Value::Tag::Atom) return false;
         std::vector<CellPtr> args;
         for (std::size_t k = 1; k < items.size(); ++k) {
-            args.push_back(std::make_shared<Value>(items[k]));
+            args.push_back(items[k]);
         }
-        std::string functor = items[0].s + "/" + std::to_string(items.size() - 1);
+        std::string functor = items[0]->s + "/" + std::to_string(items.size() - 1);
         bind_cell(t, Value::Compound(functor, std::move(args)));
         pc += 1; return true;
     }

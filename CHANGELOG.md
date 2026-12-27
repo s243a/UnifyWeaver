@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **`T =.. [N, A]` and `functor(T, N, 1)` build the term on the WAM targets.**
+  In a clause that proves `T` unbound (`var(T)` or a mode declaration), the
+  shared compiler used an instruction that only F# and Haskell have. Rust, Go,
+  C, Elixir, Scala and WAT refused the program, and Python, JavaScript, C++ and R
+  answered wrongly. They call the builtin now. Python also mixed up the name of
+  a term with its name and arity, C had no `=../2`, and C++ lost the link to a
+  variable that occurs in the list. Haskell, Scala and WAT still have older
+  faults in these builtins; see `docs/reports/wam_dynamic_structure_build.md`.
 - **`findall/3` gives each answer once and in order on the Elixir WAM
   target.** For the facts `p(1). p(2). p(3).`, `findall(X, p(X), L)` could
   give `[3,3,2,2,1]`: the parallel run took the body of an indexed clause for

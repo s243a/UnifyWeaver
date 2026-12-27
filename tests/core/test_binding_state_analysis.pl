@@ -72,6 +72,7 @@ test(test_disjunction_meet).
 test(test_findall_result_bound).
 test(test_call_unknown_pred_opacity).
 test(test_call_any_mode_preserves_bound).
+test(test_goal_may_bind_inside_its_arguments).
 test(test_walk_body_indices).
 test(test_binding_state_at_lookup).
 test(test_binding_state_at_var_negative).
@@ -359,6 +360,36 @@ test_call_any_mode_preserves_bound :-
     (   SX == bound, SY == bound
     ->  pass(Test)
     ;   fail_test(Test, sx_sy(SX, SY))
+    ).
+
+test_goal_may_bind_inside_its_arguments :-
+    %% X is unbound and B bound before; X may be bound after each of these
+    %% goals, and B stays bound. After the last three X is still unbound.
+    Test = test_goal_may_bind_inside_its_arguments,
+    empty_binding_env(Env0),
+    set_binding_state(Env0, X, unbound, Env1),
+    set_binding_state(Env1, B, bound, Env),
+    assertz(user:mode(some_moded_pred(+, -, ?)), Ref),
+    findall(G-SX-SB,
+            ( member(G, [some_opaque_pred(f(X, B)), some_moded_pred(f(X, B), _, _),
+                         some_moded_pred(_, f(X, B), _), some_moded_pred(_, _, f(X, B)),
+                         some_moded_pred(_, _, X), call(some_opaque_pred(X, B)),
+                         arg(1, f(X, B), _), arg(1, B, f(X)), B =.. [_, X], functor(B, X, _),
+                         copy_term(B, f(X)), f(X, B) = f(1, B), f(X) = B,
+                         findall(Y, some_opaque_pred(Y), [X]), bagof(Y, some_opaque_pred(X, Y), _),
+                         \+ some_opaque_pred(f(X, B)), findall(Y, some_opaque_pred(X, Y), _),
+                         B == f(X)]),
+              propagate_goal(G, Env, After),
+              get_binding_state(After, X, SX),
+              get_binding_state(After, B, SB) ), States),
+    erase(Ref),
+    findall(S, member(_-S-_, States), Xs),
+    length(Head, 15), length(Last, 3), append(Head, Last, Xs),
+    (   \+ memberchk(unbound, Head),
+        Last == [unbound, unbound, unbound],
+        \+ ( member(_-_-SB, States), SB \== bound )
+    ->  pass(Test)
+    ;   fail_test(Test, States)
     ).
 
 %% ========================================================================

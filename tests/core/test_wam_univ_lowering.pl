@@ -55,7 +55,7 @@ test(test_compose_mode_emits_put_structure_dyn).
 test(test_no_mode_falls_through_to_builtin).
 test(test_decompose_mode_falls_through_to_builtin).
 test(test_compose_mode_arity_matches_list_length).
-test(test_compose_mode_with_zero_arity).
+test(test_compose_mode_zero_arity_stays_builtin).
 
 %% ========================================================================
 %% Fixtures
@@ -108,7 +108,7 @@ test_compose_mode_emits_put_structure_dyn :-
     Test = test_compose_mode_emits_put_structure_dyn,
     setup_compose_fixture,
     (   catch(
-            wam_target:compile_predicate_to_wam(build_term/3, [], WamCode),
+            wam_target:compile_predicate_to_wam(build_term/3, [put_structure_dyn(true)], WamCode),
             _, fail)
     ->  atom_string(WamCode, S),
         teardown_compose_fixture,
@@ -124,7 +124,7 @@ test_no_mode_falls_through_to_builtin :-
     Test = test_no_mode_falls_through_to_builtin,
     setup_no_mode_fixture,
     (   catch(
-            wam_target:compile_predicate_to_wam(build_term_nomode/3, [], WamCode),
+            wam_target:compile_predicate_to_wam(build_term_nomode/3, [put_structure_dyn(true)], WamCode),
             _, fail)
     ->  atom_string(WamCode, S),
         teardown_no_mode_fixture,
@@ -141,7 +141,7 @@ test_decompose_mode_falls_through_to_builtin :-
     Test = test_decompose_mode_falls_through_to_builtin,
     setup_decompose_fixture,
     (   catch(
-            wam_target:compile_predicate_to_wam(split_term/3, [], WamCode),
+            wam_target:compile_predicate_to_wam(split_term/3, [put_structure_dyn(true)], WamCode),
             _, fail)
     ->  atom_string(WamCode, S),
         teardown_decompose_fixture,
@@ -165,7 +165,7 @@ test_compose_mode_arity_matches_list_length :-
     assert(user:(build_pair(Name, A, B, T) :-
         T =.. [Name, A, B])),
     (   catch(
-            wam_target:compile_predicate_to_wam(build_pair/4, [], WamCode),
+            wam_target:compile_predicate_to_wam(build_pair/4, [put_structure_dyn(true)], WamCode),
             _, fail)
     ->  atom_string(WamCode, S),
         retractall(user:build_pair(_, _, _, _)),
@@ -180,25 +180,24 @@ test_compose_mode_arity_matches_list_length :-
         fail_test(Test, compile_failed)
     ).
 
-test_compose_mode_with_zero_arity :-
-    Test = test_compose_mode_with_zero_arity,
-    %% Build a zero-arity term (atom-as-functor): t(Name, T) :- T =.. [Name].
-    %% With mode (+, -) the lowering fires and arity is 0.
+test_compose_mode_zero_arity_stays_builtin :-
+    Test = test_compose_mode_zero_arity_stays_builtin,
+    %% T =.. [Name]: T is Name itself, not a structure without arguments.
     retractall(user:build_atom(_, _)),
     retractall(user:mode(build_atom(_, _))),
     assert(user:mode(build_atom(+, -))),
     assert(user:(build_atom(Name, T) :-
         T =.. [Name])),
     (   catch(
-            wam_target:compile_predicate_to_wam(build_atom/2, [], WamCode),
+            wam_target:compile_predicate_to_wam(build_atom/2, [put_structure_dyn(true)], WamCode),
             _, fail)
     ->  atom_string(WamCode, S),
         retractall(user:build_atom(_, _)),
         retractall(user:mode(build_atom(_, _))),
-        (   sub_string(S, _, _, _, "put_structure_dyn"),
-            sub_string(S, _, _, _, "put_constant 0, A2")
+        (   \+ sub_string(S, _, _, _, "put_structure_dyn"),
+            sub_string(S, _, _, _, "builtin_call =../2")
         ->  pass(Test)
-        ;   fail_test(Test, missing_zero_arity(S))
+        ;   fail_test(Test, not_a_builtin_call(S))
         )
     ;   retractall(user:build_atom(_, _)),
         retractall(user:mode(build_atom(_, _))),

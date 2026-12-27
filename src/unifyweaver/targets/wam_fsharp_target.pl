@@ -208,10 +208,10 @@ wam_fsharp_predicate_wamcode(PI, WamCode) :-
     %% "WAM target: no clauses for user:foo/2" for library
     %% predicates.
     (   PI = user:Pred/Arity
-    ->  wam_target:compile_predicate_to_wam(Pred/Arity, [called_aggregates([])], WamCode)
+    ->  wam_target:compile_predicate_to_wam(Pred/Arity, [called_aggregates([]), put_structure_dyn(true)], WamCode)
     ;   PI = _Module:_Pred/_Arity
-    ->  wam_target:compile_predicate_to_wam(PI, [called_aggregates([])], WamCode)
-    ;   wam_target:compile_predicate_to_wam(PI, [called_aggregates([])], WamCode)
+    ->  wam_target:compile_predicate_to_wam(PI, [called_aggregates([]), put_structure_dyn(true)], WamCode)
+    ;   wam_target:compile_predicate_to_wam(PI, [called_aggregates([]), put_structure_dyn(true)], WamCode)
     ).
 
 % ============================================================================

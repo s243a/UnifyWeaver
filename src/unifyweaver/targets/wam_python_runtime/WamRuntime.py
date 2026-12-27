@@ -2582,12 +2582,12 @@ def _execute_builtin(builtin: str, arity: int, state: 'WamState', resume_ip: int
         name = deref(get_reg(state, 2), state)
         arity_term = deref(get_reg(state, 3), state)
         if isinstance(term, Compound):
-            return (unify(name, make_atom(term.functor), state)
+            return (unify(name, make_atom(_display_functor_name(term.functor, len(term.args))), state)
                     and unify(arity_term, Int(len(term.args)), state))
         if isinstance(term, (Atom, Int, Float)):
             return unify(name, term, state) and unify(arity_term, Int(0), state)
         if isinstance(term, Var) and isinstance(name, Atom) and isinstance(arity_term, Int) and arity_term.n >= 0:
-            built = name if arity_term.n == 0 else Compound(name.name, [state.fresh_var() for _ in range(arity_term.n)])
+            built = name if arity_term.n == 0 else Compound(_runtime_functor_name(name.name, arity_term.n), [state.fresh_var() for _ in range(arity_term.n)])
             return unify(term, built, state)
         return False
     if builtin in ('arg/3', 'arg') and arity == 3:
@@ -2612,9 +2612,9 @@ def _execute_builtin(builtin: str, arity: int, state: 'WamState', resume_ip: int
                 return unify(term, head, state)
             if not isinstance(head, Atom):
                 return False
-            return unify(term, Compound(head.name, args), state)
+            return unify(term, Compound(_runtime_functor_name(head.name, len(args)), args), state)
         if isinstance(term, Compound):
-            return unify(list_term, _list_from_terms([make_atom(term.functor)] + term.args), state)
+            return unify(list_term, _list_from_terms([make_atom(_display_functor_name(term.functor, len(term.args)))] + term.args), state)
         if isinstance(term, (Atom, Int, Float)):
             return unify(list_term, _list_from_terms([term]), state)
         return False
