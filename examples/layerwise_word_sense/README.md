@@ -335,7 +335,7 @@ Written on John's word on Dec 27, after the set of 48 was fixed. **No BERT model
 
 **Who does what.** There are no folds. The 108 development families train (92) and pick the epoch (16, one per word, the first by hash). The 48 main families are scored. The 14 awkward ones are counted apart.
 The other 50 candidates, 47 held and 3 that failed for another reason, are **excluded**. Their names are refused in training, epoch picking, export and reports, and their sentences are looked for among
-the encoded inputs, also under another name and behind masks.
+the encoded inputs, also under another name and behind masks. One visible piece of context is enough for a match. The only exception is an input that shows no context at all (C6), because it is the same for every sentence of that length.
 
 **Pins.** Three digests stand in the code: the complete file of the set, the plan, and H1's manifest with its 96 sentences, every mask, family, layer, weight and δ. The set is also rebuilt from the pool and both reviews each time.
 A file with a main and a held family swapped is refused, also if its own digest had been pinned. A list in another order gives the same order, masks and states.
@@ -343,15 +343,20 @@ A file with a main and a held family swapped is refused, also if its own digest 
 **The 11 fits:** whole sentences only and the mixture, 3 seeds each, for H1. One seed each for even odds (H7), free keys shared and per layer (H4), and the free rotation with and without the word loss (H5).
 
 **H1 is the only confirmatory test.** 48 families, δ = 0.05, the mean over layers 1 to 12, decided by `metrics.h1_decision` alone. Seeds are averaged within a sentence and are never counted as families. It is supported only if both halves hold.
-A miss is no evidence that there is no smaller effect. If one of its six fits is still improving at 2,000 epochs, H1 isn't decided, and neither file shows a test score.
+A miss is no evidence that there is no smaller effect.
+
+**No score before the gate.** All 11 fits are trained first, and only their projections are saved. Test sentences are scored after that, and only if H1's six fits have settled. If one is still improving at 2,000 epochs, H1 isn't decided and the run ends there:
+no test score of any fit is computed, saved or looked at, BERT's own head included. That doesn't allow another try with other settings. A secondary fit that didn't settle isn't scored either, and its test stays undecided.
+Before a report is written, every planned score array must be there with its full shape, also those that no table reads.
 
 **Secondary tests, which can't rescue H1.** The hypotheses are older than the development run. Their exact rules and numbers were written after it and before BERT read any test sentence. There is no correction for their number.
+They are exploratory: comparisons with one seed and unadjusted intervals can't show that one method is better in general.
 
 | | Holds if |
 |---|---|
 | H2, depth | Layers 7 to 12 beat layers 1 to 6 on sense (95% interval), and the last layer isn't the best. In the development run it was the best, so this may well fail |
 | H3, word identity | At least 0.90 at every layer, and never a fall of more than 0.05 from one layer to the next |
-| H4, one shared dictionary | Neither free-key dictionary is clearly better at 7 or more of 12 layers, in either half of H1 |
+| H4, one shared dictionary | Neither free-key dictionary is clearly better at 7 or more of 12 layers, in either half of H1. That means they missed this criterion, not that the dictionaries are equivalent |
 | H5, angles | Fewer than half of the anchored entries sit at or past their anchor with the word loss, more than half do without it, and word identity is better with it |
 | H6 | Not tested: these words weren't chosen for a wide spread of angles |
 | H7, doubt | The even-odds arm is less overconfident on pairs with every differing WordPiece hidden, which it was never taught. C6, which it was taught, stands beside it and decides nothing |
@@ -361,12 +366,12 @@ A miss is no evidence that there is no smaller effect. If one of its six fits is
 Its scores are kept in separate files too, and the main report never reads them.
 
 **What stops the run:** before the receipt, another model, tokenizer, set, plan or H1 manifest, or a dictionary entry below 0.9 under the temperature rule. After it, any changed fact, a missing or non-finite score, two answers to one input, or sense not at exactly one half where the inputs are the same.
-A stop comes back to John, and nothing is changed to get past it. No report is written over.
+A stop comes back to John, and nothing is changed to get past it. No report is written over. The real run needs a clean checkout of one commit. The receipt names that commit, and the report lists every command.
 
-**Size.** 16,991 inputs (16,651 distinct) and about 0.7 GB of states. The fits can be split over two processes and resumed. At real size an epoch should take 2 to 3 seconds, so about 7 hours of CPU in all if fits settle where the development run's did.
+**Size.** 16,991 inputs (16,651 distinct) and about 0.7 GB of states, plus about 0.35 GB of projections. The fits can be split over two processes and resumed. At real size an epoch should take 2 to 3 seconds, so about 7 hours of CPU in all if fits settle where the development run's did.
 
 **Rehearsals.** All 11 fits and both reports ran on made-up states with 13 layers: sense is exactly one half at layer 0 and on identical pairs, and rises with the strength built into the layers. A second full run went from the receipt through the real exporter,
-tokenizer and masked-word head with a random tiny BERT. Its fits were cut at 60 epochs and hadn't settled, so both reports rightly held no score. The same path with a decided H1 is a test, on known scores. The rules themselves are tested on scores with known answers: a gain, a loss, each half failing alone, a missing score, an unsettled fit. None of this says anything about BERT.
+tokenizer and masked-word head with a random tiny BERT. Its fits were cut at 60 epochs and hadn't settled, so both reports rightly held no score. The same path with a decided H1 is a test, on known scores. The rules themselves are tested on scores with known answers: a gain, a loss, each half failing alone, a missing score, an unsettled fit that leaves no score file. None of this says anything about BERT.
 
 ## Running
 

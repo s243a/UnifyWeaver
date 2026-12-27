@@ -2,7 +2,6 @@
 # Copyright (c) 2026 John William Creighton (@s243a)
 """The locked test's plan and runner, on scores with known answers and made-up states."""
 
-import copy
 import json
 import math
 import subprocess
@@ -104,10 +103,25 @@ class Plan(unittest.TestCase):
         for f in [f for f in T.load() if f.fid in OUT][::9]:
             for r in (*f.rows, f.neighbour):
                 s = [v["[CLS]"], *P.ids(r), v["[SEP]"]]
-                for hide in ((), (1, 2, 3), tuple(range(4, len(s) - 4))):
-                    x = [v["[MASK]"] if i in hide else t for i, t in enumerate(s)]
+                t = 1 + sum(P.pieces(r)[:r.target])
+                near = t + 1 if t + 2 < len(s) else t - 1
+                look = lambda hide: Lp.unread(dict(MAN, positions=[*MAN["positions"], t], sequences=[  # noqa: B023, E731
+                    *MAN["sequences"], [v["[MASK]"] if i in hide else x for i, x in enumerate(s)]]))  # noqa: B023
+                inside = set(range(1, len(s) - 1))
+                for hide in ((), (1, 2, 3), (t,), inside - {t, near}, inside - {near}):    # down to one piece of context
                     with self.assertRaisesRegex(ValueError, "excluded sentence"):
-                        Lp.unread(dict(MAN, sequences=[*MAN["sequences"], x]))
+                        look(hide)
+                look(inside - {t})            # C6, the target alone: the one input that may be shared
+                look(inside)
+
+    def test_the_only_inputs_without_context_are_c6(self):
+        v = P.vocabulary()
+        bare = [k for k, s, p in zip(MAN["keys"], MAN["sequences"], MAN["positions"])
+                if all(t == v["[MASK]"] for i, t in enumerate(s) if i not in (0, p, len(s) - 1))]
+        self.assertGreater(len(bare), 0)
+        for rid, h in bare:
+            at = sum(PLAN.pieces[rid][:PLAN.row[rid].target])
+            self.assertEqual(set(h), set(range(sum(PLAN.pieces[rid]))) - {at})
 
     def test_h1_has_exactly_the_48_families_and_delta(self):
         z = json.loads(Lp.H1.read_text())
@@ -141,10 +155,11 @@ class Plan(unittest.TestCase):
                          {json.dumps(M.MIXTURE, sort_keys=True)})
 
 
-def known(value, seed=0):
-    """Finished fits whose scores are value(arm, kind, condition, name, test) at layers 1
-    to 12. At layer 0, and where two sentences are one input, sense is one half."""
-    got, side = {}, {}
+def known(value):
+    """(records, main scores, side scores) of finished fits, value(arm, kind, condition,
+    name, test) at layers 1 to 12. At layer 0, and where two sentences are one input,
+    sense is one half."""
+    recs, main, side = {}, {}, {}
     for f in Lp.fits():
         rec = {"settled": True, "params": {}, "seconds": 0}
         if f.arm.startswith("rotation"):
@@ -167,8 +182,8 @@ def known(value, seed=0):
                     if k == "admissible":
                         A[:, [x.row.admissible is None for x in ts]] = np.nan
                     out["side" if kind == "side" else "main"][f"{kind}|{c}|{q}|{k}"] = A
-        got[f.name], side[f.name] = (rec, out["main"]), out["side"]
-    return got, side
+        recs[f.name], main[f.name], side[f.name] = rec, out["main"], out["side"]
+    return recs, main, side
 
 
 def base(arm, kind, c, k, x):
@@ -189,13 +204,12 @@ class Report(unittest.TestCase):
         H, dic = Pr.made_up(PLAN, MAN, dim=16, hdim=20, n_layers=13)
         cls.H, cls.dic = H, dic
         cls.data = Lr.Data(PLAN, MAN, H1, H, dic, limit=2, patience=1)
-        cls.got, cls.side = known(base)
-        cls.out = Lr.report(cls.data, cls.got, draws=200)
-        cls.look = Lr.side_report(cls.data, cls.got, cls.side)
+        cls.recs, cls.main, cls.side = known(base)
+        cls.out = Lr.report(cls.data, cls.recs, cls.main, draws=200)
+        cls.look = Lr.side_report(cls.data, cls.recs, cls.main, cls.side)
 
     def h1(self, value):
-        got, _ = known(value)
-        return Lr.primary(self.data, {n: v[1] for n, v in got.items()}, 200)
+        return Lr.primary(self.data, known(value)[1], 200)
 
     def test_a_known_gain_without_a_loss_supports_h1(self):
         h = self.out["H1"]
@@ -239,11 +253,11 @@ class Report(unittest.TestCase):
             self.assertEqual(got[k], want[k])
 
     def test_seeds_are_averaged_and_never_counted_as_families(self):
-        got, _ = known(base)
+        got = known(base)[1]
         for s, d in ((0, 0.03), (1, -0.03)):
             for c in ("C3", "C4", "C5"):
-                got[f"mixed-s{s}"][1][f"sense|{c}|{Lr.AT[c]}|joint"][1:] += d
-        out = Lr.primary(self.data, {n: v[1] for n, v in got.items()}, 200)
+                got[f"mixed-s{s}"][f"sense|{c}|{Lr.AT[c]}|joint"][1:] += d
+        out = Lr.primary(self.data, got, 200)
         self.assertAlmostEqual(out["partial"]["diff"], self.out["H1"]["partial"]["diff"])
         self.assertEqual(out["families"], 48)
         each = out["beside_it"]["joint_difference_of_each_seed"]
@@ -251,31 +265,62 @@ class Report(unittest.TestCase):
 
     def test_a_missing_or_changed_score_stops_the_report(self):
         name = "sense|C3|0.15|joint"
-        for change, what in ((lambda a: a[:, 1:], "tests but scores"), (lambda a: a * np.nan, "missing or was not planned"),
+        for change, what in ((lambda a: a[:, 1:], "scores of shape"), (lambda a: a * np.nan, "missing or was not planned"),
                              (lambda a: a + 1, "between 0 and 1")):
-            got = copy.copy(self.got)
-            rec, arrays = got["mixed-s1"]
-            got["mixed-s1"] = rec, {**arrays, name: change(arrays[name])}
+            got = dict(self.main, **{"mixed-s1": {**self.main["mixed-s1"], name: change(self.main["mixed-s1"][name])}})
             with self.assertRaisesRegex(ValueError, what):
-                Lr.report(self.data, got, draws=20)
-        got = copy.copy(self.got)
-        got.pop("uniform-s0")
+                Lr.report(self.data, self.recs, got, draws=20)
+        less = {k: v for k, v in self.recs.items() if k != "uniform-s0"}
         with self.assertRaisesRegex(ValueError, "not every planned fit"):
-            Lr.report(self.data, got)
+            Lr.report(self.data, less, self.main)
+        with self.assertRaisesRegex(ValueError, "exactly the settled fits"):
+            Lr.report(self.data, self.recs, {k: v for k, v in self.main.items() if k != "uniform-s0"})
 
-    def test_a_fit_of_h1_that_did_not_settle_leaves_no_test_score(self):
-        got = dict(self.got, **{"intact-s2": ({**self.got["intact-s2"][0], "settled": False}, self.got["intact-s2"][1])})
-        out = Lr.report(self.data, got, draws=20)
-        self.assertEqual(set(out), {"fits", "not_settled", "rules", "H1"})
-        self.assertFalse(out["H1"]["decided"])
-        self.assertNotIn("by_word", Lr.side_report(self.data, got, self.side))
+    def test_every_planned_array_is_checked_also_those_that_no_table_reads(self):
+        f = Lp.Fit("mixed", 1)
+        a = self.main[f.name]
+        self.assertEqual(set(a), set(Lr.names_of(PLAN, f)))
+        self.assertIn("sense|C4|0.5|margin_norm", a)
+        for bad, what in (({k: v for k, v in a.items() if k != "sense|C4|0.5|margin_norm"}, "1 planned arrays are missing"),
+                          (dict(a, extra=a["sense|C1|None|word"]), "1 are not planned"),
+                          (dict(a, **{"sense|C4|0.5|margin_norm": a["sense|C4|0.5|margin_norm"][:5]}), "scores of shape"),
+                          (dict(a, **{"near|C5|None|word": a["near|C5|None|word"] * np.nan}), "missing or was not planned")):
+            with self.assertRaisesRegex(ValueError, what):
+                Lr.report(self.data, self.recs, dict(self.main, **{f.name: bad}))
+        with self.assertRaisesRegex(ValueError, "planned arrays are missing"):
+            Lr.side_report(self.data, self.recs, self.main, dict(self.side, **{f.name: {}}))
 
-    def test_an_unsettled_secondary_fit_leaves_only_its_own_test_undecided(self):
-        got = dict(self.got, **{"rotation-s0": ({**self.got["rotation-s0"][0], "settled": False}, self.got["rotation-s0"][1])})
-        out = Lr.report(self.data, got, draws=20)
+    def unsettled(self, *names):
+        return {n: dict(v, settled=n not in names) for n, v in self.recs.items()}
+
+    def test_an_unsettled_fit_of_h1_leaves_no_score_anywhere(self):
+        recs = self.unsettled("intact-s2")
+        never = mock.Mock(side_effect=AssertionError("a test sentence was scored"))
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(Lr, "score", never), \
+                mock.patch.object(Lr.Me, "score_layers", never):
+            self.assertFalse(Lr.gate(recs))
+            with self.assertRaisesRegex(ValueError, "no test sentence is scored"):
+                Lr.score_all(self.data, d, "s", {n: (r, {}) for n, r in recs.items()})
+            self.assertEqual(list(Path(d).iterdir()), [])
+        for go in (lambda: Lr.report(self.data, recs, self.main, mlm=never),
+                   lambda: Lr.side_report(self.data, recs, self.main, self.side)):
+            with self.assertRaisesRegex(ValueError, "no score to report"):
+                go()
+        never.assert_not_called()
+
+    def test_an_unsettled_secondary_fit_is_not_scored_and_leaves_only_its_own_test_undecided(self):
+        recs = self.unsettled("rotation-s0")
+        done = []
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(Lr, "score", lambda data, f, p: done.append(f.name) or (self.main[f.name], self.side[f.name])):
+            main, side = Lr.score_all(self.data, d, "s", {n: (r, {}) for n, r in recs.items()})
+            self.assertFalse([p for p in Path(d).iterdir() if p.name.startswith("rotation-s0")])
+        self.assertEqual(done, [f.name for f in Lp.fits() if f.name != "rotation-s0"])
+        out = Lr.report(self.data, recs, main, draws=20)
         self.assertIsNone(out["secondary"]["H5"]["holds"])
         self.assertTrue(out["H1"]["decided"])
         self.assertIsNotNone(out["secondary"]["H4"]["holds"])
+        self.assertFalse([c for c in out["descriptive"]["cells"] if c.startswith("rotation ")])
 
     def test_the_secondary_rules_on_known_answers(self):
         s = self.out["secondary"]
@@ -285,28 +330,27 @@ class Report(unittest.TestCase):
         self.assertTrue(s["H5"]["holds"])
         self.assertIsNone(s["H6"]["holds"])
         self.assertTrue(s["H7"]["holds"])
-        arrays = lambda g: {n: v[1] for n, v in g.items()}  # noqa: E731
-        got, _ = known(lambda a, kind, c, k, x: base(a, kind, c, k, x) + (0.1 if a == "free_shared" and c == "C1" and k == "joint" else 0))
-        self.assertFalse(Lr.secondary(self.data, got, arrays(got), 200)["H4"]["holds"])
-        got, _ = known(base)
+        got = known(lambda a, kind, c, k, x: base(a, kind, c, k, x) + (0.1 if a == "free_shared" and c == "C1" and k == "joint" else 0))[1]
+        self.assertFalse(Lr.secondary(self.data, self.recs, got, 200)["H4"]["holds"])
+        got = known(base)[1]
         for n in range(3):
-            a = got[f"mixed-s{n}"][1]
+            a = got[f"mixed-s{n}"]
             a["sense|C1|None|sense"][1:] = np.linspace(0.6, 0.9, 12)[:, None]
             a["sense|C1|None|word"][5] = 0.85
-        s = Lr.secondary(self.data, got, arrays(got), 200)
+        s = Lr.secondary(self.data, self.recs, got, 200)
         self.assertEqual((s["H2"]["later_minus_earlier_layers"]["ci95"][0] > 0, s["H2"]["holds"], s["H3"]["holds"]), (True, False, False))
         for n in range(3):
-            got[f"mixed-s{n}"][1]["sense|C1|None|sense"][12] = 0.7
-        self.assertTrue(Lr.secondary(self.data, got, arrays(got), 200)["H2"]["holds"])
+            got[f"mixed-s{n}"]["sense|C1|None|sense"][12] = 0.7
+        self.assertTrue(Lr.secondary(self.data, self.recs, got, 200)["H2"]["holds"])
 
     def test_two_answers_to_one_input_stop_the_run(self):
-        got, _ = known(base)
-        got["mixed-s0"][1]["sense|C6|None|log_loss_sense"][3, 0] += 0.1
+        got = known(base)[1]
+        got["mixed-s0"]["sense|C6|None|log_loss_sense"][3, 0] += 0.1
         with self.assertRaisesRegex(ValueError, "two distributions"):
-            Lr.excess(PLAN, {n: v[1] for n, v in got.items()}, "mixed", 0, "C6")
-        got["mixed-s0"][1]["sense|C1|None|sense"][0, 0] = 1
+            Lr.excess(PLAN, got, "mixed", 0, "C6")
+        got["mixed-s0"]["sense|C1|None|sense"][0, 0] = 1
         with self.assertRaisesRegex(ValueError, "not one half"):
-            Lr.exact_halves(PLAN, {n: v[1] for n, v in got.items()})
+            Lr.exact_halves(PLAN, got)
 
     def test_raw_centroids_find_a_sense_that_is_there_and_nothing_at_layer_0(self):
         F = Lr.halves(H1, Lr.raw_centroids(self.data))
@@ -330,27 +374,59 @@ class Report(unittest.TestCase):
             self.assertNotIn(f, text + json.dumps(z))
 
     def test_the_side_scores_cannot_change_the_main_file(self):
-        self.assertFalse([k for _, a in self.got.values() for k in a if k.startswith("side")])
+        self.assertFalse([k for a in self.main.values() for k in a if k.startswith("side")])
         self.assertEqual({k.split("|")[0] for a in self.side.values() for k in a}, {"side"})
 
-    def test_a_real_fit_has_every_planned_score_and_is_written_once(self):
+    def test_training_reads_no_test_sentence_and_scoring_repeats_it_exactly(self):
         f = Lp.Fit("rotation_no_word_loss", 0)
-        with tempfile.TemporaryDirectory() as d:
-            small = {"sense": {k: v for k, v in PLAN.score["sense"].items() if k[0] in ("C1", "C2")},
-                     "near": {}, "plain": {}, "side": {("C1", None): PLAN.score["side"]["C1", None]}}
+        test = {"score", "side"}
+        real = self.data.store.get
+
+        def get(masks):
+            if test & {ROLE[self.data.row[m.rid].family] for m in masks}:
+                raise AssertionError("a test sentence was read")
+            return real(masks)
+        small = {"sense": {k: v for k, v in PLAN.score["sense"].items() if k[0] in ("C1", "C2")},
+                 "near": {}, "plain": {}, "side": {("C1", None): PLAN.score["side"]["C1", None]}}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(Lp, "fits", lambda: [f]):
+            with mock.patch.object(self.data.store, "get", get), mock.patch.object(Lr.Me, "score_layers", get):
+                trained = Lr.train_all(self.data, d, "s", log=lambda s: None)
+            self.assertEqual([p.name for p in Path(d).iterdir()], [f"{f.name}.fit.npz"])
+            rec, params = trained[f.name]
+            self.assertEqual(rec["shares"]["sense"]["used"].get("C6"), None)       # no sense loss there
+            self.assertNotIn("other", {k for k, v in rec["shares"].items() if v.get("used")})
+            with mock.patch.object(Lr, "train", side_effect=AssertionError("trained again")):
+                again = Lr.train_all(self.data, d, "s")
+                with self.assertRaisesRegex(ValueError, "another run"):
+                    Lr.train_all(self.data, d, "other")
+            self.assertEqual(params.keys(), again[f.name][1].keys())
             with mock.patch.object(PLAN, "score", small):
-                main, side = Lr.run_fits(self.data, d, "s", fits=[f], log=lambda s: None)
-                rec, a = main[f.name]
+                rec["settled"] = True
+                main, side = Lr.score_all(self.data, d, "s", trained)
                 self.assertEqual(side[f.name], {})
-                self.assertEqual(rec["shares"]["sense"]["used"].get("C6"), None)       # no sense loss there
-                self.assertNotIn("other", {k for k, v in rec["shares"].items() if v.get("used")})
-                self.assertEqual(a["sense|C1|None|sense"].shape, (13, 96))
-                np.testing.assert_allclose(Pr.by_family(PLAN, dict(zip([x.key for x in small["sense"]["C1", None]],
-                                           a["sense|C1|None|sense"].T)), small["sense"]["C1", None])[1][:, 0], 0.5)
-                with mock.patch.object(Lr, "fit", side_effect=AssertionError("fitted again")):
-                    Lr.run_fits(self.data, d, "s", fits=[f])
-                    with self.assertRaisesRegex(ValueError, "another run"):
-                        Lr.run_fits(self.data, d, "other", fits=[f])
+                self.assertEqual(main[f.name]["sense|C1|None|sense"].shape, (13, 96))
+                with mock.patch.object(Lr, "score", side_effect=AssertionError("scored again")):
+                    np.testing.assert_array_equal(Lr.score_all(self.data, d, "s", trained)[0][f.name]["sense|C2|None|joint"],
+                                                  main[f.name]["sense|C2|None|joint"])
+                    with self.assertRaisesRegex(ValueError, "another run"):        # scores of other parameters
+                        Lr.score_all(self.data, d, "s", {f.name: (rec, dict(params, b=params["b"] + 1))})
+                with self.assertRaisesRegex(ValueError, "not this fit's parameters"):
+                    Lr.score(self.data, f, {k: v for k, v in params.items() if k != "phi"})
+                model = Lr.lens(self.data, f)
+                model.params = params
+                ts = small["sense"]["C1", None]
+                want = Lr.Me.score_layers(model, real([x.mask for x in ts]), [x.row.word for x in ts], [x.row.sense for x in ts])
+                np.testing.assert_array_equal(want["joint"], main[f.name]["sense|C1|None|joint"])
+
+    def test_the_real_run_needs_a_clean_commit(self):
+        ran = lambda out, code=0: mock.Mock(returncode=code, stdout=out)  # noqa: E731
+        for answers, ok in (([ran("abc\n"), ran("")], True), ([ran("abc\n"), ran(" M x.py\n")], False), ([ran("", 128), ran("", 128)], False)):
+            with mock.patch.object(Lr.subprocess, "run", side_effect=answers):
+                if ok:
+                    self.assertEqual(Lr.commit(False), "abc")
+                else:
+                    with self.assertRaisesRegex(ValueError, "clean checkout"):
+                        Lr.commit(False)
 
     def test_the_real_run_needs_a_receipt_and_writes_over_nothing(self):
         with tempfile.TemporaryDirectory() as d:
@@ -377,7 +453,8 @@ class Report(unittest.TestCase):
         self.assertLessEqual(ours, {(HERE / n).resolve() for n in Lr.CODE})
 
     def test_the_facts_hold_every_pin(self):
-        now = Lr.facts({"model": "m"}, MAN, H1, self.dic, {"limit": 4})
+        now = Lr.facts({"model": "m"}, MAN, H1, self.dic, {"limit": 4}, at="abc")
+        self.assertEqual(now["commit"], "abc")
         self.assertEqual((now["delta"], now["set_sha256"], now["plan_sha256"], now["h1_sha256"]),
                          (0.05, Lp.SET_SHA, Lp.PLAN_SHA, H1["sha256"]))
         self.assertTrue(math.isfinite(now["dictionary"]["entries"]))
@@ -389,7 +466,7 @@ class Tiny(unittest.TestCase):
 
     def test_the_real_path_from_receipt_to_both_files(self):
         """main() itself, with made-up scores in place of the fits, which are the slow part."""
-        got, side = known(base)
+        recs, main, side = known(base)
         with tempfile.TemporaryDirectory() as d, mock.patch("builtins.print"):
             f = lambda n: str(Path(d) / n)  # noqa: E731
             Lr.main(["--tiny", "--start", "--receipt", f("r"), "--states", f("s.npz")])
@@ -400,9 +477,25 @@ class Tiny(unittest.TestCase):
             Lr.main([*run, "--export-only"])
             with np.load(f("s.npz")) as z:
                 self.assertEqual(json.loads(str(z["meta"]))["shape"], [len(MAN["keys"]), 13, 32])
-            with mock.patch.object(Lr, "run_fits", lambda *a, **k: (got, side)):
+            late = {n: (dict(v, settled=n != "mixed-s2"), {}) for n, v in recs.items()}
+            with mock.patch.object(Lr, "train_all", lambda *a, **k: late), \
+                    mock.patch.object(Lr, "score", side_effect=AssertionError("scored")), \
+                    mock.patch.object(Lr.Rp, "bert_mlm", side_effect=AssertionError("scored")):
+                Lr.main([*run, "--out", f("o1"), "--side-out", f("p1")])
+                stop, apart = (json.loads(Path(f(n)).read_text()) for n in ("o1", "p1"))
+                self.assertEqual(sorted(p.name for p in Path(f("w")).iterdir()), ["commands.txt"])
+                (Path(f("w")) / "x.main.npz").touch()
+                with self.assertRaisesRegex(ValueError, "without a passed gate"):
+                    Lr.main([*run, "--out", f("o2"), "--side-out", f("p2")])
+                self.assertFalse(Path(f("o2")).exists())
+            with mock.patch.object(Lr, "train_all", lambda *a, **k: {n: (v, {}) for n, v in recs.items()}), \
+                    mock.patch.object(Lr, "score_all", lambda *a: (main, side)):
                 Lr.main([*run, "--out", f("o"), "--side-out", f("p")])
             out, look = (json.loads(Path(f(n)).read_text()) for n in "op")
+        self.assertEqual((stop["H1"]["decided"], stop["not_settled"]), (False, ["mixed-s2"]))
+        self.assertFalse({"secondary", "descriptive", "exact_halves_checked"} & set(stop))
+        self.assertFalse({"by_word", "summed"} & set(apart))
+        self.assertEqual(len(out["commands"]), 5)
         self.assertTrue(out["rehearsal"] and look["rehearsal"])
         self.assertEqual(out["receipt_sha256"], look["receipt_sha256"])
         self.assertEqual(len(out["descriptive"]["hidden_target"]["bert_mlm"]["original_word"]["mean"]), 1)

@@ -6,10 +6,12 @@ Every rule is in locked_plan.py and results/locked_run_plan_v1.json, pinned by d
 This module computes them: the 11 fits, H1, the secondary tests, the descriptive tables,
 and, in a file of its own, the side look at the awkward sentences.
 
-The run on real states needs John's own yes. The order is: receipt, states, fits, report.
-The receipt is written once, before any state, and every later step must find the same
-facts. No score is printed or reported before all fits are there, and a report that is
-there is never written over.
+The run on real states needs John's own yes. The order is: receipt, states, training,
+gate, scores, reports. The receipt is written once, before any state, from a clean commit,
+and every later step must find the same facts. Training saves projections and no score.
+Test sentences are scored only after all 11 fits are trained and H1's six have settled. If
+one of those six hasn't, no score of any fit is ever computed. A report that is there is
+never written over.
 
     python3 locked_run.py --made-up --work DIR --out /tmp/main.json --side-out /tmp/side.json
     python3 locked_run.py --tiny    --work DIR --out /tmp/main.json --side-out /tmp/side.json
@@ -28,6 +30,7 @@ import copy
 import hashlib
 import json
 import math
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -79,10 +82,16 @@ def as_kind(dic, kind):
     return out
 
 
-def fit(data, f):
-    """-> (record, main scores, side scores) of one planned fit."""
+def lens(data, f):
+    H = data.store.H
+    return Ln.Lens(as_kind(data.dic, Lp.ARMS[f.arm].kind), H.shape[1], H.shape[2], tau=Lp.TAU, seed=f.seed, dtype=np.float32)
+
+
+def train(data, f):
+    """-> (record, parameters) of one planned fit. It reads no test sentence."""
     t0, plan, arm = time.time(), data.plan, Lp.ARMS[f.arm]
-    rows, dic, mixture = data.rows, as_kind(data.dic, arm.kind), dict(arm.mixture)
+    model = lens(data, f)
+    rows, dic, mixture = data.rows, model.dic, dict(arm.mixture)
     Lp.guard({r.family for r in rows}, "train")
     Lp.guard({x.row.family for _, ts in plan.pick[0] for x in ts}, "pick")
     wanted = lambda m: (m.word_loss and arm.word_loss) or m.sense_loss  # noqa: E731
@@ -92,7 +101,7 @@ def fit(data, f):
         drawn = []
         ms = M.bank_epoch(rows, plan.banks, mixture, f.seed, t, drawn)
         flat = data.verified & {m.key for m in ms} if arm.doubt else frozenset()
-        ms = [m for m in ms if wanted(m)]
+        ms = [m for m in ms if wanted(m) or m.key in flat]
         count.update((Pr.kind_of(r), "drawn", c) for r, c in drawn)
         count.update((Pr.kind_of(data.row[m.rid]), "used", m.condition) for m in ms)
         return data.block(ms, dic, flat, arm.word_loss)
@@ -102,8 +111,6 @@ def fit(data, f):
     else:
         batch_ = batch
     pick = [(w, *data.block([x.mask for x in ts if wanted(x.mask)], dic, word=arm.word_loss)) for w, ts in plan.pick[0]]
-    H = data.store.H
-    model = Ln.Lens(dic, H.shape[1], H.shape[2], tau=Lp.TAU, seed=f.seed, dtype=np.float32)
     hist = model.fit(batch_, pick, epochs=data.limit, lr=data.lr, patience=data.patience)
     rec = {"best_epoch": model.best_epoch, "last_epoch": model.last_epoch, "each_layers_own_best_epoch": model.layer_best_epoch,
            "settled": model.last_epoch - model.best_epoch >= data.patience,
@@ -115,21 +122,58 @@ def fit(data, f):
         rec["shares"][kind].setdefault(what, {})[c] = round(n / tot, 4)
     if arm.kind.startswith("rotation"):
         rec["angle_alpha_past_anchor_deg"] = {k: np.round(v, 3).tolist() for k, v in dic.angles(model.params).items()}
-    out = {"main": {}, "side": {}}
-    for kind, cells in plan.score.items():
-        if kind == "side" and f.arm not in Lp.MAIN_ARMS:
-            continue
-        for (c, q), ts in cells.items():
-            Lp.guard({x.row.family for x in ts}, "side" if kind == "side" else "score")
-            rs, h = [x.row for x in ts], data.store.get([x.mask for x in ts])
-            s = Me.score_layers(model, h, [r.word for r in rs], [r.sense for r in rs])
-            into = out["side" if kind == "side" else "main"]
-            for k in {"sense": Pr.KEEP, "side": SHOWN}.get(kind, ("word",)):
-                into[f"{kind}|{c}|{q}|{k}"] = s[k]
-            if (kind, c) == ("sense", "C2"):
-                into[f"{kind}|{c}|{q}|admissible"] = Me.set_credit(model, h, [r.admissible for r in rs])
     rec["seconds"] = round(time.time() - t0, 1)
-    return rec, out["main"], out["side"]
+    return rec, model.params
+
+
+def names_of(plan, f, side=False):
+    """{array: (kind, condition, rate, score)}: exactly what one fit must be scored on."""
+    out = {}
+    if side and f.arm not in Lp.MAIN_ARMS:
+        return out
+    for kind, cells in plan.score.items():
+        if (kind == "side") != side:
+            continue
+        for c, q in cells:
+            ks = {"sense": Pr.KEEP, "side": SHOWN}.get(kind, ("word",))
+            for k in ks + (("admissible",) if (kind, c) == ("sense", "C2") else ()):
+                out[f"{kind}|{c}|{q}|{k}"] = kind, c, q, k
+    return out
+
+
+def score(data, f, params):
+    """-> (main scores, side scores) of one trained fit."""
+    model, out = lens(data, f), ({}, {})
+    if set(params) != set(model.params) or any(params[k].shape != v.shape for k, v in model.params.items()):
+        raise ValueError(f"{f.name}: these are not this fit's parameters")
+    model.params = params
+    for side in (False, True):
+        want, seen = names_of(data.plan, f, side), {}
+        for name, (kind, c, q, k) in want.items():
+            if (kind, c, q) not in seen:
+                ts = data.plan.score[kind][c, q]
+                Lp.guard({x.row.family for x in ts}, "side" if side else "score")
+                rs, h = [x.row for x in ts], data.store.get([x.mask for x in ts])
+                seen[kind, c, q] = Me.score_layers(model, h, [r.word for r in rs], [r.sense for r in rs])
+                if (kind, c) == ("sense", "C2"):
+                    seen[kind, c, q]["admissible"] = Me.set_credit(model, h, [r.admissible for r in rs])
+            out[side][name] = seen[kind, c, q][k]
+    return out
+
+
+def check_scores(data, f, arrays, side=False):
+    """Every planned array, no other, each of its full shape, and finite where a score is due."""
+    want = names_of(data.plan, f, side)
+    if set(arrays) != set(want):
+        raise ValueError(f"{f.name}: {len(set(want) - set(arrays))} planned arrays are missing, {len(set(arrays) - set(want))} are not planned")
+    for name, (kind, c, q, k) in want.items():
+        ts = data.plan.score[kind][c, q]
+        if arrays[name].shape != (data.store.H.shape[1], len(ts)):
+            raise ValueError(f"{f.name} {name}: scores of shape {arrays[name].shape} for {len(ts)} tests")
+        due = np.array([k != "admissible" or x.row.admissible is not None for x in ts])
+        if k != "margin_norm" and not np.array_equal(np.isfinite(arrays[name]), np.broadcast_to(due, arrays[name].shape)):
+            raise ValueError(f"{f.name} {name}: a score is missing or was not planned")
+    return arrays
 
 
 def keep(at, stamp, make):
@@ -147,21 +191,43 @@ def keep(at, stamp, make):
     return meta["record"], arrays
 
 
-def run_fits(data, work, stamp, *, fits=None, log=print):
-    """-> ({fit: (record, main scores)}, {fit: side scores}). Each fit is written once, its
-    side scores first and in a file of their own, so a finished fit always has both."""
-    work = Path(work)
+def train_all(data, work, stamp, *, fits=None, log=print):
+    """-> {fit: (record, parameters)}. One file per trained fit, and no score in it."""
+    work, out = Path(work), {}
     work.mkdir(parents=True, exist_ok=True)
-    main, side = {}, {}
     for f in fits or Lp.fits():
-        a, b = work / f"{f.name}.npz", work / f"{f.name}.side.npz"
-        if not a.exists():
-            rec, x, y = fit(data, f)
-            b.unlink(missing_ok=True)        # left by a stop between the two files
-            keep(b, stamp, lambda: ({}, y))
-            keep(a, stamp, lambda: (rec, x))
+        at = work / f"{f.name}.fit.npz"
+        new = not at.exists()
+        rec, _ = out[f.name] = keep(at, stamp, lambda: train(data, f))  # noqa: B023
+        if new:
             log(f"{f.name}: best epoch {rec['best_epoch']} of {rec['last_epoch']}, {rec['seconds']} s")
-        main[f.name], side[f.name] = keep(a, stamp, None), keep(b, stamp, None)[1]
+    return out
+
+
+def gate(recs):
+    """True if test sentences may be scored: every planned fit is trained, and H1's six settled."""
+    if set(recs) != {f.name for f in Lp.fits()}:
+        raise ValueError("not every planned fit is there, or there is another one")
+    return all(recs[f.name]["settled"] for f in Lp.fits() if f.arm in Lp.MAIN_ARMS)
+
+
+def score_all(data, work, stamp, trained):
+    """-> ({fit: main scores}, {fit: side scores}) of the settled fits, only behind the gate."""
+    if not gate({n: rec for n, (rec, _) in trained.items()}):
+        raise ValueError("a fit of H1 did not settle: no test sentence is scored")
+    main, side = {}, {}
+    for f in Lp.fits():
+        rec, params = trained[f.name]
+        if not rec["settled"]:
+            continue
+        a, b = (Path(work) / f"{f.name}.{n}.npz" for n in ("main", "side"))
+        mark, made = Pl.sha([stamp, Pr.digest_arrays(params)]), []
+
+        def one(i):
+            made[:] = made or [score(data, f, params)]  # noqa: B023
+            return {}, made[0][i]  # noqa: B023
+        main[f.name] = check_scores(data, f, keep(a, mark, lambda: one(0))[1])
+        side[f.name] = check_scores(data, f, keep(b, mark, lambda: one(1))[1], side=True)
     return main, side
 
 
@@ -290,57 +356,65 @@ def raw_centroids(data):
     return out
 
 
-def secondary(data, got, arrays, draws):
+def secondary(data, recs, arrays, draws):
+    """One entry per hypothesis. A test whose fits did not all settle is not computed."""
     plan, h1, s0 = data.plan, data.h1, Lp.SEEDS[0]
-    ok = lambda *arms: all(got[f.name][0]["settled"] for f in Lp.fits() if f.arm in arms)  # noqa: E731
     H = lambda arm, k, seeds=None: halves(h1, cells_of(h1, plan, arrays, arm, k, seeds))  # noqa: E731
-    out = {}
 
-    sense = H("mixed", "sense")["intact"]
-    mean = sense.mean(0)
-    late = bound(over(sense, range(7, 13)) - over(sense, range(1, 7)), draws)
-    out["H2"] = {"later_minus_earlier_layers": late, "by_layer": np.round(mean, 5).tolist(),
-                 "last_layer_is_not_the_best": bool(mean[-1] < mean[:-1].max()),
-                 "holds": bool(late["ci95"][0] > 0 and mean[-1] < mean[:-1].max())}
+    def h2():
+        sense = H("mixed", "sense")["intact"]
+        mean = sense.mean(0)
+        late = bound(over(sense, range(7, 13)) - over(sense, range(1, 7)), draws)
+        last = bool(mean[-1] < mean[:-1].max())
+        return {"later_minus_earlier_layers": late, "by_layer": np.round(mean, 5).tolist(), "last_layer_is_not_the_best": last,
+                "holds": late["ci95"][0] > 0 and last}
 
-    word = H("mixed", "word")["intact"].mean(0)
-    out["H3"] = {"by_layer": np.round(word, 5).tolist(), "lowest": round(float(word.min()), 5),
-                 "largest_fall": round(float(max(0.0, -np.diff(word).min())), 5),
-                 "holds": bool(word.min() >= Lp.WORD_FLOOR and np.diff(word).min() >= -Lp.WORD_DROP)}
+    def h3():
+        word = H("mixed", "word")["intact"].mean(0)
+        return {"by_layer": np.round(word, 5).tolist(), "lowest": round(float(word.min()), 5),
+                "largest_fall": round(float(max(0.0, -np.diff(word).min())), 5),
+                "holds": bool(word.min() >= Lp.WORD_FLOOR and np.diff(word).min() >= -Lp.WORD_DROP)}
 
-    base, better = H("mixed", "joint", [s0]), {}
-    for a in ("free_shared", "free_per_layer"):
-        F = H(a, "joint")
-        for h in base:
-            b = band(F[h] - base[h], Lp.LAYERS, draws)
-            better[f"{a}/{h}"] = dict(b, layers_clearly_better=sum(x > 0 for x in b["low"]))
-    out["H4"] = {"free_minus_halfway": better, "holds": all(v["layers_clearly_better"] < 7 for v in better.values()),
-                 "params": {a: got[Lp.Fit(a, s0).name][0]["params"] for a in ("mixed", "free_shared", "free_per_layer")}}
+    def h4():
+        base, better = H("mixed", "joint", [s0]), {}
+        for a in ("free_shared", "free_per_layer"):
+            F = H(a, "joint")
+            for h in base:
+                b = band(F[h] - base[h], Lp.LAYERS, draws)
+                better[f"{a}/{h}"] = dict(b, layers_clearly_better=sum(x > 0 for x in b["low"]))
+        return {"free_minus_halfway": better, "holds": all(v["layers_clearly_better"] < 7 for v in better.values()),
+                "params": {a: recs[Lp.Fit(a, s0).name]["params"] for a in ("mixed", "free_shared", "free_per_layer")}}
 
-    past = {a: [v[2] >= 0 for v in got[Lp.Fit(a, s0).name][0]["angle_alpha_past_anchor_deg"].values()]
-            for a in ("rotation", "rotation_no_word_loss")}
-    d = bound(over(H("rotation", "word")["intact"] - H("rotation_no_word_loss", "word")["intact"], Lp.LAYERS), draws)
-    share = {a: round(sum(v) / len(v), 5) for a, v in past.items()}
-    out["H5"] = {"share_of_entries_at_or_past_the_anchor": share, "entries": len(past["rotation"]), "word_identity_with_minus_without": d,
-                 "holds": bool(share["rotation"] < 0.5 < share["rotation_no_word_loss"] and d["ci95"][0] > 0)}
+    def h5():
+        past = {a: [v[2] >= 0 for v in recs[Lp.Fit(a, s0).name]["angle_alpha_past_anchor_deg"].values()]
+                for a in ("rotation", "rotation_no_word_loss")}
+        d = bound(over(H("rotation", "word")["intact"] - H("rotation_no_word_loss", "word")["intact"], Lp.LAYERS), draws)
+        share = {a: round(sum(v) / len(v), 5) for a, v in past.items()}
+        return {"share_of_entries_at_or_past_the_anchor": share, "entries": len(past["rotation"]), "word_identity_with_minus_without": d,
+                "holds": share["rotation"] < 0.5 < share["rotation_no_word_loss"] and d["ci95"][0] > 0}
+
+    def h7():
+        out = {}
+        for kind in ("differing", "C6"):
+            E = {a: excess(plan, arrays, a, s0, kind) for a in ("uniform", "mixed")}
+            out[kind] = {"uniform_minus_mixed": bound(over(E["uniform"] - E["mixed"], Lp.LAYERS), draws),
+                         **{a: np.round(v.mean(0), 5).tolist() for a, v in E.items()}}
+        return dict(out, holds=out["differing"]["uniform_minus_mixed"]["ci95"][1] < 0)
+
+    def projection():
+        raw, mine = halves(h1, raw_centroids(data)), H("mixed", "sense")
+        dif = {h: bound(over(mine[h] - raw[h], Lp.LAYERS), draws) for h in raw}
+        return {"projection_minus_raw_states": dif, "holds": all(v["ci95"][0] > 0 for v in dif.values()),
+                "raw_states_by_layer": {h: np.round(v.mean(0), 5).tolist() for h, v in raw.items()},
+                "projection_by_layer": {h: np.round(v.mean(0), 5).tolist() for h, v in mine.items()}}
+
+    out = {"exploratory": Lp.RULES["secondary"]}
+    for name, make, arms in (("H2", h2, ["mixed"]), ("H3", h3, ["mixed"]), ("H4", h4, ["mixed", "free_shared", "free_per_layer"]),
+                             ("H5", h5, ["rotation", "rotation_no_word_loss"]), ("H7", h7, ["mixed", "uniform"]),
+                             ("projection", projection, ["mixed"])):
+        ok = all(recs[f.name]["settled"] for f in Lp.fits() if f.arm in arms)
+        out[name] = make() if ok else {"holds": None, "why": "a fit did not settle, so this is not decided"}
     out["H6"] = {"holds": None, "why": Lp.RULES["H6"]}
-
-    h7 = {}
-    for kind in ("differing", "C6"):
-        E = {a: excess(plan, arrays, a, s0, kind) for a in ("uniform", "mixed")}
-        h7[kind] = {"uniform_minus_mixed": bound(over(E["uniform"] - E["mixed"], Lp.LAYERS), draws),
-                    **{a: np.round(v.mean(0), 5).tolist() for a, v in E.items()}}
-    out["H7"] = {**h7, "holds": bool(h7["differing"]["uniform_minus_mixed"]["ci95"][1] < 0)}
-
-    raw, mine = halves(h1, raw_centroids(data)), H("mixed", "sense")
-    dif = {h: bound(over(mine[h] - raw[h], Lp.LAYERS), draws) for h in raw}
-    out["projection"] = {"projection_minus_raw_states": dif, "holds": all(v["ci95"][0] > 0 for v in dif.values()),
-                         "raw_states_by_layer": {h: np.round(v.mean(0), 5).tolist() for h, v in raw.items()},
-                         "projection_by_layer": {h: np.round(v.mean(0), 5).tolist() for h, v in mine.items()}}
-    for name, arms in (("H2", ["mixed"]), ("H3", ["mixed"]), ("H4", ["mixed", "free_shared", "free_per_layer"]),
-                       ("H5", ["rotation", "rotation_no_word_loss"]), ("H7", ["mixed", "uniform"]), ("projection", ["mixed"])):
-        if not ok(*arms):
-            out[name].update(holds=None, why="a fit did not settle, so this is not decided")
     return out
 
 
@@ -351,7 +425,7 @@ def exact_halves(plan, arrays):
     """Sense given the word where the two sentences look the same: exactly one half in
     every family, in every fit. Refuse the run otherwise."""
     n = 0
-    for f in Lp.fits():
+    for f in [f for f in Lp.fits() if f.name in arrays]:
         for c in ("C1", "C2", "C6", "differing"):
             ts = plan.score["sense"][c, None]
             _, F = Pr.by_family(plan, scores(plan, arrays, f.arm, c, None, "sense", seeds=[f.seed]), ts)
@@ -380,7 +454,7 @@ def position_only(data):
 
 def tables(data, arrays, draws, mlm):
     plan, cells, words = data.plan, {}, {}
-    for arm in Lp.ARMS:
+    for arm in [a for a in Lp.ARMS if all(Lp.Fit(a, s).name in arrays for s in seeds_of(a))]:
         for (c, q), ts in plan.score["sense"].items():
             for tag, only in ((("", lambda x: True),) if c in ("C1", "C2", "C6", "differing")
                               else (("clue left", lambda x: x.mask.clue_visible), ("no marked clue", lambda x: not x.mask.clue_visible))):
@@ -422,36 +496,38 @@ def tables(data, arrays, draws, mlm):
     return out
 
 
-def report(data, got, *, draws=10000, mlm=None):
-    """The main file. If a fit of H1 did not settle, it holds no test score at all."""
-    names = [f.name for f in Lp.fits()]
-    if set(got) != set(names):
-        raise ValueError("not every planned fit is there, or there is another one")
-    late = [n for n in names if not got[n][0]["settled"]]
-    out = {"fits": {n: got[n][0] for n in names}, "not_settled": late, "rules": Lp.RULES}
-    if any(f.name in late for f in Lp.fits() if f.arm in Lp.MAIN_ARMS):
-        out["H1"] = {"decided": False, "reading": Lp.RULES["H1 not decided"]}
-        return out
-    arrays = {n: got[n][1] for n in names}
-    out["exact_halves_checked"] = exact_halves(data.plan, arrays)
-    out["H1"] = dict(primary(data, arrays, draws), decided=True)
-    out["secondary"] = secondary(data, got, arrays, draws)
-    out["descriptive"] = tables(data, arrays, min(draws, 2000), mlm)
+def report(data, recs, arrays, *, draws=10000, mlm=None):
+    """The main file. Behind the gate only, and from complete scores. mlm: a function, so
+    that BERT's own head isn't asked about a test sentence before that either."""
+    if not gate(recs):
+        raise ValueError("a fit of H1 did not settle: there is no score to report")
+    if set(arrays) != {n for n, rec in recs.items() if rec["settled"]}:
+        raise ValueError("scores are due for exactly the settled fits")
+    for f in Lp.fits():
+        if f.name in arrays:
+            check_scores(data, f, arrays[f.name])
+    out = {"exact_halves_checked": exact_halves(data.plan, arrays), "H1": dict(primary(data, arrays, draws), decided=True)}
+    out["secondary"] = secondary(data, recs, arrays, draws)
+    out["descriptive"] = tables(data, arrays, min(draws, 2000), None if mlm is None else mlm())
     return out
 
 
 # --- the side look ------------------------------------------------------------------
 
 
-def side_report(data, got, side):
+def side_report(data, recs, main, side):
     """Counts only, for the awkward families and the main families of the same words. hits
     are per layer, 0 to 12, averaged over the three seeds, out of `tests`."""
     plan = data.plan
-    if any(not got[f.name][0]["settled"] for f in Lp.fits() if f.arm in Lp.MAIN_ARMS):
-        return {"what": Lp.RULES["side"], "reading": Lp.RULES["H1 not decided"]}
+    if not gate(recs):
+        raise ValueError("a fit of H1 did not settle: there is no score to report")
+    for f in Lp.fits():
+        if f.arm in Lp.MAIN_ARMS:
+            check_scores(data, f, main[f.name])
+            check_scores(data, f, side[f.name], side=True)
     flagged = json.loads(Lp.S.OUT.read_text())["awkward_sentences"]
     words = sorted({f.split("/")[0] for f in flagged})
-    arrays = {"sense": {n: v[1] for n, v in got.items()}, "side": side}
+    arrays = {"sense": main, "side": side}
     rows, total = [], {}
     for arm in Lp.MAIN_ARMS:
         for c, q in Lp.SIDE_CELLS:
@@ -479,14 +555,25 @@ def side_report(data, got, side):
 # --- the run ------------------------------------------------------------------------
 
 
-def facts(who, man, h1, dic, settings, gate=None, head=None):
+def commit(play):
+    """The commit that runs, refused for the real run unless the tree is clean."""
+    git = lambda *a: subprocess.run(["git", "-C", str(HERE), *a], capture_output=True, text=True)  # noqa: E731
+    at, dirty = git("rev-parse", "HEAD"), git("status", "--porcelain")
+    if play:
+        return None
+    if at.returncode or dirty.returncode or dirty.stdout.strip():
+        raise ValueError("the real run needs a clean checkout of one commit: put states, work and receipt outside it")
+    return at.stdout.strip()
+
+
+def facts(who, man, h1, dic, settings, tau=None, head=None, at=None):
     """Everything that a number of this run depends on, apart from the states."""
     return json.loads(json.dumps({
-        "format": "layerwise_locked_receipt/1", "delta": Lp.DELTA, "model": who, "mlm_head_sha256": head,
+        "format": "layerwise_locked_receipt/1", "delta": Lp.DELTA, "commit": at, "model": who, "mlm_head_sha256": head,
         "set_sha256": Lp.SET_SHA, "plan_sha256": Lp.PLAN_SHA, "h1_file_sha256": Lp.H1_FILE_SHA, "h1_sha256": h1["sha256"],
         "manifest_sha256": man["sha256"],
         "dictionary": {"entries_sha256": Pl.sha([e.eid for e in dic.entries]), "entries": len(dic), "vectors_sha256": X.sha(dic.U),
-                       "halfway_sha256": X.sha(dic.halfway), "temperature_rule": gate},
+                       "halfway_sha256": X.sha(dic.halfway), "temperature_rule": tau},
         "settings": settings, "code_sha256": {n: hashlib.sha256((HERE / n).read_bytes()).hexdigest() for n in CODE},
         "libraries": Pr.libraries()}))
 
@@ -506,10 +593,10 @@ def main(argv=None):
     ap.add_argument("--start", action="store_true", help="write the receipt and stop. No states may exist yet")
     ap.add_argument("--receipt", help="the receipt that --start wrote; a rehearsal keeps its own in the work folder")
     ap.add_argument("--states", help="where the exported states are kept; reused if already there")
-    ap.add_argument("--work", help="two files per finished fit")
+    ap.add_argument("--work", help="one file per trained fit; two more per scored one, after the gate")
     ap.add_argument("--limit", type=int, help="fewer epochs, in a rehearsal only")
     ap.add_argument("--export-only", action="store_true")
-    ap.add_argument("--shard", help="i/n: run every n-th fit from the i-th (0-based) and stop, without a report")
+    ap.add_argument("--shard", help="i/n: train every n-th fit from the i-th (0-based) and stop. It scores nothing")
     ap.add_argument("--out", help="the main report, a new file")
     ap.add_argument("--side-out", help="the side look, a new file")
     a = ap.parse_args(argv)
@@ -531,11 +618,16 @@ def main(argv=None):
         ap.error("the receipt comes first, once: a receipt or states are already there")
     if not a.start and not play and not at.exists():
         ap.error("no receipt: start the run with --start")
+    if a.work:                                              # every command, in the order it was given
+        Path(a.work).mkdir(parents=True, exist_ok=True)
+        with open(Path(a.work) / "commands.txt", "a") as f:
+            f.write(" ".join(["locked_run.py", *(sys.argv[1:] if argv is None else argv)]) + "\n")
 
+    here = commit(play)
     settings = {"limit": Lp.LIMIT, "patience": Lp.PATIENCE, "lr": Lp.LR, "tau": Lp.TAU}
     if play:
         settings.update(limit=a.limit or 60, patience=15)
-    gate = head = model = None
+    tau = head = model = None
     if a.made_up:
         plan, man, h1 = Lp.locked()
         H, dic = Pr.made_up(plan, man, n_layers=Lp.N_LAYERS)
@@ -556,9 +648,9 @@ def main(argv=None):
         plan, man, h1 = Lp.locked(tok)
         E = model.get_input_embeddings().weight.detach().float().cpu().numpy()
         dic = Pr.build_dictionary(plan, lambda w: E[tok.convert_tokens_to_ids(w)])
-        gate = None if a.tiny else Pr.gate_tau(dic)
+        tau = None if a.tiny else Pr.gate_tau(dic)
         head = Pl.sha({k: X.sha(v.detach().float().cpu().numpy()) for k, v in sorted(model.cls.state_dict().items())})
-    now = facts(who, man, h1, dic, settings, gate, head)
+    now = facts(who, man, h1, dic, settings, tau, head, here)
     if a.start or (play and not at.exists()):
         try:
             Pr.write_receipt(at, now)
@@ -591,17 +683,28 @@ def main(argv=None):
     stamp = Pl.sha([receipt, X.sha(H)])
     if a.shard:
         i, n = map(int, a.shard.split("/"))
-        run_fits(data, a.work, stamp, fits=Lp.fits()[i::n], log=say)
+        train_all(data, a.work, stamp, fits=Lp.fits()[i::n], log=say)
         return 0
-    got, side = run_fits(data, a.work, stamp, log=say)
-    top = {"rehearsal": play, "receipt": now, "receipt_sha256": receipt, "H_sha256": X.sha(H),
+    trained = train_all(data, a.work, stamp, log=say)
+    recs = {n: rec for n, (rec, _) in trained.items()}
+    top = {"rehearsal": play, "receipt": now, "receipt_sha256": receipt, "H_sha256": X.sha(H), "rules": Lp.RULES, "fits": recs,
+           "not_settled": [n for n in recs if not recs[n]["settled"]],
+           "commands": (Path(a.work) / "commands.txt").read_text().splitlines(),
            "states": dict(same, layer0_max_relative_deviation=came.get("layer0_max_relative_deviation"))}
-    mlm = None if model is None else Rp.bert_mlm(data, model, tok.convert_tokens_to_ids)
-    main_ = dict(top, format="layerwise_locked_run/1", **report(data, got, draws=1000 if play else 10000, mlm=mlm))
-    side_ = {"format": "layerwise_locked_side/1", "exploratory": True, "rehearsal": play, "receipt_sha256": receipt, **side_report(data, got, side)}
-    write_new(a.out, main_)
-    write_new(a.side_out, side_)
-    say(json.dumps({k: main_["H1"].get(k) for k in ("decided", "supported", "intact", "partial", "reading")}, indent=1))
+    apart = {"format": "layerwise_locked_side/1", "exploratory": True, "rehearsal": play, "receipt_sha256": receipt}
+    if gate(recs):
+        scores_, side = score_all(data, a.work, stamp, trained)
+        mlm = None if model is None else lambda: Rp.bert_mlm(data, model, tok.convert_tokens_to_ids)  # noqa: E731
+        top.update(report(data, recs, scores_, draws=1000 if play else 10000, mlm=mlm))
+        apart.update(side_report(data, recs, scores_, side))
+    else:
+        if list(Path(a.work).glob("*.main.npz")) + list(Path(a.work).glob("*.side.npz")):
+            raise ValueError("score files without a passed gate")
+        top["H1"] = {"decided": False, "reading": Lp.RULES["H1 not decided"]}
+        apart["reading"] = Lp.RULES["H1 not decided"]
+    write_new(a.out, dict(top, format="layerwise_locked_run/1"))
+    write_new(a.side_out, apart)
+    say(json.dumps({k: top["H1"].get(k) for k in ("decided", "supported", "intact", "partial", "reading")}, indent=1))
     return 0
 
 

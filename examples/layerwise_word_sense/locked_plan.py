@@ -44,7 +44,7 @@ import words as W  # noqa: E402
 PLAN = HERE / "results" / "locked_run_plan_v1.json"
 H1 = HERE / "results" / "locked_h1_manifest_v1.json"
 SET_SHA = "f226b394a916c73782637d5b15c4cf7e2a491ebc372d99bd354d5987feecbe37"
-PLAN_SHA = "520c5c113cc4406a7da0a3b13fa2735f1de411d0b389a4bdca79fabc374995db"
+PLAN_SHA = "21d9c233d53e71f384f1a5e0fc7ac55f5f82403b0f915f5838431902d38e8d98"
 H1_FILE_SHA = "5e708787ae9425d1c3f57c5795496fc1fb130c65d5b3fe1f4f07aaf9c0e95feb"
 
 DELTA = 0.05                 # John, 2026-12-25, before any development score existed
@@ -76,14 +76,17 @@ RULES = {
           "within a sentence, then masks, sentences, C3 to C5 with equal weight, families with equal weight. Mixed minus intact, "
           "paired by family, 10,000 bootstrap draws. Supported only if the lower 95% bound is above -delta on whole sentences AND "
           "above 0 on partly masked ones with a marked clue left. A bound that differs from its limit only by rounding doesn't exceed it. A miss is no evidence that there is no smaller effect",
-    "H1 not decided": "If any of its six fits is still improving at the epoch limit, H1 is not decided and no test score is reported",
+    "H1 not decided": "All fits are trained before any test sentence is scored. If any of H1's six is still improving at the epoch limit, "
+                      "the run ends there: H1 is not decided, and no test score of any fit is computed, saved or looked at. That does not allow "
+                      "another attempt with other settings",
     "H2": "Mixed arm, sense given the word, whole sentences, three seeds. Layer 0 is one half by construction, so only this can fail: "
           "the mean of layers 7 to 12 minus the mean of layers 1 to 6 has a lower 95% bound above 0, and the last layer's mean is "
           "below that of some earlier layer",
     "H3": f"Mixed arm, word identity of the sense words, whole sentences, three seeds. The mean is at least {WORD_FLOOR} at every layer, "
           f"0 included, and never falls by more than {WORD_DROP} from one layer to the next",
     "H4": "Seed 0. It fails if, for either free-key dictionary and either half of H1, joint accuracy is above the halfway dictionary's at "
-          "7 or more of layers 1 to 12, by the lower edge of a 95% band over those layers",
+          "7 or more of layers 1 to 12, by the lower edge of a 95% band over those layers. If it holds, the free dictionaries did not meet "
+          "that criterion. It does not say that the dictionaries are equivalent",
     "H5": "Seed 0. With the word loss, fewer than half of the anchored entries are at or past their anchor. Without it, more than half are. "
           "And word identity on whole sentences, mean over layers 1 to 12, is higher with it: lower 95% bound above 0. "
           "The arm without the word loss picks its epoch on the sense loss alone",
@@ -95,7 +98,8 @@ RULES = {
                   "the same training masks with the same expected weights. The projection reads more only if the lower 95% bound of the "
                   "difference, mean over layers 1 to 12, is above 0 in both halves of H1",
     "secondary": "H2 to H7 and the projection are secondary. Each has its own interval and no correction for their number, and none can rescue H1. "
-                 "One whose fits did not settle is not decided. The hypotheses are older than the development run; the exact rules and "
+                 "They are exploratory: one-seed comparisons and unadjusted intervals can't establish that one method is better in general. "
+                 "One whose fits did not settle is not decided, and those fits are not scored. The hypotheses are older than the development run; the exact rules and "
                  "numbers for H2 to H5, H7 and the projection were written after it, and before any test sentence was read by BERT",
     "stops": "Before the receipt: another model, tokenizer, set, plan or H1 manifest than the pinned ones, or a dictionary entry below 0.9 "
              "under the temperature rule. After it: any changed fact, a missing or repeated score, or two answers to one input. A stop is reported "
@@ -155,15 +159,21 @@ def guard(fids, *only):
 
 
 def unread(man, vocab=None):
-    """No excluded sentence among the encoded inputs, by name or by its WordPieces. A
-    masked input matches a sentence if all that it shows is that sentence's, with more
-    than the target left."""
+    """No excluded sentence among the encoded inputs, by name or by its WordPieces. An
+    input matches a sentence if everything it shows is that sentence's. The one exception
+    is an input that shows no context at all, C6: the target alone, at its place, is the
+    same input for every sentence of that length. One visible piece of context is enough
+    to match."""
     guard(man["parts"])
+    if len(man["positions"]) != len(man["sequences"]):
+        raise ValueError("every input needs its target's position")
     out = the_set()[2]
     v = P.vocabulary() if vocab is None else vocab
     by_len = {}
-    for s in man["sequences"]:
-        by_len.setdefault(len(s), []).append(s)
+    for s, p in zip(man["sequences"], man["positions"]):
+        context = any(t != v["[MASK]"] for i, t in enumerate(s) if i not in (0, p, len(s) - 1))
+        if context:
+            by_len.setdefault(len(s), []).append(s)
     by_len = {n: np.array(x) for n, x in by_len.items()}
     for f in T.load():
         if f.fid not in out:
@@ -173,8 +183,7 @@ def unread(man, vocab=None):
             A = by_len.get(len(ids))
             if A is None:
                 continue
-            shown = A != v["[MASK]"]
-            if np.any(np.all((A == ids) | ~shown, axis=1) & (shown.sum(1) > 4)):
+            if np.any(np.all((A == ids) | (A == v["[MASK]"]), axis=1)):
                 raise ValueError(f"{r.rid}: an excluded sentence is among the inputs")
     return man
 
