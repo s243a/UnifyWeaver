@@ -4572,7 +4572,7 @@ stops(X, Y, A, B) :-
 % Between two recursions that passes can resume.
 :- mode(between_sites(+, +, -, -, -)).
 :- ptx_id_inputs(between_sites/5, [1, 2]).
-between_sites(X, Y, N, A, M) :- downhill(Y, N), nbrs(X, L), up_in(Y, L, A), low_path(X, M).
+between_sites(X, Y, N, A, M) :- downhill(Y, N), nbrs(X, L), up_in(Y, L, A), low_path(Y, M).
 """
 CARRIED_CASES = {p: _XYS for p in (
     "nearest_named/3", "level_by_level/3", "scored/4", "overlaps/3", "all_named/5", "tests/5",
@@ -4582,6 +4582,13 @@ CARRIED_CASES = {p: _XYS for p in (
 
 def carried_lower(pred, options=None):
     return R.lower([], pred, PAIR_FACTS, program_text=CARRIED, options=options)
+
+
+def sites_suspended(rp, row):
+    """The sites that a launch leaves to be resumed for the row, over all of them."""
+    n = len(rp.outputs)
+    return {s for _kin, r in raw_steps(rp, row, max_passes=12) for s in (1, 2)
+            if r[0][n + rp.state_out.index(f"s{s}_phase_out")] == 1}
 
 
 @unittest.skipUnless(HAVE_SWIPL, "needs swipl")
@@ -4670,6 +4677,8 @@ class RecursiveListTest(PairCase):
                                 ({"passes": 5, "in_kernel": True}, None)):
             rp = R.RowPredicate(carried_lower("between_sites/5", options))
             self.assertEqual(results(rp.run_cpu(rows, passes=passes)), one)
+            if passes:
+                self.assertEqual(sites_suspended(rp, [1, 4]), {1, 2})
             sites = {s["predicate"]: s for s in rp.export["loop"]["sites"]}
             self.assertEqual({p: s["resumed"] for p, s in sites.items()},
                              {"downhill/2": True, "up_in/3": False, "low_path/2": True})

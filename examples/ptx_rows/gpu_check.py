@@ -167,7 +167,8 @@ Checks, each printed as PASS / FAIL:
     way: one answer, yes or no and every answer, lists built at each level as
     well, past the bound, errors at a deep level, a list output that is
     handed on, and between two recursions that passes resume; junk in the
-    slots with no fact.
+    slots with no fact. The device's own state goes from pass to pass, in
+    buffers that are poisoned and used again for other rows.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -1445,6 +1446,50 @@ def main() -> int:
                 _s, got = raw_check(f"{pred} {opts} {col}", op, [[4], [2]])
                 assert [g[1] for g in got] == [R.ROW_CHECK_FAILED, R.ROW_FAIL], got
 
+    def chained(op, batches):
+        # Host passes by hand ([dot] on #4653): each launch takes the state
+        # that the device wrote in the one before, for the rows it left to be
+        # resumed, and is held against the simulator's own chain. One set of
+        # buffers for every launch, poisoned before each batch. Returns the
+        # rows of each launch, by batch, and the sites each row suspended at.
+        rp = op.rp
+        n, ns, rows_max = len(rp.outputs), len(rp.state_out), max(map(len, batches))
+        out = torch.empty((rows_max, len(rp.kernel_outputs)), device=dev)
+        status = torch.empty((rows_max,), dtype=torch.int32, device=dev)
+        viol = torch.empty((rows_max,), dtype=torch.int32, device=dev)
+        badv = torch.empty((rows_max,), dtype=torch.float64, device=dev)
+        phases = [n + rp.state_out.index(f"s{s}_phase_out") for s in (1, 2)]
+        sizes, suspended = [], {}
+        for rows in batches:
+            for buf, junk in ((out, float("nan")), (status, -7), (viol, -7), (badv, float("nan"))):
+                buf.fill_(junk)
+            want = [T.raw_steps(rp, r, max_passes=12) for r in rows]
+            live, x = list(range(len(rows))), torch.tensor(rows, dtype=torch.float32, device=dev)
+            state = torch.zeros((len(rows), ns), device=dev)
+            sizes.append([])
+            for k in range(12):
+                m = len(live)
+                sizes[-1].append(m)
+                kin = torch.cat([x, state], dim=1).contiguous()
+                op._kernel(kin.device).launch(kin, out[:m], status[:m], viol[:m], badv[:m],
+                                              op._tables_on(kin.device), m,
+                                              torch.cuda.current_stream(kin.device).cuda_stream)
+                torch.cuda.synchronize()
+                got = list(zip(kin.cpu().tolist(), out[:m].cpu().tolist(), status[:m].cpu().tolist(),
+                               [v & 0xFFFFFFFF for v in viol[:m].cpu().tolist()], badv[:m].cpu().tolist()))
+                for i, (g_kin, *g) in zip(live, got):
+                    w_kin, w = want[i][k]
+                    assert g_kin == w_kin and tuple(g) == tuple(w), (rows[i], k, g_kin, w_kin, g, w)
+                    suspended.setdefault(tuple(rows[i]), set()).update(
+                        s for s, at in enumerate(phases, 1) if g[0][at] == 1)
+                again = [j for j, (_k, o, st, *_r) in enumerate(got) if st == R.ROW_INCOMPLETE and o[-1] == 1]
+                assert [live[j] for j in again] == [i for i in live if len(want[i]) > k + 1], (k, again)
+                if not again:
+                    break
+                live, at = [live[j] for j in again], torch.tensor(again, device=dev)
+                x, state = x[at], out[at, n:n + ns]             # copies, from the device's buffers
+        return sizes, suspended
+
     @check("a list handed on by a recursion (note §10.13)")
     def _32():
         kinds = set()
@@ -1472,6 +1517,12 @@ def main() -> int:
                     op.rp.host_tables, n = T.poison(op.rp, export, False)
                     _s, got = raw_check(f"{pred} {opts} poisoned", op, rows)
                     assert n > 0 and got == clean, (pred, opts)
+        for opts in loops[:2]:
+            op = R.RowPredicateOp(T.carried_lower("between_sites/5", opts))
+            rows = [r for r in T.CARRIED_CASES["between_sites/5"] if not op.rp.input_bad(r)]
+            sizes, suspended = chained(op, [rows, rows[::-1][:20], [[1, 4], [2, 2], [4, 4]]])
+            assert [s[0] for s in sizes] == [36, 20, 3], sizes
+            assert all(len(s) >= 3 for s in sizes) and suspended[(1, 4)] == {1, 2}, (opts, sizes)
         assert {("ok", False), ("ok", True), ("fail", False), ("incomplete", False),
                 ("check_failed", False)} <= kinds, kinds
 
