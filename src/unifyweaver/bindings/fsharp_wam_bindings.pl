@@ -206,6 +206,9 @@ type ChoicePoint =
       CpB0Stack  : int list
       // The goals of catch/3 that were running (WsCatchers).
       CpCatchers : CatcherFrame list
+      // On the choice point of an if-then-else: how many choice points a
+      // `cut Yn` keeps, by the number of Yn (GetLevel, CutLevel).
+      CpLevels   : (int * int) list
       CpAggFrame : AggFrame option
       CpBuiltin  : BuiltinState option }").
 
@@ -438,6 +441,8 @@ type Instruction =
     // Builtins
     | BuiltinCall    of name: string * arity: int
     | CutIte
+    | GetLevel       of reg: int
+    | CutLevel       of reg: int
     // Aggregation
     | BeginAggregate of aggType: string * valReg: int * resReg: int
     | EndAggregate   of valReg: int

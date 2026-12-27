@@ -208,11 +208,17 @@ wam_fsharp_predicate_wamcode(PI, WamCode) :-
     %% "WAM target: no clauses for user:foo/2" for library
     %% predicates.
     (   PI = user:Pred/Arity
-    ->  wam_target:compile_predicate_to_wam(Pred/Arity, [called_aggregates([]), put_structure_dyn(true)], WamCode)
-    ;   PI = _Module:_Pred/_Arity
-    ->  wam_target:compile_predicate_to_wam(PI, [called_aggregates([]), put_structure_dyn(true)], WamCode)
-    ;   wam_target:compile_predicate_to_wam(PI, [called_aggregates([]), put_structure_dyn(true)], WamCode)
-    ).
+    ->  PI1 = Pred/Arity
+    ;   PI1 = PI
+    ),
+    fsharp_wam_options(Options),
+    wam_target:compile_predicate_to_wam(PI1, Options, WamCode).
+
+%% fsharp_wam_options(-Options)
+%  What the shared WAM compiler is asked for. ite_use_y_level: an if-then-else,
+%  a \+ and a cut in a condition commit with get_level Yn / cut Yn, to the choice
+%  points there were before, and not with cut_ite, which takes one off.
+fsharp_wam_options([ite_use_y_level(true), called_aggregates([]), put_structure_dyn(true)]).
 
 % ============================================================================
 % FFI-owned fact detection (Phase D: skip WAM-compilation for pure FFI facts)
@@ -1212,6 +1218,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpCutBar   = s.WsCutBar
                    CpB0Stack  = s.WsB0Stack
                    CpCatchers = s.WsCatchers
+                   CpLevels   = []
                    CpAggFrame = None
                    CpBuiltin  = None }
         Some { s with WsPC = s.WsPC + 1; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
@@ -1227,6 +1234,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpCutBar   = s.WsCutBar
                    CpB0Stack  = s.WsB0Stack
                    CpCatchers = s.WsCatchers
+                   CpLevels   = []
                    CpAggFrame = None
                    CpBuiltin  = None }
         Some { s with WsPC = s.WsPC + 1; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
@@ -1271,6 +1279,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpCutBar   = s.WsCutBar
                    CpB0Stack  = s.WsB0Stack
                    CpCatchers = s.WsCatchers
+                   CpLevels   = []
                    CpAggFrame = None
                    CpBuiltin  = None }
         Some { s with WsPC = targetPC
@@ -1289,6 +1298,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpCutBar   = s.WsCutBar
                    CpB0Stack  = s.WsB0Stack
                    CpCatchers = s.WsCatchers
+                   CpLevels   = []
                    CpAggFrame = None
                    CpBuiltin  = None }
         Some { s with WsPC = targetPC
@@ -1384,6 +1394,47 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                  WsPC    = s.WsPC + 1
                  WsCPs   = List.skip drop s.WsCPs
                  WsCPsLen= s.WsCutBar }
+
+    // get_level Yn / cut Yn: the commit of an if-then-else, of \\+ and of a
+    // cut in a condition.  The level is the number of choice points to keep.
+    // It is not in register Yn, which in a clause without an environment would
+    // be the caller''s, but on the choice point of the if-then-else.  Directly
+    // before a try_me_else that is the one which the try_me_else pushes.
+    // Elsewhere it is the level of a cut in the condition: the choice point of
+    // this clause''s if-then-else is on top, with the level from its opening.
+    | GetLevel reg ->
+        let nextPC = s.WsPC + 1
+        if nextPC < 0 || nextPC >= ctx.WcCode.Length then
+            failwithf "get_level %d: no instruction after it" reg
+        let tag cp = { cp with CpLevels = (reg, s.WsCPsLen) :: cp.CpLevels }
+        match ctx.WcCode.[nextPC], s.WsCPs with
+        | (TryMeElse _ | TryMeElsePc _ as opening), _ ->
+            step ctx { s with WsPC = nextPC } opening
+            |> Option.map (fun p -> { p with WsCPs = tag p.WsCPs.Head :: p.WsCPs.Tail })
+        | _, cp :: rest when s.WsCPsLen > s.WsCutBar && not cp.CpLevels.IsEmpty
+                             && cp.CpAggFrame.IsNone && cp.CpBuiltin.IsNone ->
+            Some { s with WsPC = nextPC; WsCPs = tag cp :: rest }
+        | _ -> failwithf "get_level %d: not in the condition of an if-then-else" reg
+
+    // The innermost level of that name among the choice points of this clause,
+    // which are those above its cut barrier.  Never a caller''s: a cut without a
+    // level of its own stops with an error.  A call that has returned left none
+    // with a level, because an if-then-else takes its choice point off when it
+    // goes on.
+    | CutLevel reg ->
+        let rec find depth cps =
+            match cps with
+            | cp :: rest when depth > s.WsCutBar ->
+                match cp.CpLevels |> List.tryFind (fun (r, _) -> r = reg) with
+                | Some (_, keep) -> depth, keep, (if keep = depth then cps else rest)
+                | None -> find (depth - 1) rest
+            | _ -> failwithf "cut %d: no choice point of this clause has its level" reg
+        let depth, keep, kept = find s.WsCPsLen s.WsCPs
+        // The commit takes the if-then-else''s own choice point off as well, and
+        // a cut in the condition keeps it.
+        if keep <> depth && keep <> depth - 1 then
+            failwithf "cut %d: level %d on choice point %d" reg keep depth
+        Some { s with WsPC = s.WsPC + 1; WsCPs = kept; WsCPsLen = keep }
 
     | CutIte ->
         match s.WsCPs with
@@ -2126,6 +2177,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                                                CpCutBar   = s.WsCutBar
                                                CpB0Stack  = s.WsB0Stack
                                                CpCatchers = s.WsCatchers
+                                               CpLevels   = []
                                                CpAggFrame = None
                                                CpBuiltin  = Some (SelectRetry (1, 3, more, retPC)) }
                                     cp :: s.WsCPs, s.WsCPsLen + 1
@@ -2268,6 +2320,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                                        CpCutBar   = s.WsCutBar
                                        CpB0Stack  = s.WsB0Stack
                                        CpCatchers = s.WsCatchers
+                                       CpLevels   = []
                                        CpAggFrame = None
                                        CpBuiltin  = Some (MemberRetry (1, rest, retPC)) }
                             cp :: s.WsCPs, s.WsCPsLen + 1
@@ -2307,6 +2360,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                    CpCutBar   = s0.WsCutBar
                    CpB0Stack  = s0.WsB0Stack
                    CpCatchers = s0.WsCatchers
+                   CpLevels   = []
                    CpAggFrame = Some { AggType          = aggType
                                        AggValReg        = valReg
                                        AggResReg        = resReg
@@ -2837,6 +2891,7 @@ and factTableAttempt (args: Value list) (cands: Value list) (retPC: int) (s: Wam
                                        CpCutBar   = s.WsCutBar
                                        CpB0Stack  = s.WsB0Stack
                                        CpCatchers = s.WsCatchers
+                                       CpLevels   = []
                                        CpAggFrame = None
                                        CpBuiltin  = Some (FactTableRetry (args, more, retPC)) }
                             cp :: s.WsCPs, s.WsCPsLen + 1
@@ -3369,6 +3424,7 @@ and callIndexedFact2 (ctx: WamContext) (pred: string) (s: WamState) : WamState o
                                        CpCutBar   = s.WsCutBar
                                        CpB0Stack  = s.WsB0Stack
                                        CpCatchers = s.WsCatchers
+                                       CpLevels   = []
                                        CpAggFrame = None
                                        CpBuiltin  = Some (FactRetry (vid, rest, retPC)) }
                             cp :: s.WsCPs, s.WsCPsLen + 1
@@ -3402,6 +3458,7 @@ and pushClauseCP (nextPC: int) (s: WamState) : WamState =
                CpCutBar   = s.WsCutBar
                CpB0Stack  = s.WsB0Stack
                CpCatchers = s.WsCatchers
+               CpLevels   = []
                CpAggFrame = None
                CpBuiltin  = None }
     { s with WsRegs = Array.copy s.WsRegs; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
@@ -3836,6 +3893,7 @@ emit_stream_binding_multi_fs(OutputRegs, Indent) :-
     format('~w               CpCutBar   = s.WsCutBar~n', [Indent]),
     format('~w               CpB0Stack  = s.WsB0Stack~n', [Indent]),
     format('~w               CpCatchers = s.WsCatchers~n', [Indent]),
+    format('~w               CpLevels   = []~n', [Indent]),
     format('~w               CpAggFrame = None~n', [Indent]),
     format('~w               CpBuiltin  = Some (FFIStreamRetry (', [Indent]),
     emit_outregs_list_fs(OutputRegs),
@@ -4357,6 +4415,12 @@ wam_instr_to_fsharp(["fail"], "Fail").
 wam_instr_to_fsharp(["jump", Label], Fs) :-
     format(string(Fs), 'Jump "~w"', [Label]).
 wam_instr_to_fsharp(["cut_ite"], "CutIte").
+wam_instr_to_fsharp(["get_level", Yn], Fs) :-
+    fs_reg_name_to_int(Yn, Reg),
+    format(string(Fs), 'GetLevel ~w', [Reg]).
+wam_instr_to_fsharp(["cut", Yn], Fs) :-
+    fs_reg_name_to_int(Yn, Reg),
+    format(string(Fs), 'CutLevel ~w', [Reg]).
 wam_instr_to_fsharp(["builtin_call", Op, N], Fs) :-
     fs_clean_comma(Op, COp), fs_clean_comma(N, CN),
     (   number_string(Num, CN) -> true ; throw(error(domain_error(wam_integer, CN), wam_instr_to_fsharp/2)) ),
