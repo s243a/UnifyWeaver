@@ -1,6 +1,6 @@
 # Does a model that judges other wordings improve a search list?
 
-**Status:** written before any new sentence was judged or scored, and changed after dot's review of `c076b668e`. Follows [#4663](https://github.com/s243a/UnifyWeaver/pull/4663), where about half of the right sentences our rules still missed said the same thing in other words, such as "sign an NIL deal with Nike" for "sponsored by Nike".
+**Status:** scored once on 2026-12-27, see [README.md](README.md). Written before any new sentence was judged or scored, and changed after dot's review of `c076b668e`. Follows [#4663](https://github.com/s243a/UnifyWeaver/pull/4663), where about half of the right sentences our rules still missed said the same thing in other words, such as "sign an NIL deal with Nike" for "sponsored by Nike".
 
 **Questions.** (1) Does a ready-made model that judges whether a sentence implies the search put more right sentences in the top 10 than a check that the search's words are there? (2) Does Prolog's check of who did what add anything to that model?
 

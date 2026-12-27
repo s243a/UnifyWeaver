@@ -187,6 +187,7 @@ def test_direction_votes_need_every_statement_once(tmp_path):
         direction.votes(tmp_path, 'A')
 
 
+@pytest.mark.skipif('BERT_DIR' not in os.environ, reason='from_spacy.py also asks BERT for suggestions')
 def test_prolog_tells_the_right_way_from_the_wrong_way():
     rows = [{'text': 'Netscape bought InSoft in 1996.', 'verb': 'bought', 'doer': 'Netscape', 'other': 'InSoft', 'passive': False},
             {'text': 'InSoft was bought by Netscape in 1996.', 'verb': 'bought', 'doer': 'Netscape', 'other': 'InSoft', 'passive': True}]
