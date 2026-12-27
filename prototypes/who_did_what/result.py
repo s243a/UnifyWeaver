@@ -3,20 +3,30 @@
 # Copyright (c) 2026 John William Creighton (s243a)
 """Order the 30 sentences for both searches of every pair, and score the orders against the labels, as PLAN.md says.
 
-    python3 result.py PAIRS.json ROWS.json VOTES.json
+    python3 result.py PAIRS.json ROWS.json VOTES.json [RECEIPT.json]
+
+VOTES holds the raw answers of A, B and C, and they are settled here. RECEIPT is written by the first run, and a repeat
+has to read the same files.
 """
 import collections
 import json
+import math
+import os
 import random
 import statistics
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import freeze  # noqa: E402
+import judge  # noqa: E402
 
 WAYS = ('by', 'to')
 OTHER = {'by': 'to', 'to': 'by'}
 MOVE = 1.75          # what Prolog's answer adds or takes away, the same as in ../other_wordings
 AGAINST = .25        # how much of the reversed statement's score is taken away when the model is asked both ways
 DRAWS, SEED, SIZE = 10000, 20261228, .02
-PLANNED = (('PRIMARY', 'model + Prolog', 'model'), ('SECOND', 'model + Prolog', 'model asked both ways'))
+PLANNED = (('PRIMARY', 'model + Prolog', 'model'), ('SECOND', 'model + Prolog', 'model asked both ways'),
+           ('THIRD', 'model asked both ways + Prolog', 'model asked both ways'))
 SIDE = (('model asked both ways', 'model'), ('model + Prolog, only lifting', 'model'), ('model + Prolog', 'words + Prolog'), ('model', 'words'))
 
 
@@ -36,7 +46,8 @@ ARMS = {
     'model': lambda r, w: r['model'][w],
     'model asked both ways': lambda r, w: r['model'][w] - AGAINST * r['model'][OTHER[w]],
     'model + Prolog, only lifting': lambda r, w: r['model'][w] + MOVE * max(0, direction(r, w)),
-    'model + Prolog': lambda r, w: r['model'][w] + MOVE * direction(r, w)}
+    'model + Prolog': lambda r, w: r['model'][w] + MOVE * direction(r, w),
+    'model asked both ways + Prolog': lambda r, w: r['model'][w] - AGAINST * r['model'][OTHER[w]] + MOVE * direction(r, w)}
 
 
 def order(rows, way, arm):
@@ -88,12 +99,14 @@ def measure(rows, votes, unsure='no'):
     return out
 
 
-def interval(gains, action):
-    """95% bootstrap over actions, each with all its searches. gains: {(pair, way): gain}."""
+def interval(gains, group):
+    """95% bootstrap over groups (actions, or names), each with all its searches. gains: {(pair, way): gain}."""
     groups = collections.defaultdict(list)
     for (pair, _), g in gains.items():
-        groups[action[pair]].append(g)
+        groups[group[pair]].append(g)
     groups, rng, means = [groups[k] for k in sorted(groups)], random.Random(SEED), []
+    if len(groups) < 2:
+        return -math.inf, math.inf
     for _ in range(DRAWS):
         drawn = [g for part in rng.choices(groups, k=len(groups)) for g in part]
         means.append(sum(drawn) / len(drawn))
@@ -107,24 +120,35 @@ def decision(low, mean, high):
     return 'gain' if low > 0 and mean >= SIZE else 'inconclusive'
 
 
-def compare(m, a, b, action, planned=False):
+def compare(m, a, b, group, planned=False, only=None):
     one, two = m[a]['average precision'], m[b]['average precision']
-    gains = {k: one[k] - two[k] for k in one}
-    low, high = interval(gains, action)
+    gains = {k: one[k] - two[k] for k in one if only is None or k in only}
+    if not gains:
+        return f'{a} over {b}: no search to compare' + (' -> inconclusive' if planned else '')
+    low, high = interval(gains, group)
     mean = statistics.mean(gains.values())
     return (f'{a} over {b}: {mean:+.3f} ({low:+.3f} to {high:+.3f}), better on {sum(g > 1e-9 for g in gains.values())}, worse on '
             f'{sum(g < -1e-9 for g in gains.values())}, same on {sum(abs(g) <= 1e-9 for g in gains.values())}'
             + (f' -> {decision(low, mean, high)} (size {SIZE})' if planned else ''))
 
 
-def table(rows, votes, action, unsure='no'):
+def table(rows, votes, pairs, unsure='no'):
+    action, name = {p['id']: p['relation'] for p in pairs}, {p['id']: p['x'] for p in pairs}
     m = measure(rows, votes, unsure)
+    if not m:
+        return ['no search has a right sentence: inconclusive']
     names = ['average precision', 'first is right', 'right in top 5', 'reversed in top 5', 'right above reversed']
     first = m['model']
-    lines = [f"{len(first[names[0]])} searches with a right sentence, {len(first[names[-1]])} of them with a reversed one too, "
-             f"{len({action[p] for p, _ in first[names[0]]})} actions", f"{'':30}" + ''.join(f'{n:>22}' for n in names)]
-    lines += [f'{arm:30}' + ''.join(f'{statistics.mean(v[n].values()) if v[n] else float("nan"):>22.3f}' for n in names) for arm, v in m.items()]
-    return lines + [f'{n}: ' + compare(m, a, b, action, True) for n, a, b in PLANNED] + ['also: ' + compare(m, a, b, action) for a, b in SIDE]
+    have = set(first[names[0]])
+    paired = {(p, w) for p, w in have if (p, OTHER[w]) in have}
+    lines = [f"{2 * len({r['pair'] for r in rows})} searches, {len(have)} with a right sentence, {len(first[names[-1]])} of them with a reversed one too; "
+             f"{len(paired) // 2} pairs with a right sentence both ways; {len({action[p] for p, _ in have})} actions, {len({name[p] for p, _ in have})} names",
+             f"{'':32}" + ''.join(f'{n:>22}' for n in names)]
+    lines += [f'{arm:32}' + ''.join(f'{statistics.mean(v[n].values()) if v[n] else math.nan:>22.3f}' for n in names) for arm, v in m.items()]
+    for n, a, b in PLANNED:
+        lines += [f'{n}: ' + compare(m, a, b, action, True), '   drawn by name: ' + compare(m, a, b, name),
+                  '   pairs with a right sentence both ways: ' + compare(m, a, b, action, only=paired)]
+    return lines + ['also: ' + compare(m, a, b, action) for a, b in SIDE]
 
 
 def kinds(rows, votes):
@@ -143,17 +167,26 @@ def kinds(rows, votes):
 
 
 def report(pairs, rows, votes):
-    action = {p['id']: p['relation'] for p in pairs}
-    out = ['SETTLED, unsure counted as wrong'] + table(rows, votes['settled'], action)
-    out += ['\nSETTLED, unsure counted as right'] + table(rows, votes['settled'], action, 'yes')
+    votes = dict(votes, settled=judge.settled(votes['A'], votes['B'], votes['C']))
+    both = [k for k, v in votes['settled'].items() if v == {'by': 'yes', 'to': 'yes'}]
+    out = [f'{len(both)} sentences state both directions', '\nSETTLED, unsure counted as wrong'] + table(rows, votes['settled'], pairs)
+    out += ['\nSETTLED, unsure counted as right'] + table(rows, votes['settled'], pairs, 'yes')
     for name in 'AB':
-        out += [f'\nREADER {name} alone, unsure counted as wrong'] + table(rows, votes[name], action)
-    return '\n'.join(out + ['\nWHAT THE MODEL AND PROLOG SAY'] + kinds(rows, votes['settled']))
+        out += [f'\nREADER {name} alone, unsure counted as wrong'] + table(rows, votes[name], pairs)
+    return '\n'.join(out + ['\nWHAT THE MODEL AND PROLOG SAY, counted over both searches of a pair'] + kinds(rows, votes['settled']))
+
+
+def main(pairs, rows, votes, receipt=None):
+    files = pairs, rows, votes
+    pairs, rows, votes = map(freeze.strict, files)
+    if any(p['id'][0] == 't' for p in pairs):
+        if freeze.sha(files[0]) != freeze.strict(f'{freeze.HERE}/frozen.json')['code']['test.json']:
+            raise ValueError('not the frozen pairs')
+        freeze.complete(rows, votes)
+    if receipt:
+        freeze.receipt(receipt, files)
+    print(report(pairs, rows, votes))
 
 
 if __name__ == '__main__':
-    pairs, rows, votes = (json.load(open(p)) for p in sys.argv[1:4])
-    if pairs[0]['id'][0] == 't':
-        import freeze
-        freeze.complete(rows, votes)
-    print(report(pairs, rows, votes))
+    main(*sys.argv[1:])

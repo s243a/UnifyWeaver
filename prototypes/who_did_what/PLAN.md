@@ -1,8 +1,8 @@
 # Do the model and Prolog work better together where direction decides?
 
-**Status:** plan. No test sentence has been read, judged or scored. Follows [#4667](https://github.com/s243a/UnifyWeaver/pull/4667): a ready-made model that judges other wordings improved a search list, Prolog's roles added nothing on searches that mostly have no natural reverse, and on simple sentences the model accepted reversed statements that Prolog caught.
+**Status:** plan, changed after dot's review of `316b23565`. No test sentence has been read, judged or scored. Follows [#4667](https://github.com/s243a/UnifyWeaver/pull/4667): a ready-made model that judges other wordings improved a search list, Prolog's roles added nothing on searches that mostly have no natural reverse, and on simple sentences the model accepted reversed statements that Prolog caught.
 
-**Questions.** (1) On searches whose reverse also makes sense, does Prolog's reading of who did it to whom improve the model's order? (2) Does it do more than asking the model both ways round?
+**Questions.** (1) On searches whose reverse also makes sense, does Prolog's reading of who did it to whom improve the model's order? (2) Is it better than asking the model both ways round, and does it still add something to that?
 
 ## Searches in pairs
 
@@ -14,7 +14,9 @@ A pair is an action and a name X, asked both ways: "countries that occupied Afgh
 
 ## Labels
 
-Two Claude readers read each sentence once per pair, blind to rank, score and each other, and answer *by* (X did it), *to* (it was done to X), *both*, *none* or *unsure* ([codebook.md](codebook.md)). A third settles the rest. Each direction is settled by itself, two of three. As before, the readers are one model family and no human has checked them. Each reader is also scored alone, and *unsure* is counted both ways.
+Two Claude readers read each sentence once per pair, blind to rank, score and each other, and answer *by* (X did it), *to* (it was done to X), *both*, *none* or *unsure* ([codebook.md](codebook.md)). A third settles the rest. Each direction is settled by itself, two of three. As before, the readers are one model family and no human has checked them. Each reader is also scored alone, and *unsure* is counted both ways. The codebook was made clearer from the practice sentences only.
+
+`judge.py audit` draws one random sentence of every pair, before any vote or score, for someone outside this model family to judge blind. Their answers would stand beside the result and change no label.
 
 ## Arms
 
@@ -26,6 +28,7 @@ Two Claude readers read each sentence once per pair, blind to rank, score and ea
 | model asked both ways | that, minus 0.25 × the score of the reversed statement |
 | model + Prolog, only lifting | model, +1.75 when Prolog reads it this way round |
 | **model + Prolog** | model, +1.75 when Prolog reads it this way round only, −1.75 when the other way round only |
+| model asked both ways + Prolog | both changes together, with the same 0.25 and 1.75 |
 
 Prolog is `fallback_rules/rules.pl` on spaCy's parse, asked both searches. A way round holds when its answer is *match*, or *partial* only because the open side is another kind of noun ("German troops"): the kind is left to the model. Ties go to the higher cosine. Nothing is trained.
 
@@ -41,6 +44,7 @@ Prolog is `fallback_rules/rules.pl` on spaCy's parse, asked both searches. A way
 | model asked both ways | 0.774 | 0.714 | 0.143 | 0.979 |
 | model + Prolog, only lifting | 0.814 | 0.893 | 0.143 | 0.968 |
 | **model + Prolog** | **0.818** | **0.893** | **0.107** | **0.981** |
+| model asked both ways + Prolog | 0.789 | 0.750 | 0.143 | 0.984 |
 
 - **The measure:** a search has about 3 right sentences among its 30, so ten places hold the right and the reversed ones together. Precision at 10 was nearly full for the model (2.5 of at most 2.9) and can't show direction. Average precision can.
 - **What was tried:** 1.75 was carried over from #4667. Three readings of Prolog's answer (*match* alone, with other nouns, with every *partial*) and four weights for the reversed statement were compared, and the best taken. So the practice gains flatter the arms.
@@ -50,15 +54,23 @@ Prolog is `fallback_rules/rules.pl` on spaCy's parse, asked both searches. A way
 
 Average precision, averaged over all searches with at least one right sentence. Where there is none, every arm scores alike. 95% bootstrap over **actions**, each with all its pairs and both directions, 10,000 draws, seed 20261228.
 
-**Primary:** *model + Prolog* − *model*. **Second, planned:** *model + Prolog* − *model asked both ways*. Each has its own 95% interval, not a joint one, and both are reported whatever the first one says. δ = 0.02.
+| Planned comparison | What it asks |
+|---|---|
+| **Primary:** *model + Prolog* − *model* | does Prolog help the model as it was used in #4667 |
+| Second: *model + Prolog* − *model asked both ways* | which of the two ways to add direction is better |
+| Third: *model asked both ways + Prolog* − *model asked both ways* | does Prolog add anything once the model has seen both directions |
+
+Each has its own 95% interval, not a joint one, and all are reported whatever the first one says. The third doesn't rescue the first. δ = 0.02.
 
 - **Gain:** the lower end is above 0 and the estimate is at least δ. It shows some gain, not that the true gain is at least δ.
 - **No useful gain:** the upper end is below δ.
 - **Otherwise:** inconclusive.
 
-On practice the first difference had a spread of 0.115 between pairs. With about 50 useful pairs that gives a half-width near 0.03, so a gain of 0.05 should show. The second varies twice as much and may well stay open.
+On practice the first difference had a spread of 0.115 between pairs. With about 50 useful pairs that gives a half-width near 0.03, so a gain of 0.05 should show. The second varies twice as much and may well stay open. On practice the third was +0.016 (−0.049 to +0.066).
 
-Also reported, not decided on: the other arms and measures, and a table of what the model and Prolog say for right, reversed and other sentences. Run once. Nothing is tuned afterwards on these pairs.
+A gain speaks for these fixed methods. It wouldn't show that an entailment model can't learn direction.
+
+Also reported, not decided on: how many of the 120 searches have a right sentence, how many pairs have one both ways and the result on those alone, the intervals when names are drawn instead of actions, sentences that state both directions, the other arms and measures, and a table of what the model and Prolog say for right, reversed and other sentences. Those counts describe a built shortlist and are not an accuracy. Run once. Nothing is tuned afterwards on these pairs.
 
 ## Limits known now
 
@@ -66,4 +78,4 @@ One encoder, one model, one parser, one corpus. The actions, word lists and stat
 
 ## Order of work
 
-`frozen.json` records the code, rules, models, packages, settings, statements and the 1,800 sentence ids with hashes of their texts before the readers start. `read.py` stops if anything differs, and `result.py` stops unless rows and votes are exactly those sentences. The scores are read only after all votes are in.
+`frozen.json` records the code, rules, models, packages, settings, statements and the 1,800 sentence ids with hashes of their texts before the first packet is made. Every step of `judge.py` checks the pairs, the codebook and all texts against it, and `read.py` checks everything. `result.py` settles the raw votes itself, stops unless rows and votes are exactly those sentences and the third reader has exactly the open ones, and writes the hashes of its inputs, which a repeat has to match. The scores are read only after all votes are in.

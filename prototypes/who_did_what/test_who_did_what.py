@@ -9,18 +9,11 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import freeze  # noqa: E402
 import judge  # noqa: E402
 import pick_pairs  # noqa: E402
 import relations  # noqa: E402
 import result  # noqa: E402
-
-
-def freeze():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location('who_freeze', f'{HERE}/freeze.py')
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
 
 
 def load(name):
@@ -118,18 +111,77 @@ def test_answers_must_cover_every_sentence_once(tmp_path):
                 judge.answers(pairs, tmp_path, tmp_path, 'A')
 
 
+SHORTS = {'t00': [['s1', .5, 'x'], ['s2', .4, 'y']]}
+
+
 def test_only_the_frozen_sentences_are_scored():
-    shorts = {'t00': [['s1', .5, 'x'], ['s2', .4, 'y']]}
     rows = [dict(row(1), pair='t00'), dict(row(2, cosine=.4), pair='t00')]
-    votes = {'settled': {k: {'by': 'yes', 'to': 'no'} for k in ('t00 s1', 't00 s2')}, 'A': {'t00 s1': 'by', 't00 s2': 'none'},
-             'B': {'t00 s1': 'by', 't00 s2': 'none'}}
-    complete = freeze().complete
-    complete(rows, votes, shorts)
+    votes = {'A': {'t00 s1': 'by', 't00 s2': 'none'}, 'B': {'t00 s1': 'by', 't00 s2': 'to'}, 'C': {'t00 s2': 'to'}}
+    freeze.complete(rows, votes, SHORTS)
     for bad in (rows[:1], rows + rows[:1], [rows[0], dict(rows[1], cosine=.3)], [rows[0], dict(rows[1], model={'by': float('nan'), 'to': 0.})]):
         with pytest.raises(ValueError):
-            complete(bad, votes, shorts)
+            freeze.complete(bad, votes, SHORTS)
+    for bad in (dict(votes, A={'t00 s1': 'by'}), dict(votes, B={'t00 s1': 'by', 't00 s2': 'yes'}), dict(votes, settled={})):
+        with pytest.raises(ValueError):
+            freeze.complete(rows, bad, SHORTS)
+
+
+def test_votes_are_settled_here_and_c_has_exactly_the_open_ones():
+    a, b = {'k1': 'by', 'k2': 'none', 'k3': 'unsure'}, {'k1': 'by', 'k2': 'to', 'k3': 'unsure'}
+    assert judge.settled(a, b, {'k2': 'to', 'k3': 'by'})['k2'] == {'by': 'no', 'to': 'yes'}
+    for c in ({'k2': 'to'}, {'k1': 'by', 'k2': 'to', 'k3': 'by'}, {}):
+        with pytest.raises(ValueError):
+            judge.settled(a, b, c)
     with pytest.raises(ValueError):
-        complete(rows, dict(votes, A={'t00 s1': 'by'}), shorts)
+        judge.settled(a, {'k1': 'by'}, {})
+
+
+@pytest.fixture
+def frozen(tmp_path, monkeypatch):
+    """A small frozen test: one pair, two sentences."""
+    (tmp_path / 'test.json').write_text(json.dumps([{'id': 't00', 'relation': 'own', 'x': 'Nokia', 'anchor': 'nokia'}]))
+    (tmp_path / 'codebook.md').write_text('rules')
+    (tmp_path / 't00.json').write_text(json.dumps({'top': [{'id': 's1', 'cosine': .5, 'text': 'One.'}, {'id': 's2', 'cosine': .4, 'text': 'Two.'}]}))
+    for name, value in (('HERE', str(tmp_path)), ('PAIRS', 1), ('DEPTH', 2)):
+        monkeypatch.setattr(freeze, name, value)
+    (tmp_path / 'frozen.json').write_text(json.dumps({'shortlist': freeze.shortlist(tmp_path), 'code': {
+        n: freeze.sha(tmp_path / n) for n in ('test.json', 'codebook.md')}}))
+    return tmp_path
+
+
+def test_no_packet_unless_everything_is_as_frozen(frozen):
+    pairs = frozen / 'test.json'
+    assert judge.start(pairs, frozen)[0]['id'] == 't00'
+    judge.packets(pairs, frozen, frozen, 5)
+    assert 'Two.' in (frozen / 'A_00.txt').read_text()
+    for name, old, new in (('t00.json', 'Two.', 'Two!'), ('test.json', 'own', 'fund'), ('codebook.md', 'rules', 'other rules')):
+        kept = (frozen / name).read_text()
+        (frozen / name).write_text(kept.replace(old, new))
+        for step in (lambda: judge.packets(pairs, frozen, frozen, 5), lambda: judge.third(pairs, frozen, frozen, frozen),
+                     lambda: judge.labels(pairs, frozen, frozen, frozen / 'v.json'), lambda: judge.audit(pairs, frozen, frozen / 'a.txt')):
+            with pytest.raises(ValueError, match='not the frozen'):
+                step()
+        (frozen / name).write_text(kept)
+
+
+def test_a_key_given_twice_and_a_changed_file_stop_a_run(tmp_path):
+    (tmp_path / 'v.json').write_text('{"A": {"k": "by", "k": "to"}}')
+    with pytest.raises(ValueError, match='twice'):
+        freeze.strict(tmp_path / 'v.json')
+    (tmp_path / 'v.json').write_text('{}')
+    freeze.receipt(tmp_path / 'r.json', [tmp_path / 'v.json'])
+    freeze.receipt(tmp_path / 'r.json', [tmp_path / 'v.json'])
+    (tmp_path / 'v.json').write_text('{"A": 1}')
+    with pytest.raises(ValueError, match='first run'):
+        freeze.receipt(tmp_path / 'r.json', [tmp_path / 'v.json'])
+
+
+def test_nothing_right_is_inconclusive():
+    pairs = [{'id': 'p00', 'relation': 'buy', 'x': 'Nokia'}]
+    said = result.report(pairs, [row(1), row(2)], {'A': {'p00 s1': 'none', 'p00 s2': 'none'}, 'B': {'p00 s1': 'none', 'p00 s2': 'none'}, 'C': {}})
+    assert said.count('no search has a right sentence: inconclusive') == 4
+    one = {'A': {'p00 s1': 'by', 'p00 s2': 'none'}, 'B': {'p00 s1': 'by', 'p00 s2': 'none'}, 'C': {}}
+    assert result.report(pairs, [row(1), row(2)], one).count('inconclusive') == 12
 
 
 def test_the_practice_result_is_what_the_plan_quotes():

@@ -50,9 +50,27 @@ def build(cand):
             'shortlist': shortlist(cand)}
 
 
+def before_reading(pairs, cand):
+    """Stops unless the pairs, the codebook and every candidate's id, cosine and text are as frozen."""
+    frozen = strict(f'{HERE}/frozen.json')
+    if sha(pairs) != frozen['code']['test.json'] or sha(f'{HERE}/codebook.md') != frozen['code']['codebook.md']:
+        raise ValueError('not the frozen pairs or codebook')
+    if json.loads(json.dumps(shortlist(cand))) != frozen['shortlist']:
+        raise ValueError('not the frozen sentences')
+
+
+def strict(path):
+    """json.load that stops on a key that is given twice."""
+    def once(items):
+        if len(dict(items)) != len(items):
+            raise ValueError(f'{path}: a key is given twice')
+        return dict(items)
+    return json.load(open(path), object_pairs_hook=once)
+
+
 def check(cand):
     """Stops unless everything is as frozen."""
-    frozen, now = json.load(open(f'{HERE}/frozen.json')), json.loads(json.dumps(build(cand)))
+    frozen, now = strict(f'{HERE}/frozen.json'), json.loads(json.dumps(build(cand)))
     off = [k for k in {**frozen, **now} if frozen.get(k) != now.get(k)]
     if off:
         raise ValueError(f'not as frozen: {off}')
@@ -60,7 +78,7 @@ def check(cand):
 
 def complete(rows, votes, shorts=None):
     """Stops unless the rows and every set of votes cover the frozen sentences, each once, with finite numbers."""
-    shorts = shorts or json.load(open(f'{HERE}/frozen.json'))['shortlist']
+    shorts = shorts or strict(f'{HERE}/frozen.json')['shortlist']
     want = {(p, s[0]): s[1] for p, top in shorts.items() for s in top}
     keys = [(r['pair'], r['sentence']) for r in rows]
     if len(keys) != len(set(keys)) or set(keys) != set(want):
@@ -71,12 +89,19 @@ def complete(rows, votes, shorts=None):
                 not {a for a, _ in r['prolog'].values()} <= {'match', 'partial', 'unknown', 'mismatch', 'no words'}:
             raise ValueError(f'a bad row: {r}')
     names = {f'{p} {s}' for p, s in want}
-    for name in ('settled', 'A', 'B'):
-        if set(votes[name]) != names:
-            raise ValueError(f'the votes of {name} are not the frozen sentences')
-    if not all(set(v) == {'by', 'to'} and set(v.values()) <= {'yes', 'no', 'unsure'} for v in votes['settled'].values()) or \
-            not {v for n in 'AB' for v in votes[n].values()} <= {'by', 'to', 'both', 'none', 'unsure'}:
+    if set(votes) != {'A', 'B', 'C'} or any(set(votes[n]) != names for n in 'AB'):
+        raise ValueError('the votes are not on the frozen sentences')
+    if not {v for n in 'ABC' for v in votes[n].values()} <= {'by', 'to', 'both', 'none', 'unsure'}:
         raise ValueError('a bad vote')
+
+
+def receipt(path, files):
+    """The first run writes the hashes of what it read. A later run stops on anything else."""
+    now = {os.path.basename(f): sha(f) for f in files}
+    if not os.path.exists(path):
+        json.dump(now, open(path, 'w'), indent=1)
+    elif strict(path) != now:
+        raise ValueError('not the files of the first run')
 
 
 if __name__ == '__main__':

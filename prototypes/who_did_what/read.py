@@ -43,7 +43,7 @@ def prolog(nlp, pairs, cand):
 def main(pairs, cand, target):
     import spacy
     pairs = json.load(open(pairs))
-    if pairs[0]['id'][0] == 't':              # the test itself, not the practice pairs
+    if any(p['id'][0] == 't' for p in pairs):              # the test itself, not the practice pairs
         import freeze
         freeze.check(cand)
     told = prolog(spacy.load('en_core_web_md'), pairs, cand)
