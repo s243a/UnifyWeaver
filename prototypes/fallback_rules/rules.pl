@@ -11,6 +11,7 @@
 % Input, written by from_spacy.py (S sentence, I word number, Q search):
 %   word(S, I, Lower, Lemma, Pos)      link(S, Child, Name, Head)
 %   type(S, I, place|time|money|org|person)      action(S, I, Row)
+%   nation(S, I): a word such as "Iraqi" or "Nazi"
 %   hit(S, side|thing, I)              asks(S, Q)
 %   wants(Q, Row, side|thing|other, Roles)    kind(Q, Lemmas)
 % or, from the bounded grammar:  g1(S, Fact)
@@ -22,7 +23,7 @@
 :- table up/3, clause_head/3.
 :- dynamic([user:word/5, user:link/4, user:type/3, user:action/3, user:hit/3,
             user:asks/2, user:wants/4, user:kind/2, user:g1/2,
-            user:usually/3, user:unless/3, user:suggests/4, user:points/2, user:unsure/2]).
+            user:usually/3, user:unless/3, user:suggests/4, user:points/2, user:unsure/2, user:nation/2]).
 
 w(S, I, Lower, Lemma, Pos) :- user:word(S, I, Lower, Lemma, Pos).
 l(S, C, Name, H) :- user:link(S, C, Name, H).
@@ -34,7 +35,7 @@ lower(S, I, W) :- w(S, I, W, _, _).
 % the same relation in different words.
 % ---------------------------------------------------------------------------
 rule_order([bounded_grammar, clause, two_objects, is_a, noun_action, helper_verb, name_inside,
-            place_of_action]).
+            place_of_action, carried_out, name_before, received, its_own, unit_of]).
 
 % The bounded grammar already gives roles.
 fills(bounded_grammar, S, E, Role, X) :- user:g1(S, role(h1, E, Role, X)).
@@ -66,7 +67,7 @@ fills(is_a, S, E, Role, X) :-
 fills(noun_action, S, E, Role, X) :-
     nominal(S, E),
     (   l(S, X, poss, E), Role = agent
-    ;   l(S, X, compound, E), Role = theme
+    ;   l(S, X, compound, E), Role = theme, \+ ( whose(S, X), aimed_at(S, E, _) )     % "the US occupation of ..."
     ;   around(S, E, E, Role, X)
     ;   about(S, E, X), Role = theme
     ).
@@ -95,11 +96,94 @@ fills(place_of_action, S, E, place, X) :-
     verbal(S, E), user:type(S, X, place), l(S, X, pobj, P), lower(S, P, W), takes(W, action, place, place),
     l(S, P, prep, N), N \== E, up(S, N, E).
 
+% The next five read an action that is a noun, which verbs, names and pronouns around it complete. They were
+% written from the sentences that ../who_did_what left without an answer.
+
+% 8. "The US imposed sanctions on Iran", "Goldman filed a lawsuit against Disney", "the blockade imposed by
+%    the coalition", "Germany has troops serving in Kosovo". Only verbs that do the action count:
+%    "condemned the invasion" leaves open who invaded.
+fills(carried_out, S, E, Role, X) :-
+    nominal(S, E), act(S, E, N, V, Link), w(S, V, _, Does, _), ( carries(Does) ; Link \== acl, helper(Does) ),
+    (   Link = dobj, subject(S, V, X, active), Role = agent
+    ;   Link \== dobj, l(S, By, agent, V), l(S, X, pobj, By), Role = agent
+    ;   member(H, [V, N]), aimed_at(S, E, H, X), Role = theme
+    ;   around(S, V, V, Role, X), memberchk(Role, [destination, place])
+    ).
+fills(carried_out, S, E, Role, X) :-
+    nominal(S, E), l(S, V, acl, E), \+ planned_verb(S, V), around(S, V, V, Role, X), memberchk(Role, [destination, place]).
+
+% 9. "The Iraqi invasion of Kuwait", "Turkish troops", "a Nintendo lawsuit against a shop", "the Saudi-led blockade".
+%    A plain name in front acts only when the noun has its target elsewhere: "the Iran sanctions" are not Iran's.
+fills(name_before, S, E, agent, X) :-
+    nominal(S, E),
+    (   l(S, X, amod, E), user:nation(S, X)
+    ;   l(S, X, compound, E), whose(S, X), ( aimed_at(S, E, _) ; around(S, E, E, Role, _), memberchk(Role, [destination, place]) )
+    ;   l(S, Led, amod, E), lower(S, Led, led), l(S, X, Name, Led), memberchk(Name, [npadvmod, compound, nmod])
+    ).
+
+% 10. "Kenya received a loan from Japan", "$100 million in funding from SoftBank", "criticism from neighbours".
+%     Whoever receives it does not act.
+fills(received, S, E, Role, X) :-
+    nominal(S, E), act(S, E, N, V, dobj), w(S, V, _, Gets, _), receives(Gets),
+    (   subject(S, V, X, active), member(Role, [theme, destination])
+    ;   member(H, [N, V]), comes_from(S, E, H, X), Role = agent
+    ).
+fills(received, S, E, agent, X) :- nominal(S, E), comes_from(S, E, E, X).
+
+% 11. "Saudi Arabia ended its blockade", "the Netherlands extended their bombings of ISIL".
+fills(its_own, S, E, agent, X) :-
+    nominal(S, E), l(S, Its, poss, E), lower(S, Its, W), memberchk(W, [its, their, his, her]),
+    act(S, E, _, V, Link), subject(S, V, X, Voice), memberchk(Link-Voice, [dobj-active]).
+
+% 12. "A wholly owned subsidiary of Vodafone": the whole does it to the part.
+fills(unit_of, S, E, Role, X) :-
+    l(S, E, amod, Unit), ends_in_ed(S, E), w(S, Unit, _, Lemma, _), unit(Lemma),
+    (   l(S, Of, prep, Unit), lower(S, Of, W), memberchk(W, [of, by]), l(S, X, pobj, Of), Role = agent
+    ;   Role = theme, ( unit_named(S, Unit, X) -> true ; X = Unit )
+    ).
+
+% The verb V that takes the noun action E, N being the noun it takes: "sanctions", "sanctions and bans",
+% "$19 million in aid".
+act(S, E, N, V, Link) :- carrier(S, E, N), taken(S, N, V, Link).
+act(S, E, N, V, Link) :- l(S, E, conj, N), nominal(S, N), taken(S, N, V, Link).
+act(S, E, N, V, Link) :- in_money(S, E, N), taken(S, N, V, Link).
+act(S, E, N, V, dobj) :- in_money(S, E, V), verbal(S, V), l(S, N, dobj, V), user:type(S, N, money).
+taken(S, N, V, Link) :- l(S, N, Link, V), memberchk(Link, [dobj, nsubjpass]).
+taken(S, N, V, acl) :- l(S, V, acl, N), ends_in_ed(S, V).
+in_money(S, E, H) :- l(S, E, pobj, P), lower(S, P, W), memberchk(W, [in, of, worth]), l(S, P, prep, H),
+                     ( user:type(S, H, money) ; verbal(S, H) ).
+
+carries(V) :- memberchk(V, [impose, launch, file, bring, enact, introduce, announce, maintain, initiate, begin, start,
+                            stage, wage, mount, lead, commit, enforce, extend, end, lift, join, place, levy, apply, institute,
+                            continue, order, perform, undertake, execute, renew, resume, grant, award, send, deploy, station,
+                            dispatch, give, provide, offer, make, conduct, carry, issue]).
+receives(V) :- memberchk(V, [receive, get, face, suffer, undergo, raise, secure, obtain, attract, win, accept, see]).
+unit(L) :- memberchk(L, [subsidiary, division, unit, arm, affiliate, brand, branch, company]).
+unit_named(S, U, X) :- l(S, U, attr, V), subject(S, V, X, active).
+unit_named(S, U, X) :- l(S, U, appos, X).
+unit_named(S, U, X) :- l(S, U, conj, N), unit_named(S, N, X).
+
+% A name or a nation's adjective can say whose action it is.
+% "Gulf War invasion of Kuwait" is a title and not an actor, so a name has to be a place, a body or a person.
+whose(S, X) :- user:nation(S, X), !.
+whose(S, X) :- w(S, X, _, _, 'PROPN'), ( user:type(S, X, T), memberchk(T, [place, org, person]) ; user:hit(S, side, X) ), !.
+
+% What the noun action is aimed at. "Against" and "on" don't show a target for help or protection.
+aimed_at(S, E, X) :- aimed_at(S, E, E, X).
+aimed_at(S, E, H, X) :-
+    l(S, P, prep, H), lower(S, P, W), l(S, X, pobj, P), \+ ( user:type(S, X, T), memberchk(T, [time, money]) ),
+    ( W = of, H == E -> true ; memberchk(W, [on, against, toward, towards]), \+ shields(S, E) ).
+comes_from(S, E, H, X) :- l(S, P, prep, H), lower(S, P, from), l(S, X, pobj, P), \+ user:type(S, X, time), \+ shields(S, E).
+shields(S, E) :- w(S, E, _, L, _), memberchk(L, [protection, defense, defence, support, aid, assistance, help, liberation,
+                                              independence, recognition, protector, defender, supporter]).
+planned_verb(S, V) :- l(S, To, aux, V), lower(S, To, to).
+
 verbal(S, E) :- w(S, E, _, _, P), memberchk(P, ['VERB', 'AUX']).
 nominal(S, E) :- w(S, E, _, _, P), memberchk(P, ['NOUN', 'PROPN']).
 
-helper(V) :- memberchk(V, [provide, offer, have, hold, sign, give, make, receive, do, conduct,
-                           carry, run, include, deliver, get, publish, issue]).
+% "Receive" and "get" are not among them: whoever gets a loan doesn't lend (rule 10).
+helper(V) :- memberchk(V, [provide, offer, have, hold, sign, give, make, do, conduct,
+                           carry, run, include, deliver, publish, issue]).
 one_who(Lemma) :- member(End, [er, or]), sub_atom(Lemma, _, 2, 0, End), !.
 
 % The noun that carries the action: "deals" in "endorsement deals".
@@ -239,12 +323,12 @@ by_default(S, Q, E, Kind) :-
     user:usually(Verb, Thing, Kind), user:kind(Q, Kinds), memberchk(Kind, Kinds),
     \+ ( user:unless(Verb, Thing, Word), inside(S, T, J), w(S, J, _, Word, _) ), !.
 
-named(S, Y) :- w(S, Y, W, _, _), \+ pronoun(W).
+named(S, Y) :- w(S, Y, W, _, Pos), ( Pos == 'PROPN' -> true ; \+ pronoun(W) ).      % "the US" is not "us"
 pronoun(W) :- memberchk(W, [it, they, he, she, them, who, which, that, we, this, these, those, him, her,
                             us, i, you, its, their, his, both]).
 
 % A plain noun has to be the kind that was asked for. The kind of a name is not known here.
-right_kind(S, _, Y, [name_on_trust]) :- w(S, Y, _, _, 'PROPN'), !.
+right_kind(S, _, Y, [name_on_trust]) :- ( w(S, Y, _, _, 'PROPN') ; user:nation(S, Y) ), !.
 right_kind(S, Q, Y, []) :-
     user:kind(Q, Kinds), inside(S, Y, I), w(S, I, _, Lemma, _), memberchk(Lemma, Kinds), !.
 
@@ -265,13 +349,20 @@ is_the_name(S, X) :- user:hit(S, side, I), l(S, I, compound, X), !.
 
 % No sign against it is not the same as a stated fact.
 status(S, E, Status) :-
-    (   l(S, _, neg, E) -> Status = denied
+    (   ( l(S, _, neg, E) ; not_carried_out(S, E) ) -> Status = denied
     ;   ( user:g1(S, event(h1, E, _, intended))
         ; l(S, A, aux, E), lower(S, A, M), memberchk(M, [will, would, could, may, might, should, shall])
-        ; l(S, E, Name, P), memberchk(Name, [xcomp, acl]), w(S, P, _, Lemma, _), planning(Lemma) )
+        ; l(S, E, Name, P), memberchk(Name, [xcomp, acl]), w(S, P, _, Lemma, _), planning(Lemma)
+        ; nominal(S, E), act(S, E, _, V, _), w(S, V, _, Does, _), carries(Does), \+ memberchk(Does, [end, lift, extend]),
+          ( l(S, A, aux, V), lower(S, A, M), memberchk(M, [will, would, could, may, might, should, shall])
+          ; l(S, V, xcomp, P), w(S, P, _, Lemma, _), planning(Lemma) ) )
     ->  Status = planned
     ;   Status = no_sign_against
     ).
+% "Would not impose sanctions", "neither Hungary nor Serbia joined the blockade". Whoever doesn't end a blockade still has one.
+not_carried_out(S, E) :-
+    nominal(S, E), act(S, E, _, V, _), w(S, V, _, Does, _), ( carries(Does) ; helper(Does) ), \+ memberchk(Does, [end, lift, extend]),
+    ( l(S, _, neg, V) ; subject(S, V, X, active), l(S, No, _, X), lower(S, No, W), memberchk(W, [no, neither]) ), !.
 planning(L) :- memberchk(L, [plan, intend, hope, aim, propose, expect, agree, want, seek, try, goal]).
 
 % ---------------------------------------------------------------------------
