@@ -2802,11 +2802,54 @@ compile_aggregate_helpers_to_elixir(Code) :-
   end
 
   @doc """
+  Run the clause branches of a Tier-2 wrapper in parallel. Returns their
+  solutions as one list, in the order of `branches`, whichever ends first.
+
+  A branch runs until its alternatives are used up. backtrack/1 then reaches
+  the aggregate frame with the branch_sentinel and gives
+  {:branch_exhausted, solutions}, also when the clause has none. It can come
+  thrown as {:return, _}: that is how the indexing of a predicate that the
+  clause called leaves the clause it did not need.
+
+  Nothing else is the end of a branch. A list without the solutions of one
+  branch would look like an answer, so there is no time limit, and whatever
+  else a branch gives, throws or raises comes out here. A Prolog exception
+  reaches the catch/3 around the aggregate that way. With several, it is the
+  one of the first clause.
+  """
+  def run_branches(branches, branch_state) do
+    branches
+    |> Task.async_stream(&run_branch(&1, branch_state),
+         ordered: true, timeout: :infinity, max_concurrency: System.schedulers_online())
+    |> Enum.flat_map(fn
+      {:ok, {:solutions, solutions}} -> solutions
+      {:ok, {kind, reason, trace}} -> :erlang.raise(kind, reason, trace)
+    end)
+  end
+
+  # In the branch\'s own process, where an uncaught throw would end the parent.
+  defp run_branch(branch, branch_state) do
+    result =
+      try do
+        branch.(branch_state)
+      catch
+        :throw, {:return, returned} -> returned
+      end
+
+    case result do
+      {:branch_exhausted, solutions} when is_list(solutions) -> {:solutions, solutions}
+      _ -> raise "a parallel branch ended before its alternatives were used up"
+    end
+  catch
+    :throw, {:fail, _state} ->
+      {:error, RuntimeError.exception("a parallel branch failed outside its aggregate"), __STACKTRACE__}
+    kind, reason -> {kind, reason, __STACKTRACE__}
+  end
+
+  @doc """
   Add branch results to the nearest aggregate frame\'s accumulator.
-  Used by the Tier-2 wrapper after `Task.async_stream` fully exhausts
-  all branches — each branch produces a list of solutions, and the
-  wrapper hands the flattened list to this function before returning
-  the updated state to the aggregate-wrapper continuation.
+  Used by the Tier-2 wrapper after `run_branches/2` has fully exhausted
+  all branches, before the parent goes on with the aggregate.
 
   The list is in the order in which the solutions come. The accumulator has
   the newest one first, as `aggregate_collect/2` leaves it, and

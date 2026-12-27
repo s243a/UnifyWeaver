@@ -174,6 +174,13 @@ test(tier2_one_branch_per_clause,
     assertion(count(Code, "_branch/1", N)),
     assertion(count(Code, "_branch(state) do", N)),
     assertion(count(Code, "_branch(%{", 0)).
+% How a branch may end is in the runtime, for both wrappers.
+test(tier2_wrappers_share_the_fan_out, [forall(member(Opts, [[], [runtime_cost_probe(1)]]))]) :-
+    wam(ccs_plain3/1, Opts, Text),
+    once(lower_predicate_to_elixir(ccs_plain3/1, Text, [module_name('M') | Opts], Code)),
+    assertion(count(Code, "WamRuntime.run_branches(branches, branch_state)", 1)),
+    assertion(count(Code, "branches = [", 1)),
+    assertion(count(Code, "|> Task.", 0)).
 
 % A `!` after a call drops the clauses that the callee has left, so Elixir may
 % not have given them to branches. Only the way from the call to the end of its

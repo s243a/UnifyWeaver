@@ -3154,14 +3154,11 @@ test_par_wrap_segment_emits_super_wrapper :-
             sub_string(Code, _, _, _, 'Map.get(state, :parallel_depth, 0) > 0'),
             sub_string(Code, _, _, _, 'clause_ClauseStart_impl(state)'),
             sub_string(Code, _, _, _, 'cut_point: state.choice_points'),
-            sub_string(Code, _, _, _, 'Task.async_stream'),
-            sub_string(Code, _, _, _, 'try do'),
             % Phase 4b: branches run with branch_mode: true; backtrack
-            % returns {:branch_exhausted, accum} which the task wrapper
-            % case-of unpacks. The fail-throw catch arm is now `{:fail, _s}`.
+            % returns {:branch_exhausted, accum}, which run_branches/2
+            % unpacks.
             sub_string(Code, _, _, _, 'branch_mode: true'),
-            sub_string(Code, _, _, _, '{:branch_exhausted, accum} when is_list(accum) -> accum'),
-            sub_string(Code, _, _, _, '{:fail, _s} -> []'),
+            sub_string(Code, _, _, _, 'WamRuntime.run_branches(branches, branch_state)'),
             % Phase 4d: branchs PARENT agg CP is stamped with
             % :branch_sentinel before fan-out so backtrack/1 only
             % returns :branch_exhausted on THAT CP — nested agg CPs
@@ -3348,8 +3345,8 @@ test_par_wrap_segment_cost_gate_passes_high_cost :-
         (   heavy_segment_fixture(Segs),  % cost ~22-23 per clause
             par_wrap_segment(tier2_pure3/2, Segs, [forkMinCost(20)], Code),
             Code \== "",
-            % Sanity: the emitted wrapper still has the cond/Task.async_stream shape.
-            sub_string(Code, _, _, _, "Task.async_stream")
+            % Sanity: the emitted wrapper still fans out.
+            sub_string(Code, _, _, _, "WamRuntime.run_branches(branches, branch_state)")
         ->  pass(Test)
         ;   fail_test(Test, 'cost gate wrongly suppressed wrapper for high-cost predicate')
         ),

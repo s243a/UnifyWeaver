@@ -1623,11 +1623,8 @@ lower_instr_list([PC-Instr|Rest], Labels, FuncName, Suffix, [Expr|Exprs]) :-
 %     sequential;
 %   - checks `parallel_depth > 0` — nested forks suppressed, fall back;
 %   - otherwise pins the cut barrier, increments parallel_depth, fans
-%     out via `Task.async_stream` with a per-branch try/catch so CPS
-%     throws convert to return values (see
-%     `examples/debug_tier2_async_stream_throw_catch.exs` — naked throws
-%     crash the parent process on any BEAM node, not just termux), and
-%     hands full-exhaustion branch results to `merge_into_aggregate/2`.
+%     out via `run_branches/2`, and hands its results to
+%     `merge_into_aggregate/2`.
 %
 % Four static gates at Prolog level:
 %   1. `intra_query_parallel(false)` option absent — runtime kill-switch.
@@ -1882,51 +1879,8 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
 
         branches = [~w]
 
-        branch_results =
-          branches
-          |> Task.async_stream(fn branch ->
-               try do
-                 # Branchs clause body proceeds via state.cp = the
-                 # parents post-call continuation (typically the
-                 # findalls k1, which contains aggregate_collect +
-                 # throw fail). The throw drives backtrack-in-branch-
-                 # mode, which returns {:branch_exhausted, accum} as
-                 # the wrap_segment catchs `other` arm. That tuple
-                 # propagates up through state.cp.(state) as the
-                 # branchs return value.
-                 case branch.(branch_state) do
-                   {:branch_exhausted, accum} when is_list(accum) -> accum
-                   _ -> []
-                 end
-               catch
-                 # If backtrack ever re-throws fail (no more CPs at
-                 # all — shouldnt happen in normal flow because the
-                 # agg frame stays as a sentinel), the branch
-                 # contributes nothing.
-                 {:fail, _s} -> []
-                 # Phase 4 risk #1: multi-clause helpers called from
-                 # the branchs body use switch_on_constant + throw
-                 # {:return, _} to short-circuit clause dispatch. The
-                 # short-circuited clauses eventual proceed reaches
-                 # the branchs stub cp and produces a
-                 # {:branch_exhausted, accum} result; thats what gets
-                 # wrapped in :return. Unwrap it here so it counts as
-                 # this branchs contribution. Other :return shapes
-                 # (which shouldnt occur in branch context) collapse
-                 # to no contribution.
-                 {:return, {:branch_exhausted, accum}} when is_list(accum) -> accum
-                 {:return, _} -> []
-               end
-             end,
-             on_timeout: :kill_task,
-             ordered: true,
-             max_concurrency: System.schedulers_online())
-          |> Enum.flat_map(fn
-            {:ok, solutions} when is_list(solutions) -> solutions
-            _ -> []
-          end)
+        branch_results = WamRuntime.run_branches(branches, branch_state)
 
-        # The branches are in clause order, and so are their solutions.
         # Merge all branch contributions into the parents agg frame,
         # then throw fail to drive the parents standard backtrack ->
         # finalise_aggregate flow on the merged accum. The parent is
@@ -1944,8 +1898,8 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
 %  the cond block dispatches to one of three behaviours based on a
 %  per-predicate decision in the WamRuntime ETS table:
 %
-%    :go_parallel    — fan out via Task.async_stream (existing
-%                      parallel-arm code, inlined verbatim).
+%    :go_parallel    — fan out via run_branches/2, as the wrapper
+%                      without the probe does.
 %    :go_sequential  — call the sequential _impl directly.
 %    :probe          — measure the sequential call via :timer.tc/1,
 %                      then update the decision table with the
@@ -2003,28 +1957,7 @@ emit_par_tier2_wrapper_with_probe(EntryFunc, EntryImplFunc, BranchImplFuncs,
 
             branches = [~w]
 
-            branch_results =
-              branches
-              |> Task.async_stream(fn branch ->
-                   try do
-                     case branch.(branch_state) do
-                       {:branch_exhausted, accum} when is_list(accum) -> accum
-                       _ -> []
-                     end
-                   catch
-                     {:fail, _s} -> []
-                     {:return, {:branch_exhausted, accum}} when is_list(accum) -> accum
-                     {:return, _} -> []
-                   end
-                 end,
-                 on_timeout: :kill_task,
-                 ordered: true,
-                 max_concurrency: System.schedulers_online())
-              |> Enum.flat_map(fn
-                {:ok, solutions} when is_list(solutions) -> solutions
-                _ -> []
-              end)
-
+            branch_results = WamRuntime.run_branches(branches, branch_state)
             merged = WamRuntime.merge_into_aggregate(state, branch_results)
             throw({:fail, merged})
         end

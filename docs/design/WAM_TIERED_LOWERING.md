@@ -228,6 +228,12 @@ Requires runtime support — new predicates in
   aggregate still has a `!` to run, which drops what the call has left. The
   emitter notes this in the env frame before each call of a predicate with a
   `!`. Such a call runs in order.
+- `WamRuntime.run_branches(branches, branch_state)` — runs each branch in a
+  task of its own and returns their solutions in clause order. A branch ends
+  by giving `{:branch_exhausted, solutions}`, with an empty list when its
+  clause has none. There is no time limit, and any other end is an error or
+  goes on as the exception it is: a list without one clause's solutions would
+  look like an answer.
 - `WamRuntime.merge_into_aggregate(state, branch_results)` — feeds
   fully-exhausted branch outputs into the surrounding aggregate
   accumulator, in their order.
@@ -237,7 +243,7 @@ There is one branch per clause, and the results are taken in clause order, so
 its body at a label of its own, for the indexing to jump to, is one branch.
 The indexing is in none.
 
-Both land in the Tier-2 implementation PR; the WAM target doesn't
+All of them land in the Tier-2 implementation PR; the WAM target doesn't
 have aggregate-frame markers yet, so building them is part of Tier-2
 scope.
 
@@ -328,33 +334,14 @@ defp clause_main(state) do
       # aggregate's accumulator (the caller was inside findall /
       # bagof / aggregate_all).
       #
-      # CRITICAL: the task function wraps each branch call in try/catch.
+      # CRITICAL: `run_branches/2` wraps each branch call in try/catch.
       # CPS-lowered clause bodies signal failure via `throw({:fail, s})`
       # and (optionally) early return via `throw({:return, r})`. A naked
       # throw inside a Task.async_stream body escapes as `{:nocatch, _}`
       # and CRASHES THE PARENT PROCESS — async_stream does not capture
-      # thrown values by default. The per-branch try/catch converts
-      # thrown values into return values so the stream emits a clean
-      # `{:ok, list}` per branch. Verified by
+      # thrown values by default. Verified by
       # `examples/debug_tier2_async_stream_throw_catch.exs`.
-      branch_results =
-        branches
-        |> Task.async_stream(fn branch ->
-             try do
-               branch.(branch_state)
-             catch
-               {:fail, _state} -> []
-               {:return, result} when is_list(result) -> result
-               {:return, result} -> [result]
-             end
-           end,
-           on_timeout: :kill_task,
-           ordered: true,
-           max_concurrency: System.schedulers_online())
-        |> Enum.flat_map(fn
-          {:ok, solutions} when is_list(solutions) -> solutions
-          _ -> []
-        end)
+      branch_results = WamRuntime.run_branches(branches, branch_state)
 
       WamRuntime.merge_into_aggregate(state, branch_results)
   end
