@@ -60,7 +60,7 @@ The left side gives a second reading. In *sold cars under its own marque in Aust
 
 ## Pronouns (`run/pronouns.txt`, `run/fresh_pronouns.txt`)
 
-John's ideas, in order: when a subject is a pronoun, look at the subject of the sentence before; then let the type choose. `pronouns.pl` holds the rules. They were written against 60 pronouns that Claude had labelled for an earlier look, then frozen (`b31b62e39`) and run on 39 fresh ones, labelled by Claude before any method was run on them (`fresh_pronouns.json`).
+John's ideas, in order: when a subject is a pronoun, look at the subject of the sentence before; then let the type choose. `pronouns.pl` holds the rules. They were written against 60 pronouns that Claude had labelled for an earlier look, then frozen (`d0078ef84`) and run on 39 fresh ones, labelled by Claude before any method was run on them (`fresh_pronouns.json`).
 
 | Right / wrong / no answer | 60 seen | 39 fresh |
 |---|---|---|

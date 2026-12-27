@@ -20,7 +20,7 @@ python -m pytest test_clauses.py
 
 ## Result (`run/test.txt`, `run/test_tags.txt`)
 
-1,439 new Wikipedia sentences with 3,242 actions. The rules were written on other sentences and frozen in commit `e13e6d314` before this one run.
+1,439 new Wikipedia sentences with 3,242 actions. The rules were written on other sentences and frozen in commit `eda479c62` before this one run.
 
 | | From the words alone | Told each word's use |
 |---|---|---|
@@ -57,7 +57,7 @@ python -m pytest test_uses.py
 - **A small layer** (7,690 numbers) on BERT's 8th layer, taught by words with one use only. *Committee* can only be a noun and *wrote* only a past verb. Nobody labelled anything, and spaCy's tags are not used. This is John's "the word also may imply the type".
 - **Both** multiplies the two, and WordNet's share of each use.
 
-1,467 more new sentences, looked at once after commit `fd3dce38e` (`run/test_uses.txt`):
+1,467 more new sentences, looked at once after commit `b91ccd9b2` (`run/test_uses.txt`):
 
 | | Right use, of 6,749 words with several | Of what the rules read, the same as spaCy |
 |---|---|---|
@@ -95,7 +95,7 @@ python joined.py sentences.json sentences.pt      # a minute or less
 
 **The yardstick.** spaCy leaves *won* in *she ran and won* without a subject. `joined.py` follows its tree to the subject that is meant, and doesn't score the subject where the tree doesn't say.
 
-1,456 new sentences with 3,210 actions, looked at once after commit `fe6ac49c7` (`run/test_joined.txt`). BERT scores the word uses in the first two rows:
+1,456 new sentences with 3,210 actions, looked at once after commit `984f99a67` (`run/test_joined.txt`). BERT scores the word uses in the first two rows:
 
 | | Read | Of those, the same as spaCy | Of all actions, read the same |
 |---|---|---|---|
@@ -124,7 +124,7 @@ python whose_test.py sentences.json clauses.pt run/whose.pt
 
 The heads learned from spaCy's subjects in 1,863 joined clauses, so unlike the small layer above, this one has a teacher. In practice the facts from the grammar added nothing.
 
-1,427 new sentences, looked at once after commit `d87268a00` (`run/test_whose.txt`):
+1,427 new sentences, looked at once after commit `238ec1b64` (`run/test_whose.txt`):
 
 | | Same subject as spaCy, 917 joined clauses | Same reading as spaCy, of all that is read |
 |---|---|---|
@@ -133,7 +133,7 @@ The heads learned from spaCy's subjects in 1,863 joined clauses, so unlike the s
 
 - **It changed the subject in 145 of 1,163 joined clauses.** spaCy names a subject in 98 of them: 56 changes went to it and 17 away from it.
 - **By hand it looks better than that.** Claude judged 80 of the changes, seeing both nouns but not which method picked which. Attention's was right in 70, the rule's in 2, and neither in 8 (`run/hand_whose_80.json`). In several of them spaCy has it wrong. Nobody else has checked these.
-- **The trust means something:** at 0.9 or more it agrees with spaCy in 442 of 455, and below 0.5 in 34 of 76.
+- **The trust orders the answers:** at 0.9 or more it agrees with spaCy in 442 of 455, and below 0.5 in 34 of 76. It is a share among the nouns on offer, and one of them always wins, so it isn't a calibrated certainty.
 - No single head does it. The largest weights are 5-11, 7-2 and 6-4, all small.
 - Clauses with *who*, *which* and *that* didn't gain against spaCy: 118 of 155 before and after.
 - It still gives *department* for *The department is overseen by the Governor, acting as State Superintendent*, at a trust of 0.89.

@@ -1,5 +1,7 @@
 # One model: BERT, the Prolog rules and the trained heads
 
+`EVIDENCE.md` says what each number rests on, for this folder and the eight beside it.
+
 `../trained_heads` put BERT and a grammar table into one PyTorch model, but the table came from spaCy. John asked to use our own rules instead. `reader.py` does, and joins the other pieces:
 
 1. BERT reads the text once.
@@ -12,7 +14,7 @@ export BERT_DIR=... WNDB=...                     # see ../attention_links and ..
 python reader.py "Maria thanked the driver because he had waited. The company sold the old plant after it lost money for years."
 python check_pronouns.py RELEVER_DIR pronouns.json
 python check_actions.py sentences.json out.json && python check_actions.py --score sentences.json out.json
-python -m pytest test_reader.py
+python -m pytest                                 # test_table.py and test_rule_loss.py also run in CI
 ```
 
 ```
@@ -22,11 +24,13 @@ company | sold | plant
 it = company (0.96) | lost | money
 ```
 
+The number beside a noun is its share among the nouns on offer. One of them always wins, so it is not a certainty.
+
 spaCy's trained parser isn't used to read. Its fixed splitting rules still cut the text into words and sentences, and its parses taught the subject vote.
 
 ## Pronouns: our table against spaCy's
 
-BERT, the heads and their weights are the same. Only the table of nouns differs. The weights were trained with spaCy's tables. Claude labelled 122 new pronouns before either was scored (`pronouns.json`, one run after commit `a4a933648`, `run/test_pronouns.txt`).
+BERT, the heads and their weights are the same. Only the table of nouns differs. The weights were trained with spaCy's tables. Claude labelled 122 new pronouns before either was scored (`pronouns.json`, one run after commit `9ae8b2d9c`, `run/test_pronouns.txt`).
 
 | | The 300 pronouns used before | 122 new ones |
 |---|---|---|
@@ -52,31 +56,48 @@ So one pass of BERT is nearly as good. A paragraph of three sentences takes abou
 - The table holds the strongest readings only, so a wrong reading can't be recovered by a vote.
 - *The Oslo Metro is a rapid transit system serving Oslo* gives *Metro is Oslo*: *serving* is read as part of the noun phrase.
 
-## Training through the rules (`rules_train.py`)
+## Training through the rules (`rules_train.py`, `rule_loss.py`)
 
-For training, Prolog lists every reading of a sentence and the word uses that each one rests on (`table.pl -- readings`). PyTorch works out a reading's strength again as the smallest share among those uses, so a loss on readings reaches the shares and the layer behind them.
+For training, Prolog lists the readings of a sentence and the word uses that each one rests on (`table.pl -- readings`). PyTorch works out a reading's strength again as the smallest share among those uses, so a loss on readings reaches the shares and the small layer behind them.
 
-For each verb: `loss = -log(strength of the right readings / strength of all readings and of "not a verb here")`, with strengths to the power 0.25.
+For each verb: `loss = -log(strength of the right readings / strength of the listed readings and of "not a verb here")`, with strengths to the power 0.25.
 
-The answers say only who did what to whom, from spaCy's parses. **Nothing tells the layer what use any word has.** Only the layer learned here (7,690 numbers). BERT and the rules stayed as they were.
+**What is learned, and what isn't:**
+
+- The strengths of a fixed list of readings are differentiated. Prolog's search isn't, and no rule is learned.
+- The list leaves out word uses with a share below 0.003 and readings with a strength below 0.001.
+- Only the word-use layer was fitted here, 7,690 numbers. BERT, the heads and the rules stayed as they were. When reading, the shares go to Prolog as plain numbers.
+- The answers are spaCy's: who did what to whom. No word's use is given.
+- Where no reading says the answer, all of them count as right. That is a weaker lesson: only that the word is a verb.
+- A subject that a clause borrows isn't checked in training, only its object.
 
 ```bash
 python rules_train.py run/rules_layer.pt practice.json practice.pt sentences.json sentences.pt ...     # about a minute
 python check_actions.py sentences.json out.json --layers run/rules_layer.pt run/rules_layer_told.pt
+python check_actions.py --score sentences.json out.json
 ```
 
-It learned from 9,278 verbs in the sentences of earlier tests. The settings were chosen on practice sentences, then frozen (`a618082b2`) before one run on new sentences (`run/test_rules.txt`):
+### Result
 
-| Word uses | Of what is read, same as spaCy | No such action | All actions read the same |
-|---|---|---|---|
-| Before | 75.2% | 6.7% | 61.1% |
-| Told each word's use by spaCy | 77.2% | 5.4% | 62.6% |
-| **Trained through the rules** | **79.5%** | 2.7% | 62.7% |
+One run on 1,468 new sentences after commit `877e1f678` (`run/test_rules_2.txt`). spaCy finds 3,255 actions in them. **spaCy is both the teacher and the yardstick, so this is agreement, not accuracy.**
 
-- **It beat being told the uses,** because it learns what matters for the readings. It is worse at the uses themselves: on practice sentences it is right in 91% of the words with several uses, against 95% when told and 87% before.
-- **By hand:** it changed 331 readings. Claude judged 80 without knowing which was which: after is better in 43, before in 19, and 18 are unclear (`run/hand_rules_80.json`). Nobody else has checked them.
-- *The committee plans the attack and cut the ropes*: *cut* went from 28% past verb to 93%.
-- It mostly removes wrong readings. It adds few new ones, because the rules are the same.
+| Word-use layer | Actions read | Same as spaCy, of all 3,255 | Same as spaCy, of those read | No such action in spaCy, of those read |
+|---|---|---|---|---|
+| Before | 2,661 | 63.3% | 77.5% | 5.4% |
+| Trained on spaCy's word tags | 2,678 | 64.3% | 78.2% | 5.2% |
+| Trained through the rules | 2,606 | 64.7% | 80.8% | 2.3% |
+
+- **It gains in both columns over the layer it started from,** by 1.4 points of all actions and 3.3 points of those read. Part of the second gain is that it reads fewer.
+- **Against training on the tags, the gain over all actions is only 0.4 points.** What differs is that fewer of its readings have no counterpart in spaCy.
+- The second row is a layer *trained* on tags. It is not given any tag when it reads.
+- **By hand:** it changed 244 readings. Claude judged 80 without knowing which was which: after is better in 50, before in 15, and 15 are unclear (`run/hand_rules_2_80.json`). This is a look at the changed readings only, by the agent that built it. It isn't an accuracy, and nobody else has checked it.
+- *The committee plans the attack and cut the ropes*: *cut* went from mostly base form to 92% or more past form.
 - Pronouns didn't change: 116 of 122 (`run/test_pronouns_rules_layer.txt`).
 
-`reader.py` now uses this layer.
+### The first version had a mistake
+
+dot doubted a test that let a strength match *any* reading. It hid that PyTorch's strength was wrong in 16% of the readings: after a helper (*was built*, *has played*) the grammar adds the past form's share to the participle's, and PyTorch didn't. The test now compares reading by reading. With the right strengths, the layer also stopped telling *has played* from *played*, and the cut at a share of 0.03 then threw the participle away. `reader.py` now keeps it while the past form stays.
+
+The first version's run (12,000 to 14,000 in `EVIDENCE.md`, `run/test_rules.txt`, `run/hand_rules_80.json`) is kept for the record: 61.1% to 62.7% of all actions, 75.2% to 79.5% of those read. The layer in `run/` is the second one, so that run can only be repeated at commit `7253d183f`.
+
+`reader.py` now uses the layer trained through the rules.
