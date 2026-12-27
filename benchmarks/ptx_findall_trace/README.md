@@ -621,9 +621,11 @@ processes. Median device ms over three processes, default level / level 1:
 | spread:1500 | 33.531 / 4.874 | 6.88 | 27.517 / 27.730 | 0.99 |
 
 A median hides something at level 1. There the same launch of the same kernel
-over the same table takes about 5 ms or about 28 ms, and few are in between.
-Share of the 120 timed launches that took more than twice the fastest of
-either level:
+over the same table takes about 5 ms or about 28 ms, intermittently under the
+same nominal conditions, and few are in between. Share of timed sequences that
+took more than twice the fastest of either level. Each figure pools 60 of the
+prepared kernel and 60 of the op; a sequence is one launch, or all 16 for
+`split:16384`:
 
 | condition | `sum` | `sum`, level 1 | `scan` | `scan`, level 1 |
 |---|---:|---:|---:|---:|
@@ -634,6 +636,10 @@ either level:
 | compact:1500 | 0% | 0% | 0% | 0% |
 | spread:1500 | 100% | 4% | 100% | 64% |
 
+The prepared kernel alone gives 25 of 60 and 41 of 60 for `scan` at level 1
+with `spread:750` and `spread:1500`, and each of the three processes has both
+speeds.
+
 All tables: [JIT_TABLES.md](results/JIT_TABLES.md),
 [JIT_COUNTERS.md](results/JIT_COUNTERS.md).
 
@@ -642,24 +648,29 @@ All tables: [JIT_TABLES.md](results/JIT_TABLES.md),
 at most half of its time in `one:262144` and `spread:750`, and a ratio of 3 or
 more in `spread:750`.
 
-- **Layout and JIT level interact:** both kernels meet the rule. The sixfold
-  gap is there only in a large launch over spread cells. Split the batch, or
-  put the cells together, and both levels are fast.
+- **Layout and JIT level interact:** both kernels meet the rule. In these
+  tests, splitting the batch removed the large slowdown at both levels, and so
+  did putting the cells together **[dot]**.
 - **The counters agree.** In one large launch `sum` reads 17,778 bytes a row
   from GPU memory at the default level and 3,491 at level 1; with 750 keys
   together 289 and 127.
-- **Level 1 is not immune** (seen after the run, not asked in advance). It gets
-  slow at random, and then it is as slow as the default level. Its counted
-  large `scan` launch was a slow one: 20.2 ms and 12,339 bytes a row.
-- **Inferred, not measured:** two speeds for one launch look like a feedback.
-  Rows that drift apart miss the cache more, and the misses make them drift
-  further. The compile would then decide how easily a launch tips over.
-- **Open:** what in the default level's code tips it so easily. The reports
+- **Level 1 is not immune** (seen after the run, not asked in advance). It is
+  intermittently as slow as the default level. Its counted large `scan` launch
+  was a slow one: 20.2 ms and 12,339 bytes a row. What sets the speed of a
+  launch, and whether launches are independent, isn't established **[dot]**.
+- **A hypothesis, not measured:** two speeds for one launch look like a
+  feedback. Rows that drift apart miss the cache more, and the misses make them
+  drift further. The compile would then decide how easily a launch tips over.
+  The counters come from a separate, profiled run, and 1.05 and 2.1 MB are
+  nominal footprints, not what was measured to be in the L2 cache **[dot]**.
+- **Open:** the mechanism, and what in the default level's code makes the
+  slowdown so easy to hit. The reports
   that hold the driver's code were kept but not read, because the rule asks
   for that only when splitting doesn't help.
 - **For users:** split a large batch over a wide table, as above: launches of
-  16,384 rows were never slow here. Choosing level 1 instead is not dependable. It is one table on one card, so nothing
-  is chosen automatically.
+  16,384 rows showed no large slowdown here. Level 1 usually helps the original
+  layout, but it is not a reliable remedy across the layouts tested **[dot]**.
+  It is one table on one card, so nothing is chosen automatically.
 
 ```bash
 T=benchmarks/ptx_findall_trace/batch_split.py; O=~/.cache/ptx_findall_trace

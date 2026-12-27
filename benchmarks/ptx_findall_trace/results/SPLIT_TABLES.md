@@ -1,4 +1,4 @@
-powerlaw:6000, S = 175, M = 4, seed 0, v0.1-11404-ge2b100053baf5398a46c262d61f74f1dbad34e60; 3 processes a kernel, 20 trials each; NVIDIA GeForce GTX 1660 SUPER, torch 2.13.0+cu130, driver 591.74
+powerlaw:6000, S = 175, M = 4, seed 0, v0.1-11404-ge2b100053baf5398a46c262d61f74f1dbad34e60; 3 processes a kernel, 20 trials each; NVIDIA GeForce GTX 1660 SUPER, torch 2.13.0+cu130, driver 591.74. Each time is the median over the processes' medians (lowest to highest of those medians, not of the trials).
 
 **Device ms of the launch sequence, buffers made beforehand**
 
@@ -88,7 +88,7 @@ powerlaw:6000, S = 175, M = 4, seed 0, v0.1-11404-ge2b100053baf5398a46c262d61f74
 | compact:3000 | 1.37 |
 | spread:3000 | 0.94 |
 
-**Share of all timed sequences (on the device, both kinds) that took more than twice the fastest one of either level**
+**Share of all timed sequences on the device, prepared kernel and op pooled, that took more than twice the fastest one of either level** (a split sequence is all its launches)
 
 | condition | count | count@1 |
 |---|---:|---:|

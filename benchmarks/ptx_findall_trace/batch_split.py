@@ -474,7 +474,8 @@ def report(path: str) -> int:
     names, conds = head["kernels"], head["conditions"]
     print(f"{head['workload']}, S = {head['S']}, M = {head['M']}, seed {head['seed']}, {head['commit']}; "
           f"{head['repeats']} processes a kernel, {head['trials']} trials each; {recs[0]['gpu']}, "
-          f"torch {recs[0]['torch']}, driver {recs[0]['before'].get('driver_version', '?')}\n")
+          f"torch {recs[0]['torch']}, driver {recs[0]['before'].get('driver_version', '?')}. "
+          "Each time is the median over the processes' medians (lowest to highest of those medians, not of the trials).\n")
     for kind, title in (("kernel", "Device ms of the launch sequence, buffers made beforehand"), ("op", "Device ms of the launch sequence through the op"),
                         ("wall", "Host wall ms, submit to finish")):
         print(f"**{title}**\n\n| condition | " + " | ".join(names) + " |\n|---|" + "---:|" * len(names))
@@ -494,8 +495,8 @@ def report(path: str) -> int:
                    for n in names}
             print(f"| {c} | " + " | ".join(f"{mid[n] / mid[n + '@1']:.2f}" for n in pairs) + " |")
         both = [m for n in pairs for m in (n, n + "@1")]
-        print("\n**Share of all timed sequences (on the device, both kinds) that took more than twice the fastest one "
-              "of either level**\n\n| condition | " + " | ".join(both) + " |\n|---|" + "---:|" * len(both))
+        print("\n**Share of all timed sequences on the device, prepared kernel and op pooled, that took more than "
+              "twice the fastest one of either level** (a split sequence is all its launches)\n\n| condition | " + " | ".join(both) + " |\n|---|" + "---:|" * len(both))
         for c in conds:
             ms = {n: [x for r in recs if r["kernel"] == n for k in ("kernel", "op") for x in r["ms"][k][c]] for n in both}
             print(f"| {c} | " + " | ".join(
