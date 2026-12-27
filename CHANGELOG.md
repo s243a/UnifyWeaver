@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **First-argument lookup keeps every answer on the F# WAM target.** With a
+  variable clause beside the constants, the jump to a matching clause worked
+  on the caller's choice point, and dropped or changed it. When two clauses
+  had the same constant, only the last was found, and the number `3` and the
+  atom `'3'` were one key. A predicate whose clauses all start with a structure
+  succeeded without running any of them.
 - **A cut after a call keeps the caller's other answers on the F# WAM
   target.** Backtracking into a call that had returned did not bring back
   its caller's cut barrier, and neither did the end of a `findall/3`, a
