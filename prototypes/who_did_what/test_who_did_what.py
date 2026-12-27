@@ -176,6 +176,13 @@ def test_a_key_given_twice_and_a_changed_file_stop_a_run(tmp_path):
         freeze.receipt(tmp_path / 'r.json', [tmp_path / 'v.json'])
 
 
+def test_only_prolog_can_turn_the_way_a_sentence_leans():
+    rows = [row(1, (1., 2.), 'match', 'mismatch'), row(2, (2., 1.)), row(3, (1., 1.)), row(4, (1., 2.))]
+    votes = {f'p00 s{n}': {'by': 'yes', 'to': 'no'} for n in (1, 2, 3)} | {'p00 s4': {'by': 'yes', 'to': 'yes'}}
+    assert result.flips(rows, votes) == ['level by the model, level with Prolog: 1', 'right way by the model, right way with Prolog: 1',
+                                         'wrong way by the model, right way with Prolog: 1']
+
+
 def test_nothing_right_is_inconclusive():
     pairs = [{'id': 'p00', 'relation': 'buy', 'x': 'Nokia'}]
     said = result.report(pairs, [row(1), row(2)], {'A': {'p00 s1': 'none', 'p00 s2': 'none'}, 'B': {'p00 s1': 'none', 'p00 s2': 'none'}, 'C': {}})

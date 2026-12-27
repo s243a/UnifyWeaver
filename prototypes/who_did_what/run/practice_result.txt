@@ -106,3 +106,7 @@ other       accepted                        15               6         452
 other       not accepted                     1              10         448
 unsure      accepted                         2               1           8
 unsure      not accepted                     0               1           0
+
+WHICH WAY A SENTENCE LEANS, where it states one direction only
+right way by the model, right way with Prolog: 123
+wrong way by the model, wrong way with Prolog: 4

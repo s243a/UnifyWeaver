@@ -166,6 +166,20 @@ def kinds(rows, votes):
     return out
 
 
+def flips(rows, votes):
+    """Sentences that state one direction only: does the model lean the right way, and what does Prolog's move change?
+
+    Taking off the reversed statement's score widens the model's lean and never turns it. Prolog can."""
+    count = collections.Counter()
+    for r in rows:
+        v = votes[f"{r['pair']} {r['sentence']}"]
+        way = next((w for w in WAYS if v[w] == 'yes' and v[OTHER[w]] == 'no'), None)
+        if way:
+            lean = [ARMS[a](r, way) - ARMS[a](r, OTHER[way]) for a in ('model', 'model + Prolog')]
+            count[tuple('right way' if x > 1e-9 else 'wrong way' if x < -1e-9 else 'level' for x in lean)] += 1
+    return [f'{a} by the model, {b} with Prolog: {n}' for (a, b), n in sorted(count.items())]
+
+
 def report(pairs, rows, votes):
     votes = dict(votes, settled=judge.settled(votes['A'], votes['B'], votes['C']))
     both = [k for k, v in votes['settled'].items() if v == {'by': 'yes', 'to': 'yes'}]
@@ -173,7 +187,8 @@ def report(pairs, rows, votes):
     out += ['\nSETTLED, unsure counted as right'] + table(rows, votes['settled'], pairs, 'yes')
     for name in 'AB':
         out += [f'\nREADER {name} alone, unsure counted as wrong'] + table(rows, votes[name], pairs)
-    return '\n'.join(out + ['\nWHAT THE MODEL AND PROLOG SAY, counted over both searches of a pair'] + kinds(rows, votes['settled']))
+    return '\n'.join(out + ['\nWHAT THE MODEL AND PROLOG SAY, counted over both searches of a pair'] + kinds(rows, votes['settled'])
+                     + ['\nWHICH WAY A SENTENCE LEANS, where it states one direction only'] + flips(rows, votes['settled']))
 
 
 def main(pairs, rows, votes, receipt=None):

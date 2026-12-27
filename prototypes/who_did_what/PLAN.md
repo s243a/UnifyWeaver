@@ -10,7 +10,7 @@ A pair is an action and a name X, asked both ways: "countries that occupied Afgh
 
 - **Actions** (`relations.py`): 42 for the test, between countries, companies or organizations. None was used in the earlier tests or practice. 12 others, studied before, are for practice.
 - **Names** (`pick_pairs.py`): picked from counts only. X stands shortly before the action word in at least 5 articles and shortly after it in at least 5, and in at most 35,000 sentences. Fixed seed, a name at most twice, an action at most twice. That gave **60 test pairs** (40 actions, 51 names) and 20 practice pairs, with no action and no name in common.
-- **Sentences** (`gather.py`): out of all sentences in RELEVER's 1.1 million Wikipedia paragraphs that name X, the 30 with the highest cosine to either statement of the pair. An 8-bit copy of the encoder first picks 1,000. No parse, word list or label is used, so the 30 hold what search would bring up: right ones, reversed ones and many others.
+- **Sentences** (`gather.py`): out of all sentences in RELEVER's 1.1 million Wikipedia paragraphs that name X, the 30 with the highest cosine to either statement of the pair. An 8-bit copy of the encoder first picks 1,000. No kept sentence stood below place 373 of those. No parse, word list or label is used, so the 30 hold what search would bring up: right ones, reversed ones and many others.
 
 ## Labels
 
@@ -70,7 +70,7 @@ On practice the first difference had a spread of 0.115 between pairs. With about
 
 A gain speaks for these fixed methods. It wouldn't show that an entailment model can't learn direction.
 
-Also reported, not decided on: how many of the 120 searches have a right sentence, how many pairs have one both ways and the result on those alone, the intervals when names are drawn instead of actions, sentences that state both directions, the other arms and measures, and a table of what the model and Prolog say for right, reversed and other sentences. Those counts describe a built shortlist and are not an accuracy. Run once. Nothing is tuned afterwards on these pairs.
+Also reported, not decided on: how many of the 120 searches have a right sentence, how many pairs have one both ways and the result on those alone, the intervals when names are drawn instead of actions, sentences that state both directions, how often Prolog turns the way a sentence leans (to the right side or to the wrong one), the other arms and measures, and a table of what the model and Prolog say for right, reversed and other sentences. Those counts describe a built shortlist and are not an accuracy. Run once. Nothing is tuned afterwards on these pairs.
 
 ## Limits known now
 
