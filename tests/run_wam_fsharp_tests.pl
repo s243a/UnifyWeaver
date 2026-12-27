@@ -47,6 +47,9 @@
 %%   tests/test_wam_aggregate_answers.pl
 %%     - only the F# targets: every answer of clauses that go on after an
 %%       aggregate, in both emit modes.
+%%   tests/test_wam_fsharp_redo_answers.pl
+%%     - every answer of clauses that go on after a call, in both emit modes,
+%%       and the builtins that a lowered function may run itself.
 %%   tests/core/test_wam_lmdb_cross_target_conformance.pl
 %%     - builds a tiny int-native LMDB fixture (needs python3 + lmdb) and
 %%       asserts every available target's LMDB category_ancestor benchmark
@@ -167,6 +170,8 @@ fsharp_test('tests/test_wam_aggregate_answers.pl',
             run_tests([wam_aggregate_answers:unmatched, wam_aggregate_answers:matched,
                        wam_aggregate_answers:fsharp,
                        wam_aggregate_answers:fsharp_functions])).
+fsharp_test('tests/test_wam_fsharp_redo_answers.pl',
+            'F# answers after a call, in order (interpreter + functions)', run_tests).
 fsharp_test('tests/core/test_wam_lmdb_cross_target_conformance.pl',
             'WAM LMDB cross-target conformance (F# eager/lazy/cached vs oracle; Rust opt-in)',
             run_tests).

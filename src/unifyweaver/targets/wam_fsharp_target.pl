@@ -366,11 +366,10 @@ lower_all_fs([], _, _, _, []).
 lower_all_fs([P|Rest], BasePCMap, DetectedKernels, Options, [Entry|RestEntries]) :-
     wam_fsharp_predicate_wamcode(P, WamCode),
     predicate_base_pc_fs(P, BasePCMap, BasePC),
-    pairs_keys(DetectedKernels, ForeignKeys),
     % Thread the user Options (t9_min_rows / t9_max_rows / fact_table_inline)
     % so lower_predicate_to_fsharp can apply the T9 fact-table inline.
     lower_predicate_to_fsharp(P, WamCode,
-        [base_pc(BasePC), foreign_preds(ForeignKeys)|Options], Entry),
+        [base_pc(BasePC)|Options], Entry),
     lower_all_fs(Rest, BasePCMap, DetectedKernels, Options, RestEntries).
 
 
