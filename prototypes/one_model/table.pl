@@ -5,8 +5,11 @@
 % and which words can be a subject or what a pronoun stands for. One sentence in, one line out.
 %
 %   swipl -q -g main -t halt table.pl < tokens.jsonl
+%   swipl -q -g main -t halt table.pl -- readings < tokens.jsonl      (for training)
 %
 % Tokens as in ../clause_rules/clauses.pl. Out: [Actions, Nouns], Nouns = [[Place, noun or pron, Strength], ...]
+% With `readings`: every reading before one is chosen, as [Rule, Verb, Subject, Object, Strength, Used], where
+% Used = [[Place, Use, Share], ...] is what the reading rests on. Its strength is the smallest of those shares.
 
 :- use_module('../clause_rules/clauses', [actions/2]).
 :- use_module(library(http/json)).
@@ -30,12 +33,20 @@ goes_on([tok(_, _, U)|_], P) :- \+ memberchk(pron-_, U), \+ memberchk(det-_, U),
 goes_on(_, 0).
 
 main :-
+    current_prolog_flag(argv, Argv),
     nb_setval(rules, all), set_stream(user_input, encoding(utf8)), nb_setval(used, []),
     repeat, read_line_to_string(user_input, L),
-    ( L == end_of_file -> ! ; answer(L), fail ).
+    ( L == end_of_file -> ! ; memberchk(readings, Argv) -> all_readings(L), fail ; answer(L), fail ).
 
 answer(L) :-
     atom_json_dict(L, Ls, []), clauses:tokens(Ls, Ts),
     clauses:actions(Ts, As), findall([R, V, S, O, X], member(act(R, V, S, O, X), As), Acts),
     nouns(Ts, Ns),
     json_write(current_output, [Acts, Ns], [width(0)]), nl.
+
+all_readings(L) :-
+    atom_json_dict(L, Ls, []), clauses:tokens(Ls, Ts),
+    clauses:readings(Ts, Rs), clauses:join_readings(Ts, Rs, Js), append(Rs, Js, All),
+    findall([R, V, S, O, X, Us], ( member(r(X, _, act(R, V, S, O), Used), All), X >= 0.001,
+                                   findall([I, C, P], ( member(I-C0-P, Used), term_to_atom(C0, C) ), Us) ), Out),
+    json_write(current_output, Out, [width(0)]), nl.

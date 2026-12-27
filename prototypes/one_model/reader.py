@@ -53,7 +53,7 @@ def pieces(doc, offsets):
     return out
 
 
-def uses(word, first, scores):
+def uses(word, first, scores, least=LEAST):
     """[(use, share)]: the word table says what is possible, BERT and the table how likely each use is."""
     u = words.uses(word.replace('’', "'"), first)
     several = {k: s for k, s in u if k.split('(')[0] in CONTENT}
@@ -62,17 +62,20 @@ def uses(word, first, scores):
     v = {k: float(scores[CLASSES.index(k)].detach()) * s for k, s in several.items()}
     total = sum(v.values()) or 1
     v = {k: x / total for k, x in v.items()}
-    return [x for x in u if x[0] not in several] + [(k, x) for k, x in v.items() if x >= min(LEAST, max(v.values()))]
+    return [x for x in u if x[0] not in several] + [(k, x) for k, x in v.items() if x >= min(least, max(v.values()))]
 
 
-def tables(sentences):
-    """Prolog's [actions, nouns] for each sentence, places counted from 1. sentences: [[(word, uses)]]"""
+def tables(sentences, ask=()):
+    """Prolog's [actions, nouns] for each sentence, places counted from 1. sentences: [[(word, uses)]]
+
+    ask=('readings',) gives every reading and what it rests on instead.
+    """
     lines = [json.dumps(s) for s in sentences]
 
     def run(part):
         if not part:
             return []
-        r = subprocess.run(['swipl', '-q', '-g', 'main', '-t', 'halt', f'{HERE}/table.pl'], input='\n'.join(part) + '\n', capture_output=True, text=True, timeout=300)
+        r = subprocess.run(['swipl', '-q', '-g', 'main', '-t', 'halt', f'{HERE}/table.pl', '--', *ask], input='\n'.join(part) + '\n', capture_output=True, text=True, timeout=300)
         assert not r.returncode and not r.stderr, r.stderr[:2000]
         return [json.loads(x) for x in r.stdout.splitlines()]
     out, n = [None] * len(lines), min(4, len(lines) // 8 + 1)
@@ -85,8 +88,8 @@ def tables(sentences):
 class Text:
     """What one pass of BERT leaves of a text: its words, their uses, and the attention between words."""
 
-    def __init__(self, doc, words_, attention, scores):
-        self.doc, self.pieces, self.attention, self.scores = doc, words_, attention, scores
+    def __init__(self, doc, words_, attention, states, scores):
+        self.doc, self.pieces, self.attention, self.states, self.scores = doc, words_, attention, states, scores
         self.sentences = [s for s in doc.sents]
 
     def lines(self):
@@ -109,12 +112,12 @@ class Reader(nn.Module):
         self.pronoun, self.subject = nn.Parameter(pronoun.float()), nn.Parameter(subject.float())
 
     @classmethod
-    def load(cls):
+    def load(cls, layer=f'{HERE}/../clause_rules/run/use_layer.pt'):
         import bert
         c = os.path.join(HERE, '..')
         with open(f'{c}/trained_heads/run/weights.json') as f:
             pronoun = torch.tensor(json.load(f))
-        return cls(bert.model().bert, bert.tokenizer(), torch.load(f'{c}/clause_rules/run/use_layer.pt'), pronoun, torch.load(f'{c}/clause_rules/run/whose.pt')['weights'])
+        return cls(bert.model().bert, bert.tokenizer(), torch.load(layer), pronoun, torch.load(f'{c}/clause_rules/run/whose.pt')['weights'])
 
     def look(self, text):
         """BERT, once."""
@@ -130,7 +133,7 @@ class Reader(nn.Module):
                 look[i, some], seen[some, i] = 1 / len(some), 1
         a = torch.cat([x[0] for x in out.attentions])                      # 144 heads, from, to
         states = look @ out.hidden_states[LAYERS[self.at]][0]
-        return Text(doc, w, look @ a @ seen, use_layer.scores(self.layer, states))
+        return Text(doc, w, look @ a @ seen, states, use_layer.scores(self.layer, states))
 
     def pronoun_scores(self, t, i, nouns):
         return self.pronoun @ (t.attention[:, i, nouns] + .001).log()
