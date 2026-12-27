@@ -319,7 +319,8 @@ ground_fact(H-B) :- B == true, ground(H).
 %   Lists: Pos-list(Shape, Slots) for each output that is a list (§10.12)
 %
 % Ctx.list_args holds the same pairs for the inputs that are lists: a call
-% is classified for the shape and the slots of the lists it hands on.
+% is classified for the shape and the slots of the lists it hands on. A
+% recursive call hands on the same ones (§10.13).
 
 classify_pred(PI, Mode, Cx, Ctx, Stack, Pred) :-
     classify_pred(PI, Mode, Mode, Cx, Ctx, Stack, Pred).
@@ -1268,7 +1269,7 @@ call_goal(G, Callee, Env, Counts, Cx, St0, St, Labels) :-
     call_lists(As, 1, Callee, St0, ListArgs),
     (   Callee == Self
     ->  (   CMode == SelfMode -> true ; refuse(mode_changes_in_recursion(Self, SelfMode, CMode)) ),
-        (   ListArgs == [], Ctx.list_args == [] -> true ; refuse(list_through_recursion(Self)) ),
+        lists_unchanged(Self, G, St0.head, ListArgs, Ctx.list_args),
         Rec is St0.rec + 1,
         add_work(1, 1, St0, St1),
         add_bound(Outs, St1.put(rec, Rec), St),
@@ -1334,6 +1335,21 @@ call_lists([A|As], P, Callee, St, Ls) :-
     ;   Ls = Ls1
     ),
     call_lists(As, P1, Callee, St, Ls1).
+
+% lists_unchanged(+PI, +Call, +Head, +Given, +Received): a recursive call hands
+% on each list that the clause has received, the same one at the same argument,
+% and no other (note §10.13). So every level has the lists of the first call,
+% with the shape and the slots that the predicate is classified for here. A
+% list built on the way down is another one at each level: it is refused, as
+% two lists that change places are, or a number where the list was.
+lists_unchanged(PI, Call, Head, Given, Received) :-
+    append(Given, Received, Ls),
+    forall(member(P-_, Ls),
+           (   memberchk(P-_, Given), memberchk(P-_, Received),
+               arg(P, Call, A), arg(P, Head, H), A == H
+           ->  true
+           ;   refuse(list_changes_in_recursion(PI, P))
+           )).
 
 % returned_list(+ListOuts, ...): an output that the callee returns as a list
 % is one for the caller's clause, which may use it only as such.
@@ -1568,7 +1584,7 @@ shape_reason_tier(compound_term(_), wam).
 shape_reason_tier(unbound_unification, wam).
 shape_reason_tier(maybe_bound(_), wam).
 shape_reason_tier(mutual_recursion(_), wam).
-shape_reason_tier(mode_changes_in_recursion(_), wam).
+shape_reason_tier(mode_changes_in_recursion(_, _, _), wam).
 shape_reason_tier(no_primitive(_), host).
 shape_reason_tier(side_effect(_), host).
 shape_reason_tier(meta_call(_), host).
@@ -1581,6 +1597,7 @@ shape_reason_tier(list_argument_pattern(_), host).
 shape_reason_tier(list_output_not_a_list_in_every_clause(_, _), host).
 shape_reason_tier(list_not_in_both_branches(_), host).
 shape_reason_tier(list_through_recursion(_), host).
+shape_reason_tier(list_changes_in_recursion(_, _), host).
 shape_reason_tier(list_not_built_here(_), host).
 shape_reason_tier(list_index_unbound(_), host).
 shape_reason_tier(list_element_shape(_, _), host).

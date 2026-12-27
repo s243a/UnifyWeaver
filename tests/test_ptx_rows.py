@@ -4395,10 +4395,7 @@ q(X, N) :- {goals}.
             ("p(X, N) :- by_item(X, L), siz(L, N).\n"
              "by_item(X, L) :- nbrs(X, K), once(( member(Y-_, K), nbrs(Y, L) )).",
              "list_not_built_here(output)"),
-            # Not through a recursion, either way.
-            (":- ptx_bound(down/3, max_depth(3)).\np(X, N) :- " + lst + "down(X, L, N).\n"
-             "down(X, L, N) :- ( root(X) -> siz(L, N) ; parent(X, P), down(P, L, N) ).",
-             "list_through_recursion(down/3)"),
+            # Not out of a recursion (into one: §10.13).
             (":- ptx_bound(top/2, max_depth(3)).\np(X, N) :- top(X, L), siz(L, N).\n"
              "top(X, L) :- root(X), nbrs(X, L).\ntop(X, L) :- parent(X, P), top(P, L).",
              "list_through_recursion(top/2)"),
@@ -4434,6 +4431,383 @@ pair_step(Y-_, A0, A) :- A is A0 + Y.
                     program_text=HELPERS + text + "'pair_step/3 on (-)/2 into integers'(7).\n")
 
 
+CARRIED = HELPERS + r"""
+:- ptx_disjoint(root/1, parent/2).
+% The nearest one of Y and those above it that is among X's neighbours; and
+% the same with a helper for each level written out.
+:- ptx_bound(up_in/3, max_depth(4)).
+up_in(Y, L, A) :- ( memberchk(Y-_, L) -> A = Y ; parent(Y, P), up_in(P, L, A) ).
+:- mode(nearest_named(+, +, -)).
+:- ptx_id_inputs(nearest_named/3, [1, 2]).
+nearest_named(X, Y, A) :- nbrs(X, L), up_in(Y, L, A).
+:- mode(level_by_level(+, +, -)).
+:- ptx_id_inputs(level_by_level/3, [1, 2]).
+level_by_level(X, Y, A) :- nbrs(X, L), in0(Y, L, A).
+in0(Y, L, A) :- ( memberchk(Y-_, L) -> A = Y ; parent(Y, P), in1(P, L, A) ).
+in1(Y, L, A) :- ( memberchk(Y-_, L) -> A = Y ; parent(Y, P), in2(P, L, A) ).
+in2(Y, L, A) :- ( memberchk(Y-_, L) -> A = Y ; parent(Y, P), in3(P, L, A) ).
+in3(Y, L, A) :- ( memberchk(Y-_, L) -> A = Y ; parent(Y, P), in4(P, L, A) ).
+in4(Y, L, A) :- ( memberchk(Y-_, L) -> A = Y ; parent(Y, _), fail ).
+
+% Clauses, with the list read on the way down, at the end and on the way back,
+% and once more after the recursion.
+:- ptx_bound(score/4, max_depth(4)).
+score(Y, L, S0, S) :- root(Y), siz(L, N), S is S0 * 10 + N.
+score(Y, L, S0, S) :-
+    parent(Y, P), named_n(Y, L, H), S1 is S0 * 3 + H, score(P, L, S1, S2), nth0(0, L, _-D), S is S2 + D.
+named_n(Y, L, H) :- aggregate_all(count, member(Y-_, L), H).
+:- mode(scored(+, +, -, -)).
+:- ptx_id_inputs(scored/4, [1, 2]).
+scored(X, Y, S, T) :- nbrs(X, L), score(Y, L, 0, S), tot(L, T).
+
+% Each level builds a list of its own under one name beside the one it is given.
+:- ptx_bound(overlap_up/3, max_depth(4)).
+overlap_up(Y, L, N) :-
+    nbrs(Y, K), matches(K, L, N0), ( parent(Y, P) -> overlap_up(P, L, N1) ; siz(K, N1) ), N is N1 * 10 + N0.
+:- mode(overlaps(+, +, -)).
+:- ptx_id_inputs(overlaps/3, [1, 2]).
+overlaps(X, Y, N) :- nbrs(X, L), overlap_up(Y, L, N).
+
+% Every answer: each level gives one for each item with its name.
+up_name(Y, L, D) :- member(Y-D, L).
+up_name(Y, L, D) :- parent(Y, P), up_name(P, L, D).
+:- ptx_bound(up_name/3, max_depth(4)).
+:- mode(all_named(+, +, -, -, -)).
+:- ptx_id_inputs(all_named/5, [1, 2]).
+:- ptx_list_output(all_named/5, 3, max_length(3)).
+all_named(X, Y, Ds, C, M) :-
+    nbrs(X, L), findall(D, up_name(Y, L, D), Ds), aggregate_all(count, up_name(Y, L, _), C),
+    ( once(( up_name(Y, L, M0), M0 > 3 )) -> M = M0 ; M = -1 ).
+% Yes or no: a test, under a condition and \+, and inside an enumeration.
+under(Y, L) :- memberchk(Y-_, L).
+under(Y, L) :- parent(Y, P), under(P, L).
+:- ptx_bound(under/2, max_depth(4)).
+:- mode(tests(+, +, -, -, -)).
+:- ptx_id_inputs(tests/5, [1, 2]).
+tests(X, Y, A, B, C) :-
+    nbrs(X, L), ( under(Y, L) -> A = 1 ; A = 0 ), ( \+ under(Y, L), Y > 2 -> B = 1 ; B = 0 ),
+    aggregate_all(count, ( hop(Y, Z, _), under(Z, L) ), C).
+
+% In a fold's step, with the list in its closure; the list is folded at each
+% level too.
+:- mode(from_step(+, +, -)).
+:- ptx_id_inputs(from_step/3, [1, 2]).
+from_step(X, Y, S) :- nbrs(X, L), kids(Y, K), foldl(up_step(L), K, 0, S0), folded(Y, L, S0, S).
+up_step(L, Y-_, A0, A) :- ( up_in(Y, L, Z) -> A is A0 * 10 + Z ; A = A0 ).
+:- ptx_bound(folded/4, max_depth(4)).
+folded(Y, L, S0, S) :- foldl(add, L, S0, S1), ( parent(Y, P) -> folded(P, L, S1, S) ; S = S1 ).
+
+% One recursion for lists of two shapes; two lists of different shapes, and
+% one list given twice.
+:- ptx_bound(sizes_up/3, max_depth(4)).
+sizes_up(Y, L, N) :- siz(L, N0), ( parent(Y, P) -> sizes_up(P, L, N1), N is N1 + N0 ; N = N0 ).
+:- ptx_bound(two_up/4, max_depth(4)).
+two_up(L, Y, K, N) :-
+    ( memberchk(Y, L) -> M = 1 ; M = 0 ), named_n(Y, K, H),
+    ( parent(Y, P) -> two_up(L, P, K, N1) ; N1 = 0 ), N is N1 * 10 + M * 5 + H.
+:- ptx_bound(twice_up/4, max_depth(4)).
+twice_up(Y, L, K, N) :- ( root(Y) -> matches(L, K, N) ; parent(Y, P), twice_up(P, L, K, N) ).
+:- mode(shapes(+, +, -, -, -, -)).
+:- ptx_id_inputs(shapes/6, [1, 2]).
+shapes(X, Y, A, B, C, D) :-
+    nbrs(X, L), findall(Z, likes(X, Z, _), K), sizes_up(Y, L, A), sizes_up(Y, K, B),
+    two_up(K, Y, L, C), twice_up(Y, L, L, D).
+
+% Past the bound, with a list and with an empty one; a check that fails at the
+% third level; the ID status of a field at the last one.
+:- ptx_bound(short_up/3, max_depth(1)).
+short_up(Y, L, A) :- ( memberchk(Y-_, L) -> A = Y ; parent(Y, P), short_up(P, L, A) ).
+:- mode(too_far(+, +, -)).
+:- ptx_id_inputs(too_far/3, [1, 2]).
+too_far(X, Y, A) :- nbrs(X, L), short_up(Y, L, A).
+% In a search, what is found before the bound is the answer; a count goes on.
+:- ptx_bound(short_name/3, max_depth(1)).
+short_name(Y, L, D) :- member(Y-D, L).
+short_name(Y, L, D) :- parent(Y, P), short_name(P, L, D).
+:- mode(short_find(+, +, -)).
+:- ptx_id_inputs(short_find/3, [1, 2]).
+short_find(X, Y, D) :- nbrs(X, L), ( short_name(Y, L, D0), D0 > 3 -> D = D0 ; D = 0 ).
+:- mode(short_count(+, +, -)).
+:- ptx_id_inputs(short_count/3, [1, 2]).
+short_count(X, Y, C) :- nbrs(X, L), aggregate_all(count, short_name(Y, L, _), C).
+:- ptx_bound(grows/4, max_depth(4)).
+grows(Y, L, S0, S) :-
+    siz(L, N), S1 is S0 * 3000 + N, ( parent(Y, P) -> grows(P, L, S1, S) ; S = S1 ).
+:- mode(grown(+, +, -)).
+:- ptx_id_inputs(grown/3, [1, 2]).
+grown(X, Y, S) :- nbrs(X, L), grows(Y, L, 0, S).
+:- ptx_bound(top_key/3, max_depth(4)).
+top_key(Y, L, Q) :- root(Y), nth0(0, L, Z-_), parent(Z, Q).
+top_key(Y, L, Q) :- parent(Y, P), top_key(P, L, Q).
+:- mode(last_key(+, +, -)).
+:- ptx_id_inputs(last_key/3, [1, 2]).
+last_key(X, Y, Q) :- nbrs(X, L), top_key(Y, L, Q).
+
+% The list is a list output of the row as well.
+:- mode(kept(+, +, -, -)).
+:- ptx_id_inputs(kept/4, [1, 2]).
+:- ptx_list_output(kept/4, 3, max_length(4)).
+kept(X, Y, L, A) :- by_sign(Y, X, L), up_in(Y, L, A).
+
+% One recursion inside another, both given the list.
+:- ptx_bound(outer_up/3, max_depth(3)).
+outer_up(Y, L, N) :-
+    ( up_in(Y, L, A) -> true ; A = 0 ), ( parent(Y, P) -> outer_up(P, L, N0) ; N0 = 0 ), N is N0 * 10 + A.
+:- mode(in_both(+, +, -)).
+:- ptx_id_inputs(in_both/3, [1, 2]).
+in_both(X, Y, N) :- nbrs(X, L), outer_up(Y, L, N).
+
+% An answer above ends it: what a later level would raise on is not reached,
+% and what is reached is raised.
+:- ptx_bound(until/4, max_depth(4)).
+until(Y, L, S0, S) :- ( memberchk(Y-_, L) -> S = S0 ; S1 is S0 * 5000 + 1, parent(Y, P), until(P, L, S1, S) ).
+up_big(Y, L, V) :- member(Y-D, L), V is D * 2000000.
+up_big(Y, L, V) :- parent(Y, P), up_big(P, L, V).
+:- ptx_bound(up_big/3, max_depth(4)).
+:- mode(stops(+, +, -, -)).
+:- ptx_id_inputs(stops/4, [1, 2]).
+stops(X, Y, A, B) :-
+    nbrs(X, L), ( until(Y, L, 1, A0) -> A = A0 ; A = -1 ), ( once(( up_big(Y, L, V), V < 9 )) -> B = V ; B = 1 ).
+
+% Between two recursions that passes can resume.
+:- mode(between_sites(+, +, -, -, -)).
+:- ptx_id_inputs(between_sites/5, [1, 2]).
+between_sites(X, Y, N, A, M) :- downhill(Y, N), nbrs(X, L), up_in(Y, L, A), low_path(X, M).
+"""
+CARRIED_CASES = {p: _XYS for p in (
+    "nearest_named/3", "level_by_level/3", "scored/4", "overlaps/3", "all_named/5", "tests/5",
+    "from_step/3", "shapes/6", "too_far/3", "short_find/3", "short_count/3", "grown/3",
+    "last_key/3", "kept/4", "in_both/3", "stops/4", "between_sites/5")}
+
+
+def carried_lower(pred, options=None):
+    return R.lower([], pred, PAIR_FACTS, program_text=CARRIED, options=options)
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class RecursiveListTest(PairCase):
+    """Note §10.13: a list that a recursion is given and hands on."""
+
+    def run_pred(self, predicate, rows, options=None):
+        return check(self, [], predicate, PAIR_FACTS, rows, program_text=CARRIED, options=options)
+
+    def test_against_swi(self):
+        for pred, rows in CARRIED_CASES.items():
+            self.run_pred(pred, rows)
+
+    def test_values(self):
+        # X = 1 has 2 to 6 as neighbours, 2 has 1, 6 and 6, 4 has none.
+        self.assertEqual(self.answers("nearest_named/3", [[1, 4], [2, 4], [3, 2], [4, 3], [5, 1]]),
+                         [[4], [1], "fail", "fail", [1]])
+        # 6 is there twice, and 1, one level up, once: each is an answer, in order.
+        self.assertEqual(self.answers("all_named/5", [[2, 6], [1, 4], [6, 4], [4, 4]]),
+                         [[[3, 3, 0], 3, -1], [[4, -2, 5], 3, 4], "incomplete", [[], 0, -1]])
+        self.assertEqual(self.answers("tests/5", [[2, 4], [4, 4], [3, 2]]), [[1, 0, 0], [0, 1, 0], [0, 0, 0]])
+        self.assertEqual(self.answers("kept/4", [[2, 1], [5, 2], [1, 1]]),
+                         [[[[1, 0], [6, 3], [6, 3]], 1], [[[5, 5], [2, 2], [1, -1]], 2], "incomplete"])
+        # Three levels up the check fails, two are fine; past the bound of 1
+        # only what stopped before it is an answer.
+        self.assertEqual(self.answers("grown/3", [[2, 1], [2, 2], [2, 3], [2, 4], [4, 4]]),
+                         [[3], [9003], "check_failed", "check_failed", [0]])
+        self.assertEqual(self.answers("too_far/3", [[1, 4], [2, 3], [2, 2], [4, 3], [4, 2], [4, 1]]),
+                         [[4], "incomplete", [1], "incomplete", "fail", "fail"])
+        self.assertEqual(self.answers("short_find/3", [[1, 4], [1, 3], [2, 4], [2, 2], [4, 1]]),
+                         [[4], [5], "incomplete", [0], [0]])
+        self.assertEqual(self.answers("short_count/3", [[1, 4], [1, 2], [2, 6], [4, 3]]),
+                         ["incomplete", [1], [3], "incomplete"])
+        # The list's first item is read at every level on the way back.
+        self.assertEqual(self.answers("scored/4", [[2, 3], [5, 4], [6, 1]]), [[3, 6], [28, 6], [4, 0]])
+        self.assertEqual(self.answers("last_key/3", [[1, 4], [2, 4], [3, 4], [4, 4]]), [[1], "fail", [2], "fail"])
+        self.assertEqual(self.answers("stops/4", [[1, 4], [2, 2], [2, 6], [2, 3], [1, 6]]),
+                         [[1, -4000000], [5001, 0], [1, 0], "check_failed", "check_failed"])
+
+    def test_level_by_level(self):
+        # The recursion is the helpers of each level written out, op for op.
+        # The last of them can't say "incomplete", only fail.
+        def ops(pred):
+            e = carried_lower(pred)
+            return ([o for o in e["case"]["ops"] if o["out"] not in ("fail", "incomplete")],
+                    e["case"]["state0"]["tables"])
+        self.assertEqual(ops("nearest_named/3"), ops("level_by_level/3"))
+
+    def test_plain_swi(self):
+        rows = [[x, y] for x in range(1, 7) for y in range(1, 7)]
+        for pred, n in (("nearest_named", 1), ("scored", 2), ("overlaps", 1), ("tests", 3), ("from_step", 1),
+                        ("shapes", 4), ("last_key", 1), ("in_both", 1), ("between_sites", 3)):
+            outs = ", ".join(f"O{k}" for k in range(n))
+            plain = swi_direct(CARRIED, PAIR_FACTS, *[f"{pred}({x}, {y}, {outs}), O = [{outs}]" for x, y in rows])
+            mine = ["fail" if isinstance(o, str) else "[" + ",".join(map(str, o)) + "]"
+                    for o in self.answers(f"{pred}/{n + 2}", rows)]
+            self.assertEqual(plain, mine, pred)
+
+    def test_options_agree(self):
+        # Raw columns and statuses, whichever way a list is packed and read;
+        # and nothing depends on what an empty slot of a table holds.
+        for pred in ("kept/4", "all_named/5", "overlaps/3", "last_key/3"):
+            rows = [[x, y] for x in range(1, 7) for y in range(1, 7)]
+            e = carried_lower(pred)
+            par = R.RowPredicate(e, paranoid=True)
+            base = [raw_row(par, row) for row in rows]
+            self.assertFalse([v for vals, _ in base for v in vals if v != v], pred)
+            par.host_tables, n = poison(par, e, False)
+            self.assertGreater(n, 0)
+            self.assertEqual([raw_row(par, row) for row in rows], base, pred)
+            for options in ({"list_pack": "select"}, {"list_reads": "all"}):
+                rp = R.RowPredicate(carried_lower(pred, options), paranoid=True)
+                got = [raw_row(rp, row) for row in rows]
+                self.assertEqual([g[1] for g in got], [b[1] for b in base], (pred, options))
+                self.assertEqual([g for g in got if g[1] == R.ROW_OK], [b for b in base if b[1] == R.ROW_OK],
+                                 (pred, options))
+
+    def test_looped_passes(self):
+        # Never resumed: it is unrolled in every pass, between two that are.
+        rows = CARRIED_CASES["between_sites/5"]
+        def results(got):
+            return [(g["status"], g["bad"], g["outputs"]) for g in got]
+        one = results(self.run_pred("between_sites/5", rows)[1])
+        # Two sites that resume need 2 + 2 - 1 and 5 + 5 - 1 passes at most.
+        for options, passes in (({"passes": 2}, 3), ({"passes": 5}, 9), ({"passes": 2, "in_kernel": True}, None),
+                                ({"passes": 5, "in_kernel": True}, None)):
+            rp = R.RowPredicate(carried_lower("between_sites/5", options))
+            self.assertEqual(results(rp.run_cpu(rows, passes=passes)), one)
+            sites = {s["predicate"]: s for s in rp.export["loop"]["sites"]}
+            self.assertEqual({p: s["resumed"] for p, s in sites.items()},
+                             {"downhill/2": True, "up_in/3": False, "low_path/2": True})
+            self.assertEqual(sites["up_in/3"]["reason"], "list_argument")
+        # So a size limit that it can't meet is refused, not split.
+        with self.assertRaisesRegex(R.Refused, r"kernel_too_large\(max_ops\(100\),.*list_argument"):
+            carried_lower("nearest_named/3", {"max_ops": 100})
+
+    def small(self, s, k, clauses, goals="up(X, L, N)", facts="", options=None):
+        """q/2 over a list of at most ``s`` integers, with up/3 of depth ``k``."""
+        text = f"""
+:- ptx_id_domain(5).
+:- ptx_table(r/2, [max_answers({s})]).
+:- ptx_table(parent/2, [key([1]), ids([2])]).
+:- ptx_bound(up/3, max_depth({k})).
+:- mode(q(+, -)).
+:- ptx_id_inputs(q/2, [1]).
+q(X, N) :- findall(Y, r(X, Y), L), {goals}.
+{clauses}
+"""
+        facts = "parent(2, 1). parent(3, 2). parent(4, 3). parent(5, 4). " + facts
+        rp, got, _ = check(self, [], "q/2", facts, [[x] for x in range(1, 6)], program_text=text, options=options)
+        return rp, [g["outputs"][0] if g["status"] == "ok" else g["status"] for g in got]
+
+    def test_bounds(self):
+        # Y = 1 .. 5 is 0 .. 4 levels below the top. A row is incomplete when
+        # it calls past the bound, whether its list is empty or not; and a list
+        # of a table with no facts has no slots at all.
+        up = "up(X, L, N) :- length(L, N0), ( parent(X, P) -> up(P, L, N1) ; N1 = 0 ), N is N1 + N0 + 1."
+        for k in range(5):
+            for facts, one in (("r(3, 7). r(3, 7). r(4, 1).", {3: 9, 4: 8}), ("", {})):
+                _rp, got = self.small(2, k, up, facts=facts)
+                self.assertEqual(got, [one.get(x, x) if x <= k + 1 else "incomplete" for x in range(1, 6)],
+                                 (k, facts))
+
+    def test_slot_limit(self):
+        # Each level goes over the 3 items of the list twice, builds a list of
+        # its own from 3 slots and reads that once: 12, with a call of has/3,
+        # the lookup and the call of the next level.
+        up = """up(X, L, N) :-
+    findall(Y, r(X, Y), K), length(K, A), has(X, L, B), length(L, C),
+    ( parent(X, P) -> up(P, L, N1) ; N1 = 0 ), N is N1 + A * 100 + B * 10 + C.
+has(X, L, B) :- aggregate_all(count, member(X, L), B)."""
+        level = 12 + 1 + 1 + 1
+        facts = "r(4, 4). r(4, 2). r(4, 4). r(3, 9)."
+        for k in (0, 1, 4):
+            n = 3 + 1 + (level + 1) * (k + 1)
+            _rp, got = self.small(3, k, up, facts=facts, options={"max_items": n})
+            self.assertEqual(got[:1], [0])
+            if k == 4:
+                self.assertEqual(got[3], 323 + 103 + 13 + 3)
+            with self.assertRaisesRegex(R.Refused, rf"list_items_past_limit\({n},max_items\({n - 1}\)\)"):
+                self.small(3, k, up, facts=facts, options={"max_items": n - 1})
+        # Refused before anything is compiled, however deep.
+        with self.assertRaisesRegex(R.Refused, r"list_items_past_limit\(\d+,max_items\(8192\)\)"):
+            self.small(3, 10 ** 6, up, facts=facts)
+
+    def test_random_programs(self):
+        # Random facts and trees, and three recursions over the same list.
+        rng = random.Random(1313)
+        n = 6
+        for seed, (order, stop) in enumerate((("member(Y-V, L)", ">"), ("r(Y, _, V), memberchk(V-_, L)", "=<"),
+                                              ("member(V-Y, L), V > 1", "=:="))):
+            facts = [f"r({x}, {rng.randint(1, n)}, {rng.choice([1, 2, 3, -3, 4, 4, M])})."
+                     for x in range(1, n + 1) for _ in range(rng.choice([0, 1, 2, 4]))]
+            facts += [f"up({x}, {rng.randint(1, x - 1)})." for x in range(2, n + 1) if rng.random() < 0.8]
+            rng.shuffle(facts)
+            text = f"""
+:- ptx_id_domain({n}).
+:- ptx_table(r/3, [max_answers(4), ids([2])]).
+:- ptx_table(up/2, [key([1]), ids([2])]).
+:- ptx_bound(every/3, max_depth(4)).
+:- ptx_bound(first/5, max_depth(4)).
+:- ptx_bound(some/3, max_depth(3)).
+:- mode(q(+, +, -, -, -)).
+:- ptx_id_inputs(q/5, [1, 2]).
+:- ptx_list_output(q/5, 3, max_length(5)).
+q(X, Y, Vs, F, T) :-
+    findall(Z-V, r(X, Z, V), L), findall(V1, every(Y, L, V1), Vs), first(L, Y, L, 0, F),
+    ( some(Y, 2, L) -> T = 1 ; \\+ some(X, 1, L) -> T = 2 ; T = 0 ).
+every(Y, L, V) :- {order}.
+every(Y, L, V) :- up(Y, P), every(P, L, V).
+first(K, Y, L, N0, F) :-
+    ( once(( member(Y-V, L), member(_-W, K), V {stop} W )) -> F is N0 * 10 + V
+    ; up(Y, P) -> length(K, N), N1 is N0 + N, first(K, P, L, N1, F) ; F = -1 ).
+some(Y, K, L) :- member(_-V, L), V =:= Y + K.
+some(Y, K, L) :- up(Y, P), some(P, K, L).
+"""
+            rows = [[x, y] for x in range(1, n + 1) for y in range(1, n + 1)]
+            for options in ({}, {"list_pack": "select", "list_reads": "all"}):
+                _rp, got, _ = check(self, [], "q/5", " ".join(facts), rows, program_text=text, options=options)
+            self.assertGreater(len({str(g["outputs"]) for g in got}), 4, seed)
+            plain = swi_direct(text, " ".join(facts), *[f"q({x}, {y}, A, B, C), O = [A,B,C]" for x, y in rows])
+            for g, p in zip(got, plain):
+                if g["status"] == "ok":
+                    self.assertEqual("[" + ",".join(map(str, g["outputs"])).replace(" ", "") + "]", p, seed)
+
+    def test_refusals(self):
+        two = ":- ptx_bound(w/3, max_depth(3)).\n:- ptx_bound(w/4, max_depth(3)).\n"
+        top = two + "p(X, N) :- nbrs(X, L), w(X, L, N).\nw(X, L, N) :- root(X), siz(L, N).\n"
+        both = two + "p(X, N) :- nbrs(X, L), kids(X, K), w(X, L, K, N).\nw(X, L, _, N) :- root(X), siz(L, N).\n"
+        change = "list_changes_in_recursion(w/3,2)"
+        PairListTest.refused(self, [
+            # Another list than the one received: built on the way down, made
+            # from it, the same answers again, or handed back by a helper.
+            (top + "w(X, _, N) :- parent(X, P), nbrs(P, L), w(P, L, N).", change),
+            (top + "w(X, L, N) :- parent(X, P), findall(Y-D, ( member(Y-D, L), D > 0 ), K), w(P, K, N).", change),
+            (top + "w(X, L, N) :- parent(X, P), given_back(X, L, K), w(P, K, N).", change),
+            # No list where one was, and one where none was.
+            (top + "w(X, L, N) :- parent(X, P), siz(L, M), w(P, M, N).", change),
+            (two + "p(X, N) :- w(X, 0, N).\nw(X, _, N) :- root(X), N = 0.\n"
+             "w(X, M, N) :- parent(X, P), nbrs(P, L), siz(L, K), K > M, w(P, L, N).", change),
+            # Two lists of one shape that change places, or become one.
+            (both + "w(X, L, K, N) :- parent(X, P), w(P, K, L, N).", "list_changes_in_recursion(w/4,2)"),
+            (both + "w(X, L, _, N) :- parent(X, P), w(P, L, L, N).", "list_changes_in_recursion(w/4,3)"),
+            (two + "p(X, N) :- nbrs(X, L), w(X, L, L, N).\nw(X, L, L, N) :- root(X), siz(L, N).",
+             "findall_list_used(arg(2))"),
+            # Each recursive call is looked at, wherever it is.
+            (top + "w(X, L, N) :- parent(X, P), ( X > 3 -> w(P, L, N) ; nbrs(P, K), w(P, K, N) ).", change),
+            (top + "w(X, L, N) :- parent(X, P), nbrs(P, K), ( w(P, K, M) -> N = M ; N = 2 ).", change),
+            (top + "w(X, L, N) :- parent(X, P), nbrs(P, K), aggregate_all(count, w(P, K, _), N).", change),
+            (top + "w(X, L, N) :- parent(X, P), w(P, L, A), w(P, L, B), N is A + B.", "nonlinear_recursion(w/3)"),
+            (top + "w(X, L, N) :- parent(X, P), v(P, L, N).\nv(X, L, N) :- w(X, L, N).", "mutual_recursion(w/3)"),
+            (top + "w(X, L, N) :- hop(X, Y, _), w(Y, L, N).", "nondeterministic(hop/3)"),
+            (top.replace(":- ptx_bound(w/3, max_depth(3)).\n", "") + "w(X, L, N) :- parent(X, P), w(P, L, N).",
+             "unbounded(w/3)"),
+            # The mode is the first call's ([-] would be a list to build).
+            (top + "w(X, L, N) :- parent(X, P), siz(L, _), w(P, _, N).", "mode_changes_in_recursion(w/3"),
+            # A list that the recursion returns, its own argument included.
+            (":- ptx_bound(u/2, max_depth(3)).\np(X, N) :- u(X, L), siz(L, N).\n"
+             "u(X, L) :- root(X), nbrs(X, L).\nu(X, L) :- parent(X, P), u(P, L).", "list_through_recursion(u/2)"),
+            (two + "p(X, N) :- nbrs(X, L), w(X, L, K), siz(K, N).\nw(X, L, L) :- root(X).\n"
+             "w(X, L, K) :- parent(X, P), w(P, L, K).", "list_through_recursion(w/3)"),
+            # A field that is no ID is no key at the last level either.
+            (two + "p(X, Q) :- findall(D-Y, hop(X, Y, D), L), w(X, L, Q).\n"
+             "w(X, L, Q) :- root(X), nth0(0, L, Z-_), parent(Z, Q).\nw(X, L, Q) :- parent(X, P), w(P, L, Q).",
+             "key_not_a_declared_id_input"),
+        ], CARRIED)
 
 
 def store_case(lists, ops, wires=("at", "v", "w")):
@@ -6356,6 +6730,13 @@ class PtxasTest(unittest.TestCase):
         for pred, options in (("handed_out/3", None), ("handed_out/3", {"list_pack": "select"}),
                               ("in_closure/3", None), ("downhill/2", {"passes": 2, "in_kernel": True})):
             self.assemble(helper_lower(pred, options), 3)
+
+    def test_carried_list_kernels_assemble(self):
+        # Note §10.13: lists built at each level beside the one handed on, one
+        # that is a list output, and one between two sites of the in-kernel loop.
+        for pred, options in (("overlaps/3", None), ("kept/4", None),
+                              ("between_sites/5", {"passes": 2, "in_kernel": True})):
+            self.assemble(carried_lower(pred, options), 3)
 
     def test_list_kernels_assemble(self):
         # Note §10.7: guarded stores and the zero fill, also under the loop.

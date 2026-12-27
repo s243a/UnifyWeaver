@@ -1619,7 +1619,8 @@ site_plan(PI, Ctx, K, OutPos, Args, Env0, Verdict) :-
 no(Why) :- throw(plan_no(Why)).
 
 plan_checks(PI, Ctx, K, OutPos, Args, Env0, Aggs, Marked) :-
-    % (The classifier refuses a recursion that hands a list on.)
+    % The state between passes has no list, so a recursion that is given one is
+    % unrolled to its bound in every pass (note §10.13).
     (   member(A0, Args), var(A0), env_get(Env0, A0, list(_, _, _, _), _)
     ->  no(list_argument)
     ;   true

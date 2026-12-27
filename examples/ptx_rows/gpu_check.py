@@ -163,6 +163,11 @@ Checks, each printed as PASS / FAIL:
     exclude each other, handed out as the row's own list, under aggregates,
     and in a resumed recursion's clauses; one bad field in the last pair
     alone, in a list that a helper builds and another reads.
+32. note §10.13: a list that a recursion hands on (``CARRIED_CASES``), the same
+    way: one answer, yes or no and every answer, lists built at each level as
+    well, past the bound, errors at a deep level, a list output that is
+    handed on, and between two recursions that passes resume; junk in the
+    slots with no fact.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -1439,6 +1444,36 @@ def main() -> int:
                 op.rp.host_tables = T.late_field(op.rp, col)
                 _s, got = raw_check(f"{pred} {opts} {col}", op, [[4], [2]])
                 assert [g[1] for g in got] == [R.ROW_CHECK_FAILED, R.ROW_FAIL], got
+
+    @check("a list handed on by a recursion (note §10.13)")
+    def _32():
+        kinds = set()
+        both = [{}, {"list_pack": "select", "list_reads": "all"}]
+        loops = [{"passes": 2}, {"passes": 5}, {"passes": 2, "in_kernel": True}, {"passes": 5, "in_kernel": True}]
+        for pred, rows in T.CARRIED_CASES.items():
+            want = R.oracle([], pred, T.PAIR_FACTS, rows, program_text=T.CARRIED)
+            for opts in both + (loops if pred == "between_sites/5" else []):
+                export = T.carried_lower(pred, opts)
+                op = R.RowPredicateOp(export)
+                if opts in loops and "in_kernel" not in opts:
+                    # Two sites that resume, one after the other.
+                    r = op.checked(torch.tensor(rows, dtype=torch.int64, device=dev), max_passes=2 * opts["passes"])
+                    got = [{"status": R.STATUS_NAMES[int(s)], "outputs": o, "bad": int(b)} for o, b, s in
+                           zip(*(r[k].cpu().tolist() for k in ("outputs", "bad", "status")))]
+                else:
+                    got = gpu_results(op, rows, dev)
+                for g in got:
+                    g["outputs"] = op.rp.head_values(g["outputs"])
+                compare(f"{pred} {opts}", got, want)
+                _s, clean = raw_check(f"{pred} {opts}", op, rows)
+                kinds |= {(g["status"], g["bad"] > 0) for g in got}
+                if T.guarded_loads(op.rp):
+                    op = R.RowPredicateOp(export)
+                    op.rp.host_tables, n = T.poison(op.rp, export, False)
+                    _s, got = raw_check(f"{pred} {opts} poisoned", op, rows)
+                    assert n > 0 and got == clean, (pred, opts)
+        assert {("ok", False), ("ok", True), ("fail", False), ("incomplete", False),
+                ("check_failed", False)} <= kinds, kinds
 
     passed = 0
     for name, fn in checks:
