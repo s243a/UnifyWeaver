@@ -72,8 +72,6 @@ def facts(nlp, words, cand, points):
                     out.append(f'link({s}, {t.i}, {q(t.dep_)}, {t.head.i}).')
                 if t.ent_type_ in TYPE:
                     out.append(f'type({s}, {t.i}, {TYPE[t.ent_type_]}).')
-                if t.ent_type_ == 'NORP':
-                    out.append(f'nation({s}, {t.i}).')
             acts = [doc.char_span(a, b, alignment_mode='expand').root.i for a, b, *_ in spots]
             out += [f'action({s}, {i}, {seen[tuple(slots)]}).' for i, (_, _, *slots) in zip(acts, spots)]
             side = {t.i for m in arms.re.finditer(rf"\b(?:{w['anchor']})", text, arms.re.I)
@@ -95,7 +93,7 @@ def run(lines):
     """{sentence: [answer, why, ...]} from rules.pl."""
     with tempfile.TemporaryDirectory() as d:
         open(f'{d}/facts.pl', 'w').write(
-            ':- encoding(utf8).\n:- discontiguous word/5, link/4, type/3, action/3, hit/3, asks/2, wants/4, kind/2, suggests/4, points/2, unsure/2, nation/2.\n' + '\n'.join(lines))
+            ':- encoding(utf8).\n:- discontiguous word/5, link/4, type/3, action/3, hit/3, asks/2, wants/4, kind/2, suggests/4, points/2, unsure/2.\n' + '\n'.join(lines))
         goal = ("forall((asks(S, _)), (fallback_rules:answer(S, A, W), "
                 "(suggestion(S, attention, P) -> true ; P = none), (suggestion(S, nearness, N) -> true ; N = none), "
                 "pointed(S, K), format('~w\\t~w\\t~w\\t~w\\t~w\\t~w~n', [S, A, W, P, N, K])))")

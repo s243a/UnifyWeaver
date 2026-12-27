@@ -3,11 +3,11 @@
 # Copyright (c) 2026 John William Creighton (s243a)
 """The old and the new rules on the same new sentences, against blind readers.
 
-    python3 check.py freeze CAND_DIR OLD_DIR                       # writes frozen.json, before a reader starts
+    python3 check.py freeze CAND_DIR                               # writes frozen.json, before a reader starts
     python3 check.py packets|third|labels ...                      # as ../who_did_what/judge.py, with ../who_did_what/codebook.md
-    python3 check.py score CAND_DIR OLD_DIR votes.json answers.json
+    python3 check.py score CAND_DIR votes.json answers.json
 
-OLD_DIR holds rules.pl as it was before the noun rules (commit 4b7f2c9b3) and defaults.pl.
+The new rules are rules.pl beside this file, a copy of ../fallback_rules/rules.pl with the noun rules in it. Nothing else uses it.
 
 What is counted, fixed before the readers start. A sentence that states one direction is
   read right   the rules hold for that direction only,
@@ -23,33 +23,45 @@ import hashlib
 import json
 import os
 import random
+import shutil
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, f'{HERE}/../other_wordings']
 import pairs as P  # noqa: E402  (puts the new actions in place of the old ones)
 import judge  # noqa: E402
 
-RULES = f'{HERE}/../fallback_rules'
+OLD = f'{HERE}/../fallback_rules'
 
 
 def sha(path):
     return hashlib.sha256(open(path, 'rb').read()).hexdigest()
 
 
-def inputs(cand, old):
+def inputs(cand):
     texts = {p['id']: {r['id']: hashlib.sha256(r['text'].encode()).hexdigest()[:16] for r in json.load(open(f"{cand}/{p['id']}.json"))['top']}
              for p in json.load(open(f'{HERE}/pairs.json'))}
-    return {'files': {'old rules.pl': sha(f'{old}/rules.pl'), 'new rules.pl': sha(f'{RULES}/rules.pl'), 'defaults.pl': sha(f'{RULES}/defaults.pl'),
-                      'from_spacy.py': sha(f'{RULES}/from_spacy.py'), 'pairs.py': sha(f'{HERE}/pairs.py'), 'check.py': sha(f'{HERE}/check.py'),
+    return {'files': {'old rules.pl': sha(f'{OLD}/rules.pl'), 'new rules.pl': sha(f'{HERE}/rules.pl'), 'defaults.pl': sha(f'{OLD}/defaults.pl'),
+                      'from_spacy.py': sha(f'{OLD}/from_spacy.py'), 'pairs.py': sha(f'{HERE}/pairs.py'), 'check.py': sha(f'{HERE}/check.py'),
                       'pairs.json': sha(f'{HERE}/pairs.json'), 'codebook.md': sha(f'{HERE}/../who_did_what/codebook.md')}, 'texts': texts}
 
 
-def freeze(cand, old):
-    json.dump(inputs(cand, old), open(f'{HERE}/frozen.json', 'w'), indent=0)
+def freeze(cand):
+    json.dump(inputs(cand), open(f'{HERE}/frozen.json', 'w'), indent=0)
 
 
-def told(cand, old):
+def with_nations(facts, parse):
+    """from_spacy.facts, and nation(S, I) for each word that spaCy calls a nationality or a party, such as "Iraqi"."""
+    def more(nlp, words, cand, points):
+        lines, rows, links = facts(nlp, words, cand, points)
+        texts = {(e, r['id']): r['text'] for e in words for r in json.load(open(f'{cand}/{e}.json'))['top']}
+        lines += [f'nation({s}, {t.i}).' for s, (e, sid, *_) in enumerate(rows) for t in parse(texts[e, sid]) if t.ent_type_ == 'NORP']
+        return sorted(set(lines)), rows, links
+    return more
+
+
+def told(cand):
     """{(pair, sentence): {rules: 1 by, -1 to, 0 neither or both}}, and which are noun sentences."""
     import wording  # noqa: F401  (puts the neighbouring prototypes on the path)
     import from_spacy
@@ -64,9 +76,13 @@ def told(cand, old):
         return cache[text]
     pairs, out, why = json.load(open(f'{HERE}/pairs.json')), collections.defaultdict(dict), {}
     from result import direction
-    for name, where in (('old', old), ('new', RULES)):
-        from_spacy.HERE = where
-        got = read.prolog(parse, pairs, cand)
+    plain = from_spacy.facts
+    for name in ('old', 'new'):
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copy(f"{OLD if name == 'old' else HERE}/rules.pl", d)
+            shutil.copy(f'{OLD}/defaults.pl', d)
+            from_spacy.HERE, from_spacy.facts = d, plain if name == 'old' else with_nations(plain, parse)
+            got = read.prolog(parse, pairs, cand)
         for p in pairs:
             for r in json.load(open(f"{cand}/{p['id']}.json"))['top']:
                 ways = {w: got.get((p['id'], w, r['id']), ['no words', '']) for w in ('by', 'to')}
@@ -82,12 +98,17 @@ def told(cand, old):
     return out, nouns, why
 
 
-def score(cand, old, votes, target):
-    if inputs(cand, old) != json.load(open(f'{HERE}/frozen.json')):
+def same(now, then):
+    """The rules, pairs, codebook and sentences are the frozen ones. check.py and from_spacy.py changed since (README.md)."""
+    return now['texts'] == then['texts'] and all(now['files'][n] == then['files'][n] for n in then['files'] if n not in ('check.py', 'from_spacy.py'))
+
+
+def score(cand, votes, target):
+    if not same(inputs(cand), json.load(open(f'{HERE}/frozen.json'))):
         raise SystemExit('the rules or the sentences are not the frozen ones')
     v = {n: {tuple(k.split(' ')): a for k, a in x.items()} for n, x in json.load(open(votes)).items()}
     settled = judge.settled(v['A'], v['B'], v['C'])
-    got, nouns, why = told(cand, old)
+    got, nouns, why = told(cand)
     if set(got) != set(settled):
         raise SystemExit('the votes are not on the frozen sentences')
     pair = {p['id']: p for p in json.load(open(f'{HERE}/pairs.json'))}
