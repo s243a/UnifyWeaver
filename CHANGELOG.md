@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   target.** Backtracking into a call that had returned did not bring back
   its caller's cut barrier, and neither did the end of a `findall/3`, a
   `catch/3` or a call such as `is_lax/2`. A later `!` then dropped choice
-  points of the callers, or kept its own. A clause that ended in `catch/3`
+  points of the callers, or kept its own. A cut inside the goal of a
+  `catch/3` did the same, and a clause that ended in `catch/3`
   ended the whole query there.
 - **F# lowered functions (`emit_mode(functions)`) give every answer.** When
   a goal after a call failed, the call was not asked for its next answer,

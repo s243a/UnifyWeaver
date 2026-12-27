@@ -118,6 +118,16 @@ user:rd(rd_cut_first_findall).
 user:rd_cut_first_findall(V) :- user:rd_c(A), user:rd_cff(B), V is 10 * A + B.
 user:rd_cff(N) :- findall(X, ( user:rd_c(X), X > 1 ), L), length(L, N), !.
 user:rd_cff(9).
+user:rd(rd_cut_empty_findall).
+user:rd_cut_empty_findall(V) :- user:rd_c(A), user:rd_cef(B), V is 10 * A + B.
+user:rd_cef(N) :- findall(X, ( user:rd_c(X), X > 5 ), L), length(L, N), !.
+user:rd_cef(9).
+user:rd(rd_cut_nested_findall).
+user:rd_cut_nested_findall(V) :- user:rd_c(A), user:rd_cnf(B), V is 10 * A + B.
+user:rd_cnf(N) :-
+    findall(X, ( user:rd_c(X), findall(Y, ( user:rd_c(Y), Y > X ), M), length(M, K), K > 0 ), L),
+    length(L, N), !.
+user:rd_cnf(9).
 user:rd(rd_cut_catch).
 user:rd_cut_catch(V) :- user:rd_c(A), user:rd_cc3(B), V is 10 * A + B.
 user:rd_cc3(B) :- user:rd_c(B), catch(rd_one(_), _, fail), B > 1, !.
@@ -138,6 +148,34 @@ user:rd_rc(B) :- user:rd_c(C), user:rd_lax(D, C), is_lax(B, D + 1), B > 3, !.
 user:rd_rc(9).
 user:rd_lax(D, C) :- user:rd_c(_), is_lax(D, C + 0).
 user:is_lax(X, Expression) :- X is Expression.
+
+% What the goal and the recovery of a catch/3 do, with the caller's alternatives
+% there: fail, cut, bind.
+user:rd(rd_catch_fails).
+user:rd_catch_fails(V) :- user:rd_c(A), user:rd_xf(B), V is 10 * A + B.
+user:rd_xf(B) :- catch(rd_no(B), _, true).
+user:rd_xf(7).
+user:rd_no(B) :- user:rd_c(B), B > 5.
+user:rd(rd_not_fails).
+user:rd_not_fails(V) :- user:rd_c(A), user:rd_nf(B), V is 10 * A + B.
+user:rd_nf(B) :- \+ rd_no(_), B = 1.
+user:rd_nf(7).
+user:rd(rd_not_runtime).
+user:rd_not_runtime(V) :- user:rd_c(A), user:rd_nr(B), V is 10 * A + B.
+user:rd_nr(B) :- G = rd_no(_), \+ G, B = 1.
+user:rd_nr(7).
+user:rd(rd_catch_cut).
+user:rd_catch_cut(V) :- user:rd_c(A), catch(rd_first(B), _, fail), V is 10 * A + B.
+user:rd(rd_catch_ball).
+user:rd_catch_ball(V) :- user:rd_c(A), catch(rd_throws(A), rd(E), true), V is 10 * E.
+user:rd(rd_catch_recovery).
+user:rd_catch_recovery(V) :- user:rd_c(A), catch(rd_throws(A), rd(_), rd_recover(B)), V is 10 * A + B.
+user:rd_recover(5).
+user:rd(rd_catch_recovery_fails).
+user:rd_catch_recovery_fails(V) :- user:rd_c(V), catch(rd_throws(V), rd(E), rd_over(E)).
+user:rd_over(E) :- E > 1.
+user:rd(rd_catch_recovery_cut).
+user:rd_catch_recovery_cut(V) :- user:rd_c(V), catch(rd_throws(V), rd(_), rd_first(_)).
 user:rd(rd_catch_redo).
 user:rd_catch_redo(V) :- user:rd_c(A), catch(rd_c(B), _, fail), B > 1, V is 10 * A + B.
 
@@ -181,6 +219,11 @@ user:rd_negation_call(V) :- user:rd_c(V), user:rd_nc(V).
 user:rd_nc(X) :- \+ user:rd_k(X, one).
 user:rd_nc(_).
 
+% The question that goal_cut asks last, on its own: a disjunction in a condition.
+user:rd(rd_condition).
+user:rd_condition(V) :- user:rd_ic(1, V).
+user:rd_ic(X, Y) :- ( ( X = 7 ; ( X = 1 ; X = 8 ) ) -> Y = in ; Y = out ).
+
 % An index that jumps into the clause chain, with the caller's choice point on
 % the stack.
 user:rd(rd_index).
@@ -201,6 +244,17 @@ user:rd_g(_, 3).
 % that the goal leaves go back to that end instead of the caller.
 known_wrong(interpreter, rd_catch_redo, ['Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0']).
 known_wrong(functions, rd_catch_redo, ['Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0']).
+% rd_catch_recovery: what the recovery of a catch/3 binds is lost.
+known_wrong(interpreter, rd_catch_recovery, []).
+known_wrong(functions, rd_catch_recovery, []).
+% rd_catch_recovery_fails: a recovery that fails goes on into the caller's choice
+% points, and what it finds there counts as its success.
+known_wrong(interpreter, rd_catch_recovery_fails, [1, 2, 3]).
+known_wrong(functions, rd_catch_recovery_fails, [1, 2, 3]).
+% rd_condition: cut_ite takes one choice point off, the disjunction's here, so
+% the else-arm stays.
+known_wrong(interpreter, rd_condition, [in, out]).
+known_wrong(functions, rd_condition, [in, out]).
 % rd_index: the jump lands on a retry_me_else without a choice point of its own,
 % so it changes the caller's.
 known_wrong(interpreter, rd_index, [120]).

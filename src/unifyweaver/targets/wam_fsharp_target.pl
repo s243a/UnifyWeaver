@@ -521,6 +521,11 @@ and backtrack (s: WamState) : WamState option =
 
 and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) (s: WamState) : WamState option =
     match bs with
+    // The goal of a catch/3 has no answer left: its run ends here, and the
+    // choice points below are for the run around it.
+    | GoalBarrier false -> None
+    | GoalBarrier true ->
+        backtrack { s with WsCPs = rest; WsCPsLen = s.WsCPsLen - 1 }
     | FactRetry (_, [], _) ->
         backtrack { s with WsCPs = rest; WsCPsLen = s.WsCPsLen - 1 }
     | FactRetry (vid, v :: vs, retPC) ->
@@ -2653,6 +2658,11 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         //      its throw.
         // true/fail are inlined to avoid round-tripping them through
         // BuiltinCall.
+        // The goal runs on top of a barrier, so that it cannot backtrack
+        // into, or cut, what was there before it.
+        let barred = pushClauseCP 0 s
+        let barredCPs =
+            { List.head barred.WsCPs with CpBuiltin = Some (GoalBarrier false) } :: s.WsCPs
         let runGoalInChild (goalVal: Value) : WamState option =
             let runWithArgs goalKey arity (dArgs: Value list) =
                 let regsCh = Array.create MaxRegs (Unbound -1)
@@ -2661,7 +2671,9 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                     { s with
                         WsRegs     = regsCh
                         WsCP       = 0
-                        WsCutBar   = 0
+                        WsCPs      = barredCPs
+                        WsCPsLen   = s.WsCPsLen + 1
+                        WsCutBar   = s.WsCPsLen + 1
                         WsB0Stack  = []
                         WsCatchers = frame :: s.WsCatchers }
                 match Map.tryFind goalKey ctx.WcLabels with
@@ -2700,7 +2712,19 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                     let withoutFrame =
                         resultState.WsCatchers
                         |> List.filter (fun f -> not (System.Object.ReferenceEquals(f, frame)))
+                    // The choice points that the goal left stay, on a barrier
+                    // that now lets backtracking pass.
+                    let left = resultState.WsCPsLen - s.WsCPsLen - 1
+                    let cps, cpsLen =
+                        if left <= 0 then s.WsCPs, s.WsCPsLen
+                        else
+                            resultState.WsCPs
+                            |> List.mapi (fun i cp ->
+                                if i = left then { cp with CpBuiltin = Some (GoalBarrier true) } else cp),
+                            resultState.WsCPsLen
                     Some { resultState with
+                             WsCPs      = cps
+                             WsCPsLen   = cpsLen
                              WsRegs     = s.WsRegs
                              WsCP       = s.WsCP
                              WsCutBar   = s.WsCutBar
