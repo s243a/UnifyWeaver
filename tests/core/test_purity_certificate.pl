@@ -129,9 +129,12 @@ user:pe_trusted(X) :- write(X).
 :- dynamic user:pe_loaded_later/1.
 :- dynamic clause_body_analysis:order_independent/1.
 clause_body_analysis:order_independent(user:pe_trusted/1).
-pe_other:helper(X) :- pe_other:inner(X).
-pe_other:inner(X) :- assertz(X).
-pe_other:calm(X) :- X > 1.
+% In a module that has its own predicate of a name that user has too.
+:- dynamic pe_other:helper/1, pe_other:inner/1, pe_other:calm/1.
+:- assertz(pe_other:( helper(X) :- inner(X) )),
+   assertz(pe_other:( inner(X) :- assertz(X) )),
+   assertz(pe_other:( calm(X) :- X > 1 )).
+user:inner(_).
 
 verdict(Goal, Verdict) :-
     analyze_goal_purity(Goal, purity_cert(Verdict0, _, _, _)),
