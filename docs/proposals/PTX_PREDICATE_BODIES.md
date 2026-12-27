@@ -38,8 +38,8 @@ recursion can be given one and hand it on (§10.13). **Exists**, on the CPU
 simulator and a GPU (check 32).
 
 **Written lists (Dec 27):** a list written in the program, `[1, X, 3]`, wherever
-a built one can be read (§10.14). **Exists** on the CPU simulator; its GPU check
-(33) has not run yet.
+a built one can be read (§10.14). **Exists**, on the CPU simulator and a GPU
+(check 33).
 
 **Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
 of passes, and weighs a loop inside the kernel **[John]**. The limit
@@ -2489,8 +2489,9 @@ and junk in empty slots; the edges of the exact range; the exact count that
 `max_items(N)` allows, after goals over `[]` too; lists that a helper makes before
 it fails; ID status; resumed passes; random programs; refusals),
 classifier cases in `tests/test_ptx_body_shape.pl`, `written_list_ops` in
-`tests/test_ptx_row_lower.pl`; GPU check 33, which has passed on the simulator
-only.
+`tests/test_ptx_row_lower.pl`; GPU check 33. `gpu_check.py` passed 33/33 on a GTX
+1660 SUPER (driver 591.74) at 7ed17132c. That run compared answers and timed
+nothing for this section.
 
 ## 11. An in-kernel loop
 
