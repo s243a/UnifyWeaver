@@ -259,6 +259,13 @@ r6_clause(bagof_sum,
                findall(p(K, L), bagof(s(X, S), ( r6q(K, X), aggregate_all(sum(Y * F), member(Y, [1, X]), S) ), L), R),
                write(R), nl)).
 r6_expect(bagof_sum, value_differs('', error(existence_error(procedure, bagof/3)))).
+% and by the result of a findall/3 or count
+r6_clause(bagof_result,
+          (r6_bagof_result :-
+               findall(p(K, L), bagof(X, ( member(X, [a, b, c]), findall(Y, member(X-Y, [a-2, b-1, c-2]), K) ), L), R),
+               findall(p(K, L), setof(X, ( member(X, [a, b, c]), aggregate_all(count, member(X, [a, b, a]), K) ), L), S),
+               write([R, S]), nl)).
+r6_expect(bagof_result, value_differs('', error(existence_error(procedure, bagof/3)))).
 r6_clause(meta_aggregate_all,
           (r6_meta_aggregate_all :-
                G1 = aggregate_all(sum(X), member(X, [1, 2, 3]), S), call(G1),

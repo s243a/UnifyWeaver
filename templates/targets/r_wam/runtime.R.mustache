@@ -3917,6 +3917,7 @@ WamRuntime$aggregate_result <- function(kind, collected, table) {
     return(IntTerm(as.integer(total)))
   }
   if (identical(k, "min") || identical(k, "max")) {
+    # Of an equal integer and float it is the float, as in SWI-Prolog.
     if (length(collected) == 0L) return(NULL)
     best <- NULL
     best_n <- NULL
@@ -3925,7 +3926,8 @@ WamRuntime$aggregate_result <- function(kind, collected, table) {
       if (is.null(n)) return(NULL)
       if (is.null(best_n) ||
           (identical(k, "min") && n < best_n) ||
-          (identical(k, "max") && n > best_n)) {
+          (identical(k, "max") && n > best_n) ||
+          (n == best_n && identical(item$tag, "float"))) {
         best <- item
         best_n <- n
       }
@@ -4299,7 +4301,8 @@ WamRuntime$finalize_bulk_scalar_reduce <- function(
       } else {
         if (is.null(stream_best_n) ||
             (identical(kind, "min") && nval < stream_best_n) ||
-            (identical(kind, "max") && nval > stream_best_n)) {
+            (identical(kind, "max") && nval > stream_best_n) ||
+            (n_is_float && nval == stream_best_n)) {
           stream_best_n <- nval; stream_best_float <- n_is_float
         }
         stream_n <- stream_n + 1L

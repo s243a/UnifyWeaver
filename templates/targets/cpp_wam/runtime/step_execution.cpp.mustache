@@ -908,12 +908,12 @@ bool WamState::step(const Instruction& instr) {
             // trail-driven mutations don't alter what we collected).
             CellPtr v = get_cell(instr.a);
             f.acc.push_back(deep_copy(*this, *v));
-            // For bagof/setof on the inlined path: resolve witness regs
-            // lazily on the first iteration (they get allocated inside
-            // the aggregate body, after BeginAggregate fired). The env
-            // frame keeps the same Y-reg shared_ptrs across body retries,
-            // so a single resolution is reusable for all later snapshots.
-            if (f.witness_cells.empty() && !f.witness_regs.empty()) {
+            // For bagof/setof on the inlined path: resolve the witness regs
+            // at each solution. They get allocated inside the aggregate
+            // body, and a put_variable after a choice point in it makes a
+            // new cell for each solution.
+            if (!f.witness_regs.empty()) {
+                f.witness_cells.clear();
                 for (auto& rname : f.witness_regs) {
                     CellPtr wc = get_cell(rname);
                     if (wc) f.witness_cells.push_back(wc);

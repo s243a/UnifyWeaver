@@ -1574,8 +1574,8 @@ forkOrSequential !ctx s elseTarget =
                  -- parked by a preceding `get_level` has nothing to attach
                  -- to; drop it rather than let an unrelated later
                  -- try_me_else adopt it.
-                 then Just ((forkParBranches ctx s ms elsePC)
-                              { wsPendingLevel = Nothing })
+                 then (\\sf -> sf { wsPendingLevel = Nothing })
+                        <$> forkParBranches ctx s ms elsePC
                  else fallback  -- too few branches; overhead > benefit
          else fallback
     _ -> fallback
@@ -1584,15 +1584,15 @@ forkOrSequential !ctx s elseTarget =
       Left lbl -> step ctx s (TryMeElse lbl)
       Right pc -> step ctx s (TryMeElsePc pc)
 
--- | Locate the nearest surrounding aggregate frame and return its
--- merge strategy. Returns Nothing when no aggregate frame is active.
+-- | The merge strategy of the aggregate frame on top of the choice points.
+-- Nothing when there is none, or when a choice point is above it: a goal of
+-- the aggregate has another answer, or the clauses are in a condition,
+-- once/1 or \\+. The branches would each go on to it, and the fork ends
+-- the aggregate after them.
 currentAggMergeStrategy :: WamState -> Maybe MergeStrategy
-currentAggMergeStrategy s = go (wsCPs s)
-  where
-    go [] = Nothing
-    go (cp : rest) = case cpAggFrame cp of
-      Just af -> Just (afMergeStrategy af)
-      Nothing -> go rest
+currentAggMergeStrategy s = case wsCPs s of
+  cp : _ -> afMergeStrategy <$> cpAggFrame cp
+  []     -> Nothing
 
 -- | Forkable merge strategies: sum/count (Phase 4.2) +
 -- findall/bag/set (Phase 4.3). Race/negation (4.4) are handled
@@ -1741,8 +1741,9 @@ runBranchForFork !ctx !parent !branchPC =
 
 -- | Fork every branch of a Par* chain and merge their aggregate
 -- contributions via the outer aggregate''s strategy. Returns the
--- post-finalize state (ready to resume after the outer EndAggregate).
-forkParBranches :: WamContext -> WamState -> MergeStrategy -> Int -> WamState
+-- post-finalize state (ready to resume after the outer EndAggregate), or
+-- Nothing if the aggregate fails and nothing below it is left to try.
+forkParBranches :: WamContext -> WamState -> MergeStrategy -> Int -> Maybe WamState
 forkParBranches !ctx !s _strategy !elsePC =
   let branchPCs = enumerateParBranches ctx (wsPC s) elsePC
       branchResults = parMap rdeepseq (runBranchForFork ctx s) branchPCs
@@ -1754,9 +1755,7 @@ forkParBranches !ctx !s _strategy !elsePC =
       -- these per the aggregate''s afType (which matches the
       -- strategy — sum folds as sum, count counts, etc.).
       combined = s { wsAggAccum = allValues ++ wsAggAccum s }
-  in case finalizeAggregate combined of
-       Just sf -> sf
-       Nothing -> combined  -- shouldn''t happen; defensive
+  in finalizeAggregate combined
 
 -- | The PC after the EndAggregate that matches the BeginAggregate at
 -- beginPC, skipping the aggregates inside its goal. The frame needs it

@@ -2594,30 +2594,35 @@ free_witness_walk(LHS^RHS, Exclude, Acc, Out) :- !,
     term_variables(LHS, LHSVars),
     append(LHSVars, Exclude, Exclude2),
     free_witness_walk(RHS, Exclude2, Acc, Out).
-% Nested aggregate-style binders introduce their own scope: vars in
-% the inner Template (and the inner Result) are local to the inner
-% aggregate and don''t escape as witnesses of the outer.
+% An aggregate in the goal has a scope of its own: the variables of its
+% template are not witnesses of the outer one. Its result is outside that
+% scope: like any other variable that the outer goal binds, it is a witness
+% unless the outer template or ^/2 has it.
 % findall/3 and aggregate_all/3 leave the variables of their goal unbound,
 % so none of them is a witness by its place there: it is bound before the
 % outer aggregate, the same for every answer, or by another goal in it, where
-% the walk finds it. bagof/3 and setof/3 bind theirs, group by group: walk the
-% inner Goal with the template's and the result's added to the exclude set.
+% the walk finds it. bagof/3 and setof/3 bind theirs, group by group.
 free_witness_walk(bagof(T, G, R), Exclude, Acc, Out) :- !,
     nested_aggregate_walk(T, G, R, Exclude, Acc, Out).
 free_witness_walk(setof(T, G, R), Exclude, Acc, Out) :- !,
     nested_aggregate_walk(T, G, R, Exclude, Acc, Out).
-free_witness_walk(findall(_, _, _), _, Acc, Acc) :- !.
-free_witness_walk(aggregate_all(_, _, _), _, Acc, Acc) :- !.
+free_witness_walk(findall(_, _, R), Exclude, Acc, Out) :- !,
+    result_witness_walk(R, Exclude, Acc, Out).
+free_witness_walk(aggregate_all(_, _, R), Exclude, Acc, Out) :- !,
+    result_witness_walk(R, Exclude, Acc, Out).
 free_witness_walk(Compound, Exclude, Acc, Out) :-
     Compound =.. [_|Args],
     free_witness_walk_list(Args, Exclude, Acc, Out).
 
 nested_aggregate_walk(T, G, R, Exclude, Acc, Out) :-
     term_variables(T, TVars),
+    append(TVars, Exclude, Exclude2),
+    free_witness_walk(G, Exclude2, Acc, Acc2),
+    result_witness_walk(R, Exclude, Acc2, Out).
+
+result_witness_walk(R, Exclude, Acc, Out) :-
     term_variables(R, RVars),
-    append(TVars, RVars, Local0),
-    append(Local0, Exclude, Exclude2),
-    free_witness_walk(G, Exclude2, Acc, Out).
+    free_witness_walk_list(RVars, Exclude, Acc, Out).
 
 free_witness_walk_list([], _, Acc, Acc).
 free_witness_walk_list([G|Gs], Exclude, Acc, Out) :-

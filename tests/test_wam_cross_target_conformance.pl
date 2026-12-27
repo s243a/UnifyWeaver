@@ -625,6 +625,7 @@ ct_skip(wat, findall_functor).
 ct_skip(elixir, bagof_term).
 ct_skip(elixir, bagof_inner).
 ct_skip(elixir, bagof_sum).
+ct_skip(elixir, bagof_result).
 % fsharp, scala: integers have 32 bits, so the program does not compile.
 ct_skip(scala, agg_big).
 ct_skip(fsharp, agg_big).
@@ -632,6 +633,7 @@ ct_skip(fsharp_functions, agg_big).
 % rust: refuses the groups of a bagof/3 in the clause body; the cell engine's
 % are tested in test_wam_rust_r6b_meta_on_cells.pl.
 ct_skip(rust, bagof_sum).
+ct_skip(rust, bagof_result).
 % haskell: arg/3 into the argument's own variable binds that variable to
 % itself, and the program loops (2026-12-26).
 ct_skip(haskell, arg_self).
@@ -718,26 +720,36 @@ ct_xfail(r, bagof_inner, wrong([count_in, set])).
 ct_xfail(r_functions, bagof_inner, wrong([count_in, set])).
 ct_xfail(go, bagof_inner, wrong([in_findall])).
 ct_xfail(rust, bagof_inner, wrong([in_findall])).
-% agg_num, agg_big, bagof_sum. c, scala: as agg_inner. wat: no floats and lists.
+% agg_num, agg_big, bagof_sum, bagof_result. c, scala: as agg_inner. wat: no
+% floats and lists.
 % c, r: a number beyond the range of an int is not exact, or a float. javascript:
-% every number is a float inside, so 2^53 + 1 is 2^53. r: a called bagof/3 cannot
-% run an aggregate_all/3 in its goal. go: no groups.
-ct_xfail(c, agg_num, wrong([sum_half, sum_whole, sum_ints, max_int, max_float, min_int, min_float, set_atoms, set_ints])).
-ct_xfail(scala, agg_num, wrong([sum_half, sum_whole, sum_ints, max_int, max_float, min_int, min_float, max_none, min_none, set_atoms, set_ints])).
-ct_xfail(wat, agg_num, wrong([sum_half, sum_whole, max_int, max_float, min_float, max_none, min_none, set_atoms, set_ints])).
-ct_xfail(c, agg_big, wrong([sum, max_up, max_down, min_up, min_down])).
-ct_xfail(r, agg_big, wrong([sum, max_up, max_down, min_up, min_down])).
-ct_xfail(r_functions, agg_big, wrong([sum, max_up, max_down, min_up, min_down])).
-ct_xfail(javascript, agg_big, wrong([rounded])).
+% an integer keeps its low 32 bits. r: a called bagof/3 cannot run a findall/3 or
+% aggregate_all/3 in its goal. go: no groups. cpp, javascript: the groups come in
+% the order they are found, not sorted by the free variables (find_first).
+ct_xfail(c, agg_num, wrong([sum_half, sum_whole, sum_ints, max_int, max_float, min_int, min_float, tie_max_int, tie_max_float, tie_min_int, tie_min_float, set_atoms, set_ints])).
+ct_xfail(scala, agg_num, wrong([tie_max_int, tie_max_float, tie_min_int, tie_min_float, sum_half, sum_whole, sum_ints, max_int, max_float, min_int, min_float, max_none, min_none, set_atoms, set_ints])).
+ct_xfail(wat, agg_num, wrong([tie_max_int, tie_max_float, tie_min_int, tie_min_float, sum_half, sum_whole, max_int, max_float, min_float, max_none, min_none, set_atoms, set_ints])).
+ct_xfail(c, agg_big, wrong([sum, max_up, max_down, min_up, min_down, mix_max_int, mix_max_float, mix_min_int, mix_min_float, mix_less])).
+ct_xfail(r, agg_big, wrong([sum, max_up, max_down, min_up, min_down, mix_max_int, mix_max_float, mix_min_int, mix_min_float, mix_less])).
+ct_xfail(r_functions, agg_big, wrong([sum, max_up, max_down, min_up, min_down, mix_max_int, mix_max_float, mix_min_int, mix_min_float, mix_less])).
+ct_xfail(wat, agg_big, wrong([mix_max_int, mix_max_float, mix_min_int, mix_min_float, mix_less])).
+ct_xfail(javascript, agg_big, wrong([rounded, mix_min_int, mix_min_float])).
 ct_xfail(c, bagof_sum, wrong([bag, bag_next, set, set_next, all])).
 ct_xfail(scala, bagof_sum, wrong([bag, bag_next, set, set_next, all])).
 ct_xfail(r, bagof_sum, wrong([bag, bag_next, set, set_next, all])).
 ct_xfail(r_functions, bagof_sum, wrong([bag, bag_next, set, set_next, all])).
 ct_xfail(go, bagof_sum, wrong([bag, bag_next, set, set_next])).
+ct_xfail(cpp, bagof_result, wrong([find_first])).
+ct_xfail(javascript, bagof_result, wrong([find_first])).
+ct_xfail(go, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, nested_next])).
+ct_xfail(c, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, nested_next, hat])).
+ct_xfail(scala, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, nested_next, hat])).
+ct_xfail(r, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, hat])).
+ct_xfail(r_functions, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, hat])).
 % No bagof/3 and setof/3: the shared compiler says so.
 ct_xfail(Target, Program, build_error(unsupported_aggregate(bagof/3))) :-
     member(Target, [python, haskell, fsharp, fsharp_functions, wat]),
-    member(Program, [bagof_term, bagof_inner, bagof_sum]).
+    member(Program, [bagof_term, bagof_inner, bagof_sum, bagof_result]).
 % bagof_term: the called bagof/3 runs its goal as a term, and a findall/3 in
 % such a goal fails. elixir: it crashes, which is not a wrong answer (a skip).
 ct_xfail(c, bagof_term, wrong([bag, set, hat])).

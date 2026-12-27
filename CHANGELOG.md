@@ -48,7 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Rust.
 - **`findall/3` over a predicate with three clauses or more on the Haskell WAM
   target** gives its answers in the order of the clauses, also with another
-  aggregate in its goal.
+  aggregate in its goal, and no longer counts answers twice after a goal that
+  has another answer, or more than the first in a condition, `once/1` or `\+`.
+- **`bagof/3` and `setof/3` group by the result of a `findall/3` or other
+  aggregate in their goal**, unless `^/2` has it, on C++ and JavaScript, and on
+  Rust's cell engine.
 - **An aggregate that a WAM target cannot run is an error when it is compiled**
   (`unsupported_aggregate`), not a goal that always fails: a cut or a variable
   as the goal, `max(X, W)`, and `bagof/3` and `setof/3` on Python, Haskell, F#,

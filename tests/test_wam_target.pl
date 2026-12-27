@@ -1734,7 +1734,9 @@ test_wam_aggregate_expression_evaluated :-
            user:aw_free/2, user:aw_free_set/2, user:aw_free_hat/2, user:aw_term/2, user:aw_branch/1,
            user:aw_once/1, user:aw_neg/1, user:aw_deep/1, user:aw_count/1, user:aw_two/1,
            user:aw_inner/1, user:aw_n/2, user:aw_expr/2, user:aw_expr_set/2, user:aw_expr_all/1,
-           user:aw_expr_deep/1, user:aw_local/1, user:aw_local_find/1.
+           user:aw_expr_deep/1, user:aw_local/1, user:aw_local_find/1,
+           user:aw_res/2, user:aw_res_set/2, user:aw_res_count/2,
+           user:aw_res_bag/2, user:aw_res_deep/2, user:aw_res_hat/1, user:aw_res_out/1.
 user:aw_p(a).
 user:aw_p(b).
 user:aw_q(a, a).
@@ -1763,6 +1765,14 @@ user:aw_expr_all(L) :- F = 2, bagof(S, X^( aw_p(X), aggregate_all(sum(Y + F), aw
 user:aw_expr_deep(L) :- bagof(X, ( aw_p(X), aggregate_all(count, aggregate_all(sum(Y * 2), aw_n(X, Y), _), 1) ), L).
 user:aw_local(L) :- bagof(X, ( aw_p(X), aggregate_all(count, aw_q(X, _), 1) ), L).
 user:aw_local_find(L) :- setof(X, ( aw_p(X), findall(Y, ( aw_n(X, Z), Z > 9, Y = Z ), []) ), L).
+% The result of the inner aggregate is a variable that nothing else has.
+user:aw_res(K, L) :- bagof(X, ( aw_p(X), findall(Y, aw_n(X, Y), K) ), L).
+user:aw_res_set(K, L) :- setof(X, ( aw_p(X), findall(Y, aw_n(X, Y), K) ), L).
+user:aw_res_count(K, L) :- bagof(X, ( aw_p(X), aggregate_all(count, aw_n(X, _), K) ), L).
+user:aw_res_bag(K, L) :- setof(X, ( aw_p(X), bagof(Y, aw_n(X, Y), K) ), L).
+user:aw_res_deep(K, L) :- bagof(X, ( aw_p(X), once(( aw_q(X, X), aggregate_all(max(Y * 2), aw_n(X, Y), K) )) ), L).
+user:aw_res_hat(L) :- bagof(X, K^( aw_p(X), findall(Y, aw_n(X, Y), K) ), L).
+user:aw_res_out(L) :- bagof(K, X^( aw_p(X), findall(Y, aw_n(X, Y), K) ), L).
 
 aw_groups(aw_bag, 0, [[a, b]]).
 aw_groups(aw_set, 0, [[a, b]]).
@@ -1785,6 +1795,13 @@ aw_groups(aw_expr_all, 0, [[7, 5]]).
 aw_groups(aw_expr_deep, 0, [[a, b]]).
 aw_groups(aw_local, 0, [[a, b]]).
 aw_groups(aw_local_find, 0, [[a, b]]).
+aw_groups(aw_res, 1, [[1, 2]-[a], [3]-[b]]).
+aw_groups(aw_res_set, 1, [[1, 2]-[a], [3]-[b]]).
+aw_groups(aw_res_count, 1, [1-[b], 2-[a]]).
+aw_groups(aw_res_bag, 1, [[1, 2]-[a], [3]-[b]]).
+aw_groups(aw_res_deep, 1, [4-[a], 6-[b]]).
+aw_groups(aw_res_hat, 0, [[a, b]]).
+aw_groups(aw_res_out, 0, [[[1, 2], [3]]]).
 
 test_wam_aggregate_term_result_witnesses :-
     Test = 'WAM: bagof and setof do not group by the result variable of an inner aggregate',

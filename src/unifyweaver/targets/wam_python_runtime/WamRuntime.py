@@ -4157,8 +4157,9 @@ def _compute_aggregate(agg_type: str, values: list, state: WamState):
                 return None
         return Int(total) if isinstance(total, int) else Float(total)
     if agg_type in ('max', 'min'):
-        # The number itself, so an integer stays one. Of an equal integer and
-        # float it is the float, as in SWI-Prolog.
+        # The number itself, so an integer stays one. An integer is compared
+        # with a float as a float, and of an equal integer and float it is the
+        # float, as in SWI-Prolog.
         best = None
         for v in values:
             if not isinstance(v, (Int, Float)):
@@ -4168,6 +4169,8 @@ def _compute_aggregate(agg_type: str, values: list, state: WamState):
                 continue
             n = v.n if isinstance(v, Int) else v.f
             m = best.n if isinstance(best, Int) else best.f
+            if type(n) is not type(m):
+                n, m = float(n), float(m)
             if (n > m if agg_type == 'max' else n < m) or (n == m and isinstance(v, Float)):
                 best = v
         return best

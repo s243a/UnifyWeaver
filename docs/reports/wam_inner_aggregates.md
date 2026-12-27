@@ -56,7 +56,10 @@ In `wam_target.pl`:
   `aggregate_all/3` are not free variables of a `bagof/3` or `setof/3` around it.
   Those of an expression would have become some, now that it is a goal. They are
   unbound after the inner aggregate, or bound before the outer one, so
-  SWI-Prolog makes no groups by them either.
+  SWI-Prolog makes no groups by them either. Its result is a free variable, like
+  any other that the outer goal binds: `bagof(X, (p(X), findall(Y, q(X, Y), Ys)), L)`
+  has one answer for each `Ys`, and `Ys^(...)` has one for all. Before, it was
+  left out too, and that gave a single group.
 
 In the runtimes, for `aggregate_all/3` in any place, found by the same tests:
 
@@ -69,10 +72,16 @@ In the runtimes, for `aggregate_all/3` in any place, found by the same tests:
 | Go | the result for integers was a float, so it did not equal the integer |
 | Python, F#, Haskell, JavaScript | a sum with a float in it was an integer when it came out whole (`1 + 2.0`) |
 | Haskell | an aggregate over a predicate with three clauses or more, which runs them in parallel, gave the answers of the last clause first, and mixed them with those of an aggregate inside it |
+| Haskell | the same, where that predicate comes after a goal that has another answer, or is in a condition, `once/1` or `\+`: it counted answers twice, or all of them instead of the first. The clauses run one after the other there now |
+| C++ | `bagof/3` and `setof/3` read a free variable that is made again for each answer from its first cell, so all answers were one group |
+| Rust, R | of an equal integer and float, `max/1` and `min/1` gave the first one |
+| Rust | the called `max/1` and `min/1` compared integers as floats |
+| Python, Elixir | an integer and a float were compared exactly, which SWI-Prolog does not do: it takes `9007199254740993` and `9007199254740992.0` as equal, and gives the float |
 | Python | `bag/1` and `set/1` failed, and so did `sum/1` of no answers |
 
 `max/1` and `min/1` give the number that was picked as it is, so an integer stays
-one. Of an equal integer and float it is the float, as in SWI-Prolog 9.0.4.
+one. An integer is compared with a float as a float, and of an equal integer and
+float it is the float, as in SWI-Prolog 9.0.4 and 10.1.21.
 
 A clause without such an aggregate compiles to the same code as before: checked
 for the 291 other predicates of the conformance fixtures, with three sets of
@@ -82,16 +91,18 @@ options each.
 
 - `tests/test_wam_target.pl`: 15 shapes that are in line; 12 that are an error,
   with its reason, and a call on a target that has it; the evaluation goal; the
-  witness registers of 22 `bagof/3` and `setof/3` clauses around an aggregate, and
+  witness registers of 29 `bagof/3` and `setof/3` clauses around an aggregate, and
   SWI-Prolog's answers for them.
 - Conformance programs, every query in CI: `agg_inner` (28 queries), `agg_expr`
-  (8), `agg_num` (11: integers, floats and both, no answers, order of a set),
-  `agg_big` (6: beyond 2^53), `bagof_inner` (9), `bagof_sum` (7: groups around an
-  expression). On main 21 of the 28 are wrong on C++, Go, Python, Haskell and C,
+  (8), `agg_num` (15: integers, floats and both, no answers, order of a set),
+  `agg_big` (11: beyond 2^53), `bagof_inner` (9), `bagof_sum` (7: groups around an
+  expression), `bagof_result` (14: groups by the result of an inner aggregate). On main 21 of the 28 are wrong on C++, Go, Python, Haskell and C,
   and all of them crash or fail on Elixir.
-- `tests/test_wam_aggregate_answers.pl`: every answer of nine more predicates,
-  three of them with an inner `max/1` or `min/1` that fails after the outer
-  aggregate has its first answer.
+- `tests/test_wam_aggregate_answers.pl`: every answer of 19 more predicates:
+  three with an inner `max/1` or `min/1` that fails after the outer aggregate has
+  its first answer, four whose `max/1` or `min/1` has a goal with three clauses
+  and no answer left, without and with other answers of the caller, and six with
+  such a goal after another goal or in a condition.
 - `tests/test_wam_rust_r6b_meta_on_cells.pl`: the refused goals as calls, on both
   engines. `bagof_caret` now also works on the old engine.
 
@@ -121,6 +132,12 @@ Each is older and as wrong for an aggregate in the clause body:
   another aggregate; `max/1` and `min/1` of no answers succeed; no floats.
 - **LLVM:** one accumulator for nested aggregates; `max/1` of no answers is 0.
 - **Go:** `bagof/3` and `setof/3` do not group by free variables.
-- **JavaScript, R:** integers beyond 2^53 are not exact, in any goal. **F#:** a
-  program with an integer beyond 32 bits does not compile.
+- **C++, JavaScript:** the groups come in the order they are found; SWI-Prolog
+  sorts them by the free variables. **Rust**, cell engine: it does not sort them
+  if one of those variables stays unbound.
+- **JavaScript:** an integer keeps its low 32 bits, in any goal. **R:** integers
+  beyond 2^53 are not exact. **F#:** a program with an integer beyond 32 bits
+  does not compile.
+- **Haskell, F#:** a predicate `p(X) :- q(X), !` called in an aggregate gives no
+  answers (a cut after a goal that has more answers).
 - **Elixir:** a parallel aggregate repeats answers.

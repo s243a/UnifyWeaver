@@ -2550,8 +2550,8 @@ test_findall_substrate_emits_finalise_aggregate :-
         sub_string(S, _, _, _, ':count -> length'),
         % :max / :min throw {:fail, state} on empty accumulator
         % (canonical Prolog semantics — no identity exists).
-        sub_string(S, _, _, _, 'if accum_rev == [], do: throw({:fail, state}), else: Enum.max(accum_rev)'),
-        sub_string(S, _, _, _, 'if accum_rev == [], do: throw({:fail, state}), else: Enum.min(accum_rev)'),
+        sub_string(S, _, _, _, 'if accum_rev == [], do: throw({:fail, state}), else: best_number(accum_rev, &>/2)'),
+        sub_string(S, _, _, _, 'if accum_rev == [], do: throw({:fail, state}), else: best_number(accum_rev, &</2)'),
         % Must bind the result into agg_result_reg, restore from
         % snapshot, and tail-call the restored state.cp (no
         % separate :agg_return_cp — see push_aggregate_frame test).

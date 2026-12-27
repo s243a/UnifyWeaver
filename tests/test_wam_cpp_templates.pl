@@ -90,10 +90,12 @@ user:shell_nestedite(X,Y) :- ( X > 0 -> ( X > 10 -> Y = big ; Y = small ) ; Y = 
 % Re-baselined AGAIN (PR #4437, arg/3 instruction): plain 100559->101129 and
 % LMDB 100800->101370, both +570 because Instruction::Arg does not depend on
 % the LMDB option.
-old_header_digest(plain, 101129,
-    '2048a221c8e0b7256222710aa0642882ecca9a51e4502276b06410c40d8c6e5d').
-old_header_digest(lmdb, 101370,
-    'd74210caf5051adb650e2e2e5e805482963ad7a536732421cf4a411e30eefccc').
+% Re-baselined AGAIN (D164, a comment on the witness registers): 101129->101068
+% and 101370->101309.
+old_header_digest(plain, 101068,
+    '022732058f0c28fa909d4c8e79babf9fd726f7c508f31ddfe9a004ea8f0d6132').
+old_header_digest(lmdb, 101309,
+    'c86b0324e55a2267dc41fe47554e21fb23614355bcfc1316229c87aa97c6d871').
 
 assert_old_header_bytes(Mode, Header) :-
     old_header_digest(Mode, Length, Digest),
@@ -133,7 +135,7 @@ test(main_shim_exact_bytes) :-
 test(runtime_source_exact_bytes, [forall(member(Options,
      [[], [cpp_fact_sources([source(edge/2, lmdb('/tmp/phase3b_lmdb'))])]]))]) :-
     wam_cpp_target:compile_wam_runtime_to_cpp(Options, Runtime),
-    string_length(Runtime, 331426),
+    string_length(Runtime, 331341),
     crypto_data_hash(Runtime, Digest, [algorithm(sha256), encoding(utf8)]),
     % Re-baselined after the D43 CallForeign seek dispatch (dispatch_foreign_call
     % / foreign_try_next + the ForeignNextClause case) was re-applied to the
@@ -165,8 +167,10 @@ test(runtime_source_exact_bytes, [forall(member(Options,
     % option, so both runtime variants still share this digest.
     %
     % Re-baselined AGAIN (D164, aggregate_all/3 max/1 and min/1 of no answers
-    % fail, and give the number as it is): runtime 331074->331426. Still option-invariant.
-    assertion(Digest == 'a5481cefa717ba2083571a45dac33b9a5dcb09a26db2031a3b697100431c4d39').
+    % fail, and give the number as it is): runtime 331074->331426;
+    % EndAggregate looks up the witness cells at each solution: 331426->331341.
+    % Still option-invariant.
+    assertion(Digest == 'a1f15b4b90fd7df5deaa4528cd79834f3c3a238f0819685e0913e1dac5db98ce').
 
 test(program_shell_does_not_rescan_fragments) :-
     cpp_render_template_at_root('templates/targets/cpp_wam', generated_program,
