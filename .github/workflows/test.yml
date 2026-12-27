@@ -536,6 +536,7 @@ jobs:
           # its GPU check on the simulator.
           python3 -m unittest tests/test_grammar_chart.py -v
           python3 examples/ptx_rows/gpu_check_grammar.py --cpu
+          python3 examples/ptx_rows/grammar_cpu_vs_gpu.py --cpu --every 20 --batches 1 1000
           # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
           python3 -m unittest tests/test_ptx_tree_distance_methods.py -v
           # Observed word sense embedding: midpoint geometry, corpus design and a
