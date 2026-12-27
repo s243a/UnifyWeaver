@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its first call and hands over to the run loop there, with the choice
   point for the next clause in place. Calls made by the run loop now enter
   lowered functions too.
+- **`findall/3` over if-then-else code on the Elixir WAM target.** The
+  parallel run took every label of a predicate for a clause, so it ran the
+  arms of an if-then-else, a disjunction, `\+` or `once/1` on their own: a
+  wrong list or a crash. Such a predicate now runs in order. So does a call
+  inside a condition, or after a goal with answers left.
 - **`else if` chains work on the Elixir WAM target.** An if-then-else,
   disjunction or negation that is the last goal of an else-arm or a right
   arm ends where the one around it ends. The lowered code stopped there, so

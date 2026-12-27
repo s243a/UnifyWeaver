@@ -42,6 +42,30 @@ user:ccs_spelled(X) :- ( X > 1, !, fail ; true ).
 user:ccs_spelled(7).
 user:ccs_ifcut(X, Y) :- ( X > 1 -> !, Y = a ; Y = b ).
 
+% Labels inside a clause: an if-then-else, a disjunction, \+ and once/1.
+user:ccs_arms(_, z).
+user:ccs_arms(X, Y) :- ( X > 1 -> Y = a ; Y = b ).
+user:ccs_arms(_, c).
+user:ccs_either(_, Y) :- ( Y = 1 ; Y = 2 ; Y = 3 ).
+user:ccs_unless(X, a) :- \+ X = 1.
+user:ccs_unless(_, b).
+user:ccs_unless(_, c).
+user:ccs_once(_, Y) :- once(ccs_plain3(Y)).
+user:ccs_once(_, b).
+user:ccs_once(_, c).
+% None inside a clause; the WAM has switch instructions for the last two.
+user:ccs_calls(X, Y) :- X = 1, ccs_plain3(Y).
+user:ccs_calls(X, Y) :- X = 2, findall(Z, ccs_plain3(Z), Y).
+user:ccs_calls(X, Y) :- X = 3, Y = d.
+:- dynamic user:ccs_indexed/2, user:ccs_mixed/2.
+user:ccs_indexed(1, Y) :- Y = a.
+user:ccs_indexed(1, Y) :- Y = b.
+user:ccs_indexed(2, Y) :- Y = c.
+user:ccs_mixed(a(_), 1).
+user:ccs_mixed([_|_], 2).
+user:ccs_mixed([], 3).
+user:ccs_mixed(b, X) :- X = 4.
+
 user:ccs_forced(_, a).
 user:ccs_forced(X, b) :- X > 1, !.
 user:ccs_forced(_, c).
@@ -59,6 +83,11 @@ scoped(PI, Opts, Text) :-
 count(Text, Sub, N) :-
     findall(x, sub_string(Text, _, _, _, Sub), Xs),
     length(Xs, N).
+
+forks(PI, Opts, N) :-
+    wam(PI, Opts, Text),
+    once(lower_predicate_to_elixir(PI, Text, [module_name('M') | Opts], Code)),
+    assertion(count(Code, "in_forkable_aggregate_frame?", N)).
 
 :- begin_tests(wam_clause_cut_scope).
 
@@ -81,6 +110,18 @@ test(declaration_does_not_override_a_cut) :-
     assertion(count(Code3, "in_forkable_aggregate_frame?", 1)).
 test(tier2_keeps_plain_clauses) :-
     once(tier2_purity_eligible(ccs_plain, 1, _)).
+% Elixir forks a predicate under findall/3 only when its labels are its
+% clauses. Each of these is pure, so nothing else stops the fork.
+test(tier2_refuses_labels_inside_a_clause,
+     [forall(( member(PI, [ccs_ite/2, ccs_arms/2, ccs_either/2, ccs_unless/2, ccs_once/2]),
+               member(Opts, [[], [ite_use_y_level(true)]]) ))]) :-
+    PI = Name/Arity,
+    once(tier2_purity_eligible(Name, Arity, _)),
+    forks(PI, Opts, 0).
+test(tier2_forks_clauses,
+     [forall(( member(PI, [ccs_plain3/1, ccs_indexed/2, ccs_mixed/2, ccs_calls/2]),
+               member(Opts, [[], [ite_use_y_level(true)]]) ))]) :-
+    forks(PI, Opts, 1).
 
 % --- the choice point each Elixir commit names --------------------------
 
