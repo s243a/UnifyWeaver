@@ -133,6 +133,8 @@ user:pe_settled(G) :- pe_nowhere(G).
 :- dynamic clause_body_analysis:order_independent/1.
 clause_body_analysis:order_independent(user:pe_trusted/1).
 clause_body_analysis:order_independent(user:pe_settled/1).
+user:pe_throws(X) :- X > 0, throw(X).
+clause_body_analysis:order_independent(user:pe_throws/1).
 :- dynamic clause_body_analysis:parallel_safe/1.
 clause_body_analysis:parallel_safe(pe_safe/1).
 % In a module that has its own predicate of a name that user has too.
@@ -193,11 +195,12 @@ goal_verdict(pe_nowhere(_), unknown).
 goal_verdict(pe_loaded_later(_), unknown).
 goal_verdict(\+ pe_loaded_later(_), unknown).
 goal_verdict(prolog_load_context(_, _), unknown).
-goal_verdict(throw(ball), unknown).
-goal_verdict(( nl ; throw(ball) ), [io_ops]).
+goal_verdict(throw(ball), [exceptions]).
+goal_verdict(catch(throw(ball), _, true), [exceptions]).
 % A declaration settles that, but not an effect that the clauses show.
 goal_verdict(( true, pe_safe(_) ), pure).
 goal_verdict(( true, pe_settled(_) ), pure).
+goal_verdict(( true, pe_throws(1) ), [exceptions]).
 goal_verdict(( pe_settled(_), pe_nowhere(_) ), unknown).
 goal_verdict(( true, pe_trusted(1) ), [io_ops]).
 % Reads of something that changes.
@@ -207,12 +210,13 @@ goal_verdict(exists_file(a), [volatile_reads]).
 goal_verdict(( _ is 1 + random(6) ), [volatile_reads]).
 goal_verdict(( _ is cputime ), [volatile_reads]).
 goal_verdict(( _ is 1 + max(2, 3) ), pure).
-% format/3 to a term: a directive can call a goal.
+% format/3 to a term: any directive can call a goal, see format_predicate/2.
 goal_verdict(format(atom(_), '~@', [nb_setval(purity_format_probe, seen)]), unknown).
 goal_verdict(format(atom(_), "~w ~t~20|~@", [a, nl]), unknown).
 goal_verdict(format(atom(_), '~p', [a]), unknown).
 goal_verdict(format(atom(_), _, [a]), unknown).
-goal_verdict(format(atom(_), "~~@ ~`@t~a~*c ~2d~n", [a, 3, 0'x, 7]), pure).
+goal_verdict(format(atom(_), "~w", [a]), unknown).
+goal_verdict(format(atom(_), 'no directive', []), pure).
 
 test(what_a_goal_runs, [forall(goal_verdict(Goal, Want))]) :-
     once(verdict(Goal, Got)),

@@ -51,7 +51,7 @@
     clauses_keep_order/2,             % +TargetName, +PredIndicator
     name_effects/2,                   % +Name/Arity, -Effects
     may_have_effect/1,                % +Name/Arity
-    effects_settled/1,                % +Name/Arity
+    open_effects/3,                   % +Name/Arity, +CalledName/Arity, -Effects
     goal_shows_no_effect/1,           % +Goal
 
     % Multi-producer resolution
@@ -288,18 +288,37 @@ goal_shows_no_effect(Goal) :-
                  \+ predicate_property(system:G, defined) ))
     ).
 
-%% effects_settled(+Name/Arity) is semidet.
-%  Somebody can tell what the clauses of that name do: the user declared it, or
-%  every predicate of that name in the program is certified pure. An unknown in
-%  its compiled code, such as the goal of a call/1, then has an answer.
-effects_settled(PredIndicator) :-
-    (   declared_independent(PredIndicator)
-    ->  true
-    ;   program_definitions(PredIndicator, Modules),
-        Modules = [_|_],
-        forall(member(M, Modules),
-               analyze_predicate_purity(M:PredIndicator, purity_cert(pure, _, _, _)))
+%% open_effects(+Name/Arity, +Called, -Effects)
+%  What a call of Called in the compiled code of Name/Arity may do, after what
+%  is known about Name/Arity. A visible effect stays.
+%    - The user declared Name/Arity: that settles everything unknown.
+%    - Every predicate of that name in the program is certified pure: that only
+%      settles which goal a call/1, a catch/3 or the like gets, because the goal
+%      is what the code has lost. A called name that is not known stays unknown:
+%      the certificate has seen other code, or it would not be pure.
+open_effects(PredIndicator, Called, Effects) :-
+    name_effects(Called, Effects0),
+    (   Effects0 = [_|_],
+        \+ memberchk(impure(_), Effects0),
+        (   declared_independent(PredIndicator)
+        ->  true
+        ;   takes_goal(Called),
+            certified_by_source(PredIndicator)
+        )
+    ->  Effects = []
+    ;   Effects = Effects0
     ).
+
+takes_goal(Name/Arity) :-
+    program_definitions(Name/Arity, []),
+    functor(Goal, Name, Arity),
+    ( Goal = _^_ -> true ; goal_arguments(Goal, _) ).
+
+certified_by_source(PredIndicator) :-
+    program_definitions(PredIndicator, Modules),
+    Modules = [_|_],
+    forall(member(M, Modules),
+           analyze_predicate_purity(M:PredIndicator, purity_cert(pure, _, _, _))).
 
 %% analyze_clause_purity(+Head-Body, -Cert)
 %  Certify a single clause. Body-level — walks goals, aggregates
@@ -587,8 +606,8 @@ blacklist_analyzer(_, _, purity_cert(unknown, inferred, 0.0, [unsupported_subjec
 %      calls and in the module where they are.
 %  What is left has to be a builtin of effect_free_builtins/2 or a registered
 %  data source. Everything else is unknown: a goal or closure that is only known
-%  at run time, throw/1, a builtin that is in no list, and a predicate that has
-%  no clauses here.
+%  at run time, a builtin that is in no list, and a predicate that has no clauses
+%  here.
 %
 %  Where the user declared a predicate parallel or order independent, or a goal
 %  parallel_safe, that settles what is unknown in it. An effect that its clauses
@@ -767,7 +786,7 @@ dcg_goal(Body, Goal) :-
 
 %% impurity_class(?Goal, ?Reason)
 %  Catalog of impure builtins with their reason atoms (io_ops, database_mods,
-%  global_state, system_ops, volatile_reads, domain_specific), so consumers know
+%  global_state, system_ops, exceptions, volatile_reads, domain_specific), so consumers know
 %  *why* a predicate is impure, not just *that* it is.
 impurity_class(Goal, Reason) :-
     callable(Goal), !,
@@ -779,30 +798,17 @@ impurity_class(Goal, Reason) :-
     functor(Goal, F, A).
 
 %% formats_to_term(+Goal, -Effects) is semidet.
-%  format/3 to a term of the program and not to a stream. `~@` calls a goal and
-%  `~p` calls print/1, which the user can extend, so what these do is unknown,
-%  and so is a format that is only known at run time.
+%  format/3 to a term of the program and not to a stream. Free of effects only
+%  when the format has no directive: `~@` calls a goal, `~p` calls print/1, and
+%  format_predicate/2 can give any letter a goal.
 formats_to_term(format(Sink, Format, _), Effects) :-
     nonvar(Sink),
     memberchk(Sink, [atom(_), string(_), codes(_), codes(_, _), chars(_)]),
     (   ( atom(Format) ; string(Format) ),
-        string_codes(Format, Codes),
-        phrase(no_callback, Codes)
+        \+ sub_atom(Format, _, _, _, ~)
     ->  Effects = []
     ;   Effects = [unknown(format_may_call)]
     ).
-
-no_callback --> [].
-no_callback --> [C], { C =\= 0'~ }, !, no_callback.
-no_callback --> "~", column, optional_colon, [C], { C =\= 0'@, C =\= 0'p }, no_callback.
-
-column --> "`", !, [_].
-column --> "*", !.
-column --> [D], { code_type(D, digit) }, !, column.
-column --> [].
-
-optional_colon --> ":", !.
-optional_colon --> [].
 
 impure_builtin(PI, Reason) :-
     impure_builtins(Reason, PIs),
@@ -851,6 +857,8 @@ impure_builtins(system_ops, [
     chmod/2, chown/3, truncate/2, symlink/2, link/2, mkfifo/2, umask/2, copy_file/2,
     write_atom_to_file/2, append_atom_to_file/2, system_to_atom/2, atom_to_system/2,
     kill/2, nice/1, setpriority/1, setrlimit/2 ]).
+% Another goal sees this too: which exception comes first, and what does not run.
+impure_builtins(exceptions, [ throw/1, abort/0 ]).
 impure_builtins(domain_specific, [ send_message/2, succ_or_zero/2 ]).
 % What only reads, but something that a goal elsewhere can change: a global
 % variable, the database, files, the clock, the process.
@@ -870,7 +878,6 @@ impure_builtins(volatile_reads, [
 %% effect_free_builtin(+Name/Arity) is semidet.
 %  A builtin or library predicate that only looks at its arguments and binds
 %  them. A WAM target can compile one under a name with _iso or _lax at its end.
-%  throw/1 is in no list: which exception comes first depends on the order.
 effect_free_builtin(Name/Arity) :-
     (   effect_free_builtins(_, PIs), memberchk(Name/Arity, PIs)
     ->  true

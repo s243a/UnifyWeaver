@@ -38,8 +38,7 @@
 :- use_module('wam_elixir_utils', [reg_id/2, is_label_part/1, camel_case/2, parse_arity/2,
                                    elixir_scope_cuts/4]).
 :- use_module('../targets/wam_text_parser', [wam_classify_constant_token/2, wam_check_aggregates/2]).
-:- use_module('../core/purity_certificate', [analyze_predicate_purity/2, clauses_keep_order/2, name_effects/2,
-                                              effects_settled/1]).
+:- use_module('../core/purity_certificate', [analyze_predicate_purity/2, clauses_keep_order/2, open_effects/3]).
 :- use_module('../core/predicate_preprocessing',
               [declared_preprocess_metadata/4]).
 
@@ -949,36 +948,31 @@ note_order_ahead(PredIndicator, Segments0, Labels, Segments) :-
 %  Where Code has a `!` of the clause or something that may have a side effect.
 %  This looks at the code itself. It is not enough that a predicate of the same
 %  name is certified pure: the code may be of another module, and the names in it
-%  have no module. The certificate only settles what the code leaves open, such
-%  as which goal a call/1 gets.
+%  have no module. See open_effects/3 for what a certificate settles.
 ordering_pcs(PredIndicator, Code, PCs) :-
-    (   effects_settled(PredIndicator) -> Open = settled ; Open = may_have_effect ),
     findall(PC,
             ( member(PC-Instr, Code),
               (   Instr = builtin_call("!/0", _) -> true
-              ;   instr_effects(Instr, Effects),
-                  (   memberchk(impure(_), Effects) -> true
-                  ;   Effects = [_|_], Open == may_have_effect
-                  )
+              ;   instr_effects(PredIndicator, Instr, [_|_])
               ) ),
             PCs).
 
-instr_effects(Instr, Effects) :-
+instr_effects(PredIndicator, Instr, Effects) :-
     ( Instr = builtin_call(Op, _) ; Instr = call(Op, _) ; Instr = execute(Op) ),
     !,
     (   split_pred_arity(Op, Name, Arity)
-    ->  name_effects(Name/Arity, Effects)
+    ->  open_effects(PredIndicator, Name/Arity, Effects)
     ;   Effects = [unknown(Op)]
     ).
 
-%% code_shows_effect(+PredIndicator, +Cert, +Segments) is semidet.
-%  The code of the clauses has a side effect. The clauses that Cert is about may
-%  not be the ones of this code, and a declaration does not settle an effect.
-code_shows_effect(PredIndicator, Cert, Segments) :-
+%% code_has_effect(+PredIndicator, +Cert, +Segments) is semidet.
+%  The code of the clauses has a side effect, or something that may have one and
+%  that Cert does not settle. The clauses that Cert is about may not be the ones
+%  of this code, and a declaration does not settle an effect that is visible.
+code_has_effect(PredIndicator, Cert, Segments) :-
     member(_-Instrs, Segments),
     member(_-Instr, Instrs),
-    instr_effects(Instr, Effects),
-    memberchk(impure(_), Effects),
+    instr_effects(PredIndicator, Instr, [_|_]),
     !,
     (   Cert = purity_cert(_, declared, _, _)
     ->  format(user_error,
@@ -1713,7 +1707,7 @@ par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     tier2_purity_eligible(Pred, Arity, Cert),
     clause_branches(Segments, Branches),
     length(Branches, N), N >= 3,
-    \+ code_shows_effect(Pred/Arity, Cert, Branches),
+    \+ code_has_effect(Pred/Arity, Cert, Branches),
     % Cost-aware gate: opt-in via `forkMinCost(N)` Option. The
     % per-clause body is statically scored (1 unit baseline, 5 for
     % calls/builtin_calls, 10 for begin_aggregate, etc.); only the

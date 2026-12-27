@@ -230,8 +230,9 @@ Requires runtime support — new predicates in
   notes this in the env frame before each call of a predicate with one of them.
   Such a call runs in order. What the code calls has only a name there, so it
   counts as a side effect when any predicate of that name in the program has
-  one. A goal that is only known at run time counts too, unless the source of
-  the predicate or a declaration settles what it is. Haskell has no notes: `forkKeepsAnswers` reads the code at the
+  one, or when nobody knows it. The goal of a `call/1` counts too, unless the
+  source of the predicate shows what it is. A declaration settles both, but not
+  an effect that is there to see. Haskell has no notes: `forkKeepsAnswers` reads the code at the
   return addresses between the call and the aggregate. It looks for a `!` only,
   because the Haskell runtime has no builtin with a side effect. The first one
   that it gets has to be looked for there too.

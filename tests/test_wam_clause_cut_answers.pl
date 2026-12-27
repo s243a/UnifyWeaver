@@ -324,12 +324,13 @@ user:fk_twice(0, L) :- findall(Y, user:fk_same(Y), L).
 user:fk_same(1).
 user:fk_same(2).
 user:fk_same(1).
-% An exception in one branch goes to the catch/3 around the findall/3. No list
-% without that clause comes out. fk_calm throws nothing: the wrapper with a cost
-% probe decides on a call that comes back.
-user:ca_forks(fk_calm, 1).
+% A clause that throws keeps the clauses in order, also when the predicate is
+% declared: the first exception goes to the catch/3 around the findall/3. What a
+% branch does with an exception is in branch_ends_script/1. fk_calm throws
+% nothing: the wrapper with a cost probe decides on a call that comes back.
+user:ca_forks(fk_calm, 0).
 user:fk_calm(0, L) :- findall(Y, user:fk_throw1(no, Y), L).
-user:ca_forks(fk_throw, 1).
+user:ca_forks(fk_throw, 0).
 user:fk_throw(0, E) :- catch(fk_throw2(_), E, true).
 user:fk_throw2(L) :- findall(Y, user:fk_throw1(yes, Y), L).
 clause_body_analysis:order_independent(user:fk_throw1/2).

@@ -127,6 +127,18 @@ user:cse_quiet(a, _).
 user:cse_quiet(b, _).
 user:cse_quiet(_, G) :- call(G).
 clause_body_analysis:order_independent(user:cse_quiet/2).
+user:cse_throws(a).
+user:cse_throws(b).
+user:cse_throws(X) :- ccs_plain(X), throw(X).
+clause_body_analysis:order_independent(user:cse_throws/1).
+user:cse_sure(a).
+user:cse_sure(b).
+user:cse_sure(X) :- cse_missing(X).
+clause_body_analysis:order_independent(user:cse_sure/1).
+user:cse_calls(a).
+user:cse_calls(b).
+user:cse_calls(X) :- call(ccs_plain, X), X \== c.
+user:cse_then(X, L) :- ccs_plain3(X), findall(Y, ccs_plain(Y), L), \+ X = c.
 % The same names in user and in a module, with and without an effect.
 :- dynamic cse_mod:cse_caller/1, cse_mod:cse_twin/1, cse_mod:cse_three/1, cse_mod:cse_clean/1.
 user:cse_twin(_).
@@ -135,6 +147,12 @@ user:cse_three(a).
 user:cse_three(b).
 user:cse_three(X) :- cse_twin(X).
 user:cse_clean(a).
+user:cse_lost(_).
+user:cse_miss(_).
+:- dynamic cse_mod:cse_lost/1, cse_mod:cse_miss/1.
+:- assertz(cse_mod:cse_lost(a)), assertz(cse_mod:cse_lost(b)),
+   assertz(cse_mod:( cse_lost(X) :- cse_missing(X) )),
+   assertz(cse_mod:( cse_miss(X) :- ccs_plain3(X), cse_missing(X) )).
 clause_body_analysis:order_independent(user:cse_gone/1).
 :- assertz(cse_mod:( cse_twin(X) :- write(X) )),
    assertz(cse_mod:( cse_caller(X) :- ccs_plain3(X), cse_twin(X) )),
@@ -317,9 +335,24 @@ test(tier2_refuses_effects_in_the_code) :-
     atomic_list_concat(Parts, cse_three, Text0), atomic_list_concat(Parts, cse_gone, Text),
     once(lower_predicate_to_elixir(cse_gone/1, Text, [module_name('M'), ite_use_y_level(true)], Code)),
     assertion(count(Code, "in_forkable_aggregate_frame?", 0)).
-% A declaration does not hide an effect. It does settle a call/1.
+% The certificate of a pure twin settles which goal a call/1 gets, and nothing
+% else: not a called name that nobody knows. A declaration does settle that.
+test(missing_callee_is_not_settled, [forall(member(Opts, [[], [ite_use_y_level(true)]]))]) :-
+    once(( analyze_predicate_purity(cse_lost/1, purity_cert(pure, _, _, _)) )),
+    forks(cse_mod:cse_lost/1, Opts, 0),
+    once(( analyze_predicate_purity(cse_miss/1, purity_cert(pure, _, _, _)) )),
+    cuts_ahead(cse_mod:cse_miss/1, Opts, Got),
+    assertion(Got == [yes]),
+    forks(cse_sure/1, Opts, 1).
+% A goal that the source shows to be harmless leaves the fork as it is.
+test(known_goal_of_a_meta_call, [forall(member(Opts, [[], [ite_use_y_level(true)]]))]) :-
+    forks(cse_calls/1, Opts, 1),
+    cuts_ahead(cse_then/2, Opts, Got),
+    assertion(Got == []).
+% A declaration does not hide an effect, and throw/1 is one. It does settle a call/1.
 test(declaration_does_not_override_an_effect) :-
     forks(cse_loud/1, [ite_use_y_level(true)], 0),
+    forks(cse_throws/1, [ite_use_y_level(true)], 0),
     forks(cse_quiet/2, [ite_use_y_level(true)], 1).
 
 % --- the choice point each Elixir commit names --------------------------
