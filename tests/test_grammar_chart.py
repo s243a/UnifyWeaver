@@ -18,7 +18,9 @@ held here:
   word, and lengths outside 0 to 16;
 * a changed rule, which must change the kernel and SWI's answers alike;
 * grammars that the chart would get wrong, which must be refused;
-* planted mistakes in the kernel, its answers and its launch.
+* planted mistakes in the kernel, its answers and its launch;
+* the same instruction list as C (``c_rows``), and the text step as array
+  steps (``grammar_text``) against Prolog's.
 
 No GPU here: ``examples/ptx_rows/gpu_check_grammar.py`` repeats the
 comparison on one.
@@ -362,6 +364,77 @@ class GrammarChartTests(unittest.TestCase):
         self.assertEqual(counts("the sheep were chased by the sheep"), ([1, 2], 1))
         self.assertEqual(counts("the giant saw cut wood"), ([2, 2], 2))
         self.assertEqual(counts("the axes cut the sheep"), ([2, 4], 2))
+
+    # -- the same kernel as C, and the text step as array steps -----------
+    def odd_rows(self):
+        """Every kind of parse number, length and tail that a row can have."""
+        rows = self.some_rows()
+        r = np.random.default_rng(4)
+        parts = [rows]
+        for column, values in ((0, (1, 2, 63, 64, -1, 2 ** 24)), (1, (-1, 0, 1, 16, 17, 2 ** 24))):
+            for v in values:
+                asked = rows.copy()
+                asked[:, column] = v
+                parts.append(asked)
+        junk = rows.copy()
+        junk[:, 2:] = r.integers(-3, 140, size=junk[:, 2:].shape)      # some are no word
+        return np.concatenate(parts + [junk]).astype(np.float32)
+
+    @unittest.skipUnless(shutil.which("gcc") or shutil.which("clang"), "needs a C compiler")
+    def test_the_kernel_as_c(self):
+        from wam_circuit_py.c_rows import CRows, own_lanes
+
+        rows = self.odd_rows()
+        for options, lanes in [("[]", n) for n in (4, 8, 16) if n <= own_lanes()] + [("[parse(false)]", None)]:
+            rp = G.GrammarChart(options=options).rp
+            given = dict(inputs=rp.kernel_inputs, outputs=rp.kernel_outputs, init=rp.init,
+                         tables=rp.host_tables)
+            want, status, _ = simulate_rows(rp.prog, rows=rows, **given)
+            kernel = CRows(rp.prog, lanes=lanes, **given)
+            self.assertGreater(len(set(status.tolist())), 1)
+            for n in (len(rows), 1, 17):
+                got, got_status = kernel.run(rows[:n])
+                np.testing.assert_array_equal(got_status, status[:n])
+                np.testing.assert_array_equal(got, want[:n])
+            with cf.ThreadPoolExecutor(3) as pool:
+                got, got_status = kernel.run(rows, pool, 3)
+            np.testing.assert_array_equal(got, want)
+            np.testing.assert_array_equal(got_status, status)
+
+    @unittest.skipIf(torch is None, "needs torch")
+    def test_text_step(self):
+        from wam_circuit_py.grammar_text import TextEncoder
+
+        r = random.Random(1)
+        characters = "aAzZ09'- .,\t\n!?\x00\x1c\x7f"
+        pieces = ["the", "The", "CAT", "cats", " ", " ", " ", ".", "'", "-", "chased", "zebra"]
+        odd = ["", ".", "..", "a.", "a .", ". ", "the.cat.", "cat" * 40, "the " * 40]
+        odd += ["".join(r.choice(characters) for _ in range(r.randrange(12))) for _ in range(3000)]
+        odd += ["".join(r.choice(pieces) for _ in range(r.randrange(40))) for _ in range(3000)]
+        beyond = ["the caf\u00e9.", "\u0130 cat", "the dog\u2019s cat", "the\u00a0cat\u2003ran", "\u00e9"]
+        beyond += ["".join(r.choice(pieces + ["\u00e9", "\u2003"]) for _ in range(9)) for _ in range(300)]
+        extra = "[extra_words([lex(incomprehensibilities, noun(x, plural, count)), " \
+                "lex(incomprehensibility, noun(x, singular, count)), lex('Cat', noun(y, singular, count))])]"
+        for options, texts in (("[]", odd + beyond + [json.loads(s) for s in self.cases["sentences"]]),
+                               (extra, odd + ["Incomprehensibility ran", "incomprehensibilities",
+                                              "incomprehensibilitie", "Cat cat"])):
+            want = np.array(G.encode([G.quoted(t) for t in texts], options))
+            got = TextEncoder(G.lower(options), options)(texts).numpy()
+            np.testing.assert_array_equal(got[:, 1:], want)
+            self.assertFalse(got[:, 0].any())
+        self.assertEqual(tuple(TextEncoder(self.export)([]).shape), (0, 18))
+
+    @unittest.skipIf(torch is None, "needs torch")
+    def test_text_step_when_words_share_a_number(self):
+        """The lookup's mixed number only finds a candidate; the word decides."""
+        from wam_circuit_py.grammar_text import TextEncoder
+
+        encoder = TextEncoder(self.export)
+        encoder.mix = torch.zeros_like(encoder.mix)
+        encoder.mixed = torch.zeros_like(encoder.mixed)
+        only = self.export["words"][int(encoder.order[0])]
+        got = encoder(["zebra", only[0], "Zebra crossing"])[:, 2:4].tolist()
+        self.assertEqual(got, [[2, 1], [only[1], 1], [2, 2]])
 
     # -- the edges of a row ----------------------------------------------
     def some_rows(self, count=400):

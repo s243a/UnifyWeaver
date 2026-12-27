@@ -868,8 +868,9 @@ encode_input(L, Numbers, Input, Code) :-
 %  tree comes twice, if the answers for one sentence differ in more than their
 %  parse, if a number is left over, or if an answer is no tree of the grammar.
 grammar_chart_decode(Inputs, Options, Rows, Results) :-
-    word_rows(Options, Lexicon),
+    word_rows(Options, Rows0),
     option(extra_words(Extra), Options, []),
+    Lexicon =.. [rows | Rows0],
     with_grammar(Options, maplist(decode_input(Lexicon, Extra), Inputs, Rows, Results)).
 
 decode_input(Lexicon, Extra, Input, Rows, Result) :-
@@ -949,7 +950,7 @@ decode_tree(Lexicon, Tokens, [Pattern | Tags], Tree) :-
     findall(word(Place, I, W, Class),
             ( nth0(I, Tags, Tag), Tag =\= 0,
               Place is Tag // Base, Row is Tag mod Base,
-              (   nth0(I, Tokens, token(_, W, _)), nth1(Row, Lexicon, lex(W, Class)) -> true
+              (   nth0(I, Tokens, token(_, W, _)), arg(Row, Lexicon, lex(W, Class)) -> true
               ;   throw(error(grammar_chart_answer(Pattern, Tags), _))
               ) ), Words),
     (   findall(Head, build_tree(sentence/1, Pattern, 0, Words, Head), [sentence(Tree)]),
@@ -962,7 +963,7 @@ decode_tree(Lexicon, Tokens, [Pattern | Tags], Tree) :-
 build_tree(X, C, From, Words, Head) :-
     clause_rule(X, C, Head, Items),
     child_offsets(X, C, Offsets, _),
-    exclude([test(_)]>>true, Items, Parts),
+    parts(Items, Parts),
     build_parts(Parts, Offsets, From, Words, []).
 
 build_parts([], [], _, Words, Words).
@@ -978,8 +979,7 @@ build_part(leaf(I, W, Class), Low, Words0, Words) :-
     Place is Low + 1,
     select(word(Place, I, W, Class), Words0, Words).
 build_part(child(Y, Goal), Low, Words0, Words) :-
-    findall(Width, ( clause_rule(Y, C, _, _), child_offsets(Y, C, _, Width) ), Widths),
-    max_list(Widths, Width),
+    part_width(child(Y, Goal), Width),
     High is Low + Width,
     partition(word_between(Low, High), Words0, Mine, Words),
     clause_rule(Y, C, _, _),
