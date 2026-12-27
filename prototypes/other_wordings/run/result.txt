@@ -1,0 +1,67 @@
+
+SETTLED, unsure counted as wrong
+100 searches, 69 with a right sentence, 68 with both
+                 right in top 10   recall  right above wrong  wrong brought in
+encoder                     1.63    0.435              0.581              2.70
+words                       2.22    0.654              0.744              0.00
+words + Prolog              2.29    0.677              0.759              0.14
+model                       2.82    0.819              0.894              4.25
+model + Prolog              2.88    0.841              0.909              4.16
+PRIMARY: model over words: +0.060 (+0.037 to +0.083), better on 37, worse on 5, same on 58 -> gain (size 0.02)
+SECOND: model + Prolog over model: +0.006 (-0.001 to +0.014), better on 6, worse on 2, same on 92 -> no useful gain (size 0.02)
+also: model + Prolog over words: +0.066 (+0.045 to +0.088), better on 38, worse on 4, same on 58
+also: model over words + Prolog: +0.053 (+0.030 to +0.077), better on 34, worse on 8, same on 58
+also: words + Prolog over words: +0.007 (-0.001 to +0.017), better on 4, worse on 2, same on 94
+also: words over encoder: +0.059 (+0.039 to +0.080), better on 37, worse on 4, same on 59
+
+SETTLED, unsure counted as right
+100 searches, 78 with a right sentence, 76 with both
+                 right in top 10   recall  right above wrong  wrong brought in
+encoder                     1.97    0.408              0.561              2.61
+words                       2.61    0.590              0.699              0.00
+words + Prolog              2.68    0.603              0.708              0.12
+model                       3.37    0.813              0.901              3.95
+model + Prolog              3.43    0.832              0.911              3.86
+PRIMARY: model over words: +0.076 (+0.052 to +0.101), better on 45, worse on 6, same on 49 -> gain (size 0.02)
+SECOND: model + Prolog over model: +0.006 (+0.000 to +0.013), better on 7, worse on 2, same on 91 -> no useful gain (size 0.02)
+also: model + Prolog over words: +0.082 (+0.059 to +0.106), better on 46, worse on 5, same on 49
+also: model over words + Prolog: +0.069 (+0.045 to +0.094), better on 43, worse on 8, same on 49
+also: words + Prolog over words: +0.007 (-0.001 to +0.016), better on 5, worse on 2, same on 93
+also: words over encoder: +0.064 (+0.043 to +0.087), better on 39, worse on 3, same on 58
+
+READER A alone, unsure counted as wrong
+100 searches, 69 with a right sentence, 68 with both
+                 right in top 10   recall  right above wrong  wrong brought in
+encoder                     1.62    0.442              0.588              2.70
+words                       2.19    0.646              0.741              0.00
+words + Prolog              2.25    0.667              0.753              0.15
+model                       2.78    0.818              0.897              4.26
+model + Prolog              2.84    0.839              0.911              4.17
+PRIMARY: model over words: +0.059 (+0.036 to +0.083), better on 36, worse on 5, same on 59 -> gain (size 0.02)
+SECOND: model + Prolog over model: +0.006 (-0.001 to +0.014), better on 6, worse on 2, same on 92 -> no useful gain (size 0.02)
+also: model + Prolog over words: +0.065 (+0.044 to +0.087), better on 37, worse on 4, same on 59
+also: model over words + Prolog: +0.053 (+0.030 to +0.077), better on 34, worse on 8, same on 58
+also: words + Prolog over words: +0.006 (-0.002 to +0.016), better on 4, worse on 2, same on 94
+also: words over encoder: +0.057 (+0.037 to +0.078), better on 35, worse on 4, same on 61
+
+READER B alone, unsure counted as wrong
+100 searches, 68 with a right sentence, 67 with both
+                 right in top 10   recall  right above wrong  wrong brought in
+encoder                     1.56    0.436              0.587              2.73
+words                       2.14    0.664              0.746              0.00
+words + Prolog              2.22    0.688              0.760              0.14
+model                       2.68    0.842              0.900              4.34
+model + Prolog              2.73    0.849              0.910              4.25
+PRIMARY: model over words: +0.054 (+0.033 to +0.076), better on 34, worse on 4, same on 62 -> gain (size 0.02)
+SECOND: model + Prolog over model: +0.005 (-0.001 to +0.012), better on 5, worse on 2, same on 93 -> no useful gain (size 0.02)
+also: model + Prolog over words: +0.059 (+0.039 to +0.080), better on 35, worse on 4, same on 61
+also: model over words + Prolog: +0.046 (+0.024 to +0.069), better on 31, worse on 7, same on 62
+also: words + Prolog over words: +0.008 (+0.000 to +0.018), better on 4, worse on 1, same on 95
+also: words over encoder: +0.058 (+0.040 to +0.077), better on 37, worse on 2, same on 61
+
+WHAT PROLOG SAID
+has the words  unknown   yes 99    no 334   unsure 36    
+has the words  partial   yes 66    no 127   unsure 5     
+has the words  mismatch  yes 11    no 22    unsure 4     
+has the words  match     yes 98    no 43    unsure 5     
+other words    no words  yes 138   no 1965  unsure 47    

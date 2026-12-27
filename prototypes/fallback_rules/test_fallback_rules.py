@@ -32,9 +32,9 @@ def parse(*words):
     return '\n'.join(out) + '\n'
 
 
-def answer(tmp_path, facts):
+def answer(tmp_path, facts, search=SEARCH):
     f = tmp_path / 'facts.pl'
-    f.write_text(':- discontiguous word/5, link/4, hit/3, action/3, wants/4.\n' + SEARCH + facts)
+    f.write_text(':- discontiguous word/5, link/4, hit/3, action/3, wants/4.\n' + search + facts)
     done = subprocess.run(['swipl', '-q', '-g', "fallback_rules:answer(0, A, W), format('~w ~w', [A, W])",
                            '-t', 'halt', f'{HERE}/rules.pl', str(f)], capture_output=True, text=True)
     assert not done.stderr, done.stderr
@@ -44,6 +44,16 @@ def answer(tmp_path, facts):
 def test_clause(tmp_path):
     p = parse('nike/nike/PROPN/nsubj/1', 'sponsors/sponsor/VERB/x/1', 'athletes/athlete/NOUN/dobj/1')
     assert answer(tmp_path, p + 'action(0, 1, 0). hit(0, side, 0).') == 'match [clause]'
+
+
+def test_a_name_inside_a_name_is_not_the_doer(tmp_path):
+    lead = parse('israel/israel/PROPN/nsubj/1', 'sponsors/sponsor/VERB/x/1', 'gaza/gaza/PROPN/compound/3')
+    hit = 'action(0, 1, 0). hit(0, side, 2). hit(0, side, 3).'
+    name = lead + "word(0, 3, strip, strip, 'PROPN'). link(0, 3, dobj, 1).\n" + hit
+    noun = lead + "word(0, 3, athletes, athlete, 'NOUN'). link(0, 3, dobj, 1).\n" + 'action(0, 1, 0). hit(0, side, 2).'
+    agent_only = SEARCH.replace('[agent, source, destination]', '[agent]')
+    for facts, start in ((name, 'mismatch'), (noun, 'match')):
+        assert answer(tmp_path, facts, agent_only).startswith(start), facts
 
 
 def test_other_kind(tmp_path):
