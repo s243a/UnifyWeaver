@@ -23,7 +23,8 @@
 :- use_module(library(filesex)).
 :- use_module(library(readutil)).
 :- use_module('../src/unifyweaver/targets/wam_target', [compile_predicate_to_wam/3]).
-:- use_module('../src/unifyweaver/targets/wam_elixir_target', [write_wam_elixir_project/3]).
+:- use_module('../src/unifyweaver/targets/wam_elixir_target', [write_wam_elixir_project/3,
+                                                                       compile_wam_runtime_to_elixir/2]).
 :- use_module('../src/unifyweaver/targets/wam_haskell_target', [write_wam_haskell_project/3]).
 :- use_module('../src/unifyweaver/targets/wam_scala_target', [write_wam_scala_project/3]).
 
@@ -176,6 +177,27 @@ user:ca_shape(ca_in_once).
 user:ca_in_once(X, L) :- user:ca_p(X), findall(Y, once(( user:ca_q(Z, Y), Z >= X )), L).
 user:ca_shape(ca_in_not).
 user:ca_in_not(X, L) :- user:ca_p(X), findall(Y, ( \+ user:ca_q(X, b), Y = X ), L).
+% A cut after a call that findall/3 may fork: in the goal, in the clause that
+% calls, in the caller of that clause, in an arm, after two calls, and behind a
+% meta-call. It has to drop what the call has left.
+user:ca_shape(ca_late).
+user:ca_late(X, L) :- user:ca_p(X), findall(Y, user:ca_late1(X, Y), L).
+user:ca_late1(X, Y) :- user:ca_p(Y), Y >= X, !.
+user:ca_shape(ca_late_goal).
+user:ca_late_goal(X, L) :- user:ca_p(X), findall(Y, ( user:ca_q(Z, Y), Z >= X, ! ), L).
+user:ca_shape(ca_late_caller).
+user:ca_late_caller(X, L) :- user:ca_p(X), findall(Y, user:ca_late2(X, Y), L).
+user:ca_late2(X, Y) :- user:ca_late3(Y), Y >= X, !.
+user:ca_late3(Y) :- user:ca_p(Y).
+user:ca_shape(ca_late_arm).
+user:ca_late_arm(X, L) :- user:ca_p(X), findall(Y, user:ca_late4(X, Y), L).
+user:ca_late4(X, Y) :- user:ca_p(Y), ( Y < X -> true ; ! ).
+user:ca_shape(ca_late_two).
+user:ca_late_two(X, L) :- user:ca_p(X), findall(Y, user:ca_late5(X, Y), L).
+user:ca_late5(X, Y) :- user:ca_p(Z), user:ca_q(Z, Y), Z >= X, !.
+user:ca_shape(ca_late_meta).
+user:ca_late_meta(X, L) :- user:ca_p(X), findall(Y, user:ca_late6(X, Y), L).
+user:ca_late6(X, Y) :- call(ca_p(Y)), Y >= X, !.
 
 % known_wrong(Target, Name, Answers): what the target gives for a reason of its
 % own. The test fails when that changes, also when it comes right.
@@ -184,12 +206,21 @@ user:ca_in_not(X, L) :- user:ca_p(X), findall(Y, ( \+ user:ca_q(X, b), Y = X ), 
 known_wrong(haskell, ca_in_cond, ["1 [3,2,none]", "2 [3,none,none]", "3 [none,none,none]"]).
 known_wrong(haskell, ca_in_once, ["1 [c,b,a]", "2 [c,b]", "3 [c]"]).
 known_wrong(haskell, ca_in_not, ["1 [1,1,1]", "2 []", "3 [3]"]).
+% haskell: a cut after a call comes too late there too, and call/1 in a clause
+% that findall/3 runs has no answer (2026-12-26).
+known_wrong(haskell, ca_late, ["1 [3,2,1]", "2 [3,2]", "3 [3]"]).
+known_wrong(haskell, ca_late_goal, ["1 [c,b,a]", "2 [c,b]", "3 [c]"]).
+known_wrong(haskell, ca_late_caller, ["1 [3,2,1]", "2 [3,2]", "3 [3]"]).
+known_wrong(haskell, ca_late_arm, ["1 [3,2,1]", "2 [3,2,1]", "3 [3,2,1]"]).
+known_wrong(haskell, ca_late_two, ["1 [c,b,a]", "2 [c,b]", "3 [c]"]).
+known_wrong(haskell, ca_late_meta, ["1 []", "2 []", "3 []"]).
 
 shapes(Names) :- findall(N, user:ca_shape(N), Names).
 
 helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, ca_branch1/2, ca_arm1/2, ca_fail1/2,
          ca_cond1/2, ca_genuine1/2, ca_spelled1/2, ca_down/2, ca_open/2, ca_flat/2,
-         ca_forkable/2, ca_forced/2, ca_pick/2, ca_either/2, ca_unless/2, ca_mixed/2]).
+         ca_forkable/2, ca_forced/2, ca_pick/2, ca_either/2, ca_unless/2, ca_mixed/2,
+         ca_late1/2, ca_late2/2, ca_late3/1, ca_late4/2, ca_late5/2, ca_late6/2]).
 
 predicates(Preds) :-
     shapes(Names),
@@ -441,7 +472,46 @@ check(Target) :-
     ;   throw(error(cut_answers(Target, Bad), _))
     ).
 
+% Which notes about a cut count for a call under findall/3: the ones in the env
+% frames that the findall goal has pushed, and in the frame of its own clause.
+% The frames below go on when the findall/3 is done, so a cut there must not
+% stop the parallel run. A wrong list of answers would not show that.
+env_frames_script('
+Code.require_file("wam_runtime.ex", __DIR__)
+env = fn ahead -> WamRuntime.note_cut_ahead(%{stack: [%{cp: nil}]}, ahead).stack |> hd() end
+ask = fn pushed, outer ->
+  frame = %{agg_type: :findall, stack: outer}
+  IO.puts(WamRuntime.cut_ahead?(%{choice_points: [frame], stack: pushed ++ outer}))
+end
+{cut, no, plain, ctx} = {env.(true), env.(false), %{cp: nil}, {:write_ctx, 2}}
+ask.([], [cut, no])
+ask.([plain, cut, no], [no])
+ask.([ctx, cut], [ctx, plain])
+ask.([], [no, cut])
+ask.([plain, no], [ctx, no, cut])
+ask.([], [plain])
+ask.([], [])
+again = WamRuntime.note_cut_ahead(%{stack: [ctx, cut, cut]}, false).stack
+IO.puts(again == [ctx, no, cut])
+').
+
+env_frames(Lines) :-
+    tmp_file(cut_frames, Dir), make_directory_path(Dir),
+    compile_wam_runtime_to_elixir([], Runtime),
+    env_frames_script(Script),
+    setup_call_cleanup(true,
+        ( forall(member(File-Text, ['wam_runtime.ex'-Runtime, 'frames.exs'-Script]),
+                 ( directory_file_path(Dir, File, Path),
+                   setup_call_cleanup(open(Path, write, S, [encoding(utf8)]), write(S, Text), close(S)) )),
+          run(elixir, ['frames.exs'], Dir, Out) ),
+        delete_directory_and_contents(Dir)),
+    split_string(Out, "\n", "\r ", Lines0),
+    exclude(==(""), Lines0, Lines).
+
 :- begin_tests(wam_clause_cut_answers).
+test(elixir_cut_ahead, [condition(active(elixir))]) :-
+    env_frames(Lines),
+    assertion(Lines == ["true", "true", "true", "false", "false", "false", "false", "true"]).
 test(haskell, [condition(active(haskell))]) :- once(check(haskell)).
 test(elixir,  [condition(active(elixir))])  :- once(check(elixir)).
 test(elixir_probe, [condition(active(elixir_probe))]) :- once(check(elixir_probe)).

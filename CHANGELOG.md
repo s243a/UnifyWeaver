@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A cut after a call under `findall/3` works on the Elixir WAM target.**
+  With `h(Y) :- q(Y), !.`, `findall(Y, h(Y), L)` gave every answer of `q/1`:
+  its clauses ran in parallel, and the cut stopped none of the others. A call
+  now runs its clauses in order while a cut is still to come, in the clause
+  itself or in one that called it.
 - **F# lowered functions (`emit_mode(functions)`) give every answer.** When
   a goal after a call failed, the call was not asked for its next answer,
   and reaching a second clause could crash; a predicate with a plain `!`

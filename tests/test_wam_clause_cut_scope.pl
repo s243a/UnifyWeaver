@@ -72,6 +72,19 @@ user:ccs_forced(_, c).
 :- dynamic clause_body_analysis:order_independent/1.
 clause_body_analysis:order_independent(user:ccs_forced/2).
 
+% Calls with and without a `!` still to come.
+:- dynamic user:ccs_seq/2, user:ccs_then/2, user:ccs_else/2, user:ccs_way/2,
+           user:ccs_other/2, user:ccs_inner/2, user:ccs_outer/2, user:ccs_nocut/2.
+user:ccs_seq(X, Y) :- ccs_plain3(X), X \= a, ccs_plain3(Y), !, ccs_plain(X), ccs_plain(Y), X = Y.
+user:ccs_then(X, Y) :- ccs_plain3(Y), ( X > 1 -> ! ; true ).
+user:ccs_else(X, Y) :- ccs_plain3(Y), ( X > 1 -> true ; X < 0 -> true ; ! ).
+user:ccs_way(X, Y) :- ( X > 1 -> ccs_plain3(Y), Y = a ; ccs_plain3(Y), ! ).
+user:ccs_other(X, Y) :- ccs_plain3(Y), X = 1.
+user:ccs_other(X, Y) :- ccs_plain3(Y), X = 2, !.
+user:ccs_inner(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), ! ), L).
+user:ccs_outer(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), Y \= a ), L), !.
+user:ccs_nocut(X, Y) :- ccs_plain3(X), ccs_plain3(Y), X = Y.
+
 wam(PI, Opts, Text) :-
     compile_predicate_to_wam(user:PI, Opts, Text0),
     format(string(Text), "~w", [Text0]).
@@ -88,6 +101,18 @@ forks(PI, Opts, N) :-
     wam(PI, Opts, Text),
     once(lower_predicate_to_elixir(PI, Text, [module_name('M') | Opts], Code)),
     assertion(count(Code, "in_forkable_aggregate_frame?", N)).
+
+% What the lowered code notes before each call, in the order of the calls. The
+% body of a clause that has a label of its own is in the code twice.
+cuts_ahead(PI, Opts, Notes) :-
+    wam(PI, Opts, Text),
+    once(lower_predicate_to_elixir(PI, Text, [module_name('M'), intra_query_parallel(false) | Opts], Code)),
+    Call = "note_cut_ahead(state, ",
+    findall(Note,
+            ( sub_string(Code, B, L, _, Call), At is B + L,
+              sub_string(Code, At, 4, _, Arg),
+              ( Arg == "true" -> Note = yes ; Note = no ) ),
+            Notes).
 
 :- begin_tests(wam_clause_cut_scope).
 
@@ -122,6 +147,18 @@ test(tier2_forks_clauses,
      [forall(( member(PI, [ccs_plain3/1, ccs_indexed/2, ccs_mixed/2, ccs_calls/2]),
                member(Opts, [[], [ite_use_y_level(true)]]) ))]) :-
     forks(PI, Opts, 1).
+
+% A `!` after a call drops the clauses that the callee has left, so Elixir may
+% not have given them to branches. Only the way from the call to the end of its
+% clause, or of the findall/3 goal that it is in, counts.
+test(cut_ahead_of_a_call,
+     [forall(( member(PI-Notes, [ ccs_seq/2-[yes, yes, no, no], ccs_then/2-[yes],
+                                  ccs_else/2-[yes], ccs_way/2-[no, yes],
+                                  ccs_other/2-[no, yes, yes], ccs_inner/2-[no, yes],
+                                  ccs_outer/2-[yes, no], ccs_nocut/2-[] ]),
+               member(Opts, [[], [ite_use_y_level(true)]]) ))]) :-
+    cuts_ahead(PI, Opts, Got),
+    assertion(Got == Notes).
 
 % --- the choice point each Elixir commit names --------------------------
 

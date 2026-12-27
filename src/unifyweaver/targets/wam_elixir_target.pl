@@ -2767,6 +2767,37 @@ compile_aggregate_helpers_to_elixir(Code) :-
   def aggregate_frame_on_top?(_state), do: false
 
   @doc """
+  Note in the clause\'s env frame, before a call, whether a `!` of the clause
+  can still run after it. Lowered code of a predicate with a `!` does this at
+  every call, so the note of an earlier call does not stay.
+  """
+  def note_cut_ahead(state, ahead) do
+    %{state | stack: note_in_env(state.stack, ahead)}
+  end
+
+  defp note_in_env([env | rest], ahead) when is_map(env),
+    do: [Map.put(env, :cut_ahead, ahead) | rest]
+  defp note_in_env([unify_ctx | rest], ahead), do: [unify_ctx | note_in_env(rest, ahead)]
+
+  @doc """
+  True if a `!` is still to come before the solution reaches the aggregate
+  frame on top, in the findall goal itself or in a clause that it has called.
+  Such a cut drops the alternatives of the calls before it.
+
+  Those clauses have the env frames pushed since the aggregate frame, and the
+  goal is in the one below them. The frames further down go on after the
+  aggregate: a cut there does not concern its solutions.
+  """
+  def cut_ahead?(%{choice_points: [%{agg_type: _, stack: outer} | _], stack: stack}) do
+    envs = Enum.filter(stack, &is_map/1)
+    pushed = length(envs) - Enum.count(outer, &is_map/1)
+
+    envs
+    |> Enum.take(pushed + 1)
+    |> Enum.any?(&Map.get(&1, :cut_ahead, false))
+  end
+
+  @doc """
   Append branch results to the nearest aggregate frame\'s accumulator.
   Used by the Tier-2 wrapper after `Task.async_stream` fully exhausts
   all branches — each branch produces a list of solutions, and the
