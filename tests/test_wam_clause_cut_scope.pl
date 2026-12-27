@@ -9,7 +9,8 @@
 % Usage: swipl -g run_tests -t halt tests/test_wam_clause_cut_scope.pl
 
 :- use_module(library(plunit)).
-:- use_module('../src/unifyweaver/core/purity_certificate', [cut_prunes_clauses/1]).
+:- use_module('../src/unifyweaver/core/purity_certificate', [cut_prunes_clauses/1, name_effects/2,
+                                                                 analyze_predicate_purity/2]).
 :- use_module('../src/unifyweaver/targets/wam_target', [compile_predicate_to_wam/3]).
 :- use_module('../src/unifyweaver/targets/wam_elixir_utils', [elixir_scope_cuts/4]).
 :- use_module('../src/unifyweaver/targets/wam_elixir_lowered_emitter', [tier2_purity_eligible/3, lower_predicate_to_elixir/4]).
@@ -86,6 +87,79 @@ user:ccs_other(X, Y) :- ccs_plain3(Y), X = 2, !.
 user:ccs_inner(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), ! ), L).
 user:ccs_outer(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), Y \= a ), L), !.
 user:ccs_nocut(X, Y) :- ccs_plain3(X), ccs_plain3(Y), X = Y.
+% Side effects: in an arm, in a predicate that the clause calls, in a goal.
+user:cse_say(X) :- write(X).
+user:cse_goal(X, write(X)).
+user:cse_arm(X) :- ( ccs_plain(X) -> write(X) ; true ).
+user:cse_arm(b).
+user:cse_arm(c).
+user:cse_said(a) :- cse_say(a).
+user:cse_said(b).
+user:cse_said(c).
+user:cse_nested(X) :- findall(Y, ( ccs_plain(Y), nl ), X).
+user:cse_nested(b).
+user:cse_nested(c).
+user:cse_meta(X) :- cse_goal(X, G), call(G).
+user:cse_meta(b).
+user:cse_meta(c).
+user:cse_seq(X, Y) :- ccs_plain3(X), write(X), ccs_plain3(Y), X = Y.
+user:cse_tail(X) :- ccs_plain3(X), cse_say(X).
+user:cse_else(X, Y) :- ( X > 1 -> ccs_plain3(Y) ; write(X), Y = b ).
+user:cse_either(X) :- ( ccs_plain3(X), X = b ; nl, X = c ).
+user:cse_before(X) :- cse_say(x), ccs_plain3(X), X = b.
+user:cse_inner(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), nl ), L).
+user:cse_outer(L) :- findall(Y, ( ccs_plain3(Y), Y = b ), L), nl.
+user:cse_not(X) :- ccs_plain3(X), \+ ( write(X), fail ).
+user:cse_unknown(X, G) :- ccs_plain3(X), call(G), ccs_plain3(X), X = a.
+user:cse_pure(X, Y) :- ccs_plain3(X), \+ X = a, ccs_plain3(Y), X = Y.
+% A predicate that is not in user, called by one that has a side effect.
+user:cse_elsewhere(X) :- cse_say(x), ccs_plain3(X), cse_mod:cse_hidden(X).
+cse_mod:cse_hidden(X) :- write(X).
+user:cse_declared(X) :- ccs_plain3(X), write(X).
+clause_body_analysis:order_independent(user:cse_declared/1).
+user:cse_settled(X, G) :- ccs_plain3(X), call(G).
+clause_body_analysis:order_independent(user:cse_settled/2).
+user:cse_loud(a).
+user:cse_loud(b).
+user:cse_loud(X) :- cse_say(X).
+clause_body_analysis:order_independent(user:cse_loud/1).
+user:cse_quiet(a, _).
+user:cse_quiet(b, _).
+user:cse_quiet(_, G) :- call(G).
+clause_body_analysis:order_independent(user:cse_quiet/2).
+user:cse_throws(a).
+user:cse_throws(b).
+user:cse_throws(X) :- ccs_plain(X), throw(X).
+clause_body_analysis:order_independent(user:cse_throws/1).
+user:cse_sure(a).
+user:cse_sure(b).
+user:cse_sure(X) :- cse_missing(X).
+clause_body_analysis:order_independent(user:cse_sure/1).
+user:cse_calls(a).
+user:cse_calls(b).
+user:cse_calls(X) :- call(ccs_plain, X), X \== c.
+user:cse_then(X, L) :- ccs_plain3(X), findall(Y, ccs_plain(Y), L), \+ X = c.
+% The same names in user and in a module, with and without an effect.
+:- dynamic cse_mod:cse_caller/1, cse_mod:cse_twin/1, cse_mod:cse_three/1, cse_mod:cse_clean/1.
+user:cse_twin(_).
+user:cse_caller(X) :- ccs_plain3(X), cse_twin(X).
+user:cse_three(a).
+user:cse_three(b).
+user:cse_three(X) :- cse_twin(X).
+user:cse_clean(a).
+user:cse_lost(_).
+user:cse_lone(_).
+user:cse_miss(_).
+:- dynamic cse_mod:cse_lost/1, cse_mod:cse_miss/1.
+:- assertz(cse_mod:cse_lost(a)), assertz(cse_mod:cse_lost(b)),
+   assertz(cse_mod:( cse_lost(X) :- cse_missing(X) )),
+   assertz(cse_mod:( cse_miss(X) :- ccs_plain3(X), cse_missing(X) )).
+clause_body_analysis:order_independent(user:cse_gone/1).
+:- assertz(cse_mod:( cse_twin(X) :- write(X) )),
+   assertz(cse_mod:( cse_caller(X) :- ccs_plain3(X), cse_twin(X) )),
+   assertz(cse_mod:( cse_three(a) :- write(a) )), assertz(cse_mod:cse_three(b)), assertz(cse_mod:cse_three(c)),
+   forall(member(X, [a, b, c]), assertz(cse_mod:cse_clean(X))).
+
 % Goals that are only known at run time.
 :- dynamic user:ccs_goal/2, user:ccs_meta1/1, user:ccs_meta2/1, user:ccs_meta3/1, user:ccs_meta4/1.
 user:ccs_goal(Y, ccs_plain3(Y)).
@@ -94,8 +168,9 @@ user:ccs_meta2(Y) :- ccs_goal(Y, G), catch(G, _, true), !.
 user:ccs_meta3(Y) :- ccs_goal(Y, G), _^G, !.
 user:ccs_meta4(Y) :- ccs_goal(Y, G), G, !.
 
-wam(PI, Opts, Text) :-
-    compile_predicate_to_wam(user:PI, Opts, Text0),
+wam(PI0, Opts, Text) :-
+    ( PI0 = _:_ -> PI = PI0 ; PI = user:PI0 ),
+    compile_predicate_to_wam(PI, Opts, Text0),
     format(string(Text), "~w", [Text0]).
 
 scoped(PI, Opts, Text) :-
@@ -106,17 +181,19 @@ count(Text, Sub, N) :-
     findall(x, sub_string(Text, _, _, _, Sub), Xs),
     length(Xs, N).
 
-forks(PI, Opts, N) :-
-    wam(PI, Opts, Text),
+forks(PI0, Opts, N) :-
+    wam(PI0, Opts, Text),
+    strip_module(PI0, _, PI),
     once(lower_predicate_to_elixir(PI, Text, [module_name('M') | Opts], Code)),
     assertion(count(Code, "in_forkable_aggregate_frame?", N)).
 
 % What the lowered code notes before each call, in the order of the calls. The
 % body of a clause that has a label of its own is in the code twice.
-cuts_ahead(PI, Opts, Notes) :-
-    wam(PI, Opts, Text),
+cuts_ahead(PI0, Opts, Notes) :-
+    wam(PI0, Opts, Text),
+    strip_module(PI0, _, PI),
     once(lower_predicate_to_elixir(PI, Text, [module_name('M'), intra_query_parallel(false) | Opts], Code)),
-    Call = "note_cut_ahead(state, ",
+    Call = "note_order_ahead(state, ",
     findall(Note,
             ( sub_string(Code, B, L, _, Call), At is B + L,
               sub_string(Code, At, 4, _, Arg),
@@ -214,7 +291,80 @@ test(cut_ahead_needs_a_frame_after_a_switch,
     assertion(Code == none).
 test(cut_ahead_with_a_frame_after_a_switch) :-
     switch_only("switch_on_constant a:L_x", "    allocate\n", Code),
-    assertion(count(Code, "note_cut_ahead(state, true)", 1)).
+    assertion(count(Code, "note_order_ahead(state, true)", 1)).
+
+% --- side effects --------------------------------------------------------
+
+% A clause with a side effect, wherever it is, keeps the clauses in order.
+test(tier2_refuses_effects, [forall(member(PI, [cse_arm/1, cse_said/1, cse_nested/1, cse_meta/1]))]) :-
+    PI = Name/Arity,
+    \+ tier2_purity_eligible(Name, Arity, _),
+    forks(PI, [ite_use_y_level(true)], 0).
+% After a call, a side effect counts like a `!`. One that comes before the call
+% does not, and neither does one in another arm: a call in the left arm of a
+% disjunction never forks, because of the choice point for the right one.
+test(effect_ahead_of_a_call,
+     [forall(( member(PI-Notes, [ cse_seq/2-[yes, no], cse_tail/1-[yes], cse_else/2-[no],
+                                  cse_either/1-[no], cse_before/1-[no, no], cse_inner/2-[yes, yes],
+                                  cse_outer/1-[no], cse_not/1-[yes], cse_unknown/2-[yes, no, no],
+                                  cse_elsewhere/1-[yes, yes], cse_pure/2-[], cse_declared/1-[yes], cse_settled/2-[] ]),
+               member(Opts, [[], [ite_use_y_level(true)]]) ))]) :-
+    cuts_ahead(PI, Opts, Got),
+    assertion(Got == Notes).
+
+% Every builtin of the WAM targets is in one of the lists of
+% purity_certificate.pl: it may do something that another goal can see, or it is
+% free of effects. A new one has to be put into one of them.
+test(every_builtin_is_classified) :-
+    findall(F/A, ( clause(wam_target:is_builtin_pred(F, A), true),
+                   name_effects(F/A, Effects), memberchk(unknown(not_known(_)), Effects) ), New),
+    assertion(New == []).
+
+% The code that is lowered decides, not a predicate of the same name in user
+% that is pure: the emitter gets a name without a module.
+test(effect_ahead_in_another_module, [forall(member(Opts, [[], [ite_use_y_level(true)]]))]) :-
+    once(( analyze_predicate_purity(cse_caller/1, purity_cert(pure, _, _, _)) )),
+    cuts_ahead(cse_mod:cse_caller/1, Opts, Got),
+    assertion(Got == [yes]).
+test(tier2_refuses_effects_of_another_module, [forall(member(Opts, [[], [ite_use_y_level(true)]]))]) :-
+    once(( analyze_predicate_purity(cse_three/1, purity_cert(pure, _, _, _)) )),
+    forks(cse_mod:cse_three/1, Opts, 0),
+    forks(cse_mod:cse_clean/1, Opts, 1).
+% Also when only a declaration is left to look at.
+test(tier2_refuses_effects_in_the_code) :-
+    wam(cse_mod:cse_three/1, [ite_use_y_level(true)], Text0),
+    atomic_list_concat(Parts, cse_three, Text0), atomic_list_concat(Parts, cse_gone, Text),
+    once(lower_predicate_to_elixir(cse_gone/1, Text, [module_name('M'), ite_use_y_level(true)], Code)),
+    assertion(count(Code, "in_forkable_aggregate_frame?", 0)).
+% The certificate of a pure twin settles which goal a call/1 gets, and nothing
+% else: not a called name that nobody knows. A declaration does settle that.
+test(missing_callee_is_not_settled, [forall(member(Opts, [[], [ite_use_y_level(true)]]))]) :-
+    once(( analyze_predicate_purity(cse_lost/1, purity_cert(pure, _, _, _)) )),
+    forks(cse_mod:cse_lost/1, Opts, 0),
+    once(( analyze_predicate_purity(cse_miss/1, purity_cert(pure, _, _, _)) )),
+    cuts_ahead(cse_mod:cse_miss/1, Opts, Got),
+    assertion(Got == [yes]),
+    forks(cse_sure/1, Opts, 1).
+% The same when the code is of no predicate in the program: only the pure twin,
+% cse_lone/1, is there to look at.
+test(missing_callee_in_other_code, [forall(member(Opts, [[], [ite_use_y_level(true)]]))]) :-
+    once(( analyze_predicate_purity(cse_lone/1, purity_cert(pure, _, _, _)) )),
+    forall(member(Name-Forks-Marks, [cse_lost-0-0, cse_miss-0-1, cse_clean-1-0]),
+           ( wam(cse_mod:Name/1, Opts, Text0),
+             atomic_list_concat(Parts, Name, Text0), atomic_list_concat(Parts, cse_lone, Text),
+             once(lower_predicate_to_elixir(cse_lone/1, Text, [module_name('M') | Opts], Code)),
+             assertion(count(Code, "in_forkable_aggregate_frame?", Forks)),
+             assertion(count(Code, "note_order_ahead(state, true)", Marks)) )).
+% A goal that the source shows to be harmless leaves the fork as it is.
+test(known_goal_of_a_meta_call, [forall(member(Opts, [[], [ite_use_y_level(true)]]))]) :-
+    forks(cse_calls/1, Opts, 1),
+    cuts_ahead(cse_then/2, Opts, Got),
+    assertion(Got == []).
+% A declaration does not hide an effect, and throw/1 is one. It does settle a call/1.
+test(declaration_does_not_override_an_effect) :-
+    forks(cse_loud/1, [ite_use_y_level(true)], 0),
+    forks(cse_throws/1, [ite_use_y_level(true)], 0),
+    forks(cse_quiet/2, [ite_use_y_level(true)], 1).
 
 % --- the choice point each Elixir commit names --------------------------
 
