@@ -20,7 +20,7 @@
 % encode writes [length, word, word, ...] per input, or null for input that
 % the host refuses. compare decodes rows to whole parse_sentence/3 results and
 % holds each against SWI's own: {"same": N, "wrong": [text, ...], ...}, with
-% the CPU time that SWI's parses took. show writes the decoded results as text. rules (no input needed) writes the rules
+% the CPU time that the decoding and SWI's parses took. show writes the decoded results as text. rules (no input needed) writes the rules
 % in force, one text each, for a caller that wants to change one.
 
 :- use_module(library(http/json)).
@@ -47,15 +47,21 @@ main([Command]) :-
 run(lower, _, Options, Out) :- !,
     catch(grammar_chart_lower(Options, Out), error(E, _),
           ( format(string(T), "~q", [E]), Out = _{refused:T} )).
-run(encode, In, Options, _{rows:Rows}) :- !,
+run(encode, In, Options, _{rows:Rows, seconds:Seconds}) :- !,
     inputs(In, Inputs),
+    statistics(cputime, T0),
     grammar_chart_encode(Inputs, Options, Codes),
+    statistics(cputime, T1),
+    Seconds is T1 - T0,
     maplist(code_json, Codes, Rows).
 run(compare, In, Options,
-    _{same:Same, wrong:Wrong, statuses:Statuses, swi_seconds:Seconds}) :- !,
+    _{same:Same, wrong:Wrong, statuses:Statuses, swi_seconds:Seconds,
+      decode_seconds:Decoding}) :- !,
     inputs(In, Inputs),
+    statistics(cputime, T),
     grammar_chart_decode(Inputs, Options, In.rows, Got),
     statistics(cputime, T0),
+    Decoding is T0 - T,
     maplist(parse_with(Options), Inputs, Wants),
     statistics(cputime, T1),
     Seconds is T1 - T0,
