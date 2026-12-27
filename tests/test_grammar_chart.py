@@ -17,6 +17,7 @@ held here:
 * parse numbers outside the range, words after the end, numbers that are no
   word, and lengths outside 0 to 16;
 * a changed rule, which must change the kernel and SWI's answers alike;
+* smaller grammars, with any one rule left out on both sides;
 * grammars that the chart would get wrong, which must be refused;
 * planted mistakes in the kernel, its answers and its launch;
 * the same instruction list as C (``c_rows``), and the text step as array
@@ -34,6 +35,7 @@ import contextlib
 import copy
 import io
 import json
+import multiprocessing
 import os
 import random
 import re
@@ -281,6 +283,13 @@ def check_part(job):
     return compared(*job)
 
 
+def fresh_processes():
+    """A pool for ``check_part``, which uses PyTorch: a forked child would hang
+    once an earlier test has started PyTorch's threads in this process."""
+    return cf.ProcessPoolExecutor(min(4, os.cpu_count() or 1),
+                                  mp_context=multiprocessing.get_context("spawn"))
+
+
 def notices(job):
     """Whether any row's answer differs from the right kernel's."""
     export, parts = job
@@ -337,7 +346,7 @@ class GrammarChartTests(unittest.TestCase):
         each status came up."""
         export = export or (self.export if options == "[]" else G.lower(options))
         n = min(4, os.cpu_count() or 1)
-        with cf.ProcessPoolExecutor(n) as pool:
+        with fresh_processes() as pool:
             parts = list(pool.map(check_part, [(export, inputs[i::n], options) for i in range(n)]))
         wrong = [w for p in parts for w in p["wrong"]]
         self.assertEqual(wrong[:3], [])
@@ -742,6 +751,63 @@ class GrammarChartTests(unittest.TestCase):
         self.assertEqual(answers[0][0][0], 0)                          # complete now
         self.assertEqual(self.chart.parse_all(G.encode(inputs[:1]))[0][0][2], 0)
         self.assertNotEqual(G.compare(inputs, answers)["wrong"], [])   # not G1's any more
+
+    # -- rules left out --------------------------------------------------
+    def test_every_smaller_grammar_against_swi(self):
+        """Each rule left out, on both sides: whole results and all facts."""
+        patterns, refusals = G.rule_names()
+        self.assertEqual((len(patterns), len(set(refusals))), (4, 11))
+        left_out = [[n] for n in [*patterns, *dict.fromkeys(refusals), "refusals"]]
+        left_out += [["passive", "motion", "refusals"], ["motion_purpose", "coordination"]]
+        inputs = self.random[::3] + self.cases["shapes"][::9] + [
+            G.quoted(s) for s in many_readings(20000)[::60]]
+        options = [f"[without([{', '.join(names)}])]" for names in left_out]
+        full = G.compare(inputs, self.chart.parse_all(G.encode(inputs)))["statuses"]
+        with cf.ThreadPoolExecutor(4) as pool:
+            exports = list(pool.map(G.lower, options))
+        with fresh_processes() as pool:
+            jobs = [(e, inputs, o) for e, o in zip(exports, options)]
+            for names, export, got in zip(left_out, exports, pool.map(check_part, jobs)):
+                self.assertEqual((names, got["wrong"][:2], got["same"]), (names, [], len(inputs)))
+                self.assertNotEqual(got["statuses"], full, names)       # these inputs show it
+                self.assertLess(len(export["case"]["ops"]), len(self.export["case"]["ops"]))
+
+    def test_leaving_nothing_out_is_the_same_kernel(self):
+        self.assertEqual(G.lower("[without([])]"), self.export)
+        self.assertEqual(G.lower("[without([passive, refusals])]"),
+                         G.lower("[without([refusals, passive, negation, passive])]"))
+
+    def test_names_that_cannot_be_left_out(self):
+        for options, said in (("[without([past])]", "grammar_rule_name"),
+                              ("[without([transitive, passive, motion, motion_purpose])]",
+                               "grammar_with_a_pattern")):
+            with self.assertRaisesRegex(Refused, said):
+                G.lower(options)
+        with self.assertRaisesRegex(Refused, "rules_or_without"):
+            G.lower("[without([passive])]", rules="\n".join(G.rules()))
+
+    def test_the_rule_report_names_each_kind_of_change(self):
+        sys.path.insert(0, str(ROOT / "examples" / "ptx_rows"))
+        import grammar_rule_report as R
+
+        code = dict(self.export["statuses"])
+        ok, cap, refused, none = (code[n] for n in (R.COMPLETE, R.TOO_MANY, "unsupported", "no_parse"))
+        #        status, position, trees, derivations, refusal
+        rows = [((ok, 0, 1, 1, 0), (ok, 0, 1, 1, 0), None),
+                ((ok, 0, 1, 1, 0), (none, 0, 0, 0, 0), "lost"),
+                ((ok, 0, 2, 2, 0), (ok, 0, 1, 1, 0), "reading missing"),
+                ((cap, 0, 17, 17, 0), (ok, 0, 9, 9, 0), "reading missing"),
+                ((refused, 0, 1, 1, 2), (ok, 0, 1, 1, 0), "wrongly answered"),
+                ((refused, 0, 0, 0, 1), (none, 0, 0, 0, 0), "other reason"),
+                ((refused, 0, 0, 0, 1), (refused, 0, 0, 0, 1), "other reason"),
+                ((refused, 0, 0, 0, 2), (refused, 0, 0, 0, 1), None),       # b, in both
+                ((none, 0, 0, 0, 0), (none, 0, 0, 0, 0), None)]
+        found = R.changes(code, (["a", "b"], ["b"]), np.array([r[0] for r in rows]),
+                          np.array([r[1] for r in rows]))
+        for i, (_, _, kind) in enumerate(rows):
+            self.assertEqual([k for k in R.KINDS if found[k][i]], [kind] if kind else [], rows[i])
+        with self.assertRaises(R.C.Wrong):
+            R.changes(code, ([], []), np.array([rows[1][1]]), np.array([rows[0][0]]))
 
     def test_refused_grammars(self):
         rules = G.rules()

@@ -582,6 +582,59 @@ test(random_refused_sentences) :-
 
 :- end_tests(brute_force).
 
+% Each name against its own example in the README's tables.
+example(transitive, "The cat chased the dog.").
+example(passive, "The dog was chased by the cat.").
+example(motion, "The cool cat went to the store.").
+example(motion_purpose, "The cool cat went to the store to buy some smokes.").
+example(second_sentence, "The cat chased the dog. The dog chased the cat.").
+example(negation, "The cat did not chase the dog.").
+example(coordination, "The cat and the dog chased the sheep.").
+example(relative_clause, "The cat that chased the dog went to the store.").
+example(with_phrase, "The cat saw the dog with the light.").
+example(agentless_passive, "The dog was chased.").
+example(second_destination, "The cat went to the store to the dog.").
+example(second_purpose, "The cat went to the store to buy some smokes to see the dog.").
+example(purpose_without_destination, "The cat went to cut wood.").
+example(purpose_without_motion, "The cat chased the dog to see the store.").
+example(too_many_adjectives, "The cool big old cat chased the dog.").
+
+:- begin_tests(rules_left_out).
+
+test(every_name_has_an_example) :-
+    findall(N, rule_name(N, _), Names),
+    findall(N, example(N, _), Examples),
+    assertion(Names == Examples).
+
+test(full_grammar, [forall(example(Name, Text)), nondet]) :-
+    rule_name(Name, Kind),
+    parse_sentence(Text, result(Status, _, _, _)),
+    ( Kind == pattern -> assertion(Status == complete) ; assertion(Status == unsupported(Name)) ).
+
+test(without_the_rule, [forall(example(Name, Text)), nondet]) :-
+    parse_sentence(Text, [without([Name])], result(Status, _, _, _)),
+    ( Name == purpose_without_destination -> assertion(Status == complete)   % the silent kind
+    ; assertion(Status == no_parse)
+    ).
+
+% Some refusals are written as a pattern with more after it, so the patterns
+% behind them stay.
+test(the_others_can_go, [forall(example(Name, Text)), nondet]) :-
+    parse_sentence(Text, Full),
+    findall(N, ( rule_name(N, _),
+                 \+ memberchk(N, [Name, transitive, motion, motion_purpose]) ), Others),
+    parse_sentence(Text, [without(Others)], Result),
+    assertion(Result == Full).
+
+test(unknown_name, [throws(error(domain_error(grammar_rule_name, past), _))]) :-
+    parse_sentence("The cat chased the dog.", [without([past])], _).
+
+test(no_pattern_left, [throws(error(domain_error(grammar_with_a_pattern, _), _))]) :-
+    parse_sentence("The cat chased the dog.",
+                   [without([transitive, passive, motion, motion_purpose])], _).
+
+:- end_tests(rules_left_out).
+
 :- begin_tests(indexed_form).
 
 test(same_answers_on_the_fixtures) :-

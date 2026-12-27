@@ -33,7 +33,7 @@
 :- use_module(library(pairs)).
 :- use_module(library(ordsets)).
 :- use_module(grammar_productions).
-:- use_module(bounded_grammar_rules, []).
+:- use_module(bounded_grammar_rules, [rules_in_force/2]).
 :- use_module(bounded_grammar, [read_input/2, classify/3, check_words/2, canonical_trees/2,
                                 numbered_parses/2]).
 :- use_module(bounded_lexicon, [lex/2, valid_class/1, class_shape/2]).
@@ -86,7 +86,9 @@ next_number(Name, N) :-
 %    extra_words(Rows)    lex/2 rows used beside the word table;
 %    word_capacity(N)     room in the tables (128), so that a new word fits
 %                         into them without another kernel;
-%    rules(Module)        where grammar_rule/1 is (bounded_grammar_rules).
+%    rules(Module)        where grammar_rule/1 is (bounded_grammar_rules);
+%    without(Names)       rules to leave out, by the names of rule_name/2, for
+%                         a smaller kernel.
 %  A grammar that the chart can't hold exactly raises
 %  domain_error(chart_grammar, Reason).
 grammar_chart_lower(Options, Export) :-
@@ -95,7 +97,7 @@ grammar_chart_lower(Options, Export) :-
 :- meta_predicate with_grammar(+, 0).
 
 with_grammar(Options, Goal) :-
-    option(rules(Module), Options, bounded_grammar_rules),
+    rules_in_force(Options, Module),
     findall(shape(C, Open), class_shape(C, Open), Shapes),
     word_rows(Options, Lexicon),
     setup_call_cleanup(

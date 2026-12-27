@@ -25,7 +25,8 @@
 % the CPU time that the decoding and SWI's parses took. show writes the decoded results as text. facts
 % writes, for each input and each K, the facts of that parse as lists of plain
 % values, and facts_tables the tables of grammar_facts.pl. rules (no input needed) writes the rules
-% in force, one text each, for a caller that wants to change one.
+% in force, one text each, for a caller that wants to change one, and what each
+% clause of sentence//1 and unsupported//1 is called.
 
 :- use_module(library(http/json)).
 :- use_module(library(main)).
@@ -34,7 +35,7 @@
 :- use_module('../src/unifyweaver/grammar/grammar_chart').
 :- use_module('../src/unifyweaver/grammar/grammar_facts').
 :- use_module('../src/unifyweaver/grammar/bounded_grammar').
-:- use_module('../src/unifyweaver/grammar/bounded_grammar_rules', []).
+:- use_module('../src/unifyweaver/grammar/bounded_grammar_rules', [rules_in_force/2]).
 
 :- initialization(main, main).
 
@@ -85,9 +86,12 @@ run(facts, In, Options, _{facts:Lists}) :- !,
 run(facts_tables, _, Options, Tables) :- !,
     catch(grammar_facts_tables(Options, Tables), error(E, _),
           ( format(string(T), "~q", [E]), Tables = _{refused:T} )).
-run(rules, _, _, _{rules:Texts}) :- !,
-    findall(T, ( bounded_grammar_rules:grammar_rule(R),
-                 with_output_to(string(T), portray_clause(R)) ), Texts).
+run(rules, _, Options, _{rules:Texts, patterns:Patterns, refusals:Refusals}) :- !,
+    rules_in_force(Options, Module),
+    findall(T, ( Module:grammar_rule(R),
+                 with_output_to(string(T), portray_clause(R)) ), Texts),
+    findall(N, ( Module:grammar_rule((sentence(Tree) --> _)), functor(Tree, N, _) ), Patterns),
+    findall(N, Module:grammar_rule((unsupported(N) --> _)), Refusals).
 run(Command, _, _, _) :-
     domain_error(grammar_chart_command, Command).
 

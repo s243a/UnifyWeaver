@@ -66,9 +66,17 @@ def _request(options: str, rules: Optional[str], **more: Any) -> Dict[str, Any]:
     return dict(more, options=options, **({} if rules is None else {"rules": rules}))
 
 
-def rules() -> List[str]:
-    """The grammar's rules, one text each."""
-    return _swipl("rules", {})["rules"]
+def rules(options: str = "[]") -> List[str]:
+    """The grammar's rules, one text each. ``[without([passive])]`` leaves
+    rules out."""
+    return _swipl("rules", _request(options, None))["rules"]
+
+
+def rule_names(options: str = "[]") -> Tuple[List[str], List[str]]:
+    """What each clause of ``sentence//1`` and of ``unsupported//1`` is
+    called, in order. A refused construction may have several clauses."""
+    out = _swipl("rules", _request(options, None))
+    return out["patterns"], out["refusals"]
 
 
 def lower(options: str = "[]", rules: Optional[str] = None) -> Dict[str, Any]:

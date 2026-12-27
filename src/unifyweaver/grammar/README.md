@@ -280,4 +280,43 @@ In the usual mix 4% of the sentences have a parse. In the other batch every one 
 - **For a single sentence Prolog is the fastest:** 0.4 ms, against 2 on the CPU and 10 on the GPU.
 - **This is text to facts, not text to trees.** The columns hold the same information as G1's facts, but nothing here writes Prolog terms.
 
+### Smaller parsers, with rules left out
+
+`without(Names)` leaves rules out, for the Prolog parser and the kernel alike. The reduced grammar is made from the same source, so there is no second copy to keep in step.
+
+```prolog
+?- parse_sentence("The dog was chased by the cat.", [without([passive])], R).
+R = result(no_parse, none, counts(0, 0), []).
+```
+
+```python
+small = G.GrammarChart(options="[without([passive, coordination])]")
+```
+
+A name is a sentence pattern (`transitive`, `passive`, `motion`, `motion_purpose`), one of the constructions under [What it refuses](#what-it-refuses), or `refusals` for all of those. At least one pattern has to stay. An unknown name is an error.
+
+**What goes wrong without a rule.** `examples/ptx_rows/grammar_rule_report.py` compiles each smaller kernel and compares its answers with the full one's. These are 86,583 made-up sentences, of which 8,980 have a complete answer ([all numbers, with examples](../../../examples/ptx_rows/results/grammar_rules_2026-12-27.json)). The counts show which *kinds* of sentence need a rule, not how often real text would. Sizes are Circuit IR operations.
+
+| Left out | Counts kernel | With parse K | Answer lost, and the status says so | Wrongly answered, with no sign |
+|---|---:|---:|---:|---:|
+| `transitive` | -7% | -7% | 2,524 | 0 |
+| `passive` | -13% | -15% | 912 | 0 |
+| `motion` | -2% | -2% | 1,668 | 188 |
+| `motion_purpose` | -10% | -21% | 3,876 | 0 |
+| `coordination` | -18% | -13% | 0 | 0 |
+| `too_many_adjectives` | -29% | -21% | 0 | 6 |
+| `second_destination` | -0.5% | -0.4% | 0 | 188 |
+| `purpose_without_destination` | -0.3% | -0.2% | 0 | 130 |
+| Each of the other 7 refusals | -4% or less | -3% or less | 0 | 0 |
+| Those 7 and `coordination` | -34% | -24% | 0 | 0 |
+| `refusals`, all 11 | -68% | -49% | 0 | 324 |
+
+- **Leaving out a pattern mostly fails in the open.** Its sentences come back as `no_parse` or `unsupported`, not as a wrong answer.
+- **Leaving out a refusal can fail silently.** *The cat went to cut wood* is then `complete`, with *cut wood* as a place. These refusals are there to say that the list of readings isn't the whole story.
+- **Rules lean on each other.** `second_destination` is written as a `motion` sentence with more after it, so it stops working when `motion` goes. That is where that row's 188 come from. `second_purpose` needs `motion_purpose` in the same way, and several others need some pattern to be there.
+- **Eight refusals changed no answer here**, together either. They only give the reason for a `no_parse`. That is a finding about these sentences and this word table, not a proof.
+- **No reading went missing** from a sentence that both grammars answer. The report has a column for it.
+
+The tests hold 18 smaller grammars against SWI-Prolog with the same rules left out, whole results and facts. Smaller here means fewer operations. Load time, speed and memory of the smaller kernels on a card have not been measured (`--gpu` does that).
+
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.
