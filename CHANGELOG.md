@@ -13,6 +13,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed, a term built with `=../2` or `functor/3` was not the one in the source,
   and `catch/3` found neither the clauses of a goal with arguments nor the errors
   of the runtime. See `docs/reports/wam_haskell_term_names.md`.
+- **Side effects under `findall/3` keep their order on the Elixir WAM
+  target.** With `findall(X, (p(X), write(X)), L)`, or a `write/1` in a
+  predicate that a clause of `p/1` calls, the text came out in the order in
+  which the parallel clauses got there, and a `call/1` or `catch/3` after
+  `p(X)` could end the query with an error. The check that decides what may run
+  in parallel only looked at the goals of the clause itself. It now looks into
+  if-then-else, negation, the goals that a builtin is given and the predicates
+  that are called. Only what it knows to be free of effects may run in parallel:
+  a goal that is only known at run time, a predicate without clauses and a
+  builtin that is in no list do not. A call also runs its clauses in order when
+  a side effect comes after it. A declaration (`parallel`, `order_independent`,
+  `parallel_safe`) settles what the check cannot know, but on Elixir and
+  Haskell it no longer makes a predicate parallel whose clauses show a side
+  effect; a message says so. C# and Go use the check too. Go still runs goals
+  side by side when a predicate in them has no clauses here.
 - **`T =.. [N, A]` and `functor(T, N, 1)` build the term on the WAM targets.**
   In a clause that proves `T` unbound (`var(T)` or a mode declaration), the
   shared compiler used an instruction that only F# and Haskell have. Rust, Go,
