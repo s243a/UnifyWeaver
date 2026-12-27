@@ -14,6 +14,7 @@ export BERT_DIR=... WNDB=...                     # see ../attention_links and ..
 python reader.py "Maria thanked the driver because he had waited. The company sold the old plant after it lost money for years."
 python check_pronouns.py RELEVER_DIR pronouns.json
 python check_actions.py sentences.json out.json && python check_actions.py --score sentences.json out.json
+python time_reader.py out.json                   # how long each step takes, and the GPU memory
 python -m pytest                                 # test_table.py and test_rule_loss.py also run in CI
 ```
 
@@ -55,6 +56,15 @@ So one pass of BERT is nearly as good. A paragraph of three sentences takes abou
 - **Prolog runs outside PyTorch,** as a separate program that lists the readings. PyTorch works out their strength again (next section), so training passes through what the rules found but can't make them find something new.
 - The table holds the strongest readings only, so a wrong reading can't be recovered by a vote.
 - *The Oslo Metro is a rapid transit system serving Oslo* gives *Metro is Oslo*: *serving* is read as part of the noun phrase.
+
+## Speed and memory (`time_reader.py`)
+
+`python time_reader.py out.json` times each step on 64 made-up paragraphs (256 sentences, 5,264 words, `timing_texts.json`), on a CPU and on a GPU, and measures the GPU memory for reading and for one training step through BERT. Only BERT and the step from word pieces to words run on the GPU. Prolog and the votes stay on the CPU.
+
+On a cloud CPU with 4 threads, reading 8 texts at a time: BERT 3.4 s, Prolog 0.17 s, the votes 0.05 s. So with many sentences per call, Prolog is a small part. For three short sentences it is about half, because starting the program alone takes 0.06 s. The GPU run is still to do.
+
+- Cutting the text into words and looking up their uses are not in these times. They are prepared in the file, so that spaCy and WordNet aren't needed on the machine that is timed.
+- The made-up sentences are a little easier for Prolog than Wikipedia's: 0.7 ms each against 0.9 ms.
 
 ## Training through the rules (`rules_train.py`, `rule_loss.py`)
 

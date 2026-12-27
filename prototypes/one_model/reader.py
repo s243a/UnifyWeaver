@@ -124,19 +124,33 @@ class Reader(nn.Module):
 
     def look(self, text):
         """BERT, once."""
+        return self.look_together([text])[0]
+
+    def look_together(self, texts):
+        """BERT, once for several texts. Only BERT and the step from word pieces to words run on BERT's device.
+
+        What comes back is on the CPU, where Prolog is and where the votes are too small to gain from a GPU.
+        """
         from bert_uses import LAYERS
-        doc, e = splitter()(text), self.tok.encode(text)
-        if len(e.ids) > 512:
+        docs, codes = [splitter()(x) for x in texts], [self.tok.encode(x) for x in texts]
+        if max(len(e.ids) for e in codes) > 512:
             raise ValueError('at most 512 word pieces')
-        out = self.bert(torch.tensor([e.ids]), output_attentions=True, output_hidden_states=True)
-        w = pieces(doc, e.offsets)
-        look, seen = torch.zeros(len(w), len(e.ids)), torch.zeros(len(e.ids), len(w))
-        for i, some in enumerate(w):
-            if some:
-                look[i, some], seen[some, i] = 1 / len(some), 1
-        a = torch.cat([x[0] for x in out.attentions])                      # 144 heads, from, to
-        states = look @ out.hidden_states[LAYERS[self.at]][0]
-        return Text(doc, w, look @ a @ seen, states, use_layer.scores(self.layer, states))
+        ids = nn.utils.rnn.pad_sequence([torch.tensor(e.ids) for e in codes], batch_first=True)
+        mask = nn.utils.rnn.pad_sequence([torch.ones(len(e.ids), dtype=torch.long) for e in codes], batch_first=True)
+        device = self.bert.device
+        out = self.bert(ids.to(device), attention_mask=mask.to(device), output_attentions=True, output_hidden_states=True)
+        seen = []
+        for k, (doc, e) in enumerate(zip(docs, codes)):
+            w, n = pieces(doc, e.offsets), len(e.ids)
+            mean, total = torch.zeros(len(w), n), torch.zeros(n, len(w))
+            for i, some in enumerate(w):
+                if some:
+                    mean[i, some], total[some, i] = 1 / len(some), 1
+            mean, total = mean.to(device), total.to(device)
+            a = torch.cat([x[k, :, :n, :n] for x in out.attentions]).float()    # 144 heads, from, to
+            states = (mean @ out.hidden_states[LAYERS[self.at]][k, :n].float()).cpu()
+            seen.append(Text(doc, w, (mean @ a @ total).cpu(), states, use_layer.scores(self.layer, states)))
+        return seen
 
     def pronoun_scores(self, t, i, nouns):
         return self.pronoun @ (t.attention[:, i, nouns] + .001).log()
@@ -173,8 +187,8 @@ class Reader(nn.Module):
                 links[i] = n[int(q.argmax())], float(q.max())
         return acts, links
 
-    def forward(self, texts):
-        seen = [self.look(x) for x in texts]
+    def forward(self, texts, together=1):
+        seen = [t for a in range(0, len(texts), together) for t in self.look_together(texts[a:a + together])]
         fill(seen)
         return [(t, *self.finish(t)) for t in seen]
 
