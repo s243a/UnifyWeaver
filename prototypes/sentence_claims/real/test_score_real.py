@@ -39,6 +39,9 @@ assert [m[0] for m in s.marks({'scope': silent, 'ordinary': silent})] == [
 # Nothing to count is inconclusive, and gives no range.
 assert {m[0] for m in s.marks({'scope': [], 'ordinary': []})} == {'inconclusive'}
 assert s.over_documents(rows([('open', 'open', 'open')]), s.precision) is None
+# One document with every yes and no: some draws miss it, so there is no range.
+thin = rows([('yes', 'yes', 'yes')] * 3) + rows([('open', 'open', 'open')] * 3, 'e')
+assert [m[0] for m in s.marks({'scope': thin, 'ordinary': thin})][1:] == ['inconclusive'] * 4
 
 real = [json.loads(line) for line in s.lines_of('statements.jsonl')]
 s.check_draw(real)

@@ -30,6 +30,7 @@ RULES = ('claims.pl', 'claim_words.pl', 'read.py', 'arms.py', 'parse_roles.py')
 FILES = ('PLAN.md', 'READ.md', 'WRITER.md', 'draw.py', 'drawn.jsonl', 'rejected.tsv',
          'statements.jsonl', 'answers.tsv', 'score_real.py')
 GUM = '1d999e5a0327ecb83015007774f6a9be23ecbc41'
+CONTROLS = 10  # agreed ones that John is shown among the disputed ones
 READERS = ('reader_a', 'reader_b', 'gemini')
 WANTED = {('ordinary', 'any'): 60} | {
     ('scope', k): 20 for k in ('clause', 'infinitive', 'not', 'if or might')}
@@ -113,6 +114,7 @@ def load(gum):
         else:
             assert r['john'], f'not settled: {r["id"]}'
             r['gold'] = r['john']
+    assert sum(r['agreed'] and r['john'] != '' for r in rows) == CONTROLS
     return rows
 
 
@@ -208,12 +210,12 @@ def marks(samples):
                 + ('' if now is None else f'{now:+.1f} per 100 ') + f'({between(ends, "+.1f")})'))
     for s, p in samples.items():
         c, e, f = found(p, 'claims'), found(p, 'events'), firm(p, 'claims')
-        out.append((verdict(f and c >= .9 * f, len(p)),  # no yes or no at all is a fail
-                    f'reliable, {s}: right {share(c, f)} '
-                    f'({between(over_documents(p, precision), ".0%")})'))
-        out.append((verdict(e and c >= .9 * e, e),
-                    f'not just silent, {s}: finds {share(c, e)} as many '
-                    f'({between(over_documents(p, coverage), ".0%")})'))
+        ends = over_documents(p, precision)
+        out.append((verdict(f and c >= .9 * f, p and (ends or not f)),  # no yes or no is a fail
+                    f'reliable, {s}: right {share(c, f)} ({between(ends, ".0%")})'))
+        ends = over_documents(p, coverage)
+        out.append((verdict(c >= .9 * e, e and ends),
+                    f'not just silent, {s}: finds {share(c, e)} as many ({between(ends, ".0%")})'))
     return out
 
 
