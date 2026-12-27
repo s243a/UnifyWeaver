@@ -62,16 +62,19 @@ def flagged(fids, dropped):
 
 
 def manifest(main, awkward=()):
-    """The family names a run may read, or an error. The run's code must go through this."""
-    want = json.loads(OUT.read_text())
+    """The family names a run may read, in the locked order, or an error. The committed
+    file is first rebuilt from the pool and both reviews, so an edited one is refused.
+    A list in another order gives the same answer, and so the same masks and states."""
+    fams, held, odd = load_set()
+    want = {"main": [f.fid for f in fams], "awkward": [f.fid for f in odd]}
     main, awkward = list(main), list(awkward)
-    if held := sorted(set(want["held"]) & set(main + awkward)):
-        raise ValueError(f"held families must stay unread: {held}")
+    if bad := sorted(set(held) & set(main + awkward)):
+        raise ValueError(f"held families must stay unread: {bad}")
     if sorted(main) != sorted(want["main"]):
         raise ValueError(f"H1 needs exactly the {SIZE} main families, once each")
     if awkward and sorted(awkward) != sorted(want["awkward"]):
         raise ValueError("the side look needs exactly the awkward families, once each")
-    return {"main": main, "awkward": awkward}
+    return {"main": want["main"], "awkward": want["awkward"] if awkward else []}
 
 
 def build():

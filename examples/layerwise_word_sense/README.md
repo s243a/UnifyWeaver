@@ -10,7 +10,7 @@ table. Step 3, the code, is tested on made-up data and a tiny random BERT. Step 
 locked run v1 on its stored last-layer states, **reproduced the whole receipt**. A development
 pilot has read all 13 layers on the finished sentences. Step 5, the development pool of new sentences,
 is written, frozen after two blind reviews and run once. It sizes the locked test. The locked
-test's 48 families are written, reviewed and picked by a fixed order. Its rules aren't locked and it hasn't run, so nothing here tests a hypothesis.
+test's 48 families are written, reviewed and picked by a fixed order, and its rules and code are pinned and rehearsed on made-up data. **It hasn't run**, so nothing here tests a hypothesis yet.
 
 ## Files
 
@@ -35,6 +35,8 @@ test's 48 families are written, reviewed and picked by a fixed order. Its rules 
 | `locked_pool.py`, `locked_pool_v1.txt` | Step 5c: 336 new sentences in 112 candidate families for the locked test, and the fixed rule that picks 80 |
 | `locked_review.py`, `locked_review_v1_*` | Their two blind reviews and the gate |
 | `locked_set.py` | The 48 families of the locked test, three per word, and the awkward ones kept apart |
+| `locked_plan.py`, `results/locked_run_plan_v1.json`, `results/locked_h1_manifest_v1.json` | The locked test, everything fixed before a state exists: roles, masks, seeds, fits, every rule, and H1's own list of sentences and masks |
+| `locked_run.py` | The locked test's run: receipt, export, 11 fits, the main report and the side look in a file of its own |
 | `synthetic.py` | A made-up world with known answers, for the tests |
 
 With one layer, only the target masked, no word loss and only the inventory's senses in the
@@ -327,10 +329,49 @@ other way on Dec 27: **48 families, three per word**, from the ones that already
 
 The choice so far rests on the reviews and the clue marks alone, never on BERT or on H1's scores. It does narrow what the test speaks for: sentences that two readers find natural, with clues that survive the masks.
 
+## The locked test (`locked_plan.py`, `locked_run.py`, not run)
+
+Written on John's word on Dec 27, after the set of 48 was fixed. **No BERT model under test has read a test sentence.** The run waits for its own yes.
+
+**Who does what.** There are no folds. The 108 development families train (92) and pick the epoch (16, one per word, the first by hash). The 48 main families are scored. The 14 awkward ones are counted apart.
+The other 50 candidates, 47 held and 3 that failed for another reason, are **excluded**. Their names are refused in training, epoch picking, export and reports, and their sentences are looked for among
+the encoded inputs, also under another name and behind masks.
+
+**Pins.** Three digests stand in the code: the complete file of the set, the plan, and H1's manifest with its 96 sentences, every mask, family, layer, weight and δ. The set is also rebuilt from the pool and both reviews each time.
+A file with a main and a held family swapped is refused, also if its own digest had been pinned. A list in another order gives the same order, masks and states.
+
+**The 11 fits:** whole sentences only and the mixture, 3 seeds each, for H1. One seed each for even odds (H7), free keys shared and per layer (H4), and the free rotation with and without the word loss (H5).
+
+**H1 is the only confirmatory test.** 48 families, δ = 0.05, the mean over layers 1 to 12, decided by `metrics.h1_decision` alone. Seeds are averaged within a sentence and are never counted as families. It is supported only if both halves hold.
+A miss is no evidence that there is no smaller effect. If one of its six fits is still improving at 2,000 epochs, H1 isn't decided, and neither file shows a test score.
+
+**Secondary tests, which can't rescue H1.** The hypotheses are older than the development run. Their exact rules and numbers were written after it and before BERT read any test sentence. There is no correction for their number.
+
+| | Holds if |
+|---|---|
+| H2, depth | Layers 7 to 12 beat layers 1 to 6 on sense (95% interval), and the last layer isn't the best. In the development run it was the best, so this may well fail |
+| H3, word identity | At least 0.90 at every layer, and never a fall of more than 0.05 from one layer to the next |
+| H4, one shared dictionary | Neither free-key dictionary is clearly better at 7 or more of 12 layers, in either half of H1 |
+| H5, angles | Fewer than half of the anchored entries sit at or past their anchor with the word loss, more than half do without it, and word identity is better with it |
+| H6 | Not tested: these words weren't chosen for a wide spread of angles |
+| H7, doubt | The even-odds arm is less overconfident on pairs with every differing WordPiece hidden, which it was never taught. C6, which it was taught, stands beside it and decides nothing |
+| Projection against raw states | The projection reads more sense than one training centroid per sense, made from the same masks with the same expected weights, in both halves |
+
+**The side look** goes to a file of its own: counts for word, sense and both, per layer, by word and mask condition, for the flagged sentence, its partner, and the main families of the same seven words. Sums are given raw and with every word equal. No interval, no test.
+Its scores are kept in separate files too, and the main report never reads them.
+
+**What stops the run:** before the receipt, another model, tokenizer, set, plan or H1 manifest, or a dictionary entry below 0.9 under the temperature rule. After it, any changed fact, a missing or non-finite score, two answers to one input, or sense not at exactly one half where the inputs are the same.
+A stop comes back to John, and nothing is changed to get past it. No report is written over.
+
+**Size.** 16,991 inputs (16,651 distinct) and about 0.7 GB of states. The fits can be split over two processes and resumed. At real size an epoch should take 2 to 3 seconds, so about 7 hours of CPU in all if fits settle where the development run's did.
+
+**Rehearsals.** All 11 fits and both reports ran on made-up states with 13 layers: sense is exactly one half at layer 0 and on identical pairs, and rises with the strength built into the layers. A second full run went from the receipt through the real exporter,
+tokenizer and masked-word head with a random tiny BERT. Its fits were cut at 60 epochs and hadn't settled, so both reports rightly held no score. The same path with a decided H1 is a test, on known scores. The rules themselves are tested on scores with known answers: a gain, a loss, each half failing alone, a missing score, an unsettled fit. None of this says anything about BERT.
+
 ## Running
 
 ```bash
-python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_projections tests.test_layerwise_dev_pool tests.test_layerwise_pool_run tests.test_layerwise_locked_pool tests.test_layerwise_locked_set -v
+python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_projections tests.test_layerwise_dev_pool tests.test_layerwise_pool_run tests.test_layerwise_locked_pool tests.test_layerwise_locked_set tests.test_layerwise_locked_run -v
 python3 examples/layerwise_word_sense/dev_pool.py            # rules and mask count
 python3 examples/layerwise_word_sense/dev_review.py gate     # who passes, from the saved answers
 python3 examples/layerwise_word_sense/pool_plan.py           # is the plan the pinned one?
@@ -341,6 +382,12 @@ python3 examples/layerwise_word_sense/locked_set.py          # is the set of 48 
 #   pool_run.py --start --delta D --receipt R.json --states S.npz
 #   pool_run.py --receipt R.json --states S.npz --work DIR --export-only     # once, before any --shard i/n
 #   pool_report.py --receipt R.json --states S.npz --work DIR --out examples/layerwise_word_sense/results/dev_run_v1.json
+# the locked test, only on John's own yes for it
+#   locked_run.py --start --receipt R.json --states S.npz
+#   locked_run.py --receipt R.json --states S.npz --work DIR --export-only     # once, before any --shard i/n
+#   locked_run.py --receipt R.json --states S.npz --work DIR --out results/locked_run_v1.json --side-out results/locked_side_v1.json
+python3 examples/layerwise_word_sense/locked_plan.py         # are the set, the plan and H1's manifest the pinned ones?
+python3 examples/layerwise_word_sense/locked_run.py --made-up --limit 400 --work /tmp/lw --out /tmp/main.json --side-out /tmp/side.json   # rehearsal
 python3 examples/layerwise_word_sense/pool_run.py --made-up --limit 60 --work /tmp/w --out /tmp/r.json   # rehearsal, about 10 minutes
 python3 examples/layerwise_word_sense/dictionary_check.py --tiny --out /tmp/check.json   # smoke test
 python3 examples/layerwise_word_sense/replicate_v1.py --rehearse --out /tmp/rehearsal.json   # made-up states, about 10 minutes
@@ -348,4 +395,4 @@ python3 examples/layerwise_word_sense/replicate_v1.py --rehearse --out /tmp/rehe
 
 ## Next
 
-Fresh test families, frozen rules, one export and the locked test. Each waits for its own go-ahead.
+The locked test itself, on John's PC. It waits for its own go-ahead, after dot has checked the pinned version.
