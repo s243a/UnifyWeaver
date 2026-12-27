@@ -193,7 +193,7 @@ class GrammarChart:
                 answers[kept[j]].append(row)
         return answers
 
-    def enumerate(self, x):
+    def enumerate(self, x, op=None):
         """Every parse of ``[batch, 2 + max_words]`` rows with K = 0, on
         ``x``'s device: ``(first, sentence, k, more)``. ``first`` is each
         sentence's answer; ``more`` holds one answer for every further parse,
@@ -202,10 +202,12 @@ class GrammarChart:
         Complete or an error: like ``parse_all`` it raises if a row is bad or
         not ok, or if a sentence has more than ``max_rank`` parses. It reads
         back those checks and the number of further parses, so it syncs with
-        the host (``op`` doesn't)."""
+        the host (``op`` doesn't). ``op`` takes the place of ``self.op``, for
+        the same kernel run some other way."""
         import torch
 
-        first, bad, status = self.op(x)
+        op = op or self.op
+        first, bad, status = op(x)
         trees = first[:, self.names.index("trees")].to(torch.int64)
         wrong = ((bad != 0) | (status != ROW_OK)).any()
         most = trees.max() if len(x) else trees.sum()
@@ -219,7 +221,7 @@ class GrammarChart:
         k = torch.arange(len(sentence), device=x.device) - starts[sentence] + 1
         again = x[sentence]
         again[:, 0] = k
-        more, bad, status = self.op(again)
+        more, bad, status = op(again)
         if bool(((bad != 0) | (status != ROW_OK)).any()):
             self._all_ok(bad.cpu().numpy(), status.cpu().numpy())
         return first, sentence, k, more
