@@ -7,7 +7,7 @@ A query is kept when nothing of its relation family was opened before and spaCy 
 organisation, place, group or person. A family is the first word of the relation name without its ending. Families are
 shuffled with a fixed seed, and each gives at most MOST queries.
 
-    python3 select_queries.py RELEVER_DIR > searches.json
+    python3 pick_searches.py RELEVER_DIR > searches.json
 """
 import json
 import os
