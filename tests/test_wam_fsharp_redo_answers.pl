@@ -353,6 +353,62 @@ user:rd_index_second(V) :- user:rd_c(V), user:rd_g(V, 1).
 user:rd_g(X, 1) :- X > 1.
 user:rd_g(X, 2) :- X > 1.
 user:rd_g(_, 3).
+% The index looks at the second argument when the first one is a variable in every
+% clause. Here the caller has a key of the table as the first argument too, and
+% that one must not count, not even when the second one is free.
+user:rd(rd_second_constant).
+user:rd_second_constant(V) :- user:rd_c(A), member(K, [1, 2, 3, 4]), user:rd_sk(A, K, B), V is 100 * A + 10 * K + B.
+user:rd_sk(_, 1, 1).
+user:rd_sk(X, 2, B) :- user:rd_c(B), B < X.
+user:rd_sk(_, 3, 3).
+user:rd_sk(X, 2, X).
+user:rd(rd_second_free).
+user:rd_second_free(V) :- user:rd_c(A), user:rd_sk(A, K, B), V is 100 * A + 10 * K + B.
+user:rd(rd_second_prefix).
+user:rd_second_prefix(V) :-
+    user:rd_c(A), A < 3, member(K1, [two, 3, f(1)]), member(K2, [one, two, 3, '3', f(1), [1]]),
+    user:rd_sp(K1, K2, B), V is 100 * A + B.
+user:rd_sp(_, one, 1).
+user:rd_sp(_, two, 2).
+user:rd_sp(_, '3', 3).
+user:rd_sp(_, two, 4).
+user:rd_sp(_, 3, 5).
+user:rd_sp(X, X, 6).
+user:rd_sp(_, one, 7).
+user:rd(rd_second_cut).
+user:rd_second_cut(V) :- user:rd_c(A), member(K, [two, one, three]), user:rd_su(two, K, B), V is 100 * A + B.
+user:rd_su(_, one, 1).
+user:rd_su(_, two, B) :- user:rd_c(B), B > 1, !.
+user:rd_su(_, one, 8).
+user:rd_su(_, _, 9).
+user:rd(rd_second_structure).
+user:rd_second_structure(V) :-
+    user:rd_c(A), member(K1, [f(1), g(2), 7]), member(K2, [g(A), f(A), f(A, 1), f, [A]]),
+    user:rd_ss(K1, K2, B), V is 100 * A + B.
+user:rd_ss(_, g(X), X).
+user:rd_ss(_, f(X), B) :- user:rd_c(C), B is X + C.
+user:rd_ss(_, f(_, _), 9).
+user:rd_ss(_, f(X), X).
+user:rd(rd_second_mixed).
+user:rd_second_mixed(V) :-
+    user:rd_c(A), A < 3, member(K1, [one, f(1), [1], [], 2]), member(K2, [f(1), [], [1], one, 2, '2', h]),
+    user:rd_so(K1, K2, B), V is 100 * A + B.
+user:rd_so(_, one, 1).
+user:rd_so(_, [], 2).
+user:rd_so(_, f(_), 3).
+user:rd_so(_, [_|_], 4).
+user:rd_so(_, 2, 5).
+user:rd_so(_, one, 6).
+user:rd_so(_, [_], 7).
+user:rd_so(_, '2', 8).
+user:rd_so(_, f(_), 9).
+% The key second and the answer first.
+user:rd(rd_second_output).
+user:rd_second_output(V) :- user:rd_c(A), user:rd_sw(B, A), V is 100 * A + B.
+user:rd_sw(X, 1) :- user:rd_c(X).
+user:rd_sw(X, 2) :- X = 5.
+user:rd_sw(6, 3).
+user:rd_sw(X, 2) :- X = 7.
 
 %% known_wrong(+Mode, +Name, -Answers)
 %  Older faults of the interpreter mode, with the answers it gives. The
@@ -380,8 +436,6 @@ known_wrong(interpreter, rd_negation, [1, 1]).
 known_wrong(interpreter, rd_negation_true, []).
 known_wrong(interpreter, rd_negation_call, [2, 2]).
 known_wrong(functions, rd_negation_call, [2, 2]).
-% rd_index_second: switch_on_constant_a2 looks up the first argument.
-known_wrong(interpreter, rd_index_second, []).
 
 right_answers(Name, Answers) :-
     Goal =.. [Name, V],
