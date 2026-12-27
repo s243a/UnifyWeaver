@@ -1503,6 +1503,9 @@ lower_instr_list([PC-Instr|Rest], Labels, FuncName, Suffix, [Expr|Exprs]) :-
 %
 %   - checks `in_forkable_aggregate_frame?/1` — outside a forkable
 %     aggregate (findall / aggregate_all), falls back to sequential;
+%   - checks `aggregate_frame_on_top?/1` — a branch returns when it
+%     backtracks into the aggregate frame, so no other choice point may
+%     come first; if one does, falls back to sequential;
 %   - checks `parallel_depth > 0` — nested forks suppressed, fall back;
 %   - otherwise pins the cut barrier, increments parallel_depth, fans
 %     out via `Task.async_stream` with a per-branch try/catch so CPS
@@ -1511,10 +1514,12 @@ lower_instr_list([PC-Instr|Rest], Labels, FuncName, Suffix, [Expr|Exprs]) :-
 %     crash the parent process on any BEAM node, not just termux), and
 %     hands full-exhaustion branch results to `merge_into_aggregate/2`.
 %
-% Three static gates at Prolog level:
+% Four static gates at Prolog level:
 %   1. `intra_query_parallel(false)` option absent — runtime kill-switch.
 %   2. `tier2_purity_eligible/3` succeeds (purity ≥ 0.85, verdict pure).
 %   3. Segment count ≥ 3 — matches Haskell\'s `forkMinBranches`.
+%   4. `only_clause_segments/1` — every segment becomes a branch, so none
+%      may be a part of a clause, such as an arm of an if-then-else.
 %
 % Wired into `render_compiled_module/8` via the `Suffix` parameter
 % threaded through the segment-emission pipeline. On gate-pass the
@@ -1535,6 +1540,7 @@ par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     \+ option(intra_query_parallel(false), Options),
     tier2_purity_eligible(Pred, Arity, _Cert),
     length(Segments, N), N >= 3,
+    only_clause_segments(Segments),
     % Cost-aware gate: opt-in via `forkMinCost(N)` Option. The
     % per-clause body is statically scored (1 unit baseline, 5 for
     % calls/builtin_calls, 10 for begin_aggregate, etc.); only the
@@ -1578,6 +1584,44 @@ par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     ;   emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchFuncs, Code)
     ).
 par_wrap_segment(_Pred, _Segments, _Options, "").
+
+%% only_clause_segments(+Segments) is semidet.
+%  The segments are the clauses of the predicate, each at the label that the
+%  one before it names as its alternative, and nothing else. A clause may have
+%  its body at a label of its own (L_p_2_3: trust_me, then L_p_2_3_body:).
+%  An if-then-else, a disjunction or a negation has labels and a choice point
+%  inside its clause. An arm on its own is no clause: it needs what the clause
+%  did before it, and whether it may run depends on the condition.
+only_clause_segments([_-Instrs | Rest]) :-
+    choice_instrs(Instrs, [try_me_else(Next)]),
+    clause_chain(Next, Rest).
+
+clause_chain(Label, [Name-Instrs | Rest0]) :-
+    same_label(Label, Name),
+    choice_instrs(Instrs, [Choice]),
+    (   Rest0 = [Body-BodyInstrs | Rest1],
+        string_concat(Name, "_body", BodyName),
+        same_label(BodyName, Body),
+        choice_instrs(BodyInstrs, [])
+    ->  Rest = Rest1
+    ;   Rest = Rest0
+    ),
+    clause_chain_next(Choice, Rest).
+
+clause_chain_next(trust_me, []).
+clause_chain_next(retry_me_else(Next), Rest) :-
+    clause_chain(Next, Rest).
+
+choice_instrs(Instrs, Choices) :-
+    findall(Instr,
+            ( member(_-Instr, Instrs),
+              memberchk(Instr, [try_me_else(_), retry_me_else(_), trust_me])
+            ),
+            Choices).
+
+same_label(A, B) :-
+    atom_string(A, S),
+    atom_string(B, S).
 
 %% predicate_cost(+Segments, -Cost)
 %  Static per-execution cost estimate for a Tier-2 candidates worst-
@@ -1668,6 +1712,11 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
       not WamRuntime.in_forkable_aggregate_frame?(state) ->
         ~w(state)
 
+      # A choice point above the aggregate frame, such as the one of a
+      # condition or of an earlier goal, belongs to none of the branches.
+      not WamRuntime.aggregate_frame_on_top?(state) ->
+        ~w(state)
+
       Map.get(state, :parallel_depth, 0) > 0 ->
         ~w(state)
 
@@ -1687,8 +1736,11 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
         # super-wrapper for parent-side merge. Without this, a
         # nested findall inside a branch would leak its accum up
         # as the branchs return value.
+        #
+        # A branch starts with no solutions: merge_into_aggregate/2
+        # keeps the ones that the parent has.
         [parent_agg_cp | rest_cps] = state.choice_points
-        stamped_parent = Map.put(parent_agg_cp, :branch_sentinel, true)
+        stamped_parent = Map.merge(parent_agg_cp, %{branch_sentinel: true, agg_accum: []})
 
         branch_state = %{state |
           branch_mode: true,
@@ -1751,7 +1803,7 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
         throw({:fail, merged})
     end
   end',
-    [EntryFunc, EntryImplFunc, EntryImplFunc, BranchListInner]).
+    [EntryFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, BranchListInner]).
 
 %% emit_par_tier2_wrapper_with_probe(+EntryFunc, +EntryImplFunc,
 %%   +BranchImplFuncs, +PredKey, +ThresholdUs, -Code)
@@ -1780,6 +1832,11 @@ emit_par_tier2_wrapper_with_probe(EntryFunc, EntryImplFunc, BranchImplFuncs,
       not WamRuntime.in_forkable_aggregate_frame?(state) ->
         ~w(state)
 
+      # A choice point above the aggregate frame, such as the one of a
+      # condition or of an earlier goal, belongs to none of the branches.
+      not WamRuntime.aggregate_frame_on_top?(state) ->
+        ~w(state)
+
       Map.get(state, :parallel_depth, 0) > 0 ->
         ~w(state)
 
@@ -1798,7 +1855,7 @@ emit_par_tier2_wrapper_with_probe(EntryFunc, EntryImplFunc, BranchImplFuncs,
 
           :go_parallel ->
             [parent_agg_cp | rest_cps] = state.choice_points
-            stamped_parent = Map.put(parent_agg_cp, :branch_sentinel, true)
+            stamped_parent = Map.merge(parent_agg_cp, %{branch_sentinel: true, agg_accum: []})
 
             branch_state = %{state |
               branch_mode: true,
@@ -1836,7 +1893,7 @@ emit_par_tier2_wrapper_with_probe(EntryFunc, EntryImplFunc, BranchImplFuncs,
         end
     end
   end',
-    [EntryFunc, EntryImplFunc, EntryImplFunc, PredKey,
+    [EntryFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, PredKey,
      EntryImplFunc, EntryImplFunc, PredKey, ThresholdUs, BranchListInner]).
 
 % ============================================================================

@@ -221,6 +221,9 @@ Requires runtime support — new predicates in
 
 - `WamRuntime.in_forkable_aggregate_frame?(state)` — CP-stack walk
   looking for an aggregate-frame marker.
+- `WamRuntime.aggregate_frame_on_top?(state)` — that frame is the newest
+  choice point. A call inside a condition, or after a goal that left
+  alternatives, runs in order.
 - `WamRuntime.merge_into_aggregate(state, branch_results)` — feeds
   fully-exhausted branch outputs into the surrounding aggregate
   accumulator.

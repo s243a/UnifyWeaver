@@ -147,11 +147,44 @@ user:ca_forced(_, a).
 user:ca_forced(X, b) :- X > 1, !.
 user:ca_forced(_, c).
 
+% A pure clause with an if-then-else, a disjunction, a negation or once/1. Its
+% labels are not clauses, so findall/3 must not run its arms on their own.
+user:ca_shape(ca_arms).
+user:ca_arms(X, L) :- user:ca_p(X), findall(Y, user:ca_pick(X, Y), L).
+user:ca_pick(X, Y) :- ( X > 2 -> Y = big ; X > 1 -> Y = mid ; Y = small ).
+user:ca_shape(ca_arms_cut).
+user:ca_arms_cut(X, L) :- user:ca_p(X), findall(Y, user:ca_cond1(X, Y), L).
+user:ca_shape(ca_arms_or).
+user:ca_arms_or(X, L) :- user:ca_p(X), findall(Y, user:ca_either(X, Y), L).
+user:ca_either(X, Y) :- ( Y = X ; Y = 5 ; X > 1, Y = 6 ).
+user:ca_shape(ca_arms_not).
+user:ca_arms_not(X, L) :- user:ca_p(X), findall(Y, user:ca_unless(X, Y), L).
+user:ca_unless(X, no) :- \+ X = 1.
+user:ca_unless(X, Y) :- once(user:ca_q(X, Y)).
+user:ca_shape(ca_arms_last).
+user:ca_arms_last(X, L) :- user:ca_p(X), findall(Y, user:ca_mixed(X, Y), L).
+user:ca_mixed(_, first).
+user:ca_mixed(X, Y) :- ( X > 1 -> Y = then ; Y = else ).
+% ca_q/2 is one that findall/3 may fork, but not from inside a condition.
+user:ca_shape(ca_in_cond).
+user:ca_in_cond(X, L) :- user:ca_p(X), findall(Y, ( user:ca_q(Z, _), Z > X -> Y = Z ; Y = none ), L).
+user:ca_shape(ca_in_once).
+user:ca_in_once(X, L) :- user:ca_p(X), findall(Y, once(( user:ca_q(Z, Y), Z >= X )), L).
+user:ca_shape(ca_in_not).
+user:ca_in_not(X, L) :- user:ca_p(X), findall(Y, ( \+ user:ca_q(X, b), Y = X ), L).
+
+% known_wrong(Target, Name): wrong for a reason of its own. When the answers
+% come right, the test fails until the line is gone.
+% haskell: it forks the clauses of ca_q/2 inside the condition too (2026-12-26).
+known_wrong(haskell, ca_in_cond).
+known_wrong(haskell, ca_in_once).
+known_wrong(haskell, ca_in_not).
+
 shapes(Names) :- findall(N, user:ca_shape(N), Names).
 
 helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, ca_branch1/2, ca_arm1/2, ca_fail1/2,
          ca_cond1/2, ca_genuine1/2, ca_spelled1/2, ca_down/2, ca_open/2, ca_flat/2,
-         ca_forkable/2, ca_forced/2]).
+         ca_forkable/2, ca_forced/2, ca_pick/2, ca_either/2, ca_unless/2, ca_mixed/2]).
 
 predicates(Preds) :-
     shapes(Names),
@@ -387,7 +420,8 @@ check(Target) :-
     ;   throw(error(cut_answers_sections(Target, expected(Names), got(Got)), _))
     ),
     findall(differs(Name, expected(E), got(G)),
-            ( member(Name-G, Sections), expected(Name, E), G \== E ),
+            ( member(Name-G, Sections), expected(Name, E),
+              ( known_wrong(Target, Name) -> G == E ; G \== E ) ),
             Bad),
     (   Bad == [] -> true
     ;   throw(error(cut_answers(Target, Bad), _))
