@@ -59,12 +59,16 @@ So one pass of BERT is nearly as good. A paragraph of three sentences takes abou
 
 ## Speed and memory (`time_reader.py`)
 
-`python time_reader.py out.json` times each step on 64 made-up paragraphs (256 sentences, 5,264 words, `timing_texts.json`), on a CPU and on a GPU, and measures the GPU memory for reading and for one training step through BERT. Only BERT and the step from word pieces to words run on the GPU. Prolog and the votes stay on the CPU.
+A timing experiment on made-up texts: 64 paragraphs (256 sentences, 5,264 words, `timing_texts.json`). It says nothing about accuracy and isn't a general speedup. **The GPU run is still to do.**
 
-On a cloud CPU with 4 threads, reading 8 texts at a time: BERT 3.4 s, Prolog 0.17 s, the votes 0.05 s. So with many sentences per call, Prolog is a small part. For three short sentences it is about half, because starting the program alone takes 0.06 s. The GPU run is still to do.
-
-- Cutting the text into words and looking up their uses are not in these times. They are prepared in the file, so that spaCy and WordNet aren't needed on the machine that is timed.
+- **Reading,** 1, 8 and 32 paragraphs at a time, on the CPU, the GPU and the GPU at half precision. Each step is timed apart. Every trial's actions and pronouns are compared with the CPU's, one paragraph at a time. A difference at half precision is a result to report. At full precision a number that isn't finite stops the run.
+- **Training steps,** 1 to 32 paragraphs and one text of 425 words, with a made-up loss: once forward and backward only, and once in training mode with an AdamW step on all of BERT, which needs more memory. The rate is 0, so BERT doesn't change.
+- **Memory:** what PyTorch uses and what it holds, before and at the peak, and what the driver says is free. PyTorch may take what is free at the start less 300 MiB. That limits PyTorch's own store, not everything on the card, and WSL may still page.
+- **What runs where:** BERT and the step from word pieces to words are on the GPU. Prolog, the small word-use layer and the votes are on the CPU.
+- **Left out:** cutting the text into words and looking up their uses. They are prepared in the file, so the machine needs neither spaCy nor WordNet.
 - The made-up sentences are a little easier for Prolog than Wikipedia's: 0.7 ms each against 0.9 ms.
+
+On a cloud CPU with 4 threads, 8 paragraphs at a time take about 3.4 s in BERT and 0.17 s in Prolog. For three short sentences Prolog is about half, because one word through it already takes 0.06 s.
 
 ## Training through the rules (`rules_train.py`, `rule_loss.py`)
 

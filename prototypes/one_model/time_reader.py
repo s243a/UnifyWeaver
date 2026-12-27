@@ -4,13 +4,16 @@
 """How long the one model takes, step by step, and how much GPU memory it needs.
 
 BERT_DIR=... python time_reader.py out.json                     # a few minutes. Needs torch, transformers, tokenizers and swipl
-BERT_DIR=... python time_reader.py out.json --devices cpu       # without a GPU
+BERT_DIR=... python time_reader.py out.json --cpu               # the CPU alone
 WNDB=... python time_reader.py --prepare                        # needs spacy and WordNet: writes timing_texts.json again
 
 timing_texts.json holds 16 made-up paragraphs and one long text of five of them, already cut into words, with the uses that the word table gives each word.
 So neither spaCy nor WordNet is needed where the timing runs, and those two steps are not in the times.
 """
+import functools
+import hashlib
 import json
+import math
 import os
 import statistics
 import subprocess
@@ -23,8 +26,11 @@ import reader
 from reader import HERE, Reader, tables
 
 FILE = f'{HERE}/timing_texts.json'
+HAS_GPU = torch.cuda.is_available()
 MANY = 64                                                                  # texts in one measurement
 TOGETHER = (1, 8, 32)
+SIZES = (1, 2, 4, 8, 16, 32)                                               # paragraphs in one training step
+TRIALS = {'CPU': 3, 'GPU': 7}
 
 
 class Word:
@@ -74,97 +80,238 @@ def use_prepared():
     return list(docs)
 
 
-def wait(device):
-    if device == 'cuda':
+class NotFinite(ValueError):
+    pass
+
+
+def lap(times, name, start):
+    """Add the time since start to times[name]. The GPU is asked to finish first, or its time would land in the next step."""
+    if HAS_GPU:
         torch.cuda.synchronize()
+    now = time.perf_counter()
+    times[name] = times.get(name, 0) + now - start
+    return now
 
 
 @torch.inference_mode()
-def read(net, texts, together, device):
-    """(what was read, seconds for each step)"""
-    clock, times = time.perf_counter, {}
-    a = clock()
-    seen = [t for k in range(0, len(texts), together) for t in net.look_together(texts[k:k + together])]
-    wait(device)
-    b = clock()
+def read(net, texts, together):
+    """(what was read, seconds for each step). The steps are those of Reader.forward."""
+    times, seen = {}, []
+    at = time.perf_counter()
+    for k in range(0, len(texts), together):
+        docs, codes, ids, mask = net.encode(texts[k:k + together])
+        at = lap(times, 'word pieces and padding', at)
+        out = net.attend(ids, mask)
+        at = lap(times, 'BERT, with the copy in', at)
+        got = net.to_words(docs, codes, out)
+        del out
+        at = lap(times, 'pieces to words, with the copy back', at)
+        seen += [net.score(*x) for x in got]
+        at = lap(times, 'word-use layer', at)
+    if not all(t.scores.isfinite().all() and t.attention.isfinite().all() for t in seen):
+        raise NotFinite('BERT gave numbers that are not finite')
+    at = time.perf_counter()                                               # the check isn't part of reading
     lines = [s for t in seen for s in t.lines()]
-    c = clock()
+    at = lap(times, "each word's uses", at)
     rows = iter(tables(lines))
-    d = clock()
+    at = lap(times, 'Prolog', at)
     for t in seen:
         t.table([next(rows) for _ in t.sentences])
-    out = [net.finish(t) for t in seen]
-    e = clock()
-    times = {'BERT': b - a, 'word uses': c - b, 'Prolog': d - c, 'votes': e - d}
-    return out, times
+    done = [net.finish(t) for t in seen]
+    lap(times, 'votes', at)
+    return done, times
 
 
-def same(one, two):
-    """How many actions and pronouns differ, and the largest difference in a strength or trust."""
-    other, far = 0, 0.0
-    for (acts, links), (acts2, links2) in zip(one, two, strict=True):
-        x, y = {a[1]: a for a in acts}, {a[1]: a for a in acts2}
-        for v in x.keys() | y.keys():
-            if v not in x or v not in y or x[v][:4] != y[v][:4]:
-                other += 1
-            else:
-                far = max(far, *(abs(p - q) for p, q in zip(x[v][4:], y[v][4:])))
-        for i in links.keys() | links2.keys():
-            if links.get(i, (None,))[0] != links2.get(i, (None,))[0]:
-                other += 1
-            else:
-                far = max(far, abs(links[i][1] - links2[i][1]))
-    return {'differ': other, 'of': sum(len(a) + len(n) for a, n in one), 'largest difference': far}
+def compare(one, two):
+    """Every action and pronoun of one against two, with repeats counted, and the largest difference in a strength or trust."""
+    out = {'of': 0, 'changed': 0, 'missing': 0, 'added': 0, 'largest difference': 0.0}
+    for a, b in zip(one, two, strict=True):
+        left, right = by_place(a), by_place(b)
+        for place in left.keys() | right.keys():
+            x, y = left.get(place, []), right.get(place, [])
+            out['of'] += len(x)
+            for said, numbers in list(x):
+                match = next((z for z in y if z[0] == said), None)
+                if match:
+                    out['largest difference'] = max([out['largest difference'], *(abs(p - q) for p, q in zip(numbers, match[1]))])
+                    x.remove((said, numbers))
+                    y.remove(match)
+            out['changed'] += min(len(x), len(y))
+            out['missing'] += max(0, len(x) - len(y))
+            out['added'] += max(0, len(y) - len(x))
+    return out
+
+
+def by_place(read_):
+    """{verb or pronoun: [(what was read there, its strengths)]}"""
+    acts, links = read_
+    out = {}
+    for rule, v, s, o, *numbers in acts:
+        out.setdefault(('verb', v), []).append(((rule, s, o), numbers))
+    for i, (noun, trust) in links.items():
+        out.setdefault(('pronoun', i), []).append((noun, [trust]))
+    if not all(math.isfinite(n) for some in out.values() for _, numbers in some for n in numbers):
+        raise NotFinite('a strength or trust is not finite')
+    return out
 
 
 def lesson(net, texts):
-    """A made-up loss that sends a gradient through the word uses and the attention into all of BERT. Nothing is learned."""
+    """A made-up loss that sends a gradient through the word uses and the attention into BERT. Nothing useful is learned."""
     loss = 0
     for t in net.look_together(texts):
         loss = loss - t.scores.amax(-1).clamp(min=1e-6).log().mean() - (net.pronoun @ (t.attention[:, 1:, 0] + .001).log()).mean()
     loss.backward()
 
 
-def peak(work):
+def check_gradients(net):
+    """Finite, and there in every layer of BERT up to the one the word uses are read from, and in the attention of the last."""
+    for i, layer in enumerate(net.bert.encoder.layer):
+        g = layer.attention.self.query.weight.grad
+        if g is None or not g.isfinite().all():
+            raise NotFinite(f'layer {i + 1} got no finite gradient')
+        if not g.abs().max() > 0:
+            raise ValueError(f'the gradient does not reach layer {i + 1}')
+
+
+MIB = 2 ** 20
+
+
+def memory():
+    free, total = torch.cuda.mem_get_info()
+    return {'allocated': torch.cuda.memory_allocated() // MIB, 'reserved': torch.cuda.memory_reserved() // MIB, 'driver free': free // MIB, 'driver total': total // MIB}
+
+
+def measured(work):
+    """Memory before the work and its highest point during it. Reserved is what PyTorch holds, allocated what it uses of that."""
     torch.cuda.empty_cache()
+    before = memory()
     torch.cuda.reset_peak_memory_stats()
-    work()
+    result = work()
     torch.cuda.synchronize()
-    return round(torch.cuda.max_memory_allocated() / 2 ** 20)
+    return result, {'before': before, 'peak allocated': torch.cuda.max_memory_allocated() // MIB, 'peak reserved': torch.cuda.max_memory_reserved() // MIB, 'after': memory()}
 
 
-def training(net, texts, sizes=(1, 2, 4, 8, 16, 32)):
-    rows = []
-    for n in sizes:
-        some = (texts * n)[:n]
+def padded(net, texts, together):
+    """[(texts, longest, word pieces without padding)] for each batch"""
+    n = [len(net.tok.encode(x).ids) for x in texts]
+    return [[len(b), max(b), sum(b)] for b in (n[k:k + together] for k in range(0, len(n), together))]
+
+
+def reading(net, texts, name, reference, rows, save):
+    """Time every batch size on one device. A size that runs out of memory is noted, and larger ones are not tried."""
+    gpu = name.startswith('GPU')
+    full = False
+    for together in TOGETHER:
+        row = {'device': name, 'texts together': together}
+        rows.append(row)
+        if full:
+            row['not run'] = 'a smaller batch ran out of memory'
+            continue
         try:
-            lesson(net, some)                                              # the first one makes room for the gradients
-            took = []
-            for _ in range(5):
-                net.zero_grad(set_to_none=False)
+            read(net, texts if gpu else texts[:together], together)        # the first run of a shape is slow
+            work = functools.partial(read, net, texts, together)
+            runs, spent = [], None
+            for _ in range(TRIALS['GPU' if gpu else 'CPU']):
+                if gpu:
+                    run, spent = measured(work)
+                    runs.append(run)
+                else:
+                    runs.append(work())
+            reference = reference or runs[0][0]
+            row |= {'batches (texts, longest, pieces)': padded(net, texts, together), 'trials': [t for _, t in runs],
+                    'seconds': statistics.median(sum(t.values()) for _, t in runs),
+                    'steps': {k: statistics.median(t[k] for _, t in runs) for k in runs[0][1]},
+                    'against the CPU, one at a time': [compare(reference, r) for r, _ in runs], 'memory MiB': spent}
+        except torch.cuda.OutOfMemoryError:
+            row['not run'], full = 'out of memory', True
+            torch.cuda.empty_cache()
+        except NotFinite as e:
+            if 'half' not in name:                                         # at half precision this is a result, not a fault
+                raise
+            row['not run'], full = str(e), True
+        save()
+        print({k: v for k, v in row.items() if k not in ('trials', 'batches (texts, longest, pieces)')}, flush=True)
+    return reference
+
+
+def training(net, texts, what, optimizer, rows, save):
+    """Forward and backward at full precision. With optimizer: BERT in training mode and an AdamW step too, at a rate of 0."""
+    opt = torch.optim.AdamW(net.bert.parameters(), lr=0.0) if optimizer else None
+    net.bert.train(optimizer)
+    full = False
+    for n in SIZES if len(texts) > 1 else (1,):
+        some = (texts * n)[:n]
+        row = {'what': what, 'texts': n, 'longest and pieces': padded(net, some, n)[0][1:]}
+        rows.append(row)
+        if full:
+            row['not run'] = 'a smaller batch ran out of memory'
+            continue
+
+        def step():
+            net.zero_grad(set_to_none=False)
+            lesson(net, some)
+            if opt:
+                opt.step()
+        try:
+            step()                                                         # makes room for the gradients and the optimizer's state
+            check_gradients(net)
+            row['trials'] = []
+            for _ in range(TRIALS['GPU']):
                 torch.cuda.synchronize()
                 a = time.perf_counter()
-                lesson(net, some)
+                step()
                 torch.cuda.synchronize()
-                took.append(time.perf_counter() - a)
-            rows.append({'texts': n, 'seconds': statistics.median(took), 'MiB': peak(lambda: lesson(net, some))})
+                row['trials'].append(time.perf_counter() - a)
+            row['seconds'] = statistics.median(row['trials'])
+            _, row['memory MiB'] = measured(step)
         except torch.cuda.OutOfMemoryError:
-            rows.append({'texts': n, 'seconds': None, 'MiB': None})
-            break
-        finally:
-            net.zero_grad(set_to_none=True)
+            row.pop('trials', None)
+            row['not run'], full = 'out of memory', True
             torch.cuda.empty_cache()
-        print('training', rows[-1], flush=True)
-    return rows
+        save()
+        print({k: v for k, v in row.items() if k != 'trials'}, flush=True)
+    net.zero_grad(set_to_none=True)
+    net.bert.eval()
+    del opt
+    torch.cuda.empty_cache()
 
 
-def machine():
-    out = {'torch': torch.__version__, 'threads': torch.get_num_threads(), 'cores': os.cpu_count(),
-           'swipl': subprocess.run(['swipl', '--version'], capture_output=True, text=True).stdout.strip()}
-    if torch.cuda.is_available():
-        free, total = torch.cuda.mem_get_info()
-        out |= {'GPU': torch.cuda.get_device_name(), 'free MiB at start': free // 2 ** 20, 'total MiB': total // 2 ** 20}
+def said(*command):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, cwd=HERE).stdout.strip()
+    except OSError:
+        return ''
+
+
+def digest(path):
+    with open(path, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def receipt():
+    import bert
+    import tokenizers
+    import transformers
+    learned = ('one_model/run/rules_layer.pt', 'clause_rules/run/whose.pt', 'trained_heads/run/weights.json')
+    cpu = next((x.split(':')[1].strip() for x in open('/proc/cpuinfo') if x.startswith('model name')), '') if os.path.exists('/proc/cpuinfo') else ''
+    out = {'commit': said('git', 'rev-parse', 'HEAD'), 'changed files': said('git', 'status', '--porcelain', '--untracked-files=no', '.'),
+           'texts': digest(FILE), 'BERT': bert.SHA256, 'learned': {x: digest(f'{HERE}/../{x}') for x in learned},
+           'python': sys.version.split()[0], 'torch': torch.__version__, 'transformers': transformers.__version__, 'tokenizers': tokenizers.__version__,
+           'swipl': said('swipl', '--version'), 'CPU': cpu, 'cores': os.cpu_count(), 'threads': torch.get_num_threads(),
+           'allocator settings': {k: os.environ[k] for k in ('PYTORCH_CUDA_ALLOC_CONF', 'PYTORCH_ALLOC_CONF') if k in os.environ}}
+    if HAS_GPU:
+        out |= {'GPU': torch.cuda.get_device_name(), 'driver': said('nvidia-smi', '--query-gpu=driver_version', '--format=csv,noheader'), 'at the start, MiB': memory()}
     return out
+
+
+def cap():
+    """Let PyTorch take what the driver has free, less 300 MiB. It limits PyTorch's own store only, so WSL may still page."""
+    free, total = torch.cuda.mem_get_info()
+    room = free - 300 * MIB
+    if room < 1500 * MIB:
+        raise SystemExit(f'only {free // MIB} MiB of GPU memory is free: close what uses it first')
+    torch.cuda.set_per_process_memory_fraction(room / total)
+    return room // MIB
 
 
 def main():
@@ -174,48 +321,42 @@ def main():
             json.dump(texts, f, ensure_ascii=False, separators=(',', ':'))
             f.write('\n')
         return
-    devices = sys.argv[sys.argv.index('--devices') + 1].split(',') if '--devices' in sys.argv else ['cpu', 'cuda', 'cuda half']
-    out = {'machine': machine(), 'reading': [], 'training': {}}
-    print(out['machine'], flush=True)
-    if any(d.startswith('cuda') for d in devices):
-        # On Windows and WSL a full GPU spills into ordinary memory and only gets slow. This makes it fail instead.
-        free, total = torch.cuda.mem_get_info()
-        torch.cuda.set_per_process_memory_fraction(max(.1, (free - 300 * 2 ** 20) / total))
+    gpu = '--cpu' not in sys.argv
+    if gpu and not HAS_GPU:
+        raise SystemExit('PyTorch sees no GPU. --cpu times the CPU alone')
+    out = {'what': 'a timing experiment on made-up texts: no accuracy, and no general speedup', **receipt(), 'reading': [], 'training': []}
+    if gpu:
+        out['limit for PyTorch, MiB'] = cap()
+
+    def save():
+        with open(sys.argv[1], 'w') as f:
+            json.dump(out, f, indent=1)
+            f.write('\n')
     *unique, long = use_prepared()
     texts = (unique * MANY)[:MANY]
-    out['words'], out['sentences'] = sum(len(reader.splitter()(x)) for x in texts), sum(len(reader.splitter()(x).sents) for x in texts)
+    out['texts read'], out['words'] = len(texts), sum(len(reader.splitter()(x)) for x in texts)
+    out['sentences'] = sum(len(reader.splitter()(x).sents) for x in texts)
     one = [[('ran', [('verb(past)', 1)])]]
-    tables(one)
     took = []
-    for _ in range(7):
+    for _ in range(8):
         a = time.perf_counter()
         tables(one)
         took.append(time.perf_counter() - a)
-    out['Prolog start'] = statistics.median(took)
-    print(f"{MANY} texts, {out['sentences']} sentences, {out['words']} words. Starting Prolog takes {out['Prolog start'] * 1000:.0f} ms", flush=True)
+    out['one word through Prolog, seconds'] = took[1:]                     # not to be taken off the times below
+    save()
+    print(json.dumps({k: v for k, v in out.items() if k not in ('BERT', 'learned')}), flush=True)
     net = Reader.load()
-    first = None
-    for name in devices:
-        device = name.split()[0]
-        net.bert.to(device).to(torch.float16 if 'half' in name else torch.float32)
-        read(net, unique[:4], 2, device)                                   # the first call is slow
-        for together in TOGETHER:
-            runs = [read(net, texts, together, device) for _ in range(3 if device == 'cpu' else 7)]
-            first = first or runs[0][0]
-            row = {'device': name, 'together': together, **{k: statistics.median(t[k] for _, t in runs) for k in runs[0][1]},
-                   'against the first': same(first, runs[-1][0])}
-            row['all'] = statistics.median(sum(t.values()) for _, t in runs)
-            if device == 'cuda':
-                with torch.inference_mode():
-                    row['MiB'] = peak(lambda: net.look_together(texts[:together]))
-            out['reading'].append(row)
-            print(row, flush=True)
-        if name == 'cuda':
-            out['training'] = {'paragraphs': training(net, unique)}
-            out['training'][f'a text of {len(reader.splitter()(long))} words'] = training(net, [long])
-    with open(sys.argv[1], 'w') as f:
-        json.dump(out, f, indent=1)
-        f.write('\n')
+    reference = reading(net, texts, 'CPU', None, out['reading'], save)
+    if gpu:
+        net.bert.to('cuda')
+        reading(net, texts, 'GPU', reference, out['reading'], save)
+        for optimizer, how in ((False, 'eval mode, no optimizer'), (True, 'training mode, with an AdamW step on all of BERT')):
+            for some, name in ((unique, 'paragraphs'), ([long], 'one long text')):
+                training(net, some, f'{name}: made-up loss, full precision, {how}', optimizer, out['training'], save)
+        net.bert.half()
+        reading(net, texts, 'GPU, half precision', reference, out['reading'], save)
+    out['finished'] = True
+    save()
 
 
 if __name__ == '__main__':
