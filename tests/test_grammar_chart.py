@@ -20,7 +20,9 @@ held here:
 * grammars that the chart would get wrong, which must be refused;
 * planted mistakes in the kernel, its answers and its launch;
 * the same instruction list as C (``c_rows``), and the text step as array
-  steps (``grammar_text``) against Prolog's.
+  steps (``grammar_text``) against Prolog's;
+* who did what, read from the numbers as columns (``grammar_facts``), against
+  G1's facts for every parse K of all the sentences above.
 
 No GPU here: ``examples/ptx_rows/gpu_check_grammar.py`` repeats the
 comparison on one.
@@ -235,11 +237,48 @@ def input_sets(cases):
     }
 
 
-def check_part(job):
-    export, inputs, options = job
+def wrong_facts(chart, reader, inputs, codes, answers, options="[]", rules=None, want=None):
+    """Read every parse as columns and hold its facts against G1's, for each K.
+    Returns what differs and the number of parses."""
+    from wam_circuit_py import grammar_facts as F
+
+    kept = [(i, k, a) for i, some in enumerate(answers) for k, a in enumerate(some or [])]
+    if not kept:
+        return [], 0
+    got = reader.terms(reader(torch.tensor([[k, *codes[i]] for i, k, _ in kept]),
+                              torch.tensor([a for _, _, a in kept])))
+    some = [i for i, a in enumerate(answers) if a and a[0][2]]
+    if want is None:
+        want = F.facts_of([inputs[i] for i in some], [answers[i] for i in some], options, rules)
+    want = dict(zip(some, want))
+    wrong = []
+    for (i, k, _), facts in zip(kept, got):
+        theirs = want[i][k] if i in want else []
+        if sorted(facts, key=repr) != sorted(theirs, key=repr):
+            wrong.append(f"{inputs[i]}, K = {k}: got {facts}, want {theirs}")
+    if sum(map(len, want.values())) != sum(len(answers[i]) for i in some):
+        wrong.append("a parse is missing")
+    return wrong, sum(len(answers[i]) for i in some)
+
+
+def compared(export, inputs, options):
+    """Whole results against SWI's, and the facts read as columns."""
     chart = G.GrammarChart(export)
-    answers = chart.parse_all(G.encode(inputs, options))
-    return G.compare(inputs, answers, options)
+    codes = G.encode(inputs, options)
+    answers = chart.parse_all(codes)
+    out = G.compare(inputs, answers, options)
+    out["facts_read"] = 0
+    if torch is not None:
+        from wam_circuit_py.grammar_facts import FactReader
+
+        wrong, out["facts_read"] = wrong_facts(chart, FactReader(export, options), inputs, codes,
+                                               answers, options)
+        out["wrong"] = out["wrong"] + wrong
+    return out
+
+
+def check_part(job):
+    return compared(*job)
 
 
 def notices(job):
@@ -307,6 +346,7 @@ class GrammarChartTests(unittest.TestCase):
         for p in parts:
             for name, count in p["statuses"].items():
                 seen[name] = seen.get(name, 0) + count
+        self.facts_read = sum(p["facts_read"] for p in parts)
         return seen
 
     # -- the same answers ------------------------------------------------
@@ -316,8 +356,7 @@ class GrammarChartTests(unittest.TestCase):
 
         def run(group):
             options, inputs = group
-            chart = G.GrammarChart(options=options)
-            return G.compare(inputs, chart.parse_all(G.encode(inputs, options)), options)
+            return compared(G.lower(options), inputs, options)
 
         with cf.ThreadPoolExecutor(4) as pool:
             for (options, inputs), got in zip(groups, pool.map(run, groups)):
@@ -331,6 +370,7 @@ class GrammarChartTests(unittest.TestCase):
         seen = self.hold_set("brute force")
         self.assertEqual(sum(seen.values()), 42214)
         self.assertEqual(len([s for s in seen if s.startswith("unsupported")]), 11)
+        self.assertEqual(self.facts_read, 0 if torch is None else 2266)
 
     def test_every_shape_and_spliced_sentences(self):
         self.hold_set("shapes and splices")
@@ -466,6 +506,152 @@ class GrammarChartTests(unittest.TestCase):
         only = self.export["words"][int(encoder.order[0])]
         got = encoder(["zebra", only[0], "Zebra crossing"])[:, 2:4].tolist()
         self.assertEqual(got, [[2, 1], [only[1], 1], [2, 2]])
+
+    # -- who did what, from the numbers ----------------------------------
+    def read(self, texts, options="[]", **kw):
+        from wam_circuit_py.grammar_facts import FactReader
+
+        export = G.lower(options, **kw)
+        chart, reader = G.GrammarChart(export), FactReader(export, options, **kw)
+        codes = G.encode([G.quoted(t) for t in texts], options)
+        return (reader, *reader.every_parse(chart, torch.tensor(chart.rows(codes)[1])))
+
+    @unittest.skipIf(torch is None, "needs torch")
+    def test_two_parses_are_never_mixed(self):
+        """A giant saw something, or a saw cut something. "Giant" is an agent
+        and "cut" an event, but no parse says that the giant cut."""
+        reader, answers, f = self.read(["the giant saw cut wood", "the giant cut the wood",
+                                        "wood the cut", "the dog was chased by the cat"])
+        self.assertEqual((f.sentence.tolist(), f.k.tolist()), ([0, 0, 1, 3], [0, 1, 0, 0]))
+        self.assertEqual((f.trees.tolist(), f.status.tolist()), ([2, 2, 1, 1], [0] * 4))
+        self.assertEqual(answers[:, 2].tolist(), [2, 1, 0, 1])
+        agent = f.role_entity(reader.roles.index("agent"))
+
+        def said(who, what):
+            both = (agent == reader.lemma(who)) & (f.event == reader.lemma(what))
+            return torch.bincount(f.sentence[both.any(1)], minlength=4).tolist()
+
+        self.assertEqual(said("giant", "see"), [1, 0, 0, 0])
+        self.assertEqual(said("saw", "cut"), [1, 0, 0, 0])
+        self.assertEqual(said("giant", "cut"), [0, 1, 0, 0])
+        self.assertEqual(said("cat", "chase"), [0, 0, 0, 1])           # x2, in the passive
+        self.assertEqual(said("dog", "chase"), [0] * 4)
+        self.assertEqual(said("nobody", "chase"), [0] * 4)
+
+    @unittest.skipIf(torch is None, "needs torch")
+    def test_what_the_facts_cannot_say_stays_beside_them(self):
+        reader, _, f = self.read(["the cat went to cut wood", "the cat went to the store to buy some smokes"])
+        kinds = {code: name for name, code in self.export["statuses"]}
+        self.assertEqual([kinds[s] for s in f.status.tolist()], ["unsupported", "complete"])
+        self.assertEqual([[reader.modes[m] for m in e] for e in f.event_mode.tolist()],
+                         [["asserted", ""], ["asserted", "intended"]])
+        self.assertEqual(f.purpose.tolist(), [[0, 0], [0, 1]])
+
+    @unittest.skipIf(torch is None, "needs torch")
+    def test_facts_where_there_is_no_parse(self):
+        from wam_circuit_py.grammar_facts import FactReader
+
+        reader, answers, f = self.read(["cat the", "", "zebra"])
+        self.assertEqual((len(answers), len(f), reader.terms(f)), (3, 0, []))
+        rows = np.repeat(self.chart.rows(G.encode([G.quoted("the cat chased the dog")]))[1], 3, 0)
+        rows[:, 0] = [1, -1, 63]                                       # it has parse 0 only
+        out = self.chart.run_cpu(rows)[0]
+        self.assertEqual(reader.terms(reader(torch.tensor(rows), torch.tensor(out))), [[]] * 3)
+        with self.assertRaises(ValueError):
+            FactReader(G.lower("[parse(false)]"))
+
+    @unittest.skipIf(torch is None, "needs torch")
+    def test_words_that_look_like_json(self):
+        options = "[extra_words([lex(null, noun(null, plural, count)), " \
+                  "lex(true, adjective('')), lex(none, determiner(definite))])]"
+        texts = [G.quoted("none true null chased null")]
+        got = compared(G.lower(options), texts, options)
+        self.assertEqual((got["wrong"], got["facts_read"]), ([], 1))
+        reader, _, f = self.read(["none true null chased null"], options)
+        self.assertEqual(f.entity.tolist(), [[reader.lemma("null")] * 2 + [0]])
+        self.assertIn(["np", "x1", 0, 3, 2, "none", "definite"], reader.terms(f)[0])
+
+    @unittest.skipIf(torch is None, "needs torch")
+    def test_facts_follow_the_rules(self):
+        """The passive with its agent first: x1 and x2 change places, and no
+        table is written by hand."""
+        from wam_circuit_py.grammar_facts import FactReader
+
+        rules = G.rules()
+        at = next(i for i, r in enumerate(rules) if r.startswith("sentence(passive"))
+        rules[at] = "sentence(passive(V, A, P)) --> function(by), np(A, _), np(P, N), " \
+                    "function(be_past(N)), verb(participle, transitive, V)."
+        text = "\n".join(rules)
+        export = G.lower(rules=text)
+        chart, reader = G.GrammarChart(export), FactReader(export, rules=text)
+        inputs = [G.quoted(s) for s in ("by the cat the old dog was chased", "the cat ran to the dog",
+                                        "the cat chased the dog")]
+        codes = G.encode(inputs)
+        answers = chart.parse_all(codes)
+        self.assertEqual([a[0][2] for a in answers][0], 1)
+        self.assertEqual(wrong_facts(chart, reader, inputs, codes, answers, rules=text)[0], [])
+        # Yesterday's tables don't fit this grammar.
+        self.assertTrue(wrong_facts(chart, FactReader(self.export), inputs, codes, answers, rules=text)[0])
+        # A tree that bounded_grammar.pl has no facts for.
+        rules[at] = "sentence(slept(V, A)) --> np(A, _), verb(past, motion, V)."
+        with self.assertRaisesRegex(Refused, "no_facts_for"):
+            FactReader(export, rules="\n".join(rules))
+
+    @unittest.skipIf(torch is None, "needs torch")
+    def test_every_entry_of_the_fact_tables_matters(self):
+        """Change any one entry, and some parse has the wrong facts."""
+        from wam_circuit_py import grammar_facts as F
+
+        shapes = [json.loads(s) for s in self.cases["shapes"]]
+        r = random.Random(2)
+        words = [w for w, _ in self.export["words"]]
+        pool = [" ".join(r.choice(words) if r.random() < 0.3 else w for w in s.split())
+                for s in shapes for _ in range(4)] + shapes[::7]
+        inputs = [G.quoted(s) for s in pool]
+        codes = G.encode(inputs)
+        out = self.chart.run_cpu(self.chart.rows(codes)[1])[0]
+        some = np.flatnonzero(out[:, 2])
+        inputs, codes = [inputs[i] for i in some], [codes[i] for i in some]
+        answers = self.chart.parse_all(codes)
+        want = F.facts_of(inputs, answers)
+        tables = G._swipl("facts_tables", {"options": "[]"})
+        self.assertEqual(wrong_facts(self.chart, F.FactReader(self.export, tables=tables), inputs,
+                                     codes, answers, want=want)[0], [])
+        used = {t % 4096 for some in answers for a in some for t in a[6:]} - {0}
+
+        def changes():
+            for p in range(len(tables["patterns"])):
+                for i in range(len(tables["patterns"][p]["places"])):
+                    yield (p, "places", i, 0), "noun"
+                    yield (p, "places", i, 0), "adjective"
+                    yield (p, "places", i, 1), "x1"
+                    yield (p, "places", i, 1), "x2"
+                yield (p, "events", 0), "intended"
+                for i in range(len(tables["patterns"][p]["roles"])):
+                    yield (p, "roles", i, 2), "x1"
+                    yield (p, "roles", i, 2), "x2"
+                    yield (p, "roles", i, 1), "agent"
+            for row in used:
+                yield ("row", row - 1, 1), "cat"
+                yield ("row", row - 1, 1), "dog"
+
+        tried = 0
+        for path, value in changes():
+            changed = copy.deepcopy(tables)
+            at = changed["rows"] if path[0] == "row" else changed["patterns"][path[0]]
+            for step in path[1:-1]:
+                at = at[step]
+            if at[path[-1]] in (value, None):
+                continue
+            at[path[-1]] = value
+            tried += 1
+            try:
+                wrong = wrong_facts(self.chart, F.FactReader(self.export, tables=changed), inputs,
+                                    codes, answers, want=want)[0]
+            except ValueError:
+                wrong = True
+            self.assertTrue(wrong, f"{path} = {value} goes unnoticed")
+        self.assertGreater(tried, 200)
 
     # -- the edges of a row ----------------------------------------------
     def some_rows(self, count=400):

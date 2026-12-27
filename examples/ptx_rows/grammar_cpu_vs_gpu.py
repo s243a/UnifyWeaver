@@ -25,7 +25,9 @@ the ordinary word table, their further parses and the odd rows of
 3. the text step gives ``grammar_chart_encode/3``'s rows on each device, and
    text to numeric answers gives the simulator's answers. A small mix of
    ASCII and other text is among it;
-4. a number that is no word is reported by its position on both sides.
+4. a number that is no word is reported by its position on both sides;
+5. who did what, read from the numbers as columns (``grammar_facts.py``): every
+   parse has G1's facts, and both devices give the same columns.
 
 Then times, medians of 7 rounds with the steps taking turns:
 
@@ -35,7 +37,13 @@ Then times, medians of 7 rounds with the steps taking turns:
   transfers;
 * **text to answers**: the same from a list of Python strings. It includes
   joining the texts and, on the GPU, the upload and the waits for the number
-  of words.
+  of words;
+* **text to facts**: from the strings to the columns of every parse in host
+  memory, for the usual mix, where 1 sentence in 25 has a parse, and for a
+  batch where all of them do. It includes the second launch for further
+  parses and the copies, and leaves out setup and Prolog terms.
+  **answers to facts** is the lookups alone, for one row per sentence (K = 0)
+  that is already on the device: not every parse.
 
 SWI's CPU time on this computer for the same texts is reported too: its own
 parse, ``encode`` and ``decode``. No step here builds a Prolog tree except
@@ -59,6 +67,7 @@ import shutil
 import subprocess
 import sys
 import time
+from dataclasses import fields
 from pathlib import Path
 
 import numpy as np
@@ -69,12 +78,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gpu_check_grammar as C  # noqa: E402  (also sets the paths below)
 from wam_circuit_py import grammar_chart as G  # noqa: E402
 from wam_circuit_py.c_rows import CRows  # noqa: E402
+from wam_circuit_py.grammar_facts import FactReader, Facts, facts_of  # noqa: E402
 from wam_circuit_py.grammar_text import TextEncoder  # noqa: E402
 from wam_circuit_py.ptx_batch_sim import simulate_rows  # noqa: E402
 from wam_circuit_py.ptx_codegen import ROW_OK  # noqa: E402
 
 MIXED = ["the cat ran", "the caf\u00e9 ran.", "cafe\u0301 cat", "the\u00a0cat\u2003chased the dog",
          "The CAT chased the dogs.", "\u0130 cat", "the dog\u2019s cat", "\u200dcat", "", "."]
+
+
+def columns(facts) -> list:
+    return [getattr(facts, c.name) for c in fields(facts)]
 
 
 def text_of(*command) -> str:
@@ -221,11 +235,48 @@ def main() -> int:
                   f"{name}: text to answers on the {where}")
     print(f"PASS 3 text to rows and to answers for {len(texts)} sentences", flush=True)
 
-    answers = full.parse_all(coded["rows"], on_cpu["counts and parse K"])
+    # Who did what. The second batch has a parse in every sentence.
+    options = C.KERNELS["counts and parse K"]
+    readings = T.many_readings(20000)[::args.every]
+    codes = G.encode([G.quoted(t) for t in readings], options)
+    found = full.parse_all(codes, on_cpu["counts and parse K"])
+    mine = full.parse_all(coded["rows"], on_cpu["counts and parse K"])
+    parsing = [(t, a) for t, a in [*zip(said, mine), *zip(readings, found)] if a[0][2]]
+    parsing = [parsing[i] for i in np.random.default_rng(8).permutation(len(parsing))]
+    parsing_texts = [t for t, _ in parsing]
+    on_c = lambda x: tuple(torch.from_numpy(np.asarray(a, np.int64))  # noqa: E731
+                           for a in on_cpu["counts and parse K"](x.numpy()))
+    readers = {where: FactReader(full.export, options, device=e.device) for where, e in encoders.items()}
+
+    def facts_in(where, sentences):
+        rows = encoders[where](sentences)
+        _, facts = readers[where].every_parse(full, rows, on_c if where == "CPU" else None)
+        return [c.cpu() for c in columns(facts)]
+
+    theirs = facts_of([G.quoted(t) for t in parsing_texts], [a for _, a in parsing], options)
+    theirs = [facts for some in theirs for facts in some]
+    for name, sentences in (("every sentence parses", parsing_texts), ("usual mix", said)):
+        first = facts_in("CPU", sentences)
+        if name == "every sentence parses":
+            got = readers["CPU"].terms(Facts(*first))
+            C.need(len(got) == len(theirs) and
+                   all(sorted(a, key=repr) == sorted(b, key=repr) for a, b in zip(got, theirs)),
+                   "a parse's facts differ from G1's")
+        if gpu:
+            for mine_, other in zip(first, facts_in("GPU", sentences)):
+                C.same(other, mine_, f"{name}: the columns on the GPU")
+    print(f"PASS 5 G1's facts for {len(theirs)} parses of {len(parsing)} sentences", flush=True)
+    swi_parsing = G.compare([G.quoted(t) for t in parsing_texts], [a for _, a in parsing], options)
+    C.need(not swi_parsing["wrong"], "whole results differ from SWI's")
+
+    answers = mine
     done = G.compare(texts, answers)
     C.need(not done["wrong"], f"whole results differ from SWI's: {done['wrong'][:1]}")
     swi.update(parse_s=done["swi_seconds"], decode_s=done["decode_seconds"],
-               sentences_that_parse=int((trees > 0).sum()))
+               sentences_that_parse=int((trees > 0).sum()),
+               batch_that_parses={"sentences": len(parsing), "parses": len(theirs),
+                                  "parse_s": swi_parsing["swi_seconds"],
+                                  "decode_s": swi_parsing["decode_seconds"]})
     print("SWI on this computer, CPU seconds: " + ", ".join(f"{k} {v:.2f}" for k, v in swi.items()
                                                         if k.endswith("_s")))
     report = {"commit": text_of("git", "rev-parse", "HEAD"),
@@ -272,6 +323,17 @@ def main() -> int:
         cell["text alone"] = C.median_of(
             {f"text to rows: {where}": (C.host_ms, lambda e=e: e(some)) for where, e in encoders.items()},
             dev, C.ROUNDS, 0.5)
+        for name, sentences in (("usual mix", said), ("every sentence parses", parsing_texts)):
+            batch = (sentences * (n // len(sentences) + 1))[:n]
+            steps = {}
+            for where, reader in readers.items():
+                x = encoders[where](batch)
+                numbers = (on_c if where == "CPU" else full.op)(x)[0]
+                steps[f"text to facts: {where}"] = (C.host_ms, lambda w=where: facts_in(w, batch))
+                steps[f"answers to facts: {where}"] = (
+                    C.device_ms if where == "GPU" else C.host_ms,
+                    lambda r=reader, x=x, a=numbers: r(x, a))
+            cell[name] = C.median_of(steps, dev, C.ROUNDS, 0.5)
         print(f"{n} sentences (median ms)")
         for group, took in cell.items():
             for step, t in took.items():

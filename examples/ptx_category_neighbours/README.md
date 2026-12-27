@@ -46,6 +46,9 @@ parent's size; `near3/8` gives only the code, and `closest/3` or `near/4` the si
 
 `near3/8` is an approximation. It looks under one parent, not under all.
 
+[DESCENDANTS.md](DESCENDANTS.md) tries another meaning of "closest", the parent
+with the fewest categories anywhere below it. It is opt-in and changes nothing here.
+
 ## The data
 
 Public category links that were already in the repo, `data/benchmark/wide_enwiki`

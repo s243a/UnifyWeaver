@@ -897,7 +897,7 @@ extract_segment_body([Line|Rest], PC, Body, Next, NPC) :-
         extract_segment_body(Rest, PC1, RestBody, Next, NPC)
     ).
 
-generate_all_segments(Segments, Labels, Suffix, SegCodes) :-
+generate_all_segments(Segments0, Labels, Suffix, SegCodes) :-
     % Build a list of per-segment code-lists and flatten with append/2
     % at the end. The previous recursive append(ThisSegCodes,
     % RestCodes, _) was O(N²) over segment count — noticeable on
@@ -907,6 +907,7 @@ generate_all_segments(Segments, Labels, Suffix, SegCodes) :-
     % emit `clause_X_impl` names while the surface `clause_X` slot is
     % taken by the super-wrapper. For the default Suffix="" path every
     % emitted byte is byte-for-byte identical to the pre-wiring output.
+    note_cuts_ahead(Segments0, Labels, Segments),
     maplist(segment_layout(Suffix, Segments), Segments, Layouts0),
     link_aggregates(Layouts0, Layouts),
     maplist(generate_one_segment(Labels, Suffix), Layouts, SegCodesNested),
@@ -914,6 +915,115 @@ generate_all_segments(Segments, Labels, Suffix, SegCodes) :-
 
 generate_one_segment(Labels, Suffix, layout(FuncName, HeadType, Prefix, SubSegs), ThisSegCodes) :-
     emit_sub_segments(SubSegs, FuncName, HeadType, Prefix, Labels, Suffix, ThisSegCodes).
+
+%% note_cuts_ahead(+Segments0, +Labels, -Segments)
+%  In a predicate with a `!`, put cut_ahead(true) before each call from which
+%  a `!` of the same clause can still be reached, and cut_ahead(false) before
+%  the others. The runtime keeps it in the clause's env frame. While one is
+%  ahead, the callee must leave its alternatives where that `!` can drop them,
+%  so the parallel wrapper runs its clauses in order.
+%
+%  A call without a frame of its clause would write the note in a caller's.
+%  That is an error here. A goal that is only known at run time needs nothing
+%  more: call/N, catch/3 and (^)/2 are `call` instructions too.
+%
+%  A predicate without a `!` stays as it is: its env frames have no mark.
+note_cuts_ahead(Segments0, Labels, Segments) :-
+    findall(PC-Instr, ( member(_-Instrs, Segments0), member(PC-Instr, Instrs) ), Code),
+    (   memberchk(_-builtin_call("!/0", _), Code)
+    ->  list_to_assoc(Code, CodeAt),
+        findall(Name-PC, ( member(Label-PC, Labels), atom_string(Label, Name) ), Targets),
+        Code = [Entry-_ | _],
+        calls_have_frames([Entry-no_frame], [], CodeAt, Targets),
+        maplist(note_segment_cuts(CodeAt, Targets), Segments0, Segments)
+    ;   Segments = Segments0
+    ).
+
+note_segment_cuts(CodeAt, Targets, Name-Instrs0, Name-Instrs) :-
+    foldl([PC-Instr, Out, Rest]>>(
+              (   Instr = call(_, _)
+              ->  ( cut_is_ahead(PC, CodeAt, Targets) -> Ahead = true ; Ahead = false ),
+                  Out = [PC-cut_ahead(Ahead), PC-Instr | Rest]
+              ;   Out = [PC-Instr | Rest]
+              )),
+          Instrs0, Instrs, []).
+
+%% calls_have_frames(+Todo, +Seen, +CodeAt, +Targets)
+%  Follow every way through the predicate, with whether the frame of the clause
+%  is there. Backtracking into a label restores what there was at its
+%  try_me_else.
+calls_have_frames([], _, _, _).
+calls_have_frames([At | Todo], Seen, CodeAt, Targets) :-
+    (   At = PC-Frame0,
+        \+ memberchk(At, Seen),
+        get_assoc(PC, CodeAt, Instr)
+    ->  (   Instr = call(P, _), Frame0 == no_frame
+        ->  throw(error(wam_elixir_call_without_frame(P), calls_have_frames/4))
+        ;   Instr == allocate -> Frame = frame
+        ;   Instr == deallocate -> Frame = no_frame
+        ;   Frame = Frame0
+        ),
+        findall(To-Frame, flows_to(Instr, PC, Targets, To), More),
+        append(More, Todo, Todo1),
+        calls_have_frames(Todo1, [At | Seen], CodeAt, Targets)
+    ;   calls_have_frames(Todo, Seen, CodeAt, Targets)
+    ).
+
+flows_to(Instr, _, Targets, To) :-
+    ( Instr = jump(L) ; Instr = try_me_else(L) ; Instr = retry_me_else(L) ),
+    atom_string(L, Name),
+    memberchk(Name-To, Targets).
+% An indexing instruction names labels as `key:label`, and the one for lists as
+% a token of its own.
+flows_to(Instr, _, Targets, To) :-
+    is_switch_instr_pc(_-Instr),
+    arg(1, Instr, Tokens),
+    member(Token, Tokens),
+    ( split_last_colon(Token, _, L) ; L = Token ),
+    atom_string(L, Name),
+    memberchk(Name-To, Targets).
+flows_to(Instr, PC, _, To) :-
+    \+ memberchk(Instr, [proceed, execute(_), fail, halt, jump(_)]),
+    To is PC + 1.
+
+%% cut_is_ahead(+PC, +CodeAt, +Targets) is semidet.
+%  A `!` can run after the call at PC and drop what the call has left. The way
+%  there may backtrack into an else-arm or the right arm of a disjunction. It
+%  ends where the clause ends and at the end of a findall/3 goal that the call
+%  is in. A findall/3 after the call keeps a `!` in its goal to itself.
+cut_is_ahead(PC, CodeAt, Targets) :-
+    Next is PC + 1,
+    cut_is_ahead_([Next], [], CodeAt, Targets).
+
+cut_is_ahead_([PC | PCs], Seen, CodeAt, Targets) :-
+    (   \+ memberchk(PC, Seen),
+        get_assoc(PC, CodeAt, Instr)
+    ->  (   Instr = builtin_call("!/0", _)
+        ->  true
+        ;   findall(To, goes_on_at(Instr, PC, CodeAt, Targets, To), More),
+            append(More, PCs, Todo),
+            cut_is_ahead_(Todo, [PC | Seen], CodeAt, Targets)
+        )
+    ;   cut_is_ahead_(PCs, Seen, CodeAt, Targets)
+    ).
+
+goes_on_at(Instr, PC, CodeAt, Targets, To) :-
+    (   aggregate_boundary(Instr)
+    ->  Instr \= end_aggregate(_),
+        after_aggregate(PC, 0, CodeAt, To)
+    ;   flows_to(Instr, PC, Targets, To)
+    ).
+
+after_aggregate(PC, Depth0, CodeAt, To) :-
+    get_assoc(PC, CodeAt, Instr),
+    (   Instr = end_aggregate(_) -> Depth is Depth0 - 1
+    ;   aggregate_boundary(Instr) -> Depth is Depth0 + 1
+    ;   Depth = Depth0
+    ),
+    Next is PC + 1,
+    (   Depth =:= 0 -> To = Next
+    ;   after_aggregate(Next, Depth, CodeAt, To)
+    ).
 
 %% link_aggregates(+Layouts0, -Layouts)
 %  Name, at each `begin_aggregate`, the function that runs after the matching
@@ -1506,6 +1616,10 @@ lower_instr_list([PC-Instr|Rest], Labels, FuncName, Suffix, [Expr|Exprs]) :-
 %   - checks `aggregate_frame_on_top?/1` — a branch returns when it
 %     backtracks into the aggregate frame, so no other choice point may
 %     come first; if one does, falls back to sequential;
+%   - checks `cut_ahead?/1` — a `!` that a caller has still to run, before
+%     the aggregate has its solution, drops the later clauses, which a
+%     branch cannot do for the others; if there is one, falls back to
+%     sequential;
 %   - checks `parallel_depth > 0` — nested forks suppressed, fall back;
 %   - otherwise pins the cut barrier, increments parallel_depth, fans
 %     out via `Task.async_stream` with a per-branch try/catch so CPS
@@ -1717,6 +1831,11 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
       not WamRuntime.aggregate_frame_on_top?(state) ->
         ~w(state)
 
+      # A `!` of a caller drops the alternatives of this call. A branch
+      # cannot drop those that the other branches run.
+      WamRuntime.cut_ahead?(state) ->
+        ~w(state)
+
       Map.get(state, :parallel_depth, 0) > 0 ->
         ~w(state)
 
@@ -1803,7 +1922,7 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
         throw({:fail, merged})
     end
   end',
-    [EntryFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, BranchListInner]).
+    [EntryFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, BranchListInner]).
 
 %% emit_par_tier2_wrapper_with_probe(+EntryFunc, +EntryImplFunc,
 %%   +BranchImplFuncs, +PredKey, +ThresholdUs, -Code)
@@ -1835,6 +1954,11 @@ emit_par_tier2_wrapper_with_probe(EntryFunc, EntryImplFunc, BranchImplFuncs,
       # A choice point above the aggregate frame, such as the one of a
       # condition or of an earlier goal, belongs to none of the branches.
       not WamRuntime.aggregate_frame_on_top?(state) ->
+        ~w(state)
+
+      # A `!` of a caller drops the alternatives of this call. A branch
+      # cannot drop those that the other branches run.
+      WamRuntime.cut_ahead?(state) ->
         ~w(state)
 
       Map.get(state, :parallel_depth, 0) > 0 ->
@@ -1893,7 +2017,7 @@ emit_par_tier2_wrapper_with_probe(EntryFunc, EntryImplFunc, BranchImplFuncs,
         end
     end
   end',
-    [EntryFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, PredKey,
+    [EntryFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, PredKey,
      EntryImplFunc, EntryImplFunc, PredKey, ThresholdUs, BranchListInner]).
 
 % ============================================================================
@@ -2095,6 +2219,11 @@ wam_elixir_lower_instr(cut_to_guard(L), _PC, _Labels, _FuncName, _Suffix, Code) 
     format(string(Code), '    state = WamRuntime.cut_to_guard(state, {__MODULE__, "~w"}, false)', [L]).
 wam_elixir_lower_instr(cut_above_guard(L), _PC, _Labels, _FuncName, _Suffix, Code) :-
     format(string(Code), '    state = WamRuntime.cut_to_guard(state, {__MODULE__, "~w"}, true)', [L]).
+
+% cut_ahead Bool — see note_cuts_ahead/3. No WAM instruction: the emitter puts
+% it before the calls of a predicate with a `!`.
+wam_elixir_lower_instr(cut_ahead(Ahead), _PC, _Labels, _FuncName, _Suffix, Code) :-
+    format(string(Code), '    state = WamRuntime.note_cut_ahead(state, ~w)', [Ahead]).
 
 % jump L — unconditional transfer to label L's segment. Ends a then-branch
 % (jump to the continuation) and is also injected as the else branch's

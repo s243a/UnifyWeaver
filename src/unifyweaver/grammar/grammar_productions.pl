@@ -43,6 +43,7 @@
     shown_parts_agree/3,        % shown_parts_agree(+NT, ?Goal, ?Head)
     word_group/3,               % word_group(+How, +Class, -Group)
     simple_ref/2,               % simple_ref(+Ref, +Universe)
+    call_test/1,                % call_test(?Test)
     refuse/1
 ]).
 

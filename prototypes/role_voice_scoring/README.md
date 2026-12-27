@@ -62,7 +62,7 @@ The cosine of the two sentence vectors (MiniLM) is reported apart. It has no dir
 - No arm sees the extra fact that 9 pairs come with ("There are two dogs"). The main comparison is given with and without them.
 - **Main comparison:** spaCy roles against words, as directions fixed and broken out of 244.
 - **Mechanism check:** passes if spaCy roles gets at least 30 of the 36 swapped-role directions and at least 22 of the 24 voice directions. Both are needed: "always open" gets all 36 and none of the 24.
-- `inputs.json` pins the pairs, the code, the models and the package versions. Scoring stops if any of them differs, and it won't overwrite an earlier run.
+- `inputs.json` holds the digests of the pairs, code, models and package versions used in the run.
 - One run, and no new pass mark after it. If a bug turns up later, both results are kept.
 
 dot checked this plan before the run and asked for the pins, the safe weight file and the extra counts.
@@ -77,9 +77,11 @@ Written before the run. The word rule should get every swapped pair wrong, since
 pip install spacy==3.8.21 numpy==2.5.5 onnxruntime==1.32.0 tokenizers==0.23.3 torch==2.16.0 transformers==5.27.1 safetensors==0.8.0
 python3 -m spacy download en_core_web_sm   # 3.8.0
 python3 test_arms.py                       # sentences and verbs that are not in the pairs
-python3 score.py check MINILM MNLI         # inputs and counts, no answers
-python3 score.py run MINILM MNLI           # refused while run/ exists
+python3 score.py check MINILM MNLI         # still the same pairs, roles, models and versions?
+python3 score.py repeat MINILM MNLI        # does every arm still give the same answers?
 ```
+
+`run/` was written once, at commit `c0d596c9f`, and these commands only read it. Code can change afterwards. `check` names the files that did, and `repeat` shows whether an answer changed. Both stop if the record itself was edited, going by the digests in `run/receipt.json`. The parser changed soon after the run (#4633), with the same roles for every sentence here and the same 254 answers.
 
 `MINILM` is the folder from the [G2 test](../sentence_structure_test/README.md). `MNLI` holds `config.json` (`roberta-large-mnli-config.json`), `vocab.json` and `merges.txt` (`roberta-large-*`) from `https://s3.amazonaws.com/models.huggingface.co/bert/`, and `model.safetensors`.
 

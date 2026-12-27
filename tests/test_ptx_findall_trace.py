@@ -234,13 +234,17 @@ class ReferenceTest(unittest.TestCase):
             got = lw.children()
             for x in range(1, 61):
                 self.assertEqual(got.get(new[x], []), [new[y] for y in kids.get(x, [])])
+                for role in ("sum", "scan"):             # the made-up distances don't change
+                    self.assertEqual(T.Reference(lw, "kids", 4, 0).want(role, new[x]),
+                                     T.Reference(w, "kids", 4, 0).want(role, x))
         with self.assertRaises(ValueError):
             B.representatives(w, 7, 0)
 
     @unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH and not CUDA, "a dry run on CPU torch")
     def test_batch_split_dry_run(self):
         argv = ["run", "--workload", "powerlaw:40", "--rows", "40", "--sweep", "8,40", "--split", "16",
-                "--keys", "10", "--warmups", "0", "--trials", "2", "--repeats", "1", "--kernels", "count,findall"]
+                "--keys", "10", "--warmups", "0", "--trials", "2", "--repeats", "1", "--kernels",
+                "count,findall,count@1"]
 
         def report(path):
             text = io.StringIO()
@@ -265,6 +269,7 @@ class ReferenceTest(unittest.TestCase):
             code, text = report(out)
             self.assertEqual(code, 0, text)
             self.assertIn("| split:16 | 40 | 3 |", text)
+            self.assertIn("over the same PTX at level 1**\n\n| condition | count |", text)
             lines = out.read_text().splitlines()
             recs = [json.loads(line) for line in lines]
             self.assertEqual(recs[1]["launches"], {"one:8": 1, "one:40": 1, "split:16": 3, "sorted": 1,
@@ -301,13 +306,37 @@ class ReferenceTest(unittest.TestCase):
                 b.tables["compact:10"] = b.tables["base"]
                 self.assertGreater(b.op_wrong("compact:10"), 0, name)
 
+    @unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH and not CUDA, "a dry run on CPU torch")
+    def test_batch_split_distances(self):
+        """The sum and the filtered count: one kernel for every layout, right
+        in each, with the answers of the graph before it was renumbered."""
+        args = argparse.Namespace(workload="powerlaw:40", histogram=None, M=4, rows=40, seed=0, warmups=0,
+                                  trials=2, kernels="sum,scan,scan@1", sweep=[40], split=[16], keys=[10])
+        with tempfile.TemporaryDirectory() as d:
+            job = B.build_job(args, Path(d))
+            self.assertEqual({n: k["level"] for n, k in job["kernels"].items()},
+                             {"sum": None, "scan": None, "scan@1": 1})
+            for name in ("sum", "scan"):
+                b = B.Bench(job, Path(d), name, True)
+                got = {}
+                for cond in job["conditions"]:
+                    self.assertEqual((b.wrong(cond), b.op_wrong(cond)), (0, 0), (name, cond))
+                    got[cond] = [p[1].tolist() for p in b.parts[cond]]
+                self.assertEqual(got["compact:10"], got["spread:10"])
+                self.assertEqual(list(job["paired"][name]), ["10"])
+                self.assertGreater(len({v[0] for part in got["compact:10"] for v in part}), 1)
+            job["roles"]["sum"]["want"]["spread:10"] = job["roles"]["scan"]["want"]["spread:10"]
+            with self.assertRaises(SystemExit):
+                B.paired(job, Path(d), ["sum", "scan"], [10])
+
     def test_batch_split_counters(self):
         """Per-row counts from an ncu log, in launch order and not file order."""
-        cols = ["ID", "Kernel Name", *B.METRICS, "launch__registers"]
-        rows = [["", "", "ns"] + ["", "", "", "", "byte", "byte", ""],
-                ["2", "k", "2,000,000", "800", "600", "200", "8", "6400", "0", "56"],
-                ["0", "k", "1", "1", "1", "1", "1", "1", "1", "56"],
-                ["1", "k", "1000000", "400", "390", "10", "4", "320", "0", "56"]]
+        cols = ["ID", "Kernel Name", *B.METRICS, "launch__registers",
+                *(f"{B.STALL}{k}_per_issue_active.ratio" for k in ("wait", "lg_throttle"))]
+        rows = [["", "", "ns"] + ["", "", "", "", "byte", "byte", "", "", ""],
+                ["2", "k", "2,000,000", "800", "600", "200", "8", "6400", "0", "56", "1.5", "1,600"],
+                ["0", "k", "1", "1", "1", "1", "1", "1", "1", "56", "1", "1"],
+                ["1", "k", "1000000", "400", "390", "10", "4", "320", "0", "56", "0.8", "80"]]
         meta = {"kernels": ["count"], "order": ["one:4", "one:4", "one:8"],
                 "conditions": {"one:4": {"rows": 4}, "one:8": {"rows": 8}}}
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as text:
@@ -322,6 +351,7 @@ class ReferenceTest(unittest.TestCase):
             self.assertEqual(B.report_counters(d), 1)
         self.assertIn("unsupported or missing: dram__bytes_read.sum", text.getvalue())
         self.assertIn("| count | one:4 | 1.000 | 100.0 | 2.5 | 1.0 | 80.0 | 0.0 |", text.getvalue())
+        self.assertIn("| count | one:8 | lg_throttle 1600.0, wait 1.5 |", text.getvalue())
         self.assertIn("| count | one:8 | 2.000 | 100.0 | 25.0 | 1.0 | 800.0 | 0.0 |", text.getvalue())
 
 
