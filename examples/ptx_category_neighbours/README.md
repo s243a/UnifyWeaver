@@ -164,8 +164,10 @@ so it is paid again when they change.
 
 **Two things not explained.** `closest_agg/3` takes 12.8 ms on the Simple English
 links against 1.6 on the English ones, eight times as long for three times
-the ops. #4635 looks into two aggregates that are slow in large batches at the
-default compile setting; whether this is the same was not tested. And `near3/8`
+the ops. It is also the only one here that takes clearly longer than the same rows
+would in launches of 16,384, about 7.0 ms by its time at that size. #4635 found
+that slowdown in two other aggregates, where `rows_per_launch` avoids it
+(#4661); whether it would here was not tested. And `near3/8`
 at 1,024 rows takes either under 1 ms or about 2.7 from one launch to the next,
 more than its steady 1.8 at 16,384.
 
