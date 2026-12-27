@@ -15,6 +15,7 @@ swipl -q -g run_tests -t halt tests/test_bounded_grammar.pl
 | `indexed_grammar.pl` | Translates the same rules to clauses over row numbers |
 | `grammar_productions.pl` | Step G3: splits the rules into a finite set of cases |
 | `grammar_chart.pl` | Step G3: draws up the kernel's chart from those cases, encodes sentences and decodes answers |
+| `grammar_facts.pl` | Writes the lookup tables that turn the kernel's numbers into [who did what](#who-did-what-without-a-tree) |
 | [`tests/fixtures/bounded_grammar_fixtures.pl`](../../../tests/fixtures/bounded_grammar_fixtures.pl) | 102 sentences with hand-written answers |
 | [`tests/fixtures/role_voice_pairs.pl`](../../../tests/fixtures/role_voice_pairs.pl) | 127 made-up sentence pairs with answers, for a later comparison step. The parser doesn't use them |
 
@@ -133,7 +134,8 @@ print(G.show(texts, answers)[0])                             # result(complete, 
 |---|---|
 | Splitting text and looking up words | `encode`, SWI-Prolog on the host, or `grammar_text.TextEncoder`, PyTorch on any device |
 | Status, position, both counts, whether a refused construction fits, and parse number K | The kernel |
-| Building the tree and its facts from the numbers, `decode` | SWI-Prolog on the host |
+| Entities, events and roles of each parse, as columns of numbers | `grammar_facts.FactReader`, PyTorch on any device |
+| Building the Prolog tree and its facts from the numbers, `decode` | SWI-Prolog on the host, for the few sentences where someone wants to see one |
 
 **A row** is `K, length, word 1 .. word 16`. **An answer** is `status, position, trees, derivations, refused`, then `pattern, tag 1 .. tag 16` for parse K. A tag is `4096 × place + row of the word table`, so it says which adjective, noun or verb of the tree a word fills and with which dictionary form.
 
@@ -232,12 +234,33 @@ The first column is a separate run of the old code on the same kind of cloud cor
 
 - **What was slow:** `read_input/2` split each text twice and then checked its own tokens in quadratic time, and `decode` worked out the same places in the tree again for every phrase of every tree. The first of these slowed `parse_sentence/3` too.
 - **Text can now go to the GPU.** `grammar_text.TextEncoder` takes the batch as one array of bytes and splits, lower-cases and looks up all of it in a fixed number of PyTorch steps. It gives `encode`'s rows on all of these sentences and on thousands of odd texts. A text that isn't ASCII still goes through Prolog. On the PC, 262,144 sentences take 61 ms on the GPU and 319 ms on the CPU, with the joining of the texts and the upload included. The card gave the same rows and answers, a few texts beyond ASCII among them.
-- **Trees are still slow.** `encode` and `decode` now add up to less than SWI's parse on this mix, but only because most of it needs no tree, and no run from text to trees has been timed as a whole. Of these sentences 2,894 (4%) have at least one tree: 2,763 are `complete`, and 131 are `unsupported` because a refused construction fits them too. For the complete ones, `decode` takes about 0.4 to 0.5 ms each, against 0.25 ms for `parse_sentence/3` from the text, on a cloud core. So the kernel pays off when its numbers are the answer, or when only a few trees are wanted. The tags already hold the whole tree, and reading entities and roles straight from them as numbers is the next step to try.
+- **Trees are still slow.** `encode` and `decode` now add up to less than SWI's parse on this mix, but only because most of it needs no tree, and no run from text to trees has been timed as a whole. Of these sentences 2,894 (4%) have at least one tree: 2,763 are `complete`, and 131 are `unsupported` because a refused construction fits them too. For the complete ones, `decode` takes about 0.4 to 0.5 ms each, against 0.25 ms for `parse_sentence/3` from the text, on a cloud core. So the kernel pays off when its numbers are the answer, or when only a few trees are wanted. The tags already hold the whole tree, so [the facts can be read without building it](#who-did-what-without-a-tree).
 
 ```python
 from wam_circuit_py.grammar_text import TextEncoder
 rows = TextEncoder(chart.export, device="cuda:0")(["The giant saw cut wood."])
 numbers, bad, status = chart.op(rows)                        # text to numbers, all on the card
 ```
+
+### Who did what, without a tree
+
+`grammar_facts.FactReader` gives the entities, events and roles of every parse as columns of numbers, on the device where the kernel's answers are. A tag already says a word's place in the tree and its dictionary form, so this is one lookup per word and builds no tree.
+
+```python
+from wam_circuit_py.grammar_facts import FactReader
+reader = FactReader(chart.export, device="cuda:0")
+answers, facts = reader.every_parse(chart, rows)             # one row of facts per parse
+agent = facts.role_entity(reader.roles.index("agent"))       # [parse, event]
+giant_cut = (agent == reader.lemma("giant")) & (facts.event == reader.lemma("cut"))
+facts.sentence[giant_cut.any(1)]                             # empty for "The giant saw cut wood."
+```
+
+- **One row is one parse, and parses are never added up.** In *the giant saw cut wood*, *giant* is an agent in one parse and *cut* an event in the other. No row has both, so the question above finds nothing. `sentence` and `k` name the parse. `k` is the kernel's number for it, not G1's `h1`, `h2`.
+- **What a row can't say is kept beside it:** the sentence's `status` and its number of `trees`, and for each event whether it is asserted or only intended. Only a `complete` sentence shows all its parses. Never read an `unsupported` one, or a missing row, as "it didn't happen".
+- **It has all of G1's facts:** entities with their spans and determiners, modifiers, events, roles, purposes and units. `reader.terms(facts)` writes them out for people.
+- **No role is written by hand.** `grammar_facts.pl` builds one tree of every shape that the rules allow, asks `bounded_grammar.pl` for its facts, and reads the tables off those. Then it repeats the lookup on every shape and must get every fact back, or it refuses the grammar. A changed rule changes the tables.
+
+**What the tests compare:** all the facts of all 12,787 parses of the test sentences above. For each K the reference rebuilds tree K and takes G1's facts for it, and all of a sentence's facts together must be what `parse_sentence/3` gives. Any one of 200-odd changes to the tables is noticed.
+
 
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.
