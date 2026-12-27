@@ -199,8 +199,8 @@ user:ca_shape(ca_late_meta).
 user:ca_late_meta(X, L) :- user:ca_p(X), findall(Y, user:ca_late6(X, Y), L).
 user:ca_late6(X, Y) :- call(ca_p(Y)), Y >= X, !.
 
-% How often a predicate forks on Elixir, next to its answers: a call with a cut
-% ahead must not, and a cut that does not concern the call must not stop it.
+% How often a predicate forks on Haskell and Elixir, next to its answers: a call
+% with a cut ahead must not, and a cut that does not concern the call must not stop it.
 % ca_forks(Name, Forks): Name/2 is queried once, with both arguments unbound.
 % The answers have to be the same list, with a fork and without.
 :- discontiguous user:ca_forks/2.
@@ -223,6 +223,11 @@ user:fk_helper1(Y) :- user:ca_tail2(X), !, user:ca_q(Z, Y), Z > X.
 user:ca_forks(fk_owner, 0).
 user:fk_owner(0, L) :- findall(Y, user:fk_owner1(Y), L).
 user:fk_owner1(Y) :- user:fk_passed1(Y), !.
+% A condition after the call, whose own goal leaves alternatives. Its commit is
+% no cut of the clause and drops only those.
+user:ca_forks(fk_local, 1).
+user:fk_local(0, L) :- findall(Y, user:fk_local1(Y), L).
+user:fk_local1(Y) :- user:ca_p(X), ( user:ca_q(Z, Y0), Z >= X -> Y = Y0 ; Y = none ).
 % A nested findall/3: a cut in the inner goal and one behind the outer. The
 % outer goal forks. The inner call has the cut ahead.
 user:ca_forks(fk_inner, 1).
@@ -251,6 +256,19 @@ user:fk_catch1(Y) :- user:fk_goal(Y, G), catch(G, _, true), Y > 1, !.
 user:ca_forks(fk_exists, 0).
 user:fk_exists(0, L) :- findall(Y, user:fk_exists1(Y), L).
 user:fk_exists1(Y) :- user:fk_goal(Y, G), _^G, Y > 1, !.
+% catch/3 on the way to the aggregate: Haskell runs its goal on its own, so a
+% branch of a call in there would not get to the aggregate. The call of ca_p/1
+% after it can fork, unless the catch/3 goal has an alternative left.
+user:ca_forks(fk_caught, 1).
+user:fk_caught(0, L) :- findall(Y, user:fk_caught1(Y), L).
+user:fk_caught1(Y) :- catch(fk_third, _, true), user:ca_p(Y).
+user:fk_third :- user:ca_p(X), X > 2.
+user:ca_forks(fk_caught_left, 0).
+user:fk_caught_left(0, L) :- findall(Y, user:fk_caught2(Y), L).
+user:fk_caught2(Y) :- catch(fk_second_only, _, true), user:ca_p(Y).
+user:fk_second_only :- user:ca_q(7, _).
+user:fk_second_only :- user:ca_q(2, _).
+user:fk_second_only :- user:ca_q(8, _).
 
 % One branch per clause, each answer once and in clause order. The first clause
 % of fk_slow1/1 has the most to do, so its branch ends last.
@@ -325,21 +343,28 @@ user:fk_two(0, L) :- findall(Y, user:fk_pair(Y), L).
 user:fk_pair(1).
 user:fk_pair(2).
 
-fork_helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, fk_above1/1, fk_passed1/1, fk_helper1/1,
+fork_helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, fk_above1/1, fk_passed1/1, fk_local1/1, fk_helper1/1,
               fk_owner1/1, fk_both1/1, fk_both2/1, fk_call1/1, fk_goal/2, fk_extra1/1, fk_name/1,
-              fk_catch1/1, fk_exists1/1, fk_slow1/1, fk_down/1, fk_before1/1, fk_index/2,
+              fk_catch1/1, fk_exists1/1, fk_caught1/1, fk_third/0, fk_caught2/1,
+              fk_second_only/0, fk_slow1/1, fk_down/1, fk_before1/1, fk_index/2,
               fk_open/2, fk_term/2, fk_same/1, fk_throw1/2, fk_throw2/1, fk_pair/1]).
 
 % known_wrong(Target, Name, Answers): what the target gives for a reason of its
 % own. The test fails when that changes, also when it comes right.
-% haskell: a cut after a call comes too late there too, and call/1 in a clause
-% that findall/3 runs has no answer (2026-12-27).
-known_wrong(haskell, ca_late, ["1 [1,2,3]", "2 [2,3]", "3 [3]"]).
-known_wrong(haskell, ca_late_goal, ["1 [a,b,c]", "2 [b,c]", "3 [c]"]).
-known_wrong(haskell, ca_late_caller, ["1 [1,2,3]", "2 [2,3]", "3 [3]"]).
-known_wrong(haskell, ca_late_arm, ["1 [1,2,3]", "2 [1,2,3]", "3 [1,2,3]"]).
-known_wrong(haskell, ca_late_two, ["1 [a,b,c]", "2 [b,c]", "3 [c]"]).
+% haskell: call/1 in a clause that findall/3 runs has no answer (2026-12-27).
 known_wrong(haskell, ca_late_meta, ["1 []", "2 []", "3 []"]).
+
+% The same for the predicates of ca_forks/2, with the number of forks.
+% haskell: call/N, (^)/2, and catch/3 with a goal that has arguments, find no
+% predicate to call (2026-12-27).
+known_wrong_forks(haskell, fk_call, ["0 []", "forks 0"]).
+known_wrong_forks(haskell, fk_extra, ["0 []", "forks 0"]).
+known_wrong_forks(haskell, fk_catch, ["0 []", "forks 0"]).
+known_wrong_forks(haskell, fk_exists, ["0 []", "forks 0"]).
+known_wrong_forks(haskell, fk_throw, ["forks 0"]).
+% elixir, both wrappers: a predicate that the catch/3 goal calls directly forks
+% there too, and then the query has no answer (2026-12-27).
+known_wrong_forks(Options, fk_caught_left, ["forks 1"]) :- is_list(Options).
 
 shapes(Names) :- findall(N, user:ca_shape(N), Names).
 
@@ -395,13 +420,9 @@ answers(elixir_probe, Dir, Text) :-
     elixir_answers([runtime_cost_probe(-1)], Dir, Text).
 answers(haskell, Dir, Text) :-
     predicates(Preds),
-    findall(user:P, member(P, Preds), Qual),
-    write_wam_haskell_project(Qual, [no_kernels(true), module_name('uw-hs-cut'),
-                                     use_hashmap(false)], Dir),
-    driver_file(Dir, 'src/Main.hs', haskell),
-    run(cabal, ['build', '-v0'], Dir, _),
+    haskell_project(Preds, Dir),
     shapes(Names),
-    run(cabal, ['run', '-v0', 'uw-hs-cut', '--'|Names], Dir, Text).
+    haskell_run(Names, Dir, Text).
 answers(scala, Dir, Text) :-
     predicates(Preds),
     findall(user:P, member(P, Preds), Qual),
@@ -416,6 +437,37 @@ answers(scala, Dir, Text) :-
     run(scalac, ['-d', Classes|Sources], Dir, _),
     shapes(Names),
     run(scala, ['-cp', Classes, 'generated.cut_answers.CutAnswers'|Names], Dir, Text).
+
+haskell_project(Preds, Dir) :-
+    findall(user:P, member(P, Preds), Qual),
+    write_wam_haskell_project(Qual, [no_kernels(true), module_name('uw-hs-cut'),
+                                     use_hashmap(false)], Dir),
+    driver_file(Dir, 'src/Main.hs', haskell).
+
+% The code runs in both forms: with labels, and with the addresses that a
+% generated program puts in their place at the start. Both must print the same.
+haskell_run(Names, Dir, Text) :-
+    run(cabal, ['build', '-v0'], Dir, _),
+    findall(Form-T, ( member(Form, [addresses, labels]),
+                      run(cabal, ['run', '-v0', 'uw-hs-cut', '--', Form|Names], Dir, T) ),
+            [addresses-Text, labels-Text1]),
+    (   Text == Text1 -> true
+    ;   throw(error(cut_answers_forms_differ(addresses(Text), labels(Text1)), _))
+    ).
+
+% Make the generated runtime print a line for each fork.
+haskell_note_forks(Dir) :-
+    directory_file_path(Dir, 'src/WamRuntime.hs', Path),
+    read_file_to_string(Path, Text0, [encoding(utf8)]),
+    Fork = "  in finalizeAggregate combined",
+    (   sub_string(Text0, B, L, A, Fork), \+ ( sub_string(Text0, B1, _, _, Fork), B1 =\= B )
+    ->  sub_string(Text0, 0, B, _, Before), Start is B + L, sub_string(Text0, Start, A, 0, After)
+    ;   throw(error(cut_answers_fork_line(Path), _))
+    ),
+    setup_call_cleanup(open(Path, write, S, [encoding(utf8)]),
+        format(S, "~w  in unsafePerformIO (putStrLn (\"fork at \" ++ show (wsPC s)))\n\c
+                   \s    `seq` finalizeAggregate combined~w", [Before, After]),
+        close(S)).
 
 elixir_answers(Options, Dir, Text) :-
     predicates(Preds),
@@ -525,24 +577,26 @@ text b v = case derefVar b v of
         cons h []        = h
 
 main :: IO ()
-main = getArgs >>= mapM_ one
+main = getArgs >>= \\(form : names) -> mapM_ (one (context form)) names
   where
-    ctx = WamContext
-      { wcCode = listArray (1, length allCode) allCode, wcLabels = allLabels
+    code "labels" = allCode
+    code _        = resolveCallInstrs allLabels [] allCode
+    context form = WamContext
+      { wcCode = listArray (1, length allCode) (code form), wcLabels = allLabels
       , wcForeignFacts = Map.empty, wcForeignConfig = Map.empty
       , wcLoweredPredicates = loweredPredicates, wcInternTable = compileTimeAtomTable
       , wcFfiFacts = Map.empty, wcFfiWeightedFacts = Map.empty
       , wcInlineFacts = Map.empty, wcFactSources = Map.empty, wcEdgeLookups = Map.empty }
-    one key = do
+    one ctx key = do
       putStrLn ("== " ++ key)
       let start = emptyState { wsPC = allLabels Map.! (key ++ "/2"), wsCP = 0
                              , wsVarCounter = 1000
                              , wsRegs = IM.fromList [(1, Unbound 998), (2, Unbound 999)] }
-      go (50 :: Int) (run ctx start)
-    go n (Just s) | n > 0 = do
+      go ctx (50 :: Int) (run ctx start)
+    go ctx n (Just s) | n > 0 = do
       putStrLn (text (wsBindings s) (Unbound 998) ++ " " ++ text (wsBindings s) (Unbound 999))
-      go (n - 1) (backtrack s >>= run ctx)
-    go _ _ = return ()
+      go ctx (n - 1) (backtrack s >>= run ctx)
+    go _ _ _ = return ()
 ').
 driver(scala, '
 package generated.cut_answers
@@ -634,6 +688,115 @@ again = WamRuntime.note_cut_ahead(%{stack: [ctx, cut, cut]}, false).stack
 IO.puts(again == [ctx, no, cut])
 ').
 
+% The check before a fork on Haskell, on code and frames made by hand. A line for
+% each case that does not come out as it should, and the number of cases.
+haskell_scan('
+module Main where
+import qualified Data.Map.Strict as Map
+import qualified Data.IntMap.Strict as IM
+import WamTypes
+import WamRuntime
+
+main :: IO ()
+main = do
+  mapM_ putStrLn [name | (name, want, got) <- cases, want /= got]
+  putStrLn (show (length cases) ++ " cases")
+  where cases = scans ++ frames
+
+scan :: [(String, Int)] -> [Instruction] -> Bool
+scan labels code = cutAhead (mkContext code (Map.fromList labels)) 1
+
+cut, true :: Instruction
+cut = BuiltinCall "!/0" 0
+true = BuiltinCall "true/0" 0
+
+scans :: [(String, Bool, Bool)]
+scans =
+  [ ("plain", False, scan [] [Deallocate, Proceed])
+  , ("cut", True, scan [] [true, cut, Proceed])
+  , ("cut after the end", False, scan [] [Proceed, cut])
+  , ("cut after a tail call", False, scan [] [Execute "p/1", cut])
+  , ("cut after fail", False, scan [] [BuiltinCall "fail/0" 0, cut])
+  ] ++
+  -- Only the target at 4 reaches the cut.
+  [ (name, True, scan [("there", 4)] [i, true, Proceed, cut, Proceed]) | (name, i) <- branches ] ++
+  -- Only the next instruction reaches it.
+  [ (name ++ ", next", True, scan [("there", 4)] [i, cut, Proceed, true, Proceed])
+  | (name, i) <- branches, take 4 name /= "Jump" ] ++
+  [ (name ++ ", none", False, scan [("there", 4)] [i, true, Proceed, true, Proceed])
+  | (name, i) <- branches ] ++
+  [ (name ++ ", lost", True, scan [] [i, true, Proceed, true, Proceed]) | (name, i) <- lost ] ++
+  [ ("cut in a later aggregate", False
+    , scan [] [BeginAggregate "collect" 1 2, cut, EndAggregate 1, Proceed])
+  , ("cut in a nested one", False
+    , scan [] [ BeginAggregate "collect" 1 2, BeginAggregate "collect" 3 4, EndAggregate 3, cut
+              , EndAggregate 1, Proceed ])
+  , ("cut behind a later aggregate", True
+    , scan [] [BeginAggregate "collect" 1 2, true, EndAggregate 1, cut, Proceed])
+  , ("cut behind this aggregate", False, scan [] [true, EndAggregate 1, cut, Proceed])
+  , ("loop", False, scan [] [true, JumpPc 1])
+  , ("loop with a level", False, scan [] [GetLevel 201, TryMeElsePc 1, Cut 201, JumpPc 1])
+  , ("loop and a cut", True, scan [] [TryMeElsePc 3, JumpPc 1, cut])
+  , ("condition opened here", False
+    , scan [] [GetLevel 201, TryMeElsePc 5, Cut 201, Proceed, TrustMe, Proceed])
+  , ("condition opened before", True, scan [] [Cut 201, Proceed])
+  , ("level of another one", True, scan [] [GetLevel 202, Cut 201, Proceed])
+  , ("level on one way only", True
+    , scan [] [TryMeElsePc 4, GetLevel 201, JumpPc 5, TrustMe, Cut 201, Proceed])
+  , ("CutIte", True, scan [] [TryMeElsePc 4, CutIte, Proceed, TrustMe, Proceed])
+  , ("runs off the code", True, scan [] [true])
+  ]
+
+branches, lost :: [(String, Instruction)]
+branches =
+  [ ("Jump", Jump "there"), ("JumpPc", JumpPc 4)
+  , ("TryMeElse", TryMeElse "there"), ("TryMeElsePc", TryMeElsePc 4)
+  , ("RetryMeElse", RetryMeElse "there"), ("RetryMeElsePc", RetryMeElsePc 4)
+  , ("ParTryMeElse", ParTryMeElse "there"), ("ParTryMeElsePc", ParTryMeElsePc 4)
+  , ("ParRetryMeElse", ParRetryMeElse "there"), ("ParRetryMeElsePc", ParRetryMeElsePc 4)
+  , ("SwitchOnConstant", SwitchOnConstant (Map.fromList [(Integer 1, "there")]))
+  , ("SwitchOnConstantPc", SwitchOnConstantPc (IM.fromList [(1, 4)])) ]
+lost =
+  [ ("Jump", Jump "there"), ("JumpPc", JumpPc 9), ("TryMeElse", TryMeElse "there")
+  , ("TryMeElsePc", TryMeElsePc 0), ("RetryMeElse", RetryMeElse "there")
+  , ("ParTryMeElse", ParTryMeElse "there"), ("ParRetryMeElse", ParRetryMeElse "there")
+  , ("SwitchOnConstant", SwitchOnConstant (Map.fromList [(Integer 1, "there")]))
+  , ("SwitchOnConstantPc", SwitchOnConstantPc (IM.fromList [(1, -1)])) ]
+
+-- A return to 1 meets no cut, a return to 2 does. The frames in the second list
+-- are there since before the aggregate.
+frames :: [(String, Bool, Bool)]
+frames =
+  [ ("no frame", True, keeps 1 [] [])
+  , ("no frame, cut", False, keeps 2 [] [])
+  , ("no frame, cut below", True, keeps 1 [] [2, 2])
+  , ("one frame", True, keeps 1 [1] [2])
+  , ("one frame, cut after the call", False, keeps 2 [1] [])
+  , ("one frame, cut after it", False, keeps 1 [2] [1])
+  , ("three frames", True, keeps 1 [1, 1, 1] [2])
+  , ("three frames, cut after the last", False, keeps 1 [1, 1, 2] [1])
+  , ("three frames, cut after the second", False, keeps 1 [1, 2, 1] [1])
+  , ("goal run on its own", False, keeps 0 [1] [])
+  , ("caller run on its own", False, keeps 1 [0] [])
+  , ("return behind the code", False, keeps 9 [] [])
+  , ("return before the code", False, keeps (-1) [] [])
+  , ("frame behind the code", False, keeps 1 [9] [])
+  , ("a frame is missing", False, forkKeepsAnswers ctx (state 1 [1]) { wsCPs = [agg [1, 1]] })
+  , ("no frames left", False, forkKeepsAnswers ctx (state 1 []) { wsCPs = [agg [1]] })
+  , ("no aggregate", False, forkKeepsAnswers ctx (state 1 [1])) ]
+  where
+    ctx = mkContext [Proceed, cut, Proceed] Map.empty
+    env pc = EnvFrame pc IM.empty 0
+    state cp pcs = emptyState { wsCP = cp, wsStack = map env pcs }
+    keeps cp pushed outer =
+      forkKeepsAnswers ctx (state cp (pushed ++ outer)) { wsCPs = [agg outer], wsCPsLen = 1 }
+    agg outer = ChoicePoint
+      { cpNextPC = 0, cpRegs = IM.empty, cpStack = map env outer, cpCP = 0, cpTrailLen = 0
+      , cpHeapLen = 0, cpBindings = IM.empty, cpCutBar = 0, cpBuiltin = Nothing
+      , cpLevels = IM.empty
+      , cpAggFrame = Just (AggFrame "collect" 1 2 3 [] MergeFindall emptyInternTable) }
+').
+
 % What run_branches/2 does with each way that a branch can end. The first one
 % is slower than the time limit that Task.async_stream has by default.
 branch_ends_script('
@@ -677,28 +840,45 @@ runtime_script(Script, Lines) :-
     exclude(==(""), Lines0, Lines).
 
 % fork_counts(+Options, -Bad): the predicates of ca_forks/2 with other answers
-% or another number of forks than they should have.
+% or another number of forks than they should have. Options are for Elixir, or
+% the atom haskell.
 fork_counts(Options, Bad) :-
     findall(N, user:ca_forks(N, _), Names),
     fork_helpers(Helpers),
     findall(N/2, member(N, Names), Shapes),
     append(Shapes, Helpers, Preds),
     tmp_file(cut_forks, Dir), make_directory_path(Dir),
-    setup_call_cleanup(setenv('FORKS', '1'),
-        ( elixir_project(Preds, Options, Dir),
-          driver_file(Dir, 'answers.exs', elixir),
-          run(elixir, ['answers.exs'|Names], Dir, Text) ),
-        ( unsetenv('FORKS'), delete_directory_and_contents(Dir) )),
-    sections(Text, Sections),
+    setup_call_cleanup(true, fork_sections(Options, Preds, Names, Dir, Sections),
+                       delete_directory_and_contents(Dir)),
     assertion(pairs_keys(Sections, Names)),
     findall(differs(Name, expected(Want), got(Got)),
             ( member(Name-Got, Sections),
-              user:ca_forks(Name, Forks),
-              fork_answers(Name, Answers),
-              format(string(Last), "forks ~w", [Forks]),
-              append(Answers, [Last], Want),
+              (   known_wrong_forks(Options, Name, Want)
+              ->  true
+              ;   user:ca_forks(Name, Forks),
+                  fork_answers(Name, Answers),
+                  format(string(Last), "forks ~w", [Forks]),
+                  append(Answers, [Last], Want)
+              ),
               Got \== Want ),
             Bad).
+
+fork_sections(haskell, Preds, Names, Dir, Sections) :- !,
+    haskell_project(Preds, Dir),
+    haskell_note_forks(Dir),
+    haskell_run(Names, Dir, Text),
+    sections(Text, Noted),
+    findall(Name-Lines, ( member(Name-Lines0, Noted),
+                          partition([L]>>string_concat("fork at ", _, L), Lines0, Forks, Answers),
+                          length(Forks, N), format(string(Last), "forks ~w", [N]),
+                          append(Answers, [Last], Lines) ), Sections).
+fork_sections(Options, Preds, Names, Dir, Sections) :-
+    elixir_project(Preds, Options, Dir),
+    driver_file(Dir, 'answers.exs', elixir),
+    setup_call_cleanup(setenv('FORKS', '1'),
+                       run(elixir, ['answers.exs'|Names], Dir, Text),
+                       unsetenv('FORKS')),
+    sections(Text, Sections).
 
 % SWI-Prolog does not run ^/2 as a goal.
 fork_answers(fk_exists, Lines) :- !, expected(fk_call, Lines).
@@ -715,6 +895,17 @@ test(elixir_cut_ahead, [condition(active(elixir))]) :-
 test(elixir_branch_ends, [condition(active(elixir))]) :-
     branch_ends_script(Script), runtime_script(Script, Lines),
     branch_ends(Want), assertion(Lines == Want).
+test(haskell_forks, [condition(active(haskell))]) :-
+    fork_counts(haskell, Bad), assertion(Bad == []).
+test(haskell_scan, [condition(active(haskell))]) :-
+    tmp_file(cut_scan, Dir), make_directory_path(Dir),
+    setup_call_cleanup(true,
+        ( haskell_project([ca_p/1], Dir), haskell_scan(Main),
+          directory_file_path(Dir, 'src/Main.hs', Path),
+          setup_call_cleanup(open(Path, write, S, [encoding(utf8)]), write(S, Main), close(S)),
+          run(cabal, ['run', '-v0', 'uw-hs-cut'], Dir, Out) ),
+        delete_directory_and_contents(Dir)),
+    assertion(Out == "78 cases\n").
 test(haskell, [condition(active(haskell))]) :- once(check(haskell)).
 test(elixir,  [condition(active(elixir))])  :- once(check(elixir)).
 test(elixir_probe, [condition(active(elixir_probe))]) :- once(check(elixir_probe)).

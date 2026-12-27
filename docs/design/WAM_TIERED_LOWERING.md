@@ -227,7 +227,8 @@ Requires runtime support — new predicates in
 - `WamRuntime.cut_ahead?(state)` — a clause between the call and the
   aggregate still has a `!` to run, which drops what the call has left. The
   emitter notes this in the env frame before each call of a predicate with a
-  `!`. Such a call runs in order.
+  `!`. Such a call runs in order. Haskell has no notes: `forkKeepsAnswers`
+  reads the code at the return addresses between the call and the aggregate.
 - `WamRuntime.run_branches(branches, branch_state)` — runs each branch in a
   task of its own and returns their solutions in clause order. A branch ends
   by giving `{:branch_exhausted, solutions}`, with an empty list when its
