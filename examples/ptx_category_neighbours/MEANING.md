@@ -2,8 +2,8 @@
 
 The rules, the test and its order are in
 [CATEGORY_PARENT_MEANING_DESIGN.md](../../docs/proposals/CATEGORY_PARENT_MEANING_DESIGN.md).
-This page only says what is built. **Nothing here has been judged or scored, and the
-planned encoder has not been run.** It is opt-in: [DESCENDANTS.md](DESCENDANTS.md) and its
+This page says what is built and what the one run showed. **No pick or cut has been judged,
+so nothing here says that a parent got better.** It is opt-in: [DESCENDANTS.md](DESCENDANTS.md) and its
 predicates are as they were, and so is the compiler.
 
 | file | does |
@@ -28,6 +28,44 @@ same clean commit. The weights are not given if a value isn't finite, if counts 
 told apart, if there are no links, if the fit doesn't settle, or if the count weight isn't above 0. A cut that leaves a
 cycle, or a group whose smallest cuts were not all found, is an error.
 
+## Result: topics did not pass the gate
+
+One run with the pinned e5 on the CPU, at `1dd7a531a`, on 27 December 2026. Fitted on 22,785
+Simple English links, scored on 15,508 English ones under 3,986 parents:
+
+| which end is the parent, from .. | right | against counts, in points (95% interval) |
+|---|---:|---:|
+| descendant counts | 88.79% | |
+| counts and topic entropy | 88.86% | +0.07 (-0.05 to +0.19) |
+| the same, entropy at equal size | 88.87% | +0.08 (-0.10 to +0.24) |
+| topic entropy alone | 81.73% | -7.06 (-8.00 to -6.24) |
+
+Without any title that is also in Simple English (10,984 links) the gain is +0.02 (-0.11 to +0.16).
+
+- **Entropy does tell parent from child, but it says what the count already says.** The two
+  correlate at 0.80. The interval includes 0, so by the rule set beforehand topics leave the
+  cost of a cut, and arm B goes on with distance and counts.
+- **What is left of meaning in the cuts is distance, and it changes little.** Against counts alone
+  it moves the cut in 1 English and 2 Simple English groups, of the 12 that have a choice. (With
+  topics out, `meaning` and `without topics` in the output are the same rule.)
+- **The pick of a parent is a different question, and is still open.** There entropy has a fixed
+  quarter of the cost, whatever the gate says. The table is about which end of a link is the parent,
+  not about which of several parents is better.
+
+How many picks differ from the parent with the fewest descendants. These only describe:
+
+| ranked by .. | English, of 11,562 | Simple English, of 9,105 |
+|---|---:|---:|
+| distance, count and entropy | 1,473 | 1,602 |
+| distance and count | 1,251 | 1,332 |
+| distance alone | 2,569 | 2,443 |
+
+The whole output is in [`results/meaning_gate.json`](results/meaning_gate.json) and
+[`results/meaning_changes.jsonl`](results/meaning_changes.jsonl). The title vectors (28 MB,
+SHA-256 `a648013224806a6ba1899850b770e4e948255758c07df3c3a96a21736707b98e`) are not kept in the repo.
+The three commands took 1 minute 38 seconds and each ended with exit code 0. K = 32 and K = 128,
+which the design lists for development, were not run.
+
 ## Running it
 
 ```bash
@@ -39,10 +77,10 @@ python3 $X/meaning_run.py changes fake.npz --exploratory --gate gate.json
 python3 -m unittest tests/test_ptx_category_meaning.py
 ```
 
-`exploratory` is then true in the output, which only shows that the code runs. None is kept here.
+`exploratory` is then true in the output, which only shows that the code runs. No such output is kept here.
 
-The planned run, not yet made, leaves out `--fake` and `--exploratory`. It needs the pinned e5 in
-the local Hugging Face cache, and uses the CPU only.
+The planned run left out `--fake` and `--exploratory`. It needs the pinned e5 in the local
+Hugging Face cache, and uses the CPU only.
 
 ## Checked so far (CPU)
 
