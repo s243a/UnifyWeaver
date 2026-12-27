@@ -2545,7 +2545,7 @@ test_findall_substrate_emits_finalise_aggregate :-
         % All aggregator atoms emitted by compile_aggregate_all/5 must
         % be handled — see wam_target.pl:712 for the alphabet.
         sub_string(S, _, _, _, ':collect, :findall, :aggregate_all, :bag'),
-        sub_string(S, _, _, _, ':set -> Enum.uniq'),
+        sub_string(S, _, _, _, ':set -> accum_rev |> Enum.sort(&standard_term_compare/2) |> Enum.uniq()'),
         sub_string(S, _, _, _, ':sum -> Enum.sum'),
         sub_string(S, _, _, _, ':count -> length'),
         % :max / :min throw {:fail, state} on empty accumulator
