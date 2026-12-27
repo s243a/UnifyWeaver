@@ -71,7 +71,7 @@ John's question, and the links can answer it before any embedding exists. Every 
 A tie counts as half right. Links whose child can still be reached another way (4,087 and 6,961) are left out, because there the parent has more by construction.
 
 - **Descendants: yes.** They are the best single sign of direction, so they go into the cost, on the log scale.
-- **Children: no.** Next to descendants they add nothing. They also already do two jobs: the limit of 2 to 32 children, and each neighbour's weight of `5040 // children`.
+- **Children: no.** Next to descendants they add nothing. They also already do two jobs: the limit of 2 to 32 children, and each neighbour's weight of `5040 // children`. This is about direction; the parent with the fewest children stays a rival for the pick, as P0.
 
 This was looked at before the rules were frozen, on both graphs, so it is a design choice and not a test result. It shows which category belongs on top, not which of two parents is better.
 
@@ -81,7 +81,9 @@ This was looked at before the rules were frozen, on both graphs, so it is a desi
 b(u) = w_n · log(1 + n(u)) + w_H · H(u)        n(u) = distinct categories below u
 ```
 
-- The two weights are fitted once, by logistic regression on Simple English links outside cycles, and then frozen. They answer: given both counts and topics, how much does each say about which end is the parent?
+- The two weights are fitted once, by logistic regression without a constant, on Simple English links outside cycles whose child has no other way down, and then frozen. They answer: given both counts and topics, how much does each say about which end is the parent?
+- The fit is refused if a number isn't finite, if the two columns can't be told apart, if it doesn't settle, or if `w_n` isn't above 0.
+- These weights are for Part 1 only. Which end of a link is the parent, and which of several parents says most, are different questions.
 - If `w_H` comes out near zero, topics say nothing that counts don't, and the gate in section 7 takes them out of the cost.
 - H can't exceed log n or log K, so the two are related. Entropy measures *diversity*; that it also shows direction is the hypothesis, not a fact.
 
@@ -126,16 +128,19 @@ The original links, child lists, weights (`5040 // children`), status codes and 
 The eligible parents are the baseline's, and so are the cuts (A2's), so the number of deleted links is again fixed and equal. Only the ranking changes:
 
 ```
-cost(x, p) = ½ · percentile of distance(x, p)  +  ½ · percentile of b(p)        lowest wins, first link on a tie
+cost(x, p) = ½ · percentile of distance(x, p)
+           + ¼ · percentile of n(p)
+           + ¼ · percentile of H(p)              lowest wins, first link on a tie
 ```
 
-Percentiles are taken over all links from a category to an eligible parent. In words: prefer a parent that is close in meaning and narrow. The breadth b is the same as in Part 1, with the same frozen weights. P1 is this cost with counts only, so P2 against P1 shows what meaning adds.
+Percentiles are taken over all links from a category to an eligible parent. In words: prefer a parent that is close in meaning and narrow, in categories and in topics. The shares are fixed and not fitted, because no label says which of several parents is the better one.
 
 | arm | parent with the .. |
 |---|---|
 | **P0** | fewest children (the original control) |
 | **P1** | fewest descendants, on the baseline's cuts |
 | **P2** | lowest cost above |
+| P2 without entropy | ½ distance and ½ count: shows what entropy adds (descriptive) |
 
 Coverage can't change, because eligibility doesn't. Rounded to a whole number from 0 to 10,000, the cost can go in the fourth column of `spans/4`, which already has one row per link. `closest_span/3`, `near_span/4` and `near3_span/8` only compare that column, so they should run as they are. That has to be checked, not assumed.
 
@@ -148,9 +153,10 @@ All of these are proposals made here. None comes from an earlier result on this 
 | encoder | `intfloat/e5-small-v2` at `ffb93f3bd4047442299a41ebb6fa998a38507c52`, `query: ` prefix on every title | already pinned in the repo; small enough for a CPU; one prefix keeps distance symmetric |
 | text | the title only | descriptions would be new data with their own errors; a later arm |
 | topics | spherical k-means, K = 64, fitted on titles outside every test group: titles sorted, k-means++ start with seed 0, 100 rounds at most, a tie to the lower topic, an empty topic refilled with the title furthest from its centre | the same input always gives the same topics. Fine enough to tell subjects apart, coarse enough to fill. K = 32 and 128 are run on development data only, to see if the answer hangs on it |
-| distance against direction | ½ and ½ | nothing here can be fitted on 12 groups; equal is the plainest choice |
-| counts against topics | `w_n`, `w_H` fitted on Simple English links outside cycles, once | thousands of links with a known parent, none of them a judgment |
+| Part 1, distance against direction | ½ and ½ | nothing here can be fitted on 12 groups; equal is the plainest choice |
+| Part 1, counts against topics | `w_n`, `w_H` fitted on Simple English links outside cycles, once | thousands of links with a known parent, none of them a judgment |
 | size limits, full graph only | percentiles from 20,000 links drawn with seed 0. Where more than 10,000 categories lie below, H comes from 10,000 of them, drawn uniformly without repeats from *all* distinct ones below, not the first ones visited. n is always the full count | encoding everything below 20,000 links isn't practical |
+| Part 2, distance, count, entropy | ½, ¼, ¼ of their percentiles | half for closeness, half for breadth, and breadth split evenly |
 | the full graph | one Wikipedia dump, named by date and file hashes | a rebuilt graph must be the same graph |
 | groups used | every smallest cut listed within the baseline's 200,000 steps, and at most 10,000 of them | otherwise "fixed budget" isn't proven; the rest are counted and reported |
 
@@ -204,13 +210,13 @@ Also reported, but deciding nothing: picks and rankings that change, the top thr
 1. **2a first.** `compare.py` in main already works out both picks, and it needs no embeddings. It also shows whether the judging works.
 2. **A small look at the cuts, also without embeddings.** Over all the smallest cuts, only 46 links on the two graphs can go either way†, 45 of them different. The judges label all 45, blind. That gives the score of file order, of A3, and of a cut picked at random, which can be worked out exactly. Two-category groups count as undecided for distance alone. This is development, not the test.
 3. **Development gate for entropy.** Fit counts alone, then counts and topics, on Simple English links outside cycles. Score both on the English ones, leaving out links whose child has another way down and links with both titles in Simple English. Topics pass if `w_H` is above 0 and they raise the share right, with the 95% interval, resampled by parent, above 0. If not, topics leave the cost, and B goes on only as "B without topics".
-   - Shown beside it: H against log n; ties and categories with nothing below; and the same fit with H *at equal size*, the expected entropy when both ends are cut down at random to the smaller one's number of categories. If topics help only without that correction, they are mostly repeating the count.
+   - Shown beside it: H against log n; ties and categories with nothing below; the same gate without any English link that has *either* title in Simple English; and the same fit with H *at equal size*, the expected entropy when both ends are cut down at random to the smaller one's number of categories, 100 at most. If topics help only without that correction, they are mostly repeating the count.
    - It is a cheap stand-in for direction. Wikipedia's own links have mistakes.
 4. **2b**, if John wants Part 2.
 5. **Count the cycles in the full graph** and see whether 1a and 1b can reach 40 decided groups. If not, Part 1 is reported as untestable, not run anyway.
 6. **1a, then 1b.**
 
-Before 2a, and again before 1a, one commit freezes the rules, the sampled items, the hidden key's hash and the judges' prompt.
+No step here runs without John's word. A run with another encoder only tries the code, and is no result. Before 2a, and again before 1a, one commit freezes the rules, the sampled items, the hidden key's hash and the judges' prompt.
 
 ### Checks
 
