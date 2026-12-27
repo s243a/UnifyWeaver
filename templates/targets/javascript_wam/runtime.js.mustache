@@ -1444,7 +1444,23 @@ function witness_tuples_equal(intern, state, a, b) {
   return true;
 }
 
-// Encounter order of first solution per group (SWI), not sort-by-witness.
+function compare_witness_tuples(intern, state, a, b) {
+  const aa = a || [];
+  const bb = b || [];
+  const n = Math.min(aa.length, bb.length);
+  // The shared compiler stores witness registers in reverse source
+  // order. SWI-Prolog sorts groups by the free variables left to right.
+  for (let i = n - 1; i >= 0; i--) {
+    const c = compare_terms(intern, state, aa[i], bb[i]);
+    if (c !== 0) return c;
+  }
+  if (aa.length === bb.length) return 0;
+  return aa.length < bb.length ? -1 : 1;
+}
+
+// Group in encounter order so bagof keeps solution order inside a group,
+// then sort the groups by Prolog standard order of the witness tuple
+// (SWI 9.0.4). setof still sorts and deduplicates inside each group.
 function group_by_witness(intern, state, entries, kind) {
   const groups = [];
   for (let i = 0; i < entries.length; i++) {
@@ -1460,6 +1476,9 @@ function group_by_witness(intern, state, entries, kind) {
     if (found) found.templates.push(e.template);
     else groups.push({ witnesses: w, templates: [e.template] });
   }
+  groups.sort(function (g1, g2) {
+    return compare_witness_tuples(intern, state, g1.witnesses, g2.witnesses);
+  });
   if (kind === "setof" || kind === "set") {
     for (let g = 0; g < groups.length; g++) {
       groups[g].templates = sort_unique_terms(intern, state, groups[g].templates);
