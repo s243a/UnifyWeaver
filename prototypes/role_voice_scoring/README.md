@@ -81,7 +81,7 @@ python3 score.py check MINILM MNLI         # still the same pairs, roles, models
 python3 score.py repeat MINILM MNLI        # does every arm still give the same answers?
 ```
 
-`run/` was written once, at commit `c0d596c9f`, and these commands only read it. Code can change afterwards. `check` names the files that did, and `repeat` shows whether an answer changed. The parser changed soon after the run (#4633), with the same roles for every sentence here and the same 254 answers.
+`run/` was written once, at commit `c0d596c9f`, and these commands only read it. Code can change afterwards. `check` names the files that did, and `repeat` shows whether an answer changed. Both stop if the record itself was edited, going by the digests in `run/receipt.json`. The parser changed soon after the run (#4633), with the same roles for every sentence here and the same 254 answers.
 
 `MINILM` is the folder from the [G2 test](../sentence_structure_test/README.md). `MNLI` holds `config.json` (`roberta-large-mnli-config.json`), `vocab.json` and `merges.txt` (`roberta-large-*`) from `https://s3.amazonaws.com/models.huggingface.co/bert/`, and `model.safetensors`.
 

@@ -12,6 +12,7 @@ import collections
 import hashlib
 import importlib.metadata
 import json
+import math
 import os
 import subprocess
 import sys
@@ -151,8 +152,20 @@ def answers(pairs, sentences, mnli):
     return rows
 
 
+def record():
+    """The digests that the run left. Stop if its files were edited since."""
+    with open(os.path.join(HERE, 'run', 'receipt.json')) as f:
+        receipt = json.load(f)
+    files = {'inputs.json': 'inputs.json'} | {
+        f: os.path.join('run', f) for f in ('answers.jsonl', 'cosines.json', 'result.txt')}
+    edited = [f for f, path in files.items() if sha(os.path.join(HERE, path)) != receipt[f]]
+    if edited:
+        sys.exit(f'the record of the run was edited: {edited}')
+
+
 def check(minilm, mnli):
     """Stop if anything but code differs from the run."""
+    record()
     found = inputs(minilm, mnli)
     with open(os.path.join(HERE, 'inputs.json')) as f:
         expected = json.load(f)
@@ -173,10 +186,12 @@ def repeat(minilm, mnli):
     with open(os.path.join(run, 'cosines.json')) as f:
         old = json.load(f)
     differ = [(r['id'], r['way']) for r, b in zip(rows, before, strict=True) if r != b]
-    apart = max(abs(cosine[i] - old[i]) for i in old.keys() | cosine.keys())
+    if cosine.keys() != old.keys() or not all(map(math.isfinite, cosine.values())):
+        sys.exit('not the same: cosines missing or not a number')
+    apart = max(abs(cosine[i] - old[i]) for i in old)
     with open(os.path.join(run, 'result.txt')) as f:
         same_text = f.read() == report.report(rows, cosine)
-    if differ or apart > 1e-4 or not same_text:
+    if differ or not apart <= 1e-4 or not same_text:
         sys.exit(f'not the same: answers {differ}, cosines up to {apart:.1e} apart, '
                  f'same report: {same_text}')
     print(f'all {len(rows)} directions answered as in the run, and the same report')
