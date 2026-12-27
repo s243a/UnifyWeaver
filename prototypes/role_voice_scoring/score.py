@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Answer the role and voice pairs with each arm in README.md, once.
+"""Check that the one scoring in run/ still holds with today's code.
 
-    python3 score.py record MINILM_DIR MNLI_DIR   # write inputs.json, before the run
-    python3 score.py check MINILM_DIR MNLI_DIR    # inputs, versions and counts, no answers
-    python3 score.py run MINILM_DIR MNLI_DIR      # write run/, or stop if it exists
+    python3 score.py check MINILM_DIR MNLI_DIR     # same pairs, roles, models and versions?
+    python3 score.py repeat MINILM_DIR MNLI_DIR    # and does every arm still answer the same?
+
+inputs.json and run/ are the record of that run, made at commit c0d596c9f, and nothing here
+writes to them. Code may change afterwards: "check" names the files that did, and "repeat"
+shows whether that changed an answer.
 """
 import collections
-import datetime
 import hashlib
 import importlib.metadata
 import json
@@ -19,6 +21,7 @@ import report
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, '..', '..')
+PAIRS = 'tests/fixtures/role_voice_pairs.pl'
 COUNTS = {'yes': 71, 'no': 62, 'open': 111, 'depends': 10}
 MODEL_SAYS = {'0': 'CONTRADICTION', '1': 'NEUTRAL', '2': 'ENTAILMENT'}
 AS_ANSWER = {'ENTAILMENT': 'yes', 'CONTRADICTION': 'no', 'NEUTRAL': 'open'}
@@ -51,7 +54,7 @@ def export():
 
 def inputs(minilm, mnli):
     import en_core_web_sm
-    repo = ['tests/fixtures/role_voice_pairs.pl'] + [
+    repo = [PAIRS] + [
         f'prototypes/sentence_structure_test/{f}' for f in ('parse_roles.py', 'retrieve.py',
                                                             'manifest.py')] + [
         f'prototypes/role_voice_scoring/{f}' for f in ('arms.py', 'score.py', 'report.py',
@@ -148,37 +151,43 @@ def answers(pairs, sentences, mnli):
     return rows
 
 
-def main(mode, minilm, mnli):
-    pairs, sentences = load()
+def check(minilm, mnli):
+    """Stop if anything but code differs from the run."""
     found = inputs(minilm, mnli)
-    path, run = os.path.join(HERE, 'inputs.json'), os.path.join(HERE, 'run')
-    if mode == 'record':
-        assert not os.path.exists(run), 'already scored'
-        with open(path, 'w') as f:
-            f.write(json.dumps(found, indent=1) + '\n')
-    expected = json.load(open(path))
-    wrong = [k for k in found.keys() | expected.keys() if found.get(k) != expected.get(k)]
-    if wrong:
-        sys.exit(f'inputs differ from inputs.json: {sorted(wrong)}')
-    print('inputs match;', COUNTS)
-    if mode != 'run':
-        return
-    commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=HERE, check=True,
-                            capture_output=True, text=True).stdout.strip()
-    os.mkdir(run)  # stops here if the test was run before
+    with open(os.path.join(HERE, 'inputs.json')) as f:
+        expected = json.load(f)
+    changed = sorted(k for k in found.keys() | expected.keys() if found.get(k) != expected.get(k))
+    code = [k for k in changed if k.endswith(('.py', '.pl')) and k != PAIRS]
+    if changed != code:
+        sys.exit(f'not the inputs of the run: {[k for k in changed if k not in code]}')
+    print('same pairs, roles, models and versions as the run')
+    print('code changed since:', ', '.join(code) or 'none')
+
+
+def repeat(minilm, mnli):
+    pairs, sentences = load()
     rows, cosine = answers(pairs, sentences, mnli), cosines(minilm, pairs)
-    text = report.report(rows, cosine)
-    files = {'answers.jsonl': ''.join(json.dumps(r) + '\n' for r in rows),
-             'cosines.json': json.dumps(cosine, indent=1) + '\n', 'result.txt': text}
-    for name, body in files.items():
-        with open(os.path.join(run, name), 'x') as f:
-            f.write(body)
-    receipt = {'commit': commit, 'inputs.json': sha(path),
-               'finished': datetime.datetime.now(datetime.UTC).isoformat(timespec='seconds'),
-               **{name: hashlib.sha256(body.encode()).hexdigest() for name, body in files.items()}}
-    with open(os.path.join(run, 'receipt.json'), 'x') as f:
-        f.write(json.dumps(receipt, indent=1) + '\n')
-    print(text)
+    run = os.path.join(HERE, 'run')
+    with open(os.path.join(run, 'answers.jsonl')) as f:
+        before = [json.loads(line) for line in f]
+    with open(os.path.join(run, 'cosines.json')) as f:
+        old = json.load(f)
+    differ = [(r['id'], r['way']) for r, b in zip(rows, before, strict=True) if r != b]
+    apart = max(abs(cosine[i] - old[i]) for i in old.keys() | cosine.keys())
+    with open(os.path.join(run, 'result.txt')) as f:
+        same_text = f.read() == report.report(rows, cosine)
+    if differ or apart > 1e-4 or not same_text:
+        sys.exit(f'not the same: answers {differ}, cosines up to {apart:.1e} apart, '
+                 f'same report: {same_text}')
+    print(f'all {len(rows)} directions answered as in the run, and the same report')
+
+
+def main(mode, minilm, mnli):
+    check(minilm, mnli)
+    if mode == 'repeat':
+        repeat(minilm, mnli)
+    elif mode != 'check':
+        sys.exit(__doc__)
 
 
 if __name__ == '__main__':
