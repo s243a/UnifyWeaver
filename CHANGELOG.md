@@ -79,6 +79,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same machine, so backtracking goes into them, and a goal that is asked
   for another answer is under its `catch/3` again. A `findall/3` around a
   `catch/3` keeps the answers it has when the goal throws.
+- **Goals that are terms run on the F# WAM target.** `call/N` always failed, and
+  so did `catch/3` with a conjunction, another control construct or
+  `Module:Goal` as its goal or recovery. The WAM text reader also dropped the
+  name of a `','/2` term. Such a goal now gives the answers it gives in a
+  clause, with a local cut, and `call((fail, 1))` is a `type_error(callable, _)`.
+  An aggregate as a term stops with an error.
+- **`once(G)` and `forall(G, T)` with a variable goal compile on every WAM
+  target.** They ran out of stack in the shared compiler.
 - **An if-then-else commits to its first answer on the F# WAM target.** The
   commit took one choice point off, whichever was on top. When the condition
   had left one of its own, the else branch ran as well: `( q(X) -> A ; B )`

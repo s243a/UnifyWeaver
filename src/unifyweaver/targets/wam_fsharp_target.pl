@@ -1108,7 +1108,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         | None ->
         match Map.tryFind pred ctx.WcLabels with
         | Some pc -> Some { sc with WsPC = pc }
-        | None    -> None
+        | None    -> callMeta pred s { s with WsPC = s.WsPC + 1 }
 
     // As the last goal, catch/3 goes on where the clause returns to.
     | Execute "catch/3" ->
@@ -1134,7 +1134,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         | None ->
         match Map.tryFind pred ctx.WcLabels with
         | Some pc -> Some { st with WsPC = pc }
-        | None    -> None
+        | None    -> step ctx s Proceed |> Option.bind (callMeta pred s)
 
     | ExecutePc pc ->
         // Tail call (resolved form): no push, update barrier only.
@@ -2535,74 +2535,47 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                 | Some s1 -> Some { s1 with WsPC = s1.WsPC + 1 }
         | None -> None
 
-    // \\+/1 (negation as failure): A1 = Goal. Resolves the goal label and
-    // runs the snapshot; success of the inner run => NAF fails, failure of
-    // the inner run => NAF succeeds. Mirrors the Haskell baseline
-    // (wam_haskell_target.pl \\+/1 step case, sans the interned-atom table —
-    // F# Atom is string-based, so no lookupAtom indirection is needed).
+    // \\+/1 (negation as failure): A1 = Goal.  The compiler turns \\+ into an
+    // if-then-else, so this is one that is called as a term or written by hand.
     | BuiltinCall ("\\\\+/1", _) ->
-        let goalOpt = getReg 1 s
-        // The goal runs apart: it cannot go back to a choice point from before
-        // it, and a term that it throws is for a catch/3 of the run around it.
-        let apart = { s with WsCPs = []; WsCPsLen = 0; WsCatchers = [] }
-        match goalOpt with
-        // Fast path: \\+ member(X, L) — walk the list inline.
-        | Some (Str ("member", [needle; haystack])) ->
-            let n = derefVar s.WsBindings needle
-            let h = derefVar s.WsBindings haystack
-            let found =
-                match h with
-                | VList items -> items |> List.exists (fun item -> derefVar s.WsBindings item = n)
-                | _ -> false
-            if found then None else Some { s with WsPC = s.WsPC + 1 }
-        // Fast path: \\+ true always fails, \\+ fail always succeeds.
-        | Some (Atom "true") -> None
-        | Some (Atom "fail") -> Some { s with WsPC = s.WsPC + 1 }
-        // General path: resolve the goal label, snapshot-and-run.
-        // If the goal''s entry instruction is a ParTryMeElse(Pc), dispatch
-        // through runNegationParallel for fork-eligible chains; otherwise
-        // fall back to the sequential snapshot-and-run.
-        | Some (Str (fname, args)) ->
-            let goalKey = sprintf "%s/%d" fname (List.length args)
-            match Map.tryFind goalKey ctx.WcLabels with
-            | Some pc ->
-                let dArgs = args |> List.map (derefVar s.WsBindings)
+        let goal = getReg 1 s |> Option.map (derefVar s.WsBindings)
+        let next = { s with WsPC = s.WsPC + 1 }
+        let general () = callMeta "\\\\+/1" s next
+        match goal with
+        // Fast path: \\+ member(X, L) with atomic terms, on the list itself.
+        | Some (Str ("member", [ needle; haystack ])) ->
+            let atomic v =
+                match derefVar s.WsBindings v with
+                | Atom _ | Integer _ as v -> Some v
+                | _ -> None
+            match atomic needle, derefVar s.WsBindings haystack with
+            | Some n, VList items when items |> List.forall (fun item -> (atomic item).IsSome) ->
+                if items |> List.exists (fun item -> atomic item = Some n) then None else Some next
+            | _ -> general ()
+        | Some (Str (name, args)) ->
+            // A goal whose clauses are to be forked runs apart: it cannot go back
+            // to a choice point from before it, and a term that it throws is for
+            // a catch/3 of the run around it.
+            let fork pc elsePC =
                 let regsSnap = Array.create MaxRegs (Unbound -1)
-                dArgs |> List.iteri (fun i v -> regsSnap.[i + 1] <- v)
-                let snap = { apart with WsRegs = regsSnap }
-                if pc >= 0 && pc < ctx.WcCode.Length then
-                    match ctx.WcCode.[pc] with
-                    | ParTryMeElse elseLabel ->
-                        let elsePC = Map.tryFind elseLabel ctx.WcLabels |> Option.defaultValue -1
-                        if runNegationParallel ctx snap pc elsePC then None
-                        else Some { s with WsPC = s.WsPC + 1 }
-                    | ParTryMeElsePc elsePC ->
-                        if runNegationParallel ctx snap pc elsePC then None
-                        else Some { s with WsPC = s.WsPC + 1 }
-                    | _ ->
-                        let snapshot = { snap with WsPC = pc; WsCP = 0; WsCutBar = 0 }
-                        match run ctx snapshot with
-                        | Some _ -> None
-                        | None   -> Some { s with WsPC = s.WsPC + 1 }
-                else Some { s with WsPC = s.WsPC + 1 }
-            | None -> Some { s with WsPC = s.WsPC + 1 }  // unknown pred: treat as failing goal
-        // Atom as 0-arity goal (e.g. \\+ some_pred)
-        | Some (Atom fname) ->
-            let goalKey = sprintf "%s/0" fname
-            match Map.tryFind goalKey ctx.WcLabels with
-            | Some pc ->
-                let snapshot = { apart with WsPC = pc; WsCP = 0; WsCutBar = 0 }
-                match run ctx snapshot with
-                | Some _ -> None
-                | None   -> Some { s with WsPC = s.WsPC + 1 }
-            | None -> Some { s with WsPC = s.WsPC + 1 }
-        | _ -> None
+                args |> List.iteri (fun i arg -> regsSnap.[i + 1] <- derefVar s.WsBindings arg)
+                let snap = { s with WsRegs = regsSnap; WsCPs = []; WsCPsLen = 0; WsCatchers = [] }
+                if runNegationParallel ctx snap pc elsePC then None else Some next
+            match Map.tryFind (sprintf "%s/%d" name (List.length args)) ctx.WcLabels with
+            | Some pc when pc >= 0 && pc < ctx.WcCode.Length ->
+                match ctx.WcCode.[pc] with
+                | ParTryMeElse elseLabel ->
+                    fork pc (Map.tryFind elseLabel ctx.WcLabels |> Option.defaultValue -1)
+                | ParTryMeElsePc elsePC -> fork pc elsePC
+                | _ -> general ()
+            | _ -> general ()
+        | _ -> general ()
 
     // ========================================================================
     // ISO catch/3 and throw/1.
     //
     // catch(Goal, Catcher, Recovery) enters Goal in the run loop that it is
-    // in itself (callGoal), so what Goal leaves on the choice point stack is
+    // in itself (runGoal), so what Goal leaves on the choice point stack is
     // there for backtracking like that of any call.  throw(Term) raises
     // WamException with Term dereferenced; `run` looks for the catcher.
     // ========================================================================
@@ -2928,7 +2901,10 @@ and run (ctx: WamContext) (s: WamState) : WamState option =
                     if s.WsPC = 0 then
                         result <- Some s
                         running <- false
-                    elif s.WsPC = goalEnd then s <- endGoal s
+                    elif s.WsPC = goalEnd then
+                        match runGoal ctx s with
+                        | Some next -> s <- next
+                        | None      -> running <- false
                     else failwithf "no instruction at PC %d" s.WsPC
                 elif (match ctx.WcCancellationToken with
                       | Some t when t.IsCancellationRequested -> true
@@ -2940,89 +2916,155 @@ and run (ctx: WamContext) (s: WamState) : WamState option =
                         match backtrack s with
                         | Some next -> s <- next
                         | None      -> running <- false
-        with WamException ball ->
-            match recover ctx ball s with
-            | Some next -> s <- next
-            | None      -> running <- false
+        with WamException ball -> s <- recover ball s
     result
 
-/// The PC that a goal of callGoal returns to.  There is no instruction there:
-/// `run` calls endGoal.  Not -1, which stands for a label that is not found.
-/// callGoal hands a builtin the PC before it, which `run` never gets to see.
+/// The PC where a goal that is a term goes on, when a part of it has returned.
+/// There is no instruction there: `run` calls runGoal.  Not -1, which stands for
+/// a label that is not found.  A builtin gets the PC before it, which `run`
+/// never gets to see.
 and goalEnd : int = -2
 
 /// catch/3, with its arguments in the registers of s.  It goes on in `ret`.
 and callCatch (ctx: WamContext) (s: WamState) (ret: WamState) : WamState option =
     match getReg 1 s, getReg 2 s, getReg 3 s with
-    | Some goal, Some catcher, Some recovery -> callGoal ctx goal (Some (catcher, recovery)) ret
+    | Some goal, Some catcher, Some recovery -> Some (callGoal goal (Some (catcher, recovery)) ret)
     | _ -> None
 
-/// Enter a goal that is a term, the goal of a catch/3 or its recovery.  When
-/// it returns, the machine goes on in `ret`, with the bindings and choice
-/// points of the goal.  A cut in the goal is local to it.
-and callGoal (ctx: WamContext) (goal: Value) (catcher: (Value * Value) option) (ret: WamState) : WamState option =
-    let enter name (args: Value list) =
-        let frame = { CfCatcher = catcher; CfReturn = { ret with WsRegs = Array.copy ret.WsRegs } }
-        let regs = Array.create MaxRegs (Unbound -1)
-        args |> List.iteri (fun i arg -> regs.[i + 1] <- derefVar ret.WsBindings arg)
-        // A builtin goes on at the next PC, which is then goalEnd.
-        let s = { ret with
-                    WsPC       = goalEnd - 1
-                    WsRegs     = regs
-                    WsCP       = goalEnd
-                    WsCutBar   = ret.WsCPsLen
-                    WsB0Stack  = []
-                    WsCatchers = frame :: ret.WsCatchers }
-        let arity = List.length args
-        let key = sprintf "%s/%d" name arity
-        let instr =
-            if Map.containsKey key ctx.WcLabels || Map.containsKey key ctx.WcLoweredPredicates
-            then Execute key
-            else BuiltinCall (key, arity)
-        // This step is part of the one that called the goal, so `run` has no
-        // state with the new frame yet.
-        try step ctx s instr
-        with WamException ball ->
-            match caughtBy ball s frame with
-            | Some (caught, recovery) -> callGoal ctx recovery None caught
-            | None -> raise (WamException ball)
-    match derefVar ret.WsBindings goal with
-    | Atom "true" -> Some ret
-    | Atom "fail" -> None
-    | Atom name -> enter name []
-    | Str (name, args) -> enter name args
-    | _ -> None
+/// call/N and the control predicates that a clause can call like it, with their
+/// arguments in the registers of s.  They go on in `ret`.  None for any other
+/// predicate.
+and callMeta (pred: string) (s: WamState) (ret: WamState) : WamState option =
+    let slash = pred.LastIndexOf ''/''
+    if slash < 1 then None
+    else
+        let name = pred.Substring (0, slash)
+        match name, int (pred.Substring (slash + 1)) with
+        | "call", arity when arity >= 1 -> Some arity
+        | ("once" | "ignore" | "not" | "\\\\+"), 1 -> Some 1
+        | "forall", 2 -> Some 2
+        | _ -> None
+        |> Option.map (fun arity ->
+            let args = List.init arity (fun i -> getReg (i + 1) s |> Option.defaultValue (Unbound -1))
+            callGoal (Str (name, args)) None ret)
 
-/// The goal on top has returned.  Its choice points stay, and backtracking to
-/// one of them brings the frame back (CpCatchers).
-and endGoal (s: WamState) : WamState =
+/// Enter a goal that is a term: that of a catch/3, its recovery, or a
+/// meta-call.  When it returns, the machine goes on in `ret`, with the bindings
+/// and choice points of the goal.  A cut in the goal is local to it.
+and callGoal (goal: Value) (catcher: (Value * Value) option) (ret: WamState) : WamState =
+    let frame = { CfCatcher = catcher
+                  CfReturn  = { ret with WsRegs = Array.copy ret.WsRegs }
+                  CfSteps   = [ CallTerm goal ] }
+    { ret with WsPC = goalEnd; WsCatchers = frame :: ret.WsCatchers }
+
+/// Go on with the goal on top, up to its next call or its end.  The steps that
+/// are left are in its frame, and a choice point keeps the frames there were
+/// (CpCatchers), so backtracking goes on with the steps from then.  A step that
+/// fails backtracks here, since `run` does not know what the ones before it left
+/// on the stack.
+and runGoal (ctx: WamContext) (s: WamState) : WamState option =
     match s.WsCatchers with
-    | frame :: _ ->
-        let ret = frame.CfReturn
-        { s with
-            WsPC       = ret.WsPC
-            WsRegs     = Array.copy ret.WsRegs
-            WsStack    = ret.WsStack
-            WsCP       = ret.WsCP
-            WsCutBar   = ret.WsCutBar
-            WsB0Stack  = ret.WsB0Stack
-            WsCatchers = ret.WsCatchers }
     | [] -> failwith "a goal returned that callGoal did not enter"
+    | frame :: outer ->
+    let goingOn steps (s: WamState) =
+        { s with WsPC = goalEnd; WsCatchers = { frame with CfSteps = steps } :: outer }
+    // Leave a choice point for `steps`, which first take it off.
+    let orElse steps (s: WamState) = pushClauseCP goalEnd (goingOn (CutTo s.WsCPsLen :: steps) s)
+    let rec go steps (s: WamState) =
+        let depth = s.WsCPsLen
+        match steps with
+        | [] -> Some (endGoal frame s)
+        | CutTo keep :: rest -> go rest { s with WsCPs = List.skip (depth - keep) s.WsCPs; WsCPsLen = keep }
+        | CallTerm goal :: rest -> go (RunBody (bodyOf s goal, depth) :: rest) s
+        | RunBody (body, keep) :: rest ->
+        match body with
+        | Atom "true" -> go rest s
+        | Atom "fail" | Atom "false" -> backtrack s
+        | Atom "!" -> go (CutTo keep :: rest) s
+        | Str (",", [ a; b ]) -> go (RunBody (a, keep) :: RunBody (b, keep) :: rest) s
+        | Str ("->", [ c; t ]) -> go (RunBody (c, depth) :: CutTo depth :: RunBody (t, keep) :: rest) s
+        | Str (";", [ Str ("->", [ c; t ]); e ]) ->
+            go (RunBody (c, depth + 1) :: CutTo depth :: RunBody (t, keep) :: rest) (orElse (RunBody (e, keep) :: rest) s)
+        | Str (";", [ a; b ]) -> go (RunBody (a, keep) :: rest) (orElse (RunBody (b, keep) :: rest) s)
+        | Str (("\\\\+" | "not"), [ g ]) -> go [ CallTerm g; CutTo depth; RunBody (Atom "fail", 0) ] (orElse rest s)
+        | Str ("forall", [ c; a ]) ->
+            go [ CallTerm c; CallTerm (Str ("\\\\+", [ a ])); CutTo depth; RunBody (Atom "fail", 0) ] (orElse rest s)
+        | Str ("once", [ g ]) -> go (CallTerm g :: CutTo depth :: rest) s
+        | Str ("ignore", [ g ]) -> go (CallTerm g :: CutTo depth :: rest) (orElse rest s)
+        | Str ("call", [ g ]) -> go (CallTerm g :: rest) s
+        | Str ("call", g :: extra) -> go (CallTerm (addArguments s g extra) :: rest) s
+        | Atom name -> call name [] rest s
+        | Str (name, args) -> call name args rest s
+        | other -> failwithf "not a goal: %A" other
+    // The last call of a goal needs no frame, unless it is one of a catch/3.
+    and call name args rest s =
+        let ret = if rest.IsEmpty && frame.CfCatcher.IsNone then endGoal frame s else goingOn rest s
+        match enterGoal ctx name args ret with
+        | Some next -> Some next
+        | None -> backtrack ret
+    go frame.CfSteps s
+
+/// Call a predicate or a builtin, to go on in `ret`.  The compiler puts an
+/// aggregate in line, so as a term one has no code to run, and stops here.
+and enterGoal (ctx: WamContext) (name: string) (args: Value list) (ret: WamState) : WamState option =
+    let regs = Array.create MaxRegs (Unbound -1)
+    args |> List.iteri (fun i arg -> regs.[i + 1] <- derefVar ret.WsBindings arg)
+    let arity = List.length args
+    let key = sprintf "%s/%d" name arity
+    let instr =
+        if Map.containsKey key ctx.WcLabels || Map.containsKey key ctx.WcLoweredPredicates
+        then Call (key, arity)
+        else BuiltinCall (key, arity)
+    match instr, key with
+    | BuiltinCall _, ("findall/3" | "findall/4" | "bagof/3" | "setof/3" | "aggregate_all/3" | "*->/2") ->
+        failwithf "the F# runtime cannot call %s as a term" key
+    | _ -> ()
+    step ctx { ret with WsPC = ret.WsPC - 1; WsRegs = regs } instr
+
+/// The body of a goal, ready to run: without module names, and with a variable
+/// as call/1 of it.  The control structure is that of the call, so what a
+/// variable gets later is a goal of its own.  Throws what call/1 throws.
+and bodyOf (s: WamState) (goal: Value) : Value =
+    let rec body v =
+        match derefVar s.WsBindings v with
+        | Unbound _ as v -> Str ("call", [ v ])
+        | Str (("," | ";" | "->" | "\\\\+" as name), args) when args.Length = (if name = "\\\\+" then 1 else 2) ->
+            Str (name, List.map body args)
+        | Str (":", [ _; g ]) -> body g
+        | Atom _ | Str _ as v -> v
+        | _ -> throwIsoError s (makeTypeError "callable" goal)
+    match derefVar s.WsBindings goal with
+    | Unbound _ -> throwIsoError s (makeInstantiationError ())
+    | goal -> body goal
+
+/// The goal of call/N: a closure with its extra arguments.
+and addArguments (s: WamState) (closure: Value) (extra: Value list) : Value =
+    match derefVar s.WsBindings closure with
+    | Atom name -> Str (name, extra)
+    | Str (":", [ _; g ]) -> addArguments s g extra
+    | Str (name, args) -> Str (name, args @ extra)
+    | Unbound _ -> throwIsoError s (makeInstantiationError ())
+    | other -> throwIsoError s (makeTypeError "callable" other)
+
+/// The goal of `frame` has returned.  Its choice points stay, and backtracking
+/// to one of them brings the frame back.
+and endGoal (frame: CatcherFrame) (s: WamState) : WamState =
+    let ret = frame.CfReturn
+    { s with
+        WsPC       = ret.WsPC
+        WsRegs     = Array.copy ret.WsRegs
+        WsStack    = ret.WsStack
+        WsCP       = ret.WsCP
+        WsCutBar   = ret.WsCutBar
+        WsB0Stack  = ret.WsB0Stack
+        WsCatchers = ret.WsCatchers }
 
 /// Give a thrown term to the innermost running catch/3 that takes it, and go on
-/// with its recovery.  `s` is the state that the throw left.  None: neither the
-/// recovery nor anything from before that catch/3 has an answer.
-and recover (ctx: WamContext) (ball: Value) (s: WamState) : WamState option =
+/// with its recovery.  `s` is the state that the throw left.
+and recover (ball: Value) (s: WamState) : WamState =
     match s.WsCatchers |> List.tryPick (caughtBy ball s) with
     | None -> raise (WamException ball)
-    | Some (caught, recovery) ->
-        let entered =
-            try Choice1Of2 (callGoal ctx recovery None caught)
-            with WamException next -> Choice2Of2 next
-        match entered with
-        | Choice1Of2 (Some next) -> Some next
-        | Choice1Of2 None -> backtrack caught
-        | Choice2Of2 next -> recover ctx next caught
+    | Some (caught, recovery) -> callGoal recovery None caught
 
 /// The state of a catch/3 as it was called, with the thrown term unified with
 /// the catcher, and the recovery to call there.  None if the frame is not one
@@ -4158,6 +4200,9 @@ fs_split_wam_line(Line, Tokens) :-
 fs_tokenize_chars([], [], Toks, Toks) :- !.
 fs_tokenize_chars([], Cur, Toks, [Tok|Toks]) :-
     reverse(Cur, Tok).
+% The name of a conjunction, ,/2, is a token and not a separator.
+fs_tokenize_chars([',', '/'|Rest], [], Toks, Out) :- !,
+    fs_tokenize_chars(Rest, ['/', ','], Toks, Out).
 fs_tokenize_chars([C|Rest], Cur, Toks, Out) :-
     (   fs_wam_separator_char(C)
     ->  (   Cur == []

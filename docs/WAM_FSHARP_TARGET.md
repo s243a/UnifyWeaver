@@ -464,6 +464,13 @@ defines step branches for:
 **Control:** `true/0`, `fail/0`, `!/0` (cut), `\+/1` (negation),
 `call/1+`, `throw/1`, `catch/3`.
 
+A goal that is a term (the arguments of `call/N` and `catch/3`, a variable as
+a goal) can be a conjunction, a disjunction, an if-then-else, `\+/1`, `!`,
+`once/1`, `ignore/1`, `forall/2` or `Module:Goal`, as well as a predicate or a
+builtin. A cut in it is local to it. An aggregate such as `findall/3` or a soft
+cut (`*->`) as a term stops the program with an error: put it in a predicate of
+its own.
+
 **ISO error variants:** Each of `is/2`, the six arithmetic comparisons
 (`>`, `<`, `>=`, `=<`, `=:=`, `=\\=`), and `succ/2` ships in three
 forms: the default (rewritten per-predicate by the iso_errors config),
