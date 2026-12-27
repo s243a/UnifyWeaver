@@ -1,290 +1,316 @@
-[
- {
-  "commit": "1137feff2706d4b33f405d36d3b4f99b503bf7c2",
-  "changed_files": "M src/unifyweaver/grammar/bounded_grammar.pl\n M src/unifyweaver/grammar/grammar_chart.pl\n M src/unifyweaver/grammar/grammar_productions.pl\n M tests/test_grammar_chart.py",
-  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
-  "threads": 4,
-  "torch": "2.16.0+cu132",
-  "gpu": null,
-  "sentences": 67533,
-  "rows_checked": 75574,
-  "ms": {
-   "1": {
-    "counts only": {
-     "C kernel, 1 thread": [
-      0.0193,
-      0.0105,
-      0.0234
-     ],
-     "C kernel, 4 threads": [
-      0.2537,
-      0.24,
-      0.328
-     ]
-    },
-    "counts and parse K": {
-     "C kernel, 1 thread": [
-      0.0314,
-      0.013,
-      0.0523
-     ],
-     "C kernel, 4 threads": [
-      0.2585,
-      0.2451,
-      0.2822
-     ]
-    },
-    "text": {
-     "text to rows, CPU": [
-      0.258,
-      0.2401,
-      0.308
-     ]
-    }
-   },
-   "1024": {
-    "counts only": {
-     "C kernel, 1 thread": [
-      0.2669,
-      0.1802,
-      0.3868
-     ],
-     "C kernel, 4 threads": [
-      0.4786,
-      0.3704,
-      0.8112
-     ]
-    },
-    "counts and parse K": {
-     "C kernel, 1 thread": [
-      0.3925,
-      0.3028,
-      0.5488
-     ],
-     "C kernel, 4 threads": [
-      0.4746,
-      0.3034,
-      0.5861
-     ]
-    },
-    "text": {
-     "text to rows, CPU": [
-      1.924,
-      1.9176,
-      1.9886
-     ]
-    }
-   },
-   "16384": {
-    "counts only": {
-     "C kernel, 1 thread": [
-      2.7533,
-      2.7164,
-      3.6914
-     ],
-     "C kernel, 4 threads": [
-      1.3539,
-      1.1183,
-      1.7039
-     ]
-    },
-    "counts and parse K": {
-     "C kernel, 1 thread": [
-      4.4842,
-      4.3332,
-      5.9642
-     ],
-     "C kernel, 4 threads": [
-      2.5412,
-      1.8294,
-      3.3463
-     ]
-    },
-    "text": {
-     "text to rows, CPU": [
-      15.2326,
-      14.2331,
-      15.5801
-     ]
-    }
-   },
-   "262144": {
-    "counts only": {
-     "C kernel, 1 thread": [
-      50.6351,
-      44.154,
-      64.5779
-     ],
-     "C kernel, 4 threads": [
-      20.4958,
-      14.9414,
-      23.8186
-     ]
-    },
-    "counts and parse K": {
-     "C kernel, 1 thread": [
-      95.3348,
-      93.6313,
-      96.0557
-     ],
-     "C kernel, 4 threads": [
-      31.8891,
-      25.3088,
-      45.868
-     ]
-    },
-    "text": {
-     "text to rows, CPU": [
-      310.3317,
-      301.6116,
-      326.4308
-     ]
-    }
-   }
+{
+ "commit": "e6301137e35e2e4c6d92373e6abb151bd5ab5bd9",
+ "changed_files": "M .github/workflows/test.yml\n M examples/ptx_rows/grammar_cpu_vs_gpu.py\n M scripts/grammar_chart.pl\n M src/unifyweaver/targets/wam_circuit_py/c_rows.py\n M tests/test_grammar_chart.py",
+ "inputs_sha256": "154d3de7ea161b486af6f3054cbcd45500e8625a320f4eade39c256630504d2f",
+ "checked_rows_sha256": "6e79e7127d91c345ea4f4c441830250ccf11f11c58820a51c173780bce2e4b74",
+ "rows_checked": 75574,
+ "every": 1,
+ "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+ "threads_allowed": 4,
+ "compiler_version": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+ "torch": "2.16.0+cu132",
+ "torch_threads": 4,
+ "swipl": "SWI-Prolog version 9.0.4 for x86_64-linux",
+ "gpu": null,
+ "kernels": {
+  "counts only": {
+   "export_sha256": "4ed80b2db20cec4d10e51558f3471412518245ed0b7dfc6f6296ea81c40ec868",
+   "ptx_sha256": "76cd1bcd82b4c71cb15cf011d15c0e7d8df03dc18155807143ab0350b789575e",
+   "c_sha256": "985bb3d62fa5bc29f660b645d8161474f225783fe3850b8c30c5ff8d977d98a5",
+   "lanes": 16,
+   "compiler": [
+    "/usr/bin/gcc",
+    "-O2",
+    "-fno-math-errno",
+    "-ffp-contract=off",
+    "-mavx512f"
+   ],
+   "c_compile_s": 3.183
+  },
+  "counts and parse K": {
+   "export_sha256": "575cf82ace9d29d9b0b16d943106b8549084c7533ddb3c4bfd1b846ed2e8ce22",
+   "ptx_sha256": "030baf63912b10549251d408774ba2f85502c2bfd3b4b0713fbb4797db995f19",
+   "c_sha256": "9e2f020ddec4b847d2abcbe78a0d5284ed58aa8a04a94a6b31b913ca78518f47",
+   "lanes": 16,
+   "compiler": [
+    "/usr/bin/gcc",
+    "-O2",
+    "-fno-math-errno",
+    "-ffp-contract=off",
+    "-mavx512f"
+   ],
+   "c_compile_s": 4.682
   }
  },
- {
-  "commit": "1137feff2706d4b33f405d36d3b4f99b503bf7c2",
-  "changed_files": "M src/unifyweaver/grammar/bounded_grammar.pl\n M src/unifyweaver/grammar/grammar_chart.pl\n M src/unifyweaver/grammar/grammar_productions.pl\n M tests/test_grammar_chart.py",
-  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
-  "threads": 4,
-  "torch": "2.16.0+cu132",
-  "gpu": null,
+ "swi": {
   "sentences": 67533,
-  "rows_checked": 75574,
-  "ms": {
-   "1": {
-    "counts only": {
-     "C kernel, 1 thread": [
-      0.0213,
-      0.0105,
-      0.0323
-     ],
-     "C kernel, 4 threads": [
-      0.2801,
-      0.2693,
-      0.3027
-     ]
-    },
-    "counts and parse K": {
-     "C kernel, 1 thread": [
-      0.0178,
-      0.0094,
-      0.0304
-     ],
-     "C kernel, 4 threads": [
-      0.2081,
-      0.2033,
-      0.2577
-     ]
-    },
-    "text": {
-     "text to rows, CPU": [
-      0.3537,
-      0.2268,
-      0.562
-     ]
-    }
+  "encode_s": 1.738196442,
+  "parse_s": 8.995013437,
+  "decode_s": 2.819157578,
+  "sentences_that_parse": 2894
+ },
+ "threads_used": {
+  "1 sentences, 1 parts": 1,
+  "1 sentences, 4 parts": 4,
+  "1024 sentences, 1 parts": 1,
+  "1024 sentences, 4 parts": 4,
+  "16384 sentences, 1 parts": 1,
+  "16384 sentences, 4 parts": 4,
+  "262144 sentences, 1 parts": 1,
+  "262144 sentences, 4 parts": 4
+ },
+ "ms": {
+  "1": {
+   "counts only": {
+    "kernel: CPU, 1 thread": [
+     0.0274,
+     0.0156,
+     0.0617
+    ],
+    "kernel: CPU, 4 threads": [
+     0.4216,
+     0.2633,
+     0.7136
+    ],
+    "rows to answers: CPU, 1 thread": [
+     0.1271,
+     0.0981,
+     0.2723
+    ],
+    "rows to answers: CPU, 4 threads": [
+     0.5452,
+     0.3418,
+     0.6437
+    ],
+    "text to answers: CPU": [
+     1.3789,
+     1.322,
+     1.708
+    ]
    },
-   "1024": {
-    "counts only": {
-     "C kernel, 1 thread": [
-      0.2294,
-      0.2203,
-      0.278
-     ],
-     "C kernel, 4 threads": [
-      0.4151,
-      0.3531,
-      0.5553
-     ]
-    },
-    "counts and parse K": {
-     "C kernel, 1 thread": [
-      0.3022,
-      0.2656,
-      0.5577
-     ],
-     "C kernel, 4 threads": [
-      0.4733,
-      0.3765,
-      0.7533
-     ]
-    },
-    "text": {
-     "text to rows, CPU": [
-      2.0064,
-      1.8961,
-      2.0404
-     ]
-    }
+   "counts and parse K": {
+    "kernel: CPU, 1 thread": [
+     0.0338,
+     0.0141,
+     0.0687
+    ],
+    "kernel: CPU, 4 threads": [
+     0.3709,
+     0.323,
+     0.4469
+    ],
+    "rows to answers: CPU, 1 thread": [
+     0.1552,
+     0.1167,
+     0.2678
+    ],
+    "rows to answers: CPU, 4 threads": [
+     0.5451,
+     0.3518,
+     0.6133
+    ],
+    "text to answers: CPU": [
+     1.4514,
+     1.3255,
+     1.7348
+    ]
    },
-   "16384": {
-    "counts only": {
-     "C kernel, 1 thread": [
-      3.6198,
-      3.5595,
-      3.8138
-     ],
-     "C kernel, 4 threads": [
-      1.8713,
-      1.3382,
-      2.3338
-     ]
-    },
-    "counts and parse K": {
-     "C kernel, 1 thread": [
-      4.3893,
-      4.3282,
-      6.4147
-     ],
-     "C kernel, 4 threads": [
-      1.9229,
-      1.7646,
-      2.7471
-     ]
-    },
-    "text": {
-     "text to rows, CPU": [
-      13.5377,
-      13.3809,
-      13.9411
-     ]
-    }
+   "text alone": {
+    "text to rows: CPU": [
+     0.3381,
+     0.2845,
+     0.3627
+    ]
+   }
+  },
+  "1024": {
+   "counts only": {
+    "kernel: CPU, 1 thread": [
+     0.204,
+     0.2011,
+     0.2468
+    ],
+    "kernel: CPU, 4 threads": [
+     0.2935,
+     0.2838,
+     0.3192
+    ],
+    "rows to answers: CPU, 1 thread": [
+     0.3665,
+     0.3509,
+     0.3892
+    ],
+    "rows to answers: CPU, 4 threads": [
+     0.4693,
+     0.4488,
+     0.5208
+    ],
+    "text to answers: CPU": [
+     3.1799,
+     3.0956,
+     3.8824
+    ]
    },
-   "262144": {
-    "counts only": {
-     "C kernel, 1 thread": [
-      50.2864,
-      48.4178,
-      58.8012
-     ],
-     "C kernel, 4 threads": [
-      16.3216,
-      14.9305,
-      17.9367
-     ]
-    },
-    "counts and parse K": {
-     "C kernel, 1 thread": [
-      81.3071,
-      76.094,
-      108.6122
-     ],
-     "C kernel, 4 threads": [
-      30.3842,
-      24.7539,
-      35.5554
-     ]
-    },
-    "text": {
-     "text to rows, CPU": [
-      360.5609,
-      295.6187,
-      389.9452
-     ]
-    }
+   "counts and parse K": {
+    "kernel: CPU, 1 thread": [
+     0.3385,
+     0.3236,
+     0.3536
+    ],
+    "kernel: CPU, 4 threads": [
+     0.4643,
+     0.4399,
+     0.5303
+    ],
+    "rows to answers: CPU, 1 thread": [
+     0.5581,
+     0.5284,
+     0.5841
+    ],
+    "rows to answers: CPU, 4 threads": [
+     0.6793,
+     0.6534,
+     0.7241
+    ],
+    "text to answers: CPU": [
+     3.1734,
+     3.0785,
+     3.5669
+    ]
+   },
+   "text alone": {
+    "text to rows: CPU": [
+     2.5184,
+     2.4271,
+     2.6703
+    ]
+   }
+  },
+  "16384": {
+   "counts only": {
+    "kernel: CPU, 1 thread": [
+     3.3031,
+     3.1836,
+     4.1309
+    ],
+    "kernel: CPU, 4 threads": [
+     1.7596,
+     1.5061,
+     2.4223
+    ],
+    "rows to answers: CPU, 1 thread": [
+     6.1356,
+     5.0597,
+     8.1098
+    ],
+    "rows to answers: CPU, 4 threads": [
+     4.1052,
+     3.8417,
+     5.518
+    ],
+    "text to answers: CPU": [
+     22.1029,
+     19.4278,
+     38.3824
+    ]
+   },
+   "counts and parse K": {
+    "kernel: CPU, 1 thread": [
+     5.9975,
+     5.2423,
+     6.4499
+    ],
+    "kernel: CPU, 4 threads": [
+     2.1878,
+     2.1133,
+     3.6497
+    ],
+    "rows to answers: CPU, 1 thread": [
+     8.1654,
+     7.8097,
+     9.6341
+    ],
+    "rows to answers: CPU, 4 threads": [
+     5.4418,
+     4.5308,
+     6.4497
+    ],
+    "text to answers: CPU": [
+     21.3577,
+     19.5613,
+     24.6312
+    ]
+   },
+   "text alone": {
+    "text to rows: CPU": [
+     11.9,
+     11.8236,
+     13.6145
+    ]
+   }
+  },
+  "262144": {
+   "counts only": {
+    "kernel: CPU, 1 thread": [
+     61.5087,
+     48.6353,
+     65.5401
+    ],
+    "kernel: CPU, 4 threads": [
+     16.9387,
+     13.4924,
+     18.7639
+    ],
+    "rows to answers: CPU, 1 thread": [
+     101.933,
+     83.4091,
+     153.0863
+    ],
+    "rows to answers: CPU, 4 threads": [
+     57.1076,
+     51.7144,
+     65.2982
+    ],
+    "text to answers: CPU": [
+     362.2456,
+     337.2774,
+     400.41
+    ]
+   },
+   "counts and parse K": {
+    "kernel: CPU, 1 thread": [
+     98.8945,
+     74.6604,
+     100.3051
+    ],
+    "kernel: CPU, 4 threads": [
+     26.6801,
+     25.9501,
+     28.8399
+    ],
+    "rows to answers: CPU, 1 thread": [
+     159.4418,
+     133.0456,
+     168.6078
+    ],
+    "rows to answers: CPU, 4 threads": [
+     88.9632,
+     85.5271,
+     91.6284
+    ],
+    "text to answers: CPU": [
+     393.2064,
+     387.5878,
+     459.5052
+    ]
+   },
+   "text alone": {
+    "text to rows: CPU": [
+     284.6819,
+     267.2614,
+     303.8631
+    ]
    }
   }
  }
-]
+}

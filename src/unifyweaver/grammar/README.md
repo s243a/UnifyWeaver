@@ -199,20 +199,20 @@ These are at JIT level 1, which kernels of this size get by themselves. The batc
 
 ### The same kernel on a CPU
 
-`c_rows.py` prints the kernel's instruction list as C, with several sentences in each register, and `examples/ptx_rows/grammar_cpu_vs_gpu.py` times it. It gave the simulator's outputs and statuses, bit for bit, on 75,574 rows: the 67,533 sentences of the batches above, their further parses, and rows with odd parse numbers, lengths and tails.
+**Compiled as C, the kernel already gets much of the numeric speed on this workload. What the GPU adds on the same computer has not been measured yet.** `c_rows.py` prints the kernel's instruction list as C, with several sentences in each register. It gives the simulator's outputs and statuses, bit for bit, on 75,574 rows: the 67,533 sentences of the batches above, their further parses, and rows with odd parse numbers, lengths and tails. It is for these grammar kernels only, and refuses instructions, constants or table reads that it can't show to be exact.
 
-Medians in ms, 2026-12-27, for the kernel alone on numbers already in memory. The CPU is a cloud machine's four Xeon cores at 2.1 GHz with AVX-512, and the two figures are two runs. The GPU column is the run above. [Both CPU runs](../../../examples/ptx_rows/results/grammar_cpu_cloud_2026-12-27.json) are kept.
+Medians in ms for 262,144 sentences, 2026-12-27, on four cores of a cloud Xeon at 2.1 GHz with AVX-512 ([all numbers](../../../examples/ptx_rows/results/grammar_cpu_cloud_2026-12-27.json)). The last column is the run above on another computer, so the two sides can't be divided to say what the GPU is worth.
 
-| Sentences | Counts: 1 core | Counts: 4 cores | Counts: GPU | With parse K: 1 core | With parse K: 4 cores | With parse K: GPU |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 0.02, 0.02 | 0.25, 0.28 | 0.13 | 0.03, 0.02 | 0.26, 0.21 | 0.19 |
-| 1,024 | 0.27, 0.23 | 0.48, 0.42 | 0.21 | 0.39, 0.30 | 0.47, 0.47 | 0.36 |
-| 16,384 | 2.8, 3.6 | 1.4, 1.9 | 1.03 | 4.5, 4.4 | 2.5, 1.9 | 1.61 |
-| 262,144 | 51, 50 | 20, 16 | 15.6 | 95, 81 | 32, 30 | 24.7 |
+| Kernel | Step | 1 core | 4 cores | GTX 1660 SUPER |
+|---|---|---:|---:|---:|
+| Counts | Kernel alone, on prepared numbers | 62 | 17 | 15.6 |
+| Counts | From rows to answers, on the host | 102 | 57 | 27.7 |
+| With parse K | Kernel alone, on prepared numbers | 99 | 27 | 24.7 |
+| With parse K | From rows to answers, on the host | 159 | 89 | 39.6 |
 
-- **Most of the gain over SWI is the compiling, not the GPU.** One core runs the counting kernel on about 5 million sentences a second, and the one with parse K on about 3 million. `parse_sentence/3` does several thousand, though it also reads text and builds whole results.
-- **The GPU is about 3 to 4 times one of these cores** on the largest batch, and close to all four together.
-- **These are two different computers.** On the cloud machine, narrower registers cost speed: one core takes about 150 ms with AVX2's 8 lanes and 380 ms with SSE's 4, where 16 lanes take 70 ms (one row repeated 262,144 times, with parse K). The PC's own CPU has not been timed.
+"From rows to answers" includes packing and unpacking on the CPU, which run on one core, and the transfers on the GPU. No Prolog tree is built in any of these. Narrower registers cost speed: with parse K, one core takes about 70 ms with 16 lanes, 150 ms with AVX2's 8 and 380 ms with SSE's 4 (one row repeated 262,144 times).
+
+`examples/ptx_rows/grammar_cpu_vs_gpu.py` checks and times both sides, and SWI, on one computer.
 
 ### Text in and trees out
 
@@ -225,8 +225,8 @@ For the 67,533 sentences, CPU seconds on one cloud core:
 | `decode`, from the kernel's numbers to whole results | 7.5 | 3.1 |
 
 - **What was slow:** `read_input/2` split each text twice and then checked its own tokens in quadratic time, and `decode` worked out the same places in the tree again for every phrase of every tree. The first of these slowed `parse_sentence/3` too.
-- **Text can now go to the GPU.** `grammar_text.TextEncoder` takes the batch as one array of bytes and splits, lower-cases and looks up all of it in a fixed number of PyTorch steps. It gives `encode`'s rows on all of these sentences and on thousands of odd texts. A text that isn't ASCII still goes through Prolog. On four cloud cores 262,144 sentences take 0.31 to 0.36 s. It has not run on a card yet.
-- **Trees are still slow.** Of these sentences only 2,763 (4%) parse. For those, `decode` takes about 0.4 to 0.5 ms each, against 0.25 ms for `parse_sentence/3` from the text. So the kernel pays off when its numbers are the answer, or when only a few trees are wanted. The tags already hold the whole tree, and reading entities and roles straight from them as numbers is the next step to try.
+- **Text can now go to the GPU.** `grammar_text.TextEncoder` takes the batch as one array of bytes and splits, lower-cases and looks up all of it in a fixed number of PyTorch steps. It gives `encode`'s rows on all of these sentences and on thousands of odd texts. A text that isn't ASCII still goes through Prolog. On four cloud cores 262,144 sentences take about 0.3 s, and 0.4 s from text to answers. It has not run on a card yet.
+- **Trees are still slow.** Of these sentences only 2,763 (4%) are complete. For those, `decode` takes about 0.4 to 0.5 ms each, against 0.25 ms for `parse_sentence/3` from the text. So the kernel pays off when its numbers are the answer, or when only a few trees are wanted. The tags already hold the whole tree, and reading entities and roles straight from them as numbers is the next step to try.
 
 ```python
 from wam_circuit_py.grammar_text import TextEncoder

@@ -378,7 +378,12 @@ class GrammarChartTests(unittest.TestCase):
                 parts.append(asked)
         junk = rows.copy()
         junk[:, 2:] = r.integers(-3, 140, size=junk[:, 2:].shape)      # some are no word
-        return np.concatenate(parts + [junk]).astype(np.float32)
+        far = rows.astype(np.float32)               # numbers past 32 and 64 bits, and none
+        for i, v in enumerate((2.0 ** 31, -2.0 ** 31, 2.0 ** 32 + 2 ** 9, 1e30, -1e30, np.inf, -np.inf,
+                               np.nan, 2.5, 0.5, -0.5, 129.0)):
+            for column in r.permutation(18)[:3]:
+                far[i * 3 + column % 3::36, column] = v
+        return np.concatenate([p.astype(np.float32) for p in parts + [junk, far]])
 
     @unittest.skipUnless(shutil.which("gcc") or shutil.which("clang"), "needs a C compiler")
     def test_the_kernel_as_c(self):
@@ -401,6 +406,27 @@ class GrammarChartTests(unittest.TestCase):
             np.testing.assert_array_equal(got, want)
             np.testing.assert_array_equal(got_status, status)
 
+    def test_c_refuses_what_it_cannot_do_exactly(self):
+        from wam_circuit_py.c_rows import emit_c
+
+        rp = self.chart.rp
+        given = dict(inputs=rp.kernel_inputs, outputs=rp.kernel_outputs, init=rp.init, lanes=4)
+        emit_c(rp.prog, tables=rp.host_tables, **given)
+        with self.assertRaisesRegex(ValueError, "not held inside"):
+            emit_c(rp.prog, tables=rp.host_tables[:-1], **given)
+        reads = [k for k, ins in enumerate(rp.prog.ir) if ins[0] == "ld_tab"]
+        low, high, read = rp.prog.ir[reads[0] - 2:reads[0] + 1]
+        self.assertEqual((low[0], high[0]), ("max_l", "min_l"))
+        for at, ins, why in ((-1, (*high[:3], 10 ** 6), "not held inside"), (-1, (*high[:3], 2 ** 31), "32 bits"),
+                             (-2, (*low[:3], -1), "not held inside"), (0, (*read[:3], low[2]), "not held inside"),
+                             (-1, ("add_l", *high[1:]), "not an instruction"),
+                             (0, ("ld_tab_if", *read[1:], "%p1"), "not an instruction")):
+            prog = copy.copy(rp.prog)
+            prog.ir = list(prog.ir)
+            prog.ir[reads[0] + at] = ins
+            with self.assertRaisesRegex(ValueError, why, msg=str(ins)):
+                emit_c(prog, tables=rp.host_tables, **given)
+
     @unittest.skipIf(torch is None, "needs torch")
     def test_text_step(self):
         from wam_circuit_py.grammar_text import TextEncoder
@@ -414,9 +440,12 @@ class GrammarChartTests(unittest.TestCase):
         beyond = ["the caf\u00e9.", "\u0130 cat", "the dog\u2019s cat", "the\u00a0cat\u2003ran", "\u00e9"]
         beyond += ["".join(r.choice(pieces + ["\u00e9", "\u2003"]) for _ in range(9)) for _ in range(300)]
         extra = "[extra_words([lex(incomprehensibilities, noun(x, plural, count)), " \
-                "lex(incomprehensibility, noun(x, singular, count)), lex('Cat', noun(y, singular, count))])]"
+                "lex(incomprehensibility, noun(x, singular, count)), lex('Cat', noun(y, singular, count)), lex(caf\u00e9, noun(z, singular, count))])]"
+        # Every ASCII character alone, beside a word, inside one, and doubled.
+        odd += [t for c in map(chr, range(128)) for t in (c, f"the{c}cat", f"{c}cats {c}", f"cat{c}{c}.", f". {c}")]
+        beyond += ["cafe\u0301 cat", "\u0301the cat", "the c\u0327at", "\u200dcat", "the\u3000cat.", "ca\u00adt"]
         for options, texts in (("[]", odd + beyond + [json.loads(s) for s in self.cases["sentences"]]),
-                               (extra, odd + ["Incomprehensibility ran", "incomprehensibilities",
+                               (extra, odd + beyond + ["caf\u00e9 cat", "CAF\u00c9 ran", "Incomprehensibility ran", "incomprehensibilities",
                                               "incomprehensibilitie", "Cat cat"])):
             want = np.array(G.encode([G.quoted(t) for t in texts], options))
             got = TextEncoder(G.lower(options), options)(texts).numpy()
