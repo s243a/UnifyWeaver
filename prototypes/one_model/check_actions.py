@@ -13,7 +13,7 @@ import sys
 
 import torch
 
-from reader import Reader, fill, use_layer
+from reader import HERE, Reader, fill, use_layer
 
 
 def finished(net, seen):
@@ -28,7 +28,7 @@ def finished(net, seen):
 @torch.inference_mode()
 def read(texts, layers):
     """{layer: actions of each text}"""
-    net = Reader.load()
+    net = Reader.load(f'{HERE}/../clause_rules/run/use_layer.pt')
     out = {name: [] for name in ['as it was', *layers]}
     for a in range(0, len(texts), 200):                                    # attention is big
         seen = [net.look(x) for x in texts[a:a + 200]]

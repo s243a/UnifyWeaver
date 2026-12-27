@@ -48,6 +48,35 @@ So one pass of BERT is nearly as good. A paragraph of three sentences takes abou
 
 ## What isn't joined yet
 
-- **Prolog runs outside PyTorch,** as a separate program. Its table is fixed for the gradient: a loss on the votes reaches the heads and BERT, but no loss reaches the scores of word uses through the grammar.
+- **Prolog runs outside PyTorch,** as a separate program that lists the readings. PyTorch works out their strength again (next section), so training passes through what the rules found but can't make them find something new.
 - The table holds the strongest readings only, so a wrong reading can't be recovered by a vote.
 - *The Oslo Metro is a rapid transit system serving Oslo* gives *Metro is Oslo*: *serving* is read as part of the noun phrase.
+
+## Training through the rules (`rules_train.py`)
+
+For training, Prolog lists every reading of a sentence and the word uses that each one rests on (`table.pl -- readings`). PyTorch works out a reading's strength again as the smallest share among those uses, so a loss on readings reaches the shares and the layer behind them.
+
+For each verb: `loss = -log(strength of the right readings / strength of all readings and of "not a verb here")`, with strengths to the power 0.25.
+
+The answers say only who did what to whom, from spaCy's parses. **Nothing tells the layer what use any word has.** Only the layer learned here (7,690 numbers). BERT and the rules stayed as they were.
+
+```bash
+python rules_train.py run/rules_layer.pt practice.json practice.pt sentences.json sentences.pt ...     # about a minute
+python check_actions.py sentences.json out.json --layers run/rules_layer.pt run/rules_layer_told.pt
+```
+
+It learned from 9,278 verbs in the sentences of earlier tests. The settings were chosen on practice sentences, then frozen (`a618082b2`) before one run on new sentences (`run/test_rules.txt`):
+
+| Word uses | Of what is read, same as spaCy | No such action | All actions read the same |
+|---|---|---|---|
+| Before | 75.2% | 6.7% | 61.1% |
+| Told each word's use by spaCy | 77.2% | 5.4% | 62.6% |
+| **Trained through the rules** | **79.5%** | 2.7% | 62.7% |
+
+- **It beat being told the uses,** because it learns what matters for the readings. It is worse at the uses themselves: on practice sentences it is right in 91% of the words with several uses, against 95% when told and 87% before.
+- **By hand:** it changed 331 readings. Claude judged 80 without knowing which was which: after is better in 43, before in 19, and 18 are unclear (`run/hand_rules_80.json`). Nobody else has checked them.
+- *The committee plans the attack and cut the ropes*: *cut* went from 28% past verb to 93%.
+- It mostly removes wrong readings. It adds few new ones, because the rules are the same.
+- Pronouns didn't change: 116 of 122 (`run/test_pronouns_rules_layer.txt`).
+
+`reader.py` now uses this layer.

@@ -5,7 +5,7 @@
 
 BERT_DIR=... WNDB=... python reader.py "Maria thanked the driver because he had waited."
 
-    text -> BERT, once -> a small layer scores each word's use -> Prolog reads each sentence with those uses
+    text -> BERT, once -> a small layer scores each word's use (trained through the rules, rules_train.py) -> Prolog reads each sentence with those uses
          -> its table of actions and nouns comes back -> BERT's attention heads vote on the subject of each joined
             clause and on what each pronoun means, among the nouns in the table
 
@@ -112,7 +112,7 @@ class Reader(nn.Module):
         self.pronoun, self.subject = nn.Parameter(pronoun.float()), nn.Parameter(subject.float())
 
     @classmethod
-    def load(cls, layer=f'{HERE}/../clause_rules/run/use_layer.pt'):
+    def load(cls, layer=f'{HERE}/run/rules_layer.pt'):
         import bert
         c = os.path.join(HERE, '..')
         with open(f'{c}/trained_heads/run/weights.json') as f:

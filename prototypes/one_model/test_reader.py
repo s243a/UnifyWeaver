@@ -49,3 +49,23 @@ def test_training_reaches_bert_and_the_heads(net):
     (-z.log_softmax(0)[[t.doc[x].text for x in n].index('company')]).backward()
     assert net.pronoun.grad.abs().max() > 0 and net.bert.encoder.layer[0].attention.self.query.weight.grad.abs().max() > 0
     net.zero_grad()
+
+
+def test_training_goes_through_the_rules(net):
+    """A reading's strength in PyTorch is Prolog's, and learning from who did what lowers the loss."""
+    spacy = pytest.importorskip('spacy')
+    if not spacy.util.is_package('en_core_web_md'):
+        pytest.skip('the answers come from en_core_web_md')
+    import rules_train as R
+    text = ['The old fuel tanks leaked in the rain.', 'He plans the attack on Milan and cut the ropes.']
+    docs = list(spacy.load('en_core_web_md').pipe(text))
+    at = net.at
+    states = [torch.stack([net.look(x).states] * (at + 1)).detach() for x in text]
+    layer = net.layer | {'layer': at}
+    x = R.Lessons(docs, states, layer)
+    P = x.shares(layer)
+    s = torch.scatter_reduce(x.fixed, 0, x.reading, P[x.rests[0], x.rests[1]], 'amin')
+    ours = R.tables(R.lines(docs, states, layer, R.LEAST), ('readings',))
+    assert len(s) and all(any(abs(float(v) - r[4]) < .02 for some in ours for r in some) for v in s)
+    before, after = x.loss(layer).mean(), x.loss(R.train([x], layer, .003, 20)).mean()
+    assert after < before
