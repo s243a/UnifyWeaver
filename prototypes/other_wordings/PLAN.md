@@ -59,6 +59,8 @@ Also reported, not decided on: recall in the top 10 out of the right ones among 
 
 `direction.py` takes 74 Wikipedia sentences where one name acts on another, active or passive, with verbs that don't hold both ways by themselves (*acquired*, *sued*, *invaded* and twelve more). Four statements go with each: the names the right way round and the wrong way round, and the same two with one side left open, as in a search. Two blind readers say which statements the sentence implies, and only sentences where both say yes to the right way and no to the wrong way count. Reported: how often the model accepts each, and what Prolog says. It is not part of the decision above.
 
+The first run, before the shortlists were complete, showed a gap in one of Prolog's rules: in "invaded the Gaza Strip" it took *Gaza* as the one acting, because a name in front of a thing often says whose it is ("NSF fellowships"). The rule now leaves out a word that is part of the searched name. That changes 1 of the 503 old answers, a right *match* that becomes *partial*. `direction_2.json` holds 78 fresh sentences drawn after that change, for Prolog's part of the result.
+
 ## Limits known now
 
 One encoder, one model, Wikipedia sentences, searches written by an AI model, and labels from one model family that could share the scoring model's idea of "implies". The searches ask for a kind of thing on the open side, and few of them have a natural reverse, so this says little about searches where direction decides.

@@ -4,8 +4,10 @@
 """A test apart from the searches: does the model, or Prolog, notice who did it and to whom?
 
     python3 direction.py sample CORPUS.jsonl.gz WORK_DIR > direction.json    # sentences where one name acts on another
-    python3 direction.py packets OUT_DIR                                     # statements for the blind readers A and B
-    BERT_DIR=... MNLI_DIR=... python3 direction.py run ANSWER_DIR            # the result, on the pairs both readers settle
+    python3 direction.py packets OUT_DIR [direction_2]                       # statements for the blind readers A and B
+    BERT_DIR=... MNLI_DIR=... python3 direction.py run ANSWER_DIR [direction_2]   # on the pairs both readers settle
+
+direction.json showed a gap in one Prolog rule, which is now closed. direction_2.json was drawn after that.
 
 Each sentence says that X did something to Y, or that Y had it done by X, with a verb that doesn't hold both ways by
 itself. Four statements go with it: the names the right way round and the wrong way round, and the same two with one
@@ -83,29 +85,33 @@ def sample(corpus, work):
                              for t, v, d, o, p in out[:MOST]) + '\n]')
 
 
-def asks():
+def load(which):
+    return json.load(open(f'{HERE}/{which}.json'))
+
+
+def asks(which='direction'):
     """[(row, form, 0 right way or 1 wrong way, statement)]"""
-    return [(i, form, way, s) for i, r in enumerate(json.load(open(f'{HERE}/direction.json')))
+    return [(i, form, way, s) for i, r in enumerate(load(which))
             for form, two in statements(r['verb'], r['doer'], r['other']).items() for way, s in enumerate(two)]
 
 
-def order(reader):
-    out = asks()
+def order(reader, which='direction'):
+    out = asks(which)
     random.Random(f'{SEED} {reader}').shuffle(out)
     return out
 
 
-def packets(target):
-    rows = json.load(open(f'{HERE}/direction.json'))
+def packets(target, which='direction'):
+    rows = load(which)
     for reader in 'AB':
-        with open(f'{target}/direction_{reader}.txt', 'w') as f:
-            for n, (i, _, _, s) in enumerate(order(reader), 1):
+        with open(f'{target}/{which}_{reader}.txt', 'w') as f:
+            for n, (i, _, _, s) in enumerate(order(reader, which), 1):
                 f.write(f"{n}. SENTENCE: {rows[i]['text']}\n   STATEMENT: {s}\n")
 
 
-def votes(folder, reader):
-    said = dict(line.split() for line in open(f'{folder}/direction_{reader}.ans') if line.strip())
-    keys = order(reader)
+def votes(folder, reader, which='direction'):
+    said = dict(line.split() for line in open(f'{folder}/{which}_{reader}.ans') if line.strip())
+    keys = order(reader, which)
     if set(said) != {str(n) for n in range(1, len(keys) + 1)} or not set(said.values()) <= {'yes', 'no', 'unsure'}:
         raise ValueError(f'reader {reader} has not answered every statement once')
     return {k[:3]: said[str(n)] for n, k in enumerate(keys, 1)}
@@ -129,12 +135,12 @@ def prolog(rows):
     return {tuple(map(int, e.split('.'))): out.get(e, 'no words') for e in words}
 
 
-def run(folder):
+def run(folder, which='direction'):
     import wording
-    rows, a, b = json.load(open(f'{HERE}/direction.json')), votes(folder, 'A'), votes(folder, 'B')
+    rows, a, b = load(which), votes(folder, 'A', which), votes(folder, 'B', which)
     kept = {f: [i for i in range(len(rows)) if a[i, f, 0] == b[i, f, 0] == 'yes' and a[i, f, 1] == b[i, f, 1] == 'no']
             for f in ('names', 'open side')}
-    keys = asks()
+    keys = asks(which)
     model = dict(zip([k[:3] for k in keys], wording.Entail(os.environ['MNLI_DIR'])([(rows[i]['text'], s) for i, _, _, s in keys])))
     told = prolog(rows)
     print(len(rows), 'sentences; readers agree on', sum(a[k] == b[k] for k in a), 'of', len(a), 'statements')
