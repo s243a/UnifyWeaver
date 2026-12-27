@@ -141,9 +141,6 @@ fsharp_wam_builtin_state_type :-
     | FactRetry      of varId: int * remaining: string list * retPC: int
     | HopsRetry      of varId: int * remaining: int list   * retPC: int
     | FFIStreamRetry of outRegs: int list * outVars: int list * remaining: Value list list * retPC: int * returnCP: int * returnCutBar: int * returnB0Stack: int list
-    /// Under the choice points of a goal that catch/3 runs.  Backtracking
-    /// stops here while the goal runs, and passes once it has returned.
-    | GoalBarrier    of returned: bool
     /// select/3 enumeration choice point.  Each remaining candidate is
     /// a pair (selected, rest_items): on backtrack the runtime restores
     /// the CP snapshot, unifies elemReg with `selected`, and binds
@@ -188,7 +185,11 @@ exception WamException of Value").
 
 fsharp_wam_choicepoint_type :-
     writeln(
-"type ChoicePoint =
+"/// Register array size — matches Go's [512]Value + padding for X/Y regs.
+[<Literal>]
+let MaxRegs = 600
+
+type ChoicePoint =
     { CpNextPC   : int
       CpRegs     : Value array        // O(1) snapshot via Array.copy
       CpStack    : EnvFrame list
@@ -203,6 +204,8 @@ fsharp_wam_choicepoint_type :-
       // bring back what a Proceed popped since, when the CP belongs to a call
       // that has returned.  A depth would do for the first only.
       CpB0Stack  : int list
+      // The goals of catch/3 that were running (WsCatchers).
+      CpCatchers : CatcherFrame list
       CpAggFrame : AggFrame option
       CpBuiltin  : BuiltinState option }").
 
@@ -218,11 +221,7 @@ fsharp_wam_choicepoint_type :-
 
 fsharp_wam_state_type :-
     writeln(
-"/// Register array size — matches Go's [512]Value + padding for X/Y regs.
-[<Literal>]
-let MaxRegs = 600
-
-type WamState =
+"and WamState =
     { WsPC        : int
       WsRegs      : Value array          // A/X/Y registers — O(1) array access
       WsStack     : EnvFrame list        // environment frames
@@ -259,25 +258,21 @@ type WamState =
       // barrier was set AFTER TryMeElse already incremented
       // WsCPsLen — see issue #2400 follow-up.
       WsB0Stack   : int list
-      // ISO catcher stack for catch/3.  Each catch/3 pushes a frame
-      // carrying the catcher pattern, recovery goal, and a snapshot
-      // of state at catch-entry time.  throw/1 raises a WamException
-      // which the nearest catch/3 try/with catches; the catcher
-      // restores its snapshot, unifies catcher with thrown term, and
-      // runs recovery.  Mirrors Python wam_runtime.catcher_frames.
+      // The goals of catch/3 that are running, and recoveries, innermost
+      // first (callGoal).  A goal that has returned is not in it, but comes
+      // back with a choice point that it left.
       WsCatchers  : CatcherFrame list
     }
 
-/// ISO catcher frame for catch/3.  CfSnapshot is the live state at
-/// catch-entry time; on WamException unwind the catcher restores from
-/// it.  CfSnapshotRegs is a defensive Array.copy of the snapshot''s
-/// WsRegs so that putReg''s in-place mutation between catch and throw
-/// can''t corrupt the saved frame (same discipline as ChoicePoint.CpRegs).
+/// A goal that catch/3 runs, or its recovery.
 and CatcherFrame =
-    { CfCatcherTerm  : Value
-      CfRecoveryTerm : Value
-      CfSnapshot     : WamState
-      CfSnapshotRegs : Value array }
+    { /// The catcher and the recovery.  None for a recovery, which catches
+      /// nothing.
+      CfCatcher : (Value * Value) option
+      /// The state to go on in when the goal returns: that of the call, but
+      /// with the PC and the rest as they are after it.  A throw goes back to
+      /// it too.  Its registers are its own, because putReg writes in place.
+      CfReturn  : WamState }
 
 and BuilderState =
     | BuildStruct of fn: string * reg: int * arity: int * args: Value list
@@ -629,7 +624,7 @@ let derefHeap (heap: Value list) (v: Value) : Value option =
 //   error(ErrorTerm, Context) where Context is an unbound var for v1.
 // throwIsoError wraps an ErrorTerm in the error/2 envelope, deep-derefs
 // it (so the catcher sees what the thrower meant, not stale bindings),
-// then raises WamException for the nearest catch/3 try/with to catch.
+// then raises WamException for the nearest catch/3 that takes it.
 // ============================================================================
 
 /// Build error(instantiation_error, _) inner.
