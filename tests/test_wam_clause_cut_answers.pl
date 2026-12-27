@@ -179,11 +179,8 @@ user:ca_in_not(X, L) :- user:ca_p(X), findall(Y, ( \+ user:ca_q(X, b), Y = X ), 
 
 % known_wrong(Target, Name, Answers): what the target gives for a reason of its
 % own. The test fails when that changes, also when it comes right.
-% haskell: it forks the clauses of ca_p/1 and ca_q/2 in the condition too
-% (2026-12-26).
-known_wrong(haskell, ca_in_cond, ["1 [3,2,none]", "2 [3,none,none]", "3 [none,none,none]"]).
-known_wrong(haskell, ca_in_once, ["1 [c,b,a]", "2 [c,b]", "3 [c]"]).
-known_wrong(haskell, ca_in_not, ["1 [1,1,1]", "2 []", "3 [3]"]).
+% None now.
+:- dynamic known_wrong/3.
 
 shapes(Names) :- findall(N, user:ca_shape(N), Names).
 
