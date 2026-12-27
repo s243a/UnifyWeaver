@@ -93,7 +93,7 @@ test_fsharp_univ_builtin_present :-
         %% Decompose mode: prepends functor atom to arg list.
         sub_string(S, _, _, _, "VList ((Atom fn) :: args)"),
         %% Compose mode: rebuilds Str from list head + tail.
-        sub_string(S, _, _, _, "(Atom fname) :: rest -> Some (Str (fname, rest))")
+        sub_string(S, _, _, _, "| Atom fname, _ :: _ -> Some (Str (fname, rest))")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing =../2 step case patterns')
     ).

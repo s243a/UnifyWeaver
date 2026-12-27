@@ -985,6 +985,7 @@ function builtin_functor(program, state) {
     if (typeof name !== "object" || name === null || name.tag === "unbound") return false;
     let built;
     if (arity.val === 0) {
+      if (name.tag === "struct") return false;
       built = name;
     } else {
       if (name.tag !== "atom") return false;
@@ -1028,7 +1029,9 @@ function builtin_univ(program, state) {
     if (items === null || items.length === 0) return false;
     let built;
     if (items.length === 1) {
-      built = items[0];
+      built = Runtime.deref(state, items[0]);
+      if (typeof built !== "object" || built === null
+          || built.tag === "unbound" || built.tag === "struct") return false;
     } else {
       const name = Runtime.deref(state, items[0]);
       if (typeof name !== "object" || name === null || name.tag !== "atom") return false;

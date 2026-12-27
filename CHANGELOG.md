@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **`T =.. [N, A]` and `functor(T, N, 1)` build the term on the WAM targets.**
+  In a clause that proves `T` unbound (`var(T)` or a mode declaration), the
+  shared compiler used an instruction that only F# and Haskell have. Rust, Go,
+  C, Elixir, Scala and WAT refused the program, and Python, JavaScript, C++ and R
+  answered wrongly. They call the builtin now. Python also mixed up the name of
+  a term with its name and arity, C had no `=../2`, C++ lost the link to a
+  variable that occurs in the list, Scala had neither builtin, and WAT never
+  compared the result with what was there. Haskell still builds a term under
+  another name; see `docs/reports/wam_dynamic_structure_build.md`.
 - **A cut after a call under an aggregate works on the Haskell WAM target.**
   With `h(Y) :- q(Y), !.`, `findall(Y, h(Y), L)` gave every answer of `q/1`,
   and counts and sums took them all. A call now runs its clauses in order

@@ -130,7 +130,7 @@ test_haskell_univ_builtin_present :-
         %% Decompose mode: prepends functor atom to arg list.
         sub_string(S, _, _, _, "VList (Atom fnId : args)"),
         %% Compose mode: rebuilds Str from list head+tail.
-        sub_string(S, _, _, _, "(Atom fname : rest) -> Just (Str fname rest)")
+        sub_string(S, _, _, _, "Atom fname | not (null rest) -> Just (Str fname rest)")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing =../2 step case patterns')
     ).

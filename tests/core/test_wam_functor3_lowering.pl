@@ -60,8 +60,9 @@ test(test_functor3_compose_mode_emits_put_structure_dyn).
 test(test_functor3_no_mode_falls_through_to_builtin).
 test(test_functor3_decompose_mode_falls_through_to_builtin).
 test(test_functor3_arity_matches_set_variable_count).
-test(test_functor3_zero_arity_emits_no_set_variable).
+test(test_functor3_zero_arity_stays_builtin).
 test(test_functor3_non_integer_arity_falls_through).
+test(test_functor3_needs_the_option).
 
 %% Count occurrences of a substring (cheap, used to assert N copies of
 %% set_variable in the emitted WAM text).
@@ -81,7 +82,7 @@ test_functor3_compose_mode_emits_put_structure_dyn :-
     assert(user:mode(make_pair(+, -))),
     assert(user:(make_pair(Name, T) :- functor(T, Name, 2))),
     (   catch(
-            wam_target:compile_predicate_to_wam(make_pair/2, [], WamCode),
+            wam_target:compile_predicate_to_wam(make_pair/2, [put_structure_dyn(true)], WamCode),
             _, fail)
     ->  atom_string(WamCode, S),
         retractall(user:make_pair(_, _)),
@@ -95,13 +96,27 @@ test_functor3_compose_mode_emits_put_structure_dyn :-
         fail_test(Test, compile_failed)
     ).
 
+%  Most targets have no put_structure_dyn: without the option it is a call.
+test_functor3_needs_the_option :-
+    Test = test_functor3_needs_the_option,
+    setup_call_cleanup(
+        ( assertz(user:mode(make_pair_opt(+, -)), Ref),
+          assertz(user:(make_pair_opt(Name, T) :- functor(T, Name, 2)), Clause) ),
+        wam_target:compile_predicate_to_wam(make_pair_opt/2, [], S),
+        ( erase(Ref), erase(Clause) )),
+    (   \+ sub_string(S, _, _, _, "put_structure_dyn"),
+        sub_string(S, _, _, _, "builtin_call functor/3")
+    ->  pass(Test)
+    ;   fail_test(Test, not_a_builtin_call(S))
+    ).
+
 test_functor3_no_mode_falls_through_to_builtin :-
     Test = test_functor3_no_mode_falls_through_to_builtin,
     retractall(user:make_pair_nomode(_, _)),
     retractall(user:mode(make_pair_nomode(_, _))),
     assert(user:(make_pair_nomode(Name, T) :- functor(T, Name, 2))),
     (   catch(
-            wam_target:compile_predicate_to_wam(make_pair_nomode/2, [], WamCode),
+            wam_target:compile_predicate_to_wam(make_pair_nomode/2, [put_structure_dyn(true)], WamCode),
             _, fail)
     ->  atom_string(WamCode, S),
         retractall(user:make_pair_nomode(_, _)),
@@ -121,7 +136,7 @@ test_functor3_decompose_mode_falls_through_to_builtin :-
     assert(user:mode(split_pair(+, -, -))),
     assert(user:(split_pair(T, Name, Arity) :- functor(T, Name, Arity))),
     (   catch(
-            wam_target:compile_predicate_to_wam(split_pair/3, [], WamCode),
+            wam_target:compile_predicate_to_wam(split_pair/3, [put_structure_dyn(true)], WamCode),
             _, fail)
     ->  atom_string(WamCode, S),
         retractall(user:split_pair(_, _, _)),
@@ -145,7 +160,7 @@ test_functor3_arity_matches_set_variable_count :-
     assert(user:mode(make_triple(+, -))),
     assert(user:(make_triple(Name, T) :- functor(T, Name, 3))),
     (   catch(
-            wam_target:compile_predicate_to_wam(make_triple/2, [], WamCode),
+            wam_target:compile_predicate_to_wam(make_triple/2, [put_structure_dyn(true)], WamCode),
             _, fail)
     ->  atom_string(WamCode, S),
         retractall(user:make_triple(_, _)),
@@ -162,25 +177,23 @@ test_functor3_arity_matches_set_variable_count :-
         fail_test(Test, compile_failed)
     ).
 
-test_functor3_zero_arity_emits_no_set_variable :-
-    Test = test_functor3_zero_arity_emits_no_set_variable,
-    %% Arity 0 — fresh atom-as-functor. put_structure_dyn fires with
-    %% put_constant 0, A2 and no set_variable instructions for the
-    %% structure body.
+test_functor3_zero_arity_stays_builtin :-
+    Test = test_functor3_zero_arity_stays_builtin,
+    %% Arity 0: T is the name itself, not a structure without arguments.
     retractall(user:make_atom(_, _)),
     retractall(user:mode(make_atom(_, _))),
     assert(user:mode(make_atom(+, -))),
     assert(user:(make_atom(Name, T) :- functor(T, Name, 0))),
     (   catch(
-            wam_target:compile_predicate_to_wam(make_atom/2, [], WamCode),
+            wam_target:compile_predicate_to_wam(make_atom/2, [put_structure_dyn(true)], WamCode),
             _, fail)
     ->  atom_string(WamCode, S),
         retractall(user:make_atom(_, _)),
         retractall(user:mode(make_atom(_, _))),
-        (   sub_string(S, _, _, _, "put_structure_dyn"),
-            sub_string(S, _, _, _, "put_constant 0, A2")
+        (   \+ sub_string(S, _, _, _, "put_structure_dyn"),
+            sub_string(S, _, _, _, "builtin_call functor/3")
         ->  pass(Test)
-        ;   fail_test(Test, missing_zero_arity_dyn(S))
+        ;   fail_test(Test, not_a_builtin_call(S))
         )
     ;   retractall(user:make_atom(_, _)),
         retractall(user:mode(make_atom(_, _))),
@@ -198,7 +211,7 @@ test_functor3_non_integer_arity_falls_through :-
     assert(user:mode(make_dyn(+, +, -))),
     assert(user:(make_dyn(Name, Arity, T) :- functor(T, Name, Arity))),
     (   catch(
-            wam_target:compile_predicate_to_wam(make_dyn/3, [], WamCode),
+            wam_target:compile_predicate_to_wam(make_dyn/3, [put_structure_dyn(true)], WamCode),
             _, fail)
     ->  atom_string(WamCode, S),
         retractall(user:make_dyn(_, _, _)),

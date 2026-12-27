@@ -1642,6 +1642,44 @@ object WamRuntime {
           val (copied, _) = copyTerm(s, s.regs(1), Map.empty)
           if (unify(s, s.regs(2), copied)) s.pc += 1 else backtrack(s)
 
+        // functor(T, N, A): take T apart if it is bound, otherwise build
+        // it from N and A.
+        case "functor/3" =>
+          val ok = deref(s.bindings, s.regs(1)) match {
+            case Struct(f, n, _) =>
+              unify(s, s.regs(2), Atom(f)) && unify(s, s.regs(3), IntTerm(n))
+            case Ref(_) =>
+              (deref(s.bindings, s.regs(2)), deref(s.bindings, s.regs(3))) match {
+                case (Atom(f), IntTerm(n)) if n > 0 =>
+                  unify(s, s.regs(1), Struct(f, n, Array.fill[WamTerm](n)(freshVar(s))))
+                case (Ref(_), _) | (Struct(_, _, _), _) => false
+                case (atomic, IntTerm(0)) => unify(s, s.regs(1), atomic)
+                case _ => false
+              }
+            case atomic =>
+              unify(s, s.regs(2), atomic) && unify(s, s.regs(3), IntTerm(0))
+          }
+          if (ok) s.pc += 1 else backtrack(s)
+
+        // T =.. [N | Args]: take T apart if it is bound, otherwise build it
+        // from the list, which must be closed.
+        case "=../2" =>
+          val ok = deref(s.bindings, s.regs(1)) match {
+            case Struct(f, _, args) =>
+              unify(s, s.regs(2), seqToList(program, Atom(f) +: args.toSeq))
+            case Ref(_) =>
+              listToSeq(s, program, s.regs(2)) match {
+                case Some(Seq(Ref(_))) | Some(Seq(Struct(_, _, _))) => false
+                case Some(Seq(atomic)) => unify(s, s.regs(1), atomic)
+                case Some(Atom(f) +: args) =>
+                  unify(s, s.regs(1), Struct(f, args.length, args.toArray))
+                case _ => false
+              }
+            case atomic =>
+              unify(s, s.regs(2), seqToList(program, Seq(atomic)))
+          }
+          if (ok) s.pc += 1 else backtrack(s)
+
         // append(A, B, C):
         //   * concat-mode (A, B both ground): build C and unify
         //   * split-mode  (C ground, at least one of A/B unbound):
@@ -2593,8 +2631,8 @@ object WamRuntime {
   // List helpers
   // ----------------------------------------------------------
   // listToSeq deconstructs a Prolog list term into a Scala Seq. Returns
-  // None for partial / improper lists (unbound tail or non-cons cell
-  // before the closing []). Cons cells use functor `[|]` from the
+  // None for partial / improper / cyclic lists (unbound tail or non-cons
+  // cell before the closing []). Cons cells use functor `[|]` from the
   // intern table; the empty list is the atom `[]`.
 
   def listToSeq(s: WamState, program: WamProgram, list: WamTerm): Option[Seq[WamTerm]] = {
@@ -2602,6 +2640,9 @@ object WamRuntime {
     val consId  = program.internTable.lookupId("[|]")
     val buf = scala.collection.mutable.ListBuffer.empty[WamTerm]
     var cur = deref(s.bindings, list)
+    // One step for two of cur, so cur meets it in a cyclic list.
+    var slow = cur
+    var oddStep = false
     while (true) {
       cur match {
         case Atom(id) if id == emptyId =>
@@ -2609,6 +2650,12 @@ object WamRuntime {
         case Struct(f, 2, args) if f == consId =>
           buf.append(deref(s.bindings, args(0)))
           cur = deref(s.bindings, args(1))
+          if (cur eq slow) return None
+          oddStep = !oddStep
+          if (!oddStep) slow match {
+            case Struct(_, 2, slowArgs) => slow = deref(s.bindings, slowArgs(1))
+            case _ =>
+          }
         case _ =>
           return None
       }

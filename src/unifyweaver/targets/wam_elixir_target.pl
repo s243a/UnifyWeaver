@@ -1735,7 +1735,7 @@ compile_utility_helpers_to_elixir(Code) :-
           {:unbound, _} = unb ->
             list = deref_var(state, get_reg(state, 2))
             case wam_list_to_native(state, list) do
-              {:ok, [name]} ->
+              {:ok, [name]} when is_binary(name) or is_atom(name) or is_number(name) ->
                 # Singleton: Term = Name (atomic).
                 case unify(state, unb, name) do
                   {:ok, s} ->
