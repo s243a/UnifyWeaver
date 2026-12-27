@@ -61,7 +61,7 @@ So one pass of BERT is nearly as good. A paragraph of three sentences takes abou
 
 A timing experiment on made-up texts: 64 paragraphs (256 sentences, 5,264 words, `timing_texts.json`). It says nothing about accuracy and isn't a general speedup.
 
-One run on John's GTX 1660 SUPER (6 GB) and i7-10700KF, 4 CPU threads, at commit `84161e5c9` (`run/gpu_timing.json`). Seconds for all 64 paragraphs, median of 3 trials on the CPU and 7 on the GPU:
+One run on John's GTX 1660 SUPER (6 GB) and i7-10700KF, 4 CPU threads, at commit `84161e5c9` (`run/gpu_timing.json` is the printed summary, with the hash of the full file). Seconds for all 64 paragraphs, median of 3 trials on the CPU and 7 on the GPU:
 
 | | 1 at a time | 8 | 32 |
 |---|---:|---:|---:|
@@ -69,12 +69,21 @@ One run on John's GTX 1660 SUPER (6 GB) and i7-10700KF, 4 CPU threads, at commit
 | GPU | 1.17 | 1.01 | 1.00 |
 | GPU, half precision | 3.92 | 2.89 | 2.83 |
 
-- **Every trial read the same** as the CPU, one paragraph at a time, half precision included.
+- **Every trial with timed steps read the same** as the CPU, one paragraph at a time, half precision included. The whole-call times above come from separate calls of the same reader, whose answers aren't kept.
 - **At 8 paragraphs at a time the GPU was 3.9 times as fast** as this CPU: about 250 sentences a second.
-- **Where that 1.01 s goes:** BERT 0.54, word pieces to words 0.19, Prolog 0.17 (17%), everything else 0.11. If Prolog took no time, reading would be about 1.2 times as fast. Prolog runs as four processes side by side, and just starting and stopping one takes about 0.07 s, so part of its share isn't the rules at all.
-- **Half precision was 2.9 times slower** on this card, all of it in BERT. The cause wasn't looked for. It does use less memory.
-- **Memory for reading** 8 at a time: 516 MiB in use at the peak, 288 at half precision.
-- **Training steps:** all sizes fit. With AdamW on all of BERT, 8 paragraphs take 0.27 s and 2.2 GiB at the peak; 32 take 1.16 s and 3.9 GiB, with 229 MiB left free on the card, so 32 is near the limit. The text of 425 words takes 0.41 s and 2.4 GiB. The loss is made up and Prolog isn't in these steps.
+- **Where that 1.01 s goes, roughly:** BERT 0.54, word pieces to words 0.19, Prolog 0.17 (17%), everything else 0.11. The steps are timed apart, so they don't add up exactly. If Prolog took no time, reading would be about 1.2 times as fast. Prolog runs as four processes side by side, and just starting and stopping one takes about 0.07 s, so part of its share isn't the rules at all.
+- **Half precision was 2.9 times slower** on this card, nearly all of it in BERT. The cause wasn't looked for. It does use less memory.
+- **Memory for reading** 8 at a time: 516 MiB allocated at the peak, 288 at half precision.
+- **Training steps:** every size that was tried fits. The loss is made up and Prolog isn't in these steps. With AdamW on all of BERT:
+
+| Paragraphs | Seconds | Peak allocated, MiB | Peak reserved, MiB | Free on the card afterwards, MiB |
+|---|---:|---:|---:|---:|
+| 8 | 0.27 | 2,213 | 2,502 | 2,604 |
+| 16 | 0.51 | 2,816 | 3,130 | 1,976 |
+| 32 | 1.16 | 3,963 | 4,412 | 229 |
+| 1 of 425 words | 0.41 | 2,496 | 2,526 | 2,580 |
+
+So 32 leaves little room on this PC. The largest batch that fits wasn't looked for.
 
 What it measures:
 
