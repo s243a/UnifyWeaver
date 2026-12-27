@@ -704,12 +704,6 @@ ct_xfail(fsharp, bagof_term, wrong([bag, set, hat])).
 ct_xfail(fsharp_functions, bagof_term, wrong([bag, set, hat])).
 ct_skip(wat, bagof_term).
 ct_skip(elixir, bagof_term).
-% elixir: the same parallel run takes the arms of an if-then-else for clauses,
-% so the findall over cor_or/2 crashes ("the choice point ... is gone before
-% its commit"). A crash is not a wrong answer, so it is a skip. All answers
-% are right with intra_query_parallel(false), and ca_order in
-% test_wam_clause_cut_answers.pl asks the question without a findall.
-ct_skip(elixir, cond_cut_all).
 % wat: findall/3 is not implemented (`collect` binds the result to the sum, 0).
 % The queries that it answers as expected (all, alias) are right by chance. On
 % main the 0 went to an overwritten register, so the result stayed unbound and
