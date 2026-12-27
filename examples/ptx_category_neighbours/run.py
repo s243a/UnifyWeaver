@@ -7,7 +7,7 @@
     python3 $R show Machine_learning Temperature     # answers, by name (SWI)
     python3 $R check --out check.jsonl               # CPU: sizes, SWI and simulator parity
     python3 $R gpu --out gpu.jsonl                   # CUDA: every answer, then timings
-    python3 $R gpu --split 16384,32768 --out s.jsonl # also in smaller launches
+    python3 $R gpu --split 16384,32768 --processes 3 --out s.jsonl  # also in smaller launches
     python3 $R report check.jsonl gpu.jsonl          # Markdown tables
 """
 
@@ -17,6 +17,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import math
 import os
 import random
 import statistics
@@ -45,6 +46,9 @@ GROUPS = {"children": (("closest/3", "closest_agg/3"), ("related/3", "related_fa
           "descendants": (("closest/3", "closest_span/3"), ("near/4", "near_span/4"),
                           ("near3/8", "near3_span/8"))}
 VARIANTS = ("real", "shuffled", "even")
+# A split's verdict: the launch size that decides, the processes it needs, and the
+# kernel-time ratio (one launch / split) that every one of them must pass.
+MAIN_SPLIT, PROCESSES, HELPS, COSTS = 16384, 3, 1.1, 0.9
 
 
 def variant(g: C.Graph, which: str, cap: int) -> C.Graph:
@@ -321,11 +325,8 @@ def run_job(job: Dict[str, Any], wall_cap_s: float, dry_run: bool = False) -> Di
     return res
 
 
-def gpu_stage(args) -> bool:
-    if not args.dry_run and not (R.HAVE_TORCH and R.torch.cuda.is_available()):
-        print("no CUDA device: --dry-run runs the simulator instead (slow)", file=sys.stderr)
-        return False
-    fine, at = True, commit()
+def gpu_jobs(args):
+    """(data, variant, lowered predicates, the ones timed together, their job)."""
     for data, v, g in graphs(args):
         low = lower(g, args.cap, args.preds.split(","))
         for group in GROUPS[args.by]:
@@ -333,33 +334,81 @@ def gpu_stage(args) -> bool:
             for p in [p for p in group if "refused" in low[p]]:
                 emit({"kind": "refused", "data": data, "variant": v, "pred": p, **low[p]}, args.out)
             group = [p for p in group if "rp" in low[p]]
-            if not group:
-                continue
-            job = gpu_job(g, args.cap, {p: low[p]["export"] for p in group}, args.R,
-                          args.warmups, args.trials, args.split)
+            if group:
+                yield data, v, low, group, gpu_job(g, args.cap, {p: low[p]["export"] for p in group},
+                                                   args.R, args.warmups, args.trials, args.split)
+
+
+def gpu_stage(args) -> bool:
+    if not args.dry_run and not (R.HAVE_TORCH and R.torch.cuda.is_available()):
+        print("no CUDA device: --dry-run runs the simulator instead (slow)", file=sys.stderr)
+        return False
+    if args.split and args.out and Path(args.out).exists():
+        print(f"{args.out} exists: --split needs a new file", file=sys.stderr)
+        return False
+    fine, at, jobs = True, commit(), gpu_jobs(args)
+    for process in range(1, args.processes + 1):
+        jobs = list(jobs) if args.processes > 1 else jobs
+        for data, v, low, group, job in jobs:
             t = time.perf_counter()
             rec = run_job(job, args.wall_cap_s, args.dry_run)
             wall = round(time.perf_counter() - t, 1)
             for p in group:
                 one = rec.get("preds", {}).get(p, {})
-                fine &= not rec.get("error") and one["wrong"] == one["raw_wrong"] == one.get("timed_wrong", 0) == 0
+                fine &= not rec.get("error") and one["wrong"] == one["raw_wrong"] == 0
                 emit({"kind": "gpu", "data": data, "variant": v, "cap": args.cap, "pred": p,
                       "commit": at, "device": rec.get("device"), "error": rec.get("error"),
                       "sha256": {"program": digest(low["text"]), "facts": digest(low["facts"]),
                                  "checked_rows": digest(job["every"]), "timed_rows": digest(job["rows"]),
                                  "export": digest(low[p]["export"])},
-                      "ir_ops": low[p]["ir_ops"], "child_s": wall, **one}, args.out)
+                      "ir_ops": low[p]["ir_ops"], "child_s": wall,
+                      **({"asked": {"split": args.split, "R": args.R, "trials": args.trials},
+                          "process": process, "pid": rec.get("pid"), "torch": rec.get("torch")}
+                         if args.split else {}), **one}, args.out)
+            if args.split and not fine:
+                print("stopped: the last process failed", file=sys.stderr)
+                return False
     return fine
 
 
-def launch_sizes(op, x) -> Any:
-    """``op(x)``, and the rows of each launch it took."""
+def watched(op, fn) -> Any:
+    """``fn()``, and the rows of each launch ``op`` made for it, each one into
+    buffers that start as junk."""
     sizes, inner = [], op._launch_rows
-    op._launch_rows = lambda kin, *a: (sizes.append(int(kin.shape[0])), inner(kin, *a))
+
+    def launch(kin, out, status, *rest):
+        sizes.append(int(kin.shape[0]))
+        out.fill_(float("nan"))
+        status.fill_(-7)
+        inner(kin, out, status, *rest)
+
+    op._launch_rows = launch
     try:
-        return op(x), sizes
+        return fn(), sizes
     finally:
         del op._launch_rows                            # back to the class's method
+
+
+def in_launches(rows: int, most: Optional[int]) -> List[int]:
+    """The launches a batch of ``rows`` takes, of at most ``most`` rows."""
+    return [min(most or rows, rows - i) for i in range(0, rows, most or rows)]
+
+
+def check_batch(op, x, want: Sequence[Sequence[Any]], most: Optional[int]) -> Dict[str, Any]:
+    """The batch ``x`` in launches of at most ``most`` rows: the launches, and the
+    rows that are wrong in the kernel's buffers and in what the op returns."""
+    op.rows_per_launch = most
+    kin = x.to(R.torch.float32).contiguous()
+    (out, status), raw_sizes = watched(op, lambda: op._launch(kin))
+    back, sizes = watched(op, lambda: op(x))
+    op.rows_per_launch = None
+    if not raw_sizes == sizes == in_launches(len(x), most):
+        raise RuntimeError(f"launches of {raw_sizes} and {sizes} rows for rows_per_launch={most}")
+    ok = R.STATUS_CODES["ok"]
+    return {"launches": sizes,
+            "raw_wrong": sum(c != w[2] or c == ok and o != [*w[0], 0]
+                             for o, c, w in zip(out.cpu().tolist(), status.cpu().tolist(), want, strict=True)),
+            "wrong": sum([o, b, c] != w for o, b, c, w in zip(*(v.cpu().tolist() for v in back), want, strict=True))}
 
 
 def child(path: str, dry_run: bool = False) -> int:
@@ -373,7 +422,7 @@ def child(path: str, dry_run: bool = False) -> int:
     dev = torch.device("cuda", torch.cuda.current_device()) if cuda else torch.device("cpu")
     sync = torch.cuda.synchronize if cuda else (lambda: None)
     res: Dict[str, Any] = {"device": torch.cuda.get_device_name(dev) if cuda else "cpu (simulator)",
-                           "torch": torch.__version__, "preds": {}}
+                           "torch": torch.__version__, "pid": os.getpid(), "preds": {}}
     ops = {}
     for p, export in job["exports"].items():
         op = ops[p] = R.RowPredicateOp(export)
@@ -402,23 +451,16 @@ def child(path: str, dry_run: bool = False) -> int:
         one["ms"] = {}
     # The largest batch, in one launch and split: every row, and the launches it took.
     splits = job["split"]
+    batches = []
     if splits:
         x = torch.tensor(job["rows"], dtype=torch.int64, device=dev)
         for p, op in ops.items():
-            one = res["preds"][p]
-            one["timed_wrong"], one["split"] = 0, {}
-            for s in [None, *splits]:
-                op.rows_per_launch = s
-                back, sizes = launch_sizes(op, x)
-                if sizes != [min(s or len(x), len(x) - i) for i in range(0, len(x), s or len(x))]:
-                    raise RuntimeError(f"{p}: launches of {sizes} rows for rows_per_launch={s}")
-                got = [[o, b, c] for o, b, c in zip(*(v.cpu().tolist() for v in back), strict=True)]
-                bad = sum(a != b for a, b in zip(got, job["timed_want"][p], strict=True))
-                one["timed_wrong"] += bad
-                if s:
-                    one["split"][str(s)] = {"wrong": bad, "ms": {}}
-            op.rows_per_launch = None
-    if any(one["wrong"] or one["raw_wrong"] or one.get("timed_wrong") for one in res["preds"].values()):
+            one, want = res["preds"][p], job["timed_want"][p]
+            one["batch"] = check_batch(op, x, want, None)
+            one["split"] = {str(s): {**check_batch(op, x, want, s), "ms": {}, "trials_ms": {}} for s in splits}
+            one["trials_ms"] = {}
+            batches += [one["batch"], *one["split"].values()]
+    if any(one["wrong"] or one["raw_wrong"] for one in [*res["preds"].values(), *batches]):
         print("RESULT " + json.dumps(res), flush=True)
         return 3
     for r in job["R"]:
@@ -444,8 +486,11 @@ def child(path: str, dry_run: bool = False) -> int:
                 ms["e2e"].append((time.perf_counter() - t) * 1e3)
         for (p, s), ms in got.items():
             one = res["preds"][p]
-            (one["split"][str(s)] if s else one)["ms"][str(r)] = {
-                k: [round(q, 4) for q in statistics.quantiles(v, n=4)] for k, v in ms.items()}  # quartiles
+            one = one["split"][str(s)] if s else one
+            one["ms"][str(r)] = {k: [round(q, 4) for q in statistics.quantiles(v, n=4)]
+                                 for k, v in ms.items()}                          # quartiles
+            if splits:
+                one["trials_ms"][str(r)] = ms
     print("RESULT " + json.dumps(res), flush=True)
     return 0
 
@@ -510,31 +555,83 @@ def report(paths: Sequence[str]) -> bool:
     return True
 
 
+def split_problem(recs: Sequence[Dict[str, Any]], s: int) -> Optional[str]:
+    """Why these processes' records give no verdict on launches of ``s`` rows."""
+    if len(recs) != PROCESSES or len({r["process"] for r in recs}) != len(recs) or len({r["pid"] for r in recs}) != len(recs):
+        return f"{len({(r['process'], r['pid']) for r in recs})} processes in {len(recs)} records, not {PROCESSES}"
+    if any(r["error"] for r in recs):
+        return "a process failed"
+    same = [json.dumps([r["commit"], r["device"], r["torch"], r["jit_level"], r["sha256"], r["asked"]], sort_keys=True)
+            for r in recs]
+    if len(set(same)) > 1:
+        return "the processes differ in commit, device, JIT level or inputs"
+    if recs[0]["commit"].endswith("+"):
+        return "uncommitted changes"
+    big, trials = max(recs[0]["asked"]["R"]), recs[0]["asked"]["trials"]
+    for r in recs:
+        cut = r["split"].get(str(s), {})
+        for one, most in ((r["batch"], None), (cut, s)):
+            if one.get("launches") != in_launches(big, most) or one["wrong"] or one["raw_wrong"]:
+                return "wrong rows or launches"
+        for one, sizes in ((r, r["asked"]["R"]), (cut, [n for n in r["asked"]["R"] if n > s])):
+            if set(one["trials_ms"]) != set(map(str, sizes)):
+                return "batch sizes missing"
+            for ms in one["trials_ms"].values():
+                if set(ms) != {"kernel", "op", "e2e"} or any(
+                        len(v) != trials or not all(isinstance(q, float) and math.isfinite(q) and q > 0 for q in v)
+                        for v in ms.values()):
+                    return "timings missing or not positive"
+    return None
+
+
+def verdict(ratios: Sequence[float]) -> str:
+    return ("helps" if min(ratios) > HELPS else "costs time" if max(ratios) < COSTS else "undecided")
+
+
+def predicted() -> Dict[Any, float]:
+    """The estimate of the committed run (results/gpu.jsonl), made before any
+    split was timed: one launch of 262,144 rows / 16 launches of 16,384."""
+    out = {}
+    for l in (HERE / "results" / "gpu.jsonl").read_text().splitlines():
+        r = json.loads(l)
+        if "ms" in r:
+            out[r["data"], r["variant"], r["pred"]] = (
+                r["ms"]["262144"]["kernel"][1] / (16 * r["ms"]["16384"]["kernel"][1]))
+    return out
+
+
 def report_split(gpus: Sequence[Dict[str, Any]]) -> None:
-    """One launch of the largest batch against the same rows split: the median
-    over the processes (records), and the ratio in each one. ``expected`` is the
-    README's estimate, from the time of one launch of the split's size."""
+    """One launch of the largest batch against the same rows split, by the medians
+    of each process's trials. The verdict is on kernel time alone."""
     groups: Dict[Any, List[Dict[str, Any]]] = {}
     for r in gpus:
-        for s in r.get("split") or {} if not r["error"] else {}:
-            groups.setdefault((r["data"], r["variant"], r["pred"], int(s)), []).append(r)
+        if "asked" in r:
+            groups.setdefault((r["data"], r["variant"], r["pred"]), []).append(r)
     if not groups:
         return
-    print("\nOne launch against launches of fewer rows, ms:\n\n| data | links | predicate | rows | "
-          "rows per launch | kernel: one | split | one / split, each process | expected | "
-          "op: one / split | end to end: one / split |\n|---|---|---|---:|---:|---:|---:|---|---:|---|---|")
-    for (data, v, pred, s), recs in groups.items():
-        big = max(recs[0]["split"][str(s)]["ms"], key=int, default=None)
-        if big is None:                                # no batch larger than the launch
-            continue
-        one = {k: [r["ms"][big][k][1] for r in recs] for k in ("kernel", "op", "e2e")}
-        cut = {k: [r["split"][str(s)]["ms"][big][k][1] for r in recs] for k in one}
-        mid = {k: (statistics.median(one[k]), statistics.median(cut[k])) for k in one}
-        small = [r["ms"][str(s)]["kernel"][1] for r in recs if str(s) in r["ms"]]
-        guess = f"{mid['kernel'][0] / (int(big) / s * statistics.median(small)):.2f}" if small else "-"
-        print(f"| {data} | {v} | `{pred}` | {int(big):,} | {s:,} | {mid['kernel'][0]:.2f} | {mid['kernel'][1]:.2f} | "
-              + ", ".join(f"{a / b:.2f}" for a, b in zip(one["kernel"], cut["kernel"]))
-              + f" | {guess} | {mid['op'][0]:.2f} / {mid['op'][1]:.2f} | {mid['e2e'][0]:.2f} / {mid['e2e'][1]:.2f} |")
+    before = predicted()
+    print("\nOne launch / the same rows split, by median time in each process. Above 1 the split is faster.\n\n"
+          "| data | links | predicate | rows per launch | verdict | kernel | op | end to end | "
+          "kernel ms: one, split | predicted before | estimate in this run |\n"
+          "|---|---|---|---:|---|---|---|---|---|---:|---:|")
+    for (data, v, pred), recs in groups.items():
+        big = max(recs[0]["asked"]["R"])
+        for s in [s for s in recs[0]["asked"]["split"] if s < big]:
+            head = f"| {data} | {v} | `{pred}` | {s:,}{'' if s == MAIN_SPLIT else ' (secondary)'} | "
+            why = split_problem(recs, s)
+            if why:
+                print(head + f"inconclusive: {why} |" + " |" * 6)
+                continue
+            mid = lambda one, n, k: statistics.median(one["trials_ms"][str(n)][k])  # noqa: E731
+            one = {k: [mid(r, big, k) for r in recs] for k in ("kernel", "op", "e2e")}
+            cut = {k: [mid(r["split"][str(s)], big, k) for r in recs] for k in one}
+            ratios = {k: [a / b for a, b in zip(one[k], cut[k])] for k in one}
+            old = before.get((data, v, pred)) if (big, s) == (262144, 16384) else None
+            now = [a / (big / s * mid(r, s, "kernel")) for a, r in zip(one["kernel"], recs) if str(s) in r["ms"]]
+            print(head + f"{verdict(ratios['kernel'])} | "
+                  + " | ".join(", ".join(f"{q:.2f}" for q in ratios[k]) for k in ratios)
+                  + f" | {statistics.median(one['kernel']):.2f}, {statistics.median(cut['kernel']):.2f} | "
+                  + (f"{old:.2f}" if old else "-") + " | " + (f"{statistics.median(now):.2f}" if now else "-") + " |")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -553,6 +650,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--R", type=lambda s: [int(x) for x in s.split(",")], default=[1024, 16384, 262144])
     ap.add_argument("--split", type=lambda s: [int(x) for x in s.split(",")], default=[], metavar="ROWS,...",
                     help="gpu: also time the batches in launches of at most this many rows (rows_per_launch)")
+    ap.add_argument("--processes", type=int, default=1, help="gpu: fresh processes for each pair of predicates")
     ap.add_argument("--warmups", type=int, default=5)
     ap.add_argument("--trials", type=int, default=20)
     ap.add_argument("--dry-run", action="store_true", help="gpu: the simulator on the CPU, not a GPU")
