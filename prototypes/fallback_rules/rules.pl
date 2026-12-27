@@ -18,6 +18,8 @@
 :- module(fallback_rules, [answer/3, role/5, suggestion/3, pointed/2]).
 :- use_module(library(lists)).
 :- discontiguous fills/5.
+% A word can have two possible heads when the facts come from from_reader.py, so a way up can meet itself.
+:- table up/3, clause_head/3.
 :- dynamic([user:word/5, user:link/4, user:type/3, user:action/3, user:hit/3,
             user:asks/2, user:wants/4, user:kind/2, user:g1/2,
             user:usually/3, user:unless/3, user:suggests/4, user:points/2]).
@@ -164,8 +166,8 @@ ends_in_ed(S, V) :- lower(S, V, W), member(End, [ed, en]), sub_atom(W, _, 2, 0, 
 antecedent(S, X0, X) :-
     lower(S, X0, W), memberchk(W, [which, that, who, whom]), clause_head(S, X0, X), !.
 antecedent(_, X, X).
-clause_head(S, I, X) :- l(S, I, relcl, X), !.
-clause_head(S, I, X) :- l(S, I, _, H), clause_head(S, H, X).
+clause_head(S, I, X) :- l(S, I, relcl, X).
+clause_head(S, I, X) :- l(S, I, Name, H), Name \== relcl, clause_head(S, H, X).
 
 %% role(+S, +Event, ?Role, ?X, ?Rule)
 %  Every candidate for a role, in the order of the rules, John's idea of falling back within a
@@ -306,5 +308,5 @@ sign(W, Role) :- member(Role-Words, [place-[in, at, within, across, throughout],
 % A hit counts inside a phrase, but not in a clause that hangs off it.
 holds(S, What, X) :- user:hit(S, What, I), up(S, I, X), !.
 inside(S, X, I) :- w(S, I, _, _, _), up(S, I, X).
-up(_, X, X) :- !.
+up(_, X, X).
 up(S, I, X) :- l(S, I, Name, H), \+ memberchk(Name, [relcl, acl, advcl]), H \== I, up(S, H, X).
