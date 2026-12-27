@@ -32,6 +32,9 @@ site (§10.5). **Exists.**
 list that a `findall/3` in the same clause built, a head output or not
 (§10.8). **Exists**, on the CPU simulator and a GPU (check 27).
 
+**Lists between predicates (Dec 26):** one helper builds a list and others are
+given it (§10.12). **Exists**, on the CPU simulator and a GPU (check 31).
+
 **Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
 of passes, and weighs a loop inside the kernel **[John]**. The limit
 **exists** (§9.6), with dot's review folded in; GPU checks 15 and 16
@@ -310,7 +313,8 @@ caller's. A call to a predicate whose method is a named kernel (like
 `bsearch`) can't be inlined into a Circuit IR row; it runs as its own launch
 on the same stream before the caller, which reads its output column and
 its status **[dot]**. A row whose callee ended `incomplete`, `bad` or
-`check_failed` keeps that status in the caller. **Proposed.**
+`check_failed` keeps that status in the caller. **Proposed.** A list that a
+helper builds or is given is §10.12.
 
 ## 3. How the shapes map to the existing tiers
 
@@ -1355,12 +1359,12 @@ and aggregates inside a looped site: §10.4 and §10.5.
 liked_list(X, L) :- findall(Y, likes(X, Y, _), L).
 ```
 
-- **Where.** In a clause of the predicate being lowered, never a
-  callee's, with the list a head output declared by
+- **Where.** In a clause of the predicate being lowered, or of a helper that
+  hands the list back to it (§10.12), with the list a head output declared by
   `:- ptx_list_output(PI, Pos, max_length(M))`. The list may occur only
   in the head, in the `findall/3` and as the list argument of a goal that
-  reads it (§10.8 to §10.10): a row has no value for a list, so it can't be unified,
-  compared or passed on. A `findall/3` list that is not in the head stays
+  reads it (§10.8 to §10.10) or an argument of a helper (§10.12): a row has no
+  value for a list, so it can't be unified or compared. A `findall/3` list that is not in the head stays
   in the clause (§10.8). The template is a variable that
   the goal or an earlier goal binds, or an integer, or a flat term of
   those such as `Y-W` (§10.9). Anything else stays
@@ -1732,8 +1736,8 @@ last_like(X, N, D) :-
 - **Refused:** an unbound index (`list_index_unbound`: SWI enumerates the
   list); reading a list that no earlier `findall/3` on the path built
   (`list_not_built_here`), which includes a list bound in only one branch;
-  any other use of the list, such as passing it to a predicate, `L = []` or
-  a second `findall/3` into it (`findall_list_used`). A template with several
+  any other use of the list, such as `L = []` or a second `findall/3` into it
+  (`findall_list_used`). Passing it to a predicate is §10.12. A template with several
   fields and a fold over the elements are §10.9; `member/2` is §10.10.
 - **The program's own predicates win.** A program with its own `length/2`,
   `nth0/3` or `nth1/3`, a fact table say, means that one.
@@ -2208,6 +2212,103 @@ facts, and random relations against plain SWI as well; a key's first fact; the
 limit; the yes/no exception beside calls it doesn't cover; a recursive test 24
 levels deep; resumed passes; refusals), classifier cases in
 `tests/test_ptx_body_shape.pl`; GPU check 30.
+
+### 10.12 Lists between predicates
+
+One predicate builds a list and others use it. This is S6 (§2) for lists; the
+scope and the pins are **[dot]**'s.
+
+```prolog
+nbrs(X, L)  :- findall(Y-D, hop(X, Y, D), L).          % builds it
+tot(L, T)   :- foldl(add, L, 0, T).                    % are given it
+siz(L, N)   :- length(L, N).
+up_down(X, T, N) :- nbrs(X, L), tot(L, T), siz(L, N).
+
+% Clauses that exclude each other may each build one.
+near_or_liked(K, X, L) :- K > 0,  nbrs(X, L).
+near_or_liked(K, X, L) :- K =< 0, findall(Y-W, likes(X, Y, W), L).
+```
+
+No directive is new, and there is still no list value in a row: the callee is
+inlined, and what goes from one clause to the other is the answers' wires.
+
+**Handing a list to a helper costs no op.** The callee's variable stands for
+the same slots, whatever its name or argument position, so `up_down/3` is the
+same size as with everything in one clause. A helper that only hands on a list
+costs nothing either.
+
+- *In the helper* the list may be used as in the clause that built it: read,
+  folded, tried item by item, put in a step's closure, or handed on. The
+  argument is one new variable in the head. `len([], 0)` and `len([_|T], N)`
+  are patterns on a list, and are refused (`list_argument_pattern`).
+- *One helper, several shapes.* `siz/2` may be given a list of `Y-D` in one
+  call and of integers in another. A fold's step is rewritten (§10.9) for the
+  shapes that the program builds, and each call takes the one that its own list
+  has. A shape that a step can't take is an error only at a call with such a
+  list **[dot]**.
+
+**A list from a helper** is one of the caller's lists from then on, with the
+ID status that each answer had.
+
+- *Clauses, and the branches of an if-then-else,* may each build the list if
+  they exclude each other by the classifier's proof (S3). The result is one
+  clause's slots after the other's, each existing only if its clause is the one
+  that succeeded. That is one more op a slot, and a list's slots are the
+  **sum** of the clauses' slots, not the largest: a row computes them all. The
+  classifier and the lowering charge that sum. All must have one shape, in
+  every clause and in both branches.
+- *Clauses that overlap* are refused where one answer is wanted. In Prolog they
+  are two answers, each a list, and not one longer list, equal ones too
+  **[dot]**. Inside `findall/3` or `aggregate_all/3` each list is kept by
+  itself, as a proof of its own.
+- *Two calls of one helper are two lists.* The reads of the table are done
+  again. Build the list once and hand it down.
+- *A list output of the row* may come from a helper, with `ptx_list_output/3`
+  for the row's own predicate. The width is checked where the helper returns:
+  more than `M` answers make the row `incomplete` before any goal after the
+  call, as in §10.4. A helper's own `ptx_list_output/3` counts only when the
+  helper is itself the row's predicate, since elsewhere it has no columns
+  **[dot]**.
+- *What comes first.* The `findall/3` ends in the helper, before any reader
+  starts, so an error in its last answer wins over a reader that fails.
+
+**Size.** Slots add up clause by clause and call by call, so `max_items(N)`
+(§10.10) bounds a predicate whose helpers pass lists, before anything is
+compiled **[dot]**. One that builds and uses its lists in one clause has no
+such limit, as before.
+
+**Refused:**
+
+| what | reason |
+|---|---|
+| a head pattern on a list, `len([], 0)` | `list_argument_pattern(_)` |
+| a clause of the helper that gives something else, or another shape | `list_output_not_a_list_in_every_clause(PI, Pos)` |
+| a list from one branch only, or two shapes | `list_not_in_both_branches(V)`, or `maybe_bound(V)` with no else-list |
+| a list out of `\+`, or out of a goal that is searched for its first proof | `list_not_built_here(_)` |
+| a list compared, unified with another, or used as a value | `findall_list_used(_)`, `findall_list_not_fresh` |
+| a list as the result of a fold | `fold_result_is_a_list(PI)` |
+| a list into or out of a recursion | `list_through_recursion(PI)` |
+
+The last one is a follow-up: lists carried by a recursive call. A list may be
+built, handed to helpers and read before the recursive call, in a looped site
+too, as long as the call itself doesn't carry it.
+
+Sizes (IR ops on a CPU; made-up tables with `S` facts a key; the list is
+counted and its distances summed):
+
+| `S` | all in one clause | one helper builds, two read | built again for each reader | two exclusive clauses build |
+|---:|---:|---:|---:|---:|
+| 32 | 458 | 458 | 656 | 985 |
+| 175 | 2,460 | 2,460 | 3,516 | 5,275 |
+
+Tests: `HelperListTest` in `tests/test_ptx_rows.py` (26 predicates against SWI
+through the oracle, and a sample against plain SWI; one helper with two shapes;
+exclusive clauses and branches that are empty, fail after building or raise;
+list outputs column by column with each packing; error order; resumed passes;
+random relations; sizes and the limit; refusals), classifier cases in
+`tests/test_ptx_body_shape.pl`; GPU check 31. `gpu_check.py` passed 31/31 on a
+GTX 1660 SUPER (driver 591.74, commit 6eca85488), for answers only: nothing here
+has been timed on a GPU.
 
 ## 11. An in-kernel loop
 
