@@ -1,0 +1,169 @@
+The boy knew that the girl had kicked the ball.	The girl kicked the ball.	yes	open
+The boy did not know that the girl kicked the ball.	The girl did not kick the ball.	no	no
+The boy thought that the girl kicked the ball.	The ball was kicked by the girl.	open	open
+The boy believed that the girl kicked the ball.	The girl did not kick the ball.	open	open
+The boy doubted that the girl kicked the ball.	The girl did not kick the ball.	open	open
+The boy was glad that the girl kicked the ball.	The ball was kicked.	yes	open
+The boy was not surprised that the girl kicked the ball.	The girl kicked the ball.	yes	open
+The boy regretted that the girl kicked the ball.	The ball was not kicked by the girl.	no	no
+The boy forgot that the girl kicked the ball.	The girl kicked the ball.	yes	open
+The boy said the ball was kicked by the girl.	The boy said that the girl kicked the ball.	yes	yes
+The boy said that the girl kicked the ball.	The boy did not say that the ball was kicked by the girl.	no	no
+The boy said that the girl kicked the ball.	The boy said that the girl did not kick the ball.	open	open
+The boy did not notice that the girl kicked the ball.	The boy noticed that the girl kicked the ball.	no	no
+According to the boy, the girl kicked the ball.	The girl kicked the ball.	open	open
+The boy told the teacher that the girl kicked the ball.	The girl kicked the ball.	open	open
+"The girl kicked the ball," said the boy.	The girl kicked the ball.	open	open
+The girl forgot to kick the ball.	The girl kicked the ball.	no	no
+The girl did not forget to kick the ball.	The girl kicked the ball.	yes	open
+The girl did not manage to kick the ball.	The girl did not kick the ball.	yes	open
+The girl did not manage to kick the ball.	The ball was kicked by the girl.	no	no
+The girl remembered to kick the ball.	The girl kicked the ball.	yes	open
+The girl refused to kick the ball.	The girl kicked the ball.	no	no
+The girl did not refuse to kick the ball.	The girl kicked the ball.	open	open
+The girl tried to kick the ball.	The girl kicked the ball.	open	open
+The girl hoped to kick the ball.	The girl did not kick the ball.	open	open
+The girl promised the boy to kick the ball.	The girl kicked the ball.	open	open
+The boy asked the girl to kick the ball.	The girl kicked the ball.	open	open
+The boy ordered the girl to kick the ball.	The girl did not kick the ball.	open	open
+The boy made the girl kick the ball.	The girl kicked the ball.	yes	open
+The boy made the girl kick the ball.	The boy kicked the ball.	open	open
+The boy forced the girl to kick the ball.	The ball was kicked by the girl.	yes	open
+The girl was forced to kick the ball.	The girl kicked the ball.	yes	open
+The boy stopped the girl from kicking the ball.	The girl kicked the ball.	no	no
+The boy prevented the girl from kicking the ball.	The girl did not kick the ball.	yes	open
+The boy saw the girl kick the ball.	The girl kicked the ball.	yes	open
+The boy watched the girl kicking the ball.	The ball was kicked by the girl.	yes	open
+The boy heard that the girl kicked the ball.	The girl kicked the ball.	open	open
+The girl stopped kicking the ball.	The girl kicked the ball.	yes	open
+The girl started kicking the ball.	The girl did not kick the ball.	no	no
+The girl avoided kicking the ball.	The girl kicked the ball.	no	no
+The girl almost kicked the ball.	The girl kicked the ball.	no	no
+The girl nearly kicked the ball.	The girl did not kick the ball.	yes	open
+The girl might have kicked the ball.	The girl kicked the ball.	open	open
+The girl probably kicked the ball.	The girl did not kick the ball.	open	open
+The girl must have kicked the ball.	The girl must have kicked the ball yesterday.	open	open
+The girl could not kick the ball.	The girl kicked the ball.	no	no
+The girl was unable to kick the ball.	The girl did not kick the ball.	yes	open
+The girl was too tired to kick the ball.	The girl kicked the ball.	no	no
+Unless the girl kicked the ball, the boy lost.	The girl kicked the ball.	open	open
+The boy asked whether the girl kicked the ball.	The girl did not kick the ball.	open	open
+The boy lost because the girl kicked the ball.	The ball was kicked by the girl.	yes	open
+The boy smiled when the girl kicked the ball.	The girl did not kick the ball.	no	no
+Although the girl kicked the ball, the boy won.	The boy won.	yes	open
+Although the girl kicked the ball, the boy won.	The boy did not win.	no	no
+The girl kicked the ball before the boy left.	The boy left after the girl kicked the ball.	yes	yes
+After kicking the ball, the girl left.	The girl kicked the ball.	yes	open
+Before leaving, the girl kicked the ball.	The girl left.	yes	open
+The girl left without kicking the ball.	The ball was kicked by the girl.	no	no
+The girl sang instead of kicking the ball.	The girl did not kick the ball.	yes	open
+The girl sang and kicked the ball.	The girl kicked the ball.	yes	open
+The girl sang and kicked the ball.	The girl did not sing.	no	no
+The girl did not sing or kick the ball.	The girl did not kick the ball.	yes	open
+The girl who kicked the ball left.	The girl kicked the ball.	yes	open
+The girl did not leave because the boy sang.	The girl left.	depends	depends
+The girl did not leave because the boy sang.	The boy sang.	depends	open
+The girl did not leave, because the boy sang.	The girl left.	no	no
+The girl did not leave because of the rain.	The girl left.	depends	depends
+Because the boy sang, the girl did not leave.	The girl did not leave.	yes	open
+The girl left, but not because the boy sang.	The girl left.	yes	open
+The girl never kicked the ball.	The girl kicked the ball on Friday.	no	no
+Nobody kicked the ball.	The girl did not kick the ball.	yes	open
+Nobody kicked the ball.	The ball was not kicked.	yes	yes
+No girl kicked the ball.	The girl kicked the ball.	no	no
+The ball was kicked by nobody.	The girl kicked the ball.	no	no
+The girl kicked nothing.	The girl kicked the ball.	no	no
+Somebody kicked the ball.	The girl kicked the ball.	open	yes
+It is true that the girl kicked the ball.	The girl kicked the ball.	yes	yes
+It is false that the girl kicked the ball.	The girl did not kick the ball.	yes	yes
+It was not true that the girl kicked the ball.	The girl kicked the ball.	no	no
+The rumor that the girl kicked the ball upset the boy.	The girl kicked the ball.	open	open
+The fact that the girl kicked the ball upset the boy.	The girl kicked the ball.	yes	open
+The boy wondered if the girl kicked the ball.	The girl kicked the ball.	open	open
+The boy pretended to kick the ball.	The boy kicked the ball.	open	open
+The girl kicked the ball in the garden.	The ball was kicked in the garden.	yes	open
+The girl kicked the ball.	The girl did not kick the ball in the garden.	open	open
+The girl did not kick the ball.	The girl did not kick the ball in the garden.	yes	open
+The girl gave the boy the ball.	The boy gave the girl the ball.	open	open
+Did the girl kick the ball?	The girl kicked the ball.	open	open
+The boy said that he knew that the girl kicked the ball.	The girl kicked the ball.	open	open
+The boy knew that the girl tried to kick the ball.	The girl kicked the ball.	open	open
+The boy knew that the girl forgot to kick the ball.	The girl did not kick the ball.	yes	open
+If the boy knew that the girl kicked the ball, he left.	The girl kicked the ball.	yes	open
+The girl claimed to have kicked the ball.	The girl kicked the ball.	open	open
+The girl was said to have kicked the ball.	The ball was kicked by the girl.	open	open
+The girl seemed to kick the ball.	The girl kicked the ball.	open	open
+It was reported that the girl kicked the ball.	The girl kicked the ball.	open	open
+The girl was seen kicking the ball.	The girl kicked the ball.	yes	open
+The girl was allowed to kick the ball.	The girl kicked the ball.	open	open
+The girl was able to kick the ball.	The girl did not kick the ball.	open	open
+The girl kept kicking the ball.	The girl kicked the ball.	yes	open
+The girl denied kicking the ball.	The girl kicked the ball.	open	open
+The girl denied that she kicked the ball.	The girl did not kick the ball.	open	open
+The girl did not want to kick the ball.	The girl did not kick the ball.	open	open
+The girl decided not to kick the ball.	The girl kicked the ball.	open	open
+The girl managed not to kick the ball.	The girl kicked the ball.	no	no
+Neither the girl nor the boy kicked the ball.	The girl kicked the ball.	no	no
+Even though the girl kicked the ball, the boy left.	The ball was kicked by the girl.	yes	open
+Despite kicking the ball, the girl lost.	The girl kicked the ball.	yes	open
+The girl won by kicking the ball.	The girl kicked the ball.	yes	open
+The girl kicked the ball while the boy sang.	The boy did not sing.	no	no
+The girl would have kicked the ball.	The girl kicked the ball.	open	open
+The girl was about to kick the ball.	The girl kicked the ball.	open	open
+The girl was supposed to kick the ball.	The girl did not kick the ball.	open	open
+The girl was going to kick the ball.	The girl kicked the ball.	open	open
+The boy wished that the girl had kicked the ball.	The girl kicked the ball.	open	open
+The boy kicked the ball so that the girl left.	The boy kicked the ball.	yes	open
+The girl neglected to kick the ball.	The ball was not kicked by the girl.	yes	open
+The girl failed to kick the ball and left.	The girl left.	yes	open
+The girl failed to kick the ball and left.	The girl kicked the ball.	no	no
+The boy saw that the ball was not kicked by the girl.	The girl kicked the ball.	no	no
+The boy knew the girl had not kicked the ball.	The girl did not kick the ball.	yes	open
+The boy said that the girl did not kick the ball.	The girl kicked the ball.	open	open
+The boy did not say that the girl kicked the ball.	The girl did not kick the ball.	open	open
+The boy did not think that the girl kicked the ball.	The girl did not kick the ball.	open	open
+The boy did not know whether the girl kicked the ball.	The girl kicked the ball.	open	open
+The boy did not see the girl kick the ball.	The girl did not kick the ball.	open	open
+The boy let the girl kick the ball.	The girl kicked the ball.	yes	open
+The boy persuaded the girl to kick the ball.	The girl did not kick the ball.	no	no
+The boy told the girl not to kick the ball.	The girl did not kick the ball.	open	open
+The boy accused the girl of kicking the ball.	The girl kicked the ball.	open	open
+The boy apologized for kicking the ball.	The boy kicked the ball.	yes	open
+The boy blamed the girl for kicking the ball.	The girl kicked the ball.	yes	open
+The boy thanked the girl for kicking the ball.	The ball was kicked by the girl.	yes	open
+The girl succeeded in kicking the ball.	The girl kicked the ball.	yes	open
+The girl did not succeed in kicking the ball.	The girl did not kick the ball.	yes	open
+The girl thought about kicking the ball.	The girl kicked the ball.	open	open
+The girl hardly kicked the ball.	The girl kicked the ball.	open	open
+The girl had kicked the ball by the time the boy left.	The girl kicked the ball.	yes	open
+As soon as the girl kicked the ball, the boy left.	The girl kicked the ball.	yes	open
+The girl did not leave until the boy kicked the ball.	The boy kicked the ball.	yes	open
+The girl was sad that the boy did not kick the ball.	The boy kicked the ball.	no	no
+The girl was happy to kick the ball.	The girl kicked the ball.	yes	open
+It was strange that the girl kicked the ball.	The girl kicked the ball.	yes	open
+It was possible that the girl kicked the ball.	The girl kicked the ball.	open	open
+It was clear that the girl kicked the ball.	The girl did not kick the ball.	no	no
+The girl did kick the ball.	The girl kicked the ball.	yes	yes
+The girl had not kicked the ball.	The girl did not kick the ball.	yes	yes
+The ball kicked by the girl hit the boy.	The girl kicked the ball.	yes	open
+None of the girls kicked the ball.	The girls kicked the ball.	no	no
+Not one girl kicked the ball.	The girl kicked the ball.	no	no
+The girl neither kicked the ball nor sang.	The girl kicked the ball.	no	no
+The girl neither sang nor kicked the ball.	The girl did not kick the ball.	yes	open
+The girl no longer kicked the ball.	The girl kicked the ball.	open	open
+Not every girl kicked the ball.	Every girl kicked the ball.	open	open
+The girl acted as if she had kicked the ball.	The girl kicked the ball.	open	open
+The girl ended up kicking the ball.	The girl kicked the ball.	yes	open
+It turned out that the girl kicked the ball.	The girl did not kick the ball.	no	no
+It was the girl who kicked the ball.	The girl kicked the ball.	yes	open
+It was not the case that the girl kicked the ball.	The ball was kicked by the girl.	no	no
+The girl didn't kick the ball.	The girl did not kick the ball.	yes	yes
+The boy wasn't aware that the girl kicked the ball.	The girl kicked the ball.	yes	open
+The boy was not sure that the girl kicked the ball.	The girl kicked the ball.	open	open
+The boy left without noticing that the girl kicked the ball.	The girl kicked the ball.	yes	open
+The boy and the girl kicked the ball.	The girl kicked the ball.	yes	open
+The boy or the girl kicked the ball.	The girl kicked the ball.	open	open
+The girl wanted the boy to kick the ball.	The boy wanted the girl to kick the ball.	open	open
+The girl wanted the ball to be kicked by the boy.	The girl wanted the boy to kick the ball.	yes	yes
+The girl hoped that the boy would kick the ball.	The boy kicked the ball.	open	open
+The ball was almost kicked by the girl.	The ball was kicked.	open	open
