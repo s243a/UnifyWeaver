@@ -84,6 +84,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same machine, so backtracking goes into them, and a goal that is asked
   for another answer is under its `catch/3` again. A `findall/3` around a
   `catch/3` keeps the answers it has when the goal throws.
+- **An if-then-else commits to its first answer on the F# WAM target.** The
+  commit took one choice point off, whichever was on top. When the condition
+  had left one of its own, the else branch ran as well: `( q(X) -> A ; B )`
+  could give both. A `\+` cut the whole clause, and so did a cut in a
+  condition. Each now goes back to the choice points there were before
+  (`get_level` / `cut`, as on Haskell, Python, Go and others).
 - **F# lowered functions (`emit_mode(functions)`) give every answer.** When
   a goal after a call failed, the call was not asked for its next answer,
   and reaching a second clause could crash; a predicate with a plain `!`

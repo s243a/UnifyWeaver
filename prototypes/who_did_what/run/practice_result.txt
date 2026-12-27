@@ -1,0 +1,112 @@
+1 sentences state both directions
+
+SETTLED, unsure counted as wrong
+40 searches, 28 with a right sentence, 22 of them with a reversed one too; 11 pairs with a right sentence both ways; 10 actions, 16 names
+                                     average precision        first is right        right in top 5     reversed in top 5  right above reversed
+words                                            0.376                 0.286                 1.357                 0.893                 0.497
+words + Prolog                                   0.570                 0.750                 1.893                 0.393                 0.784
+model                                            0.727                 0.643                 2.500                 0.143                 0.959
+model asked both ways                            0.774                 0.714                 2.714                 0.143                 0.979
+model + Prolog, only lifting                     0.814                 0.893                 2.679                 0.143                 0.968
+model + Prolog                                   0.818                 0.893                 2.679                 0.107                 0.981
+model asked both ways + Prolog                   0.789                 0.750                 2.821                 0.143                 0.984
+PRIMARY: model + Prolog over model: +0.091 (+0.052 to +0.136), better on 14, worse on 2, same on 12 -> gain (size 0.02)
+   drawn by name: model + Prolog over model: +0.091 (+0.047 to +0.135), better on 14, worse on 2, same on 12
+   pairs with a right sentence both ways: model + Prolog over model: +0.101 (+0.051 to +0.173), better on 12, worse on 1, same on 9
+SECOND: model + Prolog over model asked both ways: +0.044 (-0.001 to +0.088), better on 14, worse on 9, same on 5 -> inconclusive (size 0.02)
+   drawn by name: model + Prolog over model asked both ways: +0.044 (-0.049 to +0.121), better on 14, worse on 9, same on 5
+   pairs with a right sentence both ways: model + Prolog over model asked both ways: +0.089 (+0.010 to +0.204), better on 13, worse on 5, same on 4
+THIRD: model asked both ways + Prolog over model asked both ways: +0.016 (-0.049 to +0.066), better on 9, worse on 3, same on 16 -> inconclusive (size 0.02)
+   drawn by name: model asked both ways + Prolog over model asked both ways: +0.016 (-0.044 to +0.069), better on 9, worse on 3, same on 16
+   pairs with a right sentence both ways: model asked both ways + Prolog over model asked both ways: +0.041 (+0.000 to +0.100), better on 8, worse on 1, same on 13
+also: model asked both ways over model: +0.047 (-0.002 to +0.097), better on 13, worse on 9, same on 6
+also: model + Prolog, only lifting over model: +0.087 (+0.048 to +0.133), better on 12, worse on 2, same on 14
+also: model + Prolog over words + Prolog: +0.248 (+0.161 to +0.342), better on 22, worse on 3, same on 3
+also: model over words: +0.351 (+0.258 to +0.437), better on 24, worse on 4, same on 0
+
+SETTLED, unsure counted as right
+40 searches, 30 with a right sentence, 24 of them with a reversed one too; 13 pairs with a right sentence both ways; 10 actions, 16 names
+                                     average precision        first is right        right in top 5     reversed in top 5  right above reversed
+words                                            0.392                 0.267                 1.433                 0.900                 0.516
+words + Prolog                                   0.564                 0.733                 1.900                 0.433                 0.733
+model                                            0.719                 0.700                 2.500                 0.167                 0.915
+model asked both ways                            0.760                 0.767                 2.700                 0.133                 0.975
+model + Prolog, only lifting                     0.797                 0.900                 2.667                 0.167                 0.923
+model + Prolog                                   0.799                 0.900                 2.667                 0.133                 0.934
+model asked both ways + Prolog                   0.791                 0.800                 2.800                 0.133                 0.938
+PRIMARY: model + Prolog over model: +0.081 (+0.044 to +0.127), better on 14, worse on 4, same on 12 -> gain (size 0.02)
+   drawn by name: model + Prolog over model: +0.081 (+0.035 to +0.124), better on 14, worse on 4, same on 12
+   pairs with a right sentence both ways: model + Prolog over model: +0.077 (+0.024 to +0.146), better on 12, worse on 4, same on 10
+SECOND: model + Prolog over model asked both ways: +0.039 (-0.007 to +0.086), better on 17, worse on 9, same on 4 -> inconclusive (size 0.02)
+   drawn by name: model + Prolog over model asked both ways: +0.039 (-0.053 to +0.114), better on 17, worse on 9, same on 4
+   pairs with a right sentence both ways: model + Prolog over model asked both ways: +0.068 (-0.005 to +0.171), better on 15, worse on 7, same on 4
+THIRD: model asked both ways + Prolog over model asked both ways: +0.031 (-0.001 to +0.071), better on 9, worse on 4, same on 17 -> inconclusive (size 0.02)
+   drawn by name: model asked both ways + Prolog over model asked both ways: +0.031 (-0.008 to +0.076), better on 9, worse on 4, same on 17
+   pairs with a right sentence both ways: model asked both ways + Prolog over model asked both ways: +0.030 (-0.011 to +0.083), better on 8, worse on 4, same on 14
+also: model asked both ways over model: +0.042 (-0.007 to +0.093), better on 12, worse on 13, same on 5
+also: model + Prolog, only lifting over model: +0.078 (+0.042 to +0.126), better on 12, worse on 3, same on 15
+also: model + Prolog over words + Prolog: +0.236 (+0.164 to +0.303), better on 23, worse on 4, same on 3
+also: model over words: +0.327 (+0.224 to +0.404), better on 26, worse on 4, same on 0
+
+READER A alone, unsure counted as wrong
+40 searches, 28 with a right sentence, 22 of them with a reversed one too; 11 pairs with a right sentence both ways; 10 actions, 16 names
+                                     average precision        first is right        right in top 5     reversed in top 5  right above reversed
+words                                            0.377                 0.286                 1.357                 0.893                 0.497
+words + Prolog                                   0.571                 0.750                 1.893                 0.393                 0.784
+model                                            0.724                 0.643                 2.464                 0.143                 0.959
+model asked both ways                            0.770                 0.714                 2.679                 0.143                 0.979
+model + Prolog, only lifting                     0.812                 0.893                 2.679                 0.143                 0.968
+model + Prolog                                   0.816                 0.893                 2.679                 0.107                 0.981
+model asked both ways + Prolog                   0.787                 0.750                 2.821                 0.143                 0.984
+PRIMARY: model + Prolog over model: +0.092 (+0.053 to +0.136), better on 14, worse on 2, same on 12 -> gain (size 0.02)
+   drawn by name: model + Prolog over model: +0.092 (+0.047 to +0.136), better on 14, worse on 2, same on 12
+   pairs with a right sentence both ways: model + Prolog over model: +0.101 (+0.051 to +0.173), better on 12, worse on 1, same on 9
+SECOND: model + Prolog over model asked both ways: +0.046 (+0.000 to +0.089), better on 14, worse on 9, same on 5 -> gain (size 0.02)
+   drawn by name: model + Prolog over model asked both ways: +0.046 (-0.049 to +0.126), better on 14, worse on 9, same on 5
+   pairs with a right sentence both ways: model + Prolog over model asked both ways: +0.089 (+0.010 to +0.204), better on 13, worse on 5, same on 4
+THIRD: model asked both ways + Prolog over model asked both ways: +0.017 (-0.047 to +0.067), better on 9, worse on 3, same on 16 -> inconclusive (size 0.02)
+   drawn by name: model asked both ways + Prolog over model asked both ways: +0.017 (-0.043 to +0.070), better on 9, worse on 3, same on 16
+   pairs with a right sentence both ways: model asked both ways + Prolog over model asked both ways: +0.041 (+0.000 to +0.100), better on 8, worse on 1, same on 13
+also: model asked both ways over model: +0.046 (-0.005 to +0.098), better on 13, worse on 10, same on 5
+also: model + Prolog, only lifting over model: +0.088 (+0.049 to +0.134), better on 12, worse on 2, same on 14
+also: model + Prolog over words + Prolog: +0.244 (+0.150 to +0.341), better on 21, worse on 4, same on 3
+also: model over words: +0.346 (+0.252 to +0.435), better on 23, worse on 4, same on 1
+
+READER B alone, unsure counted as wrong
+40 searches, 28 with a right sentence, 22 of them with a reversed one too; 11 pairs with a right sentence both ways; 10 actions, 16 names
+                                     average precision        first is right        right in top 5     reversed in top 5  right above reversed
+words                                            0.374                 0.286                 1.357                 0.893                 0.497
+words + Prolog                                   0.563                 0.750                 1.821                 0.393                 0.782
+model                                            0.711                 0.607                 2.464                 0.179                 0.960
+model asked both ways                            0.775                 0.714                 2.643                 0.143                 0.980
+model + Prolog, only lifting                     0.792                 0.857                 2.607                 0.179                 0.966
+model + Prolog                                   0.796                 0.857                 2.607                 0.143                 0.979
+model asked both ways + Prolog                   0.785                 0.750                 2.750                 0.143                 0.984
+PRIMARY: model + Prolog over model: +0.085 (+0.044 to +0.133), better on 13, worse on 3, same on 12 -> gain (size 0.02)
+   drawn by name: model + Prolog over model: +0.085 (+0.035 to +0.134), better on 13, worse on 3, same on 12
+   pairs with a right sentence both ways: model + Prolog over model: +0.094 (+0.041 to +0.170), better on 11, worse on 2, same on 9
+SECOND: model + Prolog over model asked both ways: +0.022 (-0.038 to +0.077), better on 14, worse on 8, same on 6 -> inconclusive (size 0.02)
+   drawn by name: model + Prolog over model asked both ways: +0.022 (-0.064 to +0.088), better on 14, worse on 8, same on 6
+   pairs with a right sentence both ways: model + Prolog over model asked both ways: +0.060 (-0.019 to +0.150), better on 12, worse on 5, same on 5
+THIRD: model asked both ways + Prolog over model asked both ways: +0.010 (-0.057 to +0.065), better on 8, worse on 4, same on 16 -> inconclusive (size 0.02)
+   drawn by name: model asked both ways + Prolog over model asked both ways: +0.010 (-0.050 to +0.064), better on 8, worse on 4, same on 16
+   pairs with a right sentence both ways: model asked both ways + Prolog over model asked both ways: +0.034 (-0.014 to +0.099), better on 7, worse on 2, same on 13
+also: model asked both ways over model: +0.064 (-0.001 to +0.136), better on 12, worse on 9, same on 7
+also: model + Prolog, only lifting over model: +0.082 (+0.041 to +0.130), better on 11, worse on 3, same on 14
+also: model + Prolog over words + Prolog: +0.233 (+0.146 to +0.328), better on 22, worse on 3, same on 3
+also: model over words: +0.337 (+0.238 to +0.430), better on 24, worse on 4, same on 0
+
+WHAT THE MODEL AND PROLOG SAY, counted over both searches of a pair
+sentence    by the model      Prolog: this way   the other way   no answer
+right       accepted                        53               0          76
+right       not accepted                     0               0           0
+reversed    accepted                         0              25          44
+reversed    not accepted                     0              28          30
+other       accepted                        15               6         452
+other       not accepted                     1              10         448
+unsure      accepted                         2               1           8
+unsure      not accepted                     0               1           0
+
+WHICH WAY A SENTENCE LEANS, where it states one direction only
+right way by the model, right way with Prolog: 123
+wrong way by the model, wrong way with Prolog: 4
