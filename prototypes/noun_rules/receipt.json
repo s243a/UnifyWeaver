@@ -1,0 +1,8 @@
+{
+ "check.py": "6afd3417537630960e03b3bd843c0f6b9da69370bb05b90f8f819fb2341161a4",
+ "../fallback_rules/from_spacy.py": "2b5a802dadc890e78d96e8e10c5f351999e444274bae8961edb960d89b35bbab",
+ "frozen.json": "4fe296742474cf2ad069be9bee7cc87d481019c4f68526952634fcfb81bd592a",
+ "run/votes.json": "7d574a9db4f537a13692778a0f6e4aa8bd753b83c29801969accb1d2bac6e9c2",
+ "run/answers.json": "d504e847f315130472f6bfe526a7ed668a144cb375d29579ea56d12acd476894",
+ "run/result.txt": "2820b6cef9bff69668bcfd37d31830b35f03356c77bcc346ab7a7879f15eadc6"
+}

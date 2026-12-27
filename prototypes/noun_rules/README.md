@@ -70,6 +70,7 @@ dot found these by reading the rules, not the test. None is repaired yet, so tha
 | `pairs.py`, `pairs.json`, `counts.json` | the new actions and names, and their 20 closest sentences with the action's words |
 | `rules.pl` | the measured rules, byte for byte |
 | `check.py` | the freeze, the readers' packets, and the count |
+| `frozen.json`, `receipt.json` | hashes of the inputs before the readers started, and of the recorded run |
 | `run/` | ids, raw votes, both answers for every sentence, and the result. No Wikipedia text |
 
 ## Repeating it
@@ -78,7 +79,9 @@ dot found these by reading the rules, not the test. None is repaired yet, so tha
 BERT_DIR=... python3 check.py score CAND_DIR run/votes.json answers.json | diff - run/result.txt
 ```
 
-`frozen.json` holds the hashes of both rule files, the pairs, the codebook and all 774 texts, and `check.py` stops on anything else. Two files changed after the freeze:
+`frozen.json` holds the hashes of both rule files, the pairs, the codebook and all 774 texts, and `check.py` stops on anything else. `receipt.json` holds the hashes of the raw votes, the answers, the result, the freeze itself and the two files that changed after it. A repeat needs those to match too. The run itself was made at `a6db61c72`.
+
+The two files:
 
 - `check.py` got an import line at `a6db61c72`, because it couldn't find a neighbouring module. The readers had answered by then, and nothing had been counted. It was changed once more to use the copy of the rules.
 - `from_spacy.py` is the original again. The one line it had gained, which marks words such as "Iraqi", is now in `check.py`.

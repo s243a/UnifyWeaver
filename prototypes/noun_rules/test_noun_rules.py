@@ -108,3 +108,8 @@ def test_the_rules_are_the_measured_ones_and_the_default_is_unchanged():
     frozen = json.load(open(f'{HERE}/frozen.json'))['files']
     for name, path in (('new rules.pl', f'{HERE}/rules.pl'), ('old rules.pl', f'{HERE}/../fallback_rules/rules.pl')):
         assert hashlib.sha256(open(path, 'rb').read()).hexdigest() == frozen[name], name
+
+
+def test_the_recorded_run_is_the_one_in_the_receipt():
+    for name, want in json.load(open(f'{HERE}/receipt.json')).items():
+        assert hashlib.sha256(open(f'{HERE}/{name}', 'rb').read()).hexdigest() == want, name

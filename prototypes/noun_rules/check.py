@@ -98,14 +98,23 @@ def told(cand):
     return out, nouns, why
 
 
+RUN = ('run/votes.json', 'run/answers.json', 'run/result.txt')
+
+
+def receipt():
+    """Hashes of what a repeat reads and has to give, with the two files that changed after the freeze (README.md)."""
+    return {n: sha(f'{HERE}/{n}') for n in ('check.py', '../fallback_rules/from_spacy.py', 'frozen.json', *RUN)}
+
+
 def same(now, then):
-    """The rules, pairs, codebook and sentences are the frozen ones. check.py and from_spacy.py changed since (README.md)."""
-    return now['texts'] == then['texts'] and all(now['files'][n] == then['files'][n] for n in then['files'] if n not in ('check.py', 'from_spacy.py'))
+    """Everything is as frozen, and check.py, from_spacy.py and the recorded run are as in receipt.json."""
+    return now['texts'] == then['texts'] and all(now['files'][n] == then['files'][n] for n in then['files'] if n not in ('check.py', 'from_spacy.py')) \
+        and receipt() == json.load(open(f'{HERE}/receipt.json'))
 
 
 def score(cand, votes, target):
     if not same(inputs(cand), json.load(open(f'{HERE}/frozen.json'))):
-        raise SystemExit('the rules or the sentences are not the frozen ones')
+        raise SystemExit('the rules, the sentences or the recorded run are not the frozen ones')
     v = {n: {tuple(k.split(' ')): a for k, a in x.items()} for n, x in json.load(open(votes)).items()}
     settled = judge.settled(v['A'], v['B'], v['C'])
     got, nouns, why = told(cand)
