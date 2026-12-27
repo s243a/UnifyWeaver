@@ -1590,6 +1590,85 @@ art_fault(items(Items), Fault) :-
     ).
 art_fault(Code, Code) :- Code \= items(_).
 
+%  bagof/3 and setof/3 group by the free variables of their goal. The result
+%  variable that stands for a term is not one of them, wherever it is in the
+%  goal; the source's own variables stay. aw_groups/3 has the number of heads
+%  whose variable is a witness and SWI-Prolog's answers.
+:- dynamic user:aw_p/1, user:aw_q/2, user:aw_bag/1, user:aw_set/1, user:aw_hat/1, user:aw_hat_set/1,
+           user:aw_free/2, user:aw_free_set/2, user:aw_free_hat/2, user:aw_term/2, user:aw_branch/1,
+           user:aw_once/1, user:aw_neg/1, user:aw_deep/1, user:aw_count/1, user:aw_two/1,
+           user:aw_inner/1.
+user:aw_p(a).
+user:aw_p(b).
+user:aw_q(a, a).
+user:aw_q(b, b).
+user:aw_bag(L) :- bagof(X, ( aw_p(X), findall(Y, aw_q(X, Y), [X]) ), L).
+user:aw_set(L) :- setof(X, ( aw_p(X), findall(Y, aw_q(X, Y), [X]) ), L).
+user:aw_hat(L) :- bagof(X, K^( aw_q(X, K), findall(Y, aw_q(X, Y), [K]) ), L).
+user:aw_hat_set(L) :- setof(X, K^J^( aw_q(X, K), aw_q(K, J), findall(Y, aw_q(X, Y), [K]) ), L).
+user:aw_free(K, L) :- bagof(X, ( aw_q(X, K), findall(Y, aw_q(X, Y), [K]) ), L).
+user:aw_free_set(K, L) :- setof(X, ( aw_q(X, K), findall(Y, aw_q(X, Y), [K]) ), L).
+user:aw_free_hat(K, L) :- bagof(X, J^( aw_q(X, K), aw_q(K, J), findall(Y, aw_q(X, Y), [J]) ), L).
+user:aw_term(K, L) :- bagof(X, ( aw_p(X), findall(Y, aw_q(X, Y), [K]) ), L).
+user:aw_branch(L) :- bagof(X, ( aw_p(X), ( aw_q(X, a) -> findall(Y, aw_q(X, Y), [X]) ; X = b ) ), L).
+user:aw_once(L) :- bagof(X, ( aw_p(X), once(findall(Y, aw_q(X, Y), [X])) ), L).
+user:aw_neg(L) :- bagof(X, ( aw_p(X), \+ findall(Y, aw_q(X, Y), []) ), L).
+user:aw_deep(L) :- bagof(X, ( aw_p(X), findall(X, findall(Y, aw_q(X, Y), [X]), [X]) ), L).
+user:aw_count(L) :- setof(X, ( aw_p(X), aggregate_all(count, aw_q(X, X), 1) ), L).
+user:aw_two(L) :- bagof(X, ( aw_p(X), findall(Y, aw_q(X, Y), [X]), findall(Z, aw_q(X, Z), [X]) ), L).
+user:aw_inner(L) :- bagof(X, ( aw_p(X), bagof(X, aw_p(X), [X]) ), L).
+
+aw_groups(aw_bag, 0, [[a, b]]).
+aw_groups(aw_set, 0, [[a, b]]).
+aw_groups(aw_hat, 0, [[a, b]]).
+aw_groups(aw_hat_set, 0, [[a, b]]).
+aw_groups(aw_free, 1, [a-[a], b-[b]]).
+aw_groups(aw_free_set, 1, [a-[a], b-[b]]).
+aw_groups(aw_free_hat, 1, [a-[a], b-[b]]).
+aw_groups(aw_term, 1, [a-[a], b-[b]]).
+aw_groups(aw_branch, 0, [[a, b]]).
+aw_groups(aw_once, 0, [[a, b]]).
+aw_groups(aw_neg, 0, [[a, b]]).
+aw_groups(aw_deep, 0, [[a, b]]).
+aw_groups(aw_count, 0, [[a, b]]).
+aw_groups(aw_two, 0, [[a, b]]).
+aw_groups(aw_inner, 0, [[a, b]]).
+
+test_wam_aggregate_term_result_witnesses :-
+    Test = 'WAM: bagof and setof do not group by the result variable of an inner aggregate',
+    findall(P-Opts-Bad,
+            ( aw_groups(P, Heads, Answers),
+              (   aw_answers(P, Heads, Got), Got \== Answers, Opts = swi, Bad = Got
+              ;   bv_modes(Modes), member(Opts0, Modes),
+                  member(Not, [[], [inline_not_as_failure(false)]]),
+                  append([inline_bagof_setof(true)|Not], Opts0, Opts),
+                  Arity is Heads + 1,
+                  bv_code(P/Arity, Opts, Code), aw_fault(Code, Heads, Bad)
+              ) ),
+            Faults),
+    (   Faults == []
+    ->  pass(Test)
+    ;   fail_test(Test, Faults)
+    ).
+
+aw_answers(P, 0, Got) :- G =.. [P, L], findall(L, user:G, Got).
+aw_answers(P, 1, Got) :- G =.. [P, K, L], findall(K-L, user:G, Got).
+
+%  The first bagof or setof names the registers of the first Heads arguments.
+aw_fault(items(Items), Heads, witnesses(Regs, Expected)) :-
+    numlist(1, Heads, Is), !,
+    aw_heads(Items, Is, Expected), aw_witnesses(Items, Regs), Regs \== Expected.
+aw_fault(items(Items), 0, witnesses(Regs)) :- aw_witnesses(Items, Regs), Regs \== "".
+aw_fault(Code, _, Code) :- Code \= items(_).
+
+aw_heads(Items, [1], Reg) :- memberchk(get_variable(Reg, "A1"), Items).
+
+aw_witnesses(Items, Regs) :-
+    (   member(begin_aggregate(Kind, _, _, Quoted), Items), memberchk(Kind, ["bagof", "setof"])
+    ->  split_string(Quoted, "", "'", [Regs])
+    ;   Regs = no_aggregate
+    ).
+
 %  The binding analysis says what holds before each goal of the clause. A goal
 %  that is compiled in line is one of them, and inside it a variable that was
 %  unbound before it may be bound. gb_free/2 keeps the lowering.
@@ -1711,6 +1790,7 @@ run_tests :-
     test_wam_arg_value_kept_over_call,
     test_wam_aggregate_template_kept_over_call,
     test_wam_aggregate_term_result,
+    test_wam_aggregate_term_result_witnesses,
     test_wam_binding_context_after_construct,
     test_wam_branch_vars_set_on_every_path,
     test_wam_branch_var_init_place,

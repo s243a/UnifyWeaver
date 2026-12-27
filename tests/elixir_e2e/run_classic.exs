@@ -16,8 +16,19 @@
 # Compound terms (e.g. `1 + 2`) are not currently supported — extend
 # parse_arg/1 below if a future test needs them.
 
-Code.require_file("lib/wam_runtime.ex", __DIR__)
-Code.require_file("lib/wam_dispatcher.ex", __DIR__)
+# A caller that asks many queries of one project compiles it to ebin/ first.
+ebin = Path.join(__DIR__, "ebin")
+
+if File.dir?(ebin) do
+  Code.prepend_path(ebin)
+
+  for beam <- Path.wildcard(Path.join(ebin, "*.beam")) do
+    {:module, _} = beam |> Path.basename(".beam") |> String.to_atom() |> Code.ensure_loaded()
+  end
+else
+  Code.require_file("lib/wam_runtime.ex", __DIR__)
+  Code.require_file("lib/wam_dispatcher.ex", __DIR__)
+end
 
 # CLI: <module_camel> <pred_key> [<arg> ...]
 [mod_camel, pred_key | raw_args] = System.argv()
@@ -32,7 +43,7 @@ pred_module = Module.concat([mod_camel, pred_camel])
 # lib/ (eg. list_reverse/2 calls rev_acc/3). wam_runtime.ex and
 # wam_dispatcher.ex are already required above and are skipped here.
 lib_dir = Path.join(__DIR__, "lib")
-{:ok, lib_files} = File.ls(lib_dir)
+{:ok, lib_files} = if File.dir?(ebin), do: {:ok, []}, else: File.ls(lib_dir)
 
 lib_files
 |> Enum.filter(&String.ends_with?(&1, ".ex"))

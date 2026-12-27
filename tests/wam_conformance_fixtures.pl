@@ -1553,6 +1553,31 @@ conformance_query(count_term, 'cot_ok/1', [count_wrong], false).
 conformance_query(count_term, 'cot_ok/1', [none], true).
 conformance_query(count_term, 'cot_ok/1', [none_wrong], false).
 
+% bagof_term: bagof/3 and setof/3 around a findall/3 whose result is written as
+% a term. The variable that the compiler puts there must not become a variable
+% to group by (bag_split, set_split).
+:- dynamic user:bgt_p/1, user:bgt_q/2, user:bgt_bag/1, user:bgt_set/1, user:bgt_hat/1, user:bgt_ok/1.
+user:bgt_p(a).
+user:bgt_p(b).
+user:bgt_q(a, a).
+user:bgt_q(b, b).
+user:bgt_bag(L) :- bagof(X, ( user:bgt_p(X), findall(Y, user:bgt_q(X, Y), [X]) ), L).
+user:bgt_set(L) :- setof(X, ( user:bgt_p(X), findall(Y, user:bgt_q(X, Y), [X]) ), L).
+user:bgt_hat(L) :- bagof(X, K^( user:bgt_q(X, K), findall(Y, user:bgt_q(X, Y), [K]) ), L).
+user:bgt_ok(bag) :- user:bgt_bag(L), L = [A, B], A == a, B == b.
+user:bgt_ok(bag_split) :- user:bgt_bag(L), L = [_].
+user:bgt_ok(set) :- user:bgt_set(L), L = [A, B], A == a, B == b.
+user:bgt_ok(set_split) :- user:bgt_set(L), L = [_].
+user:bgt_ok(hat) :- user:bgt_hat(L), L = [A, B], A == a, B == b.
+conformance_program(bagof_term, [
+    user:bgt_p/1, user:bgt_q/2, user:bgt_bag/1, user:bgt_set/1, user:bgt_hat/1, user:bgt_ok/1
+]).
+conformance_query(bagof_term, 'bgt_ok/1', [bag], true).
+conformance_query(bagof_term, 'bgt_ok/1', [bag_split], false).
+conformance_query(bagof_term, 'bgt_ok/1', [set], true).
+conformance_query(bagof_term, 'bgt_ok/1', [set_split], false).
+conformance_query(bagof_term, 'bgt_ok/1', [hat], true).
+
 % Programs whose every query runs, also under CONFORMANCE_SAMPLE: each query
 % is a shape of its own, and an `all` query can hide one that is wrong.
 conformance_unsampled(arg_live).
@@ -1566,6 +1591,9 @@ conformance_unsampled(sum_result).
 conformance_unsampled(findall_after).
 conformance_unsampled(findall_nested).
 conformance_unsampled(count_after).
+conformance_unsampled(findall_term).
+conformance_unsampled(count_term).
+conformance_unsampled(bagof_term).
 
 % ============================================================
 % W3 join / nested-cut regressions (Rattle W3 / #4593)

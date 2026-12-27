@@ -1425,48 +1425,62 @@ init_branch_vars(Head, Goals0, Goals) :-
 %  the binding analysis, init_goals/4 and the choice of permanent variables,
 %  which then see R and the use of Y after the aggregate. Goals without such
 %  a result come back as they are.
-var_result_goals([], []).
-var_result_goals([G0|Gs0], Gs) :-
-    (   inline_construct(G0)
-    ->  var_result_construct(G0, G, Unify),
-        append([G|Unify], Gs1, Gs)
-    ;   Gs = [G0|Gs1]
-    ),
-    var_result_goals(Gs0, Gs1).
+%
+%  R is not a variable of the source, so an enclosing bagof/3 or setof/3 must
+%  not group by it: its goal becomes R^Goal. The variables of the term are
+%  left to find_free_witnesses/3.
+var_result_goals(Goals0, Goals) :-
+    var_result_goals(Goals0, Goals, _, []).
 
-var_result_construct((A0 -> B0), (A -> B), []) :- !,
-    var_result_conj(A0, A),
-    var_result_conj(B0, B).
-var_result_construct((A0 ; B0), (A ; B), []) :- !,
-    var_result_conj(A0, A),
-    var_result_conj(B0, B).
-var_result_construct(\+ G0, \+ G, []) :- !,
-    var_result_conj(G0, G).
-var_result_construct(once(G0), once(G), []) :- !,
-    var_result_conj(G0, G).
-var_result_construct(forall(C0, A0), forall(C, A), []) :- !,
-    var_result_conj(C0, C),
-    var_result_conj(A0, A).
-var_result_construct(Agg0, Agg, Unify) :-
+%  Rs-Rs0: the new result variables in Goals that are not hidden there.
+var_result_goals([], [], Rs, Rs).
+var_result_goals([G0|Gs0], Gs, Rs, Rs0) :-
+    (   inline_construct(G0)
+    ->  var_result_construct(G0, G, Unify, Rs, Rs1),
+        append([G|Unify], Gs1, Gs)
+    ;   Gs = [G0|Gs1],
+        Rs = Rs1
+    ),
+    var_result_goals(Gs0, Gs1, Rs1, Rs0).
+
+var_result_construct((A0 -> B0), (A -> B), [], Rs, Rs0) :- !,
+    var_result_conj(A0, A, Rs, Rs1),
+    var_result_conj(B0, B, Rs1, Rs0).
+var_result_construct((A0 ; B0), (A ; B), [], Rs, Rs0) :- !,
+    var_result_conj(A0, A, Rs, Rs1),
+    var_result_conj(B0, B, Rs1, Rs0).
+var_result_construct(\+ G0, \+ G, [], Rs, Rs0) :- !,
+    var_result_conj(G0, G, Rs, Rs0).
+var_result_construct(once(G0), once(G), [], Rs, Rs0) :- !,
+    var_result_conj(G0, G, Rs, Rs0).
+var_result_construct(forall(C0, A0), forall(C, A), [], Rs, Rs0) :- !,
+    var_result_conj(C0, C, Rs, Rs1),
+    var_result_conj(A0, A, Rs1, Rs0).
+var_result_construct(Agg0, Agg, Unify, Rs, Rs0) :-
     inline_aggregate(Agg0, Template, Goal0, Result0),
     Agg0 =.. [Name|_],
-    var_result_inner(Goal0, Goal),
+    (   memberchk(Name, [bagof, setof])
+    ->  var_result_inner(Goal0, Goal1, Inner, []),
+        foldl([R, G, R^G]>>true, Inner, Goal1, Goal),
+        Rs = Rs1
+    ;   var_result_inner(Goal0, Goal, Rs, Rs1)
+    ),
     (   var(Result0)
-    ->  Result = Result0, Unify = []
-    ;   Unify = [Result = Result0]
+    ->  Result = Result0, Unify = [], Rs1 = Rs0
+    ;   Unify = [Result = Result0], Rs1 = [Result|Rs0]
     ),
     Agg =.. [Name, Template, Goal, Result].
 
-var_result_inner(Goal0, Goal) :-
+var_result_inner(Goal0, Goal, Rs, Rs0) :-
     (   nonvar(Goal0), Goal0 = Vs^Inner0
-    ->  var_result_inner(Inner0, Inner),
+    ->  var_result_inner(Inner0, Inner, Rs, Rs0),
         Goal = Vs^Inner
-    ;   var_result_conj(Goal0, Goal)
+    ;   var_result_conj(Goal0, Goal, Rs, Rs0)
     ).
 
-var_result_conj(Conj0, Conj) :-
+var_result_conj(Conj0, Conj, Rs, Rs0) :-
     scoped_conjuncts(Conj0, Goals0),
-    var_result_goals(Goals0, Goals),
+    var_result_goals(Goals0, Goals, Rs, Rs0),
     (   Goals == Goals0
     ->  Conj = Conj0
     ;   goals_conjunction(Goals, Conj)

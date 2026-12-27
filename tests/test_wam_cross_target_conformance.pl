@@ -691,6 +691,19 @@ ct_xfail(elixir, build_answers, wrong([two, after])).
 ct_xfail(elixir, findall_after, wrong([one_true, one_equal, some_true, two])).
 ct_xfail(elixir, findall_nested, wrong([inner_none, inner_some, called])).
 ct_xfail(elixir, findall_term, wrong([one, two, tail, known, struct, template, branch, redo])).
+% bagof_term: no bagof/3 and setof/3 here, so the call fails; on wat and
+% elixir it crashes, which is not a wrong answer. r, r_functions: bagof/3 calls
+% its goal as a term, and a findall/3 in such a goal fails.
+ct_xfail(python, bagof_term, wrong([bag, set, hat])).
+ct_xfail(c, bagof_term, wrong([bag, set, hat])).
+ct_xfail(r, bagof_term, wrong([bag, set, hat])).
+ct_xfail(r_functions, bagof_term, wrong([bag, set, hat])).
+ct_xfail(haskell, bagof_term, wrong([bag, set, hat])).
+ct_xfail(scala, bagof_term, wrong([bag, set, hat])).
+ct_xfail(fsharp, bagof_term, wrong([bag, set, hat])).
+ct_xfail(fsharp_functions, bagof_term, wrong([bag, set, hat])).
+ct_skip(wat, bagof_term).
+ct_skip(elixir, bagof_term).
 % elixir: the same parallel run takes the arms of an if-then-else for clauses,
 % so the findall over cor_or/2 crashes ("the choice point ... is gone before
 % its commit"). A crash is not a wrong answer, so it is a skip. All answers
@@ -1780,7 +1793,25 @@ ct_build(elixir, Preds, Queries, elixir_ctx(Dir, Map)) :-
           ite_use_y_level(true) ], Dir),
     classic_elixir_driver(DriverSrc),
     directory_file_path(Dir, 'run_classic.exs', DriverDst),
-    copy_file(DriverSrc, DriverDst).
+    copy_file(DriverSrc, DriverDst),
+    ct_elixir_precompile(Dir).
+
+%% ct_elixir_precompile(+Dir)
+%  Compiles the project once for all its queries: the driver uses ebin/ if it is
+%  there. Compiling is most of a query's time, and all of it counts towards the
+%  time limit in ct_run/5. If it fails, every query compiles the sources itself
+%  and reports the error as before.
+ct_elixir_precompile(Dir) :-
+    directory_file_path(Dir, ebin, Ebin),
+    directory_file_path(Dir, 'lib/*.ex', Pattern),
+    expand_file_name(Pattern, Files0),
+    maplist([F, Abs]>>absolute_file_name(F, Abs), Files0, Files),
+    make_directory(Ebin),
+    (   exe_on_path(elixirc),
+        run_proc_out(timeout, ['300', elixirc, '-o', ebin | Files], Dir, 0, _)
+    ->  true
+    ;   delete_directory_and_contents(Ebin)
+    ).
 
 %% Contract: exit 0 and stdout exactly `true` or `false`. The classic
 %% driver prints `error: <inspect>` and exits 0 when run/1 returns

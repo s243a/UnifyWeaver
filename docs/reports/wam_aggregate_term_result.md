@@ -29,6 +29,11 @@ and the goal of another aggregate. No runtime changes. A clause without such a
 result compiles to the same code as before: checked for the 255 other
 predicates of the conformance fixtures, with three sets of options each.
 
+`bagof/3` and `setof/3` group by the free variables of their goal. `R` is not a
+variable of the source, so it is hidden from them: the goal becomes `R^Goal`.
+Otherwise `bagof(X, ( p(X), findall(Y, q(X, Y), [X]) ), L)` gave one group for
+each `X`. The variables of the term are the source's and still count.
+
 ## The binding analysis
 
 `T =.. [N, A]` and `functor(T, N, 1)` have a short form for a `T` that is
@@ -46,9 +51,12 @@ compiler think so when it was not true. The new goal would have met all three:
 
 - `tests/test_wam_target.pl`: the code of 15 shapes, and the short form of
   `=..` in ten clauses, two of which may have it.
-- Conformance programs `findall_term` (18 queries) and `count_term` (4), run on
-  14 target and mode pairs. The queries that expect failure matter most, because
-  the old code accepted too much. On main 11 to 13 of the 18 are wrong.
+- The same file: the witness registers of 15 `bagof/3` and `setof/3` clauses
+  around such an aggregate, and SWI-Prolog's answers for them.
+- Conformance programs `findall_term` (18 queries), `count_term` (4) and
+  `bagof_term` (5), run on 14 target and mode pairs, every query in CI. The
+  queries that expect failure matter most, because the old code accepted too
+  much. On main 11 to 13 of the 18 are wrong.
 - `tests/test_wam_aggregate_answers.pl`: every answer of six more predicates.
 
 ## Left as they are
@@ -62,6 +70,11 @@ compared afterwards:
 - **Haskell, functions mode:** repeated answers after a clause that does not
   match, and a `findall/3` whose goal fails after a call has no answers.
 
-Found on the way, in the shared compiler: `aggregate_all/3` inside a branch or
-inside the goal of another aggregate is not compiled in line. It becomes a call
-to a predicate `aggregate_all/3`, which only Rust has of the six targets tried.
+Found on the way, in the shared compiler:
+
+- `aggregate_all/3`, `bagof/3` and `setof/3` inside a branch or inside the goal
+  of another aggregate are not compiled in line. They become calls to
+  predicates of those names; of six targets tried, only Rust runs such an
+  `aggregate_all/3`.
+- In the binding analysis, a variable inside a term in a call, `c(f(T))`, still
+  counts as unbound afterwards.
