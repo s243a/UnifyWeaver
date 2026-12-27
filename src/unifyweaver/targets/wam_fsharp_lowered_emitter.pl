@@ -4,22 +4,27 @@
 %
 % wam_fsharp_lowered_emitter.pl — WAM-lowered F# emission (Phase 4+)
 %
-% Emits one F# function per predicate using computation expression (CE)
-% style — equivalent to Haskell's Maybe-monad do-notation. Simple register
-% operations are inlined as `let` bindings; complex instructions (Call,
-% BuiltinCall, GetConstant, PutStructure sequences) delegate to `step` or
-% `dispatchCall` from WamRuntime.
+% Emits one F# function per predicate, an explicit `match ... with Some/None`
+% chain over the state. Simple register operations are inlined as `let`
+% bindings; the rest delegate to `step` from WamRuntime.
+%
+% A lowered function runs only the part of a clause that is deterministic: the
+% head, and the body up to its first call or the first builtin that can leave a
+% choice point. There it hands over: it returns the state with WsPC at that
+% instruction, and the run loop carries on in the instruction array, which
+% holds the whole predicate. It never runs a call itself, because the native
+% code after the call could not be entered again when backtracking asks the
+% call for its next answer.
 %
 % Design mirrors wam_haskell_lowered_emitter.pl closely. F# differences:
 %   - `option { ... }` CE (or explicit `Option.bind` chain) replaces do-notation
 %   - `{ s with Field = v }` record update replaces `s { field = v }`
 %   - `Map.tryFind` / `Map.add` replace `IM.lookup` / `IM.insert`
 %   - `Option.defaultValue` replaces `fromMaybe`
-%   - state variable chaining uses `let! sv = step ctx s instr` in CE blocks
 %
-% For multi-clause predicates, only clause 1 is lowered. Clause 2+ stays
-% in the interpreter's instruction array for backtrack fallback (identical
-% approach to the Haskell target).
+% A multi-clause predicate leaves the choice point that its try_me_else would,
+% so the clauses after the one that succeeded are reached by backtracking, in
+% the interpreter. A clause that fails goes straight to the next one.
 %
 % See: src/unifyweaver/targets/wam_haskell_lowered_emitter.pl (primary reference)
 
@@ -233,14 +238,12 @@ lower_predicate_to_fsharp(PI, WamCode, Opts, lowered(PredName, FuncName, Code)) 
     format(atom(FuncName), 'lowered_~w_~w', [SanitizedPred, Arity]),
     % base_pc(N) offsets local PCs to match the global merged instruction array
     (   member(base_pc(BasePC), Opts) -> true ; BasePC = 1 ),
-    % foreign_preds(List) — predicate keys dispatched via callForeign
-    (   member(foreign_preds(ForeignPreds), Opts) -> true ; ForeignPreds = [] ),
     parse_wam_text_fs(WamCode, PCInstrs, LabelMap),
     Offset is BasePC - 1,
     offset_pcs_fs(PCInstrs, Offset, GlobalPCInstrs),
     offset_labels_fs(LabelMap, Offset, GlobalLabelMap),
     with_output_to(string(Code),
-        emit_func_fs(FuncName, GlobalPCInstrs, GlobalLabelMap, ForeignPreds, Opts)).
+        emit_func_fs(FuncName, GlobalPCInstrs, GlobalLabelMap, Opts)).
 
 % --- T9 fact-table inline: classification + emission ------------------------
 
@@ -287,7 +290,7 @@ let ~w (_ctx: WamContext) (s: WamState) : WamState option =
         match args with
         | a1 :: _ -> (match factIndexKey a1 with Some k -> (match Map.tryFind k ~w_index with Some rs -> rs | None -> []) | None -> ~w_rows)
         | [] -> ~w_rows
-    factTableAttempt args cands s.WsCP s',
+    factTableAttempt args cands s.WsCP (returnToCaller s)',
         [FuncName, RowsBody, FuncName, FuncName, FuncName, Arity, FuncName, FuncName, FuncName]).
 
 % One row -> `VList [<col>; <col>; ...]`.
@@ -332,45 +335,74 @@ offset_labels_fs([L-PC|Rest], Off, [L-GPC|Rest2]) :-
 % Function emission
 % ============================================================================
 
-emit_func_fs(FN, PCInstrs, LabelMap, ForeignPreds, Opts) :-
+emit_func_fs(FN, PCInstrs, LabelMap, Opts) :-
     format("/// Lowered: ~w~n", [FN]),
     format("let ~w (ctx: WamContext) (s_init: WamState) : WamState option =~n", [FN]),
     % Skip all switch_on_constant* prefixes before deciding whether this is
     % a multi-clause or single-clause lowered body.
     strip_switch_prefixes_fs(PCInstrs, PCInstrs1),
-    (   emit_func_t5_fs(PCInstrs1, LabelMap, ForeignPreds, Opts)
+    (   emit_func_t5_fs(PCInstrs1, LabelMap, Opts)
     ->  true   % T5/T6 first-argument dispatch (all clauses lowered natively)
-    ;   emit_func_t4_fs(PCInstrs1, LabelMap, ForeignPreds)
-    ->  true   % T4 all-clauses inline (every clause native, no interpreter hop)
+    ;   switch_jumps_fs(PCInstrs, LabelMap, Jumps),
+        emit_func_t4_fs(PCInstrs1, LabelMap, Jumps)
+    ->  true   % T4 all-clauses inline (every clause native)
     ;   PCInstrs1 = [pc(_, try_me_else(LStr))|BodyPCs]
-    ->  % Multi-clause: push CP for clause-2+ backtrack, try clause 1
+    ->  % Multi-clause: clause 1 native, clause 2+ in the interpreter
         atom_string(LAtom, LStr),
-        (   member(LAtom-AltPC, LabelMap) -> true ; AltPC = 0 ),
-        format("    let s_cp =~n"),
-        format("        { s_init with~n"),
-        format("            WsCPs    = { CpNextPC   = ~w~n", [AltPC]),
-        format("                         CpRegs     = s_init.WsRegs~n"),
-        format("                         CpStack    = s_init.WsStack~n"),
-        format("                         CpCP       = s_init.WsCP~n"),
-        format("                         CpTrailLen = s_init.WsTrailLen~n"),
-        format("                         CpHeapLen  = s_init.WsHeapLen~n"),
-        format("                         CpBindings = s_init.WsBindings~n"),
-        format("                         CpCutBar   = s_init.WsCutBar~n"),
-        format("                         CpB0StackLen = List.length s_init.WsB0Stack~n"),
-        format("                         CpAggFrame = None~n"),
-        format("                         CpBuiltin  = None } :: s_init.WsCPs~n"),
-        format("            WsCPsLen = s_init.WsCPsLen + 1 }~n"),
-        format("    let clause1 (s_c1: WamState) : WamState option =~n"),
+        memberchk(LAtom-AltPC, LabelMap),
+        format("    let clause1 (fail: unit -> WamState option) (s_c1: WamState) : WamState option =~n"),
         take_to_proceed_pc_fs(BodyPCs, Clause1PCs),
-        emit_clause_struct_fs(Clause1PCs, LabelMap, "s_c1", "        ", ForeignPreds),
-        format("    match clause1 s_cp with~n"),
-        format("    | Some result -> Some result~n"),
-        format("    | None ->~n"),
-        format("        // Clause 1 failed — backtrack to clause 2+ in the interpreter~n"),
-        format("        backtrack s_cp |> Option.bind (fun s_bt -> run ctx { s_bt with WsPC = s_bt.WsPC + 1 })~n")
+        emit_clause_struct_fs(Clause1PCs, LabelMap, "s_c1", "        ", "fail ()"),
+        format("    let try1 () =~n"),
+        format("        let s_cp = pushClauseCP ~w s_init~n", [AltPC]),
+        format("        clause1 (fun () -> backtrack s_cp) s_cp~n"),
+        switch_jumps_fs(PCInstrs, LabelMap, Jumps),
+        emit_switch_fs(Jumps, [])
     ;   % Single-clause: straightforward binding chain
-        emit_clause_struct_fs(PCInstrs1, LabelMap, "s_init", "    ", ForeignPreds)
+        emit_clause_struct_fs(PCInstrs1, LabelMap, "s_init", "    ", "None")
     ).
+
+%% switch_jumps_fs(+PCInstrs, +LabelMap, -Jumps)
+%  Key-PC for each first-argument constant that the predicate's
+%  switch_on_constant sends past the clause chain. The function has to do the
+%  same: the chain would leave a choice point that the interpreter doesn't, and
+%  its cut_ite, which drops one choice point, would then drop that one.
+%  switch_on_constant_a2 has no jumps here, and none is needed for the answers.
+switch_jumps_fs([pc(_, Switch)|_], LabelMap, Jumps) :-
+    Switch =.. [switch_on_constant|Entries],
+    maplist(switch_entry_fs(LabelMap), Entries, Jumps0), !,
+    exclude(==(default), Jumps0, Jumps).
+switch_jumps_fs(_, _, []).
+
+%% switch_entry_fs(+LabelMap, +Entry, -Jump) is semidet.
+%  Fails on what is not Key:Label, such as part of a quoted atom that has a
+%  space in it; then the predicate gets no jumps.
+switch_entry_fs(LabelMap, Entry, Jump) :-
+    sub_string(Entry, B, 1, A, ":"),
+    sub_string(Entry, _, A, 0, Label),
+    \+ sub_string(Label, _, _, _, ":"), !,
+    sub_string(Entry, 0, B, _, Key),
+    (   Label == "default"
+    ->  Jump = default
+    ;   label_pc_fs(Label, LabelMap, PC),
+        Jump = Key-PC
+    ).
+
+%% emit_switch_fs(+Jumps, +ClauseCalls)
+%  ClauseCalls has PC-Call for each clause that is lowered; a jump to any other
+%  PC is left to the run loop.
+emit_switch_fs([], _) :- !,
+    format("    try1 ()~n").
+emit_switch_fs(Jumps, ClauseCalls) :-
+    format("    match firstArgKey s_init with~n"),
+    forall(member(Key-PC, Jumps),
+           ( val_fs(Key, FC),
+             (   memberchk(PC-Call, ClauseCalls)
+             ->  true
+             ;   format(atom(Call), 'Some { s_init with WsPC = ~w }', [PC])
+             ),
+             format("    | Some v when v = (~w) -> ~w~n", [FC, Call]) )),
+    format("    | _ -> try1 ()~n").
 
 take_to_proceed_pc_fs([], []).
 take_to_proceed_pc_fs([pc(PC, proceed)|_], [pc(PC, proceed)]) :- !.
@@ -383,11 +415,9 @@ take_to_proceed_pc_fs([H|T], [H|R]) :- take_to_proceed_pc_fs(T, R).
 %  When the clauses discriminate on a DISTINCT first-argument constant
 %  (lowering type T5 in docs/proposals/WAM_LOWERING_TAXONOMY_AND_MATRIX.md)
 %  ALL clauses are lowered to native F# and selected by a deref-and-match
-%  cascade, instead of lowering only clause 1 and reaching clauses 2+ through
-%  the interpreter on backtrack. When the first argument is BOUND this is
-%  deterministic dispatch with no interpreter hop; when it is UNBOUND (or the
-%  register is unset) we defer to the interpreter via the same choice-point /
-%  backtrack / run fallback the ordinary multi-clause path uses.
+%  cascade. When the first argument is BOUND this is deterministic dispatch
+%  with no choice point; when it is UNBOUND (or the register is unset) every
+%  clause can match, so the clauses are tried in order as in T4.
 %
 %  Each clause body is emitted in FULL (the leading `get_constant V, A1` is
 %  kept): on the bound fast path it harmlessly re-matches the already-bound
@@ -395,13 +425,13 @@ take_to_proceed_pc_fs([H|T], [H|R]) :- take_to_proceed_pc_fs(T, R).
 %  variable. Mirrors the Haskell emitter's emit_func_t5/4.
 % ============================================================================
 
-%% emit_func_t5_fs(+PCInstrs1, +LabelMap, +FP) is semidet.
+%% emit_func_t5_fs(+PCInstrs1, +LabelMap, +Opts) is semidet.
 %  Emits the T5 dispatch body and succeeds, or fails (emitting nothing) when
 %  the predicate is not a distinct-first-argument constant chain. All checks
 %  run before any output, so a failure leaves the stream untouched for the
 %  caller's ordinary multi/single-clause emission.
-emit_func_t5_fs(PCInstrs1, LabelMap, FP, Opts) :-
-    PCInstrs1 = [pc(_, try_me_else(L2Str))|_],
+emit_func_t5_fs(PCInstrs1, LabelMap, Opts) :-
+    PCInstrs1 = [pc(_, try_me_else(_))|_],
     maplist(t5_strip_pc_fs, PCInstrs1, PlainInstrs),
     clause_chain(PlainInstrs, chain(_Guards)),
     t5_split_clauses_pc_fs(PCInstrs1, Slices),
@@ -410,29 +440,10 @@ emit_func_t5_fs(PCInstrs1, LabelMap, FP, Opts) :-
     maplist(t5_slice_discriminator_fs, Slices, Discrs),
     maplist(t5_slice_discr_token_fs, Slices, Tokens),
     % All checks passed — emit.
-    atom_string(L2Atom, L2Str),
-    ( member(L2Atom-AltPC, LabelMap) -> true ; AltPC = 0 ),
-    t5_emit_clause_defs_fs(Slices, 1, LabelMap, FP),
-    % Interpreter fallback for the unbound/unset first-argument case.
+    emit_clause_defs_fs(Slices, 1, "t5clause", LabelMap),
     format("    let t5fallback () : WamState option =~n"),
-    format("        let s_cp =~n"),
-    format("            { s_init with~n"),
-    format("                WsCPs    = { CpNextPC   = ~w~n", [AltPC]),
-    format("                             CpRegs     = s_init.WsRegs~n"),
-    format("                             CpStack    = s_init.WsStack~n"),
-    format("                             CpCP       = s_init.WsCP~n"),
-    format("                             CpTrailLen = s_init.WsTrailLen~n"),
-    format("                             CpHeapLen  = s_init.WsHeapLen~n"),
-    format("                             CpBindings = s_init.WsBindings~n"),
-    format("                             CpCutBar   = s_init.WsCutBar~n"),
-    format("                             CpB0StackLen = List.length s_init.WsB0Stack~n"),
-    format("                             CpAggFrame = None~n"),
-    format("                             CpBuiltin  = None } :: s_init.WsCPs~n"),
-    format("                WsCPsLen = s_init.WsCPsLen + 1 }~n"),
-    format("        match t5clause_1 s_cp with~n"),
-    format("        | Some result -> Some result~n"),
-    format("        | None ->~n"),
-    format("            backtrack s_cp |> Option.bind (fun s_bt -> run ctx { s_bt with WsPC = s_bt.WsPC + 1 })~n"),
+    emit_clause_chain_fs(PCInstrs1, "t5clause", "        "),
+    format("        try1 ()~n"),
     % Dispatch: deref the first argument once, then select. When the
     % discriminators are all atoms and there are enough of them (the T6 gate),
     % emit a native F# string `match` (which the F# compiler lowers to an
@@ -440,7 +451,7 @@ emit_func_t5_fs(PCInstrs1, LabelMap, FP, Opts) :-
     (   fsharp_t6_applicable(Tokens, Opts)
     ->  t6_emit_dispatch_fs(Tokens)
     ;   format("    // T5 first-argument dispatch (if/elif cascade)~n"),
-        format("    match (getReg 1 s_init |> Option.map (derefVar s_init.WsBindings)) with~n"),
+        format("    match firstArgKey s_init with~n"),
         format("    | Some (Unbound _) -> t5fallback ()~n"),
         format("    | Some v ->~n"),
         t5_emit_dispatch_arms_fs(Discrs, 1),
@@ -486,7 +497,7 @@ t6_atom_token_fs(VStr, EscStr) :-
 %% t6_emit_dispatch_fs(+Tokens)
 t6_emit_dispatch_fs(Tokens) :-
     format("    // T6 first-argument indexing (native string match)~n"),
-    format("    match (getReg 1 s_init |> Option.map (derefVar s_init.WsBindings)) with~n"),
+    format("    match firstArgKey s_init with~n"),
     format("    | Some (Unbound _) -> t5fallback ()~n"),
     format("    | Some (Atom t6s) ->~n"),
     format("        (match t6s with~n"),
@@ -498,7 +509,7 @@ t6_emit_dispatch_fs(Tokens) :-
 t6_emit_match_arms_fs([], _).
 t6_emit_match_arms_fs([T|Rest], N) :-
     t6_atom_token_fs(T, EscStr),
-    format("         | \"~w\" -> t5clause_~w s_init~n", [EscStr, N]),
+    format("         | \"~w\" -> t5clause_~w noClause s_init~n", [EscStr, N]),
     N1 is N + 1,
     t6_emit_match_arms_fs(Rest, N1).
 
@@ -506,20 +517,19 @@ t6_emit_match_arms_fs([T|Rest], N) :-
 % T4: multi-clause, all clauses inline (multi_clause_n)
 %
 %  When the clauses do NOT discriminate on a distinct first-argument constant
-%  (so T5 declines) but every clause is a fully-supported deterministic body,
-%  lower them ALL: each clause becomes a `WamState -> WamState option`, and the
-%  function tries them in order on the SAME input state, taking the first Some.
-%  F#'s immutability gives a free per-clause restore (each clause runs against
-%  the unchanged s_init), so — unlike the imperative targets — no snapshot/
-%  restore is needed and no choice point is pushed: the interpreter is never
-%  entered for the predicate. Mirrors the Haskell emitter's emit_func_t4.
+%  (so T5 declines) but every clause is fully supported, lower them ALL: each
+%  clause becomes a function of the state, tried in order. While clause k runs,
+%  the choice point for clause k+1 is on the stack, exactly as its
+%  try_me_else / retry_me_else would leave it, so backtracking into the
+%  predicate later goes on with clause k+1 in the interpreter. When clause k
+%  fails before a cut, the function goes to clause k+1 itself.
 % ============================================================================
 
-%% emit_func_t4_fs(+PCInstrs1, +LabelMap, +FP) is semidet.
+%% emit_func_t4_fs(+PCInstrs1, +LabelMap, +Jumps) is semidet.
 %  Emits the T4 all-clauses body and succeeds, or fails (emitting nothing)
 %  when the predicate is not a multi-clause predicate whose every clause is a
-%  supported deterministic body. All checks run before any output.
-emit_func_t4_fs(PCInstrs1, LabelMap, FP) :-
+%  supported body. All checks run before any output.
+emit_func_t4_fs(PCInstrs1, LabelMap, Jumps) :-
     PCInstrs1 = [pc(_, try_me_else(_))|_],
     t5_split_clauses_pc_fs(PCInstrs1, Slices),
     Slices = [_, _ | _],
@@ -534,31 +544,48 @@ emit_func_t4_fs(PCInstrs1, LabelMap, FP) :-
              \+ member(pc(_, jump(_)), Sl),
              forall(member(pc(_, In), Sl), supported_fs(In)) )),
     % All checks passed — emit.
-    format("    // T4 all-clauses inline (generated): try each clause on the input~n"),
-    format("    // state; first Some wins. Immutability gives a free per-clause~n"),
-    format("    // restore, so the interpreter is never entered for the predicate.~n"),
-    t4_emit_clause_defs_fs(Slices, 1, LabelMap, FP),
-    format("    t4clause_1 s_init~n"),
-    t4_emit_chain_tail_fs(Slices, 2).
+    format("    // T4 all-clauses inline (generated): try the clauses in order~n"),
+    emit_clause_defs_fs(Slices, 1, "t4clause", LabelMap),
+    emit_clause_chain_fs(PCInstrs1, "t4clause", "    "),
+    findall(PC-Call,
+            ( nth1(K, Slices, [pc(PC, _)|_]),
+              format(atom(Call), 't4clause_~w noClause s_init', [K]) ),
+            ClauseCalls),
+    emit_switch_fs(Jumps, ClauseCalls).
 
-%% t4_emit_clause_defs_fs(+Slices, +Index, +LabelMap, +FP)
-t4_emit_clause_defs_fs([], _, _, _).
-t4_emit_clause_defs_fs([Slice|Rest], N, LabelMap, FP) :-
-    format("    let t4clause_~w (s_c~w: WamState) : WamState option =~n", [N, N]),
+%% emit_clause_defs_fs(+Slices, +Index, +Prefix, +LabelMap)
+%  One local function per clause. `fail` is what to do when the clause fails
+%  before a cut; after a cut it fails for good.
+emit_clause_defs_fs([], _, _, _).
+emit_clause_defs_fs([Slice|Rest], N, Prefix, LabelMap) :-
+    format("    let ~w_~w (fail: unit -> WamState option) (s_c~w: WamState) : WamState option =~n",
+           [Prefix, N, N]),
     format(atom(SV), 's_c~w', [N]),
-    emit_clause_struct_fs(Slice, LabelMap, SV, "        ", FP),
+    emit_clause_struct_fs(Slice, LabelMap, SV, "        ", "fail ()"),
     N1 is N + 1,
-    t4_emit_clause_defs_fs(Rest, N1, LabelMap, FP).
+    emit_clause_defs_fs(Rest, N1, Prefix, LabelMap).
 
-%% t4_emit_chain_tail_fs(+Slices, +Index) — emit `|> Option.orElseWith` for
-%  clauses 2..N (lazy; clause 1 already emitted as the chain head).
-t4_emit_chain_tail_fs(Slices, N) :-
-    (   nth1(N, Slices, _)
-    ->  format("    |> Option.orElseWith (fun () -> t4clause_~w s_init)~n", [N]),
-        N1 is N + 1,
-        t4_emit_chain_tail_fs(Slices, N1)
-    ;   true
-    ).
+%% emit_clause_chain_fs(+PCInstrs1, +Prefix, +Ind)
+%  Define try1, which tries the clauses in order. All but the last run with the choice point for
+%  the next clause, whose PC is that of its retry_me_else / trust_me.
+emit_clause_chain_fs(PCInstrs1, Prefix, Ind) :-
+    findall(PC, ( member(pc(PC, I), PCInstrs1), next_clause_instr_fs(I) ), AltPCs),
+    length(AltPCs, NAlts),
+    N is NAlts + 1,
+    format("~wlet try~w () = ~w_~w noClause s_init~n", [Ind, N, Prefix, N]),
+    reverse(AltPCs, RevAlts),
+    emit_clause_tries_fs(RevAlts, NAlts, Prefix, Ind).
+
+emit_clause_tries_fs([], _, _, _).
+emit_clause_tries_fs([AltPC|Rest], K, Prefix, Ind) :-
+    K1 is K + 1,
+    format("~wlet try~w () = ~w_~w try~w (pushClauseCP ~w s_init)~n",
+           [Ind, K, Prefix, K, K1, AltPC]),
+    K0 is K - 1,
+    emit_clause_tries_fs(Rest, K0, Prefix, Ind).
+
+next_clause_instr_fs(retry_me_else(_)).
+next_clause_instr_fs(trust_me).
 
 %% t5_split_clauses_pc_fs(+PCInstrs1, -Slices)
 %  Split the switch-stripped pc-instruction list (opens with try_me_else) at
@@ -590,24 +617,15 @@ t5_collect_clause_pc_fs([Item|Rest], [Item|More], After) :-
 t5_slice_discriminator_fs([pc(_, get_constant(VStr, _A1))|_], FC) :-
     val_fs(VStr, FC).
 
-%% t5_emit_clause_defs_fs(+Slices, +Index, +LabelMap, +FP)
-t5_emit_clause_defs_fs([], _, _, _).
-t5_emit_clause_defs_fs([Slice|Rest], N, LabelMap, FP) :-
-    format("    let t5clause_~w (s_c~w: WamState) : WamState option =~n", [N, N]),
-    format(atom(SV), 's_c~w', [N]),
-    emit_clause_struct_fs(Slice, LabelMap, SV, "        ", FP),
-    N1 is N + 1,
-    t5_emit_clause_defs_fs(Rest, N1, LabelMap, FP).
-
 %% t5_emit_dispatch_arms_fs(+Discrs, +Index)
 %  Emit the bound-value if/elif cascade inside the `| Some v ->` arm.
 t5_emit_dispatch_arms_fs([FC|Rest], 1) :- !,
-    format("        if v = (~w) then t5clause_1 s_init~n", [FC]),
+    format("        if v = (~w) then t5clause_1 noClause s_init~n", [FC]),
     t5_emit_dispatch_arms_fs(Rest, 2).
 t5_emit_dispatch_arms_fs([], _) :- !,
     format("        else None~n").
 t5_emit_dispatch_arms_fs([FC|Rest], N) :-
-    format("        elif v = (~w) then t5clause_~w s_init~n", [FC, N]),
+    format("        elif v = (~w) then t5clause_~w noClause s_init~n", [FC, N]),
     N1 is N + 1,
     t5_emit_dispatch_arms_fs(Rest, N1).
 
@@ -626,7 +644,7 @@ t5_emit_dispatch_arms_fs([FC|Rest], N) :-
 %% is_match_instr_fs(+Instr)
 %  True if emit_one_fs for this instruction ends by emitting a
 %  "| Some SVout ->" arm that must have a body nested one level deeper.
-%  This drives the indentation decision in emit_instrs_fs for the
+%  This drives the indentation decision in emit_structured_fs for the
 %  last-instruction case (body = "Some SVout") and intermediate case
 %  (body = the rest of the chain at IndInner).
 is_match_instr_fs(get_constant(_, _)).
@@ -644,18 +662,10 @@ is_match_instr_fs(unify_constant(_)).
 is_match_instr_fs(set_variable(_)).
 is_match_instr_fs(set_value(_)).
 is_match_instr_fs(set_constant(_)).
-is_match_instr_fs(call(_, _)).
-is_match_instr_fs(call_foreign(_, _)).
 % Cut (!/0) is now an always-succeed let-binding (inlined below).
 % Every other builtin_call still delegates to step as a match arm.
 is_match_instr_fs(builtin_call("!/0", _)) :- !, fail.
 is_match_instr_fs(builtin_call(_, _)).
-is_match_instr_fs(cut_ite).
-is_match_instr_fs(jump(_)).
-is_match_instr_fs(retry_me_else(_)).
-is_match_instr_fs(trust_me).
-is_match_instr_fs(begin_aggregate(_, _, _)).
-is_match_instr_fs(end_aggregate(_)).
 %% Phase I — all delegate to `step` via a match arm, so they need the
 %% `| Some SVout ->` continuation indent like every other match-emitting
 %% instruction.
@@ -670,218 +680,106 @@ is_match_instr_fs(T) :-
     functor(T, not_member_const_atoms, N),
     N >= 2.
 
-%% emit_instrs_lm_fs(+PCInstrs, +SV, +Indent, +FP, +LabelMap)
-%  LabelMap-aware entry point called from emit_func_fs.
-%  Threads LabelMap into split_ite_blocks_lm_fs so that
-%  split_else_cont_fs can correctly identify the continuation target.
-emit_instrs_lm_fs([], SV, I, _FP, _LM) :-
-    format("~wSome ~w~n", [I, SV]).
-emit_instrs_lm_fs([pc(_PC, try_me_else(ElseLabelStr))|Rest], SV, Ind, FP, LM) :-
-    atom_string(ElseLabel, ElseLabelStr),
-    split_ite_blocks_lm_fs(Rest, ElseLabel, LM, CondInstrs, ThenInstrs, ElseInstrs, ContInstrs),
-    !,
-    (   ContInstrs = []
-    ->  emit_ite_match_fs(SV, CondInstrs, ThenInstrs, ElseInstrs, Ind, FP)
-    ;   % Bind the whole ITE result before emitting continuation code.
-        % A previous version appended another `| Some ... ->` arm to the
-        % inner condition match, making the continuation arm unreachable.
-        format("~wmatch (~n", [Ind]),
-        atom_concat(Ind, "    ", IteInd),
-        emit_ite_match_fs(SV, CondInstrs, ThenInstrs, ElseInstrs, IteInd, FP),
-        format("~w) with~n", [Ind]),
-        fresh_sv_fs(SV, SVcont),
-        format("~w| Some ~w ->~n", [Ind, SVcont]),
-        atom_concat(Ind, "    ", ContInd),
-        emit_instrs_lm_fs(ContInstrs, SVcont, ContInd, FP, LM),
-        format("~w| None -> None~n", [Ind])
-    ).
-
-% execute/1 is a tail call — it must always be the last instruction.
-% If it isn’t, the chain silently breaks because emit_one_fs emits a bare
-% expression with no ‘| Some sv ->’ arm for callers to continue into.
-% This dedicated clause fires before the general catch-all to:
-%   (a) emit a visible F# comment warning if Rest ≠ [], so the generated
-%       code fails loudly rather than silently producing wrong output, and
-%   (b) emit the execute expression and stop (Rest is dropped — the user
-%       gets the warning and can fix the upstream WAM generator).
-emit_instrs_lm_fs([pc(_PC, fail)|Rest], _SV, Ind, _FP, _LM) :-
-    (   Rest \= []
-    ->  format("~w// WARNING: fail is not the last instruction — ~w instruction(s) unreachable~n",
-               [Ind, Rest])
-    ;   true
-    ),
-    format("~wNone~n", [Ind]).
-
-emit_instrs_lm_fs([pc(PC, execute(PredStr))|Rest], SV, Ind, FP, _LM) :-
-    (   Rest \= []
-    ->  format("~w// WARNING: execute(~w) is not the last instruction — tail-call semantics violated; ~w instruction(s) unreachable~n",
-               [Ind, PredStr, Rest])
-    ;   true
-    ),
-    emit_one_fs(execute(PredStr), PC, SV, _, Ind, FP).
-
-emit_instrs_lm_fs([pc(PC, Instr)|Rest], SV, Ind, FP, LM) :-
-    emit_one_fs(Instr, PC, SV, SVout, Ind, FP),
-    atom_concat(Ind, "    ", IndInner),
-    (   Rest = []
-    ->  (   is_match_instr_fs(Instr)
-        ->  format("~wSome ~w~n", [IndInner, SVout]),
-            format("~w| None -> None~n", [Ind])
-        ;   true
-        )
-    ;   (   is_match_instr_fs(Instr)
-        ->  emit_instrs_lm_fs(Rest, SVout, IndInner, FP, LM),
-            format("~w| None -> None~n", [Ind])
-        ;   emit_instrs_lm_fs(Rest, SVout, Ind, FP, LM)
-        )
-    ).
-
-%% emit_ite_match_fs(+SV, +CondInstrs, +ThenInstrs, +ElseInstrs, +Ind, +FP)
-%  Helper for emit_instrs_lm_fs's try_me_else clause: emits the F# nested
-%  match for an if-then-else block.  Placed after the emit_instrs_lm_fs
-%  clause group so the latter is contiguous.
-emit_ite_match_fs(SV, CondInstrs, ThenInstrs, ElseInstrs, Ind, FP) :-
-    format("~wmatch (~n", [Ind]),
-    atom_concat(Ind, "    ", CondInd),
-    emit_ite_block_fs(CondInstrs, SV, CondInd, FP),
-    format("~w) with~n", [Ind]),
-    fresh_sv_fs(SV, SVthen),
-    format("~w| Some ~w ->~n", [Ind, SVthen]),
-    atom_concat(Ind, "    ", ThenInd),
-    emit_ite_block_fs(ThenInstrs, SVthen, ThenInd, FP),
-    format("~w| None ->~n", [Ind]),
-    atom_concat(Ind, "    ", ElseInd),
-    emit_ite_block_fs(ElseInstrs, SV, ElseInd, FP).
-
-%% emit_instrs_fs(+PCInstrs, +CurrentStateVar, +Indent, +ForeignPreds)
-%  Legacy 4-arg version used inside ITE blocks (LabelMap not needed there
-%  because ITE blocks are self-contained and never themselves contain
-%  nested try_me_else sequences in lowerable predicates).
-emit_instrs_fs([], SV, I, _FP) :-
-    % Empty tail — return the current state
-    format("~wSome ~w~n", [I, SV]).
-emit_instrs_fs([pc(_PC, try_me_else(ElseLabelStr))|Rest], SV, Ind, FP) :-
-    atom_string(ElseLabel, ElseLabelStr),
-    split_ite_blocks_fs(Rest, ElseLabel, CondInstrs, ThenInstrs, ElseInstrs, _ContInstrs),
-    !,
-    % Emit if-then-else as F# nested match
-    format("~wmatch (~n", [Ind]),
-    atom_concat(Ind, "    ", CondInd),
-    emit_ite_block_fs(CondInstrs, SV, CondInd, FP),
-    format("~w) with~n", [Ind]),
-    fresh_sv_fs(SV, SVthen),
-    format("~w| Some ~w ->~n", [Ind, SVthen]),
-    atom_concat(Ind, "    ", ThenInd),
-    emit_ite_block_fs(ThenInstrs, SVthen, ThenInd, FP),
-    format("~w| None ->~n", [Ind]),
-    atom_concat(Ind, "    ", ElseInd),
-    emit_ite_block_fs(ElseInstrs, SV, ElseInd, FP).
-emit_instrs_fs([pc(_PC, fail)|Rest], _SV, Ind, _FP) :-
-    (   Rest \= []
-    ->  format("~w// WARNING: fail is not the last instruction — ~w instruction(s) unreachable~n",
-               [Ind, Rest])
-    ;   true
-    ),
-    format("~wNone~n", [Ind]).
-
-emit_instrs_fs([pc(PC, execute(PredStr))|Rest], SV, Ind, FP) :-
-    (   Rest \= []
-    ->  format("~w// WARNING: execute(~w) is not the last instruction — tail-call semantics violated; ~w instruction(s) unreachable~n",
-               [Ind, PredStr, Rest])
-    ;   true
-    ),
-    emit_one_fs(execute(PredStr), PC, SV, _, Ind, FP).
-
-emit_instrs_fs([pc(PC, Instr)|Rest], SV, Ind, FP) :-
-    emit_one_fs(Instr, PC, SV, SVout, Ind, FP),
-    atom_concat(Ind, "    ", IndInner),
-    (   Rest = []
-    ->  % Last instruction.
-        %   - match-emitting instructions leave an open "| Some SVout ->" arm;
-        %     we must emit "Some SVout" indented one level deeper as its body,
-        %     and close the match with "| None -> None" at Ind level so the
-        %     resulting F# pattern match is exhaustive (FS0025 closure).
-        %   - let-binding instructions (allocate, put_*, get_variable, proceed)
-        %     already closed their output, so nothing more is needed.
-        (   is_match_instr_fs(Instr)
-        ->  format("~wSome ~w~n", [IndInner, SVout]),
-            format("~w| None -> None~n", [Ind])
-        ;   true
-        )
-    ;   % Intermediate instruction: continue chain.
-        %   match-emitting instructions opened a "| Some SVout ->" arm;
-        %   remaining instructions become its body at IndInner.
-        %   After the body, close the match with "| None -> None" at Ind level.
-        %   let-binding instructions stay at the same indent level.
-        (   is_match_instr_fs(Instr)
-        ->  emit_instrs_fs(Rest, SVout, IndInner, FP),
-            format("~w| None -> None~n", [Ind])
-        ;   emit_instrs_fs(Rest, SVout, Ind, FP)
-        )
-    ).
-
-emit_ite_block_fs([], SV, Ind, _FP) :-
-    format("~wSome ~w~n", [Ind, SV]).
-emit_ite_block_fs([pc(_PC, fail)|Rest], _SV, Ind, _FP) :-
-    (   Rest \= []
-    ->  format("~w// WARNING: fail is not the last ITE instruction — ~w instruction(s) unreachable~n",
-               [Ind, Rest])
-    ;   true
-    ),
-    format("~wNone~n", [Ind]).
-emit_ite_block_fs([pc(PC, execute(PredStr))|Rest], SV, Ind, FP) :-
-    (   Rest \= []
-    ->  format("~w// WARNING: execute(~w) is not the last ITE instruction — tail-call semantics violated; ~w instruction(s) unreachable~n",
-               [Ind, PredStr, Rest])
-    ;   true
-    ),
-    emit_one_fs(execute(PredStr), PC, SV, _, Ind, FP).
-emit_ite_block_fs([pc(PC, Instr)], SV, Ind, FP) :-
-    emit_one_fs(Instr, PC, SV, SVout, Ind, FP),
-    atom_concat(Ind, "    ", IndInner),
-    (   is_terminal_instr_fs(Instr) -> true
-    ;   is_match_instr_fs(Instr)    ->
-        format("~wSome ~w~n", [IndInner, SVout]),
-        format("~w| None -> None~n", [Ind])
-    ;   format("~wSome ~w~n", [Ind, SVout])
-    ).
-emit_ite_block_fs([pc(PC, Instr)|Rest], SV, Ind, FP) :-
-    Rest \= [],
-    emit_one_fs(Instr, PC, SV, SVout, Ind, FP),
-    % Mirror emit_instrs_lm_fs: match-emitting instructions open a
-    % '| Some SVout ->' arm, so remaining code becomes its body at IndInner.
-    % After the body, close the match with '| None -> None' at Ind level so
-    % the F# pattern match is exhaustive (FS0025 closure).
-    atom_concat(Ind, "    ", IndInner),
-    (   is_match_instr_fs(Instr)
-    ->  emit_ite_block_fs(Rest, SVout, IndInner, FP),
-        format("~w| None -> None~n", [Ind])
-    ;   emit_ite_block_fs(Rest, SVout, Ind, FP)
-    ).
-
 is_terminal_instr_fs(proceed).
 is_terminal_instr_fs(fail).
-is_terminal_instr_fs(execute(_)).
+is_terminal_instr_fs(hand_over).
 
 % ============================================================================
 % Structured ITE emission (shared nesting-aware structurer)
 % ============================================================================
 %
-%  The flat split_ite_blocks_lm_fs/split_at_jump_fs heuristic is NOT nesting
-%  aware (split_at_jump_fs stops at an inner jump) and only recognises
-%  cut_ite, not the !/0 negation commit. Feed clause 1 through the shared
-%  wam_ite_structurer instead: struct_stream_fs/3 rebuilds a label-marked
-%  stream (control markers bare so the structurer matches them, labels as
-%  strings to match try_me_else/jump args, data instructions keep pc(PC,_)
-%  for emit_one_fs), structure_ite folds every block into ite(Cond,Then,Else),
-%  and emit_structured_fs/4 walks it — reusing the exact F# match-arm
-%  threading (is_match_instr_fs / "| None -> None") so non-ITE predicates
-%  emit byte-identically and nested blocks recurse for free.
+%  The shared wam_ite_structurer folds the if-then-else blocks of the native
+%  prefix: struct_stream_fs/3 rebuilds a label-marked stream (control markers
+%  bare so the structurer matches them, labels as strings to match
+%  try_me_else/jump args, data instructions keep pc(PC,_) for emit_one_fs),
+%  structure_ite folds every block into ite(Cond,Then,Else), and
+%  emit_structured_fs/4 walks it, so nested blocks recurse for free.
 
-emit_clause_struct_fs(ClausePCs, LabelMap, SV, Ind, FP) :-
-    struct_stream_fs(ClausePCs, LabelMap, Stream),
+%% native_prefix_fs(+ClausePCs, +LabelMap, -Prefix)
+%  The part of a clause that runs natively. It ends in proceed, fail or
+%  hand_over: at the first instruction, or the first if-then-else, that calls a
+%  predicate or can leave a choice point.
+native_prefix_fs([pc(PC, I)|_], _LM, [pc(PC, I)]) :-
+    is_terminal_instr_fs(I), !.
+native_prefix_fs([pc(PC, try_me_else(L))|Rest], LM, Prefix) :-
+    native_block_fs(L, Rest, LM, Block, After), !,
+    append([pc(PC, try_me_else(L))|Block], More, Prefix),
+    native_prefix_fs(After, LM, More).
+native_prefix_fs([pc(PC, I)|Rest], LM, [pc(PC, I)|More]) :-
+    ( native_instr_fs(I) ; is_cut_fs(I) ), !,
+    native_prefix_fs(Rest, LM, More).
+native_prefix_fs([pc(PC, _)|_], _LM, [pc(PC, hand_over)]).
+
+%% native_block_fs(+ElseLabel, +AfterTry, +LabelMap, -Block, -After) is semidet.
+%  Block is the rest of an if-then-else whose instructions can all run
+%  natively; After starts at its end label.
+native_block_fs(ElseLabel, Rest, LM, Block, After) :-
+    label_pc_fs(ElseLabel, LM, ElsePC),
+    JumpPC is ElsePC - 1,
+    memberchk(pc(JumpPC, jump(EndLabel)), Rest),
+    label_pc_fs(EndLabel, LM, EndPC),
+    append(Block, After, Rest),
+    After = [pc(EndPC, _)|_], !,
+    forall(append(_, [pc(PC, I)|Next], Block), native_block_instr_fs(I, PC, Next, LM)).
+
+label_pc_fs(LStr, LM, PC) :-
+    atom_string(L, LStr),
+    memberchk(L-PC, LM).
+
+%% native_block_instr_fs(+Instr, +PC, +Next, +LabelMap) is semidet.
+%  A cut in a branch is the clause's, which a native block can't do, except
+%  the one that commits a negation: `!, fail` in the then-arm, `true` as the
+%  whole else-arm.
+native_block_instr_fs(I, _, _, _) :- native_instr_fs(I), !.
+native_block_instr_fs(I, _, _, _) :- memberchk(I, [try_me_else(_), trust_me, cut_ite, jump(_)]), !.
+native_block_instr_fs(I, _, Next, LM) :-
+    is_cut_fs(I),
+    Next = [pc(_, builtin_call("fail/0", _)), pc(_, jump(End)), pc(_, trust_me),
+            pc(TruePC, builtin_call("true/0", _))|_],
+    label_pc_fs(End, LM, EndPC),
+    EndPC =:= TruePC + 1.
+
+is_cut_fs(builtin_call("!/0", _)).
+
+%% native_instr_fs(+Instr) is semidet.
+%  Supported, and no more than one answer.
+native_instr_fs(builtin_call(Op, _)) :- !,
+    det_builtin_fs(Op).
+native_instr_fs(I) :-
+    supported_fs(I),
+    \+ memberchk(I, [try_me_else(_), retry_me_else(_), trust_me, cut_ite, jump(_),
+                      call(_, _), call_foreign(_, _), execute(_), proceed, fail]).
+
+%% det_builtin_fs(+Op) is semidet.
+%  Builtins whose `step` case leaves no choice point and goes on to the next
+%  instruction. Any other (member/2, select/3, catch/3) is handed over, so a
+%  builtin missing here is slower and never wrong.
+det_builtin_fs(Op) :-
+    parse_functor_fs(Op, Name, _),
+    (   member(Suffix, ['_iso', '_lax']), atom_concat(Base, Suffix, Name)
+    ->  true
+    ;   Base = Name
+    ),
+    det_builtin_name_fs(Base).
+
+det_builtin_name_fs(Name) :-
+    memberchk(Name, [true, fail, =, \=, ==, \==, @<, @=<, @>, @>=, compare,
+                     is, <, >, >=, =<, =:=, =\=, succ,
+                     var, nonvar, atom, integer, float, number, compound, is_list,
+                     functor, arg, =.., copy_term, \+,
+                     length, append, reverse, last, nth0, nth1, memberchk, delete,
+                     numlist, sort, msort,
+                     atom_concat, atom_length, string_length, char_code, atom_codes,
+                     atom_chars, atom_string, string_to_atom, upcase_atom, downcase_atom,
+                     atom_number, number_codes, write, display, nl]).
+
+%% emit_clause_struct_fs(+ClausePCs, +LabelMap, +SV, +Ind, +Fail)
+%  Fail is the F# expression for a failure before any cut.
+emit_clause_struct_fs(ClausePCs, LabelMap, SV, Ind, Fail) :-
+    native_prefix_fs(ClausePCs, LabelMap, Prefix),
+    struct_stream_fs(Prefix, LabelMap, Stream),
     structure_ite(Stream, Structured),
-    emit_structured_fs(Structured, SV, Ind, FP).
+    emit_structured_fs(Structured, SV, Ind, Fail).
 
 struct_stream_fs([], _LM, []).
 struct_stream_fs([pc(PC, Instr)|Rest], LM, Out) :-
@@ -894,175 +792,86 @@ struct_item_fs(_PC, try_me_else(L), try_me_else(L)) :- !.
 struct_item_fs(_PC, jump(L),        jump(L))        :- !.
 struct_item_fs(_PC, trust_me,       trust_me)       :- !.
 struct_item_fs(_PC, cut_ite,        cut_ite)        :- !.
-struct_item_fs(_PC, builtin_call(Op, N), builtin_call(Op, N)) :- neg_commit_op_fs(Op), !.
+struct_item_fs(_PC, I,              I)              :- is_cut_fs(I), !.
 struct_item_fs(PC, Instr, pc(PC, Instr)).
 
-neg_commit_op_fs("!/0").
-neg_commit_op_fs('!/0').
-
-%% emit_structured_fs(+Structured, +SV, +Ind, +FP)
-%  Structured is a list of pc(PC,Instr) and ite(Cond,Then,Else). Emits an
-%  F# expression of type WamState option.
-emit_structured_fs([], SV, I, _FP) :-
+%% emit_structured_fs(+Structured, +SV, +Ind, +Fail)
+%  Structured is a list of pc(PC,Instr), bare cuts and ite(Cond,Then,Else).
+%  Emits an F# expression of type WamState option; Fail is what it is when an
+%  instruction fails.
+emit_structured_fs([], SV, I, _Fail) :-
     format("~wSome ~w~n", [I, SV]).
-% If-then-else with a continuation — bind the result, then continue.
-emit_structured_fs([ite(C, T, E)|Rest], SV, Ind, FP) :- Rest \= [], !,
+% If-then-else: bind the result, then continue.
+emit_structured_fs([ite(C, T, E)|Rest], SV, Ind, Fail) :- !,
     format("~wmatch (~n", [Ind]),
     atom_concat(Ind, "    ", IteInd),
-    emit_ite_match_struct_fs(SV, C, T, E, IteInd, FP),
+    emit_ite_match_struct_fs(SV, C, T, E, IteInd),
     format("~w) with~n", [Ind]),
     fresh_sv_fs(SV, SVcont),
     format("~w| Some ~w ->~n", [Ind, SVcont]),
     atom_concat(Ind, "    ", ContInd),
-    emit_structured_fs(Rest, SVcont, ContInd, FP),
-    format("~w| None -> None~n", [Ind]).
-% If-then-else as the final expression.
-emit_structured_fs([ite(C, T, E)], SV, Ind, FP) :- !,
-    emit_ite_match_struct_fs(SV, C, T, E, Ind, FP).
-% Terminal: fail
-emit_structured_fs([pc(_PC, fail)|Rest], _SV, Ind, _FP) :- !,
-    (   Rest \= []
-    ->  format("~w// WARNING: fail is not the last instruction — ~w instruction(s) unreachable~n", [Ind, Rest])
-    ;   true
-    ),
-    format("~wNone~n", [Ind]).
-% Terminal: execute (tail call)
-emit_structured_fs([pc(PC, execute(PredStr))|Rest], SV, Ind, FP) :- !,
-    (   Rest \= []
-    ->  format("~w// WARNING: execute(~w) is not the last instruction — tail-call semantics violated; ~w instruction(s) unreachable~n",
-               [Ind, PredStr, Rest])
-    ;   true
-    ),
-    emit_one_fs(execute(PredStr), PC, SV, _, Ind, FP).
-% Last plain instruction.
-emit_structured_fs([pc(PC, Instr)], SV, Ind, FP) :- !,
-    emit_one_fs(Instr, PC, SV, SVout, Ind, FP),
-    atom_concat(Ind, "    ", IndInner),
-    (   is_terminal_instr_fs(Instr) -> true
-    ;   is_match_instr_fs(Instr)
-    ->  format("~wSome ~w~n", [IndInner, SVout]),
-        format("~w| None -> None~n", [Ind])
-    ;   format("~wSome ~w~n", [Ind, SVout])
-    ).
-% Plain instruction with more following.
-emit_structured_fs([pc(PC, Instr)|Rest], SV, Ind, FP) :- Rest \= [], !,
-    emit_one_fs(Instr, PC, SV, SVout, Ind, FP),
-    atom_concat(Ind, "    ", IndInner),
+    emit_structured_fs(Rest, SVcont, ContInd, Fail),
+    format("~w| None -> ~w~n", [Ind, Fail]).
+% Cut: the clauses after this one are gone.
+emit_structured_fs([Cut|Rest], SV, Ind, _Fail) :- is_cut_fs(Cut), !,
+    emit_one_fs(Cut, 0, SV, SVout, Ind),
+    emit_structured_fs(Rest, SVout, Ind, "None").
+emit_structured_fs([pc(_PC, fail)], _SV, Ind, Fail) :- !,
+    format("~w~w~n", [Ind, Fail]).
+emit_structured_fs([pc(PC, Instr)], SV, Ind, _Fail) :-
+    is_terminal_instr_fs(Instr), !,
+    emit_one_fs(Instr, PC, SV, _, Ind).
+emit_structured_fs([pc(PC, Instr)|Rest], SV, Ind, Fail) :-
+    emit_one_fs(Instr, PC, SV, SVout, Ind),
     (   is_match_instr_fs(Instr)
-    ->  emit_structured_fs(Rest, SVout, IndInner, FP),
-        format("~w| None -> None~n", [Ind])
-    ;   emit_structured_fs(Rest, SVout, Ind, FP)
+    ->  atom_concat(Ind, "    ", IndInner),
+        emit_structured_fs(Rest, SVout, IndInner, Fail),
+        format("~w| None -> ~w~n", [Ind, Fail])
+    ;   emit_structured_fs(Rest, SVout, Ind, Fail)
     ).
 
-%% emit_ite_match_struct_fs(+SV, +Cond, +Then, +Else, +Ind, +FP)
+%% emit_ite_match_struct_fs(+SV, +Cond, +Then, +Else, +Ind)
 %  F# nested match for one ite/3 block; branches recurse through
-%  emit_structured_fs so nested blocks are handled.
-emit_ite_match_struct_fs(SV, CondInstrs, ThenInstrs, ElseInstrs, Ind, FP) :-
+%  emit_structured_fs so nested blocks are handled. The condition gets its own
+%  registers: putReg writes in place, and the else-arm starts from SV.
+emit_ite_match_struct_fs(SV, CondInstrs, ThenInstrs, ElseInstrs, Ind) :-
     format("~wmatch (~n", [Ind]),
     atom_concat(Ind, "    ", CondInd),
-    emit_structured_fs(CondInstrs, SV, CondInd, FP),
+    fresh_sv_fs(SV, SVcond),
+    format("~wlet ~w = { ~w with WsRegs = Array.copy ~w.WsRegs }~n", [CondInd, SVcond, SV, SV]),
+    emit_structured_fs(CondInstrs, SVcond, CondInd, "None"),
     format("~w) with~n", [Ind]),
     fresh_sv_fs(SV, SVthen),
     format("~w| Some ~w ->~n", [Ind, SVthen]),
     atom_concat(Ind, "    ", ThenInd),
-    emit_structured_fs(ThenInstrs, SVthen, ThenInd, FP),
+    emit_structured_fs(ThenInstrs, SVthen, ThenInd, "None"),
     format("~w| None ->~n", [Ind]),
     atom_concat(Ind, "    ", ElseInd),
-    emit_structured_fs(ElseInstrs, SV, ElseInd, FP).
-
-%% split_ite_blocks_fs/6 — legacy no-LabelMap version
-%  Used inside emit_instrs_fs (4-arg). ContInstrs is always [] here
-%  because ITE blocks inside ITE blocks are rare in lowerable predicates.
-split_ite_blocks_fs(Instrs, _ElseLabel, CondInstrs, ThenInstrs, ElseInstrs, ContInstrs) :-
-    split_at_instr_fs(Instrs, cut_ite, CondInstrs, AfterCut),
-    split_at_jump_fs(AfterCut, ThenInstrs, _ContLabelStr, AfterJump),
-    AfterJump = [pc(_, trust_me)|ElseInstrs],
-    ContInstrs = [].
-
-%% split_ite_blocks_lm_fs/7 — LabelMap-aware version
-%  Used inside emit_instrs_lm_fs so that ContInstrs (code after the ITE
-%  block's continuation jump target) is correctly split off.
-split_ite_blocks_lm_fs(Instrs, _ElseLabel, LabelMap,
-                        CondInstrs, ThenInstrs, ElseInstrs, ContInstrs) :-
-    split_at_instr_fs(Instrs, cut_ite, CondInstrs, AfterCut),
-    split_at_jump_fs(AfterCut, ThenInstrs, ContLabelStr, AfterJump),
-    AfterJump = [pc(_, trust_me)|ElseAndCont],
-    atom_string(ContLabel, ContLabelStr),
-    split_else_cont_fs(ElseAndCont, ContLabel, LabelMap, ElseInstrs, ContInstrs).
-
-split_at_instr_fs([], _, _, _) :- !, fail.
-split_at_instr_fs([pc(_, Instr)|Rest], Instr, [], Rest) :- !.
-split_at_instr_fs([H|T], Instr, [H|Before], After) :-
-    split_at_instr_fs(T, Instr, Before, After).
-
-split_at_jump_fs([], [], "", []) :- !, fail.
-split_at_jump_fs([pc(_, jump(Label))|Rest], [], Label, Rest) :- !.
-split_at_jump_fs([H|T], [H|Then], Label, Rest) :-
-    split_at_jump_fs(T, Then, Label, Rest).
-
-%% split_else_cont_fs(+ElseAndCont, +ContLabel, +LabelMap, -ElseInstrs, -ContInstrs)
-%  Split the instruction sequence following trust_me into:
-%    ElseInstrs — the else branch body (up to the continuation target PC)
-%    ContInstrs — instructions at and after the continuation target PC
-%
-%  ContLabel is the atom label that the jump at the end of the then-branch
-%  targets.  We use LabelMap to resolve it to a PC, then split there.
-%
-%  Bug fix: the old stub put all instructions in ElseInstrs and left
-%  ContInstrs=[], silently dropping any continuation code.
-%% split_else_cont_fs(+ElseAndCont, +ContLabel, +LabelMap, -Else, -Cont)
-%  Entry point: warn if ContLabel is absent from LabelMap (defensive hardening
-%  for label typos or parsing gaps), then delegate to the worker predicate.
-%  Without this guard, a missing label causes member/2 to silently fail on
-%  every instruction and all code ends up in ElseInstrs — the same silent
-%  data-loss as the old no-op stub, just harder to notice.
-split_else_cont_fs(Instrs, ContLabel, LM, Else, Cont) :-
-    (   \+ member(ContLabel-_, LM)
-    ->  format(user_error,
-               'WARNING: split_else_cont_fs — ContLabel ~q not in LabelMap ~w; continuation code will be empty~n',
-               [ContLabel, LM])
-    ;   true
-    ),
-    split_else_cont_fs_(Instrs, ContLabel, LM, Else, Cont).
-
-split_else_cont_fs_([], _ContLabel, _LM, [], []).
-split_else_cont_fs_([pc(PC,Instr)|Rest], ContLabel, LM, Else, Cont) :-
-    (   member(ContLabel-ContPC, LM),
-        PC >= ContPC
-    ->  % Reached or passed the continuation target — everything from here
-        %  is continuation code, not else-branch code.
-        Else = [],
-        Cont = [pc(PC,Instr)|Rest]
-    ;   Else = [pc(PC,Instr)|ElseRest],
-        split_else_cont_fs_(Rest, ContLabel, LM, ElseRest, Cont)
-    ).
+    emit_structured_fs(ElseInstrs, SV, ElseInd, "None").
 
 % ============================================================================
 % emit_one_fs — single instruction → F# binding line
 % ============================================================================
 
-% Terminal: proceed
-emit_one_fs(proceed, _, SV, SV, I, _FP) :-
-    format("~wlet ret_ = ~w.WsCP~n", [I, SV]),
-    format("~wif ret_ = 0 then Some { ~w with WsPC = 0 } else Some { ~w with WsPC = ret_; WsCP = 0 }~n",
-           [I, SV, SV]).
+% Proceed — the interpreter's return: it also pops the caller's cut barrier
+emit_one_fs(proceed, _, SV, SV, I) :-
+    format("~wstep ctx ~w Proceed~n", [I, SV]).
 
-% Terminal: fail
-emit_one_fs(fail, _, _SV, _SVout, I, _FP) :-
-    format("~wNone~n", [I]).
+% The run loop goes on from here
+emit_one_fs(hand_over, PC, SV, SV, I) :-
+    format("~wSome { ~w with WsPC = ~w }~n", [I, SV, PC]).
 
 % Allocate — always succeeds, inline
-emit_one_fs(allocate, _, SV, SVout, I, _FP) :-
+emit_one_fs(allocate, _, SV, SVout, I) :-
     fresh_sv_fs(SV, SVout),
     format("~wlet ~w = { ~w with~n", [I, SVout, SV]),
-    format("~w               WsStack = { EfSavedCP = ~w.WsCP; EfYRegs = Map.empty; EfSavedCutBar = ~w.WsCutBar } :: ~w.WsStack~n", [I, SV, SV, SV]),
-    format("~w               WsCutBar = ~w.WsCPsLen }~n", [I, SV]).
+    format("~w               WsStack = { EfSavedCP = ~w.WsCP; EfYRegs = Map.empty; EfSavedCutBar = ~w.WsCutBar } :: ~w.WsStack }~n", [I, SV, SV, SV]).
 
 % Deallocate — inline pop of env frame.  Empty stack is a hard programming
 % error (compiler bug, not a runtime failure) so failwith rather than None.
 % Switched from match-emitting to let-binding: removed deallocate from
 % is_match_instr_fs/1 below.
-emit_one_fs(deallocate, _PC, SV, SVout, I, _FP) :-
+emit_one_fs(deallocate, _PC, SV, SVout, I) :-
     fresh_sv_fs(SV, SVout),
     format("~wlet ~w =~n", [I, SVout]),
     format("~w    match ~w.WsStack with~n", [I, SV]),
@@ -1070,7 +879,7 @@ emit_one_fs(deallocate, _PC, SV, SVout, I, _FP) :-
     format("~w    | [] -> failwith \"Deallocate: empty WsStack\"~n", [I]).
 
 % GetVariable Xn Ai — always succeeds, inline register copy
-emit_one_fs(get_variable(XnStr, AiStr), _, SV, SVout, I, _FP) :-
+emit_one_fs(get_variable(XnStr, AiStr), _, SV, SVout, I) :-
     reg_to_int_fs(XnStr, Xn), reg_to_int_fs(AiStr, Ai),
     fresh_sv_fs(SV, SVout),
     % Bug fix: Atom "" was a silent wrong default; use failwith so the runtime
@@ -1083,7 +892,7 @@ emit_one_fs(get_variable(XnStr, AiStr), _, SV, SVout, I, _FP) :-
 % GetConstant C Ai — inline: deref reg, succeed on match (with []/VList []
 % equivalence) or bind-when-Unbound, else fail.  Same logic as the
 % interpreter's step branch.
-emit_one_fs(get_constant(CStr, AiStr), _PC, SV, SVout, I, _FP) :-
+emit_one_fs(get_constant(CStr, AiStr), _PC, SV, SVout, I) :-
     val_fs(CStr, FC), reg_to_int_fs(AiStr, Ai),
     fresh_sv_fs(SV, SVout),
     format("~wmatch (match getReg ~w ~w with~n", [I, Ai, SV]),
@@ -1118,7 +927,7 @@ emit_one_fs(get_constant(CStr, AiStr), _PC, SV, SVout, I, _FP) :-
 %
 % unifyVal already knows the VList <-> "[|]"/2 equivalence and does the
 % trailing, so delegate rather than re-deriving it a second time.
-emit_one_fs(get_value(XnStr, AiStr), _PC, SV, SVout, I, _FP) :-
+emit_one_fs(get_value(XnStr, AiStr), _PC, SV, SVout, I) :-
     reg_to_int_fs(XnStr, Xn), reg_to_int_fs(AiStr, Ai),
     fresh_sv_fs(SV, SVout),
     format("~wmatch (match getReg ~w ~w, getReg ~w ~w with~n", [I, Ai, SV, Xn, SV]),
@@ -1137,7 +946,7 @@ emit_one_fs(get_value(XnStr, AiStr), _PC, SV, SVout, I, _FP) :-
 %   (5) otherwise -> fail (None)
 % Cons-cell branch (2) is only emitted when the static fn = "[|]" and
 % arity = 2; otherwise it'd be unreachable dead code (compiler warning).
-emit_one_fs(get_structure(FStr, AiStr), _PC, SV, SVout, I, _FP) :-
+emit_one_fs(get_structure(FStr, AiStr), _PC, SV, SVout, I) :-
     reg_to_int_fs(AiStr, Ai),
     parse_functor_fs(FStr, FuncName, Arity),
     escape_dq_fs(FuncName, EscFuncName),
@@ -1179,7 +988,7 @@ emit_one_fs(get_structure(FStr, AiStr), _PC, SV, SVout, I, _FP) :-
     format("~w       | _ -> None) with~n", [I]),
     format("~w| Some ~w ->~n", [I, SVout]).
 
-emit_one_fs(get_structure(FnStr, ArityStr, AiStr), PC, SV, SVout, I, _FP) :-
+emit_one_fs(get_structure(FnStr, ArityStr, AiStr), PC, SV, SVout, I) :-
     reg_to_int_fs(AiStr, Ai),
     (   number_string(Arity, ArityStr)
     ->  true
@@ -1195,7 +1004,7 @@ emit_one_fs(get_structure(FnStr, ArityStr, AiStr), PC, SV, SVout, I, _FP) :-
 % Read-mode for the first two (sets ReadArgs builder), write-mode for the
 % Unbound case (sets BuildList builder).  pushBuilderIfActive preserves any
 % outer build context the same way step does.
-emit_one_fs(get_list(AiStr), _PC, SV, SVout, I, _FP) :-
+emit_one_fs(get_list(AiStr), _PC, SV, SVout, I) :-
     reg_to_int_fs(AiStr, Ai),
     fresh_sv_fs(SV, SVout),
     format("~wmatch (let push = pushBuilderIfActive ~w in~n", [I, SV]),
@@ -1211,13 +1020,13 @@ emit_one_fs(get_list(AiStr), _PC, SV, SVout, I, _FP) :-
     format("~w| Some ~w ->~n", [I, SVout]).
 
 % GetNil / GetInteger are Rust-lowered aliases for GetConstant.
-emit_one_fs(get_nil(AiStr), PC, SV, SVout, I, _FP) :-
+emit_one_fs(get_nil(AiStr), PC, SV, SVout, I) :-
     reg_to_int_fs(AiStr, Ai),
     fresh_sv_fs(SV, SVout),
     format("~wmatch step ctx { ~w with WsPC = ~w } (GetConstant (Atom \"[]\", ~w)) with~n", [I, SV, PC, Ai]),
     format("~w| Some ~w ->~n", [I, SVout]).
 
-emit_one_fs(get_integer(NStr, AiStr), PC, SV, SVout, I, _FP) :-
+emit_one_fs(get_integer(NStr, AiStr), PC, SV, SVout, I) :-
     (   number_string(N, NStr), integer(N)
     ->  true
     ;   throw(error(domain_error(get_integer_value, NStr), emit_one_fs/6))
@@ -1235,7 +1044,7 @@ emit_one_fs(get_integer(NStr, AiStr), PC, SV, SVout, I, _FP) :-
 % Write mode (no readable arg): create fresh var, store in Xn, append to
 % the active builder (BuildList / BuildStruct), which may fail if no
 % builder is active.
-emit_one_fs(unify_variable(XnStr), _PC, SV, SVout, I, _FP) :-
+emit_one_fs(unify_variable(XnStr), _PC, SV, SVout, I) :-
     reg_to_int_fs(XnStr, Xn),
     fresh_sv_fs(SV, SVout),
     format("~wmatch (match readNextArg ~w with~n", [I, SV]),
@@ -1248,7 +1057,7 @@ emit_one_fs(unify_variable(XnStr), _PC, SV, SVout, I, _FP) :-
     format("~w           addToBuilder var sW) with~n", [I]),
     format("~w| Some ~w ->~n", [I, SVout]).
 
-emit_one_fs(unify_value(XnStr), PC, SV, SVout, I, _FP) :-
+emit_one_fs(unify_value(XnStr), PC, SV, SVout, I) :-
     reg_to_int_fs(XnStr, Xn),
     fresh_sv_fs(SV, SVout),
     format("~wmatch step ctx { ~w with WsPC = ~w } (UnifyValue ~w) with~n", [I, SV, PC, Xn]),
@@ -1259,7 +1068,7 @@ emit_one_fs(unify_value(XnStr), PC, SV, SVout, I, _FP) :-
 % in the parser smoke alone), so the biggest win for inlining.  Read mode:
 % unify constant with the next structure arg.  Write mode: append constant
 % to the active builder.  Both can fail.
-emit_one_fs(unify_constant(CStr), _PC, SV, SVout, I, _FP) :-
+emit_one_fs(unify_constant(CStr), _PC, SV, SVout, I) :-
     val_fs(CStr, FC),
     fresh_sv_fs(SV, SVout),
     format("~wmatch (match readNextArg ~w with~n", [I, SV]),
@@ -1268,14 +1077,14 @@ emit_one_fs(unify_constant(CStr), _PC, SV, SVout, I, _FP) :-
     format("~w| Some ~w ->~n", [I, SVout]).
 
 % PutValue Xn Ai — always succeeds, inline
-emit_one_fs(put_value(XnStr, AiStr), _, SV, SVout, I, _FP) :-
+emit_one_fs(put_value(XnStr, AiStr), _, SV, SVout, I) :-
     reg_to_int_fs(XnStr, Xn), reg_to_int_fs(AiStr, Ai),
     fresh_sv_fs(SV, SVout),
     format("~wlet ~w = putReg ~w (getReg ~w ~w |> Option.defaultWith (fun _ -> failwith \"PutValue: source register not bound\")) ~w~n",
            [I, SVout, Ai, Xn, SV, SV]).
 
 % PutVariable Xn Ai — always succeeds, inline (creates fresh Unbound)
-emit_one_fs(put_variable(XnStr, AiStr), _, SV, SVout, I, _FP) :-
+emit_one_fs(put_variable(XnStr, AiStr), _, SV, SVout, I) :-
     reg_to_int_fs(XnStr, Xn), reg_to_int_fs(AiStr, Ai),
     fresh_sv_fs(SV, SVout),
     format("~wlet vid_~w = ~w.WsVarCounter~n", [I, SVout, SV]),
@@ -1284,7 +1093,7 @@ emit_one_fs(put_variable(XnStr, AiStr), _, SV, SVout, I, _FP) :-
            [I, SVout, Xn, SVout, Ai, SVout, SV, SV]).
 
 % PutConstant C Ai — always succeeds, inline
-emit_one_fs(put_constant(CStr, AiStr), _, SV, SVout, I, _FP) :-
+emit_one_fs(put_constant(CStr, AiStr), _, SV, SVout, I) :-
     val_fs(CStr, FC), reg_to_int_fs(AiStr, Ai),
     fresh_sv_fs(SV, SVout),
     format("~wlet ~w = putReg ~w (~w) ~w~n",
@@ -1295,7 +1104,7 @@ emit_one_fs(put_constant(CStr, AiStr), _, SV, SVout, I, _FP) :-
 % build context; pushBuilderIfActive preserves any outer one, and
 % clearPutTarget drops what an A register still holds.  Removed from
 % is_match_instr_fs/1 below since they no longer emit match arms.
-emit_one_fs(put_structure(FnStr, AiStr), _PC, SV, SVout, I, _FP) :-
+emit_one_fs(put_structure(FnStr, AiStr), _PC, SV, SVout, I) :-
     reg_to_int_fs(AiStr, Ai),
     parse_functor_fs(FnStr, FuncName, Arity),
     escape_dq_fs(FuncName, EscFuncName),
@@ -1304,7 +1113,7 @@ emit_one_fs(put_structure(FnStr, AiStr), _PC, SV, SVout, I, _FP) :-
     format("~wlet ~w = { push_~w with WsBuilder = Some (BuildStruct (\"~w\", ~w, ~w, [])) }~n",
            [I, SVout, SVout, EscFuncName, Ai, Arity]).
 
-emit_one_fs(put_list(AiStr), _PC, SV, SVout, I, _FP) :-
+emit_one_fs(put_list(AiStr), _PC, SV, SVout, I) :-
     reg_to_int_fs(AiStr, Ai),
     fresh_sv_fs(SV, SVout),
     format("~wlet push_~w = pushBuilderIfActive (clearPutTarget ~w ~w)~n", [I, SVout, Ai, SV]),
@@ -1315,7 +1124,7 @@ emit_one_fs(put_list(AiStr), _PC, SV, SVout, I, _FP) :-
 % builder.  Always reaches addToBuilder (no None short-circuit), but
 % addToBuilder itself can return None when no builder is active, so the
 % emit stays match-emitting.
-emit_one_fs(set_variable(XnStr), _PC, SV, SVout, I, _FP) :-
+emit_one_fs(set_variable(XnStr), _PC, SV, SVout, I) :-
     reg_to_int_fs(XnStr, Xn),
     fresh_sv_fs(SV, SVout),
     format("~wmatch (let vid = ~w.WsVarCounter in~n", [I, SV]),
@@ -1326,7 +1135,7 @@ emit_one_fs(set_variable(XnStr), _PC, SV, SVout, I, _FP) :-
     format("~w| Some ~w ->~n", [I, SVout]).
 
 % SetValue Xn — inline: read Xn (failwith on unbound), append to builder.
-emit_one_fs(set_value(XnStr), _PC, SV, SVout, I, _FP) :-
+emit_one_fs(set_value(XnStr), _PC, SV, SVout, I) :-
     reg_to_int_fs(XnStr, Xn),
     fresh_sv_fs(SV, SVout),
     format("~wmatch (match getReg ~w ~w with~n", [I, Xn, SV]),
@@ -1335,92 +1144,28 @@ emit_one_fs(set_value(XnStr), _PC, SV, SVout, I, _FP) :-
     format("~w| Some ~w ->~n", [I, SVout]).
 
 % SetConstant C — inline: append constant to builder.
-emit_one_fs(set_constant(CStr), _PC, SV, SVout, I, _FP) :-
+emit_one_fs(set_constant(CStr), _PC, SV, SVout, I) :-
     val_fs(CStr, FC),
     fresh_sv_fs(SV, SVout),
     format("~wmatch addToBuilder (~w) ~w with~n", [I, FC, SV]),
     format("~w| Some ~w ->~n", [I, SVout]).
 
-% Call — use callForeign for known foreign preds, dispatchCall otherwise
-emit_one_fs(call(PredStr, _NStr), PC, SV, SVout, I, FP) :-
-    RetPC is PC + 1,
-    fresh_sv_fs(SV, SVout),
-    atom_string(PredAtom, PredStr),
-    escape_dq_fs(PredStr, EscPred),
-    (   member(PredAtom, FP)
-    ->  format("~wmatch callForeign ctx \"~w\" { ~w with WsCP = ~w } with~n",
-               [I, EscPred, SV, RetPC])
-    ;   format("~wmatch dispatchCall ctx \"~w\" { ~w with WsCP = ~w } with~n",
-               [I, EscPred, SV, RetPC])
-    ),
-    format("~w| Some ~w ->~n", [I, SVout]).
-
-
-% CallForeign — explicit foreign call opcode (delegate to step)
-emit_one_fs(call_foreign(PredStr, NStr), PC, SV, SVout, I, _FP) :-
-    (   number_string(N, NStr)
-    ->  true
-    ;   throw(error(domain_error(call_foreign_arity, NStr), emit_one_fs/6))
-    ),
-    fresh_sv_fs(SV, SVout),
-    escape_dq_fs(PredStr, EscPred),
-    format("~wmatch step ctx { ~w with WsPC = ~w } (CallForeign (\"~w\", ~w)) with~n",
-           [I, SV, PC, EscPred, N]),
-    format("~w| Some ~w ->~n", [I, SVout]).
-
-
 % BuiltinCall !/0 (cut) — inline always-succeed: drop CPs above WsCutBar.
 % Common enough (every clause with `:- !` body) and step's branch is
 % trivial, so worth bypassing the step dispatch + WsPC record-with allocation.
-emit_one_fs(builtin_call("!/0", _NStr), _PC, SV, SVout, I, _FP) :- !,
+emit_one_fs(builtin_call("!/0", _NStr), _PC, SV, SVout, I) :- !,
     fresh_sv_fs(SV, SVout),
     format("~wlet drop_~w = max 0 (~w.WsCPsLen - ~w.WsCutBar)~n", [I, SVout, SV, SV]),
-    format("~wlet ~w = { ~w with WsCPs = List.skip drop_~w ~w.WsCPs; WsCPsLen = ~w.WsCutBar }~n",
-           [I, SVout, SV, SVout, SV, SV]).
+    format("~wlet ~w = { ~w with WsCPs = List.skip drop_~w ~w.WsCPs; WsCPsLen = ~w.WsCPsLen - drop_~w }~n",
+           [I, SVout, SV, SVout, SV, SV, SVout]).
 
 % BuiltinCall (general) — delegate to step
-emit_one_fs(builtin_call(OpStr, NStr), PC, SV, SVout, I, _FP) :-
+emit_one_fs(builtin_call(OpStr, NStr), PC, SV, SVout, I) :-
     escape_dq_fs(OpStr, EscOp),
     fresh_sv_fs(SV, SVout),
     format("~wmatch step ctx { ~w with WsPC = ~w } (BuiltinCall (\"~w\", ~w)) with~n",
            [I, SV, PC, EscOp, NStr]),
     format("~w| Some ~w ->~n", [I, SVout]).
-
-% CutIte — delegate to step
-emit_one_fs(cut_ite, PC, SV, SVout, I, _FP) :-
-    fresh_sv_fs(SV, SVout),
-    format("~wmatch step ctx { ~w with WsPC = ~w } CutIte with~n", [I, SV, PC]),
-    format("~w| Some ~w ->~n", [I, SVout]).
-
-% Jump — delegate to step
-emit_one_fs(jump(LabelStr), PC, SV, SVout, I, _FP) :-
-    fresh_sv_fs(SV, SVout),
-    escape_dq_fs(LabelStr, EscLabel),
-    format("~wmatch step ctx { ~w with WsPC = ~w } (Jump \"~w\") with~n", [I, SV, PC, EscLabel]),
-    format("~w| Some ~w ->~n", [I, SVout]).
-
-
-emit_one_fs(retry_me_else(LabelStr), PC, SV, SVout, I, _FP) :-
-    fresh_sv_fs(SV, SVout),
-    escape_dq_fs(LabelStr, EscLabel),
-    format("~wmatch step ctx { ~w with WsPC = ~w } (RetryMeElse \"~w\") with~n", [I, SV, PC, EscLabel]),
-    format("~w| Some ~w ->~n", [I, SVout]).
-
-% TrustMe — delegate to step
-emit_one_fs(trust_me, PC, SV, SVout, I, _FP) :-
-    fresh_sv_fs(SV, SVout),
-    format("~wmatch step ctx { ~w with WsPC = ~w } TrustMe with~n", [I, SV, PC]),
-    format("~w| Some ~w ->~n", [I, SVout]).
-
-% Execute — tail call; returns directly (no WsCP change)
-emit_one_fs(execute(PredStr), PC, SV, SV, I, FP) :-
-    atom_string(PredAtom, PredStr),
-    escape_dq_fs(PredStr, EscPred),
-    (   member(PredAtom, FP)
-    ->  format("~wstep ctx { ~w with WsPC = ~w } (ExecuteForeign \"~w\")~n",
-               [I, SV, PC, EscPred])
-    ;   format("~wdispatchCall ctx \"~w\" ~w~n", [I, EscPred, SV])
-    ).
 
 % ============================================================================
 % Phase I — Haskell-only specialized instructions: delegate to step.
@@ -1429,12 +1174,12 @@ emit_one_fs(execute(PredStr), PC, SV, SV, I, FP) :-
 % above: open a `match step ctx { s with WsPC = PC } (Constructor ...) with`
 % block with a `| Some SVout ->` arm that the next instruction continues
 % into.  The matching is_match_instr_fs/1 entries above make sure the
-% emit_instrs_lm_fs chain places the continuation at the right indent.
+% emit_structured_fs chain places the continuation at the right indent.
 % ============================================================================
 
 % PutStructureDyn — runtime-parsed functor (name+arity from registers).
 emit_one_fs(put_structure_dyn(NameRegStr, ArityRegStr, TargetRegStr),
-            PC, SV, SVout, I, _FP) :-
+            PC, SV, SVout, I) :-
     reg_to_int_fs(NameRegStr, NameReg),
     reg_to_int_fs(ArityRegStr, ArityReg),
     reg_to_int_fs(TargetRegStr, TargetReg),
@@ -1444,7 +1189,7 @@ emit_one_fs(put_structure_dyn(NameRegStr, ArityRegStr, TargetRegStr),
     format("~w| Some ~w ->~n", [I, SVout]).
 
 % Arg — specialized arg/3 with compile-time N.
-emit_one_fs(arg(NStr, TRegStr, ARegStr), PC, SV, SVout, I, _FP) :-
+emit_one_fs(arg(NStr, TRegStr, ARegStr), PC, SV, SVout, I) :-
     (   number_string(N, NStr) -> true
     ;   atom_number(NStr, N) -> true
     ;   throw(error(domain_error(arg_specialization_n, NStr), emit_one_fs/6))
@@ -1457,7 +1202,7 @@ emit_one_fs(arg(NStr, TRegStr, ARegStr), PC, SV, SVout, I, _FP) :-
     format("~w| Some ~w ->~n", [I, SVout]).
 
 % NotMemberList — \\+ member(X, L) on a bound VList L.
-emit_one_fs(not_member_list(XRegStr, LRegStr), PC, SV, SVout, I, _FP) :-
+emit_one_fs(not_member_list(XRegStr, LRegStr), PC, SV, SVout, I) :-
     reg_to_int_fs(XRegStr, XReg),
     reg_to_int_fs(LRegStr, LReg),
     fresh_sv_fs(SV, SVout),
@@ -1466,7 +1211,7 @@ emit_one_fs(not_member_list(XRegStr, LRegStr), PC, SV, SVout, I, _FP) :-
     format("~w| Some ~w ->~n", [I, SVout]).
 
 % NotMemberConstAtoms — variable-arity: not_member_const_atoms(XReg, A1, ..., An).
-emit_one_fs(NotMemConstAtoms, PC, SV, SVout, I, _FP) :-
+emit_one_fs(NotMemConstAtoms, PC, SV, SVout, I) :-
     compound(NotMemConstAtoms),
     functor(NotMemConstAtoms, not_member_const_atoms, N),
     N >= 2,
@@ -1486,7 +1231,7 @@ emit_one_fs(NotMemConstAtoms, PC, SV, SVout, I, _FP) :-
     format("~w| Some ~w ->~n", [I, SVout]).
 
 % BuildEmptySet — write VSet Set.empty into the target register.
-emit_one_fs(build_empty_set(RegStr), PC, SV, SVout, I, _FP) :-
+emit_one_fs(build_empty_set(RegStr), PC, SV, SVout, I) :-
     reg_to_int_fs(RegStr, Reg),
     fresh_sv_fs(SV, SVout),
     format("~wmatch step ctx { ~w with WsPC = ~w } (BuildEmptySet ~w) with~n",
@@ -1494,7 +1239,7 @@ emit_one_fs(build_empty_set(RegStr), PC, SV, SVout, I, _FP) :-
     format("~w| Some ~w ->~n", [I, SVout]).
 
 % SetInsert — Atom + VSet -> VSet (with Set.add).
-emit_one_fs(set_insert(ERegStr, InRegStr, OutRegStr), PC, SV, SVout, I, _FP) :-
+emit_one_fs(set_insert(ERegStr, InRegStr, OutRegStr), PC, SV, SVout, I) :-
     reg_to_int_fs(ERegStr, EReg),
     reg_to_int_fs(InRegStr, InReg),
     reg_to_int_fs(OutRegStr, OutReg),
@@ -1504,30 +1249,12 @@ emit_one_fs(set_insert(ERegStr, InRegStr, OutRegStr), PC, SV, SVout, I, _FP) :-
     format("~w| Some ~w ->~n", [I, SVout]).
 
 % NotMemberSet — O(log N) visited-set membership check.
-emit_one_fs(not_member_set(ERegStr, SRegStr), PC, SV, SVout, I, _FP) :-
+emit_one_fs(not_member_set(ERegStr, SRegStr), PC, SV, SVout, I) :-
     reg_to_int_fs(ERegStr, EReg),
     reg_to_int_fs(SRegStr, SReg),
     fresh_sv_fs(SV, SVout),
     format("~wmatch step ctx { ~w with WsPC = ~w } (NotMemberSet (~w, ~w)) with~n",
            [I, SV, PC, EReg, SReg]),
-    format("~w| Some ~w ->~n", [I, SVout]).
-
-% BeginAggregate — delegate to step
-emit_one_fs(begin_aggregate(TypeStr, ValRegStr, ResRegStr), PC, SV, SVout, I, _FP) :-
-    reg_to_int_fs(ValRegStr, ValReg),
-    reg_to_int_fs(ResRegStr, ResReg),
-    escape_dq_fs(TypeStr, EscType),
-    fresh_sv_fs(SV, SVout),
-    format("~wmatch step ctx { ~w with WsPC = ~w } (BeginAggregate (\"~w\", ~w, ~w)) with~n",
-           [I, SV, PC, EscType, ValReg, ResReg]),
-    format("~w| Some ~w ->~n", [I, SVout]).
-
-% EndAggregate — delegate to step
-emit_one_fs(end_aggregate(ValRegStr), PC, SV, SVout, I, _FP) :-
-    reg_to_int_fs(ValRegStr, ValReg),
-    fresh_sv_fs(SV, SVout),
-    format("~wmatch step ctx { ~w with WsPC = ~w } (EndAggregate ~w) with~n",
-           [I, SV, PC, ValReg]),
     format("~w| Some ~w ->~n", [I, SVout]).
 
 % ============================================================================

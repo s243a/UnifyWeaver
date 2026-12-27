@@ -42,7 +42,8 @@
 %%     - only the F# targets on arg_live, arg_part, arg_unify, arg_self,
 %%       unify_self, output_unify, build_term, build_answers, build_head,
 %%       findall_live*, findall_result, sum_result, findall_after,
-%%       findall_nested and count_after, in both emit modes.
+%%       findall_nested, count_after, clause_redo, redo_facts, redo_frame,
+%%       branch_mk, nested_end and clause_cut, in both emit modes.
 %%   tests/test_wam_aggregate_answers.pl
 %%     - only the F# targets: every answer of clauses that go on after an
 %%       aggregate, in both emit modes.
@@ -152,10 +153,10 @@ fsharp_test('tests/core/test_wam_llvm_td3_stream_execution.pl',
 fsharp_test('tests/core/test_wam_fsharp_dotnet_smoke.pl',
             'F# WAM dotnet runtime smoke', run_tests).
 fsharp_test('tests/test_wam_cross_target_conformance.pl',
-            'F# arg/3, built terms and aggregates over calls (interpreter + functions)',
+            'F# arg/3, built terms, aggregates and redo into calls (interpreter + functions)',
             (   absolute_file_name(path(dotnet), _, [access(execute), file_errors(fail)])
             ->  setenv('CONFORMANCE_TARGETS', 'fsharp,fsharp_functions'),
-                setenv('CONFORMANCE_PROGRAMS', 'arg_live,arg_part,arg_unify,arg_self,unify_self,output_unify,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result,findall_after,findall_nested,count_after'),
+                setenv('CONFORMANCE_PROGRAMS', 'arg_live,arg_part,arg_unify,arg_self,unify_self,output_unify,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result,findall_after,findall_nested,count_after,clause_redo,redo_facts,redo_frame,branch_mk,nested_end,clause_cut'),
                 seed_sampler,
                 run_tests([wam_cross_target_conformance:fsharp,
                            wam_cross_target_conformance:fsharp_functions])
