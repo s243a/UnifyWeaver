@@ -519,6 +519,13 @@ and backtrack (s: WamState) : WamState option =
                  // RetryMeElse can modify it (or TrustMe can pop it later).
                }
 
+/// The barrier under a running goal of catch/3.  For a clause that an index
+/// jumped to, it is the same as having no choice point: it is not the clause\'s.
+and isOpenBarrier (cp: ChoicePoint) : bool =
+    match cp.CpBuiltin with
+    | Some (GoalBarrier false) -> true
+    | _ -> false
+
 and resumeBuiltin (bs: BuiltinState) (cp: ChoicePoint) (rest: ChoicePoint list) (s: WamState) : WamState option =
     match bs with
     // The goal of a catch/3 has no answer left: its run ends here, and the
@@ -1196,15 +1203,16 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // instead of failing, so indexed dispatch works (Bug A from PR #2350).
     | TrustMe ->
         match s.WsCPs with
-        | _ :: rest -> Some { s with WsPC = s.WsPC + 1; WsCPs = rest; WsCPsLen = s.WsCPsLen - 1 }
-        | []        -> Some { s with WsPC = s.WsPC + 1 }
+        | cp :: rest when not (isOpenBarrier cp) ->
+            Some { s with WsPC = s.WsPC + 1; WsCPs = rest; WsCPsLen = s.WsCPsLen - 1 }
+        | _ -> Some { s with WsPC = s.WsPC + 1 }
 
     | RetryMeElse label ->
         let nextPC = Map.tryFind label ctx.WcLabels |> Option.defaultValue 0
         match s.WsCPs with
-        | cp :: rest ->
+        | cp :: rest when not (isOpenBarrier cp) ->
             Some { s with WsPC = s.WsPC + 1; WsCPs = { cp with CpNextPC = nextPC } :: rest }
-        | [] ->
+        | _ ->
             // Indexing-bypass synthesis: an instruction like
             // SwitchOnTerm jumped directly to this clause without
             // running clause 1''s TryMeElse, so no CP exists yet.
@@ -1226,9 +1234,9 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
 
     | RetryMeElsePc nextPC ->
         match s.WsCPs with
-        | cp :: rest ->
+        | cp :: rest when not (isOpenBarrier cp) ->
             Some { s with WsPC = s.WsPC + 1; WsCPs = { cp with CpNextPC = nextPC } :: rest }
-        | [] ->
+        | _ ->
             let cp = { CpNextPC   = nextPC
                        CpRegs     = Array.copy s.WsRegs
                        CpStack    = s.WsStack
@@ -2713,8 +2721,17 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                         resultState.WsCatchers
                         |> List.filter (fun f -> not (System.Object.ReferenceEquals(f, frame)))
                     // The choice points that the goal left stay, on a barrier
-                    // that now lets backtracking pass.
+                    // that now lets backtracking pass.  The goal cannot take
+                    // the barrier off, so without one here (but for `true`,
+                    // which does not run) the choice points are not to be
+                    // trusted.
                     let left = resultState.WsCPsLen - s.WsCPsLen - 1
+                    let inlined = System.Object.ReferenceEquals(resultState, s)
+                    if not inlined
+                       && not (left >= 0
+                               && left < List.length resultState.WsCPs
+                               && isOpenBarrier (List.item left resultState.WsCPs)) then
+                        failwithf \"catch/3: the goal %A left the choice points without its barrier\" g
                     let cps, cpsLen =
                         if left <= 0 then s.WsCPs, s.WsCPsLen
                         else

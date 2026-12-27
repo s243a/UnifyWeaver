@@ -176,6 +176,37 @@ user:rd_catch_recovery_fails(V) :- user:rd_c(V), catch(rd_throws(V), rd(E), rd_o
 user:rd_over(E) :- E > 1.
 user:rd(rd_catch_recovery_cut).
 user:rd_catch_recovery_cut(V) :- user:rd_c(V), catch(rd_throws(V), rd(_), rd_first(_)).
+user:rd(rd_catch_nested).
+user:rd_catch_nested(V) :- user:rd_c(A), catch(rd_cn(B), _, fail), V is 10 * A + B.
+user:rd_cn(B) :- catch(rd_c(B), _, fail), rd_one(_).
+user:rd(rd_catch_nested_cut).
+user:rd_catch_nested_cut(V) :- user:rd_c(A), catch(rd_cx(B), _, fail), V is 10 * A + B.
+user:rd_cx(B) :- catch(rd_c(B), _, fail), rd_one(_), !.
+user:rd(rd_catch_nested_fails).
+user:rd_catch_nested_fails(V) :- user:rd_c(A), user:rd_cn_or(B), V is 10 * A + B.
+user:rd_cn_or(B) :- catch(rd_cn_no(B), _, true).
+user:rd_cn_or(7).
+user:rd_cn_no(B) :- user:rd_c(B), catch(rd_no(_), _, true).
+user:rd(rd_catch_in_findall).
+user:rd_catch_in_findall(V) :- user:rd_c(A), findall(B, user:rd_xf(B), L), L = [B1], V is 10 * A + B1.
+user:rd(rd_catch_findall_fails).
+user:rd_catch_findall_fails(V) :-
+    user:rd_c(A), findall(B, ( user:rd_c(B), catch(rd_no(_), _, true) ), L), L == [], V is 10 * A.
+% With a variable clause beside the constants, the index jumps to a clause's own
+% retry_me_else or trust_me, with only the barrier of the catch/3 below it.
+user:rd(rd_catch_index).
+user:rd_catch_index(V) :- user:rd_c(A), catch(rd_ck_retry(B), _, fail), V is 100 * A + B.
+user:rd_ck_retry(B) :- user:rd_q(3, B), B > 20, !.
+user:rd(rd_catch_index_last).
+user:rd_catch_index_last(V) :- user:rd_c(A), catch(rd_ck_trust(B), _, fail), V is 10 * A + B.
+user:rd_ck_trust(B) :- user:rd_ck(20, 20), user:rd_first(B).
+user:rd_ck(_, 10).
+user:rd_ck(20, 20).
+user:rd(rd_catch_index_fails).
+user:rd_catch_index_fails(V) :- user:rd_c(A), user:rd_ck_or(B), V is 10 * A + B.
+user:rd_ck_or(B) :- catch(rd_ck_no(B), _, true).
+user:rd_ck_or(7).
+user:rd_ck_no(B) :- user:rd_ck(20, 20), user:rd_no(B).
 user:rd(rd_catch_redo).
 user:rd_catch_redo(V) :- user:rd_c(A), catch(rd_c(B), _, fail), B > 1, V is 10 * A + B.
 
@@ -240,10 +271,13 @@ user:rd_g(_, 3).
 %% known_wrong(+Mode, +Name, -Answers)
 %  Older faults of the interpreter mode, with the answers it gives. The
 %  functions mode has them where it leaves the clause to the run loop.
-% rd_catch_redo: catch/3 runs its goal to an end of its own, and the choice points
-% that the goal leaves go back to that end instead of the caller.
+% rd_catch_redo, rd_catch_nested: catch/3 runs its goal to an end of its own, and
+% the choice points that the goal leaves go back to that end instead of the
+% caller.
 known_wrong(interpreter, rd_catch_redo, ['Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0']).
 known_wrong(functions, rd_catch_redo, ['Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0']).
+known_wrong(interpreter, rd_catch_nested, [11, 'Unbound0', 'Unbound0', 21, 'Unbound0', 'Unbound0', 31, 'Unbound0', 'Unbound0']).
+known_wrong(functions, rd_catch_nested, [11, 'Unbound0', 'Unbound0', 21, 'Unbound0', 'Unbound0', 31, 'Unbound0', 'Unbound0']).
 % rd_catch_recovery: what the recovery of a catch/3 binds is lost.
 known_wrong(interpreter, rd_catch_recovery, []).
 known_wrong(functions, rd_catch_recovery, []).
