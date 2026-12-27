@@ -148,6 +148,7 @@ user:cse_three(b).
 user:cse_three(X) :- cse_twin(X).
 user:cse_clean(a).
 user:cse_lost(_).
+user:cse_lone(_).
 user:cse_miss(_).
 :- dynamic cse_mod:cse_lost/1, cse_mod:cse_miss/1.
 :- assertz(cse_mod:cse_lost(a)), assertz(cse_mod:cse_lost(b)),
@@ -344,6 +345,16 @@ test(missing_callee_is_not_settled, [forall(member(Opts, [[], [ite_use_y_level(t
     cuts_ahead(cse_mod:cse_miss/1, Opts, Got),
     assertion(Got == [yes]),
     forks(cse_sure/1, Opts, 1).
+% The same when the code is of no predicate in the program: only the pure twin,
+% cse_lone/1, is there to look at.
+test(missing_callee_in_other_code, [forall(member(Opts, [[], [ite_use_y_level(true)]]))]) :-
+    once(( analyze_predicate_purity(cse_lone/1, purity_cert(pure, _, _, _)) )),
+    forall(member(Name-Forks-Marks, [cse_lost-0-0, cse_miss-0-1, cse_clean-1-0]),
+           ( wam(cse_mod:Name/1, Opts, Text0),
+             atomic_list_concat(Parts, Name, Text0), atomic_list_concat(Parts, cse_lone, Text),
+             once(lower_predicate_to_elixir(cse_lone/1, Text, [module_name('M') | Opts], Code)),
+             assertion(count(Code, "in_forkable_aggregate_frame?", Forks)),
+             assertion(count(Code, "note_order_ahead(state, true)", Marks)) )).
 % A goal that the source shows to be harmless leaves the fork as it is.
 test(known_goal_of_a_meta_call, [forall(member(Opts, [[], [ite_use_y_level(true)]]))]) :-
     forks(cse_calls/1, Opts, 1),
