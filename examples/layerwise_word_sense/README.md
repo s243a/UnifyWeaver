@@ -31,7 +31,7 @@ test's 48 families are written, reviewed and picked by a fixed order, and its ru
 | `pool_plan.py`, `results/dev_run_plan_v1.json` | Step 5b, everything fixed before a state exists: folds, masks, words, fits, inputs, pinned by two digests |
 | `pool_run.py` | Step 5b, the run: export, fits that can be resumed, the report and the sample size |
 | `pool_report.py` | Step 5b, the report from the finished fits, without touching the code that the receipt names |
-| `plot_dev_run.py` | The development run's figure |
+| `plot_dev_run.py`, `plot_locked_run.py` | The figures of the development run and the locked run |
 | `locked_pool.py`, `locked_pool_v1.txt` | Step 5c: 336 new sentences in 112 candidate families for the locked test, and the fixed rule that picks 80 |
 | `locked_review.py`, `locked_review_v1_*` | Their two blind reviews and the gate |
 | `locked_set.py` | The 48 families of the locked test, three per word, and the awkward ones kept apart |
@@ -329,9 +329,47 @@ other way on Dec 27: **48 families, three per word**, from the ones that already
 
 The choice so far rests on the reviews and the clue marks alone, never on BERT or on H1's scores. It does narrow what the test speaks for: sentences that two readers find natural, with clues that survive the masks.
 
-## The locked test (`locked_plan.py`, `locked_run.py`, not run)
+## The locked test's result (Dec 27, `results/locked_run_v1.json`, receipt `results/locked_run_receipt_v1.json`)
 
-Written on John's word on Dec 27, after the set of 48 was fixed. **No BERT model under test has read a test sentence.** The run waits for its own yes.
+![Share with the right word and sense by layer, partly hidden and whole sentences](results/locked_run_v1.png)
+
+It ran once on John's PC, on his word, at `7a2aa745c`, the version that dot had cleared. All 11 fits settled, the longest at epoch 804 of 2,000. The receipt's pins and all its code digests match that commit.
+
+**H1 is supported. Both halves hold.** Word and sense both right, mean over layers 1 to 12, 48 families, three seeds averaged:
+
+| | Whole only | Mixture | Difference (95%) | Had to be above |
+|---|---|---|---|---|
+| Partly hidden sentences | 0.903 | 0.938 | +0.035 (0.021 to 0.050) | 0 |
+| Whole sentences | 0.934 | 0.958 | +0.024 (0.007 to 0.044) | -0.05 |
+
+Each seed shows the same direction: +0.034 to +0.037 partly hidden and +0.019 to +0.028 whole. On whole sentences H1 asked only for no loss beyond 0.05. That the interval is also above 0 is a description, not something H1 tested.
+
+**What this doesn't say.**
+
+- It holds for these 16 words, in short made-up sentences of matched length. The test families are new, but the words are the ones trained on.
+- The interval is over families. It treats the trained projections as fixed.
+- With the word visible, the word was named right in practically every case (0.999 or more), so H1 is in effect a result about sense.
+- The gain is small: about 3 or 4 more right in 100.
+
+**Secondary tests, exploratory, uncorrected.**
+
+| | Result | |
+|---|---|---|
+| H2, depth | Not supported | Layers 7 to 12 beat layers 1 to 6 by 0.011 (-0.016 to 0.042). Sense is already 0.94 at layer 1 |
+| H3, word identity | Holds | 1.00 at every layer |
+| H4, one shared dictionary | Holds | Neither free dictionary is clearly better at any layer. That isn't equivalence |
+| H5, angles | Not supported | No entry reached its anchor, with or without the word loss, so the predicted overshoot didn't happen. Word identity is 0.76 higher with the word loss (0.72 to 0.81) |
+| H6 | Not tested | |
+| H7, doubt | Holds | The even-odds arm is less overconfident by 0.19 (0.13 to 0.26), but still 0.29 to 0.61 above even odds at layers 1 to 12 |
+| Projection against raw states | Holds | +0.027 whole (0.001 to 0.054) and +0.042 partly hidden (0.023 to 0.064). In the development run the two were about level |
+
+**The side look at the 14 awkward families** (counts, no test, sense on whole sentences, mean over layers 1 to 12): with the mixture, 12.3 of the 14 flagged sentences and all 14 partners were right, and 39.6 of 42 for the main families of the same seven words. Trained on whole sentences only: 11.6, 13.8 and 38.9.
+
+The next section has the rules as they stood before the run.
+
+## The locked test's rules (`locked_plan.py`, `locked_run.py`)
+
+Written on John's word on Dec 27, after the set of 48 was fixed. When these rules were fixed, no BERT model under test had read a test sentence.
 
 **Who does what.** There are no folds. The 108 development families train (92) and pick the epoch (16, one per word, the first by hash). The 48 main families are scored. The 14 awkward ones are counted apart.
 The other 50 candidates, 47 held and 3 that failed for another reason, are **excluded**. Their names are refused in training, epoch picking, export and reports, and their sentences are looked for among
@@ -387,7 +425,7 @@ python3 examples/layerwise_word_sense/locked_set.py          # is the set of 48 
 #   pool_run.py --start --delta D --receipt R.json --states S.npz
 #   pool_run.py --receipt R.json --states S.npz --work DIR --export-only     # once, before any --shard i/n
 #   pool_report.py --receipt R.json --states S.npz --work DIR --out examples/layerwise_word_sense/results/dev_run_v1.json
-# the locked test, only on John's own yes for it
+# the locked test, run once on Dec 27; not to be run again
 #   locked_run.py --start --receipt R.json --states S.npz
 #   locked_run.py --receipt R.json --states S.npz --work DIR --export-only     # once, before any --shard i/n
 #   locked_run.py --receipt R.json --states S.npz --work DIR --out results/locked_run_v1.json --side-out results/locked_side_v1.json
@@ -400,4 +438,4 @@ python3 examples/layerwise_word_sense/replicate_v1.py --rehearse --out /tmp/rehe
 
 ## Next
 
-The locked test itself, on John's PC. It waits for its own go-ahead, after dot has checked the pinned version.
+The locked test is done and spent: its 48 families can't be fresh again. The 47 held families are still unread by any BERT model under test. A new question needs its own plan and John's word.
