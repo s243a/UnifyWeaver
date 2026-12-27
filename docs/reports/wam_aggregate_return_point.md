@@ -57,7 +57,7 @@ Five faults were behind it:
 
 ## Checks
 
-- `tests/test_wam_aggregate_answers.pl` lists every answer of 18 predicates on
+- `tests/test_wam_aggregate_answers.pl` lists every answer of 24 predicates on
   Elixir (parallel or not), Haskell and F# (both modes) and LLVM and compares
   them with SWI-Prolog. A driver in the target's language backtracks into the
   machine after each answer, so no aggregate is used to look at another. A run
@@ -72,8 +72,7 @@ Five faults were behind it:
 Found on the way, each older and in need of its own change:
 
 - **Shared compiler:** `findall(X, G, [Y])`, a result written as a term in the
-  clause, does not build the term. The answer goes to a register that nothing
-  else reads, and `Y` stays unbound, on every target.
+  clause. Fixed since, see `wam_aggregate_term_result.md`.
 - **Elixir:** a parallel `findall/3` runs every clause but the first twice. The
   copy of an answer keeps its unbound variables, so two answers can share one.
 - **Haskell, functions mode:** when the first clause of a lowered predicate does

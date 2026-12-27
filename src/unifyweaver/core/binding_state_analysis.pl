@@ -374,7 +374,7 @@ propagate_unification(X, Y, Env0, Env) :-
 propagate_unification(X, Y, Env0, Env) :-
     var(X), nonvar(Y), !,
     set_var_bound(X, Env0, Env1),
-    %% Sub-vars of Y become bound iff Y is fully ground.
+    %% Nothing is known of an unbound sub-variable of Y after this.
     (   ground(Y)
     ->  Env = Env1
     ;   mark_term_vars_unknown(Y, Env1, Env)
@@ -388,9 +388,12 @@ mark_term_vars_unknown(Term, Env, Env) :-
     atomic(Term), !.
 mark_term_vars_unknown(Var, Env0, Env) :-
     var(Var), !,
-    %% leave it alone — caller's unification is success-conditional
-    %% and does not bind the sub-var unless it was already bound.
-    Env = Env0.
+    %% The other side may bind it: after L = [Y], with L bound to a list,
+    %% Y is no longer known to be unbound. What is bound stays bound.
+    (   get_binding_state(Env0, Var, bound)
+    ->  Env = Env0
+    ;   set_var_unknown(Var, Env0, Env)
+    ).
 mark_term_vars_unknown(Term, Env0, Env) :-
     Term =.. [_|Args],
     foldl(mark_term_vars_unknown, Args, Env0, Env).

@@ -52,6 +52,7 @@ test(test_initial_env_structured_head).
 test(test_get_default_unknown).
 test(test_propagate_unify_var_term).
 test(test_propagate_unify_two_vars_one_bound).
+test(test_propagate_unify_term_vars).
 test(test_propagate_is).
 test(test_propagate_nonvar_guard).
 test(test_propagate_var_guard).
@@ -147,6 +148,17 @@ test_propagate_unify_var_term :-
     propagate_goal(X = foo(a), Env0, Env1),
     get_binding_state(Env1, X, S),
     (   S == bound -> pass(Test) ; fail_test(Test, S) ).
+
+%% L is bound, so L = [Y, B] may bind Y; B stays bound.
+test_propagate_unify_term_vars :-
+    Test = test_propagate_unify_term_vars,
+    empty_binding_env(Env0),
+    set_binding_state(Env0, L, bound, Env1),
+    set_binding_state(Env1, Y, unbound, Env2),
+    set_binding_state(Env2, B, bound, Env3),
+    propagate_goal(L = [Y, B], Env3, Env),
+    maplist(get_binding_state(Env), [L, Y, B], States),
+    (   States == [bound, unknown, bound] -> pass(Test) ; fail_test(Test, States) ).
 
 test_propagate_unify_two_vars_one_bound :-
     Test = test_propagate_unify_two_vars_one_bound,

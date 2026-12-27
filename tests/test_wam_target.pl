@@ -1538,6 +1538,89 @@ at_fault(items(Items), Fault) :-
     al_stale(Items, Fault).
 at_fault(Code, Code) :- Code \= items(_).
 
+:- dynamic user:art_all/1, user:art_nil/0, user:art_tail/1, user:art_same/1, user:art_count/0,
+           user:art_bagof/2, user:art_setof/2, user:art_cond/1, user:art_branch/1, user:art_neg/0,
+           user:art_once/1, user:art_forall/0, user:art_nested/1, user:art_hat/2, user:art_qualified/1.
+user:art_all(Y) :- findall(X, bv_p(X), [Y]).
+user:art_nil :- findall(X, bv_p(X), []).
+user:art_tail(T) :- findall(X, bv_p(X), [_|T]).
+user:art_same(X) :- findall(X, bv_p(X), [X]).
+user:art_count :- aggregate_all(count, bv_p(_), 2).
+user:art_bagof(K, Y) :- bagof(X, bv_k(X, K), [Y]).
+user:art_setof(K, Y) :- setof(X, bv_k(X, K), [Y]).
+user:art_cond(Y) :- ( findall(X, bv_p(X), [Y]) -> true ; Y = none ).
+user:art_branch(Y) :- ( bv_p(1) -> findall(X, bv_p(X), [Y]) ; Y = none ).
+user:art_neg :- \+ findall(X, bv_p(X), [_]).
+user:art_once(Y) :- once(findall(X, bv_p(X), [Y])).
+user:art_forall :- forall(bv_p(Y), findall(X, bv_p(X), [Y])).
+user:art_nested(L) :- findall(K, findall(X, bv_p(X), [K]), L).
+user:art_hat(K, L) :- bagof(X, Y^( bv_k(X, K), findall(Z, bv_p(Z), [Y]) ), L).
+user:art_qualified(Y) :- user:findall(X, bv_p(X), [Y]).
+
+test_wam_aggregate_term_result :-
+    Test = 'WAM: a result written as a term is unified after the aggregate',
+    findall(P-Opts-Bad,
+            ( member(P, [art_all/1, art_nil/0, art_tail/1, art_same/1, art_count/0, art_bagof/2,
+                         art_setof/2, art_cond/1, art_branch/1, art_neg/0, art_once/1, art_forall/0,
+                         art_nested/1, art_hat/2, art_qualified/1]),
+              bv_modes(Modes), member(Opts0, Modes),
+              Opts = [inline_bagof_setof(true)|Opts0],
+              bv_code(P, Opts, Code), art_fault(Code, Bad) ),
+            Faults),
+    (   Faults == []
+    ->  pass(Test)
+    ;   fail_test(Test, Faults)
+    ).
+
+%  Every aggregate with such a result (each clause above has one): its result
+%  register is a new variable, and the first builtin after its end is =/2 on it.
+%  Without inlined negation \+ gets its goal as a term.
+art_fault(items(Items), Fault) :-
+    (   member(I, Items), functor(I, begin_aggregate, _)
+    ->  (   append(_, [B|After0], Items), functor(B, begin_aggregate, _), arg(3, B, R),
+            append(_, [E|After], After0), functor(E, end_aggregate, 1),
+            After = [put_value(R, "A1")|Load],
+            append(_, [builtin_call("=/2", _)|_], Load),
+            append(_, [put_variable(R, R)|Between], Items), memberchk(B, Between)
+        ->  fail
+        ;   Fault = not_unified
+        )
+    ;   \+ ( member(I, Items), term_to_atom(I, A), sub_atom(A, _, _, _, 'findall') ),
+        Fault = no_aggregate
+    ).
+art_fault(Code, Code) :- Code \= items(_).
+
+%  The binding analysis says what holds before each goal of the clause. A goal
+%  that is compiled in line is one of them, and inside it a variable that was
+%  unbound before it may be bound. gb_free/2 keeps the lowering.
+:- dynamic user:gb_agg/2, user:gb_term/2, user:gb_ite/2, user:gb_disj/2, user:gb_in_then/2,
+           user:gb_in_goal/2, user:gb_two/2, user:gb_unify/2, user:gb_free/2, user:gb_free_last/2.
+user:gb_agg(T, N) :- findall(X, bv_p(X), _), T = f(1), T =.. [N, _], bv_p(_).
+user:gb_term(T, N) :- findall(X, bv_p(X), [T]), T =.. [N, _], bv_p(_).
+user:gb_ite(T, N) :- ( bv_p(1) -> true ; true ), T = f(1), T =.. [N, _], bv_p(_).
+user:gb_disj(T, N) :- ( bv_p(1) ; bv_p(2) ), T = f(1), functor(T, N, 1), bv_p(_).
+user:gb_in_then(T, N) :- ( bv_p(1) -> T = f(1), T =.. [N, _] ; true ), bv_p(_).
+user:gb_in_goal(T, N) :- findall(T, ( bv_p(T), T =.. [N, _] ), _), bv_p(_).
+user:gb_two(T, N) :- findall(X, bv_p(X), _), findall(X, bv_p(X), _), T = f(1), T =.. [N, _].
+user:gb_unify(T, N) :- bv_p(L), L = [T], T =.. [N, _], bv_p(_).
+user:gb_free(T, N) :- findall(X, bv_p(X), _), T =.. [N, _], bv_p(_).
+user:gb_free_last(T, N) :- ( bv_p(1) -> true ; true ), T =.. [N, _].
+
+test_wam_binding_context_after_construct :-
+    Test = 'WAM: the binding state of a goal after or inside a construct',
+    Names = [gb_agg, gb_term, gb_ite, gb_disj, gb_in_then, gb_in_goal, gb_two, gb_unify, gb_free,
+             gb_free_last],
+    findall(D, ( member(P, Names), D =.. [P, -, +] ), Modes),
+    setup_call_cleanup(
+        maplist([M, Ref]>>assertz(user:mode(M), Ref), Modes, Refs),
+        findall(P, ( member(P, Names), wam_target:compile_predicate_to_wam(user:P/2, [], Code),
+                     sub_string(Code, _, _, _, "put_structure_dyn") ), Lowered),
+        maplist(erase, Refs)),
+    (   Lowered == [gb_free, gb_free_last]
+    ->  pass(Test)
+    ;   fail_test(Test, Lowered)
+    ).
+
 :- dynamic user:nc_or/2, user:nc_and/2, user:nc_then/2, user:nc_deep/2, user:nc_fail/2, user:nc_neg/1,
            user:nc_once/2, user:nc_user/2, user:nc_branch/2, user:nc_disj/2, user:nc_inner_cond/2,
            user:nc_inner_neg/2, user:nc_plain/1.
@@ -1627,6 +1710,8 @@ run_tests :-
     test_wam_branch_maps_not_unified,
     test_wam_arg_value_kept_over_call,
     test_wam_aggregate_template_kept_over_call,
+    test_wam_aggregate_term_result,
+    test_wam_binding_context_after_construct,
     test_wam_branch_vars_set_on_every_path,
     test_wam_branch_var_init_place,
     test_wam_branch_var_check_fails_closed,
