@@ -1196,21 +1196,18 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         Some { s with WsPC = s.WsPC + 1; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
 
     // Only backtracking gets to TrustMe / RetryMeElse, so the top choice
-    // point is the one that the clause chain pushed.  An index that jumps to
-    // one of these clauses goes past them (enterIndexedClause).
+    // point is the one that the clause chain pushed (chainCP).  An index that
+    // jumps to one of these clauses goes past them (enterIndexedClause).
     | TrustMe ->
-        match s.WsCPs with
-        | _ :: rest -> Some { s with WsPC = s.WsPC + 1; WsCPs = rest; WsCPsLen = s.WsCPsLen - 1 }
-        | []        -> Some { s with WsPC = s.WsPC + 1 }
+        let _, rest = chainCP s
+        Some { s with WsPC = s.WsPC + 1; WsCPs = rest; WsCPsLen = s.WsCPsLen - 1 }
 
     | RetryMeElse label ->
         step ctx s (RetryMeElsePc (Map.tryFind label ctx.WcLabels |> Option.defaultValue 0))
 
     | RetryMeElsePc nextPC ->
-        match s.WsCPs with
-        | cp :: rest ->
-            Some { s with WsPC = s.WsPC + 1; WsCPs = { cp with CpNextPC = nextPC } :: rest }
-        | [] -> None
+        let cp, rest = chainCP s
+        Some { s with WsPC = s.WsPC + 1; WsCPs = { cp with CpNextPC = nextPC } :: rest }
 
     //
     // Indexed-dispatch chain ops (issue #2400).  Used in chains
@@ -1261,66 +1258,18 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                       WsCPsLen = s.WsCPsLen + 1 }
 
     | RetryPc targetPC ->
-        match s.WsCPs with
-        | cp :: rest ->
-            Some { s with WsPC = targetPC
-                          WsCPs = { cp with CpNextPC = s.WsPC + 1 } :: rest }
-        | [] ->
-            // Should not happen if the chain is well-formed: a
-            // preceding `try` always pushed a CP.  Fall back to
-            // synthesizing one with the current state so we don''t
-            // silently lose backtrack ability.
-            let cp = { CpNextPC   = s.WsPC + 1
-                       CpRegs     = Array.copy s.WsRegs
-                       CpStack    = s.WsStack
-                       CpCP       = s.WsCP
-                       CpTrailLen = s.WsTrailLen
-                       CpHeapLen  = s.WsHeapLen
-                       CpBindings = s.WsBindings
-                       CpCutBar   = s.WsCutBar
-                       CpB0Stack  = s.WsB0Stack
-                       CpAggFrame = None
-                       CpBuiltin  = None }
-            Some { s with WsPC = targetPC
-                          WsCPs = cp :: s.WsCPs
-                          WsCPsLen = s.WsCPsLen + 1 }
+        let cp, rest = chainCP s
+        Some { s with WsPC = targetPC; WsCPs = { cp with CpNextPC = s.WsPC + 1 } :: rest }
 
     | Retry label ->
-        let targetPC = Map.tryFind label ctx.WcLabels |> Option.defaultValue 0
-        match s.WsCPs with
-        | cp :: rest ->
-            Some { s with WsPC = targetPC
-                          WsCPs = { cp with CpNextPC = s.WsPC + 1 } :: rest }
-        | [] ->
-            let cp = { CpNextPC   = s.WsPC + 1
-                       CpRegs     = Array.copy s.WsRegs
-                       CpStack    = s.WsStack
-                       CpCP       = s.WsCP
-                       CpTrailLen = s.WsTrailLen
-                       CpHeapLen  = s.WsHeapLen
-                       CpBindings = s.WsBindings
-                       CpCutBar   = s.WsCutBar
-                       CpB0Stack  = s.WsB0Stack
-                       CpAggFrame = None
-                       CpBuiltin  = None }
-            Some { s with WsPC = targetPC
-                          WsCPs = cp :: s.WsCPs
-                          WsCPsLen = s.WsCPsLen + 1 }
+        step ctx s (RetryPc (Map.tryFind label ctx.WcLabels |> Option.defaultValue 0))
 
     | TrustPc targetPC ->
-        match s.WsCPs with
-        | _ :: rest -> Some { s with WsPC = targetPC
-                                     WsCPs = rest
-                                     WsCPsLen = s.WsCPsLen - 1 }
-        | []        -> Some { s with WsPC = targetPC }
+        let _, rest = chainCP s
+        Some { s with WsPC = targetPC; WsCPs = rest; WsCPsLen = s.WsCPsLen - 1 }
 
     | Trust label ->
-        let targetPC = Map.tryFind label ctx.WcLabels |> Option.defaultValue 0
-        match s.WsCPs with
-        | _ :: rest -> Some { s with WsPC = targetPC
-                                     WsCPs = rest
-                                     WsCPsLen = s.WsCPsLen - 1 }
-        | []        -> Some { s with WsPC = targetPC }
+        step ctx s (TrustPc (Map.tryFind label ctx.WcLabels |> Option.defaultValue 0))
 
     // Phase 4.1 / Phase J — parallel WAM. ParTryMeElse dispatches through
     // forkOrSequential, which forks all branches in parallel when inside a
@@ -3457,6 +3406,15 @@ and pushClauseCP (nextPC: int) (s: WamState) : WamState =
                CpAggFrame = None
                CpBuiltin  = None }
     { s with WsRegs = Array.copy s.WsRegs; WsCPs = cp :: s.WsCPs; WsCPsLen = s.WsCPsLen + 1 }
+
+/// The top choice point, for an instruction that works on the one its clause
+/// chain pushed, and those below it.  Without one of a chain on top, the
+/// instruction would change a choice point of the caller, an aggregate or a
+/// builtin, so the program stops.
+and chainCP (s: WamState) : ChoicePoint * ChoicePoint list =
+    match s.WsCPs with
+    | cp :: rest when cp.CpAggFrame.IsNone && cp.CpBuiltin.IsNone -> cp, rest
+    | _ -> failwithf "PC %d: this clause was entered without the choice point of its chain" s.WsPC
 
 /// Jump to the clause that an index found.  In the clause chain, that clause
 /// starts with RetryMeElse or TrustMe.  Those work on the choice point of the

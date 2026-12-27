@@ -297,6 +297,8 @@ user:rd_mf(_, 4).
 % A number and the atom of its digits are different keys.
 user:rd(rd_index_types).
 user:rd_index_types(V) :- user:rd_c(A), user:rd_ty(3, B), V is 100 * A + B.
+user:rd(rd_index_types_atom).
+user:rd_index_types_atom(V) :- user:rd_c(A), user:rd_ty('3', B), V is 100 * A + B.
 user:rd_ty('3', 1).
 user:rd_ty(3, 2).
 user:rd_ty('3', 3).
@@ -310,6 +312,18 @@ user:rd_st(f(_, _), 9).
 user:rd_st(f(X), X).
 user:rd(rd_index_structure_first).
 user:rd_index_structure_first(V) :- user:rd_c(A), user:rd_st(g(A), B), V is 100 * A + B.
+user:rd(rd_index_structure_miss).
+user:rd_index_structure_miss(V) :-
+    user:rd_c(A), member(K, [h(1), f, f(1, 2, 3), f(1, 2)]), user:rd_st(K, B), V is 100 * A + B.
+% Constants, then a variable, then structures: the index has only the constants.
+user:rd(rd_index_prefix).
+user:rd_index_prefix(V) :-
+    user:rd_c(A), A < 3, member(K, [f(1), two, [1], one]), user:rd_pr(K, B), V is 100 * A + B.
+user:rd_pr(one, 1).
+user:rd_pr(two, 2).
+user:rd_pr(_, 3).
+user:rd_pr(f(_), 4).
+user:rd_pr(two, 5).
 user:rd(rd_index_structure_second).
 user:rd_index_structure_second(V) :- user:rd_c(A), user:rd_sa(A, f(A), B), V is 100 * A + B.
 user:rd_sa(_, g(X), X).
