@@ -513,19 +513,19 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{e}\right)^2$$
 
 Written on John's word, in the [code draft](https://github.com/s243a/UnifyWeaver/pull/4606): `locked_plan.py` fixes, `locked_run.py` computes, and the [README](https://github.com/s243a/UnifyWeaver/blob/feat/layerwise-word-sense/examples/layerwise_word_sense/README.md) has the details. The set, the plan and H1's manifest are pinned by digest. No BERT model under test has read a test sentence.
 
-- **Roles.** No folds. Of the 108 development families, 92 train and 16 pick the epoch, one per word, the first by hash. The 48 main families are scored. 50 candidates are excluded by name and by sentence: the 47 held ones, and 3 that failed for another reason than awkwardness.
+- **Roles.** No folds. Of the 108 development families, 92 train and 16 pick the epoch, one per word, the first by hash. The 48 main families are scored. 50 candidates are excluded by name and by sentence, down to one visible piece of context: the 47 held ones, and 3 that failed for another reason than awkwardness.
 - **Fits.** 11: intact and mixed with three seeds each (H1, H2, H3), and one seed each for the even-odds arm (H7), the two free-key dictionaries (H4), and the free rotation with and without the word loss (H5). Training, masks, temperature and stopping are as in D5.
-- **H1** is exactly B7's rule on the 48, with δ = 0.05, and is the only confirmatory test. Seeds are averaged within a sentence. **If any of its six fits hasn't settled at 2,000 epochs, H1 isn't decided and no test score is reported.** A miss is no evidence that there is no smaller effect.
-- **Secondary, with exact rules.** The hypotheses in B7 are older than the development run. The numbers here were written after it, and before any test sentence was read by BERT. None is corrected for their number and none can rescue H1.
+- **H1** is exactly B7's rule on the 48, with δ = 0.05, and is the only confirmatory test. Seeds are averaged within a sentence. **No score before the gate:** all 11 fits are trained first, and test sentences are scored only if H1's six have settled at 2,000 epochs. If one hasn't, H1 isn't decided, no test score of any fit is computed, and that doesn't allow another try with other settings. A miss is no evidence that there is no smaller effect.
+- **Secondary, with exact rules.** The hypotheses in B7 are older than the development run. The numbers here were written after it, and before any test sentence was read by BERT. They are exploratory: they have one seed or no correction for their number, so they can't show that one method is better in general, and none can rescue H1.
   - **H2:** the mean of layers 7 to 12 beats that of layers 1 to 6 on sense given the word, whole sentences, and the last layer isn't the best. Layer 0 is one half by construction, so that part of H2 can't fail here. The last layer was the best in the development run, so H2 may well fail.
   - **H3:** word identity on whole sentences is at least 0.90 at every layer and never falls by more than 0.05 from one to the next.
-  - **H4:** it fails if either free-key dictionary is above the halfway one at 7 or more of layers 1 to 12, by the lower edge of a 95% band, in either half of H1.
+  - **H4:** it fails if either free-key dictionary is above the halfway one at 7 or more of layers 1 to 12, by the lower edge of a 95% band, in either half of H1. If it holds, the free ones missed this criterion. That isn't equivalence.
   - **H5:** fewer than half of the anchored entries sit at or past their anchor with the word loss, more than half do without it, and word identity is better with it.
   - **H6** isn't tested. These words weren't chosen for a wide spread of *α*.
   - **H7:** on pairs with every differing WordPiece hidden, which no arm is taught, the even-odds arm exceeds log 2 by less than the mixed arm. C6 is what that arm is taught, so it decides nothing.
   - **Projection against raw states,** the matched comparison that D5 asked for: one training centroid per sense and layer, from the same masks with the same expected weights. The projection reads more only if it is ahead in both halves of H1.
 - **Side look.** D7's awkward families, in a file of its own, with counts only.
-- **Stops.** Any changed pin or fact, a missing score, two answers to one input, or a dictionary entry below 0.9 under the temperature rule. The dictionary now has 1,650 words, so that rule is checked again on the real table before the receipt. A stop comes back to John.
+- **Stops.** Any changed pin or fact, a missing score, two answers to one input, or a dictionary entry below 0.9 under the temperature rule. The dictionary now has 1,650 words, so that rule is checked again on the real table before the receipt. A stop comes back to John. The run needs a clean checkout, and its receipt names the commit.
 
 ---
 
