@@ -1590,6 +1590,83 @@ conformance_query(count_after, 'fcn_ok/1', [none_false], false).
 conformance_query(count_after, 'fcn_ok/1', [one_true], true).
 conformance_query(count_after, 'fcn_ok/1', [one_false], false).
 
+% findall_term, count_term: the result of an aggregate is written as a term in
+% the clause. The term is unified with the result after the last answer, so its
+% variables get their values and a term that does not match fails.
+:- dynamic user:fot_ok/1, user:cot_ok/1.
+user:fot_ok(one) :- findall(X, user:faf_c(X, two), [A]), A == 2.
+user:fot_ok(one_wrong) :- findall(X, user:faf_c(X, two), [A]), A == 1.
+user:fot_ok(two) :- findall(X, user:faf_c(X, _), [A, B]), A == 1, B == 2.
+user:fot_ok(tail) :- findall(X, user:faf_c(X, _), [_|T]), T = [B], B == 2.
+user:fot_ok(short) :- findall(X, user:faf_c(X, _), [_]).
+user:fot_ok(nil) :- findall(X, user:faf_c(X, three), []).
+user:fot_ok(nil_some) :- findall(X, user:faf_c(X, two), []).
+user:fot_ok(some_nil) :- findall(X, user:faf_c(X, three), [_]).
+user:fot_ok(known) :- A = 2, findall(X, user:faf_c(X, two), [A]).
+user:fot_ok(known_wrong) :- A = 1, findall(X, user:faf_c(X, two), [A]).
+user:fot_ok(struct) :- findall(f(X, Y), user:faf_c(X, Y), [f(A, B)|_]), A == 1, B == one.
+user:fot_ok(template) :- findall(X, user:faf_c(X, two), [X]), X == 2.
+user:fot_ok(cond) :- ( findall(X, user:faf_c(X, three), []) -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:fot_ok(cond_else) :- ( findall(X, user:faf_c(X, two), []) -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:fot_ok(branch) :- ( user:faf_c(1, one) -> findall(X, user:faf_c(X, two), [A]) ; A = 1 ), A == 2.
+user:fot_ok(inner) :- findall(K, ( user:faf_c(1, _), findall(Y, user:faf_c(Y, two), [K]) ), L), L = [A], A == 2.
+user:fot_ok(inner_wrong) :- findall(K, ( user:faf_c(1, _), findall(Y, user:faf_c(Y, two), [K, _]) ), L), L = [_].
+user:fot_ok(redo) :- user:faf_c(N, _), findall(X, user:faf_c(X, two), [N]), N == 2.
+conformance_program(findall_term, [user:faf_c/2, user:fot_ok/1]).
+conformance_query(findall_term, 'fot_ok/1', [one], true).
+conformance_query(findall_term, 'fot_ok/1', [one_wrong], false).
+conformance_query(findall_term, 'fot_ok/1', [two], true).
+conformance_query(findall_term, 'fot_ok/1', [tail], true).
+conformance_query(findall_term, 'fot_ok/1', [short], false).
+conformance_query(findall_term, 'fot_ok/1', [nil], true).
+conformance_query(findall_term, 'fot_ok/1', [nil_some], false).
+conformance_query(findall_term, 'fot_ok/1', [some_nil], false).
+conformance_query(findall_term, 'fot_ok/1', [known], true).
+conformance_query(findall_term, 'fot_ok/1', [known_wrong], false).
+conformance_query(findall_term, 'fot_ok/1', [struct], true).
+conformance_query(findall_term, 'fot_ok/1', [template], true).
+conformance_query(findall_term, 'fot_ok/1', [cond], true).
+conformance_query(findall_term, 'fot_ok/1', [cond_else], false).
+conformance_query(findall_term, 'fot_ok/1', [branch], true).
+conformance_query(findall_term, 'fot_ok/1', [inner], true).
+conformance_query(findall_term, 'fot_ok/1', [inner_wrong], false).
+conformance_query(findall_term, 'fot_ok/1', [redo], true).
+
+user:cot_ok(count) :- aggregate_all(count, user:faf_c(_, _), 2).
+user:cot_ok(count_wrong) :- aggregate_all(count, user:faf_c(_, _), 3).
+user:cot_ok(none) :- aggregate_all(count, user:faf_c(_, three), 0).
+user:cot_ok(none_wrong) :- aggregate_all(count, user:faf_c(_, three), 1).
+conformance_program(count_term, [user:faf_c/2, user:cot_ok/1]).
+conformance_query(count_term, 'cot_ok/1', [count], true).
+conformance_query(count_term, 'cot_ok/1', [count_wrong], false).
+conformance_query(count_term, 'cot_ok/1', [none], true).
+conformance_query(count_term, 'cot_ok/1', [none_wrong], false).
+
+% bagof_term: bagof/3 and setof/3 around a findall/3 whose result is written as
+% a term. The variable that the compiler puts there must not become a variable
+% to group by (bag_split, set_split).
+:- dynamic user:bgt_p/1, user:bgt_q/2, user:bgt_bag/1, user:bgt_set/1, user:bgt_hat/1, user:bgt_ok/1.
+user:bgt_p(a).
+user:bgt_p(b).
+user:bgt_q(a, a).
+user:bgt_q(b, b).
+user:bgt_bag(L) :- bagof(X, ( user:bgt_p(X), findall(Y, user:bgt_q(X, Y), [X]) ), L).
+user:bgt_set(L) :- setof(X, ( user:bgt_p(X), findall(Y, user:bgt_q(X, Y), [X]) ), L).
+user:bgt_hat(L) :- bagof(X, K^( user:bgt_q(X, K), findall(Y, user:bgt_q(X, Y), [K]) ), L).
+user:bgt_ok(bag) :- user:bgt_bag(L), L = [A, B], A == a, B == b.
+user:bgt_ok(bag_split) :- user:bgt_bag(L), L = [_].
+user:bgt_ok(set) :- user:bgt_set(L), L = [A, B], A == a, B == b.
+user:bgt_ok(set_split) :- user:bgt_set(L), L = [_].
+user:bgt_ok(hat) :- user:bgt_hat(L), L = [A, B], A == a, B == b.
+conformance_program(bagof_term, [
+    user:bgt_p/1, user:bgt_q/2, user:bgt_bag/1, user:bgt_set/1, user:bgt_hat/1, user:bgt_ok/1
+]).
+conformance_query(bagof_term, 'bgt_ok/1', [bag], true).
+conformance_query(bagof_term, 'bgt_ok/1', [bag_split], false).
+conformance_query(bagof_term, 'bgt_ok/1', [set], true).
+conformance_query(bagof_term, 'bgt_ok/1', [set_split], false).
+conformance_query(bagof_term, 'bgt_ok/1', [hat], true).
+
 % Programs whose every query runs, also under CONFORMANCE_SAMPLE: each query
 % is a shape of its own, and an `all` query can hide one that is wrong.
 conformance_unsampled(arg_live).
@@ -1603,6 +1680,9 @@ conformance_unsampled(sum_result).
 conformance_unsampled(findall_after).
 conformance_unsampled(findall_nested).
 conformance_unsampled(count_after).
+conformance_unsampled(findall_term).
+conformance_unsampled(count_term).
+conformance_unsampled(bagof_term).
 
 % ============================================================
 % W3 join / nested-cut regressions (Rattle W3 / #4593)

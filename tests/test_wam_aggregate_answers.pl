@@ -35,7 +35,9 @@
            user:agg_fail_some/1, user:agg_clauses/1, user:agg_once/1, user:agg_test/1,
            user:agg_caller/1, user:agg_filter/1, user:agg_count/1, user:agg_nested/1,
            user:agg_nested_some/1, user:agg_nested_fail/1, user:agg_outer_none/1,
-           user:agg_fail_list/1, user:agg_ite/1, user:agg_ite_fail/1, user:agg_nested_ite/1.
+           user:agg_fail_list/1, user:agg_ite/1, user:agg_ite_fail/1, user:agg_nested_ite/1,
+           user:agg_term/1, user:agg_term_short/1, user:agg_term_nil/1, user:agg_term_count/1,
+           user:agg_term_cond/1, user:agg_term_inner/1.
 
 user:agg_c(1, one).
 user:agg_c(2, two).
@@ -85,10 +87,20 @@ user:agg_nested_ite(V) :-
                  ( N =:= 1 -> findall(Y, user:agg_c(Y, three), M), M == []
                  ; findall(Y, user:agg_c(Y, two), M), M = [K], K =:= 2 ) ), L),
     L = [A, B], A =:= 1, B =:= 2.
+% The result is written as a term, which is unified with it.
+user:agg_term(V) :- user:agg_c(_, _), findall(X, user:agg_c(X, two), [V]).
+user:agg_term_short(V) :- user:agg_c(V, _), findall(X, user:agg_c(X, _), [_]).
+user:agg_term_nil(V) :- user:agg_c(V, _), findall(X, user:agg_c(X, three), []).
+user:agg_term_count(V) :- user:agg_c(V, _), aggregate_all(count, user:agg_c(_, two), 1).
+user:agg_term_cond(V) :-
+    user:agg_c(V, _), ( findall(X, ( user:agg_c(X, two), X =:= V ), []) -> true ; fail ).
+user:agg_term_inner(V) :-
+    findall(K, ( user:agg_c(1, _), findall(Y, user:agg_c(Y, two), [K]) ), [V]).
 
 queries([agg_none, agg_some, agg_test, agg_fail_none, agg_fail_some, agg_once, agg_clauses,
          agg_caller, agg_filter, agg_count, agg_nested, agg_nested_some, agg_nested_fail,
-         agg_outer_none, agg_fail_list, agg_ite, agg_ite_fail, agg_nested_ite]).
+         agg_outer_none, agg_fail_list, agg_ite, agg_ite_fail, agg_nested_ite, agg_term,
+         agg_term_short, agg_term_nil, agg_term_count, agg_term_cond, agg_term_inner]).
 
 right_answers(Pred, Answers) :-
     Goal =.. [Pred, V],
@@ -151,17 +163,24 @@ finding(Target, P, Right, Got, Finding) :-
 % first twice, so the lists have repeated elements.
 % haskell_functions: when the first clause of a lowered predicate does not match,
 % the answer of the second one comes twice, also without an aggregate.
+% A goal that fails after a call in a findall drops its answers: agg_term_cond is
+% as wrong with a variable for the result, compared with [] afterwards.
 % llvm: one accumulator for all aggregates, so an inner one drops the answers
 % that the outer one has so far.
 known_wrong(elixir_parallel, agg_nested, []).
 known_wrong(elixir_parallel, agg_nested_some, []).
 known_wrong(elixir_parallel, agg_ite, [1]).
 known_wrong(elixir_parallel, agg_nested_ite, []).
+known_wrong(elixir_parallel, agg_term, []).
 known_wrong(haskell_functions, agg_clauses, [10, 20, 2, 2]).
 known_wrong(haskell_functions, agg_caller, [10, 20, 2, 2]).
 known_wrong(haskell_functions, agg_nested_some, []).
 known_wrong(haskell_functions, agg_ite, [1, 1]).
 known_wrong(haskell_functions, agg_nested_ite, []).
+known_wrong(haskell_functions, agg_term, []).
+known_wrong(haskell_functions, agg_term_count, []).
+known_wrong(haskell_functions, agg_term_cond, [1, 2]).
+known_wrong(haskell_functions, agg_term_inner, []).
 known_wrong(llvm, agg_nested, []).
 known_wrong(llvm, agg_nested_some, []).
 known_wrong(llvm, agg_nested_ite, []).
@@ -322,7 +341,8 @@ test(right_answers) :-
             agg_once-[7], agg_clauses-[10, 20, 2], agg_caller-[10, 20, 2], agg_filter-[1, 2],
             agg_count-[1, 2], agg_nested-[12], agg_nested_some-[12], agg_nested_fail-[],
             agg_outer_none-[1, 2], agg_fail_list-[], agg_ite-[1, 2], agg_ite_fail-[],
-            agg_nested_ite-[1, 2]].
+            agg_nested_ite-[1, 2], agg_term-[2, 2], agg_term_short-[], agg_term_nil-[1, 2],
+            agg_term_count-[1, 2], agg_term_cond-[1], agg_term_inner-[2]].
 
 % Code with an aggregate that does not end, or ends twice, is refused by every
 % target: it must not find the end_aggregate of the next predicate, or go on at
