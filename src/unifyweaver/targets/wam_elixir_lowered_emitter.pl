@@ -38,7 +38,8 @@
 :- use_module('wam_elixir_utils', [reg_id/2, is_label_part/1, camel_case/2, parse_arity/2,
                                    elixir_scope_cuts/4]).
 :- use_module('../targets/wam_text_parser', [wam_classify_constant_token/2, wam_check_aggregates/2]).
-:- use_module('../core/purity_certificate', [analyze_predicate_purity/2, clauses_keep_order/2, may_have_effect/1]).
+:- use_module('../core/purity_certificate', [analyze_predicate_purity/2, clauses_keep_order/2, name_effects/2,
+                                              effects_settled/1]).
 :- use_module('../core/predicate_preprocessing',
               [declared_preprocess_metadata/4]).
 
@@ -930,10 +931,7 @@ generate_one_segment(Labels, Suffix, layout(FuncName, HeadType, Prefix, SubSegs)
 %  That is an error here. For a `!`, a goal that is only known at run time needs
 %  nothing more: call/N, catch/3 and (^)/2 are `call` instructions too.
 %
-%  A predicate with neither stays as it is: its env frames have no mark. A
-%  predicate that is pure as a whole has no side effect to look for, also when
-%  the user says so. In the others, a goal that takes a goal may have one: the
-%  code does not show which goal it gets.
+%  A predicate with neither stays as it is: its env frames have no mark.
 note_order_ahead(PredIndicator, Segments0, Labels, Segments) :-
     findall(PC-Instr, ( member(_-Instrs, Segments0), member(PC-Instr, Instrs) ), Code),
     (   memberchk(_-call(_, _), Code),      % the notes are only at calls
@@ -949,28 +947,38 @@ note_order_ahead(PredIndicator, Segments0, Labels, Segments) :-
 
 %% ordering_pcs(+PredIndicator, +Code, -PCs)
 %  Where Code has a `!` of the clause or something that may have a side effect.
+%  This looks at the code itself. It is not enough that a predicate of the same
+%  name is certified pure: the code may be of another module, and the names in it
+%  have no module. The certificate only settles what the code leaves open, such
+%  as which goal a call/1 gets.
 ordering_pcs(PredIndicator, Code, PCs) :-
-    (   analyze_predicate_purity(PredIndicator, purity_cert(pure, _, _, _))
-    ->  Effects = no
-    ;   Effects = maybe
-    ),
+    (   effects_settled(PredIndicator) -> Open = settled ; Open = may_have_effect ),
     findall(PC,
             ( member(PC-Instr, Code),
               (   Instr = builtin_call("!/0", _) -> true
-              ;   Effects == maybe, instr_may_have_effect(Instr)
+              ;   instr_effects(Instr, Effects),
+                  (   memberchk(impure(_), Effects) -> true
+                  ;   Effects = [_|_], Open == may_have_effect
+                  )
               ) ),
             PCs).
 
-% The code names a predicate without its module. One that is not in user, where
-% may_have_effect/1 looks, may do anything.
-instr_may_have_effect(builtin_call(Op, _)) :- !,
-    once(( \+ split_pred_arity(Op, _, _)
-         ; split_pred_arity(Op, Name, Arity), may_have_effect(Name/Arity) )).
-instr_may_have_effect(Instr) :-
-    ( Instr = call(Op, _) ; Instr = execute(Op) ), !,
-    once(( \+ split_pred_arity(Op, _, _)
-         ; split_pred_arity(Op, Name, Arity),
-           ( \+ catch(current_predicate(user:Name/Arity), _, fail) ; may_have_effect(Name/Arity) ) )).
+instr_effects(Instr, Effects) :-
+    ( Instr = builtin_call(Op, _) ; Instr = call(Op, _) ; Instr = execute(Op) ),
+    !,
+    (   split_pred_arity(Op, Name, Arity)
+    ->  name_effects(Name/Arity, Effects)
+    ;   Effects = [unknown(Op)]
+    ).
+
+%% code_shows_effect(+Segments) is semidet.
+%  The code of the clauses has a side effect that no declaration can settle.
+code_shows_effect(Segments) :-
+    member(_-Instrs, Segments),
+    member(_-Instr, Instrs),
+    instr_effects(Instr, Effects),
+    memberchk(impure(_), Effects),
+    !.
 
 split_pred_arity(Op, Name, Arity) :-
     atom_string(OpAtom, Op),
@@ -1698,6 +1706,7 @@ par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     tier2_purity_eligible(Pred, Arity, _Cert),
     clause_branches(Segments, Branches),
     length(Branches, N), N >= 3,
+    \+ code_shows_effect(Branches),
     % Cost-aware gate: opt-in via `forkMinCost(N)` Option. The
     % per-clause body is statically scored (1 unit baseline, 5 for
     % calls/builtin_calls, 10 for begin_aggregate, etc.); only the

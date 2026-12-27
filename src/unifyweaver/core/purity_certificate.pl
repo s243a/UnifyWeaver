@@ -49,7 +49,9 @@
     purity_confidence/2,              % +PredIndicator, -Confidence
     cut_prunes_clauses/1,             % +PredIndicator
     clauses_keep_order/2,             % +TargetName, +PredIndicator
-    may_have_effect/1,                % +PredIndicator
+    name_effects/2,                   % +Name/Arity, -Effects
+    may_have_effect/1,                % +Name/Arity
+    effects_settled/1,                % +Name/Arity
 
     % Multi-producer resolution
     merge_certificates/2,             % +CertList, -Merged
@@ -134,17 +136,74 @@ has_clause_cut((_ -> Then)) :- has_clause_cut(Then).
 has_clause_cut((_ *-> Then)) :- has_clause_cut(Then).
 
 %% clauses_keep_order(+TargetName, +PredIndicator) is semidet.
-%  cut_prunes_clauses/1 for a target that is about to run the clauses in
-%  parallel. When the user declared the predicate parallel, says that the
-%  cut wins.
+%  A target that is about to run the clauses in parallel must not: a cut in one
+%  clause can stop a later one, or a clause has a side effect, or may have one.
+%  A declaration by the user settles what nobody can tell, but not what the
+%  clauses show: then the clauses run in order, and a message says so.
+%
+%  Name/Arity without a module stands for every predicate of that name in the
+%  program, because the caller does not know which one it has.
 clauses_keep_order(TargetName, PredIndicator) :-
-    cut_prunes_clauses(PredIndicator),
-    (   analyze_predicate_purity(PredIndicator, purity_cert(pure, declared, _, _))
-    ->  format(user_error,
-               '[~w] ~w is declared parallel, but a cut in one clause can stop a later one: \c
-its clauses run in order.~n', [TargetName, PredIndicator])
+    (   PredIndicator = _:_
+    ->  Indicators = [PredIndicator]
+    ;   program_definitions(PredIndicator, Modules),
+        findall(M:PredIndicator, member(M, Modules), Indicators)
+    ),
+    (   declared_independent(PredIndicator) -> Declared = true ; Declared = false ),
+    member(Indicator, Indicators),
+    clauses_need_order(Indicator, Declared, Why),
+    !,
+    (   Declared == true
+    ->  format(user_error, '[~w] ~w is declared parallel, but ~w: its clauses run in order.~n',
+               [TargetName, PredIndicator, Why])
     ;   true
     ).
+
+clauses_need_order(Indicator, _, 'a cut in one clause can stop a later one') :-
+    cut_prunes_clauses(Indicator).
+clauses_need_order(Indicator, Declared, Why) :-
+    clauses_effects(Indicator, Effects),
+    (   memberchk(impure(_), Effects)
+    ->  Why = 'a clause has a side effect'
+    ;   Effects = [_|_], Declared == false,
+        \+ analyze_predicate_purity(Indicator, purity_cert(pure, _, _, _))
+    ->  Why = 'a clause may have a side effect'
+    ).
+
+declared_independent(Module:PI) :- !, has_annotation(Module:PI, parallel).
+declared_independent(PI) :- has_annotation(user:PI, parallel).
+
+%% clauses_effects(+Module:Name/Arity, -Effects)
+%  What the clauses of the predicate may do, whatever a declaration says.
+clauses_effects(Module:Name/Arity, Effects) :-
+    functor(Goal, Name, Arity),
+    (   clauses_of_goal(Module, Goal, Indicator, Bodies)
+    ->  findall(todo(M, B, strict), member(M:B, Bodies), Todo),
+        effects_walk(Todo, [strict-Indicator], Effects0, []),
+        sort(Effects0, Effects)
+    ;   Effects = []
+    ).
+
+%% program_definitions(+Name/Arity, -Modules)
+%  The modules of the program that define such a predicate, facts included. The
+%  system, the libraries and UnifyWeaver itself are not the program.
+program_definitions(Name/Arity, Modules) :-
+    functor(Head, Name, Arity),
+    findall(M, ( current_predicate(M:Name/Arity),
+                 \+ predicate_property(M:Head, imported_from(_)),
+                 program_module(M) ), Modules0),
+    sort(Modules0, Modules).
+
+program_module(Module) :-
+    \+ ( module_property(Module, class(Class)), memberchk(Class, [system, library]) ),
+    \+ ( module_property(Module, file(File)), own_sources(Dir), sub_atom(File, 0, _, _, Dir) ).
+
+:- dynamic own_sources/1.
+:- prolog_load_context(directory, Core),
+   file_directory_name(Core, Sources),
+   atom_concat(Sources, '/', Dir),
+   retractall(own_sources(_)),
+   assertz(own_sources(Dir)).
 
 %% register_purity_producer(+ProducerSpec, +Priority)
 %  Register a producer. Idempotent — re-registering with the same
@@ -196,17 +255,36 @@ analyze_predicate_purity(PredIndicator, Cert) :-
     Cert = Cert0.
 analyze_predicate_purity(_, purity_cert(unknown, inferred, 0.0, [no_producer_matched])).
 
-%% may_have_effect(+PredIndicator) is semidet.
-%  A call of the predicate or builtin, with arguments that nobody knows here,
-%  may read or write something outside its arguments. A goal that takes a goal,
-%  such as call/1 or \+, may run anything.
+%% name_effects(+Name/Arity, -Effects)
+%  What a call in compiled code may do, where only the name and the number of
+%  arguments are left: the effects (see goal_effects/2) of every predicate of
+%  that name in the program, or of the builtin. A goal that takes a goal, such
+%  as call/1 or \+, is unknown. [] means that it does nothing else than bind
+%  its arguments, fail or leave alternatives.
+name_effects(Name/Arity, Effects) :-
+    functor(Goal, Name, Arity),
+    program_definitions(Name/Arity, Modules),
+    (   Modules == []
+    ->  goal_effects(Goal, Effects)
+    ;   findall(E, ( member(M, Modules), goal_effects(M:Goal, Es), member(E, Es) ), Effects0),
+        sort(Effects0, Effects)
+    ).
+
 may_have_effect(PredIndicator) :-
-    (   PredIndicator = Module:Pred/Arity
+    name_effects(PredIndicator, [_|_]).
+
+%% effects_settled(+Name/Arity) is semidet.
+%  Somebody can tell what the clauses of that name do: the user declared it, or
+%  every predicate of that name in the program is certified pure. An unknown in
+%  its compiled code, such as the goal of a call/1, then has an answer.
+effects_settled(PredIndicator) :-
+    (   declared_independent(PredIndicator)
     ->  true
-    ;   PredIndicator = Pred/Arity, Module = user
-    ),
-    functor(Goal, Pred, Arity),
-    \+ analyze_goal_purity(Module:Goal, purity_cert(pure, _, _, _)).
+    ;   program_definitions(PredIndicator, Modules),
+        Modules = [_|_],
+        forall(member(M, Modules),
+               analyze_predicate_purity(M:PredIndicator, purity_cert(pure, _, _, _)))
+    ).
 
 %% analyze_clause_purity(+Head-Body, -Cert)
 %  Certify a single clause. Body-level — walks goals, aggregates
@@ -492,50 +570,89 @@ blacklist_analyzer(_, _, purity_cert(unknown, inferred, 0.0, [unsupported_subjec
 %    - the goals and closures that a builtin or a list predicate is given,
 %    - the clauses of every predicate that is called, through any number of
 %      calls and in the module where they are.
-%  A goal or closure that is only known at run time is unknown. A predicate
-%  without clauses here, such as one whose facts are loaded later, has no
-%  effect. A predicate that the user declared parallel or order independent,
-%  and a goal declared parallel_safe, is what the user says.
+%  What is left has to be a builtin of effect_free_builtins/2 or a registered
+%  data source. Everything else is unknown: a goal or closure that is only known
+%  at run time, throw/1, a builtin that is in no list, and a predicate that has
+%  no clauses here.
+%
+%  Where the user declared a predicate parallel or order independent, or a goal
+%  parallel_safe, that settles what is unknown in it. An effect that its clauses
+%  show stays one.
 goal_effects(Goal, Effects) :-
-    effects_walk([user:Goal], [], Effects0, []),
+    effects_walk([todo(user, Goal, strict)], [], Effects0, []),
     sort(Effects0, Effects).
 
-% effects_walk(+Todo, +Seen, -Effects, ?Tail): Todo has Module:Goal, Seen the
+% effects_walk(+Todo, +Seen, -Effects, ?Tail): Todo has todo(Module, Goal, Mode),
+% Mode is `declared` inside a declared predicate. Seen has Mode-Indicator of the
 % predicates whose clauses have been taken.
 effects_walk([], _, Es, Es).
-effects_walk([Module:Goal | Todo], Seen, Es0, Es) :-
-    (   ( var(Goal) ; var(Module) )
-    ->  Es0 = [unknown(goal_known_at_run_time) | Es1],
-        effects_walk(Todo, Seen, Es1, Es)
-    ;   \+ callable(Goal)
-    ->  Es0 = [unknown(not_a_goal) | Es1],
-        effects_walk(Todo, Seen, Es1, Es)
-    ;   Goal = Module1:Goal1
-    ->  effects_walk([Module1:Goal1 | Todo], Seen, Es0, Es)
-    ;   functor(Goal, F, A),
-        ( has_parallel_safe(F/A) ; has_annotation(Module:F/A, parallel) )
-    ->  effects_walk(Todo, Seen, Es0, Es)
-    ;   impurity_class(Goal, domain_specific)
-    ->  Es0 = [impure(domain_specific) | Es1],
-        effects_walk(Todo, Seen, Es1, Es)
-    ;   clauses_of_goal(Module, Goal, Indicator, Bodies)
-    ->  (   memberchk(Indicator, Seen)
-        ->  effects_walk(Todo, Seen, Es0, Es)
-        ;   append(Bodies, Todo, Todo1),
-            effects_walk(Todo1, [Indicator | Seen], Es0, Es)
+effects_walk([todo(Module, Goal, Mode) | Todo], Seen, Es0, Es) :-
+    (   nonvar(Goal), Goal = Module1:Goal1
+    ->  effects_walk([todo(Module1, Goal1, Mode) | Todo], Seen, Es0, Es)
+    ;   goal_step(Module, Goal, Mode, Seen, Step),
+        (   Step = effects(Effects0)
+        ->  (   Mode == declared
+            ->  include([impure(_)]>>true, Effects0, Effects)
+            ;   Effects = Effects0
+            ),
+            append(Effects, Es1, Es0),
+            effects_walk(Todo, Seen, Es1, Es)
+        ;   Step = goals(New, Seen1),
+            append(New, Todo, Todo1),
+            effects_walk(Todo1, Seen1, Es0, Es)
         )
-    ;   impurity_class(Goal, Reason)
-    ->  Es0 = [impure(Reason) | Es1],
-        effects_walk(Todo, Seen, Es1, Es)
-    ;   findall(Module:G, goal_runs(Goal, G), Subs),
-        append(Subs, Todo, Todo1),
-        effects_walk(Todo1, Seen, Es0, Es)
+    ).
+
+goal_step(Module, Goal, _, _, Step) :- ( var(Goal) ; var(Module) ), !,
+    Step = effects([unknown(goal_known_at_run_time)]).
+goal_step(_, Goal, _, _, Step) :- \+ callable(Goal), !,
+    Step = effects([unknown(not_a_goal)]).
+goal_step(_, Goal, _, _, Step) :- impurity_class(Goal, domain_specific), !,
+    (   functor(Goal, F, A), has_parallel_safe(F/A) -> Step = effects([])
+    ;   Step = effects([impure(domain_specific)])
+    ).
+goal_step(Module, Goal, Mode0, Seen, Step) :-
+    functor(Goal, F, A),
+    (   ( has_parallel_safe(F/A) ; has_annotation(Module:F/A, parallel) )
+    ->  Mode = declared
+    ;   Mode = Mode0
+    ),
+    (   clauses_of_goal(Module, Goal, Indicator, Bodies)
+    ->  (   memberchk(Mode-Indicator, Seen)
+        ->  Step = effects([])
+        ;   findall(todo(M, B, Mode), member(M:B, Bodies), New),
+            Step = goals(New, [Mode-Indicator | Seen])
+        )
+    ;   builtin_step(Module, Goal, Mode, Seen, Step0),
+        (   Mode == declared, Step0 = effects([unknown(_) | _])
+        ->  Step = effects([])
+        ;   Step = Step0
+        )
+    ).
+
+builtin_step(Module, Goal, Mode, Seen, Step) :-
+    functor(Goal, F, A),
+    (   impurity_class(Goal, Reason)
+    ->  Step = effects([impure(Reason)])
+    ;   formats_to_term(Goal, Effects)
+    ->  Step = effects(Effects)
+    ;   ( Goal = _^_ ; goal_arguments(Goal, _) )
+    ->  findall(todo(Module, G, Mode), goal_runs(Goal, G), New),
+        Step = goals(New, Seen)
+    ;   volatile_arithmetic(Goal)
+    ->  Step = effects([impure(volatile_reads)])
+    ;   effect_free_builtin(F/A)
+    ->  Step = effects([])
+    ;   catch(dynamic_source_compiler:is_dynamic_source(F/A), _, fail)
+    ->  Step = effects([])
+    ;   Step = effects([unknown(not_known(F/A))])
     ).
 
 %% clauses_of_goal(+Module, +Goal, -Indicator, -Bodies) is semidet.
-%  The predicate that Goal calls from Module has clauses of the program.
-%  Fails for the ones of the system and of a library, and for one that is not
-%  defined; nothing is loaded for the question.
+%  The predicate that Goal calls from Module has clauses of the program. Bodies
+%  has Module:Body, without the ones of facts. Fails for the predicates of the
+%  system and of a library, and for one that has no clauses; nothing is loaded
+%  for the question.
 clauses_of_goal(Module, Goal, Home:F/A, Bodies) :-
     functor(Goal, F, A),
     catch(current_predicate(Module:F/A), _, fail),
@@ -544,15 +661,25 @@ clauses_of_goal(Module, Goal, Home:F/A, Bodies) :-
     ->  \+ ( module_property(Home, class(Class)), memberchk(Class, [system, library]) )
     ;   Home = Module
     ),
+    predicate_property(Home:Head, number_of_clauses(N)), N > 0,
     (   predicate_property(Home:Head, number_of_rules(0))
     ->  Bodies = []
     ;   findall(Home:Body, ( catch(clause(Home:Head, Body), _, fail), Body \== true ), Bodies)
     ).
 
+% X is random(6), or cputime: another value each time.
+volatile_arithmetic(Goal) :-
+    functor(Goal, F, 2),
+    arithmetic_builtins(Fs), memberchk(F, Fs),
+    sub_term(Sub, Goal), nonvar(Sub),
+    ( atom(Sub) -> N = 0 ; compound(Sub), functor(Sub, Sub1, N) ),
+    ( N =:= 0 -> Name = Sub ; Name = Sub1 ),
+    memberchk(Name/N, [random/1, random_float/0, random/0, cputime/0, realtime/0]), !.
+
 %% goal_runs(+Goal, -SubGoal) is nondet.
 %  Goal, a builtin or library predicate, may run SubGoal. SubGoal is unbound
 %  when it is only known at run time.
-goal_runs(_^Goal, Goal) :- !.
+goal_runs(Goal, SubGoal) :- Goal = _^SubGoal0, !, SubGoal = SubGoal0.
 goal_runs(Goal, SubGoal) :-
     goal_arguments(Goal, Spec),
     arg(I, Spec, Mode),
@@ -565,7 +692,11 @@ goal_runs(Goal, SubGoal) :-
 goal_arguments(Goal, Spec) :-
     functor(Goal, F, A),
     (   library_meta(F, A, Spec) -> true
-    ;   predicate_property(system:Goal, meta_predicate(Spec))
+    ;   ( F == call -> A >= 1 ; memberchk(F/A, [(',')/2, (;)/2, (->)/2, (*->)/2, (\+)/1, not/1,
+              once/1, ignore/1, forall/2, findall/3, findall/4, findnsols/4, findnsols/5, bagof/3,
+              setof/3, catch/3, catch_with_backtrace/3, call_cleanup/2, setup_call_cleanup/3,
+              phrase/2, phrase/3, with_output_to/2]) ),
+        predicate_property(system:Goal, meta_predicate(Spec))
     ).
 
 library_meta(F, A, Spec) :-
@@ -582,7 +713,6 @@ library_meta(aggregate_all, 3, aggregate_all(?, 0, ?)).
 library_meta(aggregate_all, 4, aggregate_all(?, ?, 0, ?)).
 library_meta(aggregate, 3, aggregate(?, ^, ?)).
 library_meta(aggregate, 4, aggregate(?, ?, ^, ?)).
-library_meta(call_with_time_limit, 2, call_with_time_limit(?, 0)).
 library_meta(limit, 2, limit(?, 0)).
 library_meta(offset, 2, offset(?, 0)).
 library_meta(order_by, 2, order_by(?, 0)).
@@ -622,23 +752,42 @@ dcg_goal(Body, Goal) :-
 
 %% impurity_class(?Goal, ?Reason)
 %  Catalog of impure builtins with their reason atoms (io_ops, database_mods,
-%  global_state, system_ops, domain_specific), so consumers know *why* a
-%  predicate is impure, not just *that* it is. What only reads the database, a
-%  global variable, a file or a clock is not here: it does nothing that another
-%  goal could see.
+%  global_state, system_ops, volatile_reads, domain_specific), so consumers know
+%  *why* a predicate is impure, not just *that* it is.
 impurity_class(Goal, Reason) :-
     callable(Goal), !,
     functor(Goal, F, A),
     once(impure_builtin(F/A, Reason)),
-    \+ writes_to_term(Goal).
+    \+ formats_to_term(Goal, _).
 impurity_class(Goal, Reason) :-
     impure_builtin(F/A, Reason),
     functor(Goal, F, A).
 
-% format/3 to a term of the program and not to a stream.
-writes_to_term(format(Sink, _, _)) :-
+%% formats_to_term(+Goal, -Effects) is semidet.
+%  format/3 to a term of the program and not to a stream. `~@` calls a goal and
+%  `~p` calls print/1, which the user can extend, so what these do is unknown,
+%  and so is a format that is only known at run time.
+formats_to_term(format(Sink, Format, _), Effects) :-
     nonvar(Sink),
-    memberchk(Sink, [atom(_), string(_), codes(_), codes(_, _), chars(_)]).
+    memberchk(Sink, [atom(_), string(_), codes(_), codes(_, _), chars(_)]),
+    (   ( atom(Format) ; string(Format) ),
+        string_codes(Format, Codes),
+        phrase(no_callback, Codes)
+    ->  Effects = []
+    ;   Effects = [unknown(format_may_call)]
+    ).
+
+no_callback --> [].
+no_callback --> [C], { C =\= 0'~ }, !, no_callback.
+no_callback --> "~", column, optional_colon, [C], { C =\= 0'@, C =\= 0'p }, no_callback.
+
+column --> "`", !, [_].
+column --> "*", !.
+column --> [D], { code_type(D, digit) }, !, column.
+column --> [].
+
+optional_colon --> ":", !.
+optional_colon --> [].
 
 impure_builtin(PI, Reason) :-
     impure_builtins(Reason, PIs),
@@ -688,6 +837,71 @@ impure_builtins(system_ops, [
     write_atom_to_file/2, append_atom_to_file/2, system_to_atom/2, atom_to_system/2,
     kill/2, nice/1, setpriority/1, setrlimit/2 ]).
 impure_builtins(domain_specific, [ send_message/2, succ_or_zero/2 ]).
+% What only reads, but something that a goal elsewhere can change: a global
+% variable, the database, files, the clock, the process.
+impure_builtins(volatile_reads, [
+    b_getval/2, nb_getval/2, clause/2, clause/3, current_predicate/1, predicate_property/2,
+    recorded/2, recorded/3, current_op/3, current_prolog_flag/2, stream_property/2,
+    cpu_time/1, get_time/1, monotonic_time/1, statistics/2,
+    access/2, access_file/2, directory_files/2, exists_directory/1, exists_file/1,
+    read_file_to_atom/2, read_file_to_string/3, read_file_to_codes/3, read_file_to_terms/3,
+    read_link/2, read_link/3, realpath/2, same_file/2, size_file/2, time_file/2,
+    absolute_file_name/2, absolute_file_name/3,
+    errno/1, getenv/2, getegid/1, geteuid/1, getgid/1, gethostname/1, getlogin/1,
+    getpgrp/1, getpid/1, getppid/1, getpriority/1, getrlimit/2, getuid/1,
+    process_max_rss/1, process_system_time/1, process_user_time/1,
+    uname_machine/1, uname_sysname/1 ]).
+
+%% effect_free_builtin(+Name/Arity) is semidet.
+%  A builtin or library predicate that only looks at its arguments and binds
+%  them. A WAM target can compile one under a name with _iso or _lax at its end.
+%  throw/1 is in no list: which exception comes first depends on the order.
+effect_free_builtin(Name/Arity) :-
+    (   effect_free_builtins(_, PIs), memberchk(Name/Arity, PIs)
+    ->  true
+    ;   Arity =:= 2, arithmetic_builtins(Fs),
+        ( Base = Name ; atom_concat(Base, '_iso', Name) ; atom_concat(Base, '_lax', Name) ),
+        memberchk(Base, [succ | Fs])
+    ->  true
+    ).
+
+arithmetic_builtins([is, =:=, =\=, <, >, =<, >=]).
+
+effect_free_builtins(control, [ true/0, otherwise/0, fail/0, false/0, (!)/0, repeat/0 ]).
+effect_free_builtins(terms, [
+    (=)/2, (\=)/2, (==)/2, (\==)/2, (@<)/2, (@>)/2, (@=<)/2, (@>=)/2, (=@=)/2, (\=@=)/2,
+    (?=)/2, compare/3, dif/2, unify_with_occurs_check/2, unifiable/3, subsumes_term/2,
+    (=..)/2, functor/3, arg/3, copy_term/2, term_variables/2, term_variables/3,
+    numbervars/1, numbervars/3, term_to_atom/2, term_string/2, atom_to_term/3,
+    var/1, nonvar/1, atom/1, number/1, integer/1, float/1, rational/1, atomic/1,
+    compound/1, callable/1, string/1, ground/1, is_list/1, is_assoc/1, cyclic_term/1,
+    acyclic_term/1, blob/2, must_be/2, is_of_type/2 ]).
+effect_free_builtins(numbers, [ succ/2, plus/3, between/3, numlist/3 ]).
+effect_free_builtins(text, [
+    atom_chars/2, atom_codes/2, atom_concat/3, atom_length/2, atom_number/2, atom_string/2,
+    atomic_list_concat/2, atomic_list_concat/3, atomics_to_string/2, char_code/2,
+    char_type/2, code_type/2, downcase_atom/2, upcase_atom/2, number_chars/2,
+    number_codes/2, number_string/2, normalize_space/2, split_string/4, string_chars/2,
+    string_code/3, string_codes/2, string_concat/3, string_length/2, string_lower/2,
+    string_upper/2, string_to_atom/2, sub_atom/5, sub_atom_icasechk/3, sub_string/5,
+    text_concat/3, text_to_string/2, file_base_name/2, file_directory_name/2,
+    file_name_extension/3, is_absolute_file_name/1, directory_file_path/3,
+    date_time_stamp/2, stamp_date_time/3, format_time/3, parse_time/2, parse_time/3,
+    % names of the WAM targets
+    atom_contains/2, atom_ends_with/2, atom_starts_with/2, atom_split/3, path_join/3,
+    strerror/2 ]).
+effect_free_builtins(lists, [
+    append/2, append/3, delete/3, flatten/2, intersection/3, is_set/1,
+    keysort/2, last/2, length/2, list_to_ord_set/2, list_to_set/2, max_list/2,
+    max_member/2, member/2, memberchk/2, min_list/2, min_member/2, msort/2, nextto/3,
+    nth0/3, nth0/4, nth1/3, nth1/4, pairs_keys/2, pairs_keys_values/3, pairs_values/2,
+    permutation/2, prefix/2, proper_length/2, reverse/2, same_length/2, select/3,
+    select/4, selectchk/3, sort/2, sort/4, subset/2, subseq/3, subtract/3, sum_list/2,
+    sumlist/2, transpose_pairs/2, union/3,
+    ord_add_element/3, ord_del_element/3, ord_empty/1, ord_insert/3, ord_intersection/3,
+    ord_memberchk/2, ord_subset/2, ord_subtract/3, ord_union/2, ord_union/3,
+    assoc_to_keys/2, assoc_to_list/2, assoc_to_values/2, empty_assoc/1, get_assoc/3,
+    list_to_assoc/2, put_assoc/4 ]).
 
 % ============================================================================
 % PRODUCER 3: KERNEL REGISTRY (P3)

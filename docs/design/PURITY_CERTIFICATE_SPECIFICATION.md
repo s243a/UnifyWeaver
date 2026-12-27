@@ -68,6 +68,8 @@ the **evidence** (for `pure`).
 - `io_ops` — `write`, `read`, `format`, `get_char`, etc.
 - `database_mods` — `assert*`, `retract*`.
 - `global_state` — `nb_setval`, `b_setval`, `setarg`, `random`, etc.
+- `volatile_reads` — `nb_getval`, `get_time`, `exists_file`, `random` in an
+  expression: a read of something that changes.
 - `system_ops` — `halt`, `shell`, `delete_file`, `setenv`, etc.
 - `cuts_escape` — `!` whose barrier is outside the predicate.
 - `calls_impure_pred(Pred/Arity)` — transitive call to an impure predicate.
@@ -331,9 +333,16 @@ target policy, not a certificate concern.
    follows what a goal runs (`goal_effects/2`): control constructs, the goals
    and closures that a builtin or list predicate takes (from its
    `meta_predicate` declaration, or a table for the libraries), and the clauses
-   of the predicates that are called, across modules. A goal that is only known
-   at run time is `unknown`. A predicate without clauses at compile time, such
-   as one whose facts are loaded later, has no effect.
+   of the predicates that are called, across modules. What is left has to be a
+   builtin of `effect_free_builtins/2` or a registered data source. All else is
+   `unknown`: a goal that is only known at run time, `throw/1`, a builtin in no
+   list, a predicate without clauses at compile time. Where facts are loaded
+   later, declare the predicate `order_independent` or `parallel_safe`, or
+   register its source.
+
+   A declaration has the highest priority in `analyze_predicate_purity/2`. For
+   running clauses in parallel that is not enough: `clauses_keep_order/2` lets a
+   declaration settle an unknown, but not an effect that the clauses show.
 
 2. **Caching policy for `analyze_predicate_purity`.** Memoize forever?
    Invalidate on `assertz`? MVP: memoize per-module-load, invalidate

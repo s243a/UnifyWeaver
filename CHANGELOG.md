@@ -15,10 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `p(X)` could end the query with an error. The check that decides what may run
   in parallel only looked at the goals of the clause itself. It now looks into
   if-then-else, negation, the goals that a builtin is given and the predicates
-  that are called, and it knows more builtins with side effects. A goal that is
-  only known at run time counts as unknown. A call also runs its clauses in
-  order when a side effect comes after it. The other targets that use the check
-  (Haskell, C# and Go) get the same answers from it.
+  that are called. Only what it knows to be free of effects may run in parallel:
+  a goal that is only known at run time, a predicate without clauses and a
+  builtin that is in no list do not. A call also runs its clauses in order when
+  a side effect comes after it. A declaration (`parallel`, `order_independent`,
+  `parallel_safe`) settles what the check cannot know, but on Elixir and
+  Haskell it no longer makes a predicate parallel whose clauses show a side
+  effect; a message says so. The other targets that use the check (C# and Go)
+  get the stricter answers too.
 - **A cut after a call under an aggregate works on the Haskell WAM target.**
   With `h(Y) :- q(Y), !.`, `findall(Y, h(Y), L)` gave every answer of `q/1`,
   and counts and sums took them all. A call now runs its clauses in order

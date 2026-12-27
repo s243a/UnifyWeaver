@@ -9,7 +9,8 @@
 % Usage: swipl -g run_tests -t halt tests/test_wam_clause_cut_scope.pl
 
 :- use_module(library(plunit)).
-:- use_module('../src/unifyweaver/core/purity_certificate', [cut_prunes_clauses/1, may_have_effect/1]).
+:- use_module('../src/unifyweaver/core/purity_certificate', [cut_prunes_clauses/1, name_effects/2,
+                                                                 analyze_predicate_purity/2]).
 :- use_module('../src/unifyweaver/targets/wam_target', [compile_predicate_to_wam/3]).
 :- use_module('../src/unifyweaver/targets/wam_elixir_utils', [elixir_scope_cuts/4]).
 :- use_module('../src/unifyweaver/targets/wam_elixir_lowered_emitter', [tier2_purity_eligible/3, lower_predicate_to_elixir/4]).
@@ -86,7 +87,6 @@ user:ccs_other(X, Y) :- ccs_plain3(Y), X = 2, !.
 user:ccs_inner(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), ! ), L).
 user:ccs_outer(X, L) :- ccs_plain3(X), findall(Y, ( ccs_plain3(Y), Y \= a ), L), !.
 user:ccs_nocut(X, Y) :- ccs_plain3(X), ccs_plain3(Y), X = Y.
-% Goals that are only known at run time.
 % Side effects: in an arm, in a predicate that the clause calls, in a goal.
 user:cse_say(X) :- write(X).
 user:cse_goal(X, write(X)).
@@ -117,7 +117,30 @@ user:cse_elsewhere(X) :- cse_say(x), ccs_plain3(X), cse_mod:cse_hidden(X).
 cse_mod:cse_hidden(X) :- write(X).
 user:cse_declared(X) :- ccs_plain3(X), write(X).
 clause_body_analysis:order_independent(user:cse_declared/1).
+user:cse_settled(X, G) :- ccs_plain3(X), call(G).
+clause_body_analysis:order_independent(user:cse_settled/2).
+user:cse_loud(a).
+user:cse_loud(b).
+user:cse_loud(X) :- cse_say(X).
+clause_body_analysis:order_independent(user:cse_loud/1).
+user:cse_quiet(a, _).
+user:cse_quiet(b, _).
+user:cse_quiet(_, G) :- call(G).
+clause_body_analysis:order_independent(user:cse_quiet/2).
+% The same names in user and in a module, with and without an effect.
+:- dynamic cse_mod:cse_caller/1, cse_mod:cse_twin/1, cse_mod:cse_three/1, cse_mod:cse_clean/1.
+user:cse_twin(_).
+user:cse_caller(X) :- ccs_plain3(X), cse_twin(X).
+user:cse_three(a).
+user:cse_three(b).
+user:cse_three(X) :- cse_twin(X).
+user:cse_clean(a).
+:- assertz(cse_mod:( cse_twin(X) :- write(X) )),
+   assertz(cse_mod:( cse_caller(X) :- ccs_plain3(X), cse_twin(X) )),
+   assertz(cse_mod:( cse_three(a) :- write(a) )), assertz(cse_mod:cse_three(b)), assertz(cse_mod:cse_three(c)),
+   forall(member(X, [a, b, c]), assertz(cse_mod:cse_clean(X))).
 
+% Goals that are only known at run time.
 :- dynamic user:ccs_goal/2, user:ccs_meta1/1, user:ccs_meta2/1, user:ccs_meta3/1, user:ccs_meta4/1.
 user:ccs_goal(Y, ccs_plain3(Y)).
 user:ccs_meta1(Y) :- ccs_goal(Y, G), call(G), !.
@@ -125,8 +148,9 @@ user:ccs_meta2(Y) :- ccs_goal(Y, G), catch(G, _, true), !.
 user:ccs_meta3(Y) :- ccs_goal(Y, G), _^G, !.
 user:ccs_meta4(Y) :- ccs_goal(Y, G), G, !.
 
-wam(PI, Opts, Text) :-
-    compile_predicate_to_wam(user:PI, Opts, Text0),
+wam(PI0, Opts, Text) :-
+    ( PI0 = _:_ -> PI = PI0 ; PI = user:PI0 ),
+    compile_predicate_to_wam(PI, Opts, Text0),
     format(string(Text), "~w", [Text0]).
 
 scoped(PI, Opts, Text) :-
@@ -137,15 +161,17 @@ count(Text, Sub, N) :-
     findall(x, sub_string(Text, _, _, _, Sub), Xs),
     length(Xs, N).
 
-forks(PI, Opts, N) :-
-    wam(PI, Opts, Text),
+forks(PI0, Opts, N) :-
+    wam(PI0, Opts, Text),
+    strip_module(PI0, _, PI),
     once(lower_predicate_to_elixir(PI, Text, [module_name('M') | Opts], Code)),
     assertion(count(Code, "in_forkable_aggregate_frame?", N)).
 
 % What the lowered code notes before each call, in the order of the calls. The
 % body of a clause that has a label of its own is in the code twice.
-cuts_ahead(PI, Opts, Notes) :-
-    wam(PI, Opts, Text),
+cuts_ahead(PI0, Opts, Notes) :-
+    wam(PI0, Opts, Text),
+    strip_module(PI0, _, PI),
     once(lower_predicate_to_elixir(PI, Text, [module_name('M'), intra_query_parallel(false) | Opts], Code)),
     Call = "note_order_ahead(state, ",
     findall(Note,
@@ -261,45 +287,39 @@ test(effect_ahead_of_a_call,
      [forall(( member(PI-Notes, [ cse_seq/2-[yes, no], cse_tail/1-[yes], cse_else/2-[no],
                                   cse_either/1-[no], cse_before/1-[no, no], cse_inner/2-[yes, yes],
                                   cse_outer/1-[no], cse_not/1-[yes], cse_unknown/2-[yes, no, no],
-                                  cse_elsewhere/1-[yes, yes], cse_pure/2-[], cse_declared/1-[] ]),
+                                  cse_elsewhere/1-[yes, yes], cse_pure/2-[], cse_declared/1-[yes], cse_settled/2-[] ]),
                member(Opts, [[], [ite_use_y_level(true)]]) ))]) :-
     cuts_ahead(PI, Opts, Got),
     assertion(Got == Notes).
 
-% Every builtin of the WAM targets is in one of two lists: it may do something
-% that another goal can see, or it is one of these. A new one has to go to
-% impure_builtins/2 in purity_certificate.pl or here.
-effect_free([ (!)/0, true/0, fail/0, (=)/2, (=..)/2, (=@=)/2, (\=@=)/2, (@<)/2, (@=<)/2, (@>)/2, (@>=)/2,
-    (is)/2, compare/3, plus/3, functor/3, arg/3, copy_term/2, term_variables/2, unifiable/3,
-    numbervars/3, ground/1, atomic/1, is_list/1, must_be/2, predicate_property/2, between/3,
-    % lists
-    append/3, delete/3, intersection/3, keysort/2, last/2, length/2, list_to_set/2, max_list/2,
-    member/2, memberchk/2, min_list/2, msort/2, nth0/3, nth1/3, numlist/3, pairs_keys/2,
-    pairs_keys_values/3, pairs_values/2, reverse/2, select/3, sort/2, sort/4, subtract/3,
-    sum_list/2, sumlist/2, union/3,
-    % text
-    atom_chars/2, atom_codes/2, atom_concat/3, atom_contains/2, atom_ends_with/2, atom_length/2,
-    atom_number/2, atom_split/3, atom_starts_with/2, atom_string/2, atom_to_term/3,
-    atomic_list_concat/2, atomic_list_concat/3, char_code/2, char_type/2, code_type/2,
-    downcase_atom/2, number_chars/2, number_codes/2, split_string/4, string_chars/2,
-    string_code/3, string_codes/2, string_concat/3, string_length/2, string_to_atom/2,
-    sub_atom/5, term_to_atom/2, upcase_atom/2,
-    % only read: a global variable, the clock, files, the process, the machine
-    b_getval/2, nb_getval/2, cpu_time/1, date_time_stamp/2, format_time/3, get_time/1,
-    monotonic_time/1, stamp_date_time/3, access/2, directory_files/2, exists_directory/1,
-    exists_file/1, file_base_name/2, file_directory_name/2, file_name_extension/3,
-    is_absolute_file_name/1, path_join/3, read_file_to_atom/2, read_link/2, realpath/2,
-    same_file/2, size_file/2, time_file/2, errno/1, strerror/2, getegid/1, getenv/2, geteuid/1,
-    getgid/1, gethostname/1, getlogin/1, getpgrp/1, getpid/1, getppid/1, getpriority/1,
-    getrlimit/2, getuid/1, process_max_rss/1, process_system_time/1, process_user_time/1,
-    uname_machine/1, uname_sysname/1 ]).
+% Every builtin of the WAM targets is in one of the lists of
+% purity_certificate.pl: it may do something that another goal can see, or it is
+% free of effects. A new one has to be put into one of them.
 test(every_builtin_is_classified) :-
-    effect_free(Free),
     findall(F/A, ( clause(wam_target:is_builtin_pred(F, A), true),
-                   \+ may_have_effect(F/A), \+ memberchk(F/A, Free) ), New),
-    assertion(New == []),
-    findall(PI, ( member(PI, Free), may_have_effect(PI) ), Both),
-    assertion(Both == []).
+                   name_effects(F/A, Effects), memberchk(unknown(not_known(_)), Effects) ), New),
+    assertion(New == []).
+
+% The code that is lowered decides, not a predicate of the same name in user
+% that is pure: the emitter gets a name without a module.
+test(effect_ahead_in_another_module, [forall(member(Opts, [[], [ite_use_y_level(true)]]))]) :-
+    once(( analyze_predicate_purity(cse_caller/1, purity_cert(pure, _, _, _)) )),
+    cuts_ahead(cse_mod:cse_caller/1, Opts, Got),
+    assertion(Got == [yes]).
+test(tier2_refuses_effects_of_another_module, [forall(member(Opts, [[], [ite_use_y_level(true)]]))]) :-
+    once(( analyze_predicate_purity(cse_three/1, purity_cert(pure, _, _, _)) )),
+    forks(cse_mod:cse_three/1, Opts, 0),
+    forks(cse_mod:cse_clean/1, Opts, 1).
+% Also when no predicate of that name is left to look at.
+test(tier2_refuses_effects_in_the_code) :-
+    wam(cse_mod:cse_three/1, [ite_use_y_level(true)], Text0),
+    atomic_list_concat(Parts, cse_three, Text0), atomic_list_concat(Parts, cse_gone, Text),
+    once(lower_predicate_to_elixir(cse_gone/1, Text, [module_name('M'), ite_use_y_level(true)], Code)),
+    assertion(count(Code, "in_forkable_aggregate_frame?", 0)).
+% A declaration does not hide an effect. It does settle a call/1.
+test(declaration_does_not_override_an_effect) :-
+    forks(cse_loud/1, [ite_use_y_level(true)], 0),
+    forks(cse_quiet/2, [ite_use_y_level(true)], 1).
 
 % --- the choice point each Elixir commit names --------------------------
 

@@ -23,6 +23,7 @@
 :- use_module('../../src/unifyweaver/core/advanced/purity_analysis',
               [is_pure_goal/1, is_pure_body/1, is_associative_op/1]).
 :- use_module('../../src/unifyweaver/core/recursive_kernel_detection').
+:- use_module('../../src/unifyweaver/core/dynamic_source_compiler', []).
 
 :- begin_tests(purity_certificate).
 
@@ -126,9 +127,14 @@ user:pe_even(N) :- N > 0, M is N - 1, user:pe_odd(M).
 user:pe_odd(N) :- N > 0, M is N - 1, ( user:pe_even(M) -> true ; nl, fail ).
 user:pe_run(G) :- call(G).
 user:pe_trusted(X) :- write(X).
+user:pe_settled(G) :- call(G).
+user:pe_settled(G) :- pe_nowhere(G).
 :- dynamic user:pe_loaded_later/1.
 :- dynamic clause_body_analysis:order_independent/1.
 clause_body_analysis:order_independent(user:pe_trusted/1).
+clause_body_analysis:order_independent(user:pe_settled/1).
+:- dynamic clause_body_analysis:parallel_safe/1.
+clause_body_analysis:parallel_safe(pe_safe/1).
 % In a module that has its own predicate of a name that user has too.
 :- dynamic pe_other:helper/1, pe_other:inner/1, pe_other:calm/1.
 :- assertz(pe_other:( helper(X) :- inner(X) )),
@@ -182,9 +188,31 @@ goal_verdict(maplist([X]>>pe_down(X), [1]), pure).
 goal_verdict(setof(X, Y^member(X-Y, []), _), pure).
 goal_verdict(format(atom(_), "a", []), pure).
 goal_verdict(pe_other:calm(2), pure).
-goal_verdict(pe_loaded_later(_), pure).
-goal_verdict(pe_nowhere(_), pure).
-goal_verdict(pe_trusted(1), pure).
+% What has no clauses here, or is in no list, is unknown.
+goal_verdict(pe_nowhere(_), unknown).
+goal_verdict(pe_loaded_later(_), unknown).
+goal_verdict(\+ pe_loaded_later(_), unknown).
+goal_verdict(prolog_load_context(_, _), unknown).
+goal_verdict(throw(ball), unknown).
+goal_verdict(( nl ; throw(ball) ), [io_ops]).
+% A declaration settles that, but not an effect that the clauses show.
+goal_verdict(( true, pe_safe(_) ), pure).
+goal_verdict(( true, pe_settled(_) ), pure).
+goal_verdict(( pe_settled(_), pe_nowhere(_) ), unknown).
+goal_verdict(( true, pe_trusted(1) ), [io_ops]).
+% Reads of something that changes.
+goal_verdict(nb_getval(pe_key, _), [volatile_reads]).
+goal_verdict(findall(T, get_time(T), _), [volatile_reads]).
+goal_verdict(exists_file(a), [volatile_reads]).
+goal_verdict(( _ is 1 + random(6) ), [volatile_reads]).
+goal_verdict(( _ is cputime ), [volatile_reads]).
+goal_verdict(( _ is 1 + max(2, 3) ), pure).
+% format/3 to a term: a directive can call a goal.
+goal_verdict(format(atom(_), '~@', [nb_setval(purity_format_probe, seen)]), unknown).
+goal_verdict(format(atom(_), "~w ~t~20|~@", [a, nl]), unknown).
+goal_verdict(format(atom(_), '~p', [a]), unknown).
+goal_verdict(format(atom(_), _, [a]), unknown).
+goal_verdict(format(atom(_), "~~@ ~`@t~a~*c ~2d~n", [a, 3, 0'x, 7]), pure).
 
 test(what_a_goal_runs, [forall(goal_verdict(Goal, Want))]) :-
     once(verdict(Goal, Got)),
@@ -194,14 +222,21 @@ test(what_a_clause_runs, [forall(goal_verdict(Goal, Want))]) :-
     once(analyze_clause_purity(p-( true, Goal ), purity_cert(V, _, _, _))),
     ( V = impure(Got) -> true ; Got = V ),
     assertion(Got == Want).
+% A registered data source has no clauses, but it is known.
+test(registered_source,
+     [setup(assertz(dynamic_source_compiler:dynamic_source_def(pe_loaded_later/1, test, []))),
+      cleanup(retractall(dynamic_source_compiler:dynamic_source_def(pe_loaded_later/1, _, _)))]) :-
+    once(verdict(( pe_loaded_later(X), \+ pe_down(X) ), pure)).
 test(helpers_of_a_predicate_in_its_module) :-
     analyze_predicate_purity(pe_other:helper/1, purity_cert(impure([database_mods]), _, _, _)),
     analyze_predicate_purity(pe_other:calm/1, purity_cert(pure, _, _, _)).
 test(may_have_effect, [forall(member(PI, [write/1, nl/0, (\+)/1, call/1, catch/3, findall/3, pe_say/1,
-                                          pe_other:helper/1, pe_run/1, format/3]))]) :-
+                                          pe_run/1, format/3, throw/1, pe_nowhere/1, pe_trusted/1,
+                                          % a name alone: pe_other has one that calls assertz/1
+                                          helper/1, inner/1]))]) :-
     once(may_have_effect(PI)).
-test(has_no_effect, [forall(member(PI, [(is)/2, (!)/0, append/3, pe_down/1, pe_other:calm/1,
-                                        pe_nowhere/1]))]) :-
+test(has_no_effect, [forall(member(PI, [(is)/2, is_iso/2, '>_lax'/2, (!)/0, append/3, pe_down/1,
+                                        calm/1, pe_settled/1]))]) :-
     \+ may_have_effect(PI).
 
 % ----------------------------------------------------------------------------
@@ -431,15 +466,15 @@ test(advanced_is_associative_op_local) :-
 % ----------------------------------------------------------------------------
 
 test(whitelist_narrower_than_blacklist) :-
-    % A predicate that's pure by blacklist (not impure) but NOT in
-    % whitelist shows the distinction. user-defined functors fall
-    % into this gap: blacklist can't see them as impure, so they
-    % pass. Whitelist can't see them as pure, so they fail.
-    Goal = my_random_userdef(_),
+    % A goal that is pure for the blacklist producer but NOT in the
+    % whitelist shows the distinction: a builtin that the whitelist
+    % does not need, or a predicate whose clauses are all pure.
+    member(Goal, [atom_length(abc, _), pe_down(3)]),
     assertion(\+ is_whitelist_pure_goal(Goal)),
     % Blacklist-layer producer still says pure:
     purity_certificate:blacklist_analyzer(Goal, goal, BlCert),
-    BlCert = purity_cert(pure, analyzed(blacklist), _, _).
+    BlCert = purity_cert(pure, analyzed(blacklist), _, _),
+    Goal = pe_down(3), !.
 
 % ----------------------------------------------------------------------------
 % P3: kernel registry producer
