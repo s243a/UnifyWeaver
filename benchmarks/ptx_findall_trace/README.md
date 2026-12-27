@@ -457,7 +457,7 @@ comment 8088769879; `results/folds.jsonl`, `results/FOLDS_TABLES.md`):
   4.8 on powerlaw, 0.61 against 0.19 on dense and 0.64 against 0.90 on
   matched;
 - at the default level `sum` takes 30.4 ms on powerlaw, 6.3 times its level-1
-  time. Measured once, cause not known;
+  time, which is the large-batch slowdown below;
 - `nearest` and `pairs` are there for scale: they compute other things.
 
 To repeat it, with `T`, `O` and `H` as above:
@@ -495,7 +495,7 @@ comment 8089047067; `results/items.jsonl`, `results/ITEMS_TABLES.md`):
   against 4.7 from the facts on powerlaw, 0.31 against 0.19 on dense and 0.48
   against 0.89 on matched;
 - at the default level `scan` takes 28.7 ms on powerlaw, 6.1 times its level-1
-  time, as `sum` does above. Cause not known;
+  time, as `sum` does above and for the same reason;
 - `first` is there for scale. A row's wires are all computed, so stopping at
   the first item saves no work in a kernel; it is there for its meaning.
 
@@ -576,10 +576,9 @@ All tables: [SPLIT_TABLES.md](results/SPLIT_TABLES.md),
   level 1 keeps 7.6 on each SM, `last` 7.9, and only the count slows down.
   Occupancy, scheduling and address translation may still play a part.
 - **Open:** why `last` and `select` keep the same traffic at every batch size.
-  They use all 255 registers and local memory, but the filtered count and sum
-  of #4627 and #4623 show the same sixfold gap between two JIT levels of one
-  PTX, and neither level spills in an offline compile. A second run on those
-  two is planned.
+  They use all 255 registers and local memory, but the sum and the filtered
+  count differ as much between two JIT levels, and there neither level uses
+  local memory (next section).
 - **The miss counter** exceeds the read requests here, so no hit rate can be
   worked out from the two.
 - **Sorting** the keys makes the count 68 times faster in the kernel, but the
@@ -595,3 +594,93 @@ python3 $T report $O/split.jsonl
 python3 $T counters --out-dir $O/counters    # Nsight Compute, a separate run
 python3 $T report-counters $O/counters
 ```
+
+### Second run: the sum and the filtered count at two JIT levels
+
+`sum` (`--folds`) and `scan` (`--items`) looked slow in one large batch only at
+the driver's default JIT level: 30.4 and 28.7 ms on `powerlaw` against 4.8 and
+4.7 at level 1, from the same PTX, while the plain count takes 12 ms at both.
+The same script times them, with the made-up distances kept when the nodes are
+renumbered, so only the JIT level, the launches and the layout change. A row
+reads 350 columns here, so 750 keys take as much of the L2 cache (1.05 MB) as
+1,500 do for the count, and 1,500 keys (2.1 MB) no longer fit. The job checks
+first that `compact:N` and `spread:N` expect the same rows ([dot]).
+
+**GPU run (affa9bc, same card and driver, Dec 26):** 0 wrong rows in 18
+processes. Median device ms over three processes, default level / level 1:
+
+| condition | `sum` | ratio | `scan` | ratio |
+|---|---:|---:|---:|---:|
+| one:16384 | 0.334 / 0.345 | 0.97 | 0.313 / 0.321 | 0.97 |
+| one:65536 | 4.729 / 1.259 | 3.76 | 1.858 / 1.242 | 1.50 |
+| one:262144 | 30.868 / 4.838 | 6.38 | 26.502 / 4.770 | 5.56 |
+| split:16384 | 5.264 / 5.206 | 1.01 | 5.066 / 5.295 | 0.96 |
+| compact:750 | 3.720 / 3.061 | 1.22 | 3.100 / 2.547 | 1.22 |
+| spread:750 | 33.935 / 5.054 | 6.71 | 26.746 / 4.954 | 5.40 |
+| compact:1500 | 5.770 / 4.478 | 1.29 | 4.978 / 4.872 | 1.02 |
+| spread:1500 | 33.531 / 4.874 | 6.88 | 27.517 / 27.730 | 0.99 |
+
+A median hides something at level 1. There the same launch of the same kernel
+over the same table takes about 5 ms or about 28 ms, intermittently under the
+same nominal conditions, and few are in between. Share of timed sequences that
+took more than twice the fastest of either level. Each figure pools 60 of the
+prepared kernel and 60 of the op; a sequence is one launch, or all 16 for
+`split:16384`:
+
+| condition | `sum` | `sum`, level 1 | `scan` | `scan`, level 1 |
+|---|---:|---:|---:|---:|
+| one:262144 | 100% | 0% | 100% | 5% |
+| split:16384 | 0% | 0% | 0% | 0% |
+| compact:750 | 2% | 0% | 0% | 0% |
+| spread:750 | 100% | 31% | 100% | 42% |
+| compact:1500 | 0% | 0% | 0% | 0% |
+| spread:1500 | 100% | 4% | 100% | 64% |
+
+The prepared kernel alone gives 25 of 60 and 41 of 60 for `scan` at level 1
+with `spread:750` and `spread:1500`, and each of the three processes has both
+speeds.
+
+All tables: [JIT_TABLES.md](results/JIT_TABLES.md),
+[JIT_COUNTERS.md](results/JIT_COUNTERS.md).
+
+**Reading,** by the rule set before the run ([dot]): a ratio between 2/3 and
+1.5 in `split:16384` and `compact:750`, with the default level's own time there
+at most half of its time in `one:262144` and `spread:750`, and a ratio of 3 or
+more in `spread:750`.
+
+- **Layout and JIT level interact:** both kernels meet the rule. In these
+  tests, splitting the batch removed the large slowdown at both levels, and so
+  did putting the cells together **[dot]**.
+- **The counters agree.** In one large launch `sum` reads 17,778 bytes a row
+  from GPU memory at the default level and 3,491 at level 1; with 750 keys
+  together 289 and 127.
+- **Level 1 is not immune** (seen after the run, not asked in advance). It is
+  intermittently as slow as the default level. Its counted large `scan` launch
+  was a slow one: 20.2 ms and 12,339 bytes a row. What sets the speed of a
+  launch, and whether launches are independent, isn't established **[dot]**.
+- **A hypothesis, not measured:** two speeds for one launch look like a
+  feedback. Rows that drift apart miss the cache more, and the misses make them
+  drift further. The compile would then decide how easily a launch tips over.
+  The counters come from a separate, profiled run, and 1.05 and 2.1 MB are
+  nominal footprints, not what was measured to be in the L2 cache **[dot]**.
+- **Open:** the mechanism, and what in the default level's code makes the
+  slowdown so easy to hit. The reports
+  that hold the driver's code were kept but not read, because the rule asks
+  for that only when splitting doesn't help.
+- **For users:** split a large batch over a wide table, as above: launches of
+  16,384 rows showed no large slowdown here. Level 1 usually helps the original
+  layout, but it is not a reliable remedy across the layouts tested **[dot]**.
+  It is one table on one card, so nothing is chosen automatically.
+
+```bash
+T=benchmarks/ptx_findall_trace/batch_split.py; O=~/.cache/ptx_findall_trace
+A="--kernels count,count@1,sum,sum@1,scan,scan@1 --keys 750,1500"
+python3 $T run $A --sweep 16384,32768,65536,131072,262144 --split 16384 --out $O/jit.jsonl
+python3 $T report $O/jit.jsonl
+python3 $T counters $A --out-dir $O/jit_counters     # Nsight Compute, a separate run
+python3 $T report-counters $O/jit_counters
+```
+
+The counters stage runs single launches only, so there are no counters for
+`split`. It leaves Nsight's reports (`*.ncu-rep`) next to the logs. They name
+the machine, so they are not committed.

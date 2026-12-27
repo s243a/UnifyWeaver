@@ -527,6 +527,8 @@ jobs:
           # Wikipedia category neighbours: lists of pairs on real links, on
           # small graphs here (examples/ptx_category_neighbours).
           python3 -m unittest tests/test_ptx_category_neighbours.py -v
+          # The same with the parent of fewest descendants: counts, selector, cycle cuts.
+          python3 -m unittest tests/test_ptx_category_descendants.py -v
           # The method policy's chain (§4): row kernel, then SWI.
           python3 -m unittest tests/test_ptx_method_policy.py -v
           # A group's shared prior launches (§12), and its GPU check on CPU tensors.
@@ -536,6 +538,7 @@ jobs:
           # its GPU check on the simulator.
           python3 -m unittest tests/test_grammar_chart.py -v
           python3 examples/ptx_rows/gpu_check_grammar.py --cpu
+          python3 examples/ptx_rows/grammar_cpu_vs_gpu.py --cpu --every 20 --batches 1 1000
           # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
           python3 -m unittest tests/test_ptx_tree_distance_methods.py -v
           # Observed word sense embedding: midpoint geometry, corpus design and a

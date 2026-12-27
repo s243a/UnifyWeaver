@@ -35,6 +35,8 @@
     clause_rule/4,              % clause_rule(?NT, ?Clause, ?Head, ?Items)
     child_refs/4,               % child_refs(+Mode, +NT, +Clause, -Refs)
     child_offsets/4,            % child_offsets(+NT, +Clause, -Offsets, -Width)
+    part_width/2,               % part_width(+Part, -Width)
+    parts/2,                    % parts(+Items, -Parts)
     keys_of/2,                  % keys_of(+Ref, -Keys)
     key_values/4,               % key_values(+Mode, +Ref, +Universe, -Sets)
     cases/5,                    % cases(+Mode, +NT, +Clauses, +Wanted, -Cases)
@@ -58,7 +60,8 @@
     prod/4,
     shown/3,            % (NT, ArgNumber, yes|no): does the root's tree show it?
     values_memo/3,
-    width_memo/2.
+    width_memo/2,
+    offsets_memo/4.
 
 refuse(What) :-
     throw(error(domain_error(chart_grammar, What), _)).
@@ -66,7 +69,7 @@ refuse(What) :-
 clear_productions :-
     maplist(retractall, [rules_module(_), clause_rule(_, _, _, _), shape(_, _), demand(_, _, _),
                          answer(_, _), prod(_, _, _, _), shown(_, _, _),
-                         values_memo(_, _, _), width_memo(_, _)]).
+                         values_memo(_, _, _), width_memo(_, _), offsets_memo(_, _, _, _)]).
 
 %% load_productions(+Module, +Shapes, +Root) is det.
 %  Module:grammar_rule/1 gives the (Head --> Body) terms, and tests such as
@@ -447,6 +450,14 @@ shown_flags([A | As], Vs, [Flag | Flags]) :-
 %  entry per part of the body: `hidden`, or where the part's numbers start.
 %  Places are numbered in the order in which the tree lists them.
 child_offsets(X, C, Offsets, Width) :-
+    (   offsets_memo(X, C, Offsets0, Width0) -> true
+    ;   find_child_offsets(X, C, Offsets0, Width0),
+        assertz(offsets_memo(X, C, Offsets0, Width0))
+    ),
+    Offsets = Offsets0,
+    Width = Width0.
+
+find_child_offsets(X, C, Offsets, Width) :-
     clause_rule(X, C, Head, Items),
     parts(Items, Parts),
     shown_vars(X, Head, Vs),

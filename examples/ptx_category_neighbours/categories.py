@@ -77,6 +77,9 @@ class Graph:
 narrow(W) :- W =< {cap}.
 """ + (HERE / "neighbours.pl").read_text(encoding="utf-8")
 
+    def reference(self, cap: int) -> "Reference":
+        return Reference(self, cap)
+
 
 def load(name: str) -> Graph:
     """A slice by its folder name, e.g. ``wide_enwiki``."""
@@ -152,6 +155,10 @@ class Reference:
 
     def __init__(self, g: Graph, cap: int) -> None:
         self.g, self.cap = g, cap
+
+    def edges(self) -> list:
+        """Tests for further rows that a check should pick."""
+        return []
 
     def closest(self, x: int, least: int = 1):
         """(parent, its size), the first link winning a tie, or None."""
