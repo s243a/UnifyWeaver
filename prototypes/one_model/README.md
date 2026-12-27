@@ -59,7 +59,24 @@ So one pass of BERT is nearly as good. A paragraph of three sentences takes abou
 
 ## Speed and memory (`time_reader.py`)
 
-A timing experiment on made-up texts: 64 paragraphs (256 sentences, 5,264 words, `timing_texts.json`). It says nothing about accuracy and isn't a general speedup. **The GPU run is still to do.**
+A timing experiment on made-up texts: 64 paragraphs (256 sentences, 5,264 words, `timing_texts.json`). It says nothing about accuracy and isn't a general speedup.
+
+One run on John's GTX 1660 SUPER (6 GB) and i7-10700KF, 4 CPU threads, at commit `84161e5c9` (`run/gpu_timing.json`). Seconds for all 64 paragraphs, median of 3 trials on the CPU and 7 on the GPU:
+
+| | 1 at a time | 8 | 32 |
+|---|---:|---:|---:|
+| CPU | 4.89 | 3.94 | 4.54 |
+| GPU | 1.17 | 1.01 | 1.00 |
+| GPU, half precision | 3.92 | 2.89 | 2.83 |
+
+- **Every trial read the same** as the CPU, one paragraph at a time, half precision included.
+- **At 8 paragraphs at a time the GPU was 3.9 times as fast** as this CPU: about 250 sentences a second.
+- **Where that 1.01 s goes:** BERT 0.54, word pieces to words 0.19, Prolog 0.17 (17%), everything else 0.11. If Prolog took no time, reading would be about 1.2 times as fast. Prolog runs as four processes side by side, and just starting and stopping one takes about 0.07 s, so part of its share isn't the rules at all.
+- **Half precision was 2.9 times slower** on this card, all of it in BERT. The cause wasn't looked for. It does use less memory.
+- **Memory for reading** 8 at a time: 516 MiB in use at the peak, 288 at half precision.
+- **Training steps:** all sizes fit. With AdamW on all of BERT, 8 paragraphs take 0.27 s and 2.2 GiB at the peak; 32 take 1.16 s and 3.9 GiB, with 229 MiB left free on the card, so 32 is near the limit. The text of 425 words takes 0.41 s and 2.4 GiB. The loss is made up and Prolog isn't in these steps.
+
+What it measures:
 
 - **Reading,** 1, 8 and 32 paragraphs at a time, on the CPU, the GPU and the GPU at half precision. Each step is timed apart, waiting for the GPU after each, and the whole call is timed again with one wait at the end. Every trial's actions and pronouns are compared with the CPU's, one paragraph at a time. A difference at half precision is a result to report. At full precision a number that isn't finite stops the run.
 - **Training steps,** 1 to 32 paragraphs and one text of 425 words, with a made-up loss: once forward and backward only, and once in training mode with an AdamW step on all of BERT, which needs more memory. The rate is 0, so BERT doesn't change.
@@ -68,7 +85,7 @@ A timing experiment on made-up texts: 64 paragraphs (256 sentences, 5,264 words,
 - **Left out:** cutting the text into words and looking up their uses. They are prepared in the file, so the machine needs neither spaCy nor WordNet.
 - The made-up sentences are a little easier for Prolog than Wikipedia's: 0.7 ms each against 0.9 ms.
 
-On a cloud CPU with 4 threads, 8 paragraphs at a time take about 3.4 s in BERT and 0.17 s in Prolog. For three short sentences Prolog is about half, because one word through it already takes 0.06 s.
+For three short sentences Prolog is about half, because one word through it already takes 0.06 s.
 
 ## Training through the rules (`rules_train.py`, `rule_loss.py`)
 

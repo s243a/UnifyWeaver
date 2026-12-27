@@ -1,0 +1,647 @@
+{
+ "note": "what time_reader.py printed on John's PC, 2026-12-27 05:54 to 06:01 UTC; the full file with every trial has sha256 3dfb6709cb1873575dcc7f54f6b2b04888cff0d402c14cde062cc7e3f09cfa18 and is not in this repository",
+ "what": "a timing experiment on made-up texts: no accuracy, and no general speedup",
+ "commit": "84161e5c9845ac829b163992a8c480cb7b0bbda0",
+ "changed files": "",
+ "texts": "994d92d3879e5a2db061613e5400ce24b540e77da58c8105e44a5b68a6c15115",
+ "python": "3.10.12",
+ "torch": "2.13.0+cu130",
+ "transformers": "5.14.1",
+ "tokenizers": "0.22.2",
+ "swipl": "SWI-Prolog version 9.2.9 for x86_64-linux",
+ "CPU": "Intel(R) Core(TM) i7-10700KF CPU @ 3.80GHz",
+ "cores": 8,
+ "threads": 4,
+ "allocator settings": {},
+ "GPU": "NVIDIA GeForce GTX 1660 SUPER",
+ "driver": "591.74",
+ "at the start, MiB": {
+  "allocated": 0,
+  "reserved": 0,
+  "driver free": 5132,
+  "driver total": 6143
+ },
+ "seed for dropout": 0,
+ "reference": "the CPU at full precision, one paragraph at a time, first trial",
+ "reading": [
+  {
+   "device": "CPU",
+   "texts together": 1,
+   "status": "ran",
+   "same readings as the reference": true,
+   "whole, median": 4.885230067069642,
+   "steps, median": {
+    "word pieces and padding": 0.03378462325781584,
+    "BERT, with the copy in": 4.5960434838198125,
+    "pieces to words, with the copy back": 0.2426869337214157,
+    "word-use layer": 0.011296708951704204,
+    "each word's uses": 0.0228353189304471,
+    "Prolog": 0.19456937198992819,
+    "votes": 0.06731382198631763
+   }
+  },
+  {
+   "device": "CPU",
+   "texts together": 8,
+   "status": "ran",
+   "same readings as the reference": true,
+   "whole, median": 3.935787365073338,
+   "steps, median": {
+    "word pieces and padding": 0.013508992153219879,
+    "BERT, with the copy in": 3.4923020319547504,
+    "pieces to words, with the copy back": 0.22317491297144443,
+    "word-use layer": 0.005892329849302769,
+    "each word's uses": 0.02184446807950735,
+    "Prolog": 0.2528665189165622,
+    "votes": 0.06834548595361412
+   }
+  },
+  {
+   "device": "CPU",
+   "texts together": 32,
+   "status": "ran",
+   "same readings as the reference": true,
+   "whole, median": 4.5408837830182165,
+   "steps, median": {
+    "word pieces and padding": 0.01273342000786215,
+    "BERT, with the copy in": 3.9277100070612505,
+    "pieces to words, with the copy back": 0.23416134505532682,
+    "word-use layer": 0.005929714068770409,
+    "each word's uses": 0.02235661493614316,
+    "Prolog": 0.1825612869579345,
+    "votes": 0.066930728033185
+   }
+  },
+  {
+   "device": "GPU",
+   "texts together": 1,
+   "status": "ran",
+   "same readings as the reference": true,
+   "whole, median": 1.16900348092895,
+   "steps, median": {
+    "word pieces and padding": 0.025220179813914,
+    "BERT, with the copy in": 0.7600630823289976,
+    "pieces to words, with the copy back": 0.21100700390525162,
+    "word-use layer": 0.01744816650170833,
+    "each word's uses": 0.022173753939568996,
+    "Prolog": 0.22543052805121988,
+    "votes": 0.06702963309362531
+   },
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 424,
+     "reserved": 472,
+     "driver free": 4642,
+     "driver total": 6143
+    },
+    "peak allocated": 447,
+    "peak reserved": 502,
+    "after": {
+     "allocated": 424,
+     "reserved": 502,
+     "driver free": 4612,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "device": "GPU",
+   "texts together": 8,
+   "status": "ran",
+   "same readings as the reference": true,
+   "whole, median": 1.0084920519730076,
+   "steps, median": {
+    "word pieces and padding": 0.014104623231105506,
+    "BERT, with the copy in": 0.5369698208523914,
+    "pieces to words, with the copy back": 0.19222998595796525,
+    "word-use layer": 0.006495121167972684,
+    "each word's uses": 0.022161004948429763,
+    "Prolog": 0.1733319569611922,
+    "votes": 0.06663267000112683
+   },
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 424,
+     "reserved": 472,
+     "driver free": 4642,
+     "driver total": 6143
+    },
+    "peak allocated": 516,
+    "peak reserved": 572,
+    "after": {
+     "allocated": 424,
+     "reserved": 572,
+     "driver free": 4542,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "device": "GPU",
+   "texts together": 32,
+   "status": "ran",
+   "same readings as the reference": true,
+   "whole, median": 1.000543451984413,
+   "steps, median": {
+    "word pieces and padding": 0.01177939586341381,
+    "BERT, with the copy in": 0.5092067579971626,
+    "pieces to words, with the copy back": 0.1860964560182765,
+    "word-use layer": 0.004884846042841673,
+    "each word's uses": 0.022970715072005987,
+    "Prolog": 0.18574406392872334,
+    "votes": 0.06803353503346443
+   },
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 424,
+     "reserved": 472,
+     "driver free": 4642,
+     "driver total": 6143
+    },
+    "peak allocated": 790,
+    "peak reserved": 928,
+    "after": {
+     "allocated": 424,
+     "reserved": 928,
+     "driver free": 4186,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "device": "GPU, half precision",
+   "texts together": 1,
+   "status": "ran",
+   "same readings as the reference": true,
+   "whole, median": 3.9176110239932314,
+   "steps, median": {
+    "word pieces and padding": 0.024741168366745114,
+    "BERT, with the copy in": 3.483023982960731,
+    "pieces to words, with the copy back": 0.23581807897426188,
+    "word-use layer": 0.018708232790231705,
+    "each word's uses": 0.022517197066918015,
+    "Prolog": 0.17731793294660747,
+    "votes": 0.06904067599680275
+   },
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 229,
+     "reserved": 244,
+     "driver free": 4860,
+     "driver total": 6143
+    },
+    "peak allocated": 248,
+    "peak reserved": 270,
+    "after": {
+     "allocated": 229,
+     "reserved": 270,
+     "driver free": 4834,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "device": "GPU, half precision",
+   "texts together": 8,
+   "status": "ran",
+   "same readings as the reference": true,
+   "whole, median": 2.8900386890163645,
+   "steps, median": {
+    "word pieces and padding": 0.013678119983524084,
+    "BERT, with the copy in": 2.4042055609170347,
+    "pieces to words, with the copy back": 0.19627171591855586,
+    "word-use layer": 0.00648724299389869,
+    "each word's uses": 0.022279748925939202,
+    "Prolog": 0.18728116003330797,
+    "votes": 0.06672331399749964
+   },
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 229,
+     "reserved": 244,
+     "driver free": 4860,
+     "driver total": 6143
+    },
+    "peak allocated": 288,
+    "peak reserved": 304,
+    "after": {
+     "allocated": 229,
+     "reserved": 304,
+     "driver free": 4800,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "device": "GPU, half precision",
+   "texts together": 32,
+   "status": "ran",
+   "same readings as the reference": true,
+   "whole, median": 2.8259772760793567,
+   "steps, median": {
+    "word pieces and padding": 0.011999271926470101,
+    "BERT, with the copy in": 2.3583080190001056,
+    "pieces to words, with the copy back": 0.18830410297960043,
+    "word-use layer": 0.004955257056280971,
+    "each word's uses": 0.021870516939088702,
+    "Prolog": 0.16622196789830923,
+    "votes": 0.06743676704354584
+   },
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 229,
+     "reserved": 244,
+     "driver free": 4860,
+     "driver total": 6143
+    },
+    "peak allocated": 411,
+    "peak reserved": 464,
+    "after": {
+     "allocated": 229,
+     "reserved": 464,
+     "driver free": 4640,
+     "driver total": 6143
+    }
+   }
+  }
+ ],
+ "training": [
+  {
+   "what": "paragraphs: made-up loss, full precision, eval mode, no optimizer",
+   "texts": 1,
+   "longest and pieces": [
+    93,
+    93
+   ],
+   "status": "ran",
+   "seconds": 0.03948932699859142,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 826,
+     "reserved": 914,
+     "driver free": 4192,
+     "driver total": 6143
+    },
+    "peak allocated": 917,
+    "peak reserved": 1032,
+    "after": {
+     "allocated": 826,
+     "reserved": 1032,
+     "driver free": 4074,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "what": "paragraphs: made-up loss, full precision, eval mode, no optimizer",
+   "texts": 2,
+   "longest and pieces": [
+    93,
+    181
+   ],
+   "status": "ran",
+   "seconds": 0.06640899402555078,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 826,
+     "reserved": 914,
+     "driver free": 4192,
+     "driver total": 6143
+    },
+    "peak allocated": 956,
+    "peak reserved": 1140,
+    "after": {
+     "allocated": 826,
+     "reserved": 1140,
+     "driver free": 3966,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "what": "paragraphs: made-up loss, full precision, eval mode, no optimizer",
+   "texts": 4,
+   "longest and pieces": [
+    98,
+    371
+   ],
+   "status": "ran",
+   "seconds": 0.11878521996550262,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 826,
+     "reserved": 914,
+     "driver free": 4192,
+     "driver total": 6143
+    },
+    "peak allocated": 1124,
+    "peak reserved": 1244,
+    "after": {
+     "allocated": 826,
+     "reserved": 1244,
+     "driver free": 3862,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "what": "paragraphs: made-up loss, full precision, eval mode, no optimizer",
+   "texts": 8,
+   "longest and pieces": [
+    98,
+    712
+   ],
+   "status": "ran",
+   "seconds": 0.24484439997468144,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 826,
+     "reserved": 914,
+     "driver free": 4192,
+     "driver total": 6143
+    },
+    "peak allocated": 1362,
+    "peak reserved": 1584,
+    "after": {
+     "allocated": 826,
+     "reserved": 1584,
+     "driver free": 3522,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "what": "paragraphs: made-up loss, full precision, eval mode, no optimizer",
+   "texts": 16,
+   "longest and pieces": [
+    98,
+    1391
+   ],
+   "status": "ran",
+   "seconds": 0.47702896397095174,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 826,
+     "reserved": 914,
+     "driver free": 4192,
+     "driver total": 6143
+    },
+    "peak allocated": 1884,
+    "peak reserved": 2184,
+    "after": {
+     "allocated": 826,
+     "reserved": 2184,
+     "driver free": 2922,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "what": "paragraphs: made-up loss, full precision, eval mode, no optimizer",
+   "texts": 32,
+   "longest and pieces": [
+    98,
+    2782
+   ],
+   "status": "ran",
+   "seconds": 0.9703028469812125,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 826,
+     "reserved": 914,
+     "driver free": 4192,
+     "driver total": 6143
+    },
+    "peak allocated": 2936,
+    "peak reserved": 3294,
+    "after": {
+     "allocated": 826,
+     "reserved": 3294,
+     "driver free": 1812,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "what": "one long text: made-up loss, full precision, eval mode, no optimizer",
+   "texts": 1,
+   "longest and pieces": [
+    448,
+    448
+   ],
+   "status": "ran",
+   "seconds": 0.24427341599948704,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 833,
+     "reserved": 954,
+     "driver free": 4152,
+     "driver total": 6143
+    },
+    "peak allocated": 1536,
+    "peak reserved": 1554,
+    "after": {
+     "allocated": 833,
+     "reserved": 1554,
+     "driver free": 3552,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "what": "paragraphs: made-up loss, full precision, training mode, with an AdamW step on all of BERT",
+   "texts": 1,
+   "longest and pieces": [
+    93,
+    93
+   ],
+   "status": "ran",
+   "seconds": 0.07741320901550353,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 1615,
+     "reserved": 1780,
+     "driver free": 3326,
+     "driver total": 6143
+    },
+    "peak allocated": 2009,
+    "peak reserved": 2232,
+    "after": {
+     "allocated": 1615,
+     "reserved": 2232,
+     "driver free": 2874,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "what": "paragraphs: made-up loss, full precision, training mode, with an AdamW step on all of BERT",
+   "texts": 2,
+   "longest and pieces": [
+    93,
+    181
+   ],
+   "status": "ran",
+   "seconds": 0.09707379597239196,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 1615,
+     "reserved": 1780,
+     "driver free": 3326,
+     "driver total": 6143
+    },
+    "peak allocated": 2009,
+    "peak reserved": 2284,
+    "after": {
+     "allocated": 1615,
+     "reserved": 2284,
+     "driver free": 2822,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "what": "paragraphs: made-up loss, full precision, training mode, with an AdamW step on all of BERT",
+   "texts": 4,
+   "longest and pieces": [
+    98,
+    371
+   ],
+   "status": "ran",
+   "seconds": 0.15000559901818633,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 1615,
+     "reserved": 1780,
+     "driver free": 3326,
+     "driver total": 6143
+    },
+    "peak allocated": 2009,
+    "peak reserved": 2210,
+    "after": {
+     "allocated": 1615,
+     "reserved": 2210,
+     "driver free": 2896,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "what": "paragraphs: made-up loss, full precision, training mode, with an AdamW step on all of BERT",
+   "texts": 8,
+   "longest and pieces": [
+    98,
+    712
+   ],
+   "status": "ran",
+   "seconds": 0.2732850919710472,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 1615,
+     "reserved": 1780,
+     "driver free": 3326,
+     "driver total": 6143
+    },
+    "peak allocated": 2213,
+    "peak reserved": 2502,
+    "after": {
+     "allocated": 1615,
+     "reserved": 2502,
+     "driver free": 2604,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "what": "paragraphs: made-up loss, full precision, training mode, with an AdamW step on all of BERT",
+   "texts": 16,
+   "longest and pieces": [
+    98,
+    1391
+   ],
+   "status": "ran",
+   "seconds": 0.5117201190441847,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 1615,
+     "reserved": 1780,
+     "driver free": 3326,
+     "driver total": 6143
+    },
+    "peak allocated": 2816,
+    "peak reserved": 3130,
+    "after": {
+     "allocated": 1615,
+     "reserved": 3130,
+     "driver free": 1976,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "what": "paragraphs: made-up loss, full precision, training mode, with an AdamW step on all of BERT",
+   "texts": 32,
+   "longest and pieces": [
+    98,
+    2782
+   ],
+   "status": "ran",
+   "seconds": 1.1582306179916486,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 1615,
+     "reserved": 1780,
+     "driver free": 3326,
+     "driver total": 6143
+    },
+    "peak allocated": 3963,
+    "peak reserved": 4412,
+    "after": {
+     "allocated": 1615,
+     "reserved": 4412,
+     "driver free": 229,
+     "driver total": 6143
+    }
+   }
+  },
+  {
+   "what": "one long text: made-up loss, full precision, training mode, with an AdamW step on all of BERT",
+   "texts": 1,
+   "longest and pieces": [
+    448,
+    448
+   ],
+   "status": "ran",
+   "seconds": 0.40504854696337134,
+   "memory from an empty store, MiB": {
+    "before": {
+     "allocated": 1623,
+     "reserved": 1762,
+     "driver free": 3344,
+     "driver total": 6143
+    },
+    "peak allocated": 2496,
+    "peak reserved": 2526,
+    "after": {
+     "allocated": 1623,
+     "reserved": 2526,
+     "driver free": 2580,
+     "driver total": 6143
+    }
+   }
+  }
+ ],
+ "limit for PyTorch, MiB": 4832,
+ "texts read": 64,
+ "words": 5264,
+ "sentences": 256,
+ "one word through Prolog, seconds": [
+  0.07159252604469657,
+  0.07036129501648247,
+  0.0691059089731425,
+  0.0701030771015212,
+  0.06814297498203814,
+  0.0692549180239439,
+  0.06899586005602032
+ ]
+}
