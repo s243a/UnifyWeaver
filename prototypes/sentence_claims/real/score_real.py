@@ -27,8 +27,10 @@ import score_test  # noqa: E402  (the scoring of the made-up pairs)
 
 ARMS = score_test.ARMS
 RULES = ('claims.pl', 'claim_words.pl', 'read.py', 'arms.py', 'parse_roles.py')
-FILES = ('PLAN.md', 'READ.md', 'WRITER.md', 'draw.py', 'drawn.jsonl', 'statements.jsonl', 'answers.tsv',
-         'score_real.py')
+FILES = ('PLAN.md', 'READ.md', 'WRITER.md', 'draw.py', 'drawn.jsonl', 'rejected.tsv',
+         'statements.jsonl', 'answers.tsv', 'score_real.py')
+GUM = '1d999e5a0327ecb83015007774f6a9be23ecbc41'
+READERS = ('reader_a', 'reader_b', 'gemini')
 WANTED = {('ordinary', 'any'): 60} | {
     ('scope', k): 20 for k in ('clause', 'infinitive', 'not', 'if or might')}
 
@@ -48,41 +50,69 @@ def inputs(mnli):
 
 
 def sentences(gum, documents):
+    commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=gum, check=True,
+                            capture_output=True, text=True).stdout.strip()
+    assert commit == GUM, f'GUM is at {commit}, not {GUM}'
     return {meta['sent_id']: meta['text'] for doc in documents
             for path in glob.glob(os.path.join(gum, 'dep', f'{doc}.conllu'))
             for meta, _ in draw.sentences(path)}
 
 
+def lines_of(name):
+    with open(os.path.join(HERE, name), encoding='utf-8') as f:
+        return [line.rstrip('\n') for line in f]
+
+
+def check_draw(rows):
+    """The statements are about the sentences that the draw says, and of the types it says."""
+    drawn = [json.loads(line) for line in lines_of('drawn.jsonl')]
+    rejected = {line.split('\t')[0] for line in lines_of('rejected.tsv')}
+    assert len({d['sent_id'] for d in drawn}) == len(drawn) and all(
+        d['wanted'] == WANTED[d['sample'], d['kind']] for d in drawn)
+    used = {}
+    for (sample, kind), n in WANTED.items():
+        usable = sorted((d for d in drawn if (d['sample'], d['kind']) == (sample, kind)
+                         and d['sent_id'] not in rejected), key=lambda d: d['rank'])
+        used |= {d['sent_id']: d for d in usable[:n]}
+        assert rejected.isdisjoint(d['sent_id'] for d in usable[:n])
+    assert rejected <= {d['sent_id'] for d in drawn} and len(used) == sum(WANTED.values())
+    per_doc = collections.Counter((d['sample'], d['doc']) for d in used.values())
+    assert all(n <= draw.A_DOCUMENT[sample] for (sample, _), n in per_doc.items())
+    types = collections.defaultdict(list)
+    for r in rows:
+        d = used[r['sent_id']]
+        assert all(r[k] == d[k] for k in ('sample', 'kind', 'doc', 'url', 'sentence_sha'))
+        types[r['sent_id']].append(r['type'])
+    assert types.keys() == used.keys() and all(
+        sorted(t) == sorted(['plain', 'denied', used[i]['third']]) for i, t in types.items())
+
+
 def load(gum):
     """Every question, with the three readers' answers and the one that counts."""
-    with open(os.path.join(HERE, 'statements.jsonl'), encoding='utf-8') as f:
-        rows = [json.loads(line) for line in f]
-    with open(os.path.join(HERE, 'answers.tsv'), encoding='utf-8') as f:
-        head, *lines = [line.rstrip('\n').split('\t') for line in f]
-    assert head == ['id', 'reader_a', 'reader_b', 'gemini', 'settled']
+    rows = [json.loads(line) for line in lines_of('statements.jsonl')]
+    head, *lines = [line.split('\t') for line in lines_of('answers.tsv')]
+    assert head == ['id', *READERS, 'john']
     given = {line[0]: dict(zip(head[1:], line[1:], strict=True)) for line in lines}
     assert len(given) == len(lines) and given.keys() == {r['id'] for r in rows}
     assert len({r['id'] for r in rows}) == len(rows) == 420
-    drawn = {(r['sent_id'], r['sample'], r['kind']) for r in rows}
-    assert collections.Counter((s, k) for _, s, k in drawn) == WANTED
-    allowed = set(score_test.ANSWERS)
+    check_draw(rows)
+    allowed = {*score_test.ANSWERS, 'skip'}
     text = sentences(gum, {r['doc'] for r in rows})
     for r in rows:
         r |= given[r['id']] | {'sentence': text[r['sent_id']]}
         assert hashlib.sha256(r['sentence'].encode()).hexdigest()[:16] == r['sentence_sha']
-        if r['statement'] == '=':  # the writer's statement is the sentence itself
+        r['identical'] = r['statement'] == '='  # the statement is the sentence itself
+        if r['identical']:
             r['statement'] = r['sentence']
-        three = [r[k] for k in ('reader_a', 'reader_b', 'gemini')]
-        assert set(three) <= allowed | {'skip'} and r['settled'] in allowed | {'', 'left out', 'skip'}
+        three = [r[k] for k in READERS]
+        assert set(three) <= allowed and r['john'] in allowed | {'', 'left out'}
         r['agreed'] = len(set(three)) == 1
         r['most'] = max(three, key=three.count) if len(set(three)) < 3 else ''
-        if three.count('skip') >= 2:
-            r['gold'] = 'skip'
-        elif r['settled']:
-            r['gold'] = r['settled']
+        if r['agreed'] or r['most'] == 'skip':  # John's answer to an agreed one is only a check
+            r['gold'] = r['most']
         else:
-            assert r['agreed'], f'not settled: {r["id"]}'
-            r['gold'] = three[0]
+            assert r['john'], f'not settled: {r["id"]}'
+            r['gold'] = r['john']
     return rows
 
 
@@ -99,7 +129,8 @@ def answers(rows, mnli):
             'claims': read.ask(nlp, asked),
             'trained model': score_test.first.trained_model(mnli, asked)}
     assert all(len(v) == len(rows) and set(v) <= set(score_test.ANSWERS) for v in said.values())
-    keep = ('id', 'doc', 'sample', 'kind', 'type', 'gold', 'agreed', 'most', 'gemini')
+    keep = ('id', 'doc', 'sample', 'kind', 'type', 'identical', 'gold', 'agreed', 'most', 'gemini',
+            'john')
     return [{k: r[k] for k in keep} | {arm: said[arm][i] for arm in ARMS}
             for i, r in enumerate(rows)]
 
@@ -121,33 +152,69 @@ def wrong(part, arm, gold='gold'):
 
 
 def over_documents(part, value, times=10000):
-    """95% range of value(sums), drawing whole documents. value takes a Counter of sums."""
+    """95% range of value(sums), drawing whole documents, or None if a draw leaves it undefined."""
     by_doc = collections.defaultdict(collections.Counter)
     for r in part:
+        by_doc[r['doc']]['questions'] += 1
         for arm in ('events', 'claims'):
             by_doc[r['doc']].update({
                 (arm, 'right'): r[arm] == r['gold'], (arm, 'firm'): firm([r], arm),
                 (arm, 'found'): found([r], arm)})
-    docs, draw, out = [by_doc[d] for d in sorted(by_doc)], random.Random(0), []
-    keys = [(a, k) for a in ('events', 'claims') for k in ('right', 'firm', 'found')]
-    table = [[d[k] for k in keys] for d in docs]
-    for _ in range(times):
-        out.append(value(dict(zip(keys, map(sum, zip(*draw.choices(table, k=len(table))))))))
+    keys = ['questions'] + [(a, k) for a in ('events', 'claims')
+                            for k in ('right', 'firm', 'found')]
+    table = [[by_doc[d][k] for k in keys] for d in sorted(by_doc)]
+    draws, out = random.Random(0), []
+    for _ in range(times if table else 0):
+        out.append(value(dict(zip(keys, map(sum, zip(*draws.choices(table, k=len(table))))))))
+    if not out or None in out:
+        return None
     out.sort()
     return out[int(times * .025) - 1], out[int(times * .975) - 1]
 
 
 def fewer_wrong(s):
-    return sum(sign * (s[arm, 'firm'] - s[arm, 'found'])
+    """Wrong yes or no answers of claims less those of events, per 100 questions."""
+    more = sum(sign * (s[arm, 'firm'] - s[arm, 'found'])
                for arm, sign in (('claims', 1), ('events', -1)))
+    return 100 * more / s['questions'] if s['questions'] else None
 
 
 def precision(s):
-    return s['claims', 'found'] / max(1, s['claims', 'firm'])
+    return s['claims', 'found'] / s['claims', 'firm'] if s['claims', 'firm'] else None
 
 
-def recall_ratio(s):
-    return s['claims', 'found'] / max(1, s['events', 'found'])
+def coverage(s):
+    return s['claims', 'found'] / s['events', 'found'] if s['events', 'found'] else None
+
+
+def between(ends, form):
+    return 'no range' if ends is None else f'{ends[0]:{form}} to {ends[1]:{form}}'
+
+
+def verdict(ok, defined):
+    return ('pass' if ok else 'fail') if defined else 'inconclusive'
+
+
+def marks(samples):
+    """The three pass marks of PLAN.md."""
+    scope, out = samples['scope'], []
+    ends = over_documents(scope, fewer_wrong)
+    now = fewer_wrong({'questions': len(scope)} | {
+        (a, k): f(scope, a) for a in ('claims', 'events')
+        for k, f in (('firm', firm), ('found', found))})
+    out.append((verdict(ends and ends[1] < 0, ends is not None),
+                f'safer, scope: {wrong(scope, "claims")} wrong yes or no against '
+                f'{wrong(scope, "events")} in {len(scope)}, '
+                + ('' if now is None else f'{now:+.1f} per 100 ') + f'({between(ends, "+.1f")})'))
+    for s, p in samples.items():
+        c, e, f = found(p, 'claims'), found(p, 'events'), firm(p, 'claims')
+        out.append((verdict(f and c >= .9 * f, len(p)),  # no yes or no at all is a fail
+                    f'reliable, {s}: right {share(c, f)} '
+                    f'({between(over_documents(p, precision), ".0%")})'))
+        out.append((verdict(e and c >= .9 * e, e),
+                    f'not just silent, {s}: finds {share(c, e)} as many '
+                    f'({between(over_documents(p, coverage), ".0%")})'))
+    return out
 
 
 def share(a, b):
@@ -157,14 +224,18 @@ def share(a, b):
 def report(rows):
     counted = [r for r in rows if r['gold'] in ('yes', 'no', 'open')]
     samples = {s: [r for r in counted if r['sample'] == s] for s in ('scope', 'ordinary')}
-    lines = [', '.join(f'{s}: {len({r["doc"] for r in p})} documents' for s, p in samples.items()),
-             f'{len(rows)} questions, {len(counted)} with one answer; not counted: ' + ', '.join(
-        f'{a} {sum(r["gold"] == a for r in rows)}' for a in ('depends', 'left out', 'skip'))]
+    lines = []
+    for s, p in samples.items():
+        every = [r for r in rows if r['sample'] == s]
+        lines.append(f'{s}: {len({r["doc"] for r in p})} documents, {len(every)} questions, '
+                     f'{len(p)} counted; ' + ', '.join(
+                         f'{a} {sum(r["gold"] == a for r in every)}'
+                         for a in ('depends', 'left out', 'skip')))
 
     def show(title, parts, count):
-        lines.extend(['', f'{title:<30}' + ''.join(f'{a:>15}' for a in ARMS)])
+        lines.extend(['', f'{title:<38}' + ''.join(f'{a:>15}' for a in ARMS)])
         for label, part in parts:
-            lines.append(f'  {label:<28}' + ''.join(f'{count(part, a)!s:>15}' for a in ARMS))
+            lines.append(f'  {label:<36}' + ''.join(f'{count(part, a)!s:>15}' for a in ARMS))
 
     named = [(f'{s} ({len(p)})', p) for s, p in samples.items()]
     show('Right', named, right)
@@ -177,23 +248,24 @@ def report(rows):
     show('Of all yes and no, found', named, lambda p, a: share(
         found(p, a), sum(r['gold'] != 'open' for r in p)))
     show('Answers yes or no at all', named, lambda p, a: share(firm(p, a), len(p)))
-    for key in ('kind', 'type'):
-        show(f'Right, by {key}', [
-            (f'{v} ({len(p)})', p) for v in sorted({r[key] for r in counted})
-            for p in [[r for r in counted if r[key] == v]]], right)
-        show(f'Wrong yes or no, by {key}', [
-            (f'{v} ({len(p)})', p) for v in sorted({r[key] for r in counted})
-            for p in [[r for r in counted if r[key] == v]]], wrong)
+    for s, sample in samples.items():
+        for key in ('kind', 'type'):
+            parts = [(f'{v} ({len(p)})', p) for v in sorted({r[key] for r in sample})
+                     for p in [[r for r in sample if r[key] == v]]]
+            show(f'Right, {s}, by {key}', parts, right)
+            show(f'Wrong yes or no, {s}, by {key}', parts, wrong)
     unsure = [r for r in rows if r['gold'] == 'depends']
-    show('Says depends', [(f'it is ({len(unsure)})', unsure), (f"it isn't ({len(counted)})", counted)],
+    show('Says depends', [(f'it is ({len(unsure)})', unsure),
+                          (f"it isn't ({len(counted)})", counted)],
          lambda p, a: sum(r[a] == 'depends' for r in p))
 
     lines += ['', 'Claims against events']
     for s, p in samples.items():
         fixed = sum(r['claims'] == r['gold'] != r['events'] for r in p)
         broken = sum(r['events'] == r['gold'] != r['claims'] for r in p)
-        lo, hi = over_documents(p, lambda t: t['claims', 'right'] - t['events', 'right'])
-        lines.append(f'  {s}: {fixed} fixed, {broken} broken, {fixed - broken:+} right ({lo} to {hi})')
+        ends = over_documents(p, lambda t: t['claims', 'right'] - t['events', 'right'])
+        lines.append(f'  {s}: {fixed} fixed, {broken} broken, {fixed - broken:+} right '
+                     f'({between(ends, "")})')
 
     lines += ['', 'With other answers: right claims/events, wrong yes or no claims/events']
     patched = [r | {'gold': r['most'] if r['gold'] == 'left out' else r['gold']} for r in rows]
@@ -201,22 +273,18 @@ def report(rows):
         for label, part, gold in (
                 ('only where all three readers agree', [r for r in counted if r['agreed']], 'gold'),
                 ('two of three where left out', patched, 'gold'),
-                ("Gemini's answers alone", rows, 'gemini')):
+                ("Gemini's answers alone", rows, 'gemini'),
+                ('without statements identical to their sentence',
+                 [r for r in counted if not r['identical']], 'gold')):
             part = [r for r in part if r['sample'] == sample and r[gold] in ('yes', 'no', 'open')]
             lines.append(f'  {sample}, {label} ({len(part)}): ' + ', '.join(
                 f'{f(part, "claims", gold)}/{f(part, "events", gold)}' for f in (right, wrong)))
 
-    scope = samples['scope']
-    lo, hi = over_documents(scope, lambda t: 100 * fewer_wrong(t) / len(scope))
-    marks = [(hi < 0, (f'safer: {wrong(scope, "claims")} wrong yes or no against '
-                      f'{wrong(scope, "events")} on scope, difference per 100 {lo:.1f} to {hi:.1f}'))]
-    for s, p in samples.items():
-        c, e, f = found(p, 'claims'), found(p, 'events'), firm(p, 'claims')
-        (p_lo, p_hi), (r_lo, r_hi) = over_documents(p, precision), over_documents(p, recall_ratio)
-        marks += [(f and c >= .9 * f, f'reliable, {s}: right {share(c, f)} ({p_lo:.0%} to {p_hi:.0%})'),
-                  (f and c >= .9 * e, (f'not just silent, {s}: finds {c} against {e}, '
-                                      f'{c / max(1, e):.0%} ({r_lo:.0%} to {r_hi:.0%})'))]
-    lines += [''] + [f'{"pass" if ok else "fail"}: {what}' for ok, what in marks]
+    checks = [r for r in rows if r['agreed'] and r['john']]
+    same = sum(r['john'] == r['gold'] for r in checks)
+    lines += ['', f'John agrees with the three readers on {same} of the {len(checks)} agreed '
+                  'ones he was shown', '']
+    lines += [f'{result}: {what}' for result, what in marks(samples)]
     return '\n'.join(lines) + '\n'
 
 
@@ -232,9 +300,9 @@ def main(mode, mnli, gum):
         expected = json.load(f)
     changed = sorted(k for k in now.keys() | expected.keys() if now.get(k) != expected.get(k))
     print('changed since the inputs were recorded:', ', '.join(changed) or 'nothing')
+    if changed and mode != 'check':
+        sys.exit('stopped')
     if mode == 'run':
-        if changed:
-            sys.exit('not run')
         commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=HERE, check=True,
                                 capture_output=True, text=True).stdout.strip()
         os.mkdir(run)  # stops here if it was run before
