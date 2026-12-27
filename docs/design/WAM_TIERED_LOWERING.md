@@ -230,7 +230,12 @@ Requires runtime support — new predicates in
   `!`. Such a call runs in order.
 - `WamRuntime.merge_into_aggregate(state, branch_results)` — feeds
   fully-exhausted branch outputs into the surrounding aggregate
-  accumulator.
+  accumulator, in their order.
+
+There is one branch per clause, and the results are taken in clause order, so
+`findall/3` gives the list that it gives without the fork. A clause that has
+its body at a label of its own, for the indexing to jump to, is one branch.
+The indexing is in none.
 
 Both land in the Tier-2 implementation PR; the WAM target doesn't
 have aggregate-frame markers yet, so building them is part of Tier-2
@@ -344,7 +349,7 @@ defp clause_main(state) do
              end
            end,
            on_timeout: :kill_task,
-           ordered: false,
+           ordered: true,
            max_concurrency: System.schedulers_online())
         |> Enum.flat_map(fn
           {:ok, solutions} when is_list(solutions) -> solutions

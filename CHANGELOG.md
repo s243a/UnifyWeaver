@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **`findall/3` gives each answer once and in order on the Elixir WAM
+  target.** For the facts `p(1). p(2). p(3).`, `findall(X, p(X), L)` could
+  give `[3,3,2,2,1]`: the parallel run took the body of an indexed clause for
+  one more clause, and it took the answers as the clauses finished, last one
+  first. There is now one parallel branch per clause, in clause order. A
+  predicate with two clauses no longer forks.
 - **A cut after a call under `findall/3` works on the Elixir WAM target.**
   With `h(Y) :- q(Y), !.`, `findall(Y, h(Y), L)` gave every answer of `q/1`:
   its clauses ran in parallel, and the cut stopped none of the others. A call

@@ -57,7 +57,9 @@ user:ccs_once(_, c).
 user:ccs_calls(X, Y) :- X = 1, ccs_plain3(Y).
 user:ccs_calls(X, Y) :- X = 2, findall(Z, ccs_plain3(Z), Y).
 user:ccs_calls(X, Y) :- X = 3, Y = d.
-:- dynamic user:ccs_indexed/2, user:ccs_mixed/2.
+:- dynamic user:ccs_indexed/2, user:ccs_mixed/2, user:ccs_two/2.
+user:ccs_two(1, a).
+user:ccs_two(2, b).
 user:ccs_indexed(1, Y) :- Y = a.
 user:ccs_indexed(1, Y) :- Y = b.
 user:ccs_indexed(2, Y) :- Y = c.
@@ -161,6 +163,17 @@ test(tier2_forks_clauses,
      [forall(( member(PI, [ccs_plain3/1, ccs_indexed/2, ccs_mixed/2, ccs_calls/2]),
                member(Opts, [[], [ite_use_y_level(true)]]) ))]) :-
     forks(PI, Opts, 1).
+% The branches are the clauses. The label that a clause has for its body, and
+% the indexing in front of the first one, do not make or enter another branch.
+test(tier2_one_branch_per_clause,
+     [forall(( member(PI-N, [ccs_plain3/1-3, ccs_indexed/2-3, ccs_mixed/2-4, ccs_calls/2-3,
+                             ccs_two/2-0]),
+               member(Opts, [[], [ite_use_y_level(true)]]) ))]) :-
+    wam(PI, Opts, Text),
+    once(lower_predicate_to_elixir(PI, Text, [module_name('M') | Opts], Code)),
+    assertion(count(Code, "_branch/1", N)),
+    assertion(count(Code, "_branch(state) do", N)),
+    assertion(count(Code, "_branch(%{", 0)).
 
 % A `!` after a call drops the clauses that the callee has left, so Elixir may
 % not have given them to branches. Only the way from the call to the end of its

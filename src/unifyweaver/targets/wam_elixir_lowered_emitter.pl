@@ -127,7 +127,8 @@ render_compiled_module(CamelMod, CamelPred, PredIndicator, PredStr, ShapeComment
         % without pushing a try_me_else CP for the next clause —
         % each branch enumerates ONLY its own clauses solutions,
         % avoiding the duplicate-enumeration finding from #1706.
-        generate_all_segments(Segments, Labels, "_branch", BranchFuncCodes)
+        clause_branches(Segments, Branches),
+        generate_all_segments(Branches, Labels, "_branch", BranchFuncCodes)
     ),
     generate_all_segments(Segments, Labels, Suffix, ImplFuncCodes),
     append(ImplFuncCodes, BranchFuncCodes, FuncCodes),
@@ -1631,9 +1632,9 @@ lower_instr_list([PC-Instr|Rest], Labels, FuncName, Suffix, [Expr|Exprs]) :-
 % Four static gates at Prolog level:
 %   1. `intra_query_parallel(false)` option absent — runtime kill-switch.
 %   2. `tier2_purity_eligible/3` succeeds (purity ≥ 0.85, verdict pure).
-%   3. Segment count ≥ 3 — matches Haskell\'s `forkMinBranches`.
-%   4. `only_clause_segments/1` — every segment becomes a branch, so none
-%      may be a part of a clause, such as an arm of an if-then-else.
+%   3. `clause_branches/2` — the segments are the clauses, one branch each.
+%      None may be a part of a clause, such as an arm of an if-then-else.
+%   4. Clause count ≥ 3 — matches Haskell\'s `forkMinBranches`.
 %
 % Wired into `render_compiled_module/8` via the `Suffix` parameter
 % threaded through the segment-emission pipeline. On gate-pass the
@@ -1653,8 +1654,8 @@ lower_instr_list([PC-Instr|Rest], Labels, FuncName, Suffix, [Expr|Exprs]) :-
 par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     \+ option(intra_query_parallel(false), Options),
     tier2_purity_eligible(Pred, Arity, _Cert),
-    length(Segments, N), N >= 3,
-    only_clause_segments(Segments),
+    clause_branches(Segments, Branches),
+    length(Branches, N), N >= 3,
     % Cost-aware gate: opt-in via `forkMinCost(N)` Option. The
     % per-clause body is statically scored (1 unit baseline, 5 for
     % calls/builtin_calls, 10 for begin_aggregate, etc.); only the
@@ -1682,7 +1683,7 @@ par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     % ONLY its own clauses solutions — avoids the chain-CP
     % duplicates from Phase 4bs runtime probe.
     maplist([Name-_Instrs, BranchFunc]>>segment_func_name(Name, "_branch", BranchFunc),
-            Segments, BranchFuncs),
+            Branches, BranchFuncs),
     % Companion to forkMinCost (static codegen-time gate): if the
     % user passes runtime_cost_probe(ThresholdUs), emit a probe-
     % wrapped super-wrapper that measures the first sequential call
@@ -1699,32 +1700,43 @@ par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     ).
 par_wrap_segment(_Pred, _Segments, _Options, "").
 
-%% only_clause_segments(+Segments) is semidet.
-%  The segments are the clauses of the predicate, each at the label that the
-%  one before it names as its alternative, and nothing else. A clause may have
-%  its body at a label of its own (L_p_2_3: trust_me, then L_p_2_3_body:).
-%  An if-then-else, a disjunction or a negation has labels and a choice point
+%% clause_branches(+Segments, -Branches) is semidet.
+%  Branches has one segment for each clause, in clause order. The parallel
+%  wrapper runs each of them once.
+%
+%  The segments must be the clauses of the predicate, each at the label that
+%  the one before it names as its alternative, and nothing else. An
+%  if-then-else, a disjunction or a negation has labels and a choice point
 %  inside its clause. An arm on its own is no clause: it needs what the clause
 %  did before it, and whether it may run depends on the condition.
-only_clause_segments([_-Instrs | Rest]) :-
-    choice_instrs(Instrs, [try_me_else(Next)]),
-    clause_chain(Next, Rest).
+%
+%  A clause may have its body at a label of its own (L_p_2_3: trust_me, then
+%  L_p_2_3_body:), which the indexing jumps to. Both are one branch. The
+%  indexing itself, before the first clause, is in none: it would run other
+%  clauses in the first one's branch, or skip the first one. A branch tries
+%  its clause, and the head unification decides.
+clause_branches([Name-Instrs0 | Rest], [Name-Instrs | Branches]) :-
+    choice_instrs(Instrs0, [try_me_else(Next)]),
+    exclude(is_switch_instr_pc, Instrs0, Instrs),
+    clause_chain(Next, Rest, Branches).
 
-clause_chain(Label, [Name-Instrs | Rest0]) :-
+clause_chain(Label, [Name-Instrs0 | Rest0], [Name-Instrs | Branches]) :-
     same_label(Label, Name),
-    choice_instrs(Instrs, [Choice]),
+    choice_instrs(Instrs0, [Choice]),
     (   Rest0 = [Body-BodyInstrs | Rest1],
         string_concat(Name, "_body", BodyName),
         same_label(BodyName, Body),
         choice_instrs(BodyInstrs, [])
-    ->  Rest = Rest1
-    ;   Rest = Rest0
+    ->  Rest = Rest1,
+        append(Instrs0, BodyInstrs, Instrs)
+    ;   Rest = Rest0,
+        Instrs = Instrs0
     ),
-    clause_chain_next(Choice, Rest).
+    clause_chain_next(Choice, Rest, Branches).
 
-clause_chain_next(trust_me, []).
-clause_chain_next(retry_me_else(Next), Rest) :-
-    clause_chain(Next, Rest).
+clause_chain_next(trust_me, [], []).
+clause_chain_next(retry_me_else(Next), Rest, Branches) :-
+    clause_chain(Next, Rest, Branches).
 
 choice_instrs(Instrs, Choices) :-
     findall(Instr,
@@ -1907,13 +1919,14 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
                end
              end,
              on_timeout: :kill_task,
-             ordered: false,
+             ordered: true,
              max_concurrency: System.schedulers_online())
           |> Enum.flat_map(fn
             {:ok, solutions} when is_list(solutions) -> solutions
             _ -> []
           end)
 
+        # The branches are in clause order, and so are their solutions.
         # Merge all branch contributions into the parents agg frame,
         # then throw fail to drive the parents standard backtrack ->
         # finalise_aggregate flow on the merged accum. The parent is
@@ -2005,7 +2018,7 @@ emit_par_tier2_wrapper_with_probe(EntryFunc, EntryImplFunc, BranchImplFuncs,
                    end
                  end,
                  on_timeout: :kill_task,
-                 ordered: false,
+                 ordered: true,
                  max_concurrency: System.schedulers_online())
               |> Enum.flat_map(fn
                 {:ok, solutions} when is_list(solutions) -> solutions

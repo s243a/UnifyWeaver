@@ -2719,8 +2719,8 @@ compile_utility_helpers_to_elixir(Code) :-
 %  witness-variable semantics that forbid naive parallelisation.
 %
 %  `merge_into_aggregate/2` takes a state and a branch-results list,
-%  locates the nearest aggregate frame, and appends the results to its
-%  accumulator. Returns the updated state.
+%  locates the nearest aggregate frame, and adds the results to its
+%  accumulator in their order. Returns the updated state.
 compile_aggregate_helpers_to_elixir(Code) :-
     format(string(Code),
 '  @doc """
@@ -2802,11 +2802,15 @@ compile_aggregate_helpers_to_elixir(Code) :-
   end
 
   @doc """
-  Append branch results to the nearest aggregate frame\'s accumulator.
+  Add branch results to the nearest aggregate frame\'s accumulator.
   Used by the Tier-2 wrapper after `Task.async_stream` fully exhausts
   all branches — each branch produces a list of solutions, and the
   wrapper hands the flattened list to this function before returning
   the updated state to the aggregate-wrapper continuation.
+
+  The list is in the order in which the solutions come. The accumulator has
+  the newest one first, as `aggregate_collect/2` leaves it, and
+  `finalise_aggregate/4` turns it round.
 
   If no aggregate frame is present (caller misuse — Tier-2 gate should
   have prevented this), the state is returned unchanged.
@@ -2818,7 +2822,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
           merged -> {cp, merged}
           Map.has_key?(cp, :agg_type) ->
             prior = Map.get(cp, :agg_accum, [])
-            {Map.put(cp, :agg_accum, prior ++ branch_results), true}
+            {Map.put(cp, :agg_accum, Enum.reverse(branch_results, prior)), true}
           true -> {cp, merged}
         end
       end)
@@ -2834,9 +2838,8 @@ compile_aggregate_helpers_to_elixir(Code) :-
 
   Convention matches `aggregate_collect/2`: prepend (O(1)); the final
   `Enum.reverse` in `finalise_aggregate/4` restores encounter order.
-  This is *different* from `merge_into_aggregate/2`, which appends a
-  pre-built list. If the same kernel run uses both helpers in the
-  same call, ordering will be inconsistent — pick one path per call.
+  `merge_into_aggregate/2` keeps the same convention for a pre-built
+  list.
 
   Cost note: each call walks `state.choice_points` to find the
   aggregate frame (O(D) where D is the cp-stack depth). For folds
@@ -6093,7 +6096,8 @@ compile_transitive_distance_dispatch_module(ModuleName, Pred, EdgePred, Code) :-
           3 -> Enum.map(pairs, fn {_t, d} -> d end)
           _ -> pairs
         end
-      # merge_into_aggregate appends; preserve encounter order.
+      # Appended, so finalise_aggregate/4 gives these in reverse order. The
+      # kernels below do the same.
       new_accum = agg_cp.agg_accum ++ contributions
       new_agg_cp = %{agg_cp | agg_accum: new_accum}
       new_state = %{state | choice_points: above ++ [new_agg_cp | below]}
