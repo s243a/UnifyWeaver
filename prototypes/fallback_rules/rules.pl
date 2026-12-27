@@ -210,7 +210,7 @@ judge(partial, S, Q, Row, E, Why) :-
     ;   Why = other_side_not_stated
     ).
 judge(mismatch, S, Q, Row, E, Why) :-
-    (   connected(S, Q, Row, E, _, _), status(S, E, denied), Why = denied
+    (   status(S, E, denied), surely_connected(S, Q, Row, E), Why = denied
     ;   reversed(S, Q, Row, E, Role), Why = other_way_round(Role)
     ).
 
@@ -220,6 +220,14 @@ connected(S, Q, Row, E, X, Rule) :-
     ( user:wants(Q, Row, thing, Things), Things \== []
     -> role(S, E, T, Y, _), memberchk(T, Things), holds(S, thing, Y)
     ;  true ).
+
+% A denial speaks against a sentence only when no required role rests on an unsure link (from_reader.py).
+surely_connected(S, Q, Row, E) :-
+    user:wants(Q, Row, side, Roles), role(S, E, Role, X, _), memberchk(Role, Roles), surely_holds(S, side, X),
+    ( user:wants(Q, Row, thing, Things), Things \== []
+    -> role(S, E, T, Y, _), memberchk(T, Things), surely_holds(S, thing, Y)
+    ;  true ), !.
+surely_holds(S, What, X) :- \+ user:unsure(S, X), user:hit(S, What, I), \+ user:unsure(S, I), up(S, I, X), !.
 
 other_side(S, Q, Row, E, X, Y, Rule) :-
     user:wants(Q, Row, other, Roles), role(S, E, Role, Y, Rule), memberchk(Role, Roles), Y \== X.

@@ -72,6 +72,23 @@ def test_answers(net):
     assert answer(net, 'Uganda is a country in Africa.', 'It exports coffee to Germany.')[0] == 'match'
 
 
+PARTS = [('peru', 'PROPN'), ('exported', 'VERB'), ('coffee', 'NOUN'), ('to', 'ADP'), ('germany', 'PROPN'), ('not', 'PART')]
+DENIED = ["kind('e', ['country']).", "asks(0, 'e').", 'action(0, 1, 0).', 'hit(0, side, 4).', 'hit(0, thing, 2).', "wants('e', 0, side, [destination]).",
+          "wants('e', 0, thing, [theme]).", "wants('e', 0, other, [agent]).", "link(0, 0, 'nsubj', 1).", "link(0, 2, 'dobj', 1).", "link(0, 3, 'prep', 1).",
+          "link(0, 4, 'pobj', 3).", "link(0, 5, 'neg', 1)."] + [f"word(0, {i}, '{w}', '{w}', '{p}')." for i, (w, p) in enumerate(PARTS)]
+
+
+@pytest.mark.parametrize('unsure, want', [([], 'mismatch'), ([4], 'unknown'), ([2], 'unknown')])
+def test_a_denial_needs_sure_roles(unsure, want):
+    """Peru did not export coffee to Germany: with sure words, with Germany unsure, with coffee unsure."""
+    assert from_spacy.run(sorted(DENIED + [f'unsure(0, {i}).' for i in unsure]))[0][0] == want
+
+
+def test_unsure_words_still_match():
+    lines = [x for x in DENIED if 'neg' not in x] + ['unsure(0, 4).', 'unsure(0, 2).']
+    assert from_spacy.run(sorted(lines))[0][0] == 'match'
+
+
 def test_two_heads_and_a_circle():
     """A way up that meets itself ends."""
     lines = ["kind('e', ['country']).", "asks(0, 'e').", 'action(0, 1, 0).', 'hit(0, side, 3).', "wants('e', 0, side, [destination]).", "wants('e', 0, thing, []).",
