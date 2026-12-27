@@ -131,7 +131,8 @@ One very large batch over a wide table can take several times longer than the
 same rows in smaller launches (note §10.8). `RowPredicateOp(export,
 rows_per_launch=16384)` splits the batch itself, with the same results. On one
 wide table and one card that made 262,144 rows 4 to 6 times faster. It is off
-by default.
+by default, and many kernels have no such slowdown: check first, as in
+[When to split a batch](../../benchmarks/ptx_findall_trace/README.md#when-to-split-a-batch).
 
 ## Looped passes (note §8)
 
