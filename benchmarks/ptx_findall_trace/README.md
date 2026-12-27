@@ -737,22 +737,28 @@ of 16,384 rows, and compare
 
     whole batch  /  (rows / 16,384 * small launch)
 
+Use the same table and JIT level and a warmed-up kernel for both, and take the
+small launch from rows that are typical of the batch. If the batch isn't a
+multiple of 16,384 rows, time the short last launch on its own.
+
 - **Well above 1** (4 to 6 for `count`, `sum` and `scan` here, at the default
   JIT level): the batch is slow for its size. Try `rows_per_launch=16384`.
 - **Around 1 or below:** it isn't, and there is no large slowdown to win back.
   `last` and select are like that here, and so are `sum` and `scan` at JIT
   level 1 in most launches.
 
-The small launch's fixed cost is counted once for each part, so the estimate for
-the split is on the high side: 0.97 to 1.21 times what the split took in the
-first two runs, where both were measured. It can be further off for a kernel
-that takes well under 0.1 ms. So a ratio a little under 1 doesn't show that
-splitting would cost time, and one a little above 1 is no reason to split.
+This is a screen, not a prediction of the speedup **[dot]**. The estimate
+includes one small launch's overhead for each part. It was usually high in the
+first two runs, 0.97 to 1.21 times what the split took, but it is not an upper
+bound: caches, row order and launch overhead can move it either way. So a ratio
+a little under 1 doesn't show that splitting would cost time, and one a little
+above 1 is no reason to split. For the final choice, time the batch with
+`rows_per_launch` set, from end to end if that is what matters.
 
 **Wikipedia category links** (`examples/ptx_category_neighbours`, same card,
 262,144 rows, from the timings in its `results/gpu.jsonl` and
 `gpu_descendants.jsonl`): of 35 timings, one has a ratio above 1.2.
-`closest_agg/3` on the Simple English links takes 12.8 ms, and 16 small launches
-would take 7.0 (ratio 1.8). In 10 the ratio is 0.93 to 1.11, and in 24 it is 0.22 to
-0.85. Splitting was not run on these tables, so this says where the slowdown
+`closest_agg/3` on the Simple English links takes 12.8 ms, against an estimated
+7.0 for 16 small launches (ratio 1.8). In 10 the ratio is 0.93 to 1.11, and in
+24 it is 0.22 to 0.85. Splitting was not run on these tables, so this says where the slowdown
 is, not what the option would gain or cost there.

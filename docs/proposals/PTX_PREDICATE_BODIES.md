@@ -1808,7 +1808,7 @@ processes a kernel, every row checked). Median ms for the same 262,144 rows:
 - **What to do.** For a repeated large batch over a wide table, first time one
   launch of the whole batch and one of 16,384 rows. If the whole batch takes
   clearly longer than its share of small launches, try splitting it into
-  launches of 16,384 to 32,768 rows. Here that makes the count and the stored list
+  launches of 16,384 to 32,768 rows, and time that too. Here splitting makes the count and the stored list
   about 4 times faster, on the host clock too. It does nothing for `last` or
   select. One table and one card don't support a threshold, so nothing is
   chosen automatically **[dot]**. `RowPredicateOp(export,
@@ -1820,10 +1820,10 @@ processes a kernel, every row checked). Median ms for the same 262,144 rows:
 - **Width alone doesn't call for it.** The Wikipedia category kernels
   (`examples/ptx_category_neighbours`, lists 9 and 27 slots wide) were timed in
   one launch of 262,144 rows and in one of 16,384. Only `closest_agg/3` on
-  Simple English takes clearly longer than 16 small launches would, by their
-  time at 16,384: 12.8 ms against 7.0. In the other 34 of the 35 timings one
-  launch takes 0.2 to 1.1 times as long as 16, so they don't show this
-  slowdown. Splitting was not run there.
+  Simple English takes clearly longer than the estimate for 16 small launches
+  (16 times the one measured): 12.8 ms against 7.0. In the other 34 of the 35
+  timings one launch takes 0.2 to 1.1 times that estimate, so they don't show
+  this slowdown. Splitting was not run there.
 - **JIT level 1 is not a reliable remedy.** The sum and the filtered count
   (§10.9, §10.10) are about 6 times faster at level 1 in one launch of 262,144
   rows, and within 30% of the default level in 16 launches or with the cells
