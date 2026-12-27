@@ -37,6 +37,7 @@ class Workload:
     hub: Optional[int] = None                 # width of a loaded hub outside the rows
     private: bool = False
     notes: List[str] = field(default_factory=list)
+    names: Optional[Dict[int, int]] = None    # ID -> the node's ID before a renumbering
 
     # ---- derived tables -------------------------------------------------
     def parent_of(self) -> Dict[int, int]:

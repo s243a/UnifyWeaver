@@ -68,7 +68,10 @@ import workloads as W  # noqa: E402
 R = F.R
 KERNELS = ("count", "count@1", "last", "findall", "select")
 SWEEP = [8192, 16384, 24576, 32768, 49152, 65536, 131072, 262144]
-SECTIONS = ("LaunchStats", "Occupancy", "WarpStateStats", "SchedulerStats", "MemoryWorkloadAnalysis")
+SECTIONS = ("LaunchStats", "Occupancy", "WarpStateStats", "SchedulerStats", "MemoryWorkloadAnalysis",
+            "SourceCounters")
+SCALARS = ("count", "length", *F.FOLDS[:2], *F.ITEMS[:2])    # answers that hold no node ID
+STALL = "smsp__average_warps_issue_stalled_"
 METRICS = ("gpu__time_duration.sum", "lts__t_sectors_op_read.sum",
            "lts__t_sectors_op_read_lookup_hit.sum", "lts__t_sectors_op_read_lookup_miss.sum",
            "lts__t_sectors_op_write.sum", "dram__bytes_read.sum", "dram__bytes_write.sum")
@@ -105,7 +108,8 @@ def representatives(w: W.Workload, n: int, seed: int) -> Tuple[List[int], Dict[i
 
 def relabel(w: W.Workload, reps: Sequence[int], stride: int) -> Tuple[W.Workload, Dict[int, int]]:
     """The same graph with ``reps[j]`` numbered ``1 + j * stride`` and the
-    other nodes in the ids left over; facts keep their order."""
+    other nodes in the ids left over; facts keep their order, and ``names``
+    the first ids, which the made-up distances go by."""
     new = {x: 1 + j * stride for j, x in enumerate(reps)}
     used = set(new.values())
     free = iter([i for i in range(1, w.n + 1) if i not in used])
@@ -113,7 +117,7 @@ def relabel(w: W.Workload, reps: Sequence[int], stride: int) -> Tuple[W.Workload
         if x not in new:
             new[x] = next(free)
     return W.Workload(name=w.name, n=w.n, child=[(new[p], new[c]) for p, c in w.child],
-                      rows=list(w.rows)), new
+                      rows=list(w.rows), names={i: x for x, i in new.items()}), new
 
 
 def build_job(args, d: Path) -> Dict[str, Any]:
@@ -149,7 +153,8 @@ def build_job(args, d: Path) -> Dict[str, Any]:
     job: Dict[str, Any] = {"config": c, "conditions": conds, "warmups": args.warmups, "trials": args.trials,
                            "seed": args.seed, "kernels": {}, "roles": {r: {"tables": {}, "want": {}} for r in roles}}
     for layout, lw in layouts.items():
-        pair = F.lower_pair(lw, c, compare=True, consumers=True)
+        pair = F.lower_pair(lw, c, compare=True, consumers=True, fold=any(r in F.FOLDS for r in roles),
+                            item=any(r in F.ITEMS for r in roles), only=roles)
         ref = F.Reference(lw, "kids", c["M"], 0)
         for role in roles:
             rp, jr = pair[role]["rp"], job["roles"][role]
@@ -161,12 +166,32 @@ def build_job(args, d: Path) -> Dict[str, Any]:
             jr["tables"][layout] = save(d, array.array("f", rp.host_tables))
             jr["want"][layout] = save(d, expected(rp, [ref.want(role, x) for x in range(1, lw.n + 1)]))
             jr["columns"] = len(rp.kernel_outputs)
+    job["paired"] = paired(job, d, roles, args.keys)
     for name in names:
         role, _, level = name.partition("@")
         ops = job["roles"][role]["ir_ops"]
         job["kernels"][name] = {"role": role, "level": int(level) if level else
                                 (1 if ops > R.LARGE_KERNEL_OPS else None)}
     return job
+
+
+def paired(job: Dict[str, Any], d: Path, roles: Sequence[str], sizes: Sequence[int]) -> Dict[str, Any]:
+    """For the answers without node IDs: the expected rows of ``compact:N``,
+    row by row those of ``spread:N`` ([dot]), as one hash per kernel. The
+    base table has other keys, so its answers may differ."""
+    out: Dict[str, Any] = {}
+    for role in [r for r in roles if r in SCALARS]:
+        r, n = job["roles"][role], 1 + job["roles"][role]["columns"]
+        for size in sizes:
+            seen = []
+            for cond in (f"compact:{size}", f"spread:{size}"):
+                raw, w = (d / r["want"][cond]).read_bytes(), 4 * n
+                seen.append(hashlib.sha256(b"".join(raw[w * (k - 1):w * k] for k in
+                                                    job["conditions"][cond]["keys"])).hexdigest())
+            if seen[0] != seen[1]:
+                raise SystemExit(f"{role}: compact:{size} and spread:{size} expect different rows")
+            out.setdefault(role, {})[str(size)] = seen[0]
+    return out
 
 
 def save(d: Path, a: "array.array") -> str:
@@ -361,6 +386,7 @@ def header(job: Dict[str, Any], args) -> Dict[str, Any]:
     return {"kind": "split_header", "commit": git_head(), "workload": c["workload"], "S": c["S_declared"],
             "M": c["M"], "rows": args.rows, "seed": args.seed, "repeats": args.repeats,
             "trials": args.trials, "warmups": args.warmups, "kernels": args.kernels.split(","),
+            "paired_rows_sha256": job["paired"],
             "conditions": {k: {"launches": -(-len(v["keys"]) // v["chunk"]), "rows": len(v["keys"]),
                                "layout": v["layout"], "live": v["live"],
                                "keys_sha256": hashlib.sha256(json.dumps(v["keys"]).encode()).hexdigest()}
@@ -448,7 +474,8 @@ def report(path: str) -> int:
     names, conds = head["kernels"], head["conditions"]
     print(f"{head['workload']}, S = {head['S']}, M = {head['M']}, seed {head['seed']}, {head['commit']}; "
           f"{head['repeats']} processes a kernel, {head['trials']} trials each; {recs[0]['gpu']}, "
-          f"torch {recs[0]['torch']}, driver {recs[0]['before'].get('driver_version', '?')}\n")
+          f"torch {recs[0]['torch']}, driver {recs[0]['before'].get('driver_version', '?')}. "
+          "Each time is the median over the processes' medians (lowest to highest of those medians, not of the trials).\n")
     for kind, title in (("kernel", "Device ms of the launch sequence, buffers made beforehand"), ("op", "Device ms of the launch sequence through the op"),
                         ("wall", "Host wall ms, submit to finish")):
         print(f"**{title}**\n\n| condition | " + " | ".join(names) + " |\n|---|" + "---:|" * len(names))
@@ -458,6 +485,23 @@ def report(path: str) -> int:
                 m = [statistics.median(r["ms"][kind][c]) for r in recs if r["kernel"] == n]
                 cells.append(f"{statistics.median(m):.3f} ({min(m):.3f} to {max(m):.3f})")
             print(f"| {c} | " + " | ".join(cells) + " |")
+        print()
+    pairs = [n for n in names if f"{n}@1" in names]
+    if pairs:
+        print("**Device ms, the kernel at its own JIT level over the same PTX at level 1**\n\n| condition | "
+              + " | ".join(pairs) + " |\n|---|" + "---:|" * len(pairs))
+        for c in conds:
+            mid = {n: statistics.median(statistics.median(r["ms"]["kernel"][c]) for r in recs if r["kernel"] == n)
+                   for n in names}
+            print(f"| {c} | " + " | ".join(f"{mid[n] / mid[n + '@1']:.2f}" for n in pairs) + " |")
+        both = [m for n in pairs for m in (n, n + "@1")]
+        print("\n**Share of all timed sequences on the device, prepared kernel and op pooled, that took more than "
+              "twice the fastest one of either level** (a split sequence is all its launches)\n\n| condition | " + " | ".join(both) + " |\n|---|" + "---:|" * len(both))
+        for c in conds:
+            ms = {n: [x for r in recs if r["kernel"] == n for k in ("kernel", "op") for x in r["ms"][k][c]] for n in both}
+            print(f"| {c} | " + " | ".join(
+                f"{sum(x > 2 * min(ms[n.partition('@')[0]] + ms[n.partition('@')[0] + '@1']) for x in ms[n]) / len(ms[n]):.0%}"
+                for n in both) + " |")
         print()
     print("| condition | rows | launches | distinct keys | live answers mean / p99 / max | share empty | "
           "share over M |\n|---|---:|---:|---:|---|---:|---:|")
@@ -490,15 +534,20 @@ def counters(args) -> int:
         for name in args.kernels.split(","):
             dest = out / f"counters_{name.replace('@', '_level')}.csv"
             # Replays start from flushed caches at base clocks, so these are
-            # counts, not the warm timing of the run stage.
+            # counts, not the warm timing of the run stage. The exported
+            # report also holds the driver's own machine code and samples of
+            # where it stalls; it names the machine, so it stays there.
             cmd = ["ncu", "--csv", "--page", "raw", "--print-units", "base", "--log-file", str(dest),
-                   "--replay-mode", "kernel", "--cache-control", "all", "--clock-control", "base",
+                   "--export", str(dest.with_suffix("")), "--replay-mode", "kernel", "--cache-control", "all", "--clock-control", "base",
                    "--kernel-name", R.KERNEL_NAME, "--metrics", ",".join(METRICS)]
             for s in SECTIONS:
                 cmd += ["--section", s]
             p = subprocess.run(cmd + [sys.executable, str(Path(__file__).resolve()), "child-counters",
                                       str(d / "job.json"), name, "gpu"],
                                capture_output=True, text=True, timeout=args.wall_cap_s)
+            if dest.exists():                          # the log names the report's folder
+                dest.write_text("".join(ln for ln in dest.read_text().splitlines(True)
+                                        if not ln.startswith("==PROF== Report:")))
             got = read_counters(dest) if dest.exists() else []
             ok = p.returncode == 0 and len(got) == len(order) and not missing(got)
             bad += not ok
@@ -535,7 +584,7 @@ def report_counters(d: str) -> int:
     def num(r, k):
         return float(r[k].replace(",", ""))
 
-    shown = ("registers", "warps_active", "long_scoreboard")
+    shown = ("registers", "warps_active")
     data = {n: read_counters(Path(d) / f"counters_{n.replace('@', '_level')}.csv") for n in meta["kernels"]}
     for name, got in data.items():
         if len(got) != len(meta["order"]) or missing(got):
@@ -544,14 +593,20 @@ def report_counters(d: str) -> int:
             return 1
     print("| kernel | condition | ms | L2 read sectors a row | L2 read misses a row | L2 write sectors a row | "
           "DRAM read bytes a row | DRAM write bytes a row |\n|---|---|" + "---:|" * 6)
-    rest = []
+    rest, stalls = [], []
     for name, got in data.items():
         for cond, r in list(zip(meta["order"], got))[1:]:
             n = meta["conditions"][cond]["rows"]
             print(f"| {name} | {cond} | {num(r, METRICS[0]) / 1e6:.3f} | " + " | ".join(
                 f"{num(r, k) / n:.1f}" for k in (METRICS[1], METRICS[3], METRICS[4], METRICS[5], METRICS[6])) + " |")
+            why = sorted(((num(r, k), k[len(STALL):].partition("_per_")[0]) for k, v in r.items()
+                          if k.startswith(STALL) and v and "_not_issued" not in k), reverse=True)
+            stalls.append(f"| {name} | {cond} | " + ", ".join(f"{k} {v:.1f}" for v, k in why[:3]) + " |")
             rest += [f"| {name} | {cond} | {k} | {v} |" for k, v in r.items()
                      if v and any(s in k.lower() for s in shown)]
+    print(f"\nThe three largest of `{STALL}<reason>_per_issue_active.ratio`: stalled warps over the cycles with an "
+          "issue, not how many warps wait at once.\n\n| kernel | condition | reason and ratio |\n|---|---|---|\n"
+          + "\n".join(stalls))
     print("\n| kernel | condition | counter | value |\n|---|---|---|---:|\n" + "\n".join(rest))
     return 0
 
