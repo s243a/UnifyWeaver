@@ -104,6 +104,7 @@ jobs:
       - name: Run root-metric directive tests
         run: |
           swipl -q -g run_tests -t halt tests/core/test_root_metric.pl
+          swipl -q -g run_tests -t halt tests/core/test_purity_certificate.pl
 
       - name: Run WAM target tests
         run: |
