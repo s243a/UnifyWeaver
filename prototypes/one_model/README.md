@@ -61,7 +61,7 @@ So one pass of BERT is nearly as good. A paragraph of three sentences takes abou
 
 A timing experiment on made-up texts: 64 paragraphs (256 sentences, 5,264 words, `timing_texts.json`). It says nothing about accuracy and isn't a general speedup. **The GPU run is still to do.**
 
-- **Reading,** 1, 8 and 32 paragraphs at a time, on the CPU, the GPU and the GPU at half precision. Each step is timed apart. Every trial's actions and pronouns are compared with the CPU's, one paragraph at a time. A difference at half precision is a result to report. At full precision a number that isn't finite stops the run.
+- **Reading,** 1, 8 and 32 paragraphs at a time, on the CPU, the GPU and the GPU at half precision. Each step is timed apart, waiting for the GPU after each, and the whole call is timed again with one wait at the end. Every trial's actions and pronouns are compared with the CPU's, one paragraph at a time. A difference at half precision is a result to report. At full precision a number that isn't finite stops the run.
 - **Training steps,** 1 to 32 paragraphs and one text of 425 words, with a made-up loss: once forward and backward only, and once in training mode with an AdamW step on all of BERT, which needs more memory. The rate is 0, so BERT doesn't change.
 - **Memory:** what PyTorch uses and what it holds, before and at the peak, and what the driver says is free. PyTorch may take what is free at the start less 300 MiB. That limits PyTorch's own store, not everything on the card, and WSL may still page.
 - **What runs where:** BERT and the step from word pieces to words are on the GPU. Prolog, the small word-use layer and the votes are on the CPU.

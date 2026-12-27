@@ -31,6 +31,7 @@ MANY = 64                                                                  # tex
 TOGETHER = (1, 8, 32)
 SIZES = (1, 2, 4, 8, 16, 32)                                               # paragraphs in one training step
 TRIALS = {'CPU': 3, 'GPU': 7}
+SEED = 0
 
 
 class Word:
@@ -84,9 +85,9 @@ class NotFinite(ValueError):
     pass
 
 
-def lap(times, name, start):
+def lap(times, name, start, gpu):
     """Add the time since start to times[name]. The GPU is asked to finish first, or its time would land in the next step."""
-    if HAS_GPU:
+    if gpu:
         torch.cuda.synchronize()
     now = time.perf_counter()
     times[name] = times.get(name, 0) + now - start
@@ -94,31 +95,31 @@ def lap(times, name, start):
 
 
 @torch.inference_mode()
-def read(net, texts, together):
+def read(net, texts, together, gpu=False):
     """(what was read, seconds for each step). The steps are those of Reader.forward."""
     times, seen = {}, []
     at = time.perf_counter()
     for k in range(0, len(texts), together):
         docs, codes, ids, mask = net.encode(texts[k:k + together])
-        at = lap(times, 'word pieces and padding', at)
+        at = lap(times, 'word pieces and padding', at, gpu)
         out = net.attend(ids, mask)
-        at = lap(times, 'BERT, with the copy in', at)
+        at = lap(times, 'BERT, with the copy in', at, gpu)
         got = net.to_words(docs, codes, out)
         del out
-        at = lap(times, 'pieces to words, with the copy back', at)
+        at = lap(times, 'pieces to words, with the copy back', at, gpu)
         seen += [net.score(*x) for x in got]
-        at = lap(times, 'word-use layer', at)
+        at = lap(times, 'word-use layer', at, gpu)
     if not all(t.scores.isfinite().all() and t.attention.isfinite().all() for t in seen):
         raise NotFinite('BERT gave numbers that are not finite')
     at = time.perf_counter()                                               # the check isn't part of reading
     lines = [s for t in seen for s in t.lines()]
-    at = lap(times, "each word's uses", at)
+    at = lap(times, "each word's uses", at, gpu)
     rows = iter(tables(lines))
-    at = lap(times, 'Prolog', at)
+    at = lap(times, 'Prolog', at, gpu)
     for t in seen:
         t.table([next(rows) for _ in t.sentences])
     done = [net.finish(t) for t in seen]
-    lap(times, 'votes', at)
+    lap(times, 'votes', at, gpu)
     return done, times
 
 
@@ -164,13 +165,20 @@ def lesson(net, texts):
 
 
 def check_gradients(net):
-    """Finite, and there in every layer of BERT up to the one the word uses are read from, and in the attention of the last."""
+    """Every gradient is finite, and the attention of every layer gets one."""
+    for name, p in net.named_parameters():
+        if p.grad is not None and not p.grad.isfinite().all():
+            raise NotFinite(f'{name} got a gradient that is not finite')
     for i, layer in enumerate(net.bert.encoder.layer):
         g = layer.attention.self.query.weight.grad
-        if g is None or not g.isfinite().all():
-            raise NotFinite(f'layer {i + 1} got no finite gradient')
-        if not g.abs().max() > 0:
+        if g is None or not g.abs().max() > 0:
             raise ValueError(f'the gradient does not reach layer {i + 1}')
+
+
+def check_unchanged(net, before):
+    for name, p in net.named_parameters():
+        if not torch.equal(p.detach().cpu(), before[name]):
+            raise ValueError(f'{name} changed at a learning rate of 0')
 
 
 MIB = 2 ** 20
@@ -181,9 +189,13 @@ def memory():
     return {'allocated': torch.cuda.memory_allocated() // MIB, 'reserved': torch.cuda.memory_reserved() // MIB, 'driver free': free // MIB, 'driver total': total // MIB}
 
 
-def measured(work):
-    """Memory before the work and its highest point during it. Reserved is what PyTorch holds, allocated what it uses of that."""
-    torch.cuda.empty_cache()
+def measured(work, empty=False):
+    """Memory before the work and its highest point during it. Reserved is what PyTorch holds, allocated what it uses of that.
+
+    empty: give back what PyTorch holds first. Not for timed work, which would then ask the driver for it again.
+    """
+    if empty:
+        torch.cuda.empty_cache()
     before = memory()
     torch.cuda.reset_peak_memory_stats()
     result = work()
@@ -197,6 +209,21 @@ def padded(net, texts, together):
     return [[len(b), max(b), sum(b)] for b in (n[k:k + together] for k in range(0, len(n), together))]
 
 
+@torch.inference_mode()
+def whole(net, texts, together, gpu):
+    """Seconds for Reader.forward as anyone would call it, waiting for the GPU only before and after."""
+    if gpu:
+        torch.cuda.synchronize()
+    a = time.perf_counter()
+    net(texts, together)
+    if gpu:
+        torch.cuda.synchronize()
+    return time.perf_counter() - a
+
+
+SHOWN = ('device', 'texts together', 'status', 'whole, median', 'steps, median', 'same readings as the reference', 'memory from an empty store, MiB')
+
+
 def reading(net, texts, name, reference, rows, save):
     """Time every batch size on one device. A size that runs out of memory is noted, and larger ones are not tried."""
     gpu = name.startswith('GPU')
@@ -205,37 +232,41 @@ def reading(net, texts, name, reference, rows, save):
         row = {'device': name, 'texts together': together}
         rows.append(row)
         if full:
-            row['not run'] = 'a smaller batch ran out of memory'
+            row['status'] = 'skipped: a smaller batch ran out of memory'
             continue
         try:
-            read(net, texts if gpu else texts[:together], together)        # the first run of a shape is slow
-            work = functools.partial(read, net, texts, together)
-            runs, spent = [], None
+            read(net, texts if gpu else texts[:together], together, gpu)   # the first run of a shape is slow
+            work, runs, spent = functools.partial(read, net, texts, together, gpu), [], []
             for _ in range(TRIALS['GPU' if gpu else 'CPU']):
-                if gpu:
-                    run, spent = measured(work)
-                    runs.append(run)
-                else:
-                    runs.append(work())
+                run, m = measured(work) if gpu else (work(), None)
+                runs.append(run)
+                spent.append(m)
             reference = reference or runs[0][0]
-            row |= {'batches (texts, longest, pieces)': padded(net, texts, together), 'trials': [t for _, t in runs],
-                    'seconds': statistics.median(sum(t.values()) for _, t in runs),
-                    'steps': {k: statistics.median(t[k] for _, t in runs) for k in runs[0][1]},
-                    'against the CPU, one at a time': [compare(reference, r) for r, _ in runs], 'memory MiB': spent}
+            against = [compare(reference, r) for r, _ in runs]
+            row |= {'status': 'ran', 'batches (texts, longest, pieces)': padded(net, texts, together),
+                    'whole, seconds': [whole(net, texts, together, gpu) for _ in runs], 'steps, each trial': [t for _, t in runs],
+                    'same readings as the reference': all(x['changed'] + x['missing'] + x['added'] == 0 for x in against), 'against the reference': against}
+            row['whole, median'] = statistics.median(row['whole, seconds'])
+            row['steps, median'] = {k: statistics.median(t[k] for _, t in runs) for k in runs[0][1]}
+            if gpu:
+                row['memory of each trial, MiB'] = spent
+                row['memory from an empty store, MiB'] = measured(work, empty=True)[1]
         except torch.cuda.OutOfMemoryError:
-            row['not run'], full = 'out of memory', True
+            row['status'], full = 'out of memory', True
             torch.cuda.empty_cache()
         except NotFinite as e:
             if 'half' not in name:                                         # at half precision this is a result, not a fault
                 raise
-            row['not run'], full = str(e), True
+            row['status'] = f'not finite: {e}'
         save()
-        print({k: v for k, v in row.items() if k not in ('trials', 'batches (texts, longest, pieces)')}, flush=True)
+        print({k: v for k, v in row.items() if k in SHOWN}, flush=True)
     return reference
 
 
 def training(net, texts, what, optimizer, rows, save):
     """Forward and backward at full precision. With optimizer: BERT in training mode and an AdamW step too, at a rate of 0."""
+    torch.manual_seed(SEED)                                                # for dropout
+    before = {k: p.detach().cpu().clone() for k, p in net.named_parameters()}
     opt = torch.optim.AdamW(net.bert.parameters(), lr=0.0) if optimizer else None
     net.bert.train(optimizer)
     full = False
@@ -244,7 +275,7 @@ def training(net, texts, what, optimizer, rows, save):
         row = {'what': what, 'texts': n, 'longest and pieces': padded(net, some, n)[0][1:]}
         rows.append(row)
         if full:
-            row['not run'] = 'a smaller batch ran out of memory'
+            row['status'] = 'skipped: a smaller batch ran out of memory'
             continue
 
         def step():
@@ -255,7 +286,7 @@ def training(net, texts, what, optimizer, rows, save):
         try:
             step()                                                         # makes room for the gradients and the optimizer's state
             check_gradients(net)
-            row['trials'] = []
+            row['status'], row['trials'] = 'ran', []
             for _ in range(TRIALS['GPU']):
                 torch.cuda.synchronize()
                 a = time.perf_counter()
@@ -263,13 +294,15 @@ def training(net, texts, what, optimizer, rows, save):
                 torch.cuda.synchronize()
                 row['trials'].append(time.perf_counter() - a)
             row['seconds'] = statistics.median(row['trials'])
-            _, row['memory MiB'] = measured(step)
+            _, row['memory from an empty store, MiB'] = measured(step, empty=True)
+            check_gradients(net)
         except torch.cuda.OutOfMemoryError:
             row.pop('trials', None)
-            row['not run'], full = 'out of memory', True
+            row['status'], full = 'out of memory', True
             torch.cuda.empty_cache()
         save()
         print({k: v for k, v in row.items() if k != 'trials'}, flush=True)
+    check_unchanged(net, before)
     net.zero_grad(set_to_none=True)
     net.bert.eval()
     del opt
@@ -324,7 +357,7 @@ def main():
     gpu = '--cpu' not in sys.argv
     if gpu and not HAS_GPU:
         raise SystemExit('PyTorch sees no GPU. --cpu times the CPU alone')
-    out = {'what': 'a timing experiment on made-up texts: no accuracy, and no general speedup', **receipt(), 'reading': [], 'training': []}
+    out = {'what': 'a timing experiment on made-up texts: no accuracy, and no general speedup', **receipt(), 'seed for dropout': SEED, 'reference': 'the CPU at full precision, one paragraph at a time, first trial', 'reading': [], 'training': []}
     if gpu:
         out['limit for PyTorch, MiB'] = cap()
 
@@ -353,8 +386,14 @@ def main():
         for optimizer, how in ((False, 'eval mode, no optimizer'), (True, 'training mode, with an AdamW step on all of BERT')):
             for some, name in ((unique, 'paragraphs'), ([long], 'one long text')):
                 training(net, some, f'{name}: made-up loss, full precision, {how}', optimizer, out['training'], save)
-        net.bert.half()
+        import bert
+        del net
+        bert.model.cache_clear()                                           # the pinned weights again, not those that went through training
+        torch.cuda.empty_cache()
+        net = Reader.load()
+        net.bert.half().to('cuda')
         reading(net, texts, 'GPU, half precision', reference, out['reading'], save)
+    out['full precision reads the same everywhere'] = all(r.get('same readings as the reference') for r in out['reading'] if r['status'] == 'ran' and 'half' not in r['device'])
     out['finished'] = True
     save()
 
