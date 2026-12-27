@@ -231,6 +231,66 @@ user:rd_catch_findall_throws(V) :-
     user:rd_c(A), findall(B, ( user:rd_c(C), catch(rd_all(C, B), _, rd_recover(B)) ), L),
     rd_sum(L, S), V is 100 * A + S.
 user:rd_all(C, B) :- findall(X, ( user:rd_late(X), X > C ), [B|_]).
+% A throw through two aggregates that have answers, 5 and then 6 and 7, in the
+% goal of a catch/3 that is in a third one with an answer.
+user:rd(rd_catch_two_aggregates).
+user:rd_catch_two_aggregates(V) :- user:rd_c(A), findall(B, rd_cta(A, B), L), rd_digits(L, 0, V).
+user:rd_cta(A, A).
+user:rd_cta(_, B) :- catch(rd_middle(B), rd(E), rd_less(E, B)).
+user:rd_cta(_, 9).
+user:rd_middle(B) :- findall(X, rd_middle_(X), [B|_]).
+user:rd_middle_(5).
+user:rd_middle_(X) :- findall(Y, rd_low(Y), [X|_]).
+user:rd_low(6).
+user:rd_low(7).
+user:rd_low(X) :- X = 8, throw(rd(X)).
+user:rd_less(E, B) :- B is E - 7.
+user:rd_less(E, B) :- B is E - 6.
+user:rd_digits([], V, V).
+user:rd_digits([X|Xs], V0, V) :- V1 is 10 * V0 + X, user:rd_digits(Xs, V1, V).
+% The same with a sum around it.
+user:rd(rd_catch_two_in_sum).
+user:rd_catch_two_in_sum(V) :- user:rd_c(A), aggregate_all(sum(B), rd_cta(A, B), S), V is 100 * A + S.
+% A catch/3 between the aggregates that does not take the term.
+user:rd(rd_catch_between).
+user:rd_catch_between(V) :- user:rd_c(A), findall(B, rd_ctb(A, B), L), rd_digits(L, 0, V).
+user:rd_ctb(A, A).
+user:rd_ctb(_, B) :- catch(rd_midc(B), rd(E), rd_less(E, B)).
+user:rd_ctb(A, A).
+user:rd_midc(B) :- findall(X, rd_midc_(X), [B|_]).
+user:rd_midc_(5).
+user:rd_midc_(X) :- catch(rd_middle(X), rd(0), true).
+user:rd_midc_(4).
+% One that takes it, and goes on with the answers of the middle aggregate.
+user:rd(rd_catch_inside).
+user:rd_catch_inside(V) :- user:rd_c(A), findall(B, rd_ci(A, B), L), rd_digits(L, 0, V).
+user:rd_ci(A, A).
+user:rd_ci(_, B) :- findall(X, rd_ci_(X), L), rd_digits(L, 0, B0), B is B0 mod 10.
+user:rd_ci(_, B) :- findall(X, rd_ci_(X), L), rd_sum(L, S), B is S - 10.
+user:rd_ci_(5).
+user:rd_ci_(X) :- catch(rd_middle(X), rd(E), rd_less(E, X)).
+user:rd_ci_(4).
+% A recovery that throws in an aggregate of its own, to the catch/3 around.
+user:rd(rd_catch_recovery_aggregate).
+user:rd_catch_recovery_aggregate(V) :- user:rd_c(A), findall(B, rd_cra(A, B), L), rd_digits(L, 0, V).
+user:rd_cra(A, A).
+user:rd_cra(_, B) :- catch(rd_crb(B), rd(E), rd_less(E, B)).
+user:rd_cra(_, 9).
+user:rd_crb(B) :- findall(X, rd_crc(X), [B|_]).
+user:rd_crc(3).
+user:rd_crc(X) :- catch(rd_throws(4), rd(4), rd_middle(X)).
+% Builtins as the goal and the recovery, with an answer of the caller left.
+user:rd(rd_catch_builtin).
+user:rd_catch_builtin(V) :- user:rd_c(A), user:rd_c(B), catch(B > A, _, true), V is 10 * A + B.
+user:rd(rd_catch_builtin_recovery).
+user:rd_catch_builtin_recovery(V) :- user:rd_c(A), user:rd_c(B), catch(throw(rd(B)), rd(E), W is E + A), V is 10 * A + W.
+user:rd(rd_catch_builtin_recovery_fails).
+user:rd_catch_builtin_recovery_fails(V) :- user:rd_c(A), user:rd_c(B), catch(throw(rd(B)), rd(E), E > A), V is 10 * A + B.
+user:rd(rd_catch_builtin_recovery_throws).
+user:rd_catch_builtin_recovery_throws(V) :-
+    user:rd_c(A), catch(rd_cbt(A, B), rd(E), rd_more_than(E, B)), V is 10 * A + B.
+user:rd_cbt(A, B) :- user:rd_c(B), catch(throw(rd(B)), rd(E), B < 3), E < 9, A < 9.
+user:rd_cbt(A, _) :- user:rd_c(B), catch(throw(rd(B)), rd(_), throw(rd(A))).
 % What comes after a catch/3 is not in it, also after the goal has gone on to
 % another answer.
 user:rd(rd_catch_after).

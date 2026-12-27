@@ -2868,7 +2868,8 @@ and run (ctx: WamContext) (s: WamState) : WamState option =
                     if s.WsPC = 0 then
                         result <- Some s
                         running <- false
-                    else s <- endGoal s
+                    elif s.WsPC = goalEnd then s <- endGoal s
+                    else failwithf "no instruction at PC %d" s.WsPC
                 elif (match ctx.WcCancellationToken with
                       | Some t when t.IsCancellationRequested -> true
                       | _ -> false) then running <- false
@@ -2886,8 +2887,9 @@ and run (ctx: WamContext) (s: WamState) : WamState option =
     result
 
 /// The PC that a goal of callGoal returns to.  There is no instruction there:
-/// `run` calls endGoal.
-and goalEnd : int = -1
+/// `run` calls endGoal.  Not -1, which stands for a label that is not found.
+/// callGoal hands a builtin the PC before it, which `run` never gets to see.
+and goalEnd : int = -2
 
 /// catch/3, with its arguments in the registers of s.  It goes on in `ret`.
 and callCatch (ctx: WamContext) (s: WamState) (ret: WamState) : WamState option =
@@ -2903,7 +2905,7 @@ and callGoal (ctx: WamContext) (goal: Value) (catcher: (Value * Value) option) (
         let frame = { CfCatcher = catcher; CfReturn = { ret with WsRegs = Array.copy ret.WsRegs } }
         let regs = Array.create MaxRegs (Unbound -1)
         args |> List.iteri (fun i arg -> regs.[i + 1] <- derefVar ret.WsBindings arg)
-        // One before goalEnd, for a builtin: those go on at the next PC.
+        // A builtin goes on at the next PC, which is then goalEnd.
         let s = { ret with
                     WsPC       = goalEnd - 1
                     WsRegs     = regs
@@ -2981,19 +2983,32 @@ and caughtBy (ball: Value) (s: WamState) (frame: CatcherFrame) : (WamState * Val
             | VList items -> VList (List.map fresh items)
             | _ -> v
         let ball = fresh ball
-        // An aggregate around the catch/3 keeps the answers it has.  One that
-        // began since is over.
-        let answers =
-            s.WsCPs
-            |> List.truncate (s.WsCPsLen - ret.WsCPsLen)
-            |> List.choose (fun cp -> cp.CpAggFrame)
-            |> List.fold (fun _ af -> af.AggOuterAccum) s.WsAggAccum
         let undone =
             { ret with
                 WsRegs       = Array.copy ret.WsRegs
-                WsVarCounter = s.WsVarCounter + names.Count
-                WsAggAccum   = answers }
-        unifyTerms catcher ball undone |> Option.map (fun caught -> caught, recovery)
+                WsVarCounter = s.WsVarCounter + names.Count }
+        unifyTerms catcher ball undone
+        |> Option.map (fun caught -> { caught with WsAggAccum = answersAround ret s }, recovery)
+
+/// The answers of the aggregate around a catch/3, for the state `ret` that it
+/// was called in and the state `s` of a throw in its goal.  `s` holds those of
+/// the innermost aggregate, and each aggregate keeps the answers of the one
+/// around it, so it is what the outermost one that began in the goal keeps.
+///
+/// That goes by the choice points on top of those of the call.  The goal pushes
+/// on that stack, backtracks to no further than it (or `run` is out of the
+/// catch/3), and its cuts are local, so the stack of the call is still under it.
+and answersAround (ret: WamState) (s: WamState) : Value list =
+    let above = s.WsCPsLen - ret.WsCPsLen
+    if above < 0 || not (System.Object.ReferenceEquals(List.skip above s.WsCPs, ret.WsCPs)) then
+        failwith "the goal of a catch/3 lost the choice points of its caller"
+    s.WsCPs
+    |> List.take above
+    |> List.choose (fun cp -> cp.CpAggFrame)
+    |> List.tryLast
+    |> function
+       | Some af -> af.AggOuterAccum
+       | None    -> s.WsAggAccum
 
 /// Run multiple seed states in parallel using TPL (System.Threading.Tasks.Parallel).
 /// WamContext is read-only and safely shared across threads.

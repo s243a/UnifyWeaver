@@ -1165,6 +1165,35 @@ let scenario_chain_choice_point () =
                (nextPCs (RetryPc 3) = Some (3, 2, [ 2; 9 ])
                 && nextPCs (Retry "next") = Some (3, 2, [ 2; 9 ]))
 
+let scenario_catch_invariants () =
+    let ctx = mkContext [| Fail; Proceed |] Map.empty
+    let catchFail ret = callGoal ctx (Str ("=", [ Integer 1; Integer 1 ])) (Some (Unbound 7, Atom "true")) ret
+    let caller = withCPs [ mkCP 9 None None ]
+    let entered = (catchFail caller).Value
+    assertTrue "Catch: a builtin goal ends at goalEnd, in its frame"
+               (entered.WsPC = goalEnd && entered.WsCatchers.Length = 1)
+    let ended = run { ctx with WcCode = [| Fail; Execute "none/0" |] } { entered with WsCPs = []; WsCPsLen = 0 }
+    assertTrue "Catch: run ends the goal and goes on after the catch" (ended = None)
+    assertTrue "Catch: the end of a goal takes its frame off"
+               ((endGoal entered).WsPC = 1 && List.isEmpty (endGoal entered).WsCatchers)
+    let refused (part: string) action =
+        try action () |> ignore; false
+        with Failure message -> message.Contains part
+    // -1 stands for a label that is not found, goalEnd - 1 is for builtins.
+    for pc in [ -1; goalEnd - 1; -100 ] do
+        assertTrue (sprintf "Catch: PC %d is not the end of a goal" pc)
+                   (refused "no instruction at PC" (fun () -> run ctx { entered with WsPC = pc }))
+    let ball = Atom "ball"
+    assertTrue "Catch: a throw goes back to the call"
+               (match recover ctx ball entered with
+                | Some s -> s.WsPC = 1 && s.WsCPsLen = 1 && List.isEmpty s.WsCatchers
+                | None -> false)
+    let lost = "lost the choice points of its caller"
+    assertTrue "Catch: refuses a stack without the caller's choice points"
+               (refused lost (fun () -> recover ctx ball { entered with WsCPs = []; WsCPsLen = 0 }))
+    assertTrue "Catch: refuses a stack with others in their place"
+               (refused lost (fun () -> recover ctx ball { entered with WsCPs = [ mkCP 9 None None ] }))
+
 let scenario_switch_into_chain () =
     let labels = Map.ofList [ ("second", 4); ("third", 6); ("body", 7) ]
     // PC 4 is the second clause of a chain and PC 6 the last.
@@ -1244,6 +1273,7 @@ let main _argv =
     scenario_fork_sequential_fallback_dispatch ()
     scenario_fork_below_min_branches_dispatch ()
     scenario_chain_choice_point ()
+    scenario_catch_invariants ()
     scenario_switch_into_chain ()
     let total = passes + fails
     printfn "RESULT %d/%d" passes total
