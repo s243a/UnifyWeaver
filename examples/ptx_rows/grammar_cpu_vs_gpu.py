@@ -40,8 +40,10 @@ Then times, medians of 7 rounds with the steps taking turns:
   of words;
 * **text to facts**: from the strings to the columns of every parse in host
   memory, for the usual mix, where 1 sentence in 25 has a parse, and for a
-  batch where all of them do. **answers to facts** is the last step alone,
-  with its data already on the device.
+  batch where all of them do. It includes the second launch for further
+  parses and the copies, and leaves out setup and Prolog terms.
+  **answers to facts** is the lookups alone, for one row per sentence (K = 0)
+  that is already on the device: not every parse.
 
 SWI's CPU time on this computer for the same texts is reported too: its own
 parse, ``encode`` and ``decode``. No step here builds a Prolog tree except

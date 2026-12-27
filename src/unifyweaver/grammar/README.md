@@ -260,7 +260,7 @@ facts.sentence[giant_cut.any(1)]                             # empty for "The gi
 - **It has all of G1's facts:** entities with their spans and determiners, modifiers, events, roles, purposes and units. `reader.terms(facts)` writes them out for people.
 - **No role is written by hand.** `grammar_facts.pl` builds one tree of every shape that the rules allow, asks `bounded_grammar.pl` for its facts, and reads the tables off those. Then it repeats the lookup on every shape and must get every fact back, or it refuses the grammar. A changed rule changes the tables.
 
-**What the tests compare:** all the facts of all 12,787 parses of the test sentences above. For each K the reference rebuilds tree K and takes G1's facts for it, and all of a sentence's facts together must be what `parse_sentence/3` gives. Any one of 200-odd changes to the tables is noticed.
+**What the tests compare:** all the facts of all 12,787 parses of the test sentences above. For each K the reference rebuilds tree K and takes G1's facts for it. Separately, a sentence's parses taken together, in any order, must have the facts that `parse_sentence/3` gives. G1 numbers its parses in its own order, so K itself is not compared with it. Any one of 200-odd changes to the tables is noticed.
 
 **Times**, on four cores of a cloud Xeon at 2.3 GHz, without a GPU, from Python strings to the columns of every parse ([numbers](../../../examples/ptx_rows/results/grammar_facts_cloud_2026-12-27.json)). Medians of 7 in ms:
 
@@ -271,7 +271,8 @@ facts.sentence[giant_cut.any(1)]                             # empty for "The gi
 | 16,384 | 20 | 34 |
 | 262,144 | 328 | 824 |
 
-- **Against SWI-Prolog:** `parse_sentence/3` takes 0.30 ms of one core for each of the 9,440 sentences in the last column, trees and facts included. At that rate 262,144 would take 79 s on one core, against 0.82 s here on four. The larger batches repeat the 9,440.
+- **What is timed:** splitting the text, the kernel, a second launch for the further parses, the lookups, and copying the columns to host memory. Setting up and writing Prolog terms are left out.
+- **SWI-Prolog, for scale:** `parse_sentence/3` takes 0.30 ms of one core for each of the 9,440 sentences in the last column. At that rate 262,144 would take 79 s. That is worked out, not measured, on one core and not four, and its output is trees and terms, not columns. So it isn't a measured speedup for the same output. The larger batches repeat the 9,440.
 - **For a single sentence Prolog is faster:** 0.3 against 1.0 ms.
 - **This is text to facts, not text to trees.** The columns hold the same information as G1's facts, but nothing here writes Prolog terms. It has not run on a GPU yet.
 
