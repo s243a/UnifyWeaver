@@ -3299,7 +3299,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
       result =
         case agg_type do
           t when t in [:collect, :findall, :aggregate_all, :bag] -> accum_rev
-          :set -> Enum.uniq(accum_rev)
+          :set -> accum_rev |> Enum.sort(&standard_term_compare/2) |> Enum.uniq()
           :bagof ->
             if accum_rev == [],
               do: throw({:fail, state}),

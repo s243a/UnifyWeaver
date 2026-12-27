@@ -4147,7 +4147,7 @@ def _compute_aggregate(agg_type: str, values: list, state: WamState):
             result = Compound('.', [v, result])
         return result
     if agg_type == 'sum':
-        total = 0.0
+        total = 0  # exact until the first float
         for v in values:
             if isinstance(v, Int):
                 total += v.n
@@ -4155,29 +4155,22 @@ def _compute_aggregate(agg_type: str, values: list, state: WamState):
                 total += v.f
             else:
                 return None
-        return Int(int(total)) if total == int(total) else Float(total)
-    if agg_type == 'min':
-        if not values:
-            return None
+        return Int(total) if isinstance(total, int) else Float(total)
+    if agg_type in ('max', 'min'):
+        # The number itself, so an integer stays one. Of an equal integer and
+        # float it is the float, as in SWI-Prolog.
         best = None
         for v in values:
-            n = v.n if isinstance(v, Int) else (v.f if isinstance(v, Float) else None)
-            if n is None:
+            if not isinstance(v, (Int, Float)):
                 return None
-            if best is None or n < best:
-                best = n
-        return Int(int(best)) if isinstance(best, int) or best == int(best) else Float(best)
-    if agg_type == 'max':
-        if not values:
-            return None
-        best = None
-        for v in values:
-            n = v.n if isinstance(v, Int) else (v.f if isinstance(v, Float) else None)
-            if n is None:
-                return None
-            if best is None or n > best:
-                best = n
-        return Int(int(best)) if isinstance(best, int) or best == int(best) else Float(best)
+            if best is None:
+                best = v
+                continue
+            n = v.n if isinstance(v, Int) else v.f
+            m = best.n if isinstance(best, Int) else best.f
+            if (n > m if agg_type == 'max' else n < m) or (n == m and isinstance(v, Float)):
+                best = v
+        return best
     return None
 
 

@@ -119,7 +119,7 @@ compile_predicates_collect_cil([PredIndicator|Rest], Options, NativeParts, WamPa
         WamParts = RestWam
     ;   option(wam_fallback(WamFB), Options, true),
         WamFB \== false,
-        wam_target:compile_predicate_to_wam(Module:Pred/Arity, Options, WamRaw),
+        wam_target:compile_predicate_to_wam(Module:Pred/Arity, [called_aggregates([])|Options], WamRaw),
         compile_wam_predicate_to_cil(Pred/Arity, WamRaw, Options, PredCode)
     ->  format(user_error, '  ~w/~w: WAM fallback~n', [Pred, Arity]),
         NativeParts = RestNative,

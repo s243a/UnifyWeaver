@@ -12263,7 +12263,10 @@ classify_predicates([PredIndicator|Rest], Options, [Entry|RestEntries]) :-
         ),
         % Inside a branch or an aggregate such groups stay a call: the cell
         % engine runs bagof/3 and setof/3 as goals.
-        WamOptions = [inline_inner_groups(false)|WamOptions1],
+        % Both engines run aggregate_all/3 and findall/3 as goals too, with any
+        % goal and template.
+        WamOptions = [inline_inner_groups(false),
+                      called_aggregates([aggregate_all, findall, bagof, setof])|WamOptions1],
         wam_target:compile_predicate_to_wam(Module:Pred/Arity, WamOptions, WamCode0),
         % R-1c: initialise, before the guard, every permanent variable first
         % seen inside an if-then-else/disjunction and read after it (Rust

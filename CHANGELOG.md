@@ -34,11 +34,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cut inside a condition and a failing negation no longer reach the
   clause. Lowered functions and parallel clause forking leave a
   predicate alone when one of its cuts can stop a later clause.
-- **`aggregate_all/3`, `bagof/3` and `setof/3` work inside a branch or another
-  aggregate on the WAM targets.** `( aggregate_all(count, G, N), N > 0 -> ...
-  ; ... )` always took the else branch, because the aggregate was compiled as a
-  call to a predicate that only Rust has. `aggregate_all(sum(X * 2), G, S)`, and
-  `max/1` and `min/1` of an expression, are now evaluated for each answer.
+- **`aggregate_all/3` works inside a branch or another aggregate on the C++,
+  JavaScript, Go, Python, R, Haskell, F# and Rust WAM targets**, and on Elixir
+  except that a parallel aggregate repeats answers. `( aggregate_all(count, G,
+  N), N > 0 -> ... ; ... )` always took the else branch, because the aggregate
+  was a call to a predicate that only Rust has. `bagof/3` and `setof/3` work
+  there too on C++ and JavaScript, and without free variables on Go and Rust.
+  C and Scala still have no count, sum, max or min, and WAT has those but no
+  lists.
+- **`aggregate_all(sum(X * 2), G, S)`, and `max/1` and `min/1` of an
+  expression, are evaluated for each answer** on the same targets and WAT. Sums,
+  maxima and minima of integers are exact on C++, Go, Python, Haskell, Elixir
+  and Rust.
+- **`findall/3` over a predicate with three clauses or more on the Haskell WAM
+  target** gives its answers in the order of the clauses, also with another
+  aggregate in its goal.
+- **An aggregate that a WAM target cannot run is an error when it is compiled**
+  (`unsupported_aggregate`), not a goal that always fails: a cut or a variable
+  as the goal, `max(X, W)`, and `bagof/3` and `setof/3` on Python, Haskell, F#,
+  WAT, Lua, Kotlin and CIL.
 - **Cross-target sweep: PutStructure A-register bind-through
   (M139/M140 class) fixed in Go, Scala, Kotlin, Haskell, C, and WAT.**
   After the Rust P4 fix, behavioral probes through every other

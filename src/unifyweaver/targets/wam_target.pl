@@ -139,6 +139,10 @@ compile_wam_module(Predicates, Options, Code) :-
 compile_clauses_to_wam(Pred, Arity, Clauses, Options, Code) :-
     format(string(Label), "~w/~w:", [Pred, Arity]),
     b_setval(wam_undone_scope_vars, []),
+    b_setval(wam_compiled_pred, Pred/Arity),
+    % The aggregates that the target can run as a call, see refused_aggregate/2.
+    option(called_aggregates(Called), Options, default),
+    b_setval(wam_called_aggregates, Called),
     (   option(inline_bagof_setof(true), Options)
     ->  b_setval(wam_inline_bagof_setof, true)
     ;   b_setval(wam_inline_bagof_setof, false)
@@ -1535,10 +1539,76 @@ inline_construct_(once(_)).
 inline_construct_(forall(_, _)).
 inline_construct_(G) :- inline_aggregate(G, _, _, _).
 
-inline_aggregate(aggregate_all(T, G, R), T, G, R).
-inline_aggregate(findall(T, G, R), T, G, R).
-inline_aggregate(bagof(T, G, R), T, G, R) :- wam_inline_bagof_setof_enabled.
-inline_aggregate(setof(T, G, R), T, G, R) :- wam_inline_bagof_setof_enabled.
+inline_aggregate(Agg, T, G, R) :-
+    aggregate_goal(Agg, _, T, G, R),
+    \+ refused_aggregate(Agg, _).
+
+aggregate_goal(aggregate_all(T, G, R), aggregate_all, T, G, R).
+aggregate_goal(findall(T, G, R), findall, T, G, R).
+aggregate_goal(bagof(T, G, R), bagof, T, G, R).
+aggregate_goal(setof(T, G, R), setof, T, G, R).
+
+%% refused_aggregate(+Agg, -Why) is semidet.
+%  Agg is not compiled in line, because the code would not do what Agg does:
+%
+%    template     aggregate_all/3 with other templates than these. The
+%                 instructions have no max(X, Witness).
+%    cut          it is local to the goal; in line it would cut the clause.
+%                 (findall/3 is compiled in line with one, as before.)
+%    variable     the goal, or a goal in it, is only known at run time.
+%    not_in_line  bagof/3 and setof/3 without inline_bagof_setof(true).
+%
+%  Then it is a call if the target can run that, see check_aggregate/1.
+refused_aggregate(Agg, Why) :-
+    aggregate_goal(Agg, Name, Template, Goal, _),
+    refused_aggregate_(Name, Template, Goal, Why),
+    !.
+
+refused_aggregate_(aggregate_all, Spec, _, template) :-
+    \+ ( nonvar(Spec), memberchk(Spec, [count, sum(_), max(_), min(_), bag(_), set(_)]) ).
+refused_aggregate_(Name, _, _, not_in_line) :-
+    memberchk(Name, [bagof, setof]),
+    \+ wam_inline_bagof_setof_enabled.
+refused_aggregate_(_, _, Goal, variable) :-
+    strip_carets(Goal, Plain),
+    runtime_goal(Plain).
+refused_aggregate_(Name, _, Goal, cut) :-
+    Name \== findall,
+    strip_carets(Goal, Plain),
+    visible_cut(Plain).
+
+%% check_aggregate(+Goal)
+%  Throws if Goal is an aggregate that is neither compiled in line nor one
+%  that the target can call. Such a call fails or crashes at run time, so
+%  that a program takes the wrong branch without a word. called_aggregates(Names)
+%  is the target's list; without that option only bagof/3 and setof/3 of a
+%  target that never compiles them in line are taken for calls that work.
+check_aggregate(Goal) :-
+    (   nonvar(Goal),
+        refused_aggregate(Goal, Why),
+        functor(Goal, Name, _),
+        \+ callable_aggregate(Name, Why)
+    ->  ( catch(b_getval(wam_compiled_pred, PI), _, fail) -> true ; PI = '?' ),
+        format(string(Message), "in ~w: ~W is not supported here (~w)",
+               [PI, Goal, [quoted(true), max_depth(12), spacing(next_argument)], Why]),
+        throw(error(unsupported_aggregate(Name/3, Why), context(PI, Message)))
+    ;   true
+    ).
+
+%% rethrow_unsupported_aggregate(+Error)
+%  The recovery goal of a target that turns a predicate which does not compile
+%  into a comment or an empty one: fails, but not for check_aggregate/1.
+rethrow_unsupported_aggregate(Error) :-
+    nonvar(Error),
+    Error = error(unsupported_aggregate(_, _), _),
+    throw(Error).
+
+callable_aggregate(Name, Why) :-
+    ( catch(b_getval(wam_called_aggregates, Called), _, fail) -> true ; Called = default ),
+    (   Called == default
+    ->  Why == not_in_line
+    ;   memberchk(Name, Called)
+    ).
 
 %% init_goals(+Goals0, +Seen, +After, -Goals)
 %  Seen: variables that occurred before Goals0 on this path. After: the
@@ -2192,21 +2262,10 @@ compile_goals([Goal|Rest], V0, HasEnv, Vf, Code) :-
     ->  b_setval(wam_clause_in_construct, true)
     ;   true
     ),
-    % Check for aggregate_all/findall/bagof/setof first — these are
-    % always compiled inline.
-    (   Goal = aggregate_all(Template, InnerGoal, Result)
-    ->  compile_aggregate_all(Template, InnerGoal, Result, V0, V1, GoalCode),
-        compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
-    ;   Goal = findall(Template, InnerGoal, Result)
-    ->  compile_findall(Template, InnerGoal, Result, V0, V1, GoalCode),
-        compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
-    ;   wam_inline_bagof_setof_enabled,
-        Goal = bagof(Template, InnerGoal, Result)
-    ->  compile_bagof(Template, InnerGoal, Result, V0, V1, GoalCode),
-        compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
-    ;   wam_inline_bagof_setof_enabled,
-        Goal = setof(Template, InnerGoal, Result)
-    ->  compile_setof(Template, InnerGoal, Result, V0, V1, GoalCode),
+    check_aggregate(Goal),
+    % aggregate_all/findall/bagof/setof first: in line where that is right.
+    (   inline_aggregate(Goal, _, _, _)
+    ->  compile_aggregate(Goal, V0, V1, GoalCode),
         compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
     % If-then-else: (Cond -> Then ; Else)
     ;   Goal = (CondGoal -> ThenGoal ; ElseGoal)
@@ -2537,16 +2596,18 @@ free_witness_walk(LHS^RHS, Exclude, Acc, Out) :- !,
     free_witness_walk(RHS, Exclude2, Acc, Out).
 % Nested aggregate-style binders introduce their own scope: vars in
 % the inner Template (and the inner Result) are local to the inner
-% aggregate and don''t escape as witnesses of the outer. Walk only
-% the inner Goal with those vars added to the exclude set.
+% aggregate and don''t escape as witnesses of the outer.
+% findall/3 and aggregate_all/3 leave the variables of their goal unbound,
+% so none of them is a witness by its place there: it is bound before the
+% outer aggregate, the same for every answer, or by another goal in it, where
+% the walk finds it. bagof/3 and setof/3 bind theirs, group by group: walk the
+% inner Goal with the template's and the result's added to the exclude set.
 free_witness_walk(bagof(T, G, R), Exclude, Acc, Out) :- !,
     nested_aggregate_walk(T, G, R, Exclude, Acc, Out).
 free_witness_walk(setof(T, G, R), Exclude, Acc, Out) :- !,
     nested_aggregate_walk(T, G, R, Exclude, Acc, Out).
-free_witness_walk(findall(T, G, R), Exclude, Acc, Out) :- !,
-    nested_aggregate_walk(T, G, R, Exclude, Acc, Out).
-free_witness_walk(aggregate_all(T, G, R), Exclude, Acc, Out) :- !,
-    nested_aggregate_walk(T, G, R, Exclude, Acc, Out).
+free_witness_walk(findall(_, _, _), _, Acc, Acc) :- !.
+free_witness_walk(aggregate_all(_, _, _), _, Acc, Acc) :- !.
 free_witness_walk(Compound, Exclude, Acc, Out) :-
     Compound =.. [_|Args],
     free_witness_walk_list(Args, Exclude, Acc, Out).
@@ -2951,12 +3012,9 @@ compile_inner_call_goals([Goal|Rest], V0, Vf, Code) :-
     ->  compile_disjunction(LeftGoal, RightGoal, V0, V1, no, GoalCode),
         compile_inner_call_goals(Rest, V1, Vf, RestCode),
         join_goal_codes(GoalCode, RestCode, Code)
-    ;   Goal = findall(Template, InnerGoal, Result)
-    ->  compile_findall(Template, InnerGoal, Result, V0, V1, GoalCode),
-        compile_inner_call_goals(Rest, V1, Vf, RestCode),
-        join_goal_codes(GoalCode, RestCode, Code)
-    ;   inline_inner_aggregate(Goal)
-    ->  compile_inner_aggregate(Goal, V0, V1, GoalCode),
+    ;   check_aggregate(Goal),
+        inline_inner_aggregate(Goal)
+    ->  compile_aggregate(Goal, V0, V1, GoalCode),
         compile_inner_call_goals(Rest, V1, Vf, RestCode),
         join_goal_codes(GoalCode, RestCode, Code)
     % M93b: \+ G inlining for inner goal positions (if-then-else
@@ -2996,28 +3054,17 @@ compile_inner_call_goals([Goal|Rest], V0, Vf, Code) :-
     ).
 
 %% inline_inner_aggregate(+Goal) is semidet.
-%  Goal, inside a branch or the goal of another aggregate, is an
-%  aggregate_all/3, bagof/3 or setof/3 to compile in line as in a clause
-%  body. As a call it needs a predicate of that name, which few runtimes have.
-%  Where the code in line would be wrong it stays that call: for other
-%  templates than these, a goal that is only known at run time, a cut (it is
-%  local to the goal), and groups if the target takes only calls for them.
+%  Goal, inside a branch or the goal of another aggregate, is an aggregate to
+%  compile in line, as in a clause body. The exception is a bagof/3 or setof/3
+%  with groups on a target that has them in its called version only.
 inline_inner_aggregate(Goal) :-
-    nonvar(Goal),
-    (   Goal = aggregate_all(Spec, Inner, _)
-    ->  nonvar(Spec),
-        memberchk(Spec, [count, sum(_), max(_), min(_), bag(_), set(_)])
-    ;   ( Goal = bagof(Template, Inner, _) ; Goal = setof(Template, Inner, _) ),
-        wam_inline_bagof_setof_enabled,
-        (   wam_inline_inner_groups_enabled
-        ->  true
-        ;   find_free_witnesses(Template, Inner, Groups),
-            Groups == []
-        )
-    ),
-    strip_carets(Inner, Plain),
-    \+ visible_cut(Plain),
-    \+ runtime_goal(Plain).
+    inline_aggregate(Goal, Template, Inner, _),
+    (   memberchk(Goal, [bagof(_, _, _), setof(_, _, _)]),
+        \+ wam_inline_inner_groups_enabled
+    ->  find_free_witnesses(Template, Inner, Groups),
+        Groups == []
+    ;   true
+    ).
 
 strip_carets(G, Plain) :-
     (   nonvar(G), G = _^Inner
@@ -3025,18 +3072,22 @@ strip_carets(G, Plain) :-
     ;   Plain = G
     ).
 
-compile_inner_aggregate(aggregate_all(Spec, Goal, Result), V0, Vf, Code) :-
+compile_aggregate(aggregate_all(Spec, Goal, Result), V0, Vf, Code) :-
     compile_aggregate_all(Spec, Goal, Result, V0, Vf, Code).
-compile_inner_aggregate(bagof(Template, Goal, Result), V0, Vf, Code) :-
+compile_aggregate(findall(Template, Goal, Result), V0, Vf, Code) :-
+    compile_findall(Template, Goal, Result, V0, Vf, Code).
+compile_aggregate(bagof(Template, Goal, Result), V0, Vf, Code) :-
     compile_bagof(Template, Goal, Result, V0, Vf, Code).
-compile_inner_aggregate(setof(Template, Goal, Result), V0, Vf, Code) :-
+compile_aggregate(setof(Template, Goal, Result), V0, Vf, Code) :-
     compile_setof(Template, Goal, Result, V0, Vf, Code).
 
 %% runtime_goal(+Goal) is semidet.
-%  A goal that Goal runs is a variable.
+%  A goal that Goal runs is a variable, or has one for its module.
 runtime_goal(G0) :-
     unqualified_goal(G0, G),
     (   var(G)
+    ->  true
+    ;   G = M:Inner, ( var(M) ; var(Inner) )
     ->  true
     ;   control_subgoal(G, Sub),
         runtime_goal(Sub)

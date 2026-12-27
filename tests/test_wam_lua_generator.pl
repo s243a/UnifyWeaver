@@ -269,7 +269,7 @@ test(lua_interpreter_uses_items_ir_policy) :-
     read_file_to_string(Path, Content, []),
     sub_string(Content, _, _, _, "wam_lua_emit_ir_mode(Options, EmitMode, IrMode)"),
     sub_string(Content, _, _, _, "wam_ir_mode(wam_lua, EmitMode, Options, IrMode)"),
-    sub_string(Content, _, _, _, "compile_predicate_to_wam_items(PredIndicator, [ite_use_y_level(true)], WamCode)"),
+    sub_string(Content, _, _, _, "compile_predicate_to_wam_items(PredIndicator, [ite_use_y_level(true), called_aggregates([])], WamCode)"),
     sub_string(Content, _, _, _, "compile_predicate_to_wam_text(PredIndicator, [ite_use_y_level(true)], WamCode)"),
     !.
 

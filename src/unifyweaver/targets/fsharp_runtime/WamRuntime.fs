@@ -340,18 +340,33 @@ and copyTermArgs (c: int) (m: Map<int,int>) (xs: Value list) : Value list * int 
 /// None: the aggregate fails, as max and min of no answers or of something
 /// not a number do.
 let applyAggregation (typ: string) (vals: Value list) : Value option =
-    let best better =
-        let number = function Integer n -> Some (float n) | Float f -> Some f | _ -> None
-        if List.isEmpty vals || List.exists (number >> Option.isNone) vals then None
-        else Some (List.reduce (fun a b -> if better (number b) (number a) then b else a) vals)
+    let isNumber = function Integer _ | Float _ -> true | _ -> false
+    let toFloat = function Integer n -> float n | Float f -> f | _ -> 0.0
+    // The number itself, so an integer stays one. Of an equal integer and
+    // float it is the float.
+    let best sign =
+        let pick a b =
+            let order =
+                match a, b with
+                | Integer x, Integer y -> compare y x
+                | _ -> compare (toFloat b) (toFloat a)
+            match b with
+            | Float _ when order = 0 -> b
+            | _ when order = sign -> b
+            | _ -> a
+        if List.isEmpty vals || not (List.forall isNumber vals) then None
+        else Some (List.reduce pick vals)
     match typ with
     | "sum" ->
-        let toNum = function Integer n -> float n | Float f -> f | _ -> 0.0
-        let s = List.sumBy toNum vals
-        Some (if float (int s) = s then Integer (int s) else Float s)
+        // Exact until the first float, or the first sum that does not fit.
+        let add a b =
+            match a, b with
+            | Integer x, Integer y when int64 x + int64 y = int64 (x + y) -> Integer (x + y)
+            | _ -> Float (toFloat a + toFloat b)
+        Some (List.fold add (Integer 0) vals)
     | "count"   -> Some (Integer (List.length vals))
-    | "max"     -> best (>)
-    | "min"     -> best (<)
+    | "max"     -> best 1
+    | "min"     -> best -1
     | _         -> Some (VList vals)
 
 // ----------------------------------------------------------------------------

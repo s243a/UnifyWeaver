@@ -1770,6 +1770,102 @@ conformance_query(bagof_inner, 'bgi_ok/1', [in_findall_none], true).
 conformance_query(bagof_inner, 'bgi_ok/1', [count_in], true).
 conformance_query(bagof_inner, 'bgi_ok/1', [not], true).
 
+% agg_num: which number sum/1, max/1 and min/1 give: an integer or a float, as
+% is/2 has it, and the one that was picked. set/1 sorts. agg_big: beyond 2^53,
+% where a float is not exact.
+:- dynamic user:agn_x/2, user:agn_ok/1, user:agb_x/2, user:agb_ok/1.
+user:agn_x(half, 1).
+user:agn_x(half, 2.5).
+user:agn_x(whole, 1).
+user:agn_x(whole, 2.0).
+user:agn_x(high, 1.5).
+user:agn_x(high, 3).
+user:agn_x(high, 2.5).
+user:agn_x(low, 2.5).
+user:agn_x(low, 1).
+user:agn_x(low, 1.5).
+user:agn_x(atoms, c).
+user:agn_x(atoms, b).
+user:agn_x(atoms, a).
+user:agn_x(atoms, c).
+user:agn_x(atoms, b).
+user:agn_x(ints, 3).
+user:agn_x(ints, 1).
+user:agn_x(ints, 2).
+user:agn_x(ints, 3).
+user:agn_ok(sum_half) :- aggregate_all(sum(X), user:agn_x(half, X), S), S == 3.5.
+user:agn_ok(sum_whole) :- aggregate_all(sum(X), user:agn_x(whole, X), S), S == 3.0.
+user:agn_ok(sum_ints) :- aggregate_all(sum(X), user:agn_x(ints, X), S), S == 9.
+user:agn_ok(max_int) :- aggregate_all(max(X), user:agn_x(high, X), M), M == 3.
+user:agn_ok(max_float) :- aggregate_all(max(X), user:agn_x(low, X), M), M == 2.5.
+user:agn_ok(min_int) :- aggregate_all(min(X), user:agn_x(low, X), M), M == 1.
+user:agn_ok(min_float) :- aggregate_all(min(X), user:agn_x(high, X), M), M == 1.5.
+user:agn_ok(max_none) :- aggregate_all(max(X), user:agn_x(none, X), _).
+user:agn_ok(min_none) :- aggregate_all(min(X), user:agn_x(none, X), _).
+user:agn_ok(set_atoms) :- aggregate_all(set(X), user:agn_x(atoms, X), L), L = [A, B, C], A == a, B == b, C == c.
+user:agn_ok(set_ints) :- aggregate_all(set(X), user:agn_x(ints, X), L), L = [A, B, C], A == 1, B == 2, C == 3.
+conformance_program(agg_num, [user:agn_x/2, user:agn_ok/1]).
+conformance_query(agg_num, 'agn_ok/1', [sum_half], true).
+conformance_query(agg_num, 'agn_ok/1', [sum_whole], true).
+conformance_query(agg_num, 'agn_ok/1', [sum_ints], true).
+conformance_query(agg_num, 'agn_ok/1', [max_int], true).
+conformance_query(agg_num, 'agn_ok/1', [max_float], true).
+conformance_query(agg_num, 'agn_ok/1', [min_int], true).
+conformance_query(agg_num, 'agn_ok/1', [min_float], true).
+conformance_query(agg_num, 'agn_ok/1', [max_none], false).
+conformance_query(agg_num, 'agn_ok/1', [min_none], false).
+conformance_query(agg_num, 'agn_ok/1', [set_atoms], true).
+conformance_query(agg_num, 'agn_ok/1', [set_ints], true).
+user:agb_x(one, 9007199254740993).
+user:agb_x(up, 9007199254740992).
+user:agb_x(up, 9007199254740993).
+user:agb_x(down, 9007199254740993).
+user:agb_x(down, 9007199254740992).
+user:agb_ok(sum) :- aggregate_all(sum(X), user:agb_x(one, X), S), S == 9007199254740993.
+user:agb_ok(max_up) :- aggregate_all(max(X), user:agb_x(up, X), M), M == 9007199254740993.
+user:agb_ok(max_down) :- aggregate_all(max(X), user:agb_x(down, X), M), M == 9007199254740993.
+user:agb_ok(min_up) :- aggregate_all(min(X), user:agb_x(up, X), M), M == 9007199254740992.
+user:agb_ok(min_down) :- aggregate_all(min(X), user:agb_x(down, X), M), M == 9007199254740992.
+user:agb_ok(rounded) :- aggregate_all(sum(X), user:agb_x(one, X), S), S == 9007199254740992.
+conformance_program(agg_big, [user:agb_x/2, user:agb_ok/1]).
+conformance_query(agg_big, 'agb_ok/1', [sum], true).
+conformance_query(agg_big, 'agb_ok/1', [max_up], true).
+conformance_query(agg_big, 'agb_ok/1', [max_down], true).
+conformance_query(agg_big, 'agb_ok/1', [min_up], true).
+conformance_query(agg_big, 'agb_ok/1', [min_down], true).
+conformance_query(agg_big, 'agb_ok/1', [rounded], false).
+
+% bagof_sum: a bagof/3 or setof/3 around an aggregate with an expression groups
+% by K only, not by the variables of the expression. F is bound outside.
+:- dynamic user:bgs_w/2, user:bgs_q/2, user:bgs_bag/3, user:bgs_set/3, user:bgs_all/2, user:bgs_ok/1.
+user:bgs_w(k1, c).
+user:bgs_w(k2, b).
+user:bgs_w(k1, a).
+user:bgs_q(a, 1).
+user:bgs_q(a, 2).
+user:bgs_q(b, 3).
+user:bgs_q(c, 4).
+user:bgs_bag(F, K, L) :- bagof(X-S, ( user:bgs_w(K, X), aggregate_all(sum(Y * F), user:bgs_q(X, Y), S) ), L).
+user:bgs_set(F, K, L) :- setof(X-S, ( user:bgs_w(K, X), aggregate_all(sum(Y * F), user:bgs_q(X, Y), S) ), L).
+user:bgs_all(F, L) :- bagof(S, K^X^( user:bgs_w(K, X), aggregate_all(max(Y * F), user:bgs_q(X, Y), S) ), L).
+user:bgs_ok(bag) :- user:bgs_bag(2, K, L), K == k1, L = [X1-S1, X2-S2], X1 == c, S1 =:= 8, X2 == a, S2 =:= 6.
+user:bgs_ok(bag_next) :- user:bgs_bag(2, K, L), K == k2, L = [X-S], X == b, S =:= 6.
+user:bgs_ok(bag_split) :- user:bgs_bag(2, K, L), K == k1, L = [_].
+user:bgs_ok(set) :- user:bgs_set(2, K, L), K == k1, L = [X1-S1, X2-S2], X1 == a, S1 =:= 6, X2 == c, S2 =:= 8.
+user:bgs_ok(set_next) :- user:bgs_set(2, K, L), K == k2, L = [X-S], X == b, S =:= 6.
+user:bgs_ok(set_split) :- user:bgs_set(2, K, L), K == k1, L = [_].
+user:bgs_ok(all) :- user:bgs_all(2, L), L = [A, B, C], A =:= 8, B =:= 6, C =:= 4.
+conformance_program(bagof_sum, [
+    user:bgs_w/2, user:bgs_q/2, user:bgs_bag/3, user:bgs_set/3, user:bgs_all/2, user:bgs_ok/1
+]).
+conformance_query(bagof_sum, 'bgs_ok/1', [bag], true).
+conformance_query(bagof_sum, 'bgs_ok/1', [bag_next], true).
+conformance_query(bagof_sum, 'bgs_ok/1', [bag_split], false).
+conformance_query(bagof_sum, 'bgs_ok/1', [set], true).
+conformance_query(bagof_sum, 'bgs_ok/1', [set_next], true).
+conformance_query(bagof_sum, 'bgs_ok/1', [set_split], false).
+conformance_query(bagof_sum, 'bgs_ok/1', [all], true).
+
 % Programs whose every query runs, also under CONFORMANCE_SAMPLE: each query
 % is a shape of its own, and an `all` query can hide one that is wrong.
 conformance_unsampled(arg_live).
@@ -1788,6 +1884,9 @@ conformance_unsampled(count_term).
 conformance_unsampled(bagof_term).
 conformance_unsampled(agg_inner).
 conformance_unsampled(agg_expr).
+conformance_unsampled(agg_num).
+conformance_unsampled(agg_big).
+conformance_unsampled(bagof_sum).
 conformance_unsampled(bagof_inner).
 
 % ============================================================

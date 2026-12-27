@@ -3943,7 +3943,8 @@ WamRuntime$aggregate_result <- function(kind, collected, table) {
         uniq <- c(uniq, list(item))
       }
     }
-    items <- uniq
+    # compare_terms only derefs through state: the answers are copies.
+    items <- WamRuntime$wam_sort_terms(list(bindings = list()), uniq, table)
   }
   if ((identical(k, "bagof") || identical(k, "setof")) && length(items) == 0L) {
     return(NULL)

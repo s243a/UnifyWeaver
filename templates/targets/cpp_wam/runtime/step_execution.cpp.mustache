@@ -1230,16 +1230,21 @@ static Value finalize_aggregate(const std::string& kind, const std::vector<Value
         return Value::Integer(sum_i);
     }
     if (kind == "min" || kind == "max") {
-        if (acc.empty()) return Value{};  // no answer to pick: fails
-        const Value* best = &acc[0];
-        for (std::size_t k = 1; k < acc.size(); ++k) {
-            if (!is_num(acc[k])) return Value{};
-            if (kind == "min" ? (as_d(acc[k]) < as_d(*best))
-                              : (as_d(acc[k]) > as_d(*best))) {
-                best = &acc[k];
+        // The number itself: an integer stays one, and two of them compare
+        // exactly. Of an equal integer and float it is the float.
+        auto less = [&](const Value& a, const Value& b) {
+            if (a.tag == Value::Tag::Integer && b.tag == Value::Tag::Integer) return a.i < b.i;
+            return as_d(a) < as_d(b);
+        };
+        const Value* best = nullptr;  // no answer to pick: fails
+        for (const Value& v : acc) {
+            if (!is_num(v)) return Value{};
+            if (!best || (kind == "min" ? less(v, *best) : less(*best, v))
+                || (v.tag == Value::Tag::Float && !less(v, *best) && !less(*best, v))) {
+                best = &v;
             }
         }
-        return *best;
+        return best ? *best : Value{};
     }
     // "collect" (findall), bagof/setof, and aggregate_all bag/set all
     // build a list. bagof/setof fail on empty; findall and

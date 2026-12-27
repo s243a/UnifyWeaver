@@ -300,7 +300,7 @@ wam_haskell_indicator_in_list(_Mod:Pred/Arity, HotPreds) :-
 
 % Compile WAM code on demand for the lowerability check and emission.
 wam_haskell_predicate_wamcode(PredIndicator, WamCode) :-
-    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true)], WamCode).
+    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([])], WamCode).
 
 % ============================================================================
 % PHASE F1: FACT PREDICATE CLASSIFICATION
@@ -1490,14 +1490,18 @@ backtrackInner s = case wsCPs s of
 -- aggregate, with or without answers. The frame holds where that is and
 -- the answers that an enclosing aggregate has so far.
 finalizeAggregate :: WamState -> Maybe WamState
-finalizeAggregate s = go (wsCPsLen s) (wsCPs s)
+finalizeAggregate s = closeAggregate s >>= either backtrack Just
+
+-- | As finalizeAggregate, but an aggregate that fails is Left: the state
+-- without its frame, to go on with what is below.
+closeAggregate :: WamState -> Maybe (Either WamState WamState)
+closeAggregate s = go (wsCPsLen s) (wsCPs s)
   where
     go _ [] = Nothing
     go n (cp : rest) = case cpAggFrame cp of
-      Just (AggFrame typ _valReg resReg returnPC outerAccum _) ->
-        case applyAggregation typ (reverse (wsAggAccum s)) of
-       -- The aggregate fails: go on with what is below its frame.
-       Nothing -> backtrack s { wsCPs = rest, wsCPsLen = n - 1, wsAggAccum = outerAccum }
+      Just (AggFrame typ _valReg resReg returnPC outerAccum _ names) ->
+        case applyAggregation names typ (reverse (wsAggAccum s)) of
+       Nothing -> Just (Left s { wsCPs = rest, wsCPsLen = n - 1, wsAggAccum = outerAccum })
        Just result ->
         let -- Restore the CP snapshot state so we can read Y-registers
             -- from the stack (cpRegs only has A/X registers).
@@ -1516,7 +1520,7 @@ finalizeAggregate s = go (wsCPsLen s) (wsCPs s)
                 , cpTrailLen cp + 1
                 )
               _ -> (cpRegs cp, cpBindings cp, cpStack cp, restoredTrail, cpTrailLen cp)
-        in Just s { wsPC = returnPC
+        in Just $ Right s { wsPC = returnPC
                   , wsRegs = finalRegs
                   , wsStack = finalStack
                   , wsBindings = finalBindings
@@ -1680,9 +1684,11 @@ runBranchForFork !ctx !parent !branchPC =
                  -- internal solutions, keep exploring. Otherwise the
                  -- branch is exhausted — return its contribution
                  -- without finalizing the outer aggregate.
+                 -- An aggregate that the branch opened itself ends here.
                  in case backtrackInner s1 of
                       Just s2 -> runBranchLoop s2
-                      Nothing -> wsAggAccum s1
+                      Nothing | ownFrame s1 -> closeOwn s1
+                              | otherwise -> wsAggAccum s1
                -- Suppress nested forks: redirect Par* to sequential
                -- equivalents inside a branch. Only the OUTERMOST
                -- ParTryMeElse (the one that triggered forkParBranches)
@@ -1708,12 +1714,30 @@ runBranchForFork !ctx !parent !branchPC =
                            -- backtrack function wipes wsAggAccum by
                            -- calling finalizeAggregate when it hits the
                            -- aggregate-frame CP.
-                           case wsCPs s of
-                             (cp : _) | Just _ <- cpAggFrame cp ->
-                               wsAggAccum s
-                             _ -> case backtrack s of
-                               Just s3 -> runBranchLoop s3
-                               Nothing -> wsAggAccum s
+                           -- The frame of an aggregate that the branch
+                           -- opened itself is finalized as usual.
+                           retry s
+
+    retry !s = case wsCPs s of
+      (cp : _) | Just _ <- cpAggFrame cp ->
+        if ownFrame s then closeOwn s else wsAggAccum s
+      _ -> case backtrack s of
+        Just s3 -> runBranchLoop s3
+        Nothing -> wsAggAccum s
+
+    closeOwn !s = case closeAggregate s of
+      Just (Right s2)   -> runBranchLoop s2
+      Just (Left below) -> retry below
+      Nothing           -> wsAggAccum s
+
+    -- The nearest aggregate frame is above what the parent had.
+    ownFrame s = go (wsCPsLen s) (wsCPs s)
+      where
+        go n (cp : rest)
+          | n <= wsCPsLen parent = False
+          | Just _ <- cpAggFrame cp = True
+          | otherwise = go (n - 1) rest
+        go _ [] = False
 
 -- | Fork every branch of a Par* chain and merge their aggregate
 -- contributions via the outer aggregate''s strategy. Returns the
@@ -1722,7 +1746,9 @@ forkParBranches :: WamContext -> WamState -> MergeStrategy -> Int -> WamState
 forkParBranches !ctx !s _strategy !elsePC =
   let branchPCs = enumerateParBranches ctx (wsPC s) elsePC
       branchResults = parMap rdeepseq (runBranchForFork ctx s) branchPCs
-      allValues = concat branchResults
+      -- An accumulator has the last answer first: so has each branch, and
+      -- the last branch comes first.
+      allValues = concat (reverse branchResults)
       -- Combine into the current state''s accumulator before
       -- finalizing. finalizeAggregate''s applyAggregation folds
       -- these per the aggregate''s afType (which matches the
@@ -1795,30 +1821,76 @@ raceToTrue actions = do
 
 -- | Apply aggregation function to collected values. Nothing: the aggregate
 -- fails, as max and min of no answers or of something not a number do.
-applyAggregation :: String -> [Value] -> Maybe Value
-applyAggregation "sum" vals =
-  let toNum (Integer n) = fromIntegral n
-      toNum (Float f) = f
-      toNum _ = 0
-      s = sum (map toNum vals)
-  in Just (if fromIntegral (round s :: Int) == s then Integer (round s) else Float s)
-applyAggregation "max" vals = bestAggregate (>) vals
-applyAggregation "min" vals = bestAggregate (<) vals
-applyAggregation "count" vals = Just (Integer (length vals))
-applyAggregation "collect" vals = Just (VList vals)
-applyAggregation "bag" vals = Just (VList vals)
-applyAggregation "set" vals = Just (VList (nub vals))
-applyAggregation _ vals = Just (VList vals)
-
--- | The first value that no other one is better than.
-bestAggregate :: (Double -> Double -> Bool) -> [Value] -> Maybe Value
-bestAggregate better vals = mapM number vals >>= pick
+applyAggregation :: InternTable -> String -> [Value] -> Maybe Value
+applyAggregation _ "sum" vals = Just (foldl add (Integer 0) vals)
   where
-    number v@(Integer n) = Just (fromIntegral n, v)
-    number v@(Float f) = Just (f, v)
-    number _ = Nothing
-    pick [] = Nothing
-    pick (x : xs) = Just (snd (foldl (\\a b -> if better (fst b) (fst a) then b else a) x xs))
+    -- Exact until the first float, or the first sum that does not fit.
+    add (Integer a) (Integer b) | (a + b > a) == (b > 0) = Integer (a + b)
+    add a b = Float (toNum a + toNum b)
+    toNum (Integer n) = fromIntegral n
+    toNum (Float f) = f
+    toNum _ = 0
+applyAggregation _ "max" vals = bestAggregate GT vals
+applyAggregation _ "min" vals = bestAggregate LT vals
+applyAggregation _ "count" vals = Just (Integer (length vals))
+applyAggregation _ "collect" vals = Just (VList vals)
+applyAggregation _ "bag" vals = Just (VList vals)
+applyAggregation tbl "set" vals = Just (VList (sortedSet (sortBy (standardOrder tbl) vals)))
+  where
+    sortedSet (x : y : rest)
+      | standardOrder tbl x y == EQ = sortedSet (x : rest)
+      | otherwise = x : sortedSet (y : rest)
+    sortedSet xs = xs
+applyAggregation _ _ vals = Just (VList vals)
+
+-- | The number that comes out on the side side of all others, as it is. Of
+-- an equal integer and float it is the float.
+bestAggregate :: Ordering -> [Value] -> Maybe Value
+bestAggregate side vals
+  | null vals || not (all isNumber vals) = Nothing
+  | otherwise = Just (foldl1 pick vals)
+  where
+    isNumber (Integer _) = True
+    isNumber (Float _) = True
+    isNumber _ = False
+    pick a b = case compareNumbers b a of
+      EQ | Float _ <- b -> b
+      o | o == side -> b
+      _ -> a
+
+-- | Two integers exactly, otherwise as floats.
+compareNumbers :: Value -> Value -> Ordering
+compareNumbers (Integer a) (Integer b) = compare a b
+compareNumbers a b = compare (toDouble a) (toDouble b)
+  where
+    toDouble (Integer n) = fromIntegral n :: Double
+    toDouble (Float f) = f
+    toDouble _ = 0
+
+-- | Standard order of terms: variables, numbers, atoms by name, compound
+-- terms by arity, name and arguments.
+standardOrder :: InternTable -> Value -> Value -> Ordering
+standardOrder tbl a b = case (view a, view b) of
+    ((1, _, _), (1, _, _)) -> case compareNumbers a b of
+      EQ -> compare (isInteger a) (isInteger b)
+      o -> o
+    ((0, _, _), (0, _, _)) -> compare a b
+    ((ra, na, as), (rb, nb, bs)) ->
+      compare ra rb <> compare (length as) (length bs) <> compare na nb
+        <> mconcat (zipWith (standardOrder tbl) as bs)
+  where
+    isInteger (Integer _) = True
+    isInteger _ = False
+    view :: Value -> (Int, String, [Value])
+    view v = case v of
+      Integer _ -> (1, "", [])
+      Float _ -> (1, "", [])
+      Atom n -> (2, lookupAtom tbl n, [])
+      VList [] -> (2, "[]", [])
+      VList (x : xs) -> (3, "[|]", [x, VList xs])
+      Str n args -> (3, lookupAtom tbl n, args)
+      VSet ids -> (3, "$set", map Atom (IS.toList ids))
+      _ -> (0, "", [])
 
 -- ============================================================================
 -- Foreign Function Interface: native Haskell implementations of expensive
@@ -2907,7 +2979,8 @@ step !ctx s (BeginAggregate typ valReg resReg) =
         , cpAggFrame = Just (AggFrame typ valReg resReg
                                       (findEndAggregate ctx (wsPC s))
                                       (wsAggAccum s)
-                                      (inferMergeStrategy typ))
+                                      (inferMergeStrategy typ)
+                                      (wcInternTable ctx))
         , cpBuiltin = Nothing
         , cpLevels = IM.empty
         }
@@ -5375,7 +5448,7 @@ import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
 import Data.Array (Array, listArray, (!), bounds)
 import qualified Data.Set as Set
-import Data.List (isPrefixOf, foldl'', nub)
+import Data.List (isPrefixOf, foldl'', sortBy)
 import Data.Maybe (fromMaybe, isJust, isNothing)
 -- Phase 4.2: intra-query parallelism. parMap/rdeepseq spark the
 -- alternative clauses of a forkable ParTryMeElse choice point; the
@@ -6015,6 +6088,7 @@ data AggFrame = AggFrame
                                        -- ParTryMeElse choice points can
                                        -- decide whether to fork without
                                        -- re-parsing the type string.
+  , afNames :: !InternTable        -- atom names, for the order of a set
   } deriving (Show)
 
 -- | Phase 4.2: how to combine per-branch aggregate values when forking.
@@ -6466,7 +6540,7 @@ compile_predicates_merged([PredIndicator|Rest], StartPC, Options, AllInstrs, All
 
 compile_predicates_merged_normal(PredIndicator, Pred, Arity, Rest, StartPC, Options,
                                  AllInstrs, AllLabels, AllComments, AllInlineDefs) :-
-    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true)], WamCode),
+    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([])], WamCode),
     format(user_error, '  ~w/~w: compiled to WAM (PC=~w)~n', [Pred, Arity, StartPC]),
     atom_string(WamCode, WamStr),
     split_string(WamStr, "\n", "", Lines),
@@ -6924,7 +6998,7 @@ compile_single_predicate_to_haskell(PredIndicator, _Options, Code) :-
     (   PredIndicator = _Module:Pred/Arity -> true
     ;   PredIndicator = Pred/Arity
     ),
-    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true)], WamCode),
+    wam_target:compile_predicate_to_wam(PredIndicator, [ite_use_y_level(true), called_aggregates([])], WamCode),
     format(user_error, '  ~w/~w: compiled to WAM~n', [Pred, Arity]),
     % Parse WAM text into Haskell instruction list and label map
     atom_string(WamCode, WamStr),

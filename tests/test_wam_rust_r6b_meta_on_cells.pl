@@ -236,6 +236,29 @@ r6_clause(agg_inner,
                findall(p(K, C), ( member(K, [a, b, c]), aggregate_all(count, r6p(K, _), C) ), L),
                write(L), nl)).
 r6_expect(agg_inner, all3).
+% the compiler leaves these to the builtins: a cut, a goal that is a variable,
+% max(X, W); in the clause body, as its last goal, and in a branch
+r6_clause(agg_not_in_line,
+          (r6_agg_not_in_line :-
+               aggregate_all(count, ( member(_, [a, b, c]), ! ), C1),
+               G = member(X, [4, 9, 2]),
+               aggregate_all(sum(X), G, S),
+               aggregate_all(max(Y, W), member(p(Y, W), [p(1, a), p(3, b), p(2, c)]), M),
+               findall(X, G, L),
+               ( aggregate_all(min(Y, W), member(p(Y, W), [p(1, a), p(3, b)]), N) -> true ; N = none ),
+               write([C1, S, M, L, N]), nl,
+               r6_agg_last(G, X))).
+r6_clause(agg_not_in_line,
+          (r6_agg_last(G, X) :-
+               aggregate_all(bag(X), G, B), write(B), nl, aggregate_all(count, G, 3))).
+r6_expect(agg_not_in_line, all3).
+% bagof/3 around an aggregate with an expression groups by K only
+r6_clause(bagof_sum,
+          (r6_bagof_sum :-
+               F = 2,
+               findall(p(K, L), bagof(s(X, S), ( r6q(K, X), aggregate_all(sum(Y * F), member(Y, [1, X]), S) ), L), R),
+               write(R), nl)).
+r6_expect(bagof_sum, value_differs('', error(existence_error(procedure, bagof/3)))).
 r6_clause(meta_aggregate_all,
           (r6_meta_aggregate_all :-
                G1 = aggregate_all(sum(X), member(X, [1, 2, 3]), S), call(G1),
