@@ -26,7 +26,7 @@
     % is eligible for host-native parallel emission.
     tier2_purity_eligible/3,      % +Pred, +Arity, -Cert
     % Tier-2 super-wrapper emitter. Takes clause segments + options,
-    % emits either the cond-based Task.async_stream fan-out or an
+    % emits either the cond-based parallel fan-out or an
     % empty string (gates rejected). Not wired into the main emission
     % path yet — live hook-up is a follow-on PR.
     par_wrap_segment/4            % +Pred/Arity, +Segments, +Options, -Code
