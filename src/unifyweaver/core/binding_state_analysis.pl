@@ -603,6 +603,10 @@ may_bind_seen(arg(N, _, A), Seen, _) :-
     new_variable(A, Seen, N), !,
     \+ integer(N),
     \+ new_variable(N, Seen, A).
+may_bind_seen(T =.. L, Seen, Env) :-
+    get_binding_state(Env, T, bound),
+    new_items(L, Seen), !,
+    fail.
 may_bind_seen(Goal, Seen, Env) :-
     goal_may_bind(Goal, Env, Term),
     term_variables(Term, Vars),
@@ -622,6 +626,24 @@ new_variable(X, Seen, Other) :-
     term_variables(Seen-Other, Vars),
     \+ ( member(Var, Vars), Var == X ).
 
+%% new_items(+List, +Seen) is semidet.
+%  List is a new variable, or its items are different new variables. Then
+%  T =.. List binds nothing in T: any other item is unified with an argument
+%  of T, which can bind a variable in that.
+new_items(List, Seen) :-
+    list_variables(List, Vars),
+    term_variables(Seen-Vars, All),
+    length(Seen, N0),
+    length(Vars, N1),
+    N is N0 + N1,
+    length(All, N).
+
+list_variables(List, [List]) :- var(List), !.
+list_variables([], []).
+list_variables([Item|List], [Item|Vars]) :-
+    var(Item),
+    list_variables(List, Vars).
+
 %% goal_may_bind(+Goal, +Env, -Term) is det.
 %  Goal binds no variable but those of Term, and those they are bound to.
 goal_may_bind(Goal, _, []) :- binds_nothing(Goal), !.
@@ -630,8 +652,6 @@ goal_may_bind(copy_term(_, C), _, C) :- !.
 goal_may_bind(findall(_, _, R), _, R) :- !.
 goal_may_bind(aggregate_all(_, _, R), _, R) :- !.
 goal_may_bind(functor(T, N, A), Env, N-A) :-
-    get_binding_state(Env, T, bound), !.
-goal_may_bind(T =.. L, Env, L) :-
     get_binding_state(Env, T, bound), !.
 goal_may_bind(Goal, _, Goal).
 

@@ -1996,6 +1996,7 @@ user:mkt_ok(list_term) :- T = [1, 2], T =.. [_, H, _], H =:= 1, functor(T, _, A)
 % T is unbound at first, but U is the same variable.
 user:mkt_ok(alias) :- var(T), T = U, U = g(1), N = g, T =.. [N, A], A =:= 1.
 user:mkt_ok(alias_call) :- T = U, var(T), user:mkt_c(f(U)), N = g, T =.. [N, A], A =:= 1.
+user:mkt_ok(alias_inside) :- S = g(T), var(T), S =.. [g, h(1)], N = h, T =.. [N, A], A =:= 1.
 user:mkt_ok(alias_name) :- T = U, var(T), U = g(1), N = h, functor(T, N, 1).
 % SWI-Prolog raises an error for these. There must be no answer.
 user:mkt_ok(open_list) :- L = [g|_], _ =.. L.
@@ -2039,6 +2040,7 @@ conformance_query(make_term, 'mkt_ok/1', [number], true).
 conformance_query(make_term, 'mkt_ok/1', [list_term], true).
 conformance_query(make_term, 'mkt_ok/1', [alias], true).
 conformance_query(make_term, 'mkt_ok/1', [alias_call], true).
+conformance_query(make_term, 'mkt_ok/1', [alias_inside], true).
 conformance_query(make_term, 'mkt_ok/1', [alias_name], false).
 conformance_query(make_term, 'mkt_ok/1', [open_list], false).
 conformance_query(make_term, 'mkt_ok/1', [open_name], false).

@@ -739,7 +739,7 @@ ct_xfail(r_functions, bagof_result, wrong([find, find_first, find_next, set, set
 % in the source (later_take, number, list_term).
 ct_xfail(haskell, make_term, wrong([univ, functor, make, make_share, make_functor, take, take_functor,
     round_functor, later_arg, later_term, later_call, later_take, later_functor, next_clause, next_name,
-    number, list_term, alias, alias_call])).
+    number, list_term, alias, alias_call, alias_inside])).
 % No bagof/3 and setof/3: the shared compiler says so.
 ct_xfail(Target, Program, build_error(unsupported_aggregate(bagof/3))) :-
     member(Target, [python, haskell, fsharp, fsharp_functions, wat]),

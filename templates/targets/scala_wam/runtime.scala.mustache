@@ -2631,8 +2631,8 @@ object WamRuntime {
   // List helpers
   // ----------------------------------------------------------
   // listToSeq deconstructs a Prolog list term into a Scala Seq. Returns
-  // None for partial / improper lists (unbound tail or non-cons cell
-  // before the closing []). Cons cells use functor `[|]` from the
+  // None for partial / improper / cyclic lists (unbound tail or non-cons
+  // cell before the closing []). Cons cells use functor `[|]` from the
   // intern table; the empty list is the atom `[]`.
 
   def listToSeq(s: WamState, program: WamProgram, list: WamTerm): Option[Seq[WamTerm]] = {
@@ -2640,6 +2640,9 @@ object WamRuntime {
     val consId  = program.internTable.lookupId("[|]")
     val buf = scala.collection.mutable.ListBuffer.empty[WamTerm]
     var cur = deref(s.bindings, list)
+    // One step for two of cur, so cur meets it in a cyclic list.
+    var slow = cur
+    var oddStep = false
     while (true) {
       cur match {
         case Atom(id) if id == emptyId =>
@@ -2647,6 +2650,12 @@ object WamRuntime {
         case Struct(f, 2, args) if f == consId =>
           buf.append(deref(s.bindings, args(0)))
           cur = deref(s.bindings, args(1))
+          if (cur eq slow) return None
+          oddStep = !oddStep
+          if (!oddStep) slow match {
+            case Struct(_, 2, slowArgs) => slow = deref(s.bindings, slowArgs(1))
+            case _ =>
+          }
         case _ =>
           return None
       }

@@ -42,6 +42,9 @@ Haskell and F# have it:
   errors in SWI-Prolog. Some of Go, JavaScript, Python, R, C++, Elixir, F# and
   Haskell took the variable or the term for an answer; they fail now.
 - On C an open list in `=../2` is reported under the name of `=../2`.
+- A cyclic list in `=../2` ends in a failure on Scala and WAT, and WAT stops
+  with a trap for an arity that does not fit in its memory. It used to take
+  2^32 for 0.
 
 The code of the 249 other predicates of the conformance fixtures is the same as
 before, with the options of Haskell and with none.
@@ -59,20 +62,24 @@ Two variables can also be the same one. After `T = U, var(T), U = g(1)`, or in
 `p(T, U) :- var(T), U = g(1)` called as `p(X, X)`, `T` is bound. The analysis
 does not track that. So a goal that may bind a variable which was there before
 the goal leaves no variable known to be unbound, and `=../2` is a builtin call
-again. `N = g`, `Y is X + 1` or `arg(1, X, A)` with a new `N`, `Y` or `A` bind
-nothing else and keep it.
+again. That includes a variable inside a bound term: after `S = g(T), var(T)`,
+`S =.. [g, h(1)]` binds `T`. `N = g`, `Y is X + 1`, `arg(1, X, A)` or
+`X =.. [N, A]` with a new `N`, `Y` or `A` bind nothing else and keep it.
 
 ## Checks
 
-- Conformance program `make_term`, 40 queries, all of them in CI, on 14 target
+- Conformance program `make_term`, 41 queries, all of them in CI, on 14 target
   and mode pairs: right on all but Haskell. They cover terms taken apart and
   built again, `[g, X, X]`, variables bound before and after on either side, a
   bound result that does not fit, the next clause of the caller, numbers,
   lists, aliases, and input that SWI-Prolog raises an error for.
-- `tests/test_wam_target.pl`: which of 23 clauses may have the instruction, with
+- `tests/test_wam_target.pl`: which of 24 clauses may have the instruction, with
   the option and without. `tests/core/test_binding_state_analysis.pl`: the state
-  after 18 goals, and before the last goal of 18 clauses with and without a
+  after 18 goals, and before the last goal of 22 clauses with and without a
   shared variable.
+
+- `tests/test_wam_term_builtin_limits.pl` (not in CI): cyclic lists and
+  impossible arities on Scala and WAT.
 
 ## Left as they are
 
@@ -81,6 +88,7 @@ nothing else and keep it.
   take from a term is not the atom, with or without the instruction. The same
   names are used to look up the goal of `\+/1` and the recovery of `catch/3`.
 - The errors of SWI-Prolog are failures on most targets.
+- `is/2` wraps at 32 bits on Scala, so `A is 65536 * 65536` is 0.
 - `arg/3` on WAT copies an unbound argument and compares terms by address.
 - The analysis takes a variable inside a term in the head for bound.
 - The name of a list is `.` on Rust, F# and Haskell, and `[|]` in SWI-Prolog.

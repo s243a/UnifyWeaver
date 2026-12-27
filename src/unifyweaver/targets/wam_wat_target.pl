@@ -5045,6 +5045,17 @@ compile_wam_helpers_to_wat(_Options, WatCode) :-
     (br_if $digits (i64.ne (local.get $n) (i64.const 0))))
   (call $hash_drop_char (local.get $hash) (i64.const 47)))
 
+;; A term with $arity arguments that does not fit in what is left of the memory
+;; traps here, before anything is written.
+(func $heap_check_term (param $arity i64)
+  (if (i64.ge_u (local.get $arity)
+        (i64.div_u
+          (i64.sub
+            (i64.mul (i64.extend_i32_u (memory.size)) (i64.const 65536))
+            (i64.extend_i32_u (call $get_heap_top)))
+          (i64.const 12)))
+    (then (unreachable))))
+
 ;; Push the header of a term with the atom payload $name and $arity >= 1
 ;; arguments. The caller pushes the arguments right after it. ''[|]''/2 is a
 ;; list cell (tag 4), as put_list makes it.
@@ -5079,6 +5090,7 @@ compile_wam_helpers_to_wat(_Options, WatCode) :-
   (local $t_tag i32)
   (local $t_addr i32)
   (local $n_tag i32)
+  (local $arity64 i64)
   (local $arity i32)
   (local $comp_addr i32)
   (local $header i64)
@@ -5091,12 +5103,11 @@ compile_wam_helpers_to_wat(_Options, WatCode) :-
       (if (i32.ne (call $deref_reg_tag (i32.const 2)) (i32.const 1))
         (then (return (i32.const 0))))
       (local.set $n_tag (call $deref_reg_tag (i32.const 1)))
-      (local.set $arity
-        (i32.wrap_i64 (call $deref_reg_payload (i32.const 2))))
-      (if (i32.lt_s (local.get $arity) (i32.const 0))
+      (local.set $arity64 (call $deref_reg_payload (i32.const 2)))
+      (if (i64.lt_s (local.get $arity64) (i64.const 0))
         (then (return (i32.const 0))))
       ;; Arity 0: T is N, an atom or a number.
-      (if (i32.eqz (local.get $arity))
+      (if (i64.eqz (local.get $arity64))
         (then
           (if (i32.gt_u (local.get $n_tag) (i32.const 2))
             (then (return (i32.const 0))))
@@ -5104,6 +5115,8 @@ compile_wam_helpers_to_wat(_Options, WatCode) :-
       ;; Arity > 0: N must be an atom to form a valid compound.
       (if (i32.ne (local.get $n_tag) (i32.const 0))
         (then (return (i32.const 0))))
+      (call $heap_check_term (local.get $arity64))
+      (local.set $arity (i32.wrap_i64 (local.get $arity64)))
       (local.set $comp_addr
         (call $heap_push_header (call $deref_reg_payload (i32.const 1))
                                 (local.get $arity)))
@@ -5159,6 +5172,7 @@ compile_wam_helpers_to_wat(_Options, WatCode) :-
   (local $cons_addr i32)
   (local $comp_addr i32)
   (local $cur i32)
+  (local $slow i32)
   (local $first i32)
   (local $nelts i32)
   (local.set $t_tag (call $deref_reg_tag (i32.const 0)))
@@ -5212,15 +5226,22 @@ compile_wam_helpers_to_wat(_Options, WatCode) :-
   ;; --- Compose: A1 unbound ---
   (if (i32.ne (local.get $t_tag) (i32.const 6))
     (then (return (i32.const 0))))
-  ;; Pass 1: count the elements; the list must end in [].
+  ;; Pass 1: count the elements; the list must end in []. $slow makes one step
+  ;; for two of $cur, so $cur meets it in a cyclic list.
   (local.set $list_root (call $deref_reg_addr (i32.const 1)))
   (local.set $cur (local.get $list_root))
+  (local.set $slow (local.get $list_root))
   (block $count_done
     (loop $count_loop
       (br_if $count_done (i32.eqz (call $is_cons_cell (local.get $cur))))
       (local.set $nelts (i32.add (local.get $nelts) (i32.const 1)))
       (local.set $cur
         (call $deref_cell (i32.add (local.get $cur) (i32.const 24))))
+      (if (i32.eq (local.get $cur) (local.get $slow))
+        (then (return (i32.const 0))))
+      (if (i32.eqz (i32.and (local.get $nelts) (i32.const 1)))
+        (then (local.set $slow
+          (call $deref_cell (i32.add (local.get $slow) (i32.const 24))))))
       (br $count_loop)))
   (if (i32.or
         (i32.ne (call $val_tag (local.get $cur)) (i32.const 0))
