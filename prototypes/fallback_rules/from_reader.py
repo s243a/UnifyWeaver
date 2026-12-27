@@ -39,7 +39,7 @@ class Sentence:
     """Links between the words of one text, named as spaCy names them."""
 
     def __init__(self, t, acts, pronouns):
-        self.t, self.doc, self.links, self.types = t, t.doc, set(), {}
+        self.t, self.doc, self.links, self.types, self.unsure = t, t.doc, set(), {}, set()
         self.use = [dict(u) for line in t.lines() for _, u in line]
         self.start = {w.i: s.start for s in t.sentences for w in s}
         self.heads = {h for some in t.nouns for h, kind, _ in some if kind == 'noun'}
@@ -54,6 +54,9 @@ class Sentence:
         self.joined()
         for p in range(len(self.doc)):
             self.preposition(p)
+        # A word whose preposition has two possible heads, and a pronoun's noun, may help a match but never speak against one.
+        heads = collections.Counter(c for c, n, _ in self.links if n in ('prep', 'agent'))
+        self.unsure = {c for c, n, p in self.links if n == 'pobj' and heads[p] > 1} | set(self.stands.values())
         for i, w in enumerate(self.doc):
             if re.fullmatch(r'(1\d|20)\d\d', w.text) or w.lower_ in table.MONTHS and w.text[0].isupper():
                 self.types[i] = 'time'
@@ -141,12 +144,12 @@ class Sentence:
                 self.link(v, 'acl', i)
 
     def joined(self):
-        """"Drugs, vaccines and tests": each goes with the one before, unless it starts a clause of its own."""
+        """"Drugs, vaccines and tests": each goes with the one before, unless it starts a clause of its own. "Or", "nor" and "but" don't say both."""
         subjects = {a[2] for a in self.verbs.values()}
         order = sorted(self.heads)
         for a, b in zip(order, order[1:]):
             between = range(a + 1, self.first[b])
-            if self.start[a] == self.start[b] and between and all(self.has(i, 'comma', 'conj') for i in between):
+            if self.start[a] == self.start[b] and between and all(self.has(i, 'comma') or self.doc[i].lower_ in ('and', '&') for i in between):
                 if b not in subjects:
                     self.link(b, 'conj', a)
                 elif not any(self.start[a] <= v < a for v in self.verbs) and self.has(between[-1], 'conj'):
@@ -178,6 +181,7 @@ def facts(w, t, acts, pronouns, s, event, begin, seen):
         out.append(f'word({s}, {i}, {q(word.lower_)}, {q(lemma(word.lower_, x.pos[i]))}, {q(x.pos[i])}).')
     out += [f'link({s}, {c}, {q(n)}, {h}).' for c, n, h in x.links]
     out += [f'type({s}, {i}, {k}).' for i, k in x.types.items()]
+    out += [f'unsure({s}, {i}).' for i in x.unsure]
     text = doc.text[begin:]
     for a, b, *slots in arms.occurrences(w, text):
         span = doc.char_span(begin + a, begin + b, alignment_mode='expand')

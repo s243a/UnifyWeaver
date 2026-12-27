@@ -40,6 +40,18 @@ def test_links(net, text, want):
     assert want <= links(net, text)[0]
 
 
+def test_and_is_not_or(net):
+    assert ('tea', 'conj', 'coffee') in links(net, 'Uganda exports coffee and tea.')[0]
+    assert ('tea', 'conj', 'coffee') not in links(net, 'Uganda exports coffee or tea.')[0]
+
+
+def test_unsure(net):
+    _, x = links(net, 'Uganda sold coffee from Peru.')                     # sold from Peru, or coffee from Peru
+    assert {x.doc[i].text for i in x.unsure} == {'Peru'}
+    _, x = links(net, 'Uganda is a country. It sold coffee.')
+    assert {x.doc[i].text for i in x.unsure} == {'Uganda'}
+
+
 WORDS = {'anchor': 'Germany', 'thing': 'coffee', 'actions': [['export', ['to'], ['acted'], ['doer', 'from']]]}
 
 
@@ -56,6 +68,7 @@ def test_answers(net):
     assert answer(net, '', 'Uganda exports coffee to Germany.')[0] == 'match'
     assert answer(net, '', 'Germany exports coffee to Peru.')[0] == 'mismatch'
     assert answer(net, '', 'It exports coffee to Germany.') == ['partial', 'who_is(it)']
+    assert answer(net, 'Germany is a country in Europe.', 'It exports coffee to Peru.')[0] == 'unknown'    # not a mismatch on a pronoun's word
     assert answer(net, 'Uganda is a country in Africa.', 'It exports coffee to Germany.')[0] == 'match'
 
 

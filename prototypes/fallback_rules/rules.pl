@@ -22,7 +22,7 @@
 :- table up/3, clause_head/3.
 :- dynamic([user:word/5, user:link/4, user:type/3, user:action/3, user:hit/3,
             user:asks/2, user:wants/4, user:kind/2, user:g1/2,
-            user:usually/3, user:unless/3, user:suggests/4, user:points/2]).
+            user:usually/3, user:unless/3, user:suggests/4, user:points/2, user:unsure/2]).
 
 w(S, I, Lower, Lemma, Pos) :- user:word(S, I, Lower, Lemma, Pos).
 l(S, C, Name, H) :- user:link(S, C, Name, H).
@@ -243,6 +243,7 @@ right_kind(S, Q, Y, []) :-
 % reverse. "A mission in Liberia" acting does not count as Liberia acting.
 reversed(S, Q, Row, E, Role) :-
     user:wants(Q, Row, side, Roles), role(S, E, Role, X, _), \+ memberchk(Role, Roles),
+    \+ user:unsure(S, X),                      % from_reader.py: a link that is one of two, or a pronoun's noun
     is_the_name(S, X), opposite(Role, Other), memberchk(Other, Roles),
     \+ ( role(S, E, R, Y, _), memberchk(R, Roles), holds(S, side, Y) ).
 opposite(agent, theme).         opposite(theme, agent).
