@@ -223,6 +223,11 @@ user:fk_helper1(Y) :- user:ca_tail2(X), !, user:ca_q(Z, Y), Z > X.
 user:ca_forks(fk_owner, 0).
 user:fk_owner(0, L) :- findall(Y, user:fk_owner1(Y), L).
 user:fk_owner1(Y) :- user:fk_passed1(Y), !.
+% A condition after the call, whose own goal leaves alternatives. Its commit is
+% no cut of the clause and drops only those.
+user:ca_forks(fk_local, 1).
+user:fk_local(0, L) :- findall(Y, user:fk_local1(Y), L).
+user:fk_local1(Y) :- user:ca_p(X), ( user:ca_q(Z, Y0), Z >= X -> Y = Y0 ; Y = none ).
 % A nested findall/3: a cut in the inner goal and one behind the outer. The
 % outer goal forks. The inner call has the cut ahead.
 user:ca_forks(fk_inner, 1).
@@ -338,7 +343,7 @@ user:fk_two(0, L) :- findall(Y, user:fk_pair(Y), L).
 user:fk_pair(1).
 user:fk_pair(2).
 
-fork_helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, fk_above1/1, fk_passed1/1, fk_helper1/1,
+fork_helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, fk_above1/1, fk_passed1/1, fk_local1/1, fk_helper1/1,
               fk_owner1/1, fk_both1/1, fk_both2/1, fk_call1/1, fk_goal/2, fk_extra1/1, fk_name/1,
               fk_catch1/1, fk_exists1/1, fk_caught1/1, fk_third/0, fk_caught2/1,
               fk_second_only/0, fk_slow1/1, fk_down/1, fk_before1/1, fk_index/2,
@@ -683,6 +688,115 @@ again = WamRuntime.note_cut_ahead(%{stack: [ctx, cut, cut]}, false).stack
 IO.puts(again == [ctx, no, cut])
 ').
 
+% The check before a fork on Haskell, on code and frames made by hand. A line for
+% each case that does not come out as it should, and the number of cases.
+haskell_scan('
+module Main where
+import qualified Data.Map.Strict as Map
+import qualified Data.IntMap.Strict as IM
+import WamTypes
+import WamRuntime
+
+main :: IO ()
+main = do
+  mapM_ putStrLn [name | (name, want, got) <- cases, want /= got]
+  putStrLn (show (length cases) ++ " cases")
+  where cases = scans ++ frames
+
+scan :: [(String, Int)] -> [Instruction] -> Bool
+scan labels code = cutAhead (mkContext code (Map.fromList labels)) 1
+
+cut, true :: Instruction
+cut = BuiltinCall "!/0" 0
+true = BuiltinCall "true/0" 0
+
+scans :: [(String, Bool, Bool)]
+scans =
+  [ ("plain", False, scan [] [Deallocate, Proceed])
+  , ("cut", True, scan [] [true, cut, Proceed])
+  , ("cut after the end", False, scan [] [Proceed, cut])
+  , ("cut after a tail call", False, scan [] [Execute "p/1", cut])
+  , ("cut after fail", False, scan [] [BuiltinCall "fail/0" 0, cut])
+  ] ++
+  -- Only the target at 4 reaches the cut.
+  [ (name, True, scan [("there", 4)] [i, true, Proceed, cut, Proceed]) | (name, i) <- branches ] ++
+  -- Only the next instruction reaches it.
+  [ (name ++ ", next", True, scan [("there", 4)] [i, cut, Proceed, true, Proceed])
+  | (name, i) <- branches, take 4 name /= "Jump" ] ++
+  [ (name ++ ", none", False, scan [("there", 4)] [i, true, Proceed, true, Proceed])
+  | (name, i) <- branches ] ++
+  [ (name ++ ", lost", True, scan [] [i, true, Proceed, true, Proceed]) | (name, i) <- lost ] ++
+  [ ("cut in a later aggregate", False
+    , scan [] [BeginAggregate "collect" 1 2, cut, EndAggregate 1, Proceed])
+  , ("cut in a nested one", False
+    , scan [] [ BeginAggregate "collect" 1 2, BeginAggregate "collect" 3 4, EndAggregate 3, cut
+              , EndAggregate 1, Proceed ])
+  , ("cut behind a later aggregate", True
+    , scan [] [BeginAggregate "collect" 1 2, true, EndAggregate 1, cut, Proceed])
+  , ("cut behind this aggregate", False, scan [] [true, EndAggregate 1, cut, Proceed])
+  , ("loop", False, scan [] [true, JumpPc 1])
+  , ("loop with a level", False, scan [] [GetLevel 201, TryMeElsePc 1, Cut 201, JumpPc 1])
+  , ("loop and a cut", True, scan [] [TryMeElsePc 3, JumpPc 1, cut])
+  , ("condition opened here", False
+    , scan [] [GetLevel 201, TryMeElsePc 5, Cut 201, Proceed, TrustMe, Proceed])
+  , ("condition opened before", True, scan [] [Cut 201, Proceed])
+  , ("level of another one", True, scan [] [GetLevel 202, Cut 201, Proceed])
+  , ("level on one way only", True
+    , scan [] [TryMeElsePc 4, GetLevel 201, JumpPc 5, TrustMe, Cut 201, Proceed])
+  , ("CutIte", True, scan [] [TryMeElsePc 4, CutIte, Proceed, TrustMe, Proceed])
+  , ("runs off the code", True, scan [] [true])
+  ]
+
+branches, lost :: [(String, Instruction)]
+branches =
+  [ ("Jump", Jump "there"), ("JumpPc", JumpPc 4)
+  , ("TryMeElse", TryMeElse "there"), ("TryMeElsePc", TryMeElsePc 4)
+  , ("RetryMeElse", RetryMeElse "there"), ("RetryMeElsePc", RetryMeElsePc 4)
+  , ("ParTryMeElse", ParTryMeElse "there"), ("ParTryMeElsePc", ParTryMeElsePc 4)
+  , ("ParRetryMeElse", ParRetryMeElse "there"), ("ParRetryMeElsePc", ParRetryMeElsePc 4)
+  , ("SwitchOnConstant", SwitchOnConstant (Map.fromList [(Integer 1, "there")]))
+  , ("SwitchOnConstantPc", SwitchOnConstantPc (IM.fromList [(1, 4)])) ]
+lost =
+  [ ("Jump", Jump "there"), ("JumpPc", JumpPc 9), ("TryMeElse", TryMeElse "there")
+  , ("TryMeElsePc", TryMeElsePc 0), ("RetryMeElse", RetryMeElse "there")
+  , ("ParTryMeElse", ParTryMeElse "there"), ("ParRetryMeElse", ParRetryMeElse "there")
+  , ("SwitchOnConstant", SwitchOnConstant (Map.fromList [(Integer 1, "there")]))
+  , ("SwitchOnConstantPc", SwitchOnConstantPc (IM.fromList [(1, -1)])) ]
+
+-- A return to 1 meets no cut, a return to 2 does. The frames in the second list
+-- are there since before the aggregate.
+frames :: [(String, Bool, Bool)]
+frames =
+  [ ("no frame", True, keeps 1 [] [])
+  , ("no frame, cut", False, keeps 2 [] [])
+  , ("no frame, cut below", True, keeps 1 [] [2, 2])
+  , ("one frame", True, keeps 1 [1] [2])
+  , ("one frame, cut after the call", False, keeps 2 [1] [])
+  , ("one frame, cut after it", False, keeps 1 [2] [1])
+  , ("three frames", True, keeps 1 [1, 1, 1] [2])
+  , ("three frames, cut after the last", False, keeps 1 [1, 1, 2] [1])
+  , ("three frames, cut after the second", False, keeps 1 [1, 2, 1] [1])
+  , ("goal run on its own", False, keeps 0 [1] [])
+  , ("caller run on its own", False, keeps 1 [0] [])
+  , ("return behind the code", False, keeps 9 [] [])
+  , ("return before the code", False, keeps (-1) [] [])
+  , ("frame behind the code", False, keeps 1 [9] [])
+  , ("a frame is missing", False, forkKeepsAnswers ctx (state 1 [1]) { wsCPs = [agg [1, 1]] })
+  , ("no frames left", False, forkKeepsAnswers ctx (state 1 []) { wsCPs = [agg [1]] })
+  , ("no aggregate", False, forkKeepsAnswers ctx (state 1 [1])) ]
+  where
+    ctx = mkContext [Proceed, cut, Proceed] Map.empty
+    env pc = EnvFrame pc IM.empty 0
+    state cp pcs = emptyState { wsCP = cp, wsStack = map env pcs }
+    keeps cp pushed outer =
+      forkKeepsAnswers ctx (state cp (pushed ++ outer)) { wsCPs = [agg outer], wsCPsLen = 1 }
+    agg outer = ChoicePoint
+      { cpNextPC = 0, cpRegs = IM.empty, cpStack = map env outer, cpCP = 0, cpTrailLen = 0
+      , cpHeapLen = 0, cpBindings = IM.empty, cpCutBar = 0, cpBuiltin = Nothing
+      , cpLevels = IM.empty
+      , cpAggFrame = Just (AggFrame "collect" 1 2 3 [] MergeFindall emptyInternTable) }
+').
+
 % What run_branches/2 does with each way that a branch can end. The first one
 % is slower than the time limit that Task.async_stream has by default.
 branch_ends_script('
@@ -783,6 +897,15 @@ test(elixir_branch_ends, [condition(active(elixir))]) :-
     branch_ends(Want), assertion(Lines == Want).
 test(haskell_forks, [condition(active(haskell))]) :-
     fork_counts(haskell, Bad), assertion(Bad == []).
+test(haskell_scan, [condition(active(haskell))]) :-
+    tmp_file(cut_scan, Dir), make_directory_path(Dir),
+    setup_call_cleanup(true,
+        ( haskell_project([ca_p/1], Dir), haskell_scan(Main),
+          directory_file_path(Dir, 'src/Main.hs', Path),
+          setup_call_cleanup(open(Path, write, S, [encoding(utf8)]), write(S, Main), close(S)),
+          run(cabal, ['run', '-v0', 'uw-hs-cut'], Dir, Out) ),
+        delete_directory_and_contents(Dir)),
+    assertion(Out == "78 cases\n").
 test(haskell, [condition(active(haskell))]) :- once(check(haskell)).
 test(elixir,  [condition(active(elixir))])  :- once(check(elixir)).
 test(elixir_probe, [condition(active(elixir_probe))]) :- once(check(elixir_probe)).
