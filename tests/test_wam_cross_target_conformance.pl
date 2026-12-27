@@ -754,6 +754,10 @@ ct_xfail(r_functions, name_goal, wrong([caught, goal_true])).
 ct_xfail(elixir, name_goal, wrong([recovery])).
 ct_xfail(scala, name_goal, wrong([caught, goal_true, recovery])).
 ct_skip(wat, name_goal).
+% same_variable. elixir, scala, wat: no literal arg/3. c: copy_term(T, T) fails.
+ct_xfail(Target, same_variable, build_error(unsupported_instruction(arg))) :-
+    member(Target, [elixir, scala, wat]).
+ct_xfail(c, same_variable, wrong([copy])).
 % No bagof/3 and setof/3: the shared compiler says so.
 ct_xfail(Target, Program, build_error(unsupported_aggregate(bagof/3))) :-
     member(Target, [python, haskell, fsharp, fsharp_functions, wat]),

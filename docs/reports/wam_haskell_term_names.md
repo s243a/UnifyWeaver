@@ -27,21 +27,26 @@ The two never compared equal:
 - `T =.. L` takes a list in cons cells too, not only one that an aggregate or
   another builtin made. A partial list, and a list that is its own tail, fail.
 - `functor/3`, `arg/3`, `=../2` and `copy_term/2` unify their result with what is
-  in the output argument. They compared, so `T =.. [_, A, B]` failed.
+  in the output argument. They compared, so `T =.. [_, A, B]` failed. And when the
+  output is the argument itself, as in `arg(1, g(X), X)`, the variable was bound to
+  itself and the program hung.
 
 Two faults came to light with it:
 
-- An exception under a forked `findall/3` came from the last clause that throws.
-  It is the first one's now, as in SWI-Prolog.
+- Of two exceptions under a forked `findall/3`, the one of the last branch came
+  out. The branches are finished in the order of the clauses now, so it is the
+  first one, as in SWI-Prolog.
 - With `emit_mode(functions)`, a clause that builds a term after its ninth step
   gave Haskell code that does not parse.
 
 ## Checks
 
-- Conformance programs `term_names` (22 queries) and `name_goal` (5), new, all of
-  them in CI; the 41 of `make_term` are right on Haskell now, in both modes. The
+- Conformance programs `term_names` (22 queries), `name_goal` (5) and
+  `same_variable` (13), new, all of them in CI; the 41 of `make_term` are right on Haskell now, in both modes. The
   queries that are wrong on other targets are listed in
   `tests/test_wam_cross_target_conformance.pl`.
+- `tests/test_wam_clause_cut_answers.pl`: exceptions after a forked call, with the
+  number of forks, in both code forms and on one core and four.
 - Every other conformance query answers as before or better: `output_unify`
   (`copy`, `univ`) and `arg_unify` (`nvar`) came right.
 
@@ -50,6 +55,9 @@ Two faults came to light with it:
 - A clause whose head has a structure does not hand it to a caller with an unbound
   argument: for the fact `c(g(1)).`, `c(T), T == g(1)` fails (also `build_head`
   and `buildnest`).
+- The engine with mutable registers (`runMutableRegs`) has the names right too, but
+  still fails where a clause goes back into an earlier call, on `catch/3` and on an
+  aggregate with a permanent variable.
 - `call/N` does not exist, so `\+ G` with a variable `G` succeeds.
 - The culprit of `type_error(evaluable, _)` is the outer operator, not the part
   that is wrong.

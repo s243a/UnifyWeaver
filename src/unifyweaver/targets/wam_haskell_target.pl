@@ -1852,7 +1852,8 @@ forkParBranches !ctx !s _strategy !elsePC =
       -- An accumulator has the last answer first: so has each branch, and
       -- the last branch comes first. The branches are waited for in the
       -- order of the clauses, so of two exceptions the first one is raised.
-      allValues = foldr seq (concat (reverse branchResults)) branchResults
+      -- (pseq: the compiler may evaluate the second operand of seq first.)
+      allValues = foldr (pseq . rnf) (concat (reverse branchResults)) branchResults
       -- Combine into the current state''s accumulator before
       -- finalizing. finalizeAggregate''s applyAggregation folds
       -- these per the aggregate''s afType (which matches the
@@ -2007,7 +2008,7 @@ standardOrder tbl a b = case (view a, view b) of
 -- O(1) Map lookup, first match returned, FactRetry CP for the rest.
 callIndexedFact2 :: WamContext -> String -> WamState -> Maybe WamState
 callIndexedFact2 !ctx pred s =
-  let basePred = takeWhile (/= ''/'') pred
+  let basePred = reverse (drop 1 (dropWhile (/= ''/'') (reverse pred)))
       retPC = wsCP s
   in case Map.lookup basePred (wcForeignFacts ctx) of
     Nothing -> Nothing
@@ -2150,18 +2151,11 @@ intMapFactSource im = FactSource
 -- | Bind an output register to a value WITHOUT advancing PC.
 -- Used by term-inspection builtins that need to bind multiple
 -- output positions in sequence before a single PC advance at the
--- end of the case. A register that is already bound is unified with
--- the value: it may hold variables, or the same list in cons cells.
+-- end of the case. The register is unified with the value: it may hold
+-- a term with variables, the same list in cons cells, or the very
+-- variable that is the value.
 bindOutput :: Int -> Value -> WamState -> Maybe WamState
-bindOutput reg val s = case derefVar (wsBindings s) <$> IM.lookup reg (wsRegs s) of
-  Just (Unbound vid) -> Just (s
-    { wsRegs = IM.insert reg val (wsRegs s)
-    , wsBindings = IM.insert vid val (wsBindings s)
-    , wsTrail = TrailEntry vid (IM.lookup vid (wsBindings s)) : wsTrail s
-    , wsTrailLen = wsTrailLen s + 1
-    })
-  Just existing -> unifyTerms existing val s
-  Nothing -> Nothing
+bindOutput reg val s = IM.lookup reg (wsRegs s) >>= \\out -> unifyTerms out val s
 
 -- | The items of a proper list, in either spelling: a VList, or cons
 -- cells that end in []. Nothing for a partial list, for another term, and
@@ -3205,16 +3199,8 @@ step !_ctx s (Arg n tReg aReg) | n >= 1 =
           in case mA of
             Nothing ->
               Just ((putReg aReg elem s) { wsPC = wsPC s + 1 })
-            Just (Unbound vid) ->
-              Just ((putReg aReg elem s)
-                      { wsPC = wsPC s + 1
-                      , wsBindings = IM.insert vid elem (wsBindings s)
-                      , wsTrail = TrailEntry vid (IM.lookup vid (wsBindings s)) : wsTrail s
-                      , wsTrailLen = wsTrailLen s + 1
-                      })
-            -- Bound (or partly bound) result: unify, not ==, so
-            -- arg(1, f(b), A) with A = g(X) style terms and shared
-            -- unbound cells behave like SWI.
+            -- Unify, also an unbound result: it can be the argument itself,
+            -- as in arg(1, g(X), X).
             Just a -> case unifyTerms a elem s of
               Just s2 -> Just (s2 { wsPC = wsPC s + 1 })
               Nothing -> Nothing
@@ -3872,6 +3858,9 @@ stepST _ regs !pw (Arg n tReg aReg) | n >= 1 = do
         Nothing -> do
           pw1 <- putRegST regs aReg el pw
           return $ Just pw1 { pwPC = pwPC pw + 1 }
+        -- The result is the argument itself, as in arg(1, g(X), X).
+        Just (Unbound vid) | derefVar (pwBindings pw) el == Unbound vid ->
+          return $ Just pw { pwPC = pwPC pw + 1 }
         Just (Unbound vid) -> do
           pw1 <- putRegST regs aReg el pw
           return $ Just pw1 { pwPC = pwPC pw + 1
@@ -5578,6 +5567,7 @@ import Data.Maybe (fromMaybe, isJust, isNothing)
 -- Phase 4.2: intra-query parallelism. parMap/rdeepseq spark the
 -- alternative clauses of a forkable ParTryMeElse choice point; the
 -- WamState NFData instance lives in WamTypes.
+import Control.Parallel (pseq)
 import Control.Parallel.Strategies (parMap, rdeepseq)
 import Control.DeepSeq (NFData(..), deepseq)
 -- Phase 4.4: race-to-cancel for parallel negation. async/waitAny

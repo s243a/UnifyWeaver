@@ -2132,6 +2132,42 @@ conformance_query(name_goal, 'tng_ok/1', [goal_false], false).
 conformance_query(name_goal, 'tng_ok/1', [recovery], true).
 conformance_query(name_goal, 'tng_ok/1', [recovery_false], false).
 
+% ---- a result that is the argument itself ------------------------------------
+% arg(1, g(X), X) and its like leave X unbound, whatever name X has there, and a
+% later binding reaches the term.
+:- dynamic user:sva_n/1, user:sva_ok/1.
+
+user:sva_n(1).
+user:sva_n(2).
+user:sva_ok(var) :- T = g(X), user:sva_n(I), arg(I, T, X), X = 5, T = g(Y), Y =:= 5.
+user:sva_ok(literal) :- T = g(X), arg(1, T, X), X = 5, T = g(Y), Y =:= 5.
+user:sva_ok(alias) :- T = g(X), X = Z, user:sva_n(I), arg(I, T, Z), Z = 5, T = g(Y), Y =:= 5.
+user:sva_ok(alias_literal) :- T = g(X), X = Z, arg(1, T, Z), Z = 5, X =:= 5.
+user:sva_ok(alias_first) :- Z = X, T = g(X), user:sva_n(I), arg(I, T, Z), X = 5, Z =:= 5.
+user:sva_ok(redo) :- T = g(X, W), user:sva_n(I), arg(I, T, W), I = 2, X = 1, W = 7, T = g(A, B), A =:= 1, B =:= 7.
+user:sva_ok(both) :- T = g(X, X), user:sva_n(I), arg(I, T, X), I = 2, X = 1.
+user:sva_ok(free) :- T = g(X), user:sva_n(I), arg(I, T, X), var(X).
+user:sva_ok(univ) :- T = g(X), T =.. [N, X], N == g, var(X), X = 1, T = g(Y), Y =:= 1.
+user:sva_ok(univ_list) :- T = g(X), L = [g, X], T =.. L, X = 1, L = [_, Y], Y =:= 1.
+user:sva_ok(copy) :- T = g(X), copy_term(T, T), var(X).
+user:sva_ok(functor) :- functor(T, g, 1), arg(1, T, X), arg(1, T, X), X = 2, T = g(Y), Y =:= 2.
+user:sva_ok(bound) :- T = g(X, W), user:sva_n(I), arg(I, T, W), I = 1, X = 1, W = 2.
+
+conformance_program(same_variable, [user:sva_n/1, user:sva_ok/1]).
+conformance_query(same_variable, 'sva_ok/1', [var], true).
+conformance_query(same_variable, 'sva_ok/1', [literal], true).
+conformance_query(same_variable, 'sva_ok/1', [alias], true).
+conformance_query(same_variable, 'sva_ok/1', [alias_literal], true).
+conformance_query(same_variable, 'sva_ok/1', [alias_first], true).
+conformance_query(same_variable, 'sva_ok/1', [redo], true).
+conformance_query(same_variable, 'sva_ok/1', [both], true).
+conformance_query(same_variable, 'sva_ok/1', [free], true).
+conformance_query(same_variable, 'sva_ok/1', [univ], true).
+conformance_query(same_variable, 'sva_ok/1', [univ_list], true).
+conformance_query(same_variable, 'sva_ok/1', [copy], true).
+conformance_query(same_variable, 'sva_ok/1', [functor], true).
+conformance_query(same_variable, 'sva_ok/1', [bound], false).
+
 % Programs whose every query runs, also under CONFORMANCE_SAMPLE: each query
 % is a shape of its own, and an `all` query can hide one that is wrong.
 conformance_unsampled(arg_live).
@@ -2157,6 +2193,7 @@ conformance_unsampled(bagof_result).
 conformance_unsampled(make_term).
 conformance_unsampled(term_names).
 conformance_unsampled(name_goal).
+conformance_unsampled(same_variable).
 conformance_unsampled(bagof_inner).
 
 % ============================================================
