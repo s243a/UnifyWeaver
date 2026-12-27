@@ -356,14 +356,16 @@ Each seed shows the same direction: +0.034 to +0.037 partly hidden and +0.019 to
 | | Result | |
 |---|---|---|
 | H2, depth | Not supported | Layers 7 to 12 beat layers 1 to 6 by 0.011 (-0.016 to 0.042). Sense is already 0.94 at layer 1 |
-| H3, word identity | Holds | 1.00 at every layer |
-| H4, one shared dictionary | Holds | Neither free dictionary is clearly better at any layer. That isn't equivalence |
+| H3, word identity | Holds | 1.00 at every layer, on whole sentences with the word visible. That isn't recovery of a hidden word |
+| H4, one shared dictionary | Criterion met | No clear advantage for either free dictionary at any layer. Some upper bounds reach 0.10, so this is no evidence that they are equal |
 | H5, angles | Not supported | No entry reached its anchor, with or without the word loss, so the predicted overshoot didn't happen. Word identity is 0.76 higher with the word loss (0.72 to 0.81) |
 | H6 | Not tested | |
-| H7, doubt | Holds | The even-odds arm is less overconfident by 0.19 (0.13 to 0.26), but still 0.29 to 0.61 above even odds at layers 1 to 12 |
-| Projection against raw states | Holds | +0.027 whole (0.001 to 0.054) and +0.042 partly hidden (0.023 to 0.064). In the development run the two were about level |
+| H7, doubt | Holds | In log loss above log 2 (nats, not probabilities), the even-odds arm is 0.19 lower (0.13 to 0.26). It still has 0.29 to 0.61 left at layers 1 to 12, so it isn't calibrated to even odds |
+| Projection against raw states | Holds | +0.027 whole (0.001 to 0.054) and +0.042 partly hidden (0.023 to 0.064). In the development run the two were about level, so it needs its own confirmation with matched training and selection. It is no claim that the projection is better in general |
 
 **The side look at the 14 awkward families** (counts, no test, sense on whole sentences, mean over layers 1 to 12): with the mixture, 12.3 of the 14 flagged sentences and all 14 partners were right, and 39.6 of 42 for the main families of the same seven words. Trained on whole sentences only: 11.6, 13.8 and 38.9.
+
+dot checked the result: the pins, code digests, layer means, thresholds and verdict agree. The bootstrap over families wasn't recomputed, because the states and scores are on the PC only.
 
 The next section has the rules as they stood before the run.
 
@@ -439,3 +441,9 @@ python3 examples/layerwise_word_sense/replicate_v1.py --rehearse --out /tmp/rehe
 ## Next
 
 The locked test is done and spent: its 48 families can't be fresh again. The 47 held families are still unread by any BERT model under test. A new question needs its own plan and John's word.
+
+Two ideas of John's from the result, neither planned nor run:
+
+- **Several words together.** One word's sense needs few layers, but higher layers may say more about n-tuples. A descriptive hint: with the word hidden, sense given the word goes from 0.84 at layer 1 to 0.96 at layer 12 (mixture), against 0.94 to 0.96 with it visible.
+  dot suggests starting with pairs: fresh families with two target words whose identities and senses stay the same while their relation is reversed, early layers (1 to 6) against late ones (7 to 12), and one test of whether depth helps the relation more than it helps a single word's sense.
+- **Where to freeze.** If only the top layers are trained, freeze where sense stops improving. Here that is about layer 6, but the curve is flat, and it shows where sense can be read and not which layers a task has to change. A test would compare a few depths on new sentences.
