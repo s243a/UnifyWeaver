@@ -403,6 +403,8 @@ class GrammarChartTests(unittest.TestCase):
                 np.testing.assert_array_equal(got, want[:n])
             with cf.ThreadPoolExecutor(3) as pool:
                 got, got_status = kernel.run(rows, pool, 3)
+                x = kernel.pack(rows[:1])           # one block for three threads
+                self.assertEqual(kernel.launch(x, *kernel.buffers(1), pool, 3), 1)
             np.testing.assert_array_equal(got, want)
             np.testing.assert_array_equal(got_status, status)
 

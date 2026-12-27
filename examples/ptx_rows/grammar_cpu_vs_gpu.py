@@ -19,11 +19,13 @@ the ordinary word table, their further parses and the odd rows of
 ``gpu_check_grammar.py``:
 
 1. the C kernels, on one thread and on all of them, give the simulator's
-   outputs and status;
+   raw outputs and status, and the function around them its answers;
 2. the GPU kernels do too, into buffers full of junk, with every status, check
    and error value looked at (``Raw``), and so does the PyTorch op;
 3. the text step gives ``grammar_chart_encode/3``'s rows on each device, and
-   text to numeric answers gives the simulator's answers.
+   text to numeric answers gives the simulator's answers. A small mix of
+   ASCII and other text is among it;
+4. a number that is no word is reported by its position on both sides.
 
 Then times, medians of 7 rounds with the steps taking turns:
 
@@ -68,7 +70,11 @@ import gpu_check_grammar as C  # noqa: E402  (also sets the paths below)
 from wam_circuit_py import grammar_chart as G  # noqa: E402
 from wam_circuit_py.c_rows import CRows  # noqa: E402
 from wam_circuit_py.grammar_text import TextEncoder  # noqa: E402
+from wam_circuit_py.ptx_batch_sim import simulate_rows  # noqa: E402
 from wam_circuit_py.ptx_codegen import ROW_OK  # noqa: E402
+
+MIXED = ["the cat ran", "the caf\u00e9 ran.", "cafe\u0301 cat", "the\u00a0cat\u2003chased the dog",
+         "The CAT chased the dogs.", "\u0130 cat", "the dog\u2019s cat", "\u200dcat", "", "."]
 
 
 def text_of(*command) -> str:
@@ -102,6 +108,30 @@ class OnCPU:
         status = np.where(bad != 0, ROW_OK, status)
         out[(bad != 0) | (status != ROW_OK)] = 0
         return out, bad, status
+
+
+def raw_same(chart, kernel, rows, pool, threads) -> None:
+    """Every raw output, the last column too, and every status."""
+    rp = chart.rp
+    x = rows.astype(np.float32)
+    out, status = kernel.run(x, pool if threads > 1 else None, threads)
+    for at in range(0, len(x), 4096):
+        want, want_status, _ = simulate_rows(
+            rp.prog, inputs=rp.kernel_inputs, rows=x[at:at + 4096], outputs=rp.kernel_outputs,
+            init=rp.init, tables=rp.host_tables)
+        C.same(out[at:at + 4096], want, f"the C kernel's raw outputs, {threads} threads")
+        C.same(status[at:at + 4096], want_status, f"the C kernel's status, {threads} threads")
+
+
+def no_word(run, chart, rows, what) -> None:
+    """Numbers that are no word: named by position, and no answer given."""
+    wrong = rows[:4].copy()
+    wrong[range(4), [2, 9, 17, 5]] = [0, 129, -7, 2 ** 40]
+    mixed = np.concatenate([rows[:4], wrong])
+    out, bad, status = (np.asarray(a) for a in run(mixed))
+    C.same(bad, [0] * 4 + [3, 10, 18, 6], f"{what}: a number that is no word")
+    C.need(not status.any() and not out[4:].any(), f"{what}: an answer for a number that is no word")
+    C.same(out[:4], chart.run_cpu(rows[:4])[0], f"{what}: the rows beside them")
 
 
 def clean(answer, want, what) -> None:
@@ -151,6 +181,8 @@ def main() -> int:
         wants[name] = want
         on_cpu[name] = OnCPU(chart, pool, args.threads)
         for k in sorted({1, args.threads}):
+            raw_same(chart, on_cpu[name].c, checked, pool, k)
+            no_word(lambda rows: on_cpu[name](rows, k), chart, mix, f"{name}: the C kernel")
             clean(on_cpu[name](checked, k), want, f"{name}: the C kernel, {k} threads")
         rp, c = chart.rp, on_cpu[name].c
         kernels[name] = {"export_sha256": C.sha(json.dumps(chart.export, sort_keys=True)),
@@ -163,7 +195,8 @@ def main() -> int:
                                  jit_opt_level=chart.op.jit_opt_level)
             clean(C.Raw(chart, dev)(checked), want, f"{name}: the GPU kernel")
             clean(chart.run_torch(dev)(checked), want, f"{name}: the op on the GPU")
-    print(f"PASS 1{' and 2' * gpu} the kernels give the simulator's answers on {len(checked)} rows",
+            no_word(chart.run_torch(dev), chart, mix, f"{name}: the op on the GPU")
+    print(f"PASS 1{', 2' * gpu} and 4 the kernels give the simulator's answers on {len(checked)} rows",
           flush=True)
     encoders = {"CPU": TextEncoder(full.export, device=here)}
     if gpu:
@@ -175,8 +208,14 @@ def main() -> int:
             return tuple(t.cpu().numpy() for t in charts[chart_name].op(rows))
         return on_cpu[chart_name](rows.numpy())
 
+    mixed = np.array(G.encode([G.quoted(t) for t in MIXED]))
+    mixed = np.concatenate([np.zeros((len(mixed), 1), np.int64), mixed], 1)
     for where, encoder in encoders.items():
         C.same(encoder(said).cpu(), mix, f"the text step on the {where}")
+        C.same(encoder(MIXED).cpu(), mixed, f"the text step on the {where}, mixed text")
+        for name, chart in charts.items():
+            clean(answers_of(where, name, MIXED), chart.run_cpu(mixed)[0],
+                  f"{name}: mixed text to answers on the {where}")
         for name in charts:
             clean(answers_of(where, name, said), wants[name][:len(mix)],
                   f"{name}: text to answers on the {where}")

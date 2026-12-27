@@ -285,16 +285,16 @@ class CRows:
                pool: Optional[ThreadPoolExecutor] = None, parts: int = 1) -> int:
         """The compiled function alone, on packed buffers. The call lets go of
         Python's lock, so the parts run at the same time. Returns how many
-        threads took part."""
+        threads ran a part of the rows."""
         cuts = [len(x) * p // parts for p in range(parts + 1)]
+        spans = [(a, b) for a, b in zip(cuts, cuts[1:]) if b > a]
 
-        def one(p: int) -> int:
-            a, b = cuts[p], cuts[p + 1]
-            if b > a:
-                self._rows(x[a:].ctypes.data, out[a:].ctypes.data, status[a:].ctypes.data, b - a)
+        def one(span: Tuple[int, int]) -> int:
+            a, b = span
+            self._rows(x[a:].ctypes.data, out[a:].ctypes.data, status[a:].ctypes.data, b - a)
             return threading.get_ident()
 
-        return len(set(map(one, range(parts)) if pool is None else pool.map(one, range(parts))))
+        return len(set(map(one, spans) if pool is None else pool.map(one, spans)))
 
     def buffers(self, blocks: int) -> Tuple[np.ndarray, np.ndarray]:
         return (_aligned((blocks, self.n_out, self.lanes), np.float32),
