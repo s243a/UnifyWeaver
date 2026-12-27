@@ -1,6 +1,6 @@
 # What a sentence claims
 
-**Status: rules frozen at commit `0f57ce53c`. The test isn't scored yet: it waits for Gemini's blind answers.**
+**Scored once, on Dec 27, 2026, on sentence pairs the rules' author hadn't read. All three pass marks are met: 289 of 333 directions right, against 220 for the role check.** It's a result about short made-up sentences, not real text.
 
 "Alice said that the dog chased the cat" doesn't claim that the dog chased the cat. "The dog failed to catch the cat" claims that it didn't. The [role and voice scoring](../role_voice_scoring/README.md) found that about half of what the role check still gets wrong is of this sort. This step marks each event in a sentence:
 
@@ -26,12 +26,51 @@ python3 read.py "Nobody noticed that the dog had left without eating."   # shows
 
 It doesn't know that *met* works both ways or that two people can't both be older. It doesn't work out who *it* is.
 
+## Result
+
+| Right out of | Always open | Words | Roles | Events | Claims | Trained model |
+|---|---|---|---|---|---|---|
+| All with one answer (333) | 146 | 204 | 220 | 250 | **289** | 251 |
+| Answer is yes (95) | 0 | 62 | 52 | 73 | 71 | **88** |
+| Answer is no (92) | 0 | 58 | 58 | 76 | 74 | **90** |
+| Answer is open (146) | 146 | 84 | 110 | 101 | **144** | 73 |
+| Says yes or no, and is wrong | 0 | 99 | 61 | 61 | **4** | 75 |
+| Answer is depends (19) | 0 | 0 | 0 | 0 | 11 | 0 |
+
+- **Claims against events: 61 fixed, 22 broken, so 39 more right.** The 95% range over families is 13 to 67.
+- **The gain is in knowing when a sentence doesn't settle something.** It is right on 144 of the 146 `open` directions. It is not better than events at finding a `yes` or a `no`: 71 and 74, against 73 and 76.
+- **It almost never says a wrong yes or no:** 4 times, against 61 for the role check. It says `open` when it doesn't know, so it misses more than the trained model does.
+- **By kind,** the most is gained on *nobody, never, not true*, *wished or tried* and *settles the action*. On what "not" reaches it does no better than events, and worse than the trained model (10 against 16 of 18).
+- **Gemini gave the same answer on 351 of the 352 directions.** Leaving that one out, or using Gemini's answer, changes no count by more than one.
+
+The full counts are in [`test/run/result.txt`](test/run/result.txt).
+
+### The 44 misses
+
+Sorted by reading them after the run. That describes them, and doesn't prove what causes each.
+
+| Misses | What the pairs turn on |
+|---|---|
+| 13 | Saying less inside *said*, *tried*, *might*: "said that the monkey stole the purse" should settle "said that the purse was stolen" |
+| 6 | "wrongly believed", "correctly suspected" |
+| 5 | "without cheating": spaCy's parse doesn't lead to the rule for *without*. 2 of the 4 wrong answers |
+| 4 | "if P, Q" against "P, but not Q" |
+| 4 | "did not ... because ..." against the same sentence without "not": it answers `depends`, but both readings rule the other out |
+| 4 | "lit the stove but not the lantern" |
+| 3 | "somebody failed to": the other 2 wrong answers |
+| 3 | "beat", a verb both sides can't win |
+| 2 | "none of", "not all" |
+
+Of the 19 `depends` directions, the 8 missed are "did not lock the gate to annoy the hunter" and "all the tourists did not board", two ambiguities that no rule covers.
+
+**Nothing was fixed after the run.** These pairs have now been read, so a repaired version needs new ones.
+
 ## The test
 
 176 new pairs in 44 families, 4 families for each of 11 kinds, in [`test/pairs.jsonl`](test/pairs.jsonl). Each pair is asked in both directions: 333 directions with one answer (95 yes, 92 no, 146 open) and 19 `depends`.
 
 - **The rules' author had not read them when the rules were frozen.** One Claude session wrote the rules. A second wrote the pairs from [`WRITER.md`](test/WRITER.md), without seeing the rules. Its report did mention one thing: that it had answered one ambiguous family that `RULES.md` doesn't cover "by analogy with rule 5". No rule was added for that. After the freeze, two of the plain pairs were printed by accident while the list for Gemini was being made.
-- **Two more Claude sessions answered blind**, in different orders, and gave the writer's answer on all 176. They are the same model as the writer, so that is weak evidence. dot read 56 of the pairs and found no clear mistake. Gemini gets [`test/for_gemini.txt`](test/for_gemini.txt), without the answers. No person has checked them.
+- **Two more Claude sessions answered blind**, in different orders, and gave the writer's answer on all 176. They are the same model as the writer, so that is weak evidence. dot read 56 of the pairs and found no clear mistake. Gemini then answered [`test/for_gemini.txt`](test/for_gemini.txt), a list without the answers, before the run. John passed it on, and it named no version. No person has checked the pairs.
 - **The practice pairs are not a test.** [`practice.tsv`](practice.tsv) has 169 pairs that the rules were tuned on until all came out right. On the 127 role and voice pairs, whose answers were also known, the step gets 220 of 254 directions, against 181 for the role check.
 
 | Arm | What it uses |
@@ -58,7 +97,7 @@ One run, and it's refused if anything in `test/inputs.json` changed. The 95% ran
 ```bash
 python3 test_claims.py                 # practice pairs, and unknown words
 python3 score_test.py check MNLI       # inputs and counts, no answers
-python3 score_test.py run MNLI         # once
+python3 score_test.py run MNLI         # refused, since test/run exists
 python3 score_test.py repeat MNLI      # do today's rules give the same answers?
 ```
 
