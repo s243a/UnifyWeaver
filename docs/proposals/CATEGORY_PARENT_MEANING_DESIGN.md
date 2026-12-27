@@ -1,12 +1,12 @@
 # Choosing Wikipedia category parents by meaning and entropy
 
-**Status:** design only, for review. Nothing here is trained, embedded, judged or scored. It follows the graph-only baseline ([DESCENDANTS.md](../../examples/ptx_category_neighbours/DESCENDANTS.md), #4655 and #4662) and turns phases B and C of dot's Notion outline, "Wikipedia category specificity: descendant counting, semantic cycle breaking and entropy", into fixed rules. Counts marked † are new here, come from the links alone, and are printed by [`cut_choices.py`](../../examples/ptx_category_neighbours/cut_choices.py), with its output in [`results/cut_choices.jsonl`](../../examples/ptx_category_neighbours/results/cut_choices.jsonl). **For the short version, read sections 1 and 9.**
+**Status:** design only, for review. Nothing here is trained, embedded, judged or scored. It follows the graph-only baseline ([DESCENDANTS.md](../../examples/ptx_category_neighbours/DESCENDANTS.md), #4655 and #4662) and turns phases B and C of dot's Notion outline, "Wikipedia category specificity: descendant counting, semantic cycle breaking and entropy", into fixed rules. Counts marked † are new here and come from the links alone. They are printed by [`cut_choices.py`](../../examples/ptx_category_neighbours/cut_choices.py), and [`direction_counts.py`](../../examples/ptx_category_neighbours/direction_counts.py), with the output in [`results/`](../../examples/ptx_category_neighbours/results/). **For the short version, read sections 1 and 9.**
 
 ## 1. In short
 
-**The idea.** Remove exactly as many links as the baseline does, but choose *which* ones by meaning. Two signals decide: how far apart the parent and child are in meaning, and which of the two covers more topics. The second is where entropy comes in.
+**The idea.** Remove exactly as many links as the baseline does, but choose *which* ones by meaning. Two signals decide: how far apart the parent and child are in meaning, and which of the two is broader. Entropy comes in with the second.
 
-**Why both.** In 6 of the 13 groups of categories that form a cycle, the cycle is just two categories filed under each other, like `Sound` and `Acoustics`. The distance from one to the other is the same both ways, so distance alone can't say which link to remove. Entropy can: the category that covers more topics should be the parent.
+**Why both.** In 6 of the 13 groups of categories that form a cycle, the cycle is just two categories filed under each other, like `Sound` and `Acoustics`. The distance from one to the other is the same both ways, so distance alone can't say which link to remove. Breadth can: the broader category should be the parent. How many categories lie below says most of that. Entropy adds how many *topics* they cover.
 
 **The catch.** On our two graphs, the choice of links hardly touches the parents picked. Out of 20,667 categories with an eligible parent, only 68 have a pick that depends on which of the smallest cuts is used†. So these graphs can't show that parents got better. The design therefore has two parts, each with its own test:
 
@@ -55,11 +55,37 @@ T(u) = exp(H(u))                        "how many topics u covers"
 
 100 categories below, all in one topic, give T = 1. Spread evenly over four topics, they give T = 4. The baseline's span counts *categories* below; T counts *topics* below. That is John's idea that breadth should follow diversity of meaning and not the number of near-identical children.
 
-For Part 1, "below" is worked out with **every link inside the group taken out**. So the members of a group get different values, and no candidate cut can change the entropy that judges it. The outline warned that an objective which rewards entropy *after* cutting can gain by throwing links away. This one can't.
+For Part 1, "below" is worked out with **every link inside the group taken out**. So the members of a group get different values, and no candidate cut can change the numbers that judge it. The outline warned that an objective which rewards entropy *after* cutting can gain by throwing links away. This one can't.
 
-### Direction
+### Should counts be in the cost?
 
-**`g(u,v)` is the percentile of `H(u) − H(v)` among ordinary links.** For each ordinary link, that link is first taken out before H(u) is worked out, or the parent would contain everything the child has. Near 1, the parent is much broader in topics than the child, as it should be. Near 0, the link points the wrong way.
+John's question, and the links can answer it before any embedding exists. Every link outside a cycle is a free example, because we know which end is the parent. Take the link out, count again, and see which end has more†:
+
+| fitted on one graph, scored on the other | English, 23,749 links | Simple English, 22,785 links |
+|---|---:|---:|
+| more **descendants** is the parent | 85.3% right | 79.0% right |
+| more **children** is the parent | 81.8% | 71.0% |
+| both, weighted | 85.4% | 77.9% |
+| what children add to descendants, 95% interval | 0.0 to +0.2 points | −1.3 to −0.9 points |
+
+A tie counts as half right. Links whose child can still be reached another way (4,087 and 6,961) are left out, because there the parent has more by construction.
+
+- **Descendants: yes.** They are the best single sign of direction, so they go into the cost, on the log scale.
+- **Children: no.** Next to descendants they add nothing. They also already do two jobs: the limit of 2 to 32 children, and each neighbour's weight of `5040 // children`.
+
+This was looked at before the rules were frozen, on both graphs, so it is a design choice and not a test result. It shows which category belongs on top, not which of two parents is better.
+
+### Breadth and direction
+
+```
+b(u) = w_n · log(1 + n(u)) + w_H · H(u)        n(u) = distinct categories below u
+```
+
+- The two weights are fitted once, by logistic regression on Simple English links outside cycles, and then frozen. They answer: given both counts and topics, how much does each say about which end is the parent?
+- If `w_H` comes out near zero, topics say nothing that counts don't, and the gate in section 7 takes them out of the cost.
+- H can't exceed log n or log K, so the two are related. Entropy measures *diversity*; that it also shows direction is the hypothesis, not a fact.
+
+**`g(u,v)` is the percentile of `b(u) − b(v)` among links outside cycles whose child has no other way down.** Each such link is first taken out, as above. Near 1, the parent is much broader than the child, as it should be. Near 0, the link points the wrong way.
 
 ### Not to be confused with
 
@@ -81,11 +107,13 @@ The original links, child lists, weights (`5040 // children`), status codes and 
 | arm | cuts chosen by | role | in the outline |
 |---|---|---|---|
 | **A2** | file order | the baseline | A2 |
-| **A3** | direction from *counts*: `log(1 + categories below)` in place of H | does it take meaning at all? | new |
-| **B** | distance and topic entropy, as above | the hypothesis | B2 |
-| B-d, B-h | distance alone; entropy alone | which half does the work (descriptive) | B1; new |
+| **A3** | direction from counts alone: `w_H = 0` and no distance | does it take meaning at all? | new |
+| **B** | distance and breadth, as above | the hypothesis | B2 |
+| B without topics | distance, and direction from counts | what topics add (descriptive) | new |
+| B without counts | distance, and direction from topics | what counts add (descriptive) | new |
+| distance alone | distance; no decision in a two-category group | descriptive | B1 |
 
-**A3 matters most.** Counting what is below already says a lot about direction. With the link itself taken out, the parent has more below it than the child on 83.1% of the 27,836 ordinary English links and 80.5% of the 29,746 Simple English ones†. A3 differs from the baseline in 5 and 3 groups and moves 14 and 20 picks†. For example, 41 categories lie below `Sound` and 18 below `Acoustics`, so A3 files Acoustics under Sound, where the baseline does the reverse. If B can't beat A3, the embeddings aren't earning their place.
+**A3 matters most.** Counts alone already get the direction right on about four links in five, as section 3 shows. A3 differs from the baseline in 5 and 3 groups and moves 14 and 20 picks†. For example, 41 categories lie below `Sound` and 18 below `Acoustics`, so A3 files Acoustics under Sound, where the baseline does the reverse. If B can't beat A3, the embeddings aren't earning their place. If it does, that supports distance and topics *together*; only "B without topics" shows what entropy did.
 
 **Left out for now, with reasons:**
 
@@ -98,10 +126,10 @@ The original links, child lists, weights (`5040 // children`), status codes and 
 The eligible parents are the baseline's, and so are the cuts (A2's), so the number of deleted links is again fixed and equal. Only the ranking changes:
 
 ```
-cost(x, p) = ½ · percentile of distance(x, p)  +  ½ · percentile of H(p)        lowest wins, first link on a tie
+cost(x, p) = ½ · percentile of distance(x, p)  +  ½ · percentile of b(p)        lowest wins, first link on a tie
 ```
 
-Percentiles are taken over all links from a category to an eligible parent. In words: prefer a parent that is close in meaning and covers few topics.
+Percentiles are taken over all links from a category to an eligible parent. In words: prefer a parent that is close in meaning and narrow. The breadth b is the same as in Part 1, with the same frozen weights. P1 is this cost with counts only, so P2 against P1 shows what meaning adds.
 
 | arm | parent with the .. |
 |---|---|
@@ -119,16 +147,18 @@ All of these are proposals made here. None comes from an earlier result on this 
 |---|---|---|
 | encoder | `intfloat/e5-small-v2` at `ffb93f3bd4047442299a41ebb6fa998a38507c52`, `query: ` prefix on every title | already pinned in the repo; small enough for a CPU; one prefix keeps distance symmetric |
 | text | the title only | descriptions would be new data with their own errors; a later arm |
-| topics | spherical k-means, K = 64, seed 0, fitted on titles outside every test group | fine enough to tell subjects apart, coarse enough to fill. K = 32 and 128 are run on development data only, to see if the answer hangs on it |
-| weights | ½ and ½ | nothing here can be fitted on 12 groups; equal is the plainest choice |
-| size limits, full graph only | percentiles from 20,000 ordinary links drawn with seed 0; H from 10,000 categories drawn with seed 0 where more lie below | walking below all 9.9 million links isn't practical |
+| topics | spherical k-means, K = 64, fitted on titles outside every test group: titles sorted, k-means++ start with seed 0, 100 rounds at most, a tie to the lower topic, an empty topic refilled with the title furthest from its centre | the same input always gives the same topics. Fine enough to tell subjects apart, coarse enough to fill. K = 32 and 128 are run on development data only, to see if the answer hangs on it |
+| distance against direction | ½ and ½ | nothing here can be fitted on 12 groups; equal is the plainest choice |
+| counts against topics | `w_n`, `w_H` fitted on Simple English links outside cycles, once | thousands of links with a known parent, none of them a judgment |
+| size limits, full graph only | percentiles from 20,000 links drawn with seed 0. Where more than 10,000 categories lie below, H comes from 10,000 of them, drawn uniformly without repeats from *all* distinct ones below, not the first ones visited. n is always the full count | encoding everything below 20,000 links isn't practical |
+| the full graph | one Wikipedia dump, named by date and file hashes | a rebuilt graph must be the same graph |
 | groups used | every smallest cut listed within the baseline's 200,000 steps, and at most 10,000 of them | otherwise "fixed budget" isn't proven; the rest are counted and reported |
 
 ## 7. The comparison
 
 ### Data
 
-- **Development:** both graphs, for Part 1. Their cycles have been looked at closely, here and in #4655, so they can't be the test. For Part 2, Simple English only.
+- **Development:** both graphs, for Part 1. Their cycles have been looked at closely, here and in #4655, so they can't be the test. For Part 2, Simple English only. The two graphs share 5,206 titles, so a result on both is not a repeat of it.
 - **Test, Part 1:** groups from the full English category graph that share no category with any `wide_*` slice.
 - **Test, Part 2:** the English graph, leaving out titles that are also in Simple English (5,206), the 8 examples in DESCENDANTS.md and categories in a cycle. For P0 against P1 that leaves about 840 of the roughly 1,200 changed picks†.
 
@@ -153,7 +183,9 @@ Exact two-sided sign tests at 5%, over groups or categories where one side won.
 | **2a.** P1 against P0 | about 200 decided categories | P1 wins at least 115 of 200 | 79% at 60% |
 | **2b.** P2 against P1 | about 200 decided categories | P2 wins at least 115 of 200 | 79% at 60% |
 
-- With another number decided, the same test sets the bar. **Under 40 decided groups, or 100 categories, the result is "inconclusive" whatever the score.**
+- **The sample is fixed before any label:** 100 groups for 1a and 1b, and 250 categories for 2a and 2b, all judged. No stopping early when enough wins are in.
+- With another number decided, the same test sets the bar. **Under 40 decided groups, or 100 categories, the result is "inconclusive" whatever the score.** At those floors the chance of passing is only 53% and 46%, so the power at the number reached is reported with every result.
+- Decisions that share a parent or lie close together aren't independent, and the sign test assumes they are. A second analysis resamples whole clusters (groups that share a category above or below; categories that share a parent). If it disagrees with the sign test, the result is "inconclusive".
 - If the two judges give the same answer on under 70% of items, the result is "can't be judged this way", not a win or a loss.
 - 2a and 2b are separate questions and each is reported as such. Ties, can't-tells and undecided groups are always shown beside the wins.
 
@@ -170,10 +202,13 @@ Also reported, but deciding nothing: picks and rankings that change, the top thr
 ### Order of work, and where it stops
 
 1. **2a first.** `compare.py` in main already works out both picks, and it needs no embeddings. It also shows whether the judging works.
-2. **Development gate for entropy.** On ordinary links with the link taken out, take those where topics and counts disagree about which side is broader. Topics must be right more often than counts, on both graphs. If not, entropy adds no sense of direction, and Part 1 stops there without any judging.
-3. **2b**, if John wants Part 2.
-4. **Count the cycles in the full graph** and see whether 1a and 1b can reach 40 decided groups. If not, Part 1 is reported as untestable, not run anyway.
-5. **1a, then 1b.**
+2. **A small look at the cuts, also without embeddings.** Over all the smallest cuts, only 46 links on the two graphs can go either way†, 45 of them different. The judges label all 45, blind. That gives the score of file order, of A3, and of a cut picked at random, which can be worked out exactly. Two-category groups count as undecided for distance alone. This is development, not the test.
+3. **Development gate for entropy.** Fit counts alone, then counts and topics, on Simple English links outside cycles. Score both on the English ones, leaving out links whose child has another way down and links with both titles in Simple English. Topics pass if `w_H` is above 0 and they raise the share right, with the 95% interval, resampled by parent, above 0. If not, topics leave the cost, and B goes on only as "B without topics".
+   - Shown beside it: H against log n; ties and categories with nothing below; and the same fit with H *at equal size*, the expected entropy when both ends are cut down at random to the smaller one's number of categories. If topics help only without that correction, they are mostly repeating the count.
+   - It is a cheap stand-in for direction. Wikipedia's own links have mistakes.
+4. **2b**, if John wants Part 2.
+5. **Count the cycles in the full graph** and see whether 1a and 1b can reach 40 decided groups. If not, Part 1 is reported as untestable, not run anyway.
+6. **1a, then 1b.**
 
 Before 2a, and again before 1a, one commit freezes the rules, the sampled items, the hidden key's hash and the judges' prompt.
 
@@ -192,20 +227,20 @@ Kept from the baseline: no cycle left, coverage and codes unchanged, plain SWI a
 | full English category graph, 9.9 million links | no. `scripts/ingest_enwiki_categories.py` builds it from Wikipedia's dumps, and git ignores the result. A build may still be on John's PC; not checked. **How many cycles it has isn't known** |
 | judgments | no |
 
-No GPU and no training in any step.
+No GPU in any step. Nothing is trained on judgments: k-means only sorts titles, and two weights are fitted to the links.
 
 ## 9. Undecided, for John
 
 1. **Is Part 2 in?** *Suggested: yes.* Part 1 alone can change at most 68 of 20,667 picks on the graphs we have, so it can't show better parents. Part 2 goes beyond the spec, which spoke of cycle breaking only.
 2. **Who judges?** *Suggested: Claude and Gemini, blind.* The other way is that John settles their splits, which is slower but rests on his own reading.
-3. **Later: the full graph.** Step 4 would need a CPU run on his PC, or a fresh build in the cloud. That is asked for separately if the work gets that far.
+3. **Later: the full graph.** Step 5 would need a CPU run on his PC, or a fresh build in the cloud. That is asked for separately if the work gets that far.
 
 ## 10. Limits
 
 - A judge's yes to "is A part of B" is an opinion about titles, not a fact about Wikipedia. A removed link may be a perfectly good association.
 - Titles are short, and e5 may read `Mechanisms (engineering)` poorly.
-- Categories with nothing below them have H = 0, so entropy can't separate two such categories. `Regression_analysis` and `Curve_fitting` are an example.
-- H tends to rise with the number of categories below, so it isn't independent of the count. That is why A3 and P1 are the rivals and not just the original baseline.
+- Categories with nothing below them have H = 0, so neither counts nor entropy can separate two such categories. A category with one topic below it also has H = 0; there the count still tells them apart. `Regression_analysis` and `Curve_fitting` are an example.
+- H tends to rise with the number of categories below, so it isn't independent of the count. That is why A3 and P1 are the rivals, and why the gate also looks at H at equal size.
 - The two graphs overlap, and nearby categories resemble each other, so a sign test is somewhat optimistic. One category per pair of parents reduces that and doesn't remove it.
 
 **Related work.** Sun, Ajwani, Nicholson, Sala and Parthasarathy, "Breaking Cycles in Noisy Hierarchies" (WebSci 2017, doi 10.1145/3091478.3091495), infer a hierarchy from features such as skill ratings and then remove links that go against it. That is a possible extra rival to A3, not used here.

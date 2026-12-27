@@ -51,7 +51,7 @@ for (v,) in D.components(g.n, down):
     for c in down.get(v, ()):
         whole[v] |= whole[c]
 below = [0] + [whole[v].bit_count() - 1 for v in range(1, g.n + 1)]
-gaps, right, equal = [], 0, 0
+gaps, right, equal, other_way, ordinary, more = [], 0, 0, 0, 0, 0
 for k, (p, c) in enumerate(arcs):                  # ordinary links, each taken out in turn
     if k in inside:
         continue
@@ -60,14 +60,19 @@ for k, (p, c) in enumerate(arcs):                  # ordinary links, each taken 
         if q != c:
             rest |= whole[q]
     a, b = rest.bit_count(), below[c]
+    ordinary, more = ordinary + 1, more + (a > b)
+    if rest >> c & 1:                              # still above the child, so above all it has
+        other_way += 1
+        continue
     right, equal = right + (a > b), equal + (a == b)
     gaps.append(math.log1p(a) - math.log1p(b))
 gaps.sort()
-def rank(x):                                       # mid-rank percentile among ordinary links
+def rank(x):                                       # mid-rank percentile among links without another way down
     return (bisect.bisect_left(gaps, x) + bisect.bisect_right(gaps, x)) / (2 * len(gaps))
 by_count, rows, undecided, differs = [], [], 0, 0
 for c in cuts:
-    keep = [(round(sum(rank(math.log1p(below[arcs[k][0]]) - math.log1p(below[arcs[k][1]])) for k in s), 9), s)
+    broader = {k: rank(math.log1p(below[arcs[k][0]]) - math.log1p(below[arcs[k][1]])) for s in c.optimal for k in s}
+    keep = [(round(sum(broader[k] for k in s), 9), s)
             for s in c.optimal]
     low = min(v for v, _ in keep)
     best = [s for v, s in keep if v == low]
@@ -87,8 +92,14 @@ control = Q.chosen(g, CAP, [g.size.get(v, 0) for v in range(g.n + 1)])
 changed = [x for x in base if base[x] != control[x]]
 looped = {v for nodes, _ in parts for v in nodes}
 fresh = [x for x in changed if g.names[x - 1] not in other | EXAMPLES and x not in looped]
-print(json.dumps({"data": g.name, "links": len(arcs), "with_eligible_parent": len(base), "cut": len(first), "ways": ways,
+varying = {k for c in cuts for k in set().union(*c.optimal) - set.intersection(*map(set, c.optimal))}
+print(json.dumps({"data": g.name, "links": len(arcs), "with_eligible_parent": len(base),
+    "cut": len(first), "ways": ways,
     "picks_that_can_depend_on_the_choice": sum(len(s) > 1 for s in seen.values()), "most_moved_at_once": most,
-    "ordinary_links": len(gaps), "count_puts_parent_above": round(100 * right / len(gaps), 1),
+    "ordinary_links": ordinary, "count_puts_parent_above_on_all": round(100 * more / ordinary, 1),
+    "links_with_another_way_down": other_way, "links_without": len(gaps), 
+    "count_puts_parent_above": round(100 * right / len(gaps), 1),
     "count_equal": round(100 * equal / len(gaps), 1), "by_count_differs_on": differs, "by_count_undecided": undecided,
-    "by_count_moves": Q.moved(base, picks(by_count)), "changed_from_children": len(changed), "changed_and_fresh": len(fresh), "components": rows}, indent=1))
+    "by_count_moves": Q.moved(base, picks(by_count)), "changed_from_children": len(changed), "changed_and_fresh": len(fresh),
+    "varying_links": sorted(name(varying)),
+    "components": rows}, indent=1))
