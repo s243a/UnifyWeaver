@@ -46,10 +46,10 @@
 % A slot renders empty-when-unset only if EVERY reachable assignment to its name is
 % update-shaped -- i.e. goes through that one marking emitter -- or is one of the
 % few other writers that store the mark themselves (the `n = gsub(...)` /
-% `n = split(...)` counts and getline capture statuses; plawk_unset_marking_action/2).
-% plawk_unset_tracked_slots/3 enforces this. A name also written by a dynrec bind
-% (which writes a slot value through its own emitter, with no mark) is NOT
-% tracked and keeps printing 0.
+% `n = split(...)` counts, getline capture statuses, and dynrec binds;
+% plawk_unset_marking_action/2). plawk_unset_tracked_slots/3 enforces this. A
+% name also written by a writer that does not mark is NOT tracked and keeps
+% printing 0.
 %
 % So "tracked" means "every write is marked", by construction rather than by
 % diligence -- the failure mode of a missed writer is an unfixed divergence, never

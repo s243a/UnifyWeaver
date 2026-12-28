@@ -19979,6 +19979,15 @@ plawk_term_has_field_ref(Term) :-
 %  f64 as bitcast-from-bits). Each bound variable's threaded slot value is
 %  set to its loaded field SSA, so the surrounding scalar dataflow (loop
 %  phis, final slot copies) carries it like any other assignment.
+%
+%  When this action runs, every numeric bind target is assigned: success loads
+%  the record fields; an atomic failure (predicate fail / arity mismatch /
+%  non-Compound) keeps the zero-init (slots untouched before the field loop).
+%  A mid-deserialize type mismatch may leave earlier fields already written.
+%  The walker stores @plawk_slot_assigned for each numeric bind name
+%  (plawk_unset_marking_action/2) on every executed path. An unexecuted bind
+%  (skipped `if` / unmatched pattern) must NOT mark -- the mark store lives in
+%  this action's IR, so it runs exactly when the bind does.
 plawk_dynrec_bind_pair(Vars, Call, Types, FieldSeparator, Base, Slots,
         Values0, Values, GlobalIR-LineIR) :-
     length(Types, NFields),
@@ -20011,6 +20020,25 @@ plawk_dynrec_bind_pair(Vars, Call, Types, FieldSeparator, Base, Slots,
     atomic_list_concat(LineList, '\n', LineIR),
     atomic_list_concat([TCGlobal | ArgGlobals], '\n', GlobalIR),
     plawk_dynrec_update_slots(Vars, 0, Base, Slots, Values0, Values).
+
+%% plawk_dynrec_bind_mark_ir(+Vars, +Slots, +Prefix, +OpIndex, -IR) is det.
+%
+%  Store @plawk_slot_assigned for every numeric bind name of a dynrec_bind that
+%  just ran. String ptr/len halves of a `str(P,L)` binding are i64 counters too
+%  (they receive 0 on failure / the real bits on success), so they mark. Names
+%  without a numeric slot (none today) get an empty store and are skipped.
+plawk_dynrec_bind_mark_ir(Vars, Slots, Prefix, OpIndex, IR) :-
+    plawk_dynrec_binding_names(Vars, Names),
+    findall(Store,
+        ( nth0(I, Names, Name),
+          nth0(SlotIndex, Slots, Slot),
+          plawk_slot_name(Slot, Name),
+          format(atom(MarkOp), '~w_dr~w', [OpIndex, I]),
+          plawk_scalar_assigned_store_ir(Slot, SlotIndex, Prefix, MarkOp, Store),
+          Store \== ''
+        ),
+        Stores),
+    atomic_list_concat(Stores, '\n', IR).
 
 plawk_dynrec_typecodes_escaped(Codes, Escaped) :-
     findall(S, ( member(C, Codes), format(atom(S), '\\0~w', [C]) ), Parts),
@@ -21055,12 +21083,20 @@ plawk_scalar_action_sequence_pairs([Action | Rest], Slots, AssocPlan, FieldSepar
     [GlobalIR-IR],
     plawk_scalar_action_sequence_pairs([Action1 | Rest], Slots, AssocPlan, FieldSeparator, OutputSeparator, Prefix, CurrentLabel, RuleIndex,
         OpIndex, Values0, Values, FinalOpIndex, ExitLabel, NextExits).
+% Destructure bind: slot values (zero on call failure) plus @plawk_slot_assigned
+% for each numeric bind name. An unexecuted bind must not mark -- the stores are
+% in this action's IR (plawk_unset_marking_action/2).
 plawk_scalar_action_sequence_pairs([dynrec_bind(Vars, Call, Types) | Rest], Slots, AssocPlan, FieldSeparator, OutputSeparator, Prefix, CurrentLabel, RuleIndex,
         OpIndex, Values0, Values, FinalOpIndex, ExitLabel, NextExits) -->
     { plawk_dynrec_bind_ok(dynrec_bind(Vars, Call, Types)),
       format(atom(Base), '~w_dynrec_~w', [Prefix, OpIndex]),
       plawk_dynrec_bind_pair(Vars, Call, Types, FieldSeparator, Base, Slots,
-          Values0, Values1, Pair),
+          Values0, Values1, GlobalIR-LineIR0),
+      plawk_dynrec_bind_mark_ir(Vars, Slots, Prefix, OpIndex, MarkIR),
+      plawk_join_nonempty_ir([LineIR0, MarkIR], LineIR),
+      Pair = GlobalIR-LineIR,
+      plawk_dynrec_binding_names(Vars, Names),
+      maplist(plawk_walker_assigned_add, Names),
       NextOpIndex is OpIndex + 1
     },
     [Pair],
@@ -22473,10 +22509,10 @@ plawk_slot_assigned_width(256).
 %  action -- one that goes through plawk_scalar_update_operation_ir/9, the single
 %  emitter that writes the mark -- or is one of the writers that store the mark
 %  themselves (plawk_unset_marking_action/2: the `n = split(...)` / `n = gsub(...)`
-%  counts, and every getline capture status). A name also written by a dynrec bind
-%  (which writes slot values through its own emitter, without a mark) is therefore
-%  NOT tracked, and keeps rendering 0 as before. So "tracked" means "every write is
-%  marked", by construction rather than by diligence.
+%  counts, every getline capture status, and a dynrec bind). A name also written
+%  by a writer that does not mark is therefore NOT tracked, and keeps rendering
+%  0 as before. So "tracked" means "every write is marked", by construction rather
+%  than by diligence.
 %
 %  A name with NO reachable assignment at all is also tracked: it can only ever be
 %  unset, and its mark can only ever be false.
@@ -22508,8 +22544,8 @@ plawk_unset_name_only_updated(Rules, Name) :-
 %  the copy `m = n`): plawk_scalar_update_action_name/2 reports reads too (so a read
 %  gets a slot), but a read writes nothing, so it cannot leave n's mark stale. Only
 %  the plain shapes: a multi-write action (a getline capture, a gsub / split count,
-%  a dynrec bind) reports names it really writes; getline status / count rows mark,
-%  a dynrec bind still does not.
+%  a dynrec bind) reports names it really writes; getline status / dynrec bind /
+%  count rows mark.
 plawk_unset_plain_read(Action, Name) :-
     functor(Action, F, A),
     memberchk(F/A, [set/2, add/2, inc/1, dec/1]),
@@ -22517,10 +22553,14 @@ plawk_unset_plain_read(Action, Name) :-
     Writer \== Name.
 
 %  An assignment that stores the assigned mark: every update-shaped action (its
-%  emitter wrapper marks), the `n = split(...)` / `n = gsub(...)` counts, and every
-%  getline capture status (their walker rows mark). A getline's Var target is
-%  update-shaped via plawk_scalar_action_update/3 (string/strnum; no mark needed);
-%  Status is the numeric half and is listed here.
+%  emitter wrapper marks), the `n = split(...)` / `n = gsub(...)` counts, every
+%  getline capture status, and a dynrec bind (their walker rows mark). A getline's
+%  Var target is update-shaped via plawk_scalar_action_update/3 (string/strnum; no
+%  mark needed); Status is the numeric half and is listed here. A dynrec bind
+%  marks every numeric bind name when the action runs -- including atomic call
+%  failure (zero-init) and mid-deserialize type mismatch (earlier fields may
+%  already be written). Never leave a mark on a path that retains unset (skipped
+%  binds do not run this row).
 plawk_unset_marking_action(Action, Name) :-
     plawk_scalar_action_update(Action, Name, _Operation),
     !.
@@ -22532,6 +22572,9 @@ plawk_unset_marking_action(getline_main_record_capture(Name), Name).
 plawk_unset_marking_action(getline_main_var_capture(Name, _Var), Name).
 plawk_unset_marking_action(getline_pipe_record_capture(Name, _Command), Name).
 plawk_unset_marking_action(getline_pipe_capture(Name, _Var, _Command), Name).
+plawk_unset_marking_action(dynrec_bind(Vars, _Call, _Types), Name) :-
+    plawk_dynrec_binding_names(Vars, Names),
+    member(Name, Names).
 
 %  Actions at any depth (an `if` branch, a loop body) that assign Name.
 plawk_end_actions_assigning(Actions, Name, Action) :-
