@@ -38,7 +38,7 @@ A level starts at its log odds of being right in practice against sentences with
 | **Trained gates** | 0.707 | 65% |
 
 - **PRIMARY:** trained gates over model +0.004 (−0.028 to +0.034): better on 17, worse on 12, the same on 49. Drawn by name −0.032 to +0.040. With unsure ones counted as right or with reader B alone it stays inconclusive. With reader A alone it is −0.006 (−0.035 to +0.020), *no useful gain*.
-- **Training past the starts** added nothing: +0.000 (−0.009 to +0.009).
+- **Training past the starts** showed no further gain in the order here: +0.000 (−0.009 to +0.009).
 
 | Was this reading right? 49 right, 98 wrong | Log loss, lower is better |
 |---|---|
@@ -52,7 +52,7 @@ A level starts at its log odds of being right in practice against sentences with
 
 ## Looking back, not a test
 
-- **Why the list hardly moves:** Prolog read 49 of the 224 right directions. In 120 of the 175 others the sentence uses another word for the action, such as "defeated" in a search for *beat*. A gate can only weigh an answer that is there.
+- **Why the list hardly moves:** Prolog read 49 of the 224 right directions. In 120 of the 175 others the sentence lacks the action word and uses another one, such as "defeated" in a search for *beat*. A gate can only weigh an answer that is there. How many of them other words would bring back is not known.
 - **What went wrong in the list:** a reading with the wrong kind of other party still gets some lift. "Apple rejected the *approach*" went above the right sentence in a search for companies that Apple rejected.
 - **How sure:** of the readings that model and gate together put at 80% or more, 26 of 28 were right, against 8 of 9 for the model alone. Below 20%, 0 of 66 were right.
 - **Sets of rules:** for sets of rules drawn by chance, the gate foresees the share of wrong answers from the rules in the set. In practice it was off by 2.0 points on average (correlation 0.93), on the new sentences by 4.3 (0.79). One rate for every set was off by 5.7 and 6.5. A set here keeps recorded readings and isn't a rerun with rules deleted.
