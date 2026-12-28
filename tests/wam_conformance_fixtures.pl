@@ -2052,6 +2052,122 @@ conformance_query(make_term, 'mkt_ok/1', [open_zero], false).
 conformance_query(make_term, 'mkt_ok/1', [term_zero], false).
 conformance_query(make_term, 'mkt_ok/1', [open_arity], false).
 
+% ---- the name of a term is an atom -------------------------------------------
+% The name that =../2 and functor/3 take from a term is the atom of that name,
+% also when the name holds a slash, looks like a number or is an operator, and
+% a term built from an atom is the term in the source: to is/2, as a goal and in
+% the standard order.
+:- dynamic user:tnm_ok/1, user:tnm_name/1, user:tnm_part/1, user:tnm_set/1.
+
+user:tnm_name(+).
+user:tnm_name(//).
+user:tnm_part(b).
+user:tnm_part('a!').
+user:tnm_part(a).
+user:tnm_set(L) :- aggregate_all(set(T), (user:tnm_part(N), T =.. [N, 1]), L).
+user:tnm_ok(sum) :- user:tnm_name(N), T =.. [N, 7, 2], X is T, X =:= 9.
+user:tnm_ok(quotient) :- user:tnm_name(N), T =.. [N, 7, 2], X is T, X =:= 3.
+user:tnm_ok(divide) :- var(T), N = (/), functor(T, N, 2), T = 8 / 2, X is T, X =:= 4.
+user:tnm_ok(divide_name) :- T = 8 / 2, functor(T, N, _), N == (/).
+user:tnm_ok(slash) :- T = 'a/1'(x), functor(T, N, A), N == 'a/1', A =:= 1.
+user:tnm_ok(slash_part) :- T = 'a/1'(x), T =.. [a, _].
+user:tnm_ok(slash_whole) :- T = a(x), T =.. ['a/1', _].
+user:tnm_ok(digit) :- T = '5'(x), T =.. [N, _], N == '5'.
+user:tnm_ok(digit_number) :- T = '5'(x), T =.. [N, _], N == 5.
+user:tnm_ok(arity) :- T = g(1), functor(T, N, _), U =.. [N, 1, 2], U = g(_, B), B =:= 2.
+user:tnm_ok(arity_other) :- T = g(1), functor(T, N, _), U =.. [N, 1, 2], T = U.
+user:tnm_ok(atom_same) :- T = g(1), functor(T, N, _), T == N.
+user:tnm_ok(part_term) :- T = g(1, h(2)), T =.. [_, _, U], functor(U, N, _), N == h.
+user:tnm_ok(known_list) :- T = g(1, 2), L = [g, 1, 2], T =.. L.
+user:tnm_ok(known_list_other) :- T = g(1, 2), L = [g, 1, 3], T =.. L.
+user:tnm_ok(rest) :- R = [1, 2], L = [g|R], T =.. L, T = g(_, B), B =:= 2.
+user:tnm_ok(order) :- user:tnm_set(L), L = [A, B, _], A = a(_), B = 'a!'(_).
+user:tnm_ok(order_wrong) :- user:tnm_set(L), L = [A|_], A = 'a!'(_).
+user:tnm_ok(list_name) :- T = [1, 2], functor(T, N, _), N == '[|]'.
+user:tnm_ok(list_dot) :- T = [1, 2], T =.. ['.'|_].
+user:tnm_ok(list_make) :- var(T), N = '[|]', T =.. [N, 1, []], T = [A], A =:= 1.
+user:tnm_ok(list_make_dot) :- var(T), N = '.', T =.. [N, 1, []], T = [_].
+
+conformance_program(term_names, [user:tnm_name/1, user:tnm_part/1, user:tnm_set/1, user:tnm_ok/1]).
+conformance_query(term_names, 'tnm_ok/1', [sum], true).
+conformance_query(term_names, 'tnm_ok/1', [quotient], true).
+conformance_query(term_names, 'tnm_ok/1', [divide], true).
+conformance_query(term_names, 'tnm_ok/1', [divide_name], true).
+conformance_query(term_names, 'tnm_ok/1', [slash], true).
+conformance_query(term_names, 'tnm_ok/1', [slash_part], false).
+conformance_query(term_names, 'tnm_ok/1', [slash_whole], false).
+conformance_query(term_names, 'tnm_ok/1', [digit], true).
+conformance_query(term_names, 'tnm_ok/1', [digit_number], false).
+conformance_query(term_names, 'tnm_ok/1', [arity], true).
+conformance_query(term_names, 'tnm_ok/1', [arity_other], false).
+conformance_query(term_names, 'tnm_ok/1', [atom_same], false).
+conformance_query(term_names, 'tnm_ok/1', [part_term], true).
+conformance_query(term_names, 'tnm_ok/1', [known_list], true).
+conformance_query(term_names, 'tnm_ok/1', [known_list_other], false).
+conformance_query(term_names, 'tnm_ok/1', [rest], true).
+conformance_query(term_names, 'tnm_ok/1', [order], true).
+conformance_query(term_names, 'tnm_ok/1', [order_wrong], false).
+conformance_query(term_names, 'tnm_ok/1', [list_name], true).
+conformance_query(term_names, 'tnm_ok/1', [list_dot], false).
+conformance_query(term_names, 'tnm_ok/1', [list_make], true).
+conformance_query(term_names, 'tnm_ok/1', [list_make_dot], false).
+
+% name_goal: a goal and a recovery of catch/3 that are terms find their clauses
+% by name and arity.
+:- dynamic user:tng_is/1, user:tng_is/2, user:tng_throw/1, user:tng_ok/1.
+
+user:tng_is(1).
+user:tng_is(2, 3).
+user:tng_throw(X) :- throw(oops(X)).
+user:tng_ok(caught) :- G = tng_throw(4), catch(G, oops(X), true), X =:= 4.
+user:tng_ok(goal_true) :- G = tng_is(2, 3), catch(G, _, true).
+user:tng_ok(goal_false) :- G = tng_is(3, 3), catch(G, _, true).
+user:tng_ok(recovery) :- G = tng_throw(4), R = tng_is(1), catch(G, oops(_), R).
+user:tng_ok(recovery_false) :- G = tng_throw(4), R = tng_is(7), catch(G, oops(_), R).
+
+conformance_program(name_goal, [user:tng_is/1, user:tng_is/2, user:tng_throw/1, user:tng_ok/1]).
+conformance_query(name_goal, 'tng_ok/1', [caught], true).
+conformance_query(name_goal, 'tng_ok/1', [goal_true], true).
+conformance_query(name_goal, 'tng_ok/1', [goal_false], false).
+conformance_query(name_goal, 'tng_ok/1', [recovery], true).
+conformance_query(name_goal, 'tng_ok/1', [recovery_false], false).
+
+% ---- a result that is the argument itself ------------------------------------
+% arg(1, g(X), X) and its like leave X unbound, whatever name X has there, and a
+% later binding reaches the term.
+:- dynamic user:sva_n/1, user:sva_ok/1.
+
+user:sva_n(1).
+user:sva_n(2).
+user:sva_ok(var) :- T = g(X), user:sva_n(I), arg(I, T, X), X = 5, T = g(Y), Y =:= 5.
+user:sva_ok(literal) :- T = g(X), arg(1, T, X), X = 5, T = g(Y), Y =:= 5.
+user:sva_ok(alias) :- T = g(X), X = Z, user:sva_n(I), arg(I, T, Z), Z = 5, T = g(Y), Y =:= 5.
+user:sva_ok(alias_literal) :- T = g(X), X = Z, arg(1, T, Z), Z = 5, X =:= 5.
+user:sva_ok(alias_first) :- Z = X, T = g(X), user:sva_n(I), arg(I, T, Z), X = 5, Z =:= 5.
+user:sva_ok(redo) :- T = g(X, W), user:sva_n(I), arg(I, T, W), I = 2, X = 1, W = 7, T = g(A, B), A =:= 1, B =:= 7.
+user:sva_ok(both) :- T = g(X, X), user:sva_n(I), arg(I, T, X), I = 2, X = 1.
+user:sva_ok(free) :- T = g(X), user:sva_n(I), arg(I, T, X), var(X).
+user:sva_ok(univ) :- T = g(X), T =.. [N, X], N == g, var(X), X = 1, T = g(Y), Y =:= 1.
+user:sva_ok(univ_list) :- T = g(X), L = [g, X], T =.. L, X = 1, L = [_, Y], Y =:= 1.
+user:sva_ok(copy) :- T = g(X), copy_term(T, T), var(X).
+user:sva_ok(functor) :- functor(T, g, 1), arg(1, T, X), arg(1, T, X), X = 2, T = g(Y), Y =:= 2.
+user:sva_ok(bound) :- T = g(X, W), user:sva_n(I), arg(I, T, W), I = 1, X = 1, W = 2.
+
+conformance_program(same_variable, [user:sva_n/1, user:sva_ok/1]).
+conformance_query(same_variable, 'sva_ok/1', [var], true).
+conformance_query(same_variable, 'sva_ok/1', [literal], true).
+conformance_query(same_variable, 'sva_ok/1', [alias], true).
+conformance_query(same_variable, 'sva_ok/1', [alias_literal], true).
+conformance_query(same_variable, 'sva_ok/1', [alias_first], true).
+conformance_query(same_variable, 'sva_ok/1', [redo], true).
+conformance_query(same_variable, 'sva_ok/1', [both], true).
+conformance_query(same_variable, 'sva_ok/1', [free], true).
+conformance_query(same_variable, 'sva_ok/1', [univ], true).
+conformance_query(same_variable, 'sva_ok/1', [univ_list], true).
+conformance_query(same_variable, 'sva_ok/1', [copy], true).
+conformance_query(same_variable, 'sva_ok/1', [functor], true).
+conformance_query(same_variable, 'sva_ok/1', [bound], false).
+
 % Programs whose every query runs, also under CONFORMANCE_SAMPLE: each query
 % is a shape of its own, and an `all` query can hide one that is wrong.
 conformance_unsampled(arg_live).
@@ -2075,6 +2191,9 @@ conformance_unsampled(agg_big).
 conformance_unsampled(bagof_sum).
 conformance_unsampled(bagof_result).
 conformance_unsampled(make_term).
+conformance_unsampled(term_names).
+conformance_unsampled(name_goal).
+conformance_unsampled(same_variable).
 conformance_unsampled(bagof_inner).
 
 % ============================================================

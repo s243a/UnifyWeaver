@@ -673,6 +673,15 @@ test(list_items_past_limit,
     ptx_row_lower(rn/2, P, [r(1, 5)], [max_items(16)], _),
     ptx_row_lower(rn/2, P, [r(1, 5)], [max_items(15)], _).
 
+% Note section 10.14: a written list costs no op by itself, only what reads it:
+% a comparison an item, their number, whether that is over 0, and the failure.
+% Its length is known here.
+test(written_list_ops) :-
+    P = [(:- mode(w(+, -))), (w(K, N) :- L = [1, 2, 3], memberchk(K, L), length(L, N))],
+    ptx_row_lower(w/2, P, [], [], E),
+    findall(Op, ( member(Op, E.case.ops), Op.op == boolean, get_dict(op, Op.expr, eq) ), Eqs), length(Eqs, 3),
+    length(E.case.ops, 11).                 % fail, bad, incomplete and two for N's column
+
 % Note section 10.9: one store per pair, both fields under one guard, and the
 % second block of columns after the first.
 test(list_store_pairs) :-
