@@ -1,6 +1,6 @@
 # Do BERT's higher layers say more about pairs of words?
 
-**Plan for UnifyWeaver · Written on John's word, Dec 27, 2026 · A plan only: no sentence of the test is written, no code exists and nothing has run**
+**Plan for UnifyWeaver · Written on John's word, Dec 27, 2026 · The pilot's sentences are written ([#4689](https://github.com/s243a/UnifyWeaver/pull/4689)). No readout code exists and BERT hasn't run**
 
 **John's idea.** One word's sense needs few layers. Higher layers may tell us more about several words together (n-tuples). If so, that also says how much of BERT a task needs: stopping at layer 6 may be fine for single words and too early for relations.
 
@@ -52,7 +52,7 @@ Both candidates were thanked, so knowing each word's role doesn't help **[math]*
 | Side by side, passive | The nurse was thanked by the baker before the coach was openly thanked by the pilot. | 1–2, 3–4 |
 | One inside the other, passive | The nurse, just after the baker thanked the coach, was thanked by the pilot. | 1–4, 2–3 |
 
-Within a voice, the four people stand at exactly the same places, the sentence has the same length, and the same places hold doers. Only the partners differ. In each frame the two candidates also trade places, so each pair of names is right half the time.
+Within a voice, the four people stand at exactly the same places, the sentence has the same length, and the same places hold doers. Only the partners differ. In each frame both pairs of candidates also trade places, independently, so each pair of names is right half the time.
 
 **Checked with a small script on these eight example sentences,** with BERT's own WordPieces **[ours]**: choosing by the two names, by their places, by their roles, by the frame, or by one word and the whole sentence is right exactly half the time. So is any mix of names, places, roles and voice.
 
@@ -62,8 +62,8 @@ Within a voice, the four people stand at exactly the same places, the sentence h
 
 | Shape | Example | Partners by place |
 |---|---|---|
-| Side by side, with *who* | The nurse who thanked the baker watched the coach who later thanked the pilot. | 1–2, 3–4 |
-| One inside the other, with *whom* | The nurse, beside the baker whom the coach thanked, thanked the pilot. | 1–4, 2–3 |
+| Side by side, with *who* | The nurse who openly thanked the baker watched the coach who later thanked the pilot. | 1–2, 3–4 |
+| One inside the other, with *whom* | The nurse, standing near the baker whom the coach thanked, thanked the pilot. | 1–4, 2–3 |
 
 These two pass the same half-the-time check, with the four people at the same places **[ours]**. Their results are reported on their own.
 
@@ -71,9 +71,11 @@ These two pass the same half-the-time check, with the four people at the same pl
 
 Each sentence opens with a short clause that holds one ambiguous word and its clue, in one of two senses:
 
-> The soup tasted bitter from burnt garlic, and … / The divorce turned bitter over the money, and …
+> In the old lighthouse on Sunday we kept cheering because it was so cool, and … / … we kept shivering because it was so cool, and …
 
-Both versions go with all eight partner sentences, so sense and partner vary independently. One family is then **16 sentences**: 2 senses × 4 frames × 2 candidate orders. The opening clauses of a family have the same number of WordPieces, so nothing after them moves.
+The scene and the reason stay the same, and only the clue (*cheering* or *shivering*) changes.
+
+Both versions go with all eight partner sentences, so sense and partner vary independently. One family is then **32 sentences** per clue setting: 2 senses × 4 frames × 4 ways for the people to trade places. The opening clauses of a family have the same number of WordPieces, so nothing after them moves.
 
 ### Writing rules
 
@@ -83,7 +85,7 @@ Both versions go with all eight partner sentences, so sense and partner vary ind
 4. Same length and same places within a voice, and within the pair of new shapes, checked with BERT's own tokenizer.
 5. Two blind readers from different model families, Claude and Gemini, answer who did what to whom and which sense is meant. Each family has a fixed, balanced part of its versions read, so that every frame is read equally often. A family stays only if both readers get every version right that they see and find none awkward.
 
-**Kept apart by design:** the test's families share no person, verb or scene with the training families. Half of the frames' wordings (such as *once* and *while* for *after* and *before*) and both new shapes appear only in the families that are scored. This holds in the pilot too. Every new wording and shape has to pass the same half-the-time check.
+**Kept apart by design:** the test's families share no person, verb or place text with the training families. Broad kinds of scene may recur in the pilot. Half of the frames' wordings (such as *once* and *while* for *after* and *before*) and both new shapes appear only in the families that are scored. This holds in the pilot too. Every new wording and shape has to pass the same half-the-time check.
 
 None of the locked word-sense test's 48 families or the 47 held ones is used. The 108 development families may lend their opening clauses to the pilot only.
 
@@ -92,7 +94,7 @@ None of the locked word-sense test's 48 families or the 47 held ones is used. Th
 BERT stays frozen, and every layer from 0 to 12 is exported once.
 
 - **Partner.** Two small projections per layer turn each person's state into 32 numbers, one as "asker" and one as "candidate". The candidate with the larger dot product wins. All four people take a turn as asker in every sentence.
-- **Role and sense.** One projection into 64 numbers and a two-way choice, so every task's projections have the same number of weights. Rank 64 on each side of the pair is a declared sensitivity check.
+- **Role and sense.** One projection into 64 numbers and a two-way choice (role isn't balanced against place, so it's shown next to a readout of places alone), so every task's projections have the same number of weights. Rank 64 on each side of the pair is a declared sensitivity check.
 - **The same for all tasks:** training families, epochs, stopping rule, three seeds, equal weight per layer.
 
 **The one check that must give exactly one half** **[math]**: layer 0. No context is mixed in there, so the readout sees only names and places, and every such input comes once with each answer. Any other value on a balanced set stops the run, as the exact halves did before.
@@ -123,7 +125,7 @@ Per family, averaged over its sentences, frames with equal weight, seeds average
 | Partner accuracy is high from layer 1 | Pairs are readable early too, and the idea isn't supported here |
 | Partner accuracy is near one half everywhere | This readout doesn't find it. That doesn't show that BERT lacks it |
 
-**The ceiling problem.** Sense was already at 0.94 at layer 1, so it can hardly grow. Part 2 could then hold only because partner accuracy has more room. So the pilot tries three settings of the sense clause, all written before any result is seen: clue near, clue far, and clue far and weaker. Part 2 stays only if a setting meets this rule:
+**The ceiling problem.** Sense was already at 0.94 at layer 1, so it can hardly grow. Part 2 could then hold only because partner accuracy has more room. So the pilot tries three settings of the sense clause, all written before any result is seen: clue near, clue far (the same words, with the place phrase moved in between), and clue far and weaker. Part 2 stays only if a setting meets this rule:
 
 - early sense accuracy and early partner accuracy are within 0.10 of each other, and
 - both lie between 0.65 and 0.90.
@@ -147,9 +149,9 @@ The curves by layer show what the last two options lose: if partner accuracy sti
 
 ## 7. Size
 
-**Pilot: 64 families,** 40 to train, 8 to pick the epoch and 16 to score. The scored ones also carry the new wordings and shapes. With three sense settings that is about 4,200 sentences, but all of them are filled in by script from 64 sets of four people, a verb and six opening clauses.
+**Pilot: 64 families,** 40 to train, 8 to pick the epoch and 16 to score. The scored ones also carry the new wordings and shapes. With three sense settings that is 8,448 sentences, but all of them are filled in by script from 64 sets of four people, a verb and six opening clauses.
 
-Sixteen families show whether the test is feasible. They give only a rough spread, so the real test is sized from the **upper 80% bound** of the pilot's spread (1.21 times the measured SD at 16 families **[math]**), with a floor of 0.10. With a true gain of 0.05 assumed and 90% power for each part:
+Sixteen families show whether the test is feasible, and 13 are the fewest the pilot goes on with after both blind readings. Nothing is topped up. If fewer stay, John decides. They give only a rough spread, so the real test is sized from the **upper 80% bound** of the pilot's spread, with the multiplier for the number that stays (1.21 times the measured SD at 16 families, 1.24 at 13 **[math]**) and a floor of 0.10. With a true gain of 0.05 assumed and 90% power for each part:
 
 | Spread (SD) used | 0.10 | 0.15 | 0.20 |
 |---|---|---|---|
