@@ -587,6 +587,12 @@ function neck_cut(state) {
 // with no user label; that must return, not halt the machine).
 function proceed_to_cp(state) {
   pop_call_frame(state);
+  if (state.cp === META_CP) {
+    if (continue_metacall(state.program, state) !== true) {
+      state.meta_failed = true;
+    }
+    return;
+  }
   if (state.cp === 0) state.halt = true;
   else { state.pc = state.cp; state.cp = 0; }
 }
@@ -766,6 +772,21 @@ function invoke_lowered_execute(program, state, fn) {
   return true;
 }
 
+const META_CP = -2;
+
+function clone_meta(meta) {
+  if (!meta) return meta;
+  return {
+    cont: (meta.cont || []).slice(),
+    resume_pc: meta.resume_pc,
+    tail: meta.tail === true,
+    saved_cp: meta.saved_cp,
+    saved_meta: clone_meta(meta.saved_meta),
+    floor: meta.floor,
+    trail0: meta.trail0
+  };
+}
+
 function snapshot_machine(state) {
   return {
     regs: Runtime.copy_table(state.regs || []),
@@ -781,7 +802,8 @@ function snapshot_machine(state) {
     read_cursor: state.read_cursor,
     y_save: (state.y_save || []).slice(),
     cut_barrier: state.cut_barrier,
-    cut_stack: (state.cut_stack || []).slice()
+    cut_stack: (state.cut_stack || []).slice(),
+    meta: clone_meta(state.meta)
   };
 }
 
@@ -801,6 +823,8 @@ function restore_machine(state, snap) {
   if (snap.cut_barrier === undefined) delete state.cut_barrier;
   else state.cut_barrier = snap.cut_barrier;
   state.cut_stack = (snap.cut_stack || []).slice();
+  if (snap.meta === undefined) delete state.meta;
+  else state.meta = clone_meta(snap.meta);
 }
 
 function restore_cp_frame(state, cp) {
@@ -895,6 +919,15 @@ Runtime.backtrack = function (state) {
     }
     state.pc = cp.next_pc;
     state.halt = false;
+    return true;
+  }
+  if (cp.kind === "meta_disj") {
+    restore_cp_frame(state, cp);
+    state.cps.pop();
+    state.halt = false;
+    if (resume_meta_disj(state.program, state, cp) !== true) {
+      return Runtime.backtrack(state);
+    }
     return true;
   }
   restore_machine(state, cp);
@@ -1198,8 +1231,25 @@ function builtin_naf(program, state) {
 }
 
 function builtin_call1(program, state) {
+  // Interpreter Call/Execute/BuiltinCall of call/1 sets _call1_redo so
+  // this entry runs the metacall engine and later solutions stay
+  // reachable. Lowered bodies call Runtime.op_builtin without that flag
+  // and stay first-solution. Routing the interpreter through
+  // Runtime.builtin_call keeps dynamic call/1 on the generic path.
+  if (state._call1_redo) {
+    const inst = program.instructions[state.pc];
+    const tail = inst && inst.op === "Execute";
+    return start_metacall(program, state, tail) === true;
+  }
   const goal = Runtime.deref(state, Runtime.get_reg(state, 1));
   return invoke_goal(program, state, goal, true) === true;
+}
+
+function interpreter_call1(program, state, inst) {
+  state._call1_redo = true;
+  const ok = Runtime.builtin_call(program, state, { pred: inst.pred, arity: 1 }) === true;
+  delete state._call1_redo;
+  return ok;
 }
 
 function numeric_value(v) {
@@ -1688,11 +1738,17 @@ function collect_witness_cells(program, state, goal, template, excluded) {
       walk(args[1]);
       return;
     }
-    if ((fname === "bagof" || fname === "setof" || fname === "findall"
-        || fname === "aggregate_all") && args.length >= 3) {
+    if ((fname === "bagof" || fname === "setof") && args.length >= 3) {
+      // Inner template vars are local to the nested aggregate. The
+      // result is bound by that aggregate and is a witness of the outer
+      // bagof/setof unless the outer template already named it.
       collect_var_names(state, args[0], seen);
-      collect_var_names(state, args[2], seen);
       walk(args[1]);
+      walk(args[2]);
+      return;
+    }
+    if ((fname === "findall" || fname === "aggregate_all") && args.length >= 3) {
+      walk(args[2]);
       return;
     }
     for (let i = 0; i < args.length; i++) walk(args[i]);
@@ -3334,6 +3390,258 @@ function specialize_static_arith_builtin(inst) {
   return inst;
 }
 
+function is_call1_inst(inst) {
+  return pred_name(inst && inst.pred) === "call" && pred_arity(inst) === 1;
+}
+
+function unwrap_meta_goal(program, state, goal) {
+  goal = Runtime.deref(state, goal);
+  while (typeof goal === "object" && goal !== null && goal.tag === "struct") {
+    const fname = strip_trailing_arity(Runtime.string_of(program.intern_table, goal.fid));
+    const args = goal.args || [];
+    if (fname !== ":" || args.length !== 2) break;
+    goal = Runtime.deref(state, args[1]);
+  }
+  return goal;
+}
+
+function push_meta_cont(program, state, goal) {
+  goal = unwrap_meta_goal(program, state, goal);
+  if (typeof goal === "object" && goal !== null && goal.tag === "struct") {
+    const fname = strip_trailing_arity(Runtime.string_of(program.intern_table, goal.fid));
+    const args = goal.args || [];
+    if (fname === "," && args.length === 2) {
+      push_meta_cont(program, state, args[1]);
+      push_meta_cont(program, state, args[0]);
+      return;
+    }
+  }
+  state.meta.cont.push(goal);
+}
+
+function abort_metacall(state) {
+  const meta = state.meta;
+  if (!meta) return;
+  while (state.cps.length > meta.floor) state.cps.pop();
+  undo_trail(state, meta.trail0);
+  pop_cut_barrier(state);
+  state.cp = meta.saved_cp;
+  state.meta = meta.saved_meta;
+  state.halt = false;
+}
+
+function finish_metacall(state) {
+  const meta = state.meta;
+  if (!meta) return true;
+  pop_cut_barrier(state);
+  const tail = meta.tail;
+  const resume = meta.resume_pc;
+  const saved_cp = meta.saved_cp;
+  state.cp = saved_cp;
+  state.meta = meta.saved_meta;
+  if (tail) {
+    proceed_to_cp(state);
+  } else {
+    state.pc = resume;
+  }
+  // Drive depth lives on the live state, not in CP snapshots. A retry
+  // restores a snapshot taken while nest was 1; using that stale value
+  // halted the outer query after the second solution of call(user_pred).
+  if ((state._meta_nest || 0) > 0) state.halt = true;
+  return true;
+}
+
+function continue_metacall(program, state) {
+  if (!state.meta) {
+    state.pc = state.cp;
+    return true;
+  }
+  while (state.meta.cont.length > 0) {
+    const next = state.meta.cont.pop();
+    const launched = launch_meta_goal(program, state, next);
+    if (launched === "run") return true;
+    if (launched !== true) return false;
+  }
+  return finish_metacall(state);
+}
+
+function resume_meta_disj(program, state, cp) {
+  state.meta = clone_meta(cp.meta);
+  const launched = launch_meta_goal(program, state, cp.right);
+  if (launched === "run") {
+    state.pc = state.pc;
+    return true;
+  }
+  if (launched !== true) return false;
+  return continue_metacall(program, state);
+}
+
+function launch_meta_goal(program, state, goal) {
+  goal = unwrap_meta_goal(program, state, goal);
+  if (typeof goal !== "object" || goal === null) return false;
+  if (goal.tag === "atom") {
+    const name = strip_trailing_arity(Runtime.string_of(program.intern_table, goal.id));
+    if (name === "true") return true;
+    if (name === "fail" || name === "false") return false;
+    if (name === "!") return neck_cut(state);
+    const target = label_for_pred(program, name, 0);
+    if (target === null) {
+      state.cp = META_CP;
+      state.pc = meta_builtin_pc(program, name, 0);
+      push_call_frame(state);
+      return "run";
+    }
+    state.cp = META_CP;
+    state.pc = target;
+    push_call_frame(state);
+    return "run";
+  }
+  if (goal.tag !== "struct") return false;
+  const fname = strip_trailing_arity(Runtime.string_of(program.intern_table, goal.fid));
+  const args = goal.args || [];
+  const arity = args.length;
+  if (fname === "," && arity === 2) {
+    push_meta_cont(program, state, args[1]);
+    return launch_meta_goal(program, state, args[0]);
+  }
+  if (fname === ";" && arity === 2) {
+    const left = Runtime.deref(state, args[0]);
+    const lname = (typeof left === "object" && left !== null && left.tag === "struct")
+      ? strip_trailing_arity(Runtime.string_of(program.intern_table, left.fid)) : null;
+    const largs = (left && left.args) || [];
+    if ((lname === "->" || lname === "*->") && largs.length === 2) {
+      if (invoke_goal(program, state, largs[0], true) !== true) {
+        return launch_meta_goal(program, state, args[1]);
+      }
+      return launch_meta_goal(program, state, largs[1]);
+    }
+    const cp = snapshot_cp(state, {
+      kind: "meta_disj",
+      right: args[1],
+      meta: clone_meta(state.meta)
+    });
+    state.cps.push(cp);
+    const leftOk = launch_meta_goal(program, state, args[0]);
+    if (leftOk === "run") return "run";
+    if (leftOk === true) return true;
+    if (state.cps[state.cps.length - 1] === cp) state.cps.pop();
+    return launch_meta_goal(program, state, args[1]);
+  }
+  if ((fname === "->" || fname === "*->") && arity === 2) {
+    if (invoke_goal(program, state, args[0], true) !== true) return false;
+    return launch_meta_goal(program, state, args[1]);
+  }
+  if ((fname === "\\+" || fname === "not") && arity === 1) {
+    return goal_succeeds(program, state, args[0]) !== true;
+  }
+  if (fname === "!" && arity === 0) return neck_cut(state);
+  if (fname === "once" && arity === 1) {
+    return invoke_goal(program, state, args[0], true) === true;
+  }
+  if (fname === "ignore" && arity === 1) {
+    invoke_goal(program, state, args[0], true);
+    return true;
+  }
+  if (fname === "^" && arity >= 2) {
+    return launch_meta_goal(program, state, args[1]);
+  }
+  if (fname === "call" && arity >= 1) {
+    const inner = Runtime.deref(state, args[0]);
+    if (arity === 1) return launch_meta_goal(program, state, inner);
+    let fid;
+    let base = [];
+    if (typeof inner === "object" && inner !== null && inner.tag === "struct") {
+      fid = inner.fid;
+      base = (inner.args || []).slice();
+    } else if (typeof inner === "object" && inner !== null && inner.tag === "atom") {
+      fid = inner.id;
+    } else {
+      return false;
+    }
+    return launch_meta_goal(program, state, V.Struct(fid, base.concat(args.slice(1))));
+  }
+  for (let i = 0; i < arity; i++) Runtime.put_reg(state, i + 1, args[i]);
+  const target = label_for_pred(program, fname, arity);
+  if (target !== null) {
+    state.cp = META_CP;
+    state.pc = target;
+    push_call_frame(state);
+    return "run";
+  }
+  // Builtins such as member/2 push a choice point and then unify the
+  // first candidate. A failed unify is not failure of the builtin: the
+  // interpreter retries that choice point. Running the builtin as a
+  // one-shot call dropped those retries, so call(member(2,[1,2,3]))
+  // failed on the first element. Drive BuiltinCall+Proceed so retry
+  // stays inside the metacall.
+  state.cp = META_CP;
+  state.pc = meta_builtin_pc(program, fname, arity);
+  push_call_frame(state);
+  return "run";
+}
+
+function meta_builtin_pc(program, pred, arity) {
+  if (!program._meta_builtin_pcs) program._meta_builtin_pcs = Object.create(null);
+  const key = String(pred) + "/" + String(arity);
+  if (program._meta_builtin_pcs[key] !== undefined) return program._meta_builtin_pcs[key];
+  const instructions = program.instructions;
+  const pc = instructions.length;
+  instructions.push(I.BuiltinCall(pred, arity));
+  instructions.push(I.Proceed());
+  program._meta_builtin_pcs[key] = pc;
+  return pc;
+}
+
+function drive_metacall(program, state) {
+  const meta = state.meta;
+  const prev_barrier = state.cp_barrier;
+  const floor = meta.floor;
+  if (typeof prev_barrier !== "number" || floor > prev_barrier) state.cp_barrier = floor;
+  state._meta_nest = (state._meta_nest || 0) + 1;
+  state.halt = false;
+  state.meta_failed = false;
+  const ok = Runtime.run(program, state) === true && state.meta_failed !== true;
+  state._meta_nest -= 1;
+  if (prev_barrier === undefined) delete state.cp_barrier;
+  else state.cp_barrier = prev_barrier;
+  state.halt = false;
+  state.meta_failed = false;
+  return ok;
+}
+
+function start_metacall(program, state, tail) {
+  state.program = program;
+  const goal = unwrap_meta_goal(program, state, Runtime.get_reg(state, 1));
+  const saved_meta = state.meta;
+  state.meta = {
+    cont: [],
+    resume_pc: tail ? state.cp : state.pc + 1,
+    tail: tail === true,
+    saved_cp: state.cp,
+    saved_meta: saved_meta,
+    floor: state.cps.length,
+    trail0: state.trail.length
+  };
+  push_cut_barrier(state);
+  const launched = launch_meta_goal(program, state, goal);
+  if (launched === "run") {
+    if (drive_metacall(program, state) !== true) {
+      abort_metacall(state);
+      return false;
+    }
+    return true;
+  }
+  if (launched !== true) {
+    abort_metacall(state);
+    return false;
+  }
+  if (continue_metacall(program, state) !== true) {
+    abort_metacall(state);
+    return false;
+  }
+  return true;
+}
+
 function setup_goal_regs(state, goal) {
   if (typeof goal !== "object" || goal === null) return null;
   if (goal.tag === "atom") return { pred: null, arity: 0, atom: goal };
@@ -3439,18 +3747,11 @@ function run_builtin_or_label(program, parent, goal, shareBindings) {
     return sub;
   }
 
-  const temp = {
-    instructions: [null, I.BuiltinCall(pred, arity), I.Proceed()],
-    labels: {},
-    intern_table: intern,
-    indexed_atom_fact2: program.indexed_atom_fact2,
-    inline_facts: program.inline_facts,
-    fact_sources: program.fact_sources,
-    foreign_handlers: program.foreign_handlers
-  };
+  // Run metacalled builtins against the real program so findall/bagof/
+  // setof can resolve user labels. A throwaway instruction vector with
+  // empty labels made call(findall(X, user_pred(X), L)) collect [].
   let sub = fresh_sub();
-  sub.pc = 1;
-  if (Runtime.run(temp, sub) === true) {
+  if (Runtime.builtin_call(program, sub, { pred: pred, arity: arity }) === true) {
     if (shareBindings) parent.var_counter = sub.var_counter;
     else {
       parent.bindings = sub.bindings;
@@ -3537,12 +3838,45 @@ collect_goal_rows = function (program, parent, goal, template, witnessCells) {
   harvest(builtinCtx);
   if (collected.length > 0) return collected;
   const target = label_for_pred(program, pred, arity);
-  if (target === null) return collected;
+  if (target === null) {
+    return collect_meta_goal_rows(program, parent, goal, template, witnessCells);
+  }
   const userCtx = make_sub(program.instructions, target);
   userCtx.program = program;
   harvest(userCtx);
   return collected;
 };
+
+function collect_meta_goal_rows(program, parent, goal, template, witnessCells) {
+  const collected = [];
+  const instructions = (program.instructions || []).slice();
+  const callPc = instructions.length;
+  instructions.push(I.Call("call", 1));
+  instructions.push(I.Proceed());
+  const helper = {
+    instructions: instructions,
+    labels: program.labels,
+    intern_table: program.intern_table,
+    indexed_atom_fact2: program.indexed_atom_fact2,
+    inline_facts: program.inline_facts,
+    fact_sources: program.fact_sources,
+    foreign_handlers: program.foreign_handlers,
+    lowered_dispatch: program.lowered_dispatch,
+    dispatch: program.dispatch
+  };
+  const sub = Runtime.new_state();
+  sub.bindings = Runtime.copy_table(parent.bindings);
+  sub.var_counter = parent.var_counter;
+  Runtime.put_reg(sub, 1, goal);
+  sub.pc = callPc;
+  sub.cp = 0;
+  sub.program = helper;
+  Runtime.collect_run(helper, sub, function (s) {
+    collected.push(snapshot_row(s, template, witnessCells));
+  });
+  parent.var_counter = sub.var_counter;
+  return collected;
+}
 
 collect_goal_solutions = function (program, parent, goal, template) {
   const rows = collect_goal_rows(program, parent, goal, template, []);
@@ -4426,6 +4760,10 @@ Runtime.step = function (program, state, inst) {
     state.indexed_entry = false;
     if (Runtime._prof) prof_leave();
     proceed_to_cp(state);
+    if (state.meta_failed) {
+      state.meta_failed = false;
+      return false;
+    }
     return true;
   }
   if (op === "Fail") return false;
@@ -4600,6 +4938,7 @@ Runtime.step = function (program, state, inst) {
   if (op === "SwitchOnStructureA2" || op === "SwitchOnStructureA2Pc") return switch_structure(program, state, inst, 2);
   if (op === "SwitchOnTerm" || op === "SwitchOnTermPc") return switch_term(program, state, inst, inst.reg || 1);
   if (op === "Call") {
+    if (is_call1_inst(inst)) return interpreter_call1(program, state, inst);
     const key = call_key(inst);
     const lowered = lowered_fn_for_key(program, key);
     if (lowered) return invoke_lowered_call(program, state, lowered);
@@ -4631,6 +4970,7 @@ Runtime.step = function (program, state, inst) {
     return state.pc !== undefined && state.pc !== null;
   }
   if (op === "Execute") {
+    if (is_call1_inst(inst)) return interpreter_call1(program, state, inst);
     const key = call_key(inst);
     const lowered = lowered_fn_for_key(program, key);
     if (lowered) return invoke_lowered_execute(program, state, lowered);
@@ -4670,6 +5010,7 @@ Runtime.step = function (program, state, inst) {
     return state.pc !== undefined && state.pc !== null;
   }
   if (op === "BuiltinCall") {
+    if (is_call1_inst(inst)) return interpreter_call1(program, state, inst);
     if (typeof inst.arith === "function") {
       if (inst.arith(program, state) !== true) return false;
     } else if (Runtime.op_builtin(program, state, inst.pred, inst.arity) !== true) {

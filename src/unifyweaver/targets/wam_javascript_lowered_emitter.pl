@@ -405,9 +405,10 @@ js_clause_terminal_parts(["execute"|_]).
 wam_javascript_lowerable(PI, WamCode, Reason) :-
     js_pi_key(PI, _PredName),
     % Lowered JS functions are first-solution: they cannot retry a callee.
-    % Predicates that enumerate via member/2 (directly or through a user
-    % callee, including under \+) stay on the interpreter. findall/bagof/
-    % setof/once wrap enumeration, so those inners do not taint the caller.
+    % Predicates that enumerate via member/2, between/3 or call/1
+    % (directly or through a user callee, including under \+) stay on
+    % the interpreter. findall/bagof/setof/once wrap enumeration, so
+    % those inners do not taint the caller.
     \+ js_pi_needs_naked_member_cps(PI),
     catch(build_emission_plan(WamCode, plan(Reason, _, Payload)), _, fail),
     % multi_clause_1 inlines clause 1 then Runtime.run from pc+1, which is
@@ -1433,6 +1434,7 @@ js_body_naked_member(G, V) :-
 %  listing them only refuses lowering that is in fact safe.
 js_nondet_builtin(member, 2).
 js_nondet_builtin(between, 3).
+js_nondet_builtin(call, 1).
 
 js_body_skip_functor(',').
 js_body_skip_functor(';').
