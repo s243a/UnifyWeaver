@@ -188,10 +188,6 @@ ct_xfail(c, findall_fresh).
 ct_xfail(scala, findall_fresh).
 % wat: findall_share_distinct(ok) is false.
 ct_xfail(wat, findall_fresh).
-% elixir: the copy of an answer keeps its unbound variables, so two answers
-% hold the same variable. An older fault: with intra_query_parallel(true) the
-% clause ended with success at the findall, before the comparison.
-ct_xfail(elixir, findall_fresh, wrong([ok])).
 % wat: ctail([tk(a)], a, []) is false. The other nested queries match.
 ct_xfail(wat, nested).
 % wat: both cbuild_chk queries are false.

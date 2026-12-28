@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **`catch/3` and `call/N` work under `findall/3` on the Elixir WAM target.**
+  `findall(X, call(p(X)), L)` and `findall(X, catch(p(X), _, true), L)` had no
+  answer when the clauses of `p/1` run in parallel, and
+  `findall(X, (p(X), catch(q(X), _, true)), L)` ended with an Elixir error. The
+  goal of a `call/N` or `catch/3` lost the way back to the `findall/3`. Outside
+  `findall/3` a goal that failed lost the alternatives before it, and after a
+  builtin goal, as in `catch(X > 1, _, true)`, the rest of the clause did not
+  run. A `catch/3` that has ended no longer takes an exception of what comes
+  after it, and an exception keeps the answers that a `findall/3` around the
+  `catch/3` has. `call(!)` no longer cuts the clause that it is in. A variable
+  in a list that a builtin or `findall/3` has made keeps its value in
+  `throw/1`, `copy_term/2` and the solutions of a `findall/3`, and the free
+  variables of two solutions are no longer the same one.
 - **The name of a term is an atom on the Haskell WAM target.** A structure was
   stored under `g/1` and the atom under `g`, so `functor(g(5), N, _), N == g`
   failed, a term built with `=../2` or `functor/3` was not the one in the source,
