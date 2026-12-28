@@ -1585,7 +1585,7 @@ compile_utility_helpers_to_elixir(Code) :-
                   # The check has no catch frame of the caller: look for one
                   # there.
                   {:wam_throw, ball, heap, heap_len} when state.code == {} ->
-                    raise_ball(adopt_ball(state, heap, heap_len), ball)
+                    raise_ball(adopt_ball(state, ball, heap, heap_len), ball)
                   # Let other exceptions propagate for easier debugging
                 end
               _ -> :fail
@@ -1942,7 +1942,7 @@ compile_utility_helpers_to_elixir(Code) :-
     # Collector closure: on each Goal success, capture template
     # value and witness values, then fail to drive the next solution.
     collector = fn(s) ->
-      val = deep_copy_value(s, deref_var(s, template_ref))
+      val = copy_solution(s, template_ref)
       {updated, _} =
         Enum.map_reduce(s.choice_points, false, fn cp, done ->
           cond do
@@ -2146,11 +2146,11 @@ compile_utility_helpers_to_elixir(Code) :-
     do: throw({:branch_throw, Enum.reverse(accum), id, ball, state.heap, state.heap_len})
 
   defp raise_ball_at(state, ball, frame, rest) do
+    older = choice_points_of(state, frame)
     state = unwind_trail(state, frame.trail_len)
-    newer = length(state.choice_points) - length(frame.cut_point)
 
     state = %{state |
-      choice_points: Enum.drop(state.choice_points, newer),
+      choice_points: older,
       regs: frame.regs,
       y_regs: frame.y_regs,
       stack: rest
@@ -2166,11 +2166,60 @@ compile_utility_helpers_to_elixir(Code) :-
     end
   end
 
-  # The heap of the process or the check that threw a ball starts with the one
-  # of `state`. Take over the cells after that, where the ball is.
-  defp adopt_ball(state, heap, heap_len) do
+  # The choice points from before the catch/3 with this frame. While it runs,
+  # they are the oldest ones of the state, and all that can change in them is
+  # what an aggregate has collected. If they are not, or the trail is shorter
+  # than it was, the state is broken: going on would give wrong answers.
+  defp choice_points_of(state, %{cut_point: older} = frame) do
+    newer = length(state.choice_points) - length(older)
+    kept = if newer >= 0, do: Enum.drop(state.choice_points, newer), else: []
+
+    unless same_choice_points?(kept, older),
+      do: raise "catch/3: the choice points from before its goal are gone"
+
+    unless frame.trail_len <= state.trail_len,
+      do: raise "catch/3: the trail from before its goal is gone"
+
+    kept
+  end
+
+  defp same_choice_points?([], []), do: true
+  defp same_choice_points?([a | as], [b | bs]) do
+    (a === b or
+       (is_map_key(a, :agg_type) and not_collected(a) === not_collected(b))) and
+      same_choice_points?(as, bs)
+  end
+  defp same_choice_points?(_, _), do: false
+
+  defp not_collected(cp), do: Map.drop(cp, [:agg_accum, :agg_witness_accum])
+
+  # The process or the check that threw a ball started with the heap of `state`.
+  # The ball is a copy that it made later, so its cells come after those: take
+  # them over, and leave the older ones as they are here.
+  defp adopt_ball(state, ball, heap, heap_len) do
+    check_ball(heap, ball, state.heap_len)
     %{state | heap: Map.merge(heap, state.heap), heap_len: max(state.heap_len, heap_len)}
   end
+
+  # A ball outlives the bindings and the heap cells of the goal that threw it.
+  # It has to be a copy: cells from `first` on, and variables of its own.
+  defp check_ball(heap, ball, first) do
+    unless own_term?(heap, ball, first),
+      do: raise "throw/1: the ball is not a copy: #{inspect(ball)}"
+  end
+
+  defp own_term?(heap, {:ref, addr}, first) when addr >= first do
+    case Map.get(heap, addr) do
+      {:str, functor} ->
+        Enum.all?(1..parse_functor_arity(functor)//1, &own_term?(heap, Map.get(heap, addr + &1), first))
+      _ -> false
+    end
+  end
+  defp own_term?(heap, [h | t], first), do: own_term?(heap, h, first) and own_term?(heap, t, first)
+  defp own_term?(heap, {:struct, _, args}, first), do: Enum.all?(args, &own_term?(heap, &1, first))
+  defp own_term?(_heap, {:unbound, id}, _first), do: is_reference(id)
+  defp own_term?(_heap, [], _first), do: true
+  defp own_term?(_heap, val, _first), do: is_binary(val) or is_number(val) or (is_atom(val) and val != nil)
 
   defp dispatch_call_meta(state, total_arity, after_pc) do
     goal = deref_var(state, get_reg(state, 1))
@@ -2388,7 +2437,10 @@ compile_utility_helpers_to_elixir(Code) :-
     # catch could not reach the thrown terms heap cells.
     raw = deref_var(state, get_reg(state, 1))
     {state2, thrown_copy, _vmap} = deep_copy_with_fresh_vars(state, raw, %{})
-    if lowered?(state), do: raise_ball(state2, thrown_copy)
+    if lowered?(state) do
+      check_ball(state2.heap, thrown_copy, state.heap_len)
+      raise_ball(state2, thrown_copy)
+    end
 
     if state.catcher_frames == [] do
       # No catcher exists anywhere on the BEAM call stack. ISO
@@ -2648,7 +2700,7 @@ compile_utility_helpers_to_elixir(Code) :-
   defp build_compound_term(_state, _, _), do: :fail
 
   # Walk a term, allocating a fresh copy with renamed variables for
-  # copy_term/2. The var_map argument carries the in-progress mapping
+  # copy_term/2 and throw/1. The var_map argument carries the in-progress mapping
   # from input-var-id to output-fresh-var so the same input var
   # consistently maps to the same fresh output var (sharing
   # preserved). Returns {state, copy, updated_var_map}.
@@ -2689,6 +2741,17 @@ compile_utility_helpers_to_elixir(Code) :-
       _ ->
         {state, {:ref, addr}, var_map}
     end
+  end
+  # The lists and {:struct, f, args} tuples that builtins and aggregates make
+  # are not on the heap, but there can be variables in them too.
+  defp deep_copy_with_fresh_vars(state, [h | t], var_map) do
+    {state, head, var_map} = deep_copy_with_fresh_vars(state, deref_var(state, h), var_map)
+    {state, tail, var_map} = deep_copy_with_fresh_vars(state, deref_var(state, t), var_map)
+    {state, [head | tail], var_map}
+  end
+  defp deep_copy_with_fresh_vars(state, {:struct, functor, args}, var_map) do
+    {state, args, var_map} = deep_copy_with_fresh_vars(state, args, var_map)
+    {state, {:struct, functor, args}, var_map}
   end
   defp deep_copy_with_fresh_vars(state, val, var_map), do: {state, val, var_map}
 
@@ -3050,9 +3113,12 @@ compile_aggregate_helpers_to_elixir(Code) :-
   def merge_into_aggregate(state, {:threw, solutions, id, ball, heap, heap_len}) do
     running = Enum.drop_while(state.stack, &(not match?(%{catch: ^id}, &1)))
 
+    if running == [] and id != :none,
+      do: raise "a parallel branch gave an exception for a catch/3 that is not running"
+
     %{state | stack: running}
     |> merge_into_aggregate(solutions)
-    |> adopt_ball(heap, heap_len)
+    |> adopt_ball(ball, heap, heap_len)
     |> raise_ball(ball)
   end
 
@@ -3307,7 +3373,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
   copy because theyre value types in BEAM. Compound values that
   reference heap cells (e.g. structures from put_structure +
   set_value, emitted by compile_aggregate_alls compound-Template
-  construction code) are deep-copied via deep_copy_value/2 below —
+  construction code) are deep-copied via copy_solution/2 below —
   the captured value becomes a self-contained {:struct, "name/arity",
   [args]} tuple that survives backtracks heap-rewind. Without
   deep-copy, all elements of accum would point to the same heap
@@ -3324,7 +3390,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
   """
   def aggregate_collect(state, value_reg) do
     raw = get_reg_raw(state, value_reg)
-    val = deep_copy_value(state, raw)
+    val = copy_solution(state, raw)
     {updated_cps, _collected} =
       Enum.map_reduce(state.choice_points, false, fn cp, collected ->
         cond do
@@ -3351,49 +3417,55 @@ compile_aggregate_helpers_to_elixir(Code) :-
   end
 
   @doc """
-  Recursively walk a captured value, resolving heap references into
-  self-contained Elixir tuples that survive backtracks heap-rewind.
+  A copy of a solution for an aggregate. The heap cells and the bindings of the
+  goal are gone when the aggregate ends, so nothing in the copy may need them:
 
-  Cases:
-    {:unbound, _}  → deref through state.regs; recurse on the bound
-                     value if any, else return as-is (degenerate).
-    {:ref, addr}   → read heap[addr]. If {:str, "name/arity"}, parse
-                     arity and recursively deep-copy the args at
-                     heap[addr+1..addr+arity]. Yields {:struct,
-                     "name/arity", [arg_copies...]}.
-    Anything else  → atomic value (string/number/atom/list of
-                     atomics) — return as-is.
-
-  Lists built via put_list / set_value chains arent yet handled —
-  they would need heap-walking through ./2 cons cells. For Phase 3c
-  the compound-Template scenarios use only structures and atomic
-  args.
+    {:ref, addr}    a structure, as {:struct, "name/arity", [arg_copies...]}
+    {:unbound, _}   its value, or else a new variable: the same one for each
+                    place in the solution that has it, another one for each
+                    solution
+    [h | t] and {:struct, f, args}, which builtins and inner aggregates make:
+                    there can be variables in them too
+    anything else   an atomic value, as it is
   """
-  def deep_copy_value(state, val) do
-    case val do
-      {:write_hole, addr} ->
-        deep_copy_value(state, {:unbound, {:heap_ref, addr}})
-      {:unbound, _} = unb ->
-        derefed = deref_var(state, unb)
-        if derefed == unb, do: unb, else: deep_copy_value(state, derefed)
-      {:ref, addr} ->
-        case Map.get(state.heap, addr) do
-          {:str, functor} ->
-            arity = parse_functor_arity(functor)
-            args =
-              if arity > 0 do
-                for i <- 1..arity, do: deep_copy_value(state, Map.get(state.heap, addr + i))
-              else
-                []
-              end
-            {:struct, functor, args}
-          _ ->
-            val
-        end
-      _ ->
-        val
+  def copy_solution(state, val), do: elem(copy_out(state, val, %{}), 0)
+
+  @doc """
+  The same for the values of the free variables of a bagof or setof, but a
+  variable without a value stays as it is: solutions are grouped by these.
+  """
+  def deep_copy_value(state, val), do: elem(copy_out(state, val, :keep), 0)
+
+  defp copy_out(state, {:write_hole, addr}, vars),
+    do: copy_out(state, {:unbound, {:heap_ref, addr}}, vars)
+  defp copy_out(state, {:unbound, id} = var, vars) do
+    case deref_var(state, var) do
+      ^var when vars == :keep -> {var, vars}
+      ^var when is_map_key(vars, id) -> {Map.fetch!(vars, id), vars}
+      ^var ->
+        fresh = {:unbound, make_ref()}
+        {fresh, Map.put(vars, id, fresh)}
+      val -> copy_out(state, val, vars)
     end
   end
+  defp copy_out(state, {:ref, addr} = ref, vars) do
+    case Map.get(state.heap, addr) do
+      {:str, functor} ->
+        args = heap_slice(state, addr + 1, parse_functor_arity(functor))
+        copy_out(state, {:struct, functor, args}, vars)
+      _ -> {ref, vars}
+    end
+  end
+  defp copy_out(state, {:struct, functor, args}, vars) do
+    {args, vars} = Enum.map_reduce(args, vars, &copy_out(state, &1, &2))
+    {{:struct, functor, args}, vars}
+  end
+  defp copy_out(state, [h | t], vars) do
+    {head, vars} = copy_out(state, h, vars)
+    {tail, vars} = copy_out(state, t, vars)
+    {[head | tail], vars}
+  end
+  defp copy_out(_state, val, vars), do: {val, vars}
 
   # Coinductive == on the current heap. seen holds {addr_a, addr_b}
   # pairs of structure cells already assumed equal. Re-entering a pair

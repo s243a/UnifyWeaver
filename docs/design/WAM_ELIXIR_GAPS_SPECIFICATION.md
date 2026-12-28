@@ -351,6 +351,22 @@ and looking at its result loses both, and it also runs what comes after the
   out, with the answers that it has so far and the innermost of those frames
   that is still running there. `merge_into_aggregate/2` adds the answers of the
   clauses before it, and raises the ball again in the parent from that frame.
+- Before the choice points are dropped, they are compared with the ones that
+  the frame has. Only what an aggregate has collected may differ. A state that
+  does not match stops the query with an Elixir error: it could only go on to
+  wrong answers.
+- A ball is a copy: heap cells from after the start of the goal, and variables
+  of its own, also in native lists and `{:struct, f, args}` tuples. So the
+  parent can take the cells of a branch over without a clash. `own_term?/3`
+  checks this at the `throw/1` and again when the ball leaves a branch. Any
+  other value in a ball is an error.
+- The solutions of an aggregate are copies in the same sense
+  (`copy_solution/2`). They used to keep variables at heap addresses that were
+  free again, which a later copy would have followed into other terms.
+
+Not covered: a clause head such as `p([A, B])` does not match a native list of
+two or more elements, which `append/3` and `findall/3` make. `L = [A, B]` in the
+body does.
 
 ## 5. Test strategy
 

@@ -553,11 +553,98 @@ user:gl_fork3(3).
 user:gl_fork3(2).
 user:gl_fork3(1).
 user:gl_raise(T, throw(T)).
+% Out of a findall/3 inside the catch/3, past one that does not take it, and into
+% one in an outer findall/3: what the inner findall/3 had is gone, what the outer
+% one had stays, and the recovery has two solutions. The inner goal forks, then it
+% does not, then the outer one does.
+user:ca_goals(gl_nested, 1).
+user:gl_nested(0, L) :- findall(X, ( X = first ; catch(gl_nested1(X), oops(_), gl_two(X)) ), L).
+user:gl_nested1(L) :- catch(gl_nested2(L), other, L = wrong).
+user:gl_nested2(L) :- findall(X, user:gl_fork1(X), L).
+user:ca_goals(gl_nested_plain, 0).
+user:gl_nested_plain(0, L) :-
+    findall(X, ( X = first ; catch(gl_nested_plain1(X), oops(_), gl_two(X)) ), L).
+user:gl_nested_plain1(L) :- catch(findall(X, gl_later(X), L), other, L = wrong).
+user:ca_goals(gl_nested_fork, 1).
+user:gl_nested_fork(0, L) :- findall(X, user:gl_nested_fork1(X), L).
+clause_body_analysis:order_independent(user:gl_nested_fork1/1).
+user:gl_nested_fork1(first).
+user:gl_nested_fork1(X) :- user:gl_nested_fork2(X).
+user:gl_nested_fork1(last).
+user:gl_nested_fork2(X) :- X = 0 ; catch(gl_nested1(X), oops(_), gl_two(X)).
+% What is thrown keeps its values, and a variable that is in it twice is still one
+% variable. The branch has a solution before it throws, and a later one throws
+% something else.
+user:ca_goals(gl_ball, 1).
+user:gl_ball(0, L) :- findall(X, catch(gl_ball1(X), b(V, W, K, T), gl_ball2(V, W, K, T, X)), L).
+clause_body_analysis:order_independent(user:gl_ball1/1).
+user:gl_ball1(first).
+user:gl_ball1(early).
+user:gl_ball1(X) :- user:gl_ball3(X).
+user:gl_ball1(_) :- user:gl_raise(b(9, 9, 9, []), G), call(G).
+user:gl_ball3(0).
+user:gl_ball3(X) :-
+    user:gl_name(K, K, K0), user:gl_raise(b(V, V, K, [K, [V]]), G), K0 = 5,
+    catch(G, b(_, _, 6, _), X = wrong).
+user:gl_ball2(V, W, K, [K1, [U]], r(V, U, K, K1)) :- user:gl_two(W).
+% The same for the lists that a builtin or a findall/3 makes, which are not on
+% the heap. A variable in it gets its value after the list is made.
+user:ca_goals(gl_ball_list, 1).
+user:gl_ball_list(0, L) :- findall(X, catch(gl_ball_list1(X), l(T, V, F), gl_ball_list2(T, V, F, X)), L).
+clause_body_analysis:order_independent(user:gl_ball_list1/1).
+user:gl_ball_list1(first).
+user:gl_ball_list1(second).
+user:gl_ball_list1(X) :-
+    append([A, V], [V], T), A = 5, findall(f(Y), user:gl_two(Y), F),
+    user:gl_raise(l(T, V, F), G), catch(G, l([6|_], _, _), X = wrong).
+user:gl_ball_list2(T, V, Fs, r(A, B, C, F)) :- user:gl_two(V), T = [A, B, C], Fs = [F|_].
+user:ca_goals(gl_ball_list_plain, 0).
+user:gl_ball_list_plain(0, X) :- catch(gl_ball_list1(X), l(T, V, F), gl_ball_list2(T, V, F, X)).
+% What the branch has bound in a term of its caller before it throws is undone.
+user:ca_goals(gl_ball_older, 1).
+user:gl_ball_older(0, L) :- user:gl_name(c(V, V), V, C), findall(X, catch(gl_older1(C, X), b, gl_older2(C, X)), L).
+clause_body_analysis:order_independent(user:gl_older1/2).
+user:gl_older1(_, first).
+user:gl_older1(c(1, _), X) :- user:gl_raise(b, G), catch(G, a, X = wrong).
+user:gl_older1(_, last).
+user:gl_older2(C, C) :- C = c(7, _).
+user:ca_goals(gl_copy, 0).
+user:gl_copy(0, r(A1, B1, C1, V1, B)) :-
+    append([A, B], [B], T), A = 5, copy_term(c(T, B), c([A1, B1, C1], V1)), user:gl_two(V1), B = old.
+
+% A solution that an aggregate has is a copy too: its variables have the values
+% that they had, or are new ones, not those of the other solutions, and a later
+% copy_term/2 or throw/1 can copy it again.
+user:ca_goals(gl_all_list, 0).
+user:gl_all_list(0, L) :- findall(T, ( append([A], [2], T), user:gl_two(A) ), L).
+user:ca_goals(gl_all_vars, 0).
+user:gl_all_vars(0, r(P, Q, R)) :-
+    findall(T, user:gl_all_vars1(T), L), L = [A, B], A = t(_, x, P, 9), B = t(_, Q, y, R), R = z.
+user:gl_all_vars1(t(U, V, V, _)) :- user:gl_two(U).
+user:ca_goals(gl_all_set, 0).
+user:gl_all_set(0, N) :- setof(T, gl_all_set1(T), L), length(L, N).
+user:gl_all_set1(f(_)) :- user:gl_two(_).
+user:ca_goals(gl_all_copy, 0).
+user:gl_all_copy(0, r(A, B, C, D)) :-
+    findall(X, user:gl_all_copy1(X), L), copy_term(L, M), L = [A, B], M = [C, D],
+    A = 1, B = 2, C = 3, D = 4.
+user:gl_all_copy1(_) :- user:gl_two(_).
+user:ca_goals(gl_all_ball, 0).
+user:gl_all_ball(0, r(A, B, L)) :-
+    findall(X, user:gl_all_set1(X), L), user:gl_raise(l(L), G), catch(G, l(M), M = [f(A), f(B)]),
+    L = [f(3), f(4)], A = 1, B = 2.
+user:ca_goals(gl_all_bag, 0).
+user:gl_all_bag(X, L) :- bagof(Y, gl_all_bag1(Y, X), L), X = 0.
+user:gl_all_bag1(1, _).
+user:gl_all_bag1(2, _).
 
 goal_helpers([ca_p/1, ca_q/2, gl_name/3, gl_not1/1, gl_big/1, gl_two/1, gl_none/1, gl_quiet/0,
               gl_after1/1, gl_same/2, gl_kept1/1, gl_later/1, gl_throw/1, gl_in_not1/1,
               gl_fork1/1, gl_fork2/1, gl_fork3/1, gl_fork_out1/1, gl_fork_left1/1,
-              gl_fork_left2/1, gl_raise/2]).
+              gl_fork_left2/1, gl_raise/2, gl_nested1/1, gl_nested2/1, gl_nested_plain1/1,
+              gl_nested_fork1/1, gl_nested_fork2/1, gl_ball3/1,
+              gl_ball1/1, gl_ball2/5, gl_ball_list1/1, gl_ball_list2/4, gl_older1/2, gl_older2/2,
+              gl_all_vars1/1, gl_all_set1/1, gl_all_copy1/1, gl_all_bag1/2]).
 
 effect_helpers([ca_p/1, ca_q/2, ca_goal/1, fk_slow1/1, fk_down/1, fk_above1/1, fx_ite1/1,
                 fx_local1/1, fx_nested1/1, fx_called1/1, fx_say/1, fx_say_line/1, fx_format1/1,
@@ -1059,6 +1146,63 @@ branch_ends([ "list 1,2,3", "list 1,2",
               "error a parallel branch failed outside its aggregate",
               "error broken", "exit :gone", "{:threw, [1, 2, 3], :outer, \"a\", %{}, 0}", "list outer" ]).
 
+% What the runtime does with an exception when the state is not what it has to be.
+% The catch/3 was called with an aggregate frame and one choice point below it.
+catch_state_script('
+Code.require_file("wam_runtime.ex", __DIR__)
+defmodule WamDispatcher do
+  def call(pred, s), do: IO.puts("#{pred} #{length(s.choice_points)} #{inspect(hd(s.choice_points)[:agg_accum])} #{s.trail_len}")
+end
+agg = %{agg_type: :findall, agg_accum: [], agg_witness_accum: [], trail_len: 0, regs: %{1 => "r"}}
+other = %{pc: 7, regs: %{}}
+frame = %{catch: make_ref(), catcher: {:unbound, make_ref()}, recovery: "done", cp: nil,
+          cut_point: [agg, other], trail_len: 2, regs: %{}, y_regs: %{}}
+trail = for n <- [3, 2, 1], do: {n, :not_set}
+state = struct!(WamRuntime.WamState, regs: %{1 => "ball"}, stack: [frame, %{cp: nil}],
+          heap_len: 5, choice_points: [other, agg, other], trail: trail, trail_len: 3)
+ask = fn state, act ->
+  try do
+    act.(state)
+  catch
+    :error, e -> IO.puts("error " <> Exception.message(e))
+    :throw, {:return, _} -> :ok
+    :throw, {:wam_throw, ball, _, _} -> IO.puts("uncaught " <> inspect(ball))
+  end
+end
+throw_it = &WamRuntime.run_builtin_goal(&1, "throw/1")
+cps = &ask.(%{state | choice_points: &1}, throw_it)
+cps.([other, agg, other])
+cps.([%{agg | agg_accum: [1]}, other])
+cps.([other, %{agg | agg_accum: [2, 1], agg_witness_accum: [[3]]}, other])
+cps.([other])
+cps.([other, other])
+cps.([agg, other, other])
+cps.([%{agg | regs: %{}}, other])
+cps.([agg, %{other | pc: 8}])
+ask.(%{state | trail: tl(tl(trail)), trail_len: 1}, throw_it)
+from_branch = fn state, id, ball, heap ->
+  ask.(state, &WamRuntime.merge_into_aggregate(&1, {:threw, [1, 2], id, ball, heap, 9}))
+end
+pair = %{0 => "old", 5 => {:str, "f/1"}, 6 => "a"}
+from_branch.(state, frame.catch, {:ref, 5}, pair)
+from_branch.(state, :none, "ball", %{})
+from_branch.(state, make_ref(), "ball", %{})
+from_branch.(%{state | heap_len: 6}, frame.catch, {:ref, 5}, pair)
+from_branch.(state, frame.catch, {:ref, 5}, %{pair | 6 => {:unbound, {:heap_ref, 0}}})
+from_branch.(state, frame.catch, [{:struct, "g/1", [{:unbound, 201}]}], %{})
+ask.(%{state | regs: %{1 => {:ref, 0}}, heap: %{0 => "no structure"}}, throw_it)
+').
+catch_state([ "done/0 2 [] 3", "done/0 2 [1] 3", "done/0 2 [2, 1] 3",
+              CpsGone, CpsGone, CpsGone, CpsGone, CpsGone,
+              "error catch/3: the trail from before its goal is gone",
+              "done/0 2 [2, 1] 3", "uncaught \"ball\"",
+              "error a parallel branch gave an exception for a catch/3 that is not running",
+              "error throw/1: the ball is not a copy: {:ref, 5}",
+              "error throw/1: the ball is not a copy: {:ref, 5}",
+              "error throw/1: the ball is not a copy: [{:struct, \"g/1\", [unbound: 201]}]",
+              "error throw/1: the ball is not a copy: {:ref, 0}" ]) :-
+    CpsGone = "error catch/3: the choice points from before its goal are gone".
+
 % runtime_script(+Script, -Lines): what Script prints next to the runtime.
 runtime_script(Script, Lines) :-
     tmp_file(cut_frames, Dir), make_directory_path(Dir),
@@ -1164,6 +1308,9 @@ test(elixir_order_ahead, [condition(active(elixir))]) :-
 test(elixir_branch_ends, [condition(active(elixir))]) :-
     branch_ends_script(Script), runtime_script(Script, Lines),
     branch_ends(Want), assertion(Lines == Want).
+test(elixir_catch_state, [condition(active(elixir))]) :-
+    catch_state_script(Script), runtime_script(Script, Lines),
+    catch_state(Want), assertion(Lines == Want).
 test(haskell_forks, [condition(active(haskell))]) :-
     fork_counts(haskell, Bad), assertion(Bad == []).
 test(haskell_scan, [condition(active(haskell))]) :-

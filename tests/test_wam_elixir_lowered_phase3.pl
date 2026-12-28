@@ -184,7 +184,7 @@ user:phase3_nested_outer(LL) :- findall(L, phase3_nested_inner(L), LL).
 %      Template arg), losing the other args entirely.
 %
 %   2. WamRuntime.aggregate_collect/2 now deep-copies the captured
-%      value via deep_copy_value/2 before adding to accum.
+%      value via copy_solution/2 before adding to accum.
 %      For atomic captured values (the prior cases, scenarios 1–11)
 %      deep-copy is a no-op pass-through; for compound `{:ref, addr}`
 %      values it walks the heap structure and builds a self-contained

@@ -17,7 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   builtin goal, as in `catch(X > 1, _, true)`, the rest of the clause did not
   run. A `catch/3` that has ended no longer takes an exception of what comes
   after it, and an exception keeps the answers that a `findall/3` around the
-  `catch/3` has. `call(!)` no longer cuts the clause that it is in.
+  `catch/3` has. `call(!)` no longer cuts the clause that it is in. A variable
+  in a list that a builtin or `findall/3` has made keeps its value in
+  `throw/1`, `copy_term/2` and the solutions of a `findall/3`, and the free
+  variables of two solutions are no longer the same one.
 - **Side effects under `findall/3` keep their order on the Elixir WAM
   target.** With `findall(X, (p(X), write(X)), L)`, or a `write/1` in a
   predicate that a clause of `p/1` calls, the text came out in the order in
