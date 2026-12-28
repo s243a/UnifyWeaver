@@ -3,6 +3,7 @@
 """The word-pair pilot's sentences: the rules, the balance and the review gate."""
 
 import sys
+import tempfile
 import unittest
 from collections import Counter
 from dataclasses import replace
@@ -10,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples" / "word_pair_depth"))
 
+import pair_packets as K  # noqa: E402
 import pair_pool as Q  # noqa: E402
 import pair_review as V  # noqa: E402
 
@@ -86,6 +88,43 @@ class Review(unittest.TestCase):
     def test_claude_gate(self):
         self.assertEqual(set(V.gate("claude")), {"hard/camp"})
         self.assertFalse(any(w.startswith("who") for v in V.gate("claude").values() for w in v))
+
+    def test_the_rule_for_what_stays(self):
+        fams = Q.load()
+        self.assertEqual(V.settle(V.kept(("claude",))), [])
+        score = [f for f in fams if f.split == "score"]
+        gone = {f.fid for f in score[:4]}
+        self.assertEqual(V.settle([f for f in fams if f.fid not in gone]), ["score: 12 families, fewer than 13"])
+        w = score[0].word
+        self.assertIn(f"{w} is scored but never trained",
+                      V.settle([f for f in fams if f.word != w or f.split == "score"]))
+
+    def test_the_posted_files_are_pinned(self):
+        K.check_lock()
+        old = K.Q.POOL
+        with tempfile.TemporaryDirectory() as d:
+            K.Q.POOL = Path(d) / "p.txt"
+            K.Q.POOL.write_text(old.read_text().replace("kept cheering", "kept laughing"))
+            try:
+                with self.assertRaises(ValueError):
+                    K.check_lock()
+            finally:
+                K.Q.POOL = old
+
+    def test_answers_come_back_to_their_sentences(self):
+        right = {i["id"]: r for _, i, r, *_ in V.items()}
+        with tempfile.TemporaryDirectory() as d:
+            for name, rows in K.packets()[1].items():
+                lines = [f"{n},{'AB'[r['who'].index(right[r['id']]['who'])]},"
+                         f"{'AB'[r['meaning'].index(right[r['id']]['meaning'])]},yes," for n, r in enumerate(rows, 1)]
+                (Path(d) / f"{name}_out.csv").write_text("n,who,meaning,natural,note\n" + "\n".join(lines) + "\n")
+            got = K.read_answers(d)
+            self.assertTrue(all(g["who"] == right[g["id"]]["who"] for g in got))
+            self.assertTrue(all(g["meaning"] == right[g["id"]]["meaning"].lower() for g in got))
+            p = Path(d) / "pairs1_out.csv"
+            p.write_text("\n".join(p.read_text().splitlines()[:-1]) + "\n")
+            with self.assertRaises(ValueError):
+                K.read_answers(d)
 
 
 if __name__ == "__main__":

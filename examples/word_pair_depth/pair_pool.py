@@ -177,11 +177,12 @@ def pieces(s, vocab=None):
 
 
 def queries(s):
-    """[(asker's place, (the two candidates' places in order), index of the right one)]"""
+    """[(asker's place, the two candidates' places, index of the right one)], every
+    asker with the candidates in both orders. A readout has to use exactly these."""
     out = []
     for x in range(4):
         cand = tuple(y for y in range(4) if (y in s.doers) != (x in s.doers))
-        out.append((x, cand, cand.index(s.partner[x])))
+        out += [(x, c, c.index(s.partner[x])) for c in (cand, cand[::-1])]
     return out
 
 

@@ -36,6 +36,7 @@ SHEETS = 6
 CANNOT = "cannot tell"
 NATURAL = ("yes", "awkward", "no")
 REVIEWERS = ("claude", "gemini")
+FEWEST = {"train": 34, "select": 6, "score": 13}      # fixed before any answer of Gemini's was read
 FIELDS = ("n", "who", "meaning", "natural", "note")
 
 
@@ -149,6 +150,19 @@ def kept(reviewers=REVIEWERS):
     return [f for f in Q.load() if f.fid not in bad]
 
 
+def settle(fams):
+    """What is wrong with the families that stay. Any answer goes to John before the
+    pilot goes on: no family is added, repaired or put back by itself."""
+    n, out = Counter(f.split for f in fams), []
+    out += [f"{s}: {n[s]} families, fewer than {m}" for s, m in FEWEST.items() if n[s] < m]
+    words = {s: {f.word for f in fams if f.split == s} for s in Q.SPLITS}
+    out += [f"{w} is scored but never trained" for w in sorted(words["score"] - words["train"])]
+    if any(v != {"partner from names and places": 0.5, "sense from names and places": 0.5,
+                 "partner from frame and places": 1.0} for v in Q.report(fams)["balance"].values()):
+        out.append("the families that stay don't balance")
+    return out
+
+
 def main(args):
     if args[:1] == ["sheets"]:
         write_sheets(args[1])
@@ -159,7 +173,9 @@ def main(args):
         for r in names:
             for f, why in gate(r).items():
                 print(f"[{r}] {f}", *why, sep="\n    ")
-        print("kept", dict(Counter(f.split for f in kept(names))))
+        left = kept(names)
+        print("kept", dict(Counter(f.split for f in left)), "| scored words", len({f.word for f in left if f.split == "score"}))
+        print(*settle(left), sep="\n")
     else:
         print(__doc__)
 
