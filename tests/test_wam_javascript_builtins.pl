@@ -701,11 +701,14 @@ test(maplist_string_codes_runtime, [setup(install_maplist_probe)]) :-
 :- dynamic user:probe_lowered_hello/0.
 
 install_lowered_probes :-
-    retractall(user:hello/1),
+    % retractall/1 needs a clause head. A predicate indicator such as
+    % hello/1 matches nothing, so leftover facts from earlier tests
+    % stayed and later assertz/1 created duplicate clauses.
+    retractall(user:hello(_)),
     retractall(user:probe_lowered_hello),
-    retractall(user:color/2),
+    retractall(user:color(_, _)),
     retractall(user:probe_color_det),
-    retractall(user:age/2),
+    retractall(user:age(_, _)),
     assertz(user:hello(world)),
     assertz((user:probe_lowered_hello :-
         hello(world), deterministic)),

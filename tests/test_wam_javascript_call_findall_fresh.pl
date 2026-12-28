@@ -7,6 +7,10 @@
 % answers stay distinct. Checks use ==/2, \==/2 and unification, not
 % printed variable names.
 %
+% No-witness bagof/setof (all free variables existentially quantified)
+% take the same fresh path. Witnessed bagof/setof keep named copies so
+% the template stays identical to the witness.
+%
 %   swipl -q -g run_tests -t halt tests/test_wam_javascript_call_findall_fresh.pl
 
 :- module(test_wam_javascript_call_findall_fresh,
@@ -27,6 +31,7 @@
 
 :- dynamic user:cfm_link/2.
 :- dynamic user:cfm_two/2.
+:- dynamic user:cfm_qq/2.
 :- dynamic user:cfm_nest/1.
 :- dynamic user:cfm_print_compiled/0.
 :- dynamic user:cfm_print_meta/0.
@@ -55,11 +60,28 @@
 :- dynamic user:cfm_after_bind/0.
 :- dynamic user:cfm_around_retry/0.
 :- dynamic user:cfm_agg_bag/0.
+:- dynamic user:cfm_print_bagof_exist/0.
+:- dynamic user:cfm_print_setof_exist/0.
+:- dynamic user:cfm_print_bagof_witness/0.
+:- dynamic user:cfm_print_setof_witness/0.
+:- dynamic user:cfm_bagof_exist_ok/0.
+:- dynamic user:cfm_bagof_exist_share/0.
+:- dynamic user:cfm_bagof_exist_distinct/0.
+:- dynamic user:cfm_bagof_exist_count/0.
+:- dynamic user:cfm_bagof_exist_unify/0.
+:- dynamic user:cfm_setof_exist_ok/0.
+:- dynamic user:cfm_setof_exist_share/0.
+:- dynamic user:cfm_setof_exist_distinct/0.
+:- dynamic user:cfm_setof_exist_count/0.
+:- dynamic user:cfm_setof_exist_unify/0.
+:- dynamic user:cfm_bagof_witness_ok/0.
+:- dynamic user:cfm_setof_witness_ok/0.
 :- dynamic user:cfm_nested_identity/1.
 
 user:cfm_link(A, B) :- A = B.
 user:cfm_two(A, B) :- user:cfm_link(A, B).
 user:cfm_two(A, B) :- user:cfm_link(A, B).
+user:cfm_qq(X, X).
 user:cfm_nest(f(X, g(X, Y), [X, Y])) :- user:cfm_two(X, Y).
 
 user:cfm_print_compiled :-
@@ -95,6 +117,32 @@ user:cfm_print_nested_mc :-
 user:cfm_print_nested_mm :-
     call(findall(L, ( between(1, 2, _), call(findall(X-Y, user:cfm_two(X, Y), L)) ), Outer)),
     write(Outer), nl.
+% No-witness bagof/setof: every free variable is existential, so
+% collect_witness_cells returns no cells and snapshot_row uses the
+% fresh copy. Printed names are not identity; sharing is compared
+% with SWI after mapping variables to == groups.
+user:cfm_print_bagof_exist :-
+    call(bagof(X-Y, X^Y^cfm_two(X, Y), L)),
+    write(L), nl.
+user:cfm_print_setof_exist :-
+    call(setof(X-Y, X^Y^cfm_two(X, Y), L)),
+    write(L), nl.
+user:cfm_print_bagof_witness :-
+    user:cfm_qq(X, X),
+    call(bagof(X, cfm_qq(X, Y), L)),
+    write(L), nl,
+    (   L = [Z], Z == Y
+    ->  write(shared), nl
+    ;   write(unshared), nl
+    ).
+user:cfm_print_setof_witness :-
+    user:cfm_qq(X, X),
+    call(setof(X, cfm_qq(X, Y), L)),
+    write(L), nl,
+    (   L = [Z], Z == Y
+    ->  write(shared), nl
+    ;   write(unshared), nl
+    ).
 
 user:cfm_compiled_ok :-
     findall(X-Y, user:cfm_two(X, Y), L),
@@ -183,6 +231,65 @@ user:cfm_agg_bag :-
     call(aggregate_all(bag(X-Y), user:cfm_two(X, Y), L)),
     L = [P-Q, R-S],
     P == Q, R == S, P \== R.
+user:cfm_bagof_exist_ok :-
+    call(bagof(X-Y, X^Y^cfm_two(X, Y), L)),
+    L = [P-Q, R-S],
+    P == Q, R == S, P \== R.
+user:cfm_bagof_exist_share :-
+    call(bagof(X-Y, X^Y^cfm_two(X, Y), L)),
+    L = [P-Q, R-S],
+    P == Q, R == S.
+user:cfm_bagof_exist_distinct :-
+    call(bagof(X-Y, X^Y^cfm_two(X, Y), L)),
+    L = [P-_, R-_],
+    P \== R.
+user:cfm_bagof_exist_count :-
+    call(bagof(X-Y, X^Y^cfm_two(X, Y), L)),
+    length(L, 2).
+user:cfm_bagof_exist_unify :-
+    call(bagof(X-Y, X^Y^cfm_two(X, Y), L)),
+    L = [P-Q, R-S],
+    P = left,
+    R = right,
+    P == left, Q == left,
+    R == right, S == right,
+    P \== R.
+user:cfm_setof_exist_ok :-
+    call(setof(X-Y, X^Y^cfm_two(X, Y), L)),
+    L = [P-Q, R-S],
+    P == Q, R == S, P \== R.
+user:cfm_setof_exist_share :-
+    call(setof(X-Y, X^Y^cfm_two(X, Y), L)),
+    L = [P-Q, R-S],
+    P == Q, R == S.
+user:cfm_setof_exist_distinct :-
+    call(setof(X-Y, X^Y^cfm_two(X, Y), L)),
+    L = [P-_, R-_],
+    P \== R.
+user:cfm_setof_exist_count :-
+    call(setof(X-Y, X^Y^cfm_two(X, Y), L)),
+    length(L, 2).
+user:cfm_setof_exist_unify :-
+    call(setof(X-Y, X^Y^cfm_two(X, Y), L)),
+    L = [P-Q, R-S],
+    P = left,
+    R = right,
+    P == left, Q == left,
+    R == right, S == right,
+    P \== R.
+% Witnessed control that was already correct on the base: the named
+% copy keeps the template variable identical to the witness. Freshening
+% the template separately from the witness would make Z \== Y.
+user:cfm_bagof_witness_ok :-
+    user:cfm_qq(X, X),
+    call(bagof(X, cfm_qq(X, Y), L)),
+    L = [Z],
+    Z == Y.
+user:cfm_setof_witness_ok :-
+    user:cfm_qq(X, X),
+    call(setof(X, cfm_qq(X, Y), L)),
+    L = [Z],
+    Z == Y.
 
 user:cfm_nested_identity(Outer) :-
     Outer = [L1, L2],
@@ -192,32 +299,51 @@ user:cfm_nested_identity(Outer) :-
     P \== R, T \== V, P \== T, R \== V.
 
 call_findall_preds([
-    user:cfm_link/2, user:cfm_two/2, user:cfm_nest/1,
+    user:cfm_link/2, user:cfm_two/2, user:cfm_qq/2, user:cfm_nest/1,
     user:cfm_print_compiled/0, user:cfm_print_meta/0, user:cfm_print_nest/0,
     user:cfm_print_retry/0, user:cfm_print_after/0,
     user:cfm_print_nested_cc/0, user:cfm_print_nested_cm/0,
     user:cfm_print_nested_mc/0, user:cfm_print_nested_mm/0,
+    user:cfm_print_bagof_exist/0, user:cfm_print_setof_exist/0,
+    user:cfm_print_bagof_witness/0, user:cfm_print_setof_witness/0,
     user:cfm_compiled_ok/0, user:cfm_meta_ok/0, user:cfm_meta_share/0,
     user:cfm_meta_distinct/0, user:cfm_meta_bind/0, user:cfm_meta_unify/0,
     user:cfm_meta_count/0, user:cfm_meta_nest/0, user:cfm_meta_callvar/0,
     user:cfm_nested_cc/0, user:cfm_nested_cm/0, user:cfm_nested_mc/0,
     user:cfm_nested_mm/0, user:cfm_fail_empty/0, user:cfm_fail_retry/0,
-    user:cfm_after_bind/0,     user:cfm_around_retry/0, user:cfm_agg_bag/0, user:cfm_nested_identity/1
+    user:cfm_after_bind/0, user:cfm_around_retry/0, user:cfm_agg_bag/0,
+    user:cfm_bagof_exist_ok/0, user:cfm_bagof_exist_share/0,
+    user:cfm_bagof_exist_distinct/0, user:cfm_bagof_exist_count/0,
+    user:cfm_bagof_exist_unify/0,
+    user:cfm_setof_exist_ok/0, user:cfm_setof_exist_share/0,
+    user:cfm_setof_exist_distinct/0, user:cfm_setof_exist_count/0,
+    user:cfm_setof_exist_unify/0,
+    user:cfm_bagof_witness_ok/0, user:cfm_setof_witness_ok/0,
+    user:cfm_nested_identity/1
 ]).
 
-sel_callee_preds([cfm_link/2, cfm_two/2, cfm_nest/1, cfm_nested_identity/1]).
+sel_callee_preds([cfm_link/2, cfm_two/2, cfm_qq/2, cfm_nest/1, cfm_nested_identity/1]).
 
 sel_caller_preds([
     cfm_print_compiled/0, cfm_print_meta/0, cfm_print_nest/0,
     cfm_print_retry/0, cfm_print_after/0,
     cfm_print_nested_cc/0, cfm_print_nested_cm/0,
     cfm_print_nested_mc/0, cfm_print_nested_mm/0,
+    cfm_print_bagof_exist/0, cfm_print_setof_exist/0,
+    cfm_print_bagof_witness/0, cfm_print_setof_witness/0,
     cfm_compiled_ok/0, cfm_meta_ok/0, cfm_meta_share/0,
     cfm_meta_distinct/0, cfm_meta_bind/0, cfm_meta_unify/0,
     cfm_meta_count/0, cfm_meta_nest/0, cfm_meta_callvar/0,
     cfm_nested_cc/0, cfm_nested_cm/0, cfm_nested_mc/0, cfm_nested_mm/0,
     cfm_fail_empty/0, cfm_fail_retry/0, cfm_after_bind/0,
-    cfm_around_retry/0, cfm_agg_bag/0
+    cfm_around_retry/0, cfm_agg_bag/0,
+    cfm_bagof_exist_ok/0, cfm_bagof_exist_share/0,
+    cfm_bagof_exist_distinct/0, cfm_bagof_exist_count/0,
+    cfm_bagof_exist_unify/0,
+    cfm_setof_exist_ok/0, cfm_setof_exist_share/0,
+    cfm_setof_exist_distinct/0, cfm_setof_exist_count/0,
+    cfm_setof_exist_unify/0,
+    cfm_bagof_witness_ok/0, cfm_setof_witness_ok/0
 ]).
 
 emit_modes([
@@ -242,7 +368,9 @@ printers([
     cfm_print_compiled, cfm_print_meta, cfm_print_nest,
     cfm_print_retry, cfm_print_after,
     cfm_print_nested_cc, cfm_print_nested_cm,
-    cfm_print_nested_mc, cfm_print_nested_mm
+    cfm_print_nested_mc, cfm_print_nested_mm,
+    cfm_print_bagof_exist, cfm_print_setof_exist,
+    cfm_print_bagof_witness, cfm_print_setof_witness
 ]).
 
 bool_queries([
@@ -250,7 +378,12 @@ bool_queries([
     cfm_meta_bind, cfm_meta_unify, cfm_meta_count, cfm_meta_nest,
     cfm_meta_callvar, cfm_nested_cc, cfm_nested_cm, cfm_nested_mc,
     cfm_nested_mm, cfm_fail_empty, cfm_fail_retry, cfm_after_bind,
-    cfm_around_retry, cfm_agg_bag
+    cfm_around_retry, cfm_agg_bag,
+    cfm_bagof_exist_ok, cfm_bagof_exist_share, cfm_bagof_exist_distinct,
+    cfm_bagof_exist_count, cfm_bagof_exist_unify,
+    cfm_setof_exist_ok, cfm_setof_exist_share, cfm_setof_exist_distinct,
+    cfm_setof_exist_count, cfm_setof_exist_unify,
+    cfm_bagof_witness_ok, cfm_setof_witness_ok
 ]).
 
 setup_call_findall :-
@@ -507,6 +640,18 @@ test(swi_expected_identity) :-
     assertion(once(user:cfm_after_bind)),
     assertion(once(user:cfm_around_retry)),
     assertion(once(user:cfm_agg_bag)),
+    assertion(once(user:cfm_bagof_exist_ok)),
+    assertion(once(user:cfm_bagof_exist_share)),
+    assertion(once(user:cfm_bagof_exist_distinct)),
+    assertion(once(user:cfm_bagof_exist_count)),
+    assertion(once(user:cfm_bagof_exist_unify)),
+    assertion(once(user:cfm_setof_exist_ok)),
+    assertion(once(user:cfm_setof_exist_share)),
+    assertion(once(user:cfm_setof_exist_distinct)),
+    assertion(once(user:cfm_setof_exist_count)),
+    assertion(once(user:cfm_setof_exist_unify)),
+    assertion(once(user:cfm_bagof_witness_ok)),
+    assertion(once(user:cfm_setof_witness_ok)),
     once(( swi_printer_records(cfm_print_meta, MetaLines),
            length(MetaLines, 1)
          )).
