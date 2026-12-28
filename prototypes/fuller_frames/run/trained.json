@@ -1,0 +1,471 @@
+{
+ "arms": {
+  "model": {
+   "kind": "bare",
+   "gates": null,
+   "slopes": null,
+   "weights": [
+    2.3107,
+    -0.2888,
+    0.0891
+   ]
+  },
+  "gate": {
+   "kind": "bare",
+   "gates": {
+    "right": {
+     "start": 4.7302,
+     "seen": 164,
+     "fixed": true,
+     "change": 0.0
+    },
+    "likely": {
+     "start": 3.0716,
+     "seen": 26,
+     "fixed": false,
+     "change": -0.3004
+    },
+    "open": {
+     "start": 2.5982,
+     "seen": 167,
+     "fixed": true,
+     "change": 0.0
+    },
+    "doubt": {
+     "start": 2.2603,
+     "seen": 161,
+     "fixed": true,
+     "change": 0.0
+    },
+    "wrong": {
+     "start": 1.7042,
+     "seen": 208,
+     "fixed": true,
+     "change": 0.0
+    },
+    "clause": {
+     "start": -0.1124,
+     "seen": 545,
+     "fixed": true,
+     "change": 0.0
+    },
+    "two_objects": {
+     "start": -0.1694,
+     "seen": 22,
+     "fixed": false,
+     "change": -0.2041
+    },
+    "is_a": {
+     "start": -0.5636,
+     "seen": 14,
+     "fixed": false,
+     "change": -0.5703
+    },
+    "noun_action": {
+     "start": 0.2368,
+     "seen": 120,
+     "fixed": true,
+     "change": 0.0
+    },
+    "helper_verb": {
+     "start": 0.0527,
+     "seen": 22,
+     "fixed": false,
+     "change": -0.3241
+    },
+    "name_inside": {
+     "start": -0.985,
+     "seen": 57,
+     "fixed": false,
+     "change": -0.5396
+    },
+    "place_of_action": {
+     "start": -0.2338,
+     "seen": 4,
+     "fixed": false,
+     "change": -0.37
+    },
+    "carried_out": {
+     "start": 0.3006,
+     "seen": 88,
+     "fixed": true,
+     "change": 0.0
+    },
+    "name_before": {
+     "start": 0.4394,
+     "seen": 33,
+     "fixed": false,
+     "change": -0.5882
+    },
+    "received": {
+     "start": 0.2662,
+     "seen": 17,
+     "fixed": false,
+     "change": -0.2222
+    },
+    "its_own": {
+     "start": 0.3282,
+     "seen": 5,
+     "fixed": false,
+     "change": 0.0766
+    },
+    "unit_of": {
+     "start": 0.2281,
+     "seen": 9,
+     "fixed": false,
+     "change": 0.3778
+    },
+    "many": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -0.9924
+    },
+    "other": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -1.3813
+    }
+   },
+   "slopes": null,
+   "weights": [
+    2.1046,
+    -0.1901,
+    0.0507,
+    0.6093,
+    -1.3485
+   ]
+  },
+  "bare": {
+   "kind": "bare",
+   "gates": {
+    "right": {
+     "start": 4.7302,
+     "seen": 164,
+     "fixed": true,
+     "change": 0.0
+    },
+    "likely": {
+     "start": 3.0716,
+     "seen": 26,
+     "fixed": false,
+     "change": -0.3004
+    },
+    "open": {
+     "start": 2.5982,
+     "seen": 167,
+     "fixed": true,
+     "change": 0.0
+    },
+    "doubt": {
+     "start": 2.2603,
+     "seen": 161,
+     "fixed": true,
+     "change": 0.0
+    },
+    "wrong": {
+     "start": 1.7042,
+     "seen": 208,
+     "fixed": true,
+     "change": 0.0
+    },
+    "clause": {
+     "start": -0.1124,
+     "seen": 545,
+     "fixed": true,
+     "change": 0.0
+    },
+    "two_objects": {
+     "start": -0.1694,
+     "seen": 22,
+     "fixed": false,
+     "change": -0.2041
+    },
+    "is_a": {
+     "start": -0.5636,
+     "seen": 14,
+     "fixed": false,
+     "change": -0.5703
+    },
+    "noun_action": {
+     "start": 0.2368,
+     "seen": 120,
+     "fixed": true,
+     "change": 0.0
+    },
+    "helper_verb": {
+     "start": 0.0527,
+     "seen": 22,
+     "fixed": false,
+     "change": -0.3241
+    },
+    "name_inside": {
+     "start": -0.985,
+     "seen": 57,
+     "fixed": false,
+     "change": -0.5396
+    },
+    "place_of_action": {
+     "start": -0.2338,
+     "seen": 4,
+     "fixed": false,
+     "change": -0.37
+    },
+    "carried_out": {
+     "start": 0.3006,
+     "seen": 88,
+     "fixed": true,
+     "change": 0.0
+    },
+    "name_before": {
+     "start": 0.4394,
+     "seen": 33,
+     "fixed": false,
+     "change": -0.5882
+    },
+    "received": {
+     "start": 0.2662,
+     "seen": 17,
+     "fixed": false,
+     "change": -0.2222
+    },
+    "its_own": {
+     "start": 0.3282,
+     "seen": 5,
+     "fixed": false,
+     "change": 0.0766
+    },
+    "unit_of": {
+     "start": 0.2281,
+     "seen": 9,
+     "fixed": false,
+     "change": 0.3778
+    },
+    "many": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -0.9924
+    },
+    "other": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -1.3813
+    }
+   },
+   "slopes": {
+    "right": 0.5926,
+    "likely": 0.4205,
+    "open": 0.2486,
+    "doubt": 0.2598
+   },
+   "weights": [
+    1.8947,
+    -0.0875,
+    0.1598,
+    0.7868,
+    -1.0754,
+    1.285,
+    -0.6668
+   ]
+  },
+  "fuller": {
+   "kind": "fuller",
+   "gates": {
+    "right": {
+     "start": 4.7302,
+     "seen": 164,
+     "fixed": true,
+     "change": 0.0
+    },
+    "likely": {
+     "start": 3.0716,
+     "seen": 26,
+     "fixed": false,
+     "change": -0.3004
+    },
+    "open": {
+     "start": 2.5982,
+     "seen": 167,
+     "fixed": true,
+     "change": 0.0
+    },
+    "doubt": {
+     "start": 2.2603,
+     "seen": 161,
+     "fixed": true,
+     "change": 0.0
+    },
+    "wrong": {
+     "start": 1.7042,
+     "seen": 208,
+     "fixed": true,
+     "change": 0.0
+    },
+    "clause": {
+     "start": -0.1124,
+     "seen": 545,
+     "fixed": true,
+     "change": 0.0
+    },
+    "two_objects": {
+     "start": -0.1694,
+     "seen": 22,
+     "fixed": false,
+     "change": -0.2041
+    },
+    "is_a": {
+     "start": -0.5636,
+     "seen": 14,
+     "fixed": false,
+     "change": -0.5703
+    },
+    "noun_action": {
+     "start": 0.2368,
+     "seen": 120,
+     "fixed": true,
+     "change": 0.0
+    },
+    "helper_verb": {
+     "start": 0.0527,
+     "seen": 22,
+     "fixed": false,
+     "change": -0.3241
+    },
+    "name_inside": {
+     "start": -0.985,
+     "seen": 57,
+     "fixed": false,
+     "change": -0.5396
+    },
+    "place_of_action": {
+     "start": -0.2338,
+     "seen": 4,
+     "fixed": false,
+     "change": -0.37
+    },
+    "carried_out": {
+     "start": 0.3006,
+     "seen": 88,
+     "fixed": true,
+     "change": 0.0
+    },
+    "name_before": {
+     "start": 0.4394,
+     "seen": 33,
+     "fixed": false,
+     "change": -0.5882
+    },
+    "received": {
+     "start": 0.2662,
+     "seen": 17,
+     "fixed": false,
+     "change": -0.2222
+    },
+    "its_own": {
+     "start": 0.3282,
+     "seen": 5,
+     "fixed": false,
+     "change": 0.0766
+    },
+    "unit_of": {
+     "start": 0.2281,
+     "seen": 9,
+     "fixed": false,
+     "change": 0.3778
+    },
+    "many": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -0.9924
+    },
+    "other": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -1.3813
+    }
+   },
+   "slopes": {
+    "right": 0.631,
+    "likely": 0.4456,
+    "open": 0.2549,
+    "doubt": 0.2987
+   },
+   "weights": [
+    1.8525,
+    -0.071,
+    0.1877,
+    0.794,
+    -1.1065,
+    1.2671,
+    -0.5297
+   ]
+  }
+ },
+ "foresee": {
+  "bare": {
+   "kind": "bare",
+   "slopes": {
+    "right": 0.5926,
+    "likely": 0.4205,
+    "open": 0.2486,
+    "doubt": 0.2598
+   },
+   "model": false,
+   "weights": [
+    -4.0366,
+    1.7472
+   ]
+  },
+  "model and bare": {
+   "kind": "bare",
+   "slopes": {
+    "right": 0.5926,
+    "likely": 0.4205,
+    "open": 0.2486,
+    "doubt": 0.2598
+   },
+   "model": true,
+   "weights": [
+    -6.5175,
+    0.9317,
+    1.5012,
+    -0.2042
+   ]
+  },
+  "fuller": {
+   "kind": "fuller",
+   "slopes": {
+    "right": 0.631,
+    "likely": 0.4456,
+    "open": 0.2549,
+    "doubt": 0.2987
+   },
+   "model": false,
+   "weights": [
+    -4.0561,
+    1.8795
+   ]
+  },
+  "model and fuller": {
+   "kind": "fuller",
+   "slopes": {
+    "right": 0.631,
+    "likely": 0.4456,
+    "open": 0.2549,
+    "doubt": 0.2987
+   },
+   "model": true,
+   "weights": [
+    -6.4809,
+    0.9252,
+    1.4824,
+    -0.2007
+   ]
+  }
+ }
+}
