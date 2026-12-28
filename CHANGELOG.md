@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **`catch/3` and `call/N` work under `findall/3` on the Elixir WAM target.**
+  `findall(X, call(p(X)), L)` and `findall(X, catch(p(X), _, true), L)` had no
+  answer when the clauses of `p/1` run in parallel, and
+  `findall(X, (p(X), catch(q(X), _, true)), L)` ended with an Elixir error. The
+  goal of a `call/N` or `catch/3` lost the way back to the `findall/3`. Outside
+  `findall/3` a goal that failed lost the alternatives before it, and after a
+  builtin goal, as in `catch(X > 1, _, true)`, the rest of the clause did not
+  run. A `catch/3` that has ended no longer takes an exception of what comes
+  after it, and an exception keeps the answers that a `findall/3` around the
+  `catch/3` has. `call(!)` no longer cuts the clause that it is in.
 - **Side effects under `findall/3` keep their order on the Elixir WAM
   target.** With `findall(X, (p(X), write(X)), L)`, or a `write/1` in a
   predicate that a clause of `p/1` calls, the text came out in the order in

@@ -328,6 +328,30 @@ Elixir mirror:
 Same dispatch shape; clauses go in the existing `step/2`
 dispatch.
 
+### 4.4 Lowered code: the goal is a tail call
+
+Sections 4.1 to 4.3 are about the interpreter. A lowered predicate does not
+return to its caller. It ends in a tail call of the function in `state.cp`, so
+what comes back from it is the end of the whole query or of a parallel branch,
+and `throw({:fail, state})` carries the choice points that are left and what an
+aggregate has collected. Wrapping the goal of `call/N` or `catch/3` in a `try`
+and looking at its result loses both, and it also runs what comes after the
+`catch/3` inside the `try`.
+
+- `run_builtin_goal/2` runs `call/N`, `catch/3`, `^/2` and the aggregates as
+  tail calls, and goes on with `state.cp` after any other builtin.
+- The catch frame is on the env stack, `state.stack`. The goal goes on with
+  `catch_exit/1`, which takes the frame off. Choice points save the stack, so
+  the frame is back when the goal is entered again for its next answer.
+- `raise_ball/2` looks for the innermost frame on the stack that takes the
+  ball, undoes the trail and drops the choice points down to that frame, and
+  runs the recovery as a tail call. Without such a frame the ball is thrown to
+  `run(args)`, which prints it and fails.
+- A parallel branch has frames that belong to the parent. It throws the ball
+  out, with the answers that it has so far and the innermost of those frames
+  that is still running there. `merge_into_aggregate/2` adds the answers of the
+  clauses before it, and raises the ball again in the parent from that frame.
+
 ## 5. Test strategy
 
 Three layers per PR.

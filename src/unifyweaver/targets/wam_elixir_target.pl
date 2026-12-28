@@ -791,7 +791,17 @@ compile_utility_helpers_to_elixir(Code) :-
   :fail — matches the run/1 contract.
   """
   def next_solution(state) do
-    case backtrack(state) do
+    result =
+      try do
+        backtrack(state)
+      catch
+        # No catch/3 for it: the query ends, as in run(args).
+        {:wam_throw, term, _heap, _heap_len} ->
+          IO.puts(:stderr, "Uncaught Prolog throw: #{inspect(term)}")
+          :fail
+      end
+
+    case result do
       {:ok, s} -> {:ok, materialise_args(s)}
       other -> other
     end
@@ -1546,9 +1556,12 @@ compile_utility_helpers_to_elixir(Code) :-
         # Note: Ground atoms as goals (e.g. \\+ true) always fail negation check 
         # in this implementation as they are not runnable without arity.
         goal_val = deref_var(state, get_reg(state, 1))
-        # Isolated state for negation check
+        # Isolated state for negation check. In lowered code the goal goes on
+        # with state.cp when it succeeds, which here is the end of the check.
         temp_state = %{state | choice_points: [], stack: []}
-        
+        temp_state =
+          if lowered?(state), do: %{temp_state | cp: &terminal_cp/1}, else: temp_state
+
         # Determine if goal succeeds or fails
         res = case goal_val do
           {:ref, addr} ->
@@ -1566,7 +1579,13 @@ compile_utility_helpers_to_elixir(Code) :-
                   end
                 catch
                   :fail -> :fail
+                  {:fail, _} -> :fail
+                  {:return, :fail} -> :fail
                   {:return, _} -> :success
+                  # The check has no catch frame of the caller: look for one
+                  # there.
+                  {:wam_throw, ball, heap, heap_len} when state.code == {} ->
+                    raise_ball(adopt_ball(state, heap, heap_len), ball)
                   # Let other exceptions propagate for easier debugging
                 end
               _ -> :fail
@@ -1807,10 +1826,9 @@ compile_utility_helpers_to_elixir(Code) :-
         new_pc = if is_integer(state.pc), do: state.pc + 1, else: state.pc
         %{cut_to_clause(state) | pc: new_pc}
       {"call/" <> _, n} ->
-        # call/N meta-call. Lowered-mode dispatch arrives here via
-        # WamDispatcher.call("call/N", state) -> execute_builtin/3
-        # falling through. Interpreter mode also reaches the same
-        # helper from the :call / :execute step arms (see
+        # call/N meta-call, in the interpreter: lowered code has
+        # run_builtin_goal/2 for this and for catch/3 and ^/2 below.
+        # The :call / :execute step arms go to the same helper (see
         # wam_elixir_case(call, ...) and wam_elixir_case(execute, ...)).
         # See WAM_ELIXIR_GAPS_SPECIFICATION.md PR #1.
         dispatch_call_meta(state, n, state.cp)
@@ -1951,7 +1969,9 @@ compile_utility_helpers_to_elixir(Code) :-
     # Load Goal into A1 and dispatch as 1-arity meta-call with
     # cp = collector so Goal proceeds into collection.
     state = %{state | regs: Map.put(state.regs, 1, goal)}
-    dispatch_call_meta(state, 1, collector)
+    if lowered?(state),
+      do: call_goal(state, 1, collector),
+      else: dispatch_call_meta(state, 1, collector)
   end
 
   # Walk a term collecting unbound variable refs.
@@ -2006,6 +2026,150 @@ compile_utility_helpers_to_elixir(Code) :-
     derefed = deref_var(state, val)
     if derefed != val, do: collect_goal_witnesses(state, derefed, exclude),
     else: {[], exclude}
+  end
+
+  # ---- Goals of call/N, catch/3 and findall/3 in lowered code ------
+  #
+  # A lowered predicate does not return to its caller. It ends in a tail call
+  # of the function in state.cp, so what it returns is the end of the whole
+  # query, or of a branch of a Tier-2 wrapper: {:ok, state} for a solution,
+  # {:branch_exhausted, solutions}, or :fail when no alternative is left. A
+  # failure is a throw of {:fail, state}, to the function of the clause, which
+  # backtracks: that state has the alternatives that are left and what an
+  # aggregate has collected. So a goal is a tail call too, and nothing
+  # here may turn its result or its failure into something else.
+  #
+  # The interpreter does return, with the state after the goal. It has
+  # dispatch_call_meta/3 and execute_catch/1 for that.
+
+  defp lowered?(state), do: state.code == {}
+
+  @doc """
+  Run a builtin as the goal of a call in lowered code, and go on with state.cp.
+  WamDispatcher.call/2 comes here with each name that has no module.
+  """
+  def run_builtin_goal(state, pred) do
+    arity = parse_functor_arity(pred)
+
+    case pred do
+      "call/" <> _ ->
+        call_goal(state, arity, state.cp)
+
+      "catch/3" ->
+        catch_goal(state)
+
+      "^/2" ->
+        goal = deref_var(state, get_reg(state, 2))
+        call_goal(%{state | regs: Map.put(state.regs, 1, goal)}, 1, state.cp)
+
+      # These go on by themselves, once their goal has no more solutions.
+      aggregate when aggregate in ["findall/3", "bagof/3", "setof/3"] ->
+        execute_builtin(state, aggregate, 3)
+
+      # The cut of a called goal is local to it, and this one has nothing
+      # before it.
+      "!/0" ->
+        state.cp.(state)
+
+      _ ->
+        case execute_builtin(state, pred, arity) do
+          :fail -> throw({:fail, state})
+          new_state when is_map(new_state) -> new_state.cp.(new_state)
+        end
+    end
+  end
+
+  # The goal is in A1. Further arguments for it are in A2 and so on.
+  defp call_goal(state, total_arity, cp) do
+    goal = deref_var(state, get_reg(state, 1))
+    extras = for i <- 2..total_arity//1, do: deref_var(state, get_reg(state, i))
+
+    case build_call_target(state, goal, extras) do
+      {:ok, pred_arity, prepared} -> WamDispatcher.call(pred_arity, %{prepared | cp: cp})
+      :fail -> throw({:fail, state})
+    end
+  end
+
+  # catch(Goal, Catcher, Recovery). While Goal runs, it has a frame on the env
+  # stack. Goal goes on with catch_exit/1, which takes the frame off, so an
+  # exception of what comes after the catch/3 does not find it. Choice points
+  # save the stack: when Goal goes on for its next solution, the frame is back.
+  # Its cut_point is what the frame of a clause has: a cut in Goal is local.
+  defp catch_goal(state) do
+    frame = %{
+      catch: make_ref(),
+      catcher: deref_var(state, get_reg(state, 2)),
+      recovery: deref_var(state, get_reg(state, 3)),
+      cp: state.cp,
+      cut_point: state.choice_points,
+      trail_len: state.trail_len,
+      regs: state.regs,
+      y_regs: state.y_regs
+    }
+
+    call_goal(%{state | stack: [frame | state.stack]}, 1, &catch_exit/1)
+  end
+
+  defp catch_exit(%{stack: [%{catch: _, cp: cp} | rest]} = state),
+    do: cp.(%{state | stack: rest, cp: cp})
+
+  # Give the ball, a copy on the heap of `state`, to the innermost catch/3 that
+  # is running and takes it. This is called in the middle of a clause too, from
+  # a builtin, so the result of the recovery is thrown, past the rest of that
+  # clause, to the nearest function that takes one.
+  #
+  # Where no catch/3 takes the ball, it is thrown itself, to run(args). A
+  # branch of a Tier-2 wrapper does that also for each catch/3 that was running
+  # when the branches started, and says which one is the innermost that is still
+  # running there. The parent goes on from that one: what the clauses before
+  # this one have found stays, and what the later ones have found does not
+  # count.
+  defp raise_ball(state, ball) do
+    running = Enum.drop_while(state.stack, &(not match?(%{catch: _}, &1)))
+    sentinel = Enum.find(state.choice_points, &is_map_key(&1, :branch_catches))
+    of_parent = if sentinel, do: sentinel.branch_catches, else: []
+
+    case running do
+      [%{catch: id} = frame | rest] ->
+        if id in of_parent,
+          do: throw_ball(state, ball, sentinel, id),
+          else: raise_ball_at(state, ball, frame, rest)
+
+      [] ->
+        throw_ball(state, ball, sentinel, :none)
+    end
+  end
+
+  defp throw_ball(state, ball, nil, _id),
+    do: throw({:wam_throw, ball, state.heap, state.heap_len})
+  defp throw_ball(state, ball, %{agg_accum: accum}, id),
+    do: throw({:branch_throw, Enum.reverse(accum), id, ball, state.heap, state.heap_len})
+
+  defp raise_ball_at(state, ball, frame, rest) do
+    state = unwind_trail(state, frame.trail_len)
+    newer = length(state.choice_points) - length(frame.cut_point)
+
+    state = %{state |
+      choice_points: Enum.drop(state.choice_points, newer),
+      regs: frame.regs,
+      y_regs: frame.y_regs,
+      stack: rest
+    }
+
+    case unify(state, frame.catcher, ball) do
+      {:ok, bound} ->
+        bound = %{bound | regs: Map.put(bound.regs, 1, frame.recovery)}
+        throw({:return, call_goal(bound, 1, frame.cp)})
+
+      :fail ->
+        raise_ball(state, ball)
+    end
+  end
+
+  # The heap of the process or the check that threw a ball starts with the one
+  # of `state`. Take over the cells after that, where the ball is.
+  defp adopt_ball(state, heap, heap_len) do
+    %{state | heap: Map.merge(heap, state.heap), heap_len: max(state.heap_len, heap_len)}
   end
 
   defp dispatch_call_meta(state, total_arity, after_pc) do
@@ -2107,6 +2271,7 @@ compile_utility_helpers_to_elixir(Code) :-
   end
 
   # ---- catch/3 + throw/1 (PR #2) -----------------------------------
+  # In the interpreter. Lowered code has catch_goal/1 and raise_ball/2.
   #
   # Mirrors the C++ catch/throw infrastructure (commit 151c0178). The
   # WAM compiler emits catch/3 and throw/1 as ordinary control
@@ -2223,6 +2388,7 @@ compile_utility_helpers_to_elixir(Code) :-
     # catch could not reach the thrown terms heap cells.
     raw = deref_var(state, get_reg(state, 1))
     {state2, thrown_copy, _vmap} = deep_copy_with_fresh_vars(state, raw, %{})
+    if lowered?(state), do: raise_ball(state2, thrown_copy)
 
     if state.catcher_frames == [] do
       # No catcher exists anywhere on the BEAM call stack. ISO
@@ -2816,17 +2982,33 @@ compile_aggregate_helpers_to_elixir(Code) :-
   Nothing else is the end of a branch. A list without the solutions of one
   branch would look like an answer, so there is no time limit, and whatever
   else a branch gives, throws or raises comes out here. A Prolog exception
-  reaches the catch/3 around the aggregate that way. With several, it is the
-  one of the first clause.
+  is raised once more in the parent, by merge_into_aggregate/2, which gets
+  {:threw, solutions, catch_id, ball, heap, heap_len} for it. With several, it
+  is the one of the first clause, and `solutions` are those that come before it.
   """
   def run_branches(branches, branch_state) do
+    [sentinel | rest] = branch_state.choice_points
+    running = for %{catch: id} <- branch_state.stack, do: id
+    sentinel = Map.put(sentinel, :branch_catches, running)
+    branch_state = %{branch_state | choice_points: [sentinel | rest]}
+
     branches
     |> Task.async_stream(&run_branch(&1, branch_state),
          ordered: true, timeout: :infinity, max_concurrency: System.schedulers_online())
-    |> Enum.flat_map(fn
-      {:ok, {:solutions, solutions}} -> solutions
-      {:ok, {kind, reason, trace}} -> :erlang.raise(kind, reason, trace)
+    |> Enum.reduce_while([], fn
+      {:ok, {:solutions, solutions}}, before -> {:cont, [solutions | before]}
+      {:ok, ended}, before -> {:halt, {ended, before}}
     end)
+    |> case do
+      {{:throw, {:branch_throw, solutions, id, ball, heap, heap_len}, _trace}, before} ->
+        {:threw, Enum.concat(Enum.reverse([solutions | before])), id, ball, heap, heap_len}
+
+      {{kind, reason, trace}, _before} ->
+        :erlang.raise(kind, reason, trace)
+
+      all ->
+        Enum.concat(Enum.reverse(all))
+    end
   end
 
   # In the branch\'s own process, where an uncaught throw would end the parent.
@@ -2859,7 +3041,21 @@ compile_aggregate_helpers_to_elixir(Code) :-
 
   If no aggregate frame is present (caller misuse — Tier-2 gate should
   have prevented this), the state is returned unchanged.
+
+  If a branch has thrown a Prolog exception, this does not return: the
+  exception goes on in the parent, from the end of the solutions before it. A
+  catch/3 that had ended in the branch is still running in the parent, and must
+  not get it.
   """
+  def merge_into_aggregate(state, {:threw, solutions, id, ball, heap, heap_len}) do
+    running = Enum.drop_while(state.stack, &(not match?(%{catch: ^id}, &1)))
+
+    %{state | stack: running}
+    |> merge_into_aggregate(solutions)
+    |> adopt_ball(heap, heap_len)
+    |> raise_ball(ball)
+  end
+
   def merge_into_aggregate(state, branch_results) when is_list(branch_results) do
     {updated_cps, _merged} =
       Enum.map_reduce(state.choice_points, false, fn cp, merged ->
@@ -7007,7 +7203,10 @@ generate_elixir_dispatcher(Predicates, Options, Code) :-
 ~w
   # Fallback: meta-calls (e.g. \\+ Goal) may target builtins whose
   # module the compiler didn\'t register. Try the builtin table before
-  # declaring the predicate undefined.
+  # declaring the predicate undefined. Lowered code goes on with state.cp
+  # after the builtin, the interpreter with the state that comes back.
+  def call(pred, %{code: {}} = state), do: WamRuntime.run_builtin_goal(state, pred)
+
   def call(pred, state) do
     arity = WamRuntime.parse_functor_arity(pred)
     case WamRuntime.execute_builtin(state, pred, arity) do
