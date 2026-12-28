@@ -593,6 +593,14 @@ function proceed_to_cp(state) {
     }
     return;
   }
+  // T5/T6 alt run: RetryMeElse restores the choice-point snapshot, which
+  // puts the Call return PC back into state.cp. Halt here instead of
+  // resuming the caller inside the nested run.
+  if (state.lowered_alt_return === true &&
+      (state.cp === 0 || state.cp === state.lowered_alt_cp)) {
+    state.halt = true;
+    return;
+  }
   if (state.cp === 0) state.halt = true;
   else { state.pc = state.cp; state.cp = 0; }
 }
@@ -726,6 +734,11 @@ function lowered_fn_at_pc(program, pc) {
 }
 
 function run_lowered_body(program, state, fn) {
+  // A lowered callee replaces the interpreter entry, including the
+  // SwitchOnConstant that would normally consume indexed_entry. Leaving
+  // the caller's flag set made RetryMeElse/TrustMe in a T5 alt treat the
+  // indexed jump as the callee's own (findall inside faf_ok/1).
+  state.indexed_entry = false;
   const savedPc = state.pc;
   const mode = state.mode;
   const build_stack = state.build_stack.slice();
@@ -5369,6 +5382,47 @@ Runtime.run = function (program, state) {
     if (r === "fail") return false;
   }
   return true;
+};
+
+// T5/T6 unbound-A1 fallback after clause 1 fails: the remaining clauses
+// run on the interpreter. invoke_lowered_call sets state.cp to the Call
+// return PC, so an unbounded Runtime.run lets the alt clause's Proceed
+// resume the caller inside this nested run. A failing alt then backtracks
+// into the caller's choice points (findall/3's aggregate CP included).
+// Halt at the alt Proceed, refuse to pop caller choice points, patch
+// leftover retry snapshots that captured cp=0, and restore the call
+// frame the alt Proceed popped so the Caller's matching pop stays
+// balanced (a cut after `p(N, x)` otherwise lost N).
+Runtime.run_lowered_alt = function (program, state) {
+  const savedCp = state.cp;
+  const prevBarrier = state.cp_barrier;
+  const floor = state.cps.length;
+  const savedYSave = (state.y_save || []).slice();
+  const savedCutStack = (state.cut_stack || []).slice();
+  const savedCutBarrier = state.cut_barrier;
+  state.cp = 0;
+  state.cp_barrier = floor;
+  state.indexed_entry = false;
+  state.lowered_alt_return = true;
+  state.lowered_alt_cp = savedCp;
+  state.halt = false;
+  state.program = program;
+  const ok = Runtime.run(program, state) === true;
+  state.halt = false;
+  delete state.lowered_alt_return;
+  delete state.lowered_alt_cp;
+  for (let i = floor; i < state.cps.length; i++) {
+    const cp = state.cps[i];
+    if (cp && cp.cp === 0) cp.cp = savedCp;
+  }
+  state.y_save = savedYSave;
+  state.cut_stack = savedCutStack;
+  if (savedCutBarrier === undefined) delete state.cut_barrier;
+  else state.cut_barrier = savedCutBarrier;
+  if (prevBarrier === undefined) delete state.cp_barrier;
+  else state.cp_barrier = prevBarrier;
+  state.cp = savedCp;
+  return ok;
 };
 
 // Call of an interpreted predicate from a lowered body: same cps stack,

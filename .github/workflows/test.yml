@@ -120,6 +120,7 @@ jobs:
           swipl -g run_tests -t halt tests/test_wam_javascript_static_arith.pl
           swipl -g run_tests -t halt tests/test_wam_javascript_bagof_order.pl
           swipl -g run_tests -t halt tests/test_wam_javascript_call_redo.pl
+          swipl -g run_tests -t halt tests/test_wam_javascript_mixed_boundary.pl
 
       - name: Run PTX body-shape classifier tests
         run: |
