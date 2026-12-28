@@ -742,21 +742,35 @@ ct_xfail(elixir, head_answers, wrong([dbl_twice])).
 ct_skip(wat, head_collect).
 ct_xfail(scala, head_collect, build_error(unsupported_instruction(switch_on_structure))).
 ct_xfail(javascript, head_collect, wrong([thr])).
-ct_xfail(go, head_collect, wrong([pair_sum])).
-ct_xfail(c, head_collect, wrong([pair_count, pair_set, pair_sum, thr])).
-ct_xfail(r, head_collect, wrong([three, thr])).
-ct_xfail(r_functions, head_collect, wrong([three, thr])).
-ct_xfail(elixir, head_collect, wrong([three])).
-% catch_goal (measured 2026-12-27, every query). redo: catch/3 gives the first
-% answer of its goal only. two_then_*: where the goal has another answer, the query
-% ends with success. The others: no clauses found for the goal. elixir, python: a
-% failure in the goal of catch/3 ends the program (a skip). wat: no catch/3.
-ct_xfail(Target, catch_goal, wrong([redo])) :-
+ct_xfail(go, head_collect, wrong([pair_sum, nested])).
+ct_xfail(c, head_collect, wrong([pair_count, pair_set, pair_sum, thr, set_new, twin])).
+ct_xfail(r, head_collect, wrong([three, thr, twin, nested])).
+ct_xfail(r_functions, head_collect, wrong([three, thr, twin, nested])).
+ct_xfail(elixir, head_collect, wrong([three, twin, nested])).
+ct_xfail(Target, head_collect, wrong([twin, nested])) :-
+    member(Target, [fsharp, fsharp_functions]).
+% head_lists (measured 2026-12-28, every query). next: member/2 gives its first
+% answer only. open, not_open: a list with an open tail counts as ended. elixir:
+% member/2 does not find a term in a list of terms. wat: the head as above.
+ct_xfail(haskell, head_lists, wrong([next])).
+ct_xfail(Target, head_lists, wrong([open, not_open])) :-
+    member(Target, [python, javascript, rust, fsharp, fsharp_functions, r, r_functions, scala]).
+ct_xfail(c, head_lists, wrong([open])).
+ct_xfail(elixir, head_lists, wrong([term, not_term, next, open, not_open])).
+ct_xfail(wat, head_lists, wrong([first, second, not_first, not_second, term, not_term, made, not_made,
+    open, not_open, next])).
+% catch_goal (measured 2026-12-27, every query). redo, every, go_on: catch/3 gives
+% the first answer of its goal only, and only_first and go_on_none say so: they ask
+% for the shorter list. two_then_*: where the goal has another answer, the query
+% ends with success, whatever it asks (cpp, r). The others: no clauses found for
+% the goal. elixir, python: a failure in the goal of catch/3 ends the program (a
+% skip). wat: no catch/3.
+ct_xfail(Target, catch_goal, wrong([redo, every, only_first, go_on, go_on_none])) :-
     member(Target, [haskell, go, rust]).
-ct_xfail(Target, catch_goal, wrong([some, caught, next, first, redo])) :-
+ct_xfail(Target, catch_goal, wrong([some, caught, next, first, redo, every, go_on, go_on_none])) :-
     member(Target, [scala, javascript, c]).
-ct_xfail(cpp, catch_goal, wrong([two_then_fail, two_then_none])).
-ct_xfail(Target, catch_goal, wrong([caught, two_then_fail, two_then_none])) :-
+ct_xfail(cpp, catch_goal, wrong([two_then_fail, two_then_none, only_first, go_on_none])).
+ct_xfail(Target, catch_goal, wrong([caught, two_then_fail, two_then_none, only_first, go_on_none])) :-
     member(Target, [r, r_functions]).
 ct_skip(python, catch_goal).
 ct_skip(elixir, catch_goal).

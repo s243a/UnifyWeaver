@@ -1508,10 +1508,13 @@ finalizeAggregate s = closeAggregate s >>= either backtrack Just
 closeAggregate :: WamState -> Maybe (Either WamState WamState)
 closeAggregate s = go (wsCPsLen s) (wsCPs s)
   where
+    -- Two answers share no variable. The last answer comes first here and gets
+    -- the oldest variables, as in SWI-Prolog: that is the order of a set.
+    (answers, counter) = copyAnswers (wsVarCounter s) (wsAggAccum s)
     go _ [] = Nothing
     go n (cp : rest) = case cpAggFrame cp of
       Just (AggFrame typ _valReg resReg returnPC outerAccum _ names) ->
-        case applyAggregation names typ (reverse (wsAggAccum s)) of
+        case applyAggregation names typ (reverse answers) of
        Nothing -> Just (Left s { wsCPs = rest, wsCPsLen = n - 1, wsAggAccum = outerAccum })
        Just result ->
         let -- Restore the CP snapshot state so we can read Y-registers
@@ -1543,6 +1546,7 @@ closeAggregate s = go (wsCPsLen s) (wsCPs s)
                   , wsCPs = rest
                   , wsCPsLen = n - 1
                   , wsAggAccum = outerAccum
+                  , wsVarCounter = counter
                   }
       Nothing -> go (n - 1) rest  -- skip non-aggregate CPs
     putRegStack rid val [] = []
@@ -1857,19 +1861,17 @@ forkParBranches !ctx !s _strategy !elsePC =
       -- finalizing. finalizeAggregate''s applyAggregation folds
       -- these per the aggregate''s afType (which matches the
       -- strategy — sum folds as sum, count counts, etc.).
-      -- Every branch numbers its new variables from the same start.
-      (values, counter) = copyAnswers (wsVarCounter s) allValues
-      combined = s { wsAggAccum = values ++ wsAggAccum s, wsVarCounter = counter }
+      -- Two branches may use one number for different variables:
+      -- closeAggregate gives every answer variables of its own.
+      combined = s { wsAggAccum = allValues ++ wsAggAccum s }
   in finalizeAggregate combined
 
--- | Add the answer in a register to the aggregate: a copy with variables of
--- its own. The bindings inside it are gone after the backtrack, and two
--- answers share no variable.
+-- | Add the answer in a register to the aggregate, with the bindings inside
+-- it: they are gone after the backtrack.
 collectAnswer :: Int -> WamState -> WamState
 collectAnswer valReg s =
   let val = derefDeep (wsBindings s) (fromMaybe (Integer 0) (getReg valReg s))
-      (copy, counter, _) = copyTermWalk (wsVarCounter s) IM.empty val
-  in s { wsAggAccum = copy : wsAggAccum s, wsVarCounter = counter }
+  in s { wsAggAccum = val : wsAggAccum s }
 
 -- | Copy answers, each with variables of its own.
 copyAnswers :: Int -> [Value] -> ([Value], Int)
@@ -2187,6 +2189,25 @@ properList bindings = go IS.empty
     go seen (Unbound vid) | not (IS.member vid seen) =
       IM.lookup vid bindings >>= go (IS.insert vid seen)
     go _ _ = Nothing
+
+-- | The first answer of member(x, l), for a list that is a VList or cons
+-- cells. An open tail becomes a list that starts with x; a tail that is the
+-- list itself adds no item.
+firstMember :: Value -> Value -> WamState -> Maybe WamState
+firstMember x list s = go IS.empty list
+  where
+    go _ (VList items) = msum [unifyTerms x item s | item <- items]
+    go seen (Str f [h, t]) | f == atomDot = unifyTerms x h s `mplus` go seen t
+    go seen (Unbound vid) | not (IS.member vid seen) =
+      case IM.lookup vid (wsBindings s) of
+        Just v -> go (IS.insert vid seen) v
+        Nothing ->
+          let c = wsVarCounter s
+          in Just (bindUnbound vid (Str atomDot [x, Unbound c]) (s { wsVarCounter = c + 1 }))
+    go _ _ = Nothing
+
+hasMember :: Value -> Value -> WamState -> Bool
+hasMember x list s = isJust (firstMember x list s)
 
 -- | A proper list as a VList of its items, any other value dereferenced.
 listSpelling :: IM.IntMap Value -> Value -> Value
@@ -2791,12 +2812,7 @@ step !ctx s (BuiltinCall "\\\\+/1" _) =
     Just (Str fnId [needle, haystack])
       | lookupAtom tbl fnId == "member"
       , not (Map.member "member/2" (wcLabels ctx)) ->
-      let n = derefVar (wsBindings s) needle
-          h = derefVar (wsBindings s) haystack
-          found = case h of
-            VList items -> any (\\item -> derefVar (wsBindings s) item == n) items
-            _ -> False
-      in if found then Nothing else Just (s { wsPC = wsPC s + 1 })
+      if hasMember needle haystack s then Nothing else Just (s { wsPC = wsPC s + 1 })
     -- Fast path: \\+ true always fails, \\+ fail always succeeds
     Just (Atom aid) | aid == atomTrue -> Nothing
     Just (Atom aid) | aid == atomFail -> Just (s { wsPC = wsPC s + 1 })
@@ -3084,13 +3100,12 @@ step !ctx s (BuiltinCall "succ_iso/2" _) =
          Just w | not bUnbound -> checkType w `seq` succIsoBody a b bindReg s
          _ -> succIsoBody a b bindReg s
 
--- member/2 builtin: A1=Elem, A2=List. Creates choice points for backtracking.
-step !ctx s (BuiltinCall "member/2" _) =
-  let elem_ = derefVar (wsBindings s) $ fromMaybe (Unbound (-1)) (IM.lookup 1 (wsRegs s))
-      list_ = derefVar (wsBindings s) $ fromMaybe (VList []) (IM.lookup 2 (wsRegs s))
-  in case list_ of
-    VList (x:_) -> unifyVal elem_ x s
-    _ -> Nothing
+-- member/2 builtin: A1=Elem, A2=List. Gives the first answer only.
+step !ctx s (BuiltinCall "member/2" _) = do
+  x <- IM.lookup 1 (wsRegs s)
+  list_ <- IM.lookup 2 (wsRegs s)
+  s1 <- firstMember x list_ s
+  Just (s1 { wsPC = wsPC s + 1 })
 
 -- begin_aggregate: push aggregate frame CP, initialize accumulator, continue to goal body
 step !ctx s (BeginAggregate typ valReg resReg) =
@@ -3230,14 +3245,8 @@ step !_ctx _ (Arg _ _ _) = Nothing
 -- walking L inline. Emitted by the WAM compiler when binding-state
 -- analysis proves both X and L are bound at the goal site.
 step !_ctx s (NotMemberList xReg lReg) =
-  let mX = derefVar (wsBindings s) <$> IM.lookup xReg (wsRegs s)
-      mL = derefVar (wsBindings s) <$> IM.lookup lReg (wsRegs s)
-  in case (mX, mL) of
-    (Just x, Just l) ->
-      let found = case l of
-            VList items -> any (\\item -> derefVar (wsBindings s) item == x) items
-            _ -> False
-      in if found then Nothing else Just (s { wsPC = wsPC s + 1 })
+  case (IM.lookup xReg (wsRegs s), IM.lookup lReg (wsRegs s)) of
+    (Just x, Just l) | not (hasMember x l s) -> Just (s { wsPC = wsPC s + 1 })
     _ -> Nothing
 
 -- Specialized \\+ member(X, [a, b, c]) for compile-time-ground lists.
@@ -3900,12 +3909,9 @@ stepST _ _ _ (Arg _ _ _) = return Nothing
 stepST _ regs !pw (NotMemberList xReg lReg) = do
   vX <- readArray regs xReg
   vL <- readArray regs lReg
-  let !x = derefVar (pwBindings pw) vX
-      !l = derefVar (pwBindings pw) vL
-      found = case l of
-        VList items -> any (\\item -> derefVar (pwBindings pw) item == x) items
-        _ -> False
-  if found then return Nothing else return $ Just pw { pwPC = pwPC pw + 1 }
+  -- hasMember reads the bindings only.
+  if hasMember vX vL (pureToWamState pw IM.empty)
+    then return Nothing else return $ Just pw { pwPC = pwPC pw + 1 }
 
 -- NotMemberConstAtoms: specialized \\+ member(X, [a,b,c])
 stepST _ regs !pw (NotMemberConstAtoms xReg atomIds) = do
@@ -5595,7 +5601,7 @@ import Control.Monad.ST.Strict (ST, runST)
 import qualified Data.Array.ST as STA
 import Data.Array.MArray (readArray, writeArray, freeze, newArray)
 import Data.STRef.Strict (newSTRef, readSTRef, writeSTRef, modifySTRef'')
-import Control.Monad (forM_)
+import Control.Monad (forM_, mplus, msum)
 import qualified Data.Array as A
 ~w
 import WamTypes
