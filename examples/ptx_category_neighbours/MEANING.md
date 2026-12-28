@@ -2,7 +2,7 @@
 
 The rules, the test and its order are in
 [CATEGORY_PARENT_MEANING_DESIGN.md](../../docs/proposals/CATEGORY_PARENT_MEANING_DESIGN.md).
-This page says what is built and what the one run showed. **No pick or cut has been judged,
+This page says what is built and what the two runs showed. **No pick or cut has been judged,
 so nothing here says that a parent got better.** It is opt-in: [DESCENDANTS.md](DESCENDANTS.md) and its
 predicates are as they were, and so is the compiler.
 
@@ -11,7 +11,7 @@ predicates are as they were, and so is the compiler.
 | [`encode_titles.py`](encode_titles.py) | a vector for each category title |
 | [`meaning.py`](meaning.py) | topics, entropy, direction, the links to cut and the cost of each parent |
 | [`meaning_run.py`](meaning_run.py) | the steps that need no judge: `gate`, `changes`, `check` |
-| [`full_graph_loops.py`](full_graph_loops.py) | step 5 of the design: how many cycles the full English graph has that could be tested. Links and titles only; not run yet |
+| [`full_graph_loops.py`](full_graph_loops.py) | step 5 of the design: how many cycles the full English graph has that could be tested. Links and titles only |
 
 **Cuts.** The number stays the smallest possible. `Meaning.cut` chooses among the smallest
 sets of `cycle_cuts.py`; without weights it returns the baseline's own.
@@ -77,6 +77,55 @@ SHA-256 `a648013224806a6ba1899850b770e4e948255758c07df3c3a96a21736707b98e`) are 
 The three commands took 1 minute 38 seconds and each ended with exit code 0. K = 32 and K = 128,
 which the design lists for development, were not run and are left out: they can't rescue this gate.
 The gate also ran before steps 1 and 2 of the design's order, which need a judge.
+
+## How many cycles the full English graph has
+
+One run of `full_graph_loops.py` at `54d1ed92f`, on 28 December 2026: 48 seconds on the CPU,
+1,398 MB at most, exit code 0. It answers step 5 of the design as far as links alone can.
+
+| | |
+|---|---:|
+| categories, links between them | 2,624,238 and 9,914,840 |
+| groups with a cycle | 328 |
+| categories in them | 2,908 (0.11%) |
+| the largest groups | 1,622, 95, 66, 34 |
+| groups that share no category with a slice already looked at | 272 |
+| .. with only one smallest cut, so no choice | 24 |
+| .. **usable: with a choice** | **248** |
+| of the usable, just two categories | 132 |
+| .. where descendant counts differ, or tie | 112, or 20 |
+| .. where nothing lies below one side or both | 49 |
+
+No group in the 272 ran into a limit. The 3 that were too large to try all share a category with a slice.
+
+- **Counts against file order (A3 against A2) may be testable, and needs no embeddings.** How many of
+  the 248 groups the two cut differently isn't known yet. Both rules are fixed, so it can be worked
+  out before anything is judged. If too few differ to reach 40 decided groups, the test is not run.
+- **Distance and counts against counts alone (B against A3, test 1b)** can differ in the 116 larger
+  groups at most. In a group of two the distances tie, so both make the same cut. On the two
+  development graphs they differed in 3 of 12 groups.
+- **Entropy against counts inside a pair** can go opposite ways in at most 83 of the 132. That is a
+  generous limit and not a forecast: the side with fewer categories below also needs at least two of
+  them, in different topics. The number isn't known before titles are embedded. With 40 decided pairs an
+  exact two-sided sign test needs 27 wins, and has about 79% power if the true rate is 72%. So it could
+  show a large effect, not a small one. It would be exploratory, and wouldn't reopen the gate above.
+- **Few categories are touched directly.** At most 2,264 have two or more eligible parents inside one
+  group, where tying the group could leave the pick to file order. That is no limit on everything a
+  cut can change: it also changes counts and paths outside the group.
+
+The two ways of counting what lies below (own group's links out, or every group's) reverse 3 of the 132 pairs.
+Leaving out titles that look like housekeeping leaves 220 usable groups, 123 of them pairs.
+
+**What was counted** is one joined snapshot, not all of Wikipedia's categories: those without any link are
+not in it, and 17,404 links whose child page wasn't found were left out when it was built. By file date the
+links are from 2 April 2026 and the pages and titles from 29 May 2026. That will do to compare cuts on this
+graph. A claim about Wikipedia itself needs a graph from one date.
+
+| file | SHA-256 |
+|---|---|
+| the graph, `enwiki_named/category_parent.tsv`, not in the repo | `ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829dd2ee20c778fe0d229fbd6a` |
+| [`results/full_graph_loops.json`](results/full_graph_loops.json), checked again on another machine | `c6baa999868e5592f0e8e6d7ed72efdc589efc2a45bbb3ebfa5800d7a7ac3a6e` |
+| `loops.jsonl`, one line for each usable group, not in the repo | `2eab6e9bbdf7cf1e068a2edae3564e6e43f36407aed496a2589fb5c99c9fc86b` |
 
 ## Running it
 
