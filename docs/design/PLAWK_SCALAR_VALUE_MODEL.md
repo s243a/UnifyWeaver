@@ -132,7 +132,7 @@ mark**. `plawk_unset_tracked_slots/3` enforces this: a name is tracked only when
 each of its assignments is update-shaped (it goes through the one marking emitter,
 `plawk_scalar_update_operation_ir/9`), or is one of the writers that store the mark
 themselves (`plawk_unset_marking_action/2`: the `n = split(...)` and `n = gsub(...)`
-counts, and every `status = getline …` capture status).
+counts, every `status = getline …` capture status, and a `dynrec_bind` destructure).
 
 A name only READ by a plain assignment to another name (`m = n * 2`, `t += n`)
 is not written by it, so the read does not count against n
@@ -145,10 +145,18 @@ runtime check.
 A getline capture status is marked whenever the capture *runs*, including when
 the return is EOF `0` or error `-1`: executed EOF prints `0`, not `""`. An
 unexecuted capture (empty input so the rule never ran, or a skipped branch)
-leaves the mark clear and prints `""`. A name also written by a writer that does
-not mark (today: a dynrec bind) is **not tracked** and keeps printing the type
-zero. So the failure mode of a missed writer is a *known divergence* (`0` where
-awk prints `""`), never a wrongly empty value for an assigned variable.
+leaves the mark clear and prints `""`.
+
+A `dynrec_bind` marks every numeric bind name whenever the destructure *runs*.
+The record-slot array is zero-initialised before the call, and a failed call
+leaves those zeros in place, so success and failure both assign (including an
+assigned `0` / `0.0`). An unexecuted bind (empty input so the rule never ran, a
+skipped `if`, or an unmatched pattern) leaves the mark clear and prints `""`.
+
+A name also written by a writer that does not mark is **not tracked** and keeps
+printing the type zero. So the failure mode of a missed writer is a *known
+divergence* (`0` where awk prints `""`), never a wrongly empty value for an
+assigned variable.
 
 ## 6. Array elements follow the same rule
 
@@ -172,6 +180,9 @@ table's absent position prints `""` through `@wam_assoc_str_print`.
   assignments, copies and reads of possibly-unset values.
 - `tests/test_plawk_getline_status_unset.pl`: getline capture status --
   unexecuted/`""`, executed EOF `0`, success `1`, error `-1`.
+- `tests/test_plawk_dynrec_bind_unset.pl`: dynrec_bind -- skipped/`""`,
+  successful values (including `0`), failed call assigns `0`, multi-slot with an
+  earlier assigned value.
 
 ## 8. Open edges
 
@@ -179,6 +190,7 @@ table's absent position prints `""` through `@wam_assoc_str_print`.
   declined, not lowered. A concatenation is lowered (section 3): its number parts
   go through `@wam_awk_num_text` / `%ld`, and the mark selects `""` for unset
   (`tests/test_plawk_concat_numbers.pl`).
-- Writers that do not store the mark (today: dynrec binds) leave their names
-  untracked (see §5). Getline capture status writers mark and are tracked
-  (`tests/test_plawk_getline_status_unset.pl`).
+- Getline capture status and dynrec binds both mark and are tracked
+  (`tests/test_plawk_getline_status_unset.pl`,
+  `tests/test_plawk_dynrec_bind_unset.pl`). A future writer that does not store
+  the mark leaves its names untracked (see §5).
