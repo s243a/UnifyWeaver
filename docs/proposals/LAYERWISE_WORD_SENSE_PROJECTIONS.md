@@ -574,6 +574,6 @@ This holds for these 16 words, in short made-up sentences of matched length. The
 
 **What is John's to decide**
 
-1. **What comes next, if anything.** The 48 families are spent. The 47 held ones are still unread by any BERT model under test. John raised two ideas: whether higher layers say more about several words together, starting with pairs, and whether the depth where sense stops improving is a good place to freeze. Neither is planned yet; the README has a note on each.
+1. **What comes next, if anything.** The 48 families are spent. The 47 held ones are still unread by any BERT model under test. John raised two ideas: whether higher layers say more about several words together, starting with pairs, and whether the depth where sense stops improving is a good place to freeze. The first now has a [plan](WORD_PAIR_DEPTH_TEST.md), and nothing of it has run. The second isn't planned yet.
 
 **Decided:** δ = 0.05 (John, Dec 25), before the pool's scores existed. 80 families, 5 per word (John, Dec 26), before any test sentence existed, then 48, 3 per word (John, Dec 27), after the reviews and before any BERT run (D7).
