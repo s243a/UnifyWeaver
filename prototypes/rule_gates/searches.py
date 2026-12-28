@@ -22,6 +22,8 @@ sys.path[:0] = [HERE, f'{HERE}/../who_did_what', f'{HERE}/../other_wordings', f'
 import relations  # noqa: E402
 from relations import COMPANY, COUNTRY, GROUP, direct, toward  # noqa: E402
 
+FIRST = relations.PRACTICE, relations.TEST                       # before anyone puts other actions there
+
 NEW = {
     'encircle': direct(r'encircl\w+', COUNTRY, 'encircled'), 'intimidate': direct(r'intimidat\w+', COUNTRY, 'intimidated'),
     'subjugate': direct(r'subjugat\w+|subdu\w+', COUNTRY, 'subjugated'), 'persuade': direct(r'persua\w+', COUNTRY, 'persuaded'),
@@ -56,8 +58,13 @@ WANTED, EACH, SEED, LEAST = 120, 3, 20261230, 3
 
 def others():
     """Actions that were judged before."""
-    import look
-    return set(look.ACTIONS)
+    now = relations.PRACTICE, relations.TEST
+    relations.PRACTICE, relations.TEST = FIRST
+    try:
+        import look
+        return set(look.OLD_ACTIONS) | set(look.NOUN_ACTIONS) | set(look.fresh.NEW)
+    finally:
+        relations.PRACTICE, relations.TEST = now
 
 
 def judged():

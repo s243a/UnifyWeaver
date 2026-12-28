@@ -266,6 +266,16 @@ def test_a_packet_shows_no_score_and_no_reading(tmp_path):
     assert 'Text number 2.' in text and '0.12' not in text and 'p#' not in text
 
 
+def test_the_new_actions_are_not_taken_for_old_ones():
+    pytest.importorskip('spacy')
+    pytest.importorskip('onnxruntime')
+    for need in ('NAMES', 'WNDB'):
+        if need not in os.environ:
+            pytest.skip('needs ' + need)
+    old = searches.others()
+    assert {'invade', 'embargo', 'betray'} <= old and not old & set(searches.NEW) and result.relations.TEST is searches.NEW
+
+
 def test_the_actions_are_new():
     src = ''.join(open(f'{HERE}/../{p}').read() for p in ('who_did_what/relations.py', 'noun_rules/pairs.py', 'other_party/fresh.py'))
     assert not [k for k in searches.NEW if f"'{k}':" in src]
