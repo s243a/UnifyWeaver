@@ -338,6 +338,27 @@ user:fk_throw1(_, 1).
 user:fk_throw1(T, Y) :- user:ca_p(Y), Y > 2, T = yes, throw(second).
 user:fk_throw1(_, 3).
 user:fk_throw1(yes, _) :- throw(fourth).
+% An exception after the call of a predicate that forks. Of two, the first one in
+% the order of the clauses comes out, also when a later branch gets there sooner.
+% Elixir does not fork here. Haskell does (known_wrong_forks/3 has its count), and
+% as often without an exception.
+user:ca_forks(fk_after_slow, 0).
+user:fk_after_slow(0, E) :- catch(fk_after_slow1(_), E, true).
+user:fk_after_slow1(L) :- findall(Y, ( user:fk_even(Y), user:fk_bad(1, Y) ), L).
+user:ca_forks(fk_after_answer, 0).
+user:fk_after_answer(0, E) :- catch(fk_after_answer1(_), E, true).
+user:fk_after_answer1(L) :- findall(Y, ( user:fk_even(Y), user:fk_bad(2, Y) ), L).
+user:ca_forks(fk_after_none, 0).
+user:fk_after_none(0, L) :- findall(Y, ( user:fk_even(Y), user:fk_bad(9, Y) ), L).
+user:fk_even(2).
+user:fk_even(4).
+user:fk_even(6).
+user:fk_bad(1, 2) :- user:fk_count(20000), throw(early).
+user:fk_bad(2, 4) :- user:fk_count(20000), throw(early).
+user:fk_bad(N, 6) :- N < 9, throw(late).
+user:fk_bad(N, Y) :- N > 1, Y < N.
+user:fk_count(0).
+user:fk_count(N) :- N > 0, M is N - 1, user:fk_count(M).
 % Two clauses are too few to fork, also when the second has a label for its body.
 user:ca_forks(fk_two, 0).
 user:fk_two(0, L) :- findall(Y, user:fk_pair(Y), L).
@@ -680,7 +701,8 @@ fork_helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, fk_above1/1, fk_passed1/1, 
               fk_owner1/1, fk_both1/1, fk_both2/1, fk_call1/1, fk_goal/2, fk_extra1/1, fk_name/1,
               fk_catch1/1, fk_exists1/1, fk_caught1/1, fk_third/0, fk_caught2/1,
               fk_second_only/0, fk_slow1/1, fk_down/1, fk_before1/1, fk_index/2,
-              fk_open/2, fk_term/2, fk_same/1, fk_throw1/2, fk_throw2/1, fk_pair/1]).
+              fk_open/2, fk_term/2, fk_same/1, fk_throw1/2, fk_throw2/1, fk_pair/1,
+              fk_after_slow1/1, fk_after_answer1/1, fk_even/1, fk_bad/2, fk_count/1]).
 
 % known_wrong(Target, Name, Answers): what the target gives for a reason of its
 % own. The test fails when that changes, also when it comes right.
@@ -694,7 +716,10 @@ known_wrong_forks(haskell, fk_call, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_extra, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_catch, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_exists, ["0 []", "forks 0"]).
-known_wrong_forks(haskell, fk_throw, ["forks 0"]).
+% haskell: right answers, and a fork before a goal that may throw.
+known_wrong_forks(haskell, fk_after_slow, ["0 early", "forks 1"]).
+known_wrong_forks(haskell, fk_after_answer, ["0 early", "forks 1"]).
+known_wrong_forks(haskell, fk_after_none, ["0 [2,4,6]", "forks 1"]).
 % elixir, both wrappers: this is not wrong. The goal of catch/3 is not run on its
 % own there, so its clauses fork, and no alternative is left.
 known_wrong_forks(Options, fk_caught_left, ["0 [1,2,3]", "forks 1"]) :- is_list(Options).
@@ -782,14 +807,18 @@ haskell_project(Preds, Dir) :-
     driver_file(Dir, 'src/Main.hs', haskell).
 
 % The code runs in both forms: with labels, and with the addresses that a
-% generated program puts in their place at the start. Both must print the same.
+% generated program puts in their place at the start, on one core and on four.
+% All must print the same.
 haskell_run(Names, Dir, Text) :-
     run(cabal, ['build', '-v0'], Dir, _),
-    findall(Form-T, ( member(Form, [addresses, labels]),
-                      run(cabal, ['run', '-v0', 'uw-hs-cut', '--', Form|Names], Dir, T) ),
-            [addresses-Text, labels-Text1]),
-    (   Text == Text1 -> true
-    ;   throw(error(cut_answers_forms_differ(addresses(Text), labels(Text1)), _))
+    findall(Form/Cores-T,
+            ( member(Cores, ['-N1', '-N4']), member(Form, [addresses, labels]),
+              append([run, '-v0', 'uw-hs-cut', --, Form|Names], ['+RTS', Cores], Args),
+              run(cabal, Args, Dir, T) ),
+            Runs),
+    Runs = [_-Text|_],
+    (   forall(member(_-T1, Runs), T1 == Text) -> true
+    ;   throw(error(cut_answers_forms_differ(Runs), _))
     ).
 
 % Make the generated runtime print a line for each fork.

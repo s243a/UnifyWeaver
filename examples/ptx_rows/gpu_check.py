@@ -169,6 +169,10 @@ Checks, each printed as PASS / FAIL:
     handed on, and between two recursions that passes resume; junk in the
     slots with no fact. The device's own state goes from pass to pass, in
     buffers that are poisoned and used again for other rows.
+33. note §10.14: lists written in the program (``WRITTEN_CASES``), the same
+    way: read in the goal, by L = [...] or by a helper, empty beside another,
+    as the row's own list (its stores are of constants, some past its width),
+    as keys, and in the clauses of a recursion that passes resume.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -1527,6 +1531,30 @@ def main() -> int:
             sizes, suspended = chained(op, [rows, rows[::-1][:20], [[1, 4], [2, 2], [4, 4]]])
             assert [s[0] for s in sizes] == [36, 20, 3], sizes
             assert all(len(s) >= 3 for s in sizes) and suspended[(1, 4)] == {1, 2}, (opts, sizes)
+        assert {("ok", False), ("ok", True), ("fail", False), ("incomplete", False),
+                ("check_failed", False)} <= kinds, kinds
+
+    @check("lists written in the program (note §10.14)")
+    def _33():
+        kinds = set()
+        loops = [{"passes": 2}, {"passes": 5, "in_kernel": True}]
+        for pred, rows in T.WRITTEN_CASES.items():
+            want = R.oracle([], pred, T.PAIR_FACTS, rows, program_text=T.WRITTEN)
+            for opts in [{}, {"list_pack": "select", "list_reads": "all"}] + (loops if pred == "level_list/2" else []):
+                export = T.written_lower(pred, opts)
+                op = R.RowPredicateOp(export)
+                got = gpu_results(op, rows, dev)
+                if opts != loops[0]:             # two passes may leave a row to be resumed
+                    for g in got:
+                        g["outputs"] = op.rp.head_values(g["outputs"])
+                    compare(f"{pred} {opts}", got, want)
+                    kinds |= {(g["status"], g["bad"] > 0) for g in got}
+                _s, clean = raw_check(f"{pred} {opts}", op, rows)
+                if T.guarded_loads(op.rp):
+                    op = R.RowPredicateOp(export)
+                    op.rp.host_tables, n = T.poison(op.rp, export, False)
+                    _s, got = raw_check(f"{pred} {opts} poisoned", op, rows)
+                    assert n > 0 and got == clean, (pred, opts)
         assert {("ok", False), ("ok", True), ("fail", False), ("incomplete", False),
                 ("check_failed", False)} <= kinds, kinds
 
