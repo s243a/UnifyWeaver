@@ -357,6 +357,8 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_grammar_register.pl
           # Bounded grammar G1: hand-written answers, brute force, and the indexed form.
           swipl -q -g run_tests -t halt tests/test_bounded_grammar.pl
+          # Sentences inside sentences: hand-written answers, a second parser, cut counts.
+          swipl -q -g "run_tests([nested_answers,nested_brute_force,cut_counts])" -t halt tests/test_nested_grammar.pl
           # Sentence pairs on voice, swapped roles, negation and reference: answers and roles agree.
           swipl -q -g run_tests -t halt tests/test_role_voice_pairs.pl
 
@@ -538,7 +540,7 @@ jobs:
           python3 examples/ptx_rows/gpu_check_group.py --cpu
           # Bounded grammar G3: the compiled chart against parse_sentence/3, and
           # its GPU check on the simulator.
-          python3 -m unittest tests/test_grammar_chart.py -v
+          python3 -m unittest tests/test_grammar_chart.py tests/test_grammar_nested.py -v
           python3 examples/ptx_rows/gpu_check_grammar.py --cpu
           python3 examples/ptx_rows/grammar_cpu_vs_gpu.py --cpu --every 20 --batches 1 1000
           python3 examples/ptx_rows/grammar_rule_report.py --every 20 --cpu --batch 20
