@@ -3236,7 +3236,7 @@
 ["g107", "be047914-c8cd-4ef7-a2ce-319d1ad6fa6e#37", []],
 ["g107", "bea02307-2c59-4769-adaa-a6d1f363e5d3#22", []],
 ["g107", "d9c6678d-26d8-4a30-9452-2ef85f0007f4#8", [["A made during B.", "a", "doubt", "912c06f837923f99"]]],
-["g107", "db9e132b-09c1-4602-a688-de584dfaa851#3", [["A pended negotiations with B.", "a", "right", "a8ce90bd063e3c68"], ["A signed treaties to B.", "b", "right", "8ee2d668edfc22fe"]]],
+["g107", "db9e132b-09c1-4602-a688-de584dfaa851#3", [["A pended negotiations with B.", "a", "right", "a8ce90bd063e3c68"], ["A signed treaties to B.", "b", "right", "8ee2d668edfc22fe"], ["A signed countries to B.", "b", "right", null]]],
 ["g107", "ec3e10e1-9245-4198-8a28-af456274212a#3", [["A signed an agreement with B.", "a", "right", "c1709f8ad158285f"]]],
 ["g107", "ec3e10e1-9245-4198-8a28-af456274212a#4", [["A had B.", "a", "open", "506376d509daf614"], ["A had a partnership with B.", "a", "right", "6a3b1bb4b366cf23"], ["A was a buyer of B.", "a", "doubt", "82dd50887b6585b8"]]],
 ["g108", "041ef1d4-23ef-4be5-bbfa-9f15597b6785#9", [["A required B.", "a", "doubt", "274a585012cd6762"]]],

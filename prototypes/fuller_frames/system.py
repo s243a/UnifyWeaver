@@ -36,6 +36,8 @@ def unread(rows):
 
 
 def signals(made, row, way):
+    if made['kind'] == 'nothing':
+        return [1.]
     kind = {**row, 'related': row[made['kind']]}
     return [1., related.evidence(made['slopes'], kind, way)] + ([row['model'][way], row['model'][OTHER[way]]] if made['model'] else [])
 
@@ -63,7 +65,7 @@ def predictor(rows, kind, slopes, model):
 
 def trained(rows):
     """All that the test uses, from the practice sentences alone."""
-    gates, arms, foresee = gate.learn(rows), {}, {}
+    gates, arms, foresee = gate.learn(rows), {}, {'nothing': predictor(rows, 'nothing', None, False)}
     arms['model'] = {'kind': 'bare', 'gates': None, 'slopes': None, 'weights': related.weigh(rows)}
     arms['gate'] = {'kind': 'bare', 'gates': gates, 'slopes': None, 'weights': related.weigh(rows, gates)}
     for kind in KINDS:

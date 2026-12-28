@@ -61,9 +61,13 @@ def make():
 
 def check():
     """Stops unless the practice rows are what the earlier files and the kept frames give."""
-    rows = read('run/practice.json')
+    rows, older = read('run/practice.json'), {(r['pair'], r['sentence']): r['related'] for r in read(LAST + 'run/practice.json')}
     if rows != with_frames():
         raise SystemExit('not the sentences of the earlier tests with their frames')
+    for r in rows:                                               # the bare frames give exactly what they gave there
+        was = older.get((r['pair'], r['sentence']))
+        if was is not None and {w: v[:2] for w, v in was.items()} != r['bare']:
+            raise SystemExit(f"{r['pair']} {r['sentence']}: not the closeness of ../related_words")
     print(len(rows), 'practice sentences, as in the earlier tests')
 
 

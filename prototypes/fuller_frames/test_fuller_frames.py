@@ -45,6 +45,22 @@ def test_the_closest_frame_counts_and_a_better_level_breaks_a_tie():
     assert got == {'bare': {'by': [4., 'likely']}, 'fuller': {'by': [3., 'likely']}}
 
 
+def test_a_frame_without_own_words_keeps_the_bare_score():
+    assert meaning.closest([['A took B.', 'a', 'right', None]], {'A took B.': [4., -1.]}, {}) == {'bare': {'by': [4., 'right']}, 'fuller': {'by': [4., 'right']}}
+    assert meaning.asked({}, 'seize', frame(None)) == [] and meaning.key(frame(None)) is None
+
+
+def test_no_bare_frame_is_lost():
+    pytest.importorskip('spacy')
+    import fuller
+    old = {k: v for k, v in frame('X took part.').items() if k not in ('full', 'named')}
+    more = {**old, 'frame': 'A signed B.', 'side': 'b'}
+    got = fuller.mended([frame('X took part.')], [old, more])
+    assert [f['full'] for f in got] == ['X took part.', None] and got[1]['frame'] == 'A signed B.'
+    with pytest.raises(ValueError, match='does not find'):
+        fuller.mended([frame('X took part.')], [more])
+
+
 def test_only_the_directions_the_searched_word_leaves_open():
     row = {'pair': 'p', 'sentence': 's', 'by': [['clause'] * 6], 'to': [], 'label': {'by': 'yes', 'to': 'no'}}
     assert system.unread([row]) == [(row, 'to', False)]
@@ -70,7 +86,7 @@ def test_new_actions_share_none_with_the_judged_ones():
 def test_practice_and_gates_belong_together():
     spent.check()
     made = meaning.read(f'{HERE}/run/trained.json')
-    assert set(made['arms']) == {'model', 'gate', 'bare', 'fuller'} and set(made['foresee']) == {'bare', 'model and bare', 'fuller', 'model and fuller'}
+    assert set(made['arms']) == {'model', 'gate', 'bare', 'fuller'} and set(made['foresee']) == {'nothing', 'bare', 'model and bare', 'fuller', 'model and fuller'}
 
 
 def test_practice_is_made_again_from_its_frames(monkeypatch):
@@ -117,7 +133,8 @@ def small(monkeypatch, **files):
     """result.py with files of our own in place of the frozen ones."""
     base = {'pairs.json': [{'id': 'p', 'relation': 'seize'}], 'run/model.json': {'p s': {'by': 1., 'to': 0.}}, 'run/frames.json': [['p', 's', [['A took B.', 'a', 'right', 'k' * 16]]]],
             'run/readings.json': [{'pair': 'p', 'sentence': 's', 'relation': 'seize', 'by': [], 'to': []}], 'run/bare.json': {'seize': {'A took B.': [4., -1.]}},
-            'run/own.json': {'seize': {'k' * 16: [2., -1.]}}}
+            'run/own.json': {'seize': {'k' * 16: [2., -1.]}},
+            'run/old_frames.json': [['p', 's', [{'frame': 'A took B.', 'side': 'a', 'careful': 'right', 'guess': 'right', 'word': 'x', 'grip': 'name', 'exact': False}]]]}
     monkeypatch.setattr(result, 'load', lambda n: {**base, **files}[n])
     return result
 
@@ -129,7 +146,8 @@ def test_rows_join_everything(monkeypatch):
 
 @pytest.mark.parametrize('files, says', [
     ({'run/own.json': {'seize': {}}}, 'closeness is not'), ({'run/bare.json': {'seize': {'A took B.': [4.]}}}, 'no pair of numbers'), ({'run/model.json': {}}, 'not those of the frozen'),
-    ({'run/frames.json': [['p', 's', [['A took B.', 'c', 'right', 'k' * 16]]]]}, 'frame that is none'), ({'run/model.json': {'p s': {'by': 1.}}}, 'no finite score')])
+    ({'run/frames.json': [['p', 's', [['A took B.', 'c', 'right', 'k' * 16]]]]}, 'frame that is none'), ({'run/model.json': {'p s': {'by': 1.}}}, 'no finite score'),
+    ({'run/old_frames.json': [['p', 's', []]]}, 'not the frames that'), ({'run/old_frames.json': []}, 'older frames are not')])
 def test_rows_stop_at_what_does_not_fit(monkeypatch, files, says):
     small(monkeypatch, **files)
     with pytest.raises(SystemExit, match=says):
@@ -140,6 +158,17 @@ def test_the_earlier_test_comes_out_as_before():
     gains, action = result.earlier_test()
     low, high = result.interval(gains, action)
     assert (len(gains), round(sum(gains.values()) / len(gains), 3), round(low, 3), round(high, 3)) == (81, .026, -.005, .053)
+
+
+def test_the_earlier_test_cut_to_twenty():
+    gains, _ = result.earlier_test(20)
+    assert 0 < len(gains) <= 81
+
+
+def test_every_direction_of_the_earlier_test_is_read_as_there():
+    was = result.last.rows(result.last.load('frozen.json'))
+    now = {(r['pair'], r['sentence']): r['bare'] for r in meaning.read(f'{HERE}/run/practice.json')}
+    assert len(was) == 4500 and all({w: v[:2] for w, v in r['related'].items()} == now[r['pair'], r['sentence']] for r in was)
 
 
 def test_first_needs_enough_right_ones():

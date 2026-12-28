@@ -53,7 +53,7 @@ relations.PRACTICE, relations.TEST = {}, seek.NEW
 WAYS, OTHER, PAIRS, ACTIONS, EACH = gate.WAYS, gate.OTHER, 225, 53, seek.DEPTH
 MINE = ('PLAN.md', 'seek.py', 'fuller.py', 'meaning.py', 'system.py', 'spent.py', 'readings.py', 'controls.py', 'result.py', 'pairs.json', 'anchors.json', 'counts.json',
         'families.json', 'run/practice.json', 'run/practice_frames.json', 'run/practice_own.json', 'run/trained.json', 'run/controls.json', 'run/seen_texts.json',
-        'run/readings.json', 'run/frames.json', 'run/bare.json', 'run/own.json', 'run/model.json')
+        'run/readings.json', 'run/frames.json', 'run/old_frames.json', 'run/bare.json', 'run/own.json', 'run/model.json')
 BEFORE = tuple(n if n.startswith('../') else f'../related_words/{n}' for n in last.CODE + ('frozen.json', 'run/votes.json'))
 CODE = tuple(dict.fromkeys(MINE + BEFORE + spent.SOURCES))
 older.HERE, older.CODE = HERE, CODE                                      # its checks and hashes work on this folder
@@ -78,6 +78,8 @@ def inputs(cand):
         top = meaning.read(f"{cand}/{p['id']}.json")['top']
         if not len(top) == len({r['id'] for r in top}) == EACH:
             raise SystemExit(f"{p['id']} hasn't {EACH} sentences")
+        if [r['id'] for r in top] != [r['id'] for r in sorted(top, key=lambda r: (-r['cosine'], r['id']))]:
+            raise SystemExit(f"{p['id']}: not in the order of the encoder")
         for r in top:
             if not number(r['cosine']) or not -1.001 <= r['cosine'] <= 1.001:
                 raise SystemExit(f"{p['id']} {r['id']}: no cosine")
@@ -89,15 +91,29 @@ def inputs(cand):
 
 def whole(found, bare, own, action):
     """Stops unless every kept frame is well formed and has its two scores, and no score is left over."""
-    want = [{(action[p], f[i]) for p, _, some in found for f in some} for i in (0, 3)]
+    want = [{(action[p], f[i]) for p, _, some in found for f in some if len(f) == 4 and f[i] is not None} for i in (0, 3)]
     for f in (f for *_, some in found for f in some):
-        if not (isinstance(f, list) and len(f) == 4 and isinstance(f[0], str) and f[1] in ('a', 'b') and f[2] in system.related.LEVELS and isinstance(f[3], str) and len(f[3]) == 16):
+        if not (isinstance(f, list) and len(f) == 4 and isinstance(f[0], str) and f[1] in ('a', 'b') and f[2] in system.related.LEVELS and (f[3] is None or isinstance(f[3], str) and len(f[3]) == 16)):
             raise SystemExit('a frame that is none')
     for table, some in ((bare, want[0]), (own, want[1])):
         if {(a, f) for a, t in table.items() for f in t} != some:
             raise SystemExit('the closeness is not that of the frames')
         if not all(isinstance(both, list) and len(both) == 2 and all(map(number, both)) for t in table.values() for both in t.values()):
             raise SystemExit('a closeness that is no pair of numbers')
+
+
+def as_before(action, frames, bare):
+    """Stops unless the older scripts, on the bare frames that they find themselves, give the same closeness and level in every direction."""
+    found, related = load('run/old_frames.json'), system.related
+    old = {f'{p} {s}': x for p, s, x in found}
+    if len(old) != len(found) or set(old) != set(frames):
+        raise SystemExit('the older frames are not those of these sentences')
+    for k, some in old.items():
+        table = bare.get(action[k.split(' ')[0]], {})
+        if {(f['frame'], f['side'], related.level(f)) for f in some if related.eligible(f)} != {tuple(f[:3]) for f in frames[k]}:
+            raise SystemExit(f'{k}: not the frames that ../related_words finds')
+        if {w: [round(c, 4), level] for w, (c, level, _) in related.closest(some, table).items()} != meaning.closest(frames[k], table, collections.defaultdict(lambda: [0., 0.]))['bare']:
+            raise SystemExit(f'{k}: not the closeness of ../related_words')
 
 
 def rows(frozen):
@@ -108,6 +124,7 @@ def rows(frozen):
     if len(set(keys)) != len(keys) or len(frames) != len(found) or not set(keys) == set(model) == set(frames) == set(frozen['texts']):
         raise SystemExit('the readings, the frames or the scores are not those of the frozen sentences')
     whole(found, bare, own, action)
+    as_before(action, {f'{p} {s}': x for p, s, x in found}, bare)
     out = []
     for k, r in zip(keys, reading, strict=True):
         if r['relation'] != action[r['pair']] or not all(older.well_read(x) for w in WAYS for x in r[w]):
@@ -204,30 +221,40 @@ def bins(new, kind):
     return f'   right by closeness, {kind}: ' + ', '.join(out)
 
 
-def reading_lines(some, votes, foresee, action, name):
-    """The first planned question: do the words around the parties tell better which directions are right, with Prolog's evidence alone?"""
+def reading_lines(some, votes, foresee, action, name, family):
+    """The first planned question: do the words around the parties make the evidence of the frames tell better which directions are right?"""
     base = labelled(some, judge.settled(*votes))
     settled = [(r, w, r['label'][w] == 'yes') for r in base for w in WAYS if r['label'][w] != 'unsure']
     new = asked(base)
     out = [f"The searched word: {sum(y for r, w, y in settled if r[w])} right and {sum(not y for r, w, y in settled if r[w])} wrong readings. "
-           f"{sum(y for *_, y in new)} right directions of {len(new)} not read by it, {len({r['relation'] for r, *_ in new})} actions"]
+           f"{sum(y for *_, y in new)} right directions of {len(new)} not read by it, {len({r['relation'] for r, *_ in new})} actions. "
+           f"The right ones are of {len({r['relation'] for r, _, y in new if y})} actions, {len({family[r['pair']] for r, _, y in new if y})} families and {len({name[r['pair']] for r, _, y in new if y})} names"]
     for kind in system.KINDS:
         read = [y for r, w, y in new if w in r[kind]]
         out.append(f'   {kind} frames read {len(read)} of these, {sum(read)} of them right')
+    only = {a: [y for r, w, y in new if w in r[a] and w not in r[b]] for a, b in (system.KINDS, system.KINDS[::-1])}
+    out.append('   read by only one of the two: ' + ', '.join(f'{a} {len(v)}, {sum(v)} of them right' for a, v in only.items()))
     if not new:
         return ['FIRST: inconclusive: nothing to read'] + out
     out += [bins(new, kind) for kind in system.KINDS]
     out += [f'   {n:18}log loss {statistics.mean(system.loss(f, r, w, y) for r, w, y in new):.4f}' for n, f in foresee.items()]
     out.insert(0, 'FIRST: ' + ' -> '.join(foreseen(new, foresee, action, 'fuller', 'bare')))
-    out += ['   drawn by name: ' + foreseen(new, foresee, name, 'fuller', 'bare')[0], 'also: ' + foreseen(new, foresee, action, 'model and fuller', 'model and bare')[0]]
+    out += [f'   drawn by {n}: ' + foreseen(new, foresee, by, 'fuller', 'bare')[0] for n, by in (('name', name), ('family of actions', family))]
+    out += ['also, where at least one of the two reads: ' + foreseen([x for x in new if x[1] in x[0]['bare'] or x[1] in x[0]['fuller']], foresee, action, 'fuller', 'bare')[0]]
+    out += ['also, against no evidence at all: ' + foreseen(new, foresee, action, kind, 'nothing')[0] for kind in system.KINDS]
+    out += ['also: ' + foreseen(new, foresee, action, 'model and fuller', 'model and bare')[0]]
     for who, v, unsure in (('unsure counted as right', None, 'yes'), ('unsure counted as wrong', None, 'no'), ('reader A alone', votes[0], None), ('reader B alone', votes[1], None)):
         out.append(f'   {who}: ' + ' -> '.join(foreseen(asked(base if v is None else labelled(some, v), unsure), foresee, action, 'fuller', 'bare')))
     return out
 
 
-def earlier_test():
-    """What the bare frames gained over the gate in the test of ../related_words, search by search, from its locked files."""
+def earlier_test(depth=None):
+    """What the bare frames gained over the gate in the test of ../related_words, search by search, from its locked files. depth: only the closest so many."""
     some = last.labelled(last.rows(last.load('frozen.json')), judge.settled(*last.unpack(last.load('run/votes.json'))))
+    place = collections.defaultdict(list)
+    for r in sorted(some, key=lambda r: (-r['cosine'], r['sentence'])):
+        place[r['pair']].append(r)
+    some = [r for g in place.values() for r in g[:depth]]
     arms = {n: (a['gates'], a['slopes'], a['weights']) for n, a in last.load('run/trained.json')['arms'].items()}
     m = last.measures(some, arms)
     return {k: v - m['gate']['average precision'][k] for k, v in m['related']['average precision'].items()}, {r['pair']: r['relation'] for r in some}
@@ -236,9 +263,11 @@ def earlier_test():
 def repeat_lines(m, action):
     """The earlier system, unchanged, on the new searches, and together with its first test."""
     new = {k: v - m['earlier gate']['average precision'][k] for k, v in m['earlier bare']['average precision'].items()}
-    old, theirs = earlier_test()
-    out = []
-    for who, gains in (('new searches alone', new), ('its first test', old), ('both together', {**old, **new})):
+    (old, theirs), (short, _), out = earlier_test(), earlier_test(EACH), []
+    if set(old) & set(new) or set(short) & set(new) or set(theirs) & set(action) or set(theirs.values()) & set(action.values()):
+        raise SystemExit('the two tests share a pair or an action')
+    for who, gains in ((f'new searches alone, {EACH} sentences each', new), ('its first test, 30 sentences each', old), (f'its first test, the closest {EACH} of these', short),
+                       (f'both together, {EACH} sentences each, for description', {**short, **new})):
         low, high = interval(gains, {**theirs, **action})
         out.append(f'   {who}: {statistics.mean(gains.values()):+.3f} ({low:+.3f} to {high:+.3f}), {len(gains)} searches')
     return ['The system of ../related_words unchanged, related words over the gate for the searched word:'] + out
@@ -249,12 +278,12 @@ def report(some, votes, trained, action, name, families=None):
     families = families or load('families.json')
     family, settled = {p: families[a][0] for p, a in action.items()}, judge.settled(*votes)
     base = labelled(some, settled)
-    m, first = measures(base, arms), reading_lines(some, votes, trained['foresee'], action, name)
+    m, first = measures(base, arms), reading_lines(some, votes, trained['foresee'], action, name, family)
     have = set(m['model']['average precision'])
     if not have:
         return '\n'.join(first + ['no search has a right sentence', 'SECOND: inconclusive: too few searches or actions'])
     turned = {(p, w) for p, w in have if any(r['pair'] == p and r['counts'][OTHER[w]] and not r['counts'][w] for r in base)}
-    out = first + ['', f"{2 * len({r['pair'] for r in some})} searches, {len(have)} with a right sentence, {len(turned)} of them with a reversed one too; "
+    out = first + ['', f"{2 * len({r['pair'] for r in some})} searches, {len(have)} with a right sentence and the others not in the averages, {len(turned)} of them with a reversed one too; "
                        f"{len({action[p] for p, _ in have})} actions, {len({name[p] for p, _ in have})} names",
                    f"{'':14}" + ''.join(f'{n:>20}' for n in ('average precision', 'first is right', 'reversed in top 5'))]
     out += [f'{n:14}' + ''.join(f'{statistics.mean(d.values()):>20.3f}' for d in v.values()) for n, v in m.items()]

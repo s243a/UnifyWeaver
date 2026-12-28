@@ -40,7 +40,7 @@ def main(target):
     said, out = dict(zip(jobs, model(jobs), strict=True)), []
     for (s, a, want), some in zip(SENTENCES, found, strict=True):
         bare = {f['frame']: meaning.mean(said, meaning.closeness.asked(actions, a, f['frame'])) for f in some}
-        own = {meaning.key(f): meaning.mean(said, meaning.asked(actions, a, f)) for f in some}
+        own = {meaning.key(f): meaning.mean(said, meaning.asked(actions, a, f)) for f in some if f['full']}
         out.append([s, a, want, [f['full'] for f in some], meaning.closest([[f['frame'], f['side'], meaning.related.level(f), meaning.key(f)] for f in some], bare, own)])
     meaning.write(target, out)
     show(out)

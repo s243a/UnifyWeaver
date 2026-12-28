@@ -407,6 +407,14 @@
   }
  },
  "foresee": {
+  "nothing": {
+   "kind": "nothing",
+   "slopes": null,
+   "model": false,
+   "weights": [
+    -3.6088
+   ]
+  },
   "bare": {
    "kind": "bare",
    "slopes": {

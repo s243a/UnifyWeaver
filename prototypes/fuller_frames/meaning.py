@@ -31,11 +31,15 @@ LEVELS, WAYS = related.LEVELS, related.WAYS
 
 
 def key(frame):
+    if frame['full'] is None:
+        return None                                              # no own words: the bare frame's score stands for both
     return hashlib.sha256(f"{int(frame['named'])} {frame['full']}".encode()).hexdigest()[:16]
 
 
 def asked(actions, action, frame):
     """Four pairs of texts: for each two names, what X did and what was done to X."""
+    if frame['full'] is None:
+        return []
     _, kind, past, before, _ = actions[action]
     out = []
     for x, y in closeness.STAND_INS[kind]:
@@ -58,7 +62,7 @@ def closest(frames, bare, own):
         for f, side, level, k in frames:
             same, other = bare[f]
             b = same if (side == 'a') == (w == 'by') else other
-            some.append((b, (b + own[k][i]) / 2, -LEVELS.index(level)))
+            some.append((b, b if k is None else (b + own[k][i]) / 2, -LEVELS.index(level)))
         for out, j in ((old, 0), (new, 1)):
             if any(x[j] > 0 for x in some):
                 c, n = max((x[j], x[2]) for x in some)
@@ -120,7 +124,8 @@ def tables(source, pairs, frames, bare, own, *parts):
     for p, s, a, some in each(source, pairs):
         for f in some:
             old.setdefault(a, {})[f['frame']] = mean(said, closeness.asked(actions, a, f['frame']))
-            new.setdefault(a, {})[key(f)] = mean(said, asked(actions, a, f))
+            if key(f):
+                new.setdefault(a, {})[key(f)] = mean(said, asked(actions, a, f))
         kept.append([p, s, [[f['frame'], f['side'], related.level(f), key(f)] for f in some]])
     lines(frames, kept)
     write(bare, old)

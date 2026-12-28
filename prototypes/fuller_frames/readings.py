@@ -6,7 +6,8 @@
     NAMES=... WNDB=... BERT_DIR=... python3 readings.py exact pairs.json CAND_DIR run/readings.json     # the searched word, as in ../rule_gates
     NAMES=... WNDB=...              python3 readings.py frames CAND_DIR PART.json K N                   # each frame in both forms, with the words of the sentence
                                     python3 readings.py gather FRAMES.json PART.json ...                # keep these out of the repository
-    then meaning.py jobs, score and tables
+    then meaning.py jobs, score and tables, and
+    NAMES=... WNDB=...              python3 readings.py old CAND_DIR run/old_frames.json                # the bare frames once more by the older script itself, as a check
 """
 import importlib.util
 import json
@@ -19,11 +20,12 @@ import seek  # noqa: E402  (first of all: it notes the older actions before anyt
 import meaning  # noqa: E402
 
 
-def exact(*args):
+def older():
     spec = importlib.util.spec_from_file_location('related_readings', f'{HERE}/../related_words/readings.py')
-    older = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(older)
-    older.exact(*args)
+    out = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(out)
+    out.HERE = HERE                                                      # it reads pairs.json from there
+    return out
 
 
 def frames(cand, target, k, n):
@@ -44,4 +46,4 @@ def gather(target, *parts):
 
 
 if __name__ == '__main__':
-    {'exact': exact, 'frames': frames, 'gather': gather}[sys.argv[1]](*sys.argv[2:])
+    {'exact': lambda *a: older().exact(*a), 'old': lambda *a: older().frames(*a), 'frames': frames, 'gather': gather}[sys.argv[1]](*sys.argv[2:])

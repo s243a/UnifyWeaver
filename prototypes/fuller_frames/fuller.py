@@ -82,7 +82,10 @@ def say(doc, f, x, y, side, hits, plain):
 
 
 def find(some):
-    """For each (doc, how the name is written, kind asked for, all forms of the searched word): the frames as in frames.find, with full."""
+    """For each (doc, how the name is written, kind asked for, all forms of the searched word): the frames of frames.find, each with full.
+
+    Every bare frame stays. One whose own words can't be put together has None there, and then the bare frame's score stands for both.
+    """
     lines = [x for s, (doc, anchor, kind, _) in enumerate(some) for x in bare.facts(s, doc, anchor, kind)]
     with tempfile.TemporaryDirectory() as d:
         with open(f'{d}/facts.pl', 'w') as f:
@@ -106,4 +109,13 @@ def find(some):
                'exact': any(re.match(rf'(?:{forms})', doc[i].lower_) for i in f[1:]) or bool(re.search(rf'\b(?:{forms})', old, re.I))}
         if full and one not in out[s]:
             out[s].append(one)
-    return out
+    return [mended(mine, old) for mine, old in zip(out, bare.find(some), strict=True)]
+
+
+def mended(mine, old):
+    """The own-words frames of the bare frames in old, and None for a bare frame that has none."""
+    def plain(f):
+        return {k: v for k, v in f.items() if k not in ('full', 'named')}
+    if any(plain(f) not in old for f in mine):
+        raise ValueError('a frame that ../related_words does not find')
+    return mine + [{**f, 'full': None, 'named': False} for f in old if f not in list(map(plain, mine))]
