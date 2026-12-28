@@ -90,6 +90,12 @@
 :- dynamic user:cr_print_soft_cond_cut_fail/0.
 :- dynamic user:cr_print_then_cut_transparent/0.
 :- dynamic user:cr_print_else_cut_transparent/0.
+:- dynamic user:cr_print_nested_call_cut_stack/0.
+:- dynamic user:cr_print_once_cut_stack/0.
+:- dynamic user:cr_print_soft_retry_cut_stack/0.
+:- dynamic user:cr_print_failed_call_cut_stack/0.
+:- dynamic user:cr_print_failed_once_cut_stack/0.
+:- dynamic user:cr_print_soft_retry_then_cut/0.
 
 call_redo_preds([
     user:cr_w/2, user:cr_p/3, user:cr_nf/2, user:cr_rep/2, user:cr_u/2,
@@ -123,7 +129,10 @@ call_redo_preds([
     user:cr_print_nested_deferred_caller/0, user:cr_print_nested_deferred_later/0,
     user:cr_print_cond_cut_opaque/0, user:cr_print_cond_cut_fail_opaque/0,
     user:cr_print_soft_cond_cut_fail/0, user:cr_print_then_cut_transparent/0,
-    user:cr_print_else_cut_transparent/0
+    user:cr_print_else_cut_transparent/0,
+    user:cr_print_nested_call_cut_stack/0, user:cr_print_once_cut_stack/0,
+    user:cr_print_soft_retry_cut_stack/0, user:cr_print_failed_call_cut_stack/0,
+    user:cr_print_failed_once_cut_stack/0, user:cr_print_soft_retry_then_cut/0
 ]).
 
 install_call_redo_program :-
@@ -163,7 +172,10 @@ install_call_redo_program :-
               user:cr_print_nested_deferred_caller, user:cr_print_nested_deferred_later,
               user:cr_print_cond_cut_opaque, user:cr_print_cond_cut_fail_opaque,
               user:cr_print_soft_cond_cut_fail, user:cr_print_then_cut_transparent,
-              user:cr_print_else_cut_transparent
+              user:cr_print_else_cut_transparent,
+              user:cr_print_nested_call_cut_stack, user:cr_print_once_cut_stack,
+              user:cr_print_soft_retry_cut_stack, user:cr_print_failed_call_cut_stack,
+              user:cr_print_failed_once_cut_stack, user:cr_print_soft_retry_then_cut
             ]),
     assertz(user:cr_w(k2, b)),
     assertz(user:cr_w(k1, c)),
@@ -383,7 +395,27 @@ install_call_redo_program :-
     assertz(user:cr_print_then_cut_transparent),
     assertz((user:cr_print_else_cut_transparent :-
         call((member(X, [1, 2]), (fail -> true ; !))), write(X), nl, fail)),
-    assertz(user:cr_print_else_cut_transparent).
+    assertz(user:cr_print_else_cut_transparent),
+    assertz((user:cr_print_nested_call_cut_stack :-
+        call((member(X, [1, 2]), call(true), !)), write(X), nl, fail)),
+    assertz(user:cr_print_nested_call_cut_stack),
+    assertz((user:cr_print_once_cut_stack :-
+        call((member(X, [1, 2]), once(true), !)), write(X), nl, fail)),
+    assertz(user:cr_print_once_cut_stack),
+    assertz((user:cr_print_soft_retry_cut_stack :-
+        call((member(X, [1, 2]), (member(Y, [a, b]) *-> true ; fail), Y=b, !)),
+        write(X-Y), nl, fail)),
+    assertz(user:cr_print_soft_retry_cut_stack),
+    assertz((user:cr_print_failed_call_cut_stack :-
+        call((member(X, [1, 2]), (call(fail) ; true), !)), write(X), nl, fail)),
+    assertz(user:cr_print_failed_call_cut_stack),
+    assertz((user:cr_print_failed_once_cut_stack :-
+        call((member(X, [1, 2]), (once(fail) ; true), !)), write(X), nl, fail)),
+    assertz(user:cr_print_failed_once_cut_stack),
+    assertz((user:cr_print_soft_retry_then_cut :-
+        call((member(X, [1, 2]), (member(Y, [a, b]) *-> true ; fail), !)),
+        write(X-Y), nl, fail)),
+    assertz(user:cr_print_soft_retry_then_cut).
 
 setup_call_redo :-
     install_call_redo_program,
@@ -657,5 +689,25 @@ test(nested_completion_and_condition_cut_scope, [setup(setup_call_redo)]) :-
     assertion(ThenCut == ["1"]),
     swi_lines(cr_print_else_cut_transparent, ElseCut),
     assertion(ElseCut == ["1"]).
+
+test(cut_stack_restored_after_nested_scope, [setup(setup_call_redo)]) :-
+    check_printer(cr_print_nested_call_cut_stack),
+    check_printer(cr_print_once_cut_stack),
+    check_printer(cr_print_soft_retry_cut_stack),
+    check_printer(cr_print_failed_call_cut_stack),
+    check_printer(cr_print_failed_once_cut_stack),
+    check_printer(cr_print_soft_retry_then_cut),
+    swi_lines(cr_print_nested_call_cut_stack, NestedCut),
+    assertion(NestedCut == ["1"]),
+    swi_lines(cr_print_once_cut_stack, OnceCut),
+    assertion(OnceCut == ["1"]),
+    swi_lines(cr_print_soft_retry_cut_stack, SoftRetry),
+    assertion(SoftRetry == ["1-b"]),
+    swi_lines(cr_print_failed_call_cut_stack, FailedCall),
+    assertion(FailedCall == ["1"]),
+    swi_lines(cr_print_failed_once_cut_stack, FailedOnce),
+    assertion(FailedOnce == ["1"]),
+    swi_lines(cr_print_soft_retry_then_cut, SoftThenCut),
+    assertion(SoftThenCut == ["1-a"]).
 
 :- end_tests(js_wam_call_redo).

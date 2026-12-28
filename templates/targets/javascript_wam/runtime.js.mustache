@@ -775,10 +775,26 @@ function invoke_lowered_execute(program, state, fn) {
 const META_CP = -2;
 let meta_drive_seq = 0;
 
+function clone_cont_item(item) {
+  if (!item || typeof item !== "object" || item.meta_commit !== true) return item;
+  // Snapshots share the continuation array's marker objects. Copy the
+  // marker so a later pop_condition_scope cannot clear cond_scope on a
+  // saved retry. Keep else_cp identity: soft-cut commitment finds that
+  // choice point by reference.
+  return {
+    meta_commit: true,
+    soft: item.soft === true,
+    floor: item.floor,
+    else_cp: item.else_cp,
+    then: item.then,
+    cond_scope: item.cond_scope === true
+  };
+}
+
 function clone_meta(meta) {
   if (!meta) return meta;
   return {
-    cont: (meta.cont || []).slice(),
+    cont: (meta.cont || []).map(clone_cont_item),
     resume_pc: meta.resume_pc,
     tail: meta.tail === true,
     saved_cp: meta.saved_cp,
@@ -3811,8 +3827,11 @@ function start_metacall(program, state, tail) {
     state._sync_drive_id = meta.drive_id;
     state._sync_return = false;
   }
-  push_cut_barrier(state);
+  // Record the stack before this frame's barrier. Unwind restores that
+  // length on success, failure, and redo, so the nested call/1 or once/1
+  // barrier does not stay active for a later cut.
   meta.cut_len = (state.cut_stack || []).length;
+  push_cut_barrier(state);
   const launched = launch_meta_goal(program, state, goal);
   let ok = false;
   if (launched === "run") {
