@@ -177,3 +177,10 @@ def test_first_needs_enough_right_ones():
     say = result.foreseen(result.asked(some), foresee, {f'p{i}': f'a{i}' for i in range(40)}, 'fuller', 'bare')
     assert say[1] == 'fuller frames help' and '40 right of 80' in say[0]
     assert result.foreseen(result.asked(some[:20]), foresee, {f'p{i}': f'a{i}' for i in range(40)}, 'fuller', 'bare')[1] == 'inconclusive: too few'
+
+
+def test_the_two_filled_in_answer_files():
+    import sensitivity
+    votes, away = result.load('run/votes.json')['B'], sensitivity.affected()
+    assert {n: (ps[0], ps[-1], len(ps)) for n, ps in away.items()} == {'B_69': ('f069', 'f091', 23), 'B_138': ('f138', 'f160', 23)}
+    assert [sum(v == 'none' for k, v in votes.items() if k.split(' ')[0] in ps) for ps in away.values()] == [407, 436]
