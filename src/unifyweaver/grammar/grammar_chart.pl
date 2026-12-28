@@ -33,6 +33,7 @@
 :- use_module(library(pairs)).
 :- use_module(library(assoc)).
 :- use_module(library(ordsets)).
+:- use_module(library(sha)).
 :- use_module(grammar_productions).
 :- use_module(bounded_grammar_rules, [rules_in_force/2, grammar_identity/2]).
 :- use_module(bounded_grammar, [read_input/2, classify/3, check_words/2, canonical_trees/2,
@@ -805,6 +806,8 @@ named(Prefix, Values, Outputs) :-
 % standard order of the symbols, so that both kernels number them alike.
 find_phrase_kinds(_) :- setting(one_level, none), !.
 find_phrase_kinds(Trees) :-
+    setting(max_words, L),
+    ( L < 32 -> true ; refuse(one_level_with_more_words_than(31)) ),    % inner_I is 32 * kind + length
     symbols_below([Trees], [], Used),
     (   clause_rule(X, _, _, Items), member(Item, Items), nested_part(X, Item)
     ->  Item = child(Entry, _)
@@ -850,6 +853,7 @@ symbols_below([Id | Ids], Seen, Used) :-
 %   inner_place_I   where its places in the tree start
 %   inner_k_I       which of its parses belongs to parse K
 % No two of them start at the same word in one piece: each covers at least one.
+% (A phrase without words can only show at the end of the row, with length 0.)
 inner_outputs([]) :- setting(one_level, none), !.
 inner_outputs(Outputs) :-
     setting(max_words, L), Last is L - 1,
@@ -986,8 +990,24 @@ export(Outputs, WordWires, Words, WordCount, Export) :-
     ;   setting(one_level, What), nested_place(NestedPlace),
         findall(N-Text, ( phrase_kind(Id, N), symbol(Symbol, Id), format(string(Text), "~q", [Symbol]) ), Kinds0),
         keysort(Kinds0, Kinds1), pairs_values(Kinds1, KindTexts),
-        Export = Export0.put(one_level, _{what:What, kinds:KindTexts, nested_place:NestedPlace})
+        made_from(MadeFrom),
+        Export = Export0.put(one_level, _{what:What, kinds:KindTexts, nested_place:NestedPlace,
+                                          made_from:MadeFrom})
     ).
+
+% The SHA-256 of all that gives the numbers of the two kernels their meaning:
+% the rules, the rows of the word table in order, and the limits.
+made_from(Hash) :-
+    setting(options, Options),
+    rules_in_force(Options, Module),
+    word_rows(Options, Lexicon),
+    findall(Name-V, ( member(Name, [max_words, max_parses, max_rank, word_capacity]), setting(Name, V) ), Limits),
+    with_output_to(string(Text),
+        ( forall(Module:grammar_rule(R), ( write_canonical(R), nl )),
+          forall(member(Row, Lexicon), ( write_canonical(Row), nl )),
+          write_canonical(Limits) )),
+    sha_hash(Text, Bytes, [algorithm(sha256), encoding(utf8)]),
+    hash_atom(Bytes, Hash).
 
 chart_size(_{cells:Cells, productions:Productions}) :-
     aggregate_all(count, parts(_, _, _, _, _), Cells),

@@ -192,12 +192,7 @@ class LevelReaderTests(unittest.TestCase):
         self.assertEqual(reading.passes, 6)             # the sentence, its phrases, and 4 clauses down
 
     def test_against_swi(self):
-        answers = [[] for _ in self.inputs]
-        at = -1
-        for row, answer in zip(self.rows, self.reader.start(self.rows).answers.tolist()):
-            at += row[0] == 0
-            answers[at].append(answer)
-        got = self.chart.compare(self.inputs, answers)
+        got = self.reader.compare(self.inputs, self.reader.start(self.rows))
         self.assertEqual((got["wrong"], got["same"]), ([], len(self.inputs)))
 
     def test_stopping_and_going_on(self):
@@ -232,10 +227,80 @@ class LevelReaderTests(unittest.TestCase):
         _, rows = self.chart.rows(G.encode(text, NESTED))
         reading = self.reader.start(rows, 2)
         self.assertTrue(reading.unfinished().all())
-        with self.assertRaises(Exception):
+        for ask in (self.reader.show, self.reader.compare):
+            with self.assertRaisesRegex(ValueError, "not read to the end"):
+                ask(text, reading)
+        with self.assertRaises(Exception):              # nor by those that know no readings
             self.chart.show(text, [reading.answers.tolist()])
         self.reader.go_on(reading)
-        self.assertTrue(self.chart.show(text, [reading.answers.tolist()])[0].startswith("result(complete,"))
+        self.assertTrue(self.reader.show(text, reading)[0].startswith("result(complete,"))
+        for wrong in (text * 2, []):
+            with self.assertRaises(ValueError):
+                self.reader.show(wrong, reading)
+
+    def test_closed_phrases_in_another_order(self):
+        order = np.random.default_rng(5)
+        reading = self.reader.start(self.rows, 1)
+        while not reading.finished:
+            p = reading.phrases
+            shuffled = T.torch.as_tensor(order.permutation(len(p)))
+            for name in ("row", "start", "length", "kind", "k", "place"):
+                setattr(p, name, getattr(p, name)[shuffled])
+            self.reader.go_on(reading, 1)
+        np.testing.assert_array_equal(reading.answers.numpy(), self.want)
+        got = self.reader.compare(self.inputs, reading)         # trees and facts
+        self.assertEqual((got["wrong"], got["same"]), ([], len(self.inputs)))
+
+    def test_a_reading_belongs_to_its_grammar_and_words(self):
+        from wam_circuit_py.grammar_levels import LevelReader
+
+        # The same words with the same numbers, but cats are now also a verb.
+        other = LevelReader("[nested(true), extra_words([lex(cats, verb(base, transitive, cat))])]")
+        self.assertEqual(other.sentence.export["words"], self.reader.sentence.export["words"])
+        self.assertEqual(other.grammar, self.reader.grammar)
+        with self.assertRaisesRegex(Refused, "two_kernels_of_one_grammar"):
+            LevelReader(exports=(self.reader.sentence.export, other.phrase.export))
+        reading = self.reader.start(self.rows, 1)
+        before = reading.answers.clone()
+        with self.assertRaisesRegex(Refused, "reading_of_this_grammar"):
+            other.go_on(reading)
+        self.assertTrue((reading.answers == before).all() and reading.passes == 1)
+        # Another reader made from the same things may go on.
+        twin = LevelReader(exports=(self.reader.sentence.export, self.reader.phrase.export))
+        np.testing.assert_array_equal(twin.go_on(reading).answers.numpy(), self.want)
+
+    def test_the_callers_rows_may_change(self):
+        rows = T.torch.as_tensor(self.rows.copy())
+        reading = self.reader.start(rows, 1)
+        rows[:] = 1
+        np.testing.assert_array_equal(self.reader.go_on(reading).answers.numpy(), self.want)
+
+    def test_phrases_that_do_not_fit(self):
+        for name, change in {
+            "row": lambda p, t: t + 10 ** 6, "start": lambda p, t: t - 16, "length": lambda p, t: t * 0,
+            "kind": lambda p, t: t + 4, "k": lambda p, t: t + 64, "place": lambda p, t: t - 100,
+        }.items():
+            with self.subTest(name):
+                reading = self.reader.start(self.rows, 1)
+                before = reading.answers.clone()
+                setattr(reading.phrases, name, change(reading.phrases, getattr(reading.phrases, name)))
+                with self.assertRaises(ValueError):
+                    self.reader.go_on(reading)
+                self.assertTrue((reading.answers == before).all())
+        reading = self.reader.start(self.rows, 1)               # the same phrase twice
+        p = reading.phrases
+        for name in ("row", "start", "length", "kind", "k", "place"):
+            setattr(p, name, T.torch.cat([getattr(p, name), getattr(p, name)[:1]]))
+        with self.assertRaises(ValueError):
+            self.reader.go_on(reading)
+        reading = self.reader.start(self.rows, 1)               # a parse that the phrase doesn't have
+        reading.phrases.k += 50
+        with self.assertRaisesRegex(ValueError, "level above"):
+            self.reader.go_on(reading)
+        with self.assertRaises(ValueError):
+            self.reader.go_on(self.reader.start(self.rows, 1), -1)
+        with self.assertRaises(TypeError):
+            self.reader.start(self.rows.astype(np.float32))
 
     def test_words_with_several_readings(self):
         """A noun that is singular and plural is counted differently before
@@ -280,6 +345,8 @@ class LevelReaderTests(unittest.TestCase):
 
         with self.assertRaisesRegex(Refused, "one_level_without_nested_phrases"):
             G.lower("[one_level(sentence)]")
+        with self.assertRaisesRegex(Refused, "one_level_with_more_words_than"):
+            G.lower("[nested(true), max_words(32), one_level(phrase)]")
         with self.assertRaisesRegex(Refused, "one_level_without_parse"):
             G.lower("[nested(true), parse(false), one_level(phrase)]")
         a, b = self.reader.sentence.export, self.reader.phrase.export

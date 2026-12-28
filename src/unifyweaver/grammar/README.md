@@ -378,8 +378,9 @@ reader.go_on(reading)                                        # the rest, from wh
 
 - **The first pass** counts the parses of the whole sentence and opens the outermost level: which pattern, and which stretches of words are its noun phrases. **Each further pass** opens all phrases that the one before found. The deepest sentence of 16 words takes 6 passes.
 - **A phrase is a row of its own.** Its words have the same parses, in the same order, as they have inside the sentence. So the second kernel is a chart of one phrase, and it gets parse number, length, words and the kind of phrase. The kind says which parses count: before *was*, only the singular ones do.
-- **The limit cuts the reading, not the counting.** Status, both counts and the pattern are exact after one pass. Whether the parse is read to the end is a separate answer, `unfinished()`, and `reading.phrases` lists each phrase that is still closed, with all that is needed to open it. A missing word in such a row means "not read yet". `show` and `compare` raise an error on one.
-- **Each pass waits for the host** once, to know how many phrases there are.
+- **The limit cuts the reading, not the counting.** After one pass, status, both counts and the pattern are the same as from the one-launch kernel (so a count at or above 2^20 is a lower bound here too). Whether the parse is read to the end is a separate answer, `unfinished()`, and `reading.phrases` lists each phrase that is still closed, with all that is needed to open it. A missing word in such a row means "not read yet". `reader.show` and `reader.compare` raise an error on one.
+- **A reading belongs to its rules, word table and limits.** Their hash goes with it, and a reader made from anything else refuses to go on with it, before it writes a number. The two kernels are held to the same hash.
+- **Each pass waits for the host,** to look at the checks and to learn how many phrases come next.
 
 | Kernel | Circuit IR operations | Lines of PTX |
 |---|---:|---:|
@@ -387,9 +388,9 @@ reader.go_on(reading)                                        # the rest, from wh
 | First pass | 10,453 | 59,264 |
 | Each further pass | 4,567 | 29,560 |
 
-**Smaller, not faster on a CPU.** Compiled as C on one thread of a cloud CPU, 26,560 parses of the random test sentences take 72 ms level by level and 48 ms in one launch. No reader has run on a card.
+**Smaller, not faster on a CPU.** Compiled as C on one thread of a cloud CPU, 26,560 parses of the random test sentences take 77 ms level by level and 47 ms in one launch. No reader has run on a card.
 
-**What the tests compare:** every parse of about 2,500 sentences, and of 2,500 more with odder words, with the one-launch kernel, number for number, and with SWI. Also every limit from 1 to 6 passes: which words are missing, that all others are right, and that going on ends at the same numbers.
+**What the tests compare:** every parse of about 2,500 sentences, and of 2,500 more with odder words, with the one-launch kernel, number for number, and with SWI. Also every limit from 1 to 6 passes: which words are missing, that all others are right, and that going on ends at the same numbers, also with the closed phrases in another order.
 
 `FactReader` refuses a nested grammar for now, because its tables have a row for each place in a tree. `decode` and `show` give the facts, on the host.
 
