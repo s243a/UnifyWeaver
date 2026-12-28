@@ -804,7 +804,7 @@ function ~w(program, state) {
     // backtrack already set pc to next_pc (the alt clause).
     state.halt = false;
     state.program = program;
-    return Runtime.run(program, state) === true;
+    return Runtime.run_lowered_alt(program, state) === true;
 }
 ', [PredName, FuncName, AltQ, Body]).
 
@@ -841,7 +841,7 @@ const ~w = (function () {
     // backtrack already set pc to next_pc (the alt clause).
     state.halt = false;
     state.program = program;
-    return Runtime.run(program, state) === true;
+    return Runtime.run_lowered_alt(program, state) === true;
   };
 })();
 ', [PredName, FuncName, Table, AltQ, Clause1Body]).
@@ -873,7 +873,7 @@ function ~w(program, state) {
   // backtrack already set pc to next_pc (the alt clause).
   state.halt = false;
   state.program = program;
-  return Runtime.run(program, state) === true;
+  return Runtime.run_lowered_alt(program, state) === true;
 }
 ', [PredName, FuncName, Dispatch, AltQ, Clause1Body]).
 
@@ -1088,6 +1088,7 @@ emit_call(PredArity, I, Protect) :-
         % prunes the CALLER's choice points (the D44 bug shape, lowered
         % side). Two array ops; the interpreter Call pays the same.
         format("~w  Runtime.push_cut_barrier(state);~n", [I]),
+        format("~w  state.indexed_entry = false;~n", [I]),
         format("~w  if (~w(program, state) !== true) {~n", [I, FuncName]),
         format("~w    Runtime.pop_cut_barrier(state);~n", [I]),
         format("~w    while (state.cps.length > _cpd) state.cps.pop();~n", [I]),
@@ -1166,6 +1167,7 @@ emit_execute(PredArity, I) :-
     % choice points the CALLER left behind (probes P01/P33/P34).
     format("~wif (typeof ~w === \"function\") {~n", [I, FuncName]),
     format("~w  Runtime.enter_execute(state);~n", [I]),
+    format("~w  state.indexed_entry = false;~n", [I]),
     format("~w  return ~w(program, state) === true;~n", [I, FuncName]),
     format("~w}~n", [I]),
     format("~w{~n", [I]),
