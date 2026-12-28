@@ -28,7 +28,8 @@ import score_test  # noqa: E402  (the scoring of the made-up pairs)
 ARMS = score_test.ARMS
 RULES = ('claims.pl', 'claim_words.pl', 'read.py', 'arms.py', 'parse_roles.py')
 FILES = ('PLAN.md', 'READ.md', 'WRITER.md', 'draw.py', 'drawn.jsonl', 'rejected.tsv',
-         'statements.jsonl', 'answers.tsv', 'score_real.py')
+         'statements.jsonl', 'answers.tsv', 'score_real.py', '../score_test.py',
+         '../../role_voice_scoring/score.py', '../../role_voice_scoring/report.py')
 GUM = '1d999e5a0327ecb83015007774f6a9be23ecbc41'
 CONTROLS = 7  # agreed ones that John answered, of 10 in his list
 JOHN = ('john', 'john_context', 'john_first')
@@ -231,6 +232,21 @@ def share(a, b):
     return f'{a}/{b} {100 * a / b:.0f}%' if b else '0/0'
 
 
+def other_answers(rows):
+    """The questions that count, under each other way of settling the answers."""
+    def using(key):
+        return [r | {'gold': r[key]} for r in rows]
+    ways = {
+        'Only where all three readers agree': [r for r in rows if r['agreed']],
+        'Two of three where left out': [
+            r | {'gold': r['most'] if r['gold'] == 'left out' else r['gold']} for r in rows],
+        "Gemini's answers alone": using('gemini'),
+        "John's context answers": using('context'),
+        "John's first answers": using('first'),
+        'Without statements identical to their sentence': [r for r in rows if not r['identical']]}
+    return {k: [r for r in v if r['gold'] in ('yes', 'no', 'open')] for k, v in ways.items()}
+
+
 def report(rows):
     counted = [r for r in rows if r['gold'] in ('yes', 'no', 'open')]
     samples = {s: [r for r in counted if r['sample'] == s] for s in ('scope', 'ordinary')}
@@ -277,30 +293,18 @@ def report(rows):
         lines.append(f'  {s}: {fixed} fixed, {broken} broken, {fixed - broken:+} right '
                      f'({between(ends, "")})')
 
-    lines += ['', 'With other answers: right claims/events, wrong yes or no claims/events']
-    patched = [r | {'gold': r['most'] if r['gold'] == 'left out' else r['gold']} for r in rows]
-    for sample in samples:
-        for label, part, gold in (
-                ('only where all three readers agree', [r for r in counted if r['agreed']], 'gold'),
-                ('two of three where left out', patched, 'gold'),
-                ("Gemini's answers alone", rows, 'gemini'),
-                ("John's context answers", rows, 'context'),
-                ("John's first answers", rows, 'first'),
-                ('without statements identical to their sentence',
-                 [r for r in counted if not r['identical']], 'gold')):
-            part = [r for r in part if r['sample'] == sample and r[gold] in ('yes', 'no', 'open')]
-            lines.append(f'  {sample}, {label} ({len(part)}): ' + ', '.join(
-                f'{f(part, "claims", gold)}/{f(part, "events", gold)}' for f in (right, wrong)))
-
     checks = [r for r in rows if r['agreed'] and r['john']]
     same = sum(r['john'] == r['gold'] for r in checks)
     lines += ['', f'John agrees with the three readers on {same} of the {len(checks)} agreed '
                   'ones he was shown', '']
     lines += [f'{result}: {what}' for result, what in marks(samples)]
-    context = [r | {'gold': r['context']} for r in rows if r['context'] in ('yes', 'no', 'open')]
-    lines += ['', "The same marks with John's context answers. This doesn't decide."]
-    lines += [f'  {result}: {what}' for result, what in marks(
-        {s: [r for r in context if r['sample'] == s] for s in samples})]
+    lines += ['', 'The same marks with other answers. None of these decides.']
+    for label, others in other_answers(rows).items():
+        parts = {s: [r for r in others if r['sample'] == s] for s in samples}
+        lines += ['', f'{label}: ' + ', '.join(
+            f'{s} {len(p)}, right claims {right(p, "claims")}, events {right(p, "events")}'
+            for s, p in parts.items())]
+        lines += [f'  {result}: {what}' for result, what in marks(parts)]
     return '\n'.join(lines) + '\n'
 
 
@@ -319,6 +323,10 @@ def main(mode, mnli, gum):
     if changed and mode != 'check':
         sys.exit('stopped')
     if mode == 'run':
+        dirty = subprocess.run(['git', 'status', '--porcelain'], cwd=HERE, check=True,
+                               capture_output=True, text=True).stdout
+        if dirty:
+            sys.exit(f'not a clean checkout:\n{dirty}')
         commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=HERE, check=True,
                                 capture_output=True, text=True).stdout.strip()
         os.mkdir(run)  # stops here if it was run before

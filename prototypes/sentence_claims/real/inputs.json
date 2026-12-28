@@ -17,7 +17,7 @@
  "torch": "2.16.0",
  "transformers": "5.27.1",
  "safetensors": "0.8.0",
- "PLAN.md": "41b04acbefb536e63ff2a16a834b8ec0c88ecf05a9d5d6cf7211460a55bec27b",
+ "PLAN.md": "e0e1521b6c7c08ce339d32da53aa9cfa0c2209ae9ed5b632d714a37349e9ecf4",
  "READ.md": "fae1c111fd7435729f54388305a2666bfaa065b84f8fd6b9aa4aa727d26ceae7",
  "WRITER.md": "631cd521ae76083e2c9e94632c4359a4915ee8c0cc51097a1d80a5647c320fa7",
  "draw.py": "3ed6a1e6e0c5e38159f547293a5efb40da664396f53c8fdbb7334c77cf733598",
@@ -25,5 +25,8 @@
  "rejected.tsv": "78c554e154e4f37dfba3b3310e968f2374856e6f07e042879a1a79c196cf5697",
  "statements.jsonl": "f4d1a1f046d798b4049fae3938b838896858769ec3d25c536bebfe0fb01c94fd",
  "answers.tsv": "b36bd3ed0877c5fb5d390227032a782ef89c6436ae510d9dea082cc743e8aa0c",
- "score_real.py": "097b8ab93b1002f6394bba79e5e3968383b19ba1c5d807a49745bdff6acea74d"
+ "score_real.py": "5afb562d50a8dfdc6efce803956b21afaabfe685e13ab3d62b8cdec98cdbd1cc",
+ "../score_test.py": "f8db257cedee0a08921ebc9fea106b97f0505ea810c81ab3d0fb97b0b29f00c5",
+ "../../role_voice_scoring/score.py": "e96957f186143b16ff60ae6dd8b8e99ce1b86f40cab2dd52bade4442e621618d",
+ "../../role_voice_scoring/report.py": "b27131dfff81e4d31ebca4dbcf1d6b803f0ea8619b7181fa2985159c31bb7da6"
 }

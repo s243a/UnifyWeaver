@@ -39,8 +39,8 @@ Nobody aims for an answer. The mix of yes, no and open is whatever real sentence
 ### What happened, before the run
 
 - **The three readers agree on 381 of 420.** The other 39 and the 10 agreed ones went to John.
-- **He answered the first 34 of the 49 and stopped there.** The list was in random order, so where he stopped doesn't depend on the statements. 27 of the disputed ones are settled, 12 are left out, and he answered 7 of the 10 agreed ones.
-- **He often gave two answers:** one from the context, and `open` in a strict sense. `READ.md` told the other readers to use only what the sentence claims, so where one of his two is `open`, `open` counts. His context answers get a count of their own, with the same three marks beside it. That choice was made after his first 18 answers and before any scoring. **It can favour the claims rules, which say `open` often**, so a pass that depends on it will be reported as such.
+- **He answered the first 34 of the 49 and stopped there.** 27 of the disputed ones are settled, 12 are left out, and he answered 7 of the 10 agreed ones, 6 of them as the readers did. The list was in random order, but that doesn't prove the ones left out are like the rest: 11 of the 12 are in the scope sample.
+- **A change to how answers are settled.** He often gave two answers: one from the context, and `open` in a strict sense. `READ.md` told the other readers to use only what the sentence claims, so where one of his two is `open`, `open` counts. His context answers get a count of their own, with the same three marks beside it. That choice was made after his first 18 answers and before any scoring, so it isn't part of the original plan. **It can favour the claims rules, which say `open` often**, so a pass that depends on it will be reported as such.
 - **He asked to be told of likely mistakes.** I asked back about three, without saying what anyone else had answered, and all three changed: `open` for one he had called false, `open` and true by context for another, and false for one where he had missed a "not". His first answers are kept and get a count too.
 
 ## Scoring, once
@@ -57,7 +57,7 @@ Marks 2 and 3 are about the counts seen, not a guarantee, so their ranges and to
 
 On the made-up pairs the same three numbers were 4 against 61, 97%, and 97% (145 of 149).
 
-Also reported, for each sample and kind: answers right, share of yes and no answers found, how often each arm answers at all, fixed and broken against events, and a hand-sorted list of the misses. As a second look: the same counts with only the answers all three readers agreed on, with two-of-three answers for the ones left out, with Gemini's answers alone, with John's context answers, with his first answers, and without the 17 statements that have the same words as their sentence.
+Also reported, for each sample and kind: answers right, share of yes and no answers found, how often each arm answers at all, fixed and broken against events, and a hand-sorted list of the misses. As a second look, the same three marks with only the answers all three readers agreed on, with two-of-three answers for the ones left out, with Gemini's answers alone, with John's context answers, with his first answers, and without the 17 statements that have the same words as their sentence.
 
 **Why 140 sentences.** In a rough simulation with events wrong on a fifth of the scope questions, all three marks are met 96 times in 100 if claims' yes and no answers are really right 95% of the time, 70 in 100 at 93%, and 12 in 100 at 89%. So a pass means clearly good, and a narrow fail on mark 2 can be chance. More sentences would mostly add reading for John.
 
