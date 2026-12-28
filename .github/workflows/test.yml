@@ -549,6 +549,7 @@ jobs:
           python3 -m unittest tests.test_layerwise_locked_pool -v
           python3 -m unittest tests.test_layerwise_locked_set -v
           python3 -m unittest tests.test_layerwise_locked_run -v
+          python3 -m unittest tests.test_word_pair_pool -v
           # Visible-word sense test: score, frozen rule, refusals, tiny BERTs end to end.
           python3 -m unittest tests.test_visible_word_sense -v
 
