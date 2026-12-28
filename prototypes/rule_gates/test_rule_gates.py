@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 John William Creighton (s243a)
+"""Run with pytest. The Prolog test needs swipl, and those of result.py need torch only."""
+import json
+import math
+import os
+import random
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+pytest.importorskip('torch')
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import result  # noqa: E402  (before anything that puts another result.py in the way)
+import gate  # noqa: E402
+import searches  # noqa: E402
+
+prolog = pytest.mark.skipif(not shutil.which('swipl'), reason='needs swipl')
+R, U, W = ('right', 'right'), ('unknown', 'unknown'), ('wrong', 'wrong')
+
+
+def row(n, by=(), to=(), label=('no', 'no'), model=(0., 0.), action='a', pair='g000'):
+    return {'pair': pair, 'relation': action, 'sentence': f's{n}', 'cosine': .5, 'model': dict(zip(gate.WAYS, model)), 'by': [list(x) for x in by], 'to': [list(x) for x in to],
+            'old': [0, 0], 'label': dict(zip(gate.WAYS, label))}
+
+
+def reading(a, b, kind):
+    return [a, b, *kind, 'w', None]
+
+
+def test_the_level_of_the_other_party():
+    pairs = {('right', 'wrong'): 'right', ('unknown', 'right'): 'likely', U: 'open', ('unknown', 'wrong'): 'doubt', ('unknown', 'same'): 'doubt', W: 'wrong',
+             ('same', 'same'): 'wrong', ('unresolved', 'unresolved'): 'wrong'}
+    assert {k: gate.level(reading('clause', 'clause', k)) for k in pairs} == pairs
+
+
+def test_only_rules_of_the_best_level_speak_and_no_reading_is_no_evidence():
+    r = row(1, [reading('clause', 'name_inside', W), reading('noun_action', 'carried_out', R)], [reading('clause', 'clause', U)])
+    assert gate.signs(r, 'by') == {'right': 1, 'noun_action': 1, 'carried_out': 1, 'many': math.log(2), 'other': 1}
+    assert gate.signs(row(2), 'by') == {} and gate.evidence(json.load(open(f'{HERE}/run/trained.json'))['arms']['gate']['gates'], row(2), 'by') == 0
+
+
+@prolog
+def test_prolog_gives_the_same_evidence(tmp_path):
+    rng, gates = random.Random(3), json.load(open(f'{HERE}/run/trained.json'))['arms']['gate']['gates']
+    kinds = [R, U, W, ('unknown', 'right'), ('unknown', 'wrong'), ('same', 'same')]
+    rows = [row(i, *([reading(rng.choice(gate.RULES), rng.choice(gate.RULES), rng.choice(kinds)) for _ in range(rng.randint(0, 4))] for _ in 'bt')) for i in range(200)]
+    facts = [f'reading({i}, {w}, {x[0]}, {x[1]}, {gate.level(x)}).' for i, r in enumerate(rows) for w in gate.WAYS for x in r[w]]
+    (tmp_path / 'f.pl').write_text('\n'.join(facts) + '\n')
+    goal = 'forall((between(0, 199, S), member(W, [by, to])), (evidence:evidence(S, W, E), X is float(E), print(X), nl))'
+    out = subprocess.run(['swipl', '-q', '-g', goal, '-t', 'halt', f'{HERE}/evidence.pl', f'{HERE}/gates.pl', str(tmp_path / 'f.pl')], capture_output=True, text=True,
+                         stdin=subprocess.DEVNULL, timeout=60)
+    assert not out.stderr and [float(x) for x in out.stdout.split()] == pytest.approx([gate.evidence(gates, r, w) for r in rows for w in gate.WAYS], abs=1e-9)
+
+
+def practice():
+    """clause is judged often and right half the time; received is judged rarely and always right."""
+    rng, out = random.Random(1), []
+    for i in range(400):
+        y, some = i % 2 == 0, i % 40 == 0
+        out.append(row(i, [reading(*('received', 'received') if some else ('clause', 'clause'), U)] if i % 4 < 3 else [], [], ('yes' if y else 'no', 'no'), (rng.gauss(y, 1), 0.),
+                       f'a{i % 10}', f'g{i // 20:03}'))
+    return out
+
+
+def test_sure_gates_stay_at_their_start_and_the_others_move():
+    g = gate.learn(practice())
+    assert g['clause']['fixed'] and g['open']['fixed'] and g['clause']['change'] == g['open']['change'] == 0
+    assert not g['received']['fixed'] and g['received']['change'] != 0 and g['received']['start'] > g['clause']['start']
+    assert abs(gate.learn(practice(), pull=1e9)['received']['change']) < 1e-3
+
+
+def test_unsure_labels_say_nothing():
+    rows = practice()
+    assert gate.learn(rows + [row(999, [reading('received', 'received', W)], [], ('unsure', 'unsure'))]) == gate.learn(rows)
+
+
+def test_the_model_alone_has_no_evidence_and_the_same_training():
+    arms = gate.train(practice())
+    assert arms['model'][0] is None and len(arms['model'][1]) == 3 and len(arms['gate'][1]) == 5 and all(g['change'] == 0 for g in arms['starts'][0].values())
+    a, b = row(1, [reading('clause', 'clause', R)]), row(1)
+    assert gate.score(arms['model'], a, 'by') == gate.score(arms['model'], b, 'by') != gate.score(arms['gate'], a, 'by')
+
+
+def test_trained_is_what_the_practice_sentences_give():
+    made = gate.trained(json.load(open(f'{HERE}/run/practice.json')))
+    assert json.loads(json.dumps(made)) == json.load(open(f'{HERE}/run/trained.json'))
+
+
+@pytest.mark.parametrize('got, says', [((.01, .03, .05, 90, 40), 'gain'), ((.001, .015, .03, 90, 40), 'inconclusive'), ((-.02, .02, .06, 90, 40), 'inconclusive'),
+                                       ((-.05, -.02, .01, 90, 40), 'no useful gain'), ((.01, .03, .05, 39, 40), 'inconclusive: too few searches or actions'),
+                                       ((.01, .03, .05, 90, 14), 'inconclusive: too few searches or actions'), (None, 'inconclusive: too few searches or actions')])
+def test_verdict(got, says):
+    assert result.verdict(got) == says
+
+
+def report(label):
+    trained = json.load(open(f'{HERE}/run/trained.json'))
+    rng, some, votes = random.Random(2), [], ({}, {}, {})
+    for p in range(50):
+        for i in range(6):
+            r = row(f'{p}-{i}', [reading('clause', 'clause', rng.choice([R, U, W]))] if i < 3 else [], [], ('no', 'no'), (rng.gauss(0, 1), rng.gauss(0, 1)), f'a{p % 20}', f'g{p:03}')
+            del r['label']
+            some.append(r)
+            v = label(i)
+            votes[0][r['pair'], r['sentence']] = votes[1][r['pair'], r['sentence']] = v
+            if v == 'unsure':
+                votes[2][r['pair'], r['sentence']] = v
+    return result.report(some, votes, trained, {r['pair']: r['relation'] for r in some})
+
+
+@pytest.mark.parametrize('label', [lambda i: 'by' if i == 0 else 'none', lambda i: 'none', lambda i: 'both', lambda i: 'unsure', lambda i: 'to' if i % 2 else 'by'])
+def test_the_report_comes_out_whatever_the_labels(label):
+    out = report(label)
+    assert 'PRIMARY' in out and 'SECOND' in out
+
+
+def test_a_search_without_a_right_sentence_is_left_out():
+    assert report(lambda i: 'by' if i == 0 else 'none').startswith('100 searches, 50 with a right sentence, 0 of them')
+
+
+def test_doubled_keys_and_odd_numbers_stop(tmp_path, monkeypatch):
+    monkeypatch.setattr(result, 'HERE', str(tmp_path))
+    for text in ('{"a": 1, "a": 2}', '{"a": NaN}'):
+        (tmp_path / 'x.json').write_text(text)
+        with pytest.raises(SystemExit):
+            result.load('x.json')
+
+
+def test_the_actions_are_new():
+    src = ''.join(open(f'{HERE}/../{p}').read() for p in ('who_did_what/relations.py', 'noun_rules/pairs.py', 'other_party/fresh.py'))
+    assert not [k for k in searches.NEW if f"'{k}':" in src]

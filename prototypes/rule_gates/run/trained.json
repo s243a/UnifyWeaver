@@ -1,0 +1,528 @@
+{
+ "arms": {
+  "model": {
+   "gates": null,
+   "weights": [
+    2.6757,
+    -0.4473,
+    0.0939
+   ]
+  },
+  "starts": {
+   "gates": {
+    "right": {
+     "start": 4.2897,
+     "seen": 112,
+     "fixed": true,
+     "change": 0.0
+    },
+    "likely": {
+     "start": 2.6855,
+     "seen": 23,
+     "fixed": true,
+     "change": 0.0
+    },
+    "open": {
+     "start": 2.6999,
+     "seen": 97,
+     "fixed": true,
+     "change": 0.0
+    },
+    "doubt": {
+     "start": 2.1306,
+     "seen": 96,
+     "fixed": true,
+     "change": 0.0
+    },
+    "wrong": {
+     "start": 1.6544,
+     "seen": 97,
+     "fixed": true,
+     "change": 0.0
+    },
+    "clause": {
+     "start": -0.108,
+     "seen": 300,
+     "fixed": true,
+     "change": 0.0
+    },
+    "two_objects": {
+     "start": -0.1303,
+     "seen": 14,
+     "fixed": true,
+     "change": 0.0
+    },
+    "is_a": {
+     "start": -0.1995,
+     "seen": 3,
+     "fixed": true,
+     "change": 0.0
+    },
+    "noun_action": {
+     "start": 0.14,
+     "seen": 73,
+     "fixed": true,
+     "change": 0.0
+    },
+    "helper_verb": {
+     "start": 0.063,
+     "seen": 16,
+     "fixed": true,
+     "change": 0.0
+    },
+    "name_inside": {
+     "start": -0.8501,
+     "seen": 37,
+     "fixed": true,
+     "change": 0.0
+    },
+    "place_of_action": {
+     "start": -0.1995,
+     "seen": 3,
+     "fixed": true,
+     "change": 0.0
+    },
+    "carried_out": {
+     "start": 0.3272,
+     "seen": 68,
+     "fixed": true,
+     "change": 0.0
+    },
+    "name_before": {
+     "start": 0.0942,
+     "seen": 22,
+     "fixed": true,
+     "change": 0.0
+    },
+    "received": {
+     "start": 0.2167,
+     "seen": 12,
+     "fixed": true,
+     "change": 0.0
+    },
+    "its_own": {
+     "start": 0.2078,
+     "seen": 2,
+     "fixed": true,
+     "change": 0.0
+    },
+    "unit_of": {
+     "start": 0.1623,
+     "seen": 9,
+     "fixed": true,
+     "change": 0.0
+    },
+    "many": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": true,
+     "change": 0.0
+    },
+    "other": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": true,
+     "change": 0.0
+    }
+   },
+   "weights": [
+    2.4178,
+    -0.3293,
+    0.0249,
+    0.6914,
+    -0.7548
+   ]
+  },
+  "gate": {
+   "gates": {
+    "right": {
+     "start": 4.2897,
+     "seen": 112,
+     "fixed": true,
+     "change": 0.0
+    },
+    "likely": {
+     "start": 2.6855,
+     "seen": 23,
+     "fixed": false,
+     "change": -0.267
+    },
+    "open": {
+     "start": 2.6999,
+     "seen": 97,
+     "fixed": true,
+     "change": 0.0
+    },
+    "doubt": {
+     "start": 2.1306,
+     "seen": 96,
+     "fixed": true,
+     "change": 0.0
+    },
+    "wrong": {
+     "start": 1.6544,
+     "seen": 97,
+     "fixed": true,
+     "change": 0.0
+    },
+    "clause": {
+     "start": -0.108,
+     "seen": 300,
+     "fixed": true,
+     "change": 0.0
+    },
+    "two_objects": {
+     "start": -0.1303,
+     "seen": 14,
+     "fixed": false,
+     "change": 0.0887
+    },
+    "is_a": {
+     "start": -0.1995,
+     "seen": 3,
+     "fixed": false,
+     "change": -0.0934
+    },
+    "noun_action": {
+     "start": 0.14,
+     "seen": 73,
+     "fixed": true,
+     "change": 0.0
+    },
+    "helper_verb": {
+     "start": 0.063,
+     "seen": 16,
+     "fixed": false,
+     "change": -0.3622
+    },
+    "name_inside": {
+     "start": -0.8501,
+     "seen": 37,
+     "fixed": false,
+     "change": -0.3756
+    },
+    "place_of_action": {
+     "start": -0.1995,
+     "seen": 3,
+     "fixed": false,
+     "change": -0.2971
+    },
+    "carried_out": {
+     "start": 0.3272,
+     "seen": 68,
+     "fixed": true,
+     "change": 0.0
+    },
+    "name_before": {
+     "start": 0.0942,
+     "seen": 22,
+     "fixed": false,
+     "change": -0.5127
+    },
+    "received": {
+     "start": 0.2167,
+     "seen": 12,
+     "fixed": false,
+     "change": -0.1687
+    },
+    "its_own": {
+     "start": 0.2078,
+     "seen": 2,
+     "fixed": false,
+     "change": 0.0996
+    },
+    "unit_of": {
+     "start": 0.1623,
+     "seen": 9,
+     "fixed": false,
+     "change": 0.3489
+    },
+    "many": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -0.8102
+    },
+    "other": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -1.0554
+    }
+   },
+   "weights": [
+    2.4132,
+    -0.3213,
+    0.0692,
+    0.7414,
+    -1.4682
+   ]
+  }
+ },
+ "errors": {
+  "one rate for all": {
+   "gates": null,
+   "model": false,
+   "weights": [
+    -0.4547
+   ]
+  },
+  "gate": {
+   "gates": {
+    "right": {
+     "start": 4.2897,
+     "seen": 112,
+     "fixed": true,
+     "change": 0.0
+    },
+    "likely": {
+     "start": 2.6855,
+     "seen": 23,
+     "fixed": false,
+     "change": -0.267
+    },
+    "open": {
+     "start": 2.6999,
+     "seen": 97,
+     "fixed": true,
+     "change": 0.0
+    },
+    "doubt": {
+     "start": 2.1306,
+     "seen": 96,
+     "fixed": true,
+     "change": 0.0
+    },
+    "wrong": {
+     "start": 1.6544,
+     "seen": 97,
+     "fixed": true,
+     "change": 0.0
+    },
+    "clause": {
+     "start": -0.108,
+     "seen": 300,
+     "fixed": true,
+     "change": 0.0
+    },
+    "two_objects": {
+     "start": -0.1303,
+     "seen": 14,
+     "fixed": false,
+     "change": 0.0887
+    },
+    "is_a": {
+     "start": -0.1995,
+     "seen": 3,
+     "fixed": false,
+     "change": -0.0934
+    },
+    "noun_action": {
+     "start": 0.14,
+     "seen": 73,
+     "fixed": true,
+     "change": 0.0
+    },
+    "helper_verb": {
+     "start": 0.063,
+     "seen": 16,
+     "fixed": false,
+     "change": -0.3622
+    },
+    "name_inside": {
+     "start": -0.8501,
+     "seen": 37,
+     "fixed": false,
+     "change": -0.3756
+    },
+    "place_of_action": {
+     "start": -0.1995,
+     "seen": 3,
+     "fixed": false,
+     "change": -0.2971
+    },
+    "carried_out": {
+     "start": 0.3272,
+     "seen": 68,
+     "fixed": true,
+     "change": 0.0
+    },
+    "name_before": {
+     "start": 0.0942,
+     "seen": 22,
+     "fixed": false,
+     "change": -0.5127
+    },
+    "received": {
+     "start": 0.2167,
+     "seen": 12,
+     "fixed": false,
+     "change": -0.1687
+    },
+    "its_own": {
+     "start": 0.2078,
+     "seen": 2,
+     "fixed": false,
+     "change": 0.0996
+    },
+    "unit_of": {
+     "start": 0.1623,
+     "seen": 9,
+     "fixed": false,
+     "change": 0.3489
+    },
+    "many": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -0.8102
+    },
+    "other": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -1.0554
+    }
+   },
+   "model": false,
+   "weights": [
+    -3.1995,
+    1.12
+   ]
+  },
+  "model": {
+   "gates": null,
+   "model": true,
+   "weights": [
+    -5.8332,
+    1.812,
+    -0.2565
+   ]
+  },
+  "model and gate": {
+   "gates": {
+    "right": {
+     "start": 4.2897,
+     "seen": 112,
+     "fixed": true,
+     "change": 0.0
+    },
+    "likely": {
+     "start": 2.6855,
+     "seen": 23,
+     "fixed": false,
+     "change": -0.267
+    },
+    "open": {
+     "start": 2.6999,
+     "seen": 97,
+     "fixed": true,
+     "change": 0.0
+    },
+    "doubt": {
+     "start": 2.1306,
+     "seen": 96,
+     "fixed": true,
+     "change": 0.0
+    },
+    "wrong": {
+     "start": 1.6544,
+     "seen": 97,
+     "fixed": true,
+     "change": 0.0
+    },
+    "clause": {
+     "start": -0.108,
+     "seen": 300,
+     "fixed": true,
+     "change": 0.0
+    },
+    "two_objects": {
+     "start": -0.1303,
+     "seen": 14,
+     "fixed": false,
+     "change": 0.0887
+    },
+    "is_a": {
+     "start": -0.1995,
+     "seen": 3,
+     "fixed": false,
+     "change": -0.0934
+    },
+    "noun_action": {
+     "start": 0.14,
+     "seen": 73,
+     "fixed": true,
+     "change": 0.0
+    },
+    "helper_verb": {
+     "start": 0.063,
+     "seen": 16,
+     "fixed": false,
+     "change": -0.3622
+    },
+    "name_inside": {
+     "start": -0.8501,
+     "seen": 37,
+     "fixed": false,
+     "change": -0.3756
+    },
+    "place_of_action": {
+     "start": -0.1995,
+     "seen": 3,
+     "fixed": false,
+     "change": -0.2971
+    },
+    "carried_out": {
+     "start": 0.3272,
+     "seen": 68,
+     "fixed": true,
+     "change": 0.0
+    },
+    "name_before": {
+     "start": 0.0942,
+     "seen": 22,
+     "fixed": false,
+     "change": -0.5127
+    },
+    "received": {
+     "start": 0.2167,
+     "seen": 12,
+     "fixed": false,
+     "change": -0.1687
+    },
+    "its_own": {
+     "start": 0.2078,
+     "seen": 2,
+     "fixed": false,
+     "change": 0.0996
+    },
+    "unit_of": {
+     "start": 0.1623,
+     "seen": 9,
+     "fixed": false,
+     "change": 0.3489
+    },
+    "many": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -0.8102
+    },
+    "other": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -1.0554
+    }
+   },
+   "model": true,
+   "weights": [
+    -7.3516,
+    1.5535,
+    -0.1219,
+    0.8934
+   ]
+  }
+ }
+}
