@@ -5,13 +5,18 @@ Copyright (c) 2026 John William Creighton (@s243a)
 
 # plawk — AWK feature audit & roadmap
 
-**Status**: living checklist (audited 2026-07; roadmap refreshed 2026-09-28). plawk is a *specialised* awk-like
-front-end for the hybrid WAM/LLVM target, not a full AWK clone — it adds things
-POSIX AWK has no notion of (multi-pass caches, `over query(Goal)` readers,
-generator blocks, durable LMDB stores, a Prolog foreign-call surface). This doc
-tracks how much of the *basic* AWK surface exists, so the DSL stays familiar to
-AWK users, and prioritises the gaps. Legend: ✅ done · ◐ partial · ⏳ surface
-only (runtime pending) · ❌ missing.
+**Status**: living checklist (audited 2026-07; roadmap refreshed 2026-09-28;
+Still-open / divergence notes re-probed 2026-12-28 against the current
+`claude/plawk-llvm-wam-hybrid-p9ujut` tip and gawk 5.2.1 `LC_ALL=C`). plawk is a
+*specialised* awk-like front-end for the hybrid WAM/LLVM target, not a full AWK
+clone — it adds things POSIX AWK has no notion of (multi-pass caches,
+`over query(Goal)` readers, generator blocks, durable LMDB stores, a Prolog
+foreign-call surface). This doc tracks how much of the *basic* AWK surface
+exists, so the DSL stays familiar to AWK users, and prioritises the gaps.
+Legend: ✅ done · ◐ partial · ⏳ surface only (runtime pending) · ❌ missing.
+Oracle pins for empty-input / absent-key / empty-SUBSEP / boundary-refusal
+edges live in `tests/test_plawk_gawk_oracle_pins.pl` (complements the
+foundation suites named below).
 
 ## Patterns
 
@@ -134,12 +139,21 @@ patterns, plus the pattern/next-line-brace wrong-output fix; `!seen[$1]++`; `len
   computed substr bounds, gawk's start-below-1 clamp), `$i` / `$(i±K)`. #4305.
 - `print > "file"`, `>>`, printf redirects, `/dev/stderr`/`/dev/stdout`. #4307.
 
-Deliberate, pinned divergences: integers above 2^53 stay exact (gawk rounds);
-signed `+inf`/`-nan` text is a string. (`x % 0` and `x / 0` used to give 0 and
-inf/nan; both are fatal now, exit 2, as in gawk -- `tests/test_plawk_div_zero.pl`.
-gawk rejects a CONSTANT `1 / 0` while compiling, exit 1; plawk stops at run time,
-exit 2. In a multi-item `print` whose later item divides by zero, plawk has already
-written the earlier items -- gawk evaluates them all first.)
+Deliberate, pinned divergences (still accurate on 2026-12-28; see also
+`tests/test_plawk_div_zero.pl`, `tests/test_plawk_gawk_oracle_pins.pl`):
+- integers above 2^53 stay exact (gawk rounds); signed `+inf`/`-nan` text is a string.
+- `x % 0` and `x / 0` are fatal, exit 2, as in gawk (`tests/test_plawk_div_zero.pl`).
+- **Constant `1 / 0`:** gawk rejects while compiling (exit 1); plawk builds and stops
+  at run time (exit 2).
+- **Multi-item `print` whose later item divides by zero:** plawk has already written
+  the earlier items (`print $1, 10 / $2` leaves `"b "` where gawk leaves nothing);
+  gawk evaluates every item first. Exit status matches (2).
+- **No autovivification (deliberate PLAWK extension):** a pure read of `arr[k]` never
+  inserts, so `length(arr["missing"])` is `0` and a later for-in / cardinality does
+  **not** see the key (gawk creates it on the read). Membership `k in arr` already
+  matched awk. Specified in the Arrays row, `PLAWK_ARRAY_VALUE_MODEL.md` §3 / §8,
+  and pinned by `tests/test_plawk_absent_key_read.pl` plus
+  `tests/test_plawk_gawk_oracle_pins.pl`.
 
 **Batch 2026-09c — LANDED** (#4310–#4324; #4325 and #4326 in review), each
 gawk-verified with IR held byte-identical for every other suite program:
@@ -157,23 +171,34 @@ gawk-verified with IR held byte-identical for every other suite program:
   (#4311).
 - `PLAWK_SCALAR_VALUE_MODEL.md` specifies the scalar value model (#4326, in review).
 
-**Still open** (probed 2026-09-28 against gawk 5.1.0; all decline or fail to parse —
-none miscompile):
-- **Array elements as general values** — the largest remaining gap, and the next
-  design (in review): element assignment `{ c[$1] = $2 }` (parse error; `=` only
-  takes `$0` / `row(...)`), element reads in conditions `if (c[$1] > 1)` (parse
-  error) and arithmetic `END { print s[k] / n }`, store-then-loop
-  `{ a[NR] = $0 } END { for (i = NR; i >= 1; i--) print a[i] }`, and `+=` on an
-  element alongside scalar work `{ c[$1] += $2; n++; print c[$1] }`.
-- `split` of a string literal or scalar source (`split("a,b,c", a, ",")`).
-- Arithmetic as a pattern or condition operand (`NR % 2 == 1`, `if (1 + 1 == 2)`);
-  the power operator `^`.
-- `{ $2 = …; print }` with a bare `print`.
-- In BEGIN: `exit` inside a loop, a special variable set under a condition, arrays.
-- String readings of a numeric slot (`n "x"`, `printf "%s", n`, `n == ""`).
-- Carried over: printf width/precision on non-field args where the value is an
-  integer-path read; `$NF`/`$i` in conditions and assoc keys; concatenated END array
-  reads (`print "a=" c["a"]`); unary minus on a variable (`print -n`);
+**Array elements as general values — LANDED** (was the 2026-09-28 "Still open"
+largest gap; see `PLAWK_ARRAY_VALUE_MODEL.md` §8 and
+`PLAWK_SCALAR_VALUE_MODEL.md`). The probes that declined or failed to parse now
+compile and match gawk (`LC_ALL=C`):
+- element assignment `{ c[$1] = $2 }` / `{ c[$1] = 5 }` / `{ c[$1] = $2 * 2 }`
+  (`tests/test_plawk_array_set.pl`, strnum/string writes in later §8 items);
+- element reads in conditions `if (c[$1] > 1)` (`tests/test_plawk_array_reads.pl`);
+- END arithmetic over loop-keyed / literal-key elements
+  (`END { for (k in c) print k, c[k] / n }`);
+- store-then-loop tac `{ a[NR] = $0 } END { for (i = NR; i >= 1; i--) print a[i] }`;
+- `+=` on an element beside scalar work `{ c[$1] += $2; n++; print c[$1] }`.
+
+**Still open** (re-probed 2026-12-28 against gawk 5.2.1 `LC_ALL=C`; all decline or
+fail to parse — none miscompile):
+- `split` of a string literal or scalar source (`split("a,b,c", a, ",")`) — parse error.
+- Arithmetic as a bare pattern (`NR % 2 == 1`) — parse error; the power operator `^`
+  — decline.
+- `{ $2 = …; print }` with a bare `print` — decline.
+- In BEGIN: `exit` inside a loop — decline; arrays in BEGIN still limited.
+- String readings of a numeric slot: concat `n "x"` / unset `print n "x"` now work;
+  `printf "%s", n` and `n == ""` still decline.
+- Carried over / boundary refusals (pinned in
+  `tests/test_plawk_gawk_oracle_pins.pl` and `tests/test_plawk_cond_specials.pl`):
+  concatenated END array reads (`print "a=" c["a"]`) decline (the comma form
+  `print "a=", c["a"]` works); `while (length($N) …)` / `while (length(a[k]) …)`
+  decline (bare `while (length …)` / `while (length($0) …)` work);
+  bare pattern `length($N) > K` is still a parse error (`length` / `length($0)`
+  patterns work); unary minus on a variable (`print -n`) — parse error;
   `x = toupper($1)`; `index(toupper(...), ...)`; `asort` (gawk-only).
 
 0. **Numeric specials as condition operands — LANDED.** A row of silent wrong outputs,
