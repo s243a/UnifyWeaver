@@ -30,11 +30,18 @@ Nobody aims for an answer. The mix of yes, no and open is whatever real sentence
 
 - Three readers answer blind, from the same instructions: two fresh Claude sessions and Gemini, which John starts.
 - Where all three agree, that is the answer, whatever John says about one of the 10 below. His disagreements there are reported apart.
-- John settles the rest, without seeing what any program said or which reader gave which answer, in a list that also holds 10 agreed ones mixed in as a check. Any he leaves are left out of the main count. Their number is reported, and so is the count with the answer that two of the three readers gave.
+- John settles the rest, without seeing what any program said or which reader gave which answer, in a shuffled list that also holds 10 agreed ones mixed in as a check. Any he leaves are left out of the main count. Their number is reported, and so is the count with the answer that two of the three readers gave.
 - Each statement is judged by itself: the "not" version isn't assumed to be the opposite.
 - A question that two readers mark `skip` is dropped before scoring.
 - Gemini's list holds the sentences, so it isn't here. Its SHA-256 is `b8ab7852f9c2a97f8a8d80ee72b7cc6762aa214cc98cecc0b541f65bf92a418e`.
 - The answers are then frozen by digest. Nothing changes after the run.
+
+### What happened, before the run
+
+- **The three readers agree on 381 of 420.** The other 39 and the 10 agreed ones went to John.
+- **He answered the first 34 of the 49 and stopped there.** The list was in random order, so where he stopped doesn't depend on the statements. 27 of the disputed ones are settled, 12 are left out, and he answered 7 of the 10 agreed ones.
+- **He often gave two answers:** one from the context, and `open` in a strict sense. `READ.md` told the other readers to use only what the sentence claims, so where one of his two is `open`, `open` counts. His context answers get a count of their own, with the same three marks beside it. That choice was made after his first 18 answers and before any scoring. **It can favour the claims rules, which say `open` often**, so a pass that depends on it will be reported as such.
+- **He asked to be told of likely mistakes.** I asked back about three, without saying what anyone else had answered, and all three changed: `open` for one he had called false, `open` and true by context for another, and false for one where he had missed a "not". His first answers are kept and get a count too.
 
 ## Scoring, once
 
@@ -50,7 +57,7 @@ Marks 2 and 3 are about the counts seen, not a guarantee, so their ranges and to
 
 On the made-up pairs the same three numbers were 4 against 61, 97%, and 97% (145 of 149).
 
-Also reported, for each sample and kind: answers right, share of yes and no answers found, how often each arm answers at all, fixed and broken against events, and a hand-sorted list of the misses. As a second look: the same counts with only the answers all three readers agreed on, with two-of-three answers for the ones left out, with Gemini's answers alone, and without the 17 statements that have the same words as their sentence.
+Also reported, for each sample and kind: answers right, share of yes and no answers found, how often each arm answers at all, fixed and broken against events, and a hand-sorted list of the misses. As a second look: the same counts with only the answers all three readers agreed on, with two-of-three answers for the ones left out, with Gemini's answers alone, with John's context answers, with his first answers, and without the 17 statements that have the same words as their sentence.
 
 **Why 140 sentences.** In a rough simulation with events wrong on a fifth of the scope questions, all three marks are met 96 times in 100 if claims' yes and no answers are really right 95% of the time, 70 in 100 at 93%, and 12 in 100 at 89%. So a pass means clearly good, and a narrow fail on mark 2 can be chance. More sentences would mostly add reading for John.
 

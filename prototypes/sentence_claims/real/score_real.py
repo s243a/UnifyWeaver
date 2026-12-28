@@ -30,7 +30,8 @@ RULES = ('claims.pl', 'claim_words.pl', 'read.py', 'arms.py', 'parse_roles.py')
 FILES = ('PLAN.md', 'READ.md', 'WRITER.md', 'draw.py', 'drawn.jsonl', 'rejected.tsv',
          'statements.jsonl', 'answers.tsv', 'score_real.py')
 GUM = '1d999e5a0327ecb83015007774f6a9be23ecbc41'
-CONTROLS = 10  # agreed ones that John is shown among the disputed ones
+CONTROLS = 7  # agreed ones that John answered, of 10 in his list
+JOHN = ('john', 'john_context', 'john_first')
 READERS = ('reader_a', 'reader_b', 'gemini')
 WANTED = {('ordinary', 'any'): 60} | {
     ('scope', k): 20 for k in ('clause', 'infinitive', 'not', 'if or might')}
@@ -92,7 +93,7 @@ def load(gum):
     """Every question, with the three readers' answers and the one that counts."""
     rows = [json.loads(line) for line in lines_of('statements.jsonl')]
     head, *lines = [line.split('\t') for line in lines_of('answers.tsv')]
-    assert head == ['id', *READERS, 'john']
+    assert head == ['id', *READERS, *JOHN]
     given = {line[0]: dict(zip(head[1:], line[1:], strict=True)) for line in lines}
     assert len(given) == len(lines) and given.keys() == {r['id'] for r in rows}
     assert len({r['id'] for r in rows}) == len(rows) == 420
@@ -109,6 +110,8 @@ def load(gum):
                 r['statement'] = r['statement'].replace(old, new)
         three = [r[k] for k in READERS]
         assert set(three) <= allowed and r['john'] in allowed | {'', 'left out'}
+        his = [r[k] for k in JOHN]
+        assert his in (['', '', ''], ['left out', '', '']) or set(his) <= allowed
         r['agreed'] = len(set(three)) == 1
         r['most'] = max(three, key=three.count) if len(set(three)) < 3 else ''
         if r['agreed'] or r['most'] == 'skip':  # John's answer to an agreed one is only a check
@@ -116,6 +119,9 @@ def load(gum):
         else:
             assert r['john'], f'not settled: {r["id"]}'
             r['gold'] = r['john']
+        settled = r['gold'] == r['john'] and not r['agreed'] and r['john_context']
+        r['context'] = r['john_context'] if settled else r['gold']
+        r['first'] = r['john_first'] if settled else r['gold']
     assert sum(r['agreed'] and r['john'] != '' for r in rows) == CONTROLS
     return rows
 
@@ -134,7 +140,7 @@ def answers(rows, mnli):
             'trained model': score_test.first.trained_model(mnli, asked)}
     assert all(len(v) == len(rows) and set(v) <= set(score_test.ANSWERS) for v in said.values())
     keep = ('id', 'doc', 'sample', 'kind', 'type', 'identical', 'gold', 'agreed', 'most', 'gemini',
-            'john')
+            'john', 'context', 'first')
     return [{k: r[k] for k in keep} | {arm: said[arm][i] for arm in ARMS}
             for i, r in enumerate(rows)]
 
@@ -278,6 +284,8 @@ def report(rows):
                 ('only where all three readers agree', [r for r in counted if r['agreed']], 'gold'),
                 ('two of three where left out', patched, 'gold'),
                 ("Gemini's answers alone", rows, 'gemini'),
+                ("John's context answers", rows, 'context'),
+                ("John's first answers", rows, 'first'),
                 ('without statements identical to their sentence',
                  [r for r in counted if not r['identical']], 'gold')):
             part = [r for r in part if r['sample'] == sample and r[gold] in ('yes', 'no', 'open')]
@@ -289,6 +297,10 @@ def report(rows):
     lines += ['', f'John agrees with the three readers on {same} of the {len(checks)} agreed '
                   'ones he was shown', '']
     lines += [f'{result}: {what}' for result, what in marks(samples)]
+    context = [r | {'gold': r['context']} for r in rows if r['context'] in ('yes', 'no', 'open')]
+    lines += ['', "The same marks with John's context answers. This doesn't decide."]
+    lines += [f'  {result}: {what}' for result, what in marks(
+        {s: [r for r in context if r['sample'] == s] for s in samples})]
     return '\n'.join(lines) + '\n'
 
 
