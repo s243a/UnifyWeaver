@@ -4064,7 +4064,16 @@ function snapshot_row(state, template, witnessCells) {
   for (let i = 0; i < (witnessCells || []).length; i++) {
     wvals.push(Runtime.copy_term(state, witnessCells[i]));
   }
-  return { template: Runtime.copy_term(state, template), witnesses: wvals };
+  // With no witnesses (findall/aggregate_all, including when those
+  // predicates are reached through call/1), each answer is a copy with
+  // fresh variables, as compiled EndAggregate already does.
+  // Runtime.copy_term keeps unbound names, so separate answers used to
+  // share variables. bagof/setof keep the named copy: their witness
+  // grouping and the template-witness link rely on those names.
+  const templateCopy = (!witnessCells || witnessCells.length === 0)
+    ? copy_term_fresh(state, template, Object.create(null), new Map(), new_answer_var)
+    : Runtime.copy_term(state, template);
+  return { template: templateCopy, witnesses: wvals };
 }
 
 collect_goal_rows = function (program, parent, goal, template, witnessCells) {
