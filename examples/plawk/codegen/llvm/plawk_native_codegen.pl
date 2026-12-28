@@ -21219,6 +21219,8 @@ plawk_getline_main_var_ir(Prefix, OpIndex, VarInput, NrInput, VarNext, StNext,
 
 % `status = "cmd" | getline`: replace `$0`, capture status, and advance the
 % hidden logical NR/FNR slot only after a successful command-output read.
+% Status is an assignment (1/0/-1), so its numeric slot stores the assigned mark
+% (plawk_unset_marking_action/2) -- an unexecuted capture must print "" not 0.
 plawk_scalar_action_sequence_pairs([getline_pipe_record_capture(Status, Command) | Rest], Slots, AssocPlan, FieldSeparator, OutputSeparator, Prefix, CurrentLabel, RuleIndex,
         OpIndex, Values0, Values, FinalOpIndex, ExitLabel, NextExits) -->
     { string(Command),
@@ -21226,9 +21228,12 @@ plawk_scalar_action_sequence_pairs([getline_pipe_record_capture(Status, Command)
       plawk_record_number_slot(Slots, NrIndex),
       nth0(NrIndex, Values0, NrInput),
       plawk_getline_pipe_record_ir(Prefix, OpIndex, Command, NrInput, StNext,
-          NrNext, GlobalIR, IR),
+          NrNext, GlobalIR, IR0),
+      plawk_scalar_assigned_store_ir(StSlot, StIndex, Prefix, OpIndex, StoreIR),
+      plawk_join_nonempty_ir([IR0, StoreIR], IR),
       replace_nth0(StIndex, Values0, StNext, Values1),
       replace_nth0(NrIndex, Values1, NrNext, Values2),
+      plawk_walker_assigned_add(Status),
       NextOpIndex is OpIndex + 1
     },
     [GlobalIR-IR],
@@ -21251,7 +21256,7 @@ plawk_scalar_action_sequence_pairs([getline_pipe_record(Command) | Rest], Slots,
         NextOpIndex, Values1, Values, FinalOpIndex, ExitLabel, NextExits).
 
 % `status = "cmd" | getline var`: update Var only on success, capture status,
-% and advance NR/FNR without changing `$0` or NF.
+% and advance NR/FNR without changing `$0` or NF. Status stores the assigned mark.
 plawk_scalar_action_sequence_pairs([getline_pipe_capture(Status, Var, Command) | Rest], Slots, AssocPlan, FieldSeparator, OutputSeparator, Prefix, CurrentLabel, RuleIndex,
         OpIndex, Values0, Values, FinalOpIndex, ExitLabel, NextExits) -->
     { string(Command),
@@ -21261,10 +21266,13 @@ plawk_scalar_action_sequence_pairs([getline_pipe_capture(Status, Var, Command) |
       plawk_record_number_slot(Slots, NrIndex),
       nth0(NrIndex, Values0, NrInput),
       plawk_getline_pipe_ir(Prefix, OpIndex, Command, VarInput, NrInput,
-          VarNext, StNext, NrNext, GlobalIR, IR),
+          VarNext, StNext, NrNext, GlobalIR, IR0),
+      plawk_scalar_assigned_store_ir(StSlot, StIndex, Prefix, OpIndex, StoreIR),
+      plawk_join_nonempty_ir([IR0, StoreIR], IR),
       replace_nth0(VarIndex, Values0, VarNext, Values1),
       replace_nth0(StIndex, Values1, StNext, Values2),
       replace_nth0(NrIndex, Values2, NrNext, Values3),
+      plawk_walker_assigned_add(Status),
       NextOpIndex is OpIndex + 1
     },
     [GlobalIR-IR],
@@ -21290,15 +21298,18 @@ plawk_scalar_action_sequence_pairs([getline_pipe_read(Var, Command) | Rest], Slo
         NextOpIndex, Values2, Values, FinalOpIndex, ExitLabel, NextExits).
 
 % `status = getline`: replace the current record, capture status, and advance
-% NR/FNR only when a record was actually read.
+% NR/FNR only when a record was actually read. Status stores the assigned mark.
 plawk_scalar_action_sequence_pairs([getline_main_record_capture(Status) | Rest], Slots, AssocPlan, FieldSeparator, OutputSeparator, Prefix, CurrentLabel, RuleIndex,
         OpIndex, Values0, Values, FinalOpIndex, ExitLabel, NextExits) -->
     { nth0(StIndex, Slots, StSlot), plawk_slot_name(StSlot, Status),
       plawk_record_number_slot(Slots, NrIndex),
       nth0(NrIndex, Values0, NrInput),
-      plawk_getline_main_record_ir(Prefix, OpIndex, NrInput, StNext, NrNext, IR),
+      plawk_getline_main_record_ir(Prefix, OpIndex, NrInput, StNext, NrNext, IR0),
+      plawk_scalar_assigned_store_ir(StSlot, StIndex, Prefix, OpIndex, StoreIR),
+      plawk_join_nonempty_ir([IR0, StoreIR], IR),
       replace_nth0(StIndex, Values0, StNext, Values1),
       replace_nth0(NrIndex, Values1, NrNext, Values2),
+      plawk_walker_assigned_add(Status),
       NextOpIndex is OpIndex + 1
     },
     [''-IR],
@@ -21319,6 +21330,7 @@ plawk_scalar_action_sequence_pairs([getline_main_record | Rest], Slots, AssocPla
 
 % `status = getline var`: the persistent line id updates Var on success while
 % $0/NF remain untouched; status and the hidden record number are threaded too.
+% Status stores the assigned mark (EOF 0 is assigned; an unexecuted capture is not).
 plawk_scalar_action_sequence_pairs([getline_main_var_capture(Status, Var) | Rest], Slots, AssocPlan, FieldSeparator, OutputSeparator, Prefix, CurrentLabel, RuleIndex,
         OpIndex, Values0, Values, FinalOpIndex, ExitLabel, NextExits) -->
     { nth0(VarIndex, Slots, VarSlot), plawk_slot_name(VarSlot, Var),
@@ -21327,10 +21339,13 @@ plawk_scalar_action_sequence_pairs([getline_main_var_capture(Status, Var) | Rest
       plawk_record_number_slot(Slots, NrIndex),
       nth0(NrIndex, Values0, NrInput),
       plawk_getline_main_var_ir(Prefix, OpIndex, VarInput, NrInput,
-          VarNext, StNext, NrNext, GlobalIR, IR),
+          VarNext, StNext, NrNext, GlobalIR, IR0),
+      plawk_scalar_assigned_store_ir(StSlot, StIndex, Prefix, OpIndex, StoreIR),
+      plawk_join_nonempty_ir([IR0, StoreIR], IR),
       replace_nth0(VarIndex, Values0, VarNext, Values1),
       replace_nth0(StIndex, Values1, StNext, Values2),
       replace_nth0(NrIndex, Values2, NrNext, Values3),
+      plawk_walker_assigned_add(Status),
       NextOpIndex is OpIndex + 1
     },
     [GlobalIR-IR],
@@ -21354,12 +21369,16 @@ plawk_scalar_action_sequence_pairs([getline_main_var(Var) | Rest], Slots, AssocP
         NextOpIndex, Values2, Values, FinalOpIndex, ExitLabel, NextExits).
 
 % `status = getline < "file"`: update the current record and the status slot.
+% Status stores the assigned mark.
 plawk_scalar_action_sequence_pairs([getline_file_record_capture(Status, File) | Rest], Slots, AssocPlan, FieldSeparator, OutputSeparator, Prefix, CurrentLabel, RuleIndex,
         OpIndex, Values0, Values, FinalOpIndex, ExitLabel, NextExits) -->
     { string(File),
       nth0(StIndex, Slots, StSlot), plawk_slot_name(StSlot, Status),
-      plawk_getline_record_ir(Prefix, OpIndex, File, StNext, GlobalIR, IR),
+      plawk_getline_record_ir(Prefix, OpIndex, File, StNext, GlobalIR, IR0),
+      plawk_scalar_assigned_store_ir(StSlot, StIndex, Prefix, OpIndex, StoreIR),
+      plawk_join_nonempty_ir([IR0, StoreIR], IR),
       replace_nth0(StIndex, Values0, StNext, Values1),
+      plawk_walker_assigned_add(Status),
       NextOpIndex is OpIndex + 1
     },
     [GlobalIR-IR],
@@ -21379,15 +21398,20 @@ plawk_scalar_action_sequence_pairs([getline_file_record(File) | Rest], Slots, As
 % `status = getline var < "file"`: read the next line into the Var string slot
 % and the 1/0/-1 status into the Status i64 slot (a dual-slot write). The file is
 % opened lazily and advanced one line per call via a per-site handle global.
+% Status stores the assigned mark: executed EOF (0) / success (1) / error (-1)
+% print as numbers; an unexecuted capture prints "" (see PLAWK_SCALAR_VALUE_MODEL).
 plawk_scalar_action_sequence_pairs([getline_capture(Status, Var, File) | Rest], Slots, AssocPlan, FieldSeparator, OutputSeparator, Prefix, CurrentLabel, RuleIndex,
         OpIndex, Values0, Values, FinalOpIndex, ExitLabel, NextExits) -->
     { string(File),
       nth0(VarIndex, Slots, VarSlot), plawk_slot_name(VarSlot, Var),
       nth0(VarIndex, Values0, VarInput),
       nth0(StIndex, Slots, StSlot), plawk_slot_name(StSlot, Status),
-      plawk_getline_ir(Prefix, OpIndex, File, VarInput, VarNext, StNext, GlobalIR, IR),
+      plawk_getline_ir(Prefix, OpIndex, File, VarInput, VarNext, StNext, GlobalIR, IR0),
+      plawk_scalar_assigned_store_ir(StSlot, StIndex, Prefix, OpIndex, StoreIR),
+      plawk_join_nonempty_ir([IR0, StoreIR], IR),
       replace_nth0(VarIndex, Values0, VarNext, Values1),
       replace_nth0(StIndex, Values1, StNext, Values2),
+      plawk_walker_assigned_add(Status),
       NextOpIndex is OpIndex + 1
     },
     [GlobalIR-IR],
@@ -22447,11 +22471,12 @@ plawk_slot_assigned_width(256).
 %  The safety rule, and the reason this cannot produce wrong output: a slot is
 %  tracked only when EVERY reachable assignment to its name is an update-shaped
 %  action -- one that goes through plawk_scalar_update_operation_ir/9, the single
-%  emitter that writes the mark. A name also written by a getline capture, a
-%  `gsub` count or a dynrec bind (which write slot values through their own
-%  emitters, without a mark) is therefore NOT tracked, and keeps rendering 0 as
-%  before. So "tracked" means "every write is marked", by construction rather than
-%  by diligence.
+%  emitter that writes the mark -- or is one of the writers that store the mark
+%  themselves (plawk_unset_marking_action/2: the `n = split(...)` / `n = gsub(...)`
+%  counts, and every getline capture status). A name also written by a dynrec bind
+%  (which writes slot values through its own emitter, without a mark) is therefore
+%  NOT tracked, and keeps rendering 0 as before. So "tracked" means "every write is
+%  marked", by construction rather than by diligence.
 %
 %  A name with NO reachable assignment at all is also tracked: it can only ever be
 %  unset, and its mark can only ever be false.
@@ -22483,7 +22508,8 @@ plawk_unset_name_only_updated(Rules, Name) :-
 %  the copy `m = n`): plawk_scalar_update_action_name/2 reports reads too (so a read
 %  gets a slot), but a read writes nothing, so it cannot leave n's mark stale. Only
 %  the plain shapes: a multi-write action (a getline capture, a gsub / split count,
-%  a dynrec bind) reports names it really writes, some without a mark.
+%  a dynrec bind) reports names it really writes; getline status / count rows mark,
+%  a dynrec bind still does not.
 plawk_unset_plain_read(Action, Name) :-
     functor(Action, F, A),
     memberchk(F/A, [set/2, add/2, inc/1, dec/1]),
@@ -22491,13 +22517,21 @@ plawk_unset_plain_read(Action, Name) :-
     Writer \== Name.
 
 %  An assignment that stores the assigned mark: every update-shaped action (its
-%  emitter wrapper marks), and the `n = split(...)` / `n = gsub(...)` counts (their
-%  walker rows mark).
+%  emitter wrapper marks), the `n = split(...)` / `n = gsub(...)` counts, and every
+%  getline capture status (their walker rows mark). A getline's Var target is
+%  update-shaped via plawk_scalar_action_update/3 (string/strnum; no mark needed);
+%  Status is the numeric half and is listed here.
 plawk_unset_marking_action(Action, Name) :-
     plawk_scalar_action_update(Action, Name, _Operation),
     !.
 plawk_unset_marking_action(split_count(Name, _Split), Name).
 plawk_unset_marking_action(gsub_count(Name, _Global, _Regex, _Repl, _Target), Name).
+plawk_unset_marking_action(getline_capture(Name, _Var, _File), Name).
+plawk_unset_marking_action(getline_file_record_capture(Name, _File), Name).
+plawk_unset_marking_action(getline_main_record_capture(Name), Name).
+plawk_unset_marking_action(getline_main_var_capture(Name, _Var), Name).
+plawk_unset_marking_action(getline_pipe_record_capture(Name, _Command), Name).
+plawk_unset_marking_action(getline_pipe_capture(Name, _Var, _Command), Name).
 
 %  Actions at any depth (an `if` branch, a loop body) that assign Name.
 plawk_end_actions_assigning(Actions, Name, Action) :-
