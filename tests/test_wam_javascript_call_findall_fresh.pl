@@ -32,6 +32,9 @@
 :- dynamic user:cfm_link/2.
 :- dynamic user:cfm_two/2.
 :- dynamic user:cfm_qq/2.
+:- dynamic user:cfm_p_ba/2.
+:- dynamic user:cfm_p_ab/2.
+:- dynamic user:cfm_p_many/2.
 :- dynamic user:cfm_nest/1.
 :- dynamic user:cfm_print_compiled/0.
 :- dynamic user:cfm_print_meta/0.
@@ -64,6 +67,15 @@
 :- dynamic user:cfm_print_setof_exist/0.
 :- dynamic user:cfm_print_bagof_witness/0.
 :- dynamic user:cfm_print_setof_witness/0.
+:- dynamic user:cfm_print_setof_ba/0.
+:- dynamic user:cfm_print_setof_ab/0.
+:- dynamic user:cfm_print_setof_many/0.
+:- dynamic user:cfm_print_setof_compiled_ba/0.
+:- dynamic user:cfm_print_setof_compiled_ab/0.
+:- dynamic user:cfm_print_setof_compiled_many/0.
+:- dynamic user:cfm_setof_ba_order/0.
+:- dynamic user:cfm_setof_ab_order/0.
+:- dynamic user:cfm_setof_many_order/0.
 :- dynamic user:cfm_bagof_exist_ok/0.
 :- dynamic user:cfm_bagof_exist_share/0.
 :- dynamic user:cfm_bagof_exist_distinct/0.
@@ -82,6 +94,26 @@ user:cfm_link(A, B) :- A = B.
 user:cfm_two(A, B) :- user:cfm_link(A, B).
 user:cfm_two(A, B) :- user:cfm_link(A, B).
 user:cfm_qq(X, X).
+% Distinguishable non-ground rows. Clause order is part of the case:
+% SWI 9.0.4 setof orders these answers by variable order, and the
+% reverse clause order changes the ordered alpha-normalized list.
+user:cfm_p_ba(_, b).
+user:cfm_p_ba(_, a).
+user:cfm_p_ab(_, a).
+user:cfm_p_ab(_, b).
+% Twelve rows cross FA9/FA10. Lexical FA names would put FA10 before FA2.
+user:cfm_p_many(_, t11).
+user:cfm_p_many(_, t10).
+user:cfm_p_many(_, t09).
+user:cfm_p_many(_, t08).
+user:cfm_p_many(_, t07).
+user:cfm_p_many(_, t06).
+user:cfm_p_many(_, t05).
+user:cfm_p_many(_, t04).
+user:cfm_p_many(_, t03).
+user:cfm_p_many(_, t02).
+user:cfm_p_many(_, t01).
+user:cfm_p_many(_, t00).
 user:cfm_nest(f(X, g(X, Y), [X, Y])) :- user:cfm_two(X, Y).
 
 user:cfm_print_compiled :-
@@ -143,6 +175,27 @@ user:cfm_print_setof_witness :-
     ->  write(shared), nl
     ;   write(unshared), nl
     ).
+% Ordered alpha-normalized lists are compared with SWI by the printer
+% check: share_pattern keeps list order and numbers variables by first
+% occurrence. Goals inside setof stay unqualified.
+user:cfm_print_setof_ba :-
+    call(setof(f(X, T), cfm_p_ba(X, T), L)),
+    write(L), nl.
+user:cfm_print_setof_ab :-
+    call(setof(f(X, T), cfm_p_ab(X, T), L)),
+    write(L), nl.
+user:cfm_print_setof_many :-
+    call(setof(f(X, T), cfm_p_many(X, T), L)),
+    write(L), nl.
+user:cfm_print_setof_compiled_ba :-
+    setof(f(X, T), cfm_p_ba(X, T), L),
+    write(L), nl.
+user:cfm_print_setof_compiled_ab :-
+    setof(f(X, T), cfm_p_ab(X, T), L),
+    write(L), nl.
+user:cfm_print_setof_compiled_many :-
+    setof(f(X, T), cfm_p_many(X, T), L),
+    write(L), nl.
 
 user:cfm_compiled_ok :-
     findall(X-Y, user:cfm_two(X, Y), L),
@@ -290,6 +343,22 @@ user:cfm_setof_witness_ok :-
     call(setof(X, cfm_qq(X, Y), L)),
     L = [Z],
     Z == Y.
+user:cfm_setof_ba_order :-
+    call(setof(f(X, T), cfm_p_ba(X, T), L)),
+    L = [f(A, a), f(B, b)],
+    A \== B.
+user:cfm_setof_ab_order :-
+    call(setof(f(X, T), cfm_p_ab(X, T), L)),
+    L = [f(A, b), f(B, a)],
+    A \== B.
+user:cfm_setof_many_order :-
+    call(setof(f(X, T), cfm_p_many(X, T), L)),
+    findall(T, member(f(_, T), L), Tags),
+    Tags == [t00, t01, t02, t03, t04, t05, t06, t07, t08, t09, t10, t11],
+    findall(V, member(f(V, _), L), Vars),
+    length(Vars, 12),
+    sort(Vars, Unique),
+    length(Unique, 12).
 
 user:cfm_nested_identity(Outer) :-
     Outer = [L1, L2],
@@ -299,13 +368,18 @@ user:cfm_nested_identity(Outer) :-
     P \== R, T \== V, P \== T, R \== V.
 
 call_findall_preds([
-    user:cfm_link/2, user:cfm_two/2, user:cfm_qq/2, user:cfm_nest/1,
+    user:cfm_link/2, user:cfm_two/2, user:cfm_qq/2,
+    user:cfm_p_ba/2, user:cfm_p_ab/2, user:cfm_p_many/2, user:cfm_nest/1,
     user:cfm_print_compiled/0, user:cfm_print_meta/0, user:cfm_print_nest/0,
     user:cfm_print_retry/0, user:cfm_print_after/0,
     user:cfm_print_nested_cc/0, user:cfm_print_nested_cm/0,
     user:cfm_print_nested_mc/0, user:cfm_print_nested_mm/0,
     user:cfm_print_bagof_exist/0, user:cfm_print_setof_exist/0,
     user:cfm_print_bagof_witness/0, user:cfm_print_setof_witness/0,
+    user:cfm_print_setof_ba/0, user:cfm_print_setof_ab/0, user:cfm_print_setof_many/0,
+    user:cfm_print_setof_compiled_ba/0, user:cfm_print_setof_compiled_ab/0,
+    user:cfm_print_setof_compiled_many/0,
+    user:cfm_setof_ba_order/0, user:cfm_setof_ab_order/0, user:cfm_setof_many_order/0,
     user:cfm_compiled_ok/0, user:cfm_meta_ok/0, user:cfm_meta_share/0,
     user:cfm_meta_distinct/0, user:cfm_meta_bind/0, user:cfm_meta_unify/0,
     user:cfm_meta_count/0, user:cfm_meta_nest/0, user:cfm_meta_callvar/0,
@@ -322,7 +396,7 @@ call_findall_preds([
     user:cfm_nested_identity/1
 ]).
 
-sel_callee_preds([cfm_link/2, cfm_two/2, cfm_qq/2, cfm_nest/1, cfm_nested_identity/1]).
+sel_callee_preds([cfm_link/2, cfm_two/2, cfm_qq/2, cfm_p_ba/2, cfm_p_ab/2, cfm_p_many/2, cfm_nest/1, cfm_nested_identity/1]).
 
 sel_caller_preds([
     cfm_print_compiled/0, cfm_print_meta/0, cfm_print_nest/0,
@@ -331,6 +405,10 @@ sel_caller_preds([
     cfm_print_nested_mc/0, cfm_print_nested_mm/0,
     cfm_print_bagof_exist/0, cfm_print_setof_exist/0,
     cfm_print_bagof_witness/0, cfm_print_setof_witness/0,
+    cfm_print_setof_ba/0, cfm_print_setof_ab/0, cfm_print_setof_many/0,
+    cfm_print_setof_compiled_ba/0, cfm_print_setof_compiled_ab/0,
+    cfm_print_setof_compiled_many/0,
+    cfm_setof_ba_order/0, cfm_setof_ab_order/0, cfm_setof_many_order/0,
     cfm_compiled_ok/0, cfm_meta_ok/0, cfm_meta_share/0,
     cfm_meta_distinct/0, cfm_meta_bind/0, cfm_meta_unify/0,
     cfm_meta_count/0, cfm_meta_nest/0, cfm_meta_callvar/0,
@@ -370,7 +448,10 @@ printers([
     cfm_print_nested_cc, cfm_print_nested_cm,
     cfm_print_nested_mc, cfm_print_nested_mm,
     cfm_print_bagof_exist, cfm_print_setof_exist,
-    cfm_print_bagof_witness, cfm_print_setof_witness
+    cfm_print_bagof_witness, cfm_print_setof_witness,
+    cfm_print_setof_ba, cfm_print_setof_ab, cfm_print_setof_many,
+    cfm_print_setof_compiled_ba, cfm_print_setof_compiled_ab,
+    cfm_print_setof_compiled_many
 ]).
 
 bool_queries([
@@ -383,7 +464,8 @@ bool_queries([
     cfm_bagof_exist_count, cfm_bagof_exist_unify,
     cfm_setof_exist_ok, cfm_setof_exist_share, cfm_setof_exist_distinct,
     cfm_setof_exist_count, cfm_setof_exist_unify,
-    cfm_bagof_witness_ok, cfm_setof_witness_ok
+    cfm_bagof_witness_ok, cfm_setof_witness_ok,
+    cfm_setof_ba_order, cfm_setof_ab_order, cfm_setof_many_order
 ]).
 
 setup_call_findall :-
@@ -652,6 +734,9 @@ test(swi_expected_identity) :-
     assertion(once(user:cfm_setof_exist_unify)),
     assertion(once(user:cfm_bagof_witness_ok)),
     assertion(once(user:cfm_setof_witness_ok)),
+    assertion(once(user:cfm_setof_ba_order)),
+    assertion(once(user:cfm_setof_ab_order)),
+    assertion(once(user:cfm_setof_many_order)),
     once(( swi_printer_records(cfm_print_meta, MetaLines),
            length(MetaLines, 1)
          )).

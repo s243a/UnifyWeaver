@@ -1532,6 +1532,18 @@ function compare_terms(intern, state, a, b) {
   return 0;
 }
 
+function answer_var_index(name) {
+  if (typeof name !== "string" || name.length < 3) return null;
+  if (name.charCodeAt(0) !== 70 || name.charCodeAt(1) !== 65) return null;
+  let n = 0;
+  for (let i = 2; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    if (c < 48 || c > 57) return null;
+    n = n * 10 + (c - 48);
+  }
+  return n;
+}
+
 // bagof/3 and setof/3 only. SWI 9.0.4 standard order treats an integer
 // and a float of the same value as distinct: the float is smaller
 // (compare(2, 2.0) = >). compare_terms stays unchanged for sort/3,
@@ -1544,6 +1556,18 @@ function compare_bagof_terms(intern, state, a, b) {
   if (ca !== cb) return ca < cb ? -1 : 1;
   if (ca === 0) {
     if (a.name === b.name) return 0;
+    // Fresh answer variables are named FA<n>, and n increases with each
+    // copy. Lexical order puts FA10 before FA9. SWI 9.0.4 setof orders
+    // these non-ground rows by variable order, and a later copy compares
+    // smaller, so FA ids compare numerically with the later id first.
+    // Other unbound names stay lexical. Witnessed bagof/setof keep those
+    // named copies; this comparison does not rename them.
+    const ia = answer_var_index(a.name);
+    const ib = answer_var_index(b.name);
+    if (ia !== null && ib !== null) {
+      if (ia === ib) return 0;
+      return ia > ib ? -1 : 1;
+    }
     return a.name < b.name ? -1 : 1;
   }
   if (ca === 1) {
