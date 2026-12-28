@@ -18,18 +18,18 @@ A search for *companies that Boeing inspected* has a name, Boeing, and an **othe
 - The answer stays the same with the 5 unsettled lifts counted either way, and with either reader alone.
 - This is about removing false lifts, given a lift. It says nothing about what the rules miss, about a ranking, or about the whole search.
 
-**How it was tried.** 90 pairs of 34 new actions and 65 names. 3,554 sentences with the action's words were drawn by chance, the rules lifted 550 one way, and 392 of these were read, with 60 others mixed in. Two blind readers agreed on 98.7% (kappa 0.94), and a third settled 8. All are Claude, so they can share the same mistakes, and no person has checked them.
+**How it was tried.** 90 pairs of 34 new actions and 65 names. 3,554 sentences with the action's words were drawn by chance, the rules lifted 550 one way, and 392 of these were read, with 60 others mixed in. Two blind readers agreed on 98.7% (kappa 0.94), and a third judged the other 8. All are Claude, so they can share the same mistakes, and no person has checked them.
 
 ## What it shows
 
 Looking back, not a test:
 
-- **Most lifts of ordinary sentences are false.** Only 12% were right here, against 47% in the earlier sets. Those took the sentences closest in meaning to the search, and these were drawn by chance.
+- **Most lifts of ordinary sentences are false.** Only 12% were right here, against 47% in the earlier sets. Those took the sentences closest in meaning to the search, and these were drawn by chance. The actions and names differ too, so this doesn't measure what the draw alone does.
 - **Knowing the kind matters, and not knowing it is nearly as bad as a wrong kind:**
 
   | The other party | Right |
   |---|---|
-  | surely the right kind | 19 of 45 (42%) |
+  | predicted to be the right kind | 19 of 45 (42%) |
   | unknown | 19 of 232 (8%) |
   | wrong, the same name, or only a pronoun | 7 of 110 (6%) |
 
@@ -48,6 +48,8 @@ John's idea, for the gates: predict the error of a *set* of rules, and keep a wr
 | and `carried_out` ("imposed sanctions on") | 136 | 163 | 55% | 238 |
 | all 12 | 152 | 174 | 53% | 222 |
 | all 12, without `clause` | 59 | 49 | 45% | 316 |
+
+These are not reruns with a rule deleted. Each row keeps the readings, found with all 12 rules, whose two rules are both in the set. *No answer* counts misses among the 375 sentences that state something.
 
 - **Errors come mostly from one rule,** the plain clause, which also gives most right answers.
 - **Some rules do nothing alone.** `name_before` ("the Iraqi invasion") reads no sentence by itself, because it finds only one side. With the others it adds 9 right and 7 wrong answers. So its gate can't be set from the rule alone.
