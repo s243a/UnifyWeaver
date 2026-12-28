@@ -203,6 +203,12 @@ def new_lines(some, votes, foresee, action):
     return out
 
 
+def new_families(families):
+    """The actions of which no relative in the same family was judged before: "devastate" has "destroy", and that has "eliminate"."""
+    old = {family for family, earlier in families.values() if earlier}
+    return {a for a, (family, _) in families.items() if family not in old}
+
+
 def report(some, votes, trained, action, name, families=None):
     arms = {n: (a['gates'], a['slopes'], a['weights']) for n, a in trained['arms'].items()}
     families = families or load('families.json')
@@ -221,8 +227,10 @@ def report(some, votes, trained, action, name, families=None):
     for tag, a, b in (('PRIMARY', 'related', 'gate'), ('THIRD', 'related', 'model')):
         got, line = compare(m, a, b, action)
         out += [f'{tag}: {line} -> {verdict(got)}', '   drawn by name: ' + compare(m, a, b, name)[1], '   drawn by family of actions: ' + compare(m, a, b, family)[1]]
-    fresh = {(p, w) for p, w in have if families[action[p]][1] is None}
-    out += ['also, actions with no earlier kin: ' + compare(m, 'related', 'gate', action, fresh)[1]]
+    for text, few in (('families with no earlier relative', new_families(families)), ('actions with no direct earlier relative', {a for a, v in families.items() if v[1] is None})):
+        part = {(p, w) for p, w in have if action[p] in few}
+        out += [f"also, {text} ({len({p for p, a in action.items() if a in few})} pairs, {len({p for p, _ in part})} with a right sentence, {len({action[p] for p, _ in part})} actions): "
+                + compare(m, 'related', 'gate', action, part)[1]]
     out += ['also: ' + compare(m, 'gate', 'model', action)[1], 'also, with a reversed sentence in the list: ' + compare(m, 'related', 'gate', action, turned)[1]]
     for who, v, unsure in (('unsure counted as right', settled, 'yes'), ('reader A alone', votes[0], 'no'), ('reader B alone', votes[1], 'no')):
         got, line = compare(measures(labelled(some, v, unsure), arms), 'related', 'gate', action)

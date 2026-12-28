@@ -209,7 +209,7 @@ def told(result, some, votes):
 def test_the_report(result, monkeypatch):
     monkeypatch.setattr(result.older, 'DRAWS', 200)
     text = told(result, *invented())
-    for want in ('PRIMARY: related over gate', 'THIRD: related over model', 'SECOND: model and related over model', 'newly right', 'above 4:', 'drawn by family', 'no earlier kin',
+    for want in ('PRIMARY: related over gate', 'THIRD: related over model', 'SECOND: model and related over model', 'newly right', 'above 4:', 'drawn by family', 'families with no earlier relative (20 pairs',
                  'reader A alone', 'unsure counted as right'):
         assert want in text
     assert 'nan' not in text
@@ -225,6 +225,13 @@ def test_the_report_without_a_reading_or_a_right_one(result, monkeypatch):
         v['p0', 's0'] = 'unsure'
     text = told(result, some, votes)
     assert ' 1 unsure and left out' in text and 'of 59' in text and 'of 60' in text
+
+
+def test_new_families(result):
+    families = result.load('families.json')
+    new = result.new_families(families)
+    assert families['devastate'][1] is None and families['instruct'][1] is None and not {'devastate', 'instruct'} & new
+    assert len(new) == 11 and {'trust', 'fear', 'reform', 'restructure'} <= new
 
 
 def test_the_test_has_to_be_new(result, monkeypatch):

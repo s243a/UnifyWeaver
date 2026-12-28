@@ -58,7 +58,7 @@ Three, five and seven weights, from the same softmax over the same practice sear
 
 ## The test
 
-**New actions, not new meanings.** 33 of the 46 have an earlier action close to them, by their names and definitions alone (`families.json`): *purchase* has *buy*, *govern* has *rule*. The other 13, in 42 pairs, have none. The first question covers all of them, and the subset without earlier kin stands beside it, as does a bootstrap over the 39 families.
+**New actions, not new meanings.** 33 of the 46 have an earlier action close to them, by their names and definitions alone (`families.json`): *purchase* has *buy*, *govern* has *rule*. The other 13, in 42 pairs, have none of their own, but *devastate* shares a family with an earlier action over *destroy*, and *instruct* over *order*. So 11 actions, in 35 pairs, are in families that are new. The first question covers all 46. These two subsets stand beside it, as does a bootstrap over the 39 families.
 
 150 new pairs, 46 actions and 109 names (`seek.py`). No action, no sentence and no text was judged before. Each pair gets the 30 sentences closest in meaning to either statement, as in #4678 and #4691, and all 4,500 are judged. Two blind readers and a third for the rest, all Claude, with the same codebook.
 
@@ -68,7 +68,7 @@ Three, five and seven weights, from the same softmax over the same practice sear
 
 **THIRD:** *related* − *model*, with the rule of the first. It asks whether Prolog as a whole adds to the model.
 
-Also reported: newly right and newly wrong readings apart, by closeness; how many each predictor says yes to; *gate* − *model*; the actions without earlier kin; the searches that also have a reversed sentence; unsure counted as right or wrong, and each reader alone, for the first and the second question.
+Also reported: newly right and newly wrong readings apart, by closeness; how many each predictor says yes to; *gate* − *model*; the families and the actions without an earlier relative; the searches that also have a reversed sentence; unsure counted as right or wrong, and each reader alone, for the first and the second question.
 
 **What it can show.** Practice puts the half-width of the first near 0.03 for about 100 searches, so a true gain of 0.02 would most likely come out inconclusive. The second has more data and should be settled.
 
