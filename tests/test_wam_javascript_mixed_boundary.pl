@@ -24,6 +24,9 @@
               [wam_javascript_lowerable/3]).
 :- use_module('../src/unifyweaver/targets/wam_target',
               [compile_predicate_to_wam_text/3]).
+% CI already runs this file. Load the same-key chain pins here so they
+% execute without a further workflow edit.
+:- ensure_loaded('test_wam_javascript_same_key_chain.pl').
 
 :- dynamic user:mb_c/2.
 :- dynamic user:mb_p/2.

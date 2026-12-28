@@ -420,11 +420,15 @@ wam_javascript_lowerable(PI, WamCode, Reason) :-
     % most one clause CAN succeed: either the heads are first-argument
     % mutually exclusive, or every clause but the last commits with a
     % top-level cut. `p(X) :- once(d(X)). p(9).` is neither, and a caller
-    % could never reach the second solution (probes P10/P18). T5/T6
-    % (clause_chain) are exempt: their unbound-A1 path pushes a real
-    % interpreter choice point and hands the alternatives back.
+    % could never reach the second solution (probes P10/P18).
+    % T5/T6 bound-A1 dispatch also returns the first matching clause and
+    % pushes no choice point. normalize_js_indexed_clauses/2 keeps only
+    % the first clause per A1 key, so clause_chain is sound only when the
+    % source A1 discriminators really are distinct. The unbound-A1 path
+    % still pushes an interpreter choice point, but a bound call never
+    % reaches it.
     (   Reason == clause_chain
-    ->  true
+    ->  js_pi_source_a1_distinct(PI)
     ;   \+ js_pi_may_yield_many(PI)
     ),
     (   Reason == ite
@@ -1258,6 +1262,17 @@ wam_javascript_explain_lower(PI, WamCode, lower(Reason)) :-
 wam_javascript_explain_lower(PI, _WamCode, fallback(Why)) :-
     js_pi_needs_naked_member_cps(PI), !,
     Why = 'naked member/2 (or callee) needs interpreter choice points'.
+wam_javascript_explain_lower(PI, WamCode, fallback(Why)) :-
+    js_pi_may_yield_many(PI),
+    catch(build_emission_plan(WamCode, plan(Mode, _, _)), _, fail),
+    Mode \== clause_chain,
+    !,
+    Why = 'may yield many answers; first-solution lowering would hide them'.
+wam_javascript_explain_lower(PI, WamCode, fallback(Why)) :-
+    catch(build_emission_plan(WamCode, plan(clause_chain, _, _)), _, fail),
+    \+ js_pi_source_a1_distinct(PI),
+    !,
+    Why = 'clause_chain source A1 discriminators are not distinct'.
 wam_javascript_explain_lower(_PI, WamCode, fallback(Why)) :-
     catch(build_emission_plan(WamCode, plan(Mode, _, Payload)), E,
           (Why = error(E), !)),
@@ -1297,7 +1312,7 @@ js_pi_needs_naked_member_cps(PI) :-
 js_pi_functor_arity(_M:F/A, F, A) :- !.
 js_pi_functor_arity(F/A, F, A).
 
-% A CALLEE with more than one distinct clause can succeed more than once,
+% A CALLEE with more than one source clause can succeed more than once,
 % so calling it leaves a choice point. A lowered body cannot resume one:
 % either the callee is itself lowered and its T5/T6 unbound-A1 choice
 % point snapshots the LOWERED CALLER's continuation, or it is interpreted
@@ -1306,12 +1321,14 @@ js_pi_functor_arity(F/A, F, A).
 % interpreter. Visited == [] is the predicate being classified: its own
 % clause count is fine (T4/T5/T6 dispatch it), only its CALLEES matter.
 %
-% Clauses are counted up to variant equality: a fixture that re-asserts
-% the same fact must not look nondeterministic.
+% Count raw source clauses, including variant-equal duplicates. Two
+% identical clauses still yield two answers (`review_two/2` in
+% findall_fresh). Indexed WAM copies of one source clause are not extra
+% source clauses, so a single ground fact still looks deterministic.
 js_functor_needs_naked_member(F, A, Visited) :-
     Visited \== [],
     \+ memberchk(F/A, Visited),
-    js_distinct_clause_count(F, A, N),
+    js_source_clause_count(F, A, N),
     N > 1, !.
 js_functor_needs_naked_member(F, A, Visited) :-
     \+ memberchk(F/A, Visited),
@@ -1319,37 +1336,30 @@ js_functor_needs_naked_member(F, A, Visited) :-
     catch(clause(user:Head, Body), _, fail),
     js_body_naked_member(Body, [F/A|Visited]).
 
-js_distinct_clause_count(F, A, N) :-
-    js_distinct_clauses(F, A, Uniq),
-    length(Uniq, N).
+js_source_clause_count(F, A, N) :-
+    js_source_clauses(F, A, Clauses),
+    length(Clauses, N).
 
-% Deduplicated but ORDER-PRESERVING: js_clauses_cut_committed/1 reads
-% "every clause but the last", which is only meaningful in source order.
-js_distinct_clauses(F, A, Uniq) :-
+% Source clauses in assertion order, including variant-equal duplicates.
+% numbervars so first-argument keys and cut checks see a stable copy.
+js_source_clauses(F, A, Clauses) :-
     functor(Head, F, A),
     findall(C,
             (   catch(clause(user:Head, Body), _, fail),
                 copy_term(Head-Body, C),
                 numbervars(C, 0, _)
-            ), Cs),
-    js_dedupe_ordered(Cs, [], Uniq).
-
-js_dedupe_ordered([], _, []).
-js_dedupe_ordered([C|Cs], Seen, Out) :-
-    (   memberchk(C, Seen)
-    ->  js_dedupe_ordered(Cs, Seen, Out)
-    ;   Out = [C|More],
-        js_dedupe_ordered(Cs, [C|Seen], More)
-    ).
+            ),
+            Clauses).
 
 %% js_pi_may_yield_many(+PI)
 %  True when more than one clause of PI can succeed for the same call, so
 %  a first-solution lowering would hide answers. False (safe to lower)
 %  when the heads are first-argument mutually exclusive, or when every
 %  clause but the last commits with a top-level cut.
+%  Duplicate identical clauses are not collapsed: each still succeeds.
 js_pi_may_yield_many(PI) :-
     js_pi_functor_arity(PI, F, A),
-    js_distinct_clauses(F, A, Clauses),
+    js_source_clauses(F, A, Clauses),
     Clauses = [_, _ | _],
     \+ js_clauses_first_arg_exclusive(Clauses),
     \+ js_clauses_cut_committed(Clauses).
@@ -1361,11 +1371,21 @@ js_clauses_first_arg_exclusive(Clauses) :-
     sort(Keys, Sorted),
     length(Sorted, N).
 
+%% js_pi_source_a1_distinct(+PI)
+%  True when PI has at least two source clauses and every head has a
+%  ground first argument whose key is unique. T5/T6 bound-A1 dispatch
+%  needs that: overlapping keys would keep only the first clause.
+js_pi_source_a1_distinct(PI) :-
+    js_pi_functor_arity(PI, F, A),
+    js_source_clauses(F, A, Clauses),
+    Clauses = [_, _ | _],
+    js_clauses_first_arg_exclusive(Clauses).
+
 js_first_arg_key(Head, Key) :-
     compound(Head),
     arg(1, Head, A1),
     nonvar(A1),
-    % js_distinct_clauses/3 numbervars its output, so a clause-head
+    % js_source_clauses/3 numbervars its output, so a clause-head
     % variable arrives as '$VAR'(N) -- still a variable for indexing.
     A1 \= '$VAR'(_),
     (   compound(A1)
