@@ -216,6 +216,26 @@ def test_changed_votes_are_not_scored(tmp_path, monkeypatch):
             f('cand')
 
 
+def test_the_stress_set_is_the_lifts_only_and_needs_no_cosine(tmp_path, monkeypatch):
+    _, save, _ = folder(tmp_path, monkeypatch)
+    monkeypatch.setattr(result, 'OLD', '.')
+    one, two = [reading('clause', 'clause', R)], [reading('clause', 'clause', U)]
+    rows = [{'pair': f'c{i}', 'relation': f'a{i}', 'sentence': f's{i}', 'by': one, 'to': two if i > 2 else [], 'old': [1, int(i > 2)]} for i in range(5)]
+    keys = [f'c{i} s{i}' for i in range(5)]
+    save(**{'run/read.json': rows, 'run/model.json': {k: {'by': 1., 'to': 0.} for k in keys}, 'selection.json': {'lifts': {k: 'by' for k in keys[:3]}},
+            'run/votes.json': {'A': dict.fromkeys(keys, 'by'), 'B': dict.fromkeys(keys, 'by'), 'C': {}}, 'run/trained.json': json.load(open(f'{HERE}/run/trained.json'))})
+    out = result.stressed()
+    assert out.splitlines()[1].startswith('3 directions read: 3 right, 0 wrong') and 'model and gate' in out and 'model, cosine' not in out
+    save(**{'run/read.json': rows[1:], 'run/model.json': {k: {'by': 1., 'to': 0.} for k in keys}, 'selection.json': {'lifts': {k: 'by' for k in keys[:3]}}})
+    with pytest.raises(SystemExit):
+        result.stressed()
+
+
+@pytest.mark.parametrize('v, ok', [(.5, True), (1, True), (True, False), (None, False), ('0.5', False), (math.nan, False), (math.inf, False)])
+def test_only_finite_numbers_are_numbers(v, ok):
+    assert result.number(v) == ok
+
+
 def test_what_was_judged_before_stops_the_freeze(monkeypatch):
     pairs = [{'id': f'g{i:03}', 'relation': f'new {i % 48}', 'x': f'X{i}'} for i in range(120)]
     texts, load = [f"{p['id']} {p['id']}#{i}" for p in pairs for i in range(30)], result.load

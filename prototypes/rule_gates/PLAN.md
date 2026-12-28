@@ -63,7 +63,7 @@ Also reported: *starts* − *model*, *gate* − *starts*, the searches that also
 
 **What it can show.** Practice puts the half-width near 0.035. A true gain of 0.02 would most likely come out inconclusive, and one of 0.05 should show. Settling 0.02 would take several times as many actions, not more sentences for each. The second question has more data.
 
-**Stress set.** The 392 lifts of `../other_party` were drawn by chance and are a spent test. The frozen gate foresees their errors once, after this test is scored, as a description. Nothing is decided on it.
+**Stress set.** The 392 lifts of `../other_party` were drawn by chance and are a spent test. The frozen gate foresees their errors once, after this test is scored, as a description. Only the lifts in the lifted direction count, without its decoys, and without the arms that need a cosine, which it hasn't kept. Nothing is decided on it.
 
 **Locks.** `result.py freeze` hashes the code, the gates, the practice sentences and the earlier files they come from, the models and encoders, the versions, and every text and cosine. It stops if an action or a sentence was judged before or is in the practice set, or if the shape isn't 120 × 30. Locks, votes and the result are never overwritten, and the votes are committed before the score. Packets show no rank, score or reading.
 

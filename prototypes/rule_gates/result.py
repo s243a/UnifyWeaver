@@ -32,12 +32,13 @@ import searches  # noqa: E402
 
 relations.PRACTICE, relations.TEST = {}, searches.NEW
 WAYS, OTHER, DRAWS, SEED, SIZE = gate.WAYS, gate.OTHER, 10000, 20261230, .02
-LEAST_SEARCHES, LEAST_ACTIONS, LEAST_EACH = 40, 15, 30
+LEAST_SEARCHES, LEAST_ACTIONS, LEAST_EACH, OLD = 40, 15, 30, '../other_party'
 CODE = ('PLAN.md', 'searches.py', 'readings.py', 'gate.py', 'evidence.pl', 'result.py', 'pairs.json', 'anchors.json', 'counts.json', 'run/practice.json', 'run/trained.json',
         'run/readings.json', 'run/model.json', 'gates.pl', 'practice.py', '../other_party/party.pl', '../other_party/kinds.py', '../other_party/look.py', '../other_party/names.py', '../other_party/anchors.json',
         '../noun_rules/rules.pl', '../noun_rules/check.py', '../fallback_rules/defaults.pl', '../fallback_rules/from_spacy.py', '../fallback_rules/word_types.py',
         '../who_did_what/codebook.md', '../who_did_what/judge.py', '../who_did_what/read.py', '../who_did_what/relations.py', '../who_did_what/gather.py', '../who_did_what/pick_pairs.py',
-        '../other_wordings/wording.py', '../other_wordings/candidates.py', '../sentence_structure_test/retrieve.py', *practice.SOURCES)
+        '../other_wordings/wording.py', '../other_wordings/candidates.py', '../sentence_structure_test/retrieve.py', *practice.SOURCES,
+        *(f'{OLD}/{n}' for n in ('run/read.json', 'run/model.json', 'run/votes.json', 'selection.json')))
 
 
 def load(name):
@@ -60,6 +61,10 @@ def sha(path):
         for block in iter(lambda: f.read(1 << 20), b''):
             h.update(block)
     return h.hexdigest()
+
+
+def number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def once(path, text):
@@ -86,6 +91,8 @@ def inputs(cand):
         if len(top) != 30 or len({r['id'] for r in top}) != 30:
             raise SystemExit(f"{p['id']} hasn't 30 sentences")
         for r in top:
+            if not number(r['cosine']) or not -1.001 <= r['cosine'] <= 1.001:
+                raise SystemExit(f"{p['id']} {r['id']}: no cosine")
             texts[f"{p['id']} {r['id']}"] = [r['cosine'], hashlib.sha256(r['text'].encode()).hexdigest()]
     return {'files': out, 'versions': {n: versions.version(n) for n in ('spacy', 'en_core_web_md', 'torch', 'transformers', 'tokenizers', 'onnxruntime', 'numpy')}, 'texts': texts}
 
@@ -106,7 +113,7 @@ def rows(frozen):
     for k, r in zip(keys, reading, strict=True):
         if r['relation'] != action[r['pair']] or not all(well_read(x) for w in WAYS for x in r[w]):
             raise SystemExit(f'{k}: wrong action or a reading that is none')
-        if set(model[k]) != set(WAYS) or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in model[k].values()):
+        if set(model[k]) != set(WAYS) or not all(map(number, model[k].values())):
             raise SystemExit(f'{k}: no finite score')
     return [{'pair': r['pair'], 'relation': r['relation'], 'sentence': r['sentence'], 'cosine': frozen['texts'][k][0], 'model': model[k], 'by': r['by'], 'to': r['to']}
             for k, r in zip(keys, reading, strict=True)]
@@ -205,19 +212,25 @@ def verdict(got):
     return 'no useful gain' if high < SIZE else 'gain' if low > 0 and mean >= SIZE else 'inconclusive'
 
 
-def error_lines(some, foresee, action):
-    """The second planned question: does the gate foresee a wrong reading better than the model's score does?"""
-    read = [(r, w, y) for r, w, y in gate.items(some) if r[w]]
+def error_lines(some, foresee, action, only=None):
+    """The second planned question: does the gate foresee a wrong reading better than the model's score does?
+
+    only: {(pair, sentence): the one direction that counts}"""
+    asked = [(r, w) for r in some for w in WAYS if only is None or only[r['pair'], r['sentence']] == w]
+    settled = [(r, w, r['label'][w] == 'yes') for r, w in asked if r['label'][w] != 'unsure']
+    read = [(r, w, y) for r, w, y in settled if r[w]]
     right = sum(y for *_, y in read)
-    out = [f"{sum(bool(r[w]) for r in some for w in WAYS)} directions read: {right} right, {len(read) - right} wrong, "
-           f"{sum(bool(r[w]) and r['label'][w] == 'unsure' for r in some for w in WAYS)} unsure and left out, {len({r['relation'] for r, *_ in read})} actions. "
-           f"{sum(y for r, w, y in gate.items(some) if not r[w])} right ones not read, which is no error"]
+    out = [f"{sum(bool(r[w]) for r, w in asked)} directions read: {right} right, {len(read) - right} wrong, "
+           f"{sum(bool(r[w]) and r['label'][w] == 'unsure' for r, w in asked)} unsure and left out, {len({r['relation'] for r, *_ in read})} actions. "
+           f"{sum(y for r, w, y in settled if not r[w])} right ones not read, which is no error"]
     if not read:
         return out + ['SECOND: inconclusive: no reading']
     lost = {n: {(r['pair'], r['sentence'], w): gate.loss(f, r, w, y) for r, w, y in read} for n, f in foresee.items()}
     out += [f"   {n:24}log loss {statistics.mean(d.values()):.3f}, foresees {1 - statistics.mean(gate.chance(foresee[n], r, w) for r, w, _ in read):.0%} wrong" for n, d in lost.items()]
     few = min(right, len(read) - right) < LEAST_EACH or len({r['relation'] for r, *_ in read}) < LEAST_ACTIONS
     for a, b, tag in (('model and gate', 'model', 'SECOND'), ('model, cosine and gate', 'model, cosine', 'also'), ('gate', 'one rate for all', 'also')):
+        if a not in lost or b not in lost:
+            continue
         gains = {k: v - lost[a][k] for k, v in lost[b].items()}
         if len({action[p] for p, *_ in gains}) < 2:
             out.append(f'{tag}: inconclusive: too few actions')
@@ -284,15 +297,25 @@ def again(cand):
     print('the same result')
 
 
+def stressed():
+    """The lifts of ../other_party in the direction that was lifted. Its decoys are left out, and so are the predictors with a cosine, which it hasn't kept."""
+    model, votes, lifts = load(f'{OLD}/run/model.json'), unpack(load(f'{OLD}/run/votes.json')), load(f'{OLD}/selection.json')['lifts']
+    some = [{**r, 'model': model[f"{r['pair']} {r['sentence']}"]} for r in load(f'{OLD}/run/read.json') if f"{r['pair']} {r['sentence']}" in lifts]
+    if len(some) != len(lifts):
+        raise SystemExit('not every lift is there once')
+    foresee = {n: f for n, f in load('run/trained.json')['errors'].items() if f['model'] != 'both and the cosine'}
+    lines = error_lines(labelled(some, judge.settled(*votes)), foresee, {r['pair']: r['relation'] for r in some}, {tuple(k.split(' ')): w for k, w in lifts.items()})
+    return '\n'.join(['A spent set, for description only. No cosine was kept for it.'] + [x.split(' -> ')[0].replace('SECOND: ', '') for x in lines]) + '\n'
+
+
 def stress(cand):
-    """After the test is scored: the frozen predictors on the sentences of ../other_party, drawn by chance and used up as a test. A description."""
+    """After the test is scored: the frozen predictors on lifts drawn by chance, which are used up as a test."""
     frozen(cand)
     if not os.path.exists(f'{HERE}/run/result.txt'):
         raise SystemExit('score the test first')
-    model, votes = load('../other_party/run/model.json'), unpack(load('../other_party/run/votes.json'))
-    some = [{**r, 'model': model[f"{r['pair']} {r['sentence']}"]} for r in load('../other_party/run/read.json')]
-    lines = error_lines(labelled(some, judge.settled(*votes)), load('run/trained.json')['errors'], {r['pair']: r['relation'] for r in some})
-    print('A spent set, for description only\n' + '\n'.join(x.split(' -> ')[0].replace('SECOND: ', '') for x in lines))
+    text = stressed()
+    once(f'{HERE}/run/stress.txt', text)
+    print(text, end='')
 
 
 def reading(what):
