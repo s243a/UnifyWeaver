@@ -773,6 +773,7 @@ function invoke_lowered_execute(program, state, fn) {
 }
 
 const META_CP = -2;
+let meta_drive_seq = 0;
 
 function clone_meta(meta) {
   if (!meta) return meta;
@@ -783,7 +784,11 @@ function clone_meta(meta) {
     saved_cp: meta.saved_cp,
     saved_meta: clone_meta(meta.saved_meta),
     floor: meta.floor,
-    trail0: meta.trail0
+    trail0: meta.trail0,
+    // Choice-point restore clones the metacall frame. The drive must
+    // still recognize that frame after a retry, so the id travels with
+    // the clone. Object identity does not survive restore_machine.
+    drive_id: meta.drive_id
   };
 }
 
@@ -922,6 +927,15 @@ Runtime.backtrack = function (state) {
     return true;
   }
   if (cp.kind === "meta_disj") {
+    restore_cp_frame(state, cp);
+    state.cps.pop();
+    state.halt = false;
+    if (resume_meta_disj(state.program, state, cp) !== true) {
+      return Runtime.backtrack(state);
+    }
+    return true;
+  }
+  if (cp.kind === "meta_soft_else") {
     restore_cp_frame(state, cp);
     state.cps.pop();
     state.halt = false;
@@ -3447,7 +3461,11 @@ function finish_metacall(state) {
   // Drive depth lives on the live state, not in CP snapshots. A retry
   // restores a snapshot taken while nest was 1; using that stale value
   // halted the outer query after the second solution of call(user_pred).
-  if ((state._meta_nest || 0) > 0) state.halt = true;
+  // A nested call/1 restores its caller meta, so only the drive that
+  // owns this frame stops. Compare drive_id, not object identity:
+  // member/2 retry clones the metacall frame, and identity then missed
+  // the halt, so the nested drive ran the caller's continuation.
+  if (state._drive_id === meta.drive_id) state.halt = true;
   return true;
 }
 
@@ -3458,11 +3476,62 @@ function continue_metacall(program, state) {
   }
   while (state.meta.cont.length > 0) {
     const next = state.meta.cont.pop();
+    if (next && next.meta_commit) {
+      commit_meta_ite(state, next);
+      const launchedThen = launch_meta_goal(program, state, next.then);
+      if (launchedThen === "run") return true;
+      if (launchedThen !== true) return false;
+      continue;
+    }
     const launched = launch_meta_goal(program, state, next);
     if (launched === "run") return true;
     if (launched !== true) return false;
   }
   return finish_metacall(state);
+}
+
+function commit_meta_ite(state, marker) {
+  if (marker.soft !== true) {
+    while (state.cps.length > marker.floor) state.cps.pop();
+  } else if (marker.else_cp && state.cps[state.cps.length - 1] === marker.else_cp) {
+    state.cps.pop();
+  } else if (marker.else_cp) {
+    const idx = state.cps.lastIndexOf(marker.else_cp);
+    if (idx >= 0) state.cps.splice(idx, 1);
+  }
+}
+
+function meta_cp_present(state, cp) {
+  return state.cps.indexOf(cp) >= 0;
+}
+
+function retry_meta_alternative(program, state, cp) {
+  if (!meta_cp_present(state, cp)) return false;
+  restore_cp_frame(state, cp);
+  const idx = state.cps.lastIndexOf(cp);
+  if (idx >= 0) state.cps.splice(idx, 1);
+  return launch_meta_goal(program, state, cp.right);
+}
+
+function launch_nested_call(program, state, goal) {
+  const saved_pc = state.pc;
+  const saved_cp = state.cp;
+  const saved_halt = state.halt;
+  const saved_a1 = Runtime.get_reg(state, 1);
+  Runtime.put_reg(state, 1, goal);
+  const ok = start_metacall(program, state, false) === true;
+  state.pc = saved_pc;
+  state.cp = saved_cp;
+  state.halt = saved_halt;
+  if (saved_a1 !== undefined) Runtime.put_reg(state, 1, saved_a1);
+  return ok;
+}
+
+function launch_meta_first(program, state, goal) {
+  const floor = state.cps.length;
+  const ok = launch_nested_call(program, state, goal) === true;
+  while (state.cps.length > floor) state.cps.pop();
+  return ok;
 }
 
 function resume_meta_disj(program, state, cp) {
@@ -3474,6 +3543,43 @@ function resume_meta_disj(program, state, cp) {
   }
   if (launched !== true) return false;
   return continue_metacall(program, state);
+}
+
+function launch_meta_ite(program, state, cond, thenGoal, elseGoal, soft) {
+  const floor = state.cps.length;
+  let elseCp = null;
+  if (elseGoal !== null && elseGoal !== undefined) {
+    elseCp = snapshot_cp(state, {
+      kind: soft ? "meta_soft_else" : "meta_disj",
+      right: elseGoal,
+      meta: clone_meta(state.meta)
+    });
+    state.cps.push(elseCp);
+  }
+  const marker = {
+    meta_commit: true,
+    soft: soft === true,
+    floor: floor,
+    else_cp: elseCp,
+    then: thenGoal
+  };
+  // Push the commit before the condition so a conjunction inside the
+  // condition stays above it and finishes first.
+  state.meta.cont.push(marker);
+  const launched = launch_meta_goal(program, state, cond);
+  if (launched === "run") return "run";
+  if (launched !== true) {
+    const markerIdx = state.meta.cont.lastIndexOf(marker);
+    if (markerIdx >= 0) state.meta.cont.splice(markerIdx, 1);
+    if (elseCp && meta_cp_present(state, elseCp)) {
+      return retry_meta_alternative(program, state, elseCp);
+    }
+    return false;
+  }
+  // The condition may have succeeded immediately while later conjuncts
+  // are still on the continuation, as in (true, fail). Leave the commit
+  // marker so those goals run before the then-branch is chosen.
+  return true;
 }
 
 function launch_meta_goal(program, state, goal) {
@@ -3510,10 +3616,7 @@ function launch_meta_goal(program, state, goal) {
       ? strip_trailing_arity(Runtime.string_of(program.intern_table, left.fid)) : null;
     const largs = (left && left.args) || [];
     if ((lname === "->" || lname === "*->") && largs.length === 2) {
-      if (invoke_goal(program, state, largs[0], true) !== true) {
-        return launch_meta_goal(program, state, args[1]);
-      }
-      return launch_meta_goal(program, state, largs[1]);
+      return launch_meta_ite(program, state, largs[0], largs[1], args[1], lname === "*->");
     }
     const cp = snapshot_cp(state, {
       kind: "meta_disj",
@@ -3524,22 +3627,32 @@ function launch_meta_goal(program, state, goal) {
     const leftOk = launch_meta_goal(program, state, args[0]);
     if (leftOk === "run") return "run";
     if (leftOk === true) return true;
-    if (state.cps[state.cps.length - 1] === cp) state.cps.pop();
-    return launch_meta_goal(program, state, args[1]);
+    // Immediate failure must restore the snapshot. Popping the choice
+    // point and running the right arm left the failed arm's bindings
+    // and continuation live. A cut that discarded this alternative
+    // removes the choice point, and the right arm must stay discarded.
+    return retry_meta_alternative(program, state, cp);
   }
-  if ((fname === "->" || fname === "*->") && arity === 2) {
-    if (invoke_goal(program, state, args[0], true) !== true) return false;
-    return launch_meta_goal(program, state, args[1]);
+  if (fname === "->" && arity === 2) {
+    return launch_meta_ite(program, state, args[0], args[1], null, false);
+  }
+  if (fname === "*->" && arity === 2) {
+    return launch_meta_ite(program, state, args[0], args[1], null, true);
   }
   if ((fname === "\\+" || fname === "not") && arity === 1) {
-    return goal_succeeds(program, state, args[0]) !== true;
+    const floor = state.cps.length;
+    const trail0 = state.trail.length;
+    const ok = launch_meta_first(program, state, args[0]);
+    while (state.cps.length > floor) state.cps.pop();
+    undo_trail(state, trail0);
+    return ok !== true;
   }
   if (fname === "!" && arity === 0) return neck_cut(state);
   if (fname === "once" && arity === 1) {
-    return invoke_goal(program, state, args[0], true) === true;
+    return launch_meta_first(program, state, args[0]);
   }
   if (fname === "ignore" && arity === 1) {
-    invoke_goal(program, state, args[0], true);
+    launch_meta_first(program, state, args[0]);
     return true;
   }
   if (fname === "^" && arity >= 2) {
@@ -3547,7 +3660,7 @@ function launch_meta_goal(program, state, goal) {
   }
   if (fname === "call" && arity >= 1) {
     const inner = Runtime.deref(state, args[0]);
-    if (arity === 1) return launch_meta_goal(program, state, inner);
+    if (arity === 1) return launch_nested_call(program, state, inner);
     let fid;
     let base = [];
     if (typeof inner === "object" && inner !== null && inner.tag === "struct") {
@@ -3558,7 +3671,7 @@ function launch_meta_goal(program, state, goal) {
     } else {
       return false;
     }
-    return launch_meta_goal(program, state, V.Struct(fid, base.concat(args.slice(1))));
+    return launch_nested_call(program, state, V.Struct(fid, base.concat(args.slice(1))));
   }
   for (let i = 0; i < arity; i++) Runtime.put_reg(state, i + 1, args[i]);
   const target = label_for_pred(program, fname, arity);
@@ -3598,14 +3711,44 @@ function drive_metacall(program, state) {
   const floor = meta.floor;
   if (typeof prev_barrier !== "number" || floor > prev_barrier) state.cp_barrier = floor;
   state._meta_nest = (state._meta_nest || 0) + 1;
+  const prev_drive = state._drive_id;
+  state._drive_id = meta.drive_id;
   state.halt = false;
   state.meta_failed = false;
   const ok = Runtime.run(program, state) === true && state.meta_failed !== true;
   state._meta_nest -= 1;
+  if (prev_drive === undefined) delete state._drive_id;
+  else state._drive_id = prev_drive;
   if (prev_barrier === undefined) delete state.cp_barrier;
   else state.cp_barrier = prev_barrier;
   state.halt = false;
   state.meta_failed = false;
+  return ok;
+}
+
+function metacall_active(state, meta) {
+  return !!(state.meta && meta && state.meta.drive_id === meta.drive_id);
+}
+
+// Immediate failure of a continuation goal happens outside Runtime.run
+// when the metacall prefix succeeded without entering the interpreter.
+// Backtrack here so a disjunction or if-then else can still run.
+function recover_metacall(program, state, meta) {
+  const prev_barrier = state.cp_barrier;
+  if (typeof prev_barrier !== "number" || meta.floor > prev_barrier) state.cp_barrier = meta.floor;
+  let ok = false;
+  while (Runtime.backtrack(state) === true) {
+    if (!metacall_active(state, meta)) {
+      ok = true;
+      break;
+    }
+    if (drive_metacall(program, state) === true) {
+      ok = true;
+      break;
+    }
+  }
+  if (prev_barrier === undefined) delete state.cp_barrier;
+  else state.cp_barrier = prev_barrier;
   return ok;
 }
 
@@ -3620,22 +3763,26 @@ function start_metacall(program, state, tail) {
     saved_cp: state.cp,
     saved_meta: saved_meta,
     floor: state.cps.length,
-    trail0: state.trail.length
+    trail0: state.trail.length,
+    drive_id: ++meta_drive_seq
   };
+  const meta = state.meta;
   push_cut_barrier(state);
   const launched = launch_meta_goal(program, state, goal);
+  let ok = false;
   if (launched === "run") {
-    if (drive_metacall(program, state) !== true) {
-      abort_metacall(state);
-      return false;
-    }
-    return true;
+    ok = drive_metacall(program, state) === true;
+  } else if (launched === true) {
+    ok = continue_metacall(program, state) === true;
+    // continue may launch a goal and return before that goal runs. The
+    // caller is already inside Runtime.run, which resumes at the pc
+    // launch installed. Only an immediate continuation failure needs
+    // recovery here.
+    if (!ok) ok = recover_metacall(program, state, meta);
+  } else {
+    ok = recover_metacall(program, state, meta);
   }
-  if (launched !== true) {
-    abort_metacall(state);
-    return false;
-  }
-  if (continue_metacall(program, state) !== true) {
+  if (!ok) {
     abort_metacall(state);
     return false;
   }
@@ -3774,14 +3921,41 @@ function run_builtin_or_label(program, parent, goal, shareBindings) {
   return ok;
 }
 
+function run_goal_first_solution(program, parent, goal, shareBindings) {
+  goal = unwrap_meta_goal(program, parent, goal);
+  const sub = shareBindings ? parent : Runtime.new_state();
+  if (!shareBindings) {
+    sub.bindings = Runtime.copy_table(parent.bindings);
+    sub.var_counter = parent.var_counter;
+  }
+  const saved_pc = sub.pc;
+  const saved_cp = sub.cp;
+  const saved_meta = sub.meta;
+  const saved_halt = sub.halt;
+  const floor = sub.cps.length;
+  Runtime.put_reg(sub, 1, goal);
+  sub.program = program;
+  const ok = start_metacall(program, sub, false) === true;
+  while (sub.cps.length > floor) sub.cps.pop();
+  sub.pc = saved_pc;
+  sub.cp = saved_cp;
+  sub.meta = saved_meta;
+  sub.halt = saved_halt;
+  if (ok) parent.var_counter = sub.var_counter;
+  if (ok && !shareBindings) {
+    parent.bindings = sub.bindings;
+  }
+  return ok;
+}
+
 goal_succeeds = function (program, parent, goal) {
   goal = Runtime.deref(parent, goal);
-  return run_builtin_or_label(program, parent, goal, false);
+  return run_goal_first_solution(program, parent, goal, false);
 };
 
 invoke_goal = function (program, parent, goal, share) {
   goal = Runtime.deref(parent, goal);
-  return run_builtin_or_label(program, parent, goal, share === true);
+  return run_goal_first_solution(program, parent, goal, share === true);
 };
 
 function snapshot_row(state, template, witnessCells) {
@@ -3794,7 +3968,7 @@ function snapshot_row(state, template, witnessCells) {
 
 collect_goal_rows = function (program, parent, goal, template, witnessCells) {
   const collected = [];
-  goal = Runtime.deref(parent, goal);
+  goal = unwrap_meta_goal(program, parent, goal);
   const info = setup_goal_regs(null, goal);
   if (!info) return collected;
   const intern = program.intern_table;
@@ -3833,19 +4007,31 @@ collect_goal_rows = function (program, parent, goal, template, witnessCells) {
     });
   }
 
+  // Dispatch by label or goal shape. An empty answer list is a result,
+  // not a reason to run the same goal again through the metacall path.
+  const target = label_for_pred(program, pred, arity);
+  if (target !== null) {
+    const userCtx = make_sub(program.instructions, target);
+    userCtx.program = program;
+    harvest(userCtx);
+    return collected;
+  }
+  if (meta_collect_goal(pred, arity)) {
+    return collect_meta_goal_rows(program, parent, goal, template, witnessCells);
+  }
   const builtinProg = [null, I.BuiltinCall(pred, arity), I.Proceed()];
   const builtinCtx = make_sub(builtinProg, 1);
   harvest(builtinCtx);
-  if (collected.length > 0) return collected;
-  const target = label_for_pred(program, pred, arity);
-  if (target === null) {
-    return collect_meta_goal_rows(program, parent, goal, template, witnessCells);
-  }
-  const userCtx = make_sub(program.instructions, target);
-  userCtx.program = program;
-  harvest(userCtx);
   return collected;
 };
+
+function meta_collect_goal(pred, arity) {
+  if (pred === "call" && arity >= 1) return true;
+  if (pred === "," || pred === ";" || pred === "->" || pred === "*->") return true;
+  if (pred === "\\+" || pred === "not" || pred === "once" || pred === "ignore") return true;
+  if (pred === "^" || pred === "!") return true;
+  return false;
+}
 
 function collect_meta_goal_rows(program, parent, goal, template, witnessCells) {
   const collected = [];

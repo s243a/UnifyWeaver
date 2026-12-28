@@ -64,6 +64,21 @@
 :- dynamic user:cr_print_caller_cp/0.
 :- dynamic user:cr_print_retry_bind/0.
 :- dynamic user:cr_print_outer_retry/0.
+:- dynamic user:cr_print_disj_fail/0.
+:- dynamic user:cr_print_ite_then_fail/0.
+:- dynamic user:cr_print_ite_cond_fail/0.
+:- dynamic user:cr_print_naf_disj/0.
+:- dynamic user:cr_print_cut_discards_disj/0.
+:- dynamic user:cr_print_nested_call_cut/0.
+:- dynamic user:cr_print_nested_call_cut_fail/0.
+:- dynamic user:cr_print_once_ground/0.
+:- dynamic user:cr_print_ite_ground_member/0.
+:- dynamic user:cr_print_naf_ground_member/0.
+:- dynamic user:cr_print_soft_cut/0.
+:- dynamic user:cr_print_soft_cut_no_else/0.
+:- dynamic user:cr_print_findall_effect_fail/0.
+:- dynamic user:cr_print_ite_pending_cond/0.
+:- dynamic user:cr_print_disj_pending_fail/0.
 
 call_redo_preds([
     user:cr_w/2, user:cr_p/3, user:cr_nf/2, user:cr_rep/2, user:cr_u/2,
@@ -83,7 +98,15 @@ call_redo_preds([
     user:cr_print_called_nest_bag/0, user:cr_print_call_nest_findall/0,
     user:cr_print_findall_call_bag/0, user:cr_print_cut_local/0,
     user:cr_print_cut_conj/0, user:cr_print_caller_cp/0,
-    user:cr_print_retry_bind/0, user:cr_print_outer_retry/0
+    user:cr_print_retry_bind/0, user:cr_print_outer_retry/0,
+    user:cr_print_disj_fail/0, user:cr_print_ite_then_fail/0,
+    user:cr_print_ite_cond_fail/0, user:cr_print_naf_disj/0,
+    user:cr_print_cut_discards_disj/0, user:cr_print_nested_call_cut/0,
+    user:cr_print_nested_call_cut_fail/0, user:cr_print_once_ground/0,
+    user:cr_print_ite_ground_member/0, user:cr_print_naf_ground_member/0,
+    user:cr_print_soft_cut/0, user:cr_print_soft_cut_no_else/0,
+    user:cr_print_findall_effect_fail/0, user:cr_print_ite_pending_cond/0,
+    user:cr_print_disj_pending_fail/0
 ]).
 
 install_call_redo_program :-
@@ -109,7 +132,15 @@ install_call_redo_program :-
               user:cr_print_call_nest_findall, user:cr_print_findall_call_bag,
               user:cr_print_cut_local, user:cr_print_cut_conj,
               user:cr_print_caller_cp, user:cr_print_retry_bind,
-              user:cr_print_outer_retry
+              user:cr_print_outer_retry,
+              user:cr_print_disj_fail, user:cr_print_ite_then_fail,
+              user:cr_print_ite_cond_fail, user:cr_print_naf_disj,
+              user:cr_print_cut_discards_disj, user:cr_print_nested_call_cut,
+              user:cr_print_nested_call_cut_fail, user:cr_print_once_ground,
+              user:cr_print_ite_ground_member, user:cr_print_naf_ground_member,
+              user:cr_print_soft_cut, user:cr_print_soft_cut_no_else,
+              user:cr_print_findall_effect_fail, user:cr_print_ite_pending_cond,
+              user:cr_print_disj_pending_fail
             ]),
     assertz(user:cr_w(k2, b)),
     assertz(user:cr_w(k1, c)),
@@ -250,7 +281,52 @@ install_call_redo_program :-
     assertz(user:cr_print_retry_bind),
     assertz((user:cr_print_outer_retry :-
         user:cr_d(A), call(user:cr_nd(B)), write(A-B), nl, fail)),
-    assertz(user:cr_print_outer_retry).
+    assertz(user:cr_print_outer_retry),
+    % A failed left arm must restore bindings and the continuation
+    % before the right arm runs.
+    assertz((user:cr_print_disj_fail :-
+        call(((fail, X=a); X=b)), write(X), nl, fail)),
+    assertz(user:cr_print_disj_fail),
+    % SWI treats (;)/2 with a left (->)/2 as if-then-else. A succeeding
+    % condition whose then-branch fails does not take the else arm.
+    assertz((user:cr_print_ite_then_fail :-
+        call(((X=a -> fail); X=b)), write(X), nl, fail)),
+    assertz(user:cr_print_ite_then_fail),
+    assertz((user:cr_print_ite_cond_fail :-
+        call(((fail -> X=a); X=b)), write(X), nl, fail)),
+    assertz(user:cr_print_ite_cond_fail),
+    assertz((user:cr_print_naf_disj :-
+        call((\+ member(X, [a, b]); X=c)), write(X), nl, fail)),
+    assertz(user:cr_print_naf_disj),
+    assertz((user:cr_print_cut_discards_disj :-
+        call((member(X, [1, 2]), !, fail ; X=9)), write(X), nl, fail)),
+    assertz(user:cr_print_cut_discards_disj),
+    assertz((user:cr_print_nested_call_cut :-
+        call((member(X, [1, 2]), call(!))), write(X), nl, fail)),
+    assertz(user:cr_print_nested_call_cut),
+    assertz((user:cr_print_nested_call_cut_fail :-
+        call((member(X, [1, 2]), call((!, fail)); X=z)), write(X), nl, fail)),
+    assertz(user:cr_print_nested_call_cut_fail),
+    assertz((user:cr_print_once_ground :-
+        call(once(member(2, [1, 2, 3]))), write(ok), nl)),
+    assertz((user:cr_print_ite_ground_member :-
+        call((member(2, [1, 2, 3]) -> X=yes ; X=no)), write(X), nl)),
+    assertz((user:cr_print_naf_ground_member :-
+        call((\+ member(2, [1, 2, 3]), X=yes)), write(X), nl, fail)),
+    assertz(user:cr_print_naf_ground_member),
+    assertz((user:cr_print_soft_cut :-
+        call((member(X, [1, 2]) *-> Y=then ; Y=else)), write(X-Y), nl, fail)),
+    assertz(user:cr_print_soft_cut),
+    assertz((user:cr_print_soft_cut_no_else :-
+        call((true *-> fail ; X=else)), write(X), nl, fail)),
+    assertz(user:cr_print_soft_cut_no_else),
+    assertz((user:cr_print_findall_effect_fail :-
+        call(findall(X, call((write(mark), fail)), L)), write(L), nl)),
+    assertz((user:cr_print_ite_pending_cond :-
+        call(((true, fail) -> X=then ; X=else)), write(X), nl)),
+    assertz((user:cr_print_disj_pending_fail :-
+        call(((true, fail); X=b)), write(X), nl, fail)),
+    assertz(user:cr_print_disj_pending_fail).
 
 setup_call_redo :-
     install_call_redo_program,
@@ -430,5 +506,64 @@ test(local_cuts_and_caller_retry, [setup(setup_call_redo)]) :-
     assertion(Bind == ["a", "b"]),
     swi_lines(cr_print_outer_retry, Outer),
     assertion(Outer == ["a-1", "a-2", "a-3", "b-1", "b-2", "b-3"]).
+
+test(failed_branch_restore_and_first_solution, [setup(setup_call_redo)]) :-
+    check_printer(cr_print_disj_fail),
+    check_printer(cr_print_ite_then_fail),
+    check_printer(cr_print_ite_cond_fail),
+    check_printer(cr_print_naf_disj),
+    check_printer(cr_print_cut_discards_disj),
+    check_printer(cr_print_nested_call_cut),
+    check_printer(cr_print_nested_call_cut_fail),
+    check_printer(cr_print_once_ground),
+    check_printer(cr_print_ite_ground_member),
+    check_printer(cr_print_naf_ground_member),
+    check_printer(cr_print_soft_cut),
+    check_printer(cr_print_soft_cut_no_else),
+    check_printer(cr_print_ite_pending_cond),
+    check_printer(cr_print_disj_pending_fail),
+    swi_lines(cr_print_disj_fail, DisjFail),
+    assertion(DisjFail == ["b"]),
+    swi_lines(cr_print_ite_then_fail, IteThenFail),
+    assertion(IteThenFail == []),
+    swi_lines(cr_print_ite_cond_fail, IteCondFail),
+    assertion(IteCondFail == ["b"]),
+    swi_lines(cr_print_naf_disj, NafDisj),
+    assertion(NafDisj == ["c"]),
+    swi_lines(cr_print_cut_discards_disj, CutDisj),
+    assertion(CutDisj == []),
+    swi_lines(cr_print_nested_call_cut, NestedCut),
+    assertion(NestedCut == ["1", "2"]),
+    swi_lines(cr_print_nested_call_cut_fail, NestedCutFail),
+    assertion(NestedCutFail == ["z"]),
+    swi_lines(cr_print_once_ground, OnceGround),
+    assertion(OnceGround == ["ok"]),
+    swi_lines(cr_print_ite_ground_member, IteGround),
+    assertion(IteGround == ["yes"]),
+    swi_lines(cr_print_naf_ground_member, NafGround),
+    assertion(NafGround == []),
+    swi_lines(cr_print_soft_cut, Soft),
+    assertion(Soft == ["1-then", "2-then"]),
+    swi_lines(cr_print_soft_cut_no_else, SoftElse),
+    assertion(SoftElse == []),
+    swi_lines(cr_print_ite_pending_cond, PendingIte),
+    assertion(PendingIte == ["else"]),
+    swi_lines(cr_print_disj_pending_fail, PendingDisj),
+    assertion(PendingDisj == ["b"]).
+
+test(findall_effect_runs_once, [setup(setup_call_redo)]) :-
+    swi_printer_stdout(cr_print_findall_effect_fail, SwiOut),
+    assertion(sub_string(SwiOut, _, _, _, "mark[]")),
+    assertion(\+ sub_string(SwiOut, _, _, _, "markmark")),
+    emit_modes(Modes),
+    forall(member(Mode, Modes),
+           ( format(atom(Dir), 'output/js_wam_call_redo_~w', [Mode]),
+             run_node(Dir, 'cr_print_findall_effect_fail/0', Exit, JsOut),
+             assertion(Exit =:= 0),
+             assertion(sub_string(JsOut, _, _, _, "mark[]")),
+             assertion(\+ sub_string(JsOut, _, _, _, "markmark")),
+             answer_lines(JsOut, JsLines),
+             assertion(JsLines == ["mark[]"])
+           )).
 
 :- end_tests(js_wam_call_redo).
