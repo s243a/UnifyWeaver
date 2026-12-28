@@ -361,8 +361,12 @@ and looking at its result loses both, and it also runs what comes after the
   checks this at the `throw/1` and again when the ball leaves a branch. Any
   other value in a ball is an error.
 - The solutions of an aggregate are copies in the same sense
-  (`copy_solution/2`). They used to keep variables at heap addresses that were
-  free again, which a later copy would have followed into other terms.
+  (`copy_solution/3`). They used to keep variables at heap addresses that were
+  free again, which a later copy would have followed into other terms. The
+  solutions of a `bagof/3` or `setof/3` with free variables can share a variable
+  with these, and are grouped by them. They keep the names until they are
+  grouped as before, and then each group gets its own variables. Two solutions
+  of one group can still have one variable that should be two.
 
 Not covered: a clause head such as `p([A, B])` does not match a native list of
 two or more elements, which `append/3` and `findall/3` make. `L = [A, B]` in the

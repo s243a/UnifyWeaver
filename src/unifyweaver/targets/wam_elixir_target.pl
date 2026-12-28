@@ -1942,12 +1942,12 @@ compile_utility_helpers_to_elixir(Code) :-
     # Collector closure: on each Goal success, capture template
     # value and witness values, then fail to drive the next solution.
     collector = fn(s) ->
-      val = copy_solution(s, template_ref)
       {updated, _} =
         Enum.map_reduce(s.choice_points, false, fn cp, done ->
           cond do
             done -> {cp, done}
             Map.has_key?(cp, :agg_type) ->
+              val = copy_solution(s, cp, template_ref)
               cp = Map.put(cp, :agg_accum, [val | Map.get(cp, :agg_accum, [])])
               w_refs = Map.get(cp, :meta_witness_refs, [])
               cp =
@@ -2202,7 +2202,10 @@ compile_utility_helpers_to_elixir(Code) :-
   end
 
   # A ball outlives the bindings and the heap cells of the goal that threw it.
-  # It has to be a copy: cells from `first` on, and variables of its own.
+  # It has to be a copy: cells from `first` on, and variables with a name from
+  # make_ref/0, not one of a register or a heap cell. That they are new ones
+  # follows from the copy, which makes such a name for each variable that it
+  # finds. It is not checked here.
   defp check_ball(heap, ball, first) do
     unless own_term?(heap, ball, first),
       do: raise "throw/1: the ball is not a copy: #{inspect(ball)}"
@@ -3373,7 +3376,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
   copy because theyre value types in BEAM. Compound values that
   reference heap cells (e.g. structures from put_structure +
   set_value, emitted by compile_aggregate_alls compound-Template
-  construction code) are deep-copied via copy_solution/2 below —
+  construction code) are deep-copied via copy_solution/3 below —
   the captured value becomes a self-contained {:struct, "name/arity",
   [args]} tuple that survives backtracks heap-rewind. Without
   deep-copy, all elements of accum would point to the same heap
@@ -3390,13 +3393,13 @@ compile_aggregate_helpers_to_elixir(Code) :-
   """
   def aggregate_collect(state, value_reg) do
     raw = get_reg_raw(state, value_reg)
-    val = copy_solution(state, raw)
     {updated_cps, _collected} =
       Enum.map_reduce(state.choice_points, false, fn cp, collected ->
         cond do
           collected -> {cp, collected}
           Map.has_key?(cp, :agg_type) ->
             prior = Map.get(cp, :agg_accum, [])
+            val = copy_solution(state, cp, raw)
             cp = Map.put(cp, :agg_accum, [val | prior])
             witness_regs = Map.get(cp, :agg_witness_regs, [])
             cp =
@@ -3427,14 +3430,47 @@ compile_aggregate_helpers_to_elixir(Code) :-
     [h | t] and {:struct, f, args}, which builtins and inner aggregates make:
                     there can be variables in them too
     anything else   an atomic value, as it is
-  """
-  def copy_solution(state, val), do: elem(copy_out(state, val, %{}), 0)
 
-  @doc """
-  The same for the values of the free variables of a bagof or setof, but a
-  variable without a value stays as it is: solutions are grouped by these.
+  A {:ref, addr} to a cell that is no structure is an error.
+
+  With free variables, as a bagof or setof can have them, a solution can share
+  a variable with their values, and the solutions are grouped by these. So a
+  variable without a value stays as it is in both, until finalise_aggregate/4
+  has the groups and gives each its own variables.
   """
+  def copy_solution(state, agg_cp, val) do
+    vars = if grouped?(agg_cp), do: :keep, else: %{}
+    elem(copy_out(state, val, vars), 0)
+  end
+
+  defp grouped?(agg_cp),
+    do: Map.get(agg_cp, :agg_witness_regs, []) != [] or Map.get(agg_cp, :meta_witness_refs, []) != []
+
+  @doc "The value of a free variable of a bagof or setof: see copy_solution/3."
   def deep_copy_value(state, val), do: elem(copy_out(state, val, :keep), 0)
+
+  # New variables for the values of the free variables and the solutions of one
+  # group. No variable is looked up here: the ones in the group had no value, and
+  # their heap cells are free by now.
+  defp own_variables({witness_vals, solutions}) do
+    {[witness_vals | solutions], _vars} = rename([witness_vals | solutions], %{})
+    {witness_vals, solutions}
+  end
+
+  defp rename({:unbound, id}, vars) do
+    vars = Map.put_new_lazy(vars, id, fn -> {:unbound, make_ref()} end)
+    {Map.fetch!(vars, id), vars}
+  end
+  defp rename({:struct, functor, args}, vars) do
+    {args, vars} = rename(args, vars)
+    {{:struct, functor, args}, vars}
+  end
+  defp rename([h | t], vars) do
+    {head, vars} = rename(h, vars)
+    {tail, vars} = rename(t, vars)
+    {[head | tail], vars}
+  end
+  defp rename(val, vars), do: {val, vars}
 
   defp copy_out(state, {:write_hole, addr}, vars),
     do: copy_out(state, {:unbound, {:heap_ref, addr}}, vars)
@@ -3448,12 +3484,13 @@ compile_aggregate_helpers_to_elixir(Code) :-
       val -> copy_out(state, val, vars)
     end
   end
-  defp copy_out(state, {:ref, addr} = ref, vars) do
+  defp copy_out(state, {:ref, addr}, vars) do
     case Map.get(state.heap, addr) do
       {:str, functor} ->
         args = heap_slice(state, addr + 1, parse_functor_arity(functor))
         copy_out(state, {:struct, functor, args}, vars)
-      _ -> {ref, vars}
+      cell ->
+        raise "an aggregate cannot copy its solution: no structure at #{addr}, but #{inspect(cell)}"
     end
   end
   defp copy_out(state, {:struct, functor, args}, vars) do
@@ -3643,7 +3680,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
     # Witness-group path for bagof/setof with free witnesses.
     if agg_type in [:bagof, :setof] and has_witnesses do
       if accum_rev == [], do: throw({:fail, state})
-      groups = group_by_witness(accum_rev, witness_accum_rev, agg_type)
+      groups = group_by_witness(accum_rev, witness_accum_rev, agg_type) |> Enum.map(&own_variables/1)
       if groups == [], do: throw({:fail, state})
       finalise_witness_group(state, agg_cp, groups)
     else

@@ -633,6 +633,31 @@ user:ca_goals(gl_all_ball, 0).
 user:gl_all_ball(0, r(A, B, L)) :-
     findall(X, user:gl_all_set1(X), L), user:gl_raise(l(L), G), catch(G, l(M), M = [f(A), f(B)]),
     L = [f(3), f(4)], A = 1, B = 2.
+user:ca_goals(gl_all_apart, 0).
+user:gl_all_apart(Y, L) :- findall(X, user:gl_free1(X, Y), L), L = [1], Y = 2.
+% With bagof/3 and setof/3 the goal can make a free variable and one of the
+% template the same. Then they are the same in the answer too, for each group, and
+% in a copy of it.
+user:ca_goals(gl_free_bag, 0).
+user:gl_free_bag(Y, R) :- bagof(X, gl_free1(X, Y), L), L = [Z], ( Z == Y -> R = same ; R = other ), Y = 0.
+user:ca_goals(gl_free_set, 0).
+user:gl_free_set(Y, R) :- setof(X, gl_free1(X, Y), L), L = [Z], ( Z == Y -> R = same ; R = other ), Y = 0.
+user:ca_goals(gl_free_bag_bind, 0).
+user:gl_free_bag_bind(Y, L) :- bagof(X, gl_free1(X, Y), L), Y = 1.
+user:ca_goals(gl_free_set_bind, 0).
+user:gl_free_set_bind(Y, L) :- setof(X, gl_free1(X, Y), L), L = [2].
+user:gl_free1(X, X).
+user:ca_goals(gl_free_groups, 0).
+user:gl_free_groups(K-Y, L) :- bagof(X, gl_free2(X, K, Y), L), Y = 0.
+user:gl_free2(X, K, X) :- user:gl_two(K).
+user:ca_goals(gl_free_copy, 0).
+user:gl_free_copy(Y, r(A, B)) :-
+    bagof(X, gl_free3(X, Y), L), copy_term(L-Y, M-W), L = [f(1, Y, A)|_], Y = 3, M = [f(5, _, B)|_], W = 6.
+user:ca_goals(gl_free_ball, 0).
+user:gl_free_ball(Y, r(C, D)) :-
+    bagof(X, gl_free3(X, Y), L), user:gl_raise(l(L, Y), G), catch(G, l(M, D), true),
+    M = [f(1, 2, C)|_], Y = 9.
+user:gl_free3(f(A, B, A), B) :- user:gl_two(_).
 user:ca_goals(gl_all_bag, 0).
 user:gl_all_bag(X, L) :- bagof(Y, gl_all_bag1(Y, X), L), X = 0.
 user:gl_all_bag1(1, _).
@@ -644,7 +669,8 @@ goal_helpers([ca_p/1, ca_q/2, gl_name/3, gl_not1/1, gl_big/1, gl_two/1, gl_none/
               gl_fork_left2/1, gl_raise/2, gl_nested1/1, gl_nested2/1, gl_nested_plain1/1,
               gl_nested_fork1/1, gl_nested_fork2/1, gl_ball3/1,
               gl_ball1/1, gl_ball2/5, gl_ball_list1/1, gl_ball_list2/4, gl_older1/2, gl_older2/2,
-              gl_all_vars1/1, gl_all_set1/1, gl_all_copy1/1, gl_all_bag1/2]).
+              gl_all_vars1/1, gl_all_set1/1, gl_all_copy1/1, gl_all_bag1/2,
+              gl_free1/2, gl_free2/3, gl_free3/2]).
 
 effect_helpers([ca_p/1, ca_q/2, ca_goal/1, fk_slow1/1, fk_down/1, fk_above1/1, fx_ite1/1,
                 fx_local1/1, fx_nested1/1, fx_called1/1, fx_say/1, fx_say_line/1, fx_format1/1,
@@ -674,8 +700,8 @@ known_wrong_forks(haskell, fk_throw, ["forks 0"]).
 known_wrong_forks(Options, fk_caught_left, ["0 [1,2,3]", "forks 1"]) :- is_list(Options).
 % With a cost probe the first call decides when it comes back. These do not: they
 % end in an exception.
-known_wrong_forks([runtime_cost_probe(_)], gl_fork_within, ["0 [1,2,3,4,a]", "forks 0"]).
-known_wrong_forks([runtime_cost_probe(_)], gl_fork_left, ["0 2", "forks 0"]).
+known_wrong_forks([runtime_cost_probe(_) | _], gl_fork_within, ["0 [1,2,3,4,a]", "forks 0"]).
+known_wrong_forks([runtime_cost_probe(_) | _], gl_fork_left, ["0 2", "forks 0"]).
 
 shapes(Names) :- findall(N, user:ca_shape(N), Names).
 
@@ -789,7 +815,7 @@ elixir_answers(Options, Dir, Text) :-
 
 elixir_project(Preds, Options, Dir) :-
     findall(P-W, ( member(P, Preds),
-                   compile_predicate_to_wam(user:P, [ite_use_y_level(true)], W) ), Pairs),
+                   compile_predicate_to_wam(user:P, [ite_use_y_level(true) | Options], W) ), Pairs),
     write_wam_elixir_project(Pairs, [module_name('cut_answers'), emit_mode(lowered),
                                      source_module(user), ite_use_y_level(true) | Options], Dir).
 
@@ -1191,6 +1217,13 @@ from_branch.(%{state | heap_len: 6}, frame.catch, {:ref, 5}, pair)
 from_branch.(state, frame.catch, {:ref, 5}, %{pair | 6 => {:unbound, {:heap_ref, 0}}})
 from_branch.(state, frame.catch, [{:struct, "g/1", [{:unbound, 201}]}], %{})
 ask.(%{state | regs: %{1 => {:ref, 0}}, heap: %{0 => "no structure"}}, throw_it)
+collect = fn s -> hd(WamRuntime.aggregate_collect(s, 1).choice_points).agg_accum |> inspect() |> IO.puts() end
+with_ref = fn cp, addr -> %{state | regs: %{1 => {:ref, addr}}, heap: pair, choice_points: [cp]} end
+grouped = Map.put(agg, :agg_witness_regs, [2])
+ask.(with_ref.(agg, 5), collect)
+ask.(with_ref.(agg, 0), collect)
+ask.(with_ref.(agg, 9), collect)
+ask.(with_ref.(grouped, 9), collect)
 ').
 catch_state([ "done/0 2 [] 3", "done/0 2 [1] 3", "done/0 2 [2, 1] 3",
               CpsGone, CpsGone, CpsGone, CpsGone, CpsGone,
@@ -1200,7 +1233,11 @@ catch_state([ "done/0 2 [] 3", "done/0 2 [1] 3", "done/0 2 [2, 1] 3",
               "error throw/1: the ball is not a copy: {:ref, 5}",
               "error throw/1: the ball is not a copy: {:ref, 5}",
               "error throw/1: the ball is not a copy: [{:struct, \"g/1\", [unbound: 201]}]",
-              "error throw/1: the ball is not a copy: {:ref, 0}" ]) :-
+              "error throw/1: the ball is not a copy: {:ref, 0}",
+              "[{:struct, \"f/1\", [\"a\"]}]",
+              "error an aggregate cannot copy its solution: no structure at 0, but \"old\"",
+              "error an aggregate cannot copy its solution: no structure at 9, but nil",
+              "error an aggregate cannot copy its solution: no structure at 9, but nil" ]) :-
     CpsGone = "error catch/3: the choice points from before its goal are gone".
 
 % runtime_script(+Script, -Lines): what Script prints next to the runtime.
@@ -1301,7 +1338,8 @@ test(elixir_probe_effects, [condition(active(elixir_probe))]) :-
 test(elixir_goals, [condition(active(elixir))]) :-
     goal_counts([], Bad), assertion(Bad == []).
 test(elixir_probe_goals, [condition(active(elixir_probe))]) :-
-    goal_counts([runtime_cost_probe(-1)], Bad), assertion(Bad == []).
+    % Also with bagof/3 and setof/3 in line, which elixir_goals has as a called goal.
+    goal_counts([runtime_cost_probe(-1), inline_bagof_setof(true)], Bad), assertion(Bad == []).
 test(elixir_order_ahead, [condition(active(elixir))]) :-
     env_frames_script(Script), runtime_script(Script, Lines),
     assertion(Lines == ["true", "true", "true", "false", "false", "false", "false", "true"]).
