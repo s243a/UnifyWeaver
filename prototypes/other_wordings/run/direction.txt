@@ -1,0 +1,10 @@
+74 sentences; readers agree on 291 of 296 statements
+
+names: 71 sentences where both readers say the right way holds and the wrong way doesn't
+  model calls the right way implied 71, the wrong way implied 4, scores the right way higher 71
+
+open side: 67 sentences where both readers say the right way holds and the wrong way doesn't
+  model calls the right way implied 67, the wrong way implied 35, scores the right way higher 64
+  Prolog, right way: {'match': 66, 'partial': 1}
+  Prolog, wrong way: {'mismatch': 64, 'unknown': 3}
+  of the 35 wrong ways that the model accepts, Prolog says {'mismatch': 33, 'unknown': 2}

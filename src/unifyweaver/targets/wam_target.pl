@@ -161,6 +161,14 @@ compile_clauses_to_wam(Pred, Arity, Clauses, Options, Code) :-
     ->  b_setval(wam_inline_not, false)
     ;   b_setval(wam_inline_not, true)
     ),
+    % put_structure_dyn builds a structure whose name is in a register. Only
+    % the targets that have it (F#, Haskell) ask for it with
+    % put_structure_dyn(true); the others get the builtin call, see
+    % dynamic_structure_applies/2.
+    (   option(put_structure_dyn(true), Options)
+    ->  b_setval(wam_put_structure_dyn, true)
+    ;   b_setval(wam_put_structure_dyn, false)
+    ),
     % M17: emit if-then-else with get_level Y_n / cut Y_n bytecode
     % instead of the legacy cut_ite. Targets that opt in (currently
     % LLVM) implement the new instructions properly; others keep the
@@ -3179,24 +3187,22 @@ compile_goal_call(Goal, V0, Vf, Code) :-
 %% =../2 compose-mode lowering: T =.. [Name | FixedArgs] where T is
 %% provably unbound and Name is provably bound. Emits PutStructureDyn
 %% rather than the generic =../2 builtin call. Falls through to the
-%% builtin path if the binding-state preconditions cannot be proved.
+%% builtin path if the binding-state preconditions cannot be proved, or
+%% if the target has no such instruction (dynamic_structure_applies/2).
 compile_goal_call(T =.. L, V0, Vf, Code) :-
     parse_univ_list_pattern(L, NameVar, FixedArgs),
-    current_clause_binding_env(BeforeEnv),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, NameVar, bound),
+    FixedArgs = [_|_],
+    dynamic_structure_applies(T, NameVar),
     !,
     emit_put_structure_dyn_lowering(T, NameVar, FixedArgs, V0, Vf, Code).
 %% functor/3 compose-mode lowering: functor(T, Name, Arity) where T is
 %% provably unbound, Name is provably bound, and Arity is a literal
-%% non-negative integer. Lowers to the same PutStructureDyn shape as
+%% positive integer. Lowers to the same PutStructureDyn shape as
 %% the =../2 case by synthesising Arity fresh unbound argument slots.
 compile_goal_call(functor(T, NameVar, Arity), V0, Vf, Code) :-
-    integer(Arity), Arity >= 0,
+    integer(Arity), Arity >= 1,
     var(T), var(NameVar),
-    current_clause_binding_env(BeforeEnv),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, NameVar, bound),
+    dynamic_structure_applies(T, NameVar),
     !,
     length(FreshArgs, Arity),
     emit_put_structure_dyn_lowering(T, NameVar, FreshArgs, V0, Vf, Code).
@@ -3288,9 +3294,8 @@ compile_goal_execute(Goal, V0, Vf, Code) :-
 %% PutStructureDyn lowering followed by `proceed`.
 compile_goal_execute(T =.. L, V0, Vf, Code) :-
     parse_univ_list_pattern(L, NameVar, FixedArgs),
-    current_clause_binding_env(BeforeEnv),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, NameVar, bound),
+    FixedArgs = [_|_],
+    dynamic_structure_applies(T, NameVar),
     !,
     emit_put_structure_dyn_lowering(T, NameVar, FixedArgs, V0, Vf, BodyCode),
     format(string(Code), "~w~n    proceed", [BodyCode]).
@@ -3298,11 +3303,9 @@ compile_goal_execute(T =.. L, V0, Vf, Code) :-
 %% call form: synthesise Arity fresh unbound slots and reuse the =../2
 %% emit helper.
 compile_goal_execute(functor(T, NameVar, Arity), V0, Vf, Code) :-
-    integer(Arity), Arity >= 0,
+    integer(Arity), Arity >= 1,
     var(T), var(NameVar),
-    current_clause_binding_env(BeforeEnv),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, NameVar, bound),
+    dynamic_structure_applies(T, NameVar),
     !,
     length(FreshArgs, Arity),
     emit_put_structure_dyn_lowering(T, NameVar, FreshArgs, V0, Vf, BodyCode),
@@ -4374,6 +4377,20 @@ is_term_construction_goal(Goal) :-
     ;   Goal = (\+ member(_, _))
     ).
 
+%% dynamic_structure_applies(+T, +Name) is semidet.
+%
+%  T =.. [Name | Args] and functor(T, Name, N) may be compiled to
+%  put_structure_dyn: the target has the instruction (it asks for it with the
+%  option put_structure_dyn(true)), T is unbound before the current goal and
+%  Name is bound. A target without the instruction drops the line or refuses
+%  the program, so it gets the builtin call. So does a term without arguments,
+%  on every target: the result is Name itself, which can be a number.
+dynamic_structure_applies(T, Name) :-
+    catch(b_getval(wam_put_structure_dyn, true), _, fail),
+    current_clause_binding_env(BeforeEnv),
+    binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
+    binding_state_analysis:binding_state_at_var(BeforeEnv, Name, bound).
+
 %% term_construction_uses_special_lowering(+Goal)
 %
 %   True iff the term-construction goal will actually take the
@@ -4385,23 +4402,13 @@ is_term_construction_goal(Goal) :-
 %   inline, so Deallocate must follow them (otherwise Y reads land
 %   on a popped env frame — issue #2400 follow-up).
 term_construction_uses_special_lowering(T =.. L) :-
-    parse_univ_list_pattern(L, NameVar, _FixedArgs),
-    catch(
-        ( current_clause_binding_env(BeforeEnv),
-          binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
-          binding_state_analysis:binding_state_at_var(BeforeEnv, NameVar, bound)
-        ),
-        _, fail),
+    parse_univ_list_pattern(L, NameVar, [_|_]),
+    dynamic_structure_applies(T, NameVar),
     !.
 term_construction_uses_special_lowering(functor(T, NameVar, Arity)) :-
-    integer(Arity), Arity >= 0,
+    integer(Arity), Arity >= 1,
     var(T), var(NameVar),
-    catch(
-        ( current_clause_binding_env(BeforeEnv),
-          binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
-          binding_state_analysis:binding_state_at_var(BeforeEnv, NameVar, bound)
-        ),
-        _, fail),
+    dynamic_structure_applies(T, NameVar),
     !.
 term_construction_uses_special_lowering(\+ member(_, _)).
 term_construction_uses_special_lowering(arg(_, _, _)).

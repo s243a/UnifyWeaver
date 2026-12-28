@@ -410,6 +410,9 @@ class TorchChainTest(unittest.TestCase):
         _outs, _bad, status = op(x)
         self.assertEqual(int((status == R.ROW_INCOMPLETE).sum()), 3)   # nodes 5, 6, 7
         r = op.checked(x)
+        split = PM.MethodChainOp(chain, rows_per_launch=2)
+        self.assertEqual(split.op.rows_per_launch, 2)
+        self.assertTrue(all(torch.equal(v, r[k]) for k, v in split.checked(x).items()))
         want = chain.run_cpu(rows)
         for i, w in enumerate(want):
             if w["status"] == "ok" and int(w["bad"]) == 0:

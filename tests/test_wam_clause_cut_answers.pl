@@ -324,12 +324,13 @@ user:fk_twice(0, L) :- findall(Y, user:fk_same(Y), L).
 user:fk_same(1).
 user:fk_same(2).
 user:fk_same(1).
-% An exception in one branch goes to the catch/3 around the findall/3. No list
-% without that clause comes out. fk_calm throws nothing: the wrapper with a cost
-% probe decides on a call that comes back.
-user:ca_forks(fk_calm, 1).
+% A clause that throws keeps the clauses in order, also when the predicate is
+% declared: the first exception goes to the catch/3 around the findall/3. What a
+% branch does with an exception is in branch_ends_script/1. fk_calm throws
+% nothing: the wrapper with a cost probe decides on a call that comes back.
+user:ca_forks(fk_calm, 0).
 user:fk_calm(0, L) :- findall(Y, user:fk_throw1(no, Y), L).
-user:ca_forks(fk_throw, 1).
+user:ca_forks(fk_throw, 0).
 user:fk_throw(0, E) :- catch(fk_throw2(_), E, true).
 user:fk_throw2(L) :- findall(Y, user:fk_throw1(yes, Y), L).
 clause_body_analysis:order_independent(user:fk_throw1/2).
@@ -337,17 +338,108 @@ user:fk_throw1(_, 1).
 user:fk_throw1(T, Y) :- user:ca_p(Y), Y > 2, T = yes, throw(second).
 user:fk_throw1(_, 3).
 user:fk_throw1(yes, _) :- throw(fourth).
+% An exception after the call of a predicate that forks. Of two, the first one in
+% the order of the clauses comes out, also when a later branch gets there sooner.
+% Elixir does not fork here. Haskell does (known_wrong_forks/3 has its count), and
+% as often without an exception.
+user:ca_forks(fk_after_slow, 0).
+user:fk_after_slow(0, E) :- catch(fk_after_slow1(_), E, true).
+user:fk_after_slow1(L) :- findall(Y, ( user:fk_even(Y), user:fk_bad(1, Y) ), L).
+user:ca_forks(fk_after_answer, 0).
+user:fk_after_answer(0, E) :- catch(fk_after_answer1(_), E, true).
+user:fk_after_answer1(L) :- findall(Y, ( user:fk_even(Y), user:fk_bad(2, Y) ), L).
+user:ca_forks(fk_after_none, 0).
+user:fk_after_none(0, L) :- findall(Y, ( user:fk_even(Y), user:fk_bad(9, Y) ), L).
+user:fk_even(2).
+user:fk_even(4).
+user:fk_even(6).
+user:fk_bad(1, 2) :- user:fk_count(20000), throw(early).
+user:fk_bad(2, 4) :- user:fk_count(20000), throw(early).
+user:fk_bad(N, 6) :- N < 9, throw(late).
+user:fk_bad(N, Y) :- N > 1, Y < N.
+user:fk_count(0).
+user:fk_count(N) :- N > 0, M is N - 1, user:fk_count(M).
 % Two clauses are too few to fork, also when the second has a label for its body.
 user:ca_forks(fk_two, 0).
 user:fk_two(0, L) :- findall(Y, user:fk_pair(Y), L).
 user:fk_pair(1).
 user:fk_pair(2).
 
+% Side effects under findall/3 on Elixir, the only one of the three with output
+% builtins. ca_effects(Name, Forks) is like ca_forks/2, and what the clauses
+% write has to come out as SWI-Prolog writes it, before the answer. The first
+% clause has the most to do before it writes, so its branch would write last.
+:- discontiguous user:ca_effects/2.
+% In a clause: in an arm, a disjunction, a negation, once/1, a findall/3 goal, a
+% predicate that the clause calls, one that this one calls, and by format/1.
+user:ca_effects(fx_ite, 0).
+user:fx_ite(0, L) :- findall(Y, user:fx_ite1(Y), L).
+user:fx_ite1(1) :- user:fk_down(3000), ( user:ca_goal(_) -> write(a) ; true ).
+user:fx_ite1(2) :- ( user:ca_goal(_) -> write(b) ; true ).
+user:fx_ite1(3) :- ( fail ; write(c) ).
+user:ca_effects(fx_local, 0).
+user:fx_local(0, L) :- findall(Y, user:fx_local1(Y), L).
+user:fx_local1(1) :- user:fk_down(3000), \+ ( write(a), fail ).
+user:fx_local1(2) :- once(write(b)).
+user:fx_local1(3).
+user:ca_effects(fx_nested, 0).
+user:fx_nested(0, L) :- findall(Y, user:fx_nested1(Y), L).
+user:fx_nested1(1) :- user:fk_down(3000), findall(X, ( user:ca_p(X), write(X) ), _).
+user:fx_nested1(2) :- findall(X, ( X = 7, write(X) ), _).
+user:fx_nested1(3).
+user:ca_effects(fx_called, 0).
+user:fx_called(0, L) :- findall(Y, user:fx_called1(Y), L).
+user:fx_called1(1) :- user:fk_down(3000), user:fx_say(a).
+user:fx_called1(2) :- user:fx_say_line(b).
+user:fx_called1(3).
+user:fx_say(X) :- write(X).
+user:fx_say_line(X) :- user:fx_say(X), nl.
+user:ca_effects(fx_format, 0).
+user:fx_format(0, L) :- findall(Y, user:fx_format1(Y), L).
+user:fx_format1(1) :- user:fk_down(3000), format(a).
+user:fx_format1(2) :- format(b).
+user:fx_format1(3).
+% After a call of a pure predicate, once for each of its answers: in the goal,
+% in a predicate called there, in the caller of the clause with the call, in an
+% arm, a negation, a findall/3 goal and by a goal that is only known at run time.
+user:ca_effects(fx_after, 0).
+user:fx_after(0, L) :- findall(Y, ( user:fk_slow1(Y), write(Y) ), L).
+user:ca_effects(fx_after_say, 0).
+user:fx_after_say(0, L) :- findall(Y, ( user:fk_slow1(Y), user:fx_say(Y) ), L).
+user:ca_effects(fx_after_up, 0).
+user:fx_after_up(0, L) :- findall(Y, user:fx_up1(Y), L).
+user:fx_up1(Y) :- user:fx_up2(Y), write(Y).
+user:fx_up2(Y) :- user:fk_slow1(Y).
+user:ca_effects(fx_after_arm, 0).
+user:fx_after_arm(0, L) :- findall(Y, ( user:fk_slow1(Y), ( Y == 1 -> true ; write(Y) ) ), L).
+user:ca_effects(fx_after_not, 0).
+user:fx_after_not(0, L) :- findall(Y, ( user:fk_slow1(Y), \+ ( write(Y), fail ) ), L).
+user:ca_effects(fx_after_nested, 0).
+user:fx_after_nested(0, L) :- findall(Y, ( user:fk_slow1(Y), findall(z, write(Y), _) ), L).
+user:ca_effects(fx_after_call, 0).
+user:fx_after_call(0, L) :- findall(Y, ( user:fx_goal(Y, G), user:fk_slow1(Y), call(G) ), L).
+user:fx_goal(Y, fx_say(Y)).
+user:ca_effects(fx_after_catch, 0).
+user:fx_after_catch(0, L) :- findall(Y, ( user:fk_slow1(Y), catch(fx_say(Y), _, true) ), L).
+% These do not stop a fork: an effect before the call, one behind the findall/3
+% and one in the caller of the clause that has it.
+user:ca_effects(fx_before, 1).
+user:fx_before(0, L) :- findall(Y, ( write(x), user:ca_p(Y) ), L).
+user:ca_effects(fx_behind, 1).
+user:fx_behind(0, L) :- findall(Y, user:ca_p(Y), L), write(x).
+user:ca_effects(fx_above, 1).
+user:fx_above(0, L) :- user:fk_above1(L), user:fx_say(x).
+
+effect_helpers([ca_p/1, ca_q/2, ca_goal/1, fk_slow1/1, fk_down/1, fk_above1/1, fx_ite1/1,
+                fx_local1/1, fx_nested1/1, fx_called1/1, fx_say/1, fx_say_line/1, fx_format1/1,
+                fx_up1/1, fx_up2/1, fx_goal/2]).
+
 fork_helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, fk_above1/1, fk_passed1/1, fk_local1/1, fk_helper1/1,
               fk_owner1/1, fk_both1/1, fk_both2/1, fk_call1/1, fk_goal/2, fk_extra1/1, fk_name/1,
               fk_catch1/1, fk_exists1/1, fk_caught1/1, fk_third/0, fk_caught2/1,
               fk_second_only/0, fk_slow1/1, fk_down/1, fk_before1/1, fk_index/2,
-              fk_open/2, fk_term/2, fk_same/1, fk_throw1/2, fk_throw2/1, fk_pair/1]).
+              fk_open/2, fk_term/2, fk_same/1, fk_throw1/2, fk_throw2/1, fk_pair/1,
+              fk_after_slow1/1, fk_after_answer1/1, fk_even/1, fk_bad/2, fk_count/1]).
 
 % known_wrong(Target, Name, Answers): what the target gives for a reason of its
 % own. The test fails when that changes, also when it comes right.
@@ -361,7 +453,10 @@ known_wrong_forks(haskell, fk_call, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_extra, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_catch, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_exists, ["0 []", "forks 0"]).
-known_wrong_forks(haskell, fk_throw, ["forks 0"]).
+% haskell: right answers, and a fork before a goal that may throw.
+known_wrong_forks(haskell, fk_after_slow, ["0 early", "forks 1"]).
+known_wrong_forks(haskell, fk_after_answer, ["0 early", "forks 1"]).
+known_wrong_forks(haskell, fk_after_none, ["0 [2,4,6]", "forks 1"]).
 % elixir, both wrappers: a predicate that the catch/3 goal calls directly forks
 % there too, and then the query has no answer (2026-12-27).
 known_wrong_forks(Options, fk_caught_left, ["forks 1"]) :- is_list(Options).
@@ -445,14 +540,18 @@ haskell_project(Preds, Dir) :-
     driver_file(Dir, 'src/Main.hs', haskell).
 
 % The code runs in both forms: with labels, and with the addresses that a
-% generated program puts in their place at the start. Both must print the same.
+% generated program puts in their place at the start, on one core and on four.
+% All must print the same.
 haskell_run(Names, Dir, Text) :-
     run(cabal, ['build', '-v0'], Dir, _),
-    findall(Form-T, ( member(Form, [addresses, labels]),
-                      run(cabal, ['run', '-v0', 'uw-hs-cut', '--', Form|Names], Dir, T) ),
-            [addresses-Text, labels-Text1]),
-    (   Text == Text1 -> true
-    ;   throw(error(cut_answers_forms_differ(addresses(Text), labels(Text1)), _))
+    findall(Form/Cores-T,
+            ( member(Cores, ['-N1', '-N4']), member(Form, [addresses, labels]),
+              append([run, '-v0', 'uw-hs-cut', --, Form|Names], ['+RTS', Cores], Args),
+              run(cabal, Args, Dir, T) ),
+            Runs),
+    Runs = [_-Text|_],
+    (   forall(member(_-T1, Runs), T1 == Text) -> true
+    ;   throw(error(cut_answers_forms_differ(Runs), _))
     ).
 
 % Make the generated runtime print a line for each fork.
@@ -542,6 +641,7 @@ forks = System.get_env("FORKS")
 module = fn name -> Module.concat(["CutAnswers", Macro.camelize(name)]) end
 if forks,
   do: for(name <- System.argv(), do: module.(name).run([{:unbound, make_ref()}, {:unbound, make_ref()}]))
+if forks, do: IO.puts("ROUND 2")
 for name <- System.argv() do
   IO.puts("== " <> name)
   mod = module.(name)
@@ -671,10 +771,10 @@ check(Target) :-
 % stop the parallel run. A wrong list of answers would not show that.
 env_frames_script('
 Code.require_file("wam_runtime.ex", __DIR__)
-env = fn ahead -> WamRuntime.note_cut_ahead(%{stack: [%{cp: nil}]}, ahead).stack |> hd() end
+env = fn ahead -> WamRuntime.note_order_ahead(%{stack: [%{cp: nil}]}, ahead).stack |> hd() end
 ask = fn pushed, outer ->
   frame = %{agg_type: :findall, stack: outer}
-  IO.puts(WamRuntime.cut_ahead?(%{choice_points: [frame], stack: pushed ++ outer}))
+  IO.puts(WamRuntime.order_ahead?(%{choice_points: [frame], stack: pushed ++ outer}))
 end
 {cut, no, plain, ctx} = {env.(true), env.(false), %{cp: nil}, {:write_ctx, 2}}
 ask.([], [cut, no])
@@ -684,7 +784,7 @@ ask.([], [no, cut])
 ask.([plain, no], [ctx, no, cut])
 ask.([], [plain])
 ask.([], [])
-again = WamRuntime.note_cut_ahead(%{stack: [ctx, cut, cut]}, false).stack
+again = WamRuntime.note_order_ahead(%{stack: [ctx, cut, cut]}, false).stack
 IO.puts(again == [ctx, no, cut])
 ').
 
@@ -841,10 +941,17 @@ runtime_script(Script, Lines) :-
 
 % fork_counts(+Options, -Bad): the predicates of ca_forks/2 with other answers
 % or another number of forks than they should have. Options are for Elixir, or
-% the atom haskell.
+% the atom haskell. effect_counts/2 is the same for ca_effects/2.
 fork_counts(Options, Bad) :-
-    findall(N, user:ca_forks(N, _), Names),
     fork_helpers(Helpers),
+    fork_counts(ca_forks, Helpers, Options, Bad).
+
+effect_counts(Options, Bad) :-
+    effect_helpers(Helpers),
+    fork_counts(ca_effects, Helpers, Options, Bad).
+
+fork_counts(Table, Helpers, Options, Bad) :-
+    findall(N, call(user:Table, N, _), Names),
     findall(N/2, member(N, Names), Shapes),
     append(Shapes, Helpers, Preds),
     tmp_file(cut_forks, Dir), make_directory_path(Dir),
@@ -855,7 +962,7 @@ fork_counts(Options, Bad) :-
             ( member(Name-Got, Sections),
               (   known_wrong_forks(Options, Name, Want)
               ->  true
-              ;   user:ca_forks(Name, Forks),
+              ;   call(user:Table, Name, Forks),
                   fork_answers(Name, Answers),
                   format(string(Last), "forks ~w", [Forks]),
                   append(Answers, [Last], Want)
@@ -876,12 +983,21 @@ fork_sections(Options, Preds, Names, Dir, Sections) :-
     elixir_project(Preds, Options, Dir),
     driver_file(Dir, 'answers.exs', elixir),
     setup_call_cleanup(setenv('FORKS', '1'),
-                       run(elixir, ['answers.exs'|Names], Dir, Text),
+                       run(elixir, ['answers.exs'|Names], Dir, Text0),
                        unsetenv('FORKS')),
+    % The first round is not shown, but what the clauses write in it is.
+    once(sub_string(Text0, _, _, After, "ROUND 2\n")),
+    sub_string(Text0, _, After, 0, Text),
     sections(Text, Sections).
 
 % SWI-Prolog does not run ^/2 as a goal.
 fork_answers(fk_exists, Lines) :- !, expected(fk_call, Lines).
+fork_answers(Name, Lines) :- user:ca_effects(Name, _), !,
+    Goal =.. [Name, X, Y],
+    with_output_to(string(Text),
+                   forall(call(user:Goal), ( answer_line(X, Y, Line), writeln(Line) ))),
+    split_string(Text, "\n", "\r ", Lines0),
+    exclude(==(""), Lines0, Lines).
 fork_answers(Name, Lines) :- expected(Name, Lines).
 
 :- begin_tests(wam_clause_cut_answers).
@@ -889,7 +1005,11 @@ test(elixir_forks, [condition(active(elixir))]) :-
     fork_counts([], Bad), assertion(Bad == []).
 test(elixir_probe_forks, [condition(active(elixir_probe))]) :-
     fork_counts([runtime_cost_probe(-1)], Bad), assertion(Bad == []).
-test(elixir_cut_ahead, [condition(active(elixir))]) :-
+test(elixir_effects, [condition(active(elixir))]) :-
+    effect_counts([], Bad), assertion(Bad == []).
+test(elixir_probe_effects, [condition(active(elixir_probe))]) :-
+    effect_counts([runtime_cost_probe(-1)], Bad), assertion(Bad == []).
+test(elixir_order_ahead, [condition(active(elixir))]) :-
     env_frames_script(Script), runtime_script(Script, Lines),
     assertion(Lines == ["true", "true", "true", "false", "false", "false", "false", "true"]).
 test(elixir_branch_ends, [condition(active(elixir))]) :-

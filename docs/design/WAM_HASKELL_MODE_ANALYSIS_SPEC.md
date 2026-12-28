@@ -183,9 +183,15 @@ Two paths:
   before the call (analysis emits a `mode_violation` warning if
   not, but does not fail compilation); output positions (modes
   `-`) make their argument `bound` after the call. `?` modes
-  leave the argument at its pre-call state.
+  leave a `bound` argument `bound`; an `unbound` one becomes
+  `unknown`.
 - **User predicates without mode declaration**: conservative —
   every argument variable becomes `unknown` after the call.
+- **Variables inside an argument**, as in `c(f(T))`: a call can bind
+  them too. `bound` stays, anything else becomes `unknown`.
+- **Aliases**: after a goal that may bind a variable which occurs before the
+  goal, no variable is `unbound`: it can be the same variable, or be part of
+  what that one is bound to. Only `var/1` proves it again.
 
 #### 2.3.8 Control constructs
 
@@ -277,10 +283,14 @@ compile_goal_call(Goal, BeforeEnv, V0, Vf, Code) :-
     emit_put_structure_dyn_lowering(T, Name, FixedArgs, V0, Vf, Code).
 ```
 
+A target asks for this with the option `put_structure_dyn(true)`: only
+Haskell and F# have the instruction.
+
 `is_list_with_var_head_and_fixed_tail/3` recognises the pattern
 `[NameVar, Arg1, Arg2, ..., ArgN]` where:
 - `NameVar` is a variable.
-- The list literal has a fixed length N ≥ 0.
+- The list literal has a fixed length N ≥ 1 (without arguments the
+  result is the name itself, so that stays a builtin call).
 - Each `Arg_i` is a term (var, atom, structure, list literal — the
   existing `compile_put_argument` machinery handles all of these).
 

@@ -5,6 +5,7 @@ Steps G1 and G3 of the [bounded grammar proposal](../../../docs/proposals/BOUNDE
 ```bash
 swipl -q -g "use_module('src/unifyweaver/grammar/bounded_grammar'), show_parse('The dog was chased by the cat.')" -t halt
 swipl -q -g run_tests -t halt tests/test_bounded_grammar.pl
+swipl -q -g "run_tests([nested_answers,nested_brute_force,cut_counts])" -t halt tests/test_nested_grammar.pl
 ```
 
 | File | Holds |
@@ -75,7 +76,7 @@ A rule recognises each of these, so the answer is `unsupported(Name)`. If severa
 | `second_sentence` | The cat chased the dog. The dog chased the cat. |
 | `negation` | The cat did not chase the dog. |
 | `coordination` | The cat and the dog chased the sheep. |
-| `relative_clause` | The cat that chased the dog went to the store. |
+| `relative_clause` | The cat that chased the dog went to the store. ([An option](#sentences-inside-sentences) reads it) |
 | `with_phrase` | The cat saw the dog with the light. |
 | `agentless_passive` | The dog was chased. |
 | `second_destination` | The cat went to the store to the dog. |
@@ -152,7 +153,7 @@ A parse number outside the range gives `pattern` 0 and zero tags, and the senten
 
 **Size.** In Circuit IR operations: 3,811 for the counts and 5,370 with parse K. The four patterns alone take 1,203 and 2,847; the rest is recognising the refused constructions.
 
-**What it refuses to compile** (`domain_error(chart_grammar, Reason)`): a rule that looks at the word itself or ties two words together, two rules that build the same tree, two trees that the numbers couldn't tell apart, a tree that hides a phrase or a word's position, recursion in the tree, any test but `agrees/3` and `member`, and any grammar or word table whose counts could pass 2^24, where float32 stops being exact.
+**What it refuses to compile** (`domain_error(chart_grammar, Reason)`): a rule that looks at the word itself or ties two words together, two rules that build the same tree, two trees that the numbers couldn't tell apart, a tree that hides a phrase or a word's position, recursion in the tree (except where the order of the words settles it, as [below](#sentences-inside-sentences)), any test but `agrees/3` and `member`, and any grammar or word table whose counts could pass 2^24, where float32 stops being exact.
 
 **What the tests compare**, whole results each time:
 
@@ -279,5 +280,89 @@ In the usual mix 4% of the sentences have a parse. In the other batch every one 
 - **SWI-Prolog, for scale:** on the same PC `parse_sentence/3` takes 0.42 ms of one core for each of the 9,440 sentences in that batch. At that rate 262,144 would take 111 s. That is worked out, not measured, on one core, and its output is trees and terms, not columns. So it isn't a measured speedup for the same output. The larger batches repeat the 9,440.
 - **For a single sentence Prolog is the fastest:** 0.4 ms, against 2 on the CPU and 10 on the GPU.
 - **This is text to facts, not text to trees.** The columns hold the same information as G1's facts, but nothing here writes Prolog terms.
+
+### Smaller parsers, with rules left out
+
+`without(Names)` leaves rules out, for the Prolog parser and the kernel alike. The reduced grammar is made from the same source, so there is no second copy to keep in step.
+
+```prolog
+?- parse_sentence("The dog was chased by the cat.", [without([passive])], R).
+R = result(no_parse, none, counts(0, 0), []).
+```
+
+```python
+small = G.GrammarChart(options="[without([passive, coordination])]")
+```
+
+A name is a sentence pattern (`transitive`, `passive`, `motion`, `motion_purpose`), one of the constructions under [What it refuses](#what-it-refuses), or `refusals` for all of those. At least one pattern has to stay. An unknown name is an error.
+
+**`complete` then means complete for the smaller grammar.** Its patterns and refusals are also numbered anew, so the kernel's numbers mustn't be read with another grammar's names. The export says which grammar it is: `small.grammar` holds the names left out, the name of each remaining clause and the hash of the rules (None for the full grammar). `small.show`, `small.compare` and `FactReader(small.export)` read with that grammar, and refuse options or tables of another. The plain functions `G.show`, `G.compare` and `facts_of` check it only if they get `export=`; without it, giving the right options is up to the caller. A search has to look at `reader.grammar` before it relies on a `complete`.
+
+**What goes wrong without a rule.** `examples/ptx_rows/grammar_rule_report.py` compiles each smaller kernel and compares its answers with the full one's. These are 86,583 made-up sentences, of which 8,980 have a complete answer ([all numbers, with examples](../../../examples/ptx_rows/results/grammar_rules_2026-12-27.json)). The counts show which *kinds* of sentence need a rule, not how often real text would. Sizes are Circuit IR operations.
+
+| Left out | Counts kernel | With parse K | Answer lost, and the status says so | Newly `complete`, with no sign of the refusal |
+|---|---:|---:|---:|---:|
+| `transitive` | -7% | -7% | 2,524 | 0 |
+| `passive` | -13% | -15% | 912 | 0 |
+| `motion` | -2% | -2% | 1,668 | 188 |
+| `motion_purpose` | -10% | -21% | 3,876 | 0 |
+| `coordination` | -18% | -13% | 0 | 0 |
+| `too_many_adjectives` | -29% | -21% | 0 | 6 |
+| `second_destination` | -0.5% | -0.4% | 0 | 188 |
+| `purpose_without_destination` | -0.3% | -0.2% | 0 | 130 |
+| Each of the other 7 refusals | -4% or less | -3% or less | 0 | 0 |
+| Those 7 and `coordination` | -34% | -24% | 0 | 0 |
+| `refusals`, all 11 | -68% | -49% | 0 | 324 |
+
+- **Leaving out a pattern mostly fails in the open.** Its sentences come back as `no_parse` or `unsupported`.
+- **Leaving out a refusal can fail silently.** *The cat went to cut wood* is then `complete`, with *cut wood* as a place. That breaks the full grammar's promise of what `complete` means. Nobody judged whether each of the 324 parses is a wrong reading.
+- **Rules lean on each other.** `second_destination` is written as a `motion` sentence with more after it, so it stops working when `motion` goes. That is where that row's 188 come from. `second_purpose` needs `motion_purpose` in the same way, and several others need some pattern to be there.
+- **Eight refusals caused no lost and no newly complete answer on these sentences**, together either. They did change the reason given, from the refusal's name to `no_parse`. That is a finding about this workload and this word table, not a proof.
+- **Every change is counted once.** The report has four more columns: a reading missing from a sentence that both answer, a cut list that the smaller grammar calls complete (both 0 here), a changed reason, and a change in the counts alone.
+
+The tests hold 18 smaller grammars against SWI-Prolog with the same rules left out, whole results and facts. Smaller here means fewer operations. Load time, speed and memory of the smaller kernels on a card have not been measured. `--gpu` is there to do that, and has not run on a card yet.
+
+### Sentences inside sentences
+
+`nested(true)` lets a noun phrase have a relative clause, and that clause a noun phrase with a clause of its own, as deep as the 16 words allow. It is off unless you ask for it. Without it, every answer and the kernel itself are what they were, byte for byte.
+
+```prolog
+?- parse_sentence("The cat that chased the dog that saw the light went to the store.", [nested(true)], R).
+```
+
+| Clause | Example |
+|---|---|
+| The noun does it | the cat **that chased the dog** |
+| It is done to the noun | the cat **that the dog chased** |
+| Motion | the cat **that went to the store** |
+| Motion with a purpose | the cat **that went to the store to buy some milk** |
+| Passive | the dog **that was chased by the cat** |
+
+A clause about the place, such as *the store that the cat went to*, isn't in the grammar and comes back as `no_parse`. So does a clause with *who* or *which*, as `oov`.
+
+**What a clause says is not reported as an event of its own.** Its event has the mode `described`: *the cat that chased the dog went to the store* reports that a cat went, and says which cat. `clause(h1, x1, e2)` ties the noun to that event. Don't count a `described` event as one that the sentence asserts. Its purpose stays `intended`, as in a plain sentence.
+
+**Where a clause ends can be open.** In *the dog went to the cat that went to the store to buy milk*, either the dog or the cat means to buy the milk. Both readings come back, each as its own parse.
+
+**One launch counts every depth.** An inner phrase covers fewer words than the phrase around it, so the chart, filled from short stretches to long ones, has counted it already. No loop over depth is needed, and no sentence of up to 16 words is cut short because of its depth. At most 4 clauses fit inside each other.
+
+| Kernel | Plain | With `nested(true)` |
+|---|---:|---:|
+| Counts, Circuit IR operations | 3,811 | 8,966 |
+| With parse K | 5,370 | 25,896 |
+
+Counting grows 2.4 times, but following parse K down through every possible depth in straight-line code grows 4.8 times. **That kernel is for checking on a CPU, and neither has run on a card.** The plan is a reader that opens one level of a parse in each pass of a loop, up to a cap on the passes. A parse that isn't fully open by then would be marked unfinished, with its counts still exact.
+
+**Counts at or above 2^20 are lower bounds.** The compiler can't show that nested counts stay below 2^24, though no sentence comes near. So where a sum could pass 2^24, each of its terms is cut at 2^20. A smaller count is exact, and any other means "at least that many". That many trees are always `incomplete(cap)`, since `max_parses` has to be 4,096 or less here, and `max_rank` 1,024 or less. For the derivations the status says nothing: a `complete` sentence can have a lower bound there. A word table or grammar that could still pass 2^24 is refused.
+
+**Which rules may hold themselves.** All nested phrases use the same numbers for their places in the tree, so the order of the words has to say which phrase is which. The compiler accepts such a rule only if someone reading one place at a time always knows which rule comes next and where each part ends (the LL(1) condition, on places). Relative clauses pass, and so does a list of adjectives of any length. `np(pair(A, B)) --> np(A), np(B)` is refused, because *a b c* would look the same with either pair inside. So is a second kind of phrase that holds itself, or a second way into the same kind. The check is strict and also refuses some harmless rules.
+
+**What the tests compare:**
+
+- The Prolog parser with 21 hand-written answers, and with a second parser on 22,530 sentences: every one of up to 6 words over five words, and 3,000 random ones with up to 4 clauses inside each other. The second parser shares the word table and the lists of patterns with the tests of G1. It doesn't share code with the rules. Both were written by the same agent.
+- The kernel with `parse_sentence/3`, whole results with every tree and fact, on about 12,500 sentences with *that*, 2,000 with odder words and 6,000 plain ones.
+- The cut counts and what parse number K does with them, on made-up numbers around 2^20: no real sentence gets there.
+
+`FactReader` refuses a nested grammar for now, because its tables have a row for each place in a tree. `decode` and `show` give the facts, on the host.
 
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.

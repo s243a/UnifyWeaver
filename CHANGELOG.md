@@ -8,6 +8,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The name of a term is an atom on the Haskell WAM target.** A structure was
+  stored under `g/1` and the atom under `g`, so `functor(g(5), N, _), N == g`
+  failed, a term built with `=../2` or `functor/3` was not the one in the source,
+  and `catch/3` found neither the clauses of a goal with arguments nor the errors
+  of the runtime. See `docs/reports/wam_haskell_term_names.md`.
+- **Side effects under `findall/3` keep their order on the Elixir WAM
+  target.** With `findall(X, (p(X), write(X)), L)`, or a `write/1` in a
+  predicate that a clause of `p/1` calls, the text came out in the order in
+  which the parallel clauses got there, and a `call/1` or `catch/3` after
+  `p(X)` could end the query with an error. The check that decides what may run
+  in parallel only looked at the goals of the clause itself. It now looks into
+  if-then-else, negation, the goals that a builtin is given and the predicates
+  that are called. Only what it knows to be free of effects may run in parallel:
+  a goal that is only known at run time, a predicate without clauses and a
+  builtin that is in no list do not. A call also runs its clauses in order when
+  a side effect comes after it. A declaration (`parallel`, `order_independent`,
+  `parallel_safe`) settles what the check cannot know, but on Elixir and
+  Haskell it no longer makes a predicate parallel whose clauses show a side
+  effect; a message says so. C# and Go use the check too. Go still runs goals
+  side by side when a predicate in them has no clauses here.
+- **`T =.. [N, A]` and `functor(T, N, 1)` build the term on the WAM targets.**
+  In a clause that proves `T` unbound (`var(T)` or a mode declaration), the
+  shared compiler used an instruction that only F# and Haskell have. Rust, Go,
+  C, Elixir, Scala and WAT refused the program, and Python, JavaScript, C++ and R
+  answered wrongly. They call the builtin now. Python also mixed up the name of
+  a term with its name and arity, C had no `=../2`, C++ lost the link to a
+  variable that occurs in the list, Scala had neither builtin, and WAT never
+  compared the result with what was there. See
+  `docs/reports/wam_dynamic_structure_build.md`.
 - **A cut after a call under an aggregate works on the Haskell WAM target.**
   With `h(Y) :- q(Y), !.`, `findall(Y, h(Y), L)` gave every answer of `q/1`,
   and counts and sums took them all. A call now runs its clauses in order
@@ -48,6 +77,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   If that was a key of the table too, the call went to the wrong clause and
   lost answers. The switches now read the right argument, and the
   one for structures, which tried every clause, uses its table.
+- **`catch/3` gives every answer of its goal on the F# WAM target.** Later
+  answers of the goal were lost or came back as unbound variables, what the
+  recovery bound was thrown away, and a recovery that failed could succeed
+  with an answer of the caller. The goal and the recovery now run as calls of
+  the same machine, so backtracking goes into them, and a goal that is asked
+  for another answer is under its `catch/3` again. A `findall/3` around a
+  `catch/3` keeps the answers it has when the goal throws.
+- **An if-then-else commits to its first answer on the F# WAM target.** The
+  commit took one choice point off, whichever was on top. When the condition
+  had left one of its own, the else branch ran as well: `( q(X) -> A ; B )`
+  could give both. A `\+` cut the whole clause, and so did a cut in a
+  condition. Each now goes back to the choice points there were before
+  (`get_level` / `cut`, as on Haskell, Python, Go and others).
 - **F# lowered functions (`emit_mode(functions)`) give every answer.** When
   a goal after a call failed, the call was not asked for its next answer,
   and reaching a second clause could crash; a predicate with a plain `!`

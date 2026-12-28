@@ -185,6 +185,8 @@ Both sets had been looked at before, so this is for learning. `rules.pl` was wri
 | Unknown | 45 / 127 | 55 / 117 | 12 / 53 | 13 / 56 |
 | Mismatch | 2 / 9 | 4 / 12 | 0 / 4 | 0 / 4 |
 
+- **One rule changed since (Dec 27).** A word that is part of the searched name no longer counts as the one acting: "invaded the Gaza Strip" isn't Gaza acting. With spaCy, one right match on the 40 searches is now partial, so 32 / 12 and 16 / 30. Our reader's answers are the same. The saved runs are from before.
+- **What came next:** a model that judges other wordings, tested on 100 new searches, in [`../other_wordings`](../other_wordings).
 - **It isn't better.** Of the 45 good sentences that spaCy left unknown, our reader leaves 42 unknown and calls 3 a mismatch.
 - **Other wordings, and the search's word used elsewhere in the sentence, account for most of these 42.** By the causes that one agent gave them earlier, 21 say it in another wording ("They were the first high school athletes to sign an NIL deal with Nike"), 9 name the search's word elsewhere, 5 are headlines, 2 lack the other side or have a pronoun there, and 5 are slips in a parse or in the code. That is a look back at the misses. It doesn't show how many a fix would win.
 - **Where both readers say match,** 23 of 31 judged sentences are right. Where only spaCy does, 10 of 14 are. Where only ours does, 2 of 8 are.
@@ -192,6 +194,8 @@ Both sets had been looked at before, so this is for learning. `rules.pl` was wri
 - **With the text before each sentence,** a pronoun stands for the noun that the model links it to, if that noun's share is above a half. The share is a softmax, not a checked probability. That made 1 more right match and 4 more wrong ones. These labels can't settle whether it helps, because they judge each sentence alone: "Over the years, it has trained officers from Kenya ..." is labelled wrong without knowing that "it" is a military academy.
 
 `up/3` and `clause_head/3` in `rules.pl` are now tabled and have no cuts, because a word can have two heads. All 351 and 152 answers from spaCy, with their reasons, are the same as before.
+
+Rules for actions that are nouns ("imposed sanctions on") are tried on a copy in [noun_rules](../noun_rules/README.md).
 
 ## Limits
 

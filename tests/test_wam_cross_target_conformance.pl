@@ -238,9 +238,6 @@ ct_xfail(haskell, nan_ident).
 % build_head (2026-12-26): p(f(X, b), X) called as p(Y, a) leaves the X inside
 % Y unbound, so both shapes fail and `wrong` succeeds. The same on wat.
 ct_xfail(haskell, build_head).
-% arg_unify (2026-12-26): the builtin arg/3 (position in a variable) compares
-% a result that is bound in part.
-ct_xfail(haskell, arg_unify, wrong([nvar])).
 ct_xfail(wat, build_head).
 
 %% ct_xfail(Target, ProgramName)
@@ -304,8 +301,8 @@ ct_xfail(wat, build_head).
 %   1. unifyVal/unifyValues did NO structural unification (identity +
 %      var-binding only) — added a shared structural unifyTerms.
 %   2. the cons functor "[|]/2" interned to its own id, distinct from
-%      atomDot — intern_struct_functor/2 now folds every cons spelling
-%      onto atomDot (the ./2-vs-[|]/2 class, same as the Elixir bug).
+%      atomDot. A structure is now stored under its bare name, and [|] is
+%      atomDot.
 %   3. GetValue had its own inline unify bypassing the above — now routed
 %      through unifyVal.
 %   4. THE multi-element bug: building [a|X] with X a set_variable tail
@@ -319,8 +316,8 @@ ct_xfail(wat, build_head).
 %  wam_haskell_target.pl:
 %   - // (interns as "///2") and / ("//2") evaluated to Nothing because
 %     the arity-stripper used takeWhile (/= '/'), which truncates any
-%     operator that contains '/'. Replaced with bareArithOp, which strips
-%     only a trailing /<digits>. (cbi_arith's 17//5 + 17 mod 5 now folds.)
+%     operator that contains '/'. The name has no arity now, so nothing is
+%     stripped. (cbi_arith's 17//5 + 17 mod 5 now folds.)
 %   - =/2 is emitted by the compiler as BuiltinCall "=/2" but had no
 %     handler, so it fell to the default branch and always failed
 %     (cbi_eq(foo) -> false). Added a handler routing through unifyVal.
@@ -600,8 +597,7 @@ ct_xfail(wat, nan_ident).
 % functor(T, f, 8) bound to f(b,...); every saved answer must still be
 % unbound. Rust passes since its findall answers got their own "_FA"
 % names. The failures below are older gaps, the same on main:
-% python: findall over between/3 does not return its answers, and
-% `functor(T, f, 2), T = f(b, b)` fails.
+% python: findall over between/3 does not return its answers.
 ct_xfail(python, findall_functor).
 % c, r, r_functions: findall_functor_apart(ok) answers false.
 ct_xfail(c, findall_functor).
@@ -712,7 +708,7 @@ ct_xfail(rust, bagof_inner, wrong([in_findall])).
 % floats and lists.
 % c, r: a number beyond the range of an int is not exact, or a float. javascript:
 % an integer keeps its low 32 bits. r: a called bagof/3 cannot run a findall/3 or
-% aggregate_all/3 in its goal. go: no groups. cpp, javascript: the groups come in
+% aggregate_all/3 in its goal. go: no groups. cpp: the groups come in
 % the order they are found, not sorted by the free variables (find_first).
 ct_xfail(c, agg_num, wrong([sum_half, sum_whole, sum_ints, max_int, max_float, min_int, min_float, tie_max_int, tie_max_float, tie_min_int, tie_min_float, set_atoms, set_ints])).
 ct_xfail(scala, agg_num, wrong([tie_max_int, tie_max_float, tie_min_int, tie_min_float, sum_half, sum_whole, sum_ints, max_int, max_float, min_int, min_float, max_none, min_none, set_atoms, set_ints])).
@@ -728,12 +724,40 @@ ct_xfail(r, bagof_sum, wrong([bag, bag_next, set, set_next, all])).
 ct_xfail(r_functions, bagof_sum, wrong([bag, bag_next, set, set_next, all])).
 ct_xfail(go, bagof_sum, wrong([bag, bag_next, set, set_next])).
 ct_xfail(cpp, bagof_result, wrong([find_first])).
-ct_xfail(javascript, bagof_result, wrong([find_first])).
 ct_xfail(go, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, nested_next])).
 ct_xfail(c, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, nested_next, hat])).
 ct_xfail(scala, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, nested_next, hat])).
 ct_xfail(r, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, hat])).
 ct_xfail(r_functions, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, hat])).
+% term_names (measured 2026-12-27, every query). list_*: the constructor of a list
+% has the name `.` in the runtime, or two names. order: aggregate_all(set(T), ..)
+% is not the sorted list. c, wat: a term with the name '5' is not named by the atom,
+% and functor/3 with the name / does not make 8 / 2. elixir, rust: a name with a
+% slash is cut at the wrong one. python: X is T fails for / and //.
+ct_xfail(python, term_names, wrong([quotient, divide, list_name, list_dot, list_make, list_make_dot])).
+ct_xfail(javascript, term_names, wrong([list_make_dot])).
+ct_xfail(go, term_names, wrong([list_name, list_dot, list_make_dot])).
+ct_xfail(rust, term_names, wrong([slash, slash_part, list_name, list_dot, list_make_dot])).
+ct_xfail(c, term_names, wrong([divide, digit, order, list_name, list_dot, list_make_dot])).
+ct_xfail(cpp, term_names, wrong([order, order_wrong])).
+ct_xfail(elixir, term_names, wrong([divide, divide_name, slash, order, order_wrong, list_name, list_dot,
+    list_make_dot])).
+ct_xfail(wat, term_names, wrong([divide, digit, order])).
+ct_xfail(scala, term_names, wrong([order])).
+% name_goal: catch/3 does not find the clauses of a goal, or of a recovery, that is
+% a term with arguments. wat has no catch/3, and traps.
+ct_xfail(python, name_goal, wrong([goal_true, recovery])).
+ct_xfail(javascript, name_goal, wrong([caught, goal_true, recovery])).
+ct_xfail(c, name_goal, wrong([caught, goal_true, recovery])).
+ct_xfail(r, name_goal, wrong([caught, goal_true])).
+ct_xfail(r_functions, name_goal, wrong([caught, goal_true])).
+ct_xfail(elixir, name_goal, wrong([recovery])).
+ct_xfail(scala, name_goal, wrong([caught, goal_true, recovery])).
+ct_skip(wat, name_goal).
+% same_variable. elixir, scala, wat: no literal arg/3. c: copy_term(T, T) fails.
+ct_xfail(Target, same_variable, build_error(unsupported_instruction(arg))) :-
+    member(Target, [elixir, scala, wat]).
+ct_xfail(c, same_variable, wrong([copy])).
 % No bagof/3 and setof/3: the shared compiler says so.
 ct_xfail(Target, Program, build_error(unsupported_aggregate(bagof/3))) :-
     member(Target, [python, haskell, fsharp, fsharp_functions, wat]),

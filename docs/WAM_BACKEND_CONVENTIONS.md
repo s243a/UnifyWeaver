@@ -83,8 +83,8 @@ empty-list value — alias that too).
 
 - Elixir — `step_get_structure_matches?/2` aliases `./2`↔`[|]/2`; the
   runtime also aliases native `[]` with WAM `"[]"`.
-- Haskell — `intern_struct_functor/2` folds every cons spelling onto a
-  single `atomDot` id, so identity comparison just works.
+- Haskell — the name `[|]` has the id `atomDot`, which `get_list` and
+  `put_list` use too, so identity comparison just works.
 - WAT — `get_list` also accepts a tag-3 `[|]/2` compound (`$cons_op1`).
 - Go — `consHeadTail` + a `GetList` fallback for cons-functor structures.
 
@@ -113,7 +113,8 @@ everything before it. Parse from the right (take the last `/`-separated
 component as arity, `join` the rest back as the name) — never assume the
 name is `/`-free.
 
-**Precedents:** Haskell `bareArithOp`, WAT `functor_arity_of`, Python
+**Precedents:** Haskell `split_functor_arity/3` (at compile time: the
+runtime sees the bare name, so a name is an atom), WAT `functor_arity_of`, Python
 `python_functor_arity/2`, Go `parseFunctorName`/`parseFunctorArity`. All
 strip only a trailing `/<digits>`.
 

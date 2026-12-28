@@ -29,6 +29,7 @@
 :- use_module(grammar_productions).
 :- use_module(grammar_chart).
 :- use_module(bounded_grammar, [parse_sentence/3, numbered_parses/2]).
+:- use_module(bounded_grammar_rules, [grammar_identity/2]).
 
 %% grammar_facts_tables(+Options, -Tables) is det.
 %  Options are those of grammar_chart_lower/2. Tables is a dict:
@@ -40,12 +41,16 @@
 %    rows        [Word, Lemma, DeterminerTag] for each row of the word table;
 %                null where the class has none.
 %  Kind is determiner, adjective, noun or verb. Owner is x1, x2, ... or e1, ...
-grammar_facts_tables(Options, _{patterns:Patterns, rows:Rows}) :-
+grammar_facts_tables(Options, Tables) :-
     with_grammar(Options,
-        ( findall(C, clause_rule(sentence/1, C, _, _), Cs),
+        ( ( has_nested_parts -> refuse(no_tables_for_nested_phrases) ; true ),
+          findall(C, clause_rule(sentence/1, C, _, _), Cs),
           maplist(pattern_table, Cs, Patterns) )),
     word_rows(Options, Lexicon),
-    maplist(row_fields, Lexicon, Rows).
+    maplist(row_fields, Lexicon, Rows),
+    Tables0 = _{patterns:Patterns, rows:Rows},
+    grammar_identity(Options, Identity),
+    ( Identity == full -> Tables = Tables0 ; Tables = Tables0.put(grammar, Identity) ).
 
 % As strings, so that a word such as `null` or `true` stays a word in JSON.
 row_fields(lex(Word0, Class), [Word, Lemma, Tag]) :-

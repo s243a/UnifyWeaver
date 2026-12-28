@@ -117,7 +117,10 @@ void auto_pop_modes(std::vector<ModeFrame>& stack) {
         ModeFrame& top = stack.back();
         bool full = false;
         if (top.kind == ModeFrame::Kind::Write && top.target
-            && top.target->args.size() >= top.expected_arity) full = true;
+            && top.target->args.size() >= top.expected_arity) {
+            full = true;
+            for (auto& c : top.aliases) c->args = top.target->args;
+        }
         if (top.kind == ModeFrame::Kind::Read
             && top.idx >= top.expected_arity) full = true;
         if (!full) break;
@@ -185,14 +188,21 @@ static void begin_write(WamState& vm, const std::string& reg_name,
                         const std::string& functor, std::size_t arity,
                         CellPtr& chosen) {
     CellPtr existing = vm.get_cell(reg_name);
+    // The cells aliased with this one get the compound before it has its
+    // arguments, so they get those when it is full.
+    std::vector<CellPtr> aliases;
     if (existing->is_unbound()) {
+        std::size_t mark = vm.trail.size() + 1;
         vm.bind_cell(existing, Value::Compound(functor, {}));
+        for (std::size_t i = mark; i < vm.trail.size(); ++i)
+            aliases.push_back(vm.trail[i].cell);
         chosen = existing;
     } else {
         chosen = std::make_shared<Cell>(Value::Compound(functor, {}));
         vm.set_cell(reg_name, chosen);
     }
     push_write_mode(vm.mode_stack, chosen, arity);
+    vm.mode_stack.back().aliases = std::move(aliases);
 }
 
 {{step_execution}}

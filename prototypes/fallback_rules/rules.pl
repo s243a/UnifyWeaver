@@ -86,7 +86,8 @@ fills(helper_verb, S, E, Role, X) :-
 fills(name_inside, S, E, agent, X) :-
     ( verbal(S, E) ; nominal(S, E) ),
     member(R, [clause, two_objects]), fills(R, S, E, theme, T),
-    l(S, X, compound, T), w(S, X, _, _, 'PROPN').
+    l(S, X, compound, T), w(S, X, _, _, 'PROPN'),
+    \+ ( user:hit(S, side, T), user:hit(S, side, X) ).       % one name: "invaded the Gaza Strip" isn't Gaza acting
 
 % 7. "sold cars under its own marque in Australia": the parser hung "in Australia" on "marque", but
 %    "in" and "across" with a place can go with the action too, so that is a second reading.
