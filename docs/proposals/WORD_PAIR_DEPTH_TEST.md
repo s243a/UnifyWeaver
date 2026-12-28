@@ -54,7 +54,18 @@ Both candidates were thanked, so knowing each word's role doesn't help **[math]*
 
 Within a voice, the four people stand at exactly the same places, the sentence has the same length, and the same places hold doers. Only the partners differ. In each frame the two candidates also trade places, so each pair of names is right half the time.
 
-**Checked with a small script on these eight example sentences** (words and punctuation marks counted, not yet BERT's tokenizer) **[ours]**: choosing by the two names, by their places, by their roles, by the frame, or by one word and the whole sentence is right exactly half the time. So is any mix of names, places, roles and voice. An answer needs the frame *and* where each word stands in it.
+**Checked with a small script on these eight example sentences,** with BERT's own WordPieces **[ours]**: choosing by the two names, by their places, by their roles, by the frame, or by one word and the whole sentence is right exactly half the time. So is any mix of names, places, roles and voice.
+
+**What does give the answer:** the frame *and* the two places together. A readout could therefore learn the four shapes and look the answer up. New connecting words inside the same shape don't rule that out, so the test also uses new shapes.
+
+### New shapes, for the test only
+
+| Shape | Example | Partners by place |
+|---|---|---|
+| Side by side, with *who* | The nurse who thanked the baker watched the coach who later thanked the pilot. | 1–2, 3–4 |
+| One inside the other, with *whom* | The nurse, beside the baker whom the coach thanked, thanked the pilot. | 1–4, 2–3 |
+
+These two pass the same half-the-time check, with the four people at the same places **[ours]**. Their results are reported on their own.
 
 ### The sense word in the same sentence
 
@@ -69,10 +80,10 @@ Both versions go with all eight partner sentences, so sense and partner vary ind
 1. Four different everyday people per family, each one WordPiece, and none of them more likely to do the action to any other.
 2. Verbs that go one way and that anyone can do to anyone: *thanked, called, followed, warned, paid, helped*. None that go both ways, like *met* or *married*.
 3. No name, verb or adverb hints at a partner. The opening clause mentions none of the four.
-4. Same length and same places within a voice, checked with BERT's own tokenizer.
+4. Same length and same places within a voice, and within the pair of new shapes, checked with BERT's own tokenizer.
 5. Two blind readers from different model families, Claude and Gemini, answer who did what to whom and which sense is meant. Each family has a fixed, balanced part of its versions read, so that every frame is read equally often. A family stays only if both readers get every version right that they see and find none awkward.
 
-**Kept apart by design:** the test's families share no person, verb or scene with the training families. Half of the frames' wordings (such as *once* and *while* for *after* and *before*, and clauses with *who*) appear only in the test, so a readout can't pass by learning four sentence shapes. New wordings have to pass the same half-the-time check.
+**Kept apart by design:** the test's families share no person, verb or scene with the training families. Half of the frames' wordings (such as *once* and *while* for *after* and *before*) and both new shapes appear only in the families that are scored. This holds in the pilot too. Every new wording and shape has to pass the same half-the-time check.
 
 None of the locked word-sense test's 48 families or the 47 held ones is used. The 108 development families may lend their opening clauses to the pilot only.
 
@@ -80,19 +91,24 @@ None of the locked word-sense test's 48 families or the 47 held ones is used. Th
 
 BERT stays frozen, and every layer from 0 to 12 is exported once.
 
-- **Partner.** Two small projections per layer turn each person's state into 64 numbers, one as "asker" and one as "candidate". The candidate with the larger dot product wins. This is the word-sense readout with a second word in place of the dictionary entry, and 64 is the low rank already used there.
-- **Role and sense.** One projection of the same rank and a two-way choice. The parameter counts are matched to the partner readout as closely as the forms allow, and printed.
+- **Partner.** Two small projections per layer turn each person's state into 32 numbers, one as "asker" and one as "candidate". The candidate with the larger dot product wins. All four people take a turn as asker in every sentence.
+- **Role and sense.** One projection into 64 numbers and a two-way choice, so every task's projections have the same number of weights. Rank 64 on each side of the pair is a declared sensitivity check.
 - **The same for all tasks:** training families, epochs, stopping rule, three seeds, equal weight per layer.
 
-**Controls that must come out at one half** **[math]**: layer 0, where no context has been mixed in; a readout that sees only the candidates, or only the asker; one that sees names, places and voice. Any other value on the balanced set stops the run, as the exact halves did before.
+**The one check that must give exactly one half** **[math]**: layer 0. No context is mixed in there, so the readout sees only names and places, and every such input comes once with each answer. Any other value on a balanced set stops the run, as the exact halves did before.
 
-**Shown beside them:** a readout from the raw states without a trained projection, and results on trained wordings against new ones.
+**Controls that are reported, with no value they must have:**
+
+- **One word in context, the other without:** asker from layer *l* and candidate from layer 0, and the reverse. After BERT has read the sentence, one word's state may already carry the name or place of its partner. That would be a finding and not a fault. The gap to the readout with both words in context shows how much the second word adds.
+- **Surface only:** a readout trained on places, punctuation, connecting words and their order, without BERT, on exactly the same split. We expect it to solve the four known shapes **[hyp]**. If it also solves the new shapes, the finding covers these sentence structures and nothing beyond syntax.
+
+**Shown beside them:** a readout from the raw states without a trained projection, and known wordings against new wordings and new shapes.
 
 ## 5. The decision rule
 
 Per family, averaged over its sentences, frames with equal weight, seeds averaged first. *Early* is the mean over layers 1–6 and *late* over layers 7–12, both fixed here and not picked from a curve.
 
-- $G_{\text{pair}}$ = late minus early, partner accuracy on new wordings
+- $G_{\text{pair}}$ = late minus early, partner accuracy on new wordings of the four known shapes
 - $G_{\text{sense}}$ = late minus early, sense given the word, on the same sentences
 
 **P1, the only confirmatory test, holds if both do** (10,000 bootstrap draws over families):
@@ -107,9 +123,14 @@ Per family, averaged over its sentences, frames with equal weight, seeds average
 | Partner accuracy is high from layer 1 | Pairs are readable early too, and the idea isn't supported here |
 | Partner accuracy is near one half everywhere | This readout doesn't find it. That doesn't show that BERT lacks it |
 
-**The ceiling problem.** Sense was already at 0.94 at layer 1, so it can hardly grow. Part 2 could then hold only because partner accuracy has more room. So the pilot must bring sense down to between 0.65 and 0.90 in the early layers, by putting its clue further from the word. If that fails, part 2 is dropped **before** the real test is written, and only part 1 can be claimed. In the real test, part 2 must also point the same way in log loss. If accuracy and log loss disagree, we say that the answer depends on the scale.
+**The ceiling problem.** Sense was already at 0.94 at layer 1, so it can hardly grow. Part 2 could then hold only because partner accuracy has more room. So the pilot tries three settings of the sense clause, all written before any result is seen: clue near, clue far, and clue far and weaker. Part 2 stays only if a setting meets this rule:
 
-**Secondary, exploratory:** role by layer, active against passive, side by side against one inside the other, new wordings against trained ones.
+- early sense accuracy and early partner accuracy are within 0.10 of each other, and
+- both lie between 0.65 and 0.90.
+
+If several settings qualify, the one with the smallest gap is used, and a tie goes to the nearer clue. If none does, only part 1 is confirmatory and the comparison with sense is exploratory. That is settled **before** the real test is written. The same comparison in calibrated log loss is a sensitivity check named in advance. If it points the other way, we say that the answer depends on the scale.
+
+**Secondary, exploratory:** the new shapes, role by layer, the one-word controls, active against passive, and side by side against one inside the other.
 
 ## 6. What it would tell us about saving work
 
@@ -122,32 +143,33 @@ John's practical question is how much of BERT to run and train on a 6 GB card.
 | Freeze 12, add an output layer | The output layer | Training needs no GPU. Each sentence goes through BERT once and its states are kept |
 | Stop at layer 6, add an output layer | The output layer | The same, with about half of BERT's work per sentence |
 
-The curves by layer show what the last two options lose: if partner accuracy still climbs after layer 6, stopping there costs something for relations even where it is free for single words. They can't say how well *training* the top layers would do. That needs its own test, which compares a few freezing depths on new sentences.
+The curves by layer show what the last two options lose: if partner accuracy still climbs after layer 6, stopping there costs something for relations even where it is free for single words. A small or unclear gain would not show that layer 6 is as good. That claim needs its own margin, set by John in advance. The curves also can't say how well *training* the top layers would do. That needs its own test, which compares a few freezing depths on new sentences.
 
 ## 7. Size
 
-**Pilot: 48 families for training and picking the epoch, 16 to look at.** That is 1,024 sentences built from 64 sets of four people, a verb and two opening clauses, so the writing is small.
+**Pilot: 64 families,** 40 to train, 8 to pick the epoch and 16 to score. The scored ones also carry the new wordings and shapes. With three sense settings that is about 4,200 sentences, but all of them are filled in by script from 64 sets of four people, a verb and six opening clauses.
 
-The pilot gives the spread over families of the two contrasts in P1. The real test's size follows the same formula as before, with a true gain of 0.05 assumed, 90% power for each part and a floor of 0.1 on the spread:
+Sixteen families show whether the test is feasible. They give only a rough spread, so the real test is sized from the **upper 80% bound** of the pilot's spread (1.21 times the measured SD at 16 families **[math]**), with a floor of 0.10. With a true gain of 0.05 assumed and 90% power for each part:
 
-| Spread (SD) | 0.10 | 0.15 | 0.20 |
+| Spread (SD) used | 0.10 | 0.15 | 0.20 |
 |---|---|---|---|
 | Families | 43 | 95 | 169 |
 
-The larger need of the two counts. A difference of differences usually spreads more, so 95 is more likely than 43. If it comes out above 120, that goes back to John before anything is written.
+The larger need of the two parts counts. Together they then have at least 80% power, not 90%. A difference of differences usually spreads more, so 95 is more likely than 43. If it comes out above 120, that goes back to John before anything is written.
 
 **Work for the PC** is small next to the word-sense run: BERT reads the pilot in minutes on the processor. The readouts can be trained there or in a cloud session.
 
 ## 8. What it can't show
 
 - **Only pairs, in made-up sentences of a few shapes.** Triples come later, if pairs work.
+- **Syntax is a likely route, not something we rule out.** Knowing the partner may come from knowing the sentence structure.
 - **Readable isn't used.** A trained readout shows what can be recovered from a layer, not what BERT does with it.
 - **No single layer is named best.** The curves are descriptive.
 - **Attention isn't read.** The 2025 paper found role information in some heads, so a weak result here would not be the last word.
 
 ## 9. Steps, each with John's word
 
-1. **This plan,** after dot's check.
+1. **This plan.** dot checked it, and dot's points are in.
 2. Frames, wordings and the script that checks them. No BERT.
 3. The pilot's 64 families and both blind reviews. No BERT.
 4. Code and a rehearsal on made-up states.
