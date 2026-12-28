@@ -7,9 +7,11 @@
     ... python3 result.py packets CAND_DIR OUT_DIR SIZE     # these three are ../who_did_what/judge.py, after checking the freeze
     ... python3 result.py third CAND_DIR ANSWER_DIR OUT_DIR
     ... python3 result.py labels CAND_DIR ANSWER_DIR
-    ... python3 result.py score CAND_DIR
+    ... python3 result.py score CAND_DIR                    # run/result.txt
+    ... python3 result.py again CAND_DIR                    # a repeat
+    ... python3 result.py stress CAND_DIR                   # afterwards, on sentences drawn by chance
 
-... stands for NAMES=names.json WNDB=wordnet MNLI_DIR=roberta-mnli.
+... stands for NAMES=names.json WNDB=wordnet MNLI_DIR=roberta-mnli ENCODER_DIR=minilm QUICK_DIR=minilm-int8.
 """
 import collections
 import hashlib
@@ -24,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, f'{HERE}/../who_did_what']
 import gate  # noqa: E402
 import judge  # noqa: E402
+import practice  # noqa: E402
 import relations  # noqa: E402
 import searches  # noqa: E402
 
@@ -31,9 +34,10 @@ relations.PRACTICE, relations.TEST = {}, searches.NEW
 WAYS, OTHER, DRAWS, SEED, SIZE = gate.WAYS, gate.OTHER, 10000, 20261230, .02
 LEAST_SEARCHES, LEAST_ACTIONS, LEAST_EACH = 40, 15, 30
 CODE = ('PLAN.md', 'searches.py', 'readings.py', 'gate.py', 'evidence.pl', 'result.py', 'pairs.json', 'anchors.json', 'counts.json', 'run/practice.json', 'run/trained.json',
-        'run/readings.json', 'run/model.json', '../other_party/party.pl', '../other_party/kinds.py', '../other_party/look.py', '../other_party/names.py', '../other_party/anchors.json',
+        'run/readings.json', 'run/model.json', 'gates.pl', 'practice.py', '../other_party/party.pl', '../other_party/kinds.py', '../other_party/look.py', '../other_party/names.py', '../other_party/anchors.json',
         '../noun_rules/rules.pl', '../noun_rules/check.py', '../fallback_rules/defaults.pl', '../fallback_rules/from_spacy.py', '../fallback_rules/word_types.py',
-        '../who_did_what/codebook.md', '../who_did_what/judge.py', '../who_did_what/read.py', '../who_did_what/relations.py', '../who_did_what/gather.py', '../other_wordings/wording.py')
+        '../who_did_what/codebook.md', '../who_did_what/judge.py', '../who_did_what/read.py', '../who_did_what/relations.py', '../who_did_what/gather.py', '../who_did_what/pick_pairs.py',
+        '../other_wordings/wording.py', '../other_wordings/candidates.py', '../sentence_structure_test/retrieve.py', *practice.SOURCES)
 
 
 def load(name):
@@ -58,11 +62,23 @@ def sha(path):
     return h.hexdigest()
 
 
+def once(path, text):
+    """Writes a lock or a result. One that is there already is never overwritten."""
+    try:
+        with open(path, 'x') as f:
+            f.write(text)
+    except FileExistsError:
+        raise SystemExit(f'{os.path.basename(path)} is there already and is not overwritten') from None
+
+
 def inputs(cand):
+    """Everything that a repeat needs to be the same."""
     import importlib.metadata as versions
     out = {n: sha(f'{HERE}/{n}') for n in CODE}
     out['names.json'], out['WordNet index.sense'] = sha(os.environ['NAMES']), sha(f"{os.environ['WNDB']}/index.sense")
-    out |= {f'mnli {n}': sha(f"{os.environ['MNLI_DIR']}/{n}") for n in ('weights.bin', 'vocab.json', 'merges.txt', 'config.json')}
+    for name, folder, files in (('mnli', 'MNLI_DIR', ('weights.bin', 'vocab.json', 'merges.txt', 'config.json')), ('encoder', 'ENCODER_DIR', ('model.onnx', 'tokenizer.json')),
+                                ('quick encoder', 'QUICK_DIR', ('model.onnx', 'tokenizer.json'))):
+        out |= {f'{name} {n}': sha(f'{os.environ[folder]}/{n}') for n in files}
     texts = {}
     for p in load('pairs.json'):
         with open(f"{cand}/{p['id']}.json") as f:
@@ -70,33 +86,59 @@ def inputs(cand):
         if len(top) != 30 or len({r['id'] for r in top}) != 30:
             raise SystemExit(f"{p['id']} hasn't 30 sentences")
         for r in top:
-            texts[f"{p['id']} {r['id']}"] = [round(r['cosine'], 6), hashlib.sha256(r['text'].encode()).hexdigest()[:16]]
-    return {'files': out, 'versions': {n: versions.version(n) for n in ('spacy', 'en_core_web_md', 'torch', 'transformers')}, 'texts': texts}
+            texts[f"{p['id']} {r['id']}"] = [r['cosine'], hashlib.sha256(r['text'].encode()).hexdigest()]
+    return {'files': out, 'versions': {n: versions.version(n) for n in ('spacy', 'en_core_web_md', 'torch', 'transformers', 'tokenizers', 'onnxruntime', 'numpy')}, 'texts': texts}
+
+
+def well_read(reading):
+    """[rule, other rule, careful, guess, the word, the kind guessed]"""
+    trust = {'right', 'wrong', 'unknown', 'same', 'unresolved'}
+    return isinstance(reading, list) and len(reading) == 6 and set(reading[:2]) <= set(gate.RULES) and set(reading[2:4]) <= trust and isinstance(reading[4], str) \
+        and (reading[5] is None or isinstance(reading[5], str))
 
 
 def rows(frozen):
-    """The frozen sentences with the model's scores and Prolog's readings. Stops unless each stands there exactly once."""
+    """The frozen sentences with the model's scores and Prolog's readings. Stops unless each stands there exactly once and is well formed."""
     model, reading, action = load('run/model.json'), load('run/readings.json'), {p['id']: p['relation'] for p in load('pairs.json')}
     keys = [f"{r['pair']} {r['sentence']}" for r in reading]
     if len(set(keys)) != len(keys) or not set(keys) == set(model) == set(frozen['texts']):
         raise SystemExit('the readings or the scores are not those of the frozen sentences')
-    for k, r in zip(keys, reading):
-        if r['relation'] != action[r['pair']] or set(model[k]) != set(WAYS) or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in model[k].values()):
-            raise SystemExit(f'{k}: wrong action or no finite score')
-    return [{'pair': r['pair'], 'relation': r['relation'], 'sentence': r['sentence'], 'cosine': frozen['texts'][k][0], 'model': model[k], 'by': r['by'], 'to': r['to'], 'old': r['old']}
-            for k, r in zip(keys, reading)]
+    for k, r in zip(keys, reading, strict=True):
+        if r['relation'] != action[r['pair']] or not all(well_read(x) for w in WAYS for x in r[w]):
+            raise SystemExit(f'{k}: wrong action or a reading that is none')
+        if set(model[k]) != set(WAYS) or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in model[k].values()):
+            raise SystemExit(f'{k}: no finite score')
+    return [{'pair': r['pair'], 'relation': r['relation'], 'sentence': r['sentence'], 'cosine': frozen['texts'][k][0], 'model': model[k], 'by': r['by'], 'to': r['to']}
+            for k, r in zip(keys, reading, strict=True)]
+
+
+def independent(texts):
+    """Stops when an action or a sentence was seen before. Says how often a sentence or an article comes back inside the test."""
+    pairs, seen = load('pairs.json'), {r['sentence'] for r in load('run/practice.json')} | searches.judged()
+    actions = {p['relation'] for p in pairs}
+    if actions & (set(searches.others()) | {r['relation'] for r in load('run/practice.json')}):
+        raise SystemExit('an action was judged before')
+    if {k.split(' ')[1] for k in texts} & seen:
+        raise SystemExit('a sentence was judged before')
+    if len({p['id'] for p in pairs}) != 120 or len({(p['relation'], p['x']) for p in pairs}) != 120 or len(actions) != 48 or len(texts) != 3600:
+        raise SystemExit('not 120 different pairs of 48 actions with 30 sentences each')
+    action, of = {p['id']: p['relation'] for p in pairs}, {'sentences': collections.defaultdict(set), 'paragraphs': collections.defaultdict(set)}
+    for k in texts:
+        pair, sentence = k.split(' ')
+        of['sentences'][sentence].add(action[pair])
+        of['paragraphs'][sentence.split('#')[0]].add(action[pair])
+    return ', '.join(f'{len(d)} {n}, {sum(len(v) > 1 for v in d.values())} under more than one action' for n, d in of.items())
 
 
 def freeze(cand):
-    if set(searches.NEW) & set(searches.others()) or {k.split(' ')[1] for k in inputs(cand)['texts']} & searches.judged():
-        raise SystemExit('an action or a sentence was judged before')
     out = inputs(cand)
+    counts = independent(out['texts'])
     rows(out)
+    practice.check()
     if load('run/trained.json') != json.loads(json.dumps(gate.trained(load('run/practice.json')))):
         raise SystemExit('run/trained.json is not what the practice sentences give')
-    with open(f'{HERE}/frozen.json', 'w') as f:
-        json.dump(out, f, indent=0, sort_keys=True)
-    print(len(out['texts']), 'sentences frozen')
+    once(f'{HERE}/frozen.json', json.dumps(out, indent=0, sort_keys=True))
+    print(len(out['texts']), 'sentences frozen.', counts)
 
 
 def frozen(cand):
@@ -163,43 +205,45 @@ def verdict(got):
     return 'no useful gain' if high < SIZE else 'gain' if low > 0 and mean >= SIZE else 'inconclusive'
 
 
-def errors(some, foresee):
-    """{predictor: {(pair, sentence, way): log loss}} on every direction that Prolog read and the readers settled."""
-    return {name: {(r['pair'], r['sentence'], w): -math.log(p if y else 1 - p) for r, w, y in gate.items(some) if r[w] for p in [gate.chance(f, r, w)]} for name, f in foresee.items()}
-
-
 def error_lines(some, foresee, action):
     """The second planned question: does the gate foresee a wrong reading better than the model's score does?"""
-    y = [y for r, w, y in gate.items(some) if r[w]]
-    out = [f'{len(y)} directions read, {sum(y)} right ({sum(y) / max(1, len(y)):.0%}), {len(y) - sum(y)} wrong; '
-           f'{sum(yes for r, w, yes in gate.items(some) if not r[w])} right ones not read, which is no error']
-    loss = errors(some, foresee)
-    if not y:
-        return out + ['SECOND: no reading']
-    out += [f"   {n:18}log loss {statistics.mean(d.values()):.3f}, foresees {1 - statistics.mean(gate.chance(foresee[n], r, w) for r, w, _ in gate.items(some) if r[w]):.0%} wrong" for n, d in loss.items()]
-    for a, b, tag in (('model and gate', 'model', 'SECOND'), ('gate', 'one rate for all', 'also')):
-        gains = {k: v - loss[a][k] for k, v in loss[b].items()}
+    read = [(r, w, y) for r, w, y in gate.items(some) if r[w]]
+    right = sum(y for *_, y in read)
+    out = [f"{sum(bool(r[w]) for r in some for w in WAYS)} directions read: {right} right, {len(read) - right} wrong, "
+           f"{sum(bool(r[w]) and r['label'][w] == 'unsure' for r in some for w in WAYS)} unsure and left out, {len({r['relation'] for r, *_ in read})} actions. "
+           f"{sum(y for r, w, y in gate.items(some) if not r[w])} right ones not read, which is no error"]
+    if not read:
+        return out + ['SECOND: inconclusive: no reading']
+    lost = {n: {(r['pair'], r['sentence'], w): gate.loss(f, r, w, y) for r, w, y in read} for n, f in foresee.items()}
+    out += [f"   {n:24}log loss {statistics.mean(d.values()):.3f}, foresees {1 - statistics.mean(gate.chance(foresee[n], r, w) for r, w, _ in read):.0%} wrong" for n, d in lost.items()]
+    few = min(right, len(read) - right) < LEAST_EACH or len({r['relation'] for r, *_ in read}) < LEAST_ACTIONS
+    for a, b, tag in (('model and gate', 'model', 'SECOND'), ('model, cosine and gate', 'model, cosine', 'also'), ('gate', 'one rate for all', 'also')):
+        gains = {k: v - lost[a][k] for k, v in lost[b].items()}
         if len({action[p] for p, *_ in gains}) < 2:
-            return out + [f'{tag}: too few actions']
+            out.append(f'{tag}: inconclusive: too few actions')
+            continue
         low, high = interval(gains, action)
-        few = min(sum(y), len(y) - sum(y)) < LEAST_EACH or len({action[p] for p, *_ in gains}) < LEAST_ACTIONS
-        out.append(f"{tag}: {a} over {b}, log loss lower by {statistics.mean(gains.values()):+.3f} ({low:+.3f} to {high:+.3f})"
-                   + ('' if tag == 'also' else ' -> ' + ('inconclusive: too few' if few else 'the gate helps' if low > 0 else 'the gate harms' if high < 0 else 'inconclusive')))
+        says = 'inconclusive: too few' if few else 'the gate helps' if low > 0 else 'the gate harms' if high < 0 else 'inconclusive'
+        out.append(f"{tag}: {a} over {b}, log loss lower by {statistics.mean(gains.values()):+.3f} ({low:+.3f} to {high:+.3f})" + (f' -> {says}' if tag == 'SECOND' else ''))
     return out
 
 
-def report(some, votes, trained, action):
+def report(some, votes, trained, action, name):
     arms = {n: (a['gates'], a['weights']) for n, a in trained['arms'].items()}
     settled = judge.settled(*votes)
     base = labelled(some, settled)
     m = measures(base, arms)
     have = set(m['model']['average precision'])
+    if not have:
+        return '\n'.join(['no search has a right sentence', 'PRIMARY: inconclusive: too few searches or actions'] + error_lines(base, trained['errors'], action))
     turned = {(p, w) for p, w in have if any(r['pair'] == p and r['counts'][OTHER[w]] and not r['counts'][w] for r in base)}
-    out = [f"{2 * len({r['pair'] for r in some})} searches, {len(have)} with a right sentence, {len(turned)} of them with a reversed one too",
+    out = [f"{2 * len({r['pair'] for r in some})} searches, {len(have)} with a right sentence, {len(turned)} of them with a reversed one too; "
+           f"{len({action[p] for p, _ in have})} actions, {len({name[p] for p, _ in have})} names",
            f"{'':10}" + ''.join(f'{n:>20}' for n in ('average precision', 'first is right', 'reversed in top 5'))]
-    out += [f'{n:10}' + ''.join(f'{statistics.mean(d.values()) if d else math.nan:>20.3f}' for d in v.values()) for n, v in m.items()]
+    out += [f'{n:10}' + ''.join(f'{statistics.mean(d.values()):>20.3f}' for d in v.values()) for n, v in m.items()]
     got, line = compare(m, 'gate', 'model', action)
     out += ['PRIMARY: ' + line + ' -> ' + verdict(got)]
+    out += ['   drawn by name: ' + compare(m, 'gate', 'model', name)[1]]
     out += ['also: ' + compare(m, a, b, action)[1] for a, b in (('starts', 'model'), ('gate', 'starts'))]
     out += ['also, with a reversed sentence in the list: ' + compare(m, 'gate', 'model', action, turned)[1]]
     for name, v, unsure in (('unsure counted as right', settled, 'yes'), ('reader A alone', votes[0], 'no'), ('reader B alone', votes[1], 'no')):
@@ -209,30 +253,60 @@ def report(some, votes, trained, action):
 
 
 def unpack(votes):
+    if set(votes) != set('ABC') or not all(a in judge.SAYS for n in votes for a in votes[n].values()):
+        raise SystemExit('not the votes of A, B and C in the words of the codebook')
     return [{tuple(k.split(' ')): a for k, a in votes[n].items()} for n in 'ABC']
 
 
-def score(cand):
+def made(cand):
     was = frozen(cand)
     if sha(f'{HERE}/run/votes.json') != open(f'{HERE}/run/votes.sha256').read().strip():
         raise SystemExit('the votes are not the locked ones')
     votes, some = unpack(load('run/votes.json')), rows(was)
     if {(r['pair'], r['sentence']) for r in some} != set(votes[0]):
         raise SystemExit('the votes are not on the frozen sentences')
-    print(report(some, votes, load('run/trained.json'), {p['id']: p['relation'] for p in load('pairs.json')}))
+    pairs = load('pairs.json')
+    return report(some, votes, load('run/trained.json'), {p['id']: p['relation'] for p in pairs}, {p['id']: p['x'] for p in pairs}) + '\n'
+
+
+def score(cand):
+    """The one run. It writes the result and a receipt of what it was made from."""
+    text = made(cand)
+    once(f'{HERE}/run/result.txt', text)
+    once(f'{HERE}/run/receipt.json', json.dumps({n: sha(f'{HERE}/{n}') for n in ('frozen.json', 'run/votes.json', 'run/result.txt')}, indent=0))
+    print(text, end='')
+
+
+def again(cand):
+    """A repeat: the same files have to give the same result."""
+    if {n: sha(f'{HERE}/{n}') for n in load('run/receipt.json')} != load('run/receipt.json') or made(cand) != open(f'{HERE}/run/result.txt').read():
+        raise SystemExit('not the same result')
+    print('the same result')
+
+
+def stress(cand):
+    """After the test is scored: the frozen predictors on the sentences of ../other_party, drawn by chance and used up as a test. A description."""
+    frozen(cand)
+    if not os.path.exists(f'{HERE}/run/result.txt'):
+        raise SystemExit('score the test first')
+    model, votes = load('../other_party/run/model.json'), unpack(load('../other_party/run/votes.json'))
+    some = [{**r, 'model': model[f"{r['pair']} {r['sentence']}"]} for r in load('../other_party/run/read.json')]
+    lines = error_lines(labelled(some, judge.settled(*votes)), load('run/trained.json')['errors'], {r['pair']: r['relation'] for r in some})
+    print('A spent set, for description only\n' + '\n'.join(x.split(' -> ')[0].replace('SECOND: ', '') for x in lines))
 
 
 def reading(what):
     def run(cand, *rest):
         frozen(cand)
         if what == 'labels':
+            if os.path.exists(f'{HERE}/run/votes.json') or os.path.exists(f'{HERE}/run/votes.sha256'):
+                raise SystemExit('the votes are locked already and are not overwritten')
             judge.labels(f'{HERE}/pairs.json', cand, rest[0], f'{HERE}/run/votes.json')
-            with open(f'{HERE}/run/votes.sha256', 'w') as f:
-                f.write(sha(f'{HERE}/run/votes.json') + '\n')
+            once(f'{HERE}/run/votes.sha256', sha(f'{HERE}/run/votes.json') + '\n')
         else:
             getattr(judge, what)(f'{HERE}/pairs.json', cand, *rest)
     return run
 
 
 if __name__ == '__main__':
-    {'freeze': freeze, 'score': score, **{w: reading(w) for w in ('packets', 'third', 'labels')}}[sys.argv[1]](*sys.argv[2:])
+    {'freeze': freeze, 'score': score, 'again': again, 'stress': stress, **{w: reading(w) for w in ('packets', 'third', 'labels')}}[sys.argv[1]](*sys.argv[2:])

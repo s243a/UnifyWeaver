@@ -4,6 +4,7 @@
 """A gate that learns how far to trust what Prolog reads, beside the model alone with the same training.
 
     python3 gate.py try    PRACTICE.json            # trained on some actions, tried on the others
+    python3 gate.py once   PRACTICE.json            # the same, with every sentence kept only once
     python3 gate.py train  PRACTICE.json gates.pl run/trained.json     # gates.pl for evidence.pl, trained.json for result.py
 
 One item is a sentence with one direction. When Prolog reads that direction, its evidence is the sum of
@@ -87,6 +88,8 @@ def starts(some):
         for n in ['none'] if not r[w] else ['read', *(k for k in signs(r, w) if k in LEVELS + RULES)]:
             seen[n] += 1
             right[n] += y
+    if not 0 < right['read'] < seen['read']:
+        raise ValueError('too few readings to start a gate from: it takes a right and a wrong one')
     read, none = right['read'] / seen['read'], (right['none'] + 1) / (seen['none'] + 2)
     out = {n: (logit((right[n] + SMOOTH * read) / (seen[n] + SMOOTH)) - logit(none if n in LEVELS else read), seen[n]) for n in LEVELS + RULES}
     # A sentence has a level and up to two rules or more, so each rule speaks at half strength.
@@ -151,7 +154,7 @@ def train(rows):
 
 def score(arm, row, way):
     gates, weights = arm
-    return sum(a * b for a, b in zip(columns(row, way, gates), weights))
+    return sum(a * b for a, b in zip(columns(row, way, gates), weights, strict=True))
 
 
 def average_precision(right):
@@ -193,10 +196,12 @@ def interval(gains, group, draws=4000, seed=20261230):
 
 
 def signals(gates, model, row, way):
-    return [1.] + ([row['model'][way], row['model'][OTHER[way]]] if model else []) + ([evidence(gates, row, way)] if gates else [])
+    """model: none, both (its score for this direction and for the other one), or both and the cosine."""
+    return ([1.] + ([row['model'][way], row['model'][OTHER[way]]] if model != 'none' else []) + ([10 * row['cosine']] if model == 'both and the cosine' else [])
+            + ([evidence(gates, row, way)] if gates else []))
 
 
-def error(rows, gates=None, model=True):
+def error(rows, gates=None, model='both'):
     """What foresees whether a reading is right: 1 less its chance is the predicted error."""
     some = [(r, w, y) for r, w, y in items(rows) if r[w]]
     x, y = torch.tensor([signals(gates, model, r, w) for r, w, _ in some]), torch.tensor([float(y) for *_, y in some])
@@ -205,13 +210,28 @@ def error(rows, gates=None, model=True):
     return {'gates': gates, 'model': model, 'weights': [round(float(v), 4) for v in a.detach()]}
 
 
+def odds(made, row, way):
+    """The predicted log odds that a reading is right."""
+    z = sum(p * q for p, q in zip(made['weights'], signals(made['gates'], made['model'], row, way), strict=True))
+    if not math.isfinite(z):
+        raise ValueError('no finite prediction')
+    return z
+
+
 def chance(made, row, way):
-    """The predicted chance that a reading is right."""
-    return 1 / (1 + math.exp(-sum(p * q for p, q in zip(made['weights'], signals(made['gates'], made['model'], row, way)))))
+    z = odds(made, row, way)
+    return 1 / (1 + math.exp(-z)) if z >= 0 else math.exp(z) / (1 + math.exp(z))
+
+
+def loss(made, row, way, right):
+    """Log loss, taken from the log odds, so that it stays finite however sure the prediction."""
+    z = odds(made, row, way) * (-1 if right else 1)
+    return max(z, 0.) + math.log1p(math.exp(-abs(z)))
 
 
 def predictors(rows, gates):
-    return {'one rate for all': error(rows, None, False), 'gate': error(rows, gates, False), 'model': error(rows), 'model and gate': error(rows, gates)}
+    return {'one rate for all': error(rows, None, 'none'), 'gate': error(rows, gates, 'none'), 'model': error(rows), 'model and gate': error(rows, gates),
+            'model, cosine': error(rows, None, 'both and the cosine'), 'model, cosine and gate': error(rows, gates, 'both and the cosine')}
 
 
 def trained(rows):
@@ -222,29 +242,39 @@ def trained(rows):
 
 def foresee(rows, parts=8):
     """How well is the error of a reading foreseen, on actions that weren't trained on? Mean log loss, lower is better."""
-    actions, loss = sorted({r['relation'] for r in rows}), collections.defaultdict(list)
+    actions, out = sorted({r['relation'] for r in rows}), collections.defaultdict(list)
     random.Random(0).shuffle(actions)
     for i in range(parts):
         near, away = ([r for r in rows if (r['relation'] in actions[i::parts]) == t] for t in (False, True))
         for name, made in predictors(near, learn(near)).items():
-            loss[name] += [(r['relation'], -math.log(chance(made, r, w) if y else 1 - chance(made, r, w))) for r, w, y in items(away) if r[w]]
-    return loss
+            out[name] += [(r['relation'], loss(made, r, w, y)) for r, w, y in items(away) if r[w]]
+    return out
+
+
+def attempted(rows):
+    made, action = attempt(rows, seeds=1), {r['pair']: r['relation'] for r in rows}
+    print(len(made['model']), 'searches with a right sentence')
+    for name, d in made.items():
+        gain = {k: d[k] - made['model'][k] for k in d}
+        low, high = interval(gain, action)
+        print(f'{name:8}{statistics.mean(d.values()):.3f}  {statistics.mean(gain.values()):+.3f} ({low:+.3f} to {high:+.3f})  '
+              + ', '.join(f"{s} {statistics.mean(g for k, g in gain.items() if k[0][0] == s):+.3f}" for s in sorted({k[0][0] for k in d})))
+    for name, d in foresee(rows).items():
+        print(f"foresees errors, {name:24}{statistics.mean(v for _, v in d):.3f}")
 
 
 def main(what, practice, *out):
     rows = json.load(open(practice))
     if what == 'try':
-        made, action = attempt(rows, seeds=1), {r['pair']: r['relation'] for r in rows}
-        print(len(made['model']), 'searches with a right sentence')
-        for name, d in made.items():
-            gain = {k: d[k] - made['model'][k] for k in d}
-            low, high = interval(gain, action)
-            print(f'{name:8}{statistics.mean(d.values()):.3f}  {statistics.mean(gain.values()):+.3f} ({low:+.3f} to {high:+.3f})')
-            for s in sorted({k[0][0] for k in d}):
-                print(f"   {s}: {statistics.mean(g for k, g in gain.items() if k[0][0] == s):+.3f}")
-        loss = foresee(rows)
-        for name, d in loss.items():
-            print(f"foresees errors, {name:18}{statistics.mean(v for _, v in d):.3f}")
+        attempted(rows)
+    elif what == 'once':
+        first, once, actions = set(), [], collections.defaultdict(set)
+        for r in rows:
+            once += [r] if r['sentence'] not in first else []
+            first.add(r['sentence'])
+            actions[r['sentence']].add(r['relation'])
+        print(f"{len(rows)} rows, {len(first)} sentences, {sum(len(v) > 1 for v in actions.values())} of them under more than one action. Each sentence once:")
+        attempted(once)
     else:
         made = trained(rows)
         with open(out[1], 'w') as f:

@@ -30,8 +30,8 @@ def main(practice, sets=60, parts=4):
         away = set(actions[i::parts])
         near = [r for r in rows if r['relation'] not in away]
         gates = gate.learn(near)
-        p = gate.error(near, gates, False)
-        flat = 1 - gate.chance(gate.error(near, None, False), near[0], 'by')
+        p = gate.error(near, gates, 'none')
+        flat = 1 - gate.chance(gate.error(near, None, 'none'), near[0], 'by')
         for s in drawn:
             for r, w, y in gate.items([only(r, s) for r in rows if r['relation'] in away]):
                 if r[w]:

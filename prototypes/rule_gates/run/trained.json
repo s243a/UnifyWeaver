@@ -262,7 +262,7 @@
  "errors": {
   "one rate for all": {
    "gates": null,
-   "model": false,
+   "model": "none",
    "weights": [
     -0.4547
    ]
@@ -384,7 +384,7 @@
      "change": -1.0554
     }
    },
-   "model": false,
+   "model": "none",
    "weights": [
     -3.1995,
     1.12
@@ -392,7 +392,7 @@
   },
   "model": {
    "gates": null,
-   "model": true,
+   "model": "both",
    "weights": [
     -5.8332,
     1.812,
@@ -516,12 +516,148 @@
      "change": -1.0554
     }
    },
-   "model": true,
+   "model": "both",
    "weights": [
     -7.3516,
     1.5535,
     -0.1219,
     0.8934
+   ]
+  },
+  "model, cosine": {
+   "gates": null,
+   "model": "both and the cosine",
+   "weights": [
+    -10.5077,
+    1.7974,
+    -0.226,
+    0.7194
+   ]
+  },
+  "model, cosine and gate": {
+   "gates": {
+    "right": {
+     "start": 4.2897,
+     "seen": 112,
+     "fixed": true,
+     "change": 0.0
+    },
+    "likely": {
+     "start": 2.6855,
+     "seen": 23,
+     "fixed": false,
+     "change": -0.267
+    },
+    "open": {
+     "start": 2.6999,
+     "seen": 97,
+     "fixed": true,
+     "change": 0.0
+    },
+    "doubt": {
+     "start": 2.1306,
+     "seen": 96,
+     "fixed": true,
+     "change": 0.0
+    },
+    "wrong": {
+     "start": 1.6544,
+     "seen": 97,
+     "fixed": true,
+     "change": 0.0
+    },
+    "clause": {
+     "start": -0.108,
+     "seen": 300,
+     "fixed": true,
+     "change": 0.0
+    },
+    "two_objects": {
+     "start": -0.1303,
+     "seen": 14,
+     "fixed": false,
+     "change": 0.0887
+    },
+    "is_a": {
+     "start": -0.1995,
+     "seen": 3,
+     "fixed": false,
+     "change": -0.0934
+    },
+    "noun_action": {
+     "start": 0.14,
+     "seen": 73,
+     "fixed": true,
+     "change": 0.0
+    },
+    "helper_verb": {
+     "start": 0.063,
+     "seen": 16,
+     "fixed": false,
+     "change": -0.3622
+    },
+    "name_inside": {
+     "start": -0.8501,
+     "seen": 37,
+     "fixed": false,
+     "change": -0.3756
+    },
+    "place_of_action": {
+     "start": -0.1995,
+     "seen": 3,
+     "fixed": false,
+     "change": -0.2971
+    },
+    "carried_out": {
+     "start": 0.3272,
+     "seen": 68,
+     "fixed": true,
+     "change": 0.0
+    },
+    "name_before": {
+     "start": 0.0942,
+     "seen": 22,
+     "fixed": false,
+     "change": -0.5127
+    },
+    "received": {
+     "start": 0.2167,
+     "seen": 12,
+     "fixed": false,
+     "change": -0.1687
+    },
+    "its_own": {
+     "start": 0.2078,
+     "seen": 2,
+     "fixed": false,
+     "change": 0.0996
+    },
+    "unit_of": {
+     "start": 0.1623,
+     "seen": 9,
+     "fixed": false,
+     "change": 0.3489
+    },
+    "many": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -0.8102
+    },
+    "other": {
+     "start": 0.0,
+     "seen": 0,
+     "fixed": false,
+     "change": -1.0554
+    }
+   },
+   "model": "both and the cosine",
+   "weights": [
+    -10.6246,
+    1.5595,
+    -0.1078,
+    0.5248,
+    0.8233
    ]
   }
  }

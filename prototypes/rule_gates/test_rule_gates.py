@@ -109,17 +109,17 @@ def report(label):
             votes[0][r['pair'], r['sentence']] = votes[1][r['pair'], r['sentence']] = v
             if v == 'unsure':
                 votes[2][r['pair'], r['sentence']] = v
-    return result.report(some, votes, trained, {r['pair']: r['relation'] for r in some})
+    return result.report(some, votes, trained, {r['pair']: r['relation'] for r in some}, {r['pair']: 'x' + r['pair'][-1] for r in some})
 
 
 @pytest.mark.parametrize('label', [lambda i: 'by' if i == 0 else 'none', lambda i: 'none', lambda i: 'both', lambda i: 'unsure', lambda i: 'to' if i % 2 else 'by'])
 def test_the_report_comes_out_whatever_the_labels(label):
     out = report(label)
-    assert 'PRIMARY' in out and 'SECOND' in out
+    assert 'PRIMARY' in out and 'SECOND' in out and 'nan' not in out
 
 
 def test_a_search_without_a_right_sentence_is_left_out():
-    assert report(lambda i: 'by' if i == 0 else 'none').startswith('100 searches, 50 with a right sentence, 0 of them')
+    assert report(lambda i: 'by' if i == 0 else 'none').startswith('100 searches, 50 with a right sentence, 0 of them with a reversed one too; 20 actions, 10 names')
 
 
 def test_doubled_keys_and_odd_numbers_stop(tmp_path, monkeypatch):
@@ -128,6 +128,122 @@ def test_doubled_keys_and_odd_numbers_stop(tmp_path, monkeypatch):
         (tmp_path / 'x.json').write_text(text)
         with pytest.raises(SystemExit):
             result.load('x.json')
+
+
+def test_log_loss_stays_finite_however_sure():
+    sure = {'gates': None, 'model': 'both', 'weights': [0., 1000., 0.]}
+    r = row(1, [reading('clause', 'clause', R)], model=(5., 0.))
+    assert gate.loss(sure, r, 'by', True) == 0 and gate.loss(sure, r, 'by', False) == 5000 and gate.chance(sure, r, 'by') == 1
+    r['model']['by'] = -5.
+    assert gate.loss(sure, r, 'by', True) == 5000 and gate.chance(sure, r, 'by') == 0
+    half = {'gates': None, 'model': 'none', 'weights': [.3]}
+    assert gate.loss(half, r, 'by', True) == pytest.approx(-math.log(gate.chance(half, r, 'by'))) and gate.loss(half, r, 'by', False) == pytest.approx(-math.log(1 - gate.chance(half, r, 'by')))
+    with pytest.raises(ValueError):
+        gate.loss({**sure, 'weights': [0., 1.]}, r, 'by', True)
+
+
+@pytest.mark.parametrize('label', ['yes', 'no'])
+def test_gates_need_a_right_and_a_wrong_reading_to_start(label):
+    with pytest.raises(ValueError):
+        gate.starts(gate.items([row(i, [reading('clause', 'clause', R)], [], (label, 'no')) for i in range(9)]))
+
+
+def folder(tmp_path, monkeypatch, texts=2):
+    monkeypatch.setattr(result, 'HERE', str(tmp_path))
+    (tmp_path / 'run').mkdir()
+    keys = [f'g000 s#{i}' for i in range(texts)]
+    data = {'pairs.json': [{'id': 'g000', 'relation': 'beat', 'x': 'Iran'}], 'run/model.json': {k: {'by': 1., 'to': 0.} for k in keys},
+            'run/readings.json': [{'pair': 'g000', 'relation': 'beat', 'sentence': k.split()[1], 'by': [reading('clause', 'clause', R)], 'to': []} for k in keys]}
+
+    def save(**change):
+        for n, d in {**data, **change}.items():
+            (tmp_path / n).write_text(json.dumps(d))
+    save()
+    return data, save, {'texts': {k: [.5, 'x'] for k in keys}}
+
+
+def test_rows_are_taken_only_when_whole(tmp_path, monkeypatch):
+    data, save, was = folder(tmp_path, monkeypatch)
+    assert len(result.rows(was)) == 2
+    good = data['run/readings.json']
+    bad = [good[:1], good + good[:1], [good[0], {**good[1], 'relation': 'help'}], [good[0], {**good[1], 'by': [['clause', 'no such rule', 'right', 'right', 'w', None]]}],
+           [good[0], {**good[1], 'by': [['clause', 'clause', 'maybe', 'right', 'w', None]]}], [good[0], {**good[1], 'to': [['clause', 'clause', 'right']]}]]
+    for b in bad:
+        save(**{'run/readings.json': b})
+        with pytest.raises(SystemExit):
+            result.rows(was)
+    for v in ({'by': 1.}, {'by': 1., 'to': None}, {'by': 1., 'to': True}, {'by': 1., 'to': '1'}):
+        save(**{'run/model.json': {**data['run/model.json'], 'g000 s#1': v}})
+        with pytest.raises(SystemExit):
+            result.rows(was)
+
+
+def test_votes_have_to_be_words_of_the_codebook():
+    result.unpack({'A': {'g s': 'by'}, 'B': {'g s': 'none'}, 'C': {'g s': 'by'}})
+    for v in ({'A': {}, 'B': {}}, {'A': {'g s': 'maybe'}, 'B': {'g s': 'by'}, 'C': {}}, {'A': {}, 'B': {}, 'C': {}, 'D': {}}):
+        with pytest.raises(SystemExit):
+            result.unpack(v)
+
+
+def test_locks_and_results_are_never_overwritten(tmp_path, monkeypatch):
+    result.once(tmp_path / 'x', 'a')
+    with pytest.raises(SystemExit):
+        result.once(tmp_path / 'x', 'b')
+    assert (tmp_path / 'x').read_text() == 'a'
+    folder(tmp_path, monkeypatch)
+    monkeypatch.setattr(result, 'frozen', lambda cand: {})
+    (tmp_path / 'run/votes.json').write_text('{}')
+    with pytest.raises(SystemExit, match='locked already'):
+        result.reading('labels')('cand', 'answers')
+
+
+def test_changed_votes_are_not_scored(tmp_path, monkeypatch):
+    _, _, was = folder(tmp_path, monkeypatch)
+    monkeypatch.setattr(result, 'frozen', lambda cand: was)
+    votes = {n: {k: 'by' for k in was['texts']} if n != 'C' else {} for n in 'ABC'}
+    (tmp_path / 'run/votes.json').write_text(json.dumps(votes))
+    (tmp_path / 'run/votes.sha256').write_text(result.sha(tmp_path / 'run/votes.json'))
+    (tmp_path / 'run/trained.json').write_text(open(f'{HERE}/run/trained.json').read())
+    (tmp_path / 'frozen.json').write_text('{}')
+    result.score('cand')
+    result.again('cand')
+    with pytest.raises(SystemExit, match='not overwritten'):
+        result.score('cand')
+    votes['A']['g000 s#1'] = votes['B']['g000 s#1'] = 'to'
+    (tmp_path / 'run/votes.json').write_text(json.dumps(votes))
+    for f in (result.score, result.again):
+        with pytest.raises(SystemExit):
+            f('cand')
+
+
+def test_what_was_judged_before_stops_the_freeze(monkeypatch):
+    pairs = [{'id': f'g{i:03}', 'relation': f'new {i % 48}', 'x': f'X{i}'} for i in range(120)]
+    texts, load = [f"{p['id']} {p['id']}#{i}" for p in pairs for i in range(30)], result.load
+    monkeypatch.setattr(result, 'load', lambda n: pairs if n == 'pairs.json' else load(n))
+    monkeypatch.setattr(searches, 'others', lambda: {'invade'})
+    assert result.independent(texts) == '3600 sentences, 0 under more than one action, 120 paragraphs, 0 under more than one action'
+    old = load('run/practice.json')[0]
+    with pytest.raises(SystemExit, match='a sentence was judged before'):
+        result.independent(texts[:-1] + [f"g119 {old['sentence']}"])
+    with pytest.raises(SystemExit, match='not 120'):
+        result.independent(texts[:-1])
+    pairs[5]['relation'] = old['relation']
+    with pytest.raises(SystemExit, match='an action was judged before'):
+        result.independent(texts)
+
+
+def test_the_practice_sentences_are_those_of_the_earlier_tests():
+    import practice as made
+    made.check()
+
+
+def test_a_packet_shows_no_score_and_no_reading(tmp_path):
+    import judge
+    (tmp_path / 'g000.json').write_text(json.dumps({'pair': 'g000', 'top': [{'id': f'p#{i}', 'cosine': .123456, 'text': f'Text number {i}.'} for i in range(3)]}))
+    (tmp_path / 'pairs').write_text(json.dumps([{'id': 'g000', 'relation': 'beat', 'x': 'Iran'}]))
+    judge.packets(tmp_path / 'pairs', tmp_path, tmp_path, 1)
+    text = (tmp_path / 'A_00.txt').read_text()
+    assert 'Text number 2.' in text and '0.12' not in text and 'p#' not in text
 
 
 def test_the_actions_are_new():
