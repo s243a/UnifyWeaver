@@ -188,10 +188,6 @@ ct_xfail(c, findall_fresh).
 ct_xfail(scala, findall_fresh).
 % wat: findall_share_distinct(ok) is false.
 ct_xfail(wat, findall_fresh).
-% elixir: the copy of an answer keeps its unbound variables, so two answers
-% hold the same variable. An older fault: with intra_query_parallel(true) the
-% clause ended with success at the findall, before the comparison.
-ct_xfail(elixir, findall_fresh, wrong([ok])).
 % wat: ctail([tk(a)], a, []) is false. The other nested queries match.
 ct_xfail(wat, nested).
 % wat: both cbuild_chk queries are false.
@@ -746,7 +742,6 @@ ct_xfail(go, head_collect, wrong([pair_sum, nested])).
 ct_xfail(c, head_collect, wrong([pair_count, pair_set, pair_sum, thr, set_new, twin])).
 ct_xfail(r, head_collect, wrong([three, thr, twin, nested])).
 ct_xfail(r_functions, head_collect, wrong([three, thr, twin, nested])).
-ct_xfail(elixir, head_collect, wrong([three, twin, nested])).
 ct_xfail(Target, head_collect, wrong([twin, nested])) :-
     member(Target, [fsharp, fsharp_functions]).
 % head_lists (measured 2026-12-28, every query). next: member/2 gives its first
@@ -763,8 +758,8 @@ ct_xfail(wat, head_lists, wrong([first, second, not_first, not_second, term, not
 % the first answer of its goal only, and only_first and go_on_none say so: they ask
 % for the shorter list. two_then_*: where the goal has another answer, the query
 % ends with success, whatever it asks (cpp, r). The others: no clauses found for
-% the goal. elixir, python: a failure in the goal of catch/3 ends the program (a
-% skip). wat: no catch/3.
+% the goal. python: a failure in the goal of catch/3 ends the program (a skip).
+% wat: no catch/3.
 ct_xfail(Target, catch_goal, wrong([redo, every, only_first, go_on, go_on_none])) :-
     member(Target, [haskell, go, rust]).
 ct_xfail(Target, catch_goal, wrong([some, caught, next, first, redo, every, go_on, go_on_none])) :-
@@ -773,7 +768,6 @@ ct_xfail(cpp, catch_goal, wrong([two_then_fail, two_then_none, only_first, go_on
 ct_xfail(Target, catch_goal, wrong([caught, two_then_fail, two_then_none, only_first, go_on_none])) :-
     member(Target, [r, r_functions]).
 ct_skip(python, catch_goal).
-ct_skip(elixir, catch_goal).
 ct_skip(wat, catch_goal).
 % No bagof/3 and setof/3: the shared compiler says so.
 ct_xfail(Target, Program, build_error(unsupported_aggregate(bagof/3))) :-

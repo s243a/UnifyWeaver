@@ -75,11 +75,12 @@ def grammar_id(made: Mapping[str, Any]) -> str:
 def _reading(command: str, export: Optional[Mapping[str, Any]], options: Optional[str],
              rules: Optional[str], **more: Any) -> Dict[str, Any]:
     """A command that gives meaning to a kernel's numbers. With ``export`` the
-    options default to the rules that this kernel leaves out, and options that
-    make another grammar are refused."""
+    options default to that kernel's own grammar, and options that make another
+    one are refused."""
     if options is None:
-        left_out = ((export or {}).get("grammar") or {}).get("without", [])
-        options = f"[without([{', '.join(left_out)}])]" if left_out else "[]"
+        own = (export or {}).get("grammar") or {}
+        parts = [f"without([{', '.join(own['without'])}])"] if own.get("without") else []
+        options = f"[{', '.join(parts + ['nested(true)'] * bool(own.get('nested')))}]"
     if export is not None:
         more["read_with"] = grammar_id(export)
     out = _swipl(command, _request(options, rules, **more))
@@ -142,9 +143,10 @@ class GrammarChart:
     """The kernel of one compiled chart.
 
     ``grammar`` is None for the full grammar. For any other it says which rules
-    are left out, what its patterns and refusals are called, and the hash of
-    its rules. Look at it before you rely on ``complete``: a smaller grammar
-    says so of sentences that the full one refuses."""
+    are left out, whether relative clauses are read (``nested``), what its
+    patterns and refusals are called, and the hash of its rules. Look at it
+    before you rely on ``complete``: a smaller grammar says so of sentences
+    that the full one refuses."""
 
     def __init__(self, export: Optional[Mapping[str, Any]] = None, options: str = "[]",
                  rules: Optional[str] = None, **kw: Any) -> None:

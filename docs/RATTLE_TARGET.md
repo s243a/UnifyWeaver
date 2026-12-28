@@ -1234,45 +1234,27 @@ forever or to stop on a later error; anything else is refused
   heap-sized table for each. The marks grow to the heap's length, a step of fuel
   per cell, so the cost is amortized: over a run, what the answers print plus one
   pass over the largest heap.
-- **Bodies are normalised before the shared compiler** (`normal_body/3`).
-  Comparing whole answer lists on random programs showed three faults in code
-  from W2's constructs, all in the shared compiler (they are not specific to
-  Rattle, and some gave a wrong first answer too):
-  - A variable that first occurs inside a branch and is read after it, as in
-    `( X > 1 -> true ; Z = 1 ), Y = f(Z)`, lost its binding or was read unset
-    (exit 7). The generator puts `Z = Z` before the construct, which gives the
-    variable its one register before the choice.
-  - A cut inside a disjunction or a branch inside a condition or a negation,
-    as in `( ( a ; b, ! ) -> c ; d )`, cut the clause instead of the condition.
-    The generator starts such a condition with a `!`, which cuts nothing there
-    and makes the compiler keep a level for the condition.
-  - The compiler unified the variable maps of two branches, so a variable of
-    one could become a variable or a constant of the other in the code after
-    them.
-
-  All three are now fixed in `wam_target.pl`, for every target. The rewrite
-  stays for now. The shared fix initialises a variable with
-  `put_variable Yn, Yn`, which this target's translator does not accept yet;
-  after the rewrite the compiler finds nothing left to initialise.
-
-  `user:` qualifications, which the preflight accepts, are taken off the goals
-  first (`user:!` is a cut, however often qualified), so neither rule misses one;
-  colon terms in arguments stay. (SWI 9.0.4 already stores
-  `user:!` as `!`, so there this only guards other versions.)
-
-  `wam_target:compile_clauses_to_wam_items/5` (new, additive) compiles a given
-  clause list, so the rewritten clauses are never asserted.
+- **Branch variables.** Rattle uses the shared compiler's
+  `compile_predicate_to_wam_items/3` directly, with `ite_use_y_level(true)`.
+  For example, in `( X > 1 -> true ; Z = 1 ), Y = f(Z)`, the compiler emits
+  `put_variable Yn, Yn` before the choice. This creates one fresh heap variable
+  and writes one permanent slot. The two branches share that slot, so the
+  first leaves `Z` free and the second binds it to 1. Only this matching
+  pair of permanent registers can replace the usual argument destination.
+  The shared compiler also handles branch maps and nested cuts, including
+  `user:!`. Rattle no longer inserts self-unifications or extra cuts.
 
 Test (same file): every W1, W2 and W3 fixture is run to its last answer in both
 builds and compared with SWI's whole list (a list that ends in an error is not
 accepted there), and the default is compared with SWI's first answer. W3 adds
-43 fixtures: list splits, permutations, n queens (1 to 6), duplicates with and
+44 fixtures: list splits, permutations, n queens (1 to 6), duplicates with and
 without outputs, products, 2,000 answers through last calls, cuts that end a
 sequence, choice points under callers that have returned, shared and unbound
 variables (renamed per answer), graph paths, clauses with variables between keyed
 ones on A1 and A2, and the branch and cut shapes above, `user:!` among them.
 Beside them: stops after some answers, 3,000 answers beside a large list within a
-fuel limit, the rewrite's own cases, `redo` at the end and printing after a refused
+fuel limit, the raw branch initialiser and its translation, aliasing across
+redo, a heap stop on redo after one answer, `redo` at the end and printing after a refused
 cyclic term on the runtime alone, and three all-answer queries against the Rust
 WAM's cell machine. `tests/test_wam_target.pl` pins the unified maps on the shared
 compiler alone, without the rewrite.

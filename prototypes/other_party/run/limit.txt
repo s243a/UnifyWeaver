@@ -1,0 +1,3 @@
+152 right and 172 false lifts
+the check keeps 140 right and 125 false. The model at 2.691 keeps 140 right and 78 false
+the guess keeps 123 right and 78 false. The model at 3.151 keeps 123 right and 54 false

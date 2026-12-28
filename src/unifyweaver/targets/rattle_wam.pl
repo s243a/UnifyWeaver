@@ -5,7 +5,7 @@
 % rattle_wam.pl - Rattle target, stage 5 slices W1 to W3: the baseline WAM.
 %
 % Compiles a predicate's call closure with the shared WAM compiler
-% (wam_target:compile_clauses_to_wam_items/5, the clauses normalised first,
+% (wam_target:compile_predicate_to_wam_items/3,
 % with its get_level/cut if-then-else, ite_use_y_level(true)), checks every instruction against the
 % pinned opcode set (W1's, plus W2's cut, if-then-else, negation and
 % multi-clause dispatch), resolves registers, constants, functors and
@@ -28,7 +28,7 @@
 :- use_module(library(apply)).
 :- use_module(library(assoc)).
 :- use_module(library(option)).
-:- use_module(wam_target, [compile_clauses_to_wam_items/5]).
+:- use_module(wam_target, [compile_predicate_to_wam_items/3]).
 
 :- prolog_load_context(directory, Dir),
    atom_concat(Dir, '/../../../templates/targets/rattle_wam/machine.rs', F0),
@@ -224,119 +224,12 @@ wam_user_predicate(Name/Arity) :-
 %  whose barrier is the condition's own (the legacy form, \+ G as
 %  ((G, !, fail) ; true), cuts to the clause's level and drops choice points
 %  made before the negation). It changes no W1 fixture's code.
-pred_items(Name/Arity, Items) :-
-    PI = Name/Arity,
-    functor(Head, Name, Arity),
-    findall(Head-Body, ( clause(user:Head, Body0), normal_body(Head, Body0, Body) ), Clauses),
+pred_items(PI, Items) :-
     (   with_output_to(string(_),
-            compile_clauses_to_wam_items(Name, Arity, Clauses, [ite_use_y_level(true)], Items))
+            compile_predicate_to_wam_items(PI, [ite_use_y_level(true)], Items))
     ->  true
     ;   refuse(domain_error(rattle_wam_compile, PI), 'the shared WAM compiler gave no code')
     ).
-
-%% normal_body(+Head, +Body0, -Body)
-%  Rewrites a clause body, with SWI's answers unchanged, where the shared
-%  compiler would lose them:
-%  - Branch variables. A variable whose first occurrence is inside a
-%    disjunction, an if-then-else or a negation, and which occurs after it
-%    too, gets V = V before the construct:
-%        p(X, Z) :- ( X > 0 -> true ; Y = 1 ), Z = f(Y).
-%    The compiler gives Y a register per branch and goes on with the first
-%    branch's, so after the other one Y read as a new variable (the binding
-%    lost: a wrong answer) or an unset register (exit 7). V = V sets the one
-%    register before the choice, and every branch then uses it.
-%  - Nested cuts. A cut in a condition or a negation is local to it, also
-%    inside a disjunction or a branch there: ( ( a ; b, ! ) -> c ; d ). The
-%    compiler keeps a level for the condition only when it has a cut of its
-%    own at the top; without one the nested cut was the clause's. A leading !,
-%    which cuts nothing there, gives the condition that level.
-%  - user: qualification. The source preflight lets user:G stand for G, and
-%    the compiler unwraps it (user:! is a cut), so it is taken off every goal
-%    first, repeated or not; otherwise the two rules above would not see the
-%    cut or the construct in it. Colon terms in arguments are data and stay.
-%  Bodies that need none of these come back as they were.
-normal_body(Head, Body0, Body) :-
-    term_variables(Head, Seen),
-    normal_goal(Body0, Seen, [], Body).
-
-% normal_goal(+Goal, +Seen, +After, -Normal): Seen are the variables that have
-% occurred before Goal, After those that occur after it in the same scope.
-normal_goal(G0, Seen, After, G) :-
-    normal_conjuncts(G0, Gs0, []),
-    normal_goals(Gs0, Seen, After, Gs),
-    list_conjunction(Gs, G).
-
-normal_conjuncts(G) --> { var(G) }, !, [G].
-normal_conjuncts((A, B)) --> !, normal_conjuncts(A), normal_conjuncts(B).
-normal_conjuncts(M:G) --> { M == user }, !, normal_conjuncts(G).
-normal_conjuncts(G) --> [G].
-
-normal_goals([], _, _, []).
-normal_goals([G0|Gs0], Seen0, After, Gs) :-
-    term_variables(G0, Vs),
-    (   nonvar(G0), control_goal(G0, _)
-    ->  term_variables(Gs0-After, Later),
-        exclude(var_in(Seen0), Vs, New),
-        include(var_in(Later), New, Shared),
-        append(Seen0, Shared, Seen1),
-        normal_control(G0, Seen1, G),
-        maplist(self_unify, Shared, Inits),
-        append(Inits, [G|Gs1], Gs)
-    ;   Gs = [G0|Gs1]
-    ),
-    append(Seen0, Vs, Seen),
-    normal_goals(Gs0, Seen, After, Gs1).
-
-normal_control(G0, Seen, G) :-
-    (   G0 = (C0 -> T0 ; E0)
-    ->  normal_condition(C0, Seen, T0, C),
-        append_vars(Seen, C0, SeenT),
-        normal_goal(T0, SeenT, [], T),
-        normal_goal(E0, Seen, [], E),
-        G = (C -> T ; E)
-    ;   G0 = (C0 -> T0)
-    ->  normal_condition(C0, Seen, T0, C),
-        append_vars(Seen, C0, SeenT),
-        normal_goal(T0, SeenT, [], T),
-        G = (C -> T)
-    ;   G0 = (A0 ; B0)
-    ->  normal_goal(A0, Seen, [], A),
-        normal_goal(B0, Seen, [], B),
-        G = (A ; B)
-    ;   G0 = (\+ C0),
-        normal_condition(C0, Seen, [], C),
-        G = (\+ C)
-    ).
-
-normal_condition(C0, Seen, Then, C) :-
-    term_variables(Then, After),
-    normal_goal(C0, Seen, After, C1),
-    normal_conjuncts(C1, Gs, []),
-    (   \+ ( member(G, Gs), G == ! ),
-        member(G, Gs), visible_cut(G)
-    ->  C = (!, C1)
-    ;   C = C1
-    ).
-
-% A cut in Goal that cuts the goal's own scope: in a conjunct, a disjunction
-% or a branch, not in a condition or a negation there (local to those).
-visible_cut(G) :-
-    nonvar(G),
-    (   G == !
-    ;   G = (A, B), ( visible_cut(A) ; visible_cut(B) )
-    ;   G = (_ -> T), visible_cut(T)
-    ;   G = (A ; B), ( visible_cut(A) ; visible_cut(B) )
-    ),
-    !.
-
-append_vars(Seen, T, All) :- term_variables(T, Vs), append(Seen, Vs, All).
-
-self_unify(V, (V = V)).
-
-var_in(Vars, V) :- member(W, Vars), W == V, !.
-
-list_conjunction([G], G) :- !.
-list_conjunction([G|Gs], (G, C)) :- list_conjunction(Gs, C).
 
 refuse(Formal, Msg) :-
     throw(error(Formal, context(rattle_wam:rattle_wam_program/3, Msg))).
@@ -893,6 +786,11 @@ translate_all([PI-I|Is], PredItems, Labels, T0, T, [R|Rs]) :-
 
 translate(get_variable(R, A), _, _, _, T, T, S) :- !, two_regs("GetVariable", R, A, S).
 translate(get_value(R, A),    _, _, _, T, T, S) :- !, two_regs("GetValue", R, A, S).
+% The shared compiler initialises a variable shared across branches with
+% put_variable Yn, Yn. Only this exact pair can omit the A destination.
+translate(put_variable(Y, Y), _, _, _, T, T, S) :-
+    reg_parts(Y, 'Y', _), !,
+    reg(Y, R), format(string(S), "Instr::PutVariable(~s, ~s)", [R, R]).
 translate(put_variable(R, A), _, _, _, T, T, S) :- !, two_regs("PutVariable", R, A, S).
 translate(put_value(R, A),    _, _, _, T, T, S) :- !, two_regs("PutValue", R, A, S).
 translate(get_constant(C, A), _, _, _, T0, T, S) :- !,
