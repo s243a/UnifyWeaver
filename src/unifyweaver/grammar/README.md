@@ -16,6 +16,7 @@ swipl -q -g "run_tests([nested_answers,nested_brute_force,cut_counts])" -t halt 
 | `indexed_grammar.pl` | Translates the same rules to clauses over row numbers |
 | `grammar_productions.pl` | Step G3: splits the rules into a finite set of cases |
 | `grammar_chart.pl` | Step G3: draws up the kernel's chart from those cases, encodes sentences and decodes answers |
+| [`grammar_levels.py`](../targets/wam_circuit_py/grammar_levels.py) | Reads a nested parse [level by level](#reading-a-parse-level-by-level), with a limit on the passes |
 | `grammar_facts.pl` | Writes the lookup tables that turn the kernel's numbers into [who did what](#who-did-what-without-a-tree) |
 | [`tests/fixtures/bounded_grammar_fixtures.pl`](../../../tests/fixtures/bounded_grammar_fixtures.pl) | 102 sentences with hand-written answers |
 | [`tests/fixtures/role_voice_pairs.pl`](../../../tests/fixtures/role_voice_pairs.pl) | 127 made-up sentence pairs with answers, for a later comparison step. The parser doesn't use them |
@@ -351,7 +352,7 @@ A clause about the place, such as *the store that the cat went to*, isn't in the
 | Counts, Circuit IR operations | 3,811 | 8,966 |
 | With parse K | 5,370 | 25,896 |
 
-Counting grows 2.4 times, but following parse K down through every possible depth in straight-line code grows 4.8 times. **That kernel is for checking on a CPU, and neither has run on a card.** The plan is a reader that opens one level of a parse in each pass of a loop, up to a cap on the passes. A parse that isn't fully open by then would be marked unfinished, with its counts still exact.
+Counting grows 2.4 times, but following parse K down through every possible depth in straight-line code grows 4.8 times. **That kernel is for checking on a CPU, and neither has run on a card.** [Reading level by level](#reading-a-parse-level-by-level) needs less than two thirds of its operations, in two kernels.
 
 **Counts at or above 2^20 are lower bounds.** The compiler can't show that nested counts stay below 2^24, though no sentence comes near. So where a sum could pass 2^24, each of its terms is cut at 2^20. A smaller count is exact, and any other means "at least that many". That many trees are always `incomplete(cap)`, since `max_parses` has to be 4,096 or less here, and `max_rank` 1,024 or less. For the derivations the status says nothing: a `complete` sentence can have a lower bound there. A word table or grammar that could still pass 2^24 is refused.
 
@@ -362,6 +363,33 @@ Counting grows 2.4 times, but following parse K down through every possible dept
 - The Prolog parser with 21 hand-written answers, and with a second parser on 22,530 sentences: every one of up to 6 words over five words, and 3,000 random ones with up to 4 clauses inside each other. The second parser shares the word table and the lists of patterns with the tests of G1. It doesn't share code with the rules. Both were written by the same agent.
 - The kernel with `parse_sentence/3`, whole results with every tree and fact, on about 12,500 sentences with *that*, 2,000 with odder words and 6,000 plain ones.
 - The cut counts and what parse number K does with them, on made-up numbers around 2^20: no real sentence gets there.
+
+### Reading a parse level by level
+
+`grammar_levels.LevelReader` reads parse K in passes, with a limit if you give one. A parse that isn't fully read by then is marked unfinished and can go on later.
+
+```python
+from wam_circuit_py.grammar_levels import LevelReader
+reader = LevelReader(device="cuda:0")                        # compiles two kernels
+reading = reader.start(rows, passes=2)                       # rows as before: K, length, words
+reading.unfinished()                                         # one bool per row
+reader.go_on(reading)                                        # the rest, from where it stopped
+```
+
+- **The first pass** counts the parses of the whole sentence and opens the outermost level: which pattern, and which stretches of words are its noun phrases. **Each further pass** opens all phrases that the one before found. The deepest sentence of 16 words takes 6 passes.
+- **A phrase is a row of its own.** Its words have the same parses, in the same order, as they have inside the sentence. So the second kernel is a chart of one phrase, and it gets parse number, length, words and the kind of phrase. The kind says which parses count: before *was*, only the singular ones do.
+- **The limit cuts the reading, not the counting.** Status, both counts and the pattern are exact after one pass. Whether the parse is read to the end is a separate answer, `unfinished()`, and `reading.phrases` lists each phrase that is still closed, with all that is needed to open it. A missing word in such a row means "not read yet". `show` and `compare` raise an error on one.
+- **Each pass waits for the host** once, to know how many phrases there are.
+
+| Kernel | Circuit IR operations | Lines of PTX |
+|---|---:|---:|
+| All depths in one launch | 25,896 | 183,113 |
+| First pass | 10,453 | 59,264 |
+| Each further pass | 4,567 | 29,560 |
+
+**Smaller, not faster on a CPU.** Compiled as C on one thread of a cloud CPU, 26,560 parses of the random test sentences take 72 ms level by level and 48 ms in one launch. No reader has run on a card.
+
+**What the tests compare:** every parse of about 2,500 sentences, and of 2,500 more with odder words, with the one-launch kernel, number for number, and with SWI. Also every limit from 1 to 6 passes: which words are missing, that all others are right, and that going on ends at the same numbers.
 
 `FactReader` refuses a nested grammar for now, because its tables have a row for each place in a tree. `decode` and `show` give the facts, on the host.
 

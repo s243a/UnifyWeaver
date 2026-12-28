@@ -177,11 +177,11 @@ class GrammarChart:
         """``(outputs, bad, status)`` for ``[batch, 2 + max_words]`` integers,
         as the PyTorch op gives them."""
         rows = np.asarray(rows, dtype=np.int64)
-        words = rows[:, 2:]
+        words = rows[:, 2:2 + self.max_words]
         wrong = (words < 1) | (words > self.rp.ids)
         bad = np.where(wrong.any(axis=1), wrong.argmax(axis=1) + 3, 0)
-        safe = np.where(wrong, 1, rows[:, 2:])
-        rows = np.concatenate([rows[:, :2], safe], axis=1)
+        safe = np.where(wrong, 1, words)
+        rows = np.concatenate([rows[:, :2], safe, rows[:, 2 + self.max_words:]], axis=1)
         outs, stats = [], []
         for at in range(0, len(rows), chunk):
             out, status, _viol = simulate_rows(
