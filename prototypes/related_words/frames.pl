@@ -20,8 +20,23 @@ frame(S, E, Frame, Side, Y, Grip) :-
     joined(S, E, Frame, A, B), A \== B,
     (   Side = a, X = A, Y = B ; Side = b, X = B, Y = A ),
     fallback_rules:holds(S, side, X), \+ fallback_rules:holds(S, side, Y), fallback_rules:named(S, Y),
-    fallback_rules:status(S, E, no_sign_against),
+    fallback_rules:status(S, E, no_sign_against), \+ not_done(S, E), \+ someone_else(S, E),
     ( fallback_rules:is_the_name(S, X) -> Grip = name ; Grip = phrase ).
+
+% "Failed to defeat", "denied attacking", "almost defeated", "if Italy defeats Spain", "neither Italy nor Spain attacked".
+not_done(S, E) :- under(S, E, V), w(S, V, _, L, _), memberchk(L, [fail, refuse, decline, deny, threaten, consider, avoid, try, attempt, hesitate, forget, refrain,
+                                                                    accuse, suspect, prevent, stop, ban, bar, prohibit, discourage, block, keep, dissuade, have]), \+ ( L = have, l(S, E, aux, _) ).
+not_done(S, E) :- l(S, A, advmod, E), w(S, A, W, _, _), memberchk(W, [almost, nearly, hardly, barely, scarcely, never, supposedly]).
+not_done(S, E) :- l(S, M, mark, E), w(S, M, W, _, _), memberchk(W, [if, unless]).
+not_done(S, E) :- ( doer(S, E, X) ; done_to(S, E, X) ), l(S, N, _, X), w(S, N, W, _, _), memberchk(W, [no, neither]).
+under(S, E, V) :- l(S, E, Kind, V), memberchk(Kind, [xcomp, ccomp]), \+ l(S, _, nsubj, E).
+under(S, E, V) :- l(S, E, pcomp, P), l(S, P, prep, V).
+
+% "Called on Spain to attack", "prevented Spain from attacking": whoever is told to acts, and not the subject.
+someone_else(S, E) :- \+ l(S, _, nsubj, E), under_any(S, E, V), w(S, V, _, L, _),
+                      memberchk(L, [call, urge, force, order, persuade, encourage, tell, warn, pressure, convince, push, instruct, require, request, press, lead, get]),
+                      ( l(S, _, dobj, V) ; l(S, _, prep, V) ).
+under_any(S, E, V) :- under(S, E, V) ; l(S, E, advcl, V), l(S, To, aux, E), w(S, To, to, _, _).
 
 % "A defeated B", "B was defeated by A".
 joined(S, V, v(V), A, B) :- doer(S, V, A), done_to(S, V, B).

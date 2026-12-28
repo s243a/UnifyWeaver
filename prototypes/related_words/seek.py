@@ -5,6 +5,7 @@
 
     python3 seek.py count RELEVER_DIR counts.json            # which names stand on both sides of an action
     python3 seek.py pick counts.json pairs.json
+    python3 seek.py seen CAND_DIR ...                            # run/seen_texts.json, hashes of every text that was judged before
     python3 seek.py scan RELEVER_DIR pairs.json WORK_DIR
     python3 seek.py rank ENCODER_DIR QUICK_DIR pairs.json WORK_DIR CAND_DIR K N   # every Nth name from the Kth
     python3 seek.py model CAND_DIR OUT.json K N              # the language model's score, both ways round
@@ -12,6 +13,8 @@
 
 The steps are those of ../rule_gates/searches.py, with other actions.
 """
+import glob
+import hashlib
 import importlib.util
 import json
 import os
@@ -90,6 +93,35 @@ def pick(counts, target):
     print('no other way to write:', sorted({r['x'] for r in rows} - {*known, *more}))
 
 
+def digest(text):
+    return hashlib.sha256(' '.join(text.split()).encode()).hexdigest()[:16]
+
+
+def seen(*folders):
+    """The same text can stand in two articles under two ids."""
+    out = {digest(r['text']) for d in folders for p in sorted(glob.glob(f'{d}/*.json')) for r in json.load(open(p))['top']}
+    with open(f'{HERE}/run/seen_texts.json', 'w') as f:
+        json.dump(sorted(out), f, indent=0)
+    print(len(out), 'texts')
+
+
+def drop(work):
+    """Takes out the texts that were judged before under another id."""
+    known, gone = set(json.load(open(f'{HERE}/run/seen_texts.json'))), 0
+    for path in sorted(glob.glob(f'{work}/*.json')):
+        rows = json.load(open(path))
+        kept = [r for r in rows if digest(r[1]) not in known]
+        gone += len(rows) - len(kept)
+        with open(path, 'w') as f:
+            json.dump(kept, f)
+    print(gone, 'texts judged before under another id and taken out')
+
+
+def scan(root, pairs, work):
+    before.scan(root, pairs, work)
+    drop(work)
+
+
 def model(cand, target, k, n):
     before.use()
     import wording
@@ -103,5 +135,5 @@ def model(cand, target, k, n):
 
 if __name__ == '__main__':
     what, *rest = sys.argv[1:]
-    {'count': lambda *a: before.use()[1].count(*a), 'pick': pick, 'scan': before.scan, 'rank': lambda *a: before.use()[0].rank(*a), 'model': model,
+    {'count': lambda *a: before.use()[1].count(*a), 'pick': pick, 'seen': seen, 'scan': scan, 'rank': lambda *a: before.use()[0].rank(*a), 'model': model,
      'join': before.join}[what](*rest)

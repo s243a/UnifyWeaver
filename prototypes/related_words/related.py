@@ -38,13 +38,18 @@ def level(frame):
     return {'right': 'likely', 'unknown': 'open'}.get(frame['guess'], 'doubt')
 
 
+def eligible(frame):
+    """A frame that may count as a related word: without the searched word, and with another party that isn't surely wrong."""
+    return not frame['exact'] and level(frame) is not None
+
+
 def closest(frames, table):
     """{way: [closeness, level, frame]} for the frame that comes closest in that way. "by" asks what the searched name did."""
     out = {}
     for w in WAYS:
         some = []
         for f in frames:
-            if f['exact'] or not level(f):
+            if not eligible(f):
                 continue
             same, other = table[f['frame']]
             some.append([same if (f['side'] == 'a') == (w == 'by') else other, level(f), f['frame']])

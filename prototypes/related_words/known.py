@@ -3,7 +3,7 @@
 # Copyright (c) 2026 John William Creighton (s243a)
 """The practice sentences: those of ../rule_gates and its own test, which is used up. No Wikipedia text is kept.
 
-    python3 known.py make FRAMES.json     # run/practice.json, from [[pair, sentence, frames], ...] and run/practice_closeness.json
+    python3 known.py make FRAMES.json     # run/practice.json and run/practice_frames.json, from [[pair, sentence, frames], ...] and run/practice_closeness.json
     python3 known.py check
 """
 import json
@@ -13,6 +13,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, f'{HERE}/../who_did_what']
 import judge  # noqa: E402
+import related  # noqa: E402
 
 GATES = '../rule_gates/'
 SOURCES = tuple(GATES + n for n in ('run/practice.json', 'run/readings.json', 'run/model.json', 'run/votes.json', 'frozen.json', 'pairs.json'))
@@ -35,27 +36,34 @@ def before():
     return rows
 
 
-def make(frames):
-    import related
-    with open(frames) as f:
-        found = {(p, s): v for p, s, v in json.load(f)}
-    table, rows = read('run/practice_closeness.json'), before()
-    if {(r['pair'], r['sentence']) for r in rows} != set(found):
+def lines(rows):
+    return '[\n' + ',\n'.join(json.dumps(r, ensure_ascii=False) for r in rows) + '\n]\n'
+
+
+def with_related():
+    """The earlier rows with their related readings, made again from the kept frames and their closeness."""
+    kept, table, rows = read('run/practice_frames.json'), read('run/practice_closeness.json'), before()
+    found = {(p, s): v for p, s, v in kept}
+    if len(found) != len(kept) or {(r['pair'], r['sentence']) for r in rows} != set(found) or not all(related.eligible(f) for v in found.values() for f in v):
         raise SystemExit('not the frames of these sentences')
-    for r in rows:
-        r['related'] = related.closest(found[r['pair'], r['sentence']], table.get(r['relation'], {}))
+    return [{**r, 'related': related.closest(found[r['pair'], r['sentence']], table.get(r['relation'], {}))} for r in rows]
+
+
+def make(frames):
+    with open(frames) as f:
+        some = [[p, s, [x for x in v if related.eligible(x)]] for p, s, v in json.load(f)]
+    with open(f'{HERE}/run/practice_frames.json', 'w') as f:
+        f.write(lines(some))
     with open(f'{HERE}/run/practice.json', 'w') as f:
-        f.write('[\n' + ',\n'.join(json.dumps(r, ensure_ascii=False) for r in rows) + '\n]\n')
+        f.write(lines(with_related()))
     check()
 
 
 def check():
-    """Stops unless the practice rows are the earlier ones with nothing but the related readings added, and those have their closeness."""
-    rows, table = read('run/practice.json'), read('run/practice_closeness.json')
-    if [{k: v for k, v in r.items() if k != 'related'} for r in rows] != before():
-        raise SystemExit('not the sentences of the earlier tests')
-    if any(x[0] not in table[r['relation']][x[2]] for r in rows for x in r['related'].values()):
-        raise SystemExit('a closeness that is not in the table')
+    """Stops unless the practice rows are what the earlier rows, the kept frames and their closeness give."""
+    rows = read('run/practice.json')
+    if rows != with_related():
+        raise SystemExit('not the sentences of the earlier tests with their frames')
     print(len(rows), 'practice sentences, as in the earlier tests')
 
 

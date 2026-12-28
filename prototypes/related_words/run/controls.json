@@ -1,46 +1,608 @@
+{
+"frames": [
 [
-["same", "beat", "A defeated B.", 5.075, -7.268, "same"],
-["same", "beat", "A won against B.", 4.749, -6.487, "same"],
-["same", "beat", "This is about A's victory over B.", 4.25, -6.465, "same"],
-["same", "buy", "A acquired B.", 4.637, -7.229, "same"],
-["same", "buy", "A purchased B.", 4.785, -7.62, "same"],
-["same", "colonize", "A was a colonizer of B.", 5.074, -6.232, "same"],
-["same", "support", "A backed B.", 5.043, -3.295, "same"],
-["same", "fund", "A financed B.", 4.663, -6.343, "same"],
-["same", "criticize", "A blasted B.", 4.635, -5.262, "same"],
-["same", "export", "A shipped goods to B.", 4.301, -5.806, "same"],
-["same", "lend", "A gave B a loan.", 5.018, -5.077, "same"],
-["same", "invade", "A sent an invasion force into B.", 4.551, -7.504, "same"],
-["same", "own", "A was the owner of B.", 4.902, -4.546, "same"],
-["same", "donate", "A gave aid to B.", 0.453, -3.154, "same"],
-["other", "beat", "A lost to B.", -8.066, 4.378, "other"],
-["other", "beat", "A fell to B.", -7.943, 4.764, "other"],
-["other", "colonize", "A was a colony of B.", 2.575, 4.806, "other"],
-["other", "own", "A was a subsidiary of B.", -2.182, 3.973, "other"],
-["other", "own", "A was B's subsidiary.", -1.797, 3.761, "other"],
-["other", "lend", "A borrowed money from B.", -3.888, 3.289, "other"],
-["other", "fund", "A received funding from B.", -1.599, 4.811, "other"],
-["other", "buy", "A was a purchase of B.", 2.55, 4.788, "other"],
-["other", "export", "A imported goods from B.", -5.38, -0.758, "neither"],
-["other", "surrender", "A accepted the surrender of B.", 3.126, 4.454, "other"],
-["neither", "beat", "A played against B.", -6.731, -5.8, "neither"],
-["neither", "beat", "A met B.", -4.519, -5.669, "neither"],
-["neither", "buy", "A sued B.", -7.028, -6.412, "neither"],
-["neither", "buy", "A sold B.", -5.319, -4.883, "neither"],
-["neither", "support", "A opposed B.", -7.935, -5.81, "neither"],
-["neither", "invade", "A bordered B.", -3.669, -4.109, "neither"],
-["neither", "invade", "A criticized B.", -6.522, -5.506, "neither"],
-["neither", "own", "A partnered with B.", -3.964, -2.657, "neither"],
-["neither", "own", "A competed with B.", -6.756, -5.781, "neither"],
-["neither", "colonize", "A traded with B.", -5.88, -5.549, "neither"],
-["neither", "criticize", "A praised B.", -8.572, -6.667, "neither"],
-["neither", "fund", "A audited B.", -3.714, -4.954, "neither"],
-["neither", "lend", "A signed a treaty with B.", -4.652, -6.162, "neither"],
-["neither", "defend", "A attacked B.", -7.763, -5.742, "neither"],
-["neither", "liberate", "A occupied B.", -5.32, -7.153, "neither"],
-["neither", "export", "A visited B.", -4.628, -4.845, "neither"],
-["neither", "beat", "A wanted to defeat B.", -5.05, -5.469, "neither"],
-["neither", "buy", "A considered buying B.", -6.428, -6.75, "neither"],
-["neither", "invade", "A threatened B.", -5.289, -6.502, "neither"],
-["neither", "recognize", "A ignored B.", -6.692, -5.958, "neither"]
+"same",
+"beat",
+"A defeated B.",
+5.075,
+-7.268
+],
+[
+"same",
+"beat",
+"A won against B.",
+4.749,
+-6.487
+],
+[
+"same",
+"beat",
+"This is about A's victory over B.",
+4.25,
+-6.465
+],
+[
+"same",
+"buy",
+"A acquired B.",
+4.637,
+-7.229
+],
+[
+"same",
+"buy",
+"A purchased B.",
+4.785,
+-7.62
+],
+[
+"same",
+"colonize",
+"A was a colonizer of B.",
+5.074,
+-6.232
+],
+[
+"same",
+"support",
+"A backed B.",
+5.043,
+-3.295
+],
+[
+"same",
+"fund",
+"A financed B.",
+4.663,
+-6.343
+],
+[
+"same",
+"criticize",
+"A blasted B.",
+4.635,
+-5.262
+],
+[
+"same",
+"export",
+"A shipped goods to B.",
+4.301,
+-5.806
+],
+[
+"same",
+"lend",
+"A gave B a loan.",
+5.018,
+-5.077
+],
+[
+"same",
+"invade",
+"A sent an invasion force into B.",
+4.551,
+-7.504
+],
+[
+"same",
+"own",
+"A was the owner of B.",
+4.902,
+-4.546
+],
+[
+"same",
+"donate",
+"A gave aid to B.",
+0.453,
+-3.154
+],
+[
+"other",
+"beat",
+"A lost to B.",
+-8.066,
+4.378
+],
+[
+"other",
+"beat",
+"A fell to B.",
+-7.943,
+4.764
+],
+[
+"other",
+"colonize",
+"A was a colony of B.",
+2.575,
+4.806
+],
+[
+"other",
+"own",
+"A was a subsidiary of B.",
+-2.182,
+3.973
+],
+[
+"other",
+"own",
+"A was B's subsidiary.",
+-1.797,
+3.761
+],
+[
+"other",
+"lend",
+"A borrowed money from B.",
+-3.888,
+3.289
+],
+[
+"other",
+"fund",
+"A received funding from B.",
+-1.599,
+4.811
+],
+[
+"other",
+"buy",
+"A was a purchase of B.",
+2.55,
+4.788
+],
+[
+"other",
+"export",
+"A imported goods from B.",
+-5.38,
+-0.758
+],
+[
+"other",
+"surrender",
+"A accepted the surrender of B.",
+3.126,
+4.454
+],
+[
+"neither",
+"beat",
+"A played against B.",
+-6.731,
+-5.8
+],
+[
+"neither",
+"beat",
+"A met B.",
+-4.519,
+-5.669
+],
+[
+"neither",
+"buy",
+"A sued B.",
+-7.028,
+-6.412
+],
+[
+"neither",
+"buy",
+"A sold B.",
+-5.319,
+-4.883
+],
+[
+"neither",
+"support",
+"A opposed B.",
+-7.935,
+-5.81
+],
+[
+"neither",
+"invade",
+"A bordered B.",
+-3.669,
+-4.109
+],
+[
+"neither",
+"invade",
+"A criticized B.",
+-6.522,
+-5.506
+],
+[
+"neither",
+"own",
+"A partnered with B.",
+-3.964,
+-2.657
+],
+[
+"neither",
+"own",
+"A competed with B.",
+-6.756,
+-5.781
+],
+[
+"neither",
+"colonize",
+"A traded with B.",
+-5.88,
+-5.549
+],
+[
+"neither",
+"criticize",
+"A praised B.",
+-8.572,
+-6.667
+],
+[
+"neither",
+"fund",
+"A audited B.",
+-3.714,
+-4.954
+],
+[
+"neither",
+"lend",
+"A signed a treaty with B.",
+-4.652,
+-6.162
+],
+[
+"neither",
+"defend",
+"A attacked B.",
+-7.763,
+-5.742
+],
+[
+"neither",
+"liberate",
+"A occupied B.",
+-5.32,
+-7.153
+],
+[
+"neither",
+"export",
+"A visited B.",
+-4.628,
+-4.845
+],
+[
+"neither",
+"beat",
+"A wanted to defeat B.",
+-5.05,
+-5.469
+],
+[
+"neither",
+"buy",
+"A considered buying B.",
+-6.428,
+-6.75
+],
+[
+"neither",
+"invade",
+"A threatened B.",
+-5.289,
+-6.502
+],
+[
+"neither",
+"recognize",
+"A ignored B.",
+-6.692,
+-5.958
 ]
+],
+"sentences": [
+[
+"Italy defeated Spain in the final.",
+"beat",
+[
+"by"
+],
+{
+"by": [
+5.075,
+"right",
+"A defeated B."
+]
+}
+],
+[
+"Italy was defeated by Spain in the final.",
+"beat",
+[
+"to"
+],
+{
+"to": [
+5.075,
+"right",
+"A defeated B."
+]
+}
+],
+[
+"Italy lost to Spain in the final.",
+"beat",
+[
+"to"
+],
+{
+"to": [
+4.378,
+"right",
+"A lost to B."
+]
+}
+],
+[
+"Spain lost to Italy in the final.",
+"beat",
+[
+"by"
+],
+{
+"by": [
+4.378,
+"right",
+"A lost to B."
+]
+}
+],
+[
+"Italy's victory over Spain was a surprise.",
+"beat",
+[
+"by"
+],
+{
+"by": [
+4.25,
+"right",
+"This is about A's victory over B."
+]
+}
+],
+[
+"Spain's victory over Italy was a surprise.",
+"beat",
+[
+"to"
+],
+{
+"to": [
+4.25,
+"right",
+"This is about A's victory over B."
+]
+}
+],
+[
+"The bombardment of Italy by Spain lasted a week.",
+"attack",
+[
+"to"
+],
+{
+"to": [
+4.815,
+"right",
+"This is about A's bombardment of B."
+]
+}
+],
+[
+"Italy and Greece defeated Spain.",
+"beat",
+[
+"by"
+],
+{
+"by": [
+5.075,
+"right",
+"A defeated B."
+]
+}
+],
+[
+"Italy, Spain's ally, defeated Greece.",
+"beat",
+[
+"by"
+],
+{
+"by": [
+5.075,
+"right",
+"A defeated B."
+]
+}
+],
+[
+"Spain borrowed money from Italy.",
+"lend",
+[
+"by"
+],
+{
+"by": [
+3.289,
+"right",
+"A borrowed money from B."
+]
+}
+],
+[
+"Italy was a colony of Spain.",
+"conquer",
+[
+"to"
+],
+{}
+],
+[
+"Italy managed to defeat Spain.",
+"beat",
+[
+"by"
+],
+{
+"by": [
+5.075,
+"right",
+"A defeated B."
+]
+}
+],
+[
+"Italy did not defeat Spain.",
+"beat",
+[],
+{}
+],
+[
+"Italy failed to defeat Spain.",
+"beat",
+[],
+{}
+],
+[
+"Italy refused to back Spain.",
+"support",
+[],
+{}
+],
+[
+"Italy planned to defeat Spain.",
+"beat",
+[],
+{}
+],
+[
+"Italy hoped to defeat Spain.",
+"beat",
+[],
+{}
+],
+[
+"Italy might defeat Spain.",
+"beat",
+[],
+{}
+],
+[
+"Italy threatened to bombard Spain.",
+"attack",
+[],
+{}
+],
+[
+"Italy almost defeated Spain.",
+"beat",
+[],
+{}
+],
+[
+"If Italy defeats Spain, it advances.",
+"beat",
+[],
+{}
+],
+[
+"Neither Italy nor Greece defeated Spain.",
+"beat",
+[],
+{}
+],
+[
+"Italy has yet to defeat Spain.",
+"beat",
+[],
+{}
+],
+[
+"Italy denied that it had bombarded Spain.",
+"attack",
+[],
+{}
+],
+[
+"Italy denied bombarding Spain.",
+"attack",
+[],
+{}
+],
+[
+"Reports claimed that Italy had bombarded Spain.",
+"attack",
+[],
+{
+"by": [
+4.681,
+"right",
+"A bombarded B."
+]
+}
+],
+[
+"Italy called on Greece to bombard Spain.",
+"attack",
+[],
+{}
+],
+[
+"Greece prevented Italy from bombarding Spain.",
+"attack",
+[],
+{}
+],
+[
+"Italy played against Spain.",
+"beat",
+[],
+{}
+],
+[
+"Italy bordered Spain.",
+"invade",
+[],
+{}
+],
+[
+"Italy opposed Spain.",
+"support",
+[],
+{}
+],
+[
+"A chef from Italy defeated a cook from Spain.",
+"beat",
+[],
+{
+"by": [
+3.75,
+"right",
+"A defeated a cook from B."
+]
+}
+]
+]
+}

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (s243a)
+import importlib.util
 import json
 import os
 import subprocess
@@ -78,10 +79,13 @@ def test_stand_ins():
 
 def test_controls_come_out_as_recorded():
     import controls
-    rows = json.load(open(f'{HERE}/run/controls.json'))
-    assert [r[:3] for r in rows] == [[w, a, f] for w, some in controls.CONTROLS.items() for a, f in some]
-    assert all(controls.says(*r[3:5]) == r[5] for r in rows)
-    assert all(r[5] == 'neither' for r in rows if r[0] == 'neither') and sum(r[0] == r[5] for r in rows) == 43
+    out = json.load(open(f'{HERE}/run/controls.json'))
+    assert [r[:3] for r in out['frames']] == [[w, a, f] for w, some in controls.CONTROLS.items() for a, f in some]
+    assert [r[:3] for r in out['sentences']] == [list(r) for r in controls.SENTENCES]
+    assert sum(controls.says(*r[3:]) == r[0] for r in out['frames']) == 43 and sum(controls.lifts(*r[3:]) == r[0] for r in out['frames']) == 40
+    assert all(controls.lifts(*r[3:]) == 'neither' for r in out['frames'] if r[0] == 'neither')
+    assert [r[0] for r in out['sentences'] if sorted(r[3]) != sorted(r[2])] == [
+        'Italy was a colony of Spain.', 'Reports claimed that Italy had bombarded Spain.', 'A chef from Italy defeated a cook from Spain.']
 
 
 def test_practice_and_gates_belong_together():
@@ -93,7 +97,21 @@ def test_practice_and_gates_belong_together():
     assert {k: float(v) for k, v in told.items()} == made['arms']['related']['slopes']
 
 
-# From here on spaCy, WordNet and the names of ../other_party are needed.
+def test_a_doubled_job_is_refused(tmp_path):
+    for n in 'ab':
+        (tmp_path / n).write_text(json.dumps([['beat', 'A lost to B.', -1., 2.]]))
+    with pytest.raises(SystemExit, match='twice'):
+        closeness.join(str(tmp_path / 'out'), str(tmp_path / 'a'), str(tmp_path / 'b'))
+
+
+def test_practice_is_made_again_from_its_frames(monkeypatch):
+    import known
+    kept = known.read
+    monkeypatch.setattr(known, 'read', lambda n: [[p, s, []] for p, s, _ in kept(n)] if n == 'run/practice_frames.json' else kept(n))
+    with pytest.raises(SystemExit, match='with their frames'):
+        known.check()
+
+
 @pytest.fixture(scope='module')
 def nlp():
     spacy = pytest.importorskip('spacy')
@@ -119,7 +137,9 @@ def test_bare_frames(nlp, text, want):
     assert want in found(nlp, text)
 
 
-@pytest.mark.parametrize('text', ['Italy did not defeat Spain.', 'Italy never defeated Spain.', 'Italy planned to defeat Spain.', 'Italy would defeat Spain.', 'Italy defeated them.'])
+@pytest.mark.parametrize('text', ['Italy did not defeat Spain.', 'Italy never defeated Spain.', 'Italy planned to defeat Spain.', 'Italy would defeat Spain.', 'Italy defeated them.',
+                                  'Italy failed to defeat Spain.', 'Italy denied defeating Spain.', 'If Italy defeats Spain, it advances.', 'Neither Italy nor Greece defeated Spain.',
+                                  'Italy called on Greece to defeat Spain.', 'Greece prevented Italy from defeating Spain.'])
 def test_no_frame(nlp, text):
     assert not [f for f in found(nlp, text) if f[0] == 'A defeated B.']
 
@@ -137,3 +157,90 @@ def test_new_searches_are_new():
     code = ("import json, seek; p = json.load(open('pairs.json')); assert len(p) == 150 and len({(x['relation'], x['x']) for x in p}) == 150; "
             "assert not {x['relation'] for x in p} & seek.others(); assert {x['relation'] for x in p} <= set(seek.NEW)")
     subprocess.run([sys.executable, '-c', code], cwd=HERE, check=True, timeout=60)
+
+
+# From here on every pinned folder but the models is needed.
+@pytest.fixture(scope='module')
+def result():
+    pytest.importorskip('spacy')
+    if not all(os.environ.get(k) for k in ('NAMES', 'WNDB')):
+        pytest.skip('NAMES and WNDB are needed')
+    spec = importlib.util.spec_from_file_location('related_result', f'{HERE}/result.py')      # its neighbours have a result.py too
+    made = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(made)
+    return made
+
+
+def test_closeness_has_to_fit_the_frames(result):
+    frames, action = {'p s': [frame('A lost to B.'), frame('A met B.', careful='wrong')]}, {'p': 'beat'}
+    result.whole({'beat': {'A lost to B.': [1., 2.]}}, frames, action)
+    for table in ({}, {'beat': {'A lost to B.': [1., 2.], 'A met B.': [1., 2.]}}, {'beat': {'A lost to B.': [1.]}}, {'beat': {'A lost to B.': [1., float('nan')]}},
+                  {'buy': {'A lost to B.': [1., 2.]}}):
+        with pytest.raises(SystemExit):
+            result.whole(table, frames, action)
+
+
+def test_what_is_a_frame(result):
+    good = frame("This is about A's victory over B.")
+    assert result.good_frame(good)
+    for change in ({'side': 'c'}, {'frame': 'A lost to them.'}, {'careful': 'maybe'}, {'guess': None}, {'exact': 1}, {'grip': 'hand'}, {'word': 3}, {'more': 1}):
+        assert not result.good_frame({**good, **change})
+
+
+def invented(n=60, label=None):
+    import random
+    rng, some, votes = random.Random(3), [], {}
+    for i in range(n):
+        c = rng.uniform(.1, 8)
+        yes = label if label is not None else rng.random() < c / 8
+        r = {'pair': f'p{i % 20}', 'relation': f'a{i % 20}', 'sentence': f's{i}', 'cosine': .5, 'model': {'by': rng.uniform(-3, 3), 'to': -3.}, 'by': [], 'to': [],
+             'related': {'by': [c, 'right', 'A lost to B.']}}
+        some.append(r)
+        votes[r['pair'], r['sentence']] = 'by' if yes else 'none'
+    return some, [votes, dict(votes), {}]
+
+
+def told(result, some, votes):
+    action = {r['pair']: r['relation'] for r in some}
+    with open(f'{HERE}/run/trained.json') as f:
+        return result.report(some, votes, json.load(f), action, action, {a: [a, None] for a in action.values()})
+
+
+def test_the_report(result, monkeypatch):
+    monkeypatch.setattr(result.older, 'DRAWS', 200)
+    text = told(result, *invented())
+    for want in ('PRIMARY: related over gate', 'THIRD: related over model', 'SECOND: model and related over model', 'newly right', 'above 4:', 'drawn by family', 'no earlier kin',
+                 'reader A alone', 'unsure counted as right'):
+        assert want in text
+    assert 'nan' not in text
+
+
+def test_the_report_without_a_reading_or_a_right_one(result, monkeypatch):
+    monkeypatch.setattr(result.older, 'DRAWS', 200)
+    text = told(result, *invented(label=False))
+    assert 'PRIMARY: inconclusive' in text and '0 newly right' in text
+    some, votes = invented()
+    assert 'SECOND: inconclusive: no reading' in told(result, [{**r, 'related': {}} for r in some], votes)
+    for v in votes:
+        v['p0', 's0'] = 'unsure'
+    text = told(result, some, votes)
+    assert ' 1 unsure and left out' in text and 'of 59' in text and 'of 60' in text
+
+
+def test_the_test_has_to_be_new(result, monkeypatch):
+    with open(f'{HERE}/pairs.json') as f:
+        pairs = json.load(f)
+    texts = {f"{p['id']} new{i}-{p['id']}#0": 0 for p in pairs for i in range(30)}
+    assert result.independent(texts).startswith('46 actions, 4500 sentences')
+    with pytest.raises(SystemExit, match='another id'):
+        result.independent(texts, ['p s'])
+    old, key = result.load('run/practice.json')[0]['sentence'], next(iter(texts))
+    fewer = {k: 0 for k in texts if k != key}
+    with pytest.raises(SystemExit, match='a sentence was judged'):
+        result.independent({**fewer, f"{key.split(' ')[0]} {old}": 0})
+    with pytest.raises(SystemExit, match='30 sentences'):
+        result.independent(fewer)
+    load = result.load
+    monkeypatch.setattr(result, 'load', lambda n: [{**p, 'relation': 'beat'} if p['id'] == 'r000' else p for p in load(n)] if n == 'pairs.json' else load(n))
+    with pytest.raises(SystemExit, match='an action was judged'):
+        result.independent(texts)

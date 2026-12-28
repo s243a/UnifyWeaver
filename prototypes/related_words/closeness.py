@@ -7,7 +7,8 @@
     python3 closeness.py join OUT.json PART.json ...
 
 The language model reads the frame alone, with two pairs of names of the right kind for A and B, never the sentence and never the
-searched name. {action: {frame: [same way, other way round]}}, each the mean log odds that the frame implies the statement.
+searched name. {action: {frame: [same way, other way round]}}, each the mean log odds that the frame implies the statement, rounded to 3 places. The two
+ways are judged apart, so a frame can mean both ("A merged with B") or neither.
 """
 import json
 import os
@@ -42,6 +43,8 @@ def join(target, *parts):
     out = {}
     for part in parts:
         for action, frame, same, other in json.load(open(part)):
-            out.setdefault(action, {})[frame] = [same, other]
+            if frame in out.setdefault(action, {}):
+                raise SystemExit(f'{action}, {frame}: scored twice')
+            out[action][frame] = [same, other]
     with open(target, 'w') as f:
         json.dump(out, f, indent=0, sort_keys=True, ensure_ascii=False)
