@@ -17,7 +17,7 @@ Haskell and F# have it:
 |---|---|
 | Rust, Go, C, Elixir, Scala, WAT | `unsupported_instruction_tokens([put_structure_dyn, ...])`: no code |
 | Python, JavaScript, C++, R | the line was dropped, so the term was never built: the clause failed, and on Python a term of the wrong shape was accepted |
-| Haskell | the term was built with a name that no term in the source has, see below |
+| Haskell | the term was built with a name that no term in the source has, see `wam_haskell_term_names.md` |
 | F# | right, except that `T =.. [N]` gave a structure without arguments, not the atom |
 
 ## The fix
@@ -69,7 +69,8 @@ again. That includes a variable inside a bound term: after `S = g(T), var(T)`,
 ## Checks
 
 - Conformance program `make_term`, 41 queries, all of them in CI, on 14 target
-  and mode pairs: right on all but Haskell. They cover terms taken apart and
+  and mode pairs: right on all but Haskell (and there since
+  `wam_haskell_term_names.md`). They cover terms taken apart and
   built again, `[g, X, X]`, variables bound before and after on either side, a
   bound result that does not fit, the next clause of the caller, numbers,
   lists, aliases, and input that SWI-Prolog raises an error for.
@@ -83,15 +84,13 @@ again. That includes a variable inside a bound term: after `S = g(T), var(T)`,
 
 ## Left as they are
 
-- **Haskell** stores a structure under `g/1` and the atom under `g`. So what
-  `=../2` and `functor/3` build is not the term in the source, and the name they
-  take from a term is not the atom, with or without the instruction. The same
-  names are used to look up the goal of `\+/1` and the recovery of `catch/3`.
+- **Haskell** stored a structure under `g/1` and the atom under `g`: fixed since,
+  see `wam_haskell_term_names.md`.
 - The errors of SWI-Prolog are failures on most targets.
 - `is/2` wraps at 32 bits on Scala, so `A is 65536 * 65536` is 0.
 - `arg/3` on WAT copies an unbound argument and compares terms by address.
 - The analysis takes a variable inside a term in the head for bound.
-- The name of a list is `.` on Rust, F# and Haskell, and `[|]` in SWI-Prolog.
+- The name of a list is `.` on Rust and some other targets, and `[|]` in SWI-Prolog.
 - `\+ member(X, L)` has instructions of its own (`not_member_list` and others)
   that are no longer emitted, since `\+` is compiled in line. Their three tests
   in `tests/core` fail on main as well.
