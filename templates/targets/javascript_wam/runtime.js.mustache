@@ -785,6 +785,7 @@ function clone_meta(meta) {
     saved_meta: clone_meta(meta.saved_meta),
     floor: meta.floor,
     trail0: meta.trail0,
+    cut_len: meta.cut_len,
     // Choice-point restore clones the metacall frame. The drive must
     // still recognize that frame after a retry, so the id travels with
     // the clone. Object identity does not survive restore_machine.
@@ -3433,12 +3434,20 @@ function push_meta_cont(program, state, goal) {
   state.meta.cont.push(goal);
 }
 
+function unwind_cut_barriers(state, cutLen) {
+  if (typeof cutLen !== "number") {
+    pop_cut_barrier(state);
+    return;
+  }
+  while ((state.cut_stack || []).length > cutLen) pop_cut_barrier(state);
+}
+
 function abort_metacall(state) {
   const meta = state.meta;
   if (!meta) return;
   while (state.cps.length > meta.floor) state.cps.pop();
   undo_trail(state, meta.trail0);
-  pop_cut_barrier(state);
+  unwind_cut_barriers(state, meta.cut_len);
   state.cp = meta.saved_cp;
   state.meta = meta.saved_meta;
   state.halt = false;
@@ -3447,13 +3456,23 @@ function abort_metacall(state) {
 function finish_metacall(state) {
   const meta = state.meta;
   if (!meta) return true;
-  pop_cut_barrier(state);
+  unwind_cut_barriers(state, meta.cut_len);
   const tail = meta.tail;
   const resume = meta.resume_pc;
   const saved_cp = meta.saved_cp;
+  const saved_meta = meta.saved_meta;
+  const sync = state._sync_drive_id === meta.drive_id;
   state.cp = saved_cp;
-  state.meta = meta.saved_meta;
-  if (tail) {
+  state.meta = saved_meta;
+  // A synchronous nested helper is still on the stack and will resume
+  // the caller itself. A redo has no such helper, so the outer
+  // continuation has to run here or the second solution drops it.
+  if (saved_meta && !sync) {
+    if (continue_metacall(state.program, state) !== true) {
+      state.meta_failed = true;
+      return false;
+    }
+  } else if (tail) {
     proceed_to_cp(state);
   } else {
     state.pc = resume;
@@ -3490,6 +3509,13 @@ function continue_metacall(program, state) {
   return finish_metacall(state);
 }
 
+function pop_condition_scope(state, marker) {
+  if (marker && marker.cond_scope === true) {
+    marker.cond_scope = false;
+    pop_cut_barrier(state);
+  }
+}
+
 function commit_meta_ite(state, marker) {
   if (marker.soft !== true) {
     while (state.cps.length > marker.floor) state.cps.pop();
@@ -3499,6 +3525,9 @@ function commit_meta_ite(state, marker) {
     const idx = state.cps.lastIndexOf(marker.else_cp);
     if (idx >= 0) state.cps.splice(idx, 1);
   }
+  // The condition's opaque cut scope ends before the then-arm. The
+  // then and else arms stay transparent to the surrounding call.
+  pop_condition_scope(state, marker);
 }
 
 function meta_cp_present(state, cp) {
@@ -3518,8 +3547,14 @@ function launch_nested_call(program, state, goal) {
   const saved_cp = state.cp;
   const saved_halt = state.halt;
   const saved_a1 = Runtime.get_reg(state, 1);
+  const prev_sync = state._sync_drive_id;
+  // The nested frame must finish before this helper restores the
+  // caller's PC. start_metacall records the new frame as synchronous.
+  state._sync_return = true;
   Runtime.put_reg(state, 1, goal);
   const ok = start_metacall(program, state, false) === true;
+  if (prev_sync === undefined) delete state._sync_drive_id;
+  else state._sync_drive_id = prev_sync;
   state.pc = saved_pc;
   state.cp = saved_cp;
   state.halt = saved_halt;
@@ -3561,16 +3596,21 @@ function launch_meta_ite(program, state, cond, thenGoal, elseGoal, soft) {
     soft: soft === true,
     floor: floor,
     else_cp: elseCp,
-    then: thenGoal
+    then: thenGoal,
+    cond_scope: true
   };
   // Push the commit before the condition so a conjunction inside the
   // condition stays above it and finishes first.
   state.meta.cont.push(marker);
+  // A cut in the condition is local to the condition. The else choice
+  // point is already pushed, so this floor leaves that alternative.
+  push_cut_barrier(state);
   const launched = launch_meta_goal(program, state, cond);
   if (launched === "run") return "run";
   if (launched !== true) {
     const markerIdx = state.meta.cont.lastIndexOf(marker);
     if (markerIdx >= 0) state.meta.cont.splice(markerIdx, 1);
+    pop_condition_scope(state, marker);
     if (elseCp && meta_cp_present(state, elseCp)) {
       return retry_meta_alternative(program, state, elseCp);
     }
@@ -3767,18 +3807,24 @@ function start_metacall(program, state, tail) {
     drive_id: ++meta_drive_seq
   };
   const meta = state.meta;
+  if (state._sync_return === true) {
+    state._sync_drive_id = meta.drive_id;
+    state._sync_return = false;
+  }
   push_cut_barrier(state);
+  meta.cut_len = (state.cut_stack || []).length;
   const launched = launch_meta_goal(program, state, goal);
   let ok = false;
   if (launched === "run") {
     ok = drive_metacall(program, state) === true;
   } else if (launched === true) {
     ok = continue_metacall(program, state) === true;
-    // continue may launch a goal and return before that goal runs. The
-    // caller is already inside Runtime.run, which resumes at the pc
-    // launch installed. Only an immediate continuation failure needs
-    // recovery here.
+    // continue may launch a goal and return before that goal runs.
+    // Success means the owning frame finished, not merely that a
+    // runnable PC was installed. Nested helpers restore the caller
+    // PC as soon as this function returns.
     if (!ok) ok = recover_metacall(program, state, meta);
+    else if (metacall_active(state, meta)) ok = drive_metacall(program, state) === true;
   } else {
     ok = recover_metacall(program, state, meta);
   }
@@ -3935,7 +3981,11 @@ function run_goal_first_solution(program, parent, goal, shareBindings) {
   const floor = sub.cps.length;
   Runtime.put_reg(sub, 1, goal);
   sub.program = program;
+  const prev_sync = sub._sync_drive_id;
+  sub._sync_return = true;
   const ok = start_metacall(program, sub, false) === true;
+  if (prev_sync === undefined) delete sub._sync_drive_id;
+  else sub._sync_drive_id = prev_sync;
   while (sub.cps.length > floor) sub.cps.pop();
   sub.pc = saved_pc;
   sub.cp = saved_cp;

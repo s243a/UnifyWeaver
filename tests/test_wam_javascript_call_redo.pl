@@ -79,6 +79,17 @@
 :- dynamic user:cr_print_findall_effect_fail/0.
 :- dynamic user:cr_print_ite_pending_cond/0.
 :- dynamic user:cr_print_disj_pending_fail/0.
+:- dynamic user:cr_print_nested_deferred/0.
+:- dynamic user:cr_print_nested_deferred_bind/0.
+:- dynamic user:cr_print_once_deferred/0.
+:- dynamic user:cr_print_naf_deferred/0.
+:- dynamic user:cr_print_nested_deferred_caller/0.
+:- dynamic user:cr_print_nested_deferred_later/0.
+:- dynamic user:cr_print_cond_cut_opaque/0.
+:- dynamic user:cr_print_cond_cut_fail_opaque/0.
+:- dynamic user:cr_print_soft_cond_cut_fail/0.
+:- dynamic user:cr_print_then_cut_transparent/0.
+:- dynamic user:cr_print_else_cut_transparent/0.
 
 call_redo_preds([
     user:cr_w/2, user:cr_p/3, user:cr_nf/2, user:cr_rep/2, user:cr_u/2,
@@ -106,7 +117,13 @@ call_redo_preds([
     user:cr_print_ite_ground_member/0, user:cr_print_naf_ground_member/0,
     user:cr_print_soft_cut/0, user:cr_print_soft_cut_no_else/0,
     user:cr_print_findall_effect_fail/0, user:cr_print_ite_pending_cond/0,
-    user:cr_print_disj_pending_fail/0
+    user:cr_print_disj_pending_fail/0,
+    user:cr_print_nested_deferred/0, user:cr_print_nested_deferred_bind/0,
+    user:cr_print_once_deferred/0, user:cr_print_naf_deferred/0,
+    user:cr_print_nested_deferred_caller/0, user:cr_print_nested_deferred_later/0,
+    user:cr_print_cond_cut_opaque/0, user:cr_print_cond_cut_fail_opaque/0,
+    user:cr_print_soft_cond_cut_fail/0, user:cr_print_then_cut_transparent/0,
+    user:cr_print_else_cut_transparent/0
 ]).
 
 install_call_redo_program :-
@@ -140,7 +157,13 @@ install_call_redo_program :-
               user:cr_print_ite_ground_member, user:cr_print_naf_ground_member,
               user:cr_print_soft_cut, user:cr_print_soft_cut_no_else,
               user:cr_print_findall_effect_fail, user:cr_print_ite_pending_cond,
-              user:cr_print_disj_pending_fail
+              user:cr_print_disj_pending_fail,
+              user:cr_print_nested_deferred, user:cr_print_nested_deferred_bind,
+              user:cr_print_once_deferred, user:cr_print_naf_deferred,
+              user:cr_print_nested_deferred_caller, user:cr_print_nested_deferred_later,
+              user:cr_print_cond_cut_opaque, user:cr_print_cond_cut_fail_opaque,
+              user:cr_print_soft_cond_cut_fail, user:cr_print_then_cut_transparent,
+              user:cr_print_else_cut_transparent
             ]),
     assertz(user:cr_w(k2, b)),
     assertz(user:cr_w(k1, c)),
@@ -326,7 +349,41 @@ install_call_redo_program :-
         call(((true, fail) -> X=then ; X=else)), write(X), nl)),
     assertz((user:cr_print_disj_pending_fail :-
         call(((true, fail); X=b)), write(X), nl, fail)),
-    assertz(user:cr_print_disj_pending_fail).
+    assertz(user:cr_print_disj_pending_fail),
+    assertz((user:cr_print_nested_deferred :-
+        call((call((true, member(X, [1, 2]))), Y=ok)), write(X-Y), nl, fail)),
+    assertz(user:cr_print_nested_deferred),
+    assertz((user:cr_print_nested_deferred_bind :-
+        call((call((X=a, member(Y, [1, 2]))), Z=ok)), write(X-Y-Z), nl, fail)),
+    assertz(user:cr_print_nested_deferred_bind),
+    assertz((user:cr_print_once_deferred :-
+        call((once((true, member(X, [1, 2]))), Y=ok)), write(X-Y), nl, fail)),
+    assertz(user:cr_print_once_deferred),
+    assertz((user:cr_print_naf_deferred :-
+        call((\+ (true, member(9, [1, 2])), X=ok)), write(X), nl)),
+    assertz((user:cr_print_nested_deferred_caller :-
+        member(A, [p, q]),
+        call((call((true, member(X, [1, 2]))), Y=ok)),
+        write(A-X-Y), nl, fail)),
+    assertz(user:cr_print_nested_deferred_caller),
+    assertz((user:cr_print_nested_deferred_later :-
+        call((true, call((true, member(X, [1, 2]))), Y=ok)), write(X-Y), nl, fail)),
+    assertz(user:cr_print_nested_deferred_later),
+    assertz((user:cr_print_cond_cut_opaque :-
+        call((member(X, [1, 2]), (! -> Y=yes ; Y=no))), write(X-Y), nl, fail)),
+    assertz(user:cr_print_cond_cut_opaque),
+    assertz((user:cr_print_cond_cut_fail_opaque :-
+        call((member(X, [1, 2]), ((! , fail) -> Y=yes ; Y=no))), write(X-Y), nl, fail)),
+    assertz(user:cr_print_cond_cut_fail_opaque),
+    assertz((user:cr_print_soft_cond_cut_fail :-
+        call((member(X, [1, 2]), ((! , fail) *-> Y=yes ; Y=no))), write(X-Y), nl, fail)),
+    assertz(user:cr_print_soft_cond_cut_fail),
+    assertz((user:cr_print_then_cut_transparent :-
+        call((member(X, [1, 2]), (true -> ! ; true))), write(X), nl, fail)),
+    assertz(user:cr_print_then_cut_transparent),
+    assertz((user:cr_print_else_cut_transparent :-
+        call((member(X, [1, 2]), (fail -> true ; !))), write(X), nl, fail)),
+    assertz(user:cr_print_else_cut_transparent).
 
 setup_call_redo :-
     install_call_redo_program,
@@ -565,5 +622,40 @@ test(findall_effect_runs_once, [setup(setup_call_redo)]) :-
              answer_lines(JsOut, JsLines),
              assertion(JsLines == ["mark[]"])
            )).
+
+test(nested_completion_and_condition_cut_scope, [setup(setup_call_redo)]) :-
+    check_printer(cr_print_nested_deferred),
+    check_printer(cr_print_nested_deferred_bind),
+    check_printer(cr_print_once_deferred),
+    check_printer(cr_print_naf_deferred),
+    check_printer(cr_print_nested_deferred_caller),
+    check_printer(cr_print_nested_deferred_later),
+    check_printer(cr_print_cond_cut_opaque),
+    check_printer(cr_print_cond_cut_fail_opaque),
+    check_printer(cr_print_soft_cond_cut_fail),
+    check_printer(cr_print_then_cut_transparent),
+    check_printer(cr_print_else_cut_transparent),
+    swi_lines(cr_print_nested_deferred, Nested),
+    assertion(Nested == ["1-ok", "2-ok"]),
+    swi_lines(cr_print_nested_deferred_bind, NestedBind),
+    assertion(NestedBind == ["a-1-ok", "a-2-ok"]),
+    swi_lines(cr_print_once_deferred, OnceDef),
+    assertion(OnceDef == ["1-ok"]),
+    swi_lines(cr_print_naf_deferred, NafDef),
+    assertion(NafDef == ["ok"]),
+    swi_lines(cr_print_nested_deferred_caller, CallerNest),
+    assertion(CallerNest == ["p-1-ok", "p-2-ok", "q-1-ok", "q-2-ok"]),
+    swi_lines(cr_print_nested_deferred_later, LaterNest),
+    assertion(LaterNest == ["1-ok", "2-ok"]),
+    swi_lines(cr_print_cond_cut_opaque, CondCut),
+    assertion(CondCut == ["1-yes", "2-yes"]),
+    swi_lines(cr_print_cond_cut_fail_opaque, CondCutFail),
+    assertion(CondCutFail == ["1-no", "2-no"]),
+    swi_lines(cr_print_soft_cond_cut_fail, SoftCondFail),
+    assertion(SoftCondFail == ["1-no", "2-no"]),
+    swi_lines(cr_print_then_cut_transparent, ThenCut),
+    assertion(ThenCut == ["1"]),
+    swi_lines(cr_print_else_cut_transparent, ElseCut),
+    assertion(ElseCut == ["1"]).
 
 :- end_tests(js_wam_call_redo).
