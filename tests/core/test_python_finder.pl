@@ -21,6 +21,8 @@ run_bash(Parts, Output, Status) :-
     process_create(path(bash), ['-s'],
                    [stdin(pipe(In)), stdout(pipe(Out)), stderr(null), process(Pid)]),
     set_stream(In, newline(posix)),
+    set_stream(In, encoding(utf8)),
+    set_stream(Out, encoding(utf8)),
     format(In, '~w~n', [Script]),
     close(In),
     read_string(Out, _, Raw),
@@ -53,10 +55,11 @@ found(Fakes, Check, Output, Status) :-
 
 % The Store alias exits 49 (Git Bash) without running anything.
 stub('exit 49').
-works('exit 0').
-no_lxml('[[ "$2" != *lxml* ]]').
+works('printf uw-python3').
+no_lxml('[[ "$2" != *lxml* ]] && printf uw-python3').
 % Succeeds only for py -3, and prints a Windows line ending.
-launcher('[[ "$1" == -3 ]] && printf "%s\\r\\n" "$d/real python"').
+% The Python install manager's py would install Python unless told not to.
+launcher('[[ "$1" == -3 && "$PYTHON_MANAGER_AUTOMATIC_INSTALL" == false ]] && printf "%s\\r\\n" "$d/real python"').
 
 :- begin_tests(python_finder).
 
@@ -85,6 +88,44 @@ test(rejects_unusable_launcher_result, Out-St == ""-exit(127)) :-
     launcher(L),
     found(['a/py'-L], pass, Out, St).
 
+% Exit 0 alone does not show that the probe ran.
+test(rejects_programs_that_ignore_the_probe,
+     [forall(member(Body, ['exit 0', 'echo 3', 'printf "%s" "$2"', 'printf uw-python2',
+                           'printf uw-python3; exit 9'])),
+      Out-St == "a/python"-exit(0)]) :-
+    works(W),
+    found(['a/python3'-Body, 'a/python'-W], pass, Out, St).
+
+% Names missing from PATH must not end the search in strict scripts.
+test(missing_names_in_strict_mode, Out-St == "real python"-exit(0)) :-
+    works(W), launcher(L),
+    sandbox(['a/py'-L, 'real python'-W], Sandbox),
+    python_setup_bash(script, Setup),
+    append([['shopt -s inherit_errexit 2>/dev/null || :'], Sandbox,
+            [Setup, 'echo "${_uw_py#"$d/"}"']], Parts),
+    run_bash(Parts, Out, St).
+
+% Git Bash and Cygwin: the launcher's Windows path goes through cygpath.
+test(launcher_path_is_converted, Out-St == "real p\u00FFthon"-exit(0)) :-
+    works(W),
+    found(['a/py'-'echo "C:\\Two  Words\\p\u00FFthon.exe"',
+           'a/cygpath'-'[[ "$1 $2" == "-u C:\\Two  Words\\p\u00FFthon.exe" ]] && echo "$d/real p\u00FFthon"',
+           'real p\u00FFthon'-W], pass, Out, St).
+
+% The check reaches Python as written, whatever bash would make of it.
+test(check_is_not_expanded_by_bash,
+     [condition(find_python3(_)), Out-St == "a/python3"-exit(0)]) :-
+    find_python3(Python),
+    format(atom(Fake), 'exec "~w" "$@"', [Python]),
+    Check = 'x = "$HOME `echo` \\\'"; [ord(c) for c in x] == [36,72,79,77,69,32,96,101,99,104,111,96,32,39] or sys.exit(1)',
+    found(['a/python3'-Fake], Check, Out, St).
+
+test(error_message_names_the_check, Out-St == "Error: no working Python 3 that can run \"it's $HOME\" found (tried python3, python, py -3)"-exit(127)) :-
+    sandbox([], Sandbox),
+    python_setup_bash(script, 'it\'s $HOME', Setup),
+    append(Sandbox, ['exec 2>&1', Setup], Parts),
+    run_bash(Parts, Out, St).
+
 test(none_found, Out-St == ""-exit(127)) :-
     stub(S),
     found(['a/python3'-S, 'a/python'-S, 'a/py'-S], pass, Out, St).
@@ -101,7 +142,7 @@ test(check_fails_if_no_python_has_module, Out-St == ""-exit(127)) :-
 test(xml_iterparse_uses_python_with_lxml, [nondet, Out-St == "chosen"-exit(0)]) :-
     no_lxml(N),
     xml_source:compile_source(x/1, [xml_file('x.xml'), tags([t]), engine(iterparse)], [], Code),
-    sandbox(['a/python3'-N, 'a/python'-'[[ "$1" == -c ]] || echo chosen'], Sandbox),
+    sandbox(['a/python3'-N, 'a/python'-'if [[ "$1" == -c ]]; then printf uw-python3; else echo chosen; fi'], Sandbox),
     append(Sandbox, ['set +u', Code, 'x'], Parts),
     run_bash(Parts, Out, St).
 
@@ -114,7 +155,7 @@ test(rejects_python2, [condition(find_python3(_)), Out-St == ""-exit(127)]) :-
     found(['a/python'-Fake], pass, Out, St).
 
 test(probe_leaves_stdin_alone, Out-St == "data"-exit(0)) :-
-    sandbox(['a/python3'-'"$cat" >/dev/null'], Sandbox),
+    sandbox(['a/python3'-'"$cat" >/dev/null; printf uw-python3'], Sandbox),
     python_setup_bash(function, Setup),
     append(Sandbox, ['f() {', Setup, '"$cat"', '}', 'echo data | f'], Parts),
     run_bash(Parts, Out, St).
@@ -133,7 +174,7 @@ windows_powershell(Exe) :-
     absolute_file_name(path(Name), Exe,
                        [extensions([exe]), access(exist), file_errors(fail)]).
 
-% Printing 3 is not enough: the probe must also exit 0.
+% Printing the marker is not enough: the probe must also exit 0.
 test(powershell_checks_exit_code,
      [forall(windows_powershell(Exe)), Out-St == "python.cmd"-exit(0)]) :-
     python_setup_powershell(Setup),
@@ -141,8 +182,8 @@ test(powershell_checks_exit_code,
         [ '$d = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())',
           '$null = New-Item -ItemType Directory $d',
           'try {',
-          'Set-Content "$d/python3.cmd" "@echo 3", "@exit /b 9"',
-          'Set-Content "$d/python.cmd" "@echo 3", "@exit /b 0"',
+          'Set-Content "$d/python3.cmd" "@echo uw-python3", "@exit /b 9"',
+          'Set-Content "$d/python.cmd" "@echo uw-python3", "@exit /b 0"',
           '$env:PATH = $d',
           Setup,
           'Split-Path -Leaf $uwPy',
@@ -165,6 +206,69 @@ test(path_spaces_are_kept,Path == 'C:\\Two  Spaces\\python.exe') :-
 test(find_python3_returns_existing_file, [condition(find_python3(_))]) :-
     find_python3(Python),
     assertion(exists_file(Python)).
+
+% The probe sees the caller's environment, as the real run will.  (Older
+% SWI-Prolog versions on Windows dropped it when given extra variables.)
+test(find_python3_inherits_environment, [condition(find_python3(_))]) :-
+    setup_call_cleanup(
+        setenv('UW_FINDER_TEST', kept),
+        find_python3('import os; os.environ[\'UW_FINDER_TEST\'] == \'kept\' or sys.exit(1)', _),
+        unsetenv('UW_FINDER_TEST')).
+
+% With only py on PATH, the interpreter behind it is returned and works.
+test(find_python3_uses_real_launcher, [condition(real_launcher(_))]) :-
+    real_launcher(Launcher),
+    python_finder:python3_executable(Launcher, pass, Python),
+    file_base_name(Python, Name),
+    assertion(\+ sub_atom(Name, 0, _, _, 'py.')).
+
+real_launcher(Launcher) :-
+    current_prolog_flag(windows, true),
+    once(python_finder:on_path(py, Launcher)).
+
+%% fake_commands(+Fakes, :Goal)
+%  Run Goal with PATH set to a directory that holds only the shell scripts
+%  Name-Body.  Unix only: process_create/3 cannot run scripts on Windows.
+fake_commands(Fakes, Goal) :-
+    tmp_file(finder, Dir),
+    make_directory(Dir),
+    findall(File,
+            ( member(Name-Body, Fakes),
+              directory_file_path(Dir, Name, File),
+              setup_call_cleanup(open(File, write, S),
+                                 format(S, '#!/bin/sh~nd=~w~n~w~n', [Dir, Body]),
+                                 close(S)),
+              process_create('/bin/chmod', ['+x', File], []) ),
+            Files),
+    getenv('PATH', Path),
+    setup_call_cleanup(
+        setenv('PATH', Dir),
+        once(Goal),
+        ( setenv('PATH', Path),
+          forall(member(File, Files), delete_file(File)),
+          delete_directory(Dir) )).
+
+unix_shell :-
+    \+ current_prolog_flag(windows, true),
+    exists_file('/bin/chmod').
+
+% The launcher answers only if asked for version 3 and told not to install.
+fake_py('[ "$PY_PYTHON$PYTHON_MANAGER_AUTOMATIC_INSTALL" = 3false ] && printf "uw-python3$d/real"').
+
+test(find_python3_launcher_only, [condition(unix_shell), Name == real]) :-
+    fake_py(Py),
+    fake_commands([python3-'exit 49', py-Py, real-'printf uw-python3'],
+                  find_python3(Python)),
+    file_base_name(Python, Name).
+
+% What a launcher names must exist, and must itself run the probe.
+test(find_python3_validates_launcher_result,
+     [condition(unix_shell), forall(member(Real, [[], [real-'exit 0'], [real-'exit 1']])), fail]) :-
+    fake_py(Py),
+    fake_commands([py-Py|Real], find_python3(_)).
+
+test(find_python3_rejects_silent_success, [condition(unix_shell), fail]) :-
+    fake_commands([python3-'exit 0'], find_python3(_)).
 
 test(no_setup_without_python_steps, [nondet]) :-
     generate_pipeline([step(a, awk, 'a.awk', [])], [], Script),
