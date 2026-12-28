@@ -46,9 +46,9 @@
 % A slot renders empty-when-unset only if EVERY reachable assignment to its name is
 % update-shaped -- i.e. goes through that one marking emitter -- or is one of the
 % few other writers that store the mark themselves (the `n = gsub(...)` /
-% `n = split(...)` counts; plawk_unset_marking_action/2). plawk_unset_tracked_slots/3
-% enforces this. A name also written by a getline capture or a dynrec bind (each
-% of which writes a slot value through its own emitter, with no mark) is NOT
+% `n = split(...)` counts and getline capture statuses; plawk_unset_marking_action/2).
+% plawk_unset_tracked_slots/3 enforces this. A name also written by a dynrec bind
+% (which writes a slot value through its own emitter, with no mark) is NOT
 % tracked and keeps printing 0.
 %
 % So "tracked" means "every write is marked", by construction rather than by
@@ -217,16 +217,16 @@ test(a_gsub_count_name_is_tracked) :-
     assertion(memberchk(Index, Tracked)),
     !.
 
-% A getline capture status still writes its slot without a mark: not tracked.
-test(a_getline_status_name_is_not_tracked) :-
+% A getline capture status stores the mark itself (plawk_unset_marking_action/2),
+% so the status is tracked -- unexecuted prints "", executed EOF prints 0
+% (tests/test_plawk_getline_status_unset.pl).
+test(a_getline_status_name_is_tracked) :-
     Rules = [rule(always, [getline_capture(st, v, "f.txt")])],
     plawk_native_codegen:plawk_scalar_state_plan(Rules, [var(st)], StatePlan),
     plawk_native_codegen:plawk_state_plan_tracked(StatePlan, Tracked),
     plawk_native_codegen:plawk_state_plan_slots(StatePlan, Slots),
-    ( nth0(Index, Slots, scalar_counter(st))
-    -> assertion(\+ memberchk(Index, Tracked))
-    ;  true
-    ),
+    nth0(Index, Slots, scalar_counter(st)),
+    assertion(memberchk(Index, Tracked)),
     !.
 
 % The container-vs-leaf distinction: an `if` reports itself as assigning whatever
