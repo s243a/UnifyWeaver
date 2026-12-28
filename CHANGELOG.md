@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A term in a clause head reaches the caller on the Haskell WAM target.** With
+  the fact `c(g(1))`, `c(T)` left `T` unbound, and so did every predicate that
+  returns a term or a list through its head, such as `append/3`. An aggregate now
+  keeps what is inside its answers, and two answers share no variable. `member/2`
+  looks at every item of the list, not only at the first. When the goal of
+  `catch/3` fails, the clause goes back into its own earlier goals; it could end
+  the query with success before. See `docs/reports/wam_haskell_head_terms.md`.
 - **`catch/3` and `call/N` work under `findall/3` on the Elixir WAM target.**
   `findall(X, call(p(X)), L)` and `findall(X, catch(p(X), _, true), L)` had no
   answer when the clauses of `p/1` run in parallel, and

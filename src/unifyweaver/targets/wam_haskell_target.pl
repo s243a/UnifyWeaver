@@ -667,8 +667,10 @@ emit_input_let_bindings([input(RegN, Type)|Rest], Pos) :-
     reg_var_name(RegN, VarName),
     reg_default_value(Type, Default),
     (   Pos = first -> true ; format('      ') ),
-    format('~w = derefVar (wsBindings s) $ fromMaybe (~w) (IM.lookup ~w (wsRegs s))~n',
-           [VarName, Default, RegN]),
+    % A list may be a VList or cons cells; the kernels take a VList.
+    (   Type == vlist_atoms -> Spelling = 'listSpelling' ; Spelling = 'derefVar' ),
+    format('~w = ~w (wsBindings s) $ fromMaybe (~w) (IM.lookup ~w (wsRegs s))~n',
+           [VarName, Spelling, Default, RegN]),
     emit_input_let_bindings(Rest, rest).
 
 reg_var_name(N, Name) :-
@@ -1506,10 +1508,13 @@ finalizeAggregate s = closeAggregate s >>= either backtrack Just
 closeAggregate :: WamState -> Maybe (Either WamState WamState)
 closeAggregate s = go (wsCPsLen s) (wsCPs s)
   where
+    -- Two answers share no variable. The last answer comes first here and gets
+    -- the oldest variables, as in SWI-Prolog: that is the order of a set.
+    (answers, counter) = copyAnswers (wsVarCounter s) (wsAggAccum s)
     go _ [] = Nothing
     go n (cp : rest) = case cpAggFrame cp of
       Just (AggFrame typ _valReg resReg returnPC outerAccum _ names) ->
-        case applyAggregation names typ (reverse (wsAggAccum s)) of
+        case applyAggregation names typ (reverse answers) of
        Nothing -> Just (Left s { wsCPs = rest, wsCPsLen = n - 1, wsAggAccum = outerAccum })
        Just result ->
         let -- Restore the CP snapshot state so we can read Y-registers
@@ -1541,6 +1546,7 @@ closeAggregate s = go (wsCPsLen s) (wsCPs s)
                   , wsCPs = rest
                   , wsCPsLen = n - 1
                   , wsAggAccum = outerAccum
+                  , wsVarCounter = counter
                   }
       Nothing -> go (n - 1) rest  -- skip non-aggregate CPs
     putRegStack rid val [] = []
@@ -1778,10 +1784,7 @@ runBranchForFork !ctx !parent !branchPC =
           let instr = wcCode ctx ! wsPC s
           in case instr of
                EndAggregate valReg ->
-                 let val = derefVar (wsBindings s) $
-                           fromMaybe (Integer 0) (getReg valReg s)
-                     s1 = s { wsAggAccum = val : wsAggAccum s
-                            , wsPC = wsPC s + 1 }
+                 let s1 = (collectAnswer valReg s) { wsPC = wsPC s + 1 }
                  -- Prefer backtrackInner: if the branch has more
                  -- internal solutions, keep exploring. Otherwise the
                  -- branch is exhausted — return its contribution
@@ -1858,8 +1861,25 @@ forkParBranches !ctx !s _strategy !elsePC =
       -- finalizing. finalizeAggregate''s applyAggregation folds
       -- these per the aggregate''s afType (which matches the
       -- strategy — sum folds as sum, count counts, etc.).
+      -- Two branches may use one number for different variables:
+      -- closeAggregate gives every answer variables of its own.
       combined = s { wsAggAccum = allValues ++ wsAggAccum s }
   in finalizeAggregate combined
+
+-- | Add the answer in a register to the aggregate, with the bindings inside
+-- it: they are gone after the backtrack.
+collectAnswer :: Int -> WamState -> WamState
+collectAnswer valReg s =
+  let val = derefDeep (wsBindings s) (fromMaybe (Integer 0) (getReg valReg s))
+  in s { wsAggAccum = val : wsAggAccum s }
+
+-- | Copy answers, each with variables of its own.
+copyAnswers :: Int -> [Value] -> ([Value], Int)
+copyAnswers !c [] = ([], c)
+copyAnswers !c (x : xs) =
+  let (x1, c1, _) = copyTermWalk c IM.empty x
+      (xs1, c2) = copyAnswers c1 xs
+  in (x1 : xs1, c2)
 
 -- | The PC after the EndAggregate that matches the BeginAggregate at
 -- beginPC, skipping the aggregates inside its goal. The frame needs it
@@ -2170,6 +2190,30 @@ properList bindings = go IS.empty
       IM.lookup vid bindings >>= go (IS.insert vid seen)
     go _ _ = Nothing
 
+-- | The first answer of member(x, l), for a list that is a VList or cons
+-- cells. An open tail becomes a list that starts with x; a tail that is the
+-- list itself adds no item.
+firstMember :: Value -> Value -> WamState -> Maybe WamState
+firstMember x list s = go IS.empty list
+  where
+    go _ (VList items) = msum [unifyTerms x item s | item <- items]
+    go seen (Str f [h, t]) | f == atomDot = unifyTerms x h s `mplus` go seen t
+    go seen (Unbound vid) | not (IS.member vid seen) =
+      case IM.lookup vid (wsBindings s) of
+        Just v -> go (IS.insert vid seen) v
+        Nothing ->
+          let c = wsVarCounter s
+          in Just (bindUnbound vid (Str atomDot [x, Unbound c]) (s { wsVarCounter = c + 1 }))
+    go _ _ = Nothing
+
+hasMember :: Value -> Value -> WamState -> Bool
+hasMember x list s = isJust (firstMember x list s)
+
+-- | A proper list as a VList of its items, any other value dereferenced.
+listSpelling :: IM.IntMap Value -> Value -> Value
+listSpelling bindings v =
+  maybe (derefVar bindings v) (VList . map (derefVar bindings)) (properList bindings v)
+
 -- | copy_term/2 walker: recursively copies a Value, mapping each
 -- distinct source variable id to exactly one fresh destination
 -- variable id to preserve sharing within the copy. Threaded state
@@ -2339,7 +2383,8 @@ step !ctx s (SetVariable xn) =
 step !ctx s (SetConstant c) =
   addToBuilder c s
 
--- GetStructure: read-mode if register holds matching Str, write-mode if Unbound.
+-- GetStructure: read the arguments of a matching Str. An unbound variable is
+-- bound to the structure first, with new variables as its arguments.
 step !ctx s (GetStructure fnId ai arity) =
   let push = pushBuilderIfActive s
   in case derefVar (wsBindings push) <$> IM.lookup ai (wsRegs push) of
@@ -2350,19 +2395,10 @@ step !ctx s (GetStructure fnId ai arity) =
     Just (VList (h : t)) | fnId == atomDot && arity == 2 ->
       let tailVal = if null t then Atom atomNil else VList t
       in Just (push { wsPC = wsPC push + 1, wsBuilder = ReadArgs [h, tailVal] })
-    Just (Unbound vid) | arity == 0 ->
-      let str = Str fnId []
-      in Just (push { wsPC = wsPC push + 1
-                    , wsRegs = IM.insert ai str (wsRegs push)
-                    , wsBindings = IM.insert vid str (wsBindings push)
-                    , wsTrail = TrailEntry vid (IM.lookup vid (wsBindings push)) : wsTrail push
-                    , wsTrailLen = wsTrailLen push + 1 })
-    Just (Unbound _) ->
-      Just (push { wsPC = wsPC push + 1
-                 , wsBuilder = BuildStruct fnId ai arity [] })
+    Just (Unbound vid) -> Just (headStructure fnId arity vid push)
     _ -> Nothing
 
--- GetList: read-mode if register holds VList/Str cons, write-mode if Unbound.
+-- GetList: the same for a list cell, a VList or a Str cons.
 step !ctx s (GetList ai) =
   let push = pushBuilderIfActive s
   in case derefVar (wsBindings push) <$> IM.lookup ai (wsRegs push) of
@@ -2371,8 +2407,7 @@ step !ctx s (GetList ai) =
       in Just (push { wsPC = wsPC push + 1, wsBuilder = ReadArgs [h, tailVal] })
     Just (Str fn [h, t]) | fn == atomDot ->
       Just (push { wsPC = wsPC push + 1, wsBuilder = ReadArgs [h, t] })
-    Just (Unbound _) ->
-      Just (push { wsPC = wsPC push + 1, wsBuilder = BuildList ai [] })
+    Just (Unbound vid) -> Just (headStructure atomDot 2 vid push)
     _ -> Nothing
 
 -- UnifyVariable: read-mode -> bind register to next arg; write-mode -> create fresh var.
@@ -2744,9 +2779,9 @@ step !ctx s (BuiltinCall "\\\\==/2" _) =
     _ -> Nothing
 
 step !ctx s (BuiltinCall "length/2" _) =
-  let listVal = derefVar (wsBindings s) $ fromMaybe (VList []) (IM.lookup 1 (wsRegs s))
-  in case listVal of
-    VList items ->
+  let mItems = IM.lookup 1 (wsRegs s) >>= properList (wsBindings s)
+  in case mItems of
+    Just items ->
       let len = length items
           lhs = derefVar (wsBindings s) <$> IM.lookup 2 (wsRegs s)
       in case lhs of
@@ -2777,12 +2812,7 @@ step !ctx s (BuiltinCall "\\\\+/1" _) =
     Just (Str fnId [needle, haystack])
       | lookupAtom tbl fnId == "member"
       , not (Map.member "member/2" (wcLabels ctx)) ->
-      let n = derefVar (wsBindings s) needle
-          h = derefVar (wsBindings s) haystack
-          found = case h of
-            VList items -> any (\\item -> derefVar (wsBindings s) item == n) items
-            _ -> False
-      in if found then Nothing else Just (s { wsPC = wsPC s + 1 })
+      if hasMember needle haystack s then Nothing else Just (s { wsPC = wsPC s + 1 })
     -- Fast path: \\+ true always fails, \\+ fail always succeeds
     Just (Atom aid) | aid == atomTrue -> Nothing
     Just (Atom aid) | aid == atomFail -> Just (s { wsPC = wsPC s + 1 })
@@ -2960,14 +2990,16 @@ step !ctx s (BuiltinCall "catch/3" _) =
       catcherTerm  = derefVar (wsBindings s) $ fromMaybe (Unbound (-1)) (IM.lookup 2 (wsRegs s))
       recoveryTerm = derefVar (wsBindings s) $ fromMaybe (Unbound (-1)) (IM.lookup 3 (wsRegs s))
       tbl = wcInternTable ctx
+      -- A goal runs without the choice points of its caller: when it fails, the
+      -- run ends, and does not go on with an alternative of the caller.
+      alone st = st { wsCP = 0, wsCPs = [], wsCPsLen = 0, wsCutBar = 0 }
       runGoalInChild gv =
         let resolveGoal v = case v of
               Atom aid ->
                 let goalKey = lookupAtom tbl aid ++ "/0"
                 in case Map.lookup goalKey (wcLabels ctx) of
                   Just pc ->
-                    let child = s { wsPC = pc, wsRegs = IM.empty, wsCP = 0
-                                  , wsCutBar = wsCPsLen s }
+                    let child = alone (s { wsPC = pc, wsRegs = IM.empty })
                     in run ctx child
                   Nothing -> step ctx (s { wsPC = 0 }) (BuiltinCall goalKey 0)
               Str fnId args ->
@@ -2975,8 +3007,7 @@ step !ctx s (BuiltinCall "catch/3" _) =
                     dArgs = map (derefVar (wsBindings s)) args
                     goalKey = lookupAtom tbl fnId ++ "/" ++ show arity
                     childRegs = IM.fromList (zip [1..] dArgs)
-                    child = s { wsPC = 0, wsRegs = childRegs, wsCP = 0
-                              , wsCutBar = wsCPsLen s }
+                    child = alone (s { wsPC = 0, wsRegs = childRegs })
                 in case Map.lookup goalKey (wcLabels ctx) of
                   Just pc -> run ctx (child { wsPC = pc })
                   Nothing -> step ctx child (BuiltinCall goalKey arity)
@@ -2993,7 +3024,7 @@ step !ctx s (BuiltinCall "catch/3" _) =
           Atom aid ->
             let goalKey = lookupAtom tbl aid ++ "/0"
             in case Map.lookup goalKey (wcLabels ctx) of
-              Just pc -> run ctx (unified { wsPC = pc, wsCP = 0, wsCutBar = wsCPsLen unified })
+              Just pc -> run ctx (alone (unified { wsPC = pc }))
               Nothing -> Nothing
           Str fnId args ->
             let arity = length args
@@ -3001,7 +3032,7 @@ step !ctx s (BuiltinCall "catch/3" _) =
                 goalKey = lookupAtom tbl fnId ++ "/" ++ show arity
                 childRegs = IM.fromList (zip [1..] dArgs)
             in case Map.lookup goalKey (wcLabels ctx) of
-              Just pc -> run ctx (unified { wsPC = pc, wsRegs = childRegs, wsCP = 0, wsCutBar = wsCPsLen unified })
+              Just pc -> run ctx (alone (unified { wsPC = pc, wsRegs = childRegs }))
               Nothing -> Nothing
           _ -> Nothing
       tryUnify a b st = case (derefVar (wsBindings st) a, derefVar (wsBindings st) b) of
@@ -3026,7 +3057,9 @@ step !ctx s (BuiltinCall "catch/3" _) =
       result <- try (evaluate (runGoalInChild gv)) :: IO (Either WamException (Maybe WamState))
       case result of
         Right res -> case res of
-          Just resultState -> return $ Just (resultState { wsRegs = wsRegs s, wsPC = wsPC s + 1 })
+          Just resultState -> return $ Just (resultState
+            { wsRegs = wsRegs s, wsPC = wsPC s + 1, wsCP = wsCP s
+            , wsCPs = wsCPs s, wsCPsLen = wsCPsLen s, wsCutBar = wsCutBar s })
           Nothing -> return Nothing
         Left (WamException thrown) ->
           case tryUnify catcherTerm thrown s of
@@ -3067,13 +3100,12 @@ step !ctx s (BuiltinCall "succ_iso/2" _) =
          Just w | not bUnbound -> checkType w `seq` succIsoBody a b bindReg s
          _ -> succIsoBody a b bindReg s
 
--- member/2 builtin: A1=Elem, A2=List. Creates choice points for backtracking.
-step !ctx s (BuiltinCall "member/2" _) =
-  let elem_ = derefVar (wsBindings s) $ fromMaybe (Unbound (-1)) (IM.lookup 1 (wsRegs s))
-      list_ = derefVar (wsBindings s) $ fromMaybe (VList []) (IM.lookup 2 (wsRegs s))
-  in case list_ of
-    VList (x:_) -> unifyVal elem_ x s
-    _ -> Nothing
+-- member/2 builtin: A1=Elem, A2=List. Gives the first answer only.
+step !ctx s (BuiltinCall "member/2" _) = do
+  x <- IM.lookup 1 (wsRegs s)
+  list_ <- IM.lookup 2 (wsRegs s)
+  s1 <- firstMember x list_ s
+  Just (s1 { wsPC = wsPC s + 1 })
 
 -- begin_aggregate: push aggregate frame CP, initialize accumulator, continue to goal body
 step !ctx s (BeginAggregate typ valReg resReg) =
@@ -3102,8 +3134,7 @@ step !ctx s (BeginAggregate typ valReg resReg) =
 
 -- end_aggregate: collect value, force backtrack
 step !ctx s (EndAggregate valReg) =
-  let val = derefVar (wsBindings s) $ fromMaybe (Integer 0) (getReg valReg s)
-      s1 = s { wsAggAccum = val : wsAggAccum s }
+  let s1 = collectAnswer valReg s
   in case backtrackInner s1 of
     Just s2 -> Just s2
     Nothing -> finalizeAggregate s1
@@ -3214,14 +3245,8 @@ step !_ctx _ (Arg _ _ _) = Nothing
 -- walking L inline. Emitted by the WAM compiler when binding-state
 -- analysis proves both X and L are bound at the goal site.
 step !_ctx s (NotMemberList xReg lReg) =
-  let mX = derefVar (wsBindings s) <$> IM.lookup xReg (wsRegs s)
-      mL = derefVar (wsBindings s) <$> IM.lookup lReg (wsRegs s)
-  in case (mX, mL) of
-    (Just x, Just l) ->
-      let found = case l of
-            VList items -> any (\\item -> derefVar (wsBindings s) item == x) items
-            _ -> False
-      in if found then Nothing else Just (s { wsPC = wsPC s + 1 })
+  case (IM.lookup xReg (wsRegs s), IM.lookup lReg (wsRegs s)) of
+    (Just x, Just l) | not (hasMember x l s) -> Just (s { wsPC = wsPC s + 1 })
     _ -> Nothing
 
 -- Specialized \\+ member(X, [a, b, c]) for compile-time-ground lists.
@@ -3329,7 +3354,7 @@ step !_ctx s (BuiltinCall "copy_term/2" _) =
   let t = derefVar (wsBindings s) <$> IM.lookup 1 (wsRegs s)
   in case t of
     Just tVal ->
-      let (copy, newCounter, _) = copyTermWalk (wsVarCounter s) IM.empty tVal
+      let (copy, newCounter, _) = copyTermWalk (wsVarCounter s) IM.empty (derefDeep (wsBindings s) tVal)
           s0 = s { wsVarCounter = newCounter }
       in case bindOutput 2 copy s0 of
         Nothing -> Nothing
@@ -3823,9 +3848,8 @@ stepST !ctx regs !pw (CallForeign pred _arity) = do
 -- length/2: list length query/check
 stepST !ctx regs !pw (BuiltinCall "length/2" _) = do
   v1 <- readArray regs 1
-  let !listVal = derefVar (pwBindings pw) v1
-  case listVal of
-    VList items -> do
+  case properList (pwBindings pw) v1 of
+    Just items -> do
       let len = length items
       v2 <- readArray regs 2
       let !lhs = derefVar (pwBindings pw) v2
@@ -3885,12 +3909,9 @@ stepST _ _ _ (Arg _ _ _) = return Nothing
 stepST _ regs !pw (NotMemberList xReg lReg) = do
   vX <- readArray regs xReg
   vL <- readArray regs lReg
-  let !x = derefVar (pwBindings pw) vX
-      !l = derefVar (pwBindings pw) vL
-      found = case l of
-        VList items -> any (\\item -> derefVar (pwBindings pw) item == x) items
-        _ -> False
-  if found then return Nothing else return $ Just pw { pwPC = pwPC pw + 1 }
+  -- hasMember reads the bindings only.
+  if hasMember vX vL (pureToWamState pw IM.empty)
+    then return Nothing else return $ Just pw { pwPC = pwPC pw + 1 }
 
 -- NotMemberConstAtoms: specialized \\+ member(X, [a,b,c])
 stepST _ regs !pw (NotMemberConstAtoms xReg atomIds) = do
@@ -5580,7 +5601,7 @@ import Control.Monad.ST.Strict (ST, runST)
 import qualified Data.Array.ST as STA
 import Data.Array.MArray (readArray, writeArray, freeze, newArray)
 import Data.STRef.Strict (newSTRef, readSTRef, writeSTRef, modifySTRef'')
-import Control.Monad (forM_)
+import Control.Monad (forM_, mplus, msum)
 import qualified Data.Array as A
 ~w
 import WamTypes
@@ -5806,6 +5827,20 @@ addToBuilder val s = case wsBuilder s of
   NoBuilder ->
     -- No builder active, just push to heap (fallback)
     Just (s { wsPC = wsPC s + 1, wsHeap = wsHeap s ++ [val], wsHeapLen = wsHeapLen s + 1 })
+
+-- | A structure in a clause head meets an unbound variable: bind the variable
+-- to the structure with new variables as its arguments, and read those. So the
+-- caller has the structure at once, and the head''s unify instructions fill it
+-- in, nested structures included.
+headStructure :: Int -> Int -> Int -> WamState -> WamState
+headStructure fn arity vid s =
+  let c = wsVarCounter s
+      args = [Unbound i | i <- [c .. c + arity - 1]]
+  in (bindUnbound vid (Str fn args) s)
+       { wsPC = wsPC s + 1
+       , wsVarCounter = c + arity
+       , wsBuilder = if arity == 0 then NoBuilder else ReadArgs args
+       }
 
 -- | Read the next arg from a ReadArgs builder.
 -- Returns (value, new_state) or Nothing if no ReadArgs active.

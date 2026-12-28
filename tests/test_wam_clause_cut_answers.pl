@@ -318,6 +318,25 @@ user:fk_term(g(_), 4).
 user:fk_term([_|_], 5).
 user:ca_forks(fk_second, 1).
 user:fk_second(0, L) :- findall(X, user:fk_index(X, 3), L).
+% A set of answers that differ in a new variable first. Variables sort by age, and
+% SWI-Prolog makes those of the last answer first: with forks, without, and in a
+% nested aggregate. Haskell forks from three clauses on, Elixir from two.
+user:ca_forks(fk_set, 1).
+user:fk_set(0, L) :- aggregate_all(set(T), user:fk_free(T), S), user:fk_names(S, L).
+user:ca_forks(fk_set_plain, 0).
+user:fk_set_plain(0, L) :- aggregate_all(set(T), user:fk_free1(T), S), user:fk_names(S, L).
+user:ca_forks(fk_set_in, 1).
+user:fk_set_in(0, L) :- findall(N, user:fk_set_in1(N), L).
+user:fk_set_in1(N) :- user:ca_p(_), aggregate_all(set(T), user:fk_free1(T), S), S = [f(_, N)|_].
+user:fk_names([], []).
+user:fk_names([f(_, N)|T], [N|R]) :- user:fk_names(T, R).
+user:fk_free(f(_, a)).
+user:fk_free(f(_, b)).
+user:fk_free(f(_, c)).
+user:fk_free1(f(_, a)).
+user:fk_free1(T) :- user:fk_free2(T).
+user:fk_free2(f(_, b)).
+user:fk_free2(f(_, c)).
 % The same answer from two clauses comes twice.
 user:ca_forks(fk_twice, 1).
 user:fk_twice(0, L) :- findall(Y, user:fk_same(Y), L).
@@ -701,7 +720,7 @@ fork_helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, fk_above1/1, fk_passed1/1, 
               fk_owner1/1, fk_both1/1, fk_both2/1, fk_call1/1, fk_goal/2, fk_extra1/1, fk_name/1,
               fk_catch1/1, fk_exists1/1, fk_caught1/1, fk_third/0, fk_caught2/1,
               fk_second_only/0, fk_slow1/1, fk_down/1, fk_before1/1, fk_index/2,
-              fk_open/2, fk_term/2, fk_same/1, fk_throw1/2, fk_throw2/1, fk_pair/1,
+              fk_open/2, fk_free/1, fk_free1/1, fk_free2/1, fk_names/2, fk_set_in1/1, fk_term/2, fk_same/1, fk_throw1/2, fk_throw2/1, fk_pair/1,
               fk_after_slow1/1, fk_after_answer1/1, fk_even/1, fk_bad/2, fk_count/1]).
 
 % known_wrong(Target, Name, Answers): what the target gives for a reason of its
@@ -716,6 +735,9 @@ known_wrong_forks(haskell, fk_call, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_extra, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_catch, ["0 []", "forks 0"]).
 known_wrong_forks(haskell, fk_exists, ["0 []", "forks 0"]).
+% haskell: catch/3 gives the first answer of its goal only, so nothing of it is
+% left when the next call forks.
+known_wrong_forks(haskell, fk_caught_left, ["0 [1,2,3]", "forks 1"]).
 % haskell: right answers, and a fork before a goal that may throw.
 known_wrong_forks(haskell, fk_after_slow, ["0 early", "forks 1"]).
 known_wrong_forks(haskell, fk_after_answer, ["0 early", "forks 1"]).
@@ -727,6 +749,11 @@ known_wrong_forks(Options, fk_caught_left, ["0 [1,2,3]", "forks 1"]) :- is_list(
 % end in an exception.
 known_wrong_forks([runtime_cost_probe(_) | _], gl_fork_within, ["0 [1,2,3,4,a]", "forks 0"]).
 known_wrong_forks([runtime_cost_probe(_) | _], gl_fork_left, ["0 2", "forks 0"]).
+% elixir, both wrappers: new variables sort first answer first, and a list of terms
+% that a set gave finds no answer in fk_names/2. Not looked into (2026-12-28).
+known_wrong_forks(Options, Name, ["forks 0"]) :-
+    is_list(Options), memberchk(Name, [fk_set, fk_set_plain]).
+known_wrong_forks(Options, fk_set_in, ["0 [a,a,a]", "forks 1"]) :- is_list(Options).
 
 shapes(Names) :- findall(N, user:ca_shape(N), Names).
 

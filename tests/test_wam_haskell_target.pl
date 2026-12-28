@@ -142,7 +142,7 @@ test_haskell_copy_term_builtin_present :-
         sub_string(S, _, _, _, "BuiltinCall \"copy_term/2\""),
         %% Drives copyTermWalk with the current var counter and an
         %% empty IntMap (the var map scopes per call).
-        sub_string(S, _, _, _, "copyTermWalk (wsVarCounter s) IM.empty tVal"),
+        sub_string(S, _, _, _, "copyTermWalk (wsVarCounter s) IM.empty (derefDeep (wsBindings s) tVal)"),
         %% The walker''s Unbound branch: reuse existing mapping, else
         %% allocate next counter and extend the map.
         sub_string(S, _, _, _, "IM.insert vid c m")
