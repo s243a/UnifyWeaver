@@ -43,7 +43,8 @@
 %  Kind is determiner, adjective, noun or verb. Owner is x1, x2, ... or e1, ...
 grammar_facts_tables(Options, Tables) :-
     with_grammar(Options,
-        ( findall(C, clause_rule(sentence/1, C, _, _), Cs),
+        ( ( has_nested_parts -> refuse(no_tables_for_nested_phrases) ; true ),
+          findall(C, clause_rule(sentence/1, C, _, _), Cs),
           maplist(pattern_table, Cs, Patterns) )),
     word_rows(Options, Lexicon),
     maplist(row_fields, Lexicon, Rows),

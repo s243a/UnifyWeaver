@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The name of a term is an atom on the Haskell WAM target.** A structure was
+  stored under `g/1` and the atom under `g`, so `functor(g(5), N, _), N == g`
+  failed, a term built with `=../2` or `functor/3` was not the one in the source,
+  and `catch/3` found neither the clauses of a goal with arguments nor the errors
+  of the runtime. See `docs/reports/wam_haskell_term_names.md`.
 - **Side effects under `findall/3` keep their order on the Elixir WAM
   target.** With `findall(X, (p(X), write(X)), L)`, or a `write/1` in a
   predicate that a clause of `p/1` calls, the text came out in the order in
@@ -30,8 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answered wrongly. They call the builtin now. Python also mixed up the name of
   a term with its name and arity, C had no `=../2`, C++ lost the link to a
   variable that occurs in the list, Scala had neither builtin, and WAT never
-  compared the result with what was there. Haskell still builds a term under
-  another name; see `docs/reports/wam_dynamic_structure_build.md`.
+  compared the result with what was there. See
+  `docs/reports/wam_dynamic_structure_build.md`.
 - **A cut after a call under an aggregate works on the Haskell WAM target.**
   With `h(Y) :- q(Y), !.`, `findall(Y, h(Y), L)` gave every answer of `q/1`,
   and counts and sums took them all. A call now runs its clauses in order

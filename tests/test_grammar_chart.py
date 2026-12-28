@@ -892,13 +892,53 @@ class GrammarChartTests(unittest.TestCase):
             # A rule that never uses up a word.
             "endless_rule": whole + "\nunsupported(loop) --> loop.\nloop --> loop.\n"
                             "loop --> function(stop).",
-            "recursive_tree": "\n".join(r for r in rules if not re.match(r"adjectives\(\[\w", r))
-                              + "\nadjectives([A | As]) --> adjective(A), adjectives(As).",
+            # Two kinds of phrases that hold themselves: their places would be mixed up.
+            "recursive_tree": "\n".join([*(r for r in rules if not re.match(r"adjectives\(\[\w", r)),
+                                         "adjectives([A | As]) --> adjective(A), adjectives(As).",
+                                         "np(that(V, NP), N) --> verb(base, motion, V), np(NP, N)."]),
         }.items():
             with self.subTest(reason):
                 with self.assertRaises(Refused) as caught:
                     G.lower(rules=text)
                 self.assertIn(reason, str(caught.exception))
+
+    def test_nesting_that_the_places_cannot_tell_apart(self):
+        """All nested phrases have the same places. A rule is refused if two of
+        its trees could then have the same places in the same order."""
+        whole = "\n".join(G.rules())
+        nested = "\n".join(G.rules("[nested(true)]"))
+        few = "\n".join(r for r in G.rules() if not re.match(r"adjectives\(\[\w", r))
+        for reason, text in {
+            # "a b c" as (a b) c and as a (b c).
+            "clauses_start_alike(np/2": whole + "\nnp(pair(A, B), N) --> np(A, N), np(B, N).",
+            # A word in front that the tree doesn't show doesn't help.
+            "clauses_start_alike(np/2,1,2)": whole + "\nnp(pair(A, B), N) --> function(to_place), np(A, N), np(B, N).",
+            # Two ways in: the noun phrase, and now its clause.
+            "entered_as([clause/2,np/2])": nested + "\nsentence(late(V, C, D)) --> verb(past, motion, V),"
+                                           " clause(C, singular), np(D, _).",
+            # One adjective or two, and then more of the same. This one would do no
+            # harm, but the check doesn't look far enough ahead to see it.
+            "part_has_no_clear_end(adjectives/1": few + "\nadjectives(more(As, A)) --> some(As), adjectives(A)."
+                                                  "\nsome(one(A)) --> adjective(A)."
+                                                  "\nsome(two(A, B)) --> adjective(A), adjective(B).",
+        }.items():
+            with self.subTest(reason):
+                with self.assertRaises(Refused) as caught:
+                    G.lower(rules=text)
+                self.assertIn(reason, str(caught.exception))
+
+    def test_a_list_of_any_length(self):
+        """Adjectives without the limit of 2: a tree that holds its own kind."""
+        rules = [r for r in G.rules() if not re.match(r"adjectives\(\[\w|unsupported\(too_many", r)]
+        text = "\n".join([*rules, "adjectives([A | As]) --> adjective(A), adjectives(As)."])
+        inputs = [G.quoted(s) for s in (
+            "the cat chased the dog", "the big old cool cat chased the giant cut light dog",
+            "some big big big big big big cats went to the big big big light", "the big old chased the dog",
+            "the giant giant giant giant saw the cut cut wood", "a big cat went to a big store to buy big big big milk")]
+        chart = G.GrammarChart(rules=text)
+        got = chart.compare(inputs, chart.parse_all(G.encode(inputs)), "[]", text)
+        self.assertEqual((got["wrong"], got["same"]), ([], len(inputs)))
+        self.assertEqual(got["statuses"], {"complete": 5, "no_parse": 1})
 
     def test_a_test_of_the_modules_own_is_refused(self):
         goal = ("use_module('src/unifyweaver/grammar/grammar_chart'),"
