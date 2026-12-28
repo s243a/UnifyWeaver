@@ -21,6 +21,7 @@
 :- use_module(library(http/json)).
 :- use_module(library(main)).
 :- use_module('../src/unifyweaver/targets/ptx_row_lower').
+:- use_module('../src/unifyweaver/targets/ptx_body_shape', [ptx_shape_context/2]).
 
 :- initialization(main, main).
 
@@ -36,8 +37,10 @@ main :-
               findall(F, ( member(F, Facts), functor(F, N, A) ), Rows) ),
             Tables),
     ( memberchk((:- ptx_id_inputs(PI, IdPos)), Program) -> true ; IdPos = [] ),
-    Ctx = ctx{program:Program, tables:Tables, n:In.ids, checked:[], named:[],
-              options:[list_pack(Pack)], id_inputs:IdPos, loop:none},
+    ptx_shape_context(Program, Shape),
+    Ctx = ctx{program:Program, shape:Shape, tables:Tables, n:In.ids, checked:[], named:[],
+              options:[list_pack(Pack)], id_inputs:IdPos, loop:none,
+              list_outputs:[]},
     ptx_row_lower:compile_top(PI, Mode, Ctx, E0),
     json_write_dict(user_output, E0.put(_{checked:[], ids:In.ids, id_inputs:IdPos}),
                     [width(0)]),

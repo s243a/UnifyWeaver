@@ -213,7 +213,9 @@ through it. `member/2` tries its items: each of them inside `findall/3` or
 condition. `memberchk/2` takes the first match. The first fact or clause that
 fits needs no list (note §10.11): `once(( hop(X, Y, D), D > 3 ))`. One helper
 can build a list and others can be given it (note §10.12), at no cost in ops.
-A recursion can be given one and read it at every level (note §10.13).
+A recursion can be given one and read it at every level (note §10.13). A list
+can also be written in the rule: `memberchk(K, [1, 2, 3])`, or `L = [X, 1]` with
+`X` bound (note §10.14).
 
 ```prolog
 nearest(X, Y, D) :-
