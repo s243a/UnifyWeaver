@@ -420,11 +420,15 @@ wam_javascript_lowerable(PI, WamCode, Reason) :-
     % most one clause CAN succeed: either the heads are first-argument
     % mutually exclusive, or every clause but the last commits with a
     % top-level cut. `p(X) :- once(d(X)). p(9).` is neither, and a caller
-    % could never reach the second solution (probes P10/P18). T5/T6
-    % (clause_chain) are exempt: their unbound-A1 path pushes a real
-    % interpreter choice point and hands the alternatives back.
+    % could never reach the second solution (probes P10/P18).
+    % T5/T6 bound-A1 dispatch also returns the first matching clause and
+    % pushes no choice point. normalize_js_indexed_clauses/2 keeps only
+    % the first clause per A1 key, so clause_chain is sound only when the
+    % source A1 discriminators really are distinct. The unbound-A1 path
+    % still pushes an interpreter choice point, but a bound call never
+    % reaches it.
     (   Reason == clause_chain
-    ->  true
+    ->  js_pi_source_a1_distinct(PI)
     ;   \+ js_pi_may_yield_many(PI)
     ),
     (   Reason == ite
@@ -1264,6 +1268,11 @@ wam_javascript_explain_lower(PI, WamCode, fallback(Why)) :-
     Mode \== clause_chain,
     !,
     Why = 'may yield many answers; first-solution lowering would hide them'.
+wam_javascript_explain_lower(PI, WamCode, fallback(Why)) :-
+    catch(build_emission_plan(WamCode, plan(clause_chain, _, _)), _, fail),
+    \+ js_pi_source_a1_distinct(PI),
+    !,
+    Why = 'clause_chain source A1 discriminators are not distinct'.
 wam_javascript_explain_lower(_PI, WamCode, fallback(Why)) :-
     catch(build_emission_plan(WamCode, plan(Mode, _, Payload)), E,
           (Why = error(E), !)),
@@ -1361,6 +1370,16 @@ js_clauses_first_arg_exclusive(Clauses) :-
     length(Keys, N),
     sort(Keys, Sorted),
     length(Sorted, N).
+
+%% js_pi_source_a1_distinct(+PI)
+%  True when PI has at least two source clauses and every head has a
+%  ground first argument whose key is unique. T5/T6 bound-A1 dispatch
+%  needs that: overlapping keys would keep only the first clause.
+js_pi_source_a1_distinct(PI) :-
+    js_pi_functor_arity(PI, F, A),
+    js_source_clauses(F, A, Clauses),
+    Clauses = [_, _ | _],
+    js_clauses_first_arg_exclusive(Clauses).
 
 js_first_arg_key(Head, Key) :-
     compound(Head),
