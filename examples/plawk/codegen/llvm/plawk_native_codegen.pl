@@ -19981,9 +19981,11 @@ plawk_term_has_field_ref(Term) :-
 %  phis, final slot copies) carries it like any other assignment.
 %
 %  When this action runs, every numeric bind target is assigned: success loads
-%  the record fields; failure keeps the zero-init (slots untouched on fail, see
-%  the named-rec shim). The walker therefore stores @plawk_slot_assigned for
-%  each numeric bind name (plawk_unset_marking_action/2). An unexecuted bind
+%  the record fields; an atomic failure (predicate fail / arity mismatch /
+%  non-Compound) keeps the zero-init (slots untouched before the field loop).
+%  A mid-deserialize type mismatch may leave earlier fields already written.
+%  The walker stores @plawk_slot_assigned for each numeric bind name
+%  (plawk_unset_marking_action/2) on every executed path. An unexecuted bind
 %  (skipped `if` / unmatched pattern) must NOT mark -- the mark store lives in
 %  this action's IR, so it runs exactly when the bind does.
 plawk_dynrec_bind_pair(Vars, Call, Types, FieldSeparator, Base, Slots,
@@ -22555,8 +22557,10 @@ plawk_unset_plain_read(Action, Name) :-
 %  getline capture status, and a dynrec bind (their walker rows mark). A getline's
 %  Var target is update-shaped via plawk_scalar_action_update/3 (string/strnum; no
 %  mark needed); Status is the numeric half and is listed here. A dynrec bind
-%  marks every numeric bind name when the action runs -- including call failure,
-%  which keeps the zero-init (never leave a mark on a path that retains unset).
+%  marks every numeric bind name when the action runs -- including atomic call
+%  failure (zero-init) and mid-deserialize type mismatch (earlier fields may
+%  already be written). Never leave a mark on a path that retains unset (skipped
+%  binds do not run this row).
 plawk_unset_marking_action(Action, Name) :-
     plawk_scalar_action_update(Action, Name, _Operation),
     !.

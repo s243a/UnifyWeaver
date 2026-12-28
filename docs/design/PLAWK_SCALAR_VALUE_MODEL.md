@@ -147,11 +147,16 @@ the return is EOF `0` or error `-1`: executed EOF prints `0`, not `""`. An
 unexecuted capture (empty input so the rule never ran, or a skipped branch)
 leaves the mark clear and prints `""`.
 
-A `dynrec_bind` marks every numeric bind name whenever the destructure *runs*.
-The record-slot array is zero-initialised before the call, and a failed call
-leaves those zeros in place, so success and failure both assign (including an
-assigned `0` / `0.0`). An unexecuted bind (empty input so the rule never ran, a
-skipped `if`, or an unmatched pattern) leaves the mark clear and prints `""`.
+A `dynrec_bind` marks every numeric bind name whenever the destructure *runs*
+(including `str(P,L)` pointer/length halves). The record-slot array is
+zero-initialised before the call. **Atomic** failures — predicate fail, arity
+mismatch, or a non-Compound return — leave those zeros in place (`@wam_object_call_record`
+returns before the field loop). A mid-deserialize type mismatch after a valid
+earlier field may leave that earlier field already written (slots for later
+fields stay at zero-init); the bind action still ran, so the names are marked.
+Success and every executed bind path therefore assign (including an assigned
+`0` / `0.0`). An unexecuted bind (empty input so the rule never ran, a skipped
+`if`, or an unmatched pattern) leaves the mark clear and prints `""`.
 
 A name also written by a writer that does not mark is **not tracked** and keeps
 printing the type zero. So the failure mode of a missed writer is a *known
@@ -181,8 +186,9 @@ table's absent position prints `""` through `@wam_assoc_str_print`.
 - `tests/test_plawk_getline_status_unset.pl`: getline capture status --
   unexecuted/`""`, executed EOF `0`, success `1`, error `-1`.
 - `tests/test_plawk_dynrec_bind_unset.pl`: dynrec_bind -- skipped/`""`,
-  successful values (including `0`), failed call assigns `0`, multi-slot with an
-  earlier assigned value.
+  successful values (including `0` / `0.0`), atomic failed call assigns `0`,
+  mid-field type mismatch keeps the valid first field, multi-slot / success-then-skip
+  / fail-after-assign, `str(P,L)` mark IR, runtime-source `dyncall_at`.
 
 ## 8. Open edges
 
