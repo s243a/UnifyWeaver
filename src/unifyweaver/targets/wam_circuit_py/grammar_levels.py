@@ -29,8 +29,8 @@ again. Never read the missing words of such a row as "not there".
 A reading belongs to its rules, word table and limits (``made_from``). Another
 reader goes on with it only if all of those are the same.
 
-``Reading`` also keeps which phrase each word belongs to and which phrase each
-one stands in. ``grammar_facts.NestedFactReader`` reads who did what from that.
+``Reading.opened`` lists the phrases that were opened, and with them which
+stands in which. ``grammar_facts.NestedFactReader`` reads who did what from it.
 """
 
 from __future__ import annotations
@@ -77,8 +77,6 @@ class Reading:
     passes: int         # how many were used
     made_from: str      # the hash of the rules, word table and limits
     opened: Phrases     # every phrase that was opened, outer ones first
-    parent: Any         # the phrase that each of those stands in: its number in ``opened``, or -1
-    phrase_of: Any      # [row, word]  the innermost opened phrase around the word, or -1
 
     def unfinished(self) -> Any:
         """One bool per row."""
@@ -138,11 +136,7 @@ class LevelReader:
         is not a parse has pattern 0 and nothing to open."""
         if passes is not None and passes < 1:
             raise ValueError("the first pass is needed for the counts")
-        torch = self.torch
-        rows = torch.as_tensor(rows)
-        if rows.dtype not in (torch.int32, torch.int64) or rows.dim() != 2 or rows.shape[1] != 2 + self.max_words:
-            raise TypeError(f"rows must be whole numbers, [batch, {2 + self.max_words}]")
-        rows = rows.to(self.device, torch.int64, copy=True)         # the caller may change theirs
+        rows = self._own_rows(rows)
         reading = self._begin(rows, self._launch(self._sentence_op, self.sentence, rows))
         return self.go_on(reading, None if passes is None else passes - 1)
 
@@ -156,19 +150,30 @@ class LevelReader:
         torch = self.torch
         if passes is not None and passes < 1:
             raise ValueError("the first pass is needed for the counts")
-        rows = torch.as_tensor(rows).to(self.device, torch.int64, copy=True)
+        rows = self._own_rows(rows)
         rows[:, 0] = 0
-        first, sentence, k, more = self.sentence.enumerate(
-            rows, lambda x: tuple(self._sentence_op(x)))
+
+        def checked(x: Any) -> Tuple[Any, Any, Any]:                # before a count decides on any size
+            fine = torch.zeros(len(x), dtype=torch.int64, device=self.device)
+            return self._launch(self._sentence_op, self.sentence, x), fine, fine + ROW_OK
+
+        first, sentence, k, more = self.sentence.enumerate(rows, checked)
         has = torch.nonzero(first[:, self.names.index("trees")] > 0).squeeze(1)
         sentence, k = torch.cat([has, sentence]), torch.cat([torch.zeros_like(has), k])
         order = torch.argsort(sentence * self.sentence.max_rank + k)
         sentence, out = sentence[order], torch.cat([first[has], more])[order]
         wanted = rows[sentence]
         wanted[:, 0] = k[order]
-        reading = self._begin(wanted, self._whole(out))
-        return (self._whole(first)[:, :len(self.names)],
-                self.go_on(reading, None if passes is None else passes - 1), sentence)
+        reading = self._begin(wanted, out)
+        return first[:, :len(self.names)], self.go_on(reading, None if passes is None else passes - 1), sentence
+
+    def _own_rows(self, rows: Any) -> Any:
+        """A checked copy: the caller may change theirs."""
+        torch = self.torch
+        rows = torch.as_tensor(rows)
+        if rows.dtype not in (torch.int32, torch.int64) or rows.dim() != 2 or rows.shape[1] != 2 + self.max_words:
+            raise TypeError(f"rows must be whole numbers, [batch, {2 + self.max_words}]")
+        return rows.to(self.device, torch.int64, copy=True)
 
     def _begin(self, rows: Any, out: Any) -> Reading:
         """A reading whose first pass gave ``out``."""
@@ -177,7 +182,7 @@ class LevelReader:
         waiting = self._found(self.sentence, out, each, torch.zeros_like(each))
         none = torch.zeros(0, dtype=torch.int64, device=self.device)
         reading = Reading(rows, out[:, :len(self.names)].clone(), list(self.names), waiting, 1, self.made_from,
-                          Phrases(*[none] * 6), none, torch.full_like(rows[:, 2:], -1))
+                          Phrases(*[none] * 6))
         self._check(reading, waiting)
         return reading
 
@@ -215,9 +220,6 @@ class LevelReader:
             i, j = torch.nonzero(tags, as_tuple=True)
             reading.answers[p.row[i], first_tag + p.start[i] + j] = \
                 tags[i, j] + TAG_BASE * (p.place[i] - self.nested_place)
-            i, j = torch.nonzero(inside, as_tuple=True)
-            reading.parent = torch.cat([reading.parent, reading.phrase_of[p.row, p.start]])
-            reading.phrase_of[p.row[i], p.start[i] + j] = len(reading.opened) + i
             reading.opened = reading.opened.and_then(p)
             reading.phrases = found
             reading.passes += 1
@@ -254,9 +256,6 @@ class LevelReader:
         out, bad, status = op(rows)
         if bool(((bad != 0) | (status != ROW_OK)).any()):
             chart._all_ok(bad.cpu().numpy(), status.cpu().numpy())
-        return self._whole(out)
-
-    def _whole(self, out: Any) -> Any:
         if out.is_floating_point() and not bool((out == out.round()).all() & out.isfinite().all()):
             raise ValueError("the kernel gave a number that isn't whole")
         return out.to(self.torch.int64)

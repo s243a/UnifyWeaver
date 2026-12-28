@@ -78,6 +78,9 @@ pattern_table(C, _{places:Places, events:Modes, roles:Roles, purposes:Purposes})
     (   is_set(Numbers), FrameSet = [frame(Events, Roles0, Purposes0)] -> true
     ;   refuse(facts_depend_on_more_than_the_place(C))
     ),
+    findall([E, R], member(role(E, R, _), Roles0), Filled),
+    findall([G], member(purpose(_, G), Purposes0), Goals),
+    one_of_each(Filled, Goals),
     forall(( member(shape(Words, Facts), Shapes),
              read_facts(Owners, frame(Events, Roles0, Purposes0), Words, Again) ),
            (   msort(Facts, F), msort(Again, F) -> true
@@ -89,6 +92,13 @@ pattern_table(C, _{places:Places, events:Modes, roles:Roles, purposes:Purposes})
     findall(Mode, member(_-Mode, Events), Modes),
     findall([E, R, X], member(role(E, R, X), Roles0), Roles),
     findall([E, G], member(purpose(E, G), Purposes0), Purposes).
+
+% A column holds one entity for each role of an event, and one event that an
+% intended one is done for.
+one_of_each(Filled, Goals) :-
+    (   is_set(Filled), is_set(Goals) -> true
+    ;   refuse(two_facts_for_one_column(Filled, Goals))
+    ).
 
 % ---------------------------------------------------------------------------
 % One tree of every shape
@@ -214,8 +224,9 @@ entity_from(Owned, Fact) :-
 %   - each kind of clause inside each kind of clause, three deep, in each
 %     phrase of each pattern, with the shortest words.
 %
-% That a reading which works for one level inside another works at any depth is
-% an argument, not a proof here. The tests compare deeper sentences.
+% That is evidence, not a proof: neither for the depths that aren't tried, nor
+% for rules of one's own where a rarer mix of forms has facts of another kind.
+% For the repository's grammar the tests compare deeper sentences.
 % ---------------------------------------------------------------------------
 
 %% level_tables(-Tables) is det.
@@ -378,6 +389,9 @@ level_form(N, Words, Nodes, Facts, Key, form(Slots, Modes, Roles, Purposes, Desc
             ( member(_-E, Events), member(purpose(_, E, G), Facts),
               ( local_owner(Words, Nodes, Facts, Node, E, Own), local_owner(Words, Nodes, Facts, Node, G, Goal) -> true
               ; refuse(purpose_across_levels(E, Facts)) ) ), Purposes),
+    findall([Own, Role], member([Own, Role, _], Roles), Filled),
+    findall([Goal], member([_, Goal], Purposes), Goals),
+    one_of_each(Filled, Goals),
     (   member(_-E, Events), member(clause(_, X, E), Facts)
     ->  (   local_owner(Words, Nodes, Facts, Node, X, x), local_owner(Words, Nodes, Facts, Node, E, Describes) -> true
         ;   refuse(clause_across_levels(E, Facts)) )

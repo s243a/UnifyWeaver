@@ -400,15 +400,17 @@ reader.go_on(reading)                                        # the rest, from wh
 from wam_circuit_py.grammar_facts import NestedFactReader
 reader = NestedFactReader(LevelReader(device="cuda:0"))
 first, facts = reader.every_parse(rows)                      # rows with K = 0
+a_cat = facts.role_entity(reader.roles.index("agent")) == reader.lemma("cat")
 chased = facts.event == reader.lemma("chase")
-asserted = facts.event_mode == reader.modes.index("asserted")
-facts.sentence[(chased & asserted).any(1)]                   # not "The cat that chased the dog went to the store."
+facts.sentence[(a_cat & chased & reader.asserted(facts)).any(1)]    # "The cat chased the dog that saw the light."
+                                                             # not "The cat that chased the dog went to the store."
 ```
 
-- **Look at `event_mode` before you count an event.** What a relative clause says is `described`, not `asserted`. One more column, `describes`, says which entity it tells apart.
-- **The tables describe one level.** A nested tree has no end of places, so there can't be a table of all of them. For the sentence and for each kind of phrase, the tables say what its own words are and how its events reach its own entity and the phrases right inside it. The looped reader already knows which phrase stands in which. All levels are then joined at once, not one after the other.
-- **No role is written by hand here either.** `grammar_facts.pl` reads the tables off `bounded_grammar.pl`'s answers for 3,343 made-up trees: every form of a phrase one level down, and every kind of clause inside every other, three deep. The same lookup must then give back every fact of all of them, or the grammar is refused. That it also holds deeper down follows from the rules being the same at each level, and is tested, not proved.
-- **An unfinished reading is refused.** A phrase that nobody has opened would look like a role that nobody fills.
+- **Use `reader.asserted(facts)` before you count an event.** What a relative clause says is `described`, not `asserted`, and a purpose is `intended`. All of them are in the columns, for a search that wants them: `event_mode` holds the mode, and one more column, `describes`, says which entity a clause tells apart. As before, `status` says whether the parses are all there are, and two parses of a sentence are alternatives.
+- **The tables describe one level.** A nested tree has no end of places, so there can't be a table of all of them. For the sentence and for each kind of phrase, the tables say what its own words are and how its events reach its own entity and the phrases right inside it. The looped reader lists the phrases it opened, and so which stands in which. All levels are then joined at once, not one after the other.
+- **No role is written by hand here either.** `grammar_facts.pl` reads the tables off `bounded_grammar.pl`'s answers for 3,343 made-up trees: every form of a phrase one level down, and every kind of clause inside every other, three deep. The same lookup must then give back every fact of all of them, or the grammar is refused. For deeper sentences, and for rules of your own where a rarer mix of forms might behave differently, that is evidence and not a proof.
+- **An unfinished reading is refused.** A phrase that nobody has opened would look like a role that nobody fills. A reading whose phrases don't lie inside each other, or don't have the words that the tables expect, is refused too.
+- **Tables that you pass in yourself are trusted.** Their hash says which rules, words and limits they are for, not that nobody edited them.
 - **The width is fixed:** 6 entities and 5 events, the most that 16 words can hold. The reader works that out from the tables.
 - **Each phrase has to be about one entity.** A grammar where some other kind of phrase holds itself, such as a list of adjectives without a limit, has no such tables and is refused.
 

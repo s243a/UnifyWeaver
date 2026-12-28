@@ -463,11 +463,20 @@ class NestedFactTests(unittest.TestCase):
         _, facts = self.reader.every_parse(self.rows(
             ["the cat that chased the dog went to the store", "the cat chased the dog"]))
         chase = facts.event == self.reader.lemma("chase")
-        asserted = facts.event_mode == self.reader.modes.index("asserted")
+        asserted = self.reader.asserted(facts)
         self.assertEqual((chase & asserted).any(1).tolist(), [False, True])
         cat = facts.role_entity(self.reader.roles.index("agent")) == self.reader.lemma("cat")
         self.assertEqual((chase & cat).any(1).tolist(), [True, True])
         self.assertEqual(facts.describes[0].tolist()[:2], [0, 1])
+        # Going is asserted; what the clause tells and what it is for are not.
+        _, facts = self.reader.every_parse(self.rows(
+            ["the cat that went to the store to buy the milk chased the dog"]))
+        for name, mode, yes in ("chase", "asserted", True), ("go", "described", False), ("buy", "intended", False):
+            here = facts.event == self.reader.lemma(name)
+            self.assertEqual(here.sum().item(), 1)
+            self.assertEqual(self.reader.modes[facts.event_mode[here].item()], mode)
+            self.assertEqual(self.reader.asserted(facts)[here].item(), yes)
+        self.assertEqual(self.reader.asserted(facts).sum().item(), 1)       # and no empty column
 
     def test_all_at_once_is_one_by_one(self):
         some = self.levels.sentence.rows(G.encode(self.cases["random"][:1500], NESTED))[1]
@@ -495,6 +504,90 @@ class NestedFactTests(unittest.TestCase):
         self.assertEqual(self.reader.terms(self.reader(self.levels.start(rows[:0]))), [])
         first, facts = self.reader.every_parse(rows[:1])
         self.assertEqual((len(first), len(facts)), (1, 0))
+
+    def test_rows_and_counts_are_checked_before_use(self):
+        good = self.rows(["the cat chased the dog"])
+        for bad in (good.float(), good[:, :-1], good[0], good > 0):
+            for ask in (self.levels.start, self.levels.every_parse, self.reader.every_parse):
+                with self.assertRaises(TypeError):
+                    ask(bad)
+        from wam_circuit_py.grammar_levels import LevelReader
+
+        for wrong in (1.5, float("nan"), float("inf")):
+            def run(chart, wrong=wrong):
+                def op(rows):
+                    out, bad, status = (T.torch.as_tensor(t) for t in chart.run_cpu(rows.numpy()))
+                    out = out.double()
+                    out[:, 2] = wrong
+                    return out, bad, status
+                return op
+            with self.assertRaisesRegex(ValueError, "isn't whole"):
+                LevelReader(exports=self.exports, run=run).every_parse(good)
+
+    def test_the_first_verb_names_the_form(self):
+        """Also where the place of a later verb is the first one's in another
+        form. The repository's rules don't do that."""
+        from wam_circuit_py.grammar_facts import NestedFactReader
+
+        changed = json.loads(json.dumps(self.tables))
+        forms = changed["phrases"]["forms"]
+        two = next(f for f in forms if len(f["events"]) == 2)
+        later = max(i for i, (kind, who) in enumerate(changed["phrases"]["places"], 1) if who == "e2")
+        forms.append(dict(forms[1], anchor=later, events=["asserted"]))
+        self.assertGreater(later, two["anchor"])
+        rows = self.rows(["the cat that went to the store to buy the milk chased the dog"])
+        want = self.reader.terms(self.reader.every_parse(rows)[1])
+        reader = NestedFactReader(self.levels, changed)
+        self.assertEqual(reader.terms(reader.every_parse(rows)[1]), want)
+
+    def test_readings_that_were_changed(self):
+        texts = ["the cat that chased the dog went to the store", "the dog that the cat chased went to the store",
+                 "the cat chased the dog that saw the light"]
+        rows = self.rows(texts)
+        length = rows[:, 1].tolist()
+
+        def refused(change):
+            reading = self.levels.start(rows)
+            change(reading)
+            with self.assertRaises(ValueError):
+                self.reader(reading)
+
+        def moved(name, i, value):
+            def change(reading):
+                column = getattr(reading.opened, name)
+                column[i] = value(column[i]) if callable(value) else value
+            return change
+
+        opened = self.levels.start(rows).opened
+        self.assertEqual(opened.row.tolist(), [0, 0, 1, 1, 2, 2, 0, 1, 2])
+        for i in range(len(opened)):
+            r = int(opened.row[i])
+            for change in (moved("row", i, (r + 1) % 3), moved("row", i, -1), moved("row", i, 3),
+                           moved("start", i, -1), moved("start", i, length[r]), moved("length", i, 0),
+                           moved("length", i, 16), moved("place", i, lambda t: t + 50)):
+                refused(change)
+
+        def swap(reading):              # inner phrases of two sentences, so that each still has one
+            reading.opened.row[[6, 7]] = reading.opened.row[[7, 6]]
+        refused(swap)
+
+        def turned(reading):            # an inner phrase before the one around it
+            for f in vars(reading.opened):
+                setattr(reading.opened, f, getattr(reading.opened, f).flip(0))
+        refused(turned)
+
+        def shorter(reading):
+            reading.opened.k = reading.opened.k[:-1]
+        refused(shorter)
+
+        def headless(reading):          # the noun of the first phrase
+            reading.answers[0, self.levels.names.index("tag_1")] = 0
+        refused(headless)
+
+        def two_heads(reading):
+            at = self.levels.names.index("tag_0")
+            reading.answers[0, at] = reading.answers[0, at + 1]
+        refused(two_heads)
 
     def test_what_is_refused(self):
         from wam_circuit_py.grammar_facts import NestedFactReader

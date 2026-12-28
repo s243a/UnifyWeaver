@@ -162,6 +162,14 @@ class FactReader:
         that the word table doesn't have."""
         return -1 if name is None else self._lemma_number.get(name, -1)
 
+    def asserted(self, facts: Facts) -> Any:
+        """``[n, e]``: the events that the sentence reports as having happened.
+        Not one that was only intended, nor one that a relative clause uses to
+        say who is meant, nor an empty column. Whether the parses are all there
+        are is another question: see ``status`` and ``trees``."""
+        mode = self.modes.index("asserted") if "asserted" in self.modes else -1
+        return facts.event_mode == mode
+
     def __call__(self, rows: Any, numbers: Any, sentence: Any = None, k: Any = None) -> Facts:
         """``rows``: the kernel's input, one per parse. ``numbers``: its
         answers. No step waits for the host."""
@@ -284,12 +292,17 @@ class NestedFactReader(FactReader):
 
     A tree of nested phrases has no end of places, so the tables describe one
     level: what its own words are, and how its events reach its own entity and
-    those of the phrases right inside it. The reading knows which phrase stands
-    in which, so the levels are joined by lookups, all at once and not one
-    after the other.
+    those of the phrases right inside it. The reading lists the phrases, and so
+    which stands in which. The levels are joined by lookups, all at once and
+    not one after the other.
 
     A reading that isn't finished is refused. An entity that nobody has read
-    yet would look like a role that nobody fills."""
+    yet would look like a role that nobody fills. So is one whose phrases don't
+    lie inside each other, or don't have the words that the tables expect.
+
+    ``tables`` of your own have to be from the same rules, words and limits.
+    That is all their hash says: nobody checks that you left the entries as
+    they were."""
 
     def __init__(self, levels: Any, tables: Optional[Dict[str, Any]] = None) -> None:
         self.levels = levels
@@ -355,8 +368,9 @@ class NestedFactReader(FactReader):
 
         # A level is a sentence (its row) or an opened phrase (n and up).
         many = n + len(p)
-        level = torch.where(reading.phrase_of < 0, each[:, None], n + reading.phrase_of)
-        inside = reading.phrase_of >= 0
+        parent, phrase_of = self._around(reading)
+        level = torch.where(phrase_of < 0, each[:, None], n + phrase_of)
+        inside = phrase_of >= 0
         whose = torch.cat([each, p.row])                # the row of a level
         from_place = torch.cat([torch.zeros_like(each), p.place])
         place = torch.where(tags > 0, tags // TAG_BASE - from_place[level], 0)
@@ -374,6 +388,9 @@ class NestedFactReader(FactReader):
         lemma = self._lemma[row]
         noun, det, verb = kind == NOUN, kind == DETERMINER, kind == VERB
         head = per_level(noun, here, -1)
+        heads = torch.zeros(many, dtype=torch.int64, device=self.device).scatter_add_(
+            0, level.reshape(-1), noun.reshape(-1).to(torch.int64))
+        wrong.append((heads != (torch.arange(many, device=self.device) >= n)).any())    # one to a phrase
         start = torch.full((many + 1,), self.max_words, dtype=torch.int64, device=self.device).scatter_reduce_(
             0, torch.where(mine, level, many).reshape(-1), here.reshape(-1), "amin")[:-1]
         has = torch.nonzero(head >= 0).squeeze(1)
@@ -387,8 +404,12 @@ class NestedFactReader(FactReader):
         r, i = torch.nonzero(verb, as_tuple=True)
         lv, own = level[r, i], owner[r, i] - 1
         event = torch.where(inside[r, i], self._events_of[pattern][r] + (verb & inside).cumsum(1)[r, i], own)
-        form = torch.cat([pattern, self._form_at[0].expand(len(p))]).scatter_reduce(
-            0, lv, torch.where(inside[r, i], self._form_at[place[r, i]], pattern[r]), "amax")
+        # A phrase is known by its first verb, whatever the later ones are.
+        verb_at = torch.full((many,), self.max_words, dtype=torch.int64, device=self.device).scatter_reduce_(
+            0, lv, i, "amin")[n:]
+        some = verb_at < self.max_words
+        anchor = torch.where(some, place[p.row, torch.where(some, verb_at, 0)], 0)
+        form = torch.cat([pattern, self._form_at[anchor]])
         event_of = torch.zeros((many, self._own + 1), dtype=torch.int64, device=self.device)
         event_of[lv, own] = event
         wrong.append(((event_of > 0).sum(1) != self._events_of[form]).any())
@@ -396,7 +417,7 @@ class NestedFactReader(FactReader):
 
         # What x, s1, s2, ... of a level stand for: the phrases right inside
         # it, from left to right.
-        around = torch.where(reading.parent < 0, p.row, n + reading.parent)
+        around = torch.where(parent < 0, p.row, n + parent)
         order = torch.argsort(around * self.max_words + p.start)
         sorted_around = around[order]
         slot = torch.arange(len(p), device=self.device) - torch.searchsorted(sorted_around, sorted_around)
@@ -440,6 +461,42 @@ class NestedFactReader(FactReader):
             role=of_events(who[lv].gather(1, self._roles[form[lv], own])),
             word=small(words * used), word_kind=small(kind), word_lemma=small(lemma * used),
             word_owner=small(word_owner), describes=of_events(described * entity[lv]))
+
+    def _around(self, reading: Any) -> Tuple[Any, Any]:
+        """``parent``: the phrase around each opened one, by number, or -1.
+        ``phrase_of``: ``[n, i]``, the innermost phrase around each word, or -1.
+        Raises unless each lies in its sentence, and wholly inside one opened
+        earlier or beside it."""
+        torch, p, n = self.torch, reading.opened, len(reading.rows)
+        parent = torch.full((len(p),), -1, dtype=torch.int64, device=self.device)
+        phrase_of = torch.full((n, self.max_words), -1, dtype=torch.int64, device=self.device)
+        shapes = {tuple(getattr(p, f.name).shape) for f in fields(p)}
+        fine = reading.answers.shape == (n, len(self.names)) and shapes == {(len(p),)}
+        if fine and len(p):
+            fine = bool(((p.row >= 0) & (p.row < n)).all()) and bool(
+                ((p.start >= 0) & (p.length > 0) & (p.start + p.length <= reading.rows[p.row, 1])).all())
+        if fine and len(p):
+            # Each word's phrases, outer ones first: every one stands in the one before it.
+            which, j = torch.nonzero(self._at < p.length[:, None], as_tuple=True)
+            cell = p.row[which] * self.max_words + p.start[which] + j
+            order = torch.argsort(cell * len(p) + which)
+            which, cell, j = which[order], cell[order], j[order]
+            same = cell[1:] == cell[:-1]
+            before = torch.full_like(which, -1)
+            before[1:] = torch.where(same, which[:-1], -1)
+            opening = j == 0
+            parent[which[opening]] = before[opening]
+            last = torch.ones_like(cell, dtype=torch.bool)
+            last[:-1] = ~same
+            phrase_of.view(-1)[cell[last]] = which[last]
+            some = parent >= 0
+            outer = parent[some]
+            fine = bool((before == parent[which]).all() & (p.length[some] < p.length[outer]).all()
+                        & (p.start[some] >= p.start[outer]).all()
+                        & (p.start[some] + p.length[some] <= p.start[outer] + p.length[outer]).all())
+        if not fine:
+            raise ValueError("the opened phrases don't lie inside each other")
+        return parent, phrase_of
 
     def every_parse(self, rows: Any) -> Tuple[Any, NestedFacts]:                # type: ignore[override]
         """``(first, facts)`` for sentences given as rows with K = 0: one row
