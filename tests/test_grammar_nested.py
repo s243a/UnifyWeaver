@@ -148,12 +148,12 @@ class NestedGrammarTests(unittest.TestCase):
         self.assertEqual(G.lower("[nested(false)]"), G.lower())
 
     @unittest.skipIf(T.torch is None, "needs torch")
-    def test_columns_of_facts_are_refused(self):
-        """Their tables have one row per place in the tree, and a nested tree
-        has no end of places. A reader for them comes later."""
+    def test_the_flat_reader_of_facts_refuses(self):
+        """Its tables have one row per place in the tree, and a nested tree
+        has no end of places. ``NestedFactReader`` is the one for it."""
         from wam_circuit_py.grammar_facts import FactReader
 
-        with self.assertRaisesRegex(Refused, "no_tables_for_nested_phrases"):
+        with self.assertRaisesRegex(Refused, "grammar_without_nested_phrases"):
             FactReader(self.export)
 
 
@@ -360,6 +360,217 @@ class LevelReaderTests(unittest.TestCase):
     def test_the_kernels_are_small(self):
         ops = [len(c.export["case"]["ops"]) for c in (self.chart, self.reader.sentence, self.reader.phrase)]
         self.assertLess(ops[1] + ops[2], 0.65 * ops[0])
+
+
+def facts_part(job):
+    exports, tables, inputs, options = job
+    return read_facts(exports, tables, inputs, options)
+
+
+def read_facts(exports, tables, inputs, options=NESTED, rules=None):
+    """The facts of every parse of the inputs as columns, held against G1's
+    for each K. Returns what differs, the number of parses, and the most
+    entities and events that one has."""
+    from wam_circuit_py.grammar_facts import NestedFactReader, facts_of
+    from wam_circuit_py.grammar_levels import LevelReader
+
+    levels = LevelReader(options, rules=rules, exports=exports)
+    reader = NestedFactReader(levels, tables)
+    first, reading, sentence = levels.every_parse(levels.sentence.rows(G.encode(inputs, options))[1])
+    facts = reader(reading, sentence)
+    answers = [[] for _ in inputs]
+    for s, a in zip(sentence.tolist(), reading.answers.tolist()):
+        answers[s].append(a)
+    some = [i for i, a in enumerate(answers) if a]
+    want = [f for fs in facts_of([inputs[i] for i in some], [answers[i] for i in some], options, rules,
+                                 levels.sentence.export) for f in fs]
+    got = reader.terms(facts)
+    wrong = [f"{inputs[s]}: got {g}, want {w}" for s, g, w in zip(sentence.tolist(), got, want)
+             if sorted(g, key=repr) != sorted(w, key=repr)]
+    if not len(got) == len(want) == int(first[:, 2].sum()):
+        wrong.append("a parse is missing")
+    return wrong, len(got), int((facts.entity > 0).sum(1).max()), int((facts.event > 0).sum(1).max())
+
+
+@unittest.skipIf(T.torch is None or shutil.which("swipl") is None, "needs torch and swipl")
+class NestedFactTests(unittest.TestCase):
+    """Who did what in sentences inside sentences, without a tree: the facts
+    that ``bounded_grammar.pl`` writes down, for every parse."""
+
+    @classmethod
+    def setUpClass(cls):
+        from wam_circuit_py.grammar_facts import NestedFactReader
+        from wam_circuit_py.grammar_levels import LevelReader
+
+        done = subprocess.run(["swipl", "tests/nested_grammar_cases.pl"], capture_output=True,
+                              text=True, cwd=str(ROOT), check=True)
+        cls.cases = {k: [G.quoted(s) for s in v] for k, v in json.loads(done.stdout).items()}
+        cls.levels = LevelReader()
+        cls.exports = (cls.levels.sentence.export, cls.levels.phrase.export)
+        cls.tables = G._swipl("facts_tables", {"options": NESTED})
+        cls.reader = NestedFactReader(cls.levels, cls.tables)
+
+    def all_facts(self, inputs, options=NESTED, exports=None, tables=None):
+        n = min(4, os.cpu_count() or 1)
+        with T.fresh_processes() as pool:
+            parts = list(pool.map(facts_part, [(exports or self.exports, tables or self.tables, inputs[i::n], options)
+                                               for i in range(n)]))
+        self.assertEqual([w for p in parts for w in p[0]][:2], [])
+        return sum(p[1] for p in parts), max(p[2] for p in parts), max(p[3] for p in parts)
+
+    def test_every_fact_of_nested_sentences(self):
+        parses, _, _ = self.all_facts(self.cases["answers"] + self.cases["random"] + self.cases["short"][::3])
+        self.assertGreater(parses, 4000)
+
+    def test_every_fact_of_flat_sentences(self):
+        flat = T.load_cases()
+        some = random.Random(4).sample([s for s in flat["sentences"] + flat["shapes"] if " that " not in s], 20000)
+        counts = G.GrammarChart(options="[parse(false)]")       # few of them have a parse
+        has = counts.run_cpu(counts.rows(G.encode(some))[1])[0][:, 2] > 0
+        self.assertGreater(self.all_facts([s for s, yes in zip(some, has) if yes])[0], 800)
+
+    def test_words_with_several_readings(self):
+        from wam_circuit_py.grammar_levels import LevelReader
+
+        options = re.sub(r", lex\(quad, adjective\(\w+\)\)", "", T.rich_words())[:-1] + ", nested(true)]"
+        levels = LevelReader(options)
+        texts = [json.loads(s) for s in self.cases["random"][::3]]
+        parses, _, _ = self.all_facts([G.quoted(s.replace("quad", "big")) for s in T.enrich(texts)], options,
+                                      (levels.sentence.export, levels.phrase.export),
+                                      G._swipl("facts_tables", {"options": options}))
+        self.assertGreater(parses, 700)
+
+    def test_with_other_rules_left_out(self):
+        options = "[nested(true), without([passive, coordination, second_sentence])]"
+        wrong, parses, _, _ = read_facts(None, None, self.cases["random"][::6], options)
+        self.assertEqual(wrong[:2], [])
+        self.assertGreater(parses, 300)
+
+    def test_the_fullest_sentences(self):
+        """The columns are as wide as 16 words can need, and no wider."""
+        wrong, _, entities, events = read_facts(self.exports, self.tables, [G.quoted(s) for s in (
+            "cats cats that dogs that cats that dogs that cats chased chased chased chased went to dogs",
+            "cats that chased cats that chased cats that chased cats that chased cats chased dogs",
+            "cats that chased cats that chased cats that chased cats went to dogs to buy cats")])
+        self.assertEqual(wrong, [])
+        self.assertEqual((entities, events), (self.reader.entities, self.reader.events))
+        self.assertEqual((entities, events), (6, 5))
+
+    def rows(self, texts):
+        return T.torch.as_tensor(self.levels.sentence.rows(G.encode([G.quoted(s) for s in texts], NESTED))[1])
+
+    def test_a_described_event_is_not_asserted(self):
+        _, facts = self.reader.every_parse(self.rows(
+            ["the cat that chased the dog went to the store", "the cat chased the dog"]))
+        chase = facts.event == self.reader.lemma("chase")
+        asserted = facts.event_mode == self.reader.modes.index("asserted")
+        self.assertEqual((chase & asserted).any(1).tolist(), [False, True])
+        cat = facts.role_entity(self.reader.roles.index("agent")) == self.reader.lemma("cat")
+        self.assertEqual((chase & cat).any(1).tolist(), [True, True])
+        self.assertEqual(facts.describes[0].tolist()[:2], [0, 1])
+
+    def test_all_at_once_is_one_by_one(self):
+        some = self.levels.sentence.rows(G.encode(self.cases["random"][:1500], NESTED))[1]
+        first, facts = self.reader.every_parse(T.torch.as_tensor(some))
+        rows = T.torch.as_tensor(some)[facts.sentence]
+        rows[:, 0] = facts.k
+        reading = self.levels.start(rows, 1)
+        order = np.random.default_rng(3)
+        while not reading.finished:                     # the closed phrases in any order
+            p = reading.phrases
+            shuffled = T.torch.as_tensor(order.permutation(len(p)))
+            for name in ("row", "start", "length", "kind", "k", "place"):
+                setattr(p, name, getattr(p, name)[shuffled])
+            self.levels.go_on(reading, 1)
+        again = self.reader(reading, facts.sentence)
+        for name, column in vars(facts).items():
+            self.assertTrue(T.torch.equal(column, getattr(again, name)), name)
+        self.assertEqual(first[:, 2].tolist(), T.torch.bincount(facts.sentence, minlength=len(some)).tolist())
+
+    def test_rows_without_a_parse(self):
+        rows = self.rows(["the cat that chased the dog", "the cat chased the dog that saw the light"])
+        facts = self.reader(self.levels.start(rows))
+        self.assertEqual(self.reader.terms(facts)[0], [])
+        self.assertEqual(facts.trees.tolist(), [0, 1])
+        self.assertEqual(self.reader.terms(self.reader(self.levels.start(rows[:0]))), [])
+        first, facts = self.reader.every_parse(rows[:1])
+        self.assertEqual((len(first), len(facts)), (1, 0))
+
+    def test_what_is_refused(self):
+        from wam_circuit_py.grammar_facts import NestedFactReader
+        from wam_circuit_py.grammar_levels import LevelReader
+
+        rows = self.rows(["the cat that chased the dog that saw the light went to the store"])
+        reading = self.levels.start(rows, 2)
+        with self.assertRaisesRegex(ValueError, "not read to the end"):
+            self.reader(reading)
+        self.levels.go_on(reading)
+        self.assertEqual(len(self.reader(reading)), 1)
+        # Other words with the same rules, in the tables and in the reading.
+        words = "[nested(true), extra_words([lex(cats, verb(base, transitive, cat))])]"
+        with self.assertRaisesRegex(Refused, "grammar_and_words_of_the_kernels"):
+            NestedFactReader(self.levels, G._swipl("facts_tables", {"options": words}))
+        other = NestedFactReader(LevelReader(words))
+        with self.assertRaisesRegex(Refused, "reading_of_this_grammar"):
+            other(reading)
+        # A phrase that holds itself and isn't about one entity.
+        rules = [r for r in G.rules() if not re.match(r"adjectives\(\[\w|unsupported\(too_many", r)]
+        text = "\n".join([*rules, "adjectives([A | As]) --> adjective(A), adjectives(As)."])
+        with self.assertRaisesRegex(Refused, "chart_grammar"):
+            NestedFactReader(LevelReader("[]", rules=text))
+
+    def test_every_entry_of_the_tables_matters(self):
+        """Change any one entry, and some parse has the wrong facts."""
+        from wam_circuit_py.grammar_facts import NestedFactReader
+
+        inputs = self.cases["answers"] + self.cases["random"][:1500]
+        first, reading, sentence = self.levels.every_parse(
+            self.levels.sentence.rows(G.encode(inputs, NESTED))[1])
+        want = self.reader.terms(self.reader(reading, sentence))        # held against G1 above
+        patterns, forms = self.tables["patterns"], self.tables["phrases"]["forms"]
+
+        def changes():
+            for at, some in [(("patterns", c, "places"), p["places"]) for c, p in enumerate(patterns)] \
+                    + [(("phrases", "places"), self.tables["phrases"]["places"])]:
+                for i, (kind, who) in enumerate(some):
+                    if kind:
+                        yield (*at, i, 0), "noun"
+                        yield (*at, i, 0), "adjective"
+                        yield (*at, i, 1), "x"
+                        yield (*at, i, 1), "e1"
+                        yield (*at, i, 1), "e2"
+            for at, f in [(("patterns", c), p) for c, p in enumerate(patterns)] \
+                    + [(("phrases", "forms", c), f) for c, f in enumerate(forms)]:
+                yield (*at, "slots"), f["slots"] + 1
+                for i in range(len(f["events"])):
+                    for mode in ("asserted", "described", "intended"):
+                        yield (*at, "events", i), mode
+                for i in range(len(f["roles"])):
+                    for who in ("x", "s1", "s2"):
+                        yield (*at, "roles", i, 2), who
+                    yield (*at, "roles", i, 1), "agent"
+                if f["purposes"]:
+                    yield (*at, "purposes"), []
+                if f["describes"]:
+                    yield (*at, "describes"), None
+
+        tried = 0
+        for path, value in changes():
+            changed = json.loads(json.dumps(self.tables))
+            at = changed
+            for step in path[:-1]:
+                at = at[step]
+            if at[path[-1]] == value:
+                continue
+            at[path[-1]] = value
+            tried += 1
+            try:
+                reader = NestedFactReader(self.levels, changed)
+                same = reader.terms(reader(reading, sentence)) == want
+            except (ValueError, IndexError, RuntimeError):
+                same = False
+            self.assertFalse(same, f"{path} = {value} goes unnoticed")
+        self.assertGreater(tried, 150)
 
 
 def c_kernel(chart):

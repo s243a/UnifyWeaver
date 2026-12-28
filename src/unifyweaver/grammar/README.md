@@ -136,7 +136,7 @@ print(G.show(texts, answers)[0])                             # result(complete, 
 |---|---|
 | Splitting text and looking up words | `encode`, SWI-Prolog on the host, or `grammar_text.TextEncoder`, PyTorch on any device |
 | Status, position, both counts, whether a refused construction fits, and parse number K | The kernel |
-| Entities, events and roles of each parse, as columns of numbers | `grammar_facts.FactReader`, PyTorch on any device |
+| Entities, events and roles of each parse, as columns of numbers | `grammar_facts.FactReader`, or [`NestedFactReader`](#who-did-what-in-nested-sentences), PyTorch on any device |
 | Building the Prolog tree and its facts from the numbers, `decode` | SWI-Prolog on the host, for the few sentences where someone wants to see one |
 
 **A row** is `K, length, word 1 .. word 16`. **An answer** is `status, position, trees, derivations, refused`, then `pattern, tag 1 .. tag 16` for parse K. A tag is `4096 × place + row of the word table`, so it says which adjective, noun or verb of the tree a word fills and with which dictionary form.
@@ -392,6 +392,28 @@ reader.go_on(reading)                                        # the rest, from wh
 
 **What the tests compare:** every parse of about 2,500 sentences, and of 2,500 more with odder words, with the one-launch kernel, number for number, and with SWI. Also every limit from 1 to 6 passes: which words are missing, that all others are right, and that going on ends at the same numbers, also with the closed phrases in another order.
 
-`FactReader` refuses a nested grammar for now, because its tables have a row for each place in a tree. `decode` and `show` give the facts, on the host.
+### Who did what in nested sentences
+
+`NestedFactReader` turns a finished reading into the same columns as `FactReader`, one row per parse, and builds no tree.
+
+```python
+from wam_circuit_py.grammar_facts import NestedFactReader
+reader = NestedFactReader(LevelReader(device="cuda:0"))
+first, facts = reader.every_parse(rows)                      # rows with K = 0
+chased = facts.event == reader.lemma("chase")
+asserted = facts.event_mode == reader.modes.index("asserted")
+facts.sentence[(chased & asserted).any(1)]                   # not "The cat that chased the dog went to the store."
+```
+
+- **Look at `event_mode` before you count an event.** What a relative clause says is `described`, not `asserted`. One more column, `describes`, says which entity it tells apart.
+- **The tables describe one level.** A nested tree has no end of places, so there can't be a table of all of them. For the sentence and for each kind of phrase, the tables say what its own words are and how its events reach its own entity and the phrases right inside it. The looped reader already knows which phrase stands in which. All levels are then joined at once, not one after the other.
+- **No role is written by hand here either.** `grammar_facts.pl` reads the tables off `bounded_grammar.pl`'s answers for 3,343 made-up trees: every form of a phrase one level down, and every kind of clause inside every other, three deep. The same lookup must then give back every fact of all of them, or the grammar is refused. That it also holds deeper down follows from the rules being the same at each level, and is tested, not proved.
+- **An unfinished reading is refused.** A phrase that nobody has opened would look like a role that nobody fills.
+- **The width is fixed:** 6 entities and 5 events, the most that 16 words can hold. The reader works that out from the tables.
+- **Each phrase has to be about one entity.** A grammar where some other kind of phrase holds itself, such as a list of adjectives without a limit, has no such tables and is refused.
+
+On one thread of a cloud CPU, the columns of 20,140 parses take about 0.1 s once the reading is there, and the reading takes 0.2 s with the kernels compiled as C. `decode` needs about 0.6 ms for each parse, so about 11 s for as many. Nothing nested has run on a card.
+
+**What the tests compare:** every fact of about 4,100 parses of nested sentences, 900 of plain ones and 700 with odder words, for each K, with the facts that `bounded_grammar.pl` writes for that tree. Any one of 165 changes to the tables is noticed.
 
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.
