@@ -585,20 +585,39 @@ function neck_cut(state) {
 // pushed a save) and jump to CP. Used by Proceed and by Execute of a
 // builtin (the compiler emits Deallocate+Execute for a last-goal builtin
 // with no user label; that must return, not halt the machine).
+function current_lowered_alt(state) {
+  const stack = state.lowered_alt_stack;
+  if (!stack || stack.length === 0) return null;
+  return stack[stack.length - 1];
+}
+
+// Owning T5/T6 alt return. A retry snapshot can restore cp = META_CP
+// from an outer call/1; that continuation belongs to the caller, not
+// to this alt run. Nested call/1 inside the alt uses a fresh drive_id
+// and must still reach continue_metacall.
+function lowered_alt_owns_return(state) {
+  const alt = current_lowered_alt(state);
+  if (!alt) return false;
+  if (state.cp === META_CP) {
+    const drive = state.meta ? state.meta.drive_id : undefined;
+    return drive === alt.outerDrive;
+  }
+  return state.cp === 0 || state.cp === alt.savedCp;
+}
+
 function proceed_to_cp(state) {
   pop_call_frame(state);
+  // Halt the owning alt before the outer META_CP handler. Otherwise a
+  // retry that restored cp = -2 lets the inner run consume the meta
+  // continuation and invoke_lowered_execute proceeds a second time.
+  if (lowered_alt_owns_return(state)) {
+    state.halt = true;
+    return;
+  }
   if (state.cp === META_CP) {
     if (continue_metacall(state.program, state) !== true) {
       state.meta_failed = true;
     }
-    return;
-  }
-  // T5/T6 alt run: RetryMeElse restores the choice-point snapshot, which
-  // puts the Call return PC back into state.cp. Halt here instead of
-  // resuming the caller inside the nested run.
-  if (state.lowered_alt_return === true &&
-      (state.cp === 0 || state.cp === state.lowered_alt_cp)) {
-    state.halt = true;
     return;
   }
   if (state.cp === 0) state.halt = true;
@@ -5393,35 +5412,57 @@ Runtime.run = function (program, state) {
 // leftover retry snapshots that captured cp=0, and restore the call
 // frame the alt Proceed popped so the Caller's matching pop stays
 // balanced (a cut after `p(N, x)` otherwise lost N).
+//
+// The emitter has already pushed the owner CP and backtracked into the
+// alt label, leaving that CP on the stack. The isolation floor is the
+// caller depth below the owner, not cps.length: RetryMeElse reuses the
+// owner CP, so a floor that includes it makes clause-2 failure return
+// false before TrustMe can try clause 3. An outer barrier is retained.
 Runtime.run_lowered_alt = function (program, state) {
   const savedCp = state.cp;
   const prevBarrier = state.cp_barrier;
-  const floor = state.cps.length;
+  const ownerDepth = state.cps.length;
+  const callerFloor = ownerDepth > 0 ? ownerDepth - 1 : 0;
+  let floor = callerFloor;
+  if (typeof prevBarrier === "number" && prevBarrier > floor) {
+    floor = prevBarrier;
+  }
   const savedYSave = (state.y_save || []).slice();
   const savedCutStack = (state.cut_stack || []).slice();
   const savedCutBarrier = state.cut_barrier;
+  const frame = {
+    savedCp: savedCp,
+    outerDrive: state.meta ? state.meta.drive_id : undefined
+  };
+  if (!state.lowered_alt_stack) state.lowered_alt_stack = [];
+  state.lowered_alt_stack.push(frame);
   state.cp = 0;
   state.cp_barrier = floor;
   state.indexed_entry = false;
-  state.lowered_alt_return = true;
-  state.lowered_alt_cp = savedCp;
   state.halt = false;
   state.program = program;
-  const ok = Runtime.run(program, state) === true;
-  state.halt = false;
-  delete state.lowered_alt_return;
-  delete state.lowered_alt_cp;
-  for (let i = floor; i < state.cps.length; i++) {
-    const cp = state.cps[i];
-    if (cp && cp.cp === 0) cp.cp = savedCp;
+  let ok = false;
+  try {
+    ok = Runtime.run(program, state) === true;
+  } finally {
+    state.halt = false;
+    state.lowered_alt_stack.pop();
+    if (state.lowered_alt_stack.length === 0) delete state.lowered_alt_stack;
+    // Patch the owner CP and any choice points the owner saved. The
+    // owner snapshot was taken before this run forced cp=0, but a
+    // nested snapshot during the alt can still capture cp=0.
+    for (let i = callerFloor; i < state.cps.length; i++) {
+      const cp = state.cps[i];
+      if (cp && cp.cp === 0) cp.cp = savedCp;
+    }
+    state.y_save = savedYSave;
+    state.cut_stack = savedCutStack;
+    if (savedCutBarrier === undefined) delete state.cut_barrier;
+    else state.cut_barrier = savedCutBarrier;
+    if (prevBarrier === undefined) delete state.cp_barrier;
+    else state.cp_barrier = prevBarrier;
+    state.cp = savedCp;
   }
-  state.y_save = savedYSave;
-  state.cut_stack = savedCutStack;
-  if (savedCutBarrier === undefined) delete state.cut_barrier;
-  else state.cut_barrier = savedCutBarrier;
-  if (prevBarrier === undefined) delete state.cp_barrier;
-  else state.cp_barrier = prevBarrier;
-  state.cp = savedCp;
   return ok;
 };
 
