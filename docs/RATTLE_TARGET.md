@@ -348,11 +348,14 @@ takes it to ℤ, the type of an `i64` in a contract (`ℤ` is `pos ℕ | negsuc 
 RattleIntegers.Integer). The Prolog has no value for a negative `n`; the `requires`
 keeps one out, and the `negsuc` clause gives `pos 0` only because a definition must
 cover every ℤ. Both names are fixed, after the function they define, which depends
-on the shape alone, as the steps' prefix-fits names do (rule 8). Like the folds'
-contracts, this one is not proved (it needs a Rattle build): a build would have to
-show that no `acc *= i` panics under the `requires` (`i64` `*` panics only if
-`¬ Fits 64 (acc *ℤ i)`, `core/src/ops/mul.rt`), and that the loop's `acc` after the
-range `1..=n` is `FactorialSpec n`, by induction on `n` through `FactorialNat`.
+on the shape alone, as the steps' prefix-fits names do (rule 8).
+
+The [factorial iterator archive](../tests/fixtures/rattle/factorial_iterator/README.md)
+records a Rattle library proof for the exact generated `#[partial]` body at
+`6ee4151ec`, with additional lemmas and proof files. It checks multiplication
+safety and the result on return for `0 ≤ n ≤ 20`. A separate `#[total]` copy
+also checked termination. The target does not generate those proofs, and
+the regular tests below do not rerun the Rattle theorem checker.
 
 The counter-example search learnt, for this form: `for i in E..=E` and `for _ in
 E..=E` over an inclusive `i64` range (lazily, empty when the start is past the end),
