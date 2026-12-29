@@ -3,7 +3,7 @@
 %
 % Witness-group continuation for JavaScript WAM bagof/3 and setof/3.
 % A caller that rejects the first group must resume the next group.
-% Checks use ==/2, \==/2 and unification, not printed variable names.
+% Checks use ==/2, \==/2, var/1 and unification, not printed variable names.
 %
 %   swipl -q -g run_tests -t halt tests/test_wam_javascript_witness_group_next.pl
 
@@ -24,65 +24,87 @@
               [compile_predicate_to_wam_text/3]).
 :- ensure_loaded('wam_conformance_fixtures.pl').
 
+:- dynamic modes_ready/0.
 :- dynamic user:wgc_link/2.
+:- dynamic user:wgc_mark/2.
 :- dynamic user:wgc_row/3.
 :- dynamic user:wgc_src/3.
 :- dynamic user:wgc_pair/3.
 :- dynamic user:wgc_free/2.
 :- dynamic user:wgc_extra/3.
-:- dynamic user:wgc_tag/2.
-:- dynamic user:wgc_n/2.
 :- dynamic user:wgc_p/1.
 :- dynamic user:wgc_q/2.
+:- dynamic user:wgc_n/2.
+:- dynamic user:wgc_tag/1.
 :- dynamic user:wgc_bag/2.
 :- dynamic user:wgc_set/2.
-:- dynamic user:wgc_share/3.
-:- dynamic user:wgc_locals/2.
+:- dynamic user:wgc_pair_bag/2.
+:- dynamic user:wgc_pair_set/2.
+:- dynamic user:wgc_locals_bag/2.
+:- dynamic user:wgc_locals_set/2.
 :- dynamic user:wgc_hat/2.
-:- dynamic user:wgc_after/3.
-:- dynamic user:wgc_nest/2.
+:- dynamic user:wgc_after_bag/3.
+:- dynamic user:wgc_after_set/3.
+:- dynamic user:wgc_nest_bag/2.
+:- dynamic user:wgc_nest_set/2.
+:- dynamic user:wgc_nestw_bag/2.
+:- dynamic user:wgc_nestw_set/2.
 :- dynamic user:wgc_print_bag/0.
 :- dynamic user:wgc_print_set/0.
-:- dynamic user:wgc_print_after/0.
-:- dynamic user:wgc_print_share/0.
-:- dynamic user:wgc_print_locals/0.
+:- dynamic user:wgc_print_after_bag/0.
+:- dynamic user:wgc_print_after_set/0.
 :- dynamic user:wgc_print_findall_bag/0.
-:- dynamic user:wgc_orig_bag/0.
-:- dynamic user:wgc_orig_bag_next/0.
-:- dynamic user:wgc_orig_set/0.
-:- dynamic user:wgc_orig_set_next/0.
-:- dynamic user:wgc_orig_find_next/0.
-:- dynamic user:wgc_orig_setr_next/0.
-:- dynamic user:wgc_orig_count_next/0.
-:- dynamic user:wgc_orig_own_next/0.
-:- dynamic user:wgc_orig_nested_next/0.
-:- dynamic user:wgc_reject_bag/0.
-:- dynamic user:wgc_reject_set/0.
+:- dynamic user:wgc_print_findall_set/0.
+:- dynamic user:wgc_print_nest_bag/0.
+:- dynamic user:wgc_print_nest_set/0.
+:- dynamic user:wgc_print_nestw_bag/0.
+:- dynamic user:wgc_print_nestw_set/0.
+:- dynamic user:wgc_k2_bag/0.
+:- dynamic user:wgc_k3_bag/0.
+:- dynamic user:wgc_k2_set/0.
+:- dynamic user:wgc_k3_set/0.
+:- dynamic user:wgc_after_bag_k2/0.
+:- dynamic user:wgc_after_set_k2/0.
+:- dynamic user:wgc_share_bag/0.
+:- dynamic user:wgc_share_set/0.
+:- dynamic user:wgc_locals_bag_k2/0.
+:- dynamic user:wgc_locals_set_k2/0.
+:- dynamic user:wgc_roll_bag/0.
+:- dynamic user:wgc_roll_set/0.
+:- dynamic user:wgc_force_bag/0.
+:- dynamic user:wgc_force_set/0.
 :- dynamic user:wgc_exhaust_bag/0.
 :- dynamic user:wgc_exhaust_set/0.
-:- dynamic user:wgc_direct_bag/0.
-:- dynamic user:wgc_direct_set/0.
-:- dynamic user:wgc_after_ok/0.
-:- dynamic user:wgc_nest_next/0.
 :- dynamic user:wgc_hat_ok/0.
-:- dynamic user:wgc_share_later/0.
-:- dynamic user:wgc_locals_later/0.
-:- dynamic user:wgc_roll_bag/0.
-:- dynamic user:wgc_force_bag/0.
 :- dynamic user:wgc_dup_bag/0.
 :- dynamic user:wgc_dup_set/0.
-:- dynamic user:wgc_once_first/0.
-:- dynamic user:wgc_call_link/0.
-:- dynamic user:wgc_profile_goal/0.
+:- dynamic user:wgc_once_bag/0.
+:- dynamic user:wgc_once_set/0.
+:- dynamic user:wgc_forall_bag/0.
+:- dynamic user:wgc_forall_set/0.
+:- dynamic user:wgc_forall_only_k1_bag/0.
+:- dynamic user:wgc_forall_only_k1_set/0.
+:- dynamic user:wgc_reject_all_bag/0.
+:- dynamic user:wgc_reject_all_set/0.
+:- dynamic user:wgc_nested_set/2.
+:- dynamic user:wgc_print_nested_set/0.
+:- dynamic user:wgc_findall_bag/0.
+:- dynamic user:wgc_findall_set/0.
+:- dynamic user:wgc_agg_bag/0.
+:- dynamic user:wgc_agg_set/0.
+:- dynamic user:wgc_nest_bag_groups/0.
+:- dynamic user:wgc_nest_set_groups/0.
+:- dynamic user:wgc_once_link/0.
 
-% Distinct-key rows. bagof keeps the duplicate a/1 and e/5 rows; setof
-% drops them. Three groups, contents unique to each witness.
+% k2 is stored out of order so setof sorting is visible. bagof keeps
+% encounter order and the duplicate a/1 and e/5 rows. setof drops them.
 user:wgc_link(X, X).
+user:wgc_mark(K, K).
 user:wgc_row(k1, a, 1).
 user:wgc_row(k1, a, 1).
 user:wgc_row(k1, b, 2).
-user:wgc_row(k2, c, 3).
 user:wgc_row(k2, d, 4).
+user:wgc_row(k2, c, 3).
 user:wgc_row(k3, e, 5).
 user:wgc_row(k3, e, 5).
 user:wgc_row(k3, f, 6).
@@ -95,19 +117,16 @@ user:wgc_pair(k3, Z, Z).
 user:wgc_free(k1, _).
 user:wgc_free(k1, _).
 user:wgc_free(k2, _).
+user:wgc_free(k2, _).
 user:wgc_free(k3, _).
-% Extra is free in the goal and must not become a witness.
 user:wgc_extra(k1, a, extra_a).
 user:wgc_extra(k1, a, extra_a2).
 user:wgc_extra(k1, b, extra_b).
-user:wgc_extra(k2, c, extra_c).
 user:wgc_extra(k2, d, extra_d).
+user:wgc_extra(k2, c, extra_c).
 user:wgc_extra(k3, e, extra_e).
 user:wgc_extra(k3, e, extra_e2).
 user:wgc_extra(k3, f, extra_f).
-user:wgc_tag(k1, t1).
-user:wgc_tag(k2, t2).
-user:wgc_tag(k3, t3).
 user:wgc_p(a).
 user:wgc_p(b).
 user:wgc_p(c).
@@ -124,18 +143,34 @@ user:wgc_bag(K, L) :-
     bagof(row(X, N), user:wgc_src(K, X, N), L).
 user:wgc_set(K, L) :-
     setof(row(X, N), user:wgc_src(K, X, N), L).
-user:wgc_share(K, A, B) :-
-    bagof(A-B, user:wgc_pair(K, A, B), L),
-    L = [A-B].
-user:wgc_locals(K, L) :-
+user:wgc_pair_bag(K, L) :-
+    bagof(A-B, user:wgc_pair(K, A, B), L).
+user:wgc_pair_set(K, L) :-
+    setof(A-B, user:wgc_pair(K, A, B), L).
+user:wgc_locals_bag(K, L) :-
     bagof(X, user:wgc_free(K, X), L).
+user:wgc_locals_set(K, L) :-
+    setof(X, user:wgc_free(K, X), L).
 user:wgc_hat(K, L) :-
     bagof(X, Extra^(user:wgc_extra(K, X, Extra)), L).
-user:wgc_after(K, L, Tag) :-
+user:wgc_after_bag(K, L, Mark) :-
     user:wgc_bag(K, L),
-    user:wgc_tag(K, Tag).
-user:wgc_nest(K, L) :-
+    user:wgc_mark(K, Mark).
+user:wgc_after_set(K, L, Mark) :-
+    user:wgc_set(K, L),
+    user:wgc_mark(K, Mark).
+user:wgc_nest_bag(K, L) :-
     bagof(X, ( user:wgc_p(X), findall(Y, user:wgc_q(X, Y), K) ), L).
+user:wgc_nest_set(K, L) :-
+    setof(X, ( user:wgc_p(X), findall(Y, user:wgc_q(X, Y), K) ), L).
+user:wgc_tag(t1).
+user:wgc_tag(t2).
+user:wgc_nested_set(K, L) :-
+    setof(X, ( user:wgc_p(X), setof(Y, user:wgc_q(X, Y), K) ), L).
+user:wgc_nestw_bag(W, Groups) :-
+    bagof(K-L, K^( user:wgc_tag(W), bagof(row(X, N), user:wgc_src(K, X, N), L) ), Groups).
+user:wgc_nestw_set(W, Groups) :-
+    setof(K-L, K^( user:wgc_tag(W), setof(row(X, N), user:wgc_src(K, X, N), L) ), Groups).
 
 user:wgc_print_bag :-
     user:wgc_bag(K, L), write(bag(K, L)), nl, fail.
@@ -143,86 +178,171 @@ user:wgc_print_bag.
 user:wgc_print_set :-
     user:wgc_set(K, L), write(set(K, L)), nl, fail.
 user:wgc_print_set.
-user:wgc_print_after :-
-    user:wgc_after(K, L, Tag), write(after(K, Tag, L)), nl, fail.
-user:wgc_print_after.
-user:wgc_print_share :-
-    user:wgc_share(K, A, B), write(share(K, A, B)), nl, fail.
-user:wgc_print_share.
-user:wgc_print_locals :-
-    user:wgc_locals(K, L), write(locals(K, L)), nl, fail.
-user:wgc_print_locals.
+user:wgc_print_after_bag :-
+    user:wgc_after_bag(K, L, Mark), write(after_bag(K, Mark, L)), nl, fail.
+user:wgc_print_after_bag.
+user:wgc_print_after_set :-
+    user:wgc_after_set(K, L, Mark), write(after_set(K, Mark, L)), nl, fail.
+user:wgc_print_after_set.
 user:wgc_print_findall_bag :-
     findall(K-L, user:wgc_bag(K, L), Groups),
     write(Groups), nl.
+user:wgc_print_findall_set :-
+    findall(K-L, user:wgc_set(K, L), Groups),
+    write(Groups), nl.
+user:wgc_print_nest_bag :-
+    user:wgc_nest_bag(K, L), write(nest_bag(K, L)), nl, fail.
+user:wgc_print_nest_bag.
+user:wgc_print_nest_set :-
+    user:wgc_nest_set(K, L), write(nest_set(K, L)), nl, fail.
+user:wgc_print_nest_set.
+user:wgc_print_nestw_bag :-
+    user:wgc_nestw_bag(W, Groups), write(nestw_bag(W, Groups)), nl, fail.
+user:wgc_print_nestw_bag.
+user:wgc_print_nestw_set :-
+    user:wgc_nestw_set(W, Groups), write(nestw_set(W, Groups)), nl, fail.
+user:wgc_print_nestw_set.
+user:wgc_print_nested_set :-
+    user:wgc_nested_set(K, L), write(nested_set(K, L)), nl, fail.
+user:wgc_print_nested_set.
 
-user:wgc_orig_bag :- user:bgs_ok(bag).
-user:wgc_orig_bag_next :- user:bgs_ok(bag_next).
-user:wgc_orig_set :- user:bgs_ok(set).
-user:wgc_orig_set_next :- user:bgs_ok(set_next).
-user:wgc_orig_find_next :- user:bgr_ok(find_next).
-user:wgc_orig_setr_next :- user:bgr_ok(set_next).
-user:wgc_orig_count_next :- user:bgr_ok(count_next).
-user:wgc_orig_own_next :- user:bgr_ok(own_next).
-user:wgc_orig_nested_next :- user:bgr_ok(nested_next).
-
-user:wgc_reject_bag :-
+% Straight-line later-group callers. Base lowers these and keeps only k1.
+user:wgc_k2_bag :-
     user:wgc_bag(K, L),
-    (   K == k1
-    ->  fail
-    ;   K == k2,
-        L = [row(X1, N1), row(X2, N2)],
-        X1 == c, N1 =:= 3, X2 == d, N2 =:= 4
-    ).
-user:wgc_reject_set :-
-    user:wgc_set(K, L),
-    (   K == k1
-    ->  fail
-    ;   K == k2,
-        L = [row(X1, N1), row(X2, N2)],
-        X1 == c, N1 =:= 3, X2 == d, N2 =:= 4
-    ).
-user:wgc_exhaust_bag :-
-    findall(K, user:wgc_bag(K, _), Ks),
-    Ks = [k1, k2, k3],
-    \+ ( user:wgc_bag(K, _), K == k4 ).
-user:wgc_exhaust_set :-
-    findall(K, user:wgc_set(K, _), Ks),
-    Ks = [k1, k2, k3],
-    \+ ( user:wgc_set(K, _), K == k4 ).
-% Direct retry outside findall: reject k1, then reject k2, take k3.
-user:wgc_direct_bag :-
+    K == k2,
+    L = [row(D, N1), row(C, N2)],
+    D == d, N1 =:= 4, C == c, N2 =:= 3.
+user:wgc_k3_bag :-
     user:wgc_bag(K, L),
-    (   K == k1
-    ->  fail
-    ;   K == k2
-    ->  fail
-    ;   K == k3,
-        L = [row(e, 5), row(e, 5), row(f, 6)]
-    ).
-user:wgc_direct_set :-
-    user:wgc_set(K, L),
-    (   K == k1
-    ->  fail
-    ;   K == k2
-    ->  fail
-    ;   K == k3,
-        L = [row(e, 5), row(f, 6)]
-    ).
-user:wgc_after_ok :-
-    user:wgc_after(K, L, Tag),
     K == k3,
-    Tag == t3,
+    L = [row(E1, N1), row(E2, N2), row(F, N3)],
+    E1 == e, N1 =:= 5, E2 == e, N2 =:= 5, F == f, N3 =:= 6.
+user:wgc_k2_set :-
+    user:wgc_set(K, L),
+    K == k2,
+    L = [row(C, N1), row(D, N2)],
+    C == c, N1 =:= 3, D == d, N2 =:= 4.
+user:wgc_k3_set :-
+    user:wgc_set(K, L),
+    K == k3,
+    L = [row(E, N1), row(F, N2)],
+    E == e, N1 =:= 5, F == f, N2 =:= 6.
+user:wgc_after_bag_k2 :-
+    user:wgc_after_bag(K, L, Mark),
+    K == k2,
+    Mark == k2,
+    L = [row(d, 4), row(c, 3)].
+user:wgc_after_set_k2 :-
+    user:wgc_after_set(K, L, Mark),
+    K == k2,
+    Mark == k2,
+    L = [row(c, 3), row(d, 4)].
+user:wgc_share_bag :-
+    user:wgc_pair_bag(K, L),
+    K == k2,
+    L = [X-Y],
+    var(X), var(Y),
+    X == Y,
+    X \== K,
+    X = shared,
+    Y == shared.
+user:wgc_share_set :-
+    user:wgc_pair_set(K, L),
+    K == k2,
+    L = [X-Y],
+    var(X), var(Y),
+    X == Y,
+    X \== K,
+    X = shared,
+    Y == shared.
+user:wgc_locals_bag_k2 :-
+    user:wgc_locals_bag(K, L),
+    K == k2,
+    L = [X, Y],
+    var(X), var(Y),
+    X \== Y,
+    X = left,
+    Y \== left.
+user:wgc_locals_set_k2 :-
+    user:wgc_locals_set(K, L),
+    K == k2,
+    L = [X, Y],
+    var(X), var(Y),
+    X \== Y,
+    X = left,
+    Y \== left.
+% Bind Mark in the rejected first group, then require the next group of
+% the same generator and check Mark was undone.
+user:wgc_roll_bag :-
+    var(Mark),
+    user:wgc_bag(K, L),
+    (   K == k1
+    ->  Mark = leaked,
+        fail
+    ;   K == k2,
+        var(Mark),
+        L = [row(D, N1), row(C, N2)],
+        D == d, N1 =:= 4, C == c, N2 =:= 3
+    ).
+user:wgc_roll_set :-
+    var(Mark),
+    user:wgc_set(K, L),
+    (   K == k1
+    ->  Mark = leaked,
+        fail
+    ;   K == k2,
+        var(Mark),
+        L = [row(C, N1), row(D, N2)],
+        C == c, N1 =:= 3, D == d, N2 =:= 4
+    ).
+user:wgc_force_bag :-
+    var(K), var(L),
+    \+ ( user:wgc_bag(K, L),
+         K == k1,
+         L = [row(a, 1), row(a, 1), row(b, 2)],
+         fail
+       ),
+    var(K), var(L),
+    user:wgc_bag(K, L),
+    K == k1,
+    L = [row(A1, N1), row(A2, N2), row(B, N3)],
+    A1 == a, N1 =:= 1, A2 == a, N2 =:= 1, B == b, N3 =:= 2.
+user:wgc_force_set :-
+    var(K), var(L),
+    \+ ( user:wgc_set(K, L),
+         K == k1,
+         L = [row(a, 1), row(b, 2)],
+         fail
+       ),
+    var(K), var(L),
+    user:wgc_set(K, L),
+    K == k1,
+    L = [row(A, N1), row(B, N2)],
+    A == a, N1 =:= 1, B == b, N2 =:= 2.
+% Direct caller that rejects every produced group. SWI fails after the
+% third group. A first-solution caller also fails, so the profile of
+% this query must show wgc_bag/2 or wgc_set/2 called for each group.
+user:wgc_reject_all_bag :-
+    user:wgc_bag(K, _),
+    K == none.
+user:wgc_reject_all_set :-
+    user:wgc_set(K, _),
+    K == none.
+user:wgc_exhaust_bag :-
+    \+ user:wgc_reject_all_bag,
+    user:wgc_bag(K, L),
+    K == k3,
     L = [row(e, 5), row(e, 5), row(f, 6)].
-user:wgc_nest_next :-
-    user:wgc_nest(K, L),
-    K = [V], V =:= 2,
-    L = [A, B], A == a, B == c.
+user:wgc_exhaust_set :-
+    \+ user:wgc_reject_all_set,
+    user:wgc_set(K, L),
+    K == k3,
+    L = [row(e, 5), row(f, 6)].
 user:wgc_hat_ok :-
     findall(K-L, user:wgc_hat(K, L), Groups),
     Groups = [k1-L1, k2-L2, k3-L3],
     L1 = [a, a, b],
-    L2 = [c, d],
+    L2 = [d, c],
     L3 = [e, e, f].
 user:wgc_dup_bag :-
     user:wgc_bag(K, L),
@@ -234,58 +354,63 @@ user:wgc_dup_set :-
     K == k1,
     L = [row(A, N1), row(B, N2)],
     A == a, N1 =:= 1, B == b, N2 =:= 2.
-user:wgc_share_later :-
-    user:wgc_share(K, A, B),
-    (   K == k1
-    ->  fail
-    ;   K == k2,
-        A == B,
-        A \== k2,
-        A = shared,
-        B == shared
-    ).
-user:wgc_locals_later :-
-    user:wgc_locals(K, L),
-    (   K == k1
-    ->  L = [X, Y],
-        X \== Y,
-        X = left,
-        Y \== left,
-        fail
-    ;   K == k2,
-        L = [Z],
-        var(Z),
-        Z \== left
-    ).
-user:wgc_roll_bag :-
-    Mark = start,
-    user:wgc_bag(K, L),
-    (   K == k1
-    ->  Mark = leaked,
-        L = [_|_],
-        fail
-    ;   K == k2,
-        Mark == start,
-        L = [row(c, 3), row(d, 4)]
-    ).
-user:wgc_force_bag :-
-    (   user:wgc_bag(K, L),
-        K == k1,
-        L = [row(a, 1)|_],
-        fail
-    ;   true
-    ),
-    user:wgc_bag(K2, L2),
-    K2 == k1,
-    L2 = [row(a, 1), row(a, 1), row(b, 2)].
-user:wgc_once_first :-
-    once(( user:wgc_bag(K, L), K == k1, L = [row(a, 1)|_] )).
-user:wgc_call_link :-
-    user:wgc_link(ok, X),
-    X == ok.
-user:wgc_profile_goal :-
-    user:wgc_reject_bag,
-    user:wgc_call_link.
+user:wgc_once_bag :-
+    once(( user:wgc_bag(K, L),
+           K == k3,
+           L = [row(e, 5), row(e, 5), row(f, 6)]
+         )).
+user:wgc_once_set :-
+    once(( user:wgc_set(K, L),
+           K == k3,
+           L = [row(e, 5), row(f, 6)]
+         )).
+user:wgc_forall_bag :-
+    \+ user:wgc_forall_only_k1_bag.
+user:wgc_forall_only_k1_bag :-
+    forall(user:wgc_bag(K, _), K == k1).
+user:wgc_forall_set :-
+    \+ user:wgc_forall_only_k1_set.
+user:wgc_forall_only_k1_set :-
+    forall(user:wgc_set(K, _), K == k1).
+user:wgc_findall_bag :-
+    findall(K-L, user:wgc_bag(K, L), Groups),
+    Groups = [k1-[row(a, 1), row(a, 1), row(b, 2)],
+              k2-[row(d, 4), row(c, 3)],
+              k3-[row(e, 5), row(e, 5), row(f, 6)]].
+user:wgc_findall_set :-
+    findall(K-L, user:wgc_set(K, L), Groups),
+    Groups = [k1-[row(a, 1), row(b, 2)],
+              k2-[row(c, 3), row(d, 4)],
+              k3-[row(e, 5), row(f, 6)]].
+user:wgc_agg_bag :-
+    aggregate_all(count, user:wgc_bag(_, _), N),
+    N =:= 3.
+user:wgc_agg_set :-
+    aggregate_all(count, user:wgc_set(_, _), N),
+    N =:= 3.
+user:wgc_nest_bag_groups :-
+    findall(K-L, user:wgc_nest_bag(K, L), Groups),
+    Groups = [[1]-[b], [2]-[a, c]].
+user:wgc_nest_set_groups :-
+    findall(K-L, user:wgc_nest_set(K, L), Groups),
+    Groups = [[1]-[b], [2]-[a, c]].
+user:wgc_nested_set_groups :-
+    findall(K-L, user:wgc_nested_set(K, L), Groups),
+    Groups = [[1]-[b], [2]-[a, c]].
+user:wgc_nestw_bag_groups :-
+    findall(W-Groups, user:wgc_nestw_bag(W, Groups), Outer),
+    Outer = [t1-BagGroups, t2-BagGroups],
+    BagGroups = [k1-[row(a, 1), row(a, 1), row(b, 2)],
+                 k2-[row(d, 4), row(c, 3)],
+                 k3-[row(e, 5), row(e, 5), row(f, 6)]].
+user:wgc_nestw_set_groups :-
+    findall(W-Groups, user:wgc_nestw_set(W, Groups), Outer),
+    Outer = [t1-SetGroups, t2-SetGroups],
+    SetGroups = [k1-[row(a, 1), row(b, 2)],
+                 k2-[row(c, 3), row(d, 4)],
+                 k3-[row(e, 5), row(f, 6)]].
+user:wgc_once_link :-
+    once(( user:wgc_link(ok, X), X == ok )).
 
 witness_group_preds([
     user:bgs_w/2, user:bgs_q/2, user:bgs_bag/3, user:bgs_set/3,
@@ -293,32 +418,50 @@ witness_group_preds([
     user:bgr_p/1, user:bgr_q/2, user:bgr_n/2, user:bgr_find/2, user:bgr_set/2,
     user:bgr_count/2, user:bgr_own/1, user:bgr_nested/2, user:bgr_hat/1,
     user:bgr_ok/1,
-    user:wgc_link/2, user:wgc_row/3, user:wgc_src/3, user:wgc_pair/3,
-    user:wgc_free/2, user:wgc_extra/3, user:wgc_tag/2, user:wgc_n/2,
-    user:wgc_p/1, user:wgc_q/2, user:wgc_bag/2, user:wgc_set/2,
-    user:wgc_share/3, user:wgc_locals/2, user:wgc_hat/2, user:wgc_after/3,
-    user:wgc_nest/2, user:wgc_print_bag/0, user:wgc_print_set/0,
-    user:wgc_print_after/0, user:wgc_print_share/0, user:wgc_print_locals/0,
-    user:wgc_print_findall_bag/0,
-    user:wgc_orig_bag/0, user:wgc_orig_bag_next/0, user:wgc_orig_set/0,
-    user:wgc_orig_set_next/0, user:wgc_orig_find_next/0,
-    user:wgc_orig_setr_next/0, user:wgc_orig_count_next/0,
-    user:wgc_orig_own_next/0, user:wgc_orig_nested_next/0,
-    user:wgc_reject_bag/0, user:wgc_reject_set/0, user:wgc_exhaust_bag/0,
-    user:wgc_exhaust_set/0, user:wgc_direct_bag/0, user:wgc_direct_set/0,
-    user:wgc_after_ok/0, user:wgc_nest_next/0, user:wgc_hat_ok/0,
-    user:wgc_share_later/0, user:wgc_locals_later/0, user:wgc_roll_bag/0,
-    user:wgc_force_bag/0, user:wgc_dup_bag/0, user:wgc_dup_set/0,
-    user:wgc_once_first/0, user:wgc_call_link/0, user:wgc_profile_goal/0
+    user:wgc_link/2, user:wgc_mark/2, user:wgc_row/3, user:wgc_src/3,
+    user:wgc_pair/3, user:wgc_free/2, user:wgc_extra/3, user:wgc_p/1,
+    user:wgc_q/2, user:wgc_n/2, user:wgc_bag/2, user:wgc_set/2,
+    user:wgc_pair_bag/2, user:wgc_pair_set/2, user:wgc_locals_bag/2,
+    user:wgc_locals_set/2, user:wgc_hat/2, user:wgc_after_bag/3,
+    user:wgc_after_set/3,     user:wgc_nest_bag/2, user:wgc_nest_set/2, user:wgc_nested_set/2,
+    user:wgc_tag/1, user:wgc_nestw_bag/2, user:wgc_nestw_set/2,
+    user:wgc_print_bag/0, user:wgc_print_set/0, user:wgc_print_after_bag/0,
+    user:wgc_print_after_set/0, user:wgc_print_findall_bag/0,
+    user:wgc_print_findall_set/0, user:wgc_print_nest_bag/0,
+    user:wgc_print_nest_set/0,     user:wgc_print_nestw_bag/0,
+    user:wgc_print_nestw_set/0, user:wgc_print_nested_set/0,
+    user:wgc_k2_bag/0, user:wgc_k3_bag/0, user:wgc_k2_set/0, user:wgc_k3_set/0,
+    user:wgc_after_bag_k2/0, user:wgc_after_set_k2/0, user:wgc_share_bag/0,
+    user:wgc_share_set/0, user:wgc_locals_bag_k2/0, user:wgc_locals_set_k2/0,
+    user:wgc_roll_bag/0, user:wgc_roll_set/0, user:wgc_force_bag/0,
+    user:wgc_force_set/0, user:wgc_exhaust_bag/0, user:wgc_exhaust_set/0,
+    user:wgc_reject_all_bag/0, user:wgc_reject_all_set/0,
+    user:wgc_hat_ok/0, user:wgc_dup_bag/0, user:wgc_dup_set/0,
+    user:wgc_once_bag/0, user:wgc_once_set/0, user:wgc_forall_bag/0,
+    user:wgc_forall_set/0, user:wgc_forall_only_k1_bag/0,
+    user:wgc_forall_only_k1_set/0, user:wgc_findall_bag/0,
+    user:wgc_findall_set/0, user:wgc_agg_bag/0, user:wgc_agg_set/0,
+    user:wgc_nest_bag_groups/0, user:wgc_nest_set_groups/0,
+    user:wgc_nested_set_groups/0, user:wgc_nestw_bag_groups/0,
+    user:wgc_nestw_set_groups/0, user:wgc_once_link/0
 ]).
 
 sel_callee_preds([
-    wgc_link/2, wgc_row/3, wgc_src/3, wgc_pair/3, wgc_free/2, wgc_extra/3,
-    wgc_tag/2, wgc_p/1, wgc_q/2, wgc_n/2, bgs_w/2, bgs_q/2, bgr_p/1,
+    wgc_link/2, wgc_mark/2, wgc_row/3, wgc_src/3, wgc_pair/3, wgc_free/2,
+    wgc_extra/3, wgc_p/1, wgc_q/2, wgc_n/2, wgc_tag/1, bgs_w/2, bgs_q/2, bgr_p/1,
     bgr_q/2, bgr_n/2
 ]).
 sel_caller_preds([
-    wgc_once_first/0, wgc_call_link/0, wgc_profile_goal/0
+    bgs_ok/1, bgr_ok/1,
+    wgc_k2_bag/0, wgc_k3_bag/0, wgc_k2_set/0, wgc_k3_set/0,
+    wgc_after_bag_k2/0, wgc_after_set_k2/0, wgc_share_bag/0, wgc_share_set/0,
+    wgc_locals_bag_k2/0, wgc_locals_set_k2/0, wgc_roll_bag/0, wgc_roll_set/0,
+    wgc_force_bag/0, wgc_force_set/0,     wgc_exhaust_bag/0, wgc_exhaust_set/0,
+    wgc_reject_all_bag/0, wgc_reject_all_set/0,
+    wgc_once_bag/0, wgc_once_set/0, wgc_forall_bag/0, wgc_forall_set/0,
+    wgc_forall_only_k1_bag/0, wgc_forall_only_k1_set/0,
+    wgc_findall_bag/0, wgc_findall_set/0, wgc_agg_bag/0, wgc_agg_set/0,
+    wgc_once_link/0
 ]).
 
 emit_modes([
@@ -340,26 +483,34 @@ mode_dir(mixed(Callers), 'output/js_wam_witness_group_sel_caller') :-
     sel_caller_preds(Callers).
 
 printers([
-    wgc_print_bag, wgc_print_set, wgc_print_after, wgc_print_share,
-    wgc_print_locals, wgc_print_findall_bag
+    wgc_print_bag, wgc_print_set, wgc_print_after_bag, wgc_print_after_set,
+    wgc_print_findall_bag, wgc_print_findall_set,     wgc_print_nest_bag,
+    wgc_print_nest_set, wgc_print_nested_set, wgc_print_nestw_bag,
+    wgc_print_nestw_set
 ]).
 
 bool_queries([
-    wgc_orig_bag, wgc_orig_bag_next, wgc_orig_set, wgc_orig_set_next,
-    wgc_orig_find_next, wgc_orig_setr_next, wgc_orig_count_next,
-    wgc_orig_own_next, wgc_orig_nested_next,
-    wgc_reject_bag, wgc_reject_set, wgc_exhaust_bag, wgc_exhaust_set,
-    wgc_direct_bag, wgc_direct_set, wgc_after_ok, wgc_nest_next,
-    wgc_hat_ok, wgc_share_later, wgc_locals_later, wgc_roll_bag,
-    wgc_force_bag, wgc_dup_bag, wgc_dup_set, wgc_once_first, wgc_call_link
+    wgc_k2_bag, wgc_k3_bag, wgc_k2_set, wgc_k3_set,
+    wgc_after_bag_k2, wgc_after_set_k2, wgc_share_bag, wgc_share_set,
+    wgc_locals_bag_k2, wgc_locals_set_k2, wgc_roll_bag, wgc_roll_set,
+    wgc_force_bag, wgc_force_set, wgc_exhaust_bag, wgc_exhaust_set,
+    wgc_hat_ok, wgc_dup_bag, wgc_dup_set, wgc_once_bag, wgc_once_set,
+    wgc_forall_bag, wgc_forall_set, wgc_findall_bag, wgc_findall_set,
+    wgc_agg_bag, wgc_agg_set, wgc_nest_bag_groups, wgc_nest_set_groups,
+    wgc_nested_set_groups, wgc_nestw_bag_groups, wgc_nestw_set_groups,
+    wgc_once_link, wgc_reject_all_bag, wgc_reject_all_set
 ]).
 
 setup_witness_group_next :-
-    emit_modes(Modes),
-    forall(member(Mode, Modes),
-           ( mode_dir(Mode, Dir),
-             compile_mode(Mode, Dir)
-           )).
+    (   modes_ready
+    ->  true
+    ;   emit_modes(Modes),
+        forall(member(Mode, Modes),
+               ( mode_dir(Mode, Dir),
+                 compile_mode(Mode, Dir)
+               )),
+        assertz(modes_ready)
+    ).
 
 compile_mode(Mode, Dir) :-
     make_directory_path(Dir),
@@ -514,6 +665,20 @@ check_bool_mode(Mode, Pred) :-
         assertion(Stdout == "false\n")
     ).
 
+check_orig_mode(Mode, Pred, Arg, Expect) :-
+    mode_dir(Mode, Dir),
+    format(atom(Key), '~w/1', [Pred]),
+    atom_string(Key, KeyStr),
+    atom_string(Arg, ArgStr),
+    run_node(Dir, [KeyStr, ArgStr], Exit, Stdout, Stderr),
+    reject_stderr(Stderr),
+    must_cli_stdout_records(Stdout, _Records, Js),
+    assertion(Js == Expect),
+    (   Expect == true
+    ->  assertion(Exit =:= 0)
+    ;   assertion(Exit =:= 1)
+    ).
+
 generated_program(Mode, Text) :-
     mode_dir(Mode, Dir),
     directory_file_path(Dir, 'js/generated_program.js', Path),
@@ -535,42 +700,39 @@ mode_lowers_link(mixed(Callees), true) :-
 mode_lowers_link(mixed(Callers), false) :-
     sel_caller_preds(Callers).
 
-mode_lowers_once(interpreter, false).
-mode_lowers_once(functions, true).
-mode_lowers_once(mixed, true).
-mode_lowers_once(mixed(Callees), false) :-
+mode_lowers_once_link(interpreter, false).
+mode_lowers_once_link(functions, true).
+mode_lowers_once_link(mixed, true).
+mode_lowers_once_link(mixed(Callees), false) :-
     sel_callee_preds(Callees).
-mode_lowers_once(mixed(Callers), true) :-
+mode_lowers_once_link(mixed(Callers), true) :-
     sel_caller_preds(Callers).
 
 report_mode(Mode) :-
     generated_program(Mode, Text),
     mode_lowers_link(Mode, ExpectLink),
-    mode_lowers_once(Mode, ExpectOnce),
+    mode_lowers_once_link(Mode, ExpectOnceLink),
     (   dispatch_lowered(Text, 'wgc_link/2') -> LinkSel = lowered ; LinkSel = interpreter ),
-    (   dispatch_lowered(Text, 'wgc_once_first/0') -> OnceSel = lowered ; OnceSel = interpreter ),
-    (   dispatch_lowered(Text, 'wgc_call_link/0') -> CallSel = lowered ; CallSel = interpreter ),
-    (   dispatch_lowered(Text, 'wgc_reject_bag/0') -> RejectSel = lowered ; RejectSel = interpreter ),
-    (   dispatch_lowered(Text, 'wgc_orig_bag_next/0') -> OrigSel = lowered ; OrigSel = interpreter ),
+    (   dispatch_lowered(Text, 'wgc_once_link/0') -> OnceLinkSel = lowered ; OnceLinkSel = interpreter ),
+    (   dispatch_lowered(Text, 'wgc_k2_bag/0') -> K2Sel = lowered ; K2Sel = interpreter ),
+    (   dispatch_lowered(Text, 'wgc_once_bag/0') -> OnceBagSel = lowered ; OnceBagSel = interpreter ),
+    (   dispatch_lowered(Text, 'wgc_findall_bag/0') -> FindSel = lowered ; FindSel = interpreter ),
+    (   dispatch_lowered(Text, 'wgc_agg_bag/0') -> AggSel = lowered ; AggSel = interpreter ),
     (   dispatch_lowered(Text, 'bgs_ok/1') -> BgsSel = lowered ; BgsSel = interpreter ),
     (   dispatch_lowered(Text, 'bgr_ok/1') -> BgrSel = lowered ; BgrSel = interpreter ),
-    (   dispatch_lowered(Text, 'wgc_bag/2') -> BagSel = lowered ; BagSel = interpreter ),
-    format('witness-group mode ~w link=~w once=~w call_link=~w reject=~w orig_next=~w bgs_ok=~w bgr_ok=~w bag=~w~n',
-           [Mode, LinkSel, OnceSel, CallSel, RejectSel, OrigSel, BgsSel, BgrSel, BagSel]),
-    assertion(RejectSel == interpreter),
-    assertion(OrigSel == interpreter),
+    format('witness-group mode ~w link=~w once_link=~w k2_bag=~w once_bag=~w findall_bag=~w agg_bag=~w bgs_ok=~w bgr_ok=~w~n',
+           [Mode, LinkSel, OnceLinkSel, K2Sel, OnceBagSel, FindSel, AggSel, BgsSel, BgrSel]),
+    assertion(K2Sel == interpreter),
+    assertion(OnceBagSel == interpreter),
     assertion(BgsSel == interpreter),
     assertion(BgrSel == interpreter),
-    assertion(BagSel == interpreter),
     (   ExpectLink == true
     ->  assertion(LinkSel == lowered)
     ;   assertion(LinkSel == interpreter)
     ),
-    (   ExpectOnce == true
-    ->  assertion(OnceSel == lowered),
-        assertion(CallSel == lowered)
-    ;   assertion(OnceSel == interpreter),
-        assertion(CallSel == interpreter)
+    (   ExpectOnceLink == true
+    ->  assertion(OnceLinkSel == lowered)
+    ;   assertion(OnceLinkSel == interpreter)
     ).
 
 profile_json(Stderr, Prof) :-
@@ -582,60 +744,89 @@ profile_json(Stderr, Prof) :-
 is_json_object_line(Line) :-
     string_concat("{", _, Line).
 
+% A missing profile row is not evidence of interpretation.
 profile_calls(Prof, Pred, Calls, Lowered) :-
     atom_string(Pred, PredStr),
     (   once((member(Row, Prof.predicates),
-             row_pred_string(Row.pred, PredStr)))
+              row_pred_string(Row.pred, PredStr)))
     ->  Calls = Row.calls,
-        (   Row.lowered == true -> Lowered = true ; Lowered = false )
-    ;   Calls = 0,
-        Lowered = false
+        (   Row.lowered == true
+        ->  Lowered = true
+        ;   Lowered = false
+        )
+    ;   assertion(profile_row_present(Pred))
     ).
 
 row_pred_string(Pred, Pred) :- string(Pred), !.
 row_pred_string(Pred, Str) :- atom_string(Pred, Str).
 
+profile_query(Dir, Key, Prof) :-
+    run_node_env(Dir, [Key], ['UW_PROFILE'='json'], Exit, Stdout, Stderr),
+    assertion(Exit =:= 0),
+    must_cli_stdout_records(Stdout, _Records, true),
+    profile_json(Stderr, Prof).
+
 :- begin_tests(js_wam_witness_group_next).
 
 test(swi_expected_groups) :-
-    assertion(once(user:wgc_orig_bag)),
-    assertion(once(user:wgc_orig_bag_next)),
-    assertion(once(user:wgc_orig_set)),
-    assertion(once(user:wgc_orig_set_next)),
-    assertion(once(user:wgc_orig_find_next)),
-    assertion(once(user:wgc_orig_setr_next)),
-    assertion(once(user:wgc_orig_count_next)),
-    assertion(once(user:wgc_orig_own_next)),
-    assertion(once(user:wgc_orig_nested_next)),
-    assertion(once(user:wgc_reject_bag)),
-    assertion(once(user:wgc_reject_set)),
+    assertion(once(user:wgc_k2_bag)),
+    assertion(once(user:wgc_k3_bag)),
+    assertion(once(user:wgc_k2_set)),
+    assertion(once(user:wgc_k3_set)),
+    assertion(once(user:wgc_after_bag_k2)),
+    assertion(once(user:wgc_after_set_k2)),
+    assertion(once(user:wgc_share_bag)),
+    assertion(once(user:wgc_share_set)),
+    assertion(once(user:wgc_locals_bag_k2)),
+    assertion(once(user:wgc_locals_set_k2)),
+    assertion(once(user:wgc_roll_bag)),
+    assertion(once(user:wgc_roll_set)),
+    assertion(once(user:wgc_force_bag)),
+    assertion(once(user:wgc_force_set)),
     assertion(once(user:wgc_exhaust_bag)),
     assertion(once(user:wgc_exhaust_set)),
-    assertion(once(user:wgc_direct_bag)),
-    assertion(once(user:wgc_direct_set)),
-    assertion(once(user:wgc_after_ok)),
-    assertion(once(user:wgc_nest_next)),
     assertion(once(user:wgc_hat_ok)),
-    assertion(once(user:wgc_share_later)),
-    assertion(once(user:wgc_locals_later)),
-    assertion(once(user:wgc_roll_bag)),
-    assertion(once(user:wgc_force_bag)),
     assertion(once(user:wgc_dup_bag)),
     assertion(once(user:wgc_dup_set)),
-    assertion(once(user:wgc_once_first)),
-    assertion(once(user:wgc_call_link)).
+    assertion(once(user:wgc_once_bag)),
+    assertion(once(user:wgc_once_set)),
+    assertion(once(user:wgc_forall_bag)),
+    assertion(once(user:wgc_forall_set)),
+    assertion(once(user:wgc_findall_bag)),
+    assertion(once(user:wgc_findall_set)),
+    assertion(once(user:wgc_agg_bag)),
+    assertion(once(user:wgc_agg_set)),
+    assertion(once(user:wgc_nest_bag_groups)),
+    assertion(once(user:wgc_nest_set_groups)),
+    assertion(once(user:wgc_nested_set_groups)),
+    assertion(once(user:wgc_nestw_bag_groups)),
+    assertion(once(user:wgc_nestw_set_groups)),
+    assertion(\+ user:wgc_reject_all_bag),
+    assertion(\+ user:wgc_reject_all_set),
+    assertion(once(user:wgc_once_link)),
+    assertion(once(user:bgs_ok(bag_next))),
+    assertion(once(user:bgs_ok(set_next))),
+    assertion(once(user:bgr_ok(find_next))),
+    assertion(once(user:bgr_ok(set_next))),
+    assertion(once(user:bgr_ok(count_next))),
+    assertion(once(user:bgr_ok(own_next))),
+    assertion(once(user:bgr_ok(nested_next))).
 
 test(retry_callers_need_choice_points) :-
-    explain_pred(user:wgc_reject_bag/0, Reject),
+    explain_pred(user:wgc_k2_bag/0, K2),
+    explain_pred(user:wgc_once_bag/0, OnceBag),
     explain_pred(user:bgs_ok/1, Bgs),
     explain_pred(user:bgr_ok/1, Bgr),
     explain_pred(user:wgc_link/2, Link),
-    format('witness-group explain reject=~w bgs_ok=~w bgr_ok=~w link=~w~n',
-           [Reject, Bgs, Bgr, Link]),
-    assertion(Reject = fallback('naked member/2 (or callee) needs interpreter choice points')),
+    explain_pred(user:wgc_once_link/0, OnceLink),
+    format('witness-group explain k2=~w once_bag=~w bgs_ok=~w bgr_ok=~w link=~w once_link=~w~n',
+           [K2, OnceBag, Bgs, Bgr, Link, OnceLink]),
+    assertion(K2 = fallback('naked member/2 (or callee) needs interpreter choice points')),
+    assertion(OnceBag = fallback('naked member/2 (or callee) needs interpreter choice points')),
     assertion(Bgs = fallback('naked member/2 (or callee) needs interpreter choice points')),
     assertion(Bgr = fallback('naked member/2 (or callee) needs interpreter choice points')),
-    assertion(Link = lower(_)).
+    assertion(Link = lower(_)),
+    assertion(OnceLink = lower(_)).
 
 test(compile_all_modes, [setup(setup_witness_group_next)]) :-
     emit_modes(Modes),
@@ -663,58 +854,108 @@ test(boolean_group_probes_match_swi, [setup(setup_witness_group_next)]) :-
            forall(member(Pred, Preds),
                   check_bool_mode(Mode, Pred))).
 
-test(profile_dispatch_live_link_and_retry, [setup(setup_witness_group_next)]) :-
+test(original_next_queries_match_swi, [setup(setup_witness_group_next)]) :-
+    emit_modes(Modes),
+    forall(member(Mode, Modes),
+           ( check_orig_mode(Mode, bgs_ok, bag_next, true),
+             check_orig_mode(Mode, bgs_ok, set_next, true),
+             check_orig_mode(Mode, bgr_ok, find_next, true),
+             check_orig_mode(Mode, bgr_ok, set_next, true),
+             check_orig_mode(Mode, bgr_ok, count_next, true),
+             check_orig_mode(Mode, bgr_ok, own_next, true),
+             check_orig_mode(Mode, bgr_ok, nested_next, true)
+           )).
+
+test(profile_dispatch_live_link_and_wrappers, [setup(setup_witness_group_next)]) :-
     mode_dir(functions, FunDir),
-    profile_query(FunDir, 'wgc_reject_bag/0', FunRejectProf),
-    profile_query(FunDir, 'wgc_call_link/0', FunCallProf),
-    profile_calls(FunRejectProf, 'wgc_link/2', FunLinkCalls, FunLinkLowered),
-    profile_calls(FunRejectProf, 'wgc_reject_bag/0', FunRejectCalls, FunRejectLowered),
-    profile_calls(FunRejectProf, 'wgc_bag/2', FunBagCalls, FunBagLowered),
-    profile_calls(FunCallProf, 'wgc_call_link/0', FunCallCalls, FunCallLowered),
-    format('witness-group functions profile link_calls=~w link_lowered=~w reject_calls=~w reject_lowered=~w call_link_calls=~w call_link_lowered=~w bag_calls=~w bag_lowered=~w~n',
-           [FunLinkCalls, FunLinkLowered, FunRejectCalls, FunRejectLowered,
-            FunCallCalls, FunCallLowered, FunBagCalls, FunBagLowered]),
+    profile_query(FunDir, 'wgc_k2_bag/0', FunK2Prof),
+    profile_query(FunDir, 'wgc_once_bag/0', FunOnceProf),
+    profile_query(FunDir, 'wgc_findall_bag/0', FunFindProf),
+    profile_query(FunDir, 'wgc_findall_set/0', FunFindSetProf),
+    profile_query(FunDir, 'wgc_agg_bag/0', FunAggProf),
+    profile_query(FunDir, 'wgc_forall_bag/0', FunForallProf),
+    profile_query(FunDir, 'wgc_once_link/0', FunLinkOnceProf),
+    profile_calls(FunK2Prof, 'wgc_k2_bag/0', FunK2Calls, FunK2Lowered),
+    profile_calls(FunK2Prof, 'wgc_link/2', FunLinkCalls, FunLinkLowered),
+    profile_calls(FunK2Prof, 'wgc_bag/2', FunBagCalls, FunBagLowered),
+    profile_calls(FunOnceProf, 'wgc_once_bag/0', FunOnceCalls, FunOnceLowered),
+    profile_calls(FunFindProf, 'wgc_findall_bag/0', FunFindCalls, FunFindLowered),
+    profile_calls(FunFindSetProf, 'wgc_findall_set/0', FunFindSetCalls, FunFindSetLowered),
+    profile_calls(FunAggProf, 'wgc_agg_bag/0', FunAggCalls, FunAggLowered),
+    profile_calls(FunForallProf, 'wgc_forall_bag/0', FunForallCalls, FunForallLowered),
+    profile_calls(FunLinkOnceProf, 'wgc_once_link/0', FunOnceLinkCalls, FunOnceLinkLowered),
+    format('witness-group functions profile k2_calls=~w k2_lowered=~w link_calls=~w link_lowered=~w bag_calls=~w bag_lowered=~w once_bag_calls=~w once_bag_lowered=~w findall_calls=~w findall_lowered=~w findall_set_calls=~w findall_set_lowered=~w agg_calls=~w agg_lowered=~w forall_calls=~w forall_lowered=~w once_link_calls=~w once_link_lowered=~w~n',
+           [FunK2Calls, FunK2Lowered, FunLinkCalls, FunLinkLowered, FunBagCalls, FunBagLowered,
+            FunOnceCalls, FunOnceLowered, FunFindCalls, FunFindLowered,
+            FunFindSetCalls, FunFindSetLowered, FunAggCalls, FunAggLowered,
+            FunForallCalls, FunForallLowered,
+            FunOnceLinkCalls, FunOnceLinkLowered]),
+    assertion(FunK2Calls > 0),
+    assertion(FunK2Lowered == false),
     assertion(FunLinkCalls > 0),
     assertion(FunLinkLowered == true),
-    assertion(FunRejectCalls > 0),
-    assertion(FunRejectLowered == false),
-    assertion(FunCallCalls > 0),
-    assertion(FunCallLowered == true),
     assertion(FunBagCalls > 0),
     assertion(FunBagLowered == false),
+    assertion(FunOnceCalls > 0),
+    assertion(FunOnceLowered == false),
+    assertion(FunFindCalls > 0),
+    assertion(FunFindSetCalls > 0),
+    assertion(FunAggCalls > 0),
+    assertion(FunForallCalls > 0),
+    assertion(FunOnceLinkCalls > 0),
+    assertion(FunOnceLinkLowered == true),
+    mode_dir(mixed, MixedDir),
+    profile_query(MixedDir, 'wgc_findall_bag/0', MixedFindProf),
+    profile_query(MixedDir, 'wgc_once_bag/0', MixedOnceProf),
+    profile_query(MixedDir, 'wgc_agg_bag/0', MixedAggProf),
+    profile_calls(MixedFindProf, 'wgc_findall_bag/0', MixedFindCalls, MixedFindLowered),
+    profile_calls(MixedOnceProf, 'wgc_once_bag/0', MixedOnceCalls, MixedOnceLowered),
+    profile_calls(MixedAggProf, 'wgc_agg_bag/0', MixedAggCalls, MixedAggLowered),
+    format('witness-group mixed profile findall_calls=~w findall_lowered=~w once_bag_calls=~w once_bag_lowered=~w agg_calls=~w agg_lowered=~w~n',
+           [MixedFindCalls, MixedFindLowered, MixedOnceCalls, MixedOnceLowered,
+            MixedAggCalls, MixedAggLowered]),
+    assertion(MixedFindCalls > 0),
+    assertion(MixedOnceCalls > 0),
+    assertion(MixedAggCalls > 0),
     sel_callee_preds(Callees),
     mode_dir(mixed(Callees), CalleeDir),
-    profile_query(CalleeDir, 'wgc_reject_bag/0', CalleeRejectProf),
-    profile_query(CalleeDir, 'wgc_call_link/0', CalleeCallProf),
-    profile_calls(CalleeRejectProf, 'wgc_link/2', CalleeLinkCalls, CalleeLinkLowered),
-    profile_calls(CalleeCallProf, 'wgc_call_link/0', CalleeCallCalls, CalleeCallLowered),
-    format('witness-group selective-callee profile link_calls=~w link_lowered=~w call_link_calls=~w call_link_lowered=~w~n',
-           [CalleeLinkCalls, CalleeLinkLowered, CalleeCallCalls, CalleeCallLowered]),
+    profile_query(CalleeDir, 'wgc_k2_bag/0', CalleeK2Prof),
+    profile_query(CalleeDir, 'wgc_once_link/0', CalleeOnceProf),
+    profile_calls(CalleeK2Prof, 'wgc_link/2', CalleeLinkCalls, CalleeLinkLowered),
+    profile_calls(CalleeOnceProf, 'wgc_once_link/0', CalleeOnceCalls, CalleeOnceLowered),
+    format('witness-group selective-callee profile link_calls=~w link_lowered=~w once_link_calls=~w once_link_lowered=~w~n',
+           [CalleeLinkCalls, CalleeLinkLowered, CalleeOnceCalls, CalleeOnceLowered]),
     assertion(CalleeLinkCalls > 0),
     assertion(CalleeLinkLowered == true),
-    assertion(CalleeCallLowered == false),
+    assertion(CalleeOnceCalls > 0),
+    assertion(CalleeOnceLowered == false),
     sel_caller_preds(Callers),
     mode_dir(mixed(Callers), CallerDir),
-    profile_query(CallerDir, 'wgc_reject_bag/0', CallerRejectProf),
-    profile_query(CallerDir, 'wgc_call_link/0', CallerCallProf),
-    profile_calls(CallerRejectProf, 'wgc_link/2', CallerLinkCalls, CallerLinkLowered),
-    profile_calls(CallerRejectProf, 'wgc_reject_bag/0', CallerRejectCalls, CallerRejectLowered),
-    profile_calls(CallerCallProf, 'wgc_call_link/0', CallerCallCalls, CallerCallLowered),
-    format('witness-group selective-caller profile link_calls=~w link_lowered=~w call_link_calls=~w call_link_lowered=~w reject_calls=~w reject_lowered=~w~n',
-           [CallerLinkCalls, CallerLinkLowered, CallerCallCalls, CallerCallLowered,
-            CallerRejectCalls, CallerRejectLowered]),
+    profile_query(CallerDir, 'wgc_k2_bag/0', CallerK2Prof),
+    profile_query(CallerDir, 'wgc_once_bag/0', CallerOnceProf),
+    profile_query(CallerDir, 'wgc_findall_bag/0', CallerFindProf),
+    profile_query(CallerDir, 'wgc_agg_bag/0', CallerAggProf),
+    profile_query(CallerDir, 'wgc_once_link/0', CallerLinkOnceProf),
+    profile_calls(CallerK2Prof, 'wgc_k2_bag/0', CallerK2Calls, CallerK2Lowered),
+    profile_calls(CallerK2Prof, 'wgc_link/2', CallerLinkCalls, CallerLinkLowered),
+    profile_calls(CallerOnceProf, 'wgc_once_bag/0', CallerOnceCalls, CallerOnceLowered),
+    profile_calls(CallerFindProf, 'wgc_findall_bag/0', CallerFindCalls, CallerFindLowered),
+    profile_calls(CallerAggProf, 'wgc_agg_bag/0', CallerAggCalls, CallerAggLowered),
+    profile_calls(CallerLinkOnceProf, 'wgc_once_link/0', CallerOnceLinkCalls, CallerOnceLinkLowered),
+    format('witness-group selective-caller profile k2_calls=~w k2_lowered=~w link_calls=~w link_lowered=~w once_bag_calls=~w once_bag_lowered=~w findall_calls=~w findall_lowered=~w agg_calls=~w agg_lowered=~w once_link_calls=~w once_link_lowered=~w~n',
+           [CallerK2Calls, CallerK2Lowered, CallerLinkCalls, CallerLinkLowered,
+            CallerOnceCalls, CallerOnceLowered, CallerFindCalls, CallerFindLowered,
+            CallerAggCalls, CallerAggLowered, CallerOnceLinkCalls, CallerOnceLinkLowered]),
+    assertion(CallerK2Calls > 0),
+    assertion(CallerK2Lowered == false),
     assertion(CallerLinkLowered == false),
-    assertion(CallerCallCalls > 0),
-    assertion(CallerCallLowered == true),
-    assertion(CallerRejectCalls > 0),
-    assertion(CallerRejectLowered == false),
+    assertion(CallerOnceCalls > 0),
+    assertion(CallerOnceLowered == false),
+    assertion(CallerFindCalls > 0),
+    assertion(CallerAggCalls > 0),
+    assertion(CallerOnceLinkCalls > 0),
+    assertion(CallerOnceLinkLowered == true),
     !.
-
-profile_query(Dir, Key, Prof) :-
-    run_node_env(Dir, [Key], ['UW_PROFILE'='json'], Exit, Stdout, Stderr),
-    assertion(Exit =:= 0),
-    must_cli_stdout_records(Stdout, _Records, true),
-    profile_json(Stderr, Prof).
 
 :- end_tests(js_wam_witness_group_next).
 
