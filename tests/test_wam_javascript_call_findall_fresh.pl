@@ -8,8 +8,9 @@
 % printed variable names.
 %
 % No-witness bagof/setof (all free variables existentially quantified)
-% take the same fresh path. Witnessed bagof/setof keep named copies so
-% the template stays identical to the witness.
+% take the same fresh path. Witnessed bagof/setof keep witness names so
+% the template stays identical to the witness, and freshen every other
+% template-local unbound.
 %
 %   swipl -q -g run_tests -t halt tests/test_wam_javascript_call_findall_fresh.pl
 

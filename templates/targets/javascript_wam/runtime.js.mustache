@@ -1186,6 +1186,66 @@ function copy_term_fresh(state, term, varMap, seen, mkVar) {
   return term;
 }
 
+// Witnessed bagof/setof: grouping and the template-witness link need
+// the witness names. Goal-local unbound variables must still be fresh
+// per answer: Runtime.copy_term keeps names, and backtracking reuses
+// those names, so two solutions used to alias. Keep an unbound name
+// only when it occurs in this row's witness tuple.
+function collect_copied_unbound_names(term, names, seen) {
+  if (typeof term !== "object" || term === null) return;
+  if (term.tag === "unbound") {
+    names[term.name] = true;
+    return;
+  }
+  if (term.tag !== "struct") return;
+  seen = seen || new Set();
+  if (seen.has(term)) return;
+  seen.add(term);
+  const args = term.args || [];
+  for (let i = 0; i < args.length; i++) {
+    collect_copied_unbound_names(args[i], names, seen);
+  }
+}
+
+function witness_keep_names(witnesses) {
+  const names = Object.create(null);
+  for (let i = 0; i < (witnesses || []).length; i++) {
+    collect_copied_unbound_names(witnesses[i], names, new Set());
+  }
+  return names;
+}
+
+function copy_term_fresh_except(state, term, keepNames, varMap, seen) {
+  term = Runtime.deref(state, term);
+  if (typeof term !== "object" || term === null) return term;
+  varMap = varMap || Object.create(null);
+  seen = seen || new Map();
+  if (term.tag === "unbound") {
+    if (keepNames && Object.prototype.hasOwnProperty.call(keepNames, term.name)) {
+      return V.Unbound(term.name);
+    }
+    if (Object.prototype.hasOwnProperty.call(varMap, term.name)) return varMap[term.name];
+    const fresh = new_answer_var();
+    varMap[term.name] = fresh;
+    return fresh;
+  }
+  if (seen.has(term)) return seen.get(term);
+  if (term.tag === "struct") {
+    const out = V.Struct(term.fid, []);
+    seen.set(term, out);
+    const args = term.args || [];
+    for (let i = 0; i < args.length; i++) {
+      out.args[i] = copy_term_fresh_except(state, args[i], keepNames, varMap, seen);
+    }
+    return out;
+  }
+  if (term.tag === "atom") return V.Atom(term.id);
+  if (term.tag === "int") return V.Int(term.val);
+  if (term.tag === "float") return V.Float(term.val);
+  if (term.tag === "string") return V.String(term.val);
+  return term;
+}
+
 function builtin_copy_term(_program, state) {
   const term = Runtime.get_reg(state, 1);
   if (term === undefined || term === null) return false;
@@ -4092,14 +4152,16 @@ function snapshot_row(state, template, witnessCells) {
   // free variables are all existential or already in the template,
   // including when those predicates are reached through call/1), each
   // answer is a copy with fresh variables, as compiled EndAggregate
-  // already does. Runtime.copy_term keeps unbound names, so separate
-  // answers used to share variables. Witnessed bagof/setof keep the
-  // named copy: grouping and the template-witness link rely on those
-  // names, so freshening the template and the witness separately would
-  // be wrong.
-  const templateCopy = (!witnessCells || witnessCells.length === 0)
-    ? copy_term_fresh(state, template, Object.create(null), new Map(), new_answer_var)
-    : Runtime.copy_term(state, template);
+  // already does. Witnessed bagof/setof keep witness names so grouping
+  // and the template-witness link still hold, and freshen every other
+  // unbound in the template. Witnesses themselves stay named copies.
+  let templateCopy;
+  if (!witnessCells || witnessCells.length === 0) {
+    templateCopy = copy_term_fresh(state, template, Object.create(null), new Map(), new_answer_var);
+  } else {
+    templateCopy = copy_term_fresh_except(
+      state, template, witness_keep_names(wvals), Object.create(null), new Map());
+  }
   return { template: templateCopy, witnesses: wvals };
 }
 
@@ -5392,12 +5454,14 @@ Runtime.step = function (program, state, inst) {
     // With no witnesses (findall/aggregate_all), each answer is a copy
     // with fresh variables, as in findall/3: Runtime.copy_term keeps
     // unbound names, so separate answers used to share variables.
-    // bagof/setof keep the named copy: their witness grouping and the
-    // template-witness link rely on those names.
+    // Witnessed bagof/setof keep witness names and freshen every other
+    // unbound in the template.
     const template = wregs.length === 0
       ? copy_term_fresh(state, Runtime.get_reg(state, inst.template),
                         Object.create(null), new Map(), new_answer_var)
-      : Runtime.copy_term(state, Runtime.get_reg(state, inst.template));
+      : copy_term_fresh_except(
+          state, Runtime.get_reg(state, inst.template),
+          witness_keep_names(wvals), Object.create(null), new Map());
     agg.collected.push({ template: template, witnesses: wvals });
     return false;
   }

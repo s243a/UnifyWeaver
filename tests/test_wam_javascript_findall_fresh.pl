@@ -13,6 +13,7 @@
           [test_wam_javascript_findall_fresh/0]).
 
 :- ensure_loaded('test_wam_javascript_call_findall_fresh.pl').
+:- ensure_loaded('test_wam_javascript_witnessed_bagof.pl').
 
 :- use_module(library(plunit)).
 :- use_module(library(lists)).
