@@ -975,3 +975,45 @@ jobs:
             "- JSON summary artifact: `"$($env:CSHARP_QUERY_SMOKE_JSON_ARTIFACT_NAME)`"` (uploaded on every run)",
             "- Full smoke output artifact: `"$($env:CSHARP_QUERY_SMOKE_FAILURE_ARTIFACT_NAME)`"` (uploaded on failure only)"
           ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+  ci_plan_report:
+    # Trial of a path-based plan, report only: every job above still runs and
+    # this one skips nothing. It records which checks the plan would have
+    # skipped and whether any of those failed. Rules: scripts/ci/ci_plan.py.
+    # A cancelled run writes no report, so it never counts as evidence.
+    name: CI plan (report only)
+    if: ${{ !cancelled() }}
+    needs:
+      - test
+      - wam_circuit_native
+      - wam_circuit_backend_parity
+      - wam_circuit_torch_parity
+      - wam_c_fact_table
+      - wam_conformance_smoke
+      - wam_r_conformance
+      - csharp_query_runtime_smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout the tested merge and its parents
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Test the plan
+        run: python3 -m unittest tests/test_ci_plan.py -v
+
+      - name: Compare the plan with this run's results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/ci_plan.py report
+
+      - name: Keep the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-plan-report
+          path: ci_plan_report.json
+          retention-days: 60

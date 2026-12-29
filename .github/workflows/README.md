@@ -22,6 +22,9 @@
 - **Duration:** ~3-5 minutes
 - **Notifications:** Email on failure (can be disabled in GitHub settings)
 
+### CI plan trial (report only)
+The last job, `CI plan (report only)`, skips nothing. It works out which checks a path-based plan would have skipped, compares that with the results of the same run, and lists any failure the plan would have missed in the run's summary and its `ci-plan-report` artifact. The rules are in `scripts/ci/ci_plan.py`, and any path without a rule selects every check. To try them on two commits: `python3 scripts/ci/ci_plan.py plan BASE HEAD`.
+
 ### How to disable temporarily:
 1. Rename `test.yml` to `test.yml.disabled`
 2. Commit and push
