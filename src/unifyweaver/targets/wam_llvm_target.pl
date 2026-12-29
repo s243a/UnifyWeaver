@@ -69,7 +69,9 @@
     % Phase 5 (JIT): runtime-loadable WAM objects (.wamo)
     write_wam_object/3,                  % +Predicates, +Options, +OutFile
     wam_object_encode/3,                 % +Predicates, +Options, -Text (in-memory .wamo bytes)
-    wam_object_support_ir/1              % -IR (loader + call primitive; append to a host module)
+    wam_object_support_ir/1,             % -IR (loader + call primitive; append to a host module)
+    % PLAWK Stage A1: awk fatal-check helpers (divisor / negative field index)
+    llvm_awk_fatal_runtime_ir/1          % -IR (standalone fragment; also spliced into projects)
 ]).
 
 :- use_module(library(lists)).
@@ -1248,7 +1250,16 @@ write_wam_llvm_project_(Predicates, Options, OutputFile) :-
     render_template(RuntimeTemplate, [
         step_function=StepFunc,
         helper_functions=HelpersCode
-    ], RuntimeFuncs),
+    ], RuntimeFuncs0),
+    % PLAWK Stage A1: append awk fatal-check helpers additively. These have no
+    % %Value/%WamState coupling; they are unused unless a caller invokes them.
+    % Option emit_awk_fatal_runtime(false) preserves pre-A1 module IR for
+    % byte-identical regression compares.
+    (   option(emit_awk_fatal_runtime(false), Options)
+    ->  RuntimeFuncs = RuntimeFuncs0
+    ;   llvm_awk_fatal_runtime_ir(AwkFatalIR),
+        atomic_list_concat([RuntimeFuncs0, '\n\n', AwkFatalIR], RuntimeFuncs)
+    ),
 
     % Compile predicates (native or WAM fallback). Any predicate with a
     % llvm_foreign_kernel_spec/3 entry is compiled to a body of
@@ -20307,6 +20318,20 @@ wamo_utf8_bytes([C|Cs], Bytes) :-
     append(B, Rest, Bytes).
 
 % --- native loader + call primitive ---------------------------------------
+
+%% llvm_awk_fatal_runtime_ir(-IR) is det.
+%
+%  PLAWK Stage A1 additive runtime fragment: awk fatal-check helpers for
+%  negative field indexes and division/modulo by zero. Sourced from
+%  templates/targets/llvm_wam/runtime/awk_fatal_checks.ll.mustache (ported
+%  from the hybrid fields.ll.mustache chunks; no template_library yet).
+%  Spliced into write_wam_llvm_project/3 unless emit_awk_fatal_runtime(false).
+llvm_awk_fatal_runtime_ir(IR) :-
+    read_template_file(
+        'templates/targets/llvm_wam/runtime/awk_fatal_checks.ll.mustache',
+        Template),
+    % No mustache holes in this fragment today; keep render for consistency.
+    render_template(Template, [], IR).
 
 %% wam_object_support_ir(-IR) is det.
 %
