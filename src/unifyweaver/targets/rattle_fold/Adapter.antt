@@ -1,0 +1,12 @@
+
+abbrev pub op : ℤ → ℤ → ℤ
+op a x = a @OP@ x
+
+pub peel : (a x : ℤ) (xs : List ℤ) → @R@ a (x ∷ xs) → @R@ (op a x) xs
+unfolding @R@
+peel a x xs h = h.1
+
+pub current : (a : ℤ) (xs : List ℤ) → @R@ a xs → Fits 64 a
+unfolding @R@
+current a [] h = h
+current a (x ∷ xs) h = h.0

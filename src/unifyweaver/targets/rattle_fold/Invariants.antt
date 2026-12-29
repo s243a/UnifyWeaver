@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.@P@.crate.given use @P@-given
+from Rattle.@P@.specs use @R@, op
+from Rattle.@P@.specs.Fold use State
+from native.List use length
+
+abbrev pub @P@ {𝓁} : @P@-given {𝓁, _}
+@P@ = record {
+  loop-item = λ now. State op @R@ now.args.seed now.args.items.now now.acc now.item-iterator;
+}
