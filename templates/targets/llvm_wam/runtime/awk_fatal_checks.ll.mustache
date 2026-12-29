@@ -2,13 +2,12 @@
 ; Ported additively from hybrid runtime/fields.ll.mustache chunks
 ; wam_awk_field_index_checked + wam_awk_divisor_checked.
 ; No %Value / %WamState / field-buffer dependencies — libc write/exit/fflush only.
-; Later Stage A ports may fold these into the fields case library; until then
-; wam_llvm_target appends this fragment to every native LLVM project module
-; (unless emit_awk_fatal_runtime(false)).
+; Later Stage A ports may fold these into the fields case library. Until then
+; wam_llvm_target includes this fragment only when emit_awk_fatal_runtime(true)
+; is set (or a caller appends llvm_awk_fatal_runtime_ir/1 manually).
 
-; fflush is required by @wam_awk_div_zero_fatal; declare it here so the fragment
-; stays self-contained and does not perturb the default external-decl set when
-; the fragment is opted out.
+; fflush is required by @wam_awk_div_zero_fatal. Declared here so the opt-in
+; fragment stays self-contained; default main modules never see this declare.
 declare i32 @fflush(i8*)
 
 ; awk `$(expr)` with a NEGATIVE index is a fatal error (gawk: "attempt to access

@@ -75,23 +75,10 @@ test_ir_structure :-
     ;  format('  FAIL: @wam_heap_push still aborts instead of growing~n'),
        throw(missing_heap_grow_call)
     ),
-    % Scope the legacy-abort check to @wam_heap_push only. Module-wide
-    % scanning became a false positive once PLAWK Stage A1 added awk
-    % fatal-check helpers that intentionally call exit(2) for divisor /
-    % negative-field errors (see llvm_awk_fatal_runtime_ir/1).
-    (   sub_string(Src, PushStart, _, _, 'define i32 @wam_heap_push(')
-    ->  sub_string(Src, PushStart, _, 0, FromPush),
-        (   sub_string(FromPush, PushLen, _, _, '\n}\n')
-        ->  sub_string(FromPush, 0, PushLen, _, PushBody)
-        ;   PushBody = FromPush
-        ),
-        (   sub_string(PushBody, _, _, _, 'call void @exit(i32 2)')
-        ->  format('  FAIL: legacy exit(2) abort path still present in @wam_heap_push~n'),
-            throw(legacy_abort_present)
-        ;   format('  PASS: legacy exit(2) abort path removed from @wam_heap_push~n')
-        )
-    ;   format('  FAIL: @wam_heap_push definition not found~n'),
-        throw(missing_heap_push_define)
+    ( sub_string(Src, _, _, _, 'call void @exit(i32 2)')
+    -> format('  FAIL: legacy exit(2) abort path still present~n'),
+       throw(legacy_abort_present)
+    ;  format('  PASS: legacy exit(2) abort path removed~n')
     ),
     catch(delete_file(LLPath), _, true),
     clear_llvm_foreign_kernel_specs.

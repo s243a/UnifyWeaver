@@ -1251,14 +1251,15 @@ write_wam_llvm_project_(Predicates, Options, OutputFile) :-
         step_function=StepFunc,
         helper_functions=HelpersCode
     ], RuntimeFuncs0),
-    % PLAWK Stage A1: append awk fatal-check helpers additively. These have no
-    % %Value/%WamState coupling; they are unused unless a caller invokes them.
-    % Option emit_awk_fatal_runtime(false) preserves pre-A1 module IR for
-    % byte-identical regression compares.
-    (   option(emit_awk_fatal_runtime(false), Options)
-    ->  RuntimeFuncs = RuntimeFuncs0
-    ;   llvm_awk_fatal_runtime_ir(AwkFatalIR),
+    % PLAWK Stage A1: awk fatal-check helpers are OPT-IN. Default main LLVM
+    % modules stay byte-identical to pre-A1 output. Pass
+    % emit_awk_fatal_runtime(true) (or call llvm_awk_fatal_runtime_ir/1 and
+    % append) when a consumer needs the helpers. Keeps @fflush declare and
+    % intentional exit(2) fatals out of unrelated modules.
+    (   option(emit_awk_fatal_runtime(true), Options)
+    ->  llvm_awk_fatal_runtime_ir(AwkFatalIR),
         atomic_list_concat([RuntimeFuncs0, '\n\n', AwkFatalIR], RuntimeFuncs)
+    ;   RuntimeFuncs = RuntimeFuncs0
     ),
 
     % Compile predicates (native or WAM fallback). Any predicate with a
@@ -20325,7 +20326,8 @@ wamo_utf8_bytes([C|Cs], Bytes) :-
 %  negative field indexes and division/modulo by zero. Sourced from
 %  templates/targets/llvm_wam/runtime/awk_fatal_checks.ll.mustache (ported
 %  from the hybrid fields.ll.mustache chunks; no template_library yet).
-%  Spliced into write_wam_llvm_project/3 unless emit_awk_fatal_runtime(false).
+%  Opt-in via write_wam_llvm_project/3 option emit_awk_fatal_runtime(true),
+%  or by appending this IR manually. Default project emit does not include it.
 llvm_awk_fatal_runtime_ir(IR) :-
     read_template_file(
         'templates/targets/llvm_wam/runtime/awk_fatal_checks.ll.mustache',
