@@ -1650,9 +1650,12 @@ check_selective_dispatch(Mode, Direction) :-
     ;   Direction == caller
     ->  assertion(\+ dispatch_lowered(Text, 'gwb_link/2')),
         assertion(LinkLowered == false),
-        assertion(dispatch_lowered(Text, 'gwb_call_wrap_helper/2')),
+        % gwb_call_wrap_helper/2 calls gwb_wrap_helper/2, whose bagof/3
+        % can yield another witness group. That callee now taints this
+        % caller, so selective-caller keeps it on the interpreter.
+        assertion(\+ dispatch_lowered(Text, 'gwb_call_wrap_helper/2')),
         assertion(CallerCalls > 0),
-        assertion(CallerLowered == true),
+        assertion(CallerLowered == false),
         assertion(CallerMixCalls > 0)
     ).
 
