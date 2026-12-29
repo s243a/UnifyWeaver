@@ -192,7 +192,8 @@ user:cx_w(k, 1).
 user:cx_w(k, 2).
 user:cx_later_w(k, 1).
 user:cx_later_w(_, _) :- throw(later_bag).
-user:cx_pred_throw(_) :- throw(inc_ball).
+user:cx_pred_throw(1) :- throw(inc_ball).
+user:cx_pred_throw(2) :- throw(later_ran).
 user:cx_cmp_throw(_, _, _) :- throw(sort_ball).
 user:cx_ite :- (throw(cond_ball) -> true ; throw(else_ran)).
 user:cx_once :- once(throw(cond_ball)).
@@ -214,19 +215,22 @@ user:cx_naf_throw :-
 user:cx_ignore_throw :-
     catch((ignore(throw(a)), catch(throw(b), b, true)), E, true),
     E == a.
+% A one-element catch already saw inc_ball on the reviewed head.
+% The later element throws later_ran, and the continuation catches b,
+% so a builtin that treats the throw as failure cannot pass.
 user:cx_include_throw :-
-    catch(include(cx_pred_throw, [1], L), E, true),
+    catch((include(cx_pred_throw, [1, 2], L), catch(throw(b), b, true)), E, true),
     E == inc_ball,
     var(L).
 user:cx_exclude_throw :-
-    catch(exclude(cx_pred_throw, [1], L), E, true),
+    catch((exclude(cx_pred_throw, [1, 2], L), catch(throw(b), b, true)), E, true),
     E == inc_ball,
     var(L).
 user:cx_maplist_throw :-
-    catch(maplist(cx_pred_throw, [1]), E, true),
+    catch((maplist(cx_pred_throw, [1, 2]), catch(throw(b), b, true)), E, true),
     E == inc_ball.
 user:cx_predsort_throw :-
-    catch(predsort(cx_cmp_throw, [2, 1], L), E, true),
+    catch((predsort(cx_cmp_throw, [2, 1], L), catch(throw(b), b, true)), E, true),
     E == sort_ball,
     var(L).
 user:cx_ite_throw :-
