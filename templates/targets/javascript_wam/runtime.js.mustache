@@ -1609,6 +1609,17 @@ function answer_var_index(name) {
 // (compare(2, 2.0) = >). compare_terms stays unchanged for sort/3,
 // compare/3, and aggregate_all(set).
 function compare_bagof_terms(intern, state, a, b) {
+  return compare_bagof_terms_(intern, state, a, b, false);
+}
+
+// Setof template ordering keeps the named-before-FA rule. Witness-group
+// ordering does not: a real FA witness and a named V witness must stay
+// in the same order the base runtime already uses.
+function compare_setof_terms(intern, state, a, b) {
+  return compare_bagof_terms_(intern, state, a, b, true);
+}
+
+function compare_bagof_terms_(intern, state, a, b, namedBeforeFa) {
   a = Runtime.deref(state, a);
   b = Runtime.deref(state, b);
   const ca = term_class_rank(a);
@@ -1628,13 +1639,14 @@ function compare_bagof_terms(intern, state, a, b) {
       if (ia === ib) return 0;
       return ia > ib ? -1 : 1;
     }
-    // Mixed FA/named names: a kept witness name sorts before a fresh
-    // FA answer variable. Lexical order puts "FA…" before "V…", which
-    // reverses SWI 9.0.4 setof when the first differing argument is a
-    // shared witness in one row and a fresh local in the other.
+    // Mixed FA/named names, setof templates only: a kept witness name
+    // sorts before a fresh FA answer variable. Lexical order puts "FA…"
+    // before "V…", which reverses SWI 9.0.4 setof when the first
+    // differing argument is a shared witness in one row and a fresh
+    // local in the other. Witness groups keep lexical mixed order.
     // Both-FA stays reverse numeric; two named copies stay lexical.
-    if (ia !== null) return 1;
-    if (ib !== null) return -1;
+    if (namedBeforeFa && ia !== null) return 1;
+    if (namedBeforeFa && ib !== null) return -1;
     return a.name < b.name ? -1 : 1;
   }
   if (ca === 1) {
@@ -1661,7 +1673,7 @@ function compare_bagof_terms(intern, state, a, b) {
     const fb = Runtime.functor_name(intern, b.fid);
     if (fa !== fb) return fa < fb ? -1 : 1;
     for (let i = 0; i < aa; i++) {
-      const c = compare_bagof_terms(intern, state, a.args[i], b.args[i]);
+      const c = compare_bagof_terms_(intern, state, a.args[i], b.args[i], namedBeforeFa);
       if (c !== 0) return c;
     }
     return 0;
@@ -1683,10 +1695,10 @@ function sort_unique_terms(intern, state, items) {
 
 function sort_unique_bagof_terms(intern, state, items) {
   const copy = items.slice();
-  copy.sort(function (x, y) { return compare_bagof_terms(intern, state, x, y); });
+  copy.sort(function (x, y) { return compare_setof_terms(intern, state, x, y); });
   const out = [];
   for (let i = 0; i < copy.length; i++) {
-    if (i === 0 || compare_bagof_terms(intern, state, copy[i], copy[i - 1]) !== 0) {
+    if (i === 0 || compare_setof_terms(intern, state, copy[i], copy[i - 1]) !== 0) {
       out.push(copy[i]);
     }
   }
