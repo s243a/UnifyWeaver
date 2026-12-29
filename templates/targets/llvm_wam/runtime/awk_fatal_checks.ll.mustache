@@ -5,6 +5,16 @@
 ; Later Stage A ports may fold these into the fields case library. Until then
 ; wam_llvm_target includes this fragment only when emit_awk_fatal_runtime(true)
 ; is set (or a caller appends llvm_awk_fatal_runtime_ir/1 manually).
+;
+; Host-module requirements: this fragment does NOT emit @write or @exit
+; declarations. The host (write_wam_llvm_project/3 external decls +
+; state.ll.mustache) must already provide write(i32, i8*, i64) and exit(i32).
+;
+; I/O order distinction (inherited from hybrid; do not "fix"):
+;   * @wam_awk_div_zero_fatal: fflush(NULL) then write(2, diagnostic) — buffered
+;     stdout is flushed BEFORE the diagnostic.
+;   * @wam_awk_field_index_checked fatal path: write(2, diagnostic) then exit(2);
+;     exit() flushes stdout AFTER the stderr write.
 
 ; fflush is required by @wam_awk_div_zero_fatal. Declared here so the opt-in
 ; fragment stays self-contained; default main modules never see this declare.

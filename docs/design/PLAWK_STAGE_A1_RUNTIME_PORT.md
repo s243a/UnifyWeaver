@@ -3,10 +3,19 @@
 **Stage:** A1 (narrow additive runtime port)
 **Status:** Draft PR — do not merge without exact-head review, green CI, and owner approval.
 
-This document is the Stage A1 port record. Its inventory core matches the deep refresh artifacts:
+This document is the Stage A1 port record. The 121-token map below is a
+**review inventory** for prioritizing later Stage A slices — it is **not** a
+proof of dependency closure for the awk-fatal cluster (that cluster's
+transitive deps are listed under Stage A1 delivered cluster).
 
-- `/opt/cursor/artifacts/PLAWK_STAGE_A1_INVENTORY.json` (full machine-readable)
-- `/opt/cursor/artifacts/PLAWK_STAGE_A1_INVENTORY.md` (human-readable twin)
+Reproduce the inventory pins and hybrid extracts with repository-relative
+commands (from the repo root):
+
+```bash
+git rev-parse origin/main
+git show 1454df8cd25a0325be3cf6f8ad300a2e89c652d4:templates/targets/llvm_wam/runtime/fields.ll.mustache
+python3 tests/fixtures/plawk_stage_a1/compare_awk_fatal_bodies.py
+```
 
 ## Exact pins
 
@@ -17,10 +26,11 @@ This document is the Stage A1 port record. Its inventory core matches the deep r
 | Stage A1 functional port commit | `5c332acf4487d7b5deffc6e3fce58209126c2252` |
 | Branch tip at inventory refresh | `de79601db74e779b9f47f7b26b1152666351a5d9` |
 
-Main worktree used for defines: `/tmp/plawk-a1-sandbox/main-base` @ main pin.
-Hybrid files via `git show <hybrid_ref>:<path>`.
+Hybrid files via `git show <hybrid_ref>:<path>`. Base-commit missing-functionality
+receipt: emit a default module at the main pin and show clang rejects a driver
+that calls `@wam_awk_divisor_checked` (undefined symbol).
 
-## Category totals (121 `@wam_*` tokens from `plawk_native_codegen.pl`)
+## Category totals (121 `@wam_*` tokens from `plawk_native_codegen.pl` — review inventory)
 
 | Category | Count | Notes |
 |----------|------:|-------|
@@ -252,12 +262,23 @@ All eight map to exported functions in hybrid `src/unifyweaver/targets/wam_cache
 `tests/core/test_wam_llvm_awk_fatal_runtime.pl`
 
 - Base evidence: default module (no opt-in) does not emit the helpers; linking a driver that calls `@wam_awk_divisor_checked` fails with an undefined reference.
-- Opt-in evidence: nonzero divisors / non-negative indexes return values; zero divisor and negative index exit status 2 with gawk-like `plawk: fatal: ...` messages.
-- Body compare fixture vs hybrid fragment for the three helpers.
+- Opt-in evidence: buffered stdout prefix + exact stderr (including trailing newline) + exit 2; divisor fatals use a merged-stream probe to pin fflush-before-diagnostic; negative-field keeps hybrid write(2)-then-exit order.
+- Explicit check that `emit_awk_fatal_runtime(false)` and the default (option absent) produce equivalent module output.
+- Argv-safe `process_create(path(clang), [...])` (paths with spaces).
+- Body compare fixture vs hybrid fragment for the four defines + two error constants.
 
-### `heap_grow` adjustment
+### Host deps and I/O order
 
-Scoped the legacy `exit(i32 2)` assertion to `@wam_heap_push` body so intentional awk fatal exits are not false positives.
+The opt-in fragment declares `@fflush` but requires the host module's `@write` /
+`@exit` declarations (`write_wam_llvm_project/3` externals + `state.ll.mustache`).
+Divisor fatals flush buffered stdout before the diagnostic; negative-field writes
+stderr then `exit(2)` (stdout flush after) — inherited hybrid order, not a bug.
+
+### `heap_grow` / default emit
+
+Because emission is **opt-in**, default modules never contain awk-fatal `exit(2)`.
+`tests/core/test_wam_llvm_heap_grow.pl` keeps its original module-wide
+`exit(i32 2)` assertion unchanged (no scoping required).
 
 
 ## Remaining missing clusters (with key transitive deps)
@@ -541,10 +562,12 @@ Default `write_wam_llvm_project/3` output is unchanged vs base. `test_wam_llvm_h
 keeps its original module-wide `exit(i32 2)` check.
 
 ### Base-commit missing-functionality receipt
-Against worktree at `84fc08afc746c4e4faa38d49fa2a68f5bf718aec`:
-- Emitted module SHA-256 `66fdaee3b4ba82ba191845b9752bf3a15c796c5705413db1e7414bf80b6e9fe5` has no `wam_awk_divisor_checked` / `wam_awk_field_index_checked`.
-- Appending a driver that calls `@wam_awk_divisor_checked` → clang exit 1 with `use of undefined value '@wam_awk_divisor_checked'`.
-- Full receipt: `/opt/cursor/artifacts/ir_compare/base_missing_receipt.txt`.
+Against checkout at `84fc08afc746c4e4faa38d49fa2a68f5bf718aec`:
+- Default-emitted module has no `wam_awk_divisor_checked` / `wam_awk_field_index_checked`.
+- Appending a driver that calls `@wam_awk_divisor_checked` → clang fails with
+  `use of undefined value '@wam_awk_divisor_checked'`.
+- Reproducible via the suite test `default_emit_fails_to_link_with_undefined_divisor_symbol`
+  and `python3 tests/fixtures/plawk_stage_a1/compare_awk_fatal_bodies.py` on the port tip.
 
 ### LLVM IR compare (default emit)
 | Module | Result | SHA-256 (prefix) |
@@ -574,3 +597,6 @@ Aggregate/continuation alternative coverage that **does** pass on head:
 ### CI discovery of new suite
 `.github/workflows/test.yml` lists core tests **explicitly**; it does **not** glob `tests/core/test_wam_llvm_*.pl`.
 Therefore `tests/core/test_wam_llvm_awk_fatal_runtime.pl` is **not** auto-discovered or run by existing CI (no CI wiring added in this stage).
+Recommended future home (pending owner): the primary Linux `test` job — already has
+`swipl` and `python3`; does **not** currently install `clang` (suite uses
+`condition(clang_available)` and would skip without it).
