@@ -65,6 +65,9 @@ jobs:
       - name: Fetch maraca-pl (Rattle syntax checker)
         run: git submodule update --init --depth 1 tests/rattle_check/maraca-pl
 
+      - name: Run Rattle fold sidecar tests
+        run: swipl -q -g run_sidecar_tests -t halt tests/test_rattle_fold_sidecars.pl
+
       - name: Run Rattle target tests
         run: |
           swipl -g run_tests -t halt tests/test_rattle_target.pl
