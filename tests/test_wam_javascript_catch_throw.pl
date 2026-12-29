@@ -82,6 +82,21 @@
 :- dynamic user:cx_findall_later/0.
 :- dynamic user:cx_bagof_throw/0.
 :- dynamic user:cx_bagof_later/0.
+:- dynamic user:cx_find_comp_throw/0.
+:- dynamic user:cx_find_comp_later/0.
+:- dynamic user:cx_bag_comp_throw/1.
+:- dynamic user:cx_bag_comp_later/1.
+:- dynamic user:cx_findall_comp_throw/0.
+:- dynamic user:cx_findall_comp_later/0.
+:- dynamic user:cx_bagof_comp_throw/0.
+:- dynamic user:cx_bagof_comp_later/0.
+:- dynamic user:cx_forall_ok/0.
+:- dynamic user:cx_forall_gen/0.
+:- dynamic user:cx_forall_act/0.
+:- dynamic user:cx_forall_gen_src/1.
+:- dynamic user:cx_forall_act_src/1.
+:- dynamic user:cx_forall_gen_throw/0.
+:- dynamic user:cx_forall_act_throw/0.
 :- dynamic user:cx_later_clause/0.
 :- dynamic user:cx_partial/0.
 :- dynamic user:cx_meta_cont/0.
@@ -135,9 +150,11 @@ user:cx_rethrow_inner :-
     catch(( catch(throw(a), C, throw(b)), C == a ), b, var(C)).
 % First clause recovers by failing, so the second clause must run.
 % A recovery that merely fails would also pass if catch/3 did nothing.
+% The successful catch first is what makes a no-op catch/3 fail the test.
 user:cx_recfail_pick(C) :- catch(throw(a), a, fail), C = first.
 user:cx_recfail_pick(second).
 user:cx_recfail :-
+    catch(throw(ready), ready, true),
     user:cx_recfail_pick(C),
     C == second.
 % Catcher binding is checked after the failing catch returns, not inside
@@ -245,12 +262,60 @@ user:cx_findall_throw :-
 user:cx_findall_later :-
     catch(findall(X, user:cx_later(X), _), E, true),
     E == later.
+% W is a witness, not an existential. The outer handler checks it stayed
+% unbound after the catch restored the machine.
 user:cx_bagof_throw :-
-    catch(bagof(X, W^(user:cx_w(W, X), throw(bag)), _), E, true),
-    E == bag.
+    catch(bagof(X, (user:cx_w(W, X), throw(bag)), _), E, true),
+    E == bag,
+    var(W).
 user:cx_bagof_later :-
-    catch(bagof(X, W^(user:cx_later_w(W, X)), _), E, true),
-    E == later_bag.
+    catch(bagof(X, user:cx_later_w(W, X), _), E, true),
+    E == later_bag,
+    var(W).
+% catch/3 enters its goal by jumping to the label, so a findall or bagof
+% written inside that goal runs as a builtin call. These bodies are
+% compiled in line: findall and witnessed bagof become BeginAggregate
+% and EndAggregate. The later-solution cases throw after one answer.
+user:cx_find_comp_throw :-
+    findall(X, (member(X, [1, 2]), throw(fa)), _).
+user:cx_find_comp_later :-
+    findall(X, user:cx_later(X), _).
+user:cx_bag_comp_throw(W) :-
+    bagof(X, (user:cx_w(W, X), throw(bag)), _).
+user:cx_bag_comp_later(W) :-
+    bagof(X, user:cx_later_w(W, X), _).
+user:cx_findall_comp_throw :-
+    catch(user:cx_find_comp_throw, E, true),
+    E == fa.
+user:cx_findall_comp_later :-
+    catch(user:cx_find_comp_later, E, true),
+    E == later.
+user:cx_bagof_comp_throw :-
+    catch(user:cx_bag_comp_throw(W), E, true),
+    E == bag,
+    var(W).
+user:cx_bagof_comp_later :-
+    catch(user:cx_bag_comp_later(W), E, true),
+    E == later_bag,
+    var(W).
+% Compiled forall/2 in a clause body. A forall/2 goal that is only known
+% at run time, as the goal of catch/3 or call/1, is a different form.
+user:cx_forall_ok :-
+    forall(user:cx_choice(_), true).
+user:cx_forall_gen_src(1).
+user:cx_forall_gen_src(_) :- throw(forall_gen).
+user:cx_forall_act_src(1).
+user:cx_forall_act_src(_) :- throw(forall_act).
+user:cx_forall_gen :-
+    forall(user:cx_forall_gen_src(_), true).
+user:cx_forall_act :-
+    forall(user:cx_choice(X), user:cx_forall_act_src(X)).
+user:cx_forall_gen_throw :-
+    catch(user:cx_forall_gen, E, true),
+    E == forall_gen.
+user:cx_forall_act_throw :-
+    catch(user:cx_forall_act, E, true),
+    E == forall_act.
 user:cx_later_clause :-
     catch(user:cx_two(X), E, true),
     E == first,
@@ -305,6 +370,13 @@ catch_preds([
     user:cx_ite_throw/0, user:cx_once_throw/0,
     user:cx_findall_throw/0, user:cx_findall_later/0,
     user:cx_bagof_throw/0, user:cx_bagof_later/0,
+    user:cx_find_comp_throw/0, user:cx_find_comp_later/0,
+    user:cx_bag_comp_throw/1, user:cx_bag_comp_later/1,
+    user:cx_findall_comp_throw/0, user:cx_findall_comp_later/0,
+    user:cx_bagof_comp_throw/0, user:cx_bagof_comp_later/0,
+    user:cx_forall_ok/0, user:cx_forall_gen/0, user:cx_forall_act/0,
+    user:cx_forall_gen_src/1, user:cx_forall_act_src/1,
+    user:cx_forall_gen_throw/0, user:cx_forall_act_throw/0,
     user:cx_later_clause/0, user:cx_partial/0,
     user:cx_meta_cont/0, user:cx_meta_alt/0, user:cx_meta_after/0,
     user:cx_meta_cut/0, user:cx_alts_ok/0, user:cx_alts_throw/0,
@@ -330,6 +402,9 @@ sel_caller_preds([
     cx_predsort_throw/0, cx_ite_throw/0, cx_once_throw/0,
     cx_call_ite/0, cx_call_once/0,
     cx_findall_throw/0, cx_findall_later/0, cx_bagof_throw/0, cx_bagof_later/0,
+    cx_findall_comp_throw/0, cx_findall_comp_later/0,
+    cx_bagof_comp_throw/0, cx_bagof_comp_later/0,
+    cx_forall_ok/0, cx_forall_gen_throw/0, cx_forall_act_throw/0,
     cx_later_clause/0, cx_partial/0, cx_meta_cont/0, cx_meta_alt/0,
     cx_meta_after/0, cx_meta_cut/0, cx_alts_ok/0, cx_alts_throw/0,
     cx_run/0, cx_redo_first/0
@@ -361,7 +436,9 @@ true_queries([
     cx_call_disj, cx_call_ite_goal, cx_naf_throw, cx_ignore_throw,
     cx_include_throw, cx_exclude_throw, cx_maplist_throw, cx_predsort_throw,
     cx_ite_throw, cx_once_throw, cx_findall_throw, cx_findall_later,
-    cx_bagof_throw, cx_bagof_later, cx_later_clause, cx_partial,
+    cx_bagof_throw, cx_bagof_later, cx_findall_comp_throw, cx_findall_comp_later,
+    cx_bagof_comp_throw, cx_bagof_comp_later, cx_forall_ok,
+    cx_forall_gen_throw, cx_forall_act_throw, cx_later_clause, cx_partial,
     cx_meta_cont, cx_meta_alt, cx_meta_after, cx_meta_cut,
     cx_alts_ok, cx_alts_throw, cx_run
 ]).
@@ -612,8 +689,27 @@ test(compile_all_modes, [setup(setup_catch_throw)]) :-
     forall(member(Mode, Modes),
            ( mode_dir(Mode, Dir),
              directory_file_path(Dir, 'js/generated_program.js', Path),
-             assertion(exists_file(Path))
+             assertion(exists_file(Path)),
+             assert_compiled_aggregates(Mode)
            )).
+
+% The compiled bodies, not the findall/bagof written inside catch/3,
+% are the BeginAggregate path. Witnessed bagof names its witness register.
+assert_compiled_aggregates(Mode) :-
+    generated_program(Mode, Text),
+    assertion(sub_string(Text, _, _, _, 'I.BeginAggregate("collect"')),
+    assertion(sub_string(Text, _, _, _, 'I.BeginAggregate("bagof"')),
+    assertion(sub_string(Text, _, _, _, 'I.EndAggregate(')),
+    witnessed_bagof_emitted(Text),
+    format('catch-throw compiled aggregates mode ~w begin_collect=yes begin_bagof=yes~n',
+           [Mode]).
+
+witnessed_bagof_emitted(Text) :-
+    sub_string(Text, _, _, After, 'I.BeginAggregate("bagof"'),
+    sub_string(Text, _, After, 0, Rest),
+    split_string(Rest, "\n", "", [Line|_]),
+    assertion(sub_string(Line, _, _, _, ', [')),
+    assertion(\+ sub_string(Line, _, _, _, ', []')).
 
 test(lowering_selection, [setup(setup_catch_throw)]) :-
     emit_modes(Modes),
