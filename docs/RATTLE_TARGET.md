@@ -207,6 +207,69 @@ The pinned guide (`rattle/docs/GUIDE.md`, lines 95 to 97) says a plain-Rattle
 
 `tests/rattle_build/` is a Bazel skeleton for when a compiler exists; not wired into CI.
 
+### Opt-in proof sidecars for partial left folds
+
+Load [rattle_fold_sidecars.pl](../src/unifyweaver/targets/rattle_fold_sidecars.pl)
+explicitly. `rattle_fold_package(+PI, +Code, +Specs, -Files)` takes the
+ordinary plain output strings and returns six relative path and text pairs.
+The target registry and `rattle_specs/2` still emit the original bytes.
+No files are written by this predicate.
+
+Only the two-clause forward fold over `&[i64]` is admitted, with the base
+`p([], A, A)` followed by `p([H|T], A, S) :- B is A - H, p(T, B, S)`
+or its `A + H` counterpart. The check uses the stored clauses in `user`.
+Even `H + A` is refused here, though normal generation accepts it.
+The initializer must be the seed. The operation determines the exact
+`PrefixDifferencesFit` or `PrefixSumsFit` definition. The supplied source
+and spec must match fresh generation and the reviewed SHA-256 digests
+after substituting the reference predicate name. Use the same valid
+identifier for the crate and function. Names needing sanitization and
+`core`, `op` and `length` are excluded to avoid dependency and import
+collisions. There is no option to supply a different law, template or
+totality attribute. An unsupported package fails, and existing compiler
+and file errors propagate.
+
+From the repository root with SWI-Prolog, this writes a new package
+under a fresh directory. Use `sub_fold/3` in place of `test_sum/3` to
+emit subtraction.
+
+```bash
+export FOLD_DIR="$(mktemp -d)"
+swipl -q -g "
+  use_module('src/unifyweaver/targets/rattle_fold_sidecars'),
+  use_module(library(filesex)),
+  PI = test_sum/3,
+  target_registry:compile_to_target(rattle, PI, [rattle_form(plain)], Code),
+  rattle_target:rattle_specs(PI, Specs),
+  rattle_fold_package(PI, Code, Specs, Files),
+  getenv('FOLD_DIR', Dir),
+  forall(member(Rel-Text, Files),
+         (directory_file_path(Dir, Rel, File),
+          file_directory_name(File, Parent),
+          make_directory_path(Parent),
+          write_rattle_program(Text, File)))" -t halt tests/test_rattle_target.pl
+```
+
+The package includes `BUILD.bazel`, unchanged `src/lib.rt`, the original
+spec text with a module declaration and checked adapter in `specs/Lib.antt`,
+the shared `specs/Fold.antt`, and `proofs/{Invariants,Lib}.antt`.
+The invariant tracks the processed prefix and the residual safety condition
+on the remaining suffix. The law must prove both that the **next** result
+fits and that the residual condition still holds. See the
+[shared proof](../src/unifyweaver/targets/rattle_fold/Fold.antt).
+It requires no numeric length cap.
+
+For a package at `my_sum/` in a prepared Bazel workspace with the pinned
+Rattle dependency, use `bazel build //my_sum:test_sum` for the library
+checks. Emission, a code-only build and Maraca syntax checks give no proof
+verdict. The partial postcondition applies on return. No termination,
+linked binary or generator-wide guarantee follows. The bounded classifier
+can check the original specs but may refuse the extended module.
+
+Run the lightweight admission, digest and boundary checks separately with
+`swipl -q -g run_sidecar_tests -t halt tests/test_rattle_fold_sidecars.pl`.
+They do not invoke the Rattle compiler.
+
 ## Stage 2, S2.1: more accumulator steps
 
 The tail recursion hook accepts four steps, each only in its exact shape (base clause
