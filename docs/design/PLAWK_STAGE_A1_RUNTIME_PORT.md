@@ -15,7 +15,7 @@ This document is the Stage A1 port record. Its inventory core matches the deep r
 | `origin/main` (integration base) | `84fc08afc746c4e4faa38d49fa2a68f5bf718aec` |
 | Hybrid reference (pinned) | `1454df8cd25a0325be3cf6f8ad300a2e89c652d4` |
 | Stage A1 functional port commit | `5c332acf4487d7b5deffc6e3fce58209126c2252` |
-| Branch tip at inventory refresh | `5e387d7ea2df3aa9f69d12f427b588439962a6aa` |
+| Branch tip at inventory refresh | `de79601db74e779b9f47f7b26b1152666351a5d9` |
 
 Main worktree used for defines: `/tmp/plawk-a1-sandbox/main-base` @ main pin.
 Hybrid files via `git show <hybrid_ref>:<path>`.
