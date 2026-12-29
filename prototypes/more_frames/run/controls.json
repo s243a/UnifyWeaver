@@ -1,0 +1,501 @@
+[
+[
+"Italy has given $3 billion to Ukraine.",
+"aid",
+[
+"by"
+],
+[
+[
+"X gave money to Y.",
+"amount"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+2.784,
+"right"
+]
+}
+}
+],
+[
+"France has given more than $2 million to Italy.",
+"aid",
+[
+"to"
+],
+[
+[
+"Y gave money to X.",
+"amount"
+]
+],
+{
+"fuller": {},
+"more": {
+"to": [
+2.785,
+"right"
+]
+}
+}
+],
+[
+"Italy won $3 million in a lottery in Spain.",
+"aid",
+[],
+[],
+{
+"fuller": {},
+"more": {}
+}
+],
+[
+"Italy exported $5 million in goods to Kenya.",
+"export",
+[
+"by"
+],
+[
+[
+"X exported goods to Y.",
+"amount"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+5.034,
+"right"
+]
+}
+}
+],
+[
+"Kenya exported $5 million in goods to Italy.",
+"export",
+[
+"to"
+],
+[
+[
+"Y exported goods to X.",
+"amount"
+]
+],
+{
+"fuller": {},
+"more": {
+"to": [
+5.0335,
+"right"
+]
+}
+}
+],
+[
+"Italy spent $5 million on a museum in Kenya.",
+"export",
+[],
+[
+[
+"X spent money on a museum in Kenya.",
+"amount"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+0.278,
+"doubt"
+],
+"to": [
+0.076,
+"doubt"
+]
+}
+}
+],
+[
+"Italy owes France $3 billion.",
+"owe",
+[
+"by"
+],
+[
+[
+"X owed Y money.",
+"amount"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+4.252,
+"right"
+]
+}
+}
+],
+[
+"Italy lent Greece $3 billion.",
+"lend",
+[
+"by"
+],
+[
+[
+"X lent Y money.",
+"amount"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+4.736,
+"right"
+]
+}
+}
+],
+[
+"Exports to Italy from Pakistan are rice.",
+"export",
+[
+"to"
+],
+[
+[
+"This is about exports from Y to X.",
+"two_sides"
+]
+],
+{
+"fuller": {},
+"more": {
+"to": [
+4.35,
+"right"
+]
+}
+}
+],
+[
+"Exports from Italy to Pakistan include cars.",
+"export",
+[
+"by"
+],
+[
+[
+"This is about exports from X to Y.",
+"two_sides"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+4.429,
+"right"
+]
+}
+}
+],
+[
+"Tourists from Italy to Pakistan pay for a visa.",
+"export",
+[],
+[
+[
+"This is about tourists from X to Y.",
+"two_sides"
+]
+],
+{
+"fuller": {},
+"more": {}
+}
+],
+[
+"The road from Italy to Austria is closed.",
+"invade",
+[],
+[
+[
+"This is about road from X to Y.",
+"two_sides"
+]
+],
+{
+"fuller": {},
+"more": {}
+}
+],
+[
+"After a win over Spain, Italy met France in the final.",
+"beat",
+[
+"by"
+],
+[
+[
+"X met Y.",
+null
+],
+[
+"This is about X's win over Y.",
+"nobodys"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+4.264,
+"right"
+]
+}
+}
+],
+[
+"After a defeat to Spain, Italy left the tournament.",
+"beat",
+[
+"to"
+],
+[
+[
+"This is about X's defeat to Y.",
+"nobodys"
+]
+],
+{
+"fuller": {},
+"more": {
+"to": [
+3.609,
+"right"
+]
+}
+}
+],
+[
+"After a match in Spain, Italy left the tournament.",
+"beat",
+[],
+[
+[
+"X left a tournament after a match in Spain.",
+null
+]
+],
+{
+"fuller": {},
+"more": {}
+}
+],
+[
+"Italian soldiers were deployed to Somalia.",
+"send troops",
+[
+"by"
+],
+[
+[
+"X's soldiers were deployed to Y.",
+"moved"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+5.028,
+"right"
+]
+}
+}
+],
+[
+"French soldiers were stationed in Italy.",
+"send troops",
+[
+"to"
+],
+[
+[
+"French soldiers were stationed in X.",
+"moved"
+]
+],
+{
+"fuller": {},
+"more": {
+"to": [
+4.278,
+"right"
+]
+}
+}
+],
+[
+"Italian singers were invited to Somalia.",
+"send troops",
+[],
+[
+[
+"X's singers were invited to Y.",
+"moved"
+]
+],
+{
+"fuller": {},
+"more": {}
+}
+],
+[
+"Two Italians were arrested in Germany.",
+"arrest",
+[
+"to"
+],
+[
+[
+"X's people were arrested in Y.",
+"moved"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+0.074,
+"right"
+],
+"to": [
+5.112,
+"right"
+]
+}
+}
+],
+[
+"Two Germans were arrested in Italy.",
+"arrest",
+[
+"by"
+],
+[
+[
+"Two Germans were arrested in X.",
+"moved"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+4.6435,
+"open"
+],
+"to": [
+1.268,
+"open"
+]
+}
+}
+],
+[
+"Two Italians were born in Germany.",
+"arrest",
+[],
+[
+[
+"X's people were born in Y.",
+"moved"
+]
+],
+{
+"fuller": {},
+"more": {}
+}
+],
+[
+"Products from Italy were shipped to Japan.",
+"export",
+[
+"by"
+],
+[
+[
+"X's products were shipped to Y.",
+"moved"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+4.57,
+"right"
+]
+}
+}
+],
+[
+"Products from Italy were banned in Japan.",
+"ban",
+[
+"to"
+],
+[
+[
+"X's products were banned in Y.",
+"moved"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+0.302,
+"right"
+],
+"to": [
+5.088,
+"right"
+]
+}
+}
+],
+[
+"Kenya had troops deployed in Italy.",
+"send troops",
+[
+"to"
+],
+[
+[
+"Y's troops were deployed in X.",
+"moved"
+]
+],
+{
+"fuller": {},
+"more": {
+"to": [
+4.942,
+"right"
+]
+}
+}
+]
+]
