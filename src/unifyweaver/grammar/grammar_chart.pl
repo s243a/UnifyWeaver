@@ -24,7 +24,8 @@
     grammar_chart_decode/4,     % grammar_chart_decode(+Inputs, +Options, +Rows, -Results)
     with_grammar/2,             % with_grammar(+Options, :Goal)
     word_rows/2,                % word_rows(+Options, -Rows)
-    decoded_trees/3             % decoded_trees(+Input, +Rows, -Trees)
+    decoded_trees/3,            % decoded_trees(+Input, +Rows, -Trees)
+    made_from/1                 % made_from(-Hash)
 ]).
 
 :- use_module(library(lists)).
@@ -995,6 +996,7 @@ export(Outputs, WordWires, Words, WordCount, Export) :-
                                           made_from:MadeFrom})
     ).
 
+%% made_from(-Hash) is det.  Call it inside with_grammar/2.
 % The SHA-256 of all that gives the numbers of the two kernels their meaning:
 % the rules, the rows of the word table in order, and the limits.
 made_from(Hash) :-

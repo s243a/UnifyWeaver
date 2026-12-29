@@ -28,11 +28,14 @@ again. Never read the missing words of such a row as "not there".
 
 A reading belongs to its rules, word table and limits (``made_from``). Another
 reader goes on with it only if all of those are the same.
+
+``Reading.opened`` lists the phrases that were opened, and with them which
+stands in which. ``grammar_facts.NestedFactReader`` reads who did what from it.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .grammar_chart import GrammarChart, compare, grammar_id, show
@@ -56,6 +59,11 @@ class Phrases:
     def __len__(self) -> int:
         return len(self.row)
 
+    def and_then(self, more: "Phrases") -> "Phrases":
+        import torch
+
+        return Phrases(*(torch.cat([getattr(self, f.name), getattr(more, f.name)]) for f in fields(self)))
+
 
 @dataclass
 class Reading:
@@ -68,6 +76,7 @@ class Reading:
     phrases: Phrases    # what is still to open
     passes: int         # how many were used
     made_from: str      # the hash of the rules, word table and limits
+    opened: Phrases     # every phrase that was opened, outer ones first
 
     def unfinished(self) -> Any:
         """One bool per row."""
@@ -127,17 +136,55 @@ class LevelReader:
         is not a parse has pattern 0 and nothing to open."""
         if passes is not None and passes < 1:
             raise ValueError("the first pass is needed for the counts")
+        rows = self._own_rows(rows)
+        reading = self._begin(rows, self._launch(self._sentence_op, self.sentence, rows))
+        return self.go_on(reading, None if passes is None else passes - 1)
+
+    def every_parse(self, rows: Any, passes: Optional[int] = None) -> Tuple[Any, Reading, Any]:
+        """``(first, reading, sentence)`` for sentences given as rows with
+        K = 0. ``first`` has one row of numbers per sentence, of which the
+        counts are for use: its words are not read. ``reading`` has one row
+        per parse, by sentence and then by K, and ``sentence`` says whose. A
+        sentence without a parse has none. Every parse or an error, as
+        ``GrammarChart.enumerate`` says."""
+        torch = self.torch
+        if passes is not None and passes < 1:
+            raise ValueError("the first pass is needed for the counts")
+        rows = self._own_rows(rows)
+        rows[:, 0] = 0
+
+        def checked(x: Any) -> Tuple[Any, Any, Any]:                # before a count decides on any size
+            fine = torch.zeros(len(x), dtype=torch.int64, device=self.device)
+            return self._launch(self._sentence_op, self.sentence, x), fine, fine + ROW_OK
+
+        first, sentence, k, more = self.sentence.enumerate(rows, checked)
+        has = torch.nonzero(first[:, self.names.index("trees")] > 0).squeeze(1)
+        sentence, k = torch.cat([has, sentence]), torch.cat([torch.zeros_like(has), k])
+        order = torch.argsort(sentence * self.sentence.max_rank + k)
+        sentence, out = sentence[order], torch.cat([first[has], more])[order]
+        wanted = rows[sentence]
+        wanted[:, 0] = k[order]
+        reading = self._begin(wanted, out)
+        return first[:, :len(self.names)], self.go_on(reading, None if passes is None else passes - 1), sentence
+
+    def _own_rows(self, rows: Any) -> Any:
+        """A checked copy: the caller may change theirs."""
         torch = self.torch
         rows = torch.as_tensor(rows)
         if rows.dtype not in (torch.int32, torch.int64) or rows.dim() != 2 or rows.shape[1] != 2 + self.max_words:
             raise TypeError(f"rows must be whole numbers, [batch, {2 + self.max_words}]")
-        rows = rows.to(self.device, torch.int64, copy=True)         # the caller may change theirs
-        out = self._launch(self._sentence_op, self.sentence, rows)
+        return rows.to(self.device, torch.int64, copy=True)
+
+    def _begin(self, rows: Any, out: Any) -> Reading:
+        """A reading whose first pass gave ``out``."""
+        torch = self.torch
         each = torch.arange(len(rows), device=self.device)
         waiting = self._found(self.sentence, out, each, torch.zeros_like(each))
-        reading = Reading(rows, out[:, :len(self.names)].clone(), list(self.names), waiting, 1, self.made_from)
+        none = torch.zeros(0, dtype=torch.int64, device=self.device)
+        reading = Reading(rows, out[:, :len(self.names)].clone(), list(self.names), waiting, 1, self.made_from,
+                          Phrases(*[none] * 6))
         self._check(reading, waiting)
-        return self.go_on(reading, None if passes is None else passes - 1)
+        return reading
 
     def go_on(self, reading: Reading, passes: Optional[int] = None) -> Reading:
         """Up to ``passes`` more passes, in place. Each opens every phrase
@@ -173,6 +220,7 @@ class LevelReader:
             i, j = torch.nonzero(tags, as_tuple=True)
             reading.answers[p.row[i], first_tag + p.start[i] + j] = \
                 tags[i, j] + TAG_BASE * (p.place[i] - self.nested_place)
+            reading.opened = reading.opened.and_then(p)
             reading.phrases = found
             reading.passes += 1
             done += 1
