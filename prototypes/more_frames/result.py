@@ -32,6 +32,7 @@ last = importlib.util.module_from_spec(spec)                             # it fi
 spec.loader.exec_module(last)
 older, judge, system, WAYS, RULES = last.older, last.judge, arms.system, last.WAYS, closer.RULES
 SAME = .002                                                              # two runs of the model can round differently
+OFF = {'most': None}                                                     # by how much they did, at most
 MINE = ('PLAN.md', 'seek.py', 'more.pl', 'more.py', 'closer.py', 'arms.py', 'used.py', 'readings.py', 'controls.py', 'result.py', 'pairs.json', 'anchors.json', 'counts.json', 'families.json',
         'run/practice.json', 'run/practice_added.json', 'run/trained.json', 'run/controls.json', 'run/seen_texts.json', 'run/readings.json', 'run/frames.json', 'run/bare.json',
         'run/own.json', 'run/model.json', 'run/scored.json', 'run/old_frames.json', 'run/old_bare.json', 'run/old_own.json')
@@ -70,7 +71,7 @@ def rows(frozen):
     if len(set(keys)) != len(keys) or len(frames) != len(found) or not set(keys) == set(model) == set(frames) == set(frozen['texts']):
         raise SystemExit('the readings, the frames or the scores are not those of the frozen sentences')
     closer.well_formed(found, bare, own, action, (None, *RULES))
-    as_before(frames, bare, own, action)
+    OFF['most'] = as_before(frames, bare, own, action)
     out = []
     for k, r in zip(keys, reading, strict=True):
         if r['relation'] != action[r['pair']] or not all(older.well_read(x) for w in WAYS for x in r[w]):
@@ -91,7 +92,7 @@ def freeze(cand):
     if load('run/trained.json') != json.loads(json.dumps(arms.trained(load('run/practice.json')))):
         raise SystemExit('run/trained.json is not what the practice sentences give')
     once(f'{HERE}/frozen.json', json.dumps(out, indent=0, sort_keys=True))
-    print(len(out['texts']), 'sentences frozen.', counts)
+    print(len(out['texts']), 'sentences frozen.', counts, '. The older arm differs from its own scripts by at most', OFF['most'])
 
 
 def foreseen(new, foresee, action, a='more', b='fuller'):
@@ -166,7 +167,7 @@ def earlier_test():
 
 def repeat_lines(m, action):
     """The earlier system, unchanged, on the new searches, and together with its own test."""
-    was, out = earlier_test(), ['The system of ../fuller_frames unchanged, average precision:']
+    was, out = earlier_test(), [f"The weights of ../fuller_frames unchanged, average precision. The closeness here differs from the one that its own scripts give by at most {OFF['most']}:"]
     old, theirs = last.measures(was, before()), {r['pair']: r['relation'] for r in was}
     if set(theirs) & set(action) or set(theirs.values()) & set(action.values()):
         raise SystemExit('the two tests share a pair or an action')
