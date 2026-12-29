@@ -201,6 +201,12 @@ total copy used the remaining slice length for termination. The target
 does not emit those proofs. The archive includes lightweight integrity
 and bounded replay commands.
 
+The [multiplication archive](../tests/fixtures/rattle/product_iterator/README.md)
+records checks at `32c1bc01b` for the generated partial `mul_fold/3` with
+extra proofs of prefix safety and the forward fold result. Only a separate
+total copy checked termination. The archive includes seven rejected
+controls and lightweight integrity and bounded replay commands.
+
 The pinned guide (`rattle/docs/GUIDE.md`, lines 95 to 97) says a plain-Rattle
 `main` that uses `println!` must be `#[unconfined]`, so it can't be total or have an
 `ensures`. The lint's direct-print check enforces this.

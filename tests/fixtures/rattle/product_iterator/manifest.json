@@ -1,0 +1,1349 @@
+{
+  "commit": "32c1bc01b847ee6ecc464e45ba3f214af65ff96e",
+  "tree": "7e188290dab8fe58291b83b13aee8a830d2dae5f",
+  "repo": "https://github.com/s243a/UnifyWeaver",
+  "submodule": {
+    "path": "tests/rattle_check/maraca-pl",
+    "repo": "https://github.com/s243a/maraca-pl",
+    "commit": "be212771914a232ea6ddd5fb3f855a9f14e2af3b"
+  },
+  "swi": "SWI-Prolog 9.2.9 x86_64-linux",
+  "compiler_distribution": "https://github.com/rattle-tools/rattle-toolchain",
+  "toolchain": {
+    "name": "rattle-toolchain",
+    "version": "0.2.0",
+    "unofficial": true,
+    "upstream": "https://github.com/anthropics/rattle",
+    "upstream_commit": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "bazel": "9.3.1",
+    "platform": "linux-x86_64",
+    "compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+  },
+  "compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "bazel_sha256": "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c",
+  "module_lock_sha256": "d27c0baad0207070a6e24a86d7eca7ea514d02cc7938c37bd2981ca037b10665",
+  "limits": {
+    "cgroup_bytes": 17179869184,
+    "cpu_quota": 4,
+    "timeout_seconds": 120,
+    "jobs": 1,
+    "anon_guard_bytes": 12884901888,
+    "min_disk_bytes": 4294967296
+  },
+  "reviewed_fold_zip_sha256": "667952150b3f2515ac30bdaffc185cb256b772a9474a2624ae212d9cbac94662",
+  "generation": {
+    "script": "generate.sh",
+    "predicate": "mul_fold/3",
+    "options": "[rattle_form(plain)]",
+    "exit": 0,
+    "production_sidecar": "declined",
+    "matches_goldens": true
+  },
+  "maraca": {
+    "script": "bounded.sh",
+    "driver": "maraca.pl",
+    "exit": 0,
+    "syntax_ok": 45,
+    "supported": 140,
+    "unsupported": 220
+  },
+  "emitter": "python3 emit.py /workspace/proof",
+  "generic_sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe",
+  "cases": [
+    {
+      "id": "mp_mul",
+      "target": "//mp_mul:mul_fold",
+      "op": "mul",
+      "mode": "partial",
+      "control": "-",
+      "theorem": "theorem checked",
+      "theorem_command": "python3 audit-local.py //mp_mul:mul_fold",
+      "theorem_log": "logs/mp_mul.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "bash code.sh",
+      "artifacts": {
+        "mul_fold.contracts": {
+          "bytes": 261623,
+          "sha256": "08d0a5c00b51a4d2ef82fa752ebd3c3b0c47f47f5bed2fe68ac8c5b82da4987e"
+        },
+        "mul_fold.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "mul_fold.contracts.layouts": {
+          "bytes": 36073,
+          "sha256": "85e9d19a7a1a09f9291a1c6ab3304e1196b88cc171ea2b0d5b996a0c087891ee"
+        },
+        "mul_fold.contracts.records": {
+          "bytes": 36721,
+          "sha256": "c5eeee47aa999e3fb4d5f3f8b6462fb0f7ffedf863904df8bc8bc22ab0e138a3"
+        },
+        "mul_fold.rtb": {
+          "bytes": 828,
+          "sha256": "9cbfa89f86c02a4afb9837a03a8f047f9f9d7c36480b25983a579b32c7834b3b"
+        },
+        "mul_fold.rtc": {
+          "bytes": 249,
+          "sha256": "c27a58a91f58903f6664826df7a0b779d9f74866f53ba2c218cc699ea5461dd2"
+        },
+        "mul_fold.rtg": {
+          "bytes": 301,
+          "sha256": "9a28c1916803a53ae629b9db6ab90d26d005619c7c088592f42aa5e148eeb4ed"
+        },
+        "mul_fold.rti": {
+          "bytes": 441,
+          "sha256": "f3aa3db0a6c0227f0f1560a4f5282628f26bc9763e6a4d17cdf03773f4deddda"
+        },
+        "mul_fold.rto": {
+          "bytes": 4633,
+          "sha256": "574c91ee6b7ac523e01bdfeab26631ba593ac9e913996bc024f75b83e70110fc"
+        },
+        "mul_fold.rts": {
+          "bytes": 3165,
+          "sha256": "b653d639cac83a8e4bdca29124001c354a4595e3b6fadf859486d0d3e728dc5f"
+        },
+        "mul_fold.theorem": {
+          "bytes": 1450291,
+          "sha256": "5c3f4d73bda5aac123e1aebbe54efeed243be251c3f59d08ec225c7e68c956ab"
+        },
+        "mul_fold.typing": {
+          "bytes": 1637306,
+          "sha256": "7bd45aefa51097aa5522f85be93f7d691c2e59766255a604d2fdbcaf22f2e560"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe",
+        "proofs/Invariants.antt": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0",
+        "proofs/Lib.antt": "07851f56357d2ba3ff38a632cd08c536e760fe1bbe198e1487b20b46edf0af5d",
+        "specs/Fold.antt": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe",
+        "specs/Lib.antt": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0",
+        "src/lib.rt": "53693c649bbb7b09626539355780c5bcd3effd27ec97e81d99a98c9c6e08d373"
+      }
+    },
+    {
+      "id": "mp_total",
+      "target": "//mp_total:mul_fold",
+      "op": "mul",
+      "mode": "total",
+      "control": "-",
+      "theorem": "theorem checked",
+      "theorem_command": "python3 audit-local.py //mp_total:mul_fold",
+      "theorem_log": "logs/mp_total.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "bash code.sh",
+      "artifacts": {
+        "mul_fold.contracts": {
+          "bytes": 262122,
+          "sha256": "682ddc54c5be492cbd97588e562a5df4a29e62cbee07b82a84f133dd59db0dc6"
+        },
+        "mul_fold.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "mul_fold.contracts.layouts": {
+          "bytes": 36073,
+          "sha256": "85e9d19a7a1a09f9291a1c6ab3304e1196b88cc171ea2b0d5b996a0c087891ee"
+        },
+        "mul_fold.contracts.records": {
+          "bytes": 36721,
+          "sha256": "bc1706b2f31539603fe2c7a28398d83f4306d9367e4b10db503e13c718f7882c"
+        },
+        "mul_fold.rtb": {
+          "bytes": 828,
+          "sha256": "9cbfa89f86c02a4afb9837a03a8f047f9f9d7c36480b25983a579b32c7834b3b"
+        },
+        "mul_fold.rtc": {
+          "bytes": 249,
+          "sha256": "c27a58a91f58903f6664826df7a0b779d9f74866f53ba2c218cc699ea5461dd2"
+        },
+        "mul_fold.rtg": {
+          "bytes": 301,
+          "sha256": "9a28c1916803a53ae629b9db6ab90d26d005619c7c088592f42aa5e148eeb4ed"
+        },
+        "mul_fold.rti": {
+          "bytes": 441,
+          "sha256": "f3aa3db0a6c0227f0f1560a4f5282628f26bc9763e6a4d17cdf03773f4deddda"
+        },
+        "mul_fold.rto": {
+          "bytes": 4633,
+          "sha256": "574c91ee6b7ac523e01bdfeab26631ba593ac9e913996bc024f75b83e70110fc"
+        },
+        "mul_fold.rts": {
+          "bytes": 3165,
+          "sha256": "b653d639cac83a8e4bdca29124001c354a4595e3b6fadf859486d0d3e728dc5f"
+        },
+        "mul_fold.theorem": {
+          "bytes": 1450796,
+          "sha256": "287ba9890865b3e2c3df37bb0fbe5768fd3cf7593ddb109edf93ece34343a61b"
+        },
+        "mul_fold.typing": {
+          "bytes": 1637811,
+          "sha256": "0e98d80d4cea7d1916e3773c99fb7727f33ab6a9c3a1ec066349bc35623a97dd"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe",
+        "proofs/Invariants.antt": "c88bca9ed335ff23a7ae9aeef9496aae3f529e3c26cba0a58885f581474eeeb7",
+        "proofs/Lib.antt": "07851f56357d2ba3ff38a632cd08c536e760fe1bbe198e1487b20b46edf0af5d",
+        "specs/Fold.antt": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe",
+        "specs/Lib.antt": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0",
+        "src/lib.rt": "204f6524927adf87b1a2c632e2ff78c5780a637a55f21c65d404beb939493fbc"
+      }
+    },
+    {
+      "id": "mp_missing",
+      "target": "//mp_missing:mul_fold",
+      "op": "mul",
+      "mode": "partial",
+      "control": "missing",
+      "theorem": "proof rejected",
+      "theorem_command": "python3 audit-local.py //mp_missing:mul_fold",
+      "theorem_log": "logs/mp_missing.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "bash code.sh",
+      "artifacts": {
+        "mul_fold.contracts": {
+          "bytes": 261623,
+          "sha256": "08d0a5c00b51a4d2ef82fa752ebd3c3b0c47f47f5bed2fe68ac8c5b82da4987e"
+        },
+        "mul_fold.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "mul_fold.contracts.layouts": {
+          "bytes": 36073,
+          "sha256": "85e9d19a7a1a09f9291a1c6ab3304e1196b88cc171ea2b0d5b996a0c087891ee"
+        },
+        "mul_fold.contracts.records": {
+          "bytes": 36721,
+          "sha256": "c5eeee47aa999e3fb4d5f3f8b6462fb0f7ffedf863904df8bc8bc22ab0e138a3"
+        },
+        "mul_fold.rtb": {
+          "bytes": 828,
+          "sha256": "9cbfa89f86c02a4afb9837a03a8f047f9f9d7c36480b25983a579b32c7834b3b"
+        },
+        "mul_fold.rtc": {
+          "bytes": 249,
+          "sha256": "c27a58a91f58903f6664826df7a0b779d9f74866f53ba2c218cc699ea5461dd2"
+        },
+        "mul_fold.rtg": {
+          "bytes": 301,
+          "sha256": "9a28c1916803a53ae629b9db6ab90d26d005619c7c088592f42aa5e148eeb4ed"
+        },
+        "mul_fold.rti": {
+          "bytes": 441,
+          "sha256": "f3aa3db0a6c0227f0f1560a4f5282628f26bc9763e6a4d17cdf03773f4deddda"
+        },
+        "mul_fold.rto": {
+          "bytes": 4633,
+          "sha256": "574c91ee6b7ac523e01bdfeab26631ba593ac9e913996bc024f75b83e70110fc"
+        },
+        "mul_fold.rts": {
+          "bytes": 3165,
+          "sha256": "b653d639cac83a8e4bdca29124001c354a4595e3b6fadf859486d0d3e728dc5f"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe",
+        "proofs/Invariants.antt": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0",
+        "proofs/Lib.antt": "0e2b8bbd1e3f421510a1b5a828b82d44e1e3a529de70a1c2c4b7c1817c99d770",
+        "specs/Fold.antt": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe",
+        "specs/Lib.antt": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0",
+        "src/lib.rt": "53693c649bbb7b09626539355780c5bcd3effd27ec97e81d99a98c9c6e08d373"
+      }
+    },
+    {
+      "id": "mp_wrong",
+      "target": "//mp_wrong:mul_fold",
+      "op": "mul",
+      "mode": "partial",
+      "control": "wrong",
+      "theorem": "proof rejected",
+      "theorem_command": "python3 audit-local.py //mp_wrong:mul_fold",
+      "theorem_log": "logs/mp_wrong.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "bash code.sh",
+      "artifacts": {
+        "mul_fold.contracts": {
+          "bytes": 261623,
+          "sha256": "08d0a5c00b51a4d2ef82fa752ebd3c3b0c47f47f5bed2fe68ac8c5b82da4987e"
+        },
+        "mul_fold.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "mul_fold.contracts.layouts": {
+          "bytes": 36073,
+          "sha256": "85e9d19a7a1a09f9291a1c6ab3304e1196b88cc171ea2b0d5b996a0c087891ee"
+        },
+        "mul_fold.contracts.records": {
+          "bytes": 36721,
+          "sha256": "c5eeee47aa999e3fb4d5f3f8b6462fb0f7ffedf863904df8bc8bc22ab0e138a3"
+        },
+        "mul_fold.rtb": {
+          "bytes": 828,
+          "sha256": "9cbfa89f86c02a4afb9837a03a8f047f9f9d7c36480b25983a579b32c7834b3b"
+        },
+        "mul_fold.rtc": {
+          "bytes": 249,
+          "sha256": "c27a58a91f58903f6664826df7a0b779d9f74866f53ba2c218cc699ea5461dd2"
+        },
+        "mul_fold.rtg": {
+          "bytes": 301,
+          "sha256": "9a28c1916803a53ae629b9db6ab90d26d005619c7c088592f42aa5e148eeb4ed"
+        },
+        "mul_fold.rti": {
+          "bytes": 441,
+          "sha256": "f3aa3db0a6c0227f0f1560a4f5282628f26bc9763e6a4d17cdf03773f4deddda"
+        },
+        "mul_fold.rto": {
+          "bytes": 4633,
+          "sha256": "574c91ee6b7ac523e01bdfeab26631ba593ac9e913996bc024f75b83e70110fc"
+        },
+        "mul_fold.rts": {
+          "bytes": 3165,
+          "sha256": "b653d639cac83a8e4bdca29124001c354a4595e3b6fadf859486d0d3e728dc5f"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe",
+        "proofs/Invariants.antt": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0",
+        "proofs/Lib.antt": "6def3d592bf85100f0360f065a6d45234fcf0bf000e6657abdcbe4f669853867",
+        "specs/Fold.antt": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe",
+        "specs/Lib.antt": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0",
+        "src/lib.rt": "53693c649bbb7b09626539355780c5bcd3effd27ec97e81d99a98c9c6e08d373"
+      }
+    },
+    {
+      "id": "mp_init",
+      "target": "//mp_init:mul_fold",
+      "op": "mul",
+      "mode": "partial",
+      "control": "init",
+      "theorem": "proof rejected",
+      "theorem_command": "python3 audit-local.py //mp_init:mul_fold",
+      "theorem_log": "logs/mp_init.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "bash code.sh",
+      "artifacts": {
+        "mul_fold.contracts": {
+          "bytes": 261623,
+          "sha256": "08d0a5c00b51a4d2ef82fa752ebd3c3b0c47f47f5bed2fe68ac8c5b82da4987e"
+        },
+        "mul_fold.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "mul_fold.contracts.layouts": {
+          "bytes": 36073,
+          "sha256": "85e9d19a7a1a09f9291a1c6ab3304e1196b88cc171ea2b0d5b996a0c087891ee"
+        },
+        "mul_fold.contracts.records": {
+          "bytes": 36721,
+          "sha256": "c5eeee47aa999e3fb4d5f3f8b6462fb0f7ffedf863904df8bc8bc22ab0e138a3"
+        },
+        "mul_fold.rtb": {
+          "bytes": 837,
+          "sha256": "5f508f785bdb0daceee0eff07c7c940bd9188a43b39d6ef7bb00702fa2f58f49"
+        },
+        "mul_fold.rtc": {
+          "bytes": 249,
+          "sha256": "c27a58a91f58903f6664826df7a0b779d9f74866f53ba2c218cc699ea5461dd2"
+        },
+        "mul_fold.rtg": {
+          "bytes": 301,
+          "sha256": "9a28c1916803a53ae629b9db6ab90d26d005619c7c088592f42aa5e148eeb4ed"
+        },
+        "mul_fold.rti": {
+          "bytes": 441,
+          "sha256": "f3aa3db0a6c0227f0f1560a4f5282628f26bc9763e6a4d17cdf03773f4deddda"
+        },
+        "mul_fold.rto": {
+          "bytes": 4634,
+          "sha256": "902f787b6234c67f8d4adde8f5e4764a35570e7fbfb8f2992c937e95d482c5e1"
+        },
+        "mul_fold.rts": {
+          "bytes": 3167,
+          "sha256": "3fd92ad851c64fa19ad2db97263e769bee6db6b268a753280024ecb90988af70"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe",
+        "proofs/Invariants.antt": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0",
+        "proofs/Lib.antt": "f200356a06c23291a6b5481f9b49431f9e7eed7a594b7ce71d86bd711332c9d4",
+        "specs/Fold.antt": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe",
+        "specs/Lib.antt": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0",
+        "src/lib.rt": "b82da4711b6d51c240075241b1bb33991fa49d6af1bfc8b9ae253fca777abfed"
+      }
+    },
+    {
+      "id": "mp_final",
+      "target": "//mp_final:mul_fold",
+      "op": "mul",
+      "mode": "partial",
+      "control": "final",
+      "theorem": "proof rejected",
+      "theorem_command": "python3 audit-local.py //mp_final:mul_fold",
+      "theorem_log": "logs/mp_final.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "bash code.sh",
+      "artifacts": {
+        "mul_fold.contracts": {
+          "bytes": 259015,
+          "sha256": "14d7e45972c712cbf6dd0b36a6923c466d9fd5337f3d6a3c45e71348b6d98c02"
+        },
+        "mul_fold.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "mul_fold.contracts.layouts": {
+          "bytes": 36073,
+          "sha256": "85e9d19a7a1a09f9291a1c6ab3304e1196b88cc171ea2b0d5b996a0c087891ee"
+        },
+        "mul_fold.contracts.records": {
+          "bytes": 36721,
+          "sha256": "83eb9f1fa39ac3d16583ec8952428242c582e1cd1556b000dbc63b62f2fdc9df"
+        },
+        "mul_fold.rtb": {
+          "bytes": 828,
+          "sha256": "9cbfa89f86c02a4afb9837a03a8f047f9f9d7c36480b25983a579b32c7834b3b"
+        },
+        "mul_fold.rtc": {
+          "bytes": 249,
+          "sha256": "c27a58a91f58903f6664826df7a0b779d9f74866f53ba2c218cc699ea5461dd2"
+        },
+        "mul_fold.rtg": {
+          "bytes": 301,
+          "sha256": "9a28c1916803a53ae629b9db6ab90d26d005619c7c088592f42aa5e148eeb4ed"
+        },
+        "mul_fold.rti": {
+          "bytes": 441,
+          "sha256": "f3aa3db0a6c0227f0f1560a4f5282628f26bc9763e6a4d17cdf03773f4deddda"
+        },
+        "mul_fold.rto": {
+          "bytes": 4633,
+          "sha256": "574c91ee6b7ac523e01bdfeab26631ba593ac9e913996bc024f75b83e70110fc"
+        },
+        "mul_fold.rts": {
+          "bytes": 3165,
+          "sha256": "b653d639cac83a8e4bdca29124001c354a4595e3b6fadf859486d0d3e728dc5f"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe",
+        "proofs/Invariants.antt": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0",
+        "proofs/Lib.antt": "262179df1f09b85e8efde77243c07b8b7f68cc6fe719e9e5c79913a3cb81aca1",
+        "specs/Fold.antt": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe",
+        "specs/Lib.antt": "7bdb150d73914b6a407df30d816b0d8404bc9d5eac6f36cdf4e33764d10732c2",
+        "src/lib.rt": "53693c649bbb7b09626539355780c5bcd3effd27ec97e81d99a98c9c6e08d373"
+      }
+    },
+    {
+      "id": "mp_op",
+      "target": "//mp_op:mul_fold",
+      "op": "mul",
+      "mode": "partial",
+      "control": "operation",
+      "theorem": "proof rejected",
+      "theorem_command": "python3 audit-local.py //mp_op:mul_fold",
+      "theorem_log": "logs/mp_op.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "bash code.sh",
+      "artifacts": {
+        "mul_fold.contracts": {
+          "bytes": 261623,
+          "sha256": "08d0a5c00b51a4d2ef82fa752ebd3c3b0c47f47f5bed2fe68ac8c5b82da4987e"
+        },
+        "mul_fold.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "mul_fold.contracts.layouts": {
+          "bytes": 36073,
+          "sha256": "85e9d19a7a1a09f9291a1c6ab3304e1196b88cc171ea2b0d5b996a0c087891ee"
+        },
+        "mul_fold.contracts.records": {
+          "bytes": 36721,
+          "sha256": "c5eeee47aa999e3fb4d5f3f8b6462fb0f7ffedf863904df8bc8bc22ab0e138a3"
+        },
+        "mul_fold.rtb": {
+          "bytes": 828,
+          "sha256": "c6a8fbe30665099b732835efa64c9f09be1e430965c6dcb14f0c4b2f9c253280"
+        },
+        "mul_fold.rtc": {
+          "bytes": 249,
+          "sha256": "c27a58a91f58903f6664826df7a0b779d9f74866f53ba2c218cc699ea5461dd2"
+        },
+        "mul_fold.rtg": {
+          "bytes": 301,
+          "sha256": "9a28c1916803a53ae629b9db6ab90d26d005619c7c088592f42aa5e148eeb4ed"
+        },
+        "mul_fold.rti": {
+          "bytes": 441,
+          "sha256": "f3aa3db0a6c0227f0f1560a4f5282628f26bc9763e6a4d17cdf03773f4deddda"
+        },
+        "mul_fold.rto": {
+          "bytes": 4632,
+          "sha256": "79fdeb8588b30033245141133ecd5bd58e16871327751cfeb89c5e51ad3ae320"
+        },
+        "mul_fold.rts": {
+          "bytes": 3164,
+          "sha256": "d78a9715dd23aff83919d29dcc09f07477f7170e1ceafd8ca4b8ed8ba70cdc39"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe",
+        "proofs/Invariants.antt": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0",
+        "proofs/Lib.antt": "1e8126d2856fee4c5ccc0d22548f9093a3c4f8e2c09990af3422158710f7fd96",
+        "specs/Fold.antt": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe",
+        "specs/Lib.antt": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0",
+        "src/lib.rt": "c6db4cd78d2f310c104fc1e9e4b6c3c7bda77a2bde1cfb08ef438bdbee547d01"
+      }
+    },
+    {
+      "id": "mp_result",
+      "target": "//mp_result:mul_fold",
+      "op": "mul",
+      "mode": "partial",
+      "control": "result",
+      "theorem": "proof rejected",
+      "theorem_command": "python3 audit-local.py //mp_result:mul_fold",
+      "theorem_log": "logs/mp_result.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "bash code.sh",
+      "artifacts": {
+        "mul_fold.contracts": {
+          "bytes": 261623,
+          "sha256": "08d0a5c00b51a4d2ef82fa752ebd3c3b0c47f47f5bed2fe68ac8c5b82da4987e"
+        },
+        "mul_fold.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "mul_fold.contracts.layouts": {
+          "bytes": 36073,
+          "sha256": "85e9d19a7a1a09f9291a1c6ab3304e1196b88cc171ea2b0d5b996a0c087891ee"
+        },
+        "mul_fold.contracts.records": {
+          "bytes": 36721,
+          "sha256": "c5eeee47aa999e3fb4d5f3f8b6462fb0f7ffedf863904df8bc8bc22ab0e138a3"
+        },
+        "mul_fold.rtb": {
+          "bytes": 828,
+          "sha256": "af4277709ba5856c3a5bd1afa6f1178e85eb987bd91fcad605f2329c2ceb4063"
+        },
+        "mul_fold.rtc": {
+          "bytes": 249,
+          "sha256": "c27a58a91f58903f6664826df7a0b779d9f74866f53ba2c218cc699ea5461dd2"
+        },
+        "mul_fold.rtg": {
+          "bytes": 301,
+          "sha256": "9a28c1916803a53ae629b9db6ab90d26d005619c7c088592f42aa5e148eeb4ed"
+        },
+        "mul_fold.rti": {
+          "bytes": 441,
+          "sha256": "f3aa3db0a6c0227f0f1560a4f5282628f26bc9763e6a4d17cdf03773f4deddda"
+        },
+        "mul_fold.rto": {
+          "bytes": 4633,
+          "sha256": "70899f037966e917f6ce6006785fde775d8e48211b1e4b6d9445ac5ca7d22881"
+        },
+        "mul_fold.rts": {
+          "bytes": 3151,
+          "sha256": "8b660a1e2428cbe495556f1bdbd981c8931258b10f2d2b84602cd5729c2f7381"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe",
+        "proofs/Invariants.antt": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0",
+        "proofs/Lib.antt": "5e3272844c1d28db695e2965bf653a968d378950760fc1d319baf789608eb18c",
+        "specs/Fold.antt": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe",
+        "specs/Lib.antt": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0",
+        "src/lib.rt": "84c9ec8cac7cb82a5cdd91f4436649097979419c353647066175e82a658b33f0"
+      }
+    },
+    {
+      "id": "mp_const",
+      "target": "//mp_const:mul_fold",
+      "op": "mul",
+      "mode": "total",
+      "control": "const",
+      "theorem": "proof rejected",
+      "theorem_command": "python3 audit-local.py //mp_const:mul_fold",
+      "theorem_log": "logs/mp_const.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "bash code.sh",
+      "artifacts": {
+        "mul_fold.contracts": {
+          "bytes": 262122,
+          "sha256": "682ddc54c5be492cbd97588e562a5df4a29e62cbee07b82a84f133dd59db0dc6"
+        },
+        "mul_fold.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "mul_fold.contracts.layouts": {
+          "bytes": 36073,
+          "sha256": "85e9d19a7a1a09f9291a1c6ab3304e1196b88cc171ea2b0d5b996a0c087891ee"
+        },
+        "mul_fold.contracts.records": {
+          "bytes": 36721,
+          "sha256": "bc1706b2f31539603fe2c7a28398d83f4306d9367e4b10db503e13c718f7882c"
+        },
+        "mul_fold.rtb": {
+          "bytes": 828,
+          "sha256": "9cbfa89f86c02a4afb9837a03a8f047f9f9d7c36480b25983a579b32c7834b3b"
+        },
+        "mul_fold.rtc": {
+          "bytes": 249,
+          "sha256": "c27a58a91f58903f6664826df7a0b779d9f74866f53ba2c218cc699ea5461dd2"
+        },
+        "mul_fold.rtg": {
+          "bytes": 301,
+          "sha256": "9a28c1916803a53ae629b9db6ab90d26d005619c7c088592f42aa5e148eeb4ed"
+        },
+        "mul_fold.rti": {
+          "bytes": 441,
+          "sha256": "f3aa3db0a6c0227f0f1560a4f5282628f26bc9763e6a4d17cdf03773f4deddda"
+        },
+        "mul_fold.rto": {
+          "bytes": 4633,
+          "sha256": "574c91ee6b7ac523e01bdfeab26631ba593ac9e913996bc024f75b83e70110fc"
+        },
+        "mul_fold.rts": {
+          "bytes": 3165,
+          "sha256": "b653d639cac83a8e4bdca29124001c354a4595e3b6fadf859486d0d3e728dc5f"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe",
+        "proofs/Invariants.antt": "ebcefa13d7a9a1994657327df85c45d14164e78c3ef3b8a282f403750c217a2c",
+        "proofs/Lib.antt": "07851f56357d2ba3ff38a632cd08c536e760fe1bbe198e1487b20b46edf0af5d",
+        "specs/Fold.antt": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe",
+        "specs/Lib.antt": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0",
+        "src/lib.rt": "204f6524927adf87b1a2c632e2ff78c5780a637a55f21c65d404beb939493fbc"
+      }
+    },
+    {
+      "id": "mp_goals",
+      "target": "//mp_goals:mul_fold",
+      "op": "mul",
+      "mode": "total",
+      "control": "diagnostic",
+      "theorem": "open obligations",
+      "theorem_command": "python3 audit-local.py //mp_goals:mul_fold",
+      "theorem_log": "logs/mp_goals.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "bash code.sh",
+      "artifacts": {
+        "mul_fold.contracts": {
+          "bytes": 262122,
+          "sha256": "682ddc54c5be492cbd97588e562a5df4a29e62cbee07b82a84f133dd59db0dc6"
+        },
+        "mul_fold.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "mul_fold.contracts.layouts": {
+          "bytes": 36073,
+          "sha256": "85e9d19a7a1a09f9291a1c6ab3304e1196b88cc171ea2b0d5b996a0c087891ee"
+        },
+        "mul_fold.contracts.records": {
+          "bytes": 36721,
+          "sha256": "bc1706b2f31539603fe2c7a28398d83f4306d9367e4b10db503e13c718f7882c"
+        },
+        "mul_fold.rtb": {
+          "bytes": 828,
+          "sha256": "9cbfa89f86c02a4afb9837a03a8f047f9f9d7c36480b25983a579b32c7834b3b"
+        },
+        "mul_fold.rtc": {
+          "bytes": 249,
+          "sha256": "c27a58a91f58903f6664826df7a0b779d9f74866f53ba2c218cc699ea5461dd2"
+        },
+        "mul_fold.rtg": {
+          "bytes": 301,
+          "sha256": "9a28c1916803a53ae629b9db6ab90d26d005619c7c088592f42aa5e148eeb4ed"
+        },
+        "mul_fold.rti": {
+          "bytes": 441,
+          "sha256": "f3aa3db0a6c0227f0f1560a4f5282628f26bc9763e6a4d17cdf03773f4deddda"
+        },
+        "mul_fold.rto": {
+          "bytes": 4633,
+          "sha256": "574c91ee6b7ac523e01bdfeab26631ba593ac9e913996bc024f75b83e70110fc"
+        },
+        "mul_fold.rts": {
+          "bytes": 3165,
+          "sha256": "b653d639cac83a8e4bdca29124001c354a4595e3b6fadf859486d0d3e728dc5f"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe",
+        "proofs/Invariants.antt": "c88bca9ed335ff23a7ae9aeef9496aae3f529e3c26cba0a58885f581474eeeb7",
+        "proofs/Lib.antt": "1af2d462e297f01e395abb602c811f26996f3c0eff7cb43ad464d3c6c6ad7848",
+        "specs/Fold.antt": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe",
+        "specs/Lib.antt": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0",
+        "src/lib.rt": "204f6524927adf87b1a2c632e2ff78c5780a637a55f21c65d404beb939493fbc"
+      }
+    }
+  ],
+  "runs": [
+    {
+      "log": "logs/cache.log",
+      "log_sha256": "6e773bda2db63f09f28f102dae31f0d596199b2500e04dc362f610f0629e429f",
+      "command": "timeout -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --check_up_to_date @rattle//library/core:core",
+      "exit": 0,
+      "status": "cached",
+      "elapsed_m_ss": "0:17.75",
+      "max_rss_KiB": 421960,
+      "sampled_cgroup_peak_B": 5341720576,
+      "sampled_anon_peak_B": 594722816,
+      "diagnostics": []
+    },
+    {
+      "log": "logs/group.code.log",
+      "log_sha256": "481009cae676c4c9fc7a19e0f0ae6b67dfb4b0ed6492bd7c7faf6ae9dec09ee2",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --output_groups=code //mp_mul:mul_fold //mp_total:mul_fold //mp_missing:mul_fold //mp_wrong:mul_fold //mp_init:mul_fold //mp_final:mul_fold //mp_op:mul_fold //mp_result:mul_fold //mp_const:mul_fold //mp_goals:mul_fold",
+      "exit": 0,
+      "status": "code built",
+      "elapsed_m_ss": "0:23.88",
+      "max_rss_KiB": 432836,
+      "sampled_cgroup_peak_B": 6375419904,
+      "sampled_anon_peak_B": 961105920,
+      "diagnostics": []
+    },
+    {
+      "log": "logs/mp_mul.theorem.log",
+      "log_sha256": "d07ebaecbf59f5decf25688ee3fb4bc584122023c85f4d1047813fac01bd273a",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //mp_mul:mul_fold",
+      "exit": 0,
+      "status": "theorem checked",
+      "elapsed_m_ss": "0:18.92",
+      "max_rss_KiB": 515752,
+      "sampled_cgroup_peak_B": 6302445568,
+      "sampled_anon_peak_B": 986214400,
+      "diagnostics": [],
+      "goals": [],
+      "locations": [],
+      "stage": "default library checks"
+    },
+    {
+      "log": "logs/mp_total.theorem.log",
+      "log_sha256": "6e49ba4e467da2df4c39582fac49619d7b501766c0d795820638f2010873059c",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //mp_total:mul_fold",
+      "exit": 0,
+      "status": "theorem checked",
+      "elapsed_m_ss": "0:21.95",
+      "max_rss_KiB": 519700,
+      "sampled_cgroup_peak_B": 6372945920,
+      "sampled_anon_peak_B": 959463424,
+      "diagnostics": [],
+      "goals": [],
+      "locations": [],
+      "stage": "default library checks"
+    },
+    {
+      "log": "logs/mp_missing.theorem.log",
+      "log_sha256": "f847cd7e9293d6d07f0679ec2b5ae68ac337f8879e1a2f81fc648a520ea8cf7a",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //mp_missing:mul_fold",
+      "exit": 1,
+      "status": "proof rejected",
+      "elapsed_m_ss": "0:17.92",
+      "max_rss_KiB": 526132,
+      "sampled_cgroup_peak_B": 6367531008,
+      "sampled_anon_peak_B": 946708480,
+      "diagnostics": [
+        "list a hypothesis at its arguments, write the step by hand, or call `grind` — `grind_qf` finds no proof, but the goal may hold"
+      ],
+      "goals": [],
+      "locations": [
+        "mp_missing/proofs/Lib.antt:18:6"
+      ],
+      "stage": "RattleTheorem"
+    },
+    {
+      "log": "logs/mp_wrong.theorem.log",
+      "log_sha256": "799981fd92e02d4a2743a3ac221bf8157cdccbc8f677764a456705214fd611f2",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //mp_wrong:mul_fold",
+      "exit": 1,
+      "status": "proof rejected",
+      "elapsed_m_ss": "0:17.44",
+      "max_rss_KiB": 526212,
+      "sampled_cgroup_peak_B": 6399000576,
+      "sampled_anon_peak_B": 976437248,
+      "diagnostics": [
+        "computed as far as they go, the two types differ only where one has `a *ℤ x` (expected) and the other has `a` (found), in 2 places: expected type `Safe a x`, but this has type `Fits 64 a`"
+      ],
+      "goals": [],
+      "locations": [
+        "mp_wrong/proofs/Lib.antt:18:6"
+      ],
+      "stage": "RattleTheorem"
+    },
+    {
+      "log": "logs/mp_init.theorem.log",
+      "log_sha256": "1f21a2f0b36503d1bd5f759619fb116ffeccd17ab0758ea0baa243427bf41e86",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //mp_init:mul_fold",
+      "exit": 1,
+      "status": "proof rejected",
+      "elapsed_m_ss": "0:17.58",
+      "max_rss_KiB": 521952,
+      "sampled_cgroup_peak_B": 6370004992,
+      "sampled_anon_peak_B": 946323456,
+      "diagnostics": [
+        "`mul_fold` has goals that its tactic doesn't prove"
+      ],
+      "goals": [
+        "loop-item-init, line 13 : mul_fold.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = pos 0; item-iterator = into_iter.result; acc-initial = pos 0; item-iterator-initial = into_iter.result; target = target; }"
+      ],
+      "locations": [
+        "mp_init/src/lib.rt:8:1"
+      ],
+      "stage": "RattleTheorem"
+    },
+    {
+      "log": "logs/mp_final.theorem.log",
+      "log_sha256": "62145fec547e4e6af07bd03c3d7176f5b6fefb68e56154dc2d403f3154061152",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //mp_final:mul_fold",
+      "exit": 1,
+      "status": "proof rejected",
+      "elapsed_m_ss": "0:17.69",
+      "max_rss_KiB": 521424,
+      "sampled_cgroup_peak_B": 6396211200,
+      "sampled_anon_peak_B": 982171648,
+      "diagnostics": [
+        "list a hypothesis at its arguments, write the step by hand, or call `grind` — `grind_qf` finds no proof, but the goal may hold"
+      ],
+      "goals": [],
+      "locations": [
+        "mp_final/proofs/Lib.antt:18:6"
+      ],
+      "stage": "RattleTheorem"
+    },
+    {
+      "log": "logs/mp_op.theorem.log",
+      "log_sha256": "e73136b9c61edc7ac61c47b950b4ae1dfcfbe37c65db41d9032f4212f6eaa7d2",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //mp_op:mul_fold",
+      "exit": 1,
+      "status": "proof rejected",
+      "elapsed_m_ss": "0:18.73",
+      "max_rss_KiB": 524964,
+      "sampled_cgroup_peak_B": 6353723392,
+      "sampled_anon_peak_B": 938156032,
+      "diagnostics": [
+        "list a hypothesis at its arguments, write the step by hand, or call `grind` — `grind_qf` finds no proof, but the goal may hold",
+        "list a hypothesis at its arguments, write the step by hand, or call `grind` — `grind_qf` finds no proof, but the goal may hold"
+      ],
+      "goals": [],
+      "locations": [
+        "mp_op/proofs/Lib.antt:36:5",
+        "mp_op/proofs/Lib.antt:48:42"
+      ],
+      "stage": "RattleTheorem"
+    },
+    {
+      "log": "logs/mp_result.theorem.log",
+      "log_sha256": "6778aaa6480d545b8ec1e3adb95d106dff32d5556eb4ee37959fe227bad36d37",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //mp_result:mul_fold",
+      "exit": 1,
+      "status": "proof rejected",
+      "elapsed_m_ss": "0:18.24",
+      "max_rss_KiB": 533780,
+      "sampled_cgroup_peak_B": 6371024896,
+      "sampled_anon_peak_B": 954208256,
+      "diagnostics": [
+        "`mul_fold` has goals that its tactic doesn't prove"
+      ],
+      "goals": [
+        "returns, line 16 : ⟦result ≡ foldl (λ total x. total *ℤ x) seed items.now⟧ where items = args.items, seed = args.seed, result = args.seed"
+      ],
+      "locations": [
+        "mp_result/src/lib.rt:8:1"
+      ],
+      "stage": "RattleTheorem"
+    },
+    {
+      "log": "logs/mp_const.theorem.log",
+      "log_sha256": "68abb65db4d1e1c4bee4b2097233d7a3ff96538334e55142e571f867467bdce6",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //mp_const:mul_fold",
+      "exit": 1,
+      "status": "proof rejected",
+      "elapsed_m_ss": "0:18.03",
+      "max_rss_KiB": 523432,
+      "sampled_cgroup_peak_B": 6405619712,
+      "sampled_anon_peak_B": 987451392,
+      "diagnostics": [
+        "`mul_fold` has goals that its tactic doesn't prove"
+      ],
+      "goals": [
+        "loop-item-smaller, line 13 : (mul_fold.loop-item-measure { args = { items = args.items.now; seed = args.seed; }; items = args.items.now; acc = acc.result; item-iterator = borrow-next.new; }) < (mul_fold.loop-item-measure { args = { items = args.items.now; seed = args.seed; }; items = args.items.now; acc = loop-item.acc; item-iterator = loop-item.item-iterator; })"
+      ],
+      "locations": [
+        "mp_const/src/lib.rt:8:1"
+      ],
+      "stage": "RattleTheorem"
+    },
+    {
+      "log": "logs/mp_goals.theorem.log",
+      "log_sha256": "e664e01977b69e062b00511b672d7217b4038d8b9a50d061fce72f0c32960dfa",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //mp_goals:mul_fold",
+      "exit": 1,
+      "status": "open obligations",
+      "elapsed_m_ss": "0:16.70",
+      "max_rss_KiB": 516084,
+      "sampled_cgroup_peak_B": 6357852160,
+      "sampled_anon_peak_B": 941539328,
+      "diagnostics": [
+        "`mul_fold` has goals that proofs/ doesn't answer"
+      ],
+      "goals": [
+        "loop-item-settled, line 13 : (declarations : Declarations) → (ends : Ends) → (models : { args : Model; items : Model; acc : Model; item-iterator : Model; }) → mul_fold-loop-item-size declarations ends models ≡ at_no_ends (λ ends. mul_fold-loop-item-size declarations ends models)",
+        "loop-item-init, line 13 : mul_fold.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = args.seed; item-iterator = into_iter.result; acc-initial = args.seed; item-iterator-initial = into_iter.result; target = target; }",
+        "overflow_mul-acc, line 14 : InRange (int_sort i64) (loop-item.acc *ℤ in-Some.field-0.now)",
+        "loop-item-preserved, line 13 : mul_fold.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = acc.result; item-iterator = borrow-next.new; acc-initial = args.seed; item-iterator-initial = into_iter.result; target = target; }",
+        "loop-item-smaller, line 13 : (mul_fold.loop-item-measure { args = { items = args.items.now; seed = args.seed; }; items = args.items.now; acc = acc.result; item-iterator = borrow-next.new; }) < (mul_fold.loop-item-measure { args = { items = args.items.now; seed = args.seed; }; items = args.items.now; acc = loop-item.acc; item-iterator = loop-item.item-iterator; })",
+        "returns, line 16 : ⟦result ≡ foldl (λ total x. total *ℤ x) seed items.now⟧ where items = args.items, seed = args.seed, result = loop-item.acc"
+      ],
+      "locations": [
+        "mp_goals/src/lib.rt:8:1"
+      ],
+      "stage": "RattleTheorem"
+    }
+  ],
+  "files": {
+    "MARACA.md": {
+      "bytes": 2814,
+      "sha256": "559c750dfc61f6c68d815e9708ef2e9e70e5c0dae1239e1576b2c42ba5f6cfb2"
+    },
+    "MODULE.bazel": {
+      "bytes": 140,
+      "sha256": "035cf647029d1ea240f10f1f926297f91e1aaff7c012bb056060e5b7b7f48678"
+    },
+    "MODULE.bazel.lock": {
+      "bytes": 51721,
+      "sha256": "d27c0baad0207070a6e24a86d7eca7ea514d02cc7938c37bd2981ca037b10665"
+    },
+    "README.md": {
+      "bytes": 9732,
+      "sha256": "5a365a0124248da28391b8c38d6b177c58bf16f17ce7876a5aaee6b5ff45f5fc"
+    },
+    "TOOLCHAIN.json": {
+      "bytes": 335,
+      "sha256": "d0085268925c8fd0d0d3a6cf592526bde58386d440dcd5510ada80fc6d6961e6"
+    },
+    "audit-core.py": {
+      "bytes": 690,
+      "sha256": "a1964a08624cef1647a81dcd1fdf98bff565f56aed8018e1d4b64fb707e857cd"
+    },
+    "audit-core.sh": {
+      "bytes": 561,
+      "sha256": "b3bab63d8cb3ef38ef56bd5c02200d94c4ef4534641066ae2fbd62504a594c2b"
+    },
+    "audit-local.py": {
+      "bytes": 693,
+      "sha256": "801b0b74e0f0e386a45c97a11b832e560aeff131f0138b84ecd1aab386e837df"
+    },
+    "audit-local.sh": {
+      "bytes": 533,
+      "sha256": "ede0a78b3be6c672f48eeccb77e4440cc1e2eafdda674e414d2878d5b9d1b9eb"
+    },
+    "bounded.sh": {
+      "bytes": 319,
+      "sha256": "d3bcc1d2d7886d8b32ec72fd69e292c2567bb8198bb15d6c2fb0b0a59b89e10c"
+    },
+    "cases.tsv": {
+      "bytes": 264,
+      "sha256": "7a00098f230330119dc24b87d1fac2fa7f52deebf6245ca51c929cb8f032b645"
+    },
+    "code.sh": {
+      "bytes": 186,
+      "sha256": "666ed0128cbb5f1dc09e0b4c36ca5a2837e91ec38a4d2da4d2841efd651b64b4"
+    },
+    "emit.py": {
+      "bytes": 2757,
+      "sha256": "3e64a5f98824f02f4f0ea67d149a0a15ac96e6e53748ee89b42e13eb39204906"
+    },
+    "generate.sh": {
+      "bytes": 1171,
+      "sha256": "467c3c94265a8b96f46274857a18decd5b88d885b9b65a4e1987b2122253cffa"
+    },
+    "logs/cache.log": {
+      "bytes": 2830,
+      "sha256": "6e773bda2db63f09f28f102dae31f0d596199b2500e04dc362f610f0629e429f"
+    },
+    "logs/distribution.log": {
+      "bytes": 14,
+      "sha256": "51a4ab5059fc533d90355251ce16511bea792ec4dac8a3a8a6d515bd649cba1a"
+    },
+    "logs/generate.log": {
+      "bytes": 333,
+      "sha256": "58d068372ea929dc5e774e73f43369e51166b9cd12aac121b2d4eaee239f2148"
+    },
+    "logs/group.code.log": {
+      "bytes": 2490,
+      "sha256": "481009cae676c4c9fc7a19e0f0ae6b67dfb4b0ed6492bd7c7faf6ae9dec09ee2"
+    },
+    "logs/identity.log": {
+      "bytes": 792,
+      "sha256": "fcfdd5707e3a46da5023cf316111967cd79dd3be49eaa5c6616001bc079c584d"
+    },
+    "logs/limits.log": {
+      "bytes": 79,
+      "sha256": "5629446794447089fde289d0c5e4951f595e85b06293ea2dcf0b718d787233f0"
+    },
+    "logs/maraca.log": {
+      "bytes": 25994,
+      "sha256": "8e2b88feff6ecf2a2dede6b624b83e266f7b79e970ecf92953abf1704e9596a8"
+    },
+    "logs/mp_const.theorem.log": {
+      "bytes": 9931,
+      "sha256": "68abb65db4d1e1c4bee4b2097233d7a3ff96538334e55142e571f867467bdce6"
+    },
+    "logs/mp_final.theorem.log": {
+      "bytes": 7419,
+      "sha256": "62145fec547e4e6af07bd03c3d7176f5b6fefb68e56154dc2d403f3154061152"
+    },
+    "logs/mp_goals.theorem.log": {
+      "bytes": 11447,
+      "sha256": "e664e01977b69e062b00511b672d7217b4038d8b9a50d061fce72f0c32960dfa"
+    },
+    "logs/mp_init.theorem.log": {
+      "bytes": 8428,
+      "sha256": "1f21a2f0b36503d1bd5f759619fb116ffeccd17ab0758ea0baa243427bf41e86"
+    },
+    "logs/mp_missing.theorem.log": {
+      "bytes": 7467,
+      "sha256": "f847cd7e9293d6d07f0679ec2b5ae68ac337f8879e1a2f81fc648a520ea8cf7a"
+    },
+    "logs/mp_mul.theorem.log": {
+      "bytes": 3149,
+      "sha256": "d07ebaecbf59f5decf25688ee3fb4bc584122023c85f4d1047813fac01bd273a"
+    },
+    "logs/mp_op.theorem.log": {
+      "bytes": 10623,
+      "sha256": "e73136b9c61edc7ac61c47b950b4ae1dfcfbe37c65db41d9032f4212f6eaa7d2"
+    },
+    "logs/mp_result.theorem.log": {
+      "bytes": 9742,
+      "sha256": "6778aaa6480d545b8ec1e3adb95d106dff32d5556eb4ee37959fe227bad36d37"
+    },
+    "logs/mp_total.theorem.log": {
+      "bytes": 3310,
+      "sha256": "6e49ba4e467da2df4c39582fac49619d7b501766c0d795820638f2010873059c"
+    },
+    "logs/mp_wrong.theorem.log": {
+      "bytes": 6895,
+      "sha256": "799981fd92e02d4a2743a3ac221bf8157cdccbc8f677764a456705214fd611f2"
+    },
+    "logs/oracle.log": {
+      "bytes": 156,
+      "sha256": "d0fe8da5b122290f08d80d8447a04be4e4622bd5c644a9caba4b47722f217f5f"
+    },
+    "logs/sidecar.log": {
+      "bytes": 207,
+      "sha256": "b4cb2a5307b53e5020c552cecaefe5a453445d7a92cecfcf49f55374dbd12a9c"
+    },
+    "logs/source.log": {
+      "bytes": 645,
+      "sha256": "ba69ad2c98e35347fc35d02b9f12c570d98dcd03cd2861bfd1d4d140c688c457"
+    },
+    "maraca.pl": {
+      "bytes": 1850,
+      "sha256": "4cb2264890f343dac40289d3dd084f895040645dec609f1fd248ec39a9ff8d37"
+    },
+    "mp_const/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe"
+    },
+    "mp_const/proofs/Invariants.antt": {
+      "bytes": 490,
+      "sha256": "ebcefa13d7a9a1994657327df85c45d14164e78c3ef3b8a282f403750c217a2c"
+    },
+    "mp_const/proofs/Lib.antt": {
+      "bytes": 2444,
+      "sha256": "07851f56357d2ba3ff38a632cd08c536e760fe1bbe198e1487b20b46edf0af5d"
+    },
+    "mp_const/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "mp_const/specs/Lib.antt": {
+      "bytes": 970,
+      "sha256": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0"
+    },
+    "mp_const/src/lib.rt": {
+      "bytes": 470,
+      "sha256": "204f6524927adf87b1a2c632e2ff78c5780a637a55f21c65d404beb939493fbc"
+    },
+    "mp_final/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe"
+    },
+    "mp_final/proofs/Invariants.antt": {
+      "bytes": 457,
+      "sha256": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0"
+    },
+    "mp_final/proofs/Lib.antt": {
+      "bytes": 2419,
+      "sha256": "262179df1f09b85e8efde77243c07b8b7f68cc6fe719e9e5c79913a3cb81aca1"
+    },
+    "mp_final/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "mp_final/specs/Lib.antt": {
+      "bytes": 794,
+      "sha256": "7bdb150d73914b6a407df30d816b0d8404bc9d5eac6f36cdf4e33764d10732c2"
+    },
+    "mp_final/src/lib.rt": {
+      "bytes": 472,
+      "sha256": "53693c649bbb7b09626539355780c5bcd3effd27ec97e81d99a98c9c6e08d373"
+    },
+    "mp_goals/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe"
+    },
+    "mp_goals/proofs/Invariants.antt": {
+      "bytes": 513,
+      "sha256": "c88bca9ed335ff23a7ae9aeef9496aae3f529e3c26cba0a58885f581474eeeb7"
+    },
+    "mp_goals/proofs/Lib.antt": {
+      "bytes": 52,
+      "sha256": "1af2d462e297f01e395abb602c811f26996f3c0eff7cb43ad464d3c6c6ad7848"
+    },
+    "mp_goals/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "mp_goals/specs/Lib.antt": {
+      "bytes": 970,
+      "sha256": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0"
+    },
+    "mp_goals/src/lib.rt": {
+      "bytes": 470,
+      "sha256": "204f6524927adf87b1a2c632e2ff78c5780a637a55f21c65d404beb939493fbc"
+    },
+    "mp_init/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe"
+    },
+    "mp_init/proofs/Invariants.antt": {
+      "bytes": 457,
+      "sha256": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0"
+    },
+    "mp_init/proofs/Lib.antt": {
+      "bytes": 2170,
+      "sha256": "f200356a06c23291a6b5481f9b49431f9e7eed7a594b7ce71d86bd711332c9d4"
+    },
+    "mp_init/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "mp_init/specs/Lib.antt": {
+      "bytes": 970,
+      "sha256": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0"
+    },
+    "mp_init/src/lib.rt": {
+      "bytes": 469,
+      "sha256": "b82da4711b6d51c240075241b1bb33991fa49d6af1bfc8b9ae253fca777abfed"
+    },
+    "mp_missing/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe"
+    },
+    "mp_missing/proofs/Invariants.antt": {
+      "bytes": 457,
+      "sha256": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0"
+    },
+    "mp_missing/proofs/Lib.antt": {
+      "bytes": 2428,
+      "sha256": "0e2b8bbd1e3f421510a1b5a828b82d44e1e3a529de70a1c2c4b7c1817c99d770"
+    },
+    "mp_missing/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "mp_missing/specs/Lib.antt": {
+      "bytes": 970,
+      "sha256": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0"
+    },
+    "mp_missing/src/lib.rt": {
+      "bytes": 472,
+      "sha256": "53693c649bbb7b09626539355780c5bcd3effd27ec97e81d99a98c9c6e08d373"
+    },
+    "mp_mul/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe"
+    },
+    "mp_mul/proofs/Invariants.antt": {
+      "bytes": 457,
+      "sha256": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0"
+    },
+    "mp_mul/proofs/Lib.antt": {
+      "bytes": 2444,
+      "sha256": "07851f56357d2ba3ff38a632cd08c536e760fe1bbe198e1487b20b46edf0af5d"
+    },
+    "mp_mul/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "mp_mul/specs/Lib.antt": {
+      "bytes": 970,
+      "sha256": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0"
+    },
+    "mp_mul/src/lib.rt": {
+      "bytes": 472,
+      "sha256": "53693c649bbb7b09626539355780c5bcd3effd27ec97e81d99a98c9c6e08d373"
+    },
+    "mp_op/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe"
+    },
+    "mp_op/proofs/Invariants.antt": {
+      "bytes": 457,
+      "sha256": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0"
+    },
+    "mp_op/proofs/Lib.antt": {
+      "bytes": 2444,
+      "sha256": "1e8126d2856fee4c5ccc0d22548f9093a3c4f8e2c09990af3422158710f7fd96"
+    },
+    "mp_op/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "mp_op/specs/Lib.antt": {
+      "bytes": 970,
+      "sha256": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0"
+    },
+    "mp_op/src/lib.rt": {
+      "bytes": 472,
+      "sha256": "c6db4cd78d2f310c104fc1e9e4b6c3c7bda77a2bde1cfb08ef438bdbee547d01"
+    },
+    "mp_result/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe"
+    },
+    "mp_result/proofs/Invariants.antt": {
+      "bytes": 457,
+      "sha256": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0"
+    },
+    "mp_result/proofs/Lib.antt": {
+      "bytes": 2112,
+      "sha256": "5e3272844c1d28db695e2965bf653a968d378950760fc1d319baf789608eb18c"
+    },
+    "mp_result/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "mp_result/specs/Lib.antt": {
+      "bytes": 970,
+      "sha256": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0"
+    },
+    "mp_result/src/lib.rt": {
+      "bytes": 473,
+      "sha256": "84c9ec8cac7cb82a5cdd91f4436649097979419c353647066175e82a658b33f0"
+    },
+    "mp_total/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe"
+    },
+    "mp_total/proofs/Invariants.antt": {
+      "bytes": 513,
+      "sha256": "c88bca9ed335ff23a7ae9aeef9496aae3f529e3c26cba0a58885f581474eeeb7"
+    },
+    "mp_total/proofs/Lib.antt": {
+      "bytes": 2444,
+      "sha256": "07851f56357d2ba3ff38a632cd08c536e760fe1bbe198e1487b20b46edf0af5d"
+    },
+    "mp_total/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "mp_total/specs/Lib.antt": {
+      "bytes": 970,
+      "sha256": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0"
+    },
+    "mp_total/src/lib.rt": {
+      "bytes": 470,
+      "sha256": "204f6524927adf87b1a2c632e2ff78c5780a637a55f21c65d404beb939493fbc"
+    },
+    "mp_wrong/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "e77633411630ee633a973bf5e3c73f3bf7e7f37bc4b741a39dcc6bb6d6147cbe"
+    },
+    "mp_wrong/proofs/Invariants.antt": {
+      "bytes": 457,
+      "sha256": "5096890b072a2b9b354557cb5dbe0e1ad6f1aef912820dad694d74f1e342a0f0"
+    },
+    "mp_wrong/proofs/Lib.antt": {
+      "bytes": 2442,
+      "sha256": "6def3d592bf85100f0360f065a6d45234fcf0bf000e6657abdcbe4f669853867"
+    },
+    "mp_wrong/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "mp_wrong/specs/Lib.antt": {
+      "bytes": 970,
+      "sha256": "3b20d7880729b7d0b7296420b308cd0aee00d234c15c12136365d5160612d6e0"
+    },
+    "mp_wrong/src/lib.rt": {
+      "bytes": 472,
+      "sha256": "53693c649bbb7b09626539355780c5bcd3effd27ec97e81d99a98c9c6e08d373"
+    },
+    "oracle.py": {
+      "bytes": 1998,
+      "sha256": "302ee9ef206ccb1246914617e2954604996c494a624b404439de8daeae49b379"
+    },
+    "reference/final_only.antt": {
+      "bytes": 570,
+      "sha256": "4ea83bacb36940cded6a425d5f3910bf9559b52e39ad4e860337ce9527d31dc7"
+    },
+    "reference/mul_fold.rt": {
+      "bytes": 472,
+      "sha256": "53693c649bbb7b09626539355780c5bcd3effd27ec97e81d99a98c9c6e08d373"
+    },
+    "reference/mul_fold_specs.antt": {
+      "bytes": 587,
+      "sha256": "9325a8cb023473bcae9f6f3dbcb9a2bd783a4a6d969a67c8a658a80360cc3573"
+    },
+    "reference/source.pl": {
+      "bytes": 168,
+      "sha256": "e78b2c7c96c28f093bb523c1dd356984654bfad613a6391504930530f8cacd53"
+    },
+    "run.sh": {
+      "bytes": 471,
+      "sha256": "798197459870ab74fcd5a01d9761d1a69a6491f11477758a74495ab15c18563e"
+    },
+    "templates/Adapter.antt": {
+      "bytes": 300,
+      "sha256": "3cc80eddfb015da1f7f28cf972a1a1b6096b2b9bcec2f9aa645f78f02c2b68eb"
+    },
+    "templates/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "templates/Invariants.antt": {
+      "bytes": 403,
+      "sha256": "11a9ebda4f71d2c956469e98e4ced860e5d9991dbef0efd4fed9248fdfe58b73"
+    },
+    "templates/Lib.antt": {
+      "bytes": 2230,
+      "sha256": "15c82af4e2f29ca2deab455744fb0cabff79dd1235a539e2c1e4a75463da98f7"
+    },
+    "verify.py": {
+      "bytes": 3153,
+      "sha256": "1c3996b15e33dea0059d863f1f55a59637e348a36b6d17809500a30e7f32ec88"
+    }
+  }
+}
