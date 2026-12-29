@@ -594,9 +594,10 @@ Aggregate/continuation alternative coverage that **does** pass on head:
 - `tests/core/test_wam_llvm_findall_execution.pl` (M9 all passed)
 - `tests/test_wam_text_parser.pl` (34 passed; includes begin_aggregate recognition / `wam_check_aggregates` surface)
 
-### CI discovery of new suite
-`.github/workflows/test.yml` lists core tests **explicitly**; it does **not** glob `tests/core/test_wam_llvm_*.pl`.
-Therefore `tests/core/test_wam_llvm_awk_fatal_runtime.pl` is **not** auto-discovered or run by existing CI (no CI wiring added in this stage).
-Recommended future home (pending owner): the primary Linux `test` job — already has
-`swipl` and `python3`; does **not** currently install `clang` (suite uses
-`condition(clang_available)` and would skip without it).
+### CI wiring (narrow)
+Primary Linux `test` job in `.github/workflows/test.yml` runs
+`tests/core/test_wam_llvm_awk_fatal_runtime.pl` explicitly. The step requires
+`clang` and `python3` on `PATH` (`ubuntu-latest` already provides both; no
+apt-install added) and fails closed if tools are missing, the unit is blocked
+(`No tests to run`), any test is skipped, or fewer than 16 tests execute.
+Broader PLAWK CI integration remains deferred.
