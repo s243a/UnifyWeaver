@@ -192,18 +192,18 @@ Rattle-proved", a fourth claim beside syntax, sampling and proof.
   apply: R1 takes exactly one `let mut` and distinct names), and a commented-out or
   foreign import (imports are read from the parses, never from raw text).
 
-Open questions for the real compiler:
-- Does the `PrefixSumsFit` requires discharge the overflow goal of `acc += item` (the
-  library's `+` on `i64` has `panics_only_if { ¬ specs.int.Fits 64 ... }`), and is
-  `pub PrefixSumsFit` with recursive clauses valid AnTT beyond its syntax, which
-  maraca-pl accepts, or does it need another form?
-- Is `+ℤ` the right spelling inside the `foldl` lambda for an `i64` list, or does the
-  list need an explicit coercion to ℤ?
-- Does `ghost { from std.List use foldl };` resolve for `&[i64]`, as it does for `&[u32]`
-  in `rattle/library/std/tests/accumulated`?
-- Answered from the pinned guide (`rattle/docs/GUIDE.md`, lines 95 to 97): a plain-Rattle
-  `main` that uses `println!` must be `#[unconfined]`, so it can't be total or have an
-  `ensures`. The lint's direct-print check enforces this.
+The [symbolic sum archive](../tests/fixtures/rattle/sum_iterator/README.md)
+records the real compiler checks at `09cdd2a1e`. The generated `foldl` import,
+`+ℤ` operation and recursive `PrefixSumsFit` definition worked as written.
+With extra lemmas and a loop invariant, the original partial body passed
+addition safety and the return proof for any admitted slice. A separate
+total copy used the remaining slice length for termination. The target
+does not emit those proofs. The archive includes lightweight integrity
+and bounded replay commands.
+
+The pinned guide (`rattle/docs/GUIDE.md`, lines 95 to 97) says a plain-Rattle
+`main` that uses `println!` must be `#[unconfined]`, so it can't be total or have an
+`ensures`. The lint's direct-print check enforces this.
 
 `tests/rattle_build/` is a Bazel skeleton for when a compiler exists; not wired into CI.
 
