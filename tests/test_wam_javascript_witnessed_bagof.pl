@@ -149,6 +149,32 @@
 :- dynamic user:gwb_struct_eq_meta/0.
 :- dynamic user:gwb_struct_eq_comp/0.
 :- dynamic user:gwb_mixwl_share_meta/0.
+:- dynamic user:gwb_anon/2.
+:- dynamic user:gwb_slot/1.
+:- dynamic user:gwb_helper/3.
+:- dynamic user:gwb_wrap_helper/2.
+:- dynamic user:gwb_call_wrap_helper/2.
+:- dynamic user:gwb_print_mixwl_bag_comp/0.
+:- dynamic user:gwb_print_mixwl_bag_rev_comp/0.
+:- dynamic user:gwb_print_helper_bag/0.
+:- dynamic user:gwb_print_call_wrap_helper/0.
+:- dynamic user:gwb_life_after_bind_meta/0.
+:- dynamic user:gwb_life_after_bind_comp/0.
+:- dynamic user:gwb_life_groups_meta/0.
+:- dynamic user:gwb_life_groups_comp/0.
+:- dynamic user:gwb_life_roll_meta/0.
+:- dynamic user:gwb_life_roll_comp/0.
+:- dynamic user:gwb_life_force_meta/0.
+:- dynamic user:gwb_life_force_comp/0.
+:- dynamic user:gwb_mixwl_share_comp/0.
+:- dynamic user:gwb_mixwl_share_rev_meta/0.
+:- dynamic user:gwb_mixwl_share_rev_comp/0.
+:- dynamic user:gwb_mixwl_bag_share_meta/0.
+:- dynamic user:gwb_mixwl_bag_share_comp/0.
+:- dynamic user:gwb_helper_share_meta/0.
+:- dynamic user:gwb_helper_share_comp/0.
+:- dynamic user:gwb_mix_share_ok/2.
+:- dynamic user:gwb_helper_share_ok/2.
 
 user:gwb_link(A, B) :- A = B.
 user:gwb_p(k, X, X).
@@ -219,6 +245,21 @@ user:gwb_wrap_mix(W, L) :-
 % caller lowers; this suite does not change the classifier.
 user:gwb_call_wrap_mix(W, L) :-
     user:gwb_wrap_mix(W, L).
+% Two solutions in one witness group. The anonymous argument leaves the
+% template variable free, and A-A records that variable twice in each row.
+user:gwb_anon(k, _).
+user:gwb_anon(k, _).
+user:gwb_slot(_).
+% Direct helper: gwb_link/2 runs, W stays a free witness, and Local is a
+% template variable that does not occur in the witness.
+user:gwb_helper(W, X, Local) :-
+    user:gwb_link(W, _K),
+    user:gwb_mix_ba(W, X, _T),
+    user:gwb_slot(Local).
+user:gwb_wrap_helper(W, L) :-
+    bagof(f(X, Local), user:gwb_helper(W, X, Local), L).
+user:gwb_call_wrap_helper(W, L) :-
+    user:gwb_wrap_helper(W, L).
 
 user:gwb_print_meta_free_bag :-
     call(bagof(A-B, user:gwb_p(W, A, B), L)),
@@ -632,89 +673,222 @@ user:gwb_groups2_ok :-
     var(R), var(S), var(P2), var(R2),
     R \== P.
 
+% Direct printers. An outer findall/3 copies every answer fresh and hides
+% the mixed witness/local order.
 user:gwb_print_mixwl_set_meta :-
-    findall(W-L, call(setof(f(X,T), user:gwb_mix_ba(W,X,T), L)), Gs),
-    write(Gs), nl.
+    call(setof(f(X,T), user:gwb_mix_ba(W,X,T), L)),
+    write(W-L), nl.
 user:gwb_print_mixwl_set_comp :-
-    findall(W-L, setof(f(X,T), user:gwb_mix_ba(W,X,T), L), Gs),
-    write(Gs), nl.
+    setof(f(X,T), user:gwb_mix_ba(W,X,T), L),
+    write(W-L), nl.
 user:gwb_print_mixwl_bag_meta :-
-    findall(W-L, call(bagof(f(X,T), user:gwb_mix_ba(W,X,T), L)), Gs),
-    write(Gs), nl.
+    call(bagof(f(X,T), user:gwb_mix_ba(W,X,T), L)),
+    write(W-L), nl.
+user:gwb_print_mixwl_bag_comp :-
+    bagof(f(X,T), user:gwb_mix_ba(W,X,T), L),
+    write(W-L), nl.
 user:gwb_print_mixwl_set_rev_meta :-
-    findall(W-L, call(setof(f(X,T), user:gwb_mix_ab(W,X,T), L)), Gs),
-    write(Gs), nl.
+    call(setof(f(X,T), user:gwb_mix_ab(W,X,T), L)),
+    write(W-L), nl.
 user:gwb_print_mixwl_set_rev_comp :-
-    findall(W-L, setof(f(X,T), user:gwb_mix_ab(W,X,T), L), Gs),
-    write(Gs), nl.
+    setof(f(X,T), user:gwb_mix_ab(W,X,T), L),
+    write(W-L), nl.
 user:gwb_print_mixwl_bag_rev_meta :-
-    findall(W-L, call(bagof(f(X,T), user:gwb_mix_ab(W,X,T), L)), Gs),
-    write(Gs), nl.
+    call(bagof(f(X,T), user:gwb_mix_ab(W,X,T), L)),
+    write(W-L), nl.
+user:gwb_print_mixwl_bag_rev_comp :-
+    bagof(f(X,T), user:gwb_mix_ab(W,X,T), L),
+    write(W-L), nl.
 user:gwb_print_life_bag :-
     findall(W-L, bagof(Tmpl, user:gwb_life(W, Tmpl), L), Gs),
     write(Gs), nl.
-% Inlined witnessed goal that calls the deterministic helper gwb_link/2.
-% A clause-local bagof of the same conjunction returns no answers on this
-% runtime, so the supported call is the inlined goal.
+% Direct wrapper. W stays free, gwb_link/2 runs, and Local is independent
+% of the witness. findall/3 is not used.
 user:gwb_print_link_goal :-
-    findall(W-L, bagof(X, (user:gwb_link(W, k), user:gwb_mix_ba(W, X, T)), L), Gs),
-    write(Gs), nl.
+    user:gwb_wrap_helper(W, L),
+    write(W-L), nl.
+user:gwb_print_helper_bag :-
+    user:gwb_wrap_helper(W, L),
+    write(W-L), nl.
 user:gwb_print_call_wrap_mix :-
     findall(W-L, user:gwb_call_wrap_mix(W, L), Gs),
     write(Gs), nl.
+user:gwb_print_call_wrap_helper :-
+    user:gwb_call_wrap_helper(W, L),
+    write(W-L), nl.
 
-% After the aggregate, allocate and bind a fresh variable. The compound
-% witnesses and the template variables that share with them stay independent.
-user:gwb_life_after_bind :-
-    findall(W-L, bagof(Tmpl, user:gwb_life(W, Tmpl), L), Gs),
-    Gs = [g(a, XA)-[f(TA, LA)], g(b, XB)-[f(TB, LB)]],
+% Direct bagof, then ordinary clause calls allocate fresh variables and
+% those variables are bound. The kept witness and the template local stay
+% unbound. Meta answers are read with arg/3: unifying the meta witness
+% with g(_, XA) binds that witness to the tag on base and on this head.
+user:gwb_life_after_bind_meta :-
+    call(bagof(Tmpl, user:gwb_life(W, Tmpl), L)),
+    arg(2, W, XA),
+    L = [Row],
+    arg(1, Row, TA),
+    arg(2, Row, LA),
     XA == TA,
-    XB == TB,
-    var(LA), var(LB),
-    LA \== LB,
-    XA \== XB,
-    LA \== XA,
-    LB \== XB,
-    copy_term(slot(_), slot(Fresh)),
-    var(Fresh),
-    Fresh = unrelated,
-    Fresh == unrelated,
-    XA \== Fresh,
-    XB \== Fresh,
-    LA \== Fresh,
-    LB \== Fresh,
-    var(XA), var(LA), var(XB), var(LB),
+    var(XA), var(LA),
+    user:gwb_slot(F1), user:gwb_slot(F2), user:gwb_slot(F3),
+    F1 = u1, F2 = u2, F3 = u3,
+    var(XA), var(LA),
+    XA \== F1, XA \== F2, XA \== F3,
+    LA \== F1, LA \== F2, LA \== F3,
     LA = bound,
     XA \== bound,
-    var(XA),
-    var(LB), var(XB),
-    LB \== bound,
-    XB \== bound.
+    var(XA).
+user:gwb_life_after_bind_comp :-
+    bagof(Tmpl, user:gwb_life(W, Tmpl), L),
+    W = g(_, XA),
+    L = [f(TA, LA)],
+    XA == TA,
+    var(XA), var(LA),
+    user:gwb_slot(F1), user:gwb_slot(F2), user:gwb_slot(F3),
+    F1 = u1, F2 = u2, F3 = u3,
+    var(XA), var(LA),
+    XA \== F1, XA \== F2, XA \== F3,
+    LA \== F1, LA \== F2, LA \== F3,
+    LA = bound,
+    XA \== bound,
+    var(XA).
+user:gwb_life_after_bind :-
+    user:gwb_life_after_bind_comp.
 
+% Both witness groups, reached by backtracking over the direct bagof.
+user:gwb_life_groups_meta :-
+    call(bagof(_, user:gwb_life(_, _), _)),
+    \+ ( call(bagof(Tmpl, user:gwb_life(W, Tmpl), L)),
+         \+ ( arg(2, W, XA),
+              L = [Row],
+              arg(1, Row, TA),
+              arg(2, Row, LA),
+              XA == TA, var(XA), var(LA),
+              user:gwb_slot(F1), F1 = u1,
+              var(XA), var(LA), XA \== F1, LA \== F1
+            )
+       ).
+user:gwb_life_groups_comp :-
+    bagof(_, user:gwb_life(_, _), _),
+    \+ ( bagof(Tmpl, user:gwb_life(W, Tmpl), L),
+         \+ ( W = g(_, XA),
+              L = [f(TA, LA)],
+              XA == TA, var(XA), var(LA),
+              user:gwb_slot(F1), F1 = u1,
+              var(XA), var(LA), XA \== F1, LA \== F1
+            )
+       ).
+
+% Variables allocated inside the goal are rolled back before the checks.
+user:gwb_life_roll_meta :-
+    call(bagof(Tmpl, (user:gwb_life(W, Tmpl), user:gwb_slot(_)), L)),
+    arg(2, W, XA),
+    L = [Row],
+    arg(1, Row, TA),
+    arg(2, Row, LA),
+    XA == TA, var(XA), var(LA),
+    user:gwb_slot(F1), user:gwb_slot(F2), user:gwb_slot(F3),
+    F1 = u1, F2 = u2, F3 = u3,
+    var(XA), var(LA),
+    XA \== F1, LA \== F1,
+    LA = bound, XA \== bound, var(XA).
+user:gwb_life_roll_comp :-
+    bagof(Tmpl, (user:gwb_life(W, Tmpl), user:gwb_slot(_)), L),
+    W = g(_, XA),
+    L = [f(TA, LA)],
+    XA == TA, var(XA), var(LA),
+    user:gwb_slot(F1), user:gwb_slot(F2), user:gwb_slot(F3),
+    F1 = u1, F2 = u2, F3 = u3,
+    var(XA), var(LA),
+    XA \== F1, LA \== F1,
+    LA = bound, XA \== bound, var(XA).
+
+% Force the goal to fail after allocating, then allocate again and check
+% that the later bagof answer is still independent of those bindings.
+user:gwb_life_force_meta :-
+    \+ ( call(bagof(_, (user:gwb_life(W, _), user:gwb_slot(_)), _)),
+         W = never
+       ),
+    user:gwb_slot(F),
+    F = rolled,
+    call(bagof(Tmpl, user:gwb_life(W2, Tmpl), L2)),
+    arg(2, W2, XA),
+    L2 = [Row],
+    arg(2, Row, LA),
+    var(XA), var(LA),
+    XA \== F, LA \== F,
+    user:gwb_slot(F1), F1 = u1,
+    var(XA), var(LA).
+user:gwb_life_force_comp :-
+    \+ ( bagof(_, (user:gwb_life(W, _), user:gwb_slot(_)), _),
+         W = never
+       ),
+    user:gwb_slot(F),
+    F = rolled,
+    bagof(Tmpl, user:gwb_life(W2, Tmpl), L2),
+    W2 = g(_, XA),
+    L2 = [f(TA, LA)],
+    XA == TA, var(XA), var(LA),
+    XA \== F, LA \== F,
+    user:gwb_slot(F1), F1 = u1,
+    var(XA), var(LA).
+
+% One group, two rows, template A-A. Each row shares its pair; the two
+% rows are not the same variable.
 user:gwb_struct_eq_meta :-
-    findall(L, call(bagof(A-A, user:gwb_mix_ba(_W, A, _), L)), Groups),
-    Groups = [L1, L2],
-    L1 = [P],
-    L2 = [R],
-    P == P,
-    R == R,
+    call(bagof(A-A, user:gwb_anon(W, A), L)),
+    W == k,
+    L = [P, R],
+    P = PA-PB, R = RA-RB,
+    PA == PB, RA == RB,
     P \== R,
     \+ P == R.
 user:gwb_struct_eq_comp :-
-    findall(L, bagof(A-A, user:gwb_mix_ba(_W, A, _), L), Groups),
-    Groups = [L1, L2],
-    L1 = [P],
-    L2 = [R],
-    P == P,
-    R == R,
+    bagof(A-A, user:gwb_anon(W, A), L),
+    W == k,
+    L = [P, R],
+    P = PA-PB, R = RA-RB,
+    PA == PB, RA == RB,
     P \== R,
     \+ P == R.
+
 user:gwb_mixwl_share_meta :-
     call(setof(f(X,T), user:gwb_mix_ba(W,X,T), L)),
     L = [f(X1, a), f(X2, b)],
-    X1 == W,
-    X2 \== W,
-    X1 \== X2.
+    X1 == W, X2 \== W, X1 \== X2.
+% The compiled list-pattern match leaves a cyclic answer in this clause.
+% The same order and sharing checks succeed when the answer is passed on.
+user:gwb_mixwl_share_comp :-
+    setof(f(X,T), user:gwb_mix_ba(W,X,T), L),
+    user:gwb_mix_share_ok(W, L).
+user:gwb_mixwl_share_rev_comp :-
+    setof(f(X,T), user:gwb_mix_ab(W,X,T), L),
+    user:gwb_mix_share_ok(W, L).
+user:gwb_mixwl_bag_share_comp :-
+    bagof(f(X,T), user:gwb_mix_ba(W,X,T), L),
+    user:gwb_mix_share_ok(W, L).
+% Match the answer in the head. Building the same list in the body and
+% unifying it with =/2 leaves a cyclic answer on the compiled setof path.
+user:gwb_mix_share_ok(W, [f(X1, a), f(X2, b)]) :-
+    X1 == W, X2 \== W, X1 \== X2.
+user:gwb_mixwl_share_rev_meta :-
+    call(setof(f(X,T), user:gwb_mix_ab(W,X,T), L)),
+    L = [f(X1, a), f(X2, b)],
+    X1 == W, X2 \== W, X1 \== X2.
+user:gwb_mixwl_bag_share_meta :-
+    call(bagof(f(X,T), user:gwb_mix_ba(W,X,T), L)),
+    L = [f(X1, a), f(X2, b)],
+    X1 == W, X2 \== W, X1 \== X2.
+user:gwb_helper_share_meta :-
+    call(bagof(f(X, Local), user:gwb_helper(W, X, Local), L)),
+    user:gwb_helper_share_ok(W, L).
+user:gwb_helper_share_ok(W, [f(X1, L1), f(X2, L2)]) :-
+    X1 == W, X2 \== W, X1 \== X2,
+    var(L1), var(L2), L1 \== L2, L1 \== W, L2 \== W.
+user:gwb_helper_share_comp :-
+    bagof(f(X, Local), user:gwb_helper(W, X, Local), L),
+    L = [f(X1, L1), f(X2, L2)],
+    X1 == W, X2 \== W, X1 \== X2,
+    var(L1), var(L2), L1 \== L2, L1 \== W, L2 \== W.
 
 witnessed_bagof_preds([
     user:gwb_link/2, user:gwb_p/3, user:gwb_q/2, user:gwb_r/4,
@@ -768,18 +942,29 @@ witnessed_bagof_preds([
     user:gwb_link2_set_order_meta/0, user:gwb_link2_set_order_comp/0,
     user:gwb_groups2_ok/0,
     user:gwb_mix_ba/3, user:gwb_mix_ab/3, user:gwb_life/2,
+    user:gwb_anon/2, user:gwb_slot/1, user:gwb_helper/3,
     user:gwb_wrap_mix/2, user:gwb_call_wrap_mix/2,
+    user:gwb_wrap_helper/2, user:gwb_call_wrap_helper/2,
     user:gwb_print_mixwl_set_meta/0, user:gwb_print_mixwl_set_comp/0,
-    user:gwb_print_mixwl_bag_meta/0,
+    user:gwb_print_mixwl_bag_meta/0, user:gwb_print_mixwl_bag_comp/0,
     user:gwb_print_mixwl_set_rev_meta/0, user:gwb_print_mixwl_set_rev_comp/0,
-    user:gwb_print_mixwl_bag_rev_meta/0,
-    user:gwb_print_life_bag/0, user:gwb_print_link_goal/0, user:gwb_print_call_wrap_mix/0,
+    user:gwb_print_mixwl_bag_rev_meta/0, user:gwb_print_mixwl_bag_rev_comp/0,
+    user:gwb_print_life_bag/0, user:gwb_print_link_goal/0,
+    user:gwb_print_call_wrap_mix/0, user:gwb_print_call_wrap_helper/0,
     user:gwb_life_after_bind/0,
+    user:gwb_life_after_bind_meta/0, user:gwb_life_after_bind_comp/0,
+    user:gwb_life_groups_meta/0, user:gwb_life_groups_comp/0,
+    user:gwb_life_roll_meta/0, user:gwb_life_roll_comp/0,
+    user:gwb_life_force_meta/0, user:gwb_life_force_comp/0,
     user:gwb_struct_eq_meta/0, user:gwb_struct_eq_comp/0,
-    user:gwb_mixwl_share_meta/0
+    user:gwb_mixwl_share_meta/0, user:gwb_mixwl_share_comp/0,
+    user:gwb_mixwl_share_rev_meta/0, user:gwb_mixwl_share_rev_comp/0,
+    user:gwb_mixwl_bag_share_meta/0, user:gwb_mixwl_bag_share_comp/0,
+    user:gwb_helper_share_meta/0, user:gwb_helper_share_comp/0,
+    user:gwb_mix_share_ok/2, user:gwb_helper_share_ok/2
 ]).
 
-sel_callee_preds([gwb_link/2, gwb_p/3, gwb_q/2, gwb_r/4, gwb_s/3, gwb_n/4, gwb_g/3, gwb_dup/2, gwb_nest/1, gwb_nest_w/2, gwb_vt_ba/3, gwb_vt_ab/3, gwb_vt12/3, gwb_two_tag/4, gwb_g2/3, gwb_link2/4, gwb_mix_ba/3, gwb_mix_ab/3, gwb_life/2]).
+sel_callee_preds([gwb_link/2, gwb_p/3, gwb_q/2, gwb_r/4, gwb_s/3, gwb_n/4, gwb_g/3, gwb_dup/2, gwb_nest/1, gwb_nest_w/2, gwb_vt_ba/3, gwb_vt_ab/3, gwb_vt12/3, gwb_two_tag/4, gwb_g2/3, gwb_link2/4, gwb_mix_ba/3, gwb_mix_ab/3, gwb_life/2, gwb_anon/2, gwb_slot/1, gwb_helper/3]).
 
 sel_caller_preds([
     gwb_print_meta_free_bag/0, gwb_print_compiled_free_bag/0,
@@ -827,14 +1012,24 @@ sel_caller_preds([
     gwb_link2_set_order_meta/0, gwb_link2_set_order_comp/0,
     gwb_groups2_ok/0,
     gwb_wrap_mix/2, gwb_call_wrap_mix/2,
+    gwb_wrap_helper/2, gwb_call_wrap_helper/2,
     gwb_print_mixwl_set_meta/0, gwb_print_mixwl_set_comp/0,
-    gwb_print_mixwl_bag_meta/0,
+    gwb_print_mixwl_bag_meta/0, gwb_print_mixwl_bag_comp/0,
     gwb_print_mixwl_set_rev_meta/0, gwb_print_mixwl_set_rev_comp/0,
-    gwb_print_mixwl_bag_rev_meta/0,
-    gwb_print_life_bag/0, gwb_print_link_goal/0, gwb_print_call_wrap_mix/0,
+    gwb_print_mixwl_bag_rev_meta/0, gwb_print_mixwl_bag_rev_comp/0,
+    gwb_print_life_bag/0, gwb_print_link_goal/0,
+    gwb_print_call_wrap_mix/0, gwb_print_call_wrap_helper/0,
     gwb_life_after_bind/0,
+    gwb_life_after_bind_meta/0, gwb_life_after_bind_comp/0,
+    gwb_life_groups_meta/0, gwb_life_groups_comp/0,
+    gwb_life_roll_meta/0, gwb_life_roll_comp/0,
+    gwb_life_force_meta/0, gwb_life_force_comp/0,
     gwb_struct_eq_meta/0, gwb_struct_eq_comp/0,
-    gwb_mixwl_share_meta/0
+    gwb_mixwl_share_meta/0, gwb_mixwl_share_comp/0,
+    gwb_mixwl_share_rev_meta/0, gwb_mixwl_share_rev_comp/0,
+    gwb_mixwl_bag_share_meta/0, gwb_mixwl_bag_share_comp/0,
+    gwb_helper_share_meta/0, gwb_helper_share_comp/0,
+    gwb_mix_share_ok/2, gwb_helper_share_ok/2
 ]).
 
 emit_modes([
@@ -883,10 +1078,10 @@ printers([
     gwb_print_link2_bag_comp, gwb_print_link2_set_comp,
     gwb_print_groups2_bag, gwb_print_groups2_set,
     gwb_print_mixwl_set_meta, gwb_print_mixwl_set_comp,
-    gwb_print_mixwl_bag_meta,
+    gwb_print_mixwl_bag_meta, gwb_print_mixwl_bag_comp,
     gwb_print_mixwl_set_rev_meta, gwb_print_mixwl_set_rev_comp,
-    gwb_print_mixwl_bag_rev_meta,
-    gwb_print_life_bag, gwb_print_link_goal, gwb_print_call_wrap_mix
+    gwb_print_mixwl_bag_rev_meta, gwb_print_mixwl_bag_rev_comp,
+    gwb_print_life_bag, gwb_print_link_goal, gwb_print_call_wrap_helper
 ]).
 
 bool_queries([
@@ -906,9 +1101,15 @@ bool_queries([
     gwb_link2_ok_meta, gwb_link2_ok_comp,
     gwb_link2_set_order_meta, gwb_link2_set_order_comp,
     gwb_groups2_ok,
-    gwb_life_after_bind,
+    gwb_life_after_bind_meta, gwb_life_after_bind_comp,
+    gwb_life_groups_meta, gwb_life_groups_comp,
+    gwb_life_roll_meta, gwb_life_roll_comp,
+    gwb_life_force_meta, gwb_life_force_comp,
     gwb_struct_eq_meta, gwb_struct_eq_comp,
-    gwb_mixwl_share_meta
+    gwb_mixwl_share_meta, gwb_mixwl_share_comp,
+    gwb_mixwl_share_rev_meta, gwb_mixwl_share_rev_comp,
+    gwb_mixwl_bag_share_meta, gwb_mixwl_bag_share_comp,
+    gwb_helper_share_meta, gwb_helper_share_comp
 ]).
 
 setup_witnessed_bagof :-
@@ -928,9 +1129,19 @@ run_node(Dir, Args, Exit, Stdout, Stderr) :-
 
 run_node_env(Dir, Args, Env, Exit, Stdout, Stderr) :-
     directory_file_path(Dir, 'js', JsDir),
+    % process_create/3 environment(Env) replaces the child environment.
+    % Keep PATH so node and its own lookups still resolve.
+    (   getenv('PATH', Path)
+    ->  true
+    ;   Path = '/usr/bin:/bin'
+    ),
+    (   memberchk('PATH'=_ , Env)
+    ->  Env1 = Env
+    ;   Env1 = ['PATH'=Path|Env]
+    ),
     process_create(path(node), ['generated_program.js'|Args],
         [cwd(JsDir), stdout(pipe(O)), stderr(pipe(E)), process(Pid),
-         environment(Env)]),
+         environment(Env1)]),
     read_string(O, _, Stdout),
     read_string(E, _, Stderr),
     close(O), close(E),
@@ -1157,9 +1368,9 @@ check_selective_dispatch(Mode, Direction) :-
     mode_dir(Mode, Dir),
     generated_program(Mode, Text),
     profile_query(Dir, 'gwb_print_link_goal/0', GoalRows, GoalProf),
-    profile_query(Dir, 'gwb_print_call_wrap_mix/0', CallerRows, CallerProf),
+    profile_query(Dir, 'gwb_print_call_wrap_helper/0', CallerRows, CallerProf),
     swi_printer_records(gwb_print_link_goal, SwiGoal),
-    swi_printer_records(gwb_print_call_wrap_mix, SwiCaller),
+    swi_printer_records(gwb_print_call_wrap_helper, SwiCaller),
     records_share_patterns(GoalRows, GoalPats),
     records_share_patterns(CallerRows, CallerPats),
     records_share_patterns(SwiGoal, SwiGoalPats),
@@ -1167,29 +1378,34 @@ check_selective_dispatch(Mode, Direction) :-
     assertion(GoalPats == SwiGoalPats),
     assertion(CallerPats == SwiCallerPats),
     profile_calls(GoalProf, 'gwb_link/2', LinkCalls, LinkLowered),
+    profile_calls(GoalProf, 'gwb_helper/3', HelperCalls, HelperLowered),
     profile_calls(GoalProf, 'gwb_mix_ba/3', MixCalls, MixLowered),
-    profile_calls(CallerProf, 'gwb_call_wrap_mix/2', CallerCalls, CallerLowered),
+    profile_calls(CallerProf, 'gwb_call_wrap_helper/2', CallerCalls, CallerLowered),
+    profile_calls(CallerProf, 'gwb_link/2', CallerLinkCalls, CallerLinkLowered),
     profile_calls(CallerProf, 'gwb_mix_ba/3', CallerMixCalls, CallerMixLowered),
-    (   dispatch_lowered(Text, 'gwb_wrap_mix/2')
+    (   dispatch_lowered(Text, 'gwb_wrap_helper/2')
     ->  WrapEmitted = true
     ;   WrapEmitted = false
     ),
-    format('witnessed-bagof selective ~w link_calls=~w link_lowered=~w mix_calls=~w mix_lowered=~w caller_calls=~w caller_lowered=~w caller_mix_calls=~w caller_mix_lowered=~w wrap_emitted=~w~n',
-           [Direction, LinkCalls, LinkLowered, MixCalls, MixLowered,
-            CallerCalls, CallerLowered, CallerMixCalls, CallerMixLowered, WrapEmitted]),
+    format('witnessed-bagof selective ~w link_calls=~w link_lowered=~w helper_calls=~w helper_lowered=~w mix_calls=~w mix_lowered=~w caller_calls=~w caller_lowered=~w caller_link_calls=~w caller_mix_calls=~w caller_mix_lowered=~w wrap_emitted=~w~n',
+           [Direction, LinkCalls, LinkLowered, HelperCalls, HelperLowered,
+            MixCalls, MixLowered, CallerCalls, CallerLowered, CallerLinkCalls,
+            CallerMixCalls, CallerMixLowered, WrapEmitted]),
     assertion(MixLowered == false),
     assertion(CallerMixLowered == false),
-    assertion(\+ dispatch_lowered(Text, 'gwb_wrap_mix/2')),
+    assertion(HelperCalls > 0),
+    assertion(LinkCalls > 0),
+    assertion(CallerLinkCalls > 0),
+    assertion(\+ dispatch_lowered(Text, 'gwb_wrap_helper/2')),
     (   Direction == callee
     ->  assertion(dispatch_lowered(Text, 'gwb_link/2')),
-        assertion(LinkCalls > 0),
         assertion(LinkLowered == true),
-        assertion(\+ dispatch_lowered(Text, 'gwb_call_wrap_mix/2')),
+        assertion(\+ dispatch_lowered(Text, 'gwb_call_wrap_helper/2')),
         assertion(CallerLowered == false)
     ;   Direction == caller
     ->  assertion(\+ dispatch_lowered(Text, 'gwb_link/2')),
         assertion(LinkLowered == false),
-        assertion(dispatch_lowered(Text, 'gwb_call_wrap_mix/2')),
+        assertion(dispatch_lowered(Text, 'gwb_call_wrap_helper/2')),
         assertion(CallerCalls > 0),
         assertion(CallerLowered == true),
         assertion(CallerMixCalls > 0)
@@ -1269,9 +1485,23 @@ test(swi_expected_identity) :-
     assertion(once(user:gwb_link2_set_order_meta)),
     assertion(once(user:gwb_link2_set_order_comp)),
     assertion(once(user:gwb_groups2_ok)),
-    assertion(once(user:gwb_life_after_bind)),
+    assertion(once(user:gwb_life_after_bind_meta)),
+    assertion(once(user:gwb_life_after_bind_comp)),
+    assertion(once(user:gwb_life_groups_meta)),
+    assertion(once(user:gwb_life_groups_comp)),
+    assertion(once(user:gwb_life_roll_meta)),
+    assertion(once(user:gwb_life_roll_comp)),
+    assertion(once(user:gwb_life_force_meta)),
+    assertion(once(user:gwb_life_force_comp)),
     assertion(once(user:gwb_struct_eq_meta)),
     assertion(once(user:gwb_struct_eq_comp)),
-    assertion(once(user:gwb_mixwl_share_meta)).
+    assertion(once(user:gwb_mixwl_share_meta)),
+    assertion(once(user:gwb_mixwl_share_comp)),
+    assertion(once(user:gwb_mixwl_share_rev_meta)),
+    assertion(once(user:gwb_mixwl_share_rev_comp)),
+    assertion(once(user:gwb_mixwl_bag_share_meta)),
+    assertion(once(user:gwb_mixwl_bag_share_comp)),
+    assertion(once(user:gwb_helper_share_meta)),
+    assertion(once(user:gwb_helper_share_comp)).
 
 :- end_tests(js_wam_witnessed_bagof).
