@@ -7,6 +7,12 @@
     NAMES=... WNDB=...              python3 readings.py frames CAND_DIR PART.json K N                   # every frame, with the words of the sentence
                                     python3 readings.py gather FRAMES.json PART.json ...                # keep these out of the repository
     then closer.py jobs, score and tables
+
+As a check, ../fuller_frames once more by its own scripts, from the sentences to the scores, with nothing taken from the steps above:
+    NAMES=... WNDB=...              python3 readings.py old_frames CAND_DIR PART.json K N, and gather
+                                    python3 readings.py old_jobs FRAMES.json TEXTS.json
+    MNLI_DIR=...                    python3 readings.py old_score TEXTS.json PART.json K N
+                                    python3 readings.py old_tables FRAMES.json PART.json ...
 """
 import importlib.util
 import os
@@ -24,6 +30,7 @@ def older(folder):
     spec = importlib.util.spec_from_file_location(f'{folder}_readings', f'{HERE}/../{folder}/readings.py')
     out = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(out)
+    out.HERE = HERE                                                      # it reads pairs.json from there
     return out
 
 
@@ -37,5 +44,11 @@ def frames(cand, target, k, n):
     print(len(rows), 'sentences,', sum(map(bool, found)), 'with a frame,', sum(any(f['rule'] for f in x) for x in found), 'with one that ../fuller_frames leaves out')
 
 
+def old_tables(source, *parts):
+    meaning.tables(source, f'{HERE}/pairs.json', *(f'{HERE}/run/old_{n}.json' for n in ('frames', 'bare', 'own')), *parts)
+
+
 if __name__ == '__main__':
-    {'exact': lambda *a: older('related_words').exact(*a), 'frames': frames, 'gather': lambda *a: older('fuller_frames').gather(*a)}[sys.argv[1]](*sys.argv[2:])
+    {'exact': lambda *a: older('related_words').exact(*a), 'frames': frames, 'gather': lambda *a: older('fuller_frames').gather(*a),
+     'old_frames': lambda *a: older('fuller_frames').frames(*a), 'old_jobs': lambda source, target: meaning.jobs(source, f'{HERE}/pairs.json', target), 'old_score': meaning.score,
+     'old_tables': old_tables}[sys.argv[1]](*sys.argv[2:])

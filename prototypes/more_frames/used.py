@@ -27,8 +27,14 @@ def read(name):
     return meaning.read(f'{HERE}/{name}')
 
 
-def before():
-    """The rows of ../fuller_frames: its practice sentences, and the sentences of its test with their settled votes."""
+def filled_in():
+    """The 46 pairs of two answer files in which a script wrote "none" (../fuller_frames/sensitivity.py). Nothing here is trained on them."""
+    ids = [p['id'] for p in read(LAST + 'pairs.json')]
+    return {p for start in (69, 138) for p in ids[start:start + 23]}
+
+
+def before(everything=False):
+    """The rows of ../fuller_frames: its practice sentences, and the sentences of its test with their settled votes. everything: with the 46 pairs too."""
     votes, model, texts, bare, own = (read(LAST + n) for n in ('run/votes.json', 'run/model.json', 'frozen.json', 'run/bare.json', 'run/own.json'))
     said = judge.settled(*({tuple(k.split(' ')): a for k, a in votes[n].items()} for n in 'ABC'))
     frames, rows = {f'{p} {s}': x for p, s, x in read(LAST + 'run/frames.json')}, read(LAST + 'run/practice.json')
@@ -36,14 +42,15 @@ def before():
         k = f"{r['pair']} {r['sentence']}"
         rows.append({'pair': r['pair'], 'relation': r['relation'], 'sentence': r['sentence'], 'cosine': texts['texts'][k][0], 'model': model[k], 'label': said[r['pair'], r['sentence']],
                      'by': r['by'], 'to': r['to'], **meaning.closest(frames[k], bare.get(r['relation'], {}), own.get(r['relation'], {}))})
-    return rows
+    return rows if everything else [r for r in rows if r['pair'] not in filled_in()]
 
 
 def with_added():
     new, rows, out = read('run/practice_added.json'), before(), []
     frames = {(p, s): x for p, s, x in new['frames']}
-    if len(frames) != len(new['frames']) or not set(frames) <= {(r['pair'], r['sentence']) for r in rows} or not all(f[4] for x in frames.values() for f in x):
+    if len(frames) != len(new['frames']) or not set(frames) <= {(r['pair'], r['sentence']) for r in rows}:
         raise SystemExit('not the added frames of these sentences')
+    closer.well_formed(new['frames'], new['bare'], new['own'], {r['pair']: r['relation'] for r in rows}, closer.RULES)
     for r in rows:
         found = closer.closest(frames.get((r['pair'], r['sentence']), []), new['bare'].get(r['relation'], {}), new['own'].get(r['relation'], {}))
         out.append({**r, 'more': closer.better(r['fuller'], found['more'])})

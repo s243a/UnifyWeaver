@@ -30,10 +30,11 @@ import used  # noqa: E402
 spec = importlib.util.spec_from_file_location('fuller_result', f'{HERE}/../fuller_frames/result.py')
 last = importlib.util.module_from_spec(spec)                             # it finds this folder's seek, and so these actions
 spec.loader.exec_module(last)
-older, judge, system, WAYS, RULES = last.older, last.judge, arms.system, last.WAYS, ('searched word', 'amount', 'moved', 'two_sides', 'nobodys')
+older, judge, system, WAYS, RULES = last.older, last.judge, arms.system, last.WAYS, closer.RULES
+SAME = .002                                                              # two runs of the model can round differently
 MINE = ('PLAN.md', 'seek.py', 'more.pl', 'more.py', 'closer.py', 'arms.py', 'used.py', 'readings.py', 'controls.py', 'result.py', 'pairs.json', 'anchors.json', 'counts.json', 'families.json',
         'run/practice.json', 'run/practice_added.json', 'run/trained.json', 'run/controls.json', 'run/seen_texts.json', 'run/readings.json', 'run/frames.json', 'run/bare.json',
-        'run/own.json', 'run/model.json')
+        'run/own.json', 'run/model.json', 'run/scored.json', 'run/old_frames.json', 'run/old_bare.json', 'run/old_own.json')
 BEFORE = tuple(n if n.startswith('../') else f'../fuller_frames/{n}' for n in last.CODE + ('frozen.json', 'run/votes.json'))
 CODE = tuple(dict.fromkeys(MINE + BEFORE + used.SOURCES))
 for each in (last, older):
@@ -42,17 +43,23 @@ last.PAIRS, last.ACTIONS = 225, 55
 load, once, number, compare, verdict, interval, labelled = last.load, last.once, last.number, last.compare, last.verdict, last.interval, last.labelled
 
 
-def whole(found, bare, own, action):
-    """Stops unless every kept frame is well formed and has its two scores, and no score is left over."""
-    for f in (f for *_, some in found for f in some):
-        if not (isinstance(f, list) and len(f) == 5 and isinstance(f[0], str) and f[1] in ('a', 'b') and f[2] in closer.LEVELS
-                and (f[3] is None or isinstance(f[3], str) and len(f[3]) == 16) and (f[4] is None or f[4] in RULES)):
-            raise SystemExit('a frame that is none')
-    for table, i in ((bare, 0), (own, 3)):
-        if {(a, f) for a, t in table.items() for f in t} != {(action[p], f[i]) for p, _, some in found for f in some if f[i] is not None}:
-            raise SystemExit('the closeness is not that of the frames')
-        if not all(isinstance(both, list) and len(both) == 2 and all(map(number, both)) for t in table.values() for both in t.values()):
-            raise SystemExit('a closeness that is no pair of numbers')
+def as_before(frames, bare, own, action):
+    """Stops unless ../fuller_frames, run by its own scripts and scored anew, reads and scores the same in every sentence, also where it reads nothing."""
+    was, a, b = (load(f'run/{n}.json') for n in ('old_frames', 'old_bare', 'old_own'))
+    old, most = {f'{p} {s}': x for p, s, x in was}, 0.
+    if len(old) != len(was) or set(old) != set(frames):
+        raise SystemExit('the older frames are not those of these sentences')
+    last.whole(was, a, b, action)
+    for k, some in frames.items():
+        if sorted(map(str, old[k])) != sorted(str(f[:4]) for f in some if f[4] is None):
+            raise SystemExit(f'{k}: not the frames that ../fuller_frames finds')
+        act = action[k.split(' ')[0]]
+        now, then = closer.closest(some, bare.get(act, {}), own.get(act, {})), closer.meaning.closest(old[k], a.get(act, {}), b.get(act, {}))
+        for kind in ('bare', 'fuller'):
+            if set(now[kind]) != set(then[kind]) or any(now[kind][w][1] != then[kind][w][1] or abs(now[kind][w][0] - then[kind][w][0]) > SAME for w in now[kind]):
+                raise SystemExit(f'{k}: not the closeness of ../fuller_frames')
+            most = max([most, *(abs(now[kind][w][0] - then[kind][w][0]) for w in now[kind])])
+    return most
 
 
 def rows(frozen):
@@ -62,7 +69,8 @@ def rows(frozen):
     keys = [f"{r['pair']} {r['sentence']}" for r in reading]
     if len(set(keys)) != len(keys) or len(frames) != len(found) or not set(keys) == set(model) == set(frames) == set(frozen['texts']):
         raise SystemExit('the readings, the frames or the scores are not those of the frozen sentences')
-    whole(found, bare, own, action)
+    closer.well_formed(found, bare, own, action, (None, *RULES))
+    as_before(frames, bare, own, action)
     out = []
     for k, r in zip(keys, reading, strict=True):
         if r['relation'] != action[r['pair']] or not all(older.well_read(x) for w in WAYS for x in r[w]):
@@ -102,6 +110,17 @@ def of_rules(some, names):
     return out
 
 
+def conflicts(base):
+    """Where an added frame reads one way and something else reads the other way. Such a sentence gives evidence for both, and both can't be independent."""
+    new = [(r, w) for r in base for w in WAYS if not r[w] and w in r['more'] and r['more'][w] != r['fuller'].get(w)]
+    out = [f'   {len(new)} directions get their evidence from an added frame. The other direction of the same sentence is read']
+    for says, there in (('by the searched word', lambda r, v: bool(r[v])), ('by a fuller frame', lambda r, v: not r[v] and v in r['fuller']), ('by an added frame too', lambda r, v: not r[v] and v not in r['fuller'] and v in r['more'])):
+        some = [(r['label'][w], r['label'][last.OTHER[w]]) for r, w in new if there(r, last.OTHER[w])]
+        out.append(f"      {says}: {len(some)}; right is only the added {sum(x == ('yes', 'no') for x in some)}, only the other {sum(x == ('no', 'yes') for x in some)}, both {sum(x == ('yes', 'yes') for x in some)}, "
+                   f"neither {sum(x == ('no', 'no') for x in some)}, and {sum('unsure' in x for x in some)} unsure")
+    return out
+
+
 def reading_lines(some, votes, foresee, action, name, family):
     """The first planned question: do the added frames make Prolog's evidence tell better which directions are right?"""
     base = labelled(some, judge.settled(*votes))
@@ -120,6 +139,7 @@ def reading_lines(some, votes, foresee, action, name, family):
     for n in RULES:
         read = [(y, r['rules'][n][w][0], r['relation']) for r, w, y in new if w in r['rules'][n]]
         out.append(f"   {n:14}{len(read):>4} read, {sum(y for y, *_ in read)} right, of {len({a for y, _, a in read if y})} actions; above 4: {sum(c > 4 for _, c, _ in read)}, {sum(y for y, c, _ in read if c > 4)} right")
+    out += conflicts(base)
     out += [f'   {n:18}log loss {statistics.mean(system.loss(f, r, w, y) for r, w, y in new):.4f}' for n, f in foresee.items()]
     out.insert(0, 'FIRST: ' + ' -> '.join(foreseen(new, foresee, action)))
     out += [f'   drawn by {n}: ' + foreseen(new, foresee, by)[0] for n, by in (('name', name), ('family of actions', family))]
@@ -141,7 +161,7 @@ def before():
 def earlier_test():
     """The test of ../fuller_frames once more from its locked files: its rows with what counts as right."""
     mine = {(r['pair'], r['sentence']) for r in used.read(used.LAST + 'run/readings.json')}
-    return [{**r, 'counts': {w: v == 'yes' for w, v in r['label'].items()}} for r in used.before() if (r['pair'], r['sentence']) in mine]
+    return [{**r, 'counts': {w: v == 'yes' for w, v in r['label'].items()}} for r in used.before(everything=True) if (r['pair'], r['sentence']) in mine]
 
 
 def repeat_lines(m, action):

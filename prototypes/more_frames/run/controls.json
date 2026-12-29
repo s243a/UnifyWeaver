@@ -497,5 +497,298 @@ null
 ]
 }
 }
+],
+[
+"After France's defeat to Spain, Italy played Greece.",
+"beat",
+[],
+[
+[
+"X played Y.",
+null
+]
+],
+{
+"fuller": {},
+"more": {}
+}
+],
+[
+"After a defeat to Spain by France, Italy played Greece.",
+"beat",
+[],
+[
+[
+"X played Y.",
+null
+]
+],
+{
+"fuller": {},
+"more": {}
+}
+],
+[
+"With a win over Spain in sight, Italy lost a player.",
+"beat",
+[],
+[
+[
+"This is about X's win over Y.",
+"nobodys"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+4.264,
+"right"
+]
+}
+}
+],
+[
+"Italian prisoners were shipped to Kenya by the British.",
+"export",
+[],
+[
+[
+"The British shipped X's prisoners.",
+null
+]
+],
+{
+"fuller": {
+"to": [
+2.34,
+"right"
+]
+},
+"more": {
+"to": [
+2.34,
+"right"
+]
+}
+}
+],
+[
+"Italian goods were sold in Kenya by a French company.",
+"export",
+[],
+[
+[
+"A French company sold X's goods.",
+null
+]
+],
+{
+"fuller": {
+"to": [
+2.9815,
+"doubt"
+]
+},
+"more": {
+"to": [
+2.9815,
+"doubt"
+]
+}
+}
+],
+[
+"Two French tourists were arrested in Italy by Interpol.",
+"arrest",
+[],
+[
+[
+"Interpol arrested in X.",
+"searched word"
+],
+[
+"Interpol arrested tourists in X.",
+"searched word"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+3.1065,
+"doubt"
+],
+"to": [
+4.4375,
+"doubt"
+]
+}
+}
+],
+[
+"Italian soldiers were killed in Spain.",
+"kill",
+[],
+[
+[
+"X's soldiers were killed in Y.",
+"moved"
+]
+],
+{
+"fuller": {},
+"more": {
+"to": [
+4.069,
+"right"
+]
+}
+}
+],
+[
+"Italian students were taught in Germany.",
+"arrest",
+[],
+[
+[
+"X's students were taught in Y.",
+"moved"
+]
+],
+{
+"fuller": {},
+"more": {}
+}
+],
+[
+"Two Italians were arrested in Germany.",
+"arrest",
+[
+"to"
+],
+[
+[
+"X's people were arrested in Y.",
+"moved"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+0.074,
+"right"
+],
+"to": [
+5.112,
+"right"
+]
+}
+}
+],
+[
+"Italian players were beaten in a bar in Spain.",
+"beat",
+[],
+[
+[
+"X's players were beaten in a bar in Spain.",
+"moved"
+]
+],
+{
+"fuller": {},
+"more": {
+"to": [
+3.3095,
+"doubt"
+]
+}
+}
+],
+[
+"Italy spent $5 million in Kenya.",
+"export",
+[],
+[],
+{
+"fuller": {},
+"more": {}
+}
+],
+[
+"Italy paid $3 million for a house in Kenya.",
+"aid",
+[],
+[
+[
+"X paid money for a house in Kenya.",
+"amount"
+]
+],
+{
+"fuller": {},
+"more": {
+"by": [
+1.749,
+"doubt"
+]
+}
+}
+],
+[
+"Italy received $3 million from Spain.",
+"aid",
+[
+"to"
+],
+[
+[
+"X received money from Y.",
+"amount"
+]
+],
+{
+"fuller": {},
+"more": {
+"to": [
+3.255,
+"right"
+]
+}
+}
+],
+[
+"Italy imported $5 million in goods from Kenya.",
+"export",
+[
+"to"
+],
+[
+[
+"X imported goods from Y.",
+"amount"
+]
+],
+{
+"fuller": {},
+"more": {}
+}
+],
+[
+"News from Italy to Spain travels fast.",
+"export",
+[],
+[
+[
+"This is about news from X to Y.",
+"two_sides"
+]
+],
+{
+"fuller": {},
+"more": {}
+}
 ]
 ]

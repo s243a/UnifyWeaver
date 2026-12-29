@@ -9,6 +9,9 @@
 
 A frame that holds the searched word itself counts here too. The own words are Wikipedia's, so only a hash of them is kept.
 """
+import hashlib
+import json
+import math
 import os
 import sys
 
@@ -19,6 +22,7 @@ import seek  # noqa: E402  (first of all: it notes the older actions before anyt
 sys.path.insert(0, f'{HERE}/../fuller_frames')
 import meaning  # noqa: E402
 
+RULES = ('searched word', 'amount', 'moved', 'two_sides', 'nobodys')
 closeness, related, WAYS, LEVELS = meaning.closeness, meaning.related, meaning.WAYS, meaning.LEVELS
 
 
@@ -46,17 +50,33 @@ def better(a, b):
     return out
 
 
+def well_formed(found, bare, own, action, rules):
+    """Stops unless every kept frame is what kept() gives and has its two scores, and no score is left over."""
+    for f in (f for *_, some in found for f in some):
+        if not (isinstance(f, list) and len(f) == 5 and isinstance(f[0], str) and f[1] in ('a', 'b') and f[2] in LEVELS
+                and (f[3] is None or isinstance(f[3], str) and len(f[3]) == 16) and f[4] in rules):
+            raise SystemExit('a frame that is none')
+    for table, i in ((bare, 0), (own, 3)):
+        if {(a, f) for a, t in table.items() for f in t} != {(action[p], f[i]) for p, _, some in found for f in some if f[i] is not None}:
+            raise SystemExit('the closeness is not that of the frames')
+        if not all(isinstance(both, list) and len(both) == 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in both)
+                   for t in table.values() for both in t.values()):
+            raise SystemExit('a closeness that is no pair of numbers')
+
+
 def each(source, pairs):
     action = {p['id']: p['relation'] for p in meaning.read(pairs)}
     for p, s, some in meaning.read(source):
         yield p, s, action[p], usable(some)
 
 
+def needed(source, pairs):
+    actions = seek.actions()
+    return {t for _, _, a, some in each(source, pairs) for f in some for t in (*meaning.asked(actions, a, f), *closeness.asked(actions, a, f['frame']))}
+
+
 def jobs(source, pairs, target):
-    actions, out = seek.actions(), set()
-    for _, _, a, some in each(source, pairs):
-        for f in some:
-            out |= {*meaning.asked(actions, a, f), *closeness.asked(actions, a, f['frame'])}
+    out = needed(source, pairs)
     meaning.write(target, sorted(out, key=lambda t: (len(t[0]), t)))
     print(len(out), 'pairs of texts')
 
@@ -84,10 +104,16 @@ def put_together(rows, said):
 
 
 def tables(source, pairs, frames, bare, own, *parts):
-    rows, old, new = put_together(each(source, pairs), scored(parts))
+    said, want = scored(parts), needed(source, pairs)
+    if set(said) != want:
+        raise SystemExit(f'{len(want - set(said))} pairs of texts without a score, and {len(set(said) - want)} scores that nobody asked for')
+    rows, old, new = put_together(each(source, pairs), said)
     meaning.lines(frames, rows)
     meaning.write(bare, old)
     meaning.write(own, new)
+    out = {'pairs of texts': len(want), 'their sha256': hashlib.sha256(json.dumps(sorted(want)).encode()).hexdigest(), 'with their scores': hashlib.sha256(json.dumps(sorted(map(list, said.items()))).encode()).hexdigest()}
+    meaning.write(f'{os.path.dirname(frames)}/scored.json', out)
+    print(out)
 
 
 if __name__ == '__main__':

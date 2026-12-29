@@ -52,8 +52,32 @@ def test_practice_and_gates_belong_together():
 def test_practice_is_made_again_from_its_frames(monkeypatch):
     kept = used.read
     monkeypatch.setattr(used, 'read', lambda n: {**kept(n), 'frames': []} if n == 'run/practice_added.json' else kept(n))
-    with pytest.raises(SystemExit, match='with their frames'):
+    with pytest.raises(SystemExit, match='not that of the frames'):
         used.check()
+
+
+def test_nothing_is_trained_on_the_filled_in_answers():
+    away = used.filled_in()
+    assert (len(away), min(away), max(away)) == (46, 'f069', 'f160')
+    rows = meaning.read(f'{HERE}/run/practice.json')
+    assert len(rows) == 15774 - 920 and not away & {r['pair'] for r in rows}
+    assert result.arms.main.__globals__['KINDS'] == ('fuller', 'more')
+
+
+def test_a_missing_and_a_needless_score_stop_the_tables(tmp_path, monkeypatch):
+    f = {'frame': 'A gave money to B.', 'full': 'X gave money to Y.', 'named': True, 'side': 'a', 'careful': 'right', 'guess': 'right', 'rule': 'amount', 'exact': False}
+    put = {n: str(tmp_path / f'{n}.json') for n in ('frames', 'pairs', 'texts', 'part', 'out', 'bare', 'own')}
+    meaning.write(put['frames'], [['p', 's', [f]]])
+    meaning.write(put['pairs'], [{'id': 'p', 'relation': 'fly'}])
+    closer.jobs(put['frames'], put['pairs'], put['texts'])
+    some = meaning.read(put['texts'])
+    for scores, says in ((some[1:], '1 pairs of texts without'), ([*some, ['a', 'b']], 'and 1 scores that')):
+        meaning.write(put['part'], [[*t, 1.] for t in scores])
+        with pytest.raises(SystemExit, match=says):
+            closer.tables(put['frames'], put['pairs'], put['out'], put['bare'], put['own'], put['part'])
+    meaning.write(put['part'], [[*t, 1.] for t in some])
+    closer.tables(put['frames'], put['pairs'], put['out'], put['bare'], put['own'], put['part'])
+    assert meaning.read(put['out'])[0][2][0][4] == 'amount' and meaning.read(str(tmp_path / 'scored.json'))['pairs of texts'] == len(some)
 
 
 def test_no_words_of_a_sentence_are_kept():
@@ -66,8 +90,9 @@ def test_controls_come_out_as_recorded():
     sys.path.insert(0, HERE)                                             # older folders have a file of the same name
     import controls
     out = meaning.read(f'{HERE}/run/controls.json')
-    assert [tuple(r[:3]) for r in out] == controls.SENTENCES
-    assert [len(controls.right(out, k)) for k in ('fuller', 'more')] == [7, 20]
+    assert [tuple(r[:3]) for r in out] == controls.SENTENCES + controls.TRAPS
+    assert [len(controls.right(out[:24], k)) for k in ('fuller', 'more')] == [7, 20]
+    assert [len(controls.right(out[24:], k)) for k in ('fuller', 'more')] == [10, 6]
 
 
 def test_the_last_test_comes_out_as_before():
@@ -109,7 +134,7 @@ def small(monkeypatch, **files):
     """result.py with files of our own in place of the frozen ones."""
     base = {'pairs.json': [{'id': 'p', 'relation': 'seize'}], 'run/model.json': {'p s': {'by': 1., 'to': 0.}}, 'run/frames.json': [['p', 's', [['A took B.', 'a', 'right', 'k' * 16, 'moved']]]],
             'run/readings.json': [{'pair': 'p', 'sentence': 's', 'relation': 'seize', 'by': [], 'to': []}], 'run/bare.json': {'seize': {'A took B.': [4., -1.]}},
-            'run/own.json': {'seize': {'k' * 16: [2., -1.]}}}
+            'run/own.json': {'seize': {'k' * 16: [2., -1.]}}, 'run/old_frames.json': [['p', 's', []]], 'run/old_bare.json': {}, 'run/old_own.json': {}}
     monkeypatch.setattr(result, 'load', lambda n: {**base, **files}[n])
     return result
 
@@ -121,11 +146,29 @@ def test_rows_join_everything(monkeypatch):
 
 @pytest.mark.parametrize('files, says', [
     ({'run/own.json': {'seize': {}}}, 'closeness is not'), ({'run/bare.json': {'seize': {'A took B.': [4.]}}}, 'no pair of numbers'), ({'run/model.json': {}}, 'not those of the frozen'),
-    ({'run/frames.json': [['p', 's', [['A took B.', 'a', 'right', 'k' * 16, 'guess']]]]}, 'frame that is none'), ({'run/model.json': {'p s': {'by': 1.}}}, 'no finite score')])
+    ({'run/frames.json': [['p', 's', [['A took B.', 'a', 'right', 'k' * 16, 'guess']]]]}, 'frame that is none'),
+    ({'run/frames.json': [['p', 's', [['A took B.', 'a', 'right', 'k' * 16, None]]]]}, 'not the frames that'), ({'run/old_frames.json': []}, 'older frames are not'),
+    ({'run/model.json': {'p s': {'by': 1.}}}, 'no finite score')])
 def test_rows_stop_at_what_does_not_fit(monkeypatch, files, says):
     small(monkeypatch, **files)
     with pytest.raises(SystemExit, match=says):
         result.rows({'texts': {'p s': [.5, 'x']}})
+
+
+def test_the_older_arm_has_to_score_as_its_own_scripts_do(monkeypatch):
+    f = ['A took B.', 'a', 'right', 'k' * 16]
+    files = {'run/frames.json': [['p', 's', [[*f, None]]]], 'run/old_frames.json': [['p', 's', [f]]], 'run/old_own.json': {'seize': {'k' * 16: [2., -1.]}}}
+    row, = small(monkeypatch, **files, **{'run/old_bare.json': {'seize': {'A took B.': [4.001, -1.]}}}).rows({'texts': {'p s': [.5, 'x']}})
+    assert row['fuller'] == {'by': [3., 'right']}
+    small(monkeypatch, **files, **{'run/old_bare.json': {'seize': {'A took B.': [4.1, -1.]}}})
+    with pytest.raises(SystemExit, match='not the closeness of'):
+        result.rows({'texts': {'p s': [.5, 'x']}})
+
+
+def test_conflicts_are_counted():
+    row = {'by': [['clause'] * 6], 'to': [], 'fuller': {}, 'more': {'to': [2., 'right']}, 'label': {'by': 'yes', 'to': 'no'}}
+    lines = result.conflicts([row])
+    assert '1 directions' in lines[0] and 'by the searched word: 1; right is only the added 0, only the other 1' in lines[1] and 'by a fuller frame: 0' in lines[2]
 
 
 def test_first_needs_enough_right_ones():
@@ -139,7 +182,7 @@ def test_first_needs_enough_right_ones():
 def test_the_whole_report_on_the_last_test():
     """Spent sentences in place of new ones, only to see that every line can be made."""
     rows = {(r['pair'], r['sentence']): r for r in meaning.read(f'{HERE}/run/practice.json')}
-    some = [{**rows[r['pair'], r['sentence']], 'rules': {n: {} for n in result.RULES}} for r in result.earlier_test()]
+    some = [{'more': r['fuller'], **r, **rows.get((r['pair'], r['sentence']), {}), 'rules': {n: {} for n in result.RULES}} for r in result.earlier_test()]
     kept = meaning.read(f'{HERE}/../fuller_frames/run/votes.json')
     votes = [{tuple(k.split(' ')): a for k, a in kept[n].items()} for n in 'ABC']
     pairs, families = meaning.read(f'{HERE}/../fuller_frames/pairs.json'), meaning.read(f'{HERE}/../fuller_frames/families.json')
