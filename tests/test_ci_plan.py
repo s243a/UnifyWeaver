@@ -125,20 +125,11 @@ class Rules(unittest.TestCase):
         self.assertEqual(set(ci_plan.plan(None)["selected"]), EVERYTHING)
         self.assertEqual(set(ci_plan.plan([])["selected"]), EVERYTHING)
 
-    def test_standalone_experiment(self):
-        path = "prototypes/noun_rules/run.py"
-        for named, expected in ((False, ALWAYS), (True, EVERYTHING)):
-            with self.subTest(named=named), \
-                    mock.patch.object(ci_plan, "named_elsewhere", return_value=named):
-                self.assertEqual(selected(path), expected)
-
-    def test_named_elsewhere(self):
-        for code, expected in ((0, True), (1, False), (128, True)):  # 128: git failed
-            with self.subTest(code), mock.patch.object(
-                    ci_plan.subprocess, "run", return_value=mock.Mock(returncode=code)):
-                self.assertEqual(ci_plan.named_elsewhere.__wrapped__("noun_rules"), expected)
-        self.assertTrue(ci_plan.named_elsewhere("unifyweaver"))
-        self.assertFalse(ci_plan.named_elsewhere("no_such_" + "experiment"))
+    def test_named_elsewhere_when_git_fails(self):
+        for outcome in (mock.Mock(return_value=mock.Mock(returncode=128)),
+                        mock.Mock(side_effect=OSError)):
+            with mock.patch.object(ci_plan.subprocess, "run", outcome):
+                self.assertTrue(ci_plan.named_elsewhere.__wrapped__("noun_rules", "HEAD"))
 
 
 class Workflow(unittest.TestCase):
@@ -282,6 +273,42 @@ class Diffs(unittest.TestCase):
                 self.commit(name)
                 planned = ci_plan.plan(ci_plan.changed_paths(self.base, "HEAD"))
                 self.assertEqual(set(planned["selected"]), EVERYTHING)
+
+    def test_experiment_named_by_another_file(self):
+        """A change to an experiment, in trees where different files name it."""
+        def chosen(path, text):
+            self.git("reset", "-q", "--hard", start)
+            self.write(path, text)
+            self.write("prototypes/noun_rules/run.py", "changed")
+            head = self.commit("change")
+            self.git("checkout", "-q", "--detach", start)  # not the tree in question
+            planned = ci_plan.plan(ci_plan.changed_paths(start, head), head)
+            self.git("checkout", "-q", "main")
+            return set(planned["selected"])
+
+        self.write("prototypes/noun_rules/run.py", "import noun_rules")
+        self.write("prototypes/rule_gates/run.py", "")
+        self.write("examples/ptx_x/run.py", "")
+        start = self.commit("start")
+        name = "sys.path.insert(0, 'prototypes/noun_rules')"
+        self.assertEqual(chosen("prototypes/noun_rules/other.py", name), ALWAYS)
+        self.assertEqual(chosen("docs/guides/a.md", name), ALWAYS)
+        self.assertEqual(chosen("examples/ptx_x/run.py", "import noun_rules2"), ALWAYS | CIRCUIT)
+        # From a file that CI may read, and from another experiment.
+        self.assertEqual(chosen("examples/ptx_x/run.py", name), EVERYTHING)
+        self.assertEqual(chosen("prototypes/rule_gates/run.py", name), EVERYTHING)
+
+    def test_plan_command_reads_the_requested_tree(self):
+        self.write("prototypes/noun_rules/run.py", "")
+        old = self.commit("old")
+        self.write("prototypes/noun_rules/run.py", "changed")
+        self.write("examples/ptx_x.py", "noun_rules")
+        new = self.commit("new")
+        self.git("checkout", "-q", "--detach", old)  # it does not name the experiment
+        out = subprocess.run([sys.executable, ci_plan.__file__, "plan", old, new],
+                             check=True, capture_output=True, text=True).stdout
+        self.assertEqual(json.loads(out)["everything_because"],
+                         ["prototypes/noun_rules/run.py: another file names this experiment"])
 
     def test_missing_history(self):
         self.assertIsNone(ci_plan.changed_paths("0" * 40, "HEAD"))
