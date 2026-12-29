@@ -175,6 +175,19 @@
 :- dynamic user:gwb_helper_share_comp/0.
 :- dynamic user:gwb_mix_share_ok/2.
 :- dynamic user:gwb_helper_share_ok/2.
+:- dynamic user:gwb_fa_then_named/2.
+:- dynamic user:gwb_named_then_fa/2.
+:- dynamic user:gwb_alloc_bind8/2.
+:- dynamic user:gwb_life_group_meta/2.
+:- dynamic user:gwb_life_group_comp/2.
+:- dynamic user:gwb_mixorig_fa_meta/0.
+:- dynamic user:gwb_mixorig_fa_comp/0.
+:- dynamic user:gwb_mixorig_named_meta/0.
+:- dynamic user:gwb_mixorig_named_comp/0.
+:- dynamic user:gwb_print_mixorig_fa_bag_meta/0.
+:- dynamic user:gwb_print_mixorig_fa_bag_comp/0.
+:- dynamic user:gwb_print_mixorig_named_bag_meta/0.
+:- dynamic user:gwb_print_mixorig_named_bag_comp/0.
 
 user:gwb_link(A, B) :- A = B.
 user:gwb_p(k, X, X).
@@ -237,6 +250,17 @@ user:gwb_mix_ab(W, W, a).
 % Compound witness shares X with the template; L stays a fresh local.
 user:gwb_life(g(a, X), f(X, L)) :- var(L).
 user:gwb_life(g(b, X), f(X, L)) :- var(L).
+% Same functor, variable in the first argument, distinct tags so the
+% groups stay separate. FA is allocated by findall/3 before the named
+% variable, or after it when the clauses are reversed.
+user:gwb_fa_then_named(g(FA, a), tag_fa) :-
+    findall(Z, member(Z, [_]), [FA]).
+user:gwb_fa_then_named(g(N, b), tag_named) :-
+    var(N).
+user:gwb_named_then_fa(g(N, b), tag_named) :-
+    var(N).
+user:gwb_named_then_fa(g(FA, a), tag_fa) :-
+    findall(Z, member(Z, [_]), [FA]).
 % Clause-local aggregate wrapper. explain_lower reports lower(deterministic),
 % but the emitter leaves the execute bagof/3 body interpreted.
 user:gwb_wrap_mix(W, L) :-
@@ -717,120 +741,186 @@ user:gwb_print_call_wrap_helper :-
     user:gwb_call_wrap_helper(W, L),
     write(W-L), nl.
 
-% Direct bagof, then ordinary clause calls allocate fresh variables and
-% those variables are bound. The kept witness and the template local stay
-% unbound. Meta answers are read with arg/3: unifying the meta witness
-% with g(_, XA) binds that witness to the tag on base and on this head.
-user:gwb_life_after_bind_meta :-
-    call(bagof(Tmpl, user:gwb_life(W, Tmpl), L)),
+% functor/3 with an unbound first argument allocates each argument.
+% arg/3 reads those cells, and binding them must leave the kept witness
+% and the independent template local unchanged.
+user:gwb_alloc_bind8(XA, LA) :-
+    functor(F, slot, 8),
+    arg(1, F, A1), arg(2, F, A2), arg(3, F, A3), arg(4, F, A4),
+    arg(5, F, A5), arg(6, F, A6), arg(7, F, A7), arg(8, F, A8),
+    var(A1), var(A2), var(A3), var(A4),
+    var(A5), var(A6), var(A7), var(A8),
+    A1 \== A2, A1 \== A3, A1 \== A4, A1 \== A5,
+    A1 \== A6, A1 \== A7, A1 \== A8,
+    A2 \== A8, A7 \== A8,
+    XA \== A1, LA \== A1, XA \== A8, LA \== A8,
+    A1 = c1, A2 = c2, A3 = c3, A4 = c4,
+    A5 = c5, A6 = c6, A7 = c7, A8 = c8,
+    var(XA), var(LA),
+    LA = bound,
+    XA \== bound,
+    var(XA).
+
+user:gwb_life_group_meta(W, L) :-
     arg(2, W, XA),
     L = [Row],
     arg(1, Row, TA),
     arg(2, Row, LA),
     XA == TA,
     var(XA), var(LA),
-    user:gwb_slot(F1), user:gwb_slot(F2), user:gwb_slot(F3),
-    F1 = u1, F2 = u2, F3 = u3,
-    var(XA), var(LA),
-    XA \== F1, XA \== F2, XA \== F3,
-    LA \== F1, LA \== F2, LA \== F3,
-    LA = bound,
-    XA \== bound,
-    var(XA).
-user:gwb_life_after_bind_comp :-
-    bagof(Tmpl, user:gwb_life(W, Tmpl), L),
+    user:gwb_alloc_bind8(XA, LA).
+user:gwb_life_group_comp(W, L) :-
     W = g(_, XA),
     L = [f(TA, LA)],
     XA == TA,
     var(XA), var(LA),
-    user:gwb_slot(F1), user:gwb_slot(F2), user:gwb_slot(F3),
-    F1 = u1, F2 = u2, F3 = u3,
-    var(XA), var(LA),
-    XA \== F1, XA \== F2, XA \== F3,
-    LA \== F1, LA \== F2, LA \== F3,
-    LA = bound,
-    XA \== bound,
-    var(XA).
+    user:gwb_alloc_bind8(XA, LA).
+
+% Direct bagof, then functor(F, slot, 8) allocates eight cells and those
+% cells are bound. Meta answers are read with arg/3: unifying the meta
+% witness with g(_, XA) binds that witness to the tag on base and on
+% this head.
+user:gwb_life_after_bind_meta :-
+    call(bagof(Tmpl, user:gwb_life(W, Tmpl), L)),
+    user:gwb_life_group_meta(W, L).
+user:gwb_life_after_bind_comp :-
+    bagof(Tmpl, user:gwb_life(W, Tmpl), L),
+    user:gwb_life_group_comp(W, L).
 user:gwb_life_after_bind :-
     user:gwb_life_after_bind_comp.
 
-% Both witness groups, reached by backtracking over the direct bagof.
+% Exactly two groups, in tag order a then b. Each live answer is checked
+% by backtracking. The findall collects only the ground tag and the row
+% shape, so a single group cannot pass.
 user:gwb_life_groups_meta :-
-    call(bagof(_, user:gwb_life(_, _), _)),
-    \+ ( call(bagof(Tmpl, user:gwb_life(W, Tmpl), L)),
-         \+ ( arg(2, W, XA),
+    findall(Tag-Shape,
+            ( call(bagof(Tmpl, user:gwb_life(W, Tmpl), L)),
+              arg(1, W, Tag),
               L = [Row],
-              arg(1, Row, TA),
-              arg(2, Row, LA),
-              XA == TA, var(XA), var(LA),
-              user:gwb_slot(F1), F1 = u1,
-              var(XA), var(LA), XA \== F1, LA \== F1
-            )
+              functor(Row, Shape, 2)
+            ),
+            [a-f, b-f]),
+    % arg(1) on this meta witness binds the shared variable to the tag.
+    % The ordered tags are checked by the findall above. The live check
+    % reads the shared variable with arg(2).
+    call(bagof(Tmpl, user:gwb_life(W, Tmpl), L)),
+    user:gwb_life_group_meta(W, L),
+    \+ ( call(bagof(Tmpl2, user:gwb_life(W2, Tmpl2), L2)),
+         \+ user:gwb_life_group_meta(W2, L2)
        ).
 user:gwb_life_groups_comp :-
-    bagof(_, user:gwb_life(_, _), _),
-    \+ ( bagof(Tmpl, user:gwb_life(W, Tmpl), L),
-         \+ ( W = g(_, XA),
-              L = [f(TA, LA)],
-              XA == TA, var(XA), var(LA),
-              user:gwb_slot(F1), F1 = u1,
-              var(XA), var(LA), XA \== F1, LA \== F1
+    findall(Tag-Shape,
+            ( bagof(Tmpl, user:gwb_life(W, Tmpl), L),
+              W = g(Tag, _),
+              L = [Row],
+              functor(Row, Shape, 2)
+            ),
+            [a-f, b-f]),
+    bagof(Tmpl, user:gwb_life(W, Tmpl), L),
+    W = g(a, _),
+    user:gwb_life_group_comp(W, L),
+    \+ ( bagof(Tmpl2, user:gwb_life(W2, Tmpl2), L2),
+         \+ ( W2 = g(Tag2, _),
+              ( Tag2 == a -> true ; Tag2 == b ),
+              user:gwb_life_group_comp(W2, L2)
             )
        ).
 
-% Variables allocated inside the goal are rolled back before the checks.
+% functor/3 inside the goal allocates cells that are rolled back before
+% the checks.
 user:gwb_life_roll_meta :-
-    call(bagof(Tmpl, (user:gwb_life(W, Tmpl), user:gwb_slot(_)), L)),
-    arg(2, W, XA),
-    L = [Row],
-    arg(1, Row, TA),
-    arg(2, Row, LA),
-    XA == TA, var(XA), var(LA),
-    user:gwb_slot(F1), user:gwb_slot(F2), user:gwb_slot(F3),
-    F1 = u1, F2 = u2, F3 = u3,
-    var(XA), var(LA),
-    XA \== F1, LA \== F1,
-    LA = bound, XA \== bound, var(XA).
+    call(bagof(Tmpl, (user:gwb_life(W, Tmpl), functor(_, slot, 8)), L)),
+    user:gwb_life_group_meta(W, L).
 user:gwb_life_roll_comp :-
-    bagof(Tmpl, (user:gwb_life(W, Tmpl), user:gwb_slot(_)), L),
-    W = g(_, XA),
-    L = [f(TA, LA)],
-    XA == TA, var(XA), var(LA),
-    user:gwb_slot(F1), user:gwb_slot(F2), user:gwb_slot(F3),
-    F1 = u1, F2 = u2, F3 = u3,
-    var(XA), var(LA),
-    XA \== F1, LA \== F1,
-    LA = bound, XA \== bound, var(XA).
+    bagof(Tmpl, (user:gwb_life(W, Tmpl), functor(_, slot, 8)), L),
+    user:gwb_life_group_comp(W, L).
 
 % Force the goal to fail after allocating, then allocate again and check
 % that the later bagof answer is still independent of those bindings.
 user:gwb_life_force_meta :-
-    \+ ( call(bagof(_, (user:gwb_life(W, _), user:gwb_slot(_)), _)),
+    \+ ( call(bagof(_, (user:gwb_life(W, _), functor(_, slot, 8)), _)),
          W = never
        ),
-    user:gwb_slot(F),
-    F = rolled,
+    functor(F, slot, 8),
+    arg(1, F, C),
+    C = rolled,
     call(bagof(Tmpl, user:gwb_life(W2, Tmpl), L2)),
     arg(2, W2, XA),
     L2 = [Row],
     arg(2, Row, LA),
     var(XA), var(LA),
-    XA \== F, LA \== F,
-    user:gwb_slot(F1), F1 = u1,
-    var(XA), var(LA).
+    XA \== C, LA \== C,
+    user:gwb_alloc_bind8(XA, LA).
 user:gwb_life_force_comp :-
-    \+ ( bagof(_, (user:gwb_life(W, _), user:gwb_slot(_)), _),
+    \+ ( bagof(_, (user:gwb_life(W, _), functor(_, slot, 8)), _),
          W = never
        ),
-    user:gwb_slot(F),
-    F = rolled,
+    functor(F, slot, 8),
+    arg(1, F, C),
+    C = rolled,
     bagof(Tmpl, user:gwb_life(W2, Tmpl), L2),
     W2 = g(_, XA),
     L2 = [f(TA, LA)],
     XA == TA, var(XA), var(LA),
-    XA \== F, LA \== F,
-    user:gwb_slot(F1), F1 = u1,
-    var(XA), var(LA).
+    XA \== C, LA \== C,
+    user:gwb_alloc_bind8(XA, LA).
+
+% Mixed-origin groups. The ordered answers are the SWI bagof order.
+% Each live witness variable stays unbound, and the two groups stay
+% separate because the tags differ.
+user:gwb_mixorig_fa_meta :-
+    findall(Tag-L,
+            ( call(bagof(T, user:gwb_fa_then_named(W, T), L)),
+              arg(2, W, Tag)
+            ),
+            [a-[tag_fa], b-[tag_named]]),
+    call(bagof(T, user:gwb_fa_then_named(W, T), L)),
+    arg(1, W, V), arg(2, W, a),
+    var(V),
+    L == [tag_fa].
+user:gwb_mixorig_fa_comp :-
+    findall(Tag-L,
+            ( bagof(T, user:gwb_fa_then_named(W, T), L),
+              W = g(_, Tag)
+            ),
+            [a-[tag_fa], b-[tag_named]]),
+    bagof(T, user:gwb_fa_then_named(W, T), L),
+    W = g(V, a),
+    var(V),
+    L == [tag_fa].
+user:gwb_mixorig_named_meta :-
+    findall(Tag-L,
+            ( call(bagof(T, user:gwb_named_then_fa(W, T), L)),
+              arg(2, W, Tag)
+            ),
+            [a-[tag_fa], b-[tag_named]]),
+    call(bagof(T, user:gwb_named_then_fa(W, T), L)),
+    arg(1, W, V), arg(2, W, a),
+    var(V),
+    L == [tag_fa].
+user:gwb_mixorig_named_comp :-
+    findall(Tag-L,
+            ( bagof(T, user:gwb_named_then_fa(W, T), L),
+              W = g(_, Tag)
+            ),
+            [a-[tag_fa], b-[tag_named]]),
+    bagof(T, user:gwb_named_then_fa(W, T), L),
+    W = g(V, a),
+    var(V),
+    L == [tag_fa].
+
+user:gwb_print_mixorig_fa_bag_meta :-
+    findall(W-L, call(bagof(T, user:gwb_fa_then_named(W, T), L)), Gs),
+    write(Gs), nl.
+user:gwb_print_mixorig_fa_bag_comp :-
+    findall(W-L, bagof(T, user:gwb_fa_then_named(W, T), L), Gs),
+    write(Gs), nl.
+user:gwb_print_mixorig_named_bag_meta :-
+    findall(W-L, call(bagof(T, user:gwb_named_then_fa(W, T), L)), Gs),
+    write(Gs), nl.
+user:gwb_print_mixorig_named_bag_comp :-
+    findall(W-L, bagof(T, user:gwb_named_then_fa(W, T), L), Gs),
+    write(Gs), nl.
 
 % One group, two rows, template A-A. Each row shares its pair; the two
 % rows are not the same variable.
@@ -961,7 +1051,13 @@ witnessed_bagof_preds([
     user:gwb_mixwl_share_rev_meta/0, user:gwb_mixwl_share_rev_comp/0,
     user:gwb_mixwl_bag_share_meta/0, user:gwb_mixwl_bag_share_comp/0,
     user:gwb_helper_share_meta/0, user:gwb_helper_share_comp/0,
-    user:gwb_mix_share_ok/2, user:gwb_helper_share_ok/2
+    user:gwb_mix_share_ok/2, user:gwb_helper_share_ok/2,
+    user:gwb_fa_then_named/2, user:gwb_named_then_fa/2,
+    user:gwb_alloc_bind8/2, user:gwb_life_group_meta/2, user:gwb_life_group_comp/2,
+    user:gwb_mixorig_fa_meta/0, user:gwb_mixorig_fa_comp/0,
+    user:gwb_mixorig_named_meta/0, user:gwb_mixorig_named_comp/0,
+    user:gwb_print_mixorig_fa_bag_meta/0, user:gwb_print_mixorig_fa_bag_comp/0,
+    user:gwb_print_mixorig_named_bag_meta/0, user:gwb_print_mixorig_named_bag_comp/0
 ]).
 
 sel_callee_preds([gwb_link/2, gwb_p/3, gwb_q/2, gwb_r/4, gwb_s/3, gwb_n/4, gwb_g/3, gwb_dup/2, gwb_nest/1, gwb_nest_w/2, gwb_vt_ba/3, gwb_vt_ab/3, gwb_vt12/3, gwb_two_tag/4, gwb_g2/3, gwb_link2/4, gwb_mix_ba/3, gwb_mix_ab/3, gwb_life/2, gwb_anon/2, gwb_slot/1, gwb_helper/3]).
@@ -1029,7 +1125,13 @@ sel_caller_preds([
     gwb_mixwl_share_rev_meta/0, gwb_mixwl_share_rev_comp/0,
     gwb_mixwl_bag_share_meta/0, gwb_mixwl_bag_share_comp/0,
     gwb_helper_share_meta/0, gwb_helper_share_comp/0,
-    gwb_mix_share_ok/2, gwb_helper_share_ok/2
+    gwb_mix_share_ok/2, gwb_helper_share_ok/2,
+    gwb_fa_then_named/2, gwb_named_then_fa/2,
+    gwb_alloc_bind8/2, gwb_life_group_meta/2, gwb_life_group_comp/2,
+    gwb_mixorig_fa_meta/0, gwb_mixorig_fa_comp/0,
+    gwb_mixorig_named_meta/0, gwb_mixorig_named_comp/0,
+    gwb_print_mixorig_fa_bag_meta/0, gwb_print_mixorig_fa_bag_comp/0,
+    gwb_print_mixorig_named_bag_meta/0, gwb_print_mixorig_named_bag_comp/0
 ]).
 
 emit_modes([
@@ -1081,7 +1183,9 @@ printers([
     gwb_print_mixwl_bag_meta, gwb_print_mixwl_bag_comp,
     gwb_print_mixwl_set_rev_meta, gwb_print_mixwl_set_rev_comp,
     gwb_print_mixwl_bag_rev_meta, gwb_print_mixwl_bag_rev_comp,
-    gwb_print_life_bag, gwb_print_link_goal, gwb_print_call_wrap_helper
+    gwb_print_life_bag, gwb_print_link_goal, gwb_print_call_wrap_helper,
+    gwb_print_mixorig_fa_bag_meta, gwb_print_mixorig_fa_bag_comp,
+    gwb_print_mixorig_named_bag_meta, gwb_print_mixorig_named_bag_comp
 ]).
 
 bool_queries([
@@ -1109,7 +1213,9 @@ bool_queries([
     gwb_mixwl_share_meta, gwb_mixwl_share_comp,
     gwb_mixwl_share_rev_meta, gwb_mixwl_share_rev_comp,
     gwb_mixwl_bag_share_meta, gwb_mixwl_bag_share_comp,
-    gwb_helper_share_meta, gwb_helper_share_comp
+    gwb_helper_share_meta, gwb_helper_share_comp,
+    gwb_mixorig_fa_meta, gwb_mixorig_fa_comp,
+    gwb_mixorig_named_meta, gwb_mixorig_named_comp
 ]).
 
 setup_witnessed_bagof :-
@@ -1332,6 +1438,11 @@ test(gwb_p_is_not_first_solution_lowered) :-
     explain_pred(user:gwb_link/2, LinkDec),
     assertion(LinkDec = lower(_)).
 
+test(functor_slot8_is_builtin_allocation) :-
+    compile_predicate_to_wam_text(user:gwb_alloc_bind8/2, [], Wam),
+    assertion(sub_string(Wam, _, _, _, "builtin_call functor/3")),
+    assertion(sub_string(Wam, _, _, _, "arg")).
+
 test(compile_all_modes, [setup(setup_witnessed_bagof)]) :-
     emit_modes(Modes),
     forall(member(Mode, Modes),
@@ -1502,6 +1613,10 @@ test(swi_expected_identity) :-
     assertion(once(user:gwb_mixwl_bag_share_meta)),
     assertion(once(user:gwb_mixwl_bag_share_comp)),
     assertion(once(user:gwb_helper_share_meta)),
-    assertion(once(user:gwb_helper_share_comp)).
+    assertion(once(user:gwb_helper_share_comp)),
+    assertion(once(user:gwb_mixorig_fa_meta)),
+    assertion(once(user:gwb_mixorig_fa_comp)),
+    assertion(once(user:gwb_mixorig_named_meta)),
+    assertion(once(user:gwb_mixorig_named_comp)).
 
 :- end_tests(js_wam_witnessed_bagof).
