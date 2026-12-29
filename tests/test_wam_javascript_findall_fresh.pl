@@ -14,6 +14,7 @@
 
 :- ensure_loaded('test_wam_javascript_call_findall_fresh.pl').
 :- ensure_loaded('test_wam_javascript_witnessed_bagof.pl').
+:- ensure_loaded('test_wam_javascript_witness_group_next.pl').
 
 :- use_module(library(plunit)).
 :- use_module(library(lists)).
