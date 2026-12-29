@@ -84,6 +84,52 @@
 :- dynamic user:gwb_witness_bag_ok/0.
 :- dynamic user:gwb_witness_set_ok/0.
 :- dynamic user:gwb_eq_locals/0.
+:- dynamic user:gwb_vt_ba/3.
+:- dynamic user:gwb_vt_ab/3.
+:- dynamic user:gwb_vt12/3.
+:- dynamic user:gwb_two_tag/4.
+:- dynamic user:gwb_g2/3.
+:- dynamic user:gwb_link2/4.
+:- dynamic user:gwb_print_vt_ba_bag_meta/0.
+:- dynamic user:gwb_print_vt_ba_set_meta/0.
+:- dynamic user:gwb_print_vt_ba_bag_comp/0.
+:- dynamic user:gwb_print_vt_ba_set_comp/0.
+:- dynamic user:gwb_print_vt_ab_bag_meta/0.
+:- dynamic user:gwb_print_vt_ab_set_meta/0.
+:- dynamic user:gwb_print_vt_ab_bag_comp/0.
+:- dynamic user:gwb_print_vt_ab_set_comp/0.
+:- dynamic user:gwb_print_vt12_bag_meta/0.
+:- dynamic user:gwb_print_vt12_set_meta/0.
+:- dynamic user:gwb_print_vt12_bag_comp/0.
+:- dynamic user:gwb_print_vt12_set_comp/0.
+:- dynamic user:gwb_print_two_tag_bag_meta/0.
+:- dynamic user:gwb_print_two_tag_set_meta/0.
+:- dynamic user:gwb_print_two_tag_bag_comp/0.
+:- dynamic user:gwb_print_two_tag_set_comp/0.
+:- dynamic user:gwb_print_mix_bag_meta/0.
+:- dynamic user:gwb_print_mix_set_meta/0.
+:- dynamic user:gwb_print_mix_bag_comp/0.
+:- dynamic user:gwb_print_mix_set_comp/0.
+:- dynamic user:gwb_print_link2_bag_meta/0.
+:- dynamic user:gwb_print_link2_set_meta/0.
+:- dynamic user:gwb_print_link2_bag_comp/0.
+:- dynamic user:gwb_print_link2_set_comp/0.
+:- dynamic user:gwb_print_groups2_bag/0.
+:- dynamic user:gwb_print_groups2_set/0.
+:- dynamic user:gwb_vt_ba_set_order_meta/0.
+:- dynamic user:gwb_vt_ba_set_order_comp/0.
+:- dynamic user:gwb_vt_ab_set_order_meta/0.
+:- dynamic user:gwb_vt_ab_set_order_comp/0.
+:- dynamic user:gwb_vt12_set_order_comp/0.
+:- dynamic user:gwb_two_tag_order_meta/0.
+:- dynamic user:gwb_two_tag_order_comp/0.
+:- dynamic user:gwb_mix_ok_meta/0.
+:- dynamic user:gwb_mix_ok_comp/0.
+:- dynamic user:gwb_link2_ok_meta/0.
+:- dynamic user:gwb_link2_ok_comp/0.
+:- dynamic user:gwb_link2_set_order_meta/0.
+:- dynamic user:gwb_link2_set_order_comp/0.
+:- dynamic user:gwb_groups2_ok/0.
 
 user:gwb_link(A, B) :- A = B.
 user:gwb_p(k, X, X).
@@ -111,6 +157,32 @@ user:gwb_dup(k, same).
 user:gwb_dup(k, same).
 user:gwb_nest(f(X, g(X, Y), [X, Y])) :- user:gwb_p(_, X, Y).
 user:gwb_nest_w(W, f(X, g(X, Y), [X, Y])) :- user:gwb_p(W, X, Y).
+% Variable-first rows: the fresh local precedes the tag, so setof order
+% is decided by that local rather than by the tag.
+user:gwb_vt_ba(k, _, b).
+user:gwb_vt_ba(k, _, a).
+user:gwb_vt_ab(k, _, a).
+user:gwb_vt_ab(k, _, b).
+user:gwb_vt12(k, _, t11).
+user:gwb_vt12(k, _, t10).
+user:gwb_vt12(k, _, t09).
+user:gwb_vt12(k, _, t08).
+user:gwb_vt12(k, _, t07).
+user:gwb_vt12(k, _, t06).
+user:gwb_vt12(k, _, t05).
+user:gwb_vt12(k, _, t04).
+user:gwb_vt12(k, _, t03).
+user:gwb_vt12(k, _, t02).
+user:gwb_vt12(k, _, t01).
+user:gwb_vt12(k, _, t00).
+user:gwb_two_tag(k, a, _, _).
+user:gwb_two_tag(k, b, _, _).
+user:gwb_g2(a, X, X).
+user:gwb_g2(a, X, X).
+user:gwb_g2(b, X, X).
+user:gwb_g2(b, X, X).
+user:gwb_link2(X, X, k, _).
+user:gwb_link2(X, X, k, _).
 
 user:gwb_print_meta_free_bag :-
     call(bagof(A-B, user:gwb_p(W, A, B), L)),
@@ -330,6 +402,200 @@ user:gwb_eq_locals :-
     P \== R,
     \+ P == R.
 
+user:gwb_print_vt_ba_bag_meta :-
+    call(bagof(f(X,T), user:gwb_vt_ba(W,X,T), L)),
+    write(W-L), nl.
+user:gwb_print_vt_ba_set_meta :-
+    call(setof(f(X,T), user:gwb_vt_ba(W,X,T), L)),
+    write(W-L), nl.
+user:gwb_print_vt_ba_bag_comp :-
+    bagof(f(X,T), user:gwb_vt_ba(W,X,T), L),
+    write(W-L), nl.
+user:gwb_print_vt_ba_set_comp :-
+    setof(f(X,T), user:gwb_vt_ba(W,X,T), L),
+    write(W-L), nl.
+user:gwb_print_vt_ab_bag_meta :-
+    call(bagof(f(X,T), user:gwb_vt_ab(W,X,T), L)),
+    write(W-L), nl.
+user:gwb_print_vt_ab_set_meta :-
+    call(setof(f(X,T), user:gwb_vt_ab(W,X,T), L)),
+    write(W-L), nl.
+user:gwb_print_vt_ab_bag_comp :-
+    bagof(f(X,T), user:gwb_vt_ab(W,X,T), L),
+    write(W-L), nl.
+user:gwb_print_vt_ab_set_comp :-
+    setof(f(X,T), user:gwb_vt_ab(W,X,T), L),
+    write(W-L), nl.
+user:gwb_print_vt12_bag_meta :-
+    call(bagof(f(X,T), user:gwb_vt12(W,X,T), L)),
+    write(W-L), nl.
+user:gwb_print_vt12_set_meta :-
+    call(setof(f(X,T), user:gwb_vt12(W,X,T), L)),
+    write(W-L), nl.
+user:gwb_print_vt12_bag_comp :-
+    bagof(f(X,T), user:gwb_vt12(W,X,T), L),
+    write(W-L), nl.
+user:gwb_print_vt12_set_comp :-
+    setof(f(X,T), user:gwb_vt12(W,X,T), L),
+    write(W-L), nl.
+user:gwb_print_two_tag_bag_meta :-
+    call(bagof(f(A,B,T), user:gwb_two_tag(W,T,A,B), L)),
+    write(W-L), nl.
+user:gwb_print_two_tag_set_meta :-
+    call(setof(f(A,B,T), user:gwb_two_tag(W,T,A,B), L)),
+    write(W-L), nl.
+user:gwb_print_two_tag_bag_comp :-
+    bagof(f(A,B,T), user:gwb_two_tag(W,T,A,B), L),
+    write(W-L), nl.
+user:gwb_print_two_tag_set_comp :-
+    setof(f(A,B,T), user:gwb_two_tag(W,T,A,B), L),
+    write(W-L), nl.
+user:gwb_print_mix_bag_meta :-
+    user:gwb_q(S, S),
+    call(bagof(f(S, Local), user:gwb_q(S, Y), L)),
+    write(Y-L), nl.
+user:gwb_print_mix_set_meta :-
+    user:gwb_q(S, S),
+    call(setof(f(S, Local), user:gwb_q(S, Y), L)),
+    write(Y-L), nl.
+user:gwb_print_mix_bag_comp :-
+    user:gwb_q(S, S),
+    bagof(f(S, Local), user:gwb_q(S, Y), L),
+    write(Y-L), nl.
+user:gwb_print_mix_set_comp :-
+    user:gwb_q(S, S),
+    setof(f(S, Local), user:gwb_q(S, Y), L),
+    write(Y-L), nl.
+user:gwb_print_link2_bag_meta :-
+    call(bagof(f(S, Local), user:gwb_link2(S, Y, W, Local), L)),
+    write(Y-W-L), nl.
+user:gwb_print_link2_set_meta :-
+    call(setof(f(S, Local), user:gwb_link2(S, Y, W, Local), L)),
+    write(Y-W-L), nl.
+user:gwb_print_link2_bag_comp :-
+    bagof(f(S, Local), user:gwb_link2(S, Y, W, Local), L),
+    write(Y-W-L), nl.
+user:gwb_print_link2_set_comp :-
+    setof(f(S, Local), user:gwb_link2(S, Y, W, Local), L),
+    write(Y-W-L), nl.
+user:gwb_print_groups2_bag :-
+    findall(W-L, bagof(A-B, user:gwb_g2(W, A, B), L), Gs),
+    write(Gs), nl.
+user:gwb_print_groups2_set :-
+    findall(W-L, setof(A-B, user:gwb_g2(W, A, B), L), Gs),
+    write(Gs), nl.
+
+user:gwb_vt_ba_set_order_meta :-
+    call(setof(f(X,T), user:gwb_vt_ba(W,X,T), L)),
+    W == k,
+    L = [f(X1, a), f(X2, b)],
+    X1 \== X2.
+user:gwb_vt_ba_set_order_comp :-
+    setof(f(X,T), user:gwb_vt_ba(W,X,T), L),
+    W == k,
+    L = [f(X1, a), f(X2, b)],
+    X1 \== X2.
+user:gwb_vt_ab_set_order_meta :-
+    call(setof(f(X,T), user:gwb_vt_ab(W,X,T), L)),
+    W == k,
+    L = [f(X1, b), f(X2, a)],
+    X1 \== X2.
+user:gwb_vt_ab_set_order_comp :-
+    setof(f(X,T), user:gwb_vt_ab(W,X,T), L),
+    W == k,
+    L = [f(X1, b), f(X2, a)],
+    X1 \== X2.
+user:gwb_vt12_set_order_comp :-
+    setof(f(X,T), user:gwb_vt12(W,X,T), L),
+    W == k,
+    L = [f(X0,t00), f(X1,t01), f(X2,t02), f(X3,t03),
+         f(X4,t04), f(X5,t05), f(X6,t06), f(X7,t07),
+         f(X8,t08), f(X9,t09), f(X10,t10), f(X11,t11)],
+    X0 \== X1, X8 \== X9, X9 \== X10, X0 \== X11.
+user:gwb_two_tag_order_meta :-
+    call(bagof(f(A,B,T), user:gwb_two_tag(W,T,A,B), LB)),
+    W == k,
+    LB = [f(A1,B1,a), f(A2,B2,b)],
+    A1 \== B1, A2 \== B2, A1 \== A2, B1 \== B2,
+    compare(C1, A1, B1),
+    C1 == (<),
+    call(setof(f(As,Bs,Ts), user:gwb_two_tag(Ws,Ts,As,Bs), LS)),
+    Ws == k,
+    LS = [f(A3,B3,b), f(A4,B4,a)],
+    A3 \== B3, A3 \== A4,
+    compare(C2, A3, B3),
+    C2 == (<).
+user:gwb_two_tag_order_comp :-
+    bagof(f(A,B,T), user:gwb_two_tag(W,T,A,B), LB),
+    W == k,
+    LB = [f(A1,B1,a), f(A2,B2,b)],
+    A1 \== B1, A2 \== B2, A1 \== A2,
+    compare(C1, A1, B1),
+    C1 == (<),
+    setof(f(As,Bs,Ts), user:gwb_two_tag(Ws,Ts,As,Bs), LS),
+    Ws == k,
+    LS = [f(_,_,b), f(_,_,a)].
+user:gwb_mix_ok_meta :-
+    user:gwb_q(S, S),
+    call(bagof(f(S, Local), user:gwb_q(S, Y), L)),
+    L = [f(S1, Loc1)],
+    S1 == Y,
+    var(Loc1), Loc1 \== Y,
+    Loc1 = bound,
+    S1 \== bound, Y \== bound.
+user:gwb_mix_ok_comp :-
+    user:gwb_q(S, S),
+    bagof(f(S, Local), user:gwb_q(S, Y), L),
+    L = [f(S1, Loc1)],
+    S1 == Y,
+    var(Loc1), Loc1 \== Y,
+    Loc1 = bound,
+    S1 \== bound, Y \== bound.
+user:gwb_link2_ok_meta :-
+    call(bagof(f(S, Local), user:gwb_link2(S, Y, W, Local), L)),
+    W == k,
+    L = [f(S1, L1), f(S2, L2)],
+    S1 == Y, S2 == Y, S1 == S2,
+    var(L1), var(L2), L1 \== L2, L1 \== Y, L2 \== Y,
+    L1 = bound,
+    L2 \== bound,
+    Y \== bound.
+user:gwb_link2_ok_comp :-
+    bagof(f(S, Local), user:gwb_link2(S, Y, W, Local), L),
+    W == k,
+    L = [f(S1, L1), f(S2, L2)],
+    S1 == Y, S2 == Y,
+    var(L1), var(L2), L1 \== L2, L1 \== Y,
+    L1 = bound,
+    L2 \== bound,
+    Y \== bound.
+user:gwb_link2_set_order_meta :-
+    call(setof(f(S, Local), user:gwb_link2(S, Y, W, Local), L)),
+    W == k,
+    L = [f(S1, L1), f(S2, L2)],
+    S1 == Y, S2 == Y, L1 \== L2,
+    compare(C, L1, L2),
+    C == (<).
+user:gwb_link2_set_order_comp :-
+    setof(f(S, Local), user:gwb_link2(S, Y, W, Local), L),
+    W == k,
+    L = [f(S1, L1), f(S2, L2)],
+    S1 == Y, S2 == Y, L1 \== L2,
+    compare(C, L1, L2),
+    C == (<).
+user:gwb_groups2_ok :-
+    findall(W-L, bagof(A-B, user:gwb_g2(W, A, B), L), Gs),
+    Gs = [a-La, b-Lb],
+    La = [P-Q, R-S],
+    Lb = [P2-Q2, R2-S2],
+    P == Q, R == S, P2 == Q2, R2 == S2,
+    P \== R, P2 \== R2,
+    P \== P2, P \== R2, R \== P2,
+    P = bound,
+    Q == bound,
+    var(R), var(S), var(P2), var(R2),
+    R \== P.
+
 witnessed_bagof_preds([
     user:gwb_link/2, user:gwb_p/3, user:gwb_q/2, user:gwb_r/4,
     user:gwb_s/3, user:gwb_n/4, user:gwb_g/3, user:gwb_dup/2, user:gwb_nest/1,
@@ -357,10 +623,33 @@ witnessed_bagof_preds([
     user:gwb_dup_bag_ok/0, user:gwb_dup_set_ok/0,
     user:gwb_witness_bag_ok/0, user:gwb_witness_set_ok/0,
     user:gwb_compiled_witness_bag_ok/0, user:gwb_compiled_witness_set_ok/0,
-    user:gwb_eq_locals/0
+    user:gwb_eq_locals/0,
+    user:gwb_vt_ba/3, user:gwb_vt_ab/3, user:gwb_vt12/3,
+    user:gwb_two_tag/4, user:gwb_g2/3, user:gwb_link2/4,
+    user:gwb_print_vt_ba_bag_meta/0, user:gwb_print_vt_ba_set_meta/0,
+    user:gwb_print_vt_ba_bag_comp/0, user:gwb_print_vt_ba_set_comp/0,
+    user:gwb_print_vt_ab_bag_meta/0, user:gwb_print_vt_ab_set_meta/0,
+    user:gwb_print_vt_ab_bag_comp/0, user:gwb_print_vt_ab_set_comp/0,
+    user:gwb_print_vt12_bag_meta/0, user:gwb_print_vt12_set_meta/0,
+    user:gwb_print_vt12_bag_comp/0, user:gwb_print_vt12_set_comp/0,
+    user:gwb_print_two_tag_bag_meta/0, user:gwb_print_two_tag_set_meta/0,
+    user:gwb_print_two_tag_bag_comp/0, user:gwb_print_two_tag_set_comp/0,
+    user:gwb_print_mix_bag_meta/0, user:gwb_print_mix_set_meta/0,
+    user:gwb_print_mix_bag_comp/0, user:gwb_print_mix_set_comp/0,
+    user:gwb_print_link2_bag_meta/0, user:gwb_print_link2_set_meta/0,
+    user:gwb_print_link2_bag_comp/0, user:gwb_print_link2_set_comp/0,
+    user:gwb_print_groups2_bag/0, user:gwb_print_groups2_set/0,
+    user:gwb_vt_ba_set_order_meta/0, user:gwb_vt_ba_set_order_comp/0,
+    user:gwb_vt_ab_set_order_meta/0, user:gwb_vt_ab_set_order_comp/0,
+    user:gwb_vt12_set_order_comp/0,
+    user:gwb_two_tag_order_meta/0, user:gwb_two_tag_order_comp/0,
+    user:gwb_mix_ok_meta/0, user:gwb_mix_ok_comp/0,
+    user:gwb_link2_ok_meta/0, user:gwb_link2_ok_comp/0,
+    user:gwb_link2_set_order_meta/0, user:gwb_link2_set_order_comp/0,
+    user:gwb_groups2_ok/0
 ]).
 
-sel_callee_preds([gwb_link/2, gwb_p/3, gwb_q/2, gwb_r/4, gwb_s/3, gwb_n/4, gwb_g/3, gwb_dup/2, gwb_nest/1, gwb_nest_w/2]).
+sel_callee_preds([gwb_link/2, gwb_p/3, gwb_q/2, gwb_r/4, gwb_s/3, gwb_n/4, gwb_g/3, gwb_dup/2, gwb_nest/1, gwb_nest_w/2, gwb_vt_ba/3, gwb_vt_ab/3, gwb_vt12/3, gwb_two_tag/4, gwb_g2/3, gwb_link2/4]).
 
 sel_caller_preds([
     gwb_print_meta_free_bag/0, gwb_print_compiled_free_bag/0,
@@ -385,7 +674,28 @@ sel_caller_preds([
     gwb_dup_bag_ok/0, gwb_dup_set_ok/0,
     gwb_witness_bag_ok/0, gwb_witness_set_ok/0,
     gwb_compiled_witness_bag_ok/0, gwb_compiled_witness_set_ok/0,
-    gwb_eq_locals/0
+    gwb_eq_locals/0,
+    gwb_print_vt_ba_bag_meta/0, gwb_print_vt_ba_set_meta/0,
+    gwb_print_vt_ba_bag_comp/0, gwb_print_vt_ba_set_comp/0,
+    gwb_print_vt_ab_bag_meta/0, gwb_print_vt_ab_set_meta/0,
+    gwb_print_vt_ab_bag_comp/0, gwb_print_vt_ab_set_comp/0,
+    gwb_print_vt12_bag_meta/0, gwb_print_vt12_set_meta/0,
+    gwb_print_vt12_bag_comp/0, gwb_print_vt12_set_comp/0,
+    gwb_print_two_tag_bag_meta/0, gwb_print_two_tag_set_meta/0,
+    gwb_print_two_tag_bag_comp/0, gwb_print_two_tag_set_comp/0,
+    gwb_print_mix_bag_meta/0, gwb_print_mix_set_meta/0,
+    gwb_print_mix_bag_comp/0, gwb_print_mix_set_comp/0,
+    gwb_print_link2_bag_meta/0, gwb_print_link2_set_meta/0,
+    gwb_print_link2_bag_comp/0, gwb_print_link2_set_comp/0,
+    gwb_print_groups2_bag/0, gwb_print_groups2_set/0,
+    gwb_vt_ba_set_order_meta/0, gwb_vt_ba_set_order_comp/0,
+    gwb_vt_ab_set_order_meta/0, gwb_vt_ab_set_order_comp/0,
+    gwb_vt12_set_order_comp/0,
+    gwb_two_tag_order_meta/0, gwb_two_tag_order_comp/0,
+    gwb_mix_ok_meta/0, gwb_mix_ok_comp/0,
+    gwb_link2_ok_meta/0, gwb_link2_ok_comp/0,
+    gwb_link2_set_order_meta/0, gwb_link2_set_order_comp/0,
+    gwb_groups2_ok/0
 ]).
 
 emit_modes([
@@ -419,7 +729,20 @@ printers([
     gwb_print_many_bag, gwb_print_many_set,
     gwb_print_dup_bag, gwb_print_dup_set,
     gwb_print_groups_bag, gwb_print_groups_set,
-    gwb_print_witness_bag, gwb_print_witness_set
+    gwb_print_witness_bag, gwb_print_witness_set,
+    gwb_print_vt_ba_bag_meta, gwb_print_vt_ba_set_meta,
+    gwb_print_vt_ba_bag_comp, gwb_print_vt_ba_set_comp,
+    gwb_print_vt_ab_bag_meta, gwb_print_vt_ab_set_meta,
+    gwb_print_vt_ab_bag_comp, gwb_print_vt_ab_set_comp,
+    gwb_print_vt12_bag_meta, gwb_print_vt12_set_meta,
+    gwb_print_vt12_bag_comp, gwb_print_vt12_set_comp,
+    gwb_print_two_tag_bag_meta, gwb_print_two_tag_set_meta,
+    gwb_print_two_tag_bag_comp, gwb_print_two_tag_set_comp,
+    gwb_print_mix_bag_meta, gwb_print_mix_set_meta,
+    gwb_print_mix_bag_comp, gwb_print_mix_set_comp,
+    gwb_print_link2_bag_meta, gwb_print_link2_set_meta,
+    gwb_print_link2_bag_comp, gwb_print_link2_set_comp,
+    gwb_print_groups2_bag, gwb_print_groups2_set
 ]).
 
 bool_queries([
@@ -430,7 +753,15 @@ bool_queries([
     gwb_share_ok, gwb_distinct_ok, gwb_bind_ok, gwb_unify_ok,
     gwb_two_ok, gwb_compiled_two_ok, gwb_nest_ok, gwb_dup_bag_ok, gwb_dup_set_ok,
     gwb_witness_bag_ok, gwb_witness_set_ok,
-    gwb_compiled_witness_bag_ok, gwb_compiled_witness_set_ok, gwb_eq_locals
+    gwb_compiled_witness_bag_ok, gwb_compiled_witness_set_ok, gwb_eq_locals,
+    gwb_vt_ba_set_order_meta, gwb_vt_ba_set_order_comp,
+    gwb_vt_ab_set_order_meta, gwb_vt_ab_set_order_comp,
+    gwb_vt12_set_order_comp,
+    gwb_two_tag_order_meta, gwb_two_tag_order_comp,
+    gwb_mix_ok_meta, gwb_mix_ok_comp,
+    gwb_link2_ok_meta, gwb_link2_ok_comp,
+    gwb_link2_set_order_meta, gwb_link2_set_order_comp,
+    gwb_groups2_ok
 ]).
 
 setup_witnessed_bagof :-
@@ -687,6 +1018,20 @@ test(swi_expected_identity) :-
     assertion(once(user:gwb_witness_set_ok)),
     assertion(once(user:gwb_compiled_witness_bag_ok)),
     assertion(once(user:gwb_compiled_witness_set_ok)),
-    assertion(once(user:gwb_eq_locals)).
+    assertion(once(user:gwb_eq_locals)),
+    assertion(once(user:gwb_vt_ba_set_order_meta)),
+    assertion(once(user:gwb_vt_ba_set_order_comp)),
+    assertion(once(user:gwb_vt_ab_set_order_meta)),
+    assertion(once(user:gwb_vt_ab_set_order_comp)),
+    assertion(once(user:gwb_vt12_set_order_comp)),
+    assertion(once(user:gwb_two_tag_order_meta)),
+    assertion(once(user:gwb_two_tag_order_comp)),
+    assertion(once(user:gwb_mix_ok_meta)),
+    assertion(once(user:gwb_mix_ok_comp)),
+    assertion(once(user:gwb_link2_ok_meta)),
+    assertion(once(user:gwb_link2_ok_comp)),
+    assertion(once(user:gwb_link2_set_order_meta)),
+    assertion(once(user:gwb_link2_set_order_comp)),
+    assertion(once(user:gwb_groups2_ok)).
 
 :- end_tests(js_wam_witnessed_bagof).
