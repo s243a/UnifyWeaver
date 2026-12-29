@@ -175,9 +175,17 @@
 :- dynamic user:gwb_helper_share_comp/0.
 :- dynamic user:gwb_mix_share_ok/2.
 :- dynamic user:gwb_helper_share_ok/2.
-:- dynamic user:gwb_mixorig_pairs/2.
-:- dynamic user:gwb_mixorig_member/3.
+:- dynamic user:gwb_gen_fa/3.
+:- dynamic user:gwb_gen_v/3.
+:- dynamic user:gwb_gen_fa_then_v/2.
+:- dynamic user:gwb_gen_v_then_fa/2.
+:- dynamic user:gwb_gen_swap_fa_first/2.
+:- dynamic user:gwb_gen_swap_v_first/2.
 :- dynamic user:gwb_mixorig_share/2.
+:- dynamic user:gwb_fa_witness/1.
+:- dynamic user:gwb_fa_share_ok/4.
+:- dynamic user:gwb_mix_bb/3.
+:- dynamic user:gwb_mix_aa/3.
 :- dynamic user:gwb_alloc_bind8/2.
 :- dynamic user:gwb_life_group_meta/2.
 :- dynamic user:gwb_life_group_comp/2.
@@ -193,6 +201,14 @@
 :- dynamic user:gwb_mixorig_swap_comp/0.
 :- dynamic user:gwb_mixorig_set_fa_meta/0.
 :- dynamic user:gwb_mixorig_set_fa_comp/0.
+:- dynamic user:gwb_fa_set_ba_meta/0.
+:- dynamic user:gwb_fa_set_ba_comp/0.
+:- dynamic user:gwb_fa_set_ab_meta/0.
+:- dynamic user:gwb_fa_set_ab_comp/0.
+:- dynamic user:gwb_fa_set_bb_meta/0.
+:- dynamic user:gwb_fa_set_bb_comp/0.
+:- dynamic user:gwb_fa_set_aa_meta/0.
+:- dynamic user:gwb_fa_set_aa_comp/0.
 
 user:gwb_link(A, B) :- A = B.
 user:gwb_p(k, X, X).
@@ -252,40 +268,48 @@ user:gwb_mix_ba(W, W, a).
 user:gwb_mix_ba(_, _, b).
 user:gwb_mix_ab(_, _, b).
 user:gwb_mix_ab(W, W, a).
+% Same two rows with the tags swapped: shared row b, local row a.
+user:gwb_mix_bb(W, W, b).
+user:gwb_mix_bb(_, _, a).
+user:gwb_mix_aa(_, _, a).
+user:gwb_mix_aa(W, W, b).
 % Compound witness shares X with the template; L stays a fresh local.
 user:gwb_life(g(a, X), f(X, L)) :- var(L).
 user:gwb_life(g(b, X), f(X, L)) :- var(L).
-% Build the compound around a findall-produced variable. arg/3 keeps
-% that FA name. functor/3 supplies a named V variable. The pairs are
-% built before bagof/setof, so the goal holds no extra free variables.
+% Build the compound inside the goal. W is the only goal witness.
+% arg/3 keeps the findall FA name. functor/3 supplies a named V.
 % Unifying a findall result with an existing unbound keeps the outer
 % name and is not an FA witness.
-user:gwb_mixorig_pairs(fa_then_named, [g(FA, a)-f(FA, t), g(V, b)-f(V, t)]) :-
+user:gwb_gen_fa(Tag, W, f(X, t)) :-
     findall(keep(Z), true, [Keep]),
-    arg(1, Keep, FA),
+    arg(1, Keep, X),
+    W = g(X, Tag).
+user:gwb_gen_v(Tag, W, f(X, t)) :-
     functor(Cell, vcell, 1),
-    arg(1, Cell, V).
-user:gwb_mixorig_pairs(named_then_fa, [g(V, b)-f(V, t), g(FA, a)-f(FA, t)]) :-
-    functor(Cell, vcell, 1),
-    arg(1, Cell, V),
-    findall(keep(Z), true, [Keep]),
-    arg(1, Keep, FA).
-user:gwb_mixorig_pairs(swap_fa_b, [g(FA, b)-f(FA, t), g(V, a)-f(V, t)]) :-
-    findall(keep(Z), true, [Keep]),
-    arg(1, Keep, FA),
-    functor(Cell, vcell, 1),
-    arg(1, Cell, V).
-user:gwb_mixorig_member(W, T, Pairs) :-
-    member(W-T, Pairs).
-user:gwb_mixorig_share(W, L) :-
+    arg(1, Cell, X),
+    W = g(X, Tag).
+user:gwb_gen_fa_then_v(W, T) :- user:gwb_gen_fa(a, W, T).
+user:gwb_gen_fa_then_v(W, T) :- user:gwb_gen_v(b, W, T).
+user:gwb_gen_v_then_fa(W, T) :- user:gwb_gen_v(b, W, T).
+user:gwb_gen_v_then_fa(W, T) :- user:gwb_gen_fa(a, W, T).
+user:gwb_gen_swap_fa_first(W, T) :- user:gwb_gen_fa(b, W, T).
+user:gwb_gen_swap_fa_first(W, T) :- user:gwb_gen_v(a, W, T).
+user:gwb_gen_swap_v_first(W, T) :- user:gwb_gen_v(a, W, T).
+user:gwb_gen_swap_v_first(W, T) :- user:gwb_gen_fa(b, W, T).
+% Match the answer in the head. L = [Row] on a meta answer can make the
+% row cyclic, and ==/2 then overflows.
+user:gwb_mixorig_share(W, [f(ZT, t)]) :-
     arg(1, W, ZW),
     arg(2, W, Tag),
     atom(Tag),
-    L = [Row],
-    arg(1, Row, ZT),
-    arg(2, Row, t),
     ZW == ZT,
     var(ZW).
+% A findall-produced variable used as the setof witness.
+user:gwb_fa_witness(W) :-
+    findall(keep(Z), true, [Keep]),
+    arg(1, Keep, W).
+user:gwb_fa_share_ok(W, [f(X1, A), f(X2, B)], A, B) :-
+    X1 == W, X2 \== W, X1 \== X2.
 % Clause-local aggregate wrapper. explain_lower reports lower(deterministic),
 % but the emitter leaves the execute bagof/3 body interpreted.
 user:gwb_wrap_mix(W, L) :-
@@ -817,8 +841,9 @@ user:gwb_life_after_bind :-
 % Exactly two groups, in tag order a then b. The live check runs on the
 % same bagof answer that contributes the collected tag. The collected
 % value is only the ground tag. functor/3 on the shared row binds that
-% shared variable to the functor name, and L = [Row] on the meta answer
-% can make the row cyclic, so neither is used before the live check.
+% shared variable to the functor name on base and head. L = [Row] on the
+% meta answer then overflows printing on base and head. Neither is used
+% before the live check.
 % arg(1) on this meta witness binds the shared variable to the tag, so
 % the tag is read only after the live check. The live check reads the
 % shared variable with arg(2) and requires the row f/2.
@@ -876,37 +901,33 @@ user:gwb_life_force_comp :-
     XA \== C, LA \== C,
     user:gwb_alloc_bind8(XA, LA).
 
-% Mixed-origin groups. FA has tag a and the named variable has tag b.
-% SWI, base, and this head return a then b, in both encounter orders.
-% Each group shares the witness variable with the template.
+% Mixed-origin groups. The goal builds each compound, so W is the only
+% witness. FA has tag a and the named variable has tag b. SWI, base,
+% and this head return a then b, in both encounter orders.
 user:gwb_mixorig_fa_meta :-
-    user:gwb_mixorig_pairs(fa_then_named, Pairs),
     findall(Tag-L,
-            ( call(bagof(T, user:gwb_mixorig_member(W, T, Pairs), L)),
+            ( call(bagof(T, user:gwb_gen_fa_then_v(W, T), L)),
               user:gwb_mixorig_share(W, L),
               arg(2, W, Tag)
             ),
             [a-[f(_, t)], b-[f(_, t)]]).
 user:gwb_mixorig_fa_comp :-
-    user:gwb_mixorig_pairs(fa_then_named, Pairs),
     findall(Tag-L,
-            ( bagof(T, user:gwb_mixorig_member(W, T, Pairs), L),
+            ( bagof(T, user:gwb_gen_fa_then_v(W, T), L),
               user:gwb_mixorig_share(W, L),
               arg(2, W, Tag)
             ),
             [a-[f(_, t)], b-[f(_, t)]]).
 user:gwb_mixorig_named_meta :-
-    user:gwb_mixorig_pairs(named_then_fa, Pairs),
     findall(Tag-L,
-            ( call(bagof(T, user:gwb_mixorig_member(W, T, Pairs), L)),
+            ( call(bagof(T, user:gwb_gen_v_then_fa(W, T), L)),
               user:gwb_mixorig_share(W, L),
               arg(2, W, Tag)
             ),
             [a-[f(_, t)], b-[f(_, t)]]).
 user:gwb_mixorig_named_comp :-
-    user:gwb_mixorig_pairs(named_then_fa, Pairs),
     findall(Tag-L,
-            ( bagof(T, user:gwb_mixorig_member(W, T, Pairs), L),
+            ( bagof(T, user:gwb_gen_v_then_fa(W, T), L),
               user:gwb_mixorig_share(W, L),
               arg(2, W, Tag)
             ),
@@ -916,56 +937,97 @@ user:gwb_mixorig_named_comp :-
 % then b. Base and this head return the FA group first. The pin checks
 % both complete shared answers and does not require the SWI order.
 user:gwb_mixorig_swap_meta :-
-    user:gwb_mixorig_pairs(swap_fa_b, Pairs),
     findall(Tag,
-            ( call(bagof(T, user:gwb_mixorig_member(W, T, Pairs), L)),
+            ( call(bagof(T, user:gwb_gen_swap_fa_first(W, T), L)),
               user:gwb_mixorig_share(W, L),
               arg(2, W, Tag)
             ),
             Tags),
-    msort(Tags, [a, b]).
+    msort(Tags, [a, b]),
+    findall(Tag2,
+            ( call(bagof(T2, user:gwb_gen_swap_v_first(W2, T2), L2)),
+              user:gwb_mixorig_share(W2, L2),
+              arg(2, W2, Tag2)
+            ),
+            Tags2),
+    msort(Tags2, [a, b]).
 user:gwb_mixorig_swap_comp :-
-    user:gwb_mixorig_pairs(swap_fa_b, Pairs),
     findall(Tag,
-            ( bagof(T, user:gwb_mixorig_member(W, T, Pairs), L),
+            ( bagof(T, user:gwb_gen_swap_fa_first(W, T), L),
               user:gwb_mixorig_share(W, L),
               arg(2, W, Tag)
             ),
             Tags),
-    msort(Tags, [a, b]).
+    msort(Tags, [a, b]),
+    findall(Tag2,
+            ( bagof(T2, user:gwb_gen_swap_v_first(W2, T2), L2),
+              user:gwb_mixorig_share(W2, L2),
+              arg(2, W2, Tag2)
+            ),
+            Tags2),
+    msort(Tags2, [a, b]).
 
 user:gwb_mixorig_set_fa_meta :-
-    user:gwb_mixorig_pairs(fa_then_named, Pairs),
     findall(Tag-L,
-            ( call(setof(T, user:gwb_mixorig_member(W, T, Pairs), L)),
+            ( call(setof(T, user:gwb_gen_fa_then_v(W, T), L)),
               user:gwb_mixorig_share(W, L),
               arg(2, W, Tag)
             ),
             [a-[f(_, t)], b-[f(_, t)]]).
 user:gwb_mixorig_set_fa_comp :-
-    user:gwb_mixorig_pairs(fa_then_named, Pairs),
     findall(Tag-L,
-            ( setof(T, user:gwb_mixorig_member(W, T, Pairs), L),
+            ( setof(T, user:gwb_gen_fa_then_v(W, T), L),
               user:gwb_mixorig_share(W, L),
               arg(2, W, Tag)
             ),
             [a-[f(_, t)], b-[f(_, t)]]).
 
+% Genuine FA witness. The shared row sorts before the fresh local for
+% both clause orders and both tag assignments.
+user:gwb_fa_set_ba_meta :-
+    user:gwb_fa_witness(W),
+    call(setof(f(X,T), user:gwb_mix_ba(W, X, T), L)),
+    user:gwb_fa_share_ok(W, L, a, b).
+user:gwb_fa_set_ba_comp :-
+    user:gwb_fa_witness(W),
+    setof(f(X,T), user:gwb_mix_ba(W, X, T), L),
+    user:gwb_fa_share_ok(W, L, a, b).
+user:gwb_fa_set_ab_meta :-
+    user:gwb_fa_witness(W),
+    call(setof(f(X,T), user:gwb_mix_ab(W, X, T), L)),
+    user:gwb_fa_share_ok(W, L, a, b).
+user:gwb_fa_set_ab_comp :-
+    user:gwb_fa_witness(W),
+    setof(f(X,T), user:gwb_mix_ab(W, X, T), L),
+    user:gwb_fa_share_ok(W, L, a, b).
+user:gwb_fa_set_bb_meta :-
+    user:gwb_fa_witness(W),
+    call(setof(f(X,T), user:gwb_mix_bb(W, X, T), L)),
+    user:gwb_fa_share_ok(W, L, b, a).
+user:gwb_fa_set_bb_comp :-
+    user:gwb_fa_witness(W),
+    setof(f(X,T), user:gwb_mix_bb(W, X, T), L),
+    user:gwb_fa_share_ok(W, L, b, a).
+user:gwb_fa_set_aa_meta :-
+    user:gwb_fa_witness(W),
+    call(setof(f(X,T), user:gwb_mix_aa(W, X, T), L)),
+    user:gwb_fa_share_ok(W, L, b, a).
+user:gwb_fa_set_aa_comp :-
+    user:gwb_fa_witness(W),
+    setof(f(X,T), user:gwb_mix_aa(W, X, T), L),
+    user:gwb_fa_share_ok(W, L, b, a).
+
 user:gwb_print_mixorig_fa_bag_meta :-
-    user:gwb_mixorig_pairs(fa_then_named, Pairs),
-    findall(W-L, call(bagof(T, user:gwb_mixorig_member(W, T, Pairs), L)), Gs),
+    findall(W-L, call(bagof(T, user:gwb_gen_fa_then_v(W, T), L)), Gs),
     write(Gs), nl.
 user:gwb_print_mixorig_fa_bag_comp :-
-    user:gwb_mixorig_pairs(fa_then_named, Pairs),
-    findall(W-L, bagof(T, user:gwb_mixorig_member(W, T, Pairs), L), Gs),
+    findall(W-L, bagof(T, user:gwb_gen_fa_then_v(W, T), L), Gs),
     write(Gs), nl.
 user:gwb_print_mixorig_named_bag_meta :-
-    user:gwb_mixorig_pairs(named_then_fa, Pairs),
-    findall(W-L, call(bagof(T, user:gwb_mixorig_member(W, T, Pairs), L)), Gs),
+    findall(W-L, call(bagof(T, user:gwb_gen_v_then_fa(W, T), L)), Gs),
     write(Gs), nl.
 user:gwb_print_mixorig_named_bag_comp :-
-    user:gwb_mixorig_pairs(named_then_fa, Pairs),
-    findall(W-L, bagof(T, user:gwb_mixorig_member(W, T, Pairs), L), Gs),
+    findall(W-L, bagof(T, user:gwb_gen_v_then_fa(W, T), L), Gs),
     write(Gs), nl.
 
 % One group, two rows, template A-A. Each row shares its pair; the two
@@ -1098,12 +1160,20 @@ witnessed_bagof_preds([
     user:gwb_mixwl_bag_share_meta/0, user:gwb_mixwl_bag_share_comp/0,
     user:gwb_helper_share_meta/0, user:gwb_helper_share_comp/0,
     user:gwb_mix_share_ok/2, user:gwb_helper_share_ok/2,
-    user:gwb_mixorig_pairs/2, user:gwb_mixorig_member/3, user:gwb_mixorig_share/2,
+    user:gwb_gen_fa/3, user:gwb_gen_v/3,
+    user:gwb_gen_fa_then_v/2, user:gwb_gen_v_then_fa/2,
+    user:gwb_gen_swap_fa_first/2, user:gwb_gen_swap_v_first/2,
+    user:gwb_mixorig_share/2, user:gwb_fa_witness/1, user:gwb_fa_share_ok/4,
+    user:gwb_mix_bb/3, user:gwb_mix_aa/3,
     user:gwb_alloc_bind8/2, user:gwb_life_group_meta/2, user:gwb_life_group_comp/2,
     user:gwb_mixorig_fa_meta/0, user:gwb_mixorig_fa_comp/0,
     user:gwb_mixorig_named_meta/0, user:gwb_mixorig_named_comp/0,
     user:gwb_mixorig_swap_meta/0, user:gwb_mixorig_swap_comp/0,
     user:gwb_mixorig_set_fa_meta/0, user:gwb_mixorig_set_fa_comp/0,
+    user:gwb_fa_set_ba_meta/0, user:gwb_fa_set_ba_comp/0,
+    user:gwb_fa_set_ab_meta/0, user:gwb_fa_set_ab_comp/0,
+    user:gwb_fa_set_bb_meta/0, user:gwb_fa_set_bb_comp/0,
+    user:gwb_fa_set_aa_meta/0, user:gwb_fa_set_aa_comp/0,
     user:gwb_print_mixorig_fa_bag_meta/0, user:gwb_print_mixorig_fa_bag_comp/0,
     user:gwb_print_mixorig_named_bag_meta/0, user:gwb_print_mixorig_named_bag_comp/0
 ]).
@@ -1174,12 +1244,20 @@ sel_caller_preds([
     gwb_mixwl_bag_share_meta/0, gwb_mixwl_bag_share_comp/0,
     gwb_helper_share_meta/0, gwb_helper_share_comp/0,
     gwb_mix_share_ok/2, gwb_helper_share_ok/2,
-    gwb_mixorig_pairs/2, gwb_mixorig_member/3, gwb_mixorig_share/2,
+    gwb_gen_fa/3, gwb_gen_v/3,
+    gwb_gen_fa_then_v/2, gwb_gen_v_then_fa/2,
+    gwb_gen_swap_fa_first/2, gwb_gen_swap_v_first/2,
+    gwb_mixorig_share/2, gwb_fa_witness/1, gwb_fa_share_ok/4,
+    gwb_mix_bb/3, gwb_mix_aa/3,
     gwb_alloc_bind8/2, gwb_life_group_meta/2, gwb_life_group_comp/2,
     gwb_mixorig_fa_meta/0, gwb_mixorig_fa_comp/0,
     gwb_mixorig_named_meta/0, gwb_mixorig_named_comp/0,
     gwb_mixorig_swap_meta/0, gwb_mixorig_swap_comp/0,
     gwb_mixorig_set_fa_meta/0, gwb_mixorig_set_fa_comp/0,
+    gwb_fa_set_ba_meta/0, gwb_fa_set_ba_comp/0,
+    gwb_fa_set_ab_meta/0, gwb_fa_set_ab_comp/0,
+    gwb_fa_set_bb_meta/0, gwb_fa_set_bb_comp/0,
+    gwb_fa_set_aa_meta/0, gwb_fa_set_aa_comp/0,
     gwb_print_mixorig_fa_bag_meta/0, gwb_print_mixorig_fa_bag_comp/0,
     gwb_print_mixorig_named_bag_meta/0, gwb_print_mixorig_named_bag_comp/0
 ]).
@@ -1267,7 +1345,11 @@ bool_queries([
     gwb_mixorig_fa_meta, gwb_mixorig_fa_comp,
     gwb_mixorig_named_meta, gwb_mixorig_named_comp,
     gwb_mixorig_swap_meta, gwb_mixorig_swap_comp,
-    gwb_mixorig_set_fa_meta, gwb_mixorig_set_fa_comp
+    gwb_mixorig_set_fa_meta, gwb_mixorig_set_fa_comp,
+    gwb_fa_set_ba_meta, gwb_fa_set_ba_comp,
+    gwb_fa_set_ab_meta, gwb_fa_set_ab_comp,
+    gwb_fa_set_bb_meta, gwb_fa_set_bb_comp,
+    gwb_fa_set_aa_meta, gwb_fa_set_aa_comp
 ]).
 
 setup_witnessed_bagof :-
@@ -1673,6 +1755,14 @@ test(swi_expected_identity) :-
     assertion(once(user:gwb_mixorig_swap_meta)),
     assertion(once(user:gwb_mixorig_swap_comp)),
     assertion(once(user:gwb_mixorig_set_fa_meta)),
-    assertion(once(user:gwb_mixorig_set_fa_comp)).
+    assertion(once(user:gwb_mixorig_set_fa_comp)),
+    assertion(once(user:gwb_fa_set_ba_meta)),
+    assertion(once(user:gwb_fa_set_ba_comp)),
+    assertion(once(user:gwb_fa_set_ab_meta)),
+    assertion(once(user:gwb_fa_set_ab_comp)),
+    assertion(once(user:gwb_fa_set_bb_meta)),
+    assertion(once(user:gwb_fa_set_bb_comp)),
+    assertion(once(user:gwb_fa_set_aa_meta)),
+    assertion(once(user:gwb_fa_set_aa_comp)).
 
 :- end_tests(js_wam_witnessed_bagof).

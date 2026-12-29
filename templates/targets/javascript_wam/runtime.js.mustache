@@ -1490,7 +1490,7 @@ function is_float_term(t) {
 
 // null: max and min of nothing, so the aggregate fails. The number of max and
 // min is the term itself; of an equal integer and float it is the float.
-aggregate_result = function (kind, items, intern_table) {
+aggregate_result = function (kind, items, intern_table, keepNames) {
   kind = kind || "collect";
   if (kind === "count") return V.Int(items.length);
   if (kind === "sum") {
@@ -1528,7 +1528,7 @@ aggregate_result = function (kind, items, intern_table) {
   }
   if (kind === "setof") {
     return Runtime.list_from_terms(
-      sort_unique_bagof_terms(intern_table, empty_cmp_state(), items),
+      sort_unique_bagof_terms(intern_table, empty_cmp_state(), items, keepNames),
       intern_table);
   }
   return Runtime.list_from_terms(items, intern_table);
@@ -1609,17 +1609,23 @@ function answer_var_index(name) {
 // (compare(2, 2.0) = >). compare_terms stays unchanged for sort/3,
 // compare/3, and aggregate_all(set).
 function compare_bagof_terms(intern, state, a, b) {
-  return compare_bagof_terms_(intern, state, a, b, false);
+  return compare_bagof_terms_(intern, state, a, b, null);
 }
 
-// Setof template ordering keeps the named-before-FA rule. Witness-group
-// ordering does not: a real FA witness and a named V witness must stay
-// in the same order the base runtime already uses.
-function compare_setof_terms(intern, state, a, b) {
-  return compare_bagof_terms_(intern, state, a, b, true);
+// Witnessed setof template ordering is role-based for that group: a
+// variable whose name was kept from the group's witness tuple sorts
+// before a variable freshly created for the group's templates. The
+// name prefix is not the test. Two kept names, and two fresh names,
+// keep the existing order. Witness-free setof passes no keep set.
+function compare_setof_terms(intern, state, a, b, keepNames) {
+  return compare_bagof_terms_(intern, state, a, b, keepNames || null);
 }
 
-function compare_bagof_terms_(intern, state, a, b, namedBeforeFa) {
+function kept_witness_name(keepNames, name) {
+  return !!(keepNames && Object.prototype.hasOwnProperty.call(keepNames, name));
+}
+
+function compare_bagof_terms_(intern, state, a, b, keepNames) {
   a = Runtime.deref(state, a);
   b = Runtime.deref(state, b);
   const ca = term_class_rank(a);
@@ -1627,6 +1633,11 @@ function compare_bagof_terms_(intern, state, a, b, namedBeforeFa) {
   if (ca !== cb) return ca < cb ? -1 : 1;
   if (ca === 0) {
     if (a.name === b.name) return 0;
+    if (keepNames) {
+      const aKept = kept_witness_name(keepNames, a.name);
+      const bKept = kept_witness_name(keepNames, b.name);
+      if (aKept !== bKept) return aKept ? -1 : 1;
+    }
     // Fresh answer variables are named FA<n>, and n increases with each
     // copy. Lexical order puts FA10 before FA9. SWI 9.0.4 setof orders
     // these non-ground rows by variable order, and a later copy compares
@@ -1639,14 +1650,6 @@ function compare_bagof_terms_(intern, state, a, b, namedBeforeFa) {
       if (ia === ib) return 0;
       return ia > ib ? -1 : 1;
     }
-    // Mixed FA/named names, setof templates only: a kept witness name
-    // sorts before a fresh FA answer variable. Lexical order puts "FA…"
-    // before "V…", which reverses SWI 9.0.4 setof when the first
-    // differing argument is a shared witness in one row and a fresh
-    // local in the other. Witness groups keep lexical mixed order.
-    // Both-FA stays reverse numeric; two named copies stay lexical.
-    if (namedBeforeFa && ia !== null) return 1;
-    if (namedBeforeFa && ib !== null) return -1;
     return a.name < b.name ? -1 : 1;
   }
   if (ca === 1) {
@@ -1673,7 +1676,7 @@ function compare_bagof_terms_(intern, state, a, b, namedBeforeFa) {
     const fb = Runtime.functor_name(intern, b.fid);
     if (fa !== fb) return fa < fb ? -1 : 1;
     for (let i = 0; i < aa; i++) {
-      const c = compare_bagof_terms_(intern, state, a.args[i], b.args[i], namedBeforeFa);
+      const c = compare_bagof_terms_(intern, state, a.args[i], b.args[i], keepNames);
       if (c !== 0) return c;
     }
     return 0;
@@ -1693,12 +1696,12 @@ function sort_unique_terms(intern, state, items) {
   return out;
 }
 
-function sort_unique_bagof_terms(intern, state, items) {
+function sort_unique_bagof_terms(intern, state, items, keepNames) {
   const copy = items.slice();
-  copy.sort(function (x, y) { return compare_setof_terms(intern, state, x, y); });
+  copy.sort(function (x, y) { return compare_setof_terms(intern, state, x, y, keepNames); });
   const out = [];
   for (let i = 0; i < copy.length; i++) {
-    if (i === 0 || compare_setof_terms(intern, state, copy[i], copy[i - 1]) !== 0) {
+    if (i === 0 || compare_setof_terms(intern, state, copy[i], copy[i - 1], keepNames) !== 0) {
       out.push(copy[i]);
     }
   }
@@ -1773,7 +1776,8 @@ function group_by_witness(intern, state, entries, kind, reverseWitnesses) {
   });
   if (kind === "setof") {
     for (let g = 0; g < groups.length; g++) {
-      groups[g].templates = sort_unique_bagof_terms(intern, state, groups[g].templates);
+      groups[g].templates = sort_unique_bagof_terms(
+        intern, state, groups[g].templates, witness_keep_names(groups[g].witnesses));
     }
   } else if (kind === "set") {
     for (let g = 0; g < groups.length; g++) {
@@ -1787,7 +1791,8 @@ function apply_witness_group(program, state, cp, group) {
   if (!group) return false;
   const intern = (program && program.intern_table) || cp.table;
   const kind = cp.agg_kind || "bagof";
-  const bag = aggregate_result(kind, group.templates, intern);
+  const bag = aggregate_result(
+    kind, group.templates, intern, witness_keep_names(group.witnesses));
   if (bind_or_compare(state, cp.bag_reg, bag, program) !== true) return false;
   const cells = cp.witness_cells;
   const regs = cp.witness_regs || [];
