@@ -93,7 +93,7 @@ RULES = [
     _target("kotlin"),
     # The harness loads the compilers of 13 WAM targets into one process, in
     # every leg and in the R job. So any of them can break any of those.
-    (rf"src/unifyweaver/targets/wam_({'|'.join(COMPILERS)})_\w+\.pl$"
+    (rf"src/unifyweaver/targets/wam_({'|'.join(COMPILERS)})_.+\.pl$"
      rf"|src/unifyweaver/bindings/({'|'.join(COMPILERS)})_wam_bindings\.pl$",
      WAM),
     # The kernel step's own runner, contracts and fixtures.
@@ -240,21 +240,26 @@ def check_result(check, jobs, required):
     ended = {}
     for step in job["steps"]:
         ended.setdefault(step["name"], []).append(step["conclusion"])
+    bad = {"failure", "timed_out"}
+    if job["conclusion"] == "timed_out":
+        bad.add("cancelled")  # how the step that the timeout hit may be marked
     kernel = {s for s in required if s.startswith(KERNEL_STEP)}
-    failed = {s for s in kernel if "failure" in ended.get(s, [])}
-    if check == "kernels":
-        mine = kernel
-        if failed:
-            return "failure"
-    else:
-        mine = set(required) - kernel
-        if job["conclusion"] in ("failure", "timed_out") and not failed:
-            return "failure"
-    if job["conclusion"] in ("success", "failure") and mine \
+    failed = {s for s in required if bad & set(ended.get(s, []))}
+    mine = kernel if check == "kernels" else set(required) - kernel
+    if failed & mine:
+        return "failure"
+    # Bad for a reason that no step shows. A job with one check answers for it.
+    # In the shared job a timeout could belong to either, so neither gets it.
+    if check != "kernels" and not failed and (
+            job["conclusion"] == "failure" or job["conclusion"] == "timed_out" and not kernel):
+        return "failure"
+    if job["conclusion"] in ("success", "failure", "timed_out") and mine \
             and all(ended.get(s) == ["success"] for s in mine):
         return "success"
     # Cancelled, or a step that should have run did not.
-    return job["conclusion"] if job["conclusion"] not in ("success", "failure") else "incomplete"
+    if job["conclusion"] in ("success", "failure") or failed:
+        return "incomplete"
+    return job["conclusion"]
 
 
 def results_by_check(jobs, workflow):

@@ -34,6 +34,7 @@ class Rules(unittest.TestCase):
         # The harness loads all of them into one process.
         for path in ("src/unifyweaver/targets/wam_go_target.pl",
                      "src/unifyweaver/targets/wam_kotlin_target.pl",
+                     "src/unifyweaver/targets/wam_c_runtime/nested/part.pl",
                      "src/unifyweaver/bindings/rust_wam_bindings.pl"):
             with self.subTest(path):
                 self.assertEqual(selected(path), ALWAYS | WAM)
@@ -370,6 +371,27 @@ class Comparison(unittest.TestCase):
         # The steps after it never ran, so the core tests have no result.
         self.assertEqual(out["missed"], ["kernels"])
         self.assertEqual(out["no_result"], ["core"])
+
+    def test_timeout_in_the_shared_job(self):
+        def results(title, step_conclusion):
+            jobs = self.jobs()
+            self.fail_step(jobs["test"], title, step_conclusion)
+            jobs["test"]["conclusion"] = "timed_out"
+            return self.compare(list(jobs.values()))[0]
+
+        # During the kernel step, however GitHub marks the step it stopped.
+        for conclusion in ("timed_out", "cancelled", "failure"):
+            with self.subTest(conclusion):
+                out = results(ci_plan.KERNEL_STEP, conclusion)
+                self.assertEqual((out["missed"], out["verdict"]), (["kernels"], "miss"))
+                self.assertEqual(out["no_result"], ["core"])
+        # Before it: the core tests failed, the kernels never ran.
+        out = results("Run stream compiler tests", "cancelled")
+        self.assertEqual((out["results"]["core"], out["no_result"]), ("failure", ["kernels"]))
+        # No step shows where: neither check gets the blame or a pass.
+        out = results(ci_plan.KERNEL_STEP, None)
+        self.assertEqual(out["no_result"], ["core", "kernels"])
+        self.assertEqual((out["missed"], out["verdict"]), ([], "incomplete"))
 
     def test_skipped_kernel_step_in_a_green_job(self):
         jobs = self.jobs()
