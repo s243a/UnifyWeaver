@@ -10,7 +10,7 @@
 | `origin/main` (integration base) | `84fc08afc746c4e4faa38d49fa2a68f5bf718aec` |
 | Hybrid reference (pinned) | `1454df8cd25a0325be3cf6f8ad300a2e89c652d4` |
 | Hybrid branch tip at fetch | `1454df8cd25a0325be3cf6f8ad300a2e89c652d4` |
-| Stage A1 PR head | `5c332acf4487d7b5deffc6e3fce58209126c2252` |
+| Stage A1 PR head | `2ed32741b9013577cb0f202ccd640531a1639530` |
 
 Hybrid branch tip matched the pinned reviewed commit (includes merged #4693, #4694, #4696).
 Earlier plan analyzed hybrid `f98a215497d22bbfd472c76f35ddb8518da27663` / main `72af3ed25e538245142d581d23ec162d4762d875`; this Stage A1 re-verified against the pins above.
