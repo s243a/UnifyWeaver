@@ -407,8 +407,11 @@ wam_javascript_lowerable(PI, WamCode, Reason) :-
     % Lowered JS functions are first-solution: they cannot retry a callee.
     % Predicates that enumerate via member/2, between/3 or call/1
     % (directly or through a user callee, including under \+) stay on
-    % the interpreter. findall/bagof/setof/once wrap enumeration, so
-    % those inners do not taint the caller.
+    % the interpreter. findall/once wrap enumeration, so those inners
+    % do not taint the caller. bagof/3 and setof/3 wrap the inner goal
+    % the same way, but the call itself can leave an agg_next_group
+    % choice point for the next witness group. A lowered caller would
+    % keep only the first group, so that call taints the caller.
     \+ js_pi_needs_naked_member_cps(PI),
     catch(build_emission_plan(WamCode, plan(Reason, _, Payload)), _, fail),
     % multi_clause_1 inlines clause 1 then Runtime.run from pc+1, which is
@@ -1294,8 +1297,10 @@ wam_javascript_explain_lower(_, _, fallback('not classified')).
 
 %% js_pi_needs_naked_member_cps(+PI)
 %  True when this predicate (or a user callee) uses a NONDETERMINISTIC
-%  BUILTIN outside findall/bagof/setof/once/aggregate_all/forall.
-%  Lowering would keep only the first witness.
+%  BUILTIN outside findall/once/aggregate_all/forall. bagof/3 and
+%  setof/3 wrap their inner goal, but the call itself can yield another
+%  witness group, so it taints the caller. Lowering would keep only the
+%  first witness.
 %
 %  A lowered JS body is straight-line: when a goal fails there is no
 %  machinery to retry an earlier goal's choice point, and any choice
@@ -1414,8 +1419,10 @@ js_body_naked_member(_Mod:G, V) :-
     !,
     js_body_naked_member(G, V).
 js_body_naked_member(findall(_, _, _), _) :- !, fail.
-js_body_naked_member(bagof(_, _, _), _) :- !, fail.
-js_body_naked_member(setof(_, _, _), _) :- !, fail.
+% bagof/setof collect the inner goal, then succeed once per witness
+% group. The inner enumeration is wrapped; the call itself is not.
+js_body_naked_member(bagof(_, _, _), _) :- !.
+js_body_naked_member(setof(_, _, _), _) :- !.
 js_body_naked_member(aggregate_all(_, _, _), _) :- !, fail.
 js_body_naked_member(aggregate_all(_, _, _, _), _) :- !, fail.
 js_body_naked_member(once(_), _) :- !, fail.
