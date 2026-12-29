@@ -1,0 +1,138 @@
+id	sample	answer	claims	events	cause
+s001_1	ordinary	yes	open	open	names
+s001_2	ordinary	no	open	open	names
+s001_3	ordinary	yes	open	open	names
+s003_3	ordinary	yes	open	open	not read
+s004_3	ordinary	yes	open	open	inner clause
+s007_1	ordinary	yes	open	yes	inner clause
+s007_3	ordinary	yes	open	open	names
+s010_1	ordinary	yes	open	open	not read
+s010_2	ordinary	no	open	open	not read
+s010_3	ordinary	yes	open	open	not read
+s011_1	ordinary	yes	open	open	names
+s011_2	ordinary	no	open	open	names
+s017_1	ordinary	open	yes	yes	wrong
+s017_2	ordinary	open	no	no	wrong
+s018_1	ordinary	yes	open	yes	only mentioned
+s018_2	ordinary	no	open	no	only mentioned
+s019_1	ordinary	yes	open	open	details
+s019_2	ordinary	no	open	open	details
+s019_3	ordinary	yes	open	open	details
+s021_3	ordinary	yes	open	open	names
+s022_3	ordinary	yes	open	open	details
+s023_2	ordinary	no	open	open	not read
+s023_3	ordinary	no	open	open	not read
+s024_1	ordinary	yes	open	open	names
+s024_2	ordinary	no	open	open	names
+s024_3	ordinary	yes	open	open	names
+s025_1	ordinary	yes	open	open	names
+s025_2	ordinary	no	open	open	names
+s025_3	ordinary	yes	open	open	names
+s028_3	ordinary	yes	open	open	details
+s029_1	ordinary	yes	open	open	details
+s029_2	ordinary	no	open	open	details
+s030_1	ordinary	yes	open	open	names
+s030_2	ordinary	no	open	open	names
+s030_3	ordinary	yes	open	open	names
+s031_3	ordinary	open	yes	yes	wrong
+s032_1	ordinary	yes	open	open	details
+s032_2	ordinary	no	open	open	details
+s033_1	ordinary	yes	open	open	names
+s033_2	ordinary	no	open	open	names
+s033_3	ordinary	yes	open	open	names
+s034_1	ordinary	yes	open	open	names
+s034_2	ordinary	no	open	open	names
+s034_3	ordinary	yes	open	open	names
+s035_1	ordinary	yes	open	yes	only mentioned
+s035_2	ordinary	no	open	no	only mentioned
+s036_3	ordinary	yes	open	yes	not read
+s037_1	ordinary	yes	open	open	names
+s037_2	ordinary	no	open	open	names
+s037_3	ordinary	yes	open	open	names
+s038_1	ordinary	yes	open	open	names
+s038_2	ordinary	no	open	open	names
+s040_3	ordinary	yes	open	open	inner clause
+s041_1	ordinary	yes	open	yes	inner clause
+s041_2	ordinary	no	open	no	inner clause
+s042_1	ordinary	yes	open	open	only mentioned
+s042_2	ordinary	no	open	open	only mentioned
+s042_3	ordinary	yes	open	open	inner clause
+s043_1	ordinary	yes	open	open	only mentioned
+s043_2	ordinary	no	open	open	only mentioned
+s043_3	ordinary	yes	open	open	only mentioned
+s046_1	ordinary	yes	open	open	only mentioned
+s046_2	ordinary	no	open	open	only mentioned
+s046_3	ordinary	yes	open	open	only mentioned
+s052_3	ordinary	yes	open	open	names
+s054_3	ordinary	yes	open	yes	not read
+s055_1	ordinary	yes	open	yes	only mentioned
+s055_2	ordinary	no	open	no	only mentioned
+s055_3	ordinary	yes	open	yes	only mentioned
+s056_1	ordinary	yes	open	open	names
+s056_2	ordinary	no	open	open	names
+s056_3	ordinary	no	yes	yes	wrong
+s057_1	ordinary	yes	open	open	names
+s057_2	ordinary	no	open	open	names
+s059_1	ordinary	yes	open	yes	inner clause
+s059_2	ordinary	no	open	no	inner clause
+s060_3	ordinary	yes	open	open	names
+s063_3	scope	yes	open	open	names
+s069_3	scope	yes	open	open	inner clause
+s072_3	scope	yes	open	yes	inner clause
+s073_1	scope	yes	open	open	only mentioned
+s073_2	scope	no	open	open	only mentioned
+s073_3	scope	yes	open	yes	only mentioned
+s075_3	scope	yes	open	yes	only mentioned
+s076_3	scope	no	open	open	no and extra words
+s078_3	scope	yes	open	open	inner clause
+s079_1	scope	open	yes	yes	wrong
+s080_1	scope	yes	open	open	only mentioned
+s080_2	scope	no	open	open	only mentioned
+s082_3	scope	yes	open	open	names
+s085_1	scope	open	no	yes	wrong
+s085_2	scope	open	no	no	wrong
+s091_3	scope	yes	open	yes	only mentioned
+s094_3	scope	yes	open	open	names
+s100_2	scope	no	open	open	only mentioned
+s100_3	scope	yes	open	open	inner clause
+s101_3	scope	yes	open	yes	link
+s107_1	scope	yes	open	open	only mentioned
+s107_2	scope	no	open	open	only mentioned
+s107_3	scope	yes	open	yes	only mentioned
+s109_1	scope	no	open	yes	only mentioned
+s113_3	scope	yes	open	open	not read
+s116_1	scope	yes	open	open	only mentioned
+s116_2	scope	no	open	open	only mentioned
+s116_3	scope	yes	open	open	names
+s117_1	scope	yes	open	open	only mentioned
+s117_2	scope	no	open	no	only mentioned
+s117_3	scope	yes	open	yes	only mentioned
+s121_1	scope	no	open	open	no and extra words
+s121_2	scope	yes	open	open	no and extra words
+s121_3	scope	no	open	no	no and extra words
+s122_1	scope	no	open	open	names
+s122_2	scope	yes	open	open	names
+s123_1	scope	no	open	no	no and extra words
+s123_2	scope	yes	open	yes	no and extra words
+s123_3	scope	yes	open	yes	only mentioned
+s126_1	scope	no	open	open	details
+s126_2	scope	yes	open	open	details
+s126_3	scope	yes	open	open	details
+s129_1	scope	no	open	no	only mentioned
+s129_2	scope	yes	open	yes	only mentioned
+s130_1	scope	no	open	open	no and extra words
+s130_2	scope	yes	open	open	no and extra words
+s130_3	scope	no	open	open	names
+s131_1	scope	no	open	no	only mentioned
+s131_2	scope	yes	open	yes	only mentioned
+s132_1	scope	no	open	no	no and extra words
+s132_2	scope	yes	open	yes	no and extra words
+s132_3	scope	yes	open	yes	only mentioned
+s134_1	scope	no	open	open	no and extra words
+s134_2	scope	yes	open	open	no and extra words
+s134_3	scope	yes	open	open	no and extra words
+s135_3	scope	no	open	open	names
+s136_3	scope	no	open	open	names
+s139_1	scope	no	open	no	inner clause
+s139_2	scope	yes	open	yes	inner clause
+s139_3	scope	no	open	open	names

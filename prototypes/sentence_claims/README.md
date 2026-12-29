@@ -1,6 +1,6 @@
 # What a sentence claims
 
-**Scored once, on Dec 27, 2026, with rules frozen before their author saw a test pair. All three pass marks are met: 289 of 333 directions right, against 220 for the role check.** It's a result about short made-up sentences, not real text.
+**Scored once, on Dec 27, 2026, with rules frozen before their author saw a test pair. All three pass marks are met: 289 of 333 directions right, against 220 for the role check.** It's a result about short made-up sentences, not real text. On [real sentences](real/README.md) the same frozen rules stay careful, 7 wrong yes or no answers in 408 against 96 for events, but they miss too many answers, and that test fails.
 
 "Alice said that the dog chased the cat" doesn't claim that the dog chased the cat. "The dog failed to catch the cat" claims that it didn't. The [role and voice scoring](../role_voice_scoring/README.md) found that about half of what the role check still gets wrong is of this sort. This step marks each event in a sentence:
 

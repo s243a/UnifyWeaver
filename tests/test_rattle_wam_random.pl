@@ -20,7 +20,7 @@
 
 % random_batch(Seed, Count): one Rust build of Count programs from Seed. These
 % two seeds were chosen because each also catches the unified branch maps that
-% W3 fixed in wam_target.pl; both also catch a missing normal_body/3.
+% W3 fixed in wam_target.pl. They now exercise its branch initialisers directly.
 random_batch(3, 150).
 random_batch(6, 150).
 

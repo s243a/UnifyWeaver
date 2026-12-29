@@ -1,0 +1,8 @@
+A spent set, for description only. No cosine was kept for it.
+392 directions read: 45 right, 342 wrong, 5 unsure and left out, 34 actions. 0 right ones not read, which is no error
+   one rate for all        log loss 0.544, foresees 61% wrong
+   gate                    log loss 0.473, foresees 66% wrong
+   model                   log loss 0.389, foresees 74% wrong
+   model and gate          log loss 0.362, foresees 75% wrong
+model and gate over model, log loss lower by +0.026 (-0.007 to +0.059)
+also: gate over one rate for all, log loss lower by +0.072 (+0.023 to +0.114)

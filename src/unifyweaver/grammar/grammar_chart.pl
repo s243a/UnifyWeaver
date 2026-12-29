@@ -33,6 +33,7 @@
 :- use_module(library(pairs)).
 :- use_module(library(assoc)).
 :- use_module(library(ordsets)).
+:- use_module(library(sha)).
 :- use_module(grammar_productions).
 :- use_module(bounded_grammar_rules, [rules_in_force/2, grammar_identity/2]).
 :- use_module(bounded_grammar, [read_input/2, classify/3, check_words/2, canonical_trees/2,
@@ -61,14 +62,16 @@ tag_base(4096).             % a tag is 4096 * place + row
     parts/5,        % (Number, Key, From, To, Alternatives)
     data_table/4,   % (Name, Spec, Values, Max)
     word_row/3,     % (WordId, Row, Class)
-    path/6.         % (Key, From, To, Active, Rank, Place)
+    path/6,         % (Key, From, To, Active, Rank, Place)
+    unopened/6.     % (Kind, From, To, Active, Rank, Place): one_level/1 stops here
 
 clear_chart :-
     maplist(retractall,
             [setting(_, _), wire(_, _, _), wire_range(_, _, _), most_by_length(_, _),
              op_line(_, _, _), counter(_, _), symbol(_, _), alternatives(_, _),
              span(_, _, _), cell(_, _, _, _, _), parts(_, _, _, _, _),
-             data_table(_, _, _, _), word_row(_, _, _), path(_, _, _, _, _, _)]),
+             data_table(_, _, _, _), word_row(_, _, _), path(_, _, _, _, _, _),
+             unopened(_, _, _, _, _, _)]),
     clear_productions.
 
 next_number(Name, N) :-
@@ -81,6 +84,12 @@ next_number(Name, N) :-
 %  Export is what wam_circuit_py/grammar_chart.py turns into a row kernel.
 %  Options:
 %    parse(Bool)          also return parse number K of the sentence (true);
+%    one_level(What)      for a grammar with nested phrases: follow parse K only
+%                         down to the phrases that can hold their own kind, and
+%                         say where they are and which of their parses is meant.
+%                         What is `sentence`, or `phrase` for a kernel whose row
+%                         is the words of one such phrase. grammar_levels.py
+%                         reads a parse with the two of them, level by level;
 %    max_words(N)         longest sentence (16);
 %    max_parses(N)        more trees than this give incomplete(cap) (16);
 %    max_rank(N)          K must be below this (64). With nested phrases there
@@ -124,6 +133,10 @@ load_settings(Options) :-
     default_max_parses(P0), option(max_parses(P), Options, P0),
     default_max_rank(R0), option(max_rank(R), Options, R0),
     option(parse(Parse), Options, true),
+    option(one_level(Level), Options, none),
+    must_be(oneof([none, sentence, phrase]), Level),
+    ( Level \== none, Parse \== true -> refuse(one_level_without_parse) ; true ),
+    assertz(setting(one_level, Level)),
     assertz(setting(max_words, L)),
     assertz(setting(max_parses, P)),
     assertz(setting(max_rank, R)),
@@ -527,11 +540,19 @@ add_up(Alts, V) :- findall(V1, member(go(V1, _, _, _), Alts), Vs), total(Vs, V).
 % ---------------------------------------------------------------------------
 
 follow(Root, Total, Pattern, Tags) :-
+    asked_parse(Total, Active, Rank),
+    assertz(path(Root, 0, end, Active, Rank, 0)),
+    follow_down(Root, Pattern, Tags).
+
+% Whether K, the first input, is one of Total parses, and which.
+asked_parse(Total, Active, Rank) :-
     setting(max_rank, Cap),
     (   Total == 0 -> Active = 0 ; bit(and(ge(in_1, 0), and(lt(in_1, Total), lt(in_1, Cap))), Active) ),
     high(Total, H), Most is min(H, Cap) - 1,
-    ( Most =< 0 -> Rank = 0 ; emit(times(Active, in_1), 0, Most, Rank) ),
-    assertz(path(Root, 0, end, Active, Rank, 0)),
+    ( Most =< 0 -> Rank = 0 ; emit(times(Active, in_1), 0, Most, Rank) ).
+
+% From the paths that are there down to the words.
+follow_down(Root, Pattern, Tags) :-
     findall(N-c(Key, I, J, Alts), parts(N, Key, I, J, Alts), Cells0),
     sort(1, @>=, Cells0, Cells),
     foldl(follow_cell(Root), Cells, [], Picks),
@@ -638,6 +659,9 @@ follow_one(go(_, _, First, Last), A, R, P) :-
 
 follow_side(at(_, _, _, hidden), _, _, _) :- !.
 follow_side(at(_, I, I, _), _, _, _) :- !.
+follow_side(at(y(Id), I, J, Offset), A, R, P) :- phrase_kind(Id, Kind), !,
+    ( Offset == nested -> nested_place(P1) ; number(P) -> P1 is P + Offset ; linear(0, [P-1, A-Offset], P1) ),
+    assertz(unopened(Kind, I, J, A, R, P1)).
 follow_side(at(K, I, J, nested), A, R, _) :- !,
     nested_place(Place),
     assertz(path(K, I, J, A, R, Place)).
@@ -741,6 +765,7 @@ build(Words, Export) :-
     assertz(wire_range(in_2, Min, Max)),
     findall(W, ( between(0, Last, I), word_wire(I, W) ), WordWires),
     forall(member(W, WordWires), assertz(wire_range(W, 1, WordCount))),
+    ( setting(one_level, phrase) -> kind_wire(KindWire), assertz(wire_range(KindWire, Min, Max)) ; true ),
     Sentence = nt(sentence/1),
     keys_of(Sentence, Keys),
     key_values(tree, Sentence, Keys, Sets),
@@ -749,20 +774,110 @@ build(Words, Export) :-
     child_symbol(rows, child(Sentence, Keys, Singles), Derivations),
     findall(C-Id, refused_symbol(C, Id), Refused),
     find_spans,
-    chart(count, y(Trees), 0, end, TreeCount),
-    chart(count, y(Derivations), 0, end, DerivationCount),
+    find_phrase_kinds(Trees),
+    (   setting(one_level, phrase) -> phrase_outputs(Outputs)
+    ;   sentence_outputs(y(Trees), y(Derivations), Refused, Outputs)
+    ),
+    export(Outputs, WordWires, Words, WordCount, Export).
+
+sentence_outputs(Trees, Derivations, Refused, Outputs) :-
+    chart(count, Trees, 0, end, TreeCount),
+    chart(count, Derivations, 0, end, DerivationCount),
     findall(C-V, ( member(C-Id, Refused), chart(found, y(Id), 0, end, V) ), RefusedCounts),
     first_refused(RefusedCounts, RefusedClause),
     status(TreeCount, RefusedClause, Status, Detail),
     Counts = [status-Status, detail-Detail, trees-TreeCount, derivations-DerivationCount,
               refused-RefusedClause],
     (   setting(parse, true)
-    ->  follow(y(Trees), TreeCount, Pattern, Tags),
-        findall(Name-Tag, ( nth0(I, Tags, Tag), atom_concat(tag_, I, Name) ), TagOutputs),
-        append(Counts, [pattern-Pattern | TagOutputs], Outputs)
+    ->  follow(Trees, TreeCount, Pattern, Tags),
+        named(tag_, Tags, TagOutputs),
+        inner_outputs(Inner),
+        append([Counts, [pattern-Pattern | TagOutputs], Inner], Outputs)
     ;   Outputs = Counts
+    ).
+
+named(Prefix, Values, Outputs) :-
+    findall(Name-V, ( nth0(I, Values, V), atom_concat(Prefix, I, Name) ), Outputs).
+
+% With one_level/1, a parse is read in pieces. A piece ends at each phrase of
+% the kind that can hold itself, wherever it stands. The rules want such a
+% phrase in one of a few ways, such as any noun phrase, or one that is plural,
+% and count its parses accordingly. Each way is a kind, numbered from 1 in the
+% standard order of the symbols, so that both kernels number them alike.
+find_phrase_kinds(_) :- setting(one_level, none), !.
+find_phrase_kinds(Trees) :-
+    setting(max_words, L),
+    ( L < 32 -> true ; refuse(one_level_with_more_words_than(31)) ),    % inner_I is 32 * kind + length
+    symbols_below([Trees], [], Used),
+    (   clause_rule(X, _, _, Items), member(Item, Items), nested_part(X, Item)
+    ->  Item = child(Entry, _)
+    ;   refuse(one_level_without_nested_phrases)
     ),
-    export(Outputs, WordWires, Words, WordCount, Export).
+    findall(Symbol-Id, ( member(Id, Used), symbol(Symbol, Id), arg(1, Symbol, Ref), Ref == nt(Entry) ), Kinds0),
+    sort(Kinds0, Kinds),
+    forall(nth1(N, Kinds, _-Id), assertz(setting(phrase_kind(Id), N))).
+
+phrase_kind(Id, Kind) :- setting(phrase_kind(Id), Kind).
+
+% A row is the words of one phrase, its last column says of which kind, and K
+% is one of its parses. A phrase has the same parses wherever it stands, in the
+% same order, so K can be the number that the piece above handed down.
+phrase_outputs(Outputs) :-
+    kind_wire(Asked),
+    nested_place(Place),
+    findall(Id-Kind, phrase_kind(Id, Kind), Kinds),
+    findall(Count,
+            ( member(Id-Kind, Kinds), chart(count, y(Id), 0, end, V),
+              bit(eq(Asked, Kind), Mine), times(Mine, V, Count) ), Counts),
+    total(Counts, Total),
+    forall(( nth1(N, Kinds, Id-_), nth1(N, Counts, Count) ),
+           ( asked_parse(Count, Active, Rank), keep(Active, Place, P),
+             assertz(path(y(Id), 0, end, Active, Rank, P)) )),
+    follow_down(none, _, Tags),
+    named(tag_, Tags, TagOutputs),
+    inner_outputs(Inner),
+    append([[trees-Total], TagOutputs, Inner], Outputs).
+
+kind_wire(W) :- setting(max_words, L), N is L + 3, atom_concat(in_, N, W).
+
+symbols_below([], Seen, Seen).
+symbols_below([Id | Ids], Seen, Used) :-
+    (   memberchk(Id, Seen) -> symbols_below(Ids, Seen, Used)
+    ;   findall(Id1, ( alternatives(Id, Alts), member(alt(_, Parts), Alts), member(Id1-_, Parts) ), Below),
+        append(Below, Ids, Todo),
+        symbols_below(Todo, [Id | Seen], Used)
+    ).
+
+% Three numbers for each word, all 0 if no unopened phrase starts there:
+%   inner_I         32 * its kind + its length
+%   inner_place_I   where its places in the tree start
+%   inner_k_I       which of its parses belongs to parse K
+% No two of them start at the same word in one piece: each covers at least one.
+% (A phrase without words can only show at the end of the row, with length 0.)
+inner_outputs([]) :- setting(one_level, none), !.
+inner_outputs(Outputs) :-
+    setting(max_words, L), Last is L - 1,
+    findall(What-(Where-Which),
+            ( between(0, Last, I),
+              findall(u(Kind, J, A, R, P), ( unopened(Kind, I, J, A, R, P), A \== 0 ), Us),
+              findall(A-B, ( member(u(Kind, J, A, _, _), Us), ( J == end -> B is 32 * Kind - I ; B is 32 * Kind + J - I ) ), Fixed),
+              findall(A, member(u(_, end, A, _, _), Us), Ends),
+              maplist(to_the_end(L), Ends, Rests),
+              findall(R-1, member(R, Rests), Terms), append(Fixed, Terms, All),
+              linear(0, All, What),
+              findall(H, ( phrase_kind(_, K), H is 32 * K + L ), Hs), max_list(Hs, High),
+              narrow(What, High), widen_low(What),
+              findall(V, ( member(u(_, _, A, _, P), Us), keep_place(A, P, V) ), Vs), total(Vs, Where),
+              findall(R, member(u(_, _, _, R, _), Us), Rs), total(Rs, Which) ),
+            Found),
+    pairs_keys_values(Found, Whats, Rest), pairs_keys_values(Rest, Places, Ks),
+    named(inner_, Whats, Out1), named(inner_place_, Places, Out2), named(inner_k_, Ks, Out3),
+    append([Out1, Out2, Out3], Outputs).
+
+% The number of words, for a phrase that ends the sentence: then it is at most L.
+to_the_end(L, A, V) :- length_wire(N), emit(times(A, N), 0, L, V).
+
+keep_place(A, P, V) :- ( number(P) -> keep(A, P, V) ; V = P ).
 
 refused_symbol(C, Id) :-
     clause_rule(unsupported/1, C, _, _),
@@ -835,7 +950,8 @@ export(Outputs, WordWires, Words, WordCount, Export) :-
     findall(O, ( member(W-Op, Kept), op_json(Op, W, O) ), Ops0),
     findall(_{op:affine, out:W, bias:0, terms:[]}, member(W, [fail, bad, incomplete]), Constants),
     append(Ops0, Constants, Ops),
-    append([in_1, in_2], WordWires, Inputs),
+    ( setting(one_level, phrase) -> kind_wire(Kind), Kinds = [Kind] ; Kinds = [] ),
+    append([[in_1, in_2], WordWires, Kinds], Inputs),
     findall(_{name:W, grid:[Low, High]},
             ( ( member(W, Inputs) ; member(W-_, Kept) ), wire_range(W, Low, High) ),
             Wires0, Wires1),
@@ -855,20 +971,43 @@ export(Outputs, WordWires, Words, WordCount, Export) :-
     From is InCount + 1, To is InCount + OutCount,
     numlist(From, To, HeadOutputs),
     WordFrom = 3,
-    findall(P, ( member(P, HeadInputs), P >= WordFrom ), IdInputs),
+    setting(max_words, L), WordTo is WordFrom + L - 1,
+    findall(P, ( member(P, HeadInputs), between(WordFrom, WordTo, P) ), IdInputs),
     append(OutWires, [bad], KernelOutputs),
     findall([Text, Id], ( member(W-Id, Words), atom_string(W, Text) ), WordList),
     findall([Text, Code], ( status_code(S, Code), format(string(Text), "~w", [S]) ), Statuses),
-    setting(max_words, L), setting(max_parses, Cap), setting(max_rank, MaxRank),
+    setting(max_parses, Cap), setting(max_rank, MaxRank),
     chart_size(Size),
-    Export = _{case:_{name:"grammar_chart", ops:Ops,
+    Export0 = _{case:_{name:"grammar_chart", ops:Ops,
                       decls:_{wires:Wires0, tables:TableDecls},
                       state0:_{status:ok, tables:Tables, wires:Start}},
                inputs:Inputs, outputs:KernelOutputs, output_names:Names,
                head_inputs:HeadInputs, head_outputs:HeadOutputs, priors:[],
                ids:WordCount, id_inputs:IdInputs, lists:[], mode:[], checked:[],
                predicate:"grammar_chart", words:WordList, statuses:Statuses,
-               max_words:L, max_parses:Cap, max_rank:MaxRank, chart:Size}.
+               max_words:L, max_parses:Cap, max_rank:MaxRank, chart:Size},
+    (   setting(one_level, none) -> Export = Export0
+    ;   setting(one_level, What), nested_place(NestedPlace),
+        findall(N-Text, ( phrase_kind(Id, N), symbol(Symbol, Id), format(string(Text), "~q", [Symbol]) ), Kinds0),
+        keysort(Kinds0, Kinds1), pairs_values(Kinds1, KindTexts),
+        made_from(MadeFrom),
+        Export = Export0.put(one_level, _{what:What, kinds:KindTexts, nested_place:NestedPlace,
+                                          made_from:MadeFrom})
+    ).
+
+% The SHA-256 of all that gives the numbers of the two kernels their meaning:
+% the rules, the rows of the word table in order, and the limits.
+made_from(Hash) :-
+    setting(options, Options),
+    rules_in_force(Options, Module),
+    word_rows(Options, Lexicon),
+    findall(Name-V, ( member(Name, [max_words, max_parses, max_rank, word_capacity]), setting(Name, V) ), Limits),
+    with_output_to(string(Text),
+        ( forall(Module:grammar_rule(R), ( write_canonical(R), nl )),
+          forall(member(Row, Lexicon), ( write_canonical(Row), nl )),
+          write_canonical(Limits) )),
+    sha_hash(Text, Bytes, [algorithm(sha256), encoding(utf8)]),
+    hash_atom(Bytes, Hash).
 
 chart_size(_{cells:Cells, productions:Productions}) :-
     aggregate_all(count, parts(_, _, _, _, _), Cells),

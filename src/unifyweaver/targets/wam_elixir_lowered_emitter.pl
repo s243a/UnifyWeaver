@@ -175,6 +175,7 @@ render_compiled_module(CamelMod, CamelPred, PredIndicator, PredStr, ShapeComment
       end
     catch
       {:fail, _} -> :fail
+      {:return, {:ok, final}} -> {:ok, WamRuntime.materialise_args(final)}
       {:return, result} -> result
       # PR #2: an uncaught Prolog throw (no enclosing catch/3 on
       # the BEAM stack matched the thrown term) reaches here. Mirror

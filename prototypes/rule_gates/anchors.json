@@ -1,0 +1,14 @@
+{
+"IMF": "(?-i:IMF)\\b|international monetary fund",
+"Dell": "(?-i:Dell)\\b",
+"Honda": "(?-i:Honda)\\b",
+"Sony": "(?-i:Sony)\\b",
+"Philips": "(?-i:Philips)\\b",
+"Iran": "iran(ian)?\\b",
+"Iraq": "iraq",
+"National Science Foundation": "national science foundation|(?-i:NSF)\\b",
+"Renault": "(?-i:Renault)\\b",
+"Siemens": "(?-i:Siemens)\\b",
+"Boeing": "(?-i:Boeing)\\b",
+"European Commission": "european commission"
+}

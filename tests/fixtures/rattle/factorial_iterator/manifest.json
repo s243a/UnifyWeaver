@@ -1,0 +1,926 @@
+{
+  "commit": "6ee4151ecdf88a70c4b4d40949cc6c3c9b891b12",
+  "repo": "https://github.com/s243a/UnifyWeaver",
+  "submodule": {
+    "path": "tests/rattle_check/maraca-pl",
+    "repo": "https://github.com/s243a/maraca-pl",
+    "commit": "be212771914a232ea6ddd5fb3f855a9f14e2af3b"
+  },
+  "swi": "SWI-Prolog version 9.2.9 for x86_64-linux",
+  "archive": "Rattle-corpus-6ee4151ec.zip",
+  "archive_sha256": "dfeb21429ca3d862a38219756906653007d0b94e77af6319bccc4badc9a9b6c6",
+  "toolchain": {
+    "name": "rattle-toolchain",
+    "version": "0.2.0",
+    "unofficial": true,
+    "upstream": "https://github.com/anthropics/rattle",
+    "upstream_commit": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "bazel": "9.3.1",
+    "platform": "linux-x86_64",
+    "compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+  },
+  "original_generation": {
+    "id": "factorial",
+    "predicate": "factorial/2",
+    "fixture": "tests/test_rattle_target.pl",
+    "source_lines_1_based": [
+      559,
+      560
+    ],
+    "source": "sources/factorial.pl",
+    "options": "[rattle_form(plain)]",
+    "mutation": null,
+    "mutation_reference": null,
+    "command": "swipl -q -g 'use_module('\"'\"'src/unifyweaver/core/target_registry'\"'\"'),getenv('\"'\"'CORPUS'\"'\"',D),target_registry:compile_to_target(rattle,factorial/2,[rattle_form(plain)],Code),rattle_target:rattle_specs(factorial/2,Specs),Written=Code,directory_file_path(D,'\"'\"'factorial/src/lib.rt'\"'\"',F),rattle_target:write_rattle_program(Written,F),directory_file_path(D,'\"'\"'factorial/specs/Lib.antt'\"'\"',S),rattle_target:write_rattle_program(Specs,S)' -t halt tests/test_rattle_target.pl",
+    "primary": "factorial/src/lib.rt",
+    "specs": "factorial/specs/Lib.antt",
+    "primary_sha256": "34fc82805b29054be9e8891ed5abed43eee05a16c6cc034b31e79e0270432760",
+    "specs_sha256": "51b01b7b0d0a0e38e6712b6450954fcafca4033636e54c99a386045d394f1e96"
+  },
+  "lemma_bundle_sha256": "47aa709c789ea00628f88ed82b2661fcb45613ebca80810fb6ab08da709e5ee0",
+  "compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "bazel_sha256": "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c",
+  "module_lock_sha256": "d27c0baad0207070a6e24a86d7eca7ea514d02cc7938c37bd2981ca037b10665",
+  "cases": [
+    {
+      "id": "iter00",
+      "target": "//iter00:factorial",
+      "theorem": "diagnostic goals",
+      "theorem_command": "python3 audit-local.py //iter00:factorial",
+      "theorem_log": "logs/iter00.theorem.log",
+      "inputs": {
+        "BUILD.bazel": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da",
+        "proofs/Invariants.antt": "deb54da48da8999098a20884bceab746b66adc5a1dd81a0a5c4e8b27ae064c84",
+        "proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+        "specs/Lib.antt": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298",
+        "src/lib.rt": "34fc82805b29054be9e8891ed5abed43eee05a16c6cc034b31e79e0270432760"
+      }
+    },
+    {
+      "id": "iter01",
+      "target": "//iter01:factorial",
+      "code": "code built",
+      "code_command": "python3 audit-local.py --output_groups=code //iter01:factorial",
+      "code_log": "logs/iter01.code.log",
+      "theorem": "theorem checked",
+      "theorem_command": "python3 audit-local.py //iter01:factorial",
+      "theorem_log": "logs/iter01.theorem.log",
+      "artifacts": {
+        "factorial.contracts": {
+          "bytes": 258049,
+          "sha256": "1d3c14569128394761c956bcbe1112f11953d0ab676527f36fcb21c2dbdf58dd"
+        },
+        "factorial.rti": {
+          "bytes": 419,
+          "sha256": "8eadfe01ec3f3efc51e3a4a39304e20197ba5f9a40fe88e727a04c8bc0ec5235"
+        },
+        "factorial.typing": {
+          "bytes": 1638550,
+          "sha256": "65e5f978e0b4056080b8779538aa33a74135a274b74b84723c0619ba130bc477"
+        },
+        "factorial.tests.theorem": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "factorial.theorem": {
+          "bytes": 1450757,
+          "sha256": "fd619cea2867a5ce6c58d860297471b10bcaf44e6a86098129ffe3f456765881"
+        },
+        "factorial.rto": {
+          "bytes": 4622,
+          "sha256": "fcf9e13183fc82cc7c0d6ff1d836a36ed373964981c1fed262232f71a0c1c50f"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da",
+        "proofs/Invariants.antt": "deb54da48da8999098a20884bceab746b66adc5a1dd81a0a5c4e8b27ae064c84",
+        "proofs/Lib.antt": "6c35727b4249ec0f5e2278daf6000a84125f87855f16a93eaedcb3eebece90c0",
+        "specs/Lib.antt": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298",
+        "src/lib.rt": "34fc82805b29054be9e8891ed5abed43eee05a16c6cc034b31e79e0270432760"
+      }
+    },
+    {
+      "id": "iter_total",
+      "target": "//iter_total:factorial",
+      "code": "code built",
+      "code_command": "python3 audit-local.py --output_groups=code //iter_total:factorial",
+      "code_log": "logs/iter_total.code.log",
+      "theorem": "theorem checked",
+      "theorem_command": "python3 audit-local.py //iter_total:factorial",
+      "theorem_log": "logs/iter_total.theorem.log",
+      "artifacts": {
+        "factorial.contracts": {
+          "bytes": 258555,
+          "sha256": "9d3ab8f02593595947bb946770df965cfd4083aa2ab98291ddad8e9fe0e3bb38"
+        },
+        "factorial.rti": {
+          "bytes": 419,
+          "sha256": "8eadfe01ec3f3efc51e3a4a39304e20197ba5f9a40fe88e727a04c8bc0ec5235"
+        },
+        "factorial.typing": {
+          "bytes": 1639054,
+          "sha256": "5b6cb197bfaa41ea57779aa982b916884faeb06296564745e1445d94a10c3475"
+        },
+        "factorial.tests.theorem": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "factorial.theorem": {
+          "bytes": 1451261,
+          "sha256": "2a942607055c13a978002dc866a3959da9ce097a4a500e80e507e2c6b557a5b4"
+        },
+        "factorial.rto": {
+          "bytes": 4622,
+          "sha256": "fcf9e13183fc82cc7c0d6ff1d836a36ed373964981c1fed262232f71a0c1c50f"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da",
+        "proofs/Invariants.antt": "46d5f91fc9955236ac11b7dc29e57b73a0f2286da26c17f2b91006e06ca41f51",
+        "proofs/Lib.antt": "6c35727b4249ec0f5e2278daf6000a84125f87855f16a93eaedcb3eebece90c0",
+        "specs/Lib.antt": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298",
+        "src/lib.rt": "d73eb6a87fe9a9df83f30326255db735266e4784d06ebf71a05f6f993232f73e"
+      }
+    },
+    {
+      "id": "iter_add",
+      "target": "//iter_add:factorial",
+      "code": "code built",
+      "code_command": "python3 audit-local.py --output_groups=code //iter_add:factorial",
+      "code_log": "logs/iter_add.code.log",
+      "theorem": "proof rejected",
+      "theorem_command": "python3 audit-local.py //iter_add:factorial",
+      "theorem_log": "logs/iter_add.theorem.log",
+      "inputs": {
+        "BUILD.bazel": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da",
+        "proofs/Invariants.antt": "deb54da48da8999098a20884bceab746b66adc5a1dd81a0a5c4e8b27ae064c84",
+        "proofs/Lib.antt": "afc83089af67aa783e4c8d1e199b04cb49e855e4df4e51b2758f65178018702a",
+        "specs/Lib.antt": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298",
+        "src/lib.rt": "60299744ffe5eafc780f3ecdabeb7350af3a1be0705707510f568d95bca6154b"
+      }
+    },
+    {
+      "id": "iter_init2",
+      "target": "//iter_init2:factorial",
+      "code": "code built",
+      "code_command": "python3 audit-local.py --output_groups=code //iter_init2:factorial",
+      "code_log": "logs/iter_init2.code.log",
+      "theorem": "proof rejected",
+      "theorem_command": "python3 audit-local.py //iter_init2:factorial",
+      "theorem_log": "logs/iter_init2.theorem.log",
+      "inputs": {
+        "BUILD.bazel": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da",
+        "proofs/Invariants.antt": "deb54da48da8999098a20884bceab746b66adc5a1dd81a0a5c4e8b27ae064c84",
+        "proofs/Lib.antt": "6c35727b4249ec0f5e2278daf6000a84125f87855f16a93eaedcb3eebece90c0",
+        "specs/Lib.antt": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298",
+        "src/lib.rt": "67aa05bb4090e5196eca44eaf9f7aa94f81662518f7b5dc8b6e43187b897b3d2"
+      }
+    },
+    {
+      "id": "iter_21",
+      "target": "//iter_21:factorial",
+      "code": "code built",
+      "code_command": "python3 audit-local.py --output_groups=code //iter_21:factorial",
+      "code_log": "logs/iter_21.code.log",
+      "theorem": "proof rejected",
+      "theorem_command": "python3 audit-local.py //iter_21:factorial",
+      "theorem_log": "logs/iter_21.theorem.log",
+      "inputs": {
+        "BUILD.bazel": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da",
+        "proofs/Invariants.antt": "deb54da48da8999098a20884bceab746b66adc5a1dd81a0a5c4e8b27ae064c84",
+        "proofs/Lib.antt": "6c35727b4249ec0f5e2278daf6000a84125f87855f16a93eaedcb3eebece90c0",
+        "specs/Lib.antt": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298",
+        "src/lib.rt": "a4adaac22bb7f0478dc57e373ac3dc2068aa81df44c17434fd6732e49896f8eb"
+      }
+    },
+    {
+      "id": "pins_partial",
+      "target": "//pins_partial:pins",
+      "theorem": "theorem checked",
+      "theorem_command": "python3 audit-local.py //pins_partial:pins",
+      "theorem_log": "logs/pins_partial.theorem.log",
+      "artifacts": {
+        "pins.contracts": {
+          "bytes": 279633,
+          "sha256": "aba904b686457aec5ef5bd90b275af4652b079a17ead7f460e44e87ec77b04f3"
+        },
+        "pins.typing": {
+          "bytes": 1644869,
+          "sha256": "9acdaa9249a11f1301ba7e2cecac4b1882a0f22a5a86a23b415d10e5aae8a6e4"
+        },
+        "pins.tests.theorem": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "pins.rto": {
+          "bytes": 1361,
+          "sha256": "0b8f5196d1cf4b999fa63dbbac2e9e45dbe699945f996d26d7b3e616ae0864d8"
+        },
+        "pins.theorem": {
+          "bytes": 1464832,
+          "sha256": "6b416a24508784b97f9a6252d217eed805f1c1fbe17af55387848598344fc7a9"
+        },
+        "pins.rti": {
+          "bytes": 501,
+          "sha256": "851f8cf7517f564ad5d7506032ecdd58f2ffb5c46faf45bedb8ce10f38111c59"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "985d155b465f84333212612710233509afeef57e2015b8ce041544dd8aea7e54",
+        "proofs/Lib.antt": "853bb141354977da82e6c1b325ccd18b59254d34be978f784aacbba911f6add6",
+        "src/lib.rt": "398c3ab78688c6be8b29349441ac4f228ac4af9c03f4f9e3d514ae3a087ce017"
+      }
+    },
+    {
+      "id": "pins_total",
+      "target": "//pins_total:pins",
+      "theorem": "theorem checked",
+      "theorem_command": "python3 audit-local.py //pins_total:pins",
+      "theorem_log": "logs/pins_total.theorem.log",
+      "artifacts": {
+        "pins.contracts": {
+          "bytes": 280435,
+          "sha256": "c2076a7023eea897d051dc333f716edb55bb18287d3a6069e315bb7af75a5a1d"
+        },
+        "pins.typing": {
+          "bytes": 1645669,
+          "sha256": "f5d457f277cfbac51fef14393ca065080edfdd9c99e7bbb0fb7a43b78a66929f"
+        },
+        "pins.tests.theorem": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "pins.rto": {
+          "bytes": 1361,
+          "sha256": "0b8f5196d1cf4b999fa63dbbac2e9e45dbe699945f996d26d7b3e616ae0864d8"
+        },
+        "pins.theorem": {
+          "bytes": 1465632,
+          "sha256": "0f6ec963709db08273111cf00108d93f944dc6928aab4d46271d417d0c16d427"
+        },
+        "pins.rti": {
+          "bytes": 501,
+          "sha256": "851f8cf7517f564ad5d7506032ecdd58f2ffb5c46faf45bedb8ce10f38111c59"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "683ce67881c6a96c1660da8b2d960659152ae154afba8be34d8b77b8fdf60aff",
+        "proofs/Lib.antt": "853bb141354977da82e6c1b325ccd18b59254d34be978f784aacbba911f6add6",
+        "src/lib.rt": "9ea2b5e0a4fa7409597770cd95893fc578708f29d48a8f78f67863d4ca73cf74"
+      }
+    },
+    {
+      "id": "iter_goals",
+      "target": "//iter_goals:factorial",
+      "theorem": "diagnostic goals",
+      "theorem_command": "python3 audit-local.py //iter_goals:factorial",
+      "theorem_log": "logs/iter_goals.theorem.log",
+      "inputs": {
+        "BUILD.bazel": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da",
+        "proofs/Invariants.antt": "46d5f91fc9955236ac11b7dc29e57b73a0f2286da26c17f2b91006e06ca41f51",
+        "proofs/Lib.antt": "10ad4a9bb3e1526c0d6ca94de23684b6032f8b816a274828b4a47e96c5bce713",
+        "specs/Lib.antt": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298",
+        "src/lib.rt": "d73eb6a87fe9a9df83f30326255db735266e4784d06ebf71a05f6f993232f73e"
+      }
+    },
+    {
+      "id": "br_21",
+      "target": "//br_21:factorial",
+      "theorem": "proof rejected",
+      "theorem_command": "python3 audit-local.py //br_21:factorial",
+      "theorem_log": "logs/br_21.theorem.log",
+      "inputs": {
+        "BUILD.bazel": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da",
+        "proofs/Invariants.antt": "7969500e899e53db4fc8a2235ac4f5fe491fe6491139792839f72ab8b3fc0e8c",
+        "proofs/Lib.antt": "6c35727b4249ec0f5e2278daf6000a84125f87855f16a93eaedcb3eebece90c0",
+        "specs/Lib.antt": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298",
+        "src/lib.rt": "a4adaac22bb7f0478dc57e373ac3dc2068aa81df44c17434fd6732e49896f8eb"
+      }
+    },
+    {
+      "id": "br_constant",
+      "target": "//br_constant:factorial",
+      "theorem": "proof rejected",
+      "theorem_command": "python3 audit-local.py //br_constant:factorial",
+      "theorem_log": "logs/br_constant.theorem.log",
+      "inputs": {
+        "BUILD.bazel": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da",
+        "proofs/Invariants.antt": "d8233d276b75c101b328d9d67b6789abd0b5a0c7e2ce51f1d7e8f6b0e4ed6745",
+        "proofs/Lib.antt": "6c35727b4249ec0f5e2278daf6000a84125f87855f16a93eaedcb3eebece90c0",
+        "specs/Lib.antt": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298",
+        "src/lib.rt": "d73eb6a87fe9a9df83f30326255db735266e4784d06ebf71a05f6f993232f73e"
+      }
+    }
+  ],
+  "runs": [
+    {
+      "log": "logs/cache.log",
+      "log_sha256": "885cf0ab706f6d525052fc7a07a567e2c8591a2a1aed2f3e95b6546558ba744a",
+      "command": "timeout -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --check_up_to_date @rattle//library/core:core",
+      "exit": 0,
+      "status": "cached",
+      "elapsed_m_ss": "0:17.49",
+      "max_rss_KiB": 470084,
+      "sampled_cgroup_peak_B": 5095964672,
+      "sampled_anon_peak_B": 542138368,
+      "diagnostics": []
+    },
+    {
+      "log": "logs/iter00.theorem.log",
+      "log_sha256": "20ce15dbe86d8dc9292ad030f5cf126d4dfabd7ad345c833a4cf7443230c8fcf",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //iter00:factorial",
+      "exit": 1,
+      "status": "diagnostic goals",
+      "elapsed_m_ss": "0:20.93",
+      "max_rss_KiB": 545356,
+      "sampled_cgroup_peak_B": 5685993472,
+      "sampled_anon_peak_B": 1003311104,
+      "diagnostics": [
+        "`factorial` has goals that its tactic doesn't prove"
+      ],
+      "goals": [
+        "loop-i-init, line 11 : factorial.loop-i { this-call = this-call; args = args; n = args.n; acc = pos 1; i-iterator = new.result; acc-initial = pos 1; i-iterator-initial = new.result; }",
+        "overflow_mul-acc, line 12 : InRange (int_sort i64) (loop-i.acc *ℤ in-Some.field-0)",
+        "loop-i-preserved, line 11 : factorial.loop-i { this-call = this-call; args = args; n = args.n; acc = acc.result; i-iterator = borrow-next.new; acc-initial = pos 1; i-iterator-initial = new.result; }"
+      ],
+      "locations": [
+        "iter00/src/lib.rt:6:1"
+      ]
+    },
+    {
+      "log": "logs/iter01.code.log",
+      "log_sha256": "542653329edb474eb4b9d9d44beb3d15a471426e9b60f9abbd11a14d3f87e9e6",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --output_groups=code //iter01:factorial",
+      "exit": 0,
+      "status": "code built",
+      "elapsed_m_ss": "0:11.98",
+      "max_rss_KiB": 434528,
+      "sampled_cgroup_peak_B": 5193953280,
+      "sampled_anon_peak_B": 497782784,
+      "diagnostics": [],
+      "goals": [],
+      "locations": []
+    },
+    {
+      "log": "logs/iter01.theorem.log",
+      "log_sha256": "3d994499551b3de4e80a95f4eca921bc113e928af011c63db78229abfac0838e",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //iter01:factorial",
+      "exit": 0,
+      "status": "theorem checked",
+      "elapsed_m_ss": "0:27.38",
+      "max_rss_KiB": 535768,
+      "sampled_cgroup_peak_B": 5699817472,
+      "sampled_anon_peak_B": 1014628352,
+      "diagnostics": [],
+      "goals": [],
+      "locations": []
+    },
+    {
+      "log": "logs/iter_total.code.log",
+      "log_sha256": "703d45995578795823d93adc860fa9a1b3f821a234cc1474b8e6f1c01fb94676",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --output_groups=code //iter_total:factorial",
+      "exit": 0,
+      "status": "code built",
+      "elapsed_m_ss": "0:12.56",
+      "max_rss_KiB": 450700,
+      "sampled_cgroup_peak_B": 5200662528,
+      "sampled_anon_peak_B": 524902400,
+      "diagnostics": [],
+      "goals": [],
+      "locations": []
+    },
+    {
+      "log": "logs/iter_total.theorem.log",
+      "log_sha256": "9c86f1d7438b652fd2eea934c777b63e0807ffdba2e81ee1568cb7a81868df95",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //iter_total:factorial",
+      "exit": 0,
+      "status": "theorem checked",
+      "elapsed_m_ss": "0:23.35",
+      "max_rss_KiB": 536196,
+      "sampled_cgroup_peak_B": 5669085184,
+      "sampled_anon_peak_B": 955797504,
+      "diagnostics": [],
+      "goals": [],
+      "locations": []
+    },
+    {
+      "log": "logs/iter_add.code.log",
+      "log_sha256": "a16a4d1e9309cd9002e7baf3ccbf1b62847f984bea29e2baf0c41316c9f23689",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --output_groups=code //iter_add:factorial",
+      "exit": 0,
+      "status": "code built",
+      "elapsed_m_ss": "0:11.55",
+      "max_rss_KiB": 434036,
+      "sampled_cgroup_peak_B": 5165273088,
+      "sampled_anon_peak_B": 492867584,
+      "diagnostics": [],
+      "goals": [],
+      "locations": []
+    },
+    {
+      "log": "logs/iter_add.theorem.log",
+      "log_sha256": "6721aecac071b325c91f62c234c62ce21457dae4074b5b3037892281ba7bd083",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //iter_add:factorial",
+      "exit": 1,
+      "status": "proof rejected",
+      "elapsed_m_ss": "0:20.73",
+      "max_rss_KiB": 537220,
+      "sampled_cgroup_peak_B": 5739618304,
+      "sampled_anon_peak_B": 1018511360,
+      "diagnostics": [
+        "list a hypothesis at its arguments, write the step by hand, or call `grind` — `grind_qf` finds no proof, but the goal may hold",
+        "list a hypothesis at its arguments, write the step by hand, or call `grind` — `grind_qf` finds no proof, but the goal may hold"
+      ],
+      "goals": [],
+      "locations": [
+        "iter_add/proofs/Lib.antt:38:5",
+        "iter_add/proofs/Lib.antt:44:5"
+      ]
+    },
+    {
+      "log": "logs/iter_init2.code.log",
+      "log_sha256": "4f4b13abc35835548ea2d67c8fb6abaa52f7a2b19f66a15f67314fb3e7096c20",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --output_groups=code //iter_init2:factorial",
+      "exit": 0,
+      "status": "code built",
+      "elapsed_m_ss": "0:11.66",
+      "max_rss_KiB": 489656,
+      "sampled_cgroup_peak_B": 5266722816,
+      "sampled_anon_peak_B": 564248576,
+      "diagnostics": [],
+      "goals": [],
+      "locations": []
+    },
+    {
+      "log": "logs/iter_init2.theorem.log",
+      "log_sha256": "cf263ae305f869a042f2d12c72e29a3c19f1c2fc2e137517a1d053aa2c0653a1",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //iter_init2:factorial",
+      "exit": 1,
+      "status": "proof rejected",
+      "elapsed_m_ss": "0:18.90",
+      "max_rss_KiB": 544472,
+      "sampled_cgroup_peak_B": 5728616448,
+      "sampled_anon_peak_B": 1003884544,
+      "diagnostics": [
+        "list a hypothesis at its arguments, write the step by hand, or call `grind` — `grind_qf` finds no proof, but the goal may hold"
+      ],
+      "goals": [],
+      "locations": [
+        "iter_init2/proofs/Lib.antt:31:31"
+      ]
+    },
+    {
+      "log": "logs/iter_21.code.log",
+      "log_sha256": "9d9ef2901693b818118ecb604f4268c5abd97fd43e416e22ca3508580d220628",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --output_groups=code //iter_21:factorial",
+      "exit": 0,
+      "status": "code built",
+      "elapsed_m_ss": "0:10.20",
+      "max_rss_KiB": 448060,
+      "sampled_cgroup_peak_B": 5200998400,
+      "sampled_anon_peak_B": 520720384,
+      "diagnostics": [],
+      "goals": [],
+      "locations": []
+    },
+    {
+      "log": "logs/iter_21.theorem.log",
+      "log_sha256": "e792d86642f49037d977d82a435e34d373ed48f86ce09461ef15a2155b842420",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //iter_21:factorial",
+      "exit": 1,
+      "status": "proof rejected",
+      "elapsed_m_ss": "0:20.33",
+      "max_rss_KiB": 542000,
+      "sampled_cgroup_peak_B": 5769588736,
+      "sampled_anon_peak_B": 1064906752,
+      "diagnostics": [
+        "change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow."
+      ],
+      "goals": [],
+      "locations": [
+        "iter_21/proofs/Lib.antt:31:31"
+      ]
+    },
+    {
+      "log": "logs/pins_partial.theorem.log",
+      "log_sha256": "c58f6099165963ba9d10bb90458b45fcfd8adb480f229c957d7a6bb7b9548a6f",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //pins_partial:pins",
+      "exit": 0,
+      "status": "theorem checked",
+      "elapsed_m_ss": "0:20.78",
+      "max_rss_KiB": 502496,
+      "sampled_cgroup_peak_B": 5657571328,
+      "sampled_anon_peak_B": 969990144,
+      "diagnostics": [],
+      "goals": [],
+      "locations": []
+    },
+    {
+      "log": "logs/pins_total.theorem.log",
+      "log_sha256": "4d80f0f18e9cef88458db24d208725ecc700da2f5f28be8dbd9f0c702f0a20af",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //pins_total:pins",
+      "exit": 0,
+      "status": "theorem checked",
+      "elapsed_m_ss": "0:22.10",
+      "max_rss_KiB": 493764,
+      "sampled_cgroup_peak_B": 5657235456,
+      "sampled_anon_peak_B": 962772992,
+      "diagnostics": [],
+      "goals": [],
+      "locations": []
+    },
+    {
+      "log": "logs/iter_goals.theorem.log",
+      "log_sha256": "0787bf05b3ad3b5ab036519aa5504aee64d146c1d42dd175d61dc8fcd587c1a5",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //iter_goals:factorial",
+      "exit": 1,
+      "status": "diagnostic goals",
+      "elapsed_m_ss": "0:20.90",
+      "max_rss_KiB": 523888,
+      "sampled_cgroup_peak_B": 5661032448,
+      "sampled_anon_peak_B": 968941568,
+      "diagnostics": [
+        "`factorial` has goals that proofs/ doesn't answer"
+      ],
+      "goals": [
+        "loop-i-settled, line 11 : (declarations : Declarations) → (ends : Ends) → (models : { args : Model; acc : Model; i-iterator : Model; }) → factorial-loop-i-size declarations ends models ≡ at_no_ends (λ ends. factorial-loop-i-size declarations ends models)",
+        "loop-i-init, line 11 : factorial.loop-i { this-call = this-call; args = args; n = args.n; acc = pos 1; i-iterator = new.result; acc-initial = pos 1; i-iterator-initial = new.result; }",
+        "overflow_mul-acc, line 12 : InRange (int_sort i64) (loop-i.acc *ℤ in-Some.field-0)",
+        "loop-i-preserved, line 11 : factorial.loop-i { this-call = this-call; args = args; n = args.n; acc = acc.result; i-iterator = borrow-next.new; acc-initial = pos 1; i-iterator-initial = new.result; }",
+        "loop-i-smaller, line 11 : (factorial.loop-i-measure { args = { n = args.n; }; acc = acc.result; i-iterator = borrow-next.new; }) < (factorial.loop-i-measure { args = { n = args.n; }; acc = loop-i.acc; i-iterator = loop-i.i-iterator; })",
+        "returns, line 14 : ⟦result ≡ specs.FactorialSpec n⟧ where n = args.n, result = loop-i.acc"
+      ],
+      "locations": [
+        "iter_goals/src/lib.rt:6:1"
+      ]
+    },
+    {
+      "log": "logs/br_21.theorem.log",
+      "log_sha256": "2a8159d55bcf77cf9c2322e529dd2c1fedac167a553f052ae45c567c30271f85",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //br_21:factorial",
+      "exit": 1,
+      "status": "proof rejected",
+      "elapsed_m_ss": "0:18.80",
+      "max_rss_KiB": 535848,
+      "sampled_cgroup_peak_B": 5630181376,
+      "sampled_anon_peak_B": 939302912,
+      "diagnostics": [
+        "list a hypothesis at its arguments, write the step by hand, or call `grind` — `grind_qf` finds no proof, but the goal may hold"
+      ],
+      "goals": [],
+      "locations": [
+        "br_21/proofs/Lib.antt:37:49"
+      ]
+    },
+    {
+      "log": "logs/br_constant.theorem.log",
+      "log_sha256": "cc03a42be7400103e62c1388f281f5d18fe53b877ec58b255b95907c78641cdd",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //br_constant:factorial",
+      "exit": 1,
+      "status": "proof rejected",
+      "elapsed_m_ss": "0:21.30",
+      "max_rss_KiB": 548188,
+      "sampled_cgroup_peak_B": 5713465344,
+      "sampled_anon_peak_B": 1020760064,
+      "diagnostics": [
+        "`factorial` has goals that its tactic doesn't prove"
+      ],
+      "goals": [
+        "loop-i-smaller, line 11 : (factorial.loop-i-measure { args = { n = args.n; }; acc = acc.result; i-iterator = borrow-next.new; }) < (factorial.loop-i-measure { args = { n = args.n; }; acc = loop-i.acc; i-iterator = loop-i.i-iterator; })"
+      ],
+      "locations": [
+        "br_constant/src/lib.rt:6:1"
+      ]
+    }
+  ],
+  "files": {
+    "MARACA.md": {
+      "bytes": 2174,
+      "sha256": "3c4dba9f2aa246a10427c71e8e446ab93fcb4be09fb741e01c6a899717e8d6b1"
+    },
+    "MODULE.bazel": {
+      "bytes": 140,
+      "sha256": "035cf647029d1ea240f10f1f926297f91e1aaff7c012bb056060e5b7b7f48678"
+    },
+    "README.md": {
+      "bytes": 9840,
+      "sha256": "d392aec58dff16787241be43024401ee29328b4eb74198ec8125dbb1eb903006"
+    },
+    "TOOLCHAIN.json": {
+      "bytes": 335,
+      "sha256": "d0085268925c8fd0d0d3a6cf592526bde58386d440dcd5510ada80fc6d6961e6"
+    },
+    "audit-core.py": {
+      "bytes": 690,
+      "sha256": "a1964a08624cef1647a81dcd1fdf98bff565f56aed8018e1d4b64fb707e857cd"
+    },
+    "audit-core.sh": {
+      "bytes": 561,
+      "sha256": "b3bab63d8cb3ef38ef56bd5c02200d94c4ef4534641066ae2fbd62504a594c2b"
+    },
+    "audit-local.py": {
+      "bytes": 693,
+      "sha256": "801b0b74e0f0e386a45c97a11b832e560aeff131f0138b84ecd1aab386e837df"
+    },
+    "audit-local.sh": {
+      "bytes": 533,
+      "sha256": "ede0a78b3be6c672f48eeccb77e4440cc1e2eafdda674e414d2878d5b9d1b9eb"
+    },
+    "br_21/BUILD.bazel": {
+      "bytes": 86,
+      "sha256": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da"
+    },
+    "br_21/proofs/Invariants.antt": {
+      "bytes": 906,
+      "sha256": "7969500e899e53db4fc8a2235ac4f5fe491fe6491139792839f72ab8b3fc0e8c"
+    },
+    "br_21/proofs/Lib.antt": {
+      "bytes": 2008,
+      "sha256": "6c35727b4249ec0f5e2278daf6000a84125f87855f16a93eaedcb3eebece90c0"
+    },
+    "br_21/specs/Lib.antt": {
+      "bytes": 3107,
+      "sha256": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298"
+    },
+    "br_21/src/lib.rt": {
+      "bytes": 381,
+      "sha256": "a4adaac22bb7f0478dc57e373ac3dc2068aa81df44c17434fd6732e49896f8eb"
+    },
+    "br_constant/BUILD.bazel": {
+      "bytes": 86,
+      "sha256": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da"
+    },
+    "br_constant/proofs/Invariants.antt": {
+      "bytes": 936,
+      "sha256": "d8233d276b75c101b328d9d67b6789abd0b5a0c7e2ce51f1d7e8f6b0e4ed6745"
+    },
+    "br_constant/proofs/Lib.antt": {
+      "bytes": 2008,
+      "sha256": "6c35727b4249ec0f5e2278daf6000a84125f87855f16a93eaedcb3eebece90c0"
+    },
+    "br_constant/specs/Lib.antt": {
+      "bytes": 3107,
+      "sha256": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298"
+    },
+    "br_constant/src/lib.rt": {
+      "bytes": 379,
+      "sha256": "d73eb6a87fe9a9df83f30326255db735266e4784d06ebf71a05f6f993232f73e"
+    },
+    "iter00/BUILD.bazel": {
+      "bytes": 86,
+      "sha256": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da"
+    },
+    "iter00/proofs/Invariants.antt": {
+      "bytes": 906,
+      "sha256": "deb54da48da8999098a20884bceab746b66adc5a1dd81a0a5c4e8b27ae064c84"
+    },
+    "iter00/proofs/Lib.antt": {
+      "bytes": 66,
+      "sha256": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f"
+    },
+    "iter00/specs/Lib.antt": {
+      "bytes": 3107,
+      "sha256": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298"
+    },
+    "iter00/src/lib.rt": {
+      "bytes": 381,
+      "sha256": "34fc82805b29054be9e8891ed5abed43eee05a16c6cc034b31e79e0270432760"
+    },
+    "iter01/BUILD.bazel": {
+      "bytes": 86,
+      "sha256": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da"
+    },
+    "iter01/proofs/Invariants.antt": {
+      "bytes": 906,
+      "sha256": "deb54da48da8999098a20884bceab746b66adc5a1dd81a0a5c4e8b27ae064c84"
+    },
+    "iter01/proofs/Lib.antt": {
+      "bytes": 2008,
+      "sha256": "6c35727b4249ec0f5e2278daf6000a84125f87855f16a93eaedcb3eebece90c0"
+    },
+    "iter01/specs/Lib.antt": {
+      "bytes": 3107,
+      "sha256": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298"
+    },
+    "iter01/src/lib.rt": {
+      "bytes": 381,
+      "sha256": "34fc82805b29054be9e8891ed5abed43eee05a16c6cc034b31e79e0270432760"
+    },
+    "iter_21/BUILD.bazel": {
+      "bytes": 86,
+      "sha256": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da"
+    },
+    "iter_21/proofs/Invariants.antt": {
+      "bytes": 906,
+      "sha256": "deb54da48da8999098a20884bceab746b66adc5a1dd81a0a5c4e8b27ae064c84"
+    },
+    "iter_21/proofs/Lib.antt": {
+      "bytes": 2008,
+      "sha256": "6c35727b4249ec0f5e2278daf6000a84125f87855f16a93eaedcb3eebece90c0"
+    },
+    "iter_21/specs/Lib.antt": {
+      "bytes": 3107,
+      "sha256": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298"
+    },
+    "iter_21/src/lib.rt": {
+      "bytes": 381,
+      "sha256": "a4adaac22bb7f0478dc57e373ac3dc2068aa81df44c17434fd6732e49896f8eb"
+    },
+    "iter_add/BUILD.bazel": {
+      "bytes": 86,
+      "sha256": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da"
+    },
+    "iter_add/proofs/Invariants.antt": {
+      "bytes": 906,
+      "sha256": "deb54da48da8999098a20884bceab746b66adc5a1dd81a0a5c4e8b27ae064c84"
+    },
+    "iter_add/proofs/Lib.antt": {
+      "bytes": 2008,
+      "sha256": "afc83089af67aa783e4c8d1e199b04cb49e855e4df4e51b2758f65178018702a"
+    },
+    "iter_add/specs/Lib.antt": {
+      "bytes": 3107,
+      "sha256": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298"
+    },
+    "iter_add/src/lib.rt": {
+      "bytes": 381,
+      "sha256": "60299744ffe5eafc780f3ecdabeb7350af3a1be0705707510f568d95bca6154b"
+    },
+    "iter_goals/BUILD.bazel": {
+      "bytes": 86,
+      "sha256": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da"
+    },
+    "iter_goals/proofs/Invariants.antt": {
+      "bytes": 1085,
+      "sha256": "46d5f91fc9955236ac11b7dc29e57b73a0f2286da26c17f2b91006e06ca41f51"
+    },
+    "iter_goals/proofs/Lib.antt": {
+      "bytes": 77,
+      "sha256": "10ad4a9bb3e1526c0d6ca94de23684b6032f8b816a274828b4a47e96c5bce713"
+    },
+    "iter_goals/specs/Lib.antt": {
+      "bytes": 3107,
+      "sha256": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298"
+    },
+    "iter_goals/src/lib.rt": {
+      "bytes": 379,
+      "sha256": "d73eb6a87fe9a9df83f30326255db735266e4784d06ebf71a05f6f993232f73e"
+    },
+    "iter_init2/BUILD.bazel": {
+      "bytes": 86,
+      "sha256": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da"
+    },
+    "iter_init2/proofs/Invariants.antt": {
+      "bytes": 906,
+      "sha256": "deb54da48da8999098a20884bceab746b66adc5a1dd81a0a5c4e8b27ae064c84"
+    },
+    "iter_init2/proofs/Lib.antt": {
+      "bytes": 2008,
+      "sha256": "6c35727b4249ec0f5e2278daf6000a84125f87855f16a93eaedcb3eebece90c0"
+    },
+    "iter_init2/specs/Lib.antt": {
+      "bytes": 3107,
+      "sha256": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298"
+    },
+    "iter_init2/src/lib.rt": {
+      "bytes": 381,
+      "sha256": "67aa05bb4090e5196eca44eaf9f7aa94f81662518f7b5dc8b6e43187b897b3d2"
+    },
+    "iter_total/BUILD.bazel": {
+      "bytes": 86,
+      "sha256": "f1828a4a1ed0c913584795574b096c476665a7814732fa5a8130975ad912c7da"
+    },
+    "iter_total/proofs/Invariants.antt": {
+      "bytes": 1085,
+      "sha256": "46d5f91fc9955236ac11b7dc29e57b73a0f2286da26c17f2b91006e06ca41f51"
+    },
+    "iter_total/proofs/Lib.antt": {
+      "bytes": 2008,
+      "sha256": "6c35727b4249ec0f5e2278daf6000a84125f87855f16a93eaedcb3eebece90c0"
+    },
+    "iter_total/specs/Lib.antt": {
+      "bytes": 3107,
+      "sha256": "ef2ec69ea3389b84018711adef321dcbb0e7b5823c813e841ef9358d575d7298"
+    },
+    "iter_total/src/lib.rt": {
+      "bytes": 379,
+      "sha256": "d73eb6a87fe9a9df83f30326255db735266e4784d06ebf71a05f6f993232f73e"
+    },
+    "logs/br_21.theorem.log": {
+      "bytes": 8449,
+      "sha256": "2a8159d55bcf77cf9c2322e529dd2c1fedac167a553f052ae45c567c30271f85"
+    },
+    "logs/br_constant.theorem.log": {
+      "bytes": 9504,
+      "sha256": "cc03a42be7400103e62c1388f281f5d18fe53b877ec58b255b95907c78641cdd"
+    },
+    "logs/cache.log": {
+      "bytes": 2685,
+      "sha256": "885cf0ab706f6d525052fc7a07a567e2c8591a2a1aed2f3e95b6546558ba744a"
+    },
+    "logs/iter00.theorem.log": {
+      "bytes": 9474,
+      "sha256": "20ce15dbe86d8dc9292ad030f5cf126d4dfabd7ad345c833a4cf7443230c8fcf"
+    },
+    "logs/iter01.code.log": {
+      "bytes": 2700,
+      "sha256": "542653329edb474eb4b9d9d44beb3d15a471426e9b60f9abbd11a14d3f87e9e6"
+    },
+    "logs/iter01.theorem.log": {
+      "bytes": 3440,
+      "sha256": "3d994499551b3de4e80a95f4eca921bc113e928af011c63db78229abfac0838e"
+    },
+    "logs/iter_21.code.log": {
+      "bytes": 2688,
+      "sha256": "9d9ef2901693b818118ecb604f4268c5abd97fd43e416e22ca3508580d220628"
+    },
+    "logs/iter_21.theorem.log": {
+      "bytes": 7827,
+      "sha256": "e792d86642f49037d977d82a435e34d373ed48f86ce09461ef15a2155b842420"
+    },
+    "logs/iter_add.code.log": {
+      "bytes": 2648,
+      "sha256": "a16a4d1e9309cd9002e7baf3ccbf1b62847f984bea29e2baf0c41316c9f23689"
+    },
+    "logs/iter_add.theorem.log": {
+      "bytes": 10153,
+      "sha256": "6721aecac071b325c91f62c234c62ce21457dae4074b5b3037892281ba7bd083"
+    },
+    "logs/iter_goals.theorem.log": {
+      "bytes": 10831,
+      "sha256": "0787bf05b3ad3b5ab036519aa5504aee64d146c1d42dd175d61dc8fcd587c1a5"
+    },
+    "logs/iter_init2.code.log": {
+      "bytes": 2793,
+      "sha256": "4f4b13abc35835548ea2d67c8fb6abaa52f7a2b19f66a15f67314fb3e7096c20"
+    },
+    "logs/iter_init2.theorem.log": {
+      "bytes": 7908,
+      "sha256": "cf263ae305f869a042f2d12c72e29a3c19f1c2fc2e137517a1d053aa2c0653a1"
+    },
+    "logs/iter_total.code.log": {
+      "bytes": 2852,
+      "sha256": "703d45995578795823d93adc860fa9a1b3f821a234cc1474b8e6f1c01fb94676"
+    },
+    "logs/iter_total.theorem.log": {
+      "bytes": 3539,
+      "sha256": "9c86f1d7438b652fd2eea934c777b63e0807ffdba2e81ee1568cb7a81868df95"
+    },
+    "logs/maraca.log": {
+      "bytes": 8153,
+      "sha256": "d8965d90171c3c8796bb12275b042c229d134f46a7864c935f2a044cd1036983"
+    },
+    "logs/pins_partial.theorem.log": {
+      "bytes": 3547,
+      "sha256": "c58f6099165963ba9d10bb90458b45fcfd8adb480f229c957d7a6bb7b9548a6f"
+    },
+    "logs/pins_total.theorem.log": {
+      "bytes": 3438,
+      "sha256": "4d80f0f18e9cef88458db24d208725ecc700da2f5f28be8dbd9f0c702f0a20af"
+    },
+    "maraca.pl": {
+      "bytes": 1127,
+      "sha256": "4088f96a010af97a29c59e11ba49ba2ace07ee839564a1be4b07b1c1f9cc470f"
+    },
+    "pins.sh": {
+      "bytes": 437,
+      "sha256": "74711ee6019187358f1eb304d8b7545da16425116b287a532d0f9559f7b6874c"
+    },
+    "pins_partial/BUILD.bazel": {
+      "bytes": 112,
+      "sha256": "985d155b465f84333212612710233509afeef57e2015b8ce041544dd8aea7e54"
+    },
+    "pins_partial/proofs/Lib.antt": {
+      "bytes": 447,
+      "sha256": "853bb141354977da82e6c1b325ccd18b59254d34be978f784aacbba911f6add6"
+    },
+    "pins_partial/src/lib.rt": {
+      "bytes": 200,
+      "sha256": "398c3ab78688c6be8b29349441ac4f228ac4af9c03f4f9e3d514ae3a087ce017"
+    },
+    "pins_total/BUILD.bazel": {
+      "bytes": 116,
+      "sha256": "683ce67881c6a96c1660da8b2d960659152ae154afba8be34d8b77b8fdf60aff"
+    },
+    "pins_total/proofs/Lib.antt": {
+      "bytes": 447,
+      "sha256": "853bb141354977da82e6c1b325ccd18b59254d34be978f784aacbba911f6add6"
+    },
+    "pins_total/src/lib.rt": {
+      "bytes": 196,
+      "sha256": "9ea2b5e0a4fa7409597770cd95893fc578708f29d48a8f78f67863d4ca73cf74"
+    },
+    "reference/Lib.antt": {
+      "bytes": 832,
+      "sha256": "51b01b7b0d0a0e38e6712b6450954fcafca4033636e54c99a386045d394f1e96"
+    },
+    "reference/factorial.pl": {
+      "bytes": 88,
+      "sha256": "935b98787ec5cc0d92d34f679954319960383aefc0f1c08b4b4e4d67270be9bd"
+    },
+    "run.sh": {
+      "bytes": 442,
+      "sha256": "928819fed9aa83db62476121f4f1aadd45163bbf53de2e3e9d21347799cd37ce"
+    }
+  }
+}

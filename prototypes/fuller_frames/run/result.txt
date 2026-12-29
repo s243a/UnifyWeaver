@@ -1,0 +1,52 @@
+FIRST: fuller over bare, log loss lower by +0.0027 (+0.0006 to +0.0060), 254 right of 8746 -> fuller frames help
+The searched word: 46 right and 157 wrong readings. 254 right directions of 8746 not read by it, 53 actions. The right ones are of 35 actions, 33 families and 72 names
+   bare frames read 1352 of these, 102 of them right
+   fuller frames read 1551 of these, 114 of them right
+   read by only one of the two: bare 71, 2 of them right, fuller 270, 14 of them right
+   right by closeness, bare: 0 to 1: 13 of 397, 1 to 2: 22 of 354, 2 to 3: 14 of 250, 3 to 4: 13 of 199, above 4: 40 of 152
+   right by closeness, fuller: 0 to 1: 17 of 591, 1 to 2: 23 of 468, 2 to 3: 23 of 305, 3 to 4: 18 of 130, above 4: 33 of 57
+   nothing           log loss 0.1315
+   bare              log loss 0.1195
+   model and bare    log loss 0.0858
+   fuller            log loss 0.1168
+   model and fuller  log loss 0.0852
+   drawn by name: fuller over bare, log loss lower by +0.0027 (+0.0010 to +0.0049), 254 right of 8746
+   drawn by family of actions: fuller over bare, log loss lower by +0.0027 (+0.0006 to +0.0060), 254 right of 8746
+also, where at least one of the two reads: fuller over bare, log loss lower by +0.0149 (+0.0026 to +0.0347), 116 right of 1622
+also, against no evidence at all: bare over nothing, log loss lower by +0.0120 (+0.0040 to +0.0217), 254 right of 8746
+also, against no evidence at all: fuller over nothing, log loss lower by +0.0147 (+0.0053 to +0.0262), 254 right of 8746
+also: model and fuller over model and bare, log loss lower by +0.0006 (-0.0001 to +0.0017), 254 right of 8746
+   unsure counted as right: fuller over bare, log loss lower by +0.0030 (+0.0007 to +0.0062), 302 right of 8794 -> fuller frames help
+   unsure counted as wrong: fuller over bare, log loss lower by +0.0027 (+0.0005 to +0.0059), 254 right of 8794 -> fuller frames help
+   reader A alone: fuller over bare, log loss lower by +0.0027 (+0.0006 to +0.0060), 240 right of 8737 -> fuller frames help
+   reader B alone: fuller over bare, log loss lower by +0.0027 (+0.0005 to +0.0060), 242 right of 8716 -> fuller frames help
+
+450 searches, 125 with a right sentence and the others not in the averages, 68 of them with a reversed one too; 35 actions, 75 names
+                 average precision      first is right   reversed in top 5
+model                        0.734               0.680               0.264
+gate                         0.730               0.688               0.240
+bare                         0.766               0.744               0.184
+fuller                       0.770               0.744               0.192
+earlier gate                 0.743               0.720               0.224
+earlier bare                 0.783               0.760               0.184
+SECOND: fuller over gate: +0.039 (+0.013 to +0.073), better on 43, worse on 22, same on 60 -> gain
+   drawn by name: fuller over gate: +0.039 (+0.009 to +0.072), better on 43, worse on 22, same on 60
+   drawn by family of actions: fuller over gate: +0.039 (+0.013 to +0.072), better on 43, worse on 22, same on 60
+THIRD: fuller over model: +0.036 (+0.002 to +0.079), better on 43, worse on 36, same on 46 -> gain
+   drawn by name: fuller over model: +0.036 (+0.002 to +0.072), better on 43, worse on 36, same on 46
+   drawn by family of actions: fuller over model: +0.036 (+0.002 to +0.079), better on 43, worse on 36, same on 46
+also: fuller over bare: +0.003 (-0.011 to +0.020), better on 16, worse on 9, same on 100
+also: bare over gate: +0.036 (+0.015 to +0.064), better on 35, worse on 19, same on 71
+also: gate over model: -0.003 (-0.026 to +0.020), better on 23, worse on 28, same on 74
+also, families with no earlier relative (85 pairs, 28 with a right sentence, 11 actions): fuller over gate: +0.022 (-0.026 to +0.096), better on 16, worse on 6, same on 20
+also, actions with no direct earlier relative (85 pairs, 28 with a right sentence, 11 actions): fuller over gate: +0.022 (-0.026 to +0.096), better on 16, worse on 6, same on 20
+also, with a reversed sentence in the list: fuller over gate: +0.021 (-0.007 to +0.054), better on 25, worse on 16, same on 27
+   unsure counted as right: fuller over gate: +0.038 (+0.014 to +0.064), better on 52, worse on 25, same on 79 -> gain
+   reader A alone: fuller over gate: +0.032 (+0.008 to +0.061), better on 40, worse on 21, same on 58 -> gain
+   reader B alone: fuller over gate: +0.045 (+0.015 to +0.081), better on 40, worse on 22, same on 58 -> gain
+
+The system of ../related_words unchanged, related words over the gate for the searched word:
+   new searches alone, 20 sentences each: +0.040 (+0.009 to +0.073), 125 searches
+   its first test, 30 sentences each: +0.026 (-0.005 to +0.053), 81 searches
+   its first test, the closest 20 of these: +0.031 (-0.000 to +0.062), 70 searches
+   both together, 20 sentences each, for description: +0.037 (+0.014 to +0.060), 195 searches

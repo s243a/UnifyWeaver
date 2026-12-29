@@ -854,10 +854,13 @@ impl Machine {
                 }
                 self.advance();
             }
-            Instr::PutVariable(r, ai) => {
+            Instr::PutVariable(r, dest) => {
                 let v = self.new_var()?;
                 self.set(*r, v)?;
-                self.set(*ai, v)?;
+                // Yn, Yn initialises one slot. Trail that write only once.
+                if dest != r {
+                    self.set(*dest, v)?;
+                }
             }
             Instr::PutValue(r, ai) => {
                 let v = self.reg(*r)?;

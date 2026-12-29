@@ -585,8 +585,35 @@ function neck_cut(state) {
 // pushed a save) and jump to CP. Used by Proceed and by Execute of a
 // builtin (the compiler emits Deallocate+Execute for a last-goal builtin
 // with no user label; that must return, not halt the machine).
+function current_lowered_alt(state) {
+  const stack = state.lowered_alt_stack;
+  if (!stack || stack.length === 0) return null;
+  return stack[stack.length - 1];
+}
+
+// Owning T5/T6 alt return. A retry snapshot can restore cp = META_CP
+// from an outer call/1; that continuation belongs to the caller, not
+// to this alt run. Nested call/1 inside the alt uses a fresh drive_id
+// and must still reach continue_metacall.
+function lowered_alt_owns_return(state) {
+  const alt = current_lowered_alt(state);
+  if (!alt) return false;
+  if (state.cp === META_CP) {
+    const drive = state.meta ? state.meta.drive_id : undefined;
+    return drive === alt.outerDrive;
+  }
+  return state.cp === 0 || state.cp === alt.savedCp;
+}
+
 function proceed_to_cp(state) {
   pop_call_frame(state);
+  // Halt the owning alt before the outer META_CP handler. Otherwise a
+  // retry that restored cp = -2 lets the inner run consume the meta
+  // continuation and invoke_lowered_execute proceeds a second time.
+  if (lowered_alt_owns_return(state)) {
+    state.halt = true;
+    return;
+  }
   if (state.cp === META_CP) {
     if (continue_metacall(state.program, state) !== true) {
       state.meta_failed = true;
@@ -726,6 +753,11 @@ function lowered_fn_at_pc(program, pc) {
 }
 
 function run_lowered_body(program, state, fn) {
+  // A lowered callee replaces the interpreter entry, including the
+  // SwitchOnConstant that would normally consume indexed_entry. Leaving
+  // the caller's flag set made RetryMeElse/TrustMe in a T5 alt treat the
+  // indexed jump as the callee's own (findall inside faf_ok/1).
+  state.indexed_entry = false;
   const savedPc = state.pc;
   const mode = state.mode;
   const build_stack = state.build_stack.slice();
@@ -1154,6 +1186,66 @@ function copy_term_fresh(state, term, varMap, seen, mkVar) {
   return term;
 }
 
+// Witnessed bagof/setof: grouping and the template-witness link need
+// the witness names. Goal-local unbound variables must still be fresh
+// per answer: Runtime.copy_term keeps names, and backtracking reuses
+// those names, so two solutions used to alias. Keep an unbound name
+// only when it occurs in this row's witness tuple.
+function collect_copied_unbound_names(term, names, seen) {
+  if (typeof term !== "object" || term === null) return;
+  if (term.tag === "unbound") {
+    names[term.name] = true;
+    return;
+  }
+  if (term.tag !== "struct") return;
+  seen = seen || new Set();
+  if (seen.has(term)) return;
+  seen.add(term);
+  const args = term.args || [];
+  for (let i = 0; i < args.length; i++) {
+    collect_copied_unbound_names(args[i], names, seen);
+  }
+}
+
+function witness_keep_names(witnesses) {
+  const names = Object.create(null);
+  for (let i = 0; i < (witnesses || []).length; i++) {
+    collect_copied_unbound_names(witnesses[i], names, new Set());
+  }
+  return names;
+}
+
+function copy_term_fresh_except(state, term, keepNames, varMap, seen) {
+  term = Runtime.deref(state, term);
+  if (typeof term !== "object" || term === null) return term;
+  varMap = varMap || Object.create(null);
+  seen = seen || new Map();
+  if (term.tag === "unbound") {
+    if (keepNames && Object.prototype.hasOwnProperty.call(keepNames, term.name)) {
+      return V.Unbound(term.name);
+    }
+    if (Object.prototype.hasOwnProperty.call(varMap, term.name)) return varMap[term.name];
+    const fresh = new_answer_var();
+    varMap[term.name] = fresh;
+    return fresh;
+  }
+  if (seen.has(term)) return seen.get(term);
+  if (term.tag === "struct") {
+    const out = V.Struct(term.fid, []);
+    seen.set(term, out);
+    const args = term.args || [];
+    for (let i = 0; i < args.length; i++) {
+      out.args[i] = copy_term_fresh_except(state, args[i], keepNames, varMap, seen);
+    }
+    return out;
+  }
+  if (term.tag === "atom") return V.Atom(term.id);
+  if (term.tag === "int") return V.Int(term.val);
+  if (term.tag === "float") return V.Float(term.val);
+  if (term.tag === "string") return V.String(term.val);
+  return term;
+}
+
 function builtin_copy_term(_program, state) {
   const term = Runtime.get_reg(state, 1);
   if (term === undefined || term === null) return false;
@@ -1398,7 +1490,7 @@ function is_float_term(t) {
 
 // null: max and min of nothing, so the aggregate fails. The number of max and
 // min is the term itself; of an equal integer and float it is the float.
-aggregate_result = function (kind, items, intern_table) {
+aggregate_result = function (kind, items, intern_table, keepNames) {
   kind = kind || "collect";
   if (kind === "count") return V.Int(items.length);
   if (kind === "sum") {
@@ -1436,7 +1528,7 @@ aggregate_result = function (kind, items, intern_table) {
   }
   if (kind === "setof") {
     return Runtime.list_from_terms(
-      sort_unique_bagof_terms(intern_table, empty_cmp_state(), items),
+      sort_unique_bagof_terms(intern_table, empty_cmp_state(), items, keepNames),
       intern_table);
   }
   return Runtime.list_from_terms(items, intern_table);
@@ -1500,11 +1592,40 @@ function compare_terms(intern, state, a, b) {
   return 0;
 }
 
+function answer_var_index(name) {
+  if (typeof name !== "string" || name.length < 3) return null;
+  if (name.charCodeAt(0) !== 70 || name.charCodeAt(1) !== 65) return null;
+  let n = 0;
+  for (let i = 2; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    if (c < 48 || c > 57) return null;
+    n = n * 10 + (c - 48);
+  }
+  return n;
+}
+
 // bagof/3 and setof/3 only. SWI 9.0.4 standard order treats an integer
 // and a float of the same value as distinct: the float is smaller
 // (compare(2, 2.0) = >). compare_terms stays unchanged for sort/3,
 // compare/3, and aggregate_all(set).
 function compare_bagof_terms(intern, state, a, b) {
+  return compare_bagof_terms_(intern, state, a, b, null);
+}
+
+// Witnessed setof template ordering is role-based for that group: a
+// variable whose name was kept from the group's witness tuple sorts
+// before a variable freshly created for the group's templates. The
+// name prefix is not the test. Two kept names, and two fresh names,
+// keep the existing order. Witness-free setof passes no keep set.
+function compare_setof_terms(intern, state, a, b, keepNames) {
+  return compare_bagof_terms_(intern, state, a, b, keepNames || null);
+}
+
+function kept_witness_name(keepNames, name) {
+  return !!(keepNames && Object.prototype.hasOwnProperty.call(keepNames, name));
+}
+
+function compare_bagof_terms_(intern, state, a, b, keepNames) {
   a = Runtime.deref(state, a);
   b = Runtime.deref(state, b);
   const ca = term_class_rank(a);
@@ -1512,6 +1633,23 @@ function compare_bagof_terms(intern, state, a, b) {
   if (ca !== cb) return ca < cb ? -1 : 1;
   if (ca === 0) {
     if (a.name === b.name) return 0;
+    if (keepNames) {
+      const aKept = kept_witness_name(keepNames, a.name);
+      const bKept = kept_witness_name(keepNames, b.name);
+      if (aKept !== bKept) return aKept ? -1 : 1;
+    }
+    // Fresh answer variables are named FA<n>, and n increases with each
+    // copy. Lexical order puts FA10 before FA9. SWI 9.0.4 setof orders
+    // these non-ground rows by variable order, and a later copy compares
+    // smaller, so FA ids compare numerically with the later id first.
+    // Witnessed bagof/setof keep named copies; this comparison does not
+    // rename them. Two named copies stay lexical.
+    const ia = answer_var_index(a.name);
+    const ib = answer_var_index(b.name);
+    if (ia !== null && ib !== null) {
+      if (ia === ib) return 0;
+      return ia > ib ? -1 : 1;
+    }
     return a.name < b.name ? -1 : 1;
   }
   if (ca === 1) {
@@ -1538,7 +1676,7 @@ function compare_bagof_terms(intern, state, a, b) {
     const fb = Runtime.functor_name(intern, b.fid);
     if (fa !== fb) return fa < fb ? -1 : 1;
     for (let i = 0; i < aa; i++) {
-      const c = compare_bagof_terms(intern, state, a.args[i], b.args[i]);
+      const c = compare_bagof_terms_(intern, state, a.args[i], b.args[i], keepNames);
       if (c !== 0) return c;
     }
     return 0;
@@ -1558,12 +1696,12 @@ function sort_unique_terms(intern, state, items) {
   return out;
 }
 
-function sort_unique_bagof_terms(intern, state, items) {
+function sort_unique_bagof_terms(intern, state, items, keepNames) {
   const copy = items.slice();
-  copy.sort(function (x, y) { return compare_bagof_terms(intern, state, x, y); });
+  copy.sort(function (x, y) { return compare_setof_terms(intern, state, x, y, keepNames); });
   const out = [];
   for (let i = 0; i < copy.length; i++) {
-    if (i === 0 || compare_bagof_terms(intern, state, copy[i], copy[i - 1]) !== 0) {
+    if (i === 0 || compare_setof_terms(intern, state, copy[i], copy[i - 1], keepNames) !== 0) {
       out.push(copy[i]);
     }
   }
@@ -1638,7 +1776,8 @@ function group_by_witness(intern, state, entries, kind, reverseWitnesses) {
   });
   if (kind === "setof") {
     for (let g = 0; g < groups.length; g++) {
-      groups[g].templates = sort_unique_bagof_terms(intern, state, groups[g].templates);
+      groups[g].templates = sort_unique_bagof_terms(
+        intern, state, groups[g].templates, witness_keep_names(groups[g].witnesses));
     }
   } else if (kind === "set") {
     for (let g = 0; g < groups.length; g++) {
@@ -1652,7 +1791,8 @@ function apply_witness_group(program, state, cp, group) {
   if (!group) return false;
   const intern = (program && program.intern_table) || cp.table;
   const kind = cp.agg_kind || "bagof";
-  const bag = aggregate_result(kind, group.templates, intern);
+  const bag = aggregate_result(
+    kind, group.templates, intern, witness_keep_names(group.witnesses));
   if (bind_or_compare(state, cp.bag_reg, bag, program) !== true) return false;
   const cells = cp.witness_cells;
   const regs = cp.witness_regs || [];
@@ -4032,7 +4172,21 @@ function snapshot_row(state, template, witnessCells) {
   for (let i = 0; i < (witnessCells || []).length; i++) {
     wvals.push(Runtime.copy_term(state, witnessCells[i]));
   }
-  return { template: Runtime.copy_term(state, template), witnesses: wvals };
+  // With no witnesses (findall/aggregate_all, and bagof/setof whose
+  // free variables are all existential or already in the template,
+  // including when those predicates are reached through call/1), each
+  // answer is a copy with fresh variables, as compiled EndAggregate
+  // already does. Witnessed bagof/setof keep witness names so grouping
+  // and the template-witness link still hold, and freshen every other
+  // unbound in the template. Witnesses themselves stay named copies.
+  let templateCopy;
+  if (!witnessCells || witnessCells.length === 0) {
+    templateCopy = copy_term_fresh(state, template, Object.create(null), new Map(), new_answer_var);
+  } else {
+    templateCopy = copy_term_fresh_except(
+      state, template, witness_keep_names(wvals), Object.create(null), new Map());
+  }
+  return { template: templateCopy, witnesses: wvals };
 }
 
 collect_goal_rows = function (program, parent, goal, template, witnessCells) {
@@ -5324,12 +5478,14 @@ Runtime.step = function (program, state, inst) {
     // With no witnesses (findall/aggregate_all), each answer is a copy
     // with fresh variables, as in findall/3: Runtime.copy_term keeps
     // unbound names, so separate answers used to share variables.
-    // bagof/setof keep the named copy: their witness grouping and the
-    // template-witness link rely on those names.
+    // Witnessed bagof/setof keep witness names and freshen every other
+    // unbound in the template.
     const template = wregs.length === 0
       ? copy_term_fresh(state, Runtime.get_reg(state, inst.template),
                         Object.create(null), new Map(), new_answer_var)
-      : Runtime.copy_term(state, Runtime.get_reg(state, inst.template));
+      : copy_term_fresh_except(
+          state, Runtime.get_reg(state, inst.template),
+          witness_keep_names(wvals), Object.create(null), new Map());
     agg.collected.push({ template: template, witnesses: wvals });
     return false;
   }
@@ -5369,6 +5525,69 @@ Runtime.run = function (program, state) {
     if (r === "fail") return false;
   }
   return true;
+};
+
+// T5/T6 unbound-A1 fallback after clause 1 fails: the remaining clauses
+// run on the interpreter. invoke_lowered_call sets state.cp to the Call
+// return PC, so an unbounded Runtime.run lets the alt clause's Proceed
+// resume the caller inside this nested run. A failing alt then backtracks
+// into the caller's choice points (findall/3's aggregate CP included).
+// Halt at the alt Proceed, refuse to pop caller choice points, patch
+// leftover retry snapshots that captured cp=0, and restore the call
+// frame the alt Proceed popped so the Caller's matching pop stays
+// balanced (a cut after `p(N, x)` otherwise lost N).
+//
+// The emitter has already pushed the owner CP and backtracked into the
+// alt label, leaving that CP on the stack. The isolation floor is the
+// caller depth below the owner, not cps.length: RetryMeElse reuses the
+// owner CP, so a floor that includes it makes clause-2 failure return
+// false before TrustMe can try clause 3. An outer barrier is retained.
+Runtime.run_lowered_alt = function (program, state) {
+  const savedCp = state.cp;
+  const prevBarrier = state.cp_barrier;
+  const ownerDepth = state.cps.length;
+  const callerFloor = ownerDepth > 0 ? ownerDepth - 1 : 0;
+  let floor = callerFloor;
+  if (typeof prevBarrier === "number" && prevBarrier > floor) {
+    floor = prevBarrier;
+  }
+  const savedYSave = (state.y_save || []).slice();
+  const savedCutStack = (state.cut_stack || []).slice();
+  const savedCutBarrier = state.cut_barrier;
+  const frame = {
+    savedCp: savedCp,
+    outerDrive: state.meta ? state.meta.drive_id : undefined
+  };
+  if (!state.lowered_alt_stack) state.lowered_alt_stack = [];
+  state.lowered_alt_stack.push(frame);
+  state.cp = 0;
+  state.cp_barrier = floor;
+  state.indexed_entry = false;
+  state.halt = false;
+  state.program = program;
+  let ok = false;
+  try {
+    ok = Runtime.run(program, state) === true;
+  } finally {
+    state.halt = false;
+    state.lowered_alt_stack.pop();
+    if (state.lowered_alt_stack.length === 0) delete state.lowered_alt_stack;
+    // Patch the owner CP and any choice points the owner saved. The
+    // owner snapshot was taken before this run forced cp=0, but a
+    // nested snapshot during the alt can still capture cp=0.
+    for (let i = callerFloor; i < state.cps.length; i++) {
+      const cp = state.cps[i];
+      if (cp && cp.cp === 0) cp.cp = savedCp;
+    }
+    state.y_save = savedYSave;
+    state.cut_stack = savedCutStack;
+    if (savedCutBarrier === undefined) delete state.cut_barrier;
+    else state.cut_barrier = savedCutBarrier;
+    if (prevBarrier === undefined) delete state.cp_barrier;
+    else state.cp_barrier = prevBarrier;
+    state.cp = savedCp;
+  }
+  return ok;
 };
 
 // Call of an interpreted predicate from a lowered body: same cps stack,

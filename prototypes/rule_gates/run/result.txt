@@ -1,0 +1,24 @@
+240 searches, 78 with a right sentence, 34 of them with a reversed one too; 34 actions, 54 names
+             average precision      first is right   reversed in top 5
+model                    0.703               0.641               0.192
+starts                   0.707               0.654               0.192
+gate                     0.707               0.654               0.205
+PRIMARY: gate over model: +0.004 (-0.028 to +0.034), better on 17, worse on 12, same on 49 -> inconclusive
+   drawn by name: gate over model: +0.004 (-0.032 to +0.040), better on 17, worse on 12, same on 49
+also: starts over model: +0.004 (-0.030 to +0.036), better on 16, worse on 10, same on 52
+also: gate over starts: +0.000 (-0.009 to +0.009), better on 6, worse on 4, same on 68
+also, with a reversed sentence in the list: gate over model: +0.018 (-0.037 to +0.094), better on 10, worse on 7, same on 17
+   unsure counted as right: gate over model: +0.004 (-0.019 to +0.030), better on 18, worse on 15, same on 54 -> inconclusive
+   reader A alone: gate over model: -0.006 (-0.035 to +0.020), better on 16, worse on 11, same on 46 -> no useful gain
+   reader B alone: gate over model: +0.009 (-0.027 to +0.044), better on 17, worse on 10, same on 47 -> inconclusive
+
+147 directions read: 49 right, 98 wrong, 0 unsure and left out, 33 actions. 175 right ones not read, which is no error
+   one rate for all        log loss 0.643, foresees 61% wrong
+   gate                    log loss 0.428, foresees 65% wrong
+   model                   log loss 0.367, foresees 63% wrong
+   model and gate          log loss 0.286, foresees 64% wrong
+   model, cosine           log loss 0.376, foresees 60% wrong
+   model, cosine and gate  log loss 0.288, foresees 62% wrong
+SECOND: model and gate over model, log loss lower by +0.081 (+0.019 to +0.134) -> the gate helps
+also: model, cosine and gate over model, cosine, log loss lower by +0.087 (+0.023 to +0.142)
+also: gate over one rate for all, log loss lower by +0.215 (+0.100 to +0.310)
