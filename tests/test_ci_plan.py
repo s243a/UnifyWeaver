@@ -125,16 +125,20 @@ class Rules(unittest.TestCase):
         self.assertEqual(set(ci_plan.plan(None)["selected"]), EVERYTHING)
         self.assertEqual(set(ci_plan.plan([])["selected"]), EVERYTHING)
 
-    def test_nothing_else_names_a_standalone_experiment(self):
-        ours = [f":!prototypes/{n}" for n in ci_plan.STANDALONE]
-        for name in ci_plan.STANDALONE:
-            with self.subTest(name):
-                self.assertTrue((ROOT / "prototypes" / name).is_dir())
-                found = subprocess.run(
-                    ["git", "grep", "-lw", name, "--", ".", ":!*.md",
-                     ":!scripts/ci/ci_plan.py", ":!tests/test_ci_plan.py", *ours],
-                    cwd=ROOT, capture_output=True, text=True)
-                self.assertEqual(found.stdout, "")
+    def test_standalone_experiment(self):
+        path = "prototypes/noun_rules/run.py"
+        for named, expected in ((False, ALWAYS), (True, EVERYTHING)):
+            with self.subTest(named=named), \
+                    mock.patch.object(ci_plan, "named_elsewhere", return_value=named):
+                self.assertEqual(selected(path), expected)
+
+    def test_named_elsewhere(self):
+        for code, expected in ((0, True), (1, False), (128, True)):  # 128: git failed
+            with self.subTest(code), mock.patch.object(
+                    ci_plan.subprocess, "run", return_value=mock.Mock(returncode=code)):
+                self.assertEqual(ci_plan.named_elsewhere.__wrapped__("noun_rules"), expected)
+        self.assertTrue(ci_plan.named_elsewhere("unifyweaver"))
+        self.assertFalse(ci_plan.named_elsewhere("no_such_" + "experiment"))
 
 
 class Workflow(unittest.TestCase):

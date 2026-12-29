@@ -20,6 +20,7 @@ not what never can be. The trial is there to test them.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -54,7 +55,8 @@ CIRCUIT = frozenset({"circuit_native", "circuit_backends", "circuit_torch"})
 # What reads the code that only WAM targets share, or the conformance harness.
 WAM = frozenset({"kernels", "r", "c_fact_table"} | {f"leg_{t}" for t in LEGS})
 
-# Experiments that nothing in CI names (test_ci_plan.py checks that).
+# Experiments that no CI job runs. Once a file outside them names one, a change
+# to that one selects everything (see named_elsewhere).
 STANDALONE = [
     "bounded_grammar_probe", "embedding_student_sweep", "fuller_frames",
     "gating_topk_coverage", "noun_rules", "other_party", "other_wordings",
@@ -156,10 +158,23 @@ def checks_for(path, status="M", mode="100644"):
         return EVERYTHING, "symlink or submodule"
     if status == "A" and BUILD_FILE.match(path):
         return EVERYTHING, "new build or loader file"
+    experiment = re.match(rf"prototypes/({'|'.join(STANDALONE)})/", path)
+    if experiment and named_elsewhere(experiment[1]):
+        return EVERYTHING, "another file names this experiment"
     hits = [checks for pattern, checks in RULES if pattern.match(path)]
     if not hits:
         return EVERYTHING, "no rule claims it"
     return ALWAYS.union(*hits), "claimed"
+
+
+@functools.cache
+def named_elsewhere(name):
+    """Does a file outside the standalone experiments name this one?"""
+    found = subprocess.run(
+        ["git", "grep", "-qw", name, "--", ".", ":!*.md", ":!scripts/ci/ci_plan.py",
+         ":!tests/test_ci_plan.py", *(f":!prototypes/{n}" for n in STANDALONE)],
+        cwd=ROOT, capture_output=True)
+    return found.returncode != 1  # 1 is "no match"; an error counts as a yes
 
 
 def git(*args):
