@@ -1,0 +1,26 @@
+B_69: pairs f069 to f091, 460 sentences, "none" filled in for 407, 53 written by the reader
+B_138: pairs f138 to f160, 460 sentences, "none" filled in for 436, 24 written by the reader
+
+As scored: 4500 sentences, 125 searches with a right sentence, 35 actions
+   FIRST: fuller over bare, log loss lower by +0.0027 (+0.0006 to +0.0060), 254 right of 8746 -> fuller frames help
+      where at least one reads: fuller over bare, log loss lower by +0.0149 (+0.0026 to +0.0347), 116 right of 1622
+   SECOND: fuller over gate: +0.039 (+0.013 to +0.073), better on 43, worse on 22, same on 60 -> gain
+   THIRD: fuller over model: +0.036 (+0.002 to +0.079), better on 43, worse on 36, same on 46 -> gain
+   also: fuller over bare: +0.003 (-0.011 to +0.020), better on 16, worse on 9, same on 100 -> no useful gain
+   the earlier system: earlier bare over earlier gate: +0.040 (+0.009 to +0.073), better on 35, worse on 18, same on 72 -> gain
+
+Without the 46 pairs of these packets: 3580 sentences, 95 searches with a right sentence, 28 actions
+   FIRST: fuller over bare, log loss lower by +0.0021 (+0.0004 to +0.0041), 177 right of 6948 -> fuller frames help
+      where at least one reads: fuller over bare, log loss lower by +0.0113 (+0.0016 to +0.0246), 78 right of 1264
+   SECOND: fuller over gate: +0.042 (+0.009 to +0.081), better on 32, worse on 18, same on 45 -> gain
+   THIRD: fuller over model: +0.056 (+0.017 to +0.102), better on 34, worse on 29, same on 32 -> gain
+   also: fuller over bare: +0.004 (-0.014 to +0.026), better on 14, worse on 6, same on 75 -> inconclusive
+   the earlier system: earlier bare over earlier gate: +0.044 (+0.009 to +0.085), better on 27, worse on 14, same on 54 -> gain
+
+With all pairs, reader A alone deciding on these 46: 4500 sentences, 122 searches with a right sentence, 34 actions
+   FIRST: fuller over bare, log loss lower by +0.0027 (+0.0005 to +0.0059), 249 right of 8747 -> fuller frames help
+      where at least one reads: fuller over bare, log loss lower by +0.0146 (+0.0023 to +0.0344), 113 right of 1621
+   SECOND: fuller over gate: +0.040 (+0.013 to +0.073), better on 42, worse on 22, same on 58 -> gain
+   THIRD: fuller over model: +0.037 (+0.002 to +0.079), better on 42, worse on 35, same on 45 -> gain
+   also: fuller over bare: +0.003 (-0.011 to +0.020), better on 16, worse on 9, same on 97 -> no useful gain
+   the earlier system: earlier bare over earlier gate: +0.042 (+0.011 to +0.074), better on 35, worse on 17, same on 70 -> gain
