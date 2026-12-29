@@ -1,0 +1,2 @@
+inputs/*.pl text eol=lf
+accepted_inputs.sha256 text eol=lf
