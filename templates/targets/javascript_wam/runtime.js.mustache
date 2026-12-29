@@ -1620,14 +1620,21 @@ function compare_bagof_terms(intern, state, a, b) {
     // copy. Lexical order puts FA10 before FA9. SWI 9.0.4 setof orders
     // these non-ground rows by variable order, and a later copy compares
     // smaller, so FA ids compare numerically with the later id first.
-    // Other unbound names stay lexical. Witnessed bagof/setof keep those
-    // named copies; this comparison does not rename them.
+    // Witnessed bagof/setof keep named copies; this comparison does not
+    // rename them. Two named copies stay lexical.
     const ia = answer_var_index(a.name);
     const ib = answer_var_index(b.name);
     if (ia !== null && ib !== null) {
       if (ia === ib) return 0;
       return ia > ib ? -1 : 1;
     }
+    // Mixed FA/named names: a kept witness name sorts before a fresh
+    // FA answer variable. Lexical order puts "FA…" before "V…", which
+    // reverses SWI 9.0.4 setof when the first differing argument is a
+    // shared witness in one row and a fresh local in the other.
+    // Both-FA stays reverse numeric; two named copies stay lexical.
+    if (ia !== null) return 1;
+    if (ib !== null) return -1;
     return a.name < b.name ? -1 : 1;
   }
   if (ca === 1) {
