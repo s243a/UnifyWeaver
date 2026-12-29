@@ -413,9 +413,11 @@ wam_javascript_lowerable(PI, WamCode, Reason) :-
     % call itself can leave an agg_next_group choice point for the next
     % witness group. A lowered caller, including one whose once/1 or
     % forall/2 retries that call, would keep only the first group, so
-    % that call taints the caller. Lowered JS bodies are first-solution
-    % by design; this is the same rule already used for member/2 and
-    % for a callee that can succeed more than once.
+    % that call taints the caller. Arity-0 callees that reach bagof/3
+    % or setof/3 taint the same way. Unrelated arity-0 nondeterminism
+    % keeps the previous lowering decision. Lowered JS bodies are
+    % first-solution by design; this is the same rule already used for
+    % member/2 and for a callee that can succeed more than once.
     \+ js_pi_needs_naked_member_cps(PI),
     catch(build_emission_plan(WamCode, plan(Reason, _, Payload)), _, fail),
     % multi_clause_1 inlines clause 1 then Runtime.run from pc+1, which is
@@ -1306,7 +1308,9 @@ wam_javascript_explain_lower(_, _, fallback('not classified')).
 %  group, so it taints the caller. once/1 and forall/2 retry that
 %  call, and a lowered once/forall body does not resume the next
 %  group, so bagof/setof inside those wrappers taints the caller too.
-%  Lowering would keep only the first witness.
+%  The same taint follows an arity-0 callee that reaches bagof/setof.
+%  An arity-0 callee with unrelated nondeterminism is left on the
+%  previous decision. Lowering would keep only the first witness.
 %
 %  A lowered JS body is straight-line: when a goal fails there is no
 %  machinery to retry an earlier goal's choice point, and any choice
@@ -1466,6 +1470,13 @@ js_body_naked_member(G, V) :-
     A > 0,
     \+ js_body_skip_functor(F),
     js_functor_needs_naked_member(F, A, V).
+% Arity-0 callees were previously skipped. Follow one only when it
+% reaches witnessed bagof/setof. Do not start tainting arity-0
+% callees for member/2, call/1, or a multi-clause callee.
+js_body_naked_member(G, V) :-
+    functor(G, F, 0),
+    \+ js_body_skip_functor(F),
+    js_functor_has_witness_group(F, 0, V).
 
 js_body_has_witness_group(Goal, _) :-
     var(Goal), !, fail.
@@ -1491,6 +1502,12 @@ js_body_has_witness_group(forall(A, B), V) :-
     (   js_body_has_witness_group(A, V)
     ;   js_body_has_witness_group(B, V)
     ).
+% once/forall walk this visitor, not the naked call/1 taint. A
+% bagof/setof reached only through call/1 still has to yield the
+% next witness group.
+js_body_has_witness_group(call(G), V) :-
+    !,
+    js_body_has_witness_group(G, V).
 js_body_has_witness_group((A, B), V) :-
     !,
     (   js_body_has_witness_group(A, V)
@@ -1511,12 +1528,14 @@ js_body_has_witness_group(\+ A, V) :-
     js_body_has_witness_group(A, V).
 js_body_has_witness_group(G, V) :-
     functor(G, F, A),
-    A > 0,
     \+ js_body_skip_functor(F),
-    \+ memberchk(F/A, V),
+    js_functor_has_witness_group(F, A, V).
+
+js_functor_has_witness_group(F, A, Visited) :-
+    \+ memberchk(F/A, Visited),
     functor(Head, F, A),
     catch(clause(user:Head, Body), _, fail),
-    js_body_has_witness_group(Body, [F/A|V]).
+    js_body_has_witness_group(Body, [F/A|Visited]).
 
 %% js_nondet_builtin(+Name, +Arity)
 %  Library builtins that can leave a choice point on state.cps. A lowered
