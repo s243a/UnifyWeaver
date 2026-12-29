@@ -53,6 +53,44 @@
 :- dynamic user:cx_wrong_id/0.
 :- dynamic user:cx_redo_first/0.
 :- dynamic user:cx_redo_all/0.
+:- dynamic user:cx_help_throw/0.
+:- dynamic user:cx_throw_via/0.
+:- dynamic user:cx_rec_low/1.
+:- dynamic user:cx_choice/1.
+:- dynamic user:cx_later/1.
+:- dynamic user:cx_two/1.
+:- dynamic user:cx_w/2.
+:- dynamic user:cx_later_w/2.
+:- dynamic user:cx_pred_throw/1.
+:- dynamic user:cx_cmp_throw/3.
+:- dynamic user:cx_ite/0.
+:- dynamic user:cx_once/0.
+:- dynamic user:cx_call_ite/0.
+:- dynamic user:cx_call_once/0.
+:- dynamic user:cx_recfail_pick/1.
+:- dynamic user:cx_call_disj/0.
+:- dynamic user:cx_call_ite_goal/0.
+:- dynamic user:cx_naf_throw/0.
+:- dynamic user:cx_ignore_throw/0.
+:- dynamic user:cx_include_throw/0.
+:- dynamic user:cx_exclude_throw/0.
+:- dynamic user:cx_maplist_throw/0.
+:- dynamic user:cx_predsort_throw/0.
+:- dynamic user:cx_ite_throw/0.
+:- dynamic user:cx_once_throw/0.
+:- dynamic user:cx_findall_throw/0.
+:- dynamic user:cx_findall_later/0.
+:- dynamic user:cx_bagof_throw/0.
+:- dynamic user:cx_bagof_later/0.
+:- dynamic user:cx_later_clause/0.
+:- dynamic user:cx_partial/0.
+:- dynamic user:cx_meta_cont/0.
+:- dynamic user:cx_meta_alt/0.
+:- dynamic user:cx_meta_after/0.
+:- dynamic user:cx_meta_cut/0.
+:- dynamic user:cx_alts_ok/0.
+:- dynamic user:cx_alts_throw/0.
+:- dynamic user:cx_run/0.
 
 user:cx_help(ok).
 user:cx_throw_atom :- throw(ball).
@@ -95,16 +133,29 @@ user:cx_mismatch :- catch(catch(throw(outer), inner, fail), outer, true).
 user:cx_rethrow :- catch(catch(throw(a), a, throw(b)), b, true).
 user:cx_rethrow_inner :-
     catch(( catch(throw(a), C, throw(b)), C == a ), b, var(C)).
-user:cx_recfail :- \+ catch(throw(a), a, fail).
+% First clause recovers by failing, so the second clause must run.
+% A recovery that merely fails would also pass if catch/3 did nothing.
+user:cx_recfail_pick(C) :- catch(throw(a), a, fail), C = first.
+user:cx_recfail_pick(second).
+user:cx_recfail :-
+    user:cx_recfail_pick(C),
+    C == second.
+% Catcher binding is checked after the failing catch returns, not inside
+% \+, which would undo that binding even if catch/3 left it.
 user:cx_recfail_bind :-
-    \+ catch(throw(a), C, ( C = a, fail )),
+    ( catch(throw(a), C, fail) -> true ; true ),
     var(C).
+user:cx_choice(1).
+user:cx_choice(2).
 user:cx_meta :-
-    call(user:cx_help(X)),
-    X == ok,
-    call(catch(throw(ball), ball, true)),
-    call(user:cx_help(Y)),
-    Y == ok.
+    catch(call((throw(from_call), throw(cont_ran))), E, true),
+    E == from_call,
+    catch(call((user:cx_choice(X), ( X =:= 1 -> throw(hit) ; true ))), Hit, true),
+    Hit == hit,
+    findall(Y, call(user:cx_choice(Y)), L),
+    L == [1, 2],
+    findall(Z, call((user:cx_choice(Z), !)), Cut),
+    Cut == [1].
 user:cx_goal_ok :- catch(Y = kept, _, fail), Y == kept.
 user:cx_after_fail(Y) :- catch((Y = made, fail), _, true).
 user:cx_goal_fail :-
@@ -130,6 +181,104 @@ user:cx_redo_all :-
     findall(X, catch(member(X, [1, 2]), _, true), L),
     L == [1, 2].
 
+user:cx_help_throw :- throw(from_help).
+user:cx_throw_via :- user:cx_help_throw.
+user:cx_rec_low(X) :- user:cx_help(X).
+user:cx_later(1).
+user:cx_later(_) :- throw(later).
+user:cx_two(_) :- throw(first).
+user:cx_two(second).
+user:cx_w(k, 1).
+user:cx_w(k, 2).
+user:cx_later_w(k, 1).
+user:cx_later_w(_, _) :- throw(later_bag).
+user:cx_pred_throw(_) :- throw(inc_ball).
+user:cx_cmp_throw(_, _, _) :- throw(sort_ball).
+user:cx_ite :- (throw(cond_ball) -> true ; throw(else_ran)).
+user:cx_once :- once(throw(cond_ball)).
+% catch/3 enters its goal by jumping to the predicate label, so the
+% goal body runs interpreted. The Call from this wrapper is what
+% reaches a lowered if-then-else or once/1 body.
+user:cx_call_ite :- user:cx_ite.
+user:cx_call_once :- user:cx_once.
+
+user:cx_call_disj :-
+    catch((call(throw(a)) ; catch(throw(b), b, true)), E, true),
+    E == a.
+user:cx_call_ite_goal :-
+    catch((call(throw(a)) -> true ; catch(throw(b), b, true)), E, true),
+    E == a.
+user:cx_naf_throw :-
+    catch((\+ throw(a), catch(throw(b), b, true)), E, true),
+    E == a.
+user:cx_ignore_throw :-
+    catch((ignore(throw(a)), catch(throw(b), b, true)), E, true),
+    E == a.
+user:cx_include_throw :-
+    catch(include(cx_pred_throw, [1], L), E, true),
+    E == inc_ball,
+    var(L).
+user:cx_exclude_throw :-
+    catch(exclude(cx_pred_throw, [1], L), E, true),
+    E == inc_ball,
+    var(L).
+user:cx_maplist_throw :-
+    catch(maplist(cx_pred_throw, [1]), E, true),
+    E == inc_ball.
+user:cx_predsort_throw :-
+    catch(predsort(cx_cmp_throw, [2, 1], L), E, true),
+    E == sort_ball,
+    var(L).
+user:cx_ite_throw :-
+    catch(user:cx_call_ite, E, true),
+    E == cond_ball.
+user:cx_once_throw :-
+    catch(user:cx_call_once, E, true),
+    E == cond_ball.
+user:cx_findall_throw :-
+    catch(findall(X, (member(X, [1, 2]), throw(fa)), _), E, true),
+    E == fa.
+user:cx_findall_later :-
+    catch(findall(X, user:cx_later(X), _), E, true),
+    E == later.
+user:cx_bagof_throw :-
+    catch(bagof(X, W^(user:cx_w(W, X), throw(bag)), _), E, true),
+    E == bag.
+user:cx_bagof_later :-
+    catch(bagof(X, W^(user:cx_later_w(W, X)), _), E, true),
+    E == later_bag.
+user:cx_later_clause :-
+    catch(user:cx_two(X), E, true),
+    E == first,
+    var(X).
+user:cx_partial :-
+    catch(catch(throw(e(1, 2)), e(A, 3), true), Outer, true),
+    Outer == e(1, 2),
+    var(A).
+user:cx_meta_cont :-
+    catch(call((throw(from_call), throw(cont_ran))), E, true),
+    E == from_call.
+user:cx_meta_alt :-
+    catch(call((user:cx_choice(X), ( X =:= 1 -> throw(hit) ; true ))), E, true),
+    E == hit.
+user:cx_meta_after :-
+    catch(call(throw(ball)), ball, true),
+    findall(X, call(user:cx_choice(X)), L),
+    L == [1, 2].
+user:cx_meta_cut :-
+    catch(call(throw(ball)), ball, true),
+    findall(X, call((user:cx_choice(X), !)), L),
+    L == [1].
+user:cx_alts_ok :-
+    findall(X, (user:cx_choice(X), catch(true, _, true)), L),
+    L == [1, 2].
+user:cx_alts_throw :-
+    findall(X, (user:cx_choice(X), catch(throw(ball), ball, true)), L),
+    L == [1, 2].
+user:cx_run :-
+    catch(user:cx_throw_via, from_help, user:cx_rec_low(X)),
+    X == ok.
+
 catch_preds([
     user:cx_help/1, user:cx_throw_atom/0, user:cx_throw_struct/1, user:cx_hda_thr/1,
     user:cx_atom/0, user:cx_struct/0, user:cx_nested/0, user:cx_list/0,
@@ -140,14 +289,46 @@ catch_preds([
     user:cx_goal_ok/0, user:cx_goal_fail/0, user:cx_naf/0,
     user:cx_wrap_low/0, user:cx_cross/0, user:cx_inh/0,
     user:cx_after_fail/1, user:cx_miss/0, user:cx_wrong_id/0,
-    user:cx_redo_first/0, user:cx_redo_all/0
+    user:cx_redo_first/0, user:cx_redo_all/0,
+    user:cx_help_throw/0, user:cx_throw_via/0, user:cx_rec_low/1,
+    user:cx_choice/1, user:cx_later/1, user:cx_two/1, user:cx_w/2,
+    user:cx_later_w/2, user:cx_pred_throw/1, user:cx_cmp_throw/3,
+    user:cx_ite/0, user:cx_once/0, user:cx_call_ite/0, user:cx_call_once/0,
+    user:cx_recfail_pick/1,
+    user:cx_call_disj/0, user:cx_call_ite_goal/0, user:cx_naf_throw/0,
+    user:cx_ignore_throw/0, user:cx_include_throw/0, user:cx_exclude_throw/0,
+    user:cx_maplist_throw/0, user:cx_predsort_throw/0,
+    user:cx_ite_throw/0, user:cx_once_throw/0,
+    user:cx_findall_throw/0, user:cx_findall_later/0,
+    user:cx_bagof_throw/0, user:cx_bagof_later/0,
+    user:cx_later_clause/0, user:cx_partial/0,
+    user:cx_meta_cont/0, user:cx_meta_alt/0, user:cx_meta_after/0,
+    user:cx_meta_cut/0, user:cx_alts_ok/0, user:cx_alts_throw/0,
+    user:cx_run/0
 ]).
 
 sel_callee_preds([
-    cx_throw_atom/0, cx_throw_struct/1, cx_hda_thr/1, cx_help/1
+    cx_throw_atom/0, cx_throw_struct/1, cx_hda_thr/1, cx_help/1,
+    cx_help_throw/0, cx_throw_via/0, cx_rec_low/1, cx_pred_throw/1,
+    cx_cmp_throw/3, cx_ite/0, cx_once/0
 ]).
+% Every catch wrapper is listed so selective-caller can lower the ones
+% the emitter accepts. Helpers stay off this list and therefore stay
+% interpreted in that direction.
 sel_caller_preds([
-    cx_atom/0, cx_struct/0, cx_wrap_low/0, cx_cross/0, cx_inh/0, cx_meta/0
+    cx_atom/0, cx_struct/0, cx_nested/0, cx_list/0, cx_bind/0, cx_roll/0,
+    cx_pre/0, cx_share/0, cx_distinct/0, cx_alias/0, cx_alias_bound/0,
+    cx_mismatch/0, cx_rethrow/0, cx_rethrow_inner/0, cx_recfail/0,
+    cx_recfail_bind/0, cx_meta/0, cx_goal_ok/0, cx_goal_fail/0, cx_naf/0,
+    cx_wrap_low/0, cx_cross/0, cx_inh/0, cx_wrong_id/0,
+    cx_call_disj/0, cx_call_ite_goal/0, cx_naf_throw/0, cx_ignore_throw/0,
+    cx_include_throw/0, cx_exclude_throw/0, cx_maplist_throw/0,
+    cx_predsort_throw/0, cx_ite_throw/0, cx_once_throw/0,
+    cx_call_ite/0, cx_call_once/0,
+    cx_findall_throw/0, cx_findall_later/0, cx_bagof_throw/0, cx_bagof_later/0,
+    cx_later_clause/0, cx_partial/0, cx_meta_cont/0, cx_meta_alt/0,
+    cx_meta_after/0, cx_meta_cut/0, cx_alts_ok/0, cx_alts_throw/0,
+    cx_run/0, cx_redo_first/0
 ]).
 
 emit_modes([
@@ -172,7 +353,13 @@ true_queries([
     cx_atom, cx_struct, cx_nested, cx_list, cx_bind, cx_roll, cx_pre,
     cx_share, cx_distinct, cx_alias, cx_alias_bound, cx_mismatch,
     cx_rethrow, cx_rethrow_inner, cx_recfail, cx_recfail_bind, cx_meta,
-    cx_goal_ok, cx_goal_fail, cx_naf, cx_wrap_low, cx_cross, cx_inh
+    cx_goal_ok, cx_goal_fail, cx_naf, cx_wrap_low, cx_cross, cx_inh,
+    cx_call_disj, cx_call_ite_goal, cx_naf_throw, cx_ignore_throw,
+    cx_include_throw, cx_exclude_throw, cx_maplist_throw, cx_predsort_throw,
+    cx_ite_throw, cx_once_throw, cx_findall_throw, cx_findall_later,
+    cx_bagof_throw, cx_bagof_later, cx_later_clause, cx_partial,
+    cx_meta_cont, cx_meta_alt, cx_meta_after, cx_meta_cut,
+    cx_alts_ok, cx_alts_throw, cx_run
 ]).
 
 false_queries([
@@ -274,11 +461,12 @@ must_cli_stdout_records(Stdout, Records, Result) :-
         assertion(cli_stdout_trailer(Msg))
     ).
 
-check_bool_mode(Mode, Pred) :-
+check_bool_mode(Mode, Pred, Expect) :-
     (   call(user:Pred)
     ->  Swi = true
     ;   Swi = false
     ),
+    assertion(Swi == Expect),
     mode_dir(Mode, Dir),
     format(atom(Key), '~w/0', [Pred]),
     atom_string(Key, KeyStr),
@@ -406,7 +594,8 @@ expect_profile(Prof, Pred, ExpectLowered) :-
 
 test(swi_expected_catch_throw) :-
     true_queries(TruePreds),
-    forall(member(Pred, TruePreds), assertion(once(user:Pred))),
+    forall(member(Pred, TruePreds),
+           ( assertion(once(user:Pred)) )),
     false_queries(FalsePreds),
     forall(member(Neg, FalsePreds), assertion(\+ user:Neg)),
     assertion(\+ user:cx_redo_first),
@@ -430,10 +619,12 @@ test(boolean_probes_match_swi, [setup(setup_catch_throw)]) :-
     emit_modes(Modes),
     true_queries(TruePreds),
     false_queries(FalsePreds),
-    append(TruePreds, FalsePreds, Preds),
     forall(member(Mode, Modes),
-           forall(member(Pred, Preds),
-                  check_bool_mode(Mode, Pred))).
+           ( forall(member(Pred, TruePreds),
+                    check_bool_mode(Mode, Pred, true)),
+             forall(member(Neg, FalsePreds),
+                    check_bool_mode(Mode, Neg, false))
+           )).
 
 test(catch_redo_stays_first_solution, [setup(setup_catch_throw)]) :-
     assertion(once(user:cx_redo_all)),
@@ -453,10 +644,10 @@ test(catch_redo_stays_first_solution, [setup(setup_catch_throw)]) :-
                     [Mode, FirstOut, AllOut])
            )).
 
-% catch/3 invokes its goal through the meta path, so a profile of the
-% catcher query records the catcher and not the thrower. Direct queries
-% of the thrower and the helper record those predicates. A missing
-% callee row on the catcher query is not evidence of interpretation.
+% Same run that throws and catches. catch/3 enters cx_throw_via/0 by
+% jumping to its label, so that body is interpreted and has no profile
+% row. The Call inside that body still reaches cx_help_throw/0, and the
+% recovery Call reaches cx_help/1. Those rows are the dispatch evidence.
 test(profile_dispatch_crossings, [setup(setup_catch_throw)]) :-
     emit_modes(Modes),
     forall(member(Mode, Modes), profile_mode(Mode)),
@@ -472,17 +663,29 @@ profile_mode(Mode) :-
     mode_dir(Mode, Dir),
     mode_lowers_thrower(Mode, ExpectThrow),
     mode_lowers_catcher(Mode, ExpectCatch),
-    profile_query(Dir, 'cx_cross/0', CrossProf),
-    expect_profile(CrossProf, 'cx_cross/0', ExpectCatch),
-    profile_query_args(Dir, ['cx_throw_struct/1', '_'], false, ThrowProf),
-    expect_profile(ThrowProf, 'cx_throw_struct/1', ExpectThrow),
-    profile_query_args(Dir, ['cx_help/1', 'ok'], true, HelpProf),
-    expect_profile(HelpProf, 'cx_help/1', ExpectThrow),
-    profile_calls(CrossProf, 'cx_cross/0', CrossCalls, CrossLowered),
-    profile_calls(ThrowProf, 'cx_throw_struct/1', ThrowCalls, ThrowLowered),
-    profile_calls(HelpProf, 'cx_help/1', HelpCalls, HelpLowered),
-    format('catch-throw profile mode ~w cross_calls=~w cross_lowered=~w throw_calls=~w throw_lowered=~w help_calls=~w help_lowered=~w~n',
-           [Mode, CrossCalls, CrossLowered, ThrowCalls, ThrowLowered, HelpCalls, HelpLowered]).
+    profile_query(Dir, 'cx_run/0', RunProf),
+    expect_profile(RunProf, 'cx_run/0', ExpectCatch),
+    expect_profile(RunProf, 'cx_help_throw/0', ExpectThrow),
+    expect_profile(RunProf, 'cx_help/1', ExpectThrow),
+    profile_calls(RunProf, 'cx_run/0', RunCalls, RunLowered),
+    profile_calls(RunProf, 'cx_help_throw/0', HelpThrowCalls, HelpThrowLowered),
+    profile_calls(RunProf, 'cx_help/1', HelpCalls, HelpLowered),
+    (   profile_row_optional(RunProf, 'cx_throw_via/0', ViaCalls, ViaLowered)
+    ->  format('catch-throw profile mode ~w run_calls=~w run_lowered=~w via_calls=~w via_lowered=~w help_throw_calls=~w help_throw_lowered=~w help_calls=~w help_lowered=~w~n',
+               [Mode, RunCalls, RunLowered, ViaCalls, ViaLowered, HelpThrowCalls, HelpThrowLowered, HelpCalls, HelpLowered])
+    ;   format('catch-throw profile mode ~w run_calls=~w run_lowered=~w via_row=absent help_throw_calls=~w help_throw_lowered=~w help_calls=~w help_lowered=~w~n',
+               [Mode, RunCalls, RunLowered, HelpThrowCalls, HelpThrowLowered, HelpCalls, HelpLowered])
+    ).
+
+profile_row_optional(Prof, Pred, Calls, Lowered) :-
+    atom_string(Pred, PredStr),
+    once((member(Row, Prof.predicates),
+          row_pred_string(Row.pred, PredStr))),
+    Calls = Row.calls,
+    (   Row.lowered == true
+    ->  Lowered = true
+    ;   Lowered = false
+    ).
 
 test(uncaught_mismatch_returns_false, [setup(setup_catch_throw)]) :-
     emit_modes(Modes),

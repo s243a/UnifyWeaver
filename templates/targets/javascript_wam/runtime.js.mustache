@@ -2439,20 +2439,28 @@ function builtin_predsort(program, state) {
     ? strip_trailing_arity(Runtime.string_of(program.intern_table, pred.id))
     : null;
   const copy = items.slice();
-  copy.sort(function (x, y) {
-    if (predName === "compare") {
-      return compare_terms(program.intern_table, state, x, y);
-    }
-    const fid = pred.tag === "atom" ? pred.id : (pred.tag === "struct" ? pred.fid : null);
-    if (fid === null) return 0;
-    const order = Runtime.new_var(state);
-    const goal = V.Struct(fid, [order, x, y]);
-    if (invoke_goal(program, state, goal, true) !== true) return 0;
-    const o = atomic_text(program, state, order);
-    if (o === "<") return -1;
-    if (o === ">") return 1;
-    return 0;
-  });
+  try {
+    copy.sort(function (x, y) {
+      if (predName === "compare") {
+        return compare_terms(program.intern_table, state, x, y);
+      }
+      const fid = pred.tag === "atom" ? pred.id : (pred.tag === "struct" ? pred.fid : null);
+      if (fid === null) return 0;
+      const order = Runtime.new_var(state);
+      const goal = V.Struct(fid, [order, x, y]);
+      if (invoke_goal(program, state, goal, true) !== true) {
+        if (ball_in_flight(state)) throw state.ball;
+        return 0;
+      }
+      const o = atomic_text(program, state, order);
+      if (o === "<") return -1;
+      if (o === ">") return 1;
+      return 0;
+    });
+  } catch (thrown) {
+    if (ball_in_flight(state) && thrown === state.ball) return false;
+    throw thrown;
+  }
   return bind_list(program, state, 3, copy);
 }
 
@@ -2621,6 +2629,7 @@ function builtin_include_exclude(program, state, keep) {
     const goal = pred1_goal(program, pred, items[i]);
     if (!goal) return false;
     const ok = goal_succeeds(program, state, goal) === true;
+    if (ball_in_flight(state)) return false;
     if (ok === keep) out.push(items[i]);
   }
   return bind_list(program, state, 3, out);
@@ -2665,6 +2674,7 @@ function builtin_maplist(program, state, nLists) {
       const goal = pred_extra_goal(program, pred, extra);
       if (!goal) return false;
       if (invoke_goal(program, state, goal, true) !== true) return false;
+      if (ball_in_flight(state)) return false;
     }
     return true;
   }
@@ -2678,6 +2688,7 @@ function builtin_maplist(program, state, nLists) {
     const goal = pred_extra_goal(program, pred, extra);
     if (!goal) return false;
     if (invoke_goal(program, state, goal, true) !== true) return false;
+    if (ball_in_flight(state)) return false;
     out.push(y);
   }
   return bind_list(program, state, 2 + unboundAt, out);
@@ -3449,8 +3460,8 @@ Runtime.builtin_call = function (program, state, inst) {
   if (name === "!") return neck_cut(state);
   if (name === "\\+" || name === "not") return builtin_naf(program, state);
   if (name === "call") return builtin_call1(program, state);
-  if (name === "throw") return builtin_throw(program, state);
-  if (name === "catch") return builtin_catch(program, state);
+  if (name === "throw" && pred_arity(inst) === 1) return builtin_throw(program, state);
+  if (name === "catch" && pred_arity(inst) === 3) return builtin_catch(program, state);
   if (name === "^") {
     return invoke_goal(program, state, Runtime.get_reg(state, 2), true) === true;
   }
@@ -3675,6 +3686,7 @@ function continue_metacall(program, state) {
     return true;
   }
   while (state.meta.cont.length > 0) {
+    if (ball_in_flight(state)) return false;
     const next = state.meta.cont.pop();
     if (next && next.meta_commit) {
       commit_meta_ite(state, next);
@@ -3716,6 +3728,7 @@ function meta_cp_present(state, cp) {
 }
 
 function retry_meta_alternative(program, state, cp) {
+  if (ball_in_flight(state)) return false;
   if (!meta_cp_present(state, cp)) return false;
   restore_cp_frame(state, cp);
   const idx = state.cps.lastIndexOf(cp);
@@ -3792,6 +3805,7 @@ function launch_meta_ite(program, state, cond, thenGoal, elseGoal, soft) {
     const markerIdx = state.meta.cont.lastIndexOf(marker);
     if (markerIdx >= 0) state.meta.cont.splice(markerIdx, 1);
     pop_condition_scope(state, marker);
+    if (ball_in_flight(state)) return false;
     if (elseCp && meta_cp_present(state, elseCp)) {
       return retry_meta_alternative(program, state, elseCp);
     }
@@ -3848,6 +3862,8 @@ function launch_meta_goal(program, state, goal) {
     const leftOk = launch_meta_goal(program, state, args[0]);
     if (leftOk === "run") return "run";
     if (leftOk === true) return true;
+    // A throw is not failure of the left arm. The right arm must not run.
+    if (ball_in_flight(state)) return false;
     // Immediate failure must restore the snapshot. Popping the choice
     // point and running the right arm left the failed arm's bindings
     // and continuation live. A cut that discarded this alternative
@@ -3866,6 +3882,8 @@ function launch_meta_goal(program, state, goal) {
     const ok = launch_meta_first(program, state, args[0]);
     while (state.cps.length > floor) state.cps.pop();
     undo_trail(state, trail0);
+    // Negation succeeds only on failure. A throw stays in flight.
+    if (ball_in_flight(state)) return false;
     return ok !== true;
   }
   if (fname === "!" && arity === 0) return neck_cut(state);
@@ -3874,6 +3892,7 @@ function launch_meta_goal(program, state, goal) {
   }
   if (fname === "ignore" && arity === 1) {
     launch_meta_first(program, state, args[0]);
+    if (ball_in_flight(state)) return false;
     return true;
   }
   if (fname === "^" && arity >= 2) {
@@ -4029,6 +4048,9 @@ function builtin_throw(program, state) {
 }
 
 function builtin_catch(program, state) {
+  // An earlier throw that was not handled must not be erased by a later
+  // catch/3. The ball stays in flight for the handler that should see it.
+  if (ball_in_flight(state)) return false;
   const goal = Runtime.deref(state, Runtime.get_reg(state, 1));
   const recovery = Runtime.deref(state, Runtime.get_reg(state, 3));
   const snap = snapshot_machine(state);
@@ -4139,16 +4161,6 @@ function run_builtin_or_label(program, parent, goal, shareBindings) {
   if (pred === "ignore" && arity === 1) {
     invoke_goal(program, parent, args[0], shareBindings);
     return true;
-  }
-  if (pred === "throw" && arity === 1) {
-    Runtime.put_reg(parent, 1, args[0]);
-    return builtin_throw(program, parent);
-  }
-  if (pred === "catch" && arity === 3) {
-    Runtime.put_reg(parent, 1, args[0]);
-    Runtime.put_reg(parent, 2, args[1]);
-    Runtime.put_reg(parent, 3, args[2]);
-    return builtin_catch(program, parent);
   }
   if (pred === "call" && arity >= 1) {
     const inner = Runtime.deref(parent, args[0]);
