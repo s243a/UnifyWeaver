@@ -1,0 +1,65 @@
+FIRST: more over fuller, log loss lower by +0.0027 (+0.0004 to +0.0054), 237 right of 8738 -> the added frames help
+The searched word: 47 right and 167 wrong readings. 237 right directions of 8738 not read by it, of 33 actions, 29 families and 81 names
+   fuller: frames read 1232 of these, 84 of them right
+   right by closeness, fuller: 0 to 1: 13 of 481, 1 to 2: 22 of 358, 2 to 3: 17 of 235, 3 to 4: 19 of 131, above 4: 13 of 27
+   more: frames read 1344 of these, 96 of them right
+   right by closeness, more: 0 to 1: 13 of 505, 1 to 2: 21 of 378, 2 to 3: 21 of 262, 3 to 4: 26 of 164, above 4: 15 of 35
+   read by the added frames only: 112, 12 of them right. Read before, and closer now: 20, 5 of them right
+   searched word   91 read, 9 right, of 7 actions; above 4: 8, 2 right
+   amount           3 read, 0 right, of 0 actions; above 4: 0, 0 right
+   moved           33 read, 8 right, of 3 actions; above 4: 0, 0 right
+   two_sides        8 read, 1 right, of 1 actions; above 4: 0, 0 right
+   nobodys          8 read, 1 right, of 1 actions; above 4: 0, 0 right
+   132 directions get their evidence from an added frame. The other direction of the same sentence is read
+      by the searched word: 15; right is only the added 0, only the other 3, both 0, neither 12, and 0 unsure
+      by a fuller frame: 15; right is only the added 3, only the other 5, both 0, neither 7, and 0 unsure
+      by an added frame too: 57; right is only the added 4, only the other 4, both 0, neither 49, and 0 unsure
+   nothing           log loss 0.1246
+   fuller            log loss 0.1197
+   model and fuller  log loss 0.0926
+   more              log loss 0.1169
+   model and more    log loss 0.0921
+   drawn by name: more over fuller, log loss lower by +0.0027 (+0.0008 to +0.0048), 237 right of 8738
+   drawn by family of actions: more over fuller, log loss lower by +0.0027 (+0.0004 to +0.0056), 237 right of 8738
+also, with the frames with the searched word alone added, by the same weights: more over fuller, log loss lower by +0.0014 (-0.0001 to +0.0031), 237 right of 8738
+also, with the new rules alone added, by the same weights: more over fuller, log loss lower by +0.0013 (+0.0001 to +0.0028), 237 right of 8738
+also, where either reads: more over fuller, log loss lower by +0.0190 (+0.0009 to +0.0443), 96 right of 1344
+also, against no evidence at all: more over nothing, log loss lower by +0.0077 (+0.0023 to +0.0131), 237 right of 8738
+also: model and more over model and fuller, log loss lower by +0.0006 (-0.0005 to +0.0018), 237 right of 8738
+   unsure counted as right: more over fuller, log loss lower by +0.0024 (+0.0002 to +0.0050), 283 right of 8784 -> the added frames help
+   unsure counted as wrong: more over fuller, log loss lower by +0.0027 (+0.0004 to +0.0054), 237 right of 8784 -> the added frames help
+   reader A alone: more over fuller, log loss lower by +0.0030 (+0.0006 to +0.0056), 235 right of 8715 -> the added frames help
+   reader B alone: more over fuller, log loss lower by +0.0024 (+0.0002 to +0.0050), 215 right of 8700 -> the added frames help
+
+450 searches, 139 with a right sentence and the others not in the averages; 35 actions, 86 names
+                   average precision      first is right   reversed in top 5
+model                          0.684               0.612               0.194
+gate                           0.691               0.633               0.216
+fuller                         0.691               0.647               0.237
+more                           0.703               0.662               0.252
+earlier model                  0.685               0.619               0.216
+earlier gate                   0.691               0.640               0.230
+earlier fuller                 0.694               0.647               0.266
+SECOND: more over fuller: +0.012 (-0.001 to +0.029), better on 12, worse on 10, same on 117 -> inconclusive
+   drawn by name: more over fuller: +0.012 (-0.000 to +0.029), better on 12, worse on 10, same on 117
+   drawn by family of actions: more over fuller: +0.012 (-0.001 to +0.028), better on 12, worse on 10, same on 117
+   without accept, the action that gains most: more over fuller: +0.005 (-0.002 to +0.018), better on 9, worse on 9, same on 112
+THIRD: more over model: +0.019 (-0.009 to +0.048), better on 38, worse on 32, same on 69 -> inconclusive
+   drawn by name: more over model: +0.019 (-0.007 to +0.047), better on 38, worse on 32, same on 69
+   drawn by family of actions: more over model: +0.019 (-0.012 to +0.048), better on 38, worse on 32, same on 69
+   without accept, the action that gains most: more over model: +0.011 (-0.015 to +0.037), better on 32, worse on 31, same on 67
+also: more over gate: +0.012 (-0.010 to +0.034), better on 32, worse on 27, same on 80
+also: fuller over gate: +0.000 (-0.019 to +0.019), better on 24, worse on 27, same on 88
+also: gate over model: +0.007 (-0.011 to +0.026), better on 18, worse on 15, same on 106
+also, 17 actions with no earlier relative: more over model: -0.017 (-0.029 to +0.002), better on 5, worse on 6, same on 15
+   unsure counted as right: more over fuller: +0.009 (-0.001 to +0.021), better on 13, worse on 13, same on 142 -> inconclusive; more over model: +0.016 (-0.009 to +0.041), better on 44, worse on 38, same on 86 -> inconclusive
+   reader A alone: more over fuller: +0.012 (-0.001 to +0.030), better on 13, worse on 10, same on 115 -> inconclusive; more over model: +0.014 (-0.012 to +0.042), better on 36, worse on 33, same on 69 -> inconclusive
+   reader B alone: more over fuller: +0.007 (-0.002 to +0.020), better on 10, worse on 9, same on 107 -> inconclusive; more over model: +0.032 (+0.001 to +0.064), better on 35, worse on 27, same on 64 -> gain
+
+The weights of ../fuller_frames unchanged, average precision. The closeness here differs from the one that its own scripts give by at most 0.0:
+   over the gate, new searches alone: +0.003 (-0.016 to +0.023), 139 searches
+   over the gate, its own test: +0.039 (+0.013 to +0.073), 125 searches
+   over the gate, both together, for description: +0.020 (+0.004 to +0.038), 264 searches
+   over the model, new searches alone: +0.009 (-0.018 to +0.038), 139 searches
+   over the model, its own test: +0.036 (+0.002 to +0.079), 125 searches
+   over the model, both together, for description: +0.022 (-0.000 to +0.046), 264 searches
