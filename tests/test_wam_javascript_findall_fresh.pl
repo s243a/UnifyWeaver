@@ -12,6 +12,8 @@
 :- module(test_wam_javascript_findall_fresh,
           [test_wam_javascript_findall_fresh/0]).
 
+:- ensure_loaded('test_wam_javascript_call_findall_fresh.pl').
+
 :- use_module(library(plunit)).
 :- use_module(library(lists)).
 :- use_module(library(filesex), [make_directory_path/1, directory_file_path/3]).
