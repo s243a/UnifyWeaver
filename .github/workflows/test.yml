@@ -1014,6 +1014,6 @@ jobs:
       - name: Keep the report
         uses: actions/upload-artifact@v4
         with:
-          name: ci-plan-report
+          name: ci-plan-report-attempt-${{ github.run_attempt }}
           path: ci_plan_report.json
           retention-days: 60

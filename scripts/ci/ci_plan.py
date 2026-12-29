@@ -8,14 +8,19 @@ reads the real results of the same run, and records any check that failed
 although the plan would have skipped it (a "miss").
 
 The rules are an allowlist. A path that no rule claims selects every check, and
-so does a deleted or renamed file, a symlink, a submodule, and a diff that
-cannot be read. So a wrong guess costs machine time, not a missed check.
+so does a deleted or renamed file, a symlink, a submodule, a new build file, and a
+diff that cannot be read. Only pull requests are ever narrowed: main, manual,
+nightly and release runs select every check.
+
+The rules rest on file reads traced in December 2026, which show what was read,
+not what never can be. The trial is there to test them.
 
     python3 scripts/ci/ci_plan.py plan BASE HEAD     # try it on two commits
     python3 scripts/ci/ci_plan.py report             # what CI runs
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -23,6 +28,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+OWN_JOB = "CI plan (report only)"
 LEGS = ["haskell", "python", "go", "rust", "c", "cpp", "wat", "scala", "elixir"]
 
 # check -> the job in test.yml that runs it. `core` and `kernels` share a job:
@@ -46,9 +53,6 @@ ALWAYS = frozenset({"core", "leg_scala", "csharp"})
 CIRCUIT = frozenset({"circuit_native", "circuit_backends", "circuit_torch"})
 # What reads the code that only WAM targets share, or the conformance harness.
 WAM = frozenset({"kernels", "r", "c_fact_table"} | {f"leg_{t}" for t in LEGS})
-# The harness loads all 13 WAM targets in one process. The Python leg is the
-# cheapest one, so it stands guard against a target that breaks the load.
-LOADS_ALL_TARGETS = "leg_python"
 
 # Experiments that nothing in CI names (test_ci_plan.py checks that).
 STANDALONE = [
@@ -60,14 +64,19 @@ STANDALONE = [
 ]
 
 
+COMPILERS = [*LEGS, "r", "fsharp", "llvm", "javascript", "kotlin"]
+
+
 def _target(name, *checks):
-    """Everything named after one WAM target: compiler, templates, tests."""
+    """What belongs to one WAM target: templates, runtime, tests.
+
+    The Python leg comes along as the cheapest one that loads every compiler.
+    """
     return (
         rf"src/unifyweaver/targets/wam_{name}_"
         rf"|templates/targets/{name}_wam/"
-        rf"|src/unifyweaver/bindings/{name}_wam_bindings\.pl$"
         rf"|tests/(core/)?test_wam_{name}_",
-        {LOADS_ALL_TARGETS, *checks},
+        {"leg_python", *checks},
     )
 
 
@@ -82,13 +91,18 @@ RULES = [
     _target("llvm", "kernels"),
     _target("javascript"),
     _target("kotlin"),
+    # The harness loads the compilers of 13 WAM targets into one process, in
+    # every leg and in the R job. So any of them can break any of those.
+    (rf"src/unifyweaver/targets/wam_({'|'.join(COMPILERS)})_\w+\.pl$"
+     rf"|src/unifyweaver/bindings/({'|'.join(COMPILERS)})_wam_bindings\.pl$",
+     WAM),
     # The kernel step's own runner, contracts and fixtures.
     (r"tests/run_wam_fsharp_tests\.pl$"
      r"|tests/test_wam_\w+_contract_parity\.pl$"
      r"|tests/core/test_wam_lmdb_cross_target_conformance\.pl$"
      r"|tests/fixtures/(\w+_contract_oracle\.pl$|wam_fsharp_|fsharp_redo_answers/)"
-     r"|docs/design/WAM_\w+_CONTRACT\.md$"
-     r"|docs/WAM_LLVM_STATUS\.md$", {"kernels"}),
+     # The contract tests read documents in these two folders.
+     r"|docs/design/.+\.md$|docs/[^/]+\.md$", {"kernels"}),
     # Code that only WAM targets share, and the conformance harness.
     (r"src/unifyweaver/targets/wam_(clause_chain|ite_structurer|ir_mode"
      r"|runtime_parser_capability)\.pl$"
@@ -119,11 +133,19 @@ RULES = [
     (r"src/unifyweaver/targets/csharp_|tests/(core/)?test_csharp_", ()),
     (r"prototypes/mu_cosine/", ()),
     (rf"prototypes/({'|'.join(STANDALONE)})/", ()),
-    (r"docs/.+\.md$|[^/]+\.md$", ()),
+    (r"docs/(proposals|reports|handoff|development|guides|targets|tutorials)/.+\.md$"
+     r"|(README|CHANGELOG|CONTRIBUTING|FUTURE_WORK)\.md$", ()),
 ]
 RULES = [(re.compile(p), frozenset(c)) for p, c in RULES]
 
 REGULAR_FILE = {"100644", "100755"}
+# A new one of these can change how files around it are built or loaded.
+BUILD_FILE = re.compile(
+    r"(.*/)?(package(-lock)?\.json|requirements[^/]*\.txt|setup\.py|conftest\.py"
+    r"|__(init|main)__\.py|(init|load|pack)\.pl|Makefile|CMakeLists\.txt|Dockerfile"
+    r"|go\.(mod|sum)|build\.sbt|mix\.exs|\.git\w+"
+    r"|[^/]+\.(csproj|fsproj|sln|props|targets|cabal|lock|ya?ml|toml|cfg|ini))"
+    r"(\.mustache)?$")
 
 
 def checks_for(path, status="M", mode="100644"):
@@ -132,6 +154,8 @@ def checks_for(path, status="M", mode="100644"):
         return EVERYTHING, f"status {status}"
     if mode not in REGULAR_FILE:
         return EVERYTHING, "symlink or submodule"
+    if status == "A" and BUILD_FILE.match(path):
+        return EVERYTHING, "new build or loader file"
     hits = [checks for pattern, checks in RULES if pattern.match(path)]
     if not hits:
         return EVERYTHING, "no rule claims it"
@@ -172,66 +196,90 @@ def plan(changes):
     return {"selected": sorted(selected), "files": files, "everything_because": why}
 
 
-def event_range(event_name, event):
-    """(base, head) of the tree CI tested, or None when it is not certain."""
-    if event_name == "pull_request":
-        # CI checks out the merge of the pull request into its base branch.
-        # Its first parent is that base, its second must be the PR's own head.
-        try:
-            parents = git("rev-parse", "HEAD^1", "HEAD^2").decode().split()
-        except (subprocess.CalledProcessError, OSError):
-            return None
-        if parents[1] != event["pull_request"]["head"]["sha"]:
-            return None
-        return parents[0], "HEAD"
-    if event_name == "push":
-        before = event.get("before", "")
-        if not re.fullmatch(r"[0-9a-f]{40}", before) or set(before) == {"0"}:
-            return None
-        try:
-            git("fetch", "--quiet", "--depth=1", "origin", before)
-        except (subprocess.CalledProcessError, OSError):
-            return None
-        return before, "HEAD"
-    return None
+def pull_request_range(event):
+    """(base, head) commits of the tree CI tested, or None if not certain.
+
+    CI checks out the merge of the pull request into its base branch. Its first
+    parent is that base, and its second must be the pull request's own head.
+    """
+    try:
+        head, base, own = git("rev-parse", "HEAD", "HEAD^1", "HEAD^2").decode().split()
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    return (base, head) if own == event["pull_request"]["head"]["sha"] else None
 
 
-def results_by_check(jobs):
-    """check -> success, failure, ... or `absent` when no such job reported."""
-    by_name = {job["name"]: job for job in jobs}
-    results = {}
-    for check, name in CHECKS.items():
-        job = by_name.get(name)
-        if job is None:
-            results[check] = "absent"
-        elif name == "test":
-            kernel = [s for s in job["steps"] if s["name"].startswith(KERNEL_STEP)]
-            rest = [s for s in job["steps"] if not s["name"].startswith(KERNEL_STEP)]
-            results[check] = worst(kernel if check == "kernels" else rest)
-        else:
-            results[check] = job["conclusion"] or "unfinished"
-    return results
+def workflow_steps(text):
+    """Job name as GitHub shows it -> the named steps that must succeed in it."""
+    parts = re.split(r"(?m)^  (\w+):\n", text[text.index("\njobs:\n"):])
+    required = {}
+    for job, body in zip(parts[1::2], parts[2::2]):
+        name = re.search(r"(?m)^    name: (.+)$", body)
+        name = name[1] if name else job
+        for leg in LEGS if "${{ matrix.target }}" in name else [None]:
+            steps = []
+            for step in re.split(r"(?m)^      - ", body)[1:]:
+                title = re.match(r"name: (.+)", step)
+                condition = re.search(r"(?m)^        if: (.+)$", step)
+                condition = condition[1] if condition else ""
+                legs = re.findall(r"matrix\.target == '(\w+)'", condition)
+                if title and "always()" not in condition and "failure()" not in condition \
+                        and (not legs or leg in legs):
+                    steps.append(title[1])
+            required[name.replace("${{ matrix.target }}", str(leg))] = steps
+    return required
 
 
-def worst(steps):
-    found = {s["conclusion"] or "unfinished" for s in steps}
-    for conclusion in ("failure", "timed_out", "cancelled", "unfinished"):
-        if conclusion in found:
-            return conclusion
-    # No step ran, or the step was never reached because an earlier one failed.
-    return "success" if "success" in found else "skipped" if found else "absent"
+def check_result(check, jobs, required):
+    """success or failure, or else why this run says nothing about the check."""
+    if len(jobs) != 1:
+        return "ambiguous" if jobs else "absent"
+    job = jobs[0]
+    if job["status"] != "completed" or not job["conclusion"]:
+        return "unfinished"
+    ended = {}
+    for step in job["steps"]:
+        ended.setdefault(step["name"], []).append(step["conclusion"])
+    kernel = {s for s in required if s.startswith(KERNEL_STEP)}
+    failed = {s for s in kernel if "failure" in ended.get(s, [])}
+    if check == "kernels":
+        mine = kernel
+        if failed:
+            return "failure"
+    else:
+        mine = set(required) - kernel
+        if job["conclusion"] in ("failure", "timed_out") and not failed:
+            return "failure"
+    if job["conclusion"] in ("success", "failure") and mine \
+            and all(ended.get(s) == ["success"] for s in mine):
+        return "success"
+    # Cancelled, or a step that should have run did not.
+    return job["conclusion"] if job["conclusion"] not in ("success", "failure") else "incomplete"
 
 
-def compare(planned, results):
+def results_by_check(jobs, workflow):
+    required = workflow_steps(workflow)
+    return {check: check_result(check, [j for j in jobs if j["name"] == name],
+                                required.get(name, []))
+            for check, name in CHECKS.items()}
+
+
+def compare(planned, results, attempt=1, unexpected=()):
     """What skipping would have meant for this run."""
     skipped = sorted(EVERYTHING - set(planned["selected"]))
+    missed = [c for c in skipped if results[c] == "failure"]
+    no_result = sorted(c for c, r in results.items() if r not in ("success", "failure"))
+    # A re-run repeats only part of a run, so it is never counted as evidence.
+    complete = not no_result and not unexpected and attempt == 1
     return {
         "would_skip": skipped,
-        # A real failure in a check the plan would have skipped.
-        "missed": [c for c in skipped if results[c] in ("failure", "timed_out")],
-        # Not evidence either way: the check has no real result in this run.
-        "no_result": sorted(c for c, r in results.items()
-                            if r not in ("success", "failure", "timed_out")),
+        "missed": missed,
+        "no_result": no_result,
+        "unexpected_jobs": sorted(unexpected),
+        "complete": complete,
+        # Only `clean` counts towards the trial, and only `miss` against it.
+        "verdict": "miss" if missed else "nothing skipped" if not skipped
+                   else "clean" if complete else "incomplete",
         "results": results,
     }
 
@@ -239,41 +287,55 @@ def compare(planned, results):
 def summary(report):
     everything = report["everything_because"]
     lines = ["## CI plan (report only: every check ran)", ""]
-    if report["missed"]:
-        lines.append(f"**Would have missed a failure in: {', '.join(report['missed'])}**")
-    elif report["would_skip"]:
+    if report["would_skip"]:
         lines.append(f"- Would have skipped: {', '.join(report['would_skip'])}")
-        lines.append("- No failure in any of them")
-    else:
-        lines.append("- Would have run everything")
+    lines.append({
+        "miss": f"- **Would have missed a failure in: {', '.join(report['missed'])}**",
+        "clean": "- All of them passed",
+        "incomplete": "- No observed misses, but incomplete: not counted as evidence",
+        "nothing skipped": "- Would have run everything",
+    }[report["verdict"]])
     if report["no_result"]:
-        lines.append(f"- No result to compare for: {', '.join(report['no_result'])}")
+        lines.append("- No result for: " + ", ".join(
+            f"{c} ({report['results'][c]})" for c in report["no_result"]))
+    if report["unexpected_jobs"]:
+        lines.append(f"- Jobs the plan does not know: {', '.join(report['unexpected_jobs'])}")
     if everything:
-        lines += ["", f"Everything was selected by {len(everything)} path(s):", ""]
+        lines += ["", "Everything was selected because of:", ""]
         lines += [f"- `{reason}`" for reason in everything[:20]]
     return "\n".join(lines) + "\n"
 
 
 def report():
-    event_name = os.environ["GITHUB_EVENT_NAME"]
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    base_head = event_range(event_name, event)
-    planned = plan(changed_paths(*base_head) if base_head else None)
-    run = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
-    attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+    env = os.environ
+    event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
+    base_head = None
+    if env["GITHUB_EVENT_NAME"] == "pull_request":
+        base_head = pull_request_range(event)
+        planned = plan(changed_paths(*base_head) if base_head else None)
+    else:
+        planned = {"selected": sorted(EVERYTHING), "files": [],
+                   "everything_because": ["only pull requests are narrowed"]}
+    attempt = int(env["GITHUB_RUN_ATTEMPT"])
+    url = (f"repos/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
+           f"/attempts/{attempt}/jobs?per_page=100")
     jobs = json.loads(subprocess.run(
-        ["gh", "api", f"{run}/attempts/{attempt}/jobs?per_page=100"],
-        check=True, stdout=subprocess.PIPE).stdout)["jobs"]
+        ["gh", "api", url], check=True, stdout=subprocess.PIPE).stdout)["jobs"]
+    workflow = (ROOT / ".github/workflows/test.yml").read_text()
     out = {
-        "run_id": os.environ["GITHUB_RUN_ID"], "attempt": attempt,
-        "event": event_name, "sha": os.environ["GITHUB_SHA"],
-        "pull_request": event.get("number"),
-        **planned, **compare(planned, results_by_check(jobs)),
+        "run_id": env["GITHUB_RUN_ID"], "attempt": attempt,
+        "event": env["GITHUB_EVENT_NAME"], "pull_request": event.get("number"),
+        "pull_request_head": event.get("pull_request", {}).get("head", {}).get("sha"),
+        "base": base_head and base_head[0], "tested": env["GITHUB_SHA"],
+        "policy": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12],
+        **planned,
+        **compare(planned, results_by_check(jobs, workflow), attempt,
+                  {j["name"] for j in jobs} - {*CHECKS.values(), OWN_JOB}),
     }
     Path("ci_plan_report.json").write_text(json.dumps(out, indent=1) + "\n")
     text = summary(out)
     print(text)
-    with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a") as f:
+    with open(env.get("GITHUB_STEP_SUMMARY", os.devnull), "a") as f:
         f.write(text)
 
 

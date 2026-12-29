@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Tests of the report-only CI plan (scripts/ci/ci_plan.py)."""
+import json
 import os
 import re
 import subprocess
@@ -24,16 +25,27 @@ def selected(*paths):
 
 class Rules(unittest.TestCase):
     def test_one_target(self):
-        self.assertEqual(selected("src/unifyweaver/targets/wam_go_target.pl"),
-                         ALWAYS | {"leg_go", "leg_python", "kernels"})
+        for path in ("templates/targets/go_wam/state.go.mustache",
+                     "tests/test_wam_go_effective_distance_smoke.pl"):
+            with self.subTest(path):
+                self.assertEqual(selected(path), ALWAYS | {"leg_go", "leg_python", "kernels"})
+
+    def test_a_compiler_selects_every_leg(self):
+        # The harness loads all of them into one process.
+        for path in ("src/unifyweaver/targets/wam_go_target.pl",
+                     "src/unifyweaver/targets/wam_kotlin_target.pl",
+                     "src/unifyweaver/bindings/rust_wam_bindings.pl"):
+            with self.subTest(path):
+                self.assertEqual(selected(path), ALWAYS | WAM)
 
     def test_c_target_selects_its_fact_table_job(self):
         self.assertLessEqual({"leg_c", "c_fact_table", "kernels"},
                              selected("src/unifyweaver/targets/wam_c_runtime/wam_runtime.h"))
-        self.assertNotIn("leg_cpp", selected("src/unifyweaver/targets/wam_c_target.pl"))
+        self.assertNotIn("leg_cpp",
+                         selected("src/unifyweaver/targets/wam_c_runtime/wam_runtime.h"))
 
     def test_two_targets_are_joined(self):
-        both = selected("src/unifyweaver/targets/wam_go_target.pl",
+        both = selected("templates/targets/go_wam/state.go.mustache",
                         "templates/targets/rust_wam/cell.rs.mustache")
         self.assertLessEqual({"leg_go", "leg_rust"}, both)
         self.assertNotIn("leg_haskell", both)
@@ -62,12 +74,13 @@ class Rules(unittest.TestCase):
     def test_unknown_paths_select_everything(self):
         for path in ("brand_new_dir/x.pl", "src/unifyweaver/targets/wam_newlang_target.pl",
                      "tests/fixtures/unknown.json", "tests/test_something_new.pl",
-                     "prototypes/new_experiment/run.py", "docs/data.json"):
+                     "prototypes/new_experiment/run.py", "docs/data.json",
+                     "docs/new_folder/x.md", "docs/proposals/data.json", "NOTES.md"):
             with self.subTest(path):
                 self.assertEqual(selected(path), EVERYTHING)
 
     def test_one_unknown_path_is_enough(self):
-        self.assertEqual(selected("docs/README.md", "unknown.cfg"), EVERYTHING)
+        self.assertEqual(selected("docs/proposals/X.md", "unknown.cfg"), EVERYTHING)
 
     def test_wam_shared_code_and_harness(self):
         for path in ("src/unifyweaver/targets/wam_ite_structurer.pl",
@@ -78,17 +91,29 @@ class Rules(unittest.TestCase):
 
     def test_docs(self):
         self.assertEqual(selected("docs/proposals/X.md", "CHANGELOG.md"), ALWAYS)
-        # The kernel tests check that these exist and say what they should.
-        self.assertIn("kernels", selected("docs/design/WAM_TRANSITIVE_CLOSURE2_CONTRACT.md"))
-        self.assertIn("kernels", selected("docs/WAM_LLVM_STATUS.md"))
+        # The kernel tests read documents in these two folders, so a new file
+        # there counts as well.
+        for path in ("docs/design/WAM_TRANSITIVE_CLOSURE2_CONTRACT.md",
+                     "docs/WAM_LLVM_STATUS.md", "docs/design/BRAND_NEW.md", "docs/NEW.md"):
+            with self.subTest(path):
+                self.assertEqual(ci_plan.checks_for(path, "A")[0], ALWAYS | {"kernels"})
 
     def test_new_file_in_a_claimed_place(self):
         # The JAX suites are discovered by glob, so a new one must count.
         path = "tests/test_wam_circuit_jax_new.py"
         self.assertEqual(ci_plan.checks_for(path, "A")[0], ALWAYS | CIRCUIT)
 
+    def test_new_build_or_loader_file_selects_everything(self):
+        for path in ("templates/targets/go_wam/go.mod.mustache",
+                     "templates/targets/rust_wam/Cargo.toml.mustache",
+                     "src/unifyweaver/targets/wam_circuit_py/__init__.py",
+                     "prototypes/noun_rules/conftest.py",
+                     "prototypes/mu_cosine/requirements.txt"):
+            with self.subTest(path):
+                self.assertEqual(ci_plan.checks_for(path, "A")[0], EVERYTHING)
+
     def test_status_and_mode(self):
-        path = "src/unifyweaver/targets/wam_go_target.pl"
+        path = "templates/targets/go_wam/state.go.mustache"
         self.assertEqual(ci_plan.checks_for(path, "D")[0], EVERYTHING)
         self.assertEqual(ci_plan.checks_for(path, "T")[0], EVERYTHING)
         self.assertEqual(ci_plan.checks_for(path, "M", "120000")[0], EVERYTHING)
@@ -106,7 +131,7 @@ class Rules(unittest.TestCase):
                 self.assertTrue((ROOT / "prototypes" / name).is_dir())
                 found = subprocess.run(
                     ["git", "grep", "-lw", name, "--", ".", ":!*.md",
-                     ":!scripts/ci/ci_plan.py", *ours],
+                     ":!scripts/ci/ci_plan.py", ":!tests/test_ci_plan.py", *ours],
                     cwd=ROOT, capture_output=True, text=True)
                 self.assertEqual(found.stdout, "")
 
@@ -165,6 +190,31 @@ class Workflow(unittest.TestCase):
                         self.assertLessEqual(checks, selected(path))
         self.assertGreater(found, 100)
 
+    def test_documents_named_by_a_test_select_its_job(self):
+        """A test in CI that names a file under docs/ must run when it changes."""
+        runner = (ROOT / "tests/run_wam_fsharp_tests.pl").read_text()
+        kernel_tests = re.findall(r"(?m)^fsharp_test\('([^']+)'", runner)
+        found = 0
+        for test in kernel_tests:
+            code = re.sub(r"(?m)^\s*%.*$", "", (ROOT / test).read_text())
+            for doc in re.findall(r"docs/[\w/-]+\.md", code):
+                found += 1
+                with self.subTest(test=test, doc=doc):
+                    self.assertIn("kernels", selected(doc))
+        self.assertGreater(found, 5)
+
+    def test_required_steps(self):
+        steps = ci_plan.workflow_steps(WORKFLOW)
+        self.assertLessEqual(set(CHECKS.values()), set(steps))
+        self.assertTrue(all(len(steps[name]) >= 3 for name in CHECKS.values()))
+        self.assertGreater(len(steps["test"]), 30)
+        self.assertNotIn("Test summary", steps["test"])
+        go, elixir = (steps[f"WAM Conformance Smoke ({t})"] for t in ("go", "elixir"))
+        self.assertNotIn("Install Elixir and Erlang/OTP", go)
+        self.assertIn("Install Elixir and Erlang/OTP", elixir)
+        # With it, a step that failed would be reported as a success.
+        self.assertNotIn("continue-on-error", WORKFLOW)
+
     def test_every_kernel_test_selects_the_kernel_step(self):
         runner = (ROOT / "tests/run_wam_fsharp_tests.pl").read_text()
         paths = re.findall(r"(?m)^fsharp_test\('([^']+)'", runner)
@@ -175,7 +225,7 @@ class Workflow(unittest.TestCase):
 
 
 class Diffs(unittest.TestCase):
-    """changed_paths and event_range, on a small repository of their own."""
+    """changed_paths and pull_request_range, on a small repository of their own."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -184,7 +234,7 @@ class Diffs(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.repo)
         self.git("init", "-q", "-b", "main")
-        for path in ("docs/a.md", "docs/old name.md", "docs/gone.md"):
+        for path in ("docs/guides/a.md", "docs/guides/old name.md", "docs/guides/gone.md"):
             self.write(path, path * 20)
         self.base = self.commit("base")
 
@@ -207,19 +257,19 @@ class Diffs(unittest.TestCase):
         return {p: (s, m) for p, s, m in ci_plan.changed_paths(self.base, "HEAD")}
 
     def test_edit_and_add(self):
-        self.write("docs/a.md", "new")
-        self.write("docs/añ b.md", "new")
+        self.write("docs/guides/a.md", "new")
+        self.write("docs/guides/añ b.md", "new")
         self.commit("edit")
-        self.assertEqual(self.changed(), {"docs/a.md": ("M", "100644"),
-                                          "docs/añ b.md": ("A", "100644")})
+        self.assertEqual(self.changed(), {"docs/guides/a.md": ("M", "100644"),
+                                          "docs/guides/añ b.md": ("A", "100644")})
         self.assertEqual(set(ci_plan.plan(ci_plan.changed_paths(self.base, "HEAD"))["selected"]),
                          ALWAYS)
 
     def test_rename_delete_and_symlink_select_everything(self):
         for name, change in {
-            "rename": lambda: self.git("mv", "docs/old name.md", "docs/new name.md"),
-            "delete": lambda: self.git("rm", "-q", "docs/gone.md"),
-            "symlink": lambda: (self.repo / "docs/link.md").symlink_to("a.md"),
+            "rename": lambda: self.git("mv", "docs/guides/old name.md", "docs/guides/new name.md"),
+            "delete": lambda: self.git("rm", "-q", "docs/guides/gone.md"),
+            "symlink": lambda: (self.repo / "docs/guides/link.md").symlink_to("a.md"),
         }.items():
             with self.subTest(name):
                 self.git("reset", "-q", "--hard", self.base)
@@ -230,96 +280,170 @@ class Diffs(unittest.TestCase):
 
     def test_missing_history(self):
         self.assertIsNone(ci_plan.changed_paths("0" * 40, "HEAD"))
-        self.assertIsNone(ci_plan.event_range("push", {"before": "0" * 40}))
-        self.assertIsNone(ci_plan.event_range("push", {"before": "1" * 40}))
-        self.assertIsNone(ci_plan.event_range("push", {}))
-        self.assertIsNone(ci_plan.event_range("workflow_dispatch", {}))
+        event = {"pull_request": {"head": {"sha": self.base}}}
+        self.assertIsNone(ci_plan.pull_request_range(event))
 
     def test_pull_request_must_be_the_merge_of_its_own_head(self):
         self.git("checkout", "-qb", "topic")
-        self.write("docs/a.md", "topic")
+        self.write("docs/guides/a.md", "topic")
         head = self.commit("topic")
         self.git("checkout", "-q", "main")
-        self.write("docs/b.md", "main moved on")
+        self.write("docs/guides/b.md", "main moved on")
         base = self.commit("main")
         self.git("merge", "-q", "--no-ff", "-m", "merge", "topic")
         event = {"pull_request": {"head": {"sha": head}}}
-        self.assertEqual(ci_plan.event_range("pull_request", event), (base, "HEAD"))
+        merge = self.git("rev-parse", "HEAD")
+        self.assertEqual(ci_plan.pull_request_range(event), (base, merge))
         # Only the pull request's own change, not what landed on main.
-        self.assertEqual([c[0] for c in ci_plan.changed_paths(base, "HEAD")], ["docs/a.md"])
+        self.assertEqual([c[0] for c in ci_plan.changed_paths(base, "HEAD")], ["docs/guides/a.md"])
         event["pull_request"]["head"]["sha"] = base
-        self.assertIsNone(ci_plan.event_range("pull_request", event))
+        self.assertIsNone(ci_plan.pull_request_range(event))
         self.git("checkout", "-q", "topic")  # not a merge commit
-        self.assertIsNone(ci_plan.event_range("pull_request", event))
+        self.assertIsNone(ci_plan.pull_request_range(event))
 
 
 class Comparison(unittest.TestCase):
-    def jobs(self, **changes):
-        ok = {"conclusion": "success"}
-        jobs = {name: {"name": name, "conclusion": "success",
-                       "steps": [{"name": "Install", **ok},
-                                 {"name": ci_plan.KERNEL_STEP + " (all)", **ok}]}
-                for name in CHECKS.values()}
-        for check, conclusion in changes.items():
-            job = jobs[CHECKS[check]]
-            if conclusion is None:
-                del jobs[CHECKS[check]]
-            elif check in ("core", "kernels"):
-                job["steps"][check == "kernels"]["conclusion"] = conclusion
-            else:
-                job["conclusion"] = conclusion
-        return list(jobs.values())
+    """What a run's jobs and steps say about each check."""
 
-    def compare(self, path, **changes):
+    def jobs(self):
+        """A run in which everything passed, as the jobs API reports it."""
+        required = ci_plan.workflow_steps(WORKFLOW)
+        return {name: {"name": name, "status": "completed", "conclusion": "success",
+                       "steps": [{"name": s, "conclusion": "success"} for s in
+                                 ["Set up job", *required[name], "Complete job"]]}
+                for name in CHECKS.values()}
+
+    def fail_step(self, job, title, conclusion="failure"):
+        """End a job at one step: later ones are skipped, always() ones run."""
+        job["conclusion"] = conclusion
+        reached = False
+        for step in job["steps"]:
+            if reached:
+                step["conclusion"] = "skipped"
+            if step["name"].startswith(title):
+                step["conclusion"], reached = conclusion, True
+        self.assertTrue(reached)
+        job["steps"].append({"name": "Test summary", "conclusion": "success"})
+
+    def compare(self, jobs, path="docs/proposals/X.md", **more):
         planned = ci_plan.plan([(path, "M", "100644")])
-        out = ci_plan.compare(planned, ci_plan.results_by_check(self.jobs(**changes)))
+        out = ci_plan.compare(planned, ci_plan.results_by_check(jobs, WORKFLOW), **more)
         return out, ci_plan.summary({**planned, **out})
 
     def test_all_green(self):
-        out, text = self.compare("docs/a.md")
+        out, text = self.compare(list(self.jobs().values()))
         self.assertEqual((out["missed"], out["no_result"]), ([], []))
         self.assertEqual(set(out["would_skip"]), EVERYTHING - ALWAYS)
-        self.assertIn("No failure in any of them", text)
+        self.assertEqual((out["complete"], out["verdict"]), (True, "clean"))
+        self.assertIn("All of them passed", text)
 
     def test_failure_in_a_skipped_check_is_a_miss(self):
-        out, text = self.compare("docs/a.md", leg_go="failure")
-        self.assertEqual(out["missed"], ["leg_go"])
+        jobs = self.jobs()
+        self.fail_step(jobs[CHECKS["leg_go"]], "Run sampled WAM conformance")
+        out, text = self.compare(list(jobs.values()))
+        self.assertEqual((out["missed"], out["verdict"]), (["leg_go"], "miss"))
         self.assertIn("Would have missed a failure in: leg_go", text)
-
-    def test_failure_in_a_selected_check_is_not(self):
-        out, _ = self.compare("src/unifyweaver/targets/wam_go_target.pl", leg_go="failure")
+        out, _ = self.compare(list(jobs.values()), "templates/targets/go_wam/state.go.mustache")
         self.assertEqual(out["missed"], [])
 
-    def test_kernel_step_is_told_apart_from_the_rest_of_its_job(self):
-        out, _ = self.compare("docs/a.md", kernels="failure")
+    def test_setup_and_summary_alone_are_not_a_pass(self):
+        jobs = self.jobs()
+        self.fail_step(jobs["test"], "Install SWI-Prolog", "cancelled")
+        out, text = self.compare(list(jobs.values()))
+        self.assertEqual(out["no_result"], ["core", "kernels"])
+        self.assertEqual(out["verdict"], "incomplete")
+        self.assertNotIn("All of them passed", text)
+        self.assertIn("not counted as evidence", text)
+
+    def test_failure_before_the_kernel_step(self):
+        jobs = self.jobs()
+        self.fail_step(jobs["test"], "Run stream compiler tests")
+        out, _ = self.compare(list(jobs.values()))
+        self.assertEqual((out["results"]["core"], out["results"]["kernels"]),
+                         ("failure", "incomplete"))
+        self.assertEqual((out["missed"], out["verdict"]), ([], "incomplete"))
+
+    def test_failure_in_the_kernel_step(self):
+        jobs = self.jobs()
+        self.fail_step(jobs["test"], ci_plan.KERNEL_STEP)
+        out, _ = self.compare(list(jobs.values()))
+        # The steps after it never ran, so the core tests have no result.
         self.assertEqual(out["missed"], ["kernels"])
-        out, _ = self.compare("docs/a.md", core="failure", kernels="skipped")
-        self.assertEqual((out["missed"], out["no_result"]), ([], ["kernels"]))
+        self.assertEqual(out["no_result"], ["core"])
 
-    def test_absent_and_cancelled_jobs_are_not_evidence(self):
-        out, text = self.compare("docs/a.md", leg_go=None, r="cancelled")
-        self.assertEqual(out["no_result"], ["leg_go", "r"])
-        self.assertEqual(out["results"]["leg_go"], "absent")
-        self.assertIn("No result to compare for: leg_go, r", text)
+    def test_skipped_kernel_step_in_a_green_job(self):
+        jobs = self.jobs()
+        for step in jobs["test"]["steps"]:
+            if step["name"].startswith(ci_plan.KERNEL_STEP):
+                step["conclusion"] = "skipped"
+        out, _ = self.compare(list(jobs.values()))
+        self.assertEqual((out["no_result"], out["verdict"]), (["kernels"], "incomplete"))
 
-    def test_report(self):
+    def test_jobs_without_a_result(self):
+        leg = CHECKS["leg_go"]
+        for expected, change in {
+            "absent": lambda jobs: jobs.pop(leg),
+            "cancelled": lambda jobs: self.fail_step(jobs[leg], "Install SWI", "cancelled"),
+            "timed_out": lambda jobs: jobs[leg].update(conclusion="timed_out"),
+            "skipped": lambda jobs: jobs[leg].update(conclusion="skipped", steps=[]),
+            "unfinished": lambda jobs: jobs[leg].update(status="in_progress", conclusion=None),
+            "incomplete": lambda jobs: jobs[leg]["steps"].pop(3),
+            "ambiguous": lambda jobs: jobs.update(twin=dict(jobs[leg])),
+        }.items():
+            with self.subTest(expected):
+                jobs = self.jobs()
+                change(jobs)
+                out, text = self.compare(list(jobs.values()))
+                if expected == "timed_out":  # it may well be a real failure
+                    self.assertEqual(out["missed"], ["leg_go"])
+                    continue
+                self.assertEqual(out["results"]["leg_go"], expected)
+                self.assertEqual((out["complete"], out["verdict"]), (False, "incomplete"))
+                self.assertIn(f"No result for: leg_go ({expected})", text)
+
+    def test_re_run_and_unknown_job_are_not_evidence(self):
+        jobs = list(self.jobs().values())
+        self.assertEqual(self.compare(jobs, attempt=2)[0]["verdict"], "incomplete")
+        self.assertEqual(self.compare(jobs, unexpected={"new job"})[0]["verdict"], "incomplete")
+
+    def report(self, event_name, attempt):
         with tempfile.TemporaryDirectory() as tmp:
             event = Path(tmp, "event.json")
-            event.write_text('{"number": 7}')
-            env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event),
+            event.write_text('{"number": 7, "pull_request": {"head": {"sha": "abc"}}}')
+            env = {"GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": str(event),
                    "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1",
-                   "GITHUB_RUN_ATTEMPT": "2", "GITHUB_SHA": "abc",
+                   "GITHUB_RUN_ATTEMPT": attempt, "GITHUB_SHA": "def",
                    "GITHUB_STEP_SUMMARY": str(Path(tmp, "summary.md"))}
-            api = mock.Mock(stdout=__import__("json").dumps({"jobs": self.jobs()}))
-            self.addCleanup(os.chdir, os.getcwd())
+            own = {"name": ci_plan.OWN_JOB, "status": "in_progress", "conclusion": None}
+            api = mock.Mock(stdout=json.dumps({"jobs": [*self.jobs().values(), own]}))
+            here = os.getcwd()
             os.chdir(tmp)
-            with mock.patch.dict(os.environ, env), \
-                    mock.patch.object(ci_plan, "event_range", return_value=None), \
-                    mock.patch.object(ci_plan.subprocess, "run", return_value=api) as run:
-                ci_plan.report()
-            self.assertIn("runs/1/attempts/2/jobs", run.call_args[0][0][2])
-            self.assertIn("Would have run everything", Path(tmp, "summary.md").read_text())
-            self.assertIn('"pull_request": 7', Path(tmp, "ci_plan_report.json").read_text())
+            try:
+                with mock.patch.dict(os.environ, env), \
+                        mock.patch.object(ci_plan, "pull_request_range",
+                                          return_value=("b", "h")), \
+                        mock.patch.object(ci_plan, "changed_paths", return_value=[
+                            ("docs/proposals/X.md", "M", "100644")]), \
+                        mock.patch.object(ci_plan.subprocess, "run", return_value=api) as run:
+                    ci_plan.report()
+            finally:
+                os.chdir(here)
+            self.assertIn(f"runs/1/attempts/{attempt}/jobs", run.call_args[0][0][2])
+            return json.loads(Path(tmp, "ci_plan_report.json").read_text())
+
+    def test_report(self):
+        out = self.report("pull_request", "1")
+        self.assertEqual((out["verdict"], out["pull_request"], out["base"]), ("clean", 7, "b"))
+        self.assertEqual((out["pull_request_head"], out["tested"]), ("abc", "def"))
+        self.assertRegex(out["policy"], r"^[0-9a-f]{12}$")
+        self.assertEqual(self.report("pull_request", "2")["verdict"], "incomplete")
+
+    def test_only_pull_requests_are_narrowed(self):
+        for event_name in ("push", "workflow_dispatch", "schedule"):
+            with self.subTest(event_name):
+                out = self.report(event_name, "1")
+                self.assertEqual(set(out["selected"]), EVERYTHING)
+                self.assertEqual(out["verdict"], "nothing skipped")
 
 
 if __name__ == "__main__":
