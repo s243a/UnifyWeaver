@@ -119,6 +119,11 @@ def test_the_report_with_a_single_action(monkeypatch):
     assert 'n/a, too few' in result.text('c' * 40)
 
 
+def test_the_report_when_everything_is_unsure(monkeypatch):
+    monkeypatch.setattr(result, 'rows', lambda: [{**r, 'label': {'by': 'unsure', 'to': 'unsure'}} for r in made(20, True)])
+    assert 'inconclusive, n/a' in result.text('c' * 40)
+
+
 def test_a_stale_text_of_before_stops_everything(monkeypatch):
     monkeypatch.setattr(draw.harvest, 'texts', lambda work, which: {('p1', 's1'): 'another text'})
     with pytest.raises(SystemExit, match='froze'):

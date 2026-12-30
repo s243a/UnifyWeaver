@@ -133,6 +133,8 @@ def share_interval(a, b, some, seed=20270126, draws=10000):
 def text(commit):
     trained, everything = actions.read(TRAINED), rows()
     some = arms.items(everything)
+    if not some:
+        return 'Every statement is unsure: inconclusive, n/a.\n'
     y, back, out = arms.right(some), arms.reversed_(some), []
     names, unsure = {r['relation'] for r, _ in some}, sum(v == 'unsure' for r in everything for v in r['label'].values())
     out.append(f'Votes: commit {commit[:12]}, sha256 {locks.sha(VOTES)[:16]}.')
@@ -178,7 +180,7 @@ def text(commit):
     order = [r['order'][0] * (1 if v == 'by' else -1) > 0 for r, v in zip(one, way)]
     out.append(f'  Of {len(one)} sentences where exactly one way round is right: the model scores it higher in {sum(model)}, word order gets {sum(order)}, Prolog reads only it in {reads.count("right")}, only the other in {reads.count("wrong")}, both in {reads.count("both")}')
     bad = [r for r, m in zip(reads, model) if not m]
-    out.append(f'  Where the model scores the wrong one higher ({len(bad)}): Prolog reads the right one in {bad.count("right")}, the wrong one in {bad.count("wrong")}, both in {bad.count("both")}')
+    out.append(f'  Where the model did not score the right one higher ({len(bad)}): Prolog reads the right one in {bad.count("right")}, the wrong one in {bad.count("wrong")}, both in {bad.count("both")}')
     per = collections.defaultdict(float)
     for v, (r, _) in zip(g, some):
         per[r['relation']] += v

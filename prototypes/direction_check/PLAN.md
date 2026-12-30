@@ -44,7 +44,7 @@ The numbers of every arm and its cutoff are fixed in `run/trained.json`, from pr
 
 **3,009 sentences of 398 actions**, which ../topic_gates found and Prolog read but nobody judged. No label and no score chose them (`direction_draw.py`, counts in `run/flow.json`):
 
-| | Sentences |
+| | Sentences, counted once for each action they were found for |
 |---|---|
 | Found for ../topic_gates, for its practice and its test | 58,510 |
 | Prolog reads something in them | 13,652 (23%) |
