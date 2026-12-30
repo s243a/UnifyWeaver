@@ -4,9 +4,10 @@ This is an opt-in model emitter, deliberately independent of Rattle
 code generation, the target registry and the Maraca-PL theorem-admission
 workflow. It generates **candidate** AnTT mathematical models and proofs.
 No AnTT checker is run by the emitter. A separate opt-in replay using the
-unofficial rattle-tab WASM build is documented below. The native build/proof
-gate is still blocked until an approved isolated worker and authenticated toolchain inputs
-are available; Maraca syntax acceptance is not a proof verdict.
+unofficial rattle-tab WASM build and the separate archived native research
+receipts are documented below. A production trust-admission or independent
+reproduction gate remains outstanding; Maraca syntax acceptance is not a
+proof verdict.
 
 ## API and accepted source
 
@@ -49,8 +50,9 @@ or an i64. At nonnegative integral input the source recurrence maps to
 `factorial (suc n) = suc n * factorial n`. Two candidate public path lemmas
 state these equations and open the definition *locally* for `refl`.
 The separate `Consumer` names the public exports without unfolding.
-Recurrence is structural over ℕ; the eventual AnTT checker must validate
-this, the proof terms, imports, and the published interfaces.
+Recurrence is structural over ℕ; the AnTT checker must validate this,
+the proof terms, imports, and the published interfaces. The separate
+archived evidence below records this check on the fixed factorial fixture.
 
 This is not a general Prolog semantics proof, an i64 or overflow/termination
 contract for machine code, positivity/monotonicity proof, an actual Rattle
@@ -84,8 +86,8 @@ The two mathematical controls are independent of source refusal tests:
 `controls/false_theorem.antt` changes only the base equation's RHS to `zero`;
 `controls/wrong_base.antt` changes only the model's base body to `suc (suc zero)`.
 For both the `factorial_base = refl` proof remains unchanged. The former
-changes the theorem, the latter the definition; a future theorem checker
-should reject each at the base declaration. **Maraca's acceptance of both is
+changes the theorem, the latter the definition; a theorem checker should
+reject each at the base declaration. **Maraca's acceptance of both is
 expected and establishes only grammar**, not type checking or proof failure.
 
 ## Optional local replay with the unofficial browser-port WASM
@@ -158,11 +160,34 @@ resource failures, missing imports and digest mismatches are inconclusive
 and fail the research harness.
 
 These results are evidence from the **unofficial browser-port checker**.
-They do not close the separately required native pinned-toolchain,
+They do not themselves establish native pinned-toolchain results,
 authenticated provenance, independent kernel review, theorem-import trust,
-machine or resource verification gates.
+machine or resource verification.
 
-## Future native proof gate (not run or authorized here)
+## Archived native research checks (separate from browser replay)
+
+The [native factorial evidence archive](../tests/fixtures/antt/factorial_native/README.md)
+contains the exact fast- and proved-kernel ZIPs and the corresponding
+worker receipts. The native worker built from the upstream pin in private
+scratch and recorded five accepted declarations in the positive source
+fixture and three expected negative source controls. It subsequently checked
+1,172 submitted core items across 10 modules with the proved kernel, including
+five explicitly checked names and three further core negative controls.
+The three Model names are public; the two Consumer names are local definitions,
+not new public exports. The records distinguish source rejection from
+dependent declarations being skipped.
+
+The checked core types and assumptions are evidence about the submitted
+terms, not a source-to-core fidelity or general module-privacy proof.
+The kernels share provenance, toolchain and parts of their infrastructure;
+the upstream account of its translated kernel's Lean proof says it is
+unpublished. Offline receipt validation is not another kernel run, and the
+recorded sampled limits are not a resource guarantee. No theorem-import
+authority, production trust, executable Rattle, machine arithmetic, ABI,
+WAM or codegen claim follows. The emitter and browser replay harness are
+unchanged.
+
+## Future native reproduction and trust gate (not authorized by the harness)
 
 The intended upstream AnTT version is
 `anthropics/rattle@3237c1496bb7566637d2bacf51c67d8c984d4e56`.
@@ -172,16 +197,19 @@ each generated package (not an ambient mutable library). The fixed
 `antt-project.json` mounts it as `../std`, without native extensions, axioms
 or extra project flags. `src/Lib.antt` declares both modules.
 
-In a future isolated bounded worker, independently regenerate the exact
-positive files and both control packages, use separate fresh directories
+For independent reproduction in a separately approved isolated bounded
+worker, independently regenerate the exact positive files and all three
+control packages (including the opacity variant), use separate fresh directories
 and caches, and run a whole-library source check, for example:
 
     ANTT_CACHE_DIR=<fresh-private-cache> antt check --no-cache src
 
 The positive package must check both `Model` and `Consumer`, without holes or
-axioms, and the negative controls must obtain a concrete theorem rejection of
-`factorial_base`, not just a process timeout, import/build failure, memory
-error or separately broken consumer. Record exact source/tool/library hashes,
+axioms, and the false-theorem and wrong-base controls must obtain a concrete theorem
+rejection of `factorial_base`. The opacity control must reject direct
+`refl` for `base_again` while the Model still checks. A process timeout,
+import/build failure, memory error or separately broken consumer is not
+a proof rejection. Record exact source/tool/library hashes,
 actual flags, module coverage and complete diagnostics; recheck with an
 approved independent slow kernel if appropriate. Do not pass
 `--allow-holes`, `--allow-axioms`, `--interfaces` or link/cached proof evidence
@@ -189,7 +217,7 @@ as a substitute. Treat resource exhaustion as inconclusive.
 Nothing in this recipe authorizes a build or proof run today.
 
 Reference anchors read at the upstream pin, for the syntax/architecture
-choices (full proof checking is deferred):
+choices (including archived fixture verification and outstanding trust gates):
 
 - `antt/README.md`: blob `e4bd253a3aefd489ba5b06c89bc88b93e9a6024e`
   (trusted base and fresh-cache slow kernel distinction).
