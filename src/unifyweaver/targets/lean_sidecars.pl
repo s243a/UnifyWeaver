@@ -11,7 +11,7 @@ require(Goal, Reason) :-
 
 
 %% lean_sidecar_package(+Profile, +SourceText, -Package)
-% Profiles: factorial_i64, fold_add_i64, fold_sub_i64.
+% Profiles: factorial_i64, fold_add_i64, fold_sub_i64, fold_mul_i64.
 % SourceText is the exact two-clause source, not a file or consulted predicate.
 % Return package(Name/Arity, Profile, [file(Name, Text), ...]).
 % No writes, compilation, registration, clause execution or trusted admission.
@@ -33,7 +33,7 @@ shape_predicate(factorial(Name), Name, 2).
 shape_predicate(fold(Name, _), Name, 3).
 
 classify_source(Profile, Text, Shape) :-
-    require((atom(Profile), memberchk(Profile, [factorial_i64, fold_add_i64, fold_sub_i64])), unknown_profile),
+    require((atom(Profile), memberchk(Profile, [factorial_i64, fold_add_i64, fold_sub_i64, fold_mul_i64])), unknown_profile),
     require(string(Text), source_must_be_string),
     string_length(Text, Len),
     require(Len =< 16384, source_too_large),
@@ -57,6 +57,7 @@ classify_source(Profile, Text, Shape) :-
 
 profile_step(fold_add_i64, add).
 profile_step(fold_sub_i64, sub).
+profile_step(fold_mul_i64, mul).
 
 read_two(S, Base, Rec) :-
     read_plain(S, Base),
@@ -117,11 +118,14 @@ classify_fold(Name, BaseArgs, Args, Body, Op) :-
     require((term_args(Step, is, [Acc1,Expr]), var(Acc1)), fold_step_shape),
     require(distinct_vars([H,T,Acc,Result,Acc1]), fold_alias),
     require((compound(Expr), compound_name_arguments(Expr, Symbol, [L,Q])), fold_step_shape),
-    require(memberchk(Symbol, ['+','-']), unsupported_step),
+    require(fold_symbol(Symbol, Op), unsupported_step),
     require((L == Acc, Q == H), fold_operand_order),
     require(term_args(Call, Name, [C1,C2,C3]), fold_recursive_name),
-    require((C1 == T, C2 == Acc1, C3 == Result), fold_recursive_args),
-    ( Symbol == '+' -> Op = add ; Op = sub ).
+    require((C1 == T, C2 == Acc1, C3 == Result), fold_recursive_args).
+
+fold_symbol('+', add).
+fold_symbol('-', sub).
+fold_symbol('*', mul).
 
 asset_text(File, Text) :-
     source_file(lean_sidecars:asset_text(_,_), This),
@@ -140,3 +144,4 @@ render_shape(fold(Name, Op), Lean) :-
     format(string(Lean), T, [Namespace, Symbol, LibraryStep, Spec, Namespace]).
 operation(add, '+', addStep, 'PrefixSumsFit').
 operation(sub, '-', subStep, 'PrefixDifferencesFit').
+operation(mul, '*', mulStep, 'PrefixProductsFit').
