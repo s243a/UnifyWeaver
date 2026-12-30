@@ -59,8 +59,9 @@ seconds. ``receipt.json`` is written after every step, so what was checked
 before a stop is kept. ``answers_verdict`` is FAIL only for a wrong answer,
 PASS only once checks 1 to 6 are through, and otherwise INCOMPLETE: a time
 limit, a signal, too little memory, a driver that refuses a kernel.
-``times_verdict`` is separate. The exit code is 0, 1 for FAIL and 3 for
-INCOMPLETE in either.
+``times_verdict`` and ``all_depths_verdict`` are separate. The exit code is 1
+for FAIL, 3 if anything that was asked for is INCOMPLETE or the watched process
+ended in a way of its own, and otherwise 0.
 
 ``--cpu`` goes through the same steps with the simulator in the card's place
 (it writes into the same buffers of junk) and without the card's times.
@@ -106,6 +107,7 @@ KERNELS = {"counts only": "[nested(true), parse(false)]",
 LIMIT_S = 900                   # for the kernel of all depths, compile included
 SMALL = {"every": 20, "batches": [1, 1024], "limit_s": 900}
 FULL = {"every": 1, "batches": list(C.BATCHES), "limit_s": 3600}
+KNOWN = 4                       # the watched process's exit code when its receipt says what happened
 BLOCK = 128                     # threads in a block, as ``_CudaRowKernel.launch`` has it
 WRONG = (C.Wrong, G.Refused, ValueError)        # what the readers and the checks raise for a wrong answer
 
@@ -114,7 +116,8 @@ class Receipt(dict):
     """What is known so far, in a file that is whole after every step."""
 
     def __init__(self, path, **known):
-        super().__init__(answers_verdict="INCOMPLETE", times_verdict="INCOMPLETE", stage=None, passed=[], **known)
+        super().__init__(answers_verdict="INCOMPLETE", times_verdict="INCOMPLETE", all_depths_verdict="NOT ASKED",
+                         stage=None, passed=[], **known)
         self.path = Path(path)
         self.save()
 
@@ -138,12 +141,13 @@ class Receipt(dict):
     @contextmanager
     def outcome(self, verdict, done):
         """The verdict of several steps. A wrong answer is FAIL for the
-        answers, wherever it shows. Any other end leaves both as they are."""
+        answers, wherever it shows. Any other end leaves them as they are."""
+        self[verdict] = "INCOMPLETE"
         try:
             yield
             self[verdict] = done
         except WRONG as e:
-            self.update(answers_verdict="FAIL", failure=str(e)[:3000])
+            self.update({verdict: "FAIL", "answers_verdict": "FAIL", "failure": str(e)[:3000]})
             raise
         except Exception as e:
             why = C.no_memory(e) if isinstance(e, torch.cuda.OutOfMemoryError) else f"{type(e).__name__}: {e}"
@@ -154,7 +158,8 @@ class Receipt(dict):
 
 
 def watched(command, limit_s, env=None) -> str:
-    """Runs a command with all that it starts. ``""`` if it ended by itself."""
+    """Runs a command with all that it starts. ``""`` if it ended by itself
+    and its receipt says how."""
     def ended(*_):
         raise KeyboardInterrupt
 
@@ -162,7 +167,9 @@ def watched(command, limit_s, env=None) -> str:
     process = subprocess.Popen(command, env=env, start_new_session=True)
     try:
         code = process.wait(timeout=limit_s)
-        return f"ended by signal {-code}, cause not known" if code < 0 else ""
+        if code in (0, KNOWN):
+            return ""
+        return f"ended {f'by signal {-code}' if code < 0 else f'with code {code}'}, cause not known"
     except subprocess.TimeoutExpired:
         return f"stopped after {limit_s} s"
     finally:
@@ -283,6 +290,8 @@ def child(args) -> int:
             rows = np.resize(work["rows"], (n, work["rows"].shape[1]))
             x = torch.from_numpy(rows).to(dev).to(torch.float32)
             raw = C.Raw(chart, dev, kernel, most=n)
+            C.same(raw(rows)[0], np.resize(work["want"], (n, work["want"].shape[1])),
+                   f"all depths in one launch, {n} rows")
             report["ms"][f"{n} parses"] = C.median_of(
                 {"kernel": (C.device_ms, lambda: raw.launch(x))}, dev, C.ROUNDS, 0.5)["kernel"]
     except WRONG as e:
@@ -382,9 +391,6 @@ def main() -> int:
         return child(args)
     if args.worker:
         return worker(args)
-    if not args.cpu and not torch.cuda.is_available():
-        print("no CUDA device")
-        return 2
     out = Path(args.out or tempfile.mkdtemp(prefix="nested_grammar_"))
     out.mkdir(parents=True, exist_ok=True)
     path = out / "receipt.json"
@@ -400,18 +406,22 @@ def verdict(path, end) -> int:
     """Adds how the watched process ended, prints the outcome, and gives the exit code."""
     receipt = json.loads(path.read_text()) if path.exists() else {
         "answers_verdict": "INCOMPLETE", "times_verdict": "INCOMPLETE", "stage": "before the first step"}
-    if end:
-        receipt["stopped"] = end
-        path.write_text(json.dumps(receipt, indent=1) + "\n")
-    answers, times = receipt["answers_verdict"], receipt["times_verdict"]
-    for what in ("failure", "stopped"):
+    if end:                                     # beside what the process itself had to say
+        receipt["ended"] = end
+    verdicts = [receipt.get(f"{part}_verdict", "INCOMPLETE") for part in ("answers", "times", "all_depths")]
+    code = 1 if "FAIL" in verdicts else 3 if end or "INCOMPLETE" in verdicts else 0
+    receipt["exit_code"] = code
+    path.write_text(json.dumps(receipt, indent=1) + "\n")
+    for what in ("failure", "stopped", "ended"):
         if what in receipt:
-            print(f"{what.upper()} in {receipt['stage']}: {receipt[what]}")
-    print(f"NESTED_GRAMMAR answers {answers}, times {times}, receipt in {path}")
-    return 1 if answers == "FAIL" else 3 if "INCOMPLETE" in (answers, times) else 0
+            print(f"{what.upper()} in {receipt['stage'] or 'no step'}: {receipt[what]}")
+    print("NESTED_GRAMMAR answers {}, times {}, all depths {}, receipt in {}".format(*verdicts, path))
+    return code
 
 
 def machine(args, gpu, dev) -> dict:
+    if gpu and not torch.cuda.is_available():
+        raise RuntimeError("no CUDA device")
     git = lambda *a: V.text_of("git", *a)  # noqa: E731
     known = {"commit": git("rev-parse", "HEAD"),
              "changed_files": git("status", "--porcelain", "--untracked-files=no"),
@@ -432,14 +442,19 @@ def machine(args, gpu, dev) -> dict:
 def worker(args) -> int:
     gpu = not args.cpu
     dev = torch.device("cuda:0" if gpu else "cpu")
-    receipt = Receipt(Path(args.out) / "receipt.json", **machine(args, gpu, dev), kernels={}, checks={}, ms={})
+    receipt = Receipt(Path(args.out) / "receipt.json", kernels={}, checks={}, ms={})
     try:
         with receipt.outcome("answers_verdict", "PASS"):
+            with receipt.step("the machine"):
+                receipt.update(machine(args, gpu, dev))
             made = answers(args, gpu, dev, receipt)
         with receipt.outcome("times_verdict", "COMPLETE"):
             times(args, gpu, dev, receipt, *made)
+        if args.all_depths:
+            with receipt.outcome("all_depths_verdict", "PASS"), receipt.step("all depths in one launch"):
+                last(args, gpu, dev, receipt, made[-1])
     except WRONG + (RuntimeError,):
-        return 1                                # the receipt says what
+        return KNOWN
     return 0
 
 
@@ -586,7 +601,7 @@ def with_threads(k):
     return measure
 
 
-def times(args, gpu, dev, receipt, charts, on_cpu, pool, readers, encoders, nested, rows, want, reading) -> None:
+def times(args, gpu, dev, receipt, charts, on_cpu, pool, readers, encoders, nested, rows, want, _) -> None:
     counts, usual = charts["counts only"], torch.get_num_threads()
     mix, right = rows[:len(nested)], want[:len(nested)]
     receipt["batches_are_made_of"] = {
@@ -638,15 +653,18 @@ def times(args, gpu, dev, receipt, charts, on_cpu, pool, readers, encoders, nest
             for step, t in cell["ms"].items():
                 print(f"  {step:44s} {t[0]}")
 
-    if args.all_depths:
-        with receipt.step("all depths in one launch"):
-            some = slice(None) if gpu else slice(300)
-            if gpu:
-                torch.cuda.empty_cache()
-            done = all_depths(reading.rows.cpu().numpy()[some], reading.answers.cpu().numpy()[some], Path(args.out),
-                              dev, args.batches if gpu else [1])
-            receipt["all_depths_in_one_launch"] = done
-            print(f"all depths in one launch: {json.dumps(done)}")
+
+def last(args, gpu, dev, receipt, reading) -> None:
+    """The kernel of all depths, and what became of it."""
+    some = slice(None) if gpu else slice(300)
+    if gpu:
+        torch.cuda.empty_cache()
+    done = all_depths(reading.rows.cpu().numpy()[some], reading.answers.cpu().numpy()[some], Path(args.out), dev,
+                      args.batches if gpu else [1])
+    receipt["all_depths_in_one_launch"] = done
+    print(f"all depths in one launch: {json.dumps(done)}")
+    if "stopped" in done:
+        raise RuntimeError(f"all depths in one launch: {done['stopped']}")
 
 
 if __name__ == "__main__":

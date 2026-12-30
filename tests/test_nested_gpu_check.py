@@ -20,6 +20,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "examples" / "ptx_rows"))
@@ -42,7 +43,11 @@ def alive(pid) -> bool:
 class WatchedTests(unittest.TestCase):
     def test_ends_by_itself(self):
         self.assertEqual(N.watched([sys.executable, "-c", "pass"], 60), "")
-        self.assertEqual(N.watched([sys.executable, "-c", "raise SystemExit(1)"], 60), "")
+        self.assertEqual(N.watched([sys.executable, "-c", f"raise SystemExit({N.KNOWN})"], 60), "")
+
+    def test_a_crash_is_noted(self):
+        self.assertEqual(N.watched([sys.executable, "-c", "raise SystemExit(1)"], 60),
+                         "ended with code 1, cause not known")
 
     def test_time_limit_stops_what_it_started_too(self):
         with tempfile.TemporaryDirectory() as d:
@@ -106,7 +111,7 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(self.run_with(None, RuntimeError("x")),
                          (3, "PASS", "INCOMPLETE", "three", ["one", "two"]))
         self.assertEqual(self.run_with(None, C.Wrong("x")),
-                         (1, "FAIL", "INCOMPLETE", "three", ["one", "two"]))
+                         (1, "FAIL", "FAIL", "three", ["one", "two"]))
 
     def test_stopped_from_outside(self):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -117,8 +122,45 @@ class ReceiptTests(unittest.TestCase):
                 raise KeyboardInterrupt             # nothing is written after this
             self.assertEqual(N.verdict(self.path, "stopped after 5 s"), 3)
         kept = json.loads(self.path.read_text())
-        self.assertEqual((kept["answers_verdict"], kept["stage"], kept["stopped"], len(kept["passed"])),
+        self.assertEqual((kept["answers_verdict"], kept["stage"], kept["ended"], len(kept["passed"])),
                          ("INCOMPLETE", "two", "stopped after 5 s", 1))
+
+    def test_a_crash_after_everything_passed(self):
+        code, *verdicts, _, passed = self.run_with(end="ended by signal 11, cause not known")
+        self.assertEqual((code, verdicts, len(passed)), (3, ["PASS", "COMPLETE"], 3))
+
+    def last_step(self, report):
+        """The kernel of all depths, when its own process reports this."""
+        class Reading:
+            rows = answers = torch.zeros((1, 1))
+
+        args = N.arguments(["--cpu", "--full", "--out", str(self.path.parent)])
+        with contextlib.redirect_stdout(io.StringIO()):
+            receipt = N.Receipt(self.path)
+            receipt.update(answers_verdict="PASS", times_verdict="COMPLETE")
+            done = mock.Mock(returncode=0, stdout=json.dumps(report), stderr="")
+            with mock.patch.object(N.subprocess, "run", return_value=done), \
+                    mock.patch.object(N.G, "lower", return_value={}), contextlib.suppress(C.Wrong, RuntimeError):
+                with receipt.outcome("all_depths_verdict", "PASS"), receipt.step("all depths"):
+                    N.last(args, False, torch.device("cpu"), receipt, Reading)
+            code = N.verdict(self.path, "")
+        kept = json.loads(self.path.read_text())
+        return (code, kept["answers_verdict"], kept["times_verdict"], kept["all_depths_verdict"],
+                [n for n, _ in kept["passed"]])
+
+    def test_all_depths_has_its_own_verdict(self):
+        self.assertEqual(self.last_step({}), (0, "PASS", "COMPLETE", "PASS", ["all depths"]))
+        self.assertEqual(self.last_step({"stopped": "x"}), (3, "PASS", "COMPLETE", "INCOMPLETE", []))
+        self.assertEqual(self.last_step({"wrong": "x"}), (1, "FAIL", "COMPLETE", "FAIL", []))
+
+    def test_no_card(self):
+        args = N.arguments(["--out", str(self.path.parent)])
+        with mock.patch.object(N.torch.cuda, "is_available", return_value=False), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(N.worker(args), N.KNOWN)
+            self.assertEqual(N.verdict(self.path, ""), 3)
+        kept = json.loads(self.path.read_text())
+        self.assertEqual((kept["stage"], kept["stopped"]), ("the machine", "RuntimeError: no CUDA device"))
 
     def test_no_receipt_at_all(self):
         with contextlib.redirect_stdout(io.StringIO()):
