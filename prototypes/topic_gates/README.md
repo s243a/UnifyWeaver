@@ -24,11 +24,11 @@ What it does say:
 
 - **The gain is about what practice showed** (0.0041 there), and small: about 1% of the log loss. If topics help, they help little.
 - **Different rules for different topics:** no sign of that yet. Most of the gain is a level for a whole topic: readings about business are right more often, those about sport and politics less.
-- **On the natural mix there is nothing** (-0.0004). The test holds more of the rare rules and rare actions than Wikipedia does. Weighed back, the gain is gone.
-- **Without the 52 actions that share a word with one of practice it is gone too** (-0.0009, -0.0081 to 0.0059).
+- **It depends on the draw.** The test holds more of the rare rules and actions than were found. Weighed back to all readings that were found, before the draw, FIRST is -0.0004: no clear gain shown.
+- **Without the 52 actions that share a word with one of practice** it is -0.0009 (-0.0081 to 0.0059), also no clear gain.
 - **It is uneven:** 0.017 in business and 0.010 in sport, but -0.008 in war and -0.013 in politics. These are 5 looks at one test, for description only.
 - **The kind of the parties didn't hold up:** 0.0049 in practice, -0.0002 here.
-- **The language model alone does far more** for the same readings: 0.368 falls to 0.287.
+- **The language model's score adds much more:** put beside the general gates, it lowers the log loss from 0.368 to 0.287. The model alone wasn't measured here.
 
 A topic's gates are for a reading that Prolog has. A right sentence that Prolog doesn't read is a miss and isn't counted here.
 
@@ -37,8 +37,8 @@ A topic's gates are for a reading that Prolog has. A right sentence that Prolog 
 - Nothing here is about the order of a search.
 - Only the rules were moved. A microtheory in Cyc also holds assumptions, such as "a car is usually sold by its maker". Those are untested.
 - The five topics are Claude's first choice, made after looking at which rules were right in used sentences. Learned topics could do better.
-- Claude wrote the rules, picked the actions and topics, and judged the sentences. No person checked them. Two blind readers agreed on 97.6% of the sentences (kappa 0.92) and a third settled 71, but all three are the same model, so they can share a mistake.
-- The first 14 test readers stopped without an answer because their instructions weren't in the folder. Fresh readers got the same packets.
+- Claude wrote the rules, picked the actions and topics, and judged the sentences. No person checked them. Two blind readers agreed on 97.6% of the sentences (kappa 0.92) and a third judged the 71 on which they differed or couldn't tell; 17 read directions are still unsure. All three are the same model, so they can share a mistake.
+- One step didn't go as planned. The first 14 test readers stopped because their instructions weren't in the folder. Some had seen part or all of a packet, but none recorded an answer. 14 fresh readers got the same frozen packets.
 
 This test is spent. Another version needs new sentences.
 
