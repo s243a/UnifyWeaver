@@ -1943,6 +1943,23 @@ nc_local(Items) :-
 nc_clause_cut(builtin_call(B, _)) :- text_to_string(B, "!/0").
 
 %% Run all tests
+% once/1 and forall/2 expand to an if-then-else, whose condition can be a
+% variable. That is a goal of its own, call/1.
+test_wam_variable_goal_in_construct :-
+    Test = 'WAM: a variable goal in once/1 and forall/2 is call/1',
+    setup_call_cleanup(
+        ( assertz((user:var_goal_once(G) :- once(G))),
+          assertz((user:var_goal_forall(G, T) :- forall(G, T))) ),
+        (   forall(( member(PI-Calls, [var_goal_once/1-1, var_goal_forall/2-2]),
+                     member(Options, [[], [ite_use_y_level(true)]]) ),
+                   ( compile_predicate_to_wam(PI, Options, Code),
+                     findall(x, sub_atom(Code, _, _, _, 'call call/1, 1'), Xs),
+                     length(Xs, Calls) ))
+        ->  pass(Test)
+        ;   fail_test(Test, 'no call/1 for the variable')
+        ),
+        ( retractall(user:var_goal_once(_)), retractall(user:var_goal_forall(_, _)) )).
+
 run_tests :-
     format('~n========================================~n'),
     format('WAM Target Test Suite~n'),
@@ -1990,6 +2007,7 @@ run_tests :-
     test_wam_branch_var_init_place,
     test_wam_branch_var_check_fails_closed,
     test_wam_nested_cut_is_local_to_condition,
+    test_wam_variable_goal_in_construct,
     test_wam_xreg_not_reused_within_clause,
     test_wam_sole_negation_frame_gate,
     test_wam_a2_indexing,

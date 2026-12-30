@@ -65,10 +65,15 @@ parse_lines_fs([Line|Rest], PC, Instrs, Labels) :-
     ).
 
 tokenize_fs(Line, Term) :-
-    split_string(Line, " \t", " \t,", Tokens),
-    exclude(=(""), Tokens, [MStr|Args]),
+    split_string(Line, " \t", " \t", Tokens),
+    maplist(without_comma_fs, Tokens, Words),
+    exclude(=(""), Words, [MStr|Args]),
     atom_string(M, MStr),
     Term =.. [M|Args].
+
+% The comma after an operand. One in front is the name of a conjunction, ,/2.
+without_comma_fs(Token, Word) :-
+    ( string_concat(Word0, ",", Token) -> Word = Word0 ; Word = Token ).
 
 % ============================================================================
 % Lowerability — same whitelist as Haskell emitter
@@ -769,7 +774,7 @@ native_instr_fs(I) :-
 
 %% det_builtin_fs(+Op) is semidet.
 %  Builtins whose `step` case leaves no choice point and goes on to the next
-%  instruction. Any other (member/2, select/3, catch/3) is handed over, so a
+%  instruction. Any other (member/2, select/3, catch/3, \+/1) is handed over, so a
 %  builtin missing here is slower and never wrong.
 det_builtin_fs(Op) :-
     parse_functor_fs(Op, Name, _),
@@ -783,7 +788,7 @@ det_builtin_name_fs(Name) :-
     memberchk(Name, [true, fail, =, \=, ==, \==, @<, @=<, @>, @>=, compare,
                      is, <, >, >=, =<, =:=, =\=, succ,
                      var, nonvar, atom, integer, float, number, compound, is_list,
-                     functor, arg, =.., copy_term, \+,
+                     functor, arg, =.., copy_term,
                      length, append, reverse, last, nth0, nth1, memberchk, delete,
                      numlist, sort, msort,
                      atom_concat, atom_length, string_length, char_code, atom_codes,

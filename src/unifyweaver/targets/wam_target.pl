@@ -2839,7 +2839,9 @@ next_ite_label(ElseLabel, ContLabel) :-
     format(atom(ContLabel), "L_ite_cont_~w", [N1]).
 
 %% flatten_conjunction(+Conj, -GoalList)
-%  Flatten (A, B, C) into [A, B, C].
+%  Flatten (A, B, C) into [A, B, C]. A variable is a goal of its own.
+flatten_conjunction(Goal, Goals) :- var(Goal), !,
+    Goals = [call(Goal)].
 flatten_conjunction((A, B), Goals) :- !,
     flatten_conjunction(A, AG),
     flatten_conjunction(B, BG),

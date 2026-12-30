@@ -127,14 +127,10 @@ test_fsharp_negation_step_handler_present :-
         %% interned op name produced by the WAM compiler.
         sub_string(S, _, _, _, "BuiltinCall (\"\\\\+/1\""),
         %% Member fast path inline list walk.
-        sub_string(S, _, _, _, "Str (\"member\", [needle; haystack])"),
-        %% true / fail fast paths.
-        sub_string(S, _, _, _, "Atom \"true\""),
-        sub_string(S, _, _, _, "Atom \"fail\""),
-        %% General path resolves the goal label via WcLabels and
-        %% executes the snapshot through the run loop.
-        sub_string(S, _, _, _, "Map.tryFind goalKey ctx.WcLabels"),
-        sub_string(S, _, _, _, "run ctx snapshot")
+        sub_string(S, _, _, _, "Str (\"member\", [ needle; haystack ])"),
+        %% General path: a goal that is a term, in the same run loop.
+        sub_string(S, _, _, _, "let general () = callMeta \"\\\\+/1\" s next"),
+        sub_string(S, _, _, _, "and runGoal (ctx: WamContext) (s: WamState) : WamState option =")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing \\+/1 step case patterns')
     ).
