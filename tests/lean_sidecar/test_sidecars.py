@@ -40,8 +40,8 @@ def txt(p,s): save(p,s.encode())
 txt('logs/toolchains.txt',
     f'{SWI_VERSION}\nSWI binary SHA-256 {sha(Path(SWI).read_bytes())}\n'
     f'{LEAN_VERSION}\n'+(f'Lean binary SHA-256 {sha(Path(LEAN).read_bytes())}\n' if PROVE else ''))
-assert sha((ASSETS/'Pilot.lean').read_bytes())=='e31467342544a6aa6f42a827edc85aef31a8089b4cff0624d3ff6dd2dc173936', 'Reviewed Pilot source changed'
-asset_hashes={'lean-toolchain': '55e97be96000b5e9e290c9e74482e5e317861499a5540353ce845471bded8cea', 'fold.lean.in': '22b42c7355a1e1716e4d7e964dcac88f266fcae874b4f879a7c5e54faf581983', 'Pilot.lean': 'e31467342544a6aa6f42a827edc85aef31a8089b4cff0624d3ff6dd2dc173936', 'factorial.lean.in': 'dfe74cd9c20fd9e02d71e5a0d056d2c02d01332ec2c39ca697db5f94d2a7f21e'}
+assert sha((ASSETS/'Pilot.lean').read_bytes())=='06cca51310428070dd43101de92df887d2ef4e4ed9a195ec8d2a2563e5b258fd', 'Reviewed Pilot source changed'
+asset_hashes={'lean-toolchain': '55e97be96000b5e9e290c9e74482e5e317861499a5540353ce845471bded8cea', 'fold.lean.in': '22b42c7355a1e1716e4d7e964dcac88f266fcae874b4f879a7c5e54faf581983', 'Pilot.lean': '06cca51310428070dd43101de92df887d2ef4e4ed9a195ec8d2a2563e5b258fd', 'factorial.lean.in': 'dfe74cd9c20fd9e02d71e5a0d056d2c02d01332ec2c39ca697db5f94d2a7f21e'}
 for file,digest in asset_hashes.items():
     assert sha((ASSETS/file).read_bytes())==digest, f'Reviewed Lean asset changed: {file}'
 pins={}
@@ -56,6 +56,8 @@ cases=[
  ('UW_sum_alias','sum_alias','fold_add_i64','add'),
  ('UW_sub_fold','sub_fold','fold_sub_i64','sub'),
  ('UW_sub_alias','sub_alias','fold_sub_i64','sub'),
+ ('UW_mul_fold','mul_fold','fold_mul_i64','mul'),
+ ('UW_mul_alias','mul_alias','fold_mul_i64','mul'),
 ]
 results={}
 def emit(path,profile,part='model'):
@@ -74,8 +76,8 @@ def positive(module,name,profile,op,wd):
     if op=='factorial':
         assert '(n + 1) * model n' in s and '0 ≤ n ∧ n ≤ 20' in s
     else:
-        sign='+' if op=='add' else '-'
-        spec='PrefixSumsFit' if op=='add' else 'PrefixDifferencesFit'
+        sign={'add':'+','sub':'-','mul':'*'}[op]
+        spec={'add':'PrefixSumsFit','sub':'PrefixDifferencesFit','mul':'PrefixProductsFit'}[op]
         assert f'def step (a x : Int) : Int := a {sign} x' in s
         assert f'Pilot.{op}Step a x := rfl' in s and f'AnTT counterpart: {spec}' in s
         assert 'Pilot.PrefixFits step seed xs' in s and 'Pilot.ItemsFit xs' in s
@@ -94,6 +96,7 @@ def positive(module,name,profile,op,wd):
 fact=(ROOT/'inputs/factorial.pl').read_text()
 add=(ROOT/'inputs/test_sum.pl').read_text()
 sub=(ROOT/'inputs/sub_fold.pl').read_text()
+mul=(ROOT/'inputs/mul_fold.pl').read_text()
 refusals=[
  ('wrong_factorial_base',fact.replace('(0, 1)','(0, 2)'),'factorial_i64','wrong_factorial_base'),
  ('base_not_zero',fact.replace('(0, 1)','(1, 1)'),'factorial_i64','wrong_factorial_base'),
@@ -110,7 +113,17 @@ refusals=[
  ('wrong_fold_init',add.replace('([], Acc, Acc)','([], Acc, 0)'),'fold_add_i64','wrong_fold_base'),
  ('reverse_add',add.replace('Acc + H','H + Acc'),'fold_add_i64','fold_operand_order'),
  ('reverse_sub',sub.replace('Acc - H','H - Acc'),'fold_sub_i64','fold_operand_order'),
- ('multiply_fold',add.replace('Acc + H','Acc * H'),'fold_add_i64','unsupported_step'),
+ ('multiply_fold',add.replace('Acc + H','Acc * H'),'fold_add_i64','profile_step_mismatch'),
+ ('reverse_mul',mul.replace('Acc * H','H * Acc'),'fold_mul_i64','fold_operand_order'),
+ ('mul_as_sub',mul,'fold_sub_i64','profile_step_mismatch'),
+ ('add_as_mul',add,'fold_mul_i64','profile_step_mismatch'),
+ ('sub_as_mul',sub,'fold_mul_i64','profile_step_mismatch'),
+ ('div_as_mul',mul.replace('Acc * H','Acc // H'),'fold_mul_i64','unsupported_step'),
+ ('mul_wrong_init',mul.replace('([], Acc, Acc)','([], Acc, 1)'),'fold_mul_i64','wrong_fold_base'),
+ ('mul_step_alias',mul.replace('Acc1 is','Acc is'),'fold_mul_i64','fold_alias'),
+ ('mul_wrong_acc',mul.replace('mul_fold(T, Acc1, S)','mul_fold(T, Acc, S)'),'fold_mul_i64','fold_recursive_args'),
+ ('mul_nested_step',mul.replace('Acc * H','Acc * (H+1)'),'fold_mul_i64','fold_operand_order'),
+ ('mul_extra_clause',mul+'mul_fold([],1,1).\n','fold_mul_i64','extra_term'),
  ('count_fold',add.replace('Acc + H','Acc + 1'),'fold_add_i64','fold_operand_order'),
  ('nested_step',add.replace('Acc + H','Acc + H * H'),'fold_add_i64','fold_operand_order'),
  ('other_fold_call',add.replace('test_sum(T, Acc1, S)','other(T, Acc1, S)'),'fold_add_i64','fold_recursive_name'),
@@ -176,11 +189,22 @@ MAX=9223372036854775807
 fold_cases=[([],7),([2,3],7),([1,-1],MAX),([-1,1],MAX),([0],MIN),
             ([],MAX+1),([MAX+1],-1),([MAX+1],MAX),
             ([-3,0,5],-10)]
+# Multiplication-specific boundary cases: final zero does not repair an
+# overflowing earlier product, and zero must not hide an out-of-range item
+# or seed. All expected arithmetic uses unbounded integers.
+mul_cases=[([],7),([2,3],7),([-2,3],7),([-3,-2],7),([2,0],MAX),
+           ([-1,0],MIN),([0,2],MAX),([1],MIN),([1],MAX),([-1],MIN),
+           ([-1],MAX),([0],MIN),([],MAX+1),([0],MAX+1),([MAX+1],0),
+           ([MAX+1],-1),([MIN-1],0),([MIN],1),([MAX],1),([MIN],-1)]
+def cases_for_fold(op): return mul_cases if op=='mul' else fold_cases
 def list_lit(xs): return '['+','.join(str(x) for x in xs)+']'
 def fold_eval(op,xs,seed):
     a=seed;ok=MIN<=a<=MAX and all(MIN<=x<=MAX for x in xs)
     for x in xs:
-        a=a+x if op=='add' else a-x
+        if op=='add': a=a+x
+        elif op=='sub': a=a-x
+        elif op=='mul': a=a*x
+        else: raise AssertionError(op)
         ok=ok and MIN<=a<=MAX
     return a,ok
 def oracle(module,name,op):
@@ -194,7 +218,7 @@ def oracle(module,name,op):
         calls.append(f'(\\+ {name}(-1,_)),writeln(none)')
         expect.append('none')
     else:
-        for i,(xs,seed) in enumerate(fold_cases):
+        for i,(xs,seed) in enumerate(cases_for_fold(op)):
             calls.append(f'findall(R,{name}({list_lit(xs)},{seed},R),[V{i}]),writeln(V{i})')
             expect.append(str(fold_eval(op,xs,seed)[0]))
     r=subprocess.run([SWI,'-q','-f','none','-s',str(p),'-g',','.join(calls),'-t','halt'],
@@ -254,7 +278,7 @@ with tempfile.TemporaryDirectory(prefix='lean-sidecar-') as w:
             consumer.append(f'example : {ns}.checked (-1) = none := by decide')
         else:
             consumer.append(f'theorem reuse_{name} (xs : List Int) (seed : Int) (items : {ns}.itemsFit xs) (safe : {ns}.prefixFits seed xs) : {ns}.checked xs seed = some ({ns}.model xs seed) ∧ Pilot.Fits64 ({ns}.model xs seed) := {ns}.checked_contract xs seed items safe')
-            for (xs,seed),val in zip(fold_cases,observed):
+            for (xs,seed),val in zip(cases_for_fold(op),observed):
                 actual,ok=fold_eval(op,xs,seed)
                 assert str(actual)==val
                 lit=list_lit(xs);seedlit=lean_int(seed);value=lean_int(actual)
@@ -262,7 +286,7 @@ with tempfile.TemporaryDirectory(prefix='lean-sidecar-') as w:
                 ret=f'some {value}' if ok else 'none'
                 consumer.append(f'example : {ns}.checked {lit} {seedlit} = {ret} := by decide')
     # Alpha-renaming changes the generated name alone, not behavior or proof.
-    for base,alias,base_name,alias_name in [('UW_factorial','UW_fact_alias','factorial','fact_alias'),('UW_test_sum','UW_sum_alias','test_sum','sum_alias'),('UW_sub_fold','UW_sub_alias','sub_fold','sub_alias')]:
+    for base,alias,base_name,alias_name in [('UW_factorial','UW_fact_alias','factorial','fact_alias'),('UW_test_sum','UW_sum_alias','test_sum','sum_alias'),('UW_sub_fold','UW_sub_alias','sub_fold','sub_alias'),('UW_mul_fold','UW_mul_alias','mul_fold','mul_alias')]:
         assert (wd/f'{base}.lean').read_text().replace('UW_'+base_name,'UW_'+alias_name)==(wd/f'{alias}.lean').read_text()
     if not PROVE:
         summary={'source_cases':results,'refusal_count':len(refusals),'oracle_rows':n_oracle,
@@ -271,6 +295,16 @@ with tempfile.TemporaryDirectory(prefix='lean-sidecar-') as w:
         txt('summary.json',json.dumps(summary,indent=2,sort_keys=True)+'\n')
         print(json.dumps(summary,indent=2,sort_keys=True))
         sys.exit(0)
+    # Explicit imported controls separate final representability, prefix safety
+    # and individually representable items. A final zero is not enough.
+    consumer += [
+        'theorem mul_max_final_fits : Pilot.Fits64 (UW_mul_fold.model [2,0] Pilot.maxI64) := by decide',
+        'theorem mul_max_prefix_bad : ¬ Pilot.PrefixFits UW_mul_fold.step Pilot.maxI64 [2,0] := by decide',
+        'theorem mul_min_final_fits : Pilot.Fits64 (UW_mul_fold.model [-1,0] Pilot.minI64) := by decide',
+        'theorem mul_min_prefix_bad : ¬ Pilot.PrefixFits UW_mul_fold.step Pilot.minI64 [-1,0] := by decide',
+        'theorem mul_item_bad_even_with_zero : UW_mul_fold.itemsFitBool [Pilot.maxI64 + 1] = false := by decide',
+        'theorem mul_zero_before_large_is_safe : UW_mul_fold.checked [0,2] Pilot.maxI64 = some 0 := by decide',
+    ]
     consumer='\n'.join(consumer)+'\n';(wd/'Consumer.lean').write_text(consumer)
     save('generated/Consumer.lean',consumer.encode());compile('Consumer')
     # Pair the exact generated model theorem with a false imported consumer.
@@ -289,9 +323,16 @@ with tempfile.TemporaryDirectory(prefix='lean-sidecar-') as w:
     r=compile('MissingProof',1)
     diag=(r.stdout+r.stderr).decode()
     assert diag.count('error:')==1 and 'unknown identifier' in diag and 'UW_factorial.proof_not_supplied' in diag,diag
+    # A false safety claim with an in-range final zero must still be rejected.
+    bad_mul='import UW_mul_fold\nset_option warningAsError true\ntheorem bad_mul_prefix : UW_mul_fold.checked [2,0] Pilot.maxI64 = some 0 := by decide\n'
+    (wd/'BadMulPrefix.lean').write_text(bad_mul)
+    save('generated/BadMulPrefix.lean',bad_mul.encode())
+    r=compile('BadMulPrefix',1)
+    diag=(r.stdout+r.stderr).decode()
+    assert diag.count('error:')==1 and 'decide' in diag and 'false' in diag,diag
     # Audit all named definitions and theorems in each generated module plus
     # the independently compiled consumers; use the prior audited Pilot.
-    names=[]
+    names=['Pilot.mulStep']
     for module,name,profile,op in cases:
         names += [f'UW_{name}.{x}' for x in re.findall(r'^(?:theorem|def) ([A-Za-z][A-Za-z0-9_]*)',(wd/f'{module}.lean').read_text(),re.M)]
     names+=re.findall(r'^theorem ([A-Za-z][A-Za-z0-9_]*)',consumer,re.M)+['base_control']
@@ -315,14 +356,23 @@ with tempfile.TemporaryDirectory(prefix='lean-sidecar-') as w:
     assert b'step_matches_library' in wrong.encode()
     diag=(r.stdout+r.stderr).decode()
     assert diag.count('error:')==1 and 'type mismatch' in diag and 'step a x = Pilot.subStep a x : Prop' in diag,diag
+    # Multiplication's actual source mapping is independently checked. A wrong
+    # operation must fail even though generic fold safety lemmas remain valid.
+    wrong_mul=(wd/'UW_mul_fold.lean').read_text().replace(':= a * x',':= a + x')
+    assert wrong_mul!=(wd/'UW_mul_fold.lean').read_text()
+    wrong_mul=wrong_mul.replace('UW_mul_fold','UW_wrong_mul');(wd/'WrongMul.lean').write_text(wrong_mul)
+    save('generated/WrongMul.lean',wrong_mul.encode())
+    r=compile('WrongMul',1)
+    diag=(r.stdout+r.stderr).decode()
+    assert diag.count('error:')==1 and 'type mismatch' in diag and 'step a x = Pilot.mulStep a x : Prop' in diag,diag
     txt('logs/axioms.json',json.dumps(seen,indent=2,sort_keys=True)+'\n')
     timings={}
     for p in (OUT/'logs').glob('*.lean.time'):
         m=re.fullmatch(r'elapsed_s=(\d+(?:\.\d+)?) maxrss_kib=(\d+) exit=(\d+)\n',p.read_text())
         timings[p.name.removesuffix('.lean.time')]={'elapsed_s':float(m[1]),'maxrss_kib':int(m[2]),'exit':int(m[3])}
-    assert len(timings)==13 and sum(v['exit']==0 for v in timings.values())==10 and sum(v['exit']==1 for v in timings.values())==3
+    assert len(timings)==17 and sum(v['exit']==0 for v in timings.values())==12 and sum(v['exit']==1 for v in timings.values())==5
     summary={'source_cases':results,'refusal_count':len(refusals),'oracle_rows':n_oracle,
-             'proof_check_status':'EXECUTED', 'compiled_positive_modules':10,'generated_proof_rejections':2, 'missing_proof_rejections':1,
+             'proof_check_status':'EXECUTED', 'compiled_positive_modules':12,'generated_proof_rejections':4, 'missing_proof_rejections':1,
              'audited_constants':len(seen),'axiom_free':sum(not x for x in seen.values()),
              'total_harness_secs':round(time.monotonic()-TOTAL_START,4),
              'checker_summed_secs':round(sum(v['elapsed_s'] for v in timings.values()),4),

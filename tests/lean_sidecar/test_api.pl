@@ -20,10 +20,10 @@ user:attr_unify_hook(lean_sidecar_test_marker, _) :-
     nb_setval(lean_sidecar_callback_ran, true),
     writeln(callback_ran).
 
-expect_attributed_output_refusal(Fact) :-
+expect_attributed_output_refusal(Profile, Text) :-
     nb_setval(lean_sidecar_callback_ran, false),
     put_attr(Output, user, lean_sidecar_test_marker),
-    catch((lean_sidecar_package(factorial_i64, Fact, Output), Outcome = accepted),
+    catch((lean_sidecar_package(Profile, Text, Output), Outcome = accepted),
           refused(R), Outcome = refused(R)),
     Outcome == refused(output_must_be_variable),
     attvar(Output),
@@ -35,7 +35,15 @@ main_refusals :-
     Fold = "foo([],A,A). foo([H|T],A,R):-B is A+H,foo(T,B,R).",
     catch(lean_sidecar_package(factorial_i64, Fact, existing), refused(R), true),
     R == output_must_be_variable,
-    expect_attributed_output_refusal(Fact),
+    expect_attributed_output_refusal(factorial_i64, Fact),
+    Mul = "foo([],A,A). foo([H|T],A,R):-B is A*H,foo(T,B,R).",
+    lean_sidecar_package(fold_mul_i64, Mul, MulPackage),
+    MulPackage = package(foo/3, fold_mul_i64,
+        [file('lean-toolchain', _),file('Pilot.lean', _),file('UW_foo.lean', Model)]),
+    sub_string(Model, _, _, _, "def step (a x : Int) : Int := a * x"),
+    expect_attributed_output_refusal(fold_mul_i64, Mul),
+    expect_refusal(fold_mul_i64, Fold, profile_step_mismatch),
+    expect_refusal(fold_add_i64, Mul, profile_step_mismatch),
     expect_refusal(_, Fact, unknown_profile),
     expect_refusal(factorial_i64, _, source_must_be_string),
     expect_refusal(factorial_i64, fac/2, source_must_be_string),
