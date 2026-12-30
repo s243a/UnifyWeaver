@@ -1,0 +1,19 @@
+[
+  {"id": "empty_zero", "items": [], "seed": 0},
+  {"id": "empty_min", "items": [], "seed": -9223372036854775808},
+  {"id": "zero_max", "items": [0], "seed": 9223372036854775807},
+  {"id": "small", "items": [2, 3], "seed": 7},
+  {"id": "signed", "items": [-3, 2, 5], "seed": -12},
+  {"id": "square_edge", "items": [3037000499], "seed": 0},
+  {"id": "negative_square_edge", "items": [-3037000499], "seed": 0},
+  {"id": "square_crosses_fit_final", "items": [3037000500], "seed": -9223372036854775808},
+  {"id": "negative_square_crosses_fit_final", "items": [-3037000500], "seed": -9223372036854775808},
+  {"id": "square_crosses_final_too", "items": [3037000500], "seed": 0},
+  {"id": "min_item", "items": [-9223372036854775808], "seed": 0},
+  {"id": "max_item", "items": [9223372036854775807], "seed": 0},
+  {"id": "add_crosses", "items": [1], "seed": 9223372036854775807},
+  {"id": "add_later_crosses", "items": [0, 1, 1], "seed": 9223372036854775806},
+  {"id": "square_then_small", "items": [3037000499, 1, 0], "seed": -1},
+  {"id": "group_distinguish", "items": [2], "seed": 1},
+  {"id": "seed_negative", "items": [], "seed": -7}
+]

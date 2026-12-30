@@ -207,6 +207,17 @@ extra proofs of prefix safety and the forward fold result. Only a separate
 total copy checked termination. The archive includes seven rejected
 controls and lightweight integrity and bounded replay commands.
 
+The [sum-of-squares research archive](../tests/fixtures/rattle/sum_squares_candidate/README.md)
+records the original failed contract elaboration and corrected partial
+library check for `sum_squares/3` at private revision `d2a844a9`.
+The historical proof sidecars establish separate square and addition
+bounds and the forward fold result on return under the original
+contract. The archive includes focused negative controls and lightweight
+integrity and bounded replay commands. The research result uses an
+unofficial community toolchain with cached core and visible
+`--untracked`; it grants no trusted admission or termination guarantee.
+The production sidecar emitter still refuses this composite step.
+
 The pinned guide (`rattle/docs/GUIDE.md`, lines 95 to 97) says a plain-Rattle
 `main` that uses `println!` must be `#[unconfined]`, so it can't be total or have an
 `ensures`. The lint's direct-print check enforces this.
@@ -986,7 +997,10 @@ Claims, kept apart as elsewhere:
   expression, since another grouping can give the same value and overflow elsewhere.
 - **Built and run:** the drivers match SWI and refuse the edge inputs, with
   `-C overflow-checks=on` and with `-O -C overflow-checks=off`.
-- **Not checked:** a Rattle build. **Experimental**, as for `test_sum/3`.
+- **Not checked in the original G1 experiment:** a Rattle build. **Experimental**.
+  The separate [sum-of-squares research archive](../tests/fixtures/rattle/sum_squares_candidate/README.md)
+  later records the exact partial library check with added sidecars, not
+  verification of the other generated step trees or generic proof emission.
 
 ## Stage 5, G2: two calls combined by one operation
 
