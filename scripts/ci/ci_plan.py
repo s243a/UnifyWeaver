@@ -20,6 +20,7 @@ not what never can be. The trial is there to test them.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -54,7 +55,8 @@ CIRCUIT = frozenset({"circuit_native", "circuit_backends", "circuit_torch"})
 # What reads the code that only WAM targets share, or the conformance harness.
 WAM = frozenset({"kernels", "r", "c_fact_table"} | {f"leg_{t}" for t in LEGS})
 
-# Experiments that nothing in CI names (test_ci_plan.py checks that).
+# Experiments that no CI job runs. Once any other file names one, a change to
+# that one selects everything (see named_elsewhere).
 STANDALONE = [
     "bounded_grammar_probe", "embedding_student_sweep", "fuller_frames",
     "gating_topk_coverage", "noun_rules", "other_party", "other_wordings",
@@ -148,7 +150,7 @@ BUILD_FILE = re.compile(
     r"(\.mustache)?$")
 
 
-def checks_for(path, status="M", mode="100644"):
+def checks_for(path, status="M", mode="100644", tree="HEAD"):
     """(checks, reason) for one changed path."""
     if status not in ("A", "M"):
         return EVERYTHING, f"status {status}"
@@ -156,10 +158,29 @@ def checks_for(path, status="M", mode="100644"):
         return EVERYTHING, "symlink or submodule"
     if status == "A" and BUILD_FILE.match(path):
         return EVERYTHING, "new build or loader file"
+    experiment = re.match(rf"prototypes/({'|'.join(STANDALONE)})/", path)
+    if experiment and named_elsewhere(experiment[1], tree):
+        return EVERYTHING, "another file names this experiment"
     hits = [checks for pattern, checks in RULES if pattern.match(path)]
     if not hits:
         return EVERYTHING, "no rule claims it"
     return ALWAYS.union(*hits), "claimed"
+
+
+@functools.cache
+def named_elsewhere(name, tree):
+    """Does any other file in this tree name the experiment, or can git not say?
+
+    Another experiment counts too, because a CI job may come to load that one.
+    Documents don't: that is a judgement, not proof that nothing follows them.
+    """
+    try:
+        return subprocess.run(
+            ["git", "grep", "-qw", "-e", name, tree, "--", ".", ":!*.md",
+             ":!scripts/ci/ci_plan.py", ":!tests/test_ci_plan.py", f":!prototypes/{name}"],
+            capture_output=True).returncode != 1  # 1 is "no match"
+    except OSError:
+        return True
 
 
 def git(*args):
@@ -181,14 +202,14 @@ def changed_paths(base, head):
         return None
 
 
-def plan(changes):
-    """The checks a set of changes selects, and why."""
+def plan(changes, tree="HEAD"):
+    """The checks that a set of changes ending in `tree` selects, and why."""
     if not changes:  # None (unreadable) or empty: both are a reason to run all
         return {"selected": sorted(EVERYTHING), "files": [],
                 "everything_because": ["the diff is missing or empty"]}
     selected, files, why = set(ALWAYS), [], []
     for path, status, mode in changes:
-        checks, reason = checks_for(path, status, mode)
+        checks, reason = checks_for(path, status, mode, tree)
         selected |= checks
         files.append({"path": path, "status": status, "checks": sorted(checks)})
         if reason != "claimed":
@@ -317,7 +338,7 @@ def report():
     base_head = None
     if env["GITHUB_EVENT_NAME"] == "pull_request":
         base_head = pull_request_range(event)
-        planned = plan(changed_paths(*base_head) if base_head else None)
+        planned = plan(changed_paths(*base_head), base_head[1]) if base_head else plan(None)
     else:
         planned = {"selected": sorted(EVERYTHING), "files": [],
                    "everything_because": ["only pull requests are narrowed"]}
@@ -348,7 +369,7 @@ def main(argv):
     if argv[:1] == ["report"] and len(argv) == 1:
         report()
     elif argv[:1] == ["plan"] and len(argv) == 3:
-        print(json.dumps(plan(changed_paths(argv[1], argv[2])), indent=1))
+        print(json.dumps(plan(changed_paths(argv[1], argv[2]), argv[2]), indent=1))
     else:
         sys.exit(__doc__)
 
