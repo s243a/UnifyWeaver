@@ -12,12 +12,12 @@ One item is one direction of a sentence that Prolog reads. How sure is it that t
     level       general + share of each topic x a number for the topic
     switches    level + share of each topic x a correction for each sign
     kind        like switches, but by what the search asks for (countries, companies or organizations) in place of a topic. Nothing is read for it, so it shows what a topic adds
+    both        kind and switches together
 
 Every number for a topic begins at 0, so a topic that shows nothing is left with the general gates. PULL holds it there: the larger, the more examples it takes to move.
 Each arm is fitted by itself, with all its numbers at once, so the general gates have the same chance to fit the sentences.
 """
 import collections
-import json
 import os
 import random
 import sys
@@ -30,7 +30,7 @@ import gate  # noqa: E402
 import topics  # noqa: E402
 
 WAYS, SIGNS, NAMES = gate.WAYS, gate.NAMES, list(topics.TOPICS)
-ARMS = ('general', 'level', 'switches', 'kind')
+ARMS = ('general', 'level', 'switches', 'kind', 'both')
 BASE, HEATS, LEVELS, PULLS, SEEDS = 3., (.02, .05, .1), (3., 10., 30.), (3., 10., 30., 100.), (0, 1, 2)
 KINDS = ('countries', 'companies', 'organizations')
 
@@ -52,12 +52,14 @@ def matrix(some, arm, heat, model=False, share=None):
         parts.append(np.array([[r['model'][w], r['model'][gate.OTHER[w]]] for r, w in some]) / 3)
         kinds += ['start'] * 2
     if arm != 'general':
-        z = np.array([share(r) if share else hot(r) if arm == 'kind' else topics.shares(r['topic'], heat) for r, _ in some])
-        parts.append(z)
-        kinds += ['level'] * z.shape[1]
-        if arm != 'level':
-            parts.append((z[:, :, None] * signs[:, None, :]).reshape(len(some), -1))
-            kinds += ['switch'] * (z.shape[1] * signs.shape[1])
+        blocks = [hot] if arm == 'kind' else [share or (lambda r: topics.shares(r['topic'], heat))] + [hot] * (arm == 'both')
+        for block in blocks:
+            z = np.array([block(r) for r, _ in some])
+            parts.append(z)
+            kinds += ['level'] * z.shape[1]
+            if arm != 'level':
+                parts.append((z[:, :, None] * signs[:, None, :]).reshape(len(some), -1))
+                kinds += ['switch'] * (z.shape[1] * signs.shape[1])
     return np.hstack(parts), kinds
 
 
@@ -130,8 +132,11 @@ def rows(which):
     import readers
     label, kind = readers.labels(which), {k: v[1] for k, v in actions.everything().items()}
     topic, model = (actions.read(f'{HERE}/run/{which}_{x}.json') for x in ('topics', 'model'))
-    out = []
-    for r in actions.read(f'{HERE}/run/{which}_readings.json'):
+    reading, out = actions.read(f'{HERE}/run/{which}_readings.json'), []
+    keys = {f"{r['pair']} {r['sentence']}" for r in reading}
+    if len(keys) != len(reading) or not keys == set(label) == set(topic) == set(model):
+        raise ValueError('the readings and the labels, topics or scores do not fit together')
+    for r in reading:
         k = f"{r['pair']} {r['sentence']}"
         out.append({**r, 'kind': kind[r['relation']], 'label': label[k], 'topic': topic[k], 'model': model[k]})
     return out
@@ -146,11 +151,11 @@ def attempt():
     for model in (False, True):
         lost = {a: np.mean([cross(some, a, *best[a], model=model, seed=s) for s in range(10, 15)], 0) for a in ARMS}
         print('beside the model' if model else 'Prolog alone', {a: round(float(v.mean()), 4) for a, v in lost.items()})
-        for a, b in (('switches', 'general'), ('switches', 'kind'), ('level', 'general'), ('switches', 'level'), ('kind', 'general')):
+        for a, b in (('switches', 'general'), ('both', 'kind'), ('switches', 'kind'), ('level', 'general'), ('switches', 'level'), ('kind', 'general')):
             say(f'  {a} over {b}', lost[b] - lost[a], some)
 
 
-def train():
+def trained():
     some = items(rows('practice'))
     best, out = choose(some), {}
     for model in (False, True):
@@ -158,8 +163,14 @@ def train():
             x, kinds = matrix(some, a, best[a][0], model)
             b = fit(x, np.array([float(r['label'][w] == 'yes') for r, w in some]), kinds, *best[a][1:])
             out[f'{a}{" and model" if model else ""}'] = {'heat': best[a][0], 'level': best[a][1], 'pull': best[a][2], 'numbers': [round(float(v), 6) for v in b]}
-    with open(f'{HERE}/run/trained.json', 'w') as f:
-        json.dump(out, f, indent=0)
+    return out
+
+
+def train():
+    import actions
+    if os.path.exists(f'{HERE}/frozen.json'):
+        raise SystemExit('the test is frozen')
+    actions.write(f'{HERE}/run/trained.json', trained())
 
 
 if __name__ == '__main__':

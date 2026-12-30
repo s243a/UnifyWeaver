@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (s243a)
+import json
 import os
 import random
+import subprocess
 import sys
 
 import numpy as np
@@ -11,6 +13,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import actions  # noqa: E402
 import gates  # noqa: E402
+import harvest  # noqa: E402
+import readers  # noqa: E402
+import topic_result as result  # noqa: E402
 import topics  # noqa: E402
 
 
@@ -77,3 +82,122 @@ def test_the_fit_is_at_its_lowest_point():
 def test_the_test_actions_were_never_judged_and_are_not_practised_on():
     a, b = actions.of('practice'), actions.of('test')
     assert not set(a) & set(b)
+
+
+def test_kind_and_topics_together_have_both_blocks():
+    x, kinds = gates.matrix(made(5, False), 'both', .05)
+    assert kinds.count('level') == 8 and kinds.count('switch') == 8 * len(gates.SIGNS) and x.shape == (5, len(kinds))
+
+
+def reading(relation, sentence):
+    return {'relation': relation, 'sentence': sentence}
+
+
+def test_one_reading_of_a_paragraph_and_of_a_text_and_none_of_practice():
+    text = {'a#1': 'Italy beat Spain.', 'a#2': 'Spain lost.', 'b#1': 'italy  beat Spain', 'c#1': 'Peru won.', 'd#1': 'Old one.', 'e#5': 'New one.'}
+    before = {'paragraph': {'e'}, 'text': {harvest.plain('old one')}}
+    out, gone = harvest.once([reading(k, i) for i in text for k in ('x', 'y')], text, before)
+    assert len({r['sentence'].split('#')[0] for r in out}) == len(out) == len({harvest.plain(text[r['sentence']]) for r in out})
+    assert 'c#1' in {r['sentence'] for r in out} and not {'d#1', 'e#5'} & {r['sentence'] for r in out}
+    assert sum(gone.values()) + len(out) == 12
+
+
+def run(folder, *what):
+    subprocess.run(['git', '-C', str(folder), '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', *what], check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    run(tmp_path, 'init', '-q')
+    (tmp_path / 'frozen.json').write_text('1')
+    (tmp_path / 'votes.json').write_text('2')
+    return tmp_path
+
+
+def both(repo):
+    return result.committed(str(repo / 'votes.json'), str(repo / 'frozen.json'))
+
+
+def test_votes_count_only_when_committed_after_the_freeze(repo):
+    run(repo, 'add', 'frozen.json')
+    run(repo, 'commit', '-qm', 'freeze')
+    with pytest.raises(SystemExit, match='commit votes.json'):              # there, but not tracked
+        both(repo)
+    run(repo, 'add', 'votes.json')
+    with pytest.raises(SystemExit, match='commit votes.json'):              # added, but not committed
+        both(repo)
+    run(repo, 'commit', '-qm', 'votes')
+    assert len(both(repo)) == 40
+    (repo / 'votes.json').write_text('3')
+    with pytest.raises(SystemExit, match='commit votes.json'):              # changed since
+        both(repo)
+    run(repo, 'commit', '-qam', 'other votes')
+    with pytest.raises(SystemExit, match='was changed'):
+        both(repo)
+
+
+def test_votes_from_before_or_with_the_freeze_do_not_count(repo):
+    run(repo, 'add', '.')
+    run(repo, 'commit', '-qm', 'all at once')
+    with pytest.raises(SystemExit, match='after the freeze'):
+        both(repo)
+
+
+def test_a_repeat_that_differs_stops_with_an_error(tmp_path, monkeypatch):
+    path = tmp_path / 'result.txt'
+    monkeypatch.setattr(result, 'RESULT', str(path))
+    monkeypatch.setattr(result, 'check', lambda work: None)
+    monkeypatch.setattr(result, 'committed', lambda: 'c')
+    monkeypatch.setattr(result, 'text', lambda commit: 'one\n')
+    with pytest.raises(SystemExit, match='not scored yet'):
+        result.score('', True)
+    result.score('')
+    result.score('', True)
+    with pytest.raises(SystemExit, match='scored before'):
+        result.score('')
+    monkeypatch.setattr(result, 'text', lambda commit: 'two\n')
+    with pytest.raises(SystemExit, match='NOT the same'):
+        result.score('', True)
+
+
+@pytest.mark.parametrize('there', ['FROZEN', 'VOTES', 'RESULT'])
+def test_nothing_is_frozen_twice_or_after_votes(tmp_path, monkeypatch, there):
+    for name in ('FROZEN', 'VOTES', 'RESULT', 'TRAINED'):
+        monkeypatch.setattr(result, name, str(tmp_path / name))
+    (tmp_path / there).write_text('x')
+    (tmp_path / 'TRAINED').write_text('as it was')
+    with pytest.raises(SystemExit, match='there already'):
+        result.freeze(str(tmp_path))
+    assert (tmp_path / 'TRAINED').read_text() == 'as it was'
+
+
+def test_nothing_is_frozen_once_somebody_has_read(tmp_path, monkeypatch):
+    for name in ('FROZEN', 'VOTES', 'RESULT'):
+        monkeypatch.setattr(result, name, str(tmp_path / name))
+    (tmp_path / 'test_judge').mkdir()
+    (tmp_path / 'test_judge' / 'A_00.ans').write_text('t0.1 none')
+    with pytest.raises(SystemExit, match='somebody has read'):
+        result.freeze(str(tmp_path))
+
+
+def test_a_changed_input_stops_every_step(tmp_path, monkeypatch):
+    now = {'files': {'a': '1'}, 'texts': {'t s': '2'}, 'folders': {}, 'packages': {}, 'models': {}}
+    monkeypatch.setattr(result, 'FROZEN', str(tmp_path / 'frozen.json'))
+    monkeypatch.setattr(result, 'inputs', lambda work: json.loads(json.dumps(now)))
+    for step in (lambda: result.check(''), lambda: readers.packets('', 'test', 'AB', 9), lambda: readers.third('', 'test'), lambda: readers.votes('', 'test')):
+        with pytest.raises(SystemExit, match='freeze first'):
+            step()
+    actions.write(result.FROZEN, now)
+    result.check('')
+    now['texts']['t s'] = '3'
+    for step in (lambda: result.check(''), lambda: readers.packets('', 'test', 'AB', 9), lambda: readers.third('', 'test'), lambda: readers.votes('', 'test')):
+        with pytest.raises(SystemExit, match='texts: t s'):
+            step()
+
+
+def test_the_third_reader_has_exactly_the_open_sentences():
+    a, b = {'s': 'by', 't': 'none', 'u': 'unsure'}, {'s': 'by', 't': 'to', 'u': 'unsure'}
+    assert readers.who.settled(a, b, {'t': 'to', 'u': 'none'})['t'] == {'by': 'no', 'to': 'yes'}
+    for c in ({'t': 'to'}, {'t': 'to', 'u': 'none', 's': 'by'}):
+        with pytest.raises(ValueError):
+            readers.who.settled(a, b, c)

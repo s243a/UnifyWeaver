@@ -180,18 +180,50 @@ def shape(row):
     return 'plain' if {q for w in ('by', 'to') for r in row[w] for q in r[:2]} == {'clause'} else 'other'
 
 
+def plain(text):
+    """The text without case, spaces or marks, so that the same sentence is known again under another id."""
+    return hashlib.sha256(''.join(re.findall(r'\w', text.casefold())).encode()).hexdigest()
+
+
+def once(rows, text, before):
+    """One reading of each paragraph and each text over all actions, and none that practice has. Which one stays is drawn by a hash, before any label."""
+    seen, out, gone = {k: set(v) for k, v in before.items()}, [], collections.Counter()
+    for r in sorted(rows, key=lambda r: order('once', r['relation'], r['sentence'])):
+        mine = {'paragraph': r['sentence'].split('#')[0], 'text': plain(text[r['sentence']])}
+        why = next((f'{k} of practice' if v in before[k] else f'{k} of another action' for k, v in mine.items() if v in seen[k]), None)
+        if why:
+            gone[why] += 1
+            continue
+        for k, v in mine.items():
+            seen[k].add(v)
+        out.append(r)
+    return out, gone
+
+
+def of_practice(work):
+    rows = [r for f in glob.glob(f'{work}/practice_cand/*.json') for r in actions.read(f)['top']]
+    return {'paragraph': {r['id'].split('#')[0] for r in rows}, 'text': {plain(r['text']) for r in rows}}
+
+
 def draw(work, which):
     """At most KEPT readings of each action and kind, so that the rarer rules and the rarer actions are seen often enough. sampled says what share was kept."""
-    some = collections.defaultdict(list)
-    for path in sorted(glob.glob(f'{work}/{which}_read_???.json')):
-        for r in actions.read(path):
-            if r['by'] or r['to']:
-                some[r['relation'], shape(r)].append(r)
+    some, found = collections.defaultdict(list), [r for path in sorted(glob.glob(f'{work}/{which}_read_???.json')) for r in actions.read(path) if r['by'] or r['to']]
+    if which == 'test':
+        if os.path.exists(f'{HERE}/frozen.json'):
+            raise SystemExit('the test is frozen')
+        found, gone = once(found, {r['id']: r['text'] for r in actions.read(f'{work}/test_sentences.json')}, of_practice(work))
+        print('taken out:', dict(gone))
+    for r in found:
+        some[r['relation'], shape(r)].append(r)
     out = []
     for (k, kind), rows in sorted(some.items()):
         kept = sorted(rows, key=lambda r: order('draw', k, r['sentence']))[:KEPT[which][kind]]
         out += [{**{n: r[n] for n in ('pair', 'relation', 'sentence', 'by', 'to')}, 'sampled': round(len(kept) / len(rows), 4)} for r in kept]
     actions.write(f'{HERE}/run/{which}_readings.json', sorted(out, key=lambda r: (r['pair'], r['sentence'])))
+    if which == 'test':
+        shared = actions.shared([r['text'] for w in ('practice', 'test') for r in actions.read(f'{work}/{w}_sentences.json')])
+        actions.write(f'{HERE}/run/test_shared.json', shared)
+        print(len(shared), 'actions share a word with one of practice')
     want, rows = {(r['pair'], r['sentence']) for r in out}, actions.read(f'{work}/{which}_pairs.json')
     os.makedirs(f'{work}/{which}_cand', exist_ok=True)
     mine = [p for p in rows if p['id'] in {a for a, _ in want}]

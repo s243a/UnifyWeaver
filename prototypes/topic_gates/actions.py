@@ -208,6 +208,18 @@ def of(which):
     return {k: v for k, v in everything().items() if (k in old) == (which == 'practice')}
 
 
+def shared(texts):
+    """The test actions with a word that also belongs to an action of practice, judged by the words of these texts."""
+    words = {w for t in texts for w in re.findall(r'\w+', t.lower())}
+    old, out = [re.compile(rf'(?:{v[0]})') for v in of('practice').values()], []
+    old_words = {w for w in words if any(r.match(w) for r in old)}
+    for k, v in of('test').items():
+        mine = re.compile(rf'(?:{v[0]})')
+        if any(mine.match(w) for w in old_words):
+            out.append(k)
+    return out
+
+
 def anchors():
     out = {}
     for name in ('other_party', 'rule_gates', 'related_words', 'fuller_frames', 'more_frames'):

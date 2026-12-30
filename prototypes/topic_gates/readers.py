@@ -34,6 +34,10 @@ who = old()
 
 
 def places(work, which):
+    """Where everything is. For the test only once it is frozen, and only while everything is as it was then."""
+    if which == 'test':
+        import topic_result as result
+        result.check(work)
     return actions.read(f'{HERE}/{which}_pairs.json'), f'{work}/{which}_cand', f'{work}/{which}_judge'
 
 
@@ -61,6 +65,8 @@ def third(work, which):
 
 def votes(work, which):
     pairs, cand, folder = places(work, which)
+    if os.path.exists(f'{HERE}/run/{which}_votes.json'):
+        raise SystemExit('the votes are there already')
     out = {'A': who.answers(pairs, cand, folder, 'A')}
     if which == 'test':
         out['B'] = who.answers(pairs, cand, folder, 'B')
