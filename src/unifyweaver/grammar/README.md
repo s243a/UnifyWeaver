@@ -418,4 +418,6 @@ On one thread of a cloud CPU, the columns of 20,140 parses take about 0.1 s once
 
 **What the tests compare:** every fact of about 4,100 parses of nested sentences, 900 of plain ones and 700 with odder words, for each K, with the facts that `bounded_grammar.pl` writes for that tree. Any one of 165 changes to the tables is noticed.
 
+**The GPU check** is `examples/ptx_rows/gpu_check_nested_grammar.py`. It has not run on a card yet, only with the simulator in the card's place (`--cpu`). It compares every parse and every fact of 18,531 sentences with SWI and with the kernels compiled as C, stops each reading after every number of passes and goes on, and then takes the times beside the CPU's. The kernel for all depths comes last, in a process of its own with a time limit, since its compile may take too long.
+
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.
