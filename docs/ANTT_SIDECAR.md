@@ -1,4 +1,4 @@
-# Standalone AnTT mathematical sidecar (first experimental slice)
+# Standalone AnTT mathematical sidecars (experimental)
 
 This is an opt-in model emitter, deliberately independent of Rattle
 code generation, the target registry and the Maraca-PL theorem-admission
@@ -12,10 +12,11 @@ proof verdict.
 ## API and accepted source
 
 Load `src/unifyweaver/targets/antt_sidecars.pl` explicitly. Call
-`antt_sidecar_package(+Profile, +SourceText, -Package)` with the sole profile
-`factorial_nat`, a SWI string (at most 16384 characters) containing exactly
-these two ordered clauses modulo variable and predicate renaming, and a
-fresh, unattributed output variable:
+`antt_sidecar_package(+Profile, +SourceText, -Package)` with one of the
+explicit profiles, `factorial_nat` or `sum_to_nat`, a SWI string (at most
+16384 characters) containing exactly the profile's two ordered clauses
+modulo variable and predicate renaming, and a fresh, unattributed output
+variable. For `factorial_nat`, the accepted shape is:
 
     factorial(0, 1).
     factorial(N, F) :- N > 0, N1 is N - 1, factorial(N1, F1), F is N * F1.
@@ -28,7 +29,9 @@ arithmetic; no user/module-specific operator or predicate overrides are
 modeled. The name must be 1–64 ASCII characters, lowercase first, followed
 by ASCII alphanumerics/underscore; existing system predicates of arity 2
 are refused. The API rejects directives, quasiquotations, literal EOF terms,
-extra terms, attributed outputs and anything else outside this exact slice.
+extra terms, attributed outputs and anything else outside the selected
+exact profile. Unknown or unbound profiles are refused without unifying
+them. No implicit or inferred profile is selected.
 Rejection raises `refused(Reason)`; unexpected runtime errors propagate.
 
 Result:
@@ -90,6 +93,69 @@ changes the theorem, the latter the definition; a theorem checker should
 reject each at the base declaration. **Maraca's acceptance of both is
 expected and establishes only grammar**, not type checking or proof failure.
 
+## Second experimental profile: `sum_to_nat`
+
+This represents mathematical unary natural sum `n+(n-1)+…+0`, not a
+signed integer list fold. It accepts **only** the following two ordered
+clauses modulo variable and predicate renaming:
+
+    sum_to(0, 0).
+    sum_to(N, S) :- N > 0, N1 is N - 1, sum_to(N1, S1), S is N + S1.
+
+The source guard, decrement, recursive call, base/result variables,
+operator, and operand order are exact; even the commuted `S1 + N`
+expression is refused. Factorial text is refused under `sum_to_nat`;
+sum text is refused under `factorial_nat`. The output metadata is
+`package(Name/2, sum_to_nat, Files)` with the same four fixed relative
+paths as the factorial profile. The manifest names the separate
+`uwsumto` project and mounts the same sibling std library. The model
+uses the public inductive `std.Nat.ℕ` and `◌+◌` operator:
+
+    pub sum_to : ℕ → ℕ
+    sum_to zero = zero
+    sum_to (suc n) = suc n + sum_to n
+
+The candidate public path lemmas `sum_to_base` and `sum_to_suc`
+express these base/successor equations with local `unfolding sum_to`
+and `refl`. The separate Consumer's local `base_again` and `suc_again`
+use the public lemmas, not direct unfolding. The source result is a
+mathematical Nat model; no closed-form triangular-number identity,
+general operation/refinement theorem, signed arithmetic/overflow,
+runtime or machine termination guarantee is claimed.
+
+This profile is an explicit opt-in model candidate. Its grammar and
+SWI finite oracle checks do not establish AnTT acceptance or
+mathematical proof validity. Native or browser-port checker evidence
+for the earlier factorial profile does not transfer to it.
+
+### Sum profile lightweight checks
+
+The test CLI recognizes an explicit profile; omitting the profile
+still uses the original factorial selection and yields unchanged bytes:
+
+    swipl -q -s tests/antt_sidecar/emit_cli.pl -- --profile sum_to_nat --source tests/antt_sidecar/inputs/sum_to.pl --part model
+
+Run the separate sum regression (still no native execution) against the
+existing pinned Maraca parser:
+
+    swipl -q -s tests/antt_sidecar/test_sum_to.pl -- tests/rattle_check/maraca-pl/prolog/antt_syntax.pl
+
+It checks the four golden members and deterministic alias and name
+behavior, cross-profile refusals, the original factorial bytes,
+exact source-shape/API refusals, callback/directive non-execution, and
+a finite SWI oracle against `n*(n+1)//2` for the supplied trusted source
+fixtures. That oracle is not an AnTT proof of this closed form.
+Three intentionally negative proof controls live under
+`tests/antt_sidecar/sum_to/controls/`:
+the false base theorem changes only the RHS to `suc zero`;
+the wrong base changes only the model's initializer to `suc zero`;
+the opaque consumer imports `refl` and replaces only
+`base_again = sum_to_base` with `base_again = refl`.
+The latter is a true proposition with insufficient local proof access,
+not a false theorem. **All three are expected to pass Maraca grammar**;
+their native proof outcomes are a separate research check. No normal
+workflow, runtime registry, or trust-admission path is added here.
+
 ## Optional local replay with the unofficial browser-port WASM
 
 This independent research check does not add a compiler target, CI job,
@@ -97,8 +163,8 @@ runtime dependency or theorem-admission path. It replays the exact factorial
 golden package in a locally downloaded [rattle-tab](https://yacinealloul.github.io/rattle-tab/)
 WASM checker, using its published JavaScript WASI host under Node (not a
 native executable, not the browser UI). The host is in-memory and the
-harness does not send source or results to a service. The emitter and the
-existing SWI/Maraca test remain unchanged. Run the SWI/Maraca test above
+harness does not send source or results to a service. The browser replay does not modify the emitter or the
+existing factorial SWI/Maraca test. Run the factorial SWI/Maraca test above
 separately to establish equality of emitter output to the golden files.
 
 The unofficial port's published page labels the upstream revision
