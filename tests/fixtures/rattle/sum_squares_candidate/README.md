@@ -1,8 +1,11 @@
 # Sum-of-squares left-fold proof research archive
 
-This inert research fixture is not an admission path. Production
-`rattle_fold_package/4` still refuses this composite step; no default,
-runtime, golden, tool pin or CI behavior changes. The [native evidence
+This inert research fixture is not a trusted admission path. At the
+archival revision (`1b97aa34109a970e850fe28e10cc51086666eae7`),
+`rattle_fold_package/4` refused this composite step; no default,
+runtime, golden, tool pin or CI behavior changed. A later explicit
+opt-in emission path is described in the [target guide](../../../../docs/RATTLE_TARGET.md#opt-in-proof-sidecars-for-partial-left-folds).
+It does not change this historical evidence. The [native evidence
 ZIP](Sum-squares-native-d2a844a9.zip) (2,032,838 bytes, SHA-256
 `c0261e938f0b5c3d66e1b002f400d50426c4e0c9fab64343e4376be5f7a50ffd`)
 preserves both the original failed candidate and corrected successful partial
@@ -151,7 +154,12 @@ invokes Rattle.
 
 ## Optional existing entry point replay
 
-With SWI-Prolog 9.2.9 and the pinned Maraca checkout, in the same shell:
+This historical replay explicitly tests that the then-current sidecar
+emitter refused the composite source. Run it in a scratch checkout of
+the archival revision `1b97aa34109a970e850fe28e10cc51086666eae7`,
+not in a later checkout with opt-in square emission. With SWI-Prolog 9.2.9
+and the pinned Maraca checkout, repeat the lightweight commands above in
+that checkout to set `R`, `D`, and `BUNDLE`, then in the same shell:
 
 ```bash
 test "$(git -C tests/rattle_check/maraca-pl rev-parse HEAD)" = be212771914a232ea6ddd5fb3f855a9f14e2af3b
