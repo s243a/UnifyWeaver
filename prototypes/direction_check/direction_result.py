@@ -34,12 +34,18 @@ FEWEST_RIGHT, FEWEST_REVERSED, FEWEST_ACTIONS = 100, 100, 40
 
 def texts(work):
     """{(pair, sentence): text} of the declared pairs only, each once and exactly those with a reading."""
-    rows = [(p['id'], r['id'], r['text']) for p in actions.read(f'{HERE}/pairs.json') for r in actions.read(f"{work}/cand/{p['id']}.json")['top']]
+    rows = [(p['id'], r['id'], r['text']) for p in actions.read(f'{HERE}/run/pairs.json') for r in actions.read(f"{work}/cand/{p['id']}.json")['top']]
     reading = [(r['pair'], r['sentence']) for r in actions.read(f'{HERE}/run/readings.json')]
     out = {(p, s): t for p, s, t in rows}
     if len(out) != len(rows) or len(set(reading)) != len(reading) or set(out) != set(reading):
         raise SystemExit('the sentences are not exactly those with a reading')
     return out
+
+
+def prior():
+    """The actions that ../topic_gates practised on, and the ones that only its test had: from its two committed lists and nothing else."""
+    a, b = ({p['relation'] for p in actions.read(f'{draw.OLD}/{w}_pairs.json')} for w in ('practice', 'test'))
+    return a, b - a
 
 
 def inputs(work):
@@ -49,7 +55,7 @@ def inputs(work):
 
 def whole(work, topics):
     """Every sentence has a reading, a word order and two scores, belongs to its pair, and is new in id, text and paragraph."""
-    text, reading, pairs = texts(work), actions.read(f'{HERE}/run/readings.json'), {p['id']: p for p in actions.read(f'{HERE}/pairs.json')}
+    text, reading, pairs = texts(work), actions.read(f'{HERE}/run/readings.json'), {p['id']: p for p in actions.read(f'{HERE}/run/pairs.json')}
     order, model, keys = actions.read(f'{HERE}/run/order.json'), actions.read(f'{HERE}/run/model.json'), {' '.join(k) for k in text}
     if not keys == set(order) == set(model) or not all(set(m) == set(gates.WAYS) and np.isfinite([*m.values()]).all() for m in model.values()):
         raise SystemExit('a word order or a score is missing')
@@ -60,6 +66,10 @@ def whole(work, topics):
             raise SystemExit(f"{r['pair']} {r['sentence']}: not a reading of its pair")
         if order[f"{r['pair']} {r['sentence']}"] != draw.order(forms[p['relation']][0], p['anchor'], text[r['pair'], r['sentence']]):
             raise SystemExit(f"{r['pair']} {r['sentence']}: another word order")
+    if not all(np.isfinite(r['sampled']) and 0 < r['sampled'] <= 1 for r in reading):
+        raise SystemExit('a share of the draw is not above 0 and up to 1')
+    if strange := {r['relation'] for r in reading} - set.union(*prior()):
+        raise SystemExit(f'actions that ../topic_gates never judged: {sorted(strange)}')
     before, ids = draw.of_topics(topics)
     old, digests = actions.judged()
     plain, paragraphs = [harvest.plain(t) for t in text.values()], [s.split('#')[0] for _, s in text]
@@ -76,10 +86,12 @@ def freeze(work, topics):
             raise SystemExit(f'{os.path.basename(path)} is there already')
     if glob.glob(f'{work}/judge/*.ans'):
         raise SystemExit('somebody has read the test')
+    if actions.read(f'{HERE}/run/practice_order.json') != draw.practice_order(topics):
+        raise SystemExit('run/practice_order.json is not what the frozen practice sentences give')
     if actions.read(TRAINED) != json.loads(json.dumps(arms.trained())):
         raise SystemExit('run/trained.json is not what the practice sentences give')
     out = inputs(work)
-    receipt = {**whole(work, topics), 'training repeated and the same': True, 'commit before the freeze': locks.git('rev-parse', 'HEAD', folder=HERE)}
+    receipt = {**whole(work, topics), 'texts of ../topic_gates as in its frozen.json': locks.sha(f'{draw.OLD}/frozen.json'), 'word order of practice and training repeated and the same': True, 'commit before the freeze': locks.git('rev-parse', 'HEAD', folder=HERE)}
     actions.write(FROZEN, {'receipt': receipt, **out})
     print(json.dumps(receipt, indent=1))
 
@@ -129,26 +141,33 @@ def text(commit):
     lost, yes = {a: gates.loss(v, y) for a, v in z.items()}, {a: v >= trained[a]['cutoff'] for a, v in z.items()}
     few = y.sum() < FEWEST_RIGHT or back.sum() < FEWEST_REVERSED or len(names) < FEWEST_ACTIONS
     for a in arms.ARMS:
-        out.append(f'  {a:7} log loss {lost[a].mean():.4f}; accepted at the cutoff from practice: {yes[a][y].mean():.1%} of the right, {yes[a][back].mean():.1%} of those the wrong way round, {yes[a][~y & ~back].mean():.1%} of the others')
+        part = [f'{yes[a][k].mean():.1%}' if k.any() else 'n/a' for k in (y, back, ~y & ~back)]
+        out.append(f'  {a:7} log loss {lost[a].mean():.4f}; accepted at the cutoff from practice: {part[0]} of the right, {part[1]} of those the wrong way round, {part[2]} of the others')
 
     def compare(name, b, a, keep=None, verdict=True):
         keep = np.ones(len(some), bool) if keep is None else keep
         part, g = [s for s, k in zip(some, keep) if k], (lost[a] - lost[b])[keep]
+        if len({r['relation'] for r, _ in part}) < 2:
+            out.append(f'{name}: n/a, too few')
+            return
         low, high = gates.interval(g, part, 10000)
         says = '' if not verdict else ': inconclusive (too few)' if few else ': it helps' if low > 0 else ': it harms' if high < 0 else ': inconclusive'
         out.append(f'{name}: log loss lower by {g.mean():+.4f} ({low:+.4f} to {high:+.4f}){says}')
-    compare("FIRST: Prolog's direction over the model that checks itself", 'prolog', 'model')
-    compare("SECOND: Prolog's direction over the model and plain word order", 'all', 'order')
+    compare("FIRST, the one main question: Prolog's direction over the model that checks itself", 'prolog', 'model')
+    compare("SECOND, not corrected for being another one: Prolog's direction over the model and plain word order", 'all', 'order')
     wrong, good = [s for s, k in zip(some, back) if k], [s for s, k in zip(some, y) if k]
     for name, k, part in (('the wrong way round', back, wrong), ('right', y, good)):
+        if len({r['relation'] for r, _ in part}) < 2:
+            out.append(f'THIRD: {name}: n/a, too few')
+            continue
         low, high = share_interval(yes['prolog'][k], yes['model'][k], part)
-        out.append(f"THIRD, at the cutoffs: {name}, accepted with Prolog less accepted without: {yes['prolog'][k].mean() - yes['model'][k].mean():+.1%} ({low:+.1%} to {high:+.1%})")
+        out.append(f"THIRD, no verdict, at the cutoffs from practice: {name}, accepted {yes['prolog'][k].mean():.1%} with Prolog and {yes['model'][k].mean():.1%} without, {yes['prolog'][k].mean() - yes['model'][k].mean():+.1%} ({low:+.1%} to {high:+.1%})")
     out.append('For description only.')
     compare('  the kind of the other party over direction alone', 'kinds', 'prolog', verdict=False)
     compare('  word order over the model that checks itself', 'order', 'model', verdict=False)
     compare('  the model that checks itself over the model that does not', 'model', 'one', verdict=False)
-    old = set(actions.of('practice'))
-    compare('  FIRST in the actions that only the topic test had judged', 'prolog', 'model', np.array([r['relation'] not in old for r, _ in some]), False)
+    _, only = prior()
+    compare('  FIRST in the actions that only the topic test had judged', 'prolog', 'model', np.array([r['relation'] in only for r, _ in some]), False)
     w = np.array([1 / r['sampled'] for r, _ in some])
     g = lost['model'] - lost['prolog']
     out.append(f'  FIRST with every sentence weighed by how many it was drawn from: {(g * w).sum() / w.sum():+.4f}')
@@ -165,7 +184,7 @@ def text(commit):
         per[r['relation']] += v
     best = max(per, key=per.get)
     keep = np.array([r['relation'] != best for r, _ in some])
-    out.append(f'  FIRST without the action that gains most ({best}): {g[keep].mean():+.4f}; {sum(v > 0 for v in per.values())} of {len(per)} actions gain')
+    out.append(f"  FIRST without the action that gains most ({best}): {f'{g[keep].mean():+.4f}' if keep.any() else 'n/a'}; {sum(v > 0 for v in per.values())} of {len(per)} actions gain")
     return '\n'.join(out) + '\n'
 
 

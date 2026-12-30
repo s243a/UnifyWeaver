@@ -29,7 +29,13 @@ def places(work):
     direction_result.check(work)
     direction_result.sealed()
     os.makedirs(f'{work}/judge', exist_ok=True)
-    return actions.read(f'{HERE}/pairs.json'), f'{work}/cand', f'{work}/judge'
+    for name in ('HOW.md', 'codebook.md'):
+        if not os.path.exists(f'{work}/judge/{name}'):
+            raise SystemExit(f'put {name} beside the packets first')
+    with open(f'{work}/judge/codebook.md') as a, open(f'{HERE}/../who_did_what/codebook.md') as b:
+        if a.read() != b.read():
+            raise SystemExit('not the codebook of before')
+    return actions.read(f'{HERE}/run/pairs.json'), f'{work}/cand', f'{work}/judge'
 
 
 def packets(work, size):

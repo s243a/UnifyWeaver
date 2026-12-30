@@ -94,9 +94,35 @@ def test_the_report(monkeypatch, knows, says):
     monkeypatch.setattr(result, 'rows', lambda: made(600, knows))
     monkeypatch.setattr(result.locks, 'sha', lambda path: '0' * 64)
     said = result.text('c' * 40)
-    first = next(x for x in said.splitlines() if x.startswith('FIRST:'))
+    first = next(x for x in said.splitlines() if x.startswith('FIRST,'))
     assert (says in first) if knows else 'it helps' not in first
     assert 'Of 600 sentences' in said
+
+
+def test_earlier_actions_come_from_the_two_committed_lists_only():
+    practised, only = result.prior()
+    drawn = {p['relation'] for p in result.actions.read(f'{HERE}/run/pairs.json')}
+    assert drawn <= practised | only and not practised & only
+    assert drawn & only and drawn & practised
+    assert not os.path.exists(f'{HERE}/pairs.json')  # ../topic_gates/actions.py would take its actions for judged ones
+
+
+def test_the_report_when_no_action_is_in_the_subgroup(monkeypatch):
+    monkeypatch.setattr(result, 'rows', lambda: made(600, True))
+    monkeypatch.setattr(result.locks, 'sha', lambda path: '0' * 64)
+    assert 'only the topic test had judged: n/a, too few' in result.text('c' * 40)
+
+
+def test_the_report_with_a_single_action(monkeypatch):
+    monkeypatch.setattr(result, 'rows', lambda: [{**r, 'relation': 'a'} for r in made(20, True)])
+    monkeypatch.setattr(result.locks, 'sha', lambda path: '0' * 64)
+    assert 'n/a, too few' in result.text('c' * 40)
+
+
+def test_a_stale_text_of_before_stops_everything(monkeypatch):
+    monkeypatch.setattr(draw.harvest, 'texts', lambda work, which: {('p1', 's1'): 'another text'})
+    with pytest.raises(SystemExit, match='froze'):
+        draw.told('nowhere')
 
 
 def test_the_readers_use_the_codebook_of_before():

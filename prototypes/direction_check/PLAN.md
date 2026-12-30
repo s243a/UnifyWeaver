@@ -42,11 +42,19 @@ The numbers of every arm and its cutoff are fixed in `run/trained.json`, from pr
 
 ## New sentences
 
-**3,009 sentences of 398 actions**, which ../topic_gates found and Prolog read but nobody judged. No label and no score chose them (`direction_draw.py`): of 7,572, 488 fell out because their paragraph or text is in practice or belongs to another action already, and up to 9 of each action were drawn by a hash.
+**3,009 sentences of 398 actions**, which ../topic_gates found and Prolog read but nobody judged. No label and no score chose them (`direction_draw.py`, counts in `run/flow.json`):
 
-- **Every sentence has a reading by Prolog.** Where Prolog reads nothing the arms can't differ by much, and Prolog can't help. It read 4,839 of the 23,000 sentences (21%) that ../topic_gates had found for its test. So a gain here is a gain on about a fifth of such sentences.
-- **The sentences are new, but the actions aren't.** Each of them has sentences in practice. No sign knows a word, so little can leak, but this isn't a test on new actions.
-- The rarer rules were drawn first for ../topic_gates, so what is left holds more plain clauses than a fresh draw. FIRST is also printed with each sentence weighed by how many it was drawn from.
+| | Sentences |
+|---|---|
+| Found for ../topic_gates, for its practice and its test | 58,510 |
+| Prolog reads something in them | 13,652 (23%) |
+| and nobody judged them | 7,572 |
+| left once paragraphs and texts of practice, or of another action, are out (488) | 7,084 |
+| up to 9 of each action, drawn by a hash | 3,009 |
+
+- **Every sentence has a reading by Prolog.** The 77% without one aren't tested at all, so nothing here holds for them, or for Wikipedia as a whole.
+- **The sentences are new, but the actions aren't.** Each of them has sentences in practice. No sign knows a word, which leaves little to leak, but it doesn't prove that the check works for new actions, and no such claim will be made. The list of 398 is fixed.
+- The rarer rules were drawn first for ../topic_gates, so what is left holds more plain clauses than a fresh draw. FIRST is also printed with each sentence weighed by how many it was drawn from, which speaks for those 7,084 only.
 
 ## Judging
 
@@ -56,17 +64,17 @@ As in ../topic_gates: two Claude readers, blind to each other, to Prolog's readi
 
 All by log loss, 95% intervals from drawing whole actions again 10,000 times.
 
-1. **FIRST:** `prolog` over `model`. It helps when the interval is above 0, harms when below, and is inconclusive otherwise.
-2. **SECOND:** `all` over `order`, read the same way: does the grammar add to plain word order? FIRST and SECOND aren't corrected for being two.
-3. **THIRD**, an estimate with no verdict: at the fixed cutoffs, the share of statements the wrong way round that are accepted, with Prolog less without, and the same for the right ones. Both are always given together.
+1. **FIRST, the one main question:** `prolog` over `model`. It helps when the interval is above 0, harms when below, and is inconclusive otherwise.
+2. **SECOND, planned but not corrected for being another one:** `all` over `order`, read the same way: does the grammar add to plain word order?
+3. **THIRD**, an estimate with no verdict: at the fixed cutoffs, the share of statements the wrong way round that are accepted, with Prolog less without, and the same for the right ones. Both are always given together, since the cutoffs of two arms won't keep exactly the same share of right ones. FIRST also counts statements that are wrong both ways round, so a gain there needn't mean fewer reversals; THIRD and the sentences with exactly one right way say that.
 
 With fewer than 100 right statements, 100 the wrong way round or 40 actions, everything is inconclusive.
 
-For description only: the other arms, the kind of the other party, the actions that only the topic test had judged, the weighed gain, the sentences where exactly one way round is right (how often the model, word order and Prolog get it, with a wrong reading, a double reading and no reading kept apart), and FIRST without the action that gains most.
+For description only: the other arms, the kind of the other party, the actions that only the test of ../topic_gates had (from its two committed lists), the weighed gain, the sentences where exactly one way round is right (how often the model, word order and Prolog get it, with a wrong reading, a double reading and no reading kept apart), and FIRST without the action that gains most.
 
 ## Locks
 
-Those of ../topic_gates (`direction_result.py`): the code, the readings, the scores, the trained numbers, each sentence's text, the other folders, the packages and the models are frozen and committed before a reader starts. The votes are committed before the score. It is scored once, and a repeat must give the same text.
+Those of ../topic_gates (`direction_result.py`): the code, the readings, the scores, the trained numbers, each sentence's text, the other folders, the packages and the models are frozen and committed before a reader starts. Before that, the texts of ../topic_gates must be exactly the ones it froze, and the word order of practice and the trained numbers must come out the same from them. Packets are only made with the readers' instructions and the unchanged codebook beside them. The votes are committed before the score. It is scored once, and a repeat must give the same text.
 
 ## What it can't show
 
