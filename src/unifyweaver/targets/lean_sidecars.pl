@@ -11,7 +11,8 @@ require(Goal, Reason) :-
 
 
 %% lean_sidecar_package(+Profile, +SourceText, -Package)
-% Profiles: factorial_i64, fold_add_i64, fold_sub_i64, fold_mul_i64.
+% Profiles: factorial_i64, fold_add_i64, fold_sub_i64, fold_mul_i64,
+% fold_sumsq_i64.
 % SourceText is the exact two-clause source, not a file or consulted predicate.
 % Return package(Name/Arity, Profile, [file(Name, Text), ...]).
 % No writes, compilation, registration, clause execution or trusted admission.
@@ -33,7 +34,7 @@ shape_predicate(factorial(Name), Name, 2).
 shape_predicate(fold(Name, _), Name, 3).
 
 classify_source(Profile, Text, Shape) :-
-    require((atom(Profile), memberchk(Profile, [factorial_i64, fold_add_i64, fold_sub_i64, fold_mul_i64])), unknown_profile),
+    require((atom(Profile), memberchk(Profile, [factorial_i64, fold_add_i64, fold_sub_i64, fold_mul_i64, fold_sumsq_i64])), unknown_profile),
     require(string(Text), source_must_be_string),
     string_length(Text, Len),
     require(Len =< 16384, source_too_large),
@@ -46,7 +47,7 @@ classify_source(Profile, Text, Shape) :-
     require(term_args(Head, Name, Args), recursive_predicate_mismatch),
     ( Profile == factorial_i64
     -> classify_fact(Name, BaseArgs, Args, Body), Shape = factorial(Name)
-    ;  classify_fold(Name, BaseArgs, Args, Body, Op),
+    ;  classify_fold(Profile, Name, BaseArgs, Args, Body, Op),
        require(profile_step(Profile, Op), profile_step_mismatch),
        Shape = fold(Name, Op)
     ),
@@ -58,6 +59,7 @@ classify_source(Profile, Text, Shape) :-
 profile_step(fold_add_i64, add).
 profile_step(fold_sub_i64, sub).
 profile_step(fold_mul_i64, mul).
+profile_step(fold_sumsq_i64, sumsq).
 
 read_two(S, Base, Rec) :-
     read_plain(S, Base),
@@ -109,7 +111,7 @@ classify_fact(Name, BaseArgs, Args, Body) :-
     require((term_args(Combine, is, [R,Prod]), R == F,
              term_args(Prod, '*', [L,Q]), L == N, Q == F1), factorial_combine_order).
 
-classify_fold(Name, BaseArgs, Args, Body, Op) :-
+classify_fold(Profile, Name, BaseArgs, Args, Body, Op) :-
     require(BaseArgs = [Nil,A,R], fold_arity),
     require((Nil == [], var(A), A == R), wrong_fold_base),
     require(Args = [List,Acc,Result], fold_arity),
@@ -118,10 +120,21 @@ classify_fold(Name, BaseArgs, Args, Body, Op) :-
     require((term_args(Step, is, [Acc1,Expr]), var(Acc1)), fold_step_shape),
     require(distinct_vars([H,T,Acc,Result,Acc1]), fold_alias),
     require((compound(Expr), compound_name_arguments(Expr, Symbol, [L,Q])), fold_step_shape),
-    require(fold_symbol(Symbol, Op), unsupported_step),
-    require((L == Acc, Q == H), fold_operand_order),
+    classify_fold_step(Profile, Symbol, L, Q, Acc, H, Op),
     require(term_args(Call, Name, [C1,C2,C3]), fold_recursive_name),
     require((C1 == T, C2 == Acc1, C3 == Result), fold_recursive_args).
+
+% The composite step is opt-in and only the exact accumulator-first
+% AST A + (H * H) with both occurrences identical to the list head
+% is recognized. Preserve the old profiles' refusal behavior.
+classify_fold_step(fold_sumsq_i64, Symbol, L, Q, Acc, H, sumsq) :-
+    !,
+    require((Symbol == '+', L == Acc,
+             term_args(Q, '*', [X,Y]), X == H, Y == H),
+            sumsq_operand_shape).
+classify_fold_step(_, Symbol, L, Q, Acc, H, Op) :-
+    require(fold_symbol(Symbol, Op), unsupported_step),
+    require((L == Acc, Q == H), fold_operand_order).
 
 fold_symbol('+', add).
 fold_symbol('-', sub).
@@ -136,6 +149,11 @@ asset_text(File, Text) :-
 render_shape(factorial(Name), Lean) :-
     atom_concat('UW_', Name, Namespace),
     asset_text('factorial.lean.in', T),
+    format(string(Lean), T, [Namespace, Namespace]).
+render_shape(fold(Name, sumsq), Lean) :-
+    !,
+    atom_concat('UW_', Name, Namespace),
+    asset_text('sumsq.lean.in', T),
     format(string(Lean), T, [Namespace, Namespace]).
 render_shape(fold(Name, Op), Lean) :-
     atom_concat('UW_', Name, Namespace),
