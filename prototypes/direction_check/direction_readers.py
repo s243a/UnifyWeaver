@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 John William Creighton (s243a)
+"""Packets for the blind readers, and their answers put together, with the words of ../who_did_what/codebook.md.
+
+    python3 direction_readers.py packets WORK_DIR SIZE     # for readers A and B, once the test is frozen and committed
+    python3 direction_readers.py third   WORK_DIR          # where A and B differ or can't tell
+    python3 direction_readers.py votes   WORK_DIR          # run/votes.json
+
+A packet has no reading, no word order and no score.
+"""
+import collections
+import importlib.util
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, f'{HERE}/../topic_gates']
+import actions  # noqa: E402
+
+spec = importlib.util.spec_from_file_location('topic_readers', f'{HERE}/../topic_gates/readers.py')
+last = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(last)
+who, VOTES = last.who, f'{HERE}/run/votes.json'
+
+
+def places(work):
+    import direction_result
+    direction_result.check(work)
+    direction_result.sealed()
+    os.makedirs(f'{work}/judge', exist_ok=True)
+    return actions.read(f'{HERE}/pairs.json'), f'{work}/cand', f'{work}/judge'
+
+
+def packets(work, size):
+    pairs, cand, folder = places(work)
+    for reader in 'AB':
+        block, n, k = [], 0, 0
+        for p in pairs:
+            rows = who.shuffled(cand, reader, p)
+            block, n = block + [(p, rows)], n + len(rows)
+            if n >= int(size) or p is pairs[-1]:
+                who.write(f'{folder}/{reader}_{k:02}.txt', block)
+                block, n, k = [], 0, k + 1
+        print(reader, k, 'packets')
+
+
+def third(work):
+    pairs, cand, folder = places(work)
+    asked = who.open_pairs(*(who.answers(pairs, cand, folder, x) for x in 'AB'))
+    blocks = [(p, [(n, r) for n, r in who.shuffled(cand, 'C', p) if (p['id'], r['id']) in asked]) for p in pairs]
+    who.write(f'{folder}/C_00.txt', [b for b in blocks if b[1]])
+    print(len(asked), 'sentences for the third reader')
+
+
+def votes(work):
+    pairs, cand, folder = places(work)
+    if os.path.exists(VOTES):
+        raise SystemExit('the votes are there already')
+    a, b = (who.answers(pairs, cand, folder, x) for x in 'AB')
+    c = who.answers(pairs, cand, folder, 'C', who.open_pairs(a, b))
+    actions.write(VOTES, {n: {' '.join(k): v for k, v in x.items()} for n, x in (('A', a), ('B', b), ('C', c))})
+    same = sum(a[k] == b[k] for k in a) / len(a)
+    chance = sum(sum(x == s for x in a.values()) * sum(x == s for x in b.values()) for s in who.SAYS) / len(a) ** 2
+    print(f'A and B agree on {same:.1%}, kappa {(same - chance) / (1 - chance):.2f}; {len(c)} to C;', dict(collections.Counter(a.values())))
+
+
+def labels():
+    v = {n: {tuple(k.split()): a for k, a in x.items()} for n, x in actions.read(VOTES).items()}
+    return {' '.join(k): s for k, s in who.settled(v['A'], v['B'], v['C']).items()}
+
+
+if __name__ == '__main__':
+    what, *rest = sys.argv[1:]
+    {'packets': packets, 'third': third, 'votes': votes}[what](*rest)
