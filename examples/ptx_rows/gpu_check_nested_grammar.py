@@ -3,8 +3,9 @@
 # Copyright (c) 2026 John William Creighton (@s243a)
 """GPU check for sentences inside sentences, with times beside the CPU's.
 
-    python3 examples/ptx_rows/gpu_check_nested_grammar.py --out DIR    # with a GPU
-    python3 examples/ptx_rows/gpu_check_nested_grammar.py --cpu        # without one
+    python3 examples/ptx_rows/gpu_check_nested_grammar.py --out DIR           # a small first run on a GPU
+    python3 examples/ptx_rows/gpu_check_nested_grammar.py --full --out DIR    # then everything
+    python3 examples/ptx_rows/gpu_check_nested_grammar.py --cpu               # without a GPU
 
 It needs swipl, a C compiler (GCC or Clang), NumPy, PyTorch and, for the GPU,
 cuda-python. The grammar is the repository's with ``nested(true)``: see
@@ -28,31 +29,43 @@ in ``gpu_check_grammar.py``):
 4. who did what (``NestedFactReader``): every fact of every parse is the one
    that ``bounded_grammar.pl`` writes, and both devices give the same columns.
    The PyTorch op, with its own checks, is used here and for the times;
-5. text to rows on each device gives ``grammar_chart_encode/3``'s rows.
+5. text to rows on each device gives ``grammar_chart_encode/3``'s rows;
+6. launches of 1 row, of one row less and more than a block of threads and than
+   the largest launch, again in the same buffers, and on a CUDA stream of their
+   own. No two rows near each other have the same answer, so a row that is lost
+   or moved shows. The op names a number that is no word and still answers the
+   rows beside it.
 
 Then times, medians of 7 rounds with the steps taking turns, for batches of
-nested sentences. All but the first go from host memory to host memory:
+nested sentences. All but the first go from host memory to host memory, so they
+include the copies. Before a batch is timed, its answers are compared once:
 
 * **counts, kernel alone**: rows already packed, or already on the card;
 * **every parse**: rows to all numbers of all parses, level by level;
 * **facts**: rows to the columns of who did what, for all parses;
 * **text to facts**: the same from Python strings.
 
-SWI's CPU time for the same sentences is there for scale. It also builds the
-trees, which no step here does.
+The CPU has one line with one thread for everything, and one with all threads:
+``--threads`` for the C kernels and PyTorch's own number for its steps.
 
-Last, in a process of its own with a time limit: the kernel that follows a
-parse through every depth in one launch, 25,896 operations. Its compile alone
-may take too long for a card's driver, which is why ``LevelReader`` exists. If
-it is stopped, that is reported as such and changes nothing about the answers
-above. If it finishes, its numbers have to be the same too.
+``--full`` ends with the kernel that follows a parse through every depth in one
+launch, 25,896 operations, in a process of its own with a time limit. Its
+compile alone may take too long for a card's driver, which is why
+``LevelReader`` exists. If it is stopped, that is reported as such and changes
+nothing about the answers above. If it finishes, its numbers have to be right.
+
+**Everything runs in a watched process** that is stopped after ``--limit-s``
+seconds. ``receipt.json`` is written after every step, so what was checked
+before a stop is kept. ``answers_verdict`` is FAIL only for a wrong answer,
+PASS only once checks 1 to 6 are through, and otherwise INCOMPLETE: a time
+limit, a signal, too little memory, a driver that refuses a kernel.
+``times_verdict`` is separate. The exit code is 0, 1 for FAIL and 3 for
+INCOMPLETE in either.
 
 ``--cpu`` goes through the same steps with the simulator in the card's place
 (it writes into the same buffers of junk) and without the card's times.
 ``--spoil NAME`` then changes one number that this kernel gives, to show that
-a check notices. ``--out DIR`` keeps ``receipt.json`` with every number, the hashes of the
-inputs, exports, PTX and C, the driver and the compiler. ``--every N`` takes
-every Nth sentence, for a quick run.
+a check notices. ``--every N`` takes every Nth sentence.
 """
 
 from __future__ import annotations
@@ -63,10 +76,12 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import fields
 from pathlib import Path
 
@@ -89,16 +104,79 @@ KERNELS = {"counts only": "[nested(true), parse(false)]",
            "first pass": "[nested(true), one_level(sentence)]",
            "each further pass": "[nested(true), one_level(phrase)]"}
 LIMIT_S = 900                   # for the kernel of all depths, compile included
-PHRASE = ("row", "start", "length", "kind", "k", "place")
+SMALL = {"every": 20, "batches": [1, 1024], "limit_s": 900}
+FULL = {"every": 1, "batches": list(C.BATCHES), "limit_s": 3600}
+BLOCK = 128                     # threads in a block, as ``_CudaRowKernel.launch`` has it
+WRONG = (C.Wrong, G.Refused, ValueError)        # what the readers and the checks raise for a wrong answer
+
+
+class Receipt(dict):
+    """What is known so far, in a file that is whole after every step."""
+
+    def __init__(self, path, **known):
+        super().__init__(answers_verdict="INCOMPLETE", times_verdict="INCOMPLETE", stage=None, passed=[], **known)
+        self.path = Path(path)
+        self.save()
+
+    def save(self) -> None:
+        part = self.path.with_suffix(".part")
+        part.write_text(json.dumps(self, indent=1) + "\n")
+        os.replace(part, self.path)
+
+    @contextmanager
+    def step(self, name):
+        """One step. Its name is in the file before it starts."""
+        self["stage"] = name
+        self.save()
+        began = time.perf_counter()
+        yield
+        self["passed"].append([name, round(time.perf_counter() - began, 2)])
+        self["stage"] = None
+        self.save()
+        print(f"PASS {name}", flush=True)
+
+    @contextmanager
+    def outcome(self, verdict, done):
+        """The verdict of several steps. A wrong answer is FAIL for the
+        answers, wherever it shows. Any other end leaves both as they are."""
+        try:
+            yield
+            self[verdict] = done
+        except WRONG as e:
+            self.update(answers_verdict="FAIL", failure=str(e)[:3000])
+            raise
+        except Exception as e:
+            why = C.no_memory(e) if isinstance(e, torch.cuda.OutOfMemoryError) else f"{type(e).__name__}: {e}"
+            self["stopped"] = why[:3000]
+            raise
+        finally:
+            self.save()
+
+
+def watched(command, limit_s, env=None) -> str:
+    """Runs a command with all that it starts. ``""`` if it ended by itself."""
+    def ended(*_):
+        raise KeyboardInterrupt
+
+    before = signal.signal(signal.SIGTERM, ended)
+    process = subprocess.Popen(command, env=env, start_new_session=True)
+    try:
+        code = process.wait(timeout=limit_s)
+        return f"ended by signal {-code}, cause not known" if code < 0 else ""
+    except subprocess.TimeoutExpired:
+        return f"stopped after {limit_s} s"
+    finally:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)      # the session is this command's own
+        except ProcessLookupError:
+            pass
+        process.wait()
+        signal.signal(signal.SIGTERM, before)
 
 
 def same_columns(got, want, what) -> None:
     for c in fields(want):
         C.same(getattr(got, c.name).cpu(), getattr(want, c.name).cpu(), f"{what}: {c.name}")
-
-
-class NotLoaded(Exception):
-    """The driver would not compile or load a kernel. That says nothing about its answers."""
 
 
 class StandIn:
@@ -150,6 +228,39 @@ def odd_rows(rows, words, count):
     return r.permutation(np.concatenate(parts))
 
 
+def telling(rows, answers, most=97):
+    """Rows of which no two have the same answer, an odd number of them, so
+    that no power of two is a whole number of turns through them."""
+    _, at = np.unique(answers, axis=0, return_index=True)
+    at = np.sort(at)[:most]
+    at = at[:len(at) - 1 + len(at) % 2]
+    C.need(len(at) >= 5, f"only {len(at)} rows with different answers")
+    return rows[at], answers[at]
+
+
+def boundaries(raw, rows, want, what) -> int:
+    """Check 6 on one kernel: every size at which a launch could lose, repeat
+    or move a row. The buffers are the same all along, and every second time
+    they still hold the answers of the launch before."""
+    dev, checked = raw.dev, 0
+    sizes = [1, BLOCK - 1, BLOCK, BLOCK + 1, raw.most - 1, raw.most, raw.most + 1]
+
+    def go(n, at, junk, where):
+        turn = (np.arange(n) + at) % len(rows)
+        C.same(raw(rows[turn], junk=junk)[0], want[turn], f"{what}: {n} rows{where}")
+        return n
+
+    for at, n in enumerate(sizes + sizes[::-1]):
+        checked += go(n, at, at % 2 == 0, "")
+    if dev.type == "cuda":
+        torch.cuda.synchronize()
+        with torch.cuda.stream(torch.cuda.Stream(dev)):
+            for at, n in enumerate(sizes):
+                checked += go(n, at, at % 2 == 1, " on another stream")
+        torch.cuda.synchronize()
+    return checked
+
+
 def in_parts(job, count, parts=4):
     with cf.ThreadPoolExecutor(parts) as pool:
         return list(pool.map(job, [range(i, count, parts) for i in range(parts)]))
@@ -174,10 +285,10 @@ def child(args) -> int:
             raw = C.Raw(chart, dev, kernel, most=n)
             report["ms"][f"{n} parses"] = C.median_of(
                 {"kernel": (C.device_ms, lambda: raw.launch(x))}, dev, C.ROUNDS, 0.5)["kernel"]
-    except torch.cuda.OutOfMemoryError as e:
-        report["stopped"] = C.no_memory(e)
-    except NotLoaded as e:
-        report["stopped"] = str(e)
+    except WRONG as e:
+        report["wrong"] = str(e)[:1500]
+    except RuntimeError as e:                   # the card's memory or its driver
+        report["stopped"] = C.no_memory(e) if isinstance(e, torch.cuda.OutOfMemoryError) else str(e)[:1500]
     print(json.dumps(report))
     return 0
 
@@ -196,10 +307,13 @@ def all_depths(rows, want, out, dev, batches) -> dict:
     finally:
         export.unlink()
         work.unlink()
-    if done.returncode < 0:                     # the system ended it, most likely for memory
-        return {"stopped": f"by signal {-done.returncode}", "answers_checked": C.CHECKED in done.stdout}
-    C.need(done.returncode == 0, f"all depths in one launch: {(done.stderr or done.stdout)[-1500:]}")
-    return json.loads(done.stdout.splitlines()[-1])
+    checked = C.CHECKED in done.stdout
+    if done.returncode:
+        how = f"by signal {-done.returncode}" if done.returncode < 0 else f"with code {done.returncode}"
+        return {"stopped": f"ended {how}, cause not known", "answers_checked": checked, "stderr": done.stderr[-1500:]}
+    report = json.loads(done.stdout.splitlines()[-1])
+    C.need("wrong" not in report, report.get("wrong"))
+    return report
 
 
 def loaded(chart, dev) -> dict:
@@ -207,10 +321,7 @@ def loaded(chart, dev) -> dict:
     torch.zeros(1, device=dev)
     C.sync(dev)
     began = time.perf_counter()
-    try:
-        kernel = chart.op._kernel(dev)
-    except RuntimeError as e:
-        raise NotLoaded(f"a kernel of {len(chart.export['case']['ops'])} operations: {e}"[:1500]) from e
+    kernel = chart.op._kernel(dev)
     took = round(time.perf_counter() - began, 3)
     attr = kernel.cu.CUfunction_attribute
     return {"load_s": took, "jit_opt_level": chart.op.jit_opt_level,
@@ -233,94 +344,142 @@ def sentences(every) -> tuple:
     return nested, [plain[i] for i in order.permutation(len(plain))[:6000 // every]]
 
 
-def main() -> int:
+def positive(text) -> int:
+    n = int(text)
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"{text} is not a positive whole number")
+    return n
+
+
+def arguments(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--cpu", action="store_true")
-    ap.add_argument("--threads", type=int, default=len(os.sched_getaffinity(0)))
-    ap.add_argument("--batches", nargs="+", type=int, default=list(C.BATCHES))
-    ap.add_argument("--every", type=int, default=1)
+    ap.add_argument("--full", action="store_true", help="every sentence, up to 262,144 at once, and all depths")
+    ap.add_argument("--threads", type=positive, default=len(os.sched_getaffinity(0)))
+    ap.add_argument("--batches", nargs="+", type=positive)
+    ap.add_argument("--every", type=positive)
+    ap.add_argument("--limit-s", type=positive, help="for the whole run")
+    ap.add_argument("--all-depths", action="store_true", help="also the kernel of all depths, as --full does")
     ap.add_argument("--out")
     ap.add_argument("--spoil", choices=list(KERNELS), help="with --cpu: change one number of this kernel")
     for name in ("work", "export", "device"):
         ap.add_argument(f"--{name}", help=argparse.SUPPRESS)
-    ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
-    args = ap.parse_args()
-    if args.child:
-        return child(args)
+    for name in ("child", "worker"):
+        ap.add_argument(f"--{name}", action="store_true", help=argparse.SUPPRESS)
+    args = ap.parse_args(argv)
     if args.spoil and not args.cpu:
         ap.error("--spoil is for --cpu")
-    os.environ.setdefault("CUDA_CACHE_DISABLE", "1")        # so that load_s is a cold load
-    gpu = not args.cpu
-    if gpu and not torch.cuda.is_available():
+    for name, value in (FULL if args.full else SMALL).items():
+        if getattr(args, name) is None:
+            setattr(args, name, value)
+    args.all_depths |= args.full
+    return args
+
+
+def main() -> int:
+    args = arguments()
+    if args.child:
+        return child(args)
+    if args.worker:
+        return worker(args)
+    if not args.cpu and not torch.cuda.is_available():
         print("no CUDA device")
         return 2
-    dev = torch.device("cuda:0" if gpu else "cpu")
     out = Path(args.out or tempfile.mkdtemp(prefix="nested_grammar_"))
     out.mkdir(parents=True, exist_ok=True)
-    pool = cf.ThreadPoolExecutor(args.threads)
+    path = out / "receipt.json"
+    if path.exists():
+        print(f"{path} is there already: name another folder")
+        return 2
+    command = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:], "--worker", "--out", str(out)]
+    end = watched(command, args.limit_s, dict(os.environ, CUDA_CACHE_DISABLE="1"))
+    return verdict(path, end)
+
+
+def verdict(path, end) -> int:
+    """Adds how the watched process ended, prints the outcome, and gives the exit code."""
+    receipt = json.loads(path.read_text()) if path.exists() else {
+        "answers_verdict": "INCOMPLETE", "times_verdict": "INCOMPLETE", "stage": "before the first step"}
+    if end:
+        receipt["stopped"] = end
+        path.write_text(json.dumps(receipt, indent=1) + "\n")
+    answers, times = receipt["answers_verdict"], receipt["times_verdict"]
+    for what in ("failure", "stopped"):
+        if what in receipt:
+            print(f"{what.upper()} in {receipt['stage']}: {receipt[what]}")
+    print(f"NESTED_GRAMMAR answers {answers}, times {times}, receipt in {path}")
+    return 1 if answers == "FAIL" else 3 if "INCOMPLETE" in (answers, times) else 0
+
+
+def machine(args, gpu, dev) -> dict:
     git = lambda *a: V.text_of("git", *a)  # noqa: E731
-    receipt = {"answers_verdict": "INCOMPLETE", "commit": git("rev-parse", "HEAD"),
-               "changed_files": git("status", "--porcelain", "--untracked-files=no"),
-               "cpu": V.cpu_name(), "threads": args.threads, "torch": torch.__version__,
-               "torch_threads": torch.get_num_threads(), "swipl": V.text_of("swipl", "--version"),
-               "every": args.every, "gpu": None, "kernels": {}, "checks": {}, "ms": {}}
+    known = {"commit": git("rev-parse", "HEAD"),
+             "changed_files": git("status", "--porcelain", "--untracked-files=no"),
+             "every": args.every, "batches": args.batches, "limit_s": args.limit_s,
+             "cpu": V.cpu_name(), "cpus_allowed": sorted(os.sched_getaffinity(0)), "threads_c": args.threads,
+             "threads_torch": torch.get_num_threads(), "threads_torch_between_ops": torch.get_num_interop_threads(),
+             "torch": torch.__version__, "swipl": V.text_of("swipl", "--version"), "gpu": None}
     if gpu:
         smi = shutil.which("nvidia-smi") or "/usr/lib/wsl/lib/nvidia-smi"
-        receipt.update(gpu=torch.cuda.get_device_name(dev), cuda=torch.version.cuda,
-                       driver=V.text_of(smi, "--query-gpu=driver_version", "--format=csv,noheader")
-                       if Path(smi).exists() else "unknown")
+        card = torch.cuda.get_device_properties(dev)
+        known.update(gpu=card.name, card_mib=round(card.total_memory / 2 ** 20), cuda=torch.version.cuda,
+                     cuda_cache_disable=os.environ.get("CUDA_CACHE_DISABLE"),
+                     driver=V.text_of(smi, "--query-gpu=driver_version", "--format=csv,noheader")
+                     if Path(smi).exists() else "unknown")
+    return known
+
+
+def worker(args) -> int:
+    gpu = not args.cpu
+    dev = torch.device("cuda:0" if gpu else "cpu")
+    receipt = Receipt(Path(args.out) / "receipt.json", **machine(args, gpu, dev), kernels={}, checks={}, ms={})
     try:
-        check(args, gpu, dev, out, pool, receipt)
-        receipt["answers_verdict"] = "PASS"
-    except torch.cuda.OutOfMemoryError as e:
-        receipt["stopped"] = C.no_memory(e)
-        print(f"STOPPED {receipt['stopped']}")
-    except NotLoaded as e:
-        receipt["stopped"] = str(e)
-        print(f"STOPPED {e}")
-    except (C.Wrong, G.Refused, ValueError, RuntimeError) as e:
-        receipt.update(answers_verdict="FAIL", failure=str(e)[:3000])
-        print(f"FAIL {e}"[:3000])
-    finally:
-        (out / "receipt.json").write_text(json.dumps(receipt, indent=1) + "\n")
-    print(f"NESTED_GRAMMAR_{'GPU' if gpu else 'CPU'} answers {receipt['answers_verdict']}, "
-          f"receipt in {out / 'receipt.json'}")
-    return 0 if receipt["answers_verdict"] == "PASS" else 1
+        with receipt.outcome("answers_verdict", "PASS"):
+            made = answers(args, gpu, dev, receipt)
+        with receipt.outcome("times_verdict", "COMPLETE"):
+            times(args, gpu, dev, receipt, *made)
+    except WRONG + (RuntimeError,):
+        return 1                                # the receipt says what
+    return 0
 
 
-def check(args, gpu, dev, out, pool, receipt) -> None:
-    nested, plain = sentences(args.every)
-    said = nested + plain
-    texts = [G.quoted(s) for s in said]
-    charts = {name: G.GrammarChart(options=options) for name, options in KERNELS.items()}
+def answers(args, gpu, dev, receipt):
+    """Checks 1 to 6. Gives what the times need."""
+    pool = cf.ThreadPoolExecutor(args.threads)
+    few = 40 if args.cpu else 400
+    with receipt.step("compile the kernels"):
+        charts = {name: G.GrammarChart(options=options) for name, options in KERNELS.items()}
+        on_cpu = {name: V.OnCPU(chart, pool, args.threads) for name, chart in charts.items()}
+        for name, chart in charts.items():
+            c = on_cpu[name].c
+            receipt["kernels"][name] = {
+                "ops": len(chart.export["case"]["ops"]), "ptx_lines": chart.ptx.count("\n"),
+                "export_sha256": C.sha(json.dumps(chart.export, sort_keys=True)), "ptx_sha256": C.sha(chart.ptx),
+                "c_sha256": c.sha256, "compiler": c.compiler, "lanes": c.lanes, "c_compile_s": round(c.compile_s, 3)}
+    if gpu:
+        for name, chart in charts.items():
+            with receipt.step(f"load on the card: {name}, {chart.ptx.count(chr(10))} lines of PTX"):
+                receipt["kernels"][name].update(loaded(chart, dev))
+    # Without a card, the simulator stands in for it, with smaller launches.
+    raw = {name: C.Raw(chart, dev) if gpu else C.Raw(chart, dev, StandIn(chart, name == args.spoil), most=1024)
+           for name, chart in charts.items()}
     counts, first_pass, further = charts.values()
     exports, words = (first_pass.export, further.export), first_pass.max_words
-    codes = G.encode(texts, NESTED)
-    rows = np.concatenate([np.zeros((len(codes), 1), np.int64), np.array(codes)], 1)
-    receipt["inputs_sha256"] = hashlib.sha256("\n".join(texts).encode()).hexdigest()
-    on_cpu = {name: V.OnCPU(chart, pool, args.threads) for name, chart in charts.items()}
-    for name, chart in charts.items():
-        c = on_cpu[name].c
-        receipt["kernels"][name] = {
-            "ops": len(chart.export["case"]["ops"]), "ptx_lines": chart.ptx.count("\n"),
-            "export_sha256": C.sha(json.dumps(chart.export, sort_keys=True)), "ptx_sha256": C.sha(chart.ptx),
-            "c_sha256": c.sha256, "compiler": c.compiler, "lanes": c.lanes, "c_compile_s": round(c.compile_s, 3)}
-        if gpu:
-            print(f"loading {name}, {chart.ptx.count(chr(10))} lines of PTX", flush=True)
-            receipt["kernels"][name].update(loaded(chart, dev))
-            print(f"  {receipt['kernels'][name]['load_s']} s", flush=True)
-    raw = {name: C.Raw(chart, dev, None if gpu else StandIn(chart, name == args.spoil))
-           for name, chart in charts.items()}
 
-    # 1 -- the counts
-    want = counts.run_cpu(rows)[0]
-    odd = odd_rows(rows, words, 40 if args.cpu else 400)
-    for what, some, right in (("every sentence", rows, want), ("odd rows", odd, counts.run_cpu(odd)[0])):
-        V.clean(raw["counts only"](some), right, f"counts only: {what}")
-        V.clean(on_cpu["counts only"](some), right, f"counts only as C: {what}")
-    print(f"PASS 1 counts of {len(rows)} sentences and {len(odd)} odd rows", flush=True)
+    with receipt.step("1 the counts"):
+        nested, plain = sentences(args.every)
+        said = nested + plain
+        texts = [G.quoted(s) for s in said]
+        codes = G.encode(texts, NESTED)
+        rows = np.concatenate([np.zeros((len(codes), 1), np.int64), np.array(codes)], 1)
+        receipt["inputs_sha256"] = hashlib.sha256("\n".join(texts).encode()).hexdigest()
+        want = counts.run_cpu(rows)[0]
+        odd = odd_rows(rows, words, few)
+        for what, some, right in (("every sentence", rows, want), ("odd rows", odd, counts.run_cpu(odd)[0])):
+            V.clean(raw["counts only"](some), right, f"counts only: {what}")
+            V.clean(on_cpu["counts only"](some), right, f"counts only as C: {what}")
+        receipt["checks"].update(sentences=len(texts), nested_sentences=len(nested), odd_rows=len(odd))
 
-    # 2 -- every parse, level by level
     asked = {name: [] for name in KERNELS}
 
     def levels_with(run, device):
@@ -332,92 +491,106 @@ def check(args, gpu, dev, out, pool, receipt) -> None:
     direct = levels_with(lambda name: noted(as_tensors(raw[name]), asked[name]), dev)
     simulated = levels_with(lambda name: as_tensors(charts[name].run_cpu), "cpu")
     as_c = levels_with(lambda name: as_tensors(on_cpu[name]), "cpu")
-    first, reading, sentence = direct.every_parse(x)
-    C.same(first[:, :5].cpu(), want, "the first pass against the counts")
-    for what, other in ("the simulator", simulated), ("the kernels as C", as_c):
-        first2, reading2, sentence2 = other.every_parse(x)
-        C.same(first2[:, :5], want, f"{what}: the counts")
-        C.same(sentence.cpu(), sentence2, f"{what}: whose parses")
-        C.same(reading.answers.cpu(), reading2.answers, f"every parse, against {what}")
-        same_columns(reading.opened, reading2.opened, f"the phrases, against {what}")
-    answers = [[] for _ in texts]
-    for s, a in zip(sentence.tolist(), reading.answers.tolist()):
-        answers[s].append(a)
-    for i, some in enumerate(answers):
-        if not some:                                    # no parse: its counts and status
-            some.append(first[i].tolist())
-    parts = in_parts(lambda some: first_pass.compare([texts[i] for i in some], [answers[i] for i in some]),
-                     len(texts))
-    wrong = [w for p in parts for w in p["wrong"]]
-    C.need(not wrong, f"{len(wrong)} results differ from SWI's, first {wrong[:1]}")
-    C.need(sum(p["same"] for p in parts) == len(texts), "results are missing")
-    statuses = {}
-    for p in parts:
-        for s, n in p["statuses"].items():
-            statuses[s] = statuses.get(s, 0) + n
-    odd_too = 0
-    for name in ("first pass", "each further pass"):
-        met = np.concatenate(asked[name])
-        some = odd_rows(met, words, 40 if args.cpu else 400)
-        V.clean(raw[name](some), charts[name].run_cpu(some)[0], f"{name}: odd rows")
-        V.clean(on_cpu[name](some), charts[name].run_cpu(some)[0], f"{name} as C: odd rows")
-        odd_too += len(some)
-    receipt["checks"].update(
-        sentences=len(texts), nested_sentences=len(nested), parses=len(reading.rows), phrases=len(reading.opened),
-        passes=reading.passes, most_parses=int(want[:, 2].max()), statuses=statuses,
-        odd_rows=len(odd) + odd_too, swi_parse_cpu_s=sum(p["swi_seconds"] for p in parts),
-        decode_cpu_s=sum(p["decode_seconds"] for p in parts))
-    print(f"PASS 2 {len(reading.rows)} parses of {len(texts)} sentences in {reading.passes} passes, as SWI's",
-          flush=True)
+    with receipt.step("2 every parse, as SWI's"):
+        first, reading, sentence = direct.every_parse(x)
+        C.same(first[:, :5].cpu(), want, "the first pass against the counts")
+        for what, other in ("the simulator", simulated), ("the kernels as C", as_c):
+            first2, reading2, sentence2 = other.every_parse(x)
+            C.same(first2[:, :5], want, f"{what}: the counts")
+            C.same(sentence.cpu(), sentence2, f"{what}: whose parses")
+            C.same(reading.answers.cpu(), reading2.answers, f"every parse, against {what}")
+            same_columns(reading.opened, reading2.opened, f"the phrases, against {what}")
+        answers = [[] for _ in texts]
+        for s, a in zip(sentence.tolist(), reading.answers.tolist()):
+            answers[s].append(a)
+        for i, some in enumerate(answers):
+            if not some:                                # no parse: its counts and status
+                some.append(first[i].tolist())
+        parts = in_parts(lambda some: first_pass.compare([texts[i] for i in some], [answers[i] for i in some]),
+                         len(texts))
+        wrong = [w for p in parts for w in p["wrong"]]
+        C.need(not wrong, f"{len(wrong)} results differ from SWI's, first {wrong[:1]}")
+        C.need(sum(p["same"] for p in parts) == len(texts), "results are missing")
+        statuses = {}
+        for p in parts:
+            for s, n in p["statuses"].items():
+                statuses[s] = statuses.get(s, 0) + n
+        for name in ("first pass", "each further pass"):
+            some = odd_rows(np.concatenate(asked[name]), words, few)
+            V.clean(raw[name](some), charts[name].run_cpu(some)[0], f"{name}: odd rows")
+            V.clean(on_cpu[name](some), charts[name].run_cpu(some)[0], f"{name} as C: odd rows")
+            receipt["checks"]["odd_rows"] += len(some)
+        receipt["checks"].update(
+            parses=len(reading.rows), phrases=len(reading.opened), passes=reading.passes,
+            most_parses=int(want[:, 2].max()), statuses=statuses, swi_parse_cpu_s=sum(p["swi_seconds"] for p in parts),
+            decode_cpu_s=sum(p["decode_seconds"] for p in parts))
+        met = {name: np.concatenate(some) for name, some in asked.items() if some}
 
-    # 3 -- stopping and going on
-    all_rows, waiting = reading.rows, []
-    for passes in range(1, reading.passes + 1):
-        mine, theirs = direct.start(all_rows, passes), simulated.start(all_rows.cpu(), passes)
-        C.same(mine.answers.cpu(), theirs.answers, f"after {passes} passes")
-        same_columns(mine.phrases, theirs.phrases, f"closed phrases after {passes} passes")
-        waiting.append(int(mine.unfinished().sum()))
-        C.same(direct.go_on(mine).answers.cpu(), reading.answers.cpu(), f"going on after {passes} passes")
-    C.need(waiting[-1] == 0 and waiting[0] > 0, f"unfinished parses by pass: {waiting}")
-    receipt["checks"]["unfinished_after_each_pass"] = waiting
-    print(f"PASS 3 unfinished parses after 1, 2, ... passes: {waiting}", flush=True)
+    with receipt.step("3 stopping and going on"):
+        all_rows, waiting = reading.rows, []
+        for passes in range(1, reading.passes + 1):
+            mine, theirs = direct.start(all_rows, passes), simulated.start(all_rows.cpu(), passes)
+            C.same(mine.answers.cpu(), theirs.answers, f"after {passes} passes")
+            same_columns(mine.phrases, theirs.phrases, f"closed phrases after {passes} passes")
+            waiting.append(int(mine.unfinished().sum()))
+            C.same(direct.go_on(mine).answers.cpu(), reading.answers.cpu(), f"going on after {passes} passes")
+        C.need(waiting[-1] == 0 and waiting[0] > 0, f"unfinished parses by pass: {waiting}")
+        receipt["checks"]["unfinished_after_each_pass"] = waiting
 
-    # 4 -- who did what
-    tables = G._swipl("facts_tables", {"options": NESTED})
-    readers = {"CPU": NestedFactReader(as_c, tables)}
-    beside = {"card": NestedFactReader(LevelReader(exports=exports, device=str(dev)) if gpu else direct, tables)}
-    has = [i for i in range(len(texts)) if first[i, 2] > 0]
-    parts = in_parts(lambda some: facts_of([texts[has[j]] for j in some], [answers[has[j]] for j in some],
-                                           NESTED, export=first_pass.export), len(has))
-    theirs = [None] * len(has)
-    for i, part in enumerate(parts):
-        theirs[i::len(parts)] = part
-    theirs = [f for some in theirs for f in some]
-    columns = {}
-    for where, reader in {**readers, **beside}.items():
-        _, columns[where] = reader.every_parse(x)
-    got = readers["CPU"].terms(columns["CPU"])
-    C.need(len(got) == len(theirs) and all(sorted(a, key=repr) == sorted(b, key=repr) for a, b in zip(got, theirs)),
-           "a parse's facts differ from bounded_grammar.pl's")
-    same_columns(columns["card"], columns["CPU"], "the columns on the GPU")
-    if gpu:
-        readers["GPU"] = beside["card"]
-    print(f"PASS 4 every fact of {len(theirs)} parses", flush=True)
+    with receipt.step("4 every fact, as bounded_grammar.pl's"):
+        tables = G._swipl("facts_tables", {"options": NESTED})
+        alone = levels_with(lambda name: as_tensors(lambda some: on_cpu[name](some, 1)), "cpu")
+        readers = {"CPU, 1 thread": NestedFactReader(alone, tables), "CPU, all threads": NestedFactReader(as_c, tables)}
+        card = NestedFactReader(LevelReader(exports=exports, device=str(dev)) if gpu else direct, tables)
+        has = [i for i in range(len(texts)) if first[i, 2] > 0]
+        parts = in_parts(lambda some: facts_of([texts[has[j]] for j in some], [answers[has[j]] for j in some],
+                                               NESTED, export=first_pass.export), len(has))
+        theirs = [None] * len(has)
+        for i, part in enumerate(parts):
+            theirs[i::len(parts)] = part
+        theirs = [f for some in theirs for f in some]
+        mine = readers["CPU, all threads"].every_parse(x)[1]
+        got = readers["CPU, all threads"].terms(mine)
+        C.need(len(got) == len(theirs) and all(sorted(a, key=repr) == sorted(b, key=repr) for a, b in zip(got, theirs)),
+               "a parse's facts differ from bounded_grammar.pl's")
+        same_columns(card.every_parse(x)[1], mine, "the columns on the GPU")
+        same_columns(readers["CPU, 1 thread"].every_parse(x)[1], mine, "the columns with one thread")
+        if gpu:
+            readers["GPU"] = card
 
-    # 5 -- text
-    encoders = {"CPU": TextEncoder(first_pass.export, device="cpu")}
-    if gpu:
-        encoders["GPU"] = TextEncoder(first_pass.export, device=dev)
-    for where, encoder in encoders.items():
-        C.same(encoder(said).cpu(), rows, f"the text step on the {where}")
-    print(f"PASS 5 text to rows for {len(texts)} sentences", flush=True)
-    receipt["answers_checked"] = True
+    with receipt.step("5 text to rows"):
+        encoders = {name: TextEncoder(first_pass.export, device=dev if name == "GPU" else "cpu") for name in readers}
+        for name, encoder in encoders.items():
+            C.same(encoder(said).cpu(), rows, f"the text step: {name}")
 
-    # -- the times ---------------------------------------------------------
-    mix = rows[:len(nested)]
+    with receipt.step("6 sizes, buffers and streams"):
+        met["counts only"] = rows
+        checked = 0
+        for name, chart in charts.items():
+            few_rows, right = telling(met[name], chart.run_cpu(met[name])[0])
+            checked += boundaries(raw[name], few_rows, right, name)
+            V.no_word(chart.run_torch(dev), chart, few_rows, f"{name}: the op")
+            if gpu:
+                with torch.cuda.stream(torch.cuda.Stream(dev)):
+                    V.clean(chart.run_torch(dev)(few_rows), right, f"{name}: the op on another stream")
+        receipt["checks"]["rows_at_boundaries"] = checked
+    return charts, on_cpu, pool, readers, encoders, nested, rows, want, reading
+
+
+def with_threads(k):
+    """``host_ms`` with ``k`` threads in PyTorch, which are there before the clock starts."""
+    def measure(f, dev):
+        torch.set_num_threads(k)
+        torch.ones(1 << 18).sum()
+        return C.host_ms(f, dev)
+    return measure
+
+
+def times(args, gpu, dev, receipt, charts, on_cpu, pool, readers, encoders, nested, rows, want, reading) -> None:
+    counts, usual = charts["counts only"], torch.get_num_threads()
+    mix, right = rows[:len(nested)], want[:len(nested)]
     receipt["batches_are_made_of"] = {
-        "sentences": len(nested), "with_a_parse": int((want[:len(nested), 2] > 0).sum()),
-        "parses": int(want[:len(nested), 2].sum())}
+        "sentences": len(nested), "with_a_parse": int((right[:, 2] > 0).sum()), "parses": int(right[:, 2].sum())}
 
     def home(answer):
         _, facts = answer
@@ -428,45 +601,52 @@ def check(args, gpu, dev, out, pool, receipt) -> None:
         return got_first.cpu(), got.answers.cpu(), whose.cpu()
 
     for n in args.batches:
-        batch, some = np.resize(mix, (n, mix.shape[1])), (nested * (n // len(nested) + 1))[:n]
-        host = torch.from_numpy(batch)
-        kernel = on_cpu["counts only"].c
-        packed = kernel.pack(batch)
-        buffers = kernel.buffers(len(packed))
-        steps = {}
-        for k in sorted({1, args.threads}):
-            steps[f"counts, kernel alone: CPU, {k} thread{'s' * (k > 1)}"] = (
-                C.host_ms, lambda k=k: kernel.launch(packed, *buffers, pool if k > 1 else None, k))
-        for where, reader in readers.items():
-            steps[f"every parse: {where}"] = (
-                C.host_ms, lambda r=reader: parses_home(r.levels.every_parse(host)))
-            steps[f"facts: {where}"] = (C.host_ms, lambda r=reader: home(r.every_parse(host)))
-            steps[f"text to facts: {where}"] = (
-                C.host_ms, lambda r=reader, e=encoders[where]: home(r.every_parse(e(some))))
-        cell = receipt["ms"][f"{n} sentences"] = {}
-        try:
+        with receipt.step(f"times of {n} sentences"):
+            batch, some = np.resize(mix, (n, mix.shape[1])), (nested * (n // len(nested) + 1))[:n]
+            host, answer = torch.from_numpy(batch), np.resize(right, (n, right.shape[1]))
+            kernel = on_cpu["counts only"].c
+            packed = kernel.pack(batch)
+            buffers = kernel.buffers(len(packed))
+            cell = receipt["ms"][f"{n} sentences"] = {"parses": int(answer[:, 2].sum())}
+            steps, seen = {}, {}
+            for k in sorted({1, args.threads}):
+                steps[f"counts, kernel alone: CPU, {k} thread{'s' * (k > 1)}"] = (
+                    C.host_ms, lambda k=k: kernel.launch(packed, *buffers, pool if k > 1 else None, k))
             if gpu:
                 torch.cuda.reset_peak_memory_stats(dev)
                 alone, on_card = C.Raw(counts, dev, most=n), host.to(dev).to(torch.float32)
+                V.clean(alone(batch), answer, f"counts only, {n} rows")
                 steps["counts, kernel alone: GPU"] = (C.device_ms, lambda: alone.launch(on_card))
-            cell.update(C.median_of(dict(sorted(steps.items())), dev, C.ROUNDS, 0.5))
+            for name, reader in readers.items():
+                clock = with_threads(1 if name == "CPU, 1 thread" else usual)
+                encoder = encoders[name]
+                seen[name] = home(reader.every_parse(encoder(some)))
+                for got, first_got in zip(seen[name], next(iter(seen.values()))):
+                    C.same(got, first_got, f"facts of {n} sentences: {name}")
+                C.need(len(seen[name][0]) == cell["parses"], f"{n} sentences: a parse is missing")
+                steps[f"every parse: {name}"] = (clock, lambda r=reader: parses_home(r.levels.every_parse(host)))
+                steps[f"facts: {name}"] = (clock, lambda r=reader: home(r.every_parse(host)))
+                steps[f"text to facts: {name}"] = (clock, lambda r=reader, e=encoder: home(r.every_parse(e(some))))
+            try:
+                cell["ms"] = C.median_of(dict(sorted(steps.items())), dev, C.ROUNDS, 0.5)
+            finally:
+                torch.set_num_threads(usual)
             if gpu:
                 cell["torch_peak_mib"] = round(torch.cuda.max_memory_allocated(dev) / 2 ** 20, 1)
-        except torch.cuda.OutOfMemoryError as e:
-            cell["stopped"] = C.no_memory(e)
-        print(f"{n} sentences (median ms)")
-        for step, t in cell.items():
-            print(f"  {step:44s} {t[0] if isinstance(t, list) else t}")
-        sys.stdout.flush()
+                cell["card_in_use_mib"] = round(C.in_use(dev) / 2 ** 20)       # by every program on it
+            print(f"{n} sentences, {cell['parses']} parses (median ms)")
+            for step, t in cell["ms"].items():
+                print(f"  {step:44s} {t[0]}")
 
-    # -- all depths in one launch ------------------------------------------
-    some = slice(None) if gpu else slice(300)
-    if gpu:
-        torch.cuda.empty_cache()
-    done = all_depths(all_rows.cpu().numpy()[some], reading.answers.cpu().numpy()[some], out, dev,
-                      args.batches if gpu else [1])
-    receipt["all_depths_in_one_launch"] = done
-    print(f"all depths in one launch: {json.dumps(done)}", flush=True)
+    if args.all_depths:
+        with receipt.step("all depths in one launch"):
+            some = slice(None) if gpu else slice(300)
+            if gpu:
+                torch.cuda.empty_cache()
+            done = all_depths(reading.rows.cpu().numpy()[some], reading.answers.cpu().numpy()[some], Path(args.out),
+                              dev, args.batches if gpu else [1])
+            receipt["all_depths_in_one_launch"] = done
+            print(f"all depths in one launch: {json.dumps(done)}")
 
 
 if __name__ == "__main__":

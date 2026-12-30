@@ -620,7 +620,8 @@ jobs:
           python3 -m unittest tests/test_grammar_chart.py tests/test_grammar_nested.py -v
           python3 examples/ptx_rows/gpu_check_grammar.py --cpu
           python3 examples/ptx_rows/grammar_cpu_vs_gpu.py --cpu --every 20 --batches 1 1000
-          python3 examples/ptx_rows/gpu_check_nested_grammar.py --cpu --every 40 --batches 1 1000
+          python3 -m unittest tests/test_nested_gpu_check.py -v
+          python3 examples/ptx_rows/gpu_check_nested_grammar.py --cpu --all-depths --every 40 --batches 1 1000
           python3 examples/ptx_rows/grammar_rule_report.py --every 20 --cpu --batch 20
           # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
           python3 -m unittest tests/test_ptx_tree_distance_methods.py -v
