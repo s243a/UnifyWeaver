@@ -3,8 +3,9 @@
 This is an opt-in model emitter, deliberately independent of Rattle
 code generation, the target registry and the Maraca-PL theorem-admission
 workflow. It generates **candidate** AnTT mathematical models and proofs.
-No AnTT checker is run by the emitter. The native build/proof gate is still
-blocked until an approved isolated worker and authenticated toolchain inputs
+No AnTT checker is run by the emitter. A separate opt-in replay using the
+unofficial rattle-tab WASM build is documented below. The native build/proof
+gate is still blocked until an approved isolated worker and authenticated toolchain inputs
 are available; Maraca syntax acceptance is not a proof verdict.
 
 ## API and accepted source
@@ -87,6 +88,80 @@ changes the theorem, the latter the definition; a future theorem checker
 should reject each at the base declaration. **Maraca's acceptance of both is
 expected and establishes only grammar**, not type checking or proof failure.
 
+## Optional local replay with the unofficial browser-port WASM
+
+This independent research check does not add a compiler target, CI job,
+runtime dependency or theorem-admission path. It replays the exact factorial
+golden package in a locally downloaded [rattle-tab](https://yacinealloul.github.io/rattle-tab/)
+WASM checker, using its published JavaScript WASI host under Node (not a
+native executable, not the browser UI). The host is in-memory and the
+harness does not send source or results to a service. The emitter and the
+existing SWI/Maraca test remain unchanged. Run the SWI/Maraca test above
+separately to establish equality of emitter output to the golden files.
+
+The unofficial port's published page labels the upstream revision
+`3237c14`; this is a label from its publisher, **not independently
+reproduced compiler/build provenance or an authenticated upstream binary**.
+The checked artifact bytes are pinned by SHA-256:
+
+| Local asset | SHA-256 |
+| --- | --- |
+| `antt.wasm.gz` | `8bd3cb8e4133746feab5ceb6a7e0ee82a448dbc28088c30ffe48f3071b779f88` |
+| unpacked `antt.wasm` | `c5625f0f9fa450c1910dc11796171b05f846fbec2e23ddf738ab0dbcf53d3f12` |
+| `files.json` | `24efee2b8f2c1b9a1b4978da27bce0911b4ebfe5345296a69862785670932fdf` |
+| `wasi.js` | `e14bc4e9ecb8442e8afd44628778628ba61ae6cf1f5a9020668bd3e2a4d9b578` |
+
+Obtain the three published assets yourself in a fresh local directory;
+review their provenance/host before running executable code. The harness
+does not download anything and refuses altered assets before importing the
+host or instantiating the checker. The packed library is kept byte-for-byte
+and its `lib/` root becomes the sibling directory `std/` named by the
+golden package's manifest. Do not substitute an ambient mutable standard
+library. Browser-port assets, including the symlink-resolved virtual files,
+are not a native authenticated standard-library inventory. In particular, the
+packed `Nat.antt` and `Path.antt` bytes independently matched their resolved
+upstream symlink targets at the full pin
+`3237c1496bb7566637d2bacf51c67d8c984d4e56` (not an audit of the remaining
+packed files or the WASM build).
+
+From the repository root using Node 24.24.0:
+
+    node tests/antt_sidecar/browser_wasm_check.mjs /path/to/local-assets
+
+The driver starts four fresh child processes sequentially. Each has a
+45-second wall-clock timeout, a 256 MiB V8 old-space setting, a 768 MiB
+WASM linear-memory ceiling, a 256 MiB WASM code-space ceiling and one
+WASM compilation task. These V8 settings are **not** a bound on total process
+RSS, nor a substitute for OS or native-build resource isolation. Each
+checker uses a fresh in-memory filesystem with exact fixed arguments
+`antt check --no-cache -j 1 --arena-nodes 500000 package/src`. There
+are no allow-holes, allow-axioms or interface shortcuts.
+
+Expected and observed on the pinned published build:
+
+| Case | Whole-package result | Model | Consumer |
+| --- | --- | --- | --- |
+| positive | exit 0; 5 declarations | 3 accepted, 0 rejected, 0 holes | 2 accepted, 0 rejected, 0 holes |
+| false theorem | exit 1; expected `Path ℕ 1 0`, found `Path ℕ 1 1` | `factorial_base` TypeMismatch; 2 other declarations accepted | 1 accepted; `base_again` skipped as dependent on rejected lemma |
+| wrong base body | exit 1; expected `Path ℕ 2 1`, found `Path ℕ 2 2` | `factorial_base` TypeMismatch; 2 other declarations accepted | 1 accepted; same dependency refusal |
+| opaque consumer | exit 1 | all 3 accepted | `base_again = refl` fails TypeMismatch, explicitly reports `factorial` does not unfold here; successor lemma consumer still accepted |
+
+All four check `Lib` (no declarations), with seven dependency modules
+elaborated. The opacity control adds the `refl` import and replaces only
+`base_again = factorial_base` with `base_again = refl`; the unchanged
+positive consumer thereby demonstrates use of the exported lemma where
+reduction alone is insufficient. The driver specifically checks these
+diagnostics and per-module counts, not just exit codes. It prints one JSON
+receipt per case with actual arguments, package member hashes, asset hashes,
+diagnostics, checker exit and measured linear memory/time. Traps, timeouts,
+resource failures, missing imports and digest mismatches are inconclusive
+and fail the research harness.
+
+These results are evidence from the **unofficial browser-port checker**.
+They do not close the separately required native pinned-toolchain,
+authenticated provenance, independent kernel review, theorem-import trust,
+machine or resource verification gates.
+
 ## Future native proof gate (not run or authorized here)
 
 The intended upstream AnTT version is
@@ -122,9 +197,13 @@ choices (full proof checking is deferred):
   (§2.1 project/whole-library check; §4.8 module paths; §4.11 controlled
   unfolding).
 - `antt/lib/antt-project.json`: blob `cbde88242e19ef9c76f34b6e70a4c398063172dc`.
-- `antt/lib/src/Nat.antt`: blob `529ec35a331dd934800bf4c7e01a08322fc7eae5`
+- `antt/lib/src/Nat.antt`: symlink blob `529ec35a331dd934800bf4c7e01a08322fc7eae5`;
+  resolved `antt/third_party/lean4/lib/src/Nat.antt`, content blob
+  `67d3bf4d95cda92efb5a1976cb5d03c497667b6d`
   (inductive `zero`, `suc`, `ℕ`; multiplication `◌*◌`).
-- `antt/lib/src/Path.antt`: blob `cf8d736247280eb722645b410c885e339b22446f`
+- `antt/lib/src/Path.antt`: symlink blob `cf8d736247280eb722645b410c885e339b22446f`;
+  resolved `antt/third_party/redtt/lib/src/Path.antt`, content blob
+  `779a737c116845f97fa68c056f497cd5c5481ca7`
   (`refl`, `◌≡◌`).
 - Existing UnifyWeaver Rattle factorial fixture uses a different mathematical
   representation (`Prim.Native.Nat`, `RattleIntegers.Integer`) required by that
