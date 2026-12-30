@@ -222,12 +222,15 @@ The target registry and `rattle_specs/2` still emit the original bytes.
 No files are written by this predicate.
 
 Only the two-clause forward fold over `&[i64]` is admitted, with the base
-`p([], A, A)` followed by `p([H|T], A, S) :- B is A - H, p(T, B, S)`
-or its `A + H` counterpart. The check uses the stored clauses in `user`.
-Even `H + A` is refused here, though normal generation accepts it.
-The initializer must be the seed. The operation determines the exact
-`PrefixDifferencesFit` or `PrefixSumsFit` definition. The supplied source
-and spec must match fresh generation and the reviewed SHA-256 digests
+`p([], A, A)` followed by `p([H|T], A, S) :- B is Step, p(T, B, S)`.
+The check uses the stored clauses in `user`. The initializer must be the
+seed. The only admitted steps and corresponding definitions are
+`A + H` with `PrefixSumsFit`, `A - H` with `PrefixDifferencesFit` and
+`A * H` with `PrefixProductsFit`. Reversed operands are refused even for
+commutative operations. Every running product must fit, including the seed.
+With seed `i64::MAX`, [0, 2] is safe while [2, 0] overflows on the first step.
+
+The supplied source and spec must match fresh generation and the reviewed SHA-256 digests
 after substituting the reference predicate name. Use the same valid
 identifier for the crate and function. Names needing sanitization and
 `core`, `op` and `length` are excluded to avoid dependency and import
@@ -236,8 +239,8 @@ totality attribute. An unsupported package fails, and existing compiler
 and file errors propagate.
 
 From the repository root with SWI-Prolog, this writes a new package
-under a fresh directory. Use `sub_fold/3` in place of `test_sum/3` to
-emit subtraction.
+under a fresh directory. Substitute `sub_fold/3` or `mul_fold/3` for
+`test_sum/3` to emit subtraction or multiplication respectively.
 
 ```bash
 export FOLD_DIR="$(mktemp -d)"

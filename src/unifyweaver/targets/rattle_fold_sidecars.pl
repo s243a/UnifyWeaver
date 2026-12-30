@@ -49,7 +49,10 @@ ordered_step(Name, Step) :-
     Base =.. [Name, [], B, B],
     Rec =.. [Name, [H|T], A, S],
     Call =.. [Name, T, Next, S],
-    ( Step = add, Expr = A + H ; Step = sub, Expr = A - H ),
+    ( Step = add, Expr = A + H
+    ; Step = sub, Expr = A - H
+    ; Step = mul, Expr = A * H
+    ),
     Clauses =@= [(Base :- true), (Rec :- Next is Expr, Call)].
 
 binding(add, test_sum, 'PrefixSumsFit', '+ℤ',
@@ -58,6 +61,9 @@ binding(add, test_sum, 'PrefixSumsFit', '+ℤ',
 binding(sub, sub_fold, 'PrefixDifferencesFit', '-ℤ',
         c20510748c4a7fdfde8299b7082eff9b840d5f393dd9ed660a8e935be0788402,
         '5e408113fd497475d0e64f7482e1b0406a43d47940e095058db7143ce0d985a1').
+binding(mul, mul_fold, 'PrefixProductsFit', '*ℤ',
+        '53693c649bbb7b09626539355780c5bcd3effd27ec97e81d99a98c9c6e08d373',
+        '9325a8cb023473bcae9f6f3dbcb9a2bd783a4a6d969a67c8a658a80360cc3573').
 
 digest(Text, Hash) :-
     sha_hash(Text, Bytes, [algorithm(sha256), encoding(utf8)]),
