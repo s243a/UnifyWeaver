@@ -200,9 +200,21 @@ def once(rows, text, before):
     return out, gone
 
 
+def texts(work, which, folder=HERE):
+    """{(pair, sentence): text} of the declared pairs only. Stops unless each stands there once and they are exactly the ones with a reading."""
+    rows = [(p['id'], r['id'], r['text']) for p in actions.read(f'{folder}/{which}_pairs.json') for r in actions.read(f"{work}/{which}_cand/{p['id']}.json")['top']]
+    reading = [(r['pair'], r['sentence']) for r in actions.read(f'{folder}/run/{which}_readings.json')]
+    out = {(p, s): t for p, s, t in rows}
+    if len(out) != len(rows) or len(set(reading)) != len(reading) or set(out) != set(reading):
+        raise SystemExit(f'the sentences of {which} are not exactly those with a reading')
+    if len({s for _, s in out}) != len({(s, t) for (_, s), t in out.items()}):
+        raise SystemExit(f'a sentence of {which} has two texts')
+    return out
+
+
 def of_practice(work):
-    rows = [r for f in glob.glob(f'{work}/practice_cand/*.json') for r in actions.read(f)['top']]
-    return {'paragraph': {r['id'].split('#')[0] for r in rows}, 'text': {plain(r['text']) for r in rows}}
+    rows = texts(work, 'practice')
+    return {'paragraph': {s.split('#')[0] for _, s in rows}, 'text': {plain(t) for t in rows.values()}}
 
 
 def draw(work, which):

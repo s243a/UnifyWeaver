@@ -160,6 +160,21 @@ def test_a_repeat_that_differs_stops_with_an_error(tmp_path, monkeypatch):
         result.score('', True)
 
 
+def test_a_stale_or_missing_sentence_is_found(tmp_path):
+    (tmp_path / 'run').mkdir()
+    (tmp_path / 'test_cand').mkdir()
+    one, two = {'id': 'a#1', 'text': 'One.'}, {'id': 'b#1', 'text': 'Two.'}
+    actions.write(tmp_path / 'test_pairs.json', [{'id': 't0'}])
+    actions.write(tmp_path / 'run' / 'test_readings.json', [{'pair': 't0', 'sentence': 'a#1'}])
+    actions.write(tmp_path / 'test_cand' / 't0.json', {'top': [one]})
+    actions.write(tmp_path / 'test_cand' / 't9.json', {'top': [{**one, 'text': 'An older text.'}]})      # not a declared pair
+    assert harvest.texts(tmp_path, 'test', tmp_path) == {('t0', 'a#1'): 'One.'}
+    for rows in ([one, two], [one, one], []):
+        actions.write(tmp_path / 'test_cand' / 't0.json', {'top': rows})
+        with pytest.raises(SystemExit, match='exactly those'):
+            harvest.texts(tmp_path, 'test', tmp_path)
+
+
 @pytest.mark.parametrize('there', ['FROZEN', 'VOTES', 'RESULT'])
 def test_nothing_is_frozen_twice_or_after_votes(tmp_path, monkeypatch, there):
     for name in ('FROZEN', 'VOTES', 'RESULT', 'TRAINED'):
@@ -182,6 +197,7 @@ def test_nothing_is_frozen_once_somebody_has_read(tmp_path, monkeypatch):
 
 def test_a_changed_input_stops_every_step(tmp_path, monkeypatch):
     now = {'files': {'a': '1'}, 'texts': {'t s': '2'}, 'folders': {}, 'packages': {}, 'models': {}}
+    monkeypatch.setattr(result, 'git', lambda *what: '')
     monkeypatch.setattr(result, 'FROZEN', str(tmp_path / 'frozen.json'))
     monkeypatch.setattr(result, 'inputs', lambda work: json.loads(json.dumps(now)))
     for step in (lambda: result.check(''), lambda: readers.packets('', 'test', 'AB', 9), lambda: readers.third('', 'test'), lambda: readers.votes('', 'test')):
@@ -189,6 +205,8 @@ def test_a_changed_input_stops_every_step(tmp_path, monkeypatch):
             step()
     actions.write(result.FROZEN, now)
     result.check('')
+    with pytest.raises(SystemExit, match='commit frozen.json'):
+        readers.packets('', 'test', 'AB', 9)
     now['texts']['t s'] = '3'
     for step in (lambda: result.check(''), lambda: readers.packets('', 'test', 'AB', 9), lambda: readers.third('', 'test'), lambda: readers.votes('', 'test')):
         with pytest.raises(SystemExit, match='texts: t s'):

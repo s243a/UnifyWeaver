@@ -51,9 +51,9 @@ def git(*what, folder=HERE):
 
 
 def around():
-    """The other folders, the packages and the models. A folder with a change that isn't committed stops everything."""
+    """The other folders, the packages and the models. A folder with a change or a file that isn't committed stops everything."""
     parent = os.path.dirname(HERE)
-    if changed := git('status', '--porcelain', '-uno', '--', *FOLDERS, folder=parent):
+    if changed := git('status', '--porcelain', '--', *FOLDERS, folder=parent):
         raise SystemExit(f'changed: {changed}')
     trees = dict(reversed(x.split()[2:4]) for x in git('ls-tree', 'HEAD', *FOLDERS, folder=parent).splitlines())
     if set(trees) != set(FOLDERS):
@@ -65,9 +65,8 @@ def around():
 
 def inputs(work):
     mine = sorted(f for f in glob.glob(f'{HERE}/*.*') + glob.glob(f'{HERE}/run/*.json') if os.path.basename(f) not in ('frozen.json', 'README.md', 'test_votes.json'))
-    texts = {f"{p['id']} {r['id']}": hashlib.sha256(r['text'].encode()).hexdigest() for p in actions.read(f'{HERE}/test_pairs.json')
-             for r in actions.read(f"{work}/test_cand/{p['id']}.json")['top']}
-    return {'files': {os.path.relpath(f, HERE): sha(f) for f in mine}, 'texts': texts, **around()}
+    texts = {name: {' '.join(k): hashlib.sha256(t.encode()).hexdigest() for k, t in harvest.texts(work, which).items()} for name, which in (('texts', 'test'), ('practice_texts', 'practice'))}
+    return {'files': {os.path.relpath(f, HERE): sha(f) for f in mine}, **texts, **around()}
 
 
 def whole(work, texts):
@@ -84,11 +83,11 @@ def whole(work, texts):
         raise SystemExit('a reading has another action than its pair, or one that is not of the test')
     if any(p['anchor'] != names[p['x']] or p['x'] not in kinds[some[p['relation']][1]] for p in pairs.values()):
         raise SystemExit('a pair has a name that does not belong there')
-    apart(work, [r['sentence'] for r in reading])
+    return apart(work, [r['sentence'] for r in reading])
 
 
 def apart(work, mine):
-    text = {r['id']: r['text'] for f in glob.glob(f'{work}/test_cand/*.json') for r in actions.read(f)['top']}
+    text = {s: t for (_, s), t in harvest.texts(work, 'test').items()}
     (ids, digests), before = actions.judged(), harvest.of_practice(work)
     plain = [harvest.plain(text[i]) for i in mine]
     paragraphs = [i.split('#')[0] for i in mine]
@@ -96,6 +95,9 @@ def apart(work, mine):
         raise SystemExit('a sentence was judged before, or shares its paragraph with practice')
     if len(set(plain)) != len(mine) or len(set(paragraphs)) != len(mine):
         raise SystemExit('two readings of the test share a text or a paragraph')
+    return {'test sentences, each once with exactly its reading, topics and scores': len(mine), 'practice sentences, each once with exactly its reading': len(harvest.texts(work, 'practice')),
+            'sentences, texts or paragraphs of the test that are in practice or were judged before': 0, 'texts or paragraphs twice in the test': 0,
+            'changed or uncommitted files in the helper folders': 0}
 
 
 def freeze(work):
@@ -107,17 +109,24 @@ def freeze(work):
     if actions.read(TRAINED) != json.loads(json.dumps(gates.trained())):
         raise SystemExit('run/trained.json is not what the practice sentences give')
     out = inputs(work)
-    whole(work, out['texts'])
-    actions.write(FROZEN, out)
-    print(len(out['texts']), 'sentences frozen')
+    receipt = {**whole(work, out['texts']), 'training repeated and the same': True, 'commit before the freeze': git('rev-parse', 'HEAD')}
+    actions.write(FROZEN, {'receipt': receipt, **out})
+    print(json.dumps(receipt, indent=1))
 
 
 def check(work):
     if not os.path.exists(FROZEN):
         raise SystemExit('freeze first')
     was, now = actions.read(FROZEN), inputs(work)
+    was.pop('receipt', None)
     if was != now:
         raise SystemExit(f"not the frozen ones: {[f'{p}: {k}' for p in was for k in {*was[p], *now[p]} if was[p].get(k) != now[p].get(k)][:9]}")
+
+
+def sealed():
+    """No packet before frozen.json is committed."""
+    if not git('ls-files', '--', FROZEN) or git('status', '--porcelain', '--', FROZEN):
+        raise SystemExit('commit frozen.json first')
 
 
 def committed(votes=VOTES, frozen=FROZEN):

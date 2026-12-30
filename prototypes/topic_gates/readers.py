@@ -38,6 +38,7 @@ def places(work, which):
     if which == 'test':
         import topic_result as result
         result.check(work)
+        result.sealed()
     return actions.read(f'{HERE}/{which}_pairs.json'), f'{work}/{which}_cand', f'{work}/{which}_judge'
 
 

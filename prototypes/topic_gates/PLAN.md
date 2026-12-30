@@ -57,7 +57,7 @@ Every reader writes each line itself, also for "none". The votes are committed b
 
 ## What is counted, once
 
-`topic_result.py freeze` first pins this folder, the test sentences, readings, topics and scores, the twelve other folders whose code or data made them, the packages and the models. No packet is handed out, no answer is collected and nothing is scored unless all of that is unchanged.
+`topic_result.py freeze` first pins this folder, the test sentences, readings, topics and scores, the twelve other folders whose code or data made them, the packages and the models. The practice texts are pinned too. No packet is handed out before `frozen.json` is committed, and no packet is made, no answer is collected and nothing is scored unless all of that is unchanged.
 The votes count only when they were committed after the freeze and not changed since.
 One item is a read direction with a settled label. Intervals are 95% bootstraps over whole actions, 10,000 draws.
 Each arm is trained by itself on all practice readings with the settings that practice chose. The general gates get the same training, so what is compared is only what a topic adds.
