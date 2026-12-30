@@ -12,16 +12,20 @@ main :-
     current_prolog_flag(argv, Args),
     catch(run(Args), Error, report(Error)).
 run(['--source', Path, '--part', Part]) :-
-    !,
+    !, emit(factorial_nat, Path, Part).
+run(['--profile', Profile, '--source', Path, '--part', Part]) :-
+    !, emit(Profile, Path, Part).
+run(_) :- throw(refused(usage)).
+
+emit(Profile, Path, Part) :-
     setup_call_cleanup(open(Path, read, S, [encoding(utf8)]),
                        read_string(S, 16385, Text), close(S)),
-    antt_sidecar_package(factorial_nat, Text, Package),
-    Package = package(_, factorial_nat, Files),
+    antt_sidecar_package(Profile, Text, Package),
+    Package = package(_, Profile, Files),
     ( part(Part, Rel), member(file(Rel, Content), Files)
     -> format('~s',[Content]), halt(0)
     ;  throw(refused(usage))
     ).
-run(_) :- throw(refused(usage)).
 
 part(project, 'antt-project.json').
 part(lib, 'src/Lib.antt').
