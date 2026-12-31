@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples" / "word_
 import pair_packets as K  # noqa: E402
 import pair_pool as Q  # noqa: E402
 import pair_review as V  # noqa: E402
+import pair_set as S  # noqa: E402
 
 
 class Pool(unittest.TestCase):
@@ -88,6 +89,22 @@ class Review(unittest.TestCase):
     def test_claude_gate(self):
         self.assertEqual(set(V.gate("claude")), {"hard/camp"})
         self.assertFalse(any(w.startswith("who") for v in V.gate("claude").values() for w in v))
+
+    def test_the_fixed_set(self):
+        fams = S.families()
+        self.assertEqual(Counter(f.split for f in fams), {"train": 39, "select": 8, "score": 15})
+        self.assertEqual({f.fid for f in Q.load()} - {f.fid for f in fams}, {"hard/camp", "wicked/costumes"})
+        self.assertEqual(V.settle(fams), [])
+        self.assertEqual(sum(len(Q.sentences(f)) for f in fams), 8112)
+
+    def test_a_changed_answer_is_refused(self):
+        real = V.gate
+        V.gate = lambda r: {**real(r), "cool/lighthouse": ["made up"]}
+        try:
+            with self.assertRaises(ValueError):
+                S.families()
+        finally:
+            V.gate = real
 
     def test_the_rule_for_what_stays(self):
         fams = Q.load()

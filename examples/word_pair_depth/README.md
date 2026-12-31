@@ -43,10 +43,22 @@ the wording is natural. A family stays only if every answer is right and nothing
   awkward opening, often a pronoun ahead of its noun, or an unclear sense. After rewording and reading the new sentences again,
   63 of 64 pass. `hard/camp` doesn't. The readers were separate sessions given only their sheet, but at least one also had
   general project notes that mention word-sense tests. It had no answers.
-- **Gemini:** not read yet. `pair_packets_v1.json` pins the pool, the six files as posted and the answer key, and
+- **Gemini** (Dec 30): every partner answer right, one "cannot tell" on a sense, in `wicked/costumes`. It called all
+  448 sentences natural, so the check for awkward wording rests on Claude's readers. It didn't name its version.
+  `pair_packets_v1.json` pins the pool, the six files as posted and the answer key, and
   `pair_packets.py` refuses an import when any of them has changed.
 
 Only these 448 sentences are read, not all 8,448. They cover every opening clause and every frame.
+
+**The set, fixed on Dec 30 before any BERT run** (`pair_set.py`, `pair_set_v1.json`): 62 families and 8,112 sentences.
+`hard/camp` (scored) and `wicked/costumes` (trained) are out, both for an opening clause.
+
+| | Train | Pick the epoch | Score |
+|---|---|---|---|
+| Families | 39 | 8 | 15 |
+| Fewest allowed | 34 | 6 | 13 |
+
+The 15 scored families hold 15 different sense words, each also trained. The balance check still gives exactly one half.
 
 **Fixed before Gemini's answers:** a family that fails either reader leaves as a whole, and nothing is repaired or
 replaced after that. The pilot goes on with at least 34 families to train, 6 to pick the epoch and 13 to score,
