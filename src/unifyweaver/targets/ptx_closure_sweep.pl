@@ -60,6 +60,7 @@ ptx_closure_sweep(PI, Program, Options, Sweep) :-
     count_option(Options),
     counted(PI, Program, First, Closure, OwnLoop),
     closure(Closure, Program, Table, From, To),
+    nothing_else_said(PI, Closure, Table, Program),
     (   First == node -> Node = From, Next = To ; Node = To, Next = From ),
     maplist(pi_string, [PI, Closure, Table], [PS, CS, TS]),
     Sweep = sweep{predicate:PS, closure:CS, table:TS, node:Node, next:Next,
@@ -215,10 +216,31 @@ tabled(Name/Arity, Program) :-
     (   member((:- dynamic(Ds)), Program), in_list(Ds, D), D == Name/Arity
     ->  refuse(dynamic(Name/Arity)) ; true ).
 
-mentions(T, Name) :- term_leaves(T, Ls), member(L, Ls), L == Name, !.
-mentions(T, Name) :- sub_term_functor(T, Name).
+%  Name is an atom in T, or the name of a compound in it.
+mentions(T, Name) :- nonvar(T), functor(T, F, _), F == Name, !.
+mentions(T, Name) :- compound(T), arg(_, T, A), mentions(A, Name), !.
 
-sub_term_functor(T, Name) :- compound(T), ( functor(T, Name, _) ; arg(_, T, A), sub_term_functor(A, Name) ), !.
+%  A directive or a rewriting rule could change what the three predicates mean
+%  to SWI-Prolog, a tabled table of facts for one, so only known ones pass.
+nothing_else_said(Count/2, Closure/2, Table/Arity, Program) :-
+    forall(( member((:- D), Program), member(Name, [Count, Closure, Table]), mentions(D, Name) ),
+           (   harmless(D, Count, Closure/2, Table/Arity) -> true
+           ;   refuse(directive(D)) )),
+    (   member(T, Program), as_clause(T, (H :- _)), callable(H), functor(H, F, _),
+        memberchk(F, [term_expansion, goal_expansion])
+    ->  refuse(rewriting_rule(F)) ; true ).
+
+harmless(V, _, _, _) :- var(V), !, fail.
+harmless(mode(M), Count, _, _) :- callable(M), functor(M, Count, 2).
+harmless(table(PI), _, Closure, _) :- PI == Closure.
+harmless(table(PIs), Count, Closure, Table) :-            % several at once, the other two not among them
+    in_list(PIs, C), C == Closure,
+    Table = T/_, \+ ( in_list(PIs, O), O \== Closure, member(N, [Count, T]), mentions(O, N) ).
+harmless(dynamic(PIs), Count, Closure/_, _) :-
+    \+ ( in_list(PIs, O), member(N, [Count, Closure]), mentions(O, N) ).
+harmless(discontiguous(_), _, _, _).
+harmless(ptx_table(PI, _), _, _, Table) :- PI == Table.
+harmless(ptx_id_domain(_), _, _, _).
 
 in_list(V, _) :- var(V), !, fail.
 in_list((A, B), T) :- !, ( in_list(A, T) ; in_list(B, T) ).

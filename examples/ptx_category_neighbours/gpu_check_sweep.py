@@ -2,17 +2,26 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
 """Check and time span.pl's sweep, on NumPy or on a card. See
-docs/proposals/PTX_CLOSURE_SWEEP_DESIGN.md.
+docs/proposals/PTX_CLOSURE_SWEEP_DESIGN.md. From the repo root:
 
-  gpu_check_sweep.py cpu                         no GPU: small graphs and both slices
-  gpu_check_sweep.py gpu --out NEW.jsonl         the same on the card, with times
-  gpu_check_sweep.py gpu --out NEW.jsonl --full GRAPH.tsv --sha256 .. --want-sha256 ..
-                                                 .. and then a large graph, once, if all matched
+    G=examples/ptx_category_neighbours/gpu_check_sweep.py
+    python3 $G cpu                                                 no GPU, in this process
+    python3 $G small --out NEW_1 --commit HASH                     the card: small graphs, both slices
+    python3 $G full GRAPH.tsv --after NEW_1 --out NEW_2 --commit HASH    .. the full graph, once
 
-Every count is compared: with walks down and up on small graphs, with
-descendants.py on the slices, and with the hash of another program's counts
-(u32 per category, in the order the names first appear) on the large graph.
-Any difference, or a write outside a buffer, ends the run with an error.
+Every count is compared: with walks on small graphs, with descendants.py on the
+slices, and on the full graph with the hash of the counts that #4734's program
+gave on a processor. ``full`` starts only if ``small`` was complete, at the same
+commit and with the same kernel.
+
+``small`` and ``full`` run in a process of their own, which is stopped for good
+after --minutes or over --memory-gb, launches and driver included. They don't
+start if the folder exists, the code isn't the named commit, memory is short, or
+the processor or the card is busy. receipt.json is there before the card is
+touched, log.jsonl grows with every case. The verdict is ``failed`` for a wrong
+answer or a write outside a buffer, ``incomplete`` for any other end (a limit, a
+signal, the driver, too little memory), else ``complete``. No retry. Nothing is
+installed; the graph is only read. ``--cpu`` rehearses it with the simulator.
 """
 
 from __future__ import annotations
@@ -20,7 +29,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
+import re
+import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -40,12 +53,45 @@ import descendants as D  # noqa: E402
 from wam_circuit_py import ptx_sweep as S  # noqa: E402
 
 PROGRAM = [HERE / "span.pl"]
+# The other counts of the same closure: with a node's own loop, and from below.
+OTHERS = """:- dynamic(broader/2). :- table below/2.
+below(P, D) :- broader(D, P).
+below(P, D) :- broader(C, P), below(C, D).
+:- mode(reach(+, -)). :- mode(above(+, -)). :- mode(around(+, -)).
+reach(P, N) :- aggregate_all(count, below(P, D), N).
+above(D, N) :- aggregate_all(count, ( below(P, D), \\+ below(D, P) ), N).
+around(D, N) :- aggregate_all(count, below(P, D), N).
+"""
 SLICES = ("wide_enwiki", "wide_simplewiki")
-GB = 2 ** 30
+CODE = ("src/unifyweaver/targets", "scripts/ptx_sweep.pl", "examples/ptx_category_neighbours",
+        *(f"data/benchmark/{name}" for name in SLICES))
+GB = 10 ** 9
+SPARE_GB, CARD_SPARE = 2.0, 2 ** 30                  # left free: of the machine's memory, of the card's
+# The full English category graph, and its counts from full_graph_counts.py (#4734)
+FULL = {"bytes": 644735727, "sha256": "ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829dd2ee20c778fe0d229fbd6a",
+        "categories": 2624238, "links": 9914840, "components": 2621658, "levels": 280,
+        "sum": 12328088615, "largest": 2622680, "counts_bytes": 10496952,
+        "counts_sha256": "c73b3696d2fbed39395d3be8f444591c183f7c7afc8f66e7093c21e24628b24e"}
+WRONG = 1                                             # exit codes of the watched process
+STOPPED = 3
+
+
+class Wrong(Exception):
+    """An answer that isn't right, or memory written that isn't the kernel's."""
+
+
+# --------------------------------------------------------------------------
+# Graphs and their answers
+# --------------------------------------------------------------------------
+# 1 linked to itself; {2, 3} and {6, 7, 8, 13} loops, with links in and out; a
+# diamond over 5; a link given twice; nothing at 14.
+NESTED = [(1, 1), (2, 3), (3, 2), (2, 4), (3, 4), (5, 2), (6, 7), (7, 8), (8, 6), (4, 6), (4, 8), (9, 5),
+          (9, 10), (10, 5), (11, 9), (11, 10), (11, 10), (12, 1), (13, 8), (6, 13)]
 
 
 def small_graphs() -> Iterator[Tuple[str, int, List[Tuple[int, int]]]]:
     """(name, nodes, (child, parent) links): the shapes that a sweep could get wrong."""
+    yield "nested loops", 14, NESTED
     yield "no links", 300, []
     yield "chain", 700, [(i + 1, i) for i in range(1, 700)]
     yield "many children", 5000, [(i, 1) for i in range(2, 4900)] + [(1, 4900)]
@@ -58,11 +104,29 @@ def small_graphs() -> Iterator[Tuple[str, int, List[Tuple[int, int]]]]:
         yield f"random, {n}", n, [(rng.randint(1, n), rng.randint(1, n)) for _ in range(n * 6 // 5)]
 
 
-def walked(n: int, links: List[Tuple[int, int]]) -> np.ndarray:
-    down: Dict[int, List[int]] = defaultdict(list)
-    for c, p in set(links):
-        down[p].append(c)
-    return np.array(D.walked_spans(n, down)[1:])
+def reached(n: int, links: Any, up: bool = False, own: bool = False) -> List[int]:
+    """By walks, one from each node: how many it reaches; without ``own``, less
+    those that reach it. ``up`` counts parents and theirs, not children."""
+    to, back = defaultdict(set), defaultdict(set)
+    for c, p in links:
+        a, b = (c, p) if up else (p, c)
+        to[a].add(b)
+        back[b].add(a)
+
+    def walk(v: int, step: Dict[int, set]) -> set:
+        seen, todo = set(), list(step.get(v, ()))
+        while todo:
+            w = todo.pop()
+            if w not in seen:
+                seen.add(w)
+                todo += step.get(w, ())
+        return seen
+    return [len(walk(v, to) if own else walk(v, to) - walk(v, back)) for v in range(1, n + 1)]
+
+
+def sweeps() -> Dict[str, Dict[str, Any]]:
+    return {"span/2": S.lower(PROGRAM, "span/2"),
+            **{p: S.lower([], p, program_text=OTHERS) for p in ("reach/2", "above/2", "around/2")}}
 
 
 def layout(sweep: Dict[str, Any], n: int, links: Any) -> S.Layout:
@@ -71,23 +135,33 @@ def layout(sweep: Dict[str, Any], n: int, links: Any) -> S.Layout:
     return S.Layout(n, columns[:, sweep["node"] - 1], columns[:, sweep["next"] - 1])
 
 
-def cases() -> Iterator[Tuple[str, int, Any, np.ndarray]]:
+def cases(by: Dict[str, Dict[str, Any]]) -> Iterator[Tuple[str, str, int, Any, Any]]:
+    """(graph, predicate, nodes, links, answers)"""
     for name, n, links in small_graphs():
-        yield name, n, links, walked(n, links)
+        for p, sweep in by.items():
+            if p == "span/2" or n < 1000:
+                up, own = sweep["node"] == 1, sweep["own_loop"] == "included"
+                yield name, p, n, links, reached(n, links, up, own)
     for name in SLICES:
         g = C.load(name)
-        yield name, g.n, g.links, np.array(D.spans(g.n, g.down)[1:])
+        yield name, "span/2", g.n, g.links, D.spans(g.n, g.down)[1:]
 
 
-def same(name: str, got: np.ndarray, want: np.ndarray) -> None:
+def same(what: str, got: np.ndarray, want: Any) -> None:
+    want = np.asarray(want)
+    if got.shape != want.shape:
+        raise Wrong(f"{what}: {len(got)} counts, not {len(want)}")
     wrong = np.flatnonzero(got != want)
-    if len(got) != len(want) or len(wrong):
+    if len(wrong):
         first = [(int(i) + 1, int(got[i]), int(want[i])) for i in wrong[:5]]
-        sys.exit(f"{name}: {len(wrong)} counts differ; (node, got, want): {first}")
+        raise Wrong(f"{what}: {len(wrong)} counts differ; (node, got, want): {first}")
 
 
+# --------------------------------------------------------------------------
+# What runs, in this process or a watched one
+# --------------------------------------------------------------------------
 class Log:
-    def __init__(self, path: Optional[str]) -> None:
+    def __init__(self, path: Optional[Path] = None) -> None:
         self.file = open(path, "x", encoding="utf-8") if path else None
 
     def __call__(self, stage: str, **more: Any) -> None:
@@ -102,121 +176,364 @@ def rounded(seconds: Dict[str, float]) -> Dict[str, float]:
     return {k: round(v, 4) for k, v in seconds.items()}
 
 
-def cpu(sweep: Dict[str, Any], log: Log) -> None:
-    for name, n, links, want in cases():
-        lay = layout(sweep, n, links)
-        for slices in (1, 3, 64):
-            same(name, lay.answers(S.simulate(sweep, lay, slices), sweep["own_loop"]), want)
-        log("simulated", graph=name, nodes=n, links=lay.links, rows=lay.rows,
-            levels=len(lay.first_row) - 1, wrong=0)
+def shape(lay: S.Layout) -> Dict[str, int]:
+    return {"nodes": lay.n, "links": lay.links, "components": lay.comps, "rows": lay.rows, "levels": levels(lay)}
 
 
-def gpu(sweep: Dict[str, Any], log: Log, repeats: int) -> None:
+def levels(lay: S.Layout) -> int:
+    """Levels of components, those with nothing below them (level 0) included."""
+    return int(lay.level.max()) + 1 if lay.rows else 1
+
+
+def kernel_hash(by: Dict[str, Dict[str, Any]]) -> str:
+    return hashlib.sha256("".join(S.emit_sweep_ptx(s) for s in by.values()).encode()).hexdigest()
+
+
+def the_card(log: Log) -> None:
     from cuda.bindings import driver as cu
 
-    for name, n, links, want in cases():
+    def ask(result: Any) -> Any:
+        if result[0] != cu.CUresult.CUDA_SUCCESS:
+            raise RuntimeError(f"CUDA driver error {result[0]}")
+        return result[1]
+    ask((*cu.cuInit(0), None))
+    name = ask(cu.cuDeviceGetName(128, ask(cu.cuDeviceGet(0))))
+    log("card", name=(name.decode() if isinstance(name, bytes) else str(name)).rstrip("\0"),
+        cuda=int(ask(cu.cuDriverGetVersion())))
+
+
+def small(log: Log, by: Dict[str, Dict[str, Any]], card: bool, repeats: int) -> None:
+    for name, predicate, n, links, want in cases(by):
+        sweep = by[predicate]
         lay = layout(sweep, n, links)
         for slices in (1, 3, 64):                        # 3: the last launch is another size
-            op = S.SweepOp(sweep, lay, slices=slices)
+            what = f"{name}, {predicate}, {slices} slices"
+            if not card:
+                seen: Dict[str, int] = {}
+                same(what, lay.answers(S.simulate(sweep, lay, slices, seen), sweep["own_loop"]), want)
+                log("case", graph=name, predicate=predicate, slices=slices, **shape(lay), **seen, wrong=0)
+                continue
+            op = S.SweepOp(sweep, lay, slices=slices, spare=CARD_SPARE)
             try:
-                times = []
-                for _ in range(repeats if name in SLICES else 2):          # the same op again: nothing left over
-                    same(name, lay.answers(op.run(limit=60), sweep["own_loop"]), want)
+                times, most = [], 0.0
+                for _ in range(repeats if name in SLICES else 2):   # the same op again: nothing left over
+                    same(what, lay.answers(outside(op.run), sweep["own_loop"]), want)
                     if not op.state_is_clear():
-                        sys.exit(f"{name}: the kernel left bits behind")
+                        raise Wrong(f"{what}: bits left behind")
                     times.append(sum(op.launch_ms))
-                log("card", graph=name, nodes=n, links=lay.links, rows=lay.rows, wrong=0,
-                    levels=len(lay.first_row) - 1, slices=op.slices, launches=len(op.launch_ms),
-                    runs=len(times), median_ms=round(statistics.median(times), 3),
-                    compile_seconds=round(op.seconds["compile"], 3))
+                    most = max([most, *op.launch_ms])
+                log("case", graph=name, predicate=predicate, slices=slices, **shape(lay), wrong=0,
+                    launches=len(op.launch_ms), runs=len(times), median_ms=round(statistics.median(times), 3),
+                    longest_launch_ms=round(most, 3), compile_s=round(op.seconds["compile"], 3), free=op.free)
             finally:
                 op.close()
-    log("driver", version=int(cu.cuDriverGetVersion()[1]), device=str(cu.cuDeviceGetName(128, 0)[1]))
 
 
-def read_links(path: Path, sha256: str, log: Log) -> Tuple[int, np.ndarray]:
-    """The links of a child<TAB>parent file, the names numbered as they come."""
-    t = time.perf_counter()
-    digest = hashlib.sha256()
-    with open(path, "rb") as fh:
-        while chunk := fh.read(2 ** 24):
-            digest.update(chunk)
-    found = digest.hexdigest()
-    if found != sha256:
-        sys.exit(f"{path} is another file: its sha256 is {found}")
+def outside(run: Any, **how: Any) -> np.ndarray:
+    """A run, with a write outside a buffer told apart from the driver's errors."""
+    try:
+        return run(**how)
+    except AssertionError as e:
+        raise Wrong(str(e)) from e
+
+
+def read_links(path: Path) -> Tuple[int, np.ndarray, str]:
+    """The links of a child<TAB>parent file, names numbered as they first come,
+    and the hash of what was read."""
     ids: Dict[bytes, int] = {}
     flat: List[int] = []
+    digest = hashlib.sha256()
     with open(path, "rb") as fh:
-        if fh.readline().rstrip(b"\r\n") != b"child\tparent":
-            sys.exit("the first line is not child<TAB>parent")
-        for line in fh:
-            c, p = line.rstrip(b"\r\n").split(b"\t")
-            flat.append(ids.setdefault(c, len(ids) + 1))
-            flat.append(ids.setdefault(p, len(ids) + 1))
-    links = np.array(flat, np.int32).reshape(-1, 2)
-    log("read", seconds=round(time.perf_counter() - t, 2), categories=len(ids), lines=len(links), sha256=found)
-    return len(ids), links
+        head = fh.readline()
+        if head.rstrip(b"\r\n") != b"child\tparent":
+            raise ValueError("the first line is not child<TAB>parent")
+        digest.update(head)
+        while lines := fh.readlines(2 ** 24):
+            digest.update(b"".join(lines))
+            for line in lines:
+                c, p = line.rstrip(b"\r\n").split(b"\t")
+                flat.append(ids.setdefault(c, len(ids) + 1))
+                flat.append(ids.setdefault(p, len(ids) + 1))
+    return len(ids), np.array(flat, np.int32).reshape(-1, 2), digest.hexdigest()
 
 
-def full(sweep: Dict[str, Any], log: Log, args: argparse.Namespace, simulated: bool) -> None:
-    n, links = read_links(Path(args.full), args.sha256, log)
+def full(log: Log, by: Dict[str, Dict[str, Any]], card: bool, graph: Path, out: Path, want: Dict[str, Any],
+         slices: int) -> None:
+    sweep = by["span/2"]
+    t = time.perf_counter()
+    n, links, found = read_links(graph)
+    log("read", seconds=round(time.perf_counter() - t, 2), categories=n, lines=len(links), sha256=found)
+    if found != want["sha256"]:
+        raise ValueError("this isn't the graph that was asked for")
     began = time.perf_counter()
     lay = layout(sweep, n, links)
-    log("layout", seconds=round(time.perf_counter() - began, 2), parts=rounded(lay.seconds), nodes=lay.n, links=lay.links,
-        components=lay.comps, rows=lay.rows, levels=len(lay.first_row) - 1, pushes=len(lay.push),
-        seeds=len(lay.seed_row))
     del links
-    if simulated:
-        t = time.perf_counter()
-        counts = S.simulate(sweep, lay, args.slices)
-        more: Dict[str, Any] = {"simulated_seconds": round(time.perf_counter() - t, 1)}
-    else:
-        op = S.SweepOp(sweep, lay, slices=args.slices, spare=GB)
+    known = {"nodes": want["categories"], "links": want["links"], "components": want["components"], "levels": want["levels"]}
+    log("layout", seconds=round(time.perf_counter() - began, 2), parts=rounded(lay.seconds), **shape(lay),
+        pushes=len(lay.push), seeds=len(lay.seed_row))
+    odd = {k: (shape(lay)[k], v) for k, v in known.items() if shape(lay)[k] != v}
+    if odd:
+        raise Wrong(f"the graph isn't laid out as it was known (got, want): {odd}")
+    more: Dict[str, Any] = {}
+    if card:
+        op = S.SweepOp(sweep, lay, slices=slices, spare=CARD_SPARE)
         try:
-            counts = op.run(limit=args.limit)
+            log("ready", free=op.free, slices=op.slices, state_bytes=op.buffers["state"][1], parts=rounded(op.seconds))
+            counts = outside(op.run)
             ms = op.launch_ms
-            more = {"parts": rounded(op.seconds), "slices": op.slices, "launches": len(ms),
-                    "free_bytes": op.free, "state_bytes": op.buffers["state"][1],
-                    "launch_ms": {"median": round(statistics.median(ms), 2), "most": round(max(ms), 2)}}
+            more = {"slices": op.slices, "launches": len(ms), "parts": rounded(op.seconds),
+                    "median_launch_ms": round(statistics.median(ms), 2), "longest_launch_ms": round(max(ms), 2)}
         finally:
             op.close()
-    spans = lay.answers(counts, sweep["own_loop"])
-    finished = time.perf_counter()
-    found = hashlib.sha256(spans.astype("<u4").tobytes()).hexdigest()
-    log("full", seconds_from_links=round(finished - began, 2), **more,
-        sum=int(spans.sum()), largest=int(spans.max()), sha256=found, matches=found == args.want_sha256)
-    if found != args.want_sha256:
-        sys.exit("the counts are not the ones expected")
-
-
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("where", choices=("cpu", "gpu"))
-    ap.add_argument("--out", help="a new file for the log")
-    ap.add_argument("--repeats", type=int, default=5)
-    ap.add_argument("--full", help="a large graph, after everything else has matched")
-    ap.add_argument("--sha256", help="of that file")
-    ap.add_argument("--want-sha256", help="of its counts, u32 each, in the order of the names")
-    ap.add_argument("--slices", type=int, default=64, help="thread blocks a launch, if they fit (large graph)")
-    ap.add_argument("--limit", type=float, default=300, help="seconds for the launches of the large graph")
-    args = ap.parse_args()
-    if args.full and not (args.sha256 and args.want_sha256):
-        ap.error("--full needs --sha256 and --want-sha256")
-    if min(args.repeats, args.slices, args.limit) <= 0:
-        ap.error("--repeats, --slices and --limit are above 0")
-    log = Log(args.out)
-    head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    sweep = S.lower(PROGRAM, "span/2")
-    kernel = hashlib.sha256(S.emit_sweep_ptx(sweep).encode()).hexdigest()
-    log("start", commit=head, kernel_sha256=kernel, sweep=sweep)
-    if args.where == "cpu":
-        cpu(sweep, log)
     else:
-        gpu(sweep, log, args.repeats)
-    if args.full:
-        full(sweep, log, args, args.where == "cpu")
-    log("done")
+        counts = S.simulate(sweep, lay, slices, more)
+    spans = lay.answers(counts, sweep["own_loop"])
+    seconds = time.perf_counter() - began
+    data = spans.astype("<u4").tobytes()
+    (out / "counts.u32").write_bytes(data)
+    found = hashlib.sha256(data).hexdigest()
+    log("counts", seconds_from_links=round(seconds, 2), **more, bytes=len(data), sum=int(spans.sum()),
+        largest=int(spans.max()), sha256=found)
+    if (len(data), int(spans.sum()), int(spans.max()), found) != (
+            want["counts_bytes"], want["sum"], want["largest"], want["counts_sha256"]):
+        raise Wrong("the counts are not the processor's")
+
+
+def child(a: argparse.Namespace) -> int:
+    """The watched process: everything that touches the card."""
+    out = Path(a.out)
+    log = Log(out / "log.jsonl")
+    try:
+        by = sweeps()
+        log("start", kernels_sha256=kernel_hash(by), numpy=np.__version__, python=sys.version.split()[0])
+        if not a.cpu:
+            the_card(log)
+        if a.do == "small":
+            small(log, by, not a.cpu, a.repeats)
+        else:
+            full(log, by, not a.cpu, Path(a.graph), out, json.loads(a.want), a.slices)
+        log("done")
+        return 0
+    except Wrong as e:
+        log("wrong", what=str(e)[:3000])
+        return WRONG
+    except Exception as e:                            # the driver, memory, a file: says nothing about answers
+        log("stopped", why=f"{type(e).__name__}: {e}"[:3000])
+        return STOPPED
+
+
+# --------------------------------------------------------------------------
+# The watcher
+# --------------------------------------------------------------------------
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while block := fh.read(2 ** 22):
+            h.update(block)
+    return h.hexdigest()
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def field(path: str, name: str) -> int:
+    """A number of kB from /proc, in bytes; 0 if it isn't there."""
+    try:
+        m = re.search(rf"^{name}:\s*(\d+) kB", Path(path).read_text(), re.M)
+    except (FileNotFoundError, ProcessLookupError):
+        return 0
+    return 1024 * int(m[1]) if m else 0
+
+
+def the_card_now() -> Dict[str, Any]:
+    """What nvidia-smi says: the busiest of three looks."""
+    smi = shutil.which("nvidia-smi") or "/usr/lib/wsl/lib/nvidia-smi"
+    ask = "name,driver_version,memory.total,memory.free,utilization.gpu"
+    looks = []
+    for _ in range(3):
+        done = subprocess.run([smi, "-i", "0", f"--query-gpu={ask}", "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, check=True, timeout=30)
+        looks.append([x.strip() for x in done.stdout.strip().split(",")])
+        time.sleep(1)
+    name, driver, total, _free, _use = looks[0]
+    return {"name": name, "driver": driver, "total_mib": int(total), "free_mib": min(int(x[3]) for x in looks),
+            "busy_percent": max(int(x[4]) for x in looks)}
+
+
+def watched(command: List[str], errors: Path, memory_gb: float, seconds: float) -> Tuple[int, Optional[str], float]:
+    """(exit code, why it was stopped or None, the most memory it used in GB).
+    Its whole group is stopped. Memory is looked at ten times a second."""
+    def ended(*_: Any) -> None:
+        raise KeyboardInterrupt
+
+    before = signal.signal(signal.SIGTERM, ended)
+    begun, why, most = time.monotonic(), None, 0
+    with open(errors, "x", encoding="utf-8") as err:
+        p = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=err, start_new_session=True,
+                             env=dict(os.environ, CUDA_CACHE_DISABLE="1"))
+        try:
+            while p.poll() is None and not why:
+                most = max(most, field(f"/proc/{p.pid}/status", "VmRSS"))
+                if most > memory_gb * GB:
+                    why = f"over {memory_gb:g} GB of memory"
+                elif field("/proc/meminfo", "MemAvailable") < SPARE_GB * GB / 2:
+                    why = "the machine is nearly out of memory"
+                elif time.monotonic() - begun > seconds:
+                    why = f"over {seconds:g} seconds"
+                time.sleep(0.1)
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)      # the session is this command's own
+            except ProcessLookupError:
+                pass
+            p.wait()
+            signal.signal(signal.SIGTERM, before)
+    return p.returncode, why, most / GB
+
+
+def problems(a: argparse.Namespace, want: Dict[str, Any]) -> Tuple[List[str], Dict[str, Any]]:
+    """Why not to start, and what the machine is like."""
+    bad: List[str] = []
+    head = git("rev-parse", "HEAD")
+    if Path(a.out).exists():
+        bad.append(f"{a.out} exists")
+    if head != a.commit:
+        bad.append(f"the code is at {head}, not {a.commit}")
+    if git("status", "--porcelain", "--", *CODE):
+        bad.append("files that this uses are changed")
+    free, load = field("/proc/meminfo", "MemAvailable") / GB, os.getloadavg()[0]
+    if free < a.memory_gb + SPARE_GB:
+        bad.append(f"{free:.1f} GB of memory is free, under the limit of {a.memory_gb:g} and {SPARE_GB:g} to spare")
+    if load > a.max_load:
+        bad.append(f"the processor is busy: load {load:.2f}, over {a.max_load:g}")
+    known: Dict[str, Any] = {"commit": head, "free_gb": round(free, 2), "load": load}
+    if not a.cpu:
+        try:
+            known["card"] = card = the_card_now()
+            if card["busy_percent"] > 10:
+                bad.append(f"the card is busy: {card['busy_percent']}%")
+            if card["free_mib"] < a.card_free_mib:
+                bad.append(f"{card['free_mib']} MiB of the card's memory is free, under {a.card_free_mib}")
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            bad.append(f"nvidia-smi: {e}")
+    if a.do == "full":
+        try:
+            first = json.loads((Path(a.after) / "receipt.json").read_text())
+        except (OSError, ValueError) as e:
+            first = {"verdict": f"not read ({e})"}
+        if first.get("do") != "small" or first["verdict"] != "complete" or first["cpu"] != a.cpu:
+            bad.append(f"{a.after} isn't a complete run of small: {first['verdict']}")
+        elif first["commit"] != head:
+            bad.append(f"{a.after} is of another commit")
+        known["after"] = {"folder": str(a.after), "kernels_sha256": first.get("kernels_sha256")}
+        graph = Path(a.graph)
+        if not graph.is_file() or graph.stat().st_size != want["bytes"]:
+            bad.append(f"{graph} isn't a file of {want['bytes']} bytes")
+        elif not bad and sha256(graph) != want["sha256"]:
+            bad.append(f"{graph} is another file")
+    return bad, known
+
+
+def read_log(path: Path) -> List[Dict[str, Any]]:
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else ():
+        try:
+            out.append(json.loads(line))
+        except ValueError:                            # cut off by a stop
+            pass
+    return out
+
+
+def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any], code: int, why: Optional[str],
+          before: Dict[str, Any]) -> Tuple[str, List[str]]:
+    """The verdict and what is behind it. A clean exit alone is not enough."""
+    stages = [e["stage"] for e in log]
+    wrong = [e["what"] for e in log if e["stage"] == "wrong"]
+    short = [e["why"] for e in log if e["stage"] == "stopped"] + ([why] if why else [])
+    if a.do == "small":
+        cells = {(e["graph"], e["predicate"], e["slices"]) for e in log if e["stage"] == "case"}
+        due = {(name, p, s) for name, p, *_ in cases(sweeps()) for s in (1, 3, 64)}
+        if cells != due:
+            short.append(f"{len(cells & due)} of {len(due)} cases")
+    else:
+        counts = Path(a.out) / "counts.u32"
+        if "counts" not in stages:
+            short.append("no counts")
+        elif not counts.exists() or counts.stat().st_size != want["counts_bytes"] or sha256(counts) != want["counts_sha256"]:
+            wrong = wrong or ["the counts file isn't the processor's"]
+        if sha256(Path(a.graph)) != want["sha256"]:
+            short.append("the graph file changed during the run")
+        start = next((e for e in log if e["stage"] == "start"), {})
+        if start and start["kernels_sha256"] != before["after"]["kernels_sha256"]:
+            short.append("not the kernels that small ran")
+    if wrong or code == WRONG:
+        return "failed", wrong + short
+    if code or short or stages[-1:] != ["done"]:
+        return "incomplete", short or [f"ended with {f'signal {-code}' if code < 0 else f'code {code}'}, cause not known"]
+    return "complete", []
+
+
+def watch(a: argparse.Namespace) -> int:
+    want = {**FULL, **json.loads(a.want)} if a.want else FULL
+    if min(a.memory_gb, a.minutes, a.max_load, a.card_free_mib, a.repeats, a.slices) <= 0:
+        raise SystemExit("not started: a limit is not over 0")
+    bad, before = problems(a, want)
+    if bad:
+        raise SystemExit("not started: " + "; ".join(bad))
+    out = Path(a.out)
+    out.mkdir(parents=True)
+    receipt = {"verdict": "incomplete", "why": ["not ended"], "do": a.do, "cpu": a.cpu, **before,
+               "limits": {"minutes": a.minutes, "memory_gb": a.memory_gb, "card_spare_bytes": CARD_SPARE}}
+
+    def save() -> None:
+        (out / "part").write_text(json.dumps(receipt, indent=1) + "\n", encoding="utf-8")
+        os.replace(out / "part", out / "receipt.json")
+    save()                                            # before anything touches the card
+    command = [sys.executable, str(Path(__file__).resolve()), a.do, "--child", "--out", str(out), "--commit", a.commit,
+               "--repeats", str(a.repeats), "--slices", str(a.slices), "--want", json.dumps(want)]
+    command += ["--cpu"] if a.cpu else []
+    command += [a.graph, "--after", a.after] if a.do == "full" else []
+    begun = time.monotonic()
+    code, why, most = watched(command, out / "errors.txt", a.memory_gb, a.minutes * 60)
+    log = read_log(out / "log.jsonl")
+    receipt["verdict"], receipt["why"] = judge(a, log, want, code, why, before)
+    launches = [e["longest_launch_ms"] for e in log if "longest_launch_ms" in e]
+    receipt.update(exit=code, seconds=round(time.monotonic() - begun, 1), most_memory_gb=round(most, 2),
+                   kernels_sha256=next((e["kernels_sha256"] for e in log if e["stage"] == "start"), None),
+                   longest_launch_ms=max(launches, default=None),
+                   sha256={p.name: sha256(p) for p in sorted(out.iterdir()) if p.name not in ("receipt.json", "part")})
+    save()
+    print(json.dumps(receipt, indent=1))
+    return {"complete": 0, "failed": WRONG}.get(receipt["verdict"], STOPPED)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="do", required=True)
+    sub.add_parser("cpu")
+    for do, minutes in (("small", 10.0), ("full", 10.0)):
+        p = sub.add_parser(do)
+        if do == "full":
+            p.add_argument("graph")
+            p.add_argument("--after", required=True, help="the folder of a complete run of small")
+        p.add_argument("--out", required=True, help="a new folder")
+        p.add_argument("--commit", required=True, help="the code that was reviewed")
+        p.add_argument("--minutes", type=float, default=minutes)
+        p.add_argument("--memory-gb", type=float, default=5.0)
+        p.add_argument("--max-load", type=float, default=1.0)
+        p.add_argument("--card-free-mib", type=int, default=2500)
+        p.add_argument("--repeats", type=int, default=5, help="timed runs of each slice of the graph")
+        p.add_argument("--slices", type=int, default=64, help="thread blocks a launch on the full graph, if they fit")
+        p.add_argument("--cpu", action="store_true", help="a rehearsal, the simulator in the card's place")
+        p.add_argument("--want", help=argparse.SUPPRESS)
+        p.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
+    a = ap.parse_args(argv)
+    if a.do == "cpu":
+        small(Log(), sweeps(), False, 1)
+        return 0
+    return child(a) if a.child else watch(a)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

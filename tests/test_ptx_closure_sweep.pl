@@ -77,6 +77,10 @@ test(wider_table, X == "broader/4"-3-1) :-
            step="below(P, D) :- broader(C, _, P, _), below(C, D)."], S),
     X = S.get(table)-S.node-S.next.
 
+test(directives_that_change_nothing) :-
+    sweep([more=":- discontiguous(below/2). :- table other/3. :- ptx_table(broader/2, [max_answers(9)]). other(1, 2, 3)."], _),
+    sweep([head=":- dynamic(broader/2). :- table below/2, other/2. :- mode(span(+, -)). :- mode(other(+, -))."], _).
+
 test(facts_in_the_program) :-
     sweep([head=":- table below/2. :- mode(span(+, -)). broader(1, 2)."], _).
 
@@ -106,6 +110,14 @@ test(refusals, [forall(member(Changes-Why, [
         [more="broader(X, Y) :- likes(X, Y)."]-not_a_fact_table(broader/2),
         [more="broader(1, _)."]-_,
         [head=":- table below/2. :- mode(span(+, -))."]-undefined(broader/2),
+        [more=":- table broader(_, min)."]-directive(_),
+        [more=":- table broader/2."]-directive(_),
+        [head=":- dynamic(broader/2). :- table below/2, broader/2. :- mode(span(+, -))."]-directive(_),
+        [more=":- multifile(broader/2)."]-directive(_),
+        [more=":- dynamic(span/2)."]-directive(_),
+        [more=":- table span/2."]-directive(_),
+        [more="term_expansion(broader(X, Y), broader(Y, X))."]-rewriting_rule(term_expansion),
+        [more="goal_expansion(below(X, Y), below(Y, X))."]-rewriting_rule(goal_expansion),
         % the count
         [head=":- dynamic(broader/2). :- table below/2."]-needs_mode_in_out(span/2),
         [head=":- dynamic(broader/2). :- table below/2. :- mode(span(-, -))."]-needs_mode_in_out(span/2),

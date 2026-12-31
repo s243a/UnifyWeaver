@@ -1,7 +1,8 @@
 # Counting a closure on the GPU: the sweep lowering
 
 **Status:** built and tested without a GPU, 31 December 2026. It has not run on a card.
-dot reviewed the first draft (430282a0); its points are folded in and marked **[dot]**.
+dot reviewed the first draft (430282a0) and the first code (234d8356); its points are folded
+in and marked **[dot]**.
 Companion to [PTX_PREDICATE_BODIES.md](PTX_PREDICATE_BODIES.md), whose §0 keeps row
 ops and whole-array programs apart. This is the second kind, for PTX.
 
@@ -76,17 +77,21 @@ so its count is never read, and seeds stay as few as links however large the loo
 
 The Prolog side checks the clauses and exports the table, its two columns, and the ops of
 one link and one finished row as typed lists. Python prints PTX from those lists, as
-`emit_row_ptx` does from the Circuit IR, and a simulator runs the same lists. Accepted:
+`emit_row_ptx` does from the Circuit IR, and a simulator runs the same lists. Both take
+only this one sweep, op for op and register for register **[dot]**. Accepted:
 
 - the closure plainly tabled: no mode such as `below(_, min)`, not `subsumptive`, not
   dynamic;
 - exactly one base and one recursive clause over one table, with the link in the same
   direction in both. The recursive call may stand on either side of the link;
-- a table of ground facts with no rules. Its other columns must be `_`, each on its own;
+- a table of ground facts with no rules, itself not tabled. Its other columns must be `_`,
+  each on its own;
 - `:- mode(p(+, -))`, one clause, and `aggregate_all(count, ...)` over the closure, with or
   without the loop test, from either end.
 
-Anything else is refused by name: a join or a condition, mixed directions, a second base
+A directive that names one of the three predicates and isn't known, or a rule that rewrites
+the program, is refused too: a mode-directed `:- table broader(_, min)` would drop facts
+before SWI counts them **[dot]**. Anything else is refused by name: a join or a condition, mixed directions, a second base
 clause, `below(P, C), below(C, D)`, `sum` or `max`.
 
 ## 4. The kernel: one launch for all levels
@@ -138,8 +143,9 @@ do it all. Links and lists add about 0.2 GB.
 
 **Which rows to visit.** The host works this out exactly, and doesn't guess: it is the same
 sweep with one column for each launch, in NumPy. That took 0.7 s on a stand-in of full
-size. #4734's log gives 7.4 million row visits at this width in place of 190 million.
-That was the processor's order of columns, so the card's number is still to be measured.
+size. #4734's log gives 7.4 million rows over the launches at this width, in place of 190
+million. Each of them is looked at by all 64 thread blocks, and most find nothing there.
+That was also the processor's order of columns, so the card's own number is still to come.
 
 **Column order.** Counts don't depend on which node has which column, but the work does.
 A node hangs under its lowest parent, and what hangs together sits side by side. On the
@@ -169,13 +175,15 @@ cloud core.
 - *The printed PTX* runs in an interpreter behind a stand-in for the CUDA driver, so the
   code that launches it is tested too. Threads of all blocks take turns at random. It
   keeps, for each word, who touched it and in which barrier phase, and stops on a race, an
-  atomic of too small a scope, an address outside a buffer, an unaligned one, a register
-  not yet written, or a thread that leaves while others wait.
-- *Faults put in on purpose*, 19 of them, are all caught: among them a missing barrier,
+  atomic of too small a scope or of another width, a read or write outside a buffer, an
+  unaligned one, a register not yet written, a loop with no end, or a thread that leaves
+  while others wait. It knows only the exact instructions printed, and one barrier.
+- *Faults put in on purpose*, 23 of them, are all caught: among them a missing barrier,
   threads that leave early, a wrong row stride, a row visited twice or not at all, two
   levels at once, seeds in the wrong place, counts not cleared, a count that isn't atomic
   or only for one block, and a write beside a buffer.
 - *Sizes.* 255, 256, 257 and more columns, a smaller last launch, the same launches twice.
+- *Other names.* The nodes renumbered and the links shuffled: the counts move with them.
 - *Both slices* match `descendants.py` on every node, through the simulator.
 - *Full size.* A stand-in with 2.6 million nodes and 9.9 million links goes through the simulator in
   161 launches, and its counts have the hash that #4734's program gives. It has 46 levels and no
@@ -185,19 +193,26 @@ cloud core.
 What this can't show is a real card's timing, or a mistake in how the interpreter reads
 PTX's rules. That is what the run is for.
 
-**On the card,** after John's yes to that run:
+**On the card,** after John's yes to that run, two commands:
 
 ```bash
-python3 examples/ptx_category_neighbours/gpu_check_sweep.py gpu --out NEW.jsonl \
-  --full data/benchmark/enwiki_named/category_parent.tsv \
-  --sha256 ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829dd2ee20c778fe0d229fbd6a \
-  --want-sha256 c73b3696d2fbed39395d3be8f444591c183f7c7afc8f66e7093c21e24628b24e
+G=examples/ptx_category_neighbours/gpu_check_sweep.py
+python3 $G small --out NEW_1 --commit HASH
+python3 $G full data/benchmark/enwiki_named/category_parent.tsv --after NEW_1 --out NEW_2 --commit HASH
 ```
 
-The small graphs and both slices go first, and any difference ends the run there. Then the
-full graph runs once, and its counts must hash to the processor's own file from #4734. It
-leaves 1 GB of the card's free memory alone, looks for writes beside its buffers, and
-stops between launches after 5 minutes.
+`small` goes through the small graphs, both forms of the count, both directions and both
+slices. `full` starts only if every count of `small` was right, at the same commit and with
+the same kernels. It runs the full graph once. The file, its numbers of categories, links,
+components and levels, and the hash of the counts are the ones from #4734, and are in the
+code.
+
+Each command watches a process of its own, driver and compiling included, and stops it for
+good after 10 minutes or over 5 GB of memory **[dot]**. It doesn't start on changed files,
+another commit, a busy processor or card, or too little memory, and it leaves 1 GB of the
+card's memory free, looked at again once everything is in place. The receipt is written
+before the card is touched. It says `failed` only for a wrong answer or a write outside a
+buffer, and `incomplete` for a limit, a signal or the driver. Nothing is tried twice.
 
 ## 6. Open: exact, KMV or HyperLogLog as a setting?
 

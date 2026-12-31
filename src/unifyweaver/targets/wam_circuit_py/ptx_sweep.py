@@ -38,7 +38,11 @@ SLICE = 64 * LANES                       # columns of one thread block
 ROW_BYTES = 8 * LANES                    # of one slice
 THREADS = 256                            # in a thread block
 NO_ROW = 0xFFFFFFFF
-MAX_ITEMS = 2 ** 31 - 1                  # list positions are stepped in u32
+MAX_ITEMS = 2 ** 31 - 1 - THREADS        # list positions are stepped in u32
+# The one sweep there is so far. The simulator and the printer go by these ops,
+# and take no others: an order or a register of its own could mean two things.
+SEED = [["or_bit"]]
+VISIT = [["ld", "v"], ["skip_if_zero", "v"], ["popc", "n", "v"], ["add_count", "n"], ["clear"], ["push_or", "v"]]
 
 
 class Refused(ValueError):
@@ -190,7 +194,12 @@ class Layout:
     def __init__(self, n: int, node: np.ndarray, nxt: np.ndarray) -> None:
         self.seconds: Dict[str, float] = {}
         t = time.perf_counter()
-        node, nxt = np.asarray(node, np.int64), np.asarray(nxt, np.int64)
+        node, nxt = np.asarray(node), np.asarray(nxt)
+        if not 0 <= n <= MAX_ITEMS or max(node.size, nxt.size) > MAX_ITEMS:
+            raise ValueError("the graph is too large for 32-bit positions")
+        if node.ndim != 1 or node.shape != nxt.shape or (node.size and {node.dtype.kind, nxt.dtype.kind} - set("iu")):
+            raise ValueError("links are two columns of whole numbers, as long as each other")
+        node, nxt = node.astype(np.int64), nxt.astype(np.int64)
         if len(node) and (min(node.min(), nxt.min()) < 0 or max(node.max(), nxt.max()) >= n):
             raise ValueError("a link names a node that isn't one of 1..nodes")
         self.n = n
@@ -301,7 +310,7 @@ class Layout:
 
     def check(self) -> None:
         """What the kernel takes for granted."""
-        if max(self.rows, len(self.push), len(self.seed_row), self.n) > MAX_ITEMS - THREADS:
+        if max(self.rows, len(self.push), len(self.seed_row)) > MAX_ITEMS:
             raise ValueError("the graph is too large for 32-bit positions")
         if (np.diff(self.level) < 0).any():
             raise AssertionError("rows aren't in level order")
@@ -321,6 +330,8 @@ class Layout:
     def launches(self, slices: int) -> Iterator[Launch]:
         """The columns in groups of ``slices`` slices. The rows a group may touch
         are worked out exactly, by the same sweep with a column per group."""
+        if slices < 1:
+            raise ValueError("a launch has at least one slice")
         t = time.perf_counter()
         width = slices * SLICE
         groups = -(-self.n // width)
@@ -374,12 +385,8 @@ class Layout:
 # --------------------------------------------------------------------------
 def _ops(sweep: Mapping[str, Any]) -> Tuple[List[List[str]], List[List[str]]]:
     seed, visit = sweep["seed"], sweep["visit"]
-    known = {"or_bit": 0, "ld": 1, "skip_if_zero": 1, "popc": 2, "add_count": 1, "clear": 0, "push_or": 1}
-    for op in list(seed) + list(visit):
-        if known.get(op[0]) != len(op) - 1:
-            raise ValueError(f"not a sweep op: {op}")
-    if any(op[0] != "or_bit" for op in seed) or any(op[0] == "or_bit" for op in visit):
-        raise ValueError("or_bit belongs to the seed, everything else to a visit")
+    if seed != SEED or visit != VISIT:
+        raise ValueError(f"not a sweep that is known here: seed {seed}, visit {visit}")
     return seed, visit
 
 
@@ -390,8 +397,12 @@ def _popcount(x: np.ndarray) -> np.ndarray:
     return np.unpackbits(x.view(np.uint8), axis=-1).sum((1, 2), dtype=np.uint32)
 
 
-def simulate(sweep: Mapping[str, Any], layout: Layout, slices: int = 8) -> np.ndarray:
-    """The count of every row, by the ops of ``sweep`` over the launches."""
+def simulate(sweep: Mapping[str, Any], layout: Layout, slices: int = 8,
+             seen: Optional[Dict[str, int]] = None) -> np.ndarray:
+    """The count of every row, by the ops of ``sweep`` over the launches.
+    ``seen`` gets the visits, a row once per slice, and those with any bit."""
+    seen = {} if seen is None else seen
+    seen.update(visits=0, visits_with_bits=0)
     seed, visit = _ops(sweep)
     counts = np.zeros(layout.rows, np.uint32)
     state = np.zeros((layout.rows, slices, LANES), np.uint64)
@@ -406,6 +417,8 @@ def simulate(sweep: Mapping[str, Any], layout: Layout, slices: int = 8) -> np.nd
             for op, *arg in visit:
                 if op == "ld":
                     regs[arg[0]] = state[rows]
+                    seen["visits"] += len(rows) * launch.slices
+                    seen["visits_with_bits"] += int(regs[arg[0]].any(axis=2).sum())
                 elif op == "popc":
                     regs[arg[0]] = _popcount(regs[arg[1]])
                 elif op == "add_count":
@@ -593,18 +606,14 @@ class SweepOp:
         self.seconds: Dict[str, float] = {}
         self.launch_ms: List[float] = []
         self._check(cu.cuInit(0))
+        if slices < 1:
+            raise ValueError("a launch has at least one slice")
         self.dev = self._check(cu.cuDeviceGet(device))
         self.ctx = self._check(cu.cuDevicePrimaryCtxRetain(self.dev))
         self.module = None
         try:
             self._check(cu.cuCtxSetCurrent(self.ctx))
-            free, _total = self._check(cu.cuMemGetInfo())
-            fixed = 4 * (len(layout.push_at) + len(layout.push) + 2 * len(layout.seed_row)
-                         + 2 * layout.rows + len(layout.first_row)) + 2 ** 20
-            fits = (free - spare - fixed) // max(1, layout.rows * ROW_BYTES)
-            if fits < 1:
-                raise MemoryError(f"{free:,} bytes free: not one slice of {layout.rows:,} rows fits")
-            self.free, self.slices = free, int(min(slices, fits, max(1, layout.slices)))
+            self.free = {"at first": self._free()}
             self.ptx = emit_sweep_ptx(sweep, target=target)
             t = time.perf_counter()
             self.module = self._check(cu.cuModuleLoadData(self.ptx.encode() + b"\0"))
@@ -613,12 +622,21 @@ class SweepOp:
             t = time.perf_counter()
             for name in ("push_at", "push", "seed_row", "seed_col"):
                 self._put(name, getattr(layout, name))
-            self._alloc("state", layout.rows * self.slices * ROW_BYTES)
             self._alloc("counts", 4 * layout.rows)
             self._alloc("rows", 4 * layout.rows)
             self._alloc("levels", 4 * len(layout.first_row))
-            self._alloc("seeds", 4 * (self.slices + 1))
+            self._alloc("seeds", 4 * (min(slices, max(1, layout.slices)) + 1))
+            # what is left now, with the kernel compiled and all else in place, is for the rows
+            self.free["before the rows"] = free = self._free()
+            fits = (free - spare - 2 ** 20) // max(1, layout.rows * ROW_BYTES)
+            if fits < 1:
+                raise MemoryError(f"{free:,} bytes free: not one slice of {layout.rows:,} rows fits")
+            self.slices = int(min(slices, fits, max(1, layout.slices)))
+            self._alloc("state", layout.rows * self.slices * ROW_BYTES)
             self._check(cu.cuCtxSynchronize())
+            self.free["left"] = self._free()
+            if self.free["left"] < spare:
+                raise MemoryError(f"{self.free['left']:,} bytes are left free, under the {spare:,} to spare")
             self.seconds["upload"] = time.perf_counter() - t
         except BaseException:
             self.close()
@@ -629,6 +647,9 @@ class SweepOp:
             _e, msg = self.cu.cuGetErrorString(result[0])
             raise RuntimeError(f"CUDA driver error {result[0]}: {msg}")
         return None if len(result) == 1 else result[1] if len(result) == 2 else result[1:]
+
+    def _free(self) -> int:
+        return int(self._check(self.cu.cuMemGetInfo())[0])
 
     def _alloc(self, name: str, size: int) -> int:
         """A buffer of whole u32 words, with its margins marked."""
@@ -658,7 +679,8 @@ class SweepOp:
         return host
 
     def run(self, *, limit: Optional[float] = None) -> np.ndarray:
-        """The count of every row. Stops between two launches after ``limit`` seconds."""
+        """The count of every row. Stops between two launches after ``limit``
+        seconds; a launch that never ends has to be stopped from outside."""
         cu, layout = self.cu, self.layout
         self._check(cu.cuCtxSetCurrent(self.ctx))
         began = time.perf_counter()
