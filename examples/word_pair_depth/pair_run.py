@@ -8,13 +8,17 @@ The receipt is written once, before any state, from a clean commit, and every la
 must find the same facts. Training reads no scored family, and no score is computed
 before all 54 readouts are trained. A report that is there is never written over.
 
-    python3 pair_run.py --made-up --work DIR --out /tmp/made_up.json     # known answers
-    python3 pair_run.py --tiny    --work DIR --out /tmp/tiny.json        # a random tiny BERT
+    python3 pair_run.py --made-up   --work DIR --out DIR/out.json     # known answers
+    python3 pair_run.py --tiny      --work DIR --out DIR/out.json     # a random tiny BERT
+    python3 pair_run.py --full-size --work DIR --states DIR/S.npy --out DIR/out.json --limit 10
+                                    # random weights at BERT's real size, for time and memory
 
     python3 pair_run.py --start --receipt R.json --states S.npy
-    python3 pair_run.py --receipt R.json --states S.npy --work DIR --export-only
-    python3 pair_run.py --receipt R.json --states S.npy --work DIR --shard 0/2      # optional
-    python3 pair_run.py --receipt R.json --states S.npy --work DIR --out results/pair_pilot_v1.json
+    python3 pair_run.py --receipt R.json --states S.npy --work DIR --out DIR/pair_pilot_v1.json
+
+The real run is these two commands, in one process on the processor, within BOUNDS. It
+downloads and installs nothing. If it stops, it leaves incomplete.json and no score that
+wasn't there, and goes on only with --resume, which is John's to say.
 """
 
 from __future__ import annotations
@@ -22,6 +26,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import resource
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -43,6 +51,52 @@ import metrics as Me  # noqa: E402  (the bootstrap over families)
 import pool_run as Pr  # noqa: E402  (receipts, libraries, the tiny BERT)
 
 TASKS = ("partner", "role", "sense")
+# Checked before the real run starts (load, free memory, free disk) and all through it (memory, time).
+BOUNDS = {"threads": 4, "load": 2.0, "free_memory_gb": 8.0, "free_disk_gb": 4.0, "memory_gb": 6.0, "minutes": 180}
+
+
+# --- the bounds ---------------------------------------------------------------------
+
+
+class Stopped(RuntimeError):
+    """A bound was reached, or someone stopped the run."""
+
+
+class Guard:
+    """Time and memory of the whole run, looked at after every batch and every epoch."""
+    where = "before the start"
+
+    def __init__(self, on=False, bounds=BOUNDS):
+        self.t0, self.on, self.bounds = time.time(), on, bounds
+
+    def used(self):
+        now = next(int(x.split()[1]) for x in open("/proc/self/status") if x.startswith("VmRSS")) / 1e6
+        return {"minutes": round((time.time() - self.t0) / 60, 2), "memory_gb": round(now, 2),
+                "peak_memory_gb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6, 2)}
+
+    def __call__(self, where=None):
+        self.where = where or self.where
+        if self.on:
+            u = self.used()
+            for k, v in (("minutes", u["minutes"]), ("memory_gb", u["peak_memory_gb"])):
+                if v > self.bounds[k]:
+                    raise Stopped(f"{k} {v} is over {self.bounds[k]}")
+
+
+GUARD = Guard()
+
+
+def before_start(folder, enforce):
+    """What the machine has free. The real run doesn't start on a busy or full one."""
+    folder = Path(folder).resolve()
+    while not folder.exists():
+        folder = folder.parent
+    free = next(int(x.split()[1]) for x in open("/proc/meminfo") if x.startswith("MemAvailable")) / 1e6
+    got = {"load": os.getloadavg()[0], "free_memory_gb": round(free, 2), "free_disk_gb": round(shutil.disk_usage(folder).free / 1e9, 2)}
+    bad = [k for k, v in got.items() if (v > BOUNDS[k] if k == "load" else v < BOUNDS[k])]
+    if enforce and bad:
+        raise Stopped(f"the machine isn't free enough: {', '.join(f'{k} {got[k]}, bound {BOUNDS[k]}' for k in bad)}")
+    return got
 
 
 # --- the states ---------------------------------------------------------------------
@@ -68,7 +122,7 @@ def states(model, seqs, at, *, batch=64):
         if out is None:
             out = np.empty((len(seqs), *h.shape[1:]), dtype=np.float32)
         out[part] = h
-    X.check_states(out)
+        GUARD("states")
     return out, X.one_layer0([(s, p) for s, ps in zip(seqs, at) for p in ps], out.reshape(-1, *out.shape[2:]))
 
 
@@ -87,6 +141,22 @@ def load_states(path, receipt):
     if note["receipt_sha256"] != receipt or note["shape"] != list(H.shape) or note["H_sha256"] != digest(H):
         raise ValueError("these states belong to another run or were changed")
     return H, note
+
+
+def check_states(H, seqs, at, width):
+    """The states themselves, not only their digest: shape, type, finite, no zero state, and at
+    layer 0 the very same numbers wherever the same WordPiece stands at the same place."""
+    if H.shape != (len(seqs), 5, P.LAYERS, width) or H.dtype != np.float32:
+        raise ValueError(f"states of shape {H.shape} and type {H.dtype}")
+    for a in range(0, len(H), 512):
+        X.check_states(H[a:a + 512])
+    first = {}
+    for i, (s, ps) in enumerate(zip(seqs, at)):
+        for k, p in enumerate(ps):
+            j = first.setdefault((s[p], p), (i, k))
+            if not np.array_equal(H[i, k, 0], H[(*j, 0)]):
+                raise ValueError("layer 0 differs for the same WordPiece at the same place")
+    return {"states": 5 * len(H), "different at layer 0": len(first)}
 
 
 # --- one readout for every layer at once --------------------------------------------
@@ -191,6 +261,7 @@ def fit(arm, seed, train, select, scale, n_words, *, lr=P.LR, limit=P.LIMIT, pat
                 one = {k: w.detach().clone() for k, w in prm.items()}
             if (t - epoch >= patience).all():
                 break
+        GUARD()
     return {"epochs": epoch.tolist(), "last_epoch": t, "one_epoch": epoch_all, "settled": (t - epoch >= patience).tolist(),
             "selection_loss": [round(float(q), 5) for q in low], "seconds": round(time.time() - t0, 1)}, {"own": own, "one": one}
 
@@ -255,7 +326,11 @@ def file_of(work, name, kind):
 def train_all(data, work, stamp, *, fits=None, log=print):
     out = {}
     for name, a, setting, seed in fits or P.fits():
+        GUARD(name)
+
         def make():
+            if (Path(work) / "roster.json").exists():
+                raise ValueError(f"{name}: no readout is trained after the roster is fixed")
             rec, prm = fit(P.ARMS[a], seed, data.rows(setting, "train"), data.rows(setting, "select"), data.scale(setting),
                            len(data.words), **data.settings)
             log(f"{name}: epochs {min(rec['epochs'])} to {max(rec['epochs'])}, {rec['seconds']} s")
@@ -264,13 +339,26 @@ def train_all(data, work, stamp, *, fits=None, log=print):
     return out
 
 
-def score_all(data, work, stamp, trained):
-    """{fit: {"own", "one", "loss"}: (layer, scored sentence)}, a mean over a sentence's questions.
-    Refused until every planned readout is there."""
+def fix_roster(work, stamp, trained):
+    """Every trained readout by digest, written once before any score. After it nothing is trained."""
     if set(trained) != {f[0] for f in P.fits()}:
         raise ValueError("not every planned readout is trained: no scored family is read")
+    at, now = Path(work) / "roster.json", {"stamp": stamp, "fits": {n: Pr.digest_arrays(w) for n, (_, w) in trained.items()}}
+    if not at.exists():
+        if list(Path(work).glob("*.score.npz")):
+            raise ValueError("there are scores without a roster")
+        write_new(at, now)
+    if json.loads(at.read_text()) != now:
+        raise ValueError("a trained readout is not the one in the roster")
+    return P.sha(now)
+
+
+def score_all(data, work, stamp, trained):
+    """{fit: {"own", "one", "loss"}: (layer, scored sentence)}, a mean over a sentence's questions."""
+    fix_roster(work, stamp, trained)
     out = {}
     for name, a, setting, _ in P.fits():
+        GUARD(f"scores of {name}")
         arm, arrays = P.ARMS[a], trained[name][1]
 
         def make():
@@ -484,7 +572,7 @@ def made_up(sents, layers=P.LAYERS, width=96, noise=0.6):
     base = np.linalg.qr(np.random.default_rng(7).normal(size=(width, width)))[0]
     name, place, mark, role, sense, own = base[:24], base[24:32], base[32:48], base[48], base[49:51], base[51:75]
     link, H = np.linspace(0, 1, layers), np.empty((len(sents), 5, layers, width), dtype=np.float32)
-    code = {}
+    code, at = {}, P.inputs(sents)[1]                                                     # places in WordPieces, as BERT has them
 
     def of(kind, k, basis):
         if (kind, k) not in code:
@@ -494,7 +582,7 @@ def made_up(sents, layers=P.LAYERS, width=96, noise=0.6):
         g = fixed("noise", s.id)
         marks = g.normal(size=(2, len(mark))) @ mark
         spots = [s.target, *s.at]
-        still = np.array([of("name", s.words[p], name) + of("place", p, place) for p in spots])
+        still = np.array([of("name", s.words[p], name) + of("place", q, place) for p, q in zip(spots, at[i])])
         eps = noise * g.normal(size=(5, layers, width))
         eps[:, 0] = 0
         moving = np.zeros((5, layers, width))
@@ -532,7 +620,7 @@ def code():
 def facts(who, plan, settings, at):
     return json.loads(json.dumps({
         "format": "word_pair_pilot_receipt/1", "commit": at, "model": who, "plan_sha256": P.PLAN_SHA, "set_sha256": plan["set_sha256"],
-        "inputs_sha256": plan["inputs_sha256"], "settings": settings, "threads": torch.get_num_threads(), "code_sha256": code(),
+        "inputs_sha256": plan["inputs_sha256"], "settings": settings, "threads": torch.get_num_threads(), "bounds": BOUNDS, "code_sha256": code(),
         "libraries": Pr.libraries()}))
 
 
@@ -545,6 +633,7 @@ def write_new(path, x):
 
 
 def real_model():
+    os.environ["HF_HUB_OFFLINE"] = os.environ["TRANSFORMERS_OFFLINE"] = "1"                  # only what is on this machine
     from transformers import AutoTokenizer
     pin = X.pinned()
     tok = AutoTokenizer.from_pretrained(pin["model"], revision=pin["revision"])
@@ -556,54 +645,28 @@ def real_model():
     return model, tok, who
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--made-up", action="store_true", help="rehearse on made-up states with known answers")
-    ap.add_argument("--tiny", action="store_true", help="rehearse with a random tiny BERT of 13 layers of states")
-    ap.add_argument("--start", action="store_true", help="write the receipt and stop. No states may exist yet")
-    ap.add_argument("--receipt", help="the receipt that --start wrote; a rehearsal keeps its own in the work folder")
-    ap.add_argument("--states", help="where the exported states are kept (.npy); reused if already there")
-    ap.add_argument("--work", help="one file per trained readout and one per scored one")
-    ap.add_argument("--limit", type=int, help="fewer epochs, in a rehearsal only")
-    ap.add_argument("--export-only", action="store_true")
-    ap.add_argument("--shard", help="i/n: train every n-th readout from the i-th (0-based) and stop. It scores nothing")
-    ap.add_argument("--out", help="the report, a new file")
-    a = ap.parse_args(argv)
-    play = a.made_up or a.tiny
-    if a.made_up and a.tiny:
-        ap.error("one rehearsal at a time")
-    if not play and (not a.receipt or not a.states or a.limit):
-        ap.error("the real run needs --receipt and --states, and no --limit")
-    if a.states and not a.states.endswith(".npy"):
-        ap.error("--states is an .npy file")
-    if not a.start and not (a.work and (a.shard or a.export_only or a.out)):
-        ap.error("needs --work, and --out")
-    if a.out and Path(a.out).exists():
-        ap.error(f"{a.out} is there and is never written over")
-    receipt_at = Path(a.receipt or Path(a.work or ".") / "receipt.json")
-    if a.start and (receipt_at.exists() or (a.states and Path(a.states).exists())):
-        ap.error("the receipt comes first, once: a receipt or states are already there")
-    if not a.start and not play and not receipt_at.exists():
-        ap.error("no receipt: start the run with --start")
-    if a.work:
-        Path(a.work).mkdir(parents=True, exist_ok=True)
-        with open(Path(a.work) / "commands.txt", "a") as f:
-            f.write(" ".join(["pair_run.py", *(sys.argv[1:] if argv is None else argv)]) + "\n")
-    say = lambda s: print(s, flush=True)  # noqa: E731
+def random_model(full):
+    """Random weights: a tiny BERT, or one of BERT's real size, which tells time and memory and nothing else."""
+    if not full:
+        model, tok = Pr.tiny(None, layers=P.LAYERS - 1)
+        model = model.base_model
+    else:
+        from transformers import BertConfig, BertModel
+        _, tok = Pr.tiny(None, layers=1)
+        torch.manual_seed(0)
+        model = BertModel(BertConfig(vocab_size=len(tok))).eval()
+    return model, tok, X.identity(model, tok, "random_bert", None)
 
+
+def run(a, play, say):
     here, plan, sents = commit(play), P.check(), P.sentences()
     settings = {"lr": P.LR, "limit": P.LIMIT, "patience": P.PATIENCE}
     if play:
         settings["limit"] = a.limit or P.LIMIT
-    model = tok = None
-    if a.made_up:
-        who = {"model": "made-up states"}
-    elif a.tiny:
-        full, tok = Pr.tiny(None, layers=P.LAYERS - 1)
-        model = full.base_model
-        who = X.identity(model, tok, "tiny_random_bert", None)
-    else:
-        model, tok, who = real_model()
+    receipt_at = Path(a.receipt or Path(a.work) / "receipt.json")
+    machine = before_start(a.states or a.work, not play) if not a.start else None
+    GUARD("the model")
+    model, tok, who = (None, None, {"model": "made-up states"}) if a.made_up else random_model(a.full_size) if play else real_model()
     seqs, at = P.inputs(sents, None if tok is None else lambda text: tok(text, add_special_tokens=False)["input_ids"])
     now = facts(who, plan, settings, here)
     if a.start or (play and not receipt_at.exists()):
@@ -611,37 +674,88 @@ def main(argv=None):
     receipt = Pr.check_receipt(receipt_at, now)
     if a.start:
         say(f"receipt {receipt}")
-        return 0
-    if a.states and Path(a.states).exists():
-        H, came = load_states(a.states, receipt)
-    elif a.states and a.shard:
-        raise ValueError("no states yet: run --export-only once before the shards")
-    else:
+        return
+    if not (a.states and Path(a.states).exists()):
         H, worst = (made_up(sents), 0.0) if a.made_up else states(model, seqs, at)
         came = {"receipt_sha256": receipt, "layer0_max_relative_deviation": worst}
         if a.states:
             save_states(a.states, H, came)
-            H, came = load_states(a.states, receipt)
-    if H.shape != (len(sents), 5, P.LAYERS, who.get("hidden", H.shape[-1])):
-        raise ValueError(f"states of shape {H.shape}")
-    say(f"{len(sents)} sentences, states {H.shape}")
-    if a.export_only:
-        return 0
+            del H
+    del model
+    if a.states:
+        H, came = load_states(a.states, receipt)
+    looked = check_states(H, seqs, at, who.get("hidden", H.shape[-1]))
+    say(f"{len(sents)} sentences, states {H.shape}, {GUARD.used()}")
     data, h_sha = Data(sents, H, settings), digest(H)
     stamp = P.sha([receipt, h_sha])
-    if a.shard:
-        i, n = map(int, a.shard.split("/"))
-        train_all(data, a.work, stamp, fits=P.fits()[i::n], log=say)
-        return 0
     trained = train_all(data, a.work, stamp, log=say)
     scores = score_all(data, a.work, stamp, trained)
     recs = {n: r for n, (r, _) in trained.items()}
+    GUARD("the report")
     got = report(data, scores, 1000 if play else 10000)
     write_new(a.out, {"format": "word_pair_pilot/1", "rehearsal": play, "rules": P.RULES, "receipt": now, "receipt_sha256": receipt,
-                      "H_sha256": h_sha, "layer0_max_relative_deviation": came["layer0_max_relative_deviation"], "fits": recs,
+                      "roster_sha256": fix_roster(a.work, stamp, trained), "H_sha256": h_sha, "machine": machine, "used": GUARD.used(),
+                      "states": dict(looked, layer0_max_relative_deviation=came["layer0_max_relative_deviation"]), "fits": recs,
                       "layers that did not settle": {n: [k for k, ok in enumerate(r["settled"]) if not ok] for n, r in recs.items() if not all(r["settled"])},
                       "commands": (Path(a.work) / "commands.txt").read_text().splitlines(), **got})
-    say(json.dumps(got["decision"], indent=1))
+    say(json.dumps({**got["decision"], "used": GUARD.used()}, indent=1))
+
+
+def main(argv=None):
+    global GUARD
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--made-up", action="store_true", help="rehearse on made-up states with known answers")
+    ap.add_argument("--tiny", action="store_true", help="rehearse with a random tiny BERT of 13 layers of states")
+    ap.add_argument("--full-size", action="store_true", help="rehearse with random weights at BERT's real size")
+    ap.add_argument("--start", action="store_true", help="write the receipt and stop. No states may exist yet")
+    ap.add_argument("--receipt", help="the receipt that --start wrote; a rehearsal keeps its own in the work folder")
+    ap.add_argument("--states", help="where the exported states are kept, an .npy file")
+    ap.add_argument("--work", help="a new folder: one file per trained readout, the roster, one file per scored one")
+    ap.add_argument("--limit", type=int, help="fewer epochs, in a rehearsal only")
+    ap.add_argument("--resume", action="store_true", help="go on in a work folder that is there. For the real run only on John's word")
+    ap.add_argument("--out", help="the report, a new file")
+    a = ap.parse_args(argv)
+    play = a.made_up or a.tiny or a.full_size
+    if a.made_up + a.tiny + a.full_size > 1 or (play and a.start):
+        ap.error("one rehearsal at a time, and none needs --start")
+    if not play and (not a.receipt or not a.states or a.limit):
+        ap.error("the real run needs --receipt and --states, and no --limit")
+    if a.states and not a.states.endswith(".npy"):
+        ap.error("--states is an .npy file")
+    if not a.start and not (a.work and a.out):
+        ap.error("needs --work and --out")
+    if a.start and (Path(a.receipt).exists() or Path(a.states).exists()):
+        ap.error("the receipt comes first, once: a receipt or states are already there")
+    if not a.start:
+        if Path(a.out).exists():
+            ap.error(f"{a.out} is there and is never written over")
+        if not play and not Path(a.receipt).exists():
+            ap.error("no receipt: start the run with --start")
+        if not a.resume and (Path(a.work).exists() and any(Path(a.work).iterdir()) or a.states and Path(a.states).exists()):
+            ap.error("the work folder and the states file must be new")
+        Path(a.work).mkdir(parents=True, exist_ok=True)
+        with open(Path(a.work) / "commands.txt", "a") as f:
+            f.write(" ".join(["pair_run.py", *(sys.argv[1:] if argv is None else argv)]) + "\n")
+    torch.set_num_threads(BOUNDS["threads"])
+    GUARD = Guard(on=not play)
+
+    def stop(*_):
+        raise Stopped("the run was told to stop")
+    if not play:
+        signal.signal(signal.SIGTERM, stop)
+    try:
+        run(a, play, lambda s: print(s, flush=True))
+    except BaseException as e:
+        if a.work and not a.start:
+            left = Path(a.work)
+            at = next(p for p in (left / f"incomplete{n or ''}.json" for n in range(1000)) if not p.exists())
+            write_new(at, {"format": "word_pair_pilot_incomplete/1", "why": f"{type(e).__name__}: {e}", "where": GUARD.where, "used": GUARD.used(),
+                           "bounds": BOUNDS, "trained": sorted(p.name for p in left.glob("*.fit.npz")),
+                           "roster": (left / "roster.json").exists(), "scored": sorted(p.name for p in left.glob("*.score.npz"))})
+        if isinstance(e, Stopped):
+            print(f"stopped: {e}", file=sys.stderr, flush=True)
+            return 3
+        raise
     return 0
 
 

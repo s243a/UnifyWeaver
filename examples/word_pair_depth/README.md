@@ -70,26 +70,50 @@ found it odd and *hard* (difficult or firm) takes its place, and the second new 
 ## The pilot's run
 
 `pair_plan.py` holds every rule and `results/pair_plan_v1.json` fixes them, with the digest of the 62 families and of
-every encoded sentence. `pair_run.py` does the run. **It has only seen made-up numbers and a random tiny BERT.**
-The run on the real BERT needs John's own yes.
+every encoded sentence. `pair_run.py` does the run. **It has only seen made-up numbers and BERTs
+with random weights.** The run on the real BERT needs John's own yes.
 
     python3 examples/word_pair_depth/pair_plan.py                                                # check the plan
     python3 examples/word_pair_depth/pair_run.py --made-up --work DIR --out DIR/made_up.json     # known answers
     python3 examples/word_pair_depth/pair_run.py --tiny --work DIR --out DIR/tiny.json           # a random tiny BERT
+    python3 examples/word_pair_depth/pair_run.py --full-size --limit 8 --work DIR --states DIR.npy --out OUT.json   # time and memory
 
+- **The question:** the two candidates are handed to the readout. They are the two people with the other role, and it doesn't
+  have to find them.
 - **States:** BERT reads each sentence once. The target's state and the four people's are kept at all 13 layers.
 - **Readouts:** partner, role and sense, each with the same number of projection weights, for three clue settings and three
   seeds. Rank 64 per side, and one of the two words read at layer 0, stand beside the partner readout. That is 54 fits.
 - **Splits:** 39 families to fit, 8 to stop, 15 to score. Whole families only, and no score before all 54 fits are there.
 - **Scores:** known wordings, new wordings and new shapes apart. Intervals come from families, never from sentences.
-- **Stops:** a changed plan, set, code file, input or state; partner or sense away from exactly one half at layer 0; a
+- **Order:** receipt, states, all 54 fits, a roster with the digest of each, then scores. Nothing is fitted after the roster.
+- **Stops:** a changed plan, set, code file, input, state or fit; partner or sense away from exactly one half at layer 0; a
   report that is already there.
 - **What it decides:** the clue setting, whether the comparison with sense stays confirmatory, and the size of the real test.
 
 **Known before any BERT run: the surface gives the partner away.** A linear readout of places, small words, marks and
-their order, trained on the four known frames without BERT, gets all ten frames right. That includes both new
-shapes, and it still does without commas and full stops. So a high partner score will say that BERT's
+their order, trained on the four known frames without BERT, gets all ten frames right (ten abstract frames, not 8,112 separate
+observations). That includes both new shapes, and it still does without commas and full stops. So a high partner score will say that BERT's
 layers make *these sentence structures* readable, and nothing beyond syntax. The plan expected this for the known frames only.
+
+### The real run, bounded
+
+One process on the processor, two commands, from a clean checkout of one commit. States, work and receipt go outside it.
+
+    python3 examples/word_pair_depth/pair_run.py --start --receipt RUN/receipt.json --states RUN/states.npy
+    python3 examples/word_pair_depth/pair_run.py --receipt RUN/receipt.json --states RUN/states.npy --work RUN/work --out RUN/pair_pilot_v1.json
+
+| | Bound | At BERT's real size, random weights, 4 cloud threads |
+|---|---|---|
+| Threads | 4 | 4 |
+| Load before the start | at most 2.0 | |
+| Free memory before the start | at least 8 GB | |
+| Free disk before the start | at least 4 GB | 1.6 GB of states, under 1 GB of fits |
+| Memory, at any time | 6 GB | 4.3 GB at the peak |
+| Time | 180 minutes | 2.7 minutes with 8 epochs per fit; about 45 if all 54 fits took all 600 |
+
+It downloads and installs nothing. When a bound is reached it stops, writes `incomplete.json` (why, where, what is there) and
+gives no result. Going on from there needs `--resume`, which is John's to say. With random weights at the real size, partner
+and sense stay at one half in every layer, as they should.
 
 Choices made while writing the code, before any real state:
 

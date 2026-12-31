@@ -116,7 +116,7 @@ class Readouts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "training families only"):
             R.Scale(d.rows("near", "select"))
         with self.assertRaisesRegex(ValueError, "not every planned readout"):
-            R.score_all(d, ".", "x", {})
+            R.score_all(d, "/none", "x", {})
 
     def test_the_temperature(self):
         m = torch.tensor([[1.0, 2.0, -1.0, 3.0], [0.0, 0.0, 0.0, 0.0]])
@@ -148,31 +148,70 @@ class Run(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             real, R.made_up = R.made_up, lambda sents: real(sents, width=80)
             try:
-                a = ("--made-up", "--limit", "2", "--work", d, "--states", f"{d}/S.npy")
-                self.assertEqual(self.go(*a, "--export-only"), 0)
-                self.assertEqual(self.go(*a, "--shard", "0/2"), 0)
+                w = Path(d) / "work"
+                a = ("--made-up", "--limit", "2", "--work", str(w), "--states", f"{d}/S.npy")
+                more = (*a, "--resume", "--out", f"{d}/b.json")
                 self.assertEqual(self.go(*a, "--out", f"{d}/out.json"), 0)
                 r = json.loads(Path(f"{d}/out.json").read_text())
-                self.assertEqual(len(r["fits"]), 54)
-                self.assertTrue(r["rehearsal"])
-                self.assertEqual(set(r["by setting"]), set(Q.SETTINGS))
+                self.assertEqual((len(r["fits"]), r["rehearsal"], set(r["by setting"])), (54, True, set(Q.SETTINGS)))
                 self.assertEqual(r["by setting"]["near"]["families"], 15)
+                self.assertEqual(r["states"]["states"], 5 * 8112)
                 self.assertIn("pair_plan", " ".join(r["receipt"]["code_sha256"]))
-                with self.assertRaises(SystemExit):                   # never written over
-                    self.go(*a, "--out", f"{d}/out.json")
+                self.assertEqual(r["receipt"]["bounds"], R.BOUNDS)
+                with self.assertRaises(SystemExit):                   # a report is never written over
+                    self.go(*a, "--resume", "--out", f"{d}/out.json")
+                with self.assertRaises(SystemExit):                   # and an old work folder needs --resume
+                    self.go(*a, "--out", f"{d}/b.json")
                 with self.assertRaisesRegex(ValueError, "not the run"):
-                    self.go("--made-up", "--limit", "3", *a[3:], "--out", f"{d}/b.json")
+                    self.go(*("3" if x == "2" else x for x in more))
+                next(w.glob("*.fit.npz")).unlink()
+                with self.assertRaisesRegex(ValueError, "after the roster"):
+                    self.go(*more)
                 H = np.load(f"{d}/S.npy")
                 H[0, 0, 1, 0] += 1
                 np.save(f"{d}/S.npy", H)
                 with self.assertRaisesRegex(ValueError, "changed"):
-                    self.go(*a, "--out", f"{d}/b.json")
+                    self.go(*more)
+                left = json.loads((w / "incomplete1.json").read_text())
+                self.assertEqual((len(left["trained"]), left["roster"], len(left["scored"])), (53, True, 54))
             finally:
                 R.made_up = real
 
+    def test_the_bounds(self):
+        with self.assertRaisesRegex(R.Stopped, "memory_gb"):
+            R.Guard(True, {**R.BOUNDS, "memory_gb": 0.0})()
+        late = R.Guard(True)
+        late.t0 -= 60 * (R.BOUNDS["minutes"] + 1)
+        with self.assertRaisesRegex(R.Stopped, "minutes"):
+            late("fit")
+        real, R.BOUNDS["free_memory_gb"] = R.BOUNDS["free_memory_gb"], 1e9
+        try:
+            with self.assertRaisesRegex(R.Stopped, "free_memory_gb"):
+                R.before_start(".", True)
+            self.assertGreater(R.before_start(".", False)["free_memory_gb"], 0)
+        finally:
+            R.BOUNDS["free_memory_gb"] = real
+
+    def test_states_are_looked_at_again(self):
+        H = np.ones((2, 5, P.LAYERS, 4), dtype=np.float32)
+        seqs, at = [[1, 7, 8, 9, 10, 11, 2]] * 2, [[1, 2, 3, 4, 5]] * 2
+        self.assertEqual(R.check_states(H, seqs, at, 4), {"states": 10, "different at layer 0": 5})
+        for bad, why in ((H.astype(np.float64), "type"), (H[:1], "shape")):
+            with self.assertRaisesRegex(ValueError, why):
+                R.check_states(bad, seqs, at, 4)
+        off = H.copy()
+        off[1, 2, 0, 0] += 1e-6
+        with self.assertRaisesRegex(ValueError, "layer 0"):
+            R.check_states(off, seqs, at, 4)
+        off = H.copy()
+        off[1, 2, 5, 0] = np.nan
+        with self.assertRaises(ValueError):
+            R.check_states(off, seqs, at, 4)
+
     def test_the_real_run_needs_its_receipt(self):
         for args in (("--work", "x", "--out", "y"), ("--start",), ("--receipt", "/none/r", "--states", "/none/s.npy", "--work", "/tmp/none_w", "--out", "/tmp/none_o"),
-                     ("--receipt", "r", "--states", "s.npy", "--limit", "3", "--start")):
+                     ("--receipt", "r", "--states", "s.npy", "--limit", "3", "--start"),
+                     ("--made-up", "--tiny", "--work", "w", "--out", "o")):
             with self.assertRaises(SystemExit):
                 self.go(*args)
 
