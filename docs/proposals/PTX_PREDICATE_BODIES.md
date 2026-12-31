@@ -121,7 +121,9 @@ them apart:
   thread per row (`tree_distance(A, B, D)` for a million pairs). This is
   what PTX predicates are.
 - **Whole-array programs:** one computation over every node or item at once
-  (a leaky solve, the student's scores). These are the array tiers.
+  (a leaky solve, the student's scores). These are the array tiers. For PTX there
+  is one: a tabled closure counted for every node
+  ([PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md)).
 
 ## 1. What "lowerable" means
 

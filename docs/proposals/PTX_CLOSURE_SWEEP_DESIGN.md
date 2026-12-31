@@ -1,6 +1,7 @@
 # Counting a closure on the GPU: the sweep lowering
 
-**Status:** design for review (dot), 31 December 2026. Nothing here is built.
+**Status:** built and tested without a GPU, 31 December 2026. It has not run on a card.
+dot reviewed the first draft (430282a0); its points are folded in and marked **[dot]**.
 Companion to [PTX_PREDICATE_BODIES.md](PTX_PREDICATE_BODIES.md), whose §0 keeps row
 ops and whole-array programs apart. This is the second kind, for PTX.
 
@@ -19,9 +20,14 @@ below(P, D) :- broader(C, P), below(C, D).         % R
 span(P, N) :- aggregate_all(count, ( below(P, D), \+ below(D, P) ), N).
 ```
 
-It runs in SWI-Prolog as it stands, loops included, and is the reference. `:- table`
-is part of the meaning: it makes the answers of `below/2` a set, so a category reached
-along two paths counts once. `\+ below(D, P)` leaves out P's own loop.
+It runs in SWI-Prolog as it stands, loops included, and is the reference
+([`span.pl`](../../examples/ptx_category_neighbours/span.pl)). `:- table` is part of the
+meaning: it makes the answers of `below/2` a set, so a category reached along two paths
+counts once. `\+ below(D, P)` leaves out P's own loop.
+
+The answer is a table with the count of every node 1..N, isolated ones included, for one
+snapshot of the facts. `N` is given, not guessed from the links. A call such as
+`span(P, 3)` is a lookup in that table and not something the sweep does **[dot]**.
 
 ## 2. What the lowering lacks
 
@@ -50,22 +56,38 @@ So each part of the program becomes one part of the sweep:
 |---|---|
 | clause B | *seed*: set C's bit in P's row |
 | clause R | *push*: OR a finished row into each parent's row |
-| `:- table` | the merge is OR, so a repeated answer changes nothing |
+| both, as the least set that satisfies them | the merge is OR, so a repeated answer changes nothing |
 | `count` | population count of the finished row |
-| `\+ below(D, P)` | leave out the node's own loop; without it, a node on a loop also counts its loop's members |
 | argument order of `broader` | which end is the parent; swapped, it counts ancestors |
 
-The Prolog side checks the clauses and exports this sweep: edge table and direction, the
-merge, the seed, what is counted, and the ops of one row visit as a typed list
-(`ld u64`, `popc`, `or`). Python prints PTX from that list, as `emit_row_ptx` does from
-the Circuit IR, and a simulator runs the same list. Accepted at first:
+`:- table` alone doesn't justify the OR. The two clauses define a reachable set, and
+plain tabling returns that set, each answer once **[dot]**.
 
-- one base and one recursive clause, the recursion on either side of the link, in either
-  direction, over one table of facts. Other columns of a wider table must be `_`;
-- `aggregate_all(count, ...)` over the closure, with or without the loop test.
+**Loops.** Nodes that reach each other are collapsed into one component first.
 
-Anything else is refused by name: no `:- table`, mixed directions, a second base clause,
-extra goals, `sum` or `max`.
+| | the count of a node |
+|---|---|
+| with `\+ below(D, P)` | what lies below its component; none of its own members |
+| without it | the same, plus the component's size if it is a loop: more than one node, or one linked to itself |
+
+Either way the members do count for the parents *outside*. A loop with such a parent has
+an extra row at level 0 that holds its members' bits. That row belongs to no component,
+so its count is never read, and seeds stay as few as links however large the loop is.
+
+The Prolog side checks the clauses and exports the table, its two columns, and the ops of
+one link and one finished row as typed lists. Python prints PTX from those lists, as
+`emit_row_ptx` does from the Circuit IR, and a simulator runs the same lists. Accepted:
+
+- the closure plainly tabled: no mode such as `below(_, min)`, not `subsumptive`, not
+  dynamic;
+- exactly one base and one recursive clause over one table, with the link in the same
+  direction in both. The recursive call may stand on either side of the link;
+- a table of ground facts with no rules. Its other columns must be `_`, each on its own;
+- `:- mode(p(+, -))`, one clause, and `aggregate_all(count, ...)` over the closure, with or
+  without the loop test, from either end.
+
+Anything else is refused by name: a join or a condition, mixed directions, a second base
+clause, `below(P, C), below(C, D)`, `sum` or `max`.
 
 ## 4. The kernel: one launch for all levels
 
@@ -89,63 +111,93 @@ for each level, children first:
 
 **Why it is right**
 
-- *Order.* A link always goes from a lower level to a higher one. So when a level starts,
-  its rows are finished, and nothing in that level writes them.
-- *Races.* A slice's words belong to one thread block. Within it, rows are written by
-  atomic OR, then read, cleared and pushed by one thread after a barrier. OR doesn't
-  depend on order or repetition, so the result is the same every time.
-- *Loops* are collapsed first, on the host. A loop's members have to reach its parents
-  but not its own count, so the loop gets an extra row at level 0 that holds them. This
-  keeps the seeds as few as the links, however large the loop.
-- *Counts* fit in 32 bits, since no count exceeds the number of nodes.
+- *Owner.* A word of a row belongs to one thread block. In it, one thread reads and clears
+  the row; the others only OR into it, and only before that.
+- *Order.* A push goes to a strictly higher level, and every thread meets every barrier,
+  also when it has no rows in a level. So when a level starts, its rows are finished. The
+  barrier orders one block's threads and says nothing between blocks **[dot]**, which
+  nothing here needs.
+- *Counts* are the one thing blocks share, so their adds are atomic for the whole device.
+  They are cleared once, before the first launch. They fit in 32 bits, since no count
+  exceeds the number of nodes.
+- *Addresses* are 64-bit throughout: a state of 2.4 GB is past what 32 bits can index.
 
-**Why push, not pull.** Your review asked for parent-owned output without shared writes.
-I tried that first. One component has 1,296,738 children, so a thread that pulls for it
+The layout checks what the kernel takes for granted each time: levels rise along every
+push, and a launch has each row once, one level at a time, and no row missing that gets
+a bit.
+
+**Why push, not pull.** dot's first review asked for parent-owned output without shared
+writes. One component has 1,296,738 children, so a thread that pulls for it
 holds up its whole level. Even split up, it would have to look at every child in every
 block to find the few with bits. Pushing visits only the links that carry something,
 and a category has few parents. The price is atomics, kept private to one thread block.
 
 **Launches and memory.** A launch takes as many slices as fit. At 64 slices (16,384
 columns) a row is 2 KB, so the graph's 1.18 million rows need 2.4 GB, and 161 launches
-do it all. Links and lists add about 0.2 GB. The host first works out which rows each
-launch can touch and sends only those, by level: 7.4 million row visits in place of 190
-million, by #4734's log at that width.
+do it all. Links and lists add about 0.2 GB.
 
-**Column order.** Counts don't depend on which category has which column, but the work
-does. On the two slices of the graph, keeping what lies below a category side by side
-takes about a third of the row visits of a shuffled order (23,083 against 72,945 on
-English, at 256 columns). The layout does this.
+**Which rows to visit.** The host works this out exactly, and doesn't guess: it is the same
+sweep with one column for each launch, in NumPy. That took 0.7 s on a stand-in of full
+size. #4734's log gives 7.4 million row visits at this width in place of 190 million.
+That was the processor's order of columns, so the card's number is still to be measured.
 
-**Expected cost: worked out, not measured.** By the log and the slices' trend, about 15 GB
-of row reads and 5 GB of pushed bits, so some tenths of a second at the card's rates if
-atomics keep up. I would not promise more than "seconds, not minutes". Preparation on the
-host in numpy (loops, levels, order) will likely take longer than the sweep.
+**Column order.** Counts don't depend on which node has which column, but the work does.
+A node hangs under its lowest parent, and what hangs together sits side by side. On the
+two slices of the graph that means 1.2 to 1.4 times the visits of a depth-first order and
+about half those of a shuffled one. It is kept because NumPy can do it level by level.
 
-## 5. What gets built
+**Expected cost: a guess to be tested.** By the log and the slices' trend, about 15 GB of row
+reads and 5 GB of pushed bits, so some tenths of a second at the card's rates if atomics
+keep up. Preparing the graph on the host takes longer: 13 s on the stand-in, on one
+cloud core.
+
+## 5. What is built
 
 | file | |
 |---|---|
 | `src/unifyweaver/targets/ptx_closure_sweep.pl` | checks the clauses, exports the sweep |
-| `src/unifyweaver/targets/wam_circuit_py/ptx_sweep.py` | layout, PTX, simulator, launcher (numpy and cuda-python) |
+| `src/unifyweaver/targets/wam_circuit_py/ptx_sweep.py` | `Layout`, `emit_sweep_ptx`, `simulate`, `SweepOp` |
 | `scripts/ptx_sweep.pl` | command line, like `ptx_rows.pl` |
-| `examples/ptx_category_neighbours/span.pl` | the program of §1 over `broader/4` |
-| `examples/ptx_category_neighbours/gpu_check_sweep.py` | the run on the card, separately approved |
+| `examples/ptx_category_neighbours/span.pl`, `gpu_check_sweep.py` | the program, and its check on NumPy or a card |
+| `tests/test_ptx_closure_sweep.pl`, `tests/test_ptx_sweep.py`, `tests/ptx_interpreter.py` | the tests |
 
-**Tests, no GPU.**
-- SWI runs the program itself on small random graphs with loops, self-links, repeated
-  links, diamonds and isolated nodes, and every count must match.
-- An interpreter runs the *printed PTX*, threads interleaved at random between barriers.
-  It stops on two threads touching a word without atomics, on an address out of range,
-  and on a state that isn't all zero at the end.
-- Both slices must match `descendants.py` on every node, through the simulator.
-- Edges of the layout: 255, 256 and 257 columns, a last partial launch, one slice.
-- `ptxas` must accept the kernel. Faults put in on purpose must be caught.
+**Tests, no GPU**
 
-**On the card, after John's yes to that run.** The slices first, then the full graph once.
-Its counts must hash to `c73b3696…`, the processor's own file from #4734. Free memory is
-checked first with 1 GB spare, each launch is timed, and it stops after 10 minutes. dot's
-separate benchmark of launches and ORs falls away: 161 launches make launch cost a small
-part, and the slice runs measure the atomics.
+- *Four ways to one answer.* SWI running the program, walks from each node, the simulator
+  and the printed PTX agree on every node of small graphs: loops in loops, self-links,
+  repeated links, diamonds, isolated nodes. Both forms of the count and both directions.
+- *The printed PTX* runs in an interpreter behind a stand-in for the CUDA driver, so the
+  code that launches it is tested too. Threads of all blocks take turns at random. It
+  keeps, for each word, who touched it and in which barrier phase, and stops on a race, an
+  atomic of too small a scope, an address outside a buffer, an unaligned one, a register
+  not yet written, or a thread that leaves while others wait.
+- *Faults put in on purpose*, 19 of them, are all caught: among them a missing barrier,
+  threads that leave early, a wrong row stride, a row visited twice or not at all, two
+  levels at once, seeds in the wrong place, counts not cleared, a count that isn't atomic
+  or only for one block, and a write beside a buffer.
+- *Sizes.* 255, 256, 257 and more columns, a smaller last launch, the same launches twice.
+- *Both slices* match `descendants.py` on every node, through the simulator.
+- *Full size.* A stand-in with 2.6 million nodes and 9.9 million links goes through the simulator in
+  161 launches, and its counts have the hash that #4734's program gives. It has 46 levels and no
+  loops; long chains, loops and a node with 4,898 children are among the small graphs.
+- `ptxas` accepts the kernel. That shows it is well formed, not that it is right.
+
+What this can't show is a real card's timing, or a mistake in how the interpreter reads
+PTX's rules. That is what the run is for.
+
+**On the card,** after John's yes to that run:
+
+```bash
+python3 examples/ptx_category_neighbours/gpu_check_sweep.py gpu --out NEW.jsonl \
+  --full data/benchmark/enwiki_named/category_parent.tsv \
+  --sha256 ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829dd2ee20c778fe0d229fbd6a \
+  --want-sha256 c73b3696d2fbed39395d3be8f444591c183f7c7afc8f66e7093c21e24628b24e
+```
+
+The small graphs and both slices go first, and any difference ends the run there. Then the
+full graph runs once, and its counts must hash to the processor's own file from #4734. It
+leaves 1 GB of the card's free memory alone, looks for writes beside its buffers, and
+stops between launches after 5 minutes.
 
 ## 6. Open: exact, KMV or HyperLogLog as a setting?
 
@@ -162,7 +214,8 @@ saying that is best. No such setting exists today.
   (addendum §4). A sketch gives another one: 0.1 to 0.2% of the picks change (#4734).
 
 So I suggest a setting on the counting step, `count(exact)` by default and `count(hll(4096))`
-or `count(kmv(512))` only when written out, and that the table it makes records which. This
+or `count(kmv(512))` only when written out. The table then records the method, its parameters,
+the seed, and the hash and node order of the graph **[dot]**. dot agrees with both. This
 version accepts `count(exact)` only and refuses the others by name.
 
 ## 7. Not in this version
@@ -170,12 +223,3 @@ version accepts `count(exact)` only and refuses the others by name.
 Preparing the graph on the card, sketches, other merges (sums or maxima over a graph),
 closures joined with other goals, and offering the sweep in `ptx_predicate/2`'s method
 list beside `lowered(rows)`.
-
-## Questions for dot
-
-1. Is §4's argument sound: one thread block per slice, `bar.sync` as the only order, atomic
-   OR private to the block? Is there a case the race check above would miss?
-2. Is reading clause B as the seed and clause R as the push the right line between what
-   Prolog declares and what the runtime supplies?
-3. Is anything in §3 accepted that shouldn't be, or refused that John would expect?
-4. Do you agree with §6?
