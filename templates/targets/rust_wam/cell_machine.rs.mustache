@@ -1936,6 +1936,21 @@ impl CellMachine {
     // -----------------------------------------------------------------------
 
     pub fn unify(&mut self, a: Cell, b: Cell) -> bool {
+        self.unify_floats::<false>(a, b)
+    }
+
+    /// Unify the result of an aggregate with what its variable holds already.
+    /// Floats must be the same float, as in SWI-Prolog, where `unify` takes
+    /// two floats that are close for equal. On a mismatch nothing stays bound.
+    pub fn unify_result(&mut self, existing: Cell, result: Cell) -> bool {
+        let s = self.open_scope(ScopePolicy::TRIAL);
+        let ok = self.unify_floats::<true>(existing, result);
+        if ok { self.close(s) } else { self.rewind_close(s) }
+        ok
+    }
+
+    /// `unify`, and with EXACT its variant for `unify_result`.
+    fn unify_floats<const EXACT: bool>(&mut self, a: Cell, b: Cell) -> bool {
         let mut stack: Vec<(Cell, Cell)> = Vec::new();
         let mut x = a;
         let mut y = b;
@@ -1958,7 +1973,9 @@ impl CellMachine {
                 match (dx.tag(), dy.tag()) {
                     (Tag::Atom, Tag::Atom) | (Tag::Int, Tag::Int) => dx == dy,
                     (Tag::Box, Tag::Box) => match (self.box_val(dx), self.box_val(dy)) {
-                        (Boxed::Float(p), Boxed::Float(q)) => (p - q).abs() < f64::EPSILON,
+                        (Boxed::Float(p), Boxed::Float(q)) => {
+                            if EXACT { p.to_bits() == q.to_bits() } else { (p - q).abs() < f64::EPSILON }
+                        }
                         (Boxed::BigInt(p), Boxed::BigInt(q)) => p == q,
                         (Boxed::Bool(p), Boxed::Bool(q)) => p == q,
                         _ => false,
