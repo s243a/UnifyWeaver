@@ -121,6 +121,8 @@
 :- dynamic user:cx_throw_var/0.
 :- dynamic user:cx_throw_var_inner/0.
 :- dynamic user:cx_throw_ctx_fresh/0.
+:- dynamic user:cx_keep/1.
+:- dynamic user:cx_throw_ctx_keep/0.
 :- dynamic user:cx_setof_later/0.
 
 user:cx_help(ok).
@@ -408,6 +410,16 @@ user:cx_throw_ctx_fresh :-
     functor(T, f, 1),
     arg(1, T, A),
     C \== A.
+% cx_keep/1 allocates T and A before the catch. The context must still
+% differ from A after functor/3 and arg/3.
+user:cx_keep(_).
+user:cx_throw_ctx_keep :-
+    cx_keep(T),
+    cx_keep(A),
+    catch(throw(_), error(instantiation_error, C), true),
+    functor(T, f, 1),
+    arg(1, T, A),
+    C \== A.
 user:cx_setof_later :-
     catch(setof(X, user:cx_later_w(W, X), _), E, true),
     E == later_bag,
@@ -482,13 +494,15 @@ catch_preds([
     user:cx_bind_then_throw/2, user:cx_inc_later_bind/0, user:cx_exc_later_bind/0,
     user:cx_inc_backtrack/0, user:cx_exc_backtrack/0, user:cx_naf_nobind/0,
     user:cx_throw_var/0, user:cx_throw_var_inner/0, user:cx_throw_ctx_fresh/0,
+    user:cx_keep/1, user:cx_throw_ctx_keep/0,
     user:cx_setof_later/0
 ]).
 
 sel_callee_preds([
     cx_throw_atom/0, cx_throw_struct/1, cx_hda_thr/1, cx_help/1,
     cx_help_throw/0, cx_throw_via/0, cx_rec_low/1, cx_pred_throw/1,
-    cx_cmp_throw/3, cx_cmp_after/3, cx_ite/0, cx_once/0, cx_bind_then_throw/2
+    cx_cmp_throw/3, cx_cmp_after/3, cx_ite/0, cx_once/0, cx_bind_then_throw/2,
+    cx_keep/1
 ]).
 % Every catch wrapper is listed so selective-caller can lower the ones
 % the emitter accepts. Helpers stay off this list and therefore stay
@@ -513,7 +527,8 @@ sel_caller_preds([
     cx_inc_roll/0, cx_exc_roll/0, cx_inc_keep/0, cx_exc_keep/0,
     cx_inc_later_bind/0, cx_exc_later_bind/0,
     cx_inc_backtrack/0, cx_exc_backtrack/0, cx_naf_nobind/0,
-    cx_throw_var/0, cx_throw_var_inner/0, cx_throw_ctx_fresh/0, cx_setof_later/0
+    cx_throw_var/0, cx_throw_var_inner/0, cx_throw_ctx_fresh/0,
+    cx_throw_ctx_keep/0, cx_setof_later/0
 ]).
 
 emit_modes([
@@ -550,7 +565,8 @@ true_queries([
     cx_alts_ok, cx_alts_throw, cx_run,
     cx_inc_roll, cx_exc_roll, cx_inc_keep, cx_exc_keep,
     cx_inc_later_bind, cx_exc_later_bind, cx_inc_backtrack, cx_exc_backtrack,
-    cx_naf_nobind, cx_throw_var, cx_throw_var_inner, cx_throw_ctx_fresh, cx_setof_later
+    cx_naf_nobind, cx_throw_var, cx_throw_var_inner, cx_throw_ctx_fresh,
+    cx_throw_ctx_keep, cx_setof_later
 ]).
 
 false_queries([
