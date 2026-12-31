@@ -44,7 +44,7 @@ As before: two Claude readers, blind to each other, to Prolog and to every score
 
 1. **FIRST, the one main question:** average precision of `whole` over `model`, in the searches with at least one sentence judged right. All arms order the same twenty sentences with weights fixed before, and share what is right. An unsure sentence counts as not right here and is left out of THIRD. *A gain* if the interval is above 0 and the mean is at least 0.02, *no useful gain* if its upper end is below 0.02, otherwise *inconclusive*. These are the words of the earlier list tests.
 2. **SECOND, planned but not corrected:** the same for `checks` over `model`, which is what John asked for by name. The used lists say that this is likely to be too small to see. If it is inconclusive, a gain in FIRST doesn't make it one.
-3. **THIRD, planned but not corrected:** over all statements, also those of searches with nothing right, is the log loss of `whole` lower than that of `model`? It helps when the interval is above 0.
+3. **THIRD, planned but not corrected:** over all statements, also those of searches with nothing right, is the log loss of `whole` lower than that of `model`? It helps when the interval is above 0. A caution, which I saw in a rehearsal with made-up answers: log loss also rewards an arm for being less sure of itself when few statements are right. So the report also says how often a right statement is above a wrong one, where that doesn't count.
 
 With fewer than 100 searches with a right sentence, or 40 actions, everything is inconclusive.
 

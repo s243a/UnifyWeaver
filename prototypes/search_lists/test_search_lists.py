@@ -216,3 +216,8 @@ def test_a_packet_shows_the_statements_that_the_model_scored(tmp_path, monkeypat
     both = statements(pairs[0]['relation'], pairs[0]['x'])
     assert f"PAIR {pairs[0]['id']}: X = {pairs[0]['x']}" in said and f"by: {both['by']}" in said and f"to: {both['to']}" in said
     assert said.count('Sentence') == 3 and os.path.exists(tmp_path / 'judge' / 'B_01.txt') and not os.path.exists(tmp_path / 'judge' / 'A_02.txt')
+
+
+def test_right_above_wrong():
+    z, y = result.np.array([3., 2., 1., 1.]), result.np.array([True, False, True, False])
+    assert result.above(z, y) == pytest.approx((2 + .5) / 4) and result.above(2 * z + 5, y) == result.above(z, y)

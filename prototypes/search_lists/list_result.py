@@ -171,6 +171,7 @@ def text_of(every, trained, commit, names):
         first = [first_is_right(trained[a]['order'], *lists[a][k]) for k in keys]
         shown = z[a] >= trained[a]['cutoff']
         out.append(f'  {a:7} average precision {statistics.mean(order[a].values()):.3f}; a right one on top in {statistics.mean(first):.1%}; log loss {lost[a].mean():.4f}; '
+                   f'over all statements a right one is above a wrong one in {above(z[a], y):.1%}; '
                    f'at the cutoff from practice {shown[y].mean():.1%} of the right ones and {(shown & ~y).sum()} wrong ones are shown')
 
     def compare(title, b, a, use=None, group=action, says=True):
@@ -207,6 +208,13 @@ def text_of(every, trained, commit, names):
         empty[a] -= {(r['pair'], w) for i, (r, w) in enumerate(some) if z[a][i] >= trained[a]['cutoff']}
     out.append(f"  of {count} searches with nothing right, {len(empty['model'])} show nothing with the model alone and {len(empty['whole'])} with everything")
     return '\n'.join(out) + '\n'
+
+
+def above(z, y):
+    """How often a right statement has a higher score than a wrong one, over all searches together. A tie counts half. How sure the scores are doesn't matter here."""
+    from scipy.stats import rankdata
+    n = int(y.sum())
+    return (rankdata(z)[y].sum() - n * (n + 1) / 2) / (n * (len(y) - n)) if 0 < n < len(y) else float('nan')
 
 
 def first_is_right(weights, x, y, some):
