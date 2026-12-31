@@ -8,7 +8,7 @@
     ... python3 list_result.py score WORK_DIR      # run/result.txt, once
     ... python3 list_result.py again WORK_DIR      # a repeat, which must give the same text
 
-WORK_DIR has cand/, out/ and judge/. ... stands for the model files, as in ../topic_gates/topic_result.py, whose locks these are.
+WORK_DIR has cand/, out/, judge/ and earlier/. ... stands for the model files, as in ../topic_gates/topic_result.py, whose locks these are.
 """
 import collections
 import glob
@@ -24,11 +24,13 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import list_arms as arms  # noqa: E402
+import list_earlier  # noqa: E402
 
 seek, gate, read, WAYS, OTHER, closer = arms.seek, arms.gate, arms.read, arms.WAYS, arms.OTHER, arms.more.closer
 locks = seek.load('locks_of_lists', 'topic_gates/topic_result')
 locks.FOLDERS = (*locks.FOLDERS, 'topic_gates', 'direction_check', 'kind_check')
-FROZEN, VOTES, RESULT, TRAINED = (f'{HERE}/{n}' for n in ('frozen.json', 'run/votes.json', 'run/result.txt', 'run/trained.json'))
+locks.PACKAGES = (*locks.PACKAGES, 'scipy')
+FROZEN, VOTES, ATTESTED, RESULT, TRAINED = (f'{HERE}/{n}' for n in ('frozen.json', 'run/votes.json', 'run/attested.json', 'run/result.txt', 'run/trained.json'))
 LATER = ('frozen.json', 'README.md', 'votes.json', 'attested.json')
 FEWEST_SEARCHES, FEWEST_ACTIONS, USEFUL = 100, 40, .02
 
@@ -37,16 +39,14 @@ def texts(work):
     """{(pair, sentence): (cosine, text)} of the kept pairs, twenty of each and each once."""
     out = {}
     for p in read(f'{HERE}/pairs.json'):
-        top = read(f"{work}/cand/{p['id']}.json")['top']
-        out |= {(p['id'], r['id']): (r['cosine'], r['text']) for r in top}
-        if len({r['id'] for r in top}) != seek.DEPTH or len({r['text'] for r in top}) != seek.DEPTH:
-            raise SystemExit(f"{p['id']}: not {seek.DEPTH} sentences")
+        out |= {(p['id'], r['id']): (r['cosine'], r['text']) for r in seek.twenty(f'{work}/cand', p['id'])}
     return out
 
 
 def inputs(work):
     mine = sorted(f for f in glob.glob(f'{HERE}/*.*') + glob.glob(f'{HERE}/run/*.json') if os.path.basename(f) not in LATER)
-    return {'files': {os.path.relpath(f, HERE): locks.sha(f) for f in mine}, 'texts': {' '.join(k): [c, hashlib.sha256(t.encode()).hexdigest()] for k, (c, t) in texts(work).items()}, **locks.around()}
+    raw = [f"{work}/cand/{p['id']}.json" for p in read(f'{HERE}/wide.json')] + sorted(glob.glob(f'{work}/out/*.json'))          # also what the pairs that are left out were judged by
+    return {'files': {os.path.relpath(f, HERE): locks.sha(f) for f in mine}, 'raw': {os.path.relpath(f, work): locks.sha(f) for f in raw}, 'texts': {' '.join(k): [c, hashlib.sha256(t.encode()).hexdigest()] for k, (c, t) in texts(work).items()}, **locks.around()}
 
 
 def rows(text):
@@ -72,29 +72,32 @@ def rows(text):
 def whole(work):
     """The pairs are the ones that seek.py picks and keeps, with new actions, and no sentence of theirs was judged before under any id."""
     text, pairs, wide = texts(work), read(f'{HERE}/pairs.json'), read(f'{HERE}/wide.json')
-    if [(p['relation'], p['x']) for p in wide] != seek.draw(read(f'{HERE}/counts.json')):
+    if wide != seek.roster(read(f'{HERE}/counts.json')):
         raise SystemExit('wide.json is not what the draw gives')
     kept, scores, best = seek.kept(wide, f'{work}/cand', sorted(glob.glob(f'{work}/out/w?.json')))
     if kept != pairs or best != read(f'{HERE}/run/best.json') or scores != read(f'{HERE}/run/model.json'):
         raise SystemExit("the kept pairs or their scores are not what the model's runs give")
     if {p['relation'] for p in pairs} & set(seek.OLD) or {s for _, s in text} & seek.judged() or {seek.digest(t) for _, t in text.values()} & set(read(f'{HERE}/run/seen_texts.json')):
         raise SystemExit('an action was in a list before, or a sentence was judged before')
-    made = rows(text)
-    return {'pairs': len(pairs), 'of': len(wide), 'actions': len({p['relation'] for p in pairs}), 'names': len({p['x'] for p in pairs}), 'sentences': len(made), 'different sentences': len({s for _, s in text}),
-            'the pairs picked and kept again and the same': True, 'judged before': 0, 'Prolog reads the searched word in': sum(bool(r['by'] or r['to']) for r in made),
-            'a frame counts in': sum(bool(r['more']) for r in made), 'raw files': {os.path.basename(f): locks.sha(f) for f in sorted(glob.glob(f'{work}/out/*.json'))}}
+    earlier, made, sizes = list_earlier.check(f'{work}/earlier'), rows(text), lambda some: {'pairs': len(some), 'actions': len({p['relation'] for p in some}), 'names': len({p['x'] for p in some})}
+    return {'drawn': sizes(wide), 'kept': sizes(pairs), "the model's best score in a kept pair is at least": min(v for p, v in best if p in {q['id'] for q in pairs}), 'sentences': len(made),
+            'different ids': len({s for _, s in text}), 'different texts': len({seek.digest(t) for _, t in text.values()}),
+            'the pairs picked and kept again and the same': True, 'judged before, by id or by text': 0, 'earlier tests': earlier, 'Prolog reads the searched word in': sum(bool(r['by'] or r['to']) for r in made),
+            'a frame counts in': sum(bool(r['more']) for r in made)}
 
 
 def freeze(work):
-    for path in (FROZEN, VOTES, RESULT):
+    for path in (FROZEN, VOTES, ATTESTED, RESULT):
         if os.path.exists(path):
             raise SystemExit(f'{os.path.basename(path)} is there already')
-    if glob.glob(f'{work}/judge/*.ans'):
+    if [f for f in glob.glob(f'{work}/judge/*') if os.path.basename(f) not in ('HOW.md', 'codebook.md')]:
         raise SystemExit('somebody has read the test')
     receipt = whole(work)
     if read(TRAINED) != json.loads(json.dumps(arms.trained())):
         raise SystemExit('run/trained.json is not what the practice sentences give')
-    receipt |= {'training repeated and the same': True, 'commit before the freeze': locks.git('rev-parse', 'HEAD', folder=HERE)}
+    if sorted(arms.seen_somewhere(*sorted(glob.glob(f'{work}/earlier/*')))) != sorted(read(f'{HERE}/run/practice_somewhere.json')):          # the texts are those that whole() just compared with the earlier tests
+        raise SystemExit('run/practice_somewhere.json is not what the used sentences give')
+    receipt |= {'training repeated and the same': True, 'the kind anywhere, in the used sentences, repeated and the same': True, 'commit before the freeze': locks.git('rev-parse', 'HEAD', folder=HERE)}
     seek.topic.write(FROZEN, {'receipt': receipt, **inputs(work)})
     print(json.dumps(receipt, indent=1))
 
@@ -111,6 +114,32 @@ def check(work):
 def sealed():
     if not locks.git('ls-files', '--', FROZEN, folder=HERE) or locks.git('status', '--porcelain', '--', FROZEN, folder=HERE):
         raise SystemExit('commit frozen.json first')
+
+
+def attested():
+    """The hash of what the readers said about how they wrote their answers. Stops unless it was committed with the votes and every reader said it."""
+    import list_readers
+    if locks.committed(ATTESTED, FROZEN) != locks.committed(VOTES, FROZEN):
+        raise SystemExit('the votes and what the readers said were not committed together')
+    said = read(ATTESTED)
+    if not {k[0] for k in said} >= {'A', 'B'} or any(v != list_readers.SAID for v in said.values()):
+        raise SystemExit('a reader has not said that every line was written by hand')
+    return locks.sha(ATTESTED)[:16]
+
+
+def both_ways(gains, *groups):
+    """An interval for the mean that allows for searches that share an action and searches that share a name (Cameron, Gelbach and Miller 2011)."""
+    keys, mean = sorted(gains), statistics.mean(gains.values())
+
+    def spread(of):
+        total = collections.defaultdict(float)
+        for k in keys:
+            total[of(k)] += gains[k] - mean
+        return sum(v * v for v in total.values()) * len(total) / max(1, len(total) - 1)
+    a, b = groups
+    wide = max(spread(lambda k: a[k[0]]) + spread(lambda k: b[k[0]]) - spread(lambda k: (a[k[0]], b[k[0]])), spread(lambda k: a[k[0]]), spread(lambda k: b[k[0]]))          # never narrower than either alone
+    off = 1.96 * math.sqrt(wide) / len(keys)
+    return mean, mean - off, mean + off
 
 
 def verdict(mean, low, high, few):
@@ -158,6 +187,7 @@ def text_of(every, trained, commit, names):
     mean, low, high = arms.by_action(lost['model'] - lost['checks'], some)
     out.append(f'  log loss of the two checks lower than the model\'s by {mean:+.4f} ({low:+.4f} to {high:+.4f})')
     compare('  FIRST, drawn by name', 'whole', 'model', group=name, says=False)
+    out.append('  FIRST, allowing for both a shared action and a shared name: average precision {:+.4f} ({:+.4f} to {:+.4f})'.format(*both_ways({k: order['whole'][k] - order['model'][k] for k in keys}, action, name)))
     for kind in ('countries', 'companies', 'organizations'):
         compare(f'  FIRST among {kind}', 'whole', 'model', lambda k, kind=kind: seek.actions().get(action[k[0]], (0, 0))[1] == kind, says=False)
     per = collections.defaultdict(float)
@@ -186,9 +216,10 @@ def score(work, again=False):
     if os.path.exists(RESULT) != again:
         raise SystemExit('scored before' if not again else 'not scored yet')
     commit, label, made = locks.committed(VOTES, FROZEN), list_readers.labels(), rows(texts(work))
+    hand = attested()
     if set(label) != {(r['pair'], r['sentence']) for r in made}:
         raise SystemExit('the votes are not about these sentences')
-    said = text_of([{**r, 'label': label[r['pair'], r['sentence']]} for r in made], read(TRAINED), commit, {p['id']: p['x'] for p in read(f'{HERE}/pairs.json')})
+    said = f'Every reader said that every answer was written by hand: sha256 {hand}.\n' + text_of([{**r, 'label': label[r['pair'], r['sentence']]} for r in made], read(TRAINED), commit, {p['id']: p['x'] for p in read(f'{HERE}/pairs.json')})
     if again:
         with open(RESULT) as f:
             if f.read() != said:

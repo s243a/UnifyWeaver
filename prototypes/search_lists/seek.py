@@ -16,6 +16,7 @@ The steps are those of ../more_frames/seek.py, with the actions that ../topic_ga
 import collections
 import importlib.util
 import json
+import math
 import os
 import random
 import re
@@ -94,9 +95,13 @@ def draw(rows):
     return sorted(out)
 
 
+def roster(counts):
+    known = topic.anchors()
+    return [{'id': f's{i:03}', 'relation': k, 'x': n, 'anchor': known.get(n) or re.escape(n.lower())} for i, (k, n) in enumerate(draw(counts))]
+
+
 def pick(counts, target):
-    out, known = draw(read(counts)), topic.anchors()
-    rows = [{'id': f's{i:03}', 'relation': k, 'x': n, 'anchor': known.get(n) or re.escape(n.lower())} for i, (k, n) in enumerate(out)]
+    rows = roster(read(counts))
     lines(target, rows)
     print(len(rows), 'pairs,', len({r['relation'] for r in rows}), 'actions,', len({r['x'] for r in rows}), 'names')
 
@@ -117,18 +122,30 @@ def model(pairs, cand, target, k, n):
         json.dump([[*j[:3], s] for j, s in zip(jobs, said, strict=True)], f)
 
 
+def twenty(cand, pair):
+    """The sentences of one pair. Stops unless they are twenty, each with its own id and text, a finite cosine and the order that it gives."""
+    top = read(f'{cand}/{pair}.json')['top']
+    if not len(top) == len({r['id'] for r in top}) == len({digest(r['text']) for r in top}) == DEPTH:
+        raise SystemExit(f'{pair}: not {DEPTH} different sentences')
+    if not all(type(r['cosine']) is float and math.isfinite(r['cosine']) for r in top) or [r['id'] for r in top] != [r['id'] for r in sorted(top, key=lambda r: (-r['cosine'], r['id']))]:
+        raise SystemExit(f'{pair}: a cosine is missing or the order is another')
+    return top
+
+
 def kept(every, cand, parts):
     """(the kept pairs, their scores, the best score of every pair). Kept are the pairs in which the language model likes some sentence best.
     It never saw a label, and Prolog has no say. So the lists where only Prolog would find something are left out."""
-    said, best = {}, {}
+    said, best, ids = {}, {}, [p['id'] for p in every]
+    if len(set(ids)) != len(ids):
+        raise SystemExit('a pair stands there twice')
     for part in parts:
         for p, s, w, v in read(part):
             if w in said.setdefault(f'{p} {s}', {}):
                 raise SystemExit('a sentence was scored twice')
             said[f'{p} {s}'][w] = v
             best[p] = max(best.get(p, v), v)
-    if set(said) != {f"{p['id']} {r['id']}" for p in every for r in read(f"{cand}/{p['id']}.json")['top']} or any(len(v) != 2 for v in said.values()):
-        raise SystemExit('not every sentence has its two scores')
+    if set(said) != {f"{p} {r['id']}" for p in ids for r in twenty(cand, p)} or any(set(v) != {'by', 'to'} or not all(type(x) is float and math.isfinite(x) for x in v.values()) for v in said.values()):
+        raise SystemExit('not every sentence, also of the pairs that are left out, has its two finite scores')
     mine = set(sorted(best, key=lambda p: (-best[p], p))[:KEPT])
     return [p for p in every if p['id'] in mine], {k: v for k, v in said.items() if k.split(' ')[0] in mine}, [[p, best[p]] for p in sorted(best)]
 

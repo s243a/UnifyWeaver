@@ -71,7 +71,7 @@ def practice():
     return [{**r, 'somewhere': f'1 {k}' in there} for r, k in zip(rows, keys, strict=True)]
 
 
-def somewhere(*folders):
+def seen_somewhere(*folders):
     """Is any phrase but X of the right kind? As in ../other_party/look.py, which wrote this down only for the later tests. '1 pair sentence' is a yes."""
     import re
 
@@ -89,6 +89,11 @@ def somewhere(*folders):
         mine = {t.i for m in re.finditer(rf'\b(?:{x})', doc.text, re.I) for t in doc.char_span(m.start(), m.end(), alignment_mode='expand')}
         yes = any(kinds.fits(t, kind, x)[1] == 'right' for t in doc if t.pos_ in ('NOUN', 'PROPN', 'ADJ', 'NUM', 'SYM') and t.i not in mine and (t.pos_ != 'PROPN' or t.dep_ != 'compound'))
         out.append(f'{int(yes)} {p} {s}')
+    return out
+
+
+def somewhere(*folders):
+    out = seen_somewhere(*folders)
     seek.lines(f'{HERE}/run/practice_somewhere.json', out)
     print(len(out), 'sentences,', sum(k[0] == '1' for k in out), 'with the right kind somewhere')
 

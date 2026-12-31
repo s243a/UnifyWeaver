@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (s243a)
 import collections
+import hashlib
 import json
 import os
 import random
@@ -54,17 +55,18 @@ def test_no_action_was_in_a_list_before():
 
 def test_the_draw_is_the_same_each_time_and_keeps_its_limits():
     wide, counts = seek.read(f'{HERE}/wide.json'), {(k, n): (a, b, m) for k, n, a, b, m in seek.read(f'{HERE}/counts.json')}
-    assert [(p['relation'], p['x']) for p in wide] == seek.draw(seek.read(f'{HERE}/counts.json'))
+    assert wide == seek.roster(seek.read(f'{HERE}/counts.json'))
     assert max(collections.Counter(p['x'] for p in wide).values()) <= seek.OFTEN
     assert all(min(counts[p['relation'], p['x']][:2]) >= seek.LEAST and counts[p['relation'], p['x']][2] <= seek.BIGGEST for p in wide)
 
 
 def test_kept_are_the_pairs_that_the_model_likes_best(tmp_path, monkeypatch):
     monkeypatch.setattr(seek, 'KEPT', 2)
+    monkeypatch.setattr(seek, 'DEPTH', 1)
     every = [{'id': f's{i}'} for i in range(4)]
     for p in every:
         with open(f"{tmp_path}/{p['id']}.json", 'w') as f:
-            json.dump({'top': [{'id': 'x'}]}, f)
+            json.dump({'top': [{'id': 'x', 'text': 'One.', 'cosine': .5}]}, f)
     part = f'{tmp_path}/part'
     with open(part, 'w') as f:
         json.dump([[p['id'], 'x', w, v + (w == 'to')] for p, v in zip(every, (3., 1., 4., 2.)) for w in arms.WAYS], f)
@@ -132,3 +134,48 @@ def test_the_trained_numbers_fit_the_arms():
     assert set(done) == set(arms.ARMS)
     for a in arms.ARMS:
         assert len(done[a]['order']) == len(arms.signs(r, 'by', a)) == len(done[a]['foresee']) - 1
+
+
+def test_a_pair_left_out_needs_its_scores_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(seek, 'KEPT', 1)
+    monkeypatch.setattr(seek, 'DEPTH', 2)
+    every = [{'id': 's0'}, {'id': 's1'}]
+
+    def put(name, what):
+        with open(f'{tmp_path}/{name}', 'w') as f:
+            json.dump(what, f)
+    good = {'top': [{'id': 'x', 'text': 'One.', 'cosine': .9}, {'id': 'y', 'text': 'Two.', 'cosine': .8}]}
+    for p in every:
+        put(f"{p['id']}.json", good)
+    scores = [[p, s, w, v] for p, v in (('s0', 2.), ('s1', 1.)) for s in 'xy' for w in arms.WAYS]
+    put('part', scores)
+    assert [p['id'] for p in seek.kept(every, tmp_path, [f'{tmp_path}/part'])[0]] == ['s0']
+    for wrong in (scores[:-1], scores[:-1] + [['s1', 'y', 'to', float('nan')]], scores[:-1] + [['s1', 'y', 'at', 1.]]):
+        put('part', wrong)
+        with pytest.raises(SystemExit, match='left out'):
+            seek.kept(every, tmp_path, [f'{tmp_path}/part'])
+    put('part', scores)
+    with pytest.raises(SystemExit, match='twice'):
+        seek.kept(every + every[:1], tmp_path, [f'{tmp_path}/part'])
+    for top in (good['top'][:1], [good['top'][0], {**good['top'][1], 'text': ' One. '}], [{**r, 'cosine': None} for r in good['top']], good['top'][::-1]):
+        put('s1.json', {'top': top})
+        with pytest.raises(SystemExit, match='s1'):
+            seek.kept(every, tmp_path, [f'{tmp_path}/part'])
+
+
+def test_the_earlier_tests_are_read_in_all_their_shapes():
+    import list_earlier
+    sizes = {w: len(list_earlier.written(*w)) for w in list_earlier.EARLIER.values() if w}
+    assert len(sizes) == 12 and sizes['other_wordings', 'shortlist'] == 3000 and sizes['noun_rules', 'texts'] == 774 and sizes['kind_check', 'texts'] == 2132
+    good = {('p', 's'): hashlib.sha256(b'A sentence.').hexdigest()[:16]}
+    assert not list_earlier.same({('p', 's'): 'A sentence.'}, good) and list_earlier.same({('p', 's'): 'Another.'}, good) and list_earlier.same({}, good) and list_earlier.same({('p', 's'): 'A sentence.'}, {('p', 's'): ''})
+
+
+def test_an_interval_for_two_kinds_of_sharing():
+    rng = random.Random(1)
+    gains = {(f'p{i}', 'by'): rng.gauss(.1, 1) for i in range(400)}
+    alone = {k[0]: k[0] for k in gains}
+    mean, low, high = result.both_ways(gains, alone, alone)
+    assert high - low == pytest.approx(2 * 1.96 / 20, rel=.1) and low < mean < high
+    some = {(f'p{i}', 'by'): rng.gauss(0, .1) + i % 7 for i in range(400)}
+    assert result.both_ways(some, alone, {p: int(p[1:]) % 7 for p in alone})[2] > result.both_ways(some, alone, alone)[2]

@@ -30,7 +30,7 @@ Nothing in the older folders is changed. The rules, the frames and the scoring o
 - **Actions:** the ones that ../topic_gates and ../kind_check wrote, without those that a list used before under any kind of party: 331. No weight, rule or frame was made with them, though sentences of them were judged for other questions. Those sentences are out, by id and by text.
 - **Pairs:** 636, drawn by `seek.py` with a fixed seed from counts of names near the action words: 160 actions and 200 names. A name has at most 10,000 sentences, which leaves out the largest ones, such as the United States, India, China, Germany and the European Union, and stands in at most 5 pairs. The older draw allowed 35,000 and 2. This is only to save computing.
 - **Sentences:** the 20 closest to either statement, by the same encoders as before.
-- **Kept: 330 pairs,** the ones in which the language model likes some sentence best. On the used lists the same share of the pairs gives 0.91 searches with a right sentence for each pair, against 0.64 over all. The model never saw a label, and Prolog has no say in this. So lists where only Prolog would find something are missing, which can only favour the model, and **the result is about searches where the model finds something it likes**.
+- **Kept: 330 pairs,** a fixed number, the ones in which the language model likes some sentence best. On the used lists the same share of the pairs gives 0.91 searches with a right sentence for each pair, against 0.64 over all. The model never saw a label, and Prolog has no say in this. Lists where only Prolog would find something are missing. That doesn't make it a test in the model's favour: a high score can also be the model's mistake, which another sign can then repair. On the used lists the gain of `whole` is the same in the pairs that this rule keeps (+0.032) and in the others (+0.031 and +0.035, but with an interval of about ±0.04). That is a description and doesn't prove that the choice is neutral. So **the result is about pairs that look promising to the model**. It says nothing about the 306 others, or about searching Wikipedia at large. The report gives the score of the last kept pair, and the actions and names before and after.
 
 ## Judging
 
@@ -40,19 +40,19 @@ As before: two Claude readers, blind to each other, to Prolog and to every score
 
 95% intervals from drawing whole actions again 10,000 times.
 
-1. **FIRST, the one main question:** average precision of `whole` over `model`, in the searches with a right sentence. *A gain* if the interval is above 0 and the mean is at least 0.02, *no useful gain* if its upper end is below 0.02, otherwise *inconclusive*. These are the words of the earlier list tests.
-2. **SECOND, planned but not corrected:** the same for `checks` over `model`, which is what John asked for by name. The used lists say that this is likely to be too small to see.
+1. **FIRST, the one main question:** average precision of `whole` over `model`, in the searches with at least one sentence judged right. All arms order the same twenty sentences with weights fixed before, and share what is right. An unsure sentence counts as not right here and is left out of THIRD. *A gain* if the interval is above 0 and the mean is at least 0.02, *no useful gain* if its upper end is below 0.02, otherwise *inconclusive*. These are the words of the earlier list tests.
+2. **SECOND, planned but not corrected:** the same for `checks` over `model`, which is what John asked for by name. The used lists say that this is likely to be too small to see. If it is inconclusive, a gain in FIRST doesn't make it one.
 3. **THIRD, planned but not corrected:** over all statements, also those of searches with nothing right, is the log loss of `whole` lower than that of `model`? It helps when the interval is above 0.
 
 With fewer than 100 searches with a right sentence, or 40 actions, everything is inconclusive.
 
-**What it can show.** On the used lists the interval is about ±0.40 divided by the square root of the number of searches. With about 300 searches that have a right sentence it is ±0.023. A gain as large as on the used lists would then show in about three of four such tests, and one of 0.012 mostly wouldn't.
+**What it can show.** These are guesses from the used lists, not evidence. There the interval is about ±0.40 divided by the square root of the number of searches. With about 300 searches that have a right sentence it is ±0.023. A gain as large as on the used lists would then show in about three of four such tests, and one of 0.012 mostly wouldn't.
 
-For description only: `whole` over `checks`, the log loss of `checks`, FIRST drawn by name, by kind of party and without the action that gains most, how many searches get better or worse, how often a right sentence is on top, and what a cutoff would show, also in searches with nothing right.
+For description only: `whole` over `checks`, which is what related words add and not what the grammar alone is worth, the log loss of `checks`, FIRST drawn by name, with an interval that allows for both a shared action and a shared name, by kind of party and without the action that gains most, how many searches get better or worse, how often a right sentence is on top, and what a cutoff would show, also in searches with nothing right.
 
 ## Locks
 
-`list_result.py freeze` draws and keeps the pairs again from the counts and the model's raw scores and must get the same, trains again and must get the same, and checks that every sentence has one reading, its frames and two finite scores, and that nothing was judged before. Then it pins the code, the readings, the scores, the weights, each text, the other folders, the packages and the models. It is committed before a reader starts. It is scored once, and a repeat must give the same text.
+`list_result.py freeze` draws and keeps the pairs again from the counts and the model's raw scores and must get the same, trains again and must get the same, and checks that every sentence, also of the pairs that are left out, has two finite scores and a cosine, and that every kept one has one reading and its frames. `list_earlier.py` compares the sentences of the earlier tests with the hashes that those tests froze, where they did, and no new sentence may share an id or a text with them. Then it pins the code, the readings, the scores, the weights, each text, the candidates and raw scores of all 636 pairs, the other folders, the packages and the models. It is committed before a reader starts. The votes are committed together with what the readers said about how they wrote them. It is scored once, and a repeat must give the same text.
 
 ## What it can't show
 
