@@ -1,6 +1,7 @@
 # Counting descendants on the full category graph
 
-**Status:** the program and its tests. It has not run on the full graph yet.
+**Status:** run once on the full graph, on 31 December 2026, on a processor only. The run
+was complete, with no wrong count. See [Results](#results). There is no GPU version.
 
 [DESCENDANTS.md](DESCENDANTS.md) counts what lies below each category with one
 bitset per category. That works for a slice of 14,000 categories. The full
@@ -50,6 +51,55 @@ the bits runs once, only to choose one. The chosen width of each method then run
 five times with all threads, and the faster method five times with 1 and 4 as well.
 The medians of those are the times to quote. Each sketch
 runs five times from the links on as well, beside its merge alone.
+
+## Results
+
+One run at 5ba6501f6 on John's PC (i7-10700KF, 8 threads, WSL2), 430 seconds, 3.6 GB at
+most. All 1,215 walks agreed, and `dense` and `mixed` agreed on every component. The log is
+[`results/full_graph_counts.jsonl`](results/full_graph_counts.jsonl).
+
+**The graph:** 2,624,238 categories and 9,914,840 links. 1,442,937 components, 55%, have
+nothing below them. There are 280 levels, but the first ten hold 97% of the components and
+200 levels hold fewer than 100 each. The largest span is 2,622,680, nearly everything.
+
+**Exact counts,** links in memory to every span, medians of five:
+
+| method, 8,192 bits | threads | seconds | loops | rows | sweep |
+|---|---:|---:|---:|---:|---:|
+| `mixed` | 8 | **4.80** | 0.82 | 2.27 | 1.73 |
+| `mixed` | 4 | 5.02 | 0.80 | 2.48 | 1.72 |
+| `mixed` | 1 | 7.37 | 0.80 | 3.76 | 2.79 |
+| `dense` | 8 | 6.32 | 0.78 | 0.35 | 5.21 |
+
+Reading and numbering the names takes another 3.2 seconds. Skipping empty rows matters:
+`dense` without it took 127 seconds, in one run.
+
+**Sketches,** 8 threads, five hash seeds. Wrong picks are of 1,459,379 categories with
+several eligible parents, ties left out:
+
+| | seconds | error on large spans | larger parent picked | .. by over 5% |
+|---|---:|---:|---:|---:|
+| `kmv` | **2.25** | 3.7% to 4.5% | 2,405 to 3,014 | 70 to 92 |
+| `lists_then_hll` | 3.87 | 1.3% to 1.7% | 1,452 to 1,932 | 0 to 1 |
+| `hll` | 7.28 | 1.3% to 1.7% | 2,524 to 3,002 | 205 to 255 |
+
+**The picks:** the smallest span picks another parent than the fewest children for 318,686
+categories, 14.8% of those with an eligible parent. On the two slices it was 10.4% and 12.0%.
+
+### What this says
+
+- Exact counts are fast enough to be the default on this graph.
+- By the plan's bar, a sketch has to halve the exact time. KMV does, narrowly (2.1 times),
+  with about 0.2% of the picks wrong. HyperLogLog doesn't, with or without lists.
+- The plan's bar for a GPU is 3 times faster than the best processor time, so 1.60 seconds.
+  `dense` spends 1.13 of them on loops and rows before the sweep. That leaves about 0.47
+  seconds for a sweep that takes 5.21 here, 11 times faster, with one launch per level and
+  block: 78,516 of them, or 39,643 at 16,384 bits.
+- *Worked out, not measured:* at the card's peak of 336 GB/s the reads and writes alone take
+  0.15 to 0.23 seconds, which leaves 4 to 6 microseconds for each launch. So the planned
+  version would only just reach the bar if everything went at peak speed. Putting many
+  small levels in one launch, or preparing the rows on the card, would have to come first.
+  A GPU can still make sense where the counts are needed on the card or rebuilt often.
 
 ## Running it
 
