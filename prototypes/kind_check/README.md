@@ -4,7 +4,7 @@ A language model says that a sentence supports a statement such as "X kidnapped 
 
 ## The answer
 
-**Yes, in this sample: new sentences that Prolog reads.** Tested once, on 2,132 sentences of 182 new actions. Each gives two statements, one for each way round, so 4,264. The readers were unsure of 34, which are left out. Of the 4,230 scored, 189 are right, 187 are the wrong way round, and 3,854 are wrong both ways round ("the others").
+**Yes, in this sample: new sentences that Prolog reads.** Tested once, on 2,132 sentences of 182 new actions. Each gives two statements, one for each way round, so 4,264. The readers were unsure of 34, which are left out. Of the 4,230 scored, 189 are right, 187 are the wrong way round, and 3,854 are other wrong statements ("the others"). Nearly all of those sentences support neither way round. For 18 the readers were unsure of the reverse.
 
 | | Right accepted | Reversed accepted | Others accepted | Log loss |
 |---|---|---|---|---|
@@ -17,14 +17,14 @@ A language model says that a sentence supports a statement such as "X kidnapped 
 The cutoffs were fixed in practice, before the test.
 
 1. **FIRST, the one main question: it helps.** How well the party fits, over direction, lowers the log loss by 0.0051 (0.0012 to 0.0089).
-2. **SECOND, planned, not corrected: inconclusive.** Over direction and the cheap rival, it lowers the log loss by 0.0020 (-0.0013 to 0.0051). The rival only asks whether anything of the right kind stands in the sentence, and uses no grammar.
+2. **SECOND, planned, not corrected: inconclusive.** Over direction and the cheap rival, it lowers the log loss by 0.0020 (-0.0013 to 0.0051). The rival also has Prolog's direction. Its extra sign only asks whether anything of the right kind stands in the sentence, and needs no grammar for that.
 3. **THIRD, planned, not corrected: it helps.** Prolog's direction, over the model that compares both ways, lowers the log loss by 0.0052 (0.0024 to 0.0079). [The last test](../direction_check/README.md) found this on known actions. Here the actions are new, and the numbers were trained again.
 
 ## What it means
 
-- **The gain is from the kind. That the grammar picks the party isn't shown to matter.** The cheap rival gains as much over direction, 0.0058 (0.0030 to 0.0086), for description only. It is coarser than `kind`, so this doesn't settle what the grammar is worth here.
+- **Evidence about the kind helps, also the coarse sign for anywhere in the sentence.** That it helps more to let the grammar pick the party isn't established. Over direction the coarse sign gains 0.0058 (0.0030 to 0.0086), for description only. That is a similar number, not a proof that the two are equal, and `kind` also marks a self-match or an unresolved party.
 - **Direction holds on new actions, but this test can't say that it takes a grammar.** It had no arm with plain word order. The last one did, and there the grammar's own gain over it was inconclusive.
-- **The two fix different mistakes.** Direction takes away reversed statements, 12.8% to 3.7%. The kind takes away others, 21.7% to 18.8%, and leaves the reversed ones and the right ones as they were.
+- **The two fix different mistakes.** Direction takes away reversed statements, 12.8% to 3.7%. The kind takes away others, 21.7% to 18.8%, and leaves the rates for the reversed and the right ones unchanged, though not always the same statements.
 - **A yes is still mostly wrong here.** 18.8% of the 3,854 others is about 725 statements, against 160 right ones accepted. The check helps the model and doesn't make its yes safe.
 
 For description only: 38.6% of statements are right where the party read is surely of the right kind, 22.4% where it is likely, 7.8% where Prolog leaves it open, 7.3% where it is doubtful and 4.4% where it is wrong. FIRST is +0.0053 (0.0013 to 0.0092) without the three actions that share a word with an earlier one, +0.0047 without the action that gains most, and +0.0036 with each sentence weighed by how many it was drawn from. It is clear among countries, and too close to call among companies and organizations.
