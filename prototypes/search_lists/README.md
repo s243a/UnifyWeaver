@@ -16,24 +16,25 @@ Does sentence structure put a search list in a better order? A language model sc
 2. **SECOND, planned, not corrected: inconclusive.** The two checks alone over the model are +0.0087 (-0.0048 to +0.0246). That is the size that the used lists gave (+0.009), and too small for this test to settle.
 3. **THIRD, planned, not corrected: it helps.** Over all 13,131 statements, also those of searches with nothing right, `whole` lowers the log loss by 0.0042 (0.0017 to 0.0068). Log loss also rewards being less sure. A measure that doesn't, how often a right statement is above a wrong one, goes from 91.5% to 92.3%. No interval was planned for that.
 
-At the cutoffs from practice, `model` shows 2,146 wrong statements with 83.0% of the right ones, and `whole` 1,743 with 81.7%.
+At the cutoffs from practice, `model` shows 2,146 wrong statements with 263 of the 317 right ones (83.0%), and `whole` 1,743 with 259 (81.7%).
 
 ## What it means
 
 - **The gain with related words on the used lists didn't carry over.** It was +0.032 there, on lists that some of the frames and rules were written from. The plan warned of that. After two tests with a gain or a hint of one ([../related_words](../related_words), [../fuller_frames](../fuller_frames)), this is the second in which it isn't seen, after [../more_frames](../more_frames).
-- **Prolog helps more in saying what not to show than in ordering what is shown.** This fits the earlier tests, [../direction_check](../direction_check) and [../kind_check](../kind_check), where it was asked about one statement at a time.
-- **In a list most right sentences say it in words that Prolog doesn't read.** It read the searched word itself in 173 of 6,600 sentences.
+- **The signs look more promising here for filtering than for ordering.** All together they lower the planned, secondary log loss and let fewer wrong statements through at the practice cutoffs, at the price of 4 right ones. That isn't a general advantage: at a stricter cutoff, with 60% of the right ones shown, they let more wrong ones through. The earlier tests, [../direction_check](../direction_check) and [../kind_check](../kind_check), asked about one statement at a time and also found a gain.
+- **Prolog reads the searched word itself in few of the right statements:** in 40 of the 317, in the direction that they state. Over all candidate sentences, right or not, it reads it in 173 of 6,600.
 
 ## Where it went wrong
 
 Counted after the score by `after/look.py`, so this describes and proves nothing.
 
 - 47 searches got a better order, 38 a worse one, and 79 stayed the same.
-- **In 26 of the 38 worse ones, a wrong sentence with a related word passed a right one in which Prolog read nothing.** For example, a sentence about a company that *sold* a business passed the right one about a company that *terminated* orders. The bonus for a loosely related word acts as if silence were evidence against the other sentence. An error is different from not parsing, and here not parsing costs a place.
-- **Only the closest words are worth much on new actions.** A statement with a related word at 4 or more is right in 47% of cases, at 3 to 4 in 13%, and below 3 in 3%. On all used lists the step from 3 to 4 was right in 20%.
+- **In 26 of the 38 worse ones, a wrong sentence with some closeness of a related word overtook a right one with none.** In one of the 26 Prolog did read the searched word in the right one, which has no closeness by design. For example, a sentence about a company that *sold* a business passed the right one about a company that *terminated* orders. The same happened the other way round, to the good, in 30 of the 47 better ones.
+- **A guess at the reason, not shown:** a bonus for a loosely related word acts as if silence were evidence against the other sentence. An error is different from not parsing, and here not parsing may cost a place. All weights differ between the two arms, so the count doesn't single out this cause.
+- **The closer the related word, the more often the statement is right:** 40 of 85 at 4 or more (47%), 35 of 277 at 3 to 4 (13%), and 71 of 2,156 below 3 (3%). So the lower steps still hold many of the right ones. On all used lists the step from 3 to 4 was right in 20%.
 - When each arm shows 80% of the right statements, `whole` shows 1,625 wrong ones and `model` 1,797. At 60% `whole` shows more, 613 against 557.
 
-A fix would be a threshold: let a related word count only when it is close enough. That would need new sentences to test, because these labels are now used up.
+One thing to try is a threshold, so that a related word counts only when it is close enough. These counts don't show that it would work. That needs new sentences, because these labels are now used up.
 
 ## Its limits
 
