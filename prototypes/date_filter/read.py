@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (s243a)
-"""spaCy links the words; times.pl does the rest. answers([(doc, verb, from_day, to_day), ...]) -> [(answer, rule), ...]"""
+"""spaCy links the words; times.pl does the rest. 
+
+answers([(doc, verb, from_day, to_day), ...]) gives for each: Prolog's answer, the rule, the answer from the rules that only link a date
+to the verb, and {first word of a date: its answer} for every date of the sentence, whoever it belongs to."""
 import os
 import subprocess
 import tempfile
@@ -40,4 +43,4 @@ def answers(asked):
     rows = [x.split('\t') for x in p.stdout.splitlines()]
     if [int(r[0]) for r in rows] != list(range(len(asked))):
         raise RuntimeError('an answer is missing')
-    return [(r[1], r[2]) for r in rows]
+    return [(r[1], r[2], r[3], {int(k): v for k, v in (m.split('=') for m in r[4].strip('[]').split(',') if m)}) for r in rows]

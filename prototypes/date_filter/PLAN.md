@@ -1,75 +1,92 @@
 # Plan: does reasoning about dates make a better filter?
 
-**Status:** a plan. Only sentences that earlier work had used have been read. No new sentence has been drawn, read, scored or judged.
+**Status:** a plan. Only sentences that earlier work had used have been read. No new sentence has been drawn, read, scored or judged. The numbers in the first version of this plan came from a rival that was too weak; dot's review found that, and this version replaces them.
 
 ## Why
 
-[`G2_SEARCH_TESTS_SUMMARY.md`](../../docs/proposals/G2_SEARCH_TESTS_SUMMARY.md) found no general gain from Prolog as a filter. John suggests filtering on what Prolog understands. A list of fast cars needs a large database, and a rule about speed only moves the storage to the speeds. A date in the sentence needs no storage at all: Prolog compares two periods. When the sentence has the fact it is used, and a stored fact would only be needed when it has none, or to check the sentence. This test is about the sentence's own dates only.
+[`G2_SEARCH_TESTS_SUMMARY.md`](../../docs/proposals/G2_SEARCH_TESTS_SUMMARY.md) found no general gain from Prolog as a filter. John suggests filtering on what Prolog understands. A list of fast cars needs a large database, and a rule about speed only moves the storage to the speeds. A date in the sentence needs no storage: Prolog compares two periods. The sentence's own fact is used when it has one. A stored fact would only be needed when it has none, or to check the sentence, and neither is part of this test.
 
-**The risk to test for:** comparing years is easy without a grammar. So the main question is not whether dates help, but whether Prolog's reading of *which date belongs to which event* adds anything to plain arithmetic on the years.
+**The question:** comparing years needs no grammar. So the test asks whether Prolog's reading of *which date belongs to which event* adds anything to plain date arithmetic.
 
 ## What is judged
 
-One statement a sentence, one sentence an article (`statements.py`): a clause of the sentence without its time, and a period near one of the sentence's years.
+One statement a sentence, one sentence an article (`statements.py`): a clause of the sentence without its time, and a period near one of the sentence's years. The verb is drawn at random among clauses with a subject and a past form, whether or not a date belongs to it. Neither draw looks at what `times.pl` can read. Made-up examples of what comes up:
 
-> Lee studied law in Rome and was mayor from 1969 to 1974. → *Lee was mayor before 1966.*
+| Sentence | Statement | Answer |
+|---|---|---|
+| Lee studied law in Rome and was mayor from 1969 to 1974. | Lee was mayor before 1966. | no |
+| Lee studied law in Rome and was mayor from 1969 to 1974. | Lee studied law in Rome in the 1970s. | unknown |
+| Lee moved in 1960 and wrote *Winter 1984* in 1971. | Lee wrote Winter after 1980. | no: a year in a title dates nothing |
+| The mill was built around 1950. | The mill was built in 1952. | unknown |
+| Lee didn't return in 1950. | Lee didn't return before 1945. | no |
 
-The verb is drawn at random among clauses with a subject and a past form, **whether or not a date belongs to it**, and the period from any year in the sentence. Neither looks at what `times.pl` can read. The clause does come from spaCy, which `times.pl` also uses, so a sentence that spaCy misreads can give a poor statement. Readers can answer *broken*, and those are counted and left out.
+The clause comes from spaCy, which `times.pl` also uses, so a sentence that spaCy misreads can give a poor statement. Readers can answer *broken*. Those are counted for each group and left out.
 
-Readers follow [CODEBOOK.md](CODEBOOK.md): yes, no, unknown or broken, from the sentence alone. *Right* means yes. No and unknown are both "not supported".
+Readers follow [CODEBOOK.md](CODEBOOK.md). *Right* means yes. *No* and *unknown* are both "not supported" for a filter, and they are also reported apart.
 
 ## The arms
 
-Each is a logistic fit with a ridge of 1 (`arms.py`), trained on the 336 practice statements and then frozen.
+Each is a logistic fit with a ridge of 1 (`arms.py`), trained on practice and frozen in `run/trained.json`. Every arm is told whether the sentence's years disagree.
 
 | Arm | Sees |
 |---|---|
 | `model` | RoBERTa large (MNLI), untrained here, on the statement, on "It was not *when* that *clause*", and on the clause alone |
-| `cheap` | and: do all years of the sentence fit the period, none, or some; does the year nearest to the verb fit |
-| `both` | and Prolog's answer: yes, no or unknown, with one weight for the rules that link a date to the verb directly and one for the rest |
-| `prolog` | the model and Prolog, without the cheap signs. For description |
+| `cheap` | the model, and **the same periods that Prolog gets** (dates, spans, decades, "since", "until", "around"): do they all fit, does the nearest one to the verb fit, does the nearest one inside the same clause fit |
+| `both` | `cheap`, and Prolog's answer |
+| `tree` | `cheap`, and the nearest period along spaCy's links |
+| `logic` | `tree`, and Prolog's answer |
+| `direct` | `cheap`, and Prolog with only the rules that link a date to the verb. For description |
+| `years` | the model and bare years as numbers. For description |
 
-No answer from Prolog is *unknown* and counts neither for nor against by itself. It has its own weight.
+"Nearest" is by words. If two are equally near and differ, the sign is 0. *Unknown* from Prolog is neither yes nor no.
 
-**Prolog's rules** (`times.pl`), in order: a date phrase on the verb; *as of*; "ten years later", counted from the verb before; a phrase on a noun of the verb; a year in the name of an event; a date in front of joined verbs; the life dates after a name; and last, if every date of the sentence gives the same answer, that answer.
+**Prolog's rules** (`times.pl`), in order: a date phrase on the verb; *as of*; "ten years later", counted from the verb before; a phrase on a noun of the verb; a year in the name of an event; a date in front of joined verbs; and the life dates after a name. What somebody *was* belongs to grown years. After "since 1984" and before "until 1968" the answer is unknown, and "around 1950" is never exact.
 
 ## The sentences
 
-- From articles after the first 18,000 of `../missing_rules/sample.py`, which earlier work used. No text of an earlier test (`../search_lists/run/seen_texts.json`) or of practice.
-- **600 whose years disagree** (some fit the period and some don't) and **300 others**, drawn at random from about 40,000 articles. In practice 9% were of the first kind, so numbers for "the natural mix" are weighed back to the shares found.
-- If fewer than 600 are found, all are used. No second draw.
+- Articles 18,000 to 58,000 of `../missing_rules/sample.py`, which no earlier work drew. Each text, article and paragraph id is taken once.
+- Left out by a hash that ignores spacing: every text of an earlier test, all 10,630 candidates of [`../search_lists`](../search_lists), and practice.
+- Two groups, split by the bare years alone: **400 whose years disagree** (some fit the period and some don't) and **200 others**, drawn at random. If a group has fewer, all are used. No second draw. With under 300 of the first kind, the answer is *inconclusive*.
+- In practice 260 of 3,246 were of the first kind. Numbers for the natural mix are weighed back to the shares that the draw finds.
 
 ## The questions
 
-Log loss, 95% intervals from 10,000 redraws of sentences, one a time per article.
+Log loss, with 95% intervals from 10,000 redraws of articles within each group.
 
-1. **FIRST, the one primary question. On the sentences whose years disagree: `both` over `cheap`.** Does Prolog's reading help beyond arithmetic on the years? *Helps* if the interval lies above 0, *hurts* if below, otherwise *inconclusive*.
-2. **SECOND, planned, not corrected. Natural mix: `cheap` over `model`.** Does plain date arithmetic help the model?
-3. **THIRD, planned, not corrected. Natural mix: `both` over `model`.** What does all of it give?
+1. **FIRST, the one primary question. Years disagree: `both` over `cheap`.** *Helps* if the interval lies above 0, *hurts* if below, otherwise *inconclusive*.
+2. **SECOND, planned, not corrected. Years disagree: `logic` over `tree`.** Do Prolog's rules add to spaCy's links alone?
+3. **THIRD, planned, not corrected. Natural mix: `cheap` over `model`.**
+4. **FOURTH, planned, not corrected. Natural mix: `both` over `model`.**
 
-As a filter, for description: at one cutoff per arm, fixed in practice to keep 90% of the right ones, how many right and wrong statements are shown; and wrong ones shown when each arm keeps the same 80%, 90% and 95% of the right ones. Also: how often Prolog has no answer, how often each rule is right, *no* and *unknown* apart, and FIRST with unknown left out.
+For description: `direct`; the periods over bare years; FIRST without *unknown*, and where Prolog has or hasn't an answer; how often it has one, in each group; each rule against the readers. As a filter: right and wrong ones shown at the cutoff that kept 90% of the right ones in practice, and wrong ones shown when each arm keeps 80%, 90% and 95%.
 
-## Practice, which flatters Prolog
+## Practice
 
-336 used statements. The rules were changed after reading Prolog's mistakes on these very sentences.
+| Years disagree, log loss | First set, ten-fold | Second set, before its rules were changed | Both sets, ten-fold, final rules |
+|---|---|---|---|
+| Statements | 98 | 148 | 245 |
+| `cheap` | 0.525 | 0.479 | 0.493 |
+| `both` | 0.454 | 0.410 | 0.371 |
+| **FIRST: gain (standard error)** | +0.071 (0.038) | **+0.069 (0.027)** | +0.123 (0.028) |
+| SECOND: gain (standard error) | +0.034 (0.031) | +0.077 (0.026) | +0.110 (0.027) |
 
-| `practice.py` | Log loss, years disagree | Log loss, natural mix |
-|---|---|---|
-| `model` | 0.544 | 0.423 |
-| `cheap` | 0.521 | 0.205 |
-| `both` | 0.337 | 0.148 |
-
-- FIRST was +0.184 there (standard error 0.047, 98 statements). With 600 the standard error should be near 0.02, so a third of that gain would still show.
-- Two readers agreed on 168 of 170. Both are Claude.
-- Prolog answered 297 of the 336. Of those that readers called yes or no, 274 of 281 were right. Of the 27 that readers called unknown, Prolog gave an answer for 16, nearly all by the last rule.
+- **The middle column is the one to expect.** Its rules and weights came from the first set (`run/second_untouched.txt`). Afterwards two rules were added from its mistakes, on life dates and on "between" for things that last, so the last column flatters Prolog.
+- It also leaves out the 10 of 221 on which two readers differed, which are likely the harder ones. In the test a third reader settles those, and they count.
+- With 400 statements the standard error should be near 0.017, so a gain of 0.07 would show and one of 0.02 wouldn't.
+- On the natural mix nearly all of the gain is plain date arithmetic: 0.431 for `model`, 0.152 for `cheap`, 0.122 for `both`. For a filter in use, dates matter most and Prolog's grammar adds a little.
 
 ## What it can't show
 
-- Nothing about a search list. Every statement here is about an event that the sentence mentions, and only the time can be wrong. A gain would say that a date filter is worth trying on searches that name a period.
-- Only sentences with a year. In 6,000 used sentences 1,744 held one, and 1,083 of those gave a statement.
+- Nothing about a search list. Every statement is about an event that the sentence mentions, and only the time can be wrong. A gain would say that a date filter is worth trying on searches that name a period.
+- Only sentences with a year that give a statement. In practice that was 2,163 of 12,000 for the second set.
 - One language model, not trained for this. A stronger one may need no help.
-- Claude writes the rules and judges the sentences. No person checks them unless John wants to.
+- Claude writes the rules and judges the sentences. The readers don't see any answer, but they are the same kind of model. No person checks them unless John wants to.
 
 ## Steps
 
-1. dot reviews this plan and the code. 2. John says whether to run it. 3. `result.py` is written and rehearsed on made-up answers, the sentences are drawn, and all inputs, weights, cutoffs and answers of the arms are frozen by hash. 4. Two blind readers judge every statement and a third settles the differences. They see only the sentence, the event and the period. 5. Scored once. No rule, weight or label changes afterwards.
+1. dot reviews this plan and the code. 2. John says whether to run it.
+3. The sentences are drawn and scored by the model. `result.py freeze` draws them again to check, and records hashes of all code, weights, inputs, packets and versions. That is committed before anybody reads.
+4. Two blind readers judge every statement and a third settles the differences. They see only the sentence, the event and the period, and each says how the answers were made. Votes and statements are committed together, once.
+5. `result.py score` runs once and `again` must give the same text. No rule, weight or label changes afterwards. If a packet turns out faulty, everything stops and it is reported.
+
+`test_result.py` rehearses steps 3 to 5 on made-up sentences and answers, with faults put in.

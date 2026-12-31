@@ -1,26 +1,30 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (s243a)
-"""The arms: each is a logistic fit with a ridge, on the numbers it may see. A row is right if the readers say yes."""
+"""The arms: each is a logistic fit with a ridge, on the signs that it may see. A row is right if the readers say yes.
+
+Every arm, the model's too, is told whether the sentence's years disagree, because the right ones are more common there."""
 import numpy as np
 
-RULES = ('own', 'as_of', 'later', 'noun', 'named', 'front', 'life', 'whichever')
-SURE = ('own', 'as_of', 'later')
-ARMS = {'model': ('m',), 'cheap': ('m', 'c'), 'prolog': ('m', 'p'), 'both': ('m', 'c', 'p'), 'cheap_only': ('c',), 'prolog_only': ('p',)}
+ARMS = {'model': ('model',),
+        'years': ('model', 'years'),                       # bare years as numbers, for description
+        'cheap': ('model', 'dates'),                       # the rival: the same periods as Prolog, and distance
+        'both': ('model', 'dates', 'prolog'),
+        'direct': ('model', 'dates', 'direct'),            # Prolog without "ten years later", life dates and named events
+        'tree': ('model', 'dates', 'tree'),                # the rival with spaCy's links, without Prolog's rules
+        'logic': ('model', 'dates', 'tree', 'prolog')}
+SIGNS = {'years': ('years', 'year_near'), 'dates': ('all', 'near', 'walled'), 'tree': ('tree',)}
 RIDGE = 1.0
 
 
 def features(x, arm):
-    v = [1.0]
+    v = [1.0, float(x['years'] == 0)]
     for k in ARMS[arm]:
-        if k == 'm':
+        if k == 'model':
             v += [s / 4 for s in x['model']]
-        elif k == 'c':
-            v += [x['all'], x['near']]
+        elif k in SIGNS:
+            v += [float(x[n]) for n in SIGNS[k]]
         else:
-            s = {'yes': 1, 'no': -1, 'unknown': 0}[x['prolog']]
-            rule = x['rule'].split('(')[0]
-            sure = rule in SURE
-            v += [s * sure, s * (not sure), float(s == 0)]
+            v += [float(x[k] == 'yes'), float(x[k] == 'no')]          # unknown is neither
     return v
 
 

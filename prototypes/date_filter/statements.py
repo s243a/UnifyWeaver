@@ -8,16 +8,24 @@ period is drawn near any year of the sentence. So neither depends on what times.
 
   "Lee studied law in Rome and was mayor from 1969 to 1974."  ->  "Lee was mayor before 1966."
 """
+import hashlib
 import random
 import re
 
 import read
 
 YEAR = re.compile(r'^(1[0-9]{3}|20[0-2][0-9])s?$')
+SIGN = {'yes': 1, 'no': -1, 'unknown': 0}
+WALLS = {',', ';', ':', '(', ')', '–', '—', 'and', 'but', 'or', 'which', 'who', 'that', 'when', 'while', 'after', 'before'}
 CUT = {'conj', 'cc', 'advcl', 'relcl', 'parataxis', 'punct', 'mark', 'ccomp', 'appos', 'meta'}
 SUBJ = {'nsubj', 'nsubjpass'}
 DATED = re.compile(r'\d{3}|january|february|march|april|\bmay\b|june|july|august|september|october|november|december|centur|year|'
                    r'month|decade|week|\bday\b|later|earlier|today|now\b', re.I)
+
+
+def digest(text):
+    """The same for texts that differ only in white space, and the same as in ../related_words/seek.py."""
+    return hashlib.sha256(' '.join(text.split()).encode()).hexdigest()[:16]
 
 
 def years(doc):
@@ -98,11 +106,40 @@ def draw(doc, r):
             'opposite': f'It was not {w} that {low}.'}
 
 
-def cheap(doc, verb, a, b):
-    """No grammar: do all years fit, some or none (1, 0, -1), and does the year nearest to the verb fit?"""
-    fit = [(abs(i - verb), 1 if a <= read.day(y, 7) <= b else -1) for i, y in years(doc)]
-    s = {f for _, f in fit}
-    return (s.pop() if len(s) == 1 else 0), min(fit)[1]
+def together(answers):
+    """1 if all say yes, -1 if all say no, else 0."""
+    s = set(answers)
+    return SIGN[s.pop()] if len(s) == 1 else 0
+
+
+def nearest(found, far):
+    """The answer of the nearest date. Two equally near ones that differ give 0."""
+    if not found:
+        return 0
+    least = min(map(far, found))
+    return together([a for i, a in found.items() if far(i) == least])
+
+
+def steps(a, b):
+    """How many of spaCy's links lie between two words."""
+    up = {t.i: n for n, t in enumerate([a, *a.ancestors])}
+    return next((n + up[t.i] for n, t in enumerate([b, *b.ancestors]) if t.i in up), 99)
+
+
+def rivals(doc, verb, found, a, b):
+    """What can be told without rules about whose date it is. found: {first word of a date: yes, no or unknown}, periods as times.pl reads them.
+
+    years, year_near    only the bare years, compared as numbers
+    all, near, walled   the periods: do they agree; the nearest; the nearest when a comma, "and" and the like count as five words
+    tree                the nearest along spaCy's links
+    """
+    def walls(i):
+        lo, hi = sorted((i, verb))
+        return hi - lo + 5 * sum(t.lower_ in WALLS for t in doc[lo + 1:hi])
+    bare = {i: 'yes' if a <= read.day(y, 7) <= b else 'no' for i, y in years(doc)}
+    return {'years': together(bare.values()), 'year_near': nearest(bare, lambda i: abs(i - verb)),
+            'all': together(found.values()), 'near': nearest(found, lambda i: abs(i - verb)), 'walled': nearest(found, walls),
+            'tree': nearest(found, lambda i: min(steps(t, doc[verb]) for t in doc[i:i + 1]))}
 
 
 def rng(seed, text):
