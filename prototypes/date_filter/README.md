@@ -11,21 +11,23 @@ Is a statement like *Lee was mayor before 1966* supported by its sentence? The a
 | | Model | `cheap` | `both` |
 |---|---|---|---|
 | **Dates disagree** (393 statements): log loss | 0.611 | 0.459 | **0.368** |
-| wrong ones shown, when 90% of the right ones are | 71% | 38% | **27%** |
+| others shown, at about 90% of the right ones | 71% | 38% | **27%** |
 | **Everyday mix** (593, weighed): log loss | 0.488 | 0.204 | 0.190 |
-| wrong ones shown, when 90% of the right ones are | 53% | 6.5% | 6.9% |
+| others shown, at about 90% of the right ones | 53% | 6.5% | 6.9% |
 
-- **FIRST, the one primary question, helps:** `both` over `cheap` where dates disagree, log loss lower by 0.091 (0.050 to 0.132). The untouched practice set had given 0.069.
-- **SECOND helps:** Prolog's rules over spaCy's links alone, by 0.052 (0.014 to 0.090).
-- **THIRD and FOURTH help:** on the everyday mix, plain date comparing over the model by 0.284 (0.209 to 0.357), and all of it by 0.298 (0.225 to 0.367). `both` over `cheap` there was not a planned question. The difference is small, and at 90% kept there is none to see. About 1 in 12 of these sentences has dates that disagree.
-- FIRST measures the whole bundle: which date belongs to which event, how long things lasted, relative dates and life dates. The rules that only link a date to the verb give 0.068 of the 0.091.
+*Right* means that the readers said yes. *Others* are statements that the sentence doesn't support: no and unknown together.
+
+- **FIRST, the one primary question, helps:** `both` over `cheap` where dates disagree, log loss lower by 0.091 (0.050 to 0.132). The second practice set gave 0.069 before its mistakes were used to change rules. That was the guess beforehand, not a separate confirmation.
+- **SECOND, planned but not corrected for asking more than one question, helps:** Prolog's rules over spaCy's links alone, by 0.052 (0.014 to 0.090).
+- **THIRD and FOURTH, planned and not corrected either, help:** on the everyday mix, plain date comparing over the model by 0.284 (0.209 to 0.357), and all of it by 0.298 (0.225 to 0.367). `both` over `cheap` there was not a planned question. The difference is small, and at about 90% kept (90.2% and 90.9%) fewer others weren't shown. About 1 in 12 of these sentences has dates that disagree.
+- FIRST measures the whole bundle: which date belongs to which event, how long things lasted, relative dates and life dates. An arm with only the rules that link a date to the verb was 0.068 better than `cheap`. It was fitted apart, so that isn't a share of the 0.091.
 - **Prolog alone:** it answered 384 of the 593, and 360 of those (94%) agree with the readers. It had no answer for the rest, mostly because no date belongs to the verb by its rules.
 
 **Where it was wrong (24):** 9 are lists with several dates, like "in 1974 and 1977" or "in 2019 at A and in 2021 at B", where one date is missed or put on the wrong part. 2 took another number for a year, like the 1500 meters. The others are mixed: things that last after they begin, "until" on the wrong verb, and events that spaCy misread. Nothing was changed after reading these.
 
 ## What to keep in mind
 
-- All readers are Claude. A and B agreed on 390 of 400 and 196 of 200; a third settled the other 10 and 4. That shows that the codebook is clear, not that the answers are right.
+- All readers are Claude. A and B agreed on 390 of 400 and 196 of 200; a third settled the other 10 and 4. That shows that readers of one family are consistent, not that the answers are right.
 - 7 statements were broken, all where dates disagree, and are left out.
 - `statements.py` skips verbs with a direct "not" and with some modals. So the plan's example with "didn't return" shows how a denial would be judged, but such verbs weren't drawn.
 - Every statement is about an event that the sentence mentions. This doesn't show a gain on a search list. It says that a date filter is worth trying on searches that name a period.
