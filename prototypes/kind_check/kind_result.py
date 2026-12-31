@@ -29,6 +29,7 @@ import direction_result as last  # noqa: E402
 actions, gates, locks = harvest.actions, arms.gates, last.locks
 locks.FOLDERS = tuple(dict.fromkeys(locks.FOLDERS + ('direction_check',)))
 FROZEN, VOTES, RESULT, TRAINED = (f'{HERE}/{n}' for n in ('frozen.json', 'run/votes.json', 'run/result.txt', 'run/trained.json'))
+LATER, PARTS = ('frozen.json', 'README.md', 'votes.json', 'attested.json'), 3
 FEWEST_RIGHT, FEWEST_ACTIONS = 100, 40
 
 
@@ -43,14 +44,19 @@ def texts(work):
 
 
 def inputs(work):
-    mine = sorted(f for f in glob.glob(f'{HERE}/*.*') + glob.glob(f'{HERE}/run/*.json') if os.path.basename(f) not in ('frozen.json', 'README.md', 'votes.json'))
+    mine = sorted(f for f in glob.glob(f'{HERE}/*.*') + glob.glob(f'{HERE}/run/*.json') if os.path.basename(f) not in LATER)
     return {'files': {os.path.relpath(f, HERE): locks.sha(f) for f in mine}, 'texts': {' '.join(k): hashlib.sha256(t.encode()).hexdigest() for k, t in texts(work).items()}, **locks.around()}
 
 
 def whole(work, topics, direction):
     """Every sentence has a reading and two scores, belongs to its pair and to a new action, and is new in id, text and paragraph."""
     text, reading, pairs = texts(work), actions.read(f'{HERE}/run/readings.json'), {p['id']: p for p in actions.read(f'{HERE}/run/kind_pairs.json')}
+    kept, mine, flow, source = harvest.drawn(work, topics, direction)
+    if [kept, mine, flow] != [reading, list(pairs.values()), actions.read(f'{HERE}/run/flow.json')] or any(source[s] != t for (_, s), t in text.items()):
+        raise SystemExit('the draw from the raw readings gives something else')
     model, keys = actions.read(f'{HERE}/run/model.json'), {' '.join(k) for k in text}
+    if model != harvest.joined(work, PARTS):
+        raise SystemExit("the scores are not the ones that the model's runs left")
     if keys != set(model) or not all(set(m) == set(gates.WAYS) and np.isfinite([*m.values()]).all() for m in model.values()):
         raise SystemExit('a score is missing')
     names, kinds = actions.anchors(), actions.kinds()
@@ -67,7 +73,9 @@ def whole(work, topics, direction):
         raise SystemExit('a sentence was judged before, or shares its paragraph with practice')
     if len(set(plain)) != len(plain) or len(set(paragraphs)) != len(paragraphs):
         raise SystemExit('two sentences share a text or a paragraph')
-    return {'sentences, each once with exactly its reading and scores': len(text), 'new actions': len({r['relation'] for r in reading}), 'judged before, or in a paragraph of practice': 0, 'texts or paragraphs twice': 0}
+    return {'sentences, each once with exactly its reading and scores': len(text), 'new actions': len({r['relation'] for r in reading}), 'drawn again from the raw readings and the same': True, 'scored both ways round': len(model),
+            'actions whose words meet those of an earlier one': flow['actions whose words meet those of an earlier one in a drawn sentence'],
+            'raw files': {os.path.basename(f): locks.sha(f) for f in sorted(glob.glob(f'{work}/{harvest.WHICH}_*.json') + glob.glob(f'{work}/model.json.?'))}, 'judged before, or in a paragraph of practice': 0, 'texts or paragraphs twice': 0}
 
 
 def freeze(work, topics, direction):
@@ -144,8 +152,8 @@ def text(commit):
         p, q = yes[b][keep], yes[a][keep]
         low, high = last.share_interval(p, q, part)
         out.append(f'  {name}, accepted {p.mean():.1%} by {b} and {q.mean():.1%} by {a}: {p.mean() - q.mean():+.1%} ({low:+.1%} to {high:+.1%})')
-    compare('FIRST, the one main question: the kind of the party that Prolog reads, over direction', *arms.PAIRS['FIRST'])
-    compare('SECOND, planned, not corrected: the same over direction and the right kind anywhere in the sentence', *arms.PAIRS['SECOND'])
+    compare('FIRST, the one main question: how well the party that Prolog reads fits, over direction', *arms.PAIRS['FIRST'])
+    compare('SECOND, planned, not corrected: the same over direction and something of the right kind anywhere in the sentence', *arms.PAIRS['SECOND'])
     compare('THIRD, planned, not corrected: direction over the model that compares both ways, now on new actions', *arms.PAIRS['THIRD'])
     out.append('At the cutoffs from practice, no verdict:')
     for b, a in (arms.PAIRS['FIRST'], ('kind', 'model')):
@@ -157,6 +165,8 @@ def text(commit):
     kind_of = np.array([new.NEW[r['relation']][1] for r, _ in some])
     for k in ('countries', 'companies', 'organizations'):
         compare(f'  FIRST among {k}', *arms.PAIRS['FIRST'], kind_of == k, False)
+    met = set(actions.read(f'{HERE}/run/flow.json')['actions whose words meet those of an earlier one in a drawn sentence'])
+    compare('  FIRST without the actions that share a word with an earlier one', *arms.PAIRS['FIRST'], np.array([r['relation'] not in met for r, _ in some]), False)
     known = np.array([bool(r[w]) for r, w in some])
     compare('  FIRST where Prolog reads the statement', *arms.PAIRS['FIRST'], known, False)
     w = np.array([1 / r['sampled'] for r, _ in some])

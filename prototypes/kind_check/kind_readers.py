@@ -5,16 +5,18 @@
 
     python3 kind_readers.py packets WORK_DIR SIZE     # for readers A and B, once the test is frozen and committed
     python3 kind_readers.py third   WORK_DIR          # where A and B differ or can't tell
-    python3 kind_readers.py votes   WORK_DIR          # run/votes.json
+    python3 kind_readers.py votes   WORK_DIR          # run/votes.json and run/attested.json
 
 A packet has no reading, no kind and no score.
 """
 import collections
+import glob
 import importlib.util
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SAID = 'every line written by myself'
 sys.path[:0] = [HERE, f'{HERE}/../direction_check']
 import kind_harvest  # noqa: E402
 
@@ -29,12 +31,12 @@ def places(work):
     kind_result.check(work)
     kind_result.sealed()
     os.makedirs(f'{work}/judge', exist_ok=True)
-    for name in ('HOW.md', 'codebook.md'):
+    for name, frozen in (('HOW.md', f'{HERE}/HOW.md'), ('codebook.md', f'{HERE}/../who_did_what/codebook.md')):
         if not os.path.exists(f'{work}/judge/{name}'):
             raise SystemExit(f'put {name} beside the packets first')
-    with open(f'{work}/judge/codebook.md') as a, open(f'{HERE}/../who_did_what/codebook.md') as b:
-        if a.read() != b.read():
-            raise SystemExit('not the codebook of before')
+        with open(f'{work}/judge/{name}') as a, open(frozen) as b:
+            if a.read() != b.read():
+                raise SystemExit(f'not the frozen {name}')
     return actions.read(f'{HERE}/run/kind_pairs.json'), f'{work}/cand', f'{work}/judge'
 
 
@@ -65,6 +67,12 @@ def votes(work):
         raise SystemExit('the votes are there already')
     a, b = (who.answers(pairs, cand, folder, x) for x in 'AB')
     c = who.answers(pairs, cand, folder, 'C', who.open_pairs(a, b))
+    said = {}
+    for path in sorted(glob.glob(f'{folder}/*.ans')):           # what each reader said at the end about how the answers were written
+        done = path[:-3] + 'done'
+        said[os.path.basename(path)[:-4]] = open(done).read().strip() if os.path.exists(done) else 'MISSING'
+    actions.write(f'{HERE}/run/attested.json', said)
+    print('readers who said that they wrote every line themselves:', sum(v == SAID for v in said.values()), 'of', len(said))
     actions.write(VOTES, {n: {' '.join(k): v for k, v in x.items()} for n, x in (('A', a), ('B', b), ('C', c))})
     same = sum(a[k] == b[k] for k in a) / len(a)
     chance = sum(sum(x == s for x in a.values()) * sum(x == s for x in b.values()) for s in who.SAYS) / len(a) ** 2

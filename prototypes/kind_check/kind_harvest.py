@@ -44,12 +44,19 @@ def earlier(topics, direction):
     return {'paragraph': out['paragraph'] | {s.split('#')[0] for s in mine}, 'text': out['text'] | {harvest.plain(t) for t in rows.values()}}, ids | mine
 
 
-def draw(work, topics, direction):
-    if os.path.exists(f'{HERE}/frozen.json'):
-        raise SystemExit('the test is frozen')
+def raw(folder, pattern):
+    """Every reading as Prolog's runs left it, each pair and sentence once."""
+    rows = [r for f in sorted(glob.glob(f'{folder}/{pattern}')) for r in actions.read(f)]
+    if len({(r['relation'], r['pair'], r['sentence']) for r in rows}) != len(rows):
+        raise SystemExit(f'{folder}: a reading stands there twice')
+    return rows
+
+
+def drawn(work, topics, direction):
+    """(the readings that are drawn, their pairs, the counts, the texts): the same each time, and nothing is written."""
     told, ids = earlier(topics, direction)
     text, names = {r['id']: r['text'] for r in actions.read(f'{work}/{WHICH}_sentences.json')}, {p['id']: p for p in actions.read(f'{work}/{WHICH}_pairs.json')}
-    every = [r for f in sorted(glob.glob(f'{work}/{WHICH}_read_???.json')) for r in actions.read(f)]
+    every = raw(work, f'{WHICH}_read_???.json')
     read = [r for r in every if r['by'] or r['to']]
     found = [r for r in read if r['sentence'] not in ids]
     rows, gone = harvest.once(found, text, told)
@@ -60,27 +67,22 @@ def draw(work, topics, direction):
             for _, v in sorted(some.items()) for r in sorted(v, key=lambda r: harvest.order('draw', r['relation'], r['sentence']))[:EACH]]
     kept.sort(key=lambda r: (r['pair'], r['sentence']))
     mine = [names[p] for p in sorted({r['pair'] for r in kept})]
+    flow = {'new actions': len(new.NEW), 'sentences found': len(every), 'with a reading by Prolog': len(read), 'and never judged': len(found), 'taken out': dict(gone), 'left to draw from': len(rows),
+            'drawn': len(kept), 'actions drawn': len(some), 'pairs': len(mine),
+            'actions whose words meet those of an earlier one in a drawn sentence': new.meets([(r['relation'], text[r['sentence']]) for r in kept])}
+    return kept, mine, flow, text
+
+
+def draw(work, topics, direction):
+    if os.path.exists(f'{HERE}/frozen.json'):
+        raise SystemExit('the test is frozen')
+    kept, mine, flow, text = drawn(work, topics, direction)
     os.makedirs(f'{work}/cand', exist_ok=True)
     for p in mine:
         actions.write(f"{work}/cand/{p['id']}.json", {'top': [{'id': r['sentence'], 'text': text[r['sentence']]} for r in kept if r['pair'] == p['id']]})
-    actions.write(f'{HERE}/run/kind_pairs.json', mine)
-    actions.write(f'{HERE}/run/readings.json', kept)
-    flow = {'new actions': len(new.NEW), 'sentences found': len(every), 'with a reading by Prolog': len(read), 'and never judged': len(found), 'taken out': dict(gone), 'left to draw from': len(rows),
-            'drawn': len(kept), 'actions drawn': len(some), 'pairs': len(mine), 'actions with a word of an earlier one': new.meets(text.values())}
-    actions.write(f'{HERE}/run/flow.json', flow)
+    for name, what in (('kind_pairs', mine), ('readings', kept), ('flow', flow)):
+        actions.write(f'{HERE}/run/{name}.json', what)
     print(flow)
-
-
-def somewhere(topics):
-    """{pair and sentence of practice: is any phrase but X of the right kind}, from the same readings that the last two tests drew from."""
-    got = {(r['relation'], r['sentence']): r for f in sorted(glob.glob(f'{topics}/*_read_???.json')) for r in actions.read(f)}
-    drawn, out = [r for f in (f'{before.OLD}/run/practice_readings.json', f'{before.OLD}/run/test_readings.json', f'{LAST}/run/readings.json') for r in actions.read(f)], {}
-    for r in drawn:
-        mine = got[r['relation'], r['sentence']]
-        if any(mine[n] != r[n] for n in ('pair', 'by', 'to')):
-            raise SystemExit(f"{r['pair']} {r['sentence']}: not the reading that was drawn")
-        out[f"{r['pair']} {r['sentence']}"] = mine['kind_somewhere']
-    return out
 
 
 def model(work, k, n):
@@ -89,9 +91,29 @@ def model(work, k, n):
     scorer.main(f'{work}/cand', f'{HERE}/run/kind_pairs.json', f'{work}/model.json', k, n)
 
 
-def join(work, n):
+def joined(work, n):
     parts = [actions.read(f'{work}/model.json.{i}') for i in range(int(n))]
-    actions.write(f'{HERE}/run/model.json', {k: v for part in parts for k, v in sorted(part.items())})
+    out = {k: v for part in parts for k, v in sorted(part.items())}
+    if len(out) != sum(map(len, parts)):
+        raise SystemExit('two parts score the same sentence')
+    return out
+
+
+def join(work, n):
+    actions.write(f'{HERE}/run/model.json', joined(work, n))
+
+
+def somewhere(topics):
+    """{pair and sentence of practice: is any phrase but X of the right kind}, from the raw readings that the last two tests drew from.
+    Those tests didn't seal this value. It is taken out now, from the files they kept, and only where pair and readings are the ones that they froze."""
+    got = {(r['relation'], r['sentence']): r for r in raw(topics, '*_read_???.json')}
+    rows, out = [r for f in (f'{before.OLD}/run/practice_readings.json', f'{before.OLD}/run/test_readings.json', f'{LAST}/run/readings.json') for r in actions.read(f)], {}
+    for r in rows:
+        mine = got[r['relation'], r['sentence']]
+        if any(mine[n] != r[n] for n in ('pair', 'by', 'to')):
+            raise SystemExit(f"{r['pair']} {r['sentence']}: not the reading that was drawn")
+        out[f"{r['pair']} {r['sentence']}"] = mine['kind_somewhere']
+    return out
 
 
 def practice(topics):

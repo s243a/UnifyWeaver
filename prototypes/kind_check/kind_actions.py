@@ -3,7 +3,7 @@
 # Copyright (c) 2026 John William Creighton (s243a)
 """New actions, none of which any earlier test has used, and none with a word of an earlier action.
 
-    python3 kind_actions.py       # how many, and which word patterns meet an earlier one
+    python3 kind_actions.py       # how many
 
 Written before any sentence with them was looked at. name | word pattern | what was done; "to" at the end marks something that goes to the other party.
 """
@@ -214,19 +214,14 @@ volunteer | volunteer(s|ed|ing)\b | volunteered for
 """, actions.GROUP)}
 
 
-def meets(texts):
-    """{new action: words of these texts that an earlier action has too}"""
-    words, out = {w for t in texts for w in re.findall(r"\w+", t.lower())}, {}
-    old = [re.compile(rf'(?:{v[0]})', re.I) for v in OLD.values()]
-    used = {w for w in words if any(r.match(w) for r in old)}
-    for k, v in NEW.items():
-        mine = re.compile(rf'(?:{v[0]})', re.I)
-        if both := sorted(w for w in used if mine.match(w)):
-            out[k] = both
-    return out
+def meets(rows):
+    """{new action: earlier actions whose pattern lies on some of the same letters in one of its sentences}, for (action, text) rows. Patterns of several words count too."""
+    old, out = {k: re.compile(rf'\b(?:{v[0]})', re.I) for k, v in OLD.items()}, {}
+    for k, text in rows:
+        for m in re.finditer(rf'\b(?:{NEW[k][0]})', text, re.I):
+            out.setdefault(k, set()).update(n for n, r in old.items() for o in r.finditer(text) if o.start() < m.end() and m.start() < o.end())
+    return {k: sorted(v) for k, v in sorted(out.items()) if v}
 
 
 if __name__ == '__main__':
     print(len(NEW), 'new;', {k: sum(v[1] == k for v in NEW.values()) for k in ('countries', 'companies', 'organizations')}, 'names met:', sorted(set(NEW) & set(OLD)))
-    if len(sys.argv) > 1:
-        print(meets([r['text'] for f in sys.argv[1:] for r in actions.read(f)]))

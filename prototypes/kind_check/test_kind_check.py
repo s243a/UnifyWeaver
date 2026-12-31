@@ -39,12 +39,8 @@ def test_no_action_was_used_before():
 
 
 def test_a_new_word_that_an_old_action_has_is_found():
-    assert new.meets(['They kidnapped and attacked him']) == {}
-    new.NEW['made up'] = new.actions.direct('attack', 'countries', 'attacked')
-    try:
-        assert new.meets(['They attacked him']) == {'made up': ['attacked']}
-    finally:
-        del new.NEW['made up']
+    assert new.meets([('abduct', 'They kidnapped and attacked him')]) == {}
+    assert new.meets([('lay claim', 'They laid claim to it')]) == {'lay claim': ['claim']}
 
 
 def test_the_best_party_counts_and_only_in_its_direction():
@@ -102,6 +98,19 @@ def test_a_stale_text_of_before_stops_everything(monkeypatch):
     monkeypatch.setattr(harvest.harvest, 'texts', lambda work, which: {('p1', 's1'): 'another text'})
     with pytest.raises(SystemExit, match='froze'):
         harvest.earlier('nowhere', 'nowhere')
+
+
+def test_a_double_reading_or_score_stops_everything(tmp_path):
+    row = {'relation': 'a', 'pair': 'p', 'sentence': 's'}
+    result.actions.write(f'{tmp_path}/x_1.json', [row])
+    assert harvest.raw(tmp_path, 'x_?.json') == [row]
+    result.actions.write(f'{tmp_path}/x_2.json', [row])
+    with pytest.raises(SystemExit, match='twice'):
+        harvest.raw(tmp_path, 'x_?.json')
+    for i in range(2):
+        result.actions.write(f'{tmp_path}/model.json.{i}', {'p s': {'by': 0., 'to': 0.}})
+    with pytest.raises(SystemExit, match='same sentence'):
+        harvest.joined(tmp_path, 2)
 
 
 def test_the_readers_see_the_new_statements_and_the_codebook_of_before():
