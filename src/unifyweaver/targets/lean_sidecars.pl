@@ -12,7 +12,7 @@ require(Goal, Reason) :-
 
 %% lean_sidecar_package(+Profile, +SourceText, -Package)
 % Profiles: factorial_i64, fold_add_i64, fold_sub_i64, fold_mul_i64,
-% fold_sumsq_i64.
+% fold_sumsq_i64, sum_to_nat.
 % SourceText is the exact two-clause source, not a file or consulted predicate.
 % Return package(Name/Arity, Profile, [file(Name, Text), ...]).
 % No writes, compilation, registration, clause execution or trusted admission.
@@ -31,10 +31,11 @@ lean_sidecar_package(Profile, SourceText, Package) :-
                       [file('lean-toolchain', Toolchain), file('Pilot.lean', Library), file(ModelFile, Lean)]).
 
 shape_predicate(factorial(Name), Name, 2).
+shape_predicate(sum_to(Name), Name, 2).
 shape_predicate(fold(Name, _), Name, 3).
 
 classify_source(Profile, Text, Shape) :-
-    require((atom(Profile), memberchk(Profile, [factorial_i64, fold_add_i64, fold_sub_i64, fold_mul_i64, fold_sumsq_i64])), unknown_profile),
+    require((atom(Profile), memberchk(Profile, [factorial_i64, fold_add_i64, fold_sub_i64, fold_mul_i64, fold_sumsq_i64, sum_to_nat])), unknown_profile),
     require(string(Text), source_must_be_string),
     string_length(Text, Len),
     require(Len =< 16384, source_too_large),
@@ -47,6 +48,8 @@ classify_source(Profile, Text, Shape) :-
     require(term_args(Head, Name, Args), recursive_predicate_mismatch),
     ( Profile == factorial_i64
     -> classify_fact(Name, BaseArgs, Args, Body), Shape = factorial(Name)
+    ; Profile == sum_to_nat
+    -> classify_sum_to(Name, BaseArgs, Args, Body), Shape = sum_to(Name)
     ;  classify_fold(Profile, Name, BaseArgs, Args, Body, Op),
        require(profile_step(Profile, Op), profile_step_mismatch),
        Shape = fold(Name, Op)
@@ -111,6 +114,25 @@ classify_fact(Name, BaseArgs, Args, Body) :-
     require((term_args(Combine, is, [R,Prod]), R == F,
              term_args(Prod, '*', [L,Q]), L == N, Q == F1), factorial_combine_order).
 
+% Mathematical Nat recurrence only; keep the established factorial classifier
+% and its refusal diagnostics unchanged.
+classify_sum_to(Name, BaseArgs, Args, Body) :-
+    require(BaseArgs = [Zero,Sum], sum_to_arity),
+    require((Zero == 0, Sum == 0), wrong_sum_to_base),
+    require(Args = [N,S], sum_to_arity),
+    require(distinct_vars([N,S]), sum_to_head_vars),
+    require((term_args(Body, ',', [Guard,Rest1]),
+             term_args(Rest1, ',', [Dec,Rest2]),
+             term_args(Rest2, ',', [Call,Combine])), sum_to_body_shape),
+    require((term_args(Guard, '>', [G1,G2]), G1 == N, G2 == 0), sum_to_guard),
+    require((term_args(Dec, is, [N1,Expr]), var(N1),
+             term_args(Expr, '-', [D1,D2]), D1 == N, D2 == 1), sum_to_decrement),
+    require(term_args(Call, Name, [C1,S1]), sum_to_recursive_name),
+    require((C1 == N1, var(S1)), sum_to_recursive_args),
+    require(distinct_vars([N,S,N1,S1]), sum_to_alias),
+    require((term_args(Combine, is, [R,Total]), R == S,
+             term_args(Total, '+', [L,Q]), L == N, Q == S1), sum_to_combine_order).
+
 classify_fold(Profile, Name, BaseArgs, Args, Body, Op) :-
     require(BaseArgs = [Nil,A,R], fold_arity),
     require((Nil == [], var(A), A == R), wrong_fold_base),
@@ -149,6 +171,10 @@ asset_text(File, Text) :-
 render_shape(factorial(Name), Lean) :-
     atom_concat('UW_', Name, Namespace),
     asset_text('factorial.lean.in', T),
+    format(string(Lean), T, [Namespace, Namespace]).
+render_shape(sum_to(Name), Lean) :-
+    atom_concat('UW_', Name, Namespace),
+    asset_text('sum_to.lean.in', T),
     format(string(Lean), T, [Namespace, Namespace]).
 render_shape(fold(Name, sumsq), Lean) :-
     !,
