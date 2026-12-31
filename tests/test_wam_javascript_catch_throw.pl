@@ -106,6 +106,19 @@
 :- dynamic user:cx_alts_ok/0.
 :- dynamic user:cx_alts_throw/0.
 :- dynamic user:cx_run/0.
+:- dynamic user:cx_inc_roll/0.
+:- dynamic user:cx_exc_roll/0.
+:- dynamic user:cx_inc_keep/0.
+:- dynamic user:cx_exc_keep/0.
+:- dynamic user:cx_bind_then_throw/2.
+:- dynamic user:cx_inc_later_bind/0.
+:- dynamic user:cx_exc_later_bind/0.
+:- dynamic user:cx_inc_backtrack/0.
+:- dynamic user:cx_exc_backtrack/0.
+:- dynamic user:cx_naf_nobind/0.
+:- dynamic user:cx_throw_var/0.
+:- dynamic user:cx_throw_var_inner/0.
+:- dynamic user:cx_setof_later/0.
 
 user:cx_help(ok).
 user:cx_throw_atom :- throw(ball).
@@ -316,6 +329,66 @@ user:cx_forall_gen_throw :-
 user:cx_forall_act_throw :-
     catch(user:cx_forall_act, E, true),
     E == forall_act.
+% include/3 and exclude/3 keep a successful callback's bindings. Catch
+% rollback and ordinary backtracking must undo those bindings.
+user:cx_inc_roll :-
+    catch((include(=(X), [1], L), throw(e(X))), E, true),
+    E == e(1),
+    var(X),
+    var(L).
+user:cx_exc_roll :-
+    catch((exclude(=(X), [1], L), throw(e(X))), E, true),
+    E == e(1),
+    var(X),
+    var(L).
+user:cx_inc_keep :-
+    Y = kept,
+    catch((include(=(X), [1], _), throw(ball)), ball, true),
+    Y == kept,
+    var(X).
+user:cx_exc_keep :-
+    Y = kept,
+    catch((exclude(=(X), [1], _), throw(ball)), ball, true),
+    Y == kept,
+    var(X).
+user:cx_bind_then_throw(V, 1) :- V = bound.
+user:cx_bind_then_throw(_, 2) :- throw(later_bind).
+user:cx_inc_later_bind :-
+    catch(include(cx_bind_then_throw(V), [1, 2], L), E, true),
+    E == later_bind,
+    var(V),
+    var(L).
+user:cx_exc_later_bind :-
+    catch(exclude(cx_bind_then_throw(V), [1, 2], L), E, true),
+    E == later_bind,
+    var(V),
+    var(L).
+user:cx_inc_backtrack :-
+    include(=(X), [1], L),
+    X == 1,
+    L == [1],
+    ( include(=(Y), [1], _), fail ; var(Y) ).
+user:cx_exc_backtrack :-
+    exclude(=(X), [2], L),
+    X == 2,
+    L == [],
+    ( exclude(=(Y), [2], _), fail ; var(Y) ).
+user:cx_naf_nobind :-
+    \+ (X = 1, fail),
+    var(X).
+% A wholly unbound throw/1 ball is instantiation_error, not a fresh variable.
+user:cx_throw_var :-
+    catch(throw(_), E, true),
+    nonvar(E),
+    E = error(instantiation_error, _).
+user:cx_throw_var_inner :-
+    catch(catch(throw(_), arbitrary_atom, true), E, true),
+    nonvar(E),
+    E = error(instantiation_error, _).
+user:cx_setof_later :-
+    catch(setof(X, user:cx_later_w(W, X), _), E, true),
+    E == later_bag,
+    var(W).
 user:cx_later_clause :-
     catch(user:cx_two(X), E, true),
     E == first,
@@ -380,13 +453,17 @@ catch_preds([
     user:cx_later_clause/0, user:cx_partial/0,
     user:cx_meta_cont/0, user:cx_meta_alt/0, user:cx_meta_after/0,
     user:cx_meta_cut/0, user:cx_alts_ok/0, user:cx_alts_throw/0,
-    user:cx_run/0
+    user:cx_run/0,
+    user:cx_inc_roll/0, user:cx_exc_roll/0, user:cx_inc_keep/0, user:cx_exc_keep/0,
+    user:cx_bind_then_throw/2, user:cx_inc_later_bind/0, user:cx_exc_later_bind/0,
+    user:cx_inc_backtrack/0, user:cx_exc_backtrack/0, user:cx_naf_nobind/0,
+    user:cx_throw_var/0, user:cx_throw_var_inner/0, user:cx_setof_later/0
 ]).
 
 sel_callee_preds([
     cx_throw_atom/0, cx_throw_struct/1, cx_hda_thr/1, cx_help/1,
     cx_help_throw/0, cx_throw_via/0, cx_rec_low/1, cx_pred_throw/1,
-    cx_cmp_throw/3, cx_ite/0, cx_once/0
+    cx_cmp_throw/3, cx_ite/0, cx_once/0, cx_bind_then_throw/2
 ]).
 % Every catch wrapper is listed so selective-caller can lower the ones
 % the emitter accepts. Helpers stay off this list and therefore stay
@@ -407,7 +484,11 @@ sel_caller_preds([
     cx_forall_ok/0, cx_forall_gen_throw/0, cx_forall_act_throw/0,
     cx_later_clause/0, cx_partial/0, cx_meta_cont/0, cx_meta_alt/0,
     cx_meta_after/0, cx_meta_cut/0, cx_alts_ok/0, cx_alts_throw/0,
-    cx_run/0, cx_redo_first/0
+    cx_run/0, cx_redo_first/0,
+    cx_inc_roll/0, cx_exc_roll/0, cx_inc_keep/0, cx_exc_keep/0,
+    cx_inc_later_bind/0, cx_exc_later_bind/0,
+    cx_inc_backtrack/0, cx_exc_backtrack/0, cx_naf_nobind/0,
+    cx_throw_var/0, cx_throw_var_inner/0, cx_setof_later/0
 ]).
 
 emit_modes([
@@ -440,7 +521,10 @@ true_queries([
     cx_bagof_comp_throw, cx_bagof_comp_later, cx_forall_ok,
     cx_forall_gen_throw, cx_forall_act_throw, cx_later_clause, cx_partial,
     cx_meta_cont, cx_meta_alt, cx_meta_after, cx_meta_cut,
-    cx_alts_ok, cx_alts_throw, cx_run
+    cx_alts_ok, cx_alts_throw, cx_run,
+    cx_inc_roll, cx_exc_roll, cx_inc_keep, cx_exc_keep,
+    cx_inc_later_bind, cx_exc_later_bind, cx_inc_backtrack, cx_exc_backtrack,
+    cx_naf_nobind, cx_throw_var, cx_throw_var_inner, cx_setof_later
 ]).
 
 false_queries([

@@ -1366,6 +1366,7 @@ let invoke_goal;
 let collect_goal_solutions;
 let collect_goal_rows;
 let goal_succeeds;
+let goal_commits;
 
 function builtin_naf(program, state) {
   const goal = Runtime.deref(state, Runtime.get_reg(state, 1));
@@ -2628,7 +2629,10 @@ function builtin_include_exclude(program, state, keep) {
   for (let i = 0; i < items.length; i++) {
     const goal = pred1_goal(program, pred, items[i]);
     if (!goal) return false;
-    const ok = goal_succeeds(program, state, goal) === true;
+    // A successful callback keeps its bindings. Those bindings are
+    // trailed so catch/3 and ordinary backtracking can undo them.
+    // \+ /1 still uses goal_succeeds, which discards bindings.
+    const ok = goal_commits(program, state, goal) === true;
     if (ball_in_flight(state)) return false;
     if (ok === keep) out.push(items[i]);
   }
@@ -4042,7 +4046,17 @@ function start_metacall(program, state, tail) {
 // then leave it in flight. The nearest catch/3 restores the machine to
 // the state saved before its goal and unifies the catcher with this copy.
 function builtin_throw(program, state) {
-  const raw = Runtime.get_reg(state, 1);
+  const raw = Runtime.deref(state, Runtime.get_reg(state, 1));
+  // ISO: throw/1 of a wholly unbound ball raises instantiation_error.
+  // A term that merely contains unbound variables is still copied.
+  if (typeof raw === "object" && raw !== null && raw.tag === "unbound") {
+    const ctx = Runtime.new_var(state);
+    state.ball = V.Struct(Runtime.intern(program.intern_table, "error"), [
+      intern_atom(program, "instantiation_error"),
+      ctx
+    ]);
+    return false;
+  }
   state.ball = copy_term_fresh(state, raw, Object.create(null), new Map(), new_ball_var);
   return false;
 }
@@ -4237,7 +4251,23 @@ function run_builtin_or_label(program, parent, goal, shareBindings) {
   return ok;
 }
 
-function run_goal_first_solution(program, parent, goal, shareBindings) {
+// Copy bindings the isolated goal added, and trail each new name on the
+// parent. Replacing the parent table without trailing left those names
+// invisible to undo_trail, so catch/3 and backtracking could not undo them.
+function commit_new_bindings(parent, sub) {
+  const names = Object.keys(sub.bindings || {});
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    if (!Object.prototype.hasOwnProperty.call(parent.bindings, name)) {
+      if (Runtime._prof) Runtime._prof.trailPushes += 1;
+      parent.trail.push(name);
+      parent.bindings[name] = sub.bindings[name];
+    }
+  }
+  parent.var_counter = sub.var_counter;
+}
+
+function run_goal_first_solution(program, parent, goal, shareBindings, commitBindings) {
   goal = unwrap_meta_goal(program, parent, goal);
   const sub = shareBindings ? parent : Runtime.new_state();
   if (!shareBindings) {
@@ -4261,17 +4291,20 @@ function run_goal_first_solution(program, parent, goal, shareBindings) {
   sub.cp = saved_cp;
   sub.meta = saved_meta;
   sub.halt = saved_halt;
-  if (ok) parent.var_counter = sub.var_counter;
-  if (ok && !shareBindings) {
-    parent.bindings = sub.bindings;
-  }
+  if (ok && shareBindings) parent.var_counter = sub.var_counter;
+  if (ok && !shareBindings && commitBindings) commit_new_bindings(parent, sub);
   if (!ok && ball_in_flight(sub)) parent.ball = sub.ball;
   return ok;
 }
 
 goal_succeeds = function (program, parent, goal) {
   goal = Runtime.deref(parent, goal);
-  return run_goal_first_solution(program, parent, goal, false);
+  return run_goal_first_solution(program, parent, goal, false, false);
+};
+
+goal_commits = function (program, parent, goal) {
+  goal = Runtime.deref(parent, goal);
+  return run_goal_first_solution(program, parent, goal, false, true);
 };
 
 invoke_goal = function (program, parent, goal, share) {
