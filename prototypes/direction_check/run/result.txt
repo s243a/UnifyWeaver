@@ -1,0 +1,21 @@
+Votes: commit f12d3bbd43f8, sha256 0abea1909eacbcf3.
+3009 sentences of 398 actions, 5972 statements: 473 right, 468 the wrong way round, 5031 wrong both ways or alone. 46 unsure and left out of every arm.
+  one     log loss 0.1916; accepted at the cutoff from practice: 91.1% of the right, 26.1% of those the wrong way round, 28.9% of the others
+  model   log loss 0.1797; accepted at the cutoff from practice: 92.4% of the right, 12.0% of those the wrong way round, 26.6% of the others
+  order   log loss 0.1755; accepted at the cutoff from practice: 92.4% of the right, 9.2% of those the wrong way round, 26.1% of the others
+  prolog  log loss 0.1739; accepted at the cutoff from practice: 91.8% of the right, 6.0% of those the wrong way round, 25.9% of the others
+  all     log loss 0.1736; accepted at the cutoff from practice: 91.8% of the right, 5.8% of those the wrong way round, 25.7% of the others
+  kinds   log loss 0.1645; accepted at the cutoff from practice: 92.0% of the right, 6.0% of those the wrong way round, 24.4% of the others
+FIRST, the one main question: Prolog's direction over the model that checks itself: log loss lower by +0.0058 (+0.0028 to +0.0088): it helps
+SECOND, not corrected for being another one: Prolog's direction over the model and plain word order: log loss lower by +0.0019 (-0.0001 to +0.0039): inconclusive
+THIRD, no verdict, at the cutoffs from practice: the wrong way round, accepted 6.0% with Prolog and 12.0% without, -6.0% (-8.6% to -3.6%)
+THIRD, no verdict, at the cutoffs from practice: right, accepted 91.8% with Prolog and 92.4% without, -0.6% (-2.6% to +1.4%)
+For description only.
+  the kind of the other party over direction alone: log loss lower by +0.0094 (+0.0052 to +0.0135)
+  word order over the model that checks itself: log loss lower by +0.0042 (+0.0023 to +0.0061)
+  the model that checks itself over the model that does not: log loss lower by +0.0119 (+0.0078 to +0.0162)
+  FIRST in the actions that only the topic test had judged: log loss lower by +0.0051 (-0.0007 to +0.0107)
+  FIRST with every sentence weighed by how many it was drawn from: +0.0053
+  Of 468 sentences where exactly one way round is right: the model scores it higher in 445, word order gets 429, Prolog reads only it in 431, only the other in 23, both in 14
+  Where the model did not score the right one higher (23): Prolog reads the right one in 18, the wrong one in 4, both in 1
+  FIRST without the action that gains most (declare war): +0.0055; 239 of 398 actions gain
