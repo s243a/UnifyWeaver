@@ -285,7 +285,17 @@ class Roster(unittest.TestCase):
             numbers = re.findall(r"^(\d{3})  ", p.read_text(), re.M)
             p.with_name(p.stem + ".answers.txt").write_text("".join(f"{n} yes\n" for n in numbers))
         stops(*pin)                                                                 # nor who the judges were
-        (ballot / "judges.json").write_text(json.dumps({"claude": "one", "gemini": "two"}))
+        told = {j: {"model": j + "-1", "how": "a fresh session", "packets": {p.stem: "s" for p in packets if p.stem.startswith(j)}}
+                for j in B.JUDGES}
+        for bad in ({"claude": "one", "gemini": "two"}, {"claude": told["claude"]},
+                    {**told, "gemini": {**told["gemini"], "packets": {}}}, {**told, "gemini": {**told["gemini"], "model": " "}}):
+            (ballot / "judges.json").write_text(json.dumps(bad))
+            stops(*pin)
+        (ballot / "judges.json").write_text(json.dumps(told))
+        for extra in ("claude_00.answers2.txt", "claude_99.bad.txt"):
+            (ballot / extra).write_text("001 yes\n")
+            stops(*pin)
+            (ballot / extra).unlink()
         stops("pin", ballot, "--frozen", "0" * 64)
         call(*pin)
         stops(*pin)

@@ -25,6 +25,7 @@ import descendants as D  # noqa: E402
 import full_graph_loops as F  # noqa: E402
 import numpy as np  # noqa: E402
 import parent_ballot as P  # noqa: E402
+import parent_ballot_calibration as K  # noqa: E402
 
 CONTROL, NEW = P.ARMS[1], P.ARMS[0]
 
@@ -35,7 +36,8 @@ def quiet(call, *args):
 
 
 def made_up(n):
-    return [{"category": f"c_{i}", NEW: f"few_{i}", CONTROL: f"control_{i}", "admin": i % 10 == 0, "nested": i % 4 == 0}
+    return [{"category": f"c_{i}", NEW: f"few_{i}", CONTROL: f"control_{i}", "admin": i % 10 == 0, "nested": i % 4 == 0,
+             "tie": i % 3 == 0}
             for i in range(n)]
 
 
@@ -48,8 +50,8 @@ class Drawn(unittest.TestCase):
 
     def test_pool_by_plain_walks(self):
         g = self.g
-        # the pinned count, and of 837 every fifth is worked out again
-        self.assertEqual((len(self.rows), self.why["in the pool"], sum(self.why.values())), (837, 837, 11_562))
+        # the pinned count, and of 829 every fifth is worked out again
+        self.assertEqual((len(self.rows), self.why["in the pool"], sum(self.why.values())), (829, 829, 11_562))
         on_cycle = {v for comp in D.components(g.n, g.down) if len(comp) > 1 for v in comp}
         for x, few, control in self.rows[::5]:
             fits = D.eligible(g, 32, x)
@@ -135,16 +137,19 @@ class Ballot(unittest.TestCase):
         t = P.tally(key, self.said(key, names))
         self.assertEqual([t[k] for k in ("won", "lost", "opposite", "one says same", "both say same", "unsure", "decided")],
                          [140, 60, 20, 20, 40, 20, 200])
-        self.assertEqual((t["wins_needed"], t["verdict"]), (115, "the parent with the fewest descendants tells more"))
-        self.assertAlmostEqual(t["power_at_60_percent"], 0.79, 2)
-        self.assertAlmostEqual(t["lead_needed"], 1.96 * math.sqrt(200))
+        only = t["only_described"]
+        self.assertEqual(t["verdict"], "the parent with the fewest descendants clearly tells more")
+        self.assertEqual(t["share_of_all_if_every_undecided_one_were"], {"lost": 140 / 300, "won": 240 / 300})
+        self.assertAlmostEqual(only["lead_needed_with_near_items_together"], 1.96 * math.sqrt(200))
+        self.assertEqual((only["lead"], only["sign_test_p"] < 1e-7), (80, True))
         self.assertAlmostEqual(t["judges"]["agreement"], 0.8)
         self.assertEqual(t["judges"]["same_again"], {"claude": 20, "gemini": 20})
-        self.assertEqual(t["votes"], {NEW: 280 + 40 + 20, CONTROL: 120 + 20})
-        self.assertEqual(sum(t["only_described"]["a housekeeping title"].values()), 30)
-        self.assertEqual(sum(t["only_described"]["one parent is below the other"].values()), 75)
+        self.assertEqual(only["votes"], {NEW: 280 + 40 + 20, CONTROL: 120 + 20})
+        self.assertEqual(sum(only["a housekeeping title"].values()), 30)
+        self.assertEqual(sum(only["one parent is below the other"].values()), 75)
+        self.assertEqual(sum(only["a tie in one of the counts"].values()), 100)
         other = P.tally(key, self.said(key, lambda j, i, s: {NEW: CONTROL, CONTROL: NEW}.get(names(j, i, s), names(j, i, s))))
-        self.assertEqual(other["verdict"], "the parent with the fewest children tells more")
+        self.assertEqual(other["verdict"], "the parent with the fewest children clearly tells more")
 
     def test_a_judge_who_always_says_a_is_no_judge(self):
         key = self.key()[1]
@@ -155,9 +160,9 @@ class Ballot(unittest.TestCase):
         self.assertEqual(t["judges"]["places"]["claude"]["a"], 300)
 
     def test_verdicts(self):
-        def verdict(won, lost, near=None, agree=1.0):
-            n = won + lost + 40
-            key = self.key(n, near)[1]
+        def verdict(won, lost, agree=1.0, more=40):
+            n = won + lost + more
+            key = self.key(n)[1]
             apart = round((1 - agree) * n)
 
             def names(judge, i, second):
@@ -165,11 +170,12 @@ class Ballot(unittest.TestCase):
                     return "same" if i < n - apart or judge == "claude" else NEW
                 return NEW if i < won else CONTROL
             return P.tally(key, self.said(key, names))["verdict"]
-        self.assertEqual(verdict(110, 100), "no difference shown")
+        self.assertEqual(verdict(133, 67), "no clear difference")                   # though the sign test says p < 0.001
+        self.assertEqual(verdict(134, 66), "the parent with the fewest descendants clearly tells more")
+        self.assertEqual(verdict(80, 40), "the parent with the fewest descendants clearly tells more")
+        self.assertEqual(verdict(40, 80), "the parent with the fewest children clearly tells more")
+        self.assertEqual(verdict(60, 50, agree=0.65, more=60), "can't be judged this way")
         self.assertEqual(verdict(60, 39), "inconclusive: too few categories decided")
-        self.assertEqual(verdict(120, 80), "the parent with the fewest descendants tells more")
-        together = [[j for j in range(240) if j // 20 == i // 20] for i in range(240)]
-        self.assertEqual(verdict(120, 80, together), "inconclusive: the sign test and the check on near categories disagree")
 
     def test_lead_needed(self):
         won = [1] * 30 + [0] * 20
@@ -203,6 +209,16 @@ class Ballot(unittest.TestCase):
             frozen = json.loads((ballot / "frozen.json").read_text())
             self.assertEqual((frozen["rehearsal"], frozen["drawn"], frozen["commit"], len(frozen["files"])), (False, 300, "abc", 17))
             pin = ["pin", ballot, "--frozen", sha(ballot / "frozen.json")]
+            again = ["check", *pin[1:]]
+            call(*again)
+            with mock.patch.object(P, "SEED", 1):
+                stops(*again)                                                       # another draw isn't the same ballot
+            with mock.patch.object(P.np, "__version__", "0"):
+                stops(*again)
+            self.assertIn("docs/proposals/CATEGORY_PARENT_TEST_PLAN.md", frozen["pinned"])
+            changed = {**frozen, "pinned": {**frozen["pinned"], "README.md": "0"}}
+            with mock.patch.object(P.B, "frozen_at", lambda *_: changed):
+                stops(*again)
             stops(*pin)
             packets = list(ballot.glob("*_*.txt"))
             for p in packets:
@@ -210,7 +226,9 @@ class Ballot(unittest.TestCase):
                 numbers = re.findall(r"^(\d{3})  ", p.read_text(), re.M)
                 p.with_name(p.stem + ".answers.txt").write_text("".join(f"{n} {random.Random(n).choice('ab')}\n" for n in numbers))
             stops(*pin)
-            (ballot / "judges.json").write_text(json.dumps({"claude": "one", "gemini": "two"}))
+            (ballot / "judges.json").write_text(json.dumps({
+                j: {"model": j + "-1", "how": "a fresh session", "packets": {p.stem: "s" for p in packets if p.stem.startswith(j)}}
+                for j in P.B.JUDGES}))
             bad = packets[0].with_name(packets[0].stem + ".answers.txt")
             text = bad.read_text()
             bad.write_text(text.replace(" a", " yes", 1))
@@ -231,6 +249,24 @@ class Ballot(unittest.TestCase):
             call(*score())
             self.assertEqual(json.loads(result.read_text())["verdict"], "can't be judged this way")
             stops(*score())
+
+
+class Calibration(unittest.TestCase):
+    def test_kept_output(self):
+        kept = json.loads((P.HERE / "results" / "parent_ballot_calibration.json").read_text())
+        self.assertEqual((kept["clear_at"], kept["floor"], kept["items"]), (P.CLEAR, P.FLOOR, P.DRAWN))
+        self.assertLess(kept["most_false"], 0.055)
+
+    def test_answers_hang_together_as_said(self):
+        rng, n = np.random.default_rng(0), 60
+        pairs = np.kron(np.eye(n // 2), np.ones((2, 2)))
+        for kind, share in (("none", 0), ("linked", 1.0)):
+            a, b = K.answers(rng, kind, share, 0.0, n, {"linked": pairs}, 0.0, 4000)
+            both = (a == b)
+            alike = np.mean(a[:, ::2][both[:, ::2] & both[:, 1::2]] == a[:, 1::2][both[:, ::2] & both[:, 1::2]])
+            self.assertAlmostEqual(alike, 0.5 if kind == "none" else 0.91, delta=0.02)  # twins share all but the judges' own
+        m, w = K.tried(rng, "none", 0, 0.0, n, {}, 0.0, 4000)
+        self.assertAlmostEqual(w.sum() / m.sum(), 0.5, delta=0.01)
 
 
 if __name__ == "__main__":

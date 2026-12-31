@@ -12,8 +12,8 @@ key.json, which no judge may see, and frozen.json with the hashes of everything;
 before anyone answers. Each judge gets every link once, in an order of its own, and 20 of them twice.
 The two links of a pair, and the two copies of a repeated one, are never in the same packet.
 Answers go beside the packets, as claude_00.answers.txt for claude_00.txt. An answer that can't be read is
-kept as claude_00.bad.txt, and the whole packet is asked once more. judges.json says which model each judge was
-and how it was asked. ``pin`` checks that every packet is answered, hashes all of that into answers.json,
+kept as claude_00.bad.txt, and the whole packet is asked once more. judges.json has for each judge the exact
+"model", "how" it was asked, and for each of its "packets" the session that answered it. Any other file is refused. ``pin`` checks that every packet is answered, hashes all of that into answers.json,
 and shows no answer. The two SHA are those of frozen.json and answers.json as committed: before the first
 answer, and before the first score. With --rehearsal ``make`` takes a made-up roster, and every file says so.
 
@@ -298,11 +298,19 @@ def said_in(folder, frozen, allowed=SAYS):
         except (OSError, ValueError) as e:
             raise SystemExit(f"{path.name}: {e}") from None
         used[path.name] = digest(path.read_bytes())
-    for path in sorted(folder.glob("*.bad.txt")):
-        used[path.name] = digest(path.read_bytes())
+    packets = {name[:-4] for name in frozen["files"] if name != "key.json"}
+    for path in sorted(folder.iterdir()):
+        if path.name in {f"{x}.bad.txt" for x in packets}:
+            used[path.name] = digest(path.read_bytes())
+        elif path.name not in {*frozen["files"], *used, "frozen.json", "answers.json", "judges.json"}:
+            raise SystemExit(f"{path.name} doesn't belong there")
     judges = json.loads((folder / "judges.json").read_text(encoding="utf-8"))
-    if set(judges) != set(said) or not all(isinstance(v, str) and v.strip() for v in judges.values()):
-        raise SystemExit("judges.json has to say of each judge which model it was and how it was asked")
+    told = lambda x: isinstance(x, str) and x.strip() != ""  # noqa: E731
+    if set(judges) != set(said) or not all(
+            isinstance(v, dict) and told(v.get("model")) and told(v.get("how")) and isinstance(v.get("packets"), dict) and
+            set(v["packets"]) == {x for x in packets if x.startswith(f"{j}_")} and all(map(told, v["packets"].values()))
+            for j, v in judges.items()):
+        raise SystemExit("judges.json has to say which model each judge was, how it was asked, and who answered each packet")
     used["judges.json"] = digest((folder / "judges.json").read_bytes())
     return said, used
 

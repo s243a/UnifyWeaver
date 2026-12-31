@@ -23,12 +23,19 @@ From the English graph in the repo (`wide_enwiki`), at the cap of 32 children:
 | left out: the title is also in the Simple English graph, where rules were developed | 350 |
 | left out: shown as an example in DESCENDANTS.md | 6 |
 | left out: on a cycle | 6 |
-| left out: the pick depends on how cycles are handled | 4 |
-| **left to draw from** | **837** |
+| left out: the pick depends on how cycles are handled | 12 |
+| **left to draw from** | **829** |
 | **drawn, with seed 0** | **300** |
 
 **No category is in two items,** as the one filed or as either parent. So no parent is judged twice, which the design
-left to a second analysis. At most 386 could be drawn that way with this seed.
+left to a second analysis. This seed could give 383 that way. The draw takes categories in random order and skips
+those that clash with an earlier one, so it leans a little away from busy parents. The result holds for these 300 and is not
+an estimate for all 829.
+
+- **Cycles.** The pick has to be the same with a cycle's categories tied, with the links cut that the baseline cuts, and with
+  every other set as small, one group at a time.
+- **Ties.** The first link in the file wins a tie, in either rule. That settled at least one of the two picks in 81 of the
+  300, which are also shown apart.
 
 ## 3. The ballot
 
@@ -55,49 +62,54 @@ test ends at the first line that fits:
 |---|---|
 | the judges give the same answer on under 70% of the categories, or one repeats itself on fewer than 14 of 20 | can't be judged this way |
 | under 100 categories are decided | inconclusive |
-| the exact two-sided sign test at 5% and the check on near categories disagree | inconclusive |
-| both favour one rule | that rule's parent tells more |
-| neither does | no difference shown |
+| one rule wins **at least two in three** of the decided | that rule's parent **clearly** tells more |
+| neither does | no clear difference |
 
-**The check on near categories.** Two items are near if a link joins a category of one to a category of the other, or if two
-of their categories share a parent with at most 32 children. Each item has 10 near ones on average, and 35 at most. Near items may be answered alike,
-so one rule needs a larger lead: 1.96 times the spread that the answers show when near items are added up together.
-It is never less than for independent items. Nothing is passed on from neighbour to neighbour. Joined up that way, 293 of
-the 300 fall into one cluster, which is what stopped the
-[loop test](CATEGORY_LOOP_CUTS_TEST_PLAN.md).
+**Why two in three, and not a 5% sign test.** The categories come from one slice, so answers can hang together: by topic, by
+neighbour, or by the packet they came in. A sign test takes them as independent. Two in three is a fixed bar that holds up when they aren't.
+[`parent_ballot_calibration.py`](../../examples/ptx_category_neighbours/parent_ballot_calibration.py) tries both on made-up answers to
+the real draw, 4,000 times each:
 
-**What this can show.** With 200 decided, 115 wins pass. In a simulation with two thirds decided, both checks together do this:
+| made-up answers hang together .. | the sign test finds a difference that isn't there | two in three does | two in three finds one, if a rule is right in 65% | 70% | 75% |
+|---|---:|---:|---:|---:|---:|
+| not at all | 4% | 0% | 33% | 84% | 99% |
+| linked items, 60% shared | 19% | 0% | 39% | 74% | 95% |
+| near items, 30% shared | 26% | 1% | 41% | 72% | 93% |
+| near items, 60% shared | 37% | 5% | 44% | 68% | 88% |
+| by 10 broad topics, 20% shared | 34% | 3% | 43% | 68% | 88% |
+| by packet, 30% shared | 20% | 1% | 39% | 74% | 95% |
 
-| made-up truth | no real difference, but one is found | found, if right in 60% | found, if right in 65% |
-|---|---:|---:|---:|
-| all answers independent | 3% | 76% | 98% |
-| linked items share 30% of what decides an answer | 6% | 67% | 95% |
-| all near items share 30% | 12% | 57% | 87% |
+- *Near* means joined by a link, or by a common parent with at most 32 children: 10 others for each item on average.
+- **So a clear result can be trusted within that range, and a small advantage will be missed.** If one rule is right in 60%, two in three
+  finds it in 3% to 21% of tries. "No clear difference" doesn't mean that the rules are equal.
+- About 173 to 184 of the 300 are decided in this table. If the judges say "same" far more often, about 90 are, and
+  the test mostly ends as inconclusive. The whole output is in [`results/`](../../examples/ptx_category_neighbours/results/parent_ballot_calibration.json).
 
-So a result near the line is weaker than its 5% says. With the sign test alone, the last row's 12% would be 21%.
-
-Always shown beside it, deciding nothing: every count, kappa, how often each judge said a and b, the
-items with a housekeeping title (43) and without, those where one parent lies below the other (54) and the rest, and each
-judge's own votes.
+**Always shown beside it, deciding nothing:** the share won, and the share of all 300 if every undecided one had gone one
+way or the other; the sign test; the lead that near items added up together would ask for; every count, kappa and each
+judge's own votes; how often each said a and b; and four splits: housekeeping titles (45), ties (81), one parent below the
+other (46), and the rest of each.
 
 ## 5. What follows from it
 
 | result | what we do |
 |---|---|
-| fewest descendants tells more | recommend `closest_span/3`. Making it the default is a separate question for John |
-| fewest children tells more | keep `closest/3` |
-| no difference shown, inconclusive or can't be judged | keep `closest/3`, the simpler one, and say that nothing was shown |
+| fewest descendants clearly tells more | recommend `closest_span/3`. Making it the default is a separate question for John |
+| fewest children clearly tells more | keep `closest/3` |
+| anything else | keep `closest/3`, the simpler one, and report the numbers as they are |
 
 Test 2b, picking the parent by distance, count and entropy together, stays a question of its own.
 
 ## 6. Order, and where it stops
 
 1. dot reviews this plan and the code.
-2. **Freeze:** `parent_ballot.py make` writes the packets, the key and `frozen.json`, which holds the hashes of the packets, key,
-   prompt, scripts and both graphs. The hash of `frozen.json` is committed.
+2. **Freeze:** `parent_ballot.py make` writes the packets, the key and `frozen.json`. That file holds the commit, the NumPy
+   version, and the hashes of the packets, the key, this plan, the prompt, both graphs, the calibration and every script the picks go
+   through. `check` makes it all again in a fresh checkout and compares. Then the hash of `frozen.json` is committed.
 3. **Judging**, once, after John's yes.
-4. **Pin:** `pin` checks that every packet is answered, and hashes the answers, any failed try and a note on who the
-   judges were. It shows no answer. That hash is committed.
+4. **Pin:** `pin` checks that every packet is answered, and hashes the answers, any failed try and `judges.json`: the exact
+   model of each judge, how it was asked, and which session answered each packet. It refuses any other file and shows no
+   answer. That hash is committed.
 5. **Score**, once. It asks for both hashes and refuses if anything differs. Then answers and key are published.
 
 ## 7. What differs from the design
@@ -105,16 +117,16 @@ Test 2b, picking the parent by distance, count and entropy together, stays a que
 | the design said | here | why |
 |---|---|---|
 | 250 categories | 300 | both judges must agree on a pick, so fewer get decided |
+| a sign test at 5%, 115 of 200 | two in three of the decided | the sign test alone is fooled too often when answers hang together |
 | one category for each pair of parents | no category in two items at all | nearly as many are left, and they depend less on each other |
-| resample clusters that share a parent | the check on near categories | with no shared parent there are no such clusters, but links still tie items together |
+| resample clusters that share a parent | none | no two items share a parent. Joined up through links and common parents, nearly all fall into one cluster, which is what stopped the [loop test](CATEGORY_LOOP_CUTS_TEST_PLAN.md) |
 | 2a before 1a | after it | John asked for the loops first |
 
 All of this was set before anything was judged.
 
 ## 8. Limits
 
+- The question is about what a title tells. It isn't which parent is the best place to look for neighbours.
 - The judges rate titles, not the articles or what a neighbour search returns.
-- "Tells more" is not all that "closest" could mean. A narrow parent may tell more and still not be the best place to look for
-  neighbours.
 - It covers the one category in ten where the rules differ, in one slice of English Wikipedia.
 - The judges are language models that know Wikipedia. They may share a taste, which their agreement can't show.

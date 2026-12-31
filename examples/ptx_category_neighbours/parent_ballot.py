@@ -6,6 +6,7 @@ children? The blind ballot of docs/proposals/CATEGORY_PARENT_TEST_PLAN.md, and i
 
     python3 parent_ballot.py draw                                   # how many categories there are to draw from
     python3 parent_ballot.py make DIR
+    python3 parent_ballot.py check DIR --frozen SHA                 # makes it all again and compares
     python3 parent_ballot.py pin DIR --frozen SHA
     python3 parent_ballot.py score DIR --frozen SHA --answers SHA --out result.json
 
@@ -31,28 +32,40 @@ import numpy as np
 DATA, OTHER, CAP = "wide_enwiki", "wide_simplewiki", 32
 DRAWN, REPEATS, SIZE, SEED = 300, 20, 40, 0
 FLOOR, AGREE, SAME_AGAIN = 100, 0.70, 14
+CLEAR = 2 / 3                                           # the share of the decided that makes a clear result
 ARMS = ("descendants", "children")                      # the one the test is about, and its control
 SAYS = ("a", "b", "same", "unsure")
 # shown in DESCENDANTS.md, so whoever wrote this has seen their two parents
 SHOWN = ("Computer_vision", "Determinacy", "Hypertext_Transfer_Protocol", "Abstract_data_types", "Awards_by_subject",
          "Process_safety", "Mechanics_journals", "Companies_by_continent")
 EXAMPLES = {"Lighthouses_in_Ireland", "Lighthouses", "Buildings", "Violins", "1550s_introductions", "Stringed_instruments"}
-PROMPT = Path(__file__).with_name("parent_ballot_prompt.txt")
+HERE = Path(__file__).resolve().parent
+PROMPT, PLAN = HERE / "parent_ballot_prompt.txt", C.REPO / "docs" / "proposals" / "CATEGORY_PARENT_TEST_PLAN.md"
+PINNED = [PLAN, PROMPT, HERE / "results" / "parent_ballot_calibration.json", *(HERE / f"{x}.py" for x in (
+    "parent_ballot", "parent_ballot_calibration", "loop_ballot", "categories", "compare", "descendants", "cycle_cuts",
+    "full_graph_loops", "full_graph_entropy", "encode_titles", "meaning"))]
 
 
 def pool(g, other, shown=SHOWN, cap=CAP):
     """[(category, its parent with the fewest descendants, its parent with the fewest children)] where the two
-    differ, in order of title, and how many were left out and why. Both ways to handle a cycle, tying its
-    categories or cutting the fewest links, have to pick the same parent, so the test isn't about that."""
+    differ, in order of title, and how many were left out and why. The pick with the fewest descendants has to be
+    the same when the categories of a cycle are tied, with the fewest links cut that the baseline cuts, and with each other
+    set as small, one cycle's group at a time, so the test isn't about that. The first link wins a tie."""
     orders, cuts, _ = Q.orders_of(g)
     pick = {k: Q.chosen(g, cap, orders[k]) for k in ("children", "spans", "cut")}
+    arcs = [(p, c) for c, p in g.links]
+    cut, moves = {k for one in cuts for k in one.links}, set()
+    for one in cuts:
+        for ks in (one.optimal or [])[1:]:
+            other_pick = Q.chosen(g, cap, Q.K.spans_without(g.n, arcs, sorted(cut - set(one.links) | set(ks))))
+            moves.update(x for x, p in other_pick.items() if p != pick["cut"][x])
     on_cycle, name = {v for one in cuts for v in one.nodes}, lambda v: g.names[v - 1]
     out, why = [], collections.Counter()
     for x in sorted(pick["children"], key=name):
         few, control = pick["cut"][x], pick["children"][x]
         reason = ("same parent" if few == control else "in the other graph" if name(x) in other else
                   "shown before" if name(x) in shown else "on a cycle" if x in on_cycle else
-                  "the two ways with cycles differ" if few != pick["spans"][x] else None)
+                  "the pick depends on how cycles are handled" if few != pick["spans"][x] or x in moves else None)
         why[reason or "in the pool"] += 1
         if reason is None:
             out.append((x, few, control))
@@ -132,13 +145,10 @@ def verdict(t, judges):
         return "can't be judged this way"
     if t["decided"] < FLOOR:
         return "inconclusive: too few categories decided"
-    lead = t["won"] - t["lost"]
-    side = (lead > 0) - (lead < 0)
-    by_sign, by_near = side * (t["p"] <= 0.05), side * (abs(lead) > t["lead_needed"])
-    if by_sign != by_near:
-        return "inconclusive: the sign test and the check on near categories disagree"
-    return {1: "the parent with the fewest descendants tells more", -1: "the parent with the fewest children tells more",
-            0: "no difference shown"}[by_sign]
+    for won, name in ((t["won"], ARMS[0]), (t["lost"], ARMS[1])):
+        if won >= CLEAR * t["decided"] - 1e-9:
+            return f"the parent with the fewest {name} clearly tells more"
+    return "no clear difference"
 
 
 def tally(key, said):
@@ -180,22 +190,41 @@ def tally(key, said):
     t = count(each)
     at = [i for i in every if each[i] in ("won", "lost")]
     won = [int(each[i] == "won") for i in at]
-    t.update(decided=len(at), share_won=sum(won) / len(at) if at else None, **B.sign_test(t["won"], t["lost"]))
-    del t["power_at_two_in_three"]
-    t["power_at_60_percent"] = B.tail(len(at), t["wins_needed"], 0.6) if t["wins_needed"] else 0.0
+    t.update(decided=len(at), share_won=sum(won) / len(at) if at else None)
+    t["share_of_all_if_every_undecided_one_were"] = {"lost": t["won"] / n, "won": (n - t["lost"]) / n}
     close = np.zeros((n, n), dtype=bool)
     for i, js in enumerate(key["near"]):
         close[i, js] = True
-    t["lead_needed"] = lead_needed(won, close[np.ix_(at, at)])
     t["verdict"] = verdict(t, judges)
+    described = {"sign_test_p": B.sign_test(t["won"], t["lost"])["p"], "lead": t["won"] - t["lost"],
+                 "lead_needed_with_near_items_together": lead_needed(won, close[np.ix_(at, at)])}
     split = collections.defaultdict(list)
     for i, x in enumerate(items):
         split["a housekeeping title" if x["admin"] else "no housekeeping title"].append(each[i])
+        split["a tie in one of the counts" if x["tie"] else "no tie in either count"].append(each[i])
         split["one parent is below the other" if x["nested"] else "neither parent is below the other"].append(each[i])
     # a judge who names a parent counts one, whatever the other says
     votes = {s: sum(first[j][i] == s for j in first for i in every) for s in ARMS}
-    return {"judges": judges, **t, "only_described": {k: count(v) for k, v in sorted(split.items())}, "votes": votes,
-            "each": each}
+    return {"judges": judges, **t, "only_described": {**described, "votes": votes, **{
+        k: count(v) for k, v in sorted(split.items())}}, "each": each}
+
+
+def spans_after_the_cut(g):
+    """The baseline's count of descendants, with its cut."""
+    return Q.orders_of(g)[0]["cut"]
+
+
+def built(rehearsal=False):
+    """({file name: text} of the whole ballot, frozen.json as an object)."""
+    items, close, about = ballot_items()
+    if len(items) < DRAWN:
+        raise SystemExit("fewer categories than planned")
+    files, key = make(items, PROMPT.read_text(encoding="utf-8"))
+    files["key.json"] = json.dumps({**key, "near": close}, ensure_ascii=False) + "\n"
+    return files, {"rehearsal": rehearsal, "commit": F.git("rev-parse", "HEAD"), **about, "numpy": np.__version__,
+                   "script_sha256": B.digest(Path(__file__).read_bytes()),
+                   "pinned": {str(p.relative_to(C.REPO)): B.digest(p.read_bytes()) for p in PINNED},
+                   "files": {name: B.digest(text) for name, text in sorted(files.items())}}
 
 
 def ballot_items(most=DRAWN):
@@ -207,8 +236,15 @@ def ballot_items(most=DRAWN):
     name = lambda v: g.names[v - 1]  # noqa: E731
     if EXAMPLES & {name(v) for row in drawn for v in row}:
         raise SystemExit("an example of the prompt is in the test")
+    below = spans_after_the_cut(g)
+
+    def tie(x, few, control):
+        """Whether the first link had to settle either pick."""
+        fits = D.eligible(g, CAP, x)
+        return sum(below[p] == below[few] for p in fits) > 1 or sum(g.size[p] == g.size[control] for p in fits) > 1
     items = [{"category": name(x), "descendants": name(few), "children": name(control),
               "admin": any(F.ADMIN.search(name(v)) for v in (x, few, control)),
+              "tie": tie(x, few, control),
               "nested": few in D.walk(control, g.down) or control in D.walk(few, g.down)} for x, few, control in drawn]
     close = near(g, drawn)
     about = {"pool": why, "drawn": len(drawn), "could_be_drawn": len(draw(rows, len(rows))),
@@ -221,38 +257,35 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     do = ap.add_subparsers(dest="do", required=True)
     do.add_parser("draw")
-    m, pin, s = do.add_parser("make"), do.add_parser("pin"), do.add_parser("score")
-    for x in (m, pin, s):
+    m, again, pin, s = (do.add_parser(x) for x in ("make", "check", "pin", "score"))
+    for x in (m, again, pin, s):
         x.add_argument("ballot", type=Path)
     m.add_argument("--rehearsal", action="store_true", help="to try the code: not a ballot for judges")
-    for x in (pin, s):
+    for x in (again, pin, s):
         x.add_argument("--frozen", required=True, help="the SHA-256 of frozen.json, as committed before any answer")
     s.add_argument("--answers", required=True, help="the SHA-256 of answers.json, as committed before the score")
     s.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
-    if a.do in ("draw", "make"):
-        items, close, about = ballot_items()
-        if a.do == "draw":
-            print(json.dumps(about, indent=1))                             # numbers only, no title
-            return
+    if a.do == "draw":
+        print(json.dumps(ballot_items()[2], indent=1))                     # numbers only, no title
+        return
+    if a.do == "make":
         if F.git("status", "--porcelain", "-uno") and not a.rehearsal:
             raise SystemExit("a tracked file was changed")
-        if len(items) < DRAWN:
-            raise SystemExit("fewer categories than planned")
-        files, key = make(items, PROMPT.read_text(encoding="utf-8"))
-        files["key.json"] = json.dumps({**key, "near": close}, ensure_ascii=False) + "\n"
+        files, frozen = built(a.rehearsal)
         a.ballot.mkdir(parents=True)                                       # an earlier ballot stops it here
         for name, text in files.items():
             (a.ballot / name).write_text(text, encoding="utf-8")
-        frozen = {"rehearsal": a.rehearsal, "commit": F.git("rev-parse", "HEAD"), **about,
-                  "prompt_sha256": B.digest(PROMPT.read_bytes()), "script_sha256": B.digest(Path(__file__).read_bytes()),
-                  "loop_ballot_sha256": B.digest(Path(B.__file__).read_bytes()),
-                  "files": {name: B.digest(text) for name, text in sorted(files.items())}}
         B.new(a.ballot / "frozen.json", json.dumps(frozen, indent=1) + "\n")
         return
     frozen = B.frozen_at(a.ballot, a.frozen, __file__)
-    if B.digest(Path(B.__file__).read_bytes()) != frozen["loop_ballot_sha256"]:
+    if any(B.digest((C.REPO / p).read_bytes()) != sha for p, sha in frozen["pinned"].items()):
         raise SystemExit("not what was frozen")
+    if a.do == "check":
+        if {**built(frozen["rehearsal"])[1], "commit": None} != {**frozen, "commit": None}:
+            raise SystemExit("made again, it isn't the same ballot")
+        print("the same ballot")
+        return
     said, used = B.said_in(a.ballot, frozen, SAYS)
     if a.do == "pin":
         B.new(a.ballot / "answers.json", json.dumps({"frozen_sha256": a.frozen, "files": used}, indent=1) + "\n")
