@@ -4,7 +4,7 @@ A language model says that a sentence supports a statement. Can Prolog's grammar
 
 ## The answer
 
-**Yes, where Prolog can read the sentence.** Tested once, on 3,009 new sentences of 398 actions that earlier tests had used. Each gives two statements, "X beat at least one of the countries" and the reverse: 5,972 in all, 473 right and 468 the wrong way round.
+**Yes, in this sample: new sentences that Prolog reads, with actions that earlier tests had used.** Tested once, on 3,009 sentences of 398 actions. Each gives two statements, "X beat at least one of the countries" and the reverse, so 6,018. The readers were unsure of 46, which are left out. Of the 5,972 scored, 473 are right and 468 are the wrong way round.
 
 | | Reversed statements accepted | Right ones accepted | Log loss |
 |---|---|---|---|
@@ -25,7 +25,7 @@ The cutoffs were fixed in practice, before the test. "Order" is who stands befor
 
 For description only.
 
-- **Asking the model both ways is the cheapest gain,** 0.0119 (0.0078 to 0.0162), and it needs no Prolog.
+- **Asking the model both ways is the largest gain seen without any grammar,** 0.0119 (0.0078 to 0.0162), and it needs no Prolog.
 - **Where the model goes wrong, Prolog mostly doesn't.** In 468 sentences exactly one way round is right. The model didn't score the right one higher in 23, and Prolog read only the right one in 18 of them, only the wrong one in 4, and both in 1.
 - **Prolog alone is no better at direction than the model:** it read only the right one in 431 of the 468, only the wrong one in 23 and both in 14. The model got 445, word order 429. They help because they fail on different sentences.
 - **The kind of the other party helps with another mistake.** Knowing that the other party is, say, no country lowers the log loss by a further 0.0094 (0.0052 to 0.0135). It doesn't lower the reversed ones further.
@@ -33,7 +33,7 @@ For description only.
 
 ## Its limits
 
-- **Only sentences that Prolog reads,** 13,652 of the 58,510 found (23%). For the rest nothing was tested.
+- **Only sentences that Prolog reads,** 13,652 of the 58,510 found (23%). That is a share of the candidates that were harvested, not of Wikipedia. For the rest nothing was tested.
 - **Known actions.** Each of the 398 has sentences in practice. No sign knows a word, but this doesn't show how the check does on new actions.
 - **Most wrong statements aren't reversed ones.** They are wrong both ways round, and there the check does little: 25.9% are accepted, against 26.6%.
 - It says nothing about search order. Earlier tests found no clear gain there.
