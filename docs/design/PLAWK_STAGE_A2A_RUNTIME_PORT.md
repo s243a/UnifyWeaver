@@ -106,13 +106,15 @@ Live `gawk` probes under `LC_ALL=C` (Ubuntu `gawk` 5.2.x):
 2. **Signed zero presentation:** libc `strtod("-0")` preserves a negative-zero
    bit pattern (`printf "%.1f"` may show `-0.0`); gawk `($1+0)` normalizes to
    `+0` (`0.0`). Numeric equality to zero still holds.
-3. **Whitespace-only fields vs raw C strings:** gawk default FS strips a
-   whitespace-only record to an unassigned `$1` before truth; these helpers
-   operate on the raw C string the caller passes. Kind/FS trimming is a caller
-   concern, not widened here.
+3. **Whitespace-only raw strings:** with default FS, gawk may strip or split
+   whitespace before `$1`; suite oracles use `FS="\n"` so `$1` is the whole
+   record (spaces/tabs preserved), matching the raw C strings these helpers
+   see. Callers that pass FS-trimmed fields are outside this fragment.
 4. **Cmp kind tags:** whether an operand is number / strnum / string literal is
-   decided by the caller (provenance). Matrix cells that only differ by that
-   tagging are not inferred inside these helpers.
+   decided by the caller (provenance). The suite pins those cells in
+   `pinned_cmp_matrix_kinds_caller_decided` — that matrix is **not** a live
+   gawk oracle (live type/coercion/truth claims are separate `gawk_oracle_*`
+   tests).
 
 ## Compatibility tests
 
@@ -120,9 +122,11 @@ Live `gawk` probes under `LC_ALL=C` (Ubuntu `gawk` 5.2.x):
 
 - Base evidence: default module lacks helpers; linking a driver that calls
   `@wam_looks_numeric` fails (undefined symbol).
-- Opt-in: hybrid body identity; hybrid/port behavior parity; gawk oracles for
-  looks-numeric / strtod / truth / cmp matrix; null-safe helpers; A1+A2a no
-  duplicates; default ≡ explicit false; argv-safe clang with spaces in paths.
+- Opt-in: hybrid body identity; hybrid/port behavior parity; live gawk oracles
+  for looks-numeric / strtod / truth (incl. tab-padded numerics under
+  `FS="\n"`); pinned cmp-kind matrix (caller provenance, not a live oracle);
+  hex LLVM `\\09` tab escapes; null-safe helpers; A1+A2a no duplicates;
+  default ≡ explicit false; argv-safe clang with spaces in paths.
 
 ### Suite commands and counts (local verification)
 
@@ -134,7 +138,7 @@ python3 tests/fixtures/plawk_stage_a2a/compare_awk_strnum_bodies.py
 
 | Suite | exit | executed | skipped | failed |
 |-------|-----:|---------:|--------:|-------:|
-| `tests/core/test_wam_llvm_awk_strnum_runtime.pl` | 0 | 16 | 0 | 0 |
+| `tests/core/test_wam_llvm_awk_strnum_runtime.pl` | 0 | 17 | 0 | 0 |
 | `tests/core/test_wam_llvm_awk_fatal_runtime.pl` (A1) | 0 | 16 | 0 | 0 |
 | `tests/core/test_wam_llvm_assoc_i64_runtime.pl` | 0 | 2 | 0 | 0 |
 | `tests/test_ptx_body_shape.pl` | 0 | 113 | 0 | 0 |
@@ -166,4 +170,4 @@ clang `use of undefined value '@wam_looks_numeric'`. Head opt-in links and runs.
 
 Primary Linux `test` job runs the focused suite with fail-closed counts
 (`clang`, `gawk`, `python3` required; install `gawk` narrowly if missing;
-any skip or unexpected count fails).
+expects executed=17 passed=17 skipped=0 failed=0).

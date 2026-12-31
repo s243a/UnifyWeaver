@@ -16,8 +16,12 @@
 % Kind tags for @wam_strnum_cmp are caller-decided provenance (0=number,
 % 1=strnum/input-derived, 2=string literal) - not inferred by these helpers.
 %
-% Live gawk oracle probes run under LC_ALL=C. Inherited divergences
-% (signed specials +inf/-nan) are asserted as plawk behavior, not widened.
+% Live gawk oracle probes (type/coercion/truth) run under LC_ALL=C with
+% FS="\n" so the whole record is $1 (spaces/tabs preserved). The cmp-kind
+% matrix is PINNED helper behavior (caller provenance), not a live oracle.
+% Inherited divergences (signed specials +inf/-nan) are asserted as plawk
+% behavior, not widened. Test C-string fixtures are ASCII-only; LLVM \\XX
+% escapes are hexadecimal.
 
 :- use_module(library(filesex), [make_directory_path/1, directory_file_path/3]).
 :- use_module(library(option)).
@@ -284,27 +288,30 @@ fail:
     assertion(Err == "").
 
 test(gawk_oracle_looks_numeric_and_strtod_aligned_cases) :-
-    % Live gawk under LC_ALL=C: field typeof==strnum iff looks_numeric for
-    % the aligned cases below. awk_strtod matches gawk ($1+0) on those.
+    % Live gawk under LC_ALL=C with FS="\n" so the whole record is $1 and
+    % padding (spaces/tabs) is preserved — matching raw C-string helpers.
+    % typeof==strnum iff looks_numeric for the aligned cases below.
     Cases = [
         "123", " 123 ", "+12", "-0", "-0.0", "0.0", "1e2", "1E2",
         ".5", "+.5", "  +3.14  ", "", " ", "123x", "x123", "0x1A",
-        "nan", "inf", "-", "00"
+        "nan", "inf", "-", "00",
+        "\t123", "123\t", "\t123\t", "\t12.5\t"
     ],
     maplist(assert_looks_and_strtod_vs_gawk, Cases).
 
 test(gawk_oracle_strnum_truth_aligned_cases) :-
-    % Omit whitespace-only fields: gawk FS strips them to unassigned before
-    % truth, while these helpers see the raw C string (caller/FS concern).
-    Cases = ["0", " 0 ", "0.0", "1", "x", "0x", "123x", ""],
+    % FS="\n" preserves raw bytes. Empty record is unassigned/false; bare
+    % whitespace is a non-empty string (true) under both gawk and helpers.
+    Cases = ["0", " 0 ", "0.0", "1", "x", "0x", "123x", "", "\t123\t"],
     maplist(assert_truth_vs_gawk, Cases).
 
-test(gawk_oracle_cmp_matrix_kinds_caller_decided) :-
-    % Kind tags are caller provenance (0=number, 1=strnum, 2=string literal).
-    % Cells decided by the caller (which kind to attach) are exercised by
-    % passing those kinds explicitly - the helpers do not infer provenance.
+test(pinned_cmp_matrix_kinds_caller_decided) :-
+    % PINNED matrix (not a live gawk oracle). Kind tags are caller provenance
+    % (0=number, 1=strnum, 2=string literal). The helpers do not infer
+    % provenance; cells below pin helper behavior for those explicit tags.
+    % Live gawk type/coercion/truth claims live in the gawk_oracle_* tests.
     %
-    % strnum vs strnum: numeric iff BOTH look numeric (gawk field/field).
+    % strnum vs strnum: numeric iff BOTH look numeric.
     assert_cmp_call("10", 1, "9", 1, 1),
     assert_cmp_call("10", 1, "9x", 1, -1),
     assert_cmp_call("10", 1, "10", 1, 0),
@@ -318,6 +325,22 @@ test(gawk_oracle_cmp_matrix_kinds_caller_decided) :-
     assert_cmp_call("10", 0, "9", 1, 1),
     % number vs non-numeric strnum: lexical ("10" vs "9x").
     assert_cmp_call("10", 0, "9x", 1, -1).
+
+test(cstring_escape_encodes_tab_as_llvm_hex_09) :-
+    % LLVM c"..." \XX escapes are hexadecimal. A tab must be \09 (not octal).
+    cstring_global("\t", Name, IR, Len),
+    assertion(Len == 2),
+    assertion(sub_string(IR, _, _, _, "\\09")),
+    assertion(\+ sub_string(IR, _, _, _, "\\11")),
+    % Leading/trailing tabs around a valid number encode as \09 and classify
+    % as numeric (pinned here; live gawk coverage is in the oracle suite).
+    cstring_global("\t123\t", _, IR2, Len2),
+    assertion(Len2 == 6),
+    assertion(sub_string(IR2, _, _, _, "\\09")),
+    assert_looks_numeric("\t123", 1),
+    assert_looks_numeric("123\t", 1),
+    assert_looks_numeric("\t123\t", 1),
+    assert_awk_strtod("\t123\t", "123.0").
 
 test(inherited_divergence_signed_specials_not_widened) :-
     % gawk fields "+inf"/"-nan" are strnum; plawk numeric_start rejects them.
@@ -430,11 +453,19 @@ run_bin_separate_streams(BinPath, ExpectedStatus, OutStr, ErrStr) :-
     assertion(Status == ExpectedStatus).
 
 %% gawk_field_typeof(+FieldText, -TypeAtomString)
+%  FS="\n" so $1 is the whole record (spaces/tabs preserved), matching the
+%  raw C-string inputs passed to the helpers.
+gawk_env(Env) :-
+    getenv('PATH', Path),
+    Env = ['LC_ALL'='C', 'PATH'=Path].
+
 gawk_field_typeof(FieldText, Type) :-
+    % Prolog "\\n" yields the two chars \ n for gawk's FS="\n".
+    gawk_env(Env),
     process_create(path(gawk),
-                   ['{print typeof($1)}'],
+                   ['BEGIN{FS="\\n"}{print typeof($1)}'],
                    [stdin(pipe(In)), stdout(pipe(Out)), stderr(pipe(Err)),
-                    process(Pid), environment(['LC_ALL'='C'])]),
+                    process(Pid), environment(Env)]),
     format(In, '~s~n', [FieldText]),
     close(In),
     read_string(Out, _, OutStr),
@@ -447,10 +478,11 @@ gawk_field_typeof(FieldText, Type) :-
     split_string(OutStr, "\n", "\n", [Type|_]).
 
 gawk_field_plus0(FieldText, NumText) :-
+    gawk_env(Env),
     process_create(path(gawk),
-                   ['{printf "%.17g", ($1+0)}'],
+                   ['BEGIN{FS="\\n"}{printf "%.17g", ($1+0)}'],
                    [stdin(pipe(In)), stdout(pipe(Out)), stderr(pipe(Err)),
-                    process(Pid), environment(['LC_ALL'='C'])]),
+                    process(Pid), environment(Env)]),
     format(In, '~s~n', [FieldText]),
     close(In),
     read_string(Out, _, OutStr),
@@ -463,10 +495,11 @@ gawk_field_plus0(FieldText, NumText) :-
     NumText = OutStr.
 
 gawk_field_truth(FieldText, Bit) :-
+    gawk_env(Env),
     process_create(path(gawk),
-                   ['{print ($1?1:0)}'],
+                   ['BEGIN{FS="\\n"}{print ($1?1:0)}'],
                    [stdin(pipe(In)), stdout(pipe(Out)), stderr(pipe(Err)),
-                    process(Pid), environment(['LC_ALL'='C'])]),
+                    process(Pid), environment(Env)]),
     format(In, '~s~n', [FieldText]),
     close(In),
     read_string(Out, _, OutStr),
@@ -544,10 +577,11 @@ assert_looks_and_strtod_vs_gawk(Text) :-
         assert_awk_strtod_is_zero(Text)
     ;   % awk_strtod parses a leading number even when looks_numeric is false
         % ("123x" -> 123); align with gawk ($1+0) under LC_ALL=C.
+        gawk_env(Env),
         process_create(path(gawk),
-                       ['{printf "%.1f", ($1+0)}'],
+                       ['BEGIN{FS="\\n"}{printf "%.1f", ($1+0)}'],
                        [stdin(pipe(In)), stdout(pipe(Out)), stderr(pipe(Err)),
-                        process(Pid), environment(['LC_ALL'='C'])]),
+                        process(Pid), environment(Env)]),
         format(In, '~s~n', [Text]),
         close(In),
         read_string(Out, _, GOut),
@@ -618,11 +652,15 @@ entry:
     assertion(Err == "").
 
 %% cstring_global(+Text, -Name, -IR, -LenWithNul)
+%  ASCII-only test fixture helper. Non-ASCII codes are rejected (this suite
+%  does not exercise UTF-8 lengths/encodings). LLVM c"..." escapes use
+%  two-digit hexadecimal \\XX (not octal).
 cstring_global(Text, Name, IR, Len) :-
     cstring_global_named(Text, '', Name, IR, Len).
 
 cstring_global_named(Text, Suffix, Name, IR, Len) :-
     atom_codes(Text, Codes),
+    maplist(ascii_byte, Codes),
     length(Codes, N),
     Len is N + 1,
     maplist(code_hex2, Codes, HexParts),
@@ -636,9 +674,15 @@ cstring_global_named(Text, Suffix, Name, IR, Len) :-
 '@.~w = private constant [~d x i8] c"~w\\00"
 ', [Name, Len, Body]).
 
+ascii_byte(C) :-
+    integer(C),
+    C >= 0,
+    C =< 127.
+
 code_hex2(C, H) :- format(atom(H), '~|~`0t~16r~2+', [C]).
 code_esc(C, E) :-
     (   C >= 32, C =< 126, \+ memberchk(C, [0'\\, 0'"])
     ->  char_code(Ch, C), atom_string(Ch, E)
-    ;   format(string(E), '\\~|~`0t~8r~2+', [C])
+    ;   % LLVM string escapes are hex: \09 is TAB, \0A is LF, etc.
+        format(string(E), '\\~|~`0t~16r~2+', [C])
     ).
