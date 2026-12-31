@@ -1,0 +1,222 @@
+{
+ "accept": [
+  "host",
+  "shelter"
+ ],
+ "adopt": [
+  "use",
+  "use"
+ ],
+ "advertise": [
+  "distribute",
+  "market for"
+ ],
+ "apply to": [
+  "ask",
+  "appeal"
+ ],
+ "assemble for": [
+  "make for",
+  "manufacture for"
+ ],
+ "assist": [
+  "aid",
+  "help"
+ ],
+ "back": [
+  "support",
+  "support"
+ ],
+ "brief": [
+  "notify",
+  "inform"
+ ],
+ "broadcast": [
+  "distribute",
+  "distribute"
+ ],
+ "bundle": [
+  "integrate",
+  "integrate"
+ ],
+ "chair": [
+  "lead",
+  "lead"
+ ],
+ "claim": [
+  "annex",
+  "annex"
+ ],
+ "classify": [
+  "name",
+  "name"
+ ],
+ "compete": [
+  "compete",
+  null
+ ],
+ "convene": [
+  "convene",
+  null
+ ],
+ "delay": [
+  "delay",
+  null
+ ],
+ "dispatch": [
+  "ship",
+  "send"
+ ],
+ "enter": [
+  "invade",
+  "invade"
+ ],
+ "exclude": [
+  "ban",
+  "ban"
+ ],
+ "execute": [
+  "kill",
+  "kill"
+ ],
+ "feed": [
+  "supply",
+  "supply"
+ ],
+ "fly": [
+  "fly",
+  null
+ ],
+ "imprison": [
+  "arrest",
+  "arrest"
+ ],
+ "interview": [
+  "interview",
+  null
+ ],
+ "leave": [
+  "withdraw",
+  "withdraw from"
+ ],
+ "list": [
+  "list",
+  null
+ ],
+ "migrate": [
+  "migrate",
+  null
+ ],
+ "observe": [
+  "monitor",
+  "monitor"
+ ],
+ "partition": [
+  "partition",
+  null
+ ],
+ "patrol": [
+  "patrol",
+  null
+ ],
+ "present to": [
+  "present",
+  null
+ ],
+ "prosecute": [
+  "sue",
+  "sue"
+ ],
+ "pull out": [
+  "withdraw",
+  "withdraw from"
+ ],
+ "recall": [
+  "recall",
+  null
+ ],
+ "refer to": [
+  "refer",
+  null
+ ],
+ "reinforce": [
+  "reinforce",
+  null
+ ],
+ "score": [
+  "beat",
+  "win"
+ ],
+ "search": [
+  "investigate",
+  "investigate"
+ ],
+ "shoot": [
+  "attack",
+  "attack"
+ ],
+ "shut down": [
+  "dismantle",
+  "dismantle"
+ ],
+ "split from": [
+  "spin off",
+  "spin off"
+ ],
+ "steal": [
+  "loot",
+  "loot"
+ ],
+ "stream": [
+  "distribute",
+  "distribute"
+ ],
+ "stun": [
+  "beat",
+  "beat"
+ ],
+ "submit to": [
+  "present",
+  null
+ ],
+ "survey": [
+  "survey",
+  null
+ ],
+ "switch to": [
+  "switch",
+  null
+ ],
+ "test for": [
+  "test",
+  null
+ ],
+ "tour": [
+  "visit",
+  "visit"
+ ],
+ "track": [
+  "monitor",
+  "monitor"
+ ],
+ "travel": [
+  "visit",
+  "visit"
+ ],
+ "upgrade": [
+  "modernize",
+  "modernize"
+ ],
+ "value": [
+  "assess",
+  "assess"
+ ],
+ "veto": [
+  "reject",
+  "reject"
+ ],
+ "violate": [
+  "invade",
+  "invade"
+ ]
+}

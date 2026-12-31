@@ -1,0 +1,5 @@
+# Preserve exact reviewed archive bytes even on CRLF checkouts.
+Sum-iterator-09cdd2a1e.zip binary
+manifest.json -text !eol
+proof-receipt.md -text !eol
+MARACA.md -text !eol

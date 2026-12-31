@@ -1590,14 +1590,153 @@ art_fault(items(Items), Fault) :-
     ).
 art_fault(Code, Code) :- Code \= items(_).
 
+%  aggregate_all/3, bagof/3 and setof/3 inside a branch, a negation or another
+%  aggregate are compiled in line like in a clause body, so no goal calls a
+%  predicate of that name. ain_refused/2 has the ones that are not, because the
+%  code in line would not do the same, in a branch and in the clause body.
+:- dynamic user:ain_p/1, user:ain_q/2, user:ain_cond/1, user:ain_then/1, user:ain_else/1,
+           user:ain_or/1, user:ain_once/1, user:ain_forall/0, user:ain_findall/1, user:ain_count/1,
+           user:ain_bagof/1, user:ain_setof/1, user:ain_hat/1, user:ain_groups/1, user:ain_expr/1,
+           user:ain_top_expr/1, user:ain_neg/0,
+           user:ain_call_cut/1, user:ain_call_cut_hat/1, user:ain_call_var/2, user:ain_call_deep_var/2,
+           user:ain_call_witness/1, user:ain_call_mod_var/2, user:ain_call_find_var/2,
+           user:ain_top_cut/1, user:ain_top_var/2, user:ain_top_mod_var/2, user:ain_top_witness/1,
+           user:ain_top_find_var/2, user:ain_top_bagof/1.
+user:ain_p(1).
+user:ain_q(1, 1).
+user:ain_cond(X) :- ( aggregate_all(count, ain_p(_), N), N > 0 -> X = N ; X = none ).
+user:ain_then(X) :- ( ain_p(1) -> aggregate_all(max(Y), ain_p(Y), X) ; X = none ).
+user:ain_else(X) :- ( ain_p(2) -> X = none ; aggregate_all(bag(Y), ain_p(Y), X) ).
+user:ain_or(X) :- ( ain_p(X) ; aggregate_all(min(Y), ain_p(Y), X) ).
+user:ain_once(X) :- once(aggregate_all(set(Y), ain_p(Y), X)).
+user:ain_forall :- forall(ain_p(X), aggregate_all(count, ain_q(X, _), 1)).
+user:ain_findall(L) :- findall(N, ( ain_p(X), aggregate_all(count, ain_q(X, _), N) ), L).
+user:ain_count(C) :- aggregate_all(count, ( ain_p(X), aggregate_all(sum(Y), ain_q(X, Y), 1) ), C).
+user:ain_bagof(X) :- ( bagof(Y, ain_p(Y), L) -> X = L ; X = none ).
+user:ain_setof(X) :- ( setof(Y, ain_p(Y), L) -> X = L ; X = none ).
+user:ain_hat(X) :- ( setof(Y, K^ain_q(Y, K), L) -> X = L ; X = none ).
+user:ain_groups(X) :- ( bagof(Y, ain_q(Y, _), L) -> X = L ; X = none ).
+user:ain_expr(X) :- ( aggregate_all(sum(Y * 2), ain_p(Y), S) -> X = S ; X = none ).
+user:ain_top_expr(S) :- aggregate_all(max(Y + 1), ain_p(Y), S).
+user:ain_neg :- \+ aggregate_all(count, ain_p(_), 0).
+user:ain_call_cut(X) :- ( aggregate_all(count, ( ain_p(_), ! ), N) -> X = N ; X = none ).
+user:ain_call_cut_hat(X) :- ( bagof(Y, K^( ain_q(Y, K), ! ), L) -> X = L ; X = none ).
+user:ain_call_var(G, X) :- ( aggregate_all(count, G, N) -> X = N ; X = none ).
+user:ain_call_deep_var(G, X) :- ( aggregate_all(count, ( ain_p(_), \+ G ), N) -> X = N ; X = none ).
+user:ain_call_witness(X) :- ( aggregate_all(max(Y, Z), ain_q(Y, Z), M) -> X = M ; X = none ).
+
+user:ain_call_mod_var(G, X) :- ( aggregate_all(count, user:G, N) -> X = N ; X = none ).
+user:ain_call_find_var(G, X) :- ( findall(Y, ( ain_p(Y), G ), L) -> X = L ; X = none ).
+user:ain_top_cut(X) :- aggregate_all(count, ( ain_p(_), ! ), X).
+user:ain_top_var(G, X) :- aggregate_all(count, G, X), ain_p(_).
+user:ain_top_mod_var(G, X) :- aggregate_all(count, user:G, X).
+user:ain_top_witness(X) :- aggregate_all(max(Y, Z), ain_q(Y, Z), X), ain_p(_).
+user:ain_top_find_var(G, X) :- findall(_, G, X).
+user:ain_top_bagof(X) :- bagof(Y, ain_p(Y), X).
+
+ain_refused(ain_call_cut/1, aggregate_all/3-cut).
+ain_refused(ain_call_cut_hat/1, bagof/3-cut).
+ain_refused(ain_call_var/2, aggregate_all/3-variable).
+ain_refused(ain_call_deep_var/2, aggregate_all/3-variable).
+ain_refused(ain_call_mod_var/2, aggregate_all/3-variable).
+ain_refused(ain_call_witness/1, aggregate_all/3-template).
+ain_refused(ain_call_find_var/2, findall/3-variable).
+ain_refused(ain_top_cut/1, aggregate_all/3-cut).
+ain_refused(ain_top_var/2, aggregate_all/3-variable).
+ain_refused(ain_top_mod_var/2, aggregate_all/3-variable).
+ain_refused(ain_top_witness/1, aggregate_all/3-template).
+ain_refused(ain_top_find_var/2, findall/3-variable).
+
+ain_inline([ain_cond/1, ain_then/1, ain_else/1, ain_or/1, ain_once/1, ain_forall/0, ain_findall/1,
+            ain_count/1, ain_bagof/1, ain_setof/1, ain_hat/1, ain_groups/1, ain_expr/1,
+            ain_top_expr/1]).
+
+test_wam_inner_aggregates_inline :-
+    Test = 'WAM: aggregate_all, bagof and setof are compiled in line inside branches and aggregates',
+    bv_modes(Modes),
+    ain_inline(Inline),
+    findall(P-Opts,
+            ( member(Opts0, Modes), Opts = [inline_bagof_setof(true)|Opts0],
+              (   member(P, Inline) ; \+ memberchk(inline_not_as_failure(false), Opts0), P = ain_neg/0 ),
+              bv_code(P, Opts, Code),
+              \+ ain_code(Code, inline) ),
+            NotInline),
+    findall(P-Opts,
+            ( member(P-Opts, [ain_groups/1-[inline_bagof_setof(true), inline_inner_groups(false)],
+                              ain_bagof/1-[], ain_top_bagof/1-[]]),
+              bv_code(P, Opts, Code),
+              \+ ain_code(Code, call) ),
+            NotCall),
+    (   NotInline-NotCall == []-[]
+    ->  pass(Test)
+    ;   fail_test(Test, NotInline-NotCall)
+    ).
+
+%  A call that the target cannot run would fail without a word. So it is an
+%  error, unless the target says that it can.
+test_wam_refused_aggregates :-
+    Test = 'WAM: an aggregate that is not compiled in line is an error or, if the target has it, a call',
+    bv_modes(Modes),
+    findall(P-Opts-Got,
+            ( member(Opts0, Modes), Opts = [inline_bagof_setof(true)|Opts0],
+              ain_refused(P, Error), ain_error(P, Opts, Got), Got \== Error ),
+            NoError),
+    findall(P-Opts,
+            ( member(Opts0, Modes),
+              Opts = [inline_bagof_setof(true),
+                      called_aggregates([aggregate_all, findall, bagof])|Opts0],
+              ain_refused(P, _), bv_code(P, Opts, Code), \+ ain_code(Code, call) ),
+            NotCall),
+    findall(P-Got,
+            ( member(P, [ain_bagof/1, ain_top_bagof/1]),
+              ain_error(P, [called_aggregates([])], Got), Got \== bagof/3-not_in_line ),
+            NotOption),
+    (   NoError-NotCall-NotOption == []-[]-[]
+    ->  pass(Test)
+    ;   fail_test(Test, NoError-NotCall-NotOption)
+    ).
+
+ain_error(P, Opts, Got) :-
+    catch(( wam_target:compile_predicate_to_wam(user:P, Opts, _), Got = none ), error(unsupported_aggregate(PI, Why), _),
+          Got = PI-Why).
+
+ain_code(items(Items), How) :-
+    (   member(I, Items), I =.. [Op, Pred|_], memberchk(Op, [call, execute, builtin_call]),
+        memberchk(Pred, ["aggregate_all/3", "findall/3", "bagof/3", "setof/3"])
+    ->  How = call
+    ;   member(I, Items), functor(I, begin_aggregate, _)
+    ->  How = inline
+    ).
+
+%  The runtimes add up and compare what is in the register: an expression is
+%  evaluated in the goal of the aggregate.
+test_wam_aggregate_expression_evaluated :-
+    Test = 'WAM: aggregate_all evaluates the expression of sum, max and min',
+    findall(P,
+            ( member(P, [ain_expr/1, ain_top_expr/1]),
+              \+ ( bv_code(P, [], items(Items)),
+                   append(_, [B|After], Items), functor(B, begin_aggregate, _),
+                   append(Body, [end_aggregate(V)|_], After), arg(2, B, V),
+                   append(_, [builtin_call("is/2", _)], Body) ) ),
+            Faults),
+    (   Faults == []
+    ->  pass(Test)
+    ;   fail_test(Test, Faults)
+    ).
+
 %  bagof/3 and setof/3 group by the free variables of their goal. The result
 %  variable that stands for a term is not one of them, wherever it is in the
-%  goal; the source's own variables stay. aw_groups/3 has the number of heads
-%  whose variable is a witness and SWI-Prolog's answers.
+%  goal; the source's own variables stay. Nor is a variable that occurs only in
+%  the goal of an inner findall/3 or aggregate_all/3, such as those of an
+%  expression, which is a goal of its own (evaluated_aggregate/2). aw_groups/3
+%  has the number of heads whose variable is a witness and SWI-Prolog's answers.
 :- dynamic user:aw_p/1, user:aw_q/2, user:aw_bag/1, user:aw_set/1, user:aw_hat/1, user:aw_hat_set/1,
            user:aw_free/2, user:aw_free_set/2, user:aw_free_hat/2, user:aw_term/2, user:aw_branch/1,
            user:aw_once/1, user:aw_neg/1, user:aw_deep/1, user:aw_count/1, user:aw_two/1,
-           user:aw_inner/1.
+           user:aw_inner/1, user:aw_n/2, user:aw_expr/2, user:aw_expr_set/2, user:aw_expr_all/1,
+           user:aw_expr_deep/1, user:aw_local/1, user:aw_local_find/1,
+           user:aw_res/2, user:aw_res_set/2, user:aw_res_count/2,
+           user:aw_res_bag/2, user:aw_res_deep/2, user:aw_res_hat/1, user:aw_res_out/1.
 user:aw_p(a).
 user:aw_p(b).
 user:aw_q(a, a).
@@ -1617,6 +1756,23 @@ user:aw_deep(L) :- bagof(X, ( aw_p(X), findall(X, findall(Y, aw_q(X, Y), [X]), [
 user:aw_count(L) :- setof(X, ( aw_p(X), aggregate_all(count, aw_q(X, X), 1) ), L).
 user:aw_two(L) :- bagof(X, ( aw_p(X), findall(Y, aw_q(X, Y), [X]), findall(Z, aw_q(X, Z), [X]) ), L).
 user:aw_inner(L) :- bagof(X, ( aw_p(X), bagof(X, aw_p(X), [X]) ), L).
+user:aw_n(a, 1).
+user:aw_n(a, 2).
+user:aw_n(b, 3).
+user:aw_expr(K, L) :- F = 2, bagof(X-S, ( aw_q(X, K), aggregate_all(sum(Y * F), aw_n(X, Y), S) ), L).
+user:aw_expr_set(K, L) :- F = 2, setof(S-X, ( aw_q(X, K), aggregate_all(max(Y * F), aw_n(X, Y), S) ), L).
+user:aw_expr_all(L) :- F = 2, bagof(S, X^( aw_p(X), aggregate_all(sum(Y + F), aw_n(X, Y), S) ), L).
+user:aw_expr_deep(L) :- bagof(X, ( aw_p(X), aggregate_all(count, aggregate_all(sum(Y * 2), aw_n(X, Y), _), 1) ), L).
+user:aw_local(L) :- bagof(X, ( aw_p(X), aggregate_all(count, aw_q(X, _), 1) ), L).
+user:aw_local_find(L) :- setof(X, ( aw_p(X), findall(Y, ( aw_n(X, Z), Z > 9, Y = Z ), []) ), L).
+% The result of the inner aggregate is a variable that nothing else has.
+user:aw_res(K, L) :- bagof(X, ( aw_p(X), findall(Y, aw_n(X, Y), K) ), L).
+user:aw_res_set(K, L) :- setof(X, ( aw_p(X), findall(Y, aw_n(X, Y), K) ), L).
+user:aw_res_count(K, L) :- bagof(X, ( aw_p(X), aggregate_all(count, aw_n(X, _), K) ), L).
+user:aw_res_bag(K, L) :- setof(X, ( aw_p(X), bagof(Y, aw_n(X, Y), K) ), L).
+user:aw_res_deep(K, L) :- bagof(X, ( aw_p(X), once(( aw_q(X, X), aggregate_all(max(Y * 2), aw_n(X, Y), K) )) ), L).
+user:aw_res_hat(L) :- bagof(X, K^( aw_p(X), findall(Y, aw_n(X, Y), K) ), L).
+user:aw_res_out(L) :- bagof(K, X^( aw_p(X), findall(Y, aw_n(X, Y), K) ), L).
 
 aw_groups(aw_bag, 0, [[a, b]]).
 aw_groups(aw_set, 0, [[a, b]]).
@@ -1633,6 +1789,19 @@ aw_groups(aw_deep, 0, [[a, b]]).
 aw_groups(aw_count, 0, [[a, b]]).
 aw_groups(aw_two, 0, [[a, b]]).
 aw_groups(aw_inner, 0, [[a, b]]).
+aw_groups(aw_expr, 1, [a-[a-6], b-[b-6]]).
+aw_groups(aw_expr_set, 1, [a-[4-a], b-[6-b]]).
+aw_groups(aw_expr_all, 0, [[7, 5]]).
+aw_groups(aw_expr_deep, 0, [[a, b]]).
+aw_groups(aw_local, 0, [[a, b]]).
+aw_groups(aw_local_find, 0, [[a, b]]).
+aw_groups(aw_res, 1, [[1, 2]-[a], [3]-[b]]).
+aw_groups(aw_res_set, 1, [[1, 2]-[a], [3]-[b]]).
+aw_groups(aw_res_count, 1, [1-[b], 2-[a]]).
+aw_groups(aw_res_bag, 1, [[1, 2]-[a], [3]-[b]]).
+aw_groups(aw_res_deep, 1, [4-[a], 6-[b]]).
+aw_groups(aw_res_hat, 0, [[a, b]]).
+aw_groups(aw_res_out, 0, [[[1, 2], [3]]]).
 
 test_wam_aggregate_term_result_witnesses :-
     Test = 'WAM: bagof and setof do not group by the result variable of an inner aggregate',
@@ -1673,7 +1842,10 @@ aw_witnesses(Items, Regs) :-
 %  that is compiled in line is one of them, and inside it a variable that was
 %  unbound before it may be bound. gb_free/2 keeps the lowering.
 :- dynamic user:gb_agg/2, user:gb_term/2, user:gb_ite/2, user:gb_disj/2, user:gb_in_then/2,
-           user:gb_in_goal/2, user:gb_two/2, user:gb_unify/2, user:gb_free/2, user:gb_free_last/2.
+           user:gb_in_goal/2, user:gb_two/2, user:gb_unify/2, user:gb_free/2, user:gb_free_last/2,
+           user:gb_call/2, user:gb_call_any/2, user:gb_call_in/2, user:gb_arg/2, user:gb_univ/2,
+           user:gb_functor/2, user:gb_copy/2, user:gb_bag/2, user:gb_terms/2, user:gb_other/2,
+           user:gb_alias/2, user:gb_inside/2, user:gb_seen/2, user:gb_new/2, user:gb_m_any/1, user:gb_m_in/1.
 user:gb_agg(T, N) :- findall(X, bv_p(X), _), T = f(1), T =.. [N, _], bv_p(_).
 user:gb_term(T, N) :- findall(X, bv_p(X), [T]), T =.. [N, _], bv_p(_).
 user:gb_ite(T, N) :- ( bv_p(1) -> true ; true ), T = f(1), T =.. [N, _], bv_p(_).
@@ -1682,20 +1854,39 @@ user:gb_in_then(T, N) :- ( bv_p(1) -> T = f(1), T =.. [N, _] ; true ), bv_p(_).
 user:gb_in_goal(T, N) :- findall(T, ( bv_p(T), T =.. [N, _] ), _), bv_p(_).
 user:gb_two(T, N) :- findall(X, bv_p(X), _), findall(X, bv_p(X), _), T = f(1), T =.. [N, _].
 user:gb_unify(T, N) :- bv_p(L), L = [T], T =.. [N, _], bv_p(_).
+% a goal binds T inside one of its arguments
+user:gb_call(T, N) :- bv_p(f(T)), T =.. [N, _], bv_p(_).
+user:gb_call_any(T, N) :- gb_m_any(T), T =.. [N, _], bv_p(_).
+user:gb_call_in(T, N) :- gb_m_in(f(T)), T =.. [N, _], bv_p(_).
+user:gb_arg(T, N) :- arg(1, f(T), g(1)), T =.. [N, _], bv_p(_).
+user:gb_univ(T, N) :- bv_p(X), X =.. [_, T], T =.. [N, _], bv_p(_).
+user:gb_functor(T, N) :- functor(f(1), T, _), functor(T, N, 1), bv_p(_).
+user:gb_copy(T, N) :- copy_term(f(g(1)), f(T)), T =.. [N, _], bv_p(_).
+user:gb_bag(T, N) :- bagof(X, bv_p(X-T), _), T =.. [N, _], bv_p(_).
+user:gb_terms(T, N) :- f(T) = f(g(1)), T =.. [N, _], bv_p(_).
+user:gb_alias(T, N) :- T = U, var(T), U = f(1), T =.. [N, _], bv_p(_).
+user:gb_inside(T, N) :- S = g(T), var(T), S =.. [g, f(1)], T =.. [N, _], bv_p(_).
+user:gb_seen(T, N) :- bv_p(N), T =.. [N, _], bv_p(_).
+user:gb_new(T, N) :- bv_p(X), X > 1, T =.. [N, _], bv_p(_).
+user:gb_other(T, N) :- bv_p(f(_)), \+ bv_p(f(T)), T =.. [N, _], bv_p(_).
 user:gb_free(T, N) :- findall(X, bv_p(X), _), T =.. [N, _], bv_p(_).
 user:gb_free_last(T, N) :- ( bv_p(1) -> true ; true ), T =.. [N, _].
 
 test_wam_binding_context_after_construct :-
     Test = 'WAM: the binding state of a goal after or inside a construct',
     Names = [gb_agg, gb_term, gb_ite, gb_disj, gb_in_then, gb_in_goal, gb_two, gb_unify, gb_free,
-             gb_free_last],
+             gb_free_last, gb_call, gb_call_any, gb_call_in, gb_arg, gb_univ, gb_functor, gb_copy,
+             gb_bag, gb_terms, gb_alias, gb_inside, gb_seen, gb_new, gb_other],
     findall(D, ( member(P, Names), D =.. [P, -, +] ), Modes),
     setup_call_cleanup(
-        maplist([M, Ref]>>assertz(user:mode(M), Ref), Modes, Refs),
-        findall(P, ( member(P, Names), wam_target:compile_predicate_to_wam(user:P/2, [], Code),
-                     sub_string(Code, _, _, _, "put_structure_dyn") ), Lowered),
+        maplist([M, Ref]>>assertz(user:mode(M), Ref), [gb_m_any(?), gb_m_in(+)|Modes], Refs),
+        findall(Opts-P, ( member(Opts, [[put_structure_dyn(true), inline_bagof_setof(true)],
+                                        [inline_bagof_setof(true)]]),
+                          member(P, Names), wam_target:compile_predicate_to_wam(user:P/2, Opts, Code),
+                          sub_string(Code, _, _, _, "put_structure_dyn") ), Lowered0),
         maplist(erase, Refs)),
-    (   Lowered == [gb_free, gb_free_last]
+    findall(P, ( member([O|_]-P, Lowered0), O == put_structure_dyn(true) ), Lowered),
+    (   Lowered == [gb_free, gb_free_last, gb_new, gb_other], same_length(Lowered0, Lowered)
     ->  pass(Test)
     ;   fail_test(Test, Lowered)
     ).
@@ -1752,6 +1943,23 @@ nc_local(Items) :-
 nc_clause_cut(builtin_call(B, _)) :- text_to_string(B, "!/0").
 
 %% Run all tests
+% once/1 and forall/2 expand to an if-then-else, whose condition can be a
+% variable. That is a goal of its own, call/1.
+test_wam_variable_goal_in_construct :-
+    Test = 'WAM: a variable goal in once/1 and forall/2 is call/1',
+    setup_call_cleanup(
+        ( assertz((user:var_goal_once(G) :- once(G))),
+          assertz((user:var_goal_forall(G, T) :- forall(G, T))) ),
+        (   forall(( member(PI-Calls, [var_goal_once/1-1, var_goal_forall/2-2]),
+                     member(Options, [[], [ite_use_y_level(true)]]) ),
+                   ( compile_predicate_to_wam(PI, Options, Code),
+                     findall(x, sub_atom(Code, _, _, _, 'call call/1, 1'), Xs),
+                     length(Xs, Calls) ))
+        ->  pass(Test)
+        ;   fail_test(Test, 'no call/1 for the variable')
+        ),
+        ( retractall(user:var_goal_once(_)), retractall(user:var_goal_forall(_, _)) )).
+
 run_tests :-
     format('~n========================================~n'),
     format('WAM Target Test Suite~n'),
@@ -1790,12 +1998,16 @@ run_tests :-
     test_wam_arg_value_kept_over_call,
     test_wam_aggregate_template_kept_over_call,
     test_wam_aggregate_term_result,
+    test_wam_inner_aggregates_inline,
+    test_wam_refused_aggregates,
+    test_wam_aggregate_expression_evaluated,
     test_wam_aggregate_term_result_witnesses,
     test_wam_binding_context_after_construct,
     test_wam_branch_vars_set_on_every_path,
     test_wam_branch_var_init_place,
     test_wam_branch_var_check_fails_closed,
     test_wam_nested_cut_is_local_to_condition,
+    test_wam_variable_goal_in_construct,
     test_wam_xreg_not_reused_within_clause,
     test_wam_sole_negation_frame_gate,
     test_wam_a2_indexing,

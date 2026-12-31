@@ -1,0 +1,23 @@
+40 searches, seen before
+
+the reader   right   wrong  unclear  not judged
+match           25      14        1           1
+partial         11      35        2          10
+unknown         55     117       14          46
+mismatch         4      12        2           2
+
+12 practice searches
+
+the reader   right   wrong  unclear  not judged
+match            7       9        1           0
+partial          6      13        5           1
+unknown         13      56        4          29
+mismatch         0       4        1           3
+
+40 searches, with up to 900 characters before each sentence
+
+the reader   right   wrong  unclear  not judged
+match           26      18        1           2
+partial         10      32        2           9
+unknown         56     117       14          46
+mismatch         3      11        2           2

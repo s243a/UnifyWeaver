@@ -118,6 +118,7 @@ inside --> [_], inside.
 % ---------------------------------------------------------------------------
 
 subject(S, N) --> np(S, N).
+subject(S, N) --> { all }, quantity, word(_, of, prep), np(S, N).            % most of the coal, 80% of it
 subject(S, any) --> { all }, word(S, there, adv).                            % there are two clocks
 subject(S, N) --> word(S, W, pron), { nonvar(W), subject_pronoun(W, N) }.
 
@@ -125,7 +126,8 @@ subject(S, N) --> word(S, W, pron), { nonvar(W), subject_pronoun(W, N) }.
 any_object(O) --> \+ starts_with_ing, np(O, _), \+ next_is_noun, { \+ is_that(O) }.
 object(O) --> any_object(O), \+ next_is_helper.
 object(O) --> { all }, word(_, W, prep), { memberchk(W, [over, about, around]) }, peek(count), np(O, _), \+ next_is_noun.    % over 70 firms
-object(O) --> word(_, _, money), word(O, _, num), \+ next_is_noun.                 % $600,000
+object(O) --> word(_, _, money), word(O, _, num), ( unit ; [] ), \+ next_is_noun.     % $600,000, $259M
+unit --> { all }, [tok(_, W, _)], { memberchk(W, [m, bn, b, k, million, billion, trillion]) }.
 % "Began employing tactics" and "he expects people would come": no object here.
 starts_with_ing, [T] --> [T], { all, T = tok(_, _, U), memberchk(verb(ing)-S, U), S > 0.5 }.
 next_is_helper, [T] --> [T], { all, T = tok(_, _, U), member(C, [modal, be(pres), be(past), have(pres)]), memberchk(C-_, U) }.
@@ -153,12 +155,15 @@ modifier --> word(_, _, quote).
 modifier --> word(_, '&', conj).
 modifier --> word(_, _, hyphen).                                            % Pan-African
 
-head(H, any) --> word(H, _, name).
+head(H, _)   --> word(H, _, name).                                          % Germany exports, the Alps rise
 head(H, N)   --> word(H, W, noun), { sub_atom(W, _, 1, 0, s) -> N = plural ; N = singular }.
 
 adjective(A) --> word(_, _, adv), adjective(A).
 adjective(A) --> word(_, as, prep), adjective(A).                          % as important as
 adjective(A) --> [T], { T = tok(A, _, U), memberchk(adj-S, U), \+ ( memberchk(verb(part)-P, U), P >= S ), used(A, adj, S) }.
+
+quantity --> [tok(_, W, _)], { memberchk(W, [most, some, many, much, half, part, all, both, several, few]) }.
+quantity --> word(_, _, num), [tok(_, W, _)], { memberchk(W, ['%', percent]) }.
 
 subject_pronoun(W, singular) :- memberchk(W, [he, she, it, this, that, one, everyone, someone]).
 subject_pronoun(W, plural)   :- memberchk(W, ['I', i, they, we, you, these, those, many, some, others, most]).

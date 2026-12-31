@@ -139,9 +139,20 @@ compile_wam_module(Predicates, Options, Code) :-
 compile_clauses_to_wam(Pred, Arity, Clauses, Options, Code) :-
     format(string(Label), "~w/~w:", [Pred, Arity]),
     b_setval(wam_undone_scope_vars, []),
+    b_setval(wam_compiled_pred, Pred/Arity),
+    % The aggregates that the target can run as a call, see refused_aggregate/2.
+    option(called_aggregates(Called), Options, default),
+    b_setval(wam_called_aggregates, Called),
     (   option(inline_bagof_setof(true), Options)
     ->  b_setval(wam_inline_bagof_setof, true)
     ;   b_setval(wam_inline_bagof_setof, false)
+    ),
+    % A target whose code in line cannot give the groups of bagof/3 (one
+    % solution for each binding of the free variables) but whose called one
+    % can opts out: inside a branch or an aggregate the call stays.
+    (   option(inline_inner_groups(false), Options)
+    ->  b_setval(wam_inline_inner_groups, false)
+    ;   b_setval(wam_inline_inner_groups, true)
     ),
     % M10: \+ G inlines to (G -> fail ; true) by default. Opt out
     % with inline_not_as_failure(false) -- builds a builtin_call
@@ -149,6 +160,14 @@ compile_clauses_to_wam(Pred, Arity, Clauses, Options, Code) :-
     (   option(inline_not_as_failure(false), Options)
     ->  b_setval(wam_inline_not, false)
     ;   b_setval(wam_inline_not, true)
+    ),
+    % put_structure_dyn builds a structure whose name is in a register. Only
+    % the targets that have it (F#, Haskell) ask for it with
+    % put_structure_dyn(true); the others get the builtin call, see
+    % dynamic_structure_applies/2.
+    (   option(put_structure_dyn(true), Options)
+    ->  b_setval(wam_put_structure_dyn, true)
+    ;   b_setval(wam_put_structure_dyn, false)
     ),
     % M17: emit if-then-else with get_level Y_n / cut Y_n bytecode
     % instead of the legacy cut_ite. Targets that opt in (currently
@@ -1416,15 +1435,17 @@ init_branch_vars(Head, Goals0, Goals) :-
     ).
 
 %% var_result_goals(+Goals0, -Goals)
-%  An aggregate puts its result in a register, so a result written as a term
-%  is unified with it in a goal of its own:
+%  Rewrites the aggregates of a clause to what the instructions can do; for
+%  expressions see evaluated_aggregate/2. An aggregate puts its result in a
+%  register, so a result written as a term is unified with it in a goal of
+%  its own:
 %
 %   findall(X, G, [Y])   becomes   findall(X, G, R), R = [Y]
 %
 %  Also inside the constructs that are compiled in line. This comes before
 %  the binding analysis, init_goals/4 and the choice of permanent variables,
 %  which then see R and the use of Y after the aggregate. Goals without such
-%  a result come back as they are.
+%  a result or expression come back as they are.
 %
 %  R is not a variable of the source, so an enclosing bagof/3 or setof/3 must
 %  not group by it: its goal becomes R^Goal. The variables of the term are
@@ -1456,7 +1477,8 @@ var_result_construct(once(G0), once(G), [], Rs, Rs0) :- !,
 var_result_construct(forall(C0, A0), forall(C, A), [], Rs, Rs0) :- !,
     var_result_conj(C0, C, Rs, Rs1),
     var_result_conj(A0, A, Rs1, Rs0).
-var_result_construct(Agg0, Agg, Unify, Rs, Rs0) :-
+var_result_construct(Agg00, Agg, Unify, Rs, Rs0) :-
+    evaluated_aggregate(Agg00, Agg0),
     inline_aggregate(Agg0, Template, Goal0, Result0),
     Agg0 =.. [Name|_],
     (   memberchk(Name, [bagof, setof])
@@ -1470,6 +1492,23 @@ var_result_construct(Agg0, Agg, Unify, Rs, Rs0) :-
     ;   Unify = [Result = Result0], Rs1 = [Result|Rs0]
     ),
     Agg =.. [Name, Template, Goal, Result].
+
+%% evaluated_aggregate(+Agg0, -Agg)
+%  aggregate_all/3 evaluates the expression of sum/1, max/1 and min/1. The
+%  runtimes add up and compare what is in a register, so a compound expression
+%  is evaluated for each answer, as the last goal:
+%
+%   aggregate_all(sum(X * 2), G, S)  becomes  aggregate_all(sum(V), (G, V is X * 2), S)
+evaluated_aggregate(Agg0, Agg) :-
+    (   Agg0 = aggregate_all(Spec0, Goal, Result),
+        nonvar(Spec0),
+        Spec0 =.. [Kind, Expr],
+        memberchk(Kind, [sum, max, min]),
+        compound(Expr)
+    ->  Spec =.. [Kind, Value],
+        Agg = aggregate_all(Spec, ( Goal, Value is Expr ), Result)
+    ;   Agg = Agg0
+    ).
 
 var_result_inner(Goal0, Goal, Rs, Rs0) :-
     (   nonvar(Goal0), Goal0 = Vs^Inner0
@@ -1508,10 +1547,76 @@ inline_construct_(once(_)).
 inline_construct_(forall(_, _)).
 inline_construct_(G) :- inline_aggregate(G, _, _, _).
 
-inline_aggregate(aggregate_all(T, G, R), T, G, R).
-inline_aggregate(findall(T, G, R), T, G, R).
-inline_aggregate(bagof(T, G, R), T, G, R) :- wam_inline_bagof_setof_enabled.
-inline_aggregate(setof(T, G, R), T, G, R) :- wam_inline_bagof_setof_enabled.
+inline_aggregate(Agg, T, G, R) :-
+    aggregate_goal(Agg, _, T, G, R),
+    \+ refused_aggregate(Agg, _).
+
+aggregate_goal(aggregate_all(T, G, R), aggregate_all, T, G, R).
+aggregate_goal(findall(T, G, R), findall, T, G, R).
+aggregate_goal(bagof(T, G, R), bagof, T, G, R).
+aggregate_goal(setof(T, G, R), setof, T, G, R).
+
+%% refused_aggregate(+Agg, -Why) is semidet.
+%  Agg is not compiled in line, because the code would not do what Agg does:
+%
+%    template     aggregate_all/3 with other templates than these. The
+%                 instructions have no max(X, Witness).
+%    cut          it is local to the goal; in line it would cut the clause.
+%                 (findall/3 is compiled in line with one, as before.)
+%    variable     the goal, or a goal in it, is only known at run time.
+%    not_in_line  bagof/3 and setof/3 without inline_bagof_setof(true).
+%
+%  Then it is a call if the target can run that, see check_aggregate/1.
+refused_aggregate(Agg, Why) :-
+    aggregate_goal(Agg, Name, Template, Goal, _),
+    refused_aggregate_(Name, Template, Goal, Why),
+    !.
+
+refused_aggregate_(aggregate_all, Spec, _, template) :-
+    \+ ( nonvar(Spec), memberchk(Spec, [count, sum(_), max(_), min(_), bag(_), set(_)]) ).
+refused_aggregate_(Name, _, _, not_in_line) :-
+    memberchk(Name, [bagof, setof]),
+    \+ wam_inline_bagof_setof_enabled.
+refused_aggregate_(_, _, Goal, variable) :-
+    strip_carets(Goal, Plain),
+    runtime_goal(Plain).
+refused_aggregate_(Name, _, Goal, cut) :-
+    Name \== findall,
+    strip_carets(Goal, Plain),
+    visible_cut(Plain).
+
+%% check_aggregate(+Goal)
+%  Throws if Goal is an aggregate that is neither compiled in line nor one
+%  that the target can call. Such a call fails or crashes at run time, so
+%  that a program takes the wrong branch without a word. called_aggregates(Names)
+%  is the target's list; without that option only bagof/3 and setof/3 of a
+%  target that never compiles them in line are taken for calls that work.
+check_aggregate(Goal) :-
+    (   nonvar(Goal),
+        refused_aggregate(Goal, Why),
+        functor(Goal, Name, _),
+        \+ callable_aggregate(Name, Why)
+    ->  ( catch(b_getval(wam_compiled_pred, PI), _, fail) -> true ; PI = '?' ),
+        format(string(Message), "in ~w: ~W is not supported here (~w)",
+               [PI, Goal, [quoted(true), max_depth(12), spacing(next_argument)], Why]),
+        throw(error(unsupported_aggregate(Name/3, Why), context(PI, Message)))
+    ;   true
+    ).
+
+%% rethrow_unsupported_aggregate(+Error)
+%  The recovery goal of a target that turns a predicate which does not compile
+%  into a comment or an empty one: fails, but not for check_aggregate/1.
+rethrow_unsupported_aggregate(Error) :-
+    nonvar(Error),
+    Error = error(unsupported_aggregate(_, _), _),
+    throw(Error).
+
+callable_aggregate(Name, Why) :-
+    ( catch(b_getval(wam_called_aggregates, Called), _, fail) -> true ; Called = default ),
+    (   Called == default
+    ->  Why == not_in_line
+    ;   memberchk(Name, Called)
+    ).
 
 %% init_goals(+Goals0, +Seen, +After, -Goals)
 %  Seen: variables that occurred before Goals0 on this path. After: the
@@ -1786,6 +1891,9 @@ goal_contains_negation(Goal) :-
         ( goal_contains_negation(A) -> true ; goal_contains_negation(B) )
     ),
     !.
+
+wam_inline_inner_groups_enabled :-
+    \+ catch(b_getval(wam_inline_inner_groups, false), _, fail).
 
 wam_inline_bagof_setof_enabled :-
     catch(b_getval(wam_inline_bagof_setof, true), _, fail).
@@ -2162,21 +2270,10 @@ compile_goals([Goal|Rest], V0, HasEnv, Vf, Code) :-
     ->  b_setval(wam_clause_in_construct, true)
     ;   true
     ),
-    % Check for aggregate_all/findall/bagof/setof first — these are
-    % always compiled inline.
-    (   Goal = aggregate_all(Template, InnerGoal, Result)
-    ->  compile_aggregate_all(Template, InnerGoal, Result, V0, V1, GoalCode),
-        compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
-    ;   Goal = findall(Template, InnerGoal, Result)
-    ->  compile_findall(Template, InnerGoal, Result, V0, V1, GoalCode),
-        compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
-    ;   wam_inline_bagof_setof_enabled,
-        Goal = bagof(Template, InnerGoal, Result)
-    ->  compile_bagof(Template, InnerGoal, Result, V0, V1, GoalCode),
-        compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
-    ;   wam_inline_bagof_setof_enabled,
-        Goal = setof(Template, InnerGoal, Result)
-    ->  compile_setof(Template, InnerGoal, Result, V0, V1, GoalCode),
+    check_aggregate(Goal),
+    % aggregate_all/findall/bagof/setof first: in line where that is right.
+    (   inline_aggregate(Goal, _, _, _)
+    ->  compile_aggregate(Goal, V0, V1, GoalCode),
         compile_goals_after_construct(Rest, GoalCode, V1, HasEnv, Vf, Code)
     % If-then-else: (Cond -> Then ; Else)
     ;   Goal = (CondGoal -> ThenGoal ; ElseGoal)
@@ -2505,28 +2602,35 @@ free_witness_walk(LHS^RHS, Exclude, Acc, Out) :- !,
     term_variables(LHS, LHSVars),
     append(LHSVars, Exclude, Exclude2),
     free_witness_walk(RHS, Exclude2, Acc, Out).
-% Nested aggregate-style binders introduce their own scope: vars in
-% the inner Template (and the inner Result) are local to the inner
-% aggregate and don''t escape as witnesses of the outer. Walk only
-% the inner Goal with those vars added to the exclude set.
+% An aggregate in the goal has a scope of its own: the variables of its
+% template are not witnesses of the outer one. Its result is outside that
+% scope: like any other variable that the outer goal binds, it is a witness
+% unless the outer template or ^/2 has it.
+% findall/3 and aggregate_all/3 leave the variables of their goal unbound,
+% so none of them is a witness by its place there: it is bound before the
+% outer aggregate, the same for every answer, or by another goal in it, where
+% the walk finds it. bagof/3 and setof/3 bind theirs, group by group.
 free_witness_walk(bagof(T, G, R), Exclude, Acc, Out) :- !,
     nested_aggregate_walk(T, G, R, Exclude, Acc, Out).
 free_witness_walk(setof(T, G, R), Exclude, Acc, Out) :- !,
     nested_aggregate_walk(T, G, R, Exclude, Acc, Out).
-free_witness_walk(findall(T, G, R), Exclude, Acc, Out) :- !,
-    nested_aggregate_walk(T, G, R, Exclude, Acc, Out).
-free_witness_walk(aggregate_all(T, G, R), Exclude, Acc, Out) :- !,
-    nested_aggregate_walk(T, G, R, Exclude, Acc, Out).
+free_witness_walk(findall(_, _, R), Exclude, Acc, Out) :- !,
+    result_witness_walk(R, Exclude, Acc, Out).
+free_witness_walk(aggregate_all(_, _, R), Exclude, Acc, Out) :- !,
+    result_witness_walk(R, Exclude, Acc, Out).
 free_witness_walk(Compound, Exclude, Acc, Out) :-
     Compound =.. [_|Args],
     free_witness_walk_list(Args, Exclude, Acc, Out).
 
 nested_aggregate_walk(T, G, R, Exclude, Acc, Out) :-
     term_variables(T, TVars),
+    append(TVars, Exclude, Exclude2),
+    free_witness_walk(G, Exclude2, Acc, Acc2),
+    result_witness_walk(R, Exclude, Acc2, Out).
+
+result_witness_walk(R, Exclude, Acc, Out) :-
     term_variables(R, RVars),
-    append(TVars, RVars, Local0),
-    append(Local0, Exclude, Exclude2),
-    free_witness_walk(G, Exclude2, Acc, Out).
+    free_witness_walk_list(RVars, Exclude, Acc, Out).
 
 free_witness_walk_list([], _, Acc, Acc).
 free_witness_walk_list([G|Gs], Exclude, Acc, Out) :-
@@ -2735,7 +2839,9 @@ next_ite_label(ElseLabel, ContLabel) :-
     format(atom(ContLabel), "L_ite_cont_~w", [N1]).
 
 %% flatten_conjunction(+Conj, -GoalList)
-%  Flatten (A, B, C) into [A, B, C].
+%  Flatten (A, B, C) into [A, B, C]. A variable is a goal of its own.
+flatten_conjunction(Goal, Goals) :- var(Goal), !,
+    Goals = [call(Goal)].
 flatten_conjunction((A, B), Goals) :- !,
     flatten_conjunction(A, AG),
     flatten_conjunction(B, BG),
@@ -2921,8 +3027,9 @@ compile_inner_call_goals([Goal|Rest], V0, Vf, Code) :-
     ->  compile_disjunction(LeftGoal, RightGoal, V0, V1, no, GoalCode),
         compile_inner_call_goals(Rest, V1, Vf, RestCode),
         join_goal_codes(GoalCode, RestCode, Code)
-    ;   Goal = findall(Template, InnerGoal, Result)
-    ->  compile_findall(Template, InnerGoal, Result, V0, V1, GoalCode),
+    ;   check_aggregate(Goal),
+        inline_inner_aggregate(Goal)
+    ->  compile_aggregate(Goal, V0, V1, GoalCode),
         compile_inner_call_goals(Rest, V1, Vf, RestCode),
         join_goal_codes(GoalCode, RestCode, Code)
     % M93b: \+ G inlining for inner goal positions (if-then-else
@@ -2960,6 +3067,59 @@ compile_inner_call_goals([Goal|Rest], V0, Vf, Code) :-
         compile_inner_call_goals(Rest, V1, Vf, RestCode),
         join_goal_codes(GoalCode, RestCode, Code)
     ).
+
+%% inline_inner_aggregate(+Goal) is semidet.
+%  Goal, inside a branch or the goal of another aggregate, is an aggregate to
+%  compile in line, as in a clause body. The exception is a bagof/3 or setof/3
+%  with groups on a target that has them in its called version only.
+inline_inner_aggregate(Goal) :-
+    inline_aggregate(Goal, Template, Inner, _),
+    (   memberchk(Goal, [bagof(_, _, _), setof(_, _, _)]),
+        \+ wam_inline_inner_groups_enabled
+    ->  find_free_witnesses(Template, Inner, Groups),
+        Groups == []
+    ;   true
+    ).
+
+strip_carets(G, Plain) :-
+    (   nonvar(G), G = _^Inner
+    ->  strip_carets(Inner, Plain)
+    ;   Plain = G
+    ).
+
+compile_aggregate(aggregate_all(Spec, Goal, Result), V0, Vf, Code) :-
+    compile_aggregate_all(Spec, Goal, Result, V0, Vf, Code).
+compile_aggregate(findall(Template, Goal, Result), V0, Vf, Code) :-
+    compile_findall(Template, Goal, Result, V0, Vf, Code).
+compile_aggregate(bagof(Template, Goal, Result), V0, Vf, Code) :-
+    compile_bagof(Template, Goal, Result, V0, Vf, Code).
+compile_aggregate(setof(Template, Goal, Result), V0, Vf, Code) :-
+    compile_setof(Template, Goal, Result, V0, Vf, Code).
+
+%% runtime_goal(+Goal) is semidet.
+%  A goal that Goal runs is a variable, or has one for its module.
+runtime_goal(G0) :-
+    unqualified_goal(G0, G),
+    (   var(G)
+    ->  true
+    ;   G = M:Inner, ( var(M) ; var(Inner) )
+    ->  true
+    ;   control_subgoal(G, Sub),
+        runtime_goal(Sub)
+    ),
+    !.
+
+control_subgoal((A, B), G) :- ( G = A ; G = B ).
+control_subgoal((A ; B), G) :- ( G = A ; G = B ).
+control_subgoal((A -> B), G) :- ( G = A ; G = B ).
+control_subgoal(\+ G, G).
+control_subgoal(once(G), G).
+control_subgoal(forall(A, B), G) :- ( G = A ; G = B ).
+control_subgoal(_^G, G).
+control_subgoal(findall(_, G, _), G).
+control_subgoal(aggregate_all(_, G, _), G).
+control_subgoal(bagof(_, G, _), G).
+control_subgoal(setof(_, G, _), G).
 
 join_goal_codes(GoalCode, "", GoalCode) :- !.
 join_goal_codes(GoalCode, RestCode, Code) :-
@@ -3029,24 +3189,22 @@ compile_goal_call(Goal, V0, Vf, Code) :-
 %% =../2 compose-mode lowering: T =.. [Name | FixedArgs] where T is
 %% provably unbound and Name is provably bound. Emits PutStructureDyn
 %% rather than the generic =../2 builtin call. Falls through to the
-%% builtin path if the binding-state preconditions cannot be proved.
+%% builtin path if the binding-state preconditions cannot be proved, or
+%% if the target has no such instruction (dynamic_structure_applies/2).
 compile_goal_call(T =.. L, V0, Vf, Code) :-
     parse_univ_list_pattern(L, NameVar, FixedArgs),
-    current_clause_binding_env(BeforeEnv),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, NameVar, bound),
+    FixedArgs = [_|_],
+    dynamic_structure_applies(T, NameVar),
     !,
     emit_put_structure_dyn_lowering(T, NameVar, FixedArgs, V0, Vf, Code).
 %% functor/3 compose-mode lowering: functor(T, Name, Arity) where T is
 %% provably unbound, Name is provably bound, and Arity is a literal
-%% non-negative integer. Lowers to the same PutStructureDyn shape as
+%% positive integer. Lowers to the same PutStructureDyn shape as
 %% the =../2 case by synthesising Arity fresh unbound argument slots.
 compile_goal_call(functor(T, NameVar, Arity), V0, Vf, Code) :-
-    integer(Arity), Arity >= 0,
+    integer(Arity), Arity >= 1,
     var(T), var(NameVar),
-    current_clause_binding_env(BeforeEnv),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, NameVar, bound),
+    dynamic_structure_applies(T, NameVar),
     !,
     length(FreshArgs, Arity),
     emit_put_structure_dyn_lowering(T, NameVar, FreshArgs, V0, Vf, Code).
@@ -3138,9 +3296,8 @@ compile_goal_execute(Goal, V0, Vf, Code) :-
 %% PutStructureDyn lowering followed by `proceed`.
 compile_goal_execute(T =.. L, V0, Vf, Code) :-
     parse_univ_list_pattern(L, NameVar, FixedArgs),
-    current_clause_binding_env(BeforeEnv),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, NameVar, bound),
+    FixedArgs = [_|_],
+    dynamic_structure_applies(T, NameVar),
     !,
     emit_put_structure_dyn_lowering(T, NameVar, FixedArgs, V0, Vf, BodyCode),
     format(string(Code), "~w~n    proceed", [BodyCode]).
@@ -3148,11 +3305,9 @@ compile_goal_execute(T =.. L, V0, Vf, Code) :-
 %% call form: synthesise Arity fresh unbound slots and reuse the =../2
 %% emit helper.
 compile_goal_execute(functor(T, NameVar, Arity), V0, Vf, Code) :-
-    integer(Arity), Arity >= 0,
+    integer(Arity), Arity >= 1,
     var(T), var(NameVar),
-    current_clause_binding_env(BeforeEnv),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
-    binding_state_analysis:binding_state_at_var(BeforeEnv, NameVar, bound),
+    dynamic_structure_applies(T, NameVar),
     !,
     length(FreshArgs, Arity),
     emit_put_structure_dyn_lowering(T, NameVar, FreshArgs, V0, Vf, BodyCode),
@@ -4224,6 +4379,20 @@ is_term_construction_goal(Goal) :-
     ;   Goal = (\+ member(_, _))
     ).
 
+%% dynamic_structure_applies(+T, +Name) is semidet.
+%
+%  T =.. [Name | Args] and functor(T, Name, N) may be compiled to
+%  put_structure_dyn: the target has the instruction (it asks for it with the
+%  option put_structure_dyn(true)), T is unbound before the current goal and
+%  Name is bound. A target without the instruction drops the line or refuses
+%  the program, so it gets the builtin call. So does a term without arguments,
+%  on every target: the result is Name itself, which can be a number.
+dynamic_structure_applies(T, Name) :-
+    catch(b_getval(wam_put_structure_dyn, true), _, fail),
+    current_clause_binding_env(BeforeEnv),
+    binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
+    binding_state_analysis:binding_state_at_var(BeforeEnv, Name, bound).
+
 %% term_construction_uses_special_lowering(+Goal)
 %
 %   True iff the term-construction goal will actually take the
@@ -4235,23 +4404,13 @@ is_term_construction_goal(Goal) :-
 %   inline, so Deallocate must follow them (otherwise Y reads land
 %   on a popped env frame — issue #2400 follow-up).
 term_construction_uses_special_lowering(T =.. L) :-
-    parse_univ_list_pattern(L, NameVar, _FixedArgs),
-    catch(
-        ( current_clause_binding_env(BeforeEnv),
-          binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
-          binding_state_analysis:binding_state_at_var(BeforeEnv, NameVar, bound)
-        ),
-        _, fail),
+    parse_univ_list_pattern(L, NameVar, [_|_]),
+    dynamic_structure_applies(T, NameVar),
     !.
 term_construction_uses_special_lowering(functor(T, NameVar, Arity)) :-
-    integer(Arity), Arity >= 0,
+    integer(Arity), Arity >= 1,
     var(T), var(NameVar),
-    catch(
-        ( current_clause_binding_env(BeforeEnv),
-          binding_state_analysis:binding_state_at_var(BeforeEnv, T, unbound),
-          binding_state_analysis:binding_state_at_var(BeforeEnv, NameVar, bound)
-        ),
-        _, fail),
+    dynamic_structure_applies(T, NameVar),
     !.
 term_construction_uses_special_lowering(\+ member(_, _)).
 term_construction_uses_special_lowering(arg(_, _, _)).

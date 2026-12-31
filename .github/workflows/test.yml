@@ -13,6 +13,15 @@ on:
     branches: ['**']
   workflow_dispatch:
 
+# A new push to a pull request cancels that same pull request's older run: a
+# replaced head can no longer be merged. Only first attempts share the group.
+# A re-run, and every other run (push to main, manual, and any schedule or tag
+# trigger added later), is alone in a group named after its run and attempt, so
+# it is never cancelled and never cancels anything.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-attempt-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -65,6 +74,9 @@ jobs:
       - name: Fetch maraca-pl (Rattle syntax checker)
         run: git submodule update --init --depth 1 tests/rattle_check/maraca-pl
 
+      - name: Run Rattle fold sidecar tests
+        run: swipl -q -g run_sidecar_tests -t halt tests/test_rattle_fold_sidecars.pl
+
       - name: Run Rattle target tests
         run: |
           swipl -g run_tests -t halt tests/test_rattle_target.pl
@@ -108,10 +120,73 @@ jobs:
       - name: Run root-metric directive tests
         run: |
           swipl -q -g run_tests -t halt tests/core/test_root_metric.pl
+          swipl -q -g run_tests -t halt tests/core/test_purity_certificate.pl
 
       - name: Run WAM target tests
         run: |
           swipl -q -g run_tests -t halt tests/test_wam_target.pl
+
+      # Stage A1 awk fatal-check helpers (clang + python3 required).
+      # ubuntu-latest ships clang and python3; do not apt-install here.
+      # Fail closed: missing tools, "No tests to run", any skip, or !=16 executed.
+      - name: Run WAM LLVM awk fatal-check runtime tests
+        run: |
+          set -euo pipefail
+          command -v clang >/dev/null || { echo "FATAL: clang is required for awk fatal-check suite"; exit 1; }
+          command -v python3 >/dev/null || { echo "FATAL: python3 is required for awk fatal-check suite"; exit 1; }
+          clang --version | head -n1
+          python3 --version
+          mkdir -p output
+          set +e
+          output="$(swipl -g run_tests -t halt tests/core/test_wam_llvm_awk_fatal_runtime.pl 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          echo "swipl_exit=${status}"
+          printf '%s\n' "$output" | python3 -c '
+          import re, sys
+          text = sys.stdin.read()
+          if "No tests to run" in text:
+              print("FATAL: suite blocked/skipped (No tests to run)")
+              sys.exit(1)
+          passed = skipped = failed = None
+          m = re.search(r"All (\d+) tests? passed", text)
+          if m:
+              passed = int(m.group(1))
+          else:
+              m = re.search(r"(?m)^% (\d+) tests? passed", text)
+              if m:
+                  passed = int(m.group(1))
+          m = re.search(r"(?m)^% (\d+) tests? skipped", text)
+          if m:
+              skipped = int(m.group(1))
+          else:
+              skipped = 0
+          m = re.search(r"(?m)^% (\d+) tests? failed", text)
+          if m:
+              failed = int(m.group(1))
+          else:
+              failed = 0
+          if passed is None:
+              print("FATAL: could not parse plunit passed count from suite output")
+              sys.exit(1)
+          executed = passed + failed
+          print(
+              f"plunit_counts executed={executed} passed={passed} "
+              f"skipped={skipped} failed={failed}"
+          )
+          if skipped != 0 or failed != 0 or passed != 16 or executed != 16:
+              print(
+                  "FATAL: expected executed=16 passed=16 skipped=0 failed=0; "
+                  f"got executed={executed} passed={passed} "
+                  f"skipped={skipped} failed={failed}"
+              )
+              sys.exit(1)
+          '
+          if [ "$status" -ne 0 ]; then
+            echo "FATAL: swipl run_tests exited ${status}"
+            exit 1
+          fi
 
       - name: Run JavaScript WAM retry enumeration tests
         run: |
@@ -121,6 +196,10 @@ jobs:
           swipl -g run_tests -t halt tests/test_wam_javascript_retry_enum.pl
           swipl -g "run_tests([js_wam_retry_enum:ordered_answers_after_nested_fail_and_retry,js_wam_retry_enum:mixed_dispatch_live_y_across_lowered_helper_and_retry])" -t halt tests/test_wam_javascript_retry_enum.pl
           swipl -g run_tests -t halt tests/test_wam_javascript_static_arith.pl
+          swipl -g run_tests -t halt tests/test_wam_javascript_bagof_order.pl
+          swipl -g run_tests -t halt tests/test_wam_javascript_call_redo.pl
+          swipl -g run_tests -t halt tests/test_wam_javascript_mixed_boundary.pl
+          swipl -g run_tests -t halt tests/test_wam_javascript_findall_fresh.pl
 
       - name: Run PTX body-shape classifier tests
         run: |
@@ -359,6 +438,8 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_grammar_register.pl
           # Bounded grammar G1: hand-written answers, brute force, and the indexed form.
           swipl -q -g run_tests -t halt tests/test_bounded_grammar.pl
+          # Sentences inside sentences: hand-written answers, a second parser, cut counts.
+          swipl -q -g "run_tests([nested_answers,nested_brute_force,cut_counts])" -t halt tests/test_nested_grammar.pl
           # Sentence pairs on voice, swapped roles, negation and reference: answers and roles agree.
           swipl -q -g run_tests -t halt tests/test_role_voice_pairs.pl
 
@@ -531,6 +612,8 @@ jobs:
           # Wikipedia category neighbours: lists of pairs on real links, on
           # small graphs here (examples/ptx_category_neighbours).
           python3 -m unittest tests/test_ptx_category_neighbours.py -v
+          # The same with the parent of fewest descendants: counts, selector, cycle cuts.
+          python3 -m unittest tests/test_ptx_category_descendants.py -v
           # The method policy's chain (§4): row kernel, then SWI.
           python3 -m unittest tests/test_ptx_method_policy.py -v
           # A group's shared prior launches (§12), and its GPU check on CPU tensors.
@@ -538,9 +621,10 @@ jobs:
           python3 examples/ptx_rows/gpu_check_group.py --cpu
           # Bounded grammar G3: the compiled chart against parse_sentence/3, and
           # its GPU check on the simulator.
-          python3 -m unittest tests/test_grammar_chart.py -v
+          python3 -m unittest tests/test_grammar_chart.py tests/test_grammar_nested.py -v
           python3 examples/ptx_rows/gpu_check_grammar.py --cpu
           python3 examples/ptx_rows/grammar_cpu_vs_gpu.py --cpu --every 20 --batches 1 1000
+          python3 examples/ptx_rows/grammar_rule_report.py --every 20 --cpu --batch 20
           # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
           python3 -m unittest tests/test_ptx_tree_distance_methods.py -v
           # Observed word sense embedding: midpoint geometry, corpus design and a
@@ -605,7 +689,7 @@ jobs:
       # W3 join/cut diagnostics (w3_join_bind, w3_cut_*, w3_findall_ctrl) are
       # NOT conformance_program/2 — they are opt-in via
       # tests/test_wam_w3_join_cut_regression.pl. Green CI is not W3 evidence.
-      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,arg_live,arg_part,arg_unify,arg_self,unify_self,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result,findall_after,findall_nested,count_after,findall_term,count_term,bagof_term,switch_multi,findall_functor,branch_var,findall_var,cond_cut,cond_cut_all,nested_end,clause_cut,cut_caller,goal_cut
+      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,arg_live,arg_part,arg_unify,arg_self,unify_self,make_term,term_names,name_goal,same_variable,head_answers,head_collect,head_lists,catch_goal,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result,findall_after,findall_nested,count_after,findall_term,count_term,bagof_term,agg_inner,agg_expr,agg_num,agg_big,bagof_inner,bagof_sum,bagof_result,switch_multi,findall_functor,branch_var,findall_var,cond_cut,cond_cut_all,nested_end,clause_cut,cut_caller,goal_cut
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
@@ -773,7 +857,7 @@ jobs:
     timeout-minutes: 30
     env:
       CONFORMANCE_TARGETS: r,r_functions
-      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame,arg_share,stale_arg,arg_live,arg_part,arg_unify,arg_self,unify_self,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result,findall_after,findall_nested,count_after,findall_term,count_term,bagof_term,switch_multi,branch_var,findall_var
+      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame,arg_share,stale_arg,arg_live,arg_part,arg_unify,arg_self,unify_self,make_term,term_names,name_goal,same_variable,head_answers,head_collect,head_lists,catch_goal,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,sum_result,findall_after,findall_nested,count_after,findall_term,count_term,bagof_term,agg_inner,agg_expr,agg_num,agg_big,bagof_inner,bagof_sum,bagof_result,switch_multi,branch_var,findall_var
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
 
     steps:
@@ -904,3 +988,45 @@ jobs:
             "- JSON summary artifact: `"$($env:CSHARP_QUERY_SMOKE_JSON_ARTIFACT_NAME)`"` (uploaded on every run)",
             "- Full smoke output artifact: `"$($env:CSHARP_QUERY_SMOKE_FAILURE_ARTIFACT_NAME)`"` (uploaded on failure only)"
           ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+  ci_plan_report:
+    # Trial of a path-based plan, report only: every job above still runs and
+    # this one skips nothing. It records which checks the plan would have
+    # skipped and whether any of those failed. Rules: scripts/ci/ci_plan.py.
+    # A cancelled run writes no report, so it never counts as evidence.
+    name: CI plan (report only)
+    if: ${{ !cancelled() }}
+    needs:
+      - test
+      - wam_circuit_native
+      - wam_circuit_backend_parity
+      - wam_circuit_torch_parity
+      - wam_c_fact_table
+      - wam_conformance_smoke
+      - wam_r_conformance
+      - csharp_query_runtime_smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout the tested merge and its parents
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Test the plan
+        run: python3 -m unittest tests/test_ci_plan.py -v
+
+      - name: Compare the plan with this run's results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/ci_plan.py report
+
+      - name: Keep the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-plan-report-attempt-${{ github.run_attempt }}
+          path: ci_plan_report.json
+          retention-days: 60

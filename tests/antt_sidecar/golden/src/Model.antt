@@ -1,0 +1,14 @@
+from std.Nat use zero, suc, ℕ, ◌*◌
+from std.Path use refl, ◌≡◌
+
+pub factorial : ℕ → ℕ
+factorial zero = suc zero
+factorial (suc n) = suc n * factorial n
+
+pub factorial_base : factorial zero ≡ suc zero
+unfolding factorial
+factorial_base = refl
+
+pub factorial_suc : (n : ℕ) → factorial (suc n) ≡ suc n * factorial n
+unfolding factorial
+factorial_suc n = refl

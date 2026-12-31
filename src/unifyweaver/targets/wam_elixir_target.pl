@@ -791,7 +791,17 @@ compile_utility_helpers_to_elixir(Code) :-
   :fail — matches the run/1 contract.
   """
   def next_solution(state) do
-    case backtrack(state) do
+    result =
+      try do
+        backtrack(state)
+      catch
+        # No catch/3 for it: the query ends, as in run(args).
+        {:wam_throw, term, _heap, _heap_len} ->
+          IO.puts(:stderr, "Uncaught Prolog throw: #{inspect(term)}")
+          :fail
+      end
+
+    case result do
       {:ok, s} -> {:ok, materialise_args(s)}
       other -> other
     end
@@ -1546,9 +1556,12 @@ compile_utility_helpers_to_elixir(Code) :-
         # Note: Ground atoms as goals (e.g. \\+ true) always fail negation check 
         # in this implementation as they are not runnable without arity.
         goal_val = deref_var(state, get_reg(state, 1))
-        # Isolated state for negation check
+        # Isolated state for negation check. In lowered code the goal goes on
+        # with state.cp when it succeeds, which here is the end of the check.
         temp_state = %{state | choice_points: [], stack: []}
-        
+        temp_state =
+          if lowered?(state), do: %{temp_state | cp: &terminal_cp/1}, else: temp_state
+
         # Determine if goal succeeds or fails
         res = case goal_val do
           {:ref, addr} ->
@@ -1566,7 +1579,13 @@ compile_utility_helpers_to_elixir(Code) :-
                   end
                 catch
                   :fail -> :fail
+                  {:fail, _} -> :fail
+                  {:return, :fail} -> :fail
                   {:return, _} -> :success
+                  # The check has no catch frame of the caller: look for one
+                  # there.
+                  {:wam_throw, ball, heap, heap_len} when state.code == {} ->
+                    raise_ball(adopt_ball(state, ball, heap, heap_len), ball)
                   # Let other exceptions propagate for easier debugging
                 end
               _ -> :fail
@@ -1735,7 +1754,7 @@ compile_utility_helpers_to_elixir(Code) :-
           {:unbound, _} = unb ->
             list = deref_var(state, get_reg(state, 2))
             case wam_list_to_native(state, list) do
-              {:ok, [name]} ->
+              {:ok, [name]} when is_binary(name) or is_atom(name) or is_number(name) ->
                 # Singleton: Term = Name (atomic).
                 case unify(state, unb, name) do
                   {:ok, s} ->
@@ -1807,10 +1826,9 @@ compile_utility_helpers_to_elixir(Code) :-
         new_pc = if is_integer(state.pc), do: state.pc + 1, else: state.pc
         %{cut_to_clause(state) | pc: new_pc}
       {"call/" <> _, n} ->
-        # call/N meta-call. Lowered-mode dispatch arrives here via
-        # WamDispatcher.call("call/N", state) -> execute_builtin/3
-        # falling through. Interpreter mode also reaches the same
-        # helper from the :call / :execute step arms (see
+        # call/N meta-call, in the interpreter: lowered code has
+        # run_builtin_goal/2 for this and for catch/3 and ^/2 below.
+        # The :call / :execute step arms go to the same helper (see
         # wam_elixir_case(call, ...) and wam_elixir_case(execute, ...)).
         # See WAM_ELIXIR_GAPS_SPECIFICATION.md PR #1.
         dispatch_call_meta(state, n, state.cp)
@@ -1924,12 +1942,12 @@ compile_utility_helpers_to_elixir(Code) :-
     # Collector closure: on each Goal success, capture template
     # value and witness values, then fail to drive the next solution.
     collector = fn(s) ->
-      val = deep_copy_value(s, deref_var(s, template_ref))
       {updated, _} =
         Enum.map_reduce(s.choice_points, false, fn cp, done ->
           cond do
             done -> {cp, done}
             Map.has_key?(cp, :agg_type) ->
+              val = copy_solution(s, cp, template_ref)
               cp = Map.put(cp, :agg_accum, [val | Map.get(cp, :agg_accum, [])])
               w_refs = Map.get(cp, :meta_witness_refs, [])
               cp =
@@ -1951,7 +1969,9 @@ compile_utility_helpers_to_elixir(Code) :-
     # Load Goal into A1 and dispatch as 1-arity meta-call with
     # cp = collector so Goal proceeds into collection.
     state = %{state | regs: Map.put(state.regs, 1, goal)}
-    dispatch_call_meta(state, 1, collector)
+    if lowered?(state),
+      do: call_goal(state, 1, collector),
+      else: dispatch_call_meta(state, 1, collector)
   end
 
   # Walk a term collecting unbound variable refs.
@@ -2007,6 +2027,202 @@ compile_utility_helpers_to_elixir(Code) :-
     if derefed != val, do: collect_goal_witnesses(state, derefed, exclude),
     else: {[], exclude}
   end
+
+  # ---- Goals of call/N, catch/3 and findall/3 in lowered code ------
+  #
+  # A lowered predicate does not return to its caller. It ends in a tail call
+  # of the function in state.cp, so what it returns is the end of the whole
+  # query, or of a branch of a Tier-2 wrapper: {:ok, state} for a solution,
+  # {:branch_exhausted, solutions}, or :fail when no alternative is left. A
+  # failure is a throw of {:fail, state}, to the function of the clause, which
+  # backtracks: that state has the alternatives that are left and what an
+  # aggregate has collected. So a goal is a tail call too, and nothing
+  # here may turn its result or its failure into something else.
+  #
+  # The interpreter does return, with the state after the goal. It has
+  # dispatch_call_meta/3 and execute_catch/1 for that.
+
+  defp lowered?(state), do: state.code == {}
+
+  @doc """
+  Run a builtin as the goal of a call in lowered code, and go on with state.cp.
+  WamDispatcher.call/2 comes here with each name that has no module.
+  """
+  def run_builtin_goal(state, pred) do
+    arity = parse_functor_arity(pred)
+
+    case pred do
+      "call/" <> _ ->
+        call_goal(state, arity, state.cp)
+
+      "catch/3" ->
+        catch_goal(state)
+
+      "^/2" ->
+        goal = deref_var(state, get_reg(state, 2))
+        call_goal(%{state | regs: Map.put(state.regs, 1, goal)}, 1, state.cp)
+
+      # These go on by themselves, once their goal has no more solutions.
+      aggregate when aggregate in ["findall/3", "bagof/3", "setof/3"] ->
+        execute_builtin(state, aggregate, 3)
+
+      # The cut of a called goal is local to it, and this one has nothing
+      # before it.
+      "!/0" ->
+        state.cp.(state)
+
+      _ ->
+        case execute_builtin(state, pred, arity) do
+          :fail -> throw({:fail, state})
+          new_state when is_map(new_state) -> new_state.cp.(new_state)
+        end
+    end
+  end
+
+  # The goal is in A1. Further arguments for it are in A2 and so on.
+  defp call_goal(state, total_arity, cp) do
+    goal = deref_var(state, get_reg(state, 1))
+    extras = for i <- 2..total_arity//1, do: deref_var(state, get_reg(state, i))
+
+    case build_call_target(state, goal, extras) do
+      {:ok, pred_arity, prepared} -> WamDispatcher.call(pred_arity, %{prepared | cp: cp})
+      :fail -> throw({:fail, state})
+    end
+  end
+
+  # catch(Goal, Catcher, Recovery). While Goal runs, it has a frame on the env
+  # stack. Goal goes on with catch_exit/1, which takes the frame off, so an
+  # exception of what comes after the catch/3 does not find it. Choice points
+  # save the stack: when Goal goes on for its next solution, the frame is back.
+  # Its cut_point is what the frame of a clause has: a cut in Goal is local.
+  defp catch_goal(state) do
+    frame = %{
+      catch: make_ref(),
+      catcher: deref_var(state, get_reg(state, 2)),
+      recovery: deref_var(state, get_reg(state, 3)),
+      cp: state.cp,
+      cut_point: state.choice_points,
+      trail_len: state.trail_len,
+      regs: state.regs,
+      y_regs: state.y_regs
+    }
+
+    call_goal(%{state | stack: [frame | state.stack]}, 1, &catch_exit/1)
+  end
+
+  defp catch_exit(%{stack: [%{catch: _, cp: cp} | rest]} = state),
+    do: cp.(%{state | stack: rest, cp: cp})
+
+  # Give the ball, a copy on the heap of `state`, to the innermost catch/3 that
+  # is running and takes it. This is called in the middle of a clause too, from
+  # a builtin, so the result of the recovery is thrown, past the rest of that
+  # clause, to the nearest function that takes one.
+  #
+  # Where no catch/3 takes the ball, it is thrown itself, to run(args). A
+  # branch of a Tier-2 wrapper does that also for each catch/3 that was running
+  # when the branches started, and says which one is the innermost that is still
+  # running there. The parent goes on from that one: what the clauses before
+  # this one have found stays, and what the later ones have found does not
+  # count.
+  defp raise_ball(state, ball) do
+    running = Enum.drop_while(state.stack, &(not match?(%{catch: _}, &1)))
+    sentinel = Enum.find(state.choice_points, &is_map_key(&1, :branch_catches))
+    of_parent = if sentinel, do: sentinel.branch_catches, else: []
+
+    case running do
+      [%{catch: id} = frame | rest] ->
+        if id in of_parent,
+          do: throw_ball(state, ball, sentinel, id),
+          else: raise_ball_at(state, ball, frame, rest)
+
+      [] ->
+        throw_ball(state, ball, sentinel, :none)
+    end
+  end
+
+  defp throw_ball(state, ball, nil, _id),
+    do: throw({:wam_throw, ball, state.heap, state.heap_len})
+  defp throw_ball(state, ball, %{agg_accum: accum}, id),
+    do: throw({:branch_throw, Enum.reverse(accum), id, ball, state.heap, state.heap_len})
+
+  defp raise_ball_at(state, ball, frame, rest) do
+    older = choice_points_of(state, frame)
+    state = unwind_trail(state, frame.trail_len)
+
+    state = %{state |
+      choice_points: older,
+      regs: frame.regs,
+      y_regs: frame.y_regs,
+      stack: rest
+    }
+
+    case unify(state, frame.catcher, ball) do
+      {:ok, bound} ->
+        bound = %{bound | regs: Map.put(bound.regs, 1, frame.recovery)}
+        throw({:return, call_goal(bound, 1, frame.cp)})
+
+      :fail ->
+        raise_ball(state, ball)
+    end
+  end
+
+  # The choice points from before the catch/3 with this frame. While it runs,
+  # they are the oldest ones of the state, and all that can change in them is
+  # what an aggregate has collected. If they are not, or the trail is shorter
+  # than it was, the state is broken: going on would give wrong answers.
+  defp choice_points_of(state, %{cut_point: older} = frame) do
+    newer = length(state.choice_points) - length(older)
+    kept = if newer >= 0, do: Enum.drop(state.choice_points, newer), else: []
+
+    unless same_choice_points?(kept, older),
+      do: raise "catch/3: the choice points from before its goal are gone"
+
+    unless frame.trail_len <= state.trail_len,
+      do: raise "catch/3: the trail from before its goal is gone"
+
+    kept
+  end
+
+  defp same_choice_points?([], []), do: true
+  defp same_choice_points?([a | as], [b | bs]) do
+    (a === b or
+       (is_map_key(a, :agg_type) and not_collected(a) === not_collected(b))) and
+      same_choice_points?(as, bs)
+  end
+  defp same_choice_points?(_, _), do: false
+
+  defp not_collected(cp), do: Map.drop(cp, [:agg_accum, :agg_witness_accum])
+
+  # The process or the check that threw a ball started with the heap of `state`.
+  # The ball is a copy that it made later, so its cells come after those: take
+  # them over, and leave the older ones as they are here.
+  defp adopt_ball(state, ball, heap, heap_len) do
+    check_ball(heap, ball, state.heap_len)
+    %{state | heap: Map.merge(heap, state.heap), heap_len: max(state.heap_len, heap_len)}
+  end
+
+  # A ball outlives the bindings and the heap cells of the goal that threw it.
+  # It has to be a copy: cells from `first` on, and variables with a name from
+  # make_ref/0, not one of a register or a heap cell. That they are new ones
+  # follows from the copy, which makes such a name for each variable that it
+  # finds. It is not checked here.
+  defp check_ball(heap, ball, first) do
+    unless own_term?(heap, ball, first),
+      do: raise "throw/1: the ball is not a copy: #{inspect(ball)}"
+  end
+
+  defp own_term?(heap, {:ref, addr}, first) when addr >= first do
+    case Map.get(heap, addr) do
+      {:str, functor} ->
+        Enum.all?(1..parse_functor_arity(functor)//1, &own_term?(heap, Map.get(heap, addr + &1), first))
+      _ -> false
+    end
+  end
+  defp own_term?(heap, [h | t], first), do: own_term?(heap, h, first) and own_term?(heap, t, first)
+  defp own_term?(heap, {:struct, _, args}, first), do: Enum.all?(args, &own_term?(heap, &1, first))
+  defp own_term?(_heap, {:unbound, id}, _first), do: is_reference(id)
+  defp own_term?(_heap, [], _first), do: true
+  defp own_term?(_heap, val, _first), do: is_binary(val) or is_number(val) or (is_atom(val) and val != nil)
 
   defp dispatch_call_meta(state, total_arity, after_pc) do
     goal = deref_var(state, get_reg(state, 1))
@@ -2107,6 +2323,7 @@ compile_utility_helpers_to_elixir(Code) :-
   end
 
   # ---- catch/3 + throw/1 (PR #2) -----------------------------------
+  # In the interpreter. Lowered code has catch_goal/1 and raise_ball/2.
   #
   # Mirrors the C++ catch/throw infrastructure (commit 151c0178). The
   # WAM compiler emits catch/3 and throw/1 as ordinary control
@@ -2223,6 +2440,10 @@ compile_utility_helpers_to_elixir(Code) :-
     # catch could not reach the thrown terms heap cells.
     raw = deref_var(state, get_reg(state, 1))
     {state2, thrown_copy, _vmap} = deep_copy_with_fresh_vars(state, raw, %{})
+    if lowered?(state) do
+      check_ball(state2.heap, thrown_copy, state.heap_len)
+      raise_ball(state2, thrown_copy)
+    end
 
     if state.catcher_frames == [] do
       # No catcher exists anywhere on the BEAM call stack. ISO
@@ -2482,7 +2703,7 @@ compile_utility_helpers_to_elixir(Code) :-
   defp build_compound_term(_state, _, _), do: :fail
 
   # Walk a term, allocating a fresh copy with renamed variables for
-  # copy_term/2. The var_map argument carries the in-progress mapping
+  # copy_term/2 and throw/1. The var_map argument carries the in-progress mapping
   # from input-var-id to output-fresh-var so the same input var
   # consistently maps to the same fresh output var (sharing
   # preserved). Returns {state, copy, updated_var_map}.
@@ -2523,6 +2744,17 @@ compile_utility_helpers_to_elixir(Code) :-
       _ ->
         {state, {:ref, addr}, var_map}
     end
+  end
+  # The lists and {:struct, f, args} tuples that builtins and aggregates make
+  # are not on the heap, but there can be variables in them too.
+  defp deep_copy_with_fresh_vars(state, [h | t], var_map) do
+    {state, head, var_map} = deep_copy_with_fresh_vars(state, deref_var(state, h), var_map)
+    {state, tail, var_map} = deep_copy_with_fresh_vars(state, deref_var(state, t), var_map)
+    {state, [head | tail], var_map}
+  end
+  defp deep_copy_with_fresh_vars(state, {:struct, functor, args}, var_map) do
+    {state, args, var_map} = deep_copy_with_fresh_vars(state, args, var_map)
+    {state, {:struct, functor, args}, var_map}
   end
   defp deep_copy_with_fresh_vars(state, val, var_map), do: {state, val, var_map}
 
@@ -2719,8 +2951,8 @@ compile_utility_helpers_to_elixir(Code) :-
 %  witness-variable semantics that forbid naive parallelisation.
 %
 %  `merge_into_aggregate/2` takes a state and a branch-results list,
-%  locates the nearest aggregate frame, and appends the results to its
-%  accumulator. Returns the updated state.
+%  locates the nearest aggregate frame, and adds the results to its
+%  accumulator in their order. Returns the updated state.
 compile_aggregate_helpers_to_elixir(Code) :-
     format(string(Code),
 '  @doc """
@@ -2767,15 +2999,132 @@ compile_aggregate_helpers_to_elixir(Code) :-
   def aggregate_frame_on_top?(_state), do: false
 
   @doc """
-  Append branch results to the nearest aggregate frame\'s accumulator.
-  Used by the Tier-2 wrapper after `Task.async_stream` fully exhausts
-  all branches — each branch produces a list of solutions, and the
-  wrapper hands the flattened list to this function before returning
-  the updated state to the aggregate-wrapper continuation.
+  Note in the clause\'s env frame, before a call, whether a `!` or a side
+  effect of the clause can still run after it. Lowered code of a predicate with
+  one of them does this at every call, so the note of an earlier call does not
+  stay.
+  """
+  def note_order_ahead(state, ahead) do
+    %{state | stack: note_in_env(state.stack, ahead)}
+  end
+
+  defp note_in_env([env | rest], ahead) when is_map(env),
+    do: [Map.put(env, :order_ahead, ahead) | rest]
+  defp note_in_env([unify_ctx | rest], ahead), do: [unify_ctx | note_in_env(rest, ahead)]
+
+  @doc """
+  True if a `!` or a side effect is still to come before the solution reaches
+  the aggregate frame on top, in the findall goal itself or in a clause that it
+  has called. Such a cut drops the alternatives of the calls before it, and the
+  side effect runs once for each of their answers, in order.
+
+  Those clauses have the env frames pushed since the aggregate frame, and the
+  goal is in the one below them. The frames further down go on after the
+  aggregate: what they do does not concern its solutions.
+
+  A findall/3 that call/N runs has no clause of its own. The frame below is
+  then the one of the clause with the call/N, so a cut or a side effect after
+  that runs the goal in order without need. That costs time, not answers.
+  """
+  def order_ahead?(%{choice_points: [%{agg_type: _, stack: outer} | _], stack: stack}) do
+    envs = Enum.filter(stack, &is_map/1)
+    pushed = length(envs) - Enum.count(outer, &is_map/1)
+
+    envs
+    |> Enum.take(pushed + 1)
+    |> Enum.any?(&Map.get(&1, :order_ahead, false))
+  end
+
+  @doc """
+  Run the clause branches of a Tier-2 wrapper in parallel. Returns their
+  solutions as one list, in the order of `branches`, whichever ends first.
+
+  A branch runs until its alternatives are used up. backtrack/1 then reaches
+  the aggregate frame with the branch_sentinel and gives
+  {:branch_exhausted, solutions}, also when the clause has none. It can come
+  thrown as {:return, _}: that is how the indexing of a predicate that the
+  clause called leaves the clause it did not need.
+
+  Nothing else is the end of a branch. A list without the solutions of one
+  branch would look like an answer, so there is no time limit, and whatever
+  else a branch gives, throws or raises comes out here. A Prolog exception
+  is raised once more in the parent, by merge_into_aggregate/2, which gets
+  {:threw, solutions, catch_id, ball, heap, heap_len} for it. With several, it
+  is the one of the first clause, and `solutions` are those that come before it.
+  """
+  def run_branches(branches, branch_state) do
+    [sentinel | rest] = branch_state.choice_points
+    running = for %{catch: id} <- branch_state.stack, do: id
+    sentinel = Map.put(sentinel, :branch_catches, running)
+    branch_state = %{branch_state | choice_points: [sentinel | rest]}
+
+    branches
+    |> Task.async_stream(&run_branch(&1, branch_state),
+         ordered: true, timeout: :infinity, max_concurrency: System.schedulers_online())
+    |> Enum.reduce_while([], fn
+      {:ok, {:solutions, solutions}}, before -> {:cont, [solutions | before]}
+      {:ok, ended}, before -> {:halt, {ended, before}}
+    end)
+    |> case do
+      {{:throw, {:branch_throw, solutions, id, ball, heap, heap_len}, _trace}, before} ->
+        {:threw, Enum.concat(Enum.reverse([solutions | before])), id, ball, heap, heap_len}
+
+      {{kind, reason, trace}, _before} ->
+        :erlang.raise(kind, reason, trace)
+
+      all ->
+        Enum.concat(Enum.reverse(all))
+    end
+  end
+
+  # In the branch\'s own process, where an uncaught throw would end the parent.
+  defp run_branch(branch, branch_state) do
+    result =
+      try do
+        branch.(branch_state)
+      catch
+        :throw, {:return, returned} -> returned
+      end
+
+    case result do
+      {:branch_exhausted, solutions} when is_list(solutions) -> {:solutions, solutions}
+      _ -> raise "a parallel branch ended before its alternatives were used up"
+    end
+  catch
+    :throw, {:fail, _state} ->
+      {:error, RuntimeError.exception("a parallel branch failed outside its aggregate"), __STACKTRACE__}
+    kind, reason -> {kind, reason, __STACKTRACE__}
+  end
+
+  @doc """
+  Add branch results to the nearest aggregate frame\'s accumulator.
+  Used by the Tier-2 wrapper after `run_branches/2` has fully exhausted
+  all branches, before the parent goes on with the aggregate.
+
+  The list is in the order in which the solutions come. The accumulator has
+  the newest one first, as `aggregate_collect/2` leaves it, and
+  `finalise_aggregate/4` turns it round.
 
   If no aggregate frame is present (caller misuse — Tier-2 gate should
   have prevented this), the state is returned unchanged.
+
+  If a branch has thrown a Prolog exception, this does not return: the
+  exception goes on in the parent, from the end of the solutions before it. A
+  catch/3 that had ended in the branch is still running in the parent, and must
+  not get it.
   """
+  def merge_into_aggregate(state, {:threw, solutions, id, ball, heap, heap_len}) do
+    running = Enum.drop_while(state.stack, &(not match?(%{catch: ^id}, &1)))
+
+    if running == [] and id != :none,
+      do: raise "a parallel branch gave an exception for a catch/3 that is not running"
+
+    %{state | stack: running}
+    |> merge_into_aggregate(solutions)
+    |> adopt_ball(ball, heap, heap_len)
+    |> raise_ball(ball)
+  end
+
   def merge_into_aggregate(state, branch_results) when is_list(branch_results) do
     {updated_cps, _merged} =
       Enum.map_reduce(state.choice_points, false, fn cp, merged ->
@@ -2783,7 +3132,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
           merged -> {cp, merged}
           Map.has_key?(cp, :agg_type) ->
             prior = Map.get(cp, :agg_accum, [])
-            {Map.put(cp, :agg_accum, prior ++ branch_results), true}
+            {Map.put(cp, :agg_accum, Enum.reverse(branch_results, prior)), true}
           true -> {cp, merged}
         end
       end)
@@ -2799,9 +3148,8 @@ compile_aggregate_helpers_to_elixir(Code) :-
 
   Convention matches `aggregate_collect/2`: prepend (O(1)); the final
   `Enum.reverse` in `finalise_aggregate/4` restores encounter order.
-  This is *different* from `merge_into_aggregate/2`, which appends a
-  pre-built list. If the same kernel run uses both helpers in the
-  same call, ordering will be inconsistent — pick one path per call.
+  `merge_into_aggregate/2` keeps the same convention for a pre-built
+  list.
 
   Cost note: each call walks `state.choice_points` to find the
   aggregate frame (O(D) where D is the cp-stack depth). For folds
@@ -3028,7 +3376,7 @@ compile_aggregate_helpers_to_elixir(Code) :-
   copy because theyre value types in BEAM. Compound values that
   reference heap cells (e.g. structures from put_structure +
   set_value, emitted by compile_aggregate_alls compound-Template
-  construction code) are deep-copied via deep_copy_value/2 below —
+  construction code) are deep-copied via copy_solution/3 below —
   the captured value becomes a self-contained {:struct, "name/arity",
   [args]} tuple that survives backtracks heap-rewind. Without
   deep-copy, all elements of accum would point to the same heap
@@ -3045,13 +3393,13 @@ compile_aggregate_helpers_to_elixir(Code) :-
   """
   def aggregate_collect(state, value_reg) do
     raw = get_reg_raw(state, value_reg)
-    val = deep_copy_value(state, raw)
     {updated_cps, _collected} =
       Enum.map_reduce(state.choice_points, false, fn cp, collected ->
         cond do
           collected -> {cp, collected}
           Map.has_key?(cp, :agg_type) ->
             prior = Map.get(cp, :agg_accum, [])
+            val = copy_solution(state, cp, raw)
             cp = Map.put(cp, :agg_accum, [val | prior])
             witness_regs = Map.get(cp, :agg_witness_regs, [])
             cp =
@@ -3072,49 +3420,89 @@ compile_aggregate_helpers_to_elixir(Code) :-
   end
 
   @doc """
-  Recursively walk a captured value, resolving heap references into
-  self-contained Elixir tuples that survive backtracks heap-rewind.
+  A copy of a solution for an aggregate. The heap cells and the bindings of the
+  goal are gone when the aggregate ends, so nothing in the copy may need them:
 
-  Cases:
-    {:unbound, _}  → deref through state.regs; recurse on the bound
-                     value if any, else return as-is (degenerate).
-    {:ref, addr}   → read heap[addr]. If {:str, "name/arity"}, parse
-                     arity and recursively deep-copy the args at
-                     heap[addr+1..addr+arity]. Yields {:struct,
-                     "name/arity", [arg_copies...]}.
-    Anything else  → atomic value (string/number/atom/list of
-                     atomics) — return as-is.
+    {:ref, addr}    a structure, as {:struct, "name/arity", [arg_copies...]}
+    {:unbound, _}   its value, or else a new variable: the same one for each
+                    place in the solution that has it, another one for each
+                    solution
+    [h | t] and {:struct, f, args}, which builtins and inner aggregates make:
+                    there can be variables in them too
+    anything else   an atomic value, as it is
 
-  Lists built via put_list / set_value chains arent yet handled —
-  they would need heap-walking through ./2 cons cells. For Phase 3c
-  the compound-Template scenarios use only structures and atomic
-  args.
+  A {:ref, addr} to a cell that is no structure is an error.
+
+  With free variables, as a bagof or setof can have them, a solution can share
+  a variable with their values, and the solutions are grouped by these. So a
+  variable without a value stays as it is in both, until finalise_aggregate/4
+  has the groups and gives each its own variables.
   """
-  def deep_copy_value(state, val) do
-    case val do
-      {:write_hole, addr} ->
-        deep_copy_value(state, {:unbound, {:heap_ref, addr}})
-      {:unbound, _} = unb ->
-        derefed = deref_var(state, unb)
-        if derefed == unb, do: unb, else: deep_copy_value(state, derefed)
-      {:ref, addr} ->
-        case Map.get(state.heap, addr) do
-          {:str, functor} ->
-            arity = parse_functor_arity(functor)
-            args =
-              if arity > 0 do
-                for i <- 1..arity, do: deep_copy_value(state, Map.get(state.heap, addr + i))
-              else
-                []
-              end
-            {:struct, functor, args}
-          _ ->
-            val
-        end
-      _ ->
-        val
+  def copy_solution(state, agg_cp, val) do
+    vars = if grouped?(agg_cp), do: :keep, else: %{}
+    elem(copy_out(state, val, vars), 0)
+  end
+
+  defp grouped?(agg_cp),
+    do: Map.get(agg_cp, :agg_witness_regs, []) != [] or Map.get(agg_cp, :meta_witness_refs, []) != []
+
+  @doc "The value of a free variable of a bagof or setof: see copy_solution/3."
+  def deep_copy_value(state, val), do: elem(copy_out(state, val, :keep), 0)
+
+  # New variables for the values of the free variables and the solutions of one
+  # group. No variable is looked up here: the ones in the group had no value, and
+  # their heap cells are free by now.
+  defp own_variables({witness_vals, solutions}) do
+    {[witness_vals | solutions], _vars} = rename([witness_vals | solutions], %{})
+    {witness_vals, solutions}
+  end
+
+  defp rename({:unbound, id}, vars) do
+    vars = Map.put_new_lazy(vars, id, fn -> {:unbound, make_ref()} end)
+    {Map.fetch!(vars, id), vars}
+  end
+  defp rename({:struct, functor, args}, vars) do
+    {args, vars} = rename(args, vars)
+    {{:struct, functor, args}, vars}
+  end
+  defp rename([h | t], vars) do
+    {head, vars} = rename(h, vars)
+    {tail, vars} = rename(t, vars)
+    {[head | tail], vars}
+  end
+  defp rename(val, vars), do: {val, vars}
+
+  defp copy_out(state, {:write_hole, addr}, vars),
+    do: copy_out(state, {:unbound, {:heap_ref, addr}}, vars)
+  defp copy_out(state, {:unbound, id} = var, vars) do
+    case deref_var(state, var) do
+      ^var when vars == :keep -> {var, vars}
+      ^var when is_map_key(vars, id) -> {Map.fetch!(vars, id), vars}
+      ^var ->
+        fresh = {:unbound, make_ref()}
+        {fresh, Map.put(vars, id, fresh)}
+      val -> copy_out(state, val, vars)
     end
   end
+  defp copy_out(state, {:ref, addr}, vars) do
+    case Map.get(state.heap, addr) do
+      {:str, functor} ->
+        args = heap_slice(state, addr + 1, parse_functor_arity(functor))
+        copy_out(state, {:struct, functor, args}, vars)
+      cell ->
+        raise "an aggregate cannot copy its solution: no structure at #{addr}, but #{inspect(cell)}"
+    end
+  end
+  defp copy_out(state, {:struct, functor, args}, vars) do
+    {args, vars} = Enum.map_reduce(args, vars, &copy_out(state, &1, &2))
+    {{:struct, functor, args}, vars}
+  end
+  defp copy_out(state, [h | t], vars) do
+    {head, vars} = copy_out(state, h, vars)
+    {tail, vars} = copy_out(state, t, vars)
+    {[head | tail], vars}
+  end
+  defp copy_out(_state, val, vars), do: {val, vars}
 
   # Coinductive == on the current heap. seen holds {addr_a, addr_b}
   # pairs of structure cells already assumed equal. Re-entering a pair
@@ -3292,14 +3680,14 @@ compile_aggregate_helpers_to_elixir(Code) :-
     # Witness-group path for bagof/setof with free witnesses.
     if agg_type in [:bagof, :setof] and has_witnesses do
       if accum_rev == [], do: throw({:fail, state})
-      groups = group_by_witness(accum_rev, witness_accum_rev, agg_type)
+      groups = group_by_witness(accum_rev, witness_accum_rev, agg_type) |> Enum.map(&own_variables/1)
       if groups == [], do: throw({:fail, state})
       finalise_witness_group(state, agg_cp, groups)
     else
       result =
         case agg_type do
           t when t in [:collect, :findall, :aggregate_all, :bag] -> accum_rev
-          :set -> Enum.uniq(accum_rev)
+          :set -> accum_rev |> Enum.sort(&standard_term_compare/2) |> Enum.uniq()
           :bagof ->
             if accum_rev == [],
               do: throw({:fail, state}),
@@ -3314,9 +3702,9 @@ compile_aggregate_helpers_to_elixir(Code) :-
           :sum -> Enum.sum(accum_rev)
           :count -> length(accum_rev)
           :max ->
-            if accum_rev == [], do: throw({:fail, state}), else: Enum.max(accum_rev)
+            if accum_rev == [], do: throw({:fail, state}), else: best_number(accum_rev, &>/2)
           :min ->
-            if accum_rev == [], do: throw({:fail, state}), else: Enum.min(accum_rev)
+            if accum_rev == [], do: throw({:fail, state}), else: best_number(accum_rev, &</2)
         end
       restored =
         bind_aggregate_outputs(state, aggregate_outputs(agg_cp, []), {[], result})
@@ -3340,6 +3728,19 @@ compile_aggregate_helpers_to_elixir(Code) :-
     # restoration, defeating set_aggregate_continuation.
       restored.cp.(restored)
     end
+  end
+
+  # max and min of aggregate_all/3. An integer is compared with a float as a
+  # float, and of an equal integer and float it is the float, as in SWI-Prolog.
+  defp best_number(numbers, better) do
+    Enum.reduce(numbers, fn
+      n, best when is_integer(n) and is_float(best) ->
+        if better.(n * 1.0, best), do: n, else: best
+      n, best when is_float(n) and is_integer(best) ->
+        if better.(best * 1.0, n), do: best, else: n
+      n, best ->
+        if better.(n, best), do: n, else: best
+    end)
   end
 
   # Group solutions by witness-variable equality. Returns a list of
@@ -6058,7 +6459,8 @@ compile_transitive_distance_dispatch_module(ModuleName, Pred, EdgePred, Code) :-
           3 -> Enum.map(pairs, fn {_t, d} -> d end)
           _ -> pairs
         end
-      # merge_into_aggregate appends; preserve encounter order.
+      # Appended, so finalise_aggregate/4 gives these in reverse order. The
+      # kernels below do the same.
       new_accum = agg_cp.agg_accum ++ contributions
       new_agg_cp = %{agg_cp | agg_accum: new_accum}
       new_state = %{state | choice_points: above ++ [new_agg_cp | below]}
@@ -6910,7 +7312,10 @@ generate_elixir_dispatcher(Predicates, Options, Code) :-
 ~w
   # Fallback: meta-calls (e.g. \\+ Goal) may target builtins whose
   # module the compiler didn\'t register. Try the builtin table before
-  # declaring the predicate undefined.
+  # declaring the predicate undefined. Lowered code goes on with state.cp
+  # after the builtin, the interpreter with the state that comes back.
+  def call(pred, %{code: {}} = state), do: WamRuntime.run_builtin_goal(state, pred)
+
   def call(pred, state) do
     arity = WamRuntime.parse_functor_arity(pred)
     case WamRuntime.execute_builtin(state, pred, arity) do

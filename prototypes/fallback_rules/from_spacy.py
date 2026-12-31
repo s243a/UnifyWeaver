@@ -89,6 +89,31 @@ def facts(nlp, words, cand, points):
     return sorted(set(out)), rows, links
 
 
+def run(lines):
+    """{sentence: [answer, why, ...]} from rules.pl."""
+    with tempfile.TemporaryDirectory() as d:
+        open(f'{d}/facts.pl', 'w').write(
+            ':- encoding(utf8).\n:- discontiguous word/5, link/4, type/3, action/3, hit/3, asks/2, wants/4, kind/2, suggests/4, points/2, unsure/2.\n' + '\n'.join(lines))
+        goal = ("forall((asks(S, _)), (fallback_rules:answer(S, A, W), "
+                "(suggestion(S, attention, P) -> true ; P = none), (suggestion(S, nearness, N) -> true ; N = none), "
+                "pointed(S, K), format('~w\\t~w\\t~w\\t~w\\t~w\\t~w~n', [S, A, W, P, N, K])))")
+        done = subprocess.run(['swipl', '-q', '-g', goal, '-t', 'halt', f'{HERE}/rules.pl', f'{HERE}/defaults.pl', f'{d}/facts.pl'], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+    if done.returncode or done.stderr:
+        sys.exit(done.stderr[:2000])
+    return {int(s): rest for s, *rest in (x.split('\t') for x in done.stdout.splitlines())}
+
+
+def labelled(key, labels):
+    where = json.load(open(key))
+    return {tuple(where[r['n']]): r['right'] for r in map(json.loads, open(labels))}
+
+
+def show(name, c):
+    print(f"\n{name:10}{'right':>8}{'wrong':>8}{'unclear':>9}{'not judged':>12}")
+    for a in ('match', 'partial', 'unknown', 'mismatch'):
+        print(f'{a:10}' + ''.join(f'{c[a, l]:>{n}}' for l, n in (('yes', 8), ('no', 8), ('unsure', 9), ('not judged', 12))))
+
+
 def main():
     words, cand, key, labels = sys.argv[1:5]
     nlp = spacy.load('en_core_web_md')
@@ -96,20 +121,8 @@ def main():
     if len(sys.argv) > 6:
         points = {(r['query'], r['sentence']): (r['start'], r['end']) for r in map(json.loads, open(sys.argv[6]))}
     lines, rows, links = facts(nlp, json.load(open(words)), cand, points)
-    with tempfile.TemporaryDirectory() as d:
-        open(f'{d}/facts.pl', 'w').write(
-            ':- encoding(utf8).\n:- discontiguous word/5, link/4, type/3, action/3, hit/3, asks/2, wants/4, kind/2, suggests/4, points/2.\n' + '\n'.join(lines))
-        goal = ("forall((asks(S, _)), (fallback_rules:answer(S, A, W), "
-            "(suggestion(S, attention, P) -> true ; P = none), (suggestion(S, nearness, N) -> true ; N = none), "
-            "pointed(S, K), format('~w\\t~w\\t~w\\t~w\\t~w\\t~w~n', [S, A, W, P, N, K])))")
-        done = subprocess.run(['swipl', '-q', '-g', goal, '-t', 'halt', f'{HERE}/rules.pl', f'{HERE}/defaults.pl',
-                           f'{d}/facts.pl'],
-                              capture_output=True, text=True)
-    if done.returncode or done.stderr:
-        sys.exit(done.stderr[:2000])
-    new = {int(s): rest for s, *rest in (x.split('\t') for x in done.stdout.splitlines())}
-    where = json.load(open(key))
-    label = {tuple(where[r['n']]): r['right'] for r in map(json.loads, open(labels))}
+    new = run(lines)
+    label = labelled(key, labels)
     table = {'one rule': collections.Counter(), 'fallback': collections.Counter()}
     names = {'for': 'match', 'against': 'mismatch', 'unknown': 'unknown'}
     answers = []
@@ -124,9 +137,7 @@ def main():
         open(sys.argv[5], 'w').writelines(json.dumps(a) + '\n' for a in answers)
     print(f'{len(rows)} sentences with the words')
     for name, c in table.items():
-        print(f"\n{name:10}{'right':>8}{'wrong':>8}{'unclear':>9}{'not judged':>12}")
-        for a in ('match', 'partial', 'unknown', 'mismatch'):
-            print(f'{a:10}' + ''.join(f'{c[a, l]:>{n}}' for l, n in (('yes', 8), ('no', 8), ('unsure', 9), ('not judged', 12))))
+        show(name, c)
 
 
 if __name__ == '__main__':

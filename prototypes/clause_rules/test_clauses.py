@@ -16,6 +16,8 @@ CASES = {
     'Plans for the house were designed by Leroy Buffington.': [('Plans', 'designed', 'Buffington')],
     'USAID, a governmental agency in Washington, has built 14 clinics.': [('USAID', 'built', 'clinics')],
     'The clock was removed in 2016 by the city.': [('clock', 'removed', 'city')],
+    'Germany exports cars.': [('Germany', 'exports', 'cars')],               # a name can be one or many
+    'The Alps rise.': [('Alps', 'rise', None)],
 }
 
 
@@ -33,6 +35,9 @@ def test_reading(read, text):
 
 
 JOINED = {
+    'Most of the coal is exported to China.': ('coal', 'exported', None),
+    'Almost 80% of the coffee is exported.': ('coffee', 'exported', None),
+    'Colombia exported $259M to the city.': ('Colombia', 'exported', '259'),
     'She ran home and won the prize.': ('She', 'won', 'prize'),
     'The cat that chased the dog was old.': ('cat', 'chased', 'dog'),
     'They met in the Camellia Bowl, which North Dakota State won.': ('State', 'won', 'Bowl'),

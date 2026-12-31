@@ -1,0 +1,35 @@
+300 searches, 81 with a right sentence, 29 of them with a reversed one too; 31 actions, 58 names
+             average precision      first is right   reversed in top 5
+model                    0.637               0.519               0.173
+gate                     0.644               0.519               0.160
+related                  0.671               0.593               0.123
+PRIMARY: related over gate: +0.026 (-0.005 to +0.053), better on 32, worse on 17, same on 32 -> inconclusive
+   drawn by name: related over gate: +0.026 (-0.002 to +0.054), better on 32, worse on 17, same on 32
+   drawn by family of actions: related over gate: +0.026 (-0.005 to +0.053), better on 32, worse on 17, same on 32
+THIRD: related over model: +0.034 (+0.007 to +0.059), better on 34, worse on 19, same on 28 -> gain
+   drawn by name: related over model: +0.034 (+0.003 to +0.065), better on 34, worse on 19, same on 28
+   drawn by family of actions: related over model: +0.034 (+0.008 to +0.060), better on 34, worse on 19, same on 28
+also, families with no earlier relative (35 pairs, 14 with a right sentence, 8 actions): related over gate: -0.003 (-0.017 to +0.007), better on 3, worse on 2, same on 11
+also, actions with no direct earlier relative (42 pairs, 16 with a right sentence, 9 actions): related over gate: -0.007 (-0.022 to +0.005), better on 3, worse on 3, same on 12
+also: gate over model: +0.007 (-0.008 to +0.029), better on 12, worse on 8, same on 61
+also, with a reversed sentence in the list: related over gate: +0.075 (+0.040 to +0.127), better on 16, worse on 3, same on 10
+   unsure counted as right: related over gate: +0.032 (+0.004 to +0.056), better on 37, worse on 19, same on 36 -> gain
+   reader A alone: related over gate: +0.031 (+0.001 to +0.059), better on 29, worse on 15, same on 34 -> gain
+   reader B alone: related over gate: +0.020 (-0.015 to +0.048), better on 28, worse on 16, same on 32 -> inconclusive
+
+The searched word: 25 right and 129 wrong readings. 182 right directions not read
+Related words: 83 newly right, 1050 newly wrong, 5 unsure and left out, 46 actions. 99 right directions still not read, which is no error
+   closeness 0 to 1: 8 right of 380, 1 to 2: 12 right of 271, 2 to 3: 13 right of 234, 3 to 4: 21 right of 147, above 4: 29 right of 101
+   one rate for all            log loss 0.270, says yes to 0, 0 of them right
+   related                     log loss 0.219, says yes to 36, 16 of them right
+   model                       log loss 0.184, says yes to 37, 23 of them right
+   model and related           log loss 0.172, says yes to 40, 23 of them right
+   model, cosine               log loss 0.187, says yes to 42, 29 of them right
+   model, cosine and related   log loss 0.173, says yes to 43, 24 of them right
+SECOND: model and related over model, log loss lower by +0.012 (-0.001 to +0.025), 83 right of 1133 -> inconclusive
+also: model, cosine and related over model, cosine, log loss lower by +0.014 (+0.001 to +0.028), 83 right of 1133
+also: related over one rate for all, log loss lower by +0.052 (+0.021 to +0.087), 83 right of 1133
+   unsure counted as right: model and related over model, log loss lower by +0.011 (-0.002 to +0.024), 88 right of 1138 -> inconclusive
+   unsure counted as wrong: model and related over model, log loss lower by +0.012 (-0.000 to +0.026), 83 right of 1138 -> inconclusive
+   reader A alone: model and related over model, log loss lower by +0.010 (-0.002 to +0.021), 78 right of 1129 -> inconclusive
+   reader B alone: model and related over model, log loss lower by +0.013 (+0.001 to +0.026), 76 right of 1126 -> the gates help

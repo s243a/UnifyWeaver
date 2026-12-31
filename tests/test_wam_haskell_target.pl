@@ -130,7 +130,7 @@ test_haskell_univ_builtin_present :-
         %% Decompose mode: prepends functor atom to arg list.
         sub_string(S, _, _, _, "VList (Atom fnId : args)"),
         %% Compose mode: rebuilds Str from list head+tail.
-        sub_string(S, _, _, _, "(Atom fname : rest) -> Just (Str fname rest)")
+        sub_string(S, _, _, _, "Atom fname | not (null rest) -> Just (Str fname rest)")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing =../2 step case patterns')
     ).
@@ -142,7 +142,7 @@ test_haskell_copy_term_builtin_present :-
         sub_string(S, _, _, _, "BuiltinCall \"copy_term/2\""),
         %% Drives copyTermWalk with the current var counter and an
         %% empty IntMap (the var map scopes per call).
-        sub_string(S, _, _, _, "copyTermWalk (wsVarCounter s) IM.empty tVal"),
+        sub_string(S, _, _, _, "copyTermWalk (wsVarCounter s) IM.empty (derefDeep (wsBindings s) tVal)"),
         %% The walker''s Unbound branch: reuse existing mapping, else
         %% allocate next counter and extend the map.
         sub_string(S, _, _, _, "IM.insert vid c m")
@@ -955,30 +955,30 @@ test_haskell_infer_collect_maps_to_findall :-
     ).
 
 test_haskell_apply_aggregation_set_dedup :-
-    Test = 'WAM-Haskell: applyAggregation "set" uses nub for dedup',
+    Test = 'WAM-Haskell: applyAggregation "set" sorts and drops repeats',
     (   compile_wam_runtime_to_haskell([], [], Code),
         atom_string(Code, S),
-        sub_string(S, _, _, _, "applyAggregation \"set\" vals = VList (nub vals)")
+        sub_string(S, _, _, _, "applyAggregation tbl \"set\" vals = Just (VList (sortedSet (sortBy (standardOrder tbl) vals)))")
     ->  pass(Test)
-    ;   fail_test(Test, 'set dedup via nub missing')
+    ;   fail_test(Test, 'sorted set missing')
     ).
 
 test_haskell_apply_aggregation_bag :-
     Test = 'WAM-Haskell: applyAggregation "bag" returns VList vals',
     (   compile_wam_runtime_to_haskell([], [], Code),
         atom_string(Code, S),
-        sub_string(S, _, _, _, "applyAggregation \"bag\" vals = VList vals")
+        sub_string(S, _, _, _, "applyAggregation _ \"bag\" vals = Just (VList vals)")
     ->  pass(Test)
     ;   fail_test(Test, 'bag applyAggregation missing')
     ).
 
 test_haskell_nub_import :-
-    Test = 'WAM-Haskell: Data.List import includes nub',
+    Test = 'WAM-Haskell: Data.List import includes sortBy',
     (   compile_wam_runtime_to_haskell([], [], Code),
         atom_string(Code, S),
-        sub_string(S, _, _, _, "nub")
+        sub_string(S, _, _, _, "import Data.List (isPrefixOf, foldl', sortBy)")
     ->  pass(Test)
-    ;   fail_test(Test, 'nub not imported from Data.List')
+    ;   fail_test(Test, 'sortBy not imported from Data.List')
     ).
 
 test_wam_bag_template_compiles :-
@@ -1161,24 +1161,20 @@ test_no_par_emission_for_unannotated_impure_predicate :-
     retractall(user:p41_impure(_, _)).
 
 test_no_par_emission_for_impure_body :-
-    Test = 'WAM-Haskell: annotation plus impure body still emits sequential (blacklist overrides via confidence)',
-    % Annotation alone would normally win (priority 100). The test
-    % verifies that analyze_predicate_purity returns `pure/declared`
-    % BUT maybe_parallelize_instrs also requires the chain to be at
-    % least 0.85 confidence. Declared is 1.0 so the rewrite happens.
-    % This test documents current behavior: user declarations are
-    % trusted. A stricter policy could consult
-    % check_purity_contradictions, but that's not Phase 4.1.
+    Test = 'WAM-Haskell: a declaration does not hide a side effect: the clauses stay sequential',
+    % analyze_predicate_purity returns `pure/declared`, because the
+    % annotation has the highest priority. clauses_keep_order/2 looks at
+    % the clauses as well: a declaration settles what nobody can tell, not
+    % an effect that is there to see.
     retractall(clause_body_analysis:order_independent(user:p41_loud/1)),
     retractall(user:p41_loud(_)),
     assertz(clause_body_analysis:order_independent(user:p41_loud/1)),
     assertz((user:p41_loud(X) :- write(X))),
     (   wam_haskell_target:maybe_parallelize_instrs(user:p41_loud/1, [],
             ['TryMeElse "L_a"', 'TrustMe'], Out),
-        % Declared user wins — this is expected. Document in reason.
-        Out = ['ParTryMeElse "L_a"', 'ParTrustMe']
+        Out == ['TryMeElse "L_a"', 'TrustMe']
     ->  pass(Test)
-    ;   fail_test(Test, 'Declared-user annotation did not drive Par* as expected')
+    ;   fail_test(Test, 'Par* emitted for a declared predicate that writes')
     ),
     retract(clause_body_analysis:order_independent(user:p41_loud/1)),
     retractall(user:p41_loud(_)).

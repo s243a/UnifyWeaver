@@ -4986,48 +4986,140 @@ compile_wam_helpers_to_wat(_Options, WatCode) :-
     (else (i32.const 0)))
 )
 
+;; --- Helpers of functor/3 and =../2 ---
+
+;; Push a heap cell that stands for the term at $addr0: a scalar by value,
+;; everything else as a Ref. An unbound cell must not be copied, because the
+;; copy would be another variable.
+(func $heap_push_term (param $addr0 i32) (result i32)
+  (local $addr i32) (local $tag i32)
+  (local.set $addr (call $deref_cell (local.get $addr0)))
+  (local.set $tag (call $val_tag (local.get $addr)))
+  (if (result i32) (i32.lt_u (local.get $tag) (i32.const 3))
+    (then (call $heap_push_val (local.get $tag)
+            (call $val_payload (local.get $addr))))
+    (else (call $heap_push_val (i32.const 5)
+            (i64.extend_i32_u (local.get $addr))))))
+
+;; An atom is the hash of its name, but the functor of a compound is the hash
+;; of ''Name/Arity''. The hash is acc * 31 + char mod 2^31 - 1 (atom_hash_i64/2),
+;; so one can be had from the other: add the characters of ''/Arity'', or take
+;; them off with the inverse of 31.
+(func $hash_append_int (param $hash i64) (param $n i32) (result i64)
+  (if (i32.ge_u (local.get $n) (i32.const 10))
+    (then (local.set $hash
+      (call $hash_append_int (local.get $hash)
+        (i32.div_u (local.get $n) (i32.const 10))))))
+  (i64.rem_u
+    (i64.add (i64.mul (local.get $hash) (i64.const 31))
+      (i64.extend_i32_u
+        (i32.add (i32.const 48) (i32.rem_u (local.get $n) (i32.const 10)))))
+    (i64.const 2147483647)))
+
+(func $functor_of_name (param $name i64) (param $arity i32) (result i64)
+  (call $hash_append_int
+    (i64.rem_u
+      (i64.add (i64.mul (local.get $name) (i64.const 31)) (i64.const 47))
+      (i64.const 2147483647))
+    (local.get $arity)))
+
+(func $hash_drop_char (param $hash i64) (param $char i64) (result i64)
+  (i64.rem_u
+    (i64.mul
+      (i64.rem_u
+        (i64.sub (i64.add (local.get $hash) (i64.const 2147483647))
+                 (local.get $char))
+        (i64.const 2147483647))
+      (i64.const 2078209981))
+    (i64.const 2147483647)))
+
+;; The name of a compound with this header, as the payload of an atom.
+(func $name_of_header (param $header i64) (result i64)
+  (local $hash i64) (local $n i64)
+  (local.set $hash (i64.and (local.get $header) (i64.const 0xFFFFFFFF)))
+  (local.set $n (i64.shr_u (local.get $header) (i64.const 32)))
+  (loop $digits
+    (local.set $hash (call $hash_drop_char (local.get $hash)
+      (i64.add (i64.const 48) (i64.rem_u (local.get $n) (i64.const 10)))))
+    (local.set $n (i64.div_u (local.get $n) (i64.const 10)))
+    (br_if $digits (i64.ne (local.get $n) (i64.const 0))))
+  (call $hash_drop_char (local.get $hash) (i64.const 47)))
+
+;; A term with $arity arguments that does not fit in what is left of the memory
+;; traps here, before anything is written.
+(func $heap_check_term (param $arity i64)
+  (if (i64.ge_u (local.get $arity)
+        (i64.div_u
+          (i64.sub
+            (i64.mul (i64.extend_i32_u (memory.size)) (i64.const 65536))
+            (i64.extend_i32_u (call $get_heap_top)))
+          (i64.const 12)))
+    (then (unreachable))))
+
+;; Push the header of a term with the atom payload $name and $arity >= 1
+;; arguments. The caller pushes the arguments right after it. ''[|]''/2 is a
+;; list cell (tag 4), as put_list makes it.
+(func $heap_push_header (param $name i64) (param $arity i32) (result i32)
+  (local $functor i64)
+  (local.set $functor
+    (call $functor_of_name (local.get $name) (local.get $arity)))
+  (if (i32.and (i32.eq (local.get $arity) (i32.const 2))
+               (i64.eq (local.get $functor) (i64.const 87825375)))
+    (then (return (call $heap_push_val (i32.const 4) (i64.const 0)))))
+  (call $heap_push_val (i32.const 3)
+    (i64.or
+      (i64.shl (i64.extend_i32_u (local.get $arity)) (i64.const 32))
+      (local.get $functor))))
+
+;; Functor and arity of the compound or list cell at $addr, as in the header of
+;; a compound: (arity << 32) | functor.
+(func $term_header (param $addr i32) (result i64)
+  (if (i32.eq (call $val_tag (local.get $addr)) (i32.const 4))
+    (then (return (i64.or (i64.shl (i64.const 2) (i64.const 32))
+                          (i64.const 87825375)))))
+  (call $val_payload (local.get $addr)))
+
 ;; --- functor/3: A1 = T, A2 = N, A3 = A ---
 ;; Two modes determined by A1''s tag:
 ;;   - Unbound A1: construct mode. Read N and A from A2/A3, allocate a
 ;;     fresh compound with $arity unbound args, bind A1 to the result.
-;;   - Instantiated A1: read mode. Extract functor/arity and bind A2/A3.
-;; Atomic T (atom/integer/float): N = T, A = 0.
-;; List case (tag=4) not handled in v1 — returns fail. Follow-up.
+;;     N and A must be bound; without arguments T is N itself.
+;;   - Instantiated A1: read mode. Unify A2 with the name and A3 with the
+;;     arity. Atomic T (atom/integer/float): N = T, A = 0.
 (func $builtin_functor (result i32)
   (local $t_tag i32)
-  (local $t_payload i64)
+  (local $t_addr i32)
   (local $n_tag i32)
-  (local $n_payload i64)
+  (local $arity64 i64)
   (local $arity i32)
   (local $comp_addr i32)
-  (local $header_payload i64)
+  (local $header i64)
   (local $i i32)
   (local.set $t_tag (call $deref_reg_tag (i32.const 0)))
+  (local.set $t_addr (call $deref_reg_addr (i32.const 0)))
   ;; --- Construct mode ---
   (if (i32.eq (local.get $t_tag) (i32.const 6))
     (then
-      (local.set $n_tag (call $deref_reg_tag (i32.const 1)))
-      (local.set $n_payload (call $deref_reg_payload (i32.const 1)))
-      (local.set $arity
-        (i32.wrap_i64 (call $deref_reg_payload (i32.const 2))))
-      ;; Arity must be >= 0.
-      (if (i32.lt_s (local.get $arity) (i32.const 0))
+      (if (i32.ne (call $deref_reg_tag (i32.const 2)) (i32.const 1))
         (then (return (i32.const 0))))
-      ;; Arity 0: bind T to N verbatim (atom or integer).
-      (if (i32.eq (local.get $arity) (i32.const 0))
+      (local.set $n_tag (call $deref_reg_tag (i32.const 1)))
+      (local.set $arity64 (call $deref_reg_payload (i32.const 2)))
+      (if (i64.lt_s (local.get $arity64) (i64.const 0))
+        (then (return (i32.const 0))))
+      ;; Arity 0: T is N, an atom or a number.
+      (if (i64.eqz (local.get $arity64))
         (then
-          (call $bind_reg_deref (i32.const 0) (local.get $n_tag) (local.get $n_payload))
-          (return (i32.const 1))))
+          (if (i32.gt_u (local.get $n_tag) (i32.const 2))
+            (then (return (i32.const 0))))
+          (return (call $unify_regs (i32.const 0) (i32.const 1)))))
       ;; Arity > 0: N must be an atom to form a valid compound.
       (if (i32.ne (local.get $n_tag) (i32.const 0))
         (then (return (i32.const 0))))
-      ;; header payload = (arity << 32) | (hash & 0xFFFFFFFF)
-      (local.set $header_payload
-        (i64.or
-          (i64.shl (i64.extend_i32_u (local.get $arity)) (i64.const 32))
-          (i64.and (local.get $n_payload) (i64.const 0xFFFFFFFF))))
+      (call $heap_check_term (local.get $arity64))
+      (local.set $arity (i32.wrap_i64 (local.get $arity64)))
       (local.set $comp_addr
-        (call $heap_push_val (i32.const 3) (local.get $header_payload)))
+        (call $heap_push_header (call $deref_reg_payload (i32.const 1))
+                                (local.get $arity)))
       ;; Push $arity fresh unbound argument cells.
       (local.set $i (i32.const 0))
       (block $done_args
@@ -5036,97 +5128,70 @@ compile_wam_helpers_to_wat(_Options, WatCode) :-
           (drop (call $heap_push_val (i32.const 6) (i64.const 0)))
           (local.set $i (i32.add (local.get $i) (i32.const 1)))
           (br $arg_loop)))
-      ;; Bind T = ref(comp_addr).
-      (call $bind_reg_deref (i32.const 0) (i32.const 5)
-        (i64.extend_i32_u (local.get $comp_addr)))
-      (return (i32.const 1))))
-  ;; --- Read mode: compound (tag=3 after deref) ---
-  (if (i32.eq (local.get $t_tag) (i32.const 3))
+      (return (call $unify_reg_with_addr (i32.const 0) (local.get $comp_addr)))))
+  ;; --- Read mode: compound or list cell ---
+  (if (i32.or (i32.eq (local.get $t_tag) (i32.const 3))
+              (i32.eq (local.get $t_tag) (i32.const 4)))
     (then
-      (local.set $comp_addr (call $deref_reg_addr (i32.const 0)))
-      (local.set $header_payload (call $val_payload (local.get $comp_addr)))
-      (local.set $arity
-        (i32.wrap_i64 (i64.shr_u (local.get $header_payload) (i64.const 32))))
-      ;; Bind A2 = atom(functor_hash)
-      (call $bind_reg_deref (i32.const 1) (i32.const 0)
-        (i64.and (local.get $header_payload) (i64.const 0xFFFFFFFF)))
-      ;; Bind A3 = integer(arity)
-      (call $bind_reg_deref (i32.const 2) (i32.const 1)
-        (i64.extend_i32_u (local.get $arity)))
-      (return (i32.const 1))))
+      (local.set $header (call $term_header (local.get $t_addr)))
+      (if (i32.eqz (call $unify_reg_with_addr (i32.const 1)
+            (call $heap_push_val (i32.const 0)
+              (call $name_of_header (local.get $header)))))
+        (then (return (i32.const 0))))
+      (return (call $unify_reg_with_addr (i32.const 2)
+        (call $heap_push_val (i32.const 1)
+          (i64.shr_u (local.get $header) (i64.const 32)))))))
   ;; --- Read mode: atomic (atom/integer/float) ---
-  ;; For atomic T: N = T (same tag + payload), A = 0
   (if (i32.le_u (local.get $t_tag) (i32.const 2))
     (then
-      (local.set $t_payload (call $deref_reg_payload (i32.const 0)))
-      (call $bind_reg_deref (i32.const 1) (local.get $t_tag) (local.get $t_payload))
-      (call $bind_reg_deref (i32.const 2) (i32.const 1) (i64.const 0))
-      (return (i32.const 1))))
+      (if (i32.eqz (call $unify_regs (i32.const 1) (i32.const 0)))
+        (then (return (i32.const 0))))
+      (return (call $unify_reg_with_addr (i32.const 2)
+        (call $heap_push_val (i32.const 1) (i64.const 0))))))
   (i32.const 0)
 )
 
 ;; --- =../2 (univ): A1 = T, A2 = L ---
 ;; Two modes determined by A1''s tag:
-;;   - Instantiated A1 (atomic or compound ref): decompose. Build a
-;;     fresh cons list [functor | args] on the heap and bind A2 to it.
-;;   - Unbound A1: compose. Walk the cons list in A2, take the head as
-;;     the functor and the tail elements as args, build a fresh
-;;     compound, bind A1.
-;; List representation: cons cells are tag=4 ''list'' cells with payload
-;; zero, whose head is stored at offset +12 and tail at offset +24. This
-;; matches what the canonical WAM''s put_list + set_constant/set_value
-;; instructions produce at runtime (see wam_wat_case(put_list, ...)).
-;; The empty list is the atom ''[]'' — tag=0 with payload 2914 (DJB2-like
-;; acc*31+char applied to chars 91, 93).
-;;
-;; Decompose mode writes freshly-allocated cells to an unbound A2 (v1
-;; limitation: if A2 is already bound to a list, this helper does NOT
-;; structurally unify — it blindly rebinds). Compose mode requires A2
-;; to deref to a cons cell and produces a fresh compound for an unbound
-;; A1.
+;;   - Instantiated A1 (atomic, compound or list cell): build the list
+;;     [name | args] on the heap and unify A2 with it.
+;;   - Unbound A1: walk the list in A2, take the head as the name and the
+;;     other elements as arguments, build the term and unify A1 with it. The
+;;     list must be closed, and its name bound.
+;; A cons cell is a tag-4 cell with payload zero, whose head is stored at
+;; offset +12 and tail at offset +24, or a tag-3 ''[|]''/2 compound with the
+;; same layout ($is_cons_cell). The empty list is the atom ''[]'', tag 0 with
+;; payload 2914 (DJB2-like acc*31+char applied to chars 91, 93).
 (func $builtin_univ (result i32)
   (local $t_tag i32)
-  (local $t_payload i64)
-  (local $comp_addr i32)
-  (local $header_payload i64)
+  (local $t_addr i32)
+  (local $header i64)
   (local $arity i32)
-  (local $functor_hash i64)
   (local $list_root i32)
   (local $i i32)
   (local $cons_addr i32)
-  (local $arg_off i32)
-  (local $next_cons i32)
+  (local $comp_addr i32)
   (local $cur i32)
-  (local $head_tag i32)
-  (local $head_payload i64)
-  (local $tail_tag i32)
-  (local $tail_payload i64)
+  (local $slow i32)
+  (local $first i32)
   (local $nelts i32)
-  (local $list_start i32)
   (local.set $t_tag (call $deref_reg_tag (i32.const 0)))
+  (local.set $t_addr (call $deref_reg_addr (i32.const 0)))
   ;; --- Decompose: atomic T (atom/integer/float, tag <= 2) ---
   (if (i32.le_u (local.get $t_tag) (i32.const 2))
     (then
-      (local.set $t_payload (call $deref_reg_payload (i32.const 0)))
-      ;; Cons cell header (tag=4, payload 0) — head and tail follow.
       (local.set $list_root
         (call $heap_push_val (i32.const 4) (i64.const 0)))
-      ;; head = T (copied tag+payload as-is)
-      (drop (call $heap_push_val (local.get $t_tag) (local.get $t_payload)))
-      ;; tail = atom([])
+      (drop (call $heap_push_term (local.get $t_addr)))
       (drop (call $heap_push_val (i32.const 0) (i64.const 2914)))
-      (call $bind_reg_deref (i32.const 1) (i32.const 5)
-        (i64.extend_i32_u (local.get $list_root)))
-      (return (i32.const 1))))
-  ;; --- Decompose: compound T (tag=3 after deref) ---
-  (if (i32.eq (local.get $t_tag) (i32.const 3))
+      (return (call $unify_reg_with_addr (i32.const 1) (local.get $list_root)))))
+  ;; --- Decompose: compound or list cell ---
+  (if (i32.or (i32.eq (local.get $t_tag) (i32.const 3))
+              (i32.eq (local.get $t_tag) (i32.const 4)))
     (then
-      (local.set $comp_addr (call $deref_reg_addr (i32.const 0)))
-      (local.set $header_payload (call $val_payload (local.get $comp_addr)))
+      (local.set $header (call $term_header (local.get $t_addr)))
       (local.set $arity
-        (i32.wrap_i64 (i64.shr_u (local.get $header_payload) (i64.const 32))))
-      (local.set $functor_hash
-        (i64.and (local.get $header_payload) (i64.const 0xFFFFFFFF)))
+        (i32.wrap_i64 (i64.shr_u (local.get $header) (i64.const 32))))
       ;; Allocate (arity+1) cons cells in heap order. Each cons cell
       ;; takes 36 bytes: list header at base+i*36, head at +12,
       ;; tail at +24.
@@ -5136,119 +5201,80 @@ compile_wam_helpers_to_wat(_Options, WatCode) :-
         (loop $cell_loop
           (br_if $done_cells
             (i32.gt_s (local.get $i) (local.get $arity)))
-          ;; List header
           (local.set $cons_addr
             (call $heap_push_val (i32.const 4) (i64.const 0)))
-          ;; Head
+          ;; Head: the name, then the i-th argument
           (if (i32.eqz (local.get $i))
             (then
-              ;; element 0 = functor atom
               (drop (call $heap_push_val (i32.const 0)
-                      (local.get $functor_hash))))
+                      (call $name_of_header (local.get $header)))))
             (else
-              ;; element i (i>=1) = compound''s i-th arg cell
-              (local.set $arg_off
-                (i32.add (local.get $comp_addr)
-                         (i32.mul (local.get $i) (i32.const 12))))
-              (drop (call $heap_push_val
-                      (call $val_tag (local.get $arg_off))
-                      (call $val_payload (local.get $arg_off))))))
+              (drop (call $heap_push_term
+                      (i32.add (local.get $t_addr)
+                               (i32.mul (local.get $i) (i32.const 12)))))))
           ;; Tail
           (if (i32.eq (local.get $i) (local.get $arity))
             (then
               (drop (call $heap_push_val (i32.const 0) (i64.const 2914))))
             (else
-              (local.set $next_cons
-                (i32.add (local.get $cons_addr) (i32.const 36)))
               (drop (call $heap_push_val (i32.const 5)
-                      (i64.extend_i32_u (local.get $next_cons))))))
+                      (i64.extend_i32_u
+                        (i32.add (local.get $cons_addr) (i32.const 36)))))))
           (local.set $i (i32.add (local.get $i) (i32.const 1)))
           (br $cell_loop)))
-      (call $bind_reg_deref (i32.const 1) (i32.const 5)
-        (i64.extend_i32_u (local.get $list_root)))
-      (return (i32.const 1))))
-  ;; --- Compose: A1 unbound, A2 = cons-list. ---
-  (if (i32.eq (local.get $t_tag) (i32.const 6))
-    (then
-      ;; A2 must be a cons cell (tag=4 after deref).
-      (if (i32.ne (call $deref_reg_tag (i32.const 1)) (i32.const 4))
-        (then (return (i32.const 0))))
-      (local.set $list_start (call $deref_reg_addr (i32.const 1)))
-      ;; Pass 1: count elements and validate cons-list structure.
-      (local.set $cur (local.get $list_start))
-      (local.set $nelts (i32.const 0))
-      (block $count_done
-        (loop $count_loop
-          (if (i32.ne (call $val_tag (local.get $cur)) (i32.const 4))
-            (then (return (i32.const 0))))
-          (local.set $nelts (i32.add (local.get $nelts) (i32.const 1)))
-          (local.set $tail_tag
-            (call $val_tag (i32.add (local.get $cur) (i32.const 24))))
-          (local.set $tail_payload
-            (call $val_payload (i32.add (local.get $cur) (i32.const 24))))
-          (if (i32.eq (local.get $tail_tag) (i32.const 0))
-            (then
-              ;; tail must be the atom []
-              (if (i64.eq (local.get $tail_payload) (i64.const 2914))
-                (then (br $count_done))
-                (else (return (i32.const 0))))))
-          (if (i32.eq (local.get $tail_tag) (i32.const 5))
-            (then
-              (local.set $cur (i32.wrap_i64 (local.get $tail_payload)))
-              (br $count_loop)))
-          ;; Any other tail tag is malformed for our cons representation.
-          (return (i32.const 0))))
-      (if (i32.eqz (local.get $nelts))
-        (then (return (i32.const 0))))
-      ;; Head of first cons must be the functor.
-      (local.set $head_tag
-        (call $val_tag (i32.add (local.get $list_start) (i32.const 12))))
-      (local.set $head_payload
-        (call $val_payload (i32.add (local.get $list_start) (i32.const 12))))
-      ;; Single-element list: bind T to that element verbatim.
-      (if (i32.eq (local.get $nelts) (i32.const 1))
-        (then
-          (call $bind_reg_deref (i32.const 0) (local.get $head_tag) (local.get $head_payload))
-          (return (i32.const 1))))
-      ;; Multi-element list: head must be an atom (the functor).
-      (if (i32.ne (local.get $head_tag) (i32.const 0))
-        (then (return (i32.const 0))))
-      ;; arity = nelts - 1. Allocate compound header + arity arg cells.
-      (local.set $arity (i32.sub (local.get $nelts) (i32.const 1)))
-      (local.set $header_payload
-        (i64.or
-          (i64.shl (i64.extend_i32_u (local.get $arity)) (i64.const 32))
-          (i64.and (local.get $head_payload) (i64.const 0xFFFFFFFF))))
-      (local.set $comp_addr
-        (call $heap_push_val (i32.const 3) (local.get $header_payload)))
-      ;; Pass 2: walk tail of list, copy each element into a fresh arg cell.
+      (return (call $unify_reg_with_addr (i32.const 1) (local.get $list_root)))))
+  ;; --- Compose: A1 unbound ---
+  (if (i32.ne (local.get $t_tag) (i32.const 6))
+    (then (return (i32.const 0))))
+  ;; Pass 1: count the elements; the list must end in []. $slow makes one step
+  ;; for two of $cur, so $cur meets it in a cyclic list.
+  (local.set $list_root (call $deref_reg_addr (i32.const 1)))
+  (local.set $cur (local.get $list_root))
+  (local.set $slow (local.get $list_root))
+  (block $count_done
+    (loop $count_loop
+      (br_if $count_done (i32.eqz (call $is_cons_cell (local.get $cur))))
+      (local.set $nelts (i32.add (local.get $nelts) (i32.const 1)))
       (local.set $cur
-        (i32.wrap_i64
-          (call $val_payload (i32.add (local.get $list_start) (i32.const 24)))))
-      (local.set $i (i32.const 0))
-      (block $copy_done
-        (loop $copy_loop
-          (br_if $copy_done (i32.ge_s (local.get $i) (local.get $arity)))
-          ;; head of cons at $cur
-          (local.set $head_tag
-            (call $val_tag (i32.add (local.get $cur) (i32.const 12))))
-          (local.set $head_payload
-            (call $val_payload (i32.add (local.get $cur) (i32.const 12))))
-          (drop (call $heap_push_val (local.get $head_tag) (local.get $head_payload)))
-          ;; advance to next cons via tail ref
-          (local.set $tail_tag
-            (call $val_tag (i32.add (local.get $cur) (i32.const 24))))
-          (if (i32.eq (local.get $tail_tag) (i32.const 5))
-            (then
-              (local.set $cur
-                (i32.wrap_i64
-                  (call $val_payload (i32.add (local.get $cur) (i32.const 24)))))))
-          (local.set $i (i32.add (local.get $i) (i32.const 1)))
-          (br $copy_loop)))
-      (call $bind_reg_deref (i32.const 0) (i32.const 5)
-        (i64.extend_i32_u (local.get $comp_addr)))
-      (return (i32.const 1))))
-  (i32.const 0)
+        (call $deref_cell (i32.add (local.get $cur) (i32.const 24))))
+      (if (i32.eq (local.get $cur) (local.get $slow))
+        (then (return (i32.const 0))))
+      (if (i32.eqz (i32.and (local.get $nelts) (i32.const 1)))
+        (then (local.set $slow
+          (call $deref_cell (i32.add (local.get $slow) (i32.const 24))))))
+      (br $count_loop)))
+  (if (i32.or
+        (i32.ne (call $val_tag (local.get $cur)) (i32.const 0))
+        (i64.ne (call $val_payload (local.get $cur)) (i64.const 2914)))
+    (then (return (i32.const 0))))
+  (if (i32.eqz (local.get $nelts))
+    (then (return (i32.const 0))))
+  (local.set $first
+    (call $deref_cell (i32.add (local.get $list_root) (i32.const 12))))
+  ;; One element: T is that element, an atom or a number.
+  (if (i32.eq (local.get $nelts) (i32.const 1))
+    (then
+      (if (i32.gt_u (call $val_tag (local.get $first)) (i32.const 2))
+        (then (return (i32.const 0))))
+      (return (call $unify_reg_with_addr (i32.const 0) (local.get $first)))))
+  ;; More: the first one must be an atom.
+  (if (i32.ne (call $val_tag (local.get $first)) (i32.const 0))
+    (then (return (i32.const 0))))
+  (local.set $comp_addr
+    (call $heap_push_header (call $val_payload (local.get $first))
+                            (i32.sub (local.get $nelts) (i32.const 1))))
+  ;; Pass 2: the other elements are the arguments.
+  (local.set $cur (local.get $list_root))
+  (local.set $i (i32.const 1))
+  (block $copy_done
+    (loop $copy_loop
+      (br_if $copy_done (i32.ge_s (local.get $i) (local.get $nelts)))
+      (local.set $cur
+        (call $deref_cell (i32.add (local.get $cur) (i32.const 24))))
+      (drop (call $heap_push_term (i32.add (local.get $cur) (i32.const 12))))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br $copy_loop)))
+  (call $unify_reg_with_addr (i32.const 0) (local.get $comp_addr))
 )
 
 ;; --- copy_term/2: A1 = T, A2 = Copy ---
@@ -5769,8 +5795,8 @@ pass1_parse_predicates([PredInd|Rest], Options, StartPC,
     ;   PredInd = Pred/Arity
     ),
     (   catch(
-            wam_target:compile_predicate_to_wam(PredInd, Options, WamCode0),
-            _, fail)
+            wam_target:compile_predicate_to_wam(PredInd, [called_aggregates([])|Options], WamCode0),
+            Error, wam_target:rethrow_unsupported_aggregate(Error))
     ->  % WAT has no try/retry/trust: multi-clause switch keys fall
         % through to the try_me_else chain instead.
         wam_target:wam_drop_switch_dispatch(WamCode0, WamCode),
@@ -6606,7 +6632,7 @@ wat_generate_lowered(PredData, Options, Functions, Pairs) :-
     ;   findall(Code-Pair,
             ( member(pred_data(Pred/Arity, _, _, _, _), PredData),
               wat_mode_allows_lowering(Mode, Pred/Arity),
-              catch(wam_target:compile_predicate_to_wam(Pred/Arity, Options, WamCode0), _, fail),
+              catch(wam_target:compile_predicate_to_wam(Pred/Arity, [called_aggregates([])|Options], WamCode0), _, fail),
               wam_target:wam_drop_switch_dispatch(WamCode0, WamCode),
               wam_wat_lowerable(Pred/Arity, WamCode, _Reason),
               lower_predicate_to_wat(Pred/Arity, WamCode, Options, lowered(_Key, FuncName, Code)),

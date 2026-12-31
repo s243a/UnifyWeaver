@@ -3323,6 +3323,7 @@ static bool wam_maplist_is_proper_list(WamState *state, WamValue list);
 static bool wam_execute_maplist(WamState *state);
 static bool wam_execute_reverse(WamState *state);
 static bool wam_execute_append(WamState *state);
+static bool wam_execute_univ(WamState *state);
 static bool wam_execute_length(WamState *state);
 static bool wam_execute_atom_length(WamState *state);
 static bool wam_execute_atom_codes(WamState *state);
@@ -6579,7 +6580,9 @@ typedef struct {
     WamValue value;
 } WamAppendItem;
 
+// op and op_arity name the builtin in the error for a list that is not closed.
 static bool wam_collect_append_list(WamState *state, WamValue list,
+                                     const char *op, int op_arity,
                                      WamAppendItem **items_out, int *count_out) {
     WamValue *cell = wam_deref_ptr(state, &list);
     if (wam_sort_is_nil(cell)) {
@@ -6588,7 +6591,7 @@ static bool wam_collect_append_list(WamState *state, WamValue list,
         return true;
     }
     if (val_is_unbound(*cell) || wam_cons_head_addr(state, cell) < 0) {
-        wam_set_unsupported_builtin(state, "append/3", 3);
+        wam_set_unsupported_builtin(state, op, op_arity);
         return false;
     }
 
@@ -6604,18 +6607,18 @@ static bool wam_collect_append_list(WamState *state, WamValue list,
         if (!wam_sort_cons_head(state, cell, &head_addr)) {
             if (wam_sort_is_nil(cell)) break;
             free(items);
-            wam_set_unsupported_builtin(state, "append/3", 3);
+            wam_set_unsupported_builtin(state, op, op_arity);
             return false;
         }
         if (count >= WAM_SORT_MAX_ITEMS) {
             free(items);
-            wam_set_unsupported_builtin(state, "append/3", 3);
+            wam_set_unsupported_builtin(state, op, op_arity);
             return false;
         }
         if (count >= cap) {
             if (cap > WAM_SORT_MAX_ITEMS / 2) {
                 free(items);
-                wam_set_unsupported_builtin(state, "append/3", 3);
+                wam_set_unsupported_builtin(state, op, op_arity);
                 return false;
             }
             int new_cap = cap * 2;
@@ -6646,7 +6649,7 @@ static bool wam_collect_append_list(WamState *state, WamValue list,
             }
             if (slow == fast) {
                 free(items);
-                wam_set_unsupported_builtin(state, "append/3", 3);
+                wam_set_unsupported_builtin(state, op, op_arity);
                 return false;
             }
         }
@@ -6702,10 +6705,57 @@ static bool wam_build_list_from_append_items(WamState *state,
     return true;
 }
 
+// =../2: A1 = T, A2 = [Name | Args]. A bound T is taken apart and the list
+// unified with A2, an unbound T gets the term that the list in A2 describes.
+static bool wam_execute_univ(WamState *state) {
+    WamAppendItem *items = NULL;
+    int count = 0;
+    WamValue result;
+    WamValue name;
+    int arity = 0;
+
+    if (!val_is_unbound(*wam_deref_ptr(state, &state->A[0]))) {
+        if (!wam_term_functor(state, state->A[0], &name, &arity)) return false;
+        items = calloc((size_t)arity + 1, sizeof(WamAppendItem));
+        if (!items) return false;
+        items[0].value = name;
+        for (int i = 1; i <= arity; i++) {
+            WamValue *arg = NULL;
+            if (!wam_term_arg(state, i, state->A[0], &arg)) {
+                free(items);
+                return false;
+            }
+            items[i].value = wam_sort_identity_value(state, arg);
+        }
+        bool built = wam_build_list_from_append_items(state, items, arity + 1,
+                                                      val_atom("[]"), &result);
+        free(items);
+        return built && wam_unify(state, &state->A[1], &result);
+    }
+
+    if (!wam_collect_append_list(state, state->A[1], "=../2", 2, &items, &count)) return false;
+    bool ok = count > 0;
+    if (ok) {
+        name = *wam_deref_ptr(state, &items[0].value);
+        if (count == 1) {
+            ok = name.tag == VAL_ATOM || name.tag == VAL_INT || name.tag == VAL_FLOAT;
+            result = name;
+        } else {
+            ok = name.tag == VAL_ATOM &&
+                 wam_make_structure_from_functor(state, name.data.atom, count - 1, &result);
+            for (int i = 1; ok && i < count; i++) {
+                state->H_array[result.data.ref_addr + i] = items[i].value;
+            }
+        }
+    }
+    free(items);
+    return ok && wam_unify(state, &state->A[0], &result);
+}
+
 static bool wam_execute_append(WamState *state) {
     WamAppendItem *items = NULL;
     int count = 0;
-    if (!wam_collect_append_list(state, state->A[0], &items, &count)) {
+    if (!wam_collect_append_list(state, state->A[0], "append/3", 3, &items, &count)) {
         return false;
     }
 
@@ -6976,6 +7026,10 @@ bool wam_execute_builtin(WamState *state, const char *op, int arity) {
         WamValue structure;
         if (!wam_make_structure_from_functor(state, name->data.atom, arity_cell->data.integer, &structure)) return false;
         return wam_unify(state, &state->A[0], &structure);
+    }
+
+    if (strcmp(op, "=../2") == 0 && arity == 2) {
+        return wam_execute_univ(state);
     }
 
     if (strcmp(op, "arg/3") == 0 && arity == 3) {

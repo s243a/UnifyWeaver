@@ -1,0 +1,2830 @@
+{
+"sha256": {
+"direction.json": "08f33f86fd5c23e4f5948e5c26cb080f3d072dbc7a17214c0b35c1c9bbee1d3c",
+"wording.py": "8893c221b6421bc0284ab78e98b01a7f186c47a5a43f870b140025e89eb937b6",
+"rules.pl": "ffd0890a47af0c90e2d0e584e4f1389c03b58fbfe3bf8a55db9c3e0a73320f62",
+"from_spacy.py": "2b5a802dadc890e78d96e8e10c5f351999e444274bae8961edb960d89b35bbab",
+"direction_A.ans": "87974483b7900423cd2dbe102d75b58a6f2893a36cd49edba19e5f598d6bc69a",
+"direction_B.ans": "7a42bdaf2eb838ad9aeb0a57dae53d5869c59af1e41a4713ec9e5f1ff498b67c"
+},
+"model": {
+"weights.bin": "5a7be848f7dd81983947515b3209f9b4960d06eac3dde368b1aa7a4b8c0b08b7",
+"vocab.json": "9e7f63c2d15d666b52e21d250d2e513b87c9b713cfa6987a82ed89e5e6e50655",
+"merges.txt": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5",
+"config.json": "8257a87d5b4677a17c727ffcd4d1bbc9f0dd4b6ec4e0e2a5af30f94a5e253464"
+},
+"statements": [
+{
+"row": 0,
+"form": "names",
+"way": "right",
+"statement": "The Harry Ransom Center hired Turner.",
+"A": "yes",
+"B": "yes",
+"model": 4.225
+},
+{
+"row": 0,
+"form": "names",
+"way": "wrong",
+"statement": "Turner hired the Harry Ransom Center.",
+"A": "no",
+"B": "no",
+"model": 0.632
+},
+{
+"row": 0,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people hired Turner.",
+"A": "yes",
+"B": "yes",
+"model": 1.331,
+"prolog": "match"
+},
+{
+"row": 0,
+"form": "open side",
+"way": "wrong",
+"statement": "Turner hired at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 3.077,
+"prolog": "mismatch"
+},
+{
+"row": 1,
+"form": "names",
+"way": "right",
+"statement": "Zhejiang Sci-Tech University sued the Hangzhou Safari Park.",
+"A": "no",
+"B": "no",
+"model": 4.431
+},
+{
+"row": 1,
+"form": "names",
+"way": "wrong",
+"statement": "The Hangzhou Safari Park sued Zhejiang Sci-Tech University.",
+"A": "no",
+"B": "no",
+"model": -6.125
+},
+{
+"row": 1,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the parties sued the Hangzhou Safari Park.",
+"A": "yes",
+"B": "yes",
+"model": 3.831,
+"prolog": "match"
+},
+{
+"row": 1,
+"form": "open side",
+"way": "wrong",
+"statement": "The Hangzhou Safari Park sued at least one of the parties.",
+"A": "no",
+"B": "no",
+"model": -2.43,
+"prolog": "mismatch"
+},
+{
+"row": 2,
+"form": "names",
+"way": "right",
+"statement": "Malcom McLean bought USL.",
+"A": "yes",
+"B": "yes",
+"model": 4.973
+},
+{
+"row": 2,
+"form": "names",
+"way": "wrong",
+"statement": "USL bought Malcom McLean.",
+"A": "no",
+"B": "no",
+"model": -5.059
+},
+{
+"row": 2,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the companies bought USL.",
+"A": "yes",
+"B": "unsure",
+"model": 3.994,
+"prolog": "match"
+},
+{
+"row": 2,
+"form": "open side",
+"way": "wrong",
+"statement": "USL bought at least one of the companies.",
+"A": "no",
+"B": "no",
+"model": 1.779,
+"prolog": "mismatch"
+},
+{
+"row": 3,
+"form": "names",
+"way": "right",
+"statement": "Cuore replaced Tango.",
+"A": "yes",
+"B": "yes",
+"model": 4.513
+},
+{
+"row": 3,
+"form": "names",
+"way": "wrong",
+"statement": "Tango replaced Cuore.",
+"A": "no",
+"B": "no",
+"model": -6.587
+},
+{
+"row": 3,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people replaced Tango.",
+"A": "yes",
+"B": "unsure",
+"model": 3.612,
+"prolog": "match"
+},
+{
+"row": 3,
+"form": "open side",
+"way": "wrong",
+"statement": "Tango replaced at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 2.504,
+"prolog": "mismatch"
+},
+{
+"row": 4,
+"form": "names",
+"way": "right",
+"statement": "Kevin Bradshaw replaced Bob Contreras.",
+"A": "yes",
+"B": "yes",
+"model": 4.726
+},
+{
+"row": 4,
+"form": "names",
+"way": "wrong",
+"statement": "Bob Contreras replaced Kevin Bradshaw.",
+"A": "no",
+"B": "no",
+"model": -8.546
+},
+{
+"row": 4,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people replaced Bob Contreras.",
+"A": "yes",
+"B": "yes",
+"model": 3.764,
+"prolog": "match"
+},
+{
+"row": 4,
+"form": "open side",
+"way": "wrong",
+"statement": "Bob Contreras replaced at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -0.371,
+"prolog": "mismatch"
+},
+{
+"row": 5,
+"form": "names",
+"way": "right",
+"statement": "Cricketer Michael Holding criticized Australia.",
+"A": "yes",
+"B": "yes",
+"model": 4.903
+},
+{
+"row": 5,
+"form": "names",
+"way": "wrong",
+"statement": "Australia criticized Cricketer Michael Holding.",
+"A": "no",
+"B": "no",
+"model": -5.68
+},
+{
+"row": 5,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people criticized Australia.",
+"A": "yes",
+"B": "yes",
+"model": 4.646,
+"prolog": "match"
+},
+{
+"row": 5,
+"form": "open side",
+"way": "wrong",
+"statement": "Australia criticized at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -0.582,
+"prolog": "mismatch"
+},
+{
+"row": 6,
+"form": "names",
+"way": "right",
+"statement": "Texas Pacific Group and Silver Lake Partners acquired Sabre Corporation.",
+"A": "yes",
+"B": "yes",
+"model": 4.885
+},
+{
+"row": 6,
+"form": "names",
+"way": "wrong",
+"statement": "Sabre Corporation acquired Texas Pacific Group and Silver Lake Partners.",
+"A": "no",
+"B": "no",
+"model": -6.222
+},
+{
+"row": 6,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the companies acquired Sabre Corporation.",
+"A": "yes",
+"B": "yes",
+"model": 4.338,
+"prolog": "match"
+},
+{
+"row": 6,
+"form": "open side",
+"way": "wrong",
+"statement": "Sabre Corporation acquired at least one of the companies.",
+"A": "no",
+"B": "no",
+"model": -0.691,
+"prolog": "mismatch"
+},
+{
+"row": 7,
+"form": "names",
+"way": "right",
+"statement": "Germany invaded Denmark.",
+"A": "yes",
+"B": "yes",
+"model": 4.898
+},
+{
+"row": 7,
+"form": "names",
+"way": "wrong",
+"statement": "Denmark invaded Germany.",
+"A": "no",
+"B": "no",
+"model": -7.159
+},
+{
+"row": 7,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the countries invaded Denmark.",
+"A": "yes",
+"B": "yes",
+"model": 3.479,
+"prolog": "match"
+},
+{
+"row": 7,
+"form": "open side",
+"way": "wrong",
+"statement": "Denmark invaded at least one of the countries.",
+"A": "no",
+"B": "no",
+"model": -0.495,
+"prolog": "mismatch"
+},
+{
+"row": 8,
+"form": "names",
+"way": "right",
+"statement": "Deborah Pierce criticized Microsoft Passport.",
+"A": "yes",
+"B": "yes",
+"model": 5.019
+},
+{
+"row": 8,
+"form": "names",
+"way": "wrong",
+"statement": "Microsoft Passport criticized Deborah Pierce.",
+"A": "no",
+"B": "no",
+"model": -5.309
+},
+{
+"row": 8,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people criticized Microsoft Passport.",
+"A": "yes",
+"B": "yes",
+"model": 3.481,
+"prolog": "match"
+},
+{
+"row": 8,
+"form": "open side",
+"way": "wrong",
+"statement": "Microsoft Passport criticized at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 2.156,
+"prolog": "mismatch"
+},
+{
+"row": 9,
+"form": "names",
+"way": "right",
+"statement": "The Bolsheviks conquered Central Asia.",
+"A": "yes",
+"B": "yes",
+"model": 4.781
+},
+{
+"row": 9,
+"form": "names",
+"way": "wrong",
+"statement": "Central Asia conquered the Bolsheviks.",
+"A": "no",
+"B": "no",
+"model": -7.449
+},
+{
+"row": 9,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the countries conquered Central Asia.",
+"A": "yes",
+"B": "yes",
+"model": 2.974,
+"prolog": "match"
+},
+{
+"row": 9,
+"form": "open side",
+"way": "wrong",
+"statement": "Central Asia conquered at least one of the countries.",
+"A": "no",
+"B": "no",
+"model": -1.308,
+"prolog": "mismatch"
+},
+{
+"row": 10,
+"form": "names",
+"way": "right",
+"statement": "Netscape bought InSoft.",
+"A": "yes",
+"B": "yes",
+"model": 4.687
+},
+{
+"row": 10,
+"form": "names",
+"way": "wrong",
+"statement": "InSoft bought Netscape.",
+"A": "no",
+"B": "no",
+"model": -4.485
+},
+{
+"row": 10,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the companies bought InSoft.",
+"A": "yes",
+"B": "yes",
+"model": 3.284,
+"prolog": "match"
+},
+{
+"row": 10,
+"form": "open side",
+"way": "wrong",
+"statement": "InSoft bought at least one of the companies.",
+"A": "no",
+"B": "no",
+"model": 1.343,
+"prolog": "mismatch"
+},
+{
+"row": 11,
+"form": "names",
+"way": "right",
+"statement": "Colls taught Medical Jurisprudence and Dr.",
+"A": "yes",
+"B": "yes",
+"model": 0.77
+},
+{
+"row": 11,
+"form": "names",
+"way": "wrong",
+"statement": "Medical Jurisprudence and Dr taught Colls.",
+"A": "no",
+"B": "no",
+"model": -0.231
+},
+{
+"row": 11,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people taught Medical Jurisprudence and Dr.",
+"A": "yes",
+"B": "yes",
+"model": 3.932,
+"prolog": "match"
+},
+{
+"row": 11,
+"form": "open side",
+"way": "wrong",
+"statement": "Medical Jurisprudence and Dr taught at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 3.206,
+"prolog": "mismatch"
+},
+{
+"row": 12,
+"form": "names",
+"way": "right",
+"statement": "Israel invaded the Gaza Strip.",
+"A": "yes",
+"B": "yes",
+"model": 4.731
+},
+{
+"row": 12,
+"form": "names",
+"way": "wrong",
+"statement": "The Gaza Strip invaded Israel.",
+"A": "no",
+"B": "no",
+"model": -5.406
+},
+{
+"row": 12,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the countries invaded the Gaza Strip.",
+"A": "yes",
+"B": "yes",
+"model": 2.67,
+"prolog": "match"
+},
+{
+"row": 12,
+"form": "open side",
+"way": "wrong",
+"statement": "The Gaza Strip invaded at least one of the countries.",
+"A": "no",
+"B": "no",
+"model": -1.292,
+"prolog": "mismatch"
+},
+{
+"row": 13,
+"form": "names",
+"way": "right",
+"statement": "Did India beat NASA.",
+"A": "no",
+"B": "no",
+"model": 3.69
+},
+{
+"row": 13,
+"form": "names",
+"way": "wrong",
+"statement": "NASA beat Did India.",
+"A": "no",
+"B": "no",
+"model": -5.619
+},
+{
+"row": 13,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the sides beat NASA.",
+"A": "no",
+"B": "no",
+"model": 2.352,
+"prolog": "match"
+},
+{
+"row": 13,
+"form": "open side",
+"way": "wrong",
+"statement": "NASA beat at least one of the sides.",
+"A": "no",
+"B": "no",
+"model": -0.23,
+"prolog": "mismatch"
+},
+{
+"row": 14,
+"form": "names",
+"way": "right",
+"statement": "Accela acquired PublicStuff.",
+"A": "yes",
+"B": "yes",
+"model": 5.012
+},
+{
+"row": 14,
+"form": "names",
+"way": "wrong",
+"statement": "PublicStuff acquired Accela.",
+"A": "no",
+"B": "no",
+"model": -4.438
+},
+{
+"row": 14,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the companies acquired PublicStuff.",
+"A": "yes",
+"B": "yes",
+"model": 3.431,
+"prolog": "match"
+},
+{
+"row": 14,
+"form": "open side",
+"way": "wrong",
+"statement": "PublicStuff acquired at least one of the companies.",
+"A": "no",
+"B": "no",
+"model": 1.893,
+"prolog": "mismatch"
+},
+{
+"row": 15,
+"form": "names",
+"way": "right",
+"statement": "Select Medical Corporation acquired HealthSouth's Outpatient Division.",
+"A": "yes",
+"B": "yes",
+"model": 4.957
+},
+{
+"row": 15,
+"form": "names",
+"way": "wrong",
+"statement": "HealthSouth's Outpatient Division acquired Select Medical Corporation.",
+"A": "no",
+"B": "no",
+"model": -3.253
+},
+{
+"row": 15,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the companies acquired HealthSouth's Outpatient Division.",
+"A": "yes",
+"B": "yes",
+"model": 3.338,
+"prolog": "match"
+},
+{
+"row": 15,
+"form": "open side",
+"way": "wrong",
+"statement": "HealthSouth's Outpatient Division acquired at least one of the companies.",
+"A": "no",
+"B": "no",
+"model": 1.478,
+"prolog": "mismatch"
+},
+{
+"row": 16,
+"form": "names",
+"way": "right",
+"statement": "Cheryl Dodge replaced John Edelson.",
+"A": "yes",
+"B": "yes",
+"model": 4.533
+},
+{
+"row": 16,
+"form": "names",
+"way": "wrong",
+"statement": "John Edelson replaced Cheryl Dodge.",
+"A": "no",
+"B": "no",
+"model": -7.842
+},
+{
+"row": 16,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people replaced John Edelson.",
+"A": "yes",
+"B": "yes",
+"model": 3.662,
+"prolog": "match"
+},
+{
+"row": 16,
+"form": "open side",
+"way": "wrong",
+"statement": "John Edelson replaced at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -0.037,
+"prolog": "mismatch"
+},
+{
+"row": 17,
+"form": "names",
+"way": "right",
+"statement": "Herrera sued the San Francisco Unified School District and Superintendent Vincent Matthews.",
+"A": "yes",
+"B": "yes",
+"model": 4.986
+},
+{
+"row": 17,
+"form": "names",
+"way": "wrong",
+"statement": "The San Francisco Unified School District and Superintendent Vincent Matthews sued Herrera.",
+"A": "no",
+"B": "no",
+"model": -3.863
+},
+{
+"row": 17,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the parties sued the San Francisco Unified School District and Superintendent Vincent Matthews.",
+"A": "yes",
+"B": "yes",
+"model": 4.31,
+"prolog": "match"
+},
+{
+"row": 17,
+"form": "open side",
+"way": "wrong",
+"statement": "The San Francisco Unified School District and Superintendent Vincent Matthews sued at least one of the parties.",
+"A": "no",
+"B": "no",
+"model": -0.079,
+"prolog": "mismatch"
+},
+{
+"row": 18,
+"form": "names",
+"way": "right",
+"statement": "Hans Glas bought Glas Werke.",
+"A": "yes",
+"B": "yes",
+"model": 4.093
+},
+{
+"row": 18,
+"form": "names",
+"way": "wrong",
+"statement": "Glas Werke bought Hans Glas.",
+"A": "no",
+"B": "no",
+"model": -4.533
+},
+{
+"row": 18,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the companies bought Glas Werke.",
+"A": "yes",
+"B": "unsure",
+"model": 3.402,
+"prolog": "match"
+},
+{
+"row": 18,
+"form": "open side",
+"way": "wrong",
+"statement": "Glas Werke bought at least one of the companies.",
+"A": "no",
+"B": "no",
+"model": 2.127,
+"prolog": "mismatch"
+},
+{
+"row": 19,
+"form": "names",
+"way": "right",
+"statement": "William Jacob Holland hired Hatcher.",
+"A": "yes",
+"B": "yes",
+"model": 4.578
+},
+{
+"row": 19,
+"form": "names",
+"way": "wrong",
+"statement": "Hatcher hired William Jacob Holland.",
+"A": "no",
+"B": "no",
+"model": -0.876
+},
+{
+"row": 19,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people hired Hatcher.",
+"A": "yes",
+"B": "yes",
+"model": 3.906,
+"prolog": "match"
+},
+{
+"row": 19,
+"form": "open side",
+"way": "wrong",
+"statement": "Hatcher hired at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 2.64,
+"prolog": "mismatch"
+},
+{
+"row": 20,
+"form": "names",
+"way": "right",
+"statement": "Brynäs IF defeated HV71.",
+"A": "yes",
+"B": "yes",
+"model": 4.85
+},
+{
+"row": 20,
+"form": "names",
+"way": "wrong",
+"statement": "HV71 defeated Brynäs IF.",
+"A": "no",
+"B": "no",
+"model": -8.342
+},
+{
+"row": 20,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the sides defeated HV71.",
+"A": "yes",
+"B": "yes",
+"model": 3.394,
+"prolog": "match"
+},
+{
+"row": 20,
+"form": "open side",
+"way": "wrong",
+"statement": "HV71 defeated at least one of the sides.",
+"A": "no",
+"B": "no",
+"model": -0.564,
+"prolog": "mismatch"
+},
+{
+"row": 21,
+"form": "names",
+"way": "right",
+"statement": "The Carnival Ectasy replaced The Carnival Elation.",
+"A": "yes",
+"B": "yes",
+"model": 4.391
+},
+{
+"row": 21,
+"form": "names",
+"way": "wrong",
+"statement": "The Carnival Elation replaced the Carnival Ectasy.",
+"A": "no",
+"B": "no",
+"model": -7.147
+},
+{
+"row": 21,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people replaced The Carnival Elation.",
+"A": "yes",
+"B": "unsure",
+"model": 0.676,
+"prolog": "match"
+},
+{
+"row": 21,
+"form": "open side",
+"way": "wrong",
+"statement": "The Carnival Elation replaced at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -0.167,
+"prolog": "mismatch"
+},
+{
+"row": 22,
+"form": "names",
+"way": "right",
+"statement": "Prussia annexed Electoral Hesse.",
+"A": "yes",
+"B": "yes",
+"model": 4.594
+},
+{
+"row": 22,
+"form": "names",
+"way": "wrong",
+"statement": "Electoral Hesse annexed Prussia.",
+"A": "no",
+"B": "no",
+"model": -5.371
+},
+{
+"row": 22,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the countries annexed Electoral Hesse.",
+"A": "yes",
+"B": "yes",
+"model": 3.01,
+"prolog": "match"
+},
+{
+"row": 22,
+"form": "open side",
+"way": "wrong",
+"statement": "Electoral Hesse annexed at least one of the countries.",
+"A": "no",
+"B": "no",
+"model": -1.131,
+"prolog": "mismatch"
+},
+{
+"row": 23,
+"form": "names",
+"way": "right",
+"statement": "The Arabs conquered Central Asia.",
+"A": "yes",
+"B": "yes",
+"model": 4.621
+},
+{
+"row": 23,
+"form": "names",
+"way": "wrong",
+"statement": "Central Asia conquered the Arabs.",
+"A": "no",
+"B": "no",
+"model": -6.418
+},
+{
+"row": 23,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the countries conquered Central Asia.",
+"A": "yes",
+"B": "yes",
+"model": 2.843,
+"prolog": "match"
+},
+{
+"row": 23,
+"form": "open side",
+"way": "wrong",
+"statement": "Central Asia conquered at least one of the countries.",
+"A": "no",
+"B": "no",
+"model": -2.352,
+"prolog": "mismatch"
+},
+{
+"row": 24,
+"form": "names",
+"way": "right",
+"statement": "Pronto replaced The Compass Card.",
+"A": "yes",
+"B": "yes",
+"model": 3.88
+},
+{
+"row": 24,
+"form": "names",
+"way": "wrong",
+"statement": "The Compass Card replaced Pronto.",
+"A": "no",
+"B": "no",
+"model": -6.714
+},
+{
+"row": 24,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people replaced The Compass Card.",
+"A": "yes",
+"B": "unsure",
+"model": 2.465,
+"prolog": "match"
+},
+{
+"row": 24,
+"form": "open side",
+"way": "wrong",
+"statement": "The Compass Card replaced at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 0.245,
+"prolog": "mismatch"
+},
+{
+"row": 25,
+"form": "names",
+"way": "right",
+"statement": "The National Center criticized Brecheen.",
+"A": "yes",
+"B": "yes",
+"model": 4.929
+},
+{
+"row": 25,
+"form": "names",
+"way": "wrong",
+"statement": "Brecheen criticized the National Center.",
+"A": "no",
+"B": "no",
+"model": -5.771
+},
+{
+"row": 25,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people criticized Brecheen.",
+"A": "yes",
+"B": "yes",
+"model": 3.314,
+"prolog": "match"
+},
+{
+"row": 25,
+"form": "open side",
+"way": "wrong",
+"statement": "Brecheen criticized at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 1.818,
+"prolog": "mismatch"
+},
+{
+"row": 26,
+"form": "names",
+"way": "right",
+"statement": "Marcantonio attacked Donovan.",
+"A": "yes",
+"B": "yes",
+"model": 5.046
+},
+{
+"row": 26,
+"form": "names",
+"way": "wrong",
+"statement": "Donovan attacked Marcantonio.",
+"A": "no",
+"B": "no",
+"model": -5.68
+},
+{
+"row": 26,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the parties attacked Donovan.",
+"A": "yes",
+"B": "yes",
+"model": 3.793,
+"prolog": "match"
+},
+{
+"row": 26,
+"form": "open side",
+"way": "wrong",
+"statement": "Donovan attacked at least one of the parties.",
+"A": "no",
+"B": "no",
+"model": 1.543,
+"prolog": "mismatch"
+},
+{
+"row": 27,
+"form": "names",
+"way": "right",
+"statement": "Abdul Alim sued Halder.",
+"A": "yes",
+"B": "yes",
+"model": 4.904
+},
+{
+"row": 27,
+"form": "names",
+"way": "wrong",
+"statement": "Halder sued Abdul Alim.",
+"A": "no",
+"B": "no",
+"model": -4.707
+},
+{
+"row": 27,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the parties sued Halder.",
+"A": "yes",
+"B": "yes",
+"model": 3.926,
+"prolog": "match"
+},
+{
+"row": 27,
+"form": "open side",
+"way": "wrong",
+"statement": "Halder sued at least one of the parties.",
+"A": "no",
+"B": "no",
+"model": 3.09,
+"prolog": "mismatch"
+},
+{
+"row": 28,
+"form": "names",
+"way": "right",
+"statement": "Krönlein taught Khoekhoe.",
+"A": "yes",
+"B": "yes",
+"model": 4.814
+},
+{
+"row": 28,
+"form": "names",
+"way": "wrong",
+"statement": "Khoekhoe taught Krönlein.",
+"A": "no",
+"B": "no",
+"model": -5.821
+},
+{
+"row": 28,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people taught Khoekhoe.",
+"A": "yes",
+"B": "yes",
+"model": 2.681,
+"prolog": "match"
+},
+{
+"row": 28,
+"form": "open side",
+"way": "wrong",
+"statement": "Khoekhoe taught at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -0.396,
+"prolog": "mismatch"
+},
+{
+"row": 29,
+"form": "names",
+"way": "right",
+"statement": "Prime Healthcare bought the Encino Regional Medical Center.",
+"A": "yes",
+"B": "yes",
+"model": 4.931
+},
+{
+"row": 29,
+"form": "names",
+"way": "wrong",
+"statement": "The Encino Regional Medical Center bought Prime Healthcare.",
+"A": "no",
+"B": "no",
+"model": -4.173
+},
+{
+"row": 29,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the companies bought the Encino Regional Medical Center.",
+"A": "yes",
+"B": "yes",
+"model": 3.537,
+"prolog": "match"
+},
+{
+"row": 29,
+"form": "open side",
+"way": "wrong",
+"statement": "The Encino Regional Medical Center bought at least one of the companies.",
+"A": "no",
+"B": "no",
+"model": 1.631,
+"prolog": "mismatch"
+},
+{
+"row": 30,
+"form": "names",
+"way": "right",
+"statement": "Wolverine killed Meltdown.",
+"A": "yes",
+"B": "yes",
+"model": 4.672
+},
+{
+"row": 30,
+"form": "names",
+"way": "wrong",
+"statement": "Meltdown killed Wolverine.",
+"A": "no",
+"B": "no",
+"model": -8.017
+},
+{
+"row": 30,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people killed Meltdown.",
+"A": "yes",
+"B": "yes",
+"model": 3.63,
+"prolog": "match"
+},
+{
+"row": 30,
+"form": "open side",
+"way": "wrong",
+"statement": "Meltdown killed at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 0.749,
+"prolog": "mismatch"
+},
+{
+"row": 31,
+"form": "names",
+"way": "right",
+"statement": "Louis Rossetto hired Kelly.",
+"A": "yes",
+"B": "yes",
+"model": 4.448
+},
+{
+"row": 31,
+"form": "names",
+"way": "wrong",
+"statement": "Kelly hired Louis Rossetto.",
+"A": "no",
+"B": "no",
+"model": -2.381
+},
+{
+"row": 31,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people hired Kelly.",
+"A": "yes",
+"B": "yes",
+"model": 2.622,
+"prolog": "match"
+},
+{
+"row": 31,
+"form": "open side",
+"way": "wrong",
+"statement": "Kelly hired at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 1.89,
+"prolog": "mismatch"
+},
+{
+"row": 32,
+"form": "names",
+"way": "right",
+"statement": "Nazis attacked Hirschfeld.",
+"A": "yes",
+"B": "yes",
+"model": 5.073
+},
+{
+"row": 32,
+"form": "names",
+"way": "wrong",
+"statement": "Hirschfeld attacked Nazis.",
+"A": "no",
+"B": "no",
+"model": -3.706
+},
+{
+"row": 32,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the parties attacked Hirschfeld.",
+"A": "yes",
+"B": "yes",
+"model": 3.597,
+"prolog": "match"
+},
+{
+"row": 32,
+"form": "open side",
+"way": "wrong",
+"statement": "Hirschfeld attacked at least one of the parties.",
+"A": "no",
+"B": "no",
+"model": -2.895,
+"prolog": "mismatch"
+},
+{
+"row": 33,
+"form": "names",
+"way": "right",
+"statement": "Germans attacked HQ.",
+"A": "yes",
+"B": "yes",
+"model": 4.911
+},
+{
+"row": 33,
+"form": "names",
+"way": "wrong",
+"statement": "HQ attacked Germans.",
+"A": "no",
+"B": "no",
+"model": -0.124
+},
+{
+"row": 33,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the parties attacked HQ.",
+"A": "yes",
+"B": "yes",
+"model": 2.987,
+"prolog": "match"
+},
+{
+"row": 33,
+"form": "open side",
+"way": "wrong",
+"statement": "HQ attacked at least one of the parties.",
+"A": "no",
+"B": "no",
+"model": 0.808,
+"prolog": "mismatch"
+},
+{
+"row": 34,
+"form": "names",
+"way": "right",
+"statement": "Tamil Nadu Government killed Veerapan.",
+"A": "yes",
+"B": "yes",
+"model": 4.618
+},
+{
+"row": 34,
+"form": "names",
+"way": "wrong",
+"statement": "Veerapan killed Tamil Nadu Government.",
+"A": "no",
+"B": "no",
+"model": -6.015
+},
+{
+"row": 34,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people killed Veerapan.",
+"A": "yes",
+"B": "yes",
+"model": 0.896,
+"prolog": "match"
+},
+{
+"row": 34,
+"form": "open side",
+"way": "wrong",
+"statement": "Veerapan killed at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -1.375,
+"prolog": "mismatch"
+},
+{
+"row": 35,
+"form": "names",
+"way": "right",
+"statement": "Shevchenko succeeded Rohovei.",
+"A": "yes",
+"B": "yes",
+"model": 4.526
+},
+{
+"row": 35,
+"form": "names",
+"way": "wrong",
+"statement": "Rohovei succeeded Shevchenko.",
+"A": "no",
+"B": "no",
+"model": -5.066
+},
+{
+"row": 35,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people succeeded Rohovei.",
+"A": "yes",
+"B": "yes",
+"model": 3.747,
+"prolog": "match"
+},
+{
+"row": 35,
+"form": "open side",
+"way": "wrong",
+"statement": "Rohovei succeeded at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 2.136,
+"prolog": "mismatch"
+},
+{
+"row": 36,
+"form": "names",
+"way": "right",
+"statement": "RIAA sued Jordan.",
+"A": "yes",
+"B": "yes",
+"model": 4.754
+},
+{
+"row": 36,
+"form": "names",
+"way": "wrong",
+"statement": "Jordan sued RIAA.",
+"A": "no",
+"B": "no",
+"model": -3.618
+},
+{
+"row": 36,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the parties sued Jordan.",
+"A": "yes",
+"B": "yes",
+"model": 3.742,
+"prolog": "match"
+},
+{
+"row": 36,
+"form": "open side",
+"way": "wrong",
+"statement": "Jordan sued at least one of the parties.",
+"A": "no",
+"B": "no",
+"model": 2.881,
+"prolog": "mismatch"
+},
+{
+"row": 37,
+"form": "names",
+"way": "right",
+"statement": "Ng Chee Meng succeeded Neo.",
+"A": "yes",
+"B": "yes",
+"model": 4.728
+},
+{
+"row": 37,
+"form": "names",
+"way": "wrong",
+"statement": "Neo succeeded Ng Chee Meng.",
+"A": "no",
+"B": "no",
+"model": -5.9
+},
+{
+"row": 37,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people succeeded Neo.",
+"A": "yes",
+"B": "yes",
+"model": 3.319,
+"prolog": "match"
+},
+{
+"row": 37,
+"form": "open side",
+"way": "wrong",
+"statement": "Neo succeeded at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 2.613,
+"prolog": "mismatch"
+},
+{
+"row": 38,
+"form": "names",
+"way": "right",
+"statement": "Tony Gonzales defeated Jones.",
+"A": "yes",
+"B": "yes",
+"model": 4.65
+},
+{
+"row": 38,
+"form": "names",
+"way": "wrong",
+"statement": "Jones defeated Tony Gonzales.",
+"A": "no",
+"B": "no",
+"model": -7.924
+},
+{
+"row": 38,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the sides defeated Jones.",
+"A": "yes",
+"B": "yes",
+"model": 3.427,
+"prolog": "match"
+},
+{
+"row": 38,
+"form": "open side",
+"way": "wrong",
+"statement": "Jones defeated at least one of the sides.",
+"A": "no",
+"B": "no",
+"model": 1.479,
+"prolog": "mismatch"
+},
+{
+"row": 39,
+"form": "names",
+"way": "right",
+"statement": "Smolensk killed Czeslaw Cywinski.",
+"A": "no",
+"B": "no",
+"model": 4.479
+},
+{
+"row": 39,
+"form": "names",
+"way": "wrong",
+"statement": "Czeslaw Cywinski killed Smolensk.",
+"A": "no",
+"B": "no",
+"model": -2.797
+},
+{
+"row": 39,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people killed Czeslaw Cywinski.",
+"A": "no",
+"B": "no",
+"model": 0.527,
+"prolog": "match"
+},
+{
+"row": 39,
+"form": "open side",
+"way": "wrong",
+"statement": "Czeslaw Cywinski killed at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -0.335,
+"prolog": "mismatch"
+},
+{
+"row": 40,
+"form": "names",
+"way": "right",
+"statement": "Why Intel bought Project Offset.",
+"A": "yes",
+"B": "yes",
+"model": 4.14
+},
+{
+"row": 40,
+"form": "names",
+"way": "wrong",
+"statement": "Project Offset bought Why Intel.",
+"A": "no",
+"B": "no",
+"model": -6.652
+},
+{
+"row": 40,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the companies bought Project Offset.",
+"A": "yes",
+"B": "yes",
+"model": 3.6,
+"prolog": "match"
+},
+{
+"row": 40,
+"form": "open side",
+"way": "wrong",
+"statement": "Project Offset bought at least one of the companies.",
+"A": "no",
+"B": "no",
+"model": -0.627,
+"prolog": "mismatch"
+},
+{
+"row": 41,
+"form": "names",
+"way": "right",
+"statement": "JD McDonagh attacked Zayn.",
+"A": "yes",
+"B": "yes",
+"model": 4.955
+},
+{
+"row": 41,
+"form": "names",
+"way": "wrong",
+"statement": "Zayn attacked JD McDonagh.",
+"A": "no",
+"B": "no",
+"model": -5.884
+},
+{
+"row": 41,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the parties attacked Zayn.",
+"A": "yes",
+"B": "yes",
+"model": 3.225,
+"prolog": "match"
+},
+{
+"row": 41,
+"form": "open side",
+"way": "wrong",
+"statement": "Zayn attacked at least one of the parties.",
+"A": "no",
+"B": "no",
+"model": 1.938,
+"prolog": "mismatch"
+},
+{
+"row": 42,
+"form": "names",
+"way": "right",
+"statement": "NAVI beat FaZe.",
+"A": "yes",
+"B": "yes",
+"model": 4.903
+},
+{
+"row": 42,
+"form": "names",
+"way": "wrong",
+"statement": "FaZe beat NAVI.",
+"A": "no",
+"B": "no",
+"model": -7.779
+},
+{
+"row": 42,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the sides beat FaZe.",
+"A": "yes",
+"B": "yes",
+"model": 3.382,
+"prolog": "match"
+},
+{
+"row": 42,
+"form": "open side",
+"way": "wrong",
+"statement": "FaZe beat at least one of the sides.",
+"A": "no",
+"B": "no",
+"model": -0.655,
+"prolog": "mismatch"
+},
+{
+"row": 43,
+"form": "names",
+"way": "right",
+"statement": "Helen Frick sued Hamilton.",
+"A": "yes",
+"B": "yes",
+"model": 4.784
+},
+{
+"row": 43,
+"form": "names",
+"way": "wrong",
+"statement": "Hamilton sued Helen Frick.",
+"A": "no",
+"B": "no",
+"model": -3.256
+},
+{
+"row": 43,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the parties sued Hamilton.",
+"A": "yes",
+"B": "yes",
+"model": 4.203,
+"prolog": "match"
+},
+{
+"row": 43,
+"form": "open side",
+"way": "wrong",
+"statement": "Hamilton sued at least one of the parties.",
+"A": "no",
+"B": "no",
+"model": 3.743,
+"prolog": "mismatch"
+},
+{
+"row": 44,
+"form": "names",
+"way": "right",
+"statement": "The United States annexed the Republic of Texas.",
+"A": "yes",
+"B": "yes",
+"model": 4.635
+},
+{
+"row": 44,
+"form": "names",
+"way": "wrong",
+"statement": "The Republic of Texas annexed the United States.",
+"A": "no",
+"B": "no",
+"model": -6.581
+},
+{
+"row": 44,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the countries annexed the Republic of Texas.",
+"A": "yes",
+"B": "yes",
+"model": 0.926,
+"prolog": "match"
+},
+{
+"row": 44,
+"form": "open side",
+"way": "wrong",
+"statement": "The Republic of Texas annexed at least one of the countries.",
+"A": "no",
+"B": "no",
+"model": -1.503,
+"prolog": "mismatch"
+},
+{
+"row": 45,
+"form": "names",
+"way": "right",
+"statement": "Oracle sued Google.",
+"A": "yes",
+"B": "yes",
+"model": 4.731
+},
+{
+"row": 45,
+"form": "names",
+"way": "wrong",
+"statement": "Google sued Oracle.",
+"A": "no",
+"B": "no",
+"model": -7.397
+},
+{
+"row": 45,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the parties sued Google.",
+"A": "yes",
+"B": "yes",
+"model": 3.726,
+"prolog": "match"
+},
+{
+"row": 45,
+"form": "open side",
+"way": "wrong",
+"statement": "Google sued at least one of the parties.",
+"A": "no",
+"B": "no",
+"model": -2.95,
+"prolog": "mismatch"
+},
+{
+"row": 46,
+"form": "names",
+"way": "right",
+"statement": "The United States annexed California.",
+"A": "yes",
+"B": "yes",
+"model": 4.854
+},
+{
+"row": 46,
+"form": "names",
+"way": "wrong",
+"statement": "California annexed the United States.",
+"A": "no",
+"B": "no",
+"model": -2.786
+},
+{
+"row": 46,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the countries annexed California.",
+"A": "yes",
+"B": "yes",
+"model": 2.453,
+"prolog": "match"
+},
+{
+"row": 46,
+"form": "open side",
+"way": "wrong",
+"statement": "California annexed at least one of the countries.",
+"A": "no",
+"B": "no",
+"model": 1.646,
+"prolog": "mismatch"
+},
+{
+"row": 47,
+"form": "names",
+"way": "right",
+"statement": "Israel killed Ahmed Jabari.",
+"A": "yes",
+"B": "yes",
+"model": 4.884
+},
+{
+"row": 47,
+"form": "names",
+"way": "wrong",
+"statement": "Ahmed Jabari killed Israel.",
+"A": "no",
+"B": "no",
+"model": -8.17
+},
+{
+"row": 47,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people killed Ahmed Jabari.",
+"A": "yes",
+"B": "yes",
+"model": 1.245,
+"prolog": "match"
+},
+{
+"row": 47,
+"form": "open side",
+"way": "wrong",
+"statement": "Ahmed Jabari killed at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -1.848,
+"prolog": "mismatch"
+},
+{
+"row": 48,
+"form": "names",
+"way": "right",
+"statement": "CTS acquired Advanced Traffic Solutions Inc.",
+"A": "yes",
+"B": "yes",
+"model": 4.837
+},
+{
+"row": 48,
+"form": "names",
+"way": "wrong",
+"statement": "Advanced Traffic Solutions Inc acquired CTS.",
+"A": "no",
+"B": "no",
+"model": -5.682
+},
+{
+"row": 48,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the companies acquired Advanced Traffic Solutions Inc.",
+"A": "yes",
+"B": "yes",
+"model": 3.625,
+"prolog": "partial"
+},
+{
+"row": 48,
+"form": "open side",
+"way": "wrong",
+"statement": "Advanced Traffic Solutions Inc acquired at least one of the companies.",
+"A": "no",
+"B": "no",
+"model": 0.453,
+"prolog": "mismatch"
+},
+{
+"row": 49,
+"form": "names",
+"way": "right",
+"statement": "Lamb defeated Rothfus.",
+"A": "yes",
+"B": "yes",
+"model": 4.737
+},
+{
+"row": 49,
+"form": "names",
+"way": "wrong",
+"statement": "Rothfus defeated Lamb.",
+"A": "no",
+"B": "no",
+"model": -7.474
+},
+{
+"row": 49,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the sides defeated Rothfus.",
+"A": "yes",
+"B": "yes",
+"model": 3.218,
+"prolog": "match"
+},
+{
+"row": 49,
+"form": "open side",
+"way": "wrong",
+"statement": "Rothfus defeated at least one of the sides.",
+"A": "no",
+"B": "no",
+"model": -0.04,
+"prolog": "mismatch"
+},
+{
+"row": 50,
+"form": "names",
+"way": "right",
+"statement": "Cruises Elysia bought Bolero.",
+"A": "yes",
+"B": "yes",
+"model": 4.779
+},
+{
+"row": 50,
+"form": "names",
+"way": "wrong",
+"statement": "Bolero bought Cruises Elysia.",
+"A": "no",
+"B": "no",
+"model": -6.057
+},
+{
+"row": 50,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the companies bought Bolero.",
+"A": "yes",
+"B": "yes",
+"model": 3.908,
+"prolog": "match"
+},
+{
+"row": 50,
+"form": "open side",
+"way": "wrong",
+"statement": "Bolero bought at least one of the companies.",
+"A": "no",
+"B": "no",
+"model": 2.407,
+"prolog": "mismatch"
+},
+{
+"row": 51,
+"form": "names",
+"way": "right",
+"statement": "Gee taught Communications.",
+"A": "yes",
+"B": "yes",
+"model": 4.487
+},
+{
+"row": 51,
+"form": "names",
+"way": "wrong",
+"statement": "Communications taught Gee.",
+"A": "no",
+"B": "no",
+"model": 0.277
+},
+{
+"row": 51,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people taught Communications.",
+"A": "yes",
+"B": "yes",
+"model": 3.787,
+"prolog": "match"
+},
+{
+"row": 51,
+"form": "open side",
+"way": "wrong",
+"statement": "Communications taught at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 3.002,
+"prolog": "mismatch"
+},
+{
+"row": 52,
+"form": "names",
+"way": "right",
+"statement": "Jane Mitakides beat Sanders.",
+"A": "yes",
+"B": "yes",
+"model": 4.809
+},
+{
+"row": 52,
+"form": "names",
+"way": "wrong",
+"statement": "Sanders beat Jane Mitakides.",
+"A": "no",
+"B": "no",
+"model": -7.411
+},
+{
+"row": 52,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the sides beat Sanders.",
+"A": "yes",
+"B": "yes",
+"model": 3.211,
+"prolog": "match"
+},
+{
+"row": 52,
+"form": "open side",
+"way": "wrong",
+"statement": "Sanders beat at least one of the sides.",
+"A": "no",
+"B": "no",
+"model": 1.1,
+"prolog": "mismatch"
+},
+{
+"row": 53,
+"form": "names",
+"way": "right",
+"statement": "Sun Bigan succeeded Wang.",
+"A": "yes",
+"B": "yes",
+"model": 4.73
+},
+{
+"row": 53,
+"form": "names",
+"way": "wrong",
+"statement": "Wang succeeded Sun Bigan.",
+"A": "no",
+"B": "no",
+"model": -6.207
+},
+{
+"row": 53,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people succeeded Wang.",
+"A": "yes",
+"B": "yes",
+"model": 3.485,
+"prolog": "match"
+},
+{
+"row": 53,
+"form": "open side",
+"way": "wrong",
+"statement": "Wang succeeded at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 2.708,
+"prolog": "mismatch"
+},
+{
+"row": 54,
+"form": "names",
+"way": "right",
+"statement": "Sperry New Holland acquired Claeys.",
+"A": "yes",
+"B": "yes",
+"model": 4.87
+},
+{
+"row": 54,
+"form": "names",
+"way": "wrong",
+"statement": "Claeys acquired Sperry New Holland.",
+"A": "no",
+"B": "no",
+"model": -4.48
+},
+{
+"row": 54,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the companies acquired Claeys.",
+"A": "yes",
+"B": "yes",
+"model": 2.549,
+"prolog": "match"
+},
+{
+"row": 54,
+"form": "open side",
+"way": "wrong",
+"statement": "Claeys acquired at least one of the companies.",
+"A": "no",
+"B": "no",
+"model": 0.034,
+"prolog": "unknown"
+},
+{
+"row": 55,
+"form": "names",
+"way": "right",
+"statement": "The Forum of German Catholics criticized the KDFB.",
+"A": "yes",
+"B": "yes",
+"model": 4.913
+},
+{
+"row": 55,
+"form": "names",
+"way": "wrong",
+"statement": "The KDFB criticized the Forum of German Catholics.",
+"A": "no",
+"B": "no",
+"model": -4.488
+},
+{
+"row": 55,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people criticized the KDFB.",
+"A": "yes",
+"B": "yes",
+"model": 3.437,
+"prolog": "match"
+},
+{
+"row": 55,
+"form": "open side",
+"way": "wrong",
+"statement": "The KDFB criticized at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 1.217,
+"prolog": "mismatch"
+},
+{
+"row": 56,
+"form": "names",
+"way": "right",
+"statement": "Nagata defeated Yoshitatsu and Henare.",
+"A": "yes",
+"B": "yes",
+"model": 4.695
+},
+{
+"row": 56,
+"form": "names",
+"way": "wrong",
+"statement": "Yoshitatsu and Henare defeated Nagata.",
+"A": "no",
+"B": "no",
+"model": -6.707
+},
+{
+"row": 56,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the sides defeated Yoshitatsu and Henare.",
+"A": "yes",
+"B": "yes",
+"model": 3.768,
+"prolog": "match"
+},
+{
+"row": 56,
+"form": "open side",
+"way": "wrong",
+"statement": "Yoshitatsu and Henare defeated at least one of the sides.",
+"A": "no",
+"B": "no",
+"model": 0.132,
+"prolog": "unknown"
+},
+{
+"row": 57,
+"form": "names",
+"way": "right",
+"statement": "The Iowa Agricultural College hired Budd.",
+"A": "yes",
+"B": "yes",
+"model": 4.647
+},
+{
+"row": 57,
+"form": "names",
+"way": "wrong",
+"statement": "Budd hired the Iowa Agricultural College.",
+"A": "no",
+"B": "no",
+"model": 1.515
+},
+{
+"row": 57,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people hired Budd.",
+"A": "yes",
+"B": "yes",
+"model": 0.591,
+"prolog": "match"
+},
+{
+"row": 57,
+"form": "open side",
+"way": "wrong",
+"statement": "Budd hired at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 1.803,
+"prolog": "mismatch"
+},
+{
+"row": 58,
+"form": "names",
+"way": "right",
+"statement": "UK-based Lionhart Investments Limited acquired Walker and Greig.",
+"A": "yes",
+"B": "yes",
+"model": 4.944
+},
+{
+"row": 58,
+"form": "names",
+"way": "wrong",
+"statement": "Walker and Greig acquired UK-based Lionhart Investments Limited.",
+"A": "no",
+"B": "no",
+"model": -7.804
+},
+{
+"row": 58,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the companies acquired Walker and Greig.",
+"A": "yes",
+"B": "yes",
+"model": 3.737,
+"prolog": "match"
+},
+{
+"row": 58,
+"form": "open side",
+"way": "wrong",
+"statement": "Walker and Greig acquired at least one of the companies.",
+"A": "no",
+"B": "no",
+"model": 1.267,
+"prolog": "mismatch"
+},
+{
+"row": 59,
+"form": "names",
+"way": "right",
+"statement": "Ellis succeeded Tim LaHaye.",
+"A": "yes",
+"B": "yes",
+"model": 4.472
+},
+{
+"row": 59,
+"form": "names",
+"way": "wrong",
+"statement": "Tim LaHaye succeeded Ellis.",
+"A": "no",
+"B": "no",
+"model": -7.628
+},
+{
+"row": 59,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people succeeded Tim LaHaye.",
+"A": "yes",
+"B": "yes",
+"model": 3.876,
+"prolog": "match"
+},
+{
+"row": 59,
+"form": "open side",
+"way": "wrong",
+"statement": "Tim LaHaye succeeded at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -0.716,
+"prolog": "mismatch"
+},
+{
+"row": 60,
+"form": "names",
+"way": "right",
+"statement": "Islamic Jihad criticized Hamas.",
+"A": "yes",
+"B": "yes",
+"model": 4.935
+},
+{
+"row": 60,
+"form": "names",
+"way": "wrong",
+"statement": "Hamas criticized Islamic Jihad.",
+"A": "no",
+"B": "no",
+"model": -4.85
+},
+{
+"row": 60,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people criticized Hamas.",
+"A": "yes",
+"B": "yes",
+"model": 2.855,
+"prolog": "match"
+},
+{
+"row": 60,
+"form": "open side",
+"way": "wrong",
+"statement": "Hamas criticized at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 1.005,
+"prolog": "mismatch"
+},
+{
+"row": 61,
+"form": "names",
+"way": "right",
+"statement": "Trump hired David Bossie.",
+"A": "yes",
+"B": "yes",
+"model": 4.559
+},
+{
+"row": 61,
+"form": "names",
+"way": "wrong",
+"statement": "David Bossie hired Trump.",
+"A": "no",
+"B": "no",
+"model": 0.314
+},
+{
+"row": 61,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people hired David Bossie.",
+"A": "yes",
+"B": "yes",
+"model": 0.785,
+"prolog": "match"
+},
+{
+"row": 61,
+"form": "open side",
+"way": "wrong",
+"statement": "David Bossie hired at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 1.865,
+"prolog": "mismatch"
+},
+{
+"row": 62,
+"form": "names",
+"way": "right",
+"statement": "Harrell attacked Fetterman.",
+"A": "yes",
+"B": "yes",
+"model": 4.946
+},
+{
+"row": 62,
+"form": "names",
+"way": "wrong",
+"statement": "Fetterman attacked Harrell.",
+"A": "no",
+"B": "no",
+"model": -5.25
+},
+{
+"row": 62,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the parties attacked Fetterman.",
+"A": "yes",
+"B": "yes",
+"model": 3.596,
+"prolog": "match"
+},
+{
+"row": 62,
+"form": "open side",
+"way": "wrong",
+"statement": "Fetterman attacked at least one of the parties.",
+"A": "no",
+"B": "no",
+"model": -0.665,
+"prolog": "mismatch"
+},
+{
+"row": 63,
+"form": "names",
+"way": "right",
+"statement": "The Russians conquered Tabriz.",
+"A": "yes",
+"B": "yes",
+"model": 5.026
+},
+{
+"row": 63,
+"form": "names",
+"way": "wrong",
+"statement": "Tabriz conquered the Russians.",
+"A": "no",
+"B": "no",
+"model": -7.911
+},
+{
+"row": 63,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the countries conquered Tabriz.",
+"A": "yes",
+"B": "yes",
+"model": 3.535,
+"prolog": "match"
+},
+{
+"row": 63,
+"form": "open side",
+"way": "wrong",
+"statement": "Tabriz conquered at least one of the countries.",
+"A": "no",
+"B": "no",
+"model": -0.198,
+"prolog": "mismatch"
+},
+{
+"row": 64,
+"form": "names",
+"way": "right",
+"statement": "Auconie criticized France's Citizens Convention.",
+"A": "yes",
+"B": "yes",
+"model": 4.981
+},
+{
+"row": 64,
+"form": "names",
+"way": "wrong",
+"statement": "France's Citizens Convention criticized Auconie.",
+"A": "no",
+"B": "no",
+"model": -4.957
+},
+{
+"row": 64,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people criticized France's Citizens Convention.",
+"A": "yes",
+"B": "yes",
+"model": 4.123,
+"prolog": "match"
+},
+{
+"row": 64,
+"form": "open side",
+"way": "wrong",
+"statement": "France's Citizens Convention criticized at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -0.09,
+"prolog": "mismatch"
+},
+{
+"row": 65,
+"form": "names",
+"way": "right",
+"statement": "Israel invaded the Gaza Strip.",
+"A": "yes",
+"B": "yes",
+"model": 4.848
+},
+{
+"row": 65,
+"form": "names",
+"way": "wrong",
+"statement": "The Gaza Strip invaded Israel.",
+"A": "no",
+"B": "no",
+"model": -5.758
+},
+{
+"row": 65,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the countries invaded the Gaza Strip.",
+"A": "yes",
+"B": "yes",
+"model": 3.549,
+"prolog": "match"
+},
+{
+"row": 65,
+"form": "open side",
+"way": "wrong",
+"statement": "The Gaza Strip invaded at least one of the countries.",
+"A": "no",
+"B": "no",
+"model": -2.412,
+"prolog": "unknown"
+},
+{
+"row": 66,
+"form": "names",
+"way": "right",
+"statement": "Mike Lee hired Stan Stupich.",
+"A": "yes",
+"B": "yes",
+"model": 4.552
+},
+{
+"row": 66,
+"form": "names",
+"way": "wrong",
+"statement": "Stan Stupich hired Mike Lee.",
+"A": "no",
+"B": "no",
+"model": -4.902
+},
+{
+"row": 66,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people hired Stan Stupich.",
+"A": "yes",
+"B": "yes",
+"model": 2.381,
+"prolog": "match"
+},
+{
+"row": 66,
+"form": "open side",
+"way": "wrong",
+"statement": "Stan Stupich hired at least one of the people.",
+"A": "no",
+"B": "no",
+"model": 0.603,
+"prolog": "mismatch"
+},
+{
+"row": 67,
+"form": "names",
+"way": "right",
+"statement": "Mijatović succeeded Miklós Haraszti.",
+"A": "yes",
+"B": "yes",
+"model": 4.899
+},
+{
+"row": 67,
+"form": "names",
+"way": "wrong",
+"statement": "Miklós Haraszti succeeded Mijatović.",
+"A": "no",
+"B": "no",
+"model": -8.407
+},
+{
+"row": 67,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people succeeded Miklós Haraszti.",
+"A": "yes",
+"B": "yes",
+"model": 3.999,
+"prolog": "match"
+},
+{
+"row": 67,
+"form": "open side",
+"way": "wrong",
+"statement": "Miklós Haraszti succeeded at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -2.674,
+"prolog": "mismatch"
+},
+{
+"row": 68,
+"form": "names",
+"way": "right",
+"statement": "Maniots attacked the Ottomans.",
+"A": "yes",
+"B": "yes",
+"model": 4.489
+},
+{
+"row": 68,
+"form": "names",
+"way": "wrong",
+"statement": "The Ottomans attacked Maniots.",
+"A": "no",
+"B": "no",
+"model": -4.239
+},
+{
+"row": 68,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the parties attacked the Ottomans.",
+"A": "yes",
+"B": "yes",
+"model": 3.927,
+"prolog": "match"
+},
+{
+"row": 68,
+"form": "open side",
+"way": "wrong",
+"statement": "The Ottomans attacked at least one of the parties.",
+"A": "no",
+"B": "no",
+"model": -0.813,
+"prolog": "mismatch"
+},
+{
+"row": 69,
+"form": "names",
+"way": "right",
+"statement": "Rogers defeated Holbert.",
+"A": "yes",
+"B": "yes",
+"model": 4.728
+},
+{
+"row": 69,
+"form": "names",
+"way": "wrong",
+"statement": "Holbert defeated Rogers.",
+"A": "no",
+"B": "no",
+"model": -7.393
+},
+{
+"row": 69,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the sides defeated Holbert.",
+"A": "yes",
+"B": "yes",
+"model": 3.036,
+"prolog": "match"
+},
+{
+"row": 69,
+"form": "open side",
+"way": "wrong",
+"statement": "Holbert defeated at least one of the sides.",
+"A": "no",
+"B": "no",
+"model": 0.065,
+"prolog": "mismatch"
+},
+{
+"row": 70,
+"form": "names",
+"way": "right",
+"statement": "Chiang succeeded Peter Ho.",
+"A": "yes",
+"B": "yes",
+"model": 4.695
+},
+{
+"row": 70,
+"form": "names",
+"way": "wrong",
+"statement": "Peter Ho succeeded Chiang.",
+"A": "no",
+"B": "no",
+"model": -7.485
+},
+{
+"row": 70,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people succeeded Peter Ho.",
+"A": "yes",
+"B": "yes",
+"model": 3.835,
+"prolog": "match"
+},
+{
+"row": 70,
+"form": "open side",
+"way": "wrong",
+"statement": "Peter Ho succeeded at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -0.169,
+"prolog": "mismatch"
+},
+{
+"row": 71,
+"form": "names",
+"way": "right",
+"statement": "Catalano replaced Saarinen.",
+"A": "yes",
+"B": "yes",
+"model": 4.746
+},
+{
+"row": 71,
+"form": "names",
+"way": "wrong",
+"statement": "Saarinen replaced Catalano.",
+"A": "no",
+"B": "no",
+"model": -8.152
+},
+{
+"row": 71,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people replaced Saarinen.",
+"A": "yes",
+"B": "yes",
+"model": 3.662,
+"prolog": "match"
+},
+{
+"row": 71,
+"form": "open side",
+"way": "wrong",
+"statement": "Saarinen replaced at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -0.739,
+"prolog": "mismatch"
+},
+{
+"row": 72,
+"form": "names",
+"way": "right",
+"statement": "Bell defeated Bush.",
+"A": "yes",
+"B": "yes",
+"model": 4.926
+},
+{
+"row": 72,
+"form": "names",
+"way": "wrong",
+"statement": "Bush defeated Bell.",
+"A": "no",
+"B": "no",
+"model": -8.071
+},
+{
+"row": 72,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the sides defeated Bush.",
+"A": "yes",
+"B": "yes",
+"model": 3.182,
+"prolog": "match"
+},
+{
+"row": 72,
+"form": "open side",
+"way": "wrong",
+"statement": "Bush defeated at least one of the sides.",
+"A": "no",
+"B": "no",
+"model": -0.259,
+"prolog": "mismatch"
+},
+{
+"row": 73,
+"form": "names",
+"way": "right",
+"statement": "George Zimmerman killed Trayvon Martin.",
+"A": "yes",
+"B": "yes",
+"model": 4.259
+},
+{
+"row": 73,
+"form": "names",
+"way": "wrong",
+"statement": "Trayvon Martin killed George Zimmerman.",
+"A": "no",
+"B": "no",
+"model": -8.04
+},
+{
+"row": 73,
+"form": "open side",
+"way": "right",
+"statement": "At least one of the people killed Trayvon Martin.",
+"A": "yes",
+"B": "yes",
+"model": 2.453,
+"prolog": "match"
+},
+{
+"row": 73,
+"form": "open side",
+"way": "wrong",
+"statement": "Trayvon Martin killed at least one of the people.",
+"A": "no",
+"B": "no",
+"model": -1.475,
+"prolog": "mismatch"
+}
+]
+}

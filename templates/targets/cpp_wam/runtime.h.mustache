@@ -378,6 +378,7 @@ struct ModeFrame {
     enum class Kind { None, Read, Write };
     Kind kind = Kind::None;
     CellPtr target;                // Write: the compound cell being filled
+    std::vector<CellPtr> aliases;  // Write: other cells of the same variable
     std::vector<CellPtr> args;     // Read: the compound's arg cells
     std::size_t idx = 0;           // Read: next arg index
     std::size_t expected_arity = 0; // Write: stop when args.size() reaches this
@@ -463,9 +464,8 @@ struct AggregateFrame {
     // Inlined-path witness registers: stored as names because Y-regs
     // for free witnesses get allocated by put_variable INSIDE the
     // aggregate body, AFTER BeginAggregate fires. EndAggregate resolves
-    // them once into witness_cells on the first iteration, then reuses
-    // the cached cells for later iterations (the env frame keeps the
-    // same Y-reg shared_ptr across body retries).
+    // them into witness_cells at each solution: a put_variable after a
+    // choice point in the body makes a new cell each time.
     std::vector<std::string> witness_regs;
 };
 

@@ -128,51 +128,11 @@ func aggregateResultValue(aggType string, values []Value, count int) (Value, boo
         }
         return &List{Elements: uniqueAggregateValues(values)}, true
     case "sum":
-        total := 0.0
-        for _, value := range values {
-            number, ok := aggregateNumericValue(value)
-            if !ok {
-                return nil, false
-            }
-            total += number
-        }
-        return &Float{Val: total}, true
+        return aggregateSum(values)
     case "max":
-        if len(values) == 0 {
-            return nil, false
-        }
-        best, ok := aggregateNumericValue(values[0])
-        if !ok {
-            return nil, false
-        }
-        for _, value := range values[1:] {
-            number, ok := aggregateNumericValue(value)
-            if !ok {
-                return nil, false
-            }
-            if number > best {
-                best = number
-            }
-        }
-        return &Float{Val: best}, true
+        return aggregateBest(values, 1)
     case "min":
-        if len(values) == 0 {
-            return nil, false
-        }
-        best, ok := aggregateNumericValue(values[0])
-        if !ok {
-            return nil, false
-        }
-        for _, value := range values[1:] {
-            number, ok := aggregateNumericValue(value)
-            if !ok {
-                return nil, false
-            }
-            if number < best {
-                best = number
-            }
-        }
-        return &Float{Val: best}, true
+        return aggregateBest(values, -1)
     default:
         return nil, false
     }
@@ -193,6 +153,78 @@ func uniqueAggregateValues(values []Value) []Value {
         }
     }
     return out
+}
+
+// aggregateSum adds up values from the first on: exactly while they are
+// integers that fit, then as a float, so any float gives a float.
+func aggregateSum(values []Value) (Value, bool) {
+    exact, isExact := int64(0), true
+    total := 0.0
+    for _, value := range values {
+        number, ok := aggregateNumericValue(value)
+        if !ok {
+            return nil, false
+        }
+        if isExact {
+            if integer, ok := value.(*Integer); ok {
+                sum := exact + integer.Val
+                if (sum > exact) == (integer.Val > 0) {
+                    exact = sum
+                    continue
+                }
+            }
+            isExact, total = false, float64(exact)
+        }
+        total += number
+    }
+    if isExact {
+        return &Integer{Val: exact}, true
+    }
+    return &Float{Val: total}, true
+}
+
+// aggregateBest picks the greatest (sign 1) or least (sign -1) of values, as
+// it is: an integer stays one. Of an equal integer and float it is the float.
+func aggregateBest(values []Value, sign int) (Value, bool) {
+    var best Value
+    for _, value := range values {
+        if _, ok := aggregateNumericValue(value); !ok {
+            return nil, false
+        }
+        if best == nil {
+            best = value
+            continue
+        }
+        order := sign * compareAggregateNumbers(value, best)
+        _, isFloat := value.(*Float)
+        if order > 0 || order == 0 && isFloat {
+            best = value
+        }
+    }
+    return best, best != nil
+}
+
+func compareAggregateNumbers(a Value, b Value) int {
+    if x, ok := a.(*Integer); ok {
+        if y, ok := b.(*Integer); ok {
+            switch {
+            case x.Val < y.Val:
+                return -1
+            case x.Val > y.Val:
+                return 1
+            }
+            return 0
+        }
+    }
+    x, _ := aggregateNumericValue(a)
+    y, _ := aggregateNumericValue(b)
+    switch {
+    case x < y:
+        return -1
+    case x > y:
+        return 1
+    }
+    return 0
 }
 
 func aggregateNumericValue(value Value) (float64, bool) {

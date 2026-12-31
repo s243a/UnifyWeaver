@@ -1,4 +1,4 @@
-powerlaw:6000, S = 175, M = 4, seed 0, v0.1-11404-ge2b100053baf5398a46c262d61f74f1dbad34e60; 3 processes a kernel, 20 trials each; NVIDIA GeForce GTX 1660 SUPER, torch 2.13.0+cu130, driver 591.74
+powerlaw:6000, S = 175, M = 4, seed 0, v0.1-11404-ge2b100053baf5398a46c262d61f74f1dbad34e60; 3 processes a kernel, 20 trials each; NVIDIA GeForce GTX 1660 SUPER, torch 2.13.0+cu130, driver 591.74. Each time is the median over the processes' medians (lowest to highest of those medians, not of the trials).
 
 **Device ms of the launch sequence, buffers made beforehand**
 
@@ -65,6 +65,50 @@ powerlaw:6000, S = 175, M = 4, seed 0, v0.1-11404-ge2b100053baf5398a46c262d61f74
 | spread:1500 | 13.934 (13.827 to 14.051) | 15.388 (15.066 to 15.414) | 4.763 (4.753 to 4.829) | 11.887 (11.805 to 11.927) | 10.447 (10.441 to 10.667) |
 | compact:3000 | 3.674 (3.615 to 3.747) | 2.614 (2.607 to 2.646) | 4.596 (4.564 to 4.658) | 5.718 (5.675 to 5.851) | 10.423 (10.351 to 10.482) |
 | spread:3000 | 13.591 (13.542 to 13.833) | 14.721 (14.392 to 14.814) | 4.761 (4.717 to 4.803) | 13.362 (13.288 to 13.405) | 10.471 (10.467 to 10.520) |
+
+**Device ms, the kernel at its own JIT level over the same PTX at level 1**
+
+| condition | count |
+|---|---:|
+| one:8192 | 1.09 |
+| one:16384 | 0.90 |
+| one:24576 | 0.99 |
+| one:32768 | 1.11 |
+| one:49152 | 1.71 |
+| one:65536 | 1.92 |
+| one:131072 | 1.10 |
+| one:262144 | 1.01 |
+| split:8192 | 1.04 |
+| split:16384 | 1.06 |
+| split:32768 | 1.24 |
+| split:65536 | 1.60 |
+| sorted | 0.79 |
+| compact:1500 | 1.02 |
+| spread:1500 | 0.92 |
+| compact:3000 | 1.37 |
+| spread:3000 | 0.94 |
+
+**Share of all timed sequences on the device, prepared kernel and op pooled, that took more than twice the fastest one of either level** (a split sequence is all its launches)
+
+| condition | count | count@1 |
+|---|---:|---:|
+| one:8192 | 7% | 8% |
+| one:16384 | 1% | 1% |
+| one:24576 | 0% | 0% |
+| one:32768 | 4% | 1% |
+| one:49152 | 45% | 2% |
+| one:65536 | 91% | 21% |
+| one:131072 | 100% | 81% |
+| one:262144 | 0% | 0% |
+| split:8192 | 1% | 0% |
+| split:16384 | 0% | 0% |
+| split:32768 | 0% | 0% |
+| split:65536 | 97% | 3% |
+| sorted | 0% | 3% |
+| compact:1500 | 0% | 0% |
+| spread:1500 | 0% | 0% |
+| compact:3000 | 2% | 7% |
+| spread:3000 | 0% | 0% |
 
 | condition | rows | launches | distinct keys | live answers mean / p99 / max | share empty | share over M |
 |---|---:|---:|---:|---|---:|---:|

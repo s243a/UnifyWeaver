@@ -10,26 +10,35 @@
 %   swipl scripts/grammar_chart.pl encode  < in.json > rows.json
 %   swipl scripts/grammar_chart.pl compare < in.json > verdicts.json
 %   swipl scripts/grammar_chart.pl show    < in.json > text.json
+%   swipl scripts/grammar_chart.pl facts   < in.json > facts.json
+%   swipl scripts/grammar_chart.pl facts_tables < in.json > tables.json
 %
 % in.json: {"options": "[max_parses(2)]",        a Prolog list, as text
 %           "inputs": ["\"The cat ran.\"", ...],  Prolog terms, as text
 %           "rows": [[[outputs for K = 0], [K = 1], ...], ...],
 %           "rules": "sentence(...) --> ... ."}   optional: a whole grammar in
 %                                       place of bounded_grammar_rules.pl
+%           "read_with": "full"}        optional: the grammar that the rows come
+%                                       from, "full" or the sha256 of a kernel's
+%                                       own; another one here is refused
 %
 % encode writes [length, word, word, ...] per input, or null for input that
 % the host refuses. compare decodes rows to whole parse_sentence/3 results and
 % holds each against SWI's own: {"same": N, "wrong": [text, ...], ...}, with
-% the CPU time that the decoding and SWI's parses took. show writes the decoded results as text. rules (no input needed) writes the rules
-% in force, one text each, for a caller that wants to change one.
+% the CPU time that the decoding and SWI's parses took. show writes the decoded results as text. facts
+% writes, for each input and each K, the facts of that parse as lists of plain
+% values, and facts_tables the tables of grammar_facts.pl. rules (no input needed) writes the rules
+% in force, one text each, for a caller that wants to change one, and what each
+% clause of sentence//1 and unsupported//1 is called.
 
 :- use_module(library(http/json)).
 :- use_module(library(main)).
 :- use_module(library(lists)).
 :- use_module(library(apply)).
 :- use_module('../src/unifyweaver/grammar/grammar_chart').
+:- use_module('../src/unifyweaver/grammar/grammar_facts').
 :- use_module('../src/unifyweaver/grammar/bounded_grammar').
-:- use_module('../src/unifyweaver/grammar/bounded_grammar_rules', []).
+:- use_module('../src/unifyweaver/grammar/bounded_grammar_rules', [rules_in_force/2, grammar_identity/2]).
 
 :- initialization(main, main).
 
@@ -40,7 +49,13 @@ main([Command]) :-
     ->  load_rules(Text), Options = [rules(given_rules) | Options0]
     ;   Options = Options0
     ),
-    run(Command, In, Options, Out),
+    (   get_dict(read_with, In, Want),
+        grammar_identity(Options, Identity),
+        ( Identity == full -> Have = full ; Have = Identity.sha256 ),
+        \+ atom_string(Have, Want)
+    ->  Out = _{refused:"domain_error(grammar_of_the_kernel, options)"}
+    ;   run(Command, In, Options, Out)
+    ),
     json_write_dict(user_output, Out, [width(0)]),
     nl.
 
@@ -73,9 +88,19 @@ run(show, In, Options, _{results:Texts}) :- !,
     inputs(In, Inputs),
     grammar_chart_decode(Inputs, Options, In.rows, Results),
     maplist([R, T]>>format(string(T), "~q", [R]), Results, Texts).
-run(rules, _, _, _{rules:Texts}) :- !,
-    findall(T, ( bounded_grammar_rules:grammar_rule(R),
-                 with_output_to(string(T), portray_clause(R)) ), Texts).
+run(facts, In, Options, _{facts:Lists}) :- !,
+    inputs(In, Inputs),
+    grammar_facts_of(Inputs, Options, In.rows, Facts),
+    maplist(maplist(maplist(fact_values)), Facts, Lists).
+run(facts_tables, _, Options, Tables) :- !,
+    catch(grammar_facts_tables(Options, Tables), error(E, _),
+          ( format(string(T), "~q", [E]), Tables = _{refused:T} )).
+run(rules, _, Options, _{rules:Texts, patterns:Patterns, refusals:Refusals}) :- !,
+    rules_in_force(Options, Module),
+    findall(T, ( Module:grammar_rule(R),
+                 with_output_to(string(T), portray_clause(R)) ), Texts),
+    findall(N, ( Module:grammar_rule((sentence(Tree) --> _)), functor(Tree, N, _) ), Patterns),
+    findall(N, Module:grammar_rule((unsupported(N) --> _)), Refusals).
 run(Command, _, _, _) :-
     domain_error(grammar_chart_command, Command).
 
@@ -103,6 +128,13 @@ read_rules(S) :-
     ).
 
 :- dynamic given_rules:unsupported/3.
+
+% role(h1, e1, agent, x1) as [role, e1, agent, x1], and the numbers inside
+% span(0, 2) one by one. The parse's name is left out.
+fact_values(Fact, [Name | Values]) :-
+    Fact =.. [Name, _ | Args],
+    findall(V, ( member(A, Args), ( compound(A) -> arg(_, A, V0) ; V0 = A ),
+                 ( atom(V0) -> atom_string(V0, V) ; V = V0 ) ), Values).
 
 inputs(In, Inputs) :- maplist([Text, Input]>>term_string(Input, Text), In.inputs, Inputs).
 

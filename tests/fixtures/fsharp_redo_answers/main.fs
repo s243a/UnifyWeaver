@@ -13,7 +13,7 @@ let answers (key: string) : string list =
         | other     -> (sprintf "%A" other).Replace(" ", "")
     let rec collect n result =
         match result with
-        | Some _ when n = 20 -> [ "more" ]
+        | Some _ when n = 100 -> [ "more" ]
         | Some (s: WamState) ->
             display (derefVar s.WsBindings (Unbound 0)) :: collect (n + 1) (backtrack s |> Option.bind (run ctx))
         | None -> []

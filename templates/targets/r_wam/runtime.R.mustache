@@ -3917,6 +3917,7 @@ WamRuntime$aggregate_result <- function(kind, collected, table) {
     return(IntTerm(as.integer(total)))
   }
   if (identical(k, "min") || identical(k, "max")) {
+    # Of an equal integer and float it is the float, as in SWI-Prolog.
     if (length(collected) == 0L) return(NULL)
     best <- NULL
     best_n <- NULL
@@ -3925,7 +3926,8 @@ WamRuntime$aggregate_result <- function(kind, collected, table) {
       if (is.null(n)) return(NULL)
       if (is.null(best_n) ||
           (identical(k, "min") && n < best_n) ||
-          (identical(k, "max") && n > best_n)) {
+          (identical(k, "max") && n > best_n) ||
+          (n == best_n && identical(item$tag, "float"))) {
         best <- item
         best_n <- n
       }
@@ -3943,7 +3945,8 @@ WamRuntime$aggregate_result <- function(kind, collected, table) {
         uniq <- c(uniq, list(item))
       }
     }
-    items <- uniq
+    # compare_terms only derefs through state: the answers are copies.
+    items <- WamRuntime$wam_sort_terms(list(bindings = list()), uniq, table)
   }
   if ((identical(k, "bagof") || identical(k, "setof")) && length(items) == 0L) {
     return(NULL)
@@ -4298,7 +4301,8 @@ WamRuntime$finalize_bulk_scalar_reduce <- function(
       } else {
         if (is.null(stream_best_n) ||
             (identical(kind, "min") && nval < stream_best_n) ||
-            (identical(kind, "max") && nval > stream_best_n)) {
+            (identical(kind, "max") && nval > stream_best_n) ||
+            (n_is_float && nval == stream_best_n)) {
           stream_best_n <- nval; stream_best_float <- n_is_float
         }
         stream_n <- stream_n + 1L
@@ -6552,6 +6556,7 @@ WamRuntime$call_builtin <- function(program, state, pred, arity) {
         rest <- elems[-1]
         if (length(rest) == 0L) {
           # arity 0: bind T to head (atom or number).
+          if (is.null(head$tag) || !(head$tag %in% c("atom", "int", "float"))) return(FALSE)
           return(WamRuntime$unify(state, raw_t, head))
         }
         if (is.null(head$tag) || head$tag != "atom") return(FALSE)
@@ -6590,6 +6595,7 @@ WamRuntime$call_builtin <- function(program, state, pred, arity) {
       n <- arity_v$val
       if (n == 0L) {
         # arity 0: T must be the atom/number itself.
+        if (is.null(name_v$tag) || !(name_v$tag %in% c("atom", "int", "float"))) return(FALSE)
         return(WamRuntime$unify(state, raw_t, name_v))
       }
       if (n < 0L) return(FALSE)

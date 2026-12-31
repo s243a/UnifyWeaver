@@ -90,10 +90,14 @@ user:shell_nestedite(X,Y) :- ( X > 0 -> ( X > 10 -> Y = big ; Y = small ) ; Y = 
 % Re-baselined AGAIN (PR #4437, arg/3 instruction): plain 100559->101129 and
 % LMDB 100800->101370, both +570 because Instruction::Arg does not depend on
 % the LMDB option.
-old_header_digest(plain, 101129,
-    '2048a221c8e0b7256222710aa0642882ecca9a51e4502276b06410c40d8c6e5d').
-old_header_digest(lmdb, 101370,
-    'd74210caf5051adb650e2e2e5e805482963ad7a536732421cf4a411e30eefccc').
+% Re-baselined AGAIN (D164, a comment on the witness registers): 101129->101068
+% and 101370->101309.
+% Re-baselined AGAIN (D165, ModeFrame::aliases): 101068->101146 and
+% 101309->101387.
+old_header_digest(plain, 101146,
+    'eb20d6dc6200687b84c895b80f1a8f17be88c52c66b341690164d995860fecea').
+old_header_digest(lmdb, 101387,
+    '5e381c56d931bf6a88d1953175c9937b32b79f6a22986317bcfeab95f6ef4c51').
 
 assert_old_header_bytes(Mode, Header) :-
     old_header_digest(Mode, Length, Digest),
@@ -133,7 +137,7 @@ test(main_shim_exact_bytes) :-
 test(runtime_source_exact_bytes, [forall(member(Options,
      [[], [cpp_fact_sources([source(edge/2, lmdb('/tmp/phase3b_lmdb'))])]]))]) :-
     wam_cpp_target:compile_wam_runtime_to_cpp(Options, Runtime),
-    string_length(Runtime, 331074),
+    string_length(Runtime, 332039),
     crypto_data_hash(Runtime, Digest, [algorithm(sha256), encoding(utf8)]),
     % Re-baselined after the D43 CallForeign seek dispatch (dispatch_foreign_call
     % / foreign_try_next + the ForeignNextClause case) was re-applied to the
@@ -163,7 +167,14 @@ test(runtime_source_exact_bytes, [forall(member(Options,
     % Re-baselined AGAIN (PR #4437, arg/3 instruction): runtime
     % 329792->331074. The Arg opcode handler does not depend on the LMDB
     % option, so both runtime variants still share this digest.
-    assertion(Digest == '091519e40c2df85c531c775653e3c341ee0efa4b13d2b0e41387117961bb3355').
+    %
+    % Re-baselined AGAIN (D164, aggregate_all/3 max/1 and min/1 of no answers
+    % fail, and give the number as it is): runtime 331074->331426;
+    % EndAggregate looks up the witness cells at each solution: 331426->331341.
+    % D165, =../2 keeps the cells of the list, and a term built in an aliased
+    % variable reaches the aliases with its arguments: 331341->332039.
+    % Still option-invariant.
+    assertion(Digest == '5cae7b207234c48080405e8b80e669d42e58054048a18c570811929b77f3b6dd').
 
 test(program_shell_does_not_rescan_fragments) :-
     cpp_render_template_at_root('templates/targets/cpp_wam', generated_program,

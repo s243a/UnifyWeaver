@@ -46,6 +46,9 @@ parent's size; `near3/8` gives only the code, and `closest/3` or `near/4` the si
 
 `near3/8` is an approximation. It looks under one parent, not under all.
 
+[DESCENDANTS.md](DESCENDANTS.md) tries another meaning of "closest", the parent
+with the fewest categories anywhere below it. It is opt-in and changes nothing here.
+
 ## The data
 
 Public category links that were already in the repo, `data/benchmark/wide_enwiki`
@@ -161,8 +164,10 @@ so it is paid again when they change.
 
 **Two things not explained.** `closest_agg/3` takes 12.8 ms on the Simple English
 links against 1.6 on the English ones, eight times as long for three times
-the ops. #4635 looks into two aggregates that are slow in large batches at the
-default compile setting; whether this is the same was not tested. And `near3/8`
+the ops. It is also the only one here that takes clearly longer than the
+estimate for the same rows in launches of 16,384, which is 7.0 ms. #4635 found
+that slowdown in two other aggregates, where `rows_per_launch` avoids it
+(#4661); whether it would here was not tested. And `near3/8`
 at 1,024 rows takes either under 1 ms or about 2.7 from one launch to the next,
 more than its steady 1.8 at 16,384.
 

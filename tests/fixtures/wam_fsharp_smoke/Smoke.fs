@@ -853,6 +853,8 @@ let scenario_remove_nearest_agg_frame () =
         CpCP = 0; CpTrailLen = 0; CpHeapLen = 0
         CpBindings = Map.empty; CpCutBar = 0
         CpB0Stack = []
+        CpCatchers = []
+        CpLevels   = []
         CpAggFrame = None; CpBuiltin = None }
     let aggCP : ChoicePoint = {
         plainCP with CpAggFrame = Some { AggType = "sum"; AggValReg = 2
@@ -881,6 +883,8 @@ let scenario_par_step_inside_sequential_aggregate () =
         CpCP = 0; CpTrailLen = 0; CpHeapLen = 0
         CpBindings = Map.empty; CpCutBar = 0
         CpB0Stack = []
+        CpCatchers = []
+        CpLevels   = []
         CpAggFrame = Some { AggType = "unknown"; AggValReg = 2
                             AggResReg = 1; AggReturnPC = 0; AggOuterAccum = []
                             AggMergeStrategy = MergeSequential }
@@ -1106,6 +1110,262 @@ let scenario_fork_below_min_branches_dispatch () =
     | None ->
         assertTrue "BeginAggregate should not fail" false
 
+// -- The choice point of a clause chain ------------------------------------
+//
+// retry_me_else / trust_me and retry / trust work on the choice point that
+// their chain pushed.  With any other on top, or none, they stop the program.
+// A switch that jumps to such a clause gives the call one of its own and
+// leaves the caller's as it is.
+
+let mkCP (nextPC: int) (aggFrame: AggFrame option) (builtin: BuiltinState option) : ChoicePoint =
+    { CpNextPC   = nextPC
+      CpRegs     = Array.create MaxRegs (Unbound -1)
+      CpStack    = []
+      CpCP       = 0
+      CpTrailLen = 0
+      CpHeapLen  = 0
+      CpBindings = Map.empty
+      CpCutBar   = 0
+      CpB0Stack  = []
+      CpCatchers = []
+      CpLevels   = []
+      CpAggFrame = aggFrame
+      CpBuiltin  = builtin }
+
+let withCPs (cps: ChoicePoint list) =
+    { mkEmptyState () with WsPC = 1; WsCPs = cps; WsCPsLen = List.length cps }
+
+let scenario_chain_choice_point () =
+    let ctx = mkContext [| Fail; Fail; Fail; Fail |] (Map.ofList [ ("next", 3) ])
+    let aggregate =
+        { AggType = "findall"; AggValReg = 1; AggResReg = 2; AggReturnPC = 3
+          AggOuterAccum = []; AggMergeStrategy = MergeFindall }
+    let chainOps =
+        [ TrustMe; RetryMeElse "next"; RetryMeElsePc 3
+          ParTrustMe; ParRetryMeElse "next"; ParRetryMeElsePc 3
+          Trust "next"; TrustPc 3; Retry "next"; RetryPc 3 ]
+    let caller = mkCP 9 None None
+    let foreign =
+        [ "no choice point", []
+          "an aggregate", [ mkCP 0 (Some aggregate) None; caller ]
+          "a builtin", [ mkCP 0 None (Some (FactRetry (1, [ "b" ], 3))); caller ] ]
+    for name, cps in foreign do
+        let refused op =
+            try step ctx (withCPs cps) op |> ignore; false
+            with Failure message -> message.Contains "choice point of its chain"
+        assertTrue (sprintf "Clause chain: refuses %s" name) (List.forall refused chainOps)
+    let own = mkCP 2 None None
+    let nextPCs op =
+        step ctx (withCPs [ own; caller ]) op
+        |> Option.map (fun s -> s.WsPC, s.WsCPsLen, s.WsCPs |> List.map (fun cp -> cp.CpNextPC))
+    assertTrue "Clause chain: trust takes its own choice point off"
+               (nextPCs TrustMe = Some (2, 1, [ 9 ]) && nextPCs (TrustPc 3) = Some (3, 1, [ 9 ])
+                && nextPCs (Trust "next") = Some (3, 1, [ 9 ]))
+    assertTrue "Clause chain: retry_me_else moves its own choice point on"
+               (nextPCs (RetryMeElsePc 3) = Some (2, 2, [ 3; 9 ])
+                && nextPCs (RetryMeElse "next") = Some (2, 2, [ 3; 9 ]))
+    assertTrue "Clause chain: retry moves its own choice point on"
+               (nextPCs (RetryPc 3) = Some (3, 2, [ 2; 9 ])
+                && nextPCs (Retry "next") = Some (3, 2, [ 2; 9 ]))
+
+let scenario_catch_invariants () =
+    let ctx = mkContext [| Fail; Proceed |] Map.empty
+    let caller = withCPs [ mkCP 9 None None ]
+    let called = callGoal (Str ("=", [ Integer 1; Integer 1 ])) (Some (Unbound 7, Atom "true")) caller
+    let entered = (runGoal ctx called).Value
+    assertTrue "Catch: a builtin goal ends at goalEnd, in its frame"
+               (entered.WsPC = goalEnd && entered.WsCatchers.Length = 1 && entered.WsCatchers.Head.CfSteps.IsEmpty)
+    let ended = run { ctx with WcCode = [| Fail; Execute "none/0" |] } { entered with WsCPs = []; WsCPsLen = 0 }
+    assertTrue "Catch: run ends the goal and goes on after the catch" (ended = None)
+    assertTrue "Catch: the end of a goal takes its frame off"
+               (let ended = (runGoal ctx entered).Value in ended.WsPC = 1 && List.isEmpty ended.WsCatchers)
+    let refused (part: string) action =
+        try action () |> ignore; false
+        with Failure message -> message.Contains part
+    // -1 stands for a label that is not found, goalEnd - 1 is for builtins.
+    for pc in [ -1; goalEnd - 1; -100 ] do
+        assertTrue (sprintf "Catch: PC %d is not the end of a goal" pc)
+                   (refused "no instruction at PC" (fun () -> run ctx { entered with WsPC = pc }))
+    let ball = Atom "ball"
+    assertTrue "Catch: a throw goes back to the call"
+               (let s = (runGoal ctx (recover ball entered)).Value in s.WsPC = 1 && s.WsCPsLen = 1 && List.isEmpty s.WsCatchers)
+    let lost = "lost the choice points of its caller"
+    assertTrue "Catch: refuses a stack without the caller's choice points"
+               (refused lost (fun () -> recover ball { entered with WsCPs = []; WsCPsLen = 0 }))
+    assertTrue "Catch: refuses a stack with others in their place"
+               (refused lost (fun () -> recover ball { entered with WsCPs = [ mkCP 9 None None ] }))
+
+let scenario_called_terms () =
+    let ctx = mkContext [| Fail; Fail |] Map.empty
+    let caller = mkCP 9 None None
+    let start = withCPs [ caller ]
+    let conj a b = Str (",", [ a; b ])
+    let equal a b = Str ("=", [ a; b ])
+    // The state after the goal, or None when it has no answer.
+    let rec solve (s: WamState) =
+        if s.WsPC <> goalEnd then Some s
+        else runGoal ctx s |> Option.bind solve
+    let call goal = solve (callGoal goal None start)
+    let failing = equal (Integer 1) (Integer 2)
+    let holds goal = match call goal with Some s -> s.WsPC = start.WsPC | None -> false
+    assertTrue "Called term: goes on where its caller does, with the caller's choice point"
+               (match call (conj (equal (Unbound 5) (Integer 3)) (Atom "true")) with
+                | Some s -> s.WsPC = start.WsPC && s.WsCatchers.IsEmpty && s.WsStack = start.WsStack
+                            && derefVar s.WsBindings (Unbound 5) = Integer 3
+                            && s.WsCPsLen = 1 && System.Object.ReferenceEquals(s.WsCPs, start.WsCPs)
+                | None -> false)
+    // A step that fails comes back to what the ones before it left.
+    let either a b = Str (";", [ a; b ])
+    let ifElse c t e = either (Str ("->", [ c; t ])) e
+    let is n = equal (Unbound 5) (Integer n)
+    let answer goal = call goal |> Option.map (fun s -> derefVar s.WsBindings (Unbound 5), s.WsCPsLen)
+    assertTrue "Called term: the second arm after a first that fails at once" (answer (either failing (is 2)) = Some (Integer 2, 1))
+    assertTrue "Called term: a first arm keeps the second" (answer (either (is 1) (is 2)) = Some (Integer 1, 2))
+    assertTrue "Called term: a commit takes the else part and what the condition left"
+               (answer (ifElse (either (is 1) (is 2)) (Atom "true") (is 3)) = Some (Integer 1, 1))
+    assertTrue "Called term: the else part" (answer (ifElse failing (is 1) (is 3)) = Some (Integer 3, 1))
+    assertTrue "Called term: a cut takes the choice points of the goal, not the caller's"
+               (answer (conj (either (is 1) (is 2)) (Atom "!")) = Some (Integer 1, 1))
+    assertTrue "Called term: negation"
+               (holds (Str ("\\+", [ failing ])) && not (holds (Str ("\\+", [ conj (is 1) (Atom "true") ]))))
+    // The builtin, which looks through a list itself when all is atomic.
+    let notMember needle items =
+        let s = { start with WsBindings = Map.ofList [ (5, Integer 1) ] }
+        s.WsRegs.[1] <- Str ("member", [ needle; VList items ])
+        step ctx s (BuiltinCall ("\\+/1", 1)) |> Option.bind solve
+        // Without an answer it goes back to the caller's choice point.
+        |> Option.exists (fun after -> after.WsPC = start.WsPC + 1)
+    let f v = Str ("f", [ v ])
+    assertTrue "Called term: \\+ member(X, L)"
+               (notMember (Integer 4) [ Integer 1; Atom "a" ] && not (notMember (Atom "a") [ Integer 1; Atom "a" ])
+                && notMember (f (Integer 2)) [ f (Unbound 5) ] && not (notMember (f (Integer 1)) [ f (Unbound 5) ])
+                && not (notMember (Unbound 6) [ Integer 1 ]))
+    // rel/2 is a predicate of alpha, only/1 one of user.
+    let modules =
+        mkContext [| Fail; Proceed |] (Map.ofList [ for name in [ "rel/2"; "alpha:rel/2"; "only/1"; "user:only/1" ] -> name, 1 ])
+    let inM m goal = Str (":", [ m; goal ])
+    let enters goal =
+        try (runGoal modules (callGoal goal None start)).Value.WsPC = 1
+        with Failure message when message.Contains "of another module" -> false
+    let rel, only = Str ("rel", [ Atom "k" ]), Atom "only"
+    let add goal = Str ("call", [ goal; Unbound 8 ])
+    let alpha, beta, user = Atom "alpha", Atom "beta", Atom "user"
+    assertTrue "Called term: a module name that is that of the predicate, or none"
+               ([ add (inM alpha rel); add rel; add (inM user only); add only; inM beta (add (inM alpha rel)); inM alpha (Str ("once", [ add rel ])) ]
+                |> List.forall enters)
+    assertTrue "Called term: stops for a predicate of another module"
+               ([ add (inM beta rel); add (inM user rel); add (inM alpha only); inM alpha (add (inM beta rel)); inM beta (Str ("once", [ add rel ]))
+                  Str ("->", [ Atom "true"; inM beta (add rel) ]) ]
+                |> List.forall (enters >> not))
+    assertTrue "Called term: a builtin is in every module" (holds (inM (Atom "m") (conj (inM (Atom "n") (is 1)) (is 1))))
+    let thrown goal = try call goal |> ignore; None with WamException (Str ("error", [ e; _ ])) -> Some e
+    let mixed = conj failing (Integer 1)
+    assertTrue "Called term: a module name has to be one"
+               (thrown (inM (Unbound 9) (is 1)) = Some (Atom "instantiation_error") && thrown (add (inM (Unbound 9) only)) = Some (Atom "instantiation_error")
+                && thrown (conj failing (inM (Integer 1) (is 1))) = Some (Str ("type_error", [ Atom "module"; Integer 1 ])))
+    assertTrue "Called term: not callable, before any of it runs"
+               (thrown mixed = Some (Str ("type_error", [ Atom "callable"; mixed ])) && thrown (Unbound 5) = Some (Atom "instantiation_error"))
+    assertTrue "Called term: an aggregate stops with an error"
+               (try call (Str ("findall", [ Unbound 5; Atom "true"; Unbound 6 ])) |> ignore; false
+                with Failure message -> message.Contains "cannot call findall/3")
+
+let scenario_if_then_else_levels () =
+    // PC 1 is the if-then-else, PC 3 the level of a cut in its condition.
+    let code = [| Fail; GetLevel 201; TryMeElsePc 9; GetLevel 202; Fail; CutLevel 202; CutLevel 201; Fail; Fail; Fail |]
+    let ctx = mkContext code Map.empty
+    let frame = { EfSavedCP = 0; EfYRegs = Map.ofList [ (201, Atom "one"); (202, Atom "two") ]; EfSavedCutBar = 0 }
+    let start = { withCPs [ mkCP 8 None None; mkCP 7 None None ] with WsStack = [ frame ] }
+    let at pc s = (step ctx { s with WsPC = pc } code.[pc]).Value
+    let tried = at 1 start
+    assertTrue "Levels: get_level takes its try_me_else along"
+               (tried.WsPC = 3 && tried.WsCPsLen = 3 && tried.WsCPs.Head.CpNextPC = 9)
+    let entered = at 3 tried
+    assertTrue "Levels: they leave the registers of the environment alone"
+               (entered.WsStack = [ frame ] && entered.WsRegs = start.WsRegs)
+    // What the condition leaves: choice points of calls, and one of a call with
+    // an if-then-else of its own that has not committed.
+    let below = pushClauseCP 6 (pushClauseCP 5 entered)
+    assertTrue "Levels: a cut in the condition keeps the if-then-else"
+               (let s = at 5 below in s.WsCPsLen = 3 && s.WsCPs.Head.CpNextPC = 9 && s.WsPC = 6)
+    assertTrue "Levels: the commit goes back to before the if-then-else"
+               (let s = at 6 below in s.WsCPsLen = 2 && System.Object.ReferenceEquals(s.WsCPs, start.WsCPs))
+    let inner = at 1 below
+    assertTrue "Levels: a cut takes the innermost level of its name"
+               ((at 6 inner).WsCPsLen = below.WsCPsLen && (at 6 (at 6 inner)).WsCPsLen = 2)
+    // Malformed code stops with an error, and leaves the state as it was.
+    let refuses (text: string) pc (s: WamState) =
+        let regs, cps = Array.copy s.WsRegs, s.WsCPs
+        (try at pc s |> ignore; false with Failure message -> message.Contains text)
+        && s.WsRegs = regs && System.Object.ReferenceEquals(s.WsCPs, cps)
+    assertTrue "Levels: refuses a cut without a level"
+               (refuses "no choice point of this clause has its level" 6 start)
+    // A callee's clause starts here, and its caller has a level of the same name.
+    let callee = { below with WsCutBar = below.WsCPsLen }
+    assertTrue "Levels: refuses the level of a caller"
+               (refuses "no choice point of this clause has its level" 6 callee)
+    assertTrue "Levels: a callee's own level comes before its caller's"
+               (let s = at 6 (at 1 callee) in s.WsCPsLen = below.WsCPsLen
+                                              && System.Object.ReferenceEquals(s.WsCPs, below.WsCPs))
+    let withLevel keep = { tried with WsCPs = { tried.WsCPs.Head with CpLevels = [ (201, keep) ] } :: tried.WsCPs.Tail }
+    assertTrue "Levels: refuses a level that is not at its choice point"
+               ([ 0; 1; 4 ] |> List.forall (fun keep -> refuses "on choice point 3" 6 (withLevel keep)))
+    assertTrue "Levels: a condition's level needs the opening of its if-then-else on top"
+               ([ start                                                  // no level
+                  pushClauseCP 5 tried                                   // a clause of a call
+                  { tried with WsCutBar = tried.WsCPsLen }               // the caller's
+                  { tried with WsCPs = { tried.WsCPs.Head with CpBuiltin = Some (MemberRetry (1, [], 5)) } :: tried.WsCPs.Tail } ]
+                |> List.forall (refuses "not in the condition" 3))
+    assertTrue "Levels: refuses a get_level at the end of the code"
+               (try step ctx { start with WsPC = code.Length - 1 } (GetLevel 201) |> ignore; false
+                with Failure message -> message.Contains "no instruction after it")
+
+let scenario_switch_into_chain () =
+    let labels = Map.ofList [ ("second", 4); ("third", 6); ("body", 7) ]
+    // PC 4 is the second clause of a chain and PC 6 the last.
+    // The switch looks at argument `ai`. The other argument has a key of the
+    // tables too, which must not count.
+    let run ai retryOp trustOp switchOp key =
+        let code = [| Fail; switchOp; TryMeElsePc 4; Proceed; retryOp; Proceed; trustOp; Proceed |]
+        let ctx = mkContext code labels
+        let caller = mkCP 9 None None
+        let s0 = withCPs [ caller ]
+        s0.WsRegs.[1] <- Atom "a"
+        s0.WsRegs.[2] <- Atom "a"
+        s0.WsRegs.[ai] <- key
+        step ctx s0 switchOp
+        |> Option.map (fun s ->
+            s.WsPC, s.WsCPsLen, s.WsCPs |> List.map (fun cp -> cp.CpNextPC),
+            System.Object.ReferenceEquals(List.last s.WsCPs, caller))
+    let constants = Map.ofList [ (Integer 3, "second"); (Atom "3", "third"); (Atom "a", "body"); (Atom "d", "default") ]
+    let structures = [| ("f/1", 4); ("g/1", 6) |]
+    for ai in [ 1; 2 ] do
+        for form, retryOp, trustOp in
+            [ "label", RetryMeElse "third", TrustMe
+              "PC", RetryMeElsePc 6, TrustMe
+              "parallel", ParRetryMeElsePc 6, ParTrustMe ] do
+            for name, switchOp in
+                [ "SwitchOnConstant", SwitchOnConstant (constants, ai)
+                  "SwitchOnConstantPc", SwitchOnConstantPc (constIndex labels constants, ai)
+                  "SwitchOnTermPc", SwitchOnTermPc (constIndex labels constants, structures, 4, ai) ] do
+                let enter = run ai retryOp trustOp switchOp
+                assertTrue (sprintf "%s on A%d into a chain (%s): own choice point for retry_me_else" name ai form)
+                           (enter (Integer 3) = Some (5, 2, [ 6; 9 ], true))
+                assertTrue (sprintf "%s on A%d into a chain (%s): none for trust_me" name ai form)
+                           (enter (Atom "3") = Some (7, 1, [ 9 ], true))
+                let chain = Some (2, 1, [ 9 ], true)
+                assertTrue (sprintf "%s on A%d (%s): to a clause body" name ai form)
+                           (enter (Atom "a") = Some (7, 1, [ 9 ], true))
+                assertTrue (sprintf "%s on A%d (%s): on to the chain for the first clause, a miss and a free key" name ai form)
+                           ([ Atom "d"; Atom "z"; Integer 7; Unbound 5 ] |> List.forall (fun key -> enter key = chain))
+        let enter = run ai (RetryMeElsePc 6) TrustMe (SwitchOnTermPc (constIndex labels constants, structures, 4, ai))
+        assertTrue (sprintf "SwitchOnTermPc on A%d into a chain: a structure and a list" ai)
+                   ([ Str ("f", [ Integer 1 ]); VList [ Integer 1 ] ]
+                    |> List.forall (fun key -> enter key = Some (5, 2, [ 6; 9 ], true)))
+        assertTrue (sprintf "SwitchOnTermPc on A%d into a chain: the last structure" ai)
+                   (enter (Str ("g", [ Integer 1 ])) = Some (7, 1, [ 9 ], true))
+        assertTrue (sprintf "SwitchOnTermPc on A%d: on to the chain for another arity and the empty list" ai)
+                   ([ Str ("f", []); VList [] ] |> List.forall (fun key -> enter key = Some (2, 1, [ 9 ], true)))
+
 [<EntryPoint>]
 let main _argv =
     scenario_put_constant ()
@@ -1137,6 +1397,11 @@ let main _argv =
     scenario_fork_bag_via_run ()
     scenario_fork_sequential_fallback_dispatch ()
     scenario_fork_below_min_branches_dispatch ()
+    scenario_chain_choice_point ()
+    scenario_catch_invariants ()
+    scenario_called_terms ()
+    scenario_if_then_else_levels ()
+    scenario_switch_into_chain ()
     let total = passes + fails
     printfn "RESULT %d/%d" passes total
     if fails > 0 then 1 else 0

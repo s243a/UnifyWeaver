@@ -1,0 +1,2 @@
+without searches 1040 and 1048: model over words: +0.060 (+0.037 to +0.084), better on 36, worse on 5, same on 57 -> gain (size 0.02)
+without searches 1040 and 1048: model + Prolog over model: +0.006 (-0.001 to +0.014), better on 6, worse on 2, same on 90 -> no useful gain (size 0.02)

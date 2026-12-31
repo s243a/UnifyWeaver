@@ -46,7 +46,7 @@ binding-level types in
 | Term inspection | `functor/3`, `arg/3` (both modes); specialized `Arg` opcode for literal-N case | Same | Present |
 | Univ | `=../2` compose and decompose; specialized `PutStructureDyn` opcode for runtime-parsed functor | Same | Present |
 | Copying | `copy_term/2` with fresh variables and preserved sharing | Same | Present |
-| Control | `true/0`, `fail/0`, `!/0` (full B0 cut barrier per Aït-Kaci), `\+/1`, `CutIte`, `runNegationParallel` racing isolated clause bodies | Same baseline; race-to-true also in Haskell/Go | Present |
+| Control | `true/0`, `fail/0`, `!/0` (full B0 cut barrier per Aït-Kaci), `\+/1`, `GetLevel` / `CutLevel` (if-then-else and `\+` commit), `runNegationParallel` racing isolated clause bodies | Same baseline; race-to-true also in Haskell/Go | Present |
 | Arithmetic | `is/2` (full evaluator: `+`, `-`, `*`, `/`, `//`, `mod`, `rem`, `**`, `abs`, `min`, `max`, `gcd`, `truncate`, `round`, `ceiling`, `floor`, `sqrt`, `sin`, `cos`, `tan`, `pi`, `e`, bitwise) | Same | Present **without ISO/lax three-form split** - see "ISO Error Readiness" below |
 | Atom / text conversion | `atom_codes/2`, `atom_chars/2`, `atom_length/2`, `atom_concat/3`, `atom_string/2`, `atom_number/2`, `number_codes/2`, `number_chars/2`, `char_code/2`, `upcase_atom/2`, `downcase_atom/2`, `sub_atom/5`, `string_codes/2`, `string_chars/2` | Same baseline | Present |
 | IO | `write/1`, `display/1`, `nl/0` | Same | Present |

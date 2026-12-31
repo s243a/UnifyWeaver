@@ -761,6 +761,70 @@ test(fold_program_shapes, [true(Ns == [N1, N2])]) :-
     N1 = 's/3 on (-)/2 into integers', N2 = 's/3 on t/1 into integers',
     findall(N, ( member((H :- _), New), functor(H, N, _) ), Ns0), msort(Ns0, Ns).
 
+% A recursion that hands on the list it is given (note §10.13) is classified for
+% that list's shape and slots, and counted at every level: 2 items, the lookup,
+% the call of the next level and the level itself, four times; and before them
+% the 2 facts and the call of p/2.
+test(list_carried, [true(W-K == 23-walk(unroll(3)))]) :-
+    list_helpers(p/2, [(:- ptx_bound(w/3, max_depth(3))), (:- ptx_table(up/2, [key([1])])),
+                       (p(X, N) :- findall(Y, likes(X, Y), L), w(X, L, N)),
+                       (w(X, L, N) :- ( memberchk(X, L) -> N = X ; up(X, P), w(P, L, N) ))], R),
+    R.verdict == lowerable, W = R.item_slots,
+    memberchk(callee(w/3, w(+, list(scalar), -), _, K, _), R.callees).
+
+test(list_carried_elsewhere, [true(Whys == [w/4-2, w/4-3, w/4-3, w/4-2])]) :-
+    findall(PI-Pos,
+            ( member(Call, [w(P, K, L, N), w(P, L, L, N), w(P, L, J, N), w(P, X, K, N)]),
+              copy_term(Call-[X, P, L, K, J, N], Call1-[X1, P1, L1, K1, J1, N1]),
+              list_helpers(p/2, [(:- ptx_bound(w/4, max_depth(3))), (:- ptx_table(up/2, [key([1])])),
+                                 (p(A, M) :- findall(Y, likes(A, Y), L2), w(A, L2, L2, M)),
+                                 (w(X1, L1, K1, N1) :- ( X1 > 1 -> length(L1, N1)
+                                                       ; findall(Z, likes(X1, Z), J1), up(X1, P1), Call1 ))], R),
+              R.verdict = refused(list_changes_in_recursion(PI, Pos), tier(host)) ),
+            Whys0),
+    Whys = Whys0.
+
+% A mode that changes on the way down is reported, not a failure without one.
+test(recursion_mode_changes, [true(V = refused(mode_changes_in_recursion(w/2, [+, -], [-, -]), tier(wam)))]) :-
+    ptx_body_shape(p/2, [(:- mode(p(+, -))), (:- ptx_bound(w/2, max_depth(3))), (p(X, N) :- w(X, N)),
+                         (w(X, N) :- X > 3, N = 1), (w(X, N) :- X =< 3, w(_, N))], R),
+    V = R.verdict.
+
+% A list written in the program (note §10.14) is a list with a slot an item, in
+% the goal that reads it, by L = [...] or as a helper's argument. Reading it is
+% counted there, writing it isn't: 3 items; the call of size/2 and 3 items for
+% each of its two readers; the 2 facts' items and 2 more for each. With the 2
+% facts and the call of p/2 that is 19.
+test(written_list, [true(W-MH-Ls == 19-size(list(scalar), -)-[written_list(local, slots(2)), findall(local, slots(2), [scan(likes/2, max(2))])])]) :-
+    list_helpers(p/2, [(p(X, N) :- L = [X, 7], findall(Y, likes(X, Y), K),
+                                   aggregate_all(count, member(X, [1, X, 3]), A), size([X, 1, X], B),
+                                   aggregate_all(count, ( member(Z, K), member(Z, L) ), C), N is A + B + C),
+                       (size(M, N) :- length(M, N), memberchk(1, M))], R),
+    R.verdict == lowerable, W = R.item_slots,
+    R.clauses = [clause(1, shapes(_), [L1, L2|_])], Ls = [L1, L2],
+    memberchk(callee(size/2, MH, _, _, _), R.callees).
+
+% A goal over an empty list goes over no item, but the proof before it is still
+% there: the slots of what follows are the same, and so is its work (3 for the
+% member, 3 * 3 for the memberchk, 3 for the length, with the call of p/2).
+test(written_list_none, [true(Rs == [16-3, 16-3, 16-3, 16-3, 16-3, 16-3])]) :-
+    findall(W-N, ( member(G, [X > 1, foldl(plus, [], X, _), aggregate_all(count, member(_, []), _), findall(Y, member(Y, []), _),
+                              \+ member(_, []), ( member(Y, []), Y > X -> X > 1 ; true )]),
+                   list_helpers(p/2, [(p(X, M) :- findall(A, ( member(A, [1, 2, 3]), G, memberchk(A, [X, 1, 2]) ), L), length(L, M))], R),
+                   W = R.item_slots, R.clauses = [clause(1, shapes(_), [findall(local, slots(N), _)|_])] ), Rs).
+
+% An empty list has the shape of the one beside it, whichever comes first.
+test(written_list_shapes, [true(Ss == [(-)/2, (-)/2, scalar, empty])]) :-
+    findall(S, ( member(A-B, [[]-[X-1], [X-1, 2-X]-[], []-[X], []-[]]),
+                 list_helpers(p/2, [(p(X, N) :- ( X > 1 -> L = A ; L = B ), size(L, N)), (size(L, N) :- length(L, N))], R),
+                 R.verdict == lowerable, memberchk(callee(size/2, size(list(S), -), _, _, _), R.callees) ), Ss).
+
+test(written_list_refused, [true(Whys == [list_tail_open, list_item(a), list_item([]), list_item_unbound('$VAR'(2)),
+                                          list_items_differ([scalar, (-)/2])])]) :-
+    findall(Why, ( member(L, [[1, 2|_], [1, a], [[]], [1, _], [1, 2-3]]),
+                   list_helpers(p/2, [(p(X, N) :- X > 0, length(L, N))], R),
+                   R.verdict = refused(Why, tier(host)) ), Whys).
+
 list_helpers(PI, Clauses, R) :-
     ptx_body_shape(PI, [(:- mode(p(+, -))), likes(1, 2), likes(1, 3)|Clauses], R).
 

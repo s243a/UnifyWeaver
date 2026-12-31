@@ -94,12 +94,12 @@ install_probes :-
     retractall(user:probe_setof_group),
     retractall(user:probe_bagof_first),
     retractall(user:probe_bagof_second),
-    retractall(user:age/2),
+    retractall(user:age(_, _)),
     retractall(user:probe_agg_count),
     retractall(user:probe_agg_sum),
     retractall(user:probe_agg_bag),
     retractall(user:probe_agg_set),
-    retractall(user:color/2),
+    retractall(user:color(_, _)),
     retractall(user:probe_color_det),
     retractall(user:probe_color_enum),
     retractall(user:probe_color_miss),
@@ -108,10 +108,10 @@ install_probes :-
     retractall(user:probe_atoms),
     retractall(user:probe_format),
     retractall(user:probe_assoc),
-    retractall(user:sum3/2),
-    retractall(user:unwrap/2),
-    retractall(user:gt_float/1),
-    retractall(user:qatom/1),
+    retractall(user:sum3(_, _)),
+    retractall(user:unwrap(_, _)),
+    retractall(user:gt_float(_)),
+    retractall(user:qatom(_)),
     retractall(user:probe_parse_atom),
     retractall(user:probe_term_meta),
     retractall(user:probe_op3),
@@ -122,10 +122,10 @@ install_probes :-
     retractall(user:probe_sub_string),
     retractall(user:probe_tail_builtin),
     retractall(user:probe_y_preserve),
-    retractall(user:tail_sub/2),
-    retractall(user:wide_list/1),
-    retractall(user:lit_hi/1),
-    retractall(user:eq_str/1),
+    retractall(user:tail_sub(_, _)),
+    retractall(user:wide_list(_)),
+    retractall(user:lit_hi(_)),
+    retractall(user:eq_str(_)),
     assertz((user:probe_findall :-
         findall(X, member(X, [1,2,3]), L), write(L), nl, L == [1,2,3])),
     assertz((user:probe_functor :-
@@ -457,8 +457,9 @@ profile_json_pred(Dict, Pred, Row) :-
     )).
 
 install_profile_preds :-
-    retractall(user:fib/2),
-    retractall(user:hello/1),
+    % retractall/1 needs a clause head. fib/2 and hello/1 match nothing.
+    retractall(user:fib(_, _)),
+    retractall(user:hello(_)),
     assertz(user:fib(0, 0)),
     assertz(user:fib(1, 1)),
     assertz((user:fib(N, F) :-
@@ -701,11 +702,14 @@ test(maplist_string_codes_runtime, [setup(install_maplist_probe)]) :-
 :- dynamic user:probe_lowered_hello/0.
 
 install_lowered_probes :-
-    retractall(user:hello/1),
+    % retractall/1 needs a clause head. A predicate indicator such as
+    % hello/1 matches nothing, so leftover facts from earlier tests
+    % stayed and later assertz/1 created duplicate clauses.
+    retractall(user:hello(_)),
     retractall(user:probe_lowered_hello),
-    retractall(user:color/2),
+    retractall(user:color(_, _)),
     retractall(user:probe_color_det),
-    retractall(user:age/2),
+    retractall(user:age(_, _)),
     assertz(user:hello(world)),
     assertz((user:probe_lowered_hello :-
         hello(world), deterministic)),

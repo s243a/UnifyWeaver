@@ -1,0 +1,3 @@
+3000 pairs; A and B agree on 97.2%, kappa 0.90; {'no': 2491, 'unsure': 97, 'yes': 412}
+0b20940529e8a3bdcff28425be9a9e8858bee81fe490e2749deda63742256b20  run/votes.json
+5d708979dd8c0e5a76349e4a4925bed6728b3ee67ab4b8134b4f0c4536fb7d5b  /home/claude/judging/audit.txt

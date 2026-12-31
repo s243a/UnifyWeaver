@@ -36,7 +36,7 @@
 %   - Sub-branch result corruption (each inner fan-out would need
 %     its own merge protocol; sequential avoids this entirely).
 %
-% Assertion: result is the set {'a', 'b', 'c'} — same as the non-
+% Assertion: result is the list ['a', 'b', 'c'] — same as the non-
 % nested Phase 4c findall. Correctness here is the primary signal;
 % the secondary signal is that `elixir smoke_driver.exs` returns
 % with exit 0 (no fork bomb / scheduler timeout).
@@ -209,14 +209,11 @@ scope_after_label(StdOut, Label, Window) :-
     ;   Window = Tail
     ).
 
-%% Set-equality assertion: 'a', 'b', 'c' must all appear. Order is
-%  non-deterministic because the outer fans out; the inner runs
-%  sequentially per branch but branch completion order varies.
+%% Each answer once and in clause order: the outer fans out, the inner runs
+%  sequentially per branch.
 assert_scenario_nested(StdOut) :-
     scope_after_label(StdOut, "SCENARIO_NESTED_FORK_SUPPRESSION", W),
-    sub_string(W, _, _, _, "\"a\""),
-    sub_string(W, _, _, _, "\"b\""),
-    sub_string(W, _, _, _, "\"c\"").
+    sub_string(W, _, _, _, "[\"a\", \"b\", \"c\"]").
 
 run_scenario(Test, Assertion, StdOut, StdErr, ExitCode) :-
     (   ExitCode == 0,
@@ -229,7 +226,7 @@ run_scenario(Test, Assertion, StdOut, StdErr, ExitCode) :-
     ).
 
 run_all_scenarios(StdOut, StdErr, ExitCode) :-
-    run_scenario('Phase 4d: nested-fork suppression — outer parallel, inner sequential → set {a, b, c}',
+    run_scenario('Phase 4d: nested-fork suppression — outer parallel, inner sequential → [a, b, c]',
                  assert_scenario_nested,
                  StdOut, StdErr, ExitCode).
 

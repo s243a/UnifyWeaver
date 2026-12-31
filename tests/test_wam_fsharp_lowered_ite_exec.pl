@@ -10,7 +10,7 @@
 %
 %   * sequential ITEs   — fseqite(10,pos,small) must fail;
 %   * nested ITEs       — fnestite/2 (inner block in the then-arm);
-%   * negation (\+)      — fneg/1 (commit is the !/0 builtin);
+%   * negation (\+)      — fneg/1, as ( G -> fail ; true );
 %   * simple ITEs        — fite/2.
 %
 % F# previously did NOT lower any predicate with an if-then-else in clause 1

@@ -1642,6 +1642,67 @@ conformance_query(count_term, 'cot_ok/1', [count_wrong], false).
 conformance_query(count_term, 'cot_ok/1', [none], true).
 conformance_query(count_term, 'cot_ok/1', [none_wrong], false).
 
+% agg_inner: aggregate_all/3 inside a branch, a negation or the goal of another
+% aggregate. It was a call to a predicate of that name, which only Rust has.
+:- dynamic user:agi_ok/1, user:bgi_ok/1.
+user:agi_ok(count) :- ( aggregate_all(count, user:faf_c(_, two), N), N =:= 1 -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(count_else) :- ( aggregate_all(count, user:faf_c(_, two), N), N =:= 2 -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(zero) :- ( aggregate_all(count, user:faf_c(_, three), N), N =:= 0 -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(zero_else) :- ( aggregate_all(count, user:faf_c(_, three), N), N > 0 -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(then_arm) :- ( user:faf_c(1, one) -> aggregate_all(count, user:faf_c(_, _), N) ; N = 0 ), N =:= 2.
+user:agi_ok(else_arm) :- ( user:faf_c(1, two) -> N = 0 ; aggregate_all(count, user:faf_c(_, _), N) ), user:faf_c(N, two).
+user:agi_ok(or_arm) :- ( user:faf_c(1, two) ; aggregate_all(count, user:faf_c(_, _), N), N =:= 2 ), user:faf_c(2, two).
+user:agi_ok(sum) :- ( aggregate_all(sum(X), user:faf_c(X, _), S), S =:= 3 -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(sum_expr) :- ( aggregate_all(sum(X * 2), user:faf_c(X, _), S), S =:= 6 -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(max) :- ( aggregate_all(max(X), user:faf_c(X, _), M), M =:= 2 -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(max_expr) :- ( aggregate_all(max(10 - X), user:faf_c(X, _), M), M =:= 9 -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(max_none) :- ( aggregate_all(max(X), user:faf_c(X, three), _) -> user:faf_c(1, two) ; user:faf_c(1, one) ).
+user:agi_ok(min) :- ( aggregate_all(min(X), user:faf_c(X, _), M), M =:= 1 -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(bag) :- ( aggregate_all(bag(X), user:faf_c(X, _), L), L = [A, B], A =:= 1, B =:= 2 -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(set) :- ( aggregate_all(set(X), ( user:faf_c(X, _) ; user:faf_c(X, one) ), L), L = [A, B], A =:= 1, B =:= 2 -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(term) :- ( aggregate_all(count, user:faf_c(_, _), 2) -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(term_wrong) :- ( aggregate_all(count, user:faf_c(_, _), 3) -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(once) :- once(( user:faf_c(_, T), aggregate_all(count, user:faf_c(_, T), N) )), N =:= 1.
+user:agi_ok(not) :- \+ ( aggregate_all(count, user:faf_c(_, three), N), N > 0 ).
+user:agi_ok(not_wrong) :- \+ ( aggregate_all(count, user:faf_c(_, two), N), N > 0 ).
+user:agi_ok(forall) :- forall(user:faf_c(_, T), ( aggregate_all(count, user:faf_c(_, T), N), N =:= 1 )).
+user:agi_ok(in_findall) :- findall(N, ( user:faf_c(_, T), aggregate_all(count, user:faf_c(_, T), N) ), L), L = [A, B], A =:= 1, B =:= 1.
+user:agi_ok(in_count) :- aggregate_all(count, ( user:faf_c(_, T), aggregate_all(count, user:faf_c(_, T), N), N =:= 1 ), C), C =:= 2.
+user:agi_ok(in_findall_none) :- findall(N, ( user:faf_c(_, three), aggregate_all(count, user:faf_c(_, _), N) ), L), L == [].
+user:agi_ok(findall_in) :- ( aggregate_all(count, ( user:faf_c(_, T), findall(Y, user:faf_c(Y, T), [_]) ), N), N =:= 2 -> user:faf_c(1, one) ; user:faf_c(1, two) ).
+user:agi_ok(redo) :- user:faf_c(K, _), ( aggregate_all(count, user:faf_c(_, _), N), N =:= K -> true ; user:faf_c(1, two) ), K =:= 2.
+user:agi_ok(redo_none) :- user:faf_c(K, _), ( aggregate_all(count, user:faf_c(_, _), N), N < K -> true ; user:faf_c(1, two) ).
+user:agi_ok(after) :- ( aggregate_all(count, user:faf_c(_, _), N), user:faf_c(N, T) -> user:faf_c(M, T) ; M = 0 ), M =:= 2.
+conformance_program(agg_inner, [user:faf_c/2, user:agi_ok/1]).
+conformance_query(agg_inner, 'agi_ok/1', [count], true).
+conformance_query(agg_inner, 'agi_ok/1', [count_else], false).
+conformance_query(agg_inner, 'agi_ok/1', [zero], true).
+conformance_query(agg_inner, 'agi_ok/1', [zero_else], false).
+conformance_query(agg_inner, 'agi_ok/1', [then_arm], true).
+conformance_query(agg_inner, 'agi_ok/1', [else_arm], true).
+conformance_query(agg_inner, 'agi_ok/1', [or_arm], true).
+conformance_query(agg_inner, 'agi_ok/1', [sum], true).
+conformance_query(agg_inner, 'agi_ok/1', [sum_expr], true).
+conformance_query(agg_inner, 'agi_ok/1', [max], true).
+conformance_query(agg_inner, 'agi_ok/1', [max_expr], true).
+conformance_query(agg_inner, 'agi_ok/1', [max_none], true).
+conformance_query(agg_inner, 'agi_ok/1', [min], true).
+conformance_query(agg_inner, 'agi_ok/1', [bag], true).
+conformance_query(agg_inner, 'agi_ok/1', [set], true).
+conformance_query(agg_inner, 'agi_ok/1', [term], true).
+conformance_query(agg_inner, 'agi_ok/1', [term_wrong], false).
+conformance_query(agg_inner, 'agi_ok/1', [once], true).
+conformance_query(agg_inner, 'agi_ok/1', [not], true).
+conformance_query(agg_inner, 'agi_ok/1', [not_wrong], false).
+conformance_query(agg_inner, 'agi_ok/1', [forall], true).
+conformance_query(agg_inner, 'agi_ok/1', [in_findall], true).
+conformance_query(agg_inner, 'agi_ok/1', [in_count], true).
+conformance_query(agg_inner, 'agi_ok/1', [in_findall_none], true).
+conformance_query(agg_inner, 'agi_ok/1', [findall_in], true).
+conformance_query(agg_inner, 'agi_ok/1', [redo], true).
+conformance_query(agg_inner, 'agi_ok/1', [redo_none], false).
+conformance_query(agg_inner, 'agi_ok/1', [after], true).
+
 % bagof_term: bagof/3 and setof/3 around a findall/3 whose result is written as
 % a term. The variable that the compiler puts there must not become a variable
 % to group by (bag_split, set_split).
@@ -1667,6 +1728,662 @@ conformance_query(bagof_term, 'bgt_ok/1', [set], true).
 conformance_query(bagof_term, 'bgt_ok/1', [set_split], false).
 conformance_query(bagof_term, 'bgt_ok/1', [hat], true).
 
+% agg_expr: aggregate_all/3 evaluates the expression of sum/1, max/1 and min/1.
+% (No max of an expression without answers: SWI-Prolog 9 gives the expression.)
+:- dynamic user:agx_ok/1.
+user:agx_ok(sum) :- aggregate_all(sum(X * 2), user:faf_c(X, _), S), S =:= 6.
+user:agx_ok(sum_none) :- aggregate_all(sum(X * 2), user:faf_c(X, three), S), S =:= 0.
+user:agx_ok(sum_term) :- aggregate_all(sum(X * 2), user:faf_c(X, _), 6).
+user:agx_ok(max) :- aggregate_all(max(10 - X), user:faf_c(X, _), M), M =:= 9.
+user:agx_ok(min) :- aggregate_all(min(10 - X), user:faf_c(X, _), M), M =:= 8.
+user:agx_ok(outside) :- user:faf_c(K, two), aggregate_all(sum(X + K), user:faf_c(X, _), S), S =:= 7.
+user:agx_ok(plain) :- aggregate_all(max(X), user:faf_c(X, _), M), M =:= 2.
+user:agx_ok(plain_none) :- aggregate_all(max(X), user:faf_c(X, three), _).
+conformance_program(agg_expr, [user:faf_c/2, user:agx_ok/1]).
+conformance_query(agg_expr, 'agx_ok/1', [sum], true).
+conformance_query(agg_expr, 'agx_ok/1', [sum_none], true).
+conformance_query(agg_expr, 'agx_ok/1', [sum_term], true).
+conformance_query(agg_expr, 'agx_ok/1', [max], true).
+conformance_query(agg_expr, 'agx_ok/1', [min], true).
+conformance_query(agg_expr, 'agx_ok/1', [outside], true).
+conformance_query(agg_expr, 'agx_ok/1', [plain], true).
+conformance_query(agg_expr, 'agx_ok/1', [plain_none], false).
+
+% bagof_inner: the same for bagof/3 and setof/3.
+user:bgi_ok(bag) :- ( bagof(X, user:bgt_p(X), L), L = [A, B], A == a, B == b -> user:bgt_p(a) ; user:bgt_p(c) ).
+user:bgi_ok(bag_none) :- ( bagof(X, user:bgt_q(X, c), _) -> user:bgt_p(c) ; user:bgt_p(a) ).
+user:bgi_ok(bag_else) :- ( user:bgt_p(c) -> L = [] ; bagof(X, user:bgt_p(X), L) ), L = [A, _], A == a.
+user:bgi_ok(set) :- ( setof(X, ( user:bgt_p(X) ; user:bgt_p(X) ), L), L = [_, B], B == b -> user:bgt_p(a) ; user:bgt_p(c) ).
+user:bgi_ok(hat) :- ( bagof(X, K^( user:bgt_q(X, K), true ), L), L = [_, B], B == b -> user:bgt_p(a) ; user:bgt_p(c) ).
+user:bgi_ok(in_findall) :- findall(L, ( user:bgt_p(K), bagof(X, user:bgt_q(X, K), L) ), Ls), Ls = [[A], [B]], A == a, B == b.
+user:bgi_ok(in_findall_none) :- findall(L, ( user:bgt_p(_), bagof(X, user:bgt_q(X, c), L) ), Ls), Ls == [].
+user:bgi_ok(count_in) :- bagof(N, X^K^( user:bgt_p(X), aggregate_all(count, user:bgt_q(X, K), N) ), L), L = [A, B], A =:= 1, B =:= 1.
+user:bgi_ok(not) :- \+ setof(X, user:bgt_q(X, c), _).
+conformance_program(bagof_inner, [user:bgt_p/1, user:bgt_q/2, user:bgi_ok/1]).
+conformance_query(bagof_inner, 'bgi_ok/1', [bag], true).
+conformance_query(bagof_inner, 'bgi_ok/1', [bag_none], true).
+conformance_query(bagof_inner, 'bgi_ok/1', [bag_else], true).
+conformance_query(bagof_inner, 'bgi_ok/1', [set], true).
+conformance_query(bagof_inner, 'bgi_ok/1', [hat], true).
+conformance_query(bagof_inner, 'bgi_ok/1', [in_findall], true).
+conformance_query(bagof_inner, 'bgi_ok/1', [in_findall_none], true).
+conformance_query(bagof_inner, 'bgi_ok/1', [count_in], true).
+conformance_query(bagof_inner, 'bgi_ok/1', [not], true).
+
+% agg_num: which number sum/1, max/1 and min/1 give: an integer or a float, as
+% is/2 has it, and the one that was picked. set/1 sorts. agg_big: beyond 2^53,
+% where a float is not exact.
+:- dynamic user:agn_x/2, user:agn_ok/1, user:agb_x/2, user:agb_ok/1.
+user:agn_x(half, 1).
+user:agn_x(half, 2.5).
+user:agn_x(whole, 1).
+user:agn_x(whole, 2.0).
+user:agn_x(high, 1.5).
+user:agn_x(high, 3).
+user:agn_x(high, 2.5).
+user:agn_x(low, 2.5).
+user:agn_x(low, 1).
+user:agn_x(low, 1.5).
+user:agn_x(atoms, c).
+user:agn_x(atoms, b).
+user:agn_x(atoms, a).
+user:agn_x(atoms, c).
+user:agn_x(atoms, b).
+user:agn_x(ints, 3).
+user:agn_x(ints, 1).
+user:agn_x(ints, 2).
+user:agn_x(ints, 3).
+user:agn_x(tie_int, 2).
+user:agn_x(tie_int, 2.0).
+user:agn_x(tie_float, 2.0).
+user:agn_x(tie_float, 2).
+user:agn_ok(sum_half) :- aggregate_all(sum(X), user:agn_x(half, X), S), S == 3.5.
+user:agn_ok(sum_whole) :- aggregate_all(sum(X), user:agn_x(whole, X), S), S == 3.0.
+user:agn_ok(sum_ints) :- aggregate_all(sum(X), user:agn_x(ints, X), S), S == 9.
+user:agn_ok(max_int) :- aggregate_all(max(X), user:agn_x(high, X), M), M == 3.
+user:agn_ok(max_float) :- aggregate_all(max(X), user:agn_x(low, X), M), M == 2.5.
+user:agn_ok(min_int) :- aggregate_all(min(X), user:agn_x(low, X), M), M == 1.
+user:agn_ok(min_float) :- aggregate_all(min(X), user:agn_x(high, X), M), M == 1.5.
+user:agn_ok(tie_max_int) :- aggregate_all(max(X), user:agn_x(tie_int, X), M), M == 2.0.
+user:agn_ok(tie_max_float) :- aggregate_all(max(X), user:agn_x(tie_float, X), M), M == 2.0.
+user:agn_ok(tie_min_int) :- aggregate_all(min(X), user:agn_x(tie_int, X), M), M == 2.0.
+user:agn_ok(tie_min_float) :- aggregate_all(min(X), user:agn_x(tie_float, X), M), M == 2.0.
+user:agn_ok(max_none) :- aggregate_all(max(X), user:agn_x(none, X), _).
+user:agn_ok(min_none) :- aggregate_all(min(X), user:agn_x(none, X), _).
+user:agn_ok(set_atoms) :- aggregate_all(set(X), user:agn_x(atoms, X), L), L = [A, B, C], A == a, B == b, C == c.
+user:agn_ok(set_ints) :- aggregate_all(set(X), user:agn_x(ints, X), L), L = [A, B, C], A == 1, B == 2, C == 3.
+conformance_program(agg_num, [user:agn_x/2, user:agn_ok/1]).
+conformance_query(agg_num, 'agn_ok/1', [sum_half], true).
+conformance_query(agg_num, 'agn_ok/1', [sum_whole], true).
+conformance_query(agg_num, 'agn_ok/1', [sum_ints], true).
+conformance_query(agg_num, 'agn_ok/1', [max_int], true).
+conformance_query(agg_num, 'agn_ok/1', [max_float], true).
+conformance_query(agg_num, 'agn_ok/1', [min_int], true).
+conformance_query(agg_num, 'agn_ok/1', [min_float], true).
+conformance_query(agg_num, 'agn_ok/1', [tie_max_int], true).
+conformance_query(agg_num, 'agn_ok/1', [tie_max_float], true).
+conformance_query(agg_num, 'agn_ok/1', [tie_min_int], true).
+conformance_query(agg_num, 'agn_ok/1', [tie_min_float], true).
+conformance_query(agg_num, 'agn_ok/1', [max_none], false).
+conformance_query(agg_num, 'agn_ok/1', [min_none], false).
+conformance_query(agg_num, 'agn_ok/1', [set_atoms], true).
+conformance_query(agg_num, 'agn_ok/1', [set_ints], true).
+user:agb_x(one, 9007199254740993).
+user:agb_x(up, 9007199254740992).
+user:agb_x(up, 9007199254740993).
+user:agb_x(down, 9007199254740993).
+user:agb_x(down, 9007199254740992).
+% An integer is compared with a float as a float: these two are equal then,
+% so it is the float, as for 2 and 2.0. The third is less than the float.
+user:agb_x(mix_int, 9007199254740993).
+user:agb_x(mix_int, 9007199254740992.0).
+user:agb_x(mix_float, 9007199254740992.0).
+user:agb_x(mix_float, 9007199254740993).
+user:agb_x(mix_less, 9007199254740992.0).
+user:agb_x(mix_less, 9007199254740991).
+user:agb_ok(sum) :- aggregate_all(sum(X), user:agb_x(one, X), S), S == 9007199254740993.
+user:agb_ok(max_up) :- aggregate_all(max(X), user:agb_x(up, X), M), M == 9007199254740993.
+user:agb_ok(max_down) :- aggregate_all(max(X), user:agb_x(down, X), M), M == 9007199254740993.
+user:agb_ok(min_up) :- aggregate_all(min(X), user:agb_x(up, X), M), M == 9007199254740992.
+user:agb_ok(min_down) :- aggregate_all(min(X), user:agb_x(down, X), M), M == 9007199254740992.
+user:agb_ok(mix_max_int) :- aggregate_all(max(X), user:agb_x(mix_int, X), M), M == 9007199254740992.0.
+user:agb_ok(mix_max_float) :- aggregate_all(max(X), user:agb_x(mix_float, X), M), M == 9007199254740992.0.
+user:agb_ok(mix_min_int) :- aggregate_all(min(X), user:agb_x(mix_int, X), M), M == 9007199254740992.0.
+user:agb_ok(mix_min_float) :- aggregate_all(min(X), user:agb_x(mix_float, X), M), M == 9007199254740992.0.
+user:agb_ok(mix_less) :- aggregate_all(min(X), user:agb_x(mix_less, X), M), M == 9007199254740991.
+user:agb_ok(rounded) :- aggregate_all(sum(X), user:agb_x(one, X), S), S == 9007199254740992.
+conformance_program(agg_big, [user:agb_x/2, user:agb_ok/1]).
+conformance_query(agg_big, 'agb_ok/1', [sum], true).
+conformance_query(agg_big, 'agb_ok/1', [max_up], true).
+conformance_query(agg_big, 'agb_ok/1', [max_down], true).
+conformance_query(agg_big, 'agb_ok/1', [min_up], true).
+conformance_query(agg_big, 'agb_ok/1', [min_down], true).
+conformance_query(agg_big, 'agb_ok/1', [mix_max_int], true).
+conformance_query(agg_big, 'agb_ok/1', [mix_max_float], true).
+conformance_query(agg_big, 'agb_ok/1', [mix_min_int], true).
+conformance_query(agg_big, 'agb_ok/1', [mix_min_float], true).
+conformance_query(agg_big, 'agb_ok/1', [mix_less], true).
+conformance_query(agg_big, 'agb_ok/1', [rounded], false).
+
+% bagof_sum: a bagof/3 or setof/3 around an aggregate with an expression groups
+% by K only, not by the variables of the expression. F is bound outside.
+:- dynamic user:bgs_w/2, user:bgs_q/2, user:bgs_bag/3, user:bgs_set/3, user:bgs_all/2, user:bgs_ok/1.
+user:bgs_w(k1, c).
+user:bgs_w(k2, b).
+user:bgs_w(k1, a).
+user:bgs_q(a, 1).
+user:bgs_q(a, 2).
+user:bgs_q(b, 3).
+user:bgs_q(c, 4).
+user:bgs_bag(F, K, L) :- bagof(X-S, ( user:bgs_w(K, X), aggregate_all(sum(Y * F), user:bgs_q(X, Y), S) ), L).
+user:bgs_set(F, K, L) :- setof(X-S, ( user:bgs_w(K, X), aggregate_all(sum(Y * F), user:bgs_q(X, Y), S) ), L).
+user:bgs_all(F, L) :- bagof(S, K^X^( user:bgs_w(K, X), aggregate_all(max(Y * F), user:bgs_q(X, Y), S) ), L).
+user:bgs_ok(bag) :- user:bgs_bag(2, K, L), K == k1, L = [X1-S1, X2-S2], X1 == c, S1 =:= 8, X2 == a, S2 =:= 6.
+user:bgs_ok(bag_next) :- user:bgs_bag(2, K, L), K == k2, L = [X-S], X == b, S =:= 6.
+user:bgs_ok(bag_split) :- user:bgs_bag(2, K, L), K == k1, L = [_].
+user:bgs_ok(set) :- user:bgs_set(2, K, L), K == k1, L = [X1-S1, X2-S2], X1 == a, S1 =:= 6, X2 == c, S2 =:= 8.
+user:bgs_ok(set_next) :- user:bgs_set(2, K, L), K == k2, L = [X-S], X == b, S =:= 6.
+user:bgs_ok(set_split) :- user:bgs_set(2, K, L), K == k1, L = [_].
+user:bgs_ok(all) :- user:bgs_all(2, L), L = [A, B, C], A =:= 8, B =:= 6, C =:= 4.
+conformance_program(bagof_sum, [
+    user:bgs_w/2, user:bgs_q/2, user:bgs_bag/3, user:bgs_set/3, user:bgs_all/2, user:bgs_ok/1
+]).
+conformance_query(bagof_sum, 'bgs_ok/1', [bag], true).
+conformance_query(bagof_sum, 'bgs_ok/1', [bag_next], true).
+conformance_query(bagof_sum, 'bgs_ok/1', [bag_split], false).
+conformance_query(bagof_sum, 'bgs_ok/1', [set], true).
+conformance_query(bagof_sum, 'bgs_ok/1', [set_next], true).
+conformance_query(bagof_sum, 'bgs_ok/1', [set_split], false).
+conformance_query(bagof_sum, 'bgs_ok/1', [all], true).
+
+% bagof_result: the result of an inner aggregate is a free variable of the
+% outer goal, so bagof/3 and setof/3 group by it, unless ^/2 has it.
+:- dynamic user:bgr_p/1, user:bgr_q/2, user:bgr_n/2, user:bgr_find/2, user:bgr_set/2,
+           user:bgr_count/2, user:bgr_own/1, user:bgr_nested/2, user:bgr_hat/1, user:bgr_ok/1.
+user:bgr_p(a).
+user:bgr_p(b).
+user:bgr_p(c).
+user:bgr_q(a, 2).
+user:bgr_q(b, 1).
+user:bgr_q(c, 2).
+user:bgr_n(a, 7).
+user:bgr_n(a, 8).
+user:bgr_n(b, 7).
+user:bgr_n(c, 8).
+user:bgr_n(c, 9).
+user:bgr_find(K, L) :- bagof(X, ( user:bgr_p(X), findall(Y, user:bgr_q(X, Y), K) ), L).
+user:bgr_set(K, L) :- setof(X, ( user:bgr_p(X), findall(Y, user:bgr_q(X, Y), K) ), L).
+user:bgr_count(K, L) :- bagof(X, ( user:bgr_p(X), aggregate_all(count, user:bgr_n(X, _), K) ), L).
+user:bgr_own(L) :- bagof(X, ( user:bgr_p(X), findall(Y, user:bgr_q(X, Y), _) ), L).
+user:bgr_nested(K, L) :- bagof(X, ( user:bgr_p(X), bagof(Y, user:bgr_q(X, Y), K) ), L).
+user:bgr_hat(L) :- bagof(X, K^( user:bgr_p(X), findall(Y, user:bgr_q(X, Y), K) ), L).
+user:bgr_ok(find) :- user:bgr_find(K, L), K = [V], V =:= 1, L = [X], X == b.
+user:bgr_ok(find_first) :- once(user:bgr_find(K, _)), K = [V], V =:= 1.
+user:bgr_ok(find_next) :- user:bgr_find(K, L), K = [V], V =:= 2, L = [A, B], A == a, B == c.
+user:bgr_ok(find_split) :- user:bgr_find(K, L), K = [V], V =:= 2, L = [_].
+user:bgr_ok(set) :- user:bgr_set(K, L), K = [V], V =:= 1, L = [X], X == b.
+user:bgr_ok(set_next) :- user:bgr_set(K, L), K = [V], V =:= 2, L = [A, B], A == a, B == c.
+user:bgr_ok(count) :- user:bgr_count(K, L), K =:= 1, L = [X], X == b.
+user:bgr_ok(count_next) :- user:bgr_count(K, L), K =:= 2, L = [A, B], A == a, B == c.
+user:bgr_ok(count_split) :- user:bgr_count(K, L), K =:= 2, L = [_].
+user:bgr_ok(own) :- user:bgr_own(L), L = [X], X == b.
+user:bgr_ok(own_next) :- user:bgr_own(L), L = [A, B], A == a, B == c.
+user:bgr_ok(nested) :- user:bgr_nested(K, L), K = [V], V =:= 1, L = [X], X == b.
+user:bgr_ok(nested_next) :- user:bgr_nested(K, L), K = [V], V =:= 2, L = [A, B], A == a, B == c.
+user:bgr_ok(hat) :- user:bgr_hat(L), L = [A, B, C], A == a, B == b, C == c.
+conformance_program(bagof_result, [
+    user:bgr_p/1, user:bgr_q/2, user:bgr_n/2, user:bgr_find/2, user:bgr_set/2, user:bgr_count/2,
+    user:bgr_own/1, user:bgr_nested/2, user:bgr_hat/1, user:bgr_ok/1
+]).
+conformance_query(bagof_result, 'bgr_ok/1', [find], true).
+conformance_query(bagof_result, 'bgr_ok/1', [find_first], true).
+conformance_query(bagof_result, 'bgr_ok/1', [find_next], true).
+conformance_query(bagof_result, 'bgr_ok/1', [find_split], false).
+conformance_query(bagof_result, 'bgr_ok/1', [set], true).
+conformance_query(bagof_result, 'bgr_ok/1', [set_next], true).
+conformance_query(bagof_result, 'bgr_ok/1', [count], true).
+conformance_query(bagof_result, 'bgr_ok/1', [count_next], true).
+conformance_query(bagof_result, 'bgr_ok/1', [count_split], false).
+conformance_query(bagof_result, 'bgr_ok/1', [own], true).
+conformance_query(bagof_result, 'bgr_ok/1', [own_next], true).
+conformance_query(bagof_result, 'bgr_ok/1', [nested], true).
+conformance_query(bagof_result, 'bgr_ok/1', [nested_next], true).
+conformance_query(bagof_result, 'bgr_ok/1', [hat], true).
+
+% ============================================================
+% make_term — a term built, or taken apart, with =../2 and functor/3 when the
+% clause proves that the result is unbound (var(T)) and the name bound. The
+% shared compiler has an instruction for that which most targets do not know.
+% In the shapes univ ... two a call binds T first, from inside a term.
+% ============================================================
+:- dynamic user:mkt_c/1, user:mkt_name/1, user:mkt_new/1, user:mkt_ok/1.
+:- style_check(-no_effect).    % var(T) of a new T
+user:mkt_c(f(g(1))).
+user:mkt_name(g).
+user:mkt_name(h).
+user:mkt_new(T) :- var(T), N = g, T =.. [N, 1].
+user:mkt_new(T) :- var(T), N = h, functor(T, N, 1).
+user:mkt_ok(univ) :- var(T), N = g, user:mkt_c(f(T)), T =.. [N, A], A =:= 1.
+user:mkt_ok(univ_name) :- var(T), N = h, user:mkt_c(f(T)), T =.. [N, _].
+user:mkt_ok(univ_arity) :- var(T), N = g, user:mkt_c(f(T)), T =.. [N, _, _].
+user:mkt_ok(functor) :- var(T), N = g, user:mkt_c(f(T)), functor(T, N, 1), T = g(A), A =:= 1.
+user:mkt_ok(functor_name) :- var(T), N = h, user:mkt_c(f(T)), functor(T, N, 1).
+user:mkt_ok(make) :- var(T), N = g, T =.. [N, 7], T = g(A), A =:= 7.
+user:mkt_ok(make_arg) :- var(T), N = g, T =.. [N, 7], T = g(8).
+user:mkt_ok(make_share) :- var(T), N = g, T =.. [N, X, X], T = g(3, Y), Y =:= 3.
+user:mkt_ok(make_atom) :- var(T), N = g, T =.. [N], T == g.
+user:mkt_ok(make_functor) :- var(T), N = g, functor(T, N, 2), T = g(1, B), B = 2, B =:= 2.
+user:mkt_ok(make_functor_arity) :- var(T), N = g, functor(T, N, 2), T = g(_).
+user:mkt_ok(take) :- T = g(5, x), T =.. [N, A, _], N == g, A =:= 5.
+user:mkt_ok(take_name) :- T = g(5, x), T =.. [h, _, _].
+user:mkt_ok(take_functor) :- T = g(5, x), functor(T, N, A), N == g, A =:= 2.
+user:mkt_ok(take_functor_arity) :- T = g(5, x), functor(T, g, 3).
+% What is built and what is taken apart share their variables, with the
+% instruction (after var(T)) and with the builtin.
+user:mkt_ok(round_univ) :- T = g(1, h(X), X), T =.. L, U =.. L, U = g(A, h(3), B), A =:= 1, B =:= 3.
+user:mkt_ok(round_functor) :- T = g(1, 2), functor(T, N, A), functor(U, N, A), U = g(5, 6), functor(U, M, B), M == g, B =:= 2.
+user:mkt_ok(later_arg) :- var(T), N = g, T =.. [N, X], X = 4, T = g(Y), Y =:= 4.
+user:mkt_ok(later_term) :- var(T), N = g, T =.. [N, X], T = g(4), X =:= 4.
+user:mkt_ok(later_call) :- user:mkt_name(N), T =.. [N, X, X], X = 4, T = g(Y, Z), Y =:= 4, Z =:= 4.
+user:mkt_ok(later_take) :- T = g(X, X), T =.. [_, A, B], A = 4, X =:= 4, B =:= 4.
+user:mkt_ok(later_functor) :- var(T), N = g, functor(T, N, 1), T = g(X), X = 4, T = g(Y), Y =:= 4.
+user:mkt_ok(next_clause) :- user:mkt_new(T), T = h(_).
+user:mkt_ok(next_name) :- user:mkt_name(N), T =.. [N, 1], T = h(_).
+user:mkt_ok(next_none) :- user:mkt_new(T), T = g(2).
+user:mkt_ok(bound_arg) :- T = g(1), user:mkt_name(N), T =.. [N, 2].
+user:mkt_ok(number) :- T =.. [7], T =:= 7, functor(U, 7, 0), U =:= 7, U =.. [A], A =:= 7, functor(U, B, C), B =:= 7, C =:= 0.
+user:mkt_ok(list_term) :- T = [1, 2], T =.. [_, H, _], H =:= 1, functor(T, _, A), A =:= 2.
+% T is unbound at first, but U is the same variable.
+user:mkt_ok(alias) :- var(T), T = U, U = g(1), N = g, T =.. [N, A], A =:= 1.
+user:mkt_ok(alias_call) :- T = U, var(T), user:mkt_c(f(U)), N = g, T =.. [N, A], A =:= 1.
+user:mkt_ok(alias_inside) :- S = g(T), var(T), S =.. [g, h(1)], N = h, T =.. [N, A], A =:= 1.
+user:mkt_ok(alias_name) :- T = U, var(T), U = g(1), N = h, functor(T, N, 1).
+% SWI-Prolog raises an error for these. There must be no answer.
+user:mkt_ok(open_list) :- L = [g|_], _ =.. L.
+user:mkt_ok(open_name) :- _ =.. [_, 1].
+user:mkt_ok(term_name) :- N = g(1), _ =.. [N, 1].
+user:mkt_ok(open_only) :- _ =.. [_].
+user:mkt_ok(term_only) :- N = g(1), _ =.. [N].
+user:mkt_ok(number_name) :- var(T), N is 3 + 4, T =.. [N, 1].
+user:mkt_ok(open_zero) :- functor(_, _, 0).
+user:mkt_ok(term_zero) :- N = g(1), functor(_, N, 0).
+user:mkt_ok(open_arity) :- functor(_, g, _).
+:- style_check(+no_effect).
+conformance_program(make_term, [user:mkt_c/1, user:mkt_name/1, user:mkt_new/1, user:mkt_ok/1]).
+conformance_query(make_term, 'mkt_ok/1', [univ], true).
+conformance_query(make_term, 'mkt_ok/1', [univ_name], false).
+conformance_query(make_term, 'mkt_ok/1', [univ_arity], false).
+conformance_query(make_term, 'mkt_ok/1', [functor], true).
+conformance_query(make_term, 'mkt_ok/1', [functor_name], false).
+conformance_query(make_term, 'mkt_ok/1', [make], true).
+conformance_query(make_term, 'mkt_ok/1', [make_arg], false).
+conformance_query(make_term, 'mkt_ok/1', [make_share], true).
+conformance_query(make_term, 'mkt_ok/1', [make_atom], true).
+conformance_query(make_term, 'mkt_ok/1', [make_functor], true).
+conformance_query(make_term, 'mkt_ok/1', [make_functor_arity], false).
+conformance_query(make_term, 'mkt_ok/1', [take], true).
+conformance_query(make_term, 'mkt_ok/1', [take_name], false).
+conformance_query(make_term, 'mkt_ok/1', [take_functor], true).
+conformance_query(make_term, 'mkt_ok/1', [take_functor_arity], false).
+conformance_query(make_term, 'mkt_ok/1', [round_univ], true).
+conformance_query(make_term, 'mkt_ok/1', [round_functor], true).
+conformance_query(make_term, 'mkt_ok/1', [later_arg], true).
+conformance_query(make_term, 'mkt_ok/1', [later_term], true).
+conformance_query(make_term, 'mkt_ok/1', [later_call], true).
+conformance_query(make_term, 'mkt_ok/1', [later_take], true).
+conformance_query(make_term, 'mkt_ok/1', [later_functor], true).
+conformance_query(make_term, 'mkt_ok/1', [next_clause], true).
+conformance_query(make_term, 'mkt_ok/1', [next_name], true).
+conformance_query(make_term, 'mkt_ok/1', [next_none], false).
+conformance_query(make_term, 'mkt_ok/1', [bound_arg], false).
+conformance_query(make_term, 'mkt_ok/1', [number], true).
+conformance_query(make_term, 'mkt_ok/1', [list_term], true).
+conformance_query(make_term, 'mkt_ok/1', [alias], true).
+conformance_query(make_term, 'mkt_ok/1', [alias_call], true).
+conformance_query(make_term, 'mkt_ok/1', [alias_inside], true).
+conformance_query(make_term, 'mkt_ok/1', [alias_name], false).
+conformance_query(make_term, 'mkt_ok/1', [open_list], false).
+conformance_query(make_term, 'mkt_ok/1', [open_name], false).
+conformance_query(make_term, 'mkt_ok/1', [term_name], false).
+conformance_query(make_term, 'mkt_ok/1', [open_only], false).
+conformance_query(make_term, 'mkt_ok/1', [term_only], false).
+conformance_query(make_term, 'mkt_ok/1', [number_name], false).
+conformance_query(make_term, 'mkt_ok/1', [open_zero], false).
+conformance_query(make_term, 'mkt_ok/1', [term_zero], false).
+conformance_query(make_term, 'mkt_ok/1', [open_arity], false).
+
+% ---- the name of a term is an atom -------------------------------------------
+% The name that =../2 and functor/3 take from a term is the atom of that name,
+% also when the name holds a slash, looks like a number or is an operator, and
+% a term built from an atom is the term in the source: to is/2, as a goal and in
+% the standard order.
+:- dynamic user:tnm_ok/1, user:tnm_name/1, user:tnm_part/1, user:tnm_set/1.
+
+user:tnm_name(+).
+user:tnm_name(//).
+user:tnm_part(b).
+user:tnm_part('a!').
+user:tnm_part(a).
+user:tnm_set(L) :- aggregate_all(set(T), (user:tnm_part(N), T =.. [N, 1]), L).
+user:tnm_ok(sum) :- user:tnm_name(N), T =.. [N, 7, 2], X is T, X =:= 9.
+user:tnm_ok(quotient) :- user:tnm_name(N), T =.. [N, 7, 2], X is T, X =:= 3.
+user:tnm_ok(divide) :- var(T), N = (/), functor(T, N, 2), T = 8 / 2, X is T, X =:= 4.
+user:tnm_ok(divide_name) :- T = 8 / 2, functor(T, N, _), N == (/).
+user:tnm_ok(slash) :- T = 'a/1'(x), functor(T, N, A), N == 'a/1', A =:= 1.
+user:tnm_ok(slash_part) :- T = 'a/1'(x), T =.. [a, _].
+user:tnm_ok(slash_whole) :- T = a(x), T =.. ['a/1', _].
+user:tnm_ok(digit) :- T = '5'(x), T =.. [N, _], N == '5'.
+user:tnm_ok(digit_number) :- T = '5'(x), T =.. [N, _], N == 5.
+user:tnm_ok(arity) :- T = g(1), functor(T, N, _), U =.. [N, 1, 2], U = g(_, B), B =:= 2.
+user:tnm_ok(arity_other) :- T = g(1), functor(T, N, _), U =.. [N, 1, 2], T = U.
+user:tnm_ok(atom_same) :- T = g(1), functor(T, N, _), T == N.
+user:tnm_ok(part_term) :- T = g(1, h(2)), T =.. [_, _, U], functor(U, N, _), N == h.
+user:tnm_ok(known_list) :- T = g(1, 2), L = [g, 1, 2], T =.. L.
+user:tnm_ok(known_list_other) :- T = g(1, 2), L = [g, 1, 3], T =.. L.
+user:tnm_ok(rest) :- R = [1, 2], L = [g|R], T =.. L, T = g(_, B), B =:= 2.
+user:tnm_ok(order) :- user:tnm_set(L), L = [A, B, _], A = a(_), B = 'a!'(_).
+user:tnm_ok(order_wrong) :- user:tnm_set(L), L = [A|_], A = 'a!'(_).
+user:tnm_ok(list_name) :- T = [1, 2], functor(T, N, _), N == '[|]'.
+user:tnm_ok(list_dot) :- T = [1, 2], T =.. ['.'|_].
+user:tnm_ok(list_make) :- var(T), N = '[|]', T =.. [N, 1, []], T = [A], A =:= 1.
+user:tnm_ok(list_make_dot) :- var(T), N = '.', T =.. [N, 1, []], T = [_].
+
+conformance_program(term_names, [user:tnm_name/1, user:tnm_part/1, user:tnm_set/1, user:tnm_ok/1]).
+conformance_query(term_names, 'tnm_ok/1', [sum], true).
+conformance_query(term_names, 'tnm_ok/1', [quotient], true).
+conformance_query(term_names, 'tnm_ok/1', [divide], true).
+conformance_query(term_names, 'tnm_ok/1', [divide_name], true).
+conformance_query(term_names, 'tnm_ok/1', [slash], true).
+conformance_query(term_names, 'tnm_ok/1', [slash_part], false).
+conformance_query(term_names, 'tnm_ok/1', [slash_whole], false).
+conformance_query(term_names, 'tnm_ok/1', [digit], true).
+conformance_query(term_names, 'tnm_ok/1', [digit_number], false).
+conformance_query(term_names, 'tnm_ok/1', [arity], true).
+conformance_query(term_names, 'tnm_ok/1', [arity_other], false).
+conformance_query(term_names, 'tnm_ok/1', [atom_same], false).
+conformance_query(term_names, 'tnm_ok/1', [part_term], true).
+conformance_query(term_names, 'tnm_ok/1', [known_list], true).
+conformance_query(term_names, 'tnm_ok/1', [known_list_other], false).
+conformance_query(term_names, 'tnm_ok/1', [rest], true).
+conformance_query(term_names, 'tnm_ok/1', [order], true).
+conformance_query(term_names, 'tnm_ok/1', [order_wrong], false).
+conformance_query(term_names, 'tnm_ok/1', [list_name], true).
+conformance_query(term_names, 'tnm_ok/1', [list_dot], false).
+conformance_query(term_names, 'tnm_ok/1', [list_make], true).
+conformance_query(term_names, 'tnm_ok/1', [list_make_dot], false).
+
+% name_goal: a goal and a recovery of catch/3 that are terms find their clauses
+% by name and arity.
+:- dynamic user:tng_is/1, user:tng_is/2, user:tng_throw/1, user:tng_ok/1.
+
+user:tng_is(1).
+user:tng_is(2, 3).
+user:tng_throw(X) :- throw(oops(X)).
+user:tng_ok(caught) :- G = tng_throw(4), catch(G, oops(X), true), X =:= 4.
+user:tng_ok(goal_true) :- G = tng_is(2, 3), catch(G, _, true).
+user:tng_ok(goal_false) :- G = tng_is(3, 3), catch(G, _, true).
+user:tng_ok(recovery) :- G = tng_throw(4), R = tng_is(1), catch(G, oops(_), R).
+user:tng_ok(recovery_false) :- G = tng_throw(4), R = tng_is(7), catch(G, oops(_), R).
+
+conformance_program(name_goal, [user:tng_is/1, user:tng_is/2, user:tng_throw/1, user:tng_ok/1]).
+conformance_query(name_goal, 'tng_ok/1', [caught], true).
+conformance_query(name_goal, 'tng_ok/1', [goal_true], true).
+conformance_query(name_goal, 'tng_ok/1', [goal_false], false).
+conformance_query(name_goal, 'tng_ok/1', [recovery], true).
+conformance_query(name_goal, 'tng_ok/1', [recovery_false], false).
+
+% ---- a result that is the argument itself ------------------------------------
+% arg(1, g(X), X) and its like leave X unbound, whatever name X has there, and a
+% later binding reaches the term.
+:- dynamic user:sva_n/1, user:sva_ok/1.
+
+user:sva_n(1).
+user:sva_n(2).
+user:sva_ok(var) :- T = g(X), user:sva_n(I), arg(I, T, X), X = 5, T = g(Y), Y =:= 5.
+user:sva_ok(literal) :- T = g(X), arg(1, T, X), X = 5, T = g(Y), Y =:= 5.
+user:sva_ok(alias) :- T = g(X), X = Z, user:sva_n(I), arg(I, T, Z), Z = 5, T = g(Y), Y =:= 5.
+user:sva_ok(alias_literal) :- T = g(X), X = Z, arg(1, T, Z), Z = 5, X =:= 5.
+user:sva_ok(alias_first) :- Z = X, T = g(X), user:sva_n(I), arg(I, T, Z), X = 5, Z =:= 5.
+user:sva_ok(redo) :- T = g(X, W), user:sva_n(I), arg(I, T, W), I = 2, X = 1, W = 7, T = g(A, B), A =:= 1, B =:= 7.
+user:sva_ok(both) :- T = g(X, X), user:sva_n(I), arg(I, T, X), I = 2, X = 1.
+user:sva_ok(free) :- T = g(X), user:sva_n(I), arg(I, T, X), var(X).
+user:sva_ok(univ) :- T = g(X), T =.. [N, X], N == g, var(X), X = 1, T = g(Y), Y =:= 1.
+user:sva_ok(univ_list) :- T = g(X), L = [g, X], T =.. L, X = 1, L = [_, Y], Y =:= 1.
+user:sva_ok(copy) :- T = g(X), copy_term(T, T), var(X).
+user:sva_ok(functor) :- functor(T, g, 1), arg(1, T, X), arg(1, T, X), X = 2, T = g(Y), Y =:= 2.
+user:sva_ok(bound) :- T = g(X, W), user:sva_n(I), arg(I, T, W), I = 1, X = 1, W = 2.
+
+conformance_program(same_variable, [user:sva_n/1, user:sva_ok/1]).
+conformance_query(same_variable, 'sva_ok/1', [var], true).
+conformance_query(same_variable, 'sva_ok/1', [literal], true).
+conformance_query(same_variable, 'sva_ok/1', [alias], true).
+conformance_query(same_variable, 'sva_ok/1', [alias_literal], true).
+conformance_query(same_variable, 'sva_ok/1', [alias_first], true).
+conformance_query(same_variable, 'sva_ok/1', [redo], true).
+conformance_query(same_variable, 'sva_ok/1', [both], true).
+conformance_query(same_variable, 'sva_ok/1', [free], true).
+conformance_query(same_variable, 'sva_ok/1', [univ], true).
+conformance_query(same_variable, 'sva_ok/1', [univ_list], true).
+conformance_query(same_variable, 'sva_ok/1', [copy], true).
+conformance_query(same_variable, 'sva_ok/1', [functor], true).
+conformance_query(same_variable, 'sva_ok/1', [bound], false).
+
+% ---- a term in a clause head, and an unbound argument ------------------------
+% The caller has the term, its variables are those of the clause, and an answer
+% that an aggregate collects or an exception carries keeps what is inside it.
+:- dynamic user:hda_c/1, user:hda_free/1, user:hda_two/2, user:hda_nest/1, user:hda_lst/1, user:hda_lst2/1,
+    user:hda_sh/1, user:hda_app/3, user:hda_rev/3, user:hda_pair/1, user:hda_mk/2,
+    user:hda_inner/2, user:hda_three/1, user:hda_thr/1, user:hda_chk/2, user:hda_part/1,
+    user:hda_emp/1, user:hda_tree/2, user:hda_dbl/2, user:hda_ok/1, user:hdc_ok/1.
+
+user:hda_c(g(1)).
+user:hda_two(f(X, b), X).
+user:hda_nest(a(b(C, d(C)), [C, e|_])).
+user:hda_lst([1, 2, 3]).
+user:hda_lst2([X, X|T]) :- T = [z].
+user:hda_sh(p(f(W), W)).
+user:hda_app([], L, L).
+user:hda_app([H|T], L, [H|R]) :- user:hda_app(T, L, R).
+user:hda_rev([], A, A).
+user:hda_rev([H|T], A, R) :- user:hda_rev(T, [H|A], R).
+user:hda_pair(k(1, one)).
+user:hda_pair(k(2, two)).
+user:hda_pair(k(3, three)).
+user:hda_mk(N, s(M)) :- N > 0, K is N - 1, user:hda_mk(K, M).
+user:hda_mk(0, z).
+user:hda_inner([a(X)|T], X) :- T = [].
+user:hda_three(t(_)).
+user:hda_three(t(1)).
+user:hda_three(u(_, _)).
+user:hda_free(f(_, c)).
+user:hda_free(f(_, b)).
+user:hda_free(f(_, a)).
+user:hda_thr(e(X)) :- X = 1, throw(e(X)).
+user:hda_chk(g(X), X).
+user:hda_part(q(_, 2)).
+user:hda_emp([]).
+user:hda_tree(L, n(l(L), l(L))).
+user:hda_dbl([], []).
+user:hda_dbl([X|Xs], [Y|Ys]) :- Y is X * 2, user:hda_dbl(Xs, Ys).
+
+user:hda_ok(two) :- user:hda_two(Y, a), Y = f(A, B), A == a, B == b.
+user:hda_ok(two2) :- user:hda_two(Y, X), X = 7, Y == f(7, b).
+user:hda_ok(nest) :- user:hda_nest(T), T = a(b(X, d(Y)), [Z, E|R]), X == Y, Y == Z, E == e, var(R), X = 1, Z == 1.
+user:hda_ok(nest_no) :- user:hda_nest(a(b(1, d(2)), _)).
+user:hda_ok(lst) :- user:hda_lst(L), L == [1, 2, 3].
+user:hda_ok(lst_len) :- user:hda_lst(L), length(L, N), N =:= 3.
+user:hda_ok(lst_len_no) :- user:hda_lst(L), length(L, 2).
+user:hda_ok(lst2) :- user:hda_lst2(L), L = [A, B, C], A = 5, B == 5, C == z.
+user:hda_ok(sh) :- user:hda_sh(p(F, W)), W = 3, F == f(3).
+user:hda_ok(app) :- user:hda_app([1, 2], [3], L), L == [1, 2, 3].
+user:hda_ok(app_split) :- user:hda_app(X, [3], [1, 2, 3]), X == [1, 2].
+user:hda_ok(app_open) :- user:hda_app(X, _, L), X = [_, _], L = [P, Q|_], P = 1, Q = 2, X == [1, 2].
+user:hda_ok(rev) :- user:hda_rev([1, 2, 3], [], L), L == [3, 2, 1].
+user:hda_ok(mk) :- user:hda_mk(3, T), T == s(s(s(z))).
+user:hda_ok(inner) :- user:hda_inner(L, X), X = 4, L == [a(4)].
+user:hda_ok(chk) :- user:hda_chk(T, 3), T == g(3).
+user:hda_ok(chk2) :- T = h(U), user:hda_chk(U, V), V = 2, T == h(g(2)).
+user:hda_ok(part2) :- X = q(A, B), user:hda_part(X), B == 2, var(A), A = 1, X == q(1, 2).
+user:hda_ok(undo) :- ( user:hda_c(T), T = g(2) ; T = none ), T == none.
+user:hda_ok(undo2) :- ( \+ (user:hda_c(T), T == g(1)) -> fail ; var(T) ).
+user:hda_ok(emp) :- user:hda_emp(L), L == [].
+user:hda_ok(tree) :- user:hda_tree(L, T), L = x, T == n(l(x), l(x)).
+user:hda_ok(copy) :- user:hda_c(T), copy_term(T, U), U == g(1).
+user:hda_ok(univ) :- user:hda_c(T), T =.. L, L == [g, 1].
+user:hda_ok(arith) :- user:hda_sh(p(f(2), W)), X is W + 1, X =:= 3.
+user:hda_ok(dbl_twice) :- user:hda_dbl([1, 2], L), user:hda_dbl(L, M), M == [4, 8].
+
+user:hdc_ok(pair_redo) :- user:hda_pair(K), K = k(3, X), X == three.
+user:hdc_ok(diff) :- user:hda_three(A), user:hda_three(B), A = t(X), B = t(Y), X \== Y, A \== B.
+user:hdc_ok(pair_all) :- findall(K, user:hda_pair(K), L), L == [k(1, one), k(2, two), k(3, three)].
+user:hdc_ok(pair_count) :- aggregate_all(count, user:hda_pair(_), N), N =:= 3.
+user:hdc_ok(pair_set) :- aggregate_all(set(K), user:hda_pair(K), L), L == [k(1, one), k(2, two), k(3, three)].
+user:hdc_ok(pair_sum) :- aggregate_all(sum(N), user:hda_pair(k(N, _)), S), S =:= 6.
+user:hdc_ok(three) :- findall(T, user:hda_three(T), L), L = [t(A), t(B), u(C, D)], var(A), B == 1, C \== D, A = 1, var(C).
+user:hdc_ok(thr) :- catch(hda_thr(_), E, true), E == e(1).
+% Three answers that differ in a new variable first: which comes first is up to
+% the system (tests/test_wam_clause_cut_answers.pl has the order for Haskell).
+user:hdc_ok(set_new) :- aggregate_all(set(T), user:hda_free(T), L), L = [f(_, A), f(_, B), f(_, C)],
+    A \== B, B \== C, A \== C.
+user:hdc_ok(twin) :- findall(X-X, user:hda_free(_), L), L = [A-B, C-D, _], A == B, C == D, A \== C.
+user:hdc_ok(nested) :- findall(T-L1, ( user:hda_three(T), findall(T-Y, user:hda_free(f(Y, _)), L1) ), L),
+    L = [t(A)-[t(B)-C, t(D)-_, _], _, _], var(A), B \== D, B \== C.
+
+conformance_program(head_answers, [user:hda_c/1, user:hda_two/2, user:hda_nest/1, user:hda_lst/1,
+    user:hda_lst2/1, user:hda_sh/1, user:hda_app/3, user:hda_rev/3,
+    user:hda_mk/2, user:hda_inner/2, user:hda_chk/2, user:hda_part/1,
+    user:hda_emp/1, user:hda_tree/2, user:hda_dbl/2, user:hda_ok/1]).
+conformance_query(head_answers, 'hda_ok/1', [two], true).
+conformance_query(head_answers, 'hda_ok/1', [two2], true).
+conformance_query(head_answers, 'hda_ok/1', [nest], true).
+conformance_query(head_answers, 'hda_ok/1', [nest_no], false).
+conformance_query(head_answers, 'hda_ok/1', [lst], true).
+conformance_query(head_answers, 'hda_ok/1', [lst_len], true).
+conformance_query(head_answers, 'hda_ok/1', [lst_len_no], false).
+conformance_query(head_answers, 'hda_ok/1', [lst2], true).
+conformance_query(head_answers, 'hda_ok/1', [sh], true).
+conformance_query(head_answers, 'hda_ok/1', [app], true).
+conformance_query(head_answers, 'hda_ok/1', [app_split], true).
+conformance_query(head_answers, 'hda_ok/1', [app_open], true).
+conformance_query(head_answers, 'hda_ok/1', [rev], true).
+conformance_query(head_answers, 'hda_ok/1', [mk], true).
+conformance_query(head_answers, 'hda_ok/1', [inner], true).
+conformance_query(head_answers, 'hda_ok/1', [chk], true).
+conformance_query(head_answers, 'hda_ok/1', [chk2], true).
+conformance_query(head_answers, 'hda_ok/1', [part2], true).
+conformance_query(head_answers, 'hda_ok/1', [undo], true).
+conformance_query(head_answers, 'hda_ok/1', [undo2], true).
+conformance_query(head_answers, 'hda_ok/1', [emp], true).
+conformance_query(head_answers, 'hda_ok/1', [tree], true).
+conformance_query(head_answers, 'hda_ok/1', [copy], true).
+conformance_query(head_answers, 'hda_ok/1', [univ], true).
+conformance_query(head_answers, 'hda_ok/1', [arith], true).
+conformance_query(head_answers, 'hda_ok/1', [dbl_twice], true).
+conformance_program(head_collect, [user:hda_pair/1, user:hda_free/1, user:hda_three/1, user:hda_thr/1,
+    user:hdc_ok/1]).
+conformance_query(head_collect, 'hdc_ok/1', [pair_redo], true).
+conformance_query(head_collect, 'hdc_ok/1', [diff], true).
+conformance_query(head_collect, 'hdc_ok/1', [pair_all], true).
+conformance_query(head_collect, 'hdc_ok/1', [pair_count], true).
+conformance_query(head_collect, 'hdc_ok/1', [pair_set], true).
+conformance_query(head_collect, 'hdc_ok/1', [pair_sum], true).
+conformance_query(head_collect, 'hdc_ok/1', [three], true).
+conformance_query(head_collect, 'hdc_ok/1', [thr], true).
+conformance_query(head_collect, 'hdc_ok/1', [set_new], true).
+conformance_query(head_collect, 'hdc_ok/1', [twin], true).
+conformance_query(head_collect, 'hdc_ok/1', [nested], true).
+
+% ---- member/2 on a list that a clause head, findall/3 or the query made ------
+:- dynamic user:hdl_p/1, user:hdl_q/1, user:hdl_o/1, user:hdl_i/1, user:hdl_ok/1.
+
+user:hdl_p([a, b]).
+user:hdl_q([g(1), g(2), g(3)]).
+user:hdl_o([a|_]).
+user:hdl_i(a).
+user:hdl_i(b).
+user:hdl_ok(first) :- user:hdl_p(L), member(a, L).
+user:hdl_ok(second) :- user:hdl_p(L), member(b, L).
+user:hdl_ok(miss) :- user:hdl_p(L), member(z, L).
+user:hdl_ok(not_first) :- user:hdl_p(L), \+ member(a, L).
+user:hdl_ok(not_second) :- user:hdl_p(L), \+ member(b, L).
+user:hdl_ok(not_miss) :- user:hdl_p(L), \+ member(z, L).
+user:hdl_ok(term) :- user:hdl_q(L), member(g(2), L).
+user:hdl_ok(not_term) :- user:hdl_q(L), \+ member(g(3), L).
+user:hdl_ok(not_term_miss) :- user:hdl_q(L), \+ member(g(4), L).
+user:hdl_ok(made) :- findall(X, user:hdl_i(X), L), member(b, L).
+user:hdl_ok(not_made) :- findall(X, user:hdl_i(X), L), \+ member(b, L).
+user:hdl_ok(not_made_miss) :- findall(X, user:hdl_i(X), L), \+ member(z, L).
+user:hdl_ok(open) :- user:hdl_o(L), member(z, L), L = [_, Z|_], Z == z.
+user:hdl_ok(not_open) :- user:hdl_o(L), \+ member(z, L).
+user:hdl_ok(next) :- user:hdl_p(L), member(X, L), X == b.
+
+conformance_program(head_lists, [user:hdl_p/1, user:hdl_q/1, user:hdl_o/1, user:hdl_i/1, user:hdl_ok/1]).
+conformance_query(head_lists, 'hdl_ok/1', [first], true).
+conformance_query(head_lists, 'hdl_ok/1', [second], true).
+conformance_query(head_lists, 'hdl_ok/1', [miss], false).
+conformance_query(head_lists, 'hdl_ok/1', [not_first], false).
+conformance_query(head_lists, 'hdl_ok/1', [not_second], false).
+conformance_query(head_lists, 'hdl_ok/1', [not_miss], true).
+conformance_query(head_lists, 'hdl_ok/1', [term], true).
+conformance_query(head_lists, 'hdl_ok/1', [not_term], false).
+conformance_query(head_lists, 'hdl_ok/1', [not_term_miss], true).
+conformance_query(head_lists, 'hdl_ok/1', [made], true).
+conformance_query(head_lists, 'hdl_ok/1', [not_made], false).
+conformance_query(head_lists, 'hdl_ok/1', [not_made_miss], true).
+conformance_query(head_lists, 'hdl_ok/1', [open], true).
+conformance_query(head_lists, 'hdl_ok/1', [not_open], false).
+conformance_query(head_lists, 'hdl_ok/1', [next], true).
+
+% ---- the goal of catch/3 fails, or has another answer ------------------------
+% The clause then goes back into its own earlier goals, once for each answer.
+:- dynamic user:cgo_p/1, user:cgo_big/1, user:cgo_g/2, user:cgo_no/0, user:cgo_two/0,
+    user:cgo_throw/1, user:cgo_ok/1.
+
+user:cgo_p(1).
+user:cgo_p(2).
+user:cgo_p(3).
+user:cgo_big(X) :- X > 5.
+user:cgo_g(1, cgo_p(1)).
+user:cgo_g(2, cgo_p(7)).
+user:cgo_g(3, cgo_p(3)).
+user:cgo_no :- fail.
+user:cgo_two :- user:cgo_p(X), X > 1.
+user:cgo_throw(X) :- X > 1, throw(big(X)).
+user:cgo_ok(fail_all) :- findall(X, ( user:cgo_p(X), catch(cgo_big(X), _, true) ), L), L == [].
+user:cgo_ok(some) :- findall(X, ( user:cgo_g(X, G), catch(G, _, true) ), L), L == [1, 3].
+user:cgo_ok(no_args) :- findall(X, ( user:cgo_p(X), catch(cgo_no, _, true) ), L), L == [].
+user:cgo_ok(caught) :- findall(X-B, ( user:cgo_p(X), catch(cgo_throw(X), big(B), true) ), L), L == [2-2, 3-3].
+user:cgo_ok(after_fail) :- user:cgo_p(X), G = cgo_big(X), catch(G, _, true).
+user:cgo_ok(next) :- user:cgo_p(X), catch(cgo_p(X), _, fail), X = 2.
+user:cgo_ok(first) :- catch(cgo_p(X), _, true), X == 1.
+% Every answer of the goal, and what a target that keeps the first one gives.
+user:cgo_ok(every) :- findall(Y, ( catch(cgo_two, _, true), user:cgo_p(Y) ), L), L == [1, 2, 3, 1, 2, 3].
+user:cgo_ok(only_first) :- findall(Y, ( catch(cgo_two, _, true), user:cgo_p(Y) ), L), L == [1, 2, 3].
+user:cgo_ok(go_on) :- findall(X-Y, ( catch(cgo_p(X), _, true), X > 1, user:cgo_p(Y), Y > 2 ), L), L == [2-3, 3-3].
+user:cgo_ok(go_on_none) :- findall(X-Y, ( catch(cgo_p(X), _, true), X > 1, user:cgo_p(Y), Y > 2 ), L), L == [].
+user:cgo_ok(redo) :- catch(cgo_p(X), _, true), X = 3.
+user:cgo_ok(two_then_fail) :- catch(cgo_two, _, true), fail.
+user:cgo_ok(two_then_none) :- catch(cgo_two, _, true), user:cgo_p(X), X > 5.
+user:cgo_ok(recovery_fail) :- user:cgo_p(X), X > 1, catch(cgo_throw(X), big(_), cgo_big(X)).
+
+conformance_program(catch_goal, [user:cgo_p/1, user:cgo_big/1, user:cgo_g/2, user:cgo_no/0, user:cgo_two/0,
+    user:cgo_throw/1, user:cgo_ok/1]).
+conformance_query(catch_goal, 'cgo_ok/1', [fail_all], true).
+conformance_query(catch_goal, 'cgo_ok/1', [some], true).
+conformance_query(catch_goal, 'cgo_ok/1', [no_args], true).
+conformance_query(catch_goal, 'cgo_ok/1', [caught], true).
+conformance_query(catch_goal, 'cgo_ok/1', [after_fail], false).
+conformance_query(catch_goal, 'cgo_ok/1', [next], true).
+conformance_query(catch_goal, 'cgo_ok/1', [first], true).
+conformance_query(catch_goal, 'cgo_ok/1', [redo], true).
+conformance_query(catch_goal, 'cgo_ok/1', [every], true).
+conformance_query(catch_goal, 'cgo_ok/1', [only_first], false).
+conformance_query(catch_goal, 'cgo_ok/1', [go_on], true).
+conformance_query(catch_goal, 'cgo_ok/1', [go_on_none], false).
+conformance_query(catch_goal, 'cgo_ok/1', [two_then_fail], false).
+conformance_query(catch_goal, 'cgo_ok/1', [two_then_none], false).
+conformance_query(catch_goal, 'cgo_ok/1', [recovery_fail], false).
+
 % Programs whose every query runs, also under CONFORMANCE_SAMPLE: each query
 % is a shape of its own, and an `all` query can hide one that is wrong.
 conformance_unsampled(arg_live).
@@ -1683,6 +2400,21 @@ conformance_unsampled(count_after).
 conformance_unsampled(findall_term).
 conformance_unsampled(count_term).
 conformance_unsampled(bagof_term).
+conformance_unsampled(agg_inner).
+conformance_unsampled(agg_expr).
+conformance_unsampled(agg_num).
+conformance_unsampled(agg_big).
+conformance_unsampled(bagof_sum).
+conformance_unsampled(bagof_result).
+conformance_unsampled(make_term).
+conformance_unsampled(term_names).
+conformance_unsampled(name_goal).
+conformance_unsampled(same_variable).
+conformance_unsampled(head_answers).
+conformance_unsampled(head_collect).
+conformance_unsampled(head_lists).
+conformance_unsampled(catch_goal).
+conformance_unsampled(bagof_inner).
 
 % ============================================================
 % W3 join / nested-cut regressions (Rattle W3 / #4593)

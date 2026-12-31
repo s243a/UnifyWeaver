@@ -60,7 +60,7 @@ compile_predicate(PredIndicator, Options, KotlinCode) :-
 %  Compile a predicate through WAM text and emit a Kotlin registrar function.
 compile_predicate_to_kotlin_wam(PredIndicator, Options, KotlinCode) :-
     pi_parts(PredIndicator, _Module, Pred, Arity),
-    compile_predicate_to_wam(PredIndicator, Options, WamCode),
+    compile_predicate_to_wam(PredIndicator, [called_aggregates([])|Options], WamCode),
     compile_wam_predicate_to_kotlin(Pred/Arity, WamCode, Options, KotlinCode).
 
 %% wam_kotlin_resolve_emit_mode(+Options, -Mode)
@@ -90,7 +90,8 @@ partition_predicates_([], _Mode, Native, Native, Wam, Wam, Failed, Failed).
 partition_predicates_([Spec|Rest], Mode, Native0, Native, Wam0, Wam, Failed0, Failed) :-
     pi_parts(Spec, Module, Pred, Arity),
     PI = Pred/Arity,
-  ( catch(compile_predicate_to_wam(Module:PI, [], WamText), _, fail)
+  ( catch(compile_predicate_to_wam(Module:PI, [called_aggregates([])], WamText), Error,
+          wam_target:rethrow_unsupported_aggregate(Error))
     ->  (   should_attempt_native(Mode, PI),
             catch(wam_kotlin_lowerable(Module:PI, WamText, _), _, fail),
             catch(lower_predicate_to_kotlin(Module:PI, WamText, [], Lowered), _, fail)

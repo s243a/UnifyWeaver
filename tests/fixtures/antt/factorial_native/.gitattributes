@@ -1,0 +1,5 @@
+# Preserve the reviewed archive and receipt bytes across checkouts.
+*.zip -text
+AnTT-*.md -text
+README.md text eol=lf
+SHA256SUMS text eol=lf

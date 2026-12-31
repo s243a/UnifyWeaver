@@ -55,12 +55,12 @@
 :- dynamic user:probe_neck_cut_cps/0.
 
 install_lowered_preds :-
-    retractall(user:hello/1),
+    retractall(user:hello(_)),
     retractall(user:probe_lowered_hello),
-    retractall(user:color/2),
+    retractall(user:color(_, _)),
     retractall(user:probe_color_det),
-    retractall(user:age/2),
-    retractall(user:pick/2),
+    retractall(user:age(_, _)),
+    retractall(user:pick(_, _)),
     assertz(user:hello(world)),
     assertz((user:probe_lowered_hello :-
         hello(world), deterministic)),
@@ -73,20 +73,20 @@ install_lowered_preds :-
     assertz(user:age(bob, 25)),
     assertz((user:pick(a, X) :- X = apple)),
     assertz((user:pick(b, X) :- X = banana)),
-    retractall(user:char_idx/4),
-    retractall(user:probe_char_idx/0),
-    retractall(user:memo_fact/1),
-    retractall(user:probe_memo/0),
-    retractall(user:wrap_tail/1),
-    retractall(user:wrap_helper/1),
-    retractall(user:wrap_sub/3),
-    retractall(user:probe_wrap_sub/0),
-    retractall(user:wrap_entry/1),
-    retractall(user:after_call/1),
-    retractall(user:probe_cont_exec/0),
-    retractall(user:probe_nested_exec/0),
-    retractall(user:call_sub/3),
-    retractall(user:probe_call_sub/0),
+    retractall(user:char_idx(_, _, _, _)),
+    retractall(user:probe_char_idx),
+    retractall(user:memo_fact(_)),
+    retractall(user:probe_memo),
+    retractall(user:wrap_tail(_)),
+    retractall(user:wrap_helper(_)),
+    retractall(user:wrap_sub(_, _, _)),
+    retractall(user:probe_wrap_sub),
+    retractall(user:wrap_entry(_)),
+    retractall(user:after_call(_)),
+    retractall(user:probe_cont_exec),
+    retractall(user:probe_nested_exec),
+    retractall(user:call_sub(_, _, _)),
+    retractall(user:probe_call_sub),
     % T4+ITE list recursion (first_char_index/4 shape).
     assertz(user:char_idx([], _, _, -1)),
     assertz((user:char_idx([C|Cs], T, I, Index) :-
@@ -124,8 +124,8 @@ install_lowered_preds :-
     assertz((user:probe_call_sub :- call_sub("abcd", 2, S), write(S), nl, S == "ab")),
     % Projection, not a unit ground fact: intern-once would pin A2 to the
     % first call's H (packages/2 catalog accessors).
-    retractall(user:proj_head/2),
-    retractall(user:probe_proj_head/0),
+    retractall(user:proj_head(_, _)),
+    retractall(user:probe_proj_head),
     assertz((user:proj_head(pair(H, _), H))),
     assertz((user:probe_proj_head :-
         proj_head(pair(a, x), X),
@@ -134,11 +134,11 @@ install_lowered_preds :-
         X == a, Y == b)),
     % Search that must backtrack: cand enumerates via member/2. Lowering
     % sel/need_one would isolate that member with cp=0 and never reach 1.
-    retractall(user:cands/1),
-    retractall(user:cand/1),
-    retractall(user:sel/2),
-    retractall(user:need_one/1),
-    retractall(user:probe_search_cp/0),
+    retractall(user:cands(_)),
+    retractall(user:cand(_)),
+    retractall(user:sel(_, _)),
+    retractall(user:need_one(_)),
+    retractall(user:probe_search_cp),
     assertz(user:cands([2, 1])),
     assertz((user:cand(X) :- cands(L), member(X, L))),
     assertz((user:sel(classic, X) :- cand(X))),
@@ -147,9 +147,9 @@ install_lowered_preds :-
     % A lowered helper with a neck cut (satisfies/2 shape) must not wipe
     % the caller's member/2 choice points. state.cps = [] used to make
     % need_after_cut fail even though 1 is in the list.
-    retractall(user:marker_cut/1),
-    retractall(user:need_after_cut/1),
-    retractall(user:probe_neck_cut_cps/0),
+    retractall(user:marker_cut(_)),
+    retractall(user:need_after_cut(_)),
+    retractall(user:probe_neck_cut_cps),
     assertz((user:marker_cut(X) :- X = X, !)),
     assertz((user:need_after_cut(X) :- cands(L), member(X, L), marker_cut(X), X =:= 1)),
     assertz((user:probe_neck_cut_cps :- need_after_cut(X), write(X), nl, X =:= 1)).

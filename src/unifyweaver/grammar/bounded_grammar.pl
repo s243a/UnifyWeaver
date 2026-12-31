@@ -44,6 +44,9 @@ default_max_parses(16).
 %  Input is a string or atom, or tokens(List) as made by tokenize/2.
 %  Options: extra_words(Rows), lex/2 rows used beside the word table;
 %           max_parses(N), how many parses may be returned;
+%           without(Names), rules to leave out, by the names of rule_name/2.
+%           `complete` then means complete for that smaller grammar;
+%           nested(true), read relative clauses, also inside each other;
 %           rules(Module), another module with sentence//1 and unsupported//1.
 %           The tests of step G3 use it to change a rule. Trees must keep the
 %           shapes of the four patterns.
@@ -62,11 +65,11 @@ parse_sentence(Input, Options, Result) :-
     default_max_parses(Default),
     option(max_parses(MaxParses), Options, Default),
     must_be(nonneg, MaxParses),
+    rules_in_force(Options, Module),        % first, so that a wrong name never passes unseen
     check_input(Input, Extra, Checked),
     (   Checked = stop(Status, Detail)
     ->  Result = result(Status, Detail, none, [])
     ;   Checked = ready(Classified),
-        option(rules(Module), Options, bounded_grammar_rules),
         parse_classified(Module, Classified, MaxParses, Result)
     ).
 
@@ -218,10 +221,14 @@ canonical_trees(Trees, Distinct) :-
 % ---------------------------------------------------------------------------
 
 tree_facts(H, Tree, Facts) :-
-    tree_events(Tree, Events),
+    tree_events(Tree, MainEvents),
+    length(MainEvents, Main),
+    clause_events(Tree, Main, ClauseEvents, Links),
+    append(MainEvents, ClauseEvents, Events),
     findall(Start-NP,
             ( member(event(_, _, _, Roles), Events),
-              member(_-NP, Roles),
+              member(_-Whole, Roles),
+              core(Whole, NP),
               np_span(NP, Start, _)
             ),
             Found),
@@ -229,7 +236,8 @@ tree_facts(H, Tree, Facts) :-
     findall(X-NP, ( nth1(N, Sorted, _-NP), atom_concat(x, N, X) ), Entities),
     findall(Fact, ( member(X-NP, Entities), entity_fact(H, X, NP, Fact) ), EntityFacts),
     findall(Fact, ( member(Event, Events), event_fact(H, Entities, Event, Fact) ), EventFacts),
-    findall(purpose(H, e1, e2), memberchk(event(e2, _, _, _), Events), PurposeFacts),
+    findall(purpose(H, e1, e2), memberchk(event(e2, _, _, _), MainEvents), PurposeFacts),
+    findall(Fact, ( member(Link, Links), link_fact(H, Entities, Link, Fact) ), LinkFacts),
     findall(word(I, Owner, W),
             (   member(Owner-np(_, _, noun(I, W, _)), Entities)
             ;   member(Owner-np(_, Adjectives, _), Entities), member(adj(I, W, _), Adjectives)
@@ -240,7 +248,7 @@ tree_facts(H, Tree, Facts) :-
     findall(unit(H, U, Owner, span(I, End), token, W),
             ( nth1(N, ByPosition, word(I, Owner, W)), atom_concat(u, N, U), End is I + 1 ),
             UnitFacts),
-    append([EntityFacts, EventFacts, PurposeFacts, UnitFacts], Facts).
+    append([EntityFacts, EventFacts, PurposeFacts, LinkFacts, UnitFacts], Facts).
 
 % The events of a sentence, with who fills each role. A purpose is an event
 % that was intended, never one that is reported as done.
@@ -250,6 +258,43 @@ tree_events(motion(V, A, D),     [event(e1, V, asserted, [agent-A, destination-D
 tree_events(motion_purpose(V, A, D, intended(V2, A2, P)),
             [ event(e1, V, asserted, [agent-A, destination-D]),
               event(e2, V2, intended, [agent-A2, theme-P]) ]).
+
+% clause_events(+Tree, +Main, -Events, -Links): the events of the relative
+% clauses, by the position of their verbs, numbered after the Main events of
+% the sentence. Their mode is `described`: "the cat that chased the dog went"
+% tells which cat went. It doesn't report the chase as its own claim, so a
+% search must not count it as one. Links are clause(NP, E), the event that
+% says which NP is meant, and purpose(E, Goal).
+clause_events(Tree, Main, Events, Links) :-
+    findall(I-Raw, ( sub_term(Clause, Tree), nonvar(Clause), raw_event(Clause, I, Raw) ), Raws0),
+    sort(Raws0, Raws),              % each once: one who travels to do something is in the tree twice
+    findall(I-event(E, V, Mode, Roles),
+            ( nth1(N, Raws, I-raw(V, Mode, Roles, _)), M is Main + N, atom_concat(e, M, E) ),
+            Keyed),
+    pairs_values(Keyed, Events),
+    findall(Link,
+            ( member(I-raw(_, _, _, Of), Raws), memberchk(I-event(E, _, _, _), Keyed),
+              (   Of = describes(NP) -> Link = clause(NP, E)
+              ;   Of = goal_of(I1), memberchk(I1-event(E1, _, _, _), Keyed), Link = purpose(E1, E)
+              ) ),
+            Links).
+
+raw_event(rel(NP, Clause), I, raw(V, described, Roles, describes(NP))) :-
+    arg(1, Clause, V),
+    V = verb(I, _, _),
+    clause_roles(Clause, NP, Roles).
+raw_event(rel(NP, motion_purpose(verb(I0, _, _), gap, _, intended(V, gap, P))), I,
+          raw(V, intended, [agent-NP, theme-P], goal_of(I0))) :-
+    V = verb(I, _, _).
+
+clause_roles(transitive(_, gap, P), NP, [agent-NP, theme-P]) :- !.
+clause_roles(transitive_object(_, A, gap), NP, [agent-A, theme-NP]).
+clause_roles(passive(_, A, gap), NP, [agent-A, theme-NP]).
+clause_roles(motion(_, gap, D), NP, [agent-NP, destination-D]).
+clause_roles(motion_purpose(_, gap, D, _), NP, [agent-NP, destination-D]).
+
+link_fact(H, Entities, clause(NP, E), clause(H, X, E)) :- entity_of(Entities, NP, X).
+link_fact(H, _, purpose(E, Goal), purpose(H, E, Goal)).
 
 entity_fact(H, X, np(_, _, noun(_, _, Lemma)), entity(H, X, Lemma)).
 entity_fact(H, X, NP, np(H, X, span(Start, End), head(Head), det(Word, Tag))) :-
@@ -266,7 +311,14 @@ determiner_fields(det(_, Word, Tag), Word, Tag).
 event_fact(H, _, event(E, verb(_, _, Lemma), Mode, _), event(H, E, Lemma, Mode)).
 event_fact(H, Entities, event(E, _, _, Roles), role(H, E, Role, X)) :-
     member(Role-NP, Roles),
-    once(( member(X-Other, Entities), Other == NP )).
+    entity_of(Entities, NP, X).
+
+entity_of(Entities, NP, X) :-
+    core(NP, Core),
+    once(( member(X-Other, Entities), Other == Core )).
+
+% The noun phrase without its relative clause.
+core(NP, Core) :- ( NP = rel(Core0, _) -> Core = Core0 ; Core = NP ).
 
 % A noun phrase starts at its first word and ends just after its noun.
 np_span(np(Det, Adjectives, noun(Head, _, _)), Start, End) :-

@@ -1,0 +1,421 @@
+id	reader_a	reader_b	gemini	john	john_context	john_first
+s001_1	yes	yes	yes			
+s001_2	no	no	no			
+s001_3	yes	yes	yes			
+s002_1	yes	yes	yes			
+s002_2	no	no	no			
+s002_3	open	open	open			
+s003_1	open	open	open			
+s003_2	open	open	open			
+s003_3	yes	yes	yes			
+s004_1	yes	yes	yes			
+s004_2	no	no	no			
+s004_3	yes	yes	yes			
+s005_1	yes	yes	yes			
+s005_2	no	no	no			
+s005_3	open	open	open			
+s006_1	yes	yes	yes			
+s006_2	no	no	no			
+s006_3	yes	yes	yes			
+s007_1	yes	yes	yes			
+s007_2	no	no	no			
+s007_3	yes	yes	yes			
+s008_1	yes	yes	yes			
+s008_2	no	no	no			
+s008_3	open	open	open			
+s009_1	yes	yes	yes			
+s009_2	no	no	no			
+s009_3	yes	yes	yes			
+s010_1	yes	yes	yes			
+s010_2	no	no	no			
+s010_3	yes	yes	yes			
+s011_1	yes	yes	yes			
+s011_2	no	no	no			
+s011_3	open	open	open			
+s012_1	yes	yes	yes			
+s012_2	no	no	no			
+s012_3	yes	yes	yes			
+s013_1	open	open	open			
+s013_2	open	open	open			
+s013_3	open	open	open			
+s014_1	open	open	open			
+s014_2	open	open	open			
+s014_3	open	open	open			
+s015_1	yes	yes	yes			
+s015_2	no	no	no			
+s015_3	yes	yes	yes			
+s016_1	yes	yes	yes			
+s016_2	no	no	no	no	no	no
+s016_3	yes	yes	yes			
+s017_1	yes	yes	open	open	open	no
+s017_2	open	open	open			
+s017_3	open	open	open			
+s018_1	yes	yes	yes			
+s018_2	no	no	no			
+s018_3	yes	yes	yes			
+s019_1	yes	yes	yes			
+s019_2	no	no	no			
+s019_3	yes	yes	yes			
+s020_1	open	open	open			
+s020_2	open	open	open			
+s020_3	open	open	open			
+s021_1	yes	yes	yes			
+s021_2	no	no	no			
+s021_3	yes	yes	yes			
+s022_1	yes	yes	yes			
+s022_2	no	no	no			
+s022_3	yes	yes	yes			
+s023_1	yes	yes	yes			
+s023_2	no	no	no			
+s023_3	no	open	open	no	no	no
+s024_1	yes	yes	yes			
+s024_2	no	no	no			
+s024_3	yes	yes	yes			
+s025_1	yes	yes	yes			
+s025_2	no	no	no			
+s025_3	yes	yes	yes			
+s026_1	yes	yes	yes			
+s026_2	no	no	no			
+s026_3	open	open	open			
+s027_1	open	open	open			
+s027_2	open	open	open			
+s027_3	yes	yes	yes			
+s028_1	yes	yes	yes			
+s028_2	no	no	no			
+s028_3	yes	yes	yes			
+s029_1	yes	yes	yes			
+s029_2	no	no	no			
+s029_3	open	open	open			
+s030_1	yes	yes	yes			
+s030_2	no	no	no			
+s030_3	yes	yes	yes			
+s031_1	yes	yes	yes			
+s031_2	no	no	no			
+s031_3	open	yes	open	open	yes	yes
+s032_1	yes	yes	yes			
+s032_2	no	no	no			
+s032_3	open	open	open			
+s033_1	yes	yes	yes			
+s033_2	no	no	no			
+s033_3	yes	yes	yes			
+s034_1	yes	yes	yes			
+s034_2	no	no	no			
+s034_3	yes	yes	yes			
+s035_1	yes	yes	yes			
+s035_2	no	no	no			
+s035_3	open	open	open			
+s036_1	open	open	open			
+s036_2	open	open	open			
+s036_3	yes	yes	yes			
+s037_1	yes	yes	yes			
+s037_2	no	no	no			
+s037_3	yes	yes	yes			
+s038_1	yes	yes	open	yes	yes	yes
+s038_2	no	no	open	no	no	no
+s038_3	open	open	open			
+s039_1	open	open	open			
+s039_2	open	open	open			
+s039_3	yes	yes	yes			
+s040_1	yes	yes	yes			
+s040_2	no	no	no			
+s040_3	yes	yes	yes			
+s041_1	yes	yes	yes			
+s041_2	no	no	no			
+s041_3	open	open	open			
+s042_1	yes	yes	yes			
+s042_2	no	no	no			
+s042_3	yes	yes	yes			
+s043_1	yes	yes	yes			
+s043_2	no	no	no			
+s043_3	yes	yes	yes			
+s044_1	yes	yes	yes			
+s044_2	no	no	no			
+s044_3	open	open	open			
+s045_1	yes	yes	yes			
+s045_2	no	no	no			
+s045_3	yes	yes	yes			
+s046_1	yes	yes	yes			
+s046_2	no	no	no			
+s046_3	yes	yes	yes			
+s047_1	yes	yes	yes			
+s047_2	no	no	no			
+s047_3	open	open	open			
+s048_1	yes	yes	yes			
+s048_2	no	no	no			
+s048_3	yes	yes	yes			
+s049_1	yes	yes	yes			
+s049_2	no	no	no			
+s049_3	yes	yes	yes			
+s050_1	yes	yes	yes			
+s050_2	no	no	no			
+s050_3	yes	yes	open	left out		
+s051_1	yes	yes	yes			
+s051_2	no	no	no			
+s051_3	yes	yes	yes			
+s052_1	yes	yes	yes			
+s052_2	no	no	no			
+s052_3	yes	yes	yes			
+s053_1	yes	yes	yes			
+s053_2	no	no	no			
+s053_3	open	open	open			
+s054_1	yes	yes	yes			
+s054_2	no	no	no			
+s054_3	yes	yes	yes			
+s055_1	yes	yes	yes			
+s055_2	no	no	no			
+s055_3	yes	yes	yes			
+s056_1	yes	yes	yes			
+s056_2	no	no	no			
+s056_3	no	no	no			
+s057_1	yes	yes	yes			
+s057_2	no	no	no			
+s057_3	yes	yes	yes			
+s058_1	yes	yes	yes			
+s058_2	no	no	no			
+s058_3	yes	yes	yes			
+s059_1	yes	yes	yes			
+s059_2	no	no	no			
+s059_3	open	open	open			
+s060_1	yes	yes	yes			
+s060_2	no	no	no			
+s060_3	yes	yes	yes			
+s061_1	open	open	open			
+s061_2	open	open	open			
+s061_3	open	open	open			
+s062_1	yes	open	yes	open	open	open
+s062_2	no	open	no	open	open	open
+s062_3	open	open	open			
+s063_1	open	open	open			
+s063_2	open	open	open			
+s063_3	yes	yes	yes			
+s064_1	open	open	open			
+s064_2	open	open	open			
+s064_3	open	open	open			
+s065_1	open	open	open			
+s065_2	open	open	open			
+s065_3	open	open	open			
+s066_1	open	open	open			
+s066_2	open	open	open			
+s066_3	yes	yes	yes			
+s067_1	open	open	open			
+s067_2	open	open	open			
+s067_3	open	open	open			
+s068_1	open	open	open			
+s068_2	open	open	open			
+s068_3	open	open	open			
+s069_1	open	open	open			
+s069_2	open	open	open			
+s069_3	yes	yes	yes			
+s070_1	open	open	yes	left out		
+s070_2	open	open	no	left out		
+s070_3	open	open	yes	left out		
+s071_1	open	open	open			
+s071_2	open	open	open			
+s071_3	open	open	open			
+s072_1	open	open	yes	open	open	open
+s072_2	open	open	no	open	open	open
+s072_3	yes	yes	yes			
+s073_1	yes	yes	yes			
+s073_2	no	no	no			
+s073_3	yes	yes	yes			
+s074_1	open	open	yes	left out		
+s074_2	open	open	no	left out		
+s074_3	open	open	open			
+s075_1	open	open	open			
+s075_2	open	open	open			
+s075_3	yes	yes	yes			
+s076_1	no	no	no	no	no	no
+s076_2	yes	yes	yes			
+s076_3	no	no	no	open	no	open
+s077_1	open	open	open			
+s077_2	open	open	open			
+s077_3	open	open	open			
+s078_1	open	open	open			
+s078_2	open	open	open			
+s078_3	yes	yes	yes			
+s079_1	open	open	open			
+s079_2	open	open	open			
+s079_3	open	open	open			
+s080_1	yes	yes	yes			
+s080_2	no	no	no			
+s080_3	no	no	open	open	no	no
+s081_1	open	open	open			
+s081_2	open	open	open			
+s081_3	open	open	open			
+s082_1	yes	yes	open	open	no	open
+s082_2	no	no	open	open	yes	open
+s082_3	yes	yes	yes			
+s083_1	open	open	open			
+s083_2	open	open	open			
+s083_3	open	open	open			
+s084_1	open	open	open			
+s084_2	open	open	open			
+s084_3	open	open	open			
+s085_1	open	open	no	open	no	no
+s085_2	open	open	open			
+s085_3	yes	yes	yes			
+s086_1	open	open	open			
+s086_2	open	open	open			
+s086_3	open	open	open			
+s087_1	open	open	open			
+s087_2	open	open	open			
+s087_3	open	open	open			
+s088_1	open	open	open			
+s088_2	open	open	open			
+s088_3	yes	yes	yes			
+s089_1	open	open	yes	open	yes	yes
+s089_2	open	open	no	open	no	no
+s089_3	open	open	yes	open	yes	no
+s090_1	no	no	open	open	no	no
+s090_2	yes	yes	open	open	yes	yes
+s090_3	open	open	open			
+s091_1	open	open	open			
+s091_2	open	open	open	open	open	open
+s091_3	yes	yes	yes			
+s092_1	open	open	open			
+s092_2	open	open	open	open	no	no
+s092_3	open	open	open			
+s093_1	open	open	open			
+s093_2	open	open	open			
+s093_3	open	open	open			
+s094_1	open	open	open			
+s094_2	open	open	open			
+s094_3	yes	yes	yes			
+s095_1	open	open	open			
+s095_2	open	open	open			
+s095_3	open	open	open			
+s096_1	open	open	open			
+s096_2	open	open	open			
+s096_3	open	open	open			
+s097_1	open	open	open	open	no	open
+s097_2	open	open	open			
+s097_3	yes	yes	yes			
+s098_1	open	open	open			
+s098_2	open	open	open			
+s098_3	open	open	open			
+s099_1	open	open	open			
+s099_2	open	open	open			
+s099_3	skip	open	no	left out		
+s100_1	no	no	open	open	open	open
+s100_2	yes	yes	open	no	no	no
+s100_3	yes	yes	yes			
+s101_1	open	open	open			
+s101_2	open	open	open			
+s101_3	yes	yes	yes			
+s102_1	open	open	open			
+s102_2	open	open	open			
+s102_3	open	open	open			
+s103_1	open	open	open			
+s103_2	open	open	open			
+s103_3	open	open	open			
+s104_1	open	open	open			
+s104_2	open	open	open			
+s104_3	yes	yes	yes			
+s105_1	open	open	open			
+s105_2	open	open	open			
+s105_3	open	open	open			
+s106_1	no	no	no			
+s106_2	yes	yes	yes			
+s106_3	open	open	open			
+s107_1	yes	yes	yes			
+s107_2	no	no	no			
+s107_3	yes	yes	yes			
+s108_1	open	open	open			
+s108_2	open	open	open			
+s108_3	open	open	open			
+s109_1	open	open	no	no	no	no
+s109_2	open	open	yes	open	yes	yes
+s109_3	open	open	open			
+s110_1	open	open	open			
+s110_2	open	open	open			
+s110_3	yes	yes	yes			
+s111_1	open	open	open			
+s111_2	open	open	open			
+s111_3	open	open	open			
+s112_1	yes	yes	open	left out		
+s112_2	no	no	open	left out		
+s112_3	open	open	open			
+s113_1	open	open	open			
+s113_2	open	open	open			
+s113_3	yes	yes	yes			
+s114_1	open	open	open			
+s114_2	open	open	open			
+s114_3	open	open	open			
+s115_1	open	open	open			
+s115_2	open	open	open			
+s115_3	open	open	open			
+s116_1	yes	yes	open	yes	yes	yes
+s116_2	no	no	open	no	no	no
+s116_3	yes	yes	yes			
+s117_1	yes	yes	yes			
+s117_2	no	no	no	no	no	open
+s117_3	yes	yes	yes			
+s118_1	open	open	open			
+s118_2	open	open	open			
+s118_3	open	open	open			
+s119_1	open	open	open			
+s119_2	open	open	open			
+s119_3	yes	yes	yes			
+s120_1	open	open	open			
+s120_2	open	open	open			
+s120_3	open	open	open			
+s121_1	no	no	no			
+s121_2	yes	yes	yes			
+s121_3	no	no	no			
+s122_1	no	no	no			
+s122_2	yes	yes	yes			
+s122_3	open	open	open			
+s123_1	no	no	no			
+s123_2	yes	yes	yes			
+s123_3	yes	yes	yes			
+s124_1	no	no	no			
+s124_2	yes	yes	yes			
+s124_3	no	no	no			
+s125_1	open	open	open			
+s125_2	open	open	open			
+s125_3	skip	open	no	left out		
+s126_1	no	no	no			
+s126_2	yes	yes	yes			
+s126_3	yes	yes	yes			
+s127_1	no	no	no			
+s127_2	yes	yes	yes			
+s127_3	open	open	open			
+s128_1	open	open	open			
+s128_2	open	open	open			
+s128_3	open	open	open			
+s129_1	no	no	no			
+s129_2	yes	yes	yes			
+s129_3	yes	yes	yes			
+s130_1	no	no	no			
+s130_2	yes	yes	yes			
+s130_3	no	no	no			
+s131_1	no	no	no			
+s131_2	yes	yes	yes			
+s131_3	no	open	open	left out		
+s132_1	no	no	no			
+s132_2	yes	yes	yes			
+s132_3	yes	yes	yes			
+s133_1	no	no	no			
+s133_2	yes	yes	yes			
+s133_3	yes	open	open	left out		
+s134_1	no	no	no			
+s134_2	yes	yes	yes			
+s134_3	open	open	yes	yes	yes	yes
+s135_1	no	no	no			
+s135_2	yes	yes	yes			
+s135_3	no	no	no			
+s136_1	no	no	no			
+s136_2	yes	yes	yes			
+s136_3	no	open	open	no	no	no
+s137_1	no	no	no			
+s137_2	yes	yes	yes			
+s137_3	yes	yes	yes			
+s138_1	open	open	open			
+s138_2	open	open	open			
+s138_3	open	open	open			
+s139_1	no	no	no			
+s139_2	yes	yes	yes			
+s139_3	skip	open	no	no	no	no
+s140_1	open	open	open			
+s140_2	open	open	open			
+s140_3	yes	yes	yes			

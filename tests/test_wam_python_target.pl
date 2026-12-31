@@ -344,7 +344,7 @@ user:py_items_api_demo.
 test(python_planning_uses_common_items_api) :-
     once(source_file(wam_python_target:compile_wam_predicate_to_python(_, _, _, _), Path)),
     read_file_to_string(Path, Content, []),
-    sub_string(Content, _, _, _, "compile_predicate_to_wam_items(PredIndicator, [ite_use_y_level(true)], Items)"),
+    sub_string(Content, _, _, _, "compile_predicate_to_wam_items(PredIndicator, [ite_use_y_level(true), called_aggregates([])], Items)"),
     sub_string(Content, _, _, _, "python_wam_items_plan(Items, Wam)"),
     sub_string(Content, _, _, _, "compile_wam_predicate_items_to_python(Pred/Arity, Items, Options, PredCode)"),
     !.
@@ -354,7 +354,7 @@ test(python_lowered_mode_keeps_text_plan) :-
     read_file_to_string(Path, Content, []),
     sub_string(Content, _, _, _, "python_wam_emit_ir_mode(Options, IrMode)"),
     sub_string(Content, _, _, _, "wam_ir_mode(wam_python, EmitMode, Options, IrMode)"),
-    sub_string(Content, _, _, _, "compile_predicate_to_wam_text(PredIndicator, [ite_use_y_level(true)], WamText)"),
+    sub_string(Content, _, _, _, "compile_predicate_to_wam_text(PredIndicator, [ite_use_y_level(true), called_aggregates([])], WamText)"),
     sub_string(Content, _, _, _, "wam_plan_text(Wam, WamText)"),
     !.
 
@@ -2372,7 +2372,7 @@ test(generated_project_runs_term_builtins) :-
 			run_generated_query(ProjectDir, 'term_demo/0', Output),
 			once(sub_string(Output, _, _, _, "A1 = g")),
 			once(sub_string(Output, _, _, _, "A3 = 7")),
-			once(sub_string(Output, _, _, _, "A4 = f/2")),
+			once(sub_string(Output, _, _, _, "A4 = f\n")),
 			once(sub_string(Output, _, _, _, "A5 = 2"))
 		),
 		cleanup_tmp_dir(ProjectDir)).

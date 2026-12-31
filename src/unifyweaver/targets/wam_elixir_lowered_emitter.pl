@@ -26,7 +26,7 @@
     % is eligible for host-native parallel emission.
     tier2_purity_eligible/3,      % +Pred, +Arity, -Cert
     % Tier-2 super-wrapper emitter. Takes clause segments + options,
-    % emits either the cond-based Task.async_stream fan-out or an
+    % emits either the cond-based parallel fan-out or an
     % empty string (gates rejected). Not wired into the main emission
     % path yet — live hook-up is a follow-on PR.
     par_wrap_segment/4            % +Pred/Arity, +Segments, +Options, -Code
@@ -38,7 +38,7 @@
 :- use_module('wam_elixir_utils', [reg_id/2, is_label_part/1, camel_case/2, parse_arity/2,
                                    elixir_scope_cuts/4]).
 :- use_module('../targets/wam_text_parser', [wam_classify_constant_token/2, wam_check_aggregates/2]).
-:- use_module('../core/purity_certificate', [analyze_predicate_purity/2, clauses_keep_order/2]).
+:- use_module('../core/purity_certificate', [analyze_predicate_purity/2, clauses_keep_order/2, open_effects/3]).
 :- use_module('../core/predicate_preprocessing',
               [declared_preprocess_metadata/4]).
 
@@ -127,9 +127,10 @@ render_compiled_module(CamelMod, CamelPred, PredIndicator, PredStr, ShapeComment
         % without pushing a try_me_else CP for the next clause —
         % each branch enumerates ONLY its own clauses solutions,
         % avoiding the duplicate-enumeration finding from #1706.
-        generate_all_segments(Segments, Labels, "_branch", BranchFuncCodes)
+        clause_branches(Segments, Branches),
+        generate_all_segments(Pred/Arity, Branches, Labels, "_branch", BranchFuncCodes)
     ),
-    generate_all_segments(Segments, Labels, Suffix, ImplFuncCodes),
+    generate_all_segments(Pred/Arity, Segments, Labels, Suffix, ImplFuncCodes),
     append(ImplFuncCodes, BranchFuncCodes, FuncCodes),
     atomic_list_concat(FuncCodes, '\n\n', FuncsBody),
     % `def run(state)` always delegates to `clause_main` — which is the
@@ -174,6 +175,7 @@ render_compiled_module(CamelMod, CamelPred, PredIndicator, PredStr, ShapeComment
       end
     catch
       {:fail, _} -> :fail
+      {:return, {:ok, final}} -> {:ok, WamRuntime.materialise_args(final)}
       {:return, result} -> result
       # PR #2: an uncaught Prolog throw (no enclosing catch/3 on
       # the BEAM stack matched the thrown term) reaches here. Mirror
@@ -897,7 +899,7 @@ extract_segment_body([Line|Rest], PC, Body, Next, NPC) :-
         extract_segment_body(Rest, PC1, RestBody, Next, NPC)
     ).
 
-generate_all_segments(Segments, Labels, Suffix, SegCodes) :-
+generate_all_segments(PredIndicator, Segments0, Labels, Suffix, SegCodes) :-
     % Build a list of per-segment code-lists and flatten with append/2
     % at the end. The previous recursive append(ThisSegCodes,
     % RestCodes, _) was O(N²) over segment count — noticeable on
@@ -907,6 +909,7 @@ generate_all_segments(Segments, Labels, Suffix, SegCodes) :-
     % emit `clause_X_impl` names while the surface `clause_X` slot is
     % taken by the super-wrapper. For the default Suffix="" path every
     % emitted byte is byte-for-byte identical to the pre-wiring output.
+    note_order_ahead(PredIndicator, Segments0, Labels, Segments),
     maplist(segment_layout(Suffix, Segments), Segments, Layouts0),
     link_aggregates(Layouts0, Layouts),
     maplist(generate_one_segment(Labels, Suffix), Layouts, SegCodesNested),
@@ -914,6 +917,168 @@ generate_all_segments(Segments, Labels, Suffix, SegCodes) :-
 
 generate_one_segment(Labels, Suffix, layout(FuncName, HeadType, Prefix, SubSegs), ThisSegCodes) :-
     emit_sub_segments(SubSegs, FuncName, HeadType, Prefix, Labels, Suffix, ThisSegCodes).
+
+%% note_order_ahead(+PredIndicator, +Segments0, +Labels, -Segments)
+%  Two things that a clause can still do after a call need the answers of the
+%  call one after the other: a `!`, which drops the ones that are left, and a
+%  side effect, which happens once for each answer and in their order. Put
+%  order_ahead(true) before each call from which one of them can still be
+%  reached in the clause, and order_ahead(false) before the others. The runtime
+%  keeps it in the clause's env frame. While one is ahead, the parallel wrapper
+%  runs its clauses in order.
+%
+%  A call without a frame of its clause would write the note in a caller's.
+%  That is an error here. For a `!`, a goal that is only known at run time needs
+%  nothing more: call/N, catch/3 and (^)/2 are `call` instructions too.
+%
+%  A predicate with neither stays as it is: its env frames have no mark.
+note_order_ahead(PredIndicator, Segments0, Labels, Segments) :-
+    findall(PC-Instr, ( member(_-Instrs, Segments0), member(PC-Instr, Instrs) ), Code),
+    (   memberchk(_-call(_, _), Code),      % the notes are only at calls
+        ordering_pcs(PredIndicator, Code, Ordering),
+        Ordering = [_|_]
+    ->  list_to_assoc(Code, CodeAt),
+        findall(Name-PC, ( member(Label-PC, Labels), atom_string(Label, Name) ), Targets),
+        Code = [Entry-_ | _],
+        calls_have_frames([Entry-no_frame], [], CodeAt, Targets),
+        maplist(note_segment_order(CodeAt, Targets, Ordering), Segments0, Segments)
+    ;   Segments = Segments0
+    ).
+
+%% ordering_pcs(+PredIndicator, +Code, -PCs)
+%  Where Code has a `!` of the clause or something that may have a side effect.
+%  This looks at the code itself. It is not enough that a predicate of the same
+%  name is certified pure: the code may be of another module, and the names in it
+%  have no module. See open_effects/3 for what a certificate settles.
+ordering_pcs(PredIndicator, Code, PCs) :-
+    findall(PC,
+            ( member(PC-Instr, Code),
+              (   Instr = builtin_call("!/0", _) -> true
+              ;   instr_effects(PredIndicator, Instr, [_|_])
+              ) ),
+            PCs).
+
+instr_effects(PredIndicator, Instr, Effects) :-
+    ( Instr = builtin_call(Op, _) ; Instr = call(Op, _) ; Instr = execute(Op) ),
+    !,
+    (   split_pred_arity(Op, Name, Arity)
+    ->  open_effects(PredIndicator, Name/Arity, Effects)
+    ;   Effects = [unknown(Op)]
+    ).
+
+%% code_has_effect(+PredIndicator, +Cert, +Segments) is semidet.
+%  The code of the clauses has a side effect, or something that may have one and
+%  that Cert does not settle. The clauses that Cert is about may not be the ones
+%  of this code, and a declaration does not settle an effect that is visible.
+code_has_effect(PredIndicator, Cert, Segments) :-
+    member(_-Instrs, Segments),
+    member(_-Instr, Instrs),
+    instr_effects(PredIndicator, Instr, [_|_]),
+    !,
+    (   Cert = purity_cert(_, declared, _, _)
+    ->  format(user_error,
+               '[WAM-Elixir] ~w is declared parallel, but its code has a side effect: \c
+its clauses run in order.~n', [PredIndicator])
+    ;   true
+    ).
+
+split_pred_arity(Op, Name, Arity) :-
+    atom_string(OpAtom, Op),
+    once(( sub_atom(OpAtom, B, 1, A, '/'), sub_atom(OpAtom, _, A, 0, ArityAtom),
+           atom_number(ArityAtom, Arity), integer(Arity) )),
+    sub_atom(OpAtom, 0, B, _, Name).
+
+note_segment_order(CodeAt, Targets, Ordering, Name-Instrs0, Name-Instrs) :-
+    foldl([PC-Instr, Out, Rest]>>(
+              (   Instr = call(_, _)
+              ->  ( order_is_ahead(PC, CodeAt, Targets, Ordering) -> Ahead = true ; Ahead = false ),
+                  Out = [PC-order_ahead(Ahead), PC-Instr | Rest]
+              ;   Out = [PC-Instr | Rest]
+              )),
+          Instrs0, Instrs, []).
+
+%% calls_have_frames(+Todo, +Seen, +CodeAt, +Targets)
+%  Follow every way through the predicate, with whether the frame of the clause
+%  is there. Backtracking into a label restores what there was at its
+%  try_me_else.
+calls_have_frames([], _, _, _).
+calls_have_frames([At | Todo], Seen, CodeAt, Targets) :-
+    (   At = PC-Frame0,
+        \+ memberchk(At, Seen),
+        get_assoc(PC, CodeAt, Instr)
+    ->  (   Instr = call(P, _), Frame0 == no_frame
+        ->  throw(error(wam_elixir_call_without_frame(P), calls_have_frames/4))
+        ;   Instr == allocate -> Frame = frame
+        ;   Instr == deallocate -> Frame = no_frame
+        ;   Frame = Frame0
+        ),
+        findall(To-Frame, flows_to(Instr, PC, Targets, To), More),
+        append(More, Todo, Todo1),
+        calls_have_frames(Todo1, [At | Seen], CodeAt, Targets)
+    ;   calls_have_frames(Todo, Seen, CodeAt, Targets)
+    ).
+
+flows_to(Instr, _, Targets, To) :-
+    ( Instr = jump(L) ; Instr = try_me_else(L) ; Instr = retry_me_else(L) ),
+    atom_string(L, Name),
+    memberchk(Name-To, Targets).
+% An indexing instruction names labels as `key:label`, and the one for lists as
+% a token of its own.
+flows_to(Instr, _, Targets, To) :-
+    is_switch_instr_pc(_-Instr),
+    arg(1, Instr, Tokens),
+    member(Token, Tokens),
+    ( split_last_colon(Token, _, L) ; L = Token ),
+    atom_string(L, Name),
+    memberchk(Name-To, Targets).
+flows_to(Instr, PC, _, To) :-
+    \+ memberchk(Instr, [proceed, execute(_), fail, halt, jump(_)]),
+    To is PC + 1.
+
+%% order_is_ahead(+PC, +CodeAt, +Targets, +Ordering) is semidet.
+%  One of the places in Ordering can run after the call at PC. The way there may
+%  backtrack into an else-arm or the right arm of a disjunction. It ends where
+%  the clause ends and at the end of a findall/3 goal that the call is in. A
+%  findall/3 after the call keeps a `!` in its goal to itself, but not a side
+%  effect.
+order_is_ahead(PC, CodeAt, Targets, Ordering) :-
+    Next is PC + 1,
+    order_is_ahead_([Next], [], CodeAt, Targets, Ordering).
+
+order_is_ahead_([PC | PCs], Seen, CodeAt, Targets, Ordering) :-
+    (   \+ memberchk(PC, Seen),
+        get_assoc(PC, CodeAt, Instr)
+    ->  (   memberchk(PC, Ordering)
+        ->  true
+        ;   aggregate_boundary(Instr), Instr \= end_aggregate(_),
+            after_aggregate(PC, 0, CodeAt, End),
+            member(Inside, Ordering), Inside > PC, Inside < End,
+            get_assoc(Inside, CodeAt, Effect), Effect \= builtin_call("!/0", _)
+        ->  true
+        ;   findall(To, goes_on_at(Instr, PC, CodeAt, Targets, To), More),
+            append(More, PCs, Todo),
+            order_is_ahead_(Todo, [PC | Seen], CodeAt, Targets, Ordering)
+        )
+    ;   order_is_ahead_(PCs, Seen, CodeAt, Targets, Ordering)
+    ).
+
+goes_on_at(Instr, PC, CodeAt, Targets, To) :-
+    (   aggregate_boundary(Instr)
+    ->  Instr \= end_aggregate(_),
+        after_aggregate(PC, 0, CodeAt, To)
+    ;   flows_to(Instr, PC, Targets, To)
+    ).
+
+after_aggregate(PC, Depth0, CodeAt, To) :-
+    get_assoc(PC, CodeAt, Instr),
+    (   Instr = end_aggregate(_) -> Depth is Depth0 - 1
+    ;   aggregate_boundary(Instr) -> Depth is Depth0 + 1
+    ;   Depth = Depth0
+    ),
+    Next is PC + 1,
+    (   Depth =:= 0 -> To = Next
+    ;   after_aggregate(Next, Depth, CodeAt, To)
+    ).
 
 %% link_aggregates(+Layouts0, -Layouts)
 %  Name, at each `begin_aggregate`, the function that runs after the matching
@@ -1506,20 +1671,22 @@ lower_instr_list([PC-Instr|Rest], Labels, FuncName, Suffix, [Expr|Exprs]) :-
 %   - checks `aggregate_frame_on_top?/1` — a branch returns when it
 %     backtracks into the aggregate frame, so no other choice point may
 %     come first; if one does, falls back to sequential;
+%   - checks `order_ahead?/1` — a `!` that a caller has still to run, before
+%     the aggregate has its solution, drops the later clauses, which a
+%     branch cannot do for the others, and a side effect there has to come
+%     in the order of the answers; if there is one, falls back to
+%     sequential;
 %   - checks `parallel_depth > 0` — nested forks suppressed, fall back;
 %   - otherwise pins the cut barrier, increments parallel_depth, fans
-%     out via `Task.async_stream` with a per-branch try/catch so CPS
-%     throws convert to return values (see
-%     `examples/debug_tier2_async_stream_throw_catch.exs` — naked throws
-%     crash the parent process on any BEAM node, not just termux), and
-%     hands full-exhaustion branch results to `merge_into_aggregate/2`.
+%     out via `run_branches/2`, and hands its results to
+%     `merge_into_aggregate/2`.
 %
 % Four static gates at Prolog level:
 %   1. `intra_query_parallel(false)` option absent — runtime kill-switch.
 %   2. `tier2_purity_eligible/3` succeeds (purity ≥ 0.85, verdict pure).
-%   3. Segment count ≥ 3 — matches Haskell\'s `forkMinBranches`.
-%   4. `only_clause_segments/1` — every segment becomes a branch, so none
-%      may be a part of a clause, such as an arm of an if-then-else.
+%   3. `clause_branches/2` — the segments are the clauses, one branch each.
+%      None may be a part of a clause, such as an arm of an if-then-else.
+%   4. Clause count ≥ 3 — matches Haskell\'s `forkMinBranches`.
 %
 % Wired into `render_compiled_module/8` via the `Suffix` parameter
 % threaded through the segment-emission pipeline. On gate-pass the
@@ -1538,9 +1705,10 @@ lower_instr_list([PC-Instr|Rest], Labels, FuncName, Suffix, [Expr|Exprs]) :-
 %  flow) are reachable via the super-wrapper\'s cond arms.
 par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     \+ option(intra_query_parallel(false), Options),
-    tier2_purity_eligible(Pred, Arity, _Cert),
-    length(Segments, N), N >= 3,
-    only_clause_segments(Segments),
+    tier2_purity_eligible(Pred, Arity, Cert),
+    clause_branches(Segments, Branches),
+    length(Branches, N), N >= 3,
+    \+ code_has_effect(Pred/Arity, Cert, Branches),
     % Cost-aware gate: opt-in via `forkMinCost(N)` Option. The
     % per-clause body is statically scored (1 unit baseline, 5 for
     % calls/builtin_calls, 10 for begin_aggregate, etc.); only the
@@ -1568,7 +1736,7 @@ par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     % ONLY its own clauses solutions — avoids the chain-CP
     % duplicates from Phase 4bs runtime probe.
     maplist([Name-_Instrs, BranchFunc]>>segment_func_name(Name, "_branch", BranchFunc),
-            Segments, BranchFuncs),
+            Branches, BranchFuncs),
     % Companion to forkMinCost (static codegen-time gate): if the
     % user passes runtime_cost_probe(ThresholdUs), emit a probe-
     % wrapped super-wrapper that measures the first sequential call
@@ -1585,32 +1753,43 @@ par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     ).
 par_wrap_segment(_Pred, _Segments, _Options, "").
 
-%% only_clause_segments(+Segments) is semidet.
-%  The segments are the clauses of the predicate, each at the label that the
-%  one before it names as its alternative, and nothing else. A clause may have
-%  its body at a label of its own (L_p_2_3: trust_me, then L_p_2_3_body:).
-%  An if-then-else, a disjunction or a negation has labels and a choice point
+%% clause_branches(+Segments, -Branches) is semidet.
+%  Branches has one segment for each clause, in clause order. The parallel
+%  wrapper runs each of them once.
+%
+%  The segments must be the clauses of the predicate, each at the label that
+%  the one before it names as its alternative, and nothing else. An
+%  if-then-else, a disjunction or a negation has labels and a choice point
 %  inside its clause. An arm on its own is no clause: it needs what the clause
 %  did before it, and whether it may run depends on the condition.
-only_clause_segments([_-Instrs | Rest]) :-
-    choice_instrs(Instrs, [try_me_else(Next)]),
-    clause_chain(Next, Rest).
+%
+%  A clause may have its body at a label of its own (L_p_2_3: trust_me, then
+%  L_p_2_3_body:), which the indexing jumps to. Both are one branch. The
+%  indexing itself, before the first clause, is in none: it would run other
+%  clauses in the first one's branch, or skip the first one. A branch tries
+%  its clause, and the head unification decides.
+clause_branches([Name-Instrs0 | Rest], [Name-Instrs | Branches]) :-
+    choice_instrs(Instrs0, [try_me_else(Next)]),
+    exclude(is_switch_instr_pc, Instrs0, Instrs),
+    clause_chain(Next, Rest, Branches).
 
-clause_chain(Label, [Name-Instrs | Rest0]) :-
+clause_chain(Label, [Name-Instrs0 | Rest0], [Name-Instrs | Branches]) :-
     same_label(Label, Name),
-    choice_instrs(Instrs, [Choice]),
+    choice_instrs(Instrs0, [Choice]),
     (   Rest0 = [Body-BodyInstrs | Rest1],
         string_concat(Name, "_body", BodyName),
         same_label(BodyName, Body),
         choice_instrs(BodyInstrs, [])
-    ->  Rest = Rest1
-    ;   Rest = Rest0
+    ->  Rest = Rest1,
+        append(Instrs0, BodyInstrs, Instrs)
+    ;   Rest = Rest0,
+        Instrs = Instrs0
     ),
-    clause_chain_next(Choice, Rest).
+    clause_chain_next(Choice, Rest, Branches).
 
-clause_chain_next(trust_me, []).
-clause_chain_next(retry_me_else(Next), Rest) :-
-    clause_chain(Next, Rest).
+clause_chain_next(trust_me, [], []).
+clause_chain_next(retry_me_else(Next), Rest, Branches) :-
+    clause_chain(Next, Rest, Branches).
 
 choice_instrs(Instrs, Choices) :-
     findall(Instr,
@@ -1717,6 +1896,12 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
       not WamRuntime.aggregate_frame_on_top?(state) ->
         ~w(state)
 
+      # A `!` of a caller drops the alternatives of this call. A branch
+      # cannot drop those that the other branches run. A side effect of a
+      # caller comes after each answer, in their order.
+      WamRuntime.order_ahead?(state) ->
+        ~w(state)
+
       Map.get(state, :parallel_depth, 0) > 0 ->
         ~w(state)
 
@@ -1751,49 +1936,7 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
 
         branches = [~w]
 
-        branch_results =
-          branches
-          |> Task.async_stream(fn branch ->
-               try do
-                 # Branchs clause body proceeds via state.cp = the
-                 # parents post-call continuation (typically the
-                 # findalls k1, which contains aggregate_collect +
-                 # throw fail). The throw drives backtrack-in-branch-
-                 # mode, which returns {:branch_exhausted, accum} as
-                 # the wrap_segment catchs `other` arm. That tuple
-                 # propagates up through state.cp.(state) as the
-                 # branchs return value.
-                 case branch.(branch_state) do
-                   {:branch_exhausted, accum} when is_list(accum) -> accum
-                   _ -> []
-                 end
-               catch
-                 # If backtrack ever re-throws fail (no more CPs at
-                 # all — shouldnt happen in normal flow because the
-                 # agg frame stays as a sentinel), the branch
-                 # contributes nothing.
-                 {:fail, _s} -> []
-                 # Phase 4 risk #1: multi-clause helpers called from
-                 # the branchs body use switch_on_constant + throw
-                 # {:return, _} to short-circuit clause dispatch. The
-                 # short-circuited clauses eventual proceed reaches
-                 # the branchs stub cp and produces a
-                 # {:branch_exhausted, accum} result; thats what gets
-                 # wrapped in :return. Unwrap it here so it counts as
-                 # this branchs contribution. Other :return shapes
-                 # (which shouldnt occur in branch context) collapse
-                 # to no contribution.
-                 {:return, {:branch_exhausted, accum}} when is_list(accum) -> accum
-                 {:return, _} -> []
-               end
-             end,
-             on_timeout: :kill_task,
-             ordered: false,
-             max_concurrency: System.schedulers_online())
-          |> Enum.flat_map(fn
-            {:ok, solutions} when is_list(solutions) -> solutions
-            _ -> []
-          end)
+        branch_results = WamRuntime.run_branches(branches, branch_state)
 
         # Merge all branch contributions into the parents agg frame,
         # then throw fail to drive the parents standard backtrack ->
@@ -1803,7 +1946,7 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
         throw({:fail, merged})
     end
   end',
-    [EntryFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, BranchListInner]).
+    [EntryFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, BranchListInner]).
 
 %% emit_par_tier2_wrapper_with_probe(+EntryFunc, +EntryImplFunc,
 %%   +BranchImplFuncs, +PredKey, +ThresholdUs, -Code)
@@ -1812,8 +1955,8 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
 %  the cond block dispatches to one of three behaviours based on a
 %  per-predicate decision in the WamRuntime ETS table:
 %
-%    :go_parallel    — fan out via Task.async_stream (existing
-%                      parallel-arm code, inlined verbatim).
+%    :go_parallel    — fan out via run_branches/2, as the wrapper
+%                      without the probe does.
 %    :go_sequential  — call the sequential _impl directly.
 %    :probe          — measure the sequential call via :timer.tc/1,
 %                      then update the decision table with the
@@ -1835,6 +1978,12 @@ emit_par_tier2_wrapper_with_probe(EntryFunc, EntryImplFunc, BranchImplFuncs,
       # A choice point above the aggregate frame, such as the one of a
       # condition or of an earlier goal, belongs to none of the branches.
       not WamRuntime.aggregate_frame_on_top?(state) ->
+        ~w(state)
+
+      # A `!` of a caller drops the alternatives of this call. A branch
+      # cannot drop those that the other branches run. A side effect of a
+      # caller comes after each answer, in their order.
+      WamRuntime.order_ahead?(state) ->
         ~w(state)
 
       Map.get(state, :parallel_depth, 0) > 0 ->
@@ -1866,34 +2015,13 @@ emit_par_tier2_wrapper_with_probe(EntryFunc, EntryImplFunc, BranchImplFuncs,
 
             branches = [~w]
 
-            branch_results =
-              branches
-              |> Task.async_stream(fn branch ->
-                   try do
-                     case branch.(branch_state) do
-                       {:branch_exhausted, accum} when is_list(accum) -> accum
-                       _ -> []
-                     end
-                   catch
-                     {:fail, _s} -> []
-                     {:return, {:branch_exhausted, accum}} when is_list(accum) -> accum
-                     {:return, _} -> []
-                   end
-                 end,
-                 on_timeout: :kill_task,
-                 ordered: false,
-                 max_concurrency: System.schedulers_online())
-              |> Enum.flat_map(fn
-                {:ok, solutions} when is_list(solutions) -> solutions
-                _ -> []
-              end)
-
+            branch_results = WamRuntime.run_branches(branches, branch_state)
             merged = WamRuntime.merge_into_aggregate(state, branch_results)
             throw({:fail, merged})
         end
     end
   end',
-    [EntryFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, PredKey,
+    [EntryFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, EntryImplFunc, PredKey,
      EntryImplFunc, EntryImplFunc, PredKey, ThresholdUs, BranchListInner]).
 
 % ============================================================================
@@ -2095,6 +2223,11 @@ wam_elixir_lower_instr(cut_to_guard(L), _PC, _Labels, _FuncName, _Suffix, Code) 
     format(string(Code), '    state = WamRuntime.cut_to_guard(state, {__MODULE__, "~w"}, false)', [L]).
 wam_elixir_lower_instr(cut_above_guard(L), _PC, _Labels, _FuncName, _Suffix, Code) :-
     format(string(Code), '    state = WamRuntime.cut_to_guard(state, {__MODULE__, "~w"}, true)', [L]).
+
+% order_ahead Bool — see note_order_ahead/4. No WAM instruction: the emitter puts
+% it before the calls of a predicate with a `!`.
+wam_elixir_lower_instr(order_ahead(Ahead), _PC, _Labels, _FuncName, _Suffix, Code) :-
+    format(string(Code), '    state = WamRuntime.note_order_ahead(state, ~w)', [Ahead]).
 
 % jump L — unconditional transfer to label L's segment. Ends a then-branch
 % (jump to the continuation) and is also injected as the else branch's
