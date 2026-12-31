@@ -1,6 +1,6 @@
 # Do BERT's higher layers say more about pairs of words?
 
-**Plan for UnifyWeaver · Written on John's word, Dec 27, 2026 · The pilot's sentences are written ([#4689](https://github.com/s243a/UnifyWeaver/pull/4689)). No readout code exists and BERT hasn't run**
+**Plan for UnifyWeaver · Written on John's word, Dec 27, 2026 · The pilot's sentences are written ([#4689](https://github.com/s243a/UnifyWeaver/pull/4689)). The pilot's code is written and rehearsed on made-up numbers. BERT hasn't run**
 
 **John's idea.** One word's sense needs few layers. Higher layers may tell us more about several words together (n-tuples). If so, that also says how much of BERT a task needs: stopping at layer 6 may be fine for single words and too early for relations.
 
@@ -93,16 +93,16 @@ None of the locked word-sense test's 48 families or the 47 held ones is used. Th
 
 BERT stays frozen, and every layer from 0 to 12 is exported once.
 
-- **Partner.** Two small projections per layer turn each person's state into 32 numbers, one as "asker" and one as "candidate". The candidate with the larger dot product wins. All four people take a turn as asker in every sentence.
+- **Partner.** Two small projections per layer turn each person's state into 32 numbers, one as "asker" and one as "candidate". The candidate with the larger dot product wins. The two candidates are handed to the readout, the two people with the other role. It doesn't have to find them. All four people take a turn as asker in every sentence.
 - **Role and sense.** One projection into 64 numbers and a two-way choice (role isn't balanced against place, so it's shown next to a readout of places alone), so every task's projections have the same number of weights. Rank 64 on each side of the pair is a declared sensitivity check.
-- **The same for all tasks:** training families, epochs, stopping rule, three seeds, equal weight per layer.
+- **The same for all tasks:** training families, stopping rule, three seeds, equal weight per layer. Each layer keeps its own best epoch, since a layer at chance would otherwise stop the others early. One shared epoch is a sensitivity check.
 
 **The one check that must give exactly one half** **[math]**: layer 0. No context is mixed in there, so the readout sees only names and places, and every such input comes once with each answer. Any other value on a balanced set stops the run, as the exact halves did before.
 
 **Controls that are reported, with no value they must have:**
 
 - **One word in context, the other without:** asker from layer *l* and candidate from layer 0, and the reverse. After BERT has read the sentence, one word's state may already carry the name or place of its partner. That would be a finding and not a fault. The gap to the readout with both words in context shows how much the second word adds.
-- **Surface only:** a readout trained on places, punctuation, connecting words and their order, without BERT, on exactly the same split. We expect it to solve the four known shapes **[hyp]**. If it also solves the new shapes, the finding covers these sentence structures and nothing beyond syntax.
+- **Surface only:** a readout trained on places, punctuation, connecting words and their order, without BERT, on exactly the same split. We expect it to solve the four known shapes **[hyp]**. If it also solves the new shapes, the finding covers these sentence structures and nothing beyond syntax. **Measured on Dec 31, before any BERT run** **[ours]**: it does. A linear readout of this kind gets all ten frames right, both new shapes included, with or without punctuation. So that limit applies, and the new shapes are no stronger test of meaning. Better shapes belong in a separate study.
 
 **Shown beside them:** a readout from the raw states without a trained projection, and known wordings against new wordings and new shapes.
 
