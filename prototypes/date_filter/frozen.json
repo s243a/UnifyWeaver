@@ -1,0 +1,72 @@
+{
+"before": "248f66ec73fc7c73617eefafc1c91227dff6285f",
+"files": {
+"../attention_links/bert.py": "07f682c1bebffc3621e1530254f88042fdea702e88109c7f52f3b45de7591628",
+"../fallback_rules/qa.py": "9595ce9be593da456dc77f1e1de2968d6ec89eea69fa476f6ea7b3f9f5edf2e5",
+"../missing_rules/sample.py": "d57114ebc9cd21a48e0af625f6d5eda2650bd9fe27de20443e4a2f860bacff73",
+"../other_wordings/wording.py": "8893c221b6421bc0284ab78e98b01a7f186c47a5a43f870b140025e89eb937b6",
+"../search_lists/frozen.json": "1028241346791b59f8efe62848e2a900ed0df4a9da6cac0fd646dbe9490df411",
+"../search_lists/run/seen_texts.json": "d35cb9201f196f72c1fd8ce5a8d191e266cb0b9f60c3d414c2f99b5e29d0f92f",
+"CODEBOOK.md": "067cfdd9d4a44179301c297b97459bed2f853060b9443690f16a2c1895664312",
+"PLAN.md": "f0c9d6e1ea70f6fe080e5baa39b7b45ba65f99035a647058bc2f0852b5eca4f5",
+"arms.py": "d18956c2c3324493fe44f3caced3c05e6d4243fd95f78266e3b04e33857e3c5b",
+"gather.py": "c3eb44ff26ce9abedfe769d21dde9b987f799c44f7a75192a9cd5c154369d347",
+"packets.py": "14bed9011e858b244e1a81eaa51709238f94a860061c076c055675ee12c649ef",
+"practice.py": "0e0975bc7a8fbe8a2b13f8130d677bb44dc77db113d9be06f26e2d5200439e72",
+"read.py": "6745918c26858e205bfb1209f06bb369549489cd645d3e01c2cd81fa85e78cb0",
+"result.py": "0421932fb961f8846f3ab21c50c704438c3b2fefbdab0793c3f5ab40e3445e98",
+"run/earlier_texts.json": "28486241450628a25ef7bb298d2f473434bf78bd022015f1c18ac0f662713b0c",
+"run/items.jsonl": "40ee775a4bb4b66c8d0e6eaa7bac299b3555b72b28925024cf62952928106fad",
+"run/practice.jsonl": "36344667aad565276c4d9e22033c828fc4ab4a4984b58b508143452a83e494d5",
+"run/practice.txt": "68e9f09679fa2f786fb82df887368f4a10865c5afcbcd35e3347937e2bb0e4b6",
+"run/second_untouched.txt": "828c52d0b414fe0ad7148bee5b4179eb06e661ba1ceaac698ff248428374cd48",
+"run/source.json": "6c6c22d1a42560e3c622b19d720e42b2cbcf13bd074c08dd6f1ac37177096483",
+"run/trained.json": "37ce2b81d36df41dcb268156d57bb7e9d97d0f1ef185093056a96009d239c2b7",
+"score_model.py": "1bc0299f1c25b5795c203367a5e2ab7a063a9d6ccf698176b4d17e1a909a7c76",
+"source.py": "20489e041f67c7e2523622da449e6dccf849da665786356fa637cdbd3e9d55b4",
+"statements.py": "9f58c70942ba74b649c5ce0b8974defd9a59fe21d5dd37f8f3041725641a3719",
+"test_date_filter.py": "976102189138350244e8a26f08054731f377a0bd9f72682559d51d19e69b3a29",
+"test_result.py": "465d12f55f3e323eb24a17c39dc9450c0a950716c5eaf4a87f52ce388238a123",
+"times.pl": "d6ddfcb024b37a1c66fafcdeee057eea8f19ae85b78c736002e924f07a3e27de"
+},
+"found": [
+616,
+6803
+],
+"kept": [
+400,
+200
+],
+"models": {
+"MNLI_DIR": {
+"config.json": "8257a87d5b4677a17c727ffcd4d1bbc9f0dd4b6ec4e0e2a5af30f94a5e253464",
+"merges.txt": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5",
+"vocab.json": "9e7f63c2d15d666b52e21d250d2e513b87c9b713cfa6987a82ed89e5e6e50655",
+"weights.bin": "5a7be848f7dd81983947515b3209f9b4960d06eac3dde368b1aa7a4b8c0b08b7"
+},
+"en_core_web_md": "79f507738beb840f921fb134e6018e92c7e4bb66f8ea9af762ed3f2695e660ba"
+},
+"raw": {
+"items.json": "90b6cac2b2e83b7658d85625cf7cce2ca25d49ea1d7a4435aa3a6d4e09ad8237",
+"packets/CODEBOOK.md": "067cfdd9d4a44179301c297b97459bed2f853060b9443690f16a2c1895664312",
+"packets/q000.jsonl": "c13dafabba8489de73231db1323c20210c8bbecf879ed6192b2c4c2beee96f1f",
+"packets/q001.jsonl": "3b6d4a4d2fda1bfd81deee9873ef91a36c57908b0d7e26821b5c70245ab9e780",
+"packets/q002.jsonl": "887e0d8146fbb181b9bef676a4be6c1d5f097a725bc643ca907eb2a113d652f4",
+"packets/q003.jsonl": "1c8b028cfd2f79cb1a2dbbfcd27cb9a690c04cb515be4746e2a08631947e3a89",
+"packets/q004.jsonl": "16969f172a7961891c4f8973e539ddea0074d08b3215e6dd337253d4c9f0384b",
+"packets/q005.jsonl": "021d5bc1ebc50b55a60f463e54bb2fa0b04160ed5b45aaf2f52c2dcf93b74b84",
+"scores/part0of2.json": "d602a62c2e6bbfbfe2471bd7058bb67970289b7c699112530d9082162653abe9",
+"scores/part1of2.json": "db741f22bc94d686711c80ff112163b77153fd1826c2605e6a85864fe24a9914",
+"sentences.json": "1cd11c21eab850a1ac8465adf2ecc21520744d17f94f6996d2ba5f536f2a45ec"
+},
+"versions": {
+"en_core_web_md": "3.8.0",
+"numpy": "2.5.5",
+"python": "3.13.18",
+"spacy": "3.8.21",
+"swipl": "SWI-Prolog version 9.0.4 for x86_64-linux",
+"tokenizers": "0.23.3",
+"torch": "2.16.0",
+"transformers": "5.27.1"
+}
+}
