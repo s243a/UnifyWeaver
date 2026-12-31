@@ -147,9 +147,83 @@ xf_clause((xf_t_r13 :- X is 10 mod 3, X == 1)).
 xf_clause((xf_t_r14 :- X is 1.0e17, X =:= 1.0e17)).
 xf_clause((xf_t_whole :- X is 2.0 * 1.5, X == 3.0)).
 
-% A whole result is an integer, as before: the runtime evaluates in f64 and does
-% not keep the type. Pinned here, so that a change is seen.
+% Seven numbers in the standard order, compared pairwise: two of them are one
+% term exactly when they are the same one, and compare/3 gives their order.
+xf_clause(xf_i(nan, 1)).
+xf_clause(xf_i(ninf, 2)).
+xf_clause(xf_i(mz, 3)).
+xf_clause(xf_i(zero, 4)).
+xf_clause(xf_i(tiny, 5)).
+xf_clause(xf_i(one, 6)).
+xf_clause(xf_i(inf, 7)).
+xf_clause((xf_v(nan, X) :- X is nan)).
+xf_clause((xf_v(ninf, X) :- X is -inf)).
+xf_clause((xf_v(inf, X) :- X is inf)).
+xf_clause((xf_v(mz, X) :- xf_f(mz, X))).
+xf_clause((xf_v(zero, X) :- xf_f(zero, X))).
+xf_clause((xf_v(tiny, X) :- xf_f(tiny, X))).
+xf_clause((xf_v(one, X) :- xf_f(one, X))).
+xf_clause((xf_pair(I, J, X, Y) :- xf_i(A, I), xf_i(B, J), xf_v(A, X), xf_v(B, Y))).
+xf_clause((xf_same(I, I, yes) :- !)).
+xf_clause(xf_same(_, _, no)).
+xf_clause((xf_unif(X, X, yes) :- !)).
+xf_clause(xf_unif(_, _, no)).
+xf_clause((xf_ident(X, Y, yes) :- X == Y, !)).
+xf_clause(xf_ident(_, _, no)).
+xf_clause((xf_var(X, Y, yes) :- X =@= Y, !)).
+xf_clause(xf_var(_, _, no)).
+xf_clause((xf_bad_unif :- xf_pair(I, J, X, Y), xf_same(I, J, S), xf_unif(g(0, [X]), g(0, [Y]), U), U \== S)).
+xf_clause((xf_bad_ident :- xf_pair(I, J, X, Y), xf_same(I, J, S), xf_ident(g(0, [X]), g(0, [Y]), U), U \== S)).
+xf_clause((xf_bad_var :- xf_pair(I, J, X, Y), xf_same(I, J, S), xf_var(g(0, [X]), g(0, [Y]), U), U \== S)).
+xf_clause((xf_bad_order :- xf_pair(I, J, X, Y), compare(O, X, Y), compare(P, I, J), O \== P)).
+xf_clause((xf_t_pairs :- findall(I, xf_pair(I, _, _, _), L), length(L, 49))).
+xf_clause((xf_t_pairs_unify :- \+ xf_bad_unif)).
+xf_clause((xf_t_pairs_ident :- \+ xf_bad_ident)).
+xf_clause((xf_t_pairs_variant :- \+ xf_bad_var)).
+xf_clause((xf_t_pairs_order :- \+ xf_bad_order)).
+xf_clause((xf_named(k(X, N)) :- member(N, [one, zero, inf, tiny, nan, mz, ninf]), xf_v(N, X))).
+xf_clause((xf_names([], []))).
+xf_clause((xf_names([k(_, N)|T], [N|R]) :- xf_names(T, R))).
+xf_clause((xf_sorted(L) :- xf_names(L, N), N == [nan, ninf, mz, zero, tiny, one, inf])).
+xf_clause((xf_t_sort :- findall(K, xf_named(K), L), sort(L, S), xf_sorted(S))).
+xf_clause((xf_t_msort :- findall(K, xf_named(K), L), msort(L, S), xf_sorted(S))).
+xf_clause((xf_t_setof :- setof(K, xf_named(K), S), xf_sorted(S))).
+xf_clause((xf_t_set :- aggregate_all(set(K), xf_named(K), S), xf_sorted(S))).
+xf_clause((xf_twice(X) :- member(N, [zero, nan, mz, inf, nan, zero, inf, mz]), xf_v(N, X))).
+xf_clause((xf_t_sort_dup :- findall(X, xf_twice(X), L), sort(L, S), length(S, 4))).
+xf_clause((xf_t_setof_dup :- setof(X, xf_twice(X), S), length(S, 4))).
+
+% A compound with such a number inside, against itself and against a copy.
+xf_clause((xf_nest(N, h([X, k(X)], X)) :- xf_v(N, X))).
+xf_clause((xf_t_shared_nan :- xf_nest(nan, T), T == T, T = T, T =@= T)).
+xf_clause((xf_t_shared_inf :- xf_nest(inf, T), T == T, T = T, T =@= T)).
+xf_clause((xf_t_copied_nan :- xf_nest(nan, T), copy_term(T, C), T == C, T = C, T =@= C, compare(=, T, C))).
+xf_clause((xf_t_copied_inf :- xf_nest(inf, T), copy_term(T, C), T == C, T = C, T =@= C, compare(=, T, C))).
+xf_clause((xf_t_copied_mz :- xf_nest(mz, T), xf_nest(zero, C), T \== C, T \= C, T \=@= C)).
+xf_clause((xf_t_copied_var :- xf_v(nan, X), copy_term(g(X, _), C), C =@= g(X, _), C \=@= g(_, _))).
+
+% is/2 with a number on the left: a float must be the same float.
+xf_clause((xf_t_is_nan :- xf_v(nan, X), X is nan)).
+xf_clause((xf_t_is_inf :- xf_v(inf, X), X is inf)).
+xf_clause((xf_t_is_mz :- xf_f(zero, X), xf_f(mz, Y), X is Y)).
+xf_clause((xf_t_is_mz2 :- xf_f(mz, X), X is -0.0)).
+xf_clause((xf_t_is_half :- X = 0.5, X is 1 / 2)).
+xf_clause((xf_t_is_int :- xf_f(i, X), X is 1)).
+xf_clause((xf_t_nan_arith :- xf_v(nan, X), \+ X =:= X)).
+
+% Left as they are: the runtime evaluates in f64 and does not keep the type, a
+% whole result past the 64-bit integers becomes the largest one, and compare/3
+% rounds an integer to f64. Pinned here, so that a change is seen.
+xf_clause((xf_t_is_type :- xf_f(one, X), X is 1)).
+xf_clause((xf_t_is_type2 :- xf_f(i, X), X is 0.5 + 0.5)).
+xf_clause((xf_t_is_big :- X is 1.0e300, X =:= 1.0e300)).
+xf_clause((xf_t_int_ident :- X = 9007199254740992, Y = 9007199254740993, X \== Y)).
+xf_clause((xf_t_int_order :- compare(<, 9007199254740992, 9007199254740993))).
 xf_wrong(xf_t_whole).
+xf_wrong(xf_t_is_type).
+xf_wrong(xf_t_is_type2).
+xf_wrong(xf_t_is_big).
+xf_wrong(xf_t_int_order).
 
 % ---------------------------------------------------------------------
 % Install, build and run.

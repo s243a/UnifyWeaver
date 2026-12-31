@@ -676,9 +676,10 @@ pub struct BoundaryStats {
 /// The output variable's name of `CellWam::call`.
 pub const CALL_OUT_VAR: &str = "_uw_call_out";
 
-/// Term equality for base-segment reuse: today's `Value ==` (spines compare
-/// by pointer first), except that floats compare by bits (`0.0` and `-0.0`
-/// print differently).
+/// May a base segment keep the value it holds? Not Prolog's identity but a
+/// guard on the representation, so floats compare by bits: two NaNs with
+/// different bits are one term (`same_float`) and still count as changed here.
+/// Spines compare by pointer first.
 fn same_value(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Float(x), Value::Float(y)) => x.to_bits() == y.to_bits(),

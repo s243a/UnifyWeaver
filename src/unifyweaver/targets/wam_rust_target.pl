@@ -1869,7 +1869,7 @@ compile_execute_arith_builtin_to_rust(Code) :-
                 };
                 if let Some(result) = self.eval_arith(&expr) {
                     let lhs = self.get_reg_raw("A1").map(|v| self.deref_var(&v));
-                    // Bind as integer if result is very close to a whole number
+                    // Bind as integer if the result is a whole number
                     let final_val = if result.fract() == 0.0 {
                         Value::Integer(result.round() as i64)
                     } else {
@@ -1884,7 +1884,7 @@ compile_execute_arith_builtin_to_rust(Code) :-
                         Some(Value::Integer(n)) if (n as f64) == result => {
                             self.pc += 1; true
                         }
-                        Some(Value::Float(f)) if f == result => {
+                        Some(Value::Float(f)) if same_float(f, result) => {
                             self.pc += 1; true
                         }
                         _ => false,

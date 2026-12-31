@@ -366,8 +366,8 @@ impl CellWam {
     }
 
     /// `is/2`: evaluate A2; a result that is a whole number is
-    /// an integer. An unbound A1 is bound; an integer or float A1 must
-    /// equal the `f64` result; anything else fails.
+    /// an integer. An unbound A1 is bound; a float A1 must be the
+    /// `same_float` as the result, an integer A1 equal to it; anything else fails.
     fn nb_is(&mut self) -> Option<bool> {
         let expr = match self.arg_reg(2) {
             Some(c) => c,
@@ -390,7 +390,7 @@ impl CellWam {
             Tag::Int => (lhs.int_val() as f64) == r,
             Tag::Box => match self.m.box_val(lhs) {
                 Boxed::BigInt(n) => (n as f64) == r,
-                Boxed::Float(f) => f == r,
+                Boxed::Float(f) => crate::value::same_float(f, r),
                 Boxed::Bool(_) => false,
             },
             _ => false,
