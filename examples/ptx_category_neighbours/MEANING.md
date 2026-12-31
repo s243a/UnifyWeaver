@@ -13,6 +13,8 @@ predicates are as they were, and so is the compiler.
 | [`meaning_run.py`](meaning_run.py) | the steps that need no judge: `gate`, `changes`, `check` |
 | [`full_graph_loops.py`](full_graph_loops.py) | step 5 of the design: how many cycles the full English graph has that could be tested. Links and titles only |
 | [`full_graph_cuts.py`](full_graph_cuts.py) | in how many of those cycles counts cut other links than file order does, which decides whether counts against file order can be tested |
+| [`full_graph_entropy.py`](full_graph_entropy.py) | in how many cycles of two categories topic entropy keeps the other link than counts do, and the list of groups for the judges. Not run yet |
+| [`loop_ballot.py`](loop_ballot.py) | the blind ballot and its score, by the [test plan](../../docs/proposals/CATEGORY_LOOP_CUTS_TEST_PLAN.md). Not used yet |
 
 **Cuts.** The number stays the smallest possible. `Meaning.cut` chooses among the smallest
 sets of `cycle_cuts.py`; without weights it returns the baseline's own.

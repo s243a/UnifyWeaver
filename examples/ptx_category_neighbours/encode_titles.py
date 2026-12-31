@@ -22,6 +22,7 @@ import os
 import platform
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import categories as C
@@ -73,7 +74,8 @@ def all_titles():
     return sorted({t for name in GRAPHS for t in C.load(name).names})
 
 
-def e5(texts, batch):
+def e5(texts, batch, at_once=None):
+    """All in one call, or ``at_once`` texts at a time, saying after each how far it is."""
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", CUDA_VISIBLE_DEVICES="")
     from huggingface_hub import snapshot_download
     from sentence_transformers import SentenceTransformer
@@ -84,9 +86,14 @@ def e5(texts, batch):
     devices = sorted({p.device.type for p in model.parameters()})
     if devices != ["cpu"]:
         raise BadTitles(f"the model is on {devices}, not on the CPU alone")
-    v = model.encode([PREFIX + t for t in texts], batch_size=batch, device="cpu", convert_to_numpy=True,
-                     normalize_embeddings=True, show_progress_bar=False)
-    return v, {"encoder": MODEL, "revision": REVISION, "prefix": PREFIX, "device": "cpu", "files": files_of(folder),
+    out, start = [], time.perf_counter()
+    for i in range(0, max(len(texts), 1), at_once or max(len(texts), 1)):
+        some = [PREFIX + t for t in texts[i:i + (at_once or len(texts))]]
+        out.append(model.encode(some, batch_size=batch, device="cpu", convert_to_numpy=True,
+                                normalize_embeddings=True, show_progress_bar=False))
+        if at_once:
+            print(f"  {i + len(some)} of {len(texts)} titles, {time.perf_counter() - start:.0f} s", file=sys.stderr, flush=True)
+    return np.concatenate(out), {"encoder": MODEL, "revision": REVISION, "prefix": PREFIX, "device": "cpu", "files": files_of(folder),
                "versions": versions("numpy", "torch", "transformers", "sentence-transformers", "tokenizers")}
 
 
