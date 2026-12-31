@@ -548,7 +548,6 @@ ct_xfail(wat, build_head).
 ct_xfail(python, nan_ident).
 ct_xfail(javascript, nan_ident).
 ct_xfail(go, nan_ident).
-ct_xfail(rust, nan_ident).
 ct_xfail(c, nan_ident).
 % elixir: cnan_ident(ok) is false; nan is not an arithmetic constant.
 ct_xfail(elixir, nan_ident).

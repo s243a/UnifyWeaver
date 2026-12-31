@@ -365,8 +365,8 @@ impl CellWam {
         }
     }
 
-    /// `is/2`: evaluate A2; a result within `f64::EPSILON` of a whole number
-    /// is an integer. An unbound A1 is bound; an integer or float A1 must
+    /// `is/2`: evaluate A2; a result that is a whole number is
+    /// an integer. An unbound A1 is bound; an integer or float A1 must
     /// equal the `f64` result; anything else fails.
     fn nb_is(&mut self) -> Option<bool> {
         let expr = match self.arg_reg(2) {
@@ -383,7 +383,7 @@ impl CellWam {
         };
         let ok = match lhs.tag() {
             Tag::Ref => {
-                let v = if (r.round() - r).abs() < f64::EPSILON { self.m.mk_int(r.round() as i64) } else { self.m.mk_float(r) };
+                let v = if r.fract() == 0.0 { self.m.mk_int(r.round() as i64) } else { self.m.mk_float(r) };
                 self.m.bind(lhs.addr(), v);
                 true
             }
@@ -663,7 +663,7 @@ impl CellWam {
 
     /// `Value ==` of two copied-out terms (today's `starts_with` /
     /// `ends_with` in `append/3`): variables by identity, numbers and atoms
-    /// exactly (floats by `==`, no Integer/Float or Bool/atom equality),
+    /// exactly (floats by `same_float`, no Integer/Float or Bool/atom equality),
     /// structures by functor and arguments, lists element-wise with the same
     /// end. `None` declines: a structure with a cons name (it copies out as a
     /// structure named `[|]`, not as a list or a `"[|]/2"` partial list).
@@ -677,18 +677,11 @@ impl CellWam {
                 }
             }
             if dx == dy {
-                if matches!(dx.tag(), Tag::Str | Tag::Lis) {
-                    // The same compound: equal unless a NaN inside.
-                    if !self.has_nan(dx) {
-                        continue;
-                    }
-                } else if dx.tag() != Tag::Box {
-                    continue;
-                }
+                continue;
             }
             let ok = match (dx.tag(), dy.tag()) {
                 (Tag::Box, Tag::Box) => match (self.m.box_val(dx), self.m.box_val(dy)) {
-                    (Boxed::Float(p), Boxed::Float(q)) => p == q,
+                    (Boxed::Float(p), Boxed::Float(q)) => crate::value::same_float(p, q),
                     (Boxed::BigInt(p), Boxed::BigInt(q)) => p == q,
                     (Boxed::Bool(p), Boxed::Bool(q)) => p == q,
                     _ => false,
@@ -719,27 +712,6 @@ impl CellWam {
             }
         }
         Some(true)
-    }
-
-    /// A NaN float anywhere in the term (deref'd `d`).
-    fn has_nan(&self, d: Cell) -> bool {
-        let mut stack = vec![d];
-        while let Some(c) = stack.pop() {
-            match self.m.view(c) {
-                View::Float(f) => {
-                    if f.is_nan() {
-                        return true;
-                    }
-                }
-                View::Str(_, args) => stack.extend(args.iter()),
-                View::Lis(h, t) => {
-                    stack.push(h);
-                    stack.push(t);
-                }
-                _ => {}
-            }
-        }
-        false
     }
 
     /// `append/3`: both input lists known: A3 unifies with their

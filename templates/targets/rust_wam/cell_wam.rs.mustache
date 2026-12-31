@@ -1696,7 +1696,7 @@ impl CellWam {
                 };
                 let next = |f: f64| -> Value {
                     let n = f + 1.0;
-                    if (n.round() - n).abs() < f64::EPSILON {
+                    if n.fract() == 0.0 {
                         Value::Integer(n.round() as i64)
                     } else {
                         Value::Float(n)
@@ -4430,7 +4430,7 @@ impl CellWam {
                 aux.eval_arith(&item)
             }
         };
-        r.map(|r| if (r.round() - r).abs() < f64::EPSILON { AggNum::I(r.round() as i64) } else { AggNum::F(r) })
+        r.map(|r| if r.fract() == 0.0 { AggNum::I(r.round() as i64) } else { AggNum::F(r) })
     }
 
     fn agg_num_cell(&mut self, n: AggNum) -> Cell {
