@@ -4,13 +4,18 @@
 """The blind ballot of docs/proposals/CATEGORY_LOOP_CUTS_TEST_PLAN.md, and its score:
 
     python3 loop_ballot.py make ROSTER --entropy entropy.json --out DIR
-    python3 loop_ballot.py score ROSTER DIR --out result.json
+    python3 loop_ballot.py pin DIR --frozen SHA
+    python3 loop_ballot.py score ROSTER DIR --frozen SHA --answers SHA --out result.json
 
 ROSTER is the roster.jsonl of full_graph_entropy.py. ``make`` writes a few packets for each judge,
 key.json, which no judge may see, and frozen.json with the hashes of everything; all of it is made
 before anyone answers. Each judge gets every link once, in an order of its own, and 20 of them twice.
 The two links of a pair, and the two copies of a repeated one, are never in the same packet.
-Answers go beside the packets, as claude_00.answers.txt for claude_00.txt.
+Answers go beside the packets, as claude_00.answers.txt for claude_00.txt. An answer that can't be read is
+kept as claude_00.bad.txt, and the whole packet is asked once more. judges.json says which model each judge was
+and how it was asked. ``pin`` checks that every packet is answered, hashes all of that into answers.json,
+and shows no answer. The two SHA are those of frozen.json and answers.json as committed: before the first
+answer, and before the first score. With --rehearsal ``make`` takes a made-up roster, and every file says so.
 
 Every rule and limit of the score is in the plan. Nothing here chooses one after seeing answers.
 """
@@ -23,6 +28,9 @@ import math
 import re
 from pathlib import Path
 
+import encode_titles as E
+import full_graph_entropy as H
+import full_graph_loops as F
 import numpy as np
 
 JUDGES = ("claude", "gemini")
@@ -31,11 +39,49 @@ FLOOR, AGREE, SAME_AGAIN, CLUSTERS = 40, 0.70, 14, 20
 SAYS = {"yes": 1.0, "partly": 0.5, "no": 0.0, "unsure": None}
 # (the arm that the test is about, the one it is compared with)
 SETS = {"primary": ("counts", "file_order"), "entropy": ("entropy", "counts")}
-PROMPT = Path(__file__).with_name("loop_ballot_prompt.txt")
+PROMPT, RESULTS = Path(__file__).with_name("loop_ballot_prompt.txt"), Path(__file__).with_name("results")
+EXAMPLES = {"Violins", "Musical_instruments", "History_of_Canada", "Canada"}
 
 
 def digest(data):
     return hashlib.sha256(data if isinstance(data, bytes) else data.encode()).hexdigest()
+
+
+def check(about, rows, cuts, files, rehearsal=False):
+    """Whether this roster may go to judges: raises ValueError if not. ``cuts`` is the committed output of
+    full_graph_cuts.py, ``files`` the pinned hashes of the encoder. What can be worked out again, is."""
+    def need(fine, why):
+        if not fine:
+            raise ValueError(why)
+    need(about.get("kind") == "full_graph_entropy", "not the output of full_graph_entropy.py")
+    need((about["graph"]["sha256"], about["loops_sha256"], about["cuts_sha256"]) ==
+         (cuts["graph"]["sha256"], cuts["loops_sha256"], cuts["groups_sha256"]), "made from other files")
+    pairs = [r for r in rows if r["entropy"]]
+    need((sum(r["primary"] for r in rows), len(pairs)) == (cuts["groups"]["all"]["counts_decide_and_differ"],
+         cuts["groups"]["entropy_in_a_pair"]["could_go_against_counts"]), "not the groups of the earlier run")
+    for r in pairs:
+        says, h, err = H.decide(*r["entropy"]["topic_counts"], r["below"])
+        if says in (0, 1):
+            keeps = {j for j, (up, _) in r["links"].items() if up == r["titles"][says]}
+            need({int(j) for j in r["links"]} - {int(j) for j in keeps} == set(r["cuts"]["entropy"]), "another link should go")
+            says = "as counts" if r["cuts"]["entropy"] == r["cuts"]["counts"] else "against counts"
+        was = [*r["entropy"]["h"], r["entropy"]["error_of_the_difference"]]
+        need(says == r["entropy"]["says"] and np.allclose([*h, err], was, rtol=0, atol=1e-12),
+             f"the entropy of group {r['group']} isn't what its topics give")
+    against = sum(r["entropy"]["says"] == "against counts" for r in pairs)
+    need(about["entropy_goes_to_the_judges"] == (against >= H.LEAST), "whether entropy joins isn't what the pairs give")
+    apart = effective([r["cluster"]["primary"] for r in rows if r["primary"]])
+    need(apart == about["clusters_primary"]["effective"], "the clusters aren't those of the run")
+    if rehearsal:
+        return
+    e = about["encoder"]
+    need(about["planned"] is True, "made-up vectors")
+    need((e.get("encoder"), e.get("revision"), e.get("prefix"), e.get("device"), about["numbers"], e.get("files")) ==
+         (E.MODEL, E.REVISION, E.PREFIX, "cpu", E.NUMBERS, files), "not the plan's encoder")
+    need(about["furthest_length_from_1"] <= 1e-3, "a vector's length is not 1")
+    need(about["topics"] == H.M.TOPICS, "not the plan's topics")
+    need(apart >= CLUSTERS, f"the groups weigh as much as {apart:.1f} equal clusters: no judging")
+    need(not EXAMPLES & {t for r in rows for t in r["titles"]}, "an example of the prompt is in the test")
 
 
 def groups_of(rows, entropy):
@@ -95,7 +141,7 @@ def make(rows, entropy, prompt, judges=JUDGES):
                 mine[f"{number:03}"] = i
                 up, down = (t.replace("_", " ") for t in links[i]["titles"])
                 lines.append(f"{number:03}  {down} | {up}\n")
-            files[f"{judge}_{k:02}.txt"] = prompt + "".join(lines)
+            files[f"{judge}_{k:02}.txt"] = prompt.rstrip("\n") + "\n\n" + "".join(lines)
         key["numbers"][judge] = mine
     return files, key
 
@@ -139,7 +185,7 @@ def effective(cluster):
 
 def one_set(name, some, score, words):
     """The tally of one comparison. ``score`` has the two judges' mean for a link, None if either is unsure."""
-    won, cluster, rows = [], [], []
+    won, cluster, with_hubs, rows = [], [], [], []
     for r in some:
         mine, other = ([score[j] for j in js] for js in r["own"][name])
         if None in mine + other:
@@ -151,20 +197,33 @@ def one_set(name, some, score, words):
         if says in ("won", "lost"):
             won.append(int(says == "won"))
             cluster.append(r["cluster"][name])
+            with_hubs.append(r["cluster_with_hubs"][name])
     count = lambda pick: dict(sorted(collections.Counter(s for r, s in rows if pick(r)).items()))  # noqa: E731
     w, n = sum(won), len(won)
     out = {"arm": words[0], "against": words[1], "groups": len(some), **{k: count(lambda r: True).get(k, 0) for k in (
         "won", "lost", "even", "unresolved")}, "decided": n, **sign_test(w, n - w),
         "share_won": w / n if n else None, "interval_by_cluster": interval(won, cluster) if n else None,
-        "clusters": len(set(cluster)), "effective_clusters": round(effective(cluster), 1),
+        "effective_clusters": effective(cluster),
+        "interval_by_cluster_with_hubs": interval(won, with_hubs) if n else None,
+        "effective_clusters_with_hubs": effective(with_hubs),
         "two_categories": count(lambda r: len(r["titles"]) == 2), "larger": count(lambda r: len(r["titles"]) > 2),
         "without_admin_titles": count(lambda r: not r["admin"])}
     left = out["unresolved"]
-    out["if_every_unresolved_one_were"] = {"won": sign_test(w + left, n - w)["p"], "lost": sign_test(w, n - w + left)["p"]}
+    out["if_every_unresolved_one_were"] = {
+        how: {"won": a, "lost": b, "decided": a + b, "p": sign_test(a, b)["p"]}
+        for how, a, b in (("won", w + left, n - w), ("lost", w, n - w + left))}
     return out, [[r["group"], s] for r, s in rows]
 
 
 def verdict(t, judges):
+    """(what the plan's table says, whether that hangs on hubs joining nothing)."""
+    says = by_the_table(t, judges)
+    joined = by_the_table({**t, "effective_clusters": t["effective_clusters_with_hubs"],
+                           "interval_by_cluster": t["interval_by_cluster_with_hubs"]}, judges)
+    return says, says != joined
+
+
+def by_the_table(t, judges):
     if judges["primary"]["agreement"] < AGREE or min(judges["same_again"].values()) < SAME_AGAIN:
         return "can't be judged this way"
     if t["decided"] < FLOOR:
@@ -201,7 +260,11 @@ def tally(rows, entropy, key, said):
         same = sum(a[i] == b[i] for i in of) / len(of)
         said_by = {j: {s: sum(first[j][i] == s for i in of) for s in SAYS} for j in first}
         chance = sum(math.prod(n[s] / len(of) for n in said_by.values()) for s in SAYS)
-        return {"links": len(of), "agreement": same, "kappa": (same - chance) / (1 - chance) if chance < 1 else None,
+        could = [i for i in of if "unsure" not in (a[i], b[i])]
+        return {"links": len(of), "agreement": same, "both_unsure": sum(a[i] == b[i] == "unsure" for i in of),
+                "one_unsure": len(of) - len(could) - sum(a[i] == b[i] == "unsure" for i in of),
+                "agreement_where_both_could_say": sum(a[i] == b[i] for i in could) / len(could) if could else None,
+                "kappa": (same - chance) / (1 - chance) if chance < 1 else None,
                 "answers": said_by}
     judges = {name: pair(name) for name in SETS}
     judges["same_again"] = {j: sum(again[j][i] == first[j][i] for i in again[j]) for j in again}
@@ -209,59 +272,104 @@ def tally(rows, entropy, key, said):
     out, each = {"judges": judges}, {}
     for name, some in groups_of(rows, entropy).items():
         out[name], each[name] = one_set(name, some, score, SETS[name])
-    out["primary"]["verdict"] = verdict(out["primary"], judges)
+    out["primary"]["verdict"], out["primary"]["hangs_on_leaving_hubs_out"] = verdict(out["primary"], judges)
     if entropy:
         out["entropy"]["verdict"] = "none: exploratory, so the numbers only describe"
     return {**out, "groups": each}
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    do = ap.add_subparsers(dest="do", required=True)
-    m, s = do.add_parser("make"), do.add_parser("score")
-    m.add_argument("roster", type=Path)
-    m.add_argument("--entropy", type=Path, required=True, help="entropy.json of full_graph_entropy.py")
-    m.add_argument("--out", type=Path, required=True)
-    s.add_argument("roster", type=Path)
-    s.add_argument("ballot", type=Path)
-    s.add_argument("--out", type=Path, required=True)
-    a = ap.parse_args(argv)
-    data = a.roster.read_bytes()
-    rows = [json.loads(line) for line in data.decode("utf-8").splitlines()]
-    if a.do == "make":
-        about = json.loads(a.entropy.read_text(encoding="utf-8"))
-        if digest(data) != about["roster_sha256"]:
-            raise SystemExit("not the roster of that run")
-        entropy = about["entropy_goes_to_the_judges"]
-        files, key = make(rows, entropy, PROMPT.read_text(encoding="utf-8"))
-        files["key.json"] = json.dumps({**key, "entropy": entropy}, ensure_ascii=False, indent=1) + "\n"
-        a.out.mkdir(parents=True)                           # an earlier ballot is never written over
-        for name, text in files.items():
-            (a.out / name).write_text(text, encoding="utf-8")
-        frozen = {"roster_sha256": digest(data), "prompt_sha256": digest(PROMPT.read_bytes()),
-                  "script_sha256": digest(Path(__file__).read_bytes()), "links": len(key["links"]), "entropy": entropy,
-                  "files": {name: digest(text) for name, text in sorted(files.items())}}
-        (a.out / "frozen.json").write_text(json.dumps(frozen, indent=1) + "\n", encoding="utf-8")
-        print(json.dumps(frozen, indent=1))
-        return
-    frozen = json.loads((a.ballot / "frozen.json").read_text(encoding="utf-8"))
-    files = {name: (a.ballot / name).read_bytes() for name in frozen["files"]}
-    if digest(data) != frozen["roster_sha256"] or digest(Path(__file__).read_bytes()) != frozen["script_sha256"] or \
-            any(digest(files[name]) != want for name, want in frozen["files"].items()):
+def frozen_at(folder, want):
+    """frozen.json, if it and every file it names are as they were frozen."""
+    data = (folder / "frozen.json").read_bytes()
+    frozen = json.loads(data)
+    if digest(data) != want or digest(Path(__file__).read_bytes()) != frozen["script_sha256"] or \
+            any(digest((folder / name).read_bytes()) != sha for name, sha in frozen["files"].items()):
         raise SystemExit("not what was frozen")
-    key, said, used = json.loads(files["key.json"]), collections.defaultdict(dict), {}
-    for name in sorted(set(files) - {"key.json"}):
-        path = a.ballot / name.replace(".txt", ".answers.txt")
+    return frozen
+
+
+def said_in(folder, frozen):
+    """({judge: {number: answer}}, {file: its hash}), with an answer for every line of every packet."""
+    said, used = collections.defaultdict(dict), {}
+    for name in sorted(set(frozen["files"]) - {"key.json"}):
+        path = folder / name.replace(".txt", ".answers.txt")
         try:
-            said[name.split("_")[0]].update(answers(files[name].decode(), path.read_text(encoding="utf-8")))
+            said[name.split("_")[0]].update(answers((folder / name).read_text(encoding="utf-8"), path.read_text(encoding="utf-8")))
         except (OSError, ValueError) as e:
             raise SystemExit(f"{path.name}: {e}") from None
         used[path.name] = digest(path.read_bytes())
-    if a.out.exists():
-        raise SystemExit(f"{a.out} is there already")
-    out = {**tally(rows, key["entropy"], key, said), "frozen": frozen, "answers_sha256": used}
-    a.out.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
-    print(json.dumps({k: v for k, v in out.items() if k not in ("groups", "frozen")}, indent=1))
+    for path in sorted(folder.glob("*.bad.txt")):
+        used[path.name] = digest(path.read_bytes())
+    judges = json.loads((folder / "judges.json").read_text(encoding="utf-8"))
+    if set(judges) != set(said) or not all(isinstance(v, str) and v.strip() for v in judges.values()):
+        raise SystemExit("judges.json has to say of each judge which model it was and how it was asked")
+    used["judges.json"] = digest((folder / "judges.json").read_bytes())
+    return said, used
+
+
+def new(path, text):
+    with open(path, "x", encoding="utf-8") as fh:               # nothing is ever written over
+        fh.write(text)
+    print(f"{path.name}: {digest(text)}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    do = ap.add_subparsers(dest="do", required=True)
+    m, pin, s = do.add_parser("make"), do.add_parser("pin"), do.add_parser("score")
+    m.add_argument("roster", type=Path)
+    m.add_argument("--entropy", type=Path, required=True, help="entropy.json of full_graph_entropy.py")
+    m.add_argument("--out", type=Path, required=True)
+    m.add_argument("--rehearsal", action="store_true", help="to try the code: not a ballot for judges")
+    pin.add_argument("ballot", type=Path)
+    s.add_argument("roster", type=Path)
+    s.add_argument("ballot", type=Path)
+    for x in (pin, s):
+        x.add_argument("--frozen", required=True, help="the SHA-256 of frozen.json, as committed before any answer")
+    s.add_argument("--answers", required=True, help="the SHA-256 of answers.json, as committed before the score")
+    s.add_argument("--out", type=Path, required=True)
+    a = ap.parse_args(argv)
+    if a.do == "make":
+        data, receipt = a.roster.read_bytes(), a.entropy.read_bytes()
+        about = json.loads(receipt)
+        if digest(data) != about["roster_sha256"]:
+            raise SystemExit("not the roster of that run")
+        rows = [json.loads(line) for line in data.decode("utf-8").splitlines()]
+        if F.git("status", "--porcelain", "-uno") and not a.rehearsal:
+            raise SystemExit("a tracked file was changed")
+        cuts, gate = (json.loads((RESULTS / f).read_text(encoding="utf-8")) for f in ("full_graph_cuts.json", "meaning_gate.json"))
+        try:
+            check(about, rows, cuts, gate["titles"]["files"], a.rehearsal)
+        except ValueError as e:
+            raise SystemExit(str(e)) from None
+        entropy = about["entropy_goes_to_the_judges"]
+        files, key = make(rows, entropy, PROMPT.read_text(encoding="utf-8"))
+        files["key.json"] = json.dumps({**key, "entropy": entropy}, ensure_ascii=False, indent=1) + "\n"
+        a.out.mkdir(parents=True)                           # an earlier ballot, or its answers, stop it here
+        for name, text in files.items():
+            (a.out / name).write_text(text, encoding="utf-8")
+        frozen = {"rehearsal": a.rehearsal, "commit": F.git("rev-parse", "HEAD"), "roster_sha256": digest(data),
+                  "entropy_json_sha256": digest(receipt), "prompt_sha256": digest(PROMPT.read_bytes()),
+                  "script_sha256": digest(Path(__file__).read_bytes()), "links": len(key["links"]), "entropy": entropy,
+                  "files": {name: digest(text) for name, text in sorted(files.items())}}
+        new(a.out / "frozen.json", json.dumps(frozen, indent=1) + "\n")
+        return
+    frozen = frozen_at(a.ballot, a.frozen)
+    said, used = said_in(a.ballot, frozen)
+    if a.do == "pin":
+        new(a.ballot / "answers.json", json.dumps({"frozen_sha256": a.frozen, "files": used}, indent=1) + "\n")
+        return
+    data, pinned = a.roster.read_bytes(), (a.ballot / "answers.json").read_bytes()
+    if digest(pinned) != a.answers or json.loads(pinned) != {"frozen_sha256": a.frozen, "files": used}:
+        raise SystemExit("not the answers that were pinned")
+    if digest(data) != frozen["roster_sha256"]:
+        raise SystemExit("not the roster that was frozen")
+    rows, key = [json.loads(line) for line in data.decode("utf-8").splitlines()], json.loads((a.ballot / "key.json").read_text(encoding="utf-8"))
+    out = {"rehearsal": frozen["rehearsal"], **tally(rows, key["entropy"], key, said), "frozen_sha256": a.frozen,
+           "answers_sha256": a.answers}
+    text = json.dumps(out, indent=1) + "\n"
+    new(a.out, text)
+    print(text)
 
 
 if __name__ == "__main__":

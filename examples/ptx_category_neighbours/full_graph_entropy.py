@@ -107,10 +107,11 @@ def spread_of(found):
     """How many clusters, the largest, and how many equal ones would weigh as much."""
     sizes = sorted(collections.Counter(found).values(), reverse=True)
     return {"groups": len(found), "clusters": len(sizes), "largest": sizes[:5],
-            "effective": round(sum(sizes) ** 2 / sum(s * s for s in sizes), 1) if sizes else 0.0}
+            "effective": sum(sizes) ** 2 / sum(s * s for s in sizes) if sizes else 0.0}
 
 
-def roster(path, loops, cuts, encode, sha256=None):
+def roster(path, loops, cuts, encode, receipt=None):
+    """``receipt`` is the output of full_graph_cuts.py: the graph and the number of groups have to be its."""
     clock, times = time.perf_counter(), {}
 
     def lap(name):
@@ -119,7 +120,7 @@ def roster(path, loops, cuts, encode, sha256=None):
         print(f"  {name}: {times[name]} s", file=sys.stderr, flush=True)
 
     titles, p, c, notes = F.read(path)
-    if sha256 not in (None, notes["sha256"]):
+    if receipt and receipt["graph"]["sha256"] != notes["sha256"]:
         raise SystemExit(f"{path} is not the graph of the cuts")
     n = len(titles)
     members, links, at = F.find_groups(n, p, c)
@@ -150,6 +151,12 @@ def roster(path, loops, cuts, encode, sha256=None):
             for f in from_h[i]:
                 need[f] = True
         rows.append((row, vs))
+    if receipt:
+        want = receipt["groups"]["all"]
+        if (len(rows), sum(r["primary"] for r, _ in rows), len(from_h)) != (
+                want["groups"], want["counts_decide_and_differ"],
+                receipt["groups"]["entropy_in_a_pair"]["could_go_against_counts"]):
+            raise SystemExit("not the groups of the earlier run")
     free = np.flatnonzero(at < 0)
     corpus = free if len(free) <= CORPUS else free[
         np.sort(np.random.default_rng(SEED).choice(len(free), CORPUS, replace=False))]
@@ -160,6 +167,10 @@ def roster(path, loops, cuts, encode, sha256=None):
     vectors = np.ascontiguousarray(vectors, dtype=np.float32)
     if len(vectors) != len(asked) or not np.isfinite(vectors).all():
         raise E.BadTitles("not one vector of finite numbers for each title")
+    off = float(max(abs(np.linalg.norm(vectors[k:k + F.SAMPLE].astype(np.float64), axis=1) - 1).max()
+                    for k in range(0, len(vectors), F.SAMPLE)))
+    if off > 1e-3:
+        raise E.BadTitles("a vector's length is not 1")
     lap("titles encoded")
     places = np.searchsorted(asked, corpus)
     centres = M.fit_topics([titles[v] for v in corpus], vectors[places])
@@ -170,14 +181,16 @@ def roster(path, loops, cuts, encode, sha256=None):
         row, vs = rows[i]
         counts = [np.bincount(topic[np.searchsorted(asked, f)], minlength=len(centres)).tolist() for f in two]
         says, h, err = decide(*counts, row["below"])
-        row["entropy"] = {"h": h, "error_of_the_difference": err, "drawn": [len(f) for f in two]}
+        row["entropy"] = {"h": h, "error_of_the_difference": err, "drawn": [len(f) for f in two],
+                          "topic_counts": counts, "drawn_places_sha256": [E.digest(f.astype("<i8").tobytes()) for f in two]}
         if says in (0, 1):
             narrow = [j for j in links[by_title[row["titles"][0]]] if int(p[j]) != vs[says]]
             row["cuts"]["entropy"] = narrow                     # the link whose parent is the narrower one goes
             says = "as counts" if narrow == row["cuts"]["counts"] else "against counts"
         row["entropy"]["says"] = says
         tally[says] += 1
-    out = {"graph": {**notes, "categories": n, "links": len(p)}, "titles": about,
+    out = {"graph": {**notes, "categories": n, "links": len(p)}, "encoder": about,
+           "numbers": int(vectors.shape[1]), "furthest_length_from_1": off,
            "titles_encoded": len(asked), "titles_sha256": E.digest("\n".join(texts).encode()),
            "vectors_sha256": E.digest(vectors.tobytes()), "topics": len(centres), "topic_titles": len(corpus),
            "topic_titles_places_sha256": E.digest(corpus.astype("<i8").tobytes()),
@@ -192,10 +205,12 @@ def roster(path, loops, cuts, encode, sha256=None):
     for name, chosen in sets.items():
         some = [x for x, yes in zip(rows, chosen) if yes]
         found, most = clusters([vs for _, vs in some], p, c, titles)
-        all_of_them = spread_of(clusters([vs for _, vs in some], p, c, titles, hub=n)[0])
-        out[f"clusters_{name}"] = {**spread_of(found), "shared_most": most, "with_hubs": all_of_them}
-        for (row, _), k in zip(some, found):
+        joined, most_joined = clusters([vs for _, vs in some], p, c, titles, hub=n)
+        out[f"clusters_{name}"] = {**spread_of(found), "shared_most": most,
+                                   "with_hubs": {**spread_of(joined), "shared_most": most_joined}}
+        for (row, _), k, j in zip(some, found, joined):
             row.setdefault("cluster", {})[name] = some[k][0]["group"]
+            row.setdefault("cluster_with_hubs", {})[name] = some[j][0]["group"]
     kept = [r for r, _ in rows if r["primary"] or r["entropy"]]
     for r in kept:
         r["links"] = {j: [titles[p[j]], titles[c[j]]] for j in sorted({j for js in r["cuts"].values() for j in js})}
@@ -210,12 +225,17 @@ def main(argv=None):
     ap.add_argument("cuts", type=Path, help="cuts.jsonl of full_graph_cuts.py")
     ap.add_argument("--commit", required=True, help="the full hash this has to run at, with no tracked file changed")
     ap.add_argument("--receipt", type=Path, default=Path(__file__).with_name("results") / "full_graph_cuts.json")
+    ap.add_argument("--gate", type=Path, default=Path(__file__).with_name("results") / "meaning_gate.json",
+                    help="has the hashes of the pinned e5's files")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--roster", type=Path, required=True, help="one line for each group; also packed, in ROSTER.b64.N")
     ap.add_argument("--fake", action="store_true", help="made-up vectors, to try the code")
     a = ap.parse_args(argv)
-    if F.git("rev-parse", "HEAD") != a.commit or F.git("status", "--porcelain", "-uno"):
-        raise SystemExit(f"not a clean checkout of {a.commit}")
+
+    def clean():
+        if F.git("rev-parse", "HEAD") != a.commit or F.git("status", "--porcelain", "-uno"):
+            raise SystemExit(f"not a clean checkout of {a.commit}")
+    clean()
     if a.out.exists() or list(a.roster.parent.glob(a.roster.name + "*")):
         raise SystemExit("the output is there already")
     receipt, read = json.loads(a.receipt.read_text(encoding="utf-8")), []
@@ -224,8 +244,19 @@ def main(argv=None):
         if E.digest(data) != receipt[key]:
             raise SystemExit(f"{path} is not the file of the earlier run")
         read.append([json.loads(line) for line in data.decode("utf-8").splitlines()])
-    encode = (lambda t: E.fake(t, 64)) if a.fake else (lambda t: E.e5(t, 64, at_once=5000))
-    out, rows, times = roster(a.graph, *read, encode, receipt["graph"]["sha256"])
+    files = json.loads(a.gate.read_text(encoding="utf-8"))["titles"]["files"]
+    encode = (lambda t: E.fake(t, 64)) if a.fake else (lambda t: E.e5(t, 64, at_once=5000, files=files))
+    out, rows, times = roster(a.graph, *read, encode, receipt)
+    if out["numbers"] != E.NUMBERS and not a.fake:
+        raise E.BadTitles(f"not {E.NUMBERS} numbers for a title")
+    clean()
+    sha = hashlib.sha256()                                      # nothing has changed under the run
+    with open(a.graph, "rb") as fh:
+        while block := fh.read(1 << 24):
+            sha.update(block)
+    if [sha.hexdigest(), E.digest(a.loops.read_bytes()), E.digest(a.cuts.read_bytes())] != [
+            receipt["graph"]["sha256"], receipt["loops_sha256"], receipt["groups_sha256"]]:
+        raise SystemExit("an input changed during the run")
     data = "".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows).encode()
     a.roster.write_bytes(data)
     packed = base64.b64encode(gzip.compress(data, 9, mtime=0)).decode()

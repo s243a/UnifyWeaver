@@ -532,6 +532,7 @@ jobs:
           # .. and by distance and breadth in meaning, on made-up vectors.
           python3 -m unittest tests/test_ptx_category_meaning.py -v
           python3 -m unittest tests/test_ptx_category_full_graph.py -v
+          python3 -m unittest tests/test_ptx_category_loop_ballot.py -v
           # The method policy's chain (§4): row kernel, then SWI.
           python3 -m unittest tests/test_ptx_method_policy.py -v
           # A group's shared prior launches (§12), and its GPU check on CPU tensors.

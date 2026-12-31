@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""CPU checks for full_graph_entropy.py and loop_ballot.py of examples/ptx_category_neighbours: entropy and
-clusters against plain walks, what a judge gets to see, and the score by hand."""
+"""CPU checks for full_graph_entropy.py, loop_ballot.py and run_bounded.py of examples/ptx_category_neighbours:
+entropy and clusters against plain walks, what a judge gets to see, what stops a ballot or a score, and the
+score by hand."""
 
+import base64
 import contextlib
+import gzip
 import hashlib
 import io
 import json
@@ -12,6 +15,7 @@ import random
 import re
 import sys
 import tempfile
+import types
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -29,6 +33,7 @@ import full_graph_loops as F  # noqa: E402
 import loop_ballot as B  # noqa: E402
 import meaning as M  # noqa: E402
 import numpy as np  # noqa: E402
+import run_bounded as R  # noqa: E402
 
 
 def quiet(call, *args):
@@ -38,7 +43,7 @@ def quiet(call, *args):
 
 def by_name(texts, many=5):
     """Vectors that make the topic the rest of the title's number after division by ``many``."""
-    return np.eye(many)[[int(t.rsplit("t", 1)[1]) % many for t in texts]], {"encoder": "by name"}
+    return np.eye(many, 384)[[int(t.rsplit("t", 1)[1]) % many for t in texts]], {"encoder": "by name"}
 
 
 def loops_graph(seed, pairs=12, triples=5, n=260):
@@ -166,55 +171,205 @@ class Roster(unittest.TestCase):
             with self.assertRaises(RuntimeError, msg=bad):
                 quiet(H.roster, self.path, loops, [{**r, **bad} if k == i else r for k, r in enumerate(cuts)], by_name)
 
-    def test_from_the_command_to_a_score(self):
-        links = loops_graph(3, pairs=40, triples=20, n=900)
+    def commanded(self, seed=3):
+        """The files of a run of the command on a graph with many loops, with vectors by name."""
+        links = loops_graph(seed, pairs=60, triples=20, n=9000)
         *_, loops, cuts = self.made(links)
         lines = lambda rows: "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows)  # noqa: E731
-        files = {n: self.folder / n for n in ("loops.jsonl", "cuts.jsonl", "receipt.json", "out.json", "roster.jsonl")}
-        files["loops.jsonl"].write_text(lines(loops))
-        files["cuts.jsonl"].write_text(lines(cuts))
+        at = {n: self.folder / n for n in ("loops.jsonl", "cuts.jsonl", "full_graph_cuts.json", "meaning_gate.json",
+                                           "out.json", "roster.jsonl")}
+        at["loops.jsonl"].write_text(lines(loops))
+        at["cuts.jsonl"].write_text(lines(cuts))
         sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()  # noqa: E731
-        good = {"loops_sha256": sha(files["loops.jsonl"]), "groups_sha256": sha(files["cuts.jsonl"]), "commit": "old",
-                "graph": {"sha256": sha(self.path)}}
+        good = {**quiet(G.compare, self.path, loops)[0], "loops_sha256": sha(at["loops.jsonl"]),
+                "groups_sha256": sha(at["cuts.jsonl"]), "commit": "old"}
+        at["meaning_gate.json"].write_text(json.dumps({"titles": {"files": {"model": "1"}}}))
 
-        def run(commit="abc", status="", **changed):
-            files["receipt.json"].write_text(json.dumps({**good, **changed}))
+        def encode(texts, batch, at_once, files):
+            self.assertEqual(files, {"model": "1"})
+            return by_name(texts)[0], {"encoder": E.MODEL, "revision": E.REVISION, "prefix": E.PREFIX, "device": "cpu",
+                                       "files": files}
+
+        def run(commit="abc", status="", encode=encode, **changed):
+            at["full_graph_cuts.json"].write_text(json.dumps({**good, **changed}))
             here = {"rev-parse": "abc", "status": status}
-            with mock.patch.object(F, "git", lambda first, *_: here[first]), mock.patch.object(E, "e5",
-                                                                                               lambda t, *_, **__: by_name(t)):
-                quiet(H.main, [str(self.path), str(files["loops.jsonl"]), str(files["cuts.jsonl"]), "--commit", commit,
-                               "--receipt", str(files["receipt.json"]), "--out", str(files["out.json"]),
-                               "--roster", str(files["roster.jsonl"])])
+            with mock.patch.object(F, "git", lambda first, *_: here[first]), mock.patch.object(E, "e5", encode):
+                quiet(H.main, [str(self.path), str(at["loops.jsonl"]), str(at["cuts.jsonl"]), "--commit", commit,
+                               "--receipt", str(at["full_graph_cuts.json"]), "--gate", str(at["meaning_gate.json"]),
+                               "--out", str(at["out.json"]), "--roster", str(at["roster.jsonl"])])
+        return at, good, run, sha
+
+    def test_the_run_stops_on_anything_else(self):
+        at, good, run, sha = self.commanded()
+        fewer = json.loads(json.dumps(good["groups"]))
+        fewer["entropy_in_a_pair"]["could_go_against_counts"] -= 1
+
+        def never(*_, **__):
+            raise AssertionError("encoded although an input is wrong")
+
+        def change(texts, *_, **__):
+            self.path.write_text(self.path.read_text() + "x\ty\n")
+            return by_name(texts)
         for bad in (dict(commit="abd"), dict(status=" M x"), dict(groups_sha256="0"), dict(loops_sha256="0"),
-                    dict(graph={"sha256": "0"})):
+                    dict(graph={"sha256": "0"}), dict(groups=fewer)):
             with self.assertRaises(SystemExit, msg=bad):
-                run(**bad)
-            self.assertFalse(files["out.json"].exists() or files["roster.jsonl"].exists())
+                run(**{"encode": never, **bad})
+        for encode in (lambda t, *_, **__: (by_name(t)[0] * 2, {}), lambda t, *_, **__: (by_name(t)[0][:, :99], {}),
+                       lambda t, *_, **__: (by_name(t)[0][1:], {}), lambda t, *_, **__: (by_name(t)[0] * np.nan, {})):
+            with self.assertRaises(E.BadTitles):
+                run(encode=encode)
+        self.assertRaises(SystemExit, run, encode=change)
+        self.assertFalse(at["out.json"].exists() or at["roster.jsonl"].exists())
+
+    def test_from_the_command_to_a_score(self):
+        at, good, run, sha = self.commanded()
         run()
         self.assertRaises(SystemExit, run)
-        import base64
-        import gzip
-        out, parts = json.loads(files["out.json"].read_text()), sorted(self.folder.glob("roster.jsonl.b64.*"))
+        out, parts = json.loads(at["out.json"].read_text()), sorted(self.folder.glob("roster.jsonl.b64.*"))
         self.assertEqual(gzip.decompress(base64.b64decode("".join(p.read_text().strip() for p in parts))),
-                         files["roster.jsonl"].read_bytes())
-        self.assertEqual((out["roster_parts"], out["roster_sha256"]), (len(parts), sha(files["roster.jsonl"])))
+                         at["roster.jsonl"].read_bytes())
+        self.assertEqual((out["roster_parts"], out["roster_sha256"]), (len(parts), sha(at["roster.jsonl"])))
 
         ballot, result = self.folder / "ballot", self.folder / "result.json"
-        make = ["make", str(files["roster.jsonl"]), "--entropy", str(files["out.json"]), "--out", str(ballot)]
-        quiet(B.main, make)
-        self.assertRaises(FileExistsError, quiet, B.main, make)
-        score = ["score", str(files["roster.jsonl"]), str(ballot), "--out", str(result)]
-        self.assertRaises(SystemExit, quiet, B.main, score)                         # no answers yet
+
+        def call(*args):
+            with mock.patch.object(B, "RESULTS", self.folder), mock.patch.object(M, "TOPICS", 5), \
+                    mock.patch.object(F, "git", lambda first, *_: {"rev-parse": "abc", "status": ""}[first]):
+                quiet(B.main, [str(x) for x in args])
+
+        def stops(*args):
+            with self.assertRaises((SystemExit, OSError), msg=args):
+                call(*args)
+
+        # a roster that isn't what the run must give makes no ballot
+        text, lines = at["out.json"].read_text(), at["roster.jsonl"].read_text()
+        rows = [json.loads(x) for x in lines.splitlines()]
+
+        def spoiled(change=None, **changed):
+            some = json.loads(json.dumps(rows))
+            if change:
+                change(some)
+            data = "".join(json.dumps(r) + "\n" for r in some)
+            at["roster.jsonl"].write_text(data)
+            at["out.json"].write_text(json.dumps({**out, "roster_sha256": hashlib.sha256(data.encode()).hexdigest(), **changed}))
+            stops("make", at["roster.jsonl"], "--entropy", at["out.json"], "--out", ballot)
+            self.assertFalse(ballot.exists())
+        k = next(i for i, r in enumerate(rows) if r["entropy"] and r["entropy"]["says"] == "against counts")
+        one = lambda rows: rows[k]["entropy"]  # noqa: E731
+        spoiled(planned=False)
+        spoiled(encoder={**out["encoder"], "files": {}})
+        spoiled(entropy_goes_to_the_judges=not out["entropy_goes_to_the_judges"])
+        spoiled(cuts_sha256="0")
+        spoiled(numbers=64)
+        spoiled(lambda rows: rows.pop())
+        spoiled(lambda rows: one(rows).update(says="as counts"))
+        spoiled(lambda rows: one(rows).update(h=one(rows)["h"][::-1]))
+        spoiled(lambda rows: one(rows).update(topic_counts=one(rows)["topic_counts"][::-1]))
+        spoiled(lambda rows: rows[k]["cuts"].update(entropy=rows[k]["cuts"]["counts"]))
+        spoiled(lambda rows: [r["cluster"].update(primary=1) for r in rows if r["primary"]],
+                clusters_primary={**out["clusters_primary"], "effective": 1.0})
+        at["out.json"].write_text(text)
+        at["roster.jsonl"].write_text(lines + " ")
+        stops("make", at["roster.jsonl"], "--entropy", at["out.json"], "--out", ballot)
+        at["roster.jsonl"].write_text(lines)
+
+        call("make", at["roster.jsonl"], "--entropy", at["out.json"], "--out", ballot)
+        stops("make", at["roster.jsonl"], "--entropy", at["out.json"], "--out", ballot)
+        frozen = sha(ballot / "frozen.json")
+        self.assertFalse(json.loads((ballot / "frozen.json").read_text())["rehearsal"])
+        pin = ["pin", ballot, "--frozen", frozen]
+        stops(*pin)                                                                 # no answers yet
         packets = [p for p in ballot.glob("*.txt")]
         for p in packets:
-            self.assertNotRegex(p.read_text().split("nothing else.")[1], r"(?i)count|order|entropy|cut|group|\d{4}")
+            self.assertNotRegex(p.read_text().split("nothing else.")[1], r"(?i)count|order|entropy|cut|group")
             numbers = re.findall(r"^(\d{3})  ", p.read_text(), re.M)
             p.with_name(p.stem + ".answers.txt").write_text("".join(f"{n} yes\n" for n in numbers))
-        quiet(B.main, score)
+        stops(*pin)                                                                 # nor who the judges were
+        (ballot / "judges.json").write_text(json.dumps({"claude": "one", "gemini": "two"}))
+        stops("pin", ballot, "--frozen", "0" * 64)
+        call(*pin)
+        stops(*pin)
+        answers = sha(ballot / "answers.json")
+
+        def score(frozen=frozen, answers=answers):
+            return ["score", at["roster.jsonl"], ballot, "--frozen", frozen, "--answers", answers, "--out", result]
+        stops(*score(frozen="0"))
+        stops(*score(answers="0"))
+        for path in (packets[0], packets[0].with_name(packets[0].stem + ".answers.txt"), ballot / "key.json",
+                     ballot / "judges.json", at["roster.jsonl"]):
+            before = path.read_text()
+            path.write_text(before.replace("yes", "no") if "answers" in path.name else before + " ")
+            stops(*score())
+            path.write_text(before)
+        self.assertFalse(result.exists())
+        call(*score())
         self.assertEqual(json.loads(result.read_text())["primary"]["even"], out["clusters_primary"]["groups"])
-        result.unlink()
-        packets[0].write_text(packets[0].read_text() + " ")
-        self.assertRaises(SystemExit, quiet, B.main, score)                         # a packet was changed
+        stops(*score())
+
+    def test_a_rehearsal_says_so(self):
+        at, good, run, sha = self.commanded()
+        run()
+        out = json.loads(at["out.json"].read_text())
+        at["out.json"].write_text(json.dumps({**out, "planned": False}))
+        with mock.patch.object(B, "RESULTS", self.folder):
+            quiet(B.main, ["make", str(at["roster.jsonl"]), "--entropy", str(at["out.json"]), "--rehearsal",
+                           "--out", str(self.folder / "ballot")])
+        self.assertTrue(json.loads((self.folder / "ballot" / "frozen.json").read_text())["rehearsal"])
+
+
+class Encoder(unittest.TestCase):
+    def test_in_parts_as_in_one(self):
+        """With stand-ins for the two libraries, which CI doesn't have."""
+        with tempfile.TemporaryDirectory() as folder:
+            snapshot = Path(folder) / E.REVISION
+            snapshot.mkdir()
+            (snapshot / "model").write_text("weights")
+            loaded = []
+
+            class Model:
+                def __init__(self, path, **how):
+                    loaded.append((path, how))
+
+                def parameters(self):
+                    return [types.SimpleNamespace(device=types.SimpleNamespace(type="cpu"))]
+
+                def encode(self, texts, **how):
+                    return np.array([[len(t), ord(t[-1])] for t in texts], dtype=np.float32)
+            parts = {"huggingface_hub": types.SimpleNamespace(snapshot_download=lambda *_, **__: str(snapshot)),
+                     "sentence_transformers": types.SimpleNamespace(SentenceTransformer=Model)}
+            texts, files = [f"title {k}" for k in range(11)], E.files_of(snapshot)
+            with mock.patch.dict(sys.modules, parts), mock.patch.dict("os.environ"):
+                whole, about = quiet(E.e5, texts, 64)
+                some, _ = quiet(E.e5, texts, 64, 4, files)
+                self.assertEqual((some.tolist(), len(some), about["files"]), (whole.tolist(), 11, files))
+                self.assertEqual(loaded[0][1], {"device": "cpu", "trust_remote_code": False})
+                with self.assertRaises(E.BadTitles):
+                    quiet(E.e5, texts, 64, 4, {"model": "0"})
+            self.assertEqual(len(loaded), 2)                                        # other files are never loaded
+
+
+class Bounded(unittest.TestCase):
+    def ran(self, code, **limits):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "log"
+            out = R.run([sys.executable, "-c", code], log, **{"most": 2**30, "seconds": 20, "look": 0.05, **limits})
+            self.assertRaises(FileExistsError, R.run, ["true"], log, 1, 1)
+            return (*out, log.read_text())
+
+    def test_limits(self):
+        code, why, peak, log = self.ran("print('hello'); raise SystemExit(3)")
+        self.assertEqual((code, why), (3, None))
+        self.assertIn("hello", log)
+        self.assertIn("exit 3", log)
+        # a child of the command counts, and doesn't outlive it
+        child = "import subprocess, sys, time; subprocess.run([sys.executable, '-c', {!r}])"
+        code, why, peak, log = self.ran(child.format("import time; x = bytearray(300 << 20); time.sleep(60)"), most=200 << 20)
+        self.assertEqual(why, "memory")
+        self.assertGreater(peak, 200 << 20)
+        code, why, _, log = self.ran("print('begun', flush=True); import time; time.sleep(60)", seconds=0.5)
+        self.assertEqual(why, "time")
+        self.assertIn("begun", log)
+        self.assertEqual(self.ran("import time; time.sleep(60)", reserve=2**60)[1], "too little memory free")
 
 
 def fake_rows(n, larger=0, entropy=0):
@@ -231,6 +386,7 @@ def fake_rows(n, larger=0, entropy=0):
         j += 3
         rows.append({"group": g, "titles": titles, "admin": g % 10 == 0, "links": links, "cuts": cuts,
                      "primary": g < n + larger, "cluster": {"primary": g, "entropy": g},
+                     "cluster_with_hubs": {"primary": g // 2, "entropy": g},
                      "entropy": {"says": "against counts"} if g >= n + larger else None})
     return rows
 
@@ -288,6 +444,11 @@ class Ballot(unittest.TestCase):
         self.assertEqual((t["wins_needed"], t["verdict"]), (44, "counts choose better links than file order"))
         self.assertAlmostEqual(t["power_at_two_in_three"], 0.79, 2)
         self.assertEqual(t["two_categories"], {"won": 60})
+        self.assertEqual([[x[k] for k in ("won", "lost", "decided")] for x in t["if_every_unresolved_one_were"].values()],
+                         [[65, 10, 75], [60, 15, 75]])
+        both = out["judges"]["primary"]
+        self.assertEqual((both["both_unsure"], both["one_unsure"]), (0, 5))
+        self.assertAlmostEqual(both["agreement_where_both_could_say"], 145 / 155)
         self.assertEqual(sum(t["without_admin_titles"].values()), 72)
         self.assertAlmostEqual(out["judges"]["primary"]["agreement"], 1 - 15 / 160)
         self.assertEqual(out["judges"]["same_again"], {"claude": 20, "gemini": 20})
@@ -319,13 +480,17 @@ class Ballot(unittest.TestCase):
         self.assertEqual(out["primary"]["verdict"], "can't be judged this way")
 
     def test_verdicts(self):
-        def said(won, lost, cluster=None, agree=0.9, again=20):
+        def said(won, lost, cluster=None, agree=0.9, again=20, hubs=None):
             t = {"won": won, "lost": lost, "decided": won + lost, **B.sign_test(won, lost)}
             cluster = cluster or list(range(won + lost))
-            t["effective_clusters"] = B.effective(cluster)
-            t["interval_by_cluster"] = B.interval([1] * won + [0] * lost, cluster)
-            return B.verdict(t, {"primary": {"agreement": agree}, "same_again": {"a": 20, "b": again}})
+            for name, c in (("", cluster), ("_with_hubs", hubs or cluster)):
+                t["effective_clusters" + name] = B.effective(c)
+                t["interval_by_cluster" + name] = B.interval([1] * won + [0] * lost, c)
+            text, hangs = B.verdict(t, {"primary": {"agreement": agree}, "same_again": {"a": 20, "b": again}})
+            self.assertEqual(hangs, bool(hubs))
+            return text
         self.assertEqual(said(60, 20), "counts choose better links than file order")
+        self.assertEqual(said(60, 20, hubs=[0] * 80), "counts choose better links than file order")
         self.assertEqual(said(20, 60), "file order chooses better links than counts")
         self.assertEqual(said(40, 38), "no difference shown")
         self.assertEqual(said(39, 0), "inconclusive: too few groups decided")

@@ -74,14 +74,17 @@ def all_titles():
     return sorted({t for name in GRAPHS for t in C.load(name).names})
 
 
-def e5(texts, batch, at_once=None):
-    """All in one call, or ``at_once`` texts at a time, saying after each how far it is."""
+def e5(texts, batch, at_once=None, files=None):
+    """All in one call, or ``at_once`` texts at a time, saying after each how far it is. ``files`` are the
+    hashes the model's files must have; they are looked at before it is loaded."""
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", CUDA_VISIBLE_DEVICES="")
     from huggingface_hub import snapshot_download
     from sentence_transformers import SentenceTransformer
     folder = snapshot_download(MODEL, revision=REVISION, local_files_only=True)
     if os.path.basename(os.path.normpath(folder)) != REVISION:
         raise BadTitles("the local snapshot is not the pinned revision")
+    if files is not None and files_of(folder) != files:
+        raise BadTitles("the model's files are not those of the earlier run")
     model = SentenceTransformer(folder, device="cpu", trust_remote_code=False)
     devices = sorted({p.device.type for p in model.parameters()})
     if devices != ["cpu"]:

@@ -15,6 +15,7 @@ predicates are as they were, and so is the compiler.
 | [`full_graph_cuts.py`](full_graph_cuts.py) | in how many of those cycles counts cut other links than file order does, which decides whether counts against file order can be tested |
 | [`full_graph_entropy.py`](full_graph_entropy.py) | in how many cycles of two categories topic entropy keeps the other link than counts do, and the list of groups for the judges. Not run yet |
 | [`loop_ballot.py`](loop_ballot.py) | the blind ballot and its score, by the [test plan](../../docs/proposals/CATEGORY_LOOP_CUTS_TEST_PLAN.md). Not used yet |
+| [`run_bounded.py`](run_bounded.py) | runs one command under a limit on memory and time |
 
 **Cuts.** The number stays the smallest possible. `Meaning.cut` chooses among the smallest
 sets of `cycle_cuts.py`; without weights it returns the baseline's own.
