@@ -23,9 +23,9 @@ The cutoffs were fixed in practice, before the test.
 ## What it means
 
 - **The gain is from the kind. That the grammar picks the party isn't shown to matter.** The cheap rival gains as much over direction, 0.0058 (0.0030 to 0.0086), for description only. It is coarser than `kind`, so this doesn't settle what the grammar is worth here.
-- **For direction the grammar does the work,** though this test had no arm with plain word order. The last one did, and there the grammar's own gain over it was inconclusive.
+- **Direction holds on new actions, but this test can't say that it takes a grammar.** It had no arm with plain word order. The last one did, and there the grammar's own gain over it was inconclusive.
 - **The two fix different mistakes.** Direction takes away reversed statements, 12.8% to 3.7%. The kind takes away others, 21.7% to 18.8%, and leaves the reversed ones and the right ones as they were.
-- **Most of the others still get through the cutoff if the model likes them:** 18.8% of 3,854 is far more than the 160 right ones that are accepted. The check helps the model and doesn't make its yes safe.
+- **A yes is still mostly wrong here.** 18.8% of the 3,854 others is about 725 statements, against 160 right ones accepted. The check helps the model and doesn't make its yes safe.
 
 For description only: 38.6% of statements are right where the party read is surely of the right kind, 22.4% where it is likely, 7.8% where Prolog leaves it open, 7.3% where it is doubtful and 4.4% where it is wrong. FIRST is +0.0053 (0.0013 to 0.0092) without the three actions that share a word with an earlier one, +0.0047 without the action that gains most, and +0.0036 with each sentence weighed by how many it was drawn from. It is clear among countries, and too close to call among companies and organizations.
 
@@ -50,4 +50,4 @@ For description only: 38.6% of statements are right where the party read is sure
 | `kind_result.py` | the freeze, the locks and the one score |
 | `run/result.txt` | the result as it was printed |
 
-No Wikipedia sentence is in this folder.
+No Wikipedia sentence is in this folder. The readings hold single words of them.
