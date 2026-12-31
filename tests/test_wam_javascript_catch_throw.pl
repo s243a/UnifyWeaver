@@ -3,7 +3,9 @@
 %
 % JavaScript WAM catch/3 and throw/1. throw/1 copies the ball before
 % unwind. catch/3 restores the machine, unifies the catcher with that
-% copy, and runs the recovery. Checks use ==/2, \==/2, var/1 and
+% copy, and runs the recovery. Later answers of the goal and of the
+% recovery stay reachable, and the handler is live only while that
+% goal or recovery is running. Checks use ==/2, \==/2, var/1 and
 % unification, not printed variable names.
 %
 %   swipl -q -g run_tests -t halt tests/test_wam_javascript_catch_throw.pl
@@ -124,6 +126,23 @@
 :- dynamic user:cx_keep/1.
 :- dynamic user:cx_throw_ctx_keep/0.
 :- dynamic user:cx_setof_later/0.
+:- dynamic user:cx_redo_goal/0.
+:- dynamic user:cx_redo_rec/0.
+:- dynamic user:cx_redo_rec_all/0.
+:- dynamic user:cx_later_throw/0.
+:- dynamic user:cx_later_returned/0.
+:- dynamic user:cx_redo_mismatch/0.
+:- dynamic user:cx_life_outer/0.
+:- dynamic user:cx_life_under/0.
+:- dynamic user:cx_life_same/0.
+:- dynamic user:cx_cut_redo/0.
+:- dynamic user:cx_once_redo/0.
+:- dynamic user:cx_bagof_redo/0.
+:- dynamic user:cx_setof_redo/0.
+:- dynamic user:cx_call_redo_goal/0.
+:- dynamic user:cx_mixed_redo/0.
+:- dynamic user:cx_redo_help/1.
+:- dynamic user:cx_help_tag/1.
 
 user:cx_help(ok).
 user:cx_throw_atom :- throw(ball).
@@ -215,6 +234,102 @@ user:cx_redo_first :-
 user:cx_redo_all :-
     findall(X, catch(member(X, [1, 2]), _, true), L),
     L == [1, 2].
+user:cx_redo_goal :-
+    catch(member(X, [1, 2, 3]), _, true),
+    X == 3.
+user:cx_redo_rec :-
+    catch(throw(b), b, member(X, [1, 2, 3])),
+    X == 3.
+user:cx_redo_rec_all :-
+    findall(X, catch(throw(b), b, member(X, [1, 2, 3])), L),
+    L == [1, 2, 3].
+% First answer fails, redo throws, and the handler rolls the later
+% binding back before the recovery runs.
+user:cx_later_throw :-
+    catch(( member(Y, [1, 2]),
+            ( Y =:= 1 -> fail ; throw(late(Y)) )
+          ),
+          late(Z),
+          true),
+    Z == 2,
+    var(Y).
+% The first two answers are returned. The throw on the third answer is
+% caught, and that binding is rolled back, so the collected third item
+% stays unbound.
+user:cx_later_returned :-
+    findall(X, catch(( member(X, [1, 2, 3]),
+                       ( X =:= 3 -> throw(late(X)) ; true )
+                     ),
+                     late(_),
+                     true),
+            L),
+    L = [1, 2, U],
+    var(U).
+% The first answer is returned. Redo then throws, the inner catcher
+% does not match, and the outer handler takes that ball.
+user:cx_redo_mismatch :-
+    catch(( findall(X,
+                    catch(( member(X, [1, 2]),
+                            ( X =:= 2 -> throw(inner_ball) ; true )
+                          ),
+                          other,
+                          true),
+                    _),
+            throw(not_reached)
+          ),
+          E,
+          true),
+    E == inner_ball.
+% The inner goal still has an alternative after the second answer.
+% The throw is in the caller, so the outer catcher handles it.
+user:cx_life_outer :-
+    catch(( catch(member(X, [1, 2, 3]), inner, true),
+            X >= 2,
+            throw(outer_ball)
+          ),
+          E,
+          true),
+    E == outer_ball.
+user:cx_life_under :-
+    catch(( catch(member(X, [1, 2, 3]), _, true),
+            X >= 2,
+            throw(outer_ball)
+          ),
+          E,
+          true),
+    E == outer_ball.
+user:cx_life_same :-
+    catch(( catch(member(X, [1, 2, 3]), same, true),
+            X >= 2,
+            throw(same)
+          ),
+          E,
+          true),
+    E == same.
+user:cx_cut_redo :-
+    findall(X, ( catch(member(X, [1, 2, 3]), _, true), ! ), L),
+    L == [1].
+user:cx_once_redo :-
+    once(catch(member(X, [1, 2, 3]), _, true)),
+    X == 1.
+user:cx_bagof_redo :-
+    bagof(X, catch(member(X, [1, 2, 3]), _, true), L),
+    L == [1, 2, 3].
+user:cx_setof_redo :-
+    setof(X, catch(member(X, [1, 2, 3]), _, true), L),
+    L == [1, 2, 3].
+user:cx_call_redo_goal :-
+    findall(X, call(catch(member(X, [1, 2, 3]), _, true)), L),
+    L == [1, 2, 3].
+% The helper can lower while the catch wrapper stays interpreted, or
+% the reverse, depending on the emit mode.
+user:cx_redo_help(X) :-
+    member(X, [1, 2, 3]),
+    user:cx_help_tag(X).
+user:cx_help_tag(_).
+user:cx_mixed_redo :-
+    findall(X, catch(user:cx_redo_help(X), _, true), L),
+    L == [1, 2, 3].
 
 user:cx_help_throw :- throw(from_help).
 user:cx_throw_via :- user:cx_help_throw.
@@ -467,6 +582,12 @@ catch_preds([
     user:cx_wrap_low/0, user:cx_cross/0, user:cx_inh/0,
     user:cx_after_fail/1, user:cx_miss/0, user:cx_wrong_id/0,
     user:cx_redo_first/0, user:cx_redo_all/0,
+    user:cx_redo_goal/0, user:cx_redo_rec/0, user:cx_redo_rec_all/0,
+    user:cx_later_throw/0, user:cx_later_returned/0, user:cx_redo_mismatch/0,
+    user:cx_life_outer/0, user:cx_life_under/0, user:cx_life_same/0,
+    user:cx_cut_redo/0, user:cx_once_redo/0, user:cx_bagof_redo/0,
+    user:cx_setof_redo/0, user:cx_call_redo_goal/0,
+    user:cx_redo_help/1, user:cx_help_tag/1, user:cx_mixed_redo/0,
     user:cx_help_throw/0, user:cx_throw_via/0, user:cx_rec_low/1,
     user:cx_choice/1, user:cx_later/1, user:cx_two/1, user:cx_w/2,
     user:cx_later_w/2, user:cx_pred_throw/1, user:cx_cmp_throw/3,
@@ -502,7 +623,7 @@ sel_callee_preds([
     cx_throw_atom/0, cx_throw_struct/1, cx_hda_thr/1, cx_help/1,
     cx_help_throw/0, cx_throw_via/0, cx_rec_low/1, cx_pred_throw/1,
     cx_cmp_throw/3, cx_cmp_after/3, cx_ite/0, cx_once/0, cx_bind_then_throw/2,
-    cx_keep/1
+    cx_keep/1, cx_redo_help/1, cx_help_tag/1
 ]).
 % Every catch wrapper is listed so selective-caller can lower the ones
 % the emitter accepts. Helpers stay off this list and therefore stay
@@ -528,7 +649,12 @@ sel_caller_preds([
     cx_inc_later_bind/0, cx_exc_later_bind/0,
     cx_inc_backtrack/0, cx_exc_backtrack/0, cx_naf_nobind/0,
     cx_throw_var/0, cx_throw_var_inner/0, cx_throw_ctx_fresh/0,
-    cx_throw_ctx_keep/0, cx_setof_later/0
+    cx_throw_ctx_keep/0, cx_setof_later/0,
+    cx_redo_all/0, cx_redo_goal/0, cx_redo_rec/0, cx_redo_rec_all/0,
+    cx_later_throw/0, cx_later_returned/0, cx_redo_mismatch/0,
+    cx_life_outer/0, cx_life_under/0, cx_life_same/0,
+    cx_cut_redo/0, cx_once_redo/0, cx_bagof_redo/0, cx_setof_redo/0,
+    cx_call_redo_goal/0, cx_mixed_redo/0
 ]).
 
 emit_modes([
@@ -566,11 +692,16 @@ true_queries([
     cx_inc_roll, cx_exc_roll, cx_inc_keep, cx_exc_keep,
     cx_inc_later_bind, cx_exc_later_bind, cx_inc_backtrack, cx_exc_backtrack,
     cx_naf_nobind, cx_throw_var, cx_throw_var_inner, cx_throw_ctx_fresh,
-    cx_throw_ctx_keep, cx_setof_later
+    cx_throw_ctx_keep, cx_setof_later,
+    cx_redo_all, cx_redo_goal, cx_redo_rec, cx_redo_rec_all,
+    cx_later_throw, cx_later_returned, cx_redo_mismatch,
+    cx_life_outer, cx_life_under, cx_life_same,
+    cx_cut_redo, cx_once_redo, cx_bagof_redo, cx_setof_redo,
+    cx_call_redo_goal, cx_mixed_redo
 ]).
 
 false_queries([
-    cx_wrong_id
+    cx_wrong_id, cx_redo_first
 ]).
 
 setup_catch_throw :-
@@ -852,20 +983,24 @@ test(boolean_probes_match_swi, [setup(setup_catch_throw)]) :-
                     check_bool_mode(Mode, Neg, false))
            )).
 
-test(catch_redo_stays_first_solution, [setup(setup_catch_throw)]) :-
+test(catch_redo_matches_swi, [setup(setup_catch_throw)]) :-
     assertion(once(user:cx_redo_all)),
     assertion(\+ user:cx_redo_first),
+    assertion(once(user:cx_redo_goal)),
+    assertion(once(user:cx_later_throw)),
+    assertion(once(user:cx_life_under)),
+    assertion(once(user:cx_life_same)),
     emit_modes(Modes),
     forall(member(Mode, Modes),
            ( mode_dir(Mode, Dir),
              run_node(Dir, ['cx_redo_first/0'], FirstExit, FirstOut, FirstErr),
              reject_stderr(FirstErr),
-             assertion(FirstExit =:= 0),
-             must_cli_stdout_records(FirstOut, [], true),
+             assertion(FirstExit =:= 1),
+             assertion(FirstOut == "false\n"),
              run_node(Dir, ['cx_redo_all/0'], AllExit, AllOut, AllErr),
              reject_stderr(AllErr),
-             assertion(AllExit =:= 1),
-             assertion(AllOut == "false\n"),
+             assertion(AllExit =:= 0),
+             must_cli_stdout_records(AllOut, [], true),
              format('catch-throw redo mode ~w first=~w all=~w~n',
                     [Mode, FirstOut, AllOut])
            )).
@@ -893,6 +1028,20 @@ profile_mode(Mode) :-
     expect_profile(RunProf, 'cx_run/0', ExpectCatch),
     expect_profile(RunProf, 'cx_help_throw/0', ExpectThrow),
     expect_profile(RunProf, 'cx_help/1', ExpectThrow),
+    % catch/3 enters cx_redo_help/1 by jumping to its label, so that body
+    % is interpreted and has no profile row. The Call inside that body
+    % still reaches cx_help_tag/1. Those rows are the redo dispatch evidence.
+    profile_query(Dir, 'cx_mixed_redo/0', RedoProf),
+    expect_profile(RedoProf, 'cx_mixed_redo/0', false),
+    expect_profile(RedoProf, 'cx_help_tag/1', ExpectThrow),
+    profile_calls(RedoProf, 'cx_mixed_redo/0', RedoCalls, RedoLowered),
+    profile_calls(RedoProf, 'cx_help_tag/1', TagCalls, TagLowered),
+    (   profile_row_optional(RedoProf, 'cx_redo_help/1', HelpRedoCalls, HelpRedoLowered)
+    ->  format('catch-throw redo profile mode ~w mixed_calls=~w mixed_lowered=~w help_calls=~w help_lowered=~w tag_calls=~w tag_lowered=~w~n',
+               [Mode, RedoCalls, RedoLowered, HelpRedoCalls, HelpRedoLowered, TagCalls, TagLowered])
+    ;   format('catch-throw redo profile mode ~w mixed_calls=~w mixed_lowered=~w help_row=absent tag_calls=~w tag_lowered=~w~n',
+               [Mode, RedoCalls, RedoLowered, TagCalls, TagLowered])
+    ),
     profile_calls(RunProf, 'cx_run/0', RunCalls, RunLowered),
     profile_calls(RunProf, 'cx_help_throw/0', HelpThrowCalls, HelpThrowLowered),
     profile_calls(RunProf, 'cx_help/1', HelpCalls, HelpLowered),

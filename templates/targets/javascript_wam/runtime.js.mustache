@@ -999,6 +999,9 @@ Runtime.backtrack = function (state) {
     }
     return true;
   }
+  if (cp.kind === "catch_redo") {
+    return retry_catch_redo(state, cp);
+  }
   restore_machine(state, cp);
   state.pc = cp.next_pc;
   state.halt = false;
@@ -4010,6 +4013,7 @@ function start_metacall(program, state, tail) {
     trail0: state.trail.length,
     drive_id: ++meta_drive_seq
   };
+  state._last_meta_drive = state.meta.drive_id;
   const meta = state.meta;
   if (state._sync_return === true) {
     state._sync_drive_id = meta.drive_id;
@@ -4063,6 +4067,149 @@ function builtin_throw(program, state) {
   return false;
 }
 
+function catch_tail_call(program, state) {
+  const inst = program && program.instructions && program.instructions[state.pc];
+  return !!(inst && (inst.op === "Execute" || inst.op === "ExecutePc"));
+}
+
+function push_catch_redo(program, state, frame) {
+  if (state.cps.length <= frame.floor) return;
+  const cp = snapshot_cp(state, {
+    kind: "catch_redo",
+    phase: frame.phase,
+    pre_snap: frame.pre_snap,
+    recovery: frame.recovery,
+    floor: frame.floor,
+    tail: frame.tail === true,
+    drive_id: frame.drive_id
+  });
+  // A retry finishes the goal metacall with pc already on the
+  // continuation. snapshot_cp would then record the instruction after
+  // that continuation, and the next redo would skip it.
+  cp.next_pc = frame.next_pc;
+  state.cps.push(cp);
+}
+
+function resume_catch_continuation(state, cp) {
+  state.halt = false;
+  if (cp.tail === true) {
+    proceed_to_cp(state);
+    return true;
+  }
+  state.pc = cp.next_pc;
+  return true;
+}
+
+// Drive a catch/3 goal or recovery after a retry. The metacall frame of
+// that goal is live again when a choice point restored it; otherwise the
+// retry handler already finished the alternative.
+function drive_catch_answer(program, state, floor, drive_id) {
+  const prev_barrier = state.cp_barrier;
+  if (typeof prev_barrier !== "number" || floor > prev_barrier) state.cp_barrier = floor;
+  let ok = false;
+  try {
+    if (state.meta && drive_id && state.meta.drive_id === drive_id) {
+      ok = drive_metacall(program, state) === true;
+      if (!ok && !ball_in_flight(state) && state.meta && state.meta.drive_id === drive_id) {
+        ok = recover_metacall(program, state, state.meta) === true;
+      }
+    } else if (state.meta && !drive_id) {
+      ok = drive_metacall(program, state) === true;
+      if (!ok && !ball_in_flight(state)) ok = recover_metacall(program, state, state.meta) === true;
+    } else {
+      // The retry handler already finished this alternative.
+      ok = state.meta_failed !== true;
+      state.meta_failed = false;
+    }
+  } finally {
+    if (prev_barrier === undefined) delete state.cp_barrier;
+    else state.cp_barrier = prev_barrier;
+  }
+  state.halt = false;
+  return ok === true;
+}
+
+function next_catch_answer(program, state, floor, drive_id) {
+  const prev_barrier = state.cp_barrier;
+  if (typeof prev_barrier !== "number" || floor > prev_barrier) state.cp_barrier = floor;
+  let ok = false;
+  try {
+    while (!ball_in_flight(state) && state.cps.length > floor) {
+      if (Runtime.backtrack(state) !== true) break;
+      if (ball_in_flight(state)) break;
+      if (drive_catch_answer(program, state, floor, drive_id) === true) {
+        ok = true;
+        break;
+      }
+    }
+  } finally {
+    if (prev_barrier === undefined) delete state.cp_barrier;
+    else state.cp_barrier = prev_barrier;
+  }
+  state.halt = false;
+  return ok === true;
+}
+
+function recover_caught_ball(program, state, frame, ball) {
+  restore_machine(state, frame.pre_snap);
+  while (state.cps.length > frame.floor) state.cps.pop();
+  state.ball = null;
+  const catcher = Runtime.get_reg(state, 2);
+  if (Runtime.unify(state, catcher, ball, program) !== true) {
+    state.ball = ball;
+    return false;
+  }
+  const recovery = Runtime.deref(state, Runtime.get_reg(state, 3));
+  const rec = run_goal_keep_cps(program, state, recovery);
+  if (ball_in_flight(state) || rec.ok !== true) {
+    const thrown = state.ball || null;
+    restore_machine(state, frame.pre_snap);
+    while (state.cps.length > frame.floor) state.cps.pop();
+    state.ball = thrown;
+    return false;
+  }
+  frame.phase = "recovery";
+  frame.drive_id = rec.drive_id;
+  push_catch_redo(program, state, frame);
+  return true;
+}
+
+function retry_catch_redo(state, cp) {
+  const program = state.program;
+  restore_cp_frame(state, cp);
+  const idx = state.cps.lastIndexOf(cp);
+  if (idx >= 0) state.cps.splice(idx, 1);
+  state.halt = false;
+  const frame = {
+    phase: cp.phase,
+    pre_snap: cp.pre_snap,
+    recovery: cp.recovery,
+    floor: cp.floor,
+    tail: cp.tail === true,
+    drive_id: cp.drive_id,
+    next_pc: cp.next_pc
+  };
+  const ok = next_catch_answer(program, state, frame.floor, frame.drive_id);
+  if (ball_in_flight(state)) {
+    const ball = state.ball;
+    if (frame.phase === "recovery") {
+      restore_machine(state, frame.pre_snap);
+      while (state.cps.length > frame.floor) state.cps.pop();
+      state.ball = ball;
+      return false;
+    }
+    if (recover_caught_ball(program, state, frame, ball) !== true) {
+      return false;
+    }
+    return resume_catch_continuation(state, cp);
+  }
+  if (ok !== true) {
+    return Runtime.backtrack(state);
+  }
+  push_catch_redo(program, state, frame);
+  return resume_catch_continuation(state, cp);
+}
+
 function builtin_catch(program, state) {
   // An earlier throw that was not handled must not be erased by a later
   // catch/3. The ball stays in flight for the handler that should see it.
@@ -4071,37 +4218,32 @@ function builtin_catch(program, state) {
   const recovery = Runtime.deref(state, Runtime.get_reg(state, 3));
   const snap = snapshot_machine(state);
   const floor = state.cps.length;
+  const tail = catch_tail_call(program, state);
+  const frame = {
+    phase: "goal",
+    pre_snap: snap,
+    recovery: recovery,
+    floor: floor,
+    tail: tail,
+    drive_id: null,
+    next_pc: state.pc + 1
+  };
   state.ball = null;
-  const goalOk = invoke_goal(program, state, goal, true) === true;
+  const goalRun = run_goal_keep_cps(program, state, goal);
+  frame.drive_id = goalRun.drive_id;
   if (ball_in_flight(state)) {
     const ball = state.ball;
-    restore_machine(state, snap);
-    while (state.cps.length > floor) state.cps.pop();
-    state.ball = null;
-    const catcher = Runtime.get_reg(state, 2);
-    if (Runtime.unify(state, catcher, ball, program) !== true) {
-      state.ball = ball;
-      return false;
-    }
-    const recOk = invoke_goal(program, state, recovery, true) === true;
-    if (ball_in_flight(state) || recOk !== true) {
-      const thrown = state.ball || null;
-      restore_machine(state, snap);
-      while (state.cps.length > floor) state.cps.pop();
-      state.ball = thrown;
-      return false;
-    }
-    while (state.cps.length > floor) state.cps.pop();
-    return true;
+    return recover_caught_ball(program, state, frame, ball);
   }
-  if (goalOk !== true) {
+  if (goalRun.ok !== true) {
     restore_machine(state, snap);
     while (state.cps.length > floor) state.cps.pop();
     return false;
   }
-  // First solution only. Later answers of the goal or the recovery stay
-  // a separate follow-up.
-  while (state.cps.length > floor) state.cps.pop();
+  // The handler is inactive once this answer is returned. A throw in the
+  // caller is not caught here, even when the goal still has an alternative.
+  // Redo re-enters through catch_redo, which makes the handler live again.
+  push_catch_redo(program, state, frame);
   return true;
 }
 
@@ -4270,6 +4412,17 @@ function commit_new_bindings(parent, sub) {
 }
 
 function run_goal_first_solution(program, parent, goal, shareBindings, commitBindings) {
+  const ran = run_goal_meta(program, parent, goal, shareBindings, commitBindings, false);
+  return ran.ok === true;
+}
+
+// catch/3 keeps the goal and recovery choice points so a later answer
+// can be retried. Other meta-calls stay first-solution and drop them.
+function run_goal_keep_cps(program, parent, goal) {
+  return run_goal_meta(program, parent, goal, true, false, true);
+}
+
+function run_goal_meta(program, parent, goal, shareBindings, commitBindings, keepCps) {
   goal = unwrap_meta_goal(program, parent, goal);
   const sub = shareBindings ? parent : Runtime.new_state();
   if (!shareBindings) {
@@ -4286,9 +4439,12 @@ function run_goal_first_solution(program, parent, goal, shareBindings, commitBin
   const prev_sync = sub._sync_drive_id;
   sub._sync_return = true;
   const ok = start_metacall(program, sub, false) === true;
+  const drive_id = sub._last_meta_drive;
   if (prev_sync === undefined) delete sub._sync_drive_id;
   else sub._sync_drive_id = prev_sync;
-  while (sub.cps.length > floor) sub.cps.pop();
+  if (keepCps !== true) {
+    while (sub.cps.length > floor) sub.cps.pop();
+  }
   sub.pc = saved_pc;
   sub.cp = saved_cp;
   sub.meta = saved_meta;
@@ -4296,7 +4452,7 @@ function run_goal_first_solution(program, parent, goal, shareBindings, commitBin
   if (ok && shareBindings) parent.var_counter = sub.var_counter;
   if (ok && !shareBindings && commitBindings) commit_new_bindings(parent, sub);
   if (!ok && ball_in_flight(sub)) parent.ball = sub.ball;
-  return ok;
+  return { ok: ok === true, drive_id: drive_id };
 }
 
 goal_succeeds = function (program, parent, goal) {
