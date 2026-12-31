@@ -298,65 +298,129 @@ entry:
     assertion(sub_string(Out, 0, _, 0, ExpectedS)).
 
 test(i64_boundaries_and_2pow53_2pow63_neighborhood) :-
+    % Exact IEEE hex inputs (not rounded decimals). Note: 0x4340000000000001
+    % is the next representable double ABOVE 2^53 (= 2^53+2); 2^53+1 is not
+    % a distinct double (rounds to 2^53). fptosi window is [-2^63, +2^63).
     Driver = '
 @.nf_mark = private constant [2 x i8] c"x\\00"
-@.nf_sep = private constant [2 x i8] c"|\\00"
-@.nf_fmt = private constant [3 x i8] c"%d\\00"
+@.nf_bar = private constant [2 x i8] c"|\\00"
+@.nf_sc = private constant [2 x i8] c";\\00"
+@.nf_d = private constant [3 x i8] c"%d\\00"
 define i32 @main() {
 entry:
   %buf = alloca [400 x i8]
   %bufp = getelementptr [400 x i8], [400 x i8]* %buf, i64 0, i64 0
   %mark = getelementptr [2 x i8], [2 x i8]* @.nf_mark, i64 0, i64 0
-  %sep = getelementptr [2 x i8], [2 x i8]* @.nf_sep, i64 0, i64 0
-  %ff = getelementptr [3 x i8], [3 x i8]* @.nf_fmt, i64 0, i64 0
-  ; 2^53 exact: integral
-  %i53 = call i1 @wam_awk_num_is_integral(double 0x4340000000000000)
-  %i53i = zext i1 %i53 to i32
-  call i32 (i8*, ...) @printf(i8* %ff, i32 %i53i)
-  call i32 (i8*, ...) @printf(i8* %sep)
-  %t53 = call i8* @wam_awk_num_text(double 0x4340000000000000, i8* %bufp)
-  call i32 (i8*, ...) @printf(i8* %t53)
-  call i32 (i8*, ...) @printf(i8* %sep)
-  ; 2^53+1 is not a distinct double (rounds to 2^53); still integral as 2^53
-  %i53p = call i1 @wam_awk_num_is_integral(double 0x4340000000000001)
-  %i53pi = zext i1 %i53p to i32
-  call i32 (i8*, ...) @printf(i8* %ff, i32 %i53pi)
-  call i32 (i8*, ...) @printf(i8* %sep)
-  ; 0.5 + 2^53 is fractional? 9007199254740992.5 is not representable;
-  ; use 1.5 which is fractional
-  %i15 = call i1 @wam_awk_num_is_integral(double 1.500000e+00)
-  %i15i = zext i1 %i15 to i32
-  call i32 (i8*, ...) @printf(i8* %ff, i32 %i15i)
-  call i32 (i8*, ...) @printf(i8* %sep)
-  ; i64 min as double (-2^63): inside range, round-trip exact -> integral
-  %imin = call i1 @wam_awk_num_is_integral(double 0xC3E0000000000000)
-  %imini = zext i1 %imin to i32
-  call i32 (i8*, ...) @printf(i8* %ff, i32 %imini)
-  call i32 (i8*, ...) @printf(i8* %sep)
-  %tmin = call i8* @wam_awk_num_text(double 0xC3E0000000000000, i8* %bufp)
-  call i32 (i8*, ...) @printf(i8* %tmin)
-  call i32 (i8*, ...) @printf(i8* %sep)
-  ; +2^63 itself is OUTSIDE the round-trip window (hi is olt); far + finite -> integral
-  %i63 = call i1 @wam_awk_num_is_integral(double 0x43E0000000000000)
-  %i63i = zext i1 %i63 to i32
-  call i32 (i8*, ...) @printf(i8* %ff, i32 %i63i)
-  call i32 (i8*, ...) @printf(i8* %sep)
-  %t63 = call i8* @wam_awk_num_text(double 0x43E0000000000000, i8* %bufp)
-  call i32 (i8*, ...) @printf(i8* %t63)
+  %bar = getelementptr [2 x i8], [2 x i8]* @.nf_bar, i64 0, i64 0
+  %sc = getelementptr [2 x i8], [2 x i8]* @.nf_sc, i64 0, i64 0
+  %df = getelementptr [3 x i8], [3 x i8]* @.nf_d, i64 0, i64 0
+  ; case: 2^53-1
+  call i32 @wam_print_awk_number(i8* %mark, double 0x433FFFFFFFFFFFFF)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %t0 = call i8* @wam_awk_num_text(double 0x433FFFFFFFFFFFFF, i8* %bufp)
+  call i32 (i8*, ...) @printf(i8* %t0)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %i0 = call i1 @wam_awk_num_is_integral(double 0x433FFFFFFFFFFFFF)
+  %i0z = zext i1 %i0 to i32
+  call i32 (i8*, ...) @printf(i8* %df, i32 %i0z)
+  call i32 (i8*, ...) @printf(i8* %sc)
+  ; case: 2^53
+  call i32 @wam_print_awk_number(i8* %mark, double 0x4340000000000000)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %t1 = call i8* @wam_awk_num_text(double 0x4340000000000000, i8* %bufp)
+  call i32 (i8*, ...) @printf(i8* %t1)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %i1 = call i1 @wam_awk_num_is_integral(double 0x4340000000000000)
+  %i1z = zext i1 %i1 to i32
+  call i32 (i8*, ...) @printf(i8* %df, i32 %i1z)
+  call i32 (i8*, ...) @printf(i8* %sc)
+  ; case: next representable above 2^53 (= 2^53+2 as decimal)
+  call i32 @wam_print_awk_number(i8* %mark, double 0x4340000000000001)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %t2 = call i8* @wam_awk_num_text(double 0x4340000000000001, i8* %bufp)
+  call i32 (i8*, ...) @printf(i8* %t2)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %i2 = call i1 @wam_awk_num_is_integral(double 0x4340000000000001)
+  %i2z = zext i1 %i2 to i32
+  call i32 (i8*, ...) @printf(i8* %df, i32 %i2z)
+  call i32 (i8*, ...) @printf(i8* %sc)
+  ; case: immediate neighbor below +2^63 (inside fptosi window)
+  call i32 @wam_print_awk_number(i8* %mark, double 0x43DFFFFFFFFFFFFF)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %t3 = call i8* @wam_awk_num_text(double 0x43DFFFFFFFFFFFFF, i8* %bufp)
+  call i32 (i8*, ...) @printf(i8* %t3)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %i3 = call i1 @wam_awk_num_is_integral(double 0x43DFFFFFFFFFFFFF)
+  %i3z = zext i1 %i3 to i32
+  call i32 (i8*, ...) @printf(i8* %df, i32 %i3z)
+  call i32 (i8*, ...) @printf(i8* %sc)
+  ; case: +2^63 (just outside window; far finite -> integral)
+  call i32 @wam_print_awk_number(i8* %mark, double 0x43E0000000000000)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %t4 = call i8* @wam_awk_num_text(double 0x43E0000000000000, i8* %bufp)
+  call i32 (i8*, ...) @printf(i8* %t4)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %i4 = call i1 @wam_awk_num_is_integral(double 0x43E0000000000000)
+  %i4z = zext i1 %i4 to i32
+  call i32 (i8*, ...) @printf(i8* %df, i32 %i4z)
+  call i32 (i8*, ...) @printf(i8* %sc)
+  ; case: immediate neighbor above +2^63 (outside window)
+  call i32 @wam_print_awk_number(i8* %mark, double 0x43E0000000000001)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %t5 = call i8* @wam_awk_num_text(double 0x43E0000000000001, i8* %bufp)
+  call i32 (i8*, ...) @printf(i8* %t5)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %i5 = call i1 @wam_awk_num_is_integral(double 0x43E0000000000001)
+  %i5z = zext i1 %i5 to i32
+  call i32 (i8*, ...) @printf(i8* %df, i32 %i5z)
+  call i32 (i8*, ...) @printf(i8* %sc)
+  ; case: immediate neighbor more-negative than -2^63 (outside window)
+  call i32 @wam_print_awk_number(i8* %mark, double 0xC3E0000000000001)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %t6 = call i8* @wam_awk_num_text(double 0xC3E0000000000001, i8* %bufp)
+  call i32 (i8*, ...) @printf(i8* %t6)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %i6 = call i1 @wam_awk_num_is_integral(double 0xC3E0000000000001)
+  %i6z = zext i1 %i6 to i32
+  call i32 (i8*, ...) @printf(i8* %df, i32 %i6z)
+  call i32 (i8*, ...) @printf(i8* %sc)
+  ; case: -2^63 (on the inclusive low bound; inside window)
+  call i32 @wam_print_awk_number(i8* %mark, double 0xC3E0000000000000)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %t7 = call i8* @wam_awk_num_text(double 0xC3E0000000000000, i8* %bufp)
+  call i32 (i8*, ...) @printf(i8* %t7)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %i7 = call i1 @wam_awk_num_is_integral(double 0xC3E0000000000000)
+  %i7z = zext i1 %i7 to i32
+  call i32 (i8*, ...) @printf(i8* %df, i32 %i7z)
+  call i32 (i8*, ...) @printf(i8* %sc)
+  ; case: immediate neighbor of -2^63 toward zero (inside window)
+  call i32 @wam_print_awk_number(i8* %mark, double 0xC3DFFFFFFFFFFFFF)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %t8 = call i8* @wam_awk_num_text(double 0xC3DFFFFFFFFFFFFF, i8* %bufp)
+  call i32 (i8*, ...) @printf(i8* %t8)
+  call i32 (i8*, ...) @printf(i8* %bar)
+  %i8 = call i1 @wam_awk_num_is_integral(double 0xC3DFFFFFFFFFFFFF)
+  %i8z = zext i1 %i8 to i32
+  call i32 (i8*, ...) @printf(i8* %df, i32 %i8z)
   ret i32 0
 }
 ',
-    Expected = "1|9007199254740992|1|0|1|-9223372036854775808|1|9223372036854775808",
+    Expected = "9007199254740991|9007199254740991|1;9007199254740992|9007199254740992|1;9007199254740994|9007199254740994|1;9223372036854774784|9223372036854774784|1;9223372036854775808|9223372036854775808|1;9223372036854777856|9223372036854777856|1;-9223372036854777856|-9223372036854777856|1;-9223372036854775808|-9223372036854775808|1;-9223372036854774784|-9223372036854774784|1",
     run_numfmt_smoke('uw_awk_numfmt_i64_pow', Driver, exit(0), Out, Err),
     assertion(Err == ""),
     atom_string(Expected, ExpectedS),
     assertion(sub_string(Out, 0, _, 0, ExpectedS)).
 
 test(large_finite_inf_nan_and_print_vs_text) :-
+    % 1e300 print/text parity + integral; specials: non-integral for +inf,
+    % -inf, and NaN; print-vs-text equality under THIS recorded libc (do not
+    % claim a universal spelling of inf/nan).
     Driver = '
 @.nf_mark = private constant [2 x i8] c"x\\00"
 @.nf_sep = private constant [2 x i8] c"|\\00"
 @.nf_fmt = private constant [3 x i8] c"%d\\00"
+@.nf_g = private constant [5 x i8] c"%.6g\\00"
 define i32 @main() {
 entry:
   %buf = alloca [400 x i8]
@@ -364,55 +428,76 @@ entry:
   %mark = getelementptr [2 x i8], [2 x i8]* @.nf_mark, i64 0, i64 0
   %sep = getelementptr [2 x i8], [2 x i8]* @.nf_sep, i64 0, i64 0
   %ff = getelementptr [3 x i8], [3 x i8]* @.nf_fmt, i64 0, i64 0
-  ; 1e300: far finite -> integral; text is long %.0f
+  %gf = getelementptr [5 x i8], [5 x i8]* @.nf_g, i64 0, i64 0
   %i300 = call i1 @wam_awk_num_is_integral(double 1.000000e+300)
   %i300i = zext i1 %i300 to i32
   call i32 (i8*, ...) @printf(i8* %ff, i32 %i300i)
   call i32 (i8*, ...) @printf(i8* %sep)
+  call i32 @wam_print_awk_number(i8* %mark, double 1.000000e+300)
+  call i32 (i8*, ...) @printf(i8* %sep)
   %t300 = call i8* @wam_awk_num_text(double 1.000000e+300, i8* %bufp)
   call i32 (i8*, ...) @printf(i8* %t300)
   call i32 (i8*, ...) @printf(i8* %sep)
-  call i32 @wam_print_awk_number(i8* %mark, double 1.000000e+300)
+  ; +inf
+  %ip = call i1 @wam_awk_num_is_integral(double 0x7FF0000000000000)
+  %ipz = zext i1 %ip to i32
+  call i32 (i8*, ...) @printf(i8* %ff, i32 %ipz)
   call i32 (i8*, ...) @printf(i8* %sep)
-  ; DBL_MAX
-  %imax = call i1 @wam_awk_num_is_integral(double 0x7FEFFFFFFFFFFFFF)
-  %imaxi = zext i1 %imax to i32
-  call i32 (i8*, ...) @printf(i8* %ff, i32 %imaxi)
+  call i32 @wam_print_awk_number(i8* %mark, double 0x7FF0000000000000)
   call i32 (i8*, ...) @printf(i8* %sep)
-  ; +inf / -inf / nan: not integral; %.6g
-  %iinf = call i1 @wam_awk_num_is_integral(double 0x7FF0000000000000)
-  %iinfi = zext i1 %iinf to i32
-  call i32 (i8*, ...) @printf(i8* %ff, i32 %iinfi)
+  %tp = call i8* @wam_awk_num_text(double 0x7FF0000000000000, i8* %bufp)
+  call i32 (i8*, ...) @printf(i8* %tp)
   call i32 (i8*, ...) @printf(i8* %sep)
-  %tinf = call i8* @wam_awk_num_text(double 0x7FF0000000000000, i8* %bufp)
-  call i32 (i8*, ...) @printf(i8* %tinf)
+  call i32 (i8*, ...) @printf(i8* %gf, double 0x7FF0000000000000)
   call i32 (i8*, ...) @printf(i8* %sep)
-  %tninf = call i8* @wam_awk_num_text(double 0xFFF0000000000000, i8* %bufp)
-  call i32 (i8*, ...) @printf(i8* %tninf)
+  ; -inf
+  %in = call i1 @wam_awk_num_is_integral(double 0xFFF0000000000000)
+  %inz = zext i1 %in to i32
+  call i32 (i8*, ...) @printf(i8* %ff, i32 %inz)
   call i32 (i8*, ...) @printf(i8* %sep)
-  %tnan = call i8* @wam_awk_num_text(double 0x7FF8000000000000, i8* %bufp)
-  call i32 (i8*, ...) @printf(i8* %tnan)
+  call i32 @wam_print_awk_number(i8* %mark, double 0xFFF0000000000000)
+  call i32 (i8*, ...) @printf(i8* %sep)
+  %tn = call i8* @wam_awk_num_text(double 0xFFF0000000000000, i8* %bufp)
+  call i32 (i8*, ...) @printf(i8* %tn)
+  call i32 (i8*, ...) @printf(i8* %sep)
+  call i32 (i8*, ...) @printf(i8* %gf, double 0xFFF0000000000000)
+  call i32 (i8*, ...) @printf(i8* %sep)
+  ; NaN
+  %ia = call i1 @wam_awk_num_is_integral(double 0x7FF8000000000000)
+  %iaz = zext i1 %ia to i32
+  call i32 (i8*, ...) @printf(i8* %ff, i32 %iaz)
+  call i32 (i8*, ...) @printf(i8* %sep)
+  call i32 @wam_print_awk_number(i8* %mark, double 0x7FF8000000000000)
+  call i32 (i8*, ...) @printf(i8* %sep)
+  %ta = call i8* @wam_awk_num_text(double 0x7FF8000000000000, i8* %bufp)
+  call i32 (i8*, ...) @printf(i8* %ta)
+  call i32 (i8*, ...) @printf(i8* %sep)
+  call i32 (i8*, ...) @printf(i8* %gf, double 0x7FF8000000000000)
   ret i32 0
 }
 ',
     run_numfmt_smoke('uw_awk_numfmt_large_special', Driver, exit(0), Out, Err),
     assertion(Err == ""),
-    % Split and check pieces: print and text for 1e300 must match.
-    % Unify outside assertion/1 so bindings are visible to later checks.
     split_string(Out, "|", "", Parts),
-    Parts = [I300, T300, P300, IMax, IInf, TInf, TNInf, TNan],
+    Parts = [I300, P300, T300,
+             IInf, PInf, TInf, LInf,
+             INInf, PNInf, TNInf, LNInf,
+             INan, PNan, TNan, LNan],
     assertion(I300 == "1"),
-    assertion(IMax == "1"),
-    assertion(IInf == "0"),
-    assertion(T300 == P300),
-    assertion(sub_string(T300, 0, 1, _, "1")),
+    assertion(P300 == T300),
     string_length(T300, Len300),
     assertion(Len300 > 100),
     assertion(Len300 < 400),
-    % libc %.6g: "inf" / "-inf" / "nan" (no leading +)
-    assertion(TInf == "inf"),
-    assertion(TNInf == "-inf"),
-    assertion(TNan == "nan").
+    assertion(IInf == "0"),
+    assertion(INInf == "0"),
+    assertion(INan == "0"),
+    % Print/text parity under recorded libc; spellings match %.6g probe.
+    assertion(PInf == TInf),
+    assertion(TInf == LInf),
+    assertion(PNInf == TNInf),
+    assertion(TNInf == LNInf),
+    assertion(PNan == TNan),
+    assertion(TNan == LNan).
 
 test(empty_fmt_prints_nothing_and_gawk_oracle_aligned_cases) :-
     % Empty format -> print nothing.
@@ -433,7 +518,9 @@ entry:
     maplist(assert_print_and_text_vs_gawk, Cases).
 
 test(inherited_divergence_inf_nan_sign_prefix_not_widened) :-
-    % gawk tostring of +inf is "+inf"; libc %.6g is "inf". Pin hybrid/libc.
+    % gawk tostring of +inf is "+inf"; recorded libc %.6g may omit '+'.
+    % Pin the gawk side and assert print==text under THIS libc (no universal
+    % spelling claim for the helper output).
     gawk_num_tostring("+inf", GInf),
     assertion(GInf == "+inf"),
     gawk_num_tostring("+nan", GNan),
@@ -445,9 +532,14 @@ define i32 @main() {
 entry:
   %buf = alloca [400 x i8]
   %bufp = getelementptr [400 x i8], [400 x i8]* %buf, i64 0, i64 0
+  %mark = getelementptr [2 x i8], [2 x i8]* @.nf_mark, i64 0, i64 0
+  %sep = getelementptr [2 x i8], [2 x i8]* @.nf_sep, i64 0, i64 0
+  call i32 @wam_print_awk_number(i8* %mark, double 0x7FF0000000000000)
+  call i32 (i8*, ...) @printf(i8* %sep)
   %t1 = call i8* @wam_awk_num_text(double 0x7FF0000000000000, i8* %bufp)
   call i32 (i8*, ...) @printf(i8* %t1)
-  %sep = getelementptr [2 x i8], [2 x i8]* @.nf_sep, i64 0, i64 0
+  call i32 (i8*, ...) @printf(i8* %sep)
+  call i32 @wam_print_awk_number(i8* %mark, double 0x7FF8000000000000)
   call i32 (i8*, ...) @printf(i8* %sep)
   %t2 = call i8* @wam_awk_num_text(double 0x7FF8000000000000, i8* %bufp)
   call i32 (i8*, ...) @printf(i8* %t2)
@@ -456,35 +548,91 @@ entry:
 ',
     run_numfmt_smoke('uw_awk_numfmt_inf_nan_div', Driver, exit(0), Out, Err),
     assertion(Err == ""),
-    assertion(sub_string(Out, 0, _, 0, "inf|nan")).
+    split_string(Out, "|", "", Parts),
+    Parts = [PInf, TInf, PNan, TNan],
+    assertion(PInf == TInf),
+    assertion(PNan == TNan),
+    % Documented divergence: gawk keeps a leading '+'; helpers follow libc.
+    assertion(TInf \== GInf),
+    assertion(TNan \== GNan).
 
 test(buffer_capacity_holds_dbl_max_digits) :-
-    % DBL_MAX %.0f is 309 digits; with NUL fits in 400. Assert length and
-    % that print and text match for the same value.
+    % +DBL_MAX %.0f is 309 digits; -DBL_MAX is 310 chars (+sign); + NUL fits
+    % in 400. Compare both to bigint (2^1024 - 2^971) with sign. Canary bytes
+    % past the 400-byte cap must stay intact; returned pointer == buf.
     Driver = '
 @.nf_mark = private constant [2 x i8] c"x\\00"
 @.nf_sep = private constant [2 x i8] c"|\\00"
+@.nf_ok = private constant [3 x i8] c"%d\\00"
 define i32 @main() {
 entry:
-  %buf = alloca [400 x i8]
-  %bufp = getelementptr [400 x i8], [400 x i8]* %buf, i64 0, i64 0
+  %region = alloca [404 x i8]
+  %bufp = getelementptr [404 x i8], [404 x i8]* %region, i64 0, i64 0
+  %c0 = getelementptr [404 x i8], [404 x i8]* %region, i64 0, i64 400
+  %c1 = getelementptr [404 x i8], [404 x i8]* %region, i64 0, i64 401
+  %c2 = getelementptr [404 x i8], [404 x i8]* %region, i64 0, i64 402
+  %c3 = getelementptr [404 x i8], [404 x i8]* %region, i64 0, i64 403
+  store i8 -91, i8* %c0
+  store i8 90, i8* %c1
+  store i8 -91, i8* %c2
+  store i8 90, i8* %c3
   %mark = getelementptr [2 x i8], [2 x i8]* @.nf_mark, i64 0, i64 0
   %sep = getelementptr [2 x i8], [2 x i8]* @.nf_sep, i64 0, i64 0
-  %t = call i8* @wam_awk_num_text(double 0x7FEFFFFFFFFFFFFF, i8* %bufp)
-  call i32 (i8*, ...) @printf(i8* %t)
+  %okf = getelementptr [3 x i8], [3 x i8]* @.nf_ok, i64 0, i64 0
+  %tp = call i8* @wam_awk_num_text(double 0x7FEFFFFFFFFFFFFF, i8* %bufp)
+  %peq = icmp eq i8* %tp, %bufp
+  %peqi = zext i1 %peq to i32
+  call i32 (i8*, ...) @printf(i8* %okf, i32 %peqi)
+  call i32 (i8*, ...) @printf(i8* %sep)
+  call i32 (i8*, ...) @printf(i8* %tp)
   call i32 (i8*, ...) @printf(i8* %sep)
   call i32 @wam_print_awk_number(i8* %mark, double 0x7FEFFFFFFFFFFFFF)
+  call i32 (i8*, ...) @printf(i8* %sep)
+  %tn = call i8* @wam_awk_num_text(double 0xFFEFFFFFFFFFFFFF, i8* %bufp)
+  %neq = icmp eq i8* %tn, %bufp
+  %neqi = zext i1 %neq to i32
+  call i32 (i8*, ...) @printf(i8* %okf, i32 %neqi)
+  call i32 (i8*, ...) @printf(i8* %sep)
+  call i32 (i8*, ...) @printf(i8* %tn)
+  call i32 (i8*, ...) @printf(i8* %sep)
+  call i32 @wam_print_awk_number(i8* %mark, double 0xFFEFFFFFFFFFFFFF)
+  call i32 (i8*, ...) @printf(i8* %sep)
+  %v0 = load i8, i8* %c0
+  %v1 = load i8, i8* %c1
+  %v2 = load i8, i8* %c2
+  %v3 = load i8, i8* %c3
+  %e0 = icmp eq i8 %v0, -91
+  %e1 = icmp eq i8 %v1, 90
+  %e2 = icmp eq i8 %v2, -91
+  %e3 = icmp eq i8 %v3, 90
+  %a01 = and i1 %e0, %e1
+  %a23 = and i1 %e2, %e3
+  %aok = and i1 %a01, %a23
+  %aoki = zext i1 %aok to i32
+  call i32 (i8*, ...) @printf(i8* %okf, i32 %aoki)
   ret i32 0
 }
 ',
     run_numfmt_smoke('uw_awk_numfmt_dbl_max_cap', Driver, exit(0), Out, Err),
     assertion(Err == ""),
     split_string(Out, "|", "", Parts),
-    Parts = [Text, Print],
-    assertion(Text == Print),
-    string_length(Text, Len),
-    assertion(Len == 309),
-    assertion(Len < 400).
+    Parts = [PtrP, TextP, PrintP, PtrN, TextN, PrintN, Canary],
+    assertion(PtrP == "1"),
+    assertion(PtrN == "1"),
+    assertion(Canary == "1"),
+    assertion(TextP == PrintP),
+    assertion(TextN == PrintN),
+    DblMaxInt is (1 << 1024) - (1 << 971),
+    number_string(DblMaxInt, PosS),
+    NegInt is -DblMaxInt,
+    number_string(NegInt, NegS),
+    assertion(TextP == PosS),
+    assertion(TextN == NegS),
+    string_length(TextP, LenP),
+    string_length(TextN, LenN),
+    assertion(LenP == 309),
+    assertion(LenN == 310),
+    assertion(LenN < 400).
 
 :- end_tests(wam_llvm_awk_numfmt_runtime).
 
@@ -556,8 +704,11 @@ clang_link_and_run(LLPath, Dir, ExpectedStatus, OutStr, ErrStr) :-
     run_bin_separate_streams(BinPath, ExpectedStatus, OutStr, ErrStr).
 
 run_bin_separate_streams(BinPath, ExpectedStatus, OutStr, ErrStr) :-
+    % Native drivers run under LC_ALL=C, matching the gawk oracle locale.
+    native_c_locale_env(Env),
     process_create(BinPath, [],
-                   [stdout(pipe(BOut)), stderr(pipe(BErr)), process(BPid)]),
+                   [stdout(pipe(BOut)), stderr(pipe(BErr)), process(BPid),
+                    environment(Env)]),
     read_string(BOut, _, OutStr),
     read_string(BErr, _, ErrStr),
     close(BOut),
@@ -565,9 +716,12 @@ run_bin_separate_streams(BinPath, ExpectedStatus, OutStr, ErrStr) :-
     process_wait(BPid, Status),
     assertion(Status == ExpectedStatus).
 
-gawk_env(Env) :-
+native_c_locale_env(Env) :-
     getenv('PATH', Path),
     Env = ['LC_ALL'='C', 'PATH'=Path].
+
+gawk_env(Env) :-
+    native_c_locale_env(Env).
 
 gawk_run(Args, OutStr) :-
     gawk_env(Env),

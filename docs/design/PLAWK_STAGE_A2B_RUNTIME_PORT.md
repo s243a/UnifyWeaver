@@ -41,7 +41,7 @@ python3 tests/fixtures/plawk_stage_a2b/compare_awk_numfmt_bodies.py
 
 | Symbol | Reason |
 |--------|--------|
-| `@wam_awk_i64_text` | Hybrid formats `i64` with `"%ld"`. On LP64 (Linux x86_64) `long` is 64-bit so it works; on LLP64 (Windows) and 32-bit targets `long` is 32-bit, so `%ld` + `i64` vararg is ABI-unsafe / truncating. Hybrid already uses `"%lld"` for other i64 paths (`@.wam_strnum_int_fmt`). Defer until a portable `"%lld"` (or platform-conditioned) port. |
+| `@wam_awk_i64_text` | Hybrid formats `i64` with `"%ld"`. Scoped to the **supported 64-bit LP64 host** (Linux x86_64 CI): `long` is 64-bit so `%ld` happens to match `i64`, but that is still the wrong portable format (hybrid elsewhere uses `"%lld"` for i64). On LLP64 (Windows) `%ld` + `i64` is ABI-unsafe. Defer until a portable `"%lld"` (or platform-conditioned) port. The host’s `declare i32 @snprintf(i8*, i64, i8*, ...)` uses an `i64` size argument matching LP64 `size_t`; that is **not** a verified 32-bit `size_t` ABI and is out of scope for this 64-bit host port. |
 | `@wam_strnum_cmp_int` / `@wam_strnum_cmp_double` / slices | Next cluster (see §Next cluster); not formatting. |
 | SV / fields / assoc / state layout | Out of Stage A2 scope. |
 
@@ -73,12 +73,14 @@ strnum slice buffers.
 
 ### Libc declarations (host module must provide)
 
-Default `write_wam_llvm_project/3` modules already declare both:
+Default `write_wam_llvm_project/3` modules already declare both (64-bit host):
 
 - `declare i32 @printf(i8*, ...)`
 - `declare i32 @snprintf(i8*, i64, i8*, ...)`
 
-The A2b fragment does **not** re-declare them (avoids duplicates with the host
+The `i64` size parameter matches LP64 `size_t` on the supported 64-bit Linux
+host; it is **not** claimed as a verified 32-bit `size_t` ABI. The A2b
+fragment does **not** re-declare these symbols (avoids duplicates with the host
 and with A1+A2a+A2b combined emit).
 
 ### A1 / A2a interaction
@@ -104,20 +106,21 @@ relevant declare/define appears exactly once.
 |---------------|--------|----------|-----------------|
 | `@.wam_awk_int_fmt` | `%.0f` | `double` | Safe — ported |
 | `@.wam_awk_ofmt` | `%.6g` | `double` | Safe — ported |
-| `@.wam_awk_i64_fmt` | `%ld` | `i64` | **Unsafe** on LLP64/32-bit — **deferred** with `@wam_awk_i64_text` |
-| `@.wam_strnum_int_fmt` (cmp_int / intern) | `%lld` | `i64` | Portable for i64; not in this cluster |
+| `@.wam_awk_i64_fmt` | `%ld` | `i64` | Deferred: wrong portable format even on LP64; ABI-unsafe on LLP64 |
+| `@.wam_strnum_int_fmt` (cmp_int / intern) | `%lld` | `i64` | Portable for i64 on 64-bit hosts; not in this cluster |
 
-On this Linux LP64 CI host, hybrid `%ld` + i64 would happen to work, but that is
-not a supported cross-target ABI. Do not silently copy it.
+Supported target for this port: **64-bit LP64 Linux** (CI). Do not treat the
+host `snprintf(..., i64, ...)` declaration as evidence of a 32-bit `size_t`
+ABI. Do not silently copy hybrid `%ld` + `i64`.
 
 ### Buffer capacities
 
 | Buffer | Cap | Worst-case need | Verdict |
 |--------|----:|-----------------|---------|
-| `@wam_awk_num_text` snprintf | 400 | `%.0f` of DBL_MAX ≈ 309 digits + sign + NUL = 311 | **OK** (89 bytes free) |
+| `@wam_awk_num_text` snprintf | 400 | `%.0f` of +DBL_MAX = 309 digits + NUL; −DBL_MAX = 310 chars + NUL (= 311) | **OK** (canary-tested) |
 | `@wam_awk_num_text` for `%.6g` | 400 | short (scientific / small) | OK |
-| inf / nan via `%.6g` | 400 | `"inf"` / `"-inf"` / `"nan"` | OK |
-| Next-cluster `@wam_strnum_cmp_double` lexical alloca | **64** | same `%.0f` of large finite → up to ~311 bytes | **OVERFLOW RISK** — see §Next cluster (read-only) |
+| inf / nan via `%.6g` | 400 | short (libc-dependent spelling) | OK |
+| Next-cluster `@wam_strnum_cmp_double` lexical alloca | **64** | same `%.0f` of large finite → up to ~311 bytes | **truncation / semantic risk** — see §Next cluster (read-only); not a stack buffer overflow (`snprintf` caps at 64) |
 
 `fptosi` in `@wam_awk_num_is_integral` is gated to `[-2^63, 2^63)` before the
 cast, so the hybrid body does **not** invoke LLVM’s out-of-range `fptosi` UB.
@@ -157,9 +160,10 @@ is **not** the awk number-to-string path for integrals).
 
 Documented divergences (pinned, not widened):
 
-1. **Signed specials presentation:** gawk tostring of `+inf` / `+nan` is
-   `"+inf"` / `"+nan"`; libc `%.6g` yields `"inf"` / `"nan"` (no leading `+`).
-   Hybrid inherits libc. Suite pins `"inf"|"nan"`.
+1. **Signed specials presentation:** gawk tostring of `+inf` / `+nan` keeps a
+   leading `+`; helpers follow recorded libc `%.6g` (often without `+`). Suite
+   asserts print≡text under that libc and that the spelling differs from gawk —
+   not a universal inf/nan spelling claim.
 2. **Signed zero:** both gawk and hybrid/port normalize `-0` to print/text
    `"0"` (hybrid via `fadd %v, 0.0` before format). Aligns for this cluster.
 3. **`@wam_print_awk_number` format argument:** only the empty-check is honored;
@@ -216,12 +220,12 @@ Hybrid lexical path (`strnum.ll.mustache` around the `cd.lexical` block):
 
 When `%bval` is a large finite integral (e.g. `1e300`, DBL_MAX),
 `@wam_awk_num_fmt` selects `%.0f`, whose output is **hundreds of digits**.
-`snprintf(..., 64, ...)` truncates and NUL-terminates within 64 bytes, so it is
-not a classic stack smash, but the lexical strcmp operand is a **truncated**
-decimal — comparisons against a full-precision string operand can disagree with
-awk’s true lexical/numeric intent. Risk for a later PR: raise the alloca to
-match `WAM_AWK_NUM_TEXT_CAP` (400), or format via a shared helper that owns a
-sufficient buffer. **Do not change behavior in A2b.**
+`snprintf(..., 64, ...)` **truncates** and NUL-terminates within 64 bytes —
+this is a **truncation / semantic risk** for the lexical `strcmp` operand (not
+a stack buffer overflow). Comparisons against a full-precision string operand
+can disagree with awk’s true lexical/numeric intent. Later PR options: raise
+the alloca to match `WAM_AWK_NUM_TEXT_CAP` (400), or format via a shared helper
+that owns a sufficient buffer. **Do not change behavior in A2b.**
 
 ### i64 precision near `2^53`
 
