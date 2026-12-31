@@ -504,13 +504,15 @@ static void walks(const Links &g, const Dag &d, const Rows &r, const vector<u32>
     }
     std::map<string, u64> n, wrong;
     for (size_t i = 0; i < list.size(); i++) { n[list[i].second]++; wrong[list[i].second] += bad[i]; }
-    for (auto &k : n) Json("walks").str("which", k.first).num("checked", k.second).num("wrong", wrong[k.first]);
+    u64 all = 0;
+    for (auto &k : n) { Json("walks").str("which", k.first).num("checked", k.second).num("wrong", wrong[k.first]); all += wrong[k.first]; }
+    if (all) die("a count differs from its walk");
 }
 
 int main(int argc, char **argv) {
     std::map<string, string> o{{"cap", "32"}, {"list", "512"}, {"bits", "4096,8192,16384"}, {"threads", "0"}, {"reps", "5"},
                                {"seeds", "5"}, {"regs", "4096"}, {"part", "1024"}, {"k", "512"}, {"walks", "400"},
-                               {"max-rows-gb", "3.5"}, {"soft-seconds", "600"}, {"counts", ""}, {"estimates", ""}};
+                               {"max-rows-gb", "3"}, {"soft-seconds", "600"}, {"counts", ""}, {"estimates", ""}};
     if (argc < 2) die("usage: full_graph_counts GRAPH.tsv [--name value ..]");
     for (int i = 2; i + 1 < argc; i += 2) {
         string k = argv[i][0] == '-' ? argv[i] + 2 : "";
@@ -529,7 +531,7 @@ int main(int argc, char **argv) {
     u32 regs = I("regs"), part = I("part"), list = I("list"), k = I("k");
     if (!regs || regs & (regs - 1) || regs > 4096 || !part || regs % part || k < 2) die("bad sketch size");
     double begun = now(), rows_gb = std::stod(o["max-rows-gb"]), soft = std::stod(o["soft-seconds"]);
-    int T = I("threads") ? int(I("threads")) : omp_get_num_procs();
+    int T = I("threads") ? int(I("threads")) : omp_get_num_procs();   // the processors this process may use
     auto fits = [&](const Rows &r, u32 bits) { return double(r.comp.size()) * bits / 8 / 1e9 <= rows_gb; };
 
     double t = now();
@@ -573,13 +575,15 @@ int main(int argc, char **argv) {
     shape("dense", dense);
     if (!fits(mixed, bits)) die("the rows would be over --max-rows-gb");
     vector<u32> span = exact(d, mixed, bits, T).span;
-    if (fits(dense, bits)) {
+    u32 narrow = bits;                                   // the widest of the widths that fits, at most the middle one
+    for (u32 b : widths) if (!fits(dense, narrow) && b < narrow) narrow = b;
+    if (fits(dense, narrow)) {
         u64 bad = 0;
-        vector<u32> two = exact(d, dense, bits, T).span;
+        vector<u32> two = exact(d, dense, narrow, T).span;
         for (u32 c = 0; c < d.comps; c++) bad += two[c] != span[c];
-        Json("dense_against_mixed").num("components", d.comps).num("wrong", bad);
+        Json("dense_against_mixed").str("complete", "yes").num("bits", narrow).num("components", d.comps).num("wrong", bad);
         if (bad) die("the two ways of counting differ");
-    } else Json("dense_against_mixed").str("skipped", "rows over --max-rows-gb");
+    } else Json("dense_against_mixed").str("complete", "no").str("why", "rows over --max-rows-gb at every width");
     walks(g, d, mixed, span, ch, I("walks"), T);
     if (!o["counts"].empty()) {
         FILE *f = fopen(o["counts"].c_str(), "wbx");
@@ -623,7 +627,7 @@ int main(int argc, char **argv) {
         u64 big = 0;
         for (u32 c = 0; c < d.comps; c++) if (span[c] > 2 * k) { double q = e[c] / span[c] - 1; sq += q * q; big++; }
         Json j("sketch");
-        j.str("method", name).num("seed", seed).num("seconds", seconds).num("large_components", big)
+        j.str("method", name).num("seed", seed).num("merge_seconds", seconds).num("large_components", big)
             .num("rms_error_on_large", big ? std::sqrt(sq / big) : 0);
         score(j, right, pick(ch, g.n, d, e), span, d);
         if (seed || o["estimates"].empty()) return;      // of the first seed, for the tests: one double per category
@@ -640,6 +644,7 @@ int main(int argc, char **argv) {
         if (room && !s && part > 1) {                    // the parts of a sketch add up to the same sketch
             vector<double> h = hll(d, dense, regs, part / 2, s, T, &b);
             Json("hll_parts").num("registers_at_a_time", part).num("against", part / 2).str("same_sums", a == b && h == e ? "yes" : "no");
+            if (a != b || h != e) die("the parts of a sketch don't add up to it");
         }
         t = now(); e = hll(d, mixed, regs, part, s, T); sketch("lists_then_hll", s, now() - t, e);
         t = now(); e = kmv(d, dense, k, s, T); sketch("kmv", s, now() - t, e);
@@ -666,20 +671,35 @@ int main(int argc, char **argv) {
         return true;
     };
     double best[2] = {1e300, 1e300};
-    u32 at[2] = {bits, bits};
-    for (int m = 1; m >= 0; m--)
+    u32 at[2] = {bits, bits}, reps = I("reps");
+    for (int m = 1; m >= 0; m--)                         // one run a width, only to choose the width
         for (u32 b : widths) {
-            if (!fits(m ? mixed : dense, b)) { Json("left_out").str("what", m ? "mixed" : "dense").num("bits", b).str("why", "rows over --max-rows-gb"); continue; }
-            if (late(m ? "mixed widths" : "dense widths")) continue;
-            double x = timed(m ? list : 0, b, T, true, "width");
+            if (!fits(m ? mixed : dense, b)) { Json("left_out").str("what", m ? "mixed width" : "dense width").num("bits", b).str("why", "rows over --max-rows-gb"); continue; }
+            if (late(m ? "mixed width" : "dense width")) continue;
+            double x = timed(m ? list : 0, b, T, true, "one run to choose a width");
             if (x < best[m]) { best[m] = x; at[m] = b; }
         }
     dense = Rows();
-    for (int m = 1; m >= 0; m--)
-        for (u32 i = 0; i < I("reps") && best[m] < 1e300; i++)
-            if (!(best[m] > 60 && i) && !late("repeats")) timed(m ? list : 0, at[m], T, true, "repeat");
-    int m = best[1] <= best[0];
-    for (int th : {1, 4}) if (th < T && best[m] < 1e300 && !late("threads")) timed(m ? list : 0, at[m], th, true, "threads");
-    if (best[0] < 1e300 && !late("no skipping")) timed(0, at[0], T, false, "no skipping");
+    mixed = Rows();
+    vector<int> threads{T};
+    for (int th : {4, 1}) if (th < T) threads.push_back(th);
+    for (int m = 1; m >= 0; m--)                         // the chosen width of each method, `reps` times at each thread count
+        for (int th : threads)
+            for (u32 i = 0; i < reps && best[m] < 1e300; i++)
+                if (!late(((m ? "mixed repeat, threads " : "dense repeat, threads ") + std::to_string(th)).c_str())) timed(m ? list : 0, at[m], th, true, "repeated");
+    for (const char *name : {"lists_then_hll", "kmv", "hll"})   // each sketch from the links on, the first seed
+        for (u32 i = 0; i < reps; i++) {
+            if (!room && !strcmp(name, "hll")) { if (!i) Json("left_out").str("what", name).str("why", "rows over --max-rows-gb"); continue; }
+            if (late(name)) continue;
+            double t0 = now();
+            Dag dd = condense(g);
+            double t1 = now();
+            Rows r = make_rows(dd, strcmp(name, "lists_then_hll") ? 0 : list, T);
+            double t2 = now();
+            vector<double> e = strcmp(name, "kmv") ? hll(dd, r, regs, part, 0, T) : kmv(dd, r, k, 0, T);
+            double t3 = now();
+            Json("sketch_time").str("method", name).num("threads", T).num("seconds", t3 - t0).num("condense", t1 - t0).num("rows", t2 - t1).num("merge", t3 - t2);
+        }
+    if (best[0] < 1e300 && !late("no skipping")) timed(0, at[0], T, false, "one run without skipping");
     Json("done").num("seconds", now() - begun).num("peak_kb", peak_kb()).num("threads", T);
 }

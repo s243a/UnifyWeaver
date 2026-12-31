@@ -45,19 +45,30 @@ children, the smallest span, the first link on a tie. A wrong pick that ties wit
 the right one is counted apart from one that is larger.
 
 A time runs from the links as numbers in memory to every span: collapsing loops,
-laying out the rows and the sweep. Reading the file is timed apart. A sketch's
-time is its merge alone, so add `condense` and `rows` to compare it.
+laying out the rows and the sweep. Reading the file is timed apart. Each width of
+the bits runs once, only to choose one. The chosen width then runs five times with
+1, 4 and all threads, and the medians of those are the times to quote. Each sketch
+runs five times from the links on as well, beside its merge alone.
 
 ## Running it
 
 ```bash
 F=examples/ptx_category_neighbours/full_graph_counts.py
-python3 $F run data/benchmark/enwiki_named/category_parent.tsv --out NEW_FOLDER \
-  --commit $(git rev-parse HEAD) --bytes 644735727
-python3 $F report NEW_FOLDER/log.jsonl
+python3 $F run data/benchmark/enwiki_named/category_parent.tsv --full \
+  --out NEW_FOLDER --commit $(git rev-parse HEAD)
+python3 $F report NEW_FOLDER
 ```
 
-It needs `g++` and installs nothing. The graph is only read. The run stops at
-6 GB of memory or 20 minutes and doesn't start on a busy machine. Each step is
-written to `log.jsonl` as it ends, so a run that is stopped still leaves what it
-found. `receipt.json` has the hashes. Tests: `tests/test_full_graph_counts.py`.
+It needs `g++` and installs nothing. The graph is only read. `--full` asks for the
+file that `full_graph_loops.py` counted, by hash, and for that count's numbers of
+categories, links and loops, which come from other code. The run doesn't start on a
+busy machine, or with less than 7 GB of memory free.
+
+It stops at 5 GB of memory or 20 minutes. What it uses is looked at ten times a
+second, which a fast allocation could outrun. So the system also refuses it more than
+6.5 GB of address space. Compiling has its own limit of 5 minutes.
+
+A count that differs from its walk or between the two ways, or a sketch whose parts
+don't add up, stops the run before anything is timed. Each step is written to
+`log.jsonl` as it ends. `receipt.json` says `complete`, `incomplete` (something was
+left out, and what) or `failed`. Tests: `tests/test_full_graph_counts.py`.

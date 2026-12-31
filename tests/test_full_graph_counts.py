@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -183,30 +184,61 @@ class CountsTest(unittest.TestCase):
         self.assertEqual(subprocess.run([self.program, path, *FAST, "--counts", there], capture_output=True).returncode, 2)
         self.assertEqual(there.read_text(), "mine")
 
+    def test_a_wrong_count_is_a_failure(self):
+        """The program with a fault in it: it has to stop, not report."""
+        path = self.file("child\tparent\n" + "".join(f"c{i}\tc{i // 3}\n" for i in range(1, 300)))
+        text = F.SOURCE.read_text(encoding="utf-8")
+        for number, (old, new, says) in enumerate((
+                ("out.span[c] += sum;", "out.span[c] += sum + (b == 0 && c + 1 == d.comps);", "differs from its walk"),
+                ("if (rank > mine[reg - b])", "if (part > 512 && rank > mine[reg - b])", "add up"),
+                ("if (skip && !any[*k]) continue;", "if (skip && (!any[*k] || (list_of(r) && k + 1 == r.kids.end(i)))) continue;", "ways of counting"))):
+            self.assertIn(old, text)
+            source = self.dir / f"fault{number}.cpp"
+            source.write_text(text.replace(old, new).replace("static Sweep exact(", "static bool list_of(const Rows &r) { return r.listed > 0; }\nstatic Sweep exact("))
+            with self.subTest(says), mock.patch.object(F, "SOURCE", source):
+                p = subprocess.run([F.build(self.dir / f"fault{number}", ["-std=c++17", "-O1", "-fopenmp"]), path, *FAST, "--list", "3"],
+                                   capture_output=True, text=True)
+                self.assertEqual(p.returncode, 2)
+                self.assertIn(says, p.stderr)
+                self.assertNotIn('"stage": "time"', p.stdout)
+
     def test_watch(self):
         code, why, _ = F.watched(["sleep", "30"], self.dir / "w1", 1, 0.3)
         self.assertTrue(code and "seconds" in why)
         code, why, _ = F.watched([sys.executable, "-c", "x = bytearray(400_000_000)\nwhile 1: pass"], self.dir / "w2", 0.2, 20)
         self.assertTrue(code and "memory" in why)
+        code, why, _ = F.watched([sys.executable, "-c", "x = bytearray(2_500_000_000)"], self.dir / "w4", 0.5, 20)
+        self.assertIn("MemoryError", why)                                # refused by the system, however fast it asks
         code, why, _ = F.watched([sys.executable, "-c", "import sys; sys.exit('no')"], self.dir / "w3", 1, 20)
         self.assertEqual((code, why), (1, "no"))
 
     def test_run_and_refuse(self):
         path, out = self.file("child\tparent\na\tb\nc\tb\nb\td\n"), self.dir / "out"
-        size, head = path.stat().st_size, F.git("rev-parse", "HEAD")
+        head = F.git("rev-parse", "HEAD")
         say = lambda **kw: ["run", str(path), "--out", str(kw.get("out", out)), "--commit", kw.get("commit", head),  # noqa: E731
-                            "--bytes", str(kw.get("bytes", size)), "--memory-gb", str(kw.get("gb", 0.5)), "--max-load", "1000"]
-        for bad in ({"commit": "0" * 40}, {"bytes": size + 1}, {"gb": 1e6}, {"out": self.dir}):
+                            "--memory-gb", str(kw.get("gb", 0.5)), "--max-load", "1000", *kw.get("more", [])]
+        for bad in ({"commit": "0" * 40}, {"more": ["--full"]}, {"gb": 1e6}, {"out": self.dir}, {"gb": 0}, {"more": ["--minutes", "-1"]}):
             with self.subTest(bad), self.assertRaisesRegex(SystemExit, "not started"):
                 F.main(say(**bad))
         self.assertFalse(out.exists())
         if F.git("status", "--porcelain", "--", str(F.HERE)):
             self.skipTest("the example's files are changed, so a run refuses")
+        with mock.patch.dict(F.FULL, bytes=path.stat().st_size), self.assertRaisesRegex(SystemExit, "has the hash"):
+            F.main(say(more=["--full"]))
+        self.assertFalse(out.exists())
         self.assertEqual(F.main(say() + ["--", *FAST]), 0)
+        known = {"bytes": path.stat().st_size, "sha256": F.sha256(path), "read": {"categories": 4, "links": 3}, "graph": {"loops": 1}}
+        with mock.patch.dict(F.FULL, known):                             # the right file, but not the known number of loops
+            self.assertEqual(F.main(say(out=self.dir / "out2", more=["--full"]) + ["--", *FAST]), 1)
+        receipt = json.loads((self.dir / "out2" / "receipt.json").read_text())
+        self.assertEqual((receipt["verdict"], receipt["exit"], receipt["wrong"]), ("failed", 0, ["graph: loops is 0, not 1"]))
+        self.assertEqual(F.main(["report", str(self.dir / "out2")]), 1)
+        self.assertEqual(F.main(say(out=self.dir / "out3") + ["--", *FAST, "--soft-seconds", "0"]), 1)
+        self.assertEqual(json.loads((self.dir / "out3" / "receipt.json").read_text())["verdict"], "incomplete")
         receipt = json.loads((out / "receipt.json").read_text())
-        self.assertEqual((receipt["exit"], receipt["stopped"], receipt["graph_unchanged"]), (0, None, True))
+        self.assertEqual((receipt["verdict"], receipt["exit"], receipt["stopped"], receipt["graph_unchanged"]), ("complete", 0, None, True))
         self.assertEqual((out / "counts.u32").read_bytes(), struct.pack("<4I", 0, 2, 0, 3))
-        self.assertEqual(F.main(["report", str(out / "log.jsonl")]), 0)
+        self.assertEqual(F.main(["report", str(out)]), 0)
 
 
 if __name__ == "__main__":
