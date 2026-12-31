@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **An aggregate fills in a result that is known in part on the Rust WAM
+  target.** `findall(X, p(X), [1|Rest])` failed, because the result was compared
+  with the answers and not unified. The same holds for `bagof/3`, `setof/3` and
+  `aggregate_all/3`. See `docs/reports/wam_rust_aggregate_result.md`.
 - **A term in a clause head reaches the caller on the Haskell WAM target.** With
   the fact `c(g(1))`, `c(T)` left `T` unbound, and so did every predicate that
   returns a term or a list through its head, such as `append/3`. An aggregate now

@@ -640,9 +640,6 @@ ct_xfail(scala, count_term, wrong([count, none])).
 % be bound afterwards.
 ct_xfail(r, findall_live_new, wrong([all])).
 ct_xfail(r_functions, findall_live_new, wrong([all])).
-% rust (both machines): a bound result is compared with ==, not unified, so
-% findall(X, G, [Y, 2]) fails.
-ct_xfail(rust, findall_result, wrong([bound])).
 % fsharp, haskell: the result overwrites a bound term: a mismatch succeeds, and
 % a variable in the term stays unbound.
 ct_xfail(fsharp, findall_result, wrong([bound, mismatch])).
@@ -651,6 +648,17 @@ ct_xfail(fsharp_functions, findall_result, wrong([bound, mismatch])).
 ct_xfail(fsharp_functions, sum_result, wrong([mismatch])).
 ct_xfail(haskell, findall_result, wrong([bound, mismatch])).
 ct_xfail(haskell, sum_result, wrong([mismatch])).
+% findall_partly (measured 2026-12-31, every query): a result that is known in
+% part. c: bag/1 and set/1 fail, as every aggregate_all/3. cpp: when the result
+% does not match, the query ends there, and the next clause is not tried.
+% fsharp, haskell, wat: as in findall_result, so the three queries that must
+% fail succeed, and undo is right by chance.
+ct_xfail(c, findall_partly, wrong([bag, set])).
+ct_xfail(cpp, findall_partly, wrong([undo])).
+ct_xfail(fsharp, findall_partly, wrong([open, rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
+ct_xfail(fsharp_functions, findall_partly, wrong([open, rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
+ct_xfail(haskell, findall_partly, wrong([open, rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
+ct_xfail(wat, findall_partly, wrong([rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
 % agg_inner, agg_expr, bagof_inner (measured 2026-12-27, every query): the same
 % faults as in the clause body. c, scala: every kind of aggregate_all/3 collects
 % a list, or fails. wat: no lists, and one accumulator for nested aggregates.
