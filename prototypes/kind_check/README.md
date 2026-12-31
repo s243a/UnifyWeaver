@@ -1,0 +1,53 @@
+# Direction and the kind of the other party, on new actions
+
+A language model says that a sentence supports a statement such as "X kidnapped people from at least one of the countries". Prolog's grammar can add two things: who did it to whom, and whether the other party is a country at all. Do both help, on actions that no test has used? Prototype, opt-in, not wired into anything. [PLAN.md](PLAN.md) was written before any new sentence was judged.
+
+## The answer
+
+**Yes, in this sample: new sentences that Prolog reads.** Tested once, on 2,132 sentences of 182 new actions. Each gives two statements, one for each way round, so 4,264. The readers were unsure of 34, which are left out. Of the 4,230 scored, 189 are right, 187 are the wrong way round, and 3,854 are wrong both ways round ("the others").
+
+| | Right accepted | Reversed accepted | Others accepted | Log loss |
+|---|---|---|---|---|
+| The model, comparing both ways (`model`) | 85.2% | 12.8% | 23.5% | 0.1313 |
+| and Prolog's direction (`direction`) | 84.7% | 3.7% | 21.7% | 0.1261 |
+| **and how well the party that Prolog reads fits** (`kind`) | 84.7% | 3.7% | **18.8%** | 0.1210 |
+| direction, and the right kind anywhere in the sentence (`anywhere`) | 86.2% | 4.8% | 19.6% | 0.1203 |
+| direction, and both of these (`both`) | 84.7% | 4.8% | 18.3% | 0.1183 |
+
+The cutoffs were fixed in practice, before the test.
+
+1. **FIRST, the one main question: it helps.** How well the party fits, over direction, lowers the log loss by 0.0051 (0.0012 to 0.0089).
+2. **SECOND, planned, not corrected: inconclusive.** Over direction and the cheap rival, it lowers the log loss by 0.0020 (-0.0013 to 0.0051). The rival only asks whether anything of the right kind stands in the sentence, and uses no grammar.
+3. **THIRD, planned, not corrected: it helps.** Prolog's direction, over the model that compares both ways, lowers the log loss by 0.0052 (0.0024 to 0.0079). [The last test](../direction_check/README.md) found this on known actions. Here the actions are new, and the numbers were trained again.
+
+## What it means
+
+- **The gain is from the kind. That the grammar picks the party isn't shown to matter.** The cheap rival gains as much over direction, 0.0058 (0.0030 to 0.0086), for description only. It is coarser than `kind`, so this doesn't settle what the grammar is worth here.
+- **For direction the grammar does the work,** though this test had no arm with plain word order. The last one did, and there the grammar's own gain over it was inconclusive.
+- **The two fix different mistakes.** Direction takes away reversed statements, 12.8% to 3.7%. The kind takes away others, 21.7% to 18.8%, and leaves the reversed ones and the right ones as they were.
+- **Most of the others still get through the cutoff if the model likes them:** 18.8% of 3,854 is far more than the 160 right ones that are accepted. The check helps the model and doesn't make its yes safe.
+
+For description only: 38.6% of statements are right where the party read is surely of the right kind, 22.4% where it is likely, 7.8% where Prolog leaves it open, 7.3% where it is doubtful and 4.4% where it is wrong. FIRST is +0.0053 (0.0013 to 0.0092) without the three actions that share a word with an earlier one, +0.0047 without the action that gains most, and +0.0036 with each sentence weighed by how many it was drawn from. It is clear among countries, and too close to call among companies and organizations.
+
+## Its limits
+
+- **Only sentences that Prolog reads,** 3,404 of the 16,210 found (21%). That is a share of the candidates that were harvested, not of Wikipedia.
+- **Only statements that name a kind.** The statement says "one of the countries", so a sentence about something else can't support it. A gain here isn't a better understanding of the sentence in general.
+- The kinds come from lists and Wikipedia's first sentences, and an unknown name counts as doubtful or open.
+- It says nothing about search order. Earlier tests found no clear gain there.
+- The rules and the list of actions were written, and the sentences judged, by Claude, and no person has checked them. The two readers agreed on 97.0% (kappa 0.83), and a third read the other 71. All 11 readers said that they wrote every line by hand (`run/attested.json`).
+- The test is used up. A changed rule or cutoff needs new sentences.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `kind_actions.py` | the new actions, and the check that they don't meet the earlier ones |
+| `kind_harvest.py` | finds, reads, draws and scores the new sentences |
+| `kind_arms.py` | the signs, the training and the practice table |
+| `kind_readers.py` | the packets for the readers, and their votes |
+| `HOW.md` | what the readers were told, beside `../who_did_what/codebook.md` |
+| `kind_result.py` | the freeze, the locks and the one score |
+| `run/result.txt` | the result as it was printed |
+
+No Wikipedia sentence is in this folder.
