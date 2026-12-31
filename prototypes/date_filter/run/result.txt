@@ -1,0 +1,44 @@
+Votes: commit 02a7e51923f0, sha256 bd6f998bc639aa1a.
+years disagree: 400 statements, 7 broken, 124 no, 28 unknown, 241 yes. Broken ones are left out below.
+the others: 200 statements, 0 broken, 104 no, 15 unknown, 81 yes. Broken ones are left out below.
+  model
+    years disagree: log loss 0.6109; at the cutoff from practice 92.1% of the right and 75.0% of the others shown; at the one that keeps 80% here 80.1% of the right and 49.3% of the others shown; at the one that keeps 90% here 90.0% of the right and 71.1% of the others shown; at the one that keeps 95% here 95.0% of the right and 84.9% of the others shown
+    natural mix: log loss 0.4881; at the cutoff from practice 87.1% of the right and 39.8% of the others shown; at the one that keeps 80% here 80.0% of the right and 33.2% of the others shown; at the one that keeps 90% here 90.6% of the right and 53.1% of the others shown; at the one that keeps 95% here 95.5% of the right and 61.6% of the others shown
+  years
+    years disagree: log loss 0.5625; at the cutoff from practice 55.2% of the right and 18.4% of the others shown; at the one that keeps 80% here 80.1% of the right and 38.8% of the others shown; at the one that keeps 90% here 90.0% of the right and 59.2% of the others shown; at the one that keeps 95% here 95.0% of the right and 75.0% of the others shown
+    natural mix: log loss 0.2477; at the cutoff from practice 92.5% of the right and 9.0% of the others shown; at the one that keeps 80% here 80.4% of the right and 6.8% of the others shown; at the one that keeps 90% here 90.8% of the right and 8.7% of the others shown; at the one that keeps 95% here 95.7% of the right and 10.7% of the others shown
+  cheap
+    years disagree: log loss 0.4591; at the cutoff from practice 73.4% of the right and 19.1% of the others shown; at the one that keeps 80% here 80.1% of the right and 23.0% of the others shown; at the one that keeps 90% here 90.0% of the right and 38.2% of the others shown; at the one that keeps 95% here 95.0% of the right and 56.6% of the others shown
+    natural mix: log loss 0.2038; at the cutoff from practice 91.4% of the right and 7.4% of the others shown; at the one that keeps 80% here 81.1% of the right and 5.3% of the others shown; at the one that keeps 90% here 90.2% of the right and 6.5% of the others shown; at the one that keeps 95% here 95.0% of the right and 8.7% of the others shown
+  both
+    years disagree: log loss 0.3684; at the cutoff from practice 75.1% of the right and 13.2% of the others shown; at the one that keeps 80% here 80.1% of the right and 16.4% of the others shown; at the one that keeps 90% here 90.0% of the right and 27.0% of the others shown; at the one that keeps 95% here 95.0% of the right and 32.2% of the others shown
+    natural mix: log loss 0.1899; at the cutoff from practice 84.0% of the right and 4.7% of the others shown; at the one that keeps 80% here 80.2% of the right and 3.5% of the others shown; at the one that keeps 90% here 90.9% of the right and 6.9% of the others shown; at the one that keeps 95% here 95.5% of the right and 7.8% of the others shown
+  direct
+    years disagree: log loss 0.3912; at the cutoff from practice 73.9% of the right and 15.1% of the others shown; at the one that keeps 80% here 80.1% of the right and 15.8% of the others shown; at the one that keeps 90% here 90.0% of the right and 32.2% of the others shown; at the one that keeps 95% here 95.0% of the right and 36.8% of the others shown
+    natural mix: log loss 0.1863; at the cutoff from practice 81.7% of the right and 4.8% of the others shown; at the one that keeps 80% here 80.1% of the right and 4.6% of the others shown; at the one that keeps 90% here 90.7% of the right and 7.1% of the others shown; at the one that keeps 95% here 95.5% of the right and 8.1% of the others shown
+  tree
+    years disagree: log loss 0.4230; at the cutoff from practice 71.8% of the right and 13.2% of the others shown; at the one that keeps 80% here 80.1% of the right and 16.4% of the others shown; at the one that keeps 90% here 90.0% of the right and 34.9% of the others shown; at the one that keeps 95% here 95.0% of the right and 46.7% of the others shown
+    natural mix: log loss 0.1993; at the cutoff from practice 90.1% of the right and 6.3% of the others shown; at the one that keeps 80% here 80.0% of the right and 5.1% of the others shown; at the one that keeps 90% here 90.1% of the right and 6.2% of the others shown; at the one that keeps 95% here 95.1% of the right and 8.6% of the others shown
+  logic
+    years disagree: log loss 0.3713; at the cutoff from practice 75.5% of the right and 13.2% of the others shown; at the one that keeps 80% here 80.1% of the right and 16.4% of the others shown; at the one that keeps 90% here 90.0% of the right and 27.6% of the others shown; at the one that keeps 95% here 95.0% of the right and 32.9% of the others shown
+    natural mix: log loss 0.1904; at the cutoff from practice 84.0% of the right and 4.7% of the others shown; at the one that keeps 80% here 80.2% of the right and 3.4% of the others shown; at the one that keeps 90% here 90.8% of the right and 6.9% of the others shown; at the one that keeps 95% here 95.5% of the right and 7.9% of the others shown
+FIRST, the one primary question, years disagree: both over cheap, log loss lower by +0.0907 (+0.0503 to +0.1317): it helps
+SECOND, planned, not corrected, years disagree, over spaCy's links without rules: logic over tree, log loss lower by +0.0517 (+0.0142 to +0.0895): it helps
+THIRD, planned, not corrected, natural mix: cheap over model, log loss lower by +0.2843 (+0.2092 to +0.3565): it helps
+FOURTH, planned, not corrected, natural mix: both over model, log loss lower by +0.2982 (+0.2249 to +0.3671): it helps
+For description only.
+  only the rules that link a date to the verb, years disagree: direct over cheap, log loss lower by +0.0679 (+0.0327 to +0.1042)
+  the other rules, years disagree: both over direct, log loss lower by +0.0228 (+0.0118 to +0.0345)
+  the periods over bare years, natural mix: cheap over years, log loss lower by +0.0439 (+0.0087 to +0.0884)
+  FIRST without the statements whose time is unknown: both over cheap, log loss lower by +0.0725 (+0.0314 to +0.1133)
+  FIRST where Prolog has an answer: both over cheap, log loss lower by +0.1071 (+0.0471 to +0.1676)
+  FIRST where it has none: both over cheap, log loss lower by +0.0644 (+0.0232 to +0.1081)
+  Prolog has an answer for 61.6% where the years disagree and 70.2% of the natural mix
+  rule as_of, its answer/the readers': no/no 1, yes/yes 2
+  rule front, its answer/the readers': no/no 4, no/yes 1, yes/yes 4
+  rule later, its answer/the readers': no/no 1
+  rule life, its answer/the readers': no/no 13, unknown/no 1, unknown/unknown 9, unknown/yes 3, yes/yes 3
+  rule named, its answer/the readers': no/no 4, yes/unknown 1, yes/yes 7
+  rule no_date, its answer/the readers': unknown/no 61, unknown/unknown 26, unknown/yes 85
+  rule noun, its answer/the readers': no/no 11, no/yes 3, unknown/yes 1, yes/unknown 1, yes/yes 29
+  rule own, its answer/the readers': no/no 121, no/unknown 1, no/yes 6, unknown/no 1, unknown/unknown 4, unknown/yes 18, yes/no 10, yes/unknown 1, yes/yes 160

@@ -1,0 +1,14 @@
+542 statements, 245 with years that disagree; 278 right
+model    natural mix: log loss 0.431, wrong ones shown with 90% of the right ones 31%  years disagree: log loss 0.604, wrong ones shown with 90% of the right ones 65%
+years    natural mix: log loss 0.165, wrong ones shown with 90% of the right ones 3%  years disagree: log loss 0.535, wrong ones shown with 90% of the right ones 51%
+cheap    natural mix: log loss 0.152, wrong ones shown with 90% of the right ones 4%  years disagree: log loss 0.493, wrong ones shown with 90% of the right ones 46%
+both     natural mix: log loss 0.122, wrong ones shown with 90% of the right ones 2%  years disagree: log loss 0.371, wrong ones shown with 90% of the right ones 23%
+direct   natural mix: log loss 0.126, wrong ones shown with 90% of the right ones 2%  years disagree: log loss 0.405, wrong ones shown with 90% of the right ones 37%
+tree     natural mix: log loss 0.152, wrong ones shown with 90% of the right ones 3%  years disagree: log loss 0.482, wrong ones shown with 90% of the right ones 47%
+logic    natural mix: log loss 0.122, wrong ones shown with 90% of the right ones 2%  years disagree: log loss 0.372, wrong ones shown with 90% of the right ones 23%
+cheap over model: natural mix +0.279; years disagree +0.111 (standard error 0.042)
+both over model: natural mix +0.310; years disagree +0.234 (standard error 0.045)
+both over cheap: natural mix +0.031; years disagree +0.123 (standard error 0.028)
+direct over cheap: natural mix +0.027; years disagree +0.089 (standard error 0.024)
+tree over cheap: natural mix +0.001; years disagree +0.011 (standard error 0.011)
+logic over tree: natural mix +0.030; years disagree +0.110 (standard error 0.027)
