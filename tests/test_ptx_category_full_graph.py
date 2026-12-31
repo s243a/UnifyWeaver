@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""CPU checks for full_graph_loops.py of examples/ptx_category_neighbours: groups, cuts and
-categories below against cycle_cuts.py and plain walks, on the slices and on small graphs."""
+"""CPU checks for full_graph_loops.py and full_graph_cuts.py of examples/ptx_category_neighbours:
+groups, cuts and categories below against cycle_cuts.py, meaning.py and plain walks, on the
+slices and on small graphs."""
 
 import contextlib
+import hashlib
 import io
 import json
+import math
 import random
 import sys
 import tempfile
@@ -19,7 +22,10 @@ sys.path[:0] = [str(REPO / "examples" / "ptx_category_neighbours")]
 import categories as C  # noqa: E402
 import cycle_cuts as K  # noqa: E402
 import descendants as D  # noqa: E402
+import full_graph_cuts as G  # noqa: E402
 import full_graph_loops as F  # noqa: E402
+import meaning as M  # noqa: E402
+import numpy as np  # noqa: E402
 
 
 def quiet(call, *args):
@@ -145,6 +151,124 @@ class FullGraph(unittest.TestCase):
         run()
         self.assertEqual(json.loads(out.read_text())["usable"]["groups"], 1)
         self.assertEqual(json.loads(groups.read_text())["titles"], ["b", "a"])
+        self.assertRaises(SystemExit, run)                                          # the files are there now
+
+    def compared(self, links):
+        """compare() on what count() found, and the rows of count()."""
+        path = self.write(links)
+        old = [r for r in quiet(F.count, path, set())[1] if r["usable"]]
+        return (*quiet(G.compare, path, old)[:2], old)
+
+    def test_counts_against_file_order_by_hand(self):
+        # Both links of a pair can go. More lies below b, so counts cut "a > b"; file order cuts the first.
+        more = [("b", "x"), ("b", "y"), ("a", "z")]
+        for pair, differ in (([("b", "a"), ("a", "b")], True), ([("a", "b"), ("b", "a")], False)):
+            out, (row,), _ = self.compared(pair + more)
+            self.assertEqual((row["counts_cut"], row["file_order_cuts"], row["differ"], row["tied"]),
+                             (["a > b"], [" > ".join(pair[0])], differ, 1))
+            self.assertEqual(out["groups"]["entropy_in_a_pair"],
+                             {"could_go_against_counts": 0, "could_settle_a_tie": 0, "neither": 1,
+                              "titles_below_at_most": 0})
+            self.assertEqual(out["the_test_of_counts_against_file_order"], "infeasible")
+        out, (row,), _ = self.compared([("b", "a"), ("a", "b")] + more + [("a", "w")])      # 2 and 2 below
+        self.assertEqual((row["differ"], row["tied"], row["tied_only_as_percentiles"]), (False, 2, False))
+        self.assertEqual(out["groups"]["all"]["counts_tie"], 1)
+        self.assertEqual(out["groups"]["entropy_in_a_pair"]["could_settle_a_tie"], 1)
+        out, _, _ = self.compared([("b", "a"), ("a", "b")] + more + [("a", "w"), ("b", "v")])
+        self.assertEqual(out["groups"]["entropy_in_a_pair"]["could_go_against_counts"], 1)
+        self.assertEqual(out["groups"]["entropy_in_a_pair"]["titles_below_at_most"], 5)
+        self.assertEqual([G.verdict(n)[:14] for n in (39, 40, 69, 70)],
+                         ["infeasible", "can reach the ", "can reach the ", "can reach the "])
+        self.assertEqual(G.verdict(40), G.verdict(69))
+        self.assertNotEqual(G.verdict(69), G.verdict(70))
+
+    def test_counts_against_file_order_by_plain_walks(self):
+        usable = ties = same_rule = 0
+        for seed in range(250):
+            rng = random.Random(seed)
+            n = rng.randint(4, 14)
+            arcs = list(dict.fromkeys((rng.randint(1, n), rng.randint(1, n)) for _ in range(rng.randint(n, 2 * n))))
+            rng.shuffle(arcs)
+            out, rows, old = self.compared([(f"t{p}", f"t{c}") for p, c in arcs])
+            parts = K.cyclic_parts(n, arcs)
+            of = {v: set(own) for vs, own in parts for v in vs}
+            inside = set().union(*of.values()) if of else set()
+
+            def walked(v, but=None):
+                down = {}
+                for k, (p, c) in enumerate(arcs):
+                    if k != but and k not in of.get(v, ()):
+                        down.setdefault(p, []).append(c)
+                return set(D.walk(v, down)) - {v}
+            free = []
+            for k, (p, c) in enumerate(arcs):
+                if k not in inside and c not in (rest := walked(p, k)):
+                    free.append(math.log1p(len(rest)) - math.log1p(len(walked(c))))
+            self.assertEqual((out["links_drawn"]["used"], out["links_drawn"]["parent_has_more"]),
+                             (len(free), sum(d > 1e-12 for d in free)), seed)
+            rank = M.Rank(free)
+            by_titles = {frozenset(r["titles"]): r for r in rows}
+            for vs, own in parts:
+                row = by_titles.get(frozenset(f"t{v}" for v in vs))
+                sets = K.smallest_sets(own, 10**6, [])[0]
+                self.assertEqual(row is None, len(sets) == 1)
+                if row is None:
+                    continue
+                wide = {v: math.log1p(len(walked(v))) for v in vs}
+                total = [round(math.fsum(float(rank(wide[own[k][0]] - wide[own[k][1]])) for k in s), M.DIGITS)
+                         for s in sets]
+                name = lambda s: [f"t{own[k][0]} > t{own[k][1]}" for k in s]  # noqa: E731
+                self.assertEqual((row["counts_cut"], row["file_order_cuts"], row["tied"]),
+                                 (name(sets[total.index(min(total))]), name(sets[0]), total.count(min(total))), seed)
+                usable, ties = usable + 1, ties + (row["tied"] > 1)
+            if len(parts) == 1 and rows:                   # with one group both ways of counting are the same
+                g = C.Graph("small", [f"t{v}" for v in range(1, n + 1)], [(c, p) for p, c in arcs])
+                choice = M.Meaning(g, np.eye(n), [0] * n).cut(M.Weights(distance=0.0))
+                self.assertEqual(rows[0]["counts_cut"], [f"t{arcs[k][0]} > t{arcs[k][1]}" for k in choice.links], seed)
+                self.assertEqual((rows[0]["tied"] > 1, rows[0]["tied_only_as_percentiles"]),
+                                 (bool(choice.tied), bool(choice.collapsed)), seed)
+                same_rule += 1
+        self.assertGreater(min(usable, ties, same_rule), 40)
+
+    def test_links_are_drawn_the_same_way_each_time(self):
+        rng = random.Random(1)
+        links = [("t0", "t1"), ("t1", "t0")] + [(f"t{rng.randrange(i)}", f"t{i}") for i in range(2, 400)]
+        with mock.patch.object(G, "DRAWN", 50):
+            one, two = self.compared(links)[0]["links_drawn"], self.compared(links)[0]["links_drawn"]
+        self.assertEqual(one, two)
+        self.assertEqual((one["drawn"], one["used"]), (50, 50))                     # a tree: no other way down
+        self.assertEqual(self.compared(links)[0]["links_drawn"]["drawn"], 398)
+
+    def test_another_graph_than_the_census_stops(self):
+        path = self.write([("a", "b"), ("b", "a"), ("a", "x")])
+        old = quiet(F.count, path, set())[1]
+        self.write([("a", "b"), ("b", "a"), ("a", "x"), ("a", "y")])
+        with self.assertRaises(RuntimeError):
+            quiet(G.compare, path, old)
+
+    def test_command_of_the_cuts(self):
+        graph = self.write([("a", "b"), ("b", "a"), ("a", "x")])
+        found, _, _ = quiet(F.count, graph, set())
+        rows = [r for r in quiet(F.count, graph, set())[1] if r["usable"]]
+        data = "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows)
+        loops, census = self.path.with_name("loops.jsonl"), self.path.with_name("census.json")
+        out, groups = self.path.with_name("o.json"), self.path.with_name("g.jsonl")
+        loops.write_text(data)
+        good = {"groups_sha256": hashlib.sha256(data.encode()).hexdigest(), "graph": found["graph"], "commit": "old"}
+
+        def run(commit="abc", status="", **changed):
+            census.write_text(json.dumps({**good, **changed}))
+            here = {"rev-parse": "abc", "status": status}
+            with mock.patch.object(F, "git", lambda first, *_: here[first]), contextlib.redirect_stdout(io.StringIO()):
+                quiet(G.main, [str(graph), str(loops), "--commit", commit, "--census", str(census),
+                               "--out", str(out), "--groups", str(groups)])
+        for bad in (dict(commit="abd"), dict(status=" M x"), dict(groups_sha256="0"), dict(graph={"sha256": "0"})):
+            with self.assertRaises(SystemExit, msg=bad):
+                run(**bad)
+            self.assertFalse(out.exists() or groups.exists())
+        run()
+        self.assertEqual(json.loads(out.read_text())["groups"]["all"]["groups"], 1)
+        self.assertEqual(json.loads(groups.read_text())["counts_cut"], ["b > a"])
         self.assertRaises(SystemExit, run)                                          # the files are there now
 
     def test_slices_are_the_pinned_ones(self):
