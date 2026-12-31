@@ -58,4 +58,5 @@ These are readings of the results, not demonstrated causes.
 - **Pause** adding rules, gates or related words to improve the order in this task. This isn't about grammar development in general.
 - **Keep** the model alone for the order, and ask it both ways round when direction matters.
 - **Test the filter, if it is wanted,** on new searches. Compare it with a cheap baseline: the model asked both ways, plain word order, and the right kind anywhere. Set the cutoff first, report how often Prolog has no answer, and compare at the same share of right ones kept.
+- **Later test, on dates (Dec 31):** a filter on something Prolog can work out from the sentence itself. Prolog's reading of times helped on single statements where the dates in a sentence disagree. On the everyday mix, plain date comparing did nearly all of the work. It isn't tried on a search list. See [`prototypes/date_filter`](../../prototypes/date_filter/README.md).
 - **Don't reuse these labels as fresh tests.** Exact replays are fine for an audit.
