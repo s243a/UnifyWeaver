@@ -76,6 +76,8 @@
 :- dynamic user:cx_exclude_throw/0.
 :- dynamic user:cx_maplist_throw/0.
 :- dynamic user:cx_predsort_throw/0.
+:- dynamic user:cx_cmp_after/3.
+:- dynamic user:cx_predsort_after/0.
 :- dynamic user:cx_ite_throw/0.
 :- dynamic user:cx_once_throw/0.
 :- dynamic user:cx_findall_throw/0.
@@ -263,6 +265,18 @@ user:cx_predsort_throw :-
     catch((predsort(cx_cmp_throw, [2, 1], L), catch(throw(b), b, true)), E, true),
     E == sort_ball,
     var(L).
+% Throw only when comparing 2 and 3. On [3,1,2] both SWI and this
+% runtime compare another pair first, so the throw is not the first
+% comparison. Sorting stops and the ball reaches the handler.
+user:cx_cmp_after(Order, X, Y) :-
+    (   (X =:= 2, Y =:= 3 ; X =:= 3, Y =:= 2)
+    ->  throw(sort_later)
+    ;   compare(Order, X, Y)
+    ).
+user:cx_predsort_after :-
+    catch((predsort(cx_cmp_after, [3, 1, 2], L), catch(throw(b), b, true)), E, true),
+    E == sort_later,
+    var(L).
 user:cx_ite_throw :-
     catch(user:cx_call_ite, E, true),
     E == cond_ball.
@@ -440,6 +454,7 @@ catch_preds([
     user:cx_call_disj/0, user:cx_call_ite_goal/0, user:cx_naf_throw/0,
     user:cx_ignore_throw/0, user:cx_include_throw/0, user:cx_exclude_throw/0,
     user:cx_maplist_throw/0, user:cx_predsort_throw/0,
+    user:cx_cmp_after/3, user:cx_predsort_after/0,
     user:cx_ite_throw/0, user:cx_once_throw/0,
     user:cx_findall_throw/0, user:cx_findall_later/0,
     user:cx_bagof_throw/0, user:cx_bagof_later/0,
@@ -463,7 +478,7 @@ catch_preds([
 sel_callee_preds([
     cx_throw_atom/0, cx_throw_struct/1, cx_hda_thr/1, cx_help/1,
     cx_help_throw/0, cx_throw_via/0, cx_rec_low/1, cx_pred_throw/1,
-    cx_cmp_throw/3, cx_ite/0, cx_once/0, cx_bind_then_throw/2
+    cx_cmp_throw/3, cx_cmp_after/3, cx_ite/0, cx_once/0, cx_bind_then_throw/2
 ]).
 % Every catch wrapper is listed so selective-caller can lower the ones
 % the emitter accepts. Helpers stay off this list and therefore stay
@@ -476,7 +491,7 @@ sel_caller_preds([
     cx_wrap_low/0, cx_cross/0, cx_inh/0, cx_wrong_id/0,
     cx_call_disj/0, cx_call_ite_goal/0, cx_naf_throw/0, cx_ignore_throw/0,
     cx_include_throw/0, cx_exclude_throw/0, cx_maplist_throw/0,
-    cx_predsort_throw/0, cx_ite_throw/0, cx_once_throw/0,
+    cx_predsort_throw/0, cx_predsort_after/0, cx_ite_throw/0, cx_once_throw/0,
     cx_call_ite/0, cx_call_once/0,
     cx_findall_throw/0, cx_findall_later/0, cx_bagof_throw/0, cx_bagof_later/0,
     cx_findall_comp_throw/0, cx_findall_comp_later/0,
@@ -516,6 +531,7 @@ true_queries([
     cx_goal_ok, cx_goal_fail, cx_naf, cx_wrap_low, cx_cross, cx_inh,
     cx_call_disj, cx_call_ite_goal, cx_naf_throw, cx_ignore_throw,
     cx_include_throw, cx_exclude_throw, cx_maplist_throw, cx_predsort_throw,
+    cx_predsort_after,
     cx_ite_throw, cx_once_throw, cx_findall_throw, cx_findall_later,
     cx_bagof_throw, cx_bagof_later, cx_findall_comp_throw, cx_findall_comp_later,
     cx_bagof_comp_throw, cx_bagof_comp_later, cx_forall_ok,
