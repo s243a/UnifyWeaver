@@ -1,8 +1,8 @@
 # Counting a closure on the GPU: the sweep lowering
 
-**Status:** built and tested without a GPU, 31 December 2026. It has not run on a card.
-dot reviewed the first draft (430282a0) and the first code (234d8356); its points are folded
-in and marked **[dot]**.
+**Status:** built, and run once on a card, on 31 December 2026: every count of the full English
+category graph is right. See [Results](#results-on-the-card). dot reviewed the first draft
+(430282a0) and the code before the run (8f1cb456); its points are folded in and marked **[dot]**.
 Companion to [PTX_PREDICATE_BODIES.md](PTX_PREDICATE_BODIES.md), whose §0 keeps row
 ops and whole-array programs apart. This is the second kind, for PTX.
 
@@ -145,17 +145,17 @@ do it all. Links and lists add about 0.2 GB.
 sweep with one column for each launch, in NumPy. That took 0.7 s on a stand-in of full
 size. #4734's log gives 7.4 million rows over the launches at this width, in place of 190
 million. Each of them is looked at by all 64 thread blocks, and most find nothing there.
-That was also the processor's order of columns, so the card's own number is still to come.
+That was with the processor's order of columns; this layout's own number wasn't logged.
 
 **Column order.** Counts don't depend on which node has which column, but the work does.
 A node hangs under its lowest parent, and what hangs together sits side by side. On the
 two slices of the graph that means 1.2 to 1.4 times the visits of a depth-first order and
 about half those of a shuffled one. It is kept because NumPy can do it level by level.
 
-**Expected cost: a guess to be tested.** By the log and the slices' trend, about 15 GB of row
-reads and 5 GB of pushed bits, so some tenths of a second at the card's rates if atomics
-keep up. Preparing the graph on the host takes longer: 13 s on the stand-in, on one
-cloud core.
+**Expected cost, and what came.** By the log and the slices' trend, about 15 GB of row
+reads and 5 GB of pushed bits. The guess was some tenths of a second at the card's rates if
+atomics kept up. It took 1.0 s. Preparing the graph on the host was expected to take longer,
+and did.
 
 ## 5. What is built
 
@@ -191,9 +191,9 @@ cloud core.
 - `ptxas` accepts the kernel. That shows it is well formed, not that it is right.
 
 What this can't show is a real card's timing, or a mistake in how the interpreter reads
-PTX's rules. That is what the run is for.
+PTX's rules. That is what the run was for.
 
-**On the card,** after John's yes to that run, two commands:
+**On the card,** two commands. Each run needs John's yes:
 
 ```bash
 G=examples/ptx_category_neighbours/gpu_check_sweep.py
@@ -214,6 +214,36 @@ little memory, and it leaves 1 GB of the
 card's memory free, looked at again once everything is in place. The receipt is written
 before the card is touched. It says `failed` only for a wrong answer or a write outside a
 buffer, and `incomplete` for a limit, a signal or the driver. Nothing is tried twice.
+
+### Results on the card
+
+One run at 8f1cb456 on John's GTX 1660 SUPER (6 GB, driver 591.74, WSL2), with nothing else
+heavy running. Both receipts say `complete`; they and the full run's log are in
+[`results/gpu_closure_sweep.jsonl`](../../examples/ptx_category_neighbours/results/gpu_closure_sweep.jsonl).
+
+- **`small`:** every count of every case right, five runs each. 20 s in all.
+- **`full`:** 2,624,238 counts, and their hash is the one #4734's program gave on the
+  processor. They add up to 12,328,088,615.
+
+| full graph, one run | seconds |
+|---|---:|
+| reading and checking the file | 11.85 |
+| preparing the graph on the host (loops 4.9, levels 1.5, columns 1.8, rows 2.6) | 11.15 |
+| compiling and uploading | 0.31 |
+| the run: clearing, 161 lists and launches, reading back | 3.07 |
+| of that, the 161 launches | 1.03 |
+| **links in memory to counts** | **15.0** |
+
+The state took 2.41 GB, and 2.84 GB of the card stayed free. The longest launch took 11.9 ms.
+
+**Is it faster?** Not as a whole: #4734's processor program needs 4.8 s from links to counts,
+a median of five, and its plan asked a GPU for 1.6 s. Its sweep takes 1.73 s on 8 threads. The
+launches here take 1.03 s, but the run around them 3.07 s: the rest is the host's, mostly
+building and sending each launch's lists, which wasn't timed apart. What costs most is preparing
+the graph in NumPy and Python, where the other program uses C++. Those two parts would have to
+change first, on the card or in compiled code. For the same graph again, one layout is enough.
+
+One run gives no spread, so these are the times of that run and not a benchmark.
 
 ## 6. Open: exact, KMV or HyperLogLog as a setting?
 
