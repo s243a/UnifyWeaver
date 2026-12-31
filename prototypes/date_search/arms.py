@@ -10,7 +10,8 @@ Every arm is a sum of signs, trained as a softmax over each search and tried on 
     years      and whether one of its bare years lies in the period: numbers compared, nothing read
     read       and the same for the dates as Prolog reads them ("from 1969 to 1974", "in the 1970s"), also for the date nearest to the name
     event      and the date that Prolog ties to the event
-    perfect    years, with the readers' own answer in place of Prolog's: the most that any reading of the dates could give"""
+    assisted   years, with the readers' label in place of Prolog's answer for the sentences that are right without the period. No filter can have
+               that, and it says which sentences those are. So it is a diagnostic, and no bound on what a better reading could give"""
 import collections
 import json
 import os
@@ -23,8 +24,8 @@ sys.path.insert(0, f'{HERE}/../rule_gates')
 import gate  # noqa: E402
 import torch  # noqa: E402
 
-ARMS, PULL, PARTS = ('asked', 'dated', 'years', 'read', 'event', 'perfect'), .05, 8
-COMPARED = (('event', 'asked'), ('event', 'years'), ('years', 'asked'), ('read', 'years'), ('perfect', 'years'))
+ARMS, PULL, PARTS = ('asked', 'dated', 'years', 'read', 'event', 'assisted'), .05, 8
+COMPARED = (('event', 'asked'), ('event', 'years'), ('years', 'asked'), ('read', 'years'), ('assisted', 'years'))
 
 
 def two(answer):
@@ -39,7 +40,7 @@ def signs(r, arm):
         out += two(r['years'])
     if arm in ('read', 'event'):
         out += [*two(r['found']), *two({1: 'yes', -1: 'no', 0: ''}[r['near']])]
-    if arm in ('event', 'perfect'):
+    if arm in ('event', 'assisted'):
         out += two(r['event'] if arm == 'event' or r['truth'] == 'other' else r['truth'])
     return out
 

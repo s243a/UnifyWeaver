@@ -7,9 +7,9 @@ dated    average precision 0.896
 years    average precision 0.938
 read     average precision 0.927
 event    average precision 0.922
-perfect  average precision 0.976
+assisted average precision 0.976
   event over asked: +0.097 (+0.043 to +0.161)
   event over years: -0.015 (-0.047 to +0.016)
   years over asked: +0.112 (+0.062 to +0.172)
   read over years: -0.011 (-0.042 to +0.016)
-  perfect over years: +0.038 (+0.007 to +0.070)
+  assisted over years: +0.038 (+0.007 to +0.070)

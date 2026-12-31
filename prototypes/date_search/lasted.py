@@ -5,7 +5,7 @@
 
 ITEMS are used sentences of ../date_filter, outside the repository, with a clause for each. Taken are those with "from YEAR to YEAR" and no other
 year, at least four years apart. Each gives four statements: more than half as long, more than twice as long, less than twice, less than half.
-The clause isn't checked, so the count of false ones is about the number of years alone: no clause of the sentence lasted that long by its only span."""
+Nobody checked that the clause is about the event with the span, so these are built statements, not judged ones."""
 import json
 import os
 import re
@@ -39,8 +39,8 @@ def main():
     some = list(statements(rows))
     said = wording.Entail(os.environ['MNLI_DIR'])([j[:2] for j in some])
     print(len(some) // 4, 'sentences')
-    for i, name in enumerate(('more, true', 'more, false', 'less, true', 'less, false')):
-        print(f'{name:12} accepted {sum(v > 0 for v in said[i::4])} of {len(said[i::4])}')
+    for i, name in enumerate(('more, fits', 'more, too long', 'less, fits', 'less, too short')):
+        print(f'{name:15} accepted {sum(v > 0 for v in said[i::4])} of {len(said[i::4])}')
 
 
 if __name__ == '__main__':

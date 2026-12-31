@@ -31,10 +31,10 @@ def test_a_list_of_dates(tmp_path):
     assert prolog(tmp_path, 1977, 1980, 1985) == 'no'
 
 
-def test_no_arm_sees_the_readers_but_perfect():
+def test_no_arm_sees_the_readers_but_assisted():
     row = {'asked': 1., 'model': [1., 2.], 'cosine': .5, 'years': 'yes', 'found': 'yes', 'near': 1, 'event': 'no', 'truth': 'yes'}
     for a in arms.ARMS:
-        assert (arms.signs(row, a) != arms.signs({**row, 'truth': 'no'}, a)) == (a == 'perfect')
+        assert (arms.signs(row, a) != arms.signs({**row, 'truth': 'no'}, a)) == (a == 'assisted')
 
 
 def test_how_long():
