@@ -12,8 +12,10 @@ key.json, which no judge may see, and frozen.json with the hashes of everything;
 before anyone answers. Each judge gets every link once, in an order of its own, and 20 of them twice.
 The two links of a pair, and the two copies of a repeated one, are never in the same packet.
 Answers go beside the packets, as claude_00.answers.txt for claude_00.txt. An answer that can't be read is
-kept as claude_00.bad.txt, and the whole packet is asked once more. judges.json has for each judge the exact
-"model", "how" it was asked, and for each of its "packets" the session that answered it. Any other file is refused. ``pin`` checks that every packet is answered, hashes all of that into answers.json,
+kept as claude_00.bad.txt, and the whole packet is asked once more. judges.json has for each judge
+the "model", as exact as its provider tells, and "how" it was asked. For each of its "packets" it has the "session" that
+answered, what shows that it was read "blind", and the session of a "failed" try if there was one. No session may
+answer twice. Any other file is refused. ``pin`` checks that every packet is answered, hashes all of that into answers.json,
 and shows no answer. The two SHA are those of frozen.json and answers.json as committed: before the first
 answer, and before the first score. With --rehearsal ``make`` takes a made-up roster, and every file says so.
 
@@ -308,9 +310,16 @@ def said_in(folder, frozen, allowed=SAYS):
     told = lambda x: isinstance(x, str) and x.strip() != ""  # noqa: E731
     if set(judges) != set(said) or not all(
             isinstance(v, dict) and told(v.get("model")) and told(v.get("how")) and isinstance(v.get("packets"), dict) and
-            set(v["packets"]) == {x for x in packets if x.startswith(f"{j}_")} and all(map(told, v["packets"].values()))
-            for j, v in judges.items()):
+            set(v["packets"]) == {x for x in packets if x.startswith(f"{j}_")} for j, v in judges.items()):
         raise SystemExit("judges.json has to say which model each judge was, how it was asked, and who answered each packet")
+    sessions = []
+    for name, x in ((name, x) for v in judges.values() for name, x in v["packets"].items()):
+        failed = f"{name}.bad.txt" in used
+        if not isinstance(x, dict) or not told(x.get("session")) or not told(x.get("blind")) or told(x.get("failed")) != failed:
+            raise SystemExit(f"judges.json has to give the session of {name}, how it was blind, and any failed try")
+        sessions += [x["session"], x["failed"]] if failed else [x["session"]]
+    if len(set(sessions)) != len(sessions):
+        raise SystemExit("a session answered twice")
     used["judges.json"] = digest((folder / "judges.json").read_bytes())
     return said, used
 

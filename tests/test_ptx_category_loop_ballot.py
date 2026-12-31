@@ -285,10 +285,14 @@ class Roster(unittest.TestCase):
             numbers = re.findall(r"^(\d{3})  ", p.read_text(), re.M)
             p.with_name(p.stem + ".answers.txt").write_text("".join(f"{n} yes\n" for n in numbers))
         stops(*pin)                                                                 # nor who the judges were
-        told = {j: {"model": j + "-1", "how": "a fresh session", "packets": {p.stem: "s" for p in packets if p.stem.startswith(j)}}
+        told = {j: {"model": j + "-1", "how": "a fresh session", "packets": {
+            p.stem: {"session": f"s {p.stem}", "blind": "saw the packet only"} for p in packets if p.stem.startswith(j)}}
                 for j in B.JUDGES}
+        packet = lambda **x: {**told, "gemini": {**told["gemini"], "packets": {  # noqa: E731
+            **told["gemini"]["packets"], "gemini_00": {"session": "s gemini_00", "blind": "saw the packet only", **x}}}}
         for bad in ({"claude": "one", "gemini": "two"}, {"claude": told["claude"]},
-                    {**told, "gemini": {**told["gemini"], "packets": {}}}, {**told, "gemini": {**told["gemini"], "model": " "}}):
+                    {**told, "gemini": {**told["gemini"], "packets": {}}}, {**told, "gemini": {**told["gemini"], "model": " "}},
+                    packet(session="s claude_00"), packet(session=""), packet(blind=""), packet(failed="s 9")):
             (ballot / "judges.json").write_text(json.dumps(bad))
             stops(*pin)
         (ballot / "judges.json").write_text(json.dumps(told))
@@ -296,6 +300,11 @@ class Roster(unittest.TestCase):
             (ballot / extra).write_text("001 yes\n")
             stops(*pin)
             (ballot / extra).unlink()
+        (ballot / "gemini_00.bad.txt").write_text("sorry\n")
+        for bad in (told, packet(failed="s gemini_01")):                            # who failed has to be there, and be another
+            (ballot / "judges.json").write_text(json.dumps(bad))
+            stops(*pin)
+        (ballot / "judges.json").write_text(json.dumps(packet(failed="s 9")))
         stops("pin", ballot, "--frozen", "0" * 64)
         call(*pin)
         stops(*pin)

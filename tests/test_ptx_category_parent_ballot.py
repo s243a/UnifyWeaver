@@ -138,7 +138,7 @@ class Ballot(unittest.TestCase):
         self.assertEqual([t[k] for k in ("won", "lost", "opposite", "one says same", "both say same", "unsure", "decided")],
                          [140, 60, 20, 20, 40, 20, 200])
         only = t["only_described"]
-        self.assertEqual(t["verdict"], "the parent with the fewest descendants clearly tells more")
+        self.assertEqual(t["verdict"], "both judges clearly prefer the parent with the fewest descendants")
         self.assertEqual(t["share_of_all_if_every_undecided_one_were"], {"lost": 140 / 300, "won": 240 / 300})
         self.assertAlmostEqual(only["lead_needed_with_near_items_together"], 1.96 * math.sqrt(200))
         self.assertEqual((only["lead"], only["sign_test_p"] < 1e-7), (80, True))
@@ -149,7 +149,7 @@ class Ballot(unittest.TestCase):
         self.assertEqual(sum(only["one parent is below the other"].values()), 75)
         self.assertEqual(sum(only["a tie in one of the counts"].values()), 100)
         other = P.tally(key, self.said(key, lambda j, i, s: {NEW: CONTROL, CONTROL: NEW}.get(names(j, i, s), names(j, i, s))))
-        self.assertEqual(other["verdict"], "the parent with the fewest children clearly tells more")
+        self.assertEqual(other["verdict"], "both judges clearly prefer the parent with the fewest children")
 
     def test_a_judge_who_always_says_a_is_no_judge(self):
         key = self.key()[1]
@@ -171,9 +171,9 @@ class Ballot(unittest.TestCase):
                 return NEW if i < won else CONTROL
             return P.tally(key, self.said(key, names))["verdict"]
         self.assertEqual(verdict(133, 67), "no clear difference")                   # though the sign test says p < 0.001
-        self.assertEqual(verdict(134, 66), "the parent with the fewest descendants clearly tells more")
-        self.assertEqual(verdict(80, 40), "the parent with the fewest descendants clearly tells more")
-        self.assertEqual(verdict(40, 80), "the parent with the fewest children clearly tells more")
+        self.assertEqual(verdict(134, 66), "both judges clearly prefer the parent with the fewest descendants")
+        self.assertEqual(verdict(80, 40), "both judges clearly prefer the parent with the fewest descendants")
+        self.assertEqual(verdict(40, 80), "both judges clearly prefer the parent with the fewest children")
         self.assertEqual(verdict(60, 50, agree=0.65, more=60), "can't be judged this way")
         self.assertEqual(verdict(60, 39), "inconclusive: too few categories decided")
 
@@ -227,7 +227,8 @@ class Ballot(unittest.TestCase):
                 p.with_name(p.stem + ".answers.txt").write_text("".join(f"{n} {random.Random(n).choice('ab')}\n" for n in numbers))
             stops(*pin)
             (ballot / "judges.json").write_text(json.dumps({
-                j: {"model": j + "-1", "how": "a fresh session", "packets": {p.stem: "s" for p in packets if p.stem.startswith(j)}}
+                j: {"model": j + "-1", "how": "a fresh session", "packets": {
+                    p.stem: {"session": p.stem, "blind": "yes"} for p in packets if p.stem.startswith(j)}}
                 for j in P.B.JUDGES}))
             bad = packets[0].with_name(packets[0].stem + ".answers.txt")
             text = bad.read_text()

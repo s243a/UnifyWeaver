@@ -62,11 +62,12 @@ test ends at the first line that fits:
 |---|---|
 | the judges give the same answer on under 70% of the categories, or one repeats itself on fewer than 14 of 20 | can't be judged this way |
 | under 100 categories are decided | inconclusive |
-| one rule wins **at least two in three** of the decided | that rule's parent **clearly** tells more |
+| one rule wins **at least two in three** of the decided | the two judges **clearly prefer** that rule's parent |
 | neither does | no clear difference |
 
 **Why two in three, and not a 5% sign test.** The categories come from one slice, so answers can hang together: by topic, by
-neighbour, or by the packet they came in. A sign test takes them as independent. Two in three is a fixed bar that holds up when they aren't.
+neighbour, or by the packet they came in. A sign test takes them as independent. Two in three is a practical bar, fixed before anyone
+answers, and not a test of significance.
 [`parent_ballot_calibration.py`](../../examples/ptx_category_neighbours/parent_ballot_calibration.py) tries both on made-up answers to
 the real draw, 4,000 times each:
 
@@ -80,8 +81,11 @@ the real draw, 4,000 times each:
 | by packet, 30% shared | 20% | 1% | 39% | 74% | 95% |
 
 - *Near* means joined by a link, or by a common parent with at most 32 children: 10 others for each item on average.
-- **So a clear result can be trusted within that range, and a small advantage will be missed.** If one rule is right in 60%, two in three
+- **In these made-up cases the fixed bar was fooled less often, and it misses a small advantage.** If one rule is right in 60%, two in three
   finds it in 3% to 21% of tries. "No clear difference" doesn't mean that the rules are equal.
+- **They are made up.** The topics are artificial groups, each kind of hanging together is tried alone, and the limits on
+  agreement and repeats aren't applied. So the 5% isn't an error rate for real judges, and nothing here is a
+  guarantee, for these 300 or for others.
 - About 173 to 184 of the 300 are decided in this table. If the judges say "same" far more often, about 90 are, and
   the test mostly ends as inconclusive. The whole output is in [`results/`](../../examples/ptx_category_neighbours/results/parent_ballot_calibration.json).
 
@@ -94,8 +98,8 @@ other (46), and the rest of each.
 
 | result | what we do |
 |---|---|
-| fewest descendants clearly tells more | recommend `closest_span/3`. Making it the default is a separate question for John |
-| fewest children clearly tells more | keep `closest/3` |
+| fewest descendants clearly preferred | recommend `closest_span/3`. Making it the default is a separate question for John |
+| fewest children clearly preferred | keep `closest/3` |
 | anything else | keep `closest/3`, the simpler one, and report the numbers as they are |
 
 Test 2b, picking the parent by distance, count and entropy together, stays a question of its own.
@@ -107,9 +111,10 @@ Test 2b, picking the parent by distance, count and entropy together, stays a que
    version, and the hashes of the packets, the key, this plan, the prompt, both graphs, the calibration and every script the picks go
    through. `check` makes it all again in a fresh checkout and compares. Then the hash of `frozen.json` is committed.
 3. **Judging**, once, after John's yes.
-4. **Pin:** `pin` checks that every packet is answered, and hashes the answers, any failed try and `judges.json`: the exact
-   model of each judge, how it was asked, and which session answered each packet. It refuses any other file and shows no
-   answer. That hash is committed.
+4. **Pin:** `pin` checks that every packet is answered, and hashes the answers, any failed try and `judges.json`. That file
+   has the model of each judge, as exact as its provider tells, how it was asked, and for each packet the session that answered and what
+   shows that it was blind. No session may answer twice, a second try included. `pin` refuses any other file and shows no answer. Its
+   hash is committed.
 5. **Score**, once. It asks for both hashes and refuses if anything differs. Then answers and key are published.
 
 ## 7. What differs from the design
@@ -128,5 +133,6 @@ All of this was set before anything was judged.
 
 - The question is about what a title tells. It isn't which parent is the best place to look for neighbours.
 - The judges rate titles, not the articles or what a neighbour search returns.
+- A clear result means that these two judges prefer that parent among the decided items. It doesn't show that it is objectively better.
 - It covers the one category in ten where the rules differ, in one slice of English Wikipedia.
 - The judges are language models that know Wikipedia. They may share a taste, which their agreement can't show.

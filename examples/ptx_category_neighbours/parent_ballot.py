@@ -147,7 +147,7 @@ def verdict(t, judges):
         return "inconclusive: too few categories decided"
     for won, name in ((t["won"], ARMS[0]), (t["lost"], ARMS[1])):
         if won >= CLEAR * t["decided"] - 1e-9:
-            return f"the parent with the fewest {name} clearly tells more"
+            return f"both judges clearly prefer the parent with the fewest {name}"
     return "no clear difference"
 
 
