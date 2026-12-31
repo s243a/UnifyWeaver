@@ -63,8 +63,9 @@ limit, a signal, too little memory, a driver that refuses a kernel.
 for FAIL, 3 if anything that was asked for is INCOMPLETE or the watched process
 ended in a way of its own, and otherwise 0.
 
-``--cpu`` goes through the same steps with the simulator in the card's place
-(it writes into the same buffers of junk) and without the card's times.
+``--cpu`` goes through the same steps without the card's times. In the card's
+place the printed PTX runs on the CPU, line by line as C (``ptx_text.py``), and
+writes into the same buffers of junk.
 ``--spoil NAME`` then changes one number that this kernel gives, to show that
 a check notices. ``--every N`` takes every Nth sentence.
 """
@@ -97,8 +98,7 @@ from wam_circuit_py import grammar_chart as G  # noqa: E402
 from wam_circuit_py.grammar_facts import NestedFactReader, facts_of  # noqa: E402
 from wam_circuit_py.grammar_levels import LevelReader  # noqa: E402
 from wam_circuit_py.grammar_text import TextEncoder  # noqa: E402
-from wam_circuit_py.ptx_batch_sim import simulate_rows  # noqa: E402
-from wam_circuit_py.ptx_codegen import NO_VIOLATION  # noqa: E402
+from wam_circuit_py.ptx_text import PtxText  # noqa: E402
 
 NESTED = "[nested(true)]"
 KERNELS = {"counts only": "[nested(true), parse(false)]",
@@ -187,19 +187,17 @@ def same_columns(got, want, what) -> None:
 
 
 class StandIn:
-    """The simulator where ``Raw`` expects a kernel on a card."""
+    """The printed PTX, run on the CPU, where ``Raw`` expects a kernel on a
+    card. It writes into the same buffers and only what the text stores."""
 
-    def __init__(self, chart, spoil=False):
-        self.rp, self.spoil = chart.rp, spoil
+    def __init__(self, chart, spoil=False, ptx=None):
+        self.text, self.spoil = PtxText(ptx or chart.ptx), spoil
 
     def launch(self, x, out, status, viol, bad, tables, n, stream):
-        got, how, saw = simulate_rows(self.rp.prog, inputs=self.rp.kernel_inputs, rows=x.numpy(),
-                                      outputs=self.rp.kernel_outputs, init=self.rp.init, tables=self.rp.host_tables)
+        x = x.contiguous()
+        self.text.launch(*(t.data_ptr() for t in (x, out, status, viol, bad, tables)), n)
         if self.spoil:                          # one of the numbers in the middle, in the last row
-            got[-1, got.shape[1] // 3] += 1
-        out[:n], status[:n] = torch.from_numpy(got), torch.from_numpy(np.asarray(how, np.int32))
-        viol[:n] = torch.from_numpy(np.full(n, NO_VIOLATION, np.uint32).view(np.int32))
-        bad[:n] = 0
+            out[n - 1, out.shape[1] // 3] += 1
 
 
 def as_tensors(run):
@@ -208,11 +206,20 @@ def as_tensors(run):
                               for a in run(rows.cpu().numpy()))
 
 
-def noted(run, seen):
-    """``run``, keeping the rows it was asked for."""
+def noted(run, seen, right, name):
+    """``run`` on NumPy rows, keeping the rows it was asked for. Each launch is
+    held against ``right`` before a reader uses it, so a wrong number is
+    reported with its kernel, column and row and not by what comes of it."""
     def asked(rows):
-        seen.append(rows.cpu().numpy())
-        return run(rows)
+        seen.append(rows)
+        got, want = run(rows), right(rows)
+        wrong = np.flatnonzero((got[0] != want[0]).any(axis=0))
+        if len(wrong):
+            at = int(np.flatnonzero(got[0][:, wrong[0]] != want[0][:, wrong[0]])[0])
+            raise C.Wrong(f"{name}, launch {len(seen)} of {len(rows)} rows: columns {wrong.tolist()} differ, "
+                          f"first in row {at}: {got[0][at, wrong].tolist()} != {want[0][at, wrong].tolist()}, "
+                          f"for {rows[at].tolist()}")
+        return got
     return asked
 
 
@@ -475,7 +482,7 @@ def answers(args, gpu, dev, receipt):
         for name, chart in charts.items():
             with receipt.step(f"load on the card: {name}, {chart.ptx.count(chr(10))} lines of PTX"):
                 receipt["kernels"][name].update(loaded(chart, dev))
-    # Without a card, the simulator stands in for it, with smaller launches.
+    # Without a card, the PTX as C stands in for it, with smaller launches.
     raw = {name: C.Raw(chart, dev) if gpu else C.Raw(chart, dev, StandIn(chart, name == args.spoil), most=1024)
            for name, chart in charts.items()}
     counts, first_pass, further = charts.values()
@@ -503,7 +510,7 @@ def answers(args, gpu, dev, receipt):
                            run=lambda chart: run(named[chart.export["one_level"]["what"]]))
 
     x = torch.from_numpy(rows)
-    direct = levels_with(lambda name: noted(as_tensors(raw[name]), asked[name]), dev)
+    direct = levels_with(lambda name: as_tensors(noted(raw[name], asked[name], on_cpu[name], name)), dev)
     simulated = levels_with(lambda name: as_tensors(charts[name].run_cpu), "cpu")
     as_c = levels_with(lambda name: as_tensors(on_cpu[name]), "cpu")
     with receipt.step("2 every parse, as SWI's"):

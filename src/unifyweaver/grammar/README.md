@@ -352,7 +352,7 @@ A clause about the place, such as *the store that the cat went to*, isn't in the
 | Counts, Circuit IR operations | 3,811 | 8,966 |
 | With parse K | 5,370 | 25,896 |
 
-Counting grows 2.4 times, but following parse K down through every possible depth in straight-line code grows 4.8 times. **That kernel is for checking on a CPU, and neither has run on a card.** [Reading level by level](#reading-a-parse-level-by-level) needs less than two thirds of its operations, in two kernels.
+Counting grows 2.4 times, but following parse K down through every possible depth in straight-line code grows 4.8 times. **That kernel is for checking on a CPU and has not run on a card. The one that counts has, with the right counts** ([its first run](#who-did-what-in-nested-sentences)). [Reading level by level](#reading-a-parse-level-by-level) needs less than two thirds of its operations, in two kernels.
 
 **Counts at or above 2^20 are lower bounds.** The compiler can't show that nested counts stay below 2^24, though no sentence comes near. So where a sum could pass 2^24, each of its terms is cut at 2^20. A smaller count is exact, and any other means "at least that many". That many trees are always `incomplete(cap)`, since `max_parses` has to be 4,096 or less here, and `max_rank` 1,024 or less. For the derivations the status says nothing: a `complete` sentence can have a lower bound there. A word table or grammar that could still pass 2^24 is refused.
 
@@ -388,7 +388,7 @@ reader.go_on(reading)                                        # the rest, from wh
 | First pass | 10,453 | 59,264 |
 | Each further pass | 4,567 | 29,560 |
 
-**Smaller, not faster on a CPU.** Compiled as C on one thread of a cloud CPU, 26,560 parses of the random test sentences take 77 ms level by level and 47 ms in one launch. No reader has run on a card.
+**Smaller, not faster on a CPU.** Compiled as C on one thread of a cloud CPU, 26,560 parses of the random test sentences take 77 ms level by level and 47 ms in one launch. No reader has given a right result on a card yet.
 
 **What the tests compare:** every parse of about 2,500 sentences, and of 2,500 more with odder words, with the one-launch kernel, number for number, and with SWI. Also every limit from 1 to 6 passes: which words are missing, that all others are right, and that going on ends at the same numbers, also with the closed phrases in another order.
 
@@ -414,10 +414,18 @@ facts.sentence[(a_cat & chased & reader.asserted(facts)).any(1)]    # "The cat c
 - **The width is fixed:** 6 entities and 5 events, the most that 16 words can hold. The reader works that out from the tables.
 - **Each phrase has to be about one entity.** A grammar where some other kind of phrase holds itself, such as a list of adjectives without a limit, has no such tables and is refused.
 
-On one thread of a cloud CPU, the columns of 20,140 parses take about 0.1 s once the reading is there, and the reading takes 0.2 s with the kernels compiled as C. `decode` needs about 0.6 ms for each parse, so about 11 s for as many. Nothing nested has run on a card.
+On one thread of a cloud CPU, the columns of 20,140 parses take about 0.1 s once the reading is there, and the reading takes 0.2 s with the kernels compiled as C. `decode` needs about 0.6 ms for each parse, so about 11 s for as many. No card has given these columns yet.
 
 **What the tests compare:** every fact of about 4,100 parses of nested sentences, 900 of plain ones and 700 with odder words, for each K, with the facts that `bounded_grammar.pl` writes for that tree. Any one of 165 changes to the tables is noticed.
 
-**The GPU check** is `examples/ptx_rows/gpu_check_nested_grammar.py`. It has not run on a card yet, only with the simulator in the card's place (`--cpu`). It compares every parse and every fact of 18,531 sentences with SWI and with the kernels compiled as C, stops each reading after every number of passes and goes on, tries the sizes at which a launch could lose a row, and then takes the times beside the CPU's. Without `--full` it is a small first run. All of it runs in a process with a time limit, and the receipt is kept after every step, so a stop is `INCOMPLETE` and never a wrong answer. The kernel for all depths comes last, with a limit of its own, since its compile may take too long.
+**The GPU check** is `examples/ptx_rows/gpu_check_nested_grammar.py`. It compares every parse and every fact of 18,531 sentences with SWI and with the kernels compiled as C, stops each reading after every number of passes and goes on, tries the sizes at which a launch could lose a row, and then takes the times beside the CPU's. Without `--full` it is a small first run. All of it runs in a process with a time limit, and the receipt is kept after every step, so a stop is `INCOMPLETE` and never a wrong answer. The kernel for all depths comes last, with a limit of its own, since its compile may take too long.
+
+**Its first run found a mistake.** On a GTX 1660 SUPER on 2026-12-31, at `87e44890`, the counts of 947 sentences and 6,800 odd rows were right, and the first reading of the parses was not ([receipt](../../../examples/ptx_rows/results/grammar_nested_pc_87e44890_failed.json)). In the kernel for the first pass five outputs are the same constant 0, and `emit_row_ptx` stored only the last of them. The other four columns kept what was in the memory before. No simulator showed it, because they run the instruction list and look an output up by its name.
+
+- **The fix:** every column is stored, and `emit_row_ptx` refuses a kernel with an output that it never stores.
+- **Who was affected:** a kernel with two outputs on one wire. That is both kernels that read one level, and those of three grammars in the tests. The kernels with GPU results on this page had none, and their PTX is unchanged.
+- **So that a CPU sees it:** `ptx_text.py` runs the printed PTX itself, line by line as C, into buffers full of junk. `--cpu` now uses it in the card's place, and with the old printing it fails at the same step as the card did.
+
+The repaired kernels have not run on a card yet.
 
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.
