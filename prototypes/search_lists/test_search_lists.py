@@ -179,3 +179,18 @@ def test_an_interval_for_two_kinds_of_sharing():
     assert high - low == pytest.approx(2 * 1.96 / 20, rel=.1) and low < mean < high
     some = {(f'p{i}', 'by'): rng.gauss(0, .1) + i % 7 for i in range(400)}
     assert result.both_ways(some, alone, {p: int(p[1:]) % 7 for p in alone})[2] > result.both_ways(some, alone, alone)[2]
+
+
+def test_the_right_kind_anywhere_is_asked_of_every_sentence():
+    pairs, new, used = (seek.read(f'{HERE}/{f}.json') for f in ('pairs', 'run/somewhere', 'run/practice_somewhere'))
+    assert len(new) == len({x[2:] for x in new}) == len(pairs) * seek.DEPTH and {x.split(' ')[1] for x in new} == {p['id'] for p in pairs}
+    shares = [sum(x[0] == '1' for x in some) / len(some) for some in (new, used)]
+    assert abs(shares[0] - shares[1]) < .1
+    there = {x[2:]: x[0] == '1' for x in new}
+    assert all(there[f"{r['pair']} {r['sentence']}"] for r in seek.read(f'{HERE}/run/readings.json') if r['kind_somewhere'])
+
+
+def test_every_sign_has_a_name():
+    r = row('p', 1, model=(2., -1.), by=[RIGHT], somewhere=True)
+    said = arms.means([r])
+    assert len(arms.names()) == len(arms.signs(r, 'by', 'whole')) and said['right kind anywhere'] == [1., 1.] and said['read this way'] == [.5, .5]

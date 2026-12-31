@@ -23,6 +23,8 @@ Written before any sentence of the new lists was read by a person or a judge. Pr
 
 `list_arms.py`. One item is a sentence in one of the two searches of its pair. Each arm is a weighted sum of its signs. The weights come from a softmax over each used search, they start at the model's score alone, and they are pulled back to it. They are in `run/trained.json` and don't change after this. A second set of weights and a cutoff, from the same signs, give the chance that a statement is right, over all searches together.
 
+Whether anything of the right kind stands in the sentence is asked of every sentence by the same function, in practice (yes in 55%) and in the new lists (50%). The older script wrote it down only where the searched word stands, which would have given the test another sign than the practice. I found that by comparing how often each sign is there, before any sentence was read, and the freeze now writes that comparison down.
+
 Nothing in the older folders is changed. The rules, the frames and the scoring of their closeness are those of ../more_frames, and the kinds are those of ../other_party.
 
 ## The new lists

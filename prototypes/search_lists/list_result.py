@@ -53,18 +53,18 @@ def rows(text):
     """The new sentences with everything that the arms use. Stops unless each stands there exactly once and is well formed."""
     model, reading, found, bare, own = (read(f'{HERE}/run/{n}.json') for n in ('model', 'readings', 'frames', 'bare', 'own'))
     pairs, frames = {p['id']: p for p in read(f'{HERE}/pairs.json')}, {(p, s): x for p, s, x in found}
-    keys = [(r['pair'], r['sentence']) for r in reading]
-    if len(set(keys)) != len(keys) or len(frames) != len(found) or not set(keys) == {tuple(k.split(' ')) for k in model} == set(frames) == set(text):
+    keys, there = [(r['pair'], r['sentence']) for r in reading], {tuple(x.split(' ')[1:]): x[0] == '1' for x in read(f'{HERE}/run/somewhere.json')}
+    if len(set(keys)) != len(keys) or len(frames) != len(found) or not set(keys) == {tuple(k.split(' ')) for k in model} == set(frames) == set(there) == set(text):
         raise SystemExit('the readings, the frames or the scores are not those of the sentences')
     closer.well_formed(found, bare, own, {p: v['relation'] for p, v in pairs.items()}, (None, *closer.RULES))
     out = []
     for k, r in zip(keys, reading, strict=True):
         said = model[' '.join(k)]
-        if r['relation'] != pairs[k[0]]['relation'] or r['relation'] not in seek.NEW or type(r['kind_somewhere']) is not bool:
+        if r['relation'] != pairs[k[0]]['relation'] or r['relation'] not in seek.NEW or r['kind_somewhere'] > there[k]:          # that one was asked only where the searched word stands
             raise SystemExit(f'{k}: not a reading of its pair')
         if set(said) != set(WAYS) or not all(isinstance(v, float) and math.isfinite(v) for v in said.values()):
             raise SystemExit(f'{k}: no finite score')
-        out.append({**{n: r[n] for n in ('pair', 'relation', 'sentence', *WAYS)}, 'somewhere': r['kind_somewhere'], 'cosine': text[k][0], 'model': said,
+        out.append({**{n: r[n] for n in ('pair', 'relation', 'sentence', *WAYS)}, 'somewhere': there[k], 'cosine': text[k][0], 'model': said,
                     **closer.closest(frames[k], bare.get(r['relation'], {}), own.get(r['relation'], {}))})
     return out
 
@@ -80,10 +80,12 @@ def whole(work):
     if {p['relation'] for p in pairs} & set(seek.OLD) or {s for _, s in text} & seek.judged() or {seek.digest(t) for _, t in text.values()} & set(read(f'{HERE}/run/seen_texts.json')):
         raise SystemExit('an action was in a list before, or a sentence was judged before')
     earlier, made, sizes = list_earlier.check(f'{work}/earlier'), rows(text), lambda some: {'pairs': len(some), 'actions': len({p['relation'] for p in some}), 'names': len({p['x'] for p in some})}
+    last, new = arms.means([r for r in arms.practice() if r['pair'][0] == 'm']), arms.means(made)
+    both = {n: [*last[n], *new[n]] for n in new}
     return {'drawn': sizes(wide), 'kept': sizes(pairs), "the model's best score in a kept pair is at least": min(v for p, v in best if p in {q['id'] for q in pairs}), 'sentences': len(made),
             'different ids': len({s for _, s in text}), 'different texts': len({seek.digest(t) for _, t in text.values()}),
             'the pairs picked and kept again and the same': True, 'judged before, by id or by text': 0, 'earlier tests': earlier, 'Prolog reads the searched word in': sum(bool(r['by'] or r['to']) for r in made),
-            'a frame counts in': sum(bool(r['more']) for r in made)}
+            'a frame counts in': sum(bool(r['more']) for r in made), 'mean of each sign and how often it is there, in the last used list and in the new ones': both}
 
 
 def freeze(work):
@@ -95,9 +97,11 @@ def freeze(work):
     receipt = whole(work)
     if read(TRAINED) != json.loads(json.dumps(arms.trained())):
         raise SystemExit('run/trained.json is not what the practice sentences give')
-    if sorted(arms.seen_somewhere(*sorted(glob.glob(f'{work}/earlier/*')))) != sorted(read(f'{HERE}/run/practice_somewhere.json')):          # the texts are those that whole() just compared with the earlier tests
+    if arms.used_somewhere(*sorted(glob.glob(f'{work}/earlier/*'))) != read(f'{HERE}/run/practice_somewhere.json'):          # the texts are those that whole() just compared with the earlier tests
         raise SystemExit('run/practice_somewhere.json is not what the used sentences give')
-    receipt |= {'training repeated and the same': True, 'the kind anywhere, in the used sentences, repeated and the same': True, 'commit before the freeze': locks.git('rev-parse', 'HEAD', folder=HERE)}
+    if arms.new_somewhere(f'{work}/cand') != read(f'{HERE}/run/somewhere.json'):
+        raise SystemExit('run/somewhere.json is not what the new sentences give')
+    receipt |= {'training repeated and the same': True, 'the right kind anywhere, asked in the same way of every used and every new sentence, repeated and the same': True, 'commit before the freeze': locks.git('rev-parse', 'HEAD', folder=HERE)}
     seek.topic.write(FROZEN, {'receipt': receipt, **inputs(work)})
     print(json.dumps(receipt, indent=1))
 

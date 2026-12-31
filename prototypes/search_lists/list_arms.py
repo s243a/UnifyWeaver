@@ -4,6 +4,7 @@
 """Do Prolog's signs put a search list in a better order than the language model alone?
 
     python3 list_arms.py somewhere CAND_DIR ...    # run/practice_somewhere.json, from the used sentences. Their text stays outside the repository
+    python3 list_arms.py new CAND_DIR              # run/somewhere.json, the same for the new lists
     python3 list_arms.py try SEED                  # on the used lists: trained on some actions, tried on the others
     python3 list_arms.py train                     # run/trained.json
 
@@ -39,6 +40,10 @@ OTHER, ARMS, LEVELS = dict(zip(WAYS, WAYS[::-1])), ('model', 'checks', 'whole'),
 KEEP, PULL = .8, .05                                                      # the share of the right ones that the cutoff keeps in practice
 
 
+def names():
+    return ['score', 'score of the reverse', 'cosine', 'read this way', 'read in reverse', 'read both ways', 'right kind anywhere', *(f'party is {n}' for n in LEVELS), 'close', 'close in reverse']
+
+
 def closeness(row, way):
     return max(0., row['more'][way][0]) if way in row['more'] and not row[way] else 0.
 
@@ -71,30 +76,38 @@ def practice():
     return [{**r, 'somewhere': f'1 {k}' in there} for r, k in zip(rows, keys, strict=True)]
 
 
-def seen_somewhere(*folders):
-    """Is any phrase but X of the right kind? As in ../other_party/look.py, which wrote this down only for the later tests. '1 pair sentence' is a yes."""
+def seen_somewhere(pairs, want, folders):
+    """Is any phrase but X of the right kind? '1 pair sentence' is a yes. The test is that of ../other_party/look.py, which wrote it down
+    only for sentences that hold the searched word. Here it is asked of every sentence, in practice and in the test."""
     import re
 
     import kinds
     import spacy
-    pairs = {p['id']: p for f in ('who_did_what/practice', 'who_did_what/test', 'noun_rules/pairs', 'rule_gates/pairs', 'related_words/pairs', 'fuller_frames/pairs', 'more_frames/pairs')
-             for p in read(f'{HERE}/../{f}.json')}
-    want = {(r['pair'], r['sentence']) for f in ('practice', 'readings') for r in read(f'{LAST}/run/{f}.json')}
     texts = {(p, r['id']): r['text'] for d in folders for p in pairs if os.path.exists(f'{d}/{p}.json') for r in read(f'{d}/{p}.json')['top'] if (p, r['id']) in want}
     if set(texts) != want:
-        raise SystemExit(f'{len(want - set(texts))} used sentences are not in these folders')
+        raise SystemExit(f'{len(want - set(texts))} sentences are not in these folders')
     done, out = seek.actions(), []
     for (p, s), doc in zip(texts, spacy.load('en_core_web_md').pipe(texts.values()), strict=True):
         kind, x = done[pairs[p]['relation']][1], pairs[p]['anchor']
         mine = {t.i for m in re.finditer(rf'\b(?:{x})', doc.text, re.I) for t in doc.char_span(m.start(), m.end(), alignment_mode='expand')}
         yes = any(kinds.fits(t, kind, x)[1] == 'right' for t in doc if t.pos_ in ('NOUN', 'PROPN', 'ADJ', 'NUM', 'SYM') and t.i not in mine and (t.pos_ != 'PROPN' or t.dep_ != 'compound'))
         out.append(f'{int(yes)} {p} {s}')
-    return out
+    return sorted(out, key=lambda k: k.split(' ')[1:])
 
 
-def somewhere(*folders):
-    out = seen_somewhere(*folders)
-    seek.lines(f'{HERE}/run/practice_somewhere.json', out)
+def used_somewhere(*folders):
+    pairs = {p['id']: p for f in ('who_did_what/practice', 'who_did_what/test', 'noun_rules/pairs', 'rule_gates/pairs', 'related_words/pairs', 'fuller_frames/pairs', 'more_frames/pairs')
+             for p in read(f'{HERE}/../{f}.json')}
+    return seen_somewhere(pairs, {(r['pair'], r['sentence']) for f in ('practice', 'readings') for r in read(f'{LAST}/run/{f}.json')}, folders)
+
+
+def new_somewhere(cand):
+    pairs = {p['id']: p for p in read(f'{HERE}/pairs.json')}
+    return seen_somewhere(pairs, {(p, r['id']) for p in pairs for r in seek.twenty(cand, p)}, [cand])
+
+
+def somewhere(target, out):
+    seek.lines(f'{HERE}/run/{target}.json', out)
     print(len(out), 'sentences,', sum(k[0] == '1' for k in out), 'with the right kind somewhere')
 
 
@@ -128,6 +141,12 @@ def precision(weights, x, y, rows):
 
 def statements(rows):
     return [(r, w) for r in rows for w in WAYS if r['label'][w] != 'unsure']
+
+
+def means(rows):
+    """The mean of every sign and how often it isn't zero, to see that the used and the new sentences were asked the same things. No label is used."""
+    x = np.array([signs(r, w, 'whole') for r in rows for w in WAYS])
+    return {n: [round(float(v), 3) for v in (c.mean(), (c != 0).mean())] for n, c in zip(names(), x.T, strict=True)}
 
 
 def table(some, arm):
@@ -213,4 +232,4 @@ def train():
 if __name__ == '__main__':
     what, *rest = sys.argv[1:]
     torch.set_num_threads(1)
-    {'somewhere': somewhere, 'try': attempt, 'train': train}[what](*rest)
+    {'somewhere': lambda *a: somewhere('practice_somewhere', used_somewhere(*a)), 'new': lambda cand: somewhere('somewhere', new_somewhere(cand)), 'try': attempt, 'train': train}[what](*rest)
