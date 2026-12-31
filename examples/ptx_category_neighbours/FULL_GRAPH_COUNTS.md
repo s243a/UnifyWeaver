@@ -1,7 +1,9 @@
 # Counting descendants on the full category graph
 
 **Status:** run once on the full graph, on 31 December 2026, on a processor only. The run
-was complete, with no wrong count. See [Results](#results). There is no GPU version.
+was complete, with no wrong count. See [Results](#results). A GPU version, lowered from a Prolog
+program, gives the same counts:
+[PTX_CLOSURE_SWEEP_DESIGN.md](../../docs/proposals/PTX_CLOSURE_SWEEP_DESIGN.md).
 
 [DESCENDANTS.md](DESCENDANTS.md) counts what lies below each category with one
 bitset per category. That works for a slice of 14,000 categories. The full
