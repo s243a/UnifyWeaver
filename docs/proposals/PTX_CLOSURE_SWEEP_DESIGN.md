@@ -230,20 +230,22 @@ heavy running. Both receipts say `complete`; they and the full run's log are in
 | reading and checking the file | 11.85 |
 | preparing the graph on the host (loops 4.9, levels 1.5, columns 1.8, rows 2.6) | 11.15 |
 | compiling and uploading | 0.31 |
-| the run: clearing, 161 lists and launches, reading back | 3.07 |
-| of that, the 161 launches | 1.03 |
+| the run: clearing, lists, launches, reading back | 3.07 |
+| of that, the 161 launches and the wait for each | 1.03 |
 | **links in memory to counts** | **15.0** |
 
 The state took 2.41 GB, and 2.84 GB of the card stayed free. The longest launch took 11.9 ms.
 
 **Is it faster?** Not as a whole: #4734's processor program needs 4.8 s from links to counts,
-a median of five, and its plan asked a GPU for 1.6 s. Its sweep takes 1.73 s on 8 threads. The
-launches here take 1.03 s, but the run around them 3.07 s: the rest is the host's, mostly
-building and sending each launch's lists, which wasn't timed apart. What costs most is preparing
-the graph in NumPy and Python, where the other program uses C++. Those two parts would have to
-change first, on the card or in compiled code. For the same graph again, one layout is enough.
+a median of five, and its plan asked a GPU for 1.6 s. What costs most here is preparing the graph
+in NumPy and Python, where the other program uses C++. For the same graph again, one layout is
+enough. Of the run, 2.04 s lie outside the launches. They hold clearing the state, building and
+sending each launch's lists, and reading the counts back, and how much each takes wasn't
+measured **[dot]**. The parts add up to 14.5 s, and the other 0.5 s isn't accounted for.
 
-One run gives no spread, so these are the times of that run and not a benchmark.
+One run gives no spread, so these are the times of that run and not a benchmark. It shows that
+the lowered kernel is right on this graph and card. It is no proof, and says nothing of speed
+elsewhere. The log of `small` isn't kept here, only its receipt with the log's hash.
 
 ## 6. Open: exact, KMV or HyperLogLog as a setting?
 
@@ -257,7 +259,8 @@ saying that is best. No such setting exists today.
   a merge that keeps k. All three merges ignore repeats, which a graph with diamonds needs.
   HyperLogLog splits into slices as bits do. KMV doesn't: the k smallest need the whole row.
 - **Not in the method list.** Those methods must all give the definition's answer
-  (addendum §4). A sketch gives another one: 0.1 to 0.2% of the picks change (#4734).
+  (addendum §4). A sketch gives another one: for 0.1 to 0.2% of the categories with several
+  eligible parents it picks a larger parent (#4734). Picks that change between equals come on top.
 
 So I suggest a setting on the counting step, `count(exact)` by default and `count(hll(4096))`
 or `count(kmv(512))` only when written out. The table then records the method, its parameters,
