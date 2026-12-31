@@ -1,6 +1,6 @@
-# Word-pair depth: the pilot's sentences
+# Word-pair depth: the pilot's sentences and code
 
-Step 3 of [WORD_PAIR_DEPTH_TEST.md](https://github.com/s243a/UnifyWeaver/blob/docs/layerwise-word-sense-projections/docs/proposals/WORD_PAIR_DEPTH_TEST.md):
+Steps 3 and 4 of [WORD_PAIR_DEPTH_TEST.md](https://github.com/s243a/UnifyWeaver/blob/docs/layerwise-word-sense-projections/docs/proposals/WORD_PAIR_DEPTH_TEST.md):
 do BERT's higher layers say more about *who did something with whom* than about one word's sense?
 **No BERT has run on these sentences.** They are for the pilot only and may not enter the real test.
 
@@ -66,3 +66,35 @@ every scored word also trained, and the balance check repeated on what stays. Ot
 
 Changed from the plan: the opening clauses share a scene (above), *funny* (unwell) was dropped because readers
 found it odd and *hard* (difficult or firm) takes its place, and the second new shape says *standing near* and not *beside*.
+
+## The pilot's run
+
+`pair_plan.py` holds every rule and `results/pair_plan_v1.json` fixes them, with the digest of the 62 families and of
+every encoded sentence. `pair_run.py` does the run. **It has only seen made-up numbers and a random tiny BERT.**
+The run on the real BERT needs John's own yes.
+
+    python3 examples/word_pair_depth/pair_plan.py                                                # check the plan
+    python3 examples/word_pair_depth/pair_run.py --made-up --work DIR --out DIR/made_up.json     # known answers
+    python3 examples/word_pair_depth/pair_run.py --tiny --work DIR --out DIR/tiny.json           # a random tiny BERT
+
+- **States:** BERT reads each sentence once. The target's state and the four people's are kept at all 13 layers.
+- **Readouts:** partner, role and sense, each with the same number of projection weights, for three clue settings and three
+  seeds. Rank 64 per side, and one of the two words read at layer 0, stand beside the partner readout. That is 54 fits.
+- **Splits:** 39 families to fit, 8 to stop, 15 to score. Whole families only, and no score before all 54 fits are there.
+- **Scores:** known wordings, new wordings and new shapes apart. Intervals come from families, never from sentences.
+- **Stops:** a changed plan, set, code file, input or state; partner or sense away from exactly one half at layer 0; a
+  report that is already there.
+- **What it decides:** the clue setting, whether the comparison with sense stays confirmatory, and the size of the real test.
+
+**Known before any BERT run: the surface gives the partner away.** A linear readout of places, small words, marks and
+their order, trained on the four known frames without BERT, gets all ten frames right. That includes both new
+shapes, and it still does without commas and full stops. So a high partner score will say that BERT's
+layers make *these sentence structures* readable, and nothing beyond syntax. The plan expected this for the known frames only.
+
+Choices made while writing the code, before any real state:
+
+- Each layer stops at its own best epoch, because a layer at chance would otherwise stop the others early. One shared epoch
+  is reported as a sensitivity check.
+- One readout per clue setting, since the real test will use one setting.
+- Sense has one projection for all words and a two-way choice for each word.
+- If no setting meets the rule, the near clue is used and the comparison with sense is exploratory.
