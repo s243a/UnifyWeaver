@@ -146,6 +146,51 @@ test(policy_or_recursive_inference_refused) :-
 test(metadata_literal_eof) :-
     fixture(S,M), suffix(M,"end_of_file.",Extra),
     refused_as(validate(S,Extra,R),literal_eof_term(metadata)),assertion(var(R)).
+% Even if a SWI reader exhausts the stream on a literal token, its
+% source span remains within the original bytes. Positional guard must
+% refuse that independently of end_of_stream status.
+native_eof_position(Text, Position) :-
+    setup_call_cleanup(open_string(Text, Stream),
+        ( read_term(Stream, a, []),
+          read_term(Stream, End, [subterm_positions(Position)]),
+          assertion(End == end_of_file) ),
+        close(Stream)).
+test(synthetic_eof_span_discriminator) :-
+    forall(member(Text, ["a.", "a.\n", "a.\r\n\t", "a. % comment",
+                         "a. /* end_of_file. */\n"]),
+        ( string_length(Text, Length), native_eof_position(Text, Position),
+          assertion(source_contracts:synthetic_eof_position(Position, Length)) )),
+    forall(member(Text, ["a. end_of_file.", "a. end_of_file.\n",
+                         "a. end_of_file.\r\n\t", "a. 'end_of_file'.\n",
+                         "a. (end_of_file).\n"]),
+        ( string_length(Text, Length), native_eof_position(Text, Position),
+          assertion(\+ source_contracts:synthetic_eof_position(Position, Length)) )),
+    assertion(\+ source_contracts:synthetic_eof_position(unknown, 2)),
+    assertion(\+ source_contracts:synthetic_eof_position(1-100, 2)),
+    assertion(\+ source_contracts:synthetic_eof_position(-1-10, 2)),
+    assertion(\+ source_contracts:synthetic_eof_position(1-2, 2)).
+
+eof_tokens(["end_of_file.\n", "end_of_file.\r\n\t ",
+            "end_of_file. % trailing comment", "end_of_file. /* comment */\n",
+            "'end_of_file'.\n", "(end_of_file).\n"]).
+eof_layouts(["", "\n", "\r\n\t ", " % end_of_file.",
+             " /* end_of_file. */\n", " % trailing comment\n\t"]).
+
+% Strip the fixture's last LF to exercise genuine EOF directly after the
+% delimiter as well as EOF after CRLF, comments and ordinary whitespace.
+test(metadata_genuine_eof_layouts) :-
+    fixture(S,M), once(append(WithoutLF,[10],M)),
+    eof_layouts(Layouts),
+    forall(member(Layout,Layouts),
+        ( suffix(WithoutLF,Layout,Input), validate(S,Input,Record),
+          canonical_hash(H), expected_record(H,Expected),
+          assertion(Record == Expected) )).
+test(metadata_literal_eof_trailing_layout_refused) :-
+    fixture(S,M), eof_tokens(Tokens),
+    forall(member(Token,Tokens),
+        ( suffix(M,Token,Extra),
+          refused_as(validate(S,Extra,R),literal_eof_term(metadata)),
+          assertion(var(R)) )).
 test(metadata_hidden_term_after_quoted_eof) :-
     fixture(S,M), suffix(M,"'end_of_file'.\nproof_policy(sum_to/2,total).",Extra),
     refused_as(validate(S,Extra,R),literal_eof_term(metadata)),assertion(var(R)).
@@ -208,6 +253,18 @@ test(source_missing_recursive_clause) :-
 test(source_literal_eof_with_rebound_hash) :-
     fixture(S,M), suffix(S,"end_of_file.",Extra), rebind(Extra,M,Bound),
     refused_as(validate(Extra,Bound,R),literal_eof_term(source)),assertion(var(R)).
+test(source_genuine_eof_layouts) :-
+    fixture(S,M), once(append(WithoutLF,[10],S)), eof_layouts(Layouts),
+    forall(member(Layout,Layouts),
+        ( suffix(WithoutLF,Layout,Input), rebind(Input,M,Bound),
+          digest(Input,H), validate(Input,Bound,Record),
+          expected_record(H,Expected), assertion(Record == Expected) )).
+test(source_literal_eof_trailing_layout_refused) :-
+    fixture(S,M), eof_tokens(Tokens),
+    forall(member(Token,Tokens),
+        ( suffix(S,Token,Extra), rebind(Extra,M,Bound),
+          refused_as(validate(Extra,Bound,R),literal_eof_term(source)),
+          assertion(var(R)) )).
 test(source_module_declaration_not_loaded) :-
     fixture(S,M), prefix(S,":- module(sum_to_pilot,[sum_to/2]).\n",Extra),
     rebind(Extra,M,Bound), refused_as(validate(Extra,Bound,R),extra_term(source)),

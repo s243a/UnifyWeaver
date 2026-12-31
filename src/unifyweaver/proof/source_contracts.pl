@@ -85,29 +85,47 @@ hex_lower(C) :- C >= 0'a, C =< 0'f.
 
 % A fixed parser module, ordinary SWI operator context, no consult or
 % expansion. Collecting quasi quotations prevents their handlers running.
-% Reject cyclic-term syntax and require physical EOF, not a literal
-% end_of_file term (same boundary as the existing sidecar matchers).
+% Reject cyclic-term syntax and require physical, parser-synthesized EOF,
+% not a literal end_of_file term, even if its read exhausts the stream.
 parse_terms(Kind, Text, Count, Terms) :-
+    string_length(Text, Length),
     catch(setup_call_cleanup(open_string(Text, Stream),
-                             read_exact(Kind, Stream, Count, Terms),
+                             read_exact(Kind, Stream, Length, Count, Terms),
                              close(Stream)),
           error(syntax_error(_), _), throw(refused(syntax_error(Kind)))).
 
-read_exact(Kind, Stream, 0, []) :- !,
-    read_plain(Kind, Stream, End),
+read_exact(Kind, Stream, Length, 0, []) :- !,
+    read_plain(Kind, Stream, End, Position),
     require(End == end_of_file, extra_term(Kind)),
     stream_property(Stream, end_of_stream(Eof)),
-    require(memberchk(Eof, [at,past]), literal_eof_term(Kind)).
-read_exact(Kind, Stream, Count, [Term|Terms]) :-
-    read_plain(Kind, Stream, Term),
+    require((memberchk(Eof, [at,past]),
+             synthetic_eof_position(Position, Length)),
+            literal_eof_term(Kind)).
+read_exact(Kind, Stream, Length, Count, [Term|Terms]) :-
+    read_plain(Kind, Stream, Term, _),
     require(Term \== end_of_file, missing_term(Kind)),
     Remaining is Count - 1,
-    read_exact(Kind, Stream, Remaining, Terms).
+    read_exact(Kind, Stream, Length, Remaining, Terms).
 
-read_plain(Kind, Stream, Term) :-
+% On pinned SWI 9.2.9, read_term/3 reports a synthesized EOF atom
+% with a fictional span starting at the text boundary (one character
+% before or at its length) and ending beyond it. A literal token has
+% an in-text span, even with trailing layout. State alone is not a
+% safe discriminator. Reject ambiguous or changed parser behavior
+% rather than treating an arbitrary/positionless EOF atom as physical.
+synthetic_eof_position(Position, Length) :-
+    nonvar(Position),
+    Position = Start-End,
+    integer(Length), Length > 0,
+    integer(Start), integer(End),
+    Start >= 0, Start >= Length - 1, Start =< Length,
+    End =:= Start + 11, End > Length.
+
+read_plain(Kind, Stream, Term, Position) :-
     read_term(Stream, Term,
         [syntax_errors(error), module(source_contracts),
-         quasi_quotations(Quasi), cycles(false)]),
+         quasi_quotations(Quasi), cycles(false),
+         subterm_positions(Position)]),
     require(Quasi == [], quasi_quotation(Kind)).
 
 % Use the same whole-AST variant check as antt_sidecars, deliberately

@@ -89,8 +89,14 @@ reuse the old hash. Rebinding an unsupported changed clause still fails.
 
 The parser uses `read_term/3` with a fixed module, ordinary operator
 context, quasiquotation collection/rejection, cyclic-term decoding disabled,
-and physical EOF checks. It reads exactly one ground metadata fact and two
-source terms; missing, duplicate, additional and conflicting declarations,
+and physical EOF checks. On pinned SWI 9.2.9, actual EOF is a
+parser-synthesized `end_of_file` atom whose reported subterm span extends
+past the exact ASCII text length; a literal atom's span is within it.
+The reader requires both exhausted stream state and that synthesized
+boundary span, not stream state alone. This is SWI-version-dependent:
+unrecognized or ambiguous position behavior fails closed.
+It reads exactly one ground metadata fact and two source terms;
+missing, duplicate, additional and conflicting declarations,
 module directives, literal EOF sentinels and quasiquotations are refused.
 No untrusted code is consulted or expanded. This is a validator in a normal
 trusted SWI host, not a sandbox against a host changing module operators or
