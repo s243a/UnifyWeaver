@@ -143,6 +143,24 @@
 :- dynamic user:cx_mixed_redo/0.
 :- dynamic user:cx_redo_help/1.
 :- dynamic user:cx_help_tag/1.
+:- dynamic user:cx_call_member_redo/0.
+:- dynamic user:cx_nested_catch_redo/0.
+:- dynamic user:cx_rec_call_redo/0.
+:- dynamic user:cx_once_guard_redo/0.
+:- dynamic user:cx_cut_goal_redo/0.
+:- dynamic user:cx_cut_rec_redo/0.
+:- dynamic user:cx_naf_catch_fail/0.
+:- dynamic user:cx_naf_catch_ok/0.
+:- dynamic user:cx_tail_q/1.
+:- dynamic user:cx_tail_guard/1.
+:- dynamic user:cx_tail_all/0.
+:- dynamic user:cx_tail_guard_all/0.
+:- dynamic user:cx_tail_rec/1.
+:- dynamic user:cx_tail_rec_all/0.
+:- dynamic user:cx_tail_rec_throw/1.
+:- dynamic user:cx_tail_outer_throw/0.
+:- dynamic user:cx_tail_help/1.
+:- dynamic user:cx_tail_dispatch/0.
 
 user:cx_help(ok).
 user:cx_throw_atom :- throw(ball).
@@ -330,6 +348,58 @@ user:cx_help_tag(_).
 user:cx_mixed_redo :-
     findall(X, catch(user:cx_redo_help(X), _, true), L),
     L == [1, 2, 3].
+user:cx_call_member_redo :-
+    findall(X, catch((call(member(X, [1, 2, 3])), X > 1), _, true), L),
+    L == [2, 3].
+user:cx_nested_catch_redo :-
+    findall(X, catch((catch(member(X, [1, 2, 3]), _, true), X < 3), _, true), L),
+    L == [1, 2].
+user:cx_rec_call_redo :-
+    findall(X, catch(throw(a), a, (call(member(X, [1, 2, 3])), X < 3)), L),
+    L == [1, 2].
+user:cx_once_guard_redo :-
+    findall(X, catch((member(X, [1, 2, 3]), once(X < 3)), _, true), L),
+    L == [1, 2].
+user:cx_cut_goal_redo :-
+    findall(X, catch((member(X, [1, 2, 3]), !), _, true), L),
+    L == [1].
+user:cx_cut_rec_redo :-
+    findall(X, catch(throw(a), a, (member(X, [1, 2, 3]), !)), L),
+    L == [1].
+% The inner catch fails, so the outer negation succeeds.
+user:cx_naf_catch_fail :-
+    \+ catch(fail, _, fail).
+user:cx_naf_catch_ok :-
+    \+ catch(true, _, fail).
+% Tail catch: the clause ends in Execute catch/3.
+user:cx_tail_q(X) :-
+    catch(member(X, [1, 2, 3]), _, true).
+user:cx_tail_guard(X) :-
+    user:cx_tail_q(X),
+    X < 3.
+user:cx_tail_all :-
+    findall(X, user:cx_tail_q(X), L),
+    L == [1, 2, 3].
+user:cx_tail_guard_all :-
+    findall(X, user:cx_tail_guard(X), L),
+    L == [1, 2].
+user:cx_tail_rec(X) :-
+    catch(throw(a), a, member(X, [1, 2, 3])).
+user:cx_tail_rec_all :-
+    findall(X, user:cx_tail_rec(X), L),
+    L == [1, 2, 3].
+user:cx_tail_rec_throw(X) :-
+    catch(throw(a), a, ( member(X, [1, 2, 3]),
+                         ( X =:= 3 -> throw(late) ; true )
+                       )).
+user:cx_tail_outer_throw :-
+    findall(X, catch(user:cx_tail_rec_throw(X), late, fail), L),
+    L == [1, 2].
+user:cx_tail_help(ok).
+user:cx_tail_dispatch :-
+    findall(X, user:cx_tail_q(X), L),
+    L == [1, 2, 3],
+    user:cx_tail_help(ok).
 
 user:cx_help_throw :- throw(from_help).
 user:cx_throw_via :- user:cx_help_throw.
@@ -588,6 +658,14 @@ catch_preds([
     user:cx_cut_redo/0, user:cx_once_redo/0, user:cx_bagof_redo/0,
     user:cx_setof_redo/0, user:cx_call_redo_goal/0,
     user:cx_redo_help/1, user:cx_help_tag/1, user:cx_mixed_redo/0,
+    user:cx_call_member_redo/0, user:cx_nested_catch_redo/0,
+    user:cx_rec_call_redo/0, user:cx_once_guard_redo/0,
+    user:cx_cut_goal_redo/0, user:cx_cut_rec_redo/0,
+    user:cx_naf_catch_fail/0, user:cx_naf_catch_ok/0,
+    user:cx_tail_q/1, user:cx_tail_guard/1, user:cx_tail_all/0,
+    user:cx_tail_guard_all/0, user:cx_tail_rec/1, user:cx_tail_rec_all/0,
+    user:cx_tail_rec_throw/1, user:cx_tail_outer_throw/0,
+    user:cx_tail_help/1, user:cx_tail_dispatch/0,
     user:cx_help_throw/0, user:cx_throw_via/0, user:cx_rec_low/1,
     user:cx_choice/1, user:cx_later/1, user:cx_two/1, user:cx_w/2,
     user:cx_later_w/2, user:cx_pred_throw/1, user:cx_cmp_throw/3,
@@ -623,7 +701,7 @@ sel_callee_preds([
     cx_throw_atom/0, cx_throw_struct/1, cx_hda_thr/1, cx_help/1,
     cx_help_throw/0, cx_throw_via/0, cx_rec_low/1, cx_pred_throw/1,
     cx_cmp_throw/3, cx_cmp_after/3, cx_ite/0, cx_once/0, cx_bind_then_throw/2,
-    cx_keep/1, cx_redo_help/1, cx_help_tag/1
+    cx_keep/1, cx_redo_help/1, cx_help_tag/1, cx_tail_help/1
 ]).
 % Every catch wrapper is listed so selective-caller can lower the ones
 % the emitter accepts. Helpers stay off this list and therefore stay
@@ -654,7 +732,12 @@ sel_caller_preds([
     cx_later_throw/0, cx_later_returned/0, cx_redo_mismatch/0,
     cx_life_outer/0, cx_life_under/0, cx_life_same/0,
     cx_cut_redo/0, cx_once_redo/0, cx_bagof_redo/0, cx_setof_redo/0,
-    cx_call_redo_goal/0, cx_mixed_redo/0
+    cx_call_redo_goal/0, cx_mixed_redo/0,
+    cx_call_member_redo/0, cx_nested_catch_redo/0, cx_rec_call_redo/0,
+    cx_once_guard_redo/0, cx_cut_goal_redo/0, cx_cut_rec_redo/0,
+    cx_naf_catch_fail/0, cx_naf_catch_ok/0, cx_tail_all/0,
+    cx_tail_guard_all/0, cx_tail_rec_all/0, cx_tail_outer_throw/0,
+    cx_tail_dispatch/0
 ]).
 
 emit_modes([
@@ -697,11 +780,15 @@ true_queries([
     cx_later_throw, cx_later_returned, cx_redo_mismatch,
     cx_life_outer, cx_life_under, cx_life_same,
     cx_cut_redo, cx_once_redo, cx_bagof_redo, cx_setof_redo,
-    cx_call_redo_goal, cx_mixed_redo
+    cx_call_redo_goal, cx_mixed_redo,
+    cx_call_member_redo, cx_nested_catch_redo, cx_rec_call_redo,
+    cx_once_guard_redo, cx_cut_goal_redo, cx_cut_rec_redo,
+    cx_naf_catch_fail, cx_tail_all, cx_tail_guard_all,
+    cx_tail_rec_all, cx_tail_outer_throw, cx_tail_dispatch
 ]).
 
 false_queries([
-    cx_wrong_id, cx_redo_first
+    cx_wrong_id, cx_redo_first, cx_naf_catch_ok
 ]).
 
 setup_catch_throw :-
@@ -860,10 +947,13 @@ report_mode(Mode) :-
     dispatch_of(Text, 'cx_wrap_low/0', WrapSel),
     dispatch_of(Text, 'cx_meta/0', MetaSel),
     dispatch_of(Text, 'cx_redo_first/0', RedoSel),
-    format('catch-throw mode ~w throw_atom=~w throw_struct=~w hda_thr=~w help=~w cross=~w wrap=~w meta=~w redo=~w~n',
-           [Mode, ThrowSel, StructSel, ThrSel, HelpSel, CrossSel, WrapSel, MetaSel, RedoSel]),
+    dispatch_of(Text, 'cx_tail_q/1', TailSel),
+    dispatch_of(Text, 'cx_tail_help/1', TailHelpSel),
+    format('catch-throw mode ~w throw_atom=~w throw_struct=~w hda_thr=~w help=~w cross=~w wrap=~w meta=~w redo=~w tail=~w tail_help=~w~n',
+           [Mode, ThrowSel, StructSel, ThrSel, HelpSel, CrossSel, WrapSel, MetaSel, RedoSel, TailSel, TailHelpSel]),
     assertion(MetaSel == interpreter),
     assertion(RedoSel == interpreter),
+    assertion(TailSel == interpreter),
     mode_lowers_thrower(Mode, ExpectThrow),
     mode_lowers_catcher(Mode, ExpectCatch),
     (   ExpectThrow == true
@@ -874,7 +964,12 @@ report_mode(Mode) :-
     ;   assertion(ThrowSel == interpreter),
         assertion(StructSel == interpreter),
         assertion(ThrSel == interpreter),
-        assertion(HelpSel == interpreter)
+        assertion(HelpSel == interpreter),
+        assertion(TailHelpSel == interpreter)
+    ),
+    (   ExpectThrow == true
+    ->  assertion(TailHelpSel == lowered)
+    ;   true
     ),
     (   ExpectCatch == true
     ->  assertion(CrossSel == lowered),
@@ -1034,6 +1129,13 @@ profile_mode(Mode) :-
     profile_query(Dir, 'cx_mixed_redo/0', RedoProf),
     expect_profile(RedoProf, 'cx_mixed_redo/0', false),
     expect_profile(RedoProf, 'cx_help_tag/1', ExpectThrow),
+    profile_query(Dir, 'cx_tail_dispatch/0', TailProf),
+    expect_profile(TailProf, 'cx_tail_dispatch/0', false),
+    expect_profile(TailProf, 'cx_tail_help/1', ExpectThrow),
+    profile_calls(TailProf, 'cx_tail_dispatch/0', TailCalls, TailLowered),
+    profile_calls(TailProf, 'cx_tail_help/1', TailHelpCalls, TailHelpLowered),
+    format('catch-throw tail profile mode ~w dispatch_calls=~w dispatch_lowered=~w help_calls=~w help_lowered=~w~n',
+           [Mode, TailCalls, TailLowered, TailHelpCalls, TailHelpLowered]),
     profile_calls(RedoProf, 'cx_mixed_redo/0', RedoCalls, RedoLowered),
     profile_calls(RedoProf, 'cx_help_tag/1', TagCalls, TagLowered),
     (   profile_row_optional(RedoProf, 'cx_redo_help/1', HelpRedoCalls, HelpRedoLowered)
@@ -1060,6 +1162,51 @@ profile_row_optional(Prof, Pred, Calls, Lowered) :-
     (   Row.lowered == true
     ->  Lowered = true
     ;   Lowered = false
+    ).
+
+% Direct enumeration of a clause that ends in Execute catch/3. The CLI
+% reports only the first answer, so these checks call collect_run.
+test(tail_catch_collect_matches_swi, [setup(setup_catch_throw)]) :-
+    emit_modes(Modes),
+    forall(member(Mode, Modes), tail_collect_mode(Mode)).
+
+tail_collect_mode(Mode) :-
+    generated_program(Mode, Text),
+    assertion(sub_string(Text, _, _, _, 'I.Execute("catch", 3)')),
+    mode_dir(Mode, Dir),
+    tail_collect(Dir, 'cx_tail_q/1', false, [1, 2, 3]),
+    tail_collect(Dir, 'cx_tail_q/1', true, [1, 2, 3]),
+    tail_collect(Dir, 'cx_tail_guard/1', false, [1, 2]),
+    tail_collect(Dir, 'cx_tail_guard/1', true, [1, 2]),
+    tail_collect(Dir, 'cx_tail_rec/1', false, [1, 2, 3]),
+    tail_collect(Dir, 'cx_tail_rec/1', true, [1, 2, 3]),
+    format('catch-throw tail collect mode ~w q=[1,2,3] guard=[1,2] recovery=[1,2,3]~n',
+           [Mode]).
+
+tail_collect(Dir, Label, Profile, Expect) :-
+    directory_file_path(Dir, 'js', JsDir),
+    format(atom(Script),
+           'const M=require("./generated_program.js");~nconst {Runtime}=M;~nconst program=M.program;~nif (~w) Runtime.profile("json");~nconst state=Runtime.new_state();~nstate.program=program;~nconst x=Runtime.new_var(state);~nRuntime.put_reg(state,1,x);~nstate.pc=program.labels["~w"];~nconst answers=[];~nRuntime.collect_run(program,state,(s)=>{const v=Runtime.deref(s,x); answers.push(v&&v.tag==="int"?v.val:null);});~nconsole.log(JSON.stringify(answers));~n',
+           [Profile, Label]),
+    (   getenv('PATH', Path)
+    ->  true
+    ;   Path = '/usr/bin:/bin'
+    ),
+    process_create(path(node), ['-e', Script],
+        [cwd(JsDir), stdout(pipe(O)), stderr(pipe(E)), process(Pid),
+         environment(['PATH'=Path])]),
+    read_string(O, _, Stdout),
+    read_string(E, _, Stderr),
+    close(O), close(E),
+    process_wait(Pid, exit(Exit)),
+    assertion(Exit =:= 0),
+    stdout_lines(Stdout, Lines),
+    Lines = [Line|_],
+    atom_json_dict(Line, Answers, []),
+    assertion(Answers == Expect),
+    (   Profile == true
+    ->  assertion(Stderr \== "")
+    ;   assertion(Stderr == "")
     ).
 
 test(uncaught_mismatch_returns_false, [setup(setup_catch_throw)]) :-

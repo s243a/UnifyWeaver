@@ -401,7 +401,7 @@ choice points its caller still owns.
 | `( C -> T ; E )` | `get_level Yn` before `try_me_else`, `cut Yn` at the commit. Entering the then-branch cuts **C's** choice points only; T's and E's belong to the enclosing clause and are **not** cut. A `!` written *in* C is opaque to the clause — the compiler retargets it to a second Y holding the condition's own entry level. A `!` in T or E cuts the **enclosing clause** (ISO). |
 | `call/1` | ISO: a cut inside `call/1` is **local**. The metacall builds a fresh sub-state whose `cps` is empty, so `!` there cannot reach the caller. Control constructs (`,`, `;`, `->`, `\+`, `!`, `once`, `ignore`, `call/N`, `^`) are interpreted structurally inside the metacall. |
 | `-> ` inside `\+` | Two nested opaque scopes; each gets its own Y level. Verified by probe P23. |
-| `catch/3` | Goal and recovery answers stay reachable. `throw/1` copies the ball, `catch/3` restores the machine saved before its goal, unifies the catcher, and runs the recovery. The handler is live while that goal or recovery is running, including redo, and inactive after an answer is returned to the caller. A wholly unbound `throw/1` argument raises `error(instantiation_error, _)`. A throw stays in flight through disjunction, if-then-else, `once/1`, `\+ /1`, `ignore/1`, compiled `forall/2`, `include/3`, `exclude/3`, `maplist/2`, and `predsort/3`. A successful `include/3` or `exclude/3` callback keeps its bindings, and those bindings are trailed so catch rollback and backtracking undo them. `\+ /1` still discards the bindings of the goal it tests. A `forall/2` goal that is only known at run time is not implemented. See punchlist D174 and D175. |
+| `catch/3` | Goal and recovery answers stay reachable. `throw/1` copies the ball, `catch/3` restores the machine saved before its goal, unifies the catcher, and runs the recovery. The handler is live while that goal or recovery is running, including redo, and inactive after an answer is returned to the caller. A wholly unbound `throw/1` argument raises `error(instantiation_error, _)`. A throw stays in flight through disjunction, if-then-else, `once/1`, `\+ /1`, `ignore/1`, compiled `forall/2`, `include/3`, `exclude/3`, `maplist/2`, and `predsort/3`. A successful `include/3` or `exclude/3` callback keeps its bindings, and those bindings are trailed so catch rollback and backtracking undo them. `\+ /1` still discards the bindings of the goal it tests. A `forall/2` goal that is only known at run time is not implemented. Lowering cost: a caller whose `catch/3` goal or recovery can leave a choice point stays on the interpreter, including a goal that is still a variable. There is no determinism analysis. Helpers that caller invokes still lower when the emit mode would lower them. A failed catch retry with no ball in flight continues at the choice point underneath that catch. See punchlist D174 and D175. |
 | `Cut Yn` (Y-level soft cut) | Truncates to the level `get_level` recorded, clamped at `cp_barrier`. |
 
 ### The first-solution contract (and what the emitter refuses)
@@ -426,7 +426,12 @@ lower* rather than by emitting first-solution code where more is needed:
   interpreter choice point and hands the alternatives back;
 - a **plain disjunction** `( A ; B )`. It compiles to a commit-less
   `try_me_else` block; folding that into `ite(A, [], B)` silently deletes
-  B as a retry alternative and makes A first-solution.
+  B as a retry alternative and makes A first-solution;
+- a **`catch/3` whose goal or recovery can leave a choice point**,
+  including a goal that is still a variable. A lowered body cannot retry
+  that answer. The caller stays interpreted. Helpers it calls still lower
+  when they are otherwise eligible. This fallback does not analyse
+  determinism beyond that walk.
 
 Commit wrappers that *do not* taint the caller: `findall`, `bagof`,
 `setof`, `aggregate_all`, `once`, `forall`, `\+`, and the **condition**

@@ -1000,7 +1000,13 @@ Runtime.backtrack = function (state) {
     return true;
   }
   if (cp.kind === "catch_redo") {
-    return retry_catch_redo(state, cp);
+    // A failed retry means this catch produced no further answer. Keep
+    // searching the choice points underneath it, unless a ball is still
+    // in flight. Returning false here left findall's aggregate frame
+    // unfinalized after recovery failed, so the query itself failed.
+    if (retry_catch_redo(state, cp) === true) return true;
+    if (ball_in_flight(state)) return false;
+    return Runtime.backtrack(state);
   }
   restore_machine(state, cp);
   state.pc = cp.next_pc;
@@ -3641,9 +3647,35 @@ function unwind_cut_barriers(state, cutLen) {
   while ((state.cut_stack || []).length > cutLen) pop_cut_barrier(state);
 }
 
+function note_drive_result(state, drive_id, ok) {
+  if (!drive_id) return;
+  if (!state._drive_result) state._drive_result = Object.create(null);
+  state._drive_result[drive_id] = ok === true;
+}
+
+function drive_completed(state, drive_id) {
+  return !!(drive_id && state._drive_result && state._drive_result[drive_id] === true);
+}
+
+function clear_drive_result(state, drive_id) {
+  if (drive_id && state._drive_result) delete state._drive_result[drive_id];
+}
+
+function with_owner_sync_drive(state, drive_id, fn) {
+  const prev = state._sync_drive_id;
+  if (drive_id) state._sync_drive_id = drive_id;
+  try {
+    return fn();
+  } finally {
+    if (prev === undefined) delete state._sync_drive_id;
+    else state._sync_drive_id = prev;
+  }
+}
+
 function abort_metacall(state) {
   const meta = state.meta;
   if (!meta) return;
+  note_drive_result(state, meta.drive_id, false);
   while (state.cps.length > meta.floor) state.cps.pop();
   undo_trail(state, meta.trail0);
   unwind_cut_barriers(state, meta.cut_len);
@@ -3669,6 +3701,7 @@ function finish_metacall(state) {
   if (saved_meta && !sync) {
     if (continue_metacall(state.program, state) !== true) {
       state.meta_failed = true;
+      note_drive_result(state, meta.drive_id, false);
       return false;
     }
   } else if (tail) {
@@ -3684,6 +3717,7 @@ function finish_metacall(state) {
   // member/2 retry clones the metacall frame, and identity then missed
   // the halt, so the nested drive ran the caller's continuation.
   if (state._drive_id === meta.drive_id) state.halt = true;
+  note_drive_result(state, meta.drive_id, state.meta_failed !== true);
   return true;
 }
 
@@ -4013,6 +4047,12 @@ function start_metacall(program, state, tail) {
     trail0: state.trail.length,
     drive_id: ++meta_drive_seq
   };
+  // run_goal_meta claims this id before the goal runs. A nested
+  // call/once/catch starts a later metacall and must not replace it.
+  if (state._claim_meta_drive === true) {
+    state._claimed_meta_drive = state.meta.drive_id;
+    state._claim_meta_drive = false;
+  }
   state._last_meta_drive = state.meta.drive_id;
   const meta = state.meta;
   if (state._sync_return === true) {
@@ -4094,33 +4134,65 @@ function resume_catch_continuation(state, cp) {
   state.halt = false;
   if (cp.tail === true) {
     proceed_to_cp(state);
+    // proceed_to_cp reports a failed meta continuation on meta_failed
+    // and does not return false. A tail catch answer must surface that
+    // failure, and a completed tail answer must leave halt set so the
+    // enumerator records it instead of re-entering a stale PC.
+    if (state.meta_failed === true) {
+      state.meta_failed = false;
+      return false;
+    }
     return true;
   }
   state.pc = cp.next_pc;
   return true;
 }
 
-// Drive a catch/3 goal or recovery after a retry. The metacall frame of
-// that goal is live again when a choice point restored it; otherwise the
-// retry handler already finished the alternative.
+function meta_chain_contains(state, drive_id) {
+  let meta = state.meta;
+  while (meta) {
+    if (meta.drive_id === drive_id) return true;
+    meta = meta.saved_meta;
+  }
+  return false;
+}
+
+// Drive a catch/3 goal or recovery after a retry. A choice point inside
+// call/1 restores that nested metacall, not the catch owner. Drive the
+// live frame while the owner is still on the chain, then drive the owner
+// after the nested frame finishes. If the owner already finished, success
+// is the recorded completion of this drive.
 function drive_catch_answer(program, state, floor, drive_id) {
   const prev_barrier = state.cp_barrier;
   if (typeof prev_barrier !== "number" || floor > prev_barrier) state.cp_barrier = floor;
   let ok = false;
   try {
-    if (state.meta && drive_id && state.meta.drive_id === drive_id) {
-      ok = drive_metacall(program, state) === true;
-      if (!ok && !ball_in_flight(state) && state.meta && state.meta.drive_id === drive_id) {
-        ok = recover_metacall(program, state, state.meta) === true;
+    let guard = 0;
+    while (drive_id && !ball_in_flight(state) && state.meta && meta_chain_contains(state, drive_id)) {
+      if (++guard > 100000) {
+        ok = false;
+        break;
       }
-    } else if (state.meta && !drive_id) {
-      ok = drive_metacall(program, state) === true;
-      if (!ok && !ball_in_flight(state)) ok = recover_metacall(program, state, state.meta) === true;
-    } else {
-      // The retry handler already finished this alternative.
-      ok = state.meta_failed !== true;
-      state.meta_failed = false;
+      const live_id = state.meta.drive_id;
+      if (drive_metacall(program, state) === true) {
+        if (!state.meta || !meta_chain_contains(state, drive_id)) {
+          ok = drive_completed(state, drive_id);
+          break;
+        }
+        continue;
+      }
+      if (ball_in_flight(state)) {
+        ok = false;
+        break;
+      }
+      if (state.meta && state.meta.drive_id === live_id &&
+          recover_metacall(program, state, state.meta) === true) {
+        continue;
+      }
+      ok = false;
+      break;
     }
+    if (!ok && drive_completed(state, drive_id)) ok = true;
   } finally {
     if (prev_barrier === undefined) delete state.cp_barrier;
     else state.cp_barrier = prev_barrier;
@@ -4189,25 +4261,32 @@ function retry_catch_redo(state, cp) {
     drive_id: cp.drive_id,
     next_pc: cp.next_pc
   };
-  const ok = next_catch_answer(program, state, frame.floor, frame.drive_id);
-  if (ball_in_flight(state)) {
-    const ball = state.ball;
-    if (frame.phase === "recovery") {
-      restore_machine(state, frame.pre_snap);
-      while (state.cps.length > frame.floor) state.cps.pop();
-      state.ball = ball;
-      return false;
+  // Keep the catch goal or recovery as the synchronous owner for the
+  // whole retry, including Runtime.backtrack. Otherwise finish_metacall
+  // treats that owner as asynchronous and drives the outer continuation
+  // while this redo helper is still on the stack.
+  return with_owner_sync_drive(state, frame.drive_id, function () {
+    clear_drive_result(state, frame.drive_id);
+    const ok = next_catch_answer(program, state, frame.floor, frame.drive_id);
+    if (ball_in_flight(state)) {
+      const ball = state.ball;
+      if (frame.phase === "recovery") {
+        restore_machine(state, frame.pre_snap);
+        while (state.cps.length > frame.floor) state.cps.pop();
+        state.ball = ball;
+        return false;
+      }
+      if (recover_caught_ball(program, state, frame, ball) !== true) {
+        return false;
+      }
+      return resume_catch_continuation(state, cp);
     }
-    if (recover_caught_ball(program, state, frame, ball) !== true) {
-      return false;
+    if (ok !== true) {
+      return Runtime.backtrack(state);
     }
+    push_catch_redo(program, state, frame);
     return resume_catch_continuation(state, cp);
-  }
-  if (ok !== true) {
-    return Runtime.backtrack(state);
-  }
-  push_catch_redo(program, state, frame);
-  return resume_catch_continuation(state, cp);
+  });
 }
 
 function builtin_catch(program, state) {
@@ -4437,9 +4516,16 @@ function run_goal_meta(program, parent, goal, shareBindings, commitBindings, kee
   Runtime.put_reg(sub, 1, goal);
   sub.program = program;
   const prev_sync = sub._sync_drive_id;
+  const prev_claim = sub._claim_meta_drive;
+  const prev_claimed = sub._claimed_meta_drive;
+  sub._claim_meta_drive = true;
   sub._sync_return = true;
   const ok = start_metacall(program, sub, false) === true;
-  const drive_id = sub._last_meta_drive;
+  const drive_id = sub._claimed_meta_drive;
+  if (prev_claim === undefined) delete sub._claim_meta_drive;
+  else sub._claim_meta_drive = prev_claim;
+  if (prev_claimed === undefined) delete sub._claimed_meta_drive;
+  else sub._claimed_meta_drive = prev_claimed;
   if (prev_sync === undefined) delete sub._sync_drive_id;
   else sub._sync_drive_id = prev_sync;
   if (keepCps !== true) {
@@ -5974,7 +6060,9 @@ Runtime.collect_run = function (program, state, onSolution) {
       if (!state.halt) return;
       onSolution(state);
       if (Runtime.backtrack(state) !== true) return;
-      state.halt = false;
+      // A tail catch redo can finish the query inside backtrack and
+      // leave halt set. Clearing it re-executes the stale PC.
+      if (state.halt !== true) state.halt = false;
     }
   }
   while (true) {
@@ -5992,7 +6080,7 @@ Runtime.collect_run = function (program, state, onSolution) {
     onSolution(state);
     Runtime._prof.backtracks += 1;
     if (Runtime.backtrack(state) !== true) return;
-    state.halt = false;
+    if (state.halt !== true) state.halt = false;
   }
 };
 
