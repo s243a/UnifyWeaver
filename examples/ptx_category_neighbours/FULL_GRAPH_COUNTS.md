@@ -46,8 +46,9 @@ the right one is counted apart from one that is larger.
 
 A time runs from the links as numbers in memory to every span: collapsing loops,
 laying out the rows and the sweep. Reading the file is timed apart. Each width of
-the bits runs once, only to choose one. The chosen width then runs five times with
-1, 4 and all threads, and the medians of those are the times to quote. Each sketch
+the bits runs once, only to choose one. The chosen width of each method then runs
+five times with all threads, and the faster method five times with 1 and 4 as well.
+The medians of those are the times to quote. Each sketch
 runs five times from the links on as well, beside its merge alone.
 
 ## Running it

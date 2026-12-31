@@ -172,7 +172,7 @@ def run(a):
         raise SystemExit("not started: " + "; ".join(problems))
     out.mkdir(parents=True)
     program, log, counts = build(out / "full_graph_counts"), out / "log.jsonl", out / "counts.u32"
-    command = [str(program), str(graph), "--counts", str(counts), "--soft-seconds", str(int(a.minutes * 30)), *a.options]
+    command = [str(program), str(graph), "--counts", str(counts), "--soft-seconds", str(int(a.minutes * 40)), *a.options]
     code, why, seconds = watched(command, log, a.memory_gb, a.minutes * 60)
     same = sha256(graph) == before
     stages = read_log(log)

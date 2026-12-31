@@ -683,9 +683,9 @@ int main(int argc, char **argv) {
     mixed = Rows();
     vector<int> threads{T};
     for (int th : {4, 1}) if (th < T) threads.push_back(th);
-    for (int m = 1; m >= 0; m--)                         // the chosen width of each method, `reps` times at each thread count
+    for (int m = 1; m >= 0; m--)                         // the chosen width of each method, `reps` times; the faster one at fewer threads too
         for (int th : threads)
-            for (u32 i = 0; i < reps && best[m] < 1e300; i++)
+            for (u32 i = 0; i < reps && best[m] < 1e300 && (th == T || best[m] <= best[!m]); i++)
                 if (!late(((m ? "mixed repeat, threads " : "dense repeat, threads ") + std::to_string(th)).c_str())) timed(m ? list : 0, at[m], th, true, "repeated");
     for (const char *name : {"lists_then_hll", "kmv", "hll"})   // each sketch from the links on, the first seed
         for (u32 i = 0; i < reps; i++) {
