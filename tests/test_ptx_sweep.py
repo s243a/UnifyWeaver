@@ -10,9 +10,12 @@ import json
 import os
 import random
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -145,7 +148,7 @@ class SlicesTest(unittest.TestCase):
         by = G.sweeps()
         for name, predicate, n, links, want in G.cases(by):
             lay = G.layout(by[predicate], n, links)
-            for slices in (1, 3, 64):
+            for slices in G.WIDTHS:
                 with self.subTest(graph=name, predicate=predicate, slices=slices):
                     G.same(name, lay.answers(S.simulate(by[predicate], lay, slices), by[predicate]["own_loop"]), want)
 
@@ -404,13 +407,42 @@ class RunTest(unittest.TestCase):
 
     def test_1_small_then_full(self):
         why, _ = self.run_it("full", "early")
-        self.assertRegex(why, "not started: .*isn't a complete run of small")
+        self.assertRegex(why, "not started: .*isn't a complete run of small: FileNotFoundError")
         code, receipt = self.run_it("small", "small")
         self.assertEqual((code, receipt["verdict"], receipt["why"]), (0, "complete", []))
         code, receipt = self.run_it("full", "full")
         self.assertEqual((code, receipt["verdict"], receipt["why"]), (0, "complete", []))
         self.assertEqual(receipt["sha256"]["counts.u32"], self.want["counts_sha256"])
         self.assertEqual(receipt["kernels_sha256"], receipt["after"]["kernels_sha256"])
+
+    def test_1b_small_has_to_be_whole(self):
+        """A receipt that says complete isn't enough: its log has to be the one it names, with each case once."""
+        folder = self.folder / "small"
+        kept = {name: (folder / name).read_bytes() for name in ("log.jsonl", "receipt.json")}
+        lines, receipt = kept["log.jsonl"].decode().splitlines(True), json.loads(kept["receipt.json"])
+        case = next(i for i, line in enumerate(lines) if '"case"' in line)
+
+        def leave(text, **more):
+            (folder / "log.jsonl").write_text(text)
+            (folder / "receipt.json").write_text(json.dumps({**receipt, "sha256": {
+                "log.jsonl": G.sha256(folder / "log.jsonl")}, **more}))
+        try:
+            for text, more, why in (
+                    ("".join(lines[:case] + lines[case + 1:]), {}, "of .* cases"),
+                    ("".join(lines + [lines[case]]), {}, "times in all"),
+                    ("".join(lines), {"sha256": {"log.jsonl": "0"}}, "its log has changed"),
+                    ("".join(lines), {"verdict": "incomplete"}, "small, incomplete"),
+                    ("".join(lines), {"commit": "abc"}, "another commit"), ("".join(lines), {"cpu": False}, "small, complete")):
+                leave(text, **more)
+                self.assertRegex(self.run_it("full", "never")[0], why)
+            leave("".join(lines), kernels_sha256="0" * 64)               # noticed by the process itself, first thing
+            code, got = self.run_it("full", "kernels")
+            self.assertEqual((code, got["verdict"]), (3, "incomplete"))
+            self.assertIn("aren't the kernels", got["why"][0])
+            self.assertNotIn("read", [e["stage"] for e in G.read_log(self.folder / "kernels" / "log.jsonl")])
+        finally:
+            for name, data in kept.items():
+                (folder / name).write_bytes(data)
 
     def test_2_wrong_or_unfinished(self):
         code, receipt = self.run_it("full", "other", want={"counts_sha256": "0" * 64})
@@ -431,24 +463,47 @@ class RunTest(unittest.TestCase):
             self.assertRegex(self.run_it("full", "never", **more)[0], why)
         self.assertRegex(self.run_it("small", "small")[0], "exists")
         self.assertRegex(self.run_it("small", "never", "--memory-gb", "100000")[0], "memory is free")
-        self.assertRegex(self.run_it("small", "never", "--minutes", "0")[0], "not over 0")
+        for limit in ("0", "-1", "nan", "inf"):
+            self.assertRegex(self.run_it("small", "never", "--minutes", limit)[0], "not a number over 0")
         self.assertRegex(self.run_it("small", "never", "--commit", "abc")[0], "not abc")
         self.assertFalse((self.folder / "never").exists())
 
     def test_4_verdicts(self):
         """A signal or the driver is never a wrong answer; a wrong answer never less."""
         args = types.SimpleNamespace(do="small", out="nowhere")
-        by = G.sweeps()
-        done = [{"stage": "case", "graph": n, "predicate": p, "slices": s} for n, p, *_ in G.cases(by)
-                for s in (1, 3, 64)] + [{"stage": "done"}]
+        args.repeats, args.cpu = 5, False
+        done = [{"stage": "case", "graph": n, "predicate": p, "slices": s, "runs": 5 if n in G.SLICES else 2}
+                for n, p, *_ in G.cases(G.sweeps()) for s in G.WIDTHS] + [{"stage": "done"}]
+        once = [{**done[0], "runs": 1}, *done[1:]]
+        wrong = [{"stage": "wrong", "what": "x"}]
         for log, code, why, verdict in (
                 (done, 0, None, "complete"), (done[1:], 0, None, "incomplete"), (done[:-1], 0, None, "incomplete"),
+                (done[:1] + done, 0, None, "incomplete"), (once, 0, None, "incomplete"),
                 (done[:5], -11, None, "incomplete"), (done[:5], -9, "over 600 seconds", "incomplete"),
                 (done[:5] + [{"stage": "stopped", "why": "CUDA driver error 2"}], 3, None, "incomplete"),
-                (done[:5] + [{"stage": "wrong", "what": "x"}], 1, None, "failed"),
-                (done[:5] + [{"stage": "wrong", "what": "x"}], -9, "over 600 seconds", "failed"), ([], 1, None, "failed")):
-            with mock.patch.object(G, "sweeps", lambda: by):
-                self.assertEqual(G.judge(args, log, {}, code, why, {})[0], verdict)
+                (done[:5] + wrong, 1, None, "failed"), (done[:5] + wrong, -9, "over 600 seconds", "failed"),
+                ([], 1, None, "incomplete")):                             # Python's own exit code for a crash
+            self.assertEqual(G.judge(args, log, {}, code, why)[0], verdict)
+
+    def test_4b_the_whole_session_is_watched(self):
+        """Memory of a process that the watched one started counts, and it is stopped with it."""
+        grandchild = "import time; x = bytearray(150_000_000); print('up', flush=True); time.sleep(60)"
+        command = [sys.executable, "-c", "import subprocess, sys; subprocess.run([sys.executable, '-c', sys.argv[1]])",
+                   grandchild]
+        code, why, most = G.watched(command, self.folder / "errors_1", 0.12, 30)
+        self.assertEqual((code, why), (-9, "over 0.12 GB of memory"))
+        self.assertGreater(most, 0.12)
+        for _ in range(50):                                               # its session's id is gone with it
+            if not subprocess.run(["pgrep", "-f", "bytearray.150_000_000"], capture_output=True).stdout:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("the process it started is still there")
+
+    def test_4c_interrupted(self):
+        threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGTERM)).start()
+        code, why, _ = G.watched([sys.executable, "-c", "import time; time.sleep(60)"], self.folder / "errors_2", 1, 30)
+        self.assertEqual((code, why), (-9, "interrupted"))
 
     def test_5_the_card_is_asked_first(self):
         args = G.argparse.Namespace(do="small", out=str(self.folder / "never"), commit=self.commit, memory_gb=0.1,
@@ -456,12 +511,19 @@ class RunTest(unittest.TestCase):
         for busy, free, why in ((50, 5000, "busy: 50%"), (0, 1000, "1000 MiB")):
             with mock.patch.object(G, "the_card_now", lambda b=busy, f=free: {"busy_percent": b, "free_mib": f}):
                 self.assertRegex("; ".join(G.problems(args, {})[0]), why)
+        with mock.patch("shutil.which", lambda _: "/bin/true"), mock.patch.object(G.time, "sleep", lambda _: None), \
+                mock.patch.object(subprocess, "run", lambda *_a, **_k: types.SimpleNamespace(stdout="a, 1, 6, 5, 0\nb, 1, 6, 5, 0\n")):
+            with self.assertRaisesRegex(ValueError, "2 cards"):
+                G.the_card_now()
+        with self.assertRaisesRegex(SystemExit, "--want is for --cpu"):
+            G.main(["small", "--out", str(self.folder / "never"), "--commit", self.commit, "--want", "{}"])
 
     def test_6_card_path(self):
         """What the watched process does on a card, over the interpreter."""
         fake = I.FakeDriver(1, margin=S.SweepOp.MARGIN)
         fake.cuDeviceGetName = lambda *_: (0, b"stand-in\0\0")
         fake.cuDriverGetVersion = lambda: (0, 13010)
+        fake.cuDeviceGetCount = lambda: (0, 1)
         bindings = types.ModuleType("cuda.bindings")
         bindings.driver = fake
         lines = []
@@ -472,15 +534,22 @@ class RunTest(unittest.TestCase):
                 mock.patch.object(G, "cases", lambda _by: some), \
                 mock.patch.object(G, "Log", lambda _path=None: lambda stage, **more: lines.append((stage, more))):
             args = G.argparse.Namespace(do="small", cpu=False, repeats=1, out=str(self.folder), slices=2,
-                                        graph=str(self.graph), want=json.dumps(self.want))
+                                        graph=str(self.graph), want=None, card="stand-in", kernels=None)
             self.assertEqual(G.child(args), 0, lines[-1])
             args.do = "full"
-            self.assertEqual(G.child(args), 0, lines[-1])
-            args.want = json.dumps({**self.want, "sum": 0})
-            self.assertEqual(G.child(args), 1)
+            self.assertEqual(G.child(args), 3)                            # not small's kernels
+            self.assertEqual([stage for stage, _ in lines[-2:]], ["start", "stopped"])     # the card wasn't asked
+            args.kernels = G.kernel_hash(by)
+            with mock.patch.object(G, "FULL", self.want):
+                self.assertEqual(G.child(args), 0, lines[-1])
+            with mock.patch.object(G, "FULL", {**self.want, "sum": 0}):
+                self.assertEqual(G.child(args), 1)
+            args.card = "another"
+            self.assertEqual(G.child(args), 3)
+            self.assertIn("CUDA sees 1 cards, the first stand-in", lines[-1][1]["why"])
         stages = [s for s, _ in lines]
         self.assertEqual(stages.count("case"), 3 * len(some))
-        self.assertEqual((stages.count("done"), stages[-1]), (2, "wrong"))
+        self.assertEqual((stages.count("done"), stages.count("wrong"), stages[-1]), (2, 1, "stopped"))
 
 
 if __name__ == "__main__":

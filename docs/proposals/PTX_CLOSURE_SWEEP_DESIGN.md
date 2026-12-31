@@ -202,14 +202,15 @@ python3 $G full data/benchmark/enwiki_named/category_parent.tsv --after NEW_1 --
 ```
 
 `small` goes through the small graphs, both forms of the count, both directions and both
-slices. `full` starts only if every count of `small` was right, at the same commit and with
-the same kernels. It runs the full graph once. The file, its numbers of categories, links,
+slices. `full` starts only if every count of `small` was right, by its receipt and its log,
+at the same commit and with the same kernels. It runs the full graph once. The file, its numbers of categories, links,
 components and levels, and the hash of the counts are the ones from #4734, and are in the
 code.
 
 Each command watches a process of its own, driver and compiling included, and stops it for
-good after 10 minutes or over 5 GB of memory **[dot]**. It doesn't start on changed files,
-another commit, a busy processor or card, or too little memory, and it leaves 1 GB of the
+good after 10 minutes or over 5 GB of memory, sampled ten times a second **[dot]**. It doesn't
+start on changed files, another commit, a busy processor or card, a second card, or too
+little memory, and it leaves 1 GB of the
 card's memory free, looked at again once everything is in place. The receipt is written
 before the card is touched. It says `failed` only for a wrong answer or a write outside a
 buffer, and `incomplete` for a limit, a signal or the driver. Nothing is tried twice.
