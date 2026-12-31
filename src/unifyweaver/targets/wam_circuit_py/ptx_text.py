@@ -8,9 +8,11 @@ that is never stored, shows in none of them and was first seen on a card.
 ``PtxText`` starts from the text instead: every line of it becomes one line of
 C, which writes into the caller's buffers as the kernel does.
 
-It is for tests. It knows the instructions of the row kernels without loops or
-list outputs, and refuses any other line and a register that is read before it
-is written. A driver may still translate the same text wrongly.
+It is for tests, and no general interpreter. It knows the signature and the
+instructions of the row kernels without loops or list outputs, and refuses any
+other one, and a register that is read before it is written. It is no CUDA
+either: how a driver passes the arguments and translates the text only shows on
+a card.
 """
 
 from __future__ import annotations
@@ -28,12 +30,23 @@ BLOCK = 128         # threads in a block
 PIECE = 300         # statements in one C function: compilers take long over a big one
 _TYPES = {"f32": "float", "f64": "double", "s64": "int64_t", "b64": "int64_t", "u32": "uint32_t",
           "u64": "uint64_t", "pred": "int"}
-_PARAMS = ("p_in", "p_out", "p_status", "p_viol", "p_bad", "p_tables", "p_batch")
+_PARAMS = (("u64", "p_in"), ("u64", "p_out"), ("u64", "p_status"), ("u64", "p_viol"), ("u64", "p_bad"),
+           ("u64", "p_tables"), ("u32", "p_batch"))
 _SPECIAL = {"%tid.x": "r->tid", "%ctaid.x": "r->ctaid", "%ntid.x": f"{BLOCK}u"}
-_CMP = {"eq": "==", "ge": ">=", "gt": ">", "le": "<=", "lt": "<"}
-_TWO = {"add": "{} + {}", "mul": "{} * {}", "and": "{} && {}", "or": "{} || {}", "max": "{0} > {1} ? {0} : {1}",
-        "min": "{0} < {1} ? {0} : {1}", "shl": "{} << {}"}
-_ONE_KIND = {"add.rn.f32", "add.u64", "mul.rn.f32", "and.pred", "or.pred", "max.s64", "min.s64", "shl.b64"}
+# Every instruction this knows, with its result in C. {0}, {1}, ... are its sources.
+_OPS = {"mov.f32": "{0}", "mov.f64": "{0}", "mov.u32": "{0}", "cvta.to.global.u64": "{0}",
+        "add.rn.f32": "{0} + {1}", "mul.rn.f32": "{0} * {1}", "add.u64": "{0} + (uint64_t){1}",
+        "mul.wide.u32": "(uint64_t)(uint32_t){0} * (uint32_t){1}", "mad.lo.u32": "{0} * {1} + {2}",
+        "and.pred": "{0} && {1}", "or.pred": "{0} || {1}", "not.pred": "!{0}",
+        "max.s64": "{0} > {1} ? {0} : {1}", "min.s64": "{0} < {1} ? {0} : {1}",
+        "shl.b64": "(int64_t)((uint64_t){0} << {1})",       # bits, so a negative number is one too
+        "cvt.f64.f32": "{0}", "cvt.rzi.s64.f32": "rzi({0})",
+        "selp.f32": "{2} ? {0} : {1}", "selp.u32": "{2} ? {0} : {1}",
+        "setp.ne.f32": "{0} < {1} || {0} > {1}", "setp.neu.f32": "!({0} == {1})",    # ne: false for a NaN
+        **{f"setp.{name}.{kind}": f"{{0}} {sign} {{1}}" for kind in ("f32", "s64", "u32") for name, sign in
+           (("eq", "=="), ("ge", ">="), ("gt", ">"), ("le", "<="), ("lt", "<"))},
+        "setp.ne.s64": "{0} != {1}", "setp.ne.u32": "{0} != {1}"}
+_STORES = ("st.global.f32", "st.global.u32", "st.global.f64")
 _HEAD = """#include <stdint.h>
 #include <string.h>
 static inline float f_of(uint32_t x) { float y; memcpy(&y, &x, 4); return y; }
@@ -56,15 +69,26 @@ void launch(uint64_t p_in, uint64_t p_out, uint64_t p_status, uint64_t p_viol, u
 """
 
 
-def to_c(ptx: str) -> str:
+def _signature(name: str) -> str:
+    """How the text starts, as a pattern: what a caller of the kernel relies on."""
+    params = r",\s*".join(rf"\.param \.{kind} {p}" for kind, p in _PARAMS)
+    return (r"\.version \d+\.\d+\s+\.target sm_\d+\s+\.address_size 64\s+"
+            rf"\.visible \.entry {re.escape(name)}\(\s*{params}\s*\)\s*")
+
+
+def to_c(ptx: str, name: str = "ptx_predicate_rows") -> str:
     """The kernel as C, one statement for each of its lines. The registers are
     a thread's own, in memory, so the statements can be cut into functions."""
+    if not re.fullmatch(_signature(name), ptx[:ptx.index("{")]):
+        raise ValueError(f"not the signature of a row kernel: {ptx[:ptx.index('{')]}")
+    if ptx[ptx.rindex("}") + 1:].strip():
+        raise ValueError("text after the kernel")
     lines = [s.strip() for s in re.split(r"[;\n]", ptx[ptx.index("{") + 1:ptx.rindex("}")])]
     lines = [s for s in lines if s]
     if lines[-2:] != ["$DONE:", "ret"]:
         raise ValueError("the kernel doesn't end with its one label")
     out: List[str] = []
-    fields = [f"{'uint32_t' if p == 'p_batch' else 'uint64_t'} {p};" for p in _PARAMS] + ["uint32_t tid, ctaid;"]
+    fields = [f"{'uint32_t' if p == 'p_batch' else 'uint64_t'} {p};" for _, p in _PARAMS] + ["uint32_t tid, ctaid;"]
     ranges: Set[str] = set()
     written: Set[str] = set()
 
@@ -108,41 +132,21 @@ def to_c(ptx: str) -> str:
             raise ValueError(f"not a line this knows: {line}")
         guard = f"if ({value(m[1])}) " if m[1] else ""
         op, a = m[2], m[3].split(", ")
-        base, kind = op.split(".")[0], op.split(".")[-1]
+        kind, sources = op.split(".")[-1], len(set(re.findall(r"\{\d\}", _OPS.get(op, ""))))
         if op == "bra" and a == ["$DONE"]:
             out.append(f"{guard}return 1;")
             continue
-        if op.startswith("st.global.") and len(a) == 2:
+        if op in _STORES and len(a) == 2:
             out.append(f"{guard}{place(a[0], kind)} = {value(a[1])};")
             continue
-        if op.startswith("ld.param.") and a[1][1:-1] in _PARAMS:
+        if op in ("ld.param.u64", "ld.param.u32") and (kind, a[1][1:-1]) in _PARAMS and a[1] == f"[{a[1][1:-1]}]":
             e = f"r->{a[1][1:-1]}"
-        elif op.startswith("ld.global."):
+        elif op == "ld.global.f32" and len(a) == 2:
             e = place(a[1], kind)
-        elif (base == "mov" and len(a) == 2) or op == "cvta.to.global.u64":
-            e = value(a[1])
-        elif op in _ONE_KIND and len(a) == 3:
-            e = _TWO[base].format(value(a[1]), value(a[2]))
-        elif op == "mul.wide.u32":
-            e = f"(uint64_t){value(a[1])} * (uint32_t){value(a[2])}"
-        elif op == "mad.lo.u32":
-            e = f"{value(a[1])} * {value(a[2])} + {value(a[3])}"
-        elif op == "not.pred":
-            e = f"!{value(a[1])}"
-        elif op == "cvt.f64.f32":
-            e = value(a[1])
-        elif op == "cvt.rzi.s64.f32":
-            e = f"rzi({value(a[1])})"
-        elif base == "selp" and len(a) == 4:
-            e = f"{value(a[3])} ? {value(a[1])} : {value(a[2])}"
-        elif base == "setp" and op.count(".") == 2 and len(a) == 3:
-            cmp, x, y = op.split(".")[1], value(a[1]), value(a[2])
-            if cmp == "neu" or (cmp == "ne" and kind != "f32"):
-                e = f"!({x} == {y})"
-            elif cmp == "ne":                       # ordered: false for a NaN
-                e = f"{x} < {y} || {x} > {y}"
-            else:
-                e = f"{x} {_CMP[cmp]} {y}"
+        elif op in _OPS and len(a) == 1 + sources:
+            if op == "shl.b64" and not (a[2].isdigit() and int(a[2]) < 64):
+                raise ValueError(f"a shift by something else than 0 .. 63: {line}")
+            e = _OPS[op].format(*map(value, a[1:]))
         else:
             raise ValueError(f"not a line this knows: {line}")
         # A write under a guard is no first write.
@@ -162,11 +166,11 @@ class PtxText:
     """The kernel in ``ptx``. ``launch`` takes what the kernel takes: the
     addresses of its six arrays and the number of rows."""
 
-    def __init__(self, ptx: str, cc: Optional[str] = None) -> None:
+    def __init__(self, ptx: str, cc: Optional[str] = None, name: str = "ptx_predicate_rows") -> None:
         cc = cc or os.environ.get("CC") or shutil.which("gcc") or shutil.which("clang")
         if cc is None:
             raise RuntimeError("no C compiler (gcc or clang) on PATH")
-        source = to_c(ptx)
+        source = to_c(ptx, name)
         with tempfile.TemporaryDirectory(prefix="ptx_text_") as folder:
             src, lib = Path(folder) / "text.c", Path(folder) / "text.so"
             src.write_text(source)
