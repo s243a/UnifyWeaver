@@ -194,3 +194,25 @@ def test_every_sign_has_a_name():
     r = row('p', 1, model=(2., -1.), by=[RIGHT], somewhere=True)
     said = arms.means([r])
     assert len(arms.names()) == len(arms.signs(r, 'by', 'whole')) and said['right kind anywhere'] == [1., 1.] and said['read this way'] == [.5, .5]
+
+
+def test_a_packet_shows_the_statements_that_the_model_scored(tmp_path, monkeypatch):
+    os.makedirs(tmp_path / 'cand')
+    pairs = seek.read(f'{HERE}/pairs.json')[:2]
+    for p in pairs:
+        with open(tmp_path / 'cand' / f"{p['id']}.json", 'w') as f:
+            json.dump({'top': [{'id': f'x#{i}', 'text': f'Sentence {i}.', 'cosine': .5} for i in range(3)]}, f)
+    monkeypatch.setattr(result, 'check', lambda w: None)
+    monkeypatch.setattr(result, 'sealed', lambda: None)
+    monkeypatch.setattr(readers, 'read', lambda path: pairs)
+    os.makedirs(tmp_path / 'judge')
+    for name, source in (('HOW.md', 'HOW.md'), ('codebook.md', '../who_did_what/codebook.md')):
+        with open(f'{HERE}/{source}') as f, open(tmp_path / 'judge' / name, 'w') as g:
+            g.write(f.read())
+    readers.packets(tmp_path, 3)
+    with open(tmp_path / 'judge' / 'A_00.txt') as f:
+        said = f.read()
+    from relations import statements
+    both = statements(pairs[0]['relation'], pairs[0]['x'])
+    assert f"PAIR {pairs[0]['id']}: X = {pairs[0]['x']}" in said and f"by: {both['by']}" in said and f"to: {both['to']}" in said
+    assert said.count('Sentence') == 3 and os.path.exists(tmp_path / 'judge' / 'B_01.txt') and not os.path.exists(tmp_path / 'judge' / 'A_02.txt')

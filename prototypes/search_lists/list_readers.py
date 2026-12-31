@@ -24,6 +24,7 @@ VOTES, SAID = f'{HERE}/run/votes.json', 'every line written by myself'
 
 def places(work):
     import list_result
+    who.relations.TEST, who.relations.PRACTICE = arms.seek.actions(), {}   # the older script writes the two statements, and knows only its own actions
     list_result.check(work)
     list_result.sealed()
     for name, frozen in (('HOW.md', f'{HERE}/HOW.md'), ('codebook.md', f'{HERE}/../who_did_what/codebook.md')):
