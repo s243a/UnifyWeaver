@@ -2,7 +2,7 @@
 
 The rules, the test and its order are in
 [CATEGORY_PARENT_MEANING_DESIGN.md](../../docs/proposals/CATEGORY_PARENT_MEANING_DESIGN.md).
-This page says what is built and what the two runs showed. **No pick or cut has been judged,
+This page says what is built and what the three runs showed. **No pick or cut has been judged,
 so nothing here says that a parent got better.** It is opt-in: [DESCENDANTS.md](DESCENDANTS.md) and its
 predicates are as they were, and so is the compiler.
 
@@ -12,7 +12,7 @@ predicates are as they were, and so is the compiler.
 | [`meaning.py`](meaning.py) | topics, entropy, direction, the links to cut and the cost of each parent |
 | [`meaning_run.py`](meaning_run.py) | the steps that need no judge: `gate`, `changes`, `check` |
 | [`full_graph_loops.py`](full_graph_loops.py) | step 5 of the design: how many cycles the full English graph has that could be tested. Links and titles only |
-| [`full_graph_cuts.py`](full_graph_cuts.py) | in how many of those cycles counts cut other links than file order does, which decides whether counts against file order can be tested. Not run yet |
+| [`full_graph_cuts.py`](full_graph_cuts.py) | in how many of those cycles counts cut other links than file order does, which decides whether counts against file order can be tested |
 
 **Cuts.** The number stays the smallest possible. `Meaning.cut` chooses among the smallest
 sets of `cycle_cuts.py`; without weights it returns the baseline's own.
@@ -99,17 +99,17 @@ One run of `full_graph_loops.py` at `54d1ed92f`, on 28 December 2026: 48 seconds
 
 No group in the 272 ran into a limit. The 3 that were too large to try all share a category with a slice.
 
-- **Counts against file order (A3 against A2) may be testable, and needs no embeddings.** How many of
-  the 248 groups the two cut differently isn't known yet. Both rules are fixed, so it can be worked
-  out before anything is judged. If too few differ to reach 40 decided groups, the test is not run.
+- **Counts against file order (A3 against A2) can be tested, and needs no embeddings.** The two cut
+  different links in 96 of the 248 groups ([below](#where-counts-and-file-order-cut-different-links)).
 - **Distance and counts against counts alone (B against A3, test 1b)** can differ in the 116 larger
   groups at most. In a group of two the distances tie, so both make the same cut. On the two
   development graphs they differed in 3 of 12 groups.
-- **Entropy against counts inside a pair** can go opposite ways in at most 83 of the 132. That is a
-  generous limit and not a forecast: the side with fewer categories below also needs at least two of
-  them, in different topics. The number isn't known before titles are embedded. With 40 decided pairs an
-  exact two-sided sign test needs 27 wins, and has about 79% power if the true rate is 72%. So it could
-  show a large effect, not a small one. It would be exploratory, and wouldn't reopen the gate above.
+- **Entropy against counts inside a pair** can go opposite ways in at most 72 of the 132: counts have
+  to differ, and the side with fewer categories below needs at least two of them. That is a limit and
+  not a forecast, since those two also have to be in different topics. The number isn't known before
+  titles are embedded. With 40 decided pairs an exact two-sided sign test needs 27 wins, and has about
+  79% power if the true rate is 72%. So it could show a large effect, not a small one. It would be
+  exploratory, and wouldn't reopen the gate above.
 - **Few categories are touched directly.** At most 2,264 have two or more eligible parents inside one
   group, where tying the group could leave the pick to file order. That is no limit on everything a
   cut can change: it also changes counts and paths outside the group.
@@ -127,6 +127,35 @@ graph. A claim about Wikipedia itself needs a graph from one date.
 | the graph, `enwiki_named/category_parent.tsv`, not in the repo | `ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829dd2ee20c778fe0d229fbd6a` |
 | [`results/full_graph_loops.json`](results/full_graph_loops.json), checked again on another machine | `c6baa999868e5592f0e8e6d7ed72efdc589efc2a45bbb3ebfa5800d7a7ac3a6e` |
 | `loops.jsonl`, one line for each usable group, not in the repo | `2eab6e9bbdf7cf1e068a2edae3564e6e43f36407aed496a2589fb5c99c9fc86b` |
+
+## Where counts and file order cut different links
+
+One run of `full_graph_cuts.py` at `901978bb0`, on 31 December 2026: 4 minutes 53 seconds on the CPU,
+1,392 MB at most, exit code 0. It takes the graph and the 248 usable groups of the count above.
+
+| | groups | the two cuts differ | counts tie |
+|---|---:|---:|---:|
+| **all usable groups** | **248** | **96** | 24 |
+| just two categories | 132 | 36 | 20 |
+| larger | 116 | 60 | 4 |
+| all, without titles that look like housekeeping (only describes) | 220 | 83 | 21 |
+
+- **The test is feasible.** The rule set before the run: a group where counts tie can't be decided, and
+  with fewer than 40 left that differ there is no test. None of the 96 is a tie, and 70 were planned for.
+  How many the judges can decide isn't known. If all 96 were decided, 59 wins would pass, with a power
+  of 88% if counts are right in two groups of three and the groups are independent. The design's floor of 40 decided groups stays.
+- **It says nothing yet about which cut is right.** Nobody has judged one.
+- **On the 13,968 links used for the percentiles, the parent has more below it in 90.2% and as many in 4.6%.**
+  This describes those links, all outside the groups. It is no test of cuts inside a cycle.
+- **How the percentiles were made:** 20,000 links drawn evenly from all those outside every group, with
+  seed 0. Of these, 13,968 were used; in 6,032 the child has another way down from the parent. No tie
+  came from the percentiles alone.
+
+| file | SHA-256 |
+|---|---|
+| [`results/full_graph_cuts.json`](results/full_graph_cuts.json), checked again on another machine | `b98ecd2c46787606474d63ca21cfb6e930e6595bbfa61f02c89e5fa4c864f81e` |
+| `cuts.jsonl`, both cuts of each of the 248 groups, not in the repo | `3fd9887eca6ffe06df6667cb1dc3cc643be722152e6165d494d256b554b35d76` |
+| the places of the links drawn | `0e0316518d49ff7f114294d85b341ee1eec710a1cb13e1d76c59b59b521978df` |
 
 ## Running it
 
