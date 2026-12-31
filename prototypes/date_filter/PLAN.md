@@ -61,7 +61,7 @@ As a filter, for description: at one cutoff per arm, fixed in practice to keep 9
 
 - FIRST was +0.184 there (standard error 0.047, 98 statements). With 600 the standard error should be near 0.02, so a third of that gain would still show.
 - Two readers agreed on 168 of 170. Both are Claude.
-- Prolog answered 308 of the 336. Of those that readers called yes or no, 274 of 281 were right. Of the 27 that readers called unknown, Prolog gave an answer for 16, nearly all by the last rule.
+- Prolog answered 297 of the 336. Of those that readers called yes or no, 274 of 281 were right. Of the 27 that readers called unknown, Prolog gave an answer for 16, nearly all by the last rule.
 
 ## What it can't show
 
