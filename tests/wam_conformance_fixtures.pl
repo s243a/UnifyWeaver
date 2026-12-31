@@ -1488,6 +1488,51 @@ conformance_query(findall_result, 'fre_ok/1', [empty], true).
 conformance_query(findall_result, 'fre_ok/1', [bound], true).
 conformance_query(findall_result, 'fre_ok/1', [mismatch], false).
 
+% findall_partly: the result is a term with variables in it, known only in
+% part. Those variables get their values from the list of answers: the tail
+% (open, rest), elements (last), parts of an element (term, inner), a variable
+% that an answer brought with it (fresh), and with aggregate_all's bag and set
+% (bag, set). A result that does not match fails, also when a part of it did
+% (mismatch, short, long), and the part that was bound is undone (undo).
+:- dynamic user:fpa_list/1, user:fpa_terms/1, user:fpa_fresh/1, user:fpa_bag/1, user:fpa_set/1,
+           user:fpa_undo/1, user:fpa_ok/1.
+user:fpa_list(L) :- findall(X, user:arl_k(X, _), L).
+user:fpa_terms(L) :- findall(f(X, Y), user:arl_k(X, Y), L).
+user:fpa_fresh(L) :- findall(f(X, _), user:arl_k(X, _), L).
+user:fpa_bag(L) :- aggregate_all(bag(X), user:arl_k(X, _), L).
+user:fpa_set(L) :- aggregate_all(set(X), user:arl_k(X, _), L).
+user:fpa_undo(X) :- user:fpa_list([X, 7]).
+user:fpa_undo(X) :- X = kept.
+user:fpa_ok(open) :- user:fpa_list([X|T]), X == 1, T = [Y], Y == 2.
+user:fpa_ok(rest) :- user:fpa_list([1|T]), T = [Y], Y == 2.
+user:fpa_ok(last) :- user:fpa_list([1, Y]), Y == 2.
+user:fpa_ok(term) :- user:fpa_terms([f(X, Y)|_]), X == 1, Y == one.
+user:fpa_ok(inner) :- user:fpa_terms([f(1, Y), f(X, two)]), X == 2, Y == one.
+user:fpa_ok(fresh) :- user:fpa_fresh([f(X, Z)|_]), X == 1, Z = new, Z == new.
+user:fpa_ok(bag) :- user:fpa_bag([X|T]), X == 1, T = [Y], Y == 2.
+user:fpa_ok(set) :- user:fpa_set([X|T]), X == 1, T = [Y], Y == 2.
+user:fpa_ok(undo) :- user:fpa_undo(X), X == kept.
+user:fpa_ok(mismatch) :- user:fpa_list([_, 7]).
+user:fpa_ok(short) :- user:fpa_list([_]).
+user:fpa_ok(long) :- user:fpa_list([_, _, _|_]).
+
+conformance_program(findall_partly, [
+    user:arl_k/2, user:fpa_list/1, user:fpa_terms/1, user:fpa_fresh/1, user:fpa_bag/1,
+    user:fpa_set/1, user:fpa_undo/1, user:fpa_ok/1
+]).
+conformance_query(findall_partly, 'fpa_ok/1', [open], true).
+conformance_query(findall_partly, 'fpa_ok/1', [rest], true).
+conformance_query(findall_partly, 'fpa_ok/1', [last], true).
+conformance_query(findall_partly, 'fpa_ok/1', [term], true).
+conformance_query(findall_partly, 'fpa_ok/1', [inner], true).
+conformance_query(findall_partly, 'fpa_ok/1', [fresh], true).
+conformance_query(findall_partly, 'fpa_ok/1', [bag], true).
+conformance_query(findall_partly, 'fpa_ok/1', [set], true).
+conformance_query(findall_partly, 'fpa_ok/1', [undo], true).
+conformance_query(findall_partly, 'fpa_ok/1', [mismatch], false).
+conformance_query(findall_partly, 'fpa_ok/1', [short], false).
+conformance_query(findall_partly, 'fpa_ok/1', [long], false).
+
 user:fsu_alias(S, S) :- aggregate_all(sum(X), ( user:arl_k(X, _), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), S).
 user:fsu_share(S, T) :- S = T, aggregate_all(sum(X), ( user:arl_k(X, _), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), S).
 user:fsu_empty(S) :- aggregate_all(sum(X), ( user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), user:arl_k(X, three) ), S).
@@ -2393,6 +2438,7 @@ conformance_unsampled(findall_live).
 conformance_unsampled(findall_live_new).
 conformance_unsampled(findall_live_sum).
 conformance_unsampled(findall_result).
+conformance_unsampled(findall_partly).
 conformance_unsampled(sum_result).
 conformance_unsampled(findall_after).
 conformance_unsampled(findall_nested).

@@ -1221,7 +1221,9 @@ wam_instruction_arm('Instruction::ParAggregate(agg_type, enum_label, body_label,
                         self.bind_var(__vn, __result);
                         true
                     }
-                    Some(__existing) => __existing == __result,
+                    // A result that is bound already, or a list with
+                    // variables in it, is unified.
+                    Some(__existing) => self.unify(&__existing, &__result),
                     None => { self.put_reg(result_reg, __result); true }
                 };
                 if __ok { self.pc += 1; }
@@ -5528,8 +5530,12 @@ compile_resume_builtin_to_rust(Code) :-
                         self.put_reg(&result_reg, result.clone());
                         self.bind_var(var_name, result);
                     }
-                    Some(existing) if existing == result => {}
-                    Some(_) => return false,
+                    // A result that is bound already, or a list with
+                    // variables in it, is unified. The caller backtracks
+                    // on failure, which undoes a part that did bind.
+                    Some(existing) => {
+                        if !self.unify(&existing, &result) { return false; }
+                    }
                     None => {
                         self.put_reg(&result_reg, result);
                     }
