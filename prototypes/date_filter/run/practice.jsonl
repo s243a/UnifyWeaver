@@ -1,0 +1,340 @@
+{"sha": "7ac61b2c40b5c9e0", "verb": 1, "when": "after 2013", "model": [-1.916, -3.276, 4.297], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes", "B": "yes"}
+{"sha": "fb8157ebeed6da6a", "verb": 3, "when": "in 2016", "model": [4.737, -6.748, 3.107], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "9dcea98a987cfad5", "verb": 14, "when": "after 1990", "model": [-4.799, -5.339, 4.818], "all": 1, "near": 1, "prolog": "yes", "rule": "own(until)", "A": "yes", "B": "yes"}
+{"sha": "b449b0b136519826", "verb": 43, "when": "in the 2000s", "model": [-3.051, 0.22, 3.657], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "384fbe6f6227ffed", "verb": 5, "when": "before 1908", "model": [2.582, -1.03, 4.004], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "ce55d0d520652522", "verb": 5, "when": "before 1995", "model": [-1.518, -2.368, 4.412], "all": -1, "near": -1, "prolog": "no", "rule": "noun(in)", "A": "no", "B": "no"}
+{"sha": "9076ff1fcf89d45f", "verb": 4, "when": "in 2018", "model": [4.632, -7.552, 4.759], "all": 0, "near": -1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "d239d49f83fb9292", "verb": 4, "when": "before 2006", "model": [-4.512, -3.24, 4.72], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "bd565dc25eaecf4a", "verb": 14, "when": "between 2013 and 2019", "model": [-7.398, -7.812, 2.07], "all": -1, "near": -1, "prolog": "no", "rule": "noun(in)", "A": "no", "B": "no"}
+{"sha": "a39b61429696aa69", "verb": 5, "when": "in the 1900s", "model": [2.828, -1.19, 5.157], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "1e5b4f08e013d149", "verb": 1, "when": "between 1957 and 1963", "model": [0.167, -4.62, 4.64], "all": -1, "near": -1, "prolog": "yes", "rule": "own(from)", "A": "yes", "B": "yes"}
+{"sha": "d99f261f28de3282", "verb": 1, "when": "in 1964", "model": [3.842, -6.281, 3.389], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "56f3a762ea96115d", "verb": 26, "when": "in the 1860s", "model": [4.044, -4.609, 4.585], "all": 0, "near": -1, "prolog": "unknown", "rule": "noun(between)", "A": "yes", "B": "yes"}
+{"sha": "d4981595a69936b0", "verb": 9, "when": "after 2014", "model": [-1.347, -4.558, 4.895], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "7d77e7d854292f4f", "verb": 20, "when": "between 1944 and 1950", "model": [-2.191, 0.089, 5.08], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no", "B": "no"}
+{"sha": "996179de439ecd4d", "verb": 22, "when": "in 2002", "model": [3.178, -3.075, 4.873], "all": 0, "near": 1, "prolog": "yes", "rule": "noun(from_to)", "A": "yes", "B": "yes"}
+{"sha": "aeae23be7d7067a9", "verb": 1, "when": "in the 2030s", "model": [-2.958, -0.991, 5.059], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "unknown", "B": "unknown"}
+{"sha": "36ef31a31c7ae035", "verb": 11, "when": "in the 2020s", "model": [3.646, 0.406, 5.078], "all": 1, "near": 1, "prolog": "yes", "rule": "named", "A": "unknown", "B": "yes"}
+{"sha": "f686170658431d65", "verb": 8, "when": "in 1992", "model": [5.199, -4.178, 5.17], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "d568c9bbc4ff0510", "verb": 13, "when": "before 1995", "model": [-1.125, -4.333, 4.351], "all": 0, "near": -1, "prolog": "unknown", "rule": "life", "A": "yes", "B": "yes"}
+{"sha": "4318c1b289bd8e2d", "verb": 4, "when": "before 2033", "model": [2.46, -7.152, 4.746], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "fd95a2396db5029f", "verb": 24, "when": "between 1918 and 1924", "model": [-3.338, -5.028, 4.371], "all": 1, "near": 1, "prolog": "yes", "rule": "noun(in)", "A": "yes", "B": "yes"}
+{"sha": "2572456500dd4d8a", "verb": 2, "when": "after 2007", "model": [-1.904, -3.022, 2.789], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "0f85c69b971583c0", "verb": 18, "when": "in the 1990s", "model": [-4.632, -4.62, 4.98], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "unknown", "B": "unknown"}
+{"sha": "d65a713f8a76b83d", "verb": 10, "when": "after 2015", "model": [0.138, 0.27, 3.111], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "e0f4b1d49f654f91", "verb": 1, "when": "between 1995 and 2001", "model": [-5.08, -3.332, 4.395], "all": 0, "near": -1, "prolog": "yes", "rule": "noun(from_to)", "A": "no", "B": "no"}
+{"sha": "c3722a3ce1b7bd02", "verb": 1, "when": "in 1964", "model": [-2.885, -1.504, 3.116], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no", "B": "no"}
+{"sha": "98da7bf595f8b036", "verb": 11, "when": "in the 1980s", "model": [4.827, -2.704, 5.029], "all": 1, "near": 1, "prolog": "yes", "rule": "own(since)", "A": "yes", "B": "yes"}
+{"sha": "9779c736d4ab344b", "verb": 4, "when": "before 1978", "model": [-0.714, -1.105, 4.604], "all": 0, "near": 1, "prolog": "unknown", "rule": "own(between)", "A": "yes", "B": "yes"}
+{"sha": "aa09edcb4554b2c7", "verb": 7, "when": "before 2012", "model": [-0.647, -1.098, 4.96], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no", "B": "no"}
+{"sha": "b65f89e4e30acc91", "verb": 7, "when": "between 1971 and 1977", "model": [-0.298, -0.184, 3.996], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "ebbd5038258c045e", "verb": 7, "when": "after 2006", "model": [-5.411, -7.99, 4.691], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "5999fbfd9077c693", "verb": 45, "when": "between 1739 and 1745", "model": [-4.674, -4.403, 4.866], "all": -1, "near": -1, "prolog": "no", "rule": "noun(in)", "A": "no", "B": "no"}
+{"sha": "57670813d1d76e0d", "verb": 9, "when": "in the 2000s", "model": [0.161, -0.121, 4.65], "all": 0, "near": -1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "d6ae6fee1f5cf836", "verb": 5, "when": "in the 2010s", "model": [-7.809, -6.195, 4.978], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "878f10c4dc7b93f7", "verb": 2, "when": "before 1949", "model": [0.085, -0.789, 4.866], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "faf9c16a4a563a18", "verb": 30, "when": "before 1987", "model": [-2.259, -1.995, 4.716], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes", "B": "yes"}
+{"sha": "dec079b9207b8e28", "verb": 2, "when": "before 1984", "model": [0.356, -1.405, 4.761], "all": -1, "near": -1, "prolog": "no", "rule": "noun(in)", "A": "no", "B": "no"}
+{"sha": "999cf030ca8b5501", "verb": 13, "when": "before 1977", "model": [0.526, 1.603, 3.986], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no", "B": "no"}
+{"sha": "643c19801873ba76", "verb": 12, "when": "between 2012 and 2018", "model": [-1.973, -2.391, 5.045], "all": 1, "near": 1, "prolog": "yes", "rule": "front(in)", "A": "yes", "B": "yes"}
+{"sha": "08064da4a80d4089", "verb": 4, "when": "in 1931", "model": [-2.286, -3.609, 4.898], "all": -1, "near": -1, "prolog": "unknown", "rule": "own(in)", "A": "unknown", "B": "unknown"}
+{"sha": "522f02f599d1a3f2", "verb": 2, "when": "in the 1960s", "model": [3.819, -3.011, 4.88], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "c14ce25d6cb6c3f0", "verb": 4, "when": "between 1972 and 1978", "model": [-0.476, -2.034, 4.813], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "unknown", "B": "unknown"}
+{"sha": "36a3842d142b69c2", "verb": 10, "when": "in the 2000s", "model": [1.445, -4.309, 4.887], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes", "B": "yes"}
+{"sha": "bcb633c1951f0d1d", "verb": 3, "when": "after 2025", "model": [-0.065, -2.958, 3.556], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "2beebda8d540f9e6", "verb": 5, "when": "before 2027", "model": [3.331, -3.867, 4.934], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "cfe0e53e87e68758", "verb": 9, "when": "after 1956", "model": [-0.913, 2.269, 4.581], "all": 0, "near": -1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "a50ecbe047519840", "verb": 5, "when": "between 2020 and 2026", "model": [-1.859, -3.502, 4.836], "all": 1, "near": 1, "prolog": "yes", "rule": "as_of", "A": "yes", "B": "yes"}
+{"sha": "40fbbd8591fe9850", "verb": 24, "when": "in the 1980s", "model": [4.041, -2.645, 3.469], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "yes", "B": "yes"}
+{"sha": "e5e3b888acb3c088", "verb": 13, "when": "in 2001", "model": [-5.172, 0.722, 3.734], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "05a47b304e3cdb01", "verb": 25, "when": "in the 2000s", "model": [-2.265, -0.489, 5.033], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "yes", "B": "yes"}
+{"sha": "8738f53b762ecf46", "verb": 2, "when": "in 2008", "model": [-4.932, -1.122, 5.169], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "17faa7a2836f2ece", "verb": 1, "when": "before 2013", "model": [0.975, -7.847, 4.678], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "d494433e2653ebd2", "verb": 15, "when": "between 2023 and 2029", "model": [-4.945, -7.156, 3.955], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "6cd8f25a34fe15f0", "verb": 24, "when": "between 2016 and 2022", "model": [-5.485, -3.595, 4.276], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "unknown", "B": "unknown"}
+{"sha": "9fdeb6b71d365fbf", "verb": 11, "when": "between 1990 and 1996", "model": [-3.038, -4.854, 4.713], "all": 0, "near": 1, "prolog": "unknown", "rule": "no_date", "A": "unknown", "B": "yes"}
+{"sha": "1d2c5e5fded69991", "verb": 8, "when": "in the 2000s", "model": [1.39, -4.219, 5.054], "all": 1, "near": 1, "prolog": "yes", "rule": "named", "A": "yes", "B": "yes"}
+{"sha": "2ccca2ae5a753a36", "verb": 27, "when": "in 1672", "model": [-2.942, -5.312, 4.713], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "50d664615dc71da2", "verb": 3, "when": "between 1976 and 1982", "model": [-4.637, -2.623, 4.845], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "e59aaeb8ee8b5ab5", "verb": 40, "when": "before 2011", "model": [1.477, -0.784, 1.065], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "4fc6dddcefbac192", "verb": 6, "when": "after 1988", "model": [-5.531, -8.413, 4.694], "all": -1, "near": -1, "prolog": "no", "rule": "front(in)", "A": "no", "B": "no"}
+{"sha": "f7e3b8c3d7a301a8", "verb": 7, "when": "after 2004", "model": [-4.799, -6.428, 5.006], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "unknown", "B": "unknown"}
+{"sha": "a610b6547ca4ea8e", "verb": 20, "when": "between 2006 and 2012", "model": [-2.161, -2.056, 5.007], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "unknown", "B": "unknown"}
+{"sha": "ea01de404ff5ae43", "verb": 6, "when": "in the 1790s", "model": [2.978, 1.595, 4.343], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "6163217bff48cc41", "verb": 2, "when": "in 1932", "model": [0.485, -2.498, 4.986], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "no", "B": "no"}
+{"sha": "d8b09899e9360563", "verb": 4, "when": "in the 1910s", "model": [-2.998, 1.938, 4.811], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "5d757b7cfc6b69fb", "verb": 6, "when": "between 2008 and 2014", "model": [-4.327, -1.319, 4.523], "all": -1, "near": -1, "prolog": "no", "rule": "as_of", "A": "no", "B": "no"}
+{"sha": "8db4335a7c37ef23", "verb": 13, "when": "before 1991", "model": [0.617, -6.288, 4.571], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "f5b6762dd714d01a", "verb": 5, "when": "after 2012", "model": [-3.948, -7.987, 3.938], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "3452a0d72b9d42b4", "verb": 15, "when": "between 1978 and 1984", "model": [-1.669, -5.138, 3.597], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "e4fbbce748576a53", "verb": 36, "when": "before 1930", "model": [2.484, -3.043, 5.0], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "210094cb568a0386", "verb": 1, "when": "in 1979", "model": [-4.333, -2.061, 4.499], "all": -1, "near": -1, "prolog": "no", "rule": "own(from_to)", "A": "no", "B": "no"}
+{"sha": "b56d72e5460856f4", "verb": 1, "when": "in 2017", "model": [-2.236, -5.09, 4.717], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "unknown", "B": "unknown"}
+{"sha": "5c7fa128a5198af5", "verb": 2, "when": "between 1999 and 2005", "model": [-1.297, 0.068, 4.404], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "30d459816c6d04de", "verb": 1, "when": "between 1938 and 1944", "model": [-1.987, -1.785, 5.088], "all": 0, "near": 1, "prolog": "unknown", "rule": "own(between)", "A": "yes", "B": "yes"}
+{"sha": "9de9f6fed045ee73", "verb": 5, "when": "between 1978 and 1984", "model": [-4.531, -0.486, 5.019], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "5df90b034c20a958", "verb": 6, "when": "between 2004 and 2010", "model": [-4.098, -3.711, 4.576], "all": 0, "near": 1, "prolog": "yes", "rule": "own(from_to)", "A": "yes", "B": "yes"}
+{"sha": "b1027e2852e6f21e", "verb": 8, "when": "in 1995", "model": [2.839, -4.141, 4.195], "all": 0, "near": -1, "prolog": "yes", "rule": "own(from_to)", "A": "yes", "B": "yes"}
+{"sha": "c8ba057a675cd3f7", "verb": 11, "when": "in 2001", "model": [2.213, -0.486, 4.327], "all": 0, "near": 1, "prolog": "unknown", "rule": "life", "A": "unknown", "B": "unknown"}
+{"sha": "3d8df264b6d618a0", "verb": 9, "when": "between 2023 and 2029", "model": [-6.674, -7.442, 5.059], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no", "B": "no"}
+{"sha": "fb7e637f5148ef08", "verb": 3, "when": "after 1973", "model": [0.206, 1.248, 4.928], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "3b5aa136db86b785", "verb": 4, "when": "in the 1320s", "model": [2.197, -3.457, 4.929], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no", "B": "no"}
+{"sha": "070e9bc9a81af4a2", "verb": 7, "when": "before 1983", "model": [0.678, -4.399, 1.796], "all": 1, "near": 1, "prolog": "yes", "rule": "named", "A": "yes", "B": "yes"}
+{"sha": "1a8b72de56a42967", "verb": 29, "when": "in 1974", "model": [3.379, -5.016, 2.943], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "a289c449b3c88327", "verb": 1, "when": "after 2000", "model": [-7.211, -7.18, 4.57], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "9f4bbfc63314fd11", "verb": 14, "when": "in 2019", "model": [-6.878, -5.008, 3.255], "all": -1, "near": -1, "prolog": "no", "rule": "named", "A": "no", "B": "no"}
+{"sha": "31479f98a88c2fbb", "verb": 14, "when": "in the 1950s", "model": [2.701, 0.57, 4.446], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "40dcf2cb402f821c", "verb": 7, "when": "before 2009", "model": [-2.427, -1.097, 4.789], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "unknown", "B": "unknown"}
+{"sha": "7a5d0cb83468870f", "verb": 1, "when": "in 2031", "model": [-7.498, -5.612, 4.97], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "3001b7c7c9416656", "verb": 12, "when": "before 1923", "model": [-2.189, -0.166, 4.752], "all": 0, "near": -1, "prolog": "unknown", "rule": "life", "A": "no", "B": "no"}
+{"sha": "0e4db7ee5429d9ef", "verb": 4, "when": "in 2001", "model": [4.12, -2.284, 4.132], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes", "B": "yes"}
+{"sha": "e3f42a2feee08a9b", "verb": 13, "when": "in the 2000s", "model": [-0.545, 2.524, 5.09], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "58bb900510ea091d", "verb": 10, "when": "before 1992", "model": [-0.518, -4.237, 4.909], "all": 0, "near": 1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "ba43b3af0a96914f", "verb": 6, "when": "between 1851 and 1857", "model": [-5.775, -6.042, 4.471], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "f245bdf60f2f5903", "verb": 20, "when": "in 1865", "model": [5.042, -0.938, 4.085], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "905eeec0e47870e2", "verb": 3, "when": "between 1978 and 1984", "model": [-1.878, 0.624, 5.029], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "d801ebec3bd64234", "verb": 10, "when": "after 2010", "model": [-0.714, -3.634, 3.583], "all": 0, "near": 1, "prolog": "unknown", "rule": "no_date", "A": "yes", "B": "yes"}
+{"sha": "b7f17141162e85c8", "verb": 11, "when": "before 2000", "model": [-1.188, -2.083, 4.94], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "c552f54940d1326a", "verb": 2, "when": "before 2008", "model": [-1.954, 0.293, 4.806], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "606c06657ad9da60", "verb": 8, "when": "before 2010", "model": [-1.62, -1.302, 5.064], "all": -1, "near": -1, "prolog": "no", "rule": "named", "A": "no", "B": "no"}
+{"sha": "b8faa7de3b9b38f4", "verb": 24, "when": "before 1803", "model": [-2.229, -4.285, 2.158], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "broken", "B": "broken"}
+{"sha": "4deade282747b774", "verb": 4, "when": "before 1986", "model": [3.162, -1.215, 5.072], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "79fb28908ca0b32e", "verb": 9, "when": "in the 1640s", "model": [3.154, -1.997, 4.476], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes", "B": "yes"}
+{"sha": "f3b0b853ee61b364", "verb": 19, "when": "after 1967", "model": [4.264, -2.429, 4.846], "all": 0, "near": 1, "prolog": "unknown", "rule": "no_date", "A": "yes", "B": "yes"}
+{"sha": "bb0944473bcfbf9c", "verb": 4, "when": "before 2014", "model": [2.003, -7.626, 4.445], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "bf383de171fd8dd0", "verb": 15, "when": "before 2023", "model": [-1.05, -6.165, 4.549], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes", "B": "yes"}
+{"sha": "236ad03e38e07227", "verb": 21, "when": "between 2018 and 2024", "model": [-3.651, -5.674, 5.058], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "006c776a11414369", "verb": 4, "when": "before 1995", "model": [2.021, -3.852, 5.077], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "d6f5ecda12e66ae1", "verb": 3, "when": "between 1999 and 2005", "model": [-5.872, -5.182, 3.379], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no", "B": "no"}
+{"sha": "e55be1cb5a21bf7c", "verb": 26, "when": "before 1959", "model": [-3.944, -3.105, 5.161], "all": -1, "near": -1, "prolog": "no", "rule": "front(in)", "A": "no", "B": "no"}
+{"sha": "97c2445e8e4ad70b", "verb": 2, "when": "between 1946 and 1952", "model": [-3.902, 1.427, 4.722], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "63bb87ccaf084fb4", "verb": 5, "when": "in 1921", "model": [1.74, -2.703, 3.596], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "yes", "B": "yes"}
+{"sha": "f4ab44b3e93fa4c7", "verb": 4, "when": "in the 1990s", "model": [-6.529, 0.1, 4.456], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "97c549a64aef0b38", "verb": 4, "when": "between 1992 and 1998", "model": [-1.14, 0.777, 4.896], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "2f58ad832380e1f9", "verb": 10, "when": "in the 2010s", "model": [-3.675, 1.672, 5.03], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "49c280db2bb0fcd2", "verb": 13, "when": "between 1997 and 2003", "model": [-2.873, -2.121, 5.02], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no", "B": "no"}
+{"sha": "6b14c441cbee4c59", "verb": 21, "when": "before 2037", "model": [0.304, -0.385, 4.467], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes", "B": "yes"}
+{"sha": "7cf483c5cce09ccb", "verb": 8, "when": "in the 1980s", "model": [3.716, -1.414, 5.201], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "41d4ca367d48119c", "verb": 8, "when": "in 1923", "model": [0.907, -1.775, 5.166], "all": 0, "near": 1, "prolog": "unknown", "rule": "no_date", "A": "unknown", "B": "unknown"}
+{"sha": "6c58c55f3d802324", "verb": 10, "when": "in 1999", "model": [-3.389, -2.729, 4.961], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "e72637f3584be122", "verb": 6, "when": "in 2008", "model": [-5.508, 1.124, 4.404], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "4305694a5f1e2a94", "verb": 2, "when": "before 1975", "model": [2.319, -3.993, 4.181], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes", "B": "yes"}
+{"sha": "01b46ed6390314c3", "verb": 53, "when": "before 1943", "model": [1.901, -1.003, 4.686], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "yes", "B": "yes"}
+{"sha": "2a23e7f9dda8f318", "verb": 2, "when": "after 1995", "model": [-4.692, -6.226, 4.249], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "220e3c7284afd9b8", "verb": 6, "when": "after 2023", "model": [-1.194, -5.238, 4.792], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "3e2504dbc182257d", "verb": 4, "when": "in 2020", "model": [0.012, -6.386, 4.664], "all": 0, "near": -1, "prolog": "no", "rule": "noun(in)", "A": "yes", "B": "yes"}
+{"sha": "f625efa044d6cdd3", "verb": 1, "when": "before 2003", "model": [-1.829, 0.449, 4.752], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "c8b6d9aebe4a1667", "verb": 3, "when": "in the 2010s", "model": [-1.775, 0.563, 4.552], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "34fdac3554dd1d62", "verb": 1, "when": "in 1874", "model": [4.969, -2.968, 4.616], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "a21801308ba1a650", "verb": 17, "when": "before 2019", "model": [2.664, 0.228, 5.219], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no", "B": "no"}
+{"sha": "42cbafa8bfdf44ac", "verb": 4, "when": "after 2023", "model": [-4.657, -6.965, 2.624], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "b8717fa7b7dfb4f1", "verb": 3, "when": "before 2010", "model": [3.076, -3.31, 4.199], "all": 0, "near": 1, "prolog": "yes", "rule": "noun(in)", "A": "yes", "B": "yes"}
+{"sha": "79a1c53b86b57a5e", "verb": 6, "when": "between 2013 and 2019", "model": [-5.384, -5.659, 4.881], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "8f582fc7d06210bd", "verb": 2, "when": "between 2008 and 2014", "model": [-2.293, -0.746, 3.954], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "030e4563ae65eacc", "verb": 5, "when": "before 2025", "model": [2.273, -0.834, 4.216], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "646279ced3cb16f9", "verb": 4, "when": "after 2017", "model": [-5.304, -7.467, 4.794], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no", "B": "no"}
+{"sha": "c4a870cc67a47d00", "verb": 6, "when": "after 1918", "model": [-4.076, -8.289, 5.053], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "unknown", "B": "unknown"}
+{"sha": "3954caccb781dd19", "verb": 7, "when": "between 1996 and 2002", "model": [-4.105, -4.323, 4.803], "all": 0, "near": 1, "prolog": "yes", "rule": "own(from_to)", "A": "yes", "B": "yes"}
+{"sha": "e6a16553d6d5bd7d", "verb": 15, "when": "between 2017 and 2023", "model": [-2.256, -3.627, 4.699], "all": 0, "near": 1, "prolog": "unknown", "rule": "no_date", "A": "yes", "B": "yes"}
+{"sha": "3f2bb5599e39d363", "verb": 5, "when": "after 1869", "model": [2.54, 1.736, 4.898], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "39d507a199552ce4", "verb": 9, "when": "after 1962", "model": [-2.013, -2.079, 4.876], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "unknown", "B": "unknown"}
+{"sha": "1589859ed20fb405", "verb": 7, "when": "in the 1930s", "model": [3.118, -2.972, 5.037], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "191008ed2a79ab83", "verb": 15, "when": "in the 1980s", "model": [-2.176, -2.65, 4.964], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no", "B": "no"}
+{"sha": "0b0717e4ece18b81", "verb": 36, "when": "in 1987", "model": [-0.76, -3.627, 4.746], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "20e3f507d82ce555", "verb": 5, "when": "in the 1980s", "model": [4.952, -3.163, 4.82], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "568e97d37024140e", "verb": 20, "when": "in the 2010s", "model": [-3.371, -3.776, 4.913], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes", "B": "yes"}
+{"sha": "2d158d200218fab3", "verb": 3, "when": "in 2004", "model": [5.022, -4.683, 4.539], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "873571acb72f79e0", "verb": 1, "when": "after 2015", "model": [-8.084, -8.573, 4.855], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "a1b088382519ab4e", "verb": 1, "when": "after 1867", "model": [-1.203, -2.668, 5.165], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "unknown", "B": "unknown"}
+{"sha": "31044428719301d7", "verb": 5, "when": "in 1989", "model": [4.62, -1.841, 4.637], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "523dff7fb8afcb70", "verb": 3, "when": "in the 1960s", "model": [4.297, -3.937, 3.573], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "a4a1de46f5e0dea3", "verb": 4, "when": "in the 1980s", "model": [3.393, -1.331, 4.822], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "88f7ad3693d42f0d", "verb": 12, "when": "after 1990", "model": [1.131, 0.313, 3.889], "all": 0, "near": 1, "prolog": "yes", "rule": "named", "A": "yes", "B": "yes"}
+{"sha": "d39201f48b624952", "verb": 3, "when": "in the 1880s", "model": [4.196, -2.82, 4.966], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "a0c6d803cd7b75e2", "verb": 23, "when": "after 1982", "model": [-3.333, -4.315, 2.501], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "ff7283183308526f", "verb": 19, "when": "before 1964", "model": [1.986, -0.026, 4.794], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "yes", "B": "yes"}
+{"sha": "5d4d86d86655ded1", "verb": 6, "when": "before 1899", "model": [-1.1, -2.179, 4.966], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "47ff5aeae8133d06", "verb": 6, "when": "in 2009", "model": [4.301, -1.63, 4.691], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "4b06667aea8228e5", "verb": 5, "when": "before 2011", "model": [0.377, -4.946, 4.908], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "13d4692b29992e4c", "verb": 12, "when": "in the 1860s", "model": [0.108, 0.208, 4.542], "all": -1, "near": -1, "prolog": "no", "rule": "life", "A": "no", "B": "no"}
+{"sha": "a59966584958b969", "verb": 6, "when": "after 1980", "model": [1.189, 1.614, 3.698], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "3981cab72a31c8c7", "verb": 3, "when": "after 1958", "model": [2.541, 2.896, 4.379], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "8240089628173bf7", "verb": 9, "when": "after 2023", "model": [1.679, -0.096, 3.857], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "b03f33d6d5f19f74", "verb": 16, "when": "in 2009", "model": [-0.153, -4.003, 3.778], "all": 0, "near": 1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "9abe60c70b60c114", "verb": 9, "when": "in 2011", "model": [-3.876, 0.611, 4.599], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "2716c4506cd14787", "verb": 19, "when": "after 1948", "model": [1.827, 0.905, 4.009], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no", "B": "no"}
+{"sha": "d1445885cb28a25c", "verb": 9, "when": "between 1976 and 1982", "model": [-1.797, -1.235, 5.045], "all": 0, "near": -1, "prolog": "unknown", "rule": "own(in)", "A": "unknown", "B": "unknown"}
+{"sha": "f8c8653f36782809", "verb": 8, "when": "in the 1970s", "model": [-0.359, 1.707, 5.171], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no", "B": "no"}
+{"sha": "b6ce461583898f7d", "verb": 9, "when": "in the 1980s", "model": [4.306, -1.687, 4.852], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes", "B": "yes"}
+{"sha": "12093e117b04343e", "verb": 10, "when": "in 1991", "model": [0.585, -2.755, 4.88], "all": 0, "near": -1, "prolog": "yes", "rule": "own(from_to)", "A": "yes", "B": "yes"}
+{"sha": "f58b7478b842dd44", "verb": 12, "when": "in 1992", "model": [-4.642, -0.791, 4.261], "all": -1, "near": -1, "prolog": "no", "rule": "front(in)", "A": "no"}
+{"sha": "464c797890f2cd15", "verb": 4, "when": "after 1941", "model": [2.27, 0.971, 3.437], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "e7efd28041de1015", "verb": 6, "when": "between 1923 and 1929", "model": [-3.205, 0.579, 4.11], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "0224d378fb86c6fd", "verb": 13, "when": "after 2000", "model": [-3.796, -5.8, 4.918], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "unknown"}
+{"sha": "7b6775161b689723", "verb": 8, "when": "in 2017", "model": [3.495, -6.086, 4.787], "all": 0, "near": -1, "prolog": "yes", "rule": "own(from_to)", "A": "yes"}
+{"sha": "50d9cad72faec38f", "verb": 10, "when": "before 2020", "model": [-3.365, -7.285, 0.299], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "6821aae5e01a894d", "verb": 5, "when": "between 1962 and 1968", "model": [-0.339, -3.179, 4.932], "all": 0, "near": -1, "prolog": "unknown", "rule": "own(in)", "A": "yes"}
+{"sha": "83e978df0a25fac7", "verb": 1, "when": "between 1995 and 2001", "model": [-2.317, -0.59, 5.05], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "unknown"}
+{"sha": "5b1a2e03c0dcb3b1", "verb": 2, "when": "in the 1930s", "model": [3.768, -1.812, 4.66], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "0c9bcac2a9363455", "verb": 1, "when": "before 1955", "model": [-3.108, -1.167, 4.075], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "73c4c907e3dd1b64", "verb": 2, "when": "after 1994", "model": [-1.659, 0.487, 5.045], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "c330179ca8f9a58a", "verb": 2, "when": "after 1902", "model": [1.035, -2.901, 3.96], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "0b1748e8864af9f2", "verb": 2, "when": "in the 1910s", "model": [-0.23, 2.291, 4.688], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "a63b1d3980681413", "verb": 1, "when": "after 2003", "model": [-4.987, -5.594, 4.714], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "e91963ce5a4bac66", "verb": 7, "when": "in the 1980s", "model": [3.495, -1.171, 4.239], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "a6c758421508a67a", "verb": 3, "when": "between 2002 and 2008", "model": [-3.172, -3.157, 3.468], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "f1c01edaf209afd5", "verb": 16, "when": "in 1992", "model": [5.032, -4.78, 5.107], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "unknown"}
+{"sha": "f41396b3a512f070", "verb": 40, "when": "before 1959", "model": [-0.709, -1.519, 2.617], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "5ab46e17f79c9c10", "verb": 12, "when": "between 2019 and 2025", "model": [-0.003, -3.464, 4.098], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "e19ae0cbde1c2256", "verb": 4, "when": "in the 2010s", "model": [-3.454, 0.582, 4.938], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "29e3923ac75cb252", "verb": 1, "when": "in the 2010s", "model": [-3.002, -4.323, 5.179], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "unknown"}
+{"sha": "4bac23ff28061871", "verb": 18, "when": "before 1987", "model": [1.298, -2.268, 4.412], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "yes"}
+{"sha": "ae779eb219bfe004", "verb": 5, "when": "before 1985", "model": [0.094, -3.066, 5.103], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "c0a66b1b3536538e", "verb": 10, "when": "in 2007", "model": [-5.833, -1.67, 4.355], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "0c931a82fef79df4", "verb": 2, "when": "in 1977", "model": [-2.411, -1.807, 4.144], "all": -1, "near": -1, "prolog": "unknown", "rule": "own(until)", "A": "unknown"}
+{"sha": "d4a00a435a0e4452", "verb": 2, "when": "in 1935", "model": [-0.083, -3.503, 4.508], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "7729ba9d7349f8ba", "verb": 3, "when": "before 2016", "model": [-0.088, -5.877, 4.45], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "976813972a22e800", "verb": 18, "when": "after 2024", "model": [-4.532, -6.601, 0.795], "all": -1, "near": -1, "prolog": "no", "rule": "named", "A": "no"}
+{"sha": "c6bc517e7395fb2a", "verb": 10, "when": "between 1975 and 1981", "model": [-1.457, -4.317, 4.478], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes"}
+{"sha": "c816177397737d31", "verb": 21, "when": "before 1988", "model": [-0.418, -1.304, 4.984], "all": -1, "near": -1, "prolog": "no", "rule": "own(from_to)", "A": "no"}
+{"sha": "897838b52dbc8998", "verb": 1, "when": "in the 1970s", "model": [3.152, -1.189, 3.913], "all": 0, "near": -1, "prolog": "yes", "rule": "own(in)", "A": "no"}
+{"sha": "5b5deae7233a68f0", "verb": 1, "when": "in 2018", "model": [5.023, -5.058, 4.711], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "be4cdeba371e9c82", "verb": 11, "when": "between 2005 and 2011", "model": [-4.273, -1.929, 5.115], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "5fe6f4e41345e586", "verb": 4, "when": "before 1989", "model": [1.308, -0.098, 4.045], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes"}
+{"sha": "46c80a64921059cf", "verb": 16, "when": "before 1948", "model": [-3.322, -4.153, 5.158], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "6fb76b1e5603557d", "verb": 6, "when": "after 2014", "model": [-5.609, -6.723, 4.835], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "a6fba7be8ad15a9f", "verb": 6, "when": "in the 2010s", "model": [4.308, -3.413, 4.884], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "f0ed0ea45039097c", "verb": 11, "when": "between 1944 and 1950", "model": [-0.48, 0.978, 4.837], "all": -1, "near": -1, "prolog": "no", "rule": "own(from)", "A": "no"}
+{"sha": "5e667849eb49d8e2", "verb": 3, "when": "in 1871", "model": [-0.769, -0.238, 4.973], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "yes"}
+{"sha": "00aaf721cddb7946", "verb": 10, "when": "in 2016", "model": [4.589, -6.05, 5.199], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "61a08e9906d1aa19", "verb": 5, "when": "between 2010 and 2016", "model": [-6.991, -5.298, 4.889], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "c89351888de16f2e", "verb": 3, "when": "between 1980 and 1986", "model": [-3.846, -0.281, 4.414], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "0724d45018d4b519", "verb": 16, "when": "in the 2010s", "model": [1.073, -5.84, 4.647], "all": 0, "near": -1, "prolog": "no", "rule": "front(in)", "A": "yes"}
+{"sha": "7d49db8025cdedab", "verb": 14, "when": "in the 1950s", "model": [-3.525, 1.481, 3.47], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "e47f21c5371a85cc", "verb": 3, "when": "in the 2020s", "model": [1.991, -3.354, 4.354], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes"}
+{"sha": "94e0b115b9ecc37d", "verb": 10, "when": "in the 2030s", "model": [-1.011, -2.754, 5.028], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "040c7f6173cc3fbc", "verb": 29, "when": "in the 2010s", "model": [0.464, 0.405, 4.239], "all": 0, "near": 1, "prolog": "yes", "rule": "noun(in)", "A": "yes"}
+{"sha": "b7c19de26c133ccf", "verb": 39, "when": "after 1987", "model": [-6.074, -7.28, 1.974], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "1a67e8c0a571d0f8", "verb": 22, "when": "between 2005 and 2011", "model": [0.581, -0.619, 2.96], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes"}
+{"sha": "19ea727238ed3e94", "verb": 4, "when": "before 1991", "model": [-2.414, -0.624, 4.704], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "0b97624fd753ecd5", "verb": 25, "when": "in 1992", "model": [2.321, -3.435, 4.981], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "yes"}
+{"sha": "50f801653d57520f", "verb": 15, "when": "before 2006", "model": [3.284, -2.915, 5.072], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "unknown"}
+{"sha": "025b9ba341b9b439", "verb": 13, "when": "in the 1990s", "model": [4.989, -2.241, 5.005], "all": 0, "near": -1, "prolog": "yes", "rule": "own(from_to)", "A": "yes"}
+{"sha": "46a71f23446fe344", "verb": 26, "when": "between 2003 and 2009", "model": [-1.874, 0.483, 4.725], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "6613977b8f8f7b73", "verb": 2, "when": "after 1982", "model": [2.213, 2.199, 4.035], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "8602cb71e22821bb", "verb": 50, "when": "in 2012", "model": [4.498, -3.858, 4.038], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes"}
+{"sha": "6c819c22763bdb97", "verb": 4, "when": "in 1999", "model": [-3.086, -2.63, 4.919], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "b0716fef589f205f", "verb": 6, "when": "in the 2020s", "model": [-8.051, -5.749, 4.991], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "f7e7a1a667b65127", "verb": 43, "when": "in 1987", "model": [3.151, -3.622, 4.753], "all": 0, "near": 1, "prolog": "yes", "rule": "own(from_to)", "A": "yes"}
+{"sha": "1e853d8c9ab52bb9", "verb": 3, "when": "in the 2000s", "model": [-2.183, 1.864, 4.642], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "7f57f020048356b1", "verb": 19, "when": "in 2012", "model": [-4.486, -1.76, -0.081], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "broken"}
+{"sha": "eeb92855a5fa1e7d", "verb": 4, "when": "before 1979", "model": [-3.142, -2.448, 4.909], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "0d22f5b5dad4b2c5", "verb": 1, "when": "between 1942 and 1948", "model": [0.395, 0.124, 4.709], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes"}
+{"sha": "574eac4980a6f7e6", "verb": 6, "when": "before 1955", "model": [0.893, -1.724, 5.099], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "5682915790c7825f", "verb": 10, "when": "in the 1880s", "model": [4.278, -3.29, 4.854], "all": 0, "near": 1, "prolog": "unknown", "rule": "no_date", "A": "yes"}
+{"sha": "50e97e2f2e941d93", "verb": 11, "when": "in 2017", "model": [-8.423, -6.308, 2.683], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "f77cc3ada705c90c", "verb": 5, "when": "before 1928", "model": [0.948, -0.635, 4.955], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "yes"}
+{"sha": "cf1e3bd5b4e1bcaf", "verb": 3, "when": "before 2014", "model": [3.021, -4.31, 2.847], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "7650f9628bc21ff2", "verb": 7, "when": "before 2025", "model": [2.078, -2.3, 4.984], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "e63a126d02e80b6f", "verb": 3, "when": "in 1980", "model": [4.864, -2.704, 4.506], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "af0a802857981387", "verb": 2, "when": "after 1944", "model": [1.197, -1.129, 4.365], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "yes"}
+{"sha": "28b669993b646992", "verb": 43, "when": "after 2011", "model": [1.466, -0.146, 5.047], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "b9154d7e7b9abf32", "verb": 5, "when": "between 1941 and 1947", "model": [-3.65, 0.522, 4.875], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "c3a661f90fa72eac", "verb": 5, "when": "between 2001 and 2007", "model": [-2.681, -2.066, 3.92], "all": 0, "near": -1, "prolog": "yes", "rule": "own(from_to)", "A": "yes"}
+{"sha": "6216f1ca43c77c0d", "verb": 9, "when": "in the 2020s", "model": [3.947, -0.593, 3.355], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "830ef6a4ce985dc6", "verb": 2, "when": "between 1995 and 2001", "model": [-2.984, -1.282, 4.569], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "02c71fb70afcbdcb", "verb": 40, "when": "in the 2010s", "model": [-1.361, -1.424, 4.371], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "392689640c9be0f3", "verb": 10, "when": "between 1996 and 2002", "model": [-3.978, -5.199, 4.573], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "unknown"}
+{"sha": "dcb2b836ffb594cb", "verb": 9, "when": "in 2022", "model": [-4.897, -4.923, 4.513], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "cabd3d10e55870d9", "verb": 34, "when": "between 2000 and 2006", "model": [-4.972, -4.442, 4.908], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "f20f1a8a4b3a1e52", "verb": 4, "when": "after 2019", "model": [2.605, 1.868, 4.189], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "c8d2ed6921e48e40", "verb": 7, "when": "before 2016", "model": [-1.01, -1.919, 4.692], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "9e8a7e9e47433c43", "verb": 16, "when": "in the 2000s", "model": [-8.307, -6.821, 3.426], "all": 1, "near": 1, "prolog": "yes", "rule": "noun(in)", "A": "yes"}
+{"sha": "b533fd1faa6d6b07", "verb": 8, "when": "before 1997", "model": [-1.35, -3.58, 5.141], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "e68bd5a3fb77dfd2", "verb": 1, "when": "after 2014", "model": [-4.693, -4.998, 3.956], "all": -1, "near": -1, "prolog": "yes", "rule": "own(since)", "A": "no"}
+{"sha": "5cc19e3e906b8d1e", "verb": 4, "when": "before 2004", "model": [-3.136, -3.107, 4.881], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "678ba5aca1dada43", "verb": 7, "when": "between 1846 and 1852", "model": [-2.829, -6.08, 4.782], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "74564823bcac255f", "verb": 3, "when": "in the 1940s", "model": [-2.556, -0.826, 4.787], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "90afdc076e4fe78f", "verb": 5, "when": "after 2025", "model": [0.138, -0.431, 4.698], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "d08742238bd5bde4", "verb": 3, "when": "in 2020", "model": [4.139, -3.849, 4.308], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "42b02d2689b7e9de", "verb": 3, "when": "between 1948 and 1954", "model": [-1.621, -5.034, 0.652], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes"}
+{"sha": "c7702cfd10187069", "verb": 9, "when": "in 1945", "model": [4.475, -2.754, 4.902], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "63f354502b461ebb", "verb": 9, "when": "in 2004", "model": [5.085, -4.62, 4.909], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "3a624422fa0c61cf", "verb": 1, "when": "after 1956", "model": [2.849, -0.567, 4.715], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes"}
+{"sha": "5adfbdf17f878cd9", "verb": 6, "when": "before 1889", "model": [0.734, -1.237, 3.665], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "8f97f7b1c60f1ac5", "verb": 6, "when": "in 1851", "model": [5.11, -2.592, 4.663], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "82933e6666eef263", "verb": 13, "when": "in 2015", "model": [-3.915, -0.712, 4.563], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "b581e1bbf8a924b4", "verb": 2, "when": "after 1994", "model": [-2.393, -6.288, 5.063], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "7aadf40541bba098", "verb": 3, "when": "between 2005 and 2011", "model": [0.027, -5.977, 4.833], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "yes"}
+{"sha": "731c3a362b7f02c9", "verb": 4, "when": "in 1965", "model": [-1.605, -3.965, 4.737], "all": 0, "near": 1, "prolog": "yes", "rule": "noun(from_to)", "A": "unknown"}
+{"sha": "0c463fce1347a934", "verb": 2, "when": "between 1946 and 1952", "model": [-4.431, -1.477, 4.828], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "a23bdec521b81ea1", "verb": 15, "when": "in the 2020s", "model": [-7.269, -7.848, 4.119], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "9493e94e69387d92", "verb": 31, "when": "after 1949", "model": [-3.477, -5.477, 4.876], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "28498fff55f168b4", "verb": 20, "when": "before 2008", "model": [0.7, -1.184, 4.396], "all": 0, "near": -1, "prolog": "unknown", "rule": "life", "A": "yes"}
+{"sha": "38bf485a63464c1c", "verb": 2, "when": "between 2019 and 2025", "model": [-2.78, -4.633, 5.123], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "unknown"}
+{"sha": "720cc20a6f846ac1", "verb": 1, "when": "between 1993 and 1999", "model": [-5.805, -1.473, 4.646], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "66fadab742398f2c", "verb": 29, "when": "in 2015", "model": [-1.527, -2.479, -0.422], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "broken"}
+{"sha": "d8a8bfbc5234e98b", "verb": 4, "when": "between 1939 and 1945", "model": [0.137, 0.619, 4.903], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "1b30f97f513c9d1c", "verb": 18, "when": "before 2021", "model": [2.207, -3.127, 4.681], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes"}
+{"sha": "2dbd4496a5026084", "verb": 6, "when": "after 2017", "model": [-0.458, 1.44, 5.018], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "f611a874d22e8758", "verb": 6, "when": "in the 2020s", "model": [4.073, -0.016, 5.087], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "502ab8dd497819e3", "verb": 14, "when": "after 1644", "model": [1.455, 0.329, 3.962], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "yes"}
+{"sha": "2e594c46f46dbe28", "verb": 5, "when": "between 2025 and 2031", "model": [-4.241, -5.586, 4.565], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "dc0f53cd45dea7b2", "verb": 22, "when": "in 1994", "model": [2.944, -3.687, 1.929], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "broken"}
+{"sha": "395a16bde18fdc4b", "verb": 12, "when": "after 1832", "model": [1.758, 0.087, 3.397], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "6be4e059667e433d", "verb": 6, "when": "after 2009", "model": [0.504, 2.611, 3.42], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "2f27de78dc090afb", "verb": 15, "when": "in the 2000s", "model": [-4.072, -2.9, 4.565], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "181a2807a2809512", "verb": 15, "when": "in 2018", "model": [-3.243, -4.318, 3.469], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "e638ead5d33389e5", "verb": 1, "when": "after 1972", "model": [0.798, -1.254, 3.403], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "8c1bb625686b73a0", "verb": 5, "when": "in the 1940s", "model": [-0.906, 2.238, 5.146], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "4c3479c3d53a6df0", "verb": 1, "when": "after 1938", "model": [-4.789, -6.478, 4.446], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "3133cecb02b90fd1", "verb": 3, "when": "after 1972", "model": [-3.231, -5.544, 3.392], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "701fa11dc2666578", "verb": 13, "when": "after 2021", "model": [0.109, -1.519, 4.399], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes"}
+{"sha": "692abb1d536350e7", "verb": 7, "when": "in 2003", "model": [-4.531, 1.23, 4.981], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "90384c13420d387a", "verb": 11, "when": "in 2024", "model": [-4.526, -0.347, 4.844], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "ea16bda75770eab4", "verb": 13, "when": "after 1955", "model": [0.537, 1.36, 4.629], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes"}
+{"sha": "259c25b0e8126ea3", "verb": 24, "when": "between 2017 and 2023", "model": [-4.664, -5.951, 3.534], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "93b1376c8e10847c", "verb": 9, "when": "in the 2020s", "model": [-6.338, -6.49, 4.601], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "70c3d475c9245750", "verb": 3, "when": "before 1979", "model": [-1.027, 0.096, 4.07], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "1d1820e542d9d45d", "verb": 1, "when": "in 1960", "model": [-8.466, -5.12, 4.557], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "efdc94f9146ffe6d", "verb": 1, "when": "in the 1930s", "model": [-4.617, -1.912, 4.519], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "886fd76a8d34cc6e", "verb": 2, "when": "in the 1970s", "model": [-4.546, 2.862, 4.206], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "9baf61b8ac6d2dab", "verb": 7, "when": "before 2015", "model": [0.9, -0.731, 5.067], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "6470c23d1bb9e20d", "verb": 12, "when": "in the 1880s", "model": [3.143, 0.383, 3.937], "all": 0, "near": -1, "prolog": "yes", "rule": "own(from)", "A": "yes"}
+{"sha": "9ddaae63929bb3d1", "verb": 1, "when": "after 2011", "model": [-8.264, -8.27, 4.618], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "2479613f272f5a5c", "verb": 3, "when": "before 1900", "model": [3.403, -1.317, 4.977], "all": 0, "near": 1, "prolog": "no", "rule": "noun(in)", "A": "yes"}
+{"sha": "e72c367f0d60d215", "verb": 16, "when": "after 1937", "model": [1.894, 1.152, 4.832], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes"}
+{"sha": "bcaab4c281cf7373", "verb": 18, "when": "between 2001 and 2007", "model": [0.948, -0.055, 2.689], "all": 0, "near": 1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "849462f6fdcc9d61", "verb": 16, "when": "in the 1900s", "model": [1.031, -0.407, 4.639], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "no"}
+{"sha": "b77e4d47b0c72540", "verb": 1, "when": "between 1963 and 1969", "model": [-5.096, -6.826, 4.835], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "187d9230631de7ec", "verb": 21, "when": "in the 1990s", "model": [3.423, 0.152, 5.149], "all": 1, "near": 1, "prolog": "yes", "rule": "noun(in)", "A": "yes"}
+{"sha": "43b3a37e683a8efc", "verb": 3, "when": "before 1957", "model": [-1.495, -1.973, 4.655], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "054f52c55948603a", "verb": 14, "when": "after 1922", "model": [-0.793, -2.116, 4.738], "all": 1, "near": 1, "prolog": "yes", "rule": "whichever", "A": "yes"}
+{"sha": "53468320a4601bdd", "verb": 1, "when": "after 1978", "model": [0.936, 0.628, 4.892], "all": 1, "near": 1, "prolog": "yes", "rule": "noun(in)", "A": "yes"}
+{"sha": "d0cc5a302a44f822", "verb": 13, "when": "after 2013", "model": [-1.032, -3.042, 4.751], "all": 0, "near": 1, "prolog": "unknown", "rule": "life", "A": "yes"}
+{"sha": "79a7044aa8203a87", "verb": 14, "when": "after 1901", "model": [-0.003, -1.226, 4.494], "all": 0, "near": 1, "prolog": "unknown", "rule": "life", "A": "yes"}
+{"sha": "e8edc66c63cd9ef4", "verb": 4, "when": "after 1944", "model": [2.453, 1.61, 3.897], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "05cab82167a5ae38", "verb": 3, "when": "after 1922", "model": [-6.104, -7.655, 5.007], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "3150819e2bcbaa17", "verb": 15, "when": "in the 2020s", "model": [-6.449, -3.107, 5.206], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "c97cd597d56be1c3", "verb": 3, "when": "after 1987", "model": [1.153, 2.105, 4.977], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "ec1f1c50a8d59cdc", "verb": 5, "when": "between 2001 and 2007", "model": [-4.026, 0.913, 5.024], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "12b56f670f5550ea", "verb": 15, "when": "before 1916", "model": [2.28, -1.475, 4.868], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "7d33e9cb1ad0f921", "verb": 6, "when": "in 1966", "model": [3.635, -5.435, 4.014], "all": 0, "near": -1, "prolog": "yes", "rule": "own(from_to)", "A": "yes"}
+{"sha": "1668aec73c164c7f", "verb": 10, "when": "in the 1990s", "model": [-3.373, 1.575, 4.15], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "a806425541bfbb3c", "verb": 3, "when": "in 1969", "model": [-4.978, -3.485, 4.789], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "d51742b7f36707c8", "verb": 5, "when": "in the 2000s", "model": [-3.272, -0.518, 4.415], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "9dfddecc91997b6b", "verb": 6, "when": "after 2020", "model": [-3.47, -4.544, 5.093], "all": -1, "near": -1, "prolog": "no", "rule": "as_of", "A": "no"}
+{"sha": "f52d95beb33fa418", "verb": 2, "when": "in 1935", "model": [4.972, -4.763, 4.706], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "976eafe1fa1b3787", "verb": 1, "when": "before 2007", "model": [-3.433, -1.038, 4.818], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "d46bf7837ab0bf0b", "verb": 18, "when": "in the 1990s", "model": [-4.99, -0.634, 5.056], "all": -1, "near": -1, "prolog": "no", "rule": "own(after)", "A": "no"}
+{"sha": "252d00219f0c4436", "verb": 2, "when": "in 2014", "model": [3.791, -4.089, 5.063], "all": 0, "near": -1, "prolog": "unknown", "rule": "no_date", "A": "yes"}
+{"sha": "0d80a8a7f5f77ddb", "verb": 29, "when": "before 2026", "model": [1.699, -2.033, 4.349], "all": 1, "near": 1, "prolog": "yes", "rule": "own(until)", "A": "yes"}
+{"sha": "a8bda191e2af3ded", "verb": 18, "when": "in 1995", "model": [5.123, -4.87, 5.092], "all": 1, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "a278cc90ad28df28", "verb": 12, "when": "in the 2020s", "model": [-4.102, -4.565, 0.738], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "no"}
+{"sha": "845066c9c819518b", "verb": 2, "when": "in the 1990s", "model": [3.177, 1.954, 3.719], "all": 0, "near": 1, "prolog": "yes", "rule": "own(in)", "A": "yes"}
+{"sha": "f5e650726e28c535", "verb": 5, "when": "before 1910", "model": [0.922, -1.812, 4.755], "all": -1, "near": -1, "prolog": "no", "rule": "whichever", "A": "unknown"}
+{"sha": "bff979927ddf7f15", "verb": 3, "when": "before 1995", "model": [1.751, -6.96, 3.301], "all": 1, "near": 1, "prolog": "yes", "rule": "noun(in)", "A": "yes"}
+{"sha": "96159ba1d373dae6", "verb": 3, "when": "between 2002 and 2008", "model": [-2.488, -3.574, 3.425], "all": 0, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}
+{"sha": "00d8f79fd29608aa", "verb": 7, "when": "after 1992", "model": [-0.117, -1.098, 5.068], "all": -1, "near": -1, "prolog": "unknown", "rule": "own(in)", "A": "yes"}
+{"sha": "17543b3c271b61b1", "verb": 3, "when": "in 1976", "model": [-3.781, 0.678, 4.918], "all": -1, "near": -1, "prolog": "no", "rule": "own(in)", "A": "no"}

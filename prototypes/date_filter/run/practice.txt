@@ -1,0 +1,10 @@
+336 statements, 98 with years that disagree; 157 right
+model         natural mix: log loss 0.423, wrong ones shown with 90% of the right ones 26%  years disagree: log loss 0.544, wrong ones shown with 90% of the right ones 51%
+cheap         natural mix: log loss 0.205, wrong ones shown with 90% of the right ones 7%  years disagree: log loss 0.521, wrong ones shown with 90% of the right ones 43%
+prolog        natural mix: log loss 0.165, wrong ones shown with 90% of the right ones 4%  years disagree: log loss 0.355, wrong ones shown with 90% of the right ones 24%
+both          natural mix: log loss 0.148, wrong ones shown with 90% of the right ones 3%  years disagree: log loss 0.337, wrong ones shown with 90% of the right ones 14%
+cheap_only    natural mix: log loss 0.233, wrong ones shown with 90% of the right ones 10%  years disagree: log loss 0.637, wrong ones shown with 90% of the right ones 100%
+prolog_only   natural mix: log loss 0.182, wrong ones shown with 90% of the right ones 9%  years disagree: log loss 0.423, wrong ones shown with 90% of the right ones 41%
+cheap over model: natural mix +0.218; years disagree +0.023 (standard error 0.036)
+prolog over model: natural mix +0.258; years disagree +0.189 (standard error 0.065)
+both over cheap: natural mix +0.057; years disagree +0.184 (standard error 0.047)
