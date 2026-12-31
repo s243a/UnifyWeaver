@@ -1,0 +1,10 @@
+Wrong statements shown when each arm shows the same share of the right ones:
+  model   {'60%': 557, '70%': 1028, '80%': 1797, '90%': 3403}
+  checks  {'60%': 646, '70%': 973, '80%': 1736, '90%': 3072}
+  whole   {'60%': 613, '70%': 843, '80%': 1625, '90%': 2811}
+38 searches in a worse order. A wrong sentence with a related word passed a right one without in 26, a right one passed a wrong one in 2
+47 searches in a better order. A wrong sentence with a related word passed a right one without in 4, a right one passed a wrong one in 30
+How often a statement is right, by how close the action that Prolog reads is:
+  new lists: {'none': (131, 10426, 0.013), 'under 2': (43, 1596, 0.027), '2 to 3': (28, 560, 0.05), '3 to 4': (35, 277, 0.126), '4 or more': (40, 85, 0.471), 'the searched word itself': (40, 187, 0.214)}
+  last used list: {'none': (141, 7394, 0.019), 'under 2': (34, 883, 0.039), '2 to 3': (21, 262, 0.08), '3 to 4': (26, 164, 0.159), '4 or more': (15, 35, 0.429), 'the searched word itself': (47, 214, 0.22)}
+  all used lists: {'none': (509, 31835, 0.016), 'under 2': (120, 3710, 0.032), '2 to 3': (97, 1046, 0.093), '3 to 4': (124, 614, 0.202), '4 or more': (137, 211, 0.649), 'the searched word itself': (326, 1114, 0.293)}
