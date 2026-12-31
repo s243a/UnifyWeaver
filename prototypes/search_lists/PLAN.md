@@ -23,7 +23,7 @@ Written before any sentence of the new lists was read by a person or a judge. Pr
 
 `list_arms.py`. One item is a sentence in one of the two searches of its pair. Each arm is a weighted sum of its signs. The weights come from a softmax over each used search, they start at the model's score alone, and they are pulled back to it. They are in `run/trained.json` and don't change after this. A second set of weights and a cutoff, from the same signs, give the chance that a statement is right, over all searches together.
 
-Whether anything of the right kind stands in the sentence is asked of every sentence by the same function, in practice (yes in 55%) and in the new lists (50%). The older script wrote it down only where the searched word stands, which would have given the test another sign than the practice. I found that by comparing how often each sign is there, before any sentence was read, and the freeze now writes that comparison down.
+Whether anything of the right kind stands in the sentence is asked of every sentence by the same function, in practice (yes in 54%) and in the new lists (50%). The older script wrote it down only where the searched word stands, which would have given the test another sign than the practice. I found that by comparing how often each sign is there, before any sentence was read, and the freeze now writes that comparison down.
 
 Nothing in the older folders is changed. The rules, the frames and the scoring of their closeness are those of ../more_frames, and the kinds are those of ../other_party.
 
@@ -54,12 +54,13 @@ For description only: `whole` over `checks`, which is what related words add and
 
 ## Locks
 
-`list_result.py freeze` draws and keeps the pairs again from the counts and the model's raw scores and must get the same, trains again and must get the same, and checks that every sentence, also of the pairs that are left out, has two finite scores and a cosine, and that every kept one has one reading and its frames. `list_earlier.py` compares the sentences of the earlier tests with the hashes that those tests froze, where they did, and no new sentence may share an id or a text with them. Then it pins the code, the readings, the scores, the weights, each text, the candidates and raw scores of all 636 pairs, the other folders, the packages and the models. It is committed before a reader starts. The votes are committed together with what the readers said about how they wrote them. It is scored once, and a repeat must give the same text.
+`list_result.py freeze` draws and keeps the pairs again from the counts and the model's raw scores and must get the same, trains again and must get the same, and checks that every sentence, also of the pairs that are left out, has two finite scores and a cosine, and that every kept one has one reading and its frames. `list_earlier.py` compares the sentences of the earlier tests with the hashes that those tests froze, where they did, and no new sentence may share an id or a text with them. Five older sets have no frozen hashes: they are left out in the same way, but nothing shows that their texts are still the same. Then it pins the code, the readings, the scores, the weights, each text, the candidates and raw scores of all 636 pairs, the other folders, the packages and the models. It is committed before a reader starts. The votes are committed together with what the readers said about how they wrote them. It is scored once, and a repeat must give the same text.
 
 ## What it can't show
 
 - Whether a person would agree. Claude writes the rules and the actions and judges the sentences, and no person checks them.
 - How many right sentences the lists miss. They come from an encoder.
+- How much the same sentences in several lists matter. The 6,600 places hold 5,903 different sentences, because pairs of the same name share some.
 - What the grammar alone is worth. `whole` holds related words, kinds and direction together.
 
 No Wikipedia sentence is in this folder. The readings hold single words of them, and `run/bare.json` short frames such as "A lost to B".
