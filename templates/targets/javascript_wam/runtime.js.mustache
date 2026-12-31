@@ -4050,7 +4050,9 @@ function builtin_throw(program, state) {
   // ISO: throw/1 of a wholly unbound ball raises instantiation_error.
   // A term that merely contains unbound variables is still copied.
   if (typeof raw === "object" && raw !== null && raw.tag === "unbound") {
-    const ctx = Runtime.new_var(state);
+    // Catch restores var_counter, so a later Runtime.new_var can reuse
+    // that name. EB names are not rolled back.
+    const ctx = new_ball_var();
     state.ball = V.Struct(Runtime.intern(program.intern_table, "error"), [
       intern_atom(program, "instantiation_error"),
       ctx

@@ -120,6 +120,7 @@
 :- dynamic user:cx_naf_nobind/0.
 :- dynamic user:cx_throw_var/0.
 :- dynamic user:cx_throw_var_inner/0.
+:- dynamic user:cx_throw_ctx_fresh/0.
 :- dynamic user:cx_setof_later/0.
 
 user:cx_help(ok).
@@ -399,6 +400,14 @@ user:cx_throw_var_inner :-
     catch(catch(throw(_), arbitrary_atom, true), E, true),
     nonvar(E),
     E = error(instantiation_error, _).
+% The instantiation_error context must not share a name with a variable
+% allocated after catch restores var_counter.
+user:cx_throw_ctx_fresh :-
+    catch(throw(_), E, true),
+    E = error(instantiation_error, C),
+    functor(T, f, 1),
+    arg(1, T, A),
+    C \== A.
 user:cx_setof_later :-
     catch(setof(X, user:cx_later_w(W, X), _), E, true),
     E == later_bag,
@@ -472,7 +481,8 @@ catch_preds([
     user:cx_inc_roll/0, user:cx_exc_roll/0, user:cx_inc_keep/0, user:cx_exc_keep/0,
     user:cx_bind_then_throw/2, user:cx_inc_later_bind/0, user:cx_exc_later_bind/0,
     user:cx_inc_backtrack/0, user:cx_exc_backtrack/0, user:cx_naf_nobind/0,
-    user:cx_throw_var/0, user:cx_throw_var_inner/0, user:cx_setof_later/0
+    user:cx_throw_var/0, user:cx_throw_var_inner/0, user:cx_throw_ctx_fresh/0,
+    user:cx_setof_later/0
 ]).
 
 sel_callee_preds([
@@ -503,7 +513,7 @@ sel_caller_preds([
     cx_inc_roll/0, cx_exc_roll/0, cx_inc_keep/0, cx_exc_keep/0,
     cx_inc_later_bind/0, cx_exc_later_bind/0,
     cx_inc_backtrack/0, cx_exc_backtrack/0, cx_naf_nobind/0,
-    cx_throw_var/0, cx_throw_var_inner/0, cx_setof_later/0
+    cx_throw_var/0, cx_throw_var_inner/0, cx_throw_ctx_fresh/0, cx_setof_later/0
 ]).
 
 emit_modes([
@@ -540,7 +550,7 @@ true_queries([
     cx_alts_ok, cx_alts_throw, cx_run,
     cx_inc_roll, cx_exc_roll, cx_inc_keep, cx_exc_keep,
     cx_inc_later_bind, cx_exc_later_bind, cx_inc_backtrack, cx_exc_backtrack,
-    cx_naf_nobind, cx_throw_var, cx_throw_var_inner, cx_setof_later
+    cx_naf_nobind, cx_throw_var, cx_throw_var_inner, cx_throw_ctx_fresh, cx_setof_later
 ]).
 
 false_queries([
