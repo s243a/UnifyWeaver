@@ -57,6 +57,29 @@
 :- dynamic user:fa_dispatch/0.
 :- dynamic user:fa_catch_dispatch/0.
 :- dynamic user:fa_goal_throw/1.
+:- dynamic user:fa_bind_test/0.
+:- dynamic user:fa_vacuous_unbound/0.
+:- dynamic user:fa_err_unbound_gen/0.
+:- dynamic user:fa_err_int_gen/0.
+:- dynamic user:fa_err_unbound_test/0.
+:- dynamic user:fa_err_int_test/0.
+:- dynamic user:fa_err_direct_unbound_gen/0.
+:- dynamic user:fa_err_direct_int_gen/0.
+:- dynamic user:fa_err_direct_unbound_test/0.
+:- dynamic user:fa_err_direct_int_test/0.
+:- dynamic user:fa_cut_gen_disc/0.
+:- dynamic user:fa_cut_test_disc/0.
+:- dynamic user:fa_cut_gen_outer/0.
+:- dynamic user:fa_cut_test_outer/0.
+:- dynamic user:fa_multi_answer/0.
+:- dynamic user:fa_first_throw/0.
+:- dynamic user:fa_err_float_gen/0.
+:- dynamic user:fa_err_string_gen/0.
+:- dynamic user:fa_unknown_gen/0.
+:- dynamic user:fa_unknown_test/0.
+:- dynamic user:fa_nested_int_test/0.
+:- dynamic user:fa_nested_unbound_test/0.
+:- dynamic user:fa_list_gen/0.
 
 user:fa_help(1).
 user:fa_help(2).
@@ -166,6 +189,94 @@ user:fa_dispatch :-
 user:fa_catch_dispatch :-
     G = forall(user:fa_gen(_), true),
     catch(G, _, fail).
+user:fa_bind_test :-
+    call(forall((T=true), T)),
+    var(T).
+user:fa_vacuous_unbound :-
+    call(forall(fail, _)).
+user:fa_err_unbound_gen :-
+    catch(call(forall(_, true)), E, true),
+    E = error(instantiation_error, context('$apply':forall/2, C)),
+    var(C).
+user:fa_err_int_gen :-
+    catch(call(forall(42, true)), E, true),
+    E = error(type_error(callable, 42), context('$apply':forall/2, C)),
+    var(C).
+user:fa_err_unbound_test :-
+    catch(call(forall(true, _)), E, true),
+    E = error(instantiation_error, context('$apply':forall/2, C)),
+    var(C).
+user:fa_err_int_test :-
+    catch(call(forall(true, 42)), E, true),
+    E = error(type_error(callable, 42), context('$apply':forall/2, C)),
+    var(C).
+user:fa_err_direct_unbound_gen :-
+    G = forall(_, true),
+    catch(G, E, true),
+    E = error(instantiation_error, context('$apply':forall/2, C)),
+    var(C).
+user:fa_err_direct_int_gen :-
+    G = forall(42, true),
+    catch(G, E, true),
+    E = error(type_error(callable, 42), context('$apply':forall/2, C)),
+    var(C).
+user:fa_err_direct_unbound_test :-
+    G = forall(true, _),
+    catch(G, E, true),
+    E = error(instantiation_error, context('$apply':forall/2, C)),
+    var(C).
+user:fa_err_direct_int_test :-
+    G = forall(true, 42),
+    catch(G, E, true),
+    E = error(type_error(callable, 42), context('$apply':forall/2, C)),
+    var(C).
+user:fa_cut_gen_disc :-
+    call(forall((member(X, [1, 2]), !), X == 1)).
+user:fa_cut_test_disc :-
+    \+ call(forall(member(_, [1, 2]), (member(Y, [1, 2]), !, Y == 2))).
+user:fa_cut_gen_outer :-
+    findall(Z, ( member(Z, [a, b]),
+                 call(forall((member(X, [1, 2]), !), X == 1))
+               ), L),
+    L == [a, b].
+user:fa_cut_test_outer :-
+    findall(Z, ( member(Z, [a, b]),
+                 \+ call(forall(member(_, [1, 2]), (member(Y, [1, 2]), !, Y == 2)))
+               ), L),
+    L == [a, b].
+user:fa_multi_answer :-
+    call(forall(member(X, [1, 2]), member(X, [1, 2, 3]))).
+user:fa_first_throw :-
+    call(forall(true, (true ; throw(unreachable)))).
+user:fa_err_float_gen :-
+    catch(call(forall(1.5, true)), E, true),
+    E = error(type_error(callable, 1.5), context('$apply':forall/2, C)),
+    var(C).
+user:fa_err_string_gen :-
+    catch(call(forall("true", true)), E, true),
+    E = error(type_error(callable, "true"), context('$apply':forall/2, C)),
+    var(C).
+% Inherited metacall gaps. SWI throws. Unknown and list generators are
+% treated as ordinary failure, so forall succeeds vacuously. Nested
+% invalid tests fail without a ball. These pins record that disagreement
+% and do not claim parity.
+user:fa_unknown_gen :-
+    call(forall(fa_no_such_pred, true)),
+    catch(call(forall(fa_no_such_pred, true)), E, true),
+    var(E).
+user:fa_unknown_test :-
+    \+ call(forall(true, fa_no_such_pred)),
+    \+ catch(call(forall(true, fa_no_such_pred)), _, true).
+user:fa_nested_int_test :-
+    \+ call(forall(true, (true, 42))),
+    \+ catch(call(forall(true, (true, 42))), _, true).
+user:fa_nested_unbound_test :-
+    \+ call(forall(true, (true, _))),
+    \+ catch(call(forall(true, (true, _))), _, true).
+user:fa_list_gen :-
+    call(forall([true], true)),
+    catch(call(forall([true], true)), E, true),
+    var(E).
 
 forall_preds([
     fa_help/1, fa_gen/1, fa_num/1, fa_pair/2, fa_ce_or_throw/1, fa_inf/1,
@@ -175,7 +286,16 @@ forall_preds([
     fa_tail/0, fa_findall/0, fa_bagof/0, fa_catch_true/0, fa_catch_gen/0,
     fa_catch_test/0, fa_late_gen/0, fa_late_test/0, fa_skip_throw/0,
     fa_nested_catch/0, fa_rec_redo/0, fa_compiled/0, fa_vacuous_throw/0,
-    fa_inf_stop/0, fa_dispatch/0, fa_catch_dispatch/0
+    fa_inf_stop/0, fa_dispatch/0, fa_catch_dispatch/0,
+    fa_bind_test/0, fa_vacuous_unbound/0,
+    fa_err_unbound_gen/0, fa_err_int_gen/0, fa_err_unbound_test/0, fa_err_int_test/0,
+    fa_err_direct_unbound_gen/0, fa_err_direct_int_gen/0,
+    fa_err_direct_unbound_test/0, fa_err_direct_int_test/0,
+    fa_cut_gen_disc/0, fa_cut_test_disc/0, fa_cut_gen_outer/0, fa_cut_test_outer/0,
+    fa_multi_answer/0, fa_first_throw/0,
+    fa_err_float_gen/0, fa_err_string_gen/0,
+    fa_unknown_gen/0, fa_unknown_test/0, fa_nested_int_test/0,
+    fa_nested_unbound_test/0, fa_list_gen/0
 ]).
 
 sel_callee_preds([
@@ -187,7 +307,16 @@ sel_caller_preds([
     fa_tail/0, fa_findall/0, fa_bagof/0, fa_catch_true/0, fa_catch_gen/0,
     fa_catch_test/0, fa_late_gen/0, fa_late_test/0, fa_skip_throw/0,
     fa_nested_catch/0, fa_rec_redo/0, fa_compiled/0, fa_vacuous_throw/0,
-    fa_inf_stop/0, fa_dispatch/0, fa_catch_dispatch/0
+    fa_inf_stop/0, fa_dispatch/0, fa_catch_dispatch/0,
+    fa_bind_test/0, fa_vacuous_unbound/0,
+    fa_err_unbound_gen/0, fa_err_int_gen/0, fa_err_unbound_test/0, fa_err_int_test/0,
+    fa_err_direct_unbound_gen/0, fa_err_direct_int_gen/0,
+    fa_err_direct_unbound_test/0, fa_err_direct_int_test/0,
+    fa_cut_gen_disc/0, fa_cut_test_disc/0, fa_cut_gen_outer/0, fa_cut_test_outer/0,
+    fa_multi_answer/0, fa_first_throw/0,
+    fa_err_float_gen/0, fa_err_string_gen/0,
+    fa_unknown_gen/0, fa_unknown_test/0, fa_nested_int_test/0,
+    fa_nested_unbound_test/0, fa_list_gen/0
 ]).
 
 emit_modes([
@@ -213,7 +342,19 @@ true_queries([
     fa_cut_gen, fa_cut_test, fa_var, fa_direct, fa_tail, fa_findall,
     fa_bagof, fa_catch_true, fa_catch_gen, fa_catch_test, fa_late_gen,
     fa_late_test, fa_skip_throw, fa_nested_catch, fa_rec_redo, fa_compiled,
-    fa_vacuous_throw, fa_inf_stop, fa_dispatch, fa_catch_dispatch
+    fa_vacuous_throw, fa_inf_stop, fa_dispatch, fa_catch_dispatch,
+    fa_bind_test, fa_vacuous_unbound,
+    fa_err_unbound_gen, fa_err_int_gen, fa_err_unbound_test, fa_err_int_test,
+    fa_err_direct_unbound_gen, fa_err_direct_int_gen,
+    fa_err_direct_unbound_test, fa_err_direct_int_test,
+    fa_cut_gen_disc, fa_cut_test_disc, fa_cut_gen_outer, fa_cut_test_outer,
+    fa_multi_answer, fa_first_throw,
+    fa_err_float_gen, fa_err_string_gen
+]).
+
+inherited_gap_queries([
+    fa_unknown_gen, fa_unknown_test, fa_nested_int_test,
+    fa_nested_unbound_test, fa_list_gen
 ]).
 
 setup_forall_runtime :-
@@ -409,6 +550,22 @@ test(swi_expected_forall_runtime) :-
     forall(member(Pred, TruePreds),
            assertion(once(user:Pred))).
 
+test(swi_inherited_forall_errors) :-
+    catch(user:call(forall(fa_no_such_pred, true)), GenE, true),
+    assertion(GenE = error(existence_error(procedure, fa_no_such_pred/0),
+                           context('$apply':forall/2, _))),
+    catch(user:call(forall(true, fa_no_such_pred)), TestE, true),
+    assertion(TestE = error(existence_error(procedure, fa_no_such_pred/0),
+                            context('$apply':forall/2, _))),
+    catch(call(forall(true, (true, 42))), NestedInt, true),
+    assertion(NestedInt = error(type_error(callable, (true, 42)),
+                                context('$apply':forall/2, _))),
+    catch(call(forall(true, (true, _))), NestedUnbound, true),
+    assertion(NestedUnbound = error(instantiation_error,
+                                    context(system:'<meta-call>'/1, _))),
+    catch(call(forall([true], true)), ListE, true),
+    assertion(ListE = error(existence_error(source_sink, true), _)).
+
 test(compile_all_modes, [setup(setup_forall_runtime)]) :-
     emit_modes(Modes),
     forall(member(Mode, Modes),
@@ -450,6 +607,29 @@ test(boolean_probes_match_swi, [setup(setup_forall_runtime)]) :-
              format('forall-runtime boolean mode ~w matched SWI~n', [Mode])
            )).
 
+test(inherited_gap_probes, [setup(setup_forall_runtime)]) :-
+    emit_modes(Modes),
+    inherited_gap_queries(GapPreds),
+    forall(member(Mode, Modes),
+           ( forall(member(Pred, GapPreds),
+                    check_js_bool_mode(Mode, Pred, true)),
+             format('forall-runtime inherited gap mode ~w recorded~n', [Mode])
+           )).
+
+check_js_bool_mode(Mode, Pred, Expect) :-
+    mode_dir(Mode, Dir),
+    format(atom(Key), '~w/0', [Pred]),
+    atom_string(Key, KeyStr),
+    run_node(Dir, [KeyStr], Exit, Stdout, Stderr),
+    reject_stderr(Stderr),
+    must_cli_stdout_records(Stdout, Records, Js),
+    assertion(Records == []),
+    assertion(Js == Expect),
+    (   Expect == true
+    ->  assertion(Exit =:= 0)
+    ;   assertion(Exit =:= 1)
+    ).
+
 % Same run that calls the helper from a metacalled forall. call/1 keeps
 % fa_dispatch/0 interpreted. fa_help/1 still lowers when the mode lowers
 % helpers. catch/3 of a runtime forall goal stays interpreted.
@@ -473,6 +653,208 @@ profile_mode(Mode) :-
     format('forall-runtime profile mode ~w dispatch_calls=~w dispatch_lowered=~w help_calls=~w help_lowered=~w catch_calls=~w catch_lowered=~w catch_help_calls=~w catch_help_lowered=~w~n',
            [Mode, DispCalls, DispLowered, HelpCalls, HelpLowered,
             CatchCalls, CatchLowered, CatchHelpCalls, CatchHelpLowered]).
+
+test(direct_entry_and_instructions, [setup(setup_forall_runtime)]) :-
+    emit_modes(Modes),
+    forall(member(Mode, Modes), check_direct_mode(Mode)).
+
+check_direct_mode(Mode) :-
+    mode_dir(Mode, Dir),
+    generated_program(Mode, Text),
+    assert_emitted_entry(Mode, Text),
+    directory_file_path(Dir, 'js', JsDir),
+    directory_file_path(JsDir, 'forall_direct_seam.js', Harness),
+    write_direct_harness(Harness),
+    run_node_file(JsDir, 'forall_direct_seam.js', Exit, Stdout, Stderr),
+    reject_stderr(Stderr),
+    assertion(Exit =:= 0),
+    assertion(sub_string(Stdout, _, _, _, "direct-seam ok")),
+    format('forall-runtime direct seam mode ~w~n~w', [Mode, Stdout]).
+
+assert_emitted_entry(_Mode, Text) :-
+    assertion(sub_string(Text, _, _, _, "fa_direct/0")),
+    assertion(sub_string(Text, _, _, _, "fa_compiled/0")),
+    assertion(\+ sub_string(Text, _, _, _, "Call(\"forall\"")),
+    assertion(\+ sub_string(Text, _, _, _, "Execute(\"forall\"")),
+    assertion(\+ sub_string(Text, _, _, _, "BuiltinCall(\"forall")).
+
+run_node_file(JsDir, File, Exit, Stdout, Stderr) :-
+    (   getenv('PATH', Path)
+    ->  true
+    ;   Path = '/usr/bin:/bin'
+    ),
+    process_create(path(node), [File],
+        [cwd(JsDir), stdout(pipe(O)), stderr(pipe(E)), process(Pid),
+         environment(['PATH'=Path])]),
+    read_string(O, _, Stdout),
+    read_string(E, _, Stderr),
+    close(O), close(E),
+    process_wait(Pid, exit(Exit)).
+
+write_direct_harness(Path) :-
+    direct_harness_source(Src),
+    setup_call_cleanup(
+        open(Path, write, Out),
+        write(Out, Src),
+        close(Out)).
+
+direct_harness_source(
+"\"use strict\";
+const path = require(\"path\");
+const M = require(path.join(__dirname, \"generated_program.js\"));
+const Runtime = M.Runtime;
+const V = M.V;
+const I = M.I;
+const program = M.program;
+
+function intern(name) { return Runtime.intern(program.intern_table, name); }
+function atom(name) { return V.Atom(intern(name)); }
+function struct(name, args) { return V.Struct(intern(name), args); }
+function list(items) {
+  let out = atom(\"[]\");
+  for (let i = items.length - 1; i >= 0; i--) out = struct(\".\", [items[i], out]);
+  return out;
+}
+function fail(msg) { throw new Error(msg); }
+function unbound(state, v) {
+  v = Runtime.deref(state, v);
+  return v && v.tag === \"unbound\";
+}
+function ball_text(state) {
+  if (!state.ball) return \"\";
+  return Runtime.term_to_string(program, state, state.ball);
+}
+function member_goal(v) { return struct(\"member\", [v, list([V.Int(1), V.Int(2)])]); }
+
+function prepare(gen, test) {
+  const state = Runtime.new_state();
+  state.program = program;
+  const keep = Runtime.new_var(state);
+  Runtime.unify(state, keep, atom(\"keep\"), program);
+  const marker = { kind: \"caller_marker\" };
+  state.cps.push(marker);
+  const cps0 = state.cps.length;
+  const trail0 = state.trail.length;
+  Runtime.put_reg(state, 1, gen);
+  Runtime.put_reg(state, 2, test);
+  return { state: state, keep: keep, marker: marker, cps0: cps0, trail0: trail0 };
+}
+
+function check_preserved(prep, label) {
+  const state = prep.state;
+  if (state.cps.length !== prep.cps0) fail(label + \" cps \" + state.cps.length);
+  if (state.cps[state.cps.length - 1] !== prep.marker) fail(label + \" marker\");
+  if (state.trail.length !== prep.trail0) fail(label + \" trail \" + state.trail.length);
+  const keep = Runtime.deref(state, prep.keep);
+  if (!keep || keep.tag !== \"atom\" || Runtime.string_of(program.intern_table, keep.id) !== \"keep\") {
+    fail(label + \" keep\");
+  }
+}
+
+function run_entry(kind, gen, test) {
+  const prep = prepare(gen, test);
+  const state = prep.state;
+  let ok;
+  if (kind === \"builtin\") {
+    ok = Runtime.builtin_call(program, state, { pred: \"forall\", arity: 2 }) === true;
+  } else if (kind === \"call\") {
+    state.pc = 1;
+    state.cp = 0;
+    ok = Runtime.step(program, state, I.Call(\"forall\", 2)) === true;
+    if (ok && state.pc !== 2) fail(\"call pc \" + state.pc);
+  } else if (kind === \"execute\") {
+    state.pc = 1;
+    state.cp = 0;
+    state.halt = false;
+    ok = Runtime.step(program, state, I.Execute(\"forall\", 2)) === true;
+  } else {
+    fail(\"kind \" + kind);
+  }
+  return { prep: prep, ok: ok, ball: state.ball, text: ball_text(state) };
+}
+
+function pred_slice(key) {
+  const start = program.labels[key];
+  if (start === undefined || start === null) fail(\"missing label \" + key);
+  const instrs = program.instructions || [];
+  const out = [];
+  for (let pc = start; pc < instrs.length; pc++) {
+    const inst = instrs[pc];
+    if (!inst) continue;
+    out.push(inst);
+    if (inst.op === \"Proceed\" || inst.op === \"Execute\") break;
+  }
+  return out;
+}
+function mentions_forall_call(instrs) {
+  return instrs.some(function (inst) {
+    const pred = String(inst.pred || \"\");
+    return (inst.op === \"Call\" || inst.op === \"Execute\" || inst.op === \"BuiltinCall\") &&
+      (pred === \"forall\" || pred === \"forall/2\");
+  });
+}
+const directInstrs = pred_slice(\"fa_direct/0\");
+const compiledInstrs = pred_slice(\"fa_compiled/0\");
+if (mentions_forall_call(directInstrs) || mentions_forall_call(compiledInstrs)) {
+  fail(\"compiled body emitted Call/Execute/BuiltinCall forall/2\");
+}
+const directUsesCall1 = directInstrs.some(function (inst) {
+  const pred = String(inst.pred || \"\");
+  return (inst.op === \"Call\" || inst.op === \"Execute\") && (pred === \"call\" || pred === \"call/1\");
+});
+const loweredDirect = program.lowered_dispatch && typeof program.lowered_dispatch[\"fa_direct/0\"] === \"function\";
+if (!directUsesCall1 && !loweredDirect) fail(\"fa_direct/0 did not emit call/1\");
+process.stdout.write(\"fa_direct entry \" + (loweredDirect ? \"lowered\" : \"interpreter\") +
+  \" call1=\" + directUsesCall1 + \"\\n\");
+
+const kinds = [\"builtin\", \"call\", \"execute\"];
+for (let i = 0; i < kinds.length; i++) {
+  const kind = kinds[i];
+  const x = V.Unbound(\"DX\" + kind);
+  const y = V.Unbound(\"DY\" + kind);
+  const success = run_entry(kind, atom(\"true\"), atom(\"true\"));
+  if (!success.ok) fail(kind + \" success\");
+  check_preserved(success.prep, kind + \" success\");
+
+  const failure = run_entry(kind, member_goal(x), struct(\"==\", [x, V.Int(3)]));
+  if (failure.ok) fail(kind + \" failure succeeded\");
+  if (failure.ball) fail(kind + \" failure ball \" + failure.text);
+  if (!unbound(failure.prep.state, x)) fail(kind + \" failure bound X\");
+  check_preserved(failure.prep, kind + \" failure\");
+
+  const thrown = run_entry(kind, atom(\"true\"), struct(\"throw\", [atom(\"g\")]));
+  if (thrown.ok) fail(kind + \" throw succeeded\");
+  if (!thrown.ball) fail(kind + \" throw missing ball\");
+  if (thrown.text.indexOf(\"g\") < 0) fail(kind + \" throw ball \" + thrown.text);
+  check_preserved(thrown.prep, kind + \" throw\");
+
+  const cutGen = run_entry(kind, struct(\",\", [member_goal(x), atom(\"!\")]), struct(\"==\", [x, V.Int(1)]));
+  if (!cutGen.ok) fail(kind + \" cut gen\");
+  if (!unbound(cutGen.prep.state, x)) fail(kind + \" cut gen bound X\");
+  check_preserved(cutGen.prep, kind + \" cut gen\");
+
+  const cutTest = run_entry(kind, member_goal(x),
+    struct(\",\", [member_goal(y), struct(\",\", [atom(\"!\"), struct(\"==\", [y, V.Int(2)])])]));
+  if (cutTest.ok) fail(kind + \" cut test succeeded\");
+  if (cutTest.ball) fail(kind + \" cut test ball \" + cutTest.text);
+  if (!unbound(cutTest.prep.state, x) || !unbound(cutTest.prep.state, y)) fail(kind + \" cut test bound\");
+  check_preserved(cutTest.prep, kind + \" cut test\");
+
+  const unboundGen = run_entry(kind, V.Unbound(\"UG\" + kind), atom(\"true\"));
+  if (unboundGen.ok) fail(kind + \" unbound gen succeeded\");
+  if (unboundGen.text.indexOf(\"instantiation_error\") < 0) fail(kind + \" unbound gen \" + unboundGen.text);
+  if (unboundGen.text.indexOf(\"forall\") < 0) fail(kind + \" unbound gen context \" + unboundGen.text);
+  check_preserved(unboundGen.prep, kind + \" unbound gen\");
+
+  const intGen = run_entry(kind, V.Int(42), atom(\"true\"));
+  if (intGen.ok) fail(kind + \" int gen succeeded\");
+  if (intGen.text.indexOf(\"type_error\") < 0 || intGen.text.indexOf(\"42\") < 0) fail(kind + \" int gen \" + intGen.text);
+  check_preserved(intGen.prep, kind + \" int gen\");
+
+  process.stdout.write(kind + \" success/failure/throw/cuts/errors ok\\n\");
+}
+process.stdout.write(\"direct-seam ok\\n\");
+").
 
 :- end_tests(js_wam_forall_runtime).
 
