@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Two different numbers are different on the Rust WAM target.** `1.0e-17 = 0.0`
+  succeeded, because floats less than 2.2e-16 apart were taken for equal, and
+  `X is 1.0e-17` gave 0. `0.1 + 0.2` is no longer the same term as `0.3`, and `0.0`
+  and `-0.0` are two terms, as in SWI-Prolog. See
+  `docs/reports/wam_rust_exact_floats.md`.
 - **An aggregate fills in a result that is known in part on the Rust WAM
   target.** `findall(X, p(X), [1|Rest])` failed, because the result was compared
   with the answers and not unified. The same holds for `bagof/3`, `setof/3` and

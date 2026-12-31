@@ -19,13 +19,12 @@ values. The comparison stood in four places: where an aggregate closes and in
 
 ## The fix
 
-All four unify, with `unify_result` on each machine. It differs from `unify` in two ways:
+All four unify, with `unify_result` on each machine. When the result does not match, it
+undoes at once what was bound by then. The machine backtracks after it, but a query with no
+choice point left to go back to would keep a part of the result in the caller's variables.
 
-- Two floats must be the same float, as in SWI-Prolog. `unify` takes floats that are less
-  than 2.2e-16 apart for equal, so `[1.0e-17]` would match `[0.0]`. The comparison did not.
-- When the result does not match, what was bound by then is undone at once. The machine
-  backtracks after it, but a query with no choice point left to go back to would keep a part
-  of the result in the caller's variables.
+Two floats must be the same float, as in SWI-Prolog. The comparison was exact, and `unify`
+was not then; it is now (`wam_rust_exact_floats.md`).
 
 `findall/3` and `aggregate_all/3` that are called as goals unified their result already.
 
@@ -50,8 +49,6 @@ All four unify, with `unify_result` on each machine. It differs from `unify` in 
   overwrites a term that is there already, and on C++, where a result that does not match
   ends the query instead of trying the next clause. They are expected failures there.
 - Kotlin has no aggregates and is not in the CI lists.
-- `unify` itself, so `X = 1.0e-17, X = 0.0` still succeeds on Rust, and so does the same
-  mismatch with a `findall/3` or `aggregate_all/3` that is called as a goal.
 - The heap-cell machine stops with `heap read above H` when `ignore/1` calls a goal that
   binds a part of its argument in vain after another goal left a choice point, as in
   `c(L) :- k(_), L = [_, 8|_].` with `L = [_, 7|_], ignore(c(L))`. No aggregate is needed.

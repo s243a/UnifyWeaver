@@ -199,7 +199,7 @@ impl CellWam {
         };
         match (self.m.view(d), v) {
             (View::Int(n) | View::BigInt(n), Value::Integer(m)) => n == *m,
-            (View::Float(f), Value::Float(g)) => f == *g,
+            (View::Float(f), Value::Float(g)) => crate::value::same_float(f, *g),
             (View::Bool(b), Value::Bool(c)) => b == *c,
             (View::Atom(a), Value::Atom(s)) => atom_text(a) == s.as_str(),
             _ => false,

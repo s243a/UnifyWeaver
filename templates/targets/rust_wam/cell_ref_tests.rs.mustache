@@ -204,15 +204,6 @@ impl World {
     }
 }
 
-/// Does the term contain a NaN float (never identical/variant to itself)?
-fn has_nan(v: &Value) -> bool {
-    match v {
-        Value::Float(f) => f.is_nan(),
-        Value::Str(_, xs) | Value::List(xs) => xs.iter().any(has_nan),
-        _ => false,
-    }
-}
-
 /// Would unifying `a` and `b` create a cyclic term? Runs today's binding
 /// order on the cell machine with an occurs check, inside a trial scope.
 /// Cyclic results are skipped: today's recursive walks overflow on them.
@@ -427,7 +418,7 @@ fn ref_model_copy_term_numbering() {
         assert_eq!(w.cm.var_counter, ctr, "counter after copy_term of {}", t);
         assert_same_value(&w.cm.to_value(cc), &copy, &format!("copy_term of {}", t));
         // the copy is a variant of the original and shares nothing unbound
-        assert_eq!(w.cm.variant(c, cc), !has_nan(&d));
+        assert!(w.cm.variant(c, cc));
         let mut vs = vec![];
         w.cm.term_vars(cc, &mut vs);
         let mut orig = vec![];
@@ -477,7 +468,7 @@ fn ref_model_fresh_import_is_copy_term_walk() {
         assert_same_value(&w.cm.to_value(same), &w.deref_ref(&t), "PreserveName import");
         let live = w.cm.export(&[c]);
         let anch = w.cm.import(ImportPolicy::Anchored).detached(&live)[0];
-        assert_eq!(w.cm.identical(anch, c), !has_nan(&w.deref_ref(&t)), "Anchored import of a live term is the term");
+        assert!(w.cm.identical(anch, c), "Anchored import of a live term is the term");
         let mut v1 = vec![];
         let mut v2 = vec![];
         w.cm.term_vars(anch, &mut v1);
@@ -515,6 +506,10 @@ fn quirk_cases_match_today() {
         (Value::Float(1.0), Value::Integer(1)),
         (Value::Float(f64::NAN), Value::Float(1.0)),
         (Value::Float(0.0), Value::Float(-0.0)),
+        (Value::Float(1.0e-17), Value::Float(0.0)),
+        (Value::Float(f64::NAN), Value::Float(f64::NAN)),
+        (Value::Float(f64::NAN), Value::Float(f64::NEG_INFINITY)),
+        (Value::Float(f64::NAN), Value::Integer(1)),
         (Value::Bool(true), a("true")),
         (Value::list(vec![]), a("[]")),
         (Value::unbound("_V10"), Value::unbound("_V9")),
@@ -571,17 +566,27 @@ fn quirk_cases_match_today() {
     let onef = w.cm.mk_float(1.0);
     assert_eq!(w.cm.compare_std(onef, one), Ordering::Less, "Float before Integer");
     let nan = w.cm.mk_float(f64::NAN);
-    assert!(!w.cm.identical(nan, nan), "NaN is never identical, even to itself");
+    assert!(w.cm.identical(nan, nan), "a NaN is itself");
     assert_eq!(w.cm.compare_std(nan, nan), Ordering::Equal);
 }
 
 #[test]
-fn float_unify_epsilon_and_identity() {
+fn float_unify_and_identity_are_exact() {
     let mut w = quirk_world();
     let x = w.cm.mk_float(0.1 + 0.2);
     let y = w.cm.mk_float(0.3);
-    assert!(w.cm.unify(x, y), "within f64::EPSILON unifies");
-    assert!(!w.cm.identical(x, y), "but is not identical");
+    let tiny = w.cm.mk_float(1.0e-17);
+    let (pz, mz) = (w.cm.mk_float(0.0), w.cm.mk_float(-0.0));
+    for (p, q) in [(x, y), (tiny, pz), (pz, mz)] {
+        assert!(!w.cm.unify(p, q), "two floats that are close do not unify");
+        assert!(!w.cm.identical(p, q), "nor are they identical");
+        assert_ne!(w.cm.compare_std(p, q), Ordering::Equal, "nor equal in the standard order");
+    }
+    let (i1, i2) = (w.cm.mk_float(f64::INFINITY), w.cm.mk_float(f64::INFINITY));
+    let (n1, n2) = (w.cm.mk_float(f64::NAN), w.cm.mk_float(f64::NAN));
+    for (p, q) in [(i1, i2), (n1, n2)] {
+        assert!(w.cm.unify(p, q) && w.cm.identical(p, q), "an infinity or a NaN is itself");
+    }
     let i = w.cm.mk_int(1);
     let f = w.cm.mk_float(1.0);
     assert!(!w.cm.unify(i, f), "Integer vs Float fails");

@@ -157,7 +157,7 @@ impl Bindings {
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
-use crate::value::{Args, Value};
+use crate::value::{float_order, same_float, Args, Value};
 use crate::instructions::{Functor, Instruction, Reg};
 
 /// Lazy edge-lookup interface used by the `lazy_lmdb_lookup` foreign
@@ -6209,21 +6209,6 @@ impl WamState {
     /// The spine walk is a loop rather than tail recursion, so unifying two
     /// N-cell cons chains costs O(N) time and O(1) Rust stack.
     pub fn unify(&mut self, v1: &Value, v2: &Value) -> bool {
-        self.unify_floats::<false>(v1, v2)
-    }
-
-    /// Unify the result of an aggregate with what its variable holds already.
-    /// Floats must be the same float, as in SWI-Prolog, where `unify` takes
-    /// two floats that are close for equal. On a mismatch nothing stays bound.
-    pub fn unify_result(&mut self, existing: &Value, result: &Value) -> bool {
-        let mark = self.trail.len();
-        let ok = self.unify_floats::<true>(existing, result);
-        if !ok { self.unwind_trail_to(mark); }
-        ok
-    }
-
-    /// `unify`, and with EXACT its variant for `unify_result`.
-    fn unify_floats<const EXACT: bool>(&mut self, v1: &Value, v2: &Value) -> bool {
         // Phase 1 -- allocation-free arms on the raw cells. The borrows into
         // `self.bindings` are confined to this block: an arm that has to
         // mutate (bind a variable, or recurse) cannot hold them, which is the
@@ -6234,7 +6219,7 @@ impl WamState {
             match (s1, s2) {
                 (Value::Atom(a1), Value::Atom(a2)) => return a1 == a2,
                 (Value::Integer(i1), Value::Integer(i2)) => return i1 == i2,
-                (Value::Float(f1), Value::Float(f2)) => return Self::same_float::<EXACT>(*f1, *f2),
+                (Value::Float(f1), Value::Float(f2)) => return same_float(*f1, *f2),
                 (Value::Bool(b1), Value::Bool(b2)) => return b1 == b2,
                 (Value::Unbound(n1), Value::Unbound(n2)) if n1 == n2 => return true,
                 _ => {}
@@ -6256,7 +6241,7 @@ impl WamState {
                 }
                 (Value::Atom(a1), Value::Atom(a2)) => return a1 == a2,
                 (Value::Integer(i1), Value::Integer(i2)) => return i1 == i2,
-                (Value::Float(f1), Value::Float(f2)) => return Self::same_float::<EXACT>(f1, f2),
+                (Value::Float(f1), Value::Float(f2)) => return same_float(f1, f2),
                 (Value::Bool(b1), Value::Bool(b2)) => return b1 == b2,
                 // Empty-list aliasing: the [] atom and the empty Value::List.
                 (Value::List(l), Value::Atom(s)) | (Value::Atom(s), Value::List(l))
@@ -6270,7 +6255,7 @@ impl WamState {
                     if self.is_cons_functor(&f) && a.len() == 2 && !l.is_empty() => {
                     let h = l[0].clone();
                     let a0 = a[0].clone();
-                    if !self.unify_floats::<EXACT>(&h, &a0) { return false; }
+                    if !self.unify(&h, &a0) { return false; }
                     let t = Value::List(l.tail());
                     let a1v = a[1].clone();
                     d1 = self.deref_shallow(&t);
@@ -6286,7 +6271,7 @@ impl WamState {
                     let last = a1.len() - 1;
                     for i in 0..last {
                         let (x, y) = (a1[i].clone(), a2[i].clone());
-                        if !self.unify_floats::<EXACT>(&x, &y) { return false; }
+                        if !self.unify(&x, &y) { return false; }
                     }
                     // Continue on the LAST argument in this loop: for a cons
                     // cell that is the tail, so a long chain costs no stack.
@@ -6299,7 +6284,7 @@ impl WamState {
                     if l1.len() != l2.len() { return false; }
                     for i in 0..l1.len() {
                         let (x, y) = (l1[i].clone(), l2[i].clone());
-                        if !self.unify_floats::<EXACT>(&x, &y) { return false; }
+                        if !self.unify(&x, &y) { return false; }
                     }
                     return true;
                 }
@@ -6308,9 +6293,13 @@ impl WamState {
         }
     }
 
-    #[inline]
-    fn same_float<const EXACT: bool>(a: f64, b: f64) -> bool {
-        if EXACT { a.to_bits() == b.to_bits() } else { (a - b).abs() < f64::EPSILON }
+    /// Unify the result of an aggregate with what its variable holds already.
+    /// On a mismatch nothing stays bound.
+    pub fn unify_result(&mut self, existing: &Value, result: &Value) -> bool {
+        let mark = self.trail.len();
+        let ok = self.unify(existing, result);
+        if !ok { self.unwind_trail_to(mark); }
+        ok
     }
 
     /// Extract sub-arguments from the heap starting at a given index.
@@ -6333,7 +6322,7 @@ impl WamState {
         match (a, b) {
             (Value::Atom(x), Value::Atom(y)) => x == y,
             (Value::Integer(x), Value::Integer(y)) => x == y,
-            (Value::Float(x), Value::Float(y)) => x == y,
+            (Value::Float(x), Value::Float(y)) => same_float(*x, *y),
             (Value::Bool(x), Value::Bool(y)) => x == y,
             (Value::Ref(x), Value::Ref(y)) => x == y,
             (Value::Unbound(x), Value::Unbound(y)) => x == y,
