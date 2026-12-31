@@ -20,11 +20,17 @@ def rows():
     return [dict(x, right=x['A'] == 'yes') for x in out if x['A'] != 'broken' and x.get('B', x['A']) == x['A']]          # where two readers differ, none
 
 
+def weights(R):
+    mixed = np.array([x['years'] == 0 for x in R])
+    return np.where(mixed, NATURAL[0] / mixed.sum(), NATURAL[1] / (~mixed).sum())
+
+
 def main():
     R = rows()
+    import result
     y = np.array([x['right'] for x in R], float)
     mixed = np.array([x['years'] == 0 for x in R])
-    weight = np.where(mixed, NATURAL[0] / mixed.sum(), NATURAL[1] / (~mixed).sum())
+    weight = weights(R)
     fold, lost = np.random.default_rng(0).permutation(len(R)) % 10, {}
     print(f'{len(R)} statements, {mixed.sum()} with years that disagree; {int(y.sum())} right')
     for a in arms.ARMS:
@@ -35,8 +41,7 @@ def main():
         lost[a] = arms.loss(p, y)
         line = f'{a:7}'
         for name, m, u in (('natural mix', mixed | True, weight), ('years disagree', mixed, weight * 0 + 1)):
-            t = np.sort(p[m & (y == 1)])
-            c = t[int(.1 * len(t))]
+            c = result.keeping(p[m], y[m], .9, u[m])
             line += f'  {name}: log loss {np.average(lost[a][m], weights=u[m]):.3f}, wrong ones shown with 90% of the right ones {np.average(p[m & (y == 0)] >= c, weights=u[m & (y == 0)]):.0%}'
         print(line)
     for a, b in (('cheap', 'model'), ('both', 'model'), ('both', 'cheap'), ('direct', 'cheap'), ('tree', 'cheap'), ('logic', 'tree')):

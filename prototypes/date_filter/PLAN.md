@@ -31,7 +31,7 @@ Each is a logistic fit with a ridge of 1 (`arms.py`), trained on practice and fr
 | Arm | Sees |
 |---|---|
 | `model` | RoBERTa large (MNLI), untrained here, on the statement, on "It was not *when* that *clause*", and on the clause alone |
-| `cheap` | the model, and **the same periods that Prolog gets** (dates, spans, decades, "since", "until", "around"): do they all fit, does the nearest one to the verb fit, does the nearest one inside the same clause fit |
+| `cheap` | the model, and **the same periods that Prolog gets** (dates, spans, decades, "since", "until", "around"): do they all fit, does the nearest one to the verb fit, and does the nearest one fit when a comma, "and" and the like count as five more words |
 | `both` | `cheap`, and Prolog's answer |
 | `tree` | `cheap`, and the nearest period along spaCy's links |
 | `logic` | `tree`, and Prolog's answer |
@@ -40,12 +40,14 @@ Each is a logistic fit with a ridge of 1 (`arms.py`), trained on practice and fr
 
 "Nearest" is by words. If two are equally near and differ, the sign is 0. *Unknown* from Prolog is neither yes nor no.
 
-**Prolog's rules** (`times.pl`), in order: a date phrase on the verb; *as of*; "ten years later", counted from the verb before; a phrase on a noun of the verb; a year in the name of an event; a date in front of joined verbs; and the life dates after a name. What somebody *was* belongs to grown years. After "since 1984" and before "until 1968" the answer is unknown, and "around 1950" is never exact.
+**Prolog's rules** (`times.pl`), in order: a date phrase on the verb; *as of*; "ten years later", counted from the verb before; a phrase on a noun of the verb; a year in the name of an event; a date in front of joined verbs; and the life dates after a name. What somebody *was* belongs to grown years. After "since 1984" and before "until 1968" the answer is unknown.
+
+**What a gain would mean.** The rival knows the periods that the sentence mentions. Prolog also works some out: how long something lasted ("between 1950 and 1960"), "ten years later", and when in a life somebody was something. So FIRST measures that whole bundle of reading times, not only which date belongs to which event. Three of the rules are rules of thumb and not strict logic: "around 1950" is taken as five years either way, nobody is a physicist before 16, and most are something between 25 and 60.
 
 ## The sentences
 
-- Articles 18,000 to 58,000 of `../missing_rules/sample.py`, which no earlier work drew. Each text, article and paragraph id is taken once.
-- Left out by a hash that ignores spacing: every text of an earlier test, all 10,630 candidates of [`../search_lists`](../search_lists), and practice.
+- Articles 18,000 to 58,000 of `../missing_rules/sample.py`, which no earlier work drew. `run/source.json` pins the eight corpus files by hash, and the slice. Each text, article and paragraph id is taken once.
+- Left out by a hash that ignores spacing: every text of an earlier test, practice, and all 10,630 candidate texts of [`../search_lists`](../search_lists). Those were made again from the 330 raw files that its `frozen.json` pinned, and are the same.
 - Two groups, split by the bare years alone: **400 whose years disagree** (some fit the period and some don't) and **200 others**, drawn at random. If a group has fewer, all are used. No second draw. With under 300 of the first kind, the answer is *inconclusive*.
 - In practice 260 of 3,246 were of the first kind. Numbers for the natural mix are weighed back to the shares that the draw finds.
 
@@ -58,7 +60,7 @@ Log loss, with 95% intervals from 10,000 redraws of articles within each group.
 3. **THIRD, planned, not corrected. Natural mix: `cheap` over `model`.**
 4. **FOURTH, planned, not corrected. Natural mix: `both` over `model`.**
 
-For description: `direct`; the periods over bare years; FIRST without *unknown*, and where Prolog has or hasn't an answer; how often it has one, in each group; each rule against the readers. As a filter: right and wrong ones shown at the cutoff that kept 90% of the right ones in practice, and wrong ones shown when each arm keeps 80%, 90% and 95%.
+For description: `direct`; the periods over bare years; FIRST without *unknown*, and where Prolog has or hasn't an answer; how often it has one, in each group; each rule against the readers. As a filter: right and wrong ones shown at the cutoff that kept 90% of the right ones in practice, and wrong ones shown when each arm keeps at least 80%, 90% and 95%, with the share that it really kept. On the natural mix both shares are weighed. Statements with the same score are shown together. A group with nothing in it says *n/a*.
 
 ## Practice
 
@@ -85,8 +87,8 @@ For description: `direct`; the periods over bare years; FIRST without *unknown*,
 ## Steps
 
 1. dot reviews this plan and the code. 2. John says whether to run it.
-3. The sentences are drawn and scored by the model. `result.py freeze` draws them again to check, and records hashes of all code, weights, inputs, packets and versions. That is committed before anybody reads.
-4. Two blind readers judge every statement and a third settles the differences. They see only the sentence, the event and the period, and each says how the answers were made. Votes and statements are committed together, once.
-5. `result.py score` runs once and `again` must give the same text. No rule, weight or label changes afterwards. If a packet turns out faulty, everything stops and it is reported.
+3. The sentences are drawn and scored by the model. `result.py freeze` draws them again from the pinned corpus to check, and checks that each part of the scores belongs to these items and these weights. It records hashes of all code, model files, inputs, scores, packets and versions. That is committed before anybody reads, and dot looks at it.
+4. Two blind readers judge every statement, and a third gets only the ones they differ on, without their answers. All see only the sentence, the event and the period, and each says how the answers were made. An answer file must hold its own packet's numbers, each once. Votes and hashes of the answer files are committed together, once, after the freeze.
+5. `result.py score` reads the votes again from those files, runs once, and `again` must give the same text. No rule, weight or label changes afterwards. If a packet turns out faulty, everything stops and it is reported.
 
-`test_result.py` rehearses steps 3 to 5 on made-up sentences and answers, with faults put in.
+`test_result.py` rehearses steps 3 to 5 on made-up sentences and answers, with faults put in: crossed packets, a missing statement, a changed answer file, scores of other items, and votes that don't come after the freeze.
