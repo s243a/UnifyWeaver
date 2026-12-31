@@ -1,6 +1,18 @@
 # Which link of a loop should go? A blind test of counts and entropy
 
-**Status:** plan, for review. Nothing has been judged. It carries out Part 1 of the
+**Status:** stopped by its own rule, before any judging. The run of section 7 was made once, on 31 December 2026, and
+neither part can go to the judges:
+
+| | needed | found |
+|---|---:|---:|
+| weight of the 96 groups, in equal clusters | 20 | 14.8 |
+| pairs where entropy goes against counts | 20 | 16 of 72 |
+
+So whether counts choose better links than file order isn't known, and file order stays. The numbers are in
+[MEANING.md](../../examples/ptx_category_neighbours/MEANING.md#the-loops-overlap-too-much-for-the-test). The rules below are as they were before the run.
+A study that weighs clusters equally would be a new question with its own plan and John's yes. It wouldn't rescue this one.
+
+The plan carries out Part 1 of the
 [design](CATEGORY_PARENT_MEANING_DESIGN.md) for the arms that are left, on the loops
 [found in the full English graph](../../examples/ptx_category_neighbours/MEANING.md). Each step that runs or
 judges anything needs John's word.

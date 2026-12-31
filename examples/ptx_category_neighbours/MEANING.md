@@ -2,7 +2,7 @@
 
 The rules, the test and its order are in
 [CATEGORY_PARENT_MEANING_DESIGN.md](../../docs/proposals/CATEGORY_PARENT_MEANING_DESIGN.md).
-This page says what is built and what the three runs showed. **No pick or cut has been judged,
+This page says what is built and what the four runs showed. **No pick or cut has been judged,
 so nothing here says that a parent got better.** It is opt-in: [DESCENDANTS.md](DESCENDANTS.md) and its
 predicates are as they were, and so is the compiler.
 
@@ -13,7 +13,7 @@ predicates are as they were, and so is the compiler.
 | [`meaning_run.py`](meaning_run.py) | the steps that need no judge: `gate`, `changes`, `check` |
 | [`full_graph_loops.py`](full_graph_loops.py) | step 5 of the design: how many cycles the full English graph has that could be tested. Links and titles only |
 | [`full_graph_cuts.py`](full_graph_cuts.py) | in how many of those cycles counts cut other links than file order does, which decides whether counts against file order can be tested |
-| [`full_graph_entropy.py`](full_graph_entropy.py) | in how many cycles of two categories topic entropy keeps the other link than counts do, and the list of groups for the judges. Not run yet |
+| [`full_graph_entropy.py`](full_graph_entropy.py) | in how many cycles of two categories topic entropy keeps the other link than counts do, and the list of groups for the judges |
 | [`loop_ballot.py`](loop_ballot.py) | the blind ballot and its score, by the [test plan](../../docs/proposals/CATEGORY_LOOP_CUTS_TEST_PLAN.md). Not used yet |
 | [`run_bounded.py`](run_bounded.py) | runs one command under a limit on memory and time |
 
@@ -102,15 +102,16 @@ One run of `full_graph_loops.py` at `54d1ed92f`, on 28 December 2026: 48 seconds
 
 No group in the 272 ran into a limit. The 3 that were too large to try all share a category with a slice.
 
-- **Counts against file order (A3 against A2) can be tested, and needs no embeddings.** The two cut
-  different links in 96 of the 248 groups ([below](#where-counts-and-file-order-cut-different-links)).
+- **Counts against file order (A3 against A2)** needs no embeddings. The two cut different links in 96 of the
+  248 groups ([below](#where-counts-and-file-order-cut-different-links)), but those
+  [overlap too much](#the-loops-overlap-too-much-for-the-test) for the test as planned.
 - **Distance and counts against counts alone (B against A3, test 1b)** can differ in the 116 larger
   groups at most. In a group of two the distances tie, so both make the same cut. On the two
   development graphs they differed in 3 of 12 groups.
 - **Entropy against counts inside a pair** can go opposite ways in at most 72 of the 132: counts have
   to differ, and the side with fewer categories below needs at least two of them. That is a limit and
-  not a forecast, since those two also have to be in different topics. The number isn't known before
-  titles are embedded. With 40 decided pairs an exact two-sided sign test needs 27 wins, and has about
+  not a forecast, since those two also have to be in different topics. It turned out to be 16
+  ([below](#the-loops-overlap-too-much-for-the-test)). With 40 decided pairs an exact two-sided sign test needs 27 wins, and has about
   79% power if the true rate is 72%. So it could show a large effect, not a small one. It would be
   exploratory, and wouldn't reopen the gate above.
 - **Few categories are touched directly.** At most 2,264 have two or more eligible parents inside one
@@ -143,7 +144,7 @@ One run of `full_graph_cuts.py` at `901978bb0`, on 31 December 2026: 4 minutes 5
 | larger | 116 | 60 | 4 |
 | all, without titles that look like housekeeping (only describes) | 220 | 83 | 21 |
 
-- **The test is feasible.** The rule set before the run: a group where counts tie can't be decided, and
+- **There are enough groups for a test.** The rule set before the run: a group where counts tie can't be decided, and
   with fewer than 40 left that differ there is no test. None of the 96 is a tie, and 70 were planned for.
   How many the judges can decide isn't known. If all 96 were decided, 59 wins would pass, with a power
   of 88% if counts are right in two groups of three and the groups are independent. The design's floor of 40 decided groups stays.
@@ -159,6 +160,36 @@ One run of `full_graph_cuts.py` at `901978bb0`, on 31 December 2026: 4 minutes 5
 | [`results/full_graph_cuts.json`](results/full_graph_cuts.json), checked again on another machine | `b98ecd2c46787606474d63ca21cfb6e930e6595bbfa61f02c89e5fa4c864f81e` |
 | `cuts.jsonl`, both cuts of each of the 248 groups, not in the repo | `3fd9887eca6ffe06df6667cb1dc3cc643be722152e6165d494d256b554b35d76` |
 | the places of the links drawn | `0e0316518d49ff7f114294d85b341ee1eec710a1cb13e1d76c59b59b521978df` |
+
+## The loops overlap too much for the test
+
+One run of `full_graph_entropy.py` at `56bd6f4b2`, on 31 December 2026: 12 minutes 18 seconds on the CPU, 2,830 MB
+at most, exit code 0. It encoded 271,996 titles and followed the [test plan](../../docs/proposals/CATEGORY_LOOP_CUTS_TEST_PLAN.md).
+
+| of the 96 groups where counts and file order cut different links | |
+|---|---:|
+| clusters, when a shared category one link away joins two groups | 66 |
+| the largest | 23, 4, then five of 2 |
+| **they weigh as much as so many equal clusters (at least 20 needed)** | **14.8** |
+| the same when categories with over 500 children join groups too | 1.3 |
+
+- **So no ballot was made.** Nothing has been judged, and it isn't known which way of cutting is better.
+- **The 23 are a chain,** mostly of political and regional history, where each group shares a neighbour with another.
+- **The big shared categories are mostly upkeep.** `Commons_category_link_is_on_Wikidata` alone touches 59 of the 96.
+
+| what entropy says of the 72 pairs where it could differ from counts | |
+|---|---:|
+| keep the same link | 54 |
+| keep the other link | 16 |
+| a tie, or a draw too small to tell | 1 and 1 |
+
+- **In pairs, entropy seldom changes the cut:** it agrees with counts in 54 of the 70 it decides (77%). Whether it is right
+  in the other 16 isn't known. The plan asked for 20 before judging them, so they are only counted.
+
+| file | SHA-256 |
+|---|---|
+| [`results/full_graph_entropy.json`](results/full_graph_entropy.json), checked again on another machine | `3743063b7f1b6f6daa9dc4ed3110a9ce21b1c3f3d12f132f1e91e0a64f953625` |
+| `roster.jsonl`, the groups with each rule's cut, kept out of the repo while someone may still judge them | `18f74e1a65ba9beef764042444dea17803389152b544d2adffbbaaa36c57c7b7` |
 
 ## Running it
 
