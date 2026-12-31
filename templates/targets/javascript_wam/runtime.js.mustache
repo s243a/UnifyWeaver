@@ -3647,8 +3647,35 @@ function unwind_cut_barriers(state, cutLen) {
   while ((state.cut_stack || []).length > cutLen) pop_cut_barrier(state);
 }
 
-function note_drive_result(state, drive_id, ok) {
+function drive_is_awaited(state, drive_id) {
+  const awaited = state._await_drive;
+  if (!drive_id || !awaited) return false;
+  return awaited.indexOf(drive_id) >= 0;
+}
+
+function push_await_drive(state, drive_id) {
   if (!drive_id) return;
+  if (!state._await_drive) state._await_drive = [];
+  state._await_drive.push(drive_id);
+}
+
+function pop_await_drive(state, drive_id) {
+  clear_drive_result(state, drive_id);
+  const awaited = state._await_drive;
+  if (!awaited) return;
+  const idx = awaited.lastIndexOf(drive_id);
+  if (idx >= 0) awaited.splice(idx, 1);
+  if (awaited.length === 0) delete state._await_drive;
+  if (state._drive_result && Object.keys(state._drive_result).length === 0) {
+    delete state._drive_result;
+  }
+}
+
+function note_drive_result(state, drive_id, ok) {
+  // Completion records exist only while a catch retry is waiting for
+  // this drive, including a nested retry owner. Ordinary metacalls
+  // must not leave a permanent entry.
+  if (!drive_is_awaited(state, drive_id)) return;
   if (!state._drive_result) state._drive_result = Object.create(null);
   state._drive_result[drive_id] = ok === true;
 }
@@ -4168,10 +4195,14 @@ function drive_catch_answer(program, state, floor, drive_id) {
   let ok = false;
   try {
     let guard = 0;
+    const limit = (typeof Runtime.catch_drive_limit === "number" && Runtime.catch_drive_limit > 0)
+      ? Runtime.catch_drive_limit
+      : 100000;
     while (drive_id && !ball_in_flight(state) && state.meta && meta_chain_contains(state, drive_id)) {
-      if (++guard > 100000) {
-        ok = false;
-        break;
+      if (++guard > limit) {
+        // A runtime limit, not a Prolog ball. catch/3 must not treat
+        // this as an ordinary throw, and the finally blocks still run.
+        throw new Error("JS WAM catch redo: drive guard exhausted");
       }
       const live_id = state.meta.drive_id;
       if (drive_metacall(program, state) === true) {
@@ -4266,26 +4297,34 @@ function retry_catch_redo(state, cp) {
   // treats that owner as asynchronous and drives the outer continuation
   // while this redo helper is still on the stack.
   return with_owner_sync_drive(state, frame.drive_id, function () {
-    clear_drive_result(state, frame.drive_id);
-    const ok = next_catch_answer(program, state, frame.floor, frame.drive_id);
-    if (ball_in_flight(state)) {
-      const ball = state.ball;
-      if (frame.phase === "recovery") {
-        restore_machine(state, frame.pre_snap);
-        while (state.cps.length > frame.floor) state.cps.pop();
-        state.ball = ball;
+    // This retry is the only waiter for the owner completion record.
+    // A nested catch retry pushes its own owner and pops it in finally.
+    push_await_drive(state, frame.drive_id);
+    try {
+      clear_drive_result(state, frame.drive_id);
+      const ok = next_catch_answer(program, state, frame.floor, frame.drive_id);
+      if (ball_in_flight(state)) {
+        const ball = state.ball;
+        if (frame.phase === "recovery") {
+          restore_machine(state, frame.pre_snap);
+          while (state.cps.length > frame.floor) state.cps.pop();
+          state.ball = ball;
+          return false;
+        }
+        if (recover_caught_ball(program, state, frame, ball) !== true) {
+          return false;
+        }
+        return resume_catch_continuation(state, cp);
+      }
+      if (ok !== true) {
+        // Runtime.backtrack owns the search underneath a failed retry.
         return false;
       }
-      if (recover_caught_ball(program, state, frame, ball) !== true) {
-        return false;
-      }
+      push_catch_redo(program, state, frame);
       return resume_catch_continuation(state, cp);
+    } finally {
+      pop_await_drive(state, frame.drive_id);
     }
-    if (ok !== true) {
-      return Runtime.backtrack(state);
-    }
-    push_catch_redo(program, state, frame);
-    return resume_catch_continuation(state, cp);
   });
 }
 
@@ -4644,6 +4683,9 @@ function meta_collect_goal(pred, arity) {
   if (pred === "," || pred === ";" || pred === "->" || pred === "*->") return true;
   if (pred === "\\+" || pred === "not" || pred === "once" || pred === "ignore") return true;
   if (pred === "^" || pred === "!") return true;
+  // catch/3 has no label of its own. The builtin stub is three
+  // instructions, and a copied user label can land on that stub.
+  if (pred === "catch" && arity === 3) return true;
   return false;
 }
 
@@ -6060,9 +6102,6 @@ Runtime.collect_run = function (program, state, onSolution) {
       if (!state.halt) return;
       onSolution(state);
       if (Runtime.backtrack(state) !== true) return;
-      // A tail catch redo can finish the query inside backtrack and
-      // leave halt set. Clearing it re-executes the stale PC.
-      if (state.halt !== true) state.halt = false;
     }
   }
   while (true) {
@@ -6080,7 +6119,6 @@ Runtime.collect_run = function (program, state, onSolution) {
     onSolution(state);
     Runtime._prof.backtracks += 1;
     if (Runtime.backtrack(state) !== true) return;
-    if (state.halt !== true) state.halt = false;
   }
 };
 
