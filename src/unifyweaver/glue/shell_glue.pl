@@ -28,6 +28,7 @@
 ]).
 
 :- use_module(library(lists)).
+:- use_module('../core/python_finder').
 :- use_module(goal_inference, [
     infer_steps_from_goal/2,
     infer_steps_from_goal/3
@@ -395,14 +396,15 @@ generate_pipeline(Steps, Options, Script) :-
     ;   SetFlags = 'set -euo pipefail'
     ),
 
+    python_setup_for_command(PipelineCmd, PythonSetup),
     format(atom(Script),
 '#!/bin/bash
 # Generated UnifyWeaver Pipeline
 ~w
 
-~w \\
+~w~w \\
     | ~w~w
-', [SetFlags, InputCmd, PipelineCmd, OutputRedir]).
+', [SetFlags, PythonSetup, InputCmd, PipelineCmd, OutputRedir]).
 
 %% steps_to_pipeline(+Steps, -PipelineCmd)
 steps_to_pipeline([Step], Cmd) :-
@@ -417,7 +419,7 @@ steps_to_pipeline([Step|Rest], Cmd) :-
 step_to_command(step(_Name, awk, ScriptPath, _Opts), Cmd) :-
     format(atom(Cmd), 'awk -f "~w"', [ScriptPath]).
 step_to_command(step(_Name, python, ScriptPath, _Opts), Cmd) :-
-    format(atom(Cmd), 'python3 "~w"', [ScriptPath]).
+    format(atom(Cmd), '"$_uw_py" "~w"', [ScriptPath]).
 step_to_command(step(_Name, bash, ScriptPath, _Opts), Cmd) :-
     format(atom(Cmd), 'bash "~w"', [ScriptPath]).
 step_to_command(step(_Name, go, BinaryPath, _Opts), Cmd) :-

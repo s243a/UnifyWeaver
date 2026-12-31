@@ -113,6 +113,10 @@ jobs:
         run: |
           swipl -g "asserta(user:file_search_path(library, 'src/unifyweaver/core')), asserta(user:file_search_path(library, 'tests/core')), use_module(library(test_policy)), test_policy, halt."
 
+      - name: Run Python finder tests (generated scripts pick a working Python 3)
+        run: |
+          swipl -q -g run_tests -t halt tests/core/test_python_finder.pl
+
       - name: Run root-metric directive tests
         run: |
           swipl -q -g run_tests -t halt tests/core/test_root_metric.pl
