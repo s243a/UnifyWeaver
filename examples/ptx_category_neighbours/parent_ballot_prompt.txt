@@ -1,0 +1,21 @@
+Each line below has a number, a Wikipedia category, and two categories, A and B, that it is filed
+under. For each line, answer one question: which of the two tells you more about the category?
+
+Imagine that you know only the title of A, or only the title of B, and have to guess what the
+category holds. The one that gives you the better idea tells you more.
+
+  a        A tells you more.
+  b        B tells you more.
+  same     Neither tells you more than the other.
+  unsure   You don't know what a title means, so you can't say.
+
+A title about running Wikipedia, and not about a subject, tells you nothing about the category.
+
+Two examples: "Lighthouses in Ireland | A: Lighthouses | B: Buildings" is a.
+"Violins | A: 1550s introductions | B: Stringed instruments" is b.
+
+Go by the titles alone. Don't look anything up, and don't open other files. Judge every line by
+itself. A and B are in random order, and the shorter or longer title is no hint.
+
+Answer with one line for each line below, in the same order: its number, a space, and a, b, same
+or unsure. Write nothing else.

@@ -146,13 +146,13 @@ def make(rows, entropy, prompt, judges=JUDGES):
     return files, key
 
 
-def answers(packet, text):
+def answers(packet, text, allowed=SAYS):
     """{number: answer} of one packet, which has to answer each of its lines once and nothing else."""
     want = re.findall(r"^(\d{3})  ", packet, re.M)
     got = re.findall(r"^\s*(\d{3})[ \t:.]+(\w+)\s*$", text.lower(), re.M)
     said = dict(got)
     if len(got) != len([x for x in text.splitlines() if x.strip()]) or len(said) != len(got) or \
-            set(said) != set(want) or not set(said.values()) <= set(SAYS):
+            set(said) != set(want) or not set(said.values()) <= set(allowed):
         raise ValueError("not one answer for each line")
     return said
 
@@ -278,23 +278,23 @@ def tally(rows, entropy, key, said):
     return {**out, "groups": each}
 
 
-def frozen_at(folder, want):
-    """frozen.json, if it and every file it names are as they were frozen."""
+def frozen_at(folder, want, script=__file__):
+    """frozen.json, if it, the script and every file it names are as they were frozen."""
     data = (folder / "frozen.json").read_bytes()
     frozen = json.loads(data)
-    if digest(data) != want or digest(Path(__file__).read_bytes()) != frozen["script_sha256"] or \
+    if digest(data) != want or digest(Path(script).read_bytes()) != frozen["script_sha256"] or \
             any(digest((folder / name).read_bytes()) != sha for name, sha in frozen["files"].items()):
         raise SystemExit("not what was frozen")
     return frozen
 
 
-def said_in(folder, frozen):
+def said_in(folder, frozen, allowed=SAYS):
     """({judge: {number: answer}}, {file: its hash}), with an answer for every line of every packet."""
     said, used = collections.defaultdict(dict), {}
     for name in sorted(set(frozen["files"]) - {"key.json"}):
         path = folder / name.replace(".txt", ".answers.txt")
         try:
-            said[name.split("_")[0]].update(answers((folder / name).read_text(encoding="utf-8"), path.read_text(encoding="utf-8")))
+            said[name.split("_")[0]].update(answers((folder / name).read_text(encoding="utf-8"), path.read_text(encoding="utf-8"), allowed))
         except (OSError, ValueError) as e:
             raise SystemExit(f"{path.name}: {e}") from None
         used[path.name] = digest(path.read_bytes())
