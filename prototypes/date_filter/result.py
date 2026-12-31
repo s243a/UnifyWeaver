@@ -225,6 +225,9 @@ def differ(work, votes):
 def third(work):
     check(work)
     text = differ(work, first_two(work)[1])
+    if not text:
+        print('the first two agree on every item: no third reader')
+        return
     with open(f'{work}/packets/t000.jsonl', 'x') as f:
         f.write(text)
     print(text.count('\n'), 'items for a third reader')
@@ -291,6 +294,8 @@ def text_of(rows, label, fitted, found):
     for name, c in counts.items():
         out.append(f'{name}: {sum(c.values())} statements, ' + ', '.join(f'{c[a]} {a}' for a in sorted(ANSWERS)) + '. Broken ones are left out below.')
     rows = [r for r in every if label[r['n']] != 'broken']
+    if not rows:
+        return '\n'.join([*out, 'FIRST, the one primary question: inconclusive (every statement is broken)']) + '\n'
     y = np.array([label[r['n']] == 'yes' for r in rows], int)
     mixed = np.array([r['years'] == 0 for r in rows])
     kept = [sum((r['years'] == 0) == m for r in every) for m in (True, False)]

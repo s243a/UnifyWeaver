@@ -67,6 +67,12 @@ def test_cutoffs_go_by_weight_and_ties_go_together():
     assert result.shown(p, y * 0, p > 0, w, .8) == 'n/a of the right and 27.3% of the others shown'
 
 
+def test_all_broken_is_inconclusive():
+    rows = [dict(json.loads(x), n=n) for n, x in zip(range(4), open(f'{HERE}/run/practice.jsonl'))]
+    said = result.text_of(rows, dict.fromkeys(range(4), 'broken'), result.read(result.TRAINED), [2, 2])
+    assert said.endswith('inconclusive (every statement is broken)\n')
+
+
 @pytest.mark.parametrize('years, answers', [((0,), ('yes', 'no')), ((1,), ('yes', 'no')), ((0, 1), ('yes',)), ((0, 1), ('no',)), ((0, 1), ('broken', 'unknown'))])
 def test_an_empty_group_does_not_stop_the_count(years, answers):
     rows = [dict(json.loads(x), n=n, years=years[n % len(years)]) for n, x in zip(range(24), open(f'{HERE}/run/practice.jsonl'))]
@@ -227,6 +233,7 @@ def test_votes_from_before_the_freeze(place):
             for who in 'AB':
                 place.answer(name[:-6], who)
     place.commit()
+    assert 'no third reader' in place.step('third') and not (place.work / 'packets/t000.jsonl').exists()
     place.step('collect')
     subprocess.run(['git', '-C', place.top, 'reset', '-q', '--soft', 'HEAD~1'], check=True)          # freeze and votes in one commit
     place.commit()

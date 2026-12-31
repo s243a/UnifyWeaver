@@ -47,7 +47,7 @@ Each is a logistic fit with a ridge of 1 (`arms.py`), trained on practice and fr
 ## The sentences
 
 - Articles 18,000 to 58,000 of `../missing_rules/sample.py`, which no earlier work drew. `run/source.json` pins the eight corpus files by hash, and the slice. Each text, article and paragraph id is taken once.
-- Left out by a hash that ignores spacing: every text of an earlier test, practice, and all 10,630 candidate texts of [`../search_lists`](../search_lists). Those were made again from the 330 raw files that its `frozen.json` pinned, and are the same.
+- Left out by a hash that ignores spacing: every text of an earlier test, practice, and all 10,630 candidate texts of [`../search_lists`](../search_lists). Those were made again from the 636 candidate files that its `frozen.json` pinned (330 of the pairs were kept), and are the same.
 - Two groups, split by the bare years alone: **400 whose years disagree** (some fit the period and some don't) and **200 others**, drawn at random. If a group has fewer, all are used. No second draw. With under 300 of the first kind, the answer is *inconclusive*.
 - In practice 260 of 3,246 were of the first kind. Numbers for the natural mix are weighed back to the shares that the draw finds.
 
