@@ -9,7 +9,6 @@ trial separate: this experiment has its own policy hash and evidence window.
 from __future__ import annotations
 
 import argparse
-import functools
 import hashlib
 import json
 import re
@@ -25,18 +24,24 @@ PATHS = re.compile(
     r"|tests/(?:lean_sidecar|antt_sidecar)/"
     r"|tests/fixtures/antt/"
 )
+# Besides the baseline's build/loader names, recognize proof-toolchain and
+# build markers that do not have a generic configuration-file suffix.
+PROOF_BUILD_FILE = re.compile(
+    r"(?:.*/)?(?:lean-toolchain|lakefile\.lean|lake-manifest\.json"
+    r"|rust-toolchain|BUILD(?:\.bazel)?|WORKSPACE(?:\.bazel)?|MODULE\.bazel"
+    r"|[^/]+\.bzl|\.bazelrc)$"
+)
 REFS = r"lean_sidecars|antt_sidecars|lean_sidecar_assets|tests/(lean_sidecar|antt_sidecar)|fixtures/antt"
 EXCLUDE = (
-    ":!*.md", ":!src/unifyweaver/targets/lean_sidecars.pl",
-    ":!src/unifyweaver/targets/antt_sidecars.pl",
-    ":!src/unifyweaver/targets/lean_sidecar_assets", ":!tests/lean_sidecar",
-    ":!tests/antt_sidecar", ":!tests/fixtures/antt",
-    ":!scripts/ci/ci_plan_proof_sidecars_shadow.py",
-    ":!tests/test_ci_plan_proof_sidecars_shadow.py",
+    ":(top,exclude)*.md", ":(top,exclude)src/unifyweaver/targets/lean_sidecars.pl",
+    ":(top,exclude)src/unifyweaver/targets/antt_sidecars.pl",
+    ":(top,exclude)src/unifyweaver/targets/lean_sidecar_assets", ":(top,exclude)tests/lean_sidecar",
+    ":(top,exclude)tests/antt_sidecar", ":(top,exclude)tests/fixtures/antt",
+    ":(top,exclude)scripts/ci/ci_plan_proof_sidecars_shadow.py",
+    ":(top,exclude)tests/test_ci_plan_proof_sidecars_shadow.py",
 )
 
 
-@functools.cache
 def externally_named(tree):
     """Any external literal reference, including one in a new test, fails full.
 
@@ -45,7 +50,7 @@ def externally_named(tree):
     """
     try:
         p = subprocess.run(
-            ["git", "grep", "-qE", "-e", REFS, tree, "--", ".", *EXCLUDE],
+            ["git", "grep", "-qE", "-e", REFS, tree, "--", ":/", *EXCLUDE],
             capture_output=True,
         )
         return p.returncode != 1
@@ -56,14 +61,21 @@ def externally_named(tree):
 def plan(changes, tree="HEAD", *, event="pull_request"):
     baseline = ci_plan.plan(changes, tree)
     selected, files, why = set(ci_plan.ALWAYS), [], []
+    # Scan at most once per plan; never reuse a mutable ref or a repository
+    # result across calls (the caller can change repository or move HEAD).
+    external_refs = None
     if event != "pull_request" or not changes:
         selected = set(ci_plan.EVERYTHING)
         why = ["only readable, nonempty pull-request diffs are candidates"]
     else:
         for path, status, mode in changes:
             checks, reason = ci_plan.checks_for(path, status, mode, tree)
-            if reason == "no rule claims it" and PATHS.match(path):
-                if externally_named(tree):
+            if PATHS.match(path) and (ci_plan.BUILD_FILE.match(path) or PROOF_BUILD_FILE.match(path)):
+                checks, reason = ci_plan.EVERYTHING, "proof-sidecar build or loader file"
+            elif reason == "no rule claims it" and PATHS.match(path):
+                if external_refs is None:
+                    external_refs = externally_named(tree)
+                if external_refs:
                     reason = "proof sidecar is named elsewhere, or git cannot say"
                 else:
                     checks, reason = ci_plan.ALWAYS, "candidate isolated proof sidecar"
