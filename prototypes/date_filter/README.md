@@ -19,7 +19,7 @@ Is a statement like *Lee was mayor before 1966* supported by its sentence? The a
 
 - **FIRST, the one primary question, helps:** `both` over `cheap` where dates disagree, log loss lower by 0.091 (0.050 to 0.132). The second practice set gave 0.069 before its mistakes were used to change rules. That was the guess beforehand, not a separate confirmation.
 - **SECOND, planned but not corrected for asking more than one question, helps:** Prolog's rules over spaCy's links alone, by 0.052 (0.014 to 0.090).
-- **THIRD and FOURTH, planned and not corrected either, help:** on the everyday mix, plain date comparing over the model by 0.284 (0.209 to 0.357), and all of it by 0.298 (0.225 to 0.367). `both` over `cheap` there was not a planned question. The difference is small, and at about 90% kept (90.2% and 90.9%) fewer others weren't shown. About 1 in 12 of these sentences has dates that disagree.
+- **THIRD and FOURTH, planned and not corrected either, help:** on the everyday mix, plain date comparing over the model by 0.284 (0.209 to 0.357), and all of it by 0.298 (0.225 to 0.367). `both` over `cheap` there was not a planned question. The difference is small, and at about 90% of the right ones (90.2% and 90.9%) Prolog brought no further reduction. About 1 in 12 of these sentences has dates that disagree.
 - FIRST measures the whole bundle: which date belongs to which event, how long things lasted, relative dates and life dates. An arm with only the rules that link a date to the verb was 0.068 better than `cheap`. It was fitted apart, so that isn't a share of the 0.091.
 - **Prolog alone:** it answered 384 of the 593, and 360 of those (94%) agree with the readers. It had no answer for the rest, mostly because no date belongs to the verb by its rules.
 
