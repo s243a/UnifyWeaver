@@ -55,7 +55,15 @@ rr_clause((rr_bagof(L) :- bagof(X, rrp(X), L))).
 rr_clause((rr_setof(L) :- setof(X, rrq(X), L))).
 rr_clause((rr_from(L) :- rrp(X), X > 1, findall(Y, ( rrp(Y), Y >= X ), L))).
 rr_clause((rr_nested(L) :- findall(k(X, M), ( rrk(X, _), findall(Y, rrk(X, Y), M) ), L))).
+rr_clause(rr_tiny(1.0e-17)).
+rr_clause((rr_floats(L) :- findall(X, rr_tiny(X), L))).
+rr_clause(rr_minus(-0.0)).
+rr_clause((rr_zeros(L) :- findall(X, rr_minus(X), L))).
+rr_clause((rr_fsum(N) :- aggregate_all(sum(X), rr_tiny(X), N))).
+rr_clause((rr_fmax(N) :- aggregate_all(max(X), rr_tiny(X), N))).
 rr_clause((rr_twice(L) :- findall(X, rrf(X), L), findall(Y, rrf(Y), L))).
+% An aggregate with alternatives before it.
+rr_clause((rr_any(L) :- rrs(_), rr_list(L))).
 % A goal before the aggregate: with parallel_aggregates(true) this one is a
 % ParAggregate instruction (checked below).
 rr_clause((rr_down(0, []))).
@@ -63,6 +71,8 @@ rr_clause((rr_down(N, [N|T]) :- N > 0, M is N - 1, rr_down(M, T))).
 rr_clause((rr_open(0, z))).
 rr_clause((rr_open(N, f(N, _)) :- N > 0, M is N - 1, rr_open(M, _))).
 rr_clause((rr_ready(_))).
+rr_clause(rr_step(_, 1.0e-17)).
+rr_clause((rr_parf(L) :- rr_ready(1), findall(D, ( rrp(X), rr_down(X, _), rr_step(X, D) ), L))).
 rr_clause((rr_par(L) :- rr_ready(1), findall(D, ( rrp(X), rr_down(X, D) ), L))).
 rr_clause((rr_parv(L) :- rr_ready(1), findall(D, ( rrp(X), rr_open(X, D) ), L))).
 
@@ -107,6 +117,31 @@ rr_query(nil, rr_list([])).
 rr_query(atom, rr_list(foo)).
 rr_query(undo, (L = [X, 7|_], ( rr_list(L) -> write(yes) ; var(X), write(undone) ))).
 rr_query(undo_next, (member(L, [[X, 7, Y], [Y, X, 3]]), rr_list(L), write(v(X, Y)))).
+% Floats: 1.0e-17 is not 0.0, though it is closer than the epsilon of unify.
+rr_query(float_sum, (rr_fsum(1.0e-17), write(yes))).
+rr_query(float_sum_near, rr_fsum(0.0)).
+rr_query(float_max_near, rr_fmax(0.0)).
+rr_query(float_list, (rr_floats([1.0e-17]), write(yes))).
+rr_query(float_near, rr_floats([0.0])).
+rr_query(float_tail_near, rr_floats([0.0|_])).
+rr_query(float_open, (rr_floats([X|T]), X == 1.0e-17, write(T))).
+rr_query(float_twice, (rr_floats([X|_]), rr_floats([X|T]), write(T))).
+rr_query(float_zero, rr_zeros([0.0])).
+rr_query(float_minus_zero, (rr_zeros([-0.0]), write(yes))).
+% A mismatch inside a goal that may fail: what was bound by then is undone, and
+% the clause goes on.
+rr_query(undo_naf, (L = [X, 7|_], \+ rr_list(L), var(X), write(undone))).
+rr_query(undo_naf_meta, (L = [X, 7|_], G = rr_list(L), \+ call(G), var(X), write(undone))).
+rr_query(undo_ignore, (L = [X, 7|_], G = rr_list(L), ignore(G), var(X), write(undone))).
+rr_query(undo_once, (L = [X, 7|_], ( once(rr_list(L)) -> write(yes) ; var(X), write(undone) ))).
+rr_query(undo_findall, (L = [X, 7|_], findall(L, rr_list(L), R), var(X), write(R))).
+rr_query(undo_meta_findall, (L = [X, 7|_], G = findall(Y, rrp(Y), L), \+ call(G), var(X), write(undone))).
+rr_query(undo_redo, (L = [X, 7|_], \+ rr_any(L), var(X), write(undone))).
+rr_query(undo_then, (member(L, [[X, 7|_], [X|_]]), G = rr_list(L), call(G), write(X))).
+rr_query(par_float, (rr_parf([X|_]), X == 1.0e-17, write(yes))).
+rr_query(par_float_near, rr_parf([0.0|_])).
+rr_query(par_undo_naf, (L = [X, z|_], G = rr_par(L), \+ call(G), var(X), write(undone))).
+rr_query(par_undo_then, (member(L, [[X, z|_], [X|_]]), G = rr_par(L), call(G), write(X))).
 rr_query(par_open, (rr_par([X|T]), write(v(X, T)))).
 rr_query(par_deep, (rr_par([_, [A|B]|_]), write(v(A, B)))).
 rr_query(par_free, (rr_par(L), write(L))).
@@ -158,6 +193,7 @@ rr_dir(Mode, Dir) :- atom_concat('output/test_wam_rust_aggregate_result_', Mode,
 
 rr_main("use std::env;
 use uw_rr::state::WamState;
+use uw_rr::value::Value;
 use uw_rr::{shared_wam_program, setup_foreign_predicates};
 
 // Runs each query named on the command line on a machine of its own. The first
@@ -175,6 +211,24 @@ fn main() {
         let ok = vm.run();
         println!(\"] {}\", ok);
     }
+    for (label, open) in [(\"rr_list/1\", 7), (\"rr_list/1\", 2), (\"rr_par/1\", 7)] {
+        direct(label, open);
+    }
+}
+
+// A query that is called by its label, with [X, second, Z] as its argument, and
+// what X and Z hold afterwards. Nothing is left to backtrack to on a failure.
+fn direct(label: &str, second: i64) {
+    let (code, labels) = shared_wam_program();
+    let mut vm = WamState::new(code, labels.clone());
+    setup_foreign_predicates(&mut vm);
+    let x = Value::Unbound(\"X\".to_string().into());
+    let z = Value::Unbound(\"Z\".to_string().into());
+    vm.set_reg_str(\"A1\", Value::list(vec![x.clone(), Value::Integer(second), z.clone()]));
+    vm.pc = labels[label];
+    let ok = vm.run();
+    let free = |v: &Value| matches!(vm.deref_var(v), Value::Unbound(_));
+    println!(\"direct {} {}: {} X free {} Z free {}\", label, second, ok, free(&x), free(&z));
 }
 ").
 
@@ -257,6 +311,15 @@ test(answers_as_swi, [forall(( rr_mode(Mode, _), rr_machine(Machine, _), rr_quer
     rr_key(Name, K),
     atom_concat(K, '/0[', Prefix),
     (   member(Got, Lines), string_concat(Prefix, _, Got) -> true ; Got = none ).
+
+% A failed query leaves nothing bound, also when it has no choice point to go
+% back to (the vm's own bindings, after a call by label).
+test(direct_query, [forall(( rr_mode(Mode, _), rr_machine(Machine, _) )),
+                    true(Got == [ "directrr_list/17:falseXfreetrueZfreetrue",
+                                  "directrr_list/12:trueXfreefalseZfreefalse",
+                                  "directrr_par/17:falseXfreetrueZfreetrue" ])]) :-
+    rr_answers(Mode, Machine, Lines),
+    findall(L, ( member(L, Lines), string_concat("direct", _, L) ), Got).
 
 % The parallel project must run ParAggregate, the plain one must not.
 test(parallel_instruction, true(Modes == [parallel])) :-

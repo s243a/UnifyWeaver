@@ -1,0 +1,16 @@
+from std.Nat use zero, suc, two, ℕ, ◌+◌, ◌*◌, mul-add, two-mul, add_comm, add_assoc, suc-mul
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from uwsumto.Model use sum_to, sum_to_base, sum_to_suc
+
+-- Independent proof from the opaque Model's public equations.
+-- Multiplication and addition are standard unary natural arithmetic.
+pub sum_to_twice : (n : ℕ) → two * sum_to n ≡ n * suc n
+sum_to_twice zero = ap (λ (x : ℕ). two * x) sum_to_base
+sum_to_twice (suc n) =
+    ap (λ (x : ℕ). two * x) (sum_to_suc n)
+    ∙ mul-add two (suc n) (sum_to n)
+    ∙ ap (λ (x : ℕ). two * suc n + x) sum_to_base
+    ∙ ap (λ (x : ℕ). x + n * suc n) (two-mul (suc n))
+    ∙ add_comm (suc n + suc n) (n * suc n)
+    ∙ sym (add_assoc (n * suc n) (suc n) (suc n))
+    ∙ ap (λ (x : ℕ). x + suc n) (sym (suc-mul n (suc n)))

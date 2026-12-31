@@ -2858,8 +2858,7 @@ impl CellWam {
                 let d = self.m.deref(v);
                 if self.unbound(d) {
                     self.m.bind(d.addr(), result);
-                } else if !self.m.unify(d, result) {
-                    // The caller backtracks, which undoes a part that did bind.
+                } else if !self.m.unify_result(d, result) {
                     return false;
                 }
             }
@@ -2977,7 +2976,7 @@ impl CellWam {
                     self.m.bind(d.addr(), rc);
                     true
                 } else {
-                    self.m.unify(d, rc)
+                    self.m.unify_result(d, rc)
                 }
             }
             None => {

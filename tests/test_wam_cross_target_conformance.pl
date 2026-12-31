@@ -719,7 +719,7 @@ ct_xfail(scala, term_names, wrong([order])).
 % name_goal: catch/3 does not find the clauses of a goal, or of a recovery, that is
 % a term with arguments. wat has no catch/3, and traps.
 ct_xfail(python, name_goal, wrong([goal_true, recovery])).
-ct_xfail(javascript, name_goal, wrong([caught, goal_true, recovery])).
+% javascript name_goal now matches SWI: catch/3 runs a goal that is a term.
 ct_xfail(c, name_goal, wrong([caught, goal_true, recovery])).
 ct_xfail(r, name_goal, wrong([caught, goal_true])).
 ct_xfail(r_functions, name_goal, wrong([caught, goal_true])).
@@ -745,7 +745,7 @@ ct_xfail(c, head_answers, wrong([copy])).
 ct_xfail(elixir, head_answers, wrong([dbl_twice])).
 ct_skip(wat, head_collect).
 ct_xfail(scala, head_collect, build_error(unsupported_instruction(switch_on_structure))).
-ct_xfail(javascript, head_collect, wrong([thr])).
+% javascript head_collect thr now matches SWI: catch/3 keeps the structured ball.
 ct_xfail(go, head_collect, wrong([pair_sum, nested])).
 ct_xfail(c, head_collect, wrong([pair_count, pair_set, pair_sum, thr, set_new, twin])).
 ct_xfail(r, head_collect, wrong([three, thr, twin, nested])).
@@ -771,7 +771,13 @@ ct_xfail(wat, head_lists, wrong([first, second, not_first, not_second, term, not
 ct_xfail(Target, catch_goal, wrong([redo, every, only_first, go_on, go_on_none])) :-
     member(Target, [haskell, go, rust]).
 ct_xfail(Target, catch_goal, wrong([some, caught, next, first, redo, every, go_on, go_on_none])) :-
-    member(Target, [scala, javascript, c]).
+    member(Target, [scala, c]).
+% javascript catch_goal: first-solution catch/3. some, caught, next and first
+% now match SWI. redo, every, go_on and go_on_none still need a later answer.
+% only_first asks for the shorter list and was false on the base only because
+% catch/3 failed entirely; with first-solution catch it is true, while SWI
+% redos and expects false.
+ct_xfail(javascript, catch_goal, wrong([redo, every, only_first, go_on, go_on_none])).
 ct_xfail(cpp, catch_goal, wrong([two_then_fail, two_then_none, only_first, go_on_none])).
 ct_xfail(Target, catch_goal, wrong([caught, two_then_fail, two_then_none, only_first, go_on_none])) :-
     member(Target, [r, r_functions]).

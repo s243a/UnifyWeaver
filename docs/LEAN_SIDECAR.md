@@ -31,6 +31,7 @@ source, **not** evidence that Lean accepted it.
 | `fold_sub_i64` | same as addition, accumulator - head (ordered, not head - accumulator) |
 | `fold_mul_i64` | same as addition, accumulator * head, recurse on tail (reversed operands refused even though integer multiplication commutes) |
 | `fold_sumsq_i64` | same as addition, exact accumulator + (head * head), recurse on tail; both operands of the inner square are the same head variable |
+| `sum_to_nat` | input mathematical natural number, output fresh; exact base 0/0, positive guard, n-1 recursion, n plus recursive result |
 
 The caller selects an explicit profile. Unsupported profile, operator,
 operand order, variable aliasing, clause shape, additional clauses/goals,
@@ -47,7 +48,7 @@ must isolate original source and justify its mode, domain and meaning.
 
 Refusal is `throw(refused(Reason))`; unexpected internal or I/O errors
 also return no package. The API reads exactly three fixed repository assets per
-emission. The test runner pins their SHA-256 hashes, including all three
+emission. The test runner pins their SHA-256 hashes, including all four
 input templates; the API trusts its local checkout, not a signed authority.
 The module-name prefix and strict ASCII name grammar exclude path
 injection, reserved package filenames, and system name/arity collision.
@@ -58,6 +59,18 @@ under the add profile, and now returns `profile_step_mismatch` there.
 The sum-of-squares extension uses a separate pinned template; all prior
 model files, shared library, old templates and toolchain pin stay unchanged.
 The exact sum-of-squares AST is refused by old profiles.
+The independent `sum_to_nat` template adds a Nat recurrence without changing
+any previous library or model bytes. For example:
+
+```prolog
+?- Text = "sum_to(0,0). sum_to(N,S):-N>0,N1 is N-1,sum_to(N1,S1),S is N+S1.",
+   lean_sidecar_package(sum_to_nat, Text, Package).
+```
+
+Its canonical fixture is byte-identical to the AnTT triangular-sum source;
+this does not establish a common trusted lowering or cross-kernel proof.
+Reversed operands, a changed base, a guard other than exact N > 0, aliased variables,
+and other recursive operations are refused rather than normalized.
 Each package describes just one predicate. The API never overwrites a
 file or combines packages; write only to a fresh private output directory.
 Across multiple independently emitted packages, reject duplicate or
@@ -87,8 +100,20 @@ arity) rather than coalescing or overwriting. There is no package manager.
   suffix using the generic ordered State/Law; actual-square and actual-sum
   equalities are separate assumptions for the proposed actual update,
   not machine arithmetic or source-to-machine equivalence evidence.
-* Checked wrappers return `Option Int`; this is a mathematical range test
-  after unbounded calculation, not machine checked arithmetic or a
+* The triangular sum model is only mathematical `Nat`: `model 0 = 0`
+  and `model (n+1) = (n+1) + model n` by construction. The additional
+  theorem `twice_model` proves `2 * model n = n * (n+1)` for every natural
+  n by structural induction, with explicit Nat distributivity and
+  arithmetic equalities; no division or rounding assumption is needed.
+  A separate importing consumer reuses all three exported proofs. The
+  pinned checker audit requires all fourteen generated and imported
+  Nat declarations across the two fixture namespaces to be axiom-free. The
+  model is not an Int wrapper or a machine-bounded profile: there is no
+  negative input inhabiting Nat, and no signed-range or runtime overflow
+  contract is claimed. SWI independently checks the pinned clauses for
+  inputs 0..65 plus negative-input refusal; this is finite evidence only.
+* The checked wrappers in the older i64 profiles return `Option Int`;
+  this is a mathematical range test after unbounded calculation, not machine checked arithmetic or a
   distinction between all possible runtime errors. Bounded wrappers use
   mathematical subtype values, not an i64 ABI.
 * Structural termination only for these Lean definitions; no claim about
@@ -110,7 +135,7 @@ python3 tests/lean_sidecar/test_sidecars.py --prove /tmp/lean-sidecar-proof-new
 ```
 
 Use new output directories and ordinary Python (not `-O`).
-`--emit-only` runs direct API checks, ten canonical/renamed emissions,
+`--emit-only` runs direct API checks, twelve canonical/renamed emissions,
 exact refusal diagnostics, and finite mathematical SWI oracle for reviewed
 fixtures. It explicitly reports that Lean did not execute. It does not
 require Lean. `--prove` requires the pinned Lean version and fails if
@@ -118,8 +143,11 @@ missing; fresh generated filenames and imports use the actual API package
 names. It compiles a separate importing consumer, checks the same oracle
 rows and checked-domain cases in Lean using kernel decide, checks expected
 false-theorem and missing-exported-proof failures/no .olean, and audits
-generated named constants for axiom dependencies. Existing source and
-template fixtures are protected by SHA-256; only the ten exact known test fixture files are consulted by the
-finite SWI oracle after admission, never a refusal or arbitrary source.
+generated named constants for axiom dependencies. The triangular-sum
+controls reject a false closed equality in an imported consumer and
+reject altered generated recurrence and base with the claimed proofs
+unchanged. Existing source and template fixtures are protected by SHA-256;
+only the twelve exact known test fixture files are consulted by the finite
+SWI oracle after admission, never a refusal or arbitrary source.
 This suite is explicit and separate from the normal test workflow; no CI
 claim is made before it is wired and run.

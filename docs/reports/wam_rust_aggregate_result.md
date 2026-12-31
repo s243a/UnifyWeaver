@@ -19,17 +19,24 @@ values. The comparison stood in four places: where an aggregate closes and in
 
 ## The fix
 
-All four unify. When the result does not match, the aggregate fails and the machine
-backtracks, which undoes what the unification had bound by then.
+All four unify, with `unify_result` on each machine. It differs from `unify` in two ways:
+
+- Two floats must be the same float, as in SWI-Prolog. `unify` takes floats that are less
+  than 2.2e-16 apart for equal, so `[1.0e-17]` would match `[0.0]`. The comparison did not.
+- When the result does not match, what was bound by then is undone at once. The machine
+  backtracks after it, but a query with no choice point left to go back to would keep a part
+  of the result in the caller's variables.
 
 `findall/3` and `aggregate_all/3` that are called as goals unified their result already.
 
 ## Checks
 
-- `tests/test_wam_rust_aggregate_result.pl` (new, in CI): 43 queries, compiled plain and
+- `tests/test_wam_rust_aggregate_result.pl` (new, in CI): 65 queries, compiled plain and
   with `parallel_aggregates(true)`, on both machines. What each query writes and whether it
-  succeeds are compared with SWI-Prolog. On the commit before, 98 of the 172 runs were
-  wrong.
+  succeeds are compared with SWI-Prolog. A mismatch is also tried under `\+`, `ignore/1`,
+  `once/1` and `findall/3` and with an alternative after it, and by calling a predicate by its
+  label, to see that its argument stays unbound. On main, 126 of the 265 checks
+  failed.
 - Conformance program `findall_partly` (new, all 12 queries in CI) on every target. The
   `bound` query of `findall_result`, an expected failure on Rust, is right.
 
@@ -43,3 +50,8 @@ backtracks, which undoes what the unification had bound by then.
   overwrites a term that is there already, and on C++, where a result that does not match
   ends the query instead of trying the next clause. They are expected failures there.
 - Kotlin has no aggregates and is not in the CI lists.
+- `unify` itself, so `X = 1.0e-17, X = 0.0` still succeeds on Rust, and so does the same
+  mismatch with a `findall/3` or `aggregate_all/3` that is called as a goal.
+- The heap-cell machine stops with `heap read above H` when `ignore/1` calls a goal that
+  binds a part of its argument in vain after another goal left a choice point, as in
+  `c(L) :- k(_), L = [_, 8|_].` with `L = [_, 7|_], ignore(c(L))`. No aggregate is needed.
