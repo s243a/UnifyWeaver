@@ -10,13 +10,11 @@
 % Returns only fixed relative filenames and text; never writes any files.
 antt_sidecar_package(Profile, SourceText, Package) :-
     require((var(Package), \+ attvar(Package)), output_must_be_variable),
-    require(Profile == factorial_nat, unknown_profile),
-    classify_factorial(SourceText, Name),
-    model_text(Model),
-    consumer_text(Consumer),
-    Package = package(Name/2, factorial_nat,
-        [file('antt-project.json',
-              "{\"name\":\"uwfactorial\",\"src\":\"src\",\"mounts\":{\"std\":\"../std\"}}\n"),
+    profile_shape(Profile, BaseValue, Op, ShapeRefusal),
+    classify_recursion(SourceText, Name, BaseValue, Op, ShapeRefusal),
+    profile_members(Profile, Project, Model, Consumer),
+    Package = package(Name/2, Profile,
+        [file('antt-project.json', Project),
          file('src/Lib.antt', "pub mod Model\nmod Consumer\n"),
          file('src/Model.antt', Model),
          file('src/Consumer.antt', Consumer)]).
@@ -24,7 +22,28 @@ antt_sidecar_package(Profile, SourceText, Package) :-
 require(Goal, Reason) :-
     ( once(Goal) -> true ; throw(refused(Reason)) ).
 
-classify_factorial(Text, Name) :-
+% Identity checks refuse unbound or attributed profiles without binding them.
+% The two profiles are closed cases, not a generic source or operator API.
+profile_shape(Profile, Base, Op, Refusal) :-
+    ( Profile == factorial_nat ->
+        Base = 1, Op = (*), Refusal = unsupported_factorial_shape
+    ; Profile == sum_to_nat ->
+        Base = 0, Op = (+), Refusal = unsupported_sum_to_shape
+    ; throw(refused(unknown_profile))
+    ).
+
+profile_members(factorial_nat,
+        "{\"name\":\"uwfactorial\",\"src\":\"src\",\"mounts\":{\"std\":\"../std\"}}\n",
+        Model, Consumer) :-
+    model_text(Model),
+    consumer_text(Consumer).
+profile_members(sum_to_nat,
+        "{\"name\":\"uwsumto\",\"src\":\"src\",\"mounts\":{\"std\":\"../std\"}}\n",
+        Model, Consumer) :-
+    sum_model_text(Model),
+    sum_consumer_text(Consumer).
+
+classify_recursion(Text, Name, BaseValue, Op, ShapeRefusal) :-
     require(string(Text), source_must_be_string),
     string_length(Text, Length),
     require(Length =< 16384, source_too_large),
@@ -35,11 +54,12 @@ classify_factorial(Text, Name) :-
     require(\+ current_predicate(system:Name/2), system_predicate_collision),
     % Match the complete ordered AST modulo alpha-renaming.  =@= never
     % fills in a missing source term or changes variable aliasing.
-    BasePattern =.. [Name, 0, 1],
+    BasePattern =.. [Name, 0, BaseValue],
     RecHead =.. [Name, N, F],
     Call =.. [Name, N1, F1],
-    RecPattern = (RecHead :- N > 0, N1 is N - 1, Call, F is N * F1),
-    require([Base, Rec] =@= [BasePattern, RecPattern], unsupported_factorial_shape).
+    Combine =.. [Op, N, F1],
+    RecPattern = (RecHead :- N > 0, N1 is N - 1, Call, F is Combine),
+    require([Base, Rec] =@= [BasePattern, RecPattern], ShapeRefusal).
 
 read_two(S, Base, Rec) :-
     read_plain(S, Base),
@@ -97,4 +117,33 @@ base_again = factorial_base
 
 suc_again : (n : ℕ) → factorial (suc n) ≡ suc n * factorial n
 suc_again n = factorial_suc n
+").
+
+% Exact mathematical sum of n, n-1, ..., 0. The source pattern preserves
+% operand order deliberately; no algebraic rewriting or inference is used.
+sum_model_text("from std.Nat use zero, suc, ℕ, ◌+◌
+from std.Path use refl, ◌≡◌
+
+pub sum_to : ℕ → ℕ
+sum_to zero = zero
+sum_to (suc n) = suc n + sum_to n
+
+pub sum_to_base : sum_to zero ≡ zero
+unfolding sum_to
+sum_to_base = refl
+
+pub sum_to_suc : (n : ℕ) → sum_to (suc n) ≡ suc n + sum_to n
+unfolding sum_to
+sum_to_suc n = refl
+").
+
+sum_consumer_text("from std.Nat use zero, suc, ℕ, ◌+◌
+from std.Path use ◌≡◌
+from uwsumto.Model use sum_to, sum_to_base, sum_to_suc
+
+base_again : sum_to zero ≡ zero
+base_again = sum_to_base
+
+suc_again : (n : ℕ) → sum_to (suc n) ≡ suc n + sum_to n
+suc_again n = sum_to_suc n
 ").

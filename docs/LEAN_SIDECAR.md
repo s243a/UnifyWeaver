@@ -29,6 +29,8 @@ source, **not** evidence that Lean accepted it.
 | `factorial_i64` | input integer, output fresh; base 0/1, positive guard, n-1 recursion, n times recursive result |
 | `fold_add_i64` | input finite integer list and integer seed, output fresh; empty returns seed; accumulator + head, recurse on tail |
 | `fold_sub_i64` | same as addition, accumulator - head (ordered, not head - accumulator) |
+| `fold_mul_i64` | same as addition, accumulator * head, recurse on tail (reversed operands refused even though integer multiplication commutes) |
+| `fold_sumsq_i64` | same as addition, exact accumulator + (head * head), recurse on tail; both operands of the inner square are the same head variable |
 
 The caller selects an explicit profile. Unsupported profile, operator,
 operand order, variable aliasing, clause shape, additional clauses/goals,
@@ -44,11 +46,18 @@ name has these clauses. For use with a larger compiler, a future integration
 must isolate original source and justify its mode, domain and meaning.
 
 Refusal is `throw(refused(Reason))`; unexpected internal or I/O errors
-also return no package. Only this module reads the three fixed repository
-assets. The test runner pins their SHA-256 hashes, including the two input
-templates; the API trusts its local checkout, not a signed authority.
+also return no package. The API reads exactly three fixed repository assets per
+emission. The test runner pins their SHA-256 hashes, including all three
+input templates; the API trusts its local checkout, not a signed authority.
 The module-name prefix and strict ASCII name grammar exclude path
 injection, reserved package filenames, and system name/arity collision.
+The multiplication extension adds only `mulStep` to the common reviewed
+Pilot library; existing generated factorial/add/sub models and templates
+are unchanged. Multiplication previously returned `unsupported_step`
+under the add profile, and now returns `profile_step_mismatch` there.
+The sum-of-squares extension uses a separate pinned template; all prior
+model files, shared library, old templates and toolchain pin stay unchanged.
+The exact sum-of-squares AST is refused by old profiles.
 Each package describes just one predicate. The API never overwrites a
 file or combines packages; write only to a fresh private output directory.
 Across multiple independently emitted packages, reject duplicate or
@@ -61,11 +70,23 @@ arity) rather than coalescing or overwriting. There is no package manager.
   recursion, core/Std only. Generated factorial equals the library's
   natural model and checked input rejects negative and >20. Negative
   mathematical spec values are zero fillers, not admitted inputs.
-* For ordered add/sub, the actual emitted step agrees with the library
+* For ordered add/sub/mul, the actual emitted step agrees with the library
   step, returns the left fold in original order, and requires every item
   and the seed plus all intermediate accumulators to fit signed 64 bits
-  (not just the final total). Generic State/Law uses independent
+  (not just the final total). For multiplication with seed MAX and items
+  [2,0], the mathematical final total is zero but a prior product overflows;
+  the same holds for MIN with [-1,0]. A zero also cannot conceal an
+  out-of-range input item or seed. Generic State/Law uses independent
   actual-step equality; subtraction does not assume commutativity.
+* Sum-of-squares has a separate per-item square-fit requirement, in
+  addition to original item, seed and every prefix-sum fits. For example,
+  with seed -9223372036854775808 and item 3037000500, the updated mathematical
+  sum is 145474192 and fits, but the square 9223372037000250000 does not.
+  The checked wrapper refuses this case. Conversely a square of 1 fits but
+  addition to MAX does not. Both obligations are proved for a residual
+  suffix using the generic ordered State/Law; actual-square and actual-sum
+  equalities are separate assumptions for the proposed actual update,
+  not machine arithmetic or source-to-machine equivalence evidence.
 * Checked wrappers return `Option Int`; this is a mathematical range test
   after unbounded calculation, not machine checked arithmetic or a
   distinction between all possible runtime errors. Bounded wrappers use
@@ -89,7 +110,7 @@ python3 tests/lean_sidecar/test_sidecars.py --prove /tmp/lean-sidecar-proof-new
 ```
 
 Use new output directories and ordinary Python (not `-O`).
-`--emit-only` runs direct API checks, six canonical/renamed emissions,
+`--emit-only` runs direct API checks, ten canonical/renamed emissions,
 exact refusal diagnostics, and finite mathematical SWI oracle for reviewed
 fixtures. It explicitly reports that Lean did not execute. It does not
 require Lean. `--prove` requires the pinned Lean version and fails if
@@ -97,8 +118,8 @@ missing; fresh generated filenames and imports use the actual API package
 names. It compiles a separate importing consumer, checks the same oracle
 rows and checked-domain cases in Lean using kernel decide, checks expected
 false-theorem and missing-exported-proof failures/no .olean, and audits
-generated named constants for axiom dependencies. Existing source and template fixtures are protected by
-SHA-256; only the six exact known test fixture files are consulted by the
+generated named constants for axiom dependencies. Existing source and
+template fixtures are protected by SHA-256; only the ten exact known test fixture files are consulted by the
 finite SWI oracle after admission, never a refusal or arbitrary source.
 This suite is explicit and separate from the normal test workflow; no CI
 claim is made before it is wired and run.

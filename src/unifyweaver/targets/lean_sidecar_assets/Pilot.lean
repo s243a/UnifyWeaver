@@ -307,6 +307,7 @@ theorem checked_none_iff (f : Int → Int → Int) (a : Int) (xs : List Int) :
 
 def addStep (a x : Int) : Int := a + x
 def subStep (a x : Int) : Int := a - x
+def mulStep (a x : Int) : Int := a * x
 def reverseSubStep (a x : Int) : Int := x - a
 
 -- Precondition of the Rattle slice: source element values are i64 too.
