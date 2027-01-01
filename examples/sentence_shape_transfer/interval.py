@@ -6,6 +6,9 @@ One number per kind of sentence and set of people. The mean's variance is the va
 of the kinds' means over the number of kinds, plus the same for the sets of people, and
 the 95% interval uses Student's t with (kinds - 1) degrees of freedom.
 
+The rule is for the panel of kinds at hand. It is no 95% test for all kinds of sentence:
+where a few kinds do far worse than the rest, six kinds often miss them (see study()).
+
     python3 examples/sentence_shape_transfer/interval.py [OUT.json]
 """
 
@@ -13,21 +16,30 @@ from __future__ import annotations
 
 import json
 import sys
-from math import sqrt
 
 import numpy as np
 
 T975 = {3: 3.18245, 4: 2.77645, 5: 2.57058, 6: 2.44691, 7: 2.36462}      # Student's t, by degrees of freedom
+GAIN = 0.10                                                              # the smallest mean gain that counts
+SETS, ASKED = 24, 16                                                     # sets of people, and questions behind each number
 
 
 def interval(x):
-    """x: (kinds, sets of people) -> mean, low, high."""
+    """x: (..., kinds, sets of people) -> mean, low, high."""
     x = np.asarray(x, dtype=float)
-    k, p = x.shape
+    k, p = x.shape[-2:]
     if k - 1 not in T975 or p < 2 or not np.isfinite(x).all():
         raise ValueError(f"no interval for {k} kinds and {p} sets")
-    half = T975[k - 1] * sqrt(x.mean(1).var(ddof=1) / k + x.mean(0).var(ddof=1) / p)
-    return float(x.mean()), float(x.mean() - half), float(x.mean() + half)
+    mean = x.mean((-2, -1))
+    half = T975[k - 1] * np.sqrt(x.mean(-1).var(-1, ddof=1) / k + x.mean(-2).var(-1, ddof=1) / p)
+    return mean, mean - half, mean + half
+
+
+def parts(low, high):
+    """The fixed rule's two parts, from the share right at the low and at the high layers."""
+    low, high = np.asarray(low, dtype=float), np.asarray(high, dtype=float)
+    gain, above, _ = interval(high - low)
+    return (above > 0) & (gain >= GAIN), interval(high)[1] > 0.5
 
 
 def crossed_bootstrap(x, draws=10000, seed=0):
@@ -39,56 +51,83 @@ def crossed_bootstrap(x, draws=10000, seed=0):
     return tuple(float(q) for q in np.percentile(np.einsum("dk,kp,dp->d", wk, x, wp), [2.5, 97.5]))
 
 
-def holds(gain, high):
-    """The fixed rule: the gain above 0 and the high layers above one half, each by its interval."""
-    return interval(gain)[1] > 0 and interval(high)[1] > 0.5
+# ---- made-up gains: normal noise, and kinds that differ in one of five ways ----
+
+SPREAD = {"normal": lambda g, n: g.normal(size=n),
+          "a few kinds far above": lambda g, n: g.exponential(size=n) - 1,
+          "a few kinds far below": lambda g, n: 1 - g.exponential(size=n),
+          "two sorts": lambda g, n: g.choice([-1.0, 1.0], size=n),
+          "one kind in ten far below": lambda g, n: np.where(g.random(n) < 0.1, -3.0, 1 / 3)}
 
 
-def kinds_of(shape, g, size):
-    """Deviations of the kinds with mean 0 and SD 1."""
-    if shape == "normal":
-        return g.normal(size=size)
-    if shape == "skewed":                     # most kinds a little low, a few far up
-        return g.exponential(size=size) - 1
-    if shape == "two sorts":                  # a kind either does it or doesn't
-        return g.choice([-1.0, 1.0], size=size)
-    raise ValueError(shape)
-
-
-def simulate(kinds, sets, gain, sd, shape="normal", high=None, sd_sets=0.05, sd_both=0.10, runs=4000, seed=0):
-    """-> shares of runs: the interval covers the truth, part 1 holds, both hold, and the bootstrap covers."""
+def gains(kinds, mean, sd, spread, runs=20000, sd_sets=0.05, sd_both=0.10, seed=0):
+    """The interval alone: how often it covers the truth, and how often a true mean of 0 is called a gain."""
     g = np.random.default_rng(seed)
-    got = np.zeros(4)
-    for _ in range(runs):
-        def draw(mean):
-            return mean + sd * kinds_of(shape, g, (kinds, 1)) + sd_sets * g.normal(size=(1, sets)) + sd_both * g.normal(size=(kinds, sets))
-        x = draw(gain)
-        _, lo, hi = interval(x)
-        b = crossed_bootstrap(x, 300, int(g.integers(1 << 31)))
-        got += lo <= gain <= hi, lo > 0, lo > 0 and (high is None or interval(draw(high))[1] > 0.5), b[0] <= gain <= b[1]
-    return dict(zip(("covers", "part 1", "both parts", "bootstrap covers"), (round(float(v / runs), 3) for v in got)))
+    x = mean + sd * SPREAD[spread](g, (runs, kinds, 1)) + sd_sets * g.normal(size=(runs, 1, SETS)) + sd_both * g.normal(size=(runs, kinds, SETS))
+    m, lo, hi = interval(x)
+    share = lambda v: round(float(np.mean(v)), 3)  # noqa: E731
+    return {"covers": share((lo <= mean) & (mean <= hi)), "above 0": share(lo > 0), "and at least 0.10": share((lo > 0) & (m >= GAIN))}
 
 
-def study(runs=4000):
-    out = {}
-    for shape in ("normal", "skewed", "two sorts"):
-        for sd in (0.05, 0.25):
-            out[f"no gain, {shape}, SD {sd}"] = simulate(6, 24, 0.0, sd, shape, runs=runs)
-    out["no gain, people and kinds interact strongly"] = simulate(6, 24, 0.0, 0.15, sd_both=0.30, runs=runs)
-    out["no spread between kinds at all"] = simulate(6, 24, 0.0, 0.0, runs=runs)
-    out["a gain of 0.25, but only up to one half"] = simulate(6, 24, 0.25, 0.15, high=0.5, runs=runs)
-    for kinds in (6, 8):
-        for gain, sd in ((0.2, 0.15), (0.2, 0.25), (0.4, 0.25)):
-            out[f"{kinds} kinds, gain {gain}, SD {sd}, high 0.85"] = simulate(kinds, 24, gain, sd, high=0.85, runs=runs)
+# ---- made-up shares right: between 0 and 1, low and high layers drawn together ----
+
+def _sigmoid(v):
+    return 1 / (1 + np.exp(-v))
+
+
+def _centre(mean, sd):
+    """The middle of a normal spread on the log-odds scale that gives this mean share."""
+    z = np.linspace(-6, 6, 4001)
+    w = np.exp(-z * z / 2)
+    w /= w.sum()
+    lo, hi = -40.0, 40.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if (w * _sigmoid(mid + sd * z)).sum() < mean else (lo, mid)
+    return lo
+
+
+def shares(kinds, low, high, sd_low, sd_high, together, runs=10000, sd_sets=0.3, seed=0):
+    """Both parts on shares right. `together` is how alike a kind's low and high layers are."""
+    g = np.random.default_rng(seed)
+    z, people = g.normal(size=(runs, kinds, 1)), sd_sets * g.normal(size=(runs, 1, SETS))
+
+    def draw(mean, sd):
+        own = sd * (together * z + np.sqrt(1 - together ** 2) * g.normal(size=(runs, kinds, 1)))
+        return g.binomial(ASKED, _sigmoid(_centre(mean, np.hypot(sd, sd_sets)) + own + people), size=(runs, kinds, SETS)) / ASKED
+    one, two = parts(draw(low, sd_low), draw(high, sd_high))
+    return {"part 1": round(float(one.mean()), 3), "part 2": round(float(two.mean()), 3), "both": round(float((one & two).mean()), 3)}
+
+
+NO_GAIN = {"both 0.75": (.75, .75, 1.5, 1.5), "both 0.90": (.9, .9, 1.5, 1.5), "both 0.75, low layers much more uneven": (.75, .75, 3, .3),
+           "both 0.75, high layers much more uneven": (.75, .75, .3, 3), "both 0.90, high layers much more uneven": (.9, .9, .3, 3)}
+NOT_ABOVE = {"0.25 to 0.50": (.25, .5, 1.5, 1.5), "0.10 to 0.50, high very uneven": (.1, .5, 1, 3), "0.30 to 0.50, even": (.3, .5, .5, .5)}
+TRUE = {"0.60 to 0.80": (.6, .8, 1, 1), "0.55 to 0.90": (.55, .9, 1.5, 1.5), "0.60 to 0.95": (.6, .95, 2, 1)}
+
+
+def study():
+    out = {"interval, no true gain": {}, "interval, a true gain of 0.20": {}, "rule": {}}
+    for name, mean in (("interval, no true gain", 0.0), ("interval, a true gain of 0.20", 0.2)):
+        for spread in SPREAD:
+            for sd in (0.05, 0.15, 0.25):
+                out[name][f"{spread}, SD {sd}"] = gains(6, mean, sd, spread)
+    for name, cases in (("no gain", NO_GAIN), ("high layers only at one half", NOT_ABOVE), ("both true", TRUE)):
+        for k, v in cases.items():
+            for together in (0.0, 0.8):
+                out["rule"][f"{name}: {k}, alike {together}"] = shares(6, *v, together)
+            if name == "both true":
+                out["rule"][f"{name}: {k}, alike 0.8, 8 kinds"] = shares(8, *v, 0.8)
     return out
 
 
 def main(args):
     got = study()
-    for k, v in got.items():
-        print(f"{k:48s}", v)
+    for part, rows in got.items():
+        print(f"\n{part}")
+        for k, v in rows.items():
+            print(f"  {k:66s}", v)
     if args:
-        with open(args[0], "w", encoding="utf-8") as fh:
+        with open(args[0], "w", encoding="utf-8", newline="\n") as fh:
             json.dump(got, fh, indent=1)
             fh.write("\n")
 

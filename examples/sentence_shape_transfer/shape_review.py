@@ -11,7 +11,7 @@ of its shapes, and every training set in four of its eight. The order of the peo
 and the person asked about take turns.
 
     python3 examples/sentence_shape_transfer/shape_review.py make OUTDIR
-    python3 examples/sentence_shape_transfer/shape_review.py import ANSWERS_DIR claude   # shapes1_out.csv ...
+    python3 examples/sentence_shape_transfer/shape_review.py import WORK gemini      # WORK as shape_read.py left it; or claude
     python3 examples/sentence_shape_transfer/shape_review.py gate [reviewer]
 """
 
@@ -30,10 +30,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import shape_pool as S  # noqa: E402
+import shape_read as R  # noqa: E402
 
 FILES = 6
-REVIEWERS = ("claude", "gemini")
-NATURAL = ("yes", "awkward", "no")
+REVIEWERS = ("claude", "gemini")        # "development" holds the earlier readings, which count for nothing here
 # The rules, fixed before any reading.
 SHAPE_WRONG, SHAPE_ODD = 0.05, 0.15     # a shape fails above these shares of wrong partners, and of wordings not called natural
 FEWEST = {"train": 26, "select": 6, "develop": 12, "held": 18}
@@ -50,9 +50,8 @@ Some passages talk about something that may not have happened, or that someone o
 
 Judge every row yourself by reading it, on its own. Don't write a script or a rule that assigns answers, don't try to balance the counts, and don't guess what the study expects. Use only this file. Don't look up the project or its repository.
 
-Answer as CSV only, one line per row, every row from 1 to {n} in order, with this header:
+Use no tool and open no file. Answer with the whole CSV in one reply and nothing else, one line per row, every row from 1 to {n} in order, with this header:
 n,who,natural,note
-If the rows don't fit in one answer, stop at the end of a full line and say "continue from row N".
 
 """
 
@@ -115,19 +114,30 @@ def digests():
             "files": {k: sha(v) for k, v in text.items()}, "key": sha(json.dumps(key, sort_keys=True))}
 
 
-def read_answers(folder):
-    out, pick = {}, {"A": 0, "B": 1}
+def read_answers(work, reviewer):
+    """A reader's answers in the order of items(), only if every packet, setup, try, reply and receipt fits the pinned files."""
+    lock, out, sessions = json.loads((HERE / "shape_packets_v1.json").read_text(encoding="utf-8")), {}, set()
+    if lock != digests():
+        raise ValueError("the sentences or the packets are not the pinned ones")
+    setup = (Path(work) / "setup" / f"{reviewer}.json").read_bytes()
+    bound = json.loads(setup)
     for name, rows in packets()[1].items():
-        with open(Path(folder) / f"{name}_out.csv", newline="", encoding="utf-8") as fh:
-            got = list(csv.DictReader(fh, restkey="more"))
-        if [int(g["n"]) for g in got] != list(range(1, len(rows) + 1)):
-            raise ValueError(f"{name}: rows are missing, repeated or out of order")
-        for r, g in zip(rows, got):
-            who, natural = g["who"].strip().upper(), g["natural"].strip().lower()
-            if who not in ("A", "B", "T") or natural not in NATURAL:
-                raise ValueError(f"{name}: unknown answer {g}")
-            note = " ".join([(g["note"] or "").strip(), *(g.get("more") or [])]).strip()
-            out[r["id"]] = {"id": r["id"], "who": "cannot tell" if who == "T" else r["who"][pick[who]], "natural": natural, "note": note}
+        here = f"{name}_{reviewer}"
+        reply, got = ((Path(work) / d / f"{here}.{e}").read_bytes() for d, e in (("replies", "txt"), ("receipts", "json")))
+        got = json.loads(got)
+        first = Path(work) / "receipts" / f"{here}.bad.json"
+        want = {"packet": name, "reader": reviewer, "sent": lock["files"][name], "reply": R.sha(reply), "setup": R.sha(setup), "tool_calls": 0,
+                "first_try": R.sha(first.read_bytes()) if first.exists() else None, "try": 1 + first.exists(),
+                **{k: bound[k] for k in ("version", "model", "tools_offered")}}
+        wrong = [k for k, v in want.items() if got.get(k) != v]
+        said = R.answers(reply.decode(), len(rows))
+        if set(got) != R.RECEIPT or wrong or said is None:
+            raise ValueError(f"{here}: the receipt or the reply doesn't fit {wrong}")
+        sessions.add(got["session"])
+        for r, (who, natural, note) in zip(rows, said):
+            out[r["id"]] = {"id": r["id"], "who": "cannot tell" if who == "T" else r["who"]["AB".index(who)], "natural": natural, "note": note}
+    if len(sessions | {bound["session"]}) != FILES + 1:
+        raise ValueError("two packets, or a packet and the setup, share a session")
     return [out[i["id"]] for _, i, *_ in items()]
 
 
@@ -171,11 +181,15 @@ def main(args):
     if args[:1] == ["make"]:
         Path(args[1]).mkdir(parents=True, exist_ok=True)
         for name, t in packets()[0].items():
-            (Path(args[1]) / f"{name}.txt").write_text(t, encoding="utf-8")
+            with open(Path(args[1]) / f"{name}.txt", "xb") as fh:            # bytes, so that no system changes the line ends
+                fh.write(t.encode())
             print(name, t.count("\n") - PROMPT.count("\n") - 1)
     elif args[:1] == ["import"]:
-        rows = read_answers(args[1])
-        (HERE / f"shape_review_v1_{args[2]}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        if args[2] not in REVIEWERS:
+            raise SystemExit(f"a reader is one of {REVIEWERS}")
+        rows = read_answers(args[1], args[2])
+        with open(HERE / f"shape_review_v1_{args[2]}.jsonl", "xb") as fh:    # never over answers that are there
+            fh.write("".join(json.dumps(r) + "\n" for r in rows).encode())
         print(args[2], len(rows))
     elif args[:1] == ["gate"]:
         names = args[1:] or REVIEWERS
