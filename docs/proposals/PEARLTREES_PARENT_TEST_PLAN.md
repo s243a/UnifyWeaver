@@ -1,13 +1,14 @@
-# Testing parent rules against John's own Pearltrees filing
+# Comparing parent rules with John's own Pearltrees filing
 
-Status: plan only. No code is written, no rule has been scored, and no model has read a folder title.
-Every step below that runs something waits for John's yes.
+Status: plan only. No code is in the repository, no rule has been scored, and no model has read a folder
+title. Writing the code and running the comparison each wait for John's yes.
 
 ## The question
 
-When a folder has several possible parents, which rule picks the one John picked as its main parent?
+When John has linked a folder to several possible parents, which rule picks the one he chose as its main
+parent?
 
-- **Size:** the candidate with the fewest things inside it, the most specific one.
+- **Size:** the candidate with the fewest things inside it, a stand-in for the most specific one.
 - **Meaning:** the candidate whose title is closest in meaning to the folder's title.
 - **Both, or no answer:** the shared pick when size and meaning agree, and no pick when they don't.
 
@@ -17,135 +18,139 @@ exactly one parent folder, and John chose it.
 
 ## What it can't settle
 
-**It can't choose between counting children and counting descendants.** With the folder itself left out of
-the counts, those two rules pick different parents in only 3 of the 197 usable folders. The Wikipedia
-question therefore stays open, and `closest/3` keeps the fewest children whatever comes out here.
+- **Counting children against counting descendants.** With the folder itself left out of the counts, those
+  two rules pick different parents in only 1 of the 158 usable folders. The Wikipedia question stays open.
+- **Anything beyond these folders.** They share too many parents to count as independent cases (see "How the
+  folders depend on each other"). The results describe John's filing in this export. They carry no p-values
+  and no claim about other folders, other people or Wikipedia.
+- **Which parent is best.** John's notes call the main parent "the one chosen, not necessarily the best".
+- **Finding parents.** The rules only rank homes that John has already linked. They don't search for new ones.
 
-It also measures one person's habits. John's own notes call the main parent "the one chosen, not
-necessarily the best", so a rule that matches it predicts his filing. It isn't shown to be right in general.
+`closest/3` stays as it is whatever comes out here.
 
-## The data
+## The folders
 
-One export of the group account, dated 2026-12-19: 2,288 folders. 2,286 of them have exactly one parent, and
-the other two are top folders.
-
-A folder is usable when John linked it to at least one other possible parent. Two kinds of link count:
+The source is one export of the group account, dated 2026-12-19, with 2,288 folders. Each folder is filed
+in one parent, its main parent. Two kinds of link add another candidate:
 
 1. The folder lists the other one under a "Super Categories" heading.
 2. The other folder lists this one as a shortcut, under "Subtopics" or "Subcategories" or above any heading.
 
-"See also", "Navigate up", "Old location" and every other heading are left out. So are private folders and
-everything inside them, links that leave the export, and links to a folder's own contents.
+"See also", "Navigate up", "Old location" and every other heading don't count. Neither does a link to a
+folder inside the tested one, which could never be its parent.
 
-**Nested candidates are left out too.** If one candidate sits inside the other, the inner one always has
-fewer things in it, so size would win or lose by construction. That removes 61 links to a folder above the
-main parent and 34 to one below it.
+253 folders have such a link. A folder is then dropped **whole** for any of these reasons, each judged on the
+set of candidates and never on which one is the main parent:
 
-| | Count |
+| Reason (a folder can have more than one) | Folders |
 |---|---|
-| Usable folders | 197 |
-| Links to another candidate | 244 |
-| Folders with 2 candidates / 3 or more | 166 / 31 |
-| Right by blind chance | 46.8% |
-| Separate branches, two levels down | 41, the largest with 43 folders |
-| Ties on children / descendants / everything inside | 57 / 56 / 6 |
+| One candidate sits inside another, so the inner one is always smaller | 79 |
+| A linked candidate is outside the export, so its size is unknown | 21 |
+| A candidate is private, or the folder is | 0 |
+| It is filed directly in the top folder, which holds everything | 1 |
 
-These are counts of structure. Which candidate is the main parent was used only to find the candidates and
-was never compared with any rule's pick.
+That leaves out 88 folders, and 7 more whose only link is to the main parent itself. **158 remain**: 147 with
+two candidates, 8 with three and 3 with four. Picking blindly would be right 48.7% of the time, the average of
+one over the number of candidates.
+
+Which candidate is the main parent was used to gather the candidates and was never compared with a rule's pick.
 
 ## The rules, fixed in advance
 
-- **Size** counts every folder and bookmark inside the candidate, at any depth, along main parents only. The
-  tested folder and all it holds are left out for every candidate, or the main parent would always look
-  bigger. Bookmarks are in the count because without them 56 folders tie; with them, 6 do. Against plain
-  descendant counts it changes the pick in 11 folders.
-- **Meaning** is the cosine between the two titles alone, from `intfloat/e5-small-v2` at revision
-  `ffb93f3bd4047442299a41ebb6fa998a38507c52`, unchanged and not trained on John's folders. The tested
-  folder gets the `query: ` prefix and the candidates `passage: `. Folder contents stay out, because what
-  John filed in the main parent is partly a result of the choice being tested.
-- **Ties** share the credit equally among the tied candidates. In the combined rule a tie in either is no
-  answer.
+**Size** is the number of things seen inside a candidate: folders at any depth, along main parents only, plus
+the distinct bookmark addresses in them. An address filed twice under one candidate counts once. Shortcuts
+don't count. The tested folder and everything in it are left out for every candidate, or the main parent would
+always look bigger. No private folder sits inside any candidate here; if one did, the code would stop.
 
-Nothing is fitted, so there are no weights to tune.
+It is a stand-in for how specific a folder is, not the thing itself. Bookmarks are included because 42 folders
+tie on folders alone and 3 tie with bookmarks. It changes the pick in 10 folders.
 
-## Practice and test branches
+**Meaning** is the cosine between two titles from `intfloat/e5-small-v2` at revision
+`ffb93f3bd4047442299a41ebb6fa998a38507c52`, not trained on John's folders. The tested folder gets the `query: `
+prefix and the candidates `passage: `. It sees the plain title only: no path, number, heading or folder
+contents, since those partly follow from the choice being studied.
 
-Whole branches, two levels below the top, go to one side or the other, so that neighbouring folders never
-sit on both. A fixed hash of the branch's number sends about a quarter of the folders to practice. The rest,
-about 150, are the test.
+**Ties** share the credit equally among the tied candidates. Cosines are compared after rounding to six
+decimals. In the combined rule a tie in either one is no answer.
 
-Practice is for finding faults in the code and in the reading of headings. Its scores may be looked at, but
-they can't change a rule, a threshold or the encoder. If practice shows that a rule was coded wrongly, the
-fix is written down before the test branches are scored.
+Nothing is fitted and no threshold is learned, so no practice set of real folders is needed. All 158 are
+scored once.
 
-## What gets scored
+## How the folders depend on each other
 
-Each folder counts once. The three main questions, two-sided, corrected together with Holm's method at 5%:
+| Grouping | Groups | Largest | Effective number |
+|---|---|---|---|
+| Branch, two levels down | 40 | 25 | 13.7 |
+| Folders that share a candidate parent | 56 | 91 | 3.0 |
+| Branches joined by any candidate | 6 | 153 | 1.1 |
+| Folders whose candidates overlap or contain each other | 1 | 158 | 1.0 |
 
-1. Does size match John's choice more, or less, often than chance?
-2. Does meaning match it more, or less, often than chance?
-3. Does meaning match it more, or less, often than size, on the same folders?
+The effective number is how many equal-sized groups would be as uneven as these. By the strictest grouping
+all 158 belong together, so no grouping here supports a significance test.
 
-"Less often" matters. John may put the main copy in the bigger, better-known folder, and then the most
-specific parent is the wrong guess.
+## What gets reported
 
-Folders in one branch resemble each other, so the p-values come from flipping whole branches, and the
-intervals from redrawing whole branches.
+1. For each rule: how many of the 158 it gets right, against 48.7% for a blind pick.
+2. Meaning against size on the same folders: both right, only meaning, only size, neither.
+3. The combined rule: right, wrong and no answer out of all 158. Then its accuracy on the folders it answers,
+   beside each single rule on exactly those folders.
+4. Each of these again with the largest branch left out, for the 91 folders that share parents and for the
+   other 67, and per branch.
+5. Side by side for reference: fewest children, fewest folders, the biggest candidate, the deepest candidate and
+   the one linked first. Also the scores by kind of link and by year.
+6. One made-up baseline: the spread of scores if the main parent were drawn evenly and independently from each
+   folder's candidates. It is labelled as hypothetical, since John's choices aren't independent.
 
-**The combined rule is described, not tested.** The report gives how many folders it answers, how often it is
-right on those, and how often meaning alone is right where size agrees and where it doesn't. The two halves
-would hold about 75 folders each, too few for anything but a very large difference.
-
-Also described, with no claim: fewest children, fewest descendants, the biggest candidate, the deepest
-candidate, the one linked first, and the same scores by kind of link and by year.
-
-## How big a difference it can show
-
-Simulated with the real branch sizes, 150 test folders and mildly similar neighbours, before any correction
-for asking three questions:
-
-| True rate | Chance of detecting it |
-|---|---|
-| 56% right, against 46.8% by chance | about 1 in 2 |
-| 60% right | 73% to 87% |
-| 65% right | over 90% |
-| Meaning wins 60% of the folders where the rules differ (about 75) | about 1 in 2 |
-| Meaning wins 68% of them | about 90% |
-
-A modest difference can therefore end as "not shown", and that isn't the same as "no difference".
+**Words the report may use.** One rule "fits this set better" than another, or than a blind pick, only if it
+leads by at least 10 points on all 158, and still leads with the largest branch left out, among the 91 and
+among the other 67. Anything else is "no clear difference on this set". The 10 points is a choice made here,
+before any score, and isn't a statistical threshold.
 
 ## What each outcome would change
 
-- **Size beats chance:** specificity is a fair first guess for where John files, and worth offering in his
-  filing tools.
-- **Size does worse than chance:** the filing tools shouldn't prefer the most specific parent for him.
-- **Meaning beats size:** it is the better first choice for his filing, and there is a reason to come back
-  to the open question of letting meaning pick a parent on Wikipedia. That would need its own test.
-- **Nothing shown:** no rule changes.
-
-No outcome changes `closest/3` by itself.
+- **Size fits better than a blind pick:** worth offering the more specific home first in John's filing tools.
+- **Size fits worse:** those tools shouldn't prefer the more specific home.
+- **Meaning fits better than size:** meaning goes first in those tools, and there is a reason to plan a test of
+  its own for letting meaning pick a parent on Wikipedia.
+- **The combined rule is right much more often on the folders it answers:** it could suggest a home when it has
+  an answer and ask John when it doesn't.
+- **No clear difference:** nothing changes.
 
 ## Known weak spots
 
-- Only folders that John gave a second home are tested. They may be the harder ones.
-- 161 of the 197 were filed in 2025 or 2026, so this is mostly his recent habit.
-- If a tool that works by meaning suggested some of those homes, meaning would look better than it is. John
-  can say whether that happened. The scores by year help to see it.
-- A shortcut above any heading is taken as "this belongs here". Some may be there for another reason.
+- Only folders that John gave a second home are included, and nested homes are left out. These may be the
+  harder choices.
+- 128 of the 158 were filed in 2025 or 2026, so this is mainly his recent habit.
+- If a tool that works by meaning suggested some of those homes, meaning would look better than it is. John can
+  say whether that happened, and the scores by year help to see it.
+- A shortcut above any heading is read as "this belongs here". Some may be there for another reason.
+
+## Checks before any real score
+
+On a made-up export, the tests must show that:
+
+- the candidate set and every rule's pick stay the same when the main parent's label moves to another candidate;
+- changing what is inside the tested folder changes no candidate's size;
+- a nested, private or missing candidate drops the whole folder, whichever candidate it is;
+- repeated addresses, shortcuts, ties, loops and odd headings are handled as written above.
+
+On the real export, a check of structure alone must give the counts in this plan. It prints totals, scores
+nothing and reads no title into a model.
+
+Then these are frozen by hash, offline: the list of folders and candidates, the way titles are cleaned, the
+encoder and its tokenizer files, the tie rule and the code.
 
 ## Privacy
 
 Folder names, numbers and links stay out of the repository, pull requests, Slack and Notion, public folders
-included. The export and the per-folder results stay in private storage. The repository gets the code, a
-made-up export for its tests, and totals. A total that describes fewer than five folders is left out of the
-results, and examples come from the made-up export.
+included. The export and the per-folder results stay in private storage. The repository gets the code, the
+made-up export and totals. A branch with fewer than five folders is reported only as part of "all others", and
+examples come from the made-up export.
 
 ## Steps
 
 1. Write the code and its tests on a made-up export. Needs John's go.
-2. dot checks the code.
-3. Freeze the folder list, the split and the code by hash, and push the hashes.
-4. Look at practice, and write down any fix.
-5. Score the test branches once, on a processor, after John's yes to that run. Encoding a few hundred titles
-   needs no graphics card, but it does need the encoder, which is already on his PC.
-6. Write up the totals, whatever they are. The test branches are then spent and aren't scored again.
+2. dot checks the code, then the structure check and the freeze, with the hashes pushed.
+3. Score all 158 folders once, on a processor, after John's yes to that run. It needs no graphics card, but it
+   does need the encoder, which is on his PC.
+4. Write up the totals, whatever they are. The folders are then spent and aren't scored again.
