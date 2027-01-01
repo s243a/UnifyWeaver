@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Pinned Stage A2e Phase-1 characterization: hybrid @wam_strnum_cmp_slices vs gawk.
+"""Pinned Stage A2e characterization: hybrid and Option-2 port vs gawk.
 
-Helper-level evidence only: drives the hybrid helper body
-(tests/fixtures/plawk_stage_a2e/hybrid_awk_strnum_cmp_slices.ll) plus the
-already-ported A2a @wam_strnum_cmp cluster. Distinct from field extractors
+Helper-level evidence only: drives either
+  * hybrid helper body (tests/fixtures/plawk_stage_a2e/hybrid_awk_strnum_cmp_slices.ll), or
+  * the product Option-2 port (llvm_awk_strnum_cmp_slices_runtime_ir/1)
+plus already-ported A2a @wam_strnum_cmp. Distinct from field extractors
 (@wam_atom_field_*), which are out of Stage A2e scope.
 
-Default mode is READ-ONLY verification against committed receipts under
+Default mode is READ-ONLY hybrid verification against committed receipts under
 tests/fixtures/plawk_stage_a2e/. Regeneration writes into an explicit fresh
-directory only when requested:
+directory only when requested (DIR must not already contain receipt names):
 
   python3 tests/fixtures/plawk_stage_a2e/compare_gawk_vs_hybrid_cmp_slices.py
   python3 .../compare_gawk_vs_hybrid_cmp_slices.py --regenerate /tmp/a2e_receipts_XXXX
+  python3 .../compare_gawk_vs_hybrid_cmp_slices.py --port
 
 All clang/gawk scratch uses mktemp directories (never predictable /tmp paths).
 """
@@ -31,6 +33,12 @@ HYBRID_LL = FIX / "hybrid_awk_strnum_cmp_slices.ll"
 RECEIPT_MD = FIX / "phase1_gawk_vs_hybrid.md"
 RECEIPT_SPECIALS = FIX / "phase1_signed_specials.md"
 RECEIPT_GAWK_VER = FIX / "gawk_version.txt"
+RECEIPT_NAMES = {
+    "phase1_gawk_vs_hybrid.md",
+    "phase1_signed_specials.md",
+    "gawk_version.txt",
+    "phase1_port_vs_gawk.md",
+}
 
 POW53 = 2**53
 INT64_MAX = 2**63 - 1
@@ -48,6 +56,15 @@ EXPECTED_PINNED_DISAGREE: dict[str, tuple[int, int]] = {
     "embed_nul_abx00c_vs_ab": (0, 1),
     "embed_nul_trailing_12x00_vs_12": (0, 1),
 }
+# Option-2 port also refuses former coincidental agrees that fall under the
+# embedded-NUL / signed-special policy (still return 2, not gawk parity).
+EXPECTED_PORT_EXTRA_REFUSALS = {
+    "ninf_vs_1",
+    "nINF_vs_1",
+    "embed_nul_eq_both_12x003",
+    "embed_nul_leading_x0012_vs_12",
+}
+EXPECTED_PORT_REFUSALS = set(EXPECTED_PINNED_DISAGREE) | EXPECTED_PORT_EXTRA_REFUSALS
 PINNED_DISAGREE: dict[str, tuple[int, int]] = {}
 
 HYBRID_MOD = """
@@ -59,6 +76,94 @@ declare i8* @realloc(i8*, i64)
 declare void @llvm.memcpy.p0i8.p0i8.i64(i8*, i8*, i64, i1)
 declare i32 @printf(i8*, ...)
 """
+
+PORT_MOD = """
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-linux-gnu"
+declare double @strtod(i8*, i8**)
+declare i32 @strcmp(i8*, i8*)
+declare i8* @malloc(i64)
+declare void @free(i8*)
+declare void @llvm.memcpy.p0i8.p0i8.i64(i8*, i8*, i64, i1)
+declare i32 @printf(i8*, ...)
+declare i32 @isdigit(i32)
+"""
+
+# Negative controls (port mode): guard must NOT over-refuse these.
+PORT_NEG_CONTROLS: list[dict] = [
+    {
+        "label": "negctrl_eq_slices",
+        "a": b"10",
+        "b": b"10",
+        "a_mode": "full",
+        "b_mode": "full",
+        "gawk_a": b"10",
+        "gawk_b": b"10",
+        "expect_typeof": ("strnum", "strnum"),
+        "api_fail": False,
+        "api_expect": 2,
+    },
+    {
+        "label": "negctrl_ordinary_neg",
+        "a": b"-5",
+        "b": b"1",
+        "a_mode": "full",
+        "b_mode": "full",
+        "gawk_a": b"-5",
+        "gawk_b": b"1",
+        "expect_typeof": ("strnum", "strnum"),
+        "api_fail": False,
+        "api_expect": 2,
+    },
+    {
+        "label": "negctrl_unsigned_inf",
+        "a": b"inf",
+        "b": b"1",
+        "a_mode": "full",
+        "b_mode": "full",
+        "gawk_a": b"inf",
+        "gawk_b": b"1",
+        "expect_typeof": ("string", "strnum"),
+        "api_fail": False,
+        "api_expect": 2,
+    },
+    {
+        "label": "negctrl_unsigned_nan",
+        "a": b"nan",
+        "b": b"1",
+        "a_mode": "full",
+        "b_mode": "full",
+        "gawk_a": b"nan",
+        "gawk_b": b"1",
+        "expect_typeof": ("string", "strnum"),
+        "api_fail": False,
+        "api_expect": 2,
+    },
+    {
+        "label": "negctrl_nul_free_lookalike",
+        "a": b"12x3",
+        "b": b"12",
+        "a_mode": "full",
+        "b_mode": "full",
+        "gawk_a": b"12x3",
+        "gawk_b": b"12",
+        "expect_typeof": ("string", "strnum"),
+        "api_fail": False,
+        "api_expect": 2,
+    },
+    {
+        "label": "negctrl_plus5_vs_1",
+        "a": b"+5",
+        "b": b"1",
+        "a_mode": "full",
+        "b_mode": "full",
+        "gawk_a": b"+5",
+        "gawk_b": b"1",
+        "expect_typeof": ("strnum", "strnum"),
+        "api_fail": False,
+        "api_expect": 2,
+    },
+]
 
 OPS = ("<", "<=", "==", "!=", ">=", ">")
 
@@ -300,7 +405,10 @@ def cases() -> list[dict]:
         b_mode="overflow_len",
         api_fail=True,
     )
-    # Alloc failure: need == 2^63 with valid small bufs → realloc fails → 2.
+    # Alloc failure (hybrid): need == 2^63 with valid small bufs → realloc
+    # fails → 2. Port mode replaces this with inject_alloc_fail (see
+    # cases_for_mode) so Dot's injected-allocator requirement is met with
+    # small readable inputs rather than a huge-length probe.
     add(
         "api_alloc_fail",
         b"x",
@@ -310,6 +418,22 @@ def cases() -> list[dict]:
         api_fail=True,
     )
 
+    return out
+
+
+def cases_for_mode(port: bool) -> list[dict]:
+    """Return case list; port mode uses inject_alloc_fail for api_alloc_fail."""
+    out = []
+    for c in CASES:
+        c2 = dict(c)
+        if port and c2["label"] == "api_alloc_fail":
+            c2["a"] = b"x"
+            c2["b"] = b"y"
+            c2["a_mode"] = "inject_alloc_fail"
+            c2["b_mode"] = "full"
+            c2["gawk_a"] = b"x"
+            c2["gawk_b"] = b"y"
+        out.append(c2)
     return out
 
 
@@ -333,8 +457,24 @@ def a2a_ir() -> str:
     return p.stdout
 
 
+def port_ir() -> str:
+    script = (
+        "use_module('src/unifyweaver/targets/wam_llvm_target',"
+        "[llvm_awk_strnum_cmp_slices_runtime_ir/1]),"
+        "llvm_awk_strnum_cmp_slices_runtime_ir(IR),write(IR),halt."
+    )
+    p = subprocess.run(
+        ["swipl", "-q", "-g", script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return p.stdout
+
+
 def resolve_len(buf: bytes, mode: str) -> tuple[str, int]:
-    if mode == "full":
+    if mode in ("full", "inject_alloc_fail"):
         return "buf", len(buf)
     if mode == "zero":
         return "buf", 0
@@ -356,7 +496,7 @@ def resolve_len(buf: bytes, mode: str) -> tuple[str, int]:
     raise ValueError(mode)
 
 
-def build_driver(cs: list[dict]) -> str:
+def build_driver(cs: list[dict], *, reverse: bool = False) -> str:
     lines = ['@.outfmt = private constant [4 x i8] c"%d\\0A\\00"']
     for i, c in enumerate(cs):
         for side, key in (("a", "a"), ("b", "b")):
@@ -369,6 +509,9 @@ def build_driver(cs: list[dict]) -> str:
     lines.append("define i32 @main() {")
     lines.append("entry:")
     for i, c in enumerate(cs):
+        inject = c["a_mode"] == "inject_alloc_fail" or c["b_mode"] == "inject_alloc_fail"
+        if inject:
+            lines.append("  store i1 true, i1* @wam_strnum_slice_alloc_fail")
         for side, key, mode_key in (("a", "a", "a_mode"), ("b", "b", "b_mode")):
             mode = c[mode_key]
             raw = c[key] if c[key] else b"\0"
@@ -381,13 +524,20 @@ def build_driver(cs: list[dict]) -> str:
                     f"  %{side}p{i} = getelementptr [{nconst} x i8], [{nconst} x i8]* @{side}.{i}, i64 0, i64 0"
                 )
             lines.append(f"  %{side}l{i} = add i64 0, {length}")
-        lines.append(
-            f"  %r{i} = call i32 @wam_strnum_cmp_slices(i8* %ap{i}, i64 %al{i}, i8* %bp{i}, i64 %bl{i})"
-        )
+        if reverse:
+            lines.append(
+                f"  %r{i} = call i32 @wam_strnum_cmp_slices(i8* %bp{i}, i64 %bl{i}, i8* %ap{i}, i64 %al{i})"
+            )
+        else:
+            lines.append(
+                f"  %r{i} = call i32 @wam_strnum_cmp_slices(i8* %ap{i}, i64 %al{i}, i8* %bp{i}, i64 %bl{i})"
+            )
         lines.append(
             f"  %f{i} = getelementptr [4 x i8], [4 x i8]* @.outfmt, i64 0, i64 0"
         )
         lines.append(f"  call i32 (i8*, ...) @printf(i8* %f{i}, i32 %r{i})")
+        if inject:
+            lines.append("  store i1 false, i1* @wam_strnum_slice_alloc_fail")
     lines.append("  ret i32 0")
     lines.append("}")
     return "\n".join(lines)
@@ -448,13 +598,9 @@ def hybrid_sign_to_op(sign: int, op: str) -> bool:
     raise ValueError(op)
 
 
-def run_hybrid(cs: list[dict], scratch: Path) -> list[int]:
-    body = HYBRID_LL.read_text()
-    if "define i32 @wam_strnum_cmp_slices" not in body:
-        raise SystemExit("FATAL: hybrid fixture missing define")
-    mod = "\n".join([HYBRID_MOD, a2a_ir(), body, build_driver(cs)])
-    ll = scratch / "run.ll"
-    bin_path = scratch / "run"
+def _clang_run(mod: str, scratch: Path, name: str) -> list[int]:
+    ll = scratch / f"{name}.ll"
+    bin_path = scratch / name
     ll.write_text(mod)
     c = subprocess.run(
         ["clang", "-O0", "-Wno-override-module", str(ll), "-o", str(bin_path)],
@@ -462,7 +608,7 @@ def run_hybrid(cs: list[dict], scratch: Path) -> list[int]:
         text=True,
     )
     if c.returncode != 0:
-        fail_ll = scratch / "clang_fail.ll"
+        fail_ll = scratch / f"{name}_clang_fail.ll"
         fail_ll.write_text(mod)
         print(c.stderr, file=sys.stderr)
         print(f"clang failed; IR left at {fail_ll}", file=sys.stderr)
@@ -475,6 +621,24 @@ def run_hybrid(cs: list[dict], scratch: Path) -> list[int]:
         check=True,
     )
     return [int(x) for x in r.stdout.splitlines() if x != ""]
+
+
+def run_hybrid(cs: list[dict], scratch: Path, *, reverse: bool = False) -> list[int]:
+    body = HYBRID_LL.read_text()
+    if "define i32 @wam_strnum_cmp_slices" not in body:
+        raise SystemExit("FATAL: hybrid fixture missing define")
+    mod = "\n".join([HYBRID_MOD, a2a_ir(), body, build_driver(cs, reverse=reverse)])
+    return _clang_run(mod, scratch, "hybrid_rl" if reverse else "hybrid")
+
+
+def run_port(cs: list[dict], scratch: Path, *, reverse: bool = False) -> list[int]:
+    body = port_ir()
+    if "define i32 @wam_strnum_cmp_slices" not in body:
+        raise SystemExit("FATAL: port fragment missing define")
+    if "@wam_strnum_slice_alloc_fail" not in body:
+        raise SystemExit("FATAL: port fragment missing alloc-fail inject hook")
+    mod = "\n".join([PORT_MOD, a2a_ir(), body, build_driver(cs, reverse=reverse)])
+    return _clang_run(mod, scratch, "port_rl" if reverse else "port")
 
 
 def build_matrix_md(
@@ -608,12 +772,190 @@ def parse_receipt_summary(md_text: str) -> dict[str, int]:
     }
 
 
+def ensure_regenerate_dir(outdir: Path) -> None:
+    """Dot R2: --regenerate is exclusive — fresh dir, refuse existing receipt names."""
+    if outdir.exists():
+        if not outdir.is_dir():
+            raise SystemExit(f"FATAL: --regenerate path exists and is not a directory: {outdir}")
+        existing = {p.name for p in outdir.iterdir()}
+        clash = sorted(existing & RECEIPT_NAMES)
+        if clash:
+            raise SystemExit(
+                "FATAL: --regenerate DIR already contains receipt names "
+                f"{clash}; pass a fresh empty directory"
+            )
+        if existing:
+            raise SystemExit(
+                "FATAL: --regenerate DIR must be empty/new; found "
+                f"{sorted(existing)}"
+            )
+    else:
+        outdir.mkdir(parents=True, exist_ok=False)
+
+
+def run_port_mode() -> int:
+    """Option-2 port vs gawk: refusals=2, remaining agrees, neg controls, RL order."""
+    cases = cases_for_mode(True)
+    print("MODE=port_option2")
+    print("EVIDENCE_SCOPE=helper_level_only")
+    print("DISTINCT_FROM=wam_atom_field_slice_and_field_cmp_routes")
+    print("SLICE_KIND_FIXED=1_strnum_both")
+    print("GAWK_PROVENANCE=field_vs_field_stdin_FS_colon")
+    print(f"CASE_LABEL_COUNT={len(cases)}")
+    print(f"PORT_REFUSAL_COUNT={len(EXPECTED_PORT_REFUSALS)}")
+    print("PORT_REFUSAL_LABELS=" + ",".join(sorted(EXPECTED_PORT_REFUSALS)))
+
+    with tempfile.TemporaryDirectory(prefix="a2e_port_") as td:
+        scratch = Path(td)
+        port_lr = run_port(cases, scratch, reverse=False)
+        # Directly exercise RL order on the same cases (not sign-inference alone).
+        port_rl = run_port(cases, scratch, reverse=True)
+        neg_lr = run_port(PORT_NEG_CONTROLS, scratch, reverse=False)
+
+    if len(port_lr) != len(cases) or len(port_rl) != len(cases):
+        print("FATAL: port result count mismatch", file=sys.stderr)
+        return 4
+
+    unexpected: list[str] = []
+    refuse_ok = 0
+    agree = 0
+    api_ok = 0
+    typeof_ok = 0
+    rl_ok = 0
+
+    for c, lr, rl in zip(cases, port_lr, port_rl):
+        lab = c["label"]
+        # RL: refusal (2) stays 2; comparison signs negate; 0 stays 0.
+        if lr == 2:
+            if rl != 2:
+                unexpected.append(f"{lab}: RL expected refusal 2 got {rl}")
+            else:
+                rl_ok += 1
+                print(f"PORT_RL_OK {lab} both=2")
+        elif lr == 0:
+            if rl != 0:
+                unexpected.append(f"{lab}: RL expected 0 got {rl}")
+            else:
+                rl_ok += 1
+                print(f"PORT_RL_OK {lab} both=0")
+        else:
+            if rl != -lr:
+                unexpected.append(f"{lab}: RL expected {-lr} got {rl} (LR={lr})")
+            else:
+                rl_ok += 1
+                print(f"PORT_RL_OK {lab} LR={lr} RL={rl}")
+
+        if c["api_fail"]:
+            if lr != c["api_expect"]:
+                unexpected.append(
+                    f"{lab}: api_fail expected port={c['api_expect']} got {lr}"
+                )
+            else:
+                api_ok += 1
+                print(f"API_FAIL_OK {lab} port={lr}")
+            continue
+
+        if lab in EXPECTED_PORT_REFUSALS:
+            if lr != 2:
+                unexpected.append(f"{lab}: expected port refusal 2 got {lr}")
+            else:
+                refuse_ok += 1
+                print(f"REFUSAL_OK {lab} port=2")
+            # typeof still checked for provenance
+            gref, ta, tb = gawk_field_cmp(c["gawk_a"], c["gawk_b"])
+            exp_t = c["expect_typeof"]
+            if exp_t and (ta, tb) == exp_t:
+                typeof_ok += 1
+                print(f"TYPEOF_OK {lab} {ta}/{tb}")
+            elif exp_t:
+                unexpected.append(
+                    f"{lab}: typeof got {ta}/{tb} want {exp_t[0]}/{exp_t[1]}"
+                )
+            continue
+
+        gref, ta, tb = gawk_field_cmp(c["gawk_a"], c["gawk_b"])
+        exp_t = c["expect_typeof"]
+        if exp_t is None:
+            unexpected.append(f"{lab}: missing expect_typeof")
+            continue
+        if (ta, tb) != exp_t:
+            unexpected.append(
+                f"{lab}: typeof got {ta}/{tb} want {exp_t[0]}/{exp_t[1]}"
+            )
+        else:
+            typeof_ok += 1
+            print(f"TYPEOF_OK {lab} {ta}/{tb}")
+        if lr != gref:
+            unexpected.append(f"{lab}: port={lr} gawk={gref} (expected agree)")
+            print(f"DISAGREE {lab} port={lr} gawk={gref}")
+        else:
+            agree += 1
+            print(f"AGREE_OK {lab} port={lr} gawk={gref}")
+
+    # Negative controls: must equal gawk (no over-refusal).
+    neg_ok = 0
+    for c, lr in zip(PORT_NEG_CONTROLS, neg_lr):
+        lab = c["label"]
+        gref, ta, tb = gawk_field_cmp(c["gawk_a"], c["gawk_b"])
+        if lr == 2:
+            unexpected.append(f"{lab}: over-refused (port=2) gawk={gref}")
+            print(f"OVER_REFUSE {lab}")
+            continue
+        if lr != gref:
+            unexpected.append(f"{lab}: port={lr} gawk={gref}")
+            continue
+        neg_ok += 1
+        print(f"NEGCTRL_OK {lab} port={lr} gawk={gref} typeof={ta}/{tb}")
+
+    # The investigation's 43 agrees minus 4 policy reclassifications = 39.
+    expected_agree = 43 - len(EXPECTED_PORT_EXTRA_REFUSALS)
+    print(f"AGREE_COUNT={agree}")
+    print(f"REFUSAL_OK_COUNT={refuse_ok}")
+    print(f"PINNED_REFUSAL_COUNT={len(EXPECTED_PINNED_DISAGREE)}")
+    print(f"EXTRA_POLICY_REFUSAL_COUNT={len(EXPECTED_PORT_EXTRA_REFUSALS)}")
+    print(f"API_FAIL_OK_COUNT={api_ok}")
+    print(f"TYPEOF_OK_COUNT={typeof_ok}")
+    print(f"PORT_RL_OK_COUNT={rl_ok}")
+    print(f"NEGCTRL_OK_COUNT={neg_ok}")
+    print(f"EXPECTED_AGREE_COUNT={expected_agree}")
+
+    for lab in sorted(EXPECTED_PINNED_DISAGREE):
+        print(f"PINNED_REFUSAL_OK {lab}")
+
+    if refuse_ok != len(EXPECTED_PORT_REFUSALS):
+        unexpected.append(
+            f"refusal count {refuse_ok} != {len(EXPECTED_PORT_REFUSALS)}"
+        )
+    if agree != expected_agree:
+        unexpected.append(f"agree count {agree} != {expected_agree}")
+    if api_ok != 6:
+        unexpected.append(f"api_ok {api_ok} != 6")
+    if neg_ok != len(PORT_NEG_CONTROLS):
+        unexpected.append(f"negctrl {neg_ok} != {len(PORT_NEG_CONTROLS)}")
+    if rl_ok != len(cases):
+        unexpected.append(f"rl_ok {rl_ok} != {len(cases)}")
+
+    if unexpected:
+        print("UNEXPECTED:")
+        for u in unexpected:
+            print(" ", u)
+        return 1
+
+    print("PORT_CHARACTERIZATION_OK")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "--regenerate",
         metavar="DIR",
-        help="write fresh receipts into DIR (must be empty/new); default is read-only verify",
+        help="write fresh receipts into DIR (must be empty/new; refuse existing receipt names)",
+    )
+    ap.add_argument(
+        "--port",
+        action="store_true",
+        help="drive Option-2 product port instead of hybrid characterization",
     )
     args = ap.parse_args()
 
@@ -621,6 +963,12 @@ def main() -> int:
         if subprocess.call(["bash", "-lc", f"command -v {tool}"], stdout=subprocess.DEVNULL) != 0:
             print(f"FATAL: {tool} required", file=sys.stderr)
             return 2
+
+    if args.port:
+        if args.regenerate:
+            print("FATAL: --port does not write hybrid receipts; omit --regenerate", file=sys.stderr)
+            return 15
+        return run_port_mode()
 
     print("EVIDENCE_SCOPE=helper_level_only")
     print("DISTINCT_FROM=wam_atom_field_slice_and_field_cmp_routes")
@@ -631,6 +979,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="a2e_cmp_") as td:
         scratch = Path(td)
         hybrid = run_hybrid(CASES, scratch)
+        # Direct RL exercise on hybrid (Dot R2): reverse operands for all cells.
+        hybrid_rl = run_hybrid(CASES, scratch, reverse=True)
 
     if len(hybrid) != len(CASES):
         print(f"FATAL: result count {len(hybrid)} != cases {len(CASES)}", file=sys.stderr)
@@ -641,14 +991,33 @@ def main() -> int:
     # Discover disagreements to pin (closed set computed below).
     discovered: dict[str, tuple[int, int]] = {}
     agree = 0
-    disagree_rows: list[str] = []
     api_ok = 0
     unexpected: list[str] = []
     md_rows: list[str] = []
     typeof_ok = 0
+    rl_ok = 0
 
-    for c, href in zip(CASES, hybrid):
+    for c, href, hrl in zip(CASES, hybrid, hybrid_rl):
         lab = c["label"]
+        if href == 2:
+            if hrl != 2:
+                unexpected.append(f"{lab}: hybrid RL expected 2 got {hrl}")
+            else:
+                rl_ok += 1
+                print(f"HYBRID_RL_OK {lab} both=2")
+        elif href == 0:
+            if hrl != 0:
+                unexpected.append(f"{lab}: hybrid RL expected 0 got {hrl}")
+            else:
+                rl_ok += 1
+                print(f"HYBRID_RL_OK {lab} both=0")
+        else:
+            if hrl != -href:
+                unexpected.append(f"{lab}: hybrid RL expected {-href} got {hrl}")
+            else:
+                rl_ok += 1
+                print(f"HYBRID_RL_OK {lab} LR={href} RL={hrl}")
+
         if c["api_fail"]:
             if href != c["api_expect"]:
                 unexpected.append(
@@ -677,10 +1046,6 @@ def main() -> int:
         md_rows.append(f"| `{lab}` | {ta}/{tb} | {href} | {gref} | {status} |")
         if href != gref:
             discovered[lab] = (href, gref)
-            disagree_rows.append(
-                f"{lab}: hybrid={href} gawk={gref} typeof={ta}/{tb} "
-                f"A={c['gawk_a']!r} B={c['gawk_b']!r}"
-            )
             print(f"DISAGREE {lab} hybrid={href} gawk={gref} typeof={ta}/{tb}")
         else:
             agree += 1
@@ -707,7 +1072,11 @@ def main() -> int:
     print(f"PINNED_DISAGREE_COUNT={pinned_n}")
     print(f"API_FAIL_OK_COUNT={api_ok}")
     print(f"TYPEOF_OK_COUNT={typeof_ok}")
+    print(f"HYBRID_RL_OK_COUNT={rl_ok}")
     print("PINNED_DISAGREE_LABELS=" + ",".join(PINNED_DISAGREE.keys()))
+
+    if rl_ok != len(CASES):
+        unexpected.append(f"hybrid rl_ok {rl_ok} != {len(CASES)}")
 
     if unexpected:
         print("UNEXPECTED:")
@@ -723,15 +1092,10 @@ def main() -> int:
 
     if args.regenerate:
         outdir = Path(args.regenerate)
-        outdir.mkdir(parents=True, exist_ok=True)
-        if any(outdir.iterdir()):
-            # allow overwriting known receipt names only
-            pass
+        ensure_regenerate_dir(outdir)
         (outdir / "phase1_gawk_vs_hybrid.md").write_text(md)
         (outdir / "phase1_signed_specials.md").write_text(specials_md)
         (outdir / "gawk_version.txt").write_text(gawk_ver)
-        # Also refresh committed fixtures when regenerating into FIX itself is
-        # requested explicitly by passing the fixture dir.
         print(f"REGENERATED dir={outdir}")
         print("CHARACTERIZATION_OK")
         return 0
@@ -740,7 +1104,7 @@ def main() -> int:
     if not RECEIPT_MD.is_file() or not RECEIPT_SPECIALS.is_file() or not RECEIPT_GAWK_VER.is_file():
         print(
             "FATAL: committed receipts missing; run with "
-            f"--regenerate {FIX} once to refresh",
+            f"--regenerate <fresh-empty-dir> once to refresh",
             file=sys.stderr,
         )
         return 6
@@ -815,7 +1179,7 @@ def main() -> int:
         # Allow regenerating content drift detection
         print(
             "FATAL: phase1_signed_specials.md drift vs live characterization; "
-            f"re-run with --regenerate {FIX}",
+            "re-run with --regenerate <fresh-empty-dir>",
             file=sys.stderr,
         )
         return 12
@@ -823,7 +1187,7 @@ def main() -> int:
     if committed != md:
         print(
             "FATAL: phase1_gawk_vs_hybrid.md drift vs live characterization; "
-            f"re-run with --regenerate {FIX}",
+            "re-run with --regenerate <fresh-empty-dir>",
             file=sys.stderr,
         )
         return 13

@@ -3,8 +3,9 @@
 % Copyright (c) 2026 John William Creighton (@s243a)
 %
 % Stage A2e Phase-1 characterization (hybrid @wam_strnum_cmp_slices vs gawk).
-% Dot Round-1 revise. Local receipt only -- NOT in hosted CI (no product
-% fragment; STOP before port; John has not chosen an option).
+% Dot Round-1 revise + owner Option 2 port. Local receipt only -- NOT in hosted
+% CI (the port suite is CI). After the port, default emission must still omit
+% the helpers (isolation), and the hybrid oracle must remain runnable.
 
 :- use_module(library(filesex), [make_directory_path/1, directory_file_path/3]).
 :- use_module(library(plunit)).
@@ -47,6 +48,7 @@ test(hybrid_extract_present_and_documents_scratch_and_kind1) :-
     assertion(sub_string(Text, _, _, _, "ret i32 2")).
 
 test(default_emission_isolation_omits_slice_cmp_symbols) :-
+    % Remains valid after the port: option absent must not emit A2e/A2a helpers.
     tmp_root(Root),
     directory_file_path(Root, 'uw_awk_scmps_invest_default', Dir),
     clean_dir(Dir),
@@ -60,8 +62,10 @@ test(default_emission_isolation_omits_slice_cmp_symbols) :-
     assertion(\+ sub_string(Text, _, _, _, "define i32 @wam_strnum_cmp_slices")),
     assertion(\+ sub_string(Text, _, _, _, "@wam_strnum_slice_buf")),
     assertion(\+ sub_string(Text, _, _, _, "@wam_strnum_slice_cap")),
+    assertion(\+ sub_string(Text, _, _, _, "@wam_strnum_slice_alloc_fail")),
     assertion(\+ sub_string(Text, _, _, _, "define i32 @wam_strnum_cmp_int")),
-    assertion(\+ sub_string(Text, _, _, _, "define i32 @wam_strnum_cmp_double")).
+    assertion(\+ sub_string(Text, _, _, _, "define i32 @wam_strnum_cmp_double")),
+    assertion(\+ sub_string(Text, _, _, _, "define i1 @wam_looks_numeric")).
 
 test(pinned_gawk_vs_hybrid_characterization_readonly) :-
     process_create(
@@ -94,14 +98,15 @@ test(pinned_gawk_vs_hybrid_characterization_readonly) :-
         assertion(sub_string(OutStr, _, _, _, "AGREE_COUNT=43")),
         assertion(sub_string(OutStr, _, _, _, "API_FAIL_OK_COUNT=6")),
         assertion(sub_string(OutStr, _, _, _, "API_FAIL_OK api_size_overflow")),
-        assertion(sub_string(OutStr, _, _, _, "API_FAIL_OK api_alloc_fail"))
+        assertion(sub_string(OutStr, _, _, _, "API_FAIL_OK api_alloc_fail")),
+        assertion(sub_string(OutStr, _, _, _, "HYBRID_RL_OK"))
     ;   format(user_error, "~n[a2e characterization]~n~w~n~w~n", [OutStr, ErrStr]),
         throw(a2e_characterization_failed(Status))
     ).
 
-test(design_note_records_stop_dot_r1_and_deferred_scalar_caller) :-
+test(design_notes_record_option2_port_and_deferred_scalar_caller) :-
     read_file_to_string('docs/design/PLAWK_STAGE_A2E_INVESTIGATION.md', Inv, []),
-    assertion(sub_string(Inv, _, _, _, "STOP before port")),
+    assertion(sub_string(Inv, _, _, _, "Option 2")),
     assertion(sub_string(Inv, _, _, _, "Dot Round 1")),
     assertion(sub_string(Inv, _, _, _, "wam_strnum_cmp_slices")),
     assertion(sub_string(Inv, _, _, _, "PINNED_DISAGREE_COUNT=8")),
@@ -110,8 +115,12 @@ test(design_note_records_stop_dot_r1_and_deferred_scalar_caller) :-
     assertion(sub_string(Inv, _, _, _, "scalar_string")),
     assertion(sub_string(Inv, _, _, _, "not reentrant")),
     assertion(sub_string(Inv, _, _, _, "one-past")),
-    assertion(sub_string(Inv, _, _, _, "Dot’s recommendation")),
     assertion(sub_string(Inv, _, _, _, "separate project")),
+    assertion(sub_string(Inv, _, _, _, "default emission")),
+    read_file_to_string('docs/design/PLAWK_STAGE_A2E_RUNTIME_PORT.md', Port, []),
+    assertion(sub_string(Port, _, _, _, "Refusal policy")),
+    assertion(sub_string(Port, _, _, _, "No emitter callers")),
+    assertion(sub_string(Port, _, _, _, "WAM_STRNUM_SLICE_SCRATCH_CAP")),
     read_file_to_string('tests/fixtures/plawk_stage_a2e/phase1_signed_specials.md', Sp, []),
     assertion(sub_string(Sp, _, _, _, "unordered")),
     assertion(sub_string(Sp, _, _, _, "`-inf`")),
