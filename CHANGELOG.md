@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A failed goal no longer stops the heap-cell machine of the Rust WAM target.**
+  With `UW_WAM_CELLS=1`, `ignore(G)` could end the program with a panic when `G`
+  failed after it had made a choice point. So could `\+`, if-then-else and a
+  disjunction under `call/N`, and `include/3`, `exclude/3` and `partition/4`. The
+  argument registers still pointed to cells that were gone. See
+  `docs/reports/wam_rust_failed_goal.md`.
 - **Integers and floats stay apart in arithmetic on the Rust WAM target.**
   `X is 2.0 * 1.5` gave `3` and gives `3.0` now, and integers past 2^53 keep all
   their digits. `//` and `mod` take integers only. A float is written as SWI-Prolog

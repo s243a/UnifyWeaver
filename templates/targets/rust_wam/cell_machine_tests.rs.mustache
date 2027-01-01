@@ -598,6 +598,21 @@ fn call_goal_once_restores_env_on_success_and_commits() {
 }
 
 #[test]
+fn a_failed_goal_puts_the_registers_back() {
+    for p in [ScopePolicy::GOAL_TRIAL, ScopePolicy::SEMI_FALLBACK] {
+        let mut m = CellMachine::new();
+        let kept = m.fresh_var(VarKind::L);
+        m.set_reg(0, kept);
+        let s = m.open_scope(p);
+        let (a, b) = (m.fresh_var(VarKind::L), m.fresh_var(VarKind::L));
+        m.set_reg(0, a); // cells above the H that the rewind goes back to
+        m.set_reg(1, b);
+        m.rewind_close(s);
+        assert!(m.reg(0) == kept && m.reg(1) == UNINIT);
+    }
+}
+
+#[test]
 fn floor_stops_backtracking_into_older_cps() {
     let mut m = CellMachine::new();
     m.push_cp(0, CpKind::Clause, RegSave::None);
