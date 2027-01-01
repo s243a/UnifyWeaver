@@ -1,0 +1,88 @@
+{
+"before": "29d73a836da84b20ad4a813a17d70bbdafb170b9",
+"count": {
+"and a number that is clear of every length": 6824,
+"and have a clause": 6847,
+"articles": 423417,
+"give a length": 10304,
+"lengths disagree about the statement": 111,
+"lives left out": 1324,
+"may give a length": 37384,
+"new": 404041
+},
+"files": {
+"../attention_links/bert.py": "07f682c1bebffc3621e1530254f88042fdea702e88109c7f52f3b45de7591628",
+"../date_filter/read.py": "6745918c26858e205bfb1209f06bb369549489cd645d3e01c2cd81fa85e78cb0",
+"../date_filter/result.py": "0421932fb961f8846f3ab21c50c704438c3b2fefbdab0793c3f5ab40e3445e98",
+"../date_filter/run/earlier_texts.json": "28486241450628a25ef7bb298d2f473434bf78bd022015f1c18ac0f662713b0c",
+"../date_filter/run/items.jsonl": "40ee775a4bb4b66c8d0e6eaa7bac299b3555b72b28925024cf62952928106fad",
+"../date_filter/run/practice.jsonl": "36344667aad565276c4d9e22033c828fc4ab4a4984b58b508143452a83e494d5",
+"../date_filter/score_model.py": "1bc0299f1c25b5795c203367a5e2ab7a063a9d6ccf698176b4d17e1a909a7c76",
+"../date_filter/source.py": "20489e041f67c7e2523622da449e6dccf849da665786356fa637cdbd3e9d55b4",
+"../date_filter/statements.py": "9f58c70942ba74b649c5ce0b8974defd9a59fe21d5dd37f8f3041725641a3719",
+"../date_filter/times.pl": "d6ddfcb024b37a1c66fafcdeee057eea8f19ae85b78c736002e924f07a3e27de",
+"../fallback_rules/qa.py": "9595ce9be593da456dc77f1e1de2968d6ec89eea69fa476f6ea7b3f9f5edf2e5",
+"../missing_rules/sample.py": "d57114ebc9cd21a48e0af625f6d5eda2650bd9fe27de20443e4a2f860bacff73",
+"../other_wordings/wording.py": "8893c221b6421bc0284ab78e98b01a7f186c47a5a43f870b140025e89eb937b6",
+"../search_lists/run/seen_texts.json": "d35cb9201f196f72c1fd8ce5a8d191e266cb0b9f60c3d414c2f99b5e29d0f92f",
+"CODEBOOK.md": "3d66f791c9e8a0e6d40420b764e2ef0fcf59b234833e4371b13e863062808042",
+"PLAN.md": "9193be6933107bbed1f670f6f9b49004d399a31fee8269edbe78a0c3dcf01747",
+"READING.md": "5b0020a21890be3c5866195b0ead0e819d7b6995c3df45c6061077ba0032e0eb",
+"arms.py": "f655e5441ad60f8f0582c2da933c8e95a7436674a1e75e2d7da74e3be081b10a",
+"gather.py": "2d14af02f309ca46458e3852acd61b43825c27e4acb49159ecd3d3170269f20f",
+"lengths.pl": "5dbac32c9ee68679c3ada54b3ccc039afbab8df905e62e63539da1e9c9dc9043",
+"lengths.py": "7206df21cb467e9aacf4ff16f593012260ecc02a1c45826ae10b0e442100090f",
+"packets.py": "cfb759c6a3f051c8b6fba337a2aea4236bc1a9a82d3a7b1008589453d58e5a84",
+"practice.py": "7dd0b0373750d5179b54d508ba1c13d15bccd2bda867470bb33df643a23e97b0",
+"reading.py": "efd09dc0ef45b94d35b4887ad0cbbf32ea76e4a611980f420ea0476eac6b8445",
+"result.py": "3f5a8e84846aed596416dbd84938c68fc3e2000a2c89b3ecb5d236cf9a93fcb8",
+"run/items.jsonl": "a03b163ebca186a5e5ca47d6e4856bdf72efc82f56fc04d695c8203d09296e7c",
+"run/practice.jsonl": "43ff354458e7eb9ae8fe1790ff2d9cbed4c2a93a5f730966bc7c33b8bda10a33",
+"run/practice.txt": "0f33647dc2e2bb9c261cec699a72c89cf68b7a010d8a120fd801bccc1d039090",
+"run/practice_texts.json": "1079f5807ce0cbed5c2dddf0534d2ea255b3dd2f79929b7cc10b2a38ea5e809e",
+"run/source.json": "970a018848746bd35e21dab1dbfce3ba142c1e3a2ca65b25130bdd1fa59a7305",
+"run/trained.json": "dc940bd392016f42ddae36c693599448eb41152910f52face6bc708757b6bfd5",
+"statements.py": "5239b1f80f2af631a7374aad28d63f3693c19616e09998130e2bc1f6e94486cb",
+"test_how_long.py": "19b234465d2bc5210cd906ad462c9984b7d0fb95fc313d67617b50212080e9eb",
+"test_result.py": "493542095184f5235f50a3220fcd0dbd10290285b3061fe251bc4ee5cbdcde4d"
+},
+"kept": {
+"more": 100,
+"random": 600
+},
+"models": {
+"MNLI_DIR": {
+"config.json": "8257a87d5b4677a17c727ffcd4d1bbc9f0dd4b6ec4e0e2a5af30f94a5e253464",
+"merges.txt": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5",
+"vocab.json": "9e7f63c2d15d666b52e21d250d2e513b87c9b713cfa6987a82ed89e5e6e50655",
+"weights.bin": "5a7be848f7dd81983947515b3209f9b4960d06eac3dde368b1aa7a4b8c0b08b7"
+},
+"en_core_web_md": "79f507738beb840f921fb134e6018e92c7e4bb66f8ea9af762ed3f2695e660ba"
+},
+"raw": {
+"items.json": "76dbc21c391ccdbdc755941ae84b9e69ecc6705654471c671c16090b663c5285",
+"packets/q000.txt": "f320bf24ca58e930c23d76ee2ebde928a8e3018409fff5062f0cdb1b4c82b86c",
+"packets/q001.txt": "bb9476174fc50d5e969c96d8d7d580c6bba11866996e62aa57e5045ab3a891aa",
+"packets/q002.txt": "ffa9ec80740c274fb4afb986871374413c3bdc5e7af77dd390646d69d9f1656b",
+"packets/q003.txt": "de3bd5e6c4aa301fe2446590e733de43b8cd4d8203923e95f9e634b596e90d07",
+"packets/q004.txt": "fcfe71fbf74a83c50b4954cad73b9ee85b694f2a1e27931947016925fd172218",
+"packets/q005.txt": "e6bf473238603a9e92d95cd2e31ec4697ab32abe58b94fd2c73b36b1827fc9ee",
+"packets/q006.txt": "eff1fc33bbb0ab2ac7d5a709aadd0521a6de1d69d9af4561af3a03ab5b25bafe",
+"packets/q007.txt": "888da119915fe86c2606e824f141c9de0e91b27883998c8e920976fbd8180a7e",
+"packets/q008.txt": "dc0e70154e35cbd6c857b4739163e2652ed462ecfc8953708816f69d663349fa",
+"packets/q009.txt": "5aff2d5ce552a7419fe59c0f714205cb6cef0ac3145a9ad04ff4a324abcf4f67",
+"scores/part0of2.json": "8c6d14fa7d129f90b9491440250bcab2a23aa8342536181da28e56e0e00a2f53",
+"scores/part1of2.json": "a8095d6dd40297c943f52bb67c0dacf41f8e5ce1caddc67289cd99b3602090e6",
+"sentences.json": "a43749d45d5718bc4055f4d51faea7658d06b06383795cca046e8a0509f9aa5b"
+},
+"versions": {
+"en_core_web_md": "3.8.0",
+"numpy": "2.5.5",
+"python": "3.13.18",
+"spacy": "3.8.21",
+"swipl": "SWI-Prolog version 9.0.4 for x86_64-linux",
+"tokenizers": "0.23.3",
+"torch": "2.16.0",
+"transformers": "5.27.1"
+}
+}
