@@ -1,6 +1,6 @@
 # Do BERT's higher layers say more about pairs of words?
 
-**Plan for UnifyWeaver · Written on John's word, Dec 27, 2026 · The pilot's sentences are written ([#4689](https://github.com/s243a/UnifyWeaver/pull/4689)). The pilot's code is written and rehearsed on made-up numbers. BERT hasn't run**
+**Plan for UnifyWeaver · Written on John's word, Dec 27, 2026 · The pilot ran once on Dec 31 ([#4689](https://github.com/s243a/UnifyWeaver/pull/4689)), and section 10 has what it showed. The real test isn't written**
 
 **John's idea.** One word's sense needs few layers. Higher layers may tell us more about several words together (n-tuples). If so, that also says how much of BERT a task needs: stopping at layer 6 may be fine for single words and too early for relations.
 
@@ -178,4 +178,34 @@ The larger need of the two parts counts. Together they then have at least 80% po
 5. The pilot on John's PC. It fixes the size, and whether part 2 of P1 stays.
 6. The real test's families, reviewed and locked, then one run.
 
-**To decide now:** whether "who with whom" is the right main question, or only the simpler role swap.
+## 10. What the pilot showed
+
+One run on Dec 31, 2026, 15 scored families, near clue **[ours]**. Chart, tables and files are in [#4689](https://github.com/s243a/UnifyWeaver/pull/4689).
+
+| Share right, in % | Layers 1 to 3 | Layer 4 | Layer 6 | Layer 8 | Layer 12 |
+|---|---|---|---|---|---|
+| Partner, trained shapes, new wording | 76, 80, 92 | 98 | 100 | 100 | 99 |
+| Partner, new shape, side by side | 31, 39, 16 | 26 | 97 | 98 | 90 |
+| Partner, new shape, one inside the other | 56, 41, 25 | 22 | 12 | 98 | 93 |
+| Sense of one word | 83, 81, 73 | 74 | 71 | 73 | 80 |
+
+**Two different answers to John's idea, by how the question is put:**
+
+1. *Is the pair readable at all?* Yes, by layer 4 or 5, if the readout has trained on that sentence shape. Higher layers add nothing.
+2. *Is it readable in a way that carries over to a sentence shape the readout never saw?* On these two shapes, only from layer 8. Lower down it mostly picks the wrong person.
+
+The second is closer to John's idea, and it wasn't the planned main question. It was named exploratory before the run, rests on two shapes, and is no more than a lead.
+
+**What the rules decided.** Near clue. Part 2, the comparison with sense, is exploratory, because early partner accuracy (0.909) is above 0.90. Part 1 would need 43 families.
+
+**Recommendation: don't run the real test as section 5 has it.** Its main number, late minus early on trained shapes, would very likely come out positive, but only because layers 1 to 3 are low. That says nothing about the higher layers. **[hyp]** A better main question is the second one: train on several shapes, hold out several *fresh* ones, and compare layer 6 with the layers above it. That needs:
+
+- new shapes, since these two have now been seen, and enough of them that the result isn't about one shape,
+- a rule for the layers fixed in advance, for example layers 4 to 6 against 8 to 10, and
+- a surface-only baseline that *fails* on the held-out shapes. Here it solved them all, so the pilot can't tell sentence structure from anything more.
+
+**For saving work.** Stopping or freezing at layer 6 looks fine for one word's sense, and for relations in sentence shapes seen in training. For relations in unseen shapes it would have lost a lot here, and layer 8 would not. That compares frozen readouts only. Whether *training* the layers above 6 makes up for it is a separate test.
+
+**Less memory.** BERT's saved states can stay on disk and go through memory, or a graphics card, in chunks (John's idea; `pair_chunks.py` in #4689): the same results on made-up states, with 0.5 GB instead of 2.6.
+
+**To decide now:** whether the main question becomes the one about unseen sentence shapes.
