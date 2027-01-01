@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Integers and floats stay apart in arithmetic on the Rust WAM target.**
+  `X is 2.0 * 1.5` gave `3` and gives `3.0` now, and integers past 2^53 keep all
+  their digits. `//` and `mod` take integers only. A float is written as SWI-Prolog
+  writes it, `3.0` and not `3`. An integer result past 64 bits became the largest
+  64-bit integer; now the evaluation fails, as for a division by zero, and an
+  `aggregate_all/3` of such an expression fails too and leaves no answer out. See
+  `docs/reports/wam_rust_number_types.md`.
 - **Two different numbers are different on the Rust WAM target.** `1.0e-17 = 0.0`
   succeeded, because floats less than 2.2e-16 apart were taken for equal, and
   `X is 1.0e-17` gave 0. `0.1 + 0.2` is no longer the same term as `0.3`, and `0.0`
