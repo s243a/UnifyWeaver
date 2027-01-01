@@ -2,11 +2,12 @@
 # Copyright (c) 2026 John William Creighton (@s243a)
 """Scores Part B: how close an arm's split between the two comes to the judges'.
 
-    votes: {sentence: [points for the first from each reader, 0 to 100]}
+    votes: {'A': {sentence: points for the first}, 'B': {...}, 'C': {...}}
 
-Two readers' points are averaged. Where they are further apart than settings.json
-says, a third reads the sentence and the middle one of the three counts. Nobody's
-points are rescaled. Arms and judges are both kept between 2 and 98 points."""
+Points are whole numbers from 0 to 100. The two readers' are averaged. Where they are
+further apart than settings.json says, and only there, a third reads the sentence and
+the middle one of the three counts. Nobody's points are rescaled. Arms and judges are
+both kept between 2 and 98 points."""
 import json
 import os
 
@@ -17,21 +18,33 @@ SETTINGS = json.load(open(f'{HERE}/settings.json'))
 FLOOR = SETTINGS['floor']
 
 
+PAIRS = json.load(open(f'{HERE}/pairs.json'))
+
+
 def needs_third(votes):
-    return [s for s, v in votes.items() if len(v) == 2 and abs(v[0] - v[1]) > SETTINGS['third_reader_if_apart']]
+    return {s for s in votes['A'] if abs(votes['A'][s] - votes['B'][s]) > SETTINGS['third_reader_if_apart']}
 
 
-def settled(votes):
-    """{sentence: share of the first}. Stops if a third reader is missing."""
-    if missing := needs_third(votes):
-        raise SystemExit(f'{len(missing)} sentences need a third reader')
-    return {s: float(np.median(v) if len(v) == 3 else np.mean(v)) / 100 for s, v in votes.items()}
+def settled(part, votes):
+    """{sentence: share of the first}, or a stop: votes that are missing, too many or of
+    another part, or readers who are too far apart."""
+    if set(votes) - {'A', 'B', 'C'} or not {'A', 'B'} <= set(votes):
+        raise SystemExit('votes of A, B and C')
+    ids, third = {p['sentence'] for p in PAIRS if p['part'] == part}, votes.get('C', {})
+    if set(votes['A']) != ids or set(votes['B']) != ids:
+        raise SystemExit(f'A and B answer every sentence of {part}, and nothing else')
+    if any(type(v) is not int or not 0 <= v <= 100 for r in votes.values() for v in r.values()):
+        raise SystemExit('points are whole numbers from 0 to 100')
+    if set(third) != needs_third(votes):
+        raise SystemExit('C answers exactly the sentences on which A and B are far apart')
+    apart = mean_apart(votes)
+    if apart > SETTINGS['stop']['pairs']['mean_apart']:
+        raise SystemExit(f'{part} can\'t be used: the readers are {apart:.0f} points apart on average')
+    return {s: float(np.median([votes['A'][s], votes['B'][s], third[s]]) if s in third else (votes['A'][s] + votes['B'][s]) / 2) / 100 for s in ids}
 
 
-def enough(votes):
-    """Why Part B can't be scored, or None: the first two readers are too far apart on average."""
-    apart = float(np.mean([abs(v[0] - v[1]) for v in votes.values()]))
-    return None if apart <= SETTINGS['stop']['pairs']['mean_apart'] else {'mean_apart': apart}
+def mean_apart(votes):
+    return float(np.mean([abs(votes['A'][s] - votes['B'][s]) for s in votes['A']]))
 
 
 def far(judged, said):
@@ -90,12 +103,16 @@ def compare(pairs, worse, better, seed=1):
     return float(gain.sum() / size.sum()), *map(float, np.percentile(again, [2.5, 97.5]))
 
 
-def report(pairs, votes, types, fit):
-    share = settled(votes)
+def report(practice, test, types, fit):
+    """``types``: {noun: kind}. ``fit``: {sentence: the first's fit less the second's}, from fit_bert.py."""
+    share, pairs = {**settled('practice', practice), **settled('test', test)}, PAIRS
+    if set(fit) != set(share) or not np.isfinite(list(fit.values())).all():
+        raise SystemExit('a finite fit for each sentence, and for nothing else')
+    if set(types) != {p[k] for p in pairs for k in ('first', 'second')}:
+        raise SystemExit('a kind for each of those who could go, and for nothing else')
     q = np.array([share[p['sentence']] for p in pairs])
     far_from = {arm: held_out(pairs, q, arm, types, fit) for arm in ('half', 'nearer', 'split', 'types', 'fit')}
-    apart = [abs(votes[p['sentence']][0] - votes[p['sentence']][1]) for p in pairs if p['part'] == 'test']
-    return {'distance': {a: float(np.nanmean(d)) for a, d in far_from.items()}, 'readers apart, points': float(np.mean(apart)),
+    return {'distance': {a: float(np.nanmean(d)) for a, d in far_from.items()}, 'readers apart, points': mean_apart(test),
             'families': len({p['family'] for p in pairs if p['part'] == 'test'}),
             'MAIN: fit over types': compare(pairs, far_from['types'], far_from['fit']), 'types over split': compare(pairs, far_from['split'], far_from['types']),
             'split over half': compare(pairs, far_from['half'], far_from['split'])}

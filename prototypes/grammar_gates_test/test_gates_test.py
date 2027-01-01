@@ -2,6 +2,8 @@
 # Copyright (c) 2026 John William Creighton (@s243a)
 """python3 test_gates_test.py     Everything here runs on made-up answers."""
 import collections
+import copy
+import hashlib
 import json
 import os
 import shutil
@@ -14,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, f'{HERE}/../../src/unifyweaver/targets']
 import arms  # noqa: E402
 import calibrate  # noqa: E402
+import draw  # noqa: E402
 import packets  # noqa: E402
 import pairs  # noqa: E402
 import score  # noqa: E402
@@ -37,8 +40,12 @@ class Drawn(unittest.TestCase):
 
     def test_verbs_stay_in_one_place(self):
         """A verb is for practice or in one part, whatever the shape."""
-        practice = {x['uses'][0]['verbs'][0][0] for x in ITEMS if x['part'] == 'practice' and x['group'] == 'one'}
+        practice = {v for x in ITEMS if x['part'] == 'practice' for v in said(x)}
+        self.assertFalse(practice & {v for x in ITEMS if x['part'] == 'test' for v in said(x)})
         where = {}
+        for x in ITEMS:
+            if x['part'] == 'helper':
+                self.assertTrue(x['group'] == 'two' and x['folds'])
         for x in ITEMS:
             if x['part'] == 'test':
                 self.assertFalse(practice & set(said(x)))
@@ -51,13 +58,14 @@ class Drawn(unittest.TestCase):
                     self.assertIn(where[v][0], x['folds'])
 
     def test_no_text(self):
-        self.assertEqual(set().union(*ITEMS), {'id', 'text', 'whole', 'group', 'stands_for', 'part', 'folds', 'uses'})
+        self.assertEqual(set().union(*ITEMS), {'id', 'record', 'whole', 'group', 'stands_for', 'part', 'folds', 'uses'})
         self.assertEqual(len({x['id'].split(':')[0] for x in ITEMS}), len(ITEMS))
 
     def test_deals(self):
         own = {v: k for x in ITEMS for u in x['uses'] for v, k in u['verbs']}
-        deals = [arms.deal(ITEMS, n) for n in range(score.SETTINGS['deals'])]
+        deals = score.DEALS
         for d in deals:
+            self.assertEqual(set(d), set(own))
             self.assertEqual(collections.Counter(d.values()), collections.Counter(own.values()))
         self.assertEqual(len({tuple(sorted(d.items())) for d in deals}), len(deals))
 
@@ -122,19 +130,60 @@ class Numbers(unittest.TestCase):
             theirs = now.reading([Use(u['rule'], (), tuple(map(tuple, u['types']))) for u in x['uses']])
             self.assertAlmostEqual(m, float(theirs), places=9)
 
+    def votes(self, part):
+        """Two readers who differ now and then, and a third who settles that."""
+        ids = [x['id'] for x in ITEMS if x['part'] in score.PARTS[part]]
+        a = {i: self.answers[i] for i in ids}
+        b = {**a, **{i: 'wrong' if a[i] == 'right' else 'right' for i in ids[::15]}}
+        return {'A': a, 'B': b, 'C': {i: a[i] for i in ids[::15]}}
+
     def test_report(self):
-        e = np.random.default_rng(0).normal(size=(len(ITEMS), 8))
-        small = {**score.SETTINGS, 'deals': 2, 'draws': 300}
-        before, score.SETTINGS = score.SETTINGS, small
+        rng = np.random.default_rng(0)
+        e = {x['id']: rng.normal(size=8).tolist() for x in ITEMS}
+        practice, test = self.votes('practice'), self.votes('test')
+        before = score.SETTINGS, score.DEALS
+        score.SETTINGS, score.DEALS = {**score.SETTINGS, 'draws': 300}, score.DEALS[:2]
         try:
-            r = score.report(ITEMS, self.answers, e)
-            p = score.settle(ITEMS, self.answers, e)
+            p = score.settle(practice, {x['id']: e[x['id']] for x in ITEMS if x['part'] == 'practice'})
+            r = score.report(practice, test, e, p)
+            for bad in ((test, practice, e, p), (practice, test, {**e, 'x': e[ITEMS[0]['id']]}, p), (practice, test, e, {**p, 'kind': 3.3}),
+                        (practice, test, {**e, ITEMS[0]['id']: [float('nan')] * 8}, p)):
+                with self.assertRaises(SystemExit):
+                    score.report(*bad)
+            with self.assertRaises(SystemExit):
+                score.settle(test, e)
         finally:
-            score.SETTINGS = before
+            score.SETTINGS, score.DEALS = before
         self.assertEqual(r['claim'], 'the microtheories help')
         self.assertEqual(r['scored'], sum(x['part'] == 'test' and x['group'] == 'one' for x in self.keep))
         self.assertEqual(set(p), set(PENALTY))
         json.dumps(r)
+
+    def test_votes(self):
+        v = self.votes('test')
+        answers = score.decided('test', v)
+        self.assertEqual(answers, v['A'])
+        some, settled = next(iter(v['C'])), next(i for i in v['A'] if i not in v['C'])
+        v['C'][some] = 'broken'
+        self.assertEqual(score.decided('test', v)[some], 'unsure')
+        for r, change in (('A', {settled: 'maybe'}), ('B', {'x': 'right'}), ('C', {settled: 'right'}), ('D', {})):
+            with self.assertRaises(SystemExit):
+                score.decided('test', {**v, r: {**v.get(r, {}), **change}})
+        for r in 'ABC':
+            with self.assertRaises(SystemExit):
+                score.decided('test', {**v, r: {i: a for i, a in v[r].items() if i != some}})
+
+    def test_deals_owe_nothing_to_the_answers(self):
+        """The kinds are dealt among all verbs, whichever readings are left out."""
+        seen = []
+        real, score.held_out = score.held_out, lambda items, y, arm, group, penalty, kinds=None, embeddings=None: (seen.append(kinds), (y,))[1]
+        try:
+            score.shuffled(self.keep, self.y, 'one', PENALTY)
+            score.shuffled(self.keep[:50], self.y[:50], 'one', PENALTY)
+        finally:
+            score.held_out = real
+        self.assertEqual(seen[:20], seen[20:])
+        self.assertEqual(len({json.dumps(d, sort_keys=True) for d in seen}), 20)
 
     def test_when_to_stop(self):
         same = self.answers
@@ -145,6 +194,13 @@ class Numbers(unittest.TestCase):
         rng = np.random.default_rng(0)
         other = {k: ('right', 'wrong')[rng.integers(2)] for k in same}
         self.assertEqual(set(score.enough(ITEMS, same, same, other, 'practice')), {'agreement', 'kappa'})
+        ids = [x['id'] for x in ITEMS if x['part'] == 'practice']
+        a, b = ({i: r[i] for i in ids} for r in (same, other))
+        with self.assertRaises(SystemExit):
+            score.checked('practice', {'A': a, 'B': b, 'C': {i: a[i] for i in ids if a[i] != b[i]}})
+        one = {i: 'right' for i in ids}
+        with self.assertRaises(SystemExit):
+            score.checked('practice', {'A': one, 'B': one})
 
     def test_claim(self):
         up, flat, down = (.1, .05, .15), (0, -.1, .1), (-.1, -.2, -.05)
@@ -162,6 +218,29 @@ class Packets(unittest.TestCase):
             'sentence: In May, the crew went to the bridge to repair the roof.',
             'the part that was read: the crew went to the bridge to repair the roof', 'reading:',
             '- deed: went | who did it: the crew | where it went: the bridge | in order to: repair the roof'])
+
+    def test_any_change_to_a_record_is_seen(self):
+        row = {'paragraph': 'p', 'sentence_at': 0, 'at': 8, 'whole': False, **copy.deepcopy(self.ROW)}
+        for n, w in enumerate(row['words']):
+            w.update(lemma=w['text'], kind='motion', type='artifact', **{'is': 'N'})
+        x = {**json.loads(json.dumps(draw.public(row))), 'part': 'test', 'folds': [1], 'stands_for': 0}
+        packets.same([x], [row])
+        changes = [lambda r: r.update(sentence=r['sentence'] + ' Or not.'), lambda r: r['words'][1].update(text='crowd'), lambda r: r.update(at=9),
+                   lambda r: r['uses'][0]['roles'].update(agent=[4, 5]), lambda r: r['uses'][0].update(rule='motion'), lambda r: r.update(paragraph='q'),
+                   lambda r: r['words'][2].update(kind='change'), lambda r: r.update(whole=True), lambda r: r.pop('uses')]
+        for change in changes:
+            bad = copy.deepcopy(row)
+            change(bad)
+            with self.assertRaises(SystemExit):
+                packets.same([x], [bad])
+        with self.assertRaises(SystemExit):
+            packets.same([x], [])
+
+    def test_pinned_packets(self):
+        pinned = json.load(open(f'{HERE}/packets.json'))
+        self.assertEqual({n: hashlib.sha256(t).hexdigest() for n, t in packets.made('B', 'practice').items()},
+                         {n: h for n, h in pinned.items() if '_b' in n})
+        self.assertFalse([n for n in pinned if not n.startswith('practice_')])
 
     def test_replies(self):
         self.assertEqual(packets.answers('A', '3 right\n4 broken\n', [3, 4]), {3: 'right', 4: 'broken'})
@@ -190,24 +269,40 @@ class Pairs(unittest.TestCase):
     def test_written_as_made(self):
         self.assertEqual(json.loads(json.dumps(pairs.make())), PAIRS)
 
+    def votes(self, part, points):
+        ids = [p['sentence'] for p in PAIRS if p['part'] == part]
+        a = {i: points[i] for i in ids}
+        return {'A': a, 'B': dict(a)}
+
     def test_scores(self):
         rng = np.random.default_rng(0)
         fit = {p['sentence']: (1 if p['fits'] == 'first' else -1) + rng.normal(0, .3) for p in PAIRS}
-        votes = {p['sentence']: [100 * 1 / (1 + np.exp(-2 * fit[p['sentence']]))] * 2 for p in PAIRS}
+        points = {s: int(round(100 / (1 + np.exp(-2 * f)))) for s, f in fit.items()}
         types = {w: 'person' for p in PAIRS for w in (p['first'], p['second'])}
-        r = score_pairs.report(PAIRS, votes, types, fit)
+        practice, test = self.votes('practice', points), self.votes('test', points)
+        r = score_pairs.report(practice, test, types, fit)
         self.assertGreater(r['MAIN: fit over types'][1], 0)
         self.assertLess(r['distance']['fit'], .02)
         self.assertEqual(r['families'], 50)
         self.assertAlmostEqual(float(score_pairs.far(np.array(.75), np.array(.75))), 0)
+        some = PAIRS[0]['sentence']
+        for bad in ((test, practice, types, fit), (practice, test, types, {**fit, some: float('inf')}), (practice, test, {**types, 'x': 'y'}, fit),
+                    (practice, test, types, {k: v for k, v in fit.items() if k != some})):
+            with self.assertRaises(SystemExit):
+                score_pairs.report(*bad)
 
     def test_third_reader(self):
-        self.assertEqual(score_pairs.needs_third({'a': [10, 90], 'b': [10, 40], 'c': [10, 90, 80]}), ['a'])
-        self.assertEqual(score_pairs.settled({'b': [10, 40], 'c': [10, 90, 80]}), {'b': .25, 'c': .8})
-        self.assertIsNone(score_pairs.enough({'a': [10, 30], 'b': [50, 50]}))
-        self.assertEqual(score_pairs.enough({'a': [10, 90], 'b': [50, 50]}), {'mean_apart': 40})
-        with self.assertRaises(SystemExit):
-            score_pairs.settled({'a': [10, 90]})
+        v = self.votes('practice', {p['sentence']: 40 for p in PAIRS})
+        one, two = list(v['A'])[:2]
+        v['B'][one], v['B'][two] = 71, 70
+        self.assertEqual(score_pairs.needs_third(v), {one})
+        for third in ({}, {one: 50, two: 50}, {one: 101}, {one: 50.5}):
+            with self.assertRaises(SystemExit):
+                score_pairs.settled('practice', {**v, 'C': third})
+        got = score_pairs.settled('practice', {**v, 'C': {one: 65}})
+        self.assertEqual((got[one], got[two]), (.65, .55))
+        with self.assertRaises(SystemExit):                     # too far apart everywhere
+            score_pairs.settled('practice', {'A': dict.fromkeys(v['A'], 10), 'B': dict.fromkeys(v['A'], 39)})
 
 
 class Fit(unittest.TestCase):

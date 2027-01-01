@@ -3,7 +3,12 @@
 # Copyright (c) 2026 John William Creighton (@s243a)
 """Scores Part A. Nothing calls this with real answers before John says so.
 
-    answers: {item id: 'right' | 'wrong' | 'unsure' | 'broken'}
+    votes: {'A': {id: answer}, 'B': {id: answer}, 'C': {id: answer}}
+
+A and B answer every item of a part, and C only those on which they differ. An
+answer is right, wrong, unsure or broken. settle() takes the votes of practice,
+and report() those of practice and of the test. Both refuse votes that are missing,
+too many or of another part, and both stop where settings.json says so.
 
 Each test reading is scored by numbers trained on practice and on the other
 parts. So no verb of a reading was seen in training, in any shape."""
@@ -22,6 +27,56 @@ SETTINGS = json.load(open(f'{HERE}/settings.json'))
 
 def load():
     return json.load(open(f'{HERE}/items.json'))['items']
+
+
+ROSTER = load()
+ANSWERS = ('right', 'wrong', 'unsure', 'broken')
+PARTS = {'practice': ('practice',), 'test': ('test', 'helper')}        # what is judged together
+
+
+def deals():
+    """Every deal of the kinds, over all verbs that were drawn. Made without a label and
+    pinned by hash, so that no answer can change which verb gets which kind."""
+    made = [arms.deal(ROSTER, n) for n in range(SETTINGS['deals'])]
+    if hashlib.sha256(json.dumps(made, sort_keys=True).encode()).hexdigest() != SETTINGS['deals_sha256']:
+        raise SystemExit('not the pinned deals')
+    return made
+
+
+DEALS = deals()
+
+
+def decided(part, votes):
+    """{id: answer}, by two of three. Three different answers are `unsure`."""
+    if set(votes) - {'A', 'B', 'C'} or not {'A', 'B'} <= set(votes):
+        raise SystemExit('votes of A, B and C')
+    ids = {x['id'] for x in ROSTER if x['part'] in PARTS[part]}
+    a, b, c = (votes.get(r, {}) for r in 'ABC')
+    if set(a) != ids or set(b) != ids:
+        raise SystemExit(f'A and B answer every item of {part}, and nothing else')
+    if set(c) != {i for i in ids if a[i] != b[i]}:
+        raise SystemExit('C answers exactly the items on which A and B differ')
+    if any(v not in ANSWERS for r in (a, b, c) for v in r.values()):
+        raise SystemExit(f'an answer is one of {ANSWERS}')
+    return {i: a[i] if a[i] == b[i] else c[i] if c[i] in (a[i], b[i]) else 'unsure' for i in ids}
+
+
+def checked(part, votes):
+    """The same, or a stop: too little to learn from, or readers who don't agree."""
+    answers = decided(part, votes)
+    if why := enough(ROSTER, answers, votes['A'], votes['B'], part):
+        raise SystemExit(f'{part} can\'t be used: {why}')
+    return answers
+
+
+def joined(items, embeddings):
+    """One row for each item, from {id: numbers} with exactly the items' ids."""
+    if set(embeddings) != {x['id'] for x in items}:
+        raise SystemExit('an embedding for each item, and for nothing else')
+    out = np.array([embeddings[x['id']] for x in items], dtype=float)
+    if out.ndim != 2 or not np.isfinite(out).all():
+        raise SystemExit('embeddings of one length, all finite')
+    return out
 
 
 def usable(items, answers, count_as_wrong=()):
@@ -65,7 +120,7 @@ def held_out(items, y, arm, group, penalty, kinds=None, embeddings=None):
 
 
 def shuffled(items, y, group, penalty):
-    return np.mean([held_out(items, y, 'shuffled', group, penalty, arms.deal(items, n))[0] for n in range(SETTINGS['deals'])], axis=0)
+    return np.mean([held_out(items, y, 'shuffled', group, penalty, d)[0] for d in DEALS], axis=0)
 
 
 def compare(items, worse, better, weights=None, seed=1, draws=None):
@@ -100,11 +155,15 @@ def let_through(y, chance, keep):
     return float((chance[y == 0] >= cut).mean())
 
 
-def report(items, answers, embeddings, penalty=SETTINGS['penalty']):
-    """Everything the plan lists, in its order."""
+def report(practice, test, embeddings, penalty):
+    """Everything the plan lists, in its order. ``penalty`` is what settle() gave."""
+    if set(penalty) != set(SETTINGS['penalty']) or any(penalty[k] not in v for k, v in SETTINGS['grid'].items()) or penalty['rule'] != SETTINGS['penalty']['rule']:
+        raise SystemExit('not penalties that settle() could give')
+    answers = {**checked('practice', practice), **checked('test', test)}
+    items, every = ROSTER, joined(ROSTER, embeddings)
     keep, y = usable(items, answers)
     at = {x['id']: n for n, x in enumerate(items)}
-    e = embeddings[[at[x['id']] for x in keep]]
+    e = every[[at[x['id']] for x in keep]]
     loss, chance = {}, {}
     for arm in ('constant', 'rule', 'sum', 'inherit', 'types', 'link', 'embedding'):
         loss[arm], chance[arm] = held_out(keep, y, arm, 'one', penalty, embeddings=e)
@@ -123,25 +182,33 @@ def report(items, answers, embeddings, penalty=SETTINGS['penalty']):
         out[f'by {name}'] = {k: {'readings': int((scored & (seen == k)).sum()), 'right': float(y[scored & (seen == k)].mean()),
                                  'gain': float((loss['rule'] - loss['sum'])[scored & (seen == k)].mean())} for k in sorted(set(seen[scored]))}
     two = {arm: held_out(keep, y, arm, 'two', penalty)[0] for arm in ('rule', 'sum', 'plain')}
-    out['two verbs'] = {'readings': int((~np.isnan(two['sum'])).sum()), 'sum over rule': compare(keep, two['rule'], two['sum']),
-                        'sum over plain': compare(keep, two['plain'], two['sum'])}
+    # No interval: these share verbs in both places, and drawing first verbs again would miss that.
+    out['two verbs, log loss only'] = {'readings': int((~np.isnan(two['sum'])).sum()), **{arm: float(np.nanmean(l)) for arm, l in two.items()}}
     for other in ('unsure', 'broken'):
         k2, y2 = usable(items, answers, (other,))
         out[f'main question with {other} as wrong'] = main_question(k2, y2, penalty)
     return out
 
 
-def settle(items, answers, embeddings):
-    """Penalties from practice alone: 5 parts by verb, each number of the grid in turn."""
-    only = [x for x in items if x['part'] == 'practice' and x['group'] == 'one']
-    keep, y = usable(only, answers)
+def settle(practice, embeddings):
+    """Penalties from the one-verb readings of practice alone: 5 parts by verb, each
+    number of the grid in turn. ``embeddings`` are for the items of practice only."""
+    items = [x for x in ROSTER if x['part'] == 'practice']
+    answers, every = checked('practice', practice), joined(items, embeddings)
+    keep, y = usable([x for x in items if x['group'] == 'one'], answers)
     at = {x['id']: n for n, x in enumerate(items)}
-    e = embeddings[[at[x['id']] for x in keep]]
+    return tune(keep, y, every[[at[x['id']] for x in keep]])
+
+
+TUNED = (('kind', 'sum'), ('cross', 'inherit'), ('type', 'types'), ('strength', 'link'), ('embedding', 'embedding'))
+
+
+def tune(keep, y, e, which=TUNED):
     verbs = sorted({x['uses'][0]['verbs'][0][0] for x in keep}, key=lambda v: hashlib.sha256(f'settle {v}'.encode()).hexdigest())
     fold = {v: n % 5 for n, v in enumerate(verbs)}
     turned = [{**x, 'part': 'test', 'folds': [fold[x['uses'][0]['verbs'][0][0]]]} for x in keep]
     penalty = dict(SETTINGS['penalty'])
-    for name, arm in (('kind', 'sum'), ('cross', 'inherit'), ('type', 'types'), ('strength', 'link'), ('embedding', 'embedding')):
+    for name, arm in which:
         tried = {v: float(np.nanmean(held_out(turned, y, arm, 'one', {**penalty, name: v}, embeddings=e)[0])) for v in SETTINGS['grid'][name]}
         penalty[name] = min(tried, key=tried.get)
     return penalty

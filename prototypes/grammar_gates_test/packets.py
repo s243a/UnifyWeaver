@@ -5,6 +5,10 @@
 
     python3 packets.py A practice|test WORK OUT_DIR
     python3 packets.py B practice|test OUT_DIR
+    python3 packets.py pin WORK                     # writes the hashes of practice's packets to packets.json
+
+Packets are only written if every private record is the one that was drawn, and if the
+bytes are the pinned ones. The test's packets are pinned with the freeze, after practice.
 
 A packet has the codebook, how to answer, and the items: no score, no kind of verb,
 no arm and nothing about what is hoped for. Every reader gets the same order, by hash."""
@@ -13,6 +17,8 @@ import json
 import os
 import re
 import sys
+
+import draw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIZE = {'A': 50, 'B': 40}
@@ -82,27 +88,53 @@ def answers(which, reply, numbers):
     return None if any(int(m[2]) > 100 for m in said) else {int(m[1]): (int(m[2]), m[3]) for m in said}
 
 
+def same(items, texts):
+    """Stops unless each private record gives exactly what the repository has of it:
+    the id, the kinds, the rules and the hash of all that a judge is shown."""
+    if len(items) != len(texts):
+        raise SystemExit('not as many records as items')
+    for x, t in zip(items, texts):
+        if set(t) != set(draw.RECORD) or t['sentence'][t['at']:t['at'] + len(t['clause'])] != t['clause']:
+            raise SystemExit(f'{x["id"]}: not a whole record')
+        made = json.loads(json.dumps(draw.public(t)))
+        if made != {k: x[k] for k in made}:
+            raise SystemExit(f'{x["id"]}: not the record that was drawn')
+
+
 def chosen(which, part, work=None):
     """(number, item, lines) in the order of the packets. Numbers count within the part."""
     if which == 'A':
         items, texts = json.load(open(f'{HERE}/items.json'))['items'], json.load(open(f'{work}/texts.json'))
-        for x, t in zip(items, texts, strict=True):
-            if hashlib.sha256(t['clause'].encode()).hexdigest()[:16] != x['text']:
-                raise SystemExit(f'{x["id"]}: not the text that was drawn')
-        rows = [(x['id'], x, block_a(t)) for x, t in zip(items, texts) if x['part'] == part]
+        same(items, texts)
+        rows = [(x['id'], x, block_a(t)) for x, t in zip(items, texts) if x['part'] == part or (part, x['part']) == ('test', 'helper')]
     else:
         rows = [(x['sentence'], x, block_b(x)) for x in json.load(open(f'{HERE}/pairs.json')) if x['part'] == part]
     rows.sort(key=lambda r: hashlib.sha256(f'packet {r[0]}'.encode()).hexdigest())
     return [(n, x, lines) for n, (_, x, lines) in enumerate(rows)]
 
 
-def main(which, part, *where):
-    work, out = where if which == 'A' else (None, *where)
-    made = split(which, [(n, lines) for n, _, lines in chosen(which, part, work)])
-    for name, text in made.items():
-        with open(f'{out}/{part}_{name}.txt', 'xb') as f:
-            f.write(text.encode())
-    print(len(made), 'packets')
+def made(which, part, work=None):
+    """{file name: bytes}"""
+    return {f'{part}_{name}.txt': text.encode() for name, text in split(which, [(n, lines) for n, _, lines in chosen(which, part, work)]).items()}
+
+
+def pins(work):
+    return {name: hashlib.sha256(text).hexdigest() for which in 'AB' for name, text in made(which, 'practice', work).items()}
+
+
+def main(which, *where):
+    if which == 'pin':
+        with open(f'{HERE}/packets.json', 'w') as f:
+            f.write(json.dumps(pins(*where), indent=1, sort_keys=True) + '\n')
+        return
+    part, work, out = where if which == 'A' else (where[0], None, where[1])
+    files, pinned = made(which, part, work), json.load(open(f'{HERE}/packets.json'))
+    if files and {n: hashlib.sha256(t).hexdigest() for n, t in files.items()} != {n: h for n, h in pinned.items() if n.startswith(f'{part}_{which.lower()}')}:
+        raise SystemExit('not the pinned packets')
+    for name, text in files.items():
+        with open(f'{out}/{name}', 'xb') as f:
+            f.write(text)
+    print(len(files), 'packets')
 
 
 if __name__ == '__main__':

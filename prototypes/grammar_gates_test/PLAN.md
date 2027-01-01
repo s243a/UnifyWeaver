@@ -6,7 +6,7 @@
 
 A gate says how far to trust a rule. John's idea is that a gate adds up the rule's own importance and that of every microtheory it is in, with logical types and a learned link from a language model as further inputs. So far only made-up judges have taught the gates. **Does the sum help on verbs that the gates have never seen?**
 
-The judges say what the sentence **means**, not whether it is true in the world. "The dog went to the store to buy milk" is a fine reading of a story. How likely that is gets its own question and its own number, and no gate is trained on it here.
+The judges say what the sentence **means**, not whether it is true in the world. "The dog went to the store to buy milk" is a fine reading of a story. How likely that is gets its own question in Part B, and no gate is trained on it here.
 
 ## What real text allows
 
@@ -35,16 +35,18 @@ A verb that was never seen still has a microtheory. That is the whole reason to 
 
 **Sentences.** 2,863 clauses with 825 verbs: at most 4 for each verb and shape (12 for journeys, 6 with two verbs), one for each article, without near-copies, drawn by a hash and never by a score. Each must have exactly one complete reading by SWI-Prolog, with the words' kinds given by the tagger. Clauses are cut at punctuation, *and*, *but* and *or*, by a rule fixed beforehand, and the judges see the whole sentence. This isn't the everyday mix, so results are also given reweighted to it. The result says how many sentences were left after each step: the tagger, the grammar, the drawing and the judges.
 
-2,467 of them use one rule once, with one verb, and the main questions are asked on those: 481 for practice and 1,986, with 591 verbs, for the test. Readings with two verbs (a purpose, or a sentence inside) are a group of their own. They are scored only by gates that saw neither verb. One that shares a verb with practice belongs to practice (157), which leaves 239.
+2,467 of them use one rule once, with one verb, and the main questions are asked on those: 481 for practice and 1,986, with 591 verbs, for the test. Readings with two verbs (a purpose, or a sentence inside) are a group of their own. There are 239 for the test, scored only by gates that saw neither verb, and 17 for practice. Another 140 share one verb with practice and one with the test. They are judged with the test, used in training and never scored, and nobody sees them during practice.
 
-**What the judges answer.** Each reading is put to them as what the grammar really says about it, in plain words: who did the deed, what it was done to, where it went, what it was for. For each: *right* if the sentence says so, *wrong* if it doesn't, or *can't tell*. How likely it is in the world doesn't matter. The codebook shows examples of both answers for each of these, made up and not from the corpus:
+**What the judges answer.** Each reading is put to them as what the grammar really says about it, in plain words: who did the deed, what it was done to, where it went, what it was for. For each: *right* if the sentence says so, *wrong* if it doesn't, or *can't tell*. How likely it is in the world doesn't matter, and isn't asked here. Only Part B asks that. The codebook shows examples of both answers for each of these, made up and not from the corpus:
 
 - verbs that say what something is or has: "she became a judge" doesn't say that she did something to a judge, while "the box held the letters" does say what held what;
 - figures of speech: "the decision led to protests" is no journey;
 - a *by* that names no doer: "paid by results", "finished by noon";
-- clauses whose meaning changes with the rest of the sentence, like one inside "it is not true that".
+- clauses whose meaning changes with the rest of the sentence: a deed that is denied, wished for or only reported isn't said to have happened.
 
-A sentence that the tagger or the cut has broken is marked *broken*. **Broken and can't-tell sentences are left out of every arm.** Two repeats of the main question count each of them as *wrong* instead, to see if that changes the answer.
+"Went to" needs a place where somebody or something ends up. A prize that "went to the team" went to no place.
+
+A sentence that the tagger or the cut has broken is marked *broken*. The shuffled deals are made once, over all 825 verbs, and pinned by hash, so no answer can change them. **Broken and can't-tell sentences are left out of every arm.** Two repeats of the main question count each of them as *wrong* instead, to see if that changes the answer.
 
 **The arms.** One weight for each reading, the product of its gates, trained by log loss:
 
@@ -68,20 +70,20 @@ With one verb in a reading, `sum` is the same as a plain logistic regression on 
 
    **The one main claim, "the microtheories help", needs both intervals above 0.** If FIRST is below 0 they *hurt*. Anything else is *inconclusive*.
 3. THIRD: `types` over `sum`. FOURTH: `link` over `types`. FIFTH: `link` over `embedding`, so whether the rules are worth having at all. These are planned and not corrected.
-4. For description: `inherit` over `sum`; each rule and each kind of verb; the two-verb group; how many wrong readings get through when 80%, 90% or 95% of the right ones are kept; and the everyday mix.
+4. For description: `inherit` over `sum`; each rule and each kind of verb; the two-verb group, without intervals, since those readings share verbs in both places; how many wrong readings get through when 80%, 90% or 95% of the right ones are kept; and the everyday mix.
 
-**What it could find.** I planted answers on the drawn readings and ran the final procedure on them, with all 20 deals (`calibrate.py`). Every row is 200 runs:
+**What it could find.** I planted answers on the drawn readings and ran the final procedure on them: the penalty picked on planted practice answers, then the test scored with all 20 deals (`calibrate.py`). Every row is 200 runs:
 
 | How much kinds of verb differ (standard deviation, log-odds) | Mean gain of FIRST | FIRST above 0 | SECOND above 0 | "They help" | "They hurt" |
 |---|---:|---:|---:|---:|---:|
-| not at all | -0.004 | 0 | 2% | 0 | 42% |
-| 0.25 | -0.001 | 1% | 12% | 1% | 9% |
-| 0.5 | +0.007 | 27% | 60% | 27% | 0.5% |
-| 1.0 | +0.039 | 94% | 98% | 94% | 0 |
+| not at all | -0.002 | 0% | 4% | 0% | 23% |
+| 0.25 | +0.001 | 7% | 20% | 7% | 5% |
+| 0.5 | +0.008 | 46% | 64% | 46% | 1% |
+| 1.0 | +0.037 | 96% | 98% | 96% | 0% |
 
-- With no difference, "they help" was never said. The second row is the case where the kinds do differ, but so little that learning them costs as much as it gains, so that FIRST is null and SECOND isn't.
-- A clear difference would show, and a small one probably wouldn't.
-- "They hurt" only means that the extra numbers cost more than they gave. It comes up when there is nothing to learn, and stronger penalties from practice would make it rarer.
+- With no difference, "they help" was never said in 200 runs. In the second row the kinds do differ, but so little that learning them costs about as much as it gains. This is no general guarantee: the answers were planted in one way, with one set of base rates.
+- A clear difference would show, a middling one about half the time, and a small one rarely.
+- "They hurt" only means that the extra numbers cost more than they gave, which is what happens when there is nothing to learn.
 
 An earlier, rougher set of runs also tried `inherit`. It cost a little, because the planted answers were a plain sum. That is why FIRST uses the plain sum.
 
@@ -115,7 +117,7 @@ Question 2 is only described: where the judges say *impossible*, what would a ru
 Each step waits for John's yes, and dot looks at steps 2 to 4 before they run.
 
 1. **Build, in the cloud (done):** make the word rows, draw the sentences, and write Part B. Verbs are split by a hash: 1 in 5 for practice, the others for the test. The arms are worked out in `arms.py`, and a test checks them against the code of #4760. That code only gets kinds of verb if they win.
-2. **Practice:** judge only the practice verbs, 638 clauses and 10 sets. Settle the wording, the penalties and the cutoffs. **It stops there** if fewer than 300 of the one-verb readings are usable, fewer than 45 are wrong, or the two readers agree on fewer than 80% or with a kappa below 0.4. For the test the limits are 1,300 usable, 180 wrong and 350 verbs, with the same agreement. Part B stops if the two are more than 25 points apart on average. These numbers are in `settings.json`, set before any label.
+2. **Practice:** judge only the practice verbs, the 498 clauses and 10 sets that hold practice verbs only. Settle the wording, the penalties and the cutoffs. **It stops there** if fewer than 300 of the one-verb readings are usable, fewer than 45 are wrong, or the two readers agree on fewer than 80% or with a kappa below 0.4. For the test the limits are 1,300 usable, 180 wrong and 350 verbs, with the same agreement. Part B stops if the two are more than 25 points apart on average. These numbers are in `settings.json`, set before any label.
 3. **Freeze** code, sentences, settings and packets by hash, before any test sentence is read by a judge.
 4. **Read** on the PC, **score once**. This is cross-validation by verb, not one untouched test set. The test verbs are split in 8, and each part is scored by gates trained on the rest and on practice, with the settings of step 2. The 8 parts are fixed before any label exists. Everything that is fitted (weights, the basis, the link, scales, cutoffs) is fitted without the part it is scored on. The intervals hold for these parts and don't cover what another split would give, so the wording of the result stays modest. Nothing is changed afterwards.
 

@@ -4,6 +4,7 @@
  "directions": 2,
  "link_ridge": 10.0,
  "deals": 20,
+ "deals_sha256": "339837f8b57437c0d8b29f9722b4baaf9070c08ce6c10bd08bae2e977e8f3b9e",
  "draws": 10000,
  "floor": 0.02,
  "third_reader_if_apart": 30,

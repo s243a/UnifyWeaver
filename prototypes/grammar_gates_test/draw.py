@@ -7,7 +7,11 @@
 
 Only hashes choose. items.json has no word of Wikipedia but the verbs' dictionary
 forms and the kinds of the nouns; the texts stay in WORK. `stands_for` is how many
-whole sentences of the corpus share the item's verb and shape, for each one drawn."""
+whole sentences of the corpus share the item's verb and shape, for each one drawn.
+
+A reading whose verbs are all for practice is for practice, and one with none of them
+is for the test. With some of each it is a *helper*: judged with the test, used in
+training, never scored, and never seen during practice."""
 import collections
 import glob
 import hashlib
@@ -20,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SEED = 'rule gates 1'
 CAP = {'transitive': 4, 'passive': 4, 'motion': 12}     # clauses of one verb in one shape
 CAP_TWO = 6                                             # readings with two verbs, by the first verb and shape
+RECORD = ('paragraph', 'sentence_at', 'at', 'whole', 'sentence', 'clause', 'words', 'uses')
 PRACTICE, FOLDS = 5, 8                                  # one verb in so many is for practice; the others in so many parts
 
 
@@ -96,13 +101,23 @@ def split(taken):
     return {v: 'practice' if n < practice else (n - practice) % FOLDS for n, v in enumerate(every)}
 
 
-def item(row, where, stands_for):
-    parts = [where[v['lemma']] for v in verbs(row)]
-    return {'id': f'{row["paragraph"]}:{row["sentence_at"]}+{row["at"]}+{len(row["clause"])}',
-            'text': hashlib.sha256(row['clause'].encode()).hexdigest()[:16], 'whole': row['whole'], 'group': group(row), 'stands_for': stands_for,
-            'part': 'practice' if 'practice' in parts else 'test', 'folds': sorted({p for p in parts if p != 'practice'}),
+def record(row):
+    """What a judge sees comes from this and nothing else: {k: row[k]} for RECORD, hashed whole."""
+    return hashlib.sha256(json.dumps({k: row[k] for k in RECORD}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def public(row):
+    """What the repository has of a clause. packets.py makes it again from the
+    private record, and both must be the same."""
+    return {'id': f'{row["paragraph"]}:{row["sentence_at"]}+{row["at"]}+{len(row["clause"])}', 'record': record(row), 'whole': row['whole'], 'group': group(row),
             'uses': [{'rule': u['rule'], 'verbs': [[row['words'][v]['lemma'], row['words'][v]['kind']] for v in u['verbs']],
                       'types': [[role, row['words'][p[-1]]['type']] for role, p in sorted(u['roles'].items())]} for u in row['uses']]}
+
+
+def item(row, where, stands_for):
+    parts = [where[v['lemma']] for v in verbs(row)]
+    part = 'practice' if set(parts) == {'practice'} else 'helper' if 'practice' in parts else 'test'
+    return {**public(row), 'stands_for': stands_for, 'part': part, 'folds': sorted({p for p in parts if p != 'practice'})}
 
 
 def main(work):
@@ -124,7 +139,7 @@ def main(work):
         f.write('{"flow": ' + json.dumps(flow) + ',\n "items": [\n'
                 + ',\n'.join(json.dumps(x) for x in items) + '\n]}\n')
     with open(f'{work}/texts.json', 'w') as f:
-        json.dump([{k: r[k] for k in ('sentence', 'clause', 'words', 'uses')} for r in taken], f, ensure_ascii=False)
+        json.dump([{k: r[k] for k in RECORD} for r in taken], f, ensure_ascii=False)
     for k, v in flow.items():
         print(f'{v:6} {k}')
     print(collections.Counter((x['part'], x['group']) for x in items), len(where), 'verbs')
