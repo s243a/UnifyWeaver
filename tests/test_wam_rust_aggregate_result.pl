@@ -79,6 +79,24 @@ rr_clause((rr_evalmax(N) :- rr_ready(1), aggregate_all(max(V), ( rrp(X), rr_down
 rr_clause((rr_evalsum(N) :- rr_ready(1), aggregate_all(sum(V), ( rrp(X), rr_down(X, _), V is X * 2 ), N))).
 rr_clause((rr_par(L) :- rr_ready(1), findall(D, ( rrp(X), rr_down(X, D) ), L))).
 rr_clause((rr_parv(L) :- rr_ready(1), findall(D, ( rrp(X), rr_open(X, D) ), L))).
+% A constant template: the list has it once for each answer.
+rr_clause((rr_fix(L) :- findall(x, rrp(_), L))).
+rr_clause((rr_fix_num(L) :- findall(-3, rrp(_), L))).
+rr_clause((rr_fix_float(L) :- findall(1.0e-17, rrp(_), L))).
+rr_clause((rr_fix_odd(L) :- findall('A b', rrk(_, x), L1), findall("s", rrk(_, x), L2), findall('7', rrk(_, x), L3),
+                            findall([], rrk(_, x), L4), findall('[]', rrk(_, x), L5), L = [L1, L2, L3, L4, L5])).
+rr_clause((rr_fix_bag(L) :- aggregate_all(bag(x), rrk(_, _), L))).
+rr_clause((rr_fix_set(L) :- aggregate_all(set(x), rrk(_, _), L))).
+rr_clause((rr_fix_sum(N) :- aggregate_all(sum(5), rrp(_), N))).
+rr_clause((rr_fix_max(N) :- aggregate_all(max(5), rrp(_), N))).
+rr_clause((rr_fix_min(N) :- aggregate_all(min(5), rrp(_), N))).
+rr_clause((rr_fix_bagof(L) :- bagof(x, X^rrp(X), L))).
+rr_clause((rr_fix_setof(L) :- setof(x, X^rrp(X), L))).
+rr_clause((rr_fix_eval(L) :- findall(x, ( rrp(X), _ is X + 1 ), L))).
+rr_clause((rr_fix_par(L) :- rr_ready(1), findall(x, ( rrp(X), rr_down(X, _) ), L))).
+rr_clause((rr_fix_parsum(N) :- rr_ready(1), aggregate_all(sum(5), ( rrp(X), rr_down(X, _) ), N))).
+rr_clause((rr_fix_name(N) :- aggregate_all(max(a), rrp(_), N))).
+rr_clause((rr_fix_call(L) :- G = findall(x, rrp(_), L), call(G))).
 
 % ---------------------------------------------------------------------
 % Queries: rr_query(Name, Body).
@@ -112,6 +130,25 @@ rr_query(sum, rr_sum(6)).
 rr_query(sum_float, rr_sum(6.0)).
 rr_query(max, rr_max(3)).
 rr_query(max_wrong, rr_max(2)).
+rr_query(fix, (rr_fix(R), write(R))).
+rr_query(fix_num, (rr_fix_num(R), write(R))).
+rr_query(fix_float, (rr_fix_float(R), write(R))).
+rr_query(fix_bag, (rr_fix_bag(R), write(R))).
+rr_query(fix_set, (rr_fix_set(R), write(R))).
+rr_query(fix_sum, (rr_fix_sum(R), write(R))).
+rr_query(fix_max, (rr_fix_max(R), write(R))).
+rr_query(fix_min, (rr_fix_min(R), write(R))).
+rr_query(fix_bagof, (rr_fix_bagof(R), write(R))).
+rr_query(fix_setof, (rr_fix_setof(R), write(R))).
+rr_query(fix_eval, (rr_fix_eval(R), write(R))).
+rr_query(fix_par, (rr_fix_par(R), write(R))).
+rr_query(fix_parsum, (rr_fix_parsum(R), write(R))).
+rr_query(fix_call, (rr_fix_call(R), write(R))).
+rr_query(fix_odd, (rr_fix_odd([[A], [B], [C]]), A == 'A b', atom(B), C == [], write(v(A, B)))).
+rr_query(fix_rest, (rr_fix([x|T]), write(T))).
+rr_query(fix_wrong, rr_fix([1|_])).
+% a is not a number: SWI-Prolog raises a type error.
+rr_query(fix_name, catch(rr_fix_name(_), _, fail)).
 rr_query(mismatch, rr_list([_, 7|_])).
 rr_query(twice_same, rr_list([X, X|_])).
 rr_query(functor, rr_terms([g(_, _)|_])).

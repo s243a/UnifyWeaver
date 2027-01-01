@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **An aggregate with a constant template collects the constant on every WAM
+  target.** `findall(x, p(_), L)` gave the first arguments of the answers in place
+  of `[x, x]`, and `aggregate_all(sum(5), G, S)` added them up. The shared compiler
+  never put the constant in the register that is collected. See
+  `docs/reports/wam_constant_template.md`.
 - **`call/N` and `catch/3` give every answer on the Rust WAM target.** Both machines
   kept only the first answer of the goal, so `G = p(X), call(G)` inside `findall/3`
   collected one, and a conjunction under `call/1` could not retry its left side. A
