@@ -6230,8 +6230,12 @@ Runtime.collect_run = function (program, state, onSolution) {
 // ball_text is a diagnostic only. Ordinary write/1 and term_to_string
 // stay unbounded and unchanged. The structured ball and its sharing
 // stay on the outcome even when diagnostic formatting is truncated.
-// One global budget covers every visit, dereference step, and output
-// append so a shared DAG cannot expand exponentially.
+// One append-only buffer carries a global visit counter and remaining
+// character capacity. Every functor, leaf, separator, and delimiter is
+// emitted once. On visit, deref, or character exhaustion the formatter
+// keeps the characters already written, appends the truncation marker
+// within the cap, and stops. Balanced Prolog text is not required after
+// truncation.
 const BALL_TEXT_MAX_DEPTH = 16;
 const BALL_TEXT_MAX_ITEMS = 32;
 const BALL_TEXT_MAX_CHARS = 2048;
@@ -6240,48 +6244,45 @@ const BALL_TEXT_MAX_DEREF = 64;
 const BALL_TEXT_ELLIPSIS = "...";
 const BALL_TEXT_FALLBACK = "<unprintable ball>";
 
-function ball_new_budget() {
-  return { visits: 0, chars: 0, exhausted: false };
+function ball_new_buf() {
+  return { parts: [], len: 0, visits: 0, exhausted: false };
 }
 
-function ball_mark_exhausted(budget) {
-  budget.exhausted = true;
-}
-
-function ball_take_text(budget, text) {
+function ball_emit(buf, text) {
+  if (buf.exhausted) return;
   const s = String(text);
-  if (budget.exhausted) return "";
-  const room = BALL_TEXT_MAX_CHARS - budget.chars;
+  const room = BALL_TEXT_MAX_CHARS - buf.len;
   if (room <= 0) {
-    ball_mark_exhausted(budget);
-    return "";
+    buf.exhausted = true;
+    return;
   }
   if (s.length > room) {
-    budget.chars = BALL_TEXT_MAX_CHARS;
-    ball_mark_exhausted(budget);
-    return s.slice(0, room);
+    buf.parts.push(s.slice(0, room));
+    buf.len = BALL_TEXT_MAX_CHARS;
+    buf.exhausted = true;
+    return;
   }
-  budget.chars += s.length;
-  return s;
+  buf.parts.push(s);
+  buf.len += s.length;
 }
 
-function ball_begin_visit(budget) {
-  if (budget.exhausted) return false;
-  budget.visits += 1;
-  if (budget.visits > BALL_TEXT_MAX_VISITS) {
-    ball_mark_exhausted(budget);
+function ball_visit(buf) {
+  if (buf.exhausted) return false;
+  buf.visits += 1;
+  if (buf.visits > BALL_TEXT_MAX_VISITS) {
+    buf.exhausted = true;
     return false;
   }
   return true;
 }
 
-function ball_deref(state, term, budget) {
+function ball_deref(state, term, buf) {
   let v = term;
   let steps = 0;
   while (typeof v === "object" && v !== null && v.tag === "unbound") {
     steps += 1;
     if (steps > BALL_TEXT_MAX_DEREF) {
-      ball_mark_exhausted(budget);
+      buf.exhausted = true;
       return v;
     }
     if (!state || !state.bindings
@@ -6293,119 +6294,140 @@ function ball_deref(state, term, budget) {
   return v;
 }
 
-function ball_finish_text(text, budget) {
-  let s = String(text);
-  if (!budget.exhausted && s.length <= BALL_TEXT_MAX_CHARS) return s;
+function ball_finish_buf(buf) {
+  let s = buf.parts.join("");
+  if (!buf.exhausted) return s;
   if (s.length > BALL_TEXT_MAX_CHARS - BALL_TEXT_ELLIPSIS.length) {
     s = s.slice(0, BALL_TEXT_MAX_CHARS - BALL_TEXT_ELLIPSIS.length);
   }
-  if (s.slice(-BALL_TEXT_ELLIPSIS.length) !== BALL_TEXT_ELLIPSIS) s += BALL_TEXT_ELLIPSIS;
+  if (s.slice(-BALL_TEXT_ELLIPSIS.length) !== BALL_TEXT_ELLIPSIS) {
+    s += BALL_TEXT_ELLIPSIS;
+  }
   if (s.length > BALL_TEXT_MAX_CHARS) {
     s = s.slice(0, BALL_TEXT_MAX_CHARS - BALL_TEXT_ELLIPSIS.length) + BALL_TEXT_ELLIPSIS;
   }
   return s;
 }
 
-function ball_format_term(program, state, term, depth, seen, budget) {
-  if (!ball_begin_visit(budget)) return ball_take_text(budget, BALL_TEXT_ELLIPSIS);
-  term = ball_deref(state, term, budget);
-  if (budget.exhausted && typeof term === "object" && term !== null && term.tag === "unbound") {
-    return ball_take_text(budget, BALL_TEXT_ELLIPSIS);
-  }
+function ball_write_term(program, state, term, depth, seen, buf) {
+  if (buf.exhausted) return;
+  if (!ball_visit(buf)) return;
+  term = ball_deref(state, term, buf);
+  if (buf.exhausted) return;
   if (depth > BALL_TEXT_MAX_DEPTH) {
-    return ball_take_text(budget, BALL_TEXT_ELLIPSIS);
+    ball_emit(buf, BALL_TEXT_ELLIPSIS);
+    return;
   }
-  if (typeof term !== "object" || term === null) return ball_take_text(budget, term);
+  if (typeof term !== "object" || term === null) {
+    ball_emit(buf, term);
+    return;
+  }
   if (term.tag === "atom") {
-    return ball_take_text(budget, Runtime.string_of(program.intern_table, term.id));
+    ball_emit(buf, Runtime.string_of(program.intern_table, term.id));
+    return;
   }
-  if (term.tag === "int" || term.tag === "float") return ball_take_text(budget, term.val);
-  if (term.tag === "string") return ball_take_text(budget, term.val);
-  if (term.tag === "unbound") return ball_take_text(budget, "_" + String(term.name));
-  if (term.tag !== "struct") return ball_take_text(budget, term);
+  if (term.tag === "int" || term.tag === "float") {
+    ball_emit(buf, term.val);
+    return;
+  }
+  if (term.tag === "string") {
+    ball_emit(buf, term.val);
+    return;
+  }
+  if (term.tag === "unbound") {
+    ball_emit(buf, "_" + String(term.name));
+    return;
+  }
+  if (term.tag !== "struct") {
+    ball_emit(buf, term);
+    return;
+  }
   if (seen.has(term)) {
-    return ball_take_text(budget, BALL_TEXT_ELLIPSIS);
+    ball_emit(buf, BALL_TEXT_ELLIPSIS);
+    return;
   }
   seen.add(term);
   try {
     const args = term.args || [];
     if (is_cons_fid(program, term.fid) && args.length === 2) {
-      return ball_format_list(program, state, term, depth, seen, budget);
+      ball_write_list(program, state, term, depth, seen, buf);
+      return;
     }
-    const fname = ball_take_text(budget, Runtime.functor_name(program.intern_table, term.fid));
-    let out = ball_append_text(budget, fname, "(");
+    ball_emit(buf, Runtime.functor_name(program.intern_table, term.fid));
+    ball_emit(buf, "(");
     const limit = Math.min(args.length, BALL_TEXT_MAX_ITEMS);
     for (let i = 0; i < limit; i++) {
-      if (budget.exhausted) break;
-      if (i > 0) out = ball_append_text(budget, out, ", ");
-      if (budget.exhausted) break;
-      out = ball_append_text(budget, out, ball_format_term(program, state, args[i], depth + 1, seen, budget));
+      if (buf.exhausted) return;
+      if (i > 0) ball_emit(buf, ", ");
+      if (buf.exhausted) return;
+      ball_write_term(program, state, args[i], depth + 1, seen, buf);
     }
-    if (budget.exhausted || args.length > limit) {
-      if (out.slice(-BALL_TEXT_ELLIPSIS.length) !== BALL_TEXT_ELLIPSIS) {
-        out = ball_append_text(budget, out, BALL_TEXT_ELLIPSIS);
-      }
-    }
-    return ball_append_text(budget, out, ")");
+    if (buf.exhausted) return;
+    if (args.length > limit) ball_emit(buf, BALL_TEXT_ELLIPSIS);
+    if (!buf.exhausted) ball_emit(buf, ")");
   } finally {
     seen.delete(term);
   }
 }
 
-function ball_append_text(budget, out, text) {
-  if (budget.exhausted) return out;
-  return out + ball_take_text(budget, text);
-}
-
-function ball_format_list(program, state, term, depth, seen, budget) {
+function ball_write_list(program, state, term, depth, seen, buf) {
   const nilId = Runtime.intern(program.intern_table, "[]");
   let cur = term;
   let count = 0;
-  let out = ball_take_text(budget, "[");
+  ball_emit(buf, "[");
   while (typeof cur === "object" && cur !== null) {
-    if (budget.exhausted) break;
-    if (!ball_begin_visit(budget)) break;
+    if (buf.exhausted) return;
+    if (!ball_visit(buf)) return;
     if (cur.tag === "atom" && cur.id === nilId) {
-      return ball_append_text(budget, out, "]");
+      ball_emit(buf, "]");
+      return;
     }
     if (cur.tag !== "struct" || (cur.args || []).length !== 2 || !is_cons_fid(program, cur.fid)) {
-      const tail = ball_format_term(program, state, cur, depth + 1, seen, budget);
-      if (count === 0) return tail;
-      out = ball_append_text(budget, out, "|");
-      out = ball_append_text(budget, out, tail);
-      return ball_append_text(budget, out, "]");
+      if (count === 0) {
+        ball_write_term(program, state, cur, depth + 1, seen, buf);
+        return;
+      }
+      ball_emit(buf, "|");
+      ball_write_term(program, state, cur, depth + 1, seen, buf);
+      if (!buf.exhausted) ball_emit(buf, "]");
+      return;
     }
     if (count > 0 && seen.has(cur)) {
-      return ball_append_text(budget, out, "|" + BALL_TEXT_ELLIPSIS + "]");
+      ball_emit(buf, "|" + BALL_TEXT_ELLIPSIS + "]");
+      return;
     }
     if (count >= BALL_TEXT_MAX_ITEMS) {
-      return ball_append_text(budget, out, "|" + BALL_TEXT_ELLIPSIS + "]");
+      ball_emit(buf, "|" + BALL_TEXT_ELLIPSIS + "]");
+      return;
     }
     if (cur !== term) seen.add(cur);
-    if (count > 0) out = ball_append_text(budget, out, ", ");
-    if (!budget.exhausted) {
-      out = ball_append_text(budget, out, ball_format_term(program, state, cur.args[0], depth + 1, seen, budget));
+    if (count > 0) ball_emit(buf, ", ");
+    if (!buf.exhausted) {
+      ball_write_term(program, state, cur.args[0], depth + 1, seen, buf);
     }
     count += 1;
-    const next = ball_deref(state, cur.args[1], budget);
+    const next = ball_deref(state, cur.args[1], buf);
     if (cur !== term) seen.delete(cur);
     cur = next;
   }
-  if (budget.exhausted || (typeof cur === "object" && cur !== null)) {
-    out = ball_append_text(budget, out, "|" + BALL_TEXT_ELLIPSIS);
+  if (buf.exhausted) return;
+  if (typeof cur === "object" && cur !== null) {
+    ball_emit(buf, "|" + BALL_TEXT_ELLIPSIS);
   } else if (count === 0) {
-    return ball_take_text(budget, cur);
+    ball_emit(buf, cur);
+    return;
   } else {
-    out = ball_append_text(budget, out, "|");
-    out = ball_append_text(budget, out, cur);
+    ball_emit(buf, "|");
+    ball_emit(buf, cur);
   }
-  return ball_append_text(budget, out, "]");
+  if (!buf.exhausted) ball_emit(buf, "]");
 }
 
 Runtime.ball_text = function (program, state, ball) {
   try {
-    const budget = ball_new_budget();
-    return ball_finish_text(ball_format_term(program, state, ball, 0, new Set(), budget), budget);
+    const buf = ball_new_buf();
+    ball_write_term(program, state, ball, 0, new Set(), buf);
+    return ball_finish_buf(buf);
   } catch (err) {
     return BALL_TEXT_FALLBACK;
   }

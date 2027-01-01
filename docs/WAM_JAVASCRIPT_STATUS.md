@@ -479,11 +479,14 @@ The public query boundary classifies the finished query:
 | `Runtime.run_predicate` and generated wrappers | `true` | `false` | throws `UncaughtBall`, an `Error` subclass with `ball` and `ball_text` | thrown JS `Error` |
 
 `query_predicate` returns `state` for every outcome. `ball_text` is a bounded,
-cycle-aware diagnostic with one global budget for visits, dereference steps,
-and output characters. The final text is at most 2048 characters, including
-the ellipsis. The structured `.ball` and its sharing stay intact. Ordinary
-`write/1` and `term_to_string` are unchanged. If diagnostic formatting fails,
-the outcome is still `uncaught` and `ball_text` is `<unprintable ball>`.
+cycle-aware diagnostic written to one append-only buffer with a global visit
+counter and remaining character capacity. Every functor, leaf, separator, and
+delimiter is emitted once. On 256 visits, a 64-step dereference bound, or the
+2048-character cap, the formatter keeps the characters already written, appends
+the truncation marker within the cap, and stops. Balanced Prolog text is not
+required after truncation. The structured `.ball` and its sharing stay intact.
+Ordinary `write/1` and `term_to_string` are unchanged. If diagnostic formatting
+fails, the outcome is still `uncaught` and `ball_text` is `<unprintable ball>`.
 `run_predicate` formats the ball once. A catcher mismatch restores the
 pre-catch machine before the original ball is reattached, so partial matcher
 bindings do not leak into the escaping ball.

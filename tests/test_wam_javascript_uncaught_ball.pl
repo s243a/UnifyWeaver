@@ -52,6 +52,7 @@
 :- dynamic user:ub_partial_miss/0.
 :- dynamic user:ub_partial_match/0.
 :- dynamic user:ub_partial_outer/0.
+:- dynamic user:ub_error_ball/0.
 
 user:ub_miss :- catch(throw(ball), other, true).
 user:ub_rethrow :- catch(catch(throw(a), a, throw(b)), a, true).
@@ -121,6 +122,9 @@ user:ub_partial_outer :-
     catch(catch(throw(e(X, a)), e(1, b), true),
           e(Y, a),
           var(Y)).
+user:ub_error_ball :-
+    throw(error(type_error(integer, foo(bar, [1, 2, 3])),
+                context(p/2, _))).
 
 uncaught_preds([
     user:ub_miss/0, user:ub_rethrow/0, user:ub_later/0, user:ub_call/0,
@@ -131,7 +135,8 @@ uncaught_preds([
     user:ub_late_recover/0, user:ub_recover_fail/0, user:ub_write_throw/0,
     user:ub_cycle_compound/0, user:ub_cycle_list/0,
     user:ub_deep_build/2, user:ub_deep/0, user:ub_long_build/2, user:ub_long/0,
-    user:ub_partial_miss/0, user:ub_partial_match/0, user:ub_partial_outer/0
+    user:ub_partial_miss/0, user:ub_partial_match/0, user:ub_partial_outer/0,
+    user:ub_error_ball/0
 ]).
 
 emit_modes([
@@ -159,7 +164,7 @@ uncaught_queries([
     ub_miss, ub_rethrow, ub_later, ub_call, ub_vargoal, ub_findall,
     ub_forall, ub_low_help, ub_low_call, ub_fresh, ub_share,
     ub_plain_throw, ub_dispatch, ub_cycle_compound, ub_cycle_list,
-    ub_deep, ub_long, ub_partial_miss
+    ub_deep, ub_long, ub_partial_miss, ub_error_ball
 ]).
 
 false_queries([ub_fail, ub_recover_fail]).
@@ -297,6 +302,9 @@ check_uncaught_mode(Mode, Pred) :-
     (   Pred == ub_partial_miss
     ->  assertion(sub_string(Line, _, _, _, "_EB")),
         assertion(sub_string(Line, _, _, _, ", a)"))
+    ;   Pred == ub_error_ball
+    ->  assertion(Line == "uncaught: \"error(type_error(integer, foo(bar, [1, 2, 3])), context(/(p, 2), _EB0))\""),
+        assertion(\+ sub_string(Line, _, _, _, "..."))
     ;   true
     ),
     format('uncaught-ball mode ~w pred ~w swi=~q exit=~w stderr=~q~n',
@@ -414,7 +422,10 @@ test(swi_expected_uncaught_ball) :-
     swi_outcome(ub_partial_miss, thrown(e(Partial, a))),
     assertion(var(Partial)),
     swi_outcome(ub_partial_match, true),
-    swi_outcome(ub_partial_outer, true).
+    swi_outcome(ub_partial_outer, true),
+    swi_outcome(ub_error_ball, thrown(error(type_error(integer, foo(bar, [1, 2, 3])),
+                                           context(p/2, Ctx)))),
+    assertion(var(Ctx)).
 
 test(compile_all_modes, [setup(setup_uncaught_ball)]) :-
     emit_modes(Modes),
@@ -737,8 +748,42 @@ if (dagOut.ball !== dag) fail("dag ball replaced");
 if (dagOut.ball.args[0] !== dagOut.ball.args[31]) fail("dag outcome sharing broken");
 if (typeof dagOut.ball_text !== "string" || dagOut.ball_text.length === 0) fail("dag text empty");
 if (dagOut.ball_text.length > 2048) fail("dag text too long " + dagOut.ball_text.length);
-if (dagOut.ball_text.indexOf("...") < 0) fail("dag text not truncated " + dagOut.ball_text);
+if (dagOut.ball_text.length < 32) fail("dag text prefix too short " + dagOut.ball_text);
+if (dagOut.ball_text.indexOf("f(") !== 0) fail("dag text prefix " + dagOut.ball_text);
+if (dagOut.ball_text.indexOf(",") < 0) fail("dag text missing siblings " + dagOut.ball_text);
+if (dagOut.ball_text.slice(-3) !== "...") fail("dag text missing marker " + dagOut.ball_text);
 if (dagMs > 250) fail("dag render too slow " + dagMs);
+function atom(name) { return V.Atom(intern(name)); }
+function compound(name, args) { return V.Struct(intern(name), args); }
+function jsList(items) {
+  let tail = atom("[]");
+  for (let i = items.length - 1; i >= 0; i--) tail = V.Struct(intern("[|]"), [items[i], tail]);
+  return tail;
+}
+const errBall = compound("error", [
+  compound("type_error", [atom("integer"), compound("foo", [atom("bar"), jsList([V.Int(1), V.Int(2), V.Int(3)])])]),
+  compound("context", [compound("/", [atom("p"), V.Int(2)]), V.Unbound("Ctx")])
+]);
+state.ball = errBall;
+const errOut = Runtime.query_outcome(program, state, false);
+if (errOut.status !== "uncaught") fail("error ball status");
+if (errOut.ball !== errBall) fail("error ball replaced");
+if (errOut.ball_text !== "error(type_error(integer, foo(bar, [1, 2, 3])), context(/(p, 2), _Ctx))") fail("error ball text " + errOut.ball_text);
+if (errOut.ball_text.indexOf("...") >= 0) fail("error ball truncated " + errOut.ball_text);
+const exact = "a".repeat(2048);
+state.ball = V.Atom(intern(exact));
+const exactOut = Runtime.query_outcome(program, state, false);
+if (exactOut.status !== "uncaught") fail("exact cap status");
+if (exactOut.ball_text !== exact) fail("exact cap truncated " + exactOut.ball_text.length);
+if (exactOut.ball_text.length !== 2048) fail("exact cap length " + exactOut.ball_text.length);
+if (exactOut.ball_text.indexOf("...") >= 0) fail("exact cap has marker");
+const over = "b".repeat(2049);
+state.ball = V.Atom(intern(over));
+const overOut = Runtime.query_outcome(program, state, false);
+if (overOut.status !== "uncaught") fail("over cap status");
+if (overOut.ball_text.length > 2048) fail("over cap too long " + overOut.ball_text.length);
+if (overOut.ball_text.slice(-3) !== "...") fail("over cap missing marker " + overOut.ball_text);
+if (overOut.ball_text === over) fail("over cap untruncated");
 const huge = "x".repeat(5000);
 state.ball = V.Atom(intern(huge));
 const tHuge = Date.now();
@@ -780,6 +825,10 @@ console.log(JSON.stringify({
   fallback: fallback.ball_text,
   dag_ms: dagMs,
   dag_len: dagOut.ball_text.length,
+  dag_prefix: dagOut.ball_text.slice(0, 48),
+  error_ball: errOut.ball_text,
+  exact_len: exactOut.ball_text.length,
+  over_len: overOut.ball_text.length,
   partial: partial.ball_text
 }));
 ',
@@ -792,8 +841,12 @@ console.log(JSON.stringify({
     assertion(Result.fallback == "<unprintable ball>"),
     assertion(Result.cycle_compound == "f(...)"),
     assertion(Result.cycle_list == "[1|...]"),
-    format('uncaught-ball bounded mode ~w compound=~q list=~q~n',
-           [Mode, Result.cycle_compound, Result.cycle_list]).
+    assertion(Result.error_ball == "error(type_error(integer, foo(bar, [1, 2, 3])), context(/(p, 2), _Ctx))"),
+    assertion(Result.exact_len == 2048),
+    assertion(Result.over_len =< 2048),
+    format('uncaught-ball bounded mode ~w compound=~q list=~q error=~q dag_len=~w exact=~w over=~w~n',
+           [Mode, Result.cycle_compound, Result.cycle_list, Result.error_ball,
+            Result.dag_len, Result.exact_len, Result.over_len]).
 
 :- end_tests(js_wam_uncaught_ball).
 
