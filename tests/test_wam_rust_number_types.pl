@@ -27,7 +27,7 @@
 :- use_module('../src/unifyweaver/targets/wam_rust_target',
               [write_wam_rust_project/3]).
 
-:- discontiguous xn_clause/1.
+:- discontiguous xn_clause/1, xn_wrong/1.
 
 % ---------------------------------------------------------------------
 % Every operator on every pair of numbers.
@@ -245,7 +245,7 @@ xn_clause((xn_t_string_exp :- number_string(1.0e-5, S), number_string(Y, S), Y =
 
 % Past 64 bits an integer result is no number here, also in the middle of an
 % expression: is/2 and the comparisons fail, as they do for a zero divisor. They
-% never go on with a float. An aggregate leaves out an answer without a number. SWI-Prolog has the exact integer, and its answer to
+% never go on with a float. SWI-Prolog has the exact integer, and its answer to
 % these is pinned as different.
 xn_clause((xn_max(9223372036854775807))).
 xn_clause((xn_min(-9223372036854775808))).
@@ -275,6 +275,41 @@ xn_wrong(xn_t_big_compare).
 xn_wrong(xn_t_big_compare_call).
 xn_wrong(xn_t_big_fact).
 xn_wrong(xn_t_big_agg).
+% An aggregate with an answer that has no number has none itself, wherever that
+% answer stands, direct and through call/1. It fails: no partial result.
+xn_list(after, [0, 1]).
+xn_list(before, [1, 0]).
+xn_list(between, [0, 1, -1]).
+xn_list(all, [1, 2]).
+xn_clause((Head :- xn_max(M), Goal, number(S))) :-
+    xn_list(Where, L),
+    member(Kind, [max, min, sum]),
+    Spec =.. [Kind, M + Y],
+    Agg = aggregate_all(Spec, member(Y, L), S),
+    (   Call = direct, Goal = Agg ; Call = call, Goal = ( G = Agg, call(G) ) ),
+    atomic_list_concat([xn_t_none, Kind, Where, Call], '_', Head).
+xn_wrong(Q) :- xn_clause((Q :- _)), atom(Q), sub_atom(Q, 0, _, _, xn_t_none_).
+% The same with the evaluation as the last goal of the aggregate.
+xn_clause((xn_t_none_is :- xn_max(M), aggregate_all(max(V), (member(Y, [0, 1]), V is M + Y), S), number(S))).
+% A zero divisor, an error in SWI-Prolog.
+xn_clause((xn_t_zero_max :- aggregate_all(max(6 / Y), member(Y, [1, 0, 2]), S), number(S))).
+xn_clause((xn_t_zero_sum :- aggregate_all(sum(6 // Y), member(Y, [1, 0]), S), number(S))).
+xn_clause((xn_t_zero_call :- G = aggregate_all(sum(6 / Y), member(Y, [0, 1]), S), call(G), number(S))).
+xn_clause((xn_t_zero_all :- aggregate_all(sum(6 / Y), member(Y, [0, 0]), S), number(S))).
+% No answers at all.
+xn_clause((xn_t_empty_sum :- aggregate_all(sum(Y + 1), member(Y, []), S), S == 0)).
+xn_clause((xn_t_empty_max :- aggregate_all(max(Y + 1), member(Y, []), S), number(S))).
+% The result stays unbound, and the goals before the aggregate go on.
+xn_clause((xn_t_then_else :- xn_max(M), ( aggregate_all(max(M + Y), member(Y, [0, 1]), S), S == M ; S = none ), S == none)).
+xn_clause((xn_t_then_next :- xn_max(M), member(Z, [1, 0]), aggregate_all(max(M + Y), member(Y, [0, Z]), S), S == M)).
+xn_clause((xn_some(Z, S) :- xn_max(M), member(Z, [0, 1, 0]), aggregate_all(max(M + Y), member(Y, [0, Z]), S))).
+xn_clause((xn_t_then_findall :- xn_max(M), findall(S, xn_some(_, S), L), L == [M, M])).
+xn_clause((xn_t_then_inner :- xn_max(M), findall(Z-S, (member(Z, [0, 1, 0]), aggregate_all(max(M + Y), member(Y, [0, Z]), S)), L), L == [0-M, 0-M])).
+xn_clause((xn_t_then_count :- xn_max(M), aggregate_all(sum(Z + 1), (member(Z, [0, 1, 0]), aggregate_all(max(M + Y), member(Y, [0, Z]), _)), N), N == 2)).
+% SWI-Prolog has a maximum for the middle one too.
+xn_wrong(xn_t_then_findall).
+xn_wrong(xn_t_then_inner).
+xn_wrong(xn_t_then_count).
 % At the edge, and with a float, there is a result.
 xn_clause((xn_t_edge :- xn_max(M), xn_min(N), X is M - 1 + 1, X == M, Y is N + 1 - 1, Y == N)).
 xn_clause((xn_t_edge_mod :- xn_min(N), X is N mod -1, X == 0)).
@@ -386,9 +421,11 @@ xn_swi(Q, R) :- ( catch(user:Q, _, fail) -> R = true ; R = false ).
 test_wam_rust_number_types :-
     run_tests(wam_rust_number_types).
 
+% A build that fails is reported here and fails every test: an error of the setup
+% itself would leave the exit status of run_tests at 0.
 :- begin_tests(wam_rust_number_types,
                [ condition(cargo_available),
-                 setup(( retractall(xn_output(_, _)), xn_install, xn_build )),
+                 setup(( retractall(xn_output(_, _)), xn_install, catch(xn_build, E, print_message(error, E)) )),
                  cleanup(xn_clean) ]).
 
 test(answers_as_swi, [forall(( xn_machine(Machine, _), xn_queries(Qs), member(Q, Qs) )),

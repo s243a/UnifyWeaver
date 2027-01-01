@@ -200,6 +200,32 @@
         }
     }
 
+    /// A compiled aggregate_all(sum(E), G, R) runs `G, V is E` for each answer
+    /// (max and min too). Where E has no number (a zero divisor, past 64 bits)
+    /// the aggregate has none: it fails, as the called form does, and does not
+    /// leave the answer out. Called when the builtin `op` of the current
+    /// instruction has failed; `is/2` with an unbound left side fails only
+    /// without a number. The caller goes on to backtrack, past the aggregate.
+    fn end_numberless_aggregate(&mut self, op: &str) {
+        if op != "is/2"
+            || !matches!(self.code.get(self.pc), Some(Instruction::EndAggregate(_)))
+            || !matches!(self.get_reg_raw("A1").map(|v| self.deref_var(&v)), Some(Value::Unbound(_)))
+        {
+            return;
+        }
+        let frame = self.choice_points.iter().rposition(|c| {
+            c.builtin_state.as_ref().map_or(false, |b| b.name == "aggregate_frame")
+        });
+        if let Some(i) = frame {
+            let state = self.choice_points[i].builtin_state.as_ref().expect("an aggregate frame");
+            if matches!(&state.args[0], Value::Atom(t) if matches!(t.as_str(), "sum" | "max" | "min")) {
+                // The accumulator of the enclosing aggregate comes back.
+                self.aggregate_acc = state.data[1..].to_vec();
+                self.choice_points.truncate(i);
+            }
+        }
+    }
+
     /// aggregate_all/3 called as a goal: from a meta-call, and where the
     /// shared compiler does not inline it inside a branch or an aggregate
     /// (inline_inner_aggregate/1: max(X, W), a cut or a variable goal).

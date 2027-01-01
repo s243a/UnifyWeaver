@@ -1015,6 +1015,7 @@ wam_instruction_arm('Instruction::BuiltinCall(op, arity)', Body) :-
     Body = '                if self.execute_builtin(op, *arity) {
                     true
                 } else if self.thrown_ball.is_some() || Self::is_runtime_builtin(op) {
+                    self.end_numberless_aggregate(op);
                     false
                 } else {
                     self.unresolved_goal("builtin_call", op)
@@ -1045,6 +1046,7 @@ wam_instruction_arm('Instruction::BuiltinCallR(route, op, arity)', Body) :-
                         {
                             // Routes ARITH..META: a family names `op`, so a
                             // false is the builtin failing.
+                            self.end_numberless_aggregate(op);
                             false
                         } else {
                             // D147: no family names `op`.

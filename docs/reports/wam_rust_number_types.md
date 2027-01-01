@@ -45,11 +45,17 @@ as `f64`, so of 9007199254740992 and 9007199254740993 they gave the first one th
   This is what the runtime does for a zero divisor too. It does not go on with a float,
   which would lose digits and the type without a sign of it. Before, the result was the
   largest 64-bit integer. An atom of digits alone, read as a number, follows the same rule.
-- An aggregate leaves out an answer whose expression has no number, as in
-  `aggregate_all(max(M + Y), member(Y, [0, 1]), S)`; called through `call/1` it fails.
+- `aggregate_all(max(E), G, S)` (and `min`, `sum`) fails when `E` has no number for an answer
+  of `G`, be it past 64 bits or a division by zero. Compiled, it left that answer out and gave
+  the maximum of the others; only the form called through `call/1` failed. The runtime ends
+  the aggregate when its evaluation, the last goal before `end_aggregate`, has no number.
+  An evaluation earlier in `G` only fails for that answer, as any goal.
 - An infinity or a NaN is a number here, where SWI-Prolog has an error by default. As
   before, what has no result makes `is/2` fail and is no error: `7.0 // 2`, a zero divisor.
 - A power with a float operand is always a float. SWI-Prolog 9.0 gives 1 for `2.5 ** 0.0`.
+- With `parallel_aggregates(true)` an aggregate of an expression is not split up any more: the
+  helpers did not evaluate it, and `sum(Y * 2)` gave 0. Where the split goal itself ends in an
+  evaluation, as in `max(V), (p(Y), V is E)`, an answer without a number is still left out.
 - Left as they were: the sum of an aggregate past 64 bits wraps around in the called form, and
   in the compiled form wraps or, in a debug build, panics; `max_list/2` and `min_list/2` of a
   list with integers and floats give a float; `atom_number/2` and `number_string/2` read
@@ -58,11 +64,11 @@ as `f64`, so of 9007199254740992 and 9007199254740993 they gave the first one th
 
 ## Checks
 
-- `tests/test_wam_rust_number_types.pl` (new, in CI): 114 queries on both machines. Fifteen of
+- `tests/test_wam_rust_number_types.pl` (new, in CI): 150 queries on both machines. Fifteen of
   them check every operator and comparison on each pair of 18 numbers (13 for `**`), about
   4,000 results from SWI-Prolog. The others follow a result into unification, a clause head,
-  sorting, aggregates and text, and pin what happens past 64 bits. On main, 132 of the
-  228 checks fail, 20 of them pins past 64 bits.
+  sorting, aggregates and text, and pin what happens past 64 bits. On main, 194 of the
+  300 checks fail, 76 of them pins past 64 bits.
 - A unit test of `Num` at the edge of 64 bits, and of text past it.
 - Three queries that `tests/test_wam_rust_exact_floats.pl` had pinned as wrong are right.
 - The frozen digests of the regions (`cell_regions_tests.rs`) are unchanged: the tests write a

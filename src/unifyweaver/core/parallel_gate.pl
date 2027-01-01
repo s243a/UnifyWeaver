@@ -229,11 +229,13 @@ parallel_aggregate_transform(AggGoal, ExternalInputs, Model, Seed, Helpers, Plan
     Plan = par_aggregate(AggType, EnumName/EnumArity, BodyName/BodyArity, Result).
 
 % The per-solution value collected, and how it is reduced.
+% An expression, as in sum(X * 2), is not evaluated by the helpers: the aggregate
+% stays sequential.
 agg_value_type(findall(Tmpl, _, _),          collect, Tmpl) :- !.
 agg_value_type(aggregate_all(count, _, _),    count, _Anon) :- !.
-agg_value_type(aggregate_all(sum(V), _, _),   sum, V) :- !.
-agg_value_type(aggregate_all(max(V), _, _),   max, V) :- !.
-agg_value_type(aggregate_all(min(V), _, _),   min, V) :- !.
+agg_value_type(aggregate_all(sum(V), _, _),   sum, V) :- !, \+ compound(V).
+agg_value_type(aggregate_all(max(V), _, _),   max, V) :- !, \+ compound(V).
+agg_value_type(aggregate_all(min(V), _, _),   min, V) :- !, \+ compound(V).
 agg_value_type(aggregate_all(bag(V), _, _),   collect, V) :- !.
 agg_value_type(aggregate_all(set(V), _, _),   set, V) :- !.
 

@@ -324,9 +324,11 @@ xf_swi(Q, R) :- ( catch(user:Q, _, fail) -> R = true ; R = false ).
 test_wam_rust_exact_floats :-
     run_tests(wam_rust_exact_floats).
 
+% A build that fails is reported here and fails every test: an error of the setup
+% itself would leave the exit status of run_tests at 0.
 :- begin_tests(wam_rust_exact_floats,
                [ condition(cargo_available),
-                 setup(( retractall(xf_output(_, _)), xf_install, xf_build )),
+                 setup(( retractall(xf_output(_, _)), xf_install, catch(xf_build, E, print_message(error, E)) )),
                  cleanup(xf_clean) ]).
 
 test(answers_as_swi, [forall(( xf_machine(Machine, _), xf_queries(Qs), member(Q, Qs) )),

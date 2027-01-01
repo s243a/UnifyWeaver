@@ -1836,6 +1836,7 @@ impl CellWam {
                 if self.exec_builtin(op, *arity, builtin_route::FULL) {
                     true
                 } else if self.thrown_ball.is_some() || WamState::is_runtime_builtin(op) {
+                    self.end_numberless_aggregate(op);
                     false
                 } else {
                     // D147: no builtin family implements `op`.
@@ -1872,6 +1873,7 @@ impl CellWam {
                     {
                         // Routes ARITH..META: a family names `op`, so a
                         // false is the builtin failing.
+                        self.end_numberless_aggregate(op);
                         false
                     } else {
                         // D147: no family names `op`.
@@ -2772,6 +2774,31 @@ impl CellWam {
     // -----------------------------------------------------------------------
     // Aggregates (begin_aggregate / end_aggregate finalisation).
     // -----------------------------------------------------------------------
+
+    /// A compiled aggregate_all(sum(E), G, R), max or min, where E has no number
+    /// for an answer: see the Value machine's function of this name. The
+    /// current instruction is the builtin that failed.
+    fn end_numberless_aggregate(&mut self, op: &str) {
+        if op != "is/2" || !matches!(self.code.get(self.m.pc as usize), Some(Instruction::EndAggregate(_))) {
+            return;
+        }
+        let unbound = self.arg_reg(1).map_or(false, |c| {
+            let d = self.m.deref(c);
+            self.unbound(d)
+        });
+        let frame = self.m.cps().iter().rev().find(|c| matches!(c.kind(), CpKind::Aggregate)).map(|c| c.gen());
+        if let (true, Some(gen)) = (unbound, frame) {
+            let numeric = self.redo.iter().rev().any(|(g, r)| {
+                *g == gen && matches!(r, Redo::Agg { agg_type, .. } if matches!(agg_type.as_str(), "sum" | "max" | "min"))
+            });
+            if numeric {
+                if let Some(Redo::Agg { outer, .. }) = self.take_redo(gen) {
+                    self.agg_acc = outer;
+                }
+                self.m.cut_to(gen);
+            }
+        }
+    }
 
     fn finish_aggregate(&mut self, agg_type: &str, result_reg: Option<Reg>, ret_pc: usize, outer: Vec<Detached>) -> bool {
         use std::cmp::Ordering;

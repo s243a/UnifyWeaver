@@ -214,6 +214,16 @@ test(transform_declines_all_cheap) :-
     assertion(\+ parallel_aggregate_transform(
         findall(Y, (pg_fact(X), pg_cheap(X, Y)), _), M, dseed5, _, _)).
 
+% The helpers collect the value of a variable, they do not evaluate: an
+% aggregate of an expression stays sequential.
+test(transform_declines_an_expression, [forall(member(Kind, [sum, max, min]))]) :-
+    build(M),
+    Spec =.. [Kind, Y * 2],
+    Goal = (pg_fact(X), pg_down(X, Y)),
+    assertion(\+ parallel_aggregate_transform(aggregate_all(Spec, Goal, _), M, dseed7, _, _)),
+    VarSpec =.. [Kind, Y],
+    assertion(once(parallel_aggregate_transform(aggregate_all(VarSpec, Goal, _), M, dseed7, _, _))).
+
 test(transform_declines_non_aggregate) :-
     build(M),
     assertion(\+ parallel_aggregate_transform(pg_down(3, _L), M, dseed6, _, _)).
