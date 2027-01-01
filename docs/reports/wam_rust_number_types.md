@@ -31,26 +31,42 @@ of `aggregate_all/3`:
 - Two integers compare exactly. An integer and a float compare as floats, as in SWI-Prolog.
 - A number on the left of `is/2` must be the same term as the result.
 
+`max(X, W)` and `min(X, W)` of `aggregate_all/3` compare with it too. They compared integers
+as `f64`, so of 9007199254740992 and 9007199254740993 they gave the first one they met.
+
 `float_text` writes a float as SWI-Prolog does (`3.0`, `1.0e-5`, `1.0e+15`). `write/1`,
 `format/2`, `atom_number/2`, `number_string/2`, `atom_length/2`, `atom_concat/3`,
 `term_to_atom/2` and the text of a `Value` use it.
 
 ## Differences from SWI-Prolog
 
-- There are no unbounded integers. An integer result past 64 bits is a float, so `2 ** 64`
-  is `1.8446744073709552e+19`. `sum` of an aggregate still wraps around.
+- There are no unbounded integers. An integer result past 64 bits is no number, also in the
+  middle of an expression: `X is 9223372036854775807 + 1 - 1` fails, and so does a comparison.
+  This is what the runtime does for a zero divisor too. It does not go on with a float,
+  which would lose digits and the type without a sign of it. Before, the result was the
+  largest 64-bit integer. An atom of digits alone, read as a number, follows the same rule.
+- An aggregate leaves out an answer whose expression has no number, as in
+  `aggregate_all(max(M + Y), member(Y, [0, 1]), S)`; called through `call/1` it fails.
 - An infinity or a NaN is a number here, where SWI-Prolog has an error by default. As
   before, what has no result makes `is/2` fail and is no error: `7.0 // 2`, a zero divisor.
 - A power with a float operand is always a float. SWI-Prolog 9.0 gives 1 for `2.5 ** 0.0`.
+- Left as they were: the sum of an aggregate past 64 bits wraps around in the called form, and
+  in the compiled form wraps or, in a debug build, panics; `max_list/2` and `min_list/2` of a
+  list with integers and floats give a float; `atom_number/2` and `number_string/2` read
+  digits past 64 bits as a float; `term_to_atom/2` writes `, ` between arguments.
 - Only `+ - * / // mod ** abs` are there, as before. Not `max`, `min`, `^`, `sqrt` or others.
 
 ## Checks
 
-- `tests/test_wam_rust_number_types.pl` (new, in CI): 86 queries on both machines. Fifteen of
+- `tests/test_wam_rust_number_types.pl` (new, in CI): 114 queries on both machines. Fifteen of
   them check every operator and comparison on each pair of 18 numbers (13 for `**`), about
   4,000 results from SWI-Prolog. The others follow a result into unification, a clause head,
-  sorting, aggregates and text. On main, 108 of the 174 checks fail.
+  sorting, aggregates and text, and pin what happens past 64 bits. On main, 132 of the
+  228 checks fail, 20 of them pins past 64 bits.
+- A unit test of `Num` at the edge of 64 bits, and of text past it.
 - Three queries that `tests/test_wam_rust_exact_floats.pl` had pinned as wrong are right.
-- The frozen reference of the regions (`cell_regions_tests.rs`) is unchanged: the tests write
-  a float there as they did when it was frozen.
+- The frozen digests of the regions (`cell_regions_tests.rs`) are unchanged: the tests write a
+  float there as it was written when they were frozen, `1` for `1.0`. A second digest of the
+  same calls tells the two apart. It was taken on main (4abc663a5), not from this change. A
+  new test pins that the regions keep integers, floats and signed zeros, also in a term.
 - A loop of `is/2` and comparisons takes the same time as before on both machines.

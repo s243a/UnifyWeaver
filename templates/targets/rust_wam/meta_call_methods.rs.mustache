@@ -274,27 +274,28 @@
             }
             "max_w" | "min_w" => {
                 let want_max = kind == "max_w";
-                let mut best: Option<(Value, Value)> = None;
+                let mut best: Option<(Num, Value)> = None;
                 for item in &items {
                     let (x, w) = match item {
                         Value::Str(_, a) if a.len() == 2 => (self.deref_heap(&a[0]), a[1].clone()),
                         _ => return false,
                     };
-                    if !matches!(x, Value::Integer(_) | Value::Float(_)) {
-                        return false;
-                    }
+                    let x = match x {
+                        Value::Integer(n) => Num::I(n),
+                        Value::Float(f) => Num::F(f),
+                        _ => return false,
+                    };
                     best = match best {
                         None => Some((x, w)),
                         Some((bx, bw)) => {
-                            let (fx, fb) = (x.as_float(), bx.as_float());
-                            if (want_max && fx > fb) || (!want_max && fx < fb) { Some((x, w)) } else { Some((bx, bw)) }
+                            if x.beats(bx, want_max) { Some((x, w)) } else { Some((bx, bw)) }
                         }
                     };
                 }
                 match best {
                     Some((x, w)) => {
                         let name = if want_max { "max" } else { "min" };
-                        Value::strv(name.to_string(), vec![x, w])
+                        Value::strv(name.to_string(), vec![x.to_value(), w])
                     }
                     None => return false,
                 }

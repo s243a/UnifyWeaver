@@ -793,8 +793,9 @@ pub fn float_order(a: f64, b: f64) -> std::cmp::Ordering {
 /// A number in an arithmetic expression: an integer or a float, kept apart as
 /// in SWI-Prolog, so that `2.0 * 1.5` is `3.0` and `4 / 2` is `2`. Both machines
 /// evaluate with these functions; `None` is an evaluation that gives no number.
-/// There are no unbounded integers here: an integer result outside 64 bits is
-/// a float.
+/// There are no unbounded integers here: an integer result outside 64 bits has
+/// no number either, also in the middle of an expression. It never becomes a
+/// float.
 #[derive(Copy, Clone, Debug)]
 pub enum Num {
     I(i64),
@@ -802,11 +803,13 @@ pub enum Num {
 }
 
 impl Num {
-    /// The number an atom spells, an integer if it can be one.
+    /// The number an atom spells. Digits alone are an integer, if it has 64 bits.
     pub fn parse(text: &str) -> Option<Num> {
-        match text.parse::<i64>() {
-            Ok(n) => Some(Num::I(n)),
-            Err(_) => text.parse::<f64>().ok().map(Num::F),
+        let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
+        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+            text.parse().ok().map(Num::I)
+        } else {
+            text.parse().ok().map(Num::F)
         }
     }
 
@@ -835,17 +838,11 @@ impl Num {
         }
     }
 
-    /// The integer, or past 64 bits the float.
-    #[inline]
-    fn exact_or(r: Option<i64>, f: impl FnOnce() -> f64) -> Option<Num> {
-        Some(r.map_or_else(|| Num::F(f()), Num::I))
-    }
-
     pub fn eval1(op: &str, a: Num) -> Option<Num> {
         match (op, a) {
-            ("-", Num::I(n)) => Self::exact_or(n.checked_neg(), || -(n as f64)),
+            ("-", Num::I(n)) => n.checked_neg().map(Num::I),
             ("-", Num::F(f)) => Some(Num::F(-f)),
-            ("abs", Num::I(n)) => Self::exact_or(n.checked_abs(), || (n as f64).abs()),
+            ("abs", Num::I(n)) => n.checked_abs().map(Num::I),
             ("abs", Num::F(f)) => Some(Num::F(f.abs())),
             _ => None,
         }
@@ -854,16 +851,14 @@ impl Num {
     pub fn eval2(op: &str, a: Num, b: Num) -> Option<Num> {
         let (x, y) = (a.as_f64(), b.as_f64());
         if let (Num::I(m), Num::I(n)) = (a, b) {
-            // an i128 holds the exact result of each of the first three
-            let (wm, wn) = (m as i128, n as i128);
             return match op {
-                "+" => Self::exact_or(m.checked_add(n), || (wm + wn) as f64),
-                "-" => Self::exact_or(m.checked_sub(n), || (wm - wn) as f64),
-                "*" => Self::exact_or(m.checked_mul(n), || (wm * wn) as f64),
+                "+" => m.checked_add(n).map(Num::I),
+                "-" => m.checked_sub(n).map(Num::I),
+                "*" => m.checked_mul(n).map(Num::I),
                 "/" | "//" | "mod" if n == 0 => None,
                 // an integer if the division is exact
                 "/" if m.wrapping_rem(n) != 0 => Some(Num::F(x / y)),
-                "/" | "//" => Self::exact_or(m.checked_div(n), || x / y),
+                "/" | "//" => m.checked_div(n).map(Num::I),
                 // the sign of the divisor
                 "mod" => {
                     let r = m.wrapping_rem(n);
@@ -890,10 +885,8 @@ impl Num {
             0 if n < 0 => None,
             0 | 1 => Some(Num::I(if n == 0 { 1 } else { m })),
             -1 => Some(Num::I(if n % 2 == 0 { 1 } else { -1 })),
-            _ => Self::exact_or(
-                u32::try_from(n).ok().and_then(|e| m.checked_pow(e)),
-                || (m as f64).powf(n as f64),
-            ),
+            _ if n < 0 => Some(Num::F((m as f64).powf(n as f64))),
+            _ => m.checked_pow(u32::try_from(n).ok()?).map(Num::I),
         }
     }
 
@@ -916,15 +909,17 @@ impl Num {
         }
     }
 
-    /// Whether `self` takes the place of `best` in max or min. Of an equal
+    /// Whether `self` is greater (less) than `best`: max(X, W) (min(X, W)) keeps
+    /// the first of two equal numbers.
+    pub fn beats(self, best: Num, want_max: bool) -> bool {
+        Self::compare(if want_max { ">" } else { "<" }, self, best)
+    }
+
+    /// Whether `self` takes the place of `best` in max(X) or min(X). Of an equal
     /// integer and float it is the float, as in SWI-Prolog.
     pub fn replaces(self, best: Num, want_max: bool) -> bool {
-        if let (Num::I(a), Num::I(b)) = (self, best) {
-            return if want_max { a > b } else { a < b };
-        }
-        let (a, b) = (self.as_f64(), best.as_f64());
-        let tie = matches!((self, best), (Num::F(_), Num::I(_))) && a == b;
-        tie || if want_max { a > b } else { a < b }
+        let tie = matches!((self, best), (Num::F(_), Num::I(_))) && Self::compare("=:=", self, best);
+        tie || self.beats(best, want_max)
     }
 }
 

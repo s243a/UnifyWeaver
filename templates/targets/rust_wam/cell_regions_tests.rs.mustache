@@ -62,9 +62,25 @@ fn frozen_text(v: &Value) -> String {
     }
 }
 
+/// The text of a term that tells an integer from a float (`1`, `1.0`, `-0.0`),
+/// whatever `Value`'s own text is.
+fn typed_text(v: &Value) -> String {
+    let all = |xs: &[Value]| xs.iter().map(typed_text).collect::<Vec<_>>().join(", ");
+    match v {
+        Value::Float(f) => format!("{:?}", f),
+        Value::Str(f, args) => format!("{}({})", f, all(args)),
+        Value::List(items) => format!("[{}]", all(items)),
+        other => other.to_string(),
+    }
+}
+
 /// One native region call: "decline", "fail", or the pc and the arguments
 /// copied out after success.
 fn run_region(id: u8, args: &[Value]) -> String {
+    run_region_as(frozen_text, id, args)
+}
+
+fn run_region_as(text: fn(&Value) -> String, id: u8, args: &[Value]) -> String {
     let mut cw = machine();
     let cells = cw.load_args(args);
     for (i, &c) in cells.iter().enumerate() {
@@ -83,27 +99,33 @@ fn run_region(id: u8, args: &[Value]) -> String {
         }
         Some(false) => "fail".to_string(),
         Some(true) => {
-            let shown: Vec<String> = cells.iter().map(|&c| frozen_text(&cw.m.to_value(c))).collect();
+            let shown: Vec<String> = cells.iter().map(|&c| text(&cw.m.to_value(c))).collect();
             format!("pc={} {}", cw.m.pc, shown.join(" | "))
         }
     }
 }
 
-/// The native outcome, folded into this test's digest; returns it.
+/// The native outcome, folded into this test's digests; returns it.
 fn check(id: u8, args: &[Value]) -> String {
+    let line = |text: fn(&Value) -> String, outcome: &str| {
+        let shown: Vec<String> = args.iter().map(text).collect();
+        format!("{}({}) => {}", region_name(id), shown.join(", "), outcome)
+    };
+    fold(&TYPED, &line(typed_text, &run_region_as(typed_text, id, args)));
     let n = run_region(id, args);
-    let shown: Vec<String> = args.iter().map(frozen_text).collect();
-    fold(&format!("{}({}) => {}", region_name(id), shown.join(", "), n));
+    fold(&DIGEST, &line(frozen_text, &n));
     n
 }
 
 thread_local! {
     /// FNV-1a 64 over this test's check lines, and the number of checks.
     static DIGEST: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0xcbf2_9ce4_8422_2325, 0)) };
+    /// The same over the lines in `typed_text`.
+    static TYPED: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0xcbf2_9ce4_8422_2325, 0)) };
 }
 
-fn fold(line: &str) {
-    DIGEST.with(|d| {
+fn fold(digest: &'static std::thread::LocalKey<std::cell::Cell<(u64, u64)>>, line: &str) {
+    digest.with(|d| {
         let (mut h, n) = d.get();
         for b in line.bytes().chain(std::iter::once(0x1e)) {
             h ^= b as u64;
@@ -114,8 +136,10 @@ fn fold(line: &str) {
 }
 
 /// This test's outcomes equal the bridged `Value` region's at f4f8c28: the
-/// same number of checks and the same digest.
-fn assert_frozen(test: &str, digest: u64, checks: u64) {
+/// same number of checks and the same digest. The text of then did not tell a
+/// whole float from an integer; `typed` is the digest in `typed_text`, taken at
+/// 4abc663a5, where the regions still gave the digest of f4f8c28.
+fn assert_frozen(test: &str, digest: u64, typed: u64, checks: u64) {
     let (h, n) = DIGEST.with(|d| d.get());
     assert_eq!(
         (n, h),
@@ -125,6 +149,8 @@ fn assert_frozen(test: &str, digest: u64, checks: u64) {
         n,
         h
     );
+    let (t, n) = TYPED.with(|d| d.get());
+    assert_eq!((n, t), (checks, typed), "{}: the typed digest differs from 4abc663a5 (got {:#018x})", test, t);
 }
 
 struct Gen {
@@ -357,7 +383,7 @@ fn matching_deps_matches_the_bridged_region() {
         }
     }
     assert!(answered > 300, "matching_deps answered only {}", answered);
-    assert_frozen("matching_deps_matches_the_bridged_region", 0xb63445f5c774cad2, 1500);
+    assert_frozen("matching_deps_matches_the_bridged_region", 0xb63445f5c774cad2, 0x404d22435fca72e8, 1500);
 }
 
 #[test]
@@ -381,7 +407,7 @@ fn matching_versions_and_filter_satisfies_match_the_bridged_region() {
         }
     }
     assert!(a1 > 400 && a2 > 400, "answered {} / {}", a1, a2);
-    assert_frozen("matching_versions_and_filter_satisfies_match_the_bridged_region", 0x3e91adecdd7bddef, 5000);
+    assert_frozen("matching_versions_and_filter_satisfies_match_the_bridged_region", 0x3e91adecdd7bddef, 0x5a5ce64155d02f61, 5000);
 }
 
 #[test]
@@ -411,7 +437,7 @@ fn version_order_edge_cases_match_the_bridged_region() {
             check(RG_FILTER_SATISFIES, &[li(vec![a.clone(), b.clone()]), st("range", vec![b.clone(), a.clone()]), ub("Out")]);
         }
     }
-    assert_frozen("version_order_edge_cases_match_the_bridged_region", 0x62aab2fc478bd122, 864);
+    assert_frozen("version_order_edge_cases_match_the_bridged_region", 0x62aab2fc478bd122, 0x62aab2fc478bd122, 864);
 }
 
 #[test]
@@ -434,7 +460,7 @@ fn key_rows_match_the_bridged_region() {
         }
     }
     assert!(a1 > 300 && a2 > 300, "answered {} / {}", a1, a2);
-    assert_frozen("key_rows_match_the_bridged_region", 0xa4486301f6e47fa6, 3000);
+    assert_frozen("key_rows_match_the_bridged_region", 0xa4486301f6e47fa6, 0x6e0b32d226b7de98, 3000);
 }
 
 #[test]
@@ -449,7 +475,7 @@ fn group_keyed_matches_the_bridged_region() {
         }
     }
     assert!(answered > 500, "group_keyed answered only {}", answered);
-    assert_frozen("group_keyed_matches_the_bridged_region", 0xf2137c4948f36a84, 1500);
+    assert_frozen("group_keyed_matches_the_bridged_region", 0xf2137c4948f36a84, 0x58cadb4fc47b5802, 1500);
 }
 
 #[test]
@@ -481,7 +507,7 @@ fn build_tree_matches_the_bridged_region() {
         }
     }
     assert!(answered > 300, "build_tree answered only {}", answered);
-    assert_frozen("build_tree_matches_the_bridged_region", 0x210d2d69436050b0, 1500);
+    assert_frozen("build_tree_matches_the_bridged_region", 0x210d2d69436050b0, 0x5ceee7b777a80ebe, 1500);
 }
 
 #[test]
@@ -505,7 +531,7 @@ fn dep_breaks_matches_the_bridged_region() {
         }
     }
     assert!(answered > 500, "dep_breaks answered only {}", answered);
-    assert_frozen("dep_breaks_matches_the_bridged_region", 0x773ad6db65b1196f, 2500);
+    assert_frozen("dep_breaks_matches_the_bridged_region", 0x773ad6db65b1196f, 0x618e772a1f6ac193, 2500);
 }
 
 #[test]
@@ -521,7 +547,38 @@ fn tree_lookup_matches_the_bridged_region() {
         }
     }
     assert!(answered > 500, "tree_lookup answered only {}", answered);
-    assert_frozen("tree_lookup_matches_the_bridged_region", 0xeefafa0c35775449, 2500);
+    assert_frozen("tree_lookup_matches_the_bridged_region", 0xeefafa0c35775449, 0xdade63cb752ac2b5, 2500);
+}
+
+#[test]
+fn regions_keep_the_type_of_a_number() {
+    let f = |x: f64| Value::Float(x);
+    let row = |k: Value, i: i64, x: Value| st("-", vec![st("-", vec![k, int(i)]), x]);
+    // the output of a region, which is its last argument
+    let out = |id: u8, mut args: Vec<Value>| {
+        args.push(ub("Out"));
+        let mut cw = machine();
+        let cells = cw.load_args(&args);
+        for (i, &c) in cells.iter().enumerate() {
+            cw.m.set_reg(i, c);
+        }
+        cw.m.pc = 1;
+        assert_eq!(cw.native_region(id, 2), Some(true), "{}", region_name(id));
+        typed_text(&cw.m.to_value(cells[args.len() - 1]))
+    };
+    let nested = || st("g", vec![Value::Float(1.0), int(1), li(vec![Value::Float(-0.0), Value::Float(0.0)])]);
+    // The values of one key stay what they are, in their order.
+    let xs = [int(1), f(1.0), f(0.0), f(-0.0), int(0), nested()];
+    let rows = xs.iter().enumerate().map(|(i, x)| row(at("k"), i as i64, x.clone())).collect();
+    assert_eq!(out(RG_GROUP_KEYED, vec![li(rows)]), "[-(k, [1, 1.0, 0.0, -0.0, 0, g(1.0, 1, [-0.0, 0.0])])]");
+    // A tree gives back the value it holds.
+    for (x, want) in [(int(1), "1"), (f(1.0), "1.0"), (f(-0.0), "-0.0"), (nested(), "g(1.0, 1, [-0.0, 0.0])")] {
+        let tree = st("t", vec![at("t"), at("k"), x, at("t")]);
+        assert_eq!(out(RG_TREE_LOOKUP, vec![tree, at("k")]), want);
+    }
+    // The index of a keyed row is an integer, the version a float here.
+    let deps = li(vec![st("depends", vec![at("a"), f(2.0), at("b"), at("any")])]);
+    assert_eq!(out(RG_KEY_DEP_ROWS, vec![deps, int(0)]), "[-(-(-(a, 2.0), 0), req(b, any))]");
 }
 
 #[test]

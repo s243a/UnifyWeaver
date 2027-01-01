@@ -4503,7 +4503,7 @@ impl CellWam {
             }
             "max_w" | "min_w" => {
                 let want_max = kind == "max_w";
-                let mut best: Option<(Cell, f64, Cell)> = None;
+                let mut best: Option<(Cell, Num, Cell)> = None;
                 for &it in &items {
                     let d = self.m.deref(it);
                     let s = match self.m.str_ref(d) {
@@ -4511,19 +4511,19 @@ impl CellWam {
                         _ => return Some(false),
                     };
                     let (x, w) = (self.m.deref(self.m.arg(s, 0)), self.m.arg(s, 1));
-                    let fx = match x.tag() {
-                        Tag::Int => x.int_val() as f64,
+                    let nx = match x.tag() {
+                        Tag::Int => Num::I(x.int_val()),
                         Tag::Box => match self.m.box_val(x) {
-                            Boxed::BigInt(n) => n as f64,
-                            Boxed::Float(f) => f,
+                            Boxed::BigInt(n) => Num::I(n),
+                            Boxed::Float(f) => Num::F(f),
                             Boxed::Bool(_) => return Some(false),
                         },
                         _ => return Some(false),
                     };
                     best = Some(match best {
-                        None => (x, fx, w),
-                        Some((bx, fb, bw)) => {
-                            if (want_max && fx > fb) || (!want_max && fx < fb) { (x, fx, w) } else { (bx, fb, bw) }
+                        None => (x, nx, w),
+                        Some((bx, nb, bw)) => {
+                            if nx.beats(nb, want_max) { (x, nx, w) } else { (bx, nb, bw) }
                         }
                     });
                 }
