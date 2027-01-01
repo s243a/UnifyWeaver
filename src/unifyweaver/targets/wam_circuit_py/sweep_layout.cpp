@@ -2,8 +2,10 @@
 // Copyright (c) 2026 John William Creighton (@s243a)
 //
 // What ptx_sweep.Layout works out with NumPy, in C++: loops collapsed, rows by
-// level, a column per node, and the rows that each launch may touch. The arrays
-// are the same, number for number. sweep_layout.py builds and calls this.
+// level, a column per node or per wanted node, and the rows that each launch may
+// touch. The arrays are the same, number for number. And the search that an update
+// goes by (ptx_sweep_diffs.Live): all that some nodes lead to, over rows with gaps.
+// sweep_layout.py builds and calls this.
 //
 // The boundary: fixed-width numbers, a status as the result (0 is right), and no
 // exception past it. An array's length is a parameter: its own, or n, rows, rows + 1
@@ -27,6 +29,7 @@ namespace {
 using u8 = uint8_t;
 using u32 = uint32_t;
 using u64 = uint64_t;
+using i64 = int64_t;
 using std::vector;
 
 constexpr u32 NONE = 0xFFFFFFFFu;
@@ -34,7 +37,7 @@ constexpr u64 MOST = (u64(1) << 31) - 1 - 256;       // ptx_sweep.MAX_ITEMS
 constexpr u64 SLICE = 256;                           // ptx_sweep.SLICE
 constexpr u64 BATCH = 64;                            // groups that are worked out at once
 // over these: BROKEN + what is wrong with a layout, BAD_LIST + what is wrong with the lists
-enum Status : int32_t { OK = 0, NO_MEMORY = 1, BAD_INPUT = 2, BAD_RESULT = 3, OTHER = 4, BROKEN = 10, BAD_LIST = 20 };
+enum Status : int32_t { OK = 0, NO_MEMORY = 1, BAD_INPUT = 2, BAD_RESULT = 3, OTHER = 4, TOO_WIDE = 5, BROKEN = 10, BAD_LIST = 20 };
 
 double now() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -136,6 +139,27 @@ struct Made {
     vector<u32> comp, size, column, row, level, push_at, push, seed_row, seed_col, first_row;
     vector<u8> cyclic;
 };
+
+// Columns for the wanted nodes only, side by side in the order they had. `seeds` are by column already.
+int32_t narrow(u32 n, u64 many, const u32 *wanted, Made &o) {
+    vector<u32> to(n, NONE);                         // of a column: the one it becomes
+    for (u64 i = 0; i < many; i++) {
+        if (wanted[i] >= n || to[o.column[wanted[i]]] == 0) return BAD_INPUT;      // outside, or twice
+        to[o.column[wanted[i]]] = 0;
+    }
+    u32 next = 0;
+    for (u32 &c : to) if (c != NONE) c = next++;
+    for (u32 &c : o.column) c = to[c];
+    size_t kept = 0;
+    for (size_t i = 0; i < o.seed_col.size(); i++) {
+        if (to[o.seed_col[i]] == NONE) continue;
+        o.seed_row[kept] = o.seed_row[i];
+        o.seed_col[kept++] = to[o.seed_col[i]];
+    }
+    o.seed_row.resize(kept);
+    o.seed_col.resize(kept);
+    return OK;
+}
 
 int32_t make(u32 n, u64 links, const u32 *node, const u32 *next_, Made &o, u64 *distinct, double *seconds) {
     double t = now();
@@ -328,6 +352,119 @@ struct Rows {
     }
 };
 
+// A bit for each of n nodes, and how many are set below one.
+struct Marks {
+    vector<u64> bits;
+    vector<u32> below;
+    explicit Marks(u32 n) : bits((size_t(n) + 63) / 64, 0) {}
+    bool add(u32 x) {                                // whether it is new
+        const u64 b = u64(1) << (x % 64);
+        if (bits[x / 64] & b) return false;
+        bits[x / 64] |= b;
+        return true;
+    }
+    u32 count() {
+        below.resize(bits.size());
+        u32 all = 0;
+        for (size_t w = 0; w < bits.size(); w++) {
+            below[w] = all;
+            all += u32(__builtin_popcountll(bits[w]));
+        }
+        return all;
+    }
+    bool has(u32 x) const { return x / 64 < bits.size() && bits[x / 64] >> (x % 64) & 1; }
+    u32 rank(u32 x) const { return below[x / 64] + u32(__builtin_popcountll(bits[x / 64] & ((u64(1) << (x % 64)) - 1))); }
+};
+
+// Each node's links as ptx_sweep_diffs has them: `used` words from `at` on, NONE for a gap.
+// The nodes in `other`, rising, have the lists beside it in place of that, which have no gaps.
+// These are the rows of the last update that took, and nobody may write to them during a call. What a
+// search reads is held to the arrays it lies in; that the rows are whole and apart is their owner's part.
+struct Links {
+    u32 n;
+    const i64 *at, *used;
+    u64 words;
+    const u32 *to;
+    u64 others;
+    const u32 *other;
+    const u64 *other_at;
+    u64 listed;
+    const u32 *other_to;
+
+    int32_t check() const {                          // but for `at`, `used` and the links, which `row` and `each` look at
+        if (n > MOST || words > MOST || others > n || listed > MOST) return BAD_INPUT;
+        if (other_at[0] != 0 || other_at[others] != listed) return BAD_INPUT;
+        for (u64 i = 0; i < others; i++)
+            if (other[i] >= n || (i && other[i] <= other[i - 1]) || other_at[i + 1] < other_at[i] || other_at[i + 1] > listed)
+                return BAD_INPUT;
+        return OK;
+    }
+    // Where the links of x are, and the words that NumPy's search counts for it. False if they can't be there.
+    // `gaps`: whether there may be any.
+    bool row(u32 x, const u32 *&from, u64 &many, u64 &counted, bool &gaps) const {
+        if (at[x] < 0 || used[x] < 0 || u64(used[x]) > words || u64(at[x]) > words - u64(used[x])) return false;
+        gaps = true;
+        from = to + at[x];
+        many = counted = u64(used[x]);
+        const u32 *k = std::lower_bound(other, other + others, x);
+        if (k != other + others && *k == x) {
+            gaps = false;
+            from = other_to + other_at[k - other];
+            many = other_at[k - other + 1] - other_at[k - other];
+            counted += many;
+        }
+        return true;
+    }
+};
+
+struct Found { vector<u32> nodes, of, to; };
+
+// `start` and all that its links lead to, in order; and the links of those, by their places in that
+// order. `work` is a node each and its words, gaps too. TOO_WIDE as soon as that is over `most`.
+int32_t reach(const Links &g, u64 starts_, const u32 *start, u64 most, bool links, Found &o, u64 *work) {
+    if (int32_t bad = g.check()) return bad;
+    Marks seen(g.n);
+    vector<u32> todo;
+    for (u64 i = 0; i < starts_; i++) {
+        if (start[i] >= g.n) return BAD_INPUT;
+        if (seen.add(start[i])) todo.push_back(start[i]);
+    }
+    u64 done = 0, all = 0, many = 0, counted = 0;
+    const u32 *from = nullptr;
+    bool gaps = true;
+    while (!todo.empty()) {
+        const u32 x = todo.back();
+        todo.pop_back();
+        if (!g.row(x, from, many, counted, gaps)) return BAD_INPUT;
+        done += 1 + counted;
+        if (done > most) return TOO_WIDE;
+        all += many;
+        for (u64 i = 0; i < many; i++) {
+            if (from[i] == NONE && gaps) continue;
+            if (from[i] >= g.n) return BAD_INPUT;
+            if (seen.add(from[i])) todo.push_back(from[i]);
+        }
+    }
+    *work = done;
+    o.nodes.reserve(seen.count());
+    for (size_t w = 0; w < seen.bits.size(); w++)
+        for (u64 b = seen.bits[w]; b; b &= b - 1) o.nodes.push_back(u32(w * 64) + u32(__builtin_ctzll(b)));
+    if (!links) return OK;
+    o.of.reserve(all);
+    o.to.reserve(all);
+    for (u32 k = 0; k < o.nodes.size(); k++) {
+        if (!g.row(o.nodes[k], from, many, counted, gaps)) return BAD_RESULT;
+        for (u64 i = 0; i < many; i++) {
+            const u32 y = from[i];
+            if (y == NONE && gaps) continue;
+            if (!seen.has(y)) return BAD_RESULT;     // it was marked above, or the rows have changed since
+            o.of.push_back(k);
+            o.to.push_back(seen.rank(y));
+        }
+    }
+    return OK;
+}
+
 struct Lists { vector<u64> rows_at, cuts_at; vector<u32> rows, cuts; };
 
 // For each of up to 64 groups of columns from `from` on, the rows that get a bit, and where
@@ -401,15 +538,18 @@ int32_t check_lists(const Rows &g, u64 width, u64 from, u64 groups, const u64 *r
 
 #define API extern "C" __attribute__((visibility("default")))
 
-API uint32_t sweep_abi() { return 2; }
+API uint32_t sweep_abi() { return 3; }
 
+// `some`: whether only the `many` wanted nodes have a column. The others then have NONE.
 // sizes: components, rows, first_row, pushes, seeds, distinct links. seconds: loops, levels, columns, rows
-API int32_t sweep_make(u32 n, u64 links, const u32 *node, const u32 *next, void **made, u64 *sizes, double *seconds) {
+API int32_t sweep_make(u32 n, u64 links, const u32 *node, const u32 *next, u32 some, u64 many, const u32 *wanted,
+                       void **made, u64 *sizes, double *seconds) {
     *made = nullptr;
     return guarded([&]() -> int32_t {
         if (n > MOST || links > MOST) return BAD_INPUT;
         std::unique_ptr<Made> o(new Made);
         int32_t status = make(n, links, node, next, *o, &sizes[5], seconds);
+        if (status == OK && some) status = narrow(n, many, wanted, *o);
         if (status != OK) return status;
         sizes[0] = o->size.size();
         sizes[1] = o->level.size();
@@ -443,17 +583,22 @@ API int32_t sweep_take(const void *made, const u64 *room, u32 *comp, u32 *size, 
 
 API void sweep_free(void *made) { delete static_cast<Made *>(made); }
 
-// Layout.check: what the kernel takes for granted
-API int32_t sweep_check(u32 n, u32 rows, const u32 *level, const u32 *push_at, u64 pushes, const u32 *push,
-                        u64 seeds, const u32 *seed_row, const u32 *seed_col, const u32 *column) {
+// Layout.check: what the kernel takes for granted. Here and below the first number is that of the columns,
+// and at the end are the nodes and the column of each, NONE for a node without one.
+API int32_t sweep_check(u32 columns, u32 rows, const u32 *level, const u32 *push_at, u64 pushes, const u32 *push,
+                        u64 seeds, const u32 *seed_row, const u32 *seed_col, u32 n, const u32 *column) {
     return guarded([&]() -> int32_t {
-        if (int32_t bad = Rows{n, rows, level, push_at, pushes, push, seeds, seed_row, seed_col}.check()) return bad;
-        vector<u8> seen(n, 0);
+        if (int32_t bad = Rows{columns, rows, level, push_at, pushes, push, seeds, seed_row, seed_col}.check()) return bad;
+        if (n > MOST) return BAD_INPUT;
+        vector<u8> seen(columns, 0);
+        u32 have = 0;
         for (u32 x = 0; x < n; x++) {
-            if (column[x] >= n || seen[column[x]]) return BROKEN + 5;
+            if (column[x] == NONE) continue;
+            if (column[x] >= columns || seen[column[x]]) return BROKEN + 5;
             seen[column[x]] = 1;
+            have++;
         }
-        return OK;
+        return have == columns ? OK : BROKEN + 5;
     });
 }
 
@@ -519,3 +664,31 @@ API int32_t sweep_group(u32 n, u64 many, const u32 *key, const u32 *value, u32 *
         return OK;
     });
 }
+
+// The search over `Links`. `links`: whether those of what is found are wanted too. sizes: nodes, links
+API int32_t sweep_reach(u32 n, const i64 *at, const i64 *used, u64 words, const u32 *to, u64 others, const u32 *other,
+                        const u64 *other_at, u64 listed, const u32 *other_to, u64 starts, const u32 *start, u64 most,
+                        u32 links, void **made, u64 *sizes, u64 *work) {
+    *made = nullptr;
+    return guarded([&]() -> int32_t {
+        std::unique_ptr<Found> o(new Found);
+        const Links g{n, at, used, words, to, others, other, other_at, listed, other_to};
+        if (int32_t bad = reach(g, starts, start, most, links != 0, *o, work)) return bad;
+        sizes[0] = o->nodes.size();
+        sizes[1] = o->to.size();
+        *made = o.release();
+        return OK;
+    });
+}
+
+// `room`: as in `sizes`
+API int32_t sweep_reach_take(const void *made, const u64 *room, u32 *nodes, u32 *of, u32 *to) {
+    const Found &o = *static_cast<const Found *>(made);
+    if (room[0] != o.nodes.size() || room[1] != o.to.size()) return BAD_INPUT;
+    copy(o.nodes, nodes);
+    copy(o.of, of);
+    copy(o.to, to);
+    return OK;
+}
+
+API void sweep_reach_free(void *made) { delete static_cast<Found *>(made); }

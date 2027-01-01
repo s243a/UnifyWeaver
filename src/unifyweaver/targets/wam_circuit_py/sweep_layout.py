@@ -2,10 +2,11 @@
 # Copyright (c) 2026 John William Creighton (@s243a)
 """``ptx_sweep.Layout`` prepared in C++ (docs/proposals/PTX_CLOSURE_SWEEP_DESIGN.md, section 9).
 
-``Native().layout(n, node, next)`` is a ``Layout`` with the same arrays and the
-same launches, made by sweep_layout.cpp. The class in ptx_sweep.py stays the
+``Native().layout(n, node, next, wanted)`` is a ``Layout`` with the same arrays and
+the same launches, made by sweep_layout.cpp. The class in ptx_sweep.py stays the
 definition: it is what this is tested against, and what there is without a C++
 compiler. Nothing about the program or the kernels depends on which one it was.
+``Native().reach`` is the search of an update (ptx_sweep_diffs.py) in the same way.
 
 The library is built on first use, by g++ or clang++, and kept in the user's
 cache, if only they can change that. ``Unavailable`` says why there is none. Who wants NumPy instead then asks
@@ -27,7 +28,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -35,32 +36,37 @@ from . import ptx_sweep as S
 
 SOURCE = Path(__file__).with_suffix(".cpp")
 FLAGS = ("-std=c++17", "-O3", "-Wall", "-Wextra", "-fvisibility=hidden", "-shared", "-fPIC")
-ABI = 2
+ABI = 3
 BATCH = 64                                           # launches whose lists are made at once
+TOO_WIDE = 5
 LAYOUT, LISTS = 10, 20                               # over these: what is wrong with the arrays, and with the lists
 WRONG = {
-    3: "the collapsed graph still has a loop", 4: "an unknown exception",
+    3: "the collapsed graph still has a loop, or the rows changed during a search", 4: "an unknown exception",
     LAYOUT + 1: "rows aren't in level order", LAYOUT + 2: "the pushes aren't grouped by row",
     LAYOUT + 3: "a push doesn't go to a higher level",
-    LAYOUT + 4: "a seed lies outside the rows and columns, or out of order", LAYOUT + 5: "two nodes share a column",
+    LAYOUT + 4: "a seed lies outside the rows and columns, or out of order", LAYOUT + 5: "two nodes share a column, or one has none",
     LISTS + 1: "the lists aren't those of the groups", LISTS + 2: "a launch visits a row twice or out of order",
     LISTS + 3: "a launch leaves rows outside its levels", LISTS + 4: "a launch mixes two levels",
     LISTS + 5: "a launch leaves out a row that gets a bit"}
 
-_u8, _u32, _u64, _f64 = (ctypes.POINTER(t) for t in (ctypes.c_uint8, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_double))
+_u8, _u32, _u64, _i64, _f64 = (ctypes.POINTER(t) for t in (ctypes.c_uint8, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_int64,
+                                                           ctypes.c_double))
 _N, _M, _P, _S = ctypes.c_uint32, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32
-_ROWS = (_N, _N, _u32, _u32, _M, _u32, _M, _u32, _u32)              # n, rows, level, push_at, pushes, seeds
+_ROWS = (_N, _N, _u32, _u32, _M, _u32, _M, _u32, _u32)              # columns, rows, level, push_at, pushes, seeds
 SIGNATURES: Dict[str, Tuple[Any, Sequence[Any]]] = {
     "sweep_abi": (ctypes.c_uint32, ()),
-    "sweep_make": (_S, (_N, _M, _u32, _u32, ctypes.POINTER(_P), _u64, _f64)),
+    "sweep_make": (_S, (_N, _M, _u32, _u32, _N, _M, _u32, ctypes.POINTER(_P), _u64, _f64)),
     "sweep_take": (_S, (_P, _u64, _u32, _u32, _u8, *(_u32,) * 8)),
     "sweep_free": (None, (_P,)),
-    "sweep_check": (_S, (*_ROWS, _u32)),
+    "sweep_check": (_S, (*_ROWS, _N, _u32)),
     "sweep_lists": (_S, (*_ROWS, _N, _M, ctypes.POINTER(_P), _u64)),
     "sweep_lists_take": (_S, (_P, _u64, _u64, _u32, _u64, _u32)),
     "sweep_lists_free": (None, (_P,)),
     "sweep_check_lists": (_S, (*_ROWS, _N, _M, _M, _u64, _M, _u32, _u64, _M, _u32, _u64)),
     "sweep_group": (_S, (_N, _M, _u32, _u32, _u32, _u32)),
+    "sweep_reach": (_S, (_N, _i64, _i64, _M, _u32, _M, _u32, _u64, _M, _u32, _M, _u32, _M, _N, ctypes.POINTER(_P), _u64, _u64)),
+    "sweep_reach_take": (_S, (_P, _u64, _u32, _u32, _u32)),
+    "sweep_reach_free": (None, (_P,)),
 }
 
 
@@ -190,8 +196,46 @@ class Native:
         except OSError:
             Path(part).unlink(missing_ok=True)
 
-    def layout(self, n: int, node: np.ndarray, nxt: np.ndarray) -> "NativeLayout":
-        return NativeLayout(self, n, node, nxt)
+    def layout(self, n: int, node: np.ndarray, nxt: np.ndarray, wanted: Optional[np.ndarray] = None) -> "NativeLayout":
+        return NativeLayout(self, n, node, nxt, wanted)
+
+    def reach(self, at: np.ndarray, used: np.ndarray, to: np.ndarray, lists: Mapping[int, np.ndarray], start: np.ndarray,
+              most: float, links: bool = False) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, int]]:
+        """What ``start`` leads to over the rows ``at``, ``used``, ``to`` of a ``Rows``, with ``lists`` in
+        place of some: (the nodes in order, each link of theirs as two places in that order if
+        ``links``, the work that ``Work`` counts). None as soon as the work is over ``most``, a
+        finite number from 0 on.
+
+        The rows are those of the last update that took. Nobody else may write to them during the
+        call, which lets other threads run: ``Live`` holds its engine's lock. What is read is held to
+        the arrays, so a damaged row can't lead outside them. But one that isn't reached goes unseen,
+        and nothing looks whether two rows overlap: ``Rows.check`` is there for that."""
+        n = len(at)
+        if not 0 <= most < float("inf"):
+            raise ValueError("not a limit of work")
+        if not (at.shape == used.shape == (n,) and at.dtype == used.dtype == np.int64 and to.dtype == np.uint32 and to.ndim == 1
+                and all(x.flags.c_contiguous for x in (at, used, to)) and max(n, len(to)) <= S.MAX_ITEMS):
+            raise ValueError("not the rows of a table")
+        names = sorted(lists)
+        other, new = _as_u32(np.array(names) if names else np.zeros(0, np.uint32)), [_as_u32(lists[x]) for x in names]
+        other_at = np.cumsum([0, *map(len, new)]).astype(np.uint64)
+        other_to, start = np.concatenate([np.zeros(0, np.uint32), *new]), _as_u32(start)
+        made, sizes, work = _P(), np.zeros(2, np.uint64), np.zeros(1, np.uint64)
+        status = self.lib.sweep_reach(n, _at(at), _at(used), len(to), _at(to), len(other), _at(other), _at(other_at), len(other_to),
+                                      _at(other_to), len(start), _at(start), int(min(most, 2 ** 62)), links, ctypes.byref(made),
+                                      _at(sizes), _at(work))
+        if status == TOO_WIDE:
+            return None
+        _ok(status)
+        try:
+            nodes, many = (int(x) for x in sizes)
+            if nodes > n or many > len(to) + len(other_to):
+                raise AssertionError("sweep_layout: a search of sizes that can't be")
+            out = np.empty(nodes, np.uint32), np.empty(many, np.uint32), np.empty(many, np.uint32)
+            _ok(self.lib.sweep_reach_take(made, _at(sizes), *(_at(x) for x in out)))
+        finally:
+            self.lib.sweep_reach_free(made)
+        return out[0].astype(np.int64), out[1], out[2], int(work[0])
 
     def csr(self, n: int, key: np.ndarray, val: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         """``ptx_sweep._csr``, for numbers that fit in 32 bits."""
@@ -204,7 +248,7 @@ class Native:
 
 
 def _at(x: np.ndarray) -> Any:
-    return x.ctypes.data_as({np.dtype(np.uint32): _u32, np.dtype(np.uint64): _u64, np.dtype(np.uint8): _u8,
+    return x.ctypes.data_as({np.dtype(np.uint32): _u32, np.dtype(np.uint64): _u64, np.dtype(np.uint8): _u8, np.dtype(np.int64): _i64,
                              np.dtype(np.float64): _f64}[x.dtype])
 
 
@@ -233,15 +277,16 @@ class NativeLayout(S.Layout):
     The arrays are NumPy's own; nothing in the library outlives a call. They are
     read-only, and looked at again in every call that goes by them. Pushes and
     seeds are u32, as the card takes them; the rest is int64, as in ``Layout``.
-    Every node has a column here: a layout for some ``wanted`` nodes is NumPy's.
     """
 
-    def __init__(self, native: Native, n: int, node: np.ndarray, nxt: np.ndarray) -> None:
+    def __init__(self, native: Native, n: int, node: np.ndarray, nxt: np.ndarray, wanted: Optional[np.ndarray] = None) -> None:
         self.native, self.list_bytes, lib = native, 0, native.lib
         began = time.perf_counter()
         node, nxt = (_as_u32(x) for x in self._given(n, node, nxt))
+        some = _as_u32(np.zeros(0, np.uint32) if wanted is None else wanted)
         made, sizes, seconds = _P(), np.zeros(6, np.uint64), np.zeros(4)
-        _ok(lib.sweep_make(n, len(node), _at(node), _at(nxt), ctypes.byref(made), _at(sizes), _at(seconds)))
+        _ok(lib.sweep_make(n, len(node), _at(node), _at(nxt), wanted is not None, len(some), _at(some), ctypes.byref(made),
+                           _at(sizes), _at(seconds)))
         try:
             m, rows, firsts, pushes, seeds, self.links = (int(x) for x in sizes)
             if m > n or rows > 2 * n or firsts > rows + 2 or max(pushes, seeds) > S.MAX_ITEMS or self.links > len(node):
@@ -253,7 +298,7 @@ class NativeLayout(S.Layout):
             _ok(lib.sweep_take(made, _at(room), *(_at(x) for x in got.values())))
         finally:
             lib.sweep_free(made)
-        self.n, self.columns, self.comps, self.rows = n, n, m, rows
+        self.n, self.columns, self.comps, self.rows = n, n if wanted is None else len(some), m, rows
         for k, x in got.items():
             x = x if k in ("push", "seed_row", "seed_col") else x.astype(bool if k == "cyclic" else np.int64)
             x.setflags(write=False)
@@ -264,20 +309,18 @@ class NativeLayout(S.Layout):
         self.seconds.update(check=time.perf_counter() - t, whole=time.perf_counter() - began)
 
     def _rows(self) -> Tuple[Any, ...]:
-        """What the library goes by, as it is now: n, rows, level, push_at, push and the seeds, with their lengths."""
+        """What the library goes by, as it is now: columns, rows, level, push_at, push and the seeds, with their lengths."""
         level, push_at, push, seed_row, seed_col = (_as_u32(x) for x in (
             self.level, self.push_at, self.push, self.seed_row, self.seed_col))
         if (len(level), len(push_at), len(seed_row)) != (self.rows, self.rows + 1, len(seed_col)):
             raise AssertionError("the arrays don't have the lengths of the rows")
-        if self.columns != self.n:
-            raise AssertionError("not a column for each node")
-        return (self.n, self.rows, _at(level), _at(push_at), len(push), _at(push), len(seed_row), _at(seed_row), _at(seed_col))
+        if len(self.column) != self.n or self.columns != np.count_nonzero(self.column != S.NO_ROW):
+            raise AssertionError("not as many columns as nodes that have one")
+        return (self.columns, self.rows, _at(level), _at(push_at), len(push), _at(push), len(seed_row), _at(seed_row), _at(seed_col))
 
     def check(self) -> None:
-        column = _as_u32(self.column)
-        if len(column) != self.n:
-            raise AssertionError("not a column for each node")
-        _ok(self.native.lib.sweep_check(*self._rows(), _at(column)))
+        rows, column = self._rows(), _as_u32(self.column)
+        _ok(self.native.lib.sweep_check(*rows, self.n, _at(column)))
 
     def launches(self, slices: int) -> Iterator[S.Launch]:
         """The same launches. The lists of 64 are made, and checked, at a time."""
@@ -377,16 +420,22 @@ def _starts(x: Any, groups: int, many: int, what: str) -> np.ndarray:
     return x
 
 
-def certify(lay: S.Layout, node: np.ndarray, nxt: np.ndarray) -> None:
+def certify(lay: S.Layout, node: np.ndarray, nxt: np.ndarray, wanted: Optional[np.ndarray] = None) -> None:
     """That ``lay`` is a right layout of the links ``node -> nxt``, from the definition.
 
     It takes the components and levels as claims and checks them, in place of
     working them out. Which column a node has is free, as long as no two share one.
-    It is for a layout of all the nodes, and refuses one for some ``wanted``.
+    ``wanted`` are the nodes that have one, or all if None.
     Every array is held to its length, kind and range before it is an index."""
     n, m, rows = lay.n, lay.comps, lay.rows
-    need(lay.columns == n, "not a column for each node")
     need(0 <= m <= n <= S.MAX_ITEMS and (m > 0) == (n > 0) and 0 <= rows <= 2 * n, "sizes that can't be")
+    need(wanted is None or len(wanted) <= n, "a node is wanted twice")
+    have = np.ones(n, bool)
+    if wanted is not None:
+        have = np.bincount(_in(wanted, len(wanted), n, "the wanted nodes"), minlength=n) == 1
+        need(have.sum() == len(wanted), "a node is wanted twice")
+    columns = int(have.sum())
+    need(lay.columns == columns, "not a column for each node, or each that is wanted")
     node, nxt = np.asarray(node), np.asarray(nxt)
     node, nxt = _in(node, len(node), n, "the links"), _in(nxt, len(node), n, "the links")
     comp, size = _in(lay.comp, n, m, "comp"), _in(lay.size, m, n + 1, "size")
@@ -394,7 +443,7 @@ def certify(lay: S.Layout, node: np.ndarray, nxt: np.ndarray) -> None:
     need(lay.cyclic.dtype == bool and lay.cyclic.shape == (m,), "cyclic: not a mark for each component")
     push_at, push = _starts(lay.push_at, rows, len(lay.push), "push_at"), _in(lay.push, len(lay.push), rows, "push")
     seed_row = _in(lay.seed_row, len(lay.seed_row), rows, "seed_row")
-    seed_col, column = _in(lay.seed_col, len(lay.seed_row), n, "seed_col"), _in(lay.column, n, n, "column")
+    seed_col, column = _in(lay.seed_col, len(lay.seed_row), columns, "seed_col"), _in(lay.column, n, columns, "column", S.NO_ROW)
 
     least = np.full(m, n, np.int64)
     np.minimum.at(least, comp, np.arange(n))
@@ -437,7 +486,8 @@ def certify(lay: S.Layout, node: np.ndarray, nxt: np.ndarray) -> None:
     need((level_of[:len(loops)] == 0).all() and (np.diff(level_of) >= 0).all(), "rows aren't in level order")
     top = int(level_of[-1]) if rows else -1
     need(np.array_equal(lay.first_row, np.searchsorted(level_of, np.arange(top + 2))), "a level doesn't start where it says")
-    need(np.array_equal(np.sort(column), np.arange(n)), "two nodes share a column")
+    need(np.array_equal(column != S.NO_ROW, have), "a node without a column is wanted, or one with a column isn't")
+    need(np.array_equal(np.sort(column[have]), np.arange(columns)), "two nodes share a column")
     members = np.full(m, S.NO_ROW, np.int64)
     members[loops] = np.arange(len(loops))
 
@@ -449,15 +499,18 @@ def certify(lay: S.Layout, node: np.ndarray, nxt: np.ndarray) -> None:
          np.concatenate([row[down[has[down]]], members[down[loop]]]), np.concatenate([row[up[has[down]]], row[up[loop]]]),
          max(rows, 1), "a finished row doesn't go to its parents' rows, each once")
     of = np.flatnonzero(members[comp] != S.NO_ROW) if m else node[:0]
-    same(seed_col, seed_row, np.concatenate([column[least[down[~loop]]], column[of]]),
-         np.concatenate([row[up[~loop]], members[comp[of]]]), max(rows, 1), "the first bits aren't those of the links")
+    bit_col = np.concatenate([column[least[down[~loop]]], column[of]])
+    bit_row = np.concatenate([row[up[~loop]], members[comp[of]]])
+    bits = bit_col != S.NO_ROW
+    same(seed_col, seed_row, bit_col[bits], bit_row[bits], max(rows, 1), "the first bits aren't those of the links")
     need((np.diff(seed_col) >= 0).all(), "the first bits aren't in the order of their columns")
 
 
 def certify_gather(pick: Any, gather: S.Gather, facts: np.ndarray) -> None:
     """That ``gather`` has just these facts, repeats too, each node's in the order given, and the
-    right row for each node's count. Its layout is ``certify``'s."""
+    right row for each node's count. Its layout is ``certify``'s, and has a column for every node."""
     facts, n, lay = np.asarray(facts), gather.n, gather.layout
+    need(lay.columns == n and len(lay.column) == n and (lay.column != S.NO_ROW).all(), "not a column for each node")
     need(facts.ndim == 2 and facts.dtype.kind in "iu" and lay.n == n, "not the facts of these nodes")
     many = len(facts)
     asker, offered = (_in(facts[:, pick[k] - 1].astype(np.int64) - 1, many, n, "the facts") for k in ("asker", "offered"))

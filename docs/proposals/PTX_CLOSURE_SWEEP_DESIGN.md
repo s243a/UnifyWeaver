@@ -536,8 +536,8 @@ the whole run.
 Reading the file, 9.7 s, is now the largest part of the whole.
 
 **Next to the updates.** [PTX_SWEEP_DIFFS_DESIGN.md](PTX_SWEEP_DIFFS_DESIGN.md) gives `Layout` a column for
-some `wanted` nodes only. That is NumPy's alone: the library has a column for each node, and its calls and
-`certify` refuse any other layout. The updates, and the whole recounts among them, still prepare their graphs
-in NumPy. The run above was before the two were joined.
+some `wanted` nodes only. The library makes those too, and the search that an update goes by; that design's
+section 9 says how. `certify` has to be told which nodes are wanted, and refuses a layout for others. The run
+above was before the two were joined.
 
-**Not in this version:** C++ for the updates, reading the file faster, sorting on several threads, preparing on the card.
+**Not in this version:** reading the file faster, sorting on several threads, preparing on the card.

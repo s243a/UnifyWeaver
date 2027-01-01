@@ -193,7 +193,10 @@ class Work:
     def add(self, much: int) -> None:
         self.done += much
         if self.done > self.most:
-            raise TooWide(f"over {self.most:,.0f} links of work")
+            self.over()
+
+    def over(self) -> None:
+        raise TooWide(f"over {self.most:,.0f} links of work")
 
 
 # --------------------------------------------------------------------------
@@ -411,16 +414,19 @@ class Live:
     """The facts of ``pick['table']``, nodes 1..n in two columns, as they change.
 
     ``share`` is the work that the changed part may take before the whole graph is
-    swept instead, as a part of the work for the whole graph. Updates have numbers, 1, 2 and so on: one
+    swept instead, as a part of the work for the whole graph: a finite number from 0 on. Updates have numbers, 1, 2 and so on: one
     that fails has no number. An engine has the tables of one ``Live`` at a time, the
     last that took it by starting or by ``rebuild``. All that is done with an engine
     goes by its lock, so updates and questions wait for each other, also those of
     two that share it. ``counts``
     are those of these facts, if they are known already; nothing looks whether they are.
+    ``native`` is a ``sweep_layout.Native`` that searches the links and prepares the sweeps in
+    place of NumPy. The work, its limit and the answers are the same.
     """
 
     def __init__(self, pick: Mapping[str, Any], n: int, facts: np.ndarray, engine: Any, *, share: float = 0.5,
-                 slots: int = 8, spare: Optional[int] = None, counts: Optional[np.ndarray] = None) -> None:
+                 slots: int = 8, spare: Optional[int] = None, counts: Optional[np.ndarray] = None,
+                 native: Any = None) -> None:
         sweep = pick["sweep"]
         if sweep["own_loop"] != "excluded" or sweep["table"] != pick["table"]:
             raise ValueError("the sweep isn't one that this pick can read")
@@ -431,10 +437,12 @@ class Live:
         if {pick["asker"], pick["offered"]} != {1, 2}:
             raise ValueError("a pick from one column to the other only")
         self.counted = pick["degree"] - 1 if pick["degree"] else None
+        if not 0 <= share < float("inf"):
+            raise ValueError("share isn't a finite number from 0 on")
         if not 1 <= n <= S.MAX_ITEMS:
             raise ValueError("the graph is too large for 32-bit positions, or empty")
         self.pick, self.n, self.engine, self.share = pick, n, engine, share
-        self.slots, self.spare = slots, spare
+        self.slots, self.spare, self.native = slots, spare, native
         self.number, self.usable = 0, False
         self.journal: Optional[List[Tuple[Any, Any, Any]]] = None      # what undoes a commit that is under way
         facts = self._facts(facts)
@@ -592,10 +600,15 @@ class Live:
         return layout.answers(rows, "excluded")
 
     def _whole(self, node: np.ndarray, nxt: np.ndarray) -> np.ndarray:
-        return self._sweep(S.Layout(self.n, node, nxt))
+        return self._sweep(self._layout(self.n, node, nxt))
+
+    def _layout(self, n: int, node: np.ndarray, nxt: np.ndarray, wanted: Optional[np.ndarray] = None) -> S.Layout:
+        return (self.native.layout if self.native else S.Layout)(n, node, nxt, wanted)
 
     def _reach(self, view: View, start: np.ndarray, work: Work) -> np.ndarray:
         """``start`` and all that its links lead to, in order."""
+        if self.native:
+            return self._native_reach(view, start, work)[0]
         front, found = np.unique(start), []
         try:
             while len(front):
@@ -609,11 +622,25 @@ class Live:
                 self.seen[part] = False
         return np.sort(np.concatenate(found)) if found else front
 
+    def _native_reach(self, view: View, start: np.ndarray, work: Work,
+                      links: bool = False) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The same nodes for the same work, or as wide; and their links, by place among them."""
+        rows = view.rows
+        found = self.native.reach(rows.at, rows.used, rows.to, view.lists, start, work.most - work.done, links)
+        if found is None:
+            work.over()
+        work.add(found[3])
+        return found[:3]
+
     def _side(self, up: View, cols: np.ndarray, work: Work) -> Tuple[np.ndarray, S.Layout]:
         """What is above ``cols``, and the layout of its links with columns for ``cols``."""
-        nodes = self._reach(up, cols, work)
-        to, of = up.spread(nodes)                         # every one of them is in `nodes` too
-        layout = S.Layout(len(nodes), np.searchsorted(nodes, to), of, np.searchsorted(nodes, cols))
+        if self.native:
+            nodes, of, to = self._native_reach(up, cols, work, links=True)
+        else:
+            nodes = self._reach(up, cols, work)
+            to, of = up.spread(nodes)                     # every one of them is in `nodes` too
+            to = np.searchsorted(nodes, to)
+        layout = self._layout(len(nodes), to, of, np.searchsorted(nodes, cols))
         work.add(LAUNCH_AS_LINKS * -(-layout.slices // 64))
         return nodes, layout
 

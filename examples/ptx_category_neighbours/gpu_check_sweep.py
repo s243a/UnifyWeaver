@@ -753,7 +753,7 @@ def unprepared(a: argparse.Namespace, log: List[Dict[str, Any]]) -> List[str]:
     if a.prepare != "native":
         return short + (["there was a library"] if built else [])
     if [e.get("built") for e in built] != [True, False] or identity(built[0]) != identity(built[1]) or not all(
-            identity(built[0]).values()) or built[0]["source_sha256"] != sha256(N.SOURCE):
+            identity(built[0]).values()) or built[0]["source_sha256"] != sha256(N.SOURCE) or built[0]["abi"] != N.ABI:
         short.append("the library isn't one built from this source, and loaded again")
     return short
 

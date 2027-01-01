@@ -1,7 +1,7 @@
 # Keeping the counts and picks right while links change
 
-**Status:** built, and right in its one run on John's card on 1 January 2027: 218 updates of the full graph,
-92 ms for a median move of one category (section 8). dot reviewed the first draft (434836a5) and
+**Status:** built, and right in its two runs on John's card on 1 January 2027, 218 updates of the full graph each:
+92 ms for a median move of one category with NumPy on the host (section 8), 18.5 ms with C++ there (section 9). dot reviewed the first draft (434836a5) and
 cleared the argument and the direction; its conditions are folded in and marked **[dot]**. It builds on [PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md), the sweep and the pick.
 
 The idea is John's (1 January 2027): keep the kernel, and bring the graph up to date with diffs
@@ -18,7 +18,7 @@ section 4. The whole job takes 11.4 s on his card, and 8.3 s of that prepares th
   stands, on a small input.
 - **The parents stay on the card,** in rows with room to spare. An edit writes a few numbers,
   and every category's closest parent is picked again. That took 6 ms with rows without gaps, and 5
-  to 46 ms with them, and why it varies is open (section 8).
+  to 46 ms with them in the first run, 5 to 6 ms in the second. Why it varies is open (section 9).
 - **On a full-size stand-in,** moving one category touches 1 column and 8,500 rows at the
   median, out of 2.6 million columns and 1.26 million rows. NumPy needs 38 ms to work out which.
 
@@ -276,7 +276,100 @@ Where the time goes, medians of the updates that were done in parts, in ms:
 The moves are made up: a random link's child goes under another random link's parent. Real edits may be
 smaller, and these times are from one run on one card.
 
-## 9. Steps
+## 9. The host's part in C++
+
+`Live(..., native=Native())` has the library of [PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md),
+section 9, do what sets the time above: the searches down and up, and the two small layouts. What
+changes, where each thing runs, the writes, the tables and the kernels are as before.
+
+- **The search,** `Native.reach`, goes over the padded rows as they are, with the changed rows' new lists in place of
+  the old ones. It gives the nodes in order and, for a layout, their links renumbered. One bit for each category
+  says whether it was seen, and the number of bits before it is its new number, so nothing is sorted.
+- **The small layouts** are `Layout`'s with `wanted` columns, number for number, and their launches are prepared and
+  checked by the library as for a whole graph. `certify` proves them too: it takes the wanted nodes, and
+  refuses a layout that has columns for others.
+- **The limit is the same.** The work is counted as NumPy counts it, gaps too, and the search stops as soon as it is over.
+  So an update goes the same way, in parts or as a whole recount, with or without the library.
+  The limit is a finite number from 0 on, and `Live` refuses a `share` that isn't one.
+- **What the search goes by.** The rows are those of the last update that took, and nobody may write to them during the call,
+  which lets other threads run. `Live` holds its engine's lock for that. Every place, length and link that is read is
+  held to the arrays, on the second look too, so a damaged row can't lead outside them. But a damaged row that the search doesn't
+  come to goes unseen, and the search doesn't look whether rows overlap: `Rows.check` does that for every
+  edit. New lists have no gaps, and one that has is refused **[dot]**.
+- **What fails, fails before anything is written,** damage and lack of memory alike, and the update can be given again. That is
+  never taken for too much work, which leads to a whole recount.
+- **The run that is known.** On a card, `gpu_check_diffs.py` holds every update to the log of section 8's run: its way,
+  columns, rows, work, number of changed counts, and at the end the same counts, picks and facts. So a
+  limit that shifted would show even if the answers were right **[dot]**. `--like` does the same for two rehearsals.
+- **NumPy stays the definition,** and what `Live` does unless it is given a library. `gpu_check_diffs.py` takes the library by default
+  and NumPy with `--prepare numpy`, and its receipt says which. The recount at its end stays NumPy's, so
+  that it shares nothing with the updates.
+
+**Checks, no GPU.** For 600 random graphs with columns for some nodes, the layout and its launches are NumPy's, and the proof holds for
+both. Searches over 400 random tables with gaps and moved rows, as they are and with new lists, give NumPy's nodes, links
+and work, with the limit at the work that it takes, just over that and just under it. 480
+updates were done twice, with and without the library: each says the same of itself, and the counts, picks and
+facts are the same, and right. Damaged rows and lists are refused. 16 faults put into the C++ by hand are all found.
+The sanitizers run the new calls on 3,000 small tables, on damaged ones, and on one with every allocation failing in turn.
+
+**At full size, no GPU.** The run of section 8 was rehearsed twice at d8cb5d3be on the stand-in, with the library and with NumPy,
+the simulator in the card's place: 47 updates with 290 moves. Both say `complete`, and agree in every update's
+way, rows, work and number of changed counts, and in the hashes of all answers. 45,262 counts differ from those at the start, and all
+counts and picks at the end are those of #4734's C++ program on the changed graph. After the review the library's
+run was repeated at ace1f21f9, held to NumPy's log with `--like`, and is `complete`.
+
+The searches and small layouts alone, on one machine with 4 cores in the cloud, NumPy and the library in turn on the same moves:
+
+| moved at once | updates in parts | NumPy, median ms | C++, median ms | C++, slowest |
+|---|---|---|---|---|
+| 1 | 119 | 32 | 8 | 157 |
+| 10, with at most 512 below each | 8 | 159 | 46 | 83 |
+| 100, likewise | 3 | 622 | 159 | 178 |
+| 1,000, likewise | 1 | 2,127 | 494 | |
+
+So about a quarter of the time. For one move that leaves about 3 ms of other work on the host before the writes, and 270 ms
+for 1,000 moves, nearly all of it Python and NumPy over the changed rows.
+
+**On the card.** One run at cb2090df on the card of section 8, with the same graph, moves and limits. The receipt says `complete`. It
+and the log are in [`results/gpu_sweep_diffs_native.jsonl`](../../examples/ptx_category_neighbours/results/gpu_sweep_diffs_native.jsonl).
+69 s in all, and 2.8 GB of the host's memory at most. All 218 updates say what section 8's log says of
+them, apart from the times: way, columns, rows, work and number of changed counts. So do the hashes of the
+counts, picks and facts at the end, and NumPy's recount gives those counts too. The 300 updates of small graphs are right.
+
+| moved at once | updates | median, ms | section 8's | slowest, ms | section 8's |
+|---|---|---|---|---|---|
+| 1, of any size | 200 | 18.5 | 92 | 982 | 3,479 |
+| 10, likewise | 10 | 40 | 185 | 154 | 793 |
+| 100, likewise | 5 | 360 | 1,571 | 4,184 | 10,883 |
+| 1,000, each with at most 512 below it at the start | 3 | 395 | 1,285 | 441 | 1,424 |
+
+Medians of the updates that were done in parts, in ms, this run and then section 8's:
+
+| moved at once | host | sweeps | pick | all |
+|---|---|---|---|---|
+| 1 | 5.1, 57 | 5.6, 13 | 5.6, 22 | 18.5, 92 |
+| 10 | 15, 127 | 8, 25 | 5.6, 22 | 40, 185 |
+| 100 | 75, 530 | 18, 83 | 5.6, 46 | 130, 693 |
+| 1,000 | 194, 1,049 | 76, 153 | 5.2, 5 | 395, 1,285 |
+
+- **From 92 to 18.5 ms is what was observed,** over all 200 single moves. What the C++ replaces was timed by itself: the host's
+  part, from 57 to 5.1 ms.
+- **The card's own steps were quicker too,** with the same kernels and launches, and why isn't known. Every pick's launch took 4 to 5 ms this
+  time. In section 8's run 84 of 213 took under 8 ms and the others about 20 or 43. Nothing else about the
+  card was measured, so how much of the whole difference is the C++'s can't be said.
+- **A look back at a part of the moves,** chosen after the runs: of the single moves done in parts, 80 had a pick launch under 8 ms in
+  both runs. Their median went from 77 to 19 ms, and the host's part from 59 to 5.5. Choosing by a time that was measured
+  can change which moves are looked at, so this shows how the result holds up, and is no measure of the gain **[dot]**.
+- **No single part sets the time of one move now.** The host, the sweeps and the pick take 5 to 6 ms each.
+  From 10 moves on the host is still the largest, and 10 to 115 ms of other work before the writes, most of it in
+  Python and NumPy, come on top.
+- **The whole recounts** took 4.2 s, not 10.8, with #4755's preparation. The slowest move, with 86% of the work that leads to
+  one, took 1.0 s. Those are still different updates, so the limit of half stays until one is timed both ways.
+- **All but 3 of 200 single moves** took under 50 ms. The other three took 80, 282 and 982 ms, and the last changed what is above 244,113 columns.
+
+It is one run on one card, with made-up moves.
+
+## 10. Steps
 
 Each needs John's word before it starts.
 
@@ -287,4 +380,5 @@ Each needs John's word before it starts.
    from the file, and holds every line of the log and every file against them, byte for byte. A rehearsal
    that is given the counts at the start doesn't count again at the end. Its receipt says so, and the C++
    program has to do it.
-3. Compiled searches and small layouts, since they set the time. New and deleted categories.
+3. *Done:* compiled searches and small layouts, section 9, and one run on the card with them.
+4. The same moves on the processor alone, to see what the card adds (#4768). New and deleted categories.
