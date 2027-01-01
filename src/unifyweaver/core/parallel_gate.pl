@@ -241,6 +241,7 @@ agg_value_type(aggregate_all(bag(V), _, _),   collect, V) :- !.
 agg_value_type(aggregate_all(set(V), _, _),   set, V) :- !.
 
 evaluated_value(V, _) :- compound(V), !.
+evaluated_value(_, G) :- var(G), !.        % unknown goal: do not split
 evaluated_value(V, (_, G)) :- !, evaluated_value(V, G).
 evaluated_value(V, W is _) :- V == W.
 
