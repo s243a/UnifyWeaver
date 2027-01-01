@@ -1,0 +1,27 @@
+{
+  "answers": "23f8ed813f09b99daad2ade1f16a276db414d5405396e02dc2a8e6c5c1eaa95e",
+  "code": {
+    "expected_structure.json": "2d081c5e692e362642b396b4951183c75cb1bb27f95b1378eb73d0933c685b78",
+    "filing_pool.py": "19c09cb2a7630f04fdbd5fa7ba74c21bfd06f80224b0e75d41cbb7a2b53d602b",
+    "grading.py": "1c5698da7ef563b5d46cdd93b6fa90a1acd06b6a7624df3ced08f7f870418529",
+    "parent_rules.py": "2663fe2d19c0f1392b8949f9140d8248d11057eba50aa62b002427785f027fbf",
+    "run.py": "a21c4119f040cef049ae26a1020e3d57e9e34893d9ac8dc5ed7a7e8ac9986214"
+  },
+  "encoder": "fake",
+  "encoder files": {
+    "fake": "no weights"
+  },
+  "export": "1faa5fc8ff141b93fd8621ab4821291e1b69d9616bc18ce6a1cb08d0e0a86866",
+  "folders": 197,
+  "model": "intfloat/e5-small-v2",
+  "packages": {
+    "numpy": "2.5.3",
+    "python": "3.13.18",
+    "sentence-transformers": null,
+    "tokenizers": "0.23.3",
+    "torch": null,
+    "transformers": null
+  },
+  "revision": "ffb93f3bd4047442299a41ebb6fa998a38507c52",
+  "roster": "60bb7c969331bf5e6f2ff3c1d6b8ba5bd6735f6e9f9505a1b68d50963057e143"
+}

@@ -1,7 +1,7 @@
 # Comparing parent rules with John's own Pearltrees filing
 
-Status: plan only. No code is in the repository, no rule has been scored, and no model has read a folder
-title. Writing the code and running the comparison each wait for John's yes.
+Status: the code is in `prototypes/pearltrees_parent_rules/` and has run on made-up exports only. No rule has been
+scored on John's folders, and no model has read a folder title. That run waits for John's yes.
 
 ## The question
 
@@ -41,7 +41,9 @@ folder inside the tested one, which could never be its parent.
 
 **The drop zone doesn't count either.** Pearltrees gives the account an inbox where new things land, and 90 of
 these links come from it. It holds shortcuts to folders, but it isn't a home John chose for them. Counted as a
-parent, it would have been a candidate in 66 of 158 folders and decided much of the result by itself.
+parent, it would have been a candidate in 66 of 158 folders and decided much of the result by itself. The code finds it by the one
+thing that sets it apart in the export, a folder besides the top one with no main parent, and never by its title.
+A second such folder stops the run. A folder filed in the inbox is left out.
 
 194 folders have a link that counts. A folder is then dropped **whole** for any of these reasons, each judged on the
 set of candidates and never on which one is the main parent:
@@ -89,7 +91,7 @@ scored once.
 
 | Grouping | Groups | Largest | Effective number |
 |---|---|---|---|
-| Branch, two levels down | 28 | 17 | 11.6 |
+| Branch, the third level of folders below the top | 28 | 17 | 11.6 |
 | Folders that share a candidate parent | 63 | 13 | 27.5 |
 | Branches joined by any candidate | 6 | 95 | 1.1 |
 | Folders whose candidates overlap or contain each other | 4 | 96 | 1.1 |
@@ -103,11 +105,13 @@ groupings nearly all of them belong together, so this set doesn't support a sign
    compared with its own blind-pick rate.
 2. Meaning against size on the same folders: both right, only meaning, only size, neither. Folders where either
    rule ties get a row of their own, so no shared credit enters this table.
-3. The combined rule: right, wrong and no answer out of all 100. Then its accuracy on the folders it answers,
-   beside each single rule on exactly those folders.
+3. The combined rule: right, wrong and no answer out of all 100. Both single
+   rules make the same pick wherever it answers, so the useful comparison is with the folders where the two rules
+   differ: how often each is right there.
 4. Each of these again with each of the three largest branches left out in turn, and per branch.
 5. Side by side for reference: size with shortcuts counted, fewest children, fewest folders, the biggest
-   candidate, the deepest candidate and the one linked first. Also the scores by kind of link and by year.
+   candidate, the deepest candidate and the one linked first. Also the scores by kind of link, by year,
+   and for the folders where a candidate is empty but for shortcuts beside the rest.
 6. One made-up baseline: the spread of scores if the main parent were drawn evenly and independently from each
    folder's candidates. It is labelled as hypothetical, since John's choices aren't independent.
 
@@ -157,12 +161,13 @@ encoder and its tokenizer files, the tie rule and the code.
 Folder names, numbers and links stay out of the repository, pull requests, Slack and Notion, public folders
 included. The export and the per-folder results stay in private storage. The repository gets the code, the
 made-up export and totals. In every breakdown, by branch, year or kind of link, a group or cell of fewer than five
-folders is merged into "all others", and the rest is laid out so that it can't be worked out by subtraction.
+folders is merged into "all others", and the rest is laid out so that it can't be
+worked out by subtraction. Totals for the whole set are given in full, small ones included.
 Examples come from the made-up export.
 
 ## Steps
 
-1. Write the code and its tests on a made-up export. Needs John's go.
+1. Write the code and its tests on a made-up export. Done on John's go, January 1.
 2. dot checks the code, then the structure check and the freeze, with the hashes pushed.
 3. Score all 100 folders once, on a processor, after John's yes to that run. It needs no graphics card, but it
    does need the encoder, which is on his PC.
