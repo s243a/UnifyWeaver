@@ -290,8 +290,17 @@ changes, where each thing runs, the writes, the tables and the kernels are as be
   refuses a layout that has columns for others.
 - **The limit is the same.** The work is counted as NumPy counts it, gaps too, and the search stops as soon as it is over.
   So an update goes the same way, in parts or as a whole recount, with or without the library.
-- **Nothing in a row is trusted.** Its place, its length and each link are looked at in the call that reads them. What can't be
-  right raises before anything is written, and the update can be given again. So does a lack of memory.
+  The limit is a finite number from 0 on, and `Live` refuses a `share` that isn't one.
+- **What the search goes by.** The rows are those of the last update that took, and nobody may write to them during the call,
+  which lets other threads run. `Live` holds its engine's lock for that. Every place, length and link that is read is
+  held to the arrays, on the second look too, so a damaged row can't lead outside them. But a damaged row that the search doesn't
+  come to goes unseen, and the search doesn't look whether rows overlap: `Rows.check` does that for every
+  edit. New lists have no gaps, and one that has is refused **[dot]**.
+- **What fails, fails before anything is written,** damage and lack of memory alike, and the update can be given again. That is
+  never taken for too much work, which leads to a whole recount.
+- **The run that is known.** On a card, `gpu_check_diffs.py` holds every update to the log of section 8's run: its way,
+  columns, rows, work, number of changed counts, and at the end the same counts, picks and facts. So a
+  limit that shifted would show even if the answers were right **[dot]**. `--like` does the same for two rehearsals.
 - **NumPy stays the definition,** and what `Live` does unless it is given a library. `gpu_check_diffs.py` takes the library by default
   and NumPy with `--prepare numpy`, and its receipt says which. The recount at its end stays NumPy's, so
   that it shares nothing with the updates.
@@ -300,13 +309,14 @@ changes, where each thing runs, the writes, the tables and the kernels are as be
 both. Searches over 400 random tables with gaps and moved rows, as they are and with new lists, give NumPy's nodes, links
 and work, with the limit at the work that it takes, just over that and just under it. 480
 updates were done twice, with and without the library: each says the same of itself, and the counts, picks and
-facts are the same, and right. Damaged rows and lists are refused. 15 faults put into the C++ by hand are all found.
-The sanitizers run the new calls on 3,000 small tables, with damage and with every allocation failing in turn.
+facts are the same, and right. Damaged rows and lists are refused. 16 faults put into the C++ by hand are all found.
+The sanitizers run the new calls on 3,000 small tables, on damaged ones, and on one with every allocation failing in turn.
 
 **At full size, no GPU.** The run of section 8 was rehearsed twice at d8cb5d3be on the stand-in, with the library and with NumPy,
 the simulator in the card's place: 47 updates with 290 moves. Both say `complete`, and agree in every update's
 way, rows, work and number of changed counts, and in the hashes of all answers. 45,262 counts differ from those at the start, and all
-counts and picks at the end are those of #4734's C++ program on the changed graph.
+counts and picks at the end are those of #4734's C++ program on the changed graph. After the review the library's
+run was repeated at ace1f21f9, held to NumPy's log with `--like`, and is `complete`.
 
 The searches and small layouts alone, on one machine with 4 cores in the cloud, NumPy and the library in turn on the same moves:
 
