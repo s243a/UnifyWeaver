@@ -207,6 +207,19 @@ extra proofs of prefix safety and the forward fold result. Only a separate
 total copy checked termination. The archive includes seven rejected
 controls and lightweight integrity and bounded replay commands.
 
+The [sum-of-squares research archive](../tests/fixtures/rattle/sum_squares_candidate/README.md)
+records the original failed contract elaboration and corrected partial
+library check for `sum_squares/3` at private revision `d2a844a9`.
+The historical proof sidecars establish separate square and addition
+bounds and the forward fold result on return under the original
+contract. The archive includes focused negative controls and lightweight
+integrity and bounded replay commands. The research result uses an
+unofficial community toolchain with cached core and visible
+`--untracked`; it grants no trusted admission or termination guarantee.
+At the archival revision the sidecar emitter still refused this composite
+step. The current opt-in path below emits only the exact canonical
+partial package from that archive; ordinary generation is unchanged.
+
 The pinned guide (`rattle/docs/GUIDE.md`, lines 95 to 97) says a plain-Rattle
 `main` that uses `println!` must be `#[unconfined]`, so it can't be total or have an
 `ensures`. The lint's direct-print check enforces this.
@@ -226,12 +239,23 @@ Only the two-clause forward fold over `&[i64]` is admitted, with the base
 The check uses the stored clauses in `user`. The initializer must be the
 seed. The only admitted steps and corresponding definitions are
 `A + H` with `PrefixSumsFit`, `A - H` with `PrefixDifferencesFit` and
-`A * H` with `PrefixProductsFit`. Reversed operands are refused even for
-commutative operations. Every running product must fit, including the seed.
-With seed `i64::MAX`, [0, 2] is safe while [2, 0] overflows on the first step.
+`A * H` with `PrefixProductsFit`, and the composite `A + H * H` with
+`PrefixFitsAddAccMulItemItem` **only** for the canonical name
+`sum_squares/3`. The composite's two distinct obligations require both
+the square and the next accumulator to fit; the exact original contract
+and proof bytes are pinned, not a generic arithmetic-tree rule.
+Reversed operands are refused even for commutative operations. Every
+running product must fit, including the seed. With seed `i64::MAX`,
+[0, 2] is safe while [2, 0] overflows on the first step. For the square
+case, `i64::MIN + 3037000500²` fits but the intermediate square does not.
 
 The supplied source and spec must match fresh generation and the reviewed SHA-256 digests
-after substituting the reference predicate name. Use the same valid
+after substituting the reference predicate name for the single-operation
+forms. The composite square case requires the exact `sum_squares` crate
+and function name, and verifies SHA-256 of all six final package files
+against the archived `sq_fixed` package. Renamed square predicates, other
+arithmetic trees and aliased clause variables are refused. Historical
+comments in the exact proof files are preserved. Use the same valid
 identifier for the crate and function. Names needing sanitization and
 `core`, `op` and `length` are excluded to avoid dependency and import
 collisions. There is no option to supply a different law, template or
@@ -239,8 +263,9 @@ totality attribute. An unsupported package fails, and existing compiler
 and file errors propagate.
 
 From the repository root with SWI-Prolog, this writes a new package
-under a fresh directory. Substitute `sub_fold/3` or `mul_fold/3` for
-`test_sum/3` to emit subtraction or multiplication respectively.
+under a fresh directory. Substitute `sub_fold/3`, `mul_fold/3` or
+`sum_squares/3` for `test_sum/3` to emit subtraction, multiplication
+or the exact reviewed square-add package respectively.
 
 ```bash
 export FOLD_DIR="$(mktemp -d)"
@@ -264,7 +289,8 @@ spec text with a module declaration and checked adapter in `specs/Lib.antt`,
 the shared `specs/Fold.antt`, and `proofs/{Invariants,Lib}.antt`.
 The invariant tracks the processed prefix and the residual safety condition
 on the remaining suffix. The law must prove both that the **next** result
-fits and that the residual condition still holds. See the
+fits and that the residual condition still holds; the square law also
+supplies the intermediate square bound independently. See the
 [shared proof](../src/unifyweaver/targets/rattle_fold/Fold.antt).
 It requires no numeric length cap.
 
@@ -986,7 +1012,10 @@ Claims, kept apart as elsewhere:
   expression, since another grouping can give the same value and overflow elsewhere.
 - **Built and run:** the drivers match SWI and refuse the edge inputs, with
   `-C overflow-checks=on` and with `-O -C overflow-checks=off`.
-- **Not checked:** a Rattle build. **Experimental**, as for `test_sum/3`.
+- **Not checked in the original G1 experiment:** a Rattle build. **Experimental**.
+  The separate [sum-of-squares research archive](../tests/fixtures/rattle/sum_squares_candidate/README.md)
+  later records the exact partial library check with added sidecars, not
+  verification of the other generated step trees or generic proof emission.
 
 ## Stage 5, G2: two calls combined by one operation
 

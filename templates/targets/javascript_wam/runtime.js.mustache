@@ -237,7 +237,8 @@ Runtime.new_state = function () {
     read_args: [],
     read_cursor: 0,
     read_stack: [],
-    y_save: []
+    y_save: [],
+    ball: null
   };
 };
 
@@ -857,7 +858,8 @@ function snapshot_machine(state) {
     y_save: (state.y_save || []).slice(),
     cut_barrier: state.cut_barrier,
     cut_stack: (state.cut_stack || []).slice(),
-    meta: clone_meta(state.meta)
+    meta: clone_meta(state.meta),
+    ball: state.ball || null
   };
 }
 
@@ -879,6 +881,7 @@ function restore_machine(state, snap) {
   state.cut_stack = (snap.cut_stack || []).slice();
   if (snap.meta === undefined) delete state.meta;
   else state.meta = clone_meta(snap.meta);
+  state.ball = snap.ball || null;
 }
 
 function restore_cp_frame(state, cp) {
@@ -888,6 +891,9 @@ function restore_cp_frame(state, cp) {
 let aggregate_result;
 
 Runtime.backtrack = function (state) {
+  // A thrown ball is not a failure. Backtracking would undo the copy
+  // throw/1 made and resume a choice point the exception already left.
+  if (state.ball) return false;
   // Nested Runtime.run from a lowered Call must not consume the caller's
   // choice points (GP-PERF mixed mode). cp_barrier is the cps.length at
   // the isolated call; refuse to pop at or below it.
@@ -1160,6 +1166,20 @@ function new_answer_var() {
   return v;
 }
 
+// throw/1 copies the ball before the catcher unwinds. The copy must not
+// reuse a name that rollback later hands out again: ==/2 compares unbound
+// variables by name.
+Runtime._ball_var_seq = 0;
+function new_ball_var() {
+  const v = V.Unbound("EB" + String(Runtime._ball_var_seq));
+  Runtime._ball_var_seq += 1;
+  return v;
+}
+
+function ball_in_flight(state) {
+  return !!(state && state.ball);
+}
+
 function copy_term_fresh(state, term, varMap, seen, mkVar) {
   term = Runtime.deref(state, term);
   if (typeof term !== "object" || term === null) return term;
@@ -1346,10 +1366,13 @@ let invoke_goal;
 let collect_goal_solutions;
 let collect_goal_rows;
 let goal_succeeds;
+let goal_commits;
 
 function builtin_naf(program, state) {
   const goal = Runtime.deref(state, Runtime.get_reg(state, 1));
   if (goal_succeeds(program, state, goal) === true) return false;
+  // ISO: a throw inside \+ /1 is not failure, so negation does not succeed.
+  if (ball_in_flight(state)) return false;
   return true;
 }
 
@@ -2417,20 +2440,28 @@ function builtin_predsort(program, state) {
     ? strip_trailing_arity(Runtime.string_of(program.intern_table, pred.id))
     : null;
   const copy = items.slice();
-  copy.sort(function (x, y) {
-    if (predName === "compare") {
-      return compare_terms(program.intern_table, state, x, y);
-    }
-    const fid = pred.tag === "atom" ? pred.id : (pred.tag === "struct" ? pred.fid : null);
-    if (fid === null) return 0;
-    const order = Runtime.new_var(state);
-    const goal = V.Struct(fid, [order, x, y]);
-    if (invoke_goal(program, state, goal, true) !== true) return 0;
-    const o = atomic_text(program, state, order);
-    if (o === "<") return -1;
-    if (o === ">") return 1;
-    return 0;
-  });
+  try {
+    copy.sort(function (x, y) {
+      if (predName === "compare") {
+        return compare_terms(program.intern_table, state, x, y);
+      }
+      const fid = pred.tag === "atom" ? pred.id : (pred.tag === "struct" ? pred.fid : null);
+      if (fid === null) return 0;
+      const order = Runtime.new_var(state);
+      const goal = V.Struct(fid, [order, x, y]);
+      if (invoke_goal(program, state, goal, true) !== true) {
+        if (ball_in_flight(state)) throw state.ball;
+        return 0;
+      }
+      const o = atomic_text(program, state, order);
+      if (o === "<") return -1;
+      if (o === ">") return 1;
+      return 0;
+    });
+  } catch (thrown) {
+    if (ball_in_flight(state) && thrown === state.ball) return false;
+    throw thrown;
+  }
   return bind_list(program, state, 3, copy);
 }
 
@@ -2598,7 +2629,11 @@ function builtin_include_exclude(program, state, keep) {
   for (let i = 0; i < items.length; i++) {
     const goal = pred1_goal(program, pred, items[i]);
     if (!goal) return false;
-    const ok = goal_succeeds(program, state, goal) === true;
+    // A successful callback keeps its bindings. Those bindings are
+    // trailed so catch/3 and ordinary backtracking can undo them.
+    // \+ /1 still uses goal_succeeds, which discards bindings.
+    const ok = goal_commits(program, state, goal) === true;
+    if (ball_in_flight(state)) return false;
     if (ok === keep) out.push(items[i]);
   }
   return bind_list(program, state, 3, out);
@@ -2643,6 +2678,7 @@ function builtin_maplist(program, state, nLists) {
       const goal = pred_extra_goal(program, pred, extra);
       if (!goal) return false;
       if (invoke_goal(program, state, goal, true) !== true) return false;
+      if (ball_in_flight(state)) return false;
     }
     return true;
   }
@@ -2656,6 +2692,7 @@ function builtin_maplist(program, state, nLists) {
     const goal = pred_extra_goal(program, pred, extra);
     if (!goal) return false;
     if (invoke_goal(program, state, goal, true) !== true) return false;
+    if (ball_in_flight(state)) return false;
     out.push(y);
   }
   return bind_list(program, state, 2 + unboundAt, out);
@@ -3282,6 +3319,7 @@ function builtin_findall_family(program, state, pred) {
       program, state, goal, collectTemplate, stripped.excluded);
   }
   const rows = collect_goal_rows(program, state, goal, collectTemplate, witnessCells);
+  if (ball_in_flight(state)) return false;
   if ((name === "bagof" || name === "setof") && rows.length === 0) return false;
   if ((name === "bagof" || name === "setof") && witnessCells.length > 0) {
     const groups = group_by_witness(
@@ -3426,6 +3464,8 @@ Runtime.builtin_call = function (program, state, inst) {
   if (name === "!") return neck_cut(state);
   if (name === "\\+" || name === "not") return builtin_naf(program, state);
   if (name === "call") return builtin_call1(program, state);
+  if (name === "throw" && pred_arity(inst) === 1) return builtin_throw(program, state);
+  if (name === "catch" && pred_arity(inst) === 3) return builtin_catch(program, state);
   if (name === "^") {
     return invoke_goal(program, state, Runtime.get_reg(state, 2), true) === true;
   }
@@ -3650,6 +3690,7 @@ function continue_metacall(program, state) {
     return true;
   }
   while (state.meta.cont.length > 0) {
+    if (ball_in_flight(state)) return false;
     const next = state.meta.cont.pop();
     if (next && next.meta_commit) {
       commit_meta_ite(state, next);
@@ -3691,6 +3732,7 @@ function meta_cp_present(state, cp) {
 }
 
 function retry_meta_alternative(program, state, cp) {
+  if (ball_in_flight(state)) return false;
   if (!meta_cp_present(state, cp)) return false;
   restore_cp_frame(state, cp);
   const idx = state.cps.lastIndexOf(cp);
@@ -3767,6 +3809,7 @@ function launch_meta_ite(program, state, cond, thenGoal, elseGoal, soft) {
     const markerIdx = state.meta.cont.lastIndexOf(marker);
     if (markerIdx >= 0) state.meta.cont.splice(markerIdx, 1);
     pop_condition_scope(state, marker);
+    if (ball_in_flight(state)) return false;
     if (elseCp && meta_cp_present(state, elseCp)) {
       return retry_meta_alternative(program, state, elseCp);
     }
@@ -3823,6 +3866,8 @@ function launch_meta_goal(program, state, goal) {
     const leftOk = launch_meta_goal(program, state, args[0]);
     if (leftOk === "run") return "run";
     if (leftOk === true) return true;
+    // A throw is not failure of the left arm. The right arm must not run.
+    if (ball_in_flight(state)) return false;
     // Immediate failure must restore the snapshot. Popping the choice
     // point and running the right arm left the failed arm's bindings
     // and continuation live. A cut that discarded this alternative
@@ -3841,6 +3886,8 @@ function launch_meta_goal(program, state, goal) {
     const ok = launch_meta_first(program, state, args[0]);
     while (state.cps.length > floor) state.cps.pop();
     undo_trail(state, trail0);
+    // Negation succeeds only on failure. A throw stays in flight.
+    if (ball_in_flight(state)) return false;
     return ok !== true;
   }
   if (fname === "!" && arity === 0) return neck_cut(state);
@@ -3849,6 +3896,7 @@ function launch_meta_goal(program, state, goal) {
   }
   if (fname === "ignore" && arity === 1) {
     launch_meta_first(program, state, args[0]);
+    if (ball_in_flight(state)) return false;
     return true;
   }
   if (fname === "^" && arity >= 2) {
@@ -3933,7 +3981,7 @@ function recover_metacall(program, state, meta) {
   const prev_barrier = state.cp_barrier;
   if (typeof prev_barrier !== "number" || meta.floor > prev_barrier) state.cp_barrier = meta.floor;
   let ok = false;
-  while (Runtime.backtrack(state) === true) {
+  while (!ball_in_flight(state) && Runtime.backtrack(state) === true) {
     if (!metacall_active(state, meta)) {
       ok = true;
       break;
@@ -3991,6 +4039,69 @@ function start_metacall(program, state, tail) {
     abort_metacall(state);
     return false;
   }
+  return true;
+}
+
+// ISO throw/1: copy the ball, including bindings made before the throw,
+// then leave it in flight. The nearest catch/3 restores the machine to
+// the state saved before its goal and unifies the catcher with this copy.
+function builtin_throw(program, state) {
+  const raw = Runtime.deref(state, Runtime.get_reg(state, 1));
+  // ISO: throw/1 of a wholly unbound ball raises instantiation_error.
+  // A term that merely contains unbound variables is still copied.
+  if (typeof raw === "object" && raw !== null && raw.tag === "unbound") {
+    // Catch restores var_counter, so a later Runtime.new_var can reuse
+    // that name. EB names are not rolled back.
+    const ctx = new_ball_var();
+    state.ball = V.Struct(Runtime.intern(program.intern_table, "error"), [
+      intern_atom(program, "instantiation_error"),
+      ctx
+    ]);
+    return false;
+  }
+  state.ball = copy_term_fresh(state, raw, Object.create(null), new Map(), new_ball_var);
+  return false;
+}
+
+function builtin_catch(program, state) {
+  // An earlier throw that was not handled must not be erased by a later
+  // catch/3. The ball stays in flight for the handler that should see it.
+  if (ball_in_flight(state)) return false;
+  const goal = Runtime.deref(state, Runtime.get_reg(state, 1));
+  const recovery = Runtime.deref(state, Runtime.get_reg(state, 3));
+  const snap = snapshot_machine(state);
+  const floor = state.cps.length;
+  state.ball = null;
+  const goalOk = invoke_goal(program, state, goal, true) === true;
+  if (ball_in_flight(state)) {
+    const ball = state.ball;
+    restore_machine(state, snap);
+    while (state.cps.length > floor) state.cps.pop();
+    state.ball = null;
+    const catcher = Runtime.get_reg(state, 2);
+    if (Runtime.unify(state, catcher, ball, program) !== true) {
+      state.ball = ball;
+      return false;
+    }
+    const recOk = invoke_goal(program, state, recovery, true) === true;
+    if (ball_in_flight(state) || recOk !== true) {
+      const thrown = state.ball || null;
+      restore_machine(state, snap);
+      while (state.cps.length > floor) state.cps.pop();
+      state.ball = thrown;
+      return false;
+    }
+    while (state.cps.length > floor) state.cps.pop();
+    return true;
+  }
+  if (goalOk !== true) {
+    restore_machine(state, snap);
+    while (state.cps.length > floor) state.cps.pop();
+    return false;
+  }
+  // First solution only. Later answers of the goal or the recovery stay
+  // a separate follow-up.
+  while (state.cps.length > floor) state.cps.pop();
   return true;
 }
 
@@ -4111,6 +4222,15 @@ function run_builtin_or_label(program, parent, goal, shareBindings) {
     }
     return true;
   }
+  if (ball_in_flight(sub)) {
+    if (shareBindings) parent.var_counter = sub.var_counter;
+    else {
+      parent.bindings = sub.bindings;
+      parent.var_counter = sub.var_counter;
+    }
+    parent.ball = sub.ball;
+    return false;
+  }
   const target = label_for_pred(program, pred, arity);
   if (target === null) return false;
   sub = fresh_sub();
@@ -4122,11 +4242,34 @@ function run_builtin_or_label(program, parent, goal, shareBindings) {
       parent.bindings = sub.bindings;
       parent.var_counter = sub.var_counter;
     }
+  } else if (ball_in_flight(sub)) {
+    if (shareBindings) parent.var_counter = sub.var_counter;
+    else {
+      parent.bindings = sub.bindings;
+      parent.var_counter = sub.var_counter;
+    }
+    parent.ball = sub.ball;
   }
   return ok;
 }
 
-function run_goal_first_solution(program, parent, goal, shareBindings) {
+// Copy bindings the isolated goal added, and trail each new name on the
+// parent. Replacing the parent table without trailing left those names
+// invisible to undo_trail, so catch/3 and backtracking could not undo them.
+function commit_new_bindings(parent, sub) {
+  const names = Object.keys(sub.bindings || {});
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    if (!Object.prototype.hasOwnProperty.call(parent.bindings, name)) {
+      if (Runtime._prof) Runtime._prof.trailPushes += 1;
+      parent.trail.push(name);
+      parent.bindings[name] = sub.bindings[name];
+    }
+  }
+  parent.var_counter = sub.var_counter;
+}
+
+function run_goal_first_solution(program, parent, goal, shareBindings, commitBindings) {
   goal = unwrap_meta_goal(program, parent, goal);
   const sub = shareBindings ? parent : Runtime.new_state();
   if (!shareBindings) {
@@ -4150,16 +4293,20 @@ function run_goal_first_solution(program, parent, goal, shareBindings) {
   sub.cp = saved_cp;
   sub.meta = saved_meta;
   sub.halt = saved_halt;
-  if (ok) parent.var_counter = sub.var_counter;
-  if (ok && !shareBindings) {
-    parent.bindings = sub.bindings;
-  }
+  if (ok && shareBindings) parent.var_counter = sub.var_counter;
+  if (ok && !shareBindings && commitBindings) commit_new_bindings(parent, sub);
+  if (!ok && ball_in_flight(sub)) parent.ball = sub.ball;
   return ok;
 }
 
 goal_succeeds = function (program, parent, goal) {
   goal = Runtime.deref(parent, goal);
-  return run_goal_first_solution(program, parent, goal, false);
+  return run_goal_first_solution(program, parent, goal, false, false);
+};
+
+goal_commits = function (program, parent, goal) {
+  goal = Runtime.deref(parent, goal);
+  return run_goal_first_solution(program, parent, goal, false, true);
 };
 
 invoke_goal = function (program, parent, goal, share) {
@@ -4237,6 +4384,7 @@ collect_goal_rows = function (program, parent, goal, template, witnessCells) {
     const userCtx = make_sub(program.instructions, target);
     userCtx.program = program;
     harvest(userCtx);
+    if (ball_in_flight(userCtx.state)) parent.ball = userCtx.state.ball;
     return collected;
   }
   if (meta_collect_goal(pred, arity)) {
@@ -4245,6 +4393,7 @@ collect_goal_rows = function (program, parent, goal, template, witnessCells) {
   const builtinProg = [null, I.BuiltinCall(pred, arity), I.Proceed()];
   const builtinCtx = make_sub(builtinProg, 1);
   harvest(builtinCtx);
+  if (ball_in_flight(builtinCtx.state)) parent.ball = builtinCtx.state.ball;
   return collected;
 };
 
@@ -4284,6 +4433,7 @@ function collect_meta_goal_rows(program, parent, goal, template, witnessCells) {
     collected.push(snapshot_row(s, template, witnessCells));
   });
   parent.var_counter = sub.var_counter;
+  if (ball_in_flight(sub)) parent.ball = sub.ball;
   return collected;
 }
 
@@ -5155,6 +5305,7 @@ function run_one_instruction(program, state) {
     }
   }
   if (ok !== true) {
+    if (ball_in_flight(state)) return "fail";
     if (prof) prof.backtracks += 1;
     if (Runtime.backtrack(state) !== true) return "fail";
     return "backtracked";
@@ -5511,6 +5662,7 @@ Runtime.run = function (program, state) {
       if (inst === undefined || inst === null) return false;
       const pcBefore = state.pc;
       if (Runtime.step(program, state, inst) !== true) {
+        if (ball_in_flight(state)) return false;
         if (Runtime.backtrack(state) !== true) return false;
       } else if (state.pc === pcBefore && !state.halt) {
         state.pc += 1;
@@ -5523,6 +5675,7 @@ Runtime.run = function (program, state) {
     const r = run_one_instruction(program, state);
     if (r === "missing") return false;
     if (r === "fail") return false;
+    if (ball_in_flight(state)) return false;
   }
   return true;
 };
@@ -5654,6 +5807,7 @@ Runtime.collect_run = function (program, state, onSolution) {
         }
         const pcBefore = state.pc;
         if (Runtime.step(program, state, inst) !== true) {
+          if (ball_in_flight(state)) return;
           if (Runtime.backtrack(state) !== true) {
             return;
           }
@@ -5676,6 +5830,7 @@ Runtime.collect_run = function (program, state, onSolution) {
         break;
       }
       if (r === "fail") return;
+      if (ball_in_flight(state)) return;
     }
     if (!state.halt) return;
     onSolution(state);

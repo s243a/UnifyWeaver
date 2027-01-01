@@ -548,7 +548,6 @@ ct_xfail(wat, build_head).
 ct_xfail(python, nan_ident).
 ct_xfail(javascript, nan_ident).
 ct_xfail(go, nan_ident).
-ct_xfail(rust, nan_ident).
 ct_xfail(c, nan_ident).
 % elixir: cnan_ident(ok) is false; nan is not an arithmetic constant.
 ct_xfail(elixir, nan_ident).
@@ -640,9 +639,6 @@ ct_xfail(scala, count_term, wrong([count, none])).
 % be bound afterwards.
 ct_xfail(r, findall_live_new, wrong([all])).
 ct_xfail(r_functions, findall_live_new, wrong([all])).
-% rust (both machines): a bound result is compared with ==, not unified, so
-% findall(X, G, [Y, 2]) fails.
-ct_xfail(rust, findall_result, wrong([bound])).
 % fsharp, haskell: the result overwrites a bound term: a mismatch succeeds, and
 % a variable in the term stays unbound.
 ct_xfail(fsharp, findall_result, wrong([bound, mismatch])).
@@ -651,6 +647,17 @@ ct_xfail(fsharp_functions, findall_result, wrong([bound, mismatch])).
 ct_xfail(fsharp_functions, sum_result, wrong([mismatch])).
 ct_xfail(haskell, findall_result, wrong([bound, mismatch])).
 ct_xfail(haskell, sum_result, wrong([mismatch])).
+% findall_partly (measured 2026-12-31, every query): a result that is known in
+% part. c: bag/1 and set/1 fail, as every aggregate_all/3. cpp: when the result
+% does not match, the query ends there, and the next clause is not tried.
+% fsharp, haskell, wat: as in findall_result, so the three queries that must
+% fail succeed, and undo is right by chance.
+ct_xfail(c, findall_partly, wrong([bag, set])).
+ct_xfail(cpp, findall_partly, wrong([undo])).
+ct_xfail(fsharp, findall_partly, wrong([open, rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
+ct_xfail(fsharp_functions, findall_partly, wrong([open, rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
+ct_xfail(haskell, findall_partly, wrong([open, rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
+ct_xfail(wat, findall_partly, wrong([rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
 % agg_inner, agg_expr, bagof_inner (measured 2026-12-27, every query): the same
 % faults as in the clause body. c, scala: every kind of aggregate_all/3 collects
 % a list, or fails. wat: no lists, and one accumulator for nested aggregates.
@@ -711,7 +718,7 @@ ct_xfail(scala, term_names, wrong([order])).
 % name_goal: catch/3 does not find the clauses of a goal, or of a recovery, that is
 % a term with arguments. wat has no catch/3, and traps.
 ct_xfail(python, name_goal, wrong([goal_true, recovery])).
-ct_xfail(javascript, name_goal, wrong([caught, goal_true, recovery])).
+% javascript name_goal now matches SWI: catch/3 runs a goal that is a term.
 ct_xfail(c, name_goal, wrong([caught, goal_true, recovery])).
 ct_xfail(r, name_goal, wrong([caught, goal_true])).
 ct_xfail(r_functions, name_goal, wrong([caught, goal_true])).
@@ -737,7 +744,7 @@ ct_xfail(c, head_answers, wrong([copy])).
 ct_xfail(elixir, head_answers, wrong([dbl_twice])).
 ct_skip(wat, head_collect).
 ct_xfail(scala, head_collect, build_error(unsupported_instruction(switch_on_structure))).
-ct_xfail(javascript, head_collect, wrong([thr])).
+% javascript head_collect thr now matches SWI: catch/3 keeps the structured ball.
 ct_xfail(go, head_collect, wrong([pair_sum, nested])).
 ct_xfail(c, head_collect, wrong([pair_count, pair_set, pair_sum, thr, set_new, twin])).
 ct_xfail(r, head_collect, wrong([three, thr, twin, nested])).
@@ -763,7 +770,13 @@ ct_xfail(wat, head_lists, wrong([first, second, not_first, not_second, term, not
 ct_xfail(Target, catch_goal, wrong([redo, every, only_first, go_on, go_on_none])) :-
     member(Target, [haskell, go, rust]).
 ct_xfail(Target, catch_goal, wrong([some, caught, next, first, redo, every, go_on, go_on_none])) :-
-    member(Target, [scala, javascript, c]).
+    member(Target, [scala, c]).
+% javascript catch_goal: first-solution catch/3. some, caught, next and first
+% now match SWI. redo, every, go_on and go_on_none still need a later answer.
+% only_first asks for the shorter list and was false on the base only because
+% catch/3 failed entirely; with first-solution catch it is true, while SWI
+% redos and expects false.
+ct_xfail(javascript, catch_goal, wrong([redo, every, only_first, go_on, go_on_none])).
 ct_xfail(cpp, catch_goal, wrong([two_then_fail, two_then_none, only_first, go_on_none])).
 ct_xfail(Target, catch_goal, wrong([caught, two_then_fail, two_then_none, only_first, go_on_none])) :-
     member(Target, [r, r_functions]).

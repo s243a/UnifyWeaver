@@ -1,0 +1,32 @@
+Votes: commit 84c5512d7cba, sha256 8ceed5ccab7bb06a.
+2132 sentences of 182 new actions, 4264 statements, 34 of them unsure and left out. 4230 scored: 189 right, 187 the wrong way round, 3854 others.
+  model     log loss 0.1313; accepted at the cutoff from practice: 85.2% of the right, 12.8% of those the wrong way round, 23.5% of the others
+  direction log loss 0.1261; accepted at the cutoff from practice: 84.7% of the right, 3.7% of those the wrong way round, 21.7% of the others
+  anywhere  log loss 0.1203; accepted at the cutoff from practice: 86.2% of the right, 4.8% of those the wrong way round, 19.6% of the others
+  kind      log loss 0.1210; accepted at the cutoff from practice: 84.7% of the right, 3.7% of those the wrong way round, 18.8% of the others
+  both      log loss 0.1183; accepted at the cutoff from practice: 84.7% of the right, 4.8% of those the wrong way round, 18.3% of the others
+FIRST, the one main question: how well the party that Prolog reads fits, over direction: log loss lower by +0.0051 (+0.0012 to +0.0089): it helps
+SECOND, planned, not corrected: the same over direction and something of the right kind anywhere in the sentence: log loss lower by +0.0020 (-0.0013 to +0.0051): inconclusive
+THIRD, planned, not corrected: direction over the model that compares both ways, now on new actions: log loss lower by +0.0052 (+0.0024 to +0.0079): it helps
+At the cutoffs from practice, no verdict:
+  others, accepted 18.8% by kind and 21.7% by direction: -2.9% (-3.5% to -2.3%)
+  the wrong way round, accepted 3.7% by kind and 3.7% by direction: +0.0% (-1.6% to +1.6%)
+  right, accepted 84.7% by kind and 84.7% by direction: +0.0% (-2.5% to +2.6%)
+  others, accepted 18.8% by kind and 23.5% by model: -4.7% (-5.8% to -3.7%)
+  the wrong way round, accepted 3.7% by kind and 12.8% by model: -9.1% (-13.7% to -4.8%)
+  right, accepted 84.7% by kind and 85.2% by model: -0.5% (-3.3% to +2.2%)
+For description only.
+  the right kind anywhere, over direction: log loss lower by +0.0058 (+0.0030 to +0.0086)
+  direction and kind, over the model: log loss lower by +0.0103 (+0.0053 to +0.0152)
+  FIRST among countries: log loss lower by +0.0061 (+0.0009 to +0.0116)
+  FIRST among companies: log loss lower by +0.0027 (-0.0038 to +0.0093)
+  FIRST among organizations: log loss lower by +0.0062 (-0.0025 to +0.0142)
+  FIRST without the actions that share a word with an earlier one: log loss lower by +0.0053 (+0.0013 to +0.0092)
+  FIRST where Prolog reads the statement: log loss lower by +0.0093 (+0.0020 to +0.0162)
+  FIRST with every sentence weighed by how many it was drawn from: +0.0036
+  the party read is right: 83 statements, 38.6% right
+  the party read is likely: 58 statements, 22.4% right
+  the party read is open: 640 statements, 7.8% right
+  the party read is doubt: 577 statements, 7.3% right
+  the party read is wrong: 967 statements, 4.4% right
+  FIRST without the action that gains most (prefer): +0.0047; 116 of 182 actions gain

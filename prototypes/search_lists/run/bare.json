@@ -1,0 +1,14594 @@
+{
+"abduct": {
+"A abducted B.": [
+1.51,
+-7.422
+],
+"A abused for B.": [
+-4.669,
+-4.077
+],
+"A crossed B.": [
+-4.386,
+-5.863
+],
+"A crossed a border from B.": [
+-5.236,
+-6.194
+],
+"A engineered B.": [
+-4.699,
+-6.144
+],
+"A funnelled B.": [
+-1.454,
+-4.841
+],
+"A investigated B.": [
+-5.267,
+-5.986
+],
+"A pushed out migrants to B.": [
+-5.659,
+-5.077
+],
+"A sponsored an influx from B.": [
+-2.121,
+-5.633
+],
+"A sponsored an influx to B.": [
+-5.853,
+-5.372
+],
+"A took B.": [
+-1.345,
+-7.469
+],
+"A was B's camp.": [
+-5.507,
+-5.54
+],
+"A was a camp for B.": [
+-4.826,
+-4.585
+],
+"This is about A's camp in B.": [
+-5.033,
+-5.17
+],
+"This is about migrants from A to B.": [
+-5.132,
+-4.662
+]
+},
+"accredit": {
+"A accredited B.": [
+4.712,
+-3.071
+],
+"A accredited as B.": [
+3.73,
+3.207
+],
+"A claimed B.": [
+1.387,
+0.57
+],
+"A consisted of B.": [
+0.981,
+1.913
+],
+"A engaged with B.": [
+1.07,
+-0.4
+],
+"A guidelined per B.": [
+1.818,
+3.078
+],
+"A included B.": [
+2.383,
+1.196
+],
+"A published warnings against B.": [
+-4.812,
+-5.356
+],
+"A ranked health as B.": [
+0.543,
+-0.48
+],
+"A was B's sans.": [
+1.8,
+2.609
+],
+"A was an organization in B.": [
+1.113,
+1.989
+],
+"A was part of B.": [
+0.464,
+1.161
+],
+"A was signatories to B.": [
+2.706,
+2.232
+],
+"A's secretariat was hosted at B.": [
+0.386,
+-0.06
+]
+},
+"acknowledge": {
+"A advanced to B.": [
+2.684,
+-2.138
+],
+"A gave B.": [
+3.657,
+-3.427
+],
+"A recognized B.": [
+5.069,
+-4.109
+],
+"A shared B.": [
+4.162,
+-0.508
+],
+"A shared positions on B.": [
+2.6,
+-5.155
+],
+"A suspended B.": [
+-3.03,
+-5.268
+],
+"A was a state of B.": [
+0.141,
+-0.052
+],
+"A's round was held in B.": [
+-0.444,
+-0.082
+],
+"This is about A's league as B.": [
+-0.294,
+-0.949
+]
+},
+"advance into": {
+"A accorded to B.": [
+-0.463,
+-1.095
+],
+"A accorded under B.": [
+-2.016,
+1.107
+],
+"A adhered to B.": [
+-1.14,
+-1.792
+],
+"A advanced a cooperation through B.": [
+3.771,
+-2.55
+],
+"A advanced in B.": [
+4.981,
+-6.553
+],
+"A advanced into B.": [
+4.949,
+-7.46
+],
+"A advanced to B.": [
+4.987,
+-7.319
+],
+"A annexed B.": [
+3.225,
+-4.737
+],
+"A appeared in B.": [
+2.593,
+0.405
+],
+"A beat B.": [
+-0.196,
+-4.6
+],
+"A became within B.": [
+2.495,
+1.251
+],
+"A began a mobilisation of B.": [
+2.527,
+-5.928
+],
+"A bolstered within B.": [
+2.982,
+-2.498
+],
+"A bordered B.": [
+-0.998,
+-4.094
+],
+"A broadened B.": [
+2.276,
+-2.907
+],
+"A broadened relations with B.": [
+1.98,
+-0.549
+],
+"A came from B.": [
+-1.442,
+-0.257
+],
+"A centered on B.": [
+0.554,
+-2.218
+],
+"A centered relations on B.": [
+0.932,
+-3.16
+],
+"A claimed B.": [
+0.069,
+-6.352
+],
+"A competed in B.": [
+2.362,
+-5.012
+],
+"A controlled B.": [
+-1.757,
+-7.908
+],
+"A defeated B.": [
+0.804,
+-4.527
+],
+"A defended B.": [
+-4.412,
+-5.811
+],
+"A developed B.": [
+1.686,
+-4.216
+],
+"A developed a relationship with B.": [
+2.026,
+0.501
+],
+"A did B.": [
+0.288,
+-4.798
+],
+"A dominated B.": [
+2.17,
+-6.986
+],
+"A established B.": [
+1.351,
+-5.075
+],
+"A expanded - with B.": [
+4.098,
+2.516
+],
+"A expanded B.": [
+4.64,
+-5.283
+],
+"A expanded co with B.": [
+3.314,
+-0.78
+],
+"A expanded operation with B.": [
+3.675,
+-1.407
+],
+"A expanded to B.": [
+4.941,
+-5.896
+],
+"A experienced B.": [
+1.468,
+-0.967
+],
+"A expressed a support as B.": [
+-0.174,
+-2.356
+],
+"A focused on B.": [
+-0.432,
+-5.139
+],
+"A followed with B.": [
+0.401,
+-0.832
+],
+"A gave up B.": [
+-6.652,
+-2.558
+],
+"A had B.": [
+-1.404,
+-5.066
+],
+"A had a base in B.": [
+-0.409,
+-5.431
+],
+"A had relations with B.": [
+-4.579,
+-4.897
+],
+"A had ties in B.": [
+-0.059,
+-1.152
+],
+"A had ties with B.": [
+-2.233,
+-2.557
+],
+"A intervened in B.": [
+2.204,
+-7.003
+],
+"A invited B.": [
+0.966,
+-0.215
+],
+"A joined B.": [
+1.542,
+-1.908
+],
+"A made B.": [
+1.527,
+-1.508
+],
+"A maintained B.": [
+-4.768,
+-7.531
+],
+"A maintained relations with B.": [
+-3.311,
+-4.059
+],
+"A opposed B.": [
+-6.238,
+-4.919
+],
+"A opposed an invasion of B.": [
+-7.978,
+-3.361
+],
+"A picked up in B.": [
+3.506,
+-3.446
+],
+"A placed with B.": [
+1.13,
+-1.152
+],
+"A played B.": [
+-0.535,
+-4.26
+],
+"A qualified as B.": [
+2.752,
+-3.584
+],
+"A qualified to B.": [
+3.478,
+-5.655
+],
+"A ranked among B.": [
+2.363,
+-1.478
+],
+"A received support from B.": [
+-3.059,
+-2.212
+],
+"A received support in B.": [
+-1.115,
+-1.933
+],
+"A reiterated B.": [
+-0.013,
+-3.56
+],
+"A reiterated support for B.": [
+-0.996,
+-2.696
+],
+"A relationed B.": [
+0.147,
+-4.786
+],
+"A spreaded to B.": [
+4.506,
+-5.216
+],
+"A suffered from B.": [
+-5.329,
+0.992
+],
+"A supported B.": [
+-1.241,
+-3.098
+],
+"A turned from B.": [
+-8.418,
+-3.771
+],
+"A was B's empire.": [
+0.545,
+1.873
+],
+"A was B's observers.": [
+-4.018,
+-4.162
+],
+"A was B's relations.": [
+-1.228,
+-2.079
+],
+"A was B's state.": [
+-1.782,
+-1.36
+],
+"A was B's team.": [
+0.884,
+0.808
+],
+"A was a factor in B.": [
+1.043,
+-0.096
+],
+"A was a factor of B.": [
+-0.04,
+-0.591
+],
+"A was a host for B.": [
+-0.632,
+-0.018
+],
+"A was a member of B.": [
+-1.167,
+-2.128
+],
+"A was a part of B.": [
+-1.849,
+-2.4
+],
+"A was a point in B.": [
+0.849,
+-0.727
+],
+"A was a recipient from B.": [
+-1.489,
+0.964
+],
+"A was in B.": [
+-2.269,
+-2.403
+],
+"A was part of B.": [
+-2.45,
+-2.708
+],
+"A won B.": [
+0.204,
+-3.693
+],
+"A's relations were centered on B.": [
+-1.0,
+-2.294
+],
+"This is about A's contribution to B.": [
+-0.198,
+-1.383
+],
+"This is about A's dependence on B.": [
+-2.24,
+-0.885
+],
+"This is about A's invasion of B.": [
+4.553,
+-6.39
+],
+"This is about A's membership in B.": [
+0.795,
+-1.002
+],
+"This is about A's position on B.": [
+-5.175,
+-4.784
+],
+"This is about A's province of B.": [
+-0.854,
+-2.211
+],
+"This is about A's recognition in B.": [
+-0.284,
+0.103
+],
+"This is about A's recognition of B.": [
+-0.91,
+-0.881
+],
+"This is about A's relations of B.": [
+-4.409,
+-3.306
+]
+},
+"advocate for": {
+"A advocated for B.": [
+4.943,
+-7.043
+],
+"A allied B.": [
+3.265,
+0.573
+],
+"A appointed B.": [
+1.454,
+-1.489
+],
+"A associated with B.": [
+2.508,
+0.709
+],
+"A came about in B.": [
+-1.37,
+-0.243
+],
+"A controlled B.": [
+0.077,
+-0.528
+],
+"A debriefed B.": [
+-1.194,
+-5.347
+],
+"A defended B.": [
+4.524,
+-2.129
+],
+"A elected B.": [
+2.942,
+-0.773
+],
+"A eliminated B.": [
+-6.704,
+-4.537
+],
+"A encouraged B.": [
+4.884,
+-3.35
+],
+"A established B.": [
+1.397,
+-1.956
+],
+"A established lines of B.": [
+1.534,
+-0.998
+],
+"A expanded B.": [
+2.832,
+-0.744
+],
+"A fought violations of B.": [
+2.7,
+-5.823
+],
+"A founded B.": [
+1.691,
+-0.985
+],
+"A had an ambassador in B.": [
+0.785,
+0.487
+],
+"A helped B.": [
+2.489,
+-1.72
+],
+"A included B.": [
+1.779,
+-1.409
+],
+"A knew as B.": [
+-2.402,
+-3.003
+],
+"A made B.": [
+0.713,
+-0.315
+],
+"A made representations to B.": [
+3.391,
+-5.588
+],
+"A promoted B.": [
+4.845,
+-3.402
+],
+"A provided B.": [
+0.323,
+-1.802
+],
+"A provided a platform for B.": [
+3.138,
+0.721
+],
+"A relaxed a stance over B.": [
+-1.948,
+-3.438
+],
+"A shifted B.": [
+1.873,
+-0.286
+],
+"A shifted focus into B.": [
+2.42,
+-1.906
+],
+"A supported B.": [
+4.005,
+-2.887
+],
+"A took B.": [
+1.817,
+-1.074
+],
+"A took part in B.": [
+-0.649,
+-3.655
+],
+"A urged B.": [
+4.897,
+-3.859
+],
+"A was B's organization.": [
+1.319,
+0.726
+],
+"A was a member of B.": [
+-1.092,
+-2.647
+],
+"A was a predecessor of B.": [
+-0.841,
+-2.07
+],
+"A was among B.": [
+0.338,
+-1.29
+],
+"A was part of B.": [
+-0.344,
+-1.107
+],
+"A wrought for B.": [
+4.355,
+-1.659
+],
+"A wrought on B.": [
+-3.188,
+-3.801
+],
+"A wrought with B.": [
+-1.949,
+0.242
+],
+"This is about A's agencies as B.": [
+-0.785,
+-3.058
+]
+},
+"animate for": {
+"A completed an acquisition of B.": [
+-5.503,
+-6.577
+],
+"A created B.": [
+-3.812,
+-5.373
+],
+"A expanded into B.": [
+-4.856,
+-4.71
+],
+"A expanded under B.": [
+-4.546,
+-5.072
+],
+"A founded B.": [
+-5.113,
+-5.326
+],
+"A knew as B.": [
+-6.27,
+-6.073
+],
+"A launched B.": [
+-2.633,
+-4.729
+],
+"A made B.": [
+-4.23,
+-5.104
+],
+"A made a deal with B.": [
+-6.598,
+-6.787
+],
+"A operated B.": [
+-1.438,
+-3.931
+],
+"A owned B.": [
+-5.196,
+-5.963
+],
+"A owned programs through B.": [
+-1.94,
+-2.25
+],
+"A owned through B.": [
+-3.803,
+-4.285
+],
+"A produced B.": [
+-4.385,
+-4.827
+],
+"A published B.": [
+-4.481,
+-4.387
+],
+"A published properties as B.": [
+-3.992,
+-3.445
+],
+"A ranged from B.": [
+-5.832,
+-5.908
+],
+"A ranged to B.": [
+-5.629,
+-6.201
+],
+"A served as B.": [
+-5.856,
+-5.019
+],
+"A signed B.": [
+-4.786,
+-6.72
+],
+"A sold assets to B.": [
+-4.24,
+-5.135
+],
+"A was B's hybrid.": [
+-3.744,
+-5.077
+]
+},
+"apply for": {
+"A acquired B.": [
+-4.654,
+-5.147
+],
+"A announced a completion by B.": [
+-0.605,
+-1.05
+],
+"A asserted B.": [
+-0.633,
+-3.851
+],
+"A asserted patents against B.": [
+2.012,
+-5.288
+],
+"A belonged to B.": [
+-4.425,
+-3.978
+],
+"A bought B.": [
+-4.838,
+-5.11
+],
+"A contained B.": [
+-4.271,
+-4.013
+],
+"A continued transformation into B.": [
+-4.719,
+-4.822
+],
+"A created B.": [
+-2.309,
+-3.942
+],
+"A created a part of B.": [
+-1.441,
+-3.734
+],
+"A developed B.": [
+-1.976,
+-4.688
+],
+"A filed B.": [
+-0.774,
+-2.272
+],
+"A filed a patent for B.": [
+3.335,
+-4.934
+],
+"A filed suit against B.": [
+-4.207,
+-4.751
+],
+"A followed B.": [
+-5.15,
+-4.348
+],
+"A had B.": [
+-3.688,
+-3.627
+],
+"A had a number in B.": [
+-3.474,
+-3.606
+],
+"A included B.": [
+-4.833,
+-4.732
+],
+"A included lines like B.": [
+-4.614,
+-3.219
+],
+"A infringed B.": [
+-3.421,
+-2.353
+],
+"A invested B.": [
+-3.797,
+-4.785
+],
+"A invested a trademark in B.": [
+1.632,
+-1.331
+],
+"A licensed B.": [
+-4.105,
+-2.24
+],
+"A licensed rights for B.": [
+-3.792,
+-2.333
+],
+"A licensed rights to B.": [
+-4.038,
+-1.345
+],
+"A made B.": [
+-2.218,
+-4.36
+],
+"A partnered with B.": [
+-4.896,
+-4.576
+],
+"A patented a drug to B.": [
+4.46,
+-5.52
+],
+"A provided a license for B.": [
+-2.039,
+-1.747
+],
+"A provided a license to B.": [
+-2.568,
+-2.159
+],
+"A purchased B.": [
+-4.905,
+-5.078
+],
+"A purchased patents from B.": [
+1.282,
+2.228
+],
+"A quashed B.": [
+-3.963,
+-4.645
+],
+"A received patents for B.": [
+3.774,
+-1.105
+],
+"A reestablished B.": [
+-3.097,
+-4.064
+],
+"A registered patent for B.": [
+3.412,
+-4.524
+],
+"A resulted in B.": [
+-3.351,
+-4.964
+],
+"A signed B.": [
+-4.572,
+-5.205
+],
+"A signed an agreement with B.": [
+-4.663,
+-4.658
+],
+"A sold B.": [
+-4.008,
+-3.862
+],
+"A sold patents to B.": [
+2.416,
+-0.081
+],
+"A spun off B.": [
+-3.268,
+-4.343
+],
+"A sued B.": [
+-3.793,
+-4.798
+],
+"A united B.": [
+-1.752,
+-3.58
+],
+"A was part of B.": [
+-6.072,
+-5.199
+],
+"A won B.": [
+-3.83,
+-4.683
+],
+"A won dispute against B.": [
+-4.679,
+-5.335
+],
+"A won over B.": [
+-5.329,
+-5.443
+],
+"A's line was aimed at B.": [
+-2.273,
+-4.96
+],
+"This is about A's approach to B.": [
+-4.348,
+-4.322
+]
+},
+"archive": {
+"A accorded to B.": [
+-1.179,
+-0.517
+],
+"A alumnied B.": [
+-0.765,
+-0.738
+],
+"A archived at B.": [
+1.302,
+3.686
+],
+"A arrived at B.": [
+-4.731,
+-0.147
+],
+"A belonged to B.": [
+-3.316,
+-0.172
+],
+"A changed a name to B.": [
+-2.676,
+-2.905
+],
+"A changed to B.": [
+-2.734,
+-1.254
+],
+"A competed in B.": [
+-2.437,
+0.141
+],
+"A consisted of B.": [
+-2.433,
+-1.506
+],
+"A developed B.": [
+-2.202,
+-0.845
+],
+"A established B.": [
+-2.263,
+-1.506
+],
+"A featured B.": [
+-0.855,
+-0.784
+],
+"A founded B.": [
+-2.502,
+-1.486
+],
+"A guidelined per B.": [
+-1.289,
+0.725
+],
+"A had B.": [
+-0.51,
+-1.213
+],
+"A had a collection of B.": [
+3.919,
+0.527
+],
+"A had a fleet of B.": [
+0.464,
+0.058
+],
+"A had a status with B.": [
+-4.724,
+-0.443
+],
+"A had offices in B.": [
+-2.216,
+0.825
+],
+"A held B.": [
+-0.323,
+-0.943
+],
+"A held archives of B.": [
+4.457,
+-3.496
+],
+"A http://www.greenpeace.org/international/about/how-is-greenpeace-structured B.": [
+0.684,
+0.932
+],
+"A included B.": [
+-1.318,
+-1.379
+],
+"A included among B.": [
+-2.184,
+-0.355
+],
+"A introduced B.": [
+-2.232,
+-1.571
+],
+"A knew as B.": [
+-2.371,
+-1.603
+],
+"A published xis for B.": [
+1.084,
+1.347
+],
+"A published xis of B.": [
+2.106,
+-1.84
+],
+"A retired B.": [
+-2.075,
+-2.182
+],
+"A served a community under B.": [
+-2.809,
+-0.542
+],
+"A served in B.": [
+-2.767,
+-0.582
+],
+"A specialized in B.": [
+-1.55,
+-0.416
+],
+"A used B.": [
+-2.046,
+-1.22
+],
+"A voled B.": [
+-0.47,
+-0.379
+],
+"A was B's archives.": [
+3.537,
+3.497
+],
+"A was B's company.": [
+-3.933,
+-1.119
+],
+"A was B's history.": [
+0.254,
+1.41
+],
+"A was B's institution.": [
+-2.204,
+-0.625
+],
+"A was B's pronunciation.": [
+-4.134,
+-1.701
+],
+"A was B's release.": [
+-1.953,
+0.118
+],
+"A was B's university.": [
+-2.367,
+-0.65
+],
+"A was a history in B.": [
+-0.931,
+2.303
+],
+"A was a magazine of B.": [
+-1.351,
+0.726
+],
+"A was a member of B.": [
+-4.371,
+-1.34
+],
+"A was a network of B.": [
+-3.338,
+-0.77
+],
+"A was a newspaper of B.": [
+-0.766,
+1.496
+],
+"A was a repository for B.": [
+2.578,
+3.638
+],
+"A was a subsidiary of B.": [
+-5.586,
+-1.188
+],
+"A was an unit of B.": [
+-4.586,
+-0.659
+],
+"A was an university in B.": [
+-3.458,
+-0.915
+],
+"A was history of B.": [
+1.962,
+1.954
+],
+"A was members of B.": [
+-4.05,
+-1.665
+],
+"A was on B.": [
+-2.851,
+0.751
+],
+"A was part of B.": [
+-5.253,
+-1.55
+],
+"A was report of B.": [
+1.293,
+2.098
+],
+"A was report to B.": [
+-1.619,
+0.897
+],
+"A's archives were held at B.": [
+1.396,
+4.708
+],
+"A's equipment was added to B.": [
+-1.159,
+1.757
+],
+"A's record was held at B.": [
+1.397,
+3.95
+],
+"This is about A's equipment as B.": [
+-0.878,
+-0.147
+],
+"This is about A's fonds at B.": [
+-0.204,
+0.578
+],
+"This is about A's history of B.": [
+2.571,
+0.949
+],
+"This is about A's list of B.": [
+2.607,
+1.862
+]
+},
+"award to": {
+"A announced a gift in B.": [
+-6.631,
+-5.816
+],
+"A announced an endowment to B.": [
+-0.67,
+-3.894
+],
+"A associated B.": [
+-6.588,
+-6.952
+],
+"A attended B.": [
+-4.787,
+-6.678
+],
+"A attracted B.": [
+-6.505,
+-6.59
+],
+"A came from B.": [
+-7.079,
+-6.925
+],
+"A funded students at B.": [
+-0.778,
+-3.022
+],
+"A gave B a wherewithal.": [
+-3.075,
+-4.725
+],
+"A granted B.": [
+-5.013,
+-5.469
+],
+"A granted a grant from B.": [
+-2.083,
+-2.704
+],
+"A had B.": [
+-6.782,
+-6.73
+],
+"A included B.": [
+-6.817,
+-6.754
+],
+"A included scholars from B.": [
+0.429,
+2.208
+],
+"A paid B.": [
+-5.238,
+-5.279
+],
+"A paid grants from B.": [
+-1.221,
+-1.502
+],
+"A partnered for B.": [
+-6.53,
+-6.876
+],
+"A partnered with B.": [
+-6.572,
+-6.752
+],
+"A received B.": [
+-5.636,
+-6.773
+],
+"A received funding alongside B.": [
+-5.869,
+-6.132
+],
+"A received grants from B.": [
+-4.161,
+-2.806
+],
+"A remained at B.": [
+-6.994,
+-7.046
+],
+"A supported B.": [
+-6.581,
+-6.663
+],
+"A was B's degrees.": [
+-2.34,
+-2.954
+],
+"A was a president of B.": [
+-6.494,
+-6.81
+],
+"A was a trustee of B.": [
+-6.053,
+-6.629
+],
+"A was an unit of B.": [
+-7.114,
+-6.97
+],
+"A was on B.": [
+-6.86,
+-6.842
+],
+"A won B.": [
+-5.881,
+-6.753
+],
+"This is about A's experience as B.": [
+-6.793,
+-6.988
+],
+"This is about A's fellow in B.": [
+-4.786,
+-6.037
+],
+"This is about A's list of B.": [
+-6.261,
+-6.569
+]
+},
+"bar": {
+"A cancelled B.": [
+2.828,
+-3.484
+],
+"A divested B.": [
+-0.075,
+-3.426
+],
+"A launched B.": [
+-8.516,
+-8.29
+],
+"A launched a boycott of B.": [
+3.744,
+-5.562
+],
+"A listed B.": [
+-7.842,
+-6.457
+],
+"A opened B.": [
+-8.536,
+-8.444
+],
+"A opened a plant in B.": [
+-8.045,
+-8.334
+],
+"A was due B.": [
+-5.224,
+-4.923
+],
+"A withdrew a sponsorship of B.": [
+0.87,
+-4.54
+],
+"A's products were banned within B.": [
+0.571,
+4.099
+]
+},
+"bolster": {
+"A accepted B.": [
+0.531,
+-1.801
+],
+"A accepted money from B.": [
+-1.131,
+1.438
+],
+"A crowned B.": [
+4.167,
+-2.114
+],
+"A expanded B.": [
+4.062,
+-1.862
+],
+"A funded B.": [
+3.948,
+-3.287
+],
+"A included B.": [
+0.46,
+-1.571
+],
+"A led B.": [
+2.911,
+1.171
+],
+"A maintained B.": [
+-2.863,
+-0.989
+],
+"A maintained partnerships like B.": [
+-0.608,
+-0.959
+],
+"A maintained partnerships with B.": [
+-0.857,
+-1.783
+],
+"A received B.": [
+-0.038,
+0.236
+],
+"A received a donation from B.": [
+-1.111,
+1.276
+],
+"A scooped up assets of B.": [
+-2.33,
+-1.902
+],
+"A shared B.": [
+0.092,
+-0.358
+],
+"A solved B.": [
+-1.36,
+-3.396
+],
+"A took B.": [
+-3.596,
+0.218
+],
+"A was part of B.": [
+-2.242,
+-1.195
+]
+},
+"break off": {
+"A banned B.": [
+1.808,
+-4.763
+],
+"A blockaded B.": [
+0.704,
+-5.618
+],
+"A blockaded air for B.": [
+-2.217,
+-5.774
+],
+"A broke B.": [
+2.745,
+-4.031
+],
+"A cut B.": [
+3.882,
+-4.755
+],
+"A cut off B.": [
+4.165,
+-4.979
+],
+"A cut off relations with B.": [
+4.785,
+-6.368
+],
+"A cut relations as B.": [
+4.763,
+-0.932
+],
+"A cut relations with B.": [
+4.827,
+-5.28
+],
+"A cut ties due B.": [
+4.948,
+-3.562
+],
+"A cut ties with B.": [
+5.054,
+-4.838
+],
+"A dealt with B.": [
+-6.623,
+-7.395
+],
+"A denied B a life.": [
+-0.595,
+-5.901
+],
+"A denied B.": [
+-3.128,
+-5.814
+],
+"A deteriorated under B.": [
+-5.01,
+-4.261
+],
+"A established B.": [
+-8.587,
+-8.334
+],
+"A established relations with B.": [
+-8.66,
+-8.585
+],
+"A followed an assassination of B.": [
+-3.466,
+-5.52
+],
+"A had B.": [
+-8.549,
+-7.773
+],
+"A had relations with B.": [
+-7.21,
+-6.454
+],
+"A maintained B.": [
+-8.617,
+-8.184
+],
+"A maintained relations with B.": [
+-8.629,
+-8.526
+],
+"A participated in B.": [
+-8.768,
+-8.867
+],
+"A referred to B.": [
+-5.926,
+-6.288
+],
+"A resulted in B.": [
+-7.13,
+-6.617
+],
+"A resulted until B.": [
+-4.866,
+-3.334
+],
+"A severed B.": [
+3.925,
+-3.834
+],
+"A severed relations with B.": [
+4.733,
+-5.33
+],
+"A severed ties due B.": [
+4.956,
+-3.197
+],
+"A severed ties during B.": [
+4.587,
+-2.134
+],
+"A severed ties with B.": [
+4.856,
+-4.771
+],
+"A was B's partner.": [
+-8.47,
+-8.098
+],
+"A was B's relations.": [
+-5.712,
+-7.666
+],
+"A was during B.": [
+-4.481,
+-5.199
+],
+"A was relations between B.": [
+-4.978,
+-6.976
+],
+"This is about A's relation with B.": [
+-5.519,
+-6.07
+]
+},
+"campaign": {
+"A accorded to B.": [
+-8.434,
+-6.101
+],
+"A accused B.": [
+0.3,
+-4.12
+],
+"A addrest a substance of B.": [
+-1.444,
+-4.918
+],
+"A associated with B.": [
+-8.825,
+-7.469
+],
+"A branded B.": [
+0.935,
+-5.636
+],
+"A branded a type as B.": [
+0.266,
+-5.046
+],
+"A built B.": [
+-8.884,
+-6.536
+],
+"A built stations in B.": [
+-7.074,
+-6.316
+],
+"A challenged B.": [
+2.744,
+-4.056
+],
+"A championed B.": [
+-8.53,
+-6.516
+],
+"A criticized B.": [
+2.544,
+-5.196
+],
+"A defended B.": [
+-8.456,
+-6.215
+],
+"A devoted B.": [
+-7.291,
+-5.801
+],
+"A diminished B.": [
+0.605,
+-5.361
+],
+"A diminished a competitiveness of B.": [
+-0.121,
+-6.173
+],
+"A directed B.": [
+-3.293,
+-5.538
+],
+"A embodied an ideology in B.": [
+-5.095,
+-4.769
+],
+"A empowered B.": [
+-8.643,
+-5.687
+],
+"A enabled B.": [
+-8.776,
+-6.656
+],
+"A ended a sponsorship of B.": [
+-0.841,
+-5.989
+],
+"A entered B.": [
+-8.361,
+-6.393
+],
+"A faced B.": [
+-0.587,
+-2.937
+],
+"A feared B.": [
+-1.909,
+-1.452
+],
+"A felt effects of B.": [
+-6.226,
+-3.682
+],
+"A fought a battle against B.": [
+4.784,
+-4.083
+],
+"A fought a lynching of B.": [
+1.064,
+-2.14
+],
+"A fought violations of B.": [
+2.109,
+-2.638
+],
+"A had B.": [
+-5.048,
+-6.219
+],
+"A had a stake in B.": [
+-7.035,
+-6.319
+],
+"A had an influence in B.": [
+-6.011,
+-6.239
+],
+"A handled B.": [
+-4.297,
+-6.174
+],
+"A handled an end of B.": [
+1.069,
+-3.2
+],
+"A included B.": [
+-8.102,
+-6.133
+],
+"A joined B.": [
+-8.654,
+-7.319
+],
+"A joined a call to B.": [
+-4.95,
+-6.307
+],
+"A launched B.": [
+-8.238,
+-4.84
+],
+"A launched a boycott of B.": [
+4.183,
+-5.433
+],
+"A left B.": [
+-1.586,
+-4.806
+],
+"A left relations of B.": [
+-1.596,
+-4.322
+],
+"A listed B.": [
+-1.629,
+-5.415
+],
+"A operated through B.": [
+-8.156,
+-6.845
+],
+"A opposed B.": [
+2.915,
+-4.229
+],
+"A opposed a nomination of B.": [
+3.182,
+-5.742
+],
+"A opposed tactics as B.": [
+0.659,
+-1.002
+],
+"A participated in B.": [
+-8.718,
+-6.99
+],
+"A provided loans to B.": [
+-8.88,
+-6.421
+],
+"A received criticism from B.": [
+-6.256,
+0.594
+],
+"A related to B.": [
+-4.904,
+-5.885
+],
+"A shifted B.": [
+-1.216,
+-3.602
+],
+"A shifted focus into B.": [
+-4.04,
+-6.008
+],
+"A slammed B.": [
+2.792,
+-4.002
+],
+"A stood against B.": [
+3.889,
+-3.849
+],
+"A stood with B.": [
+-8.649,
+-8.712
+],
+"A supported B.": [
+-8.734,
+-6.447
+],
+"A took a standpoint in B.": [
+-5.504,
+-6.301
+],
+"A used B.": [
+-8.398,
+-6.979
+],
+"A was a sponsor for B.": [
+-8.922,
+-7.93
+],
+"A was among B.": [
+-6.347,
+-6.277
+],
+"A was criticism against B.": [
+3.494,
+-4.885
+],
+"A withdrew a sponsorship of B.": [
+-0.988,
+-5.334
+],
+"A wrought with B.": [
+0.067,
+-3.046
+],
+"A's conduct was aimed at B.": [
+0.519,
+-5.902
+],
+"This is about A's talks to B.": [
+-3.945,
+-5.78
+]
+},
+"cancel": {
+"A acquired B.": [
+-7.876,
+-7.678
+],
+"A allowed B.": [
+-7.535,
+-8.425
+],
+"A announced B.": [
+-6.74,
+-7.008
+],
+"A ate at B.": [
+-6.729,
+-7.056
+],
+"A began in B.": [
+-7.191,
+-6.57
+],
+"A bought B.": [
+-7.889,
+-7.746
+],
+"A bought shares in B.": [
+-7.54,
+-7.006
+],
+"A cancelled B.": [
+4.306,
+-2.365
+],
+"A closed B.": [
+3.016,
+-3.941
+],
+"A continued B.": [
+-8.283,
+-7.84
+],
+"A continued at B.": [
+-8.468,
+-8.677
+],
+"A dedicated B.": [
+-5.494,
+-7.444
+],
+"A described a deal as B.": [
+-4.145,
+-4.934
+],
+"A developed B.": [
+-8.683,
+-7.243
+],
+"A developed a franchise in B.": [
+-8.585,
+-6.787
+],
+"A distributed B.": [
+-8.542,
+-7.124
+],
+"A divested B.": [
+4.418,
+-3.251
+],
+"A ended a contract with B.": [
+4.506,
+-4.467
+],
+"A ended a policy from B.": [
+4.469,
+-3.764
+],
+"A ended a venture with B.": [
+4.553,
+-3.647
+],
+"A ended production after B.": [
+0.489,
+-1.214
+],
+"A ended sales by B.": [
+4.011,
+-2.098
+],
+"A entered an agreement to B.": [
+-8.006,
+-7.724
+],
+"A entered an agreement with B.": [
+-8.242,
+-8.36
+],
+"A exited B.": [
+4.831,
+-2.444
+],
+"A expanded B.": [
+-8.468,
+-8.841
+],
+"A expanded markets for B.": [
+-8.673,
+-8.933
+],
+"A formed B.": [
+-8.479,
+-8.553
+],
+"A formed a backbone of B.": [
+-8.622,
+-8.841
+],
+"A found B.": [
+-6.922,
+-7.756
+],
+"A gave up B.": [
+4.335,
+-4.226
+],
+"A had B.": [
+-5.97,
+-5.961
+],
+"A had an order for B.": [
+-5.258,
+-6.017
+],
+"A incorporated B.": [
+-7.199,
+-7.842
+],
+"A integrated B.": [
+-7.704,
+-8.62
+],
+"A involved B.": [
+-5.7,
+-6.282
+],
+"A joined as B.": [
+-8.209,
+-8.639
+],
+"A kept B.": [
+-8.18,
+-8.539
+],
+"A kept on B.": [
+-8.294,
+-7.41
+],
+"A left B.": [
+3.463,
+1.221
+],
+"A made B.": [
+-8.6,
+-8.429
+],
+"A made a bid for B.": [
+-8.343,
+-6.218
+],
+"A merged as B.": [
+-7.575,
+-8.173
+],
+"A met B.": [
+-5.899,
+-6.352
+],
+"A met resistance from B.": [
+-5.087,
+-4.332
+],
+"A opened B.": [
+-5.852,
+-7.075
+],
+"A opened a plant in B.": [
+-8.614,
+-8.488
+],
+"A owned B.": [
+-7.138,
+-6.21
+],
+"A owned under B.": [
+-5.562,
+-6.105
+],
+"A placed B.": [
+-5.724,
+-7.784
+],
+"A placed orders with B.": [
+-8.471,
+-8.6
+],
+"A reached B.": [
+-6.441,
+-6.415
+],
+"A reached a deal with B.": [
+-8.373,
+-8.337
+],
+"A reached deal with B.": [
+-8.035,
+-8.313
+],
+"A renamed B.": [
+-2.68,
+-7.181
+],
+"A replaced B.": [
+2.007,
+-4.787
+],
+"A resigned from B.": [
+4.124,
+-0.48
+],
+"A retained B.": [
+-8.482,
+-8.768
+],
+"A signed B.": [
+-8.601,
+-8.764
+],
+"A sold B.": [
+3.747,
+-3.908
+],
+"A sold a business for B.": [
+-0.481,
+-5.058
+],
+"A sold a business to B.": [
+-0.867,
+-4.529
+],
+"A sold a name to B.": [
+-6.085,
+-7.504
+],
+"A sold others as B.": [
+-5.578,
+-5.406
+],
+"A sold to B.": [
+-3.822,
+-4.428
+],
+"A sought B.": [
+-7.973,
+-6.169
+],
+"A struck B.": [
+3.909,
+-3.211
+],
+"A switched to B.": [
+-7.072,
+-7.437
+],
+"A took B.": [
+-5.329,
+-6.952
+],
+"A took control of B.": [
+-5.501,
+-6.716
+],
+"A turned B.": [
+1.78,
+-3.099
+],
+"A turned a focus during B.": [
+-5.092,
+-5.69
+],
+"A was B's branch.": [
+-5.825,
+-5.739
+],
+"A was a competitor to B.": [
+-5.515,
+-6.135
+],
+"A was a history of B.": [
+-5.111,
+-4.971
+],
+"A was a successor to B.": [
+0.522,
+-2.104
+],
+"A was at B.": [
+-5.697,
+-6.027
+],
+"A was in B.": [
+-5.445,
+-5.696
+],
+"A withdrew from B.": [
+4.42,
+-2.888
+],
+"A's sale was closed on B.": [
+2.659,
+0.122
+],
+"This is about A's arm of B.": [
+-6.131,
+-6.49
+],
+"This is about A's prominence within B.": [
+-6.752,
+-6.486
+],
+"This is about A's sale of B.": [
+1.69,
+-2.986
+]
+},
+"carry": {
+"A accounted for B.": [
+1.59,
+1.228
+],
+"A accounted on B.": [
+2.501,
+2.571
+],
+"A advantaged B.": [
+1.466,
+1.583
+],
+"A bought B.": [
+1.978,
+0.777
+],
+"A came from B.": [
+1.481,
+3.352
+],
+"A came with B.": [
+3.661,
+2.758
+],
+"A carried over from B.": [
+2.523,
+1.407
+],
+"A carried over sports from B.": [
+4.038,
+0.438
+],
+"A completed B.": [
+1.825,
+1.792
+],
+"A completed a project with B.": [
+1.724,
+1.452
+],
+"A completed sale of B.": [
+1.505,
+0.646
+],
+"A completed sale to B.": [
+1.332,
+2.284
+],
+"A founded B.": [
+0.05,
+1.818
+],
+"A generated revenue unlike B.": [
+-2.838,
+-3.615
+],
+"A had B.": [
+3.896,
+2.508
+],
+"A had investments in B.": [
+1.787,
+1.73
+],
+"A included B.": [
+3.042,
+1.685
+],
+"A included suppliers like B.": [
+3.653,
+3.167
+],
+"A joined B.": [
+1.047,
+2.625
+],
+"A lost B.": [
+-0.285,
+-0.181
+],
+"A moved B.": [
+1.798,
+-0.1
+],
+"A moved products toward B.": [
+4.405,
+2.295
+],
+"A offered B.": [
+3.507,
+3.019
+],
+"A offered a subscription of B.": [
+3.532,
+2.462
+],
+"A offered a version of B.": [
+4.636,
+1.502
+],
+"A offered content to B.": [
+2.051,
+3.179
+],
+"A offered content via B.": [
+3.112,
+3.337
+],
+"A overlapped with B.": [
+1.206,
+2.244
+],
+"A owned B.": [
+0.881,
+1.048
+],
+"A provided B.": [
+3.812,
+3.79
+],
+"A provided a content for B.": [
+1.857,
+3.218
+],
+"A purchased B.": [
+2.143,
+0.826
+],
+"A purchased a facility as B.": [
+0.511,
+-0.215
+],
+"A purchased a facility from B.": [
+1.371,
+-0.591
+],
+"A referred as B.": [
+-1.471,
+-0.982
+],
+"A secured outlets for B.": [
+3.474,
+1.936
+],
+"A signed B.": [
+2.519,
+1.44
+],
+"A signed a deal with B.": [
+1.993,
+2.083
+],
+"A used B.": [
+3.841,
+2.813
+],
+"A was a manufacturer in B.": [
+3.457,
+4.485
+],
+"A was a part of B.": [
+0.917,
+3.373
+],
+"A was a venture between B.": [
+1.983,
+2.85
+],
+"A was in B.": [
+0.699,
+2.191
+],
+"A was manufacturers of B.": [
+4.226,
+3.745
+],
+"A was via B.": [
+1.829,
+2.548
+],
+"A wrought from B.": [
+3.603,
+3.003
+],
+"A's business was sold to B.": [
+0.558,
+3.388
+],
+"This is about A's agreement with B.": [
+1.184,
+0.049
+],
+"This is about A's studios in B.": [
+0.173,
+1.442
+]
+},
+"celebrate": {
+"A competed with B.": [
+-7.782,
+-6.164
+],
+"A met with B.": [
+-4.864,
+-6.787
+],
+"A revealed B.": [
+-1.244,
+-1.627
+],
+"A sponsored B.": [
+1.277,
+-2.975
+],
+"A was a sponsor of B.": [
+0.295,
+-0.468
+],
+"A was chair of B.": [
+-2.753,
+-2.965
+],
+"This is about A's bottler in B.": [
+-2.881,
+-3.76
+]
+},
+"charter": {
+"A contracted with B.": [
+2.107,
+2.812
+],
+"A included B.": [
+0.686,
+-0.363
+],
+"A operated B.": [
+1.28,
+-1.964
+],
+"A operated under B.": [
+-1.948,
+2.679
+],
+"A owned B.": [
+-0.326,
+-2.495
+],
+"A ran B.": [
+2.305,
+-0.903
+],
+"A was B's ceo.": [
+1.476,
+1.515
+],
+"A was B's group.": [
+-0.631,
+2.183
+],
+"A was a headquarters of B.": [
+-0.844,
+1.821
+],
+"A was a subsidiary of B.": [
+-2.353,
+2.037
+],
+"A was ceo of B.": [
+2.278,
+0.689
+],
+"A was with B.": [
+-1.442,
+1.451
+],
+"A wrought with B.": [
+1.968,
+2.638
+],
+"This is about A's division of B.": [
+-0.62,
+-0.566
+],
+"This is about A's subsidiary of B.": [
+0.122,
+-0.088
+]
+},
+"chronicle": {
+"A was a history of B.": [
+4.476,
+4.014
+]
+},
+"collect for": {
+"A contributed to B.": [
+4.086,
+-0.034
+],
+"A devoted B.": [
+-3.253,
+-3.47
+],
+"A distributed money to B.": [
+3.171,
+-3.769
+],
+"A established B.": [
+-1.852,
+-3.335
+],
+"A fought a lynching of B.": [
+-3.822,
+-4.918
+],
+"A funded B.": [
+4.708,
+-0.477
+],
+"A had B.": [
+-4.512,
+-5.694
+],
+"A handled B.": [
+-5.48,
+-5.137
+],
+"A included B.": [
+-5.232,
+-5.477
+],
+"A provided B.": [
+0.388,
+-2.961
+],
+"A raised B.": [
+2.24,
+-4.778
+],
+"A raised a sale of B.": [
+4.418,
+-2.71
+],
+"A raised a sale through B.": [
+4.07,
+3.364
+],
+"A raised funds through B.": [
+4.361,
+3.761
+],
+"A raised money for B.": [
+5.008,
+-5.549
+],
+"A received donations from B.": [
+2.168,
+4.516
+],
+"A received donations in B.": [
+3.533,
+4.451
+],
+"A supplied drugs to B.": [
+-0.73,
+-3.261
+],
+"This is about A's agencies as B.": [
+-3.959,
+-5.486
+]
+},
+"collect from": {
+"A acquired B.": [
+-0.639,
+-2.729
+],
+"A announced an acquisition of B.": [
+-1.27,
+-1.258
+],
+"A committed B.": [
+-0.49,
+-1.799
+],
+"A contacted B.": [
+-6.117,
+-4.978
+],
+"A created B.": [
+-4.944,
+-4.097
+],
+"A gained a profit through B.": [
+4.787,
+-1.901
+],
+"A had an impact for B.": [
+-4.751,
+-4.721
+],
+"A had problems with B.": [
+-4.859,
+-4.451
+],
+"A invested B.": [
+1.049,
+-0.867
+],
+"A ordered B.": [
+-1.264,
+-0.845
+],
+"A owned B.": [
+-2.712,
+-2.551
+],
+"A paid B.": [
+4.226,
+-1.183
+],
+"A raised funds through B.": [
+4.96,
+0.954
+],
+"A received B.": [
+1.534,
+-0.91
+],
+"A received complaints against B.": [
+-5.353,
+-5.113
+],
+"A settled with B.": [
+3.504,
+-0.401
+],
+"A terminated a relationship as B.": [
+-4.761,
+-4.253
+],
+"A was battles with B.": [
+-4.772,
+-4.643
+],
+"A was for B.": [
+-1.244,
+0.699
+],
+"A withdrew B.": [
+-0.811,
+-2.128
+]
+},
+"connect to": {
+"A achieved integration of B.": [
+1.235,
+-2.442
+],
+"A acquired B.": [
+0.282,
+-1.776
+],
+"A acted as B.": [
+1.707,
+0.63
+],
+"A appointed a manager at B.": [
+1.252,
+0.089
+],
+"A boosted a work in B.": [
+2.039,
+1.018
+],
+"A collaborated in B.": [
+0.675,
+0.512
+],
+"A collaborated on B.": [
+1.17,
+-0.055
+],
+"A delivered B.": [
+2.221,
+-0.922
+],
+"A expanded B.": [
+1.314,
+-1.507
+],
+"A formed B.": [
+0.346,
+-0.723
+],
+"A formed partnerships with B.": [
+0.829,
+1.128
+],
+"A had a monopoly during B.": [
+-0.802,
+-2.047
+],
+"A had a monopoly on B.": [
+0.332,
+-4.25
+],
+"A had a monopoly through B.": [
+1.674,
+0.944
+],
+"A had a patent on B.": [
+-0.78,
+-4.51
+],
+"A held - through B.": [
+1.675,
+1.136
+],
+"A held - throughout B.": [
+0.174,
+-0.545
+],
+"A held B.": [
+0.178,
+-2.438
+],
+"A held monopoly on B.": [
+0.593,
+-4.033
+],
+"A held monopoly through B.": [
+1.823,
+1.03
+],
+"A held monopoly throughout B.": [
+1.135,
+0.62
+],
+"A included B.": [
+1.175,
+-0.466
+],
+"A incorporated B.": [
+1.467,
+-0.185
+],
+"A launched B.": [
+0.66,
+-1.728
+],
+"A linked with B.": [
+-1.699,
+-1.475
+],
+"A maintained B.": [
+2.32,
+-2.663
+],
+"A maintained partnerships like B.": [
+0.669,
+0.784
+],
+"A maintained partnerships with B.": [
+1.188,
+0.949
+],
+"A offered B.": [
+1.176,
+-2.322
+],
+"A offered financing in B.": [
+2.338,
+0.631
+],
+"A partnered with B.": [
+0.724,
+0.954
+],
+"A provided B.": [
+2.649,
+-2.655
+],
+"A provided a money for B.": [
+2.196,
+0.581
+],
+"A provided services for B.": [
+2.998,
+-0.985
+],
+"A ranked among B.": [
+-0.013,
+-0.094
+],
+"A reconnected with B.": [
+-0.523,
+-1.647
+],
+"A shared B.": [
+1.167,
+0.033
+],
+"A solved B.": [
+0.298,
+-4.718
+],
+"A targeted B.": [
+-0.471,
+-5.282
+],
+"A teamed up with B.": [
+-0.02,
+0.412
+],
+"A used B.": [
+1.154,
+0.793
+],
+"A used connection unlike B.": [
+-3.604,
+-4.498
+],
+"A was B's company.": [
+1.052,
+0.343
+],
+"A was B's shipbuilder.": [
+1.972,
+1.782
+],
+"A was a brand of B.": [
+0.661,
+-0.084
+],
+"A was a provider for B.": [
+2.664,
+1.306
+],
+"A was a shipbuilder by B.": [
+1.696,
+1.231
+],
+"A went B.": [
+-0.205,
+-0.421
+],
+"A's line was aimed at B.": [
+3.122,
+-4.95
+],
+"This is about A's brand of B.": [
+1.597,
+-0.065
+],
+"This is about A's partners with B.": [
+1.333,
+0.678
+]
+},
+"conscript": {
+"A combatted B.": [
+-6.003,
+-5.961
+],
+"A facilitated B.": [
+-0.738,
+-1.84
+],
+"A facilitated an entry to B.": [
+0.706,
+-0.126
+],
+"A facilitated an entry under B.": [
+0.428,
+0.336
+],
+"A made B.": [
+-0.553,
+-0.785
+],
+"A made a fortune from B.": [
+-5.867,
+-4.146
+],
+"A provided B.": [
+-0.32,
+-0.865
+],
+"A provided training to B.": [
+0.486,
+0.821
+],
+"A travelled to B.": [
+-4.035,
+-2.026
+],
+"A was migrants from B.": [
+2.152,
+1.452
+],
+"A's officers were trained in B.": [
+2.013,
+0.469
+],
+"This is about A's mission in B.": [
+-1.436,
+-1.259
+]
+},
+"consolidate": {
+"A accumulated B.": [
+4.33,
+-3.271
+],
+"A ended B.": [
+-3.441,
+-5.723
+],
+"A established B.": [
+-1.988,
+-3.694
+],
+"A established a company as B.": [
+-3.659,
+-1.32
+],
+"A established as B.": [
+0.512,
+0.938
+],
+"A expanded operations to B.": [
+-4.214,
+-3.866
+],
+"A formed B.": [
+-0.891,
+-1.418
+],
+"A moved to B.": [
+-0.381,
+0.372
+],
+"A operated from B.": [
+-0.694,
+-1.749
+],
+"A operated through B.": [
+-1.679,
+-1.154
+],
+"A was with B.": [
+-2.585,
+-1.388
+],
+"This is about A's studios in B.": [
+-1.586,
+-1.058
+]
+},
+"construct for": {
+"A appointed a manager at B.": [
+-0.388,
+-3.026
+],
+"A assembled at B.": [
+4.337,
+3.444
+],
+"A assembled components at B.": [
+4.595,
+-1.2
+],
+"A built B.": [
+4.566,
+-5.829
+],
+"A built wings for B.": [
+4.468,
+-5.708
+],
+"A created B.": [
+3.788,
+-5.22
+],
+"A formed B.": [
+2.607,
+-2.722
+],
+"A founded B.": [
+1.094,
+-3.673
+],
+"A included B.": [
+0.534,
+-2.137
+],
+"A made B.": [
+4.165,
+-4.989
+],
+"A made use of B.": [
+0.352,
+0.185
+],
+"A made use under B.": [
+2.979,
+0.725
+],
+"A manufactured at B.": [
+4.356,
+2.11
+],
+"A owned B.": [
+-1.03,
+-2.709
+],
+"A selected to B.": [
+0.847,
+-0.662
+],
+"A supported an operation by B.": [
+0.806,
+1.872
+],
+"A was B's parts.": [
+3.13,
+1.743
+],
+"A was B's release.": [
+0.883,
+-0.581
+],
+"A was a producer of B.": [
+3.221,
+-0.19
+],
+"This is about A's factory in B.": [
+3.114,
+3.03
+],
+"This is about A's plant in B.": [
+3.205,
+1.872
+]
+},
+"contradict": {
+"A acted toward B.": [
+-4.165,
+-5.326
+],
+"A asked into B.": [
+-4.369,
+-5.934
+],
+"A closed B.": [
+0.978,
+-3.181
+],
+"A confirmed B.": [
+-7.845,
+-6.342
+],
+"A contacted B.": [
+-5.651,
+-6.03
+],
+"A controlled until B.": [
+-4.083,
+-1.747
+],
+"A criticized B.": [
+1.426,
+-3.76
+],
+"A deemed B.": [
+-1.18,
+-4.047
+],
+"A deemed policies of B.": [
+0.53,
+-3.339
+],
+"A did B.": [
+-4.394,
+-4.55
+],
+"A discredited in B.": [
+1.095,
+2.795
+],
+"A faced B.": [
+-0.935,
+-3.99
+],
+"A had a stake in B.": [
+-5.641,
+-5.85
+],
+"A halted an agreement before B.": [
+1.28,
+-4.358
+],
+"A operated B.": [
+-6.513,
+-5.756
+],
+"A received B.": [
+-6.84,
+-5.603
+],
+"A sent B.": [
+-5.189,
+-5.321
+],
+"A violated B.": [
+3.636,
+0.827
+],
+"A violated principles of B.": [
+3.79,
+1.141
+],
+"A wrought under B.": [
+-3.986,
+-2.336
+],
+"A's policies were sharing to B.": [
+-3.341,
+-1.68
+]
+},
+"cover": {
+"A acquired B.": [
+0.164,
+-2.237
+],
+"A announced deals with B.": [
+-0.514,
+-1.739
+],
+"A bought B.": [
+0.574,
+-1.843
+],
+"A charged money for B.": [
+3.857,
+-1.878
+],
+"A continued B.": [
+2.136,
+0.786
+],
+"A continued a deal with B.": [
+-0.541,
+-1.482
+],
+"A generated revenue unlike B.": [
+-1.815,
+-1.914
+],
+"A increased B.": [
+1.945,
+0.425
+],
+"A involved B.": [
+0.31,
+-0.44
+],
+"A joined B.": [
+-2.771,
+-1.737
+],
+"A joined forces with B.": [
+-3.271,
+-3.583
+],
+"A obtained B.": [
+-1.192,
+-1.688
+],
+"A offered a purchase of B.": [
+1.615,
+-1.675
+],
+"A paid for B.": [
+4.609,
+-2.549
+],
+"A paid money for B.": [
+3.538,
+-1.02
+],
+"A struck B.": [
+-1.007,
+-2.091
+],
+"A struck a deal with B.": [
+0.139,
+-0.795
+],
+"A took over for B.": [
+1.27,
+-3.288
+],
+"A was for B.": [
+0.109,
+0.372
+],
+"A was in B.": [
+-2.108,
+0.528
+],
+"This is about A's talks with B.": [
+-4.005,
+-4.954
+]
+},
+"cross into": {
+"A crossed B.": [
+1.474,
+-6.053
+],
+"A crossed into B.": [
+-0.233,
+-5.967
+],
+"A crossed over B.": [
+1.345,
+-6.412
+],
+"A identified B.": [
+-4.012,
+-5.22
+],
+"A joined B.": [
+-1.234,
+-1.8
+],
+"A protruded B.": [
+-0.372,
+-1.786
+],
+"A regained B.": [
+-1.678,
+-3.221
+],
+"A regained control with B.": [
+-3.102,
+-3.303
+],
+"A rejected B.": [
+-8.364,
+-6.059
+],
+"A straddled B.": [
+0.616,
+-3.334
+],
+"A straddled a border between B.": [
+1.179,
+-2.562
+],
+"A stretched kilometers from B.": [
+-3.805,
+-3.355
+],
+"A stretched kilometers in B.": [
+-1.51,
+-1.532
+],
+"This is about A's crossing with B.": [
+3.436,
+-1.195
+]
+},
+"declare war": {
+"A carved a set of B.": [
+-4.059,
+-6.174
+],
+"A declared B.": [
+-2.146,
+-6.899
+],
+"A declared a move on B.": [
+-0.975,
+-6.733
+],
+"A declared war during B.": [
+2.817,
+-6.293
+],
+"A declared war on B.": [
+4.835,
+-7.439
+],
+"A denied B.": [
+-4.276,
+-5.442
+],
+"A denied an engagement for B.": [
+-4.216,
+-5.755
+],
+"A denied an engagement into B.": [
+-6.823,
+-5.736
+],
+"A denied crimes in B.": [
+-6.737,
+-5.498
+],
+"A ended with B.": [
+-3.443,
+-3.46
+],
+"A formed B.": [
+-6.109,
+-6.8
+],
+"A recognized B.": [
+-8.746,
+-7.291
+],
+"A recognized an independence of B.": [
+-8.694,
+-6.308
+],
+"This is about A's authorities in B.": [
+-5.541,
+-5.582
+],
+"This is about A's population within B.": [
+-5.591,
+-5.529
+]
+},
+"decline": {
+"A announced B.": [
+-8.681,
+-7.022
+],
+"A cancelled billions in B.": [
+2.652,
+-5.263
+],
+"A discontinued B.": [
+3.775,
+-5.505
+],
+"A discontinued products in B.": [
+0.192,
+-4.023
+],
+"A exited B.": [
+4.377,
+-2.378
+],
+"A experienced B.": [
+-5.474,
+-5.315
+],
+"A forced B.": [
+-8.409,
+-5.409
+],
+"A forced out B.": [
+-0.632,
+-6.824
+],
+"A found B.": [
+-8.669,
+-7.191
+],
+"A hit by B.": [
+-6.246,
+0.681
+],
+"A laid off a % of B.": [
+0.212,
+-5.931
+],
+"A left B.": [
+3.999,
+-2.982
+],
+"A offered access to B.": [
+-8.664,
+-6.079
+],
+"A prepared for B.": [
+-7.43,
+-5.828
+],
+"A prepared outage for B.": [
+-5.13,
+-6.039
+],
+"A produced B.": [
+-8.73,
+-8.381
+],
+"A produced a settlement with B.": [
+-8.657,
+-7.71
+],
+"A received B.": [
+-8.57,
+-8.102
+],
+"A received a settlement with B.": [
+-8.798,
+-8.252
+],
+"A released B.": [
+-2.681,
+-6.932
+],
+"A streamed down due B.": [
+1.39,
+-0.57
+],
+"A turned over B.": [
+0.817,
+-7.264
+],
+"This is about A's compiler to B.": [
+-5.084,
+-5.995
+]
+},
+"deny entry": {
+"A agreed to B.": [
+-5.846,
+-5.732
+],
+"A arrived from B.": [
+-5.795,
+-6.497
+],
+"A banned groups from B.": [
+-1.292,
+-4.393
+],
+"A beseted in B.": [
+-5.068,
+-4.473
+],
+"A bordered B.": [
+-6.35,
+-6.504
+],
+"A charged B.": [
+-3.635,
+-5.017
+],
+"A charged fees on B.": [
+-3.404,
+-5.016
+],
+"A condoned B.": [
+-6.23,
+-6.434
+],
+"A condoned an elimination of B.": [
+-4.236,
+-5.667
+],
+"A demanded B.": [
+-5.289,
+-5.271
+],
+"A demanded a regime with B.": [
+-5.542,
+-5.707
+],
+"A denied B.": [
+-4.419,
+-4.048
+],
+"A denied a presence of B.": [
+-3.338,
+-5.049
+],
+"A denied capture in B.": [
+-3.074,
+-4.864
+],
+"A denied capture of B.": [
+-3.003,
+-5.25
+],
+"A denied operations in B.": [
+-3.26,
+-4.509
+],
+"A embarked B.": [
+-3.337,
+-5.883
+],
+"A had B.": [
+-5.902,
+-6.253
+],
+"A had contact until B.": [
+-5.716,
+-5.781
+],
+"A had contact with B.": [
+-6.435,
+-6.306
+],
+"A had troops in B.": [
+-6.109,
+-6.479
+],
+"A refused in B.": [
+-3.259,
+-2.228
+],
+"A rejected B.": [
+-1.623,
+-3.091
+],
+"A rejected troops from B.": [
+-1.735,
+-4.12
+],
+"A renewed B.": [
+-6.87,
+-6.136
+],
+"A renewed sanctions against B.": [
+-5.458,
+-5.797
+],
+"A revoked B.": [
+-1.453,
+-3.269
+],
+"A was B's country.": [
+-6.406,
+-6.004
+],
+"A was an ally of B.": [
+-7.258,
+-7.071
+],
+"A was due B.": [
+-4.824,
+-5.494
+],
+"A withdrew B.": [
+-3.694,
+-5.051
+],
+"A withdrew an interest in B.": [
+-3.904,
+-4.41
+],
+"This is about A's mission to B.": [
+-5.891,
+-6.397
+],
+"This is about A's passports for B.": [
+-5.804,
+-5.364
+]
+},
+"designate": {
+"A promoted B.": [
+2.025,
+-2.854
+],
+"A recognized B.": [
+4.03,
+-2.453
+],
+"A was an agency of B.": [
+-0.397,
+3.51
+],
+"A was members of B.": [
+-0.858,
+1.444
+],
+"A was signatories to B.": [
+-0.655,
+2.165
+]
+},
+"disclose": {
+"A accused B.": [
+0.45,
+-1.842
+],
+"A became B.": [
+-1.785,
+-0.772
+],
+"A compromised B.": [
+2.616,
+-0.857
+],
+"A owned B.": [
+0.349,
+-1.161
+]
+},
+"discontinue": {
+"A acquired a stake in B.": [
+-8.537,
+-6.32
+],
+"A advertised B.": [
+-8.576,
+-6.317
+],
+"A announced in B.": [
+-4.546,
+-5.244
+],
+"A avoided confusion with B.": [
+-4.038,
+-4.895
+],
+"A blocked B.": [
+0.385,
+-3.678
+],
+"A bought B.": [
+-8.313,
+-5.662
+],
+"A cleared B.": [
+-1.736,
+-2.763
+],
+"A closed down due B.": [
+-0.172,
+-0.337
+],
+"A compared to B.": [
+-4.748,
+-5.128
+],
+"A controlled a percent of B.": [
+-5.103,
+-5.316
+],
+"A cut production at B.": [
+2.258,
+-2.03
+],
+"A described a deal as B.": [
+-4.995,
+-4.192
+],
+"A discontinued B.": [
+4.373,
+-2.662
+],
+"A dismissed B.": [
+0.616,
+-2.654
+],
+"A divested by B.": [
+1.618,
+2.808
+],
+"A dropped B.": [
+1.759,
+-4.02
+],
+"A dropped a price in B.": [
+0.909,
+-1.839
+],
+"A dropped after B.": [
+-0.585,
+-0.549
+],
+"A ended B.": [
+1.192,
+-2.015
+],
+"A ended a relationship with B.": [
+-0.678,
+-2.335
+],
+"A ended a sponsorship of B.": [
+0.534,
+-2.279
+],
+"A ended operations in B.": [
+1.304,
+0.628
+],
+"A ended production of B.": [
+3.659,
+-1.863
+],
+"A exited B.": [
+1.734,
+0.332
+],
+"A expanded from B.": [
+-7.692,
+-5.415
+],
+"A expanded to B.": [
+-8.649,
+-7.277
+],
+"A experienced B.": [
+-2.763,
+-4.2
+],
+"A fixed B.": [
+-5.982,
+-4.823
+],
+"A fixed an issue with B.": [
+-5.969,
+-4.801
+],
+"A focused on B.": [
+-8.081,
+-6.111
+],
+"A forced B.": [
+-4.118,
+-3.426
+],
+"A formed B.": [
+-8.016,
+-6.704
+],
+"A had B.": [
+-6.853,
+-5.465
+],
+"A had customers at B.": [
+-6.186,
+-6.083
+],
+"A knew as B.": [
+-4.56,
+-4.816
+],
+"A left B.": [
+0.03,
+-0.791
+],
+"A lost B.": [
+0.007,
+-0.386
+],
+"A maintained B.": [
+-8.127,
+-7.681
+],
+"A merged into B.": [
+-6.389,
+-5.396
+],
+"A met B.": [
+-5.018,
+-4.634
+],
+"A overtook B.": [
+-3.697,
+-1.246
+],
+"A perceived B.": [
+-4.311,
+-5.169
+],
+"A phased B.": [
+2.548,
+-3.09
+],
+"A promoted B.": [
+-8.724,
+-7.822
+],
+"A pronounced B.": [
+-3.4,
+-1.323
+],
+"A purchased B.": [
+-7.86,
+-5.133
+],
+"A ran B.": [
+-7.623,
+-6.487
+],
+"A rebadged as B.": [
+-7.197,
+-4.825
+],
+"A reduced B.": [
+2.431,
+-3.373
+],
+"A reduced hours in B.": [
+-3.598,
+-3.512
+],
+"A relabeled B.": [
+-4.324,
+-4.783
+],
+"A relabeled products as B.": [
+-8.016,
+-6.246
+],
+"A retained B.": [
+-8.444,
+-7.644
+],
+"A retained a name for B.": [
+-8.235,
+-6.428
+],
+"A reversed B.": [
+-0.027,
+-3.192
+],
+"A saw B.": [
+-3.677,
+-3.53
+],
+"A sold B.": [
+3.156,
+-1.093
+],
+"A spun off B.": [
+1.153,
+-1.397
+],
+"A stopped B.": [
+2.465,
+-2.628
+],
+"A stopped production of B.": [
+3.726,
+-2.128
+],
+"A supplied B.": [
+-6.162,
+-4.481
+],
+"A supplied parts for B.": [
+-6.186,
+-5.755
+],
+"A used B.": [
+-8.435,
+-7.447
+],
+"A used a name for B.": [
+-3.689,
+-3.563
+],
+"A violated B.": [
+-2.244,
+-4.743
+],
+"A was B's competitor.": [
+-4.773,
+-5.667
+],
+"A was in B.": [
+-6.061,
+-6.386
+],
+"A was with B.": [
+-6.623,
+-6.388
+],
+"A withdrew B.": [
+3.225,
+-2.38
+],
+"A withdrew from B.": [
+2.436,
+-1.584
+],
+"A's name was dropped in B.": [
+-2.35,
+-1.766
+],
+"This is about A's leaders as B.": [
+-4.539,
+-4.819
+],
+"This is about A's sales in B.": [
+-5.547,
+-5.529
+]
+},
+"document": {
+"A assisted B.": [
+-0.331,
+-0.025
+],
+"A assisted members of B.": [
+0.426,
+-1.119
+],
+"A confirmed B.": [
+1.227,
+1.016
+],
+"A contacted B.": [
+-0.624,
+-2.935
+],
+"A criticised B.": [
+0.586,
+-2.509
+],
+"A debriefed B.": [
+2.343,
+-0.057
+],
+"A documented B.": [
+2.475,
+-4.34
+],
+"A established B.": [
+-1.464,
+0.524
+],
+"A exposed B.": [
+2.559,
+-2.667
+],
+"A exposed violations at B.": [
+1.548,
+-3.409
+],
+"A furnished B.": [
+0.772,
+2.269
+],
+"A furnished information on B.": [
+2.54,
+-0.408
+],
+"A held B.": [
+-0.223,
+-0.447
+],
+"A helped B.": [
+-1.188,
+-0.183
+],
+"A indicated a title as B.": [
+1.967,
+1.912
+],
+"A made B.": [
+-0.016,
+1.928
+],
+"A made representations to B.": [
+0.48,
+-0.565
+],
+"A observed B.": [
+2.555,
+-0.603
+],
+"A paid B.": [
+-0.325,
+-0.62
+],
+"A planned B.": [
+0.359,
+1.076
+],
+"A promoted B.": [
+1.275,
+0.286
+],
+"A shared B.": [
+1.286,
+1.065
+],
+"A shared an authority of B.": [
+0.825,
+0.709
+],
+"A shared an authority with B.": [
+-2.28,
+-0.169
+],
+"A started with B.": [
+-1.242,
+-0.602
+],
+"A traced profits to B.": [
+1.885,
+-0.368
+],
+"A used an incident as B.": [
+0.82,
+1.154
+],
+"A used statements about B.": [
+1.232,
+-0.732
+],
+"A was B.": [
+-1.875,
+0.56
+],
+"A was a state of B.": [
+-1.894,
+0.698
+],
+"A was among B.": [
+-2.782,
+-0.33
+],
+"A was employees of B.": [
+-1.243,
+0.993
+],
+"A's informant was tied to B.": [
+0.165,
+0.402
+],
+"This is about A's office of B.": [
+0.667,
+0.408
+],
+"This is about A's sheets on B.": [
+2.423,
+2.495
+],
+"This is about A's surveillance of B.": [
+2.779,
+-0.764
+]
+},
+"endow": {
+"A created B.": [
+2.579,
+-4.785
+],
+"A equipped B.": [
+3.922,
+-5.042
+],
+"A equipped laboratories of B.": [
+2.377,
+-3.221
+],
+"A financed B.": [
+3.854,
+-4.73
+],
+"A funded B.": [
+4.152,
+-4.904
+],
+"A had B.": [
+1.663,
+1.94
+],
+"A provided B.": [
+3.538,
+-4.569
+],
+"A was with B.": [
+-2.188,
+-0.655
+],
+"A wrought with B.": [
+2.967,
+3.223
+]
+},
+"engage": {
+"A bought stake in B.": [
+2.744,
+-0.647
+],
+"A collaborated with B.": [
+4.478,
+1.296
+],
+"A formed B.": [
+2.264,
+-1.321
+],
+"A formed as B.": [
+2.002,
+1.837
+],
+"A formed partnerships with B.": [
+4.023,
+0.76
+],
+"A had B.": [
+3.62,
+-0.75
+],
+"A had an association with B.": [
+4.029,
+3.667
+],
+"A helped B.": [
+4.256,
+2.711
+],
+"A knew as B.": [
+1.256,
+0.562
+],
+"A launched B.": [
+2.443,
+-2.946
+],
+"A marketed B.": [
+2.976,
+-1.204
+],
+"A met with B.": [
+4.437,
+1.943
+],
+"A partnered in B.": [
+4.277,
+0.804
+],
+"A partnered with B.": [
+4.373,
+1.276
+],
+"A played a role due B.": [
+2.324,
+3.005
+],
+"A played a role in B.": [
+3.771,
+3.63
+],
+"A promoted B.": [
+3.804,
+-1.663
+],
+"A sponsored B.": [
+2.812,
+-1.393
+],
+"A took a role at B.": [
+4.162,
+4.043
+],
+"A took a role in B.": [
+4.175,
+3.257
+],
+"A took a standpoint in B.": [
+3.513,
+1.355
+],
+"A was chair of B.": [
+1.787,
+1.724
+],
+"This is about A's relationships with B.": [
+2.795,
+1.212
+]
+},
+"engineer for": {
+"A acquired B.": [
+-1.728,
+-3.683
+],
+"A acquired a business of B.": [
+-1.777,
+-2.412
+],
+"A acquired a part in B.": [
+-0.124,
+-1.811
+],
+"A acquired a part of B.": [
+-1.974,
+-4.355
+],
+"A appointed a manager at B.": [
+-1.393,
+-4.64
+],
+"A assembled B.": [
+2.914,
+-3.369
+],
+"A attempted with B.": [
+0.292,
+-1.585
+],
+"A bought B.": [
+-2.446,
+-3.862
+],
+"A built B.": [
+3.127,
+-5.044
+],
+"A built for B.": [
+4.585,
+-4.338
+],
+"A built in B.": [
+3.669,
+-0.516
+],
+"A built models for B.": [
+4.109,
+-3.455
+],
+"A christened B.": [
+0.746,
+-1.611
+],
+"A competed in B.": [
+-1.483,
+-4.084
+],
+"A created B.": [
+2.046,
+-4.066
+],
+"A developed B.": [
+3.439,
+-4.295
+],
+"A developed a list of B.": [
+3.445,
+-2.425
+],
+"A developed platform with B.": [
+4.074,
+1.819
+],
+"A developed technologies for B.": [
+4.418,
+-4.199
+],
+"A developed technologies within B.": [
+4.02,
+-2.415
+],
+"A did B.": [
+1.006,
+-3.321
+],
+"A did business as B.": [
+-1.419,
+-2.503
+],
+"A entered into B.": [
+-1.518,
+-2.131
+],
+"A expanded B.": [
+0.648,
+-0.978
+],
+"A felt wrath for B.": [
+-4.016,
+-5.48
+],
+"A formed B.": [
+0.39,
+-1.607
+],
+"A formed partnerships with B.": [
+-1.159,
+-3.93
+],
+"A had B.": [
+-1.478,
+-3.343
+],
+"A incorporated B.": [
+0.915,
+-0.793
+],
+"A invested B.": [
+0.3,
+-2.89
+],
+"A knew as B.": [
+-4.936,
+-5.096
+],
+"A manufactured B.": [
+2.542,
+-4.117
+],
+"A manufactured in B.": [
+2.322,
+1.348
+],
+"A marketed a car across B.": [
+2.619,
+-0.831
+],
+"A marketed across B.": [
+1.671,
+-1.549
+],
+"A opened B.": [
+0.185,
+-2.824
+],
+"A overlapped with B.": [
+-2.405,
+-4.534
+],
+"A owned B.": [
+-1.728,
+-4.155
+],
+"A partnered with B.": [
+-1.348,
+-2.756
+],
+"A produced B.": [
+2.572,
+-3.317
+],
+"A purchased B.": [
+-2.288,
+-4.01
+],
+"A purchased a facility as B.": [
+-2.412,
+-2.711
+],
+"A purchased a facility from B.": [
+-2.28,
+-0.714
+],
+"A rushed B.": [
+0.537,
+-1.79
+],
+"A sold B.": [
+-2.056,
+-2.054
+],
+"A sought B.": [
+-2.336,
+-3.275
+],
+"A started as B.": [
+-2.353,
+-2.867
+],
+"A used B.": [
+-1.143,
+-1.06
+],
+"A was B's company.": [
+-0.174,
+-3.232
+],
+"A was B's conglomerate.": [
+0.923,
+-1.365
+],
+"A was B's engineer.": [
+4.768,
+-2.925
+],
+"A was B's investment.": [
+-1.409,
+-3.338
+],
+"A was B's partners.": [
+-1.909,
+-4.533
+],
+"A was B's release.": [
+0.095,
+-1.22
+],
+"A was B's supplier.": [
+0.217,
+-3.087
+],
+"A was a manufacturer in B.": [
+2.327,
+0.354
+],
+"A was a venture between B.": [
+0.046,
+-1.427
+],
+"A was in B.": [
+-3.745,
+-2.272
+],
+"This is about A's move into B.": [
+0.408,
+-1.421
+],
+"This is about A's railcars in B.": [
+3.389,
+0.853
+],
+"This is about A's subsidiary of B.": [
+0.759,
+-2.176
+]
+},
+"exile": {
+"A pressured B.": [
+-4.992,
+-6.221
+],
+"A recognised B.": [
+-8.398,
+-7.3
+],
+"A recognised an independence of B.": [
+-7.313,
+-6.554
+],
+"A took B.": [
+-4.341,
+-5.79
+],
+"A was part of B.": [
+-6.946,
+-6.313
+],
+"This is about A's exodus from B.": [
+3.966,
+-4.011
+]
+},
+"exit from": {
+"A bought B.": [
+-8.229,
+-2.748
+],
+"A bought a company for B.": [
+-7.841,
+-3.491
+],
+"A had B.": [
+-5.94,
+-6.109
+],
+"A had a fund for B.": [
+-6.37,
+-5.672
+],
+"A held a stake in B.": [
+-5.755,
+-5.647
+],
+"A invested in B.": [
+-7.031,
+-6.046
+],
+"A made B.": [
+-6.577,
+-6.173
+],
+"A paid for B.": [
+-3.909,
+-2.014
+],
+"A sold B.": [
+0.183,
+-4.216
+],
+"A was an example of B.": [
+-5.724,
+-5.864
+]
+},
+"expand into": {
+"A accounted for B.": [
+-0.057,
+-0.897
+],
+"A achieved B.": [
+1.505,
+-3.654
+],
+"A achieved independence toward B.": [
+-0.517,
+-4.594
+],
+"A adopted among B.": [
+2.987,
+1.942
+],
+"A advanced to B.": [
+4.931,
+-5.176
+],
+"A allowed B.": [
+1.797,
+1.019
+],
+"A announced B.": [
+1.506,
+-0.874
+],
+"A announced an expansion of B.": [
+4.792,
+-3.415
+],
+"A announced an investment in B.": [
+3.526,
+-2.143
+],
+"A assured B.": [
+-0.461,
+-2.329
+],
+"A assured partnership with B.": [
+-0.069,
+-0.6
+],
+"A became B.": [
+1.749,
+-0.46
+],
+"A became relations between B.": [
+0.566,
+-0.087
+],
+"A began with B.": [
+0.858,
+0.812
+],
+"A belonged to B.": [
+-0.456,
+-0.323
+],
+"A brought B.": [
+1.472,
+-0.043
+],
+"A brought countries of B.": [
+2.255,
+0.788
+],
+"A competed in B.": [
+1.329,
+-2.262
+],
+"A comprised B.": [
+0.748,
+-0.599
+],
+"A covered B.": [
+3.89,
+-3.04
+],
+"A created B.": [
+-0.103,
+-3.185
+],
+"A declared B.": [
+0.645,
+-1.905
+],
+"A developed a relationship with B.": [
+0.777,
+-1.071
+],
+"A developed in B.": [
+3.705,
+1.644
+],
+"A emigrated from B.": [
+-6.662,
+-2.165
+],
+"A enhanced B.": [
+1.764,
+0.552
+],
+"A established B.": [
+1.547,
+-3.804
+],
+"A established a path for B.": [
+2.542,
+1.323
+],
+"A expanded a presence with B.": [
+4.633,
+-0.842
+],
+"A expanded in B.": [
+4.85,
+-4.611
+],
+"A expanded into B.": [
+5.061,
+-6.409
+],
+"A expanded operations to B.": [
+4.929,
+-5.899
+],
+"A expanded to B.": [
+5.091,
+-6.09
+],
+"A expanded with B.": [
+3.615,
+-0.624
+],
+"A experienced B.": [
+0.241,
+0.126
+],
+"A fled B.": [
+-8.199,
+-5.309
+],
+"A fled a regime of B.": [
+-8.409,
+-4.024
+],
+"A followed B.": [
+0.791,
+-0.251
+],
+"A followed relations between B.": [
+-1.336,
+-0.935
+],
+"A formed B.": [
+1.464,
+-3.515
+],
+"A gained B.": [
+2.718,
+-1.889
+],
+"A had B.": [
+-1.564,
+-2.255
+],
+"A had a gdp per B.": [
+-2.452,
+-2.563
+],
+"A had a gdp than B.": [
+-4.37,
+-5.377
+],
+"A had a potential for B.": [
+-0.819,
+-2.443
+],
+"A had a presence in B.": [
+1.65,
+-2.263
+],
+"A held power in B.": [
+-0.225,
+-3.579
+],
+"A immigrated to B.": [
+3.2,
+-1.022
+],
+"A increased B.": [
+4.025,
+-2.029
+],
+"A increased a presence in B.": [
+4.944,
+-3.838
+],
+"A joined B.": [
+2.963,
+0.579
+],
+"A joined neighbours in B.": [
+2.87,
+0.641
+],
+"A limited agreements with B.": [
+-7.473,
+-5.555
+],
+"A lived in B.": [
+0.352,
+-0.587
+],
+"A maintained B.": [
+-3.205,
+-4.003
+],
+"A maintained relations with B.": [
+-3.858,
+-4.127
+],
+"A operated in B.": [
+3.317,
+-3.477
+],
+"A planned B.": [
+0.822,
+-3.58
+],
+"A planned investment in B.": [
+2.964,
+-3.195
+],
+"A pledged money to B.": [
+0.482,
+-1.504
+],
+"A prevented B.": [
+-7.112,
+-6.894
+],
+"A prevented growth in B.": [
+-5.704,
+-5.53
+],
+"A proclaimed an independence from B.": [
+-8.048,
+-4.971
+],
+"A provided support from B.": [
+-0.768,
+-1.414
+],
+"A provided support to B.": [
+-0.688,
+-3.247
+],
+"A pursued integration with B.": [
+2.401,
+-1.387
+],
+"A ran through B.": [
+3.559,
+-0.094
+],
+"A received B.": [
+-0.665,
+0.094
+],
+"A received millions from B.": [
+-2.766,
+-1.058
+],
+"A recognised B.": [
+-2.639,
+-3.075
+],
+"A recognised an independence of B.": [
+-4.495,
+-2.588
+],
+"A returned to B.": [
+0.736,
+-1.881
+],
+"A served B.": [
+0.421,
+-2.401
+],
+"A sold as B.": [
+-1.858,
+-1.188
+],
+"A used a location as B.": [
+-0.619,
+-2.675
+],
+"A used a location during B.": [
+-0.788,
+-1.231
+],
+"A was B's colony.": [
+0.688,
+2.522
+],
+"A was B's country.": [
+-1.187,
+-0.898
+],
+"A was B's republic.": [
+-0.821,
+-1.228
+],
+"A was B's states.": [
+-0.4,
+-0.199
+],
+"A was B's supporters.": [
+-1.47,
+-2.063
+],
+"A was B's years.": [
+0.693,
+1.336
+],
+"A was a colony in B.": [
+1.543,
+0.468
+],
+"A was a country for B.": [
+0.878,
+-0.191
+],
+"A was a country in B.": [
+-1.034,
+-2.527
+],
+"A was a country on B.": [
+-1.016,
+-1.001
+],
+"A was a hub within B.": [
+1.05,
+0.352
+],
+"A was a member in B.": [
+-0.204,
+-1.726
+],
+"A was a member of B.": [
+-1.554,
+-1.951
+],
+"A was a partner among B.": [
+-0.288,
+-1.153
+],
+"A was a partner of B.": [
+-1.456,
+-1.764
+],
+"A was a state of B.": [
+-1.373,
+-1.683
+],
+"A was after B.": [
+-1.167,
+-4.759
+],
+"A was among B.": [
+-0.512,
+-1.008
+],
+"A was an area in B.": [
+-0.958,
+-2.837
+],
+"A was for B.": [
+1.365,
+0.306
+],
+"A was in B.": [
+-1.151,
+-1.643
+],
+"A was part of B.": [
+-1.304,
+-1.135
+],
+"A's mission was extended to B.": [
+4.807,
+-2.421
+],
+"This is about A's countries as B.": [
+-1.44,
+-2.783
+],
+"This is about A's countries of B.": [
+0.52,
+-1.284
+],
+"This is about A's efforts into B.": [
+4.093,
+-3.655
+],
+"This is about A's independence from B.": [
+-5.939,
+-3.486
+],
+"This is about A's nations of B.": [
+0.908,
+-0.972
+],
+"This is about A's region of B.": [
+-0.205,
+-1.667
+],
+"This is about A's relations of B.": [
+-4.193,
+-4.179
+],
+"This is about A's rule of B.": [
+1.043,
+-3.298
+]
+},
+"extend": {
+"A acquired B.": [
+-3.938,
+-4.772
+],
+"A aided B.": [
+-3.798,
+-5.278
+],
+"A announced B.": [
+-1.904,
+-2.776
+],
+"A announced a contract with B.": [
+-1.076,
+-2.863
+],
+"A announced a deal with B.": [
+0.553,
+-1.822
+],
+"A awarded B a contract.": [
+2.279,
+-1.296
+],
+"A awarded B.": [
+0.665,
+-1.583
+],
+"A awarded a contract to B.": [
+0.748,
+-2.006
+],
+"A awarded an extension to B.": [
+4.464,
+2.982
+],
+"A contracted B.": [
+1.17,
+-2.67
+],
+"A ended B.": [
+-7.522,
+-8.074
+],
+"A ended a litigation between B.": [
+-3.056,
+-4.466
+],
+"A ended a relationship with B.": [
+-8.107,
+-7.956
+],
+"A enhanced B.": [
+-1.293,
+-4.008
+],
+"A enhanced businesses with B.": [
+0.328,
+0.264
+],
+"A existed for B.": [
+-1.651,
+-3.246
+],
+"A extended B.": [
+3.694,
+-1.538
+],
+"A extended an agreement with B.": [
+4.707,
+-2.776
+],
+"A finalised B.": [
+0.954,
+-1.534
+],
+"A finalised a deal with B.": [
+0.605,
+-0.46
+],
+"A fixed B.": [
+0.447,
+-2.766
+],
+"A fixed an issue with B.": [
+-2.306,
+-4.402
+],
+"A flew B.": [
+-2.846,
+-5.079
+],
+"A forced B.": [
+-3.667,
+-4.054
+],
+"A gave B rights.": [
+0.627,
+-3.361
+],
+"A gave a contract to B.": [
+2.312,
+-1.083
+],
+"A had B.": [
+-4.199,
+-4.521
+],
+"A launched B.": [
+-2.562,
+-4.911
+],
+"A operated B.": [
+-4.03,
+-5.401
+],
+"A paid B.": [
+-3.104,
+-4.502
+],
+"A reached B.": [
+-4.823,
+-6.095
+],
+"A reached an agreement with B.": [
+1.525,
+0.521
+],
+"A received a contract for B.": [
+-2.305,
+-1.133
+],
+"A received a contract from B.": [
+-3.32,
+0.934
+],
+"A replaced B.": [
+-8.002,
+-5.156
+],
+"A secured a contract for B.": [
+0.835,
+-1.161
+],
+"A signed an agreement with B.": [
+0.67,
+0.304
+],
+"A transitioned B.": [
+-0.835,
+-3.453
+],
+"A violated B.": [
+-7.598,
+-5.624
+],
+"A was B's release.": [
+-2.812,
+-2.242
+],
+"A welcomed B.": [
+-2.885,
+-1.637
+],
+"This is about A's access to B.": [
+-5.056,
+-4.756
+],
+"This is about A's contract with B.": [
+-2.054,
+-1.441
+],
+"This is about A's operations of B.": [
+-4.903,
+-4.411
+]
+},
+"fabricate": {
+"A acquired B.": [
+-4.074,
+-4.882
+],
+"A acquired assets of B.": [
+-4.198,
+-5.217
+],
+"A completed B.": [
+-0.134,
+-3.546
+],
+"A completed an off of B.": [
+0.668,
+-1.735
+],
+"A created B.": [
+-0.72,
+-3.773
+],
+"A developed for B.": [
+1.831,
+-3.723
+],
+"A included B.": [
+-3.069,
+-4.561
+],
+"A knew as B.": [
+-4.978,
+-5.056
+],
+"A made in B.": [
+1.018,
+1.148
+],
+"A received B.": [
+-3.513,
+-3.913
+],
+"A received a right as B.": [
+-4.561,
+-4.541
+],
+"A redesigned B.": [
+0.145,
+-2.717
+],
+"A set up B.": [
+-2.555,
+-4.088
+],
+"A signed B.": [
+-3.855,
+-5.335
+],
+"A signed a partnership with B.": [
+-5.776,
+-5.744
+],
+"A sold B.": [
+-3.127,
+-3.319
+],
+"A sold cpus under B.": [
+1.704,
+0.39
+],
+"A used B.": [
+-3.265,
+-2.587
+],
+"A used parts from B.": [
+0.887,
+4.096
+]
+},
+"favor": {
+"A balanced B.": [
+-2.058,
+-3.412
+],
+"A balanced relations with B.": [
+-3.093,
+-5.207
+],
+"A cut off B.": [
+-7.599,
+-4.695
+],
+"A cut off interests of B.": [
+-7.634,
+-5.457
+],
+"A favoured B.": [
+5.118,
+-4.26
+],
+"A favoured a coalition with B.": [
+3.88,
+-2.819
+],
+"A maintained B.": [
+2.06,
+-0.662
+],
+"A maintained ties with B.": [
+-2.114,
+-5.838
+],
+"A opposed B.": [
+-7.579,
+-5.444
+],
+"A relied on B.": [
+2.773,
+-0.413
+],
+"A supported B.": [
+4.514,
+-1.7
+],
+"A was B.": [
+-1.35,
+-1.791
+],
+"A was a part of B.": [
+-3.934,
+-2.791
+],
+"This is about A's campaign against B.": [
+-8.213,
+-5.949
+],
+"This is about A's support for B.": [
+2.856,
+-2.664
+],
+"This is about A's ties with B.": [
+-3.486,
+-6.309
+]
+},
+"feature": {
+"A acquired B.": [
+-0.08,
+-0.193
+],
+"A acquired a studio from B.": [
+0.09,
+-1.059
+],
+"A adopted a project into B.": [
+0.046,
+1.723
+],
+"A advertised B.": [
+3.103,
+2.373
+],
+"A announced B.": [
+1.257,
+0.579
+],
+"A announced an addition of B.": [
+1.595,
+-0.321
+],
+"A announced as B.": [
+-0.594,
+0.066
+],
+"A began B.": [
+0.653,
+1.066
+],
+"A began development as B.": [
+0.481,
+1.826
+],
+"A bought a % of B.": [
+-0.585,
+-0.365
+],
+"A brewed B.": [
+2.27,
+3.146
+],
+"A built B.": [
+1.337,
+3.062
+],
+"A built a version of B.": [
+1.846,
+2.732
+],
+"A changed B.": [
+-0.245,
+-0.147
+],
+"A changed years of B.": [
+1.654,
+1.163
+],
+"A competed with B.": [
+-2.45,
+-1.871
+],
+"A contained B.": [
+2.774,
+1.554
+],
+"A contained products as B.": [
+4.819,
+1.67
+],
+"A converted to B.": [
+0.397,
+0.22
+],
+"A created B.": [
+-0.076,
+1.637
+],
+"A debuted a version for B.": [
+3.652,
+3.713
+],
+"A debuted for B.": [
+2.713,
+3.607
+],
+"A discontinued B.": [
+-3.101,
+-0.686
+],
+"A distributed B.": [
+3.803,
+2.87
+],
+"A distributed a version of B.": [
+3.721,
+2.954
+],
+"A employed B.": [
+1.048,
+-0.664
+],
+"A entered B.": [
+1.125,
+2.907
+],
+"A featured B.": [
+0.58,
+-2.82
+],
+"A formed B.": [
+-0.817,
+0.12
+],
+"A founded B.": [
+-0.716,
+0.829
+],
+"A got B.": [
+0.649,
+0.611
+],
+"A included B.": [
+1.726,
+1.171
+],
+"A increased an involvement in B.": [
+-0.089,
+0.381
+],
+"A introduced B.": [
+3.079,
+2.03
+],
+"A introduced a brand as B.": [
+3.808,
+1.589
+],
+"A introduced a brand with B.": [
+3.516,
+2.394
+],
+"A joined B.": [
+-0.658,
+0.784
+],
+"A kept B.": [
+0.207,
+-0.422
+],
+"A knew as B.": [
+-1.949,
+-1.417
+],
+"A launched B.": [
+2.416,
+1.393
+],
+"A launched a king of B.": [
+3.668,
+2.881
+],
+"A made enhancements to B.": [
+2.934,
+3.174
+],
+"A manufactured B.": [
+2.101,
+3.285
+],
+"A marketed a car across B.": [
+3.699,
+4.008
+],
+"A marketed across B.": [
+3.966,
+4.44
+],
+"A noted a similarity to B.": [
+-2.271,
+-2.527
+],
+"A offered B.": [
+2.805,
+2.139
+],
+"A offered products under B.": [
+4.914,
+4.14
+],
+"A offered vehicles in B.": [
+3.898,
+4.539
+],
+"A operated B.": [
+1.03,
+-0.161
+],
+"A owned B.": [
+-0.163,
+0.429
+],
+"A partnered with B.": [
+0.574,
+-0.576
+],
+"A partnerered with B.": [
+0.744,
+0.102
+],
+"A phased B.": [
+1.24,
+1.377
+],
+"A posted B.": [
+1.15,
+1.516
+],
+"A produced B.": [
+1.602,
+3.257
+],
+"A provided B.": [
+2.439,
+2.924
+],
+"A provided in B.": [
+2.995,
+3.558
+],
+"A purchased B.": [
+0.056,
+-0.068
+],
+"A reached an agreement with B.": [
+-1.332,
+-2.167
+],
+"A reached locations to B.": [
+-1.066,
+0.11
+],
+"A redesigned B.": [
+1.863,
+1.867
+],
+"A refocused B.": [
+1.76,
+0.605
+],
+"A reinvented B.": [
+2.556,
+1.815
+],
+"A reinvented years of B.": [
+2.735,
+1.373
+],
+"A reported facilities around B.": [
+0.846,
+0.225
+],
+"A revived B.": [
+1.996,
+0.713
+],
+"A revived business on B.": [
+2.014,
+2.404
+],
+"A served B.": [
+3.482,
+2.723
+],
+"A snared B.": [
+1.705,
+1.279
+],
+"A sold B.": [
+3.048,
+2.434
+],
+"A sold at B.": [
+2.127,
+4.646
+],
+"A sold cars through B.": [
+3.266,
+4.101
+],
+"A sold games on B.": [
+3.21,
+4.079
+],
+"A sold to B.": [
+-0.489,
+1.79
+],
+"A sold vehicles under B.": [
+3.877,
+4.294
+],
+"A supported B.": [
+0.367,
+-0.147
+],
+"A took B.": [
+0.656,
+0.544
+],
+"A unveiled B.": [
+3.039,
+1.836
+],
+"A unveiled a number under B.": [
+3.65,
+3.556
+],
+"A used B.": [
+3.095,
+0.965
+],
+"A used a platform among B.": [
+0.871,
+1.901
+],
+"A used among B.": [
+2.486,
+3.303
+],
+"A used combinations of B.": [
+4.261,
+1.347
+],
+"A used names in B.": [
+-1.281,
+-0.152
+],
+"A used names of B.": [
+-0.662,
+-1.581
+],
+"A used to B.": [
+0.564,
+-0.151
+],
+"A used tools from B.": [
+4.359,
+0.652
+],
+"A was B's cars.": [
+3.019,
+3.53
+],
+"A was B's chain.": [
+2.147,
+2.594
+],
+"A was B's client.": [
+1.107,
+1.106
+],
+"A was B's concept.": [
+0.71,
+0.012
+],
+"A was B's line.": [
+3.843,
+4.327
+],
+"A was B's manufacturer.": [
+3.01,
+3.475
+],
+"A was B's release.": [
+2.562,
+2.219
+],
+"A was B's service.": [
+1.796,
+1.847
+],
+"A was a supplier to B.": [
+1.456,
+3.825
+],
+"A was an arm of B.": [
+1.467,
+3.025
+],
+"A was an import of B.": [
+2.83,
+4.29
+],
+"A was members of B.": [
+-1.163,
+0.642
+],
+"A was of B.": [
+-0.543,
+1.469
+],
+"A was part of B.": [
+0.247,
+2.722
+],
+"A went in B.": [
+1.424,
+2.207
+],
+"A's brand was associated to B.": [
+2.143,
+3.799
+],
+"A's cars were rolled at B.": [
+2.809,
+4.309
+],
+"A's features were embedded into B.": [
+0.652,
+1.591
+],
+"A's line was introduced in B.": [
+3.178,
+4.708
+],
+"This is about A's addition to B.": [
+1.891,
+1.592
+],
+"This is about A's advertising for B.": [
+3.344,
+1.976
+],
+"This is about A's cars within B.": [
+2.526,
+3.642
+],
+"This is about A's devices as B.": [
+2.702,
+3.03
+],
+"This is about A's history of B.": [
+0.954,
+0.335
+],
+"This is about A's locations to B.": [
+-0.386,
+-1.151
+],
+"This is about A's logo in B.": [
+-1.597,
+-1.475
+],
+"This is about A's merchandise as B.": [
+3.314,
+3.202
+],
+"This is about A's move into B.": [
+0.93,
+1.362
+],
+"This is about A's plant in B.": [
+0.628,
+1.675
+],
+"This is about A's product from B.": [
+3.602,
+4.012
+],
+"This is about A's production of B.": [
+2.896,
+2.511
+],
+"This is about A's solutions as B.": [
+2.393,
+3.006
+],
+"This is about A's studio in B.": [
+-1.853,
+-0.015
+]
+},
+"fit": {
+"A built B.": [
+-0.006,
+-2.537
+],
+"A equipped B.": [
+2.595,
+-4.303
+],
+"A specialized in B.": [
+1.51,
+1.875
+],
+"This is about A's cars as B.": [
+0.943,
+0.453
+]
+},
+"flee": {
+"A accorded to B.": [
+-6.056,
+-5.779
+],
+"A added stress to B.": [
+-6.168,
+-6.488
+],
+"A arrived in B.": [
+-5.047,
+-4.289
+],
+"A became B.": [
+-4.989,
+-5.024
+],
+"A compared to B.": [
+-6.848,
+-6.014
+],
+"A concluded B.": [
+-3.033,
+-3.614
+],
+"A concluded a division of B.": [
+-2.607,
+-4.043
+],
+"A controlled B.": [
+-5.754,
+-5.841
+],
+"A crossed B.": [
+-3.786,
+-4.345
+],
+"A crossed a border to B.": [
+-4.473,
+-4.997
+],
+"A defined B.": [
+-4.505,
+-4.784
+],
+"A displaced B.": [
+4.34,
+-2.037
+],
+"A displaced in B.": [
+0.955,
+2.316
+],
+"A entered B.": [
+-6.812,
+-4.744
+],
+"A escaped B.": [
+0.569,
+-0.628
+],
+"A expelled from B.": [
+3.752,
+-2.075
+],
+"A fled B.": [
+2.048,
+-1.224
+],
+"A fled a region after B.": [
+3.096,
+-0.889
+],
+"A fled others to B.": [
+-5.223,
+-3.276
+],
+"A fled refugees to B.": [
+-4.325,
+-1.736
+],
+"A fled to B.": [
+-4.054,
+-2.105
+],
+"A had B.": [
+-5.054,
+-5.66
+],
+"A inhabited B.": [
+-4.812,
+-5.118
+],
+"A knew as B.": [
+-5.354,
+-4.765
+],
+"A lifted B.": [
+-4.057,
+-4.9
+],
+"A lifted restrictions of B.": [
+-4.88,
+-5.524
+],
+"A lived in B.": [
+-3.574,
+-4.756
+],
+"A lived within B.": [
+-4.72,
+-5.034
+],
+"A made B.": [
+-6.534,
+-4.783
+],
+"A prevented B.": [
+-3.486,
+-3.986
+],
+"A settled B.": [
+-6.959,
+-5.869
+],
+"A settled in B.": [
+-5.128,
+-4.784
+],
+"A sheltered B.": [
+-4.514,
+-4.676
+],
+"A skyrocketed due B.": [
+-3.562,
+-5.428
+],
+"A took over a % of B.": [
+-3.698,
+-3.741
+],
+"A took refuge in B.": [
+-4.274,
+-3.847
+],
+"A visited B.": [
+-6.418,
+-5.513
+],
+"A was a hurdle to B.": [
+-3.663,
+-5.009
+],
+"A was a third of B.": [
+-3.884,
+-5.22
+],
+"A was from B.": [
+-2.826,
+-4.541
+],
+"A was in B.": [
+-4.809,
+-4.957
+],
+"A welcomed B.": [
+-8.54,
+-7.229
+],
+"A went to B.": [
+-5.551,
+-4.359
+],
+"A withdrew from B.": [
+1.21,
+-3.12
+],
+"A's conclusion was fled across B.": [
+0.59,
+3.26
+],
+"A's majority was refused from B.": [
+1.19,
+-1.662
+],
+"A's people were fled from B.": [
+4.846,
+-1.125
+],
+"A's refugees were fled to B.": [
+-3.382,
+1.333
+],
+"This is about A's invasion of B.": [
+-4.456,
+-2.295
+],
+"This is about A's refugees in B.": [
+0.226,
+2.538
+],
+"This is about A's ties to B.": [
+-5.576,
+-5.533
+]
+},
+"follow": {
+"A accorded to B.": [
+2.343,
+-0.369
+],
+"A acquired B.": [
+0.346,
+-0.826
+],
+"A acquired operations of B.": [
+0.382,
+-3.811
+],
+"A announced B.": [
+-0.849,
+-0.456
+],
+"A announced a partnership with B.": [
+0.51,
+-1.826
+],
+"A announced an establishment of B.": [
+-0.844,
+-0.072
+],
+"A came from B.": [
+3.297,
+-0.581
+],
+"A did B.": [
+2.26,
+-0.441
+],
+"A did business as B.": [
+2.526,
+0.045
+],
+"A entered B.": [
+1.869,
+-0.357
+],
+"A entered a market for B.": [
+1.118,
+-0.36
+],
+"A expanded B.": [
+-2.093,
+-2.245
+],
+"A expanded a range of B.": [
+0.289,
+-2.827
+],
+"A expanded a range under B.": [
+2.518,
+0.295
+],
+"A flew B.": [
+2.369,
+-1.379
+],
+"A flew routes on B.": [
+3.051,
+-0.195
+],
+"A followed B.": [
+5.043,
+-4.524
+],
+"A followed merger with B.": [
+2.048,
+-3.808
+],
+"A founded B.": [
+-4.981,
+-1.028
+],
+"A founded in B.": [
+0.642,
+-1.87
+],
+"A had B.": [
+0.356,
+-0.04
+],
+"A had employees in B.": [
+-0.306,
+-1.802
+],
+"A joined B.": [
+2.894,
+-0.499
+],
+"A launched B.": [
+-5.36,
+-0.578
+],
+"A made B.": [
+-0.738,
+0.813
+],
+"A maintained B.": [
+2.402,
+-0.518
+],
+"A maintained subsidiaries in B.": [
+0.704,
+-2.0
+],
+"A managed B.": [
+-0.156,
+-1.135
+],
+"A phased out B.": [
+-4.312,
+-5.528
+],
+"A pulled off B.": [
+-0.929,
+-2.534
+],
+"A saw B.": [
+0.932,
+-1.132
+],
+"A was B's company.": [
+2.063,
+1.377
+],
+"A was B's dunning.": [
+1.672,
+1.206
+],
+"A was B's firm.": [
+1.783,
+1.045
+],
+"A was B's lufthansa.": [
+1.484,
+0.922
+],
+"A was B's slang.": [
+0.106,
+0.019
+],
+"A was a complex in B.": [
+0.212,
+0.385
+],
+"A was a retailer after B.": [
+3.001,
+-1.215
+],
+"A was a retailer in B.": [
+0.267,
+-0.286
+],
+"A was a subsidiary of B.": [
+1.583,
+0.258
+],
+"A was among B.": [
+0.192,
+-0.549
+],
+"A was an alliance of B.": [
+1.266,
+0.439
+],
+"A was members of B.": [
+0.7,
+-0.734
+],
+"A was slang for B.": [
+0.43,
+-0.319
+],
+"A was with B.": [
+1.791,
+0.279
+],
+"A's programme was offered in B.": [
+0.452,
+-0.737
+],
+"This is about A's addition to B.": [
+-0.207,
+-1.948
+],
+"This is about A's member within B.": [
+0.121,
+-1.657
+],
+"This is about A's room at B.": [
+0.035,
+-1.339
+],
+"This is about A's stores in B.": [
+0.244,
+-0.598
+]
+},
+"form": {
+"A acquired B.": [
+-3.183,
+-2.535
+],
+"A acquired a part in B.": [
+-1.438,
+-1.727
+],
+"A acquired a part of B.": [
+-3.888,
+-1.877
+],
+"A acquired a responsibility for B.": [
+0.055,
+-2.867
+],
+"A acquired a stake of B.": [
+-3.526,
+-2.359
+],
+"A acted under B.": [
+-1.405,
+1.474
+],
+"A acted with B.": [
+-1.336,
+-0.414
+],
+"A associated with B.": [
+-1.761,
+1.087
+],
+"A began at B.": [
+0.11,
+4.087
+],
+"A began during B.": [
+-2.572,
+3.867
+],
+"A bought B.": [
+-2.659,
+-3.003
+],
+"A built B.": [
+3.446,
+-5.237
+],
+"A built stations in B.": [
+-2.071,
+-4.393
+],
+"A came under B.": [
+-0.871,
+3.405
+],
+"A changed a name to B.": [
+1.355,
+-4.11
+],
+"A changed growth to B.": [
+2.234,
+-4.144
+],
+"A conceived during B.": [
+-1.113,
+3.529
+],
+"A connected laws to B.": [
+-1.64,
+-2.348
+],
+"A connected to B.": [
+-1.936,
+0.203
+],
+"A consolidated B.": [
+-2.134,
+-1.753
+],
+"A continued at B.": [
+-2.249,
+-0.873
+],
+"A contributed B.": [
+3.29,
+-3.468
+],
+"A covered B.": [
+-1.887,
+-2.871
+],
+"A created B.": [
+4.057,
+-6.326
+],
+"A debuted a version for B.": [
+0.11,
+-3.153
+],
+"A debuted for B.": [
+1.722,
+3.054
+],
+"A developed B.": [
+3.673,
+-6.251
+],
+"A developed a list of B.": [
+0.222,
+-6.107
+],
+"A did B.": [
+3.612,
+-3.175
+],
+"A divested a business to B.": [
+-0.635,
+-4.576
+],
+"A employed B.": [
+0.441,
+-0.914
+],
+"A entered into B.": [
+1.667,
+-0.432
+],
+"A established B.": [
+4.095,
+-6.34
+],
+"A established as B.": [
+4.065,
+-1.774
+],
+"A established partnership with B.": [
+-2.144,
+-2.41
+],
+"A flew between B.": [
+-3.34,
+-0.102
+],
+"A followed B.": [
+-2.944,
+0.012
+],
+"A followed a merger with B.": [
+-1.712,
+0.893
+],
+"A formed B.": [
+4.341,
+-7.174
+],
+"A formed a backbone of B.": [
+2.892,
+-3.706
+],
+"A formed a partnership with B.": [
+-0.665,
+-3.169
+],
+"A formed an alliance with B.": [
+-0.621,
+-3.324
+],
+"A found B.": [
+4.178,
+-5.13
+],
+"A founded B.": [
+4.281,
+-5.822
+],
+"A founded a manufacturer in B.": [
+-0.356,
+-2.753
+],
+"A founded a manufacturer of B.": [
+-0.175,
+-4.834
+],
+"A founded a part of B.": [
+2.603,
+-3.608
+],
+"A founded an alliance with B.": [
+-1.523,
+-3.103
+],
+"A founded in B.": [
+3.144,
+3.61
+],
+"A gained a stake as B.": [
+1.503,
+0.65
+],
+"A had B.": [
+2.849,
+-0.744
+],
+"A had a stake in B.": [
+-3.735,
+-2.92
+],
+"A had an interest in B.": [
+-4.236,
+-3.844
+],
+"A involved B.": [
+-1.396,
+0.93
+],
+"A joined B.": [
+1.351,
+-1.729
+],
+"A joined as B.": [
+3.942,
+0.75
+],
+"A launched B.": [
+4.223,
+-6.155
+],
+"A led B.": [
+2.176,
+-2.54
+],
+"A led with B.": [
+0.8,
+0.281
+],
+"A merged B.": [
+-0.081,
+-1.623
+],
+"A merged as B.": [
+3.489,
+-2.736
+],
+"A merged with B.": [
+-0.175,
+-1.729
+],
+"A moved from B.": [
+-7.41,
+-3.04
+],
+"A moved to B.": [
+0.941,
+-0.673
+],
+"A obtained B.": [
+1.237,
+-1.168
+],
+"A operated B.": [
+-0.56,
+-4.225
+],
+"A operated as B.": [
+1.23,
+1.18
+],
+"A operated services from B.": [
+-3.349,
+-1.051
+],
+"A operated services over B.": [
+-3.893,
+-4.681
+],
+"A originated in B.": [
+0.613,
+4.071
+],
+"A owned B.": [
+-0.37,
+-4.247
+],
+"A owned a part of B.": [
+-2.436,
+-2.391
+],
+"A pioneered in B.": [
+2.605,
+0.867
+],
+"A pioneered through B.": [
+2.246,
+2.822
+],
+"A produced through B.": [
+0.78,
+3.825
+],
+"A provided B.": [
+3.389,
+-4.62
+],
+"A provided supervision for B.": [
+-2.835,
+-4.501
+],
+"A purchased B.": [
+-3.325,
+-2.47
+],
+"A ranked as B.": [
+-0.098,
+-0.826
+],
+"A recruited B.": [
+3.282,
+-2.763
+],
+"A renamed B.": [
+-1.684,
+-3.694
+],
+"A renamed an unit to B.": [
+0.624,
+-3.851
+],
+"A sat in B.": [
+-2.912,
+-1.101
+],
+"A signed B.": [
+1.4,
+-2.508
+],
+"A signed a memorandum of B.": [
+-0.99,
+-2.489
+],
+"A sold B.": [
+-3.439,
+-3.494
+],
+"A sold a stake in B.": [
+-3.556,
+-3.432
+],
+"A sold a stake to B.": [
+-3.127,
+-4.378
+],
+"A split from B.": [
+-6.155,
+-1.821
+],
+"A sponsored B.": [
+-0.519,
+-3.921
+],
+"A staffed B.": [
+-0.301,
+-3.8
+],
+"A supported B.": [
+-3.324,
+-2.664
+],
+"A terminated B.": [
+-7.875,
+-5.278
+],
+"A terminated a membership in B.": [
+-5.883,
+-4.663
+],
+"A took B.": [
+0.472,
+-1.046
+],
+"A took control of B.": [
+-1.84,
+-3.429
+],
+"A took over B.": [
+-1.739,
+-3.577
+],
+"A took stake in B.": [
+-1.49,
+-2.13
+],
+"A was B's company.": [
+1.194,
+3.779
+],
+"A was B's manufacturer.": [
+1.701,
+1.023
+],
+"A was B's model.": [
+1.868,
+3.069
+],
+"A was B's subsidiary.": [
+-2.58,
+2.916
+],
+"A was a collector of B.": [
+-3.859,
+1.116
+],
+"A was a division of B.": [
+-1.865,
+3.588
+],
+"A was a forerunner of B.": [
+-0.209,
+-2.886
+],
+"A was a history of B.": [
+-1.891,
+2.0
+],
+"A was a leader in B.": [
+-1.575,
+-1.472
+],
+"A was a manufacturer of B.": [
+-0.108,
+0.598
+],
+"A was a partner in B.": [
+-2.224,
+-0.511
+],
+"A was a partner of B.": [
+-3.028,
+0.767
+],
+"A was a predecessor of B.": [
+-1.785,
+-2.265
+],
+"A was a provider of B.": [
+-0.189,
+-1.781
+],
+"A was a provider with B.": [
+-3.03,
+-1.003
+],
+"A was a subsidiary after B.": [
+-4.17,
+-0.915
+],
+"A was a subsidiary of B.": [
+-3.098,
+3.202
+],
+"A was a subsidiary outside B.": [
+-4.429,
+-4.01
+],
+"A was an acronym of B.": [
+-1.909,
+1.346
+],
+"A was an automaker in B.": [
+-1.894,
+0.108
+],
+"A was an owner of B.": [
+-1.86,
+-1.913
+],
+"A was at B.": [
+-4.005,
+-0.409
+],
+"A was chairman of B.": [
+-1.546,
+-1.81
+],
+"A was for B.": [
+-0.915,
+2.349
+],
+"A was in B.": [
+-2.47,
+0.328
+],
+"A was members of B.": [
+-1.634,
+0.205
+],
+"A was operations in B.": [
+-2.598,
+0.704
+],
+"A was part of B.": [
+-1.793,
+1.623
+],
+"A was symbol in B.": [
+-1.719,
+-0.834
+],
+"A went with B.": [
+-0.44,
+0.181
+],
+"A's division was sold to B.": [
+-3.429,
+-4.203
+],
+"A's majority was grouped into B.": [
+2.939,
+-2.693
+],
+"A's subsidiary was established in B.": [
+-0.286,
+-0.038
+],
+"This is about A's operations in B.": [
+-2.931,
+-3.655
+],
+"This is about A's sale to B.": [
+-2.732,
+-4.026
+],
+"This is about A's sponsorship of B.": [
+-1.849,
+-3.853
+],
+"This is about A's status as B.": [
+-0.112,
+-1.992
+],
+"This is about A's subsidiary of B.": [
+-0.146,
+-0.982
+]
+},
+"franchise": {
+"A acquired B.": [
+-4.375,
+-5.446
+],
+"A acted under B.": [
+-2.974,
+-1.929
+],
+"A acted with B.": [
+-2.288,
+-2.684
+],
+"A added B.": [
+-2.194,
+-3.036
+],
+"A announced B.": [
+-1.728,
+-3.348
+],
+"A announced a return through B.": [
+-1.0,
+-0.429
+],
+"A became B.": [
+-1.936,
+-1.785
+],
+"A became with B.": [
+-1.152,
+-0.222
+],
+"A bought B.": [
+-4.287,
+-5.42
+],
+"A bought stake in B.": [
+-2.869,
+-3.922
+],
+"A built a restaurant for B.": [
+-1.978,
+-2.528
+],
+"A changed a name to B.": [
+-2.619,
+-3.351
+],
+"A completed an acquisition of B.": [
+-4.65,
+-4.233
+],
+"A contributed B.": [
+-2.107,
+-4.089
+],
+"A converted to B.": [
+-1.357,
+-1.02
+],
+"A created B.": [
+-4.755,
+-4.747
+],
+"A developed B.": [
+-4.612,
+-5.347
+],
+"A developed a franchise in B.": [
+4.338,
+-1.988
+],
+"A developed titles for B.": [
+-2.117,
+-2.25
+],
+"A distributed B.": [
+0.399,
+-5.058
+],
+"A distributed a beverage in B.": [
+-1.512,
+-2.403
+],
+"A ended a contract with B.": [
+-4.324,
+-3.079
+],
+"A entered an agreement to B.": [
+-0.802,
+-1.796
+],
+"A entered an agreement with B.": [
+-1.959,
+-1.879
+],
+"A entered into B.": [
+-2.063,
+-1.469
+],
+"A established B.": [
+-5.333,
+-5.749
+],
+"A established studios in B.": [
+-2.194,
+-1.209
+],
+"A established subsidiaries in B.": [
+-1.502,
+-1.294
+],
+"A expanded into B.": [
+-1.852,
+-1.808
+],
+"A focused on B.": [
+-4.131,
+-4.552
+],
+"A formed B.": [
+-2.837,
+-3.532
+],
+"A founded B.": [
+-4.933,
+-4.897
+],
+"A headquartered in B.": [
+-3.718,
+-1.856
+],
+"A hired B.": [
+-3.804,
+-2.715
+],
+"A inked B.": [
+0.53,
+-3.963
+],
+"A inked partnership with B.": [
+-1.288,
+-1.47
+],
+"A knew as B.": [
+-2.814,
+-3.103
+],
+"A lagged behind B.": [
+-4.495,
+-3.951
+],
+"A launched a king of B.": [
+-0.214,
+-2.351
+],
+"A led B.": [
+-3.088,
+-3.279
+],
+"A licensed B.": [
+-0.126,
+-4.401
+],
+"A licensed a concept to B.": [
+-1.285,
+-2.653
+],
+"A locked in B.": [
+-3.744,
+-4.354
+],
+"A looked like B.": [
+-3.947,
+-3.986
+],
+"A lost B.": [
+-4.061,
+-2.525
+],
+"A merchandised B.": [
+1.769,
+-6.153
+],
+"A mulled venture with B.": [
+-2.95,
+-3.782
+],
+"A obtained B.": [
+-2.967,
+-2.834
+],
+"A obtained a licence for B.": [
+1.797,
+-1.712
+],
+"A opened B.": [
+-3.229,
+-4.963
+],
+"A opened a franchise with B.": [
+4.2,
+0.429
+],
+"A opened a restaurant in B.": [
+-1.405,
+-1.223
+],
+"A operated B.": [
+-3.986,
+-5.076
+],
+"A operated a program in B.": [
+-0.951,
+-1.309
+],
+"A owned B.": [
+-4.992,
+-4.755
+],
+"A owned a % of B.": [
+-4.021,
+-3.53
+],
+"A owned a chain in B.": [
+-0.961,
+-1.228
+],
+"A owned in B.": [
+-3.212,
+-1.71
+],
+"A owned programs through B.": [
+-1.787,
+-1.244
+],
+"A owned through B.": [
+-2.473,
+-1.857
+],
+"A published B.": [
+-3.354,
+-4.582
+],
+"A published properties as B.": [
+-1.651,
+-1.606
+],
+"A purchased B.": [
+-4.172,
+-5.338
+],
+"A reached an agreement with B.": [
+-3.018,
+-2.689
+],
+"A reached locations to B.": [
+0.347,
+-2.455
+],
+"A received B.": [
+-1.773,
+-1.079
+],
+"A recognized B.": [
+-3.031,
+-4.445
+],
+"A reduced an ownership in B.": [
+-3.294,
+-4.044
+],
+"A saved B.": [
+-3.311,
+-4.434
+],
+"A served B.": [
+-2.459,
+-3.445
+],
+"A signed an agreement with B.": [
+-2.143,
+-2.16
+],
+"A sold B.": [
+-3.769,
+-3.954
+],
+"A sold assets to B.": [
+-2.995,
+-3.362
+],
+"A sold hypermarkets to B.": [
+0.108,
+-1.341
+],
+"A sold toys under B.": [
+-1.055,
+-0.575
+],
+"A spied on B.": [
+-5.255,
+-6.245
+],
+"A started B.": [
+-4.809,
+-3.994
+],
+"A took over B.": [
+-3.359,
+-4.796
+],
+"A transferred B.": [
+-1.321,
+-6.23
+],
+"A used as B.": [
+-1.801,
+-1.131
+],
+"A was B's chain.": [
+1.105,
+0.422
+],
+"A was B's company.": [
+-1.409,
+-2.27
+],
+"A was B's developer.": [
+-1.115,
+-1.572
+],
+"A was B's figures.": [
+-1.388,
+-1.544
+],
+"A was B's manufacturing.": [
+-1.453,
+-2.413
+],
+"A was a step towards B.": [
+-3.305,
+-2.187
+],
+"A was an underwriter for B.": [
+-1.598,
+-0.886
+],
+"A was at B.": [
+-3.84,
+-2.638
+],
+"A was franchise in B.": [
+2.081,
+4.431
+],
+"A was franchisees of B.": [
+4.716,
+2.513
+],
+"A was home of B.": [
+-2.83,
+-1.813
+],
+"A was in B.": [
+-3.616,
+-1.271
+],
+"A was of B.": [
+-3.084,
+-1.942
+],
+"A was with B.": [
+-3.929,
+-1.689
+],
+"A wrought B.": [
+0.207,
+-2.824
+],
+"A's assets were sold to B.": [
+-3.739,
+-3.623
+],
+"This is about A's franchisee of B.": [
+4.605,
+0.609
+],
+"This is about A's locations to B.": [
+-0.16,
+-1.316
+]
+},
+"guarantee": {
+"A agreed to B.": [
+-1.997,
+-4.073
+],
+"A applied to B.": [
+-5.546,
+-7.039
+],
+"A ended B.": [
+-6.978,
+-5.318
+],
+"A favored B.": [
+-6.037,
+-6.765
+],
+"A gave B.": [
+-6.508,
+-6.787
+],
+"A gave a right to B.": [
+-0.159,
+-5.373
+],
+"A had B.": [
+-5.125,
+-5.899
+],
+"A improved B.": [
+-2.63,
+-4.563
+],
+"A improved relations between B.": [
+-5.041,
+-6.215
+],
+"A joined B.": [
+-5.492,
+-6.508
+],
+"A led to B.": [
+-3.653,
+-5.444
+],
+"A maintained B.": [
+-0.164,
+-3.188
+],
+"A maintained a force in B.": [
+-0.546,
+-4.043
+],
+"A offered B.": [
+-4.554,
+-5.793
+],
+"A offered use of B.": [
+-1.172,
+-4.407
+],
+"A opened to B.": [
+-3.736,
+-5.122
+],
+"A overlapped with B.": [
+-6.399,
+-7.005
+],
+"A provided to B.": [
+-3.922,
+-5.53
+],
+"A restored B.": [
+-1.321,
+-4.256
+],
+"A sent peacekeepers to B.": [
+0.262,
+-5.165
+],
+"A signed B.": [
+-1.115,
+-4.559
+],
+"A stated a support for B.": [
+-1.095,
+-4.751
+],
+"A took B.": [
+-5.421,
+-5.767
+],
+"A was B.": [
+-5.718,
+-6.499
+],
+"A was a colony of B.": [
+-4.907,
+-6.026
+],
+"A was a member of B.": [
+-6.112,
+-6.3
+],
+"A was membership for B.": [
+-1.77,
+-3.114
+],
+"This is about A's action in B.": [
+-6.711,
+-6.131
+],
+"This is about A's control of B.": [
+-4.017,
+-5.393
+],
+"This is about A's court of B.": [
+-4.615,
+-6.088
+],
+"This is about A's membership for B.": [
+-2.496,
+-3.729
+],
+"This is about payments from A to B.": [
+-2.926,
+-4.391
+]
+},
+"halt": {
+"A blocked B.": [
+4.659,
+-6.484
+],
+"A defeated B.": [
+3.649,
+-7.29
+],
+"A halted B.": [
+4.989,
+-6.942
+],
+"A halted activities of B.": [
+4.787,
+-7.594
+],
+"A imposed on B.": [
+1.075,
+-7.074
+],
+"A made demands for B.": [
+-4.575,
+-5.835
+],
+"A opened B.": [
+-8.323,
+-7.225
+],
+"A opened borders to B.": [
+-8.122,
+-7.327
+],
+"A pointed out B.": [
+-3.97,
+-5.209
+],
+"A pointed out a prevention of B.": [
+2.691,
+-4.867
+],
+"A prevented B.": [
+4.783,
+-3.06
+],
+"A reached B.": [
+-3.39,
+-5.482
+],
+"A resumed in B.": [
+-7.732,
+-7.874
+],
+"A shot down B.": [
+4.008,
+-6.178
+],
+"A signed an armistice with B.": [
+1.055,
+-1.039
+],
+"A stopped B.": [
+5.011,
+-6.589
+],
+"A stopped operations in B.": [
+3.588,
+-4.851
+],
+"A supplied gas to B.": [
+-7.463,
+-7.543
+],
+"A suspended B.": [
+4.042,
+-6.174
+],
+"A violated B.": [
+0.483,
+-4.229
+],
+"This is about A's government in B.": [
+-2.33,
+-4.306
+],
+"This is about A's participation in B.": [
+-6.636,
+-5.487
+],
+"This is about A's procedure against B.": [
+-1.307,
+-5.053
+],
+"This is about A's readmission to B.": [
+-5.692,
+-4.075
+],
+"This is about A's response to B.": [
+-4.427,
+-4.348
+]
+},
+"handle": {
+"A acquired rights from B.": [
+-3.362,
+-2.909
+],
+"A bought B.": [
+-5.139,
+-6.327
+],
+"A delivered B.": [
+2.672,
+-2.647
+],
+"A distributed in B.": [
+4.562,
+3.249
+],
+"A distributed releases in B.": [
+4.591,
+0.835
+],
+"A ended B.": [
+-3.676,
+-4.074
+],
+"A included B.": [
+-6.312,
+-6.497
+],
+"A joined B.": [
+-6.876,
+-5.673
+],
+"A joined a section of B.": [
+-6.88,
+-6.073
+],
+"A needed B.": [
+-5.809,
+-5.716
+],
+"A obtained a % of B.": [
+-6.297,
+-6.315
+],
+"A placed B.": [
+-2.561,
+-4.67
+],
+"A placed orders for B.": [
+-1.917,
+-0.669
+],
+"A played B.": [
+-6.338,
+-5.878
+],
+"A published B.": [
+-2.521,
+-2.336
+],
+"A signed a deal with B.": [
+-6.31,
+-4.97
+],
+"A sold B.": [
+-3.011,
+-4.369
+],
+"A sold rights through B.": [
+-1.863,
+0.125
+],
+"A sold rights to B.": [
+-3.011,
+-3.405
+],
+"A split into B.": [
+-5.692,
+-5.335
+],
+"A supplied B.": [
+-1.314,
+-1.844
+],
+"A supplied engines for B.": [
+-4.481,
+-3.744
+],
+"A supported an operation by B.": [
+-5.636,
+-5.609
+],
+"A took over B.": [
+-5.325,
+-4.09
+],
+"A took over publication in B.": [
+-2.455,
+-2.042
+],
+"A transferred as B.": [
+-5.8,
+-4.928
+],
+"A was B's company.": [
+-6.059,
+-6.059
+],
+"A was B's customer.": [
+-4.753,
+-4.518
+],
+"A was B's release.": [
+1.145,
+-2.255
+],
+"A was a name for B.": [
+-6.001,
+-5.381
+],
+"A was a subsidiary of B.": [
+-6.178,
+-5.03
+],
+"A was part of B.": [
+-6.755,
+-6.019
+],
+"A was with B.": [
+-6.767,
+-6.345
+],
+"A won B.": [
+-6.43,
+-5.337
+],
+"This is about A's customer after B.": [
+-4.691,
+-4.082
+]
+},
+"hit": {
+"A carried B.": [
+0.294,
+-4.114
+],
+"A carried attacks outside B.": [
+-1.556,
+-5.155
+],
+"A carried out B.": [
+3.889,
+-6.51
+],
+"A carried out attacks throughout B.": [
+4.337,
+-5.301
+],
+"A carried out strikes on B.": [
+4.595,
+-6.718
+],
+"A decimated B.": [
+4.522,
+-7.65
+],
+"A fired rockets at B.": [
+3.591,
+-5.457
+],
+"A hit targets in B.": [
+4.687,
+-6.584
+],
+"A massacred in B.": [
+1.376,
+3.77
+],
+"A ran to B.": [
+2.551,
+-3.054
+],
+"A renewed strikes on B.": [
+4.061,
+-5.764
+],
+"A struck B.": [
+5.043,
+-7.386
+],
+"A took place outside B.": [
+-4.64,
+-4.432
+],
+"A undermined B.": [
+3.841,
+-5.639
+],
+"A updated B.": [
+1.151,
+-4.086
+],
+"This is about A's attack in B.": [
+4.283,
+-3.668
+],
+"This is about A's attack on B.": [
+4.49,
+-5.288
+],
+"This is about A's attacks on B.": [
+4.444,
+-4.921
+]
+},
+"hold": {
+"A competed in B.": [
+-5.037,
+-5.268
+],
+"A drew into B.": [
+1.679,
+-1.955
+],
+"A entered a tournament after B.": [
+-4.992,
+-4.738
+],
+"A knew as B.": [
+-1.179,
+-2.226
+],
+"A placed B.": [
+-0.659,
+-1.707
+],
+"A qualified for B.": [
+-4.717,
+-5.016
+],
+"A qualified in B.": [
+-3.496,
+-5.054
+],
+"A regionaied B.": [
+3.447,
+0.282
+],
+"A topped a group in B.": [
+-5.058,
+-4.575
+],
+"A was B's advance.": [
+-3.833,
+-3.839
+],
+"A was a member of B.": [
+-2.546,
+-3.814
+],
+"A was a republic with B.": [
+-2.035,
+-3.361
+],
+"A was a rest for B.": [
+3.244,
+2.333
+],
+"A was advance to B.": [
+-4.061,
+-3.102
+],
+"A was an observer to B.": [
+-1.57,
+-3.79
+],
+"A was in B.": [
+-5.262,
+-5.513
+],
+"A was members of B.": [
+-1.659,
+-3.591
+],
+"A won B.": [
+-6.122,
+-3.072
+],
+"A won independence from B.": [
+-4.672,
+-4.103
+],
+"This is about A's participation in B.": [
+-5.022,
+-4.439
+]
+},
+"hunt": {
+"A addrest B.": [
+-2.642,
+-4.841
+],
+"A began in B.": [
+-6.667,
+-5.172
+],
+"A came to B.": [
+-6.23,
+-5.149
+],
+"A had B.": [
+-6.03,
+-5.423
+],
+"A mitigated B.": [
+-2.737,
+-4.867
+],
+"A mitigated interventions in B.": [
+-5.306,
+-5.165
+],
+"A organised B.": [
+-5.788,
+-5.79
+],
+"A organised tours in B.": [
+-6.075,
+-6.127
+],
+"A preyed in B.": [
+2.941,
+-4.59
+],
+"A sheltered B.": [
+-8.2,
+-6.944
+],
+"A sheltered populations of B.": [
+-8.434,
+-6.821
+],
+"A wanted B.": [
+-4.567,
+-5.991
+],
+"This is about A's leopards as B.": [
+-3.898,
+-3.959
+]
+},
+"incorporate": {
+"A acquired B.": [
+0.201,
+0.503
+],
+"A acquired a business of B.": [
+2.465,
+0.248
+],
+"A acted as B.": [
+-0.557,
+0.415
+],
+"A announced B.": [
+0.474,
+0.807
+],
+"A announced an acquisition by B.": [
+-0.452,
+-0.189
+],
+"A bought B.": [
+0.389,
+0.319
+],
+"A completed B.": [
+0.785,
+2.179
+],
+"A completed an off of B.": [
+1.796,
+0.621
+],
+"A concentrated on B.": [
+2.211,
+1.22
+],
+"A created B.": [
+-0.217,
+2.024
+],
+"A finalised B.": [
+2.015,
+1.944
+],
+"A finalised acquisition of B.": [
+-0.458,
+-0.565
+],
+"A had B.": [
+1.415,
+1.278
+],
+"A had partnerships with B.": [
+0.151,
+0.491
+],
+"A headquartered in B.": [
+-0.229,
+0.661
+],
+"A included B.": [
+1.458,
+0.653
+],
+"A knew as B.": [
+-1.467,
+-0.565
+],
+"A owned B.": [
+0.096,
+0.716
+],
+"A sold B.": [
+0.386,
+1.804
+],
+"A sold a division to B.": [
+-0.183,
+1.757
+],
+"A targeted B.": [
+-1.806,
+-3.59
+],
+"A was B's company.": [
+1.061,
+1.01
+],
+"A was a company for B.": [
+1.303,
+2.601
+]
+},
+"land in": {
+"A accompanied B.": [
+-2.645,
+-2.594
+],
+"A accorded to B.": [
+-6.091,
+-5.228
+],
+"A agreed to B.": [
+-5.874,
+-5.699
+],
+"A arrived in B.": [
+-5.664,
+-4.721
+],
+"A assisted B.": [
+-4.925,
+-4.122
+],
+"A committed B.": [
+-0.041,
+-3.381
+],
+"A comprised B.": [
+-1.85,
+-3.692
+],
+"A conducted B.": [
+-0.806,
+-4.085
+],
+"A conducted missions in B.": [
+1.748,
+-5.195
+],
+"A controlled B.": [
+-1.49,
+-5.62
+],
+"A decided in B.": [
+-4.721,
+-4.862
+],
+"A declared a neutrality after B.": [
+-5.339,
+-3.714
+],
+"A deployed B.": [
+1.989,
+-3.043
+],
+"A deployed along B.": [
+3.109,
+-3.947
+],
+"A deployed forces in B.": [
+5.028,
+-5.969
+],
+"A deployed hundreds of B.": [
+3.754,
+-0.794
+],
+"A deployed hundreds to B.": [
+4.187,
+-5.141
+],
+"A deployed to B.": [
+3.506,
+-5.201
+],
+"A deployed troops for B.": [
+4.547,
+-4.274
+],
+"A deployed troops to B.": [
+4.688,
+-6.49
+],
+"A deployed with B.": [
+1.826,
+-0.003
+],
+"A destroyed B.": [
+-2.873,
+-4.639
+],
+"A enlarged B.": [
+-3.888,
+-4.686
+],
+"A enlarged origins in B.": [
+-0.968,
+-4.528
+],
+"A established B.": [
+-1.069,
+-4.377
+],
+"A established a presence in B.": [
+-0.46,
+-5.405
+],
+"A feared B.": [
+-5.908,
+-5.411
+],
+"A feared a move against B.": [
+-6.23,
+-5.138
+],
+"A had an impact on B.": [
+-6.761,
+-6.736
+],
+"A handed over B.": [
+-5.854,
+-4.337
+],
+"A handed over control to B.": [
+-3.998,
+-3.866
+],
+"A handed over positions in B.": [
+-3.693,
+-4.521
+],
+"A invaded B.": [
+1.232,
+-6.215
+],
+"A kept B.": [
+-3.812,
+-4.171
+],
+"A kept soldiers in B.": [
+3.945,
+-3.819
+],
+"A landed in B.": [
+-4.876,
+-5.668
+],
+"A landed on B.": [
+-3.372,
+-6.701
+],
+"A left B.": [
+-6.441,
+-5.654
+],
+"A obtained B.": [
+-4.566,
+-4.218
+],
+"A obtained origins in B.": [
+-2.646,
+-5.411
+],
+"A occupied B.": [
+1.322,
+-5.871
+],
+"A ordered B.": [
+-2.881,
+-3.556
+],
+"A participated in B.": [
+-2.923,
+-3.558
+],
+"A played B.": [
+-2.525,
+-4.776
+],
+"A played a role in B.": [
+-5.951,
+-6.268
+],
+"A provided B.": [
+-3.284,
+-4.043
+],
+"A provided bases for B.": [
+-0.192,
+0.141
+],
+"A provided troops as B.": [
+4.109,
+-2.121
+],
+"A remained B.": [
+-3.69,
+-3.636
+],
+"A remained in B.": [
+-5.464,
+-4.262
+],
+"A returned as B.": [
+-3.861,
+-2.537
+],
+"A returned to B.": [
+-4.239,
+-3.925
+],
+"A sanctioned B.": [
+-5.319,
+-5.296
+],
+"A sanctioned a stationing in B.": [
+0.361,
+-2.744
+],
+"A sanctioned a stationing of B.": [
+-1.155,
+-1.506
+],
+"A scaled down B.": [
+-5.271,
+-4.384
+],
+"A scaled down numbers from B.": [
+-4.023,
+-1.458
+],
+"A scaled down numbers of B.": [
+-4.165,
+-2.957
+],
+"A sent B.": [
+-1.984,
+-4.402
+],
+"A sent from B.": [
+-1.363,
+-2.639
+],
+"A served B.": [
+-1.709,
+-2.029
+],
+"A served in B.": [
+1.71,
+0.199
+],
+"A served with B.": [
+0.361,
+0.404
+],
+"A spilt over into B.": [
+-2.479,
+-3.815
+],
+"A stationed a brigade in B.": [
+4.639,
+-4.788
+],
+"A stationed in B.": [
+0.145,
+-4.607
+],
+"A supplied B.": [
+-1.995,
+-3.272
+],
+"A supported B.": [
+-6.412,
+-5.614
+],
+"A took up B.": [
+-0.035,
+-3.663
+],
+"A took up posts on B.": [
+2.747,
+-5.13
+],
+"A took up posts with B.": [
+1.183,
+0.204
+],
+"A was B's expatriates.": [
+-4.341,
+-2.291
+],
+"A was B's territory.": [
+-5.198,
+-4.564
+],
+"A was a part of B.": [
+-4.915,
+-4.426
+],
+"A was during B.": [
+-5.707,
+-3.458
+],
+"A was harbours of B.": [
+-4.286,
+-4.301
+],
+"A was members of B.": [
+-4.862,
+-3.445
+],
+"A's advisors were deployed in B.": [
+-1.8,
+-1.493
+],
+"A's brigade was stationed in B.": [
+4.329,
+-0.474
+],
+"A's quarter was committed to B.": [
+-0.252,
+0.354
+],
+"A's rest was handed to B.": [
+-3.696,
+-3.062
+],
+"This is about A's force in B.": [
+3.849,
+-4.593
+],
+"This is about A's initiatives in B.": [
+-4.689,
+-5.134
+],
+"This is about A's invasion of B.": [
+2.564,
+-6.007
+],
+"This is about A's involvement in B.": [
+-3.519,
+-4.71
+],
+"This is about A's move against B.": [
+-4.057,
+-5.778
+],
+"This is about A's position in B.": [
+-4.005,
+-5.05
+],
+"This is about A's presence in B.": [
+-1.985,
+-3.963
+],
+"This is about A's troops in B.": [
+4.518,
+-3.915
+],
+"This is about travel from A to B.": [
+-3.912,
+-4.724
+]
+},
+"launch for": {
+"A acquired B.": [
+-0.706,
+-0.862
+],
+"A acquired a number of B.": [
+0.068,
+-0.475
+],
+"A acted under B.": [
+-0.375,
+-0.966
+],
+"A acted with B.": [
+0.101,
+-0.543
+],
+"A announced B.": [
+3.196,
+-0.679
+],
+"A announced an acquisition of B.": [
+2.627,
+-0.347
+],
+"A bought B.": [
+-0.476,
+-1.372
+],
+"A changed to B.": [
+0.405,
+0.486
+],
+"A commenced operations at B.": [
+4.204,
+-0.544
+],
+"A contributed B.": [
+1.262,
+-1.796
+],
+"A developed an engine in B.": [
+2.787,
+-0.999
+],
+"A dominated B.": [
+-0.281,
+-3.926
+],
+"A established B.": [
+2.235,
+-2.518
+],
+"A explored B.": [
+0.936,
+-0.957
+],
+"A formed B.": [
+1.961,
+-1.987
+],
+"A formed a partnership with B.": [
+2.527,
+0.508
+],
+"A formed a venture with B.": [
+3.711,
+1.901
+],
+"A grew B.": [
+0.752,
+-0.105
+],
+"A had B.": [
+-1.889,
+-2.54
+],
+"A had a headquarters in B.": [
+-2.002,
+-0.831
+],
+"A included B.": [
+-0.189,
+-1.796
+],
+"A launched B.": [
+3.792,
+-4.209
+],
+"A listed B.": [
+1.34,
+-1.52
+],
+"A made B.": [
+1.702,
+-2.968
+],
+"A made a bid for B.": [
+4.413,
+-5.005
+],
+"A maintained B.": [
+-1.352,
+-2.548
+],
+"A maintained a headquarters in B.": [
+-1.24,
+-0.513
+],
+"A manufactured B.": [
+1.535,
+-2.629
+],
+"A operated B.": [
+0.099,
+-1.815
+],
+"A owned B.": [
+-2.53,
+-3.323
+],
+"A partnered with B.": [
+1.067,
+0.176
+],
+"A pressed on B.": [
+1.346,
+-2.886
+],
+"A pressed with B.": [
+0.759,
+-0.464
+],
+"A provided B.": [
+1.649,
+-2.756
+],
+"A provided a tech to B.": [
+2.758,
+-3.205
+],
+"A purchased B.": [
+-0.422,
+-1.437
+],
+"A purchased a line from B.": [
+-0.599,
+1.941
+],
+"A raised B.": [
+0.919,
+-1.574
+],
+"A raised a round from B.": [
+1.931,
+2.692
+],
+"A sold B.": [
+-4.36,
+-1.927
+],
+"A sold computers under B.": [
+2.75,
+1.872
+],
+"A started with B.": [
+2.537,
+2.17
+],
+"A took on B.": [
+-1.312,
+-4.236
+],
+"A took stake in B.": [
+1.113,
+-1.169
+],
+"A took step on B.": [
+0.782,
+-4.128
+],
+"A used B.": [
+-0.319,
+-0.215
+],
+"A was B's applicant.": [
+1.36,
+0.424
+],
+"A was B's company.": [
+1.155,
+-0.107
+],
+"A was B's manufacturer.": [
+1.688,
+-0.847
+],
+"A was B's release.": [
+3.538,
+2.937
+],
+"A was B's subsidiary.": [
+-0.141,
+-0.321
+],
+"A was a manufacturer of B.": [
+1.598,
+-0.082
+],
+"A was a part of B.": [
+-2.838,
+-2.105
+],
+"A was an importer of B.": [
+2.077,
+0.757
+],
+"A was at B.": [
+-4.723,
+-2.906
+],
+"A was part of B.": [
+-3.013,
+-2.038
+],
+"This is about A's ideas for B.": [
+2.829,
+-2.987
+],
+"This is about A's partners with B.": [
+-0.118,
+-1.706
+],
+"This is about A's release of B.": [
+3.587,
+0.218
+],
+"This is about A's subsidiary of B.": [
+1.254,
+-1.348
+]
+},
+"lift": {
+"A applied B.": [
+-2.95,
+-4.425
+],
+"A applied sanctions over B.": [
+-7.876,
+-6.024
+],
+"A authorized B.": [
+0.077,
+-3.874
+],
+"A authorized companies with B.": [
+-0.718,
+-3.853
+],
+"A began B.": [
+-1.785,
+-4.062
+],
+"A began operations in B.": [
+-1.042,
+-3.103
+],
+"A boosted B.": [
+-1.757,
+-4.932
+],
+"A called for B.": [
+-4.085,
+-6.434
+],
+"A curbed B.": [
+-4.546,
+-6.095
+],
+"A curbed sanctions on B.": [
+1.145,
+-3.843
+],
+"A demanded B.": [
+-3.272,
+-5.236
+],
+"A demanded sanctions against B.": [
+-7.623,
+-5.498
+],
+"A encouraged B.": [
+-3.761,
+-5.871
+],
+"A encouraged elections in B.": [
+-3.932,
+-5.21
+],
+"A imposed B.": [
+-6.994,
+-5.524
+],
+"A imposed sanctions on B.": [
+-7.827,
+-6.016
+],
+"A included B.": [
+-3.958,
+-5.117
+],
+"A lifted B.": [
+-1.082,
+-4.858
+],
+"A lifted sanctions against B.": [
+4.949,
+-5.804
+],
+"A lifted sanctions on B.": [
+4.983,
+-5.951
+],
+"A placed B.": [
+-1.845,
+-4.894
+],
+"A placed sanctions on B.": [
+-7.95,
+-5.997
+],
+"A relaxed B.": [
+-0.787,
+-2.156
+],
+"A relaxed curbs on B.": [
+4.201,
+-2.167
+],
+"A rescinded B.": [
+0.03,
+-4.278
+],
+"A rescinded a ban on B.": [
+4.158,
+-2.947
+],
+"A resumed B.": [
+-0.855,
+-2.769
+],
+"A resumed negotiations in B.": [
+-2.765,
+-3.995
+],
+"A sold goods into B.": [
+-2.893,
+-4.441
+],
+"A supported B.": [
+-3.559,
+-5.162
+],
+"A supported a lifting of B.": [
+0.505,
+-2.864
+],
+"A was an ally of B.": [
+-6.197,
+-5.89
+],
+"This is about A's companies with B.": [
+-5.103,
+-5.482
+],
+"This is about A's sanctions against B.": [
+-6.014,
+-5.982
+]
+},
+"localize": {
+"A archived on B.": [
+-0.581,
+0.486
+],
+"A assembled B.": [
+0.187,
+-1.052
+],
+"A did B.": [
+-0.056,
+-0.395
+],
+"A handled B.": [
+0.011,
+-1.212
+],
+"A handled localisation of B.": [
+-0.009,
+-3.678
+],
+"A licensed stores across B.": [
+1.805,
+1.703
+],
+"A owned B.": [
+-1.435,
+-0.132
+]
+},
+"mediate": {
+"A accorded to B.": [
+0.954,
+-1.833
+],
+"A bolstered within B.": [
+1.651,
+0.099
+],
+"A categorized B.": [
+0.455,
+-4.126
+],
+"A considered B.": [
+-1.3,
+-3.051
+],
+"A designated B.": [
+0.707,
+-1.97
+],
+"A established B.": [
+0.499,
+-2.393
+],
+"A established relationships with B.": [
+-0.673,
+-2.247
+],
+"A expressed B.": [
+0.653,
+-3.802
+],
+"A expressed preference for B.": [
+0.757,
+-2.625
+],
+"A had a status in B.": [
+-3.467,
+-2.517
+],
+"A held B.": [
+-1.579,
+-5.144
+],
+"A held memberships in B.": [
+-1.19,
+-2.918
+],
+"A hosted B.": [
+0.04,
+-3.431
+],
+"A mediated for B.": [
+4.851,
+-7.086
+],
+"A mediated negotiations between B.": [
+2.694,
+-6.147
+],
+"A moved B.": [
+1.275,
+-2.538
+],
+"A played a role between B.": [
+2.123,
+-2.306
+],
+"A played a role in B.": [
+0.229,
+-2.011
+],
+"A reached B.": [
+-0.569,
+-2.353
+],
+"A reached an agreement in B.": [
+-0.134,
+-0.472
+],
+"A requested B.": [
+-0.659,
+-0.986
+],
+"A strained B.": [
+-5.74,
+-4.782
+],
+"A strained relations between B.": [
+-5.451,
+-5.12
+],
+"A supported B.": [
+-1.342,
+-3.261
+],
+"A was a destination for B.": [
+0.652,
+-1.404
+],
+"A was a location with B.": [
+-1.395,
+-2.304
+],
+"A was a member of B.": [
+-3.361,
+-3.064
+],
+"A was a partner in B.": [
+-1.296,
+-1.563
+],
+"A was a partner of B.": [
+-1.387,
+-2.155
+],
+"A was a role in B.": [
+-0.641,
+-2.332
+],
+"A was a state in B.": [
+-2.591,
+-2.933
+],
+"A was a state of B.": [
+-1.404,
+-2.036
+],
+"A was in B.": [
+-4.266,
+-3.939
+],
+"This is about A's efforts in B.": [
+-1.062,
+-3.441
+],
+"This is about A's role in B.": [
+-2.019,
+-3.731
+]
+},
+"mine": {
+"A came from B.": [
+-6.962,
+-6.931
+],
+"A conducted B.": [
+-3.849,
+-4.972
+],
+"A conducted activities in B.": [
+-7.01,
+-5.756
+],
+"A controlled projects in B.": [
+-5.308,
+-5.295
+],
+"A developed B.": [
+-6.615,
+-5.748
+],
+"A drilled in B.": [
+-1.615,
+-5.178
+],
+"A drilled wells in B.": [
+-3.24,
+-5.902
+],
+"A experienced B.": [
+-7.288,
+-7.062
+],
+"A exploited B.": [
+-6.512,
+-5.724
+],
+"A extended B.": [
+-6.674,
+-5.787
+],
+"A found a bust in B.": [
+-4.592,
+-4.936
+],
+"A grew in B.": [
+-4.474,
+-5.253
+],
+"A had B.": [
+-6.905,
+-6.985
+],
+"A had an operation in B.": [
+-6.518,
+-5.711
+],
+"A had assets in B.": [
+-6.92,
+-5.255
+],
+"A had deposits for B.": [
+-0.94,
+-2.243
+],
+"A had mines in B.": [
+4.242,
+-3.769
+],
+"A headed for B.": [
+-6.924,
+-6.414
+],
+"A hosted a % of B.": [
+-5.334,
+-6.932
+],
+"A inspected vehicles in B.": [
+-6.621,
+-6.012
+],
+"A joined B.": [
+-7.051,
+-7.088
+],
+"A laid B.": [
+-6.721,
+-5.907
+],
+"A laid along B.": [
+-6.464,
+-5.58
+],
+"A laid around B.": [
+-6.647,
+-6.084
+],
+"A laid millions along B.": [
+-3.186,
+-6.927
+],
+"A laid millions around B.": [
+-3.159,
+-7.48
+],
+"A lain to B.": [
+-6.756,
+-6.782
+],
+"A located in B.": [
+-6.931,
+-6.96
+],
+"A lost a piece of B.": [
+-5.522,
+-6.142
+],
+"A operated B.": [
+-6.681,
+-5.505
+],
+"A operated in B.": [
+-6.652,
+-5.758
+],
+"A operated mines in B.": [
+2.992,
+-6.213
+],
+"A owned B.": [
+-6.752,
+-5.593
+],
+"A probed into B.": [
+-4.578,
+-5.781
+],
+"A purchased B.": [
+-6.246,
+-6.719
+],
+"A referred B.": [
+-6.46,
+-6.926
+],
+"A renamed B.": [
+-5.465,
+-5.99
+],
+"A served as B.": [
+-7.122,
+-7.02
+],
+"A suffered from B.": [
+-6.751,
+-6.819
+],
+"A took over B.": [
+-6.384,
+-6.134
+],
+"A took over leadership of B.": [
+-6.015,
+-5.646
+],
+"A used mining as B.": [
+-0.73,
+-0.442
+],
+"A was B's mine.": [
+1.515,
+0.713
+],
+"A was B's mines.": [
+2.529,
+3.103
+],
+"A was B's minière.": [
+-6.711,
+-6.947
+],
+"A was a mine in B.": [
+2.475,
+2.124
+],
+"A was a part of B.": [
+-6.979,
+-6.849
+],
+"A was a subsidiary of B.": [
+-6.97,
+-6.812
+],
+"A was across B.": [
+-6.907,
+-7.16
+],
+"A was an exporter in B.": [
+-5.454,
+-5.665
+],
+"A was an exporter of B.": [
+-5.97,
+-6.84
+],
+"A was an operator in B.": [
+-6.225,
+-5.421
+],
+"A was countries of B.": [
+-7.09,
+-7.04
+],
+"A was in B.": [
+-6.918,
+-7.041
+],
+"A was property of B.": [
+-7.2,
+-6.822
+],
+"This is about A's mine in B.": [
+3.549,
+-4.521
+],
+"This is about A's mining in B.": [
+3.915,
+-3.971
+],
+"This is about A's village of B.": [
+-7.028,
+-7.01
+]
+},
+"model on": {
+"A guided interactions with B.": [
+-0.939,
+-1.818
+],
+"A was B's country.": [
+-1.232,
+-1.381
+],
+"A was a model for B.": [
+3.444,
+3.71
+],
+"A was a participant in B.": [
+-4.019,
+-4.454
+],
+"This is about A's image around B.": [
+-0.297,
+-2.027
+]
+},
+"mount": {
+"A came from B.": [
+0.814,
+0.008
+],
+"A disposed B.": [
+-0.28,
+-3.878
+],
+"A diversified into B.": [
+2.807,
+2.204
+],
+"A formed B.": [
+0.264,
+-0.101
+],
+"A merged with B.": [
+1.406,
+1.403
+],
+"A operated B.": [
+0.061,
+-1.671
+],
+"A rebranded B.": [
+1.075,
+0.037
+],
+"A was B's transport.": [
+3.019,
+1.625
+],
+"A was part of B.": [
+1.788,
+1.728
+]
+},
+"nationalize": {
+"A acquired B.": [
+1.7,
+-4.915
+],
+"A acquired acts in B.": [
+-0.586,
+-5.732
+],
+"A did business in B.": [
+-4.629,
+-5.114
+],
+"A had B.": [
+-1.505,
+-4.34
+],
+"A leased B.": [
+-4.426,
+-4.749
+],
+"A leased a title to B.": [
+-4.753,
+-3.095
+],
+"A leased lands to B.": [
+-6.309,
+-4.624
+],
+"A nationalized B.": [
+1.611,
+-5.829
+],
+"A nationalized companies in B.": [
+3.018,
+-6.33
+],
+"A ranked among B.": [
+-4.421,
+-4.442
+],
+"A received goods from B.": [
+-4.985,
+-2.851
+],
+"A was B's confederation.": [
+-0.916,
+-0.5
+],
+"A was a member of B.": [
+-2.841,
+-4.322
+],
+"This is about A's companies in B.": [
+-2.611,
+-3.272
+],
+"This is about A's independence as B.": [
+-3.607,
+-3.665
+],
+"This is about A's rating as B.": [
+-4.739,
+-4.723
+]
+},
+"negotiate for": {
+"A aided B.": [
+-4.307,
+-4.547
+],
+"A arrested B.": [
+-7.507,
+-5.229
+],
+"A began negotiations with B.": [
+0.419,
+-1.291
+],
+"A bolstered within B.": [
+0.507,
+-1.912
+],
+"A categorized B.": [
+-2.646,
+-3.992
+],
+"A controlled B.": [
+-1.386,
+-3.593
+],
+"A controlled movements from B.": [
+-0.901,
+-1.61
+],
+"A controlled movements into B.": [
+-1.236,
+-4.324
+],
+"A convinced B.": [
+1.303,
+-1.106
+],
+"A cooperated in B.": [
+-0.838,
+-1.162
+],
+"A established B.": [
+-0.748,
+-1.873
+],
+"A established an agreement with B.": [
+-0.18,
+-1.605
+],
+"A formed B.": [
+-0.704,
+-2.646
+],
+"A gained B.": [
+-1.747,
+-3.067
+],
+"A governed B.": [
+-0.959,
+-3.885
+],
+"A governed trade between B.": [
+-0.114,
+-3.722
+],
+"A handled B.": [
+-0.295,
+-4.013
+],
+"A handled relations with B.": [
+-1.214,
+-4.262
+],
+"A held B.": [
+-2.902,
+-5.123
+],
+"A held relations with B.": [
+-4.738,
+-5.005
+],
+"A hinged on B.": [
+-0.48,
+-1.212
+],
+"A hinged on a contract with B.": [
+-0.222,
+-0.852
+],
+"A hired B.": [
+-0.453,
+-2.254
+],
+"A hosted B.": [
+-2.165,
+-3.979
+],
+"A hosted rounds of B.": [
+-0.346,
+-2.086
+],
+"A improved B.": [
+-1.26,
+-3.725
+],
+"A improved relations between B.": [
+-1.902,
+-3.912
+],
+"A included B.": [
+-1.772,
+-3.345
+],
+"A increased exports to B.": [
+-1.865,
+-5.232
+],
+"A intervened in B.": [
+-1.004,
+-4.576
+],
+"A maintained B.": [
+-0.511,
+-2.723
+],
+"A negotiated an agreement with B.": [
+0.618,
+-2.787
+],
+"A played a role as B.": [
+-5.546,
+-4.527
+],
+"A ratified a signature between B.": [
+-0.402,
+-1.717
+],
+"A ratified a signature to B.": [
+-0.46,
+-2.57
+],
+"A reached B.": [
+-1.877,
+-2.827
+],
+"A reached an agreement in B.": [
+-0.422,
+-1.365
+],
+"A saw B.": [
+-5.484,
+-4.551
+],
+"A secured B.": [
+1.543,
+-2.428
+],
+"A secured an allyship through B.": [
+1.471,
+1.404
+],
+"A secured an allyship with B.": [
+0.953,
+-0.506
+],
+"A signed B.": [
+0.552,
+-2.223
+],
+"A signed agreements with B.": [
+-0.087,
+-1.33
+],
+"A signed deal in B.": [
+-1.329,
+-2.176
+],
+"A signed deal with B.": [
+-0.28,
+-1.288
+],
+"A was B's relations.": [
+-1.273,
+-2.742
+],
+"A was B.": [
+-4.614,
+-4.473
+],
+"A was a member of B.": [
+-5.803,
+-5.302
+],
+"A was a partner in B.": [
+-2.914,
+-3.307
+],
+"A was a partner of B.": [
+-2.723,
+-3.925
+],
+"A was a signatory to B.": [
+0.247,
+-1.219
+],
+"A was part of B.": [
+-5.096,
+-5.074
+],
+"A was trade between B.": [
+-0.022,
+-1.609
+],
+"A wrought with B.": [
+-0.109,
+-0.312
+],
+"A's creation was led to B.": [
+-3.318,
+-2.337
+],
+"This is about A's ambassador to B.": [
+-2.579,
+-4.406
+],
+"This is about A's relations of B.": [
+-4.104,
+-4.944
+],
+"This is about A's relations with B.": [
+-5.098,
+-5.346
+]
+},
+"open for": {
+"A acquired brands as B.": [
+1.458,
+1.397
+],
+"A added B.": [
+2.687,
+0.762
+],
+"A entered B.": [
+2.555,
+-0.267
+],
+"A established B.": [
+1.706,
+-2.567
+],
+"A expanded into B.": [
+3.287,
+0.357
+],
+"A experimented with B.": [
+2.391,
+0.213
+],
+"A introduced a brand for B.": [
+3.952,
+-1.314
+],
+"A joined B.": [
+2.149,
+1.485
+],
+"A opened B.": [
+2.755,
+-4.595
+],
+"A opened in B.": [
+2.982,
+1.624
+],
+"A opened stores in B.": [
+3.555,
+-2.232
+],
+"A produced B.": [
+1.377,
+-1.772
+],
+"A was a partner for B.": [
+1.772,
+1.127
+],
+"A was in B.": [
+-0.394,
+0.883
+],
+"This is about A's move into B.": [
+2.776,
+1.276
+],
+"This is about A's plans for B.": [
+1.667,
+-0.891
+],
+"This is about A's precursor to B.": [
+1.909,
+-0.604
+]
+},
+"order from": {
+"A acquired B.": [
+-1.926,
+-2.979
+],
+"A announced B.": [
+-2.986,
+-1.815
+],
+"A announced an order for B.": [
+2.194,
+2.561
+],
+"A bought shares in B.": [
+-2.463,
+-4.274
+],
+"A brought in B.": [
+1.458,
+-0.787
+],
+"A experienced B.": [
+-4.442,
+-2.73
+],
+"A forced B.": [
+-0.418,
+-0.861
+],
+"A found B.": [
+-3.358,
+-2.556
+],
+"A handled B.": [
+-1.954,
+-1.348
+],
+"A included B.": [
+-1.758,
+-2.154
+],
+"A manufactured B.": [
+-1.541,
+-0.287
+],
+"A operated B.": [
+-2.316,
+-3.224
+],
+"A operated services from B.": [
+-0.141,
+0.073
+],
+"A operated services with B.": [
+-1.907,
+-1.696
+],
+"A ordered B.": [
+3.086,
+-2.088
+],
+"A ordered chips from B.": [
+4.282,
+-2.195
+],
+"A owned B.": [
+-2.994,
+-2.848
+],
+"A owned a % of B.": [
+-4.213,
+-3.626
+],
+"A put B.": [
+-1.565,
+-1.212
+],
+"A received B.": [
+-0.425,
+-1.071
+],
+"A received an order to B.": [
+1.546,
+1.461
+],
+"A recorded B.": [
+-3.252,
+-3.63
+],
+"A recorded order for B.": [
+2.147,
+1.897
+],
+"A reduced B.": [
+-2.157,
+-2.139
+],
+"A secured B.": [
+-1.051,
+-0.979
+],
+"A secured a contract with B.": [
+0.692,
+1.083
+],
+"A served B.": [
+0.073,
+1.344
+],
+"A sold B.": [
+-2.534,
+0.799
+],
+"A sold hulls to B.": [
+0.124,
+3.426
+],
+"A supplied B.": [
+0.872,
+2.962
+],
+"A supplied parts for B.": [
+1.609,
+3.919
+],
+"A used B.": [
+1.38,
+-1.223
+],
+"A was after B.": [
+-1.683,
+-3.489
+],
+"A was links to B.": [
+-4.796,
+-2.808
+],
+"This is about A's access to B.": [
+-2.871,
+-2.501
+],
+"This is about A's chips in B.": [
+1.021,
+2.231
+],
+"This is about A's invests in B.": [
+-1.654,
+-1.954
+],
+"This is about A's subsidiary of B.": [
+-1.607,
+-1.173
+]
+},
+"organize for": {
+"A accorded to B.": [
+0.78,
+0.242
+],
+"A addrest B.": [
+2.182,
+0.126
+],
+"A addrest issues in B.": [
+2.621,
+0.549
+],
+"A advanced B.": [
+1.708,
+-0.195
+],
+"A attended B.": [
+-1.234,
+0.353
+],
+"A began a commitment to B.": [
+2.306,
+-0.623
+],
+"A began in B.": [
+0.633,
+2.249
+],
+"A changed a name to B.": [
+-0.025,
+-1.24
+],
+"A changed to B.": [
+-0.913,
+0.117
+],
+"A contributed trillions to B.": [
+2.776,
+0.859
+],
+"A created B.": [
+3.365,
+-1.615
+],
+"A debriefed B.": [
+3.045,
+-1.419
+],
+"A defined B.": [
+2.176,
+0.427
+],
+"A defined a mission as B.": [
+2.885,
+-0.001
+],
+"A divested B.": [
+-3.438,
+-2.716
+],
+"A drew B.": [
+0.791,
+1.276
+],
+"A established B.": [
+3.447,
+-2.871
+],
+"A established a group of B.": [
+4.28,
+-3.215
+],
+"A formed B.": [
+3.903,
+-2.69
+],
+"A formed a team with B.": [
+4.131,
+0.746
+],
+"A formed partnerships with B.": [
+3.376,
+1.542
+],
+"A founded B.": [
+3.357,
+-0.543
+],
+"A funded B.": [
+2.917,
+-0.505
+],
+"A grew to B.": [
+-0.438,
+0.84
+],
+"A had a relationship with B.": [
+-1.887,
+-1.294
+],
+"A had a status with B.": [
+-2.169,
+0.592
+],
+"A held B.": [
+3.439,
+-2.378
+],
+"A held positions at B.": [
+1.451,
+1.248
+],
+"A helped B.": [
+2.293,
+-1.613
+],
+"A included B.": [
+2.09,
+-0.283
+],
+"A initiated action against B.": [
+-3.03,
+-5.051
+],
+"A involved B.": [
+2.317,
+1.696
+],
+"A involved sections of B.": [
+3.338,
+2.653
+],
+"A joined B.": [
+-0.707,
+-0.343
+],
+"A knew as B.": [
+-2.396,
+-1.534
+],
+"A launched with B.": [
+3.062,
+3.521
+],
+"A made B.": [
+2.308,
+1.626
+],
+"A made representations to B.": [
+3.269,
+-3.675
+],
+"A managed B.": [
+3.8,
+-3.441
+],
+"A named a facility after B.": [
+2.856,
+0.483
+],
+"A observed B.": [
+-1.754,
+-2.665
+],
+"A persuaded B.": [
+0.168,
+-1.639
+],
+"A represented to B.": [
+2.802,
+0.643
+],
+"A rolled out stores under B.": [
+3.774,
+3.058
+],
+"A sponsored B.": [
+3.192,
+-1.188
+],
+"A stabilized B.": [
+3.1,
+-1.066
+],
+"A started B.": [
+3.392,
+-1.687
+],
+"A supplied B.": [
+3.53,
+-1.688
+],
+"A took on B.": [
+-1.339,
+-4.9
+],
+"A took on projects for B.": [
+4.633,
+-1.783
+],
+"A took part in B.": [
+0.99,
+1.591
+],
+"A used B.": [
+1.03,
+1.851
+],
+"A visited B.": [
+-1.986,
+-2.649
+],
+"A was B's organization.": [
+4.288,
+3.917
+],
+"A was a member of B.": [
+-3.006,
+-1.214
+],
+"A was a timeline of B.": [
+0.076,
+2.082
+],
+"A was members of B.": [
+-1.867,
+-0.905
+],
+"A was part of B.": [
+-0.625,
+0.331
+],
+"A was report of B.": [
+-0.397,
+1.411
+],
+"A was report to B.": [
+0.164,
+-0.721
+],
+"A wrought as B.": [
+3.372,
+1.562
+],
+"A wrought on B.": [
+2.871,
+-0.119
+],
+"A wrought with B.": [
+2.875,
+2.714
+],
+"A wrought within B.": [
+3.332,
+2.143
+],
+"This is about A's dispute with B.": [
+-2.387,
+-4.142
+],
+"This is about A's usage of B.": [
+0.415,
+-0.458
+]
+},
+"outsell": {
+"A beat out B.": [
+0.346,
+-6.227
+],
+"A beat out behemoths in B.": [
+1.929,
+-5.995
+],
+"A bought stake in B.": [
+-3.316,
+-5.675
+],
+"A discontinued a drink in B.": [
+-3.787,
+-3.664
+],
+"A outsold B.": [
+4.965,
+-7.71
+],
+"A was in B.": [
+-6.04,
+-5.769
+]
+},
+"outvote": {
+"A abstained a resolution from B.": [
+-1.881,
+-1.535
+],
+"A abstained from B.": [
+-0.76,
+-2.719
+],
+"A accorded to B.": [
+-8.259,
+-7.053
+],
+"A denied B.": [
+0.32,
+-3.801
+],
+"A denied a right at B.": [
+-1.129,
+-4.643
+],
+"A denied a right of B.": [
+-0.182,
+-4.749
+],
+"A lifted B.": [
+-6.784,
+-6.268
+],
+"A lifted a ban on B.": [
+-3.208,
+-5.657
+],
+"A lost B.": [
+-1.627,
+0.245
+],
+"A passed a vote with B.": [
+-8.398,
+-7.907
+],
+"A passed with B.": [
+-8.38,
+-8.297
+],
+"A removed B.": [
+0.284,
+-4.774
+],
+"A ruled B.": [
+-5.451,
+-7.513
+],
+"A voted against B.": [
+5.113,
+-5.09
+],
+"A was B's country.": [
+-6.691,
+-7.899
+],
+"A was a country in B.": [
+-5.587,
+-5.918
+],
+"A was an ally of B.": [
+-8.472,
+-8.921
+],
+"This is about travel from A to B.": [
+-5.216,
+-5.007
+]
+},
+"package": {
+"A acquired B.": [
+-1.863,
+-2.612
+],
+"A became in B.": [
+-2.808,
+-1.327
+],
+"A bought B.": [
+-1.733,
+-2.583
+],
+"A built B.": [
+-2.562,
+0.647
+],
+"A distributed B.": [
+3.661,
+1.647
+],
+"A included B.": [
+-0.274,
+-1.284
+],
+"A installed B.": [
+-0.41,
+-1.428
+],
+"A laid off B.": [
+-1.343,
+-2.437
+],
+"A launched B.": [
+1.079,
+0.557
+],
+"A made B.": [
+0.165,
+0.63
+],
+"A merchandised B.": [
+4.432,
+-0.652
+],
+"A owned B.": [
+-1.564,
+-1.078
+],
+"A produced B.": [
+0.372,
+1.461
+],
+"A pushed B.": [
+-0.73,
+-1.385
+],
+"A sold B.": [
+0.663,
+0.111
+],
+"A sold around B.": [
+1.384,
+0.565
+],
+"A sold to B.": [
+-1.49,
+-0.308
+],
+"A started production at B.": [
+0.761,
+2.401
+],
+"A supplied B.": [
+1.545,
+1.584
+],
+"A supplied packs for B.": [
+4.3,
+0.865
+],
+"A used B.": [
+0.496,
+1.063
+],
+"A was B's manufacturer.": [
+3.018,
+1.888
+],
+"A was B's nestle-confectionery.co.uk/brands/rowntrees.": [
+3.227,
+2.347
+],
+"A was a bottler of B.": [
+4.272,
+1.14
+],
+"A was a company in B.": [
+-2.2,
+-0.887
+],
+"This is about A's factories as B.": [
+-0.066,
+-1.021
+]
+},
+"permit": {
+"A bagged B.": [
+1.441,
+1.953
+],
+"A believed to B.": [
+1.885,
+1.05
+],
+"A entered B.": [
+2.462,
+2.771
+],
+"A established B.": [
+1.667,
+0.585
+],
+"A footballed B.": [
+0.724,
+0.752
+],
+"A permitted B.": [
+2.833,
+-2.095
+],
+"A provided B.": [
+3.268,
+0.158
+],
+"A published xis for B.": [
+3.487,
+2.258
+],
+"A published xis of B.": [
+2.162,
+1.325
+],
+"A removed a kit from B.": [
+-3.511,
+-0.386
+],
+"A routed through B.": [
+2.562,
+2.655
+],
+"A was a benefactor of B.": [
+2.664,
+2.782
+],
+"A was a customer of B.": [
+1.589,
+3.089
+],
+"This is about A's wars in B.": [
+-0.305,
+-0.824
+],
+"This is about A's wars to B.": [
+2.72,
+0.782
+]
+},
+"persecute": {
+"A accused B.": [
+-3.167,
+-4.609
+],
+"A blocked B.": [
+-1.06,
+-5.13
+],
+"A blocked religions in B.": [
+-0.843,
+-4.595
+],
+"A committed rapes against B.": [
+0.948,
+-4.014
+],
+"A congregated in B.": [
+-6.064,
+-6.377
+],
+"A faced B.": [
+-5.759,
+-6.015
+],
+"A fled B.": [
+-4.707,
+-3.496
+],
+"A fled a conversos to B.": [
+-6.225,
+-5.734
+],
+"A fled from B.": [
+-4.814,
+-3.208
+],
+"A fled people from B.": [
+-5.107,
+-3.318
+],
+"A fled persecution from B.": [
+-3.557,
+3.325
+],
+"A fled to B.": [
+-6.412,
+-5.853
+],
+"A marked B.": [
+-2.776,
+-5.316
+],
+"A marked minorities as B.": [
+-3.087,
+-4.221
+],
+"A migrated to B.": [
+-6.091,
+-6.242
+],
+"A removed from B.": [
+-3.611,
+-4.829
+],
+"A stayed in B.": [
+-6.01,
+-5.942
+],
+"A was amongst B.": [
+-5.936,
+-6.199
+],
+"A was prisoners of B.": [
+-3.5,
+1.493
+],
+"A was prisoners to B.": [
+-3.84,
+-1.639
+],
+"A's people were fled from B.": [
+-3.479,
+-2.518
+],
+"This is about A's population of B.": [
+-5.799,
+-6.013
+],
+"This is about A's refugees from B.": [
+-3.877,
+-2.748
+],
+"This is about A's slaves with B.": [
+-4.441,
+-2.112
+]
+},
+"phase out": {
+"A eliminated from B.": [
+1.185,
+0.346
+],
+"A outsourced B.": [
+0.695,
+-3.263
+],
+"A phased out B.": [
+1.802,
+-5.478
+],
+"A phased out operations at B.": [
+-1.206,
+-4.147
+],
+"A sold B.": [
+1.24,
+-2.248
+]
+},
+"pick": {
+"A acquired B.": [
+3.244,
+-4.545
+],
+"A aligned with B.": [
+4.087,
+1.758
+],
+"A changed B.": [
+-2.111,
+-3.427
+],
+"A changed years of B.": [
+-1.382,
+-2.915
+],
+"A discontinued B.": [
+-3.958,
+-5.121
+],
+"A dropped B.": [
+-7.265,
+-7.274
+],
+"A faced B.": [
+-3.964,
+-5.684
+],
+"A formed B.": [
+2.794,
+-3.35
+],
+"A incorporated B.": [
+3.268,
+-2.503
+],
+"A launched B.": [
+3.135,
+-2.534
+],
+"A moved B.": [
+1.294,
+-4.381
+],
+"A posted B.": [
+3.923,
+-4.357
+],
+"A produced B.": [
+1.416,
+-2.686
+],
+"A reinvented B.": [
+0.742,
+-3.38
+],
+"A reinvented years of B.": [
+0.493,
+-3.212
+],
+"A sold B.": [
+-2.811,
+-3.675
+],
+"A's features were embedded into B.": [
+-0.27,
+0.646
+]
+},
+"port to": {
+"A announced partners before B.": [
+-4.043,
+-5.895
+],
+"A assisted a bit with B.": [
+-6.489,
+-6.748
+],
+"A axed B.": [
+-5.871,
+-5.3
+],
+"A delegated a manufacture to B.": [
+-4.039,
+-5.028
+],
+"A entered B.": [
+-5.2,
+-4.929
+],
+"A established B.": [
+-3.923,
+-5.594
+],
+"A included B.": [
+-5.309,
+-6.604
+],
+"A made B.": [
+-3.804,
+-5.561
+],
+"A maintained a production in B.": [
+-3.171,
+-5.043
+],
+"A released B.": [
+-2.332,
+-4.111
+],
+"A supported B.": [
+-5.222,
+-5.319
+]
+},
+"power": {
+"A acquired B.": [
+-0.441,
+-0.688
+],
+"A adopted a project into B.": [
+-0.47,
+-0.484
+],
+"A announced B.": [
+-0.458,
+-0.779
+],
+"A announced an addition of B.": [
+-0.101,
+-0.464
+],
+"A became with B.": [
+-1.732,
+-1.078
+],
+"A bought B.": [
+-0.372,
+-0.734
+],
+"A built B.": [
+1.736,
+0.842
+],
+"A created B.": [
+1.317,
+0.204
+],
+"A deployed infrastructure for B.": [
+0.405,
+0.458
+],
+"A developed B.": [
+2.095,
+1.155
+],
+"A developed before B.": [
+-0.938,
+-4.95
+],
+"A distributed B.": [
+2.197,
+1.052
+],
+"A distributed a version of B.": [
+2.092,
+1.231
+],
+"A dropped B.": [
+-3.673,
+-2.8
+],
+"A dropped models from B.": [
+-2.006,
+-0.6
+],
+"A got B.": [
+-0.865,
+-1.07
+],
+"A had B.": [
+0.134,
+-0.414
+],
+"A had a footprint of B.": [
+0.119,
+1.187
+],
+"A included B.": [
+-0.448,
+-0.949
+],
+"A invested B.": [
+0.15,
+-0.676
+],
+"A left B.": [
+-2.707,
+-1.525
+],
+"A marketed a car across B.": [
+2.512,
+2.139
+],
+"A marketed across B.": [
+1.997,
+2.157
+],
+"A owned B.": [
+-0.067,
+-0.518
+],
+"A owned a % of B.": [
+-2.186,
+-2.152
+],
+"A partnered with B.": [
+-0.639,
+-0.034
+],
+"A produced B.": [
+2.567,
+1.564
+],
+"A produced appliances in B.": [
+2.995,
+1.918
+],
+"A ranked among B.": [
+-0.725,
+-0.148
+],
+"A sold B.": [
+1.151,
+0.488
+],
+"A sold a range from B.": [
+2.86,
+3.601
+],
+"A sold off B.": [
+-1.329,
+-0.999
+],
+"A split B.": [
+-0.449,
+-1.538
+],
+"A supplied engines to B.": [
+3.264,
+2.407
+],
+"A used B.": [
+0.878,
+1.401
+],
+"A was B's car.": [
+1.671,
+1.559
+],
+"A was B's company.": [
+-0.1,
+0.776
+],
+"A was B's shipbuilder.": [
+3.331,
+2.658
+],
+"A was a company in B.": [
+-1.776,
+0.385
+],
+"A was a division of B.": [
+-0.222,
+1.674
+],
+"A was a maker in B.": [
+2.552,
+1.748
+],
+"A was a shipbuilder by B.": [
+2.545,
+3.247
+],
+"A was part of B.": [
+-1.089,
+0.262
+],
+"A went B.": [
+-0.079,
+0.276
+],
+"A went by B.": [
+-0.601,
+0.348
+],
+"This is about A's factories in B.": [
+1.475,
+1.528
+]
+},
+"preinstall": {
+"A acquired B.": [
+-6.991,
+-6.311
+],
+"A expanded B.": [
+-5.04,
+-5.951
+],
+"A launched in B.": [
+-3.627,
+-2.947
+],
+"A made B.": [
+-4.729,
+-5.359
+],
+"A partnered with B.": [
+-6.556,
+-6.783
+],
+"A signed B.": [
+-6.562,
+-6.769
+],
+"A signed an agreement with B.": [
+-6.856,
+-6.954
+],
+"A sold in B.": [
+-6.09,
+-6.701
+],
+"A started in B.": [
+-6.291,
+-6.003
+],
+"A was B's manufacturer.": [
+-5.853,
+-5.388
+]
+},
+"print for": {
+"A developed B.": [
+-0.004,
+-3.976
+],
+"A developed line of B.": [
+0.992,
+-2.147
+],
+"A produced sleeves for B.": [
+4.037,
+-4.563
+],
+"A was B's watch.": [
+-0.55,
+-1.756
+],
+"A was products under B.": [
+-0.675,
+-2.314
+],
+"A wrought for B.": [
+4.69,
+-3.793
+]
+},
+"probe": {
+"A advanced B.": [
+1.427,
+-1.671
+],
+"A announced a lab as B.": [
+-0.212,
+-2.58
+],
+"A announced a lab with B.": [
+-0.034,
+-1.886
+],
+"A confirmed B.": [
+-1.046,
+-1.645
+],
+"A constituted a depository of B.": [
+0.351,
+1.203
+],
+"A established B.": [
+-1.355,
+-4.415
+],
+"A fought against B.": [
+2.17,
+-1.105
+],
+"A gathered B.": [
+2.845,
+-1.965
+],
+"A gathered information through B.": [
+3.276,
+-0.381
+],
+"A gave B.": [
+-0.804,
+-3.046
+],
+"A hired employees from B.": [
+-0.535,
+-1.216
+],
+"A investigated B.": [
+4.709,
+-6.976
+],
+"A investigated origins of B.": [
+2.328,
+-6.789
+],
+"A launched B.": [
+0.402,
+-2.698
+],
+"A participated in B.": [
+1.836,
+-1.671
+],
+"A removed B.": [
+-1.133,
+-2.257
+],
+"A represented B.": [
+0.167,
+-2.224
+],
+"A represented firm at B.": [
+-0.357,
+-2.676
+],
+"A requested B.": [
+3.098,
+-0.623
+],
+"A requested information about B.": [
+4.208,
+-4.252
+],
+"A sent B.": [
+0.386,
+-3.697
+],
+"A sent a letter to B.": [
+1.942,
+-3.034
+],
+"A sent information to B.": [
+2.277,
+-1.353
+],
+"A sought B.": [
+4.111,
+-3.819
+],
+"A sought a help of B.": [
+2.422,
+-1.887
+],
+"A started with B.": [
+2.608,
+0.602
+],
+"A tied to B.": [
+1.545,
+0.412
+],
+"A used B.": [
+1.128,
+-0.664
+],
+"A was B's scrutiny.": [
+2.556,
+4.606
+],
+"This is about A's firm in B.": [
+1.437,
+-0.302
+],
+"This is about A's tenure as B.": [
+-0.274,
+-0.791
+]
+},
+"profit from": {
+"A approved B.": [
+-3.768,
+-2.227
+],
+"A approved a budget to B.": [
+-3.161,
+-1.548
+],
+"A came as B.": [
+-4.998,
+-4.713
+],
+"A created B.": [
+-2.899,
+-1.198
+],
+"A deprived B.": [
+-5.626,
+-8.341
+],
+"A exported a worth to B.": [
+1.297,
+2.412
+],
+"A had an income per B.": [
+3.869,
+2.829
+],
+"A knew as B.": [
+-6.014,
+-5.649
+],
+"A provided aid to B.": [
+-5.285,
+-3.006
+],
+"A rushed to B.": [
+-5.428,
+-4.848
+],
+"A was a colony in B.": [
+-6.572,
+-6.328
+],
+"A was a country in B.": [
+-6.135,
+-6.448
+],
+"A was for B.": [
+-2.581,
+0.65
+],
+"This is about A's dependency on B.": [
+-1.659,
+-3.025
+],
+"This is about A's supply in B.": [
+-2.631,
+-2.392
+]
+},
+"program for": {
+"A added B.": [
+-0.341,
+-5.125
+],
+"A broadcasted between B.": [
+2.795,
+-2.82
+],
+"A moved B.": [
+-0.125,
+-4.146
+],
+"A owned B.": [
+-1.983,
+-4.918
+],
+"A produced B.": [
+0.977,
+-3.984
+],
+"A secured outlets for B.": [
+1.762,
+-3.513
+],
+"A supplanted B.": [
+-1.024,
+-4.527
+],
+"A used B.": [
+-1.45,
+-4.502
+],
+"A used a platform for B.": [
+2.036,
+-2.474
+],
+"A used hosts as B.": [
+0.935,
+-1.132
+],
+"A wrought from B.": [
+2.404,
+0.847
+],
+"This is about A's studios in B.": [
+-1.107,
+-1.869
+]
+},
+"prototype for": {
+"A adopted in B.": [
+-4.798,
+-6.43
+],
+"A assembled B.": [
+-2.583,
+-5.051
+],
+"A bought patents from B.": [
+-5.228,
+-5.257
+],
+"A built B.": [
+-3.119,
+-5.944
+],
+"A built a plant in B.": [
+-0.963,
+-3.58
+],
+"A built in B.": [
+-5.432,
+-4.408
+],
+"A contracted with B.": [
+-6.47,
+-6.534
+],
+"A helped B.": [
+-6.572,
+-6.35
+],
+"A made with B.": [
+-6.019,
+-6.171
+],
+"A manufactured B.": [
+-3.351,
+-5.454
+],
+"A produced B.": [
+-3.164,
+-4.886
+],
+"A produced a number for B.": [
+-1.348,
+-5.33
+],
+"A purchased B.": [
+-5.456,
+-6.552
+],
+"A set up B.": [
+-4.526,
+-6.177
+],
+"A specialised in B.": [
+-5.493,
+-4.888
+],
+"A started B.": [
+-4.662,
+-5.476
+],
+"A started as B.": [
+-6.268,
+-6.553
+],
+"A studied participation in B.": [
+-5.995,
+-7.052
+],
+"A vacated in B.": [
+-5.826,
+-6.322
+],
+"A was B's automaker.": [
+-2.566,
+-4.158
+],
+"A was B's investment.": [
+-5.814,
+-6.513
+],
+"A was B's release.": [
+-5.194,
+-5.405
+]
+},
+"ratify": {
+"A approved B.": [
+3.748,
+0.857
+],
+"A approved a proposal for B.": [
+2.383,
+-0.468
+],
+"A consulted B.": [
+-4.324,
+-6.271
+],
+"A contained B.": [
+-3.498,
+-3.685
+],
+"A contained representatives of B.": [
+-6.218,
+-5.809
+],
+"A had B.": [
+-3.853,
+-4.099
+],
+"A had a role to B.": [
+-6.921,
+-5.644
+],
+"A took decisions without B.": [
+-7.527,
+-6.835
+],
+"A took without B.": [
+-5.931,
+-5.848
+],
+"A was B's bodies.": [
+-3.672,
+-3.721
+]
+},
+"reach": {
+"A annexed B.": [
+3.178,
+0.509
+],
+"A appeared in B.": [
+4.712,
+3.828
+],
+"A archived at B.": [
+2.974,
+0.041
+],
+"A attracted tourists from B.": [
+3.524,
+3.976
+],
+"A attracted tourists in B.": [
+3.614,
+3.01
+],
+"A beat B.": [
+-0.112,
+-3.463
+],
+"A became at B.": [
+3.931,
+-1.122
+],
+"A bordered B.": [
+1.804,
+-0.124
+],
+"A came from B.": [
+-0.653,
+3.214
+],
+"A came in B.": [
+4.434,
+3.523
+],
+"A claimed B.": [
+2.239,
+-0.396
+],
+"A compared with B.": [
+0.648,
+-0.714
+],
+"A competed in B.": [
+3.506,
+-2.641
+],
+"A controlled B.": [
+1.302,
+-4.196
+],
+"A controlled in B.": [
+2.567,
+-0.337
+],
+"A cycled from B.": [
+-1.06,
+-2.224
+],
+"A defeated B.": [
+-0.38,
+-3.781
+],
+"A eliminated B.": [
+-1.104,
+-2.401
+],
+"A evolved B.": [
+3.383,
+-1.205
+],
+"A exported B.": [
+1.095,
+1.823
+],
+"A exported money to B.": [
+2.41,
+-1.823
+],
+"A expressed B.": [
+2.885,
+0.137
+],
+"A expressed a support as B.": [
+2.26,
+2.003
+],
+"A extended B.": [
+2.55,
+-1.351
+],
+"A extended a territory with B.": [
+3.179,
+-0.431
+],
+"A faced B.": [
+2.565,
+-1.879
+],
+"A faced teams of B.": [
+2.273,
+2.069
+],
+"A failed in B.": [
+-0.568,
+-1.456
+],
+"A failed with B.": [
+-1.231,
+-1.485
+],
+"A finished B.": [
+0.259,
+-4.349
+],
+"A finished in B.": [
+3.476,
+0.313
+],
+"A fought a war with B.": [
+-0.457,
+-0.3
+],
+"A had B.": [
+3.084,
+0.276
+],
+"A had a population at B.": [
+2.75,
+0.671
+],
+"A had a presence in B.": [
+3.898,
+1.773
+],
+"A had a record at B.": [
+2.876,
+-2.84
+],
+"A had an embassy in B.": [
+2.583,
+0.808
+],
+"A had an exchange with B.": [
+2.217,
+0.53
+],
+"A had connections with B.": [
+2.691,
+1.899
+],
+"A had contact until B.": [
+2.659,
+2.996
+],
+"A had contact with B.": [
+4.248,
+0.975
+],
+"A had missions around B.": [
+3.023,
+-1.282
+],
+"A had missions with B.": [
+2.614,
+-0.068
+],
+"A had relations with B.": [
+1.786,
+1.529
+],
+"A had sites in B.": [
+3.091,
+-0.235
+],
+"A held B.": [
+0.696,
+-5.216
+],
+"A held membership in B.": [
+2.53,
+0.15
+],
+"A helped B.": [
+3.896,
+0.754
+],
+"A hosted B.": [
+1.893,
+2.797
+],
+"A included B.": [
+3.586,
+3.604
+],
+"A inhabited B.": [
+3.867,
+-1.121
+],
+"A joined B.": [
+4.499,
+-0.577
+],
+"A left B.": [
+-4.13,
+-4.372
+],
+"A lost B.": [
+-5.824,
+-4.122
+],
+"A made B.": [
+4.61,
+-0.986
+],
+"A made an appearance at B.": [
+4.248,
+-0.53
+],
+"A made efforts in B.": [
+3.109,
+-1.341
+],
+"A maintained B.": [
+1.204,
+-2.419
+],
+"A obtained B.": [
+4.667,
+2.79
+],
+"A occupied B.": [
+3.178,
+-4.253
+],
+"A participated in B.": [
+3.732,
+0.448
+],
+"A passed B.": [
+-0.782,
+-4.512
+],
+"A performed in B.": [
+3.656,
+1.3
+],
+"A placed B.": [
+3.762,
+1.393
+],
+"A placed in B.": [
+4.221,
+-2.394
+],
+"A placed nineteenth with B.": [
+2.006,
+0.496
+],
+"A placed with B.": [
+3.487,
+0.593
+],
+"A preceded B.": [
+-1.639,
+-2.542
+],
+"A ratified B.": [
+3.201,
+2.197
+],
+"A reached B.": [
+5.109,
+-5.781
+],
+"A reached a surface of B.": [
+4.466,
+-4.792
+],
+"A received B.": [
+4.59,
+4.161
+],
+"A received a berth as B.": [
+4.127,
+0.149
+],
+"A received a score of B.": [
+3.957,
+0.287
+],
+"A recognised B.": [
+2.123,
+1.607
+],
+"A recognized B.": [
+2.341,
+1.572
+],
+"A reiterated B.": [
+2.089,
+-1.004
+],
+"A reiterated support for B.": [
+1.468,
+1.039
+],
+"A removed barrier to B.": [
+1.961,
+0.117
+],
+"A replaced B.": [
+-0.32,
+-4.397
+],
+"A rounded out B.": [
+4.041,
+-0.107
+],
+"A ruled over B.": [
+-0.014,
+-4.532
+],
+"A scored B.": [
+2.891,
+-3.49
+],
+"A scored a goal throughout B.": [
+2.806,
+-0.36
+],
+"A secured B.": [
+4.545,
+-0.453
+],
+"A sent boats to B.": [
+2.393,
+-1.483
+],
+"A shown B.": [
+2.053,
+-0.931
+],
+"A shown a solidarity with B.": [
+2.167,
+1.721
+],
+"A shown nationalities of B.": [
+1.349,
+1.912
+],
+"A sided with B.": [
+2.949,
+0.874
+],
+"A took B.": [
+3.846,
+0.212
+],
+"A travelled through B.": [
+3.33,
+1.363
+],
+"A was B's answers.": [
+2.886,
+3.194
+],
+"A was B's capital.": [
+1.811,
+1.766
+],
+"A was B's state.": [
+1.479,
+1.982
+],
+"A was B's team.": [
+1.912,
+2.085
+],
+"A was a country in B.": [
+2.279,
+1.784
+],
+"A was a member of B.": [
+2.797,
+1.823
+],
+"A was a republic in B.": [
+2.357,
+1.389
+],
+"A was a state of B.": [
+1.266,
+1.365
+],
+"A was during B.": [
+1.186,
+1.952
+],
+"A was for B.": [
+2.721,
+3.006
+],
+"A was in B.": [
+2.87,
+2.244
+],
+"A was part of B.": [
+2.149,
+1.826
+],
+"A was with B.": [
+2.563,
+1.964
+],
+"A withdrew from B.": [
+-3.21,
+-3.513
+],
+"A won B.": [
+1.525,
+-3.212
+],
+"A won an independence from B.": [
+-1.816,
+-2.587
+],
+"This is about A's appearance in B.": [
+3.863,
+2.771
+],
+"This is about A's bid for B.": [
+-4.542,
+-3.252
+],
+"This is about A's cooperation with B.": [
+1.841,
+1.352
+],
+"This is about A's exports to B.": [
+2.946,
+0.518
+],
+"This is about A's minority in B.": [
+2.317,
+1.172
+],
+"This is about A's path towards B.": [
+-2.132,
+-3.782
+],
+"This is about A's relations of B.": [
+1.607,
+0.716
+],
+"This is about A's ties to B.": [
+2.333,
+1.175
+]
+},
+"record for": {
+"A acquired B.": [
+-1.865,
+-2.689
+],
+"A contained B.": [
+-1.313,
+-2.95
+],
+"A established a company with B.": [
+-2.626,
+-3.407
+],
+"A introduced B.": [
+0.153,
+-3.12
+],
+"A made B.": [
+-0.478,
+-3.74
+],
+"A made a series of B.": [
+3.577,
+-1.498
+],
+"A manufactured B.": [
+-2.521,
+-3.777
+],
+"A manufactured products in B.": [
+-1.913,
+-1.984
+],
+"A retrieved B.": [
+-0.782,
+-3.08
+],
+"A set B.": [
+1.002,
+-0.789
+],
+"A sold B.": [
+-2.848,
+-2.857
+],
+"A sold a range of B.": [
+-1.373,
+-2.237
+],
+"A was B's recorder.": [
+4.116,
+1.294
+],
+"A was a player in B.": [
+-0.903,
+-2.028
+],
+"A was in B.": [
+-2.929,
+-2.032
+],
+"A was with B.": [
+-3.807,
+-3.65
+],
+"This is about A's group in B.": [
+-0.106,
+-1.36
+],
+"This is about A's recorder from B.": [
+3.75,
+3.026
+]
+},
+"refurbish": {
+"A accorded to B.": [
+-2.413,
+-3.77
+],
+"A acquired B.": [
+-3.562,
+-4.346
+],
+"A built facilities at B.": [
+-4.354,
+-2.112
+],
+"A developed B.": [
+-5.074,
+-1.77
+],
+"A entered B.": [
+-2.921,
+-2.784
+],
+"A entered class in B.": [
+-0.872,
+-1.641
+],
+"A entered service in B.": [
+-0.511,
+-0.164
+],
+"A funded B.": [
+-2.714,
+-4.097
+],
+"A funded a development of B.": [
+-3.644,
+-2.545
+],
+"A purchased B.": [
+-3.592,
+-4.147
+],
+"A received a contract for B.": [
+-1.968,
+-1.834
+],
+"A received a contract from B.": [
+-2.689,
+-2.045
+],
+"A replaced B.": [
+-1.609,
+-4.923
+],
+"A reused B.": [
+2.835,
+-2.448
+],
+"A started B.": [
+-5.316,
+-2.954
+],
+"A unveiled B.": [
+-2.506,
+-0.996
+],
+"A used B.": [
+-1.198,
+-1.472
+],
+"A was B's customer.": [
+-1.931,
+-2.987
+],
+"A was B's release.": [
+-0.585,
+-1.732
+],
+"A was a result of B.": [
+-2.622,
+-2.54
+],
+"A was purchasers of B.": [
+-1.198,
+-1.093
+],
+"This is about A's customer after B.": [
+-1.837,
+-2.487
+]
+},
+"refuse": {
+"A accused B.": [
+-3.279,
+-5.059
+],
+"A adopted a policy toward B.": [
+-4.024,
+-6.169
+],
+"A asked B.": [
+-8.319,
+-5.55
+],
+"A brought an application against B.": [
+-4.592,
+-4.854
+],
+"A condemned B.": [
+-1.381,
+-5.033
+],
+"A denied an involvement to B.": [
+2.942,
+-3.904
+],
+"A had B.": [
+-8.134,
+-6.198
+],
+"A had contact until B.": [
+-5.248,
+-4.567
+],
+"A had contact with B.": [
+-7.055,
+-6.12
+],
+"A implemented B.": [
+-7.575,
+-6.708
+],
+"A implemented sanction on B.": [
+-3.032,
+-5.891
+],
+"A imposed B.": [
+-6.297,
+-6.127
+],
+"A imposed a ban on B.": [
+0.438,
+-5.199
+],
+"A needed B.": [
+-8.437,
+-7.142
+],
+"A negotiated B.": [
+-7.845,
+-5.517
+],
+"A opposed B.": [
+1.082,
+-4.546
+],
+"A put B.": [
+-6.162,
+-6.508
+],
+"A put a ban on B.": [
+0.631,
+-5.215
+],
+"A recognized B.": [
+-8.357,
+-7.88
+],
+"A refused a request during B.": [
+3.297,
+-3.697
+],
+"A refused access to B.": [
+3.212,
+-3.998
+],
+"A rejected B.": [
+2.531,
+-3.909
+],
+"A respected B.": [
+-6.2,
+-5.876
+],
+"A transported from B.": [
+-6.751,
+-6.143
+],
+"A was B's member.": [
+-7.022,
+-6.322
+],
+"A was a member of B.": [
+-7.897,
+-6.695
+],
+"A was an ally of B.": [
+-8.514,
+-8.753
+],
+"A withdrew B.": [
+-0.591,
+-5.737
+],
+"A withdrew an interest in B.": [
+1.555,
+-3.607
+],
+"A's process was hosted in B.": [
+-8.809,
+-8.79
+],
+"This is about A's requests for B.": [
+-8.155,
+-5.421
+]
+},
+"register": {
+"A forged ties with B.": [
+-0.479,
+-0.309
+],
+"A had B.": [
+2.03,
+1.716
+],
+"A headed B.": [
+0.048,
+1.274
+],
+"A headed a body of B.": [
+-0.658,
+1.009
+],
+"A joined B.": [
+1.36,
+1.472
+],
+"A knew as B.": [
+0.863,
+0.758
+],
+"A met B.": [
+-0.675,
+-0.369
+],
+"A promoted B.": [
+0.251,
+-2.474
+],
+"A recognized B.": [
+3.197,
+-1.42
+],
+"A represented citizens from B.": [
+-0.679,
+1.474
+],
+"A shared B.": [
+0.305,
+0.818
+],
+"A shared an authority of B.": [
+-0.383,
+1.203
+],
+"A shared an authority with B.": [
+-1.555,
+0.078
+],
+"A was a membership from B.": [
+1.673,
+3.516
+],
+"A was a membership of B.": [
+1.458,
+2.75
+],
+"A was signatories to B.": [
+1.99,
+2.725
+],
+"A welcomed B.": [
+-0.086,
+-0.146
+]
+},
+"relegate": {
+"A defeated B.": [
+1.118,
+-8.29
+],
+"A followed with B.": [
+-6.428,
+-5.607
+],
+"A placed with B.": [
+-8.043,
+-6.707
+],
+"A played B.": [
+-5.445,
+-5.825
+],
+"A recorded a win over B.": [
+-2.123,
+-8.135
+],
+"A relegated to B.": [
+-0.972,
+-1.764
+],
+"A replaced countries from B.": [
+1.017,
+-3.68
+]
+},
+"renew": {
+"A agreed B.": [
+-1.163,
+-1.57
+],
+"A announced B.": [
+-1.897,
+-2.921
+],
+"A announced a deal with B.": [
+-1.067,
+-3.897
+],
+"A began in B.": [
+-2.553,
+-3.569
+],
+"A divested B.": [
+-8.123,
+-7.628
+],
+"A extended B.": [
+4.452,
+0.372
+],
+"A extended agreements with B.": [
+4.551,
+-0.461
+],
+"A marketed B.": [
+-1.785,
+-5.572
+],
+"A reached an agreement with B.": [
+1.209,
+-0.565
+],
+"A switched to B.": [
+0.151,
+-0.412
+],
+"A used B.": [
+-5.777,
+-5.796
+],
+"A was a supplier for B.": [
+-6.796,
+-6.74
+]
+},
+"rent/company": {
+"A acquired B.": [
+-4.441,
+-2.42
+],
+"A founded B.": [
+-6.573,
+-4.581
+],
+"A had B.": [
+-1.136,
+-1.002
+],
+"A inked leases for B.": [
+3.215,
+3.852
+],
+"A licensed content to B.": [
+1.216,
+4.534
+],
+"A licensed distributors to B.": [
+2.417,
+4.115
+],
+"A outbidden tv for B.": [
+1.468,
+3.545
+],
+"A owned B.": [
+-5.213,
+-3.12
+],
+"A took on B.": [
+-4.479,
+-4.428
+]
+},
+"resign from": {
+"A announced an exit in B.": [
+4.441,
+-4.764
+],
+"A barred B.": [
+-0.552,
+-4.264
+],
+"A belonged to B.": [
+-7.631,
+-5.702
+],
+"A compared to B.": [
+-5.207,
+-4.735
+],
+"A directed B.": [
+-6.33,
+-5.376
+],
+"A ended B.": [
+1.175,
+-3.72
+],
+"A expelled B.": [
+-0.312,
+-0.839
+],
+"A had a turnover of B.": [
+-0.086,
+0.462
+],
+"A joined B.": [
+-8.527,
+-6.625
+],
+"A lost B.": [
+-2.533,
+-1.822
+],
+"A lost members over B.": [
+-3.532,
+-3.258
+],
+"A lost seats in B.": [
+-2.992,
+-3.903
+],
+"A participated in B.": [
+-8.624,
+-5.949
+],
+"A protested B.": [
+-4.616,
+-5.615
+],
+"A quitted B.": [
+4.589,
+-3.949
+],
+"A removed opportunity from B.": [
+-2.816,
+-4.827
+],
+"A reorganized B.": [
+-8.48,
+-6.159
+],
+"A reorganized a business with B.": [
+-8.123,
+-5.981
+],
+"A resigned as B.": [
+3.865,
+-3.076
+],
+"A resigned from B.": [
+4.761,
+-5.872
+],
+"A resisted attempts as B.": [
+-7.386,
+-5.194
+],
+"A resulted in B.": [
+-6.617,
+-6.854
+],
+"A shifted B.": [
+-2.995,
+-5.245
+],
+"A shifted focus into B.": [
+-7.792,
+-6.156
+],
+"A took B.": [
+-6.196,
+-5.457
+],
+"A took control of B.": [
+-8.613,
+-5.87
+],
+"A was a defense of B.": [
+-7.385,
+-5.762
+],
+"A's priest was led to B.": [
+-5.874,
+-5.215
+],
+"This is about A's advocacy for B.": [
+-7.24,
+-5.515
+],
+"This is about A's alliance in B.": [
+-7.907,
+-6.094
+],
+"This is about A's group in B.": [
+-6.09,
+-5.623
+]
+},
+"run": {
+"A began in B.": [
+-0.526,
+0.174
+],
+"A belonged to B.": [
+-1.758,
+-1.089
+],
+"A built B.": [
+-1.732,
+-1.629
+],
+"A built stations in B.": [
+0.618,
+0.569
+],
+"A changed B.": [
+0.97,
+-1.901
+],
+"A changed a name of B.": [
+-0.581,
+-2.256
+],
+"A changed years of B.": [
+1.305,
+-3.09
+],
+"A classified B.": [
+0.933,
+-1.287
+],
+"A conceived B.": [
+-1.194,
+-1.974
+],
+"A consisted from B.": [
+0.169,
+0.406
+],
+"A created a website for B.": [
+0.502,
+-0.183
+],
+"A discontinued B.": [
+-1.051,
+-3.098
+],
+"A divested B.": [
+-1.27,
+-2.736
+],
+"A encompassed B.": [
+1.95,
+-0.026
+],
+"A encompassed sports throughout B.": [
+2.311,
+1.623
+],
+"A expanded B.": [
+2.026,
+-0.293
+],
+"A fell in B.": [
+-0.51,
+-0.34
+],
+"A formed B.": [
+-0.249,
+-0.99
+],
+"A had B.": [
+1.249,
+-0.207
+],
+"A had a monopoly during B.": [
+1.121,
+-2.303
+],
+"A had a monopoly on B.": [
+2.13,
+-4.672
+],
+"A had a monopoly through B.": [
+2.227,
+1.212
+],
+"A had capabilities under B.": [
+2.678,
+3.456
+],
+"A had customers at B.": [
+1.884,
+1.73
+],
+"A held - through B.": [
+0.689,
+0.551
+],
+"A held - throughout B.": [
+-0.342,
+-0.041
+],
+"A held B.": [
+0.447,
+-1.476
+],
+"A held monopoly on B.": [
+2.15,
+-4.626
+],
+"A held monopoly through B.": [
+1.676,
+1.171
+],
+"A held monopoly throughout B.": [
+2.492,
+0.838
+],
+"A included B.": [
+0.719,
+-0.86
+],
+"A introduced B.": [
+1.328,
+-0.439
+],
+"A joined B.": [
+-1.833,
+0.075
+],
+"A launched B.": [
+1.386,
+-0.325
+],
+"A linked up with B.": [
+-0.434,
+-0.31
+],
+"A maintained a share of B.": [
+-0.419,
+-1.362
+],
+"A manufactured B.": [
+-1.377,
+-1.927
+],
+"A moved B.": [
+0.92,
+-2.106
+],
+"A noted a similarity to B.": [
+-3.431,
+-2.916
+],
+"A operated B.": [
+3.237,
+-5.248
+],
+"A operated a service with B.": [
+3.363,
+-1.588
+],
+"A operated as B.": [
+2.337,
+2.156
+],
+"A operated under B.": [
+2.827,
+3.579
+],
+"A owned B.": [
+-0.116,
+-3.635
+],
+"A paid support via B.": [
+0.766,
+2.034
+],
+"A partnered with B.": [
+0.443,
+0.221
+],
+"A produced B.": [
+-0.461,
+-0.562
+],
+"A provided B.": [
+2.732,
+-3.933
+],
+"A provided a view of B.": [
+-0.63,
+-3.337
+],
+"A provided services as B.": [
+3.516,
+-0.404
+],
+"A provided services to B.": [
+2.574,
+-3.571
+],
+"A purchased B.": [
+-0.066,
+-1.416
+],
+"A ran B.": [
+2.326,
+-5.993
+],
+"A ran on B.": [
+3.388,
+3.308
+],
+"A reached B.": [
+-0.176,
+-0.883
+],
+"A reached an agreement with B.": [
+-0.521,
+-0.842
+],
+"A redesigned B.": [
+0.692,
+-0.969
+],
+"A referred to B.": [
+-2.909,
+-2.346
+],
+"A reinvented B.": [
+1.68,
+-0.944
+],
+"A reinvented years of B.": [
+1.97,
+-2.544
+],
+"A replaced a service with B.": [
+1.865,
+-0.161
+],
+"A replaced with B.": [
+0.419,
+-0.03
+],
+"A revived B.": [
+1.706,
+-1.46
+],
+"A revived business on B.": [
+2.838,
+0.324
+],
+"A served B.": [
+3.595,
+-3.513
+],
+"A served as B.": [
+2.945,
+-0.39
+],
+"A served clients as B.": [
+3.427,
+0.146
+],
+"A sold a stake in B.": [
+-1.431,
+-2.129
+],
+"A sold a stake to B.": [
+-1.956,
+-1.212
+],
+"A started B.": [
+-0.035,
+-1.868
+],
+"A started services from B.": [
+3.343,
+-0.594
+],
+"A supplied B.": [
+2.407,
+-2.125
+],
+"A supplied a system for B.": [
+1.778,
+1.171
+],
+"A teamed with B.": [
+0.798,
+0.671
+],
+"A took over B.": [
+1.24,
+-3.893
+],
+"A unveiled B.": [
+1.099,
+-0.344
+],
+"A used B.": [
+1.635,
+1.174
+],
+"A used to B.": [
+-0.346,
+-0.314
+],
+"A was B's company.": [
+1.412,
+1.145
+],
+"A was B's infrastructure.": [
+2.481,
+2.031
+],
+"A was B's model.": [
+1.06,
+1.188
+],
+"A was B's operator.": [
+3.932,
+-1.373
+],
+"A was B's provider.": [
+3.607,
+3.117
+],
+"A was B's subsidiary.": [
+1.2,
+1.897
+],
+"A was a community in B.": [
+-2.577,
+-0.308
+],
+"A was a name of B.": [
+-2.689,
+-1.913
+],
+"A was a provider for B.": [
+3.881,
+1.976
+],
+"A was a provider of B.": [
+3.897,
+-0.721
+],
+"A was a provider with B.": [
+3.38,
+2.907
+],
+"A was a subsidiary for B.": [
+1.597,
+2.31
+],
+"A was a subsidiary of B.": [
+0.988,
+1.763
+],
+"A was among B.": [
+-3.096,
+-0.68
+],
+"A wrought divisions with B.": [
+2.036,
+-0.14
+],
+"A wrought with B.": [
+1.99,
+1.708
+],
+"A's division was sold to B.": [
+-0.966,
+3.143
+],
+"A's features were embedded into B.": [
+1.0,
+0.948
+],
+"A's number was choose from B.": [
+-0.121,
+0.468
+],
+"A's number was featured in B.": [
+-1.784,
+-0.991
+],
+"A's offerings were grouped into B.": [
+3.71,
+2.895
+],
+"This is about A's area of B.": [
+2.94,
+-0.026
+],
+"This is about A's devices as B.": [
+1.193,
+-0.512
+],
+"This is about A's headquarters in B.": [
+0.129,
+0.981
+],
+"This is about A's subsidiary of B.": [
+3.123,
+0.481
+],
+"This is about A's usage of B.": [
+2.846,
+1.192
+]
+},
+"sail to": {
+"A accepted B.": [
+-2.932,
+-2.494
+],
+"A accepted an establishment of B.": [
+-2.723,
+-1.876
+],
+"A arrived in B.": [
+-2.07,
+-1.012
+],
+"A brought B.": [
+-1.805,
+-1.8
+],
+"A called at B.": [
+-1.345,
+-2.094
+],
+"A came from B.": [
+-2.535,
+-2.713
+],
+"A cut ties to B.": [
+-7.666,
+-6.207
+],
+"A fished a mi from B.": [
+-1.201,
+-3.502
+],
+"A had B.": [
+-3.521,
+-3.509
+],
+"A had memberships of B.": [
+-2.351,
+-2.479
+],
+"A needed B.": [
+-3.3,
+-2.064
+],
+"A ranged to B.": [
+1.276,
+-3.543
+],
+"A sailed B.": [
+3.462,
+-5.513
+],
+"A sailed between B.": [
+0.273,
+-4.133
+],
+"A sailed for B.": [
+5.003,
+-5.798
+],
+"A sailed from B.": [
+-2.318,
+-2.925
+],
+"A sailed in B.": [
+3.179,
+-1.841
+],
+"A sailed on B.": [
+4.062,
+-3.983
+],
+"A sailed to B.": [
+4.93,
+-7.172
+],
+"A settled B.": [
+-0.014,
+-0.814
+],
+"A visited B.": [
+-2.458,
+-4.341
+],
+"A was B's island.": [
+-1.358,
+-1.938
+],
+"A was B's pilot.": [
+0.829,
+-0.426
+],
+"A was a country in B.": [
+-2.182,
+-3.804
+],
+"A was a post on B.": [
+-1.142,
+-1.373
+],
+"A was an island of B.": [
+-1.99,
+-2.925
+],
+"A was in B.": [
+-2.306,
+-2.071
+],
+"A was members of B.": [
+-2.653,
+-3.281
+],
+"A was route to B.": [
+0.338,
+-0.935
+],
+"A's ships were sent to B.": [
+4.072,
+-2.973
+]
+},
+"secede": {
+"A affected B.": [
+-5.232,
+-5.932
+],
+"A affected millions of B.": [
+-5.168,
+-6.26
+],
+"A beseted in B.": [
+-6.173,
+-5.619
+],
+"A broke in B.": [
+-3.06,
+-4.25
+],
+"A broke out in B.": [
+-1.214,
+-4.255
+],
+"A cut off B.": [
+4.234,
+-6.793
+],
+"A cut off relations with B.": [
+3.614,
+-4.717
+],
+"A ignited B.": [
+-5.729,
+-2.517
+],
+"A left B.": [
+4.268,
+-3.46
+],
+"A left a committee after B.": [
+0.65,
+-3.718
+],
+"A ravaged B.": [
+-0.502,
+-5.826
+],
+"A supported B.": [
+-8.713,
+-8.244
+],
+"A supported efforts in B.": [
+-8.723,
+-7.674
+],
+"A was B's nation.": [
+-6.489,
+-6.216
+],
+"A was a conflict between B.": [
+-2.796,
+-4.54
+],
+"A was an ally of B.": [
+-8.782,
+-8.454
+],
+"A was in B.": [
+-6.865,
+-6.434
+],
+"This is about A's up to B.": [
+-5.479,
+-5.473
+]
+},
+"secure": {
+"A backed B.": [
+3.032,
+1.215
+],
+"A secured B.": [
+3.837,
+-4.745
+],
+"A was B's members.": [
+0.075,
+-0.369
+],
+"This is about A's group in B.": [
+-0.115,
+-0.762
+],
+"This is about grants from A to B.": [
+3.9,
+0.283
+]
+},
+"service": {
+"A acquired B.": [
+0.708,
+-0.221
+],
+"A built B.": [
+0.665,
+1.208
+],
+"A consisted from B.": [
+1.734,
+1.124
+],
+"A developed B.": [
+1.369,
+1.709
+],
+"A developed line of B.": [
+2.386,
+0.469
+],
+"A had B.": [
+1.832,
+1.101
+],
+"A had a patent on B.": [
+0.611,
+-0.225
+],
+"A included B.": [
+1.764,
+0.653
+],
+"A included vendors as B.": [
+2.838,
+2.209
+],
+"A laid off B.": [
+0.362,
+0.249
+],
+"A launched B.": [
+1.543,
+0.706
+],
+"A made B.": [
+1.595,
+1.705
+],
+"A manufactured phones for B.": [
+3.584,
+2.947
+],
+"A offered B.": [
+2.286,
+0.803
+],
+"A offered systems in B.": [
+3.583,
+3.535
+],
+"A provided B.": [
+2.917,
+1.016
+],
+"A served B.": [
+2.58,
+-1.782
+],
+"A served clients as B.": [
+0.801,
+-0.504
+],
+"A strengthened a monopoly on B.": [
+2.487,
+-0.873
+],
+"A told B.": [
+-0.599,
+-1.388
+],
+"A used B.": [
+3.194,
+2.657
+],
+"A was B's manufacturer.": [
+3.412,
+3.145
+],
+"A was B's watch.": [
+3.194,
+2.649
+],
+"A was among B.": [
+0.035,
+0.034
+],
+"A was products under B.": [
+3.277,
+3.763
+],
+"This is about A's offices as B.": [
+-0.255,
+-1.897
+],
+"This is about A's quest for B.": [
+1.395,
+-0.474
+]
+},
+"settle with": {
+"A accorded to B.": [
+0.342,
+-1.331
+],
+"A acquired B.": [
+-3.935,
+-4.263
+],
+"A agreed B.": [
+-2.383,
+-3.075
+],
+"A agreed to B.": [
+-0.397,
+-0.962
+],
+"A bought vehicles as B.": [
+-2.23,
+-1.962
+],
+"A created B.": [
+-5.268,
+-5.939
+],
+"A filed from B.": [
+-4.04,
+-4.457
+],
+"A filed lawsuits from B.": [
+-6.284,
+-5.955
+],
+"A fined B.": [
+0.096,
+-2.575
+],
+"A gave lawsuits to B.": [
+-4.507,
+-5.375
+],
+"A gave to B.": [
+-1.482,
+-3.617
+],
+"A handled B.": [
+-5.16,
+-4.871
+],
+"A handled a majority of B.": [
+-4.934,
+-5.781
+],
+"A left B.": [
+-4.994,
+-5.671
+],
+"A neared B.": [
+-4.954,
+-5.353
+],
+"A paid B.": [
+-0.175,
+-4.107
+],
+"A paid a settlement to B.": [
+4.821,
+-6.186
+],
+"A paid damages to B.": [
+0.659,
+-4.954
+],
+"A paid money for B.": [
+1.665,
+-4.255
+],
+"A participated consumers against B.": [
+-5.607,
+-6.022
+],
+"A provided B.": [
+-3.159,
+-4.87
+],
+"A provided an unit of B.": [
+-0.959,
+-3.797
+],
+"A reached B.": [
+-0.595,
+-4.598
+],
+"A reached a settlement in B.": [
+3.806,
+-1.18
+],
+"A reached a settlement under B.": [
+1.846,
+0.839
+],
+"A reached a settlement with B.": [
+3.99,
+-1.024
+],
+"A received financing in B.": [
+-2.004,
+-0.684
+],
+"A repaid B.": [
+2.808,
+-3.087
+],
+"A returned money to B.": [
+0.937,
+-1.807
+],
+"A settled B.": [
+4.628,
+-3.64
+],
+"A settled a lawsuit in B.": [
+3.503,
+-1.002
+],
+"A settled with B.": [
+4.685,
+-0.157
+],
+"A sold B.": [
+-3.037,
+-3.966
+],
+"A sued B.": [
+-6.207,
+-5.824
+],
+"A supplied a factory at B.": [
+-4.614,
+-5.947
+],
+"A took B.": [
+-4.414,
+-5.292
+],
+"A went B.": [
+-2.64,
+-2.897
+]
+},
+"share with": {
+"A acquired shares of B.": [
+3.059,
+3.43
+],
+"A began B.": [
+1.769,
+1.345
+],
+"A began a service in B.": [
+2.869,
+2.388
+],
+"A brought B.": [
+2.357,
+1.134
+],
+"A brought a partnership with B.": [
+4.201,
+3.094
+],
+"A built partners for B.": [
+2.638,
+2.311
+],
+"A built trucks for B.": [
+2.601,
+2.627
+],
+"A completed B.": [
+0.921,
+0.82
+],
+"A completed an off of B.": [
+2.404,
+1.446
+],
+"A developed B.": [
+0.834,
+0.291
+],
+"A developed a relationship with B.": [
+2.514,
+1.609
+],
+"A ended a venture with B.": [
+1.978,
+2.561
+],
+"A ended an involvement in B.": [
+1.095,
+1.655
+],
+"A had B.": [
+2.238,
+1.241
+],
+"A had a partnership with B.": [
+4.37,
+3.591
+],
+"A had partnerships with B.": [
+3.689,
+3.38
+],
+"A knew a manufacturer as B.": [
+2.157,
+2.351
+],
+"A knew as B.": [
+1.539,
+0.894
+],
+"A manufactured B.": [
+0.42,
+0.105
+],
+"A met with B.": [
+-1.792,
+-2.601
+],
+"A offered B.": [
+2.583,
+1.073
+],
+"A partnered in B.": [
+3.452,
+2.647
+],
+"A partnered with B.": [
+3.463,
+3.18
+],
+"A provided B.": [
+3.023,
+-0.324
+],
+"A purchased B.": [
+-0.045,
+0.311
+],
+"A shared B.": [
+4.337,
+-1.165
+],
+"A signed B.": [
+1.575,
+1.111
+],
+"A signed an agreement with B.": [
+2.849,
+2.527
+],
+"A took stake in B.": [
+2.8,
+2.753
+],
+"A transferred B.": [
+1.325,
+0.886
+],
+"A used a brand for B.": [
+2.755,
+2.294
+],
+"A was B's investment.": [
+1.699,
+1.97
+],
+"A was B's pivot.": [
+2.031,
+2.151
+],
+"A was a distributor in B.": [
+3.203,
+3.388
+],
+"A was a partner of B.": [
+3.537,
+3.654
+],
+"A was a partnership with B.": [
+3.377,
+3.367
+],
+"A was a subsidiary of B.": [
+2.168,
+1.135
+],
+"A was a venture with B.": [
+3.516,
+3.508
+],
+"A was examples of B.": [
+2.204,
+2.183
+],
+"A was part of B.": [
+2.603,
+2.524
+],
+"A was pivot from B.": [
+2.047,
+2.244
+],
+"A was with B.": [
+0.569,
+0.529
+],
+"A's subsidiary was founded in B.": [
+2.499,
+2.26
+],
+"This is about A's agreement with B.": [
+3.381,
+2.083
+],
+"This is about A's division of B.": [
+2.666,
+1.972
+],
+"This is about A's products until B.": [
+1.725,
+0.175
+],
+"This is about A's subsidiary of B.": [
+2.426,
+1.316
+]
+},
+"showcase": {
+"A acquired B.": [
+-1.325,
+-1.697
+],
+"A assumed B.": [
+-1.673,
+-1.42
+],
+"A avoided confusion with B.": [
+-2.998,
+-2.53
+],
+"A bought B.": [
+-1.538,
+-1.681
+],
+"A built partners for B.": [
+0.366,
+-0.565
+],
+"A built trucks for B.": [
+2.308,
+1.708
+],
+"A continued at B.": [
+-3.457,
+0.682
+],
+"A created B.": [
+-0.153,
+0.712
+],
+"A distributed B.": [
+3.853,
+0.723
+],
+"A diversified B.": [
+3.202,
+0.514
+],
+"A ended a manufacturing of B.": [
+-3.244,
+-2.086
+],
+"A exposed B.": [
+-0.312,
+-5.73
+],
+"A exposed names throughout B.": [
+1.491,
+0.531
+],
+"A exposed product during B.": [
+3.538,
+0.568
+],
+"A had B.": [
+0.352,
+-0.897
+],
+"A had brands in B.": [
+4.361,
+4.167
+],
+"A held B.": [
+-0.861,
+-2.549
+],
+"A held a competition in B.": [
+-1.751,
+-1.559
+],
+"A included B.": [
+-0.361,
+-1.581
+],
+"A included manufacturing by B.": [
+4.019,
+2.191
+],
+"A invested in B.": [
+-2.415,
+-2.232
+],
+"A knew as B.": [
+-3.213,
+-2.473
+],
+"A manufactured B.": [
+1.49,
+-0.382
+],
+"A manufactured vehicles for B.": [
+2.81,
+1.419
+],
+"A marketed brands like B.": [
+4.725,
+1.423
+],
+"A merged B.": [
+-1.045,
+-2.04
+],
+"A met with B.": [
+-6.55,
+-6.85
+],
+"A offered B.": [
+1.792,
+-3.761
+],
+"A participated B.": [
+-3.941,
+-3.002
+],
+"A produced B.": [
+2.367,
+-0.879
+],
+"A ranked among B.": [
+-0.061,
+1.276
+],
+"A rebranded B.": [
+1.817,
+-0.079
+],
+"A renamed B.": [
+-2.219,
+-1.217
+],
+"A retired B.": [
+-4.385,
+-2.971
+],
+"A showcased B.": [
+2.909,
+-2.555
+],
+"A showcased products in B.": [
+4.745,
+0.238
+],
+"A sold B.": [
+2.119,
+-0.438
+],
+"A sold a name to B.": [
+-0.53,
+-0.609
+],
+"A sold a range from B.": [
+4.903,
+1.903
+],
+"A sold cars through B.": [
+3.618,
+4.229
+],
+"A sold in B.": [
+2.619,
+3.727
+],
+"A sold under B.": [
+2.804,
+3.909
+],
+"A sold vehicles under B.": [
+4.13,
+4.294
+],
+"A sold wheelers under B.": [
+3.949,
+4.144
+],
+"A supplied B.": [
+3.021,
+-1.459
+],
+"A used a chassis across B.": [
+1.488,
+0.818
+],
+"A used a chassis for B.": [
+0.717,
+-0.345
+],
+"A was B's company.": [
+1.414,
+1.312
+],
+"A was B's shipbuilder.": [
+3.053,
+2.841
+],
+"A was B's 삼성디스플레이.": [
+1.461,
+1.871
+],
+"A was a manufacturer of B.": [
+3.61,
+2.971
+],
+"A was a shipbuilder by B.": [
+2.417,
+2.797
+],
+"A was a venture with B.": [
+-0.981,
+0.868
+],
+"A was companies in B.": [
+-0.267,
+0.993
+],
+"A was links to B.": [
+-2.738,
+-1.898
+],
+"A went B.": [
+0.165,
+0.425
+],
+"This is about A's brand for B.": [
+3.2,
+3.25
+],
+"This is about A's division of B.": [
+1.93,
+0.539
+],
+"This is about A's idea for B.": [
+-0.516,
+-0.371
+],
+"This is about A's products for B.": [
+3.689,
+2.942
+]
+},
+"simulate": {
+"A built B.": [
+-4.064,
+-1.474
+],
+"A developed B.": [
+-2.191,
+-0.47
+],
+"A developed a line of B.": [
+0.964,
+-0.291
+],
+"A exhibited a game on B.": [
+-1.326,
+-2.196
+],
+"A goted B.": [
+-2.357,
+-2.601
+],
+"A held B.": [
+-2.831,
+-3.053
+],
+"A held events as B.": [
+-2.386,
+-2.697
+],
+"A included B.": [
+-3.048,
+-3.714
+],
+"A marked B.": [
+-3.134,
+-2.091
+],
+"A positioned a console as B.": [
+-1.662,
+-1.01
+],
+"A published B.": [
+-1.755,
+-1.762
+],
+"A taught B.": [
+-2.054,
+-4.183
+],
+"A used B.": [
+-2.139,
+-3.135
+],
+"A was B's release.": [
+-2.243,
+-2.514
+],
+"A was a failure for B.": [
+-2.149,
+-3.484
+],
+"A was clones of B.": [
+0.078,
+-0.214
+],
+"A wrought a company in B.": [
+-2.122,
+-2.397
+],
+"A wrought in B.": [
+-0.581,
+-0.792
+],
+"This is about A's giants as B.": [
+-0.391,
+-1.099
+],
+"This is about A's simulations of B.": [
+-0.823,
+-2.926
+]
+},
+"source from": {
+"A acquired B.": [
+-1.218,
+-1.779
+],
+"A developed B.": [
+-0.056,
+1.405
+],
+"A developed content for B.": [
+1.329,
+2.879
+],
+"A did B.": [
+-0.416,
+0.343
+],
+"A distributed B.": [
+1.248,
+0.482
+],
+"A distributed content in B.": [
+2.187,
+2.655
+],
+"A had facilities in B.": [
+-0.944,
+-0.893
+],
+"A licensed B.": [
+0.288,
+-0.028
+],
+"A manufactured B.": [
+0.019,
+0.623
+],
+"A persuaded B.": [
+-1.87,
+-1.733
+],
+"A picked B.": [
+-0.514,
+-0.629
+],
+"A sold to B.": [
+-1.133,
+-0.376
+],
+"A sourced a microprocessor to B.": [
+3.75,
+1.098
+],
+"A took B.": [
+-1.176,
+-1.823
+],
+"A was a supplier of B.": [
+3.37,
+4.294
+],
+"A was among B.": [
+-2.917,
+-2.069
+],
+"A was an investor in B.": [
+-3.798,
+-2.056
+],
+"A's ability was rely on B.": [
+-0.254,
+-2.473
+]
+},
+"starve": {
+"A averted starvation in B.": [
+-4.811,
+-6.646
+],
+"A described B.": [
+-5.17,
+-6.074
+],
+"A faced B.": [
+-5.896,
+-6.558
+],
+"A remained as B.": [
+-4.334,
+-5.681
+],
+"A was on B.": [
+-4.701,
+-5.232
+]
+},
+"stop": {
+"A ceased banks in B.": [
+0.489,
+-3.974
+],
+"A ceased operations in B.": [
+2.957,
+0.843
+],
+"A closed B.": [
+4.513,
+-5.457
+],
+"A closed facilities in B.": [
+2.5,
+-4.631
+],
+"A ended B.": [
+4.707,
+-7.572
+],
+"A gained B.": [
+-3.814,
+-8.202
+],
+"A gained control over B.": [
+2.345,
+-8.119
+],
+"A gave B.": [
+-7.972,
+-8.186
+],
+"A had access to B.": [
+-5.218,
+-6.788
+],
+"A improved B.": [
+-7.623,
+-8.474
+],
+"A improved relations between B.": [
+-7.365,
+-8.383
+],
+"A negotiated an agreement with B.": [
+-7.497,
+-8.282
+],
+"A neighbored B.": [
+-4.066,
+-5.598
+],
+"A quitted B.": [
+4.567,
+-4.607
+],
+"A seceded from B.": [
+0.729,
+-5.998
+],
+"A signed B.": [
+-6.679,
+-7.742
+],
+"A took B.": [
+0.423,
+-8.369
+],
+"A was part of B.": [
+-6.566,
+-5.628
+]
+},
+"strengthen": {
+"A battled B.": [
+-7.984,
+-8.046
+],
+"A benefitted from B.": [
+0.143,
+2.559
+],
+"A contributed to B.": [
+1.24,
+-0.839
+],
+"A deployed B.": [
+1.11,
+-1.536
+],
+"A developed ties with B.": [
+1.716,
+0.1
+],
+"A established cooperation between B.": [
+0.555,
+-1.647
+],
+"A experienced changes due B.": [
+-2.777,
+-1.988
+],
+"A experienced changes to B.": [
+-4.351,
+-4.448
+],
+"A expressed B.": [
+-1.091,
+-1.797
+],
+"A expressed support for B.": [
+1.027,
+-1.518
+],
+"A faced polarization in B.": [
+-7.145,
+-8.277
+],
+"A had B.": [
+-0.821,
+-2.749
+],
+"A had a military in B.": [
+-2.286,
+-2.457
+],
+"A had an exchange with B.": [
+-4.42,
+-5.913
+],
+"A had exchange by B.": [
+-1.862,
+-1.819
+],
+"A helped B.": [
+2.492,
+-3.016
+],
+"A helped individuals from B.": [
+0.881,
+-1.904
+],
+"A increased supplies in B.": [
+0.841,
+-1.506
+],
+"A maintained a relationship with B.": [
+-1.324,
+-2.066
+],
+"A maintained ties after B.": [
+-1.55,
+-2.226
+],
+"A participated in B.": [
+-2.683,
+-5.654
+],
+"A provided B.": [
+1.623,
+-3.874
+],
+"A provided intelligence for B.": [
+0.117,
+-3.166
+],
+"A provided support to B.": [
+2.468,
+-3.807
+],
+"A reaffirmed B.": [
+2.587,
+-0.908
+],
+"A reaffirmed a support for B.": [
+1.149,
+-0.992
+],
+"A reduced B.": [
+-8.275,
+-7.563
+],
+"A sought B.": [
+-0.409,
+-3.093
+],
+"A sought support for B.": [
+0.565,
+-3.377
+],
+"A strengthened B.": [
+5.053,
+-6.575
+],
+"A strengthened ties with B.": [
+2.724,
+-3.529
+],
+"A supplied weapons to B.": [
+0.001,
+-3.194
+],
+"A supported B.": [
+2.332,
+-0.629
+],
+"A supported a force of B.": [
+2.58,
+0.395
+],
+"A trained B.": [
+1.871,
+-3.082
+],
+"A trained a military with B.": [
+0.02,
+-0.386
+],
+"A turned B.": [
+-3.43,
+-4.373
+],
+"A was a country with B.": [
+-5.311,
+-5.037
+],
+"A was a member of B.": [
+-4.692,
+-4.602
+],
+"A was a partner in B.": [
+-1.081,
+-0.827
+],
+"A was a partner of B.": [
+-1.583,
+-1.176
+],
+"A was a rival of B.": [
+-7.284,
+-5.624
+],
+"A was a supporter of B.": [
+1.276,
+-0.586
+],
+"A was in B.": [
+-5.208,
+-5.407
+],
+"A was part of B.": [
+-4.486,
+-4.285
+],
+"A was through B.": [
+-2.111,
+-0.842
+],
+"A wrought with B.": [
+-1.081,
+1.008
+],
+"This is about A's approach to B.": [
+-5.135,
+-5.05
+],
+"This is about A's relations of B.": [
+-5.072,
+-5.019
+],
+"This is about A's relations with B.": [
+-4.87,
+-4.912
+],
+"This is about A's reliance on B.": [
+-0.257,
+-0.913
+],
+"This is about A's support for B.": [
+1.218,
+-1.676
+]
+},
+"suspect": {
+"A accused B.": [
+4.236,
+-5.136
+],
+"A described an inquiry as B.": [
+2.186,
+-3.221
+],
+"A operated B.": [
+-1.082,
+-3.63
+],
+"A used B.": [
+-0.386,
+-3.468
+]
+},
+"tap": {
+"A acquired B.": [
+2.679,
+-1.547
+],
+"A changed B.": [
+0.626,
+-0.153
+],
+"A employed B.": [
+4.476,
+-1.806
+],
+"A got into B.": [
+3.947,
+0.421
+],
+"A helpsed B.": [
+2.931,
+1.841
+],
+"A included on B.": [
+3.389,
+3.891
+],
+"A provided assistance to B.": [
+1.772,
+3.256
+],
+"A was among B.": [
+2.521,
+3.583
+],
+"A was an investor in B.": [
+1.286,
+2.038
+]
+},
+"tell": {
+"A accused B.": [
+1.384,
+-5.609
+],
+"A broke B.": [
+-0.061,
+-4.864
+],
+"A cited B.": [
+2.505,
+-2.869
+],
+"A denied B a life.": [
+0.171,
+-4.736
+],
+"A denied B.": [
+-2.222,
+-3.085
+],
+"A had a level of B.": [
+-0.518,
+-1.181
+],
+"A happened in B.": [
+-1.328,
+-2.245
+],
+"A thanked B.": [
+2.295,
+-1.491
+],
+"A thanked for B.": [
+0.633,
+-2.26
+],
+"A told B.": [
+4.843,
+-6.891
+],
+"A upheld B.": [
+1.128,
+-3.053
+],
+"A upheld an end as B.": [
+1.246,
+-3.056
+],
+"A upheld an end of B.": [
+1.885,
+-3.965
+],
+"A was B's arms.": [
+-6.336,
+-6.364
+],
+"A was arms for B.": [
+-0.639,
+-3.141
+],
+"A was arms to B.": [
+1.588,
+-3.825
+]
+},
+"torture": {
+"A formed B.": [
+-5.978,
+-6.13
+],
+"A held as B.": [
+-5.656,
+-5.879
+],
+"A helped B.": [
+-8.678,
+-8.253
+],
+"A reported in B.": [
+-5.845,
+-6.024
+],
+"A reported on B.": [
+-6.018,
+-6.323
+],
+"A took B.": [
+-6.494,
+-6.405
+],
+"A's citizens were tortured to B.": [
+0.472,
+3.767
+],
+"A's number was tortured in B.": [
+-0.783,
+4.401
+]
+},
+"translate for": {
+"A archived on B.": [
+-1.401,
+-0.978
+],
+"A launched on B.": [
+-0.188,
+-0.244
+],
+"A made B.": [
+-1.905,
+-3.229
+],
+"A published in B.": [
+-0.162,
+0.746
+],
+"A published versions in B.": [
+1.116,
+0.76
+],
+"A realized B.": [
+-0.727,
+-3.33
+],
+"A received a localization by B.": [
+-0.818,
+4.181
+],
+"A sold B.": [
+-3.024,
+-2.982
+],
+"A took an approach than B.": [
+-1.859,
+-2.55
+],
+"A wrought with B.": [
+-0.527,
+-0.248
+],
+"This is about A's branch of B.": [
+-0.022,
+-0.824
+]
+},
+"transport": {
+"A became among B.": [
+-2.832,
+-1.614
+],
+"A got B.": [
+-1.583,
+-3.253
+],
+"A got business from B.": [
+0.52,
+0.91
+],
+"A included B.": [
+-1.908,
+-3.019
+],
+"A joined B.": [
+-2.514,
+-2.219
+],
+"A sent B.": [
+0.102,
+-2.882
+],
+"A sent a team of B.": [
+1.09,
+-0.778
+],
+"A sent a team to B.": [
+1.638,
+-4.354
+],
+"A travelled through B.": [
+-1.074,
+-0.148
+],
+"A used transport from B.": [
+0.219,
+0.863
+],
+"A was a supplier of B.": [
+1.329,
+0.734
+],
+"A was among B.": [
+-3.711,
+-2.105
+],
+"A was cars from B.": [
+-0.574,
+0.44
+],
+"A was students from B.": [
+-3.487,
+-1.052
+],
+"A was to B.": [
+-1.997,
+-2.333
+],
+"This is about A's export to B.": [
+2.017,
+-1.138
+],
+"This is about A's exports to B.": [
+1.901,
+-1.58
+],
+"This is about A's imports from B.": [
+1.236,
+1.463
+],
+"This is about A's partners from B.": [
+-1.295,
+-1.926
+]
+},
+"transport for": {
+"A accessed via B.": [
+-3.228,
+-2.319
+],
+"A came from B.": [
+-3.199,
+-2.075
+],
+"A delivered B.": [
+3.838,
+-2.438
+],
+"A delivered container to B.": [
+3.633,
+-3.627
+],
+"A delivered msn5000 to B.": [
+3.535,
+-3.287
+],
+"A demonstrated B.": [
+0.266,
+-1.942
+],
+"A expanded in B.": [
+-2.564,
+-1.654
+],
+"A had B.": [
+-1.793,
+-3.732
+],
+"A handled B.": [
+-1.29,
+-1.879
+],
+"A handled logistics to B.": [
+2.328,
+-1.711
+],
+"A leapt in B.": [
+-1.654,
+-1.865
+],
+"A manufactured a trunk for B.": [
+1.954,
+-1.264
+],
+"A offered B.": [
+-2.233,
+-3.869
+],
+"A operated B.": [
+-2.669,
+-3.103
+],
+"A owned B.": [
+-3.183,
+-4.612
+],
+"A picked B.": [
+-2.194,
+-3.403
+],
+"A placed B.": [
+-0.345,
+-2.0
+],
+"A placed orders for B.": [
+-0.114,
+0.384
+],
+"A placed orders with B.": [
+0.19,
+0.336
+],
+"A ran by B.": [
+-2.505,
+-3.067
+],
+"A ran from B.": [
+-3.359,
+-2.529
+],
+"A ran in B.": [
+-0.718,
+-1.213
+],
+"A secured a contract for B.": [
+-1.732,
+-1.182
+],
+"A selected to B.": [
+-1.805,
+-2.698
+],
+"A served B.": [
+1.679,
+-1.709
+],
+"A served as B.": [
+-2.676,
+-2.4
+],
+"A served stations of B.": [
+2.173,
+-0.509
+],
+"A supported ship on B.": [
+1.005,
+0.618
+],
+"A tapped B.": [
+-1.728,
+-2.268
+],
+"A wanted B.": [
+-2.851,
+-3.134
+],
+"A was B's infrastructure.": [
+-1.829,
+-3.684
+],
+"A was a category of B.": [
+-4.412,
+-3.551
+],
+"A was after B.": [
+-2.835,
+-4.059
+],
+"A won B contract.": [
+-2.449,
+-1.401
+],
+"A won contract for B.": [
+-1.714,
+-0.402
+],
+"A's number was choose from B.": [
+-4.078,
+-3.685
+],
+"A's number was featured in B.": [
+-4.986,
+-4.5
+]
+},
+"treat": {
+"A approved B.": [
+0.629,
+-1.688
+],
+"A approved a budget to B.": [
+0.576,
+-1.378
+],
+"A became with B.": [
+-2.652,
+-2.49
+],
+"A caused cholera in B.": [
+-4.486,
+-1.506
+],
+"A did in B.": [
+-1.296,
+-0.017
+],
+"A displaced B.": [
+-1.877,
+-4.184
+],
+"A displaced others in B.": [
+-1.301,
+-1.996
+],
+"A displaced others into B.": [
+-0.285,
+-1.091
+],
+"A had B.": [
+-2.473,
+-3.542
+],
+"A had programs in B.": [
+0.542,
+0.628
+],
+"A had protections for B.": [
+2.034,
+-1.149
+],
+"A provided B.": [
+-0.081,
+-1.603
+],
+"A provided a haven for B.": [
+2.73,
+0.742
+],
+"A provided aid to B.": [
+2.601,
+-0.796
+],
+"A provided treatment to B.": [
+4.535,
+-3.015
+],
+"A received an aid per B.": [
+-0.166,
+2.337
+],
+"A received support from B.": [
+0.63,
+1.286
+],
+"A returned B.": [
+0.054,
+-2.325
+],
+"A reversed B.": [
+-0.845,
+-3.59
+],
+"A supported B.": [
+-1.224,
+-4.078
+],
+"A treated B.": [
+3.118,
+-5.707
+],
+"A treated patients in B.": [
+4.892,
+-3.808
+],
+"A treated people in B.": [
+4.787,
+-4.257
+],
+"A was a country in B.": [
+-5.948,
+-3.64
+],
+"A was for B.": [
+0.143,
+-1.884
+],
+"A was lack of B.": [
+-1.692,
+-2.502
+],
+"A was report for B.": [
+-0.717,
+-1.381
+],
+"This is about A's refugees in B.": [
+1.413,
+0.94
+],
+"This is about A's rights in B.": [
+-1.82,
+0.486
+]
+},
+"underwrite": {
+"A accorded to B.": [
+-0.835,
+-1.333
+],
+"A acquired B.": [
+-3.952,
+-2.66
+],
+"A formed B.": [
+-3.284,
+-2.596
+],
+"A got B.": [
+-3.826,
+-3.075
+],
+"A managed a majority of B.": [
+-2.418,
+-3.034
+],
+"A set for B.": [
+-1.603,
+-1.048
+],
+"A spun off B.": [
+-2.413,
+-2.489
+],
+"A was among B.": [
+-4.722,
+-2.63
+],
+"A was on B.": [
+-2.526,
+-0.118
+],
+"A weaned B.": [
+0.688,
+-1.391
+],
+"A weaned trade from B.": [
+0.831,
+0.16
+]
+},
+"validate": {
+"A founded in B.": [
+0.07,
+0.741
+],
+"A had B.": [
+-1.274,
+-1.771
+],
+"A had a partnership with B.": [
+-1.716,
+-2.35
+],
+"A had partners across B.": [
+-1.185,
+-1.55
+],
+"A launched B.": [
+-0.516,
+-0.142
+],
+"A owned B.": [
+-0.452,
+-0.37
+],
+"A partnered B.": [
+-0.47,
+-1.792
+],
+"A partnered checkers from B.": [
+0.878,
+-0.062
+],
+"A started B.": [
+-1.349,
+-0.159
+],
+"A started a program with B.": [
+-1.391,
+-2.439
+],
+"A understood B.": [
+-0.753,
+-1.785
+],
+"A verified B.": [
+2.675,
+-2.791
+],
+"A vetted B.": [
+3.32,
+-1.607
+]
+},
+"wound": {
+"A blamed B.": [
+-4.338,
+-5.027
+],
+"A carried out B.": [
+-2.31,
+-4.728
+],
+"A carried out attacks on B.": [
+-2.453,
+-5.847
+],
+"A carried out strikes on B.": [
+-0.374,
+-5.596
+],
+"A displaced B.": [
+-3.922,
+-5.116
+],
+"A exceeded B.": [
+-4.22,
+-5.113
+],
+"A hit B.": [
+-1.691,
+-4.709
+],
+"A hit a position during B.": [
+-3.686,
+-2.631
+],
+"A hit hospital in B.": [
+0.226,
+-1.812
+],
+"A hit soldiers during B.": [
+2.192,
+-0.783
+],
+"A hurted B.": [
+2.995,
+-3.559
+],
+"A hurted in B.": [
+2.206,
+3.004
+],
+"A injured B.": [
+3.465,
+-5.958
+],
+"A killed B.": [
+-2.486,
+-4.958
+],
+"A lost B.": [
+-3.448,
+-2.879
+],
+"A lost a majority at B.": [
+-3.444,
+0.154
+],
+"A lost a majority by B.": [
+-3.633,
+-0.39
+],
+"A lost a majority of B.": [
+-1.953,
+-0.923
+],
+"A lost peacekeepers by B.": [
+-2.079,
+1.67
+],
+"A occurred in B.": [
+-4.326,
+-3.583
+],
+"A played a role in B.": [
+-5.505,
+-4.138
+],
+"A provided B.": [
+-2.827,
+-2.87
+],
+"A received advice in B.": [
+-4.347,
+-4.894
+],
+"A remembered B.": [
+-4.269,
+-5.553
+],
+"A renewed strikes on B.": [
+-0.131,
+-4.691
+],
+"A saw B.": [
+-5.002,
+-6.015
+],
+"A struck B.": [
+-0.724,
+-5.081
+],
+"A suffered a hit during B.": [
+-1.566,
+3.366
+],
+"A was B's peacekeeper.": [
+-6.499,
+-5.556
+],
+"A wounded B.": [
+2.982,
+-6.114
+],
+"A wounded after B.": [
+1.066,
+-2.569
+],
+"A's members were injured in B.": [
+2.172,
+4.92
+],
+"A's peacekeeper was killed in B.": [
+-2.734,
+0.2
+],
+"A's soldiers were killed in B.": [
+-2.604,
+0.074
+],
+"This is about A's airstrike in B.": [
+-2.835,
+-3.609
+],
+"This is about A's attack in B.": [
+-3.152,
+-3.311
+],
+"This is about A's attack on B.": [
+-2.232,
+-4.627
+],
+"This is about A's fire in B.": [
+-2.211,
+-2.237
+],
+"This is about A's forces in B.": [
+-4.575,
+-4.639
+],
+"This is about A's hospital in B.": [
+-2.084,
+-2.179
+],
+"This is about A's peacekeepers in B.": [
+-3.237,
+-3.388
+]
+}
+}

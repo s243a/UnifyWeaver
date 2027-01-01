@@ -1,0 +1,71 @@
+-- Research only: obligation names/contexts and terms require native checking.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.sum_squares.crate.needs {𝓁} as needs
+from Rattle.sum_squares.specs use PrefixFitsAddAccMulItemItem, op, peel, square, current
+from Rattle.sum_squares.specs.Fold use State, Law, start, advance, finish
+from Rattle.core.specs.Numbers.Int use Fits
+from RattleIntegers.Integer use ℤ, ◌*ℤ◌
+from std.List use [], ◌∷◌
+from std.Path use subst, sym, ◌≡◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- Both the square and post-addition value must fit independently.
+abbrev Safe : ℤ → ℤ → Type 0
+Safe a x = Fits 64 (x *ℤ x) × Fits 64 (op a x)
+
+law : Law op PrefixFitsAddAccMulItemItem Safe
+law a x xs h =
+    let tail = peel a x xs h in
+    ((square a x xs h, current (op a x) xs tail), tail)
+
+pub sum_squares-loop-item-init : needs.sum_squares-loop-item-init-goal
+sum_squares-loop-item-init k =
+    let s = k.args.seed in
+    let l = k.args.items.now in
+    subst (State op PrefixFitsAddAccMulItemItem s l s) (sym k.into_iter.ensures.value) (start op PrefixFitsAddAccMulItemItem s l k.requires)
+
+pub sum_squares-overflow_mul-acc : needs.sum_squares-overflow_mul-acc-goal
+sum_squares-overflow_mul-acc k =
+    let s = k.args.seed in
+    let l = k.args.items.now in
+    let a = k.loop-item.acc in
+    let x = k.in-Some.field-0.now in
+    let xs = k.borrow-next.new in
+    let shape : k.loop-item.item-iterator ≡ x ∷ xs = grind_qf in
+    let before = subst (State op PrefixFitsAddAccMulItemItem s l a) shape k.loop-item.invariant in
+    let pair = advance op PrefixFitsAddAccMulItemItem Safe law s l a x xs before in
+    grind_qf (pair.0.0)
+
+pub sum_squares-overflow_add-acc : needs.sum_squares-overflow_add-acc-goal
+sum_squares-overflow_add-acc k =
+    let s = k.args.seed in
+    let l = k.args.items.now in
+    let a = k.loop-item.acc in
+    let x = k.in-Some.field-0.now in
+    let xs = k.borrow-next.new in
+    let shape : k.loop-item.item-iterator ≡ x ∷ xs = grind_qf in
+    let before = subst (State op PrefixFitsAddAccMulItemItem s l a) shape k.loop-item.invariant in
+    let pair = advance op PrefixFitsAddAccMulItemItem Safe law s l a x xs before in
+    grind_qf (pair.0.1)
+
+pub sum_squares-loop-item-preserved : needs.sum_squares-loop-item-preserved-goal
+sum_squares-loop-item-preserved k =
+    let s = k.args.seed in
+    let l = k.args.items.now in
+    let a = k.loop-item.acc in
+    let x = k.in-Some.field-0.now in
+    let xs = k.borrow-next.new in
+    let shape : k.loop-item.item-iterator ≡ x ∷ xs = grind_qf in
+    let before = subst (State op PrefixFitsAddAccMulItemItem s l a) shape k.loop-item.invariant in
+    let pair = advance op PrefixFitsAddAccMulItemItem Safe law s l a x xs before in
+    let update : k.acc.result ≡ op a x = grind_qf in
+    subst (λ t. State op PrefixFitsAddAccMulItemItem s l t xs) (sym update) pair.1
+
+pub sum_squares-returns : needs.sum_squares-returns-goal
+sum_squares-returns k =
+    let s = k.args.seed in
+    let l = k.args.items.now in
+    let a = k.loop-item.acc in
+    let done : k.loop-item.item-iterator ≡ [] = grind_qf in
+    finish op PrefixFitsAddAccMulItemItem s l a (subst (State op PrefixFitsAddAccMulItemItem s l a) done k.loop-item.invariant)

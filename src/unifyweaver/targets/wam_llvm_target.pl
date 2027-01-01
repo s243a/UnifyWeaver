@@ -71,7 +71,9 @@
     wam_object_encode/3,                 % +Predicates, +Options, -Text (in-memory .wamo bytes)
     wam_object_support_ir/1,             % -IR (loader + call primitive; append to a host module)
     % PLAWK Stage A1: awk fatal-check helpers (divisor / negative field index)
-    llvm_awk_fatal_runtime_ir/1          % -IR (standalone fragment; also spliced into projects)
+    llvm_awk_fatal_runtime_ir/1,         % -IR (standalone fragment; also spliced into projects)
+    % PLAWK Stage A2a: C-string numeric / strnum helpers
+    llvm_awk_strnum_runtime_ir/1         % -IR (standalone fragment; also spliced into projects)
 ]).
 
 :- use_module(library(lists)).
@@ -1251,15 +1253,21 @@ write_wam_llvm_project_(Predicates, Options, OutputFile) :-
         step_function=StepFunc,
         helper_functions=HelpersCode
     ], RuntimeFuncs0),
-    % PLAWK Stage A1: awk fatal-check helpers are OPT-IN. Default main LLVM
-    % modules stay byte-identical to pre-A1 output. Pass
-    % emit_awk_fatal_runtime(true) (or call llvm_awk_fatal_runtime_ir/1 and
-    % append) when a consumer needs the helpers. Keeps @fflush declare and
-    % intentional exit(2) fatals out of unrelated modules.
+    % PLAWK Stage A1/A2a: awk fatal-check and C-string strnum helpers are
+    % OPT-IN. Default main LLVM modules stay byte-identical to pre-A1/A2a
+    % output. Pass emit_awk_fatal_runtime(true) and/or
+    % emit_awk_strnum_runtime(true) (or append the llvm_*_runtime_ir/1
+    % fragments manually) when a consumer needs the helpers. Fragments are
+    % disjoint (no duplicate declares/defines when both are enabled).
     (   option(emit_awk_fatal_runtime(true), Options)
     ->  llvm_awk_fatal_runtime_ir(AwkFatalIR),
-        atomic_list_concat([RuntimeFuncs0, '\n\n', AwkFatalIR], RuntimeFuncs)
-    ;   RuntimeFuncs = RuntimeFuncs0
+        atomic_list_concat([RuntimeFuncs0, '\n\n', AwkFatalIR], RuntimeFuncs1)
+    ;   RuntimeFuncs1 = RuntimeFuncs0
+    ),
+    (   option(emit_awk_strnum_runtime(true), Options)
+    ->  llvm_awk_strnum_runtime_ir(AwkStrnumIR),
+        atomic_list_concat([RuntimeFuncs1, '\n\n', AwkStrnumIR], RuntimeFuncs)
+    ;   RuntimeFuncs = RuntimeFuncs1
     ),
 
     % Compile predicates (native or WAM fallback). Any predicate with a
@@ -20333,6 +20341,22 @@ llvm_awk_fatal_runtime_ir(IR) :-
         'templates/targets/llvm_wam/runtime/awk_fatal_checks.ll.mustache',
         Template),
     % No mustache holes in this fragment today; keep render for consistency.
+    render_template(Template, [], IR).
+
+%% llvm_awk_strnum_runtime_ir(-IR) is det.
+%
+%  PLAWK Stage A2a additive runtime fragment: closed C-string numeric /
+%  strnum cluster (@wam_awk_numeric_start, @wam_awk_strtod,
+%  @wam_looks_numeric, @wam_strnum_truth, @wam_strnum_cmp). Sourced from
+%  templates/targets/llvm_wam/runtime/awk_strnum_numeric.ll.mustache (ported
+%  from the hybrid strnum.ll.mustache chunks; no template_library yet).
+%  Opt-in via write_wam_llvm_project/3 option emit_awk_strnum_runtime(true),
+%  or by appending this IR manually. Default project emit does not include it.
+%  Host must already declare @strtod and @strcmp (default modules do).
+llvm_awk_strnum_runtime_ir(IR) :-
+    read_template_file(
+        'templates/targets/llvm_wam/runtime/awk_strnum_numeric.ll.mustache',
+        Template),
     render_template(Template, [], IR).
 
 %% wam_object_support_ir(-IR) is det.

@@ -698,6 +698,9 @@ emit_struct_item_js(ite(Cond, Then, Else), Ind) :-
     format("~w  if (_ite_cond) {~n", [Ind]),
     emit_struct_js(Then, Ind4),
     format("~w  } else {~n", [Ind]),
+    % A throw is not condition failure. Restoring and taking the else
+    % branch would clear the ball and run code the exception skipped.
+    format("~w    if (state.ball) return false;~n", [Ind]),
     format("~w    Runtime.undo_trail(state, _ite_trail);~n", [Ind]),
     format("~w    Runtime.restore_a_regs(state, _ite_args);~n", [Ind]),
     emit_struct_js(Else, Ind4),
@@ -718,6 +721,7 @@ emit_struct_item_js(ite(Cond, Then, Else), Ind) :-
     format("~w  if (_ite_cond) {~n", [Ind]),
     emit_struct_js(Then, Ind4),
     format("~w  } else {~n", [Ind]),
+    format("~w    if (state.ball) return false;~n", [Ind]),
     format("~w    Runtime.restore_lite(state, _ite_lite);~n", [Ind]),
     emit_struct_js(Else, Ind4),
     format("~w  }~n", [Ind]),
@@ -742,6 +746,10 @@ emit_struct_item_js(ite(Cond, Then, Else), Ind) :- !,
     format("~w    while (state.cps.length > _ite_cps) state.cps.pop();~n", [Ind]),
     emit_struct_js(Then, Ind4),
     format("~w  } else {~n", [Ind]),
+    % snapshot_machine saved ball as null. Restoring it on a throw would
+    % drop the ball, and once/1, \\+/1 and if-then-else would then run
+    % the else branch.
+    format("~w    if (state.ball) return false;~n", [Ind]),
     format("~w    Runtime.restore_machine(state, _ite_snap);~n", [Ind]),
     format("~w    while (state.cps.length > _ite_cps) state.cps.pop();~n", [Ind]),
     emit_struct_js(Else, Ind4),

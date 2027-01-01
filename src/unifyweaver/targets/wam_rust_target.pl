@@ -685,7 +685,7 @@ wam_instruction_arm('Instruction::ReturnAdd1(out_reg, in_reg)', Body) :-
                     Value::Integer(n) => Value::Integer(n + 1),
                     Value::Float(f) => {
                         let next = f + 1.0;
-                        if (next.round() - next).abs() < f64::EPSILON {
+                        if next.fract() == 0.0 {
                             Value::Integer(next.round() as i64)
                         } else {
                             Value::Float(next)
@@ -694,7 +694,7 @@ wam_instruction_arm('Instruction::ReturnAdd1(out_reg, in_reg)', Body) :-
                     Value::Atom(s) => match s.parse::<f64>() {
                         Ok(f) => {
                             let next = f + 1.0;
-                            if (next.round() - next).abs() < f64::EPSILON {
+                            if next.fract() == 0.0 {
                                 Value::Integer(next.round() as i64)
                             } else {
                                 Value::Float(next)
@@ -1221,7 +1221,9 @@ wam_instruction_arm('Instruction::ParAggregate(agg_type, enum_label, body_label,
                         self.bind_var(__vn, __result);
                         true
                     }
-                    Some(__existing) => __existing == __result,
+                    // A result that is bound already, or a list with
+                    // variables in it, is unified.
+                    Some(__existing) => self.unify_result(&__existing, &__result),
                     None => { self.put_reg(result_reg, __result); true }
                 };
                 if __ok { self.pc += 1; }
@@ -1867,8 +1869,8 @@ compile_execute_arith_builtin_to_rust(Code) :-
                 };
                 if let Some(result) = self.eval_arith(&expr) {
                     let lhs = self.get_reg_raw("A1").map(|v| self.deref_var(&v));
-                    // Bind as integer if result is very close to a whole number
-                    let final_val = if (result.round() - result).abs() < f64::EPSILON {
+                    // Bind as integer if the result is a whole number
+                    let final_val = if result.fract() == 0.0 {
                         Value::Integer(result.round() as i64)
                     } else {
                         Value::Float(result)
@@ -1882,7 +1884,7 @@ compile_execute_arith_builtin_to_rust(Code) :-
                         Some(Value::Integer(n)) if (n as f64) == result => {
                             self.pc += 1; true
                         }
-                        Some(Value::Float(f)) if f == result => {
+                        Some(Value::Float(f)) if same_float(f, result) => {
                             self.pc += 1; true
                         }
                         _ => false,
@@ -3338,7 +3340,7 @@ compile_execute_term_builtin_to_rust(Code) :-
             }
             (Value::Atom(a), Value::Atom(b)) => a == b,
             (Value::Integer(a), Value::Integer(b)) => a == b,
-            (Value::Float(a), Value::Float(b)) => a == b,
+            (Value::Float(a), Value::Float(b)) => same_float(*a, *b),
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::List(items), Value::Atom(atom))
             | (Value::Atom(atom), Value::List(items))
@@ -5528,8 +5530,11 @@ compile_resume_builtin_to_rust(Code) :-
                         self.put_reg(&result_reg, result.clone());
                         self.bind_var(var_name, result);
                     }
-                    Some(existing) if existing == result => {}
-                    Some(_) => return false,
+                    // A result that is bound already, or a list with
+                    // variables in it, is unified.
+                    Some(existing) => {
+                        if !self.unify_result(&existing, &result) { return false; }
+                    }
                     None => {
                         self.put_reg(&result_reg, result);
                     }
@@ -5885,6 +5890,7 @@ compile_execute_ext_builtin_to_rust(Code) :-
                 na.cmp(&nb)
             }
             1 => {
+                if let (Value::Float(x), Value::Float(y)) = (&da, &db) { return float_order(*x, *y); }
                 let fa = match &da { Value::Integer(n) => *n as f64, Value::Float(f) => *f, _ => 0.0 };
                 let fb = match &db { Value::Integer(n) => *n as f64, Value::Float(f) => *f, _ => 0.0 };
                 match fa.partial_cmp(&fb).unwrap_or(Ordering::Equal) {
@@ -5992,6 +5998,7 @@ compile_execute_ext_builtin_to_rust(Code) :-
                 na.cmp(nb)
             }
             1 => {
+                if let (Value::Float(x), Value::Float(y)) = (a, b) { return float_order(*x, *y); }
                 let fa = match a { Value::Integer(n) => *n as f64, Value::Float(f) => *f, _ => 0.0 };
                 let fb = match b { Value::Integer(n) => *n as f64, Value::Float(f) => *f, _ => 0.0 };
                 match fa.partial_cmp(&fb).unwrap_or(Ordering::Equal) {
