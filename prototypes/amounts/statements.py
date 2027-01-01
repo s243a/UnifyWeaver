@@ -15,6 +15,7 @@ AREA = {'square kilometres': 1e6, 'square miles': 2589988.1, 'hectares': 1e4, 'a
 MASS = {'kilograms': 1, 'pounds': .45359237, 'tonnes': 1000}
 UNITS = {'length': LENGTH, 'area': AREA, 'mass': MASS}
 CUES = {'height': r'\b(tall|high|height)\b', 'length': r'\b(long|length)\b', 'width': r'\b(wide|width)\b', 'depth': r'\b(deep|depth)\b', 'elevation': r'\b(elevation|altitude|sea level)\b'}
+MANY = {'is ': 'are ', 'covers ': 'cover ', 'weighs ': 'weigh '}
 SAY = {'height': 'is {w} than {n} tall', 'length': 'is {w} than {n} long', 'width': 'is {w} than {n} wide', 'depth': 'is {w} than {n} deep', 'elevation': 'is {w} than {n} above sea level',
        'area': 'covers {w} than {n}', 'weight': 'weighs {w} than {n}'}
 
@@ -59,6 +60,36 @@ def draw(doc, amounts, r):
         return None
     u, k = r.choice(fits)
     n = rounded(mid / k)
+    # a thing without a name, and a number too close to any amount of the sentence to judge
+    if len(re.findall(r'[^\W\d_]', name)) < 2 or any(d == dim and .9 * a <= n * k <= 1.1 * b for _, _, d, a, b in amounts):
+        return None
+    say = SAY[prop].format(w=way, n=show(n) + ' ' + u)
+    if h.tag_ in ('NNS', 'NNPS') and h.ent_type_ not in ('GPE', 'ORG', 'FAC', 'LOC'):
+        say = re.sub('^(is |covers |weighs )', lambda m: MANY[m[1]], say)
     own = next((t.text for t in reversed(list(doc[f:e + 1])) if t.is_alpha or '²' in t.text), '')
-    return {'sentence': doc.text, 'thing': h.i, 'prop': prop, 'way': way, 'n': n * k, 'statement': f"{name} {SAY[prop].format(w=way, n=show(n) + ' ' + u)}.",
+    return {'sentence': doc.text, 'thing': h.i, 'prop': prop, 'way': way, 'n': n * k, 'statement': f'{name} {say}.', 'words': [name, u],
             'dim': dim, 'amount': [f, e], 'own_unit': own}
+
+
+WORDS = {'m': 'metres', 'metre': 'metres', 'meter': 'metres', 'meters': 'metres', 'km': 'kilometres', 'kilometer': 'kilometres', 'kilometers': 'kilometres', 'kilometre': 'kilometres',
+         'cm': 'centimetres', 'centimeters': 'centimetres', 'centimeter': 'centimetres', 'centimetre': 'centimetres', 'mm': 'millimetres', 'millimeters': 'millimetres', 'mi': 'miles', 'mile': 'miles',
+         'ft': 'feet', 'foot': 'feet', 'inch': 'inches', 'kg': 'kilograms', 'kilogram': 'kilograms', 'lb': 'pounds', 'lbs': 'pounds', 'pound': 'pounds', 'tons': 'tonnes', 'ton': 'tonnes', 'tonne': 'tonnes',
+         'ha': 'hectares', 'hectare': 'hectares', 'acre': 'acres', 'km2': 'square kilometres', 'km²': 'square kilometres', 'm2': 'square metres', 'm²': 'square metres'}
+
+
+def converted(x, doc, amounts):
+    """The statement in the unit of the amount nearest to the thing, and "more" and "less" swapped. It may not know which amount was drawn. None without a unit that we can say."""
+    near = sorted((abs(f - x['thing']), f, e) for f, e, d, *_ in amounts if d == x['dim'])
+    for _, f, e in near:
+        for t in reversed(list(doc[f:e + 1])):
+            u = WORDS.get(t.lower_, t.lower_)
+            if x['dim'] == 'area' and u in LENGTH:
+                u = 'square ' + u
+            if u in UNITS[x['dim']]:
+                old = re.search(r'than (\S+ ' + x['words'][1] + ')', x['statement'])[1]
+                return x['statement'].replace(f'than {old}', f"than {show(rounded(x['n'] / UNITS[x['dim']][u]))} {u}")
+    return None
+
+
+def opposite(statement):
+    return re.sub(r'\b(more|less)(?= than [\d.,]+ \w+( \w+)*\.$)', lambda m: {'more': 'less', 'less': 'more'}[m[1]], statement)

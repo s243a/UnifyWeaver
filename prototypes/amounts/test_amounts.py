@@ -39,3 +39,14 @@ def test_both_units_say_the_same():
     for text in ['It is 53 km (33 mi) long.', 'It covers 1,500 acres (610 ha).', 'It weighs 2,032 kilograms (4,480 lb).', 'It is 200 feet (61 m) wide.']:
         a, b = [(float(r[4]) + float(r[5])) / 2 for r in read.run('amounts', [NLP(text)])]
         assert abs(a / b - 1) < .01, text
+
+
+def test_converted_takes_the_nearest_amount():
+    """It must not know which amount the number was drawn from."""
+    import statements
+    doc = NLP('The river is 250 miles long and passes a statue of 12 metres.')
+    amounts = [(int(r[1]), int(r[2]), r[3], float(r[4]), float(r[5])) for r in read.run('amounts', [doc])]
+    x = {'statement': 'The river is more than 980,000 feet long.', 'words': ['The river', 'feet'], 'n': 298704, 'dim': 'length'}
+    assert statements.converted({**x, 'thing': 1}, doc, amounts) == 'The river is more than 190 miles long.'
+    assert statements.converted({**x, 'thing': 9}, doc, amounts) == 'The river is more than 300,000 metres long.'
+    assert statements.opposite('The river is more than 190 miles long.') == 'The river is less than 190 miles long.'
