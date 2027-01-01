@@ -273,6 +273,10 @@ int main() {
     need(sweep_make(0xFFFFFFFFu, 0, nullptr, nullptr, 0, 0, nullptr, &made, z, seconds) == BAD_INPUT && !made, "too many nodes");
     need(sweep_make(5, ~u64(0), &zero, &zero, 0, 0, nullptr, &made, z, seconds) == BAD_INPUT && !made, "too many links");
     need(sweep_group(5, 1, &far, &zero, out, out) == BAD_INPUT, "a key outside");
+    const u32 both[] = {1, 0}, one[] = {NONE, 0}, same[] = {0, 0};      // columns of two nodes, no rows
+    auto columns = [&](u32 many, const u32 *of) { return sweep_check(many, 0, nullptr, &zero, 0, nullptr, 0, nullptr, nullptr, 2, of); };
+    need(columns(2, both) == OK && columns(1, one) == OK, "columns as they should be");
+    need(columns(2, one) == BROKEN + 5 && columns(1, both) == BROKEN + 5 && columns(2, same) == BROKEN + 5, "columns that aren't");
 
     graph(900, 2000, a, b);
     { Taken t; need(all_of_it(900, a, b, 1, t) == OK, "a graph"); refused += damaged(900, t, rng, 2000); }
