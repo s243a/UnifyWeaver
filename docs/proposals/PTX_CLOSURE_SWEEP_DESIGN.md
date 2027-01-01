@@ -396,11 +396,17 @@ full run's log and `small`'s lines for the two slices follow the first run's in
 | the pick, one launch and the wait for it | 0.006 |
 | **links in memory to picks** | **11.44** |
 
-The pick took 6.2 ms, and the longest launch of the sweep 10.2 ms. 2.75 GB of the card stayed free.
-The parts add up to 11.2 s, and the rest isn't accounted for. The first run took 15.0 s to the counts
-alone. That difference is mostly in the host's preparation, whose code for the sweep hasn't changed, so it
-shows how far single runs vary and is no speed-up. #4734's processor program still gets to the
-counts faster, in 4.8 s.
+The pick's launch and the wait for it took 6.2 ms, without reading the picks back. The sweep's longest
+launch took 10.2 ms. 2.75 GB of the card was free once everything was allocated. The parts add up to
+11.2 s, and the rest isn't accounted for.
+
+These times can't be set beside the others as they stand **[dot]**:
+
+- **The first run, 15.0 s.** Its clock stopped after the host had turned the counts of components into
+  counts of categories. This one stopped once the picks were read back and the margins checked, before
+  any counts were. Of the 3.6 s between them, 2.9 s lie in preparing the graph. They are single runs with
+  different ends, so this shows neither a speed-up nor how far runs vary.
+- **#4734's processor program, 4.8 s.** That is for the counts only, without picks.
 
 ### What it is for
 
