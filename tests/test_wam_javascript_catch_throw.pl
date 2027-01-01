@@ -1400,14 +1400,14 @@ drive_guard_mode(Mode) :-
     assertion(Result.cleaned == true),
     format('catch-throw drive guard mode ~w error=~w~n', [Mode, Result.message]).
 
-test(uncaught_mismatch_returns_false, [setup(setup_catch_throw)]) :-
+test(uncaught_mismatch_reports_ball, [setup(setup_catch_throw)]) :-
     emit_modes(Modes),
     forall(member(Mode, Modes),
            ( mode_dir(Mode, Dir),
              run_node(Dir, ['cx_miss/0'], Exit, Stdout, Stderr),
              reject_stderr(Stderr),
-             assertion(Exit =:= 1),
-             assertion(Stdout == "false\n"),
+             assertion(Exit =:= 2),
+             assertion(Stdout == "uncaught: ball\n"),
              format('catch-throw uncaught mismatch mode ~w exit=~w stdout=~q~n',
                     [Mode, Exit, Stdout])
            )).

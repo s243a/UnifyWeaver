@@ -401,7 +401,7 @@ choice points its caller still owns.
 | `( C -> T ; E )` | `get_level Yn` before `try_me_else`, `cut Yn` at the commit. Entering the then-branch cuts **C's** choice points only; T's and E's belong to the enclosing clause and are **not** cut. A `!` written *in* C is opaque to the clause — the compiler retargets it to a second Y holding the condition's own entry level. A `!` in T or E cuts the **enclosing clause** (ISO). |
 | `call/1` | ISO: a cut inside `call/1` is **local**. The metacall builds a fresh sub-state whose `cps` is empty, so `!` there cannot reach the caller. Control constructs (`,`, `;`, `->`, `\+`, `!`, `once`, `ignore`, `forall`, `call/N`, `^`) are interpreted structurally inside the metacall. Runtime `forall/2` is `\+ (Generator, \+ Test)`: it stops at the first counterexample, leaves no bindings and no choice points, and a throw stays in flight. The generator is checked when `forall/2` starts, and the test is checked only after a generator answer. An unbound generator or test raises `error(instantiation_error, context('$apply':forall/2, _))`. A non-callable generator or test raises `error(type_error(callable, Culprit), context('$apply':forall/2, _))`. `forall((T=true), T)` succeeds and leaves `T` unbound. `forall(fail, _)` is vacuously true. |
 | `-> ` inside `\+` | Two nested opaque scopes; each gets its own Y level. Verified by probe P23. |
-| `catch/3` | Goal and recovery answers stay reachable. `throw/1` copies the ball, `catch/3` restores the machine saved before its goal, unifies the catcher, and runs the recovery. The handler is live while that goal or recovery is running, including redo, and inactive after an answer is returned to the caller. A wholly unbound `throw/1` argument raises `error(instantiation_error, _)`. A throw stays in flight through disjunction, if-then-else, `once/1`, `\+ /1`, `ignore/1`, compiled `forall/2`, runtime `forall/2`, `include/3`, `exclude/3`, `maplist/2`, and `predsort/3`. A successful `include/3` or `exclude/3` callback keeps its bindings, and those bindings are trailed so catch rollback and backtracking undo them. `\+ /1` still discards the bindings of the goal it tests. A `forall/2` goal that is only known at run time, including `call(forall(Generator, Test))`, a variable holding that term, and `catch/3` of it, uses the same `\+ (Generator, \+ Test)` metacall path. The generator and the test are checked for callable form only when each is reached. An unbound or non-callable generator or test raises the SWI `forall/2` error term. Nested unknown or invalid goals still follow this target's metacall and are not full SWI error parity. Lowering cost: a caller whose `catch/3` goal or recovery can leave a choice point stays on the interpreter, including a goal that is still a variable. There is no determinism analysis. Helpers that caller invokes still lower when the emit mode would lower them. A failed catch retry with no ball in flight continues at the choice point underneath that catch. A metacalled `findall/3`, `bagof/3`, or `setof/3` whose goal is `catch/3` runs that goal on the full program, so a user label is not aliased by the builtin stub. Completion records for a catch retry are kept only while that retry is waiting, and they are removed when the retry returns. Exhausting the catch redo drive guard raises `JS WAM catch redo: drive guard exhausted`; that error is not a Prolog ball. An uncaught catcher mismatch still returns false. Catch callers stay interpreted. See punchlist D174, D179, and D180. |
+| `catch/3` | Goal and recovery answers stay reachable. `throw/1` copies the ball, `catch/3` restores the machine saved before its goal, unifies the catcher, and runs the recovery. The handler is live while that goal or recovery is running, including redo, and inactive after an answer is returned to the caller. A wholly unbound `throw/1` argument raises `error(instantiation_error, _)`. A throw stays in flight through disjunction, if-then-else, `once/1`, `\+ /1`, `ignore/1`, compiled `forall/2`, runtime `forall/2`, `include/3`, `exclude/3`, `maplist/2`, and `predsort/3`. A successful `include/3` or `exclude/3` callback keeps its bindings, and those bindings are trailed so catch rollback and backtracking undo them. `\+ /1` still discards the bindings of the goal it tests. A `forall/2` goal that is only known at run time, including `call(forall(Generator, Test))`, a variable holding that term, and `catch/3` of it, uses the same `\+ (Generator, \+ Test)` metacall path. The generator and the test are checked for callable form only when each is reached. An unbound or non-callable generator or test raises the SWI `forall/2` error term. Nested unknown or invalid goals still follow this target's metacall and are not full SWI error parity. Lowering cost: a caller whose `catch/3` goal or recovery can leave a choice point stays on the interpreter, including a goal that is still a variable. There is no determinism analysis. Helpers that caller invokes still lower when the emit mode would lower them. A failed catch retry with no ball in flight continues at the choice point underneath that catch. A metacalled `findall/3`, `bagof/3`, or `setof/3` whose goal is `catch/3` runs that goal on the full program, so a user label is not aliased by the builtin stub. Completion records for a catch retry are kept only while that retry is waiting, and they are removed when the retry returns. Exhausting the catch redo drive guard raises `JS WAM catch redo: drive guard exhausted`; that error is not a Prolog ball. An uncaught ball, including a catcher mismatch, is reported at the public query boundary (see [Query boundary](#query-boundary-cli-and-api)). Catch callers stay interpreted. See punchlist D174, D179, D180, and D181. |
 | `Cut Yn` (Y-level soft cut) | Truncates to the level `get_level` recorded, clamped at `cp_barrier`. |
 
 ### The first-solution contract (and what the emitter refuses)
@@ -456,10 +456,54 @@ of an if-then-else.
 | Second-arg / deep indexing | A2 switches are implemented; deep (argument >2) indexing is not. |
 | Lowered / functions emit mode | **Implemented.** `javascript_wam_resolve_emit_mode/2` accepts `interpreter` (default), `functions` (lower every eligible predicate), `mixed` (lower every eligible predicate, interpret the rest), and `mixed([P/A, ...])` (lower only the named ones). Eligible shapes: single-clause deterministic bodies; T4 all-clauses-inline (including nested `\+` via a depth-aware ITE fold, and nil/cons list recursion without a bound-A1 snapshot); T5 first-arg constant dispatch; T6 hash dispatch (≥8 atom keys); structured ITE / negation / once. Ground facts intern via `copy_term` into `program.ground_memo`. Execute of a user predicate preserves CP (`execute_user_isolated` or JS `return`). Execute/Call of a JS WAM builtin is `op_builtin`. Unsupported ops fall back to the interpreter rather than emitting wrong code. Interpreter-mode bytecode and wrappers are unchanged. Shapes that would need a resumable choice point are **refused** (CP-creating builtin, multi-clause user callee, self can-yield-many, plain disjunction) — see [Cut and choice-point barriers](#cut-and-choice-point-barriers). |
 | CLI / runtime term parser | **Implemented.** Pratt reader: int/float/atom (incl. quoted)/var/list/`[H\|T]`/compound. CLI argv + `read_term_from_atom` / `atom_to_term` / `term_to_atom`. **`op/3`** updates the live infix/prefix/postfix tables (defaults cloned from ISO). Compile-time ops via `javascript_wam_ops/1`. Capability `native(parse_term)` via `INTEGRATION_PATCH.md` §7. |
+| Query boundary | **Implemented.** CLI, `Runtime.query_predicate`, and generated wrappers distinguish an uncaught Prolog ball from ordinary failure. See [Query boundary](#query-boundary-cli-and-api). |
 | Interpreter profiling | **Implemented.** Off by default (`Runtime._prof === null`). `UW_PROFILE=1` / `json` or `Runtime.profile(...)` writes a per-predicate table or JSON to **stderr**. Lowered tier: call counts only. See [Profiling (GP-PROF)](#profiling-gp-prof). |
 | `op/3` | **Implemented.** Infix `xfx`/`xfy`/`yfx`, prefix `fx`/`fy`, postfix `xf`/`yf`. Priority 0 removes. Name = atom or list of atoms. `current_op/3` is not implemented; ops are process-global. |
 | External fact sources | **Implemented.** One `CallFactStream` path, three source forms (P/2 only). `file(Path)` is D27 and is **byte-for-byte unchanged**: whole-file TSV/CSV/JSONL into memory, first-arg index after parse. `indexed(Prefix)` is backend B (dependency-free on-disk index; see [Persistent indexed stores](#persistent-indexed-stores-gp-lmdb)). `lmdb(Dir)` is backend A (opt-in npm `lmdb`; see same section). Inline facts (no option) are unchanged. CSR remains out of scope. `docs/WAM_FLEET_GAPS.md` still lists LMDB as Lua-matching out-of-scope; **this target** now has it. |
 | Conformance harness adapter | See `INTEGRATION_PATCH.md` (coordinator applies `conformance_target(javascript)`). |
+
+## Query boundary (CLI and API)
+
+`Runtime.run`, `Runtime.collect_run`, and `Runtime.run_isolated` stay machine
+loops. A `false` return with `state.ball` set is an uncaught Prolog ball, not
+ordinary failure. `catch/3`, metacall, aggregates, and lowered bodies still
+see that in-flight ball and keep the existing rollback and handler rules.
+
+The public query boundary classifies the finished query:
+
+| Surface | Success | Ordinary failure | Uncaught Prolog ball | Fatal JS runtime error |
+|---|---|---|---|---|
+| CLI `node generated_program.js pred/arity ...` | stdout register dumps then `true`, exit 0 | stdout `false`, exit 1 | stdout `uncaught: <ball>`, exit 2, stderr unchanged | Node exception, not rewritten as a ball |
+| `Runtime.query_predicate(program, pc, args)` | `{status:"true", ok:true, ball:null}` | `{status:"false", ok:false, ball:null}` | `{status:"uncaught", ok:false, ball, ball_text, state}` | thrown JS `Error` |
+| `Runtime.run_predicate` and generated wrappers | `true` | `false` | throws `UncaughtBall` (`prolog_ball: true`, `ball`, `ball_text`) | thrown JS `Error` |
+
+`Runtime.is_uncaught_ball_error/1` is true only for that `UncaughtBall`. A
+fatal error such as `JS WAM catch redo: drive guard exhausted` stays an
+ordinary JS `Error` and is not wrapped as a ball. A Prolog ball is not turned
+into an indistinguishable JS `Error`.
+
+The ball is the same fresh copy `throw/1` left in flight, including `EB<n>`
+variables. `throw(e(_, _))` keeps two distinct unbound variables.
+`throw(e(A, A))` keeps one shared variable.
+
+State reuse:
+
+- CLI, `query_predicate`, `run_predicate`, and generated wrappers allocate a
+  fresh `Runtime.new_state()` for each query. The program and intern table
+  stay reusable.
+- After an uncaught ball, that query state still has `state.ball` set.
+  Backtracking stays blocked. Do not resume that state. Start the next query
+  with a new state.
+- After ordinary success or failure, the same rule holds: public entry points
+  already used a fresh state, and a custom `Runtime.run` driver should do the
+  same.
+- After a fatal JS runtime error, discard the query state. The catch-redo
+  drive-guard path can leave barriers unrestored.
+
+A custom driver that calls `Runtime.run` itself, such as the peerhailer CLI
+shim, must inspect `state.ball` or call `Runtime.query_outcome`. `Runtime.run`
+does not throw the ball, because nested catch and metacall still need the
+in-flight copy.
 
 ## How to run
 
@@ -480,6 +524,9 @@ swipl -q -g run_tests -t halt tests/test_wam_javascript_fact_sources.pl
 
 # Tier-2 lowered / mixed emit-mode suite:
 swipl -q -g run_tests -t halt tests/test_wam_javascript_lowered.pl
+
+# Uncaught Prolog ball at the query boundary, all five emit modes:
+swipl -q -g run_tests -t halt tests/test_wam_javascript_uncaught_ball.pl
 
 # Opt-in profiler (stderr only; stdout unchanged). 1 = table, json = JSON:
 # UW_PROFILE=1 node output/js_wam_profile_probes/js/generated_program.js fib/2 20

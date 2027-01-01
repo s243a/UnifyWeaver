@@ -17,6 +17,7 @@
 :- ensure_loaded('test_wam_javascript_witness_group_next.pl').
 :- ensure_loaded('test_wam_javascript_catch_throw.pl').
 :- ensure_loaded('test_wam_javascript_forall_runtime.pl').
+:- ensure_loaded('test_wam_javascript_uncaught_ball.pl').
 
 :- use_module(library(plunit)).
 :- use_module(library(lists)).

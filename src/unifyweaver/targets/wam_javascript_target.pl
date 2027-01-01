@@ -742,7 +742,11 @@ emit_js_lowered_wrapper(Pred, Arity, FuncName, Code) :-
   }
   state.cp = 0;
   state.program = shared_program;
-  return ~w(shared_program, state) === true;
+  const ok = (function () {
+    return ~w(shared_program, state) === true;
+  })();
+  Runtime.raise_if_uncaught(shared_program, state);
+  return ok;
 }
 M.~w = ~w;
 ', [Name, ArgDecl, ArgList, Arity, FuncName, Name, Name]).

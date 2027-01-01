@@ -6217,17 +6217,67 @@ Runtime.collect_run = function (program, state, onSolution) {
   }
 };
 
-Runtime.run_predicate = function (program, startPc, args) {
+// Runtime.run / collect_run / run_isolated are machine loops. A false
+// return with state.ball set is an uncaught Prolog ball, not ordinary
+// failure. Catch, metacall, and lowered bodies still use that in-flight
+// ball. The public query boundary classifies it separately.
+Runtime.query_outcome = function (program, state, ok) {
+  if (ball_in_flight(state)) {
+    const ball = state.ball;
+    return {
+      status: "uncaught",
+      ok: false,
+      ball: ball,
+      ball_text: Runtime.term_to_string(program, state, ball)
+    };
+  }
+  if (ok === true) {
+    return { status: "true", ok: true, ball: null, ball_text: null };
+  }
+  return { status: "false", ok: false, ball: null, ball_text: null };
+};
+
+Runtime.is_uncaught_ball_error = function (err) {
+  return !!(err && err.prolog_ball === true && err.name === "UncaughtBall");
+};
+
+Runtime.raise_if_uncaught = function (program, state) {
+  if (!ball_in_flight(state)) return false;
+  const outcome = Runtime.query_outcome(program, state, false);
+  const err = new Error("uncaught Prolog ball: " + outcome.ball_text);
+  err.name = "UncaughtBall";
+  err.ball = outcome.ball;
+  err.ball_text = outcome.ball_text;
+  err.prolog_ball = true;
+  throw err;
+};
+
+Runtime.query_predicate = function (program, startPc, args) {
   const state = Runtime.new_state();
   const list = args || [];
   for (let i = 0; i < list.length; i++) Runtime.put_reg(state, i + 1, list[i]);
   state.pc = startPc;
+  state.program = program;
   if (Runtime._prof) {
     prof_enter(pred_key_from_pc(program, startPc), true);
   }
-  const ok = Runtime.run(program, state) === true;
-  if (Runtime._prof) prof_leave();
-  return ok;
+  let ok = false;
+  try {
+    ok = Runtime.run(program, state) === true;
+  } finally {
+    if (Runtime._prof) prof_leave();
+  }
+  const outcome = Runtime.query_outcome(program, state, ok);
+  outcome.state = state;
+  return outcome;
+};
+
+Runtime.run_predicate = function (program, startPc, args) {
+  const outcome = Runtime.query_predicate(program, startPc, args);
+  if (outcome.status === "uncaught") {
+    Runtime.raise_if_uncaught(program, outcome.state);
+  }
+  return outcome.ok === true;
 };
 
 // ISO-ish operator tables (same coverage as the R WAM native reader).
