@@ -49,6 +49,5 @@ was not then; it is now (`wam_rust_exact_floats.md`).
   overwrites a term that is there already, and on C++, where a result that does not match
   ends the query instead of trying the next clause. They are expected failures there.
 - Kotlin has no aggregates and is not in the CI lists.
-- The heap-cell machine stops with `heap read above H` when `ignore/1` calls a goal that
-  binds a part of its argument in vain after another goal left a choice point, as in
-  `c(L) :- k(_), L = [_, 8|_].` with `L = [_, 7|_], ignore(c(L))`. No aggregate is needed.
+- The heap-cell machine stopped with a panic when a goal called by `ignore/1` failed after a
+  choice point. That is fixed since D178: `wam_rust_failed_goal.md`.
