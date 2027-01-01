@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <new>
 #include <random>
+#include <thread>
 
 static std::atomic<long> fail_at{-1}, made_so_far{0};        // the allocation that fails, or none
 
@@ -41,6 +42,8 @@ struct Table {
 };
 #define OF(t) t.n, t.at.data(), t.used.data(), t.to.size(), t.to.data(), t.other.size(), t.other.data(), t.other_at.data(), \
               t.other_to.size(), t.other_to.data()
+
+constexpr u64 LOTS = u64(1) << 40;
 
 static Table some(std::mt19937 &rng, u32 n, bool lists) {
     Table t{n, {}, {}, {}, {}, {}, {0}};
@@ -110,11 +113,37 @@ int main() {
         void *scratch = nullptr;
         need(search_open(n, &scratch) == OK, "a scratch");
         failed += each_failing(scratch, [&](void **m, u64 *z, u64 *w, u64 most) {
-            return search_set(scratch, OF(b), cols.size(), cols.data(), ~u64(0), most, m, z, w); });
+            return search_set(scratch, OF(b), cols.size(), cols.data(), ~u64(0), most, LOTS, m, z, w); });
         failed += each_failing(scratch, [&](void **m, u64 *z, u64 *w, u64 most) {
-            return search_bits(scratch, OF(a), cols.size(), cols.data(), most, m, z, w); });
+            return search_bits(scratch, OF(a), cols.size(), cols.data(), most, LOTS, m, z, w); });
         failed += each_failing(scratch, [&](void **m, u64 *z, u64 *w, u64 most) {
-            return search_change(scratch, OF(a), OF(b), cols.size(), cols.data(), most, m, z, w); });
+            return search_change(scratch, OF(a), OF(b), cols.size(), cols.data(), most, LOTS, m, z, w); });
+        search_close(scratch);
+    }
+    // one call at a time: while another has the scratch, every one is refused, and nobody looks into it
+    {
+        const Table t = some(rng, 300, false);
+        const u32 cols[3] = {3, 50, 200};
+        void *scratch = nullptr, *made = nullptr;
+        u64 sizes[3], work = 0;
+        need(search_open(300, &scratch) == OK, "a scratch");
+        {
+            Turn held(*static_cast<Scratch *>(scratch));
+            need(held.mine && !search_clean(scratch), "a look at a scratch in use");
+            need(search_set(scratch, OF(t), 3, cols, LOTS, LOTS, LOTS, &made, sizes, &work) == IN_USE && !made, "a second call");
+            need(search_bits(scratch, OF(t), 3, cols, LOTS, LOTS, &made, sizes, &work) == IN_USE && !made, "a second call");
+            need(search_change(scratch, OF(t), OF(t), 3, cols, LOTS, LOTS, &made, sizes, &work) == IN_USE && !made, "a second call");
+        }
+        need(search_clean(scratch), "a scratch that was let go");
+        std::thread other([&]() { for (int i = 0; i < 300; i++) search_clean(scratch); });
+        for (int i = 0; i < 300; i++) {
+            const int32_t s = search_bits(scratch, OF(t), 3, cols, LOTS, LOTS, &made, sizes, &work);
+            need(s == OK || (s == IN_USE && !made), "a search beside one who looks");
+            search_free(made);
+        }
+        other.join();
+        need(search_bits(scratch, OF(t), 3, cols, LOTS, 3 * 28, &made, sizes, &work) == NO_ROOM && !made && search_clean(scratch),
+             "a scratch without room");
         search_close(scratch);
     }
     // the sweep and the pick, whose threads share the failures
@@ -127,11 +156,17 @@ int main() {
             push_at.push_back(u32(push.size()));
         }
         for (u32 c = 0; c < n; c++) for (u32 i = rng() % 3; i; i--) { seed_col.push_back(c); seed_row.push_back(rng() % rows); }
-        auto sweep = [&](u32 threads, vector<u32> &out) {
+        auto sweep = [&](u32 threads, vector<u32> &out, u64 bytes = LOTS) {
             return search_sweep(n, rows, level.data(), push_at.data(), push.size(), push.data(), seed_row.size(), seed_row.data(),
-                                seed_col.data(), threads, out.data());
+                                seed_col.data(), threads, bytes, out.data());
         };
         need(sweep(1, want) == OK && sweep(4, counts) == OK && counts == want, "a sweep on some threads");
+        const u64 lane = rows * 68 + 40;             // what one thread has: 8 words and a count for a row, and a bit
+        need(sweep(2, counts, 2 * lane) == OK && counts == want, "just enough room");
+        made_so_far = 0;
+        fail_at = 1 << 30;
+        need(sweep(2, counts, 2 * lane - 1) == NO_ROOM && made_so_far == 0, "too little room, said before anything is made");
+        fail_at = -1;
         Table t = some(rng, n, false);
         const vector<u32> at(t.at.begin(), t.at.end()), used(t.used.begin(), t.used.end()), degree(n, 5);
         vector<u32> spans(n), picks(n), other(n);

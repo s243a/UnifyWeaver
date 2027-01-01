@@ -16,10 +16,14 @@ which side. ``HostEngine`` has the pick's tables when that is the processor.
 from __future__ import annotations
 
 import ctypes
+import hashlib
+import json
 import os
 import threading
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from types import MappingProxyType
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
@@ -30,6 +34,8 @@ from . import sweep_layout as N
 TEMPLATE = Path(__file__).with_suffix(".cpp")
 ABI = 1                                              # of a plan, and of the functions in ptx_search.cpp
 MOST_COLUMNS = 1024
+MOST_THREADS = 8                                     # unless more are asked for
+MEMORY = 2 ** 30                                     # bytes that a sweep's threads, or a search's lists, may take
 
 # What there is, as way/4 in ptx_closure_search.pl has it: role -> side -> methods
 WAYS: Dict[str, Dict[str, Sequence[str]]] = {
@@ -56,31 +62,123 @@ def plan(program: Sequence[str], update: str, pick: str, build: str, *, program_
     return Plan(out)
 
 
+def _frozen(x: Any) -> Any:
+    if isinstance(x, Mapping):
+        return MappingProxyType({k: _frozen(v) for k, v in x.items()})
+    return tuple(_frozen(v) for v in x) if isinstance(x, (list, tuple)) else x
+
+
+def _plain(x: Any) -> Any:
+    if isinstance(x, Mapping):
+        return {k: _plain(v) for k, v in x.items()}
+    return [_plain(v) for v in x] if isinstance(x, tuple) else x
+
+
 class Plan:
-    """A plan that can be run here, or ``S.Refused``."""
+    """A plan that can be run here, or ``S.Refused``.
+
+    Nothing of it is taken on trust: what has to be kept and what has to cross is worked out again from its
+    parts, and has to be just that. After that nothing of it can change. ``pick`` and ``sweep`` are copies."""
 
     def __init__(self, plan: Mapping[str, Any]) -> None:
         def need(so: Any, what: str) -> None:
             if not so:
                 raise S.Refused(f"a plan that can't be run here: {what}")
-        need(plan.get("abi") == ABI, "another version of plans")
-        self.build, self.update, self.pick, self.runs = (plan[k] for k in ("build", "update", "pick", "runs"))
-        self.kept, self.crosses, self.sweep = plan["kept"], plan["crosses"], plan["update"]["sweep"]
-        need(set(self.runs) == set(WAYS), "other parts than an update has")
-        for role, run in self.runs.items():
-            for name, *arg in run["methods"]:
-                need(name in WAYS[role].get(run["side"], ()), f"{run['predicate']} by {name} on {run['side']}")
-                need(not arg or (role in ("old", "new") and name == "search" and 1 <= arg[0] <= MOST_COLUMNS),
-                     f"a limit of {arg} for {run['predicate']}")
-        for kind, what in [("table", t) for t in self.kept] + [(c["kind"], c) for c in self.crosses]:
-            need(all(what.get(k) == v for k, v in CONTRACTS[kind].items()), f"{kind} {what}")
-        old, new = self.update["old"], self.update["new"]
-        need(all(old[k] == new[k] for k in ("from", "to", "begin", "visit")), "two kinds of search, before and after")
-        need(self.pick["sweep"] == self.sweep, "a pick of other counts")
-        need(self.runs["old"]["methods"] == self.runs["new"]["methods"], "other methods before than after")
-        self.recounts = ["recount"] in self.runs["predicate"]["methods"]
-        self.sides = {run["side"] for run in self.runs.values()}
-        need(self.side("pick") == "gpu" or self.sides == {"cpu"}, "a card without the pick's tables")
+        plan = json.loads(json.dumps(plan))               # a copy, and of plain things only
+        need(set(plan) == {"build", "abi", "update", "pick", "runs", "kept", "crosses"}, "other fields")
+        need(plan["abi"] == ABI, "another version of plans")
+        try:
+            self._check(plan, need)
+        except (KeyError, TypeError, IndexError, AttributeError) as e:
+            raise S.Refused(f"a plan that can't be run here: {type(e).__name__}: {e}") from e
+        text = json.dumps(plan, sort_keys=True)
+        methods = plan["runs"]["old"]["methods"]
+        for name, value in {
+                "build": plan["build"], "identity": hashlib.sha256(text.encode()).hexdigest(),
+                "pick_identity": D.identity(plan["pick"]), "update": _frozen(plan["update"]), "runs": _frozen(plan["runs"]),
+                "kept": _frozen(plan["kept"]), "crosses": _frozen(plan["crosses"]), "_pick": _frozen(plan["pick"]),
+                "recounts": ["recount"] in plan["runs"]["predicate"]["methods"],
+                # over so many affected nodes there is no method; None if there always is one
+                "most": methods[-1][1] if len(methods[-1]) > 1 else None}.items():
+            object.__setattr__(self, name, value)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("a plan doesn't change")
+
+    __delattr__ = __setattr__                             # type: ignore[assignment]
+
+    @staticmethod
+    def _check(plan: Mapping[str, Any], need: Any) -> None:
+        u, runs, pick, sweep = plan["update"], plan["runs"], plan["pick"], plan["update"]["sweep"]
+        # the program: the searches, their counts, and the sweep and the pick of the same counts
+        S._ops(sweep)
+        S._pick_ops(pick)
+        need(sweep["own_loop"] == "excluded" and {sweep["node"], sweep["next"]} == {1, 2}, "another sweep")
+        need(set(u) == {"predicate", "span", "links", "gone", "come", "after", "seed", "affected", "old", "new", "lost", "won", "count",
+                        "combine", "sweep"}, "another update")
+        need({pick["asker"], pick["offered"]} == {1, 2} and pick["degree"] in (0, 1, 2), "another pick")
+        need(pick["sweep"] == sweep and pick["table"] == sweep["table"] == u["links"] and sweep["predicate"] == u["span"],
+             "a pick or a sweep of other counts")
+        up, down = {"from": sweep["next"], "to": sweep["node"]}, {"from": sweep["node"], "to": sweep["next"]}
+        for role, holds, way, begin, start, links in (
+                ("affected", "bit", down, "give", u["seed"], (u["links"], u["after"])),
+                ("old", "columns", up, "send", u["affected"]["predicate"], (u["links"],)),
+                ("new", "columns", up, "send", u["affected"]["predicate"], (u["after"],))):
+            s = u[role]
+            need({k: s[k] for k in s if k not in ("predicate", "links")} == {
+                **way, "holds": holds, "start": start, "begin": [[begin, "v"]], "visit": [["take", "v"], ["send", "v"]]}
+                and s["links"] in links, f"another search for {role}")
+        need(u["count"] == [["popc", "n", "v"], ["less_own", "n", "v"]] and u["combine"] == [["sub", "lost"], ["add", "won"]],
+             "another count")
+        # where each part runs, and how
+        names = {**{r: u[r] for r in ("after", "seed", "lost", "won", "predicate", "span")},
+                 **{r: u[r]["predicate"] for r in ("affected", "old", "new")}, "pick": pick["predicate"]}
+        need(set(runs) == set(WAYS) and len({*names.values(), u["gone"], u["come"], u["links"]}) == len(names) + 3,
+             "other parts than an update has")
+        for role, run in runs.items():
+            need(set(run) == {"predicate", "side", "methods"} and run["predicate"] == names[role], f"another {role}")
+            need(run["methods"], f"no method for {names[role]}")
+            last = 0
+            for k, (name, *arg) in enumerate(run["methods"]):
+                need(name in WAYS[role].get(run["side"], ()), f"{names[role]} by {name} on {run['side']}")
+                if name == "search" and role in ("old", "new"):
+                    need(len(arg) == 1 and type(arg[0]) is int and last < arg[0] <= MOST_COLUMNS, f"a limit of {arg} for {names[role]}")
+                    last = arg[0]
+                else:
+                    need(not arg and (k == len(run["methods"]) - 1 or name == "add"), f"{name} of {names[role]} isn't the last")
+        need(runs["predicate"]["methods"][0] == ["add"], "a count that is never added to")
+        side = {role: run["side"] for role, run in runs.items()}
+        need(runs["old"]["methods"] == runs["new"]["methods"] and len({side[r] for r in ("old", "new", "lost", "won")}) == 1,
+             "other methods or sides, before and after")
+        need(side["pick"] == "gpu" or "gpu" not in side.values(), "a card without the pick's tables")
+        # what stays, and what crosses
+        copies = ["gpu"] if side["pick"] == "gpu" else []
+        tables = [t["table"] for t in plan["kept"]]
+        need({u["links"], u["span"]} <= set(tables) and len(tables) == len(set(tables)) == 2 + bool(pick["degree"]), "other tables")
+        for t in plan["kept"]:
+            need(t == {"table": t["table"], "owner": "cpu", "copies": copies, **CONTRACTS["table"]}, f"table {t}")
+        due = [(t, "copy", "cpu", "gpu", ["start", "commit", "rebuild"]) for t in tables for _ in copies]
+        if side["old"] == "gpu":
+            due += [(names[r], "layout", "cpu", "gpu", ["update"]) for r in ("old", "new")]
+            due += [(names[r], "counts", "gpu", "cpu", ["update"]) for r in ("lost", "won")]
+        if side["span"] == "gpu":
+            when = ["start", "recount"] if ["recount"] in runs["predicate"]["methods"] else ["start"]
+            due += [(sweep["closure"], "layout", "cpu", "gpu", when), (names["span"], "counts", "gpu", "cpu", when)]
+        if side["pick"] == "gpu":
+            due.append((names["pick"], "answers", "gpu", "cpu", ["answer"]))
+        want = [{"what": what, "kind": kind, "from": a, "to": b, "when": when, **CONTRACTS[kind]} for what, kind, a, b, when in due]
+
+        def in_order(xs: List[Any]) -> List[str]:
+            return sorted(json.dumps(x, sort_keys=True) for x in xs)
+        need(in_order(plan["crosses"]) == in_order(want), "other crossings than these parts need")
+
+    @property
+    def pick(self) -> Dict[str, Any]:
+        return _plain(self._pick)
+
+    @property
+    def sweep(self) -> Dict[str, Any]:
+        return _plain(self.update["sweep"])
 
     def side(self, role: str) -> str:
         return self.runs[role]["side"]
@@ -91,12 +189,6 @@ class Plan:
             if not most or columns <= most[0]:
                 return name
         return None
-
-    @property
-    def most(self) -> Optional[int]:
-        """Over so many affected nodes there is no method; None if there always is one."""
-        name, *most = self.runs["old"]["methods"][-1]
-        return most[0] if most else None
 
 
 # --------------------------------------------------------------------------
@@ -199,14 +291,16 @@ def cpp(plan: Plan) -> str:
 _P, _M, _U = ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint32
 _LINKS = (_U, N._i64, N._i64, _M, N._u32, _M, N._u32, N._u64, _M, N._u32)
 _MADE = (ctypes.POINTER(_P), N._u64, N._u64)
-TOO_MANY = 6
+TOO_MANY, NO_ROOM = 6, 9
 N.WRONG.update({7: "the scratch is in use by another call", 8: "a row or a link that can't be"})
 
 
 class HostOps(N.Native):
     """The searches, the sweep and the pick of ``plan``, compiled, beside all that ``Native`` has.
 
-    ``threads`` is for the sweep and the pick of all nodes. A search takes one."""
+    ``threads`` is for the sweep and the pick of all nodes, 8 or what there is if None. A search takes one.
+    ``memory`` is what the threads of a sweep may take together, and what the lists of a search may, each in
+    bytes. ``D.NoSpace`` says that it isn't enough before anything of that size is made."""
 
     SIGNATURES = {
         **N.SIGNATURES,
@@ -214,19 +308,21 @@ class HostOps(N.Native):
         "search_open": (ctypes.c_int32, (_U, ctypes.POINTER(_P))),
         "search_close": (None, (_P,)),
         "search_clean": (ctypes.c_int32, (_P,)),
-        "search_set": (ctypes.c_int32, (_P, *_LINKS, _M, N._u32, _M, _M, *_MADE)),
-        "search_bits": (ctypes.c_int32, (_P, *_LINKS, _M, N._u32, _M, *_MADE)),
-        "search_change": (ctypes.c_int32, (_P, *_LINKS, *_LINKS, _M, N._u32, _M, *_MADE)),
+        "search_set": (ctypes.c_int32, (_P, *_LINKS, _M, N._u32, _M, _M, _M, *_MADE)),
+        "search_bits": (ctypes.c_int32, (_P, *_LINKS, _M, N._u32, _M, _M, *_MADE)),
+        "search_change": (ctypes.c_int32, (_P, *_LINKS, *_LINKS, _M, N._u32, _M, _M, *_MADE)),
         "search_take": (ctypes.c_int32, (_P, N._u64, N._u32, N._i64, N._u64)),
         "search_free": (None, (_P,)),
-        "search_sweep": (ctypes.c_int32, (*N._ROWS, _U, N._u32)),
+        "search_sweep": (ctypes.c_int32, (*N._ROWS, _U, _M, N._u32)),
         "search_pick": (ctypes.c_int32, (_U, N._u32, N._u32, _M, N._u32, N._u32, N._u32, _U, N._u32)),
     }
 
-    def __init__(self, plan: Plan, *, threads: Optional[int] = None, flags: Sequence[str] = (*N.FLAGS, "-pthread"),
+    def __init__(self, plan: Plan, *, threads: Optional[int] = None, memory: int = MEMORY, flags: Sequence[str] = (*N.FLAGS, "-pthread"),
                  **how: Any) -> None:
-        self.plan, self.printed = plan, cpp(plan)
-        self.threads = min(threads or os.cpu_count() or 1, 256)
+        if threads is not None and not 1 <= threads <= 256 or not 0 < memory < 2 ** 62:
+            raise ValueError("not a number of threads, or of bytes")
+        self.plan, self.printed, self.memory = plan, cpp(plan), memory
+        self.threads = threads or min(os.cpu_count() or 1, MOST_THREADS)
         super().__init__(flags=flags, more=self.printed, **how)
         if self.lib.search_abi() != ABI:
             raise N.Unavailable("the searches have another interface")
@@ -237,7 +333,10 @@ class HostOps(N.Native):
     def sweep_rows(self, layout: N.NativeLayout) -> np.ndarray:
         """Every row's count, as an engine's ``sweep_rows``."""
         counts = np.zeros(layout.rows, np.uint32)
-        N._ok(self.lib.search_sweep(*layout._rows(), self.threads, N._at(counts)))
+        status = self.lib.search_sweep(*layout._rows(), self.threads, self.memory, N._at(counts))
+        if status == NO_ROOM:
+            raise D.NoSpace(f"{self.threads} threads over {layout.rows:,} rows take more than {self.memory:,} bytes")
+        N._ok(status)
         return counts
 
     def pick_all(self, tables: Mapping[str, np.ndarray]) -> np.ndarray:
@@ -251,28 +350,44 @@ class HostOps(N.Native):
 
 
 class Scratch:
-    """What the searches of one ``Live`` work in, for one call at a time. Every call leaves it empty, however it ends."""
+    """What the searches of one ``Live`` work in, for one call at a time. Every call leaves it empty, however it ends.
+
+    The library runs with other threads beside it. So ``turn`` is held for the whole of a call, until its answer is
+    copied and given back. A second search is refused meanwhile; ``clean`` and ``close`` wait."""
 
     def __init__(self, ops: HostOps, n: int) -> None:
-        self.ops, self.n, self.at = ops, n, _P()
+        self.ops, self.n, self.at, self.turn = ops, n, _P(), threading.Lock()
         N._ok(ops.lib.search_open(n, ctypes.byref(self.at)))
 
     def close(self) -> None:
-        if self.at:
+        with self.turn:
+            at, self.at = self.at, _P()
+            if at:
+                self.ops.lib.search_close(at)
+
+    def __del__(self) -> None:                            # no call is running, or it would hold on to this
+        if getattr(self, "at", None):
             self.ops.lib.search_close(self.at)
             self.at = _P()
 
-    def __del__(self) -> None:
-        if getattr(self, "at", None):
-            self.close()
-
     def clean(self) -> bool:
-        self._open()
-        return bool(self.ops.lib.search_clean(self.at))
+        with self.turn:
+            self._open()
+            return bool(self.ops.lib.search_clean(self.at))
 
     def _open(self) -> None:
         if not self.at:
             raise ValueError("the scratch is closed")
+
+    @contextmanager
+    def _call(self) -> Iterator[None]:
+        if not self.turn.acquire(blocking=False):
+            raise AssertionError(N.WRONG[7])
+        try:
+            self._open()
+            yield
+        finally:
+            self.turn.release()
 
     def _links(self, view: D.View) -> Tuple[List[Any], List[np.ndarray]]:
         """A table as the library takes it, and the arrays that have to outlive the call."""
@@ -291,7 +406,9 @@ class Scratch:
 
     def _run(self, name: str, *args: Any) -> Tuple[int, Optional[Tuple[np.ndarray, ...]], int]:
         lib, made, sizes, work = self.ops.lib, _P(), np.zeros(3, np.uint64), np.zeros(1, np.uint64)
-        status = getattr(lib, name)(self.at, *args, ctypes.byref(made), N._at(sizes), N._at(work))
+        status = getattr(lib, name)(self.at, *args, self.ops.memory, ctypes.byref(made), N._at(sizes), N._at(work))
+        if status == NO_ROOM:
+            raise D.NoSpace(f"a search comes to more nodes than {self.ops.memory:,} bytes hold")
         if status in (N.TOO_WIDE, TOO_MANY):
             return status, None, 0
         N._ok(status)
@@ -308,39 +425,39 @@ class Scratch:
 
     def set(self, view: D.View, start: np.ndarray, work: D.Work, most_nodes: Optional[int] = None) -> np.ndarray:
         """The nodes of the set search from ``start``, in order. ``D.TooWide`` if that is over the work or ``most_nodes``."""
-        self._open()
-        links, _keep = self._links(view)
-        start = N._as_u32(start)
-        status, out, done = self._run("search_set", *links, len(start), N._at(start), 2 ** 62 if most_nodes is None else most_nodes,
-                                      self._most(work))
-        if status == TOO_MANY:
-            raise D.TooWide(f"over {most_nodes:,} affected nodes, for which there is no method")
-        if status:
-            work.over()
-        work.add(done)
-        return out[0].astype(np.int64)
+        with self._call():
+            links, _keep = self._links(view)
+            start = N._as_u32(start)
+            status, out, done = self._run("search_set", *links, len(start), N._at(start), 2 ** 62 if most_nodes is None else most_nodes,
+                                          self._most(work))
+            if status == TOO_MANY:
+                raise D.TooWide(f"over {most_nodes:,} affected nodes, for which there is no method")
+            if status:
+                work.over()
+            work.add(done)
+            return out[0].astype(np.int64)
 
     def bits(self, view: D.View, cols: np.ndarray, work: D.Work) -> Tuple[np.ndarray, np.ndarray]:
         """(the nodes that the search from ``cols`` comes to, in order, the words of each with a bit per column)."""
-        self._open()
-        links, _keep = self._links(view)
-        cols = N._as_u32(cols)
-        status, out, done = self._run("search_bits", *links, len(cols), N._at(cols), self._most(work))
-        if status:
-            work.over()
-        work.add(done)
-        return out[0].astype(np.int64), out[2].reshape(-1, 1 if len(cols) <= 64 else 4 if len(cols) <= 256 else 16)
+        with self._call():
+            links, _keep = self._links(view)
+            cols = N._as_u32(cols)
+            status, out, done = self._run("search_bits", *links, len(cols), N._at(cols), self._most(work))
+            if status:
+                work.over()
+            work.add(done)
+            return out[0].astype(np.int64), out[2].reshape(-1, 1 if len(cols) <= 64 else 4 if len(cols) <= 256 else 16)
 
     def change(self, before: D.View, after: D.View, cols: np.ndarray, work: D.Work) -> Tuple[np.ndarray, np.ndarray]:
         """(whose count changes, by how much), by a search before and one after from the affected ``cols``, rising."""
-        self._open()
-        (a, _keep_a), (b, _keep_b) = self._links(before), self._links(after)
-        cols = N._as_u32(cols)
-        status, out, done = self._run("search_change", *a, *b, len(cols), N._at(cols), self._most(work))
-        if status:
-            work.over()
-        work.add(done)
-        return out[0].astype(np.int64), out[1]
+        with self._call():
+            (a, _keep_a), (b, _keep_b) = self._links(before), self._links(after)
+            cols = N._as_u32(cols)
+            status, out, done = self._run("search_change", *a, *b, len(cols), N._at(cols), self._most(work))
+            if status:
+                work.over()
+            work.add(done)
+            return out[0].astype(np.int64), out[1]
 
 
 class HostEngine(D.NumpyEngine):
@@ -351,7 +468,6 @@ class HostEngine(D.NumpyEngine):
     def __init__(self, ops: HostOps) -> None:
         super().__init__(ops.plan.pick)
         self.ops = ops
-        self.lock = threading.RLock()
 
     def sweep_rows(self, layout: S.Layout) -> np.ndarray:
         return self.ops.sweep_rows(layout)

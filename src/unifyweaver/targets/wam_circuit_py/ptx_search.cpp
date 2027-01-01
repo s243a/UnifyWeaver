@@ -11,7 +11,7 @@
 #include <utility>
 
 namespace {
-enum More : int32_t { TOO_MANY = 6, IN_USE = 7, BAD_TABLE = 8 };     // BAD_TABLE: a row or link that can't be
+enum More : int32_t { TOO_MANY = 6, IN_USE = 7, BAD_TABLE = 8, NO_ROOM = 9 };    // BAD_TABLE: a row or link that can't be
 
 u32 popc(u64 x) { return u32(__builtin_popcountll(x)); }
 
@@ -22,12 +22,14 @@ template <int W> struct Bits {
 };
 
 // What a search works in. It belongs to one engine, for one call at a time. Between two calls every
-// slot is NONE and the lists are empty.
+// slot is NONE and the lists are empty. Whoever has the handle sees to it that no call is running, or begins,
+// when it is closed: `busy` keeps two calls apart, and can't do more, as it goes with the rest.
 struct Scratch {
     u32 n;
     vector<u32> slot;                                // a node's place among those touched
     vector<u32> touched, front, next;
     vector<u64> words;                               // W of `seen` and W of `fresh` for each place
+    u64 most_bytes = ~u64(0);                        // that these lists may take, for the call that is running
     std::atomic<bool> busy{false};
     explicit Scratch(u32 n_) : n(n_), slot(n_, NONE) {}
 };
@@ -44,6 +46,7 @@ template <int W> struct Search {
     const Links &g;
     Scratch &s;
     const u64 most, most_nodes;
+    const u64 room = s.most_bytes / (3 * (16 * W + 12));     // nodes: a list that grows is there three times over at most
     u64 done = 0;
     int32_t bad = OK;
 
@@ -61,6 +64,7 @@ template <int W> struct Search {
         u32 k = s.slot[p];
         if (k == NONE) {
             if (s.touched.size() >= most_nodes) return stop(TOO_MANY);
+            if (s.touched.size() >= room) return stop(NO_ROOM);
             k = u32(s.touched.size());
             s.words.resize(s.words.size() + 2 * W, 0);
             s.touched.push_back(p);
@@ -266,16 +270,19 @@ API int32_t search_open(u32 n, void **made) {
 }
 API void search_close(void *scratch) { delete static_cast<Scratch *>(scratch); }
 
-// Whether nothing of a call is left in it
-API int32_t search_clean(const void *scratch) {
-    const Scratch &s = *static_cast<const Scratch *>(scratch);
+// Whether nothing of a call is left in it; no, too, while there is one
+API int32_t search_clean(void *scratch) {
+    Scratch &s = *static_cast<Scratch *>(scratch);
+    Turn turn(s);
+    if (!turn.mine) return 0;
     for (u32 k : s.slot) if (k != NONE) return 0;
-    return s.touched.empty() && s.front.empty() && s.next.empty() && s.words.empty() && !s.busy.load();
+    return s.touched.empty() && s.front.empty() && s.next.empty() && s.words.empty();
 }
 
+// `bytes`, here and below: what the lists of the scratch may take. NO_ROOM before they would take more.
 // The nodes of a set, in order. TOO_MANY as soon as there are over `most_nodes`, TOO_WIDE when `work` is over `most`.
-API int32_t search_set(void *scratch, LINKS(), u64 starts_, const u32 *start, u64 most_nodes, u64 most, void **made, u64 *sizes,
-                       u64 *work) {
+API int32_t search_set(void *scratch, LINKS(), u64 starts_, const u32 *start, u64 most_nodes, u64 most, u64 bytes, void **made,
+                       u64 *sizes, u64 *work) {
     *made = nullptr;
     return guarded([&]() -> int32_t {
         Scratch &s = *static_cast<Scratch *>(scratch);
@@ -284,6 +291,7 @@ API int32_t search_set(void *scratch, LINKS(), u64 starts_, const u32 *start, u6
         const Links g = LINKS_OF();
         if (g.n != s.n || g.check()) return BAD_INPUT;
         std::unique_ptr<Answer> o(new Answer);
+        s.most_bytes = bytes;
         Search<1> search(g, s, most, most_nodes);
         if (int32_t bad = set_search(search, starts_, start)) return bad;
         o->nodes = s.touched;
@@ -296,7 +304,7 @@ API int32_t search_set(void *scratch, LINKS(), u64 starts_, const u32 *start, u6
 }
 
 // A bit for each of up to 1,024 columns: the nodes that get one, in order, and the words of each
-API int32_t search_bits(void *scratch, LINKS(), u64 many, const u32 *cols, u64 most, void **made, u64 *sizes, u64 *work) {
+API int32_t search_bits(void *scratch, LINKS(), u64 many, const u32 *cols, u64 most, u64 bytes, void **made, u64 *sizes, u64 *work) {
     *made = nullptr;
     return guarded([&]() -> int32_t {
         Scratch &s = *static_cast<Scratch *>(scratch);
@@ -305,6 +313,7 @@ API int32_t search_bits(void *scratch, LINKS(), u64 many, const u32 *cols, u64 m
         const Links g = LINKS_OF();
         if (g.n != s.n || g.check() || rising(many, cols, s.n)) return BAD_INPUT;
         std::unique_ptr<Answer> o(new Answer);
+        s.most_bytes = bytes;
         const auto f = many <= 64 ? bits<1> : many <= 256 ? bits<4> : bits<16>;
         if (int32_t bad = f(g, s, many, cols, most, *o, work)) return bad;
         sizes[0] = o->nodes.size(), sizes[1] = 0, sizes[2] = o->bits.size();
@@ -314,8 +323,8 @@ API int32_t search_bits(void *scratch, LINKS(), u64 many, const u32 *cols, u64 m
 }
 
 // The change of the counts, over the links before and after. `work` is that of both searches.
-API int32_t search_change(void *scratch, LINKS(a_), LINKS(b_), u64 many, const u32 *cols, u64 most, void **made, u64 *sizes,
-                          u64 *work) {
+API int32_t search_change(void *scratch, LINKS(a_), LINKS(b_), u64 many, const u32 *cols, u64 most, u64 bytes, void **made,
+                          u64 *sizes, u64 *work) {
     *made = nullptr;
     *work = 0;
     return guarded([&]() -> int32_t {
@@ -325,6 +334,7 @@ API int32_t search_change(void *scratch, LINKS(a_), LINKS(b_), u64 many, const u
         const Links a = LINKS_OF(a_), b = LINKS_OF(b_);
         if (a.n != s.n || b.n != s.n || a.check() || b.check() || rising(many, cols, s.n)) return BAD_INPUT;
         std::unique_ptr<Answer> o(new Answer);
+        s.most_bytes = bytes;
         const auto f = many <= 64 ? change<1> : many <= 256 ? change<4> : change<16>;
         if (int32_t bad = f(a, b, s, many, cols, most, *o, work)) return bad;
         sizes[0] = o->nodes.size(), sizes[1] = o->much.size(), sizes[2] = 0;
@@ -344,15 +354,19 @@ API int32_t search_take(const void *made, const u64 *room, u32 *nodes, i64 *much
 }
 API void search_free(void *made) { delete static_cast<Answer *>(made); }
 
-// Every row's count, by the sweep over a layout (sweep_layout.py)
+// Every row's count, by the sweep over a layout (sweep_layout.py). NO_ROOM, before anything is made, if the
+// threads that have a block to do would take over `bytes` together.
 API int32_t search_sweep(u32 columns, u32 rows, const u32 *level, const u32 *push_at, u64 pushes, const u32 *push, u64 seeds,
-                         const u32 *seed_row, const u32 *seed_col, u32 threads, u32 *counts) {
+                         const u32 *seed_row, const u32 *seed_col, u32 threads, u64 bytes, u32 *counts) {
     return guarded([&]() -> int32_t {
         const Rows g{columns, rows, level, push_at, pushes, push, seeds, seed_row, seed_col};
         if (int32_t bad = g.check()) return bad;
         if (!threads || threads > 256) return BAD_INPUT;
+        const u64 blocks = (u64(columns) + 64 * LANES - 1) / (64 * LANES);
+        const u64 lane = u64(rows) * (sizeof(Bits<LANES>) + sizeof(u32)) + (u64(rows) + 63) / 64 * 8;
+        if (lane * std::min<u64>(threads, blocks) > bytes) return NO_ROOM;
         vector<Lane> lanes(threads);
-        const int32_t bad = shared(threads, (u64(columns) + 64 * LANES - 1) / (64 * LANES), [&](u32 me, u64 k) -> int32_t {
+        const int32_t bad = shared(threads, blocks, [&](u32 me, u64 k) -> int32_t {
             Lane &t = lanes[me];
             if (t.counts.size() != rows) {           // made by the thread that uses it, and only if it does
                 t.state.resize(rows);

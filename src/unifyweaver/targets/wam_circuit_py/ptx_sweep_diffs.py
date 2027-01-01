@@ -16,6 +16,8 @@ neither decides anything: what is true is in ``Live``, on the host.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import time
 from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
@@ -31,12 +33,17 @@ WRITE_PARAMS = (("table", "u64"), ("index", "u64"), ("value", "u64"), ("items", 
 LAUNCH_AS_LINKS = 8000                   # a launch costs about what the host needs for so many links
 
 
+def identity(pick: Mapping[str, Any]) -> str:
+    """Of a pick and its sweep, all of it: what an engine was made for."""
+    return hashlib.sha256(json.dumps(pick, sort_keys=True).encode()).hexdigest()
+
+
 class Unusable(RuntimeError):
     """The engine's tables can't be trusted. ``rebuild`` makes them anew."""
 
 
 class NoSpace(RuntimeError):
-    """The card's memory is too short. Said before a launch, so no kernel has run."""
+    """Memory is too short, the card's or what a library may take. Said before a launch, so no kernel has run."""
 
 
 class NoMethod(RuntimeError):
@@ -255,7 +262,8 @@ class NumpyEngine:
     side: Optional[str] = None                            # it stands in for either
 
     def __init__(self, pick: Mapping[str, Any]) -> None:
-        self.pick_of, self.tables, self.answers = pick, {}, np.zeros(0, np.uint32)
+        self.pick_of, self.tables, self.answers = json.loads(json.dumps(pick)), {}, np.zeros(0, np.uint32)
+        self.identity = identity(pick)
         self.lock = threading.RLock()
 
     def load(self, tables: Mapping[str, np.ndarray]) -> None:
@@ -304,7 +312,8 @@ class CardEngine(S.SweepOp):
 
         if slices < 1:
             raise ValueError("a launch has at least one slice")
-        self.cu, self.most, self.spare = cu, slices, spare
+        pick = json.loads(json.dumps(pick))               # what is compiled is what `identity` is of
+        self.cu, self.most, self.spare, self.identity = cu, slices, spare, identity(pick)
         self.lock = threading.RLock()                     # one Live at a time, and one call of it
         self.buffers: Dict[str, Tuple[int, int]] = {}
         self.seconds: Dict[str, float] = {}
@@ -451,9 +460,11 @@ class Live:
             raise ValueError("share isn't a finite number from 0 on")
         if not 1 <= n <= S.MAX_ITEMS:
             raise ValueError("the graph is too large for 32-bit positions, or empty")
-        if plan and not (plan.pick == pick and getattr(native, "plan", None) is plan
+        if plan and not (plan.pick_identity == identity(pick) and getattr(native, "plan", None) is plan
                          and getattr(engine, "side", None) in (None, plan.side("pick"))):
             raise ValueError("another plan's pick or library, or an engine on the other side")
+        if engine.identity != identity(pick):
+            raise ValueError("an engine that was made for another pick")
         self.pick, self.n, self.engine, self.share, self.plan = pick, n, engine, share, plan
         self.scratch = native.scratch(n) if plan else None
         self.slots, self.spare, self.native = slots, spare, native

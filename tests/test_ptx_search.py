@@ -214,6 +214,67 @@ class SearchTest(unittest.TestCase):
         self.assertTrue(first.clean())
 
 
+    def test_nobody_closes_or_looks_into_it_during_a_call(self):
+        """The library's call is held up, and its answer too: a search is refused, `clean` and `close` wait."""
+        live = tables(5, [(1, 2), (2, 3), (3, 1), (4, 1)])
+        down, one, said = D.View(live.down, {}), np.array([1]), []
+        for held in "search_set", "search_take", "search_free":
+            scratch, inside, go = OPS.scratch(5), threading.Event(), threading.Event()
+
+            class Held:
+                lib = type("Lib", (), {"__getattr__": lambda _self, name: wait if name == held else getattr(OPS.lib, name)})()
+                memory = OPS.memory
+
+            def wait(*args):
+                inside.set()
+                self.assertTrue(go.wait(30))
+                return getattr(OPS.lib, held)(*args)
+            scratch.ops = Held
+            said.clear()
+            search = threading.Thread(target=lambda: said.append(scratch.set(down, one, D.Work(1e9)).tolist()))
+            search.start()
+            self.assertTrue(inside.wait(30))
+            with self.assertRaisesRegex(AssertionError, "in use"):
+                scratch.change(down, down, one, D.Work(1e9))
+            others = [threading.Thread(target=lambda: said.append(scratch.clean())),
+                      threading.Thread(target=lambda: (scratch.close(), said.append("closed")))]
+            others[0].start()
+            others[0].join(.05)
+            others[1].start()
+            others[1].join(.05)
+            self.assertTrue(scratch.at and all(t.is_alive() for t in others) and not said, held)
+            go.set()
+            try:
+                for t in (search, *others):
+                    t.join(30)
+                self.assertIn([0, 1, 2, 3], said)
+                self.assertIn("closed", said)
+                self.assertFalse(scratch.at)
+                with self.assertRaises(ValueError):
+                    scratch.set(down, one, D.Work(1e9))
+            finally:
+                scratch.close()
+
+    def test_no_room(self):
+        facts = [(i, i + 1) for i in range(1, 700) if i != 690]      # a long chain and a short one
+        counts = np.r_[np.arange(690), np.arange(10)]
+        for memory, call in ((3 * 28 * 100, "update"), (1000, "start")):
+            ops = Q.HostOps(CPU, threads=2, memory=memory)
+            if call == "start":
+                with self.assertRaisesRegex(D.NoSpace, "2 threads"):
+                    D.Live(CPU.pick, 700, facts, Q.HostEngine(ops), native=ops, plan=CPU)
+                continue
+            live = D.Live(CPU.pick, 700, facts, Q.HostEngine(ops), native=ops, plan=CPU, share=1e9, counts=counts)
+            with self.assertRaisesRegex(D.NoSpace, "a search"):
+                live.update(remove=[(300, 301)])
+            self.assertEqual((live.number, live.counts().tolist(), live.scratch.clean()), (0, counts.tolist(), True))
+            live.update(remove=[(695, 696)])
+            self.assertEqual(live.counts().tolist()[690:], [0, 1, 2, 3, 4, 0, 1, 2, 3, 4])
+        for bad in {"threads": 0}, {"threads": 257}, {"memory": 0}:
+            with self.assertRaises(ValueError):
+                Q.HostOps(CPU, **bad)
+
+
 class SweepAndPickTest(unittest.TestCase):
     def test_as_the_ops_say(self):
         rng = random.Random(8)
@@ -340,6 +401,21 @@ class PlanTest(U.Base):
         for engine, native, p in ((Q.HostEngine(OPS), other, CPU), (Q.HostEngine(OPS), None, CPU), (Q.HostEngine(OPS), other, CARD)):
             with self.assertRaises(ValueError):
                 D.Live(p.pick, 3, [(1, 2)], engine, native=native, plan=p)
+        # another pick on the right side, with a plan and without, doesn't even take the engine
+        closest = (REPO / "examples/ptx_category_neighbours/closest.pl").read_text().replace("W >= 2", "W >= 3")
+        other = S.lower_pick(G.PROGRAM, G.CLOSEST, program_text=closest)
+        theirs = Q.HostEngine(OPS)
+        theirs.identity = D.identity(other)
+        for engine, how in (theirs, {"native": OPS, "plan": CPU}), (D.NumpyEngine(other), {"native": OPS, "plan": CPU}), (D.NumpyEngine(other), {}):
+            with self.assertRaisesRegex(ValueError, "another pick"):
+                D.Live(CPU.pick, 3, [(1, 2)], engine, **how)
+            self.assertIsNone(engine.owner)
+        card, _fake, stop = U.on_card()
+        try:
+            with self.assertRaisesRegex(ValueError, "another pick"):
+                D.Live(other, 3, [(1, 2)], card)
+        finally:
+            stop()
 
 
 class ContractTest(unittest.TestCase):
@@ -371,6 +447,47 @@ class ContractTest(unittest.TestCase):
                   lambda p: p["update"]["new"].update({"from": 2}), lambda p: p["pick"]["sweep"].update(node=1)):
             with self.assertRaises(S.Refused):
                 Q.Plan(changed(f))
+
+        def drop(*path):
+            def f(p):
+                for k in path[:-1]:
+                    p = p[k]
+                del p[path[-1]]
+            return f
+
+        def put(value, *path):
+            def f(p):
+                for k in path[:-1]:
+                    p = p[k]
+                p[path[-1]] = value
+            return f
+        every = [put([], "crosses"), put([], "kept"), *(drop("crosses", k) for k in range(len(raw["crosses"]))),
+                 *(drop("kept", k) for k in range(len(raw["kept"]))), *(drop(k) for k in raw),
+                 *(drop("crosses", 0, k) for k in raw["crosses"][0]), *(drop("kept", 0, k) for k in raw["kept"][0]),
+                 *(put([], "runs", r, "methods") for r in raw["runs"]), *(put("x/1", "runs", r, "predicate") for r in raw["runs"]),
+                 *(put("cpu", "runs", r, "side") for r in ("old", "new", "lost", "won", "span", "pick")),
+                 *(drop("update", k) for k in raw["update"]), *(drop("update", "old", k) for k in raw["update"]["old"]),
+                 *(drop("pick", k) for k in raw["pick"]), lambda p: p["crosses"].append(p["crosses"][0]),
+                 lambda p: p["kept"].append(p["kept"][0]), put([["sweep"], ["sweep"]], "runs", "span", "methods"),
+                 put([["recount"]], "runs", "predicate", "methods"), put(["start"], "crosses", 7, "when"),
+                 put([["add", "won"], ["sub", "lost"]], "update", "combine"), put("gpu", "kept", 0, "owner")]
+        for k, f in enumerate(every):
+            with self.subTest(k), self.assertRaises(S.Refused):
+                Q.Plan(changed(f))
+
+    def test_a_plan_stays_as_it_was_compiled(self):
+        raw = S._swipl("plan", {"program": [str(p) for p in UPDATES], "program_text": "", "predicate": NAMES[0], "pick": NAMES[1],
+                                "build": "cpu"})
+        p = Q.Plan(raw)
+        raw["runs"]["old"]["methods"][0][1] = 1                   # the one it was made of
+        self.assertEqual(p.method(64), "search")
+        p.pick["degree"] = 1                                      # a copy
+        self.assertEqual(p.identity, CPU.identity)
+        for f in (lambda: setattr(p, "runs", {}), lambda: p.runs.update(old={}), lambda: p.runs["old"].update(side="gpu"),
+                  lambda: p.runs["old"]["methods"].append(["sweep"]), lambda: p.runs["old"]["methods"][0].append(2),
+                  lambda: p.update["old"].update({"from": 2}), lambda: delattr(p, "most")):
+            with self.assertRaises((AttributeError, TypeError)):
+                f()
 
 
 class FaultsTest(unittest.TestCase):
@@ -419,14 +536,19 @@ class FaultsTest(unittest.TestCase):
     def test_under_sanitizers(self):
         cxx = shutil.which("g++") or shutil.which("clang++")
         with tempfile.TemporaryDirectory() as folder:
-            source, out = Path(folder) / "printed.cpp", Path(folder) / "faults"
+            source = Path(folder) / "printed.cpp"
             source.write_text(N.SOURCE.read_text() + OPS.printed)
-            subprocess.run([cxx, "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-pthread", "-fsanitize=address,undefined",
-                            "-fno-sanitize-recover=all", f'-DSOURCE="{source}"', str(REPO / "tests" / "ptx_search_faults.cpp"),
-                            "-o", str(out)], check=True, timeout=300)
-            done = subprocess.run([str(out)], capture_output=True, text=True, timeout=300)
-        self.assertEqual(done.returncode, 0, done.stdout[-500:] + done.stderr[-3000:])
-        self.assertRegex(done.stdout, "right, and [0-9]{4,} failures taken")
+            for which in "address,undefined", "thread":
+                out = Path(folder) / which
+                subprocess.run([cxx, "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-mismatched-new-delete", "-pthread", f"-fsanitize={which}",
+                                "-fno-sanitize-recover=all", f'-DSOURCE="{source}"', str(REPO / "tests" / "ptx_search_faults.cpp"),
+                                "-o", str(out)], check=True, timeout=300)
+                done = subprocess.run([str(out)], capture_output=True, text=True, timeout=300)
+                if which == "thread" and "unexpected memory mapping" in done.stderr:
+                    continue                                      # this kernel and this compiler can't run it
+                with self.subTest(which):
+                    self.assertEqual(done.returncode, 0, done.stdout[-500:] + done.stderr[-3000:])
+                    self.assertRegex(done.stdout, "right, and [0-9]{4,} failures taken")
 
 
 if __name__ == "__main__":

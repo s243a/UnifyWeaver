@@ -184,8 +184,8 @@ The counts from scratch alone (#4734, #4739, #4752) can get the same kind of lin
 | who says that it arrived | every step on the card is waited for |
 | what a failure means | the card's tables are unusable, the host's stay |
 
-A plan now has these as fields, for each table and each crossing: `form`, `version`, `when`, `done` and `fails`. `ptx_search.py` holds them against what its code does, and doesn't run a
-plan that says anything else. They have one answer each so far.
+A plan now has these as fields, for each table and each crossing: `form`, `version`, `when`, `done` and `fails`. They have one answer each so far. `ptx_search.Plan`
+works out again what has to stay and to cross, doesn't run a plan that says anything else, and can't be changed afterwards **[dot]**. An engine is only taken if it was made for the same pick.
 
 ## 6. Which method for which update
 
@@ -250,6 +250,10 @@ Each needs John's word.
 2,100 updates by five builds, against walks, and every third by SWI-Prolog's `span_after/2`. The card's part ran in NumPy and as PTX in the interpreter. The library ran under the address,
 undefined-behaviour and thread sanitizers, with each allocation failing in turn: afterwards nothing was left in its working memory, and the next answer was right.
 
+**What the library may take [dot].** `HostOps` has a number of threads (at most 8 unless more are asked for) and a number of bytes (1 GiB), for the threads of a sweep together and for the lists of a search. A
+sweep takes 68 bytes for a row and thread, about 90 MB a thread on the stand-in. What is over that is refused before it is made, and the update changes nothing. Each `Live` has working memory of its own, held for the
+whole of a call, so nobody can close it or look into it meanwhile.
+
 **At full size,** on the stand-in with the same kind of list as in #4769 (200 single moves, 10 of ten, 5 of a hundred, 3 of a thousand), the build `cpu` ended with the counts of the separate program
 of #4734 and with the picks of the plain rule. Milliseconds, median, in the cloud with four threads for the sweep and the pick and one for everything else:
 
@@ -257,6 +261,8 @@ of #4734 and with the picks of the plain rule. Milliseconds, median, in the clou
 |---|---|---|
 | `[search(64), sweep]` | 4.5 (181 by the search) | 33 |
 | `[sweep]` alone | 9.7 | 34 |
+
+These times have the links, the searches, the counts and every check in them, and the picks. Reading the answers isn't in them, nor the start (2 s, with the counts given).
 
 - *The search saves about half* of a single move's work on the counts. The three ways of counting gave the same changes.
 - *The pick is now the larger part.* It goes over all 2.6 million categories each time. In #4769's run on John's card it took 5.6 ms. So `cpu_counts` may be the
