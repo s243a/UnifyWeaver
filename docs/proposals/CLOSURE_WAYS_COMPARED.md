@@ -11,8 +11,8 @@ and 323 loops. Two Prolog programs state it, [`span.pl`](../../examples/ptx_cate
 
 ## 1. In short
 
-- **From scratch, the processor and the card are of comparable speed:** 4.8 s, the median of five, and 4.1 s, one
-  run. Preparing the graph is most of it on both.
+- **From scratch, the processor and the card are of comparable speed:** 4.8 s for the counts alone, the median of five, and
+  4.1 s for counts and picks, one run. Preparing the graph is most of it on both.
 - **By diffs, one moved category takes 92 ms** on the card at the median, in place of a fresh start, **and 18.5 ms when the
   host's part is compiled.** The slowest of 200 made-up moves took 3.5 s, and 1.0 s compiled.
 - **How much of that gain is the diff rule's and how much the card's, nobody has measured.** The rule works on a
@@ -43,8 +43,8 @@ on the full graph that was checked once each, after the last of the same 218 upd
 | way | time | of that, preparing | how often measured |
 |---|---|---|---|
 | 1, 8 threads, counts only | 4.8 s | 3.1 s | median of five |
-| 2, NumPy, counts and picks | 11.4 s | 8.3 s | one run |
-| 2, C++, counts and picks | 4.1 s | 2.3 s | one run, in #4755 |
+| 2, NumPy, counts and picks; the clock stops at the picks, before the counts are read back | 11.44 s | 8.3 s | one run |
+| 2, C++, counts and picks, both read back | 4.14 s | 2.3 s | one run, in #4755 |
 | 3a, one link moved, made up | 92 ms, 90% within 128, slowest 3.5 s | 57 ms | 200 moves in one run |
 | 3a, 1,000 small ones at once | 1.3 s | 1.0 s | 3 batches in the same run |
 | 3b, the same moves as 3a, one at a time | 18.5 ms, 90% within 25, slowest 1.0 s | 5 ms | 200 moves in one run |
@@ -53,9 +53,9 @@ on the full graph that was checked once each, after the last of the same 218 upd
 The rows are not benchmarks of each other. "Preparing" is loops and rows in 1, the same and the pick's links in 2,
 and the searches with their two small layouts in 3a and 3b. To start from nothing, 3a also needs 12.8 s once, and 3b 8.8 s.
 
-**3a and 3b can be compared,** as they did the same moves with the same kernels. But not all of the difference is the C++: the
-card's own steps were quicker in 3b's run too, and why isn't known. On the 80 single moves where the card was quick in both runs, the median went
-from 77 to 19 ms, so about 4 times as fast ([details](PTX_SWEEP_DIFFS_DESIGN.md), section 9).
+**3a and 3b can be compared,** as they did the same moves with the same kernels. From 92 to 18.5 ms is what was observed. The host's part,
+which the C++ replaces, went from 57 to 5 ms. The card's own steps were quicker in 3b's run too, and why isn't
+known, so how much of the whole difference is the C++'s can't be said **[dot]** ([details](PTX_SWEEP_DIFFS_DESIGN.md), section 9).
 
 **What the table can't show.** From 2 to 3a two things changed at once: the rule, and where the tables live. For a
 single move the card does little: two sweeps over some 3,800 rows each, and a pick for all categories.
