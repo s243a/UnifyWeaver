@@ -766,9 +766,9 @@ ct_xfail(wat, head_lists, wrong([first, second, not_first, not_second, term, not
 % for the shorter list. two_then_*: where the goal has another answer, the query
 % ends with success, whatever it asks (cpp, r). The others: no clauses found for
 % the goal. python: a failure in the goal of catch/3 ends the program (a skip).
-% wat: no catch/3.
+% wat: no catch/3. rust has been right since D181.
 ct_xfail(Target, catch_goal, wrong([redo, every, only_first, go_on, go_on_none])) :-
-    member(Target, [haskell, go, rust]).
+    member(Target, [haskell, go]).
 ct_xfail(Target, catch_goal, wrong([some, caught, next, first, redo, every, go_on, go_on_none])) :-
     member(Target, [scala, c]).
 % javascript catch_goal: goal and recovery redo now match SWI, including

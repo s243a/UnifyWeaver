@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **`call/N` and `catch/3` give every answer on the Rust WAM target.** Both machines
+  kept only the first answer of the goal, so `G = p(X), call(G)` inside `findall/3`
+  collected one, and a conjunction under `call/1` could not retry its left side. A
+  deep recursion through them no longer runs out of stack. See
+  `docs/reports/wam_rust_call_catch_answers.md`.
 - **A failed goal no longer stops the heap-cell machine of the Rust WAM target.**
   With `UW_WAM_CELLS=1`, `ignore(G)` could end the program with a panic when `G`
   failed after it had made a choice point. So could `\+`, if-then-else and a
