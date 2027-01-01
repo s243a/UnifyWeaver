@@ -2,7 +2,7 @@
 
 **Status:** built, and run once on a card, on 31 December 2026: every count of the full English
 category graph is right. See [Results](#results-on-the-card). Section 8 adds the choice of a
-parent by those counts, run once too. dot reviewed the first draft
+parent by those counts, and section 9 prepares the graph in C++, each run once too. dot reviewed the first draft
 (430282a0) and the code before the run (8f1cb456); its points are folded in and marked **[dot]**.
 Companion to [PTX_PREDICATE_BODIES.md](PTX_PREDICATE_BODIES.md), whose §0 keeps row
 ops and whole-array programs apart. This is the second kind, for PTX.
@@ -418,7 +418,8 @@ comparison.
 
 ## 9. Preparing the graph in C++
 
-**Status:** built and tested without a GPU; not yet run on John's PC. **[John]** chose it on
+**Status:** built, and run once on a card on 1 January 2027: every count and pick is right, 4.13 s from
+links to counts. See [Results in C++](#results-in-c). **[John]** chose it on
 1 January 2027: preparing the graph took 11.15 of the 15.0 s in the first run, 8.29 of 11.44 in the
 second, and the card's launches 1.0 s in both.
 
@@ -493,14 +494,42 @@ The first use adds 1.3 s to compile, later ones 2 ms. For one preparation the pr
 held 1.7; 53 MB of it are the rows of 64 launches. The full-size proofs take 2.8 and 1.1 s, outside
 the time that counts.
 
-**What to expect on John's PC:** the plan asks for 6 s or less from links to counts. NumPy's layout and
-pick's links took 8.29 s there in the second run and 13.5 here. If the C++ runs faster there in the
-same measure, it takes about 1.8 s, and the whole about 4 to 5 in place of 11.4. That is an estimate
-from two machines, not a result. `full` logs three times on one clock, from the links in memory and
-from the file: counts on the card, counts per category in memory, and those with the picks. The
-second is the one for the 6 s, and includes preparing what the pick reads; the third also reads the
-counts, which the second run's 11.44 s didn't. Beside them come clearing, lists, sending, launches,
-reading back and the pick **[dot]**. #4734's processor program needs 4.8 s for the counts, so a single
-count is at best about as fast.
+### Results in C++
 
-**Not in this version:** reading the file (11.85 s), sorting on several threads, preparing on the card.
+One run at 22c3705e on the card and machine of section 5, with nothing else heavy running. Both receipts
+say `complete`. They and the full run's log are the last lines of
+[`results/gpu_closure_sweep.jsonl`](../../examples/ptx_category_neighbours/results/gpu_closure_sweep.jsonl).
+
+- **`small`:** C++ and NumPy gave the same arrays and launches in every case, both proofs held, and every
+  count and pick was right.
+- **`full`:** the counts have #4734's hash and the picks the one of section 8. Both proofs held (5.2 s,
+  after the time was taken). `full` had the same library as `small`, and the kernels are those of section 8.
+
+| full graph, one run | seconds |
+|---|---:|
+| preparing the graph on the host (loops 0.94, levels 0.41, columns 0.15, rows 0.35, the pick's links 0.21) | 2.30 |
+| compiling the kernels and uploading | 0.20 |
+| the sweep: clearing 0.01, lists 0.37, sending 0.04, 161 launches 1.00 | 1.41 |
+| **links in memory to counts on the card** | **4.09** |
+| **.. to counts per category in the host's memory** | **4.13** |
+| **.. to those and the picks** | **4.14** |
+| the file to all of it | 13.82 |
+
+The three totals are read from one clock. About 0.2 s before the sweep isn't accounted for. Building the
+library took 1.12 s and loading it again 4 ms, before the clock starts. The process held 1.2 GB at most
+up to the picks, and 2.4 with the proofs.
+
+**The plan's bar** was 6 s or less to the counts in memory **[dot]**, and 4.13 is under it.
+
+**Beside the other runs.** Each is a single run, so the differences are not benchmarks **[dot]**:
+
+- *The second run, 11.44 s.* That clock stopped after the picks and left out reading the counts, which this
+  one's 4.14 s includes. Preparing the graph took 8.29 s then and 2.30 now. The sweep took 2.72 and 1.41,
+  with launches of 1.04 and 1.00: the rest is mostly the lists. NumPy's preparation itself took 11.15 s in
+  one run and 8.29 in another, so runs differ by seconds.
+- *#4734's processor program, 4.8 s.* That is a median of five on 8 threads, for the counts alone. The card
+  has caught up with it for one count of one graph. This doesn't show that it is faster.
+
+Reading the file, 9.7 s, is now the largest part of the whole.
+
+**Not in this version:** reading the file faster, sorting on several threads, preparing on the card.
