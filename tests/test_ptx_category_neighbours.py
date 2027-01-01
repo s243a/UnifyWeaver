@@ -9,8 +9,10 @@ import io
 import random
 import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "examples" / "ptx_category_neighbours"))
@@ -182,6 +184,75 @@ class ParityTest(unittest.TestCase):
         self.assertEqual([(one["wrong"], one["raw_wrong"], one["ms"]) for one in res["preds"].values()],
                          [(0, 0, {}), (1, 1, {})])
 
+    @unittest.skipUnless(run.R.HAVE_TORCH, "needs torch")
+    def test_split(self):
+        # 7 rows in launches of 3, 3 and 1 give the one launch's answers; each
+        # timing goes with its launch size, and one wrong timed answer stops it.
+        g, preds = graph(SMALL), ("closest/3", "closest_agg/3")
+        low = run.lower(g, CAP, preds)
+        job = run.gpu_job(g, CAP, {p: low[p]["export"] for p in preds}, [3, 7], 1, 2, [3])
+        self.assertEqual([len(job["timed_want"][p]) for p in preds], [7, 7])
+        res = run.run_job(job, 300, dry_run=True)
+        self.assertNotIn("error", res)
+        for p in preds:
+            one, cut = res["preds"][p], res["preds"][p]["split"]["3"]
+            self.assertEqual((one["batch"], cut["launches"], cut["wrong"], cut["raw_wrong"]),
+                             ({"launches": [7], "wrong": 0, "raw_wrong": 0}, [3, 3, 1], 0, 0))
+            self.assertEqual((set(one["trials_ms"]), set(cut["trials_ms"])), ({"3", "7"}, {"7"}))
+            self.assertEqual({k: len(v) for k, v in cut["trials_ms"]["7"].items()}, {"kernel": 2, "op": 2, "e2e": 2})
+        job["timed_want"]["closest/3"][6][0] = [12345, 0]
+        res = run.run_job(job, 300, dry_run=True)
+        self.assertIn("exit 3", res["error"])
+        self.assertEqual([(one["wrong"], one["batch"]["wrong"], one["split"]["3"]["wrong"], one["ms"])
+                          for one in res["preds"].values()], [(0, 1, 1, {}), (0, 0, 0, {})])
+
+    @unittest.skipUnless(run.R.HAVE_TORCH, "needs torch")
+    def test_check_batch(self):
+        # A launch that writes nothing, one launch too few, and a fraction that the
+        # op's own cast hides, each in the split's last launch.
+        g = graph(SMALL)
+        ref, rows = C.Reference(g, CAP), run.rows_for(g, "closest/3", 7)
+        op = run.R.RowPredicateOp(run.lower(g, CAP, ["closest/3"])["closest/3"]["export"])
+        want = [run.as_returned(run.expect(g, ref, "closest/3", r), 2) for r in rows]
+        i = next(i for i, w in enumerate(want) if w[0] != [0, 0])
+        rows, want = rows[:i] + rows[i + 1:] + [rows[i]], want[:i] + want[i + 1:] + [want[i]]
+        x, real = run.R.torch.tensor(rows), run.R.RowPredicateOp._launch_rows
+        self.assertEqual(run.check_batch(op, x, want, 3), {"launches": [3, 3, 1], "raw_wrong": 0, "wrong": 0})
+
+        def silent(self, kin, *a):
+            if len(kin) != 1:
+                real(self, kin, *a)
+
+        def fraction(self, kin, out, *a):
+            real(self, kin, out, *a)
+            if len(kin) == 1:
+                out[0, 0] += 0.25
+
+        for bad, count in ((silent, 1), (fraction, 1)):
+            with mock.patch.object(run.R.RowPredicateOp, "_launch_rows", bad):
+                self.assertEqual(run.check_batch(op, x, want, 3)["raw_wrong"], count)
+        with self.assertRaises(RuntimeError), mock.patch.object(run, "in_launches", lambda *a: [3, 4]):
+            run.check_batch(op, x, want, 3)
+        self.assertNotIn("_launch_rows", vars(op))
+
+    def test_a_failed_process_stops_the_split_run(self):
+        calls = []
+
+        def failed(job, *a):
+            calls.append(set(job["exports"]))
+            return {"error": "exit 3: "}
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(run, "run_job", failed), \
+                mock.patch.object(C, "load", lambda name: graph(SMALL)), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            out = str(Path(d) / "s.jsonl")
+            argv = ["gpu", "--dry-run", "--variants", "real", "--preds", "closest/3,related/3", "--cap", "3",
+                    "--R", "7", "--split", "3", "--processes", "3", "--out", out]
+            self.assertEqual((run.main(argv), len(calls)), (1, 1))
+            self.assertIn("stopped", err.getvalue())
+            self.assertEqual((run.main(argv), len(calls)), (1, 1))             # the file is not new
+            self.assertIn("needs a new file", err.getvalue())
+
     def test_raw_buffers(self):
         # A fraction, an unwritten column, a status or a violation that the op's
         # own cast and masks would hide, in the kernel's buffers.
@@ -213,6 +284,78 @@ class ParityTest(unittest.TestCase):
             self.assertEqual(run.main(["gpu"]), 1)
         self.assertIn("no CUDA device", err.getvalue())
         self.assertIn("exit", run.run_job({"exports": {}, "every": [], "R": []}, 300)["error"])
+
+
+class SplitReportTest(unittest.TestCase):
+    """A verdict needs three good processes that ran the same thing."""
+
+    def records(self, one=(12.0, 12.1, 11.9), cut=(7.0, 7.1, 6.9)):
+        def ms(v):
+            return {k: [v, v, v] for k in ("kernel", "op", "e2e")}
+
+        def fine(launches):
+            return {"launches": launches, "wrong": 0, "raw_wrong": 0}
+
+        return [{"data": "small", "variant": "real", "pred": "closest/3", "error": None, "commit": "abc",
+                 "device": "gpu", "torch": "2", "jit_level": None, "sha256": {"export": "e"},
+                 "asked": {"split": [4], "R": [4, 10], "trials": 3}, "process": i, "pid": 100 + i,
+                 "batch": fine([10]), "ms": {"4": {}, "10": {}},
+                 "trials_ms": {"4": ms(3.0), "10": ms(a)},
+                 "split": {"4": {**fine([4, 4, 2]), "trials_ms": {"10": ms(b)}}}}
+                for i, (a, b) in enumerate(zip(one, cut), 1)]
+
+    def said(self, recs):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            run.report_split(recs)
+        return out.getvalue().splitlines()[-1].split(" | ")[4].rstrip(" |")
+
+    def test_verdicts(self):
+        self.assertEqual(self.said(self.records()), "helps")
+        self.assertEqual(self.said(self.records(cut=(7.0, 7.0, 11.8))), "undecided")
+        self.assertEqual(self.said(self.records(cut=(14.0, 14.0, 14.0))), "costs time")
+        self.assertEqual(self.said(self.records(cut=(12.0 / 1.0999, 7.0, 7.0))), "undecided")    # not rounded up
+
+    def test_inconclusive(self):
+        def change(fn):
+            recs = self.records()
+            return fn(recs) or recs
+
+        nan, cut = float("nan"), lambda r: r["split"]["4"]                     # noqa: E731
+        for why, fn in (
+                ("processes in 2", lambda rs: rs[:2]),
+                ("2 processes in 3", lambda rs: [rs[0], rs[1], rs[1]]),
+                ("processes in 4", lambda rs: rs + self.records()[:1]),
+                ("a process failed", lambda rs: rs[2].update(error="exit 3")),
+                ("differ", lambda rs: rs[2].update(commit="abd")),
+                ("differ", lambda rs: rs[1].update(jit_level=1)),
+                ("differ", lambda rs: rs[1].update(sha256={"export": "f"})),
+                ("uncommitted", lambda rs: [r.update(commit="abc+") for r in rs] and None),
+                ("wrong rows", lambda rs: cut(rs[0]).update(launches=[4, 6])),
+                ("wrong rows", lambda rs: cut(rs[0]).update(raw_wrong=1)),
+                ("sizes missing", lambda rs: rs[0]["trials_ms"].pop("4") and None),
+                ("sizes missing", lambda rs: cut(rs[0])["trials_ms"].clear()),
+                ("timings", lambda rs: cut(rs[0])["trials_ms"]["10"].pop("e2e") and None),
+                ("timings", lambda rs: rs[0]["trials_ms"]["10"].update(kernel=[1.0, 2.0])),
+                ("timings", lambda rs: rs[0]["trials_ms"]["10"].update(op=[1.0, nan, 1.0])),
+                ("timings", lambda rs: cut(rs[2])["trials_ms"]["10"].update(kernel=[1.0, 0.0, 1.0]))):
+            said = self.said(change(fn))
+            self.assertTrue(said.startswith("inconclusive") and why in said, (why, said))
+
+    def test_committed_run(self):
+        # Three processes for each of nine kernels, and the page that `report` writes.
+        where = Path(run.HERE) / "results"
+        files = [where / f"split_{n}.jsonl" for n in ("simplewiki", "enwiki")]
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertTrue(run.report(files))
+        self.assertIn(out.getvalue().strip(), (where / "SPLIT_TABLES.md").read_text())
+        rows = [l.split(" | ") for l in out.getvalue().splitlines() if l.count(" | ") == 10 and "| wide" in l]
+        main = [r[4] for r in rows if "secondary" not in r[3]]
+        self.assertEqual([main.count(v) for v in ("helps", "undecided", "costs time")], [3, 2, 4])
+
+    def test_predictions_are_the_committed_run(self):
+        before = run.predicted()
+        self.assertEqual(round(before["wide_simplewiki", "real", "closest_agg/3"], 2), 1.82)
+        self.assertEqual(round(before["wide_enwiki", "real", "near/4"], 2), 1.02)
 
 
 if __name__ == "__main__":

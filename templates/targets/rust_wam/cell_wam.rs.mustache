@@ -719,6 +719,9 @@ impl BuiltinResult {
 
 /// A scope that only sets the backtrack floor (catch/3's recovery goal).
 const FLOOR_ONLY: ScopePolicy = ScopePolicy { set_floor: true, ..ScopePolicy::TRIAL };
+/// The scope of a `KernelDriver`: a floor, and a rewind (`restart`) that also
+/// takes away the registers that were set since.
+const KERNEL_DRIVER: ScopePolicy = ScopePolicy { set_floor: true, ..ScopePolicy::GOAL_TRIAL };
 
 impl CellWam {
     /// A cell machine for `vm`'s program; `vm` becomes the bridge
@@ -3133,7 +3136,7 @@ impl CellWam {
                                 // are undone by a trial scope.
                                 let cond = self.m.arg(c, 0);
                                 let then = self.m.arg(c, 1);
-                                let t = self.m.open_scope(ScopePolicy::TRIAL);
+                                let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
                                 if self.call_goal_once(cond) {
                                     self.m.close(t);
                                     return self.call_goal_value(then);
@@ -3171,7 +3174,7 @@ impl CellWam {
                     }
                     ("\\+", 1) => {
                         let inner = self.m.arg(s, 0);
-                        let t = self.m.open_scope(ScopePolicy::TRIAL);
+                        let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
                         let ok = self.call_goal_once(inner);
                         self.m.rewind_close(t);
                         !ok && self.thrown_ball.is_none()
@@ -3310,7 +3313,7 @@ impl CellWam {
             return false;
         }
         let saved_pc = self.m.pc;
-        let t = self.m.open_scope(ScopePolicy::TRIAL);
+        let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
         if self.call_goal_once(goal) {
             self.m.close(t);
         } else {
@@ -3348,7 +3351,7 @@ impl CellWam {
                 true
             }
             Goal::Str(_) => {
-                let t = self.m.open_scope(ScopePolicy::TRIAL);
+                let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
                 let ok = self.call_goal_once(goal);
                 self.m.rewind_close(t);
                 if ok || self.thrown_ball.is_some() {
@@ -3548,7 +3551,7 @@ impl CellWam {
                 Some(g) => g,
                 None => return false,
             };
-            let t = self.m.open_scope(ScopePolicy::TRIAL);
+            let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
             let ok = self.call_goal_once_full_save(g);
             self.m.rewind_close(t);
             if !ok && self.thrown_ball.is_some() {
@@ -3585,7 +3588,7 @@ impl CellWam {
                 Some(g) => g,
                 None => return false,
             };
-            let t = self.m.open_scope(ScopePolicy::TRIAL);
+            let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
             let ok = self.call_goal_once_full_save(g);
             self.m.rewind_close(t);
             if !ok && self.thrown_ball.is_some() {
@@ -3998,7 +4001,7 @@ impl CellWam {
             }
             ("\\+", 1) => {
                 let inner = self.m.arg(s, 0);
-                let t = self.m.open_scope(ScopePolicy::TRIAL);
+                let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
                 let ok = self.call_goal_once(inner);
                 self.m.rewind_close(t);
                 self.m.pc = BODY_PC;
@@ -4032,7 +4035,7 @@ impl CellWam {
             }
             ("ignore", 1) => {
                 let inner = self.m.arg(s, 0);
-                let t = self.m.open_scope(ScopePolicy::TRIAL);
+                let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
                 if self.call_goal_once(inner) {
                     self.m.close(t);
                 } else {
@@ -4066,7 +4069,7 @@ impl CellWam {
     /// its own cut); a failed condition is rewound; the chosen branch
     /// continues in the body (transparent to the body's cut).
     fn body_ite(&mut self, cond: Cell, then: Cell, els: Option<Cell>, cg: u64, rest: Cell) -> bool {
-        let t = self.m.open_scope(ScopePolicy::TRIAL);
+        let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
         let ok = self.call_goal_once(cond);
         self.m.pc = BODY_PC;
         let branch = if ok {
@@ -5525,7 +5528,7 @@ impl<'a> KernelDriver<'a> {
                 (n, cw.m.new_var_named(n))
             })
             .collect();
-        let s = cw.m.open_scope(FLOOR_ONLY);
+        let s = cw.m.open_scope(KERNEL_DRIVER);
         KernelDriver { vm, cw: Some(cw), scope: Some(s), temps, pc, cp }
     }
 
@@ -5539,7 +5542,8 @@ impl<'a> KernelDriver<'a> {
     }
 
     /// Back to the state after the temporaries were created (between start
-    /// candidates): the kernel's bindings and choice points are undone.
+    /// candidates): the kernel's bindings and choice points are undone, and
+    /// no argument register is set.
     pub fn restart(&mut self) {
         let cw = self.cw.as_mut().expect("kernel driver in use");
         if let Some(s) = self.scope.as_ref() {
