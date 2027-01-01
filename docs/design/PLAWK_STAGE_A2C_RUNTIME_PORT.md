@@ -132,21 +132,32 @@ operand (wrong strcmp result, not a stack overflow). A2b already owns the
 
 **Secondary effect of routing through `@wam_awk_num_text`:** A2b applies
 `fadd %v, 0.0` (signed-zero normalize) before format; hybrid lexical skipped
-that. Documented; not widened further. Compare script prints `DEVIATION_OK`.
+that. Live gawk 5.2.x under `LC_ALL=C` with *genuine* negative zero
+(`nz=(-1)*0`, sign-printed as `-0` via `%+g` before compare — note
+`("-0"+0)` alone erases the sign) stringifies to `"0"` for lexical
+string-vs-number cells (`"0"`→0, `"-0"`→−1, `"0.0"`→1). Reusing A2b’s
+normalize therefore **aligns with gawk** and is a deliberate hybrid
+deviation (hybrid would strcmp against libc `%.0f`/`%.6g` of raw −0.0 =
+`"-0"`). A2b itself is not rewritten. Compare script prints `DEVIATION_OK`.
 
 ## Inherited divergences vs live gawk (`LC_ALL=C`)
 
 Aligned (suite oracles): ordinary string-vs-number lexical cells such as
-`"abc"` vs `1.5`, `"10"` vs `9`, `"1.5"` vs `1.5` match gawk under `LC_ALL=C`.
+`"abc"` vs `1.5`, `"10"` vs `9`, `"1.5"` vs `1.5`; ±DBL_MAX / ±1e300 full
+text and 63-char prefix cells; and genuine −0 lexical cells above.
 
 Documented divergences (pinned, not widened):
 
-1. **Signed specials presentation:** gawk tostring of `+inf` / `+nan` keeps a
-   leading `+`; lexical text follows recorded libc `%.6g` (often without `+`),
-   same as A2b.
+1. **Signed specials presentation (live probe):** this recorded gawk 5.2.x
+   tostring of `+inf` / `+nan` keeps a leading `+`; lexical text follows
+   recorded libc `%.6g` (often without `+`), same as A2b. Not a universal
+   spelling claim.
 2. **Kind tags are caller provenance** (0/1/2), as in A2a — not a live gawk
    type-inference oracle.
 3. **Hybrid 64-byte truncation** is intentionally *not* preserved.
+4. **Numeric NaN collapse (inherited hybrid body):** both ordered
+   `fcmp olt` / `ogt` fail for unordered NaN, so the body returns `0`.
+   Pinned as unordered-comparison collapse — **not** a gawk-parity claim.
 
 ## Compatibility tests
 
@@ -164,7 +175,7 @@ python3 tests/fixtures/plawk_stage_a2c/compare_awk_strnum_cmp_bodies.py
 
 | Suite | exit | executed | skipped | failed |
 |-------|-----:|---------:|--------:|-------:|
-| `tests/core/test_wam_llvm_awk_strnum_cmp_runtime.pl` | 0 | 16 | 0 | 0 |
+| `tests/core/test_wam_llvm_awk_strnum_cmp_runtime.pl` | 0 | 18 | 0 | 0 |
 | `tests/core/test_wam_llvm_awk_numfmt_runtime.pl` (A2b) | 0 | 16 | 0 | 0 |
 | `tests/core/test_wam_llvm_awk_strnum_runtime.pl` (A2a) | 0 | 17 | 0 | 0 |
 | `tests/core/test_wam_llvm_awk_fatal_runtime.pl` (A1) | 0 | 16 | 0 | 0 |
@@ -175,11 +186,43 @@ python3 tests/fixtures/plawk_stage_a2c/compare_awk_strnum_cmp_bodies.py
   hybrid → `1|0` (full wrongly non-equal; 63-prefix wrongly equal); port →
   `0|-1`.
 - First-63-agree / differ-past-byte-64: hybrid cannot distinguish Full vs
-  Mutated (same non-zero sign); port returns `0` for Full and non-zero for
-  Mutated.
+  Mutated (same non-zero sign); port returns `0` for Full and the **exact**
+  strcmp sign for Mutated (digit-100 flip on DBL_MAX → `-1`).
 - Independent Python/Prolog full-length text for `±1e300`, `±DBL_MAX`,
-  `2^53` / `±2^63` neighbors, fractional `%.6g`, inf/nan under recorded libc,
-  and numeric-vs-lexical kind paths.
+  kind-2 lexical `2^53` / `±2^63` neighbors, true `%.6g` rounding
+  (`1.23456789` → `1.23457`), inf/nan under recorded libc, numeric NaN
+  collapse to `0`, signed-zero pins, and numeric-vs-lexical kind paths.
+- Live gawk `LC_ALL=C` for ±DBL_MAX / ±1e300 full vs 63-prefix aligns with
+  the port on this recorded gawk 5.2.x.
+
+
+### Broader regression receipts (Round 1 refresh)
+
+| Suite | exit | executed | skipped | failed | notes |
+|-------|-----:|---------:|--------:|-------:|-------|
+| `test_wam_llvm_heap_grow` | 0 | — | 0 | 0 | init `test_all` OK |
+| `test_wam_llvm_switch` | 0 | — | 0 | 0 | init `test_all` OK (llvm-as) |
+| `test_pattern_stache` | 0 | 76 | 0 | 0 | |
+| `test_pattern_stache_whitespace` | 0 | 33 | 0 | 0 | |
+| `test_wam_llvm_target` | 0 | 82 | 0 | 0 | |
+| `test_wam_object` | 0 | 6 | 0 | 0 | |
+| `test_wam_llvm_stream_runtime` | 0 | 2 | 0 | 0 | |
+| `test_wam_llvm_stream_state_runtime` | 0 | 1 | 0 | 0 | plunit single |
+| `test_wam_llvm_meta_call_runtime` | 0 | 1 | 0 | 0 | plunit single |
+| `test_wam_llvm_findall_execution` | 0 | — | 0 | 0 | init M9 OK |
+| `test_wam_text_parser` | 0 | 34 | 0 | 0 | |
+| `test_ptx_row_lower` | 0 | 82 | 0 | 0 | |
+| `test_ptx_method_policy` | 0 | 45 | 0 | 0 | |
+| `test_ptx_group` | 0 | 21 | 0 | 0 | |
+| `test_ptx_body_shape` | 0 | 113 | 0 | 0 | |
+
+Inherited (identical on base `07844422…`):
+
+| Suite | Shared failure |
+|-------|----------------|
+| `test_wam_llvm_aggregate` | `number_fact/1` not in predicate list |
+| `test_wam_llvm_builtin_execution` | `setof/3` compile route missing |
+| `test_wam_llvm_lowered_emitter` | `lw_choice/2` unexpected_shape(clause_chain) |
 
 ### Default LLVM / PTX vs base `07844422…`
 

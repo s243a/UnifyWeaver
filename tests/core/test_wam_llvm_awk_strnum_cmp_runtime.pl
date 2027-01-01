@@ -123,6 +123,48 @@ test(a2c_alone_implies_a2a_a2b_no_unresolved_and_no_dupes) :-
             assertion(SN == 1)
         )).
 
+test(a2c_with_explicit_false_prereqs_still_includes_and_runs) :-
+    % Reviewer condition A: emit_awk_strnum_cmp_runtime(true) with explicit
+    % emit_awk_strnum_runtime(false) and emit_awk_numfmt_runtime(false) must
+    % STILL splice A2a+A2b (implication wins over explicit false) so the
+    % module never emits unresolved helpers — and must link + run.
+    Opts = [ module_name('awk_scmp_explicit_false_prereqs'),
+             emit_awk_strnum_cmp_runtime(true),
+             emit_awk_strnum_runtime(false),
+             emit_awk_numfmt_runtime(false)
+           ],
+    with_tmp_ll('uw_awk_scmp_explicit_false_prereqs', LLPath, Opts,
+        (   read_file_to_string(LLPath, Text, []),
+            count_substr(Text, "define i32 @wam_strnum_cmp_double", CD),
+            count_substr(Text, "define i1 @wam_looks_numeric", LN),
+            count_substr(Text, "define i8* @wam_awk_num_text", NT),
+            assertion(CD == 1),
+            assertion(LN == 1),
+            assertion(NT == 1)
+        )),
+    Driver = '
+@.sc_s = private constant [2 x i8] c"1\\00"
+define i32 @main() {
+entry:
+  %p = getelementptr [2 x i8], [2 x i8]* @.sc_s, i64 0, i64 0
+  %r = call i32 @wam_strnum_cmp_double(i8* %p, i8 0, double 1.0)
+  ret i32 %r
+}
+',
+    tmp_root(Root),
+    directory_file_path(Root, 'uw_awk_scmp_explicit_false_run', Dir),
+    clean_dir(Dir),
+    make_directory_path(Dir),
+    directory_file_path(Dir, 'awk_scmp.ll', LLPath2),
+    write_wam_llvm_project([user:awk_strnum_cmp_marker/0], Opts, LLPath2),
+    setup_call_cleanup(
+        open(LLPath2, append, Out, [encoding(utf8)]),
+        ( nl(Out), write(Out, Driver) ),
+        close(Out)),
+    clang_link_and_run(LLPath2, Dir, exit(0), OutStr, ErrStr),
+    assertion(ErrStr == ""),
+    assertion(OutStr == "").
+
 test(a1_a2a_a2b_a2c_together_no_duplicate_decls_or_defines) :-
     with_tmp_ll('uw_awk_scmp_all', LLPath,
         [ emit_awk_fatal_runtime(true),
@@ -324,7 +366,12 @@ declare i32 @snprintf(i8*, i64, i8*, ...)
     assertion(ErrP == ""),
     split_string(OutP, "|", "", [P0, P1]),
     assertion(P0 == "0"),
-    assertion(P1 \== "0").
+    % Exact sign of Mutated vs full DBL_MAX text (not merely nonzero).
+    (   New @< One
+    ->  ExpectMut = "-1"
+    ;   ExpectMut = "1"
+    ),
+    assertion(P1 == ExpectMut).
 
 test(numeric_vs_lexical_kind_paths_caller_decided) :-
     % Kind tags are caller provenance (0=number, 1=strnum, 2=string literal).
@@ -341,62 +388,140 @@ test(numeric_vs_lexical_kind_paths_caller_decided) :-
 
 test(dbl_max_1e300_both_signs_vs_independent_text) :-
     % Compare against independently constructed full-length decimal text
-    % (Prolog bigint for ±DBL_MAX; recorded @wam_awk_num_text for 1e300).
+    % (Prolog bigint for ±DBL_MAX; Python int(float) for ±1e300 — NOT A2b's
+    % formatter). Then cross-check live gawk under LC_ALL=C for full text
+    % and the 63-char prefix against the same numeric values.
     dbl_max_decimal(PosMax),
     atomic_list_concat(['-', PosMax], NegMax),
     assert_lexical_eq_text(PosMax, '0x7FEFFFFFFFFFFFFF'),
     assert_lexical_eq_text(NegMax, '0xFFEFFFFFFFFFFFFF'),
-    % 1e300: get independent text via Python Decimal from the exact float bits,
-    % then compare lexically through the helper.
     python_exact_integral_text(1.0e300, Text300),
     string_length(Text300, Len300),
     assertion(Len300 > 64),
     assertion(Len300 < 400),
     assert_lexical_eq_text(Text300, '1.000000e+300'),
     python_exact_integral_text(-1.0e300, TextN300),
-    assert_lexical_eq_text(TextN300, '-1.000000e+300').
+    assert_lexical_eq_text(TextN300, '-1.000000e+300'),
+    % Live gawk (LC_ALL=C): full text equals; 63-prefix is less.
+    sub_string(PosMax, 0, 63, _, PrefMax),
+    sub_string(NegMax, 0, 63, _, PrefNeg),
+    sub_string(Text300, 0, 63, _, Pref300),
+    sub_string(TextN300, 0, 63, _, PrefN300),
+    gawk_str_cmp_num_expr(PosMax, '1.7976931348623157e+308', 0),
+    gawk_str_cmp_num_expr(PrefMax, '1.7976931348623157e+308', -1),
+    gawk_str_cmp_num_expr(NegMax, '-1.7976931348623157e+308', 0),
+    gawk_str_cmp_num_expr(PrefNeg, '-1.7976931348623157e+308', -1),
+    gawk_str_cmp_num_expr(Text300, '1e300', 0),
+    gawk_str_cmp_num_expr(Pref300, '1e300', -1),
+    gawk_str_cmp_num_expr(TextN300, '-1e300', 0),
+    gawk_str_cmp_num_expr(PrefN300, '-1e300', -1),
+    % Port kind-2 matches those gawk cells.
+    assert_cmp_double(PrefMax, 2, '0x7FEFFFFFFFFFFFFF', -1),
+    assert_cmp_double(PrefNeg, 2, '0xFFEFFFFFFFFFFFFF', -1),
+    assert_cmp_double(Pref300, 2, '1.000000e+300', -1),
+    assert_cmp_double(PrefN300, 2, '-1.000000e+300', -1).
 
 test(pow53_pow63_neighborhood_fractional_and_trailing_zeros) :-
-    % Exact hex bit patterns around 2^53 and ±2^63; fractional %.6g; and a
-    % large integral whose awk text is digits with no scientific form.
+    % Numeric equality (kind 0) plus KIND-2 lexical pins against independently
+    % computed exact decimal strings for both signs and the immediate
+    % representable doubles on either side of ±2^63. Also a true fractional
+    % %.6g rounding case (1.23456789 -> "1.23457") and trailing-zero integrals.
     assert_cmp_double("9007199254740992", 0, '0x4340000000000000', 0),  % 2^53
     assert_cmp_double("9007199254740991", 0, '0x433FFFFFFFFFFFFF', 0),  % 2^53-1
     assert_cmp_double("9007199254740994", 0, '0x4340000000000001', 0),  % next
     assert_cmp_double("9223372036854775808", 0, '0x43E0000000000000', 0), % 2^63
     assert_cmp_double("-9223372036854775808", 0, '0xC3E0000000000000', 0),
+    % Kind-2 lexical: exact independent decimals (from IEEE hex via Python).
+    assert_cmp_double("9007199254740991", 2, '0x433FFFFFFFFFFFFF', 0),
+    assert_cmp_double("9007199254740992", 2, '0x4340000000000000', 0),
+    assert_cmp_double("9007199254740994", 2, '0x4340000000000001', 0),
+    assert_cmp_double("9223372036854774784", 2, '0x43DFFFFFFFFFFFFF', 0), % below +2^63
+    assert_cmp_double("9223372036854775808", 2, '0x43E0000000000000', 0),
+    assert_cmp_double("9223372036854777856", 2, '0x43E0000000000001', 0), % above +2^63
+    assert_cmp_double("-9223372036854777856", 2, '0xC3E0000000000001', 0), % more-neg
+    assert_cmp_double("-9223372036854775808", 2, '0xC3E0000000000000', 0),
+    assert_cmp_double("-9223372036854774784", 2, '0xC3DFFFFFFFFFFFFF', 0), % toward 0
+    % Neighbor mismatch signs (lexical).
+    assert_cmp_double("9223372036854774784", 2, '0x43E0000000000000', -1),
+    assert_cmp_double("9223372036854777856", 2, '0x43E0000000000000', 1),
     % Fractional: numeric path.
     assert_cmp_double("1.5", 0, 1.5, 0),
     assert_cmp_double("1.25", 0, 1.5, -1),
-    % Lexical fractional: kind 2 forces lexical vs "%.6g" text "1.5".
+    % Lexical fractional: kind 2 vs "%.6g" text.
     assert_cmp_double("1.5", 2, 1.5, 0),
     assert_cmp_double("1.50", 2, 1.5, 1),   % "1.50" > "1.5" lexically
+    % True %.6g rounding: 1.23456789 formats as "1.23457" under recorded libc.
+    libc_ofmt_text('1.23456789', FracText),
+    assertion(FracText == "1.23457"),
+    assert_cmp_double("1.23457", 2, 1.23456789, 0),
+    assert_cmp_double("1.23456", 2, 1.23456789, -1),
+    assert_cmp_double("1.23458", 2, 1.23456789, 1),
     % Large integral with trailing zeros in its decimal spelling (1e20).
     assert_cmp_double("100000000000000000000", 2, 1.0e20, 0),
     assert_cmp_double("1000000000000000000000", 2, 1.0e20, 1).
 
+test(signed_zero_bits_lexical_numeric_and_gawk) :-
+    % Genuine negative zero via IEEE bits 0x8000000000000000 (not -0.0
+    % written as a decimal literal that some paths normalize early).
+    NegZero = '0x8000000000000000',
+    % Numeric kinds: -0.0 == +0.0 under ordered compare.
+    assert_cmp_double("0", 0, NegZero, 0),
+    assert_cmp_double("-0", 0, NegZero, 0),
+    assert_cmp_double("0.0", 0, NegZero, 0),
+    assert_cmp_double("0", 1, NegZero, 0),
+    % Kind-2 lexical: port routes through @wam_awk_num_text which applies
+    % A2b's fadd %v,0.0, so the lexical operand is "0" (not libc "%.0f" of
+    % raw -0.0 which spells "-0"). Pin against "0", "-0", "0.0".
+    assert_cmp_double("0", 2, NegZero, 0),
+    assert_cmp_double("-0", 2, NegZero, -1),
+    assert_cmp_double("0.0", 2, NegZero, 1),
+    % Live gawk under LC_ALL=C with GENUINE negative zero (sign-printed
+    % before compare). Note: ("-0"+0) alone erases the sign to +0; construct
+    % via (-1)*0 and verify SIGN=-0, then string-vs-number lexical cells.
+    gawk_negzero_sign_and_lex(SignProbe, G0, GM0, G00),
+    assertion(SignProbe == "-0"),
+    assertion(G0 == 0),
+    assertion(GM0 == -1),
+    assertion(G00 == 1),
+    % gawk tostring of genuine -0 is "0" — agrees with A2b normalization.
+    % Reusing that normalize in the A2c lexical path is a deliberate hybrid
+    % deviation that ALIGNS with gawk (hybrid 64-byte path would strcmp
+    % against libc "%.0f"/"%.6g" of raw -0.0 = "-0").
+    assertion(G0 == 0),
+    assertion(GM0 == -1),
+    assertion(G00 == 1).
+
 test(inf_nan_recorded_libc_and_gawk_aligned_cases) :-
     % Specials are non-integral -> "%.6g" lexical text under recorded libc.
-    % Pin print/text spelling via A2b helper; do not claim universal inf/nan.
     libc_ofmt_text('0x7FF0000000000000', InfText),
     libc_ofmt_text('0xFFF0000000000000', NInfText),
     libc_ofmt_text('0x7FF8000000000000', NanText),
     assert_lexical_eq_text(InfText, '0x7FF0000000000000'),
     assert_lexical_eq_text(NInfText, '0xFFF0000000000000'),
     assert_lexical_eq_text(NanText, '0x7FF8000000000000'),
-    % Numeric path with inf/nan bit patterns on the double operand.
+    % Numeric +inf.
     assert_cmp_double("1", 0, '0x7FF0000000000000', -1),
-    % Aligned gawk cases under LC_ALL=C for ordinary numbers (string CMP num
-    % forces lexical tostring of the number).
+    % Numeric NaN: both ordered fcmp olt/ogt fail (unordered), so the
+    % unchanged hybrid body falls through to ret 0. Pin as inherited
+    % unordered-comparison collapse — NOT a gawk-parity claim.
+    assert_cmp_double("1", 0, '0x7FF8000000000000', 0),
+    assert_cmp_double("0", 0, '0x7FF8000000000000', 0),
+    assert_cmp_double("nan", 0, '0x7FF8000000000000', 0),
+    % Aligned gawk cases under LC_ALL=C for ordinary numbers.
     gawk_str_cmp_num("abc", "1.5", G1),
     assert_cmp_double("abc", 2, 1.5, G1),
     gawk_str_cmp_num("10", "9", G2),
     assert_cmp_double("10", 2, 9.0, G2),
     gawk_str_cmp_num("1.5", "1.5", G3),
     assert_cmp_double("1.5", 2, 1.5, G3),
-    % Documented: gawk +inf tostring keeps '+'; libc may omit. Not widened.
+    % Live gawk spelling probe (this recorded gawk 5.2.x): +inf/+nan keep '+'.
+    % Helpers follow recorded libc %.6g (often without '+') — pinned divergence.
     gawk_num_tostring("+inf", GInf),
     assertion(GInf == "+inf"),
-    assertion(InfText \== GInf).
+    assertion(InfText \== GInf),
+    gawk_num_tostring("+nan", GNan),
+    assertion(GNan == "+nan"),
+    assertion(NanText \== GNan).
 
 test(negative_dbl_max_prefix_truncation_receipt) :-
     % Same truncation receipt for -DBL_MAX (310 chars). Hybrid: full text
@@ -716,3 +841,51 @@ gawk_str_cmp_num(Str, NumText, Sign) :-
         Prog),
     gawk_run([Prog], Out),
     atom_number(Out, Sign).
+
+%% gawk_str_cmp_num_expr(+Str, +NumExpr, +ExpectedSign)
+%  Like gawk_str_cmp_num but NumExpr is a raw gawk numeric expression
+%  (e.g. 1e300, 1.7976931348623157e+308) — avoids ("big"+0) parsing issues
+%  for values that do not round-trip through decimal string +0.
+gawk_str_cmp_num_expr(Str, NumExpr, ExpectedSign) :-
+    format(string(Prog),
+           'BEGIN{s="~w"; n=(~w); if (s<n) print -1; else if (s>n) print 1; else print 0}',
+           [Str, NumExpr]),
+    gawk_run([Prog], Out),
+    atom_number(Out, Sign),
+    assertion(Sign == ExpectedSign).
+
+%% gawk_negzero_sign_and_lex(-SignProbe, -Cmp0, -CmpM0, -Cmp00)
+%  Construct genuine negative zero as (-1)*0 (NOT ("-0"+0), which erases the
+%  sign). SignProbe is sprintf("%+g") without the leading '+' expectation —
+%  we print with %+g and take the raw token (expected "-0"). Then lexical
+%  string-vs-number compares for "0", "-0", "0.0".
+gawk_negzero_sign_and_lex(SignProbe, Cmp0, CmpM0, Cmp00) :-
+    Prog = 'BEGIN{nz=(-1)*0; printf "SIGN=%+g\\n", nz; s="0"; if (s<nz) r=-1; else if (s>nz) r=1; else r=0; printf "C0=%d\\n", r; s="-0"; if (s<nz) r=-1; else if (s>nz) r=1; else r=0; printf "CM0=%d\\n", r; s="0.0"; if (s<nz) r=-1; else if (s>nz) r=1; else r=0; printf "C00=%d\\n", r}',
+    gawk_env(Env),
+    process_create(path(gawk), [Prog],
+                   [stdout(pipe(Out)), stderr(pipe(Err)),
+                    process(Pid), environment(Env)]),
+    read_string(Out, _, OutStr),
+    read_string(Err, _, ErrStr),
+    close(Out),
+    close(Err),
+    process_wait(Pid, Status),
+    assertion(Status == exit(0)),
+    assertion(ErrStr == ""),
+    split_string(OutStr, "\n", "\n", Lines),
+    member(SignLine, Lines),
+    sub_string(SignLine, 0, _, _, "SIGN="),
+    !,
+    sub_string(SignLine, 5, _, 0, SignProbe),
+    gawk_parse_tagged(Lines, "C0=", Cmp0),
+    gawk_parse_tagged(Lines, "CM0=", CmpM0),
+    gawk_parse_tagged(Lines, "C00=", Cmp00).
+
+gawk_parse_tagged(Lines, Tag, Num) :-
+    member(Line, Lines),
+    atom_string(Tag, TagS),
+    sub_string(Line, 0, _, _, TagS),
+    !,
+    atom_length(Tag, TL),
+    sub_string(Line, TL, _, 0, Rest),
+    atom_number(Rest, Num).
