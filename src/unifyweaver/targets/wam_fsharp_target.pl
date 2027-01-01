@@ -1779,15 +1779,11 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         | Some (Float _) -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
-    // is_list/1 — type check for proper lists. Since F# VList is a flat
-    // Value list (head/tail items, not cons cells), VList _ already means
-    // a proper list (empty or non-empty). Atom "[]" also counts as the
-    // empty list per Prolog convention.
+    // is_list/1 — type check for proper lists, in either encoding.
     | BuiltinCall ("is_list/1", _) ->
-        match getReg 1 s with
-        | Some (VList _)      -> Some { s with WsPC = s.WsPC + 1 }
-        | Some (Atom "[]")    -> Some { s with WsPC = s.WsPC + 1 }
-        | _ -> None
+        match getReg 1 s |> Option.bind (flattenList s) with
+        | Some _ -> Some { s with WsPC = s.WsPC + 1 }
+        | None   -> None
 
     // write/1 / display/1 — print the dereferenced value to stdout.
     // Mirrors the Rust write/1 + display/1 fast-path (both use Display
@@ -1940,13 +1936,14 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
             match bindOutput 2 (VList chars) s with
             | None    -> None
             | Some s1 -> Some { s1 with WsPC = s1.WsPC + 1 }
-        | Some (Unbound _), Some (VList items) ->
+        | Some (Unbound _), Some listVal ->
             let folder acc v =
                 match acc, derefVar s.WsBindings v with
                 | Some (sb: System.Text.StringBuilder), Atom c when c.Length = 1 ->
                     Some (sb.Append(c))
                 | _ -> None
-            match List.fold folder (Some (System.Text.StringBuilder())) items with
+            match flattenList s listVal
+                  |> Option.bind (List.fold folder (Some (System.Text.StringBuilder()))) with
             | Some sb ->
                 match bindOutput 1 (Atom (sb.ToString())) s with
                 | None    -> None
@@ -2141,10 +2138,11 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // attempts unifyVal on each in turn.  The first successful split
     // commits; if more remain, a SelectRetry CP is pushed so backtrack
     // resumes through resumeBuiltin (SelectRetry arm above) and tries
-    // the next candidate.
+    // the next candidate.  The list has to be a proper one, in either
+    // encoding.
     | BuiltinCall ("select/3", _) ->
-        match getReg 1 s, getReg 2 s with
-        | Some elem_, Some (VList items) ->
+        match getReg 1 s, getReg 2 s |> Option.bind (flattenList s) with
+        | Some elem_, Some items ->
             let rec splits prefix rest =
                 match rest with
                 | [] -> []

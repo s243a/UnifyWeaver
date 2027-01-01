@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **`select/3` takes a list that is written in a clause on the F# WAM target.**
+  `select(X, [1, 2, 3], R)` had no answer, and neither had a list that clause
+  heads build, because only a list made by another builtin was accepted.
+  `is_list/1`, and `atom_chars/2` from characters to an atom, had the same fault.
+  See `docs/WAM_FSHARP_TARGET.md`.
 - **Two different numbers are different on the Rust WAM target.** `1.0e-17 = 0.0`
   succeeded, because floats less than 2.2e-16 apart were taken for equal, and
   `X is 1.0e-17` gave 0. `0.1 + 0.2` is no longer the same term as `0.3`, and `0.0`

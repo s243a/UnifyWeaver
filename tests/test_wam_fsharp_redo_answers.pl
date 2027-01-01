@@ -828,6 +828,55 @@ user:rd_sw(X, 2) :- X = 5.
 user:rd_sw(6, 3).
 user:rd_sw(X, 2) :- X = 7.
 
+% The list [3,1,2,1] written in a clause, made by a builtin, built by clause
+% heads, and with its tail filled in later. The machine keeps them in two forms.
+user:rd_list(1, [3, 1, 2, 1]).
+user:rd_list(2, L) :- append([3, 1], [2, 1], L).
+user:rd_list(3, L) :- user:rd_down(4, L).
+user:rd_list(4, [3|T]) :- T = [1|U], U = [2, 1].
+user:rd_down(0, []).
+user:rd_down(N, [X|L]) :- N > 0, user:rd_digit(N, X), M is N - 1, user:rd_down(M, L).
+user:rd_digit(4, 3).
+user:rd_digit(3, 1).
+user:rd_digit(2, 2).
+user:rd_digit(1, 1).
+user:rd_number([], 0).
+user:rd_number([X|L], N) :- user:rd_number(L, M), N is 10 * M + X.
+user:rd(rd_select).
+user:rd_select(V) :-
+    user:rd_list(K, L), select(X, L, R), user:rd_number(R, N), V is 10000 * K + 1000 * X + N.
+user:rd(rd_select_known).
+user:rd_select_known(V) :-
+    user:rd_list(K, L), member(X, [1, 9, 2]), select(X, L, R), user:rd_number(R, N), V is 10000 * K + 1000 * X + N.
+user:rd(rd_select_rest).
+user:rd_select_rest(V) :-
+    user:rd_list(K, L), member(R, [[3, 2, 1], [3, 1|_], [3], []]), select(X, L, R), user:rd_number(R, N), V is 10000 * K + 1000 * X + N.
+user:rd(rd_select_twice).
+user:rd_select_twice(V) :- user:rd_list(K, L), select(1, L, M), select(X, M, R), user:rd_number(R, N), V is 1000 * K + 100 * X + N.
+user:rd(rd_select_term).
+user:rd_select_term(V) :- select(f(X), [g(1), f(2), f(Y), Z], R), Y = 5, ( Z = f(7) ; Z = h ), select(g(N), R, _), V is 10 * X + N.
+user:rd(rd_select_list).
+user:rd_select_list(V) :- append([1], [2], X), select(X, [[3], [1, 2], [2], [1|_]], [[A]|_]), V = A.
+user:rd(rd_select_cut).
+user:rd_select_cut(V) :- user:rd_c(A), user:rd_select_first(B), V is 10 * A + B.
+user:rd_select_first(X) :- user:rd_list(_, L), select(X, L, _), X < 3, !.
+user:rd(rd_select_all).
+user:rd_select_all(V) :- user:rd_list(K, L), findall(X, select(X, L, _), Xs), user:rd_number(Xs, N), V is 10000 * K + N.
+user:rd(rd_select_order).
+user:rd_select_order(V) :- user:rd_order([1, 2, 3], L), user:rd_number(L, V).
+user:rd_order([], []).
+user:rd_order(L, [X|P]) :- select(X, L, R), user:rd_order(R, P).
+user:rd(rd_select_goal).
+user:rd_select_goal(V) :- user:rd_list(K, L), G = select(X, L, _), call(G), V is 10 * K + X.
+% Other builtins that took only one of the two forms.
+user:rd(rd_is_list).
+user:rd_is_list(V) :- user:rd_list(V, L), is_list(L).
+user:rd_is_list(V) :- member(L-V, [[]-5, [_]-6, [1|_]-7, [1, 2|a]-8, a-9, _-10, f([])-11]), is_list(L).
+user:rd(rd_atom_chars).
+user:rd_atom_chars(V) :- X = b, atom_chars(V, [a, X, c]).
+user:rd_atom_chars(V) :- append([a], [b], L), atom_chars(V, L).
+user:rd_atom_chars(V) :- L = [x|T], T = [y], atom_chars(V, L).
+
 %% known_wrong(?Mode, ?Name, ?Answers)
 %  Faults that are left, with the answers they give. None now.
 :- dynamic known_wrong/3.
