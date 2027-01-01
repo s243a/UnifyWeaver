@@ -1,0 +1,26 @@
+# Phase 2 at tiny scale on CPU (run phase 1 first, same --output-dir). NF4: bitsandbytes if it runs on CPU,
+# else the labelled stand-in (allow_standin: true here only).
+phase: 2
+device: cpu
+output_dir: outputs
+data: {kind: synthetic, seed: 7, folders: 15, roots: 2, max_depth: 3, queries: 48}
+seeds: [7, 8, 9]
+run:
+  tau: 1.0
+  l2: 0.01
+  batch: 8
+  steps: 20
+  report_every: 5
+  eval_at: [0, 20]
+  evaluated_step: 20
+  optimizer: {name: sgd, lr: 0.1}
+from_previous: true          # contract, dtype and delta from this run's phase 1
+allow_standin: true
+quantization: {double_quant: true, block_size: 64, compute_dtype: auto}   # auto: phase 1's dtype
+bootstrap: {resamples: 2000, seed: 0}
+subject_encoder: qwen
+encoders:
+  qwen:
+    source: {kind: tiny_random, family: qwen2, seed: 0, hidden: 64, layers: 3, heads: 4, kv_heads: 2}
+    contract: {dim: 64, layer: last, final_norm: true, pooling: last_token, eos: append,
+               padding: right, normalize: center_then_l2, max_tokens: 64}

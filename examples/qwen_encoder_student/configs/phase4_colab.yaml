@@ -1,0 +1,33 @@
+# Phase 4 on Colab (GPU), demo-sized fixture, real encoder. UNTESTED in
+# the repository. On GPU it adds the CPU baseline (LoRA fp32, GPU vs CPU).
+phase: 4
+device: gpu
+output_dir: outputs
+data: {kind: synthetic, seed: 7, folders: 15, roots: 2, max_depth: 3, queries: 36}
+colab: {mount_drive: false, dataset_sha256: null}
+seeds: [7]
+tolerance: 1.0e-10
+tolerance_fp32: 1.0e-4      # PLACEHOLDER: GPU fp32 vs CPU; measure, then write the value down
+tolerance_fp16: 2.0e-2      # PLACEHOLDER: fp16 paths; measure, then write the value down
+determinism_tolerance: 1.0e-6   # PLACEHOLDER: CUDA kernels may not be bit-identical; spread is recorded
+parity_dtypes: [fp32, fp16]
+run:
+  tau: 1.0
+  l2: 0.01
+  batch: 8
+  steps: 12
+  report_every: 4
+  eval_at: [0, 12]
+  evaluated_step: 12
+  optimizer: {name: sgd, lr: 0.1}
+lora: {rank: 8, alpha: 16, dropout: 0.0, targets: [q_proj, v_proj], roles: [query]}
+tuned_optimizer: {name: adamw, lr_adapter: 1.0e-4, lr_student: 1.0e-2, betas: [0.9, 0.999],
+                  weight_decay_adapter: 0.0, weight_decay_student: 0.0}
+allow_standin: false
+quantization: {double_quant: true, block_size: 64, compute_dtype: fp16}   # as phase 5
+subject_encoder: qwen
+encoders:
+  qwen:
+    source: {kind: checkpoint, path: Qwen/Qwen2.5-Coder-0.5B, revision: main, sha256: null}
+    contract: {dim: 896, layer: last, final_norm: true, pooling: last_token, eos: append,
+               padding: right, normalize: center_then_l2, max_tokens: 64}

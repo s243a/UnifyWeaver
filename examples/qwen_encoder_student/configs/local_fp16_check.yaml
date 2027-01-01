@@ -1,0 +1,19 @@
+# Local fp16 check on John's PC (GTX 1660 SUPER, 6 GB): MiniLM control,
+# then Qwen fp16 health. Synthetic text only; no --data, no Colab.
+# The weights are pinned in local_fp16_check.pins.yaml (fill it with
+# `python pin_models.py --config configs/local_fp16_check.yaml --write`).
+check: local_fp16
+data: {kind: synthetic, seed: 7, folders: 60, roots: 3, max_depth: 4, queries: 300}
+pins_file: local_fp16_check.pins.yaml
+health: {sample: 256, batch_size: 32, cos_threshold: 0.999, headroom: 1.0}
+control_encoder: minilm
+subject_encoder: qwen
+encoders:
+  minilm:
+    source: {kind: checkpoint, path: sentence-transformers/all-MiniLM-L6-v2}
+    contract: {dim: 384, layer: last, final_norm: false, pooling: mean, eos: none,
+               padding: right, normalize: l2, max_tokens: 256, add_special_tokens: true}
+  qwen:
+    source: {kind: checkpoint, path: Qwen/Qwen2.5-Coder-0.5B}
+    contract: {dim: 896, layer: last, final_norm: true, pooling: last_token, eos: append,
+               padding: right, normalize: center_then_l2, max_tokens: 64}

@@ -1,0 +1,15 @@
+# Test version of the local fp16 check: tiny random models, CPU.
+check: local_fp16
+data: {kind: synthetic, seed: 7, folders: 15, roots: 2, max_depth: 3, queries: 48}
+health: {sample: 32, batch_size: 16, cos_threshold: 0.99, headroom: 1.0}
+control_encoder: minilm
+subject_encoder: qwen
+encoders:
+  minilm:
+    source: {kind: tiny_random, family: bert, seed: 0, hidden: 32, layers: 2, heads: 4}
+    contract: {dim: 32, layer: last, final_norm: false, pooling: mean, eos: none,
+               padding: right, normalize: l2, max_tokens: 256, add_special_tokens: true}
+  qwen:
+    source: {kind: tiny_random, family: qwen2, seed: 0, hidden: 64, layers: 3, heads: 4, kv_heads: 2}
+    contract: {dim: 64, layer: last, final_norm: true, pooling: last_token, eos: append,
+               padding: right, normalize: center_then_l2, max_tokens: 64}

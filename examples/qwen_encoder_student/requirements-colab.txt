@@ -1,0 +1,11 @@
+# Colab: keep the preinstalled torch (pinning torch would reinstall it over
+# Colab's CUDA build). The torch version in use is written to every run
+# record (library_versions). The rest are the versions the CPU tests used.
+transformers==5.27.1
+peft==0.22.0
+bitsandbytes==0.51.0
+accelerate==1.16.0
+safetensors==0.8.0
+tokenizers==0.23.3
+huggingface_hub==2.7.0
+pyyaml
