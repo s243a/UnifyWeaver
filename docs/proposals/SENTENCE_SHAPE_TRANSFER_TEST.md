@@ -1,6 +1,6 @@
 # Does "who did it with whom" carry over to unseen sentence shapes only from BERT's higher layers?
 
-**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · dot checked it and cleared writing the sentences, on John's yes · No data, code or run yet · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
+**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · The sentences are written and Claude's readers have checked them (`examples/sentence_shape_transfer/`) · No run code and no BERT run yet · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
 
 **John's idea.** One word's sense needs few layers. Higher layers may tell us more about several words together.
 
@@ -18,7 +18,7 @@ Tags: **[ours]** measured, **[math]** follows from the setup, **[hyp]** a predic
 
 As in the pilot. A sentence holds two events with the same verb and four people. The readout gets one person and the two people with the other role, and picks the partner:
 
-> The one who thanked the nurse, though the baker had already thanked the coach, was the pilot.
+> The one who thanked the nurse, though the baker had by then already thanked the coach, was the pilot.
 > Who thanked the nurse, the baker or the pilot?
 
 Two small projections of 32 numbers per layer, one for the person asked about and one for the candidates. The larger dot product wins. BERT stays frozen.
@@ -41,19 +41,19 @@ Two small projections of 32 numbers per layer, one for the person asked about an
 | Kind | Side by side | One inside the other | Use |
 |---|---|---|---|
 | *It was … who* | It was the nurse who thanked the baker, and the coach who later that same day thanked the pilot. | It was the nurse, not the baker (whom the coach had thanked), who thanked the pilot. | **Held out** |
-| *The one who … was* | The one who thanked the nurse was clearly the baker; whoever thanked the coach was clearly the pilot. | The one who thanked the nurse, though the baker had already thanked the coach, was the pilot. | **Held out** |
+| *The one who … was* | The one who thanked the nurse was clearly the baker; the one who thanked the coach was clearly the pilot. | The one who thanked the nurse, though the baker had by then already thanked the coach, was the pilot. | **Held out** |
 | Question and answer (two to four short sentences) | Who thanked the nurse? The baker did. Who thanked the coach? The pilot did. | Who thanked the nurse when the baker had only just thanked the coach? The pilot did. | **Held out** |
 | Telling and knowing | The nurse had openly thanked the baker and told us that the coach had also thanked the pilot. | The nurse, knowing that the baker had been thanked by the coach, then thanked the pilot. | **Held out** |
 | Seeing | We saw the nurse openly thank the baker and then saw the coach openly thank the pilot. | That day the nurse, seeing the baker being thanked by the coach, thanked the pilot. | **Held out** |
-| *With* | With the nurse already thanked by the baker, soon the coach was openly thanked by the pilot. | Today the nurse, even with the baker having thanked the coach, was thanked by the pilot. | **Held out** |
-| *The news that* | The news that the nurse had in fact openly thanked the baker soon reached the ears of the coach, who thanked the pilot. | Later that day the nurse, at the news that the baker had just been thanked by the coach, also thanked the pilot. | Development |
-| *Had … not* | Had the nurse not thanked the baker, I think that the coach would surely never have thanked the pilot. | Surely the nurse, had the baker not been thanked by the coach, would never have thanked the pilot. | Development |
+| *With* | Today the nurse was thanked by the baker, with the coach having already been thanked by the pilot. | Today the nurse, even with the baker busy thanking the coach, was openly thanked by the pilot. | **Held out** |
+| *The news that* | The news that the nurse had earlier that day thanked the baker soon reached the ears of the coach, who thanked the pilot. | Later that day the nurse, hearing the news that the baker had just been thanked by the coach, also thanked the pilot. | Development |
+| *Had … not* | Had the nurse not thanked the baker, I think that the coach would probably never have thanked the pilot. | Surely the nurse, had the baker not been thanked by the coach, would never have thanked the pilot. | Development |
 
 **Who got which use was drawn, not chosen.** The kinds are ordered by the SHA-256 of `SENTENCE_SHAPE_TRANSFER_TEST v1|<name>`, and the first two are for development. In the held-out six, the first and third person do it in three kinds, and the second and fourth in the other three.
 
 **Checked with a script on these 24 sentences [ours]:** equal length and equal places within each twin, every word a single WordPiece, and every name, place and role input comes once with each answer. No surface-only model and no BERT has been tried on the new ones.
 
-Some kinds are related: two lean on *who*, and three put one event inside another clause. Some share small parts with the training shapes. The wordings may still be repaired after the blind readings, before BERT reads any of them. After that they are fixed, and no kind is swapped on any score.
+Some kinds are related: two lean on *who*, and three put one event inside another clause. Some share small parts with the training shapes. Four shapes were reworded after Claude's readings on Jan 1, 2027. No who-with-whom answer was wrong; the old wordings were stilted. The wordings may still be repaired after the next reading, before BERT reads any of them. After that they are fixed, and no kind is swapped on any score.
 
 ## 3. The decision rule
 
@@ -77,7 +77,7 @@ Part 2 is needed because the pilot's readout was often *worse* than guessing at 
 
 $$\bar d \pm t_{0.975,\,K-1}\sqrt{\frac{s_K^2}{K}+\frac{s_P^2}{P}}$$
 
-Here $\bar d$ is the mean over the $K$ kinds and $P$ sets of people, $s_K$ is the SD of the kinds' means, and $s_P$ the SD of the sets' means. Both parts must hold, so no correction for two tests is needed. The 95% is a property of that simulation and no guarantee for six hand-written kinds. Before any BERT run, the simulation is committed and repeated with no true effect, with uneven spreads and with kinds and people interacting. The crossed bootstrap, and the interval for exactly these six kinds (people only), are reported beside it.
+Here $\bar d$ is the mean over the $K$ kinds and $P$ sets of people, $s_K$ is the SD of the kinds' means, and $s_P$ the SD of the sets' means. Both parts must hold, so no correction for two tests is needed. The 95% is a property of that simulation and no guarantee for six hand-written kinds. The simulation is committed (`interval.py`) and was repeated with no true effect, with uneven spreads and with kinds and people interacting. The interval covered the truth at least 95% of the time, and 90% in the worst case tried, a strongly skewed spread between kinds. With no true gain, it called one in at most 2% of runs. The crossed bootstrap, and the interval for exactly these six kinds (people only), are reported beside it.
 
 **Reported in any case:** every shape and every layer, the result with one kind left out at a time, the gain with everything below one half counted as one half, and log loss.
 
@@ -95,7 +95,7 @@ If a surface-only model also carries over, the finding is about sentence structu
 
 **How much is masked: nothing in the main test.** BERT sees every word, in training and in scoring. The small words (*after*, *who*, *by*) decide who goes with whom, so hiding them can take the answer out of the sentence. A wrong answer would then say nothing about the layers.
 
-**Side check with one name hidden** (John asked about masking on Dec 31). In a second copy of every held-out sentence one of the four people becomes `[MASK]`, one word in 14 to 19. Each place is hidden equally often, and alike in both twins, so layer 0 still gives exactly one half. The readout isn't trained again. The sentence still shows who the hidden person goes with, so this shows how well the readout holds up without a name. It doesn't prove what the link is made of. Scores are split by whether the hidden person is asked about, is the partner, is the other candidate, or none of these. Exploratory, and it adds 1,152 sentences for BERT to read. The 50/15/10/10/10/5 training mixture of the word-sense test isn't used here.
+**Side check with one name hidden** (John asked about masking on Dec 31). In a second copy of every held-out sentence one of the four people becomes `[MASK]`, one word in 14 to 20. Each place is hidden equally often, and alike in both twins, so layer 0 still gives exactly one half. The readout isn't trained again. The sentence still shows who the hidden person goes with, so this shows how well the readout holds up without a name. It doesn't prove what the link is made of. Scores are split by whether the hidden person is asked about, is the partner, is the other candidate, or none of these. Exploratory, and it adds 1,152 sentences for BERT to read. The 50/15/10/10/10/5 training mixture of the word-sense test isn't used here.
 
 **Left out: word sense.** In the pilot it needed an opening clause with a double meaning in every sentence. That clause caused nearly all the awkward wording, gave wide bands, and tripled the sentences. Role is the cheaper one-word comparison, and the locked test already has sense by layer.
 
@@ -138,7 +138,7 @@ The readouts use `pair_chunks.py` (John's batch idea), so the states stay on dis
 ## 8. Steps, each with John's word
 
 1. **This plan,** and dot's check.
-2. The sentences, the checker, and two blind readings (Claude and Gemini). A kind that readers find wrong or awkward is repaired or leaves as a whole. Readers say which two people take part in each event the sentence *describes*, whether or not it happened, since *had … not* describes events that didn't. With fewer than six held-out kinds, John decides. No BERT.
+2. The sentences, the checker, and two readings (Claude and Gemini). Claude's readers weren't blind: they had the project's notes, which mention this test but hold no answers. A kind that readers find wrong or awkward is repaired or leaves as a whole. Readers say which two people take part in each event the sentence *describes*, whether or not it happened, since *had … not* describes events that didn't. With fewer than six held-out kinds, John decides. No BERT.
 3. The code, its rules in one fixed file, and a rehearsal on made-up states. No BERT.
 4. The development run: training shapes and the two development kinds only. The held-out sentences aren't given to BERT.
 5. The real run, once.
