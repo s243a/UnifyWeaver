@@ -4351,6 +4351,11 @@ function recover_caught_ball(program, state, frame, ball) {
   state.ball = null;
   const catcher = Runtime.get_reg(state, 2);
   if (Runtime.unify(state, catcher, ball, program) !== true) {
+    // Unify can bind ball variables before a later argument mismatches.
+    // Restore the pre-catch machine, as recovery failure does, then
+    // reattach the original ball so those partial bindings do not leak.
+    restore_machine(state, frame.pre_snap);
+    while (state.cps.length > frame.floor) state.cps.pop();
     state.ball = ball;
     return false;
   }
@@ -6225,79 +6230,182 @@ Runtime.collect_run = function (program, state, onSolution) {
 // ball_text is a diagnostic only. Ordinary write/1 and term_to_string
 // stay unbounded and unchanged. The structured ball and its sharing
 // stay on the outcome even when diagnostic formatting is truncated.
+// One global budget covers every visit, dereference step, and output
+// append so a shared DAG cannot expand exponentially.
 const BALL_TEXT_MAX_DEPTH = 16;
 const BALL_TEXT_MAX_ITEMS = 32;
 const BALL_TEXT_MAX_CHARS = 2048;
+const BALL_TEXT_MAX_VISITS = 256;
+const BALL_TEXT_MAX_DEREF = 64;
+const BALL_TEXT_ELLIPSIS = "...";
 const BALL_TEXT_FALLBACK = "<unprintable ball>";
 
-function ball_clip_text(text) {
-  const s = String(text);
-  if (s.length <= BALL_TEXT_MAX_CHARS) return s;
-  return s.slice(0, BALL_TEXT_MAX_CHARS) + "...";
+function ball_new_budget() {
+  return { visits: 0, chars: 0, exhausted: false };
 }
 
-function ball_format_term(program, state, term, depth, seen) {
-  term = Runtime.deref(state, term);
-  if (depth > BALL_TEXT_MAX_DEPTH) return "...";
-  if (typeof term !== "object" || term === null) return String(term);
-  if (term.tag === "atom") return Runtime.string_of(program.intern_table, term.id);
-  if (term.tag === "int" || term.tag === "float") return String(term.val);
-  if (term.tag === "string") return String(term.val);
-  if (term.tag === "unbound") return "_" + String(term.name);
-  if (term.tag !== "struct") return String(term);
-  if (seen.has(term)) return "...";
+function ball_mark_exhausted(budget) {
+  budget.exhausted = true;
+}
+
+function ball_take_text(budget, text) {
+  const s = String(text);
+  if (budget.exhausted) return "";
+  const room = BALL_TEXT_MAX_CHARS - budget.chars;
+  if (room <= 0) {
+    ball_mark_exhausted(budget);
+    return "";
+  }
+  if (s.length > room) {
+    budget.chars = BALL_TEXT_MAX_CHARS;
+    ball_mark_exhausted(budget);
+    return s.slice(0, room);
+  }
+  budget.chars += s.length;
+  return s;
+}
+
+function ball_begin_visit(budget) {
+  if (budget.exhausted) return false;
+  budget.visits += 1;
+  if (budget.visits > BALL_TEXT_MAX_VISITS) {
+    ball_mark_exhausted(budget);
+    return false;
+  }
+  return true;
+}
+
+function ball_deref(state, term, budget) {
+  let v = term;
+  let steps = 0;
+  while (typeof v === "object" && v !== null && v.tag === "unbound") {
+    steps += 1;
+    if (steps > BALL_TEXT_MAX_DEREF) {
+      ball_mark_exhausted(budget);
+      return v;
+    }
+    if (!state || !state.bindings
+        || !Object.prototype.hasOwnProperty.call(state.bindings, v.name)) {
+      return v;
+    }
+    v = state.bindings[v.name];
+  }
+  return v;
+}
+
+function ball_finish_text(text, budget) {
+  let s = String(text);
+  if (!budget.exhausted && s.length <= BALL_TEXT_MAX_CHARS) return s;
+  if (s.length > BALL_TEXT_MAX_CHARS - BALL_TEXT_ELLIPSIS.length) {
+    s = s.slice(0, BALL_TEXT_MAX_CHARS - BALL_TEXT_ELLIPSIS.length);
+  }
+  if (s.slice(-BALL_TEXT_ELLIPSIS.length) !== BALL_TEXT_ELLIPSIS) s += BALL_TEXT_ELLIPSIS;
+  if (s.length > BALL_TEXT_MAX_CHARS) {
+    s = s.slice(0, BALL_TEXT_MAX_CHARS - BALL_TEXT_ELLIPSIS.length) + BALL_TEXT_ELLIPSIS;
+  }
+  return s;
+}
+
+function ball_format_term(program, state, term, depth, seen, budget) {
+  if (!ball_begin_visit(budget)) return ball_take_text(budget, BALL_TEXT_ELLIPSIS);
+  term = ball_deref(state, term, budget);
+  if (budget.exhausted && typeof term === "object" && term !== null && term.tag === "unbound") {
+    return ball_take_text(budget, BALL_TEXT_ELLIPSIS);
+  }
+  if (depth > BALL_TEXT_MAX_DEPTH) {
+    return ball_take_text(budget, BALL_TEXT_ELLIPSIS);
+  }
+  if (typeof term !== "object" || term === null) return ball_take_text(budget, term);
+  if (term.tag === "atom") {
+    return ball_take_text(budget, Runtime.string_of(program.intern_table, term.id));
+  }
+  if (term.tag === "int" || term.tag === "float") return ball_take_text(budget, term.val);
+  if (term.tag === "string") return ball_take_text(budget, term.val);
+  if (term.tag === "unbound") return ball_take_text(budget, "_" + String(term.name));
+  if (term.tag !== "struct") return ball_take_text(budget, term);
+  if (seen.has(term)) {
+    return ball_take_text(budget, BALL_TEXT_ELLIPSIS);
+  }
   seen.add(term);
   try {
     const args = term.args || [];
     if (is_cons_fid(program, term.fid) && args.length === 2) {
-      return ball_format_list(program, state, term, depth, seen);
+      return ball_format_list(program, state, term, depth, seen, budget);
     }
-    const parts = [];
+    const fname = ball_take_text(budget, Runtime.functor_name(program.intern_table, term.fid));
+    let out = ball_append_text(budget, fname, "(");
     const limit = Math.min(args.length, BALL_TEXT_MAX_ITEMS);
     for (let i = 0; i < limit; i++) {
-      parts.push(ball_format_term(program, state, args[i], depth + 1, seen));
+      if (budget.exhausted) break;
+      if (i > 0) out = ball_append_text(budget, out, ", ");
+      if (budget.exhausted) break;
+      out = ball_append_text(budget, out, ball_format_term(program, state, args[i], depth + 1, seen, budget));
     }
-    if (args.length > limit) parts.push("...");
-    return Runtime.functor_name(program.intern_table, term.fid) + "(" + parts.join(", ") + ")";
+    if (budget.exhausted || args.length > limit) {
+      if (out.slice(-BALL_TEXT_ELLIPSIS.length) !== BALL_TEXT_ELLIPSIS) {
+        out = ball_append_text(budget, out, BALL_TEXT_ELLIPSIS);
+      }
+    }
+    return ball_append_text(budget, out, ")");
   } finally {
     seen.delete(term);
   }
 }
 
-function ball_format_list(program, state, term, depth, seen) {
+function ball_append_text(budget, out, text) {
+  if (budget.exhausted) return out;
+  return out + ball_take_text(budget, text);
+}
+
+function ball_format_list(program, state, term, depth, seen, budget) {
   const nilId = Runtime.intern(program.intern_table, "[]");
-  const parts = [];
   let cur = term;
   let count = 0;
+  let out = ball_take_text(budget, "[");
   while (typeof cur === "object" && cur !== null) {
+    if (budget.exhausted) break;
+    if (!ball_begin_visit(budget)) break;
     if (cur.tag === "atom" && cur.id === nilId) {
-      return "[" + parts.join(", ") + "]";
+      return ball_append_text(budget, out, "]");
     }
     if (cur.tag !== "struct" || (cur.args || []).length !== 2 || !is_cons_fid(program, cur.fid)) {
-      const tail = ball_format_term(program, state, cur, depth + 1, seen);
-      if (parts.length === 0) return tail;
-      return "[" + parts.join(", ") + "|" + tail + "]";
+      const tail = ball_format_term(program, state, cur, depth + 1, seen, budget);
+      if (count === 0) return tail;
+      out = ball_append_text(budget, out, "|");
+      out = ball_append_text(budget, out, tail);
+      return ball_append_text(budget, out, "]");
     }
     if (count > 0 && seen.has(cur)) {
-      return "[" + parts.join(", ") + "|...]";
+      return ball_append_text(budget, out, "|" + BALL_TEXT_ELLIPSIS + "]");
     }
     if (count >= BALL_TEXT_MAX_ITEMS) {
-      return "[" + parts.join(", ") + "|...]";
+      return ball_append_text(budget, out, "|" + BALL_TEXT_ELLIPSIS + "]");
     }
     if (cur !== term) seen.add(cur);
-    parts.push(ball_format_term(program, state, cur.args[0], depth + 1, seen));
+    if (count > 0) out = ball_append_text(budget, out, ", ");
+    if (!budget.exhausted) {
+      out = ball_append_text(budget, out, ball_format_term(program, state, cur.args[0], depth + 1, seen, budget));
+    }
     count += 1;
-    const next = Runtime.deref(state, cur.args[1]);
+    const next = ball_deref(state, cur.args[1], budget);
     if (cur !== term) seen.delete(cur);
     cur = next;
   }
-  if (parts.length === 0) return String(cur);
-  return "[" + parts.join(", ") + "|" + String(cur) + "]";
+  if (budget.exhausted || (typeof cur === "object" && cur !== null)) {
+    out = ball_append_text(budget, out, "|" + BALL_TEXT_ELLIPSIS);
+  } else if (count === 0) {
+    return ball_take_text(budget, cur);
+  } else {
+    out = ball_append_text(budget, out, "|");
+    out = ball_append_text(budget, out, cur);
+  }
+  return ball_append_text(budget, out, "]");
 }
 
 Runtime.ball_text = function (program, state, ball) {
   try {
-    return ball_clip_text(ball_format_term(program, state, ball, 0, new Set()));
+    const budget = ball_new_budget();
+    return ball_finish_text(ball_format_term(program, state, ball, 0, new Set(), budget), budget);
   } catch (err) {
     return BALL_TEXT_FALLBACK;
   }

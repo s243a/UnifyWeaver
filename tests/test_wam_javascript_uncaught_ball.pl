@@ -49,6 +49,9 @@
 :- dynamic user:ub_deep/0.
 :- dynamic user:ub_long_build/2.
 :- dynamic user:ub_long/0.
+:- dynamic user:ub_partial_miss/0.
+:- dynamic user:ub_partial_match/0.
+:- dynamic user:ub_partial_outer/0.
 
 user:ub_miss :- catch(throw(ball), other, true).
 user:ub_rethrow :- catch(catch(throw(a), a, throw(b)), a, true).
@@ -110,6 +113,14 @@ user:ub_long_build(N, [N|T]) :-
 user:ub_long :-
     user:ub_long_build(80, L),
     throw(L).
+user:ub_partial_miss :-
+    catch(throw(e(X, a)), e(1, b), true).
+user:ub_partial_match :-
+    catch(throw(e(X, a)), e(_, a), true).
+user:ub_partial_outer :-
+    catch(catch(throw(e(X, a)), e(1, b), true),
+          e(Y, a),
+          var(Y)).
 
 uncaught_preds([
     user:ub_miss/0, user:ub_rethrow/0, user:ub_later/0, user:ub_call/0,
@@ -119,7 +130,8 @@ uncaught_preds([
     user:ub_dispatch/0, user:ub_redo_member/1, user:ub_redo_guard/0,
     user:ub_late_recover/0, user:ub_recover_fail/0, user:ub_write_throw/0,
     user:ub_cycle_compound/0, user:ub_cycle_list/0,
-    user:ub_deep_build/2, user:ub_deep/0, user:ub_long_build/2, user:ub_long/0
+    user:ub_deep_build/2, user:ub_deep/0, user:ub_long_build/2, user:ub_long/0,
+    user:ub_partial_miss/0, user:ub_partial_match/0, user:ub_partial_outer/0
 ]).
 
 emit_modes([
@@ -147,11 +159,12 @@ uncaught_queries([
     ub_miss, ub_rethrow, ub_later, ub_call, ub_vargoal, ub_findall,
     ub_forall, ub_low_help, ub_low_call, ub_fresh, ub_share,
     ub_plain_throw, ub_dispatch, ub_cycle_compound, ub_cycle_list,
-    ub_deep, ub_long
+    ub_deep, ub_long, ub_partial_miss
 ]).
 
 false_queries([ub_fail, ub_recover_fail]).
-true_queries([ub_caught, ub_recover, ub_redo_guard, ub_late_recover]).
+true_queries([ub_caught, ub_recover, ub_redo_guard, ub_late_recover,
+              ub_partial_match, ub_partial_outer]).
 
 setup_uncaught_ball :-
     (   modes_ready
@@ -281,6 +294,11 @@ check_uncaught_mode(Mode, Pred) :-
     assertion(\+ sub_string(Stdout, _, _, _, "true")),
     assertion(\+ sub_string(Stdout, _, _, _, "false")),
     uncaught_stderr_line(Stderr, Line),
+    (   Pred == ub_partial_miss
+    ->  assertion(sub_string(Line, _, _, _, "_EB")),
+        assertion(sub_string(Line, _, _, _, ", a)"))
+    ;   true
+    ),
     format('uncaught-ball mode ~w pred ~w swi=~q exit=~w stderr=~q~n',
            [Mode, Pred, Swi, Exit, Line]).
 
@@ -392,7 +410,11 @@ test(swi_expected_uncaught_ball) :-
     assertion(var(B)),
     assertion(A \== B),
     swi_outcome(ub_share, thrown(e(P, Q))),
-    assertion(P == Q).
+    assertion(P == Q),
+    swi_outcome(ub_partial_miss, thrown(e(Partial, a))),
+    assertion(var(Partial)),
+    swi_outcome(ub_partial_match, true),
+    swi_outcome(ub_partial_outer, true).
 
 test(compile_all_modes, [setup(setup_uncaught_ball)]) :-
     emit_modes(Modes),
@@ -660,7 +682,7 @@ if (cycleList.ball_text !== "[1|...]") fail("cycle list text " + cycleList.ball_
 const deep = Runtime.query_predicate(program, pc("ub_deep/0"), []);
 if (deep.status !== "uncaught") fail("deep status");
 if (deep.ball_text.indexOf("...") < 0) fail("deep unbounded " + deep.ball_text);
-if (deep.ball_text.length > 2100) fail("deep too long");
+if (deep.ball_text.length > 2048) fail("deep too long");
 const longBall = Runtime.query_predicate(program, pc("ub_long/0"), []);
 if (longBall.status !== "uncaught") fail("long status");
 if (longBall.ball_text.indexOf("...") < 0) fail("long unbounded " + longBall.ball_text);
@@ -693,12 +715,72 @@ if (fallback.ball !== cell) fail("format failure replaced ball");
 if (fallback.ball_text !== "<unprintable ball>") fail("format fallback " + fallback.ball_text);
 const ordinary = Runtime.term_to_string(program, state, V.Atom(intern("ball")));
 if (ordinary !== "ball") fail("ordinary term_to_string changed");
+let dag = V.Atom(intern("z"));
+for (let level = 0; level < 16; level++) {
+  const args = [];
+  for (let i = 0; i < 32; i++) args.push(dag);
+  dag = V.Struct(intern("f"), args);
+}
+if (dag.args[0] !== dag.args[31]) fail("dag sharing missing");
+let walk = dag;
+for (let level = 0; level < 16; level++) {
+  if (!walk || walk.tag !== "struct" || walk.args.length !== 32) fail("dag shape");
+  if (walk.args[0] !== walk.args[1]) fail("dag sibling sharing broken");
+  walk = walk.args[0];
+}
+state.ball = dag;
+const t0 = Date.now();
+const dagOut = Runtime.query_outcome(program, state, false);
+const dagMs = Date.now() - t0;
+if (dagOut.status !== "uncaught") fail("dag status");
+if (dagOut.ball !== dag) fail("dag ball replaced");
+if (dagOut.ball.args[0] !== dagOut.ball.args[31]) fail("dag outcome sharing broken");
+if (typeof dagOut.ball_text !== "string" || dagOut.ball_text.length === 0) fail("dag text empty");
+if (dagOut.ball_text.length > 2048) fail("dag text too long " + dagOut.ball_text.length);
+if (dagOut.ball_text.indexOf("...") < 0) fail("dag text not truncated " + dagOut.ball_text);
+if (dagMs > 250) fail("dag render too slow " + dagMs);
+const huge = "x".repeat(5000);
+state.ball = V.Atom(intern(huge));
+const tHuge = Date.now();
+const hugeOut = Runtime.query_outcome(program, state, false);
+const hugeMs = Date.now() - tHuge;
+if (hugeOut.status !== "uncaught") fail("huge atom status");
+if (hugeOut.ball_text.length > 2048) fail("huge atom text too long " + hugeOut.ball_text.length);
+if (hugeOut.ball_text.indexOf("...") < 0) fail("huge atom not truncated");
+if (hugeMs > 250) fail("huge atom render too slow " + hugeMs);
+if (Runtime.term_to_string(program, state, V.Atom(intern(huge))) !== huge) fail("ordinary huge atom term_to_string changed");
+const cycleState = Runtime.new_state();
+cycleState.program = program;
+cycleState.bindings.A = V.Unbound("B");
+cycleState.bindings.B = V.Unbound("A");
+cycleState.ball = V.Unbound("A");
+const t1 = Date.now();
+const derefOut = Runtime.query_outcome(program, cycleState, false);
+const derefMs = Date.now() - t1;
+if (derefOut.status !== "uncaught") fail("deref cycle status");
+if (derefOut.ball_text.length > 2048) fail("deref cycle text too long");
+if (derefMs > 250) fail("deref cycle too slow " + derefMs);
+const partial = Runtime.query_predicate(program, pc("ub_partial_miss/0"), []);
+if (partial.status !== "uncaught") fail("partial miss status " + partial.status);
+const pball = Runtime.deref(partial.state, partial.ball);
+if (!pball || pball.tag !== "struct" || pball.args.length !== 2) fail("partial miss shape " + partial.ball_text);
+const pleft = Runtime.deref(partial.state, pball.args[0]);
+const pright = Runtime.deref(partial.state, pball.args[1]);
+if (!pleft || pleft.tag !== "unbound") fail("partial miss first arg bound");
+if (!pright || pright.tag !== "atom" || Runtime.string_of(program.intern_table, pright.id) !== "a") fail("partial miss second arg");
+const matched = Runtime.query_predicate(program, pc("ub_partial_match/0"), []);
+if (matched.status !== "true" || matched.state.ball) fail("partial match");
+const outer = Runtime.query_predicate(program, pc("ub_partial_outer/0"), []);
+if (outer.status !== "true" || outer.state.ball) fail("partial outer");
 console.log(JSON.stringify({
   cycle_compound: cycleCompound.ball_text,
   cycle_list: cycleList.ball_text,
   deep: deep.ball_text,
   long: longBall.ball_text,
-  fallback: fallback.ball_text
+  fallback: fallback.ball_text,
+  dag_ms: dagMs,
+  dag_len: dagOut.ball_text.length,
+  partial: partial.ball_text
 }));
 ',
     run_node_script(Dir, Script, Exit, Stdout, Stderr),
