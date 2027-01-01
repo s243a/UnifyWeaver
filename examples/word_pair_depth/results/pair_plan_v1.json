@@ -1,0 +1,181 @@
+{
+ "format": "word_pair_pilot_plan/1",
+ "rules": {
+  "what": "a pilot. It fixes the size of the real test and whether its second part stays. It decides nothing about P1",
+  "splits": "whole families. The scored ones are read only after every readout is trained",
+  "settings": "one readout per clue setting, trained, stopped and scored within it, as the real test would be",
+  "states": "every coordinate less its mean and over its SD, from the training sentences of that setting and layer",
+  "partner": "asker times one projection, candidate times another, the larger dot product wins. All four people ask",
+  "role": "one projection, then one two-way choice. Role isn't balanced against place, so places alone stand beside it",
+  "sense": "one projection, then a two-way choice for each word",
+  "training": "all sentences at once, Adam, log loss, each layer by itself and weighted alike",
+  "epoch": "each layer keeps the epoch with the lowest log loss on the 8 selecting families, and stops after 40 without a new one. A new one must be lower by 0.0001",
+  "one epoch for all": "a sensitivity check: the epoch with the lowest mean over the layers",
+  "score": "per family: seeds averaged, then sentences within a frame, then frames alike. A tie counts one half",
+  "gain": "late (layers 7 to 12) minus early (1 to 6), on new wordings of the known shapes, partner and sense on the same sentences",
+  "uncertainty": "paired bootstrap over families, never over sentences",
+  "layer 0": "partner and sense must be exactly one half in every scored family, setting and part, or the run stops",
+  "setting": "early partner and early sense within 0.10 of each other and both from 0.65 to 0.90. The smallest gap wins, a tie goes to the nearer clue. If no setting qualifies, part 2 is exploratory and the near clue is used",
+  "size": "gain 0.05, power 0.90 for each part, two-sided 95% bounds, SD = upper 80% bound of the families' SD, at least 0.10. The larger need counts. Without part 2 only part 1 counts. Above 120 goes to John",
+  "surface only": "a linear readout of places, small words, marks and their order, trained on the known frames without BERT. It gets all ten frames right, the new shapes too. So a high partner score covers these sentence structures and nothing beyond syntax",
+  "log loss": "a sensitivity check: the same gains in log loss, with one temperature per layer fitted on the selecting families"
+ },
+ "numbers": {
+  "layers": 13,
+  "early": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6
+  ],
+  "late": [
+   7,
+   8,
+   9,
+   10,
+   11,
+   12
+  ],
+  "seeds": [
+   0,
+   1,
+   2
+  ],
+  "lr": 0.001,
+  "limit": 600,
+  "patience": 40,
+  "better": 0.0001,
+  "near": 0.1,
+  "window": [
+   0.65,
+   0.9
+  ],
+  "gain": 0.05,
+  "smallest_sd": 0.1,
+  "ask_john_above": 120
+ },
+ "arms": {
+  "partner": {
+   "task": "partner",
+   "rank": 32,
+   "ask": true,
+   "cand": true
+  },
+  "sense": {
+   "task": "sense",
+   "rank": 64,
+   "ask": true,
+   "cand": true
+  },
+  "role": {
+   "task": "role",
+   "rank": 64,
+   "ask": true,
+   "cand": true
+  },
+  "partner rank 64": {
+   "task": "partner",
+   "rank": 64,
+   "ask": true,
+   "cand": true
+  },
+  "only the asker in context": {
+   "task": "partner",
+   "rank": 32,
+   "ask": true,
+   "cand": false
+  },
+  "only the candidates in context": {
+   "task": "partner",
+   "rank": 32,
+   "ask": false,
+   "cand": true
+  }
+ },
+ "parts": {
+  "known": [
+   "active side",
+   "active nested",
+   "passive side",
+   "passive nested"
+  ],
+  "new wording": [
+   "active side new",
+   "active nested new",
+   "passive side new",
+   "passive nested new"
+  ],
+  "new shape": [
+   "shape side",
+   "shape nested"
+  ]
+ },
+ "primary": "new wording",
+ "fits": [
+  "partner, near, seed 0",
+  "sense, near, seed 0",
+  "role, near, seed 0",
+  "partner rank 64, near, seed 0",
+  "only the asker in context, near, seed 0",
+  "only the candidates in context, near, seed 0",
+  "partner, far, seed 0",
+  "sense, far, seed 0",
+  "role, far, seed 0",
+  "partner rank 64, far, seed 0",
+  "only the asker in context, far, seed 0",
+  "only the candidates in context, far, seed 0",
+  "partner, weak, seed 0",
+  "sense, weak, seed 0",
+  "role, weak, seed 0",
+  "partner rank 64, weak, seed 0",
+  "only the asker in context, weak, seed 0",
+  "only the candidates in context, weak, seed 0",
+  "partner, near, seed 1",
+  "sense, near, seed 1",
+  "role, near, seed 1",
+  "partner rank 64, near, seed 1",
+  "only the asker in context, near, seed 1",
+  "only the candidates in context, near, seed 1",
+  "partner, far, seed 1",
+  "sense, far, seed 1",
+  "role, far, seed 1",
+  "partner rank 64, far, seed 1",
+  "only the asker in context, far, seed 1",
+  "only the candidates in context, far, seed 1",
+  "partner, weak, seed 1",
+  "sense, weak, seed 1",
+  "role, weak, seed 1",
+  "partner rank 64, weak, seed 1",
+  "only the asker in context, weak, seed 1",
+  "only the candidates in context, weak, seed 1",
+  "partner, near, seed 2",
+  "sense, near, seed 2",
+  "role, near, seed 2",
+  "partner rank 64, near, seed 2",
+  "only the asker in context, near, seed 2",
+  "only the candidates in context, near, seed 2",
+  "partner, far, seed 2",
+  "sense, far, seed 2",
+  "role, far, seed 2",
+  "partner rank 64, far, seed 2",
+  "only the asker in context, far, seed 2",
+  "only the candidates in context, far, seed 2",
+  "partner, weak, seed 2",
+  "sense, weak, seed 2",
+  "role, weak, seed 2",
+  "partner rank 64, weak, seed 2",
+  "only the asker in context, weak, seed 2",
+  "only the candidates in context, weak, seed 2"
+ ],
+ "set_sha256": "7186bf9c58db23e119853c670f3dc124247130a50e7c3a0bf892482a9cbb233c",
+ "sentences": {
+  "train": 3744,
+  "select": 768,
+  "score": 3600
+ },
+ "sentence_ids_sha256": "27d8a4070f12a1da71247190100baa908a1abc96313c577d113f92c0f7228bfe",
+ "inputs_sha256": "c2ef66377a139f3f93d5012e6ed2307d6f6855a121a13f8322ff81d141f06c41",
+ "longest_input": 38
+}

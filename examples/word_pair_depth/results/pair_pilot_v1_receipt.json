@@ -1,0 +1,59 @@
+{
+ "bounds": {
+  "free_disk_gb": 4.0,
+  "free_memory_gb": 8.0,
+  "load": 2.0,
+  "memory_gb": 6.0,
+  "minutes": 180,
+  "threads": 4
+ },
+ "code_sha256": {
+  "layerwise_word_sense/dev_pool.py": "1701c725e75ef22a3f868cccfcc26048ceca9f6af95a8e2717a92cb8ee67f15f",
+  "layerwise_word_sense/dev_review.py": "695fe4aa15c4db8af2dd9ec443af7c9c38349167d09d7a1e895b35cfda2a20b2",
+  "layerwise_word_sense/dictionary.py": "2cef967466b54e1330af105b82e8e3e6d8673c171d6b5d94ee733165dbd608b3",
+  "layerwise_word_sense/export_layers.py": "212d137163197853ed7d4594017b6db96c2ef5405abb992a9c39e27d87c0c4e0",
+  "layerwise_word_sense/lens.py": "be7d7718eebe1bbaae27040041ab842c821df92b85363d475939d3a533af44ea",
+  "layerwise_word_sense/masking.py": "463954e144287aa2c7bc68208cd17f78d6cc484f732910890b5014ed90b01404",
+  "layerwise_word_sense/metrics.py": "f4ab2a611252749861bbc784ea3d76748062d911a183a47635665d3596d7d886",
+  "layerwise_word_sense/pool_plan.py": "8b0f4d4166d88a8bd9a489de4dd82c294ff5ec8c99a27e2a99c684ed924395a7",
+  "layerwise_word_sense/pool_run.py": "037773eb8259a4f1a7047476c5153c0d9dff22f47efc28fcc4e3bfca924a5d98",
+  "layerwise_word_sense/words.py": "11a49a73a658c91d63b5dbf6c93a12f8727cf31774df0b8444036c83d1a6597f",
+  "masked_sense_mapping/geometry.py": "272864f4ede9b089e442058c01f6f4dfe25b9217ca732b44b1f3bd3df2615532",
+  "word_pair_depth/pair_packets.py": "b4cd880b1f148f390c67f8a15c77a3627ac2e8710ac1dd4c677572f1f69d9feb",
+  "word_pair_depth/pair_plan.py": "a01914a856be7b67dfcea6dc4538c843e430d7119d2c887f2d267cc7025263fe",
+  "word_pair_depth/pair_pool.py": "3c124ee14fac809150cdfbabf37aa827ba496e62803a543093d4b710c060b120",
+  "word_pair_depth/pair_review.py": "22019f08fb0ae0b804ae37e20dcdfa316eccb9146b557d5bb08ce3b3e7af40c9",
+  "word_pair_depth/pair_run.py": "eb2db0fb01068d8b9d67691efa9f77b0585175aec4fe098ff21748e17a490f4f",
+  "word_pair_depth/pair_set.py": "ec30ce11421f7bc5ebfe68a3f97f6746b701e38264ad40185845aa2802adecf8"
+ },
+ "commit": "3685557b9394dfbdb0897ef2cf26c215430d0e11",
+ "format": "word_pair_pilot_receipt/1",
+ "inputs_sha256": "c2ef66377a139f3f93d5012e6ed2307d6f6855a121a13f8322ff81d141f06c41",
+ "libraries": {
+  "blas": "scipy-openblas 0.3.29",
+  "machine": "x86_64",
+  "numpy": "2.2.6",
+  "python": "3.10.12",
+  "system": "Linux",
+  "tokenizers": "0.22.2",
+  "torch": "2.13.0",
+  "transformers": "5.14.1"
+ },
+ "model": {
+  "embedding_sha256": "ca6b51539e1d8c14f11e946a2e6f87a2f547aa0f8d17c15f1c92299d51cd8105",
+  "hidden": 768,
+  "layers": 13,
+  "model": "bert-base-uncased",
+  "resolved_commit": "86b5e0934494bd15c9632b12f734a8a67f723594",
+  "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+  "vocab_sha256": "a240c9abbd82e5b969f5681fb7c3f633609db3e4383964ade85bd16f03fbda9b"
+ },
+ "plan_sha256": "8bdc76fb9bb533738881eaf449ca105a71d3ae48b24ff3da9f5eaad7fc2debbe",
+ "set_sha256": "7186bf9c58db23e119853c670f3dc124247130a50e7c3a0bf892482a9cbb233c",
+ "settings": {
+  "limit": 600,
+  "lr": 0.001,
+  "patience": 40
+ },
+ "threads": 4
+}
