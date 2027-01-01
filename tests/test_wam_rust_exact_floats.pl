@@ -211,18 +211,15 @@ xf_clause((xf_t_is_half :- X = 0.5, X is 1 / 2)).
 xf_clause((xf_t_is_int :- xf_f(i, X), X is 1)).
 xf_clause((xf_t_nan_arith :- xf_v(nan, X), \+ X =:= X)).
 
-% Left as they are: the runtime evaluates in f64 and does not keep the type, a
-% whole result past the 64-bit integers becomes the largest one, and compare/3
-% rounds an integer to f64. Pinned here, so that a change is seen.
+% A whole result keeps its type (test_wam_rust_number_types.pl).
 xf_clause((xf_t_is_type :- xf_f(one, X), X is 1)).
 xf_clause((xf_t_is_type2 :- xf_f(i, X), X is 0.5 + 0.5)).
 xf_clause((xf_t_is_big :- X is 1.0e300, X =:= 1.0e300)).
+
+% Left as it is: compare/3 rounds an integer to f64. Pinned here, so that a
+% change is seen.
 xf_clause((xf_t_int_ident :- X = 9007199254740992, Y = 9007199254740993, X \== Y)).
 xf_clause((xf_t_int_order :- compare(<, 9007199254740992, 9007199254740993))).
-xf_wrong(xf_t_whole).
-xf_wrong(xf_t_is_type).
-xf_wrong(xf_t_is_type2).
-xf_wrong(xf_t_is_big).
 xf_wrong(xf_t_int_order).
 
 % ---------------------------------------------------------------------

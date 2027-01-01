@@ -32,7 +32,7 @@ use crate::cell::*;
 use crate::cell_machine::bridge::{Detached, ImportPolicy};
 use crate::cell_machine::*;
 use crate::instructions::{builtin_route, Functor, Instruction, Reg};
-use crate::value::Value;
+use crate::value::{Num, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -1695,22 +1695,15 @@ impl CellWam {
                     Some(v) => self.m.to_value(v),
                     None => return false,
                 };
-                let next = |f: f64| -> Value {
-                    let n = f + 1.0;
-                    if n.fract() == 0.0 {
-                        Value::Integer(n.round() as i64)
-                    } else {
-                        Value::Float(n)
-                    }
+                let n = match inv {
+                    Value::Integer(n) => Some(Num::I(n)),
+                    Value::Float(f) => Some(Num::F(f)),
+                    Value::Atom(ref s) => Num::parse(s.as_str()),
+                    _ => None,
                 };
-                let result = match inv {
-                    Value::Integer(n) => Value::Integer(n + 1),
-                    Value::Float(f) => next(f),
-                    Value::Atom(ref s) => match s.as_str().parse::<f64>() {
-                        Ok(f) => next(f),
-                        Err(_) => return false,
-                    },
-                    _ => return false,
+                let result = match n.and_then(|n| Num::eval2("+", n, Num::I(1))) {
+                    Some(r) => r.to_value(),
+                    None => return false,
                 };
                 let out = match self.rget(*out_r) {
                     Some(v) => v,
@@ -4398,23 +4391,22 @@ impl CellWam {
     }
 
     /// A number for aggregate_all/3's sum/max/min (`aggregate_number`):
-    /// a number as it is, any other term evaluated as is/2 does (a whole
-    /// result is an integer). An atom spelled like a register name is read
-    /// as that register by today's evaluator: that case is evaluated by the
-    /// coprocessor with this call's argument registers, as the bridged call
-    /// had them.
-    fn aggregate_number(&mut self, c: Cell) -> Option<AggNum> {
+    /// a number as it is, any other term evaluated as is/2 does. An atom
+    /// spelled like a register name is read as that register by today's
+    /// evaluator: that case is evaluated by the coprocessor with this call's
+    /// argument registers, as the bridged call had them.
+    fn aggregate_number(&mut self, c: Cell) -> Option<Num> {
         let d = self.m.deref(c);
         match d.tag() {
-            Tag::Int => return Some(AggNum::I(d.int_val())),
+            Tag::Int => return Some(Num::I(d.int_val())),
             Tag::Box => match self.m.box_val(d) {
-                Boxed::BigInt(n) => return Some(AggNum::I(n)),
-                Boxed::Float(f) => return Some(AggNum::F(f)),
+                Boxed::BigInt(n) => return Some(Num::I(n)),
+                Boxed::Float(f) => return Some(Num::F(f)),
                 Boxed::Bool(_) => {}
             },
             _ => {}
         }
-        let r = match self.eval_num(d) {
+        match self.eval_num(d) {
             Ok(r) => r,
             Err(()) => {
                 let item = self.m.to_value(d);
@@ -4430,14 +4422,6 @@ impl CellWam {
                 }
                 aux.eval_arith(&item)
             }
-        };
-        r.map(|r| if r.fract() == 0.0 { AggNum::I(r.round() as i64) } else { AggNum::F(r) })
-    }
-
-    fn agg_num_cell(&mut self, n: AggNum) -> Cell {
-        match n {
-            AggNum::I(i) => self.m.mk_int(i),
-            AggNum::F(f) => self.m.mk_float(f),
         }
     }
 
@@ -4484,11 +4468,11 @@ impl CellWam {
                 let (mut si, mut sf, mut fl) = (0i64, 0f64, false);
                 for &it in &items {
                     match self.aggregate_number(it) {
-                        Some(AggNum::I(n)) => {
+                        Some(Num::I(n)) => {
                             si = si.wrapping_add(n);
                             sf += n as f64;
                         }
-                        Some(AggNum::F(f)) => {
+                        Some(Num::F(f)) => {
                             fl = true;
                             sf += f;
                         }
@@ -4499,7 +4483,7 @@ impl CellWam {
             }
             "max" | "min" => {
                 let want_max = kind == "max";
-                let mut best: Option<AggNum> = None;
+                let mut best: Option<Num> = None;
                 for &it in &items {
                     let n = match self.aggregate_number(it) {
                         Some(n) => n,
@@ -4513,7 +4497,7 @@ impl CellWam {
                     });
                 }
                 match best {
-                    Some(b) => self.agg_num_cell(b),
+                    Some(b) => self.mk_num(b),
                     None => return Some(false),
                 }
             }
@@ -4805,32 +4789,6 @@ impl CellWam {
             }
         }
         true
-    }
-}
-
-/// A number of aggregate_all/3's sum/max/min.
-#[derive(Copy, Clone, Debug)]
-enum AggNum {
-    I(i64),
-    F(f64),
-}
-
-impl AggNum {
-    fn as_f64(self) -> f64 {
-        match self {
-            AggNum::I(n) => n as f64,
-            AggNum::F(f) => f,
-        }
-    }
-
-    /// Of an equal integer and float it is the float, as in SWI-Prolog.
-    fn replaces(self, best: AggNum, want_max: bool) -> bool {
-        if let (AggNum::I(a), AggNum::I(b)) = (self, best) {
-            return if want_max { a > b } else { a < b };
-        }
-        let (a, b) = (self.as_f64(), best.as_f64());
-        let tie = matches!((self, best), (AggNum::F(_), AggNum::I(_))) && a == b;
-        tie || if want_max { a > b } else { a < b }
     }
 }
 

@@ -50,6 +50,18 @@ fn machine() -> CellWam {
     CellWam::new(vm)
 }
 
+/// The text of a term as it was when the reference was frozen: a whole float
+/// without its point (`1`, where `Value`'s own text is `1.0` now).
+fn frozen_text(v: &Value) -> String {
+    let all = |xs: &[Value]| xs.iter().map(frozen_text).collect::<Vec<_>>().join(", ");
+    match v {
+        Value::Float(f) => f.to_string(),
+        Value::Str(f, args) => format!("{}({})", f, all(args)),
+        Value::List(items) => format!("[{}]", all(items)),
+        other => other.to_string(),
+    }
+}
+
 /// One native region call: "decline", "fail", or the pc and the arguments
 /// copied out after success.
 fn run_region(id: u8, args: &[Value]) -> String {
@@ -71,7 +83,7 @@ fn run_region(id: u8, args: &[Value]) -> String {
         }
         Some(false) => "fail".to_string(),
         Some(true) => {
-            let shown: Vec<String> = cells.iter().map(|&c| cw.m.to_value(c).to_string()).collect();
+            let shown: Vec<String> = cells.iter().map(|&c| frozen_text(&cw.m.to_value(c))).collect();
             format!("pc={} {}", cw.m.pc, shown.join(" | "))
         }
     }
@@ -80,7 +92,7 @@ fn run_region(id: u8, args: &[Value]) -> String {
 /// The native outcome, folded into this test's digest; returns it.
 fn check(id: u8, args: &[Value]) -> String {
     let n = run_region(id, args);
-    let shown: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    let shown: Vec<String> = args.iter().map(frozen_text).collect();
     fold(&format!("{}({}) => {}", region_name(id), shown.join(", "), n));
     n
 }

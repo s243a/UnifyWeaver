@@ -790,6 +790,173 @@ pub fn float_order(a: f64, b: f64) -> std::cmp::Ordering {
     }
 }
 
+/// A number in an arithmetic expression: an integer or a float, kept apart as
+/// in SWI-Prolog, so that `2.0 * 1.5` is `3.0` and `4 / 2` is `2`. Both machines
+/// evaluate with these functions; `None` is an evaluation that gives no number.
+/// There are no unbounded integers here: an integer result outside 64 bits is
+/// a float.
+#[derive(Copy, Clone, Debug)]
+pub enum Num {
+    I(i64),
+    F(f64),
+}
+
+impl Num {
+    /// The number an atom spells, an integer if it can be one.
+    pub fn parse(text: &str) -> Option<Num> {
+        match text.parse::<i64>() {
+            Ok(n) => Some(Num::I(n)),
+            Err(_) => text.parse::<f64>().ok().map(Num::F),
+        }
+    }
+
+    pub fn to_value(self) -> Value {
+        match self {
+            Num::I(n) => Value::Integer(n),
+            Num::F(f) => Value::Float(f),
+        }
+    }
+
+    #[inline]
+    pub fn as_f64(self) -> f64 {
+        match self {
+            Num::I(n) => n as f64,
+            Num::F(f) => f,
+        }
+    }
+
+    /// Whether the two are the same term.
+    #[inline]
+    pub fn same(self, other: Num) -> bool {
+        match (self, other) {
+            (Num::I(a), Num::I(b)) => a == b,
+            (Num::F(a), Num::F(b)) => same_float(a, b),
+            _ => false,
+        }
+    }
+
+    /// The integer, or past 64 bits the float.
+    #[inline]
+    fn exact_or(r: Option<i64>, f: impl FnOnce() -> f64) -> Option<Num> {
+        Some(r.map_or_else(|| Num::F(f()), Num::I))
+    }
+
+    pub fn eval1(op: &str, a: Num) -> Option<Num> {
+        match (op, a) {
+            ("-", Num::I(n)) => Self::exact_or(n.checked_neg(), || -(n as f64)),
+            ("-", Num::F(f)) => Some(Num::F(-f)),
+            ("abs", Num::I(n)) => Self::exact_or(n.checked_abs(), || (n as f64).abs()),
+            ("abs", Num::F(f)) => Some(Num::F(f.abs())),
+            _ => None,
+        }
+    }
+
+    pub fn eval2(op: &str, a: Num, b: Num) -> Option<Num> {
+        let (x, y) = (a.as_f64(), b.as_f64());
+        if let (Num::I(m), Num::I(n)) = (a, b) {
+            // an i128 holds the exact result of each of the first three
+            let (wm, wn) = (m as i128, n as i128);
+            return match op {
+                "+" => Self::exact_or(m.checked_add(n), || (wm + wn) as f64),
+                "-" => Self::exact_or(m.checked_sub(n), || (wm - wn) as f64),
+                "*" => Self::exact_or(m.checked_mul(n), || (wm * wn) as f64),
+                "/" | "//" | "mod" if n == 0 => None,
+                // an integer if the division is exact
+                "/" if m.wrapping_rem(n) != 0 => Some(Num::F(x / y)),
+                "/" | "//" => Self::exact_or(m.checked_div(n), || x / y),
+                // the sign of the divisor
+                "mod" => {
+                    let r = m.wrapping_rem(n);
+                    Some(Num::I(if r != 0 && (r < 0) != (n < 0) { r + n } else { r }))
+                }
+                "**" => Self::int_pow(m, n),
+                _ => None,
+            };
+        }
+        // `//` and `mod` are for integers only.
+        match op {
+            "+" => Some(Num::F(x + y)),
+            "-" => Some(Num::F(x - y)),
+            "*" => Some(Num::F(x * y)),
+            "/" if y != 0.0 => Some(Num::F(x / y)),
+            "**" if x != 0.0 || !(y < 0.0) => Some(Num::F(x.powf(y))),
+            _ => None,
+        }
+    }
+
+    /// `2 ** 3` is 8 and `2 ** -1` is 0.5.
+    fn int_pow(m: i64, n: i64) -> Option<Num> {
+        match m {
+            0 if n < 0 => None,
+            0 | 1 => Some(Num::I(if n == 0 { 1 } else { m })),
+            -1 => Some(Num::I(if n % 2 == 0 { 1 } else { -1 })),
+            _ => Self::exact_or(
+                u32::try_from(n).ok().and_then(|e| m.checked_pow(e)),
+                || (m as f64).powf(n as f64),
+            ),
+        }
+    }
+
+    /// `<`, `>`, `=<`, `>=`, `=:=` and `=\=` (with or without `/2`). Two integers
+    /// compare exactly; an integer and a float compare as floats.
+    pub fn compare(op: &str, a: Num, b: Num) -> bool {
+        use std::cmp::Ordering::*;
+        let o = match (a, b) {
+            (Num::I(m), Num::I(n)) => Some(m.cmp(&n)),
+            _ => a.as_f64().partial_cmp(&b.as_f64()),
+        };
+        match op.strip_suffix("/2").unwrap_or(op) {
+            ">" => o == Some(Greater),
+            "<" => o == Some(Less),
+            ">=" => matches!(o, Some(Greater | Equal)),
+            "=<" => matches!(o, Some(Less | Equal)),
+            "=:=" => o == Some(Equal),
+            "=\\=" => matches!(o, Some(Less | Greater)),
+            _ => false,
+        }
+    }
+
+    /// Whether `self` takes the place of `best` in max or min. Of an equal
+    /// integer and float it is the float, as in SWI-Prolog.
+    pub fn replaces(self, best: Num, want_max: bool) -> bool {
+        if let (Num::I(a), Num::I(b)) = (self, best) {
+            return if want_max { a > b } else { a < b };
+        }
+        let (a, b) = (self.as_f64(), best.as_f64());
+        let tie = matches!((self, best), (Num::F(_), Num::I(_))) && a == b;
+        tie || if want_max { a > b } else { a < b }
+    }
+}
+
+/// A float as SWI-Prolog writes it: the fewest digits that read back as the
+/// same float, always with a point, and an exponent where it would need zeros
+/// (`3.0`, `0.0001`, `1.0e-5`, `1.0e+15`). The text of an infinity or a NaN is
+/// Rust's.
+pub fn float_text(f: f64) -> String {
+    if !f.is_finite() {
+        return f.to_string();
+    }
+    let e = format!("{:e}", f.abs());
+    let (mantissa, exp) = e.split_once('e').expect("an exponent");
+    let exp: i32 = exp.parse().expect("an integer exponent");
+    let digits = mantissa.replace('.', "");
+    let sign = if f.is_sign_negative() { "-" } else { "" };
+    let n = digits.len() as i32;
+    let fraction = if n > 1 { &digits[1..] } else { "0" };
+    if exp < -4 {
+        format!("{}{}.{}e{}", sign, &digits[..1], fraction, exp)
+    } else if exp < 0 {
+        format!("{}0.{}{}", sign, "0".repeat((-exp - 1) as usize), digits)
+    } else if n > exp + 1 {
+        let (whole, rest) = digits.split_at(exp as usize + 1);
+        format!("{}{}.{}", sign, whole, rest)
+    } else if exp < 15 {
+        format!("{}{}{}.0", sign, digits, "0".repeat((exp + 1 - n) as usize))
+    } else {
+        format!("{}{}.{}e+{}", sign, &digits[..1], fraction, exp)
+    }
+}
+
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -812,7 +979,7 @@ impl fmt::Display for Value {
         match self {
             Value::Atom(s) => write!(f, "{}", s),
             Value::Integer(n) => write!(f, "{}", n),
-            Value::Float(n) => write!(f, "{}", n),
+            Value::Float(n) => f.write_str(&float_text(*n)),
             Value::Bool(b) => write!(f, "{}", b),
             Value::Str(func, args) => {
                 write!(f, "{}(", func)?;
