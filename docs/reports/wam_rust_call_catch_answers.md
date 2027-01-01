@@ -89,11 +89,13 @@ Time in a loop that does nothing else, release build, best of 5 (ms, main and no
 
 | Loop | Value machine | Cell machine |
 |---|---|---|
-| 60,000 `call/3` of a predicate | 168, 141 | 36, 31 |
-| 30,000 `call/1` of a conjunction | 242, 246 | 30, 34 |
-| 60,000 `catch/3`, no ball | 228, 233 | 37, 42 |
-| 60,000 `catch/3` with a ball | 123, 153 | 35, 37 |
-| naive reverse, no `call/N` | 204, 204 | 26, 26 |
+| 60,000 `call/3` of a predicate | 195, 169 | 37, 32 |
+| 30,000 `call/1` of a conjunction | 246, 227 | 25, 33 |
+| 60,000 `catch/3`, no ball | 235, 227 | 37, 37 |
+| 60,000 `catch/3` with a ball | 137, 151 | 28, 33 |
+| naive reverse, no `call/N` | 216, 183 | 28, 27 |
+
+The machine was shared, so differences of some ms mean little.
 
 ## Left as it is
 
