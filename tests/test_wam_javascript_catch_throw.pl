@@ -1405,11 +1405,11 @@ test(uncaught_mismatch_reports_ball, [setup(setup_catch_throw)]) :-
     forall(member(Mode, Modes),
            ( mode_dir(Mode, Dir),
              run_node(Dir, ['cx_miss/0'], Exit, Stdout, Stderr),
-             reject_stderr(Stderr),
              assertion(Exit =:= 2),
-             assertion(Stdout == "uncaught: ball\n"),
-             format('catch-throw uncaught mismatch mode ~w exit=~w stdout=~q~n',
-                    [Mode, Exit, Stdout])
+             assertion(Stdout == ""),
+             assertion(Stderr == "uncaught: \"ball\"\n"),
+             format('catch-throw uncaught mismatch mode ~w exit=~w stderr=~q~n',
+                    [Mode, Exit, Stderr])
            )).
 
 :- end_tests(js_wam_catch_throw).

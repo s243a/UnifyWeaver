@@ -116,8 +116,13 @@ if (is_main()) {
   if (profiling) Runtime.profileReport();
   const outcome = Runtime.query_outcome(shared_program, state, ok);
   if (outcome.status === "uncaught") {
-    process.stdout.write("uncaught: " + outcome.ball_text + "\n");
-    process.exit(2);
+    // Keep any Prolog stdout already written. The diagnostic is one
+    // escaped stderr line. Set the exit code and return so pipe writes
+    // drain; do not call process.exit immediately after the write.
+    const diagnostic = "uncaught: " + JSON.stringify(String(outcome.ball_text == null ? "" : outcome.ball_text));
+    process.stderr.write(diagnostic + "\n");
+    process.exitCode = 2;
+    return;
   }
   if (ok) {
     const keys = Object.keys(state.regs).map(Number).filter(function (n) { return n >= 1 && n <= 16; }).sort(function (a, b) { return a - b; });

@@ -17,7 +17,7 @@
 :- use_module(library(filesex), [make_directory_path/1, directory_file_path/3]).
 :- use_module(library(process)).
 :- use_module(library(readutil), [read_file_to_string/3]).
-:- use_module(library(http/json), [atom_json_dict/3]).
+:- use_module(library(http/json), [atom_json_dict/3, json_read/2]).
 :- use_module('../src/unifyweaver/targets/wam_javascript_target',
               [write_wam_javascript_project/3]).
 
@@ -40,6 +40,15 @@
 :- dynamic user:ub_dispatch/0.
 :- dynamic user:ub_redo_member/1.
 :- dynamic user:ub_redo_guard/0.
+:- dynamic user:ub_late_recover/0.
+:- dynamic user:ub_recover_fail/0.
+:- dynamic user:ub_write_throw/0.
+:- dynamic user:ub_cycle_compound/0.
+:- dynamic user:ub_cycle_list/0.
+:- dynamic user:ub_deep_build/2.
+:- dynamic user:ub_deep/0.
+:- dynamic user:ub_long_build/2.
+:- dynamic user:ub_long/0.
 
 user:ub_miss :- catch(throw(ball), other, true).
 user:ub_rethrow :- catch(catch(throw(a), a, throw(b)), a, true).
@@ -69,13 +78,48 @@ user:ub_redo_member(X) :-
 user:ub_redo_guard :-
     findall(X, user:ub_redo_member(X), L),
     L == [2, 3].
+user:ub_late_recover :-
+    findall(X, member(X, [1, 2, 3]), L),
+    L == [1, 2, 3],
+    catch(throw(late), late, true).
+user:ub_recover_fail :-
+    catch(throw(ball), ball, fail).
+user:ub_write_throw :-
+    write(kept),
+    nl,
+    throw(after_write).
+user:ub_cycle_compound :-
+    X = f(X),
+    throw(X).
+user:ub_cycle_list :-
+    X = [1|X],
+    throw(X).
+user:ub_deep_build(0, z) :- !.
+user:ub_deep_build(N, f(T)) :-
+    N > 0,
+    N1 is N - 1,
+    user:ub_deep_build(N1, T).
+user:ub_deep :-
+    user:ub_deep_build(40, T),
+    throw(T).
+user:ub_long_build(0, []) :- !.
+user:ub_long_build(N, [N|T]) :-
+    N > 0,
+    N1 is N - 1,
+    user:ub_long_build(N1, T).
+user:ub_long :-
+    user:ub_long_build(80, L),
+    throw(L).
 
 uncaught_preds([
     user:ub_miss/0, user:ub_rethrow/0, user:ub_later/0, user:ub_call/0,
     user:ub_vargoal/0, user:ub_findall/0, user:ub_forall/0,
     user:ub_low_help/0, user:ub_low_call/0, user:ub_fresh/0, user:ub_share/0,
     user:ub_fail/0, user:ub_caught/0, user:ub_recover/0, user:ub_plain_throw/0,
-    user:ub_dispatch/0, user:ub_redo_member/1, user:ub_redo_guard/0
+    user:ub_dispatch/0, user:ub_redo_member/1, user:ub_redo_guard/0,
+    user:ub_late_recover/0, user:ub_recover_fail/0, user:ub_write_throw/0,
+    user:ub_cycle_compound/0, user:ub_cycle_list/0,
+    user:ub_deep_build/2, user:ub_deep/0, user:ub_long_build/2, user:ub_long/0
 ]).
 
 emit_modes([
@@ -102,11 +146,12 @@ mode_dir(mixed(Callers), 'output/js_wam_uncaught_sel_caller') :-
 uncaught_queries([
     ub_miss, ub_rethrow, ub_later, ub_call, ub_vargoal, ub_findall,
     ub_forall, ub_low_help, ub_low_call, ub_fresh, ub_share,
-    ub_plain_throw, ub_dispatch
+    ub_plain_throw, ub_dispatch, ub_cycle_compound, ub_cycle_list,
+    ub_deep, ub_long
 ]).
 
-false_queries([ub_fail]).
-true_queries([ub_caught, ub_recover, ub_redo_guard]).
+false_queries([ub_fail, ub_recover_fail]).
+true_queries([ub_caught, ub_recover, ub_redo_guard, ub_late_recover]).
 
 setup_uncaught_ball :-
     (   modes_ready
@@ -231,15 +276,23 @@ check_uncaught_mode(Mode, Pred) :-
     mode_dir(Mode, Dir),
     cli_key(Pred, KeyStr),
     run_node(Dir, [KeyStr], Exit, Stdout, Stderr),
-    reject_stderr(Stderr),
     assertion(Exit =:= 2),
-    assertion(sub_string(Stdout, 0, 10, _, "uncaught: ")),
-    assertion(\+ sub_string(Stdout, _, _, _, "false\n")),
-    stdout_lines(Stdout, Lines),
+    assertion(Stdout == ""),
+    assertion(\+ sub_string(Stdout, _, _, _, "true")),
+    assertion(\+ sub_string(Stdout, _, _, _, "false")),
+    uncaught_stderr_line(Stderr, Line),
+    format('uncaught-ball mode ~w pred ~w swi=~q exit=~w stderr=~q~n',
+           [Mode, Pred, Swi, Exit, Line]).
+
+uncaught_stderr_line(Stderr, Line) :-
+    stdout_lines(Stderr, Lines),
     Lines = [Line],
     assertion(sub_string(Line, 0, 10, _, "uncaught: ")),
-    format('uncaught-ball mode ~w pred ~w swi=~q exit=~w stdout=~q~n',
-           [Mode, Pred, Swi, Exit, Stdout]).
+    sub_string(Line, 10, _, 0, Quoted),
+    assertion(sub_string(Quoted, 0, 1, _, "\"")),
+    open_string(Quoted, In),
+    json_read(In, _Decoded),
+    close(In).
 
 check_bool_mode(Mode, Pred, Expect) :-
     swi_outcome(Pred, Swi),
@@ -387,8 +440,9 @@ test(dispatch_evidence, [setup(setup_uncaught_ball)]) :-
              run_node_env(Dir, ['ub_low_call/0'], ['UW_PROFILE'='json'],
                           Exit, Stdout, Stderr),
              assertion(Exit =:= 2),
-             assertion(Stdout == "uncaught: from_help\n"),
+             assertion(Stdout == ""),
              profile_json(Stderr, Prof),
+             assertion(sub_string(Stderr, _, _, _, "uncaught: \"from_help\"")),
              profile_calls(Prof, 'ub_low_call/0', CallCalls, CallLowered),
              assertion(CallCalls > 0),
              mode_lowers_help(Mode, ExpectHelp),
@@ -420,14 +474,25 @@ function pc(key) { return program.labels[key]; }
 const miss = Runtime.query_predicate(program, pc("ub_miss/0"), []);
 if (miss.status !== "uncaught") fail("miss status " + miss.status);
 if (miss.ball_text !== "ball") fail("miss ball " + miss.ball_text);
+if (!miss.state) fail("query_predicate omitted state on uncaught");
 if (!miss.state.ball) fail("miss state lost ball");
 if (Runtime.backtrack(miss.state) !== false) fail("uncaught state backtracked");
 const reuse = Runtime.query_predicate(program, pc("ub_fail/0"), []);
 if (reuse.status !== "false") fail("fresh state after uncaught " + reuse.status);
+if (!reuse.state) fail("query_predicate omitted state on failure");
 const caught = Runtime.query_predicate(program, pc("ub_caught/0"), []);
 if (caught.status !== "true") fail("caught status " + caught.status);
+if (!caught.state) fail("query_predicate omitted state on success");
+if (caught.state.ball) fail("caught state kept a ball");
 const failed = Runtime.query_predicate(program, pc("ub_fail/0"), []);
 if (failed.status !== "false" || failed.ball) fail("ordinary failure");
+if (!failed.state) fail("query_predicate omitted state on ordinary failure");
+const late = Runtime.query_predicate(program, pc("ub_late_recover/0"), []);
+if (late.status !== "true") fail("late recover status " + late.status);
+if (!late.state || late.state.ball) fail("late recover left a ball");
+const recFail = Runtime.query_predicate(program, pc("ub_recover_fail/0"), []);
+if (recFail.status !== "false" || recFail.ball) fail("recovery fail classified wrong");
+if (!recFail.state || recFail.state.ball) fail("recovery fail left a ball");
 const fresh = Runtime.query_predicate(program, pc("ub_fresh/0"), []);
 if (fresh.status !== "uncaught") fail("fresh status");
 const ball = Runtime.deref(fresh.state, fresh.ball);
@@ -445,11 +510,26 @@ if (sleft.name !== sright.name) fail("shared vars split");
 let wrapper = null;
 try { M.ub_miss(); } catch (err) { wrapper = err; }
 if (!Runtime.is_uncaught_ball_error(wrapper)) fail("wrapper miss");
+if (!(wrapper instanceof Runtime.UncaughtBall)) fail("wrapper is not UncaughtBall");
+if (!(wrapper instanceof Error)) fail("UncaughtBall is not an Error");
 if (wrapper.ball_text !== "ball") fail("wrapper ball " + wrapper.ball_text);
+if (!wrapper.ball) fail("wrapper lost structured ball");
 if (M.ub_fail() !== false) fail("wrapper fail");
 if (M.ub_caught() !== true) fail("wrapper caught");
+if (M.ub_late_recover() !== true) fail("wrapper late recover");
+if (M.ub_recover_fail() !== false) fail("wrapper recover fail");
+let formats = 0;
+const origBallText = Runtime.ball_text;
+Runtime.ball_text = function () { formats += 1; return origBallText.apply(this, arguments); };
+try { Runtime.run_predicate(program, pc("ub_miss/0"), []); fail("run_predicate miss"); }
+catch (err) {
+  if (!(err instanceof Runtime.UncaughtBall)) fail("run_predicate miss class");
+}
+Runtime.ball_text = origBallText;
+if (formats !== 1) fail("run_predicate formatted " + formats + " times");
 const jsErr = new Error("JS WAM catch redo: drive guard exhausted");
 if (Runtime.is_uncaught_ball_error(jsErr)) fail("fatal classified as ball");
+if (Runtime.is_uncaught_ball_error({ name: "UncaughtBall", prolog_ball: true })) fail("duck type accepted");
 const empty = Runtime.new_state();
 empty.program = program;
 if (Runtime.query_outcome(program, empty, false).status !== "false") fail("empty outcome");
@@ -458,7 +538,10 @@ console.log(JSON.stringify({
   fresh: fresh.ball_text,
   share: share.ball_text,
   reuse: reuse.status,
-  wrapper: wrapper && wrapper.name
+  late: late.status,
+  recover_fail: recFail.status,
+  wrapper: wrapper && wrapper.name,
+  formats: formats
 }));
 ',
     run_node_script(Dir, Script, Exit, Stdout, Stderr),
@@ -484,38 +567,151 @@ fatal_probe(Dir, Mode) :-
     Script = 'const M = require("./generated_program.js");
 const { Runtime } = M;
 const program = M.program;
-Runtime.catch_drive_limit = 1;
-const state = Runtime.new_state();
-state.program = program;
-state.pc = program.labels["ub_redo_guard/0"];
-let message = "";
-let name = "";
-let prolog = false;
-try { Runtime.run(program, state); } catch (err) {
-  message = String(err && err.message || err);
-  name = String(err && err.name || "");
-  prolog = Runtime.is_uncaught_ball_error(err);
+function fail(msg) { throw new Error(msg); }
+function capture(label, fn) {
+  let err = null;
+  try { fn(); } catch (e) { err = e; }
+  if (!err) fail(label + " did not throw");
+  if (!(err instanceof Error)) fail(label + " not an Error");
+  if (err instanceof Runtime.UncaughtBall) fail(label + " wrapped as UncaughtBall");
+  if (Runtime.is_uncaught_ball_error(err)) fail(label + " classified as ball");
+  if (String(err.message) !== "JS WAM catch redo: drive guard exhausted") fail(label + " message " + err.message);
+  return { message: String(err.message), name: String(err.name || ""), uncaught: false };
 }
-const outcome = Runtime.query_outcome(program, state, false);
+Runtime.catch_drive_limit = 1;
+const query = capture("query_predicate", function () {
+  Runtime.query_predicate(program, program.labels["ub_redo_guard/0"], []);
+});
+const runPred = capture("run_predicate", function () {
+  Runtime.run_predicate(program, program.labels["ub_redo_guard/0"], []);
+});
+const wrapper = capture("wrapper", function () { M.ub_redo_guard(); });
+Runtime.catch_drive_limit = 100000;
+if (M.ub_redo_guard() !== true) fail("drive guard recovery");
 console.log(JSON.stringify({
-  message: message,
-  name: name,
-  prolog: prolog,
-  ball: !!state.ball,
-  status: outcome.status
+  query: query.message,
+  run_predicate: runPred.message,
+  wrapper: wrapper.message,
+  query_uncaught: query.uncaught,
+  run_uncaught: runPred.uncaught,
+  wrapper_uncaught: wrapper.uncaught
 }));
 ',
-    run_node_script(Dir, Script, Exit, Stdout, _Stderr),
+    run_node_script(Dir, Script, Exit, Stdout, Stderr),
     assertion(Exit =:= 0),
+    reject_stderr(Stderr),
     stdout_lines(Stdout, Lines),
     Lines = [Line|_],
     atom_json_dict(Line, Result, []),
-    assertion(Result.message == "JS WAM catch redo: drive guard exhausted"),
-    assertion(Result.prolog == false),
-    assertion(Result.ball == false),
-    assertion(Result.status == "false"),
-    format('uncaught-ball fatal mode ~w message=~q prolog=~w ball=~w~n',
-           [Mode, Result.message, Result.prolog, Result.ball]).
+    assertion(Result.query == "JS WAM catch redo: drive guard exhausted"),
+    assertion(Result.run_predicate == "JS WAM catch redo: drive guard exhausted"),
+    assertion(Result.wrapper == "JS WAM catch redo: drive guard exhausted"),
+    assertion(Result.query_uncaught == false),
+    assertion(Result.run_uncaught == false),
+    assertion(Result.wrapper_uncaught == false),
+    format('uncaught-ball fatal mode ~w query=~q wrapper=~q~n',
+           [Mode, Result.query, Result.wrapper]).
+
+test(write_then_throw_keeps_stdout, [setup(setup_uncaught_ball)]) :-
+    catch(( user:ub_write_throw, assertion(ub_write_throw_did_not_throw) ),
+          after_write,
+          true),
+    emit_modes(Modes),
+    forall(member(Mode, Modes),
+           ( mode_dir(Mode, Dir),
+             run_node(Dir, ['ub_write_throw/0'], Exit, Stdout, Stderr),
+             assertion(Exit =:= 2),
+             assertion(Stdout == "kept\n"),
+             assertion(\+ sub_string(Stdout, _, _, _, "true")),
+             assertion(\+ sub_string(Stdout, _, _, _, "false")),
+             assertion(Stderr == "uncaught: \"after_write\"\n"),
+             format('uncaught-ball write-throw mode ~w stdout=~q stderr=~q~n',
+                    [Mode, Stdout, Stderr])
+           )).
+
+test(bounded_cyclic_and_deep_balls, [setup(setup_uncaught_ball)]) :-
+    emit_modes(Modes),
+    forall(member(Mode, Modes),
+           ( mode_dir(Mode, Dir),
+             bounded_ball_probe(Dir, Mode)
+           )).
+
+bounded_ball_probe(Dir, Mode) :-
+    Script = 'const M = require("./generated_program.js");
+const { Runtime, V } = M;
+const program = M.program;
+function fail(msg) { throw new Error(msg); }
+function pc(key) { return program.labels[key]; }
+function intern(name) { return Runtime.intern(program.intern_table, name); }
+const cycleCompound = Runtime.query_predicate(program, pc("ub_cycle_compound/0"), []);
+if (cycleCompound.status !== "uncaught") fail("cycle compound status " + cycleCompound.status);
+if (!cycleCompound.ball) fail("cycle compound lost ball");
+const cball = Runtime.deref(cycleCompound.state, cycleCompound.ball);
+if (!cball || cball.tag !== "struct") fail("cycle compound shape");
+if (Runtime.deref(cycleCompound.state, cball.args[0]) !== cball) fail("cycle compound sharing broken");
+if (typeof cycleCompound.ball_text !== "string" || cycleCompound.ball_text.length === 0) fail("cycle compound text");
+if (cycleCompound.ball_text !== "f(...)") fail("cycle compound text " + cycleCompound.ball_text);
+const cycleList = Runtime.query_predicate(program, pc("ub_cycle_list/0"), []);
+if (cycleList.status !== "uncaught") fail("cycle list status " + cycleList.status);
+const lball = Runtime.deref(cycleList.state, cycleList.ball);
+if (!lball || lball.tag !== "struct") fail("cycle list shape");
+if (Runtime.deref(cycleList.state, lball.args[1]) !== lball) fail("cycle list sharing broken");
+if (cycleList.ball_text !== "[1|...]") fail("cycle list text " + cycleList.ball_text);
+const deep = Runtime.query_predicate(program, pc("ub_deep/0"), []);
+if (deep.status !== "uncaught") fail("deep status");
+if (deep.ball_text.indexOf("...") < 0) fail("deep unbounded " + deep.ball_text);
+if (deep.ball_text.length > 2100) fail("deep too long");
+const longBall = Runtime.query_predicate(program, pc("ub_long/0"), []);
+if (longBall.status !== "uncaught") fail("long status");
+if (longBall.ball_text.indexOf("...") < 0) fail("long unbounded " + longBall.ball_text);
+const state = Runtime.new_state();
+state.program = program;
+const fid = intern("f");
+const cell = V.Struct(fid, [null]);
+cell.args[0] = cell;
+state.ball = cell;
+const direct = Runtime.query_outcome(program, state, false);
+if (direct.status !== "uncaught") fail("direct cycle status");
+if (direct.ball !== cell) fail("direct cycle ball replaced");
+if (direct.ball.args[0] !== cell) fail("direct cycle sharing broken");
+if (direct.ball_text !== "f(...)") fail("direct cycle text " + direct.ball_text);
+const cons = intern("[|]");
+const list = V.Struct(cons, [V.Int(1), null]);
+list.args[1] = list;
+state.ball = list;
+const directList = Runtime.query_outcome(program, state, false);
+if (directList.status !== "uncaught" || directList.ball !== list) fail("direct list");
+if (directList.ball.args[1] !== list) fail("direct list sharing broken");
+if (directList.ball_text !== "[1|...]") fail("direct list text " + directList.ball_text);
+const orig = Runtime.ball_text;
+Runtime.ball_text = function () { throw new Error("format boom"); };
+state.ball = cell;
+const fallback = Runtime.query_outcome(program, state, false);
+Runtime.ball_text = orig;
+if (fallback.status !== "uncaught") fail("format failure lost uncaught");
+if (fallback.ball !== cell) fail("format failure replaced ball");
+if (fallback.ball_text !== "<unprintable ball>") fail("format fallback " + fallback.ball_text);
+const ordinary = Runtime.term_to_string(program, state, V.Atom(intern("ball")));
+if (ordinary !== "ball") fail("ordinary term_to_string changed");
+console.log(JSON.stringify({
+  cycle_compound: cycleCompound.ball_text,
+  cycle_list: cycleList.ball_text,
+  deep: deep.ball_text,
+  long: longBall.ball_text,
+  fallback: fallback.ball_text
+}));
+',
+    run_node_script(Dir, Script, Exit, Stdout, Stderr),
+    assertion(Exit =:= 0),
+    reject_stderr(Stderr),
+    stdout_lines(Stdout, Lines),
+    Lines = [Line|_],
+    atom_json_dict(Line, Result, []),
+    assertion(Result.fallback == "<unprintable ball>"),
+    assertion(Result.cycle_compound == "f(...)"),
+    assertion(Result.cycle_list == "[1|...]"),
+    format('uncaught-ball bounded mode ~w compound=~q list=~q~n',
+           [Mode, Result.cycle_compound, Result.cycle_list]).
 
 :- end_tests(js_wam_uncaught_ball).
 

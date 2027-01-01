@@ -465,22 +465,30 @@ of an if-then-else.
 ## Query boundary (CLI and API)
 
 `Runtime.run`, `Runtime.collect_run`, and `Runtime.run_isolated` stay machine
-loops. A `false` return with `state.ball` set is an uncaught Prolog ball, not
-ordinary failure. `catch/3`, metacall, aggregates, and lowered bodies still
-see that in-flight ball and keep the existing rollback and handler rules.
+loops. They are unclassified: a `false` return with `state.ball` set is still
+an in-flight Prolog ball, not a public query result. `catch/3`, metacall,
+aggregates, and lowered bodies still see that in-flight ball and keep the
+existing rollback and handler rules.
 
 The public query boundary classifies the finished query:
 
 | Surface | Success | Ordinary failure | Uncaught Prolog ball | Fatal JS runtime error |
 |---|---|---|---|---|
-| CLI `node generated_program.js pred/arity ...` | stdout register dumps then `true`, exit 0 | stdout `false`, exit 1 | stdout `uncaught: <ball>`, exit 2, stderr unchanged | Node exception, not rewritten as a ball |
-| `Runtime.query_predicate(program, pc, args)` | `{status:"true", ok:true, ball:null}` | `{status:"false", ok:false, ball:null}` | `{status:"uncaught", ok:false, ball, ball_text, state}` | thrown JS `Error` |
-| `Runtime.run_predicate` and generated wrappers | `true` | `false` | throws `UncaughtBall` (`prolog_ball: true`, `ball`, `ball_text`) | thrown JS `Error` |
+| CLI `node generated_program.js pred/arity ...` | stdout register dumps then `true`, exit 0 | stdout `false`, exit 1 | stderr one quoted line `uncaught: "<ball_text>"`, exit 2, no final `true`/`false`; earlier Prolog stdout is kept | Node exception, not rewritten as a ball |
+| `Runtime.query_predicate(program, pc, args)` | `{status:"true", ok:true, ball:null, state}` | `{status:"false", ok:false, ball:null, state}` | `{status:"uncaught", ok:false, ball, ball_text, state}` | thrown JS `Error` |
+| `Runtime.run_predicate` and generated wrappers | `true` | `false` | throws `UncaughtBall`, an `Error` subclass with `ball` and `ball_text` | thrown JS `Error` |
 
-`Runtime.is_uncaught_ball_error/1` is true only for that `UncaughtBall`. A
-fatal error such as `JS WAM catch redo: drive guard exhausted` stays an
-ordinary JS `Error` and is not wrapped as a ball. A Prolog ball is not turned
-into an indistinguishable JS `Error`.
+`query_predicate` returns `state` for every outcome. `ball_text` is a bounded,
+cycle-aware diagnostic. The structured `.ball` and its sharing stay intact.
+Ordinary `write/1` and `term_to_string` are unchanged. If diagnostic
+formatting fails, the outcome is still `uncaught` and `ball_text` is
+`<unprintable ball>`. `run_predicate` formats the ball once.
+
+`UncaughtBall` is a real `Error` subclass. `Runtime.is_uncaught_ball_error/1`
+is `err instanceof Runtime.UncaughtBall`. A fatal error such as
+`JS WAM catch redo: drive guard exhausted` stays an ordinary JS `Error` and
+is not wrapped as a ball. A Prolog ball is not turned into an
+indistinguishable JS `Error`.
 
 The ball is the same fresh copy `throw/1` left in flight, including `EB<n>`
 variables. `throw(e(_, _))` keeps two distinct unbound variables.
