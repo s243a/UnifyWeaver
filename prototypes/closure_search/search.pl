@@ -233,7 +233,7 @@ main :-
     set_random(seed(7)), nb_setval(tried, t(0, 0, 0, 0)),
     forall(between(1, 2000, I), ( right -> true ; throw(error(wrong_answer(I), _)) )),
     nb_getval(tried, t(T, L, C, Net)),
-    format("~w updates right, ~w of graphs with loops, ~w that changed a count, ~w with edits that change no link~n~n", [T, L, C, Net]),
+    format("~w updates right, ~w of graphs with loops, ~w that changed a count, ~w that change fewer links than they have edits~n~n", [T, L, C, Net]),
     forall(member(PI, [affected/1, old/2, new/2]),
            ( closure(PI, R) -> format("~w: starts at ~w, over ~w from ~w to ~w, ~w~n", [PI, R.start, R.links, R.from, R.to, R.holds])
            ; throw(error(no_closure(PI), _)) )),

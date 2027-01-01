@@ -47,7 +47,7 @@ span_after(P, N) :- span(P, N0), lost(P, L), won(P, W), N is N0 - L + W.
 ```
 
 [`search.pl`](../../prototypes/closure_search/search.pl) runs it in SWI-Prolog. On 2,000 random updates of small graphs it gives the
-counts of `span/2` on the changed links. 712 of the graphs have loops, and 1,072 of the updates have edits that change no link.
+counts of `span/2` on the changed links. 712 of the graphs have loops, and 1,072 of the updates change fewer links than they have edits.
 [`trial.py`](../../prototypes/closure_search/trial.py) holds a version of section 3 in C++, written by hand, to the counts
 that `Live` gives.
 
@@ -126,8 +126,9 @@ empty. So there is no launch for each step: a median move takes about 28 steps u
 
 **All or nothing [dot].** The table on the card stays as it is until everything is known. The changed rows lie beside it, and `new/2` reads them from there, as the
 processor's search does already. Both searches, the subtraction, the picks and all checks of range and space come first. Then the writes, under the
-lock and for one version of the tables. A failure before that leaves the card as it was. One during it makes the card's tables unusable until
-`rebuild()` loads the host's last version again. No answer comes from half of an update, and none is tried twice.
+lock and for one version of the tables. A limit that is reached before that leaves the card as it
+was. Any error of a kernel or the driver, before the writes too, makes the card's tables unusable until `rebuild()` loads the host's last version again: a
+kernel that went wrong may have written anywhere. No answer comes from half of an update, and none is tried twice.
 
 ## 5. What runs where
 
