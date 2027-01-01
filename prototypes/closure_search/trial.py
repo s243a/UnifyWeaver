@@ -63,6 +63,10 @@ def main(seed=1, graphs=600):
     rng, pick, seen, plain = np.random.default_rng(seed), S.lower_pick(G.PICKS, G.CLOSEST), [], D.Live._new_spans
     with tempfile.TemporaryDirectory() as folder:
         lib = library(folder)
+        none = D.Rows(4, np.zeros(0, np.int64), np.zeros(0, np.int64), 2)
+        for seeds, most, fits in ([0, 1], 1, False), ([0, 1], 2, True), ([1, 1], 1, True), ([], 1, True):
+            if (change(lib, none, none, {}, np.array(seeds, np.int64), 4, most) is not None) != fits:
+                raise AssertionError("the limit on columns")
 
         def both(self, up, down, gone, came, stats):
             who, new = plain(self, up, down, gone, came, stats)

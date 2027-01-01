@@ -2,7 +2,8 @@
 // Copyright (c) 2026 John William Creighton (@s243a)
 //
 // A trial for docs/proposals/PTX_CLOSURE_SEARCH_DESIGN.md, written by hand: the change of the counts by searches
-// that carry a bit for each column. No checks of its input; trial.py calls it.
+// that carry a bit for each column. No checks of its input, and its working memory is
+// shared by all callers, so it is no library. trial.py calls it.
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -54,7 +55,8 @@ extern "C" i64 down(const Rows *r, i64 n, const i64 *seeds, i64 k, i64 most, i64
   if ((i64)marks.size() != n) marks.assign(n, -1);
   for (i64 i = 0; i < r->lists; i++) marks[r->who[i]] = i;
   static std::vector<char> seen; if ((i64)seen.size() != n) seen.assign(n, 0);
-  i64 m = 0; bool full = false; for (i64 j = 0; j < k; j++) if (!seen[seeds[j]]) { seen[seeds[j]] = 1; cols[m++] = seeds[j]; }
+  i64 m = 0; bool full = false;
+  for (i64 j = 0; j < k && !full; j++) if (!seen[seeds[j]]) { if (m == most) { full = true; break; } seen[seeds[j]] = 1; cols[m++] = seeds[j]; }
   for (i64 i = 0; i < m && !full; i++) { Row q = row(*r, marks, cols[i]);
     for (i64 a = 0; a < q.n; a++) { u32 y = q.p[a]; if (y == 0xffffffffu || seen[y]) continue; if (m == most) { full = true; break; } seen[y] = 1; cols[m++] = y; } }
   for (i64 i = 0; i < m; i++) seen[cols[i]] = 0;

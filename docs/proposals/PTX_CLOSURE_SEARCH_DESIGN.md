@@ -1,8 +1,8 @@
 # Searches from Prolog, on the processor or the card
 
 **Status:** a design, 1 January 2027. Nothing here is built, beyond a Prolog trial that runs and a C++ trial that was
-timed. **[John]** asked for both parts: the search generated from Prolog, and a declaration of what runs where. It
-goes on from [PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md) (the sweep and the pick) and
+timed. **[John]** asked for both parts: the search generated from Prolog, and a declaration of what runs where. dot
+reviewed the first draft (1d548559); its points are folded in and marked **[dot]**. It goes on from [PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md) (the sweep and the pick) and
 [PTX_SWEEP_DIFFS_DESIGN.md](PTX_SWEEP_DIFFS_DESIGN.md) (updates by diffs).
 
 When links change, the card sweeps a small graph and picks again, and both kernels come from Prolog. The step before that is
@@ -16,11 +16,14 @@ levels among them (#4769). It runs on the processor only.
 - **It needs no loops, levels or small graph.** So the part that is hardest to generate goes away, for updates with few columns.
 - **It can be printed as C++ and as PTX** from the same list of ops. A declaration says which, for each predicate **[John]**.
 - **The trial is fast on a processor:** 1.8 ms for the whole change of the counts at the median of 146 single moves, on one thread in the
-  cloud. There #4769 takes 5.3 ms to prepare the sweeps alone. With more than some 64 columns it is the slower one, and the sweep stays.
+  cloud. There #4769 takes 5.3 ms to prepare the sweeps alone. That is a lead and no comparison of whole updates **[dot]**. With more than some 64
+  columns it is the slower one, and the sweep stays.
 
 ## 2. The program
 
-`broader/2` has the links, `gone/2` and `come/2` what changes.
+`broader/2` has the links. `gone/2` and `come/2` are the net change of the *set* of links **[dot]**: a fact that is there twice and loses one
+copy is in neither, nor is one that goes and comes again. The edits themselves, with copies and order, are what the
+picks and `children/2` go by.
 
 ```prolog
 after(C, P) :- broader(C, P), \+ gone(C, P).
@@ -43,14 +46,15 @@ won(P, N)  :- aggregate_all(count, ( new(P, D), \+ new(D, P) ), N).
 span_after(P, N) :- span(P, N0), lost(P, L), won(P, W), N is N0 - L + W.
 ```
 
-[`search.pl`](../../prototypes/closure_search/search.pl) runs it in SWI-Prolog. On 2,000 random updates of small graphs, 699 with
-loops, it gives the counts of `span/2` on the changed links. [`trial.py`](../../prototypes/closure_search/trial.py) holds a
-version of section 3 in C++, written by hand, to the counts that `Live` gives.
+[`search.pl`](../../prototypes/closure_search/search.pl) runs it in SWI-Prolog. On 2,000 random updates of small graphs it gives the
+counts of `span/2` on the changed links. 712 of the graphs have loops, and 1,072 of the updates have edits that change no link.
+[`trial.py`](../../prototypes/closure_search/trial.py) holds a version of section 3 in C++, written by hand, to the counts
+that `Live` gives.
 
 It is shorter than #4768's version in two places. Neither changes an answer:
 
-- *`affected/1` goes over the links as they were,* not over those that stay. A link that goes is in `gone/2`, so its child is a seed already.
-  So the search needs only the table that is there.
+- *`affected/1` goes over the links as they were,* not over those that stay. Take the last link that goes on a path from a seed: its child is a
+  seed itself, and the rest of the path stays. So the set is the same, and so it would be over the new links **[dot]**. The search needs only the table that is there.
 - *Nothing says what is above the affected.* `old/2` starts at them and only goes up, so it never looks elsewhere.
 
 ## 3. The op
@@ -64,7 +68,9 @@ name, as the sweep's does:
 | `old/2` | `affected/1` | `broader/2`, child to parent | a bit for each affected category |
 | `new/2` | `affected/1` | `after/2`, child to parent | the same |
 
-`search.pl` has a small version of that check, and prints this table from the clauses.
+The two clauses have to match a pattern as a whole, variable for variable **[dot]**. `old(P, D) :- broader(C, P), old(D, D)` or a head `old(P, P)` is
+another relation, and a third clause or a condition beside the link isn't this op. `search.pl` has a small version of that check. It
+prints this table from the clauses, and refuses five that only look like it.
 
 Each node has two words, or a few, with a bit for each column: `seen`, and `fresh` for what hasn't been passed on yet.
 
@@ -84,8 +90,11 @@ what tabling does with the same clauses, a batch at a time.
 back when something new arrives. That costs repeated visits and saves Tarjan's algorithm, the levels, the new numbers and the
 upload. With one column nothing can come back, so then it costs nothing.
 
+`old/2` and `new/2` start over the links of each column's category and not at the category. So its own bit comes back only by a path, and a
+link from a category to itself counts as one. The set starts at the seeds themselves.
+
 **The count.** `lost/2` has the shape of `span/2`, which the lowering knows: count the bits, without the category's own loop. `\+ old(D, P)` can
-only matter when P is affected itself. So a row that is also a column takes off each D whose row has P's bit. All
+only matter when P is affected itself, since D is and D leads to P. So a row that is also a column takes off each D whose row has P's bit. All
 other rows are only counted.
 
 ## 4. One list of ops, two printers
@@ -99,19 +108,26 @@ tests hold all of them to SWI.
 **PTX.** Upwards only, at first. One launch, one thread block for each word of columns, and the block goes on until its own front is
 empty. So there is no launch for each step: a median move takes about 28 steps up.
 
-- The threads share out the front. They first take all fresh words into an array beside the front, then meet at a barrier, and
-  then send. Otherwise a bit that arrives while its node is being taken could be lost.
-- `atom.or` on `seen` gives the old word, so exactly one thread finds each bit new. `atom.or` on `fresh` does the same for
-  who puts the node on the next front.
-- No row is long: the longest has 202 parents. **Downwards it is another matter.** One category has 764,219 children, and a thread that
+- **A block owns its `seen`, `fresh`, front and list of touched nodes.** No other block reads or writes them **[dot]**.
+- *A round:* the threads share out the front and take all its fresh words into an array. Barrier. Then they send: `atom.or` on `seen` gives the old word, so
+  exactly one thread finds each bit new. If a thread found any, `atom.or` on `fresh` says whether the node is already on the
+  next front, and if not, the thread puts it there. **Barrier again,** before the fronts change places and the counter is cleared **[dot]**. The start
+  goes by the same rule.
+- *Every thread meets every barrier,* also with nothing to do.
+- *A place on the front is claimed within its bound,* before anything is written. Too many nodes or steps sets a mark for the whole block, and then
+  nothing that it found is used. Every touched word is cleared afterwards, after a failure too **[dot]**.
+- *The count comes after all blocks are done,* since the loop test reads the words of other columns. Nodes touched by two blocks are counted once.
+- *No row is long upwards:* the longest has 202 parents. **Downwards it is another matter.** One category has 764,219 children, and a thread that
   takes that row holds up all others. So rows would have to be split. The downward search takes 1 step at the median and can stay on
   the processor, which has that table. The card then doesn't need it.
-- A block has a limit for its front and its steps. Over that, it stops and says so, and the update goes the other way (section 6).
-- `seen` and `fresh` have a word for each category, 42 MB for 64 columns. A list of the nodes that were touched clears them.
+- *Memory.* `seen` and `fresh` have a word for each category, 42 MB for 64 columns. The fronts, the taken words, the touched list and the two lists of counts
+  come on top, and a build has to say how much.
+- *One block for 64 columns leaves most of the card idle.* So it may well be slower than the sweep. That has to be measured **[dot]**.
 
-**All or nothing.** `old/2` is searched first, then the links are written, then `new/2`. The counts are added last, from two
-lists that were kept apart. If anything fails before that, the same third kernel writes the old links back. After
-that, the card's tables are as unusable as they are now after a failed write, and `rebuild()` is the way out.
+**All or nothing [dot].** The table on the card stays as it is until everything is known. The changed rows lie beside it, and `new/2` reads them from there, as the
+processor's search does already. Both searches, the subtraction, the picks and all checks of range and space come first. Then the writes, under the
+lock and for one version of the tables. A failure before that leaves the card as it was. One during it makes the card's tables unusable until
+`rebuild()` loads the host's last version again. No answer comes from half of an update, and none is tried twice.
 
 ## 5. What runs where
 
@@ -123,33 +139,47 @@ run(mostly_gpu, [affected/1],      cpu, [search]).
 run(mostly_gpu, [after/2],         gpu, [rows]).
 run(mostly_gpu, [old/2, new/2],    gpu, [search(64), sweep]).     % the first that fits the update
 run(mostly_gpu, [lost/2, won/2],   gpu, [count]).
-kept(mostly_gpu, [broader/2],      [cpu, gpu]).                   % tables that stay between updates
+run(mostly_gpu, [span_after/2],    gpu, [add, recount]).
+kept(mostly_gpu, [broader/2, span/2], cpu, [gpu]).                % owner, and who has a copy
 ```
 
 Three things follow from it, and nobody writes them down twice:
 
-- *Whether it can be built.* Every predicate has exactly one place. Every method has a version for that side and for the shape of the clauses.
-  If not, the build is refused, and the error names the predicate, the method and the side.
-- *What has to cross.* A predicate that one side reads and only the other has.
+- *Whether it can be built.* Every predicate has exactly one place and at least one method, and every method has a version for that side and for the shape of the clauses. Whatever a
+  clause calls is known. If not, the build is refused by name. A method that is only planned doesn't count as one that is there **[dot]**.
+- *What has to cross.* A predicate that one side reads and only the other has, or a small graph that the sweep wants instead.
 - *What happens when a method doesn't fit.* The list is in order. What isn't in it doesn't happen, so nothing moves to the
-  other side silently, as [PROLOG_MODEL_TYPES_DATAFLOW_PLACEMENT.md](PROLOG_MODEL_TYPES_DATAFLOW_PLACEMENT.md) asks.
+  other side silently. Only a limit that was named in advance leads to the next one. An error of the driver, a lack of memory or a wrong word fails the update **[dot]**.
+
+This is what [PROLOG_MODEL_TYPES_DATAFLOW_PLACEMENT.md](PROLOG_MODEL_TYPES_DATAFLOW_PLACEMENT.md) asked for, for tree distance.
 
 `search.pl` does this for four builds:
 
-| build | `affected/1` | `old/2`, `new/2` | crosses for an update | |
+| build | `affected/1` | `old/2`, `new/2` | crosses for an update | missing today |
 |---|---|---|---|---|
-| `cpu` | processor, search | processor, search | nothing | new |
-| `cpu_gpu` | processor, search | card, sweep | the affected, the links after | what #4769 does |
-| `mostly_gpu` | processor, search | card, search or sweep | the affected, the diff | new |
-| `gpu` | card, search | card, search or sweep | | **refused:** no search for a set on the card |
+| `cpu_gpu` | processor, search | card, sweep | two small graphs, before and after; the bits lost and won | nothing: #4769 does this |
+| `cpu` | processor, search | processor, search | nothing | the search with columns, the count |
+| `mostly_gpu` | processor, search | card, search or sweep | the affected and the diff, or the two small graphs | the search as PTX, adding on the card |
+| `gpu` | card, search | card, search or sweep | | **refused:** nobody has planned a set search on the card |
+
+It also refuses seven faulty declarations, such as an empty list, a limit of 0, two places for one predicate, or one that the program doesn't have.
 
 The pick isn't among these lines yet. With the pick on the card, `cpu` would send it the changed counts and links.
 
 The counts from scratch (#4734, #4739, #4752) get the same kind of lines: `below/2` by `sweep`, its layout by NumPy or C++, and the pick.
 
-**What the lines don't say yet:** the form in which something crosses, when, and which side owns a table that both keep. The code does this by hand
-now: the host's tables are the truth, and the card's are written first. The declaration would have to name the owner before another
-order can be built.
+**What a build has to say beyond this [dot].** What crosses is who depends on whom, and no schedule. Before the first one is generated, each table and each crossing needs:
+
+| | for example, `cpu_gpu` now |
+|---|---|
+| who owns it, and who has a copy | the host's tables are the truth |
+| which version it belongs to | an update's number, counted up when it has taken |
+| its form | rows with room to spare, 32-bit words; the library's ABI number |
+| when it goes | at the start, for an update, for an answer, for a recount |
+| who says that it arrived | every step on the card is waited for |
+| what a failure means | the card's tables are unusable, the host's stay |
+
+All of that is in the code today, and would become part of the build, with these answers as the first ones.
 
 ## 6. Which method for which update
 
@@ -168,7 +198,8 @@ These are made-up moves on the stand-in of full size, one thread in the cloud, i
 out, with over 1,024 columns or too much work. What is above 64 columns rests on a few updates. The search was right on all 158 updates, against the
 counts that #4769's code gives. In its run on John's card, 181 of 197 single moves had at most 64 columns, but only 3 of 10 batches of ten, and no larger batch.
 
-So `[search(64), sweep]` is a sensible first list. The limit belongs to the build and not to the code, and the card needs its own.
+So 64 is a limit to start with, for this graph and this machine. It belongs to the build and not to the code, and the card needs its own. Above the last limit comes
+the recount, also for `cpu`, which would otherwise have no way on past 1,024 columns **[dot]**.
 
 **What this says about the card.** For single moves, one thread in the cloud works out the new counts in 1 to 2 ms. John's card needed
 5.6 ms for the two sweeps alone. Those are two machines and two graphs, so this is a hint and no comparison. Its own search may be faster than that, and nobody has timed one. What remains for the card in a single
@@ -190,22 +221,25 @@ So this isn't yet "everything from Prolog". The last row is upkeep of a table an
 
 ## 8. Checks that a build needs
 
-- SWI, the simulator, the printed C++ and the printed PTX in the interpreter agree on random graphs, with loops, repeats and self-links, for both widths.
-- The interpreter has to learn `atom.or` with a result and a loop whose end depends on the data, with a bound.
-- Faults put in by hand: a barrier left out, `fresh` not cleared, a node put on the front twice or not at all, the loop test left out, a limit that isn't noticed.
-- The same 218 moves as before, held to the known log.
+- *Everyone agrees:* SWI, the simulator, the printed C++ and the printed PTX in the interpreter, and walks that share no code with them. On random graphs with loops, self-links,
+  repeated facts, and edits that undo each other.
+- *The rounds [dot]:* different and equal bits that arrive at once, a loop back into the front that is being taken, fronts at their bound and one over, one word and several.
+- *The library [dot]:* its own working memory for each engine, lengths and offsets checked, no seeds, repeated ones and too many, failed allocations, and a clean state after
+  each. The trial has none of that, apart from the limit.
+- *The interpreter* has to learn `atom.or` with a result and a loop whose end depends on the data, with a bound.
+- *Faults put in by hand:* either barrier left out, `fresh` not cleared, a node on the front twice or not at all, the loop test left out, a limit that isn't noticed.
+- *The same 218 moves as before,* with the same counts and picks asked for, held to the known log. Times from the same start to the same end, with setup, memory and recounts **[dot]**.
 
 ## 9. Steps
 
 Each needs John's word.
 
-1. **The search in C++ from Prolog,** with the declaration for `cpu` and `cpu_gpu`, in the cloud. This replaces the hand-written downward search and gives
-   the processor's own update, which #4768 says is the missing comparison.
+1. **The search in C++ from Prolog,** with the declaration for `cpu` and `cpu_gpu`, in the cloud and without a card. This replaces the hand-written downward
+   search and gives the processor's own update, which #4768 says is the missing comparison.
 2. **The same search as PTX,** with `mostly_gpu`, in the cloud, then one run on the card.
 3. **The older ways** under the same declaration.
 
 ## 10. Open
 
-- Is the order *old, write, new* safe enough, or should the card keep the changed rows beside the table until the end?
 - The host keeps its own counts now. In `mostly_gpu` it would have to read the changed ones back, or stop keeping them.
 - For 65 to some thousand columns both ways are middling. Passing bits on in a better order would save visits, which are 4 to 5 for each row there.
