@@ -82,7 +82,42 @@ class Chunks(unittest.TestCase):
         with mock.patch.object(C.Lazy, "part", part):
             one, two = self.both("partner", 128)
         self.assertEqual(two[0]["chunk"], 32)
+        self.assertEqual([f["chunk"] for f in two[0]["full card"]], [128, 64])
         self.same(one, two)
+
+    def test_a_card_that_fills_up_late(self):
+        """Full once, after several chunks of the fourth epoch have added their gradients, or while selecting."""
+        kw = {"lr": 0.01, "limit": 12, "patience": 5, "size": 40}
+        calm = C.fit(P.ARMS["partner"], 0, *self.new, self.scale[1], len(self.words), **kw)
+        n = [-(-len(r.at) // 40) for r in self.new]
+        self.assertGreater(min(n[0] - 4, n[1] - 1), 0)
+        for training, at in ((True, 3 * sum(n) + 5), (False, 3 * sum(n) + n[0] + 2)):
+            real, calls = C.R.margins, []
+
+            def margins(*a):
+                calls.append(1)
+                if len(calls) == at:
+                    raise torch.cuda.OutOfMemoryError("no room")
+                return real(*a)
+            with self.subTest(training=training), mock.patch.object(C.R, "margins", margins):
+                got = C.fit(P.ARMS["partner"], 0, *self.new, self.scale[1], len(self.words), **kw)
+                self.assertEqual(got[0]["full card"], [{"epoch": 4, "training": training, "chunk": 40}])
+                self.same(calm, got)
+
+    def test_full_outside_a_chunk_stops(self):
+        with mock.patch.object(torch.optim.Adam, "step", side_effect=torch.cuda.OutOfMemoryError("no room")):
+            with self.assertRaises(torch.cuda.OutOfMemoryError):
+                C.fit(P.ARMS["role"], 0, *self.new, self.scale[1], len(self.words))
+
+    def test_what_is_refused(self):
+        for size in (0, -3, 2.5, True):
+            with self.assertRaisesRegex(ValueError, "at least one sentence"):
+                C.LazyScale(self.new[0], size)
+            with self.assertRaisesRegex(ValueError, "at least one sentence"):
+                C.fit(P.ARMS["role"], 0, *self.new, self.scale[1], len(self.words), size=size)
+        with mock.patch.object(C.R, "margins", lambda arm, prm, x, rows: prm["read"].sum((1, 2))[:, None] * float("nan")):
+            with self.assertRaisesRegex(ValueError, "training loss is not finite"):
+                C.fit(P.ARMS["role"], 0, *self.new, self.scale[1], len(self.words))
 
     def test_training_families_only(self):
         with self.assertRaisesRegex(ValueError, "training families"):

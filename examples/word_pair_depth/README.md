@@ -17,13 +17,16 @@ Share right on the 15 scored families, near clue (`results/pair_pilot_v1.json`; 
 | Partner, new shape, one inside the other | 50 | 56 | 41 | 25 | 22 | 15 | 12 | 40 | 98 | 98 | 99 | 98 | 93 |
 | Sense of one word, new wording | 50 | 83 | 81 | 73 | 74 | 71 | 71 | 73 | 73 | 76 | 78 | 80 | 80 |
 
-- **On shapes it trained on, who did it with whom is there by layer 4 or 5.** Nothing is left to gain above that.
-- **On shapes it never trained on, it takes until layer 8.** Below that the readout is often *worse* than guessing: what it
+- **On shapes it trained on, who did it with whom is there by layer 4 or 5.** This readout is then at its
+  ceiling, which isn't proof that higher layers hold nothing more.
+- **On shapes it never trained on, both carry over well by layer 8.** The side-by-side one already does at layer 6
+  (97%), the nested one not before layer 8. Lower down the readout is often *worse* than guessing: what it
   learned from the trained shapes points to the wrong person. It probably leans on places or on pattern pieces that change
   their meaning in the new shape. That is a guess, and nothing here tests it.
 - **One word's sense doesn't climb in a clear way.** Its bands are wide, because 15 families are one family per word.
-- **One of the two words is often enough.** With only the candidates read in context, and the asker at layer 0, late layers
-  do as well as with both (difference -0.001, interval -0.003 to 0.001). One word's state then carries its partner's name or place.
+- **The asker needn't be read in context.** With both candidates read in context, and the asker at layer 0 (its name and
+  place), late layers do as well as with all in context (difference -0.001, interval -0.003 to 0.001). That doesn't tell what
+  the candidates' states carry.
 
 **What the rules decide.** Near clue; the comparison with sense is exploratory, because early partner accuracy (0.909) is above
 the 0.90 that was allowed; 43 families for part 1. Late minus early on new wording is +0.087 (0.067 to 0.109) for the
@@ -168,4 +171,6 @@ card, and halves them when the card is full.
 
 On made-up states all six arms keep the same epochs and losses as `pair_run.fit`, with weights within 0.000002. At the
 pilot's size (1,248 training sentences, six epochs, a cloud processor) the peak fell from 2.6 to 0.5 GB at 128
-sentences a chunk, at the same speed. **The card path hasn't run on a card yet**; only its fallback was tested, with a simulated error.
+sentences a chunk, at the same speed. The record names the device, the number type, the chunk size that fitted and every
+time the card was full. **The card path hasn't run on a card yet.** Its fallback was tested with simulated errors, also after
+several chunks had added their gradients. It needs one small rehearsal on the card, on John's yes, before the real test.
