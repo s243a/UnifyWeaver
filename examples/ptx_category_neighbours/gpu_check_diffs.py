@@ -36,7 +36,8 @@ rows and another measure of work, so each update is held to its moves, its affec
 categories and its number of changed counts, and the end to all three hashes, in place
 of a recount. Every update's picks are read back, on a clock of their own. And a few times on
 the way all picks are worked out from the ledger, and some counts by walks over it,
-of categories whose count has changed and of any others.
+of categories whose count has changed and of any others. Which ones is drawn by the counts that
+are being checked, so the walks are a look and no proof; the hashes at the end are.
 
 It runs in a process of its own under the limits and guards of gpu_check_sweep.py:
 it doesn't start if the folder exists, the code isn't the named commit, or the
@@ -172,16 +173,17 @@ def look(log: G.Log, after: int, live: D.Live, ledger: Ledger, before: np.ndarra
                     seen.add(y)
                     todo.append(y)
         return seen
-    near, walked = counts <= FAR, {}
+    near, walked, sample = counts <= FAR, {}, []
     for kind, pool in (("changed", np.flatnonzero(near & (counts != before))), ("any", np.flatnonzero(near))):
         some = rng.choice(pool, min(WALKS, len(pool)), replace=False).tolist() if len(pool) else []
         for x in some:
             below = reached(x + 1, lambda p: child[start[p - 1]:start[p]].tolist())
             own = reached(x + 1, ledger.of) & below if x + 1 in below else set()
+            sample.append([x + 1, int(counts[x]), len(below) - len(own)])
             if len(below) - len(own) != counts[x]:
                 raise G.Wrong(f"the count of {x + 1} after {after} updates: {counts[x]}, by a walk {len(below) - len(own)}")
         walked[kind] = len(some)
-    log("looked", after=after, picks=live.n, walked=walked, wrong=0, seconds=round(time.perf_counter() - t, 2))
+    log("looked", after=after, picks=live.n, walked=walked, sample=sample, wrong=0, seconds=round(time.perf_counter() - t, 2))
     return counts
 
 
@@ -306,7 +308,8 @@ def child(a: argparse.Namespace) -> int:
             full(log, pick, engine, a, want, native, plan)
             if plan:
                 log("launches", sweep=launched["sweep"], pick=launched["pick"], write=launched["write"],
-                    cuda=any(m.split(".")[0] == "cuda" for m in sys.modules), most_mb=G.peak_mb())
+                    cuda=any(m.split(".")[0] == "cuda" for m in sys.modules), most_mib=G.peak_mb(),
+                    kernels_compiled_seconds=None if cardless(a) else engine.seconds["compile"])
         finally:
             engine.close()
         log("done")
@@ -343,6 +346,35 @@ def other_updates(log: List[Dict[str, Any]], like: List[Dict[str, Any]], build: 
         if e != f:
             out.append(e.get("number", e["stage"]))
     return out
+
+
+def unseen(log: List[Dict[str, Any]], n: int, a: argparse.Namespace) -> List[str]:
+    """What the looks of a build, its clocks and its memory should say and don't. The log has every stage in its place."""
+    def whole(x: Any, least: int, most: int) -> bool:
+        return type(x) is int and least <= x <= most
+
+    def clock(x: Any) -> bool:
+        return type(x) in (int, float) and math.isfinite(x) and x >= 0
+    short, updates = [], [e for e in log if e["stage"] == "update"]
+    looks, due = [e for e in log if e["stage"] == "looked"], [k for k in LOOKS if k < len(updates)]
+    for e, k in zip(looks, due):
+        walked, sample = e.get("walked"), e.get("sample")
+        if not (e.get("after") == k and e.get("picks") == n and e.get("wrong") == 0 and clock(e.get("seconds"))
+                and isinstance(walked, dict) and set(walked) == {"changed", "any"} and whole(walked["changed"], 0, WALKS)
+                and walked["any"] == min(WALKS, n) and isinstance(sample, list) and len(sample) == walked["changed"] + walked["any"]
+                and all(isinstance(s, list) and len(s) == 3 and whole(s[0], 1, n) and whole(s[1], 0, FAR) and s[1] == s[2] for s in sample)):
+            short.append(f"the look before update {k + 1} isn't one")
+    parts = ("stage", "write", "pick", "answers", "all")
+    short += [f"update {e.get('number')} lacks a time" for e in updates if not all(clock(e.get("ms", {}).get(k)) for k in parts)][:3]
+    first = {e["stage"]: e for e in reversed(log)}
+    compiled = first["launches"].get("kernels_compiled_seconds")
+    if not (clock(first["started"].get("seconds")) and clock(first["library"].get("seconds"))
+            and (compiled is None if cardless(a) else clock(compiled))):
+        short.append("the start, the library or the kernels lack a time")
+    most = first["launches"].get("most_mib")              # the process's own high water, where the watcher only looks now and then
+    if not whole(most, 1, 2 ** 30) or most * 2 ** 20 > a.memory_gb * G.GB:
+        short.append(f"{most} MiB of memory at most, for a limit of {a.memory_gb:g} GB")
+    return short
 
 
 def unkept(log: List[Dict[str, Any]], a: argparse.Namespace) -> List[str]:
@@ -439,7 +471,9 @@ def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any]
         short.append("the code changed during the run")
     if stages != due:
         short.append(f"the log doesn't go as it should: {dict(Counter(stages))}")
-    elif not (code or short or wrong):
+    elif plan:
+        short += unseen(log, want["categories"], a)
+    if not (code or short or wrong):
         try:
             wrong = files(Path(a.out), log, want, Path(a.graph), not (a.counts or plan)) + (unkept(log, a) if plan else [])
             if a.like:                                # as many lines as here: `unlike` and the stages say so

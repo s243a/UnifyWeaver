@@ -585,7 +585,27 @@ class RunTest(unittest.TestCase):
                 self.assertTrue(all("answers" in e["ms"] for e in log if e["stage"] == "update"))
                 self.assertIn("answers", said["times"]["1"]["parts_median_ms"])
                 # the same log judged with something else in it
-                a = type("A", (), {"build": build, "cpu": True})
+                a = type("A", (), {"build": build, "cpu": True, "memory_gb": 2.0})
+                n = self.want["categories"]
+                self.assertEqual(R.unseen(log, n, a), [])
+                look = next(i for i, e in enumerate(log) if e["stage"] == "looked")
+                sample = log[look]["sample"]
+                for more in ({"after": 2}, {"picks": 0}, {"wrong": 99}, {"walked": {"changed": 0}}, {"walked": {"changed": 0, "any": 3}},
+                             {"sample": []}, {"sample": sample[1:]}, {"sample": [[1, 2, 3], *sample[1:]]}, {"sample": [[0, 1, 1], *sample[1:]]},
+                             {"seconds": float("nan")}, {"sample": None}, {"walked": None}):
+                    with self.subTest(look=more):
+                        self.assertEqual(R.unseen([*log[:look], {**log[look], **more}, *log[look + 1:]], n, a), ["the look before update 2 isn't one"])
+                        bare = {k: v for k, v in log[look].items() if k not in more}
+                        self.assertEqual(len(R.unseen([*log[:look], bare, *log[look + 1:]], n, a)), 1)
+                last = len(log) - 2
+                for more in ({"most_mib": None}, {"most_mib": 1908}, {"most_mib": 0}, {"kernels_compiled_seconds": 1.0}):
+                    with self.subTest(end=more):
+                        self.assertEqual(len(R.unseen([*log[:last], {**log[last], **more}, log[-1]], n, a)), 1)
+                self.assertEqual(R.unseen([*log[:last], {**log[last], "most_mib": 1907}, log[-1]], n, a), [])
+                first = next(i for i, e in enumerate(log) if e["stage"] == "update")
+                for value in None, -1, float("inf"), float("nan"), "1", True:
+                    ms = {**log[first]["ms"], "answers": value}
+                    self.assertEqual(R.unseen([*log[:first], {**log[first], "ms": ms}, *log[first + 1:]], n, a), ["update 1 lacks a time"])
                 self.assertEqual(R.unkept(log, a), [])
                 self.assertEqual(R.other_updates(log, G.read_log(like), build), [])
                 changed = [{**e, "counts_changed": -1} if e.get("number") == 3 else e for e in log]
