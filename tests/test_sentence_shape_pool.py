@@ -5,12 +5,15 @@
 import contextlib
 import io
 import json
+import os
+import shutil
 import sys
 import tempfile
 import unittest
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -73,21 +76,41 @@ class Pool(unittest.TestCase):
 
 
 class Review(unittest.TestCase):
-    def work(self, folder, change=lambda name, n, line: line, receipt=lambda name, r: r, reader="gemini"):
-        """A folder as shape_read.py leaves it, with the right answers."""
-        right, w = {i["id"]: r for _, i, r, _ in V.items()}, Path(folder)
-        for d in ("setup", "replies", "receipts"):
-            (w / d).mkdir(exist_ok=True)
-        setup = {"program": reader, "version": "1", "model": "m", "session": "probe", "tools_offered": 0}
-        (w / "setup" / f"{reader}.json").write_text(json.dumps(setup))
-        bound = R.sha((w / "setup" / f"{reader}.json").read_bytes())
-        for name, rows in V.packets()[1].items():
-            lines = [change(name, n, f"{n},{'AB'[i['who'].index(right[i['id']])]},yes,") for n, i in enumerate(rows, 1)]
-            reply = ("\n".join([R.HEAD, *lines]) + "\n").encode()
-            (w / "replies" / f"{name}_{reader}.txt").write_bytes(reply)
-            r = {"packet": name, "reader": reader, "version": "1", "model": "m", "session": name, "started": "", "try": 1, "setup": bound, "tools_offered": 0,
-                 "tool_calls": 0, "sent": V.digests()["files"][name], "reply": R.sha(reply), "log": "", "attest": "", "first_try": None}
-            (w / "receipts" / f"{name}_{reader}.json").write_text(json.dumps(receipt(name, r)))
+    def work(self, t, change=lambda reader, name, n, line: line, bad=()):
+        """A folder as both readers leave it, filed by shape_read.py itself, with the right answers. In `bad`, the first reply is no table."""
+        right, count = {i["id"]: r for _, i, r, _ in V.items()}, iter(range(99))
+        V.main(["make", f"{t}/packets"])
+        for reader in R.READERS:
+            log = f"logs/setup_{reader}.log"
+            R.new(f"{t}/{log}", b"{}")
+            R.new(f"{t}/setup/{reader}.json", {"program": reader, "version": "1", "model": "m", "session": f"probe {reader}", "command": "c", "given": "g",
+                                               "tools_offered": 0, "evidence": {log: R.sha(b"{}")}, "attest": self.word(reader, R.BY_READER_OF_SETUP)})
+        for reader in R.READERS:
+            for name, rows in V.packets()[1].items():
+                lines = [change(reader, name, n, f"{n},{'AB'[i['who'].index(right[i['id']])]},yes,") for n, i in enumerate(rows, 1)]
+                for reply in ["Here are my answers."] * ((reader, name) in bad) + ["\n".join([R.HEAD, *lines])]:
+                    sent, row = R.begin(t, name, reader)
+                    session = f"s{next(count)}"
+                    said = {"version": "1", "model": "m", "session": session, "tools_offered": 0, "tool_calls": 0, "attest": self.word(reader, R.BY_READER_OF_LOG)}
+                    R.put(t, row, reply, self.log(reader, session, sent.decode(), reply), said)
+
+    @staticmethod
+    def word(reader, other):
+        return R.BY_PROGRAM if reader == "claude" else other
+
+    @staticmethod
+    def log(reader, session, sent, reply):
+        if reader == "gemini":
+            events = [{"text": sent}, {"text": reply}]
+        else:
+            events = [{"type": "system", "subtype": "init", "session_id": session, "tools": [], "mcp_servers": [], "model": "m", "claude_code_version": "1"},
+                      {"type": "assistant", "message": {"model": "m", "content": [{"type": "text", "text": reply}]}}, {"type": "result", "result": reply}]
+        return "\n".join(map(json.dumps, events)).encode()
+
+    def setUp(self):
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
 
     def test_every_shape_is_spread_over_the_files(self):
         got = Counter((f, s.kind, s.shape) for f, _, _, s in V.items())
@@ -98,22 +121,68 @@ class Review(unittest.TestCase):
                 self.assertLessEqual(max(per), 5, (k, shape, per))
 
     def test_answers_come_back_to_their_sentences(self):
+        def change(reader, f, n, x):
+            return f"{n},T,awkward,a note, with a comma" if (reader, f, n) == ("gemini", "shapes2", 3) else x
         with tempfile.TemporaryDirectory() as t:
-            self.work(t, lambda f, n, x: x.replace(",A,", ",T,").replace(",B,", ",T,").replace("yes,", "awkward,a note, with a comma") if (f, n) == ("shapes2", 3) else x)
-            rows = V.read_answers(t, "gemini")
-            odd = [r for r, (_, _, x, _) in zip(rows, V.items()) if r["who"] != x]
-            self.assertEqual([(r["who"], r["natural"], r["note"]) for r in odd], [("cannot tell", "awkward", "a note, with a comma")])
+            self.work(t, change, bad={("gemini", "shapes5"), ("claude", "shapes1")})
+            with self.assertRaises((SystemExit, FileNotFoundError)):                                # not without the last check
+                V.read_answers(t)
+            R.finish(t)
+            shutil.rmtree(f"{t}/logs")
+            got = V.read_answers(t)
+            odd = {k: [(r["who"], r["natural"], r["note"]) for r, (_, _, x, _) in zip(v, V.items()) if r["who"] != x] for k, v in got.items()}
+            self.assertEqual(odd, {"claude": [], "gemini": [("cannot tell", "awkward", "a note, with a comma")]})
 
     def test_what_does_not_fit_is_refused(self):
-        edit = lambda **k: lambda name, r: {**r, **k} if name == "shapes4" else r  # noqa: E731
-        for bad in (edit(sent="0"), edit(reply="0"), edit(setup="0"), edit(tool_calls=1), edit(model="other"), edit(session="shapes1"),
-                    edit(session="probe"), edit(packet="shapes1"), edit(extra=1), edit(first_try="0")):
-            with tempfile.TemporaryDirectory() as t, self.assertRaises(ValueError):
-                self.work(t, receipt=bad)
-                V.read_answers(t, "gemini")
-        with tempfile.TemporaryDirectory() as t, self.assertRaises(ValueError):
-            self.work(t, lambda f, n, x: "" if (f, n) == ("shapes6", 85) else x)                     # a partial reply
-            V.read_answers(t, "gemini")
+        def edit(path, change, then=None):
+            def go(t):
+                p = Path(t) / path
+                x = json.loads(p.read_bytes())
+                x.update(change)
+                p.write_text(json.dumps(x))
+                if then:                                                                            # also make the claimed hash fit
+                    then(t)
+            return go
+
+        def write(path, text):
+            return lambda t: (Path(t) / path).write_bytes(text)
+
+        def reply(name, text):
+            """Another reply, with its hash put into the receipt."""
+            return lambda t: (write(f"replies/{name}.txt", text)(t), edit(f"receipts/{name}.json", {"reply": R.sha(text)})(t))
+        table = (R.HEAD + "\n").encode() + b"".join(b"%d,A,yes,\n" % n for n in range(1, 86))
+        faults = {
+            "a changed packet": write("packets/shapes3.txt", b"x"), "a packet too many": write("packets/shapes7.txt", b"x"),
+            "a stop": write("STOPPED", b"x"), "a file too many": write("receipts/shapes9_gemini.json", b"{}"), "a reply too many": write("replies/x.txt", b"x"),
+            "no first try": lambda t: os.remove(f"{t}/receipts/shapes2_claude.try1.json"), "no receipt": lambda t: os.remove(f"{t}/receipts/shapes2_claude.json"),
+            "no bad reply": lambda t: os.remove(f"{t}/replies/shapes1_gemini.bad.txt"), "no setup": lambda t: os.remove(f"{t}/setup/claude.json"),
+            "a bad reply that was fine": reply("shapes1_gemini.bad", table), "a partial reply": reply("shapes4_gemini", table[:-12]),
+            "a changed reply": write("replies/shapes4_gemini.txt", table), "another try": edit("receipts/shapes4_gemini.try1.json", {"started": "x"}),
+            "a tool call": edit("receipts/shapes4_gemini.json", {"tool_calls": 1}), "another model": edit("receipts/shapes4_claude.json", {"model": "n"}),
+            "the session of a failed try": edit("receipts/shapes4_gemini.json", {"session": "s0"}), "the session of a setup": edit("receipts/shapes4_gemini.json", {"session": "probe claude"}),
+            "nobody read the log": edit("receipts/shapes4_gemini.json", {"attest": "no"}), "another setup": edit("setup/gemini.json", {"given": "more"}),
+            "no first receipt": edit("receipts/shapes1_gemini.json", {"first_try": None}), "a changed log": write("logs/shapes5_claude.log", b"{}"),
+            "changed evidence": write("logs/setup_gemini.log", b"x")}
+        with tempfile.TemporaryDirectory() as top:
+            self.work(f"{top}/good", bad={("gemini", "shapes1")})
+            for k, (what, fault) in enumerate(faults.items()):
+                with self.subTest(what):
+                    t = shutil.copytree(f"{top}/good", f"{top}/{k}")
+                    fault(t)
+                    with self.assertRaises(SystemExit):
+                        R.finish(t)
+            R.finish(f"{top}/good")                                                                 # and after the way back, without logs
+            shutil.rmtree(f"{top}/good/logs")
+            faults["the manifest"] = edit("manifest.json", {"attest": "no"})
+            faults["a log that the manifest doesn't know"] = edit("receipts/shapes4_gemini.json", {"log": "0"})
+            for k, (what, fault) in enumerate(faults.items()):
+                if "changed log" not in what and "evidence" not in what:
+                    with self.subTest(f"back: {what}"):
+                        t = shutil.copytree(f"{top}/good", f"{top}/back{k}")
+                        fault(t)
+                        with self.assertRaises(SystemExit):
+                            V.read_answers(t)
+            self.assertEqual(set(V.read_answers(f"{top}/good")), {"claude", "gemini"})
 
     def test_the_form_of_a_reply(self):
         good = "n,who,natural,note\n1,A,yes,\n2,T,awkward,odd, really\n"
@@ -124,7 +193,7 @@ class Review(unittest.TestCase):
             self.assertIsNone(R.answers(bad, 2), bad)
 
     def test_packets_are_written_once_and_checked(self):
-        with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):
+        with tempfile.TemporaryDirectory() as t:
             V.main(["make", f"{t}/packets"])
             R.check(t)
             self.assertEqual(R.rows(R.packet(t, "shapes2").decode()), len(V.packets()[1]["shapes2"]))
@@ -136,28 +205,51 @@ class Review(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     call()
 
-    def test_a_packet_is_never_sent_twice_and_gemini_comes_first(self):
-        with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):
+    def test_nothing_is_sent_twice_or_after_trouble(self):
+        said = {"version": "1", "model": "m", "session": "s1", "tools_offered": 0, "tool_calls": 0, "attest": ""}
+
+        def refused(t, *names, reader="gemini"):
+            for n in names:
+                with self.assertRaises(SystemExit):
+                    R.begin(t, n, reader)
+        with tempfile.TemporaryDirectory() as t:
             V.main(["make", f"{t}/packets"])
             for x in R.READERS:
                 R.new(f"{t}/setup/{x}.json", {"version": "1", "model": "m", "session": "probe", "tools_offered": 0})
-            with self.assertRaises(SystemExit):
-                R.begin(t, "shapes1", "claude")
-            sent, row = R.begin(t, "shapes1", "gemini")
-            with self.assertRaises(SystemExit):
-                R.begin(t, "shapes1", "gemini")
-            said = {"version": "1", "model": "m", "session": "s1", "tools_offered": 0, "tool_calls": 0, "attest": ""}
+            refused(t, "shapes1", reader="claude")                                                 # Gemini comes first
+            _, row = R.begin(t, "shapes1", "gemini")
+            refused(t, "shapes1", "shapes2")                                                       # no receipt yet: nothing else either
             R.put(t, row, "not a table", b"", said)
-            _, again = R.begin(t, "shapes1", "gemini")                                    # the one retry
+            refused(t, "shapes2")                                                                  # the one retry comes first
+            _, again = R.begin(t, "shapes1", "gemini")
             self.assertEqual(again["try"], 2)
+            shutil.copytree(t, f"{t}/b")
             R.put(t, again, "not a table", b"", {**said, "session": "s2"})
+            refused(t, "shapes1", "shapes2")                                                       # twice in a wrong form
             with self.assertRaises(SystemExit):
-                R.begin(t, "shapes1", "gemini")
-            _, row = R.begin(t, "shapes2", "gemini")
-            with self.assertRaises(SystemExit):
-                R.put(t, row, "x", b"", {**said, "session": "s3", "tool_calls": 1})
-            with self.assertRaises(SystemExit):                                            # a tool call stops everything
-                R.begin(t, "shapes3", "gemini")
+                R.put(f"{t}/b", again, "x", b"", {**said, "session": "s3", "tool_calls": 1})
+            self.assertTrue(os.path.exists(f"{t}/b/STOPPED"))                                      # a tool call stops everything
+            refused(f"{t}/b", "shapes2")
+
+    def test_claude_code_is_asked_without_anything_else(self):
+        """With a stand-in for the program, which shows its input and where it ran."""
+        with tempfile.TemporaryDirectory() as t:
+            V.main(["make", f"{t}/w/packets"])
+            stand_in = Path(t) / "claude"
+            stand_in.write_text("#!" + sys.executable + "\nimport json, os, sys\nsent = sys.stdin.read()\n"
+                                "s = {'session_id': os.urandom(4).hex()}\nr = 'ready' if len(sent) < 99 else 'no table'\n"
+                                "assert not os.listdir('.')\n"
+                                "for e in ({'type': 'system', 'subtype': 'init', 'tools': [], 'mcp_servers': [], 'model': 'm', 'claude_code_version': '1'},\n"
+                                "          {'type': 'assistant', 'message': {'model': 'm', 'content': [{'type': 'text', 'text': r}]}}, {'type': 'result', 'result': r}):\n"
+                                "    print(json.dumps({**e, **s}))\n")
+            stand_in.chmod(0o755)
+            with mock.patch.object(R, "CLAUDE", [str(stand_in)]), mock.patch.object(R, "READERS", ("claude",)), mock.patch.object(R, "pinned", lambda p=R.pinned(): p):
+                R.setup(f"{t}/w", "claude")
+                for n in R.pinned():
+                    R.new(f"{t}/w/receipts/{n}_gemini.json", {})
+                R.claude(f"{t}/w", "shapes1")
+            got = json.loads(R.data(f"{t}/w/receipts/shapes1_claude.bad.json"))
+            self.assertEqual((got["sent"], got["tool_calls"], got["try"]), (R.pinned()["shapes1"], 0, 1))
 
     def test_no_name_or_kind_of_the_study_reaches_a_reader(self):
         for text in V.packets()[0].values():

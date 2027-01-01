@@ -11,6 +11,7 @@ After prototypes/how_long/reading.py (draft #4753), which dot reviewed; only the
     python3 shape_read.py send WORK shapes1             writes down that Gemini gets this packet now, and prints the file to send
     python3 shape_read.py file WORK shapes1 said.json   files Gemini's reply, and who read its log
     python3 shape_read.py claude WORK shapes1           sends a packet to Claude Code and files what it gives
+    python3 shape_read.py finish WORK                   checks everything again, logs too, and writes manifest.json for the way back
 
 WORK has packets/. This adds setup/, receipts/, replies/ and logs/. Logs hold account details and stay on the machine. No answer is printed.
 Every try is written down before anything is sent. So a try that ends without a receipt, for whatever reason, is never repeated here."""
@@ -30,6 +31,8 @@ SETUP = {'program', 'version', 'model', 'session', 'command', 'given', 'tools_of
 BY_PROGRAM = 'shape_read.py read this from the whole event log that the program printed'
 BY_READER_OF_LOG = 'I read the whole log of this session. It is complete, and it shows no tool call, asked for or run.'
 BY_READER_OF_SETUP = 'The files named in evidence show that a new session is given this and nothing else, that nothing is searched, remembered or carried over by itself, and that the log has every tool call, asked for or run.'
+BY_FINISH = 'shape_read.py finish checked every file named here, logs included, on the machine where the sessions ran'
+TRY = {'packet', 'reader', 'try', 'started', 'sent', 'setup'}
 HEAD = 'n,who,natural,note'
 CLAUDE = ['claude', '-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands',
           '--system-prompt', 'You answer what the message asks.', '--output-format', 'stream-json', '--verbose']
@@ -109,11 +112,18 @@ def begin(work, name, reader):
         raise SystemExit('stopped before: nothing was sent')
     if reader != 'gemini' and {f'{n}_gemini.json' for n in pinned()} - set(os.listdir(f'{work}/receipts') if os.path.isdir(f'{work}/receipts') else []):
         raise SystemExit('Gemini comes first: nothing was sent')
-    if os.path.exists(f'{here}.json') or os.path.exists(f'{here}.bad2.json'):
+    for n in pinned():
+        for other in READERS:
+            there = {e: os.path.exists(f'{work}/receipts/{n}_{other}.{e}json') for e in ('', 'try1.', 'bad.', 'try2.', 'bad2.')}
+            if there['bad2.']:
+                raise SystemExit(f'{n}_{other} came twice in a wrong form: nothing was sent, ask first')
+            if (there['try1.'] and not (there[''] or there['bad.'])) or (there['try2.'] and not there['']):
+                raise SystemExit(f'{n} went to {other} already and has no receipt: nothing was sent, ask first')
+            if there['bad.'] and not there['try2.'] and (n, other) != (name, reader):
+                raise SystemExit(f'{n}_{other} has its second try first: nothing was sent')
+    if os.path.exists(f'{here}.json'):
         raise SystemExit(f'{name} is done for {reader}: nothing was sent')
     k = 2 if os.path.exists(f'{here}.bad.json') else 1
-    if os.path.exists(f'{here}.try{k}.json'):
-        raise SystemExit(f'{name} went to {reader} already and has no receipt: nothing was sent, ask first')
     setup, sent = data(f'{work}/setup/{reader}.json'), packet(work, name)
     row = {'packet': name, 'reader': reader, 'try': k, 'started': now(), 'sent': sha(sent), 'setup': sha(setup)}
     new(f'{here}.try{k}.json', row)
@@ -198,7 +208,7 @@ def setup(work, program, found=''):
         probe = [data(row.pop(k, '')) for k in ('probe_log', 'probe_sent', 'probe_reply')]
         if not holds(probe[0], probe[1].decode(), probe[2].decode()):
             raise SystemExit('the log of the throwaway session does not hold its message and its reply, so no later log could be checked')
-        if row.get('program') != program or program != 'gemini' or row.get('attest') != BY_READER_OF_SETUP or not row.get('evidence') or any(sha(data(p)) != h for p, h in row['evidence'].items()):
+        if row.get('program') != program or program != 'gemini' or row.get('attest') != BY_READER_OF_SETUP or not row.get('evidence') or any(not p.startswith('logs/') or sha(data(f'{work}/{p}')) != h for p, h in row['evidence'].items()):
             raise SystemExit('not what shows the setup')
     if set(row) != SETUP or not all(isinstance(row[k], str) and row[k] for k in SETUP - {'tools_offered', 'evidence'}) or not isinstance(row['tools_offered'], int):
         raise SystemExit(f'the setup needs {sorted(SETUP)}')
@@ -242,7 +252,68 @@ def file(work, name, found):
     put(work, row, reply, log, x)
 
 
+def audit(work, logs):
+    """Both readers' answers, {reader: {packet: [(who, natural, note)]}}, only if every file is there, fits all others, and nothing else is there.
+    With logs, on the machine where the sessions ran. Without, the manifest stands for them."""
+    def need(ok, what):
+        if not ok:
+            raise SystemExit(f'not accepted: {what}')
+
+    def read(path):
+        need(os.path.isfile(f'{work}/{path}'), f'{path} is missing')
+        seen[path] = sha(data(f'{work}/{path}'))
+        return data(f'{work}/{path}')
+    seen, out, sessions, times = {}, {}, [], {r: [] for r in READERS}
+    need(not os.path.exists(f'{work}/STOPPED'), 'the reading was stopped')
+    check(work)
+    for reader in READERS:
+        raw = read(f'setup/{reader}.json')
+        setup, out[reader] = json.loads(raw), {}
+        need(set(setup) == SETUP and setup['program'] == reader and setup['attest'] == (BY_PROGRAM if reader == 'claude' else BY_READER_OF_SETUP), f'setup/{reader}.json')
+        need(setup['evidence'] and all(p.startswith('logs/') and (not logs or sha(data(f'{work}/{p}')) == h) for p, h in setup['evidence'].items()), f'the evidence of {reader}')
+        sessions.append(setup['session'])
+        for name in pinned():
+            sent, here, first = packet(work, name), f'{name}_{reader}', None
+            twice = os.path.exists(f'{work}/receipts/{here}.bad.json')
+            for k, end in ((1, '.bad'), (2, '')) if twice else ((1, ''),):
+                row, receipt = json.loads(read(f'receipts/{here}.try{k}.json')), read(f'receipts/{here}{end}.json')
+                x, reply = json.loads(receipt), read(f'replies/{here}{end}.txt')
+                need(set(row) == TRY and row == {**row, 'packet': name, 'reader': reader, 'try': k, 'sent': sha(sent), 'setup': sha(raw)}, f'{here}: its try {k}')
+                need(set(x) == RECEIPT and {i: x[i] for i in TRY} == row, f'{here}{end}: its receipt and its try')
+                need(x['reply'] == sha(reply) and x['first_try'] == first and x['tool_calls'] == 0 and x['attest'] == (BY_PROGRAM if reader == 'claude' else BY_READER_OF_LOG), f'{here}{end}: its receipt')
+                need(all(x[i] == setup[i] for i in ('version', 'model', 'tools_offered')), f'{here}{end}: not the version, the model or the tools of the setup')
+                said = answers(reply.decode(), rows(sent.decode()))
+                need((said is None) == (end == '.bad'), f'{here}{end}: the form of its reply')
+                if logs:
+                    log = read(f'logs/{here}{end}.log')
+                    need(x['log'] == sha(log), f'{here}{end}: its log')
+                    if reader == 'claude':
+                        gave, found = read_log(log)
+                        need(gave.encode() == reply and all(x[i] == v for i, v in found.items()), f'{here}{end}: what its log shows')
+                    else:
+                        need(holds(log, sent.decode(), reply.decode()), f'{here}{end}: what its log shows')
+                else:
+                    seen[f'logs/{here}{end}.log'] = x['log']
+                sessions.append(x['session'])
+                times[reader].append(x['started'])
+                first = sha(receipt)
+            out[reader][name] = said
+    need(all(isinstance(s, str) and s for s in sessions) and len(set(sessions)) == len(sessions), 'two tries or setups share a session')
+    need(max(times['gemini']) <= min(times['claude']), 'Claude read before Gemini was done')
+    for d in ('setup', 'receipts', 'replies'):
+        need({f'{d}/{f}' for f in os.listdir(f'{work}/{d}')} == {p for p in seen if p.startswith(f'{d}/')}, f'{d}/ has other files')
+    if logs:
+        return out, {'attest': BY_FINISH, 'files': seen}
+    need(json.loads(data(f'{work}/manifest.json')) == {'attest': BY_FINISH, 'files': seen}, 'the manifest')
+    return out, None
+
+
+def finish(work):
+    new(f'{work}/manifest.json', audit(work, True)[1])
+    print('all fits: send back packets/, setup/, receipts/, replies/ and manifest.json, and keep logs/ here')
+
+
 if __name__ == '__main__':
     if len(sys.argv) < 3:
         raise SystemExit(__doc__)
-    {'check': check, 'setup': setup, 'claude': claude, 'send': send, 'file': file}[sys.argv[1]](*sys.argv[2:])
+    {'check': check, 'setup': setup, 'claude': claude, 'send': send, 'file': file, 'finish': finish}[sys.argv[1]](*sys.argv[2:])

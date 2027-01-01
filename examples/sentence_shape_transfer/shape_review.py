@@ -11,7 +11,7 @@ of its shapes, and every training set in four of its eight. The order of the peo
 and the person asked about take turns.
 
     python3 examples/sentence_shape_transfer/shape_review.py make OUTDIR
-    python3 examples/sentence_shape_transfer/shape_review.py import WORK gemini      # WORK as shape_read.py left it; or claude
+    python3 examples/sentence_shape_transfer/shape_review.py import WORK      # both readers, as shape_read.py finish left them
     python3 examples/sentence_shape_transfer/shape_review.py gate [reviewer]
 """
 
@@ -114,31 +114,16 @@ def digests():
             "files": {k: sha(v) for k, v in text.items()}, "key": sha(json.dumps(key, sort_keys=True))}
 
 
-def read_answers(work, reviewer):
-    """A reader's answers in the order of items(), only if every packet, setup, try, reply and receipt fits the pinned files."""
-    lock, out, sessions = json.loads((HERE / "shape_packets_v1.json").read_text(encoding="utf-8")), {}, set()
-    if lock != digests():
-        raise ValueError("the sentences or the packets are not the pinned ones")
-    setup = (Path(work) / "setup" / f"{reviewer}.json").read_bytes()
-    bound = json.loads(setup)
-    for name, rows in packets()[1].items():
-        here = f"{name}_{reviewer}"
-        reply, got = ((Path(work) / d / f"{here}.{e}").read_bytes() for d, e in (("replies", "txt"), ("receipts", "json")))
-        got = json.loads(got)
-        first = Path(work) / "receipts" / f"{here}.bad.json"
-        want = {"packet": name, "reader": reviewer, "sent": lock["files"][name], "reply": R.sha(reply), "setup": R.sha(setup), "tool_calls": 0,
-                "first_try": R.sha(first.read_bytes()) if first.exists() else None, "try": 1 + first.exists(),
-                **{k: bound[k] for k in ("version", "model", "tools_offered")}}
-        wrong = [k for k, v in want.items() if got.get(k) != v]
-        said = R.answers(reply.decode(), len(rows))
-        if set(got) != R.RECEIPT or wrong or said is None:
-            raise ValueError(f"{here}: the receipt or the reply doesn't fit {wrong}")
-        sessions.add(got["session"])
-        for r, (who, natural, note) in zip(rows, said):
-            out[r["id"]] = {"id": r["id"], "who": "cannot tell" if who == "T" else r["who"]["AB".index(who)], "natural": natural, "note": note}
-    if len(sessions | {bound["session"]}) != FILES + 1:
-        raise ValueError("two packets, or a packet and the setup, share a session")
-    return [out[i["id"]] for _, i, *_ in items()]
+def read_answers(work):
+    """{reader: answers in the order of items()}, only if the sentences are the pinned ones and the whole folder passes the audit."""
+    if json.loads((HERE / "shape_packets_v1.json").read_text(encoding="utf-8")) != digests():
+        raise SystemExit("the sentences or the packets are not the pinned ones")
+    said, out = R.audit(str(work), False)[0], {}
+    for reader in REVIEWERS:
+        got = {r["id"]: {"id": r["id"], "who": "cannot tell" if who == "T" else r["who"]["AB".index(who)], "natural": natural, "note": note}
+               for name, rows in packets()[1].items() for r, (who, natural, note) in zip(rows, said[reader][name], strict=True)}
+        out[reader] = [got[i["id"]] for _, i, *_ in items()]
+    return out
 
 
 def readings(reviewer):
@@ -185,12 +170,10 @@ def main(args):
                 fh.write(t.encode())
             print(name, t.count("\n") - PROMPT.count("\n") - 1)
     elif args[:1] == ["import"]:
-        if args[2] not in REVIEWERS:
-            raise SystemExit(f"a reader is one of {REVIEWERS}")
-        rows = read_answers(args[1], args[2])
-        with open(HERE / f"shape_review_v1_{args[2]}.jsonl", "xb") as fh:    # never over answers that are there
-            fh.write("".join(json.dumps(r) + "\n" for r in rows).encode())
-        print(args[2], len(rows))
+        for reader, rows in read_answers(args[1]).items():
+            with open(HERE / f"shape_review_v1_{reader}.jsonl", "xb") as fh:     # never over answers that are there
+                fh.write("".join(json.dumps(r) + "\n" for r in rows).encode())
+            print(reader, len(rows))
     elif args[:1] == ["gate"]:
         names = args[1:] or REVIEWERS
         for r in names:
