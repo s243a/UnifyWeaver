@@ -13,7 +13,8 @@ The test that [PLAN.md](PLAN.md) describes. **Built, not run:** no sentence has 
 | `packets.json` | Hashes of practice's packets. The test's are pinned with the freeze, and can't be written before |
 | `calibrate.py` | The whole procedure on planted answers |
 | `fit_bert.py`, `ask.pl` | How well each of the two fits the blank, and John's questions as blanks in templates. For practice |
-| `test_gates_test.py` | Tests, all on made-up answers |
+| `reading.py`, `practice.py`, `READING.md` | Sends each packet to one new session with a receipt, checks the receipts, and ties the penalties to them. Rehearsed only |
+| `test_gates_test.py`, `test_reading.py` | Tests, all on made-up answers |
 
 ```bash
 pip install spacy==3.8.21 numpy && python3 -m spacy download en_core_web_sm     # 3.8.0
@@ -39,6 +40,6 @@ python3 test_gates_test.py                                                      
 
 ## Still to settle before a judge reads anything
 
-- Whether Kimi or Grok can be run cleanly as the third reader, or a fresh Claude takes that place.
-- The programs that send packets and keep receipts are those of [#4753](https://github.com/s243a/UnifyWeaver/pull/4753). They need this test's packets and the third reader filled in, and another review, before anything is sent.
+- Whether Kimi or Grok settles what the first two differ on: John picks. `reading.py` can run either, and a setup on the PC has to show that it starts clean.
+- The script that sends the packets is `reading.py`, adapted from [#4753](https://github.com/s243a/UnifyWeaver/pull/4753). [READING.md](READING.md) has the steps and what dot is asked to look at before anything is sent. It has only been rehearsed with made-up replies.
 - Where the embedding of a sentence and BERT run.
