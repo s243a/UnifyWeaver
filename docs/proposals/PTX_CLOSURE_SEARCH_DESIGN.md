@@ -243,6 +243,8 @@ Each needs John's word.
 
 1. **The search in C++ from Prolog,** with the declaration, in the cloud and without a card. **Built** on John's "Build it".
 2. **One run of `cpu` and `cpu_counts` on John's PC,** on the 218 updates that are known there.
+   `gpu_check_diffs.py run ... --build cpu` does it, under the guards of the runs before. It is held to the known log: each update's moves and number of changed counts, and the hashes of the counts,
+   picks and facts at the end. Nine times on the way it works all picks out from a ledger of its own, and up to 40 counts by walks. `cpu` may not load CUDA, and `cpu_counts` may not start a sweep on the card.
 3. **The same search as PTX,** with `mostly_gpu`, in the cloud, then one run on the card.
 4. **The older ways** under the same declaration.
 
@@ -267,6 +269,7 @@ These times have the links, the searches, the counts and every check in them, an
 - *The search saves about half* of a single move's work on the counts. The three ways of counting gave the same changes.
 - *The pick is now the larger part.* It goes over all 2.6 million categories each time. In #4769's run on John's card it took 5.6 ms. So `cpu_counts` may be the
   quickest split for single moves. Nobody has timed it, and these are two machines.
+- *The pick's time moves about* on that machine: 33 ms in this run, and 35 to 97 in others. The counts stay at 4 to 5.
 - *A recount takes 5.7 to 6.1 s.* The list needed it for two batches of a hundred.
 
 ## 10. Open
