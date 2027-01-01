@@ -2,7 +2,44 @@
 
 Steps 3 and 4 of [WORD_PAIR_DEPTH_TEST.md](https://github.com/s243a/UnifyWeaver/blob/docs/layerwise-word-sense-projections/docs/proposals/WORD_PAIR_DEPTH_TEST.md):
 do BERT's higher layers say more about *who did something with whom* than about one word's sense?
-**No BERT has run on these sentences.** They are for the pilot only and may not enter the real test.
+**The pilot ran once, on Dec 31, 2026.** Its sentences are spent and may not enter the real test.
+
+![Share right by BERT layer, for known and new sentence shapes](results/pair_pilot_v1.png)
+
+## What the pilot showed
+
+Share right on the 15 scored families, near clue (`results/pair_pilot_v1.json`; the far and weak clues give the same picture for the partner):
+
+| Layer | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Partner, trained shapes, new wording | 50 | 76 | 80 | 92 | 98 | 100 | 100 | 100 | 100 | 100 | 100 | 100 | 99 |
+| Partner, new shape, side by side | 50 | 31 | 39 | 16 | 26 | 37 | 97 | 99 | 98 | 99 | 94 | 94 | 90 |
+| Partner, new shape, one inside the other | 50 | 56 | 41 | 25 | 22 | 15 | 12 | 40 | 98 | 98 | 99 | 98 | 93 |
+| Sense of one word, new wording | 50 | 83 | 81 | 73 | 74 | 71 | 71 | 73 | 73 | 76 | 78 | 80 | 80 |
+
+- **On shapes it trained on, who did it with whom is there by layer 4 or 5.** Nothing is left to gain above that.
+- **On shapes it never trained on, it takes until layer 8.** Below that the readout is often *worse* than guessing: what it
+  learned from the trained shapes points to the wrong person. It probably leans on places or on pattern pieces that change
+  their meaning in the new shape. That is a guess, and nothing here tests it.
+- **One word's sense doesn't climb in a clear way.** Its bands are wide, because 15 families are one family per word.
+- **One of the two words is often enough.** With only the candidates read in context, and the asker at layer 0, late layers
+  do as well as with both (difference -0.001, interval -0.003 to 0.001). One word's state then carries its partner's name or place.
+
+**What the rules decide.** Near clue; the comparison with sense is exploratory, because early partner accuracy (0.909) is above
+the 0.90 that was allowed; 43 families for part 1. Late minus early on new wording is +0.087 (0.067 to 0.109) for the
+partner and +0.013 (-0.059 to 0.079) for sense. Most of the partner's gain is layers 1 to 3 being low, so this planned
+number says little about the *higher* layers.
+
+**Limits.** A pilot decides nothing about the hypothesis. The new shapes were named exploratory before the run, and there
+are only two of them, so "layer 8" is a description of these two and no law. Places, small words and marks alone solve all ten
+frames, so this is about sentence structure and not about meaning beyond it. Some role readouts reached the 600-epoch limit, so role
+by layer is a lower bound. The partner readouts all settled but one (weak clue, seed 0, layer 1).
+
+**The run.** Commit `3685557b9` on John's PC, processor only, exit 0, 26 minutes, 4.9 GB at the peak. The receipt
+(`results/pair_pilot_v1_receipt.json`) matches the plan, the set and every code file here. Layer 0 is exactly one half everywhere.
+`plot_pilot.py` draws the chart.
+
+## The sentences
 
 > In the old lighthouse on sunday we kept shivering because it was so COOL, and the nurse, after the baker was thanked by the coach, thanked the pilot.
 
@@ -70,8 +107,7 @@ found it odd and *hard* (difficult or firm) takes its place, and the second new 
 ## The pilot's run
 
 `pair_plan.py` holds every rule and `results/pair_plan_v1.json` fixes them, with the digest of the 62 families and of
-every encoded sentence. `pair_run.py` does the run. **It has only seen made-up numbers and BERTs
-with random weights.** The run on the real BERT needs John's own yes.
+every encoded sentence. `pair_run.py` does the run. It ran on the real BERT once, on John's yes, and isn't run again.
 
     python3 examples/word_pair_depth/pair_plan.py                                                # check the plan
     python3 examples/word_pair_depth/pair_run.py --made-up --work DIR --out DIR/made_up.json     # known answers
@@ -122,3 +158,14 @@ Choices made while writing the code, before any real state:
 - One readout per clue setting, since the real test will use one setting.
 - Sense has one projection for all words and a two-way choice for each word.
 - If no setting meets the rule, the near clue is used and the comparison with sense is exploratory.
+
+## Less memory: the states stay on disk
+
+`pair_chunks.py` is John's idea from Dec 31, for the real test. The pilot held all states of a setting in memory. Here each
+training step reads the sentences in chunks, adds up their gradients, and only then moves the weights. That is still
+one step on all sentences, apart from rounding, and not mini-batch training. It can also send the chunks to a graphics
+card, and halves them when the card is full.
+
+On made-up states all six arms keep the same epochs and losses as `pair_run.fit`, with weights within 0.000002. At the
+pilot's size (1,248 training sentences, six epochs, a cloud processor) the peak fell from 2.6 to 0.5 GB at 128
+sentences a chunk, at the same speed. **The card path hasn't run on a card yet**; only its fallback was tested, with a simulated error.
