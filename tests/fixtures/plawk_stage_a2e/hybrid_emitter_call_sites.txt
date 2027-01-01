@@ -1,0 +1,67 @@
+plawk_pattern_guard_ir(field_scalar_str_resolved(FieldIndex, Op, SSARef), FieldSeparator, GlobalBase, MatchValue, GlobalIR-GuardCallIR) :-
+    integer(FieldSeparator),
+    plawk_icmp_pred(Op, Pred),
+    format(atom(Base), '~w_fss~w', [GlobalBase, FieldIndex]),
+    llvm_emit_atom_field_slice('%line', FieldIndex, FieldSeparator, Base, FieldSliceIR),
+    format(atom(EmptyName), '~w_empty', [Base]),
+    format(atom(GlobalIR), '@.~w = private constant [1 x i8] c"\\00"', [EmptyName]),
+    format(atom(GuardCallIR),
+'~w
+  %~w_sraw = call i8* @wam_atom_to_string(i64 ~w)
+  %~w_sunset = icmp eq i64 ~w, 0
+  %~w_sptr = select i1 %~w_sunset, i8* getelementptr ([1 x i8], [1 x i8]* @.~w, i64 0, i64 0), i8* %~w_sraw
+  %~w_slen = call i64 @strlen(i8* %~w_sptr)
+  %~w_rc = call i32 @wam_strnum_cmp_slices(i8* %~w_ptr, i64 %~w_len64, i8* %~w_sptr, i64 %~w_slen)
+  %~w_ok = icmp ne i32 %~w_rc, 2
+  %~w_cmp = icmp ~w i32 %~w_rc, 0
+  ~w = and i1 %~w_ok, %~w_cmp',
+        [FieldSliceIR,
+         Base, SSARef,
+         Base, SSARef,
+         Base, Base, EmptyName, Base,
+         Base, Base,
+         Base, Base, Base, Base, Base,
+         Base, Base,
+         Base, Pred, Base,
+         MatchValue, Base, Base]).
+% Bare string-scalar pattern `name OP "lit"` (resolved to the scalar's string
+% slot atom-id SSA value). == / != compare atom ids directly (interning is
+% canonical, so equal strings share an id); the ordering ops resolve the id to
+% text and strcmp against the literal (an unset scalar, id 0, resolves to empty
+% via the literal global's trailing NUL). Mirrors the scalar-`if` string guard.
+  ~w = fcmp ~w double %~w_dq, %~w_rhs',
+        [Base, I, FieldSeparator,
+         Base, Base, K,
+         Base, M, D,
+         MatchValue, Pred, Base, Base]).
+% Field-vs-field POSIX strnum comparison shared by the single- and multi-rule
+% pattern guards. @wam_atom_field_slice_value returns bounded spans whose
+% interior fields are not NUL-terminated, so pass their pointers and lengths to
+% the slice-aware comparator (@wam_strnum_cmp_slices) WITHOUT interning them --
+% this preserves constant-memory streaming (a per-record intern would grow the
+% atom registry unboundedly). The runtime returns the comparison sign, or the
+% reserved value 2 on failure; mask that so a failure cannot accidentally
+% satisfy `!=`, `>`, or `>=`. A field beyond NF is an empty slice (awk: an
+% out-of-range field is the empty string).
+plawk_field_cmp2_guard_ir(LeftIndex, Op, RightIndex, FieldSeparator, Base,
+        MatchValue, ''-GuardCallIR) :-
+    plawk_icmp_pred(Op, Pred),
+    format(atom(LeftBase), '~w_lf~w', [Base, LeftIndex]),
+    format(atom(RightBase), '~w_rf~w', [Base, RightIndex]),
+    llvm_emit_atom_field_slice('%line', LeftIndex, FieldSeparator, LeftBase,
+        LeftSliceIR),
+    llvm_emit_atom_field_slice('%line', RightIndex, FieldSeparator, RightBase,
+        RightSliceIR),
+    format(atom(GuardCallIR),
+'~w
+~w
+  %~w_rc = call i32 @wam_strnum_cmp_slices(i8* %~w_ptr, i64 %~w_len64, i8* %~w_ptr, i64 %~w_len64)
+  %~w_ok = icmp ne i32 %~w_rc, 2
+  %~w_cmp = icmp ~w i32 %~w_rc, 0
+  ~w = and i1 %~w_ok, %~w_cmp',
+        [LeftSliceIR,
+         RightSliceIR,
+         Base, LeftBase, LeftBase, RightBase, RightBase,
+         Base, Base,
+         Base, Pred, Base,
+         MatchValue, Base, Base]).

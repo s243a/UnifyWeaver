@@ -1,0 +1,107 @@
+:- encoding(utf8).
+% SPDX-License-Identifier: MIT OR Apache-2.0
+% Copyright (c) 2026 John William Creighton (@s243a)
+%
+% Stage A2e Phase-1 characterization (hybrid @wam_strnum_cmp_slices vs gawk).
+% Local receipt only -- NOT in hosted CI (no product fragment yet; STOP before
+% port pending owner choice among investigation alternatives).
+
+:- use_module(library(filesex), [make_directory_path/1, directory_file_path/3]).
+:- use_module(library(plunit)).
+:- use_module(library(process)).
+:- use_module(library(readutil), [read_file_to_string/3]).
+:- use_module('../helpers/smoke_paths', [tmp_root/1, clean_dir/1]).
+:- use_module('../../src/unifyweaver/targets/wam_llvm_target',
+    [ write_wam_llvm_project/3
+    ]).
+
+:- dynamic user:awk_strnum_cmp_slices_invest_marker/0.
+user:awk_strnum_cmp_slices_invest_marker.
+
+clang_available :-
+    catch(( process_create(path(clang), ['--version'],
+                           [stdout(null), stderr(null), process(Pid)]),
+            process_wait(Pid, exit(0)) ), _, fail).
+
+gawk_available :-
+    catch(( process_create(path(gawk), ['--version'],
+                           [stdout(null), stderr(null), process(Pid)]),
+            process_wait(Pid, exit(0)) ), _, fail).
+
+tools_available :-
+    clang_available,
+    gawk_available.
+
+:- begin_tests(wam_llvm_awk_strnum_cmp_slices_investigation, [condition(tools_available)]).
+
+test(hybrid_extract_present_and_documents_scratch_and_kind1) :-
+    read_file_to_string(
+        'tests/fixtures/plawk_stage_a2e/hybrid_awk_strnum_cmp_slices.ll',
+        Text, []),
+    assertion(sub_string(Text, _, _, _, "define i32 @wam_strnum_cmp_slices")),
+    assertion(sub_string(Text, _, _, _, "@wam_strnum_slice_buf")),
+    assertion(sub_string(Text, _, _, _, "@wam_strnum_slice_cap")),
+    assertion(sub_string(Text, _, _, _, "call i8* @realloc")),
+    assertion(sub_string(Text, _, _, _,
+                         "call i32 @wam_strnum_cmp(i8* %ss.buf, i8 1, i8* %ss.b_dst, i8 1)")),
+    assertion(sub_string(Text, _, _, _, "ret i32 2")).
+
+test(default_emission_isolation_omits_slice_cmp_symbols) :-
+    % No product fragment yet; still pin that default LLVM lacks the hybrid
+    % slice-cmp define / scratch globals (and stays free of A2d opt-in).
+    tmp_root(Root),
+    directory_file_path(Root, 'uw_awk_scmps_invest_default', Dir),
+    clean_dir(Dir),
+    make_directory_path(Dir),
+    directory_file_path(Dir, 'module.ll', LLPath),
+    write_wam_llvm_project(
+        [user:awk_strnum_cmp_slices_invest_marker/0],
+        [module_name('awk_scmps_invest_default')],
+        LLPath),
+    read_file_to_string(LLPath, Text, []),
+    assertion(\+ sub_string(Text, _, _, _, "define i32 @wam_strnum_cmp_slices")),
+    assertion(\+ sub_string(Text, _, _, _, "@wam_strnum_slice_buf")),
+    assertion(\+ sub_string(Text, _, _, _, "@wam_strnum_slice_cap")),
+    assertion(\+ sub_string(Text, _, _, _, "define i32 @wam_strnum_cmp_int")),
+    assertion(\+ sub_string(Text, _, _, _, "define i32 @wam_strnum_cmp_double")).
+
+test(pinned_gawk_vs_hybrid_characterization) :-
+    process_create(
+        path(python3),
+        ['tests/fixtures/plawk_stage_a2e/compare_gawk_vs_hybrid_cmp_slices.py'],
+        [ stdout(pipe(Out)),
+          stderr(pipe(Err)),
+          process(Pid)
+        ]),
+    read_string(Out, _, OutStr),
+    read_string(Err, _, ErrStr),
+    close(Out),
+    close(Err),
+    process_wait(Pid, Status),
+    ( Status == exit(0)
+    ->  assertion(sub_string(OutStr, _, _, _, "CHARACTERIZATION_OK")),
+        assertion(sub_string(OutStr, _, _, _, "EVIDENCE_SCOPE=helper_level_only")),
+        assertion(sub_string(OutStr, _, _, _,
+                             "DISTINCT_FROM=wam_atom_field_slice_and_field_cmp_routes")),
+        assertion(sub_string(OutStr, _, _, _, "PROVENANCE_OK")),
+        assertion(sub_string(OutStr, _, _, _, "DISAGREE_OK pinf_vs_1")),
+        assertion(sub_string(OutStr, _, _, _, "DISAGREE_OK pnan_vs_1")),
+        assertion(sub_string(OutStr, _, _, _, "DISAGREE_OK embed_nul_12_3_vs_12")),
+        assertion(sub_string(OutStr, _, _, _, "DISAGREE_OK embed_nul_ab_c_vs_ab")),
+        assertion(sub_string(OutStr, _, _, _, "PINNED_DISAGREE_COUNT=4")),
+        assertion(sub_string(OutStr, _, _, _, "AGREE_COUNT=33")),
+        assertion(sub_string(OutStr, _, _, _, "API_FAIL_OK_COUNT=4"))
+    ;   format(user_error, "~n[a2e characterization]~n~w~n~w~n", [OutStr, ErrStr]),
+        throw(a2e_characterization_failed(Status))
+    ).
+
+test(design_note_records_stop_and_alternatives) :-
+    read_file_to_string('docs/design/PLAWK_STAGE_A2E_INVESTIGATION.md', Inv, []),
+    assertion(sub_string(Inv, _, _, _, "STOP before port")),
+    assertion(sub_string(Inv, _, _, _, "wam_strnum_cmp_slices")),
+    assertion(sub_string(Inv, _, _, _, "PINNED_DISAGREE_COUNT=4")),
+    assertion(sub_string(Inv, _, _, _, "Silent wrong")),
+    assertion(sub_string(Inv, _, _, _, "Option **2**")),
+    assertion(sub_string(Inv, _, _, _, "wam_atom_field_strnum_cmp_int")).
+
+:- end_tests(wam_llvm_awk_strnum_cmp_slices_investigation).
