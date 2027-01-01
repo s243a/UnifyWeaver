@@ -39,6 +39,10 @@ class NoSpace(RuntimeError):
     """The card's memory is too short. Said before a launch, so no kernel has run."""
 
 
+class NoMethod(RuntimeError):
+    """The plan names no method for an update of this size. Nothing has changed."""
+
+
 class TooWide(Exception):
     """The changed part of the graph is more work than it may be."""
 
@@ -248,6 +252,7 @@ class NumpyEngine:
     """The ops simulated, over tables of its own."""
 
     slices, pick_ms, owner = 64, 0.0, None
+    side: Optional[str] = None                            # it stands in for either
 
     def __init__(self, pick: Mapping[str, Any]) -> None:
         self.pick_of, self.tables, self.answers = pick, {}, np.zeros(0, np.uint32)
@@ -288,7 +293,7 @@ class CardEngine(S.SweepOp):
     buffer is made that would leave less than ``spare`` bytes of the card free.
     """
 
-    owner = None                                          # whose tables these are
+    owner, side = None, "gpu"                             # whose tables these are, and where
     SCRATCH = ("push_at", "push", "seed_row", "seed_col", "counts", "rows", "levels", "seeds", "state")
     KEEP = 2 ** 28                                        # bytes of scratch that may stay
     ITEMS = 2 ** 20                                       # of one launch of the writing kernel
@@ -422,11 +427,16 @@ class Live:
     are those of these facts, if they are known already; nothing looks whether they are.
     ``native`` is a ``sweep_layout.Native`` that searches the links and prepares the sweeps in
     place of NumPy. The work, its limit and the answers are the same.
+
+    ``plan`` is a ``ptx_search.Plan``, and ``native`` its ``HostOps``. Then the plan says which
+    method an update takes and on which side each part runs, and the searches are the
+    program's. ``share`` is its limit for adding to the counts; over that it recounts, if it
+    names that, and else raises ``NoMethod``.
     """
 
     def __init__(self, pick: Mapping[str, Any], n: int, facts: np.ndarray, engine: Any, *, share: float = 0.5,
                  slots: int = 8, spare: Optional[int] = None, counts: Optional[np.ndarray] = None,
-                 native: Any = None) -> None:
+                 native: Any = None, plan: Any = None) -> None:
         sweep = pick["sweep"]
         if sweep["own_loop"] != "excluded" or sweep["table"] != pick["table"]:
             raise ValueError("the sweep isn't one that this pick can read")
@@ -441,7 +451,11 @@ class Live:
             raise ValueError("share isn't a finite number from 0 on")
         if not 1 <= n <= S.MAX_ITEMS:
             raise ValueError("the graph is too large for 32-bit positions, or empty")
-        self.pick, self.n, self.engine, self.share = pick, n, engine, share
+        if plan and not (plan.pick == pick and getattr(native, "plan", None) is plan
+                         and getattr(engine, "side", None) in (None, plan.side("pick"))):
+            raise ValueError("another plan's pick or library, or an engine on the other side")
+        self.pick, self.n, self.engine, self.share, self.plan = pick, n, engine, share, plan
+        self.scratch = native.scratch(n) if plan else None
         self.slots, self.spare, self.native = slots, spare, native
         self.number, self.usable = 0, False
         self.journal: Optional[List[Tuple[Any, Any, Any]]] = None      # what undoes a commit that is under way
@@ -587,9 +601,12 @@ class Live:
         rows = self.up if self.asks_up else self.down
         return {"at": rows.at, "used": rows.used, "to": rows.to, "degree": self.degree, "spans": self.spans}
 
-    def _sweep(self, layout: S.Layout) -> np.ndarray:
+    def _sweep(self, layout: S.Layout, role: str) -> np.ndarray:
+        """Every node's count by a sweep, on the side that the plan has for ``role``, or the engine's."""
         if not (layout.rows and layout.columns):
             return np.zeros(layout.n, np.int64)
+        if self.plan and self.plan.side(role) == "cpu":   # reads the layout only: no table can come to harm
+            return layout.answers(self.native.sweep_rows(layout), "excluded")
         was, self.usable = self.usable, False             # a kernel gone wrong may have written anywhere
         try:
             rows = self.engine.sweep_rows(layout)
@@ -600,7 +617,7 @@ class Live:
         return layout.answers(rows, "excluded")
 
     def _whole(self, node: np.ndarray, nxt: np.ndarray) -> np.ndarray:
-        return self._sweep(self._layout(self.n, node, nxt))
+        return self._sweep(self._layout(self.n, node, nxt), "span")
 
     def _layout(self, n: int, node: np.ndarray, nxt: np.ndarray, wanted: Optional[np.ndarray] = None) -> S.Layout:
         return (self.native.layout if self.native else S.Layout)(n, node, nxt, wanted)
@@ -712,17 +729,28 @@ class Live:
             return np.zeros(0, np.int64), np.zeros(0, np.int64)
         work = Work(self.share * (self.n + self.links + LAUNCH_AS_LINKS * -(-self.n // (64 * S.SLICE))))
         t = time.perf_counter()
+        seeds = np.array(sorted({x for x, _ in gone | came}), np.int64)
         try:
-            # the columns that can change: where a changed link ends, and what is below it over links that stay
-            lost: Dict[int, List[int]] = {}
-            for x, y in gone:
-                lost.setdefault(y, []).append(x)
-            stay = {y: row[~np.isin(row, xs)] for y, xs in lost.items() for row in [self._row(self.down, y)]}
-            cols = self._reach(View(self.down, stay), np.array(sorted({x for x, _ in gone | came}), np.int64), work)
+            # the columns that can change: where a changed link ends, and what is below it
+            if self.plan:
+                cols = self._affected(up, down, seeds, work)
+            else:                                         # over links that stay, which comes to the same
+                lost: Dict[int, List[int]] = {}
+                for x, y in gone:
+                    lost.setdefault(y, []).append(x)
+                stay = {y: row[~np.isin(row, xs)] for y, xs in lost.items() for row in [self._row(self.down, y)]}
+                cols = self._reach(View(self.down, stay), seeds, work)
             stats["columns"] = len(cols)
+            if self.plan and self.plan.method(len(cols)) == "search":
+                who, change = self.scratch.change(*(self._view(self.plan.update[k], up, down) for k in ("old", "new")), cols, work)
+                stats.update(way="search", work=work.done)
+                stats["seconds"]["host"] = time.perf_counter() - t
+                return who, self.spans[who] + change
             nodes0, before = self._side(View(self.up, {}), cols, work)
             nodes1, after = self._side(View(self.up, up.lists), cols, work)
         except TooWide as e:
+            if self.plan and not self.plan.recounts:
+                raise NoMethod(f"{e}, and the plan has no recount") from e
             stats.update(way="whole", why=str(e))
             to, of = View(self.up, up.lists).spread(np.arange(self.n))
             new = self._whole(to, of)
@@ -732,13 +760,21 @@ class Live:
         stats.update(way="part", rows=[before.rows, after.rows], work=work.done)
         stats["seconds"]["host"] = time.perf_counter() - t
         t = time.perf_counter()
-        n0, n1 = self._sweep(before), self._sweep(after)
+        n0, n1 = self._sweep(before, "old"), self._sweep(after, "new")
         stats["seconds"]["sweeps"] = time.perf_counter() - t
         who = np.union1d(nodes0, nodes1)
         change = np.zeros(len(who), np.int64)
         change[np.searchsorted(who, nodes1)] += n1
         change[np.searchsorted(who, nodes0)] -= n0
         return who[change != 0], (self.spans[who] + change)[change != 0]
+
+    def _view(self, search: Mapping[str, Any], up: RowWrites, down: RowWrites) -> View:
+        """The table that a search of the plan goes over, as it is or as it will be."""
+        rows, edit = (self.up, up) if search["from"] - 1 == self.next else (self.down, down)
+        return View(rows, edit.lists if search["links"] == self.plan.update["after"] else {})
+
+    def _affected(self, up: RowWrites, down: RowWrites, seeds: np.ndarray, work: Work) -> np.ndarray:
+        return self.scratch.set(self._view(self.plan.update["affected"], up, down), seeds, work, self.plan.most)
 
     def _commit(self, staged: Staged, more: int, stats: Dict[str, Any]) -> None:
         """The engine first, every step waited for, then the host."""

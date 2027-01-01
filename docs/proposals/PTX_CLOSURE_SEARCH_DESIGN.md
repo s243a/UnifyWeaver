@@ -1,8 +1,8 @@
 # Searches from Prolog, on the processor or the card
 
-**Status:** a design, 1 January 2027. Nothing here is built, beyond a Prolog trial that runs and a C++ trial that was
-timed. **[John]** asked for both parts: the search generated from Prolog, and a declaration of what runs where. dot
-reviewed the first draft (1d548559); its points are folded in and marked **[dot]**. It goes on from [PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md) (the sweep and the pick) and
+**Status:** 1 January 2027. Step 1 is built: the searches, the sweep and the pick for the processor, printed from Prolog, and the declaration
+(section 9 has what it does and how fast). It ran in the cloud only. The search on the card is a design. **[John]** asked for both parts: the search generated from Prolog, and a
+declaration of what runs where. dot reviewed the first draft (1d548559); its points are marked **[dot]**. It goes on from [PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md) (the sweep and the pick) and
 [PTX_SWEEP_DIFFS_DESIGN.md](PTX_SWEEP_DIFFS_DESIGN.md) (updates by diffs).
 
 When links change, the card sweeps a small graph and picks again, and both kernels come from Prolog. The step before that is
@@ -71,6 +71,8 @@ name, as the sweep's does:
 The two clauses have to match a pattern as a whole, variable for variable **[dot]**. `old(P, D) :- broader(C, P), old(D, D)` or a head `old(P, P)` is
 another relation, and a third clause or a condition beside the link isn't this op. `search.pl` has a small version of that check. It
 prints this table from the clauses, and refuses five that only look like it.
+
+`ptx_closure_search.pl` has the check that is built. `search.pl` is the trial before it.
 
 Each node has two words, or a few, with a bit for each column: `seen`, and `fresh` for what hasn't been passed on yet.
 
@@ -154,7 +156,7 @@ Three things follow from it, and nobody writes them down twice:
 
 This is what [PROLOG_MODEL_TYPES_DATAFLOW_PLACEMENT.md](PROLOG_MODEL_TYPES_DATAFLOW_PLACEMENT.md) asked for, for tree distance.
 
-`search.pl` does this for four builds:
+The trial in `search.pl` does this for four builds:
 
 | build | `affected/1` | `old/2`, `new/2` | crosses for an update | missing today |
 |---|---|---|---|---|
@@ -165,9 +167,11 @@ This is what [PROLOG_MODEL_TYPES_DATAFLOW_PLACEMENT.md](PROLOG_MODEL_TYPES_DATAF
 
 It also refuses seven faulty declarations, such as an empty list, a limit of 0, two places for one predicate, or one that the program doesn't have.
 
-The pick isn't among these lines yet. With the pick on the card, `cpu` would send it the changed counts and links.
+**Built.** [`updates.pl`](../../examples/ptx_category_neighbours/updates.pl) has the program and three builds, and `ptx_update_plan/5` reads them: `cpu`, `cpu_gpu`, and
+`cpu_counts`, with the counts on the processor and the picks on the card. Two predicates of the program got lines of their own since the trial: `span/2`, which is the count from scratch, and
+`closest/2`, the pick. So far the host owns the tables, and a card that does anything also picks. Another build is refused, and the error says so.
 
-The counts from scratch (#4734, #4739, #4752) get the same kind of lines: `below/2` by `sweep`, its layout by NumPy or C++, and the pick.
+The counts from scratch alone (#4734, #4739, #4752) can get the same kind of lines: `below/2` by `sweep`, its layout by NumPy or C++, and the pick.
 
 **What a build has to say beyond this [dot].** What crosses is who depends on whom, and no schedule. Before the first one is generated, each table and each crossing needs:
 
@@ -180,7 +184,8 @@ The counts from scratch (#4734, #4739, #4752) get the same kind of lines: `below
 | who says that it arrived | every step on the card is waited for |
 | what a failure means | the card's tables are unusable, the host's stay |
 
-All of that is in the code today, and would become part of the build, with these answers as the first ones.
+A plan now has these as fields, for each table and each crossing: `form`, `version`, `when`, `done` and `fails`. `ptx_search.py` holds them against what its code does, and doesn't run a
+plan that says anything else. They have one answer each so far.
 
 ## 6. Which method for which update
 
@@ -207,18 +212,19 @@ the recount, also for `cpu`, which would otherwise have no way on past 1,024 col
 move is the pick over all categories. That is an argument for declaring the split and measuring, and not for
 settling it here.
 
-## 7. What is generated then, and what isn't
+## 7. What is generated, and what isn't
 
-| | now | with this design |
+| | before | now |
 |---|---|---|
 | which categories a change touches | by hand | from `affected/1` |
-| their links, loops, levels, columns | by hand | not needed up to 64 columns; by hand beyond |
-| counts before and after | from Prolog (the sweep) | from Prolog |
-| the pick | from Prolog | from Prolog |
-| what crosses, and when | by hand | what: from the build. When: by hand |
+| counts before and after, up to the limit | by hand around the sweep | from `old/2`, `new/2`, `lost/2` and `won/2` |
+| counts beyond it: links, loops, levels, columns | by hand | by hand, and the sweep over them from `span/2` |
+| the sweep and the pick on the processor | NumPy, as a simulation | C++ from the same ops as the PTX |
+| what crosses | by hand | from the declaration. The steps themselves by hand |
 | rows with room to spare, writes, all or nothing | by hand | by hand |
 
-So this isn't yet "everything from Prolog". The last row is upkeep of a table and no part of the answer.
+Generated are the loop bodies, for the processor as for the card. What goes around them is one library by hand, `ptx_search.cpp`. So this isn't yet "everything from Prolog". The last row is upkeep of a table
+and no part of the answer.
 
 ## 8. Checks that a build needs
 
@@ -235,12 +241,31 @@ So this isn't yet "everything from Prolog". The last row is upkeep of a table an
 
 Each needs John's word.
 
-1. **The search in C++ from Prolog,** with the declaration for `cpu` and `cpu_gpu`, in the cloud and without a card. This replaces the hand-written downward
-   search and gives the processor's own update, which #4768 says is the missing comparison.
-2. **The same search as PTX,** with `mostly_gpu`, in the cloud, then one run on the card.
-3. **The older ways** under the same declaration.
+1. **The search in C++ from Prolog,** with the declaration, in the cloud and without a card. **Built** on John's "Build it".
+2. **One run of `cpu` and `cpu_counts` on John's PC,** on the 218 updates that are known there.
+3. **The same search as PTX,** with `mostly_gpu`, in the cloud, then one run on the card.
+4. **The older ways** under the same declaration.
+
+**What step 1 was held to.** On small random graphs, with loops and repeated facts: the sets of `old/2` and `new/2` themselves, against SWI-Prolog, walks and the ops one by one. Both answers after
+2,100 updates by five builds, against walks, and every third by SWI-Prolog's `span_after/2`. The card's part ran in NumPy and as PTX in the interpreter. The library ran under the address,
+undefined-behaviour and thread sanitizers, with each allocation failing in turn: afterwards nothing was left in its working memory, and the next answer was right.
+
+**At full size,** on the stand-in with the same kind of list as in #4769 (200 single moves, 10 of ten, 5 of a hundred, 3 of a thousand), the build `cpu` ended with the counts of the separate program
+of #4734 and with the picks of the plain rule. Milliseconds, median, in the cloud with four threads for the sweep and the pick and one for everything else:
+
+| a single move, 200 of them | everything before the writes | the pick |
+|---|---|---|
+| `[search(64), sweep]` | 4.5 (181 by the search) | 33 |
+| `[sweep]` alone | 9.7 | 34 |
+
+- *The search saves about half* of a single move's work on the counts. The three ways of counting gave the same changes.
+- *The pick is now the larger part.* It goes over all 2.6 million categories each time. In #4769's run on John's card it took 5.6 ms. So `cpu_counts` may be the
+  quickest split for single moves. Nobody has timed it, and these are two machines.
+- *A recount takes 5.7 to 6.1 s.* The list needed it for two batches of a hundred.
 
 ## 10. Open
 
+- The pick could go over those only whom a change can reach: who has a changed link, or a parent with another count or number of children. That is one more
+  predicate in the same program.
 - The host keeps its own counts now. In `mostly_gpu` it would have to read the changed ones back, or stop keeping them.
 - For 65 to some thousand columns both ways are middling. Passing bits on in a better order would save visits, which are 4 to 5 for each row there.
