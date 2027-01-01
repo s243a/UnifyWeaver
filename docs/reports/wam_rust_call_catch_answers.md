@@ -62,7 +62,8 @@ Backtracking into `mt/1` restores the frame with the rest of the state, so the c
 again and gets the ball.
 
 A ball that no catch takes ends the query. `backtrack()` resumes no choice point while it is
-in flight.
+in flight. A caller that takes the ball resets the machine (`reset_query`) or drops it, and
+does not go on with the same query: the lists of its aggregates are already put back.
 
 An aggregate that the ball ends has taken over the list of answers of the aggregate around it.
 That list is put back.

@@ -2016,7 +2016,8 @@ mod d181_catch_tests {
         assert!(!m.backtrack());
         assert_eq!(m.thrown_ball, Some(atom("z")));
         assert_eq!(bound(&m, "X"), Value::Integer(1), "no choice point was resumed");
-        // Taken by the caller, it no longer stands in the way.
+        // Only the ball stood in the way. (A caller does not go on with such a
+        // query: it resets the machine. This goal has no aggregate.)
         m.thrown_ball = None;
         assert!(m.backtrack());
         assert_eq!(bound(&m, "X"), Value::Integer(2));
