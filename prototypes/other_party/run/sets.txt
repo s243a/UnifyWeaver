@@ -1,0 +1,43 @@
+3141 sentences, 375 with a statement
+                                   rules alone           |      with the check      
+                            right wrong  error no answer | right wrong  error no answer
+clause                         95   134    59%     279   |   87    96    52%     287
++ two_objects                  96   134    58%     278   |   88    96    52%     286
++ is_a                         96   136    59%     278   |   88    98    53%     286
++ noun_action                 101   141    58%     273   |   93   104    53%     281
++ helper_verb                 107   149    58%     267   |   99   111    53%     275
++ name_inside                 106   143    57%     268   |   98   112    53%     276
++ place_of_action             105   144    58%     269   |   98   113    54%     276
++ carried_out                 136   163    55%     238   |  128   126    50%     246
++ name_before                 145   170    54%     229   |  136   131    49%     238
++ received                    152   174    53%     222   |  143   135    49%     231
++ its_own                     152   174    53%     222   |  143   135    49%     231
++ unit_of                     152   174    53%     222   |  143   135    49%     231
+
+all rules but one
+- clause                       59    49    45%     316   |   57    40    41%     318
+- two_objects                 151   172    53%     223   |  142   133    48%     232
+- is_a                        152   171    53%     222   |  143   132    48%     231
+- noun_action                 133   155    54%     241   |  125   118    49%     249
+- helper_verb                 152   171    53%     222   |  143   132    48%     231
+- name_inside                 153   180    54%     221   |  144   134    48%     230
+- place_of_action             153   173    53%     221   |  143   134    48%     231
+- carried_out                 121   155    56%     253   |  113   122    52%     261
+- name_before                 143   167    54%     231   |  135   130    49%     239
+- received                    145   170    54%     229   |  136   131    49%     238
+- its_own                     152   174    53%     222   |  143   135    49%     231
+- unit_of                     152   174    53%     222   |  143   135    49%     231
+
+one rule by itself
+clause                         95   134    59%     279   |   87    96    52%     287
+two_objects                     0     0     0%     375   |    0     0     0%     375
+is_a                            0     2   100%     375   |    0     2   100%     375
+noun_action                     5     6    55%     370   |    5     5    50%     370
+helper_verb                     4     7    64%     371   |    4     6    60%     371
+name_inside                     0     0     0%     375   |    0     0     0%     375
+place_of_action                 0     0     0%     375   |    0     0     0%     375
+carried_out                    31    18    37%     344   |   30    12    29%     345
+name_before                     0     0     0%     375   |    0     0     0%     375
+received                        5     2    29%     370   |    5     2    29%     370
+its_own                         0     0     0%     375   |    0     0     0%     375
+unit_of                         0     0     0%     375   |    0     0     0%     375

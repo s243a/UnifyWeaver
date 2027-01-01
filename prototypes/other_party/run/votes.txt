@@ -1,0 +1,1 @@
+452 sentences; A and B agree on 98.7%, kappa 0.94; 8 to C; {'by:no to:no': 398, 'by:no to:yes': 25, 'by:yes to:no': 23, 'by:unsure to:no': 2, 'by:unsure to:unsure': 2, 'by:yes to:yes': 1, 'by:no to:unsure': 1}

@@ -405,9 +405,19 @@ js_clause_terminal_parts(["execute"|_]).
 wam_javascript_lowerable(PI, WamCode, Reason) :-
     js_pi_key(PI, _PredName),
     % Lowered JS functions are first-solution: they cannot retry a callee.
-    % Predicates that enumerate via member/2 (directly or through a user
-    % callee, including under \+) stay on the interpreter. findall/bagof/
-    % setof/once wrap enumeration, so those inners do not taint the caller.
+    % Predicates that enumerate via member/2, between/3 or call/1
+    % (directly or through a user callee, including under \+) stay on
+    % the interpreter. findall/3 and aggregate_all/3 collect every
+    % solution inside the wrapper, so those inners do not taint the
+    % caller. bagof/3 and setof/3 also wrap the inner goal, but the
+    % call itself can leave an agg_next_group choice point for the next
+    % witness group. A lowered caller, including one whose once/1 or
+    % forall/2 retries that call, would keep only the first group, so
+    % that call taints the caller. Arity-0 callees that reach bagof/3
+    % or setof/3 taint the same way. Unrelated arity-0 nondeterminism
+    % keeps the previous lowering decision. Lowered JS bodies are
+    % first-solution by design; this is the same rule already used for
+    % member/2 and for a callee that can succeed more than once.
     \+ js_pi_needs_naked_member_cps(PI),
     catch(build_emission_plan(WamCode, plan(Reason, _, Payload)), _, fail),
     % multi_clause_1 inlines clause 1 then Runtime.run from pc+1, which is
@@ -419,11 +429,15 @@ wam_javascript_lowerable(PI, WamCode, Reason) :-
     % most one clause CAN succeed: either the heads are first-argument
     % mutually exclusive, or every clause but the last commits with a
     % top-level cut. `p(X) :- once(d(X)). p(9).` is neither, and a caller
-    % could never reach the second solution (probes P10/P18). T5/T6
-    % (clause_chain) are exempt: their unbound-A1 path pushes a real
-    % interpreter choice point and hands the alternatives back.
+    % could never reach the second solution (probes P10/P18).
+    % T5/T6 bound-A1 dispatch also returns the first matching clause and
+    % pushes no choice point. normalize_js_indexed_clauses/2 keeps only
+    % the first clause per A1 key, so clause_chain is sound only when the
+    % source A1 discriminators really are distinct. The unbound-A1 path
+    % still pushes an interpreter choice point, but a bound call never
+    % reaches it.
     (   Reason == clause_chain
-    ->  true
+    ->  js_pi_source_a1_distinct(PI)
     ;   \+ js_pi_may_yield_many(PI)
     ),
     (   Reason == ite
@@ -684,6 +698,9 @@ emit_struct_item_js(ite(Cond, Then, Else), Ind) :-
     format("~w  if (_ite_cond) {~n", [Ind]),
     emit_struct_js(Then, Ind4),
     format("~w  } else {~n", [Ind]),
+    % A throw is not condition failure. Restoring and taking the else
+    % branch would clear the ball and run code the exception skipped.
+    format("~w    if (state.ball) return false;~n", [Ind]),
     format("~w    Runtime.undo_trail(state, _ite_trail);~n", [Ind]),
     format("~w    Runtime.restore_a_regs(state, _ite_args);~n", [Ind]),
     emit_struct_js(Else, Ind4),
@@ -704,6 +721,7 @@ emit_struct_item_js(ite(Cond, Then, Else), Ind) :-
     format("~w  if (_ite_cond) {~n", [Ind]),
     emit_struct_js(Then, Ind4),
     format("~w  } else {~n", [Ind]),
+    format("~w    if (state.ball) return false;~n", [Ind]),
     format("~w    Runtime.restore_lite(state, _ite_lite);~n", [Ind]),
     emit_struct_js(Else, Ind4),
     format("~w  }~n", [Ind]),
@@ -728,6 +746,10 @@ emit_struct_item_js(ite(Cond, Then, Else), Ind) :- !,
     format("~w    while (state.cps.length > _ite_cps) state.cps.pop();~n", [Ind]),
     emit_struct_js(Then, Ind4),
     format("~w  } else {~n", [Ind]),
+    % snapshot_machine saved ball as null. Restoring it on a throw would
+    % drop the ball, and once/1, \\+/1 and if-then-else would then run
+    % the else branch.
+    format("~w    if (state.ball) return false;~n", [Ind]),
     format("~w    Runtime.restore_machine(state, _ite_snap);~n", [Ind]),
     format("~w    while (state.cps.length > _ite_cps) state.cps.pop();~n", [Ind]),
     emit_struct_js(Else, Ind4),
@@ -803,7 +825,7 @@ function ~w(program, state) {
     // backtrack already set pc to next_pc (the alt clause).
     state.halt = false;
     state.program = program;
-    return Runtime.run(program, state) === true;
+    return Runtime.run_lowered_alt(program, state) === true;
 }
 ', [PredName, FuncName, AltQ, Body]).
 
@@ -840,7 +862,7 @@ const ~w = (function () {
     // backtrack already set pc to next_pc (the alt clause).
     state.halt = false;
     state.program = program;
-    return Runtime.run(program, state) === true;
+    return Runtime.run_lowered_alt(program, state) === true;
   };
 })();
 ', [PredName, FuncName, Table, AltQ, Clause1Body]).
@@ -872,7 +894,7 @@ function ~w(program, state) {
   // backtrack already set pc to next_pc (the alt clause).
   state.halt = false;
   state.program = program;
-  return Runtime.run(program, state) === true;
+  return Runtime.run_lowered_alt(program, state) === true;
 }
 ', [PredName, FuncName, Dispatch, AltQ, Clause1Body]).
 
@@ -1087,6 +1109,7 @@ emit_call(PredArity, I, Protect) :-
         % prunes the CALLER's choice points (the D44 bug shape, lowered
         % side). Two array ops; the interpreter Call pays the same.
         format("~w  Runtime.push_cut_barrier(state);~n", [I]),
+        format("~w  state.indexed_entry = false;~n", [I]),
         format("~w  if (~w(program, state) !== true) {~n", [I, FuncName]),
         format("~w    Runtime.pop_cut_barrier(state);~n", [I]),
         format("~w    while (state.cps.length > _cpd) state.cps.pop();~n", [I]),
@@ -1165,6 +1188,7 @@ emit_execute(PredArity, I) :-
     % choice points the CALLER left behind (probes P01/P33/P34).
     format("~wif (typeof ~w === \"function\") {~n", [I, FuncName]),
     format("~w  Runtime.enter_execute(state);~n", [I]),
+    format("~w  state.indexed_entry = false;~n", [I]),
     format("~w  return ~w(program, state) === true;~n", [I, FuncName]),
     format("~w}~n", [I]),
     format("~w{~n", [I]),
@@ -1255,6 +1279,17 @@ wam_javascript_explain_lower(PI, WamCode, lower(Reason)) :-
 wam_javascript_explain_lower(PI, _WamCode, fallback(Why)) :-
     js_pi_needs_naked_member_cps(PI), !,
     Why = 'naked member/2 (or callee) needs interpreter choice points'.
+wam_javascript_explain_lower(PI, WamCode, fallback(Why)) :-
+    js_pi_may_yield_many(PI),
+    catch(build_emission_plan(WamCode, plan(Mode, _, _)), _, fail),
+    Mode \== clause_chain,
+    !,
+    Why = 'may yield many answers; first-solution lowering would hide them'.
+wam_javascript_explain_lower(PI, WamCode, fallback(Why)) :-
+    catch(build_emission_plan(WamCode, plan(clause_chain, _, _)), _, fail),
+    \+ js_pi_source_a1_distinct(PI),
+    !,
+    Why = 'clause_chain source A1 discriminators are not distinct'.
 wam_javascript_explain_lower(_PI, WamCode, fallback(Why)) :-
     catch(build_emission_plan(WamCode, plan(Mode, _, Payload)), E,
           (Why = error(E), !)),
@@ -1276,8 +1311,14 @@ wam_javascript_explain_lower(_, _, fallback('not classified')).
 
 %% js_pi_needs_naked_member_cps(+PI)
 %  True when this predicate (or a user callee) uses a NONDETERMINISTIC
-%  BUILTIN outside findall/bagof/setof/once/aggregate_all/forall.
-%  Lowering would keep only the first witness.
+%  BUILTIN outside findall/aggregate_all. bagof/3 and setof/3 wrap
+%  their inner goal, but the call itself can yield another witness
+%  group, so it taints the caller. once/1 and forall/2 retry that
+%  call, and a lowered once/forall body does not resume the next
+%  group, so bagof/setof inside those wrappers taints the caller too.
+%  The same taint follows an arity-0 callee that reaches bagof/setof.
+%  An arity-0 callee with unrelated nondeterminism is left on the
+%  previous decision. Lowering would keep only the first witness.
 %
 %  A lowered JS body is straight-line: when a goal fails there is no
 %  machinery to retry an earlier goal's choice point, and any choice
@@ -1294,7 +1335,7 @@ js_pi_needs_naked_member_cps(PI) :-
 js_pi_functor_arity(_M:F/A, F, A) :- !.
 js_pi_functor_arity(F/A, F, A).
 
-% A CALLEE with more than one distinct clause can succeed more than once,
+% A CALLEE with more than one source clause can succeed more than once,
 % so calling it leaves a choice point. A lowered body cannot resume one:
 % either the callee is itself lowered and its T5/T6 unbound-A1 choice
 % point snapshots the LOWERED CALLER's continuation, or it is interpreted
@@ -1303,12 +1344,14 @@ js_pi_functor_arity(F/A, F, A).
 % interpreter. Visited == [] is the predicate being classified: its own
 % clause count is fine (T4/T5/T6 dispatch it), only its CALLEES matter.
 %
-% Clauses are counted up to variant equality: a fixture that re-asserts
-% the same fact must not look nondeterministic.
+% Count raw source clauses, including variant-equal duplicates. Two
+% identical clauses still yield two answers (`review_two/2` in
+% findall_fresh). Indexed WAM copies of one source clause are not extra
+% source clauses, so a single ground fact still looks deterministic.
 js_functor_needs_naked_member(F, A, Visited) :-
     Visited \== [],
     \+ memberchk(F/A, Visited),
-    js_distinct_clause_count(F, A, N),
+    js_source_clause_count(F, A, N),
     N > 1, !.
 js_functor_needs_naked_member(F, A, Visited) :-
     \+ memberchk(F/A, Visited),
@@ -1316,37 +1359,30 @@ js_functor_needs_naked_member(F, A, Visited) :-
     catch(clause(user:Head, Body), _, fail),
     js_body_naked_member(Body, [F/A|Visited]).
 
-js_distinct_clause_count(F, A, N) :-
-    js_distinct_clauses(F, A, Uniq),
-    length(Uniq, N).
+js_source_clause_count(F, A, N) :-
+    js_source_clauses(F, A, Clauses),
+    length(Clauses, N).
 
-% Deduplicated but ORDER-PRESERVING: js_clauses_cut_committed/1 reads
-% "every clause but the last", which is only meaningful in source order.
-js_distinct_clauses(F, A, Uniq) :-
+% Source clauses in assertion order, including variant-equal duplicates.
+% numbervars so first-argument keys and cut checks see a stable copy.
+js_source_clauses(F, A, Clauses) :-
     functor(Head, F, A),
     findall(C,
             (   catch(clause(user:Head, Body), _, fail),
                 copy_term(Head-Body, C),
                 numbervars(C, 0, _)
-            ), Cs),
-    js_dedupe_ordered(Cs, [], Uniq).
-
-js_dedupe_ordered([], _, []).
-js_dedupe_ordered([C|Cs], Seen, Out) :-
-    (   memberchk(C, Seen)
-    ->  js_dedupe_ordered(Cs, Seen, Out)
-    ;   Out = [C|More],
-        js_dedupe_ordered(Cs, [C|Seen], More)
-    ).
+            ),
+            Clauses).
 
 %% js_pi_may_yield_many(+PI)
 %  True when more than one clause of PI can succeed for the same call, so
 %  a first-solution lowering would hide answers. False (safe to lower)
 %  when the heads are first-argument mutually exclusive, or when every
 %  clause but the last commits with a top-level cut.
+%  Duplicate identical clauses are not collapsed: each still succeeds.
 js_pi_may_yield_many(PI) :-
     js_pi_functor_arity(PI, F, A),
-    js_distinct_clauses(F, A, Clauses),
+    js_source_clauses(F, A, Clauses),
     Clauses = [_, _ | _],
     \+ js_clauses_first_arg_exclusive(Clauses),
     \+ js_clauses_cut_committed(Clauses).
@@ -1358,11 +1394,21 @@ js_clauses_first_arg_exclusive(Clauses) :-
     sort(Keys, Sorted),
     length(Sorted, N).
 
+%% js_pi_source_a1_distinct(+PI)
+%  True when PI has at least two source clauses and every head has a
+%  ground first argument whose key is unique. T5/T6 bound-A1 dispatch
+%  needs that: overlapping keys would keep only the first clause.
+js_pi_source_a1_distinct(PI) :-
+    js_pi_functor_arity(PI, F, A),
+    js_source_clauses(F, A, Clauses),
+    Clauses = [_, _ | _],
+    js_clauses_first_arg_exclusive(Clauses).
+
 js_first_arg_key(Head, Key) :-
     compound(Head),
     arg(1, Head, A1),
     nonvar(A1),
-    % js_distinct_clauses/3 numbervars its output, so a clause-head
+    % js_source_clauses/3 numbervars its output, so a clause-head
     % variable arrives as '$VAR'(N) -- still a variable for indexing.
     A1 \= '$VAR'(_),
     (   compound(A1)
@@ -1391,12 +1437,24 @@ js_body_naked_member(_Mod:G, V) :-
     !,
     js_body_naked_member(G, V).
 js_body_naked_member(findall(_, _, _), _) :- !, fail.
-js_body_naked_member(bagof(_, _, _), _) :- !, fail.
-js_body_naked_member(setof(_, _, _), _) :- !, fail.
+% bagof/setof collect the inner goal, then succeed once per witness
+% group. The inner enumeration is wrapped; the call itself is not.
+js_body_naked_member(bagof(_, _, _), _) :- !.
+js_body_naked_member(setof(_, _, _), _) :- !.
 js_body_naked_member(aggregate_all(_, _, _), _) :- !, fail.
 js_body_naked_member(aggregate_all(_, _, _, _), _) :- !, fail.
-js_body_naked_member(once(_), _) :- !, fail.
-js_body_naked_member(forall(_, _), _) :- !, fail.
+% once/1 and forall/2 retry their goal. A bagof/setof inside them
+% still has to yield the next witness group, and a lowered body does
+% not resume that choice point. Other enumeration inside once/forall
+% stays wrapped.
+js_body_naked_member(once(G), V) :-
+    !,
+    js_body_has_witness_group(G, V).
+js_body_naked_member(forall(A, B), V) :-
+    !,
+    (   js_body_has_witness_group(A, V)
+    ;   js_body_has_witness_group(B, V)
+    ).
 js_body_naked_member(G, _) :-
     nonvar(G),
     functor(G, F, A),
@@ -1420,6 +1478,72 @@ js_body_naked_member(G, V) :-
     A > 0,
     \+ js_body_skip_functor(F),
     js_functor_needs_naked_member(F, A, V).
+% Arity-0 callees were previously skipped. Follow one only when it
+% reaches witnessed bagof/setof. Do not start tainting arity-0
+% callees for member/2, call/1, or a multi-clause callee.
+js_body_naked_member(G, V) :-
+    functor(G, F, 0),
+    \+ js_body_skip_functor(F),
+    js_functor_has_witness_group(F, 0, V).
+
+js_body_has_witness_group(Goal, _) :-
+    var(Goal), !, fail.
+js_body_has_witness_group(_Mod:G, V) :-
+    !,
+    js_body_has_witness_group(G, V).
+js_body_has_witness_group(bagof(_, _, _), _) :- !.
+js_body_has_witness_group(setof(_, _, _), _) :- !.
+js_body_has_witness_group(findall(_, G, _), V) :-
+    !,
+    js_body_has_witness_group(G, V).
+js_body_has_witness_group(aggregate_all(_, G, _), V) :-
+    !,
+    js_body_has_witness_group(G, V).
+js_body_has_witness_group(aggregate_all(_, _, G, _), V) :-
+    !,
+    js_body_has_witness_group(G, V).
+js_body_has_witness_group(once(G), V) :-
+    !,
+    js_body_has_witness_group(G, V).
+js_body_has_witness_group(forall(A, B), V) :-
+    !,
+    (   js_body_has_witness_group(A, V)
+    ;   js_body_has_witness_group(B, V)
+    ).
+% once/forall walk this visitor, not the naked call/1 taint. A
+% bagof/setof reached only through call/1 still has to yield the
+% next witness group.
+js_body_has_witness_group(call(G), V) :-
+    !,
+    js_body_has_witness_group(G, V).
+js_body_has_witness_group((A, B), V) :-
+    !,
+    (   js_body_has_witness_group(A, V)
+    ;   js_body_has_witness_group(B, V)
+    ).
+js_body_has_witness_group((A; B), V) :-
+    !,
+    (   js_body_has_witness_group(A, V)
+    ;   js_body_has_witness_group(B, V)
+    ).
+js_body_has_witness_group((A -> B), V) :-
+    !,
+    (   js_body_has_witness_group(A, V)
+    ;   js_body_has_witness_group(B, V)
+    ).
+js_body_has_witness_group(\+ A, V) :-
+    !,
+    js_body_has_witness_group(A, V).
+js_body_has_witness_group(G, V) :-
+    functor(G, F, A),
+    \+ js_body_skip_functor(F),
+    js_functor_has_witness_group(F, A, V).
+
+js_functor_has_witness_group(F, A, Visited) :-
+    \+ memberchk(F/A, Visited),
+    functor(Head, F, A),
+    catch(clause(user:Head, Body), _, fail),
+    js_body_has_witness_group(Body, [F/A|Visited]).
 
 %% js_nondet_builtin(+Name, +Arity)
 %  Library builtins that can leave a choice point on state.cps. A lowered
@@ -1433,6 +1557,7 @@ js_body_naked_member(G, V) :-
 %  listing them only refuses lowering that is in fact safe.
 js_nondet_builtin(member, 2).
 js_nondet_builtin(between, 3).
+js_nondet_builtin(call, 1).
 
 js_body_skip_functor(',').
 js_body_skip_functor(';').

@@ -1,0 +1,7 @@
+from std.Nat use suc, two, ℕ, ◌*◌
+from std.Path use ◌≡◌
+from uwsumto.Model use sum_to
+from uwsumto.ClosedForm use sum_to_twice
+
+closed_form_again : (n : ℕ) → two * sum_to n ≡ n * suc n
+closed_form_again n = sum_to_twice n

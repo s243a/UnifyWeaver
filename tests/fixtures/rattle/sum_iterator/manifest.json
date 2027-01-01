@@ -1,0 +1,1085 @@
+{
+  "commit": "09cdd2a1efd4e0629bdac17fa8dac4ddd8e80f77",
+  "tree": "96b4cb4eaccfbbc13ad0308e7af7f2512ca2a16e",
+  "repo": "https://github.com/s243a/UnifyWeaver",
+  "submodule": {
+    "path": "tests/rattle_check/maraca-pl",
+    "repo": "https://github.com/s243a/maraca-pl",
+    "commit": "be212771914a232ea6ddd5fb3f855a9f14e2af3b"
+  },
+  "swi": "SWI-Prolog 9.2.9 x86_64-linux",
+  "generation": {
+    "script": "regenerate.sh",
+    "source": "tests/test_rattle_target.pl:52-53",
+    "predicate": "test_sum/3",
+    "options": "[rattle_form(plain)]",
+    "reference": "tests/fixtures/rattle/",
+    "exit": 0
+  },
+  "maraca": {
+    "driver": "maraca.pl",
+    "log": "logs/maraca.log",
+    "exit": 0
+  },
+  "compiler_distribution": "https://github.com/rattle-tools/rattle-toolchain",
+  "toolchain": {
+    "name": "rattle-toolchain",
+    "version": "0.2.0",
+    "unofficial": true,
+    "upstream": "https://github.com/anthropics/rattle",
+    "upstream_commit": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "bazel": "9.3.1",
+    "platform": "linux-x86_64",
+    "compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+  },
+  "compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "bazel_sha256": "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c",
+  "module_lock_sha256": "d27c0baad0207070a6e24a86d7eca7ea514d02cc7938c37bd2981ca037b10665",
+  "limits": {
+    "cgroup_bytes": 17179869184,
+    "cpu_quota": 4,
+    "timeout_seconds": 120,
+    "jobs": 1,
+    "anon_guard_bytes": 12884901888,
+    "min_disk_bytes": 4294967296
+  },
+  "cases": [
+    {
+      "id": "sum00",
+      "target": "//sum00:test_sum",
+      "theorem": "open goals (diagnostic)",
+      "theorem_command": "python3 audit-local.py //sum00:test_sum",
+      "theorem_log": "logs/sum00.theorem.log",
+      "code": "code built",
+      "code_log": "logs/sum00.code.log",
+      "code_command": "python3 audit-local.py --output_groups=code //sum00:test_sum",
+      "artifacts": {
+        "test_sum.contracts": {
+          "bytes": 244245,
+          "sha256": "4df50c405962fd3b0232806c1fb1f506e4007acbd137958bfc655612a38bfabc"
+        },
+        "test_sum.rti": {
+          "bytes": 441,
+          "sha256": "7e286c7bf6c823e724dc3fb9d61ea7928676cfebfb85882ba3363bdd953ee412"
+        },
+        "test_sum.rto": {
+          "bytes": 4632,
+          "sha256": "fb1a9cc17eb77b64f561aaa568e424fa654ef434b696905bc5ffc3258f53939e"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790",
+        "proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+        "specs/Lib.antt": "d374c90b500893721f0bfbe141a728f9ddb70324d2d22b146c3d523705b23795",
+        "src/lib.rt": "0a55482213565f0388c021f1bbfd6e8128917ef96038cb43e97834cdbaa7b5cd"
+      }
+    },
+    {
+      "id": "sum01",
+      "target": "//sum01:test_sum",
+      "theorem": "open goals (diagnostic)",
+      "theorem_command": "python3 audit-local.py //sum01:test_sum",
+      "theorem_log": "logs/sum01.theorem.log",
+      "artifacts": {
+        "test_sum.contracts": {
+          "bytes": 258623,
+          "sha256": "91ba0a00612bfbb824aca590008b69123d7318bff67e9cca2a576f8268b687d6"
+        },
+        "test_sum.rti": {
+          "bytes": 441,
+          "sha256": "7e286c7bf6c823e724dc3fb9d61ea7928676cfebfb85882ba3363bdd953ee412"
+        },
+        "test_sum.rto": {
+          "bytes": 4632,
+          "sha256": "fb1a9cc17eb77b64f561aaa568e424fa654ef434b696905bc5ffc3258f53939e"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790",
+        "proofs/Invariants.antt": "a8d94734e2173694cd5c82fa23cb723df61d47ba8eb08a124a3876b674976bf0",
+        "proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+        "specs/Lib.antt": "aafd49374f768a14b73d6a744f1efa26b0deddd336ba4e63f84b9faaef51063a",
+        "src/lib.rt": "0a55482213565f0388c021f1bbfd6e8128917ef96038cb43e97834cdbaa7b5cd"
+      }
+    },
+    {
+      "id": "sum02",
+      "target": "//sum02:test_sum",
+      "theorem": "theorem checked",
+      "theorem_command": "python3 audit-local.py //sum02:test_sum",
+      "theorem_log": "logs/sum02.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "python3 audit-local.py --output_groups=code //sum02:test_sum //sum_length:test_sum //sum_init:test_sum //sum_final:test_sum //sum_const:test_sum //sum_pins:pins",
+      "artifacts": {
+        "test_sum.contracts": {
+          "bytes": 258623,
+          "sha256": "91ba0a00612bfbb824aca590008b69123d7318bff67e9cca2a576f8268b687d6"
+        },
+        "test_sum.rti": {
+          "bytes": 441,
+          "sha256": "7e286c7bf6c823e724dc3fb9d61ea7928676cfebfb85882ba3363bdd953ee412"
+        },
+        "test_sum.rto": {
+          "bytes": 4632,
+          "sha256": "fb1a9cc17eb77b64f561aaa568e424fa654ef434b696905bc5ffc3258f53939e"
+        },
+        "test_sum.theorem": {
+          "bytes": 1447229,
+          "sha256": "bf027f0acfadefad7de966be0f7ebfd4c3a2029b519b90eb6be403a256f81933"
+        },
+        "test_sum.typing": {
+          "bytes": 1634175,
+          "sha256": "b821112a37af4b28de96b06a9feb13878d0df4b1a046c903f4d043fda1fc75c9"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790",
+        "proofs/Invariants.antt": "a8d94734e2173694cd5c82fa23cb723df61d47ba8eb08a124a3876b674976bf0",
+        "proofs/Lib.antt": "df57873272af1e557235214e49a8abc6951822e1d85853ac3a57eb65840dc1f1",
+        "specs/Lib.antt": "aafd49374f768a14b73d6a744f1efa26b0deddd336ba4e63f84b9faaef51063a",
+        "src/lib.rt": "0a55482213565f0388c021f1bbfd6e8128917ef96038cb43e97834cdbaa7b5cd"
+      }
+    },
+    {
+      "id": "sum_total",
+      "target": "//sum_total:test_sum",
+      "theorem": "measure type error",
+      "theorem_command": "python3 audit-local.py //sum_total:test_sum",
+      "theorem_log": "logs/sum_total.theorem.log",
+      "artifacts": {
+        "test_sum.contracts": {
+          "bytes": 264331,
+          "sha256": "c8db0fa933dd917e313bad9e934b8433cf49884c8f28239a837b23321d5aa5de"
+        },
+        "test_sum.rti": {
+          "bytes": 441,
+          "sha256": "7e286c7bf6c823e724dc3fb9d61ea7928676cfebfb85882ba3363bdd953ee412"
+        },
+        "test_sum.rto": {
+          "bytes": 4632,
+          "sha256": "fb1a9cc17eb77b64f561aaa568e424fa654ef434b696905bc5ffc3258f53939e"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790",
+        "proofs/Invariants.antt": "fbe9e8de4b8dfafc434c769e6ff1065e96e4e05766281592b3bfa5b1058e88ca",
+        "proofs/Lib.antt": "df57873272af1e557235214e49a8abc6951822e1d85853ac3a57eb65840dc1f1",
+        "specs/Lib.antt": "d651a6bb97caaffa99ae526c0a858ab2ccaaeb21a399c9d4d5c37d58bc65118b",
+        "src/lib.rt": "329d8adc831e3fc1c879625e2892a5222c618da1794956fbba89bb47467ed119"
+      }
+    },
+    {
+      "id": "sum_length",
+      "target": "//sum_length:test_sum",
+      "theorem": "theorem checked",
+      "theorem_command": "python3 audit-local.py //sum_length:test_sum",
+      "theorem_log": "logs/sum_length.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "python3 audit-local.py --output_groups=code //sum02:test_sum //sum_length:test_sum //sum_init:test_sum //sum_final:test_sum //sum_const:test_sum //sum_pins:pins",
+      "artifacts": {
+        "test_sum.contracts": {
+          "bytes": 264331,
+          "sha256": "c8db0fa933dd917e313bad9e934b8433cf49884c8f28239a837b23321d5aa5de"
+        },
+        "test_sum.rti": {
+          "bytes": 441,
+          "sha256": "7e286c7bf6c823e724dc3fb9d61ea7928676cfebfb85882ba3363bdd953ee412"
+        },
+        "test_sum.rto": {
+          "bytes": 4632,
+          "sha256": "fb1a9cc17eb77b64f561aaa568e424fa654ef434b696905bc5ffc3258f53939e"
+        },
+        "test_sum.theorem": {
+          "bytes": 1453011,
+          "sha256": "291a73b2cc5521cbacba47c0a01a02dc6a1d54f0f2d8a9147eb959a5a9b429a9"
+        },
+        "test_sum.typing": {
+          "bytes": 1639957,
+          "sha256": "2d77b0ea44c4d738814604e3eb0ed76b376a18aeca7eec80ab7fbb57facb681f"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790",
+        "proofs/Invariants.antt": "7a874787b80cdc3326015c463d0b9c38c14110805394ba02f984098c1d95d018",
+        "proofs/Lib.antt": "df57873272af1e557235214e49a8abc6951822e1d85853ac3a57eb65840dc1f1",
+        "specs/Lib.antt": "d651a6bb97caaffa99ae526c0a858ab2ccaaeb21a399c9d4d5c37d58bc65118b",
+        "src/lib.rt": "329d8adc831e3fc1c879625e2892a5222c618da1794956fbba89bb47467ed119"
+      }
+    },
+    {
+      "id": "sum_goals",
+      "target": "//sum_goals:test_sum",
+      "theorem": "open goals (diagnostic)",
+      "theorem_command": "python3 audit-local.py //sum_goals:test_sum",
+      "theorem_log": "logs/sum_goals.theorem.log",
+      "artifacts": {
+        "test_sum.contracts": {
+          "bytes": 264331,
+          "sha256": "c8db0fa933dd917e313bad9e934b8433cf49884c8f28239a837b23321d5aa5de"
+        },
+        "test_sum.rti": {
+          "bytes": 441,
+          "sha256": "7e286c7bf6c823e724dc3fb9d61ea7928676cfebfb85882ba3363bdd953ee412"
+        },
+        "test_sum.rto": {
+          "bytes": 4632,
+          "sha256": "fb1a9cc17eb77b64f561aaa568e424fa654ef434b696905bc5ffc3258f53939e"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790",
+        "proofs/Invariants.antt": "7a874787b80cdc3326015c463d0b9c38c14110805394ba02f984098c1d95d018",
+        "proofs/Lib.antt": "10ad4a9bb3e1526c0d6ca94de23684b6032f8b816a274828b4a47e96c5bce713",
+        "specs/Lib.antt": "d651a6bb97caaffa99ae526c0a858ab2ccaaeb21a399c9d4d5c37d58bc65118b",
+        "src/lib.rt": "329d8adc831e3fc1c879625e2892a5222c618da1794956fbba89bb47467ed119"
+      }
+    },
+    {
+      "id": "sum_init",
+      "target": "//sum_init:test_sum",
+      "theorem": "open goal (control)",
+      "theorem_command": "python3 audit-local.py //sum_init:test_sum",
+      "theorem_log": "logs/sum_init.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "python3 audit-local.py --output_groups=code //sum02:test_sum //sum_length:test_sum //sum_init:test_sum //sum_final:test_sum //sum_const:test_sum //sum_pins:pins",
+      "artifacts": {
+        "test_sum.contracts": {
+          "bytes": 258623,
+          "sha256": "91ba0a00612bfbb824aca590008b69123d7318bff67e9cca2a576f8268b687d6"
+        },
+        "test_sum.rti": {
+          "bytes": 441,
+          "sha256": "7e286c7bf6c823e724dc3fb9d61ea7928676cfebfb85882ba3363bdd953ee412"
+        },
+        "test_sum.rto": {
+          "bytes": 4633,
+          "sha256": "06de05d73eef771be039bf08591d98acc41e8e428b93cc56e5e47ecfdc1233a7"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790",
+        "proofs/Invariants.antt": "a8d94734e2173694cd5c82fa23cb723df61d47ba8eb08a124a3876b674976bf0",
+        "proofs/Lib.antt": "8ac723c7a6ace858b2915e099f7b19a62b26be6898b69305401281e048b5e335",
+        "specs/Lib.antt": "aafd49374f768a14b73d6a744f1efa26b0deddd336ba4e63f84b9faaef51063a",
+        "src/lib.rt": "690d6bc75a7c65c82f53b673f31a16c6f27fb27c4475644410f3377f009c79fe"
+      }
+    },
+    {
+      "id": "sum_final",
+      "target": "//sum_final:test_sum",
+      "theorem": "open goal (control)",
+      "theorem_command": "python3 audit-local.py //sum_final:test_sum",
+      "theorem_log": "logs/sum_final.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "python3 audit-local.py --output_groups=code //sum02:test_sum //sum_length:test_sum //sum_init:test_sum //sum_final:test_sum //sum_const:test_sum //sum_pins:pins",
+      "artifacts": {
+        "test_sum.contracts": {
+          "bytes": 256040,
+          "sha256": "0520860112d803364e409f37a0bf095b41b0591403d20feed07066a86dcc4c0f"
+        },
+        "test_sum.rti": {
+          "bytes": 441,
+          "sha256": "7e286c7bf6c823e724dc3fb9d61ea7928676cfebfb85882ba3363bdd953ee412"
+        },
+        "test_sum.rto": {
+          "bytes": 4632,
+          "sha256": "fb1a9cc17eb77b64f561aaa568e424fa654ef434b696905bc5ffc3258f53939e"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790",
+        "proofs/Invariants.antt": "a8d94734e2173694cd5c82fa23cb723df61d47ba8eb08a124a3876b674976bf0",
+        "proofs/Lib.antt": "b35737fe48743ff956e690147d74720ef69344afeb3df61833d1b5e5c1a576cd",
+        "specs/Lib.antt": "3ee6f6a268b9212d8915897802d2e6f8bddc43c072b3a36791c61f56713104fe",
+        "src/lib.rt": "0a55482213565f0388c021f1bbfd6e8128917ef96038cb43e97834cdbaa7b5cd"
+      }
+    },
+    {
+      "id": "sum_const",
+      "target": "//sum_const:test_sum",
+      "theorem": "open goal (control)",
+      "theorem_command": "python3 audit-local.py //sum_const:test_sum",
+      "theorem_log": "logs/sum_const.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "python3 audit-local.py --output_groups=code //sum02:test_sum //sum_length:test_sum //sum_init:test_sum //sum_final:test_sum //sum_const:test_sum //sum_pins:pins",
+      "artifacts": {
+        "test_sum.contracts": {
+          "bytes": 264331,
+          "sha256": "c8db0fa933dd917e313bad9e934b8433cf49884c8f28239a837b23321d5aa5de"
+        },
+        "test_sum.rti": {
+          "bytes": 441,
+          "sha256": "7e286c7bf6c823e724dc3fb9d61ea7928676cfebfb85882ba3363bdd953ee412"
+        },
+        "test_sum.rto": {
+          "bytes": 4632,
+          "sha256": "fb1a9cc17eb77b64f561aaa568e424fa654ef434b696905bc5ffc3258f53939e"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790",
+        "proofs/Invariants.antt": "fc75f986d146a83982fd44d6c767b467fe89e8ed21e0abf9374dcaeb8a12cfab",
+        "proofs/Lib.antt": "df57873272af1e557235214e49a8abc6951822e1d85853ac3a57eb65840dc1f1",
+        "specs/Lib.antt": "d651a6bb97caaffa99ae526c0a858ab2ccaaeb21a399c9d4d5c37d58bc65118b",
+        "src/lib.rt": "329d8adc831e3fc1c879625e2892a5222c618da1794956fbba89bb47467ed119"
+      }
+    },
+    {
+      "id": "sum_caller",
+      "target": "//sum_caller:pins",
+      "theorem": "open goals (diagnostic)",
+      "theorem_command": "python3 audit-local.py //sum_caller:pins",
+      "theorem_log": "logs/sum_caller.theorem.log",
+      "artifacts": {
+        "pins.contracts": {
+          "bytes": 302486,
+          "sha256": "60d8934c7cbbe8e7137289bad588e2671a47388b8e798836aa354d021ff3c64a"
+        },
+        "pins.rti": {
+          "bytes": 603,
+          "sha256": "54f9e2c0fad03d10e3c3a24cc3a5553e60bf2e8e0d57b1691b7c02b77038ac16"
+        },
+        "pins.rto": {
+          "bytes": 2939,
+          "sha256": "6c82bedaf175b484a7e3f8bd1b6afd30d3d05edbc6c92a2c4afafa5a7f2a0e0a"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "4874f0ba200c4af18ae2c1e1fd2345e2df9582df6ca98c108426686deb07fff7",
+        "proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+        "src/lib.rt": "78c282ce2c0d287f03bab1bba8901a099301252174816ee0436fe44627a3f502"
+      }
+    },
+    {
+      "id": "sum_pins",
+      "target": "//sum_pins:pins",
+      "theorem": "theorem checked",
+      "theorem_command": "python3 audit-local.py //sum_pins:pins",
+      "theorem_log": "logs/sum_pins.theorem.log",
+      "code": "code built",
+      "code_log": "logs/group.code.log",
+      "code_command": "python3 audit-local.py --output_groups=code //sum02:test_sum //sum_length:test_sum //sum_init:test_sum //sum_final:test_sum //sum_const:test_sum //sum_pins:pins",
+      "artifacts": {
+        "pins.contracts": {
+          "bytes": 302486,
+          "sha256": "60d8934c7cbbe8e7137289bad588e2671a47388b8e798836aa354d021ff3c64a"
+        },
+        "pins.rti": {
+          "bytes": 603,
+          "sha256": "54f9e2c0fad03d10e3c3a24cc3a5553e60bf2e8e0d57b1691b7c02b77038ac16"
+        },
+        "pins.rto": {
+          "bytes": 2939,
+          "sha256": "6c82bedaf175b484a7e3f8bd1b6afd30d3d05edbc6c92a2c4afafa5a7f2a0e0a"
+        },
+        "pins.theorem": {
+          "bytes": 1519046,
+          "sha256": "4bc09aa816f84721e3ba48db4f18341d6112a15727b9f004989016796488141f"
+        },
+        "pins.typing": {
+          "bytes": 1712006,
+          "sha256": "cb51e144ac8a0e4a3f321a4c3ead4588bfb88a068d849b5d0f754a255719d553"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "4874f0ba200c4af18ae2c1e1fd2345e2df9582df6ca98c108426686deb07fff7",
+        "proofs/Lib.antt": "1221f4d3d20f332fb0cb56444e0de51a2f65e232c43ece2423fb3b142e2669ae",
+        "src/lib.rt": "78c282ce2c0d287f03bab1bba8901a099301252174816ee0436fe44627a3f502"
+      }
+    },
+    {
+      "id": "sum_false",
+      "target": "//sum_false:pins",
+      "theorem": "false fact rejected",
+      "theorem_command": "python3 audit-local.py //sum_false:pins",
+      "theorem_log": "logs/sum_false.theorem.log",
+      "code": "code built",
+      "code_log": "logs/sum_false.code.log",
+      "code_command": "python3 audit-local.py --output_groups=code //sum_false:pins",
+      "artifacts": {
+        "pins.contracts": {
+          "bytes": 302486,
+          "sha256": "60d8934c7cbbe8e7137289bad588e2671a47388b8e798836aa354d021ff3c64a"
+        },
+        "pins.rti": {
+          "bytes": 603,
+          "sha256": "54f9e2c0fad03d10e3c3a24cc3a5553e60bf2e8e0d57b1691b7c02b77038ac16"
+        },
+        "pins.rto": {
+          "bytes": 2939,
+          "sha256": "6c82bedaf175b484a7e3f8bd1b6afd30d3d05edbc6c92a2c4afafa5a7f2a0e0a"
+        }
+      },
+      "inputs": {
+        "BUILD.bazel": "4874f0ba200c4af18ae2c1e1fd2345e2df9582df6ca98c108426686deb07fff7",
+        "proofs/Lib.antt": "b96e2ec0b70b36c263eb90eabdc82cb1ec3a77366aee1f817f00fbc1ed931e34",
+        "src/lib.rt": "78c282ce2c0d287f03bab1bba8901a099301252174816ee0436fe44627a3f502"
+      }
+    }
+  ],
+  "runs": [
+    {
+      "log": "logs/cache.log",
+      "log_sha256": "fbcf01ef84fee8238dc4bb10e80607cc18adac732aae04706731ddc631664b21",
+      "command": "timeout -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --check_up_to_date @rattle//library/core:core",
+      "exit": 0,
+      "status": "cached",
+      "elapsed_m_ss": "0:15.39",
+      "max_rss_KiB": 439492,
+      "sampled_cgroup_peak_B": 5426880512,
+      "sampled_anon_peak_B": 500723712,
+      "diagnostics": []
+    },
+    {
+      "log": "logs/group.code.log",
+      "log_sha256": "e35da24d8af313d4a206da07b2030da54379f030755e13ad3be819ecd0c91d81",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --output_groups=code //sum02:test_sum //sum_length:test_sum //sum_init:test_sum //sum_final:test_sum //sum_const:test_sum //sum_pins:pins",
+      "exit": 0,
+      "status": "code built",
+      "elapsed_m_ss": "0:17.54",
+      "max_rss_KiB": 431236,
+      "sampled_cgroup_peak_B": 6426877952,
+      "sampled_anon_peak_B": 967393280,
+      "diagnostics": []
+    },
+    {
+      "log": "logs/sum00.code.log",
+      "log_sha256": "55ff3b42eab779790467749ba626c4746ee7b6822c047dfe34a4a4cd6f944ace",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --output_groups=code //sum00:test_sum",
+      "exit": 0,
+      "status": "code built",
+      "elapsed_m_ss": "0:15.23",
+      "max_rss_KiB": 481004,
+      "sampled_cgroup_peak_B": 5547171840,
+      "sampled_anon_peak_B": 562413568,
+      "diagnostics": []
+    },
+    {
+      "log": "logs/sum00.theorem.log",
+      "log_sha256": "4e70569caebd460c576b7c296ab71fe9f428d18b746a0b924338d8ec7dcf1b62",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //sum00:test_sum",
+      "exit": 1,
+      "status": "open goals (diagnostic)",
+      "elapsed_m_ss": "0:31.05",
+      "max_rss_KiB": 528372,
+      "sampled_cgroup_peak_B": 6009229312,
+      "sampled_anon_peak_B": 985468928,
+      "diagnostics": [
+        "`test_sum` has goals that its tactic doesn't prove"
+      ],
+      "goals": [
+        "overflow_add-acc, line 14 : InRange (int_sort i64) (loop-item.acc +ℤ in-Some.field-0.now)",
+        "returns, line 16 : ⟦result ≡ foldl (λ total x. total +ℤ x) seed items.now⟧ where items = args.items, seed = args.seed, result = loop-item.acc"
+      ],
+      "locations": [
+        "sum00/src/lib.rt:8:1"
+      ]
+    },
+    {
+      "log": "logs/sum01.theorem.log",
+      "log_sha256": "6386b17b429fa7c232e9e5fd1e8af404beeb24b7a0365aa032b855e68ebacef4",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //sum01:test_sum",
+      "exit": 1,
+      "status": "open goals (diagnostic)",
+      "elapsed_m_ss": "0:32.18",
+      "max_rss_KiB": 529264,
+      "sampled_cgroup_peak_B": 6020186112,
+      "sampled_anon_peak_B": 993263616,
+      "diagnostics": [
+        "`test_sum` has goals that its tactic doesn't prove"
+      ],
+      "goals": [
+        "overflow_add-acc, line 14 : InRange (int_sort i64) (loop-item.acc +ℤ in-Some.field-0.now)",
+        "loop-item-preserved, line 13 : test_sum.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = acc.result; item-iterator = borrow-next.new; acc-initial = args.seed; item-iterator-initial = into_iter.result; target = target; }",
+        "returns, line 16 : ⟦result ≡ foldl (λ total x. total +ℤ x) seed items.now⟧ where items = args.items, seed = args.seed, result = loop-item.acc"
+      ],
+      "locations": [
+        "sum01/src/lib.rt:8:1"
+      ]
+    },
+    {
+      "log": "logs/sum02.theorem.log",
+      "log_sha256": "b3e4131b45b9256675462251263dbf81cdb807ca53daf65777464cce8ebd60cd",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //sum02:test_sum",
+      "exit": 0,
+      "status": "theorem checked",
+      "elapsed_m_ss": "0:20.13",
+      "max_rss_KiB": 514784,
+      "sampled_cgroup_peak_B": 6038433792,
+      "sampled_anon_peak_B": 1009496064,
+      "diagnostics": [],
+      "goals": [],
+      "locations": []
+    },
+    {
+      "log": "logs/sum_total.theorem.log",
+      "log_sha256": "9559253914302791842261f140cc1f50bc37cd2158bba56462afbc42885a7ac2",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //sum_total:test_sum",
+      "exit": 1,
+      "status": "measure type error",
+      "elapsed_m_ss": "0:17.50",
+      "max_rss_KiB": 516940,
+      "sampled_cgroup_peak_B": 6023700480,
+      "sampled_anon_peak_B": 967827456,
+      "diagnostics": [
+        "computed as far as they go, the two types are `Prim.Native.Nat.ℕ` (expected) and `ℕ` (found): expected type `Natural {𝓁}`, but this has type `ℕ`"
+      ],
+      "goals": [],
+      "locations": [
+        "sum_total/proofs/Invariants.antt:10:30"
+      ]
+    },
+    {
+      "log": "logs/sum_length.theorem.log",
+      "log_sha256": "4903c2f6b702563f302133ef278c3b8b3d7733c86118863b10e80bb8343d0b6f",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //sum_length:test_sum",
+      "exit": 0,
+      "status": "theorem checked",
+      "elapsed_m_ss": "0:43.19",
+      "max_rss_KiB": 519676,
+      "sampled_cgroup_peak_B": 6023761920,
+      "sampled_anon_peak_B": 989798400,
+      "diagnostics": [],
+      "goals": [],
+      "locations": []
+    },
+    {
+      "log": "logs/sum_goals.theorem.log",
+      "log_sha256": "4b169352ed9f3fedabde5d2adc7e83550891a4741912932c128b39510cb6623b",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //sum_goals:test_sum",
+      "exit": 1,
+      "status": "open goals (diagnostic)",
+      "elapsed_m_ss": "0:17.34",
+      "max_rss_KiB": 511644,
+      "sampled_cgroup_peak_B": 6428499968,
+      "sampled_anon_peak_B": 968368128,
+      "diagnostics": [
+        "`test_sum` has goals that proofs/ doesn't answer"
+      ],
+      "goals": [
+        "loop-item-settled, line 13 : (declarations : Declarations) → (ends : Ends) → (models : { args : Model; items : Model; acc : Model; item-iterator : Model; }) → test_sum-loop-item-size declarations ends models ≡ at_no_ends (λ ends. test_sum-loop-item-size declarations ends models)",
+        "loop-item-init, line 13 : test_sum.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = args.seed; item-iterator = into_iter.result; acc-initial = args.seed; item-iterator-initial = into_iter.result; target = target; }",
+        "overflow_add-acc, line 14 : InRange (int_sort i64) (loop-item.acc +ℤ in-Some.field-0.now)",
+        "loop-item-preserved, line 13 : test_sum.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = acc.result; item-iterator = borrow-next.new; acc-initial = args.seed; item-iterator-initial = into_iter.result; target = target; }",
+        "loop-item-smaller, line 13 : (test_sum.loop-item-measure { args = { items = args.items.now; seed = args.seed; }; items = args.items.now; acc = acc.result; item-iterator = borrow-next.new; }) < (test_sum.loop-item-measure { args = { items = args.items.now; seed = args.seed; }; items = args.items.now; acc = loop-item.acc; item-iterator = loop-item.item-iterator; })",
+        "returns, line 16 : ⟦result ≡ foldl (λ total x. total +ℤ x) seed items.now⟧ where items = args.items, seed = args.seed, result = loop-item.acc"
+      ],
+      "locations": [
+        "sum_goals/src/lib.rt:8:1"
+      ]
+    },
+    {
+      "log": "logs/sum_init.theorem.log",
+      "log_sha256": "711a3f66c66f0cc6f093faf6d10b385924276581d9febafb283c0fc22e5c4bce",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //sum_init:test_sum",
+      "exit": 1,
+      "status": "open goal (control)",
+      "elapsed_m_ss": "0:18.24",
+      "max_rss_KiB": 522024,
+      "sampled_cgroup_peak_B": 6022430720,
+      "sampled_anon_peak_B": 988692480,
+      "diagnostics": [
+        "`test_sum` has goals that its tactic doesn't prove"
+      ],
+      "goals": [
+        "loop-item-init, line 13 : test_sum.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = pos 0; item-iterator = into_iter.result; acc-initial = pos 0; item-iterator-initial = into_iter.result; target = target; }"
+      ],
+      "locations": [
+        "sum_init/src/lib.rt:8:1"
+      ]
+    },
+    {
+      "log": "logs/sum_final.theorem.log",
+      "log_sha256": "08ebae5ea181dbf4a592113901c3fd4a922e4398bf218324ea7c6abf65359f27",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //sum_final:test_sum",
+      "exit": 1,
+      "status": "open goal (control)",
+      "elapsed_m_ss": "0:16.72",
+      "max_rss_KiB": 524484,
+      "sampled_cgroup_peak_B": 6026108928,
+      "sampled_anon_peak_B": 970567680,
+      "diagnostics": [
+        "`test_sum` has goals that its tactic doesn't prove"
+      ],
+      "goals": [
+        "overflow_add-acc, line 14 : InRange (int_sort i64) (loop-item.acc +ℤ in-Some.field-0.now)"
+      ],
+      "locations": [
+        "sum_final/src/lib.rt:8:1"
+      ]
+    },
+    {
+      "log": "logs/sum_const.theorem.log",
+      "log_sha256": "b2ef861ae11dd151e526db3f0f97c93e4254bc7c724bed0d3046dede0343240a",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //sum_const:test_sum",
+      "exit": 1,
+      "status": "open goal (control)",
+      "elapsed_m_ss": "0:19.67",
+      "max_rss_KiB": 522692,
+      "sampled_cgroup_peak_B": 6396661760,
+      "sampled_anon_peak_B": 943296512,
+      "diagnostics": [
+        "`test_sum` has goals that its tactic doesn't prove"
+      ],
+      "goals": [
+        "loop-item-smaller, line 13 : (test_sum.loop-item-measure { args = { items = args.items.now; seed = args.seed; }; items = args.items.now; acc = acc.result; item-iterator = borrow-next.new; }) < (test_sum.loop-item-measure { args = { items = args.items.now; seed = args.seed; }; items = args.items.now; acc = loop-item.acc; item-iterator = loop-item.item-iterator; })"
+      ],
+      "locations": [
+        "sum_const/src/lib.rt:8:1"
+      ]
+    },
+    {
+      "log": "logs/sum_caller.theorem.log",
+      "log_sha256": "dc4451310b5e4975b605c320918ec7289452061bd38b337d466ab5f271a39660",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //sum_caller:pins",
+      "exit": 1,
+      "status": "open goals (diagnostic)",
+      "elapsed_m_ss": "0:18.86",
+      "max_rss_KiB": 489600,
+      "sampled_cgroup_peak_B": 6185713664,
+      "sampled_anon_peak_B": 912330752,
+      "diagnostics": [
+        "`empty` has goals that its tactic doesn't prove",
+        "`one` has goals that its tactic doesn't prove",
+        "`at_max` has goals that its tactic doesn't prove"
+      ],
+      "goals": [
+        "test_sum-requires, line 5 : ⟦specs.PrefixSumsFit seed items.now⟧ where items = { now = []; }, seed = pos 7",
+        "test_sum-requires, line 12 : ⟦specs.PrefixSumsFit seed items.now⟧ where items = { now = (pos 1) ∷ []; }, seed = pos 9223372036854775806",
+        "test_sum-requires, line 19 : ⟦specs.PrefixSumsFit seed items.now⟧ where items = { now = (neg_ℤ (pos 1)) ∷ ((pos 1) ∷ []); }, seed = pos 9223372036854775807"
+      ],
+      "locations": [
+        "sum_caller/src/lib.rt:2:1",
+        "sum_caller/src/lib.rt:9:1",
+        "sum_caller/src/lib.rt:16:1"
+      ]
+    },
+    {
+      "log": "logs/sum_pins.theorem.log",
+      "log_sha256": "7fffd679ca82b1bbe0e219018498f98e66acb452ff85a1cc4335996777ebf4ff",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //sum_pins:pins",
+      "exit": 0,
+      "status": "theorem checked",
+      "elapsed_m_ss": "0:48.82",
+      "max_rss_KiB": 522164,
+      "sampled_cgroup_peak_B": 6493179904,
+      "sampled_anon_peak_B": 1034674176,
+      "diagnostics": [],
+      "goals": [],
+      "locations": []
+    },
+    {
+      "log": "logs/sum_false.code.log",
+      "log_sha256": "a9c794e91c27867cdb65d884c8821ef1fb1f44072f1f5a7443e6e08d84517f5c",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --output_groups=code //sum_false:pins",
+      "exit": 0,
+      "status": "code built",
+      "elapsed_m_ss": "0:10.59",
+      "max_rss_KiB": 414444,
+      "sampled_cgroup_peak_B": 5901086720,
+      "sampled_anon_peak_B": 472399872,
+      "diagnostics": []
+    },
+    {
+      "log": "logs/sum_false.theorem.log",
+      "log_sha256": "b138b59782677819e72ee748853be02249e4db37a85dfd336138b67522eeeb28",
+      "command": "timeout --foreground -k 10 120 ./bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures //sum_false:pins",
+      "exit": 1,
+      "status": "false fact rejected",
+      "elapsed_m_ss": "0:17.58",
+      "max_rss_KiB": 512020,
+      "sampled_cgroup_peak_B": 6375616512,
+      "sampled_anon_peak_B": 920457216,
+      "diagnostics": [
+        "change the statement, or bring in a hypothesis that makes it hold — `grind_qf`: the goal does not follow."
+      ],
+      "goals": [],
+      "locations": [
+        "sum_false/proofs/Lib.antt:39:13"
+      ]
+    }
+  ],
+  "files": {
+    "MARACA.md": {
+      "bytes": 3224,
+      "sha256": "56106e114f1149e509eb9ba954209fbd3abeda2001f32d31db334b60c963fd0f"
+    },
+    "MODULE.bazel": {
+      "bytes": 140,
+      "sha256": "035cf647029d1ea240f10f1f926297f91e1aaff7c012bb056060e5b7b7f48678"
+    },
+    "MODULE.bazel.lock": {
+      "bytes": 51721,
+      "sha256": "d27c0baad0207070a6e24a86d7eca7ea514d02cc7938c37bd2981ca037b10665"
+    },
+    "README.md": {
+      "bytes": 11257,
+      "sha256": "54c7470d3c6ad0392a0f16759dda1b8cefe71dca8cf55805d67d28f6aa58218b"
+    },
+    "TOOLCHAIN.json": {
+      "bytes": 335,
+      "sha256": "d0085268925c8fd0d0d3a6cf592526bde58386d440dcd5510ada80fc6d6961e6"
+    },
+    "audit-core.py": {
+      "bytes": 690,
+      "sha256": "a1964a08624cef1647a81dcd1fdf98bff565f56aed8018e1d4b64fb707e857cd"
+    },
+    "audit-core.sh": {
+      "bytes": 561,
+      "sha256": "b3bab63d8cb3ef38ef56bd5c02200d94c4ef4534641066ae2fbd62504a594c2b"
+    },
+    "audit-local.py": {
+      "bytes": 693,
+      "sha256": "801b0b74e0f0e386a45c97a11b832e560aeff131f0138b84ecd1aab386e837df"
+    },
+    "audit-local.sh": {
+      "bytes": 533,
+      "sha256": "ede0a78b3be6c672f48eeccb77e4440cc1e2eafdda674e414d2878d5b9d1b9eb"
+    },
+    "code.sh": {
+      "bytes": 201,
+      "sha256": "87ed7725cbd82237306da2025be6fc9e8885ae3bf16e273dfbb8469a08440ec1"
+    },
+    "logs/cache.log": {
+      "bytes": 2692,
+      "sha256": "fbcf01ef84fee8238dc4bb10e80607cc18adac732aae04706731ddc631664b21"
+    },
+    "logs/generation.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "logs/group.code.log": {
+      "bytes": 2359,
+      "sha256": "e35da24d8af313d4a206da07b2030da54379f030755e13ad3be819ecd0c91d81"
+    },
+    "logs/maraca.log": {
+      "bytes": 7111,
+      "sha256": "31ef52654446887c6d58a7ed7d397ddca27226e6b241c605a2743638a80244ad"
+    },
+    "logs/regenerate.log": {
+      "bytes": 632,
+      "sha256": "f3f79415db3c027bad305557004244903773ae1706a4447d8c753e6d1c79421b"
+    },
+    "logs/resources.log": {
+      "bytes": 317,
+      "sha256": "538a02c0213cff9570763b61c4657962871cbd0cde445fcbe6edb1338a539a6b"
+    },
+    "logs/setup.log": {
+      "bytes": 507,
+      "sha256": "4893c305ea261f6605de8cb1a925721bcc7d6dd9b3d3c144ee895083153b57de"
+    },
+    "logs/sum00.code.log": {
+      "bytes": 2749,
+      "sha256": "55ff3b42eab779790467749ba626c4746ee7b6822c047dfe34a4a4cd6f944ace"
+    },
+    "logs/sum00.theorem.log": {
+      "bytes": 10047,
+      "sha256": "4e70569caebd460c576b7c296ab71fe9f428d18b746a0b924338d8ec7dcf1b62"
+    },
+    "logs/sum01.theorem.log": {
+      "bytes": 10208,
+      "sha256": "6386b17b429fa7c232e9e5fd1e8af404beeb24b7a0365aa032b855e68ebacef4"
+    },
+    "logs/sum02.theorem.log": {
+      "bytes": 3180,
+      "sha256": "b3e4131b45b9256675462251263dbf81cdb807ca53daf65777464cce8ebd60cd"
+    },
+    "logs/sum_caller.theorem.log": {
+      "bytes": 9272,
+      "sha256": "dc4451310b5e4975b605c320918ec7289452061bd38b337d466ab5f271a39660"
+    },
+    "logs/sum_const.theorem.log": {
+      "bytes": 10018,
+      "sha256": "b2ef861ae11dd151e526db3f0f97c93e4254bc7c724bed0d3046dede0343240a"
+    },
+    "logs/sum_false.code.log": {
+      "bytes": 2864,
+      "sha256": "a9c794e91c27867cdb65d884c8821ef1fb1f44072f1f5a7443e6e08d84517f5c"
+    },
+    "logs/sum_false.theorem.log": {
+      "bytes": 7021,
+      "sha256": "b138b59782677819e72ee748853be02249e4db37a85dfd336138b67522eeeb28"
+    },
+    "logs/sum_final.theorem.log": {
+      "bytes": 9505,
+      "sha256": "08ebae5ea181dbf4a592113901c3fd4a922e4398bf218324ea7c6abf65359f27"
+    },
+    "logs/sum_goals.theorem.log": {
+      "bytes": 11514,
+      "sha256": "4b169352ed9f3fedabde5d2adc7e83550891a4741912932c128b39510cb6623b"
+    },
+    "logs/sum_init.theorem.log": {
+      "bytes": 8422,
+      "sha256": "711a3f66c66f0cc6f093faf6d10b385924276581d9febafb283c0fc22e5c4bce"
+    },
+    "logs/sum_length.theorem.log": {
+      "bytes": 3684,
+      "sha256": "4903c2f6b702563f302133ef278c3b8b3d7733c86118863b10e80bb8343d0b6f"
+    },
+    "logs/sum_pins.theorem.log": {
+      "bytes": 3662,
+      "sha256": "7fffd679ca82b1bbe0e219018498f98e66acb452ff85a1cc4335996777ebf4ff"
+    },
+    "logs/sum_total.theorem.log": {
+      "bytes": 6928,
+      "sha256": "9559253914302791842261f140cc1f50bc37cd2158bba56462afbc42885a7ac2"
+    },
+    "logs/toolchain.log": {
+      "bytes": 533,
+      "sha256": "a572bc96efc7c8f280a430d032a5d9e13b87bedba6a4e75a1941f1added9b560"
+    },
+    "maraca.pl": {
+      "bytes": 1634,
+      "sha256": "9fa1bfd3ec3605a083db14e590e8381cc6692ecf22fefcb6bf92ba2971844a79"
+    },
+    "pins.sh": {
+      "bytes": 434,
+      "sha256": "e4adef577e1f9ed43fb15b0700ddbfafeb5aa96dd2931edb8e14feef8fb8cf66"
+    },
+    "reference/final_only.antt": {
+      "bytes": 553,
+      "sha256": "72fc929cc88a1249d9df69955b05859abfe059010348d27eb98bcc4e48df0abb"
+    },
+    "reference/source.pl": {
+      "bytes": 148,
+      "sha256": "4820d98d243d03541fdf901548ff61f1f4d7810f02a145af540490e19ef6f958"
+    },
+    "reference/test_sum.rt": {
+      "bytes": 468,
+      "sha256": "0a55482213565f0388c021f1bbfd6e8128917ef96038cb43e97834cdbaa7b5cd"
+    },
+    "reference/test_sum_specs.antt": {
+      "bytes": 570,
+      "sha256": "d374c90b500893721f0bfbe141a728f9ddb70324d2d22b146c3d523705b23795"
+    },
+    "regenerate.sh": {
+      "bytes": 998,
+      "sha256": "4b910882c6b86277a053b7a5b1d5e83b2b9df11a406b383cc13f4087ac56c7b0"
+    },
+    "run.sh": {
+      "bytes": 438,
+      "sha256": "32d34f039dca31e0b35e772ce4a24ee701129cd79ee901918f9be5ba5a003429"
+    },
+    "sum00/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790"
+    },
+    "sum00/proofs/Lib.antt": {
+      "bytes": 66,
+      "sha256": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f"
+    },
+    "sum00/specs/Lib.antt": {
+      "bytes": 570,
+      "sha256": "d374c90b500893721f0bfbe141a728f9ddb70324d2d22b146c3d523705b23795"
+    },
+    "sum00/src/lib.rt": {
+      "bytes": 468,
+      "sha256": "0a55482213565f0388c021f1bbfd6e8128917ef96038cb43e97834cdbaa7b5cd"
+    },
+    "sum01/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790"
+    },
+    "sum01/proofs/Invariants.antt": {
+      "bytes": 350,
+      "sha256": "a8d94734e2173694cd5c82fa23cb723df61d47ba8eb08a124a3876b674976bf0"
+    },
+    "sum01/proofs/Lib.antt": {
+      "bytes": 66,
+      "sha256": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f"
+    },
+    "sum01/specs/Lib.antt": {
+      "bytes": 1983,
+      "sha256": "aafd49374f768a14b73d6a744f1efa26b0deddd336ba4e63f84b9faaef51063a"
+    },
+    "sum01/src/lib.rt": {
+      "bytes": 468,
+      "sha256": "0a55482213565f0388c021f1bbfd6e8128917ef96038cb43e97834cdbaa7b5cd"
+    },
+    "sum02/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790"
+    },
+    "sum02/proofs/Invariants.antt": {
+      "bytes": 350,
+      "sha256": "a8d94734e2173694cd5c82fa23cb723df61d47ba8eb08a124a3876b674976bf0"
+    },
+    "sum02/proofs/Lib.antt": {
+      "bytes": 1841,
+      "sha256": "df57873272af1e557235214e49a8abc6951822e1d85853ac3a57eb65840dc1f1"
+    },
+    "sum02/specs/Lib.antt": {
+      "bytes": 1983,
+      "sha256": "aafd49374f768a14b73d6a744f1efa26b0deddd336ba4e63f84b9faaef51063a"
+    },
+    "sum02/src/lib.rt": {
+      "bytes": 468,
+      "sha256": "0a55482213565f0388c021f1bbfd6e8128917ef96038cb43e97834cdbaa7b5cd"
+    },
+    "sum_caller/BUILD.bazel": {
+      "bytes": 115,
+      "sha256": "4874f0ba200c4af18ae2c1e1fd2345e2df9582df6ca98c108426686deb07fff7"
+    },
+    "sum_caller/proofs/Lib.antt": {
+      "bytes": 66,
+      "sha256": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f"
+    },
+    "sum_caller/src/lib.rt": {
+      "bytes": 376,
+      "sha256": "78c282ce2c0d287f03bab1bba8901a099301252174816ee0436fe44627a3f502"
+    },
+    "sum_const/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790"
+    },
+    "sum_const/proofs/Invariants.antt": {
+      "bytes": 411,
+      "sha256": "fc75f986d146a83982fd44d6c767b467fe89e8ed21e0abf9374dcaeb8a12cfab"
+    },
+    "sum_const/proofs/Lib.antt": {
+      "bytes": 1841,
+      "sha256": "df57873272af1e557235214e49a8abc6951822e1d85853ac3a57eb65840dc1f1"
+    },
+    "sum_const/specs/Lib.antt": {
+      "bytes": 2263,
+      "sha256": "d651a6bb97caaffa99ae526c0a858ab2ccaaeb21a399c9d4d5c37d58bc65118b"
+    },
+    "sum_const/src/lib.rt": {
+      "bytes": 466,
+      "sha256": "329d8adc831e3fc1c879625e2892a5222c618da1794956fbba89bb47467ed119"
+    },
+    "sum_false/BUILD.bazel": {
+      "bytes": 115,
+      "sha256": "4874f0ba200c4af18ae2c1e1fd2345e2df9582df6ca98c108426686deb07fff7"
+    },
+    "sum_false/proofs/Lib.antt": {
+      "bytes": 1695,
+      "sha256": "b96e2ec0b70b36c263eb90eabdc82cb1ec3a77366aee1f817f00fbc1ed931e34"
+    },
+    "sum_false/src/lib.rt": {
+      "bytes": 376,
+      "sha256": "78c282ce2c0d287f03bab1bba8901a099301252174816ee0436fe44627a3f502"
+    },
+    "sum_final/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790"
+    },
+    "sum_final/proofs/Invariants.antt": {
+      "bytes": 350,
+      "sha256": "a8d94734e2173694cd5c82fa23cb723df61d47ba8eb08a124a3876b674976bf0"
+    },
+    "sum_final/proofs/Lib.antt": {
+      "bytes": 1410,
+      "sha256": "b35737fe48743ff956e690147d74720ef69344afeb3df61833d1b5e5c1a576cd"
+    },
+    "sum_final/specs/Lib.antt": {
+      "bytes": 1814,
+      "sha256": "3ee6f6a268b9212d8915897802d2e6f8bddc43c072b3a36791c61f56713104fe"
+    },
+    "sum_final/src/lib.rt": {
+      "bytes": 468,
+      "sha256": "0a55482213565f0388c021f1bbfd6e8128917ef96038cb43e97834cdbaa7b5cd"
+    },
+    "sum_goals/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790"
+    },
+    "sum_goals/proofs/Invariants.antt": {
+      "bytes": 434,
+      "sha256": "7a874787b80cdc3326015c463d0b9c38c14110805394ba02f984098c1d95d018"
+    },
+    "sum_goals/proofs/Lib.antt": {
+      "bytes": 77,
+      "sha256": "10ad4a9bb3e1526c0d6ca94de23684b6032f8b816a274828b4a47e96c5bce713"
+    },
+    "sum_goals/specs/Lib.antt": {
+      "bytes": 2263,
+      "sha256": "d651a6bb97caaffa99ae526c0a858ab2ccaaeb21a399c9d4d5c37d58bc65118b"
+    },
+    "sum_goals/src/lib.rt": {
+      "bytes": 466,
+      "sha256": "329d8adc831e3fc1c879625e2892a5222c618da1794956fbba89bb47467ed119"
+    },
+    "sum_init/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790"
+    },
+    "sum_init/proofs/Invariants.antt": {
+      "bytes": 350,
+      "sha256": "a8d94734e2173694cd5c82fa23cb723df61d47ba8eb08a124a3876b674976bf0"
+    },
+    "sum_init/proofs/Lib.antt": {
+      "bytes": 1609,
+      "sha256": "8ac723c7a6ace858b2915e099f7b19a62b26be6898b69305401281e048b5e335"
+    },
+    "sum_init/specs/Lib.antt": {
+      "bytes": 1983,
+      "sha256": "aafd49374f768a14b73d6a744f1efa26b0deddd336ba4e63f84b9faaef51063a"
+    },
+    "sum_init/src/lib.rt": {
+      "bytes": 465,
+      "sha256": "690d6bc75a7c65c82f53b673f31a16c6f27fb27c4475644410f3377f009c79fe"
+    },
+    "sum_length/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790"
+    },
+    "sum_length/proofs/Invariants.antt": {
+      "bytes": 434,
+      "sha256": "7a874787b80cdc3326015c463d0b9c38c14110805394ba02f984098c1d95d018"
+    },
+    "sum_length/proofs/Lib.antt": {
+      "bytes": 1841,
+      "sha256": "df57873272af1e557235214e49a8abc6951822e1d85853ac3a57eb65840dc1f1"
+    },
+    "sum_length/specs/Lib.antt": {
+      "bytes": 2263,
+      "sha256": "d651a6bb97caaffa99ae526c0a858ab2ccaaeb21a399c9d4d5c37d58bc65118b"
+    },
+    "sum_length/src/lib.rt": {
+      "bytes": 466,
+      "sha256": "329d8adc831e3fc1c879625e2892a5222c618da1794956fbba89bb47467ed119"
+    },
+    "sum_pins/BUILD.bazel": {
+      "bytes": 115,
+      "sha256": "4874f0ba200c4af18ae2c1e1fd2345e2df9582df6ca98c108426686deb07fff7"
+    },
+    "sum_pins/proofs/Lib.antt": {
+      "bytes": 1534,
+      "sha256": "1221f4d3d20f332fb0cb56444e0de51a2f65e232c43ece2423fb3b142e2669ae"
+    },
+    "sum_pins/src/lib.rt": {
+      "bytes": 376,
+      "sha256": "78c282ce2c0d287f03bab1bba8901a099301252174816ee0436fe44627a3f502"
+    },
+    "sum_total/BUILD.bazel": {
+      "bytes": 85,
+      "sha256": "a06bb34b76073a8b3501db4b3b2eea2fcbff6cf7cccfce7b0d8682b19a80c790"
+    },
+    "sum_total/proofs/Invariants.antt": {
+      "bytes": 431,
+      "sha256": "fbe9e8de4b8dfafc434c769e6ff1065e96e4e05766281592b3bfa5b1058e88ca"
+    },
+    "sum_total/proofs/Lib.antt": {
+      "bytes": 1841,
+      "sha256": "df57873272af1e557235214e49a8abc6951822e1d85853ac3a57eb65840dc1f1"
+    },
+    "sum_total/specs/Lib.antt": {
+      "bytes": 2263,
+      "sha256": "d651a6bb97caaffa99ae526c0a858ab2ccaaeb21a399c9d4d5c37d58bc65118b"
+    },
+    "sum_total/src/lib.rt": {
+      "bytes": 466,
+      "sha256": "329d8adc831e3fc1c879625e2892a5222c618da1794956fbba89bb47467ed119"
+    },
+    "verify.py": {
+      "bytes": 2607,
+      "sha256": "464de2c58d996c499f7e71ec80d5b3b16ff7946c2288b504d23e8a9c0df589b6"
+    }
+  }
+}

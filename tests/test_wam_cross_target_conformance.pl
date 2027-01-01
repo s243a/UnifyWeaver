@@ -188,10 +188,6 @@ ct_xfail(c, findall_fresh).
 ct_xfail(scala, findall_fresh).
 % wat: findall_share_distinct(ok) is false.
 ct_xfail(wat, findall_fresh).
-% elixir: the copy of an answer keeps its unbound variables, so two answers
-% hold the same variable. An older fault: with intra_query_parallel(true) the
-% clause ended with success at the findall, before the comparison.
-ct_xfail(elixir, findall_fresh, wrong([ok])).
 % wat: ctail([tk(a)], a, []) is false. The other nested queries match.
 ct_xfail(wat, nested).
 % wat: both cbuild_chk queries are false.
@@ -201,46 +197,11 @@ ct_xfail(wat, repeatvar).
 % wat: share_hd_read(yes) is false. The ground `no` queries still match.
 ct_xfail(wat, sharevar).
 
-% Haskell, measured 2026-12-07 (ghc 9.4.7, every query, no sample).
-% The runtime is left unchanged.
-%
-% buildnest: cbuild_chk/1([a]) and cbuild_chk/1([b]) return false.
-% cbuild_one(X, [tk(X)|[]]) is called with the list unbound, so the
-% head has to build `[tk(X)|[]]` and bind the caller; `L == [tk(X)]`
-% then fails. nested's read-mode queries pass, which is why this stays
-% its own program.
-%
-% share_eq: only share_hd_ok/1([ok]) fails. share_hd/1 is the fact
-% share_hd(p(f(W), W)). Ground reads of that fact pass (sharevar's
-% share_hd_read), and the three body-built aliases (share_mk_ok,
-% share_deep_ok, share_sib_ok) pass — they log XPASS under this entry.
-% Calling the fact with an unbound argument does not keep the two
-% occurrences of W as one variable for ==/2. The compiler log for
-% that run classified share_hd/1 as fact_only, first_arg=all_ground.
-ct_xfail(haskell, buildnest).
-ct_xfail(haskell, share_eq).
-
-% Measured 2026-12-12 after merging #4450 (ghc 9.4.7, cabal 3.18.2.0,
-% every query, no sample). Each program built, and the query returned
-% false. That is a query mismatch, which is what ct_xfail/2 tolerates.
-% The runtime is left unchanged.
-%
-% findall_fresh: findall_share_distinct/1([ok]) expected true, got
-% false. findall of the two review_two/2 answers must keep each pair
-% aliased and the two answers distinct (`P \== R`). findall_share's
-% one-answer queries passed in the same run. review_two/2 was
-% classified clauses=3, first_arg=mixed, with Par* choice points.
-%
-% nan_ident: cnan_ident/1([ok]) expected true, got false. The goal is
-% `X is nan, X == X`. Classified fact_only=false, first_arg=all_ground.
-ct_xfail(haskell, findall_fresh).
+% nan_ident, haskell (2026-12-12): cnan_ident/1([ok]) expected true, got false.
+% The goal is `X is nan, X == X`.
 ct_xfail(haskell, nan_ident).
 % build_head (2026-12-26): p(f(X, b), X) called as p(Y, a) leaves the X inside
-% Y unbound, so both shapes fail and `wrong` succeeds. The same on wat.
-ct_xfail(haskell, build_head).
-% arg_unify (2026-12-26): the builtin arg/3 (position in a variable) compares
-% a result that is bound in part.
-ct_xfail(haskell, arg_unify, wrong([nvar])).
+% Y unbound, so both shapes fail and `wrong` succeeds.
 ct_xfail(wat, build_head).
 
 %% ct_xfail(Target, ProgramName)
@@ -304,8 +265,8 @@ ct_xfail(wat, build_head).
 %   1. unifyVal/unifyValues did NO structural unification (identity +
 %      var-binding only) — added a shared structural unifyTerms.
 %   2. the cons functor "[|]/2" interned to its own id, distinct from
-%      atomDot — intern_struct_functor/2 now folds every cons spelling
-%      onto atomDot (the ./2-vs-[|]/2 class, same as the Elixir bug).
+%      atomDot. A structure is now stored under its bare name, and [|] is
+%      atomDot.
 %   3. GetValue had its own inline unify bypassing the above — now routed
 %      through unifyVal.
 %   4. THE multi-element bug: building [a|X] with X a set_variable tail
@@ -319,8 +280,8 @@ ct_xfail(wat, build_head).
 %  wam_haskell_target.pl:
 %   - // (interns as "///2") and / ("//2") evaluated to Nothing because
 %     the arity-stripper used takeWhile (/= '/'), which truncates any
-%     operator that contains '/'. Replaced with bareArithOp, which strips
-%     only a trailing /<digits>. (cbi_arith's 17//5 + 17 mod 5 now folds.)
+%     operator that contains '/'. The name has no arity now, so nothing is
+%     stripped. (cbi_arith's 17//5 + 17 mod 5 now folds.)
 %   - =/2 is emitted by the compiler as BuiltinCall "=/2" but had no
 %     handler, so it fell to the default branch and always failed
 %     (cbi_eq(foo) -> false). Added a handler routing through unifyVal.
@@ -587,7 +548,6 @@ ct_xfail(wat, build_head).
 ct_xfail(python, nan_ident).
 ct_xfail(javascript, nan_ident).
 ct_xfail(go, nan_ident).
-ct_xfail(rust, nan_ident).
 ct_xfail(c, nan_ident).
 % elixir: cnan_ident(ok) is false; nan is not an arithmetic constant.
 ct_xfail(elixir, nan_ident).
@@ -679,9 +639,6 @@ ct_xfail(scala, count_term, wrong([count, none])).
 % be bound afterwards.
 ct_xfail(r, findall_live_new, wrong([all])).
 ct_xfail(r_functions, findall_live_new, wrong([all])).
-% rust (both machines): a bound result is compared with ==, not unified, so
-% findall(X, G, [Y, 2]) fails.
-ct_xfail(rust, findall_result, wrong([bound])).
 % fsharp, haskell: the result overwrites a bound term: a mismatch succeeds, and
 % a variable in the term stays unbound.
 ct_xfail(fsharp, findall_result, wrong([bound, mismatch])).
@@ -690,6 +647,17 @@ ct_xfail(fsharp_functions, findall_result, wrong([bound, mismatch])).
 ct_xfail(fsharp_functions, sum_result, wrong([mismatch])).
 ct_xfail(haskell, findall_result, wrong([bound, mismatch])).
 ct_xfail(haskell, sum_result, wrong([mismatch])).
+% findall_partly (measured 2026-12-31, every query): a result that is known in
+% part. c: bag/1 and set/1 fail, as every aggregate_all/3. cpp: when the result
+% does not match, the query ends there, and the next clause is not tried.
+% fsharp, haskell, wat: as in findall_result, so the three queries that must
+% fail succeed, and undo is right by chance.
+ct_xfail(c, findall_partly, wrong([bag, set])).
+ct_xfail(cpp, findall_partly, wrong([undo])).
+ct_xfail(fsharp, findall_partly, wrong([open, rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
+ct_xfail(fsharp_functions, findall_partly, wrong([open, rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
+ct_xfail(haskell, findall_partly, wrong([open, rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
+ct_xfail(wat, findall_partly, wrong([rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
 % agg_inner, agg_expr, bagof_inner (measured 2026-12-27, every query): the same
 % faults as in the clause body. c, scala: every kind of aggregate_all/3 collects
 % a list, or fails. wat: no lists, and one accumulator for nested aggregates.
@@ -732,13 +700,88 @@ ct_xfail(c, bagof_result, wrong([find, find_first, find_next, set, set_next, cou
 ct_xfail(scala, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, nested_next, hat])).
 ct_xfail(r, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, hat])).
 ct_xfail(r_functions, bagof_result, wrong([find, find_first, find_next, set, set_next, count, count_next, own, own_next, nested, hat])).
-% make_term. haskell: a structure is stored as g/1 and the atom as g, so a term
-% that =../2 or functor/3 builds is not the one in the source, nor is the name
-% that they take from one. And the list that =../2 makes does not unify with one
-% in the source (later_take, number, list_term).
-ct_xfail(haskell, make_term, wrong([univ, functor, make, make_share, make_functor, take, take_functor,
-    round_functor, later_arg, later_term, later_call, later_take, later_functor, next_clause, next_name,
-    number, list_term, alias, alias_call, alias_inside])).
+% term_names (measured 2026-12-27, every query). list_*: the constructor of a list
+% has the name `.` in the runtime, or two names. order: aggregate_all(set(T), ..)
+% is not the sorted list. c, wat: a term with the name '5' is not named by the atom,
+% and functor/3 with the name / does not make 8 / 2. elixir, rust: a name with a
+% slash is cut at the wrong one. python: X is T fails for / and //.
+ct_xfail(python, term_names, wrong([quotient, divide, list_name, list_dot, list_make, list_make_dot])).
+ct_xfail(javascript, term_names, wrong([list_make_dot])).
+ct_xfail(go, term_names, wrong([list_name, list_dot, list_make_dot])).
+ct_xfail(rust, term_names, wrong([slash, slash_part, list_name, list_dot, list_make_dot])).
+ct_xfail(c, term_names, wrong([divide, digit, order, list_name, list_dot, list_make_dot])).
+ct_xfail(cpp, term_names, wrong([order, order_wrong])).
+ct_xfail(elixir, term_names, wrong([divide, divide_name, slash, order, order_wrong, list_name, list_dot,
+    list_make_dot])).
+ct_xfail(wat, term_names, wrong([divide, digit, order])).
+ct_xfail(scala, term_names, wrong([order])).
+% name_goal: catch/3 does not find the clauses of a goal, or of a recovery, that is
+% a term with arguments. wat has no catch/3, and traps.
+ct_xfail(python, name_goal, wrong([goal_true, recovery])).
+% javascript name_goal now matches SWI: catch/3 runs a goal that is a term.
+ct_xfail(c, name_goal, wrong([caught, goal_true, recovery])).
+ct_xfail(r, name_goal, wrong([caught, goal_true])).
+ct_xfail(r_functions, name_goal, wrong([caught, goal_true])).
+ct_xfail(elixir, name_goal, wrong([recovery])).
+ct_xfail(scala, name_goal, wrong([caught, goal_true, recovery])).
+ct_skip(wat, name_goal).
+% same_variable. elixir, scala, wat: no literal arg/3. c: copy_term(T, T) fails.
+ct_xfail(Target, same_variable, build_error(unsupported_instruction(arg))) :-
+    member(Target, [elixir, scala, wat]).
+ct_xfail(c, same_variable, wrong([copy])).
+% head_answers, head_collect (measured 2026-12-27, every query). wat: a term in a
+% clause head does not reach a caller with an unbound argument (as build_head); its
+% lists and findall/3 as above, and `diff` traps. python, javascript, r, scala: `sh`
+% binds the variable of p(f(W), W) after the call, and f(W) does not see it. scala:
+% no switch_on_structure. thr: catch/3 does not find the clauses of the goal. three:
+% answers of findall/3 share their variables. c, go: aggregates as above.
+ct_xfail(wat, head_answers, wrong([two, two2, nest, lst_len, lst2, sh, app, app_split, app_open, rev, mk,
+    inner, chk, chk2, tree, univ, arith, dbl_twice])).
+ct_xfail(Target, head_answers, wrong([sh])) :-
+    member(Target, [python, javascript, r, r_functions, scala]).
+ct_xfail(go, head_answers, wrong([part2])).
+ct_xfail(c, head_answers, wrong([copy])).
+ct_xfail(elixir, head_answers, wrong([dbl_twice])).
+ct_skip(wat, head_collect).
+ct_xfail(scala, head_collect, build_error(unsupported_instruction(switch_on_structure))).
+% javascript head_collect thr now matches SWI: catch/3 keeps the structured ball.
+ct_xfail(go, head_collect, wrong([pair_sum, nested])).
+ct_xfail(c, head_collect, wrong([pair_count, pair_set, pair_sum, thr, set_new, twin])).
+ct_xfail(r, head_collect, wrong([three, thr, twin, nested])).
+ct_xfail(r_functions, head_collect, wrong([three, thr, twin, nested])).
+ct_xfail(Target, head_collect, wrong([twin, nested])) :-
+    member(Target, [fsharp, fsharp_functions]).
+% head_lists (measured 2026-12-28, every query). next: member/2 gives its first
+% answer only. open, not_open: a list with an open tail counts as ended. elixir:
+% member/2 does not find a term in a list of terms. wat: the head as above.
+ct_xfail(haskell, head_lists, wrong([next])).
+ct_xfail(Target, head_lists, wrong([open, not_open])) :-
+    member(Target, [python, javascript, rust, fsharp, fsharp_functions, r, r_functions, scala]).
+ct_xfail(c, head_lists, wrong([open])).
+ct_xfail(elixir, head_lists, wrong([term, not_term, next, open, not_open])).
+ct_xfail(wat, head_lists, wrong([first, second, not_first, not_second, term, not_term, made, not_made,
+    open, not_open, next])).
+% catch_goal (measured 2026-12-27, every query). redo, every, go_on: catch/3 gives
+% the first answer of its goal only, and only_first and go_on_none say so: they ask
+% for the shorter list. two_then_*: where the goal has another answer, the query
+% ends with success, whatever it asks (cpp, r). The others: no clauses found for
+% the goal. python: a failure in the goal of catch/3 ends the program (a skip).
+% wat: no catch/3.
+ct_xfail(Target, catch_goal, wrong([redo, every, only_first, go_on, go_on_none])) :-
+    member(Target, [haskell, go, rust]).
+ct_xfail(Target, catch_goal, wrong([some, caught, next, first, redo, every, go_on, go_on_none])) :-
+    member(Target, [scala, c]).
+% javascript catch_goal: first-solution catch/3. some, caught, next and first
+% now match SWI. redo, every, go_on and go_on_none still need a later answer.
+% only_first asks for the shorter list and was false on the base only because
+% catch/3 failed entirely; with first-solution catch it is true, while SWI
+% redos and expects false.
+ct_xfail(javascript, catch_goal, wrong([redo, every, only_first, go_on, go_on_none])).
+ct_xfail(cpp, catch_goal, wrong([two_then_fail, two_then_none, only_first, go_on_none])).
+ct_xfail(Target, catch_goal, wrong([caught, two_then_fail, two_then_none, only_first, go_on_none])) :-
+    member(Target, [r, r_functions]).
+ct_skip(python, catch_goal).
+ct_skip(wat, catch_goal).
 % No bagof/3 and setof/3: the shared compiler says so.
 ct_xfail(Target, Program, build_error(unsupported_aggregate(bagof/3))) :-
     member(Target, [python, haskell, fsharp, fsharp_functions, wat]),

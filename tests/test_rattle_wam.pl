@@ -419,11 +419,13 @@ w3_none(X) :- w1_pick(X), X > 5.
 w3_struct(p(X, [Y|Z])) :- w1_pick(X), w2_kc(a, Y), w1_append(Z, _, [X, Y]).
 % Variables that first occur in one branch and are read after it, and cuts
 % nested in a condition (local to it): the shapes that a comparison with SWI on
-% random programs turned up (see normal_body/3). In w3_arm/2 and w3_arm_else/2 a
+% random programs turned up. In w3_arm/2 and w3_arm_else/2 a
 % branch's variable must not be taken for one of the other branch.
-:- dynamic w3_else_only/2, w3_then_only/2, w3_right_only/2, w3_join/2, w3_neg_var/2, w3_deep_var/2,
+:- dynamic w3_alias_redo/2, w3_else_only/2, w3_then_only/2, w3_right_only/2, w3_join/2, w3_neg_var/2, w3_deep_var/2,
            w3_cond_cut_or/2, w3_cond_cut_and/2, w3_neg_cut_or/1, w3_cond_cut_then/2, w3_cond_cut_inner/2,
            w3_user_cut/2, w3_user_cut2/2, w3_user_neg/1, w3_user_clause/1, w3_arm/2, w3_arm_else/2, w3_any/2, w3_k/2, w3_same/2.
+% Redo must undo the alias, then the binding, then restore the alias.
+w3_alias_redo(X, Y) :- ( A = B ; A = 1 ; true ; A = B ), X = f(A, B), Y = B.
 w3_else_only(X, Y) :- w1_pick(X), ( X > 1 -> true ; Z = 1 ), Y = f(Z).
 w3_then_only(X, Y) :- w1_pick(X), ( X > 1 -> Z = X ; true ), Y = f(Z, Z).
 w3_right_only(X, Y) :- ( X = 1 ; Z = 2 ; w1_pick(Z) ), Y = f(Z).
@@ -480,7 +482,7 @@ wam_w3_fixture(w3_none/1, wam_query([], [1]), [[]]).
 wam_w3_fixture(w3_struct/1, wam_query([], [1]), [[]]).
 wam_w3_fixture(w3_ycell/2, wam_query([], [1, 2]), [[]]).
 wam_w3_fixture(PI, wam_query([], [1, 2]), [[]]) :-
-    member(PI, [w3_else_only/2, w3_then_only/2, w3_right_only/2, w3_join/2, w3_neg_var/2, w3_deep_var/2,
+    member(PI, [w3_alias_redo/2, w3_else_only/2, w3_then_only/2, w3_right_only/2, w3_join/2, w3_neg_var/2, w3_deep_var/2,
                 w3_cond_cut_or/2, w3_cond_cut_and/2, w3_cond_cut_then/2, w3_cond_cut_inner/2,
                 w3_user_cut/2, w3_arm/2, w3_arm_else/2]).
 wam_w3_fixture(PI, wam_query([], [1]), [[]]) :-
@@ -748,7 +750,9 @@ test_answers_option :-
 
 %% A stop after some answers: they are already printed, the exit status tells
 %% that the list is not complete, and first never gets there.
-:- dynamic w3_nat/1, w3_over/1, w3_arith/1, w3_big/2, w3_op/1, w3_loop_after/1.
+:- dynamic w3_heap_after/1, w3_nat/1, w3_over/1, w3_arith/1, w3_big/2, w3_op/1, w3_loop_after/1.
+% The query variable uses the one cell. Only redo needs a fresh branch variable.
+w3_heap_after(X) :- ( X = 1 ; ( Z = 2 ; true ), X = Z ).
 w3_nat(0).
 w3_nat(N) :- w3_nat(M), N is M + 1.
 w3_big(N, N).
@@ -761,6 +765,7 @@ w3_loop_after(X) :- ( X = 1 ; X = 2 ; w1_loop(X) ).
 
 % partial_case(Name, Pred, Options, Exit, Kind): Kind is swi(Error), where SWI
 % raises Error after the same answers, or prints(Text), or counts (0, 1, 2, ...).
+partial_case('heap exhausted initialising a branch variable on redo', w3_heap_after/1, [rattle_wam_heap(1)], 5, prints("1")).
 partial_case('an overflow after answers', w3_over/1, [], 3, prints("7\n7000000\n7000000000000\n7000000000000000000")).
 partial_case('an arithmetic error after answers', w3_arith/1, [], 4, swi(type_error(evaluable, foo/0))).
 partial_case('fuel used up by an endless sequence', w3_nat/1, [rattle_wam_fuel(5000)], 5, counts).
@@ -988,32 +993,20 @@ join_items(Mid, [label("t/1"), allocate, get_variable("X3", "A1"), try_me_else("
                  label("E"), trust_me, builtin_call("true/0", "0"), label("C"), put_value("X3", "A1"),
                  deallocate, proceed]).
 
-%% The rewrite before the shared compiler: what it adds, and what it leaves.
-test_w3_normal_body :-
-    forall(normal_case(Name, Head, Body, Want),
-           (   format(atom(T), 'W3 rewrite: ~w', [Name]),
-               (   rattle_wam:normal_body(Head, Body, Got), Got-Head =@= Want-Head,
-                   term_variables(Body, V1), term_variables(Got, V2), msort(V1, M1), msort(V2, M2), M1 == M2
-               ->  pass(T) ; fail_test(T, Body) )
-           )).
-
-normal_case('a body with no shared branch variable is unchanged', h(X, Y),
-            ( ( X > 0 -> Y = 1 ; Y = 2 ), \+ ( Z = Y, Z > 3 ) ), ( ( X > 0 -> Y = 1 ; Y = 2 ), \+ ( Z = Y, Z > 3 ) )).
-normal_case('a variable read after the branch that has it is set first', h(X, Y),
-            ( ( X > 0 -> true ; Z = 1 ), Y = Z ), ( Z = Z, ( X > 0 -> true ; Z = 1 ), Y = Z )).
-normal_case('a condition''s variable read in the then branch, first in a disjunction', h(X),
-            ( ( X = 1 ; Z = 1 ) -> q(Z) ; true ), ( Z = Z, ( X = 1 ; Z = 1 ) -> q(Z) ; true )).
-normal_case('a cut nested in a condition gets a level there', h(X),
-            ( ( X = 1 ; X = 2, ! ) -> true ; fail ), ( !, ( X = 1 ; X = 2, ! ) -> true ; fail )).
-normal_case('user: is taken off goals, a nested user:! gets the condition a level', h(X),
-            ( ( X = 1, user:(user:!) ; user:q(X) ) -> user:true ; X = user:! ),
-            ( !, ( X = 1, ! ; q(X) ) -> true ; X = user:! )).
-normal_case('a condition with its own cut is unchanged', h(X),
-            ( ( X = 1 ; X = 2, ! ), ! -> true ; fail ), ( ( X = 1 ; X = 2, ! ), ! -> true ; fail )).
-normal_case('a cut local to an inner condition is not the outer one''s', h(X),
-            \+ ( ( X = 1, ! -> true ; fail ), \+ ( ! ) ), \+ ( ( X = 1, ! -> true ; fail ), \+ ( ! ) )).
-normal_case('a cut in a branch of the clause stays the clause''s', h(X),
-            ( X = 1, ! ; X = 2 ), ( X = 1, ! ; X = 2 )).
+% Pin the shared compiler's actual output and the translation used by the
+% public entry point. Reintroducing a synthetic Z = Z would hide this case.
+test_w3_branch_init :-
+    T = 'W3: put_variable Yn, Yn initialises a permanent before the branch',
+    (   wam_target:compile_predicate_to_wam_items(w3_else_only/2, [ite_use_y_level(true)], Raw),
+        memberchk(put_variable("Y3", "Y3"), Raw),
+        wam_code(w3_else_only/2, [wam_query([], [1, 2])], Code),
+        sub_string(Code, _, _, _, "Instr::PutVariable(Reg::Y(2), Reg::Y(2))")
+    ->  pass(T) ; fail_test(T, missing_branch_init) ),
+    T2 = 'W3: only a Y self-pair may replace the argument destination',
+    (   forall(member(I, [put_variable("Y1", "Y2"), put_variable("X1", "X1"),
+                          put_variable("Y0", "Y0"), put_value("Y1", "Y1")]),
+               refuses(rattle_wam:translate(I, _, _, _, _, _, _), domain_error(rattle_wam_register, _)))
+    ->  pass(T2) ; fail_test(T2, not_refused) ).
 
 %% The runtime on hand-written programs: the frameless clause cut, and a cut
 %% level above the choice points as a machine error (exit 7).
@@ -1071,6 +1064,15 @@ fn count(prog: &[Instr], entry: u32) -> (u32, bool) {
     (n, found == Ok(false) && m.redo(prog) == Ok(false) && m.redo(prog) == Ok(false))
 }
 fn main() {
+    // A protected Y slot costs one cell and one trail entry, both undone on redo.
+    let y = Reg::Y(0);
+    let mut one = Machine::new(2, 1, 100, 1, Vec::new(), Vec::new());
+    let init = vec![Instr::Allocate(1), Instr::TryMeElse(4, 0, true), Instr::PutVariable(y, y),
+                    Instr::Proceed, Instr::TrustMe, Instr::Proceed];
+    assert_eq!(one.run(&init, 0, &[]), Ok(true));
+    assert_eq!((one.peek(y), one.heap.len(), one.ytrail.len()), (Ok(Cell::Ref(0)), 1, 1));
+    assert_eq!(one.redo(&init), Ok(true));
+    assert_eq!((one.peek(y), one.heap.len(), one.ytrail.len()), (Ok(Cell::Ref(UNSET)), 0, 0));
     let prog = vec![Instr::TryMeElse(2, 0, false), Instr::Proceed, Instr::RetryMeElse(4), Instr::Proceed,
                     Instr::TrustMe, Instr::Proceed, Instr::Builtin(Builtin::Fail)];
     println!(\"{:?} {:?} {:?}\", count(&prog, 0), count(&prog, 5), count(&prog, 6));
@@ -1140,6 +1142,9 @@ test_backend_auto :-
         sub_string(Wam, _, _, _, "baseline WAM"),
         refuses(rattle_target:compile_predicate(w1_append/3, [rattle_backend(auto)], _),
                 domain_error(rattle_supported_predicate, w1_append/3)),
+        refuses(rattle_target:compile_predicate(w3_alias_redo/2, [rattle_backend(auto), rattle_form(plain),
+                                                                  rattle_wam_answers(all)], _),
+                domain_error(rattle_supported_predicate, w3_alias_redo/2)),
         refuses(rattle_target:compile_predicate(w1_no_such/3, [rattle_backend(auto), rattle_form(dialect)], _),
                 domain_error(rattle_supported_predicate, w1_no_such/3))
     ->  pass(T) ; fail_test(T, mismatch) ).
@@ -1304,7 +1309,7 @@ run_tests :-
     test_alias_normalisation,
     test_listing_golden, test_listing_is_pinned, test_listing_refused,
     test_closure, test_lint_all, test_no_unsafe, test_w2_instructions, test_w2_synthetic,
-    test_w2_synthetic_runtime, test_w3_runtime, test_w3_normal_body, test_answers_option,
+    test_w2_synthetic_runtime, test_w3_runtime, test_w3_branch_init, test_answers_option,
     test_swi_parity, test_partial_answers, test_marks_reused, test_hooks_against_wam, test_stops, test_refusals,
     test_backend_default, test_backend_plain_refused, test_backend_auto, test_backend_unknown,
     test_query_refused, test_redefined_builtin_refused, test_rust_cells_cross_check,

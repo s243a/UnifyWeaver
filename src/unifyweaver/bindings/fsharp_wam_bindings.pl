@@ -261,21 +261,32 @@ fsharp_wam_state_type :-
       // barrier was set AFTER TryMeElse already incremented
       // WsCPsLen — see issue #2400 follow-up.
       WsB0Stack   : int list
-      // The goals of catch/3 that are running, and recoveries, innermost
+      // The goals that are terms (catch/3, call/N) and are running, innermost
       // first (callGoal).  A goal that has returned is not in it, but comes
       // back with a choice point that it left.
       WsCatchers  : CatcherFrame list
     }
 
-/// A goal that catch/3 runs, or its recovery.
+/// A goal that is a term and is running: that of a catch/3 or its recovery, or
+/// one of call/N or another meta-call.
 and CatcherFrame =
-    { /// The catcher and the recovery.  None for a recovery, which catches
-      /// nothing.
+    { /// The catcher and the recovery.  None for a goal that is not one of a
+      /// catch/3, which catches nothing.
       CfCatcher : (Value * Value) option
       /// The state to go on in when the goal returns: that of the call, but
       /// with the PC and the rest as they are after it.  A throw goes back to
       /// it too.  Its registers are its own, because putReg writes in place.
-      CfReturn  : WamState }
+      CfReturn  : WamState
+      /// What is left to run before the goal returns.
+      CfSteps   : GoalStep list }
+
+and GoalStep =
+    /// Call a term.  A cut in it is local to it.
+    | CallTerm of goal: Value
+    /// Run a term that bodyOf gave.  A cut in it keeps `keep` choice points.
+    | RunBody  of body: Value * keep: int
+    /// Keep `keep` choice points: a cut, or the commit of an if-then-else.
+    | CutTo    of keep: int
 
 and BuilderState =
     | BuildStruct of fn: string * reg: int * arity: int * args: Value list

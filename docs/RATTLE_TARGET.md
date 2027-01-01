@@ -192,20 +192,118 @@ Rattle-proved", a fourth claim beside syntax, sampling and proof.
   apply: R1 takes exactly one `let mut` and distinct names), and a commented-out or
   foreign import (imports are read from the parses, never from raw text).
 
-Open questions for the real compiler:
-- Does the `PrefixSumsFit` requires discharge the overflow goal of `acc += item` (the
-  library's `+` on `i64` has `panics_only_if { ¬ specs.int.Fits 64 ... }`), and is
-  `pub PrefixSumsFit` with recursive clauses valid AnTT beyond its syntax, which
-  maraca-pl accepts, or does it need another form?
-- Is `+ℤ` the right spelling inside the `foldl` lambda for an `i64` list, or does the
-  list need an explicit coercion to ℤ?
-- Does `ghost { from std.List use foldl };` resolve for `&[i64]`, as it does for `&[u32]`
-  in `rattle/library/std/tests/accumulated`?
-- Answered from the pinned guide (`rattle/docs/GUIDE.md`, lines 95 to 97): a plain-Rattle
-  `main` that uses `println!` must be `#[unconfined]`, so it can't be total or have an
-  `ensures`. The lint's direct-print check enforces this.
+The [symbolic sum archive](../tests/fixtures/rattle/sum_iterator/README.md)
+records the real compiler checks at `09cdd2a1e`. The generated `foldl` import,
+`+ℤ` operation and recursive `PrefixSumsFit` definition worked as written.
+With extra lemmas and a loop invariant, the original partial body passed
+addition safety and the return proof for any admitted slice. A separate
+total copy used the remaining slice length for termination. The target
+does not emit those proofs. The archive includes lightweight integrity
+and bounded replay commands.
+
+The [multiplication archive](../tests/fixtures/rattle/product_iterator/README.md)
+records checks at `32c1bc01b` for the generated partial `mul_fold/3` with
+extra proofs of prefix safety and the forward fold result. Only a separate
+total copy checked termination. The archive includes seven rejected
+controls and lightweight integrity and bounded replay commands.
+
+The [sum-of-squares research archive](../tests/fixtures/rattle/sum_squares_candidate/README.md)
+records the original failed contract elaboration and corrected partial
+library check for `sum_squares/3` at private revision `d2a844a9`.
+The historical proof sidecars establish separate square and addition
+bounds and the forward fold result on return under the original
+contract. The archive includes focused negative controls and lightweight
+integrity and bounded replay commands. The research result uses an
+unofficial community toolchain with cached core and visible
+`--untracked`; it grants no trusted admission or termination guarantee.
+At the archival revision the sidecar emitter still refused this composite
+step. The current opt-in path below emits only the exact canonical
+partial package from that archive; ordinary generation is unchanged.
+
+The pinned guide (`rattle/docs/GUIDE.md`, lines 95 to 97) says a plain-Rattle
+`main` that uses `println!` must be `#[unconfined]`, so it can't be total or have an
+`ensures`. The lint's direct-print check enforces this.
 
 `tests/rattle_build/` is a Bazel skeleton for when a compiler exists; not wired into CI.
+
+### Opt-in proof sidecars for partial left folds
+
+Load [rattle_fold_sidecars.pl](../src/unifyweaver/targets/rattle_fold_sidecars.pl)
+explicitly. `rattle_fold_package(+PI, +Code, +Specs, -Files)` takes the
+ordinary plain output strings and returns six relative path and text pairs.
+The target registry and `rattle_specs/2` still emit the original bytes.
+No files are written by this predicate.
+
+Only the two-clause forward fold over `&[i64]` is admitted, with the base
+`p([], A, A)` followed by `p([H|T], A, S) :- B is Step, p(T, B, S)`.
+The check uses the stored clauses in `user`. The initializer must be the
+seed. The only admitted steps and corresponding definitions are
+`A + H` with `PrefixSumsFit`, `A - H` with `PrefixDifferencesFit` and
+`A * H` with `PrefixProductsFit`, and the composite `A + H * H` with
+`PrefixFitsAddAccMulItemItem` **only** for the canonical name
+`sum_squares/3`. The composite's two distinct obligations require both
+the square and the next accumulator to fit; the exact original contract
+and proof bytes are pinned, not a generic arithmetic-tree rule.
+Reversed operands are refused even for commutative operations. Every
+running product must fit, including the seed. With seed `i64::MAX`,
+[0, 2] is safe while [2, 0] overflows on the first step. For the square
+case, `i64::MIN + 3037000500²` fits but the intermediate square does not.
+
+The supplied source and spec must match fresh generation and the reviewed SHA-256 digests
+after substituting the reference predicate name for the single-operation
+forms. The composite square case requires the exact `sum_squares` crate
+and function name, and verifies SHA-256 of all six final package files
+against the archived `sq_fixed` package. Renamed square predicates, other
+arithmetic trees and aliased clause variables are refused. Historical
+comments in the exact proof files are preserved. Use the same valid
+identifier for the crate and function. Names needing sanitization and
+`core`, `op` and `length` are excluded to avoid dependency and import
+collisions. There is no option to supply a different law, template or
+totality attribute. An unsupported package fails, and existing compiler
+and file errors propagate.
+
+From the repository root with SWI-Prolog, this writes a new package
+under a fresh directory. Substitute `sub_fold/3`, `mul_fold/3` or
+`sum_squares/3` for `test_sum/3` to emit subtraction, multiplication
+or the exact reviewed square-add package respectively.
+
+```bash
+export FOLD_DIR="$(mktemp -d)"
+swipl -q -g "
+  use_module('src/unifyweaver/targets/rattle_fold_sidecars'),
+  use_module(library(filesex)),
+  PI = test_sum/3,
+  target_registry:compile_to_target(rattle, PI, [rattle_form(plain)], Code),
+  rattle_target:rattle_specs(PI, Specs),
+  rattle_fold_package(PI, Code, Specs, Files),
+  getenv('FOLD_DIR', Dir),
+  forall(member(Rel-Text, Files),
+         (directory_file_path(Dir, Rel, File),
+          file_directory_name(File, Parent),
+          make_directory_path(Parent),
+          write_rattle_program(Text, File)))" -t halt tests/test_rattle_target.pl
+```
+
+The package includes `BUILD.bazel`, unchanged `src/lib.rt`, the original
+spec text with a module declaration and checked adapter in `specs/Lib.antt`,
+the shared `specs/Fold.antt`, and `proofs/{Invariants,Lib}.antt`.
+The invariant tracks the processed prefix and the residual safety condition
+on the remaining suffix. The law must prove both that the **next** result
+fits and that the residual condition still holds; the square law also
+supplies the intermediate square bound independently. See the
+[shared proof](../src/unifyweaver/targets/rattle_fold/Fold.antt).
+It requires no numeric length cap.
+
+For a package at `my_sum/` in a prepared Bazel workspace with the pinned
+Rattle dependency, use `bazel build //my_sum:test_sum` for the library
+checks. Emission, a code-only build and Maraca syntax checks give no proof
+verdict. The partial postcondition applies on return. No termination,
+linked binary or generator-wide guarantee follows. The bounded classifier
+can check the original specs but may refuse the extended module.
+
+Run the lightweight admission, digest and boundary checks separately with
+`swipl -q -g run_sidecar_tests -t halt tests/test_rattle_fold_sidecars.pl`.
+They do not invoke the Rattle compiler.
 
 ## Stage 2, S2.1: more accumulator steps
 
@@ -348,11 +446,14 @@ takes it to ℤ, the type of an `i64` in a contract (`ℤ` is `pos ℕ | negsuc 
 RattleIntegers.Integer). The Prolog has no value for a negative `n`; the `requires`
 keeps one out, and the `negsuc` clause gives `pos 0` only because a definition must
 cover every ℤ. Both names are fixed, after the function they define, which depends
-on the shape alone, as the steps' prefix-fits names do (rule 8). Like the folds'
-contracts, this one is not proved (it needs a Rattle build): a build would have to
-show that no `acc *= i` panics under the `requires` (`i64` `*` panics only if
-`¬ Fits 64 (acc *ℤ i)`, `core/src/ops/mul.rt`), and that the loop's `acc` after the
-range `1..=n` is `FactorialSpec n`, by induction on `n` through `FactorialNat`.
+on the shape alone, as the steps' prefix-fits names do (rule 8).
+
+The [factorial iterator archive](../tests/fixtures/rattle/factorial_iterator/README.md)
+records a Rattle library proof for the exact generated `#[partial]` body at
+`6ee4151ec`, with additional lemmas and proof files. It checks multiplication
+safety and the result on return for `0 ≤ n ≤ 20`. A separate `#[total]` copy
+also checked termination. The target does not generate those proofs, and
+the regular tests below do not rerun the Rattle theorem checker.
 
 The counter-example search learnt, for this form: `for i in E..=E` and `for _ in
 E..=E` over an inclusive `i64` range (lazily, empty when the start is past the end),
@@ -911,7 +1012,10 @@ Claims, kept apart as elsewhere:
   expression, since another grouping can give the same value and overflow elsewhere.
 - **Built and run:** the drivers match SWI and refuse the edge inputs, with
   `-C overflow-checks=on` and with `-O -C overflow-checks=off`.
-- **Not checked:** a Rattle build. **Experimental**, as for `test_sum/3`.
+- **Not checked in the original G1 experiment:** a Rattle build. **Experimental**.
+  The separate [sum-of-squares research archive](../tests/fixtures/rattle/sum_squares_candidate/README.md)
+  later records the exact partial library check with added sidecars, not
+  verification of the other generated step trees or generic proof emission.
 
 ## Stage 5, G2: two calls combined by one operation
 
@@ -1234,45 +1338,27 @@ forever or to stop on a later error; anything else is refused
   heap-sized table for each. The marks grow to the heap's length, a step of fuel
   per cell, so the cost is amortized: over a run, what the answers print plus one
   pass over the largest heap.
-- **Bodies are normalised before the shared compiler** (`normal_body/3`).
-  Comparing whole answer lists on random programs showed three faults in code
-  from W2's constructs, all in the shared compiler (they are not specific to
-  Rattle, and some gave a wrong first answer too):
-  - A variable that first occurs inside a branch and is read after it, as in
-    `( X > 1 -> true ; Z = 1 ), Y = f(Z)`, lost its binding or was read unset
-    (exit 7). The generator puts `Z = Z` before the construct, which gives the
-    variable its one register before the choice.
-  - A cut inside a disjunction or a branch inside a condition or a negation,
-    as in `( ( a ; b, ! ) -> c ; d )`, cut the clause instead of the condition.
-    The generator starts such a condition with a `!`, which cuts nothing there
-    and makes the compiler keep a level for the condition.
-  - The compiler unified the variable maps of two branches, so a variable of
-    one could become a variable or a constant of the other in the code after
-    them.
-
-  All three are now fixed in `wam_target.pl`, for every target. The rewrite
-  stays for now. The shared fix initialises a variable with
-  `put_variable Yn, Yn`, which this target's translator does not accept yet;
-  after the rewrite the compiler finds nothing left to initialise.
-
-  `user:` qualifications, which the preflight accepts, are taken off the goals
-  first (`user:!` is a cut, however often qualified), so neither rule misses one;
-  colon terms in arguments stay. (SWI 9.0.4 already stores
-  `user:!` as `!`, so there this only guards other versions.)
-
-  `wam_target:compile_clauses_to_wam_items/5` (new, additive) compiles a given
-  clause list, so the rewritten clauses are never asserted.
+- **Branch variables.** Rattle uses the shared compiler's
+  `compile_predicate_to_wam_items/3` directly, with `ite_use_y_level(true)`.
+  For example, in `( X > 1 -> true ; Z = 1 ), Y = f(Z)`, the compiler emits
+  `put_variable Yn, Yn` before the choice. This creates one fresh heap variable
+  and writes one permanent slot. The two branches share that slot, so the
+  first leaves `Z` free and the second binds it to 1. Only this matching
+  pair of permanent registers can replace the usual argument destination.
+  The shared compiler also handles branch maps and nested cuts, including
+  `user:!`. Rattle no longer inserts self-unifications or extra cuts.
 
 Test (same file): every W1, W2 and W3 fixture is run to its last answer in both
 builds and compared with SWI's whole list (a list that ends in an error is not
 accepted there), and the default is compared with SWI's first answer. W3 adds
-43 fixtures: list splits, permutations, n queens (1 to 6), duplicates with and
+44 fixtures: list splits, permutations, n queens (1 to 6), duplicates with and
 without outputs, products, 2,000 answers through last calls, cuts that end a
 sequence, choice points under callers that have returned, shared and unbound
 variables (renamed per answer), graph paths, clauses with variables between keyed
 ones on A1 and A2, and the branch and cut shapes above, `user:!` among them.
 Beside them: stops after some answers, 3,000 answers beside a large list within a
-fuel limit, the rewrite's own cases, `redo` at the end and printing after a refused
+fuel limit, the raw branch initialiser and its translation, aliasing across
+redo, a heap stop on redo after one answer, `redo` at the end and printing after a refused
 cyclic term on the runtime alone, and three all-answer queries against the Rust
 WAM's cell machine. `tests/test_wam_target.pl` pins the unified maps on the shared
 compiler alone, without the rewrite.

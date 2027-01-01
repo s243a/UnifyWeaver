@@ -1,0 +1,14 @@
+from std.Nat use zero, suc, ℕ, ◌+◌, ◌*◌
+from std.Path use refl, ◌≡◌
+
+pub sum_squares_to : ℕ → ℕ
+sum_squares_to zero = zero
+sum_squares_to (suc n) = suc n * suc n + sum_squares_to n
+
+pub sum_squares_to_base : sum_squares_to zero ≡ zero
+unfolding sum_squares_to
+sum_squares_to_base = refl
+
+pub sum_squares_to_suc : (n : ℕ) → sum_squares_to (suc n) ≡ suc n * suc n + sum_squares_to n
+unfolding sum_squares_to
+sum_squares_to_suc n = refl

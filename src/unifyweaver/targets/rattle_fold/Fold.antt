@@ -1,0 +1,28 @@
+-- No arithmetic laws: f consumes the accumulator first, then the next item.
+from RattleIntegers.Integer use ℤ
+from std.List use List, [], ◌∷◌, foldl, foldl-append, ◌++◌, append_assoc, append-nil
+from std.Path use ◌≡◌, ap, sym, ◌∙◌, refl
+
+abbrev pub State : (ℤ → ℤ → ℤ) → (ℤ → List ℤ → Type 0) → ℤ → List ℤ → ℤ → List ℤ → Type 0
+State f R seed items a rest =
+    R a rest × (front : List ℤ) × (items ≡ front ++ rest) × (a ≡ foldl f seed front)
+
+abbrev pub Law : (ℤ → ℤ → ℤ) → (ℤ → List ℤ → Type 0) → (ℤ → ℤ → Type 0) → Type 0
+Law f R Safe = (a x : ℤ) (xs : List ℤ) → R a (x ∷ xs) → Safe a x × R (f a x) xs
+
+pub start : (f : ℤ → ℤ → ℤ) (R : ℤ → List ℤ → Type 0) (s : ℤ) (items : List ℤ) →
+    R s items → State f R s items s items
+start f R s items h = (h, [], refl, refl)
+
+pub advance : (f : ℤ → ℤ → ℤ) (R : ℤ → List ℤ → Type 0) (Safe : ℤ → ℤ → Type 0) →
+    Law f R Safe → (s : ℤ) (items : List ℤ) (a x : ℤ) (xs : List ℤ) →
+    State f R s items a (x ∷ xs) → Safe a x × State f R s items (f a x) xs
+advance f R Safe law s items a x xs (h, front, split, acc) =
+    let (safe, tail) = law a x xs h in
+    (safe, (tail, front ++ [ x ], split ∙ sym (append_assoc front [ x ] xs),
+      ap (λ t. f t x) acc ∙ sym (foldl-append f s front [ x ])))
+
+pub finish : (f : ℤ → ℤ → ℤ) (R : ℤ → List ℤ → Type 0) (s : ℤ) (items : List ℤ) (a : ℤ) →
+    State f R s items a [] → a ≡ foldl f s items
+finish f R s items a (_, front, split, acc) =
+    acc ∙ ap (foldl f s) (sym (split ∙ append-nil front))

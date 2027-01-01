@@ -1,0 +1,3388 @@
+{
+  "head": "ed9cb650afc6256dd67b946dad39781e375a5d74",
+  "base": "84a61d23917affd0afb9849ec99524a82b0a030d",
+  "tree": "1bf8598b1b8beb72cd6c34191eb7c6d6faa9b183",
+  "maraca": "be212771914a232ea6ddd5fb3f855a9f14e2af3b",
+  "toolchain": {
+    "name": "rattle-toolchain",
+    "version": "0.2.0",
+    "unofficial": true,
+    "upstream": "https://github.com/anthropics/rattle",
+    "upstream_commit": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "bazel": "9.3.1",
+    "platform": "linux-x86_64",
+    "compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+  },
+  "cases": [
+    {
+      "id": "sq_goals",
+      "exact_input": true,
+      "target": "//sq_goals:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 52,
+          "sha256": "82ca7a325ab014ad7327131f0a82a07c7491a97902c718221d872eced15793cb"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1460,
+          "sha256": "6a8bf4e887d9849a09e86270da52fe9a47175ee87d439171fe50ee4d87c5099b"
+        },
+        "src/lib.rt": {
+          "bytes": 502,
+          "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+        }
+      },
+      "outputs": {
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "4f38c68d0965fddb730f4f293e71e93a252e9dabf9277c4808d7e93ce7cc18c1"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "b2bd13459b8d00a9166f51534d72b8fb57484451b9faedaa10ed9cdb31f8ef7e"
+        },
+        "sum_squares.rts": {
+          "bytes": 3204,
+          "sha256": "37f654217679fa01fd11da5482da95f4c819e23d1bb12cf92fbac0970ab1e324"
+        }
+      },
+      "code": "gate/sq_goals.code.log",
+      "library": "gate/sq_goals.theorem.log"
+    },
+    {
+      "id": "sq_diag",
+      "exact_input": false,
+      "target": "//sq_diag:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 52,
+          "sha256": "82ca7a325ab014ad7327131f0a82a07c7491a97902c718221d872eced15793cb"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1456,
+          "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+        },
+        "src/lib.rt": {
+          "bytes": 502,
+          "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+        }
+      },
+      "outputs": {
+        "sum_squares.contracts": {
+          "bytes": 266490,
+          "sha256": "ff2468c6f2fd23ef436a59a21193eecdfe9032a6ebaab66122778c7f2f1dc4ac"
+        },
+        "sum_squares.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "sum_squares.contracts.layouts": {
+          "bytes": 36076,
+          "sha256": "a71c2505cea475ea2739041626e0f589371b8e2a4c06c3c2e61dbf88fa48e112"
+        },
+        "sum_squares.contracts.records": {
+          "bytes": 36745,
+          "sha256": "b7a319c5da71465a59af493c620132ef9d1f046c05ecb089be1adeec5a6458c2"
+        },
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "4f38c68d0965fddb730f4f293e71e93a252e9dabf9277c4808d7e93ce7cc18c1"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "b2bd13459b8d00a9166f51534d72b8fb57484451b9faedaa10ed9cdb31f8ef7e"
+        },
+        "sum_squares.rts": {
+          "bytes": 3204,
+          "sha256": "37f654217679fa01fd11da5482da95f4c819e23d1bb12cf92fbac0970ab1e324"
+        }
+      },
+      "code": "logs/sq_diag.code.log",
+      "library": "logs/sq_diag.theorem.log"
+    },
+    {
+      "id": "sq_candidate",
+      "exact_input": true,
+      "target": "//sq_candidate:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 3354,
+          "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1460,
+          "sha256": "6a8bf4e887d9849a09e86270da52fe9a47175ee87d439171fe50ee4d87c5099b"
+        },
+        "src/lib.rt": {
+          "bytes": 502,
+          "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+        }
+      },
+      "outputs": {
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "4f38c68d0965fddb730f4f293e71e93a252e9dabf9277c4808d7e93ce7cc18c1"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "b2bd13459b8d00a9166f51534d72b8fb57484451b9faedaa10ed9cdb31f8ef7e"
+        },
+        "sum_squares.rts": {
+          "bytes": 3204,
+          "sha256": "37f654217679fa01fd11da5482da95f4c819e23d1bb12cf92fbac0970ab1e324"
+        }
+      },
+      "code": "logs/sq_candidate.code.log",
+      "library": "logs/sq_candidate.theorem.log"
+    },
+    {
+      "id": "sq_fixed",
+      "exact_input": false,
+      "target": "//sq_fixed:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 3354,
+          "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1456,
+          "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+        },
+        "src/lib.rt": {
+          "bytes": 502,
+          "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+        }
+      },
+      "outputs": {
+        "sum_squares.contracts": {
+          "bytes": 266490,
+          "sha256": "ff2468c6f2fd23ef436a59a21193eecdfe9032a6ebaab66122778c7f2f1dc4ac"
+        },
+        "sum_squares.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "sum_squares.contracts.layouts": {
+          "bytes": 36076,
+          "sha256": "a71c2505cea475ea2739041626e0f589371b8e2a4c06c3c2e61dbf88fa48e112"
+        },
+        "sum_squares.contracts.records": {
+          "bytes": 36745,
+          "sha256": "b7a319c5da71465a59af493c620132ef9d1f046c05ecb089be1adeec5a6458c2"
+        },
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "4f38c68d0965fddb730f4f293e71e93a252e9dabf9277c4808d7e93ce7cc18c1"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "b2bd13459b8d00a9166f51534d72b8fb57484451b9faedaa10ed9cdb31f8ef7e"
+        },
+        "sum_squares.rts": {
+          "bytes": 3204,
+          "sha256": "37f654217679fa01fd11da5482da95f4c819e23d1bb12cf92fbac0970ab1e324"
+        },
+        "sum_squares.theorem": {
+          "bytes": 1455748,
+          "sha256": "249a80b0483567b374b428aa94bd93e370701640e1b0dbda4527c2f1b967d72c"
+        },
+        "sum_squares.typing": {
+          "bytes": 1643013,
+          "sha256": "4b98734f3d29f1858d606d84938121847d85f0814f30484e77f0e2b970891953"
+        }
+      },
+      "code": "logs/sq_fixed.code.log",
+      "library": "logs/sq_fixed.theorem.log"
+    },
+    {
+      "id": "sq_wrong_projection",
+      "exact_input": true,
+      "target": "//sq_wrong_projection:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 3354,
+          "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1458,
+          "sha256": "de67777ec4226cae1a9bd6b9ef60bb24e81303f3094bd514f902fe82426dd455"
+        },
+        "src/lib.rt": {
+          "bytes": 502,
+          "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+        }
+      },
+      "outputs": {
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "4f38c68d0965fddb730f4f293e71e93a252e9dabf9277c4808d7e93ce7cc18c1"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "b2bd13459b8d00a9166f51534d72b8fb57484451b9faedaa10ed9cdb31f8ef7e"
+        },
+        "sum_squares.rts": {
+          "bytes": 3204,
+          "sha256": "37f654217679fa01fd11da5482da95f4c819e23d1bb12cf92fbac0970ab1e324"
+        }
+      },
+      "code": "logs/sq_wrong_projection.code.log",
+      "library": "logs/sq_wrong_projection.theorem.log"
+    },
+    {
+      "id": "sq_drop_square",
+      "exact_input": true,
+      "target": "//sq_drop_square:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 3354,
+          "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1435,
+          "sha256": "bee43bcdbf7bfd1385e2fe250974705f4706ed9b6a89174ff2b0f7db078ec10c"
+        },
+        "src/lib.rt": {
+          "bytes": 502,
+          "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+        }
+      },
+      "outputs": {
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "4f38c68d0965fddb730f4f293e71e93a252e9dabf9277c4808d7e93ce7cc18c1"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "b2bd13459b8d00a9166f51534d72b8fb57484451b9faedaa10ed9cdb31f8ef7e"
+        },
+        "sum_squares.rts": {
+          "bytes": 3204,
+          "sha256": "37f654217679fa01fd11da5482da95f4c819e23d1bb12cf92fbac0970ab1e324"
+        }
+      },
+      "code": "logs/sq_drop_square.code.log",
+      "library": "logs/sq_drop_square.theorem.log"
+    },
+    {
+      "id": "sq_wrong_op",
+      "exact_input": true,
+      "target": "//sq_wrong_op:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 3354,
+          "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1460,
+          "sha256": "6a8bf4e887d9849a09e86270da52fe9a47175ee87d439171fe50ee4d87c5099b"
+        },
+        "src/lib.rt": {
+          "bytes": 502,
+          "sha256": "1113d410dcf05fd445030d655a682d93fd31a23b3e5522fc070f35e3705f413b"
+        }
+      },
+      "outputs": {
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "7d31745288cfef8e3eed764cfe4fcad06516ed1602d4f54045c70ad645f43efc"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "a0f636dc675cf30ec6aed9630c6b861f03ae5211b5982ac228186d2a680ab270"
+        },
+        "sum_squares.rts": {
+          "bytes": 3204,
+          "sha256": "65d9f8b602072f8e4027707752eb6fd70793f51cd4567c42df23e1a6104c40ba"
+        }
+      },
+      "code": "logs/sq_wrong_op.code.log",
+      "library": "logs/sq_wrong_op.theorem.log"
+    },
+    {
+      "id": "sq_wrong_group",
+      "exact_input": true,
+      "target": "//sq_wrong_group:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 3354,
+          "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1460,
+          "sha256": "6a8bf4e887d9849a09e86270da52fe9a47175ee87d439171fe50ee4d87c5099b"
+        },
+        "src/lib.rt": {
+          "bytes": 509,
+          "sha256": "1fb4ba37773df41ea89a24fc7c7073eba229bc7c2cd708eb474bc5e673b5f741"
+        }
+      },
+      "outputs": {
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "4d6ad8da4a54f14e9d508183d0576df18954ae566c01d329f850ed3ade0459c7"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "f5122e1bf097f0ad6ce5e6e9bfd4a3ec758b28a25a2f7ea81576c9d77203eb89"
+        },
+        "sum_squares.rts": {
+          "bytes": 3208,
+          "sha256": "e15e2c92a714fc3c049185396672a179273b8a5d7efe24f71c99b337709eb2cc"
+        }
+      },
+      "code": "logs/sq_wrong_group.code.log",
+      "library": "logs/sq_wrong_group.theorem.log"
+    },
+    {
+      "id": "sq_wrong_seed",
+      "exact_input": true,
+      "target": "//sq_wrong_seed:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 3354,
+          "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1460,
+          "sha256": "6a8bf4e887d9849a09e86270da52fe9a47175ee87d439171fe50ee4d87c5099b"
+        },
+        "src/lib.rt": {
+          "bytes": 499,
+          "sha256": "6c679cc49f8191ca962b8869f1efbbae2b7bf1f16e51421aea59ce764763e257"
+        }
+      },
+      "outputs": {
+        "sum_squares.rtb": {
+          "bytes": 868,
+          "sha256": "d60b613dcb809ab82d9102df724bb1f796ece74a0ebb8cf17a2dc9b08245b011"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4682,
+          "sha256": "13ca354e7f08b34423627ebe2c4696f96a9119f1d5e034022111e688f9d74109"
+        },
+        "sum_squares.rts": {
+          "bytes": 3206,
+          "sha256": "7d5d3135c61a195f5766a8ae5af7ea390e874a00ed54888bad82a5f4d5a31d9a"
+        }
+      },
+      "code": "logs/sq_wrong_seed.code.log",
+      "library": "logs/sq_wrong_seed.theorem.log"
+    },
+    {
+      "id": "sq_diag_op",
+      "exact_input": false,
+      "target": "//sq_diag_op:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 52,
+          "sha256": "82ca7a325ab014ad7327131f0a82a07c7491a97902c718221d872eced15793cb"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1456,
+          "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+        },
+        "src/lib.rt": {
+          "bytes": 502,
+          "sha256": "1113d410dcf05fd445030d655a682d93fd31a23b3e5522fc070f35e3705f413b"
+        }
+      },
+      "outputs": {
+        "sum_squares.contracts": {
+          "bytes": 266490,
+          "sha256": "ff2468c6f2fd23ef436a59a21193eecdfe9032a6ebaab66122778c7f2f1dc4ac"
+        },
+        "sum_squares.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "sum_squares.contracts.layouts": {
+          "bytes": 36076,
+          "sha256": "a71c2505cea475ea2739041626e0f589371b8e2a4c06c3c2e61dbf88fa48e112"
+        },
+        "sum_squares.contracts.records": {
+          "bytes": 36745,
+          "sha256": "b7a319c5da71465a59af493c620132ef9d1f046c05ecb089be1adeec5a6458c2"
+        },
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "7d31745288cfef8e3eed764cfe4fcad06516ed1602d4f54045c70ad645f43efc"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "a0f636dc675cf30ec6aed9630c6b861f03ae5211b5982ac228186d2a680ab270"
+        },
+        "sum_squares.rts": {
+          "bytes": 3204,
+          "sha256": "65d9f8b602072f8e4027707752eb6fd70793f51cd4567c42df23e1a6104c40ba"
+        }
+      },
+      "code": "logs/sq_diag_op.code.log",
+      "library": "logs/sq_diag_op.theorem.log"
+    },
+    {
+      "id": "sq_diag_group",
+      "exact_input": false,
+      "target": "//sq_diag_group:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 52,
+          "sha256": "82ca7a325ab014ad7327131f0a82a07c7491a97902c718221d872eced15793cb"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1456,
+          "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+        },
+        "src/lib.rt": {
+          "bytes": 509,
+          "sha256": "1fb4ba37773df41ea89a24fc7c7073eba229bc7c2cd708eb474bc5e673b5f741"
+        }
+      },
+      "outputs": {
+        "sum_squares.contracts": {
+          "bytes": 266490,
+          "sha256": "ff2468c6f2fd23ef436a59a21193eecdfe9032a6ebaab66122778c7f2f1dc4ac"
+        },
+        "sum_squares.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "sum_squares.contracts.layouts": {
+          "bytes": 36076,
+          "sha256": "a71c2505cea475ea2739041626e0f589371b8e2a4c06c3c2e61dbf88fa48e112"
+        },
+        "sum_squares.contracts.records": {
+          "bytes": 36745,
+          "sha256": "b7a319c5da71465a59af493c620132ef9d1f046c05ecb089be1adeec5a6458c2"
+        },
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "4d6ad8da4a54f14e9d508183d0576df18954ae566c01d329f850ed3ade0459c7"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "f5122e1bf097f0ad6ce5e6e9bfd4a3ec758b28a25a2f7ea81576c9d77203eb89"
+        },
+        "sum_squares.rts": {
+          "bytes": 3208,
+          "sha256": "e15e2c92a714fc3c049185396672a179273b8a5d7efe24f71c99b337709eb2cc"
+        }
+      },
+      "code": "logs/sq_diag_group.code.log",
+      "library": "logs/sq_diag_group.theorem.log"
+    },
+    {
+      "id": "sq_diag_seed",
+      "exact_input": false,
+      "target": "//sq_diag_seed:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 52,
+          "sha256": "82ca7a325ab014ad7327131f0a82a07c7491a97902c718221d872eced15793cb"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1456,
+          "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+        },
+        "src/lib.rt": {
+          "bytes": 499,
+          "sha256": "6c679cc49f8191ca962b8869f1efbbae2b7bf1f16e51421aea59ce764763e257"
+        }
+      },
+      "outputs": {
+        "sum_squares.contracts": {
+          "bytes": 266490,
+          "sha256": "ff2468c6f2fd23ef436a59a21193eecdfe9032a6ebaab66122778c7f2f1dc4ac"
+        },
+        "sum_squares.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "sum_squares.contracts.layouts": {
+          "bytes": 36076,
+          "sha256": "a71c2505cea475ea2739041626e0f589371b8e2a4c06c3c2e61dbf88fa48e112"
+        },
+        "sum_squares.contracts.records": {
+          "bytes": 36745,
+          "sha256": "b7a319c5da71465a59af493c620132ef9d1f046c05ecb089be1adeec5a6458c2"
+        },
+        "sum_squares.rtb": {
+          "bytes": 868,
+          "sha256": "d60b613dcb809ab82d9102df724bb1f796ece74a0ebb8cf17a2dc9b08245b011"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4682,
+          "sha256": "13ca354e7f08b34423627ebe2c4696f96a9119f1d5e034022111e688f9d74109"
+        },
+        "sum_squares.rts": {
+          "bytes": 3206,
+          "sha256": "7d5d3135c61a195f5766a8ae5af7ea390e874a00ed54888bad82a5f4d5a31d9a"
+        }
+      },
+      "code": "logs/sq_diag_seed.code.log",
+      "library": "logs/sq_diag_seed.theorem.log"
+    },
+    {
+      "id": "sq_bad_projection",
+      "exact_input": false,
+      "target": "//sq_bad_projection:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 3354,
+          "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1456,
+          "sha256": "9de0176334f3e464518d7d3015d5aae6c9c656ad0561ee5bd898f064435ffc9a"
+        },
+        "src/lib.rt": {
+          "bytes": 502,
+          "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+        }
+      },
+      "outputs": {
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "4f38c68d0965fddb730f4f293e71e93a252e9dabf9277c4808d7e93ce7cc18c1"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "b2bd13459b8d00a9166f51534d72b8fb57484451b9faedaa10ed9cdb31f8ef7e"
+        },
+        "sum_squares.rts": {
+          "bytes": 3204,
+          "sha256": "37f654217679fa01fd11da5482da95f4c819e23d1bb12cf92fbac0970ab1e324"
+        }
+      },
+      "code": "logs/sq_bad_projection.code.log",
+      "library": "logs/sq_bad_projection.theorem.log"
+    },
+    {
+      "id": "sq_probe_projection",
+      "exact_input": false,
+      "target": "//sq_probe_projection:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 3361,
+          "sha256": "94b940500620a15dbdb0cb076bc29717118b48a1e053781186a0495895785809"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1456,
+          "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+        },
+        "src/lib.rt": {
+          "bytes": 502,
+          "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+        }
+      },
+      "outputs": {
+        "sum_squares.contracts": {
+          "bytes": 266490,
+          "sha256": "ff2468c6f2fd23ef436a59a21193eecdfe9032a6ebaab66122778c7f2f1dc4ac"
+        },
+        "sum_squares.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "sum_squares.contracts.layouts": {
+          "bytes": 36076,
+          "sha256": "a71c2505cea475ea2739041626e0f589371b8e2a4c06c3c2e61dbf88fa48e112"
+        },
+        "sum_squares.contracts.records": {
+          "bytes": 36745,
+          "sha256": "b7a319c5da71465a59af493c620132ef9d1f046c05ecb089be1adeec5a6458c2"
+        },
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "4f38c68d0965fddb730f4f293e71e93a252e9dabf9277c4808d7e93ce7cc18c1"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "b2bd13459b8d00a9166f51534d72b8fb57484451b9faedaa10ed9cdb31f8ef7e"
+        },
+        "sum_squares.rts": {
+          "bytes": 3204,
+          "sha256": "37f654217679fa01fd11da5482da95f4c819e23d1bb12cf92fbac0970ab1e324"
+        }
+      },
+      "code": "logs/sq_probe_projection.code.log",
+      "library": "logs/sq_probe_projection.theorem.log"
+    },
+    {
+      "id": "sq_probe_drop",
+      "exact_input": false,
+      "target": "//sq_probe_drop:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 2770,
+          "sha256": "f64a539ef771fe1ddc0116dee643a1491b8487b5979d15a444df92c1056f0e53"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1260,
+          "sha256": "6a7bd56973d4491a7bb6028a33b2b807958d05d06f1bb25687de6c7ff0adea5f"
+        },
+        "src/lib.rt": {
+          "bytes": 502,
+          "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+        }
+      },
+      "outputs": {
+        "sum_squares.contracts": {
+          "bytes": 263655,
+          "sha256": "3830bc7f56042948f83cd279d115366f57ed07b37c90ba74e175f18a927ae12c"
+        },
+        "sum_squares.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "sum_squares.contracts.layouts": {
+          "bytes": 36076,
+          "sha256": "a71c2505cea475ea2739041626e0f589371b8e2a4c06c3c2e61dbf88fa48e112"
+        },
+        "sum_squares.contracts.records": {
+          "bytes": 36745,
+          "sha256": "cb510b58712f216a1483d2365c47b17a0d2720b1442f0ce3b162731823f38a1e"
+        },
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "4f38c68d0965fddb730f4f293e71e93a252e9dabf9277c4808d7e93ce7cc18c1"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "b2bd13459b8d00a9166f51534d72b8fb57484451b9faedaa10ed9cdb31f8ef7e"
+        },
+        "sum_squares.rts": {
+          "bytes": 3204,
+          "sha256": "37f654217679fa01fd11da5482da95f4c819e23d1bb12cf92fbac0970ab1e324"
+        }
+      },
+      "code": "logs/sq_probe_drop.code.log",
+      "library": "logs/sq_probe_drop.theorem.log"
+    },
+    {
+      "id": "sq_bad_op",
+      "exact_input": false,
+      "target": "//sq_bad_op:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 3354,
+          "sha256": "a058b7d37827c70f43f18f431f209dd0e2b7c5c143f9dab4a08a959a1a97b9f4"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1456,
+          "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+        },
+        "src/lib.rt": {
+          "bytes": 502,
+          "sha256": "1113d410dcf05fd445030d655a682d93fd31a23b3e5522fc070f35e3705f413b"
+        }
+      },
+      "outputs": {
+        "sum_squares.contracts": {
+          "bytes": 266490,
+          "sha256": "ff2468c6f2fd23ef436a59a21193eecdfe9032a6ebaab66122778c7f2f1dc4ac"
+        },
+        "sum_squares.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "sum_squares.contracts.layouts": {
+          "bytes": 36076,
+          "sha256": "a71c2505cea475ea2739041626e0f589371b8e2a4c06c3c2e61dbf88fa48e112"
+        },
+        "sum_squares.contracts.records": {
+          "bytes": 36745,
+          "sha256": "b7a319c5da71465a59af493c620132ef9d1f046c05ecb089be1adeec5a6458c2"
+        },
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "7d31745288cfef8e3eed764cfe4fcad06516ed1602d4f54045c70ad645f43efc"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "a0f636dc675cf30ec6aed9630c6b861f03ae5211b5982ac228186d2a680ab270"
+        },
+        "sum_squares.rts": {
+          "bytes": 3204,
+          "sha256": "65d9f8b602072f8e4027707752eb6fd70793f51cd4567c42df23e1a6104c40ba"
+        }
+      },
+      "code": "logs/sq_bad_op.code.log",
+      "library": "logs/sq_bad_op.theorem.log"
+    },
+    {
+      "id": "sq_bad_group",
+      "exact_input": false,
+      "target": "//sq_bad_group:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 3354,
+          "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1456,
+          "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+        },
+        "src/lib.rt": {
+          "bytes": 509,
+          "sha256": "1fb4ba37773df41ea89a24fc7c7073eba229bc7c2cd708eb474bc5e673b5f741"
+        }
+      },
+      "outputs": {
+        "sum_squares.contracts": {
+          "bytes": 266490,
+          "sha256": "ff2468c6f2fd23ef436a59a21193eecdfe9032a6ebaab66122778c7f2f1dc4ac"
+        },
+        "sum_squares.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "sum_squares.contracts.layouts": {
+          "bytes": 36076,
+          "sha256": "a71c2505cea475ea2739041626e0f589371b8e2a4c06c3c2e61dbf88fa48e112"
+        },
+        "sum_squares.contracts.records": {
+          "bytes": 36745,
+          "sha256": "b7a319c5da71465a59af493c620132ef9d1f046c05ecb089be1adeec5a6458c2"
+        },
+        "sum_squares.rtb": {
+          "bytes": 859,
+          "sha256": "4d6ad8da4a54f14e9d508183d0576df18954ae566c01d329f850ed3ade0459c7"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4681,
+          "sha256": "f5122e1bf097f0ad6ce5e6e9bfd4a3ec758b28a25a2f7ea81576c9d77203eb89"
+        },
+        "sum_squares.rts": {
+          "bytes": 3208,
+          "sha256": "e15e2c92a714fc3c049185396672a179273b8a5d7efe24f71c99b337709eb2cc"
+        }
+      },
+      "code": "logs/sq_bad_group.code.log",
+      "library": "logs/sq_bad_group.theorem.log"
+    },
+    {
+      "id": "sq_bad_seed",
+      "exact_input": false,
+      "target": "//sq_bad_seed:sum_squares",
+      "inputs": {
+        "BUILD.bazel": {
+          "bytes": 88,
+          "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+        },
+        "proofs/Invariants.antt": {
+          "bytes": 498,
+          "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+        },
+        "proofs/Lib.antt": {
+          "bytes": 3354,
+          "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+        },
+        "specs/Fold.antt": {
+          "bytes": 1710,
+          "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+        },
+        "specs/Lib.antt": {
+          "bytes": 1456,
+          "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+        },
+        "src/lib.rt": {
+          "bytes": 499,
+          "sha256": "6c679cc49f8191ca962b8869f1efbbae2b7bf1f16e51421aea59ce764763e257"
+        }
+      },
+      "outputs": {
+        "sum_squares.contracts": {
+          "bytes": 266490,
+          "sha256": "ff2468c6f2fd23ef436a59a21193eecdfe9032a6ebaab66122778c7f2f1dc4ac"
+        },
+        "sum_squares.contracts.below": {
+          "bytes": 36035,
+          "sha256": "ac06e28e16f29d97f7379bc51f992a3c38a315bc9d76ee3dbaed7a9de55140b8"
+        },
+        "sum_squares.contracts.layouts": {
+          "bytes": 36076,
+          "sha256": "a71c2505cea475ea2739041626e0f589371b8e2a4c06c3c2e61dbf88fa48e112"
+        },
+        "sum_squares.contracts.records": {
+          "bytes": 36745,
+          "sha256": "b7a319c5da71465a59af493c620132ef9d1f046c05ecb089be1adeec5a6458c2"
+        },
+        "sum_squares.rtb": {
+          "bytes": 868,
+          "sha256": "d60b613dcb809ab82d9102df724bb1f796ece74a0ebb8cf17a2dc9b08245b011"
+        },
+        "sum_squares.rtc": {
+          "bytes": 255,
+          "sha256": "652e47c125ea21ad8c38c1b7571a5e18a874dced6c79926f831a8c44d70a2d82"
+        },
+        "sum_squares.rtg": {
+          "bytes": 310,
+          "sha256": "002477a798249d94c0d2e35ff17b63775f63ddb294ceb280e0a1537b5250e6cd"
+        },
+        "sum_squares.rti": {
+          "bytes": 462,
+          "sha256": "7e272529f1597923fda002d7e23ae731ae4042242b652b3aaf2d842ec286e200"
+        },
+        "sum_squares.rto": {
+          "bytes": 4682,
+          "sha256": "13ca354e7f08b34423627ebe2c4696f96a9119f1d5e034022111e688f9d74109"
+        },
+        "sum_squares.rts": {
+          "bytes": 3206,
+          "sha256": "7d5d3135c61a195f5766a8ae5af7ea390e874a00ed54888bad82a5f4d5a31d9a"
+        }
+      },
+      "code": "logs/sq_bad_seed.code.log",
+      "library": "logs/sq_bad_seed.theorem.log"
+    }
+  ],
+  "runs": [
+    {
+      "anon_peak_bytes": 78295040,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 5742895104,
+      "seconds": 0.813,
+      "path": "gate/distribution.log",
+      "sha256": "5f0eb5f8ee6a51e1d4d600e1800cf5057f5f4498727eba4cee89c676993d2ffe",
+      "command": null,
+      "rss_kib": null,
+      "stage": null,
+      "configuration": null,
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 539197440,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6215725056,
+      "seconds": 15.704,
+      "path": "gate/core-check.log",
+      "sha256": "4e9317450c6c272753a92fc0eca8cab7153d3a3b0e585a3d6212d115c15ffa3a",
+      "command": null,
+      "rss_kib": null,
+      "stage": null,
+      "configuration": null,
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 525885440,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6206697472,
+      "seconds": 12.425,
+      "path": "gate/sq_goals.code.log",
+      "sha256": "8114693c69f878ddf369bcc238684822d6be160af576f4ba4425fcaeb92034ea",
+      "command": null,
+      "rss_kib": null,
+      "stage": null,
+      "configuration": null,
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 845156352,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6559031296,
+      "seconds": 18.383,
+      "path": "gate/sq_goals.theorem.log",
+      "sha256": "1b1b64fb6bc13baa3a337e26a547752d6415aeada1048a9bf9730710c120bc69",
+      "command": null,
+      "rss_kib": null,
+      "stage": "RattleContracts",
+      "configuration": null,
+      "diagnostics": [
+        "expected type `PrefixFitsAddAccMulItemItem (op a x) xs`, but this has type `x *ℤ x ≤ℤ greatest 64`",
+        "expected type `Fits 64 (x *ℤ x)`, but this has type `least 64 ≤ℤ x *ℤ x`"
+      ],
+      "locations": [
+        "sq_goals/specs/Lib.antt:25:17",
+        "sq_goals/specs/Lib.antt:29:19"
+      ],
+      "goals": [],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 531693568,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6237499392,
+      "seconds": 16.683,
+      "path": "logs/sq_diag.code.log",
+      "sha256": "5962d2942824664f734a7fd17f37f4ec65ce92dc6202bc7b4d5209894a6f1d2d",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_diag:sum_squares",
+      "rss_kib": "464404",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 949653504,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 7015022592,
+      "seconds": 28.281,
+      "path": "logs/sq_diag.theorem.log",
+      "sha256": "3925cece31f3070c4cc75b9aebd5e87515ea1cee0651865c4989f549ab1e3a84",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_diag:sum_squares",
+      "rss_kib": "513760",
+      "stage": "RattleTheorem",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "`sum_squares` has goals that proofs/ doesn't answer"
+      ],
+      "locations": [
+        "sq_diag/src/lib.rt:8:1"
+      ],
+      "goals": [
+        "loop-item-init, line 13 : sum_squares.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = args.seed; item-iterator = into_iter.result; acc-initial = args.seed; item-iterator-initial = into_iter.result; target = target; }",
+        "overflow_mul-acc, line 14 : InRange (int_sort i64) (in-Some.field-0.now *ℤ in-Some.field-0.now)",
+        "overflow_add-acc, line 14 : InRange (int_sort i64) (loop-item.acc +ℤ (in-Some.field-0.now *ℤ in-Some.field-0.now))",
+        "loop-item-preserved, line 13 : sum_squares.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = acc.result; item-iterator = borrow-next.new; acc-initial = args.seed; item-iterator-initial = into_iter.result; target = target; }",
+        "returns, line 16 : ⟦result ≡ foldl (λ total x. total +ℤ x *ℤ x) seed items.now⟧ where items = args.items, seed = args.seed, result = loop-item.acc"
+      ],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 546525184,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6590398464,
+      "seconds": 18.979,
+      "path": "logs/sq_candidate.code.log",
+      "sha256": "9cd3e4e7264929c93a0e4fef21666536d2edda018deb2e9927d9b4fb9cf592ef",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_candidate:sum_squares",
+      "rss_kib": "481948",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 764051456,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6858690560,
+      "seconds": 25.618,
+      "path": "logs/sq_candidate.theorem.log",
+      "sha256": "6b08b815e382f4db252be7b813efa228e7dd106717f7d374c92fa661b2179840",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_candidate:sum_squares",
+      "rss_kib": "443408",
+      "stage": "RattleContracts",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "expected type `PrefixFitsAddAccMulItemItem (op a x) xs`, but this has type `x *ℤ x ≤ℤ greatest 64`",
+        "expected type `Fits 64 (x *ℤ x)`, but this has type `least 64 ≤ℤ x *ℤ x`"
+      ],
+      "locations": [
+        "sq_candidate/specs/Lib.antt:25:17",
+        "sq_candidate/specs/Lib.antt:29:19"
+      ],
+      "goals": [],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 531435520,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6608703488,
+      "seconds": 14.284,
+      "path": "logs/sq_fixed.code.log",
+      "sha256": "e2143408180871d3ff858ac7533322554256c9cfdd4862120f9c4ae78f8bbf06",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_fixed:sum_squares",
+      "rss_kib": "435672",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 948154368,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 7048105984,
+      "seconds": 25.32,
+      "path": "logs/sq_fixed.theorem.log",
+      "sha256": "d03ffdbd9702ca932f06e9f659d5e432257a17a510d56bdfc8939072033bbc54",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_fixed:sum_squares",
+      "rss_kib": "521004",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 506781696,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6603702272,
+      "seconds": 21.87,
+      "path": "logs/sq_wrong_projection.code.log",
+      "sha256": "1bf0f8be552f63e9f7e697d5ef5397a0f572bc54ca50369f9bd88c1f1666f7a7",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_wrong_projection:sum_squares",
+      "rss_kib": "441380",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 747286528,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6850125824,
+      "seconds": 16.326,
+      "path": "logs/sq_wrong_projection.theorem.log",
+      "sha256": "bf57faeceea9eeba5af5e1c88a9a0dc95f68c829ce1d7c64b0e258515daaa66c",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_wrong_projection:sum_squares",
+      "rss_kib": "427696",
+      "stage": "RattleContracts",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "expected type `PrefixFitsAddAccMulItemItem (op a x) xs`, but this has type `x *ℤ x ≤ℤ greatest 64`",
+        "computed as far as they go, the two types differ only where one has `x *ℤ x` (expected) and the other has `a` (found), in 2 places"
+      ],
+      "locations": [
+        "sq_wrong_projection/specs/Lib.antt:25:17",
+        "sq_wrong_projection/specs/Lib.antt:29:19"
+      ],
+      "goals": [],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 523718656,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6617817088,
+      "seconds": 17.237,
+      "path": "logs/sq_drop_square.code.log",
+      "sha256": "304d7e0bf5d482c28587b965e6a8c1dbe0d5c391b389a2c64a08ef0c4a9119fe",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_drop_square:sum_squares",
+      "rss_kib": "459368",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 743325696,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6858362880,
+      "seconds": 17.171,
+      "path": "logs/sq_drop_square.theorem.log",
+      "sha256": "df6f2bec07d5a0350e48ffa89618cd7519bd4b6670b3a299f274b035d057815a",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_drop_square:sum_squares",
+      "rss_kib": "427284",
+      "stage": "RattleContracts",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "list the fact that is missing, such as a lemma at its arguments; or call `grind`, which looks for one — `grind_qf` finds no proof from the facts alone."
+      ],
+      "locations": [
+        "sq_drop_square/specs/Lib.antt:28:19"
+      ],
+      "goals": [],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 488456192,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6579843072,
+      "seconds": 9.36,
+      "path": "logs/sq_wrong_op.code.log",
+      "sha256": "a3d7d3570d9a2aa8e943f4f03115e7ec78a6185cb3701261af4471dc5d727d2a",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_wrong_op:sum_squares",
+      "rss_kib": "423156",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 763469824,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6856691712,
+      "seconds": 17.714,
+      "path": "logs/sq_wrong_op.theorem.log",
+      "sha256": "585656f2661e7bc794b59203677ffcd1bd35e33cafa2bc43cd73b58d251ce1a8",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_wrong_op:sum_squares",
+      "rss_kib": "442216",
+      "stage": "RattleContracts",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "expected type `PrefixFitsAddAccMulItemItem (op a x) xs`, but this has type `x *ℤ x ≤ℤ greatest 64`",
+        "expected type `Fits 64 (x *ℤ x)`, but this has type `least 64 ≤ℤ x *ℤ x`"
+      ],
+      "locations": [
+        "sq_wrong_op/specs/Lib.antt:25:17",
+        "sq_wrong_op/specs/Lib.antt:29:19"
+      ],
+      "goals": [],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 479838208,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6563225600,
+      "seconds": 11.546,
+      "path": "logs/sq_wrong_group.code.log",
+      "sha256": "89c45bd0186807cf097bce8cb9373c9ab17ef812cf16ea395712b21fc44a13d2",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_wrong_group:sum_squares",
+      "rss_kib": "424856",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 796262400,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6897160192,
+      "seconds": 18.16,
+      "path": "logs/sq_wrong_group.theorem.log",
+      "sha256": "02d3d0c58f54caefe09c56cc0ee80cf90616a6386ad7c8504c92243006067baf",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_wrong_group:sum_squares",
+      "rss_kib": "473844",
+      "stage": "RattleContracts",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "expected type `PrefixFitsAddAccMulItemItem (op a x) xs`, but this has type `x *ℤ x ≤ℤ greatest 64`",
+        "expected type `Fits 64 (x *ℤ x)`, but this has type `least 64 ≤ℤ x *ℤ x`"
+      ],
+      "locations": [
+        "sq_wrong_group/specs/Lib.antt:25:17",
+        "sq_wrong_group/specs/Lib.antt:29:19"
+      ],
+      "goals": [],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 487014400,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6567124992,
+      "seconds": 14.5,
+      "path": "logs/sq_wrong_seed.code.log",
+      "sha256": "2cae8c22222a1c4c793969812951d536468a973cd333f88a0c1ea38af8a7e0c4",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_wrong_seed:sum_squares",
+      "rss_kib": "423352",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 772341760,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6864896000,
+      "seconds": 15.157,
+      "path": "logs/sq_wrong_seed.theorem.log",
+      "sha256": "d755d3d2ea2004a5f3c4685bbaf550fccd93602075f1dfc041dabcf3c4428c90",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_wrong_seed:sum_squares",
+      "rss_kib": "450272",
+      "stage": "RattleContracts",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "expected type `PrefixFitsAddAccMulItemItem (op a x) xs`, but this has type `x *ℤ x ≤ℤ greatest 64`",
+        "expected type `Fits 64 (x *ℤ x)`, but this has type `least 64 ≤ℤ x *ℤ x`"
+      ],
+      "locations": [
+        "sq_wrong_seed/specs/Lib.antt:25:17",
+        "sq_wrong_seed/specs/Lib.antt:29:19"
+      ],
+      "goals": [],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 491061248,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6567641088,
+      "seconds": 13.591,
+      "path": "logs/sq_diag_op.code.log",
+      "sha256": "64ae52e9efc05f35061004458f2ef8a47dff92b98428899e50d94da6c9bbb981",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_diag_op:sum_squares",
+      "rss_kib": "425484",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 949968896,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 7049084928,
+      "seconds": 18.433,
+      "path": "logs/sq_diag_op.theorem.log",
+      "sha256": "e5427807f05b76ca81864254d51c816efb69d8e06df2b12cfe88618597a56f50",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_diag_op:sum_squares",
+      "rss_kib": "516872",
+      "stage": "RattleTheorem",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "`sum_squares` has goals that proofs/ doesn't answer"
+      ],
+      "locations": [
+        "sq_diag_op/src/lib.rt:8:1"
+      ],
+      "goals": [
+        "loop-item-init, line 13 : sum_squares.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = args.seed; item-iterator = into_iter.result; acc-initial = args.seed; item-iterator-initial = into_iter.result; target = target; }",
+        "overflow_mul-acc, line 14 : InRange (int_sort i64) (in-Some.field-0.now *ℤ in-Some.field-0.now)",
+        "overflow_sub-acc, line 14 : InRange (int_sort i64) (loop-item.acc -ℤ (in-Some.field-0.now *ℤ in-Some.field-0.now))",
+        "loop-item-preserved, line 13 : sum_squares.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = acc.result; item-iterator = borrow-next.new; acc-initial = args.seed; item-iterator-initial = into_iter.result; target = target; }",
+        "returns, line 16 : ⟦result ≡ foldl (λ total x. total +ℤ x *ℤ x) seed items.now⟧ where items = args.items, seed = args.seed, result = loop-item.acc"
+      ],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 526688256,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6604812288,
+      "seconds": 14.666,
+      "path": "logs/sq_diag_group.code.log",
+      "sha256": "eb84b3994627e4a1c29c853575c9b4f391b789f9336071442d65292402115b2f",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_diag_group:sum_squares",
+      "rss_kib": "460528",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 955375616,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 7056556032,
+      "seconds": 21.054,
+      "path": "logs/sq_diag_group.theorem.log",
+      "sha256": "4bb29d1b97fafe65d817f9a6423b5d977cdf64f5ef9ba7aa98ffd3e393340045",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_diag_group:sum_squares",
+      "rss_kib": "517068",
+      "stage": "RattleTheorem",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "`sum_squares` has goals that proofs/ doesn't answer"
+      ],
+      "locations": [
+        "sq_diag_group/src/lib.rt:8:1"
+      ],
+      "goals": [
+        "loop-item-init, line 13 : sum_squares.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = args.seed; item-iterator = into_iter.result; acc-initial = args.seed; item-iterator-initial = into_iter.result; target = target; }",
+        "overflow_add-acc, line 14 : InRange (int_sort i64) (loop-item.acc +ℤ in-Some.field-0.now)",
+        "overflow_mul-acc, line 14 : InRange (int_sort i64) ((loop-item.acc +ℤ in-Some.field-0.now) *ℤ in-Some.field-0.now)",
+        "loop-item-preserved, line 13 : sum_squares.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = acc.result; item-iterator = borrow-next.new; acc-initial = args.seed; item-iterator-initial = into_iter.result; target = target; }",
+        "returns, line 16 : ⟦result ≡ foldl (λ total x. total +ℤ x *ℤ x) seed items.now⟧ where items = args.items, seed = args.seed, result = loop-item.acc"
+      ],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 493965312,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6574936064,
+      "seconds": 12.508,
+      "path": "logs/sq_diag_seed.code.log",
+      "sha256": "bcca838c4a33582871e68b95710effca2777331439bd1151d9c7a58580ed8077",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_diag_seed:sum_squares",
+      "rss_kib": "427556",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 955830272,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 7062089728,
+      "seconds": 18.705,
+      "path": "logs/sq_diag_seed.theorem.log",
+      "sha256": "627620e02fcfdda6dec03538da31e5e9ec77795760b796e4ec0600bed6af1889",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_diag_seed:sum_squares",
+      "rss_kib": "515176",
+      "stage": "RattleTheorem",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "`sum_squares` has goals that proofs/ doesn't answer"
+      ],
+      "locations": [
+        "sq_diag_seed/src/lib.rt:8:1"
+      ],
+      "goals": [
+        "loop-item-init, line 13 : sum_squares.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = pos 0; item-iterator = into_iter.result; acc-initial = pos 0; item-iterator-initial = into_iter.result; target = target; }",
+        "overflow_mul-acc, line 14 : InRange (int_sort i64) (in-Some.field-0.now *ℤ in-Some.field-0.now)",
+        "overflow_add-acc, line 14 : InRange (int_sort i64) (loop-item.acc +ℤ (in-Some.field-0.now *ℤ in-Some.field-0.now))",
+        "loop-item-preserved, line 13 : sum_squares.loop-item { this-call = this-call; args = args; items = args.items; seed = args.seed; acc = acc.result; item-iterator = borrow-next.new; acc-initial = pos 0; item-iterator-initial = into_iter.result; target = target; }",
+        "returns, line 16 : ⟦result ≡ foldl (λ total x. total +ℤ x *ℤ x) seed items.now⟧ where items = args.items, seed = args.seed, result = loop-item.acc"
+      ],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 522649600,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6595588096,
+      "seconds": 12.247,
+      "path": "logs/sq_bad_projection.code.log",
+      "sha256": "bf6d43108bed45e41a2d404b22028e7f01d742232330d4a41068c7317a24797e",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_bad_projection:sum_squares",
+      "rss_kib": "455536",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 797700096,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6885109760,
+      "seconds": 18.357,
+      "path": "logs/sq_bad_projection.theorem.log",
+      "sha256": "3e815ab6ff8d055efa12a9510fe7a1f184f2e9e82437ef4993e859a50fa67a84",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_bad_projection:sum_squares",
+      "rss_kib": "478908",
+      "stage": "RattleContracts",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "computed as far as they go, the two types differ only where one has `x *ℤ x` (expected) and the other has `a` (found), in 2 places"
+      ],
+      "locations": [
+        "sq_bad_projection/specs/Lib.antt:29:19"
+      ],
+      "goals": [],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 480174080,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6513336320,
+      "seconds": 15.446,
+      "path": "logs/sq_probe_projection.code.log",
+      "sha256": "f79822f1609a00f51deb65dff2dca8db4ede70b7f796fbabc666d793ddafda0a",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_probe_projection:sum_squares",
+      "rss_kib": "417864",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 955416576,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 7012155392,
+      "seconds": 22.127,
+      "path": "logs/sq_probe_projection.theorem.log",
+      "sha256": "bdde1860e84f3f7268ef161e8fb59a0a865779b189b8c22dc067338223efda24",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_probe_projection:sum_squares",
+      "rss_kib": "526336",
+      "stage": "RattleTheorem",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "computed as far as they go, the two types differ only where one has `x *ℤ x` (expected) and the other has `a` (found), in 2 places"
+      ],
+      "locations": [
+        "sq_probe_projection/proofs/Lib.antt:20:7"
+      ],
+      "goals": [],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 486387712,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6521835520,
+      "seconds": 13.476,
+      "path": "logs/sq_probe_drop.code.log",
+      "sha256": "5fa15bf76667c367fc3c04dd93d054edb4d36023e2db40cadfde345826d67dfd",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_probe_drop:sum_squares",
+      "rss_kib": "421616",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 979890176,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 7030611968,
+      "seconds": 25.379,
+      "path": "logs/sq_probe_drop.theorem.log",
+      "sha256": "c34f7135ae2aa0b9ed91c6428b6f84dd8185c06e102cb05541c290217b474f02",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_probe_drop:sum_squares",
+      "rss_kib": "531356",
+      "stage": "RattleTheorem",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "`sum_squares` has goals that its tactic doesn't prove"
+      ],
+      "locations": [
+        "sq_probe_drop/src/lib.rt:8:1"
+      ],
+      "goals": [
+        "overflow_mul-acc, line 14 : InRange (int_sort i64) (in-Some.field-0.now *ℤ in-Some.field-0.now)"
+      ],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 510246912,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6539980800,
+      "seconds": 16.343,
+      "path": "logs/sq_bad_op.code.log",
+      "sha256": "080f8f845f9838f04451bf3f2dcaeff3cd579a46b86520c07fe91e2ffe4057b9",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_bad_op:sum_squares",
+      "rss_kib": "443980",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 983478272,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 7036575744,
+      "seconds": 25.342,
+      "path": "logs/sq_bad_op.theorem.log",
+      "sha256": "745afa97cd50c57dabdb01a1e748fe16577376e3783c347242dbd697903f3f65",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_bad_op:sum_squares",
+      "rss_kib": "524212",
+      "stage": "RattleTheorem",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "list a hypothesis at its arguments, write the step by hand, or call `grind` — `grind_qf` finds no proof, but the goal may hold",
+        "list a hypothesis at its arguments, write the step by hand, or call `grind` — `grind_qf` finds no proof, but the goal may hold"
+      ],
+      "locations": [
+        "sq_bad_op/proofs/Lib.antt:50:5",
+        "sq_bad_op/proofs/Lib.antt:62:42"
+      ],
+      "goals": [],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 512139264,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6543687680,
+      "seconds": 14.083,
+      "path": "logs/sq_bad_group.code.log",
+      "sha256": "2e581eedc37c28d91223135870b9f4e8184583391d60c7143df611b741a8b837",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_bad_group:sum_squares",
+      "rss_kib": "446700",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 1006776320,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 7061811200,
+      "seconds": 23.666,
+      "path": "logs/sq_bad_group.theorem.log",
+      "sha256": "302565ae7f32a3c7de14f784b558315245df2442c4e3df8f0696075bc2069b3c",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_bad_group:sum_squares",
+      "rss_kib": "530148",
+      "stage": "RattleTheorem",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "list a hypothesis at its arguments, write the step by hand, or call `grind` — `grind_qf` finds no proof, but the goal may hold",
+        "list a hypothesis at its arguments, write the step by hand, or call `grind` — `grind_qf` finds no proof, but the goal may hold",
+        "list a hypothesis at its arguments, write the step by hand, or call `grind` — `grind_qf` finds no proof, but the goal may hold"
+      ],
+      "locations": [
+        "sq_bad_group/proofs/Lib.antt:38:5",
+        "sq_bad_group/proofs/Lib.antt:50:5",
+        "sq_bad_group/proofs/Lib.antt:62:42"
+      ],
+      "goals": [],
+      "untracked_visible": true
+    },
+    {
+      "anon_peak_bytes": 546799616,
+      "exit": 0,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 6576701440,
+      "seconds": 14.752,
+      "path": "logs/sq_bad_seed.code.log",
+      "sha256": "27707a1c55816ce546cb79f029b5f94eda26f26cd00a57464ff9754b48e2a284",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands --output_groups=code //sq_bad_seed:sum_squares",
+      "rss_kib": "471260",
+      "stage": null,
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [],
+      "locations": [],
+      "goals": [],
+      "untracked_visible": false
+    },
+    {
+      "anon_peak_bytes": 976011264,
+      "exit": 1,
+      "guard": null,
+      "memory_events_after": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "memory_events_before": {
+        "high": "0",
+        "low": "0",
+        "max": "0",
+        "oom": "0",
+        "oom_group_kill": "0",
+        "oom_kill": "0"
+      },
+      "peak_bytes": 7032647680,
+      "seconds": 20.826,
+      "path": "logs/sq_bad_seed.theorem.log",
+      "sha256": "9bc536a8fce2ae653debcd5032e6559d57c28f7a473ad0a1b787cb886b657b68",
+      "command": "/workspace/proof/bazel --batch --ignore_all_rc_files --output_user_root=/workspace/bcache --host_jvm_args=-Xmx1400m --host_jvm_args=-Djavax.net.ssl.trustStore=/workspace/proof/java-trust build --jobs=1 --local_resources=memory=9000 --incompatible_strict_action_env --sandbox_default_allow_network=false --verbose_failures --nofetch --lockfile_mode=error --subcommands //sq_bad_seed:sum_squares",
+      "rss_kib": "526240",
+      "stage": "RattleTheorem",
+      "configuration": "a7a71fd16b14112464272f754633480c74c664f2488224c592ebf2dfc7a06b18",
+      "diagnostics": [
+        "computed as far as they go, the two types first differ where one has `(pos 0)` (expected) and the other has `k.args.seed` (found)"
+      ],
+      "locations": [
+        "sq_bad_seed/proofs/Lib.antt:26:5"
+      ],
+      "goals": [],
+      "untracked_visible": true
+    }
+  ],
+  "revision": "d2a844a9384141f3fdde4875b05715efcb8cc42d",
+  "revision_tree": "c2179e80a8cd8a598b3956c81e10c0ef9d6971e5",
+  "positive": "sq_fixed",
+  "worker": "309e909bee50819189921ca2b1b1d324",
+  "limits": {
+    "jobs": 1,
+    "cpu_quota": 4,
+    "wall_seconds": 120,
+    "initial_distribution_wall_seconds": 180,
+    "cgroup_B": 17179869184,
+    "current_guard_B": 15032385536,
+    "anonymous_guard_B": 12884901888,
+    "disk_floor_B": 4294967296
+  },
+  "payloads": {
+    "MODULE.bazel": {
+      "bytes": 140,
+      "sha256": "035cf647029d1ea240f10f1f926297f91e1aaff7c012bb056060e5b7b7f48678"
+    },
+    "MODULE.bazel.lock": {
+      "bytes": 51721,
+      "sha256": "d27c0baad0207070a6e24a86d7eca7ea514d02cc7938c37bd2981ca037b10665"
+    },
+    "README.md": {
+      "bytes": 18837,
+      "sha256": "21701716a60462ade99760881e2156deec7b1eff53fb127b95fd4b77f39256e0"
+    },
+    "TOOLCHAIN.json": {
+      "bytes": 335,
+      "sha256": "d0085268925c8fd0d0d3a6cf592526bde58386d440dcd5510ada80fc6d6961e6"
+    },
+    "base.log": {
+      "bytes": 567,
+      "sha256": "7f4f0430d8b444d682245588135508e6862c03357d3f60ee9f7780dab67babb2"
+    },
+    "candidate/cases.json": {
+      "bytes": 1134,
+      "sha256": "35429e6a9f67b12251d14cc5b5cb5be30f267360877631de5383c6200d21e687"
+    },
+    "candidate/manifest.json": {
+      "bytes": 7518,
+      "sha256": "7e4de65601962090de7fe8194ac0ce746640bf17a8bec790651b148e72bf2e86"
+    },
+    "candidate/minimal/sq_candidate.antt": {
+      "bytes": 774,
+      "sha256": "3784bb3b27a9e77f96f4cf89256435f05c80351de5147e8430a4b28b8aba4d0f"
+    },
+    "candidate/minimal/sq_drop_square.antt": {
+      "bytes": 748,
+      "sha256": "83e8041e94a0a8bcbf0822a9bd6868165fbd1d85a36ec87b7b3f2f1c4aaa377a"
+    },
+    "candidate/minimal/sq_goals.antt": {
+      "bytes": 774,
+      "sha256": "3784bb3b27a9e77f96f4cf89256435f05c80351de5147e8430a4b28b8aba4d0f"
+    },
+    "candidate/minimal/sq_wrong_group.antt": {
+      "bytes": 774,
+      "sha256": "3784bb3b27a9e77f96f4cf89256435f05c80351de5147e8430a4b28b8aba4d0f"
+    },
+    "candidate/minimal/sq_wrong_op.antt": {
+      "bytes": 774,
+      "sha256": "3784bb3b27a9e77f96f4cf89256435f05c80351de5147e8430a4b28b8aba4d0f"
+    },
+    "candidate/minimal/sq_wrong_projection.antt": {
+      "bytes": 774,
+      "sha256": "3784bb3b27a9e77f96f4cf89256435f05c80351de5147e8430a4b28b8aba4d0f"
+    },
+    "candidate/minimal/sq_wrong_seed.antt": {
+      "bytes": 774,
+      "sha256": "3784bb3b27a9e77f96f4cf89256435f05c80351de5147e8430a4b28b8aba4d0f"
+    },
+    "candidate/sq_candidate/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "candidate/sq_candidate/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "candidate/sq_candidate/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "candidate/sq_candidate/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "candidate/sq_candidate/specs/Lib.antt": {
+      "bytes": 1460,
+      "sha256": "6a8bf4e887d9849a09e86270da52fe9a47175ee87d439171fe50ee4d87c5099b"
+    },
+    "candidate/sq_candidate/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+    },
+    "candidate/sq_drop_square/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "candidate/sq_drop_square/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "candidate/sq_drop_square/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "candidate/sq_drop_square/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "candidate/sq_drop_square/specs/Lib.antt": {
+      "bytes": 1435,
+      "sha256": "bee43bcdbf7bfd1385e2fe250974705f4706ed9b6a89174ff2b0f7db078ec10c"
+    },
+    "candidate/sq_drop_square/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+    },
+    "candidate/sq_goals/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "candidate/sq_goals/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "candidate/sq_goals/proofs/Lib.antt": {
+      "bytes": 52,
+      "sha256": "82ca7a325ab014ad7327131f0a82a07c7491a97902c718221d872eced15793cb"
+    },
+    "candidate/sq_goals/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "candidate/sq_goals/specs/Lib.antt": {
+      "bytes": 1460,
+      "sha256": "6a8bf4e887d9849a09e86270da52fe9a47175ee87d439171fe50ee4d87c5099b"
+    },
+    "candidate/sq_goals/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+    },
+    "candidate/sq_wrong_group/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "candidate/sq_wrong_group/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "candidate/sq_wrong_group/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "candidate/sq_wrong_group/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "candidate/sq_wrong_group/specs/Lib.antt": {
+      "bytes": 1460,
+      "sha256": "6a8bf4e887d9849a09e86270da52fe9a47175ee87d439171fe50ee4d87c5099b"
+    },
+    "candidate/sq_wrong_group/src/lib.rt": {
+      "bytes": 509,
+      "sha256": "1fb4ba37773df41ea89a24fc7c7073eba229bc7c2cd708eb474bc5e673b5f741"
+    },
+    "candidate/sq_wrong_op/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "candidate/sq_wrong_op/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "candidate/sq_wrong_op/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "candidate/sq_wrong_op/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "candidate/sq_wrong_op/specs/Lib.antt": {
+      "bytes": 1460,
+      "sha256": "6a8bf4e887d9849a09e86270da52fe9a47175ee87d439171fe50ee4d87c5099b"
+    },
+    "candidate/sq_wrong_op/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "1113d410dcf05fd445030d655a682d93fd31a23b3e5522fc070f35e3705f413b"
+    },
+    "candidate/sq_wrong_projection/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "candidate/sq_wrong_projection/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "candidate/sq_wrong_projection/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "candidate/sq_wrong_projection/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "candidate/sq_wrong_projection/specs/Lib.antt": {
+      "bytes": 1458,
+      "sha256": "de67777ec4226cae1a9bd6b9ef60bb24e81303f3094bd514f902fe82426dd455"
+    },
+    "candidate/sq_wrong_projection/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+    },
+    "candidate/sq_wrong_seed/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "candidate/sq_wrong_seed/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "candidate/sq_wrong_seed/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "candidate/sq_wrong_seed/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "candidate/sq_wrong_seed/specs/Lib.antt": {
+      "bytes": 1460,
+      "sha256": "6a8bf4e887d9849a09e86270da52fe9a47175ee87d439171fe50ee4d87c5099b"
+    },
+    "candidate/sq_wrong_seed/src/lib.rt": {
+      "bytes": 499,
+      "sha256": "6c679cc49f8191ca962b8869f1efbbae2b7bf1f16e51421aea59ce764763e257"
+    },
+    "candidate-fix.patch": {
+      "bytes": 2143,
+      "sha256": "a45d6297e91e8107b8fc01f751267b178c4869f26d0628cafd9c3cf0d18f7c6e"
+    },
+    "candidate.zip": {
+      "bytes": 71635,
+      "sha256": "eb010a174e7e90e79fa1b4add90ba6858c67e72b918ff5352531ed2ebabd9bd2"
+    },
+    "checked-outputs/sum_squares.contracts": {
+      "bytes": 266490,
+      "sha256": "ff2468c6f2fd23ef436a59a21193eecdfe9032a6ebaab66122778c7f2f1dc4ac"
+    },
+    "checked-outputs/sum_squares.theorem": {
+      "bytes": 1455748,
+      "sha256": "249a80b0483567b374b428aa94bd93e370701640e1b0dbda4527c2f1b967d72c"
+    },
+    "checked-outputs/sum_squares.typing": {
+      "bytes": 1643013,
+      "sha256": "4b98734f3d29f1858d606d84938121847d85f0814f30484e77f0e2b970891953"
+    },
+    "commit.log": {
+      "bytes": 516,
+      "sha256": "e3d401656aa63b8c1ade91999b7cbbb8efdaae1a55e02fde953ae0faac16e0c9"
+    },
+    "diagnostic.py": {
+      "bytes": 13143,
+      "sha256": "65b2f7ba6bb86aff22afc63c17b5bfbe51276d708081688af781ac12dc9bb4b4"
+    },
+    "driver.log": {
+      "bytes": 1260,
+      "sha256": "5709134d2b1f8ba3191144bd1e9a7227e213759fbd1fc30d2225fa096d69d071"
+    },
+    "gate/core-check.log": {
+      "bytes": 1880,
+      "sha256": "4e9317450c6c272753a92fc0eca8cab7153d3a3b0e585a3d6212d115c15ffa3a"
+    },
+    "gate/distribution.log": {
+      "bytes": 2261803,
+      "sha256": "5f0eb5f8ee6a51e1d4d600e1800cf5057f5f4498727eba4cee89c676993d2ffe"
+    },
+    "gate/sq_goals.code.log": {
+      "bytes": 1744,
+      "sha256": "8114693c69f878ddf369bcc238684822d6be160af576f4ba4425fcaeb92034ea"
+    },
+    "gate/sq_goals.theorem.log": {
+      "bytes": 10592,
+      "sha256": "1b1b64fb6bc13baa3a337e26a547752d6415aeada1048a9bf9730710c120bc69"
+    },
+    "handoff.zip": {
+      "bytes": 10830,
+      "sha256": "b021ddae96cf6eeb06473540d1b17fac0f0b1e8fa3bf131f1457c29942d6d3f9"
+    },
+    "identity.log": {
+      "bytes": 1402,
+      "sha256": "db972b93db14424b15fa828786c9726ddfd619bf26e2ea239d62ed6daa41eb14"
+    },
+    "index-builder.py": {
+      "bytes": 3666,
+      "sha256": "09a59d8a8d37b7608178c341040530d7c7d62b95bb7744d5df15db9e1fdb527c"
+    },
+    "inner.log": {
+      "bytes": 2987,
+      "sha256": "8aa8199ddd65516feff05daa6801c678d4f9cd744f50cb9a0836344799d5f84e"
+    },
+    "logs/sq_bad_group.code.log": {
+      "bytes": 7260,
+      "sha256": "2e581eedc37c28d91223135870b9f4e8184583391d60c7143df611b741a8b837"
+    },
+    "logs/sq_bad_group.theorem.log": {
+      "bytes": 25432,
+      "sha256": "302565ae7f32a3c7de14f784b558315245df2442c4e3df8f0696075bc2069b3c"
+    },
+    "logs/sq_bad_op.code.log": {
+      "bytes": 7313,
+      "sha256": "080f8f845f9838f04451bf3f2dcaeff3cd579a46b86520c07fe91e2ffe4057b9"
+    },
+    "logs/sq_bad_op.theorem.log": {
+      "bytes": 23023,
+      "sha256": "745afa97cd50c57dabdb01a1e748fe16577376e3783c347242dbd697903f3f65"
+    },
+    "logs/sq_bad_projection.code.log": {
+      "bytes": 7384,
+      "sha256": "bf6d43108bed45e41a2d404b22028e7f01d742232330d4a41068c7317a24797e"
+    },
+    "logs/sq_bad_projection.theorem.log": {
+      "bytes": 19224,
+      "sha256": "3e815ab6ff8d055efa12a9510fe7a1f184f2e9e82437ef4993e859a50fa67a84"
+    },
+    "logs/sq_bad_seed.code.log": {
+      "bytes": 7220,
+      "sha256": "27707a1c55816ce546cb79f029b5f94eda26f26cd00a57464ff9754b48e2a284"
+    },
+    "logs/sq_bad_seed.theorem.log": {
+      "bytes": 20199,
+      "sha256": "9bc536a8fce2ae653debcd5032e6559d57c28f7a473ad0a1b787cb886b657b68"
+    },
+    "logs/sq_candidate.code.log": {
+      "bytes": 7410,
+      "sha256": "9cd3e4e7264929c93a0e4fef21666536d2edda018deb2e9927d9b4fb9cf592ef"
+    },
+    "logs/sq_candidate.theorem.log": {
+      "bytes": 19910,
+      "sha256": "6b08b815e382f4db252be7b813efa228e7dd106717f7d374c92fa661b2179840"
+    },
+    "logs/sq_diag.code.log": {
+      "bytes": 7178,
+      "sha256": "5962d2942824664f734a7fd17f37f4ec65ce92dc6202bc7b4d5209894a6f1d2d"
+    },
+    "logs/sq_diag.theorem.log": {
+      "bytes": 23029,
+      "sha256": "3925cece31f3070c4cc75b9aebd5e87515ea1cee0651865c4989f549ab1e3a84"
+    },
+    "logs/sq_diag_group.code.log": {
+      "bytes": 7385,
+      "sha256": "eb84b3994627e4a1c29c853575c9b4f391b789f9336071442d65292402115b2f"
+    },
+    "logs/sq_diag_group.theorem.log": {
+      "bytes": 22934,
+      "sha256": "4bb29d1b97fafe65d817f9a6423b5d977cdf64f5ef9ba7aa98ffd3e393340045"
+    },
+    "logs/sq_diag_op.code.log": {
+      "bytes": 7191,
+      "sha256": "64ae52e9efc05f35061004458f2ef8a47dff92b98428899e50d94da6c9bbb981"
+    },
+    "logs/sq_diag_op.theorem.log": {
+      "bytes": 18674,
+      "sha256": "e5427807f05b76ca81864254d51c816efb69d8e06df2b12cfe88618597a56f50"
+    },
+    "logs/sq_diag_seed.code.log": {
+      "bytes": 7162,
+      "sha256": "bcca838c4a33582871e68b95710effca2777331439bd1151d9c7a58580ed8077"
+    },
+    "logs/sq_diag_seed.theorem.log": {
+      "bytes": 22850,
+      "sha256": "627620e02fcfdda6dec03538da31e5e9ec77795760b796e4ec0600bed6af1889"
+    },
+    "logs/sq_drop_square.code.log": {
+      "bytes": 7331,
+      "sha256": "304d7e0bf5d482c28587b965e6a8c1dbe0d5c391b389a2c64a08ef0c4a9119fe"
+    },
+    "logs/sq_drop_square.theorem.log": {
+      "bytes": 19440,
+      "sha256": "df6f2bec07d5a0350e48ffa89618cd7519bd4b6670b3a299f274b035d057815a"
+    },
+    "logs/sq_fixed.code.log": {
+      "bytes": 7032,
+      "sha256": "e2143408180871d3ff858ac7533322554256c9cfdd4862120f9c4ae78f8bbf06"
+    },
+    "logs/sq_fixed.theorem.log": {
+      "bytes": 18793,
+      "sha256": "d03ffdbd9702ca932f06e9f659d5e432257a17a510d56bdfc8939072033bbc54"
+    },
+    "logs/sq_probe_drop.code.log": {
+      "bytes": 7335,
+      "sha256": "5fa15bf76667c367fc3c04dd93d054edb4d36023e2db40cadfde345826d67dfd"
+    },
+    "logs/sq_probe_drop.theorem.log": {
+      "bytes": 21784,
+      "sha256": "c34f7135ae2aa0b9ed91c6428b6f84dd8185c06e102cb05541c290217b474f02"
+    },
+    "logs/sq_probe_projection.code.log": {
+      "bytes": 7641,
+      "sha256": "f79822f1609a00f51deb65dff2dca8db4ede70b7f796fbabc666d793ddafda0a"
+    },
+    "logs/sq_probe_projection.theorem.log": {
+      "bytes": 19604,
+      "sha256": "bdde1860e84f3f7268ef161e8fb59a0a865779b189b8c22dc067338223efda24"
+    },
+    "logs/sq_wrong_group.code.log": {
+      "bytes": 7134,
+      "sha256": "89c45bd0186807cf097bce8cb9373c9ab17ef812cf16ea395712b21fc44a13d2"
+    },
+    "logs/sq_wrong_group.theorem.log": {
+      "bytes": 19727,
+      "sha256": "02d3d0c58f54caefe09c56cc0ee80cf90616a6386ad7c8504c92243006067baf"
+    },
+    "logs/sq_wrong_op.code.log": {
+      "bytes": 7099,
+      "sha256": "a3d7d3570d9a2aa8e943f4f03115e7ec78a6185cb3701261af4471dc5d727d2a"
+    },
+    "logs/sq_wrong_op.theorem.log": {
+      "bytes": 15643,
+      "sha256": "585656f2661e7bc794b59203677ffcd1bd35e33cafa2bc43cd73b58d251ce1a8"
+    },
+    "logs/sq_wrong_projection.code.log": {
+      "bytes": 7838,
+      "sha256": "1bf0f8be552f63e9f7e697d5ef5397a0f572bc54ca50369f9bd88c1f1666f7a7"
+    },
+    "logs/sq_wrong_projection.theorem.log": {
+      "bytes": 15632,
+      "sha256": "bf57faeceea9eeba5af5e1c88a9a0dc95f68c829ce1d7c64b0e258515daaa66c"
+    },
+    "logs/sq_wrong_seed.code.log": {
+      "bytes": 7419,
+      "sha256": "2cae8c22222a1c4c793969812951d536468a973cd333f88a0c1ea38af8a7e0c4"
+    },
+    "logs/sq_wrong_seed.theorem.log": {
+      "bytes": 19635,
+      "sha256": "d755d3d2ea2004a5f3c4685bbaf550fccd93602075f1dfc041dabcf3c4428c90"
+    },
+    "maraca-fix.log": {
+      "bytes": 16224,
+      "sha256": "2ac60eae2ace72505fff2b8c36cffe6d373490f33375302efefc14427fa6bc84"
+    },
+    "maraca.log": {
+      "bytes": 16224,
+      "sha256": "2ac60eae2ace72505fff2b8c36cffe6d373490f33375302efefc14427fa6bc84"
+    },
+    "minimal.log": {
+      "bytes": 5562,
+      "sha256": "28f62b42e670210f5488f1ac67d136ce5fcff8f97e62602243e394e62cc54220"
+    },
+    "oracle-fix.log": {
+      "bytes": 1350,
+      "sha256": "20bd6e97d69b9a5c65c3ac044d7cf6259259411cc5cf0ac8a0a1af7f6122270f"
+    },
+    "oracle.log": {
+      "bytes": 1350,
+      "sha256": "20bd6e97d69b9a5c65c3ac044d7cf6259259411cc5cf0ac8a0a1af7f6122270f"
+    },
+    "preflight.log": {
+      "bytes": 1258,
+      "sha256": "8bb58dabaf6cad9fd3524fe6af8aefdda839524c7297fbd93db666fd5e06c0d6"
+    },
+    "revised.bundle": {
+      "bytes": 851,
+      "sha256": "c182a4993ac872c88b6bca502e59c5940a3568ba3c3eb5ef5d2c910efc0a64a8"
+    },
+    "revised.log": {
+      "bytes": 123,
+      "sha256": "ec37ac72029480c601eebd1099afb47c38ef0630d7d0426be5443c8e5709c6d0"
+    },
+    "run.py": {
+      "bytes": 2914,
+      "sha256": "4bbf269c30d56e76ab0f80e8a01716d648505302261d6605e396cbeb3e8f86b4"
+    },
+    "scaffolds.py": {
+      "bytes": 1871,
+      "sha256": "cb88ab690d1dc4c477ba03bef05fb36b1c1652ead449b54bbe4b2592abd94fa6"
+    },
+    "status.sh": {
+      "bytes": 306,
+      "sha256": "1c45bb311047fcd05f65c05e58596ce05f60a72db775474dbb68553d528a4fa9"
+    },
+    "subtraction-scaffold.patch": {
+      "bytes": 505,
+      "sha256": "dd9499609d1b504ed5f4e9e1f82dd6053ec0cb849af1ae3c9a48798ca84f79f0"
+    },
+    "transfer.log": {
+      "bytes": 68,
+      "sha256": "3d2ff26546c81589f36264e103457bf48bd4037db6184c9489cbec36f3f9f50f"
+    },
+    "transfer.sha256": {
+      "bytes": 316,
+      "sha256": "f63ac8c7cf4b1bb38b2ed1d3fbafabab52b6cb477e688bc080fb8822f6b167ca"
+    },
+    "variants/sq_bad_group/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "variants/sq_bad_group/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "variants/sq_bad_group/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "variants/sq_bad_group/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "variants/sq_bad_group/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "variants/sq_bad_group/src/lib.rt": {
+      "bytes": 509,
+      "sha256": "1fb4ba37773df41ea89a24fc7c7073eba229bc7c2cd708eb474bc5e673b5f741"
+    },
+    "variants/sq_bad_op/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "variants/sq_bad_op/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "variants/sq_bad_op/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "a058b7d37827c70f43f18f431f209dd0e2b7c5c143f9dab4a08a959a1a97b9f4"
+    },
+    "variants/sq_bad_op/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "variants/sq_bad_op/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "variants/sq_bad_op/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "1113d410dcf05fd445030d655a682d93fd31a23b3e5522fc070f35e3705f413b"
+    },
+    "variants/sq_bad_projection/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "variants/sq_bad_projection/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "variants/sq_bad_projection/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "variants/sq_bad_projection/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "variants/sq_bad_projection/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "9de0176334f3e464518d7d3015d5aae6c9c656ad0561ee5bd898f064435ffc9a"
+    },
+    "variants/sq_bad_projection/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+    },
+    "variants/sq_bad_seed/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "variants/sq_bad_seed/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "variants/sq_bad_seed/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "variants/sq_bad_seed/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "variants/sq_bad_seed/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "variants/sq_bad_seed/src/lib.rt": {
+      "bytes": 499,
+      "sha256": "6c679cc49f8191ca962b8869f1efbbae2b7bf1f16e51421aea59ce764763e257"
+    },
+    "variants/sq_diag/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "variants/sq_diag/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "variants/sq_diag/proofs/Lib.antt": {
+      "bytes": 52,
+      "sha256": "82ca7a325ab014ad7327131f0a82a07c7491a97902c718221d872eced15793cb"
+    },
+    "variants/sq_diag/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "variants/sq_diag/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "variants/sq_diag/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+    },
+    "variants/sq_diag_group/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "variants/sq_diag_group/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "variants/sq_diag_group/proofs/Lib.antt": {
+      "bytes": 52,
+      "sha256": "82ca7a325ab014ad7327131f0a82a07c7491a97902c718221d872eced15793cb"
+    },
+    "variants/sq_diag_group/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "variants/sq_diag_group/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "variants/sq_diag_group/src/lib.rt": {
+      "bytes": 509,
+      "sha256": "1fb4ba37773df41ea89a24fc7c7073eba229bc7c2cd708eb474bc5e673b5f741"
+    },
+    "variants/sq_diag_op/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "variants/sq_diag_op/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "variants/sq_diag_op/proofs/Lib.antt": {
+      "bytes": 52,
+      "sha256": "82ca7a325ab014ad7327131f0a82a07c7491a97902c718221d872eced15793cb"
+    },
+    "variants/sq_diag_op/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "variants/sq_diag_op/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "variants/sq_diag_op/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "1113d410dcf05fd445030d655a682d93fd31a23b3e5522fc070f35e3705f413b"
+    },
+    "variants/sq_diag_seed/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "variants/sq_diag_seed/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "variants/sq_diag_seed/proofs/Lib.antt": {
+      "bytes": 52,
+      "sha256": "82ca7a325ab014ad7327131f0a82a07c7491a97902c718221d872eced15793cb"
+    },
+    "variants/sq_diag_seed/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "variants/sq_diag_seed/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "variants/sq_diag_seed/src/lib.rt": {
+      "bytes": 499,
+      "sha256": "6c679cc49f8191ca962b8869f1efbbae2b7bf1f16e51421aea59ce764763e257"
+    },
+    "variants/sq_fixed/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "variants/sq_fixed/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "variants/sq_fixed/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "variants/sq_fixed/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "variants/sq_fixed/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "variants/sq_fixed/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+    },
+    "variants/sq_probe_drop/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "variants/sq_probe_drop/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "variants/sq_probe_drop/proofs/Lib.antt": {
+      "bytes": 2770,
+      "sha256": "f64a539ef771fe1ddc0116dee643a1491b8487b5979d15a444df92c1056f0e53"
+    },
+    "variants/sq_probe_drop/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "variants/sq_probe_drop/specs/Lib.antt": {
+      "bytes": 1260,
+      "sha256": "6a7bd56973d4491a7bb6028a33b2b807958d05d06f1bb25687de6c7ff0adea5f"
+    },
+    "variants/sq_probe_drop/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+    },
+    "variants/sq_probe_projection/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "variants/sq_probe_projection/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "variants/sq_probe_projection/proofs/Lib.antt": {
+      "bytes": 3361,
+      "sha256": "94b940500620a15dbdb0cb076bc29717118b48a1e053781186a0495895785809"
+    },
+    "variants/sq_probe_projection/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "variants/sq_probe_projection/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "variants/sq_probe_projection/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+    },
+    "verify.py": {
+      "bytes": 6089,
+      "sha256": "c3d90265c697d122e6a1ae96e61142471d76413a354269180b912aa7b316823f"
+    },
+    "witnesses.log": {
+      "bytes": 384,
+      "sha256": "8059cecfcae8f3bce2ebb3af745e213ce2e1680fa8dd6ee3f85feba05d2a7517"
+    },
+    "witnesses.pl": {
+      "bytes": 890,
+      "sha256": "64a3af5f266fd9557f626ce14a35fb6463ec7b2600e29ca93f960301da9ec1d6"
+    }
+  }
+}

@@ -241,10 +241,13 @@ Requires runtime support — new predicates in
   by giving `{:branch_exhausted, solutions}`, with an empty list when its
   clause has none. There is no time limit, and any other end is an error or
   goes on as the exception it is: a list without one clause's solutions would
-  look like an answer.
+  look like an answer. A Prolog exception that no `catch/3` in the branch takes
+  comes back as `{:threw, solutions, catch_id, ball, heap, heap_len}`, with the
+  solutions before it.
 - `WamRuntime.merge_into_aggregate(state, branch_results)` — feeds
   fully-exhausted branch outputs into the surrounding aggregate
-  accumulator, in their order.
+  accumulator, in their order. For `{:threw, ...}` it raises the exception
+  again in the parent after that.
 
 There is one branch per clause, and the results are taken in clause order, so
 `findall/3` gives the list that it gives without the fork. A clause that has

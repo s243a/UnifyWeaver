@@ -1,0 +1,9 @@
+from std.Nat use zero, suc, ℕ, ◌*◌
+from std.Path use ◌≡◌
+from uwfactorial.Model use factorial, factorial_base, factorial_suc
+
+base_again : factorial zero ≡ suc zero
+base_again = factorial_base
+
+suc_again : (n : ℕ) → factorial (suc n) ≡ suc n * factorial n
+suc_again n = factorial_suc n

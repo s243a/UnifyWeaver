@@ -1170,15 +1170,15 @@ let scenario_chain_choice_point () =
 
 let scenario_catch_invariants () =
     let ctx = mkContext [| Fail; Proceed |] Map.empty
-    let catchFail ret = callGoal ctx (Str ("=", [ Integer 1; Integer 1 ])) (Some (Unbound 7, Atom "true")) ret
     let caller = withCPs [ mkCP 9 None None ]
-    let entered = (catchFail caller).Value
+    let called = callGoal (Str ("=", [ Integer 1; Integer 1 ])) (Some (Unbound 7, Atom "true")) caller
+    let entered = (runGoal ctx called).Value
     assertTrue "Catch: a builtin goal ends at goalEnd, in its frame"
-               (entered.WsPC = goalEnd && entered.WsCatchers.Length = 1)
+               (entered.WsPC = goalEnd && entered.WsCatchers.Length = 1 && entered.WsCatchers.Head.CfSteps.IsEmpty)
     let ended = run { ctx with WcCode = [| Fail; Execute "none/0" |] } { entered with WsCPs = []; WsCPsLen = 0 }
     assertTrue "Catch: run ends the goal and goes on after the catch" (ended = None)
     assertTrue "Catch: the end of a goal takes its frame off"
-               ((endGoal entered).WsPC = 1 && List.isEmpty (endGoal entered).WsCatchers)
+               (let ended = (runGoal ctx entered).Value in ended.WsPC = 1 && List.isEmpty ended.WsCatchers)
     let refused (part: string) action =
         try action () |> ignore; false
         with Failure message -> message.Contains part
@@ -1188,14 +1188,86 @@ let scenario_catch_invariants () =
                    (refused "no instruction at PC" (fun () -> run ctx { entered with WsPC = pc }))
     let ball = Atom "ball"
     assertTrue "Catch: a throw goes back to the call"
-               (match recover ctx ball entered with
-                | Some s -> s.WsPC = 1 && s.WsCPsLen = 1 && List.isEmpty s.WsCatchers
-                | None -> false)
+               (let s = (runGoal ctx (recover ball entered)).Value in s.WsPC = 1 && s.WsCPsLen = 1 && List.isEmpty s.WsCatchers)
     let lost = "lost the choice points of its caller"
     assertTrue "Catch: refuses a stack without the caller's choice points"
-               (refused lost (fun () -> recover ctx ball { entered with WsCPs = []; WsCPsLen = 0 }))
+               (refused lost (fun () -> recover ball { entered with WsCPs = []; WsCPsLen = 0 }))
     assertTrue "Catch: refuses a stack with others in their place"
-               (refused lost (fun () -> recover ctx ball { entered with WsCPs = [ mkCP 9 None None ] }))
+               (refused lost (fun () -> recover ball { entered with WsCPs = [ mkCP 9 None None ] }))
+
+let scenario_called_terms () =
+    let ctx = mkContext [| Fail; Fail |] Map.empty
+    let caller = mkCP 9 None None
+    let start = withCPs [ caller ]
+    let conj a b = Str (",", [ a; b ])
+    let equal a b = Str ("=", [ a; b ])
+    // The state after the goal, or None when it has no answer.
+    let rec solve (s: WamState) =
+        if s.WsPC <> goalEnd then Some s
+        else runGoal ctx s |> Option.bind solve
+    let call goal = solve (callGoal goal None start)
+    let failing = equal (Integer 1) (Integer 2)
+    let holds goal = match call goal with Some s -> s.WsPC = start.WsPC | None -> false
+    assertTrue "Called term: goes on where its caller does, with the caller's choice point"
+               (match call (conj (equal (Unbound 5) (Integer 3)) (Atom "true")) with
+                | Some s -> s.WsPC = start.WsPC && s.WsCatchers.IsEmpty && s.WsStack = start.WsStack
+                            && derefVar s.WsBindings (Unbound 5) = Integer 3
+                            && s.WsCPsLen = 1 && System.Object.ReferenceEquals(s.WsCPs, start.WsCPs)
+                | None -> false)
+    // A step that fails comes back to what the ones before it left.
+    let either a b = Str (";", [ a; b ])
+    let ifElse c t e = either (Str ("->", [ c; t ])) e
+    let is n = equal (Unbound 5) (Integer n)
+    let answer goal = call goal |> Option.map (fun s -> derefVar s.WsBindings (Unbound 5), s.WsCPsLen)
+    assertTrue "Called term: the second arm after a first that fails at once" (answer (either failing (is 2)) = Some (Integer 2, 1))
+    assertTrue "Called term: a first arm keeps the second" (answer (either (is 1) (is 2)) = Some (Integer 1, 2))
+    assertTrue "Called term: a commit takes the else part and what the condition left"
+               (answer (ifElse (either (is 1) (is 2)) (Atom "true") (is 3)) = Some (Integer 1, 1))
+    assertTrue "Called term: the else part" (answer (ifElse failing (is 1) (is 3)) = Some (Integer 3, 1))
+    assertTrue "Called term: a cut takes the choice points of the goal, not the caller's"
+               (answer (conj (either (is 1) (is 2)) (Atom "!")) = Some (Integer 1, 1))
+    assertTrue "Called term: negation"
+               (holds (Str ("\\+", [ failing ])) && not (holds (Str ("\\+", [ conj (is 1) (Atom "true") ]))))
+    // The builtin, which looks through a list itself when all is atomic.
+    let notMember needle items =
+        let s = { start with WsBindings = Map.ofList [ (5, Integer 1) ] }
+        s.WsRegs.[1] <- Str ("member", [ needle; VList items ])
+        step ctx s (BuiltinCall ("\\+/1", 1)) |> Option.bind solve
+        // Without an answer it goes back to the caller's choice point.
+        |> Option.exists (fun after -> after.WsPC = start.WsPC + 1)
+    let f v = Str ("f", [ v ])
+    assertTrue "Called term: \\+ member(X, L)"
+               (notMember (Integer 4) [ Integer 1; Atom "a" ] && not (notMember (Atom "a") [ Integer 1; Atom "a" ])
+                && notMember (f (Integer 2)) [ f (Unbound 5) ] && not (notMember (f (Integer 1)) [ f (Unbound 5) ])
+                && not (notMember (Unbound 6) [ Integer 1 ]))
+    // rel/2 is a predicate of alpha, only/1 one of user.
+    let modules =
+        mkContext [| Fail; Proceed |] (Map.ofList [ for name in [ "rel/2"; "alpha:rel/2"; "only/1"; "user:only/1" ] -> name, 1 ])
+    let inM m goal = Str (":", [ m; goal ])
+    let enters goal =
+        try (runGoal modules (callGoal goal None start)).Value.WsPC = 1
+        with Failure message when message.Contains "of another module" -> false
+    let rel, only = Str ("rel", [ Atom "k" ]), Atom "only"
+    let add goal = Str ("call", [ goal; Unbound 8 ])
+    let alpha, beta, user = Atom "alpha", Atom "beta", Atom "user"
+    assertTrue "Called term: a module name that is that of the predicate, or none"
+               ([ add (inM alpha rel); add rel; add (inM user only); add only; inM beta (add (inM alpha rel)); inM alpha (Str ("once", [ add rel ])) ]
+                |> List.forall enters)
+    assertTrue "Called term: stops for a predicate of another module"
+               ([ add (inM beta rel); add (inM user rel); add (inM alpha only); inM alpha (add (inM beta rel)); inM beta (Str ("once", [ add rel ]))
+                  Str ("->", [ Atom "true"; inM beta (add rel) ]) ]
+                |> List.forall (enters >> not))
+    assertTrue "Called term: a builtin is in every module" (holds (inM (Atom "m") (conj (inM (Atom "n") (is 1)) (is 1))))
+    let thrown goal = try call goal |> ignore; None with WamException (Str ("error", [ e; _ ])) -> Some e
+    let mixed = conj failing (Integer 1)
+    assertTrue "Called term: a module name has to be one"
+               (thrown (inM (Unbound 9) (is 1)) = Some (Atom "instantiation_error") && thrown (add (inM (Unbound 9) only)) = Some (Atom "instantiation_error")
+                && thrown (conj failing (inM (Integer 1) (is 1))) = Some (Str ("type_error", [ Atom "module"; Integer 1 ])))
+    assertTrue "Called term: not callable, before any of it runs"
+               (thrown mixed = Some (Str ("type_error", [ Atom "callable"; mixed ])) && thrown (Unbound 5) = Some (Atom "instantiation_error"))
+    assertTrue "Called term: an aggregate stops with an error"
+               (try call (Str ("findall", [ Unbound 5; Atom "true"; Unbound 6 ])) |> ignore; false
+                with Failure message -> message.Contains "cannot call findall/3")
 
 let scenario_if_then_else_levels () =
     // PC 1 is the if-then-else, PC 3 the level of a cut in its condition.
@@ -1327,6 +1399,7 @@ let main _argv =
     scenario_fork_below_min_branches_dispatch ()
     scenario_chain_choice_point ()
     scenario_catch_invariants ()
+    scenario_called_terms ()
     scenario_if_then_else_levels ()
     scenario_switch_into_chain ()
     let total = passes + fails

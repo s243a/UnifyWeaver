@@ -195,6 +195,8 @@ Both sets had been looked at before, so this is for learning. `rules.pl` was wri
 
 `up/3` and `clause_head/3` in `rules.pl` are now tabled and have no cuts, because a word can have two heads. All 351 and 152 answers from spaCy, with their reasons, are the same as before.
 
+Rules for actions that are nouns ("imposed sanctions on") are tried on a copy in [noun_rules](../noun_rules/README.md).
+
 ## Limits
 
 - **Each role is filled on its own**, so an answer may join roles that no single reading supports. Trying every candidate makes that easier: it added two right matches and two wrong ones on the 40 searches, and nothing on the practice searches.

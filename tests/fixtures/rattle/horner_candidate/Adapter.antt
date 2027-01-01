@@ -1,0 +1,16 @@
+-- Research only. The original generated prefix definition is unchanged.
+abbrev pub op : ℤ → ℤ → ℤ
+op a x = a *ℤ pos 10 +ℤ x
+
+pub peel : (a x : ℤ) (xs : List ℤ) → PrefixFitsAddMulAccLit10Item a (x ∷ xs) → PrefixFitsAddMulAccLit10Item (op a x) xs
+unfolding PrefixFitsAddMulAccLit10Item
+peel a x xs h = h.2
+
+pub intermediate : (a x : ℤ) (xs : List ℤ) → PrefixFitsAddMulAccLit10Item a (x ∷ xs) → Fits 64 (a *ℤ pos 10)
+unfolding PrefixFitsAddMulAccLit10Item
+intermediate a x xs h = h.1
+
+pub current : (a : ℤ) (xs : List ℤ) → PrefixFitsAddMulAccLit10Item a xs → Fits 64 a
+unfolding PrefixFitsAddMulAccLit10Item
+current a [] h = h
+current a (x ∷ xs) h = h.0

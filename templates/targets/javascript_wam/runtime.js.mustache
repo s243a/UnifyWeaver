@@ -237,7 +237,8 @@ Runtime.new_state = function () {
     read_args: [],
     read_cursor: 0,
     read_stack: [],
-    y_save: []
+    y_save: [],
+    ball: null
   };
 };
 
@@ -585,8 +586,41 @@ function neck_cut(state) {
 // pushed a save) and jump to CP. Used by Proceed and by Execute of a
 // builtin (the compiler emits Deallocate+Execute for a last-goal builtin
 // with no user label; that must return, not halt the machine).
+function current_lowered_alt(state) {
+  const stack = state.lowered_alt_stack;
+  if (!stack || stack.length === 0) return null;
+  return stack[stack.length - 1];
+}
+
+// Owning T5/T6 alt return. A retry snapshot can restore cp = META_CP
+// from an outer call/1; that continuation belongs to the caller, not
+// to this alt run. Nested call/1 inside the alt uses a fresh drive_id
+// and must still reach continue_metacall.
+function lowered_alt_owns_return(state) {
+  const alt = current_lowered_alt(state);
+  if (!alt) return false;
+  if (state.cp === META_CP) {
+    const drive = state.meta ? state.meta.drive_id : undefined;
+    return drive === alt.outerDrive;
+  }
+  return state.cp === 0 || state.cp === alt.savedCp;
+}
+
 function proceed_to_cp(state) {
   pop_call_frame(state);
+  // Halt the owning alt before the outer META_CP handler. Otherwise a
+  // retry that restored cp = -2 lets the inner run consume the meta
+  // continuation and invoke_lowered_execute proceeds a second time.
+  if (lowered_alt_owns_return(state)) {
+    state.halt = true;
+    return;
+  }
+  if (state.cp === META_CP) {
+    if (continue_metacall(state.program, state) !== true) {
+      state.meta_failed = true;
+    }
+    return;
+  }
   if (state.cp === 0) state.halt = true;
   else { state.pc = state.cp; state.cp = 0; }
 }
@@ -720,6 +754,11 @@ function lowered_fn_at_pc(program, pc) {
 }
 
 function run_lowered_body(program, state, fn) {
+  // A lowered callee replaces the interpreter entry, including the
+  // SwitchOnConstant that would normally consume indexed_entry. Leaving
+  // the caller's flag set made RetryMeElse/TrustMe in a T5 alt treat the
+  // indexed jump as the callee's own (findall inside faf_ok/1).
+  state.indexed_entry = false;
   const savedPc = state.pc;
   const mode = state.mode;
   const build_stack = state.build_stack.slice();
@@ -766,6 +805,43 @@ function invoke_lowered_execute(program, state, fn) {
   return true;
 }
 
+const META_CP = -2;
+let meta_drive_seq = 0;
+
+function clone_cont_item(item) {
+  if (!item || typeof item !== "object" || item.meta_commit !== true) return item;
+  // Snapshots share the continuation array's marker objects. Copy the
+  // marker so a later pop_condition_scope cannot clear cond_scope on a
+  // saved retry. Keep else_cp identity: soft-cut commitment finds that
+  // choice point by reference.
+  return {
+    meta_commit: true,
+    soft: item.soft === true,
+    floor: item.floor,
+    else_cp: item.else_cp,
+    then: item.then,
+    cond_scope: item.cond_scope === true
+  };
+}
+
+function clone_meta(meta) {
+  if (!meta) return meta;
+  return {
+    cont: (meta.cont || []).map(clone_cont_item),
+    resume_pc: meta.resume_pc,
+    tail: meta.tail === true,
+    saved_cp: meta.saved_cp,
+    saved_meta: clone_meta(meta.saved_meta),
+    floor: meta.floor,
+    trail0: meta.trail0,
+    cut_len: meta.cut_len,
+    // Choice-point restore clones the metacall frame. The drive must
+    // still recognize that frame after a retry, so the id travels with
+    // the clone. Object identity does not survive restore_machine.
+    drive_id: meta.drive_id
+  };
+}
+
 function snapshot_machine(state) {
   return {
     regs: Runtime.copy_table(state.regs || []),
@@ -781,7 +857,9 @@ function snapshot_machine(state) {
     read_cursor: state.read_cursor,
     y_save: (state.y_save || []).slice(),
     cut_barrier: state.cut_barrier,
-    cut_stack: (state.cut_stack || []).slice()
+    cut_stack: (state.cut_stack || []).slice(),
+    meta: clone_meta(state.meta),
+    ball: state.ball || null
   };
 }
 
@@ -801,6 +879,9 @@ function restore_machine(state, snap) {
   if (snap.cut_barrier === undefined) delete state.cut_barrier;
   else state.cut_barrier = snap.cut_barrier;
   state.cut_stack = (snap.cut_stack || []).slice();
+  if (snap.meta === undefined) delete state.meta;
+  else state.meta = clone_meta(snap.meta);
+  state.ball = snap.ball || null;
 }
 
 function restore_cp_frame(state, cp) {
@@ -810,6 +891,9 @@ function restore_cp_frame(state, cp) {
 let aggregate_result;
 
 Runtime.backtrack = function (state) {
+  // A thrown ball is not a failure. Backtracking would undo the copy
+  // throw/1 made and resume a choice point the exception already left.
+  if (state.ball) return false;
   // Nested Runtime.run from a lowered Call must not consume the caller's
   // choice points (GP-PERF mixed mode). cp_barrier is the cps.length at
   // the isolated call; refuse to pop at or below it.
@@ -895,6 +979,24 @@ Runtime.backtrack = function (state) {
     }
     state.pc = cp.next_pc;
     state.halt = false;
+    return true;
+  }
+  if (cp.kind === "meta_disj") {
+    restore_cp_frame(state, cp);
+    state.cps.pop();
+    state.halt = false;
+    if (resume_meta_disj(state.program, state, cp) !== true) {
+      return Runtime.backtrack(state);
+    }
+    return true;
+  }
+  if (cp.kind === "meta_soft_else") {
+    restore_cp_frame(state, cp);
+    state.cps.pop();
+    state.halt = false;
+    if (resume_meta_disj(state.program, state, cp) !== true) {
+      return Runtime.backtrack(state);
+    }
     return true;
   }
   restore_machine(state, cp);
@@ -1064,6 +1166,20 @@ function new_answer_var() {
   return v;
 }
 
+// throw/1 copies the ball before the catcher unwinds. The copy must not
+// reuse a name that rollback later hands out again: ==/2 compares unbound
+// variables by name.
+Runtime._ball_var_seq = 0;
+function new_ball_var() {
+  const v = V.Unbound("EB" + String(Runtime._ball_var_seq));
+  Runtime._ball_var_seq += 1;
+  return v;
+}
+
+function ball_in_flight(state) {
+  return !!(state && state.ball);
+}
+
 function copy_term_fresh(state, term, varMap, seen, mkVar) {
   term = Runtime.deref(state, term);
   if (typeof term !== "object" || term === null) return term;
@@ -1081,6 +1197,66 @@ function copy_term_fresh(state, term, varMap, seen, mkVar) {
     seen.set(term, out);
     const args = term.args || [];
     for (let i = 0; i < args.length; i++) out.args[i] = copy_term_fresh(state, args[i], varMap, seen, mkVar);
+    return out;
+  }
+  if (term.tag === "atom") return V.Atom(term.id);
+  if (term.tag === "int") return V.Int(term.val);
+  if (term.tag === "float") return V.Float(term.val);
+  if (term.tag === "string") return V.String(term.val);
+  return term;
+}
+
+// Witnessed bagof/setof: grouping and the template-witness link need
+// the witness names. Goal-local unbound variables must still be fresh
+// per answer: Runtime.copy_term keeps names, and backtracking reuses
+// those names, so two solutions used to alias. Keep an unbound name
+// only when it occurs in this row's witness tuple.
+function collect_copied_unbound_names(term, names, seen) {
+  if (typeof term !== "object" || term === null) return;
+  if (term.tag === "unbound") {
+    names[term.name] = true;
+    return;
+  }
+  if (term.tag !== "struct") return;
+  seen = seen || new Set();
+  if (seen.has(term)) return;
+  seen.add(term);
+  const args = term.args || [];
+  for (let i = 0; i < args.length; i++) {
+    collect_copied_unbound_names(args[i], names, seen);
+  }
+}
+
+function witness_keep_names(witnesses) {
+  const names = Object.create(null);
+  for (let i = 0; i < (witnesses || []).length; i++) {
+    collect_copied_unbound_names(witnesses[i], names, new Set());
+  }
+  return names;
+}
+
+function copy_term_fresh_except(state, term, keepNames, varMap, seen) {
+  term = Runtime.deref(state, term);
+  if (typeof term !== "object" || term === null) return term;
+  varMap = varMap || Object.create(null);
+  seen = seen || new Map();
+  if (term.tag === "unbound") {
+    if (keepNames && Object.prototype.hasOwnProperty.call(keepNames, term.name)) {
+      return V.Unbound(term.name);
+    }
+    if (Object.prototype.hasOwnProperty.call(varMap, term.name)) return varMap[term.name];
+    const fresh = new_answer_var();
+    varMap[term.name] = fresh;
+    return fresh;
+  }
+  if (seen.has(term)) return seen.get(term);
+  if (term.tag === "struct") {
+    const out = V.Struct(term.fid, []);
+    seen.set(term, out);
+    const args = term.args || [];
+    for (let i = 0; i < args.length; i++) {
+      out.args[i] = copy_term_fresh_except(state, args[i], keepNames, varMap, seen);
+    }
     return out;
   }
   if (term.tag === "atom") return V.Atom(term.id);
@@ -1190,16 +1366,36 @@ let invoke_goal;
 let collect_goal_solutions;
 let collect_goal_rows;
 let goal_succeeds;
+let goal_commits;
 
 function builtin_naf(program, state) {
   const goal = Runtime.deref(state, Runtime.get_reg(state, 1));
   if (goal_succeeds(program, state, goal) === true) return false;
+  // ISO: a throw inside \+ /1 is not failure, so negation does not succeed.
+  if (ball_in_flight(state)) return false;
   return true;
 }
 
 function builtin_call1(program, state) {
+  // Interpreter Call/Execute/BuiltinCall of call/1 sets _call1_redo so
+  // this entry runs the metacall engine and later solutions stay
+  // reachable. Lowered bodies call Runtime.op_builtin without that flag
+  // and stay first-solution. Routing the interpreter through
+  // Runtime.builtin_call keeps dynamic call/1 on the generic path.
+  if (state._call1_redo) {
+    const inst = program.instructions[state.pc];
+    const tail = inst && inst.op === "Execute";
+    return start_metacall(program, state, tail) === true;
+  }
   const goal = Runtime.deref(state, Runtime.get_reg(state, 1));
   return invoke_goal(program, state, goal, true) === true;
+}
+
+function interpreter_call1(program, state, inst) {
+  state._call1_redo = true;
+  const ok = Runtime.builtin_call(program, state, { pred: inst.pred, arity: 1 }) === true;
+  delete state._call1_redo;
+  return ok;
 }
 
 function numeric_value(v) {
@@ -1317,7 +1513,7 @@ function is_float_term(t) {
 
 // null: max and min of nothing, so the aggregate fails. The number of max and
 // min is the term itself; of an equal integer and float it is the float.
-aggregate_result = function (kind, items, intern_table) {
+aggregate_result = function (kind, items, intern_table, keepNames) {
   kind = kind || "collect";
   if (kind === "count") return V.Int(items.length);
   if (kind === "sum") {
@@ -1355,7 +1551,7 @@ aggregate_result = function (kind, items, intern_table) {
   }
   if (kind === "setof") {
     return Runtime.list_from_terms(
-      sort_unique_bagof_terms(intern_table, empty_cmp_state(), items),
+      sort_unique_bagof_terms(intern_table, empty_cmp_state(), items, keepNames),
       intern_table);
   }
   return Runtime.list_from_terms(items, intern_table);
@@ -1419,11 +1615,40 @@ function compare_terms(intern, state, a, b) {
   return 0;
 }
 
+function answer_var_index(name) {
+  if (typeof name !== "string" || name.length < 3) return null;
+  if (name.charCodeAt(0) !== 70 || name.charCodeAt(1) !== 65) return null;
+  let n = 0;
+  for (let i = 2; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    if (c < 48 || c > 57) return null;
+    n = n * 10 + (c - 48);
+  }
+  return n;
+}
+
 // bagof/3 and setof/3 only. SWI 9.0.4 standard order treats an integer
 // and a float of the same value as distinct: the float is smaller
 // (compare(2, 2.0) = >). compare_terms stays unchanged for sort/3,
 // compare/3, and aggregate_all(set).
 function compare_bagof_terms(intern, state, a, b) {
+  return compare_bagof_terms_(intern, state, a, b, null);
+}
+
+// Witnessed setof template ordering is role-based for that group: a
+// variable whose name was kept from the group's witness tuple sorts
+// before a variable freshly created for the group's templates. The
+// name prefix is not the test. Two kept names, and two fresh names,
+// keep the existing order. Witness-free setof passes no keep set.
+function compare_setof_terms(intern, state, a, b, keepNames) {
+  return compare_bagof_terms_(intern, state, a, b, keepNames || null);
+}
+
+function kept_witness_name(keepNames, name) {
+  return !!(keepNames && Object.prototype.hasOwnProperty.call(keepNames, name));
+}
+
+function compare_bagof_terms_(intern, state, a, b, keepNames) {
   a = Runtime.deref(state, a);
   b = Runtime.deref(state, b);
   const ca = term_class_rank(a);
@@ -1431,6 +1656,23 @@ function compare_bagof_terms(intern, state, a, b) {
   if (ca !== cb) return ca < cb ? -1 : 1;
   if (ca === 0) {
     if (a.name === b.name) return 0;
+    if (keepNames) {
+      const aKept = kept_witness_name(keepNames, a.name);
+      const bKept = kept_witness_name(keepNames, b.name);
+      if (aKept !== bKept) return aKept ? -1 : 1;
+    }
+    // Fresh answer variables are named FA<n>, and n increases with each
+    // copy. Lexical order puts FA10 before FA9. SWI 9.0.4 setof orders
+    // these non-ground rows by variable order, and a later copy compares
+    // smaller, so FA ids compare numerically with the later id first.
+    // Witnessed bagof/setof keep named copies; this comparison does not
+    // rename them. Two named copies stay lexical.
+    const ia = answer_var_index(a.name);
+    const ib = answer_var_index(b.name);
+    if (ia !== null && ib !== null) {
+      if (ia === ib) return 0;
+      return ia > ib ? -1 : 1;
+    }
     return a.name < b.name ? -1 : 1;
   }
   if (ca === 1) {
@@ -1457,7 +1699,7 @@ function compare_bagof_terms(intern, state, a, b) {
     const fb = Runtime.functor_name(intern, b.fid);
     if (fa !== fb) return fa < fb ? -1 : 1;
     for (let i = 0; i < aa; i++) {
-      const c = compare_bagof_terms(intern, state, a.args[i], b.args[i]);
+      const c = compare_bagof_terms_(intern, state, a.args[i], b.args[i], keepNames);
       if (c !== 0) return c;
     }
     return 0;
@@ -1477,12 +1719,12 @@ function sort_unique_terms(intern, state, items) {
   return out;
 }
 
-function sort_unique_bagof_terms(intern, state, items) {
+function sort_unique_bagof_terms(intern, state, items, keepNames) {
   const copy = items.slice();
-  copy.sort(function (x, y) { return compare_bagof_terms(intern, state, x, y); });
+  copy.sort(function (x, y) { return compare_setof_terms(intern, state, x, y, keepNames); });
   const out = [];
   for (let i = 0; i < copy.length; i++) {
-    if (i === 0 || compare_bagof_terms(intern, state, copy[i], copy[i - 1]) !== 0) {
+    if (i === 0 || compare_setof_terms(intern, state, copy[i], copy[i - 1], keepNames) !== 0) {
       out.push(copy[i]);
     }
   }
@@ -1557,7 +1799,8 @@ function group_by_witness(intern, state, entries, kind, reverseWitnesses) {
   });
   if (kind === "setof") {
     for (let g = 0; g < groups.length; g++) {
-      groups[g].templates = sort_unique_bagof_terms(intern, state, groups[g].templates);
+      groups[g].templates = sort_unique_bagof_terms(
+        intern, state, groups[g].templates, witness_keep_names(groups[g].witnesses));
     }
   } else if (kind === "set") {
     for (let g = 0; g < groups.length; g++) {
@@ -1571,7 +1814,8 @@ function apply_witness_group(program, state, cp, group) {
   if (!group) return false;
   const intern = (program && program.intern_table) || cp.table;
   const kind = cp.agg_kind || "bagof";
-  const bag = aggregate_result(kind, group.templates, intern);
+  const bag = aggregate_result(
+    kind, group.templates, intern, witness_keep_names(group.witnesses));
   if (bind_or_compare(state, cp.bag_reg, bag, program) !== true) return false;
   const cells = cp.witness_cells;
   const regs = cp.witness_regs || [];
@@ -1688,11 +1932,17 @@ function collect_witness_cells(program, state, goal, template, excluded) {
       walk(args[1]);
       return;
     }
-    if ((fname === "bagof" || fname === "setof" || fname === "findall"
-        || fname === "aggregate_all") && args.length >= 3) {
+    if ((fname === "bagof" || fname === "setof") && args.length >= 3) {
+      // Inner template vars are local to the nested aggregate. The
+      // result is bound by that aggregate and is a witness of the outer
+      // bagof/setof unless the outer template already named it.
       collect_var_names(state, args[0], seen);
-      collect_var_names(state, args[2], seen);
       walk(args[1]);
+      walk(args[2]);
+      return;
+    }
+    if ((fname === "findall" || fname === "aggregate_all") && args.length >= 3) {
+      walk(args[2]);
       return;
     }
     for (let i = 0; i < args.length; i++) walk(args[i]);
@@ -2190,20 +2440,28 @@ function builtin_predsort(program, state) {
     ? strip_trailing_arity(Runtime.string_of(program.intern_table, pred.id))
     : null;
   const copy = items.slice();
-  copy.sort(function (x, y) {
-    if (predName === "compare") {
-      return compare_terms(program.intern_table, state, x, y);
-    }
-    const fid = pred.tag === "atom" ? pred.id : (pred.tag === "struct" ? pred.fid : null);
-    if (fid === null) return 0;
-    const order = Runtime.new_var(state);
-    const goal = V.Struct(fid, [order, x, y]);
-    if (invoke_goal(program, state, goal, true) !== true) return 0;
-    const o = atomic_text(program, state, order);
-    if (o === "<") return -1;
-    if (o === ">") return 1;
-    return 0;
-  });
+  try {
+    copy.sort(function (x, y) {
+      if (predName === "compare") {
+        return compare_terms(program.intern_table, state, x, y);
+      }
+      const fid = pred.tag === "atom" ? pred.id : (pred.tag === "struct" ? pred.fid : null);
+      if (fid === null) return 0;
+      const order = Runtime.new_var(state);
+      const goal = V.Struct(fid, [order, x, y]);
+      if (invoke_goal(program, state, goal, true) !== true) {
+        if (ball_in_flight(state)) throw state.ball;
+        return 0;
+      }
+      const o = atomic_text(program, state, order);
+      if (o === "<") return -1;
+      if (o === ">") return 1;
+      return 0;
+    });
+  } catch (thrown) {
+    if (ball_in_flight(state) && thrown === state.ball) return false;
+    throw thrown;
+  }
   return bind_list(program, state, 3, copy);
 }
 
@@ -2371,7 +2629,11 @@ function builtin_include_exclude(program, state, keep) {
   for (let i = 0; i < items.length; i++) {
     const goal = pred1_goal(program, pred, items[i]);
     if (!goal) return false;
-    const ok = goal_succeeds(program, state, goal) === true;
+    // A successful callback keeps its bindings. Those bindings are
+    // trailed so catch/3 and ordinary backtracking can undo them.
+    // \+ /1 still uses goal_succeeds, which discards bindings.
+    const ok = goal_commits(program, state, goal) === true;
+    if (ball_in_flight(state)) return false;
     if (ok === keep) out.push(items[i]);
   }
   return bind_list(program, state, 3, out);
@@ -2416,6 +2678,7 @@ function builtin_maplist(program, state, nLists) {
       const goal = pred_extra_goal(program, pred, extra);
       if (!goal) return false;
       if (invoke_goal(program, state, goal, true) !== true) return false;
+      if (ball_in_flight(state)) return false;
     }
     return true;
   }
@@ -2429,6 +2692,7 @@ function builtin_maplist(program, state, nLists) {
     const goal = pred_extra_goal(program, pred, extra);
     if (!goal) return false;
     if (invoke_goal(program, state, goal, true) !== true) return false;
+    if (ball_in_flight(state)) return false;
     out.push(y);
   }
   return bind_list(program, state, 2 + unboundAt, out);
@@ -3055,6 +3319,7 @@ function builtin_findall_family(program, state, pred) {
       program, state, goal, collectTemplate, stripped.excluded);
   }
   const rows = collect_goal_rows(program, state, goal, collectTemplate, witnessCells);
+  if (ball_in_flight(state)) return false;
   if ((name === "bagof" || name === "setof") && rows.length === 0) return false;
   if ((name === "bagof" || name === "setof") && witnessCells.length > 0) {
     const groups = group_by_witness(
@@ -3199,6 +3464,8 @@ Runtime.builtin_call = function (program, state, inst) {
   if (name === "!") return neck_cut(state);
   if (name === "\\+" || name === "not") return builtin_naf(program, state);
   if (name === "call") return builtin_call1(program, state);
+  if (name === "throw" && pred_arity(inst) === 1) return builtin_throw(program, state);
+  if (name === "catch" && pred_arity(inst) === 3) return builtin_catch(program, state);
   if (name === "^") {
     return invoke_goal(program, state, Runtime.get_reg(state, 2), true) === true;
   }
@@ -3334,6 +3601,510 @@ function specialize_static_arith_builtin(inst) {
   return inst;
 }
 
+function is_call1_inst(inst) {
+  return pred_name(inst && inst.pred) === "call" && pred_arity(inst) === 1;
+}
+
+function unwrap_meta_goal(program, state, goal) {
+  goal = Runtime.deref(state, goal);
+  while (typeof goal === "object" && goal !== null && goal.tag === "struct") {
+    const fname = strip_trailing_arity(Runtime.string_of(program.intern_table, goal.fid));
+    const args = goal.args || [];
+    if (fname !== ":" || args.length !== 2) break;
+    goal = Runtime.deref(state, args[1]);
+  }
+  return goal;
+}
+
+function push_meta_cont(program, state, goal) {
+  goal = unwrap_meta_goal(program, state, goal);
+  if (typeof goal === "object" && goal !== null && goal.tag === "struct") {
+    const fname = strip_trailing_arity(Runtime.string_of(program.intern_table, goal.fid));
+    const args = goal.args || [];
+    if (fname === "," && args.length === 2) {
+      push_meta_cont(program, state, args[1]);
+      push_meta_cont(program, state, args[0]);
+      return;
+    }
+  }
+  state.meta.cont.push(goal);
+}
+
+function unwind_cut_barriers(state, cutLen) {
+  if (typeof cutLen !== "number") {
+    pop_cut_barrier(state);
+    return;
+  }
+  while ((state.cut_stack || []).length > cutLen) pop_cut_barrier(state);
+}
+
+function abort_metacall(state) {
+  const meta = state.meta;
+  if (!meta) return;
+  while (state.cps.length > meta.floor) state.cps.pop();
+  undo_trail(state, meta.trail0);
+  unwind_cut_barriers(state, meta.cut_len);
+  state.cp = meta.saved_cp;
+  state.meta = meta.saved_meta;
+  state.halt = false;
+}
+
+function finish_metacall(state) {
+  const meta = state.meta;
+  if (!meta) return true;
+  unwind_cut_barriers(state, meta.cut_len);
+  const tail = meta.tail;
+  const resume = meta.resume_pc;
+  const saved_cp = meta.saved_cp;
+  const saved_meta = meta.saved_meta;
+  const sync = state._sync_drive_id === meta.drive_id;
+  state.cp = saved_cp;
+  state.meta = saved_meta;
+  // A synchronous nested helper is still on the stack and will resume
+  // the caller itself. A redo has no such helper, so the outer
+  // continuation has to run here or the second solution drops it.
+  if (saved_meta && !sync) {
+    if (continue_metacall(state.program, state) !== true) {
+      state.meta_failed = true;
+      return false;
+    }
+  } else if (tail) {
+    proceed_to_cp(state);
+  } else {
+    state.pc = resume;
+  }
+  // Drive depth lives on the live state, not in CP snapshots. A retry
+  // restores a snapshot taken while nest was 1; using that stale value
+  // halted the outer query after the second solution of call(user_pred).
+  // A nested call/1 restores its caller meta, so only the drive that
+  // owns this frame stops. Compare drive_id, not object identity:
+  // member/2 retry clones the metacall frame, and identity then missed
+  // the halt, so the nested drive ran the caller's continuation.
+  if (state._drive_id === meta.drive_id) state.halt = true;
+  return true;
+}
+
+function continue_metacall(program, state) {
+  if (!state.meta) {
+    state.pc = state.cp;
+    return true;
+  }
+  while (state.meta.cont.length > 0) {
+    if (ball_in_flight(state)) return false;
+    const next = state.meta.cont.pop();
+    if (next && next.meta_commit) {
+      commit_meta_ite(state, next);
+      const launchedThen = launch_meta_goal(program, state, next.then);
+      if (launchedThen === "run") return true;
+      if (launchedThen !== true) return false;
+      continue;
+    }
+    const launched = launch_meta_goal(program, state, next);
+    if (launched === "run") return true;
+    if (launched !== true) return false;
+  }
+  return finish_metacall(state);
+}
+
+function pop_condition_scope(state, marker) {
+  if (marker && marker.cond_scope === true) {
+    marker.cond_scope = false;
+    pop_cut_barrier(state);
+  }
+}
+
+function commit_meta_ite(state, marker) {
+  if (marker.soft !== true) {
+    while (state.cps.length > marker.floor) state.cps.pop();
+  } else if (marker.else_cp && state.cps[state.cps.length - 1] === marker.else_cp) {
+    state.cps.pop();
+  } else if (marker.else_cp) {
+    const idx = state.cps.lastIndexOf(marker.else_cp);
+    if (idx >= 0) state.cps.splice(idx, 1);
+  }
+  // The condition's opaque cut scope ends before the then-arm. The
+  // then and else arms stay transparent to the surrounding call.
+  pop_condition_scope(state, marker);
+}
+
+function meta_cp_present(state, cp) {
+  return state.cps.indexOf(cp) >= 0;
+}
+
+function retry_meta_alternative(program, state, cp) {
+  if (ball_in_flight(state)) return false;
+  if (!meta_cp_present(state, cp)) return false;
+  restore_cp_frame(state, cp);
+  const idx = state.cps.lastIndexOf(cp);
+  if (idx >= 0) state.cps.splice(idx, 1);
+  return launch_meta_goal(program, state, cp.right);
+}
+
+function launch_nested_call(program, state, goal) {
+  const saved_pc = state.pc;
+  const saved_cp = state.cp;
+  const saved_halt = state.halt;
+  const saved_a1 = Runtime.get_reg(state, 1);
+  const prev_sync = state._sync_drive_id;
+  // The nested frame must finish before this helper restores the
+  // caller's PC. start_metacall records the new frame as synchronous.
+  state._sync_return = true;
+  Runtime.put_reg(state, 1, goal);
+  const ok = start_metacall(program, state, false) === true;
+  if (prev_sync === undefined) delete state._sync_drive_id;
+  else state._sync_drive_id = prev_sync;
+  state.pc = saved_pc;
+  state.cp = saved_cp;
+  state.halt = saved_halt;
+  if (saved_a1 !== undefined) Runtime.put_reg(state, 1, saved_a1);
+  return ok;
+}
+
+function launch_meta_first(program, state, goal) {
+  const floor = state.cps.length;
+  const ok = launch_nested_call(program, state, goal) === true;
+  while (state.cps.length > floor) state.cps.pop();
+  return ok;
+}
+
+function resume_meta_disj(program, state, cp) {
+  state.meta = clone_meta(cp.meta);
+  const launched = launch_meta_goal(program, state, cp.right);
+  if (launched === "run") {
+    state.pc = state.pc;
+    return true;
+  }
+  if (launched !== true) return false;
+  return continue_metacall(program, state);
+}
+
+function launch_meta_ite(program, state, cond, thenGoal, elseGoal, soft) {
+  const floor = state.cps.length;
+  let elseCp = null;
+  if (elseGoal !== null && elseGoal !== undefined) {
+    elseCp = snapshot_cp(state, {
+      kind: soft ? "meta_soft_else" : "meta_disj",
+      right: elseGoal,
+      meta: clone_meta(state.meta)
+    });
+    state.cps.push(elseCp);
+  }
+  const marker = {
+    meta_commit: true,
+    soft: soft === true,
+    floor: floor,
+    else_cp: elseCp,
+    then: thenGoal,
+    cond_scope: true
+  };
+  // Push the commit before the condition so a conjunction inside the
+  // condition stays above it and finishes first.
+  state.meta.cont.push(marker);
+  // A cut in the condition is local to the condition. The else choice
+  // point is already pushed, so this floor leaves that alternative.
+  push_cut_barrier(state);
+  const launched = launch_meta_goal(program, state, cond);
+  if (launched === "run") return "run";
+  if (launched !== true) {
+    const markerIdx = state.meta.cont.lastIndexOf(marker);
+    if (markerIdx >= 0) state.meta.cont.splice(markerIdx, 1);
+    pop_condition_scope(state, marker);
+    if (ball_in_flight(state)) return false;
+    if (elseCp && meta_cp_present(state, elseCp)) {
+      return retry_meta_alternative(program, state, elseCp);
+    }
+    return false;
+  }
+  // The condition may have succeeded immediately while later conjuncts
+  // are still on the continuation, as in (true, fail). Leave the commit
+  // marker so those goals run before the then-branch is chosen.
+  return true;
+}
+
+function launch_meta_goal(program, state, goal) {
+  goal = unwrap_meta_goal(program, state, goal);
+  if (typeof goal !== "object" || goal === null) return false;
+  if (goal.tag === "atom") {
+    const name = strip_trailing_arity(Runtime.string_of(program.intern_table, goal.id));
+    if (name === "true") return true;
+    if (name === "fail" || name === "false") return false;
+    if (name === "!") return neck_cut(state);
+    const target = label_for_pred(program, name, 0);
+    if (target === null) {
+      state.cp = META_CP;
+      state.pc = meta_builtin_pc(program, name, 0);
+      push_call_frame(state);
+      return "run";
+    }
+    state.cp = META_CP;
+    state.pc = target;
+    push_call_frame(state);
+    return "run";
+  }
+  if (goal.tag !== "struct") return false;
+  const fname = strip_trailing_arity(Runtime.string_of(program.intern_table, goal.fid));
+  const args = goal.args || [];
+  const arity = args.length;
+  if (fname === "," && arity === 2) {
+    push_meta_cont(program, state, args[1]);
+    return launch_meta_goal(program, state, args[0]);
+  }
+  if (fname === ";" && arity === 2) {
+    const left = Runtime.deref(state, args[0]);
+    const lname = (typeof left === "object" && left !== null && left.tag === "struct")
+      ? strip_trailing_arity(Runtime.string_of(program.intern_table, left.fid)) : null;
+    const largs = (left && left.args) || [];
+    if ((lname === "->" || lname === "*->") && largs.length === 2) {
+      return launch_meta_ite(program, state, largs[0], largs[1], args[1], lname === "*->");
+    }
+    const cp = snapshot_cp(state, {
+      kind: "meta_disj",
+      right: args[1],
+      meta: clone_meta(state.meta)
+    });
+    state.cps.push(cp);
+    const leftOk = launch_meta_goal(program, state, args[0]);
+    if (leftOk === "run") return "run";
+    if (leftOk === true) return true;
+    // A throw is not failure of the left arm. The right arm must not run.
+    if (ball_in_flight(state)) return false;
+    // Immediate failure must restore the snapshot. Popping the choice
+    // point and running the right arm left the failed arm's bindings
+    // and continuation live. A cut that discarded this alternative
+    // removes the choice point, and the right arm must stay discarded.
+    return retry_meta_alternative(program, state, cp);
+  }
+  if (fname === "->" && arity === 2) {
+    return launch_meta_ite(program, state, args[0], args[1], null, false);
+  }
+  if (fname === "*->" && arity === 2) {
+    return launch_meta_ite(program, state, args[0], args[1], null, true);
+  }
+  if ((fname === "\\+" || fname === "not") && arity === 1) {
+    const floor = state.cps.length;
+    const trail0 = state.trail.length;
+    const ok = launch_meta_first(program, state, args[0]);
+    while (state.cps.length > floor) state.cps.pop();
+    undo_trail(state, trail0);
+    // Negation succeeds only on failure. A throw stays in flight.
+    if (ball_in_flight(state)) return false;
+    return ok !== true;
+  }
+  if (fname === "!" && arity === 0) return neck_cut(state);
+  if (fname === "once" && arity === 1) {
+    return launch_meta_first(program, state, args[0]);
+  }
+  if (fname === "ignore" && arity === 1) {
+    launch_meta_first(program, state, args[0]);
+    if (ball_in_flight(state)) return false;
+    return true;
+  }
+  if (fname === "^" && arity >= 2) {
+    return launch_meta_goal(program, state, args[1]);
+  }
+  if (fname === "call" && arity >= 1) {
+    const inner = Runtime.deref(state, args[0]);
+    if (arity === 1) return launch_nested_call(program, state, inner);
+    let fid;
+    let base = [];
+    if (typeof inner === "object" && inner !== null && inner.tag === "struct") {
+      fid = inner.fid;
+      base = (inner.args || []).slice();
+    } else if (typeof inner === "object" && inner !== null && inner.tag === "atom") {
+      fid = inner.id;
+    } else {
+      return false;
+    }
+    return launch_nested_call(program, state, V.Struct(fid, base.concat(args.slice(1))));
+  }
+  for (let i = 0; i < arity; i++) Runtime.put_reg(state, i + 1, args[i]);
+  const target = label_for_pred(program, fname, arity);
+  if (target !== null) {
+    state.cp = META_CP;
+    state.pc = target;
+    push_call_frame(state);
+    return "run";
+  }
+  // Builtins such as member/2 push a choice point and then unify the
+  // first candidate. A failed unify is not failure of the builtin: the
+  // interpreter retries that choice point. Running the builtin as a
+  // one-shot call dropped those retries, so call(member(2,[1,2,3]))
+  // failed on the first element. Drive BuiltinCall+Proceed so retry
+  // stays inside the metacall.
+  state.cp = META_CP;
+  state.pc = meta_builtin_pc(program, fname, arity);
+  push_call_frame(state);
+  return "run";
+}
+
+function meta_builtin_pc(program, pred, arity) {
+  if (!program._meta_builtin_pcs) program._meta_builtin_pcs = Object.create(null);
+  const key = String(pred) + "/" + String(arity);
+  if (program._meta_builtin_pcs[key] !== undefined) return program._meta_builtin_pcs[key];
+  const instructions = program.instructions;
+  const pc = instructions.length;
+  instructions.push(I.BuiltinCall(pred, arity));
+  instructions.push(I.Proceed());
+  program._meta_builtin_pcs[key] = pc;
+  return pc;
+}
+
+function drive_metacall(program, state) {
+  const meta = state.meta;
+  const prev_barrier = state.cp_barrier;
+  const floor = meta.floor;
+  if (typeof prev_barrier !== "number" || floor > prev_barrier) state.cp_barrier = floor;
+  state._meta_nest = (state._meta_nest || 0) + 1;
+  const prev_drive = state._drive_id;
+  state._drive_id = meta.drive_id;
+  state.halt = false;
+  state.meta_failed = false;
+  const ok = Runtime.run(program, state) === true && state.meta_failed !== true;
+  state._meta_nest -= 1;
+  if (prev_drive === undefined) delete state._drive_id;
+  else state._drive_id = prev_drive;
+  if (prev_barrier === undefined) delete state.cp_barrier;
+  else state.cp_barrier = prev_barrier;
+  state.halt = false;
+  state.meta_failed = false;
+  return ok;
+}
+
+function metacall_active(state, meta) {
+  return !!(state.meta && meta && state.meta.drive_id === meta.drive_id);
+}
+
+// Immediate failure of a continuation goal happens outside Runtime.run
+// when the metacall prefix succeeded without entering the interpreter.
+// Backtrack here so a disjunction or if-then else can still run.
+function recover_metacall(program, state, meta) {
+  const prev_barrier = state.cp_barrier;
+  if (typeof prev_barrier !== "number" || meta.floor > prev_barrier) state.cp_barrier = meta.floor;
+  let ok = false;
+  while (!ball_in_flight(state) && Runtime.backtrack(state) === true) {
+    if (!metacall_active(state, meta)) {
+      ok = true;
+      break;
+    }
+    if (drive_metacall(program, state) === true) {
+      ok = true;
+      break;
+    }
+  }
+  if (prev_barrier === undefined) delete state.cp_barrier;
+  else state.cp_barrier = prev_barrier;
+  return ok;
+}
+
+function start_metacall(program, state, tail) {
+  state.program = program;
+  const goal = unwrap_meta_goal(program, state, Runtime.get_reg(state, 1));
+  const saved_meta = state.meta;
+  state.meta = {
+    cont: [],
+    resume_pc: tail ? state.cp : state.pc + 1,
+    tail: tail === true,
+    saved_cp: state.cp,
+    saved_meta: saved_meta,
+    floor: state.cps.length,
+    trail0: state.trail.length,
+    drive_id: ++meta_drive_seq
+  };
+  const meta = state.meta;
+  if (state._sync_return === true) {
+    state._sync_drive_id = meta.drive_id;
+    state._sync_return = false;
+  }
+  // Record the stack before this frame's barrier. Unwind restores that
+  // length on success, failure, and redo, so the nested call/1 or once/1
+  // barrier does not stay active for a later cut.
+  meta.cut_len = (state.cut_stack || []).length;
+  push_cut_barrier(state);
+  const launched = launch_meta_goal(program, state, goal);
+  let ok = false;
+  if (launched === "run") {
+    ok = drive_metacall(program, state) === true;
+  } else if (launched === true) {
+    ok = continue_metacall(program, state) === true;
+    // continue may launch a goal and return before that goal runs.
+    // Success means the owning frame finished, not merely that a
+    // runnable PC was installed. Nested helpers restore the caller
+    // PC as soon as this function returns.
+    if (!ok) ok = recover_metacall(program, state, meta);
+    else if (metacall_active(state, meta)) ok = drive_metacall(program, state) === true;
+  } else {
+    ok = recover_metacall(program, state, meta);
+  }
+  if (!ok) {
+    abort_metacall(state);
+    return false;
+  }
+  return true;
+}
+
+// ISO throw/1: copy the ball, including bindings made before the throw,
+// then leave it in flight. The nearest catch/3 restores the machine to
+// the state saved before its goal and unifies the catcher with this copy.
+function builtin_throw(program, state) {
+  const raw = Runtime.deref(state, Runtime.get_reg(state, 1));
+  // ISO: throw/1 of a wholly unbound ball raises instantiation_error.
+  // A term that merely contains unbound variables is still copied.
+  if (typeof raw === "object" && raw !== null && raw.tag === "unbound") {
+    // Catch restores var_counter, so a later Runtime.new_var can reuse
+    // that name. EB names are not rolled back.
+    const ctx = new_ball_var();
+    state.ball = V.Struct(Runtime.intern(program.intern_table, "error"), [
+      intern_atom(program, "instantiation_error"),
+      ctx
+    ]);
+    return false;
+  }
+  state.ball = copy_term_fresh(state, raw, Object.create(null), new Map(), new_ball_var);
+  return false;
+}
+
+function builtin_catch(program, state) {
+  // An earlier throw that was not handled must not be erased by a later
+  // catch/3. The ball stays in flight for the handler that should see it.
+  if (ball_in_flight(state)) return false;
+  const goal = Runtime.deref(state, Runtime.get_reg(state, 1));
+  const recovery = Runtime.deref(state, Runtime.get_reg(state, 3));
+  const snap = snapshot_machine(state);
+  const floor = state.cps.length;
+  state.ball = null;
+  const goalOk = invoke_goal(program, state, goal, true) === true;
+  if (ball_in_flight(state)) {
+    const ball = state.ball;
+    restore_machine(state, snap);
+    while (state.cps.length > floor) state.cps.pop();
+    state.ball = null;
+    const catcher = Runtime.get_reg(state, 2);
+    if (Runtime.unify(state, catcher, ball, program) !== true) {
+      state.ball = ball;
+      return false;
+    }
+    const recOk = invoke_goal(program, state, recovery, true) === true;
+    if (ball_in_flight(state) || recOk !== true) {
+      const thrown = state.ball || null;
+      restore_machine(state, snap);
+      while (state.cps.length > floor) state.cps.pop();
+      state.ball = thrown;
+      return false;
+    }
+    while (state.cps.length > floor) state.cps.pop();
+    return true;
+  }
+  if (goalOk !== true) {
+    restore_machine(state, snap);
+    while (state.cps.length > floor) state.cps.pop();
+    return false;
+  }
+  // First solution only. Later answers of the goal or the recovery stay
+  // a separate follow-up.
+  while (state.cps.length > floor) state.cps.pop();
+  return true;
+}
+
 function setup_goal_regs(state, goal) {
   if (typeof goal !== "object" || goal === null) return null;
   if (goal.tag === "atom") return { pred: null, arity: 0, atom: goal };
@@ -3439,24 +4210,26 @@ function run_builtin_or_label(program, parent, goal, shareBindings) {
     return sub;
   }
 
-  const temp = {
-    instructions: [null, I.BuiltinCall(pred, arity), I.Proceed()],
-    labels: {},
-    intern_table: intern,
-    indexed_atom_fact2: program.indexed_atom_fact2,
-    inline_facts: program.inline_facts,
-    fact_sources: program.fact_sources,
-    foreign_handlers: program.foreign_handlers
-  };
+  // Run metacalled builtins against the real program so findall/bagof/
+  // setof can resolve user labels. A throwaway instruction vector with
+  // empty labels made call(findall(X, user_pred(X), L)) collect [].
   let sub = fresh_sub();
-  sub.pc = 1;
-  if (Runtime.run(temp, sub) === true) {
+  if (Runtime.builtin_call(program, sub, { pred: pred, arity: arity }) === true) {
     if (shareBindings) parent.var_counter = sub.var_counter;
     else {
       parent.bindings = sub.bindings;
       parent.var_counter = sub.var_counter;
     }
     return true;
+  }
+  if (ball_in_flight(sub)) {
+    if (shareBindings) parent.var_counter = sub.var_counter;
+    else {
+      parent.bindings = sub.bindings;
+      parent.var_counter = sub.var_counter;
+    }
+    parent.ball = sub.ball;
+    return false;
   }
   const target = label_for_pred(program, pred, arity);
   if (target === null) return false;
@@ -3469,18 +4242,76 @@ function run_builtin_or_label(program, parent, goal, shareBindings) {
       parent.bindings = sub.bindings;
       parent.var_counter = sub.var_counter;
     }
+  } else if (ball_in_flight(sub)) {
+    if (shareBindings) parent.var_counter = sub.var_counter;
+    else {
+      parent.bindings = sub.bindings;
+      parent.var_counter = sub.var_counter;
+    }
+    parent.ball = sub.ball;
   }
+  return ok;
+}
+
+// Copy bindings the isolated goal added, and trail each new name on the
+// parent. Replacing the parent table without trailing left those names
+// invisible to undo_trail, so catch/3 and backtracking could not undo them.
+function commit_new_bindings(parent, sub) {
+  const names = Object.keys(sub.bindings || {});
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    if (!Object.prototype.hasOwnProperty.call(parent.bindings, name)) {
+      if (Runtime._prof) Runtime._prof.trailPushes += 1;
+      parent.trail.push(name);
+      parent.bindings[name] = sub.bindings[name];
+    }
+  }
+  parent.var_counter = sub.var_counter;
+}
+
+function run_goal_first_solution(program, parent, goal, shareBindings, commitBindings) {
+  goal = unwrap_meta_goal(program, parent, goal);
+  const sub = shareBindings ? parent : Runtime.new_state();
+  if (!shareBindings) {
+    sub.bindings = Runtime.copy_table(parent.bindings);
+    sub.var_counter = parent.var_counter;
+  }
+  const saved_pc = sub.pc;
+  const saved_cp = sub.cp;
+  const saved_meta = sub.meta;
+  const saved_halt = sub.halt;
+  const floor = sub.cps.length;
+  Runtime.put_reg(sub, 1, goal);
+  sub.program = program;
+  const prev_sync = sub._sync_drive_id;
+  sub._sync_return = true;
+  const ok = start_metacall(program, sub, false) === true;
+  if (prev_sync === undefined) delete sub._sync_drive_id;
+  else sub._sync_drive_id = prev_sync;
+  while (sub.cps.length > floor) sub.cps.pop();
+  sub.pc = saved_pc;
+  sub.cp = saved_cp;
+  sub.meta = saved_meta;
+  sub.halt = saved_halt;
+  if (ok && shareBindings) parent.var_counter = sub.var_counter;
+  if (ok && !shareBindings && commitBindings) commit_new_bindings(parent, sub);
+  if (!ok && ball_in_flight(sub)) parent.ball = sub.ball;
   return ok;
 }
 
 goal_succeeds = function (program, parent, goal) {
   goal = Runtime.deref(parent, goal);
-  return run_builtin_or_label(program, parent, goal, false);
+  return run_goal_first_solution(program, parent, goal, false, false);
+};
+
+goal_commits = function (program, parent, goal) {
+  goal = Runtime.deref(parent, goal);
+  return run_goal_first_solution(program, parent, goal, false, true);
 };
 
 invoke_goal = function (program, parent, goal, share) {
   goal = Runtime.deref(parent, goal);
-  return run_builtin_or_label(program, parent, goal, share === true);
+  return run_goal_first_solution(program, parent, goal, share === true);
 };
 
 function snapshot_row(state, template, witnessCells) {
@@ -3488,12 +4319,26 @@ function snapshot_row(state, template, witnessCells) {
   for (let i = 0; i < (witnessCells || []).length; i++) {
     wvals.push(Runtime.copy_term(state, witnessCells[i]));
   }
-  return { template: Runtime.copy_term(state, template), witnesses: wvals };
+  // With no witnesses (findall/aggregate_all, and bagof/setof whose
+  // free variables are all existential or already in the template,
+  // including when those predicates are reached through call/1), each
+  // answer is a copy with fresh variables, as compiled EndAggregate
+  // already does. Witnessed bagof/setof keep witness names so grouping
+  // and the template-witness link still hold, and freshen every other
+  // unbound in the template. Witnesses themselves stay named copies.
+  let templateCopy;
+  if (!witnessCells || witnessCells.length === 0) {
+    templateCopy = copy_term_fresh(state, template, Object.create(null), new Map(), new_answer_var);
+  } else {
+    templateCopy = copy_term_fresh_except(
+      state, template, witness_keep_names(wvals), Object.create(null), new Map());
+  }
+  return { template: templateCopy, witnesses: wvals };
 }
 
 collect_goal_rows = function (program, parent, goal, template, witnessCells) {
   const collected = [];
-  goal = Runtime.deref(parent, goal);
+  goal = unwrap_meta_goal(program, parent, goal);
   const info = setup_goal_regs(null, goal);
   if (!info) return collected;
   const intern = program.intern_table;
@@ -3532,17 +4377,65 @@ collect_goal_rows = function (program, parent, goal, template, witnessCells) {
     });
   }
 
+  // Dispatch by label or goal shape. An empty answer list is a result,
+  // not a reason to run the same goal again through the metacall path.
+  const target = label_for_pred(program, pred, arity);
+  if (target !== null) {
+    const userCtx = make_sub(program.instructions, target);
+    userCtx.program = program;
+    harvest(userCtx);
+    if (ball_in_flight(userCtx.state)) parent.ball = userCtx.state.ball;
+    return collected;
+  }
+  if (meta_collect_goal(pred, arity)) {
+    return collect_meta_goal_rows(program, parent, goal, template, witnessCells);
+  }
   const builtinProg = [null, I.BuiltinCall(pred, arity), I.Proceed()];
   const builtinCtx = make_sub(builtinProg, 1);
   harvest(builtinCtx);
-  if (collected.length > 0) return collected;
-  const target = label_for_pred(program, pred, arity);
-  if (target === null) return collected;
-  const userCtx = make_sub(program.instructions, target);
-  userCtx.program = program;
-  harvest(userCtx);
+  if (ball_in_flight(builtinCtx.state)) parent.ball = builtinCtx.state.ball;
   return collected;
 };
+
+function meta_collect_goal(pred, arity) {
+  if (pred === "call" && arity >= 1) return true;
+  if (pred === "," || pred === ";" || pred === "->" || pred === "*->") return true;
+  if (pred === "\\+" || pred === "not" || pred === "once" || pred === "ignore") return true;
+  if (pred === "^" || pred === "!") return true;
+  return false;
+}
+
+function collect_meta_goal_rows(program, parent, goal, template, witnessCells) {
+  const collected = [];
+  const instructions = (program.instructions || []).slice();
+  const callPc = instructions.length;
+  instructions.push(I.Call("call", 1));
+  instructions.push(I.Proceed());
+  const helper = {
+    instructions: instructions,
+    labels: program.labels,
+    intern_table: program.intern_table,
+    indexed_atom_fact2: program.indexed_atom_fact2,
+    inline_facts: program.inline_facts,
+    fact_sources: program.fact_sources,
+    foreign_handlers: program.foreign_handlers,
+    lowered_dispatch: program.lowered_dispatch,
+    dispatch: program.dispatch
+  };
+  const sub = Runtime.new_state();
+  sub.bindings = Runtime.copy_table(parent.bindings);
+  sub.var_counter = parent.var_counter;
+  Runtime.put_reg(sub, 1, goal);
+  sub.pc = callPc;
+  sub.cp = 0;
+  sub.program = helper;
+  Runtime.collect_run(helper, sub, function (s) {
+    collected.push(snapshot_row(s, template, witnessCells));
+  });
+  parent.var_counter = sub.var_counter;
+  if (ball_in_flight(sub)) parent.ball = sub.ball;
+  return collected;
+}
 
 collect_goal_solutions = function (program, parent, goal, template) {
   const rows = collect_goal_rows(program, parent, goal, template, []);
@@ -4412,6 +5305,7 @@ function run_one_instruction(program, state) {
     }
   }
   if (ok !== true) {
+    if (ball_in_flight(state)) return "fail";
     if (prof) prof.backtracks += 1;
     if (Runtime.backtrack(state) !== true) return "fail";
     return "backtracked";
@@ -4426,6 +5320,10 @@ Runtime.step = function (program, state, inst) {
     state.indexed_entry = false;
     if (Runtime._prof) prof_leave();
     proceed_to_cp(state);
+    if (state.meta_failed) {
+      state.meta_failed = false;
+      return false;
+    }
     return true;
   }
   if (op === "Fail") return false;
@@ -4600,6 +5498,7 @@ Runtime.step = function (program, state, inst) {
   if (op === "SwitchOnStructureA2" || op === "SwitchOnStructureA2Pc") return switch_structure(program, state, inst, 2);
   if (op === "SwitchOnTerm" || op === "SwitchOnTermPc") return switch_term(program, state, inst, inst.reg || 1);
   if (op === "Call") {
+    if (is_call1_inst(inst)) return interpreter_call1(program, state, inst);
     const key = call_key(inst);
     const lowered = lowered_fn_for_key(program, key);
     if (lowered) return invoke_lowered_call(program, state, lowered);
@@ -4631,6 +5530,7 @@ Runtime.step = function (program, state, inst) {
     return state.pc !== undefined && state.pc !== null;
   }
   if (op === "Execute") {
+    if (is_call1_inst(inst)) return interpreter_call1(program, state, inst);
     const key = call_key(inst);
     const lowered = lowered_fn_for_key(program, key);
     if (lowered) return invoke_lowered_execute(program, state, lowered);
@@ -4670,6 +5570,7 @@ Runtime.step = function (program, state, inst) {
     return state.pc !== undefined && state.pc !== null;
   }
   if (op === "BuiltinCall") {
+    if (is_call1_inst(inst)) return interpreter_call1(program, state, inst);
     if (typeof inst.arith === "function") {
       if (inst.arith(program, state) !== true) return false;
     } else if (Runtime.op_builtin(program, state, inst.pred, inst.arity) !== true) {
@@ -4728,12 +5629,14 @@ Runtime.step = function (program, state, inst) {
     // With no witnesses (findall/aggregate_all), each answer is a copy
     // with fresh variables, as in findall/3: Runtime.copy_term keeps
     // unbound names, so separate answers used to share variables.
-    // bagof/setof keep the named copy: their witness grouping and the
-    // template-witness link rely on those names.
+    // Witnessed bagof/setof keep witness names and freshen every other
+    // unbound in the template.
     const template = wregs.length === 0
       ? copy_term_fresh(state, Runtime.get_reg(state, inst.template),
                         Object.create(null), new Map(), new_answer_var)
-      : Runtime.copy_term(state, Runtime.get_reg(state, inst.template));
+      : copy_term_fresh_except(
+          state, Runtime.get_reg(state, inst.template),
+          witness_keep_names(wvals), Object.create(null), new Map());
     agg.collected.push({ template: template, witnesses: wvals });
     return false;
   }
@@ -4759,6 +5662,7 @@ Runtime.run = function (program, state) {
       if (inst === undefined || inst === null) return false;
       const pcBefore = state.pc;
       if (Runtime.step(program, state, inst) !== true) {
+        if (ball_in_flight(state)) return false;
         if (Runtime.backtrack(state) !== true) return false;
       } else if (state.pc === pcBefore && !state.halt) {
         state.pc += 1;
@@ -4771,8 +5675,72 @@ Runtime.run = function (program, state) {
     const r = run_one_instruction(program, state);
     if (r === "missing") return false;
     if (r === "fail") return false;
+    if (ball_in_flight(state)) return false;
   }
   return true;
+};
+
+// T5/T6 unbound-A1 fallback after clause 1 fails: the remaining clauses
+// run on the interpreter. invoke_lowered_call sets state.cp to the Call
+// return PC, so an unbounded Runtime.run lets the alt clause's Proceed
+// resume the caller inside this nested run. A failing alt then backtracks
+// into the caller's choice points (findall/3's aggregate CP included).
+// Halt at the alt Proceed, refuse to pop caller choice points, patch
+// leftover retry snapshots that captured cp=0, and restore the call
+// frame the alt Proceed popped so the Caller's matching pop stays
+// balanced (a cut after `p(N, x)` otherwise lost N).
+//
+// The emitter has already pushed the owner CP and backtracked into the
+// alt label, leaving that CP on the stack. The isolation floor is the
+// caller depth below the owner, not cps.length: RetryMeElse reuses the
+// owner CP, so a floor that includes it makes clause-2 failure return
+// false before TrustMe can try clause 3. An outer barrier is retained.
+Runtime.run_lowered_alt = function (program, state) {
+  const savedCp = state.cp;
+  const prevBarrier = state.cp_barrier;
+  const ownerDepth = state.cps.length;
+  const callerFloor = ownerDepth > 0 ? ownerDepth - 1 : 0;
+  let floor = callerFloor;
+  if (typeof prevBarrier === "number" && prevBarrier > floor) {
+    floor = prevBarrier;
+  }
+  const savedYSave = (state.y_save || []).slice();
+  const savedCutStack = (state.cut_stack || []).slice();
+  const savedCutBarrier = state.cut_barrier;
+  const frame = {
+    savedCp: savedCp,
+    outerDrive: state.meta ? state.meta.drive_id : undefined
+  };
+  if (!state.lowered_alt_stack) state.lowered_alt_stack = [];
+  state.lowered_alt_stack.push(frame);
+  state.cp = 0;
+  state.cp_barrier = floor;
+  state.indexed_entry = false;
+  state.halt = false;
+  state.program = program;
+  let ok = false;
+  try {
+    ok = Runtime.run(program, state) === true;
+  } finally {
+    state.halt = false;
+    state.lowered_alt_stack.pop();
+    if (state.lowered_alt_stack.length === 0) delete state.lowered_alt_stack;
+    // Patch the owner CP and any choice points the owner saved. The
+    // owner snapshot was taken before this run forced cp=0, but a
+    // nested snapshot during the alt can still capture cp=0.
+    for (let i = callerFloor; i < state.cps.length; i++) {
+      const cp = state.cps[i];
+      if (cp && cp.cp === 0) cp.cp = savedCp;
+    }
+    state.y_save = savedYSave;
+    state.cut_stack = savedCutStack;
+    if (savedCutBarrier === undefined) delete state.cut_barrier;
+    else state.cut_barrier = savedCutBarrier;
+    if (prevBarrier === undefined) delete state.cp_barrier;
+    else state.cp_barrier = prevBarrier;
+    state.cp = savedCp;
+  }
+  return ok;
 };
 
 // Call of an interpreted predicate from a lowered body: same cps stack,
@@ -4839,6 +5807,7 @@ Runtime.collect_run = function (program, state, onSolution) {
         }
         const pcBefore = state.pc;
         if (Runtime.step(program, state, inst) !== true) {
+          if (ball_in_flight(state)) return;
           if (Runtime.backtrack(state) !== true) {
             return;
           }
@@ -4861,6 +5830,7 @@ Runtime.collect_run = function (program, state, onSolution) {
         break;
       }
       if (r === "fail") return;
+      if (ball_in_flight(state)) return;
     }
     if (!state.halt) return;
     onSolution(state);

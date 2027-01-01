@@ -1304,7 +1304,8 @@ fn cmp_int_float_is_exact() {
 /// `compare_exact` is a total order on numbers, as SWI-Prolog's standard
 /// order: NaN before every other number (also -inf), all NaNs equal; -0.0
 /// before 0.0; an integer against a float exactly, the float first on a tie.
-/// `compare_std` keeps today's order (NaN and -0.0 compare Equal there).
+/// `compare_std` gives the same order here; it differs from `compare_exact`
+/// only in integers that an f64 cannot hold.
 #[test]
 fn compare_exact_orders_nan_signed_zero_and_infinities() {
     use std::cmp::Ordering::*;
@@ -1329,11 +1330,9 @@ fn compare_exact_orders_nan_signed_zero_and_infinities() {
         for (j, &b) in want.iter().enumerate() {
             let expected = if i < 2 && j < 2 { Equal } else { i.cmp(&j) };
             assert_eq!(m.compare_exact(a, b), expected, "compare_exact({}, {})", i, j);
+            assert_eq!(m.compare_std(a, b), expected, "compare_std({}, {})", i, j);
         }
     }
-    // compare_std is unchanged: NaN Equal to a float, -0.0 Equal to 0.0
-    assert_eq!(m.compare_std(nan, one_f), Equal);
-    assert_eq!(m.compare_std(nz, pz), Equal);
 }
 
 /// Both comparators order a list among the compounds of arity 2 by its

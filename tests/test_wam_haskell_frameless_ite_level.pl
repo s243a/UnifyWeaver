@@ -192,7 +192,7 @@ ctx0 :: WamContext
 ctx0 = (mkContext allCode allLabels) { wcInternTable = compileTimeAtomTable }
 
 gteV :: Int -> Value
-gteV n = Str (internAtomPure compileTimeAtomTable \"gte/1\") [Integer n]
+gteV n = Str (internAtomPure compileTimeAtomTable \"gte\") [Integer n]
 
 anyV :: Value
 anyV = Atom (internAtomPure compileTimeAtomTable \"any\")

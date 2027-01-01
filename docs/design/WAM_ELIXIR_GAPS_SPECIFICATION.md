@@ -328,6 +328,50 @@ Elixir mirror:
 Same dispatch shape; clauses go in the existing `step/2`
 dispatch.
 
+### 4.4 Lowered code: the goal is a tail call
+
+Sections 4.1 to 4.3 are about the interpreter. A lowered predicate does not
+return to its caller. It ends in a tail call of the function in `state.cp`, so
+what comes back from it is the end of the whole query or of a parallel branch,
+and `throw({:fail, state})` carries the choice points that are left and what an
+aggregate has collected. Wrapping the goal of `call/N` or `catch/3` in a `try`
+and looking at its result loses both, and it also runs what comes after the
+`catch/3` inside the `try`.
+
+- `run_builtin_goal/2` runs `call/N`, `catch/3`, `^/2` and the aggregates as
+  tail calls, and goes on with `state.cp` after any other builtin.
+- The catch frame is on the env stack, `state.stack`. The goal goes on with
+  `catch_exit/1`, which takes the frame off. Choice points save the stack, so
+  the frame is back when the goal is entered again for its next answer.
+- `raise_ball/2` looks for the innermost frame on the stack that takes the
+  ball, undoes the trail and drops the choice points down to that frame, and
+  runs the recovery as a tail call. Without such a frame the ball is thrown to
+  `run(args)`, which prints it and fails.
+- A parallel branch has frames that belong to the parent. It throws the ball
+  out, with the answers that it has so far and the innermost of those frames
+  that is still running there. `merge_into_aggregate/2` adds the answers of the
+  clauses before it, and raises the ball again in the parent from that frame.
+- Before the choice points are dropped, they are compared with the ones that
+  the frame has. Only what an aggregate has collected may differ. A state that
+  does not match stops the query with an Elixir error: it could only go on to
+  wrong answers.
+- A ball is a copy: heap cells from after the start of the goal, and variables
+  of its own, also in native lists and `{:struct, f, args}` tuples. So the
+  parent can take the cells of a branch over without a clash. `own_term?/3`
+  checks this at the `throw/1` and again when the ball leaves a branch. Any
+  other value in a ball is an error.
+- The solutions of an aggregate are copies in the same sense
+  (`copy_solution/3`). They used to keep variables at heap addresses that were
+  free again, which a later copy would have followed into other terms. The
+  solutions of a `bagof/3` or `setof/3` with free variables can share a variable
+  with these, and are grouped by them. They keep the names until they are
+  grouped as before, and then each group gets its own variables. Two solutions
+  of one group can still have one variable that should be two.
+
+Not covered: a clause head such as `p([A, B])` does not match a native list of
+two or more elements, which `append/3` and `findall/3` make. `L = [A, B]` in the
+body does.
+
 ## 5. Test strategy
 
 Three layers per PR.

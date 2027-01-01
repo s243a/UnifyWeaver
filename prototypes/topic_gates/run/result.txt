@@ -1,0 +1,49 @@
+Votes: commit 8ba0b144f300, sha256 1e22189426d8b641.
+3198 readings of 230 actions in 2833 sentences, 457 right and 2741 wrong. 17 more are unsure and left out of every arm alike, of 14 actions.
+  log loss, general: 0.3677
+  log loss, level: 0.3652
+  log loss, switches: 0.3643
+  log loss, kind: 0.3679
+  log loss, both: 0.3648
+  log loss, general and model: 0.2871
+  log loss, level and model: 0.2867
+  log loss, switches and model: 0.2858
+  log loss, kind and model: 0.2870
+  log loss, both and model: 0.2858
+FIRST: topics over the general gates: lower by +0.0034 (-0.0026 to +0.0092): inconclusive
+SECOND: topics and kind over the kind of the parties alone: lower by +0.0031 (+0.0003 to +0.0057): they help
+THIRD: topics that move single rules, over a level for each topic: lower by +0.0009 (-0.0018 to +0.0034): inconclusive
+FOURTH: topics over the general gates, beside the model: lower by +0.0013 (-0.0013 to +0.0037): inconclusive
+For description only.
+  level over general: +0.0025 (-0.0020 to +0.0069), 3198 readings
+  kind over general: -0.0002 (-0.0066 to +0.0064), 3198 readings
+  switches over kind: +0.0036 (-0.0013 to +0.0086), 3198 readings
+  kind over general, beside the model: +0.0000 (-0.0033 to +0.0034), 3198 readings
+  both over kind, beside the model: +0.0013 (-0.0008 to +0.0033), 3198 readings
+  FIRST without the actions that share a word with one of practice: -0.0009 (-0.0081 to +0.0059), 2366 readings
+  FIRST for the 116 actions of the first list: +0.0023 (-0.0062 to +0.0113), 1581 readings
+  FIRST with every reading weighed by how many it was drawn from: -0.0004
+  FIRST with the topics of another sentence, 100 times: -0.0055 on average, -0.0105 to -0.0014. This looks at the topics and is no p-value
+  closest to war: 645 readings, 16% right, FIRST -0.0076
+  closest to politics: 607 readings, 12% right, FIRST -0.0132
+  closest to money: 376 readings, 14% right, FIRST -0.0014
+  closest to business: 1228 readings, 17% right, FIRST +0.0172
+  closest to sport: 342 readings, 6% right, FIRST +0.0098
+  right: 189 readings, 52% right, FIRST -0.0022
+  likely: 135 readings, 37% right, FIRST +0.0070
+  open: 882 readings, 13% right, FIRST +0.0003
+  doubt: 855 readings, 9% right, FIRST +0.0030
+  wrong: 1137 readings, 9% right, FIRST +0.0067
+  clause: 2692 readings, 14% right, FIRST +0.0034
+  two_objects: 297 readings, 17% right, FIRST +0.0120
+  is_a: 20 readings, 0% right, FIRST +0.0083
+  noun_action: 404 readings, 12% right, FIRST +0.0015
+  helper_verb: 85 readings, 6% right, FIRST +0.0026
+  name_inside: 690 readings, 4% right, FIRST +0.0054
+  place_of_action: 28 readings, 0% right, FIRST +0.0114
+  carried_out: 163 readings, 11% right, FIRST -0.0002
+  name_before: 107 readings, 10% right, FIRST -0.0035
+  received: 94 readings, 24% right, FIRST +0.0087
+  its_own: 17 readings, 6% right, FIRST -0.0261
+  FIRST without the action that gains most (stock): +0.0024; 127 of 230 actions gain
+  unsure, by action: admire 1, appease 1, confiscate 1, consult/country 1, dismantle 1, emulate 1, interrogate 1, land in 2, mislead 2, oppose/group 1, pitch to 1, rebuke 2, request 1, subjugate 1

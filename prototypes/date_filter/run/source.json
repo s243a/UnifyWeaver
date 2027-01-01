@@ -1,0 +1,16 @@
+{
+"articles": [
+18000,
+58000
+],
+"corpus": {
+"corpus.part-00.jsonl.gz": "af6ab06309edf6484919d112c4baf67a56e83f63139f4537660644ec863153a0",
+"corpus.part-01.jsonl.gz": "4fcada8bca5d8ab279476be6b11d09c43d1e5fc2cd1a9820c0eacc0cf23fd7c7",
+"corpus.part-02.jsonl.gz": "c7aa1b1bef61bf95524d9856aa2478b5794c76866cec4d73291bee79ce43c341",
+"corpus.part-03.jsonl.gz": "e48926dab1a4727517e91377d1221599b9743fff7aff5892d5598e25c60b8341",
+"corpus.part-04.jsonl.gz": "df101ae735652c9f823cbeb7ecf4e0c801b7937ffaa09726744a15ac84dd8203",
+"corpus.part-05.jsonl.gz": "429afbe24d194316652a0afca1b8ac6275933b794c2cc2c0511b356f0ff6e8db",
+"corpus.part-06.jsonl.gz": "b30605153d569d10404765f73dcdbfb0252318c48e086dfb48b568e8b2b46d0a",
+"corpus.part-07.jsonl.gz": "5e1c9873a5e4da8fdf90a9e49fa091de7659e8bbdb1d4743af5d7e698e3cc8c0"
+}
+}

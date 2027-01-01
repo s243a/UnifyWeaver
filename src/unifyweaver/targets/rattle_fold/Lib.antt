@@ -1,0 +1,57 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.@P@.crate.needs {𝓁} as needs
+from Rattle.@P@.specs use @R@, op, peel, current
+from Rattle.@P@.specs.Fold use State, Law, start, advance, finish
+from Rattle.core.specs.Numbers.Int use Fits
+from RattleIntegers.Integer use ℤ
+from std.List use [], ◌∷◌
+from std.Path use subst, sym, ◌≡◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+abbrev Safe : ℤ → ℤ → Type 0
+Safe a x = Fits 64 (op a x)
+
+law : Law op @R@ Safe
+law a x xs h =
+    let tail = peel a x xs h in
+    (current (op a x) xs tail, tail)
+
+pub @P@-loop-item-init : needs.@P@-loop-item-init-goal
+@P@-loop-item-init k =
+    let s = k.args.seed in
+    let l = k.args.items.now in
+    subst (State op @R@ s l s) (sym k.into_iter.ensures.value) (start op @R@ s l k.requires)
+
+pub @P@-overflow_@ACTION@-acc : needs.@P@-overflow_@ACTION@-acc-goal
+@P@-overflow_@ACTION@-acc k =
+    let s = k.args.seed in
+    let l = k.args.items.now in
+    let a = k.loop-item.acc in
+    let x = k.in-Some.field-0.now in
+    let xs = k.borrow-next.new in
+    let shape : k.loop-item.item-iterator ≡ x ∷ xs = grind_qf in
+    let before = subst (State op @R@ s l a) shape k.loop-item.invariant in
+    let pair = advance op @R@ Safe law s l a x xs before in
+    grind_qf (pair.0)
+
+pub @P@-loop-item-preserved : needs.@P@-loop-item-preserved-goal
+@P@-loop-item-preserved k =
+    let s = k.args.seed in
+    let l = k.args.items.now in
+    let a = k.loop-item.acc in
+    let x = k.in-Some.field-0.now in
+    let xs = k.borrow-next.new in
+    let shape : k.loop-item.item-iterator ≡ x ∷ xs = grind_qf in
+    let before = subst (State op @R@ s l a) shape k.loop-item.invariant in
+    let pair = advance op @R@ Safe law s l a x xs before in
+    let update : k.acc.result ≡ op a x = grind_qf in
+    subst (λ t. State op @R@ s l t xs) (sym update) pair.1
+
+pub @P@-returns : needs.@P@-returns-goal
+@P@-returns k =
+    let s = k.args.seed in
+    let l = k.args.items.now in
+    let a = k.loop-item.acc in
+    let done : k.loop-item.item-iterator ≡ [] = grind_qf in
+    finish op @R@ s l a (subst (State op @R@ s l a) done k.loop-item.invariant)
