@@ -13,8 +13,8 @@ and 323 loops. Two Prolog programs state it, [`span.pl`](../../examples/ptx_cate
 
 - **From scratch, the processor and the card are of comparable speed:** 4.8 s, the median of five, and 4.1 s, one
   run. Preparing the graph is most of it on both.
-- **By diffs, one moved category takes 92 ms** on the card at the median, in place of a fresh start. The slowest of
-  200 made-up moves took 3.5 s.
+- **By diffs, one moved category takes 92 ms** on the card at the median, in place of a fresh start, **and 18.5 ms when the
+  host's part is compiled.** The slowest of 200 made-up moves took 3.5 s, and 1.0 s compiled.
 - **How much of that gain is the diff rule's and how much the card's, nobody has measured.** The rule works on a
   processor too, which isn't built. It is the missing row of the table, and it may be as fast for single moves.
 - **Of the three, only the two kernels come from Prolog.** The processor's program and all preparation are by hand.
@@ -26,9 +26,9 @@ and 323 loops. Two Prolog programs state it, [`span.pl`](../../examples/ptx_cate
 | | what it does | prepares the graph | state |
 |---|---|---|---|
 | **1** | the processor alone: short lists for small categories, rows of bits for the others | C++ | merged, #4734 |
-| **2** | the card counts from scratch, over links packed without gaps | NumPy, or C++ in draft #4755 | merged, #4739 and #4752 |
-| **3a** | the card keeps the parents in rows with room to spare **[John]**; the host works out what changed | NumPy | run once, #4766 |
-| **3b** | the same, with that step compiled | C++ | not built |
+| **2** | the card counts from scratch, over links packed without gaps | NumPy, or C++ | merged, #4739 and #4752, and #4755 for the C++ |
+| **3a** | the card keeps the parents in rows with room to spare **[John]**; the host works out what changed | NumPy | merged, #4766 |
+| **3b** | the same, with that step compiled | C++ | run once, draft #4769 |
 | **4** | only the diff goes to the card, which works out the rest **[John]** | the card | not built |
 
 1 and 2 are one algorithm in two places: collapse the loops, go up the levels, OR the children's rows, count the
@@ -37,8 +37,8 @@ changes finished counts. It starts over only when a change reaches too far ([its
 
 ## 3. What was measured
 
-All on John's PC (i7-10700KF, GTX 1660 SUPER), from links in memory. Every answer that a way gives was right. For 3a
-on the full graph that was checked once, after the last of its 218 updates **[dot]**.
+All on John's PC (i7-10700KF, GTX 1660 SUPER), from links in memory. Every answer that a way gives was right. For 3a and 3b
+on the full graph that was checked once each, after the last of the same 218 updates **[dot]**.
 
 | way | time | of that, preparing | how often measured |
 |---|---|---|---|
@@ -47,17 +47,23 @@ on the full graph that was checked once, after the last of its 218 updates **[do
 | 2, C++, counts and picks | 4.1 s | 2.3 s | one run, in #4755 |
 | 3a, one link moved, made up | 92 ms, 90% within 128, slowest 3.5 s | 57 ms | 200 moves in one run |
 | 3a, 1,000 small ones at once | 1.3 s | 1.0 s | 3 batches in the same run |
+| 3b, the same moves as 3a, one at a time | 18.5 ms, 90% within 25, slowest 1.0 s | 5 ms | 200 moves in one run |
+| 3b, the same batches of 1,000 | 0.39 s | 0.19 s | 3 batches in the same run |
 
 The rows are not benchmarks of each other. "Preparing" is loops and rows in 1, the same and the pick's links in 2,
-and the searches with their two small layouts in 3a. 3a also needs 12.8 s once, to start from nothing.
+and the searches with their two small layouts in 3a and 3b. To start from nothing, 3a also needs 12.8 s once, and 3b 8.8 s.
+
+**3a and 3b can be compared,** as they did the same moves with the same kernels. But not all of the difference is the C++: the
+card's own steps were quicker in 3b's run too, and why isn't known. On the 80 single moves where the card was quick in both runs, the median went
+from 77 to 19 ms, so about 4 times as fast ([details](PTX_SWEEP_DIFFS_DESIGN.md), section 9).
 
 **What the table can't show.** From 2 to 3a two things changed at once: the rule, and where the tables live. For a
 single move the card does little: two sweeps over some 3,800 rows each, and a pick for all categories.
 
 | a single move, ms at the median | the card, measured on the PC | a processor, measured in the cloud |
 |---|---|---|
-| the two sweeps | 13 | 4 to 8, in NumPy |
-| the pick, all categories | 22, in stretches of 4 to 43 | 60, compiled, 4 threads; 160 to 185 with one |
+| the two sweeps | 13 in 3a's run, 6 in 3b's | 4 to 8, in NumPy |
+| the pick, all categories | 22 in 3a's run, in stretches of 4 to 43; 6 in 3b's | 60, compiled, 4 threads; 160 to 185 with one |
 | the pick, only where a choice can change | not built | 1, compiled, 1 thread; 90% within 6, slowest 13 |
 
 The cloud machine has four cores at 2.1 GHz, and its graph is a stand-in of the same size. So the last column says
@@ -68,7 +74,7 @@ numbers are from [`pick_lists.py` and `picks.cpp`](../../prototypes/closure_ways
 **So where does the card earn its place?** Not clearly in single moves, by these numbers. It could in many changes
 at once, in questions over all categories after each change, and where other work on the card needs the counts there.
 What settles it is the same list of moves on a processor, with the same counts and picks asked for **[dot]**. 3b
-builds the larger part of that.
+has the larger part of what that needs. With 3b the card's two steps are over half of a single move's time, so the question weighs more than it did.
 
 ## 4. What comes from Prolog today
 
@@ -77,7 +83,7 @@ builds the larger part of that.
 | the answer, all ways | `span/2`, `closest/2` | | |
 | way 1 | | nothing | all of it |
 | way 2 | | the sweep and the pick, as PTX | loops, levels, rows, uploads, order of the launches |
-| way 3a | | the same two; the pick has a test for gaps more | the searches, the small layouts, the writing kernel, the padded rows, all or nothing |
+| ways 3a and 3b | | the same two; the pick has a test for gaps more | the searches, the small layouts, the writing kernel, the padded rows, all or nothing |
 
 The program is the reference in every test. But for way 1, and for the host's part of the others, it checks the code and
 doesn't make it.
@@ -175,15 +181,15 @@ writes a diff into them. It would need:
    reaching upwards and counting: it has to know who reaches back **[dot]**.
 4. **Bounds** on the memory for a search, on its steps, and a way out to the whole recount **[dot]**.
 
-Way 4 would then take the host's 57 ms out and put its own searches in. But 3b takes most of the 57 out too, if compiled code does
-here what it did for the whole graph: 8.3 s became 2.3 on the PC, one run each. So 4 has to beat 3b and not 3a.
+Way 4 would take the host's part out and put its own searches in. That part is 5 ms for a single move in 3b, not 3a's 57. At
+the median it would have to do some 57 steps of searching, and the layouts, in less than that. So for single moves it has little to win, and
+for batches more: 0.19 s of host work for 1,000 moves. This is arithmetic, and nobody has timed a step.
 
 ## 8. A suggested order
 
 Each needs John's word.
 
-1. **3b:** the searches and small layouts in C++, beside #4755's, and nothing else changed. It is the largest part of the
-   time, and has the smallest risk.
+1. *Done, in draft #4769:* **3b,** the searches and small layouts in C++, beside #4755's, and nothing else changed.
 2. **The same on the processor alone,** on the same moves and with the same answers asked for. That shows what the card adds.
    Picking only where a choice can change is a step of its own, for both.
 3. **The declaration,** once both work: `place/3` read by the lowering, for the two programs that are built, with section 6's
