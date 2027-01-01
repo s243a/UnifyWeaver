@@ -14,6 +14,8 @@ The test that [PLAN.md](PLAN.md) describes. **Built, not run:** no sentence has 
 | `calibrate.py` | The whole procedure on planted answers |
 | `fit_bert.py`, `ask.pl` | How well each of the two fits the blank, and John's questions as blanks in templates. For practice |
 | `reading.py`, `practice.py`, `READING.md` | Sends each packet to one new session with a receipt, checks the receipts, and ties the penalties to them. Rehearsed only |
+| `rebuild.py`, `places.json` | Practice's packets again from the public corpus, for the PC: only where each sentence is, not what it says |
+| `replay.py` | Would the logs of earlier readings have passed the checks on logs? |
 | `test_gates_test.py`, `test_reading.py` | Tests, all on made-up answers |
 
 ```bash

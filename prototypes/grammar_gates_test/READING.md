@@ -12,14 +12,14 @@ Practice only: 498 clauses in ten packets and 40 written sentences in one. The p
 |---|---|---|
 | Claude | the account's email address, the date, the program's own text | its log lists tools, servers and skills: all must be empty |
 | Gemini | the program's own text, the list of its tools, John's one global note on commit messages | from its files and logs, by whoever runs it, as for #4753 |
-| Kimi, in `pi` | one line of system prompt and the name of the empty folder | its log holds the system message, which must be just that, the one message it got, which must be the packet, and any tool that was used. It does **not** list the tools on offer: the command turns all of them off. What its provider's own server adds, if anything, can't be seen |
+| Kimi, in `pi` | one line of system prompt and the name of the empty folder | its log holds the system message, which must be just that, the one message it got, which must be the packet, and any tool that was used. It does **not** list the tools on offer, so the receipt says -1, not seen: the command turns all of them off. What its provider's own server adds, if anything, can't be seen |
 | Grok, in its own program | what it adds by itself, such as the date and the folder's name | its log lists tools, servers and skills: all must be empty. It does **not** hold the message it got |
 
 Kimi and Grok run in an empty folder, with an empty home folder, with nothing of John's settings, and with a sign-in folder of their own. Each of the two has one thing that its log can't show, and the result will say which.
 
 **Kimi was tried on the PC on Jan 1 with one throwaway message**, in `pi` 1.3.0 with the plugin `pi-provider-kimi-code` 0.6.14 and Kimi K3. It got the system line, the folder's name and the message, and answered `ready` with no tool and no second try. The script of that day then stopped, because it took the system message in the log for a tool call. That is mended, and the log's shape is now in the tests. The plugin asks for `pi` 1.5.0 or newer, and it worked on 1.3.0. Nothing was updated. Grok's command is written from [its documentation](https://docs.x.ai/build/cli/headless-scripting) and was never run.
 
-**A version's number isn't taken on trust.** Each setup has a hash of all of the program's files, and for Kimi also of Node, the plugin, every package beside it, and everything in its own folder but the sign-in. They are worked out again before every packet, and a difference stops the reading. So nothing may be updated on the PC while it runs.
+**A version's number isn't taken on trust.** Each setup has a hash of all of the program's files, and for Kimi also of Node, the plugin, every package beside it, and everything in its own folder but the sign-in, and the command itself with its model, region and folders. They are worked out again before every packet, and a difference stops the reading. So nothing may be updated on the PC while it runs.
 
 **A log has to be whole.** Claude's opens with what the session was given and closes with its one result. `pi`'s has one exact order of events. Gemini's opens with the message and closes with the reply. Anything more, such as a second turn or a silent second try by the program, is a stop.
 
@@ -27,7 +27,7 @@ Kimi and Grok run in an empty folder, with an empty home folder, with nothing of
 
 WORK is a folder outside any repository, with `packets/` in it. `reading.py` needs only Python. It writes every try down before anything is sent, checks all that is pinned each time, and sends nothing more once a try has no receipt.
 
-1. `python3 reading.py check WORK`: the 11 packets are the pinned ones.
+1. `python3 rebuild.py CORPUS WORK` makes the 11 packets again from the public corpus (`data/corpus` of [relever](https://github.com/airbagdeer/relever) at ed075c6, 675 MB), since no sentence is in this repository, and `python3 reading.py check WORK` says that they are the pinned ones.
 2. `python3 reading.py setup WORK claude`: two throwaway sessions. They have to answer `ready` and `none`, exactly.
 3. **The third reader's setup.** `WORK/local.json` says where things are on this PC, and is never committed:
 

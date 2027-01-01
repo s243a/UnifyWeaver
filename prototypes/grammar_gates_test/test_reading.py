@@ -77,7 +77,7 @@ class Place:
         self.write('pi/settings.json', {})
         self.write('pi/auth.json', 'a')
         self.write('work/local.json', {'kimi': {'folder': f'{top}/pi', 'model': 'kimi-coding/k', 'extension': f'{top}/npm/node_modules/plugin', 'region': 'global'}, 'grok': {'folder': f'{top}/grok', 'model': 'm'}})
-        self.env = {**os.environ, 'PATH': f"{top}/bin:{os.environ['PATH']}", 'PYTHONDONTWRITEBYTECODE': '1', 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'A_SECRET': 'not for a judge'}
+        self.env = {**os.environ, 'PATH': f"{top}/bin:{os.environ['PATH']}", 'PYTHONDONTWRITEBYTECODE': '1', 'CLAUDE_X': 'of a session around this one', 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'A_SECRET': 'not for a judge'}
         rows = [record(n, v) for n, v in enumerate(VERBS)]
         where = {v: 'practice' if n < 18 else n % 8 for n, v in enumerate(VERBS)}
         self.write('work/texts.json', rows)
@@ -215,6 +215,12 @@ class Rehearsal(unittest.TestCase):
             for path, old, new in (('npm/node_modules/plugin/package.json', '"9"', '"9" '), ('npm/node_modules/beside/index.js', 'x', 'y'), ('pi/settings.json', '{}', '{"a": 1}'), ('bin/pi', 'import json', 'import  json')):
                 with p.changed(path, old, new):
                     p.run('ask', 'practice_ta000', 'C', fails='not what it was when it was set up')
+            for old, new in (('"global"', '"mainland-cn"'), ('kimi-coding/k"', 'kimi-coding/k2"'), (f'{p.top}/pi"', f'{p.top}/pi/"')):
+                with p.changed('work/local.json', old, new):
+                    p.run('ask', 'practice_ta000', 'C', fails='not what it was when it was set up')
+            os.symlink(f'{p.top}/what.json', f'{p.top}/npm/node_modules/beside/more.js')
+            p.run('ask', 'practice_ta000', 'C', fails='leads out of')
+            os.unlink(f'{p.top}/npm/node_modules/beside/more.js')
             p.write('pi/auth.json', 'b')          # the sign-in changes by itself
         self.assertEqual(p.names(third=True), ['practice_ta000', 'practice_tb000'])
         for name, items in (('practice_ta000', [0, 9]), ('practice_tb000', [1])):
@@ -225,6 +231,7 @@ class Rehearsal(unittest.TestCase):
             p.run('ask', name, 'C', change={'0': 'right', '9': 'unsure', '1': '90 common'})
         seen = json.loads(p.read('seen.json'))
         self.assertEqual(seen['here'], [])
+        self.assertNotIn('CLAUDE_X', seen['env'])
         if third != 'claude':
             self.assertNotIn('A_SECRET', seen['env'])
             self.assertNotEqual(seen['env']['HOME'], os.environ.get('HOME'))
@@ -249,7 +256,7 @@ class Rehearsal(unittest.TestCase):
         with p.changed('work/audit.json', audit['files']['replies/practice_a000_A.txt'], 'x'):
             p.python('practice.py', 'collect', p.work, fails='the audit is of other files')
         for path, old, new, why in (('replies/practice_a000_A.txt', 'wrong', 'right', 'of another packet or reply'), ('receipts/practice_a000_B.json', '"tool_calls": 0', '"tool_calls": 1', 'not a clean session'),
-                                    ('receipts/practice_a000_A.bad.json', '"session": "', '"session": "x', 'not the receipt of its first try'), ('receipts/practice_ta000_C.json', '"tools_offered": 0', '"tools_offered": 2', 'not the setup that was shown'),
+                                    ('receipts/practice_a000_A.bad.json', '"session": "', '"session": "x', 'not the receipt of its first try'), ('receipts/practice_ta000_C.json', '"model": "', '"model": "x', 'not the setup that was shown'),
                                     ('setup/gemini.json', 'a note', 'no note', 'not what was pinned'), ('receipts/practice_a001_B.try2.json', '"started": "2', '"started": "3', 'not its receipt')):
             with p.changed(f'work/{path}', old, new):
                 p.python('practice.py', 'collect', p.work, fails=why)
@@ -363,7 +370,7 @@ PI = r'''{"type":"session","version":3,"id":"01a2d37c-0437-75a6-8ebb-c18d1a3e715
 class Logs(unittest.TestCase):
     def test_a_real_log_of_pi(self):
         sent = reading.PROBES['ready'].encode()
-        self.assertEqual(reading.read_pi_log(PI.encode(), sent), ('ready', {'model': 'kimi-coding/k3  thinking medium', 'session': '01a2d37c-0437-75a6-8ebb-c18d1a3e7156', 'tools_offered': 0, 'tool_calls': 0, 'attest': reading.BY_PROGRAM}))
+        self.assertEqual(reading.read_pi_log(PI.encode(), sent), ('ready', {'model': 'kimi-coding/k3  thinking medium', 'session': '01a2d37c-0437-75a6-8ebb-c18d1a3e7156', 'tools_offered': -1, 'tool_calls': 0, 'attest': reading.BY_PROGRAM}))
         lines = PI.splitlines(keepends=True)
         for bad in (PI[:-1], ''.join(lines[:-1]), ''.join(lines[1:]), ''.join(lines[:3] + lines[5:]), ''.join(lines[:3] + lines[5:7] + lines[3:5] + lines[7:]), PI + lines[-1], ''.join(lines[:-3] + lines[5:10] + lines[-3:]),
                     PI.replace('"aborted":false', '"aborted":true'), PI.replace('empty\\n</cwd>"}', 'empty\\n</cwd>","skills":"x"}'), PI.replace('"preamble":"You', '"preamble":"Be kind. You'), PI.replace('tmpezvpiosg/empty\\n', 'home\\n')):

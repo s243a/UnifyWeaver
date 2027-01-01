@@ -176,6 +176,9 @@ def text_of(content):
 QUIET = ['session', 'agent_start', 'turn_start', *['message_start', 'message_end'] * 3, 'turn_end', 'agent_end', 'agent_settled']
 
 
+NOT_SEEN = -1          # the tools on offer, where a log doesn't say. That the command turns them off is another matter
+
+
 def read_pi_log(log, sent):
     """pi's event log, in exactly this order: what the system message says, one message in, one answer out. It doesn't
     list the tools on offer: the command turns all of them off, and any that were used would show."""
@@ -197,7 +200,7 @@ def read_pi_log(log, sent):
     models = {' '.join((f"{m['provider']}/{m['model']}", str(m.get('responseModel', '')), f"thinking {m.get('thinkingLevel')}")) for m in said}
     if len(models) != 1:
         raise SystemExit('another model answered')
-    return text_of(said[-1]['content']), {'model': models.pop(), 'session': events[0]['id'], 'tools_offered': 0, 'tool_calls': calls, 'attest': BY_PROGRAM}
+    return text_of(said[-1]['content']), {'model': models.pop(), 'session': events[0]['id'], 'tools_offered': NOT_SEEN, 'tool_calls': calls, 'attest': BY_PROGRAM}
 
 
 CLAUDE = ['claude', '-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--system-prompt', SYSTEM, '--output-format', 'stream-json', '--verbose']
@@ -225,14 +228,16 @@ def local(work, program):
 
 
 def tree(path):
-    """One hash for a file, or for every file under a folder with its name. A link counts by where it points."""
+    """One hash for a file, or for every file under a folder with its name. A link may only lead to something under the same folder, which is hashed there."""
     if os.path.isfile(path):
         return sha(data(path))
-    rows = []
+    rows, root = [], os.path.realpath(path)
     for top, folders, files in os.walk(path):
         for name in files + [d for d in folders if os.path.islink(f'{top}/{d}')]:
             full = f'{top}/{name}'
-            rows.append([os.path.relpath(full, path), os.readlink(full) if os.path.islink(full) else sha(data(full))])
+            if os.path.islink(full) and not os.path.realpath(full).startswith(f'{root}/'):
+                raise SystemExit(f'{name} is a link that leads out of {os.path.basename(root)}, to files that no hash would cover')
+            rows.append([os.path.relpath(full, path), ['link', os.readlink(full)] if os.path.islink(full) else sha(data(full))])
     if not rows:
         raise SystemExit(f'nothing at {os.path.basename(path)}')
     return sha(json.dumps(sorted(rows)))
@@ -252,11 +257,13 @@ SIGN_IN = ('auth.json', 'auth.json.lock')          # never opened here, and it c
 
 
 def config(program, x):
-    """Hashes of what runs, so that a version's number isn't taken on trust: the program, what it loads, and all but the sign-in of its own folder."""
+    """Hashes of what runs, so that a version's number isn't taken on trust: the program, what it loads, where
+    it is, the command with its model, region and folders, and all but the sign-in of its own folder."""
     found = shutil.which(CALLED[program])
     if not found:
         raise SystemExit(f'{CALLED[program]} is not there')
-    out = {'program': tree(packaged(found))}
+    out = {'program': tree(packaged(found)), 'found at': sha(os.path.realpath(found)), 'local.json': sha(json.dumps(x, sort_keys=True)),
+           **({'command': sha(json.dumps(command(program, x, '{packet}')))} if program in GIVEN else {})}
     if program == 'kimi':
         own = os.path.realpath(x['extension'])
         beside = own.split('/node_modules/')[0] + '/node_modules' if '/node_modules/' in own else own          # with all that it can load from beside it
@@ -299,7 +306,7 @@ def run(work, program, sent, failed):
         os.mkdir(empty)
         os.mkdir(home)
         try:
-            x, env, was = {}, None, {}
+            x, env, was = {}, {k: v for k, v in os.environ.items() if not k.startswith('CLAUDE')}, {}          # nothing of a session that this may run in
             if program != 'claude':
                 x = local(work, program)
                 with open(f'{top}/packet.txt', 'xb') as f:
