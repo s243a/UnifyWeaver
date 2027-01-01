@@ -4,7 +4,7 @@
 ; Closed cluster: one define. Calls A2a @wam_looks_numeric and host @strtod /
 ; @strcmp, plus A2b @wam_awk_num_text for the lexical number-to-string path.
 ; No %Value / %WamState / field buffers / SV handles / assoc tables /
-; @wam_strnum_cmp_int / slice comparisons.
+; slice comparisons. (@wam_strnum_cmp_int is Stage A2d, separate fragment.)
 ;
 ; Prerequisites (must be present in the host module):
 ;   * Stage A2a: @wam_looks_numeric (and its closed A2a callees)
