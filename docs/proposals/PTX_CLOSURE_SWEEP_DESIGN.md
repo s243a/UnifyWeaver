@@ -516,19 +516,21 @@ say `complete`. They and the full run's log are the last lines of
 | the file to all of it | 13.82 |
 
 The three totals are read from one clock. About 0.2 s before the sweep isn't accounted for. Building the
-library took 1.12 s and loading it again 4 ms, before the clock starts. The process held 1.2 GB at most
-up to the picks, and 2.4 with the proofs.
+library took 1.12 s and loading it again 4 ms, before the clock starts. The child process's own peak
+was 1.175 GB when the picks were done and 2.433 after the proofs. The watchdog saw 2.55 GB at most over
+the whole run.
 
 **The plan's bar** was 6 s or less to the counts in memory **[dot]**, and 4.13 is under it.
 
 **Beside the other runs.** Each is a single run, so the differences are not benchmarks **[dot]**:
 
 - *The second run, 11.44 s.* That clock stopped after the picks and left out reading the counts, which this
-  one's 4.14 s includes. Preparing the graph took 8.29 s then and 2.30 now. The sweep took 2.72 and 1.41,
-  with launches of 1.04 and 1.00: the rest is mostly the lists. NumPy's preparation itself took 11.15 s in
-  one run and 8.29 in another, so runs differ by seconds.
-- *#4734's processor program, 4.8 s.* That is a median of five on 8 threads, for the counts alone. The card
-  has caught up with it for one count of one graph. This doesn't show that it is faster.
+  one's 4.14 s includes. Preparing the graph took 8.29 s then and 2.30 now. The sweep took 2.72 s and now
+  1.41, with launches of 1.04 and 1.00, so nearly all of that difference is outside the launches. The
+  second run didn't time the parts of that, so it can't be split further; the lists take 0.37 s now.
+  NumPy's preparation itself took 11.15 s in one run and 8.29 in another, so runs differ by seconds.
+- *#4734's processor program, 4.8 s.* That is a median of five on 8 threads, for the counts alone, and
+  4.13 s is one observation on the card. They are of comparable size. This is no measured speed-up.
 
 Reading the file, 9.7 s, is now the largest part of the whole.
 
