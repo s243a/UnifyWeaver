@@ -31,6 +31,7 @@ Answer every item, in order, one line each, with the item's number and one of th
 
 # The items
 '''
+MARKS = re.compile(r'[*_`~#|<>\\]|\]\(')          # Slack may take these for type marks or links, so no item has one
 SLACK, FIRST, LAST = 4500, '*Reading task.* Please wait for the message that says "That\'s all", and read nothing but this thread.\n\n', "That's all. Please answer in this thread, in one message if you can."
 
 
@@ -48,7 +49,7 @@ def packet(items):
     out = [book(), ASK]
     for n, x in items:
         said = x['sentence'], x['statement']
-        if any(not isinstance(s, str) or len(s.split()) < 3 or s.splitlines() != [s] for s in said) or not re.search(r' (more|less) than [\d.,]+ [a-z ]+\.$', said[1]):
+        if any(not isinstance(s, str) or len(s.split()) < 3 or s.splitlines() != [s] for s in said) or any(map(MARKS.search, said)) or not re.search(r' (more|less) than [\d.,]+ [a-z ]+\.$', said[1]):
             raise ValueError(f'{n}: not a statement')
         out.append('\n## {}\nsentence: {}\nstatement: {}\n'.format(n, *said))
     return ''.join(out)

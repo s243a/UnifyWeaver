@@ -173,6 +173,10 @@ def without_the_third(out, rows, votes, label, losses):
         for name, say in kinds.items():
             words = [say(votes[str(r['n_item'])]) for r in rows]
             some, y = [r for r, w in zip(rows, words) if w != 'broken'], np.array([float(w == 'yes') for w in words if w != 'broken'])
+            if len(some) < 2:
+                low_enough[name] = 'unavailable'
+                out.append(f'  {title}, {name}: {len(some)} statements, unavailable')
+                continue
             lost = losses(some, y)[1]
             mean, low, high = interval(lost[a] - lost[b], 97.5)
             low_enough[name] = 'helps' if low > 0 else 'hurts' if high < 0 else 'inconclusive'
@@ -188,7 +192,7 @@ def without_the_third(out, rows, votes, label, losses):
                 if two:
                     part.append(choose(d[float(w == 'yes')][i] for w in two))
             ends.append(np.mean(part))
-        out.append(f'  {title}, each disagreement settled one way or the other at worst and at best: {ends[0]:+.4f} to {ends[1]:+.4f}')
+        out.append(f'  {title}, each disagreement settled one way or the other at worst and at best: {ends[0]:+.4f} to {ends[1]:+.4f}, the mean over the {len(part)} statements that at least one of A and B can use')
         final = [r for r in rows if label[r['n_item']] in packets.ANSWERS[:3]]
         lost = losses(final, np.array([float(label[r['n_item']] == 'yes') for r in final]))[1]
         mean, low, high = interval(lost[a] - lost[b], 97.5)

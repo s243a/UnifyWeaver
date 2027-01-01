@@ -18,6 +18,7 @@ import sys
 
 import arms
 import exclude
+import packets
 import read
 import statements
 
@@ -106,6 +107,8 @@ def gather(rows, nlp, articles, texts, seed=SEED):
     count['new'] = len(rows)
     rows = [r for r in rows if 6 <= len(r['text'].split()) <= 60 and HINT.search(r['text'])]
     count['may give a size'] = len(rows)
+    rows = [r for r in rows if not packets.MARKS.search(r['text'])]
+    count['without a mark that Slack could change'] = len(rows)
     count.update({'give a size': 0, 'and have a thing and a number clear of every bound': 0, 'also after converting, for every ton': 0, 'and are no near copy': 0})
     out = []
     for k in range(0, len(rows), AT_ONCE):

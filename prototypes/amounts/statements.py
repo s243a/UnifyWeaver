@@ -8,6 +8,7 @@ sentence uses. So neither depends on whose amount amounts.pl thinks it is.
 
   "The chimney used by the units was 208 metres tall."  ->  "The chimney is more than 500 feet tall."
 """
+import decimal
 import hashlib
 import math
 import random
@@ -44,7 +45,8 @@ def rounded(x, figures):
 
 
 def show(x):
-    return f'{x:,.0f}' if x == int(x) else f'{x:g}'
+    """Never with an exponent."""
+    return f'{x:,.0f}' if x == int(x) else f'{decimal.Decimal(repr(x)):f}'
 
 
 def bounds(amounts, dim):

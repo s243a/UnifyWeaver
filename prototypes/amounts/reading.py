@@ -44,10 +44,11 @@ def thread_of(log):
 
 
 def same(text):
-    """What Slack leaves of a text: every word, number and mark but those that set type, and white space as one space. 1.5 stays 1.5."""
+    """What Slack leaves of a text: every word, number and mark but those that set type, and white space as one space. 1.5 stays 1.5.
+    In the lines of an item every mark counts, because no item has one that sets type."""
     lines = [v.strip() for v in re.sub(r'<(?:https?|mailto)[^|>]*\|([^>]*)>', r'\1', html.unescape(text)).splitlines()]
     lines = [re.sub(r'^(?:- |\u2022 |#+ )', '', v) for v in lines if not re.fullmatch(r'\|?[-| ]+\|?', v)]
-    return ' '.join(re.sub(r'[*_`#|]', ' ', ' '.join(lines)).split())
+    return ' '.join(' '.join(v if v.startswith(('sentence: ', 'statement: ')) else re.sub(r'[*_`#|]', ' ', v) for v in lines).split())
 
 
 def signed(text):

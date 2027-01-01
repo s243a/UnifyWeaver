@@ -103,6 +103,13 @@ def test_every_unit_that_the_rules_find_has_a_name():
         statements.name_of('length', 7, 7)
 
 
+def test_a_very_small_number_has_no_exponent():
+    assert [statements.show(v) for v in (1e-06, 1.23e-07, .5, 1234.5, 9.92, 1e6, 12000.0)] == ['0.000001', '0.000000123', '0.5', '1234.5', '9.92', '1,000,000', '12,000']
+    x, doc, amounts = made('The film on the lake of 50 square kilometres is thin.', 'film', 'area', 'more', 2, 'square metres', 'area')
+    said = statements.converted(x, amounts)
+    assert said == 'The film has an area of more than 0.000002 square kilometres.' and statements.swapped(said) == said.replace('more', 'less')
+
+
 def test_another_side_is_refused():
     x, doc, amounts = made('The river is 251 miles long.', 'river', 'length', 'more', 300, 'kilometres', 'length')
     low, high = amounts[0][3:5]

@@ -113,7 +113,7 @@ def test_what_a_reply_must_look_like():
 def test_a_packet_holds_the_statement_and_nothing_else():
     x = {'sentence': 'The hut is 5 metres high.', 'statement': 'The hut is less than 30 feet tall.', 'prolog': 'no', 'converted': 'The hut is less than 9.14 metres tall.'}
     assert packets.packet([(7, x)])[len(packets.book()) + len(packets.ASK):] == '\n## 7\nsentence: The hut is 5 metres high.\nstatement: The hut is less than 30 feet tall.\n'
-    for bad in ({'statement': 'The hut is tall.'}, {'sentence': 'The hut is 5 metres high.\n## 8'}):
+    for bad in ({'statement': 'The hut is tall.'}, {'sentence': 'The hut is 5 metres high.\n## 8'}, {'sentence': 'The hut is 5 *metres high.'}, {'sentence': 'The hut is <5 metres high.'}, {'sentence': 'The [hut](x) is 5 metres high.'}):
         with pytest.raises(ValueError):
             packets.packet([(7, {**x, **bad})])
 
@@ -135,13 +135,13 @@ def slack(messages, reply, who='U2', sign='\n*Sent using* Kimi', extra=(), ts=10
 
 
 def test_a_packet_as_slack_messages():
-    text = packets.packet([(n, {'sentence': f'The hut number {n} is 1.5 metres high & "new" at <https://example.com|example.com>' + ' and old' * 40 + '.', 'statement': 'The hut is less than 30 feet tall.'}) for n in range(60)])
+    text = packets.packet([(n, {'sentence': f'The hut number {n} is 1.5 metres high & "new" at example.com' + ' and old' * 40 + '.', 'statement': 'The hut is less than 30 feet tall.'}) for n in range(60)])
     some = packets.messages(text)
     assert max(map(len, some)) <= packets.SLACK and reading.same('\n'.join(some[1:-1])) == reading.same(text) and [n for m in some for n in packets.asked(m)] == list(range(60))
     reply = '0 yes\n1 no'
-    assert reading.read_thread(slack(some, reply), text, HOW) == (reply, '1000.000000')
+    assert reading.read_thread(slack(some, reply), text, HOW) == (reply, '1000.000000') == reading.read_thread(slack(some, reply).replace('example.com and', '<http://example.com|example.com> and'), text, HOW)
     assert reading.read_thread(slack(some, reply, extra=[('U1', 'Please.')]), text, {**HOW, 'dispatch': 'Please.'})[0] == reply
-    for bad, why in ((slack(some, reply).replace('1.5 metres', '15 metres', 1), 'not the words'), (slack(some, reply).replace('30 feet', '3.0 feet', 1), 'not the words'), (slack(some, reply, who='U3'), 'not one reply'), (slack(some, reply, sign=''), 'not signed'),
+    for bad, why in ((slack(some, reply).replace('1.5 metres', '15 metres', 1), 'not the words'), (slack(some, reply).replace('1.5 metres', '1.5 * metres', 1), 'not the words'), (slack(some, reply).replace('30 feet', '3_0 feet', 1), 'not the words'), (slack(some, reply).replace('30 feet', '3.0 feet', 1), 'not the words'), (slack(some, reply, who='U3'), 'not one reply'), (slack(some, reply, sign=''), 'not signed'),
                      (slack(some, reply, extra=[('U3', 'I think 3 is no.')]), 'not one reply'), (slack(some, reply, extra=[('U2', '0 no')]), 'not one reply'), (slack(some, reply, extra=[('U1', 'Please.')]), 'not one reply'),
                      (slack(some[:-1], reply), 'not one reply'), (slack(some[:2] + some[1:], reply), 'not one reply'), (slack([some[0], some[2], some[1], *some[3:]], reply), 'not the words'),
                      (slack(some, reply).replace('no more messages', 'more messages'), 'not the whole'), (slack(some, reply, last='something else'), 'another form'), (slack(some, reply).replace('--- Reply 2 of', '--- Reply 3 of'), 'another form')):
@@ -168,6 +168,18 @@ def test_the_fewest():
         words = ['yes'] * yes + ['no'] * no + ['unknown'] * unknown
         said = result.text_of(some, votes_of(words + ['broken'] * (460 - len(words))), fitted, {})
         assert ('CONVERTING, primary' in said) == enough == ('INCONCLUSIVE without scoring' not in said) and 'nan' not in said
+
+
+def test_readers_that_never_agree_or_hardly():
+    """The primary answer can be given though A and B never agree, and then the lines without the third reader have nothing to say."""
+    fitted, words = result.read(result.TRAINED), [WORDS[i % 3] for i in range(500)]
+    for agree in (0, 1):
+        votes = {str(n): {'A': w, 'B': w} if n < agree else {'A': w, 'B': WORDS[(n + 1) % 3], 'C': w} for n, w in enumerate(words)}
+        said = result.text_of(some_rows(500), votes, fitted, {})
+        assert said.count(f'only where A and B agree: {agree} statements, unavailable') == 2 and said.count('DEPENDS') == 2 and 'nan' not in said and 'CONVERTING, primary' in said
+    votes = votes_of(words)
+    votes['0'], votes['1'] = {'A': 'broken', 'B': 'broken'}, {'A': 'broken', 'B': 'yes', 'C': 'yes'}
+    assert result.text_of(some_rows(500), votes, fitted, {}).count('the mean over the 499 statements') == 2
 
 
 def test_unsettled_ones_are_left_out_of_every_arm_and_counted_both_ways():
