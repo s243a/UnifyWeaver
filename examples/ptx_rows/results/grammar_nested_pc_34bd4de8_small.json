@@ -1,0 +1,328 @@
+{
+ "answers_verdict": "PASS",
+ "times_verdict": "COMPLETE",
+ "all_depths_verdict": "NOT ASKED",
+ "stage": null,
+ "passed": [
+  [
+   "the machine",
+   0.15
+  ],
+  [
+   "compile the kernels",
+   16.3
+  ],
+  [
+   "load on the card: counts only, 46923 lines of PTX",
+   6.24
+  ],
+  [
+   "load on the card: first pass, 59268 lines of PTX",
+   7.11
+  ],
+  [
+   "load on the card: each further pass, 29565 lines of PTX",
+   5.08
+  ],
+  [
+   "1 the counts",
+   23.74
+  ],
+  [
+   "2 every parse, as SWI's",
+   3.99
+  ],
+  [
+   "3 stopping and going on",
+   2.69
+  ],
+  [
+   "4 every fact, as bounded_grammar.pl's",
+   17.18
+  ],
+  [
+   "5 text to rows",
+   0.02
+  ],
+  [
+   "6 sizes, buffers and streams",
+   2.41
+  ],
+  [
+   "times of 1 sentences",
+   1.2
+  ],
+  [
+   "times of 1024 sentences",
+   1.92
+  ]
+ ],
+ "kernels": {
+  "counts only": {
+   "ops": 8966,
+   "ptx_lines": 46923,
+   "export_sha256": "de9730d1032e1d4f70f4051e806756e2dc3a78d80285d30a9d1cb1ec13af468e",
+   "ptx_sha256": "97200de87e2619640a3eaf15af5561a8afb5372698c80722abeac26dbc089e02",
+   "c_sha256": "68a6b1d5290e936d644181aa63bdc179233ecfd67ed2795a6eb81e299ec6fc14",
+   "compiler": [
+    "/usr/bin/gcc",
+    "-O2",
+    "-fno-math-errno",
+    "-ffp-contract=off",
+    "-mavx2"
+   ],
+   "lanes": 8,
+   "c_compile_s": 4.329,
+   "load_s": 5.286,
+   "jit_opt_level": 1,
+   "registers": 255,
+   "local_bytes_per_thread": 3920
+  },
+  "first pass": {
+   "ops": 10453,
+   "ptx_lines": 59268,
+   "export_sha256": "074d26a7d7d750e8993083825f2058538c94669e368940423411a964b8574520",
+   "ptx_sha256": "767e560c0a3c803422f3de78b0aa5122e85f62aad294522bb78c791c880f41ff",
+   "c_sha256": "5ac633d2ae7f41e4ac74557b0f61ee5db39b072a49fdb62228cbcdcc9939fdbc",
+   "compiler": [
+    "/usr/bin/gcc",
+    "-O2",
+    "-fno-math-errno",
+    "-ffp-contract=off",
+    "-mavx2"
+   ],
+   "lanes": 8,
+   "c_compile_s": 5.19,
+   "load_s": 7.113,
+   "jit_opt_level": 1,
+   "registers": 255,
+   "local_bytes_per_thread": 4672
+  },
+  "each further pass": {
+   "ops": 4567,
+   "ptx_lines": 29565,
+   "export_sha256": "923a1a36b46809b84b6cd8d8015c1ee85ff443a6921d380ea767e4e9b017c685",
+   "ptx_sha256": "46b57802ba75ab06df42772ce2f8e95593c5128f4995df4d3386b887769828d5",
+   "c_sha256": "39ce79c311ee10c9f24a3288111aee196b66f768d8336fe0119d5dc2186aea7d",
+   "compiler": [
+    "/usr/bin/gcc",
+    "-O2",
+    "-fno-math-errno",
+    "-ffp-contract=off",
+    "-mavx2"
+   ],
+   "lanes": 8,
+   "c_compile_s": 2.648,
+   "load_s": 5.078,
+   "jit_opt_level": 1,
+   "registers": 255,
+   "local_bytes_per_thread": 2472
+  }
+ },
+ "checks": {
+  "sentences": 947,
+  "nested_sentences": 647,
+  "odd_rows": 20400,
+  "parses": 227,
+  "phrases": 808,
+  "passes": 5,
+  "most_parses": 4,
+  "statuses": {
+   "complete": 185,
+   "no_parse": 726,
+   "unsupported(coordination)": 6,
+   "unsupported(purpose_without_motion)": 2,
+   "unsupported(second_destination)": 6,
+   "unsupported(second_sentence)": 3,
+   "unsupported(agentless_passive)": 1,
+   "unsupported(purpose_without_destination)": 6,
+   "unsupported(too_many_adjectives)": 3,
+   "unsupported(with_phrase)": 4,
+   "incomplete(length)": 1,
+   "unsupported(negation)": 3,
+   "unsupported(second_purpose)": 1
+  },
+  "swi_parse_cpu_s": 0.348753,
+  "decode_cpu_s": 0.2792975,
+  "unfinished_after_each_pass": [
+   227,
+   208,
+   82,
+   14,
+   0
+  ],
+  "rows_at_boundaries": 1772937
+ },
+ "ms": {
+  "1 sentences": {
+   "parses": 1,
+   "ms": {
+    "counts, kernel alone: CPU, 1 thread": [
+     0.0461,
+     0.0321,
+     0.0791
+    ],
+    "counts, kernel alone: CPU, 8 threads": [
+     0.2369,
+     0.187,
+     0.2825
+    ],
+    "counts, kernel alone: GPU": [
+     0.4149,
+     0.3032,
+     0.4723
+    ],
+    "every parse: CPU, 1 thread": [
+     2.6414,
+     2.5991,
+     2.6579
+    ],
+    "every parse: CPU, all threads": [
+     3.4566,
+     3.3449,
+     3.534
+    ],
+    "every parse: GPU": [
+     14.5584,
+     14.297,
+     15.121
+    ],
+    "facts: CPU, 1 thread": [
+     4.1862,
+     4.1089,
+     4.3976
+    ],
+    "facts: CPU, all threads": [
+     5.0076,
+     4.9184,
+     5.6162
+    ],
+    "facts: GPU": [
+     22.0615,
+     21.5122,
+     23.7198
+    ],
+    "text to facts: CPU, 1 thread": [
+     4.9078,
+     4.8352,
+     5.2706
+    ],
+    "text to facts: CPU, all threads": [
+     5.8148,
+     5.4732,
+     6.2919
+    ],
+    "text to facts: GPU": [
+     24.829,
+     24.4287,
+     25.9688
+    ]
+   },
+   "torch_peak_mib": 0.4,
+   "card_in_use_mib": 1252
+  },
+  "1024 sentences": {
+   "parses": 332,
+   "ms": {
+    "counts, kernel alone: CPU, 1 thread": [
+     0.8625,
+     0.8431,
+     0.9243
+    ],
+    "counts, kernel alone: CPU, 8 threads": [
+     1.0495,
+     1.0111,
+     1.2219
+    ],
+    "counts, kernel alone: GPU": [
+     1.2145,
+     0.5452,
+     1.2863
+    ],
+    "every parse: CPU, 1 thread": [
+     7.6791,
+     7.5799,
+     7.7876
+    ],
+    "every parse: CPU, all threads": [
+     11.3112,
+     10.6377,
+     11.9884
+    ],
+    "every parse: GPU": [
+     30.554,
+     26.2337,
+     31.1033
+    ],
+    "facts: CPU, 1 thread": [
+     10.7137,
+     10.4737,
+     10.7721
+    ],
+    "facts: CPU, all threads": [
+     14.3421,
+     13.6931,
+     14.6441
+    ],
+    "facts: GPU": [
+     39.3701,
+     34.6395,
+     39.8901
+    ],
+    "text to facts: CPU, 1 thread": [
+     13.7632,
+     13.5209,
+     14.0585
+    ],
+    "text to facts: CPU, all threads": [
+     16.4037,
+     15.8677,
+     16.9548
+    ],
+    "text to facts: GPU": [
+     42.655,
+     37.5057,
+     44.258
+    ]
+   },
+   "torch_peak_mib": 2.7,
+   "card_in_use_mib": 1252
+  }
+ },
+ "commit": "34bd4de85081e5c01e4d451d78545539099def8d",
+ "changed_files": "",
+ "every": 20,
+ "batches": [
+  1,
+  1024
+ ],
+ "limit_s": 900,
+ "cpu": "Intel(R) Core(TM) i7-10700KF CPU @ 3.80GHz",
+ "cpus_allowed": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7
+ ],
+ "threads_c": 8,
+ "threads_torch": 4,
+ "threads_torch_between_ops": 4,
+ "torch": "2.13.0+cu130",
+ "swipl": "SWI-Prolog version 9.2.9 for x86_64-linux",
+ "gpu": "NVIDIA GeForce GTX 1660 SUPER",
+ "card_mib": 6144,
+ "cuda": "13.0",
+ "cuda_cache_disable": "1",
+ "driver": "591.74",
+ "inputs_sha256": "3d32b0e45336db47e03b099ecb36772e6ed8fff46d6ff3e37c43a03f2d793aa6",
+ "batches_are_made_of": {
+  "sentences": 647,
+  "with_a_parse": 185,
+  "parses": 213
+ },
+ "exit_code": 0
+}

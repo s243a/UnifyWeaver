@@ -27,9 +27,10 @@
 % holds each against SWI's own: {"same": N, "wrong": [text, ...], ...}, with
 % the CPU time that the decoding and SWI's parses took. show writes the decoded results as text. facts
 % writes, for each input and each K, the facts of that parse as lists of plain
-% values, and facts_tables the tables of grammar_facts.pl. rules (no input needed) writes the rules
-% in force, one text each, for a caller that wants to change one, and what each
-% clause of sentence//1 and unsupported//1 is called.
+% values, and facts_tables the tables of grammar_facts.pl. gate_tables and
+% gate_readings write what grammar_gates.pl has for a weighted chart. rules (no
+% input needed) writes the rules in force, one text each, for a caller that
+% wants to change one, and what each clause of sentence//1 and unsupported//1 is called.
 
 :- use_module(library(http/json)).
 :- use_module(library(main)).
@@ -37,6 +38,7 @@
 :- use_module(library(apply)).
 :- use_module('../src/unifyweaver/grammar/grammar_chart').
 :- use_module('../src/unifyweaver/grammar/grammar_facts').
+:- use_module('../src/unifyweaver/grammar/grammar_gates').
 :- use_module('../src/unifyweaver/grammar/bounded_grammar').
 :- use_module('../src/unifyweaver/grammar/bounded_grammar_rules', [rules_in_force/2, grammar_identity/2]).
 
@@ -95,6 +97,12 @@ run(facts, In, Options, _{facts:Lists}) :- !,
 run(facts_tables, _, Options, Tables) :- !,
     catch(grammar_facts_tables(Options, Tables), error(E, _),
           ( format(string(T), "~q", [E]), Tables = _{refused:T} )).
+run(gate_tables, _, Options, Tables) :- !,
+    catch(grammar_gate_tables(Options, Tables), error(E, _),
+          ( format(string(T), "~q", [E]), Tables = _{refused:T} )).
+run(gate_readings, In, Options, _{readings:Readings}) :- !,
+    inputs(In, Inputs),
+    grammar_gate_readings(Inputs, Options, Readings).
 run(rules, _, Options, _{rules:Texts, patterns:Patterns, refusals:Refusals}) :- !,
     rules_in_force(Options, Module),
     findall(T, ( Module:grammar_rule(R),

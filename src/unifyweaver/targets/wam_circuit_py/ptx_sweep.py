@@ -13,7 +13,11 @@ finished, and how the columns are split.
   own 256 columns and goes through all the levels for them.
 * ``simulate``: the same two lists on NumPy arrays. ``SweepOp``: on the card.
 
-Preparation and simulation need NumPy only, ``SweepOp`` cuda-python too.
+A pick goes on from there (section 8): for every node, the linked node with the
+smallest count. ``Gather`` is its layout, and ``emit_pick_ptx``, ``simulate_pick``
+and ``PickOp`` do for its list of ops what the three above do for a sweep's.
+
+Preparation and simulation need NumPy only, the two on the card cuda-python too.
 """
 
 from __future__ import annotations
@@ -33,11 +37,12 @@ from .ptx_codegen import DEFAULT_PTX_VERSION, DEFAULT_TARGET
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = REPO_ROOT / "scripts" / "ptx_sweep.pl"
 KERNEL_NAME = "closure_sweep"
+PICK_NAME = "closure_pick"
 LANES = 4                                # u64 words of a row that one thread holds
 SLICE = 64 * LANES                       # columns of one thread block
 ROW_BYTES = 8 * LANES                    # of one slice
 THREADS = 256                            # in a thread block
-NO_ROW = 0xFFFFFFFF
+NO_ROW = 0xFFFFFFFF                      # not a row, and not an answer of a pick
 MAX_ITEMS = 2 ** 31 - 1 - THREADS        # list positions are stepped in u32
 # The one sweep there is so far. The simulator and the printer go by these ops,
 # and take no others: an order or a register of its own could mean two things.
@@ -73,9 +78,18 @@ def lower(program: Sequence[str], predicate: str, *, program_text: str = "",
     return out
 
 
+def lower_pick(program: Sequence[str], predicate: str, *, program_text: str = "") -> Dict[str, Any]:
+    """The pick of ``ptx_closure_pick/3``, its sweep included; raises ``Refused``."""
+    out = _swipl("pick", {"program": [str(p) for p in program], "program_text": program_text,
+                          "predicate": predicate})
+    if "refused" in out:
+        raise Refused(out["refused"])
+    return out
+
+
 def oracle(program: Sequence[str], predicate: str, facts: str, nodes: int, *,
-           program_text: str = "") -> List[int]:
-    """The program's own answers for the nodes 1..nodes, run by SWI-Prolog."""
+           program_text: str = "") -> List[Optional[int]]:
+    """The program's own answers for the nodes 1..nodes, run by SWI-Prolog; None for no answer."""
     return _swipl("oracle", {"program": [str(p) for p in program], "program_text": program_text,
                              "predicate": predicate, "facts": facts, "nodes": nodes})["counts"]
 
@@ -380,6 +394,54 @@ class Layout:
         return per[self.comp]
 
 
+class Gather:
+    """What a pick reads, next to the counts that its sweep leaves on the card.
+
+    ``facts`` are the table's rows as Prolog has them: nodes 1..n, in order, a
+    repeated fact as often as it is given. SWI counts a repeat in ``children/2``
+    and goes over it in ``closest/2``, so both keep it; only the sweep's own
+    ``Layout`` drops it. Inside, nodes are 0..n-1.
+    """
+
+    def __init__(self, pick: Mapping[str, Any], n: int, facts: np.ndarray) -> None:
+        sweep, facts = pick["sweep"], np.asarray(facts)
+        if sweep["own_loop"] != "excluded" or sweep["table"] != pick["table"]:
+            raise ValueError("the sweep isn't one that this pick can read")
+        if facts.ndim != 2 or facts.shape[1] != int(pick["table"].rpartition("/")[2]) or facts.dtype.kind not in "iu":
+            raise ValueError(f"the facts aren't the rows of {pick['table']}")
+
+        def column(k: int) -> np.ndarray:
+            return facts[:, k - 1].astype(np.int64) - 1
+
+        self.n = n
+        self.layout = Layout(n, column(sweep["node"]), column(sweep["next"]))
+        t = time.perf_counter()
+        asker, offered = column(pick["asker"]), column(pick["offered"])
+        counted = column(pick["degree"]) if pick["degree"] else asker[:0]
+        for c in (asker, offered, counted):
+            if len(c) and not 0 <= c.min() <= c.max() < n:
+                raise ValueError("a fact names a node that isn't one of 1..nodes")
+        self.at, self.to = _csr(n, asker, offered)
+        self.degree = np.bincount(counted, minlength=n)
+        self.row_of = self.layout.row[self.layout.comp]      # a node's count, by way of its component
+        self.check()
+        self.seconds = time.perf_counter() - t
+
+    def check(self) -> None:
+        """What the kernel takes for granted."""
+        if len(self.to) > MAX_ITEMS:
+            raise ValueError("the graph is too large for 32-bit positions")
+        if len(self.at) != self.n + 1 or self.at[0] != 0 or self.at[-1] != len(self.to) or (np.diff(self.at) < 0).any():
+            raise AssertionError("the links aren't grouped by node")
+        if len(self.to) and not 0 <= self.to.min() <= self.to.max() < self.n:
+            raise AssertionError("a link goes to no node")
+        real = self.row_of[self.row_of != NO_ROW]
+        if len(self.row_of) != self.n or (len(real) and not 0 <= real.min() <= real.max() < self.layout.rows):
+            raise AssertionError("a node's row isn't one")
+        if (self.layout.level[real] == 0).any():
+            raise AssertionError("a node reads the row of a loop's members")
+
+
 # --------------------------------------------------------------------------
 # The ops: one simulator, one printer
 # --------------------------------------------------------------------------
@@ -584,6 +646,136 @@ def emit_sweep_ptx(sweep: Mapping[str, Any], *, target: str = DEFAULT_TARGET,
 
 
 # --------------------------------------------------------------------------
+# A pick's ops
+# --------------------------------------------------------------------------
+OUTSIDE = {"ge": ("lt", np.less), "gt": ("le", np.less_equal), "le": ("gt", np.greater), "lt": ("ge", np.greater_equal)}
+
+
+def _pick_ops(pick: Mapping[str, Any]) -> List[List[Any]]:
+    """The ops of one link: counts into registers, limits on those, then the key."""
+    ops, regs = pick["visit"], set()
+    for i, op in enumerate(ops):
+        if op[0] == "ld_count" and len(op) == 3 and op[1] == f"r{len(regs)}" and op[2] in ("degree", "closure"):
+            regs.add(op[1])
+        elif not (op[0] == "skip_unless" and len(op) == 4 and op[1] in OUTSIDE and op[2] in regs
+                  and type(op[3]) is int and 0 <= op[3] < 2 ** 32) and \
+                not (op[0] == "keep_min" and len(op) == 2 and op[1] in regs and i == len(ops) - 1):
+            raise ValueError(f"not a pick that is known here: {op}")
+    if not ops or ops[-1][0] != "keep_min":
+        raise ValueError("a pick ends with keep_min")
+    return ops
+
+
+def simulate_pick(pick: Mapping[str, Any], gather: Gather, counts: np.ndarray) -> np.ndarray:
+    """The answer of every node, 0 for none, from the count of every row."""
+    ops = _pick_ops(pick)
+    asker = np.repeat(np.arange(gather.n), np.diff(gather.at))
+    here, regs = np.arange(len(asker)), {}                 # the links still in, in order
+    for op, *arg in ops:
+        if op == "ld_count" and arg[1] == "degree":
+            regs[arg[0]] = gather.degree[gather.to]
+        elif op == "ld_count":
+            row = gather.row_of[gather.to]
+            value = np.zeros(len(row), np.int64)
+            value[row != NO_ROW] = counts[row[row != NO_ROW]]
+            regs[arg[0]] = value
+        elif op == "skip_unless":
+            here = here[~OUTSIDE[arg[0]][1](regs[arg[1]][here], arg[2])]
+    here = here[np.lexsort((here, regs[ops[-1][1]][here], asker[here]))]
+    picks = np.zeros(gather.n, np.uint32)
+    who, first = np.unique(asker[here], return_index=True)
+    picks[who] = gather.to[here[first]] + 1
+    return picks
+
+
+PICK_PARAMS = (("at", "u64"), ("to", "u64"), ("degree", "u64"), ("row_of", "u64"), ("counts", "u64"),
+               ("picks", "u64"), ("nodes", "u32"))
+
+
+def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET,
+                  ptx_version: str = DEFAULT_PTX_VERSION, kernel_name: str = PICK_NAME) -> str:
+    """The pick as a kernel: thread ``i`` of the launch answers for node ``i``.
+
+    ``counts`` is the sweep's, read only. ``picks`` is u32[nodes], each written
+    once, with the number 1.. of the node picked or 0. No thread writes what
+    another touches. Counts and degrees are below 2^31, so the first link that
+    gets as far as ``keep_min`` beats the key that a thread starts with.
+    """
+    ops = _pick_ops(pick)
+    regs = [op[1] for op in ops if op[0] == "ld_count"]
+
+    def load(out: str, table: str, index: str, plus: str = "") -> List[str]:
+        return [f"    mul.wide.u32 %off, {index}, 4;", f"    add.u64 %here, %{table}, %off;",
+                f"    ld.global.u32 {out}, [%here{plus}];"]
+
+    def visit_op(op: str, *arg: Any) -> List[str]:
+        if op == "ld_count" and arg[1] == "degree":
+            return load(f"%{arg[0]}", "degree", "%p1")
+        if op == "ld_count":
+            return [*load("%row", "row_of", "%p1"),
+                    f"    mov.u32 %{arg[0]}, 0;",
+                    f"    setp.eq.u32 %p, %row, {NO_ROW};",
+                    f"    @%p bra $NONE_{arg[0]};",
+                    *load(f"%{arg[0]}", "counts", "%row"),
+                    f"$NONE_{arg[0]}:"]
+        if op == "skip_unless":
+            return [f"    setp.{OUTSIDE[arg[0]][0]}.u32 %p, %{arg[1]}, {arg[2]};", "    @%p bra $LINK;"]
+        assert op == "keep_min"
+        return [f"    setp.ge.u32 %p, %{arg[0]}, %least;", "    @%p bra $LINK;",
+                f"    mov.u32 %least, %{arg[0]};", "    add.u32 %best, %p1, 1;"]
+
+    pointers = [name for name, ty in PICK_PARAMS if ty == "u64"]
+    return "\n".join([
+        f".version {ptx_version}",
+        f".target {target}",
+        ".address_size 64",
+        "",
+        f"// {pick['predicate']}: a pick over {pick['table']} by the counts of {pick['sweep']['predicate']}",
+        f".visible .entry {kernel_name}(",
+        *[f"    .param .{ty} p_{name}{',' if name != PICK_PARAMS[-1][0] else ''}" for name, ty in PICK_PARAMS],
+        ")",
+        "{",
+        f"    .reg .u64 {', '.join('%' + p for p in pointers)}, %here, %off;",
+        "    .reg .u32 %nodes, %node, %word, %e, %end, %p1, %row, %least, %best;",
+        f"    .reg .u32 {', '.join('%' + x for x in regs)};",
+        "    .reg .pred %p;",
+        "",
+        *[line for p in pointers for line in (f"    ld.param.u64 %{p}, [p_{p}];",
+                                              f"    cvta.to.global.u64 %{p}, %{p};")],
+        "    ld.param.u32 %nodes, [p_nodes];",
+        "    mov.u32 %node, %ctaid.x;",
+        "    mov.u32 %word, %ntid.x;",
+        "    mul.lo.u32 %node, %node, %word;",
+        "    mov.u32 %word, %tid.x;",
+        "    add.u32 %node, %node, %word;",
+        "    setp.ge.u32 %p, %node, %nodes;",
+        "    @%p bra $DONE;",
+        *load("%e", "at", "%node"),
+        "    ld.global.u32 %end, [%here+4];",
+        f"    mov.u32 %least, {NO_ROW};",
+        "    mov.u32 %best, 0;",
+        "",
+        "    // the node's links, in the order of the facts",
+        "$LINK:",
+        "    setp.ge.u32 %p, %e, %end;",
+        "    @%p bra $ANSWER;",
+        *load("%p1", "to", "%e"),
+        "    add.u32 %e, %e, 1;",
+        *[line for op in ops for line in [f"    // {' '.join(map(str, op))}"] + visit_op(*op)],
+        "    bra $LINK;",
+        "",
+        "$ANSWER:",
+        "    mul.wide.u32 %off, %node, 4;",
+        "    add.u64 %here, %picks, %off;",
+        "    st.global.u32 [%here], %best;",
+        "$DONE:",
+        "    ret;",
+        "}",
+        "",
+    ])
+
+
+# --------------------------------------------------------------------------
 # On the card
 # --------------------------------------------------------------------------
 class SweepOp:
@@ -610,14 +802,15 @@ class SweepOp:
             raise ValueError("a launch has at least one slice")
         self.dev = self._check(cu.cuDeviceGet(device))
         self.ctx = self._check(cu.cuDevicePrimaryCtxRetain(self.dev))
-        self.module = None
+        self.modules: List[Any] = []
+        self.swept = False                                # the counts on the card are a whole sweep's
         try:
             self._check(cu.cuCtxSetCurrent(self.ctx))
             self.free = {"at first": self._free()}
             self.ptx = emit_sweep_ptx(sweep, target=target)
             t = time.perf_counter()
-            self.module = self._check(cu.cuModuleLoadData(self.ptx.encode() + b"\0"))
-            self.fn = self._check(cu.cuModuleGetFunction(self.module, KERNEL_NAME.encode()))
+            self.fn = self._compile(self.ptx, KERNEL_NAME)
+            self._more(target)
             self.seconds["compile"] = time.perf_counter() - t
             t = time.perf_counter()
             for name in ("push_at", "push", "seed_row", "seed_col"):
@@ -626,6 +819,7 @@ class SweepOp:
             self._alloc("rows", 4 * layout.rows)
             self._alloc("levels", 4 * len(layout.first_row))
             self._alloc("seeds", 4 * (min(slices, max(1, layout.slices)) + 1))
+            self._more_buffers()
             # what is left now, with the kernel compiled and all else in place, is for the rows
             self.free["before the rows"] = free = self._free()
             fits = (free - spare - 2 ** 20) // max(1, layout.rows * ROW_BYTES)
@@ -641,6 +835,27 @@ class SweepOp:
         except BaseException:
             self.close()
             raise
+
+    def _more(self, target: str) -> None:
+        """Other kernels of the same op, compiled before the rows are sized."""
+
+    def _more_buffers(self) -> None:
+        """What those need on the card, likewise."""
+
+    def _compile(self, ptx: str, name: str) -> Any:
+        self.modules.append(self._check(self.cu.cuModuleLoadData(ptx.encode() + b"\0")))
+        return self._check(self.cu.cuModuleGetFunction(self.modules[-1], name.encode()))
+
+    def _launch(self, fn: Any, blocks: int, threads: int, params: Sequence[Tuple[str, str]],
+                numbers: Sequence[int]) -> float:
+        """One launch, waited for; its milliseconds. Buffers go by their names, then the numbers."""
+        cu = self.cu
+        values = (*(self._at(n) for n, ty in params if ty == "u64"), *(int(x) for x in numbers))
+        types = tuple(ctypes.c_uint64 if ty == "u64" else ctypes.c_uint32 for _n, ty in params)
+        t = time.perf_counter()
+        self._check(cu.cuLaunchKernel(fn, blocks, 1, 1, threads, 1, 1, 0, cu.CUstream(0), (values, types), 0))
+        self._check(cu.cuCtxSynchronize())
+        return 1e3 * (time.perf_counter() - t)
 
     def _check(self, result: Any) -> Any:
         if result[0] != self.cu.CUresult.CUDA_SUCCESS:
@@ -678,10 +893,11 @@ class SweepOp:
             self._check(self.cu.cuMemcpyDtoH(host.ctypes.data, at, host.nbytes))
         return host
 
-    def run(self, *, limit: Optional[float] = None) -> np.ndarray:
-        """The count of every row. Stops between two launches after ``limit``
-        seconds; a launch that never ends has to be stopped from outside."""
+    def sweep(self, *, limit: Optional[float] = None) -> None:
+        """Every row's count, left on the card. Stops between two launches after
+        ``limit`` seconds; a launch that never ends has to be stopped from outside."""
         cu, layout = self.cu, self.layout
+        self.swept = False
         self._check(cu.cuCtxSetCurrent(self.ctx))
         began = time.perf_counter()
         for name in ("state", "counts"):                      # once, not per launch
@@ -691,19 +907,27 @@ class SweepOp:
             self._put("rows", launch.rows)
             self._put("levels", launch.levels)
             self._put("seeds", launch.seeds)
-            values = [self._at(n) for n, ty in PARAMS if ty == "u64"]
-            values += [len(launch.levels) - 1, launch.column, self.slices]
-            types = [ctypes.c_uint64 if ty == "u64" else ctypes.c_uint32 for _n, ty in PARAMS]
-            t = time.perf_counter()
-            self._check(cu.cuLaunchKernel(self.fn, launch.slices, 1, 1, THREADS, 1, 1, 0, cu.CUstream(0),
-                                          (tuple(values), tuple(types)), 0))
-            self._check(cu.cuCtxSynchronize())
-            self.launch_ms.append(1e3 * (time.perf_counter() - t))
+            self.launch_ms.append(self._launch(self.fn, launch.slices, THREADS, PARAMS,
+                                               (len(launch.levels) - 1, launch.column, self.slices)))
             if limit is not None and time.perf_counter() - began > limit:
                 raise TimeoutError(f"over {limit} seconds after {len(self.launch_ms)} launches")
-        counts = self._get(self._at("counts"), layout.rows)
-        self.seconds["run"] = time.perf_counter() - began
         self.seconds["launches"] = sum(self.launch_ms) / 1e3
+        self.seconds["sweep"] = time.perf_counter() - began
+        self.check_margins()                                  # nothing is to read a damaged sweep
+        self.swept = True
+
+    def counts(self) -> np.ndarray:
+        """The count of every row, read back from a whole sweep."""
+        if not self.swept:
+            raise RuntimeError("there are no counts of a whole sweep on the card")
+        return self._get(self._at("counts"), self.layout.rows)
+
+    def run(self, *, limit: Optional[float] = None) -> np.ndarray:
+        """The sweep, and the count of every row."""
+        began = time.perf_counter()
+        self.sweep(limit=limit)
+        counts = self.counts()
+        self.seconds["run"] = time.perf_counter() - began
         self.check_margins()
         return counts
 
@@ -723,9 +947,47 @@ class SweepOp:
         for base, _size in self.buffers.values():
             self.cu.cuMemFree(base)
         self.buffers.clear()
-        if self.module is not None:
-            self.cu.cuModuleUnload(self.module)
-            self.module = None
+        while self.modules:
+            self.cu.cuModuleUnload(self.modules.pop())
         if self.ctx is not None:
             self.cu.cuDevicePrimaryCtxRelease(self.dev)
             self.ctx = None
+
+
+class PickOp(SweepOp):
+    """A sweep and then a pick by its counts, which stay on the card."""
+
+    def __init__(self, pick: Mapping[str, Any], gather: Gather, **how: Any) -> None:
+        self.pick_of, self.gather, self.pick_ms = pick, gather, 0.0
+        super().__init__(pick["sweep"], gather.layout, **how)
+
+    def _more(self, target: str) -> None:
+        self.pick_fn = self._compile(emit_pick_ptx(self.pick_of, target=target), PICK_NAME)
+
+    def _more_buffers(self) -> None:
+        for name in ("at", "to", "degree", "row_of"):
+            self._put(name, getattr(self.gather, name))
+        self._alloc("picks", 4 * self.gather.n)
+
+    def pick(self) -> np.ndarray:
+        """The answer of every node, 0 for none, from the counts of a whole sweep.
+        It is read back, and stays on the card as ``picks`` too."""
+        if not self.swept:
+            raise RuntimeError("there are no counts of a whole sweep on the card")
+        self._check(self.cu.cuCtxSetCurrent(self.ctx))
+        n = self.gather.n
+        self._check(self.cu.cuMemsetD32(self._at("picks"), NO_ROW, self.buffers["picks"][1] // 4))
+        self.pick_ms = self._launch(self.pick_fn, -(-n // THREADS), THREADS, PICK_PARAMS, (n,)) if n else 0.0
+        picks = self._get(self._at("picks"), n)
+        if (picks > n).any():                                 # NO_ROW too: the kernel writes every one
+            raise AssertionError("a node has no answer written, or one that is no node")
+        return picks
+
+    def run(self, *, limit: Optional[float] = None) -> np.ndarray:
+        """Both, and the answer of every node. ``counts`` still reads the counts."""
+        began = time.perf_counter()
+        self.sweep(limit=limit)
+        picks = self.pick()
+        self.seconds["run"] = time.perf_counter() - began
+        self.check_margins()
+        return picks

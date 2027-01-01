@@ -2113,6 +2113,68 @@ fn via_register(r: Reg) -> CellWam {
 }
 
 #[test]
+fn a_restarted_kernel_driver_has_no_register_of_the_start_before() {
+    let mut vm = WamState::new(Vec::new(), HashMap::new());
+    let mut kd = KernelDriver::new(&mut vm, &["_Tmp"]);
+    let set = |kd: &mut KernelDriver, name: &str, v: Value| {
+        kd.set_reg(name, v);
+        let i = Reg::from_name(name).unwrap().flat();
+        assert!(kd.cw().m.reg(i) != UNINIT, "{}", name);
+        i
+    };
+    let a1 = set(&mut kd, "A1", st("f/2", vec![Value::Float(2.5), ub("_In")]));
+    let a2 = set(&mut kd, "A2", ub("_Tmp"));
+    let a3 = set(&mut kd, "A3", Value::Integer(i64::MAX)); // a box
+    let a4 = set(&mut kd, "A4", ub("_Other"));
+    let c = kd.cw().m.reg(a1);
+    let t = kd.cw().m.reg(a2);
+    assert!(kd.cw().m.unify(t, c));
+    assert!(kd.binding("_Tmp").is_some());
+
+    kd.restart();
+    for i in [a1, a2, a3, a4] {
+        assert!(kd.cw().m.reg(i) == UNINIT, "register {}", i);
+    }
+    assert!(kd.binding("_Tmp").is_none());
+    // The temporary itself is kept; A3 and A4 are not set again.
+    set(&mut kd, "A1", Value::Float(1.5));
+    set(&mut kd, "A2", ub("_Tmp"));
+    assert!(kd.cw().m.reg(a2) == t);
+    assert!(kd.cw().m.reg(a3) == UNINIT && kd.cw().m.reg(a4) == UNINIT);
+}
+
+#[test]
+fn a_kernel_driver_gives_the_answers_of_every_start() {
+    let mut vm = WamState::new(Vec::new(), HashMap::new());
+    vm.register_indexed_atom_fact2_pairs("edge/2", &[("a", "b"), ("b", "c"), ("x", "y")]);
+    vm.register_foreign_native_kind("reach/2", "transitive_closure2");
+    vm.register_foreign_string_config("reach/2", "edge_pred", "edge/2");
+    vm.register_foreign_result_layout("reach/2", "tuple:1");
+    vm.register_foreign_result_mode("reach/2", "stream");
+    let mut got = Vec::new();
+    {
+        let mut kd = KernelDriver::new(&mut vm, &["_Tmp"]);
+        // `c` has no answer, and the last start leaves its stream half read.
+        for (start, most) in [("a", 9), ("c", 9), ("x", 9), ("a", 1)] {
+            kd.restart();
+            kd.set_reg("A2", ub("_Tmp"));
+            kd.set_reg("A1", at(start));
+            let mut ok = kd.execute_foreign_predicate("reach", 2);
+            let mut n = 0;
+            while ok && n < most {
+                got.push(format!("{}-{}", start, kd.binding("_Tmp").unwrap()));
+                n += 1;
+                ok = n < most && kd.backtrack();
+            }
+        }
+    }
+    got.sort();
+    assert_eq!(got.len(), 4);
+    assert_eq!(got.iter().filter(|g| g.starts_with("a-")).count(), 3);
+    assert!(got.contains(&"x-y".to_string()) && got.contains(&"a-c".to_string()));
+}
+
+#[test]
 fn the_last_x_register_holds_its_value() {
     assert_eq!(Reg::x(CELLS_MAX_X as u16).flat(), NREGS - 1);
     let mut cw = via_register(Reg::x(CELLS_MAX_X as u16));
