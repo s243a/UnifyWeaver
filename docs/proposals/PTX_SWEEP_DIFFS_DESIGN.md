@@ -276,7 +276,53 @@ Where the time goes, medians of the updates that were done in parts, in ms:
 The moves are made up: a random link's child goes under another random link's parent. Real edits may be
 smaller, and these times are from one run on one card.
 
-## 9. Steps
+## 9. The host's part in C++
+
+`Live(..., native=Native())` has the library of [PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md),
+section 9, do what sets the time above: the searches down and up, and the two small layouts. What
+changes, where each thing runs, the writes, the tables and the kernels are as before.
+
+- **The search,** `Native.reach`, goes over the padded rows as they are, with the changed rows' new lists in place of
+  the old ones. It gives the nodes in order and, for a layout, their links renumbered. One bit for each category
+  says whether it was seen, and the number of bits before it is its new number, so nothing is sorted.
+- **The small layouts** are `Layout`'s with `wanted` columns, number for number, and their launches are prepared and
+  checked by the library as for a whole graph. `certify` proves them too: it takes the wanted nodes, and
+  refuses a layout that has columns for others.
+- **The limit is the same.** The work is counted as NumPy counts it, gaps too, and the search stops as soon as it is over.
+  So an update goes the same way, in parts or as a whole recount, with or without the library.
+- **Nothing in a row is trusted.** Its place, its length and each link are looked at in the call that reads them. What can't be
+  right raises before anything is written, and the update can be given again. So does a lack of memory.
+- **NumPy stays the definition,** and what `Live` does unless it is given a library. `gpu_check_diffs.py` takes the library by default
+  and NumPy with `--prepare numpy`, and its receipt says which. The recount at its end stays NumPy's, so
+  that it shares nothing with the updates.
+
+**Checks, no GPU.** For 600 random graphs with columns for some nodes, the layout and its launches are NumPy's, and the proof holds for
+both. Searches over 400 random tables with gaps and moved rows, as they are and with new lists, give NumPy's nodes, links
+and work, with the limit at the work that it takes, just over that and just under it. 480
+updates were done twice, with and without the library: each says the same of itself, and the counts, picks and
+facts are the same, and right. Damaged rows and lists are refused. 15 faults put into the C++ by hand are all found.
+The sanitizers run the new calls on 3,000 small tables, with damage and with every allocation failing in turn.
+
+**At full size, no GPU.** The run of section 8 was rehearsed twice at d8cb5d3be on the stand-in, with the library and with NumPy,
+the simulator in the card's place: 47 updates with 290 moves. Both say `complete`, and agree in every update's
+way, rows, work and number of changed counts, and in the hashes of all answers. 45,262 counts differ from those at the start, and all
+counts and picks at the end are those of #4734's C++ program on the changed graph.
+
+The searches and small layouts alone, on one machine with 4 cores in the cloud, NumPy and the library in turn on the same moves:
+
+| moved at once | updates in parts | NumPy, median ms | C++, median ms | C++, slowest |
+|---|---|---|---|---|
+| 1 | 119 | 32 | 8 | 157 |
+| 10, with at most 512 below each | 8 | 159 | 46 | 83 |
+| 100, likewise | 3 | 622 | 159 | 178 |
+| 1,000, likewise | 1 | 2,127 | 494 | |
+
+So about a quarter of the time. For one move that leaves about 3 ms of other work on the host before the writes, and 270 ms
+for 1,000 moves, nearly all of it Python and NumPy over the changed rows. On John's machine NumPy took 57 ms for one
+move, and what C++ takes there isn't measured. If it is a quarter there too, a move would take some 50 ms in place of 92. That is
+an estimate.
+
+## 10. Steps
 
 Each needs John's word before it starts.
 
@@ -287,4 +333,5 @@ Each needs John's word before it starts.
    from the file, and holds every line of the log and every file against them, byte for byte. A rehearsal
    that is given the counts at the start doesn't count again at the end. Its receipt says so, and the C++
    program has to do it.
-3. Compiled searches and small layouts, since they set the time. New and deleted categories.
+3. *Built, in the cloud:* compiled searches and small layouts, section 9. A run on the card is a step of its own.
+4. The same moves on the processor alone, to see what the card adds (#4768). New and deleted categories.
