@@ -81,7 +81,9 @@
     % PLAWK Stage A2d: strnum-vs-i64 compare (implies A2c→A2a+A2b when opted in)
     llvm_awk_strnum_cmp_int_runtime_ir/1, % -IR (standalone fragment; also spliced into projects)
     % PLAWK Stage A2e: strnum slice compare (implies A2a when opted in)
-    llvm_awk_strnum_cmp_slices_runtime_ir/1 % -IR (standalone fragment; also spliced into projects)
+    llvm_awk_strnum_cmp_slices_runtime_ir/1, % -IR (standalone fragment; also spliced into projects)
+    % TEST-ONLY A2e fragment (alloc-fail inject + scan counter); never spliced by emit option
+    llvm_awk_strnum_cmp_slices_test_runtime_ir/1
 ]).
 
 :- use_module(library(lists)).
@@ -20464,7 +20466,8 @@ llvm_awk_strnum_cmp_int_runtime_ir(IR) :-
 %  PLAWK Stage A2e additive runtime fragment: @wam_strnum_cmp_slices (Option 2
 %  with embedded-NUL and signed-special refusal -> 2) plus small helpers.
 %  Sourced from
-%  templates/targets/llvm_wam/runtime/awk_strnum_cmp_slices.ll.mustache.
+%  templates/targets/llvm_wam/runtime/awk_strnum_cmp_slices.ll.mustache
+%  WITHOUT test_hooks (no alloc-fail inject global; production reentrancy).
 %  Opt-in via write_wam_llvm_project/3 option
 %  emit_awk_strnum_cmp_slices_runtime(true), which also implies Stage A2a so
 %  the module never emits unresolved @wam_strnum_cmp — including when
@@ -20477,6 +20480,19 @@ llvm_awk_strnum_cmp_slices_runtime_ir(IR) :-
         'templates/targets/llvm_wam/runtime/awk_strnum_cmp_slices.ll.mustache',
         Template),
     render_template(Template, [], IR).
+
+%% llvm_awk_strnum_cmp_slices_test_runtime_ir(-IR) is det.
+%
+%  TEST-ONLY render of the A2e fragment with test_hooks=true: exposes
+%  @wam_strnum_slice_alloc_fail (default false) and
+%  @wam_strnum_slice_scan_count for inject / no-scan proofs. Never spliced
+%  by emit_awk_strnum_cmp_slices_runtime(true); suites and the --port
+%  oracle append this fragment manually.
+llvm_awk_strnum_cmp_slices_test_runtime_ir(IR) :-
+    read_template_file(
+        'templates/targets/llvm_wam/runtime/awk_strnum_cmp_slices.ll.mustache',
+        Template),
+    render_template(Template, [test_hooks=true], IR).
 
 %% wam_object_support_ir(-IR) is det.
 %

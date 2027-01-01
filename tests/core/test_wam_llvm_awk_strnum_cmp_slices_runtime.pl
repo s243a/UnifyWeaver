@@ -19,6 +19,7 @@
 :- use_module('../../src/unifyweaver/targets/wam_llvm_target',
     [ write_wam_llvm_project/3,
       llvm_awk_strnum_cmp_slices_runtime_ir/1,
+      llvm_awk_strnum_cmp_slices_test_runtime_ir/1,
       llvm_awk_strnum_cmp_int_runtime_ir/1,
       llvm_awk_strnum_cmp_runtime_ir/1,
       llvm_awk_numfmt_runtime_ir/1,
@@ -63,16 +64,30 @@ test(fragment_defines_slices_helpers_and_documents_refusal_contract) :-
     assertion(sub_atom(IR, _, _, _, 'Deliberate deviation from hybrid')),
     assertion(sub_atom(IR, _, _, _, 'Pointer / buffer preconditions')),
     assertion(sub_atom(IR, _, _, _, 'WAM_STRNUM_SLICE_SCRATCH_CAP')),
-    assertion(sub_atom(IR, _, _, _, '@wam_strnum_slice_alloc_fail')),
+    assertion(sub_atom(IR, _, _, _, 'ALL pointer / null+nonzero')),
+    assertion(sub_atom(IR, _, _, _, 'LOCAL policy only')),
+    assertion(sub_atom(IR, _, _, _, 'NOT a PLAWK-wide ban on NUL')),
+    assertion(sub_atom(IR, _, _, _, 'define i1 @wam_strnum_slice_is_ws')),
     assertion(sub_atom(IR, _, _, _, 'define i1 @wam_strnum_slice_has_nul')),
     assertion(sub_atom(IR, _, _, _, 'define i1 @wam_strnum_slice_is_refused_special')),
     assertion(sub_atom(IR, _, _, _, 'ret i32 2')),
+    % Production must NOT emit test-only inject/scan globals.
+    assertion(\+ sub_atom(IR, _, _, _, '@wam_strnum_slice_alloc_fail')),
+    assertion(\+ sub_atom(IR, _, _, _, '@wam_strnum_slice_scan_count')),
     assertion(\+ sub_atom(IR, _, _, _, '@wam_strnum_slice_buf')),
     assertion(\+ sub_atom(IR, _, _, _, '@wam_strnum_slice_cap')),
     assertion(\+ sub_atom(IR, _, _, _, '\ndeclare i8* @malloc')),
     assertion(\+ sub_atom(IR, _, _, _, '\ndeclare void @free')),
     assertion(\+ sub_atom(IR, _, _, _, 'define i32 @wam_strnum_cmp_int')),
-    assertion(\+ sub_atom(IR, _, _, _, 'define i32 @wam_strnum_cmp_double')).
+    assertion(\+ sub_atom(IR, _, _, _, 'define i32 @wam_strnum_cmp_double')),
+    % Bounds/cap labels appear before NUL scan labels in the define body.
+    sub_atom(IR, Start, _, _, 'define i32 @wam_strnum_cmp_slices'),
+    sub_atom(IR, Start, _, 0, FromDef),
+    sub_atom(FromDef, SizePos, _, _, 'ss.size_a:'),
+    sub_atom(FromDef, CapPos, _, _, 'ss.cap_check:'),
+    sub_atom(FromDef, NulPos, _, _, 'ss.nul_a_scan:'),
+    assertion(SizePos < CapPos),
+    assertion(CapPos < NulPos).
 
 test(default_project_emit_omits_helpers) :-
     with_tmp_ll('uw_awk_scmps_default_omit', LLPath, [],
@@ -266,7 +281,22 @@ test(pinned_refusals_and_agreeing_controls_via_port_oracle) :-
         throw(a2e_port_oracle_failed(Status))
     ).
 
-test(alloc_fail_inject_with_small_readable_inputs) :-
+test(alloc_fail_inject_with_small_readable_inputs_test_hooks_only) :-
+    % Inject lives only in llvm_awk_strnum_cmp_slices_test_runtime_ir/1.
+    llvm_awk_strnum_cmp_slices_test_runtime_ir(TestIR),
+    assertion(sub_atom(TestIR, _, _, _, '@wam_strnum_slice_alloc_fail')),
+    llvm_awk_strnum_runtime_ir(A2a),
+    Header = '
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-linux-gnu"
+declare double @strtod(i8*, i8**)
+declare i32 @strcmp(i8*, i8*)
+declare i8* @malloc(i64)
+declare void @free(i8*)
+declare void @llvm.memcpy.p0i8.p0i8.i64(i8*, i8*, i64, i1)
+declare i32 @printf(i8*, ...)
+declare i32 @isdigit(i32)
+',
     Driver = '
 @.sc_a = private constant [2 x i8] c"x\\00"
 @.sc_b = private constant [2 x i8] c"y\\00"
@@ -282,9 +312,68 @@ entry:
   ret i32 0
 }
 ',
-    run_scmps_smoke('uw_awk_scmps_alloc_inject', Driver, exit(0), Out, Err),
+    atomic_list_concat([Header, A2a, '\n', TestIR, '\n', Driver], Mod),
+    run_standalone_ir('uw_awk_scmps_alloc_inject', Mod, exit(0), Out, Err),
     assertion(Err == ""),
     assertion(Out == "2").
+
+test(guard_page_overflow_and_cap_noscan_under_asan) :-
+    % mmap PROT_NONE after 1 readable byte: INT64_MAX / cap+1 must return 2
+    % without fault; scan_count stays 0. Prefer ASan when the runtime is linked.
+    llvm_awk_strnum_cmp_slices_test_runtime_ir(TestIR),
+    llvm_awk_strnum_runtime_ir(A2a),
+    Header = '
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-linux-gnu"
+declare double @strtod(i8*, i8**)
+declare i32 @strcmp(i8*, i8*)
+declare i8* @malloc(i64)
+declare void @free(i8*)
+declare void @llvm.memcpy.p0i8.p0i8.i64(i8*, i8*, i64, i1)
+declare i32 @printf(i8*, ...)
+declare i32 @isdigit(i32)
+declare i8* @mmap(i8*, i64, i32, i32, i32, i64)
+declare i32 @mprotect(i8*, i64, i32)
+declare i32 @munmap(i8*, i64)
+',
+    Driver = '
+@.fmt = private constant [4 x i8] c"%d\\0A\\00"
+define i32 @main() {
+entry:
+  %fmt = getelementptr [4 x i8], [4 x i8]* @.fmt, i64 0, i64 0
+  ; two pages: first RW, second will be PROT_NONE
+  %mem = call i8* @mmap(i8* null, i64 8192, i32 3, i32 34, i32 -1, i64 0)
+  %null = icmp eq i8* %mem, null
+  br i1 %null, label %fail, label %ok
+ok:
+  store i8 120, i8* %mem
+  %page2 = getelementptr i8, i8* %mem, i64 4096
+  %mp = call i32 @mprotect(i8* %page2, i64 4096, i32 0)
+  %mpok = icmp eq i32 %mp, 0
+  br i1 %mpok, label %run, label %fail
+run:
+  store i64 0, i64* @wam_strnum_slice_scan_count
+  %r0 = call i32 @wam_strnum_cmp_slices(i8* %mem, i64 9223372036854775807, i8* %mem, i64 9223372036854775807)
+  call i32 (i8*, ...) @printf(i8* %fmt, i32 %r0)
+  %sc0 = load i64, i64* @wam_strnum_slice_scan_count
+  %sci0 = trunc i64 %sc0 to i32
+  call i32 (i8*, ...) @printf(i8* %fmt, i32 %sci0)
+  store i64 0, i64* @wam_strnum_slice_scan_count
+  %r1 = call i32 @wam_strnum_cmp_slices(i8* %mem, i64 65535, i8* null, i64 0)
+  call i32 (i8*, ...) @printf(i8* %fmt, i32 %r1)
+  %sc1 = load i64, i64* @wam_strnum_slice_scan_count
+  %sci1 = trunc i64 %sc1 to i32
+  call i32 (i8*, ...) @printf(i8* %fmt, i32 %sci1)
+  call i32 @munmap(i8* %mem, i64 8192)
+  ret i32 0
+fail:
+  ret i32 1
+}
+',
+    atomic_list_concat([Header, A2a, '\n', TestIR, '\n', Driver], Mod),
+    run_standalone_ir_asan('uw_awk_scmps_guard', Mod, exit(0), Out, Err),
+    assertion(Err == ""),
+    assertion(Out == "2\n0\n2\n0\n").
 
 test(default_emit_sha256_matches_base_main_pin) :-
     % Pin: default emission (option absent) is byte-identical to base main
@@ -308,7 +397,14 @@ test(design_note_documents_refusal_and_no_callers) :-
     assertion(sub_string(Doc, _, _, _, "No emitter callers")),
     assertion(sub_string(Doc, _, _, _, "must not")),
     assertion(sub_string(Doc, _, _, _, "ninf_vs_nm5")),
-    assertion(sub_string(Doc, _, _, _, "unordered")).
+    assertion(sub_string(Doc, _, _, _, "unordered")),
+    assertion(sub_string(Doc, _, _, _, "BEFORE any")),
+    assertion(sub_string(Doc, _, _, _, "test_hooks")),
+    assertion(sub_string(Doc, _, _, _, "isspace")),
+    assertion(sub_string(Doc, _, _, _, "Local policy only")),
+    assertion(sub_string(Doc, _, _, _, "not a PLAWK-wide")),
+    assertion(sub_string(Doc, _, _, _, "NUL-delimited record")),
+    assertion(sub_string(Doc, _, _, _, "later slice")).
 
 :- end_tests(wam_llvm_awk_strnum_cmp_slices_runtime).
 
@@ -347,9 +443,56 @@ run_scmps_smoke(Name, DriverIR, ExpectedStatus, OutStr, ErrStr) :-
         close(Out)),
     clang_link_and_run(LLPath, Dir, ExpectedStatus, OutStr, ErrStr).
 
+run_standalone_ir(Name, ModuleIR, ExpectedStatus, OutStr, ErrStr) :-
+    tmp_root(Root),
+    directory_file_path(Root, Name, Dir),
+    clean_dir(Dir),
+    make_directory_path(Dir),
+    directory_file_path(Dir, 'standalone.ll', LLPath),
+    setup_call_cleanup(
+        open(LLPath, write, Out, [encoding(utf8)]),
+        write(Out, ModuleIR),
+        close(Out)),
+    clang_link_and_run(LLPath, Dir, ExpectedStatus, OutStr, ErrStr).
+
+run_standalone_ir_asan(Name, ModuleIR, ExpectedStatus, OutStr, ErrStr) :-
+    tmp_root(Root),
+    directory_file_path(Root, Name, Dir),
+    clean_dir(Dir),
+    make_directory_path(Dir),
+    directory_file_path(Dir, 'standalone.ll', LLPath),
+    directory_file_path(Dir, 'bin', BinPath),
+    setup_call_cleanup(
+        open(LLPath, write, Out, [encoding(utf8)]),
+        write(Out, ModuleIR),
+        close(Out)),
+    (   clang_compile_asan(LLPath, BinPath, _, _, exit(0))
+    ->  true
+    ;   % Fallback without ASan if the runtime is unavailable.
+        clang_compile(LLPath, BinPath, ClangOut, ClangErr, CStatus),
+        ( CStatus == exit(0)
+        ->  true
+        ;   format(user_error, "~n[awk scmps asan/clang]~n~w~n~w~n",
+                   [ClangOut, ClangErr]),
+            throw(awk_scmps_asan_clang_failed(CStatus))
+        )
+    ),
+    run_bin_separate_streams(BinPath, ExpectedStatus, OutStr, ErrStr).
+
 clang_compile(LLPath, BinPath, OutStr, ErrStr, Status) :-
     process_create(path(clang),
                    ['-w', LLPath, '-o', BinPath, '-lm'],
+                   [stdout(pipe(COut)), stderr(pipe(CErr)), process(CPid)]),
+    read_string(COut, _, OutStr),
+    read_string(CErr, _, ErrStr),
+    close(COut),
+    close(CErr),
+    process_wait(CPid, Status).
+
+clang_compile_asan(LLPath, BinPath, OutStr, ErrStr, Status) :-
+    process_create(path(clang),
+                   ['-w', '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
+                    LLPath, '-o', BinPath, '-lm'],
                    [stdout(pipe(COut)), stderr(pipe(CErr)), process(CPid)]),
     read_string(COut, _, OutStr),
     read_string(CErr, _, ErrStr),

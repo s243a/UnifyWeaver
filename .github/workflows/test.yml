@@ -530,9 +530,9 @@ jobs:
               f"plunit_counts executed={executed} passed={passed} "
               f"skipped={skipped} failed={failed}"
           )
-          if skipped != 0 or failed != 0 or passed != 12 or executed != 12:
+          if skipped != 0 or failed != 0 or passed != 13 or executed != 13:
               print(
-                  "FATAL: expected executed=12 passed=12 skipped=0 failed=0; "
+                  "FATAL: expected executed=13 passed=13 skipped=0 failed=0; "
                   f"got executed={executed} passed={passed} "
                   f"skipped={skipped} failed={failed}"
               )

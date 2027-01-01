@@ -1,6 +1,6 @@
 # PLAWK Stage A2e -- `@wam_strnum_cmp_slices` (Option 2 with refusal guards)
 
-**Stage:** A2e (narrow additive runtime port)
+**Stage:** A2e (narrow additive runtime port) — Dot Round-2 revise
 **Status:** Draft PR -- do not merge; do not mark ready without owner approval.
 **Decision:** Option 2 with owner's conditions (see investigation note).
 **Depends on:** Stage A2a only (`docs/design/PLAWK_STAGE_A2A_RUNTIME_PORT.md`).
@@ -32,29 +32,44 @@ swipl -g run_tests -t halt tests/core/test_wam_llvm_awk_strnum_cmp_slices_invest
 
 | Symbol | Role |
 |--------|------|
-| `@wam_strnum_cmp_slices` | Length-aware slice compare → kind 1/1 `@wam_strnum_cmp`, or **2** on refusal/API fail |
-| `@wam_strnum_slice_has_nul` | Embedded-NUL scan |
-| `@wam_strnum_slice_is_refused_special` | Signed ±inf/±nan/±infinity detector |
-| `@wam_strnum_slice_alloc` / `_free` | Per-call scratch (cap + inject hook) |
-| `@wam_strnum_slice_alloc_fail` | Test-only inject flag (global i1, default false) |
+| `@wam_strnum_cmp_slices` | Slice compare → kind 1/1 `@wam_strnum_cmp`, or **2** on refusal/API fail |
+| `@wam_strnum_slice_has_nul` | Embedded-NUL scan (post-cap scratch only) |
+| `@wam_strnum_slice_is_ws` | ASCII `isspace` (9..13, 32) |
+| `@wam_strnum_slice_is_refused_special` | Signed ±inf/±nan detector (not ±infinity) |
+| `@wam_strnum_slice_alloc` / `_free` | Per-call scratch |
+| `@wam_strnum_slice_alloc_fail` / `_scan_count` | **TEST-ONLY** (`llvm_awk_strnum_cmp_slices_test_runtime_ir/1`) |
 
 **Deferred (not in this fragment):**
 
 | Symbol / topic | Reason |
 |----------------|--------|
-| Length-aware looks_numeric / memcmp rewrite | Later slice / separate project |
+| Length-aware comparison that accepts embedded-NUL values | **Later slice** (John) |
+| NUL-delimited record handling (RS/ORS-style separators) | **Separate future investigation** — distinct from embedded NULs inside a value |
 | Emitter callers / field routes | No callers in this PR; future integration must define refusal-2 handling |
 | `@wam_atom_field_*` | Distinct hybrid field routes |
 | A2b/A2c/A2d edits | Untouched |
+
+## Local policy only (John)
+
+The A2e refusal policy is **local to `@wam_strnum_cmp_slices`**:
+
+1. **Embedded-NUL refusal applies only to values compared by this helper** — it is
+   not a PLAWK-wide policy on NUL bytes. NUL bytes remain useful record
+   separators elsewhere in PLAWK.
+2. **NUL-delimited record handling** (RS/ORS-style separators) is a **separate
+   future investigation**, distinct from embedded NULs inside a compared value.
+   This PR adds **no** NUL-record code.
+3. A **genuinely length-aware comparison** that can accept embedded-NUL values
+   (instead of refusing) is a **later slice**, not Stage A2e.
 
 ## Dependency closure (verified closed)
 
 ```
 wam_strnum_cmp_slices
-  -> wam_strnum_slice_has_nul          (local)
-  -> wam_strnum_slice_alloc / free     (local; malloc/free)
-  -> llvm.memcpy                       (host intrinsic)
-  -> wam_strnum_slice_is_refused_special (local)
+  -> (bounds/cap first — no input loads)
+  -> malloc / llvm.memcpy into per-call scratch
+  -> wam_strnum_slice_has_nul          (scratch only)
+  -> wam_strnum_slice_is_refused_special (scratch only)
   -> wam_strnum_cmp (kind 1/1)         (A2a)
 ```
 
@@ -67,12 +82,25 @@ No A2b/A2c/A2d symbols. No new libc declares in the fragment (host provides
 A2a (`emit_awk_strnum_runtime`), including when that option is explicitly
 `false`.
 
-- Alone: A2e opt-in splices A2a + A2e.
+- Alone: A2e opt-in splices A2a + A2e (**production** fragment: no test hooks).
 - Combined with A1/A2a/A2b/A2c/A2d: each define / host declare exactly once.
 - Explicit `emit_awk_strnum_cmp_slices_runtime(false)` equals option absent.
 - Standalone export: `llvm_awk_strnum_cmp_slices_runtime_ir/1`.
+- Test-only export: `llvm_awk_strnum_cmp_slices_test_runtime_ir/1` (inject +
+  scan counter via mustache `test_hooks`; never spliced by the emit option).
 
 Fragment: `templates/targets/llvm_wam/runtime/awk_strnum_cmp_slices.ll.mustache`
+
+## Check order (Dot Round 2)
+
+**ALL** pointer / null+nonzero / negative / size-overflow / capacity checks
+complete BEFORE any load from either input buffer. NUL scans and specials
+run only on the post-cap scratch copy. Overflow and `need > CAP` paths cannot
+reach the scan (proven with instrumented `@wam_strnum_slice_scan_count` and a
+mmap `PROT_NONE` guard-page driver; ASan/UBSan when available).
+
+Exact capacity: `need == 65536` succeeds (may scan); `need == 65537` fails with
+scan count 0.
 
 ## Refusal policy (deliberate deviation from hybrid)
 
@@ -84,11 +112,11 @@ to A2a's lexical path (including coincidental agrees such as `-inf` vs `1`).
 
 | Class | Exact spellings / checks | Notes |
 |-------|--------------------------|-------|
-| Embedded NUL | any `0` byte in `[ptr,ptr+len)` on either operand | Includes leading/trailing/equal-both |
-| Signed special | optional leading/trailing space/tab; required leading `+` or `-`; then case-insensitive whole-token `inf` \| `infinity` \| `nan` | Examples: `+inf`, `-INF`, `+nan`, `-Nan`, `+infinity`. **Unsigned** `inf`/`nan`/`NAN` are **not** refused |
-| Length / pointer API | negative len; null+nonzero; size overflow (`len+1`, `a+b`) | Same failure code 2 |
-| Capacity | `need = alen+blen+2` > `WAM_STRNUM_SLICE_SCRATCH_CAP` (65536) | Explicit hard cap |
-| Alloc failure | `@wam_strnum_slice_alloc` returns null | Tests inject via `@wam_strnum_slice_alloc_fail` with **small readable** inputs (not a huge-length probe) |
+| Embedded NUL | any `0` byte in `[ptr,ptr+len)` on either operand | **Local to this helper** (see above) |
+| Signed special | optional leading/trailing ASCII `isspace` (9..13,32); required `+`/`-`; case-insensitive whole-token `inf` \| `nan` only | gawk 5.2.1 strnum specials. **Not** `±infinity` (gawk field typeof=string / lexical). **Unsigned** `inf`/`nan`/`NAN` stay lexical |
+| Length / pointer API | negative len; null+nonzero; size overflow (`len+1`, `a+b`) | Before any buffer read |
+| Capacity | `need = alen+blen+2` > `WAM_STRNUM_SLICE_SCRATCH_CAP` (65536) | Before any buffer read |
+| Alloc failure | `@wam_strnum_slice_alloc` returns null | Tests inject via **test-only** `@wam_strnum_slice_alloc_fail` with small readable inputs |
 
 **Unordered NaN is never treated as equality.** Any signed NaN operand on this
 path is refused (2) rather than mapped through A2a's lexical fallback.
@@ -101,7 +129,7 @@ path is refused (2) rather than mapped through A2a's lexical fallback.
 | `pnan_vs_1` | 2 | signed `+nan` (not unordered-eq) |
 | `nnan_vs_1` | 2 | signed `-nan` |
 | `ninf_vs_nm5` | 2 | signed `-inf` (must not be coincidentally right) |
-| `embed_nul_12x003_vs_12` | 2 | embedded NUL |
+| `embed_nul_12x003_vs_12` | 2 | embedded NUL (helper-local) |
 | `embed_nul_12_vs_12x003` | 2 | embedded NUL |
 | `embed_nul_abx00c_vs_ab` | 2 | embedded NUL |
 | `embed_nul_trailing_12x00_vs_12` | 2 | embedded NUL |
@@ -110,11 +138,13 @@ path is refused (2) rather than mapped through A2a's lexical fallback.
 | `embed_nul_eq_both_12x003` | 2 | extra policy (NUL, former sign-agree) |
 | `embed_nul_leading_x0012_vs_12` | 2 | extra policy (NUL, former sign-agree) |
 
+Plus port-only whitespace refusals (`+inf `, `\v-nan`, `+NaN`, …). Lexical
+controls that must **not** over-refuse: unsigned `inf`/`nan`/`NAN`, `±infinity`,
+`+infx`, ordinary negatives, equal slices.
+
 Investigation had **43** gawk agrees + **8** pinned divergences. Under Option 2
 the **8** become refusals, and **4** former agrees that match the refusal class
-are also refusals. The remaining **39** controls stay equal-to-gawk. Negative
-controls (unsigned inf/nan, ordinary negatives, equal slices, NUL-free
-lookalikes) must not be over-refused.
+are also refusals. The remaining **39** controls stay equal-to-gawk.
 
 ## Pointer / buffer / scratch contract
 
@@ -127,9 +157,8 @@ lookalikes) must not be over-refused.
 - Ownership: caller owns inputs; helper does not free them.
 - Capacity: `WAM_STRNUM_SLICE_SCRATCH_CAP = 65536`.
 - Reentrancy / threads: per-call `malloc`/`free` scratch is reentrant if the
-  host allocator is. No process-global slice buffer. The inject flag
-  `@wam_strnum_slice_alloc_fail` is a process-global test hook (not for
-  production callers).
+  host allocator is. Production emission has **no** process-global inject
+  flag. Test hooks exist only in `llvm_awk_strnum_cmp_slices_test_runtime_ir/1`.
 
 ## Future integration (callers)
 
@@ -141,9 +170,9 @@ future PLAWK integration **must** define how return code 2 is handled and
 
 | Suite | expected | CI? |
 |-------|---------:|:---:|
-| `tests/core/test_wam_llvm_awk_strnum_cmp_slices_runtime.pl` | 12 | yes (fail-closed `plunit_counts`) |
+| `tests/core/test_wam_llvm_awk_strnum_cmp_slices_runtime.pl` | 13 | yes (fail-closed `plunit_counts`) |
 | `tests/core/test_wam_llvm_awk_strnum_cmp_slices_investigation.pl` | 4 | **no** -- local characterization |
-| Oracle `--port` | refusals 12, agree 39, api 6, negctrl 6 | via runtime suite |
+| Oracle `--port` | refusals 12 + ws extras, agree 39, api 6, negctrl 10 | via runtime suite |
 
 ### Base-fail / head-pass
 

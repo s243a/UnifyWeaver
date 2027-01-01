@@ -89,80 +89,48 @@ declare i32 @printf(i8*, ...)
 declare i32 @isdigit(i32)
 """
 
+def _ctrl(label: str, a: bytes, b: bytes, expect_typeof: tuple[str, str]) -> dict:
+    return {
+        "label": label,
+        "a": a,
+        "b": b,
+        "a_mode": "full",
+        "b_mode": "full",
+        "gawk_a": a,
+        "gawk_b": b,
+        "expect_typeof": expect_typeof,
+        "api_fail": False,
+        "api_expect": 2,
+    }
+
+
 # Negative controls (port mode): guard must NOT over-refuse these.
+# ±infinity / trailing junk are gawk lexical (string), not numeric specials.
 PORT_NEG_CONTROLS: list[dict] = [
-    {
-        "label": "negctrl_eq_slices",
-        "a": b"10",
-        "b": b"10",
-        "a_mode": "full",
-        "b_mode": "full",
-        "gawk_a": b"10",
-        "gawk_b": b"10",
-        "expect_typeof": ("strnum", "strnum"),
-        "api_fail": False,
-        "api_expect": 2,
-    },
-    {
-        "label": "negctrl_ordinary_neg",
-        "a": b"-5",
-        "b": b"1",
-        "a_mode": "full",
-        "b_mode": "full",
-        "gawk_a": b"-5",
-        "gawk_b": b"1",
-        "expect_typeof": ("strnum", "strnum"),
-        "api_fail": False,
-        "api_expect": 2,
-    },
-    {
-        "label": "negctrl_unsigned_inf",
-        "a": b"inf",
-        "b": b"1",
-        "a_mode": "full",
-        "b_mode": "full",
-        "gawk_a": b"inf",
-        "gawk_b": b"1",
-        "expect_typeof": ("string", "strnum"),
-        "api_fail": False,
-        "api_expect": 2,
-    },
-    {
-        "label": "negctrl_unsigned_nan",
-        "a": b"nan",
-        "b": b"1",
-        "a_mode": "full",
-        "b_mode": "full",
-        "gawk_a": b"nan",
-        "gawk_b": b"1",
-        "expect_typeof": ("string", "strnum"),
-        "api_fail": False,
-        "api_expect": 2,
-    },
-    {
-        "label": "negctrl_nul_free_lookalike",
-        "a": b"12x3",
-        "b": b"12",
-        "a_mode": "full",
-        "b_mode": "full",
-        "gawk_a": b"12x3",
-        "gawk_b": b"12",
-        "expect_typeof": ("string", "strnum"),
-        "api_fail": False,
-        "api_expect": 2,
-    },
-    {
-        "label": "negctrl_plus5_vs_1",
-        "a": b"+5",
-        "b": b"1",
-        "a_mode": "full",
-        "b_mode": "full",
-        "gawk_a": b"+5",
-        "gawk_b": b"1",
-        "expect_typeof": ("strnum", "strnum"),
-        "api_fail": False,
-        "api_expect": 2,
-    },
+    _ctrl("negctrl_eq_slices", b"10", b"10", ("strnum", "strnum")),
+    _ctrl("negctrl_ordinary_neg", b"-5", b"1", ("strnum", "strnum")),
+    _ctrl("negctrl_unsigned_inf", b"inf", b"1", ("string", "strnum")),
+    _ctrl("negctrl_unsigned_nan", b"nan", b"1", ("string", "strnum")),
+    _ctrl("negctrl_unsigned_NAN", b"NAN", b"1", ("string", "strnum")),
+    _ctrl("negctrl_nul_free_lookalike", b"12x3", b"12", ("string", "strnum")),
+    _ctrl("negctrl_plus5_vs_1", b"+5", b"1", ("strnum", "strnum")),
+    _ctrl("negctrl_plus_infinity_lexical", b"+infinity", b"1", ("string", "strnum")),
+    _ctrl("negctrl_minus_Infinity_lexical", b"-Infinity", b"1", ("string", "strnum")),
+    _ctrl("negctrl_plus_infx_junk", b"+infx", b"1", ("string", "strnum")),
+]
+
+# Extra port-only refusals: ASCII isspace around signed specials (gawk strnum).
+PORT_WS_REFUSALS: list[dict] = [
+    _ctrl("ws_refuse_pinf_sp", b"+inf ", b"1", ("strnum", "strnum")),
+    _ctrl("ws_refuse_sp_pinf", b" +inf", b"1", ("strnum", "strnum")),
+    _ctrl("ws_refuse_pinf_tab", b"+inf\t", b"1", ("strnum", "strnum")),
+    _ctrl("ws_refuse_tab_nnan", b"\t-nan", b"1", ("strnum", "strnum")),
+    _ctrl("ws_refuse_pinf_cr", b"+inf\r", b"1", ("strnum", "strnum")),
+    _ctrl("ws_refuse_vt_nnan", b"\v-nan", b"1", ("strnum", "strnum")),
+    _ctrl("ws_refuse_ff_pinf", b"\f+inf", b"1", ("strnum", "strnum")),
+    _ctrl("ws_refuse_vt_pinf_ff", b"\v+inf\f", b"1", ("strnum", "strnum")),
+    _ctrl("ws_refuse_pNaN", b"+NaN", b"1", ("strnum", "strnum")),
+    _ctrl("ws_refuse_sp_nNaN_cr", b" -NaN\r", b"1", ("strnum", "strnum")),
 ]
 
 OPS = ("<", "<=", "==", "!=", ">=", ">")
@@ -457,11 +425,22 @@ def a2a_ir() -> str:
     return p.stdout
 
 
-def port_ir() -> str:
+def port_ir(*, test_hooks: bool = True) -> str:
+    """Return A2e fragment. test_hooks=True for inject/scan-counter (oracle/tests)."""
+    pred = (
+        "llvm_awk_strnum_cmp_slices_test_runtime_ir/1"
+        if test_hooks
+        else "llvm_awk_strnum_cmp_slices_runtime_ir/1"
+    )
+    call = (
+        "llvm_awk_strnum_cmp_slices_test_runtime_ir(IR)"
+        if test_hooks
+        else "llvm_awk_strnum_cmp_slices_runtime_ir(IR)"
+    )
     script = (
         "use_module('src/unifyweaver/targets/wam_llvm_target',"
-        "[llvm_awk_strnum_cmp_slices_runtime_ir/1]),"
-        "llvm_awk_strnum_cmp_slices_runtime_ir(IR),write(IR),halt."
+        f"[{pred}]),"
+        f"{call},write(IR),halt."
     )
     p = subprocess.run(
         ["swipl", "-q", "-g", script],
@@ -471,6 +450,9 @@ def port_ir() -> str:
         check=True,
     )
     return p.stdout
+
+
+WAM_STRNUM_SLICE_SCRATCH_CAP = 65536
 
 
 def resolve_len(buf: bytes, mode: str) -> tuple[str, int]:
@@ -490,6 +472,12 @@ def resolve_len(buf: bytes, mode: str) -> tuple[str, int]:
         # alen such that need == 2^63 with blen=0: after_a=alen+1, need=after_a+1
         # ⇒ alen+2 == 2^63 ⇒ alen == 2^63-2
         return "buf", (1 << 63) - 2
+    if mode == "cap_plus1":
+        # need = alen + 0 + 2 = CAP+1 ⇒ alen = CAP-1 (must NOT scan)
+        return "buf", WAM_STRNUM_SLICE_SCRATCH_CAP - 1
+    if mode == "exact_cap":
+        # need = alen + 0 + 2 = CAP ⇒ alen = CAP-2 (may scan after alloc/copy)
+        return "buf", WAM_STRNUM_SLICE_SCRATCH_CAP - 2
     if mode.startswith("prefix"):
         n = int(mode[len("prefix") :])
         return "buf", n
@@ -631,14 +619,88 @@ def run_hybrid(cs: list[dict], scratch: Path, *, reverse: bool = False) -> list[
     return _clang_run(mod, scratch, "hybrid_rl" if reverse else "hybrid")
 
 
-def run_port(cs: list[dict], scratch: Path, *, reverse: bool = False) -> list[int]:
-    body = port_ir()
+def run_port(
+    cs: list[dict],
+    scratch: Path,
+    *,
+    reverse: bool = False,
+    body: str | None = None,
+    name: str | None = None,
+) -> list[int]:
+    if body is None:
+        body = port_ir(test_hooks=True)
     if "define i32 @wam_strnum_cmp_slices" not in body:
         raise SystemExit("FATAL: port fragment missing define")
-    if "@wam_strnum_slice_alloc_fail" not in body:
-        raise SystemExit("FATAL: port fragment missing alloc-fail inject hook")
     mod = "\n".join([PORT_MOD, a2a_ir(), body, build_driver(cs, reverse=reverse)])
-    return _clang_run(mod, scratch, "port_rl" if reverse else "port")
+    tag = name or ("port_rl" if reverse else "port")
+    return _clang_run(mod, scratch, tag)
+
+
+def assert_production_has_no_test_hooks() -> None:
+    prod = port_ir(test_hooks=False)
+    if "@wam_strnum_slice_alloc_fail" in prod or "@wam_strnum_slice_scan_count" in prod:
+        raise SystemExit("FATAL: production A2e fragment leaked test hooks")
+    if "test_hooks" in prod:
+        raise SystemExit("FATAL: mustache test_hooks leaked into production IR")
+    print("PRODUCTION_NO_TEST_HOOKS_OK")
+
+
+def run_cap_overflow_scan_probes(
+    scratch: Path, body: str
+) -> tuple[list[int], list[int]]:
+    """Overflow + cap+1 must return 2 with scan_count=0; exact cap may scan.
+
+    Uses malloc for the exact-cap readable buffer; overflow/cap+1 use a
+    1-byte object with oversized lengths that must fail before any load.
+    """
+    if "@wam_strnum_slice_scan_count" not in body:
+        raise SystemExit("FATAL: test fragment missing scan counter")
+    cap = WAM_STRNUM_SLICE_SCRATCH_CAP
+    driver = f"""
+declare i8* @memset(i8*, i32, i64)
+@.x = private constant [1 x i8] c"x"
+@.one = private constant [2 x i8] c"1\\00"
+@.outfmt = private constant [4 x i8] c"%d\\0A\\00"
+define i32 @main() {{
+entry:
+  %fmt = getelementptr [4 x i8], [4 x i8]* @.outfmt, i64 0, i64 0
+  %xp = getelementptr [1 x i8], [1 x i8]* @.x, i64 0, i64 0
+  %one = getelementptr [2 x i8], [2 x i8]* @.one, i64 0, i64 0
+
+  ; probe_size_overflow: INT64_MAX lengths — must fail before scan
+  store i64 0, i64* @wam_strnum_slice_scan_count
+  %r0 = call i32 @wam_strnum_cmp_slices(i8* %xp, i64 {INT64_MAX}, i8* %xp, i64 {INT64_MAX})
+  call i32 (i8*, ...) @printf(i8* %fmt, i32 %r0)
+  %sc0 = load i64, i64* @wam_strnum_slice_scan_count
+  %sci0 = trunc i64 %sc0 to i32
+  call i32 (i8*, ...) @printf(i8* %fmt, i32 %sci0)
+
+  ; probe_cap_plus_1: need = CAP+1 — must fail before scan
+  store i64 0, i64* @wam_strnum_slice_scan_count
+  %r1 = call i32 @wam_strnum_cmp_slices(i8* %xp, i64 {cap - 1}, i8* null, i64 0)
+  call i32 (i8*, ...) @printf(i8* %fmt, i32 %r1)
+  %sc1 = load i64, i64* @wam_strnum_slice_scan_count
+  %sci1 = trunc i64 %sc1 to i32
+  call i32 (i8*, ...) @printf(i8* %fmt, i32 %sci1)
+
+  ; probe_exact_cap: need = CAP with a real readable buffer
+  %buf = call i8* @malloc(i64 {cap - 2})
+  call i8* @memset(i8* %buf, i32 49, i64 {cap - 2})  ; fill with '1'
+  store i64 0, i64* @wam_strnum_slice_scan_count
+  %r2 = call i32 @wam_strnum_cmp_slices(i8* %buf, i64 {cap - 2}, i8* null, i64 0)
+  call i32 (i8*, ...) @printf(i8* %fmt, i32 %r2)
+  %sc2 = load i64, i64* @wam_strnum_slice_scan_count
+  %sci2 = trunc i64 %sc2 to i32
+  call i32 (i8*, ...) @printf(i8* %fmt, i32 %sci2)
+  call void @free(i8* %buf)
+  ret i32 0
+}}
+"""
+    mod = "\n".join([PORT_MOD, a2a_ir(), body, driver])
+    nums = _clang_run(mod, scratch, "port_cap_probe")
+    if len(nums) != 6:
+        raise SystemExit(f"FATAL: cap probe count {len(nums)} != 6")
+    return nums[0::2], nums[1::2]
 
 
 def build_matrix_md(
@@ -804,13 +866,27 @@ def run_port_mode() -> int:
     print(f"CASE_LABEL_COUNT={len(cases)}")
     print(f"PORT_REFUSAL_COUNT={len(EXPECTED_PORT_REFUSALS)}")
     print("PORT_REFUSAL_LABELS=" + ",".join(sorted(EXPECTED_PORT_REFUSALS)))
+    assert_production_has_no_test_hooks()
+
+    test_body = port_ir(test_hooks=True)
+    if "@wam_strnum_slice_alloc_fail" not in test_body:
+        print("FATAL: test fragment missing alloc-fail inject hook", file=sys.stderr)
+        return 16
+    if "@wam_strnum_slice_scan_count" not in test_body:
+        print("FATAL: test fragment missing scan counter", file=sys.stderr)
+        return 16
 
     with tempfile.TemporaryDirectory(prefix="a2e_port_") as td:
         scratch = Path(td)
-        port_lr = run_port(cases, scratch, reverse=False)
+        port_lr = run_port(cases, scratch, reverse=False, body=test_body)
         # Directly exercise RL order on the same cases (not sign-inference alone).
-        port_rl = run_port(cases, scratch, reverse=True)
-        neg_lr = run_port(PORT_NEG_CONTROLS, scratch, reverse=False)
+        port_rl = run_port(cases, scratch, reverse=True, body=test_body)
+        neg_lr = run_port(PORT_NEG_CONTROLS, scratch, reverse=False, body=test_body)
+        ws_lr = run_port(PORT_WS_REFUSALS, scratch, reverse=False, body=test_body, name="port_ws")
+
+        # Cap / overflow must fail with scan_count==0 (no buffer reads).
+        # exact_cap uses a real malloc'd buffer of CAP-2 bytes (not a 64KiB constant).
+        probe_results, probe_scans = run_cap_overflow_scan_probes(scratch, test_body)
 
     if len(port_lr) != len(cases) or len(port_rl) != len(cases):
         print("FATAL: port result count mismatch", file=sys.stderr)
@@ -907,6 +983,35 @@ def run_port_mode() -> int:
         neg_ok += 1
         print(f"NEGCTRL_OK {lab} port={lr} gawk={gref} typeof={ta}/{tb}")
 
+    ws_ok = 0
+    for c, lr in zip(PORT_WS_REFUSALS, ws_lr):
+        lab = c["label"]
+        if lr != 2:
+            unexpected.append(f"{lab}: expected ws refusal 2 got {lr}")
+            continue
+        ws_ok += 1
+        print(f"WS_REFUSAL_OK {lab} port=2")
+
+    # Scan probe: overflow + cap+1 => result 2 and scan_count 0; exact cap may scan.
+    if probe_results[0] != 2 or probe_scans[0] != 0:
+        unexpected.append(
+            f"probe_size_overflow result={probe_results[0]} scans={probe_scans[0]}"
+        )
+    else:
+        print("NOSCAN_OK probe_size_overflow result=2 scans=0")
+    if probe_results[1] != 2 or probe_scans[1] != 0:
+        unexpected.append(
+            f"probe_cap_plus_1 result={probe_results[1]} scans={probe_scans[1]}"
+        )
+    else:
+        print("NOSCAN_OK probe_cap_plus_1 result=2 scans=0")
+    if probe_results[2] == 2:
+        unexpected.append("probe_exact_cap unexpectedly refused")
+    elif probe_scans[2] < 1:
+        unexpected.append(f"probe_exact_cap expected scans>=1 got {probe_scans[2]}")
+    else:
+        print(f"CAP_OK probe_exact_cap result={probe_results[2]} scans={probe_scans[2]}")
+
     # The investigation's 43 agrees minus 4 policy reclassifications = 39.
     expected_agree = 43 - len(EXPECTED_PORT_EXTRA_REFUSALS)
     print(f"AGREE_COUNT={agree}")
@@ -917,6 +1022,7 @@ def run_port_mode() -> int:
     print(f"TYPEOF_OK_COUNT={typeof_ok}")
     print(f"PORT_RL_OK_COUNT={rl_ok}")
     print(f"NEGCTRL_OK_COUNT={neg_ok}")
+    print(f"WS_REFUSAL_OK_COUNT={ws_ok}")
     print(f"EXPECTED_AGREE_COUNT={expected_agree}")
 
     for lab in sorted(EXPECTED_PINNED_DISAGREE):
@@ -932,6 +1038,8 @@ def run_port_mode() -> int:
         unexpected.append(f"api_ok {api_ok} != 6")
     if neg_ok != len(PORT_NEG_CONTROLS):
         unexpected.append(f"negctrl {neg_ok} != {len(PORT_NEG_CONTROLS)}")
+    if ws_ok != len(PORT_WS_REFUSALS):
+        unexpected.append(f"ws_refuse {ws_ok} != {len(PORT_WS_REFUSALS)}")
     if rl_ok != len(cases):
         unexpected.append(f"rl_ok {rl_ok} != {len(cases)}")
 
@@ -1093,9 +1201,20 @@ def main() -> int:
     if args.regenerate:
         outdir = Path(args.regenerate)
         ensure_regenerate_dir(outdir)
-        (outdir / "phase1_gawk_vs_hybrid.md").write_text(md)
-        (outdir / "phase1_signed_specials.md").write_text(specials_md)
-        (outdir / "gawk_version.txt").write_text(gawk_ver)
+        # Exclusive create (mode 'x'): refuse if a name races into existence.
+        for name, text in (
+            ("phase1_gawk_vs_hybrid.md", md),
+            ("phase1_signed_specials.md", specials_md),
+            ("gawk_version.txt", gawk_ver),
+        ):
+            path = outdir / name
+            try:
+                with open(path, "x", encoding="utf-8") as fh:
+                    fh.write(text)
+            except FileExistsError as exc:
+                raise SystemExit(
+                    f"FATAL: --regenerate refused existing name {path}"
+                ) from exc
         print(f"REGENERATED dir={outdir}")
         print("CHARACTERIZATION_OK")
         return 0

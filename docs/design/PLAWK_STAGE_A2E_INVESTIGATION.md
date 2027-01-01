@@ -138,6 +138,10 @@ scratch, inject alloc-fail, A2a-only cascade, **no callers**. See
 `PLAWK_STAGE_A2E_RUNTIME_PORT.md` for the refusal policy table and port counts
 (8 pinned refusals + 4 extra policy refusals; **39** remaining agrees).
 
+**Local policy (John):** embedded-NUL refusal is **only** for values compared by
+`@wam_strnum_cmp_slices` — not a PLAWK-wide NUL ban. NUL-delimited records
+(RS/ORS-style) and length-aware embedded-NUL compare are separate/later work.
+
 ## Alternatives (historical Dot Round 1)
 
 1. Port hybrid byte-identical, pin the 8 cells (accepts silent NUL wrongs) — **not chosen**.
