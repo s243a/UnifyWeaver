@@ -2,7 +2,8 @@
 
 **Status:** built, and run once on a card, on 31 December 2026: every count of the full English
 category graph is right. See [Results](#results-on-the-card). Section 8 adds the choice of a
-parent by those counts, run once too. dot reviewed the first draft
+parent by those counts, run once too. Keeping both right while
+links change is a design of its own, [PTX_SWEEP_DIFFS_DESIGN.md](PTX_SWEEP_DIFFS_DESIGN.md). dot reviewed the first draft
 (430282a0) and the code before the run (8f1cb456); its points are folded in and marked **[dot]**.
 Companion to [PTX_PREDICATE_BODIES.md](PTX_PREDICATE_BODIES.md), whose §0 keeps row
 ops and whole-array programs apart. This is the second kind, for PTX.
