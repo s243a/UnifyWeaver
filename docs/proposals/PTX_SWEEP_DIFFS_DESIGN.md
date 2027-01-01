@@ -1,8 +1,8 @@
 # Keeping the counts and picks right while links change
 
-**Status:** built and tested without a card, January 2027. dot reviewed the first draft (434836a5) and
-cleared the argument and the direction; its conditions are folded in and marked **[dot]**. It hasn't
-run on a card, so every time on one is an estimate. It builds on [PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md), the sweep and the pick.
+**Status:** built, and right in its one run on John's card on 1 January 2027: 218 updates of the full graph,
+92 ms for a median move of one category (section 8). dot reviewed the first draft (434836a5) and
+cleared the argument and the direction; its conditions are folded in and marked **[dot]**. It builds on [PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md), the sweep and the pick.
 
 The idea is John's (1 January 2027): keep the kernel, and bring the graph up to date with diffs
 instead of preparing it again, for "essentially a realtime workflow". So is the padded table of
@@ -17,8 +17,8 @@ section 4. The whole job takes 11.4 s on his card, and 8.3 s of that prepares th
   was and as it is, and add the difference to the counts. The sweep kernel does it as it
   stands, on a small input.
 - **The parents stay on the card,** in rows with room to spare. An edit writes a few numbers,
-  and every category's closest parent is picked again. That took 6 ms with rows without gaps; with
-  them it has to be measured.
+  and every category's closest parent is picked again. That took 6 ms with rows without gaps, and 5
+  to 46 ms with them, and why it varies is open (section 8).
 - **On a full-size stand-in,** moving one category touches 1 column and 8,500 rows at the
   median, out of 2.6 million columns and 1.26 million rows. NumPy needs 38 ms to work out which.
 
@@ -98,7 +98,8 @@ have at most 11, and the longest has 29.
   none, the row moves to the end, with twice the room. When the end is used up, the table is made
   anew.
 - *All categories are picked again.* That is simpler than working out whose parents changed, and
-  the card did it in 6 ms, without gaps. A list of them comes only if the new time asks for it
+  the card did it in 6 ms, without gaps. A list of them comes only if the new time asks for it, and it
+  doesn't yet: the host takes longer (section 8)
   **[dot]**. Such a list is long too: 7,000 categories at the median for one move, 78,000 for ten.
 - *Writing the changes* is a third kernel: `table[index[i]] = value[i]`, each index once. It
   serves the parents, the numbers of children and the counts.
@@ -110,7 +111,8 @@ rows that is some 100 KB.
 
 ## 5. What it costs
 
-These are the model's numbers. Those of what was built are in section 7, and a little lower.
+These are the model's numbers, from before anything ran on a card. Those of what was built are in
+section 7, and the card's in section 8.
 
 The stand-in has 2,626,599 categories and 9,914,482 links, no loops and 46 levels. An edit takes a
 link at random and gives its child the parent of another link. "Host" is NumPy on one thread of a
@@ -144,7 +146,7 @@ moves, 2 had over 60,000 columns and were left out.
 So `Work` adds up every link and node that the searches look at, on both sides, and a fixed amount for
 each launch. Past half of what the whole graph would come to, the searches stop, before the next
 step's links are gathered. The update then sweeps the whole graph as it will be, and goes on like any
-other. Half is a guess until a card has measured it. The sweep takes fewer columns at a time when the
+other. Half was a guess, and section 8 has what the card says to it. The sweep takes fewer columns at a time when the
 card's memory is short, and says so before its first launch if not one slice fits.
 
 **Wikipedia itself differs.** Its categories have 4,698 others above them on average, against 3,092
@@ -212,7 +214,7 @@ it. The facts have two columns so far.
 - *The model* was right on 28,800 updates of small graphs, 8,021 of which changed loops, and on 200 of each
   real slice. After 398 moves at full size, its counts and picks were those of #4734's C++ program.
 
-- *At full size, without a card:* the run of step 2 was rehearsed on the stand-in with the simulator in the
+- *At full size, without a card:* the run of section 8 was rehearsed on the stand-in with the simulator in the
   card's place, and fewer moves. After 131 updates with 2,480 moves all counts and picks are those of the C++
   program on the changed graph. So they are after one batch of 1,000 moves of any size, which was too much
   work and became a whole recount, and 10 single moves on top.
@@ -226,20 +228,63 @@ In that rehearsal the host needed, without the simulated kernels:
 | 100, likewise | 3 | 632 | | 806 |
 | 1,000, likewise | 2 | 2,201 | | 2,201 |
 
-Writing the changes into the tables took 0.07 to 3 ms of it in NumPy. What the card adds is for the run to show:
-two launches for most updates, the writes and the pick.
+Writing the changes into the tables took 0.07 to 3 ms of it in NumPy. What the card adds
+is in the next section.
 
-## 8. Steps
+## 8. Results on the card
+
+One run at 21fe166f on John's GTX 1660 SUPER (6 GB, driver 591.74, WSL2), with nothing else heavy
+running. The receipt says `complete`. It and the log are in
+[`results/gpu_sweep_diffs.jsonl`](../../examples/ptx_category_neighbours/results/gpu_sweep_diffs.jsonl).
+110 s in all, 3.0 GB of memory at most.
+
+- **Small graphs:** 60 graphs, 300 updates, no answer wrong.
+- **The full graph:** it starts from the counts and picks that are known. 218 updates move 3,800 categories and
+  change 64,550 counts. At the end all counts are those of a recount by the sweep as it was merged, all
+  picks are those worked out from the facts, and the facts are the ledger's. This was compared once, after
+  the last update. In between, every table's writes were checked for their range, not the answers.
+
+| moved at once | updates | median, ms | 90% within | slowest |
+|---|---|---|---|---|
+| 1 | 200 | 92 | 128 | 3,479 |
+| 10, with at most 512 below each | 10 | 185 | | 793 |
+| 100, of any size | 5 | 1,571 | | 10,883 |
+| 1,000, with at most 512 below each | 3 | 1,285 | | 1,424 |
+
+Where the time goes, medians of the updates that were done in parts, in ms:
+
+| moved at once | host | sweeps | writes | pick | all |
+|---|---|---|---|---|---|
+| 1 | 57 | 13 | 0.6 | 22 | 92 |
+| 10 | 127 | 25 | 0.9 | 22 | 185 |
+| 100 | 530 | 83 | 1.5 | 46 | 693 |
+| 1,000 | 1,049 | 153 | 1.2 | 5 | 1,285 |
+
+- **The host sets the time,** as expected: NumPy's two searches and the two small layouts. The estimate was under
+  100 ms for a median move. For scale, the whole job takes 11.4 s, 8.3 s of them for the graph.
+- **The pick's launch took about 4, 20 or 43 ms,** for dozens of updates in a row each, though its work is the
+  same every time. The log doesn't say why. The card's clock could do that, which slows down when there is
+  little to do, but nobody has looked. So differences of some 10 ms between rows mean nothing.
+- **The slow ones:** the slowest single move changed what is above 244,113 columns. 194 of 200 took
+  under 200 ms.
+- **Two whole recounts,** both among the batches of 100, at 10.8 and 10.9 s. The slowest move had 86% of the work
+  that leads to one and took 3.5 s, so half of the whole graph's work is a low limit. At that move's pace,
+  a recount pays from about 1.3 times the whole graph's work. That is from one update, and #4755 makes recounts
+  cheaper, so it stays at half until both are in one place and measured.
+- **No row ran out of room** in a way that made the tables anew. The small graphs did that 49 times.
+
+The moves are made up: a random link's child goes under another random link's parent. Real edits may be
+smaller, and these times are from one run on one card.
+
+## 9. Steps
 
 Each needs John's word before it starts.
 
 1. *Done:* the above, in the cloud.
-2. One run on John's card, after review: `gpu_check_diffs.py run`. Small graphs first, then the full
-   graph from its known counts and picks, then a fixed list of moves: 200 single ones, 10 of 10, 5 of 100
-   and 3 of 1,000. Each update is timed in its parts, and whole recounts are logged with the rest. At the
-   end the sweep as it was merged counts the changed graph again, and all must agree. The moves come from
+2. *Done:* one run on John's card, `gpu_check_diffs.py run`. Small graphs first, then the full
+   graph from its known counts and picks, then a fixed list of moves. The moves come from
    a ledger of the facts that shares nothing with what is checked **[dot]**. The watcher draws them again
    from the file, and holds every line of the log and every file against them, byte for byte. A rehearsal
    that is given the counts at the start doesn't count again at the end. Its receipt says so, and the C++
    program has to do it.
-3. Compiled searches, if step 2 shows that they set the time. New and deleted categories.
+3. Compiled searches and small layouts, since they set the time. New and deleted categories.
