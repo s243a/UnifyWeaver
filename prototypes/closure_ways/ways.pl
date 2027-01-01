@@ -43,6 +43,11 @@ row(K, Row) :-
 
 swept_span(P, N) :- loop(P, K), row(K, Row), length(Row, N).
 
+swept_closest(X, P) :-                                    % closest/2, by these counts
+    aggregate_all(min(N, P1),
+                  ( broader(X, P1), children(P1, W), W >= 2, W =< 32, swept_span(P1, N) ),
+                  min(_, P)).
+
 % ---- By diffs: way 3, and way 4. gone/2 and come/2 are the diff of broader/2.
 
 after(C, P) :- broader(C, P), \+ gone(C, P).
@@ -91,9 +96,9 @@ closest_after(X, P) :-
 % both means that each side keeps a copy.
 
 :- discontiguous place/3.
-place(1, cpu, [broader/2, below/2, loop/2, up/2, row/2, swept_span/2, children/2, closest/2]).
+place(1, cpu, [broader/2, below/2, loop/2, up/2, row/2, swept_span/2, children/2, swept_closest/2]).
 place(2, cpu, [broader/2, below/2, loop/2, up/2]).
-place(2, gpu, [row/2, swept_span/2, children/2, closest/2]).
+place(2, gpu, [row/2, swept_span/2, children/2, swept_closest/2]).
 place(3, both, [broader/2, after/2]).
 place(3, cpu, [gone/2, come/2, kept/2, changed/1, affected/1, near_old/1, near_new/1, part_old/2, part_new/2]).
 place(3, gpu, [span/2, old/2, new/2, span_after/2, children_after/2, closest_after/2]).
@@ -103,26 +108,34 @@ place(4, gpu, [broader/2, after/2, kept/2, changed/1, affected/1, near_old/1, ne
 
 on(Way, PI, Side) :- place(Way, Where, PIs), memberchk(PI, PIs), ( Where == both -> member(Side, [cpu, gpu]) ; Side = Where ).
 
-% span/2 stands for the counts: swept_span/2 in ways 1 and 2, those kept from the last update in 3 and 4
-reads(Way, PI, Q) :- calls(PI, Q0), ( Way < 3, Q0 == span/2 -> Q = swept_span/2 ; Q = Q0 ).
+%  reads(+Way, +PI, -Q): a clause of PI calls Q. span/2 in ways 3 and 4 stands for the counts
+%  that the last update left, a table that is kept and not worked out again.
+reads(Way, PI, _) :- Way >= 3, PI == span/2, !, fail.
+reads(_, Name/Arity, Q) :-
+    functor(H, Name, Arity),
+    ( predicate_property(H, defined) -> true ; throw(error(not_defined(Name/Arity), _)) ),
+    clause(H, B), called(B, Q).
 
-calls(span/2, _) :- !, fail.
-calls(node/1, _) :- !, fail.                              % the numbers 1..N, known to both
-calls(Name/Arity, Q) :- functor(H, Name, Arity), catch(clause(H, B), _, fail), called(B, Q).
-
-called(V, _) :- var(V), !, fail.
+%  Anything that isn't understood here is an error, and not taken for a call that reads nothing.
+called(V, _) :- var(V), !, throw(error(call_of_a_variable, _)).
 called((A, B), Q) :- !, ( called(A, Q) ; called(B, Q) ).
 called((A ; B), Q) :- !, ( called(A, Q) ; called(B, Q) ).
-called(\+ A, Q) :- !, called(A, Q).
-called(distinct(_, A), Q) :- !, called(A, Q).
-called(findall(_, A, _), Q) :- !, called(A, Q).
-called(aggregate_all(_, A, _), Q) :- !, called(A, Q).
-called(start_tabling(_, A), Q) :- !, called(A, Q).
-called(G, Name/Arity) :- functor(G, Name, Arity), \+ predicate_property(G, built_in), \+ predicate_property(G, imported_from(_)).
+called(Wrapped, Q) :- wraps(Wrapped, A), !, called(A, Q).
+called(G, Q) :- functor(G, Name, Arity), ( reads_nothing(Name/Arity) -> fail ; Q = Name/Arity ).
 
-%  crosses(+Way, -PI, -From, -To): one side reads what only the other has
+wraps(\+ A, A).
+wraps(distinct(_, A), A).
+wraps(findall(_, A, _), A).
+wraps(aggregate_all(_, A, _), A).
+wraps(start_tabling(_, A), A).
+
+reads_nothing(PI) :- memberchk(PI, [true/0, (=)/2, (\==)/2, (>=)/2, (=<)/2, (is)/2, length/2, ord_union/2, ord_union/3,
+                                    node/1]).     % the numbers 1..N, known to both
+
+%  crosses(+Way, -PI, -From, -To): one side reads what only the other has. This is who depends on
+%  whom. It is no plan of transfers: when, in what form and under which version isn't said.
 crosses(Way, PI, From, To) :-
-    distinct(PI-To, ( place(Way, _, PIs), member(R, PIs), on(Way, R, To), reads(Way, R, PI), PI \== node/1,
+    distinct(PI-To, ( place(Way, _, PIs), member(R, PIs), on(Way, R, To), reads(Way, R, PI),
                       ( on(Way, PI, _) -> true ; throw(error(no_place(Way, PI), _)) ),
                       \+ on(Way, PI, To) )),
     on(Way, PI, From).
@@ -146,7 +159,7 @@ answers(Count, Pick, Cs, Ps) :-
 right :-
     random_between(1, 12, N), M is 2 * N, random_between(0, M, L), graph(N, L),
     answers(span, closest, Cs, Ps), length(Cs, N),
-    answers(swept_span, closest, Cs, Ps),
+    answers(swept_span, swept_closest, Cs, Ps),
     answers(span_after, closest_after, Ca, Pa),
     findall(C-P, after(C, P), Ls),
     abolish_all_tables, retractall(broader(_, _)), retractall(gone(_, _)), retractall(come(_, _)),
