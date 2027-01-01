@@ -212,14 +212,7 @@ class Layout:
     def __init__(self, n: int, node: np.ndarray, nxt: np.ndarray, wanted: Optional[np.ndarray] = None) -> None:
         self.seconds: Dict[str, float] = {}
         t = time.perf_counter()
-        node, nxt = np.asarray(node), np.asarray(nxt)
-        if not 0 <= n <= MAX_ITEMS or max(node.size, nxt.size) > MAX_ITEMS:
-            raise ValueError("the graph is too large for 32-bit positions")
-        if node.ndim != 1 or node.shape != nxt.shape or (node.size and {node.dtype.kind, nxt.dtype.kind} - set("iu")):
-            raise ValueError("links are two columns of whole numbers, as long as each other")
-        node, nxt = node.astype(np.int64), nxt.astype(np.int64)
-        if len(node) and (min(node.min(), nxt.min()) < 0 or max(node.max(), nxt.max()) >= n):
-            raise ValueError("a link names a node that isn't one of 1..nodes")
+        node, nxt = self._given(n, node, nxt)
         self.n = n
         links = _unique(node * n + nxt) if n else node
         node, nxt = (links // n, links % n) if n else (node, nxt)
@@ -272,6 +265,18 @@ class Layout:
         self.first_row = np.searchsorted(self.level, np.arange(self.level[-1] + 2 if self.rows else 1))
         self._lap("rows", t)
         self.check()
+
+    @staticmethod
+    def _given(n: int, node: np.ndarray, nxt: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        node, nxt = np.asarray(node), np.asarray(nxt)
+        if not 0 <= n <= MAX_ITEMS or max(node.size, nxt.size) > MAX_ITEMS:
+            raise ValueError("the graph is too large for 32-bit positions")
+        if node.ndim != 1 or node.shape != nxt.shape or (node.size and {node.dtype.kind, nxt.dtype.kind} - set("iu")):
+            raise ValueError("links are two columns of whole numbers, as long as each other")
+        node, nxt = node.astype(np.int64), nxt.astype(np.int64)
+        if len(node) and (min(node.min(), nxt.min()) < 0 or max(node.max(), nxt.max()) >= n):
+            raise ValueError("a link names a node that isn't one of 1..nodes")
+        return node, nxt
 
     def _narrow(self, wanted: np.ndarray, seed_row: np.ndarray, seed_col: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         """Columns for the wanted nodes only, side by side in the order they had."""
@@ -419,10 +424,11 @@ class Gather:
     ``facts`` are the table's rows as Prolog has them: nodes 1..n, in order, a
     repeated fact as often as it is given. SWI counts a repeat in ``children/2``
     and goes over it in ``closest/2``, so both keep it; only the sweep's own
-    ``Layout`` drops it. Inside, nodes are 0..n-1.
+    ``Layout`` drops it. Inside, nodes are 0..n-1. ``native`` prepares both in
+    C++ (sweep_layout.py), with the same arrays.
     """
 
-    def __init__(self, pick: Mapping[str, Any], n: int, facts: np.ndarray) -> None:
+    def __init__(self, pick: Mapping[str, Any], n: int, facts: np.ndarray, *, native: Any = None) -> None:
         sweep, facts = pick["sweep"], np.asarray(facts)
         if sweep["own_loop"] != "excluded" or sweep["table"] != pick["table"]:
             raise ValueError("the sweep isn't one that this pick can read")
@@ -433,14 +439,14 @@ class Gather:
             return facts[:, k - 1].astype(np.int64) - 1
 
         self.n = n
-        self.layout = Layout(n, column(sweep["node"]), column(sweep["next"]))
+        self.layout = (native.layout if native else Layout)(n, column(sweep["node"]), column(sweep["next"]))
         t = time.perf_counter()
         asker, offered = column(pick["asker"]), column(pick["offered"])
         counted = column(pick["degree"]) if pick["degree"] else asker[:0]
         for c in (asker, offered, counted):
             if len(c) and not 0 <= c.min() <= c.max() < n:
                 raise ValueError("a fact names a node that isn't one of 1..nodes")
-        self.at, self.to = _csr(n, asker, offered)
+        self.at, self.to = (native.csr if native else _csr)(n, asker, offered)
         self.degree = np.bincount(counted, minlength=n)
         self.row_of = self.layout.row[self.layout.comp]      # a node's count, by way of its component
         self.check()
@@ -940,16 +946,26 @@ class SweepOp:
         began = time.perf_counter()
         for name in ("state", "counts"):                      # once, not per launch
             self._check(cu.cuMemsetD32(self._at(name), 0, self.buffers[name][1] // 4))
+        self._check(cu.cuCtxSynchronize())
+        parts = {"clear": time.perf_counter() - began, "lists": 0.0, "send": 0.0}
         self.launch_ms = []
-        for launch in layout.launches(self.slices):
+        launches = layout.launches(self.slices)
+        while True:
+            t = time.perf_counter()
+            launch = next(launches, None)
+            parts["lists"] += time.perf_counter() - t
+            if launch is None:
+                break
+            t = time.perf_counter()
             self._put("rows", launch.rows)
             self._put("levels", launch.levels)
             self._put("seeds", launch.seeds)
+            parts["send"] += time.perf_counter() - t
             self.launch_ms.append(self._launch(self.fn, launch.slices, THREADS, PARAMS,
                                                (len(launch.levels) - 1, launch.column, self.slices)))
             if limit is not None and time.perf_counter() - began > limit:
                 raise TimeoutError(f"over {limit} seconds after {len(self.launch_ms)} launches")
-        self.seconds["launches"] = sum(self.launch_ms) / 1e3
+        self.seconds.update(parts, launches=sum(self.launch_ms) / 1e3)
         self.seconds["sweep"] = time.perf_counter() - began
         self.check_margins()                                  # nothing is to read a damaged sweep
         self.swept = True
@@ -958,7 +974,10 @@ class SweepOp:
         """The count of every row, read back from a whole sweep."""
         if not self.swept:
             raise RuntimeError("there are no counts of a whole sweep on the card")
-        return self._get(self._at("counts"), self.layout.rows)
+        t = time.perf_counter()
+        counts = self._get(self._at("counts"), self.layout.rows)
+        self.seconds["read"] = time.perf_counter() - t
+        return counts
 
     def run(self, *, limit: Optional[float] = None) -> np.ndarray:
         """The sweep, and the count of every row."""
@@ -1013,12 +1032,13 @@ class PickOp(SweepOp):
         if not self.swept:
             raise RuntimeError("there are no counts of a whole sweep on the card")
         self._check(self.cu.cuCtxSetCurrent(self.ctx))
-        n = self.gather.n
+        n, t = self.gather.n, time.perf_counter()
         self._check(self.cu.cuMemsetD32(self._at("picks"), NO_ROW, self.buffers["picks"][1] // 4))
         self.pick_ms = self._launch(self.pick_fn, -(-n // THREADS), THREADS, PICK_PARAMS, (n,)) if n else 0.0
         picks = self._get(self._at("picks"), n)
         if (picks > n).any():                                 # NO_ROW too: the kernel writes every one
             raise AssertionError("a node has no answer written, or one that is no node")
+        self.seconds["pick"] = time.perf_counter() - t
         return picks
 
     def run(self, *, limit: Optional[float] = None) -> np.ndarray:
