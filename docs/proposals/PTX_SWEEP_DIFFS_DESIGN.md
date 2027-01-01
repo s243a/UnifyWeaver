@@ -352,12 +352,14 @@ Medians of the updates that were done in parts, in ms, this run and then section
 | 100 | 75, 530 | 18, 83 | 5.6, 46 | 130, 693 |
 | 1,000 | 194, 1,049 | 76, 153 | 5.2, 5 | 395, 1,285 |
 
-- **Not all of it is the C++.** The card's own steps were quicker too, with the same kernels and launches. Every pick's launch
-  took 4 to 5 ms this time. In section 8's run 84 of 213 took under 8 ms and the others about 20 or 43. On the 80 single moves with such a quick
-  launch in both runs, the median went from 77 to 19 ms, and the host's part from 59 to 5.5. That is the
-  fairer comparison: about 4 times as fast.
-- **Why the card was quicker isn't known.** Its clock wasn't measured in either run. Shorter pauses between launches
-  may keep it up, which would make this the C++'s doing after all. Nobody has tested that.
+- **From 92 to 18.5 ms is what was observed,** over all 200 single moves. What the C++ replaces was timed by itself: the host's
+  part, from 57 to 5.1 ms.
+- **The card's own steps were quicker too,** with the same kernels and launches, and why isn't known. Every pick's launch took 4 to 5 ms this
+  time. In section 8's run 84 of 213 took under 8 ms and the others about 20 or 43. Nothing else about the
+  card was measured, so how much of the whole difference is the C++'s can't be said.
+- **A look back at a part of the moves,** chosen after the runs: of the single moves done in parts, 80 had a pick launch under 8 ms in
+  both runs. Their median went from 77 to 19 ms, and the host's part from 59 to 5.5. Choosing by a time that was measured
+  can change which moves are looked at, so this shows how the result holds up, and is no measure of the gain **[dot]**.
 - **No single part sets the time of one move now.** The host, the sweeps and the pick take 5 to 6 ms each.
   From 10 moves on the host is still the largest, and 10 to 115 ms of other work before the writes, most of it in
   Python and NumPy, come on top.
