@@ -542,6 +542,115 @@ class AllOrNothingTest(Base):
         self.right(one, 8, self.FACTS)
         self.assertRaises(D.Unusable, two.picks)
 
+    def test_a_stale_release(self):
+        """One that lost the engine can't free the tables of the one that has it."""
+        for card in (False, True):
+            engine, fake, stop = on_card() if card else (D.NumpyEngine(CLOSEST), None, lambda: None)
+            try:
+                one = D.Live(CLOSEST, 8, self.FACTS, engine)
+                two = D.Live(CLOSEST, 8, self.AFTER, engine)
+                self.assertRaisesRegex(D.Unusable, "not this one's to release", one.release)
+                self.right(two, 8, self.AFTER)
+                two.update(self.REMOVE, self.ADD)
+                two.release()
+                self.assertRaises(D.Unusable, two.picks)
+                self.assertRaises(D.Unusable, one.release)
+                two.rebuild()
+                self.assertEqual(two.number, 1)
+                two.check()
+                one.rebuild()
+                self.right(one, 8, self.FACTS)
+                self.assertRaises(D.Unusable, two.release)
+                # a start that is turned down takes nothing
+                self.assertRaises(ValueError, D.Live, CLOSEST, 8, [(9, 1)], engine)
+                self.assertRaises(ValueError, D.Live, CLOSEST, 8, self.FACTS, engine, counts=[8] * 8)
+                self.right(one, 8, self.FACTS)
+            finally:
+                stop()
+
+    def test_another_one_waits_for_an_update(self):
+        """Whatever a second one does, it waits while the first has an update under way."""
+        for step in ("sweep_rows", "write", "pick_all"):
+            for what in ("start", "rebuild", "release", "picks", "update"):
+                engine = D.NumpyEngine(CLOSEST)
+                two = D.Live(CLOSEST, 8, self.AFTER, engine)
+                one = D.Live(CLOSEST, 8, self.FACTS, engine, share=1e9)
+                inside, go, log, real = threading.Event(), threading.Event(), [], getattr(engine, step)
+
+                def slow(*args):
+                    if threading.current_thread() is a and not inside.is_set():
+                        inside.set()
+                        go.wait(10)
+                    return real(*args)
+
+                def first():
+                    with engine.lock:                         # the update and its answers, with nothing between
+                        one.update(self.ADD, self.REMOVE)
+                        log.append(("one", one.counts().tolist(), one.picks().tolist()))
+
+                def second():
+                    try:
+                        D.Live(CLOSEST, 8, self.AFTER, engine) if what == "start" else getattr(two, what)()
+                        log.append("two")
+                    except D.Unusable:
+                        log.append("refused")
+                a, b = threading.Thread(target=first), threading.Thread(target=second)
+                with self.subTest(step=step, what=what), mock.patch.object(engine, step, slow):
+                    a.start()
+                    self.assertTrue(inside.wait(10))
+                    b.start()
+                    b.join(.03)
+                    self.assertEqual((log, engine.owner is one), ([], True))
+                    go.set()
+                    a.join(10)
+                    b.join(10)
+                    takes = what in ("start", "rebuild")
+                    self.assertEqual(log, [("one", *walks(8, self.AFTER)), "two" if takes else "refused"])
+                    if takes:
+                        self.assertRaises(D.Unusable, one.picks)
+                        one.rebuild()
+                    self.right(one, 8, self.AFTER)
+
+    def test_two_at_once(self):
+        """Two that take the engine from each other all the time: right answers, or none."""
+        engine, rng = D.NumpyEngine(CLOSEST), random.Random(12)
+        problems, answered, start = [], [0, 0], threading.Barrier(2)
+
+        def use(me, seed):
+            rng, facts = random.Random(seed), list(self.FACTS)
+            live = D.Live(CLOSEST, 8, facts, engine, share=1e9, slots=1, spare=3)
+            start.wait(10)
+            for _ in range(150):
+                try:
+                    add, remove, after = some_edit(rng, 8, facts)
+                    live.update(add, remove)
+                    facts = after
+                    if live.picks().tolist() != walks(8, facts)[1] or live.counts().tolist() != walks(8, facts)[0]:
+                        problems.append((me, facts))
+                    answered[me] += 1
+                    if not rng.randrange(4):
+                        live.release()
+                except D.Unusable:
+                    live.rebuild()
+                except Exception as e:
+                    problems.append((me, repr(e)))
+                    return
+            with engine.lock:
+                live.rebuild()
+                if [live.counts().tolist(), live.picks().tolist()] != list(walks(8, facts)):
+                    problems.append((me, "at the end"))
+                answered[me] += 1000
+        was = sys.getswitchinterval()
+        sys.setswitchinterval(1e-5)
+        try:
+            both = [threading.Thread(target=use, args=(me, rng.random())) for me in (0, 1)]
+            [t.start() for t in both]
+            [t.join(60) for t in both]
+        finally:
+            sys.setswitchinterval(was)
+        self.assertEqual(problems, [])
+        self.assertTrue(all(k > 1000 for k in answered), answered)      # both got to the end, and had answers before
+
     def test_the_host_stops_half_way(self):
         """A write on the host fails, which it can't, and then undoing it fails too, several times."""
         for how in ({}, {"slots": 1, "spare": 1}):
@@ -712,7 +821,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual([counts.tolist(), picks.tolist()], list(walks(n, [tuple(f) for f in facts.reshape(-1, 2).tolist()])))
         self.assertIn("exists", self.run_it("good")[0])
         # the same log judged with something missing or wrong
-        args = R.argparse.Namespace(out=str(self.folder / "good"), graph=str(self.graph), commit=self.commit, cpu=True)
+        args = R.argparse.Namespace(out=str(self.folder / "good"), graph=str(self.graph), commit=self.commit, cpu=True, counts=None)
         real = G.git
 
         def verdict(lines, code=0, why=None, cpu=True):
@@ -747,8 +856,13 @@ class RunTest(unittest.TestCase):
                 self.assertEqual(verdict(lines), due)
         self.assertEqual((verdict(log, 3), verdict(log, 0, "over 1 seconds"), verdict(log, cpu=False)), ("incomplete",) * 3)
         on_card = [log[0], {"stage": "card"}, *log[1:]]
-        self.assertEqual(verdict(on_card, cpu=False), "complete" if log[-2]["recount_sha256"] else "failed")
-        self.assertEqual(verdict([*on_card[:-2], dict(log[-2], recount_sha256=None), log[-1]], cpu=False), "failed")
+        self.assertEqual(verdict(on_card, cpu=False), "complete")
+        for other in (None, "0"):
+            self.assertEqual(verdict([*on_card[:-2], dict(log[-2], recount_sha256=other), log[-1]], cpu=False), "failed")
+            self.assertEqual(verdict(changed("end", recount_sha256=other)), "failed")
+        args.counts = "given"                                 # then there is no recount, and none may be claimed
+        self.assertEqual((verdict(changed("end", recount_sha256=None)), verdict(log)), ("complete", "failed"))
+        args.counts = None
         # and the files
         for name in ("start", "counts", "picks", "facts"):
             path = self.folder / "good" / f"{name}.u32"
@@ -757,7 +871,10 @@ class RunTest(unittest.TestCase):
             other = words.copy()
             other[len(other) // 2] += 1
             lines = log if name == "start" else changed("end", **{f"{name}_sha256": R.digest(other)})
+            longer = changed("end", **({} if name == "start" else {f"{name}_sha256": hashlib.sha256(data + b"\0").hexdigest()}))
             for fault, text, said in (("cut short", data[:-4], log), ("changed", other.tobytes(), log),
+                                      *((f"{k} bytes more", data + b"\0" * k, log) for k in (1, 2, 3, 4)),
+                                      ("a byte less", data[:-1], log), ("a byte more, and said so", data + b"\0", longer),
                                       ("changed, and said so", other.tobytes(), lines)):
                 with self.subTest(file=name, fault=fault):
                     path.write_bytes(text)

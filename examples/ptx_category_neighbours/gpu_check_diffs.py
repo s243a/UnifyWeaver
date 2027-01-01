@@ -175,7 +175,7 @@ def full(log: G.Log, pick: Dict[str, Any], engine: Any, a: argparse.Namespace, w
     if found != want["sha256"]:
         raise ValueError("this isn't the graph that was asked for")
     t = time.perf_counter()
-    known = np.fromfile(a.counts, "<u4") if a.counts else None
+    known = words_of(Path(a.counts)) if a.counts else None
     live = D.Live(pick, n, links, engine, counts=known)
     log("started", seconds=round(time.perf_counter() - t, 2), counts_sha256=digest(live.counts()),
         picks_sha256=digest(live.picks()), up_words=live.up.end, down_words=live.down.end,
@@ -231,7 +231,15 @@ def child(a: argparse.Namespace) -> int:
         return G.STOPPED
 
 
-def files(out: Path, log: List[Dict[str, Any]], want: Dict[str, Any], graph: Path, cpu: bool) -> List[str]:
+def words_of(path: Path) -> np.ndarray:
+    """A file of 32-bit words. ``np.fromfile`` would pass over bytes left at the end."""
+    data = path.read_bytes()
+    if len(data) % 4:
+        raise ValueError(f"{path.name} has {len(data)} bytes, which aren't whole words")
+    return np.frombuffer(data, "<u4")
+
+
+def files(out: Path, log: List[Dict[str, Any]], want: Dict[str, Any], graph: Path, recounted: bool) -> List[str]:
     """What is wrong with what a run says and leaves, going by the graph file and the plan alone.
     The log has every stage in its place by now."""
     bad = []
@@ -249,17 +257,18 @@ def files(out: Path, log: List[Dict[str, Any]], want: Dict[str, Any], graph: Pat
     hold("the start", (started["counts_sha256"], started["picks_sha256"]), (want["counts_sha256"], want["picks_sha256"]))
     hold("the numbers of the updates", [e["number"] for e in said], list(range(1, len(said) + 1)))
     hold("the updates at the end", end["updates"], len(said))
-    if not cpu:
-        hold("the recount", end["recount_sha256"], end["counts_sha256"])
+    # a rehearsal that was given the counts doesn't count again, and must not say so
+    hold("the recount", end["recount_sha256"], end["counts_sha256"] if recounted else None)
     if bad:
         return bad
     n, links, _ = G.read_links(graph)
     tables = {}
     for name, words in (("start", n), ("counts", n), ("picks", n), ("facts", 2 * want["lines"])):
         path = out / f"{name}.u32"
-        tables[name] = np.fromfile(path, "<u4") if path.exists() else np.zeros(0, "<u4")
-        hold(f"the words in {name}.u32", len(tables[name]), words)
-        hold(f"{name}.u32", digest(tables[name]), want["counts_sha256"] if name == "start" else end[f"{name}_sha256"])
+        data = path.read_bytes() if path.exists() else b""
+        hold(f"the bytes of {name}.u32", len(data), 4 * words)
+        hold(f"{name}.u32", hashlib.sha256(data).hexdigest(), want["counts_sha256"] if name == "start" else end[f"{name}_sha256"])
+        tables[name] = np.frombuffer(data[:len(data) // 4 * 4], "<u4")
     if bad:
         return bad
     ledger = Ledger(n, links)
@@ -288,7 +297,7 @@ def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any]
         short.append(f"the log doesn't go as it should: {dict(Counter(stages))}")
     elif not (code or short or wrong):
         try:
-            wrong = files(Path(a.out), log, want, Path(a.graph), a.cpu)
+            wrong = files(Path(a.out), log, want, Path(a.graph), not a.counts)
         except (KeyError, TypeError, ValueError) as e:
             short.append(f"a line of the log lacks something: {type(e).__name__}: {e}")
     if wrong:
@@ -341,6 +350,8 @@ def watch(a: argparse.Namespace) -> int:
     code, why, most = G.watched(command, out / "errors.txt", a.memory_gb, a.minutes * 60)
     log = G.read_log(out / "log.jsonl")
     receipt["verdict"], receipt["why"] = judge(a, log, want, code, why)
+    receipt["recount"] = ("none: counts.u32 is still to be held against the C++ program's" if a.counts else
+                          "by the sweep as it was merged")
     receipt.update(exit=code, seconds=round(time.monotonic() - begun, 1), most_memory_gb=round(most, 2), times=times(log),
                    kernels_sha256=next((e["kernels_sha256"] for e in log if e["stage"] == "start"), None),
                    sha256={p.name: G.sha256(p) for p in sorted(out.iterdir()) if p.name not in ("receipt.json", "part")})

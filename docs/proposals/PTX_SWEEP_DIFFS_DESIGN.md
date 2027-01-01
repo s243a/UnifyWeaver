@@ -176,9 +176,12 @@ An update either happens whole or not at all **[dot]**.
 
 Out of use means that no question is answered and no update taken until `rebuild()` has made the
 card's tables anew from the host's, after playing back a journal that is still there. The same update can then be given again. A whole recount is a way
-to get the counts in step 2, so it takes the batch once like any other. Updates and questions wait for
-each other. An engine has one `Live`'s tables at a time: a second one on it puts the first out of use. No
-buffer is made that would leave less than 1 GiB of the card free.
+to get the counts in step 2, so it takes the batch once like any other.
+
+Updates and questions wait for each other. An engine has one `Live`'s tables at a time: a second one on
+it puts the first out of use. The lock is the engine's, so those two wait for each other as well, and
+only the one whose tables they are can release them **[dot]**. No buffer is made that would leave less
+than 1 GiB of the card free.
 
 ## 7. What is built, and how it is checked
 
@@ -236,5 +239,7 @@ Each needs John's word before it starts.
    and 3 of 1,000. Each update is timed in its parts, and whole recounts are logged with the rest. At the
    end the sweep as it was merged counts the changed graph again, and all must agree. The moves come from
    a ledger of the facts that shares nothing with what is checked **[dot]**. The watcher draws them again
-   from the file, and holds every line of the log and every file against them.
+   from the file, and holds every line of the log and every file against them, byte for byte. A rehearsal
+   that is given the counts at the start doesn't count again at the end. Its receipt says so, and the C++
+   program has to do it.
 3. Compiled searches, if step 2 shows that they set the time. New and deleted categories.

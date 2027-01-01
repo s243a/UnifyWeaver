@@ -248,6 +248,7 @@ class NumpyEngine:
 
     def __init__(self, pick: Mapping[str, Any]) -> None:
         self.pick_of, self.tables, self.answers = pick, {}, np.zeros(0, np.uint32)
+        self.lock = threading.RLock()
 
     def load(self, tables: Mapping[str, np.ndarray]) -> None:
         self.tables = {name: np.array(t, np.uint32) for name, t in tables.items()}
@@ -296,6 +297,7 @@ class CardEngine(S.SweepOp):
         if slices < 1:
             raise ValueError("a launch has at least one slice")
         self.cu, self.most, self.spare = cu, slices, spare
+        self.lock = threading.RLock()                     # one Live at a time, and one call of it
         self.buffers: Dict[str, Tuple[int, int]] = {}
         self.seconds: Dict[str, float] = {}
         self.launch_ms: List[float] = []
@@ -410,8 +412,10 @@ class Live:
 
     ``share`` is the work that the changed part may take before the whole graph is
     swept instead, as a part of the work for the whole graph. Updates have numbers, 1, 2 and so on: one
-    that fails has no number. Updates and questions wait for each other. An engine
-    has the tables of one ``Live`` at a time, the last that took it. ``counts``
+    that fails has no number. An engine has the tables of one ``Live`` at a time, the
+    last that took it by starting or by ``rebuild``. All that is done with an engine
+    goes by its lock, so updates and questions wait for each other, also those of
+    two that share it. ``counts``
     are those of these facts, if they are known already; nothing looks whether they are.
     """
 
@@ -431,23 +435,22 @@ class Live:
             raise ValueError("the graph is too large for 32-bit positions, or empty")
         self.pick, self.n, self.engine, self.share = pick, n, engine, share
         self.slots, self.spare = slots, spare
-        self.lock = threading.RLock()
         self.number, self.usable = 0, False
         self.journal: Optional[List[Tuple[Any, Any, Any]]] = None      # what undoes a commit that is under way
-        engine.owner = self                               # another one's tables are of no use to it from here on
         facts = self._facts(facts)
-        t = time.perf_counter()
-        self.links = len(facts)
-        self.up, self.down = self._tables(facts)
-        self.degree = self._degrees(facts)
-        if counts is None:
-            self.spans = self._whole(facts[:, self.node], facts[:, self.next])
-        else:
-            self.spans = np.array(counts, np.int64)
-            if self.spans.shape != (n,) or (self.spans < 0).any() or (self.spans >= n).any():
+        if counts is not None:
+            counts = np.array(counts, np.int64)
+            if counts.shape != (n,) or (counts < 0).any() or (counts >= n).any():
                 raise ValueError("the counts aren't those of these nodes")
-        self.seen = np.zeros(n, bool)
-        self.rebuild()
+        t = time.perf_counter()
+        with engine.lock:
+            engine.owner = self                           # another one's tables are of no use to it from here on
+            self.links = len(facts)
+            self.up, self.down = self._tables(facts)
+            self.degree = self._degrees(facts)
+            self.spans = self._whole(facts[:, self.node], facts[:, self.next]) if counts is None else counts
+            self.seen = np.zeros(n, bool)
+            self.rebuild()
         self.seconds = {"start": time.perf_counter() - t}
 
     # ---- questions
@@ -474,17 +477,17 @@ class Live:
 
     def picks(self) -> np.ndarray:
         """Every node's answer, 0 for none."""
-        with self.lock:
+        with self.engine.lock:
             return self._read("picks")
 
     def counts(self) -> np.ndarray:
-        with self.lock:
+        with self.engine.lock:
             self._ready()
             return self.spans.copy()
 
     def facts(self) -> np.ndarray:
         """The facts, by the first column, and in their order for each of its nodes."""
-        with self.lock:
+        with self.engine.lock:
             self._ready()
             rows = self.up if self.next == 0 else self.down
             to, of = View(rows, {}).spread(np.arange(self.n))
@@ -492,7 +495,7 @@ class Live:
 
     def check(self) -> None:
         """The engine's tables are those of the host, word for word."""
-        with self.lock:
+        with self.engine.lock:
             for name in self._on_engine():
                 self._read(name)
 
@@ -500,7 +503,7 @@ class Live:
     def rebuild(self) -> None:
         """The engine's tables from the host's, which are those of the last update that took.
         A commit that stopped on the host is undone first, as often as it takes."""
-        with self.lock:
+        with self.engine.lock:
             self.usable = False
             self._undo()
             self.engine.owner = self
@@ -520,8 +523,10 @@ class Live:
             self.journal = None
 
     def release(self) -> None:
-        """Give the engine's memory back. ``rebuild`` takes it again."""
-        with self.lock:
+        """Give the engine's memory back. ``rebuild`` takes it again. Another one's is not touched."""
+        with self.engine.lock:
+            if self.engine.owner is not self:
+                raise Unusable("the engine has another one's tables, which are not this one's to release")
             self.usable = False
             self.engine.release()
 
@@ -532,7 +537,7 @@ class Live:
         A batch that can't be done raises ValueError, and nothing has changed. If the
         engine fails, the host keeps the state before it, and the tables are unusable
         until ``rebuild``. Either way the update can be given again."""
-        with self.lock:
+        with self.engine.lock:
             self._ready()
             if number is not None and number != self.number + 1:
                 raise ValueError(f"update {number} came after {self.number}")
