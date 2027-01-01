@@ -191,20 +191,24 @@ One run on Dec 31, 2026, 15 scored families, near clue **[ours]**. Chart, tables
 
 **Two different answers to John's idea, by how the question is put:**
 
-1. *Is the pair readable at all?* Yes, by layer 4 or 5, if the readout has trained on that sentence shape. Higher layers add nothing.
-2. *Is it readable in a way that carries over to a sentence shape the readout never saw?* On these two shapes, only from layer 8. Lower down it mostly picks the wrong person.
+1. *Is the pair readable at all?* Yes, by layer 4 or 5, if the readout has trained on that sentence shape. It is then at its ceiling, so this test can't say what higher layers add.
+2. *Is it readable in a way that carries over to a sentence shape the readout never saw?* Both shapes do well by layer 8. The side-by-side one already does at layer 6, the nested one not before layer 8. Lower down the readout mostly picks the wrong person.
 
 The second is closer to John's idea, and it wasn't the planned main question. It was named exploratory before the run, rests on two shapes, and is no more than a lead.
 
 **What the rules decided.** Near clue. Part 2, the comparison with sense, is exploratory, because early partner accuracy (0.909) is above 0.90. Part 1 would need 43 families.
 
-**Recommendation: don't run the real test as section 5 has it.** Its main number, late minus early on trained shapes, would very likely come out positive, but only because layers 1 to 3 are low. That says nothing about the higher layers. **[hyp]** A better main question is the second one: train on several shapes, hold out several *fresh* ones, and compare layer 6 with the layers above it. That needs:
+**Recommendation: don't run the real test as section 5 has it.** Its main number, late minus early on trained shapes, would very likely come out positive, but only because layers 1 to 3 are low. That says nothing about the higher layers. **[hyp]** A better main question is the second one. dot agrees, and sketched this design:
 
-- new shapes, since these two have now been seen, and enough of them that the result isn't about one shape,
-- a rule for the layers fixed in advance, for example layers 4 to 6 against 8 to 10, and
-- a surface-only baseline that *fails* on the held-out shapes. Here it solved them all, so the pilot can't tell sentence structure from anything more.
+- **Shapes:** about 6 to 8 truly different ones to train on, 2 to 4 to develop on, and 6 to 8 held out. All are new, because these two have now been seen. None is a rewording of another.
+- **Sentences:** 40 to 60 fresh scored families, crossed with every held-out shape. The final size comes from the development shapes, never from the held-out ones.
+- **One number, fixed in advance:** mean accuracy on layers 8 to 10 minus layers 4 to 6, every shape and family weighing the same.
+- **Uncertainty:** over families and shapes together, with each shape reported and the result repeated with one shape left out at a time. Even eight shapes chosen by hand say little about all of English.
+- **Controls:** people trade places so that names, places, marks and small words can't give the answer. Surface-only baselines, a strong one included, are named in advance and reported whether they fail or not. Shapes aren't picked because a baseline fails on them.
 
-**For saving work.** Stopping or freezing at layer 6 looks fine for one word's sense, and for relations in sentence shapes seen in training. For relations in unseen shapes it would have lost a lot here, and layer 8 would not. That compares frozen readouts only. Whether *training* the layers above 6 makes up for it is a separate test.
+It would show that a frozen readout carries over, not that BERT understands who did what. The main question changes because a pilot suggested it, and the pilot's two shapes stay exploratory.
+
+**For saving work.** Read from a frozen BERT, layer 6 was enough here for relations in sentence shapes seen in training, and for one of the two unseen shapes. The other needed layer 8. One word's sense showed no clear climb, with wide bands. None of this shows that freezing at layer 6 is harmless when the layers above it are *trained*. That is a separate test.
 
 **Less memory.** BERT's saved states can stay on disk and go through memory, or a graphics card, in chunks (John's idea; `pair_chunks.py` in #4689): the same results on made-up states, with 0.5 GB instead of 2.6.
 
