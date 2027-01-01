@@ -341,6 +341,17 @@ class SplitReportTest(unittest.TestCase):
             said = self.said(change(fn))
             self.assertTrue(said.startswith("inconclusive") and why in said, (why, said))
 
+    def test_committed_run(self):
+        # Three processes for each of nine kernels, and the page that `report` writes.
+        where = Path(run.HERE) / "results"
+        files = [where / f"split_{n}.jsonl" for n in ("simplewiki", "enwiki")]
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertTrue(run.report(files))
+        self.assertIn(out.getvalue().strip(), (where / "SPLIT_TABLES.md").read_text())
+        rows = [l.split(" | ") for l in out.getvalue().splitlines() if l.count(" | ") == 10 and "| wide" in l]
+        main = [r[4] for r in rows if "secondary" not in r[3]]
+        self.assertEqual([main.count(v) for v in ("helps", "undecided", "costs time")], [3, 2, 4])
+
     def test_predictions_are_the_committed_run(self):
         before = run.predicted()
         self.assertEqual(round(before["wide_simplewiki", "real", "closest_agg/3"], 2), 1.82)
