@@ -55,6 +55,19 @@ def one_reading(grammar: GateGrammar, texts: Sequence[str]) -> Tuple[List[str], 
     return [t for t, _ in pairs], [s for _, s in pairs]
 
 
+def check_training(grammar: GateGrammar, texts: Sequence[str], unseen: Sequence[str] = ()) -> None:
+    """Stops unless SWI-Prolog finds exactly one complete reading of every
+    sentence, and none of the ``unseen`` rules in any of them."""
+    found = grammar.readings(texts)
+    for text, s in zip(texts, found):
+        if s.status != "complete" or s.trees != 1:
+            raise ValueError(f"{text!r} is {s.status} with {s.trees} readings, not complete with one")
+    used = valid_rules(grammar, found).any(0) if unseen else []
+    for rule in unseen:
+        if used[grammar.rules.index(rule)]:
+            raise ValueError(f"{rule} is in training")
+
+
 def chance(gates: RuleGates, texts: Sequence[str]) -> List[float]:
     return WeightedChart(gates.grammar)(gates.grammar.encode(texts), gates()).detach().exp().tolist()
 
@@ -74,6 +87,7 @@ def new_nouns() -> Dict[str, object]:
         return out
 
     learn, ask = texts(SEEN), texts(NEW)
+    check_training(grammar, [t for t, _ in learn + ask])
     out: Dict[str, object] = {"learned_from": len(learn), "asked": len(ask)}
     for name, typed in (("with_types", True), ("without_types", False)):
         gates = RuleGates(grammar)
@@ -106,6 +120,7 @@ def inheritance() -> Dict[str, object]:
     for name, link in (("none", "none"), ("soft", "soft(0.5)"), ("hard", "hard")):
         grammar = GateGrammar(f"[nested(true), implies([implies(passive_voice, acts_on, {link}), "
                               f"implies(intention, travel, {link})])]")
+        check_training(grammar, texts, ("passive", "motion_purpose"))
         gates = RuleGates(grammar)
         gates.types.requires_grad_(False)
         train(gates, grammar.encode(texts), torch.tensor(labels, dtype=torch.float64), 0.02)
