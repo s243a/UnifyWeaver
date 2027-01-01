@@ -197,6 +197,9 @@ class Review(unittest.TestCase):
 
     def test_the_clean_readings_pass_the_audit_again(self):
         V.bound("v1")
+        for path in ("/tmp/x", "../x", "replies/../../x", "replies/..", "logs/x"):
+            with mock.patch.object(V, "stored", lambda _, p=path: {p: "x"}), self.assertRaisesRegex(SystemExit, "not a file of a reading"):
+                V.bound("v1")
         kinds, sets = V.kept()
         self.assertEqual([k for k in S.KINDS if k not in kinds], ["equative", "absolute"])
         self.assertEqual(len(sets), 80)
@@ -219,7 +222,7 @@ class Review(unittest.TestCase):
                     return x.replace("yes", "awkward")
                 return f"{n},T,yes," if reader == "claude" and i["id"] in wrong else x
             with tempfile.TemporaryDirectory() as t, tempfile.TemporaryDirectory() as here:
-                shutil.copytree(V.HERE / "results", f"{here}/results")
+                shutil.copytree(V.HERE / "results", f"{here}/results", ignore=shutil.ignore_patterns("*v2*"))
                 self.work(t, change, reading="v2")
                 R.finish(t)
                 shutil.rmtree(f"{t}/logs")
@@ -252,6 +255,13 @@ class Review(unittest.TestCase):
         self.assertEqual(verdict(lambda s: s.id in four, 12)[1], ["gemini: exceptive, nested fails"])   # 3 of 24 are allowed, and 12 of 80
         self.assertEqual(verdict(anchor=13)[1], ["gemini: the anchors fail, so this reading decides nothing"])
         self.assertEqual(verdict(wrong=list(new)[:1])[1:], ([], 1))                                 # a wrong partner takes the set of people
+
+    def test_the_second_reading_stops_everything(self):
+        anchors, why, left = V.amended()
+        self.assertEqual(anchors, {"claude": [80, 0, 0], "gemini": [80, 0, 2]})
+        self.assertEqual(why, ["claude: exceptive, nested fails", "gemini: exceptive, nested fails"])
+        self.assertIsNone(left)
+        self.assertRaises(SystemExit, V.panel)
 
     def test_the_second_reading_is_by_the_same_programs_in_new_sessions(self):
         first = V.stored("v1")

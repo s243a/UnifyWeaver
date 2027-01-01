@@ -10,8 +10,8 @@ Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **No BERT 
 | `shape_packets_v1.json` | Hashes of the sets, the 2,688 sentences and the six files |
 | `shape_packets_v2.json` | The same for the amended 2,688 sentences and the two files of the second reading, and the two programs that read them |
 | `shape_review_v1_development.jsonl` | Claude's development readings of the final sentences |
-| `shape_review_v1_gemini.jsonl`, `shape_review_v1_claude.jsonl` | The two clean readings |
-| `results/readings_v1.json` | Their setups, tries, receipts, replies and manifest, as they came back. The logs stay on John's PC |
+| `shape_review_v1_gemini.jsonl`, `shape_review_v1_claude.jsonl`, and the same with `v2` | The clean readings, first and second |
+| `results/readings_v1.json`, `results/readings_v2.json` | Their setups, tries, receipts, replies and manifest, as they came back. The logs stay on John's PC |
 | `shape_read.py`, `READING.md` | How the two clean readings are run: every try recorded, every packet checked by hash |
 | `interval.py`, `results/interval_v1.json` | The test's interval and rule, and how often they are right on made-up numbers |
 
@@ -19,7 +19,7 @@ Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **No BERT 
 python3 examples/sentence_shape_transfer/shape_pool.py          # every rule, and exactly one half from names and places
 python3 examples/sentence_shape_transfer/shape_pool.py show     # one set in every shape
 python3 examples/sentence_shape_transfer/shape_review.py gate
-python3 examples/sentence_shape_transfer/shape_review.py amended  # once the second reading is there
+python3 examples/sentence_shape_transfer/shape_review.py amended  # the decision on the replacements
 python3 examples/sentence_shape_transfer/interval.py
 ```
 
@@ -50,6 +50,15 @@ The two readers disagree about that: Claude called all 26 natural.
 - **When it stops, fixed before the reading:** if a reader gets more than 4 of the 80 anchors wrong or calls more than 12 not natural, the reading decides nothing. If a shape of a new kind fails the old limits (more than 1 wrong or more than 3 not natural of 24), its kind is out. Either way everything stops and John decides. There is no other wording, and no going on with fewer kinds by itself.
 - **Who decides:** both readers or nobody. `shape_review.py amended` takes no single reader. Before it counts, it repeats the whole audit of both readings from what came back (`results/readings_v*.json`) and compares every answer. If anything speaks for stopping, it gives out no sets. The later run with BERT has to take its kinds and sets from `panel()`, which refuses in the same cases.
 - **The anchors** only show whether the readers are as steady as before. They never reopen a kind that passed. They can't show that a session is more lenient than the first ones were.
+
+**The second reading, done once on Jan 1, 2027** (four sessions, each packet right on the first try, no tool call):
+
+| | Who with whom | Anchors not natural (12 of 80 allowed) | Reworded *the one who … was* | *Nobody … the only exception* |
+|---|---|---|---|---|
+| Claude | 176 of 176 right | 0 | 0 of 48 | side by side 0 of 24, **nested 24 of 24** |
+| Gemini | 176 of 176 right | 2 | 0 of 48 | side by side 0 of 24, **nested 24 of 24** |
+
+**The reworded kind passes, and the new kind fails.** Both readers say that the exception comes too far from *nobody*. By the rule fixed beforehand everything stops here, `panel()` gives out nothing, and John decides. Five held-out kinds have passed.
 
 **Done: development readings by Claude.** They served to repair the wording and count for nothing else. 512 of the 2,688 sentences are read: every new shape once per set of people, and the training shapes 20 times each. Each reader was a separate session that got one file and no answers. But sessions started here are also given the project's notes, and those say that this test is planned and that one name is hidden in a side check.
 

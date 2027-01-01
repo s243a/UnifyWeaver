@@ -27,6 +27,7 @@ import hashlib
 import io
 import json
 import random
+import re
 import sys
 import tempfile
 from collections import Counter, defaultdict
@@ -179,6 +180,8 @@ def bound(reading):
     with tempfile.TemporaryDirectory() as t:
         main(["make", f"{t}/packets", reading], quiet=True)
         for path, text in stored(reading).items():
+            if not re.fullmatch(r"(setup|receipts|replies)/\w[\w.]*|manifest\.json", path):          # never outside this folder
+                raise SystemExit(f"not a file of a reading: {path}")
             R.new(f"{t}/{path}", text.encode())
         got, said = read_answers(t)
     if got != reading or any((HERE / f"shape_review_{reading}_{r}.jsonl").read_bytes() != lines(said[r]) for r in REVIEWERS):
