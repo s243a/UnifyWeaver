@@ -83,7 +83,7 @@ class GrammarGateTests(unittest.TestCase):
         if link:
             basis, _ = torch.linalg.qr(draw(len(grammar.rules), link))
             more["basis"] = basis
-        gates = gg.RuleGates(grammar, **more)
+        gates = gg.RuleGates(grammar, learn_implications=True, **more)
         with torch.no_grad():
             for p in gates.parameters():
                 p.copy_(draw(*p.shape))
@@ -279,6 +279,9 @@ class GrammarGateTests(unittest.TestCase):
             soft.implication[:, 0] = 60
         torch.testing.assert_close(soft.share().detach(), hard.share().detach())
         self.assertEqual(hard.implication.numel(), 0)
+        # Without asking for it, a soft one stays where Prolog put it.
+        self.assertFalse(soft.implication.requires_grad)
+        self.assertTrue(gg.RuleGates(grammar, learn_implications=True).implication.requires_grad)
         gone = gg.GateGrammar("[implies([implies(intention, travel, none)])]")
         self.assertNotIn("intention", [gone.groups[a] for a, *_ in gone.implies])
 
@@ -344,7 +347,7 @@ class GrammarGateTests(unittest.TestCase):
         structure, and there the rules differ. The clause kind never adds
         anything between two readings. The axe/axis sentences need the types."""
         def count(sentences):
-            several = [s.readings for s in self.nested.readings(sentences) if s.trees > 1]
+            several = [s.readings for s in self.nested.readings(sentences) if s.status == "complete" and s.trees > 1]
             ways = [[len({tuple(sorted(map(look, r.uses))) for r in rs}) for look in
                      (lambda u: u.rule, lambda u: (u.rule, sorted(u.inside).__repr__()),
                       lambda u: (u.rule, sorted(u.inside).__repr__(), u.types), )] + [len(rs)] for rs in several]
@@ -352,13 +355,16 @@ class GrammarGateTests(unittest.TestCase):
                     sum(c > b for _, b, c, _ in ways), sum(d > c for *_, c, d in ways)]
 
         text = sentences(77, 1500)
-        self.assertEqual(sum(s.trees > 0 for s in self.nested.readings(text)), 1303)
-        self.assertEqual(count(text), [328, 10, 0, 322, 1])
-        self.assertEqual(count([t.replace("axes", "giants") for t in text]), [12, 10, 0, 1, 1])
+        self.assertEqual(sum(s.status == "complete" for s in self.nested.readings(text)), 1256)
+        self.assertEqual(count(text), [320, 9, 0, 314, 1])
+        self.assertEqual(count([t.replace("axes", "giants") for t in text]), [10, 9, 0, 0, 1])
 
     def test_basis_and_link(self) -> None:
         gg = self.gg
-        valid = gg.valid_rules(self.nested, self.found)
+        full = [n for n, s in enumerate(self.found) if s.status == "complete"]
+        words = [self.words[n] for n in full]
+        self.assertGreater(len(full), 100)
+        valid = gg.valid_rules(self.nested, [self.found[n] for n in full])
         basis, sizes = gg.rule_basis(valid, 3)
         torch.testing.assert_close(basis.T @ basis, torch.eye(3, dtype=torch.float64))
         self.assertTrue(bool((sizes[:-1] >= sizes[1:]).all()) and float(sizes.sum()) <= 1 + 1e-9)
@@ -375,9 +381,82 @@ class GrammarGateTests(unittest.TestCase):
         torch.testing.assert_close(link(embeddings), place, atol=1e-6, rtol=0)
         # It says nothing until training gives it strength.
         torch.testing.assert_close(gates(embeddings).here, gates().here.expand(len(valid), -1))
-        self.chart(self.words[:20], gates(embeddings[:20])).logsumexp(0).backward()
+        self.chart(words[:20], gates(embeddings[:20])).logsumexp(0).backward()
         self.assertGreater(float(gates.strength.grad.abs().max()), 0)
         self.assertIsNone(link.matrix.grad)
+
+    def test_valid_rules_needs_the_whole_list(self) -> None:
+        """A list that was cut, or never made, must not read as "no rule fits"."""
+        gg, text = self.gg, [AMBIGUOUS]
+        for cap in (0, 1):
+            cut = gg.GateGrammar(f"[nested(true), max_parses({cap})]").readings(text)
+            self.assertEqual((cut[0].trees, len(cut[0].readings)), (2, cap))
+            with self.assertRaises(gg.Refused):
+                gg.valid_rules(self.nested, cut)
+            # Also if the status were lost on the way.
+            with self.assertRaises(gg.Refused):
+                gg.valid_rules(self.nested, [gg.Sentence("complete", 2, cut[0].readings)])
+        for other in ("the cat went to cut wood", "the cat saw the unicorn", "the cat " * 9):
+            with self.assertRaises(gg.Refused, msg=other):
+                gg.valid_rules(self.nested, self.nested.readings(text + [other]))
+        none = gg.valid_rules(self.nested, self.nested.readings(text + ["the cat store"]))
+        self.assertEqual(none.sum(1).tolist(), [4, 0])
+
+    def test_bad_numbers_are_refused(self) -> None:
+        gg, n = self.gg, self.some.index(AMBIGUOUS)
+        words = [self.words[n]]
+        for bad in (math.nan, math.inf, -math.inf):
+            for name in ("own", "group", "implication", "types"):
+                gates, _ = self.made_up()
+                with torch.no_grad():
+                    getattr(gates, name).view(-1)[0] = bad
+                with self.assertRaises(gg.Refused, msg=f"{name} {bad}"):
+                    gates()
+            if bad != -math.inf:
+                with self.assertRaises(gg.Refused):
+                    gg.verdict("complete", bad)
+        gates, _ = self.made_up()                       # finite, but the sum isn't
+        with torch.no_grad():
+            gates.own[:], gates.types[:] = -1.7e308, -1.7e308
+        with self.assertRaises(gg.Refused):
+            self.chart(words, gates())
+        # A nan that gets in some other way comes out as one, and is caught.
+        self.assertTrue(gg._sum_over(torch.tensor([math.nan, math.nan]), 0).isnan())
+        self.assertTrue(gg._sum_over(torch.tensor([math.nan, -math.inf]), 0).isnan())
+        now = self.made_up()[0]()
+        now.trained = torch.zeros_like(now.trained)
+        chart = gg.WeightedChart(self.nested)
+        for table in chart.fills.values():
+            table[table > -math.inf] = math.nan
+        with self.assertRaises(ArithmeticError):
+            chart(words, now)
+
+    def test_batches_must_match(self) -> None:
+        gg, words, rules = self.gg, self.words[:3], len(self.nested.rules)
+        gates, draw = self.made_up(link=2)
+        yes = lambda rows: torch.ones(rows, rules, dtype=torch.bool)                        # noqa: E731
+        want = self.chart(words, gates(draw(1, 5)))
+        self.assertEqual(want.shape, (3,))              # one row stands for all sentences
+        self.chart(words, gates(draw(3, 5), yes(1)))
+        self.chart(words, gates(draw(1, 5), yes(3)))
+        for rows in (2, 4):
+            for now in (gates(draw(rows, 5)), gates(scope=yes(rows)), gates(draw(rows, 5), yes(1))):
+                with self.assertRaises(gg.Refused):
+                    self.chart(words, now)
+        with self.assertRaises(gg.Refused):
+            self.chart(words, self.made_up(self.flat)[0]())
+        for bad in (lambda: gates(draw(3, 5), yes(2)), lambda: gates(draw(3, 4)), lambda: gates(draw(5)),
+                    lambda: gates(scope=yes(3).double()), lambda: gates(scope=yes(3)[:, 1:]),
+                    lambda: gates(draw(3, 5) / 0), lambda: self.chart([None], gates()),
+                    lambda: self.chart([[-1, 2]], gates()), lambda: self.chart([[2, 900]], gates()),
+                    lambda: gates(draw(3, 5)).reading([], 3), lambda: gates().reading([], -1),
+                    lambda: gg.RuleGates(self.nested, basis=torch.ones(rules)),
+                    lambda: gg.RuleGates(self.nested, basis=torch.full((rules, 1), math.nan)),
+                    lambda: gg.rule_basis(torch.full((4, rules), math.nan), 1),
+                    lambda: gg.fit_link(gates, draw(4, 5), draw(3, rules)),
+                    lambda: gg.fit_link(gates, draw(3, 5), draw(3, rules), ridge=0)):
+            with self.assertRaises(gg.Refused):
+                bad()
 
     def test_training_finds_the_shares(self) -> None:
         """Readings are weighed by made-up gates. Gates that start level and see
