@@ -3,7 +3,7 @@
 """The arms: each is a logistic fit with a ridge, on the signs that it may see. A row is right if the readers say yes."""
 import numpy as np
 
-CHEAP = ('apart', 'all', 'near', 'walled', 'near_far', 'walled_far')
+CHEAP = ('apart', 'all', 'near', 'walled', 'near_far', 'walled_far', 'inside', 'none_inside', 'inside_far', 'lengths', 'clauses')
 ARMS = {'model': (), 'apart': ('apart',), 'cheap': CHEAP, 'both': (*CHEAP, 'prolog'), 'tree': (*CHEAP, 'tree', 'tree_far'), 'logic': (*CHEAP, 'tree', 'tree_far', 'prolog')}
 COMPARED = (('apart', 'model'), ('cheap', 'model'), ('both', 'cheap'), ('tree', 'cheap'), ('logic', 'tree'), ('both', 'model'))
 RIDGE = 1.0

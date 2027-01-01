@@ -26,6 +26,7 @@ def run(goal, docs, asked=()):
         with open(f'{f}/facts.pl', 'w') as out:
             for k, d in enumerate(docs):
                 out.writelines(dates.facts(k, d))
+                out.writelines(f'person({k}, {t.i}).\n' for t in d if t.ent_type_ == 'PERSON')
             out.writelines(f'ask({q}, {k}, {v}, {way}, {n}).\n' for q, (k, v, way, n) in enumerate(asked))
         p = subprocess.run(['swipl', '-q', '-g', goal, '-t', 'halt', f'{HERE}/lengths.pl', '--', f'{f}/facts.pl'], capture_output=True, text=True, timeout=900, stdin=subprocess.DEVNULL)
     if p.returncode or p.stderr.strip():
@@ -34,10 +35,10 @@ def run(goal, docs, asked=()):
 
 
 def lengths(docs):
-    """For each sentence: [(word, at least, at most, rule)], in years."""
+    """For each sentence: [(word, (lower bound, whether it is out, upper bound, whether it is out), rule)], in years."""
     out = [[] for _ in docs]
-    for s, p, lo, hi, rule in run('lengths', docs):
-        out[int(s)].append((int(p), float(lo), float(hi), rule))
+    for s, p, lo, a, hi, b, rule in run('lengths', docs):
+        out[int(s)].append((int(p), (float(lo), a == 'open', float(hi), b == 'open'), rule))
     return out
 
 
