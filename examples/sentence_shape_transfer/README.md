@@ -9,19 +9,30 @@ Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **No BERT 
 | `shape_review.py` | The six reader files, and the rules for which kinds and sets stay (fixed before any reading) |
 | `shape_packets_v1.json` | Hashes of the sets, the 2,688 sentences and the six files |
 | `shape_review_v1_development.jsonl` | Claude's development readings of the final sentences |
+| `shape_review_v1_gemini.jsonl`, `shape_review_v1_claude.jsonl` | The two clean readings |
+| `results/readings_v1.json` | Their setups, tries, receipts, replies and manifest, as they came back. The logs stay on John's PC |
 | `shape_read.py`, `READING.md` | How the two clean readings are run: every try recorded, every packet checked by hash |
 | `interval.py`, `results/interval_v1.json` | The test's interval and rule, and how often they are right on made-up numbers |
 
 ```
 python3 examples/sentence_shape_transfer/shape_pool.py          # every rule, and exactly one half from names and places
 python3 examples/sentence_shape_transfer/shape_pool.py show     # one set in all 24 shapes
-python3 examples/sentence_shape_transfer/shape_review.py gate development
+python3 examples/sentence_shape_transfer/shape_review.py gate
 python3 examples/sentence_shape_transfer/interval.py
 ```
 
 ## The readings
 
-**Still to come: one clean reading by Claude and one by Gemini**, as in [READING.md](READING.md). Only these two decide which kinds and sets stay.
+**Done on Jan 1, 2027: one clean reading each by Gemini and Claude**, as in [READING.md](READING.md). Twelve sessions, each packet right on the first try, no tool call. Only these two decide which kinds and sets stay.
+
+| | Who with whom | Not called natural |
+|---|---|---|
+| Claude | 512 of 512 right | 0 |
+| Gemini | 512 of 512 right | 26 |
+
+**By the rule fixed beforehand, two of the six held-out kinds leave:** *the one who … was* (Gemini found 12 of 24 awkward in the nested shape) and *with* (4 of 24 side by side and 6 of 24 nested, where 3 are allowed). Gemini says that the inner clause splits subject and verb, and that *busy hiring* one person sounds odd. Every set of people stays. Four held-out kinds are left, fewer than the six planned, so nothing goes on before John decides. Nothing about these sentences was hard to understand; the objection is to style.
+
+The two readers disagree about that: Claude called all 26 natural.
 
 **Done: development readings by Claude.** They served to repair the wording and count for nothing else. 512 of the 2,688 sentences are read: every new shape once per set of people, and the training shapes 20 times each. Each reader was a separate session that got one file and no answers. But sessions started here are also given the project's notes, and those say that this test is planned and that one name is hidden in a side check.
 

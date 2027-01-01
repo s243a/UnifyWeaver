@@ -184,6 +184,18 @@ class Review(unittest.TestCase):
                             V.read_answers(t)
             self.assertEqual(set(V.read_answers(f"{top}/good")), {"claude", "gemini"})
 
+    def test_the_clean_readings_pass_the_audit_again(self):
+        with tempfile.TemporaryDirectory() as t:
+            V.main(["make", f"{t}/packets"])
+            for path, text in json.loads((V.HERE / "results" / "readings_v1.json").read_text()).items():
+                R.new(f"{t}/{path}", text.encode())
+            for reader, rows in V.read_answers(t).items():
+                kept = (V.HERE / f"shape_review_v1_{reader}.jsonl").read_text()
+                self.assertEqual(kept, "".join(json.dumps(r) + "\n" for r in rows))
+        kinds, sets = V.kept()
+        self.assertEqual([k for k in S.KINDS if k not in kinds], ["equative", "absolute"])
+        self.assertEqual(len(sets), 80)
+
     def test_the_form_of_a_reply(self):
         good = "n,who,natural,note\n1,A,yes,\n2,T,awkward,odd, really\n"
         self.assertEqual(R.answers(good, 2), [("A", "yes", ""), ("T", "awkward", "odd, really")])
