@@ -221,6 +221,10 @@ test(transform_declines_an_expression, [forall(member(Kind, [sum, max, min]))]) 
     Spec =.. [Kind, Y * 2],
     Goal = (pg_fact(X), pg_down(X, Y)),
     assertion(\+ parallel_aggregate_transform(aggregate_all(Spec, Goal, _), M, dseed7, _, _)),
+    % the same, written out
+    Written = (pg_fact(X1), pg_down(X1, Z), V is Z * 2),
+    WrittenSpec =.. [Kind, V],
+    assertion(\+ parallel_aggregate_transform(aggregate_all(WrittenSpec, Written, _), M, dseed7, _, _)),
     VarSpec =.. [Kind, Y],
     assertion(once(parallel_aggregate_transform(aggregate_all(VarSpec, Goal, _), M, dseed7, _, _))).
 

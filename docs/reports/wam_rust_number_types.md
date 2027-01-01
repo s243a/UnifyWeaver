@@ -54,8 +54,8 @@ as `f64`, so of 9007199254740992 and 9007199254740993 they gave the first one th
   before, what has no result makes `is/2` fail and is no error: `7.0 // 2`, a zero divisor.
 - A power with a float operand is always a float. SWI-Prolog 9.0 gives 1 for `2.5 ** 0.0`.
 - With `parallel_aggregates(true)` an aggregate of an expression is not split up any more: the
-  helpers did not evaluate it, and `sum(Y * 2)` gave 0. Where the split goal itself ends in an
-  evaluation, as in `max(V), (p(Y), V is E)`, an answer without a number is still left out.
+  helpers did not evaluate it, and `sum(Y * 2)` gave 0. `max(V), (p(Y), V is E)` is not split
+  either, as the helpers would leave out an answer without a number.
 - Left as they were: the sum of an aggregate past 64 bits wraps around in the called form, and
   in the compiled form wraps or, in a debug build, panics; `max_list/2` and `min_list/2` of a
   list with integers and floats give a float; `atom_number/2` and `number_string/2` read

@@ -2777,7 +2777,8 @@ impl CellWam {
 
     /// A compiled aggregate_all(sum(E), G, R), max or min, where E has no number
     /// for an answer: see the Value machine's function of this name. The
-    /// current instruction is the builtin that failed.
+    /// current instruction is the builtin that failed. The frame must be at or
+    /// above the floor, and the one of this `end_aggregate`.
     fn end_numberless_aggregate(&mut self, op: &str) {
         if op != "is/2" || !matches!(self.code.get(self.m.pc as usize), Some(Instruction::EndAggregate(_))) {
             return;
@@ -2787,11 +2788,14 @@ impl CellWam {
             self.unbound(d)
         });
         let frame = self.m.cps().iter().rev().find(|c| matches!(c.kind(), CpKind::Aggregate)).map(|c| c.gen());
-        if let (true, Some(gen)) = (unbound, frame) {
-            let numeric = self.redo.iter().rev().any(|(g, r)| {
-                *g == gen && matches!(r, Redo::Agg { agg_type, .. } if matches!(agg_type.as_str(), "sum" | "max" | "min"))
+        if let (true, Some(gen)) = (unbound, frame.filter(|g| *g >= self.m.floor())) {
+            let cont = self.m.pc as usize + 2;
+            let ours = self.redo.iter().rev().any(|(g, r)| {
+                *g == gen
+                    && matches!(r, Redo::Agg { agg_type, ret_pc, .. }
+                        if *ret_pc == cont && matches!(agg_type.as_str(), "sum" | "max" | "min"))
             });
-            if numeric {
+            if ours {
                 if let Some(Redo::Agg { outer, .. }) = self.take_redo(gen) {
                     self.agg_acc = outer;
                 }
