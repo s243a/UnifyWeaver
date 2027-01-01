@@ -13,7 +13,11 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIZE, ANSWERS = 70, ('yes', 'no', 'unknown', 'broken')
 READERS = {'A': 'claude', 'B': 'gemini', 'C': 'claude'}
-RECEIPT = {'packet', 'reader', 'program', 'version', 'model', 'session', 'started', 'tools_offered', 'tool_calls', 'sent', 'reply', 'log', 'also_given', 'first_try'}
+RECEIPT = {'packet', 'reader', 'program', 'version', 'model', 'session', 'started', 'try', 'setup', 'tools_offered', 'tool_calls', 'sent', 'reply', 'log', 'attest', 'first_try'}
+SETUP = {'program', 'version', 'model', 'session', 'command', 'given', 'tools_offered', 'evidence', 'attest'}
+BY_PROGRAM = 'reading.py read this from the whole event log that the program printed'
+BY_READER_OF_LOG = 'I read the whole log of this session. It is complete, and it shows no tool call, asked for or run.'
+BY_READER_OF_SETUP = 'The files named in evidence show that a new session is given this and nothing else, that nothing is searched, remembered or carried over by itself, and that the log has every tool call, asked for or run.'
 ASK = '''
 # How to answer
 
@@ -46,6 +50,23 @@ def packet(items):
 def split(items, letter='q'):
     items = list(items)
     return {f'{letter}{k // SIZE:03}': packet(items[k:k + SIZE]) for k in range(0, len(items), SIZE)}
+
+
+def blocks(text):
+    """{number: an item's lines}, read back from a packet"""
+    return {int(b.split('\n', 1)[0]): b for b in text[len(book()) + len(ASK):].split('\n## ')[1:]}
+
+
+def differing(sent, a, b):
+    """The packets for the third reader, from the packets and replies of the first two, in order. By machine: it prints and says nothing about the answers."""
+    some = {}
+    for text, *replies in zip(sent, a, b):
+        x, y = (answers(r, asked(text)) for r in replies)
+        if x is None or y is None:
+            raise SystemExit('a reply is not in the right form')
+        some.update({n: b for n, b in blocks(text).items() if x[n] != y[n]})
+    some = [b for _, b in sorted(some.items())]
+    return {f't{k // SIZE:03}': ''.join([book(), ASK, *('\n## ' + b for b in some[k:k + SIZE])]) for k in range(0, len(some), SIZE)}
 
 
 def asked(text):

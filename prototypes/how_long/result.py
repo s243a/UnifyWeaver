@@ -10,7 +10,7 @@
     python result.py score WORK                # run/result.txt, once
     python result.py again WORK                # a repeat, which must give the same text
 
-WORK has sentences.json and items.json (gather.py), scores/ (../date_filter/score_model.py), packets/ (packets.py), and then replies/ and receipts/ (reading.py).
+WORK has sentences.json and items.json (gather.py), scores/ (../date_filter/score_model.py), packets/ (packets.py), and then setup/, replies/ and receipts/ (reading.py).
 """
 import collections
 import hashlib
@@ -42,7 +42,7 @@ BESIDE = [f'../{f}' for f in ('missing_rules/sample.py', 'search_lists/run/seen_
                               *(f'date_filter/{g}' for g in ('source.py', 'statements.py', 'read.py', 'times.pl', 'score_model.py', 'result.py', 'run/earlier_texts.json', 'run/practice.jsonl', 'run/items.jsonl')))]
 FEWEST = 450
 SIGNS = ('group', 'way', 'years', 'differ', 'apart', 'all', 'near', 'walled', 'near_far', 'walled_far', 'inside', 'none_inside', 'inside_far', 'lengths', 'clauses', 'tree', 'tree_far', 'prolog', 'rule')
-PRIVATE = {'model', 'also_given'}          # kept with the logs
+PRIVATE = {'model'}          # kept with the logs; the hash of the setup, which names it, is committed
 
 
 def trained():
@@ -89,7 +89,7 @@ def whole(work, relever):
 
 
 def freeze(work, relever):
-    for p in (FROZEN, ITEMS, VOTES, RECEIPTS, RESULT, f'{work}/replies', f'{work}/receipts'):
+    for p in (FROZEN, ITEMS, VOTES, RECEIPTS, RESULT, f'{work}/replies', f'{work}/receipts', f'{work}/setup'):
         if os.path.exists(p):
             raise SystemExit(f'{os.path.basename(p)} is there already')
     if read(TRAINED) != trained():
@@ -116,32 +116,55 @@ def check(work):
     return was, commits(FROZEN)[0]
 
 
+def get(work, path):
+    if not os.path.exists(f'{work}/{path}'):
+        raise SystemExit(f'{path} is missing')
+    with open(f'{work}/{path}', 'rb') as f:
+        return f.read()
+
+
+def setups(work):
+    """What a new session of each program is given, as somebody showed it before the first packet."""
+    out = {}
+    for program in sorted(set(packets.READERS.values())):
+        text = get(work, f'setup/{program}.json')
+        x = json.loads(text)
+        if set(x) != packets.SETUP or x['program'] != program or x['attest'] != (packets.BY_PROGRAM if program == 'claude' else packets.BY_READER_OF_SETUP) or not x['evidence']:
+            raise SystemExit(f'{program}: its setup was not shown')
+        out[program] = {**x, 'sha256': packets.sha(text)}
+    return out
+
+
+def session(work, name, reader, end, number, setup):
+    """One try, its reply, and its receipt, which must fit each other, the packet, the note from before it was sent, and the setup."""
+    here = f'{name}_{reader}'
+    sent, reply, text, before = (get(work, p) for p in (f'packets/{name}.txt', f'replies/{here}{end}.txt', f'receipts/{here}{end}.json', f'receipts/{here}.try{number}.json'))
+    r, before = json.loads(text), json.loads(before)
+    if set(r) != packets.RECEIPT or (r['packet'], r['reader'], r['program'], r['try']) != (name, reader, packets.READERS[reader], number) or {k: r[k] for k in before} != before:
+        raise SystemExit(f'{here}{end}: not its receipt')
+    if r['sent'] != packets.sha(sent) or r['reply'] != packets.sha(reply):
+        raise SystemExit(f'{here}{end}: the receipt is of another packet or reply')
+    if r['tool_calls'] != 0 or r['attest'] != (packets.BY_PROGRAM if r['program'] == 'claude' else packets.BY_READER_OF_LOG) or not all(isinstance(r[k], str) and r[k] for k in ('session', 'started', 'log')):
+        raise SystemExit(f'{here}{end}: not a clean session')
+    if r['setup'] != setup['sha256'] or any(r[k] != setup[k] for k in ('version', 'model', 'tools_offered')):
+        raise SystemExit(f'{here}{end}: not the setup that was shown')
+    return packets.answers(reply.decode(), packets.asked(sent.decode())), r, packets.sha(text)
+
+
 def one(work, name, reader):
-    """One reader's answers to one packet, and the receipt of the session that gave them."""
-    here, paths = f'{name}_{reader}', {}
-    for k, p in (('sent', f'packets/{name}.txt'), ('reply', f'replies/{name}_{reader}.txt'), ('receipt', f'receipts/{name}_{reader}.json')):
-        if not os.path.exists(f'{work}/{p}'):
-            raise SystemExit(f'{p} is missing')
-        with open(f'{work}/{p}', 'rb') as f:
-            paths[k] = f.read()
-    r = json.loads(paths['receipt'])
-    if set(r) != packets.RECEIPT or (r['packet'], r['reader'], r['program']) != (name, reader, packets.READERS[reader]):
-        raise SystemExit(f'{here}: not its receipt')
-    if r['sent'] != packets.sha(paths['sent']) or r['reply'] != packets.sha(paths['reply']):
-        raise SystemExit(f'{here}: the receipt is of another packet or reply')
-    if r['tool_calls'] != 0 or r['program'] == 'claude' and r['tools_offered'] != 0 or not all(isinstance(r[k], str) and r[k] for k in ('session', 'started', 'version', 'model', 'log')):
-        raise SystemExit(f'{here}: not a clean session')
-    first, bad = r['first_try'], f'{work}/replies/{here}.bad.txt'
-    if (first is not None) != os.path.exists(bad) or first and (first['tool_calls'] != 0 or first['session'] == r['session'] or first['reply'] != sha(bad)):
-        raise SystemExit(f'{here}: a second try without its reason')
-    if first:
-        with open(bad, encoding='utf-8', newline='') as f:
-            if packets.answers(f.read(), packets.asked(paths['sent'].decode())) is not None:
-                raise SystemExit(f'{here}: the first try was in the right form')
-    said = packets.answers(paths['reply'].decode(), packets.asked(paths['sent'].decode()))
+    """One reader's answers to one packet, and the receipts of the sessions that gave them: one, or two if the first reply was in a wrong form."""
+    setup, here = setups(work)[packets.READERS[reader]], f'{name}_{reader}'
+    first = None
+    if os.path.exists(f'{work}/receipts/{here}.bad.json'):
+        said, first, sha256 = session(work, name, reader, '.bad', 1, setup)
+        if said is not None or first['first_try'] is not None:
+            raise SystemExit(f'{here}: a second try without its reason')
+    said, r, _ = session(work, name, reader, '', 2 if first else 1, setup)
+    if r['first_try'] != (sha256 if first else None):
+        raise SystemExit(f'{here}: not the receipt of its first try')
     if said is None:
         raise SystemExit(f'{here}: not one answer to each item of its packet')
-    return said, r
+    return said, [first, r] if first else [r]
 
 
 def first_two(work):
@@ -157,7 +180,11 @@ def first_two(work):
 def differ(work, votes):
     """The packets for the third reader: the items on which A and B differ, and no word on what they said."""
     items = read(f'{work}/items.json')['items']
-    return packets.split([(n, x) for n, x in enumerate(items) if votes[n]['A'] != votes[n]['B']], 't')
+    out = packets.split([(n, x) for n, x in enumerate(items) if votes[n]['A'] != votes[n]['B']], 't')
+    names = sorted(f[:-4] for f in os.listdir(f'{work}/packets') if f.startswith('q'))
+    if out != packets.differing(*([get(work, p.format(n)).decode() for n in names] for p in ('packets/{}.txt', 'replies/{}_A.txt', 'replies/{}_B.txt'))):
+        raise SystemExit('the packets and the items give different third packets')
+    return out
 
 
 def third(work):
@@ -182,20 +209,28 @@ def gathered(work):
         said, receipts[f'{name}_C'] = one(work, name, 'C')
         for n, a in said.items():
             votes[n]['C'] = a
-    bad = {k for k, r in receipts.items() if r['first_try']}
-    there = {'packets': {f'{k[:-2]}.txt' for k in receipts}, 'replies': {*(f'{k}.txt' for k in receipts), *(f'{k}.bad.txt' for k in bad)}, 'receipts': {*(f'{k}.json' for k in receipts), *(f'{k}.bad.json' for k in bad)}}
+    if os.path.exists(f'{work}/STOPPED'):
+        raise SystemExit('the reading was stopped')
+    bad = {k for k, r in receipts.items() if len(r) == 2}
+    there = {'packets': {f'{k[:-2]}.txt' for k in receipts}, 'replies': {*(f'{k}.txt' for k in receipts), *(f'{k}.bad.txt' for k in bad)}, 'setup': {f'{p}.json' for p in packets.READERS.values()},
+             'receipts': {*(f'{k}{e}.json' for k in receipts for e in ('', '.try1')), *(f'{k}{e}.json' for k in bad for e in ('.bad', '.try2'))}}
     for d, names in there.items():
         if set(os.listdir(f'{work}/{d}')) != names:
             raise SystemExit(f'{d}: files that nobody was asked for, or too few: {sorted(set(os.listdir(f"{work}/{d}")) ^ names)[:5]}')
-    sessions = [s for r in receipts.values() for s in (r['session'], *([r['first_try']['session']] if r['first_try'] else []))]
+    shown = setups(work)
+    sessions = [r['session'] for some in receipts.values() for r in some] + [x['session'] for x in shown.values()]
     if len(set(sessions)) != len(sessions):
         raise SystemExit('a session read more than one packet')
-    for program in set(packets.READERS.values()):
-        if len({(r['version'], r['model']) for r in receipts.values() if r['program'] == program}) > 1:
-            raise SystemExit(f'{program}: not one version and one model')
     with open(ITEMS) as f:
         old.settled(votes, sum(1 for _ in f))
-    return {str(n): v for n, v in votes.items()}, {k: {a: b for a, b in r.items() if a not in PRIVATE} for k, r in receipts.items()}
+    return {str(n): v for n, v in votes.items()}, without(PRIVATE, {'setup': shown, 'read': receipts})
+
+
+def without(names, value):
+    """The same without these keys, however deep."""
+    if isinstance(value, dict):
+        return {k: without(names, v) for k, v in value.items() if k not in names}
+    return [without(names, v) for v in value] if isinstance(value, list) else value
 
 
 def collect(work):

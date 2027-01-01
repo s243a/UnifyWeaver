@@ -82,7 +82,7 @@ Sentences that earlier work drew: 953 statements, and 460 judged ones. **All of 
 
 1. `gather.py` draws the sentences and the statements, `../date_filter/score_model.py` scores them, and `packets.py` writes the packets.
 2. `result.py freeze` checks all of it against a second draw and locks code, inputs, scores, packets, models and versions by hash, in one commit. **dot looks at the freeze before anybody reads.**
-3. **The readers are fresh sessions that hold only their packet:** the codebook, the items and how to answer. No project notes, no tools, no predictions and no word on what is hoped for. Sessions started inside this project get its notes, so they can't be used; practice was read by such sessions. [READING.md](READING.md) says how: A is Claude, B is Gemini, and C, a new Claude, settles what they differ on, without their answers. Every reply has a receipt of its session. The votes and the receipts are committed once, together.
+3. **The readers are fresh sessions that hold only their packet:** the codebook, the items and how to answer. No project notes, no tools, no predictions and no word on what is hoped for. Sessions started inside this project get its notes, so they can't be used; practice was read by such sessions. [READING.md](READING.md) says how: A is Claude, B is Gemini, and C, a new Claude, settles what they differ on, without their answers. Every try is written down before it is sent, and every reply has a receipt of its session. The votes and the receipts are committed once, together.
 4. It is scored once, and a repeat must give the same. No rule, weight or label changes afterwards.
 
 **dot clears these scripts before any sentence is drawn.** `test_result.py` rehearses all steps in a copy, with made-up sentences and replies.
