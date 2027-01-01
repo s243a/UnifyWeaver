@@ -365,9 +365,9 @@
     // stack it saved.
     //
     // catch/3 pushes a choice point that holds the call, then runs its goal
-    // in such a frame, ending in `'$catch_exit'(Depth)`, with the choice
-    // point's index in Y3. The catch is active while that frame is on the
-    // stack.
+    // in such a frame, ending in `'$catch_exit'(Depth)`. Under the frame lies
+    // a `StackEntry::CatchMark` with the token of the catch, which its choice
+    // point holds too. The catch is active while that mark is on the stack.
     // -----------------------------------------------------------------------
 
     /// The goals `body_goal` takes apart itself.
@@ -555,6 +555,9 @@
                     self.cp = cont;
                     self.cut_barrier = b0;
                     self.pc = cont;
+                    if let Some(StackEntry::CatchMark(_)) = self.stack.last() {
+                        self.smut().pop();
+                    }
                     true
                 }
                 _ => false,
@@ -697,14 +700,18 @@
         };
         let site = self.caller_pc();
         let depth = self.choice_points.len();
-        let data = vec![Value::Integer(self.stack.len() as i64), Value::Integer(is_call as i64)];
+        let token = self.catch_tokens;
+        self.catch_tokens += 1;
+        let data = vec![
+            Value::Integer(self.stack.len() as i64),
+            Value::Integer(is_call as i64),
+            Value::Integer(token as i64),
+        ];
         self.push_state_cp(self.pc, "catch", Vec::new(), data);
+        self.smut().push(StackEntry::CatchMark(token));
         let cont = if is_call { self.pc + 1 } else { self.cp };
         let exit = Value::strv("$catch_exit", vec![Value::Integer(depth as i64)]);
         self.enter_body(exit.clone(), cont, site);
-        if let Some(StackEntry::Env(_, y, _)) = self.smut().last_mut() {
-            y.insert_n(3, Value::Integer(depth as i64));
-        }
         self.body_goal(&goal, depth + 1, &exit)
     }
 
@@ -712,19 +719,7 @@
     /// choice points kept. The caller puts `cp` and `pc` back.
     fn run_catch(&mut self) -> bool {
         self.cp = 0;
-        (self.catch_enter(false) || self.recover_or_backtrack()) && self.run()
-    }
-
-    /// After a failed step: a ball goes to the innermost active catch/3 of
-    /// this run, a plain failure to the next choice point. `false`: the run
-    /// is over, and a ball nothing here caught stays in flight for the
-    /// caller.
-    fn recover_or_backtrack(&mut self) -> bool {
-        if self.thrown_ball.is_some() {
-            self.recover()
-        } else {
-            self.backtrack()
-        }
+        (self.catch_enter(false) || self.backtrack()) && self.run()
     }
 
     /// Give the ball in flight to the innermost active catch/3 whose choice
@@ -755,20 +750,20 @@
         false
     }
 
-    /// Is choice point `i` a catch/3 whose goal is running: is its frame on
-    /// the stack? (After the goal's exit the frame is gone, and a frame that
-    /// took its place has another Y3.)
+    /// Is choice point `i` a catch/3 whose goal is running: is its mark on the
+    /// stack? (The goal's exit takes the mark away, and a redo of the goal
+    /// brings it back with the stack.)
     fn catch_is_active(&self, i: usize) -> bool {
         let st = match &self.choice_points[i].builtin_state {
             Some(st) if st.name == "catch" => st,
             _ => return false,
         };
-        let frame = match st.data.get(0) {
-            Some(Value::Integer(n)) => *n as usize,
-            _ => return false,
-        };
-        matches!(self.stack.get(frame),
-            Some(StackEntry::Env(_, y, _)) if matches!(y.get_n(3), Some(Value::Integer(d)) if *d as usize == i))
+        match (st.data.get(0), st.data.get(2)) {
+            (Some(Value::Integer(at)), Some(Value::Integer(token))) => {
+                matches!(self.stack.get(*at as usize), Some(StackEntry::CatchMark(t)) if *t == *token as u64)
+            }
+            _ => false,
+        }
     }
 
     /// The redo of a catch/3 that a ball reached: the machine is as it was at

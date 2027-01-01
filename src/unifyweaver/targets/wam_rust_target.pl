@@ -1695,12 +1695,12 @@ compile_run_loop_to_rust(Code) :-
                     // ISO throw in flight: recover in the innermost active
                     // catch/3 of this run instead of backtracking; with none
                     // the run ends and the ball is the caller\'s.
-                    if !self.recover_or_backtrack() { return false; }
+                    if !self.backtrack() { return false; }
                 }
                 self.step_count += 1;
             } else if cell_wam::is_body_pc(self.pc as u32) {
                 // The body of a meta-called control construct or catch/3.
-                if !self.body_step() && !self.recover_or_backtrack() { return false; }
+                if !self.body_step() && !self.backtrack() { return false; }
                 self.step_count += 1;
             } else {
                 return false;
@@ -1715,6 +1715,11 @@ compile_backtrack_to_rust(Code0) :-
         // machine; resume them there.
         if self.cells_run.active() && self.choice_points.is_empty() {
             return cell_wam::backtrack_delegated(self);
+        }
+        // A ball in flight is no failure: it goes to a catch/3, or the query
+        // is over and no choice point is resumed.
+        if self.thrown_ball.is_some() {
+            return self.recover();
         }
         // A ball the redo threw belongs to a catch/3 that is active there.
         self.backtrack_cps() || self.recover()

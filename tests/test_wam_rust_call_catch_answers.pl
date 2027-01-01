@@ -152,6 +152,27 @@ cq_clause((cq_t_ball_call :- catch(( call(( cq_p(X), X > 1 )), throw(got(X)) ), 
 cq_clause((cq_t_ball_ite :- findall(X, ( member(M, [1, 2]), catch(( M > 1 -> throw(k) ; cq_p(X) ), k, X = k) ), L), L == [1, 2, 3, k])).
 cq_clause((cq_t_ball_answers :- findall(R, catch(call(( cq_p(X), X >= 2, throw(x(X)) )), x(Z), ( cq_p(W), R = Z-W )), L), L == [2-1, 2-2, 2-3])).
 cq_clause((cq_t_ball_unknown :- catch(call(cq_nosuch, 1), error(existence_error(procedure, P), _), true), P == cq_nosuch/1)).
+% The frame of a later call takes the place on the stack that the frame of the
+% catch had. Its variables hold the number N itself (call/N passes it), so for
+% some N they equal any number that the machine could know the catch by.
+cq_clause((cq_busy(A, B, C, D, E) :- cq_p(X), X > 1, throw(b), cq_p(A), cq_p(B), cq_p(C), cq_p(D), cq_p(E))).
+cq_clause((cq_taken(N) :- catch(cq_p(_), b, fail), call(cq_busy, N, N, N, N, N), cq_p(_))).
+cq_clause((cq_t_ball_taken_frame :- forall(between(0, 40, N), catch(cq_taken(N), b, true)))).
+cq_clause((cq_t_ball_taken_nested :- forall(between(0, 40, N), catch(( catch(cq_taken(N), c, fail), cq_p(_) ), b, true)))).
+% A ball that nothing catches, and what only fails.
+cq_clause((cq_t_out_throw :- cq_p(X), X > 1, throw(out(X)))).
+cq_clause((cq_t_out_unmatched :- catch(( cq_p(X), X > 1, throw(a) ), b, true))).
+cq_clause((cq_t_out_late :- catch(cq_p(X), a, true), X > 1, throw(a))).
+cq_clause((cq_t_out_recovery :- catch(throw(a), a, throw(z)))).
+cq_clause((cq_t_out_nested :- call(call(catch(throw(a), b, true))))).
+cq_clause((cq_t_out_once :- once(( cq_p(X), X > 1, throw(a) )))).
+cq_clause((cq_t_out_not :- G = ( cq_p(X), X > 1, throw(a) ), \+ G)).
+cq_clause((cq_t_out_aggregate :- findall(X, cq_mt(X), _))).
+cq_clause((cq_t_fail_goal :- catch(( cq_p(X), X > 5 ), _, true))).
+cq_clause((cq_t_fail_recovery :- catch(throw(a), a, ( cq_p(X), X > 5 )))).
+cq_clause((cq_t_fail_recovery_retry :- cq_p(X), catch(throw(a), a, fail), X > 0)).
+cq_clause((cq_t_fail_call :- call(( cq_p(X), call(cq_q, X) )))).
+cq_clause((cq_t_nested_fails :- findall(X, ( cq_p(X), ( catch(( findall(Y, ( cq_p(Y), Y > X ), L), L = [_, _] ), _, true) -> true ; X > 2 ) ), R), R == [1, 3])).
 % An aggregate that the ball ends: the one around it keeps its answers.
 cq_clause((cq_all(L) :- findall(Y, cq_mt(Y), L))).
 cq_clause((cq_sum(S) :- aggregate_all(sum(Y), cq_mt(Y), S))).
@@ -233,7 +254,19 @@ fn main() {
         setup_foreign_predicates(&mut vm);
         vm.step_limit = 5_000_000;
         vm.pc = *labels.get(&format!(\"{}/0\", key)).expect(\"unknown query\");
-        println!(\"{}={}\", key, vm.run());
+        let ok = vm.run();
+        // Success, a failure and a ball in flight (by its name) are three
+        // different ends.
+        let ball = vm.thrown_ball.as_ref().map(|b| match b {
+            uw_cq::value::Value::Str(f, _) => f.to_string(),
+            b => b.to_string(),
+        });
+        assert!(vm.step_count < vm.step_limit, \"step limit\");
+        println!(\"{}={}\", key, match (ok, ball) {
+            (true, None) => \"true\".to_string(),
+            (false, None) => \"fail\".to_string(),
+            (ok, Some(b)) => format!(\"{}ball {}\", if ok { \"true and \" } else { \"\" }, b),
+        });
     }
 }
 ").
@@ -286,7 +319,17 @@ cq_answer(Machine, Q, Answer) :-
     ;   string_concat(Out, Err, Answer)
     ).
 
-cq_swi(Q, R) :- ( catch(user:Q, _, fail) -> R = true ; R = false ).
+%% cq_swi(+Query, -End)
+%  How the query ends in SWI-Prolog, as the driver writes it.
+cq_swi(Q, End) :-
+    (   catch(user:Q, Ball, true)
+    ->  (   var(Ball)
+        ->  End = true
+        ;   functor(Ball, Name, _),
+            format(string(End), "ball ~w", [Name])
+        )
+    ;   End = fail
+    ).
 
 test_wam_rust_call_catch_answers :-
     run_tests(wam_rust_call_catch_answers).

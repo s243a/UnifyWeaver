@@ -1112,7 +1112,7 @@ impl CellWam {
                 if self.collect_solution() {
                     return true;
                 }
-                if !self.recover_or_backtrack() {
+                if !self.backtrack() {
                     return false;
                 }
                 self.step_count += 1;
@@ -1121,7 +1121,7 @@ impl CellWam {
             if is_body_pc(self.m.pc) {
                 // A dynamic rule body (native dynamic database, R3).
                 if !self.body_step() {
-                    if !self.recover_or_backtrack() {
+                    if !self.backtrack() {
                         return false;
                     }
                 }
@@ -1133,7 +1133,7 @@ impl CellWam {
                 None => return false,
             };
             if !self.step(instr, &cc.at[pc - 1]) {
-                if !self.recover_or_backtrack() {
+                if !self.backtrack() {
                     return false;
                 }
             }
@@ -1141,18 +1141,9 @@ impl CellWam {
         }
     }
 
-    /// After a failed step: a ball goes to the innermost active catch/3 of
-    /// this run, a plain failure to the next choice point. `false`: the run
-    /// is over, and a ball nothing here caught stays in flight for the
-    /// caller.
-    fn recover_or_backtrack(&mut self) -> bool {
-        if self.thrown_ball.is_some() {
-            self.recover()
-        } else {
-            self.backtrack()
-        }
-    }
-
+    /// The ball in flight goes to the innermost active catch/3 of this run.
+    /// `false`: nothing here catches it, the run is over and the ball stays
+    /// in flight for the caller; or the recovery failed for good.
     fn recover(&mut self) -> bool {
         while self.thrown_ball.is_some() {
             match self.catch_ball() {
@@ -1186,11 +1177,19 @@ impl CellWam {
         self.redo.push((gen, r));
     }
 
+    /// After a failed step or for the next answer: a ball in flight goes to a
+    /// catch/3 (`recover`), a plain failure to the next choice point.
+    ///
     /// Resume the top choice point at or above the floor (L3). A clause or
     /// guard CP stays (`retry`/`trust` manage it); a builtin, bridged or
     /// aggregate CP is popped before its redo runs (pop-before-resume,
     /// section 5.6), and an exhausted redo falls through to the next CP.
     pub fn backtrack(&mut self) -> bool {
+        // A ball in flight is no failure: it goes to a catch/3, or the query
+        // is over and no choice point is resumed.
+        if self.thrown_ball.is_some() {
+            return self.recover();
+        }
         // A ball the redo threw belongs to a catch/3 that is active there.
         self.backtrack_cps() || self.recover()
     }
@@ -3541,7 +3540,7 @@ impl CellWam {
         let ok = if self.catch_enter(0, false) {
             self.run()
         } else {
-            self.recover_or_backtrack() && self.run()
+            self.backtrack() && self.run()
         };
         self.m.close(s);
         self.m.cp = saved_cp;

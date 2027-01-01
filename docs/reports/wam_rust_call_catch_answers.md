@@ -44,7 +44,11 @@ they want one answer. A control construct there runs as a body too, so its conju
 
 The run loop looks through the choice points from the newest for a catch whose goal is still
 running. That is the case when the frame of its goal is the current frame or an ancestor of
-it. Two cases show why the choice point alone is not enough.
+it. The cell machine knows the frame by its place, which no other frame can take while the
+choice point of the catch is there. On the Value machine another frame can, so a mark with a
+token lies on the stack under the frame. The choice point of the catch holds the same token,
+and no value of the program can look like the mark. Two cases show why the choice point alone
+is not enough.
 
     catch(p(X), b, fail), X > 2, throw(b)
 
@@ -56,6 +60,9 @@ the ball goes further out.
 
 Backtracking into `mt/1` restores the frame with the rest of the state, so the catch is active
 again and gets the ball.
+
+A ball that no catch takes ends the query. `backtrack()` resumes no choice point while it is
+in flight.
 
 An aggregate that the ball ends has taken over the list of answers of the aggregate around it.
 That list is put back.
@@ -74,10 +81,13 @@ That list is put back.
 
 ## Checks
 
-- `tests/test_wam_rust_call_catch_answers.pl` (new, in CI): 83 queries on both machines,
-  compared with SWI-Prolog, each in a process of its own. On main, 132 of the 166 checks fail.
+- `tests/test_wam_rust_call_catch_answers.pl` (new, in CI): 98 queries on both machines,
+  compared with SWI-Prolog, each in a process of its own. Success, a failure and a ball are
+  three different ends. On main, 140 of the 196 checks fail.
+- Unit tests on both machines: a catch that has exited gets no ball, whatever the variables of
+  the frames in its place hold, and gets the ball of a redo of its goal.
 - Random goals, 2 to 4 levels of `,` `;` `->` `\+` `call/N` `catch/3` `once/1` `ignore/1`, cuts
-  and balls over predicates and builtins with several answers: all 750 goals of three seeds
+  and balls over predicates and builtins with several answers: all 1,250 goals of five seeds
   print the same answers as SWI-Prolog on both machines. (Not in CI.)
 - `tests/test_wam_rust_baseline_fixes.pl` compared `catch_cut` with a catch that gives one
   answer. It is compared with SWI-Prolog's own answer now.
