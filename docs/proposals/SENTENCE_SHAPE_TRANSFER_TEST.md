@@ -1,6 +1,6 @@
 # Does "who did it with whom" carry over to unseen sentence shapes only from BERT's higher layers?
 
-**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · The sentences are written and Claude's readers have checked them (`examples/sentence_shape_transfer/`) · No run code and no BERT run yet · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
+**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · The sentences are written (draft #4756), and the two clean readings are still to come · No run code and no BERT run yet · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
 
 **John's idea.** One word's sense needs few layers. Higher layers may tell us more about several words together.
 
@@ -61,7 +61,7 @@ For each scored set of people and each kind: share right, averaged over its two 
 
 **The idea holds in this narrow form if both do**, over the six held-out kinds:
 
-1. high minus low has a 95% interval above 0, and
+1. high minus low is at least 0.10 on average, with its 95% interval above 0, and
 2. high itself has a 95% interval above one half.
 
 Part 2 is needed because the pilot's readout was often *worse* than guessing at low layers. Climbing from 20% to 45% would be a gain and still no use.
@@ -77,9 +77,9 @@ Part 2 is needed because the pilot's readout was often *worse* than guessing at 
 
 $$\bar d \pm t_{0.975,\,K-1}\sqrt{\frac{s_K^2}{K}+\frac{s_P^2}{P}}$$
 
-Here $\bar d$ is the mean over the $K$ kinds and $P$ sets of people, $s_K$ is the SD of the kinds' means, and $s_P$ the SD of the sets' means. Both parts must hold, so no correction for two tests is needed. The 95% is a property of that simulation and no guarantee for six hand-written kinds. The simulation is committed (`interval.py`) and was repeated with no true effect, with uneven spreads and with kinds and people interacting. The interval covered the truth at least 95% of the time, and 90% in the worst case tried, a strongly skewed spread between kinds. With no true gain, it called one in at most 2% of runs. The crossed bootstrap, and the interval for exactly these six kinds (people only), are reported beside it.
+Here $\bar d$ is the mean over the $K$ kinds and $P$ sets of people, $s_K$ is the SD of the kinds' means, and $s_P$ the SD of the sets' means. Both parts must hold, so no correction for two tests is needed. **This is a rule for these six kinds, not a 95% test for all kinds of sentence.** The 0.10 was added on Jan 1, 2027, before any BERT run, because of the simulation below. The simulation is committed (`interval.py`) and was repeated with no true effect, with uneven spreads and with kinds and people interacting. With no true gain, the rule says yes in at most about 2% of runs when the kinds differ about as much at low and high layers. Its weak spot is a few kinds that do far worse than the rest at the high layers: six kinds often miss them, and it is then wrong in up to 13% of runs. More kinds would be the cure, not more people. The crossed bootstrap, and the interval for exactly these six kinds (people only), are reported beside it.
 
-**Reported in any case:** every shape and every layer, the result with one kind left out at a time, the gain with everything below one half counted as one half, and log loss.
+**Reported in any case:** every shape and every layer, the result with one kind left out at a time and with one verb left out at a time (the same verbs and names come back within the scored sets, so the numbers hold for this list of words), the gain with everything below one half counted as one half, and log loss.
 
 ## 4. Controls, all named now
 
@@ -138,7 +138,7 @@ The readouts use `pair_chunks.py` (John's batch idea), so the states stay on dis
 ## 8. Steps, each with John's word
 
 1. **This plan,** and dot's check.
-2. The sentences, the checker, and two readings (Claude and Gemini). Claude's readers weren't blind: they had the project's notes, which mention this test but hold no answers. A kind that readers find wrong or awkward is repaired or leaves as a whole. Readers say which two people take part in each event the sentence *describes*, whether or not it happened, since *had … not* describes events that didn't. With fewer than six held-out kinds, John decides. No BERT.
+2. The sentences, the checker, and two readings, one by Claude and one by Gemini, each packet in a clean session on John's PC (`READING.md` there). Claude's earlier readings served to repair the wording and count for nothing else, because those readers had the project's notes. A kind that readers find wrong or awkward is repaired or leaves as a whole. Readers say which two people take part in each event the sentence *describes*, whether or not it happened, since *had … not* describes events that didn't. With fewer than six held-out kinds, John decides. No BERT.
 3. The code, its rules in one fixed file, and a rehearsal on made-up states. No BERT.
 4. The development run: training shapes and the two development kinds only. The held-out sentences aren't given to BERT.
 5. The real run, once.
