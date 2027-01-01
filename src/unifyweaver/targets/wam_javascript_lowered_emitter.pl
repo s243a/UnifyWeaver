@@ -1455,6 +1455,19 @@ js_body_naked_member(forall(A, B), V) :-
     (   js_body_has_witness_group(A, V)
     ;   js_body_has_witness_group(B, V)
     ).
+% catch/3 yields every answer of its goal, and of its recovery after a
+% throw. A lowered body cannot retry those answers. Walk both, including
+% a goal that is still a variable, which can yield more than once.
+js_body_naked_member(catch(G, _, R), V) :-
+    !,
+    (   var(G)
+    ->  true
+    ;   js_body_naked_member(G, V)
+    ->  true
+    ;   var(R)
+    ->  true
+    ;   js_body_naked_member(R, V)
+    ).
 js_body_naked_member(G, _) :-
     nonvar(G),
     functor(G, F, A),
