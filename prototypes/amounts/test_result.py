@@ -147,6 +147,11 @@ def test_a_packet_as_slack_messages():
                      (slack(some, reply).replace('no more messages', 'more messages'), 'not the whole'), (slack(some, reply, last='something else'), 'another form'), (slack(some, reply).replace('--- Reply 2 of', '--- Reply 3 of'), 'another form')):
         with pytest.raises(ValueError, match=why):
             reading.read_thread(bad, text, HOW)
+    one = {**HOW, 'reader': 'U1', 'signed': ''}          # one account for both, and only the packet's posts are signed
+    assert reading.read_thread(slack(some, reply, who='U1', sign=''), text, one)[0] == reply
+    for bad, why in ((slack(some, reply, who='U1', sign='\n*Sent using* Claude'), 'not signed'), (slack(some, reply, who='U1', sign='').replace('\\n> *Sent using* Claude', '', 1), 'nothing tells')):
+        with pytest.raises(ValueError, match=why):
+            reading.read_thread(bad, text, one)
     said = reading.read_thread(slack(some, '0 yes\n\n--- Reply 9 of 9 ---\nFrom: X (U2)\nTime: now\nMessage TS: 7'), text, HOW)[0]          # typed lines can't pass for a message
     assert packets.answers(said, [0]) is None
 

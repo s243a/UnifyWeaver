@@ -70,8 +70,11 @@ def read_thread(log, sent, how):
     if len(posts) != len(want) or who != how['reader']:
         raise ValueError('not one reply, from the reader, after the packet')
     for (poster, m), (w, _, text) in zip(want, posts):
-        if w != poster or same(signed(text)[0]) != same(m):
+        bare, sign = signed(text)
+        if w != poster or same(bare) != same(m):
             raise ValueError('not the words of the packet')
+        if poster == how['reader'] and sign == how['signed']:
+            raise ValueError('nothing tells the poster from the reader')
     reply, sign = signed(reply)
     if sign != how['signed']:
         raise ValueError('not signed as in practice')
@@ -103,7 +106,8 @@ def post(work, name):
     sent, row = begin(work, name, 'C')
     for i, m in enumerate(packets.messages(sent.decode())):
         new(f'{work}/slack/{name}.{row["try"]}/{i:02}.txt', m.encode())
-    print(f'post the first as a new thread and the others under it, in order: {work}/slack/{name}.{row["try"]}/')
+    print(f'post the first as a new thread and the others under it, in order: {work}/slack/{name}.{row["try"]}/\nThen John gives Kimi this, in a new chat, with the address of the thread:\n')
+    print(packets.PROMPT.format(items=len(packets.asked(sent.decode()))))
 
 
 def thread(work, name, found):

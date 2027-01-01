@@ -10,13 +10,13 @@ worth testing. [PLAN.md](PLAN.md) has the test, which waits for John.
 
 | On the statements that can be told | Set 1 | Set 2 |
 |---|---|---|
-| The model alone tells "more" from "less", in another unit than the sentence | 52 of 67 | 27 of 56 |
-| The same model, after the statement is converted to the unit of the nearest amount | 66 of 67 | 54 of 56 |
-| `amounts.pl` alone, before its rules were mended on that set | | 25 right, 1 wrong, 30 without an answer |
-| `amounts.pl` alone, now (not a fair look, since it was mended on both sets) | 38 right, 0 wrong, 29 without an answer | 33 right, 0 wrong, 23 without an answer |
+| The model alone tells "more" from "less", in another unit than the sentence | 51 of 65 | 25 of 51 |
+| The same model, after the statement is converted to the unit of the nearest amount | 64 of 65 | 49 of 51 |
+| `amounts.pl` alone, before its rules were mended on that set | | 25 right, 1 wrong, 25 without an answer |
+| `amounts.pl` alone, now (not a fair look, since it was mended on both sets) | 38 right, 0 wrong, 27 without an answer | 33 right, 0 wrong, 18 without an answer |
 
 What it suggests: converting the unit does most of the work, and a table of units is enough for that. The rules for whose
-amount it is may add a little: +0.017 in log loss on sentences they had not met, with a standard error of 0.012. That is what the test would check. About 1 Wikipedia sentence in 70 gives a size, weight or speed with its unit.
+amount it is may add a little: +0.021 in log loss on sentences they had not met, with a standard error of 0.012. That is what the test would check. About 1 Wikipedia sentence in 70 gives a size, weight or speed with its unit.
 
 | File | |
 |---|---|

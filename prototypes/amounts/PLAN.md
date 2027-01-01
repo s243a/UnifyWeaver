@@ -51,7 +51,7 @@ Logistic fits with a ridge of 1, trained on practice. The weights, the ridge, ho
 - **Left out** (`exclude.py`): every article with a sentence that an earlier test or practice of this kind held, every text of those, and every near copy. That is more than it must be, because most of those texts were only in a list that a program looked through. It found 40,455 such articles again. It stops if an earlier text can't be found, and the freeze takes only its own output, by hash and from the same corpus files. Two sentences are near copies if they are the same after lower case, without digits and punctuation, or if the three-word runs that both have are at least nine tenths of all that either has. Among the new sentences the first of two near copies stays.
 - Sentences with a mark that Slack could take for a type mark or a link, such as `*`, `_` or `|`, are left out and counted, because the third reader gets its items there.
 - **600 at random**, from about 1,300 if the slice is like practice (184 from 58,000 articles, and about a tenth of the articles left out). One draw, and nothing is put back. Who gets in, and the list of what is left out, are fixed by hash before the draw.
-- **The answer is *inconclusive* without scoring** if fewer than 450 are usable, or fewer than 60 of them are right, or fewer than 60 are false. In practice 14% were right and 18% false, so about 85 and 110 are expected.
+- **The answer is *inconclusive* without scoring** if fewer than 450 are usable, or fewer than 60 of them are right, or fewer than 60 are false. In practice 14% were right and 17% false, so about 80 and 100 are expected.
 - The result holds for statements made this way, where the unit always differs, in sentences whose amounts `amounts.pl` can find. It says nothing of all Wikipedia or of what people search for.
 
 ## The questions
@@ -68,23 +68,24 @@ For description: `cheap` over `converted` and over `sums`; "more" against "less"
 One reader, Claude, who also wrote the rules. **It confirms nothing.**
 
 - **Set 1:** 201 usable statements from used sentences. The rules were mended after reading its misses.
-- **Set 2:** 176 usable statements from another sentence of each of the same articles, judged before looking at any answer. **With the rules as they then stood**, `amounts.pl` was right on 25, wrong on 1 and had no answer for 30 of the 56 that can be told, and it answered 1 of the 120 that can't. Only then were the rules mended again.
+- **Set 2:** 176 usable statements from another sentence of each of the same articles, judged before looking at any answer. **With the rules as they then stood**, `amounts.pl` was right on 25, wrong on 1 and had no answer for 25 of the 51 that can be told, and it answered 1 of the 125 that can't. Only then were the rules mended again.
 
 `python practice.py` gives all numbers, and [run/practice.txt](run/practice.txt) has them. The first look is the one that counts: rules and weights from set 1, tried on set 2, before any rule was mended on it.
 
 | | Log loss | Others shown with 90% of the right ones |
 |---|---|---|
-| `model` | 0.390 | 83% |
-| `converted` | 0.238 | 21% |
-| `sums` | 0.266 | 20% |
-| `cheap` | 0.229 | 18% |
-| `both` | 0.212 | 17% |
+| `model` | 0.364 | 83% |
+| `converted` | 0.221 | 23% |
+| `sums` | 0.254 | 36% |
+| `cheap` | 0.215 | 32% |
+| `both` | 0.194 | 32% |
 
-- **CONVERTING:** +0.152, standard error 0.033. With 600 statements it should be near 0.018, so a gain like this would show clearly.
-- **WHOSE:** +0.017, standard error 0.012. With 600 statements it should be near 0.006 to 0.009, so a gain like this could well come out *inconclusive*.
-- With the rules as they are now, WHOSE gives +0.036 on set 2 and +0.038 in folds over both sets. That is **resubstitution**: the rules were mended on those sentences, so it isn't an unbiased estimate.
-- "More" from "less": in another unit than the sentence, the model got 27 of 56 on set 2, no better than a coin. In the sentence's own unit it got 54.
-- Only 21 of the 176 were right ones, so the shares are rough.
+- **CONVERTING:** +0.142, standard error 0.031. With 600 statements it should be near 0.017, so a gain like this would show clearly.
+- **WHOSE:** +0.021, standard error 0.012. With 600 statements it should be near 0.007 to 0.010, so a gain like this could still come out *inconclusive*.
+- With the rules as they are now, WHOSE gives +0.041 on set 2 and +0.043 in folds over both sets. That is **resubstitution**: the rules were mended on those sentences, so it isn't an unbiased estimate.
+- "More" from "less": in another unit than the sentence, the model got 25 of 51 on set 2, no better than a coin. In the sentence's own unit it got 49.
+- Only 19 of the 176 were right ones, so the shares are rough.
+- **Seven labels were changed afterwards.** Kimi's practice answers showed that the codebook didn't say what to do with a part and the whole, and that the first labels had gone both ways. The codebook now has a rule for it, and the seven labels that broke it became *unknown*. Before that, CONVERTING was +0.152 and WHOSE +0.017.
 
 The weights for the test come from both sets (`run/trained.json`).
 
@@ -100,7 +101,7 @@ The weights for the test come from both sets (`run/trained.json`).
 1. **Done:** the code follows this plan, and there was a second practice. The rules are as they will be.
 2. **dot clears the scripts.** Then John is asked for the test itself.
 3. **If he says yes:** draw, score and pack the 600, then lock code, inputs, scores, packets, models and versions by hash, in one commit. dot clears that before anybody reads. The freeze asks the arms and Prolog again with nothing but the sentence and the statement, so nothing of the draw can have reached them.
-4. **The readers** ([READING.md](READING.md)): A is Claude and B is Gemini, in fresh sessions on John's PC that hold only their packet. Where they differ, C settles it, without their answers. C is of another family, because last time a second Claude sided with the first in 45 of 54 cases. John suggested Kimi, which he can ask in Slack. What it was given can't be shown there as it can for A and B, and the result will say so.
+4. **The readers** ([READING.md](READING.md)): A is Claude and B is Gemini, in fresh sessions on John's PC that hold only their packet. Where they differ, C settles it, without their answers. C is of another family, because last time a second Claude sided with the first in 45 of 54 cases. John suggested Kimi, which he can ask in Slack. What it was given can't be shown there as it can for A and B, and its reply comes from John's own account. The result will say so. In a practice thread of 12 items it answered in the asked form.
 5. **Settling:** what A and B agree on stands. Otherwise C's answer stands if it is the same as one of theirs. If all three differ, the statement is unsettled. *Broken* and unsettled ones are left out of both questions alike. All counts and the agreement are reported, and both questions again with the unsettled ones all counted as right and all as not. Those two are only scenarios.
    **How much hangs on C** is shown too, before anything else: both questions with A alone, with B alone and only where A and B agree, and the mean with every disagreement settled at worst and at best. If these don't say the same as the primary answer, the result says that it depends on a reader whose session nobody could check. The primary rule stays as it is.
 6. It is scored once, and a repeat must give the same. No rule, weight or label changes after the freeze.

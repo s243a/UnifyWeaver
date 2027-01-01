@@ -30,12 +30,14 @@ Take "about" and a bare number at their word: a tenth more or less changes nothi
 |---|---|---|
 | The hotel added a ballroom of 3,000 square metres. | The ballroom has an area of more than 20,000 square feet. | yes |
 | | The hotel has an area of more than 20,000 square feet. | unknown |
+| The town covers 5 hectares and has a market. | The market has an area of less than 20 hectares. | unknown |
 | The park in Leeds covers 5 hectares. | Leeds has an area of less than 20 acres. | unknown |
 | The company bought 300 acres. | The company has an area of more than 100 hectares. | unknown |
 | The hut stands at 2,000 metres above sea level. | The hut is more than 5,000 feet above sea level. | yes |
 | | The hut is more than 5,000 feet tall. | unknown |
 | The village lies 4 km from Oxford. | The village is less than 5 miles long. | unknown |
 
+- **A part and the whole.** Only a size that the sentence gives *for the thing itself* counts. Don't work it out from a part of the thing, from what it is part of or from something in it, **even where that would settle the statement**: then it is *unknown*.
 - **A group and its members.** Don't work out one member's size from a total: after "the three ships weighed 9,000 tonnes together", every statement about one of them is *unknown*. "The ships are 30 to 50 metres long" holds for each of them: choose yes or no only if it holds for all.
 - **Area.** Any area that the sentence gives *for the thing itself* counts, be it land or floor: "a store of 800 square metres", "20,000 square feet of office space". The area of the plot or site is the plot's and not the building's, and the area of one room is the room's. If the sentence gives several areas for the thing, such as floor and ground, choose yes or no only if all agree, and otherwise unknown.
 - **Now, before and planned.** A sentence in the past tense still counts: "the chimney was 208 metres tall" gives the chimney's size. If the size changed, take the latest one that the sentence gives as real. A planned or estimated later size of something that exists is not its size: unknown, unless the sentence also gives the real one. For something that is itself only planned, its planned size counts.

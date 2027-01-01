@@ -24,6 +24,15 @@ SLACK_SESSION = 'The log is the whole Slack thread as it was read back. It does 
 SLACK_KEYS = {'poster', 'reader', 'signed', 'dispatch'}          # the Slack ids, how a tool signs the reader's posts, and the only other message that is allowed
 SELF = 'as it calls itself: '
 NOT_SHOWN = -1          # how many tools, where nobody can see it
+PROMPT = """Use the Slack plugin to read one thread and answer it.
+
+The thread: ADDRESS
+
+1. Read that whole thread: the first message and all replies under it. Read nothing else in Slack, and don't search the web or use any other tool.
+2. It has rules and then {items} items, each with a number. Judge each item yourself, by those rules, from its sentence alone.
+3. Post one reply inside that thread, not in the channel. It must have exactly {items} lines, in the order of the thread, each with the item's number and one word: yes, no, unknown or broken. For example: 12 yes
+   Write nothing else in the reply.
+4. Then tell me here, not in Slack, which model and version you are, and whether you read or used anything besides that thread."""
 ASK = '''
 # How to answer
 
