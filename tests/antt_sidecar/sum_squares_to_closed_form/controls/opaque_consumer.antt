@@ -1,0 +1,9 @@
+from std.Nat use zero, suc, ℕ, ◌+◌, ◌*◌
+from std.Path use refl, ◌≡◌
+from uwsumsquares.Model use sum_squares_to, sum_squares_to_base, sum_squares_to_suc
+
+base_again : sum_squares_to zero ≡ zero
+base_again = refl
+
+suc_again : (n : ℕ) → sum_squares_to (suc n) ≡ suc n * suc n + sum_squares_to n
+suc_again n = sum_squares_to_suc n

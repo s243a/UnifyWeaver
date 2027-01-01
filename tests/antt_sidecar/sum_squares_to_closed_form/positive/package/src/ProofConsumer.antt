@@ -1,0 +1,7 @@
+from std.Nat use suc, two, ℕ, ◌*◌
+from std.Path use ◌≡◌
+from uwsumsquares.Model use sum_squares_to
+from uwsumsquares.ClosedForm use six, sum_squares_six
+
+closed_form_again : (n : ℕ) → six * sum_squares_to n ≡ n * suc n * suc (two * n)
+closed_form_again n = sum_squares_six n

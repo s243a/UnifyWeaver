@@ -352,7 +352,7 @@ A clause about the place, such as *the store that the cat went to*, isn't in the
 | Counts, Circuit IR operations | 3,811 | 8,966 |
 | With parse K | 5,370 | 25,896 |
 
-Counting grows 2.4 times, but following parse K down through every possible depth in straight-line code grows 4.8 times. **That kernel is for checking on a CPU, and neither has run on a card.** [Reading level by level](#reading-a-parse-level-by-level) needs less than two thirds of its operations, in two kernels.
+Counting grows 2.4 times, but following parse K down through every possible depth in straight-line code grows 4.8 times. **That kernel is for checking.** It gives right answers on a card too, but takes 108 s to load there ([the run](#nested-sentences-on-a-gtx-1660-super)). [Reading level by level](#reading-a-parse-level-by-level) needs less than two thirds of its operations, in two kernels.
 
 **Counts at or above 2^20 are lower bounds.** The compiler can't show that nested counts stay below 2^24, though no sentence comes near. So where a sum could pass 2^24, each of its terms is cut at 2^20. A smaller count is exact, and any other means "at least that many". That many trees are always `incomplete(cap)`, since `max_parses` has to be 4,096 or less here, and `max_rank` 1,024 or less. For the derivations the status says nothing: a `complete` sentence can have a lower bound there. A word table or grammar that could still pass 2^24 is refused.
 
@@ -385,10 +385,10 @@ reader.go_on(reading)                                        # the rest, from wh
 | Kernel | Circuit IR operations | Lines of PTX |
 |---|---:|---:|
 | All depths in one launch | 25,896 | 183,113 |
-| First pass | 10,453 | 59,264 |
-| Each further pass | 4,567 | 29,560 |
+| First pass | 10,453 | 59,268 |
+| Each further pass | 4,567 | 29,565 |
 
-**Smaller, not faster on a CPU.** Compiled as C on one thread of a cloud CPU, 26,560 parses of the random test sentences take 77 ms level by level and 47 ms in one launch. No reader has run on a card.
+**Smaller, not faster on a CPU.** Compiled as C on one thread of a cloud CPU, 26,560 parses of the random test sentences take 77 ms level by level and 47 ms in one launch. On a card both give the right answers ([the run](#nested-sentences-on-a-gtx-1660-super)); which is faster there was not measured.
 
 **What the tests compare:** every parse of about 2,500 sentences, and of 2,500 more with odder words, with the one-launch kernel, number for number, and with SWI. Also every limit from 1 to 6 passes: which words are missing, that all others are right, and that going on ends at the same numbers, also with the closed phrases in another order.
 
@@ -414,8 +414,36 @@ facts.sentence[(a_cat & chased & reader.asserted(facts)).any(1)]    # "The cat c
 - **The width is fixed:** 6 entities and 5 events, the most that 16 words can hold. The reader works that out from the tables.
 - **Each phrase has to be about one entity.** A grammar where some other kind of phrase holds itself, such as a list of adjectives without a limit, has no such tables and is refused.
 
-On one thread of a cloud CPU, the columns of 20,140 parses take about 0.1 s once the reading is there, and the reading takes 0.2 s with the kernels compiled as C. `decode` needs about 0.6 ms for each parse, so about 11 s for as many. Nothing nested has run on a card.
+On one thread of a cloud CPU, the columns of 20,140 parses take about 0.1 s once the reading is there, and the reading takes 0.2 s with the kernels compiled as C. `decode` needs about 0.6 ms for each parse, so about 11 s for as many. On a card the columns are right too ([the run](#nested-sentences-on-a-gtx-1660-super)).
 
 **What the tests compare:** every fact of about 4,100 parses of nested sentences, 900 of plain ones and 700 with odder words, for each K, with the facts that `bounded_grammar.pl` writes for that tree. Any one of 165 changes to the tables is noticed.
+
+**The GPU check** is `examples/ptx_rows/gpu_check_nested_grammar.py`. It compares every parse and every fact of 18,531 sentences with SWI and with the kernels compiled as C, stops each reading after every number of passes and goes on, tries the sizes at which a launch could lose a row, and then takes the times beside the CPU's. Without `--full` it is a small first run. All of it runs in a process with a time limit, and the receipt is kept after every step, so a stop is `INCOMPLETE` and never a wrong answer. The kernel for all depths comes last, with a limit of its own, since its compile may take too long.
+
+**Its first run found a mistake.** On a GTX 1660 SUPER on 2026-12-31, at `87e44890`, the counts of 947 sentences and 6,800 odd rows were right, and the first reading of the parses was not ([receipt](../../../examples/ptx_rows/results/grammar_nested_pc_87e44890_failed.json)). In the kernel for the first pass five outputs are the same constant 0, and `emit_row_ptx` stored only the last of them. The other four columns kept what was in the memory before. No simulator showed it, because they run the instruction list and look an output up by its name.
+
+- **The fix:** every column is stored, and `emit_row_ptx` refuses a kernel with an output that it never stores.
+- **Who was affected:** a kernel with two outputs on one wire. That is both kernels that read one level, and those of three grammars in the tests. The kernels with GPU results on this page had none, and their PTX is unchanged.
+- **So that a CPU sees it:** `ptx_text.py` runs the printed PTX itself, line by line as C, into buffers full of junk. `--cpu` now uses it in the card's place, and with the old printing it fails at the same step as the card did.
+
+#### Nested sentences on a GTX 1660 SUPER
+
+One small and one full run of that check at `34bd4de8`, 2026-12-31 (driver 591.74, PyTorch 2.13.0, CUDA 13.0), with an i7-10700KF beside the card. The receipts of [the small run](../../../examples/ptx_rows/results/grammar_nested_pc_34bd4de8_small.json) and [the full run](../../../examples/ptx_rows/results/grammar_nested_pc_34bd4de8_full.json) have every number and hash.
+
+**Answers: all right.** All 18,531 sentences, 12,531 of them nested, with 4,451 parses and every fact of each. Also 20,400 odd rows, every limit from 1 to 6 passes, and launches at the sizes where a row could get lost. The kernel for all depths gives the same numbers in one launch.
+
+**Times.** Medians of 7 in ms. The CPU has 8 threads for the kernels and PyTorch uses 4. The batches repeat 12,531 sentences, of which 3,464 (28%) have a parse, 4,105 parses in all.
+
+| Sentences | Parses | Every parse: CPU, all threads | Every parse: GPU | Text to facts: CPU, 1 thread | Text to facts: CPU, all threads | Text to facts: GPU |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 4.4 | 20.7 | 5.7 | 6.6 | 31.1 |
+| 1,024 | 331 | 12.3 | 36.1 | 14.8 | 17.6 | 48.6 |
+| 16,384 | 5,388 | 36.6 | 76.6 | 124.9 | 63.3 | 101.3 |
+| 262,144 | 85,892 | 495.6 | 273.9 | 2,391.0 | 1,069.0 | 228.6 |
+
+- **The GPU's medians were lower only at the largest size tested,** 262,144 sentences. At the three smaller sizes the CPU's were. Where that turns was not measured.
+- **The GPU's times spread widely.** Text to facts took from 219 to 503 ms at 262,144 sentences, and from 48 to 105 ms at 16,384. At 262,144 its median is even below that of a part of the same work, facts from rows, at 323 ms. Each step was timed by itself, so they don't add up to a breakdown. The cause was not measured, so take the ratios as rough.
+- **The counting kernel alone is no faster on the card:** 50.5 ms for 262,144 sentences, and 42.7 ms on 8 CPU threads.
+- **Loading** takes 5.2, 7.3 and 5.0 s for the kernels for counts, the first pass and each further pass. The one for all depths takes 108 s, and then 175 ms for 262,144 parses. The launches of the other two were not timed by themselves.
 
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.
