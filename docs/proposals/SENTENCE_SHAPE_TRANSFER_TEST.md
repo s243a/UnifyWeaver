@@ -1,6 +1,6 @@
 # Does "who did it with whom" carry over to unseen sentence shapes only from BERT's higher layers?
 
-**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · The sentences are written (draft #4756) and were read once by Gemini and by Claude on Jan 1, 2027 · Two kinds are replaced, see the amendment in section 2 · No run code and no BERT run yet · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
+**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · The sentences are written (draft #4756) and were read once by Gemini and by Claude on Jan 1, 2027 · Changed twice on Jan 1, 2027, before any BERT run: **five held-out kinds, not six**, see the amendments in section 2 · The run's code is written and rehearsed on made-up data · No BERT run yet · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
 
 **John's idea.** One word's sense needs few layers. Higher layers may tell us more about several words together.
 
@@ -8,7 +8,7 @@
 
 **The test in one sentence.** Train a readout on a few sentence shapes, freeze it, and ask it about shapes of a different kind: is it right more often when it reads layers 8 to 10 than layers 4 to 6?
 
-**Recommendation.** Eight new kinds of sentence, two to practise on and six for the one real run. 24 scored sets of people are enough, because more people add almost nothing and more *kinds of sentence* do.
+**Design.** Seven new kinds of sentence, two to practise on and five for the one real run (first planned: six). 24 scored sets of people are enough, because more people add almost nothing and more *kinds of sentence* do.
 
 Tags: **[ours]** measured, **[math]** follows from the setup, **[hyp]** a prediction.
 
@@ -62,13 +62,28 @@ Two small projections of 32 numbers per layer, one for the person asked about an
 
 Both readers read each new kind once, by the same limits, among rows that passed before. If one fails, everything stops and John decides; there is no third wording.
 
+**Second amendment of Jan 1, 2027, after that second reading and before any BERT run.** The reworded *the one who … was* passed: no objection from either reader in 48 sentences. *Nobody … the only exception* failed: both readers called all 24 nested sentences awkward, because the exception comes too far from *nobody*. Everything stopped as fixed, and **John chose to go on with the five held-out kinds that passed.**
+
+| Held out | Who does it |
+|---|---|
+| *The one who … was in fact* | second and fourth person |
+| Question and answer | second and fourth |
+| *It was … who* | first and third |
+| Seeing | first and third |
+| Telling and knowing | first and third |
+
+- **The panel is selected.** It was drawn up as six, two left after a reading, two came in, and one of those left. All of that was about wording, and no BERT model has read a sentence. Still, the result holds for these five kinds only.
+- **Five is final.** The old way to grow (two more kinds after a weak development run) is dropped. No kind is added, whatever the development run shows.
+- **The rest of the rule stays:** both parts, the 0.10, the layers. With five kinds the interval has 4 degrees of freedom. Every kind weighs the same.
+- The three kinds where the first and third person do it, and the two where the second and fourth do, are also shown apart. That only describes.
+
 Some kinds are related: two lean on *who*, and three put one event inside another clause. Some share small parts with the training shapes. Four shapes were reworded after Claude's readings on Jan 1, 2027. No who-with-whom answer was wrong; the old wordings were stilted. The wordings may still be repaired after the next reading, before BERT reads any of them. After that they are fixed, and no kind is swapped on any score.
 
 ## 3. The decision rule
 
-For each scored set of people and each kind: share right, averaged over its two shapes, the four ways to trade places and three seeds. *Low* is the mean over layers 4, 5 and 6, *high* over 8, 9 and 10. Both were fixed here from the pilot, and layer 7 lies between them.
+For each scored set of people and each kind: share right, averaged over its two shapes, the four ways to trade places, the four people asked about and three seeds. *Low* is the mean over layers 4, 5 and 6, *high* over 8, 9 and 10. Both were fixed here from the pilot, and layer 7 lies between them.
 
-**The idea holds in this narrow form if both do**, over the six held-out kinds:
+**The idea holds in this narrow form if both do**, over the five held-out kinds:
 
 1. high minus low is at least 0.10 on average, with its 95% interval above 0, and
 2. high itself has a 95% interval above one half.
@@ -82,11 +97,20 @@ Part 2 is needed because the pilot's readout was often *worse* than guessing at 
 | Only part 1 | Higher layers do better, but carrying over above chance isn't shown |
 | Neither | No support here. That doesn't disprove the idea |
 
-**The interval counts kinds of sentence, not sentences.** With six kinds the usual bootstrap is too sure of itself. In a small simulation it covered the truth 86 to 88% of the time where it should be 95%, and a *t* interval over kinds (5 degrees of freedom, with the spread over people added) covered 95% **[ours]**. So the *t* interval decides:
+**The interval counts kinds of sentence, not sentences.** With so few kinds the usual bootstrap is too sure of itself. In a small simulation with six it covered the truth 86 to 88% of the time where it should be 95%, and a *t* interval over kinds, with the spread over people added, covered 95% **[ours]**. So the *t* interval decides:
 
 $$\bar d \pm t_{0.975,\,K-1}\sqrt{\frac{s_K^2}{K}+\frac{s_P^2}{P}}$$
 
-Here $\bar d$ is the mean over the $K$ kinds and $P$ sets of people, $s_K$ is the SD of the kinds' means, and $s_P$ the SD of the sets' means. Both parts must hold, so no correction for two tests is needed. **This is a rule for these six kinds, not a 95% test for all kinds of sentence.** The 0.10 was added on Jan 1, 2027, before any BERT run, because of the simulation below. The simulation is committed (`interval.py`) and was repeated with no true effect, with uneven spreads and with kinds and people interacting. With no true gain, the rule says yes in at most about 2% of runs when the kinds differ about as much at low and high layers. Its weak spot is a few kinds that do far worse than the rest at the high layers: six kinds often miss them, and it is then wrong in up to 13% of runs. More kinds would be the cure, not more people. The crossed bootstrap, and the interval for exactly these six kinds (people only), are reported beside it.
+Here $\bar d$ is the mean over the $K$ kinds and $P$ sets of people, $s_K$ is the SD of the kinds' means, and $s_P$ the SD of the sets' means. Both parts must hold, so no correction for two tests is needed. **This is a rule for these five selected kinds, not a 95% test for all kinds of sentence, and its intervals are nominal.** The 0.10 was added on Jan 1, 2027, before any BERT run, because of a simulation (`interval.py`). It was run again in full for five kinds (`interval_v2.json`), with uneven spreads and with kinds and people interacting. How often the rule says yes when it shouldn't **[ours]**:
+
+| What is true | Six kinds (first plan) | **Five kinds** |
+|---|---|---|
+| No gain, and the kinds differ about as much at low and high layers | 0.2 to 2.1% | 0.2 to 1.9% |
+| No gain at 0.90, high layers much more uneven | 0.8 to 4% | 1.5 to 5.6% |
+| No gain at 0.75, high layers much more uneven | 13% | **13 to 15%** |
+| A real gain, but only up to one half | 2 to 3.4% | 1.8 to 3.9% |
+
+The weak spot is a few kinds that do far worse than the rest at the high layers: five kinds often miss them. More kinds would be the cure, not more people. So every kind's own numbers stand beside the rule. The crossed bootstrap, and the interval for exactly these five kinds (people only), are reported beside it.
 
 **Reported in any case:** every shape and every layer, the result with one kind left out at a time and with one verb left out at a time (the same verbs and names come back within the scored sets, so the numbers hold for this list of words), the gain with everything below one half counted as one half, and log loss.
 
@@ -104,7 +128,7 @@ If a surface-only model also carries over, the finding is about sentence structu
 
 **How much is masked: nothing in the main test.** BERT sees every word, in training and in scoring. The small words (*after*, *who*, *by*) decide who goes with whom, so hiding them can take the answer out of the sentence. A wrong answer would then say nothing about the layers.
 
-**Side check with one name hidden** (John asked about masking on Dec 31). In a second copy of every held-out sentence one of the four people becomes `[MASK]`, one word in 14 to 23. Each place is hidden equally often, and alike in both twins, so layer 0 still gives exactly one half. The readout isn't trained again. The sentence still shows who the hidden person goes with, so this shows how well the readout holds up without a name. It doesn't prove what the link is made of. Scores are split by whether the hidden person is asked about, is the partner, is the other candidate, or none of these. Exploratory, and it adds 1,152 sentences for BERT to read. The 50/15/10/10/10/5 training mixture of the word-sense test isn't used here.
+**Side check with one name hidden** (John asked about masking on Dec 31). In a second copy of every held-out sentence one of the four people becomes `[MASK]`, one word in 14 to 23. Each place is hidden equally often, and alike in both twins, so layer 0 still gives exactly one half. The readout isn't trained again. The sentence still shows who the hidden person goes with, so this shows how well the readout holds up without a name. It doesn't prove what the link is made of. Scores are split by whether the hidden person is asked about, is the partner, is the other candidate, or none of these. A twin swaps the partner and the other candidate, so those two groups are exactly one half at layer 0 only together: apart, they also show a taste for or against `[MASK]`. Exploratory, and it adds 960 sentences for BERT to read. The 50/15/10/10/10/5 training mixture of the word-sense test isn't used here.
 
 **Left out: word sense.** In the pilot it needed an opening clause with a double meaning in every sentence. That clause caused nearly all the awkward wording, gave wide bands, and tripled the sentences. Role is the cheaper one-word comparison, and the locked test already has sense by layer.
 
@@ -115,39 +139,38 @@ If a surface-only model also carries over, the finding is about sentence structu
 | Train | 32 | 8 | 1,024 |
 | Pick the epoch | 8 | 8 | 256 |
 | Development | 16 | 4 | 256 |
-| **Held out** | **24** | **12** | **1,152** |
-| All | 80 | 24 | 2,688 |
+| **Held out** | **24** | **10** | **960** |
+| All | 80 | 22 | 2,496 |
 
-That is a third of the pilot. The side check's copies with a hidden name come on top (1,152). Scored people and verbs never occur in training or development. People from the pilot may come back in new foursomes, because the readout starts from zero. None of the 47 held word-sense families is touched.
+That is a third of the pilot. The side check's copies with a hidden name come on top (960). Scored people and verbs never occur in training or development. People from the pilot may come back in new foursomes, because the readout starts from zero. None of the 47 held word-sense families is touched.
 
 **Chance that part 1 succeeds [ours, simulated],** by the true gain and by how much it differs between kinds (SD):
 
 | Kinds held out | Gain 0.20, SD 0.15 | Gain 0.20, SD 0.25 | Gain 0.40, SD 0.25 |
 |---|---|---|---|
-| 4 | 46% | 20% | 59% |
-| **6** | **75%** | **37%** | **86%** |
-| 8 | 90% | 52% | 97% |
-| 10 | 96% | 62% | 99% |
+| 4 | 43% | 20% | 58% |
+| **5** | **59%** | **27%** | **76%** |
+| 6 (first plan) | 71% | 35% | 87% |
 
-With six kinds and the first column, going from 16 to 48 sets of people moves the chance only from about 70 to about 73%. The two pilot shapes gained 0.44 and 0.83, so a gain of 0.40 is possible and not promised **[hyp]**. The spread between kinds is unknown, and the two development kinds will give only a rough idea.
+**Going from six to five costs 8 to 13 points.** So a *no* from this test would be weak evidence against the idea. More people would hardly help: with six kinds and the first column, going from 16 to 48 sets moved the chance only from about 70 to about 73%. The two pilot shapes gained 0.44 and 0.83, so a gain of 0.40 is possible and not promised **[hyp]**. The spread between kinds is unknown, and the two development kinds will give only a rough idea.
 
-**One way to grow, fixed now:** if either development kind gains less than 0.20, two more kinds are written and read, for eight held out and never more. That is settled before BERT sees any held-out sentence.
+**No way to grow.** Five held-out kinds is final (second amendment).
 
 ## 6. What it can't show
 
-- **Six kinds chosen by hand aren't English.** The result holds for this panel, and for a readout trained on two kinds only. Training on more kinds would be a separate, exploratory comparison.
+- **Five kinds chosen by hand, and sifted for wording, aren't English.** The result holds for this panel, and for a readout trained on two kinds only. Training on more kinds would be a separate, exploratory comparison.
 - **Carrying over isn't understanding.** Sentence structure is a likely route.
 - **Readable isn't used.** It says what a readout can recover from a layer, not what BERT does with it.
 - **Freezing.** It tells how deep a *frozen* BERT must be read for this. It doesn't tell whether training the layers above 6 would do as well.
 
 ## 7. Memory and time
 
-The readouts use `pair_chunks.py` (John's batch idea), so the states stay on disk. They take about 0.5 GB, and a few hundred sentences at a time are in memory. The pilot took 26 minutes on the processor for 54 readouts, and this needs about 15. The graphics card isn't needed. If John wants it used, the card path first gets one small rehearsal.
+The readouts use `pair_chunks.py` (John's batch idea), so the states stay on disk. They take about 0.5 GB, and a few hundred sentences at a time are in memory. The pilot took 26 minutes on the processor for 54 readouts. This trains 12, in the development run only, and a rehearsal at BERT's real size with random weights peaked at 1.7 GB. The graphics card isn't needed. If John wants it used, the card path first gets one small rehearsal.
 
 ## 8. Steps, each with John's word
 
 1. **This plan,** and dot's check.
-2. The sentences, the checker, and two readings, one by Claude and one by Gemini, each packet in a clean session on John's PC (`READING.md` there). Claude's earlier readings served to repair the wording and count for nothing else, because those readers had the project's notes. A kind that readers find wrong or awkward is repaired or leaves as a whole. Readers say which two people take part in each event the sentence *describes*, whether or not it happened, since *had … not* describes events that didn't. With fewer than six held-out kinds, John decides. No BERT.
-3. The code, its rules in one fixed file, and a rehearsal on made-up states. No BERT.
-4. The development run: training shapes and the two development kinds only. The held-out sentences aren't given to BERT.
-5. The real run, once.
+2. The sentences, the checker, and two readings, one by Claude and one by Gemini, each packet in a clean session on John's PC (`READING.md` there). Claude's earlier readings served to repair the wording and count for nothing else, because those readers had the project's notes. A kind that readers find wrong or awkward is repaired or leaves as a whole. Readers say which two people take part in each event the sentence *describes*, whether or not it happened, since *had … not* describes events that didn't. With fewer than six held-out kinds, John decides. No BERT. **Done; John chose five.**
+3. The code, its rules in one fixed file (`shape_plan_v1.json`), and a rehearsal on made-up states. No BERT. **Written.**
+4. The development run: training shapes and the two development kinds only. The held-out sentences aren't given to BERT. All readouts are trained here and listed by digest. It decides nothing about the idea.
+5. The real run, once. It trains nothing and takes those readouts as they are.
