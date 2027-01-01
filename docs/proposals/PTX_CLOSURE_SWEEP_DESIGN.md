@@ -1,7 +1,8 @@
 # Counting a closure on the GPU: the sweep lowering
 
 **Status:** built, and run once on a card, on 31 December 2026: every count of the full English
-category graph is right. See [Results](#results-on-the-card). dot reviewed the first draft
+category graph is right. See [Results](#results-on-the-card). Section 8 adds the choice of a
+parent by those counts, run once too. dot reviewed the first draft
 (430282a0) and the code before the run (8f1cb456); its points are folded in and marked **[dot]**.
 Companion to [PTX_PREDICATE_BODIES.md](PTX_PREDICATE_BODIES.md), whose §0 keeps row
 ops and whole-array programs apart. This is the second kind, for PTX.
@@ -275,7 +276,8 @@ list beside `lowered(rows)`.
 
 ## 8. Count, then pick the parent
 
-**Status:** built, not yet run on a card. **[John]** chose it on 31 December 2026: the counts
+**Status:** built, and run once on a card on 1 January 2027 (UTC): every pick is right. See
+[Results of the pick](#results-of-the-pick). **[John]** chose it on 31 December 2026: the counts
 stay on the card and pick each category's closest parent there. Before, that step
 (`closest_span/3`) read `spans/4`, a column of counts worked out beforehand. dot reviewed the
 plan (54eda038) and the code (099cb25c); its points are marked **[dot]**.
@@ -375,9 +377,33 @@ links, so a repeat would count; this graph has none **[dot]**. The receipt says 
 the log has the counts, the right picks and the card's picks once each with these values, the two
 files match them, and the code is still the named commit at the end **[dot]**.
 
+### Results of the pick
+
+One run at ea72438f on the card and machine of section 5. Both receipts say `complete`. They, the
+full run's log and `small`'s lines for the two slices follow the first run's in
+[`results/gpu_closure_sweep.jsonl`](../../examples/ptx_category_neighbours/results/gpu_closure_sweep.jsonl).
+
+- **`small`:** every count and every pick of every case right.
+- **`full`:** the counts have #4734's hash again. All 2,624,238 answers are the reference's, 0 for
+  the 466,581 categories with no parent that fits, and #4734's four numbers come out. The hash of
+  the picks is now known: `210d1ff6`, in full in the log.
+
+| full graph, one run | seconds |
+|---|---:|
+| preparing the graph on the host (loops 2.6, levels 1.1, columns 1.7, rows 2.3, links 0.4) | 8.29 |
+| compiling and uploading | 0.21 |
+| the sweep: clearing, lists, 161 launches (1.04) | 2.72 |
+| the pick, one launch and the wait for it | 0.006 |
+| **links in memory to picks** | **11.44** |
+
+The pick took 6.2 ms, and the longest launch of the sweep 10.2 ms. 2.75 GB of the card stayed free.
+The parts add up to 11.2 s, and the rest isn't accounted for. The first run took 15.0 s to the counts
+alone. That difference is mostly in the host's preparation, whose code for the sweep hasn't changed, so it
+shows how far single runs vary and is no speed-up. #4734's processor program still gets to the
+counts faster, in 4.8 s.
+
 ### What it is for
 
 One program from links to parents, with no count leaving the card in between, and picks that a
-later kernel can read there. How long the pick takes on the card isn't measured. Preparing the
-graph, which took 11 of the 15 seconds, stays as it is. This doesn't make the fewest descendants
+later kernel can read there. Preparing the graph stays the largest part. This doesn't make the fewest descendants
 the default for choosing a parent. That waits for the blind comparison.
