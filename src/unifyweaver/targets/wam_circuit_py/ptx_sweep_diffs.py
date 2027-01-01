@@ -1,0 +1,687 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 John William Creighton (@s243a)
+"""Keep a sweep's counts and a pick's answers right while the facts change
+(docs/proposals/PTX_SWEEP_DIFFS_DESIGN.md).
+
+``Live`` has the facts and both answers. ``update(add, remove)`` changes them as
+``retract/1`` and then ``assertz/1`` would, all of it or nothing. The sweep runs on
+the changed part of the graph only, as it was and as it is, and the difference goes
+onto the counts. When that part is too large, a sweep of the whole graph does it.
+
+The tables of the pick stay where it runs: each node's links in a row of its own
+with room to spare (``Rows``), its number of links, its count. ``CardEngine`` has
+them on a CUDA device and ``NumpyEngine`` in memory. Both take the same writes, and
+neither decides anything: what is true is in ``Live``, on the host.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+
+import numpy as np
+
+from . import ptx_sweep as S
+from .ptx_codegen import DEFAULT_PTX_VERSION, DEFAULT_TARGET
+
+GAP = S.NO_ROW                           # a word of a row that holds no link
+WRITE_NAME = "table_write"
+WRITE_PARAMS = (("table", "u64"), ("index", "u64"), ("value", "u64"), ("items", "u32"))
+LAUNCH_AS_LINKS = 8000                   # a launch costs about what the host needs for so many links
+
+
+class Unusable(RuntimeError):
+    """The engine's tables can't be trusted. ``rebuild`` makes them anew."""
+
+
+class TooWide(Exception):
+    """The changed part of the graph is more work than it may be."""
+
+
+class NoRoom(Exception):
+    """No row can be moved to the end any more: the table has to be made anew."""
+
+
+# --------------------------------------------------------------------------
+# The links on the host
+# --------------------------------------------------------------------------
+class RowWrites(NamedTuple):
+    """What an edit does to ``Rows``, worked out and not yet done."""
+    lists: Dict[int, np.ndarray]         # the new links of every row it touches
+    to: Tuple[np.ndarray, np.ndarray]    # (where, what)
+    at: Tuple[np.ndarray, np.ndarray]
+    used: Tuple[np.ndarray, np.ndarray]
+    room: Tuple[np.ndarray, np.ndarray]
+    end: int
+
+
+class Rows:
+    """Each node's links, in the order of the facts and with repeats.
+
+    Row ``x`` is the ``used[x]`` words from ``at[x]``, with room for ``room[x]``. A
+    link that goes leaves a gap, so the others keep their order, and one that comes
+    goes behind the last. A full row closes its gaps, or moves to the end with twice
+    the room. Nothing reads behind ``used``.
+    """
+
+    def __init__(self, n: int, key: np.ndarray, val: np.ndarray, slots: int, spare: Optional[int] = None) -> None:
+        start, val = S._csr(n, key, val)
+        size = np.diff(start)
+        self.room = np.where(size <= slots, slots, 2 * size)
+        end = np.cumsum(self.room)
+        self.at, self.used, self.end = end - self.room, size, int(end[-1]) if n else 0
+        spare = max(4096, self.end // 8) if spare is None else spare
+        if self.end + spare > S.MAX_ITEMS:
+            raise ValueError("the graph is too large for 32-bit positions")
+        self.to = np.full(self.end + spare, GAP, np.uint32)
+        self.to[np.repeat(self.at - start[:-1], size) + np.arange(len(val))] = val
+
+    def edit(self, remove: Sequence[Tuple[int, int]], add: Sequence[Tuple[int, int]]) -> RowWrites:
+        """The writes that take out the first ``(x, y)`` of each in ``remove`` and then
+        put ``add`` behind the rest."""
+        less: Dict[int, List[int]] = {}
+        more: Dict[int, List[int]] = {}
+        for (x, y), into in [(e, less) for e in remove] + [(e, more) for e in add]:
+            into.setdefault(x, []).append(y)
+        lists, where, what, place = {}, [], [], []
+        end = self.end
+        for x in sorted({*less, *more}):
+            at, used, room = int(self.at[x]), int(self.used[x]), int(self.room[x])
+            row = self.to[at:at + used].copy()
+            for y in less.get(x, ()):
+                hit = np.flatnonzero(row == y)
+                if not len(hit):
+                    raise ValueError(f"there is no such fact, or not as often: {x + 1}, {y + 1}")
+                row[hit[0]] = GAP
+            links = np.flatnonzero(row != GAP)
+            new = np.array(more.get(x, ()), np.uint32)
+            lists[x] = np.concatenate([row[links], new])
+            row = row[:links[-1] + 1 if len(links) else 0]          # no gaps behind the last
+            if len(row) + len(new) > room:
+                row = row[row != GAP]
+            size = len(row) + len(new)
+            if size > room:
+                at, room = end, 2 * size
+                end += room
+                if end > len(self.to):
+                    raise NoRoom
+                old = np.full(size, GAP, np.uint32)
+            else:
+                old = self.to[at:at + max(size, used)]
+            row = np.concatenate([row, new, np.full(len(old) - size, GAP, np.uint32)])
+            other = np.flatnonzero(row != old)
+            where.append(at + other)
+            what.append(row[other])
+            place.append((x, at, size, room))
+        x, at, size, room = np.array(place, np.int64).reshape(-1, 4).T
+        none = np.zeros(0, np.int64)
+        return RowWrites(lists, (np.concatenate([none, *where]), np.concatenate([none, *what]).astype(np.int64)),
+                         *((x[v != t[x]], v[v != t[x]]) for v, t in
+                           ((at, self.at), (size, self.used), (room, self.room))), end)
+
+
+class View:
+    """Rows with some of them as they are in ``lists`` instead."""
+
+    def __init__(self, rows: Rows, lists: Mapping[int, np.ndarray]) -> None:
+        self.rows, self.lists = rows, lists
+        self.other = np.array(sorted(lists), np.int64)
+
+    def words(self, nodes: np.ndarray) -> int:
+        """What ``spread`` would read for them, gaps included."""
+        return int(self.rows.used[nodes].sum()) + sum(len(self.lists[x]) for x in
+                                                      nodes[np.isin(nodes, self.other)].tolist())
+
+    def spread(self, nodes: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """All their links, each node's in their order, and for each the position in
+        ``nodes`` it is a link of. The nodes in ``lists`` come last."""
+        rows, here = self.rows, np.isin(nodes, self.other)
+        mine = np.flatnonzero(~here)
+        used = rows.used[nodes[mine]]
+        of = np.repeat(mine, used)
+        at = np.repeat(rows.at[nodes[mine]] - (np.cumsum(used) - used), used) + np.arange(len(of))
+        to = rows.to[at].astype(np.int64)
+        link = to != GAP
+        to, of = to[link], of[link]
+        if here.any():
+            new = [self.lists[x] for x in nodes[here].tolist()]
+            to = np.concatenate([to, *new]).astype(np.int64)
+            of = np.concatenate([of, np.repeat(np.flatnonzero(here), [len(r) for r in new])])
+        return to, of
+
+
+class Work:
+    """Counts up the work of an update, in links and nodes looked at, and stops it at ``most``."""
+
+    def __init__(self, most: float) -> None:
+        self.most, self.done = most, 0
+
+    def add(self, much: int) -> None:
+        self.done += much
+        if self.done > self.most:
+            raise TooWide(f"over {self.most:,.0f} links of work")
+
+
+# --------------------------------------------------------------------------
+# Where the kernels run
+# --------------------------------------------------------------------------
+def emit_write_ptx(*, target: str = DEFAULT_TARGET, ptx_version: str = DEFAULT_PTX_VERSION,
+                   kernel_name: str = WRITE_NAME) -> str:
+    """``table[index[i]] = value[i]`` for each i, a thread each. No index comes twice."""
+    pointers = [name for name, ty in WRITE_PARAMS if ty == "u64"]
+    return "\n".join([
+        f".version {ptx_version}",
+        f".target {target}",
+        ".address_size 64",
+        "",
+        f".visible .entry {kernel_name}(",
+        *[f"    .param .{ty} p_{name}{',' if name != WRITE_PARAMS[-1][0] else ''}" for name, ty in WRITE_PARAMS],
+        ")",
+        "{",
+        f"    .reg .u64 {', '.join('%' + p for p in pointers)}, %at, %off;",
+        "    .reg .u32 %items, %i, %word, %to, %what;",
+        "    .reg .pred %p;",
+        "",
+        *[line for p in pointers for line in (f"    ld.param.u64 %{p}, [p_{p}];",
+                                              f"    cvta.to.global.u64 %{p}, %{p};")],
+        "    ld.param.u32 %items, [p_items];",
+        "    mov.u32 %i, %ctaid.x;",
+        "    mov.u32 %word, %ntid.x;",
+        "    mul.lo.u32 %i, %i, %word;",
+        "    mov.u32 %word, %tid.x;",
+        "    add.u32 %i, %i, %word;",
+        "    setp.ge.u32 %p, %i, %items;",
+        "    @%p bra $DONE;",
+        "    mul.wide.u32 %off, %i, 4;",
+        "    add.u64 %at, %index, %off;",
+        "    ld.global.u32 %to, [%at];",
+        "    add.u64 %at, %value, %off;",
+        "    ld.global.u32 %what, [%at];",
+        "    mul.wide.u32 %off, %to, 4;",
+        "    add.u64 %at, %table, %off;",
+        "    st.global.u32 [%at], %what;",
+        "$DONE:",
+        "    ret;",
+        "}",
+        "",
+    ])
+
+
+class NumpyEngine:
+    """The ops simulated, over tables of its own."""
+
+    slices, pick_ms = 64, 0.0
+
+    def __init__(self, pick: Mapping[str, Any]) -> None:
+        self.pick_of, self.tables, self.answers = pick, {}, np.zeros(0, np.uint32)
+
+    def load(self, tables: Mapping[str, np.ndarray]) -> None:
+        self.tables = {name: np.array(t, np.uint32) for name, t in tables.items()}
+
+    def sweep_rows(self, layout: S.Layout) -> np.ndarray:
+        return S.simulate(self.pick_of["sweep"], layout, min(self.slices, max(1, layout.slices)))
+
+    def write(self, name: str, index: np.ndarray, value: np.ndarray) -> None:
+        self.tables[name][index] = value
+
+    def pick_all(self) -> None:
+        t = {name: a.astype(np.int64) for name, a in self.tables.items()}
+        n = len(t["at"])
+        asker = np.repeat(np.arange(n), t["used"])
+        to = t["to"][np.repeat(t["at"] - (np.cumsum(t["used"]) - t["used"]), t["used"]) + np.arange(len(asker))]
+        asker, to = asker[to != GAP], to[to != GAP]
+        self.answers = S.pick_by_ops(self.pick_of, n, asker, to, {"degree": lambda: t["degree"][to],
+                                                                 "closure": lambda: t["spans"][to]})
+
+    def release(self) -> None:
+        self.tables = {}
+
+    def read(self, name: str) -> np.ndarray:
+        return (self.answers if name == "picks" else self.tables[name]).copy()
+
+    close = release
+
+
+class CardEngine(S.SweepOp):
+    """The three kernels on one CUDA device, compiled once, and the tables.
+
+    What a sweep needs besides is *scratch*: buffers that grow with the layout and
+    never hold an answer. It is let go after a sweep that needed a lot of it.
+    """
+
+    SCRATCH = ("push_at", "push", "seed_row", "seed_col", "counts", "rows", "levels", "seeds", "state", "index", "value")
+    KEEP = 2 ** 28                                        # bytes of scratch that may stay
+    ITEMS = 2 ** 20                                       # of one launch of the writing kernel
+
+    def __init__(self, pick: Mapping[str, Any], *, slices: int = 64, spare: int = 2 ** 30, device: int = 0,
+                 target: str = DEFAULT_TARGET) -> None:
+        from cuda.bindings import driver as cu
+
+        if slices < 1:
+            raise ValueError("a launch has at least one slice")
+        self.cu, self.most, self.spare = cu, slices, spare
+        self.buffers: Dict[str, Tuple[int, int]] = {}
+        self.seconds: Dict[str, float] = {}
+        self.launch_ms: List[float] = []
+        self.modules: List[Any] = []
+        self.swept, self.pick_ms, self.ctx = False, 0.0, None
+        self._check(cu.cuInit(0))
+        self.dev = self._check(cu.cuDeviceGet(device))
+        self.ctx = self._check(cu.cuDevicePrimaryCtxRetain(self.dev))
+        try:
+            self._check(cu.cuCtxSetCurrent(self.ctx))
+            t = time.perf_counter()
+            self.fn = self._compile(S.emit_sweep_ptx(pick["sweep"], target=target), S.KERNEL_NAME)
+            self.pick_fn = self._compile(S.emit_pick_ptx(pick, target=target, live=True), S.PICK_NAME)
+            self.write_fn = self._compile(emit_write_ptx(target=target), WRITE_NAME)
+            self.seconds["compile"] = time.perf_counter() - t
+        except BaseException:
+            self.close()
+            raise
+
+    def _drop(self, names: Iterable[str]) -> None:
+        for name in names:
+            if name in self.buffers:
+                self._check(self.cu.cuMemFree(self.buffers.pop(name)[0]))
+
+    def _fit(self, name: str, size: int) -> None:
+        """A scratch buffer of at least ``size`` bytes."""
+        if name not in self.buffers or self.buffers[name][1] < size:
+            self._drop([name])
+            self._alloc(name, (size + size // 2 + 4095) // 4096 * 4096)
+
+    def load(self, tables: Mapping[str, np.ndarray]) -> None:
+        self._check(self.cu.cuCtxSetCurrent(self.ctx))
+        self._drop([*self.SCRATCH, *tables, "picks"])
+        for name, t in tables.items():
+            self._put(name, t)
+        self._alloc("picks", 4 * len(tables["at"]))
+        self._check(self.cu.cuCtxSynchronize())
+
+    def sweep_rows(self, layout: S.Layout) -> np.ndarray:
+        """Every row's count, in scratch only."""
+        self._check(self.cu.cuCtxSetCurrent(self.ctx))
+        self.swept, self.layout = False, layout
+        for name in ("push_at", "push", "seed_row", "seed_col"):
+            self._fit(name, 4 * len(getattr(layout, name)))
+            self._put(name, getattr(layout, name))
+        most = min(self.most, max(1, layout.slices))
+        for name, words in (("counts", layout.rows), ("rows", layout.rows), ("levels", len(layout.first_row)),
+                            ("seeds", most + 1)):
+            self._fit(name, 4 * words)
+        row = max(1, layout.rows) * S.ROW_BYTES
+        if self.buffers.get("state", (0, 0))[1] < most * row:
+            self._drop(["state"])
+            fits = (self._free() - self.spare - 2 ** 20) // row
+            if fits < 1:
+                raise MemoryError(f"not one slice of {layout.rows:,} rows fits")
+            self._alloc("state", min(most + most // 2, fits) * row)      # some more, for the next one
+        self.slices = min(most, self.buffers["state"][1] // row)
+        self.sweep()
+        counts = self.counts()
+        if sum(self.buffers[name][1] for name in self.SCRATCH if name in self.buffers) > self.KEEP:
+            self._drop(self.SCRATCH)
+        return counts
+
+    def write(self, name: str, index: np.ndarray, value: np.ndarray) -> None:
+        self._check(self.cu.cuCtxSetCurrent(self.ctx))
+        for k in range(0, len(index), self.ITEMS):
+            items = index[k:k + self.ITEMS]
+            for what, values in (("index", items), ("value", value[k:k + self.ITEMS])):
+                self._fit(what, 4 * len(values))
+                self._put(what, values)
+            self._launch(self.write_fn, -(-len(items) // S.THREADS), S.THREADS,
+                         ((name, "u64"), *WRITE_PARAMS[1:]), (len(items),))
+
+    def pick_all(self) -> None:
+        self._check(self.cu.cuCtxSetCurrent(self.ctx))
+        n = self.buffers["at"][1] // 4
+        self._check(self.cu.cuMemsetD32(self._at("picks"), S.NO_ROW, n))
+        self.pick_ms = self._launch(self.pick_fn, -(-n // S.THREADS), S.THREADS, S.LIVE_PICK_PARAMS, (n,))
+        self.check_margins()
+
+    def release(self) -> None:
+        self._check(self.cu.cuCtxSetCurrent(self.ctx))
+        self._drop(list(self.buffers))
+
+    def read(self, name: str) -> np.ndarray:
+        self._check(self.cu.cuCtxSetCurrent(self.ctx))
+        return self._get(self._at(name), self.buffers[name][1] // 4)
+
+
+# --------------------------------------------------------------------------
+# The facts and both answers
+# --------------------------------------------------------------------------
+class Staged(NamedTuple):
+    """An update worked out in full. Nothing has changed yet."""
+    up: RowWrites
+    down: RowWrites
+    degree: Tuple[np.ndarray, np.ndarray]
+    spans: Tuple[np.ndarray, np.ndarray]
+    anew: Optional[Tuple[Rows, Rows]]    # both tables, when a row found no room
+
+
+class Live:
+    """The facts of ``pick['table']``, nodes 1..n in two columns, as they change.
+
+    ``share`` is the work that the changed part may take before the whole graph is
+    swept instead, as a part of the work for the whole graph. Updates have numbers, 1, 2 and so on: one
+    that fails has no number. Updates and questions wait for each other. ``counts``
+    are those of these facts, if they are known already; nothing looks whether they are.
+    """
+
+    def __init__(self, pick: Mapping[str, Any], n: int, facts: np.ndarray, engine: Any, *, share: float = 0.5,
+                 slots: int = 8, spare: Optional[int] = None, counts: Optional[np.ndarray] = None) -> None:
+        sweep = pick["sweep"]
+        if sweep["own_loop"] != "excluded" or sweep["table"] != pick["table"]:
+            raise ValueError("the sweep isn't one that this pick can read")
+        if pick["table"].rpartition("/")[2] != "2":
+            raise ValueError("facts of two columns only, so far")
+        self.node, self.next = sweep["node"] - 1, sweep["next"] - 1
+        self.asks_up = pick["asker"] - 1 == self.next      # the pick goes over the links upwards, or down
+        if {pick["asker"], pick["offered"]} != {1, 2}:
+            raise ValueError("a pick from one column to the other only")
+        self.counted = pick["degree"] - 1 if pick["degree"] else None
+        if not 1 <= n <= S.MAX_ITEMS:
+            raise ValueError("the graph is too large for 32-bit positions, or empty")
+        self.pick, self.n, self.engine, self.share = pick, n, engine, share
+        self.slots, self.spare = slots, spare
+        self.lock = threading.RLock()
+        self.number, self.usable = 0, False
+        facts = self._facts(facts)
+        t = time.perf_counter()
+        self.links = len(facts)
+        self.up, self.down = self._tables(facts)
+        self.degree = self._degrees(facts)
+        if counts is None:
+            self.spans = self._whole(facts[:, self.node], facts[:, self.next])
+        else:
+            self.spans = np.array(counts, np.int64)
+            if self.spans.shape != (n,) or (self.spans < 0).any() or (self.spans >= n).any():
+                raise ValueError("the counts aren't those of these nodes")
+        self.seen = np.zeros(n, bool)
+        self.rebuild()
+        self.seconds = {"start": time.perf_counter() - t}
+
+    # ---- questions
+    def _ready(self) -> None:
+        if not self.usable:
+            raise Unusable("the tables are not to be used: call rebuild()")
+
+    def picks(self) -> np.ndarray:
+        """Every node's answer, 0 for none."""
+        with self.lock:
+            self._ready()
+            picks = self.engine.read("picks")
+            if (picks > self.n).any():
+                raise AssertionError("a node has no answer written, or one that is no node")
+            return picks
+
+    def counts(self) -> np.ndarray:
+        with self.lock:
+            self._ready()
+            return self.spans.copy()
+
+    def facts(self) -> np.ndarray:
+        """The facts, by the first column, and in their order for each of its nodes."""
+        with self.lock:
+            rows = self.up if self.next == 0 else self.down
+            to, of = View(rows, {}).spread(np.arange(self.n))
+            return np.stack([of, to], 1) + 1
+
+    def has(self, first: int, second: int) -> bool:
+        """Whether there is such a fact."""
+        with self.lock:
+            pair = first - 1, second - 1
+            return bool((self._row(self.up, pair[self.next]) == pair[self.node]).any())
+
+    def check(self) -> None:
+        """The engine's tables are those of the host, word for word, where they are used."""
+        with self.lock:
+            self._ready()
+            for name, want in self._on_engine().items():
+                if not np.array_equal(self.engine.read(name), want):
+                    raise AssertionError(f"{name} isn't what the host has")
+
+    # ---- changes
+    def rebuild(self) -> None:
+        """The engine's tables from the host's, which are those of the last update that took."""
+        with self.lock:
+            self.usable = False
+            self.engine.load(self._on_engine())
+            self.engine.pick_all()
+            self.usable = True
+
+    def release(self) -> None:
+        """Give the engine's memory back. ``rebuild`` takes it again."""
+        with self.lock:
+            self.usable = False
+            self.engine.release()
+
+    def update(self, add: Any = (), remove: Any = (), number: Optional[int] = None) -> Dict[str, Any]:
+        """Take out the first of each fact in ``remove``, then put ``add`` behind the
+        others. Returns what it took. ``number`` is this update's, if it is known.
+
+        A batch that can't be done raises ValueError, and nothing has changed. If the
+        engine fails, the host keeps the state before it, and the tables are unusable
+        until ``rebuild``. Either way the update can be given again."""
+        with self.lock:
+            self._ready()
+            if number is not None and number != self.number + 1:
+                raise ValueError(f"update {number} came after {self.number}")
+            stats: Dict[str, Any] = {"number": self.number + 1, "way": "none", "seconds": {}}
+            add, remove = self._facts(add), self._facts(remove)
+            t = time.perf_counter()
+            try:
+                staged = self._stage(add, remove, stats)
+            except Exception as e:
+                if self.usable:
+                    raise
+                raise Unusable("a sweep failed; no table was written, but don't trust them") from e
+            stats["seconds"]["stage"] = time.perf_counter() - t
+            self._commit(staged, len(add) - len(remove), stats)
+            stats["seconds"]["all"] = time.perf_counter() - t
+            return stats
+
+    # ---- inside
+    def _facts(self, facts: Any) -> np.ndarray:
+        facts = np.asarray(facts)
+        if not facts.size:
+            return np.zeros((0, 2), np.int64)
+        if facts.ndim != 2 or facts.shape[1] != 2 or facts.dtype.kind not in "iu":
+            raise ValueError("facts are pairs of whole numbers")
+        if facts.min() < 1 or facts.max() > self.n:
+            raise ValueError("a fact names a node that isn't one of 1..nodes")
+        return facts.astype(np.int64) - 1
+
+    def _tables(self, facts: np.ndarray) -> Tuple[Rows, Rows]:
+        """Each node's links up, from ``next`` to ``node``, and down. The pick's has the slots."""
+        node, nxt = facts[:, self.node], facts[:, self.next]
+        up, down = (self.slots, 2) if self.asks_up else (2, self.slots)
+        return Rows(self.n, nxt, node, up, self.spare), Rows(self.n, node, nxt, down, self.spare)
+
+    def _degrees(self, facts: np.ndarray) -> np.ndarray:
+        return np.bincount(facts[:, self.counted] if self.counted is not None else facts[:0, 0], minlength=self.n)
+
+    def _on_engine(self) -> Dict[str, np.ndarray]:
+        rows = self.up if self.asks_up else self.down
+        return {"at": rows.at, "used": rows.used, "to": rows.to, "degree": self.degree, "spans": self.spans}
+
+    def _sweep(self, layout: S.Layout) -> np.ndarray:
+        if not (layout.rows and layout.columns):
+            return np.zeros(layout.n, np.int64)
+        was, self.usable = self.usable, False             # a kernel gone wrong may have written anywhere
+        try:
+            rows = self.engine.sweep_rows(layout)
+        except MemoryError:                               # said before any launch
+            self.usable = was
+            raise
+        self.usable = was
+        return layout.answers(rows, "excluded")
+
+    def _whole(self, node: np.ndarray, nxt: np.ndarray) -> np.ndarray:
+        return self._sweep(S.Layout(self.n, node, nxt))
+
+    def _reach(self, view: View, start: np.ndarray, work: Work) -> np.ndarray:
+        """``start`` and all that its links lead to, in order."""
+        front, found = np.unique(start), []
+        try:
+            while len(front):
+                self.seen[front] = True
+                found.append(front)
+                work.add(len(front) + view.words(front))  # before anything of that size is made
+                to, _of = view.spread(front)
+                front = np.unique(to[~self.seen[to]])
+        finally:
+            for part in found:
+                self.seen[part] = False
+        return np.sort(np.concatenate(found)) if found else front
+
+    def _side(self, up: View, cols: np.ndarray, work: Work) -> Tuple[np.ndarray, S.Layout]:
+        """What is above ``cols``, and the layout of its links with columns for ``cols``."""
+        nodes = self._reach(up, cols, work)
+        to, of = up.spread(nodes)                         # every one of them is in `nodes` too
+        layout = S.Layout(len(nodes), np.searchsorted(nodes, to), of, np.searchsorted(nodes, cols))
+        work.add(LAUNCH_AS_LINKS * -(-layout.slices // 64))
+        return nodes, layout
+
+    def _stage(self, add: np.ndarray, remove: np.ndarray, stats: Dict[str, Any]) -> Staged:
+        def pairs(facts: np.ndarray, x: int, y: int) -> List[Tuple[int, int]]:
+            return list(zip(facts[:, x].tolist(), facts[:, y].tolist()))
+
+        # 1. the links
+        less, more = pairs(remove, self.next, self.node), pairs(add, self.next, self.node)
+        anew = None
+        try:
+            up = self.up.edit(less, more)
+            down = self.down.edit(pairs(remove, self.node, self.next), pairs(add, self.node, self.next))
+        except NoRoom:
+            roomy_up, roomy_down = self._roomy(self.up, less, more), self._roomy(
+                self.down, pairs(remove, self.node, self.next), pairs(add, self.node, self.next))
+            up, down = roomy_up, roomy_down
+            to, of = View(self.up, up.lists).spread(np.arange(self.n))
+            facts = np.empty((len(to), 2), np.int64)
+            facts[:, self.next], facts[:, self.node] = of, to
+            if not self.asks_up:                          # its rows need their own order, the others don't
+                to, of = View(self.down, down.lists).spread(np.arange(self.n))
+                facts[:, self.node], facts[:, self.next] = of, to
+            anew = self._tables(facts)
+        # 2. the links that are there on one side only, and how many each node has
+        gone, came = set(), set()
+        old = {x: self._row(self.up, x) for x in up.lists}
+        for edits, here, there, into in ((less, old, up.lists, gone), (more, up.lists, old, came)):
+            into.update((x, y) for x, y in set(edits) if (here[x] == y).any() and not (there[x] == y).any())
+        spans = self._new_spans(up, down, gone, came, stats)
+        degree = np.zeros(0, np.int64), np.zeros(0, np.int64)
+        if self.counted is not None:
+            who, where = np.unique(np.concatenate([remove[:, self.counted], add[:, self.counted]]), return_inverse=True)
+            much = np.zeros(len(who), np.int64)
+            np.add.at(much, where, np.r_[np.full(len(remove), -1), np.full(len(add), 1)])
+            degree = who[much != 0], (self.degree[who] + much)[much != 0]
+        # 3. nothing of it may fall outside its table
+        for index, value, size, most in ((*up.to, len(self.up.to), GAP), (*down.to, len(self.down.to), GAP),
+                                         (*degree, self.n, S.MAX_ITEMS), (*spans, self.n, self.n - 1)):
+            if len(index) and not (0 <= index.min() and index.max() < size and 0 <= value.min() and value.max() <= most
+                                   and len(np.unique(index)) == len(index)):
+                raise AssertionError("a write falls outside its table, or comes twice")
+        return Staged(up, down, degree, spans, anew)
+
+    @staticmethod
+    def _row(rows: Rows, x: int) -> np.ndarray:
+        row = rows.to[rows.at[x]:rows.at[x] + rows.used[x]]
+        return row[row != GAP]
+
+    def _roomy(self, rows: Rows, less: Sequence[Tuple[int, int]], more: Sequence[Tuple[int, int]]) -> RowWrites:
+        """The new lists of the rows, when there is no room to write them."""
+        lists = {x: self._row(rows, x).tolist() for x in {x for x, _ in [*less, *more]}}
+        for x, y in less:
+            if y not in lists[x]:
+                raise ValueError(f"there is no such fact, or not as often: {x + 1}, {y + 1}")
+            lists[x].remove(y)
+        for x, y in more:
+            lists[x].append(y)
+        none = np.zeros(0, np.int64), np.zeros(0, np.int64)
+        return RowWrites({x: np.array(r, np.uint32) for x, r in lists.items()}, none, none, none, none, rows.end)
+
+    def _new_spans(self, up: RowWrites, down: RowWrites, gone: set, came: set,
+                   stats: Dict[str, Any]) -> Tuple[np.ndarray, np.ndarray]:
+        """(whose count changes, the new count)."""
+        if not gone and not came:
+            return np.zeros(0, np.int64), np.zeros(0, np.int64)
+        work = Work(self.share * (self.n + self.links + LAUNCH_AS_LINKS * -(-self.n // (64 * S.SLICE))))
+        t = time.perf_counter()
+        try:
+            # the columns that can change: where a changed link ends, and what is below it over links that stay
+            lost: Dict[int, List[int]] = {}
+            for x, y in gone:
+                lost.setdefault(y, []).append(x)
+            stay = {y: row[~np.isin(row, xs)] for y, xs in lost.items() for row in [self._row(self.down, y)]}
+            cols = self._reach(View(self.down, stay), np.array(sorted({x for x, _ in gone | came}), np.int64), work)
+            stats["columns"] = len(cols)
+            nodes0, before = self._side(View(self.up, {}), cols, work)
+            nodes1, after = self._side(View(self.up, up.lists), cols, work)
+        except TooWide as e:
+            stats.update(way="whole", why=str(e))
+            to, of = View(self.up, up.lists).spread(np.arange(self.n))
+            new = self._whole(to, of)
+            who = np.flatnonzero(new != self.spans)
+            stats["seconds"]["counts"] = time.perf_counter() - t
+            return who, new[who]
+        stats.update(way="part", rows=[before.rows, after.rows], work=work.done)
+        stats["seconds"]["host"] = time.perf_counter() - t
+        t = time.perf_counter()
+        n0, n1 = self._sweep(before), self._sweep(after)
+        stats["seconds"]["sweeps"] = time.perf_counter() - t
+        who = np.union1d(nodes0, nodes1)
+        change = np.zeros(len(who), np.int64)
+        change[np.searchsorted(who, nodes1)] += n1
+        change[np.searchsorted(who, nodes0)] -= n0
+        return who[change != 0], (self.spans[who] + change)[change != 0]
+
+    def _commit(self, staged: Staged, more: int, stats: Dict[str, Any]) -> None:
+        """The engine first, every step waited for, then the host in one go."""
+        t = time.perf_counter()
+        rows, writes = (self.up, staged.up) if self.asks_up else (self.down, staged.down)
+        self.usable = False
+        try:
+            if staged.anew:
+                spans, degree = self.spans.copy(), self.degree.copy()
+                spans[staged.spans[0]], degree[staged.degree[0]] = staged.spans[1], staged.degree[1]
+                fresh = staged.anew[0] if self.asks_up else staged.anew[1]
+                self.engine.load({"at": fresh.at, "used": fresh.used, "to": fresh.to, "degree": degree, "spans": spans})
+            else:
+                for name, (index, value) in (("to", writes.to), ("at", writes.at), ("used", writes.used),
+                                             ("degree", staged.degree), ("spans", staged.spans)):
+                    if len(index):
+                        self.engine.write(name, index, value)
+            stats["seconds"]["write"] = time.perf_counter() - t
+            t = time.perf_counter()
+            self.engine.pick_all()
+            stats["seconds"]["pick"] = time.perf_counter() - t
+        except BaseException as e:
+            raise Unusable("the update failed on its way to the tables; the host has the state before it") from e
+        # Every index and value was looked at before. Should it stop half-way all the same, it is undone.
+        todo = [(self.degree, *staged.degree), (self.spans, *staged.spans)]
+        if not staged.anew:
+            todo += [(getattr(r, name), *getattr(w, name)) for r, w in ((self.up, staged.up), (self.down, staged.down))
+                     for name in ("to", "at", "used", "room")]
+        undo = [(table, index, table[index]) for table, index, _ in todo]
+        was = self.up, self.down, self.up.end, self.down.end, self.links, self.number
+        try:
+            for table, index, value in todo:
+                table[index] = value
+            if staged.anew:
+                self.up, self.down = staged.anew
+            else:
+                self.up.end, self.down.end = staged.up.end, staged.down.end
+            self.links += more
+            self.number += 1
+        except BaseException:
+            for table, index, value in undo:
+                table[index] = value
+            self.up, self.down, self.up.end, self.down.end, self.links, self.number = was
+            raise
+        self.usable = True
+        stats["counts_changed"] = len(staged.spans[0])
+        stats["anew"] = bool(staged.anew)
