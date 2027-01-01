@@ -768,6 +768,8 @@ jobs:
           # Bounded grammar G3: the compiled chart against parse_sentence/3, and
           # its GPU checks without a GPU.
           python3 -m unittest tests/test_grammar_chart.py tests/test_grammar_nested.py -v
+          # Rule gates: the weighted chart against a list of every reading.
+          python3 -m unittest tests/test_grammar_gates.py -v
           python3 examples/ptx_rows/gpu_check_grammar.py --cpu
           python3 examples/ptx_rows/grammar_cpu_vs_gpu.py --cpu --every 20 --batches 1 1000
           python3 -m unittest tests/test_nested_gpu_check.py -v
