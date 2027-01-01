@@ -62,6 +62,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from itertools import combinations
+from numbers import Integral
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import torch
@@ -72,6 +73,9 @@ from .grammar_chart import _swipl, quoted
 from .ptx_rows import Refused
 
 OFF = float("-inf")
+# No gate's log-odds may go beyond this. A reading uses fewer rules than it has
+# words, so its weight can't overflow and pass for a rule that is switched off.
+LARGEST = 1e9
 
 
 class GateGrammar:
@@ -229,7 +233,9 @@ class RuleGates(nn.Module):
     def share(self, inside: Sequence[str] = ()) -> Tensor:
         """How much of each group a rule gets, used inside those clauses:
         (rule, group), rows that add up to 1."""
-        soft = iter(torch.sigmoid(self.implied + self._active(self.implication, inside)).unbind())
+        odds = self.implied + self._active(self.implication, inside)
+        _fits("a soft implication", odds)
+        soft = iter(torch.sigmoid(odds).unbind())
         arrows = [(a, b, next(soft) if s is not None else 1.0) for a, b, s in self.grammar.implies]
         columns = list(self.direct.unbind(1))
         for _ in self.grammar.groups:       # a chain is no longer than that
@@ -273,7 +279,7 @@ class Gates:
             shape = [1] * (1 + dims)
             shape[1 + axis] = -1
             value = value + self.types[r, self.grammar.roles.index(role)].reshape(shape)
-        _finite(f"the gate of {rule}", value)       # a sum can overflow, and would read as "switched off"
+        _fits(f"the gate of {rule}", value)
         value = logsigmoid(value) if self.trained[r] else torch.zeros_like(value)
         if self.scope is not None:
             allowed = self.scope[:, r].reshape([-1] + [1] * dims)
@@ -295,6 +301,11 @@ class Gates:
 def _finite(what: str, x: Tensor) -> None:
     if not bool(torch.isfinite(x).all()):
         raise Refused(f"{what}: not all numbers are finite")
+
+
+def _fits(what: str, odds: Tensor) -> None:
+    if not bool((odds.abs() <= LARGEST).all()):         # false for a nan too
+        raise Refused(f"{what}: log-odds beyond {LARGEST:g}, or no number")
 
 
 def _table(what: str, x: Tensor, columns: int) -> None:
@@ -350,8 +361,9 @@ class WeightedChart:
             raise Refused("these gates belong to another grammar")
         if gates.sentences not in (1, len(sentences)):
             raise Refused(f"gates for {gates.sentences} sentences, and {len(sentences)} sentences")
-        if any(s is None or any(not 1 <= w <= self.grammar.words for w in s) for s in sentences):
-            raise Refused("a sentence that the host refused, or a word number outside the table")
+        if any(s is None or any(not isinstance(w, Integral) or not 1 <= w <= self.grammar.words for w in s)
+               for s in sentences):
+            raise Refused("a sentence that the host refused, or something that is no word number of the table")
         longest = max((len(s) for s in sentences), default=0)
         # Word 1 is "no word", and fills no place.
         words = torch.tensor([list(s) + [1] * (longest - len(s)) for s in sentences], dtype=torch.long)

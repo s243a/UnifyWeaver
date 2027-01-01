@@ -415,11 +415,30 @@ class GrammarGateTests(unittest.TestCase):
             if bad != -math.inf:
                 with self.assertRaises(gg.Refused):
                     gg.verdict("complete", bad)
-        gates, _ = self.made_up()                       # finite, but the sum isn't
+        # Finite numbers whose sum isn't: within a gate, over the two rules of a
+        # reading, and within a soft implication. None may look switched off.
+        uses = self.found[n].readings[0].uses
+        self.assertEqual(len(uses), 2)
+        for name, bad in (("own", -1.7e308), ("own", -1e308), ("own", 1e308), ("own", -1e10), ("types", -1.7e308),
+                          ("group", 1.7e308)):
+            gates = gg.RuleGates(self.nested)
+            with torch.no_grad():
+                getattr(gates, name)[:] = bad
+            for use in (lambda: self.chart(words, gates()), lambda: gates().reading(uses)):
+                with self.assertRaises(gg.Refused, msg=f"{name} {bad}"):
+                    use()
+        for bad in (1.7e308, -1.7e308):
+            gates = gg.RuleGates(self.nested)
+            with torch.no_grad():
+                gates.implication[:] = bad
+            with self.assertRaises(gg.Refused):
+                gates()
+        # The largest that is allowed still adds up.
+        gates = gg.RuleGates(self.nested)
         with torch.no_grad():
-            gates.own[:], gates.types[:] = -1.7e308, -1.7e308
-        with self.assertRaises(gg.Refused):
-            self.chart(words, gates())
+            gates.own[:] = -gg.LARGEST
+        self.assertEqual(float(gates().reading(uses).detach()), -2 * gg.LARGEST)
+        self.assertAlmostEqual(float(self.chart(words, gates())[0].detach()), -2 * gg.LARGEST, delta=1)
         # A nan that gets in some other way comes out as one, and is caught.
         self.assertTrue(gg._sum_over(torch.tensor([math.nan, math.nan]), 0).isnan())
         self.assertTrue(gg._sum_over(torch.tensor([math.nan, -math.inf]), 0).isnan())
@@ -449,6 +468,7 @@ class GrammarGateTests(unittest.TestCase):
                     lambda: gates(scope=yes(3).double()), lambda: gates(scope=yes(3)[:, 1:]),
                     lambda: gates(draw(3, 5) / 0), lambda: self.chart([None], gates()),
                     lambda: self.chart([[-1, 2]], gates()), lambda: self.chart([[2, 900]], gates()),
+                    lambda: self.chart([[2.5, 3]], gates()), lambda: self.chart([[2, 3.0]], gates()),
                     lambda: gates(draw(3, 5)).reading([], 3), lambda: gates().reading([], -1),
                     lambda: gg.RuleGates(self.nested, basis=torch.ones(rules)),
                     lambda: gg.RuleGates(self.nested, basis=torch.full((rules, 1), math.nan)),
