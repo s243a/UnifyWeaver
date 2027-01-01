@@ -743,22 +743,25 @@ multiple of 16,384 rows, time the short last launch on its own.
 
 - **Well above 1** (4 to 6 for `count`, `sum` and `scan` here, at the default
   JIT level): the batch is slow for its size. Try `rows_per_launch=16384`.
-- **Around 1 or below:** it isn't, and there is no large slowdown to win back.
-  `last` and select are like that here, and so are `sum` and `scan` at JIT
-  level 1 in most launches.
+- **From about 0.7 to a little above 1:** it can go either way, so time the split.
+  In this range are `last` and select, which don't gain, and two of the category
+  kernels below, which do.
+- **Well below that:** splitting is likely to cost time. The launches would add
+  more than they save.
 
 This is a screen, not a prediction of the speedup **[dot]**. The estimate
-includes one small launch's overhead for each part. It was usually high in the
-first two runs, 0.97 to 1.21 times what the split took, but it is not an upper
-bound: caches, row order and launch overhead can move it either way. So a ratio
-a little under 1 doesn't show that splitting would cost time, and one a little
-above 1 is no reason to split. For the final choice, time the batch with
-`rows_per_launch` set, from end to end if that is what matters.
+includes one small launch's overhead for each part, so it is usually too high:
+0.97 to 1.21 times what the split took in the first two runs, and 1.17 to 1.67
+times on the category links. It is not an upper bound, because caches, row order
+and launch overhead can move it either way. For the final choice, time the batch with
+`rows_per_launch` set, from end to end if that is what matters. The ranges are
+from a few kernels on one card.
 
 **Wikipedia category links** (`examples/ptx_category_neighbours`, same card,
-262,144 rows, from the timings in its `results/gpu.jsonl` and
-`gpu_descendants.jsonl`): of 35 timings, one has a ratio above 1.2.
-`closest_agg/3` on the Simple English links takes 12.8 ms, against an estimated
-7.0 for 16 small launches (ratio 1.8). In 10 the ratio is 0.93 to 1.11, and in
-24 it is 0.22 to 0.85. Splitting was not run on these tables, so this says where the slowdown
-is, not what the option would gain or cost there.
+262,144 rows). Nine kernels were run split on Jan 1 2027, after the screen had
+been applied to them. Of these, three gained from launches of 16,384 rows:
+`closest_agg/3` on Simple English (ratio 1.82, 2.2 times faster split), `near/4`
+on English (1.02, 1.4 times) and `closest_agg/3` on English (0.73, 1.1 times).
+Two were undecided (0.77 and 0.82), and the four below 0.65 took longer split. The
+details are in
+[its README](../../examples/ptx_category_neighbours/README.md#splitting-the-large-batch).
