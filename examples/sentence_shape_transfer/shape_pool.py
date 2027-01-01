@@ -102,6 +102,9 @@ ADDED = {k.name: k for k in (
 REPLACED = dict(zip(("equative", "absolute"), ADDED))
 EVERY = {**KINDS, **ADDED}
 PANEL = {n: EVERY[n] for n in (REPLACED.get(k, k) for k in KINDS)}         # the twelve kinds of the amended test
+# The second amendment of Jan 1, 2027, John's choice: both readers found "exceptive" awkward, and the test goes on without it.
+LEFT_OUT = "exceptive"
+FIVE = {n: k for n, k in PANEL.items() if n != LEFT_OUT}                   # five held-out kinds, and no more are added
 
 
 def draw():
@@ -274,7 +277,7 @@ def main(args):
             print(" " * 29, show(sentence(p, k, "nested", 0)))
         return 0
     fine = True
-    for name, kinds in (("as first written", KINDS), ("as amended", PANEL)):
+    for name, kinds in (("as first written", KINDS), ("as amended", PANEL), ("with five held-out kinds", FIVE)):
         bad, r = problems(sets, kinds), report(sets, kinds)
         print(name, {k: v for k, v in r.items() if k != "balance"}, *bad, sep="\n")
         for k, v in r["balance"].items():

@@ -1,6 +1,6 @@
 # Sentences for the shape-transfer test
 
-Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **No BERT model has read any of these sentences.** There is no code for the run yet.
+Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **No BERT model has read any of these sentences.** The run's code is written and rehearsed on made-up data. It refuses a real run until the second amendment and the code are reviewed (`REVIEWED` in `shape_review.py`), and each stage then needs John's own yes.
 
 | File | What it holds |
 |---|---|
@@ -13,7 +13,10 @@ Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **No BERT 
 | `shape_review_v1_gemini.jsonl`, `shape_review_v1_claude.jsonl`, and the same with `v2` | The clean readings, first and second |
 | `results/readings_v1.json`, `results/readings_v2.json` | Their setups, tries, receipts, replies and manifest, as they came back. The logs stay on John's PC |
 | `shape_read.py`, `READING.md` | How the two clean readings are run: every try recorded, every packet checked by hash |
-| `interval.py`, `results/interval_v1.json` | The test's interval and rule, and how often they are right on made-up numbers |
+| `interval.py`, `results/interval_v2.json` | The test's interval and rule, and how often they are right on made-up numbers, for five kinds (`interval_v1.json`: six) |
+| `shape_plan.py`, `results/shape_plan_v1.json` | Every rule of the run and the digests of its inputs, pinned |
+| `shape_run.py` | The run in two stages, development and held out |
+| `shape_surface.py` | The controls that never see BERT |
 
 ```
 python3 examples/sentence_shape_transfer/shape_pool.py          # every rule, and exactly one half from names and places
@@ -21,6 +24,7 @@ python3 examples/sentence_shape_transfer/shape_pool.py show     # one set in eve
 python3 examples/sentence_shape_transfer/shape_review.py gate
 python3 examples/sentence_shape_transfer/shape_review.py amended  # the decision on the replacements
 python3 examples/sentence_shape_transfer/interval.py
+python3 examples/sentence_shape_transfer/shape_plan.py
 ```
 
 ## The readings
@@ -58,7 +62,11 @@ The two readers disagree about that: Claude called all 26 natural.
 | Claude | 176 of 176 right | 0 | 0 of 48 | side by side 0 of 24, **nested 24 of 24** |
 | Gemini | 176 of 176 right | 2 | 0 of 48 | side by side 0 of 24, **nested 24 of 24** |
 
-**The reworded kind passes, and the new kind fails.** Both readers say that the exception comes too far from *nobody*. By the rule fixed beforehand everything stops here, `panel()` gives out nothing, and John decides. Five held-out kinds have passed.
+**The reworded kind passes, and the new kind fails.** Both readers say that the exception comes too far from *nobody*. By the rule fixed beforehand everything stops here, nothing goes on before John decides.
+
+## The second amendment of Jan 1, 2027
+
+**John chose to go on with the five held-out kinds that passed.** `five()` opens on exactly the outcome he was shown and on no other. Five is final: the old way to grow after a weak development run is dropped. `panel()`, the only source of kinds and sets for a run, stays shut for BERT until this amendment and the code are reviewed.
 
 **Done: development readings by Claude.** They served to repair the wording and count for nothing else. 512 of the 2,688 sentences are read: every new shape once per set of people, and the training shapes 20 times each. Each reader was a separate session that got one file and no answers. But sessions started here are also given the project's notes, and those say that this test is planned and that one name is hidden in a side check.
 
@@ -77,6 +85,19 @@ The kept file holds round 6 for *the one who* and round 3 for everything else. I
 
 Readers differ in strictness: *though … had already* passed 48 of 48 in rounds 1 and 2, and a close variant failed 12 of 24 in round 3.
 
+## The run
+
+Two stages, in `shape_run.py`. Each refuses changed inputs, rules, code or libraries, and never writes over a report.
+
+1. **Development.** BERT reads 1,536 sentences: training, selecting and the two development kinds. Twelve readouts are trained (4 arms, 3 seeds, 13 layers each) and listed by digest before anything new is scored. It decides nothing. Its report is committed.
+2. **Held out, once.** BERT reads 960 held-out sentences and 960 copies with one name hidden. Nothing is trained: the stage takes the readouts, scales and temperatures of the committed development report, by digest.
+
+Layer 0 must be exactly one half for the partner over every twin of every set, also with a name hidden, or the run stops. A twin swaps the partner and the other candidate, so those two groups are balanced only together.
+
+**Rehearsed on made-up states.** With a link that only the high layers carry over, the rule says both parts hold (low 0.50, high 0.95). With a link in every layer, only part 2. With none, neither. With a BERT of real size and random weights, both stages gave one half everywhere (neither part) and took at most 1.9 GB.
+
+**A rehearsal never tries the surface-only controls on a held-out shape.** On the two development kinds, tried here: the simple one gets 0% side by side and 100% nested, and the strong one about one half over each twin. So neither carries over there.
+
 ## The interval and the rule
 
 The test holds if both do, over the held-out kinds:
@@ -84,13 +105,15 @@ The test holds if both do, over the held-out kinds:
 1. the high layers beat the low ones: the mean gain is at least 0.10, and its t interval lies above 0;
 2. the t interval of the high layers' share right lies above one half.
 
-**This is a rule for these six kinds, not a 95% test for all kinds of sentence.** On made-up numbers (`results/interval_v1.json`), how often it says yes when it shouldn't:
+**This is a rule for these five selected kinds, not a 95% test for all kinds of sentence, and the intervals are nominal.** On made-up numbers, how often it says yes (both parts) when it shouldn't:
 
-| What is true | Part 1 | Both |
+| What is true | Six kinds (first plan) | Five kinds |
 |---|---|---|
-| No gain, and the kinds differ about as much at low and high layers | 0.2 to 2.2% | 0.2 to 2.1% |
-| No gain at 0.90, high layers much more uneven | 0.8 to 4% | 0.8 to 4% |
-| No gain at 0.75, high layers much more uneven | **13%** | **13%** |
-| A real gain, but only up to one half | 31 to 97% | 2 to 3.4% |
+| No gain, and the kinds differ about as much at low and high layers | 0.2 to 2.1% | 0.2 to 1.9% |
+| No gain at 0.90, high layers much more uneven | 0.8 to 4% | 1.5 to 5.6% |
+| No gain at 0.75, high layers much more uneven | **13%** | **13 to 15%** |
+| A real gain, but only up to one half | 2 to 3.4% | 1.8 to 3.9% |
 
-The weak spot is a few kinds that do far worse than the rest at the high layers: six kinds often miss them. Without the 0.10 the interval alone was wrong up to 52% of the time in the worst case tried (one kind in ten fails badly); with it, 5.5%. Where a few kinds lie far below the rest, it is still wrong in up to 10%. The interval covers the truth at least 95% of the time when the kinds differ evenly, and 89% when a few lie far to one side.
+The weak spot is a few kinds that do far worse than the rest at the high layers: five kinds often miss them. Without the 0.10 the interval alone was wrong up to 58% of the time in the worst case tried (one kind in ten fails badly); with it, 6%. Where a few kinds lie far below the rest, it is still wrong in up to 10%. The interval covers the truth at least 95% of the time when the kinds differ evenly, 89% when a few lie far to one side, and as little as 42% when one kind in ten fails badly.
+
+A true gain of 0.20 that differs between kinds by 0.15 (SD) is found in 59% of runs (six kinds: 71%), so a *no* would be weak evidence against the idea.

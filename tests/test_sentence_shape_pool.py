@@ -246,7 +246,7 @@ class Review(unittest.TestCase):
                         self.assertIsNone(left)
                         self.assertRaises(SystemExit, V.panel)
                         return anchors, why, None
-                    self.assertEqual(V.panel(), (S.PANEL, left))
+                    self.assertRaises(SystemExit, V.five)                                           # John decided on another outcome
             return anchors, why, 80 - len(left)
         self.assertEqual(verdict(then="one is there"), ["shape_packets_v2.json", "shape_review_v2_gemini.jsonl"])
         verdict(then="an answer is changed")
@@ -262,6 +262,16 @@ class Review(unittest.TestCase):
         self.assertEqual(why, ["claude: exceptive, nested fails", "gemini: exceptive, nested fails"])
         self.assertIsNone(left)
         self.assertRaises(SystemExit, V.panel)
+
+    def test_going_on_with_five(self):
+        kinds, sets = V.panel(rehearsal=True)
+        self.assertEqual([k for k, v in kinds.items() if v.use == "held"],
+                         ["equative restrictive", "question", "cleft", "perception", "complement"])
+        self.assertEqual((len(kinds), len(sets)), (11, 80))
+        anchors, why, left = V.second()
+        for other in ([], why[:1], [*why, "claude: the anchors fail, so this reading decides nothing"], [*why, "gemini: equative restrictive, side fails"]):
+            with mock.patch.object(V, "second", return_value=(anchors, other, left)), self.assertRaises(SystemExit):
+                V.five()
 
     def test_the_second_reading_is_by_the_same_programs_in_new_sessions(self):
         first = V.stored("v1")
@@ -388,6 +398,14 @@ class Interval(unittest.TestCase):
         self.assertEqual(said(.1, .45), (True, False))
         self.assertEqual(said(.8, .8), (False, True))
         self.assertEqual(said(.75, .8), (False, True))                                # above 0, but too small to count
+
+    def test_five_kinds(self):
+        x = np.zeros((5, 4)) + np.arange(5)[:, None]
+        mean, low, high = I.interval(x)
+        self.assertAlmostEqual(high - mean, 2.77645 * (2.5 / 5) ** .5)
+        kept = json.loads((V.HERE / "results" / "interval_v2.json").read_bytes())["rule"]
+        again = I.shares(5, *I.NO_GAIN["both 0.75, high layers much more uneven"], 0.8)
+        self.assertEqual(kept["no gain: both 0.75, high layers much more uneven, alike 0.8"], again)
 
     def test_no_effect_and_its_weak_spot(self):
         even = I.shares(6, .75, .75, 1.5, 1.5, 0.0, runs=4000)

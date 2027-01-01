@@ -7,9 +7,11 @@ of the kinds' means over the number of kinds, plus the same for the sets of peop
 the 95% interval uses Student's t with (kinds - 1) degrees of freedom.
 
 The rule is for the panel of kinds at hand. It is no 95% test for all kinds of sentence:
-where a few kinds do far worse than the rest, six kinds often miss them (see study()).
+where a few kinds do far worse than the rest, five or six kinds often miss them (see study()).
+The intervals are nominal 95% t intervals.
 
-    python3 examples/sentence_shape_transfer/interval.py [OUT.json]
+    python3 examples/sentence_shape_transfer/interval.py [OUT.json]             # five kinds, results/interval_v2.json
+    python3 examples/sentence_shape_transfer/interval.py OUT.json 6 8            # the first plan's six, interval_v1.json
 """
 
 from __future__ import annotations
@@ -105,23 +107,24 @@ NOT_ABOVE = {"0.25 to 0.50": (.25, .5, 1.5, 1.5), "0.10 to 0.50, high very uneve
 TRUE = {"0.60 to 0.80": (.6, .8, 1, 1), "0.55 to 0.90": (.55, .9, 1.5, 1.5), "0.60 to 0.95": (.6, .95, 2, 1)}
 
 
-def study():
+def study(kinds=6, beside=8):
+    """Everything for `kinds` kinds, and real effects once more for `beside` kinds."""
     out = {"interval, no true gain": {}, "interval, a true gain of 0.20": {}, "rule": {}}
     for name, mean in (("interval, no true gain", 0.0), ("interval, a true gain of 0.20", 0.2)):
         for spread in SPREAD:
             for sd in (0.05, 0.15, 0.25):
-                out[name][f"{spread}, SD {sd}"] = gains(6, mean, sd, spread)
+                out[name][f"{spread}, SD {sd}"] = gains(kinds, mean, sd, spread)
     for name, cases in (("no gain", NO_GAIN), ("high layers only at one half", NOT_ABOVE), ("both true", TRUE)):
         for k, v in cases.items():
             for together in (0.0, 0.8):
-                out["rule"][f"{name}: {k}, alike {together}"] = shares(6, *v, together)
+                out["rule"][f"{name}: {k}, alike {together}"] = shares(kinds, *v, together)
             if name == "both true":
-                out["rule"][f"{name}: {k}, alike 0.8, 8 kinds"] = shares(8, *v, 0.8)
+                out["rule"][f"{name}: {k}, alike 0.8, {beside} kinds"] = shares(beside, *v, 0.8)
     return out
 
 
 def main(args):
-    got = study()
+    got = study(*map(int, args[1:] or (5, 6)))
     for part, rows in got.items():
         print(f"\n{part}")
         for k, v in rows.items():

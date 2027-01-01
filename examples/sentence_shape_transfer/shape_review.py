@@ -45,6 +45,7 @@ ADDED_FILES, ANCHORS = 2, 4            # of the second reading: its files, and i
 REVIEWERS = ("claude", "gemini")        # "development" holds the earlier readings, which count for nothing here
 # The rules, fixed before any reading.
 SHAPE_WRONG, SHAPE_ODD = 0.05, 0.15     # a shape fails above these shares of wrong partners, and of wordings not called natural
+REVIEWED = False
 FEWEST = {"train": 26, "select": 6, "develop": 12, "held": 18}
 
 PROMPT = """You are reviewing made-up English passages for a language study. The CSV at the end of this file has {n} rows:
@@ -224,11 +225,8 @@ def settle(kinds, sets):
         [f"the kind {k} left" for k in S.KINDS if k not in kinds]
 
 
-def amended():
-    """-> ({reader: [anchors, wrong, not natural]}, why to stop, the sets that stay or None). Fixed before the second reading.
-    Both readers or no decision, and no sets to go on with if anything speaks for stopping.
-    The same limits hold for each replacement and, over all 80, for the anchors. Anything that fails stops everything:
-    no other wording, and no going on with fewer kinds, before John decides."""
+def second():
+    """amended(), but with the sets even when something speaks for stopping. Only amended() and five() ask for it."""
     bound("v1")
     bound("v2")
     anchors, why, bad = {}, [], set()
@@ -244,15 +242,33 @@ def amended():
     if {S.REPLACED.get(k, k) for k in S.KINDS if k not in kinds} != set(S.ADDED):
         why.append("the kinds that left are not the ones replaced")
     why += settle(S.KINDS, left)
+    return anchors, why, left
+
+
+def amended():
+    """-> ({reader: [anchors, wrong, not natural]}, why to stop, the sets that stay or None). Fixed before the second reading.
+    Both readers or no decision, and no sets to go on with if anything speaks for stopping.
+    The same limits hold for each replacement and, over all 80, for the anchors. Anything that fails stops everything:
+    no other wording, and no going on with fewer kinds, before John decides."""
+    anchors, why, left = second()
     return anchors, why, None if why else left
 
 
-def panel():
-    """(kinds, sets) for any run with BERT, and the only way to them: both readings bound, and nothing that stops."""
-    _, why, left = amended()
-    if why or left is None:
-        raise SystemExit("no run: " + "; ".join(why))
-    return S.PANEL, left
+def five():
+    """-> (kinds, sets). John's choice after that stop: go on with the five held-out kinds that passed. It holds for the one
+    outcome he was shown, the nested shape of one kind failing for both readers. Any other reason to stop still stops."""
+    _, why, left = second()
+    if sorted(why) != sorted(f"{r}: {S.LEFT_OUT}, nested fails" for r in REVIEWERS):
+        raise SystemExit("no run: this isn't the outcome John decided on: " + "; ".join(why))
+    return S.FIVE, left
+
+
+def panel(rehearsal=False):
+    """(kinds, sets) for a run, and the only way to them. With BERT it stays shut until dot has read the second amendment,
+    five() and the run's code: REVIEWED turns True in a commit of its own."""
+    if not (REVIEWED or rehearsal):
+        raise SystemExit("no run: the second amendment and its code aren't reviewed yet")
+    return five()
 
 
 def main(args, quiet=False):
