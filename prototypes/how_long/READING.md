@@ -31,7 +31,7 @@ WORK is a folder outside any repository, with `packets/` in it. Use this commit'
 8. `result.py third` makes the packets for C. `python3 reading.py claude WORK t000 C`, and so on. The script makes them again from the first two replies and sends nothing else.
 
 - **Form:** one line for each item, in order, like `12 yes`, and nothing else. `reading.py` checks only that. A reply in another form is kept, and the packet goes once to one more new session, by the same command. Never a third time, and never because of what an answer says.
-- **A try without a receipt**, for instance because a program failed or took more than 30 minutes, is never sent again before dot and John have been told.
+- **A try without a receipt**, for instance because a program failed or took more than 30 minutes, is never sent again. It stops the whole reading, not just that packet, and so does a setup that fails: nothing more is sent before dot and John have been told. No other judge takes over once a packet was sent.
 - Nobody corrects, completes or explains an answer. No setting or profile is changed.
 
 `run/receipts.json` will have what each setup was, and for each try the program, its version, the session, the time, and the hashes of the packet, the reply and the log. The names of the models are kept with the logs, and the setup's hash binds them.
