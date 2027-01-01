@@ -18,9 +18,11 @@ Physics: closest shared parent Categories_requiring_diffusion (624 children), ov
 ```
 
 **In short:** every answer is right, on the CPU and on a GTX 1660 SUPER. Lists
-make the kernels smaller, and three to five times faster than the same question
-without one. Picking the parent from a list first, and only then looking up its
-children, is fourteen times faster than one list over every parent's children.
+make the kernels smaller, and about three to five times faster in the kernel
+launches than the same question without one. Picking the parent from a list first,
+and only then looking up its children, is about fourteen times faster in the
+launches than one list over the join. Those are launches of 262,144 rows on
+prepared inputs; from host to host the gains are about 1.4 to 1.6 times, and 8.
 Once a kernel is ready, the GPU answers a big batch an estimated hundred times
 faster or more than SWI-Prolog would by working each row out again, but preparing
 the kernel costs about as much as a million rows in Prolog.
