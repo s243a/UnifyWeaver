@@ -5,9 +5,12 @@
 // level, a column per node, and the rows that each launch may touch. The arrays
 // are the same, number for number. sweep_layout.py builds and calls this.
 //
-// The boundary: fixed-width numbers, lengths beside their arrays, a status as
-// the result, and no exception past it. The caller owns every array. What a
-// `make` holds until it is taken belongs to its handle, and `free` ends that.
+// The boundary: fixed-width numbers, a status as the result (0 is right), and no
+// exception past it. An array's length is a parameter: its own, or n, rows, rows + 1
+// or groups + 1 where the name says so; sweep_layout.py holds the arrays to them.
+// What is in an array is never trusted: every function looks at all that it goes by,
+// in the same call, before it uses any of it as an index. The caller owns every
+// array. What a `make` holds until it is taken belongs to its handle, and `free` ends that.
 // Node, row and link numbers are below 2^31, so sums of two fit in 32 bits;
 // products of sizes are taken in 64.
 
@@ -29,7 +32,9 @@ using std::vector;
 constexpr u32 NONE = 0xFFFFFFFFu;
 constexpr u64 MOST = (u64(1) << 31) - 1 - 256;       // ptx_sweep.MAX_ITEMS
 constexpr u64 SLICE = 256;                           // ptx_sweep.SLICE
-enum Status : int32_t { OK = 0, NO_MEMORY = 1, BAD_INPUT = 2, BAD_RESULT = 3, OTHER = 4 };
+constexpr u64 BATCH = 64;                            // groups that are worked out at once
+// over these: BROKEN + what is wrong with a layout, BAD_LIST + what is wrong with the lists
+enum Status : int32_t { OK = 0, NO_MEMORY = 1, BAD_INPUT = 2, BAD_RESULT = 3, OTHER = 4, BROKEN = 10, BAD_LIST = 20 };
 
 double now() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -297,51 +302,106 @@ int32_t make(u32 n, u64 links, const u32 *node, const u32 *next_, Made &o, u64 *
     return OK;
 }
 
+// What makes the rows and links of a layout safe to go by, and right for a sweep.
+struct Rows {
+    u32 n, rows;
+    const u32 *level, *push_at;
+    u64 pushes;
+    const u32 *push;
+    u64 seeds;
+    const u32 *seed_row, *seed_col;
+
+    int32_t check() const {
+        if (n > MOST || rows > MOST || pushes > MOST || seeds > MOST) return BAD_INPUT;
+        for (u32 r = 1; r < rows; r++) if (level[r] < level[r - 1]) return BROKEN + 1;
+        if (push_at[0] != 0 || push_at[rows] != pushes) return BROKEN + 2;
+        for (u32 r = 0; r < rows; r++) if (push_at[r + 1] < push_at[r]) return BROKEN + 2;
+        for (u32 r = 0; r < rows; r++)
+            for (u32 j = push_at[r]; j < push_at[r + 1]; j++)
+                if (push[j] >= rows || level[push[j]] <= level[r]) return BROKEN + 3;
+        for (u64 i = 0; i < seeds; i++)
+            if (seed_row[i] >= rows || seed_col[i] >= n || (i && seed_col[i] < seed_col[i - 1])) return BROKEN + 4;
+        return OK;
+    }
+    u64 first_seed(u64 column) const {
+        return u64(std::partition_point(seed_col, seed_col + seeds, [=](u32 c) { return c < column; }) - seed_col);
+    }
+};
+
 struct Lists { vector<u64> rows_at, cuts_at; vector<u32> rows, cuts; };
 
-// For each group of columns the rows that get a bit, and where each level starts in them:
-// the sweep itself, with a column for a group, 64 groups at a time.
-void lists(u32 n, u32 rows, u64 width, const u32 *level, const u32 *push_at, const u32 *push,
-           u64 seeds, const u32 *seed_row, const u32 *seed_col, Lists &o) {
-    const u64 groups = (n + width - 1) / width;
-    o.rows_at.assign(groups + 1, 0);
-    o.cuts_at.assign(groups + 1, 0);
-    vector<u64> bits(rows);
-    vector<vector<u32>> in(64), cut(64);
-    for (u64 from = 0, s = 0; from < groups; from += 64) {
-        std::fill(bits.begin(), bits.end(), 0);
-        for (; s < seeds && seed_col[s] / width < from + 64; s++) bits[seed_row[s]] |= u64(1) << (seed_col[s] / width - from);
-        for (auto &v : in) v.clear();
-        for (auto &v : cut) v.clear();
-        u32 was[64];
-        std::fill(was, was + 64, NONE);
-        for (u32 r = 0; r < rows; r++) {
-            const u64 v = bits[r];
-            if (!v) continue;
-            for (u32 j = push_at[r]; j < push_at[r + 1]; j++) bits[push[j]] |= v;
-            for (u64 b = v; b; b &= b - 1) {
-                int g = __builtin_ctzll(b);
-                if (was[g] != level[r]) {
-                    cut[g].push_back(u32(in[g].size()));
-                    was[g] = level[r];
-                }
-                in[g].push_back(r);
+// For each of up to 64 groups of columns from `from` on, the rows that get a bit, and where
+// each level starts in them: the sweep itself, with a bit for a group.
+void lists(const Rows &g, u64 width, u64 from, u64 groups, Lists &o) {
+    vector<u64> bits(g.rows, 0);
+    vector<vector<u32>> in(groups), cut(groups);
+    for (u64 s = g.first_seed(from * width); s < g.seeds && g.seed_col[s] / width < from + groups; s++)
+        bits[g.seed_row[s]] |= u64(1) << (g.seed_col[s] / width - from);
+    vector<u32> was(groups, NONE);
+    for (u32 r = 0; r < g.rows; r++) {
+        const u64 v = bits[r];
+        if (!v) continue;
+        for (u32 j = g.push_at[r]; j < g.push_at[r + 1]; j++) bits[g.push[j]] |= v;
+        for (u64 b = v; b; b &= b - 1) {
+            int k = __builtin_ctzll(b);
+            if (was[k] != g.level[r]) {
+                cut[k].push_back(u32(in[k].size()));
+                was[k] = g.level[r];
             }
-        }
-        for (u64 g = 0; g < 64 && from + g < groups; g++) {
-            cut[g].push_back(u32(in[g].size()));
-            o.rows.insert(o.rows.end(), in[g].begin(), in[g].end());
-            o.cuts.insert(o.cuts.end(), cut[g].begin(), cut[g].end());
-            o.rows_at[from + g + 1] = o.rows.size();
-            o.cuts_at[from + g + 1] = o.cuts.size();
+            in[k].push_back(r);
         }
     }
+    u64 listed = 0, cuts = 0;
+    o.rows_at.assign(1, 0);
+    o.cuts_at.assign(1, 0);
+    for (u64 k = 0; k < groups; k++) {
+        cut[k].push_back(u32(in[k].size()));
+        o.rows_at.push_back(listed += in[k].size());
+        o.cuts_at.push_back(cuts += cut[k].size());
+    }
+    o.rows.reserve(listed);
+    o.cuts.reserve(cuts);
+    for (u64 k = 0; k < groups; k++) {
+        o.rows.insert(o.rows.end(), in[k].begin(), in[k].end());
+        o.cuts.insert(o.cuts.end(), cut[k].begin(), cut[k].end());
+    }
+}
+
+// How many groups a batch from `from` on has; 0 if there is none.
+u64 batch(u32 n, u32 slices, u64 from) {
+    const u64 width = SLICE * slices, all = slices ? (n + width - 1) / width : 0;
+    return from < all ? std::min(BATCH, all - from) : 0;
+}
+
+int32_t check_lists(const Rows &g, u64 width, u64 from, u64 groups, const u64 *rows_at, const u32 *list,
+                    const u64 *cuts_at, const u32 *cuts, u64 *group) {
+    vector<u32> in(g.rows, NONE);                    // the last group that had this row
+    u64 s = g.first_seed(from * width);
+    for (u64 k = 0; k < groups; k++) {
+        *group = from + k;
+        const u32 *l = list + rows_at[k], *c = cuts + cuts_at[k];
+        const u64 many = rows_at[k + 1] - rows_at[k], parts = cuts_at[k + 1] - cuts_at[k];
+        for (u64 i = 0; i < many; i++) {
+            if (l[i] >= g.rows || (i && l[i] <= l[i - 1])) return BAD_LIST + 2;
+            in[l[i]] = u32(k);
+        }
+        if (many ? parts < 2 || c[0] != 0 || c[parts - 1] != many : parts != 1 || c[0] != 0) return BAD_LIST + 3;
+        for (u64 i = 0; i + 1 < parts; i++) {
+            if (c[i] >= c[i + 1] || c[i + 1] > many) return BAD_LIST + 3;
+            if (g.level[l[c[i]]] != g.level[l[c[i + 1] - 1]]) return BAD_LIST + 4;
+            if (i && g.level[l[c[i]]] == g.level[l[c[i] - 1]]) return BAD_LIST + 4;
+        }
+        for (; s < g.seeds && g.seed_col[s] < (from + k + 1) * width; s++) if (in[g.seed_row[s]] != k) return BAD_LIST + 5;
+        for (u64 i = 0; i < many; i++)
+            for (u32 j = g.push_at[l[i]]; j < g.push_at[l[i] + 1]; j++) if (in[g.push[j]] != k) return BAD_LIST + 5;
+    }
+    return OK;
 }
 }  // namespace
 
 #define API extern "C" __attribute__((visibility("default")))
 
-API uint32_t sweep_abi() { return 1; }
+API uint32_t sweep_abi() { return 2; }
 
 // sizes: components, rows, first_row, pushes, seeds, distinct links. seconds: loops, levels, columns, rows
 API int32_t sweep_make(u32 n, u64 links, const u32 *node, const u32 *next, void **made, u64 *sizes, double *seconds) {
@@ -361,9 +421,12 @@ API int32_t sweep_make(u32 n, u64 links, const u32 *node, const u32 *next, void 
     });
 }
 
-API void sweep_take(const void *made, u32 *comp, u32 *size, u8 *cyclic, u32 *column, u32 *row, u32 *level,
+// `room` is what the arrays have room for: nodes, and then as in `sizes`, which it has to be.
+API int32_t sweep_take(const void *made, const u64 *room, u32 *comp, u32 *size, u8 *cyclic, u32 *column, u32 *row, u32 *level,
                     u32 *first_row, u32 *push_at, u32 *push, u32 *seed_row, u32 *seed_col) {
     const Made &o = *static_cast<const Made *>(made);
+    const u64 due[] = {o.comp.size(), o.size.size(), o.level.size(), o.first_row.size(), o.push.size(), o.seed_row.size()};
+    if (!std::equal(due, due + 6, room)) return BAD_INPUT;
     copy(o.comp, comp);
     copy(o.size, size);
     copy(o.cyclic, cyclic);
@@ -375,42 +438,37 @@ API void sweep_take(const void *made, u32 *comp, u32 *size, u8 *cyclic, u32 *col
     copy(o.push, push);
     copy(o.seed_row, seed_row);
     copy(o.seed_col, seed_col);
+    return OK;
 }
 
 API void sweep_free(void *made) { delete static_cast<Made *>(made); }
 
-// Layout.check: what the kernel takes for granted. 0, the number of the first thing that
-// isn't so, or a status below 0.
+// Layout.check: what the kernel takes for granted
 API int32_t sweep_check(u32 n, u32 rows, const u32 *level, const u32 *push_at, u64 pushes, const u32 *push,
                         u64 seeds, const u32 *seed_row, const u32 *seed_col, const u32 *column) {
-    for (u32 r = 1; r < rows; r++) if (level[r] < level[r - 1]) return 1;
-    if (push_at[0] != 0 || push_at[rows] != pushes) return 2;
-    for (u32 r = 0; r < rows; r++) if (push_at[r + 1] < push_at[r]) return 2;
-    for (u32 r = 0; r < rows; r++)
-        for (u32 j = push_at[r]; j < push_at[r + 1]; j++)
-            if (push[j] >= rows || level[push[j]] <= level[r]) return 3;
-    for (u64 i = 0; i < seeds; i++) if (seed_row[i] >= rows || seed_col[i] >= n || (i && seed_col[i] < seed_col[i - 1])) return 4;
-    int32_t bad = 0;
-    int32_t status = guarded([&]() -> int32_t {
+    return guarded([&]() -> int32_t {
+        if (int32_t bad = Rows{n, rows, level, push_at, pushes, push, seeds, seed_row, seed_col}.check()) return bad;
         vector<u8> seen(n, 0);
-        for (u32 x = 0; x < n && !bad; x++) {
-            if (column[x] >= n || seen[column[x]]) bad = 5;
-            else seen[column[x]] = 1;
+        for (u32 x = 0; x < n; x++) {
+            if (column[x] >= n || seen[column[x]]) return BROKEN + 5;
+            seen[column[x]] = 1;
         }
         return OK;
     });
-    return status != OK ? -status : bad;
 }
 
-// The arrays have to be ones that sweep_check has passed. sizes: groups, rows in all, cuts in all
-API int32_t sweep_lists(u32 n, u32 rows, u32 slices, const u32 *level, const u32 *push_at, const u32 *push,
-                        u64 seeds, const u32 *seed_row, const u32 *seed_col, void **made, u64 *sizes) {
+// The lists of the groups from `from` on, 64 or what is left. sizes: groups, rows in all, cuts in all
+API int32_t sweep_lists(u32 n, u32 rows, const u32 *level, const u32 *push_at, u64 pushes, const u32 *push,
+                        u64 seeds, const u32 *seed_row, const u32 *seed_col, u32 slices, u64 from, void **made, u64 *sizes) {
     *made = nullptr;
     return guarded([&]() -> int32_t {
-        if (!slices) return BAD_INPUT;
+        const Rows g{n, rows, level, push_at, pushes, push, seeds, seed_row, seed_col};
+        if (int32_t bad = g.check()) return bad;
+        const u64 groups = batch(n, slices, from);
+        if (!groups) return BAD_INPUT;
         std::unique_ptr<Lists> o(new Lists);
-        lists(n, rows, SLICE * slices, level, push_at, push, seeds, seed_row, seed_col, *o);
-        sizes[0] = o->rows_at.size() - 1;
+        lists(g, SLICE * slices, from, groups, *o);
+        sizes[0] = groups;
         sizes[1] = o->rows.size();
         sizes[2] = o->cuts.size();
         *made = o.release();
@@ -418,51 +476,34 @@ API int32_t sweep_lists(u32 n, u32 rows, u32 slices, const u32 *level, const u32
     });
 }
 
-API void sweep_lists_take(const void *made, u64 *rows_at, u32 *rows, u64 *cuts_at, u32 *cuts) {
+// `room`: as in `sizes`; the two _at have one more than there are groups
+API int32_t sweep_lists_take(const void *made, const u64 *room, u64 *rows_at, u32 *rows, u64 *cuts_at, u32 *cuts) {
     const Lists &o = *static_cast<const Lists *>(made);
+    const u64 due[] = {o.rows_at.size() - 1, o.rows.size(), o.cuts.size()};
+    if (!std::equal(due, due + 3, room)) return BAD_INPUT;
     copy(o.rows_at, rows_at);
     copy(o.rows, rows);
     copy(o.cuts_at, cuts_at);
     copy(o.cuts, cuts);
+    return OK;
 }
 
 API void sweep_lists_free(void *made) { delete static_cast<Lists *>(made); }
 
-// Layout.check_launch for every group: each row once, a level at a time, and every row that gets
-// a bit. 0, the number of what isn't so with its group, or a status below 0.
-API int32_t sweep_check_lists(u32 n, u32 rows, u32 slices, const u32 *level, const u32 *push_at, const u32 *push,
-                              u64 seeds, const u32 *seed_row, const u32 *seed_col, u64 groups,
+// Layout.check_launch for each of these groups: every row once, a level at a time, and every row
+// that gets a bit. `group` is the one that isn't so.
+API int32_t sweep_check_lists(u32 n, u32 rows, const u32 *level, const u32 *push_at, u64 pushes, const u32 *push,
+                              u64 seeds, const u32 *seed_row, const u32 *seed_col, u32 slices, u64 from, u64 groups,
                               const u64 *rows_at, u64 listed, const u32 *list, const u64 *cuts_at, u64 cut,
                               const u32 *cuts, u64 *group) {
-    const u64 width = SLICE * slices;
-    if (!slices || groups != (n + width - 1) / width || rows_at[0] || cuts_at[0]) return 1;
-    if (rows_at[groups] != listed || cuts_at[groups] != cut) return 1;
-    for (u64 g = 0; g < groups; g++) if (rows_at[g + 1] < rows_at[g] || cuts_at[g + 1] < cuts_at[g]) return 1;
-    int32_t bad = 0;
-    int32_t status = guarded([&]() -> int32_t {
-        vector<u32> in(rows, NONE);                  // the last group that had this row
-        u64 s = 0;
-        for (u64 g = 0; g < groups && !bad; g++) {
-            *group = g;
-            const u32 *l = list + rows_at[g], *c = cuts + cuts_at[g];
-            const u64 many = rows_at[g + 1] - rows_at[g], parts = cuts_at[g + 1] - cuts_at[g];
-            for (u64 k = 0; k < many && !bad; k++) {
-                if (l[k] >= rows || (k && l[k] <= l[k - 1])) bad = 2;
-                else in[l[k]] = u32(g);
-            }
-            if (bad) break;
-            if (many ? parts < 2 || c[0] != 0 || c[parts - 1] != many : parts != 1 || c[0] != 0) { bad = 3; break; }
-            for (u64 k = 0; k + 1 < parts && !bad; k++) {
-                if (c[k] >= c[k + 1] || c[k + 1] > many) bad = 3;
-                else if (level[l[c[k]]] != level[l[c[k + 1] - 1]] || (k && level[l[c[k]]] == level[l[c[k] - 1]])) bad = 4;
-            }
-            for (; s < seeds && seed_col[s] < (g + 1) * width; s++) if (in[seed_row[s]] != g) bad = 5;
-            for (u64 k = 0; k < many && !bad; k++)
-                for (u32 j = push_at[l[k]]; j < push_at[l[k] + 1]; j++) if (in[push[j]] != g) bad = 5;
-        }
-        return OK;
+    return guarded([&]() -> int32_t {
+        const Rows g{n, rows, level, push_at, pushes, push, seeds, seed_row, seed_col};
+        if (int32_t bad = g.check()) return bad;
+        if (!groups || groups != batch(n, slices, from) || rows_at[0] || cuts_at[0]) return BAD_LIST + 1;
+        if (rows_at[groups] != listed || cuts_at[groups] != cut) return BAD_LIST + 1;
+        for (u64 k = 0; k < groups; k++) if (rows_at[k + 1] < rows_at[k] || cuts_at[k + 1] < cuts_at[k]) return BAD_LIST + 1;
+        return check_lists(g, SLICE * slices, from, groups, rows_at, list, cuts_at, cuts, group);
     });
-    return status != OK ? -status : bad;
 }
 
 // `value` grouped by `key` below n, each group in the order given; `at` has n + 1 places.

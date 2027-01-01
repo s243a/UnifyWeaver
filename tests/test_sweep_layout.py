@@ -5,6 +5,7 @@ same arrays and launches as NumPy's, a proof from the links alone, arrays
 damaged on purpose, and no quiet turn to NumPy."""
 
 import copy
+import itertools
 import os
 import random
 import re
@@ -131,6 +132,8 @@ class AnswersTest(unittest.TestCase):
             ours, plain = (S.Gather(pick, n, facts, native=x) for x in (NATIVE, None))
             for name in ("at", "to", "degree", "row_of"):
                 self.assertTrue(np.array_equal(getattr(ours, name), getattr(plain, name)), name)
+            for gather in (ours, plain):
+                N.certify_gather(pick, gather, facts)
             picks = S.simulate_pick(pick, ours, S.simulate(pick["sweep"], ours.layout, 2))
             self.assertTrue(np.array_equal(picks, G.picked(n, links, G.reached(n, links))))
 
@@ -238,9 +241,72 @@ class DamageTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "32 bits"):
             self.changed(**self.put("level", 0, -1)).check()
 
+    def test_every_call_looks_first(self):
+        """A layout damaged after its check: the calls that go by it refuse it too, before they use it."""
+        lay, big = self.lay, 2 ** 32 - 1
+        good = lay.lists(1)
+        for why, arrays in (("higher level", self.put("push", 0, big)), ("higher level", self.put("push", 0, 0)),
+                            ("grouped by row", self.put("push_at", 3, big)), ("grouped by row", self.put("push_at", -1, big)),
+                            ("a seed lies outside", self.put("seed_row", 0, big)),
+                            ("a seed lies outside", self.put("seed_col", -1, big)), ("level order", self.put("level", 0, 9))):
+            bad = self.changed(**arrays)
+            for call in (lambda: bad.lists(1), lambda: bad.check_lists(1, 0, *good), lambda: list(bad.launches(1))):
+                with self.subTest(why), self.assertRaisesRegex(AssertionError, why):
+                    call()
+        for slices, first in ((1, 4), (1, 2 ** 40), (0, 0)):
+            with self.assertRaises(ValueError):
+                lay.lists(slices, first)
+        for name in ("level", "push", "push_at", "seed_row", "seed_col", "column", "row", "comp"):
+            with self.assertRaisesRegex(ValueError, "read-only"):
+                getattr(lay, name)[0] = 0
+
+    def test_the_kind_and_length_of_every_array(self):
+        for name in ("comp", "size", "cyclic", "column", "row", "level", "first_row", "push_at", "push", "seed_row", "seed_col"):
+            x = getattr(self.lay, name)
+            for how, y in (("short", x[1:]), ("long", np.r_[x, x[-1:]]), ("not whole", x + 0.5), ("two columns", np.c_[x, x]),
+                           ("none", x[:0]), *((("below 0", self.put(name, 0, 0)[name].astype(np.int64) - 1),
+                                               ("large", self.put(name, 0, 0)[name].astype(np.int64) + 2 ** 31)) if name != "cyclic" else ())):
+                with self.subTest(f"{name}, {how}"), self.assertRaises(AssertionError):
+                    N.certify(self.changed(**{name: y}), self.a, self.b)
+
+    def test_certify_gather(self):
+        pick = G.sweeps()[G.CLOSEST]
+        links = G.NESTED + [(4, 2), (4, 2), (4, 9), (1, 1)]
+        facts = np.asarray(links, np.int64)
+        gather = S.Gather(pick, 14, facts, native=NATIVE)
+        N.certify_gather(pick, gather, facts)
+        at, to, degree, row_of = gather.at, gather.to, gather.degree, gather.row_of
+        four = int(at[3])
+        turned = to.copy()
+        turned[four:at[4]] = turned[four:at[4]][::-1]
+        other = np.flatnonzero(row_of != S.NO_ROW)
+
+        def put(x, i, value):
+            x = x.copy()
+            x[i] = value
+            return x
+        for what, arrays in (
+                ("a link left out", {"to": np.delete(to, four), "at": np.r_[at[:4], at[4:] - 1]}),
+                ("a repeat left out", {"to": np.delete(to, at[4] - 2), "at": np.r_[at[:4], at[4:] - 1]}),
+                ("the order of a node's links", {"to": turned}), ("another parent", {"to": put(to, four, (to[four] + 1) % 14)}),
+                ("a parent outside", {"to": put(to, 0, 14)}), ("a link of the next node", {"at": put(at, 4, at[4] - 1)}),
+                ("starts that go back", {"at": put(at, 4, 0)}), ("a start outside", {"at": put(at, 4, 99)}),
+                ("a number of children", {"degree": put(degree, 1, degree[1] + 1)}),
+                ("the row of another", {"row_of": put(row_of, other[0], row_of[other[-1]])}),
+                ("no row", {"row_of": put(row_of, other[0], S.NO_ROW)}), ("a row outside", {"row_of": put(row_of, 0, 99)}),
+                ("short", {"row_of": row_of[1:]}), ("short", {"degree": degree[1:]}), ("short", {"at": at[1:]})):
+            bad = copy.copy(gather)
+            for name, x in arrays.items():
+                setattr(bad, name, x)
+            with self.subTest(what), self.assertRaises(AssertionError):
+                N.certify_gather(pick, bad, facts)
+        for wrong in (facts[1:], facts[::-1], facts + 1):
+            with self.assertRaises(AssertionError):
+                N.certify_gather(pick, gather, wrong)
+
     def test_launches(self):
         rows_at, rows, cuts_at, cuts = self.lay.lists(1)
-        self.lay.check_lists(1, rows_at, rows, cuts_at, cuts)
+        self.lay.check_lists(1, 0, rows_at, rows, cuts_at, cuts)
         second = int(rows_at[1])
 
         def put(x, at, value):
@@ -259,9 +325,30 @@ class DamageTest(unittest.TestCase):
                            ("aren't those of the groups", (put(rows_at, 1, 2 ** 60), rows, cuts_at, cuts)),
                            ("aren't those of the groups", (rows_at, rows[:-1], cuts_at, cuts))):
             with self.subTest(why), self.assertRaisesRegex(AssertionError, why):
-                self.lay.check_lists(1, *lists)
-        with mock.patch.object(self.lay, "lists", lambda _s: gone), self.assertRaisesRegex(AssertionError, "leaves out a row"):
+                self.lay.check_lists(1, 0, *lists)
+        with mock.patch.object(self.lay, "lists", lambda *_: gone), self.assertRaisesRegex(AssertionError, "leaves out a row"):
             next(self.lay.launches(1))                                             # before the first launch
+
+
+class BatchTest(unittest.TestCase):
+    def test_64_launches_at_a_time(self):
+        """A narrow launch makes many groups: their lists come in parts, and no part holds them all."""
+        n = 50_000
+        rng = np.random.default_rng(9)
+        a = rng.integers(1, n, 90_000)
+        b = rng.integers(0, a)
+        lay, plain = NATIVE.layout(n, a, b), S.Layout(n, a, b)
+        firsts = []
+        real = lay.lists
+        with mock.patch.object(lay, "lists", lambda s, first: firsts.append(first) or real(s, first)):
+            launches = lay.launches(1)
+            first = list(itertools.islice(launches, 3))
+            self.assertEqual(firsts, [0])
+            for ours, theirs in itertools.zip_longest(itertools.chain(first, launches), plain.launches(1)):
+                self.assertTrue(all(np.array_equal(x, y) for x, y in zip(ours, theirs)))
+        self.assertEqual(firsts, [0, 64, 128, 192])
+        whole = sum(x.nbytes for f in firsts for x in real(1, f))
+        self.assertLess(lay.list_bytes, whole / 2)
 
 
 class LibraryTest(unittest.TestCase):
@@ -283,6 +370,15 @@ class LibraryTest(unittest.TestCase):
             kept.write_bytes(data)                                                 # damaged: built again, never loaded
             self.assertTrue(N.Native(cache=str(self.folder)).about["built"])
             self.assertEqual(kept.read_bytes(), whole)
+        elsewhere = self.folder.parent / (self.folder.name + "_kept")
+        kept.rename(elsewhere)
+        self.addCleanup(elsewhere.unlink)
+        kept.symlink_to(elsewhere)                                                 # a link, or one that others can write: not read
+        self.assertTrue(N.Native(cache=str(self.folder)).about["built"])
+        self.assertFalse(kept.is_symlink())
+        kept.chmod(0o666)
+        self.assertTrue(N.Native(cache=str(self.folder)).about["built"])
+        self.assertFalse(N.Native(cache=str(self.folder)).about["built"])
         N.Native(cache=str(self.folder), flags=("-O1", *N.FLAGS))                  # other flags are another library
         self.assertEqual(len(list(self.folder.iterdir())), 2)
 
@@ -294,11 +390,38 @@ class LibraryTest(unittest.TestCase):
             self.assertIsNone(N._cache())
             self.assertTrue(N.Native().about["built"])
 
+    def test_a_named_folder_has_to_be_safe(self):
+        inside = self.folder / "open" / "private"
+        inside.mkdir(parents=True)
+        link = self.folder / "link"
+        link.symlink_to(inside)
+        inside.parent.chmod(0o777)                                                 # somebody else could put another "private" there
+        for folder, why in ((inside, "others can write to .*open"), (inside.parent, "others can write"), (link, "a folder of its own"),
+                            (self.folder / "none", "a folder of its own"), (Path("/tmp"), "others can write|another user")):
+            with self.subTest(why), self.assertRaisesRegex(N.Unavailable, f"not a place to keep it: .*{why}"):
+                N.Native(cache=str(folder))
+        inside.parent.chmod(0o700)
+        self.assertIsNone(N.unsafe(inside))
+        if os.getuid() == 0:
+            os.chown(inside, 12345, -1)
+        with mock.patch.object(os, "getuid", lambda real=os.getuid(): real and 12345):
+            self.assertRegex(N.unsafe(inside), "another user")
+
+    def test_another_compiler_is_another_library(self):
+        """The same path and version, and a changed file."""
+        script = self.folder / "c++"
+        for extra in ("", "# changed\n"):
+            script.write_text(f'#!/bin/sh\n{extra}exec {NATIVE.about["compiler"]} "$@"\n')
+            script.chmod(0o700)
+            cache = self.folder / "cache"
+            cache.mkdir(exist_ok=True)
+            self.assertTrue(N.Native(cxx=str(script), cache=str(cache)).about["built"])
+
     def test_no_library(self):
         broken, other, empty = (self.folder / f"{x}.cpp" for x in "abc")
         code = N.SOURCE.read_text()
         broken.write_text(code + "\nint x = ;\n")
-        other.write_text(re.sub(r"(sweep_abi\(\) \{ return) 1", r"\1 2", code))
+        other.write_text(re.sub(r"(sweep_abi\(\) \{ return) 2", r"\1 3", code))
         empty.write_text("")
         for how, why in (({"cxx": "no-such-compiler"}, "no C\\+\\+ compiler"), ({"cxx": "false"}, "CalledProcessError"),
                          ({"source": broken}, "failed: "), ({"source": other}, "another interface"),
@@ -336,9 +459,10 @@ class LibraryTest(unittest.TestCase):
         done = subprocess.run([str(self.folder / "faults")], capture_output=True, text=True, timeout=300,
                               env=dict(os.environ, ASAN_OPTIONS="detect_leaks=1"))
         self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-3000:])
-        graphs, failures = map(int, re.fullmatch(r"(\d+) graphs, (\d+) failed allocations\n", done.stdout).groups())
+        graphs, failures, refused = map(int, re.fullmatch(r"(\d+) graphs, (\d+) failed allocations, (\d+) damaged\n", done.stdout).groups())
         self.assertGreater(graphs, 3000)
         self.assertGreater(failures, 50)
+        self.assertGreater(refused, 3000)
 
 
 if __name__ == "__main__":

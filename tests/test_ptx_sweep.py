@@ -701,7 +701,14 @@ class RunTest(unittest.TestCase):
         self.assertEqual([e["sha256"] for e in said], [receipt["sha256"]["picks.u32"]] * 2)
         for out in ("small", "full"):                                     # C++, built for the run and loaded again
             log = G.read_log(self.folder / out / "log.jsonl")
-            self.assertEqual([e["built"] for e in log if e["stage"] == "library"], [True, False])
+            built = [e for e in log if e["stage"] == "library"]
+            self.assertEqual([e["built"] for e in built], [True, False])
+            self.assertEqual(json.loads((self.folder / out / "receipt.json").read_text())["library"], G.identity(built[0]))
+        times = next(e for e in log if e["stage"] == "times")
+        for since in ("seconds_from_links", "seconds_from_file"):
+            self.assertEqual(list(times[since]), ["counts_in_memory", "counts_and_picks"])
+            self.assertEqual(sorted(times[since].values()), list(times[since].values()))
+        self.assertGreater(times["list_bytes_at_once"], 0)
         self.assertRegex(self.run_it("full", "never", "--prepare", "numpy")[0], "prepared with native")
 
     def test_1d_prepared_in_numpy(self):
@@ -741,6 +748,14 @@ class RunTest(unittest.TestCase):
             self.assertEqual((code, got["verdict"]), (3, "incomplete"))
             self.assertIn("aren't the kernels", got["why"][0])
             self.assertNotIn("read", [e["stage"] for e in G.read_log(self.folder / "kernels" / "log.jsonl")])
+            other = {**receipt["library"], "library_sha256": "0" * 64}
+            leave("".join(lines), library=other)
+            self.assertRegex(self.run_it("full", "never")[0], "library isn't the one in its log")
+            leave("".join(lines).replace(receipt["library"]["library_sha256"], "0" * 64), library=other)
+            code, got = self.run_it("full", "library")                   # the same source, another file built
+            self.assertEqual((code, got["verdict"]), (3, "incomplete"))
+            self.assertIn("isn't the library that small had", got["why"][0])
+            self.assertNotIn("read", [e["stage"] for e in G.read_log(self.folder / "library" / "log.jsonl")])
         finally:
             for name, data in kept.items():
                 (folder / name).write_bytes(data)
@@ -778,8 +793,9 @@ class RunTest(unittest.TestCase):
         both = [{**e, "sha256": "0" * 64} if "picks" in e["stage"] else e for e in lines]
         short = [{**e, "bytes": 4} if "picks" in e["stage"] else e for e in lines]
         built = [e for e in lines if e["stage"] == "library"]
-        for log in (*twice.values(), *map(without, twice), without("layout proved"), without("library"), changed("library", built=False),
-                    changed("library", source_sha256="0"), [{**e, "library_sha256": "0"} if e is built[1] else e for e in lines],
+        for log in (*twice.values(), *map(without, twice), without("proved"), changed("proved", what=["layout"]), without("library"), changed("library", built=False),
+                    changed("library", source_sha256="0"),
+                    without("library", "compiler_sha256"), [{**e, "library_sha256": "0"} if e is built[1] else e for e in lines],
                     changed("start", prepare="numpy"), without("start", "prepare")):
             self.assertEqual(verdict(log)[0], "incomplete")
         for log in (changed("counts", sum=1), changed("counts", largest=1), changed("counts", bytes=4), changed("counts", sha256="0"),
@@ -823,6 +839,10 @@ class RunTest(unittest.TestCase):
         for limit in ("0", "-1", "nan", "inf"):
             self.assertRegex(self.run_it("small", "never", "--minutes", limit)[0], "not a number over 0")
         self.assertRegex(self.run_it("small", "never", "--commit", "abc")[0], "not abc")
+        open_to_all = self.folder / "open"
+        open_to_all.mkdir()
+        open_to_all.chmod(0o777)
+        self.assertRegex(self.run_it("small", "open/never")[0], "library can't be built at --out: others can write")
         self.assertFalse((self.folder / "never").exists())
 
     def test_4_verdicts(self):
@@ -868,7 +888,7 @@ class RunTest(unittest.TestCase):
 
     def test_5_the_card_is_asked_first(self):
         args = G.argparse.Namespace(do="small", out=str(self.folder / "never"), commit=self.commit, memory_gb=0.1,
-                                    max_load=1e9, cpu=False, card_free_mib=2500)
+                                    max_load=1e9, cpu=False, card_free_mib=2500, prepare="native")
         for busy, free, why in ((50, 5000, "busy: 50%"), (0, 1000, "1000 MiB")):
             with mock.patch.object(G, "the_card_now", lambda b=busy, f=free: {"busy_percent": b, "free_mib": f}):
                 self.assertRegex("; ".join(G.problems(args, {})[0]), why)
@@ -896,17 +916,25 @@ class RunTest(unittest.TestCase):
                 mock.patch.object(G, "Log", lambda _path=None: lambda stage, **more: lines.append((stage, more))):
             args = G.argparse.Namespace(do="small", cpu=False, repeats=1, out=str(self.folder), slices=2,
                                         graph=str(self.graph), want=None, card="stand-in", kernels=None, prepare="native")
-            self.assertEqual(G.child(args), 0, lines[-1])
+
+            def again():                                                  # each run has a folder of its own
+                args.out = tempfile.mkdtemp(dir=self.folder)
+                return G.child(args)
+            self.assertEqual(again(), 0, lines[-1])
+            args.library = json.dumps(G.identity(next(more for stage, more in lines if stage == "library")))
             args.do = "full"
-            self.assertEqual(G.child(args), 3)                            # not small's kernels
+            self.assertEqual(again(), 3)                            # not small's kernels
             self.assertEqual([stage for stage, _ in lines[-2:]], ["start", "stopped"])     # the card wasn't asked
             args.kernels = G.kernel_hash(by)
             with mock.patch.object(G, "FULL", self.want):
-                self.assertEqual(G.child(args), 0, lines[-1])
+                self.assertEqual(again(), 0, lines[-1])
+            times = next(more for stage, more in lines if stage == "times")
+            self.assertEqual(list(times["seconds_from_links"]), ["counts_on_card", "counts_in_memory", "counts_and_picks"])
+            self.assertLessEqual({"clear", "lists", "send", "launches", "read", "pick"}, set(times["parts"]))
             with mock.patch.object(G, "FULL", {**self.want, "sum": 0}):
-                self.assertEqual(G.child(args), 1)
+                self.assertEqual(again(), 1)
             args.card = "another"
-            self.assertEqual(G.child(args), 3)
+            self.assertEqual(again(), 3)
             self.assertIn("CUDA sees 1 cards, the first stand-in", lines[-1][1]["why"])
         stages = [s for s, _ in lines]
         self.assertEqual(stages.count("case"), 3 * len(some))

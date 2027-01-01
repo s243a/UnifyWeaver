@@ -27,8 +27,10 @@ installed; the graph is only read. ``--cpu`` rehearses it with the simulator.
 
 The graph is prepared in C++ (sweep_layout.py), or in NumPy with --prepare numpy.
 Without a C++ compiler the run is ``incomplete``: it never turns to NumPy by
-itself. ``small`` compares every array of both ways; ``full`` proves what it used
-from the links, once the time is taken.
+itself. It builds the library in a folder of the run's own, and ``full`` has to get
+the one that ``small`` had: source, compiler, flags and the built file. ``small``
+compares every array of both ways; ``full`` proves what it used from the links, once
+the time is taken. Nobody else may be able to write where --out is.
 """
 
 from __future__ import annotations
@@ -220,13 +222,16 @@ def layout(sweep: Dict[str, Any], n: int, links: Any, native: Optional[N.Native]
     return (native.layout if native else S.Layout)(n, columns[:, sweep["node"] - 1], columns[:, sweep["next"] - 1])
 
 
-def proved(what: str, lay: S.Layout, sweep: Dict[str, Any], links: Any) -> None:
-    """That a layout is one of these links, by ``certify``."""
-    columns = np.asarray(links, np.int64).reshape(-1, 2) - 1
+def proved(what: str, lay: S.Layout, sweep: Dict[str, Any], links: Any, gather: Optional[S.Gather] = None,
+           pick: Any = None) -> None:
+    """That a layout, and what a pick reads, are of these links: by ``certify`` and ``certify_gather``."""
+    facts = np.asarray(links, np.int64).reshape(-1, 2)
     try:
-        N.certify(lay, columns[:, sweep["node"] - 1], columns[:, sweep["next"] - 1])
+        N.certify(lay, facts[:, sweep["node"] - 1] - 1, facts[:, sweep["next"] - 1] - 1)
+        if gather:
+            N.certify_gather(pick, gather, facts)
     except AssertionError as e:
-        raise Wrong(f"{what}: the layout: {e}") from e
+        raise Wrong(f"{what}: the prepared graph: {e}") from e
 
 
 def compared(what: str, gather: Optional[S.Gather], lay: S.Layout, pick: Any, sweep: Dict[str, Any], links: Any) -> None:
@@ -344,11 +349,18 @@ def the_card(log: Log, expected: str) -> None:
 
 
 def library(log: Log, out: Path) -> N.Native:
-    """The library, built in the run's folder, and then again from there. Both are logged."""
+    """The library, built in a new folder of this run, and then again from there. Both are logged."""
+    folder = out / "library"
+    folder.mkdir(mode=0o700)
     for _ in range(2):
-        native = N.Native(cache=str(out))
+        native = N.Native(cache=str(folder))
         log("library", **native.about)
     return native
+
+
+def identity(library: Dict[str, Any]) -> Dict[str, Any]:
+    """What ``small`` and ``full`` have to have alike: what was built, from what and with what."""
+    return {k: library.get(k) for k in ("abi", "compiler", "compiler_sha256", "version", "flags", "source_sha256", "library_sha256")}
 
 
 def peak_mb() -> int:
@@ -362,7 +374,7 @@ def small(log: Log, by: Dict[str, Dict[str, Any]], card: bool, repeats: int, nat
         sweep = pick["sweep"] if pick else by[predicate]
         gather = S.Gather(pick, n, np.asarray(links).reshape(-1, 2).astype(np.int64), native=native) if pick else None
         lay = gather.layout if gather else layout(sweep, n, links, native)
-        proved(f"{name}, {predicate}", lay, sweep, links)
+        proved(f"{name}, {predicate}", lay, sweep, links, gather, pick)
         if native:
             compared(f"{name}, {predicate}", gather, lay, pick, sweep, links)
         want = picked(n, links, spans) if pick else spans
@@ -433,29 +445,42 @@ def full(log: Log, by: Dict[str, Dict[str, Any]], card: bool, graph: Path, out: 
          slices: int, native: Optional[N.Native] = None) -> None:
     pick = by[CLOSEST]
     sweep = pick["sweep"]
-    t = time.perf_counter()
+    start = time.perf_counter()
     n, links, found = read_links(graph)
-    reading = time.perf_counter() - t
-    log("read", seconds=round(reading, 2), categories=n, lines=len(links), sha256=found, peak_mb=peak_mb())
+    log("read", seconds=round(time.perf_counter() - start, 2), categories=n, lines=len(links), sha256=found, peak_mb=peak_mb())
     if found != want["sha256"]:
         raise ValueError("this isn't the graph that was asked for")
     began = time.perf_counter()
     gather = S.Gather(pick, n, links, native=native)
     lay = gather.layout
     known = {"nodes": want["categories"], "links": want["links"], "components": want["components"], "levels": want["levels"]}
-    log("layout", seconds=round(time.perf_counter() - began, 2), parts=rounded({**lay.seconds, "links": gather.seconds}), **shape(lay),
-        pushes=len(lay.push), seeds=len(lay.seed_row), peak_mb=peak_mb())
+    log("layout", seconds=round(time.perf_counter() - began, 2), parts=rounded(lay.seconds), gather_seconds=round(gather.seconds, 4),
+        **shape(lay), pushes=len(lay.push), seeds=len(lay.seed_row), peak_mb=peak_mb())
     odd = {k: (shape(lay)[k], v) for k, v in known.items() if shape(lay)[k] != v}
     if odd:
         raise Wrong(f"the graph isn't laid out as it was known (got, want): {odd}")
     more: Dict[str, Any] = {}
+    reached_at: Dict[str, float] = {}
+
+    def now(what: str) -> None:                       # one clock through, not a sum of parts
+        reached_at[what] = time.perf_counter()
     if card:
         op = S.PickOp(pick, gather, slices=slices, spare=CARD_SPARE)
         try:
-            log("ready", seconds=round(time.perf_counter() - began, 2), free=op.free, slices=op.slices, state_bytes=op.buffers["state"][1], parts=rounded(op.seconds))
-            picks = outside(op.run)
-            seconds = time.perf_counter() - began
-            counts, ms = op.counts(), op.launch_ms
+            log("ready", seconds=round(time.perf_counter() - began, 2), free=op.free, slices=op.slices,
+                state_bytes=op.buffers["state"][1], parts=rounded(op.seconds))
+
+            def chain() -> Tuple[np.ndarray, np.ndarray]:
+                op.sweep()
+                now("counts_on_card")
+                spans = lay.answers(op.counts(), sweep["own_loop"])
+                now("counts_in_memory")
+                picks = op.pick()
+                op.check_margins()
+                now("counts_and_picks")
+                return spans, picks
+            spans, picks = outside(chain)
+            ms = op.launch_ms
             more = {"slices": op.slices, "launches": len(ms), "parts": rounded(op.seconds),
                     "median_launch_ms": round(statistics.median(ms), 2), "longest_launch_ms": round(max(*ms, op.pick_ms), 2),
                     "pick_ms": round(op.pick_ms, 3)}
@@ -463,16 +488,20 @@ def full(log: Log, by: Dict[str, Dict[str, Any]], card: bool, graph: Path, out: 
             op.close()
     else:
         counts = S.simulate(sweep, lay, slices, more)
+        spans = lay.answers(counts, sweep["own_loop"])
+        now("counts_in_memory")
         picks = S.simulate_pick(pick, gather, counts)
-        seconds = time.perf_counter() - began
-    spans = lay.answers(counts, sweep["own_loop"])
+        now("counts_and_picks")
+    if native:
+        more.update(list_parts=rounded({k: lay.seconds[k] for k in ("touched", "checked")}), list_bytes_at_once=lay.list_bytes)
+    log("times", seconds_from_links={k: round(v - began, 3) for k, v in reached_at.items()},
+        seconds_from_file={k: round(v - start, 3) for k, v in reached_at.items()}, peak_mb=peak_mb(), **more)
     data = spans.astype("<u4").tobytes()
     (out / "counts.u32").write_bytes(data)
     found = hashlib.sha256(data).hexdigest()
     if native:
         more["lists"] = rounded({k: lay.seconds[k] for k in ("touched", "checked")})
-    log("counts", seconds_from_links_to_picks=round(seconds, 2), seconds_from_file_to_picks=round(reading + seconds, 2),
-        peak_mb=peak_mb(), **more, bytes=len(data), sum=int(spans.sum()),
+    log("counts", bytes=len(data), sum=int(spans.sum()),
         largest=int(spans.max()), sha256=found)
     if (len(data), int(spans.sum()), int(spans.max()), found) != (
             want["counts_bytes"], want["sum"], want["largest"], want["counts_sha256"]):
@@ -488,8 +517,8 @@ def full(log: Log, by: Dict[str, Dict[str, Any]], card: bool, graph: Path, out: 
     if numbers != want["picks"]:
         raise Wrong(f"the picks' numbers are not the processor's (got, want): {numbers}, {want['picks']}")
     t = time.perf_counter()
-    proved("the full graph", lay, sweep, links)
-    log("layout proved", seconds=round(time.perf_counter() - t, 2), peak_mb=peak_mb())
+    proved("the full graph", lay, sweep, links, gather, pick)
+    log("proved", what=["layout", "gather"], seconds=round(time.perf_counter() - t, 2), peak_mb=peak_mb())
 
 
 def wanted(a: argparse.Namespace) -> Dict[str, Any]:
@@ -509,9 +538,11 @@ def child(a: argparse.Namespace) -> int:
         log("start", kernels_sha256=kernels, prepare=a.prepare, numpy=np.__version__, python=sys.version.split()[0])
         if a.do == "full" and kernels != a.kernels:   # before anything touches the card
             raise ValueError("these aren't the kernels that small ran")
+        native = library(log, out) if a.prepare == "native" else None
+        if a.do == "full" and native and identity(native.about) != json.loads(a.library):
+            raise ValueError("this isn't the library that small had")
         if not a.cpu:
             the_card(log, a.card)
-        native = library(log, out) if a.prepare == "native" else None
         if a.do == "small":
             small(log, by, not a.cpu, a.repeats, native)
         else:
@@ -640,6 +671,9 @@ def problems(a: argparse.Namespace, want: Dict[str, Any]) -> Tuple[List[str], Di
                 bad.append(f"{card['free_mib']} MiB of the card's memory is free, under {a.card_free_mib}")
         except (OSError, subprocess.SubprocessError, ValueError) as e:
             bad.append(f"nvidia-smi: {e}")
+    why = a.prepare == "native" and N.unsafe(next(p for p in Path(a.out).absolute().parents if p.exists()))
+    if why:
+        bad.append(f"the library can't be built at --out: {why}")
     if a.do == "full":
         folder, first = Path(a.after), {}
         try:
@@ -652,12 +686,15 @@ def problems(a: argparse.Namespace, want: Dict[str, Any]) -> Tuple[List[str], Di
                 short.append("it is of another commit")
             if first["sha256"]["log.jsonl"] != sha256(folder / "log.jsonl"):
                 short.append("its log has changed")
-            short += missing_cases(read_log(folder / "log.jsonl"), first["repeats"], not a.cpu)
+            log = read_log(folder / "log.jsonl")
+            short += missing_cases(log, first["repeats"], not a.cpu) + unprepared(a, log)
+            if a.prepare == "native" and first["library"] != identity(next((e for e in log if e["stage"] == "library"), {})):
+                short.append("its library isn't the one in its log")
         except (OSError, ValueError, KeyError) as e:
             short = [f"{type(e).__name__}: {e}"]
         if short:
             bad.append(f"{folder} isn't a complete run of small: {', '.join(short)}")
-        known["after"] = {"folder": str(folder), "kernels_sha256": first.get("kernels_sha256")}
+        known["after"] = {"folder": str(folder), **{k: first.get(k) for k in ("kernels_sha256", "library")}}
         graph = Path(a.graph)
         if not graph.is_file() or graph.stat().st_size != want["bytes"]:
             bad.append(f"{graph} isn't a file of {want['bytes']} bytes")
@@ -710,8 +747,8 @@ def unprepared(a: argparse.Namespace, log: List[Dict[str, Any]]) -> List[str]:
     short = [] if said == [a.prepare] else [f"the log says {said} of how graphs were prepared, not {a.prepare}"]
     if a.prepare != "native":
         return short + (["there was a library"] if built else [])
-    if [e.get("built") for e in built] != [True, False] or len({e.get("library_sha256") for e in built}) != 1 or any(
-            e.get("source_sha256") != sha256(N.SOURCE) for e in built):
+    if [e.get("built") for e in built] != [True, False] or identity(built[0]) != identity(built[1]) or not all(
+            identity(built[0]).values()) or built[0]["source_sha256"] != sha256(N.SOURCE):
         short.append("the library isn't one built from this source, and loaded again")
     return short
 
@@ -729,8 +766,8 @@ def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any]
         wrong, short = wrong or bad, short + missing
         if sha256(Path(a.graph)) != want["sha256"]:
             short.append("the graph file changed during the run")
-        if stages.count("layout proved") != 1:
-            short.append("the layout wasn't proved once")
+        if [e.get("what") for e in log if e["stage"] == "proved"] != [["layout", "gather"]]:
+            short.append("the prepared graph wasn't proved once")
     short += unprepared(a, log)
     if "unreadable" in stages:
         short.append("a line of the log can't be read")
@@ -762,7 +799,8 @@ def watch(a: argparse.Namespace) -> int:
     command = [sys.executable, str(Path(__file__).resolve()), a.do, "--child", "--out", str(out), "--commit", a.commit,
                "--repeats", str(a.repeats), "--slices", str(a.slices), "--prepare", a.prepare]
     command += ["--cpu", "--want", json.dumps(want)] if a.cpu else ["--card", before["card"]["name"]]
-    command += [a.graph, "--after", a.after, "--kernels", before["after"]["kernels_sha256"]] if a.do == "full" else []
+    command += [a.graph, "--after", a.after, "--kernels", before["after"]["kernels_sha256"],
+                "--library", json.dumps(before["after"]["library"])] if a.do == "full" else []
     begun = time.monotonic()
     code, why, most = watched(command, out / "errors.txt", a.memory_gb, a.minutes * 60)
     log = read_log(out / "log.jsonl")
@@ -771,7 +809,8 @@ def watch(a: argparse.Namespace) -> int:
     receipt.update(exit=code, seconds=round(time.monotonic() - begun, 1), most_memory_gb=round(most, 2),
                    kernels_sha256=next((e["kernels_sha256"] for e in log if e["stage"] == "start"), None),
                    longest_launch_ms=max(launches, default=None),
-                   sha256={p.name: sha256(p) for p in sorted(out.iterdir()) if p.name not in ("receipt.json", "part")})
+                   library=next((identity(e) for e in log if e["stage"] == "library"), None),
+                   sha256={p.name: sha256(p) for p in sorted(out.iterdir()) if p.is_file() and p.name not in ("receipt.json", "part")})
     save()
     print(json.dumps(receipt, indent=1))
     return {"complete": 0, "failed": WRONG}.get(receipt["verdict"], STOPPED)
@@ -796,7 +835,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.add_argument("--slices", type=int, default=64, help="thread blocks a launch on the full graph, if they fit")
         p.add_argument("--prepare", choices=("native", "numpy"), default="native", help="the graphs in C++, or in NumPy")
         p.add_argument("--cpu", action="store_true", help="a rehearsal, the simulator in the card's place")
-        for hidden in ("--want", "--kernels", "--card"):
+        for hidden in ("--want", "--kernels", "--library", "--card"):
             p.add_argument(hidden, help=argparse.SUPPRESS)
         p.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
