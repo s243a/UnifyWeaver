@@ -18,6 +18,7 @@ swipl -q -g "run_tests([nested_answers,nested_brute_force,cut_counts])" -t halt 
 | `grammar_chart.pl` | Step G3: draws up the kernel's chart from those cases, encodes sentences and decodes answers |
 | [`grammar_levels.py`](../targets/wam_circuit_py/grammar_levels.py) | Reads a nested parse [level by level](#reading-a-parse-level-by-level), with a limit on the passes |
 | `grammar_facts.pl` | Writes the lookup tables that turn the kernel's numbers into [who did what](#who-did-what-without-a-tree) |
+| `grammar_gates.pl`, [`grammar_gates.py`](../targets/wam_circuit_py/grammar_gates.py) | [Rule gates](#how-far-to-trust-a-rule-gates): a weight per reading, added up in a second chart (CPU) |
 | [`tests/fixtures/bounded_grammar_fixtures.pl`](../../../tests/fixtures/bounded_grammar_fixtures.pl) | 102 sentences with hand-written answers |
 | [`tests/fixtures/role_voice_pairs.pl`](../../../tests/fixtures/role_voice_pairs.pl) | 127 made-up sentence pairs with answers, for a later comparison step. The parser doesn't use them |
 
@@ -323,6 +324,46 @@ A name is a sentence pattern (`transitive`, `passive`, `motion`, `motion_purpose
 
 The tests hold 18 smaller grammars against SWI-Prolog with the same rules left out, whole results and facts. Smaller here means fewer operations. Load time, speed and memory of the smaller kernels on a card have not been measured. `--gpu` is there to do that, and has not run on a card yet.
 
+### How far to trust a rule: gates
+
+Leaving a rule out is one thing. How much to rely on a rule that is there is another, and that is a gate: a number from 0 to 1 for each rule, which training can move. A reading weighs the product of the gates of the rules it uses, once per use. This is John's idea. What is built is a reference on the CPU, checked with made-up gates only. **Nothing here shows that gates help.** That needs judged sentences of this grammar, and there are none yet.
+
+```python
+from wam_circuit_py.grammar_gates import GateGrammar, RuleGates, WeightedChart
+
+grammar = GateGrammar("[nested(true)]")
+gates = RuleGates(grammar, start={"transitive": 0.95, "passive": 0.7}, fixed_from=0.9)
+words = grammar.encode(["The dog went to the cat that went to the store to buy milk."])
+log_mass = WeightedChart(grammar)(words, gates())       # log of the summed weight of all readings
+```
+
+Nine rules have a gate: the four sentence patterns and the five kinds of relative clause. `start` says how firm a rule is. At `fixed_from` or above it stays at 1 and isn't trained; otherwise training starts from that value, or from 0.5.
+
+**What goes into a gate.** In log-odds it is a sum, so each part can push it up or down:
+
+| Part | Depends on | Today |
+|---|---|---|
+| The rule's own importance | The rule | Learned number |
+| Its groups (microtheories) | The groups it is in, and the clauses around the place where it is used: main, relative, purpose | Groups and what they imply set by hand, in `gated_rule/2` and `group_implies/3`; numbers learned |
+| Logical types | Which kind of thing (animate, place, thing, substance, other) fills which role | Types set by hand in `logical_type/2`, numbers learned |
+| A link from a language model | The sentence's embedding, mapped to a few directions in the space of rules | Map fitted by `fit_link`, strength learned from 0 |
+
+- **Inheritance is implication** (also John's). `group_implies/3` says that what is in one group is in another too, and inherits its importance. Today `passive_voice` implies `acts_on`, and `intention` implies `travel`.
+  - **Hard**, stated in Prolog: it always holds, and training can't move it. It holds for scope as well: with `acts_on` switched off, `passive_voice` is off. `grammar.scope([["acts_on"]])` works that out.
+  - **Soft**: it holds to a degree, which is a gate of its own. It starts from the number in Prolog. With `RuleGates(..., learn_implications=True)` it is trained, and can differ by the clauses around the rule. It says nothing about scope, however close to 1 it comes, and it isn't the probability that the implication is true.
+  - Degrees multiply along a chain. If two chains reach one group, the stronger one counts, so nothing is inherited twice. Cycles are refused.
+  - A rule's shares of its groups add up to 1. So a new parent also takes some of the share of the groups that were there.
+  - The option `implies([implies(travel, event, hard), implies(intention, travel, soft(0.8))])` adds links or replaces them; `none` takes one out.
+- **A group needs something to depend on.** If it only added one number, that number could move into its rules and nothing would change. A test shows it. The degree of a soft implication is mixed up with the parent's number in the same way. So single numbers can't be read as "how important this group is". `penalty` picks small ones, which doesn't make them the true ones. That is why degrees stay fixed unless asked: learned ones are a comparison to run.
+- **The link uses John's basis.** Write down which rules are valid for which sentence, and take the top singular vectors of that table (`rule_basis`). `fit_link` learns to foresee, from the embedding alone, where a sentence lies along them. Only a made-up embedding has been tried. Basis and link belong to the training sentences alone, and `valid_rules` refuses a sentence without a full list of readings.
+- **Out of scope isn't the same as little trusted.** A rule that doesn't apply is switched off, with `without(...)` or the `scope` argument, and no importance brings it back.
+- **The status stays exact.** It comes from the parser and never from the weights. If a complete sentence has no reading with any weight left, `verdict` says `abstain` and not `no_parse`.
+- **The weight is over trees.** Two derivations of one tree count once, as in the counts of the kernel. With all gates at 1 the sum is the number of trees.
+
+**What the gates could decide here.** Of 1,500 made-up sentences, 1,256 have a complete answer and 320 of those have several readings. In 314 of them a noun is ambiguous (*axes* is the plural of *axe* and *axis*), which only the logical types can weigh. With *axes* replaced by *giants*, 10 are left. In 9 of them the question is who went to buy something, the one in the main clause or the one in the relative clause, and there the rules differ. The kind of clause never told two readings apart. So on this grammar there is little to choose, and the useful question is whether to trust a sentence's only reading. **These gates don't answer that yet.** The share of an only reading is 1 whatever its gates are, and the summed weight is no confidence either: it grows with the number of readings and shrinks with the number of rules in one. That takes a part of its own, trained on labels that include "none of these".
+
+`tests/test_grammar_gates.py` holds the chart against SWI-Prolog's own list of readings for 152 sentences, with each gate worked out by hand from the formula, and every chain of implications walked. It also checks the gradients against small steps and against expected uses, rules out of scope, and weights far too small for a float. Bad numbers, batches that don't match and cut lists of readings have to be refused. And it lets gates that start level learn the shares that made-up gates give. The GPU kernel has no gates yet.
+
 ### Sentences inside sentences
 
 `nested(true)` lets a noun phrase have a relative clause, and that clause a noun phrase with a clause of its own, as deep as the 16 words allow. It is off unless you ask for it. Without it, every answer and the kernel itself are what they were, byte for byte.
@@ -352,7 +393,7 @@ A clause about the place, such as *the store that the cat went to*, isn't in the
 | Counts, Circuit IR operations | 3,811 | 8,966 |
 | With parse K | 5,370 | 25,896 |
 
-Counting grows 2.4 times, but following parse K down through every possible depth in straight-line code grows 4.8 times. **That kernel is for checking on a CPU, and neither has run on a card.** [Reading level by level](#reading-a-parse-level-by-level) needs less than two thirds of its operations, in two kernels.
+Counting grows 2.4 times, but following parse K down through every possible depth in straight-line code grows 4.8 times. **That kernel is for checking.** It gives right answers on a card too, but takes 108 s to load there ([the run](#nested-sentences-on-a-gtx-1660-super)). [Reading level by level](#reading-a-parse-level-by-level) needs less than two thirds of its operations, in two kernels.
 
 **Counts at or above 2^20 are lower bounds.** The compiler can't show that nested counts stay below 2^24, though no sentence comes near. So where a sum could pass 2^24, each of its terms is cut at 2^20. A smaller count is exact, and any other means "at least that many". That many trees are always `incomplete(cap)`, since `max_parses` has to be 4,096 or less here, and `max_rank` 1,024 or less. For the derivations the status says nothing: a `complete` sentence can have a lower bound there. A word table or grammar that could still pass 2^24 is refused.
 
@@ -385,10 +426,10 @@ reader.go_on(reading)                                        # the rest, from wh
 | Kernel | Circuit IR operations | Lines of PTX |
 |---|---:|---:|
 | All depths in one launch | 25,896 | 183,113 |
-| First pass | 10,453 | 59,264 |
-| Each further pass | 4,567 | 29,560 |
+| First pass | 10,453 | 59,268 |
+| Each further pass | 4,567 | 29,565 |
 
-**Smaller, not faster on a CPU.** Compiled as C on one thread of a cloud CPU, 26,560 parses of the random test sentences take 77 ms level by level and 47 ms in one launch. No reader has run on a card.
+**Smaller, not faster on a CPU.** Compiled as C on one thread of a cloud CPU, 26,560 parses of the random test sentences take 77 ms level by level and 47 ms in one launch. On a card both give the right answers ([the run](#nested-sentences-on-a-gtx-1660-super)); which is faster there was not measured.
 
 **What the tests compare:** every parse of about 2,500 sentences, and of 2,500 more with odder words, with the one-launch kernel, number for number, and with SWI. Also every limit from 1 to 6 passes: which words are missing, that all others are right, and that going on ends at the same numbers, also with the closed phrases in another order.
 
@@ -414,8 +455,36 @@ facts.sentence[(a_cat & chased & reader.asserted(facts)).any(1)]    # "The cat c
 - **The width is fixed:** 6 entities and 5 events, the most that 16 words can hold. The reader works that out from the tables.
 - **Each phrase has to be about one entity.** A grammar where some other kind of phrase holds itself, such as a list of adjectives without a limit, has no such tables and is refused.
 
-On one thread of a cloud CPU, the columns of 20,140 parses take about 0.1 s once the reading is there, and the reading takes 0.2 s with the kernels compiled as C. `decode` needs about 0.6 ms for each parse, so about 11 s for as many. Nothing nested has run on a card.
+On one thread of a cloud CPU, the columns of 20,140 parses take about 0.1 s once the reading is there, and the reading takes 0.2 s with the kernels compiled as C. `decode` needs about 0.6 ms for each parse, so about 11 s for as many. On a card the columns are right too ([the run](#nested-sentences-on-a-gtx-1660-super)).
 
 **What the tests compare:** every fact of about 4,100 parses of nested sentences, 900 of plain ones and 700 with odder words, for each K, with the facts that `bounded_grammar.pl` writes for that tree. Any one of 165 changes to the tables is noticed.
+
+**The GPU check** is `examples/ptx_rows/gpu_check_nested_grammar.py`. It compares every parse and every fact of 18,531 sentences with SWI and with the kernels compiled as C, stops each reading after every number of passes and goes on, tries the sizes at which a launch could lose a row, and then takes the times beside the CPU's. Without `--full` it is a small first run. All of it runs in a process with a time limit, and the receipt is kept after every step, so a stop is `INCOMPLETE` and never a wrong answer. The kernel for all depths comes last, with a limit of its own, since its compile may take too long.
+
+**Its first run found a mistake.** On a GTX 1660 SUPER on 2026-12-31, at `87e44890`, the counts of 947 sentences and 6,800 odd rows were right, and the first reading of the parses was not ([receipt](../../../examples/ptx_rows/results/grammar_nested_pc_87e44890_failed.json)). In the kernel for the first pass five outputs are the same constant 0, and `emit_row_ptx` stored only the last of them. The other four columns kept what was in the memory before. No simulator showed it, because they run the instruction list and look an output up by its name.
+
+- **The fix:** every column is stored, and `emit_row_ptx` refuses a kernel with an output that it never stores.
+- **Who was affected:** a kernel with two outputs on one wire. That is both kernels that read one level, and those of three grammars in the tests. The kernels with GPU results on this page had none, and their PTX is unchanged.
+- **So that a CPU sees it:** `ptx_text.py` runs the printed PTX itself, line by line as C, into buffers full of junk. `--cpu` now uses it in the card's place, and with the old printing it fails at the same step as the card did.
+
+#### Nested sentences on a GTX 1660 SUPER
+
+One small and one full run of that check at `34bd4de8`, 2026-12-31 (driver 591.74, PyTorch 2.13.0, CUDA 13.0), with an i7-10700KF beside the card. The receipts of [the small run](../../../examples/ptx_rows/results/grammar_nested_pc_34bd4de8_small.json) and [the full run](../../../examples/ptx_rows/results/grammar_nested_pc_34bd4de8_full.json) have every number and hash.
+
+**Answers: all right.** All 18,531 sentences, 12,531 of them nested, with 4,451 parses and every fact of each. Also 20,400 odd rows, every limit from 1 to 6 passes, and launches at the sizes where a row could get lost. The kernel for all depths gives the same numbers in one launch.
+
+**Times.** Medians of 7 in ms. The CPU has 8 threads for the kernels and PyTorch uses 4. The batches repeat 12,531 sentences, of which 3,464 (28%) have a parse, 4,105 parses in all.
+
+| Sentences | Parses | Every parse: CPU, all threads | Every parse: GPU | Text to facts: CPU, 1 thread | Text to facts: CPU, all threads | Text to facts: GPU |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 4.4 | 20.7 | 5.7 | 6.6 | 31.1 |
+| 1,024 | 331 | 12.3 | 36.1 | 14.8 | 17.6 | 48.6 |
+| 16,384 | 5,388 | 36.6 | 76.6 | 124.9 | 63.3 | 101.3 |
+| 262,144 | 85,892 | 495.6 | 273.9 | 2,391.0 | 1,069.0 | 228.6 |
+
+- **The GPU's medians were lower only at the largest size tested,** 262,144 sentences. At the three smaller sizes the CPU's were. Where that turns was not measured.
+- **The GPU's times spread widely.** Text to facts took from 219 to 503 ms at 262,144 sentences, and from 48 to 105 ms at 16,384. At 262,144 its median is even below that of a part of the same work, facts from rows, at 323 ms. Each step was timed by itself, so they don't add up to a breakdown. The cause was not measured, so take the ratios as rough.
+- **The counting kernel alone is no faster on the card:** 50.5 ms for 262,144 sentences, and 42.7 ms on 8 CPU threads.
+- **Loading** takes 5.2, 7.3 and 5.0 s for the kernels for counts, the first pass and each further pass. The one for all depths takes 108 s, and then 175 ms for 262,144 parses. The launches of the other two were not timed by themselves.
 
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.

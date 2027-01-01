@@ -1203,7 +1203,8 @@ def emit_row_ptx(
       ``[batch, len(inputs)]`` array; every other wire starts at its
       ``init`` value (a constant in the kernel);
     * the wires named in ``outputs`` are written to row ``i`` of a float32
-      ``[batch, len(outputs)]`` array;
+      ``[batch, len(outputs)]`` array, a wire named more than once to each
+      of its columns;
     * the tables are **shared** by every row and read-only (``slot_assign``
       is refused);
     * row ``i`` gets ``status[i]`` (u32: ``ROW_OK``, ``ROW_FAIL``,
@@ -1229,7 +1230,10 @@ def emit_row_ptx(
     if any(ins[0] == "st_tab" for ins in prog.ir):
         raise ValueError("row kernels share their tables: slot_assign is not allowed")
     in_col = {index[n]: j for j, n in enumerate(inputs)}
-    out_col = {index[n]: j for j, n in enumerate(outputs) if n not in in_list}
+    out_cols: Dict[int, List[int]] = {}
+    for j, n in enumerate(outputs):
+        if n not in in_list:
+            out_cols.setdefault(index[n], []).append(j)
     init_by_k = {index[n]: float(init.get(n, 0.0)) for n in prog.wire_names}
     final: Dict[int, str] = {}
 
@@ -1240,9 +1244,7 @@ def emit_row_ptx(
 
     def st_wire(k: int, src: str) -> List[str]:
         final[k] = src
-        if k in out_col:
-            return [f"    st.global.f32 [%pout+{4 * out_col[k]}], {src};"]
-        return []
+        return [f"    st.global.f32 [%pout+{4 * j}], {src};" for j in out_cols.get(k, ())]
 
     def st_tab(pos: int, src: str) -> List[str]:  # pragma: no cover - refused above
         raise ValueError("slot_assign in a row kernel")
@@ -1257,6 +1259,9 @@ def emit_row_ptx(
              for k, src in enumerate(srcs)]
 
     body = _emit_body(prog, ld_wire=ld_wire, st_wire=st_wire, st_tab=st_tab, st_list=st_list)
+    unwritten = [outputs[j] for k, js in out_cols.items() if k not in final for j in js]
+    if unwritten:
+        raise ValueError(f"the kernel never stores these outputs: {unwritten}")
     by_type: Dict[str, List[int]] = {}
     for r, ty in prog.reg_types.items():
         by_type.setdefault(ty, []).append(int(r[2:]))

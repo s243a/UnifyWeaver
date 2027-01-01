@@ -746,6 +746,7 @@ jobs:
           # slice 2): parity with SWI on the PTX simulator, and the PyTorch
           # op's composition on CPU tensors.
           python3 -m unittest tests/test_ptx_rows.py -v
+          python3 -m unittest tests/test_ptx_text.py -v
           # Findall workload traces: the reference against SWI, and a dry run of
           # the packing comparison's GPU stage on CPU tensors (§10.7).
           python3 -m unittest tests/test_ptx_findall_trace.py -v
@@ -765,10 +766,14 @@ jobs:
           # faults put into the kernel are caught.
           python3 -m unittest tests/test_ptx_sweep.py -v
           # Bounded grammar G3: the compiled chart against parse_sentence/3, and
-          # its GPU check on the simulator.
+          # its GPU checks without a GPU.
           python3 -m unittest tests/test_grammar_chart.py tests/test_grammar_nested.py -v
+          # Rule gates: the weighted chart against a list of every reading.
+          python3 -m unittest tests/test_grammar_gates.py -v
           python3 examples/ptx_rows/gpu_check_grammar.py --cpu
           python3 examples/ptx_rows/grammar_cpu_vs_gpu.py --cpu --every 20 --batches 1 1000
+          python3 -m unittest tests/test_nested_gpu_check.py -v
+          python3 examples/ptx_rows/gpu_check_nested_grammar.py --cpu --all-depths --every 40 --batches 1 1000
           python3 examples/ptx_rows/grammar_rule_report.py --every 20 --cpu --batch 20
           # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
           python3 -m unittest tests/test_ptx_tree_distance_methods.py -v
@@ -982,6 +987,8 @@ jobs:
         run: |
           swipl -q -g run_tests -t halt tests/test_wam_rust_aggregate_result.pl
           swipl -q -g run_tests -t halt tests/test_wam_rust_exact_floats.pl
+          swipl -q -g run_tests -t halt tests/test_wam_rust_failed_goal.pl
+          swipl -q -g run_tests -t halt tests/test_wam_rust_number_types.pl
 
       - name: Run C++ WAM template contracts
         if: matrix.target == 'cpp'

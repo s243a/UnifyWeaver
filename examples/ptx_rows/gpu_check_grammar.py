@@ -109,6 +109,8 @@ def need(ok, what) -> None:
 def same(got, want, what) -> None:
     got, want = np.asarray(got), np.asarray(want)
     need(got.shape == want.shape, f"{what}: shape {got.shape}, not {want.shape}")
+    if not got.size:
+        return
     rows = np.flatnonzero((got != want).reshape(len(got), -1).any(axis=1))
     need(len(rows) == 0, f"{what}: {len(rows)} rows differ, first {rows[:1].tolist()}: "
                          f"{got[rows[:1]].tolist()} != {want[rows[:1]].tolist()}")
