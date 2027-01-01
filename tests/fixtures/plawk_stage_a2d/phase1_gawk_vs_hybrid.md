@@ -1,74 +1,10 @@
-# A2d Phase 1: gawk vs hybrid @wam_strnum_cmp_int
-gawk: GNU Awk 5.2.1, API 3.2, PMA Avon 8-g1, (GNU MPFR 4.2.1, GNU MP 6.3.0)
-LC_ALL=C; no -M
-cases=67 disagreements=6
+# A2d Phase 1 matrix (Round 1 revise)
 
-| label | kind | left | bval | sitofp~.0f | exact? | hybrid | gawk | agree | align_note |
-|---|---:|---|---:|---|---|---:|---:|:---:|---|
-| ctrl_eq_num | 0 | `5` | 5 | 5 | True | 0 | 0 | True | num_both_+0 |
-| ctrl_lt_num | 0 | `5` | 6 | 6 | True | -1 | -1 | True | num_both_+0 |
-| ctrl_gt_num | 0 | `6` | 5 | 5 | True | 1 | 1 | True | num_both_+0 |
-| ctrl_eq_strnum | 1 | `5` | 5 | 5 | True | 0 | 0 | True | field_strnum_vs_+0 |
-| ctrl_lex_abc | 2 | `abc` | 5 | 5 | True | 1 | 1 | True | string_vs_num_tostring |
-| ctrl_lex_10_vs_9 | 2 | `10` | 9 | 9 | True | -1 | -1 | True | string_vs_num_tostring |
-| ctrl_strnum_nonnum | 1 | `9x` | 9 | 9 | True | 1 | 1 | True | field_strnum_vs_+0 |
-| pos_2p53m1_eq_num | 0 | `9007199254740991` | 9007199254740991 | 9007199254740991 | True | 0 | 0 | True | num_both_+0 |
-| neg_2p53m1_eq_num | 0 | `-9007199254740991` | -9007199254740991 | -9007199254740991 | True | 0 | 0 | True | num_both_+0 |
-| pos_2p53_eq_num | 0 | `9007199254740992` | 9007199254740992 | 9007199254740992 | True | 0 | 0 | True | num_both_+0 |
-| neg_2p53_eq_num | 0 | `-9007199254740992` | -9007199254740992 | -9007199254740992 | True | 0 | 0 | True | num_both_+0 |
-| pos_2p53p1_eq_num | 0 | `9007199254740993` | 9007199254740993 | 9007199254740992 | False | 0 | 0 | True | num_both_+0 |
-| pos_2p53p1_vs_2p53_num | 0 | `9007199254740993` | 9007199254740992 | 9007199254740992 | True | 0 | 0 | True | num_both_+0 |
-| pos_2p53_vs_2p53p1_num | 0 | `9007199254740992` | 9007199254740993 | 9007199254740992 | False | 0 | 0 | True | num_both_+0 |
-| pos_2p53p2_vs_2p53p1_num | 0 | `9007199254740994` | 9007199254740993 | 9007199254740992 | False | 1 | 1 | True | num_both_+0 |
-| pos_2p53p1_vs_2p53p2_num | 0 | `9007199254740993` | 9007199254740994 | 9007199254740994 | True | -1 | -1 | True | num_both_+0 |
-| neg_2p53p1_eq_num | 0 | `-9007199254740993` | -9007199254740993 | -9007199254740992 | False | 0 | 0 | True | num_both_+0 |
-| pos_2p53p2_eq_num | 0 | `9007199254740994` | 9007199254740994 | 9007199254740994 | True | 0 | 0 | True | num_both_+0 |
-| neg_2p53p2_eq_num | 0 | `-9007199254740994` | -9007199254740994 | -9007199254740994 | True | 0 | 0 | True | num_both_+0 |
-| pos_2p53m1_eq_strnum | 1 | `9007199254740991` | 9007199254740991 | 9007199254740991 | True | 0 | 0 | True | field_strnum_vs_+0 |
-| neg_2p53m1_eq_strnum | 1 | `-9007199254740991` | -9007199254740991 | -9007199254740991 | True | 0 | 0 | True | field_strnum_vs_+0 |
-| pos_2p53_eq_strnum | 1 | `9007199254740992` | 9007199254740992 | 9007199254740992 | True | 0 | 0 | True | field_strnum_vs_+0 |
-| neg_2p53_eq_strnum | 1 | `-9007199254740992` | -9007199254740992 | -9007199254740992 | True | 0 | 0 | True | field_strnum_vs_+0 |
-| pos_2p53p1_eq_strnum | 1 | `9007199254740993` | 9007199254740993 | 9007199254740992 | False | 0 | 0 | True | field_strnum_vs_+0 |
-| pos_2p53p1_vs_2p53_strnum | 1 | `9007199254740993` | 9007199254740992 | 9007199254740992 | True | 0 | 0 | True | field_strnum_vs_+0 |
-| pos_2p53_vs_2p53p1_strnum | 1 | `9007199254740992` | 9007199254740993 | 9007199254740992 | False | 0 | 0 | True | field_strnum_vs_+0 |
-| pos_2p53p2_vs_2p53p1_strnum | 1 | `9007199254740994` | 9007199254740993 | 9007199254740992 | False | 1 | 1 | True | field_strnum_vs_+0 |
-| pos_2p53p1_vs_2p53p2_strnum | 1 | `9007199254740993` | 9007199254740994 | 9007199254740994 | True | -1 | -1 | True | field_strnum_vs_+0 |
-| neg_2p53p1_eq_strnum | 1 | `-9007199254740993` | -9007199254740993 | -9007199254740992 | False | 0 | 0 | True | field_strnum_vs_+0 |
-| pos_2p53p2_eq_strnum | 1 | `9007199254740994` | 9007199254740994 | 9007199254740994 | True | 0 | 0 | True | field_strnum_vs_+0 |
-| neg_2p53p2_eq_strnum | 1 | `-9007199254740994` | -9007199254740994 | -9007199254740994 | True | 0 | 0 | True | field_strnum_vs_+0 |
-| pos_2p53m1_eq_lex | 2 | `9007199254740991` | 9007199254740991 | 9007199254740991 | True | 0 | 0 | True | string_vs_num_tostring |
-| neg_2p53m1_eq_lex | 2 | `-9007199254740991` | -9007199254740991 | -9007199254740991 | True | 0 | 0 | True | string_vs_num_tostring |
-| pos_2p53_eq_lex | 2 | `9007199254740992` | 9007199254740992 | 9007199254740992 | True | 0 | 0 | True | string_vs_num_tostring |
-| neg_2p53_eq_lex | 2 | `-9007199254740992` | -9007199254740992 | -9007199254740992 | True | 0 | 0 | True | string_vs_num_tostring |
-| pos_2p53p1_eq_lex | 2 | `9007199254740993` | 9007199254740993 | 9007199254740992 | False | 0 | 1 | False | string_vs_num_tostring |
-| pos_2p53p1_vs_2p53_lex | 2 | `9007199254740993` | 9007199254740992 | 9007199254740992 | True | 1 | 1 | True | string_vs_num_tostring |
-| pos_2p53_vs_2p53p1_lex | 2 | `9007199254740992` | 9007199254740993 | 9007199254740992 | False | -1 | 0 | False | string_vs_num_tostring |
-| pos_2p53p2_vs_2p53p1_lex | 2 | `9007199254740994` | 9007199254740993 | 9007199254740992 | False | 1 | 1 | True | string_vs_num_tostring |
-| pos_2p53p1_vs_2p53p2_lex | 2 | `9007199254740993` | 9007199254740994 | 9007199254740994 | True | -1 | -1 | True | string_vs_num_tostring |
-| neg_2p53p1_eq_lex | 2 | `-9007199254740993` | -9007199254740993 | -9007199254740992 | False | 0 | 1 | False | string_vs_num_tostring |
-| pos_2p53p2_eq_lex | 2 | `9007199254740994` | 9007199254740994 | 9007199254740994 | True | 0 | 0 | True | string_vs_num_tostring |
-| neg_2p53p2_eq_lex | 2 | `-9007199254740994` | -9007199254740994 | -9007199254740994 | True | 0 | 0 | True | string_vs_num_tostring |
-| imax_eq_num | 0 | `9223372036854775807` | 9223372036854775807 | 9223372036854775808 | False | 0 | 0 | True | num_both_+0 |
-| imin_eq_num | 0 | `-9223372036854775808` | -9223372036854775808 | -9223372036854775808 | True | 0 | 0 | True | num_both_+0 |
-| imax_vs_imaxm1_num | 0 | `9223372036854775807` | 9223372036854775806 | 9223372036854775808 | False | 0 | 0 | True | num_both_+0 |
-| imaxm1_vs_imax_num | 0 | `9223372036854775806` | 9223372036854775807 | 9223372036854775808 | False | 0 | 0 | True | num_both_+0 |
-| imax_eq_strnum | 1 | `9223372036854775807` | 9223372036854775807 | 9223372036854775808 | False | 0 | 0 | True | field_strnum_vs_+0 |
-| imin_eq_strnum | 1 | `-9223372036854775808` | -9223372036854775808 | -9223372036854775808 | True | 0 | 0 | True | field_strnum_vs_+0 |
-| imax_vs_imaxm1_strnum | 1 | `9223372036854775807` | 9223372036854775806 | 9223372036854775808 | False | 0 | 0 | True | field_strnum_vs_+0 |
-| imaxm1_vs_imax_strnum | 1 | `9223372036854775806` | 9223372036854775807 | 9223372036854775808 | False | 0 | 0 | True | field_strnum_vs_+0 |
-| imax_eq_lex | 2 | `9223372036854775807` | 9223372036854775807 | 9223372036854775808 | False | 0 | -1 | False | string_vs_num_tostring |
-| imin_eq_lex | 2 | `-9223372036854775808` | -9223372036854775808 | -9223372036854775808 | True | 0 | 0 | True | string_vs_num_tostring |
-| imax_vs_imaxm1_lex | 2 | `9223372036854775807` | 9223372036854775806 | 9223372036854775808 | False | 1 | -1 | False | string_vs_num_tostring |
-| imaxm1_vs_imax_lex | 2 | `9223372036854775806` | 9223372036854775807 | 9223372036854775808 | False | -1 | -1 | True | string_vs_num_tostring |
-| left_2p63_vs_imax_num | 0 | `9223372036854775808` | 9223372036854775807 | 9223372036854775808 | False | 0 | 0 | True | num_both_+0 |
-| left_2p63_vs_imin_num | 0 | `9223372036854775808` | -9223372036854775808 | -9223372036854775808 | True | 1 | 1 | True | num_both_+0 |
-| left_m2p63m1_vs_imin_num | 0 | `-9223372036854775809` | -9223372036854775808 | -9223372036854775808 | True | 0 | 0 | True | num_both_+0 |
-| left_m2p63p1_vs_imin_num | 0 | `-9223372036854775807` | -9223372036854775808 | -9223372036854775808 | True | 0 | 0 | True | num_both_+0 |
-| left_2p63_vs_imax_strnum | 1 | `9223372036854775808` | 9223372036854775807 | 9223372036854775808 | False | 0 | 0 | True | field_strnum_vs_+0 |
-| left_2p63_vs_imin_strnum | 1 | `9223372036854775808` | -9223372036854775808 | -9223372036854775808 | True | 1 | 1 | True | field_strnum_vs_+0 |
-| left_m2p63m1_vs_imin_strnum | 1 | `-9223372036854775809` | -9223372036854775808 | -9223372036854775808 | True | 0 | 0 | True | field_strnum_vs_+0 |
-| left_m2p63p1_vs_imin_strnum | 1 | `-9223372036854775807` | -9223372036854775808 | -9223372036854775808 | True | 0 | 0 | True | field_strnum_vs_+0 |
-| left_2p63_vs_imax_lex | 2 | `9223372036854775808` | 9223372036854775807 | 9223372036854775808 | False | 1 | 0 | False | string_vs_num_tostring |
-| left_2p63_vs_imin_lex | 2 | `9223372036854775808` | -9223372036854775808 | -9223372036854775808 | True | 1 | 1 | True | string_vs_num_tostring |
-| left_m2p63m1_vs_imin_lex | 2 | `-9223372036854775809` | -9223372036854775808 | -9223372036854775808 | True | 1 | 1 | True | string_vs_num_tostring |
-| left_m2p63p1_vs_imin_lex | 2 | `-9223372036854775807` | -9223372036854775808 | -9223372036854775808 | True | -1 | -1 | True | string_vs_num_tostring |
+Regenerate / verify with:
+`python3 tests/fixtures/plawk_stage_a2d/compare_gawk_vs_hybrid_cmp_int.py`
+
+Pinned disagreements: 7 (6 kind-2 + kind-1 nonnumeric discriminator).
+Numeric branch agrees with gawk. Evidence is helper-level only; distinct from
+`@wam_atom_field_strnum_cmp_int`.
+
+See `docs/design/PLAWK_STAGE_A2D_INVESTIGATION.md` for the table.
