@@ -32,7 +32,7 @@ use crate::cell::*;
 use crate::cell_machine::bridge::{Detached, ImportPolicy};
 use crate::cell_machine::*;
 use crate::instructions::{builtin_route, Functor, Instruction, Reg};
-use crate::value::Value;
+use crate::value::{Num, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -719,6 +719,9 @@ impl BuiltinResult {
 
 /// A scope that only sets the backtrack floor (catch/3's recovery goal).
 const FLOOR_ONLY: ScopePolicy = ScopePolicy { set_floor: true, ..ScopePolicy::TRIAL };
+/// The scope of a `KernelDriver`: a floor, and a rewind (`restart`) that also
+/// takes away the registers that were set since.
+const KERNEL_DRIVER: ScopePolicy = ScopePolicy { set_floor: true, ..ScopePolicy::GOAL_TRIAL };
 
 impl CellWam {
     /// A cell machine for `vm`'s program; `vm` becomes the bridge
@@ -1695,22 +1698,15 @@ impl CellWam {
                     Some(v) => self.m.to_value(v),
                     None => return false,
                 };
-                let next = |f: f64| -> Value {
-                    let n = f + 1.0;
-                    if n.fract() == 0.0 {
-                        Value::Integer(n.round() as i64)
-                    } else {
-                        Value::Float(n)
-                    }
+                let n = match inv {
+                    Value::Integer(n) => Some(Num::I(n)),
+                    Value::Float(f) => Some(Num::F(f)),
+                    Value::Atom(ref s) => Num::parse(s.as_str()),
+                    _ => None,
                 };
-                let result = match inv {
-                    Value::Integer(n) => Value::Integer(n + 1),
-                    Value::Float(f) => next(f),
-                    Value::Atom(ref s) => match s.as_str().parse::<f64>() {
-                        Ok(f) => next(f),
-                        Err(_) => return false,
-                    },
-                    _ => return false,
+                let result = match n.and_then(|n| Num::eval2("+", n, Num::I(1))) {
+                    Some(r) => r.to_value(),
+                    None => return false,
                 };
                 let out = match self.rget(*out_r) {
                     Some(v) => v,
@@ -1843,6 +1839,7 @@ impl CellWam {
                 if self.exec_builtin(op, *arity, builtin_route::FULL) {
                     true
                 } else if self.thrown_ball.is_some() || WamState::is_runtime_builtin(op) {
+                    self.end_numberless_aggregate(op);
                     false
                 } else {
                     // D147: no builtin family implements `op`.
@@ -1879,6 +1876,7 @@ impl CellWam {
                     {
                         // Routes ARITH..META: a family names `op`, so a
                         // false is the builtin failing.
+                        self.end_numberless_aggregate(op);
                         false
                     } else {
                         // D147: no family names `op`.
@@ -2780,6 +2778,35 @@ impl CellWam {
     // Aggregates (begin_aggregate / end_aggregate finalisation).
     // -----------------------------------------------------------------------
 
+    /// A compiled aggregate_all(sum(E), G, R), max or min, where E has no number
+    /// for an answer: see the Value machine's function of this name. The
+    /// current instruction is the builtin that failed. The frame must be at or
+    /// above the floor, and the one of this `end_aggregate`.
+    fn end_numberless_aggregate(&mut self, op: &str) {
+        if op != "is/2" || !matches!(self.code.get(self.m.pc as usize), Some(Instruction::EndAggregate(_))) {
+            return;
+        }
+        let unbound = self.arg_reg(1).map_or(false, |c| {
+            let d = self.m.deref(c);
+            self.unbound(d)
+        });
+        let frame = self.m.cps().iter().rev().find(|c| matches!(c.kind(), CpKind::Aggregate)).map(|c| c.gen());
+        if let (true, Some(gen)) = (unbound, frame.filter(|g| *g >= self.m.floor())) {
+            let cont = self.m.pc as usize + 2;
+            let ours = self.redo.iter().rev().any(|(g, r)| {
+                *g == gen
+                    && matches!(r, Redo::Agg { agg_type, ret_pc, .. }
+                        if *ret_pc == cont && matches!(agg_type.as_str(), "sum" | "max" | "min"))
+            });
+            if ours {
+                if let Some(Redo::Agg { outer, .. }) = self.take_redo(gen) {
+                    self.agg_acc = outer;
+                }
+                self.m.cut_to(gen);
+            }
+        }
+    }
+
     fn finish_aggregate(&mut self, agg_type: &str, result_reg: Option<Reg>, ret_pc: usize, outer: Vec<Detached>) -> bool {
         use std::cmp::Ordering;
         // R-1b: put the enclosing frame's accumulator back first.
@@ -3109,7 +3136,7 @@ impl CellWam {
                                 // are undone by a trial scope.
                                 let cond = self.m.arg(c, 0);
                                 let then = self.m.arg(c, 1);
-                                let t = self.m.open_scope(ScopePolicy::TRIAL);
+                                let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
                                 if self.call_goal_once(cond) {
                                     self.m.close(t);
                                     return self.call_goal_value(then);
@@ -3147,7 +3174,7 @@ impl CellWam {
                     }
                     ("\\+", 1) => {
                         let inner = self.m.arg(s, 0);
-                        let t = self.m.open_scope(ScopePolicy::TRIAL);
+                        let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
                         let ok = self.call_goal_once(inner);
                         self.m.rewind_close(t);
                         !ok && self.thrown_ball.is_none()
@@ -3286,7 +3313,7 @@ impl CellWam {
             return false;
         }
         let saved_pc = self.m.pc;
-        let t = self.m.open_scope(ScopePolicy::TRIAL);
+        let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
         if self.call_goal_once(goal) {
             self.m.close(t);
         } else {
@@ -3324,7 +3351,7 @@ impl CellWam {
                 true
             }
             Goal::Str(_) => {
-                let t = self.m.open_scope(ScopePolicy::TRIAL);
+                let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
                 let ok = self.call_goal_once(goal);
                 self.m.rewind_close(t);
                 if ok || self.thrown_ball.is_some() {
@@ -3524,7 +3551,7 @@ impl CellWam {
                 Some(g) => g,
                 None => return false,
             };
-            let t = self.m.open_scope(ScopePolicy::TRIAL);
+            let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
             let ok = self.call_goal_once_full_save(g);
             self.m.rewind_close(t);
             if !ok && self.thrown_ball.is_some() {
@@ -3561,7 +3588,7 @@ impl CellWam {
                 Some(g) => g,
                 None => return false,
             };
-            let t = self.m.open_scope(ScopePolicy::TRIAL);
+            let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
             let ok = self.call_goal_once_full_save(g);
             self.m.rewind_close(t);
             if !ok && self.thrown_ball.is_some() {
@@ -3974,7 +4001,7 @@ impl CellWam {
             }
             ("\\+", 1) => {
                 let inner = self.m.arg(s, 0);
-                let t = self.m.open_scope(ScopePolicy::TRIAL);
+                let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
                 let ok = self.call_goal_once(inner);
                 self.m.rewind_close(t);
                 self.m.pc = BODY_PC;
@@ -4008,7 +4035,7 @@ impl CellWam {
             }
             ("ignore", 1) => {
                 let inner = self.m.arg(s, 0);
-                let t = self.m.open_scope(ScopePolicy::TRIAL);
+                let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
                 if self.call_goal_once(inner) {
                     self.m.close(t);
                 } else {
@@ -4042,7 +4069,7 @@ impl CellWam {
     /// its own cut); a failed condition is rewound; the chosen branch
     /// continues in the body (transparent to the body's cut).
     fn body_ite(&mut self, cond: Cell, then: Cell, els: Option<Cell>, cg: u64, rest: Cell) -> bool {
-        let t = self.m.open_scope(ScopePolicy::TRIAL);
+        let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
         let ok = self.call_goal_once(cond);
         self.m.pc = BODY_PC;
         let branch = if ok {
@@ -4398,23 +4425,22 @@ impl CellWam {
     }
 
     /// A number for aggregate_all/3's sum/max/min (`aggregate_number`):
-    /// a number as it is, any other term evaluated as is/2 does (a whole
-    /// result is an integer). An atom spelled like a register name is read
-    /// as that register by today's evaluator: that case is evaluated by the
-    /// coprocessor with this call's argument registers, as the bridged call
-    /// had them.
-    fn aggregate_number(&mut self, c: Cell) -> Option<AggNum> {
+    /// a number as it is, any other term evaluated as is/2 does. An atom
+    /// spelled like a register name is read as that register by today's
+    /// evaluator: that case is evaluated by the coprocessor with this call's
+    /// argument registers, as the bridged call had them.
+    fn aggregate_number(&mut self, c: Cell) -> Option<Num> {
         let d = self.m.deref(c);
         match d.tag() {
-            Tag::Int => return Some(AggNum::I(d.int_val())),
+            Tag::Int => return Some(Num::I(d.int_val())),
             Tag::Box => match self.m.box_val(d) {
-                Boxed::BigInt(n) => return Some(AggNum::I(n)),
-                Boxed::Float(f) => return Some(AggNum::F(f)),
+                Boxed::BigInt(n) => return Some(Num::I(n)),
+                Boxed::Float(f) => return Some(Num::F(f)),
                 Boxed::Bool(_) => {}
             },
             _ => {}
         }
-        let r = match self.eval_num(d) {
+        match self.eval_num(d) {
             Ok(r) => r,
             Err(()) => {
                 let item = self.m.to_value(d);
@@ -4430,14 +4456,6 @@ impl CellWam {
                 }
                 aux.eval_arith(&item)
             }
-        };
-        r.map(|r| if r.fract() == 0.0 { AggNum::I(r.round() as i64) } else { AggNum::F(r) })
-    }
-
-    fn agg_num_cell(&mut self, n: AggNum) -> Cell {
-        match n {
-            AggNum::I(i) => self.m.mk_int(i),
-            AggNum::F(f) => self.m.mk_float(f),
         }
     }
 
@@ -4484,11 +4502,11 @@ impl CellWam {
                 let (mut si, mut sf, mut fl) = (0i64, 0f64, false);
                 for &it in &items {
                     match self.aggregate_number(it) {
-                        Some(AggNum::I(n)) => {
+                        Some(Num::I(n)) => {
                             si = si.wrapping_add(n);
                             sf += n as f64;
                         }
-                        Some(AggNum::F(f)) => {
+                        Some(Num::F(f)) => {
                             fl = true;
                             sf += f;
                         }
@@ -4499,7 +4517,7 @@ impl CellWam {
             }
             "max" | "min" => {
                 let want_max = kind == "max";
-                let mut best: Option<AggNum> = None;
+                let mut best: Option<Num> = None;
                 for &it in &items {
                     let n = match self.aggregate_number(it) {
                         Some(n) => n,
@@ -4513,13 +4531,13 @@ impl CellWam {
                     });
                 }
                 match best {
-                    Some(b) => self.agg_num_cell(b),
+                    Some(b) => self.mk_num(b),
                     None => return Some(false),
                 }
             }
             "max_w" | "min_w" => {
                 let want_max = kind == "max_w";
-                let mut best: Option<(Cell, f64, Cell)> = None;
+                let mut best: Option<(Cell, Num, Cell)> = None;
                 for &it in &items {
                     let d = self.m.deref(it);
                     let s = match self.m.str_ref(d) {
@@ -4527,19 +4545,19 @@ impl CellWam {
                         _ => return Some(false),
                     };
                     let (x, w) = (self.m.deref(self.m.arg(s, 0)), self.m.arg(s, 1));
-                    let fx = match x.tag() {
-                        Tag::Int => x.int_val() as f64,
+                    let nx = match x.tag() {
+                        Tag::Int => Num::I(x.int_val()),
                         Tag::Box => match self.m.box_val(x) {
-                            Boxed::BigInt(n) => n as f64,
-                            Boxed::Float(f) => f,
+                            Boxed::BigInt(n) => Num::I(n),
+                            Boxed::Float(f) => Num::F(f),
                             Boxed::Bool(_) => return Some(false),
                         },
                         _ => return Some(false),
                     };
                     best = Some(match best {
-                        None => (x, fx, w),
-                        Some((bx, fb, bw)) => {
-                            if (want_max && fx > fb) || (!want_max && fx < fb) { (x, fx, w) } else { (bx, fb, bw) }
+                        None => (x, nx, w),
+                        Some((bx, nb, bw)) => {
+                            if nx.beats(nb, want_max) { (x, nx, w) } else { (bx, nb, bw) }
                         }
                     });
                 }
@@ -4805,32 +4823,6 @@ impl CellWam {
             }
         }
         true
-    }
-}
-
-/// A number of aggregate_all/3's sum/max/min.
-#[derive(Copy, Clone, Debug)]
-enum AggNum {
-    I(i64),
-    F(f64),
-}
-
-impl AggNum {
-    fn as_f64(self) -> f64 {
-        match self {
-            AggNum::I(n) => n as f64,
-            AggNum::F(f) => f,
-        }
-    }
-
-    /// Of an equal integer and float it is the float, as in SWI-Prolog.
-    fn replaces(self, best: AggNum, want_max: bool) -> bool {
-        if let (AggNum::I(a), AggNum::I(b)) = (self, best) {
-            return if want_max { a > b } else { a < b };
-        }
-        let (a, b) = (self.as_f64(), best.as_f64());
-        let tie = matches!((self, best), (AggNum::F(_), AggNum::I(_))) && a == b;
-        tie || if want_max { a > b } else { a < b }
     }
 }
 
@@ -5536,7 +5528,7 @@ impl<'a> KernelDriver<'a> {
                 (n, cw.m.new_var_named(n))
             })
             .collect();
-        let s = cw.m.open_scope(FLOOR_ONLY);
+        let s = cw.m.open_scope(KERNEL_DRIVER);
         KernelDriver { vm, cw: Some(cw), scope: Some(s), temps, pc, cp }
     }
 
@@ -5550,7 +5542,8 @@ impl<'a> KernelDriver<'a> {
     }
 
     /// Back to the state after the temporaries were created (between start
-    /// candidates): the kernel's bindings and choice points are undone.
+    /// candidates): the kernel's bindings and choice points are undone, and
+    /// no argument register is set.
     pub fn restart(&mut self) {
         let cw = self.cw.as_mut().expect("kernel driver in use");
         if let Some(s) = self.scope.as_ref() {

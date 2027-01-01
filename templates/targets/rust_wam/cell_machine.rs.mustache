@@ -260,8 +260,12 @@ impl ScopePolicy {
             check_outer_env: false,
         }
     }
-    /// Trial unification, `\+`/`->` in `call_goal_value`, `unifiable/3`.
+    /// Trial unification, `unifiable/3`: the trial sets no register.
     pub const TRIAL: ScopePolicy = ScopePolicy::base(RegSave::None, 0, 0);
+    /// A goal tried and, when it fails, undone (`ignore/1`, `\+`, a
+    /// condition, `include/3`). The goal sets registers to cells above H, so
+    /// the rewind puts the caller's back.
+    pub const GOAL_TRIAL: ScopePolicy = ScopePolicy::base(RegSave::Dirty, R_REGS, 0);
     /// `lo_clause_snapshot`/`lo_restore_clause` (T4 clause attempts, F11).
     pub const CLAUSE: ScopePolicy =
         ScopePolicy::base(RegSave::Dirty, R_REGS | R_ENV | R_B0 | R_VARCTR, 0);
@@ -291,7 +295,7 @@ impl ScopePolicy {
     /// `predsort_order`: registers on both paths.
     pub const PREDSORT_ORDER: ScopePolicy = ScopePolicy::base(RegSave::Dirty, R_REGS, R_REGS);
     /// The structural `;` fallback in `call_goal_value`.
-    pub const SEMI_FALLBACK: ScopePolicy = ScopePolicy::base(RegSave::None, R_ENV, 0);
+    pub const SEMI_FALLBACK: ScopePolicy = ScopePolicy::base(RegSave::Dirty, R_REGS | R_ENV, 0);
     /// Stage-2 region P2 snapshot / `region_decline`.
     pub const REGION: ScopePolicy = ScopePolicy::base(RegSave::None, R_VARCTR, 0);
     /// Lowered ITE condition after R−1c (plain scope, §6.6).

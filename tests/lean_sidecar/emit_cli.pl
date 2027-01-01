@@ -14,7 +14,7 @@ run(['--profile', Profile, '--source', Path, '--part', Part]) :-
     Package = package(Name/Arity, Profile,
                       [file('lean-toolchain', Toolchain), file('Pilot.lean', Library), file(ModelFile, Model)]),
     atom_concat('UW_', Name, Module), atom_concat(Module, '.lean', ModelFile),
-    ( memberchk(Profile, [factorial_i64, sum_to_nat]) -> Arity == 2 ; Arity == 3 ),
+    ( memberchk(Profile, [factorial_i64, sum_to_nat, sum_squares_to_nat]) -> Arity == 2 ; Arity == 3 ),
     ( Part == model -> Content = Model ; Part == library -> Content = Library ; Part == toolchain -> Content = Toolchain ),
     format('~s', [Content]), halt(0).
 run(_) :- throw(refused(usage)).
