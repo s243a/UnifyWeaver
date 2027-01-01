@@ -83,20 +83,20 @@ def once(rows, articles, texts):
 
 
 def made(row, doc, amounts, seed=SEED):
-    """Everything about one statement but Prolog's answer, or None."""
+    """Everything about one statement but Prolog's answer, or None. What it says as converted can be None too."""
     x = statements.draw(doc, amounts, statements.rng(seed, doc.text))
     if x is None:
         return None
-    parts = ({'id': row['id'], 'title': row['title'], 'text': statements.digest(doc.text), 'thing_word': doc[x['thing']].text}, x, seen_by_the_arms(x, doc, amounts))
+    parts = ({'id': row['id'], 'title': row['title'], 'text': statements.digest(doc.text), 'thing_word': doc[x['thing']].text}, x, seen_by_the_arms(x, amounts))
     out = {k: v for p in parts for k, v in p.items()}
     if len(out) != sum(map(len, parts)):
         raise ValueError('two things have the same name')
     return out
 
 
-def seen_by_the_arms(x, doc, amounts):
+def seen_by_the_arms(x, amounts):
     """What the cheap arms get. Only the sentence, its amounts and the statement may matter, not which amount the number was drawn near."""
-    return {'converted': statements.converted(x, doc, amounts), **arms.sums(x, amounts)}
+    return {'converted': statements.converted(x, amounts), **arms.sums(x, amounts)}
 
 
 def gather(rows, nlp, articles, texts, seed=SEED):
@@ -106,7 +106,7 @@ def gather(rows, nlp, articles, texts, seed=SEED):
     count['new'] = len(rows)
     rows = [r for r in rows if 6 <= len(r['text'].split()) <= 60 and HINT.search(r['text'])]
     count['may give a size'] = len(rows)
-    count.update({'give a size': 0, 'and have a thing and a number clear of every bound': 0, 'and are no near copy': 0})
+    count.update({'give a size': 0, 'and have a thing and a number clear of every bound': 0, 'also after converting, for every ton': 0, 'and are no near copy': 0})
     out = []
     for k in range(0, len(rows), AT_ONCE):
         some = rows[k:k + AT_ONCE]
@@ -115,11 +115,12 @@ def gather(rows, nlp, articles, texts, seed=SEED):
         for r, d, a in zip(some, docs, read.amounts(docs)):
             count['give a size'] += any(x[2] in statements.UNITS for x in a)
             x = made(r, d, a, seed)
-            if x:
+            count['and have a thing and a number clear of every bound'] += x is not None
+            if x and x['converted']:
                 kept.append((d, x))
         said = read.answers([d for d, _ in kept], [(i, x['thing'], x['prop'], x['way'], x['n']) for i, (_, x) in enumerate(kept)])
         out += [{**x, 'prolog': answer, 'rule': rule} for (_, x), (answer, rule) in zip(kept, said)]
-    count['and have a thing and a number clear of every bound'] = len(out)
+    count['also after converting, for every ton'] = len(out)
     gone = copies([x['sentence'] for x in out], texts.values())
     out = [x for i, x in enumerate(out) if i not in gone]
     count['and are no near copy'] = len(out)

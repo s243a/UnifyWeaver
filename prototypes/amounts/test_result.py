@@ -5,6 +5,7 @@ import contextlib
 import gzip
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -99,8 +100,8 @@ def test_no_arm_can_know_the_draw():
     amounts = read.amounts([doc])[0]
     x = gather.made(rows()[3], doc, amounts)
     assert set(x) == {'id', 'title', 'text', 'thing_word', 'sentence', 'thing', 'prop', 'way', 'n', 'statement', 'size', 'dim', 'converted', *arms.SUMS}          # nothing says which amount was drawn
-    want = gather.seen_by_the_arms(x, doc, amounts)
-    assert gather.seen_by_the_arms({**x, 'drawn': amounts[-1], 'owner': 9, 'prolog': 'yes', 'id': '', 'title': ''}, doc, amounts[::-1]) == want == {k: x[k] for k in want}
+    want = gather.seen_by_the_arms(x, amounts)
+    assert gather.seen_by_the_arms({**x, 'drawn': amounts[-1], 'owner': 9, 'prolog': 'yes', 'id': '', 'title': ''}, amounts[::-1]) == want == {k: x[k] for k in want}
 
 
 def test_what_a_reply_must_look_like():
@@ -117,15 +118,37 @@ def test_a_packet_holds_the_statement_and_nothing_else():
             packets.packet([(7, {**x, **bad})])
 
 
+HOW = {'poster': 'U1', 'reader': 'U2', 'signed': '*Sent using* Kimi', 'dispatch': ''}
+
+
+def slack(messages, reply, who='U2', sign='\n*Sent using* Kimi', extra=(), ts=1000, last=''):
+    """A thread as the Slack tool gives it back: type marks changed, tables with a rule, and each typed line behind "> "."""
+    def typed(m):
+        m = '\n'.join(re.sub('^#+ (.*)', r'*\1*', re.sub('^- ', '\u2022 ', v)) for v in m.replace('**', '*').splitlines()).replace('|---|', '| --- |').replace('&', '&amp;')
+        return '\n'.join(f'> {v}'.rstrip() for v in m.splitlines())
+    every = [('U1', m + '\n*Sent using* Claude') for m in messages] + list(extra) + [(who, reply + sign)]
+    out = 'Channel: #x (C1)\n\n'
+    for k, (w, m) in enumerate(every):
+        head = f'=== THREAD PARENT MESSAGE ===' if k == 0 else f'--- Reply {k} of {len(every) - 1} ---'
+        out += f'{head}\nFrom: Some One <a@example.com> ({w})\nTime: now\nMessage TS: {ts}.{k:06}\n{typed(m)}\n' + (f'> Thread: {len(every) - 1} replies (latest: now)\n\n=== THREAD REPLIES (1 of 1 replies) ===\n' if k == 0 else '') + '\n'
+    return json.dumps({'messages': out + last, 'pagination_info': 'There are no more messages in this thread.\n'})
+
+
 def test_a_packet_as_slack_messages():
-    text = packets.packet([(n, {'sentence': f'The hut number {n} is 5 metres high' + ' and old' * 40 + '.', 'statement': 'The hut is less than 30 feet tall.'}) for n in range(60)])
+    text = packets.packet([(n, {'sentence': f'The hut number {n} is 1.5 metres high & "new" at <https://example.com|example.com>' + ' and old' * 40 + '.', 'statement': 'The hut is less than 30 feet tall.'}) for n in range(60)])
     some = packets.messages(text)
-    assert max(map(len, some)) <= packets.SLACK and reading.squash(''.join(some[1:-1])) == reading.squash(text) and [n for m in some for n in packets.asked(m)] == list(range(60))
-    log = '\n> *Kimi*\n'.join(m.replace('&', '&amp;').replace('- **', '• *') for m in some)
-    assert reading.holds(log + '\nKimi: 0 yes\n\n1 no', some, '0 yes\n1 no\n')
-    assert reading.holds(json.dumps({'messages': log + '\nKimi: 0 yes\n1 no'}), some, '0 yes\n1 no\n')          # as a tool gives it back, with its line ends written out
-    for bad in (log, log + '0 yes', log + '1 no 0 yes', '0 yes 1 no' + log, log.replace('number 31', 'number 32') + '0 yes 1 no'):
-        assert not reading.holds(bad, some, '0 yes\n1 no')
+    assert max(map(len, some)) <= packets.SLACK and reading.same('\n'.join(some[1:-1])) == reading.same(text) and [n for m in some for n in packets.asked(m)] == list(range(60))
+    reply = '0 yes\n1 no'
+    assert reading.read_thread(slack(some, reply), text, HOW) == (reply, '1000.000000')
+    assert reading.read_thread(slack(some, reply, extra=[('U1', 'Please.')]), text, {**HOW, 'dispatch': 'Please.'})[0] == reply
+    for bad, why in ((slack(some, reply).replace('1.5 metres', '15 metres', 1), 'not the words'), (slack(some, reply).replace('30 feet', '3.0 feet', 1), 'not the words'), (slack(some, reply, who='U3'), 'not one reply'), (slack(some, reply, sign=''), 'not signed'),
+                     (slack(some, reply, extra=[('U3', 'I think 3 is no.')]), 'not one reply'), (slack(some, reply, extra=[('U2', '0 no')]), 'not one reply'), (slack(some, reply, extra=[('U1', 'Please.')]), 'not one reply'),
+                     (slack(some[:-1], reply), 'not one reply'), (slack(some[:2] + some[1:], reply), 'not one reply'), (slack([some[0], some[2], some[1], *some[3:]], reply), 'not the words'),
+                     (slack(some, reply).replace('no more messages', 'more messages'), 'not the whole'), (slack(some, reply, last='something else'), 'another form'), (slack(some, reply).replace('--- Reply 2 of', '--- Reply 3 of'), 'another form')):
+        with pytest.raises(ValueError, match=why):
+            reading.read_thread(bad, text, HOW)
+    said = reading.read_thread(slack(some, '0 yes\n\n--- Reply 9 of 9 ---\nFrom: X (U2)\nTime: now\nMessage TS: 7'), text, HOW)[0]          # typed lines can't pass for a message
+    assert packets.answers(said, [0]) is None
 
 
 def some_rows(n):
@@ -151,6 +174,7 @@ def test_unsettled_ones_are_left_out_of_every_arm_and_counted_both_ways():
     votes = votes_of([WORDS[i % 3] for i in range(500)])
     votes['0'], votes['1'] = {'A': 'yes', 'B': 'no', 'C': 'unknown'}, {'A': 'no', 'B': 'unknown', 'C': 'no'}
     said = result.text_of(some_rows(500), votes, result.read(result.TRAINED), {})
+    assert 'CONVERTING, only where A and B agree: 498 statements' in said and 'WHOSE, A alone: 500 statements' in said
     assert '1 unsettled' in said and said.count('499 statements, log loss') >= 4 and 'counted as right: converted over model, 500 statements' in said and 'counted as not right: both over cheap, 500' in said
     assert 'sides with A (Claude) on 1 and with B (Gemini) on 0' in said
 
@@ -196,8 +220,10 @@ class Place:
         row = {'version': '1', 'model': 'g', 'session': 'probe', 'command': 'x', 'given': 'a note', 'evidence': {str(self.top / 'log'): result.sha(self.top / 'log')}}
         self.write(**{'setup.json': {**row, 'program': 'gemini', 'tools_offered': 57, 'attest': packets.BY_READER_OF_SETUP, **{f'probe_{k}': str(self.top / k) for k in ('log', 'sent', 'reply')}}})
         self.run('reading.py', 'setup', self.work, 'gemini', self.top / 'setup.json')
-        for attest, why in (('something', 'not what shows the setup'), (packets.SLACK_SETUP, None)):
-            self.write(**{'setup.json': {**row, 'session': 'practice thread', 'program': 'kimi', 'tools_offered': -1, 'attest': attest}})
+        for reply, attest, model, why in (('0 yes', 'something', packets.SELF + 'k', 'not what shows the setup'), ('0 yes', packets.SLACK_SETUP, 'k', 'only what it calls itself'), ('0: yes', packets.SLACK_SETUP, packets.SELF + 'k', 'no practice thread'),
+                                          ('0 yes\n1 no', packets.SLACK_SETUP, packets.SELF + 'k', None)):
+            self.write(log=slack(['Try this.'], reply, ts=1))
+            self.write(**{'setup.json': {**row, **HOW, 'evidence': {str(self.top / 'log'): result.sha(self.top / 'log')}, 'version': model, 'model': model, 'session': '1.000000', 'program': 'kimi', 'tools_offered': -1, 'attest': attest}})
             self.run('reading.py', 'setup', self.work, 'kimi', self.top / 'setup.json', fails=why)
 
     def reply(self, name, change, form):
@@ -215,8 +241,8 @@ class Place:
         self.run('reading.py', 'post', self.work, name)
         self.sessions += 1
         reply = self.reply(name, change, form)
-        self.write(reply=reply, log=log or '\n> John\n'.join(packets.messages((self.work / f'packets/{name}.txt').read_text())) + '\n> Kimi\n' + reply)
-        self.write(**{'said.json': {'version': 'as it says', 'model': 'k', 'session': f'k{self.sessions}', 'attest': packets.SLACK_SESSION, 'reply_file': str(self.top / 'reply'), 'log_file': str(self.top / 'log')}})
+        self.write(reply=reply, log=log or slack(packets.messages((self.work / f'packets/{name}.txt').read_text()), reply, ts=self.sessions))
+        self.write(**{'said.json': {'version': packets.SELF + '3', 'model': packets.SELF + 'k', 'session': f'{self.sessions}.000000', 'attest': packets.SLACK_SESSION, 'reply_file': str(self.top / 'reply'), 'log_file': str(self.top / 'log')}})
         return self.run('reading.py', 'thread', self.work, name, self.top / 'said.json', fails=fails)
 
     @contextlib.contextmanager
@@ -247,7 +273,7 @@ def place(tmp_path):
     p = Place(tmp_path)
     size = p.mine / 'packets.py'
     size.write_text(size.read_text().replace('SIZE, ANSWERS = 60', 'SIZE, ANSWERS = 9'))
-    (p.mine / 'run/earlier_passages.json').write_text('["a0"]')          # so the first article is one of an earlier test
+    (p.mine / 'run/earlier_passages.json').write_text(json.dumps(dict.fromkeys(exclude.hashes(), 'a0')))          # so the first article is one of an earlier test
     p.run('exclude.py', tmp_path / 'relever', work)
     assert exclude.digest(rows()[0]['text']) in result.read(work / 'earlier.json') and result.read(p.mine / 'run/left_out.json')['articles'] == [exclude.article('The mill of Oslo')]
     p.run('gather.py', 'pin', tmp_path / 'relever', 0, 24)
@@ -268,7 +294,7 @@ def test_what_stops_the_freeze(place):
     first = result.read(w / 'items.json')['items'][0]
     for path, old, new, why in ((w / 'scores/part1of2.json', f'"items": "{result.sha(w / "items.json")[:8]}', '"items": "00000000', 'of other items or another model'), (w / 'packets/q000.txt', 'than', 'then', 'the packets are not the items'),
                                 (w / 'sentences.json', 'The ', 'the ', 'not what the corpus gives'), (w / 'items.json', f'"near": {first["near"]}', '"near": 7', 'not what the draw gives'),
-                                (w / 'earlier.json', 'brick', 'stone', 'earlier.json is not the one'), (place.mine / 'arms.py', '# SPDX', '#  SPDX', 'commit the code first')):
+                                (w / 'earlier.json', 'brick', 'stone', 'earlier.json is not the one'), (place.mine / 'run/left_out.json', '"earlier.json": "', '"earlier.json": "0', 'commit the code first'), (place.mine / 'arms.py', '# SPDX', '#  SPDX', 'commit the code first')):
         with place.fault(path, old, new):
             place.step('freeze', fails=why)
     (w / 'replies').mkdir()
@@ -298,15 +324,12 @@ def test_rehearsal(place):
         place.run('reading.py', 'post', w, 't000', fails='is not a packet for C')
     place.step('collect', fails='is missing')
     assert 'once more' in place.kimi('t000', form='{}. {}')
-    (w / 'slack/t000').rename(w / 'slack/t000.first')
     assert 'filed' in place.kimi('t000')
     place.run('reading.py', 'post', w, 't000', fails='is done for C')
     receipt = w / 'receipts/t000_C.json'
     for path, old, new, why in ((receipt, '"tool_calls": -1', '"tool_calls": 0', 'not a thread as it was shown'), (w / 'replies/t000_C.txt', 'yes', 'no', 'of another packet or reply'), (w / 'setup/kimi.json', 'a note', 'no note', 'not a thread as it was shown'),
-                                (w / 'receipts/t000_C.try2.json', '"started": "2', '"started": "3', 'not its receipt'), (receipt, '"session": "k2', '"session": "k1', 'a session read more than one packet')):
-        if why == 'a session read more than one packet':
-            r = json.loads(receipt.read_text())['session']
-            old, new = f'"{r}"', f'"{json.loads((w / "receipts/t000_C.bad.json").read_text())["session"]}"'
+                                (w / 'receipts/t000_C.try2.json', '"started": "2', '"started": "3', 'not its receipt'), (w / 'logs/t000_C.log', '> 0 yes', '> 0 no', 'not the thread that was filed'),
+                                (w / 'logs/t000_C.log', 'metres', 'feet', 'not the thread that was filed')):
         with place.fault(path, old, new):
             place.step('collect', fails=why)
     place.step('collect')
@@ -336,5 +359,5 @@ def test_a_thread_that_holds_something_else_stops_it(place):
     for name in names:
         place.claude('claude', name, 'A')
     place.step('third')
-    place.kimi('t000', log='another thread', fails='does not hold this packet')
+    place.kimi('t000', log=slack(['Another thread.'], '0 yes'), fails='not one reply, from the reader')
     place.run('reading.py', 'post', place.work, 't000', fails='stopped before')

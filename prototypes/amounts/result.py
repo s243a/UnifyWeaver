@@ -26,6 +26,7 @@ import arms
 import gather
 import packets
 import practice
+import reading
 import score_model
 import statements
 
@@ -57,7 +58,7 @@ def blind(items, docs):
     every, asked = rules.amounts(docs), []
     for x, d, a in zip(items, docs, every):
         mine = {k: x[k] for k in ('thing', 'prop', 'way', 'n', 'dim', 'size', 'statement')}
-        if gather.seen_by_the_arms(mine, d, a) != {k: x[k] for k in ('converted', *arms.SUMS)}:
+        if gather.seen_by_the_arms(mine, a) != {k: x[k] for k in ('converted', *arms.SUMS)}:
             raise SystemExit('an arm sees more than the sentence and the statement')
         asked.append((len(asked), x['thing'], x['prop'], x['way'], x['n']))
     if [list(v) for v in rules.answers(docs, asked)] != [[x['prolog'], x['rule']] for x in items]:
@@ -73,8 +74,10 @@ def whole(work, relever):
         source.draw(relever, f'{d}/sentences.json')
         if read(f'{d}/sentences.json') != sentences:
             raise SystemExit('the sentences are not what the corpus gives')
-    if len(earlier) != left_out['count']['texts of theirs and of the passages'] or any(statements.digest(t) != d for d, t in earlier.items()):
-        raise SystemExit('earlier.json is not the one that left_out.json counts')
+    if sha(f'{work}/earlier.json') != left_out['earlier.json'] or left_out['corpus'] != read(source.SOURCE)['corpus']:
+        raise SystemExit('earlier.json is not the one that exclude.py made from this corpus')
+    if gather.exclude.hashes() - set(earlier) - set(read(f'{HERE}/run/earlier_passages.json')):
+        raise SystemExit('an earlier text is in neither list')
     for k in ('text', 'title', 'id'):
         if len({x[k] for x in items}) != len(items):
             raise SystemExit(f'the same {k} twice')
@@ -127,6 +130,9 @@ def slack(work, name, end, number, setup):
         raise SystemExit(f'{here}{end}: the receipt is of another packet or reply')
     if r['setup'] != setup['sha256'] or r['attest'] != packets.SLACK_SESSION or {r['tools_offered'], r['tool_calls']} != {packets.NOT_SHOWN}:
         raise SystemExit(f'{here}{end}: not a thread as it was shown')
+    log = base.get(work, f'logs/{here}{end}.log')
+    if r['log'] != packets.sha(log) or reading.read_thread(log.decode(), sent.decode(), setup) != (reply.decode().strip(), r['session']):
+        raise SystemExit(f'{here}{end}: not the thread that was filed')
     return packets.answers(reply.decode(), packets.asked(sent.decode())), r, packets.sha(text)
 
 
@@ -140,7 +146,7 @@ def setups(work):
     for program, attest in (('claude', packets.BY_PROGRAM), ('gemini', packets.BY_READER_OF_SETUP), ('kimi', packets.SLACK_SETUP)):
         text = base.get(work, f'setup/{program}.json')
         x = json.loads(text)
-        if set(x) != packets.SETUP or x['program'] != program or x['attest'] != attest or not x['evidence']:
+        if set(x) != packets.SETUP | (packets.SLACK_KEYS if program == 'kimi' else set()) or x['program'] != program or x['attest'] != attest or not x['evidence']:
             raise SystemExit(f'{program}: its setup was not shown')
         out[program] = {**x, 'sha256': packets.sha(text)}
     return out
@@ -156,6 +162,39 @@ def interval(d, level):
     r = np.random.default_rng(2027)
     means = [d[r.integers(0, len(d), len(d))].mean() for _ in range(DRAWS)]
     return d.mean(), *np.percentile(means, [50 - level / 2, 50 + level / 2])
+
+
+def without_the_third(out, rows, votes, label, losses):
+    """What hangs on the third reader, whose session nobody could check. The primary answers stay as they are."""
+    out.append('How much hangs on the third reader (97.5% intervals, for description only)')
+    kinds = {'A alone': lambda v: v['A'], 'B alone': lambda v: v['B'], 'only where A and B agree': lambda v: v['A'] if v['A'] == v['B'] else 'broken'}
+    for title, b, a in (('CONVERTING', 'converted', 'model'), ('WHOSE', 'both', 'cheap')):
+        low_enough = {}
+        for name, say in kinds.items():
+            words = [say(votes[str(r['n_item'])]) for r in rows]
+            some, y = [r for r, w in zip(rows, words) if w != 'broken'], np.array([float(w == 'yes') for w in words if w != 'broken'])
+            lost = losses(some, y)[1]
+            mean, low, high = interval(lost[a] - lost[b], 97.5)
+            low_enough[name] = 'helps' if low > 0 else 'hurts' if high < 0 else 'inconclusive'
+            out.append(f'  {title}, {name}: {len(some)} statements, {int(y.sum())} right, {mean:+.4f} ({low:+.4f} to {high:+.4f}): {low_enough[name]}')
+        # Where A and B differ, each statement gets whichever of their two answers moves the mean down, and then up. One that says broken can't be counted for that answer.
+        d = {v: losses(rows, np.full(len(rows), v))[1] for v in (0.0, 1.0)}
+        d = {v: x[a] - x[b] for v, x in d.items()}
+        ends = []
+        for choose in (min, max):
+            part = []
+            for i, r in enumerate(rows):
+                two = {votes[str(r['n_item'])][k] for k in 'AB'} - {'broken'}
+                if two:
+                    part.append(choose(d[float(w == 'yes')][i] for w in two))
+            ends.append(np.mean(part))
+        out.append(f'  {title}, each disagreement settled one way or the other at worst and at best: {ends[0]:+.4f} to {ends[1]:+.4f}')
+        final = [r for r in rows if label[r['n_item']] in packets.ANSWERS[:3]]
+        lost = losses(final, np.array([float(label[r['n_item']] == 'yes') for r in final]))[1]
+        mean, low, high = interval(lost[a] - lost[b], 97.5)
+        main = 'helps' if low > 0 else 'hurts' if high < 0 else 'inconclusive'
+        out.append(f'  {title}: ' + ('the three readings without the third reader say the same as the primary answer.' if set(low_enough.values()) == {main} else
+                                     f'the primary answer ({main}) DEPENDS on how the disagreements are settled, and the third reader was not a checked clean session.'))
 
 
 def text_of(rows, votes, fitted, count):
@@ -188,6 +227,7 @@ def text_of(rows, votes, fitted, count):
         out.append(f'{title}: {b} over {a}, {use.sum()} statements, log loss lower by {mean:+.4f} ({level}% interval {low:+.4f} to {high:+.4f}){verdict}')
     compare('CONVERTING, primary', 'converted', 'model', level=97.5, says=True)
     compare('WHOSE, primary', 'both', 'cheap', level=97.5, says=True)
+    without_the_third(out, every, votes, label, losses)
     out.append('For description only.')
     for a in arms.ARMS:
         line = f'  {a}: log loss {lost[a].mean():.4f}; (right ones shown, others shown) at the cutoff from practice ' + '{:.0%}, {:.0%}'.format(*arms.shown(p[a], y, fitted['arms'][a]['cutoff']))

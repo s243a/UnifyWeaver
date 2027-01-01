@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (s243a)
-"""The practice numbers, from run/practice.jsonl, which has no sentences. Set 1 is from used sentences. Set 2 is another sentence of each article."""
+"""The practice numbers, from run/practice.jsonl, which has no sentences. Set 1 is from used sentences. Set 2 is another sentence of each article.
+
+Each row also has what was seen *before* set 2 was read, when the rules had been mended on set 1 only. Only that is a look at new sentences."""
 import collections
 import json
 import os
@@ -44,15 +46,17 @@ def report(name, R, p):
 def main():
     R = rows()
     one, two = ([x for x in R if x['set'] == k] for k in (1, 2))
-    report('Weights from set 1, tried on set 2', two, {a: arms.chance(two, a, arms.fit(one, a)) for a in arms.ARMS})
-    report('Ten folds by article, ten times, on both', R, {a: out_of_fold(R, a) for a in arms.ARMS})
+    first, then = ([{**x, **x['before']} for x in some] for some in (one, two))
+    report('NEW SENTENCES: rules and weights from set 1, tried on set 2', then, {a: arms.chance(then, a, arms.fit(first, a)) for a in arms.ARMS})
+    report('RESUBSTITUTION for the rules, which were then mended on set 2 too: weights from set 1, tried on set 2', two, {a: arms.chance(two, a, arms.fit(one, a)) for a in arms.ARMS})
+    report('RESUBSTITUTION for the rules: ten folds by article, ten times, on both', R, {a: out_of_fold(R, a) for a in arms.ARMS})
     for k, some in ((1, one), (2, two)):
         sure = [x for x in some if x['label'] != 'unknown']
         for name, a, b in (('as asked', 'asked', 'swapped'), ("in the sentence's unit", 'asked_conv', 'swapped_conv')):
             print(f'Set {k}, "more" from "less", {name}: {sum((x[a] > x[b]) == x["right"] for x in sure)} of {len(sure)}')
-        for when, key in (('now', 'prolog'), ('before its rules were mended on set 2', 'prolog_before')):
-            if all(key in x for x in some):
-                c = collections.Counter((x[key], x['label']) for x in some)
+        for when, said in (('now', lambda x: x['prolog']), ('before its rules were mended on set 2', lambda x: x['before']['prolog'])):
+            if k == 2 or when == 'now':
+                c = collections.Counter((said(x), x['label']) for x in some)
                 print(f'Set {k}, amounts.pl {when}: ' + '; '.join(f"says {s}, of them {', '.join(f'{c[s, t]} {t}' for t in ('yes', 'no', 'unknown'))}" for s in ('yes', 'no', 'unknown')))
 
 

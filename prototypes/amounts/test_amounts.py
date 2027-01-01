@@ -70,27 +70,48 @@ def test_converted_takes_the_nearest_amount():
     """It must not know which amount the number was drawn from."""
     text = 'The river is 250 miles long and passes a statue of 12 metres.'
     x, doc, amounts = made(text, 'river', 'length', 'more', 980000, 'feet', 'length')
-    assert statements.converted(x, doc, amounts) == 'The river is more than 186 miles long.'
+    assert statements.converted(x, amounts) == 'The river is more than 186 miles long.'
     x, doc, amounts = made(text, 'statue', 'length', 'more', 980000, 'feet', 'length')
-    assert statements.converted(x, doc, amounts) == 'The statue is more than 299,000 metres long.'
-    assert statements.converted({**x, 'drawn from': 1, 'owner': 3}, doc, amounts) == statements.converted(x, doc, amounts)
+    assert statements.converted(x, amounts) == 'The statue is more than 299,000 metres long.'
+    assert statements.converted({**x, 'drawn from': 1, 'owner': 3}, amounts) == statements.converted(x, amounts)
 
 
 def test_plain_tons():
     """The converted statement says tons, counts one as 1,000 kg, and stays on its side whichever ton is meant."""
     for n in (18000, 30000):
         x, doc, amounts = made('The ship carried 12 tons of rice.', 'rice', 'weight', 'less', n, 'pounds', 'mass')
-        assert statements.converted(x, doc, amounts) == f'The rice weighs less than {n * .45359237 / 1000:.3g} tons.'
-    for way, text in (('metric', 'tonnes'), ('short', 'pounds')):
+        assert statements.converted(x, amounts) == f'The rice weighs less than {n * .45359237 / 1000:.3g} tons.'
+    for way, want in (('metric', '9 tonnes'), ('short', '9.92 short tons'), ('long', '8.86 long tons')):
         x, doc, amounts = made(f'The ship carried 12 {way} tons of rice.', 'rice', 'weight', 'less', 9000, 'kilograms', 'mass')
-        assert statements.converted(x, doc, amounts).endswith(f'{text}.')
+        assert statements.converted(x, amounts) == f'The rice weighs less than {want}.'
 
 
-def test_another_side_stops():
-    x, doc, amounts = made('The river is 251 miles long.', 'river', 'length', 'more', 300, 'kilometres', 'length')
-    x['n'] = amounts[0][3] * 1.0001
+def test_every_unit_that_the_rules_find_has_a_name():
+    """And a nearer one is never passed over for a farther one that is asked in."""
+    for unit, name, size in (('yards', 'yards', 3), ('yd', 'yards', 3), ('inches', 'inches', 108)):
+        x, doc, amounts = made(f'The wall is 50 {unit} long and stands 2 miles from the river.', 'wall', 'length', 'more', 3 * .9144, 'metres', 'length')
+        assert statements.converted(x, amounts) == f'The wall is more than {size} {name} long.'
+    for unit, name, k in (('square yards', 'square yards', .9144 ** 2), ('sq yd', 'square yards', .9144 ** 2), ('sq. cm', 'square centimetres', 1e-4), ('square inches', 'square inches', .0254 ** 2), ('square mm', 'square millimetres', 1e-6), ('ha', 'hectares', 1e4)):
+        x, doc, amounts = made(f'The garden of 50 {unit} lies in a park of 900 acres.', 'garden', 'area', 'more', 20, 'square metres', 'area')
+        n = statements.show(statements.rounded(20 / k, 3))
+        assert statements.converted(x, amounts) == f'The garden has an area of more than {n} {name}.'
+    one = ['m', 'km', 'cm', 'mm', 'mi', 'ft', 'yd', 'inch', 'ha', 'acre', 'km2', 'm2', 'kg', 'lb', 'tonne', 'ton', 'short ton', 'long ton', 'metric ton']
+    docs = [NLP(f'The thing of 50 {u} is here.') for u in one + [f'square {u}' for u in one[:8]]]
+    for doc, a in zip(docs, read.amounts(docs)):
+        assert len(a) == 1 and statements.name_of(a[0][2], *a[0][5:]), doc.text
     with pytest.raises(ValueError):
-        statements.converted(x, doc, amounts)
+        statements.name_of('length', 7, 7)
+
+
+def test_another_side_is_refused():
+    x, doc, amounts = made('The river is 251 miles long.', 'river', 'length', 'more', 300, 'kilometres', 'length')
+    low, high = amounts[0][3:5]
+    for n, fine in ((low * 1.0001, False), (low, False), (high, False), (high * 1.1, True), (low * .9, True)):
+        assert (statements.converted({**x, 'n': n}, amounts) is not None) == fine
+    # "between 10" is from 9.7 tons, so 9,690 kg is above it if short tons are meant. Said as 9.69 tons it is below it.
+    x, doc, amounts = made('The ship carried between 10 and 20 tons of rice.', 'rice', 'weight', 'more', 9690, 'kilograms', 'mass')
+    assert amounts[0][3] * 1.1 < 9690 < amounts[0][4] / 1.1
+    assert statements.converted(x, amounts) is None and statements.converted({**x, 'n': 15000}, amounts) == 'The rice weighs more than 15 tons.'
 
 
 def test_swapped_changes_one_word():
@@ -111,6 +132,6 @@ def test_draw():
                 assert unit not in statements.said(doc) and unit != 'tons'
                 assert all(abs(x['n'] - b) >= .1 * b for b in statements.bounds(amounts, x['dim']))
                 assert x['statement'].count(x['size']) == 1
-                statements.converted(x, doc, amounts), statements.swapped(x['statement'])
+                assert statements.converted(x, amounts) and statements.swapped(x['statement'])
                 seen.add((doc.text, x['way']))
     assert len(seen) == 8

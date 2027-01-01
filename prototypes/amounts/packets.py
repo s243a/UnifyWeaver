@@ -20,7 +20,9 @@ BY_PROGRAM = 'reading.py read this from the whole event log that the program pri
 BY_READER_OF_LOG = 'I read the whole log of this session. It is complete, and it shows no tool call, asked for or run.'
 BY_READER_OF_SETUP = 'The files named in evidence show that a new session is given this and nothing else, that nothing is searched, remembered or carried over by itself, and that the log has every tool call, asked for or run.'
 SLACK_SETUP = 'The evidence is a practice thread. It shows that this reader answers in the thread in the asked form. It does not show which tools it has or what else it read.'
-SLACK_SESSION = 'The log is the whole Slack thread as it was read back. It holds the packet, one reply and nothing that says how others answered. It does not show whether the reader used a tool or read anything else.'
+SLACK_SESSION = 'The log is the whole Slack thread as it was read back. It does not show whether the reader used a tool or read anything else.'
+SLACK_KEYS = {'poster', 'reader', 'signed', 'dispatch'}          # the Slack ids, how a tool signs the reader's posts, and the only other message that is allowed
+SELF = 'as it calls itself: '
 NOT_SHOWN = -1          # how many tools, where nobody can see it
 ASK = '''
 # How to answer

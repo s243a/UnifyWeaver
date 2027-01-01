@@ -4,7 +4,7 @@
 """python exclude.py RELEVER_DIR WORK     finds the sentences of every earlier test and practice in the corpus, with their articles
 
 Earlier runs kept only the hash of each text. This goes once through the corpus and finds each text again. The texts that spaCy had cut
-out in another way are found by their passage in run/earlier_passages.json, and then all of that passage counts. WORK/earlier.json has the
+out in another way are found by their passage in run/earlier_passages.json, and then all of that passage counts. It stops if one is missing. WORK/earlier.json has the
 texts, for the near copies, and stays out of the repository. run/left_out.json has the hashes of the articles and the counts.
 It leaves out more than it must: most of these texts were only in a list that a program looked through, and nobody judged them.
 """
@@ -25,6 +25,11 @@ END = re.compile(r'(?<=[.!?]) (?=[A-Z"])')          # as ../missing_rules/sample
 
 def digest(text):
     return hashlib.sha256(' '.join(text.split()).encode()).hexdigest()[:16]
+
+
+def sha(path):
+    with open(path, 'rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
 def article(title):
@@ -58,23 +63,28 @@ def look(job):
     with gzip.open(path, 'rt') as f:
         for line in f:
             x = json.loads(line)
-            found |= {(d, x['title'], ' '.join(s.split())) for s in pieces(x['text']) for d in [digest(s)] if d in want or x['_id'] in passages}
+            found |= {(d, x['title'], ' '.join(s.split()), x['_id']) for s in pieces(x['text']) for d in [digest(s)] if d in want or x['_id'] in passages}
     return found
 
 
 def main(folder, work):
     want = hashes()
     with open(f'{HERE}/run/earlier_passages.json') as f:
-        passages = set(json.load(f))
+        passages = json.load(f)          # {digest of a text: the passage that it was cut from}
+    paths = sorted(glob.glob(f'{folder}/data/corpus/*.gz'))
     with ProcessPoolExecutor(4) as pool:
-        found = set().union(*pool.map(look, [(p, want, passages) for p in sorted(glob.glob(f'{folder}/data/corpus/*.gz'))]))
-    texts = {d: s for d, _, s in sorted(found)}
-    titles = sorted({article(t) for _, t, _ in found})
-    count = {'texts': len(want), 'found again by their hash': len(want & set(texts)), 'texts of theirs and of the passages': len(texts), 'articles': len(titles)}
-    with open(f'{work}/earlier.json', 'x') as f:
-        json.dump(texts, f, ensure_ascii=False)
+        found = set().union(*pool.map(look, [(p, want, set(passages.values())) for p in paths]))
+    texts, titles = {d: s for d, _, s, _ in sorted(found)}, sorted({article(t) for _, t, _, _ in found})
+    there = {i for *_, i in found}
+    lost = [d for d in want if d not in texts and passages.get(d) not in there]
+    if lost:
+        raise SystemExit(f'{len(lost)} earlier texts are not in the corpus')
+    count = {'texts': len(want), 'found again by their hash': len(want & set(texts)), 'by their passage': len(want - set(texts)), 'texts of theirs and of the passages': len(texts), 'articles': len(titles)}
+    data = json.dumps(texts, ensure_ascii=False).encode()
+    with open(f'{work}/earlier.json', 'xb') as f:
+        f.write(data)
     with open(f'{HERE}/run/left_out.json', 'w') as f:
-        json.dump({'count': count, 'articles': titles}, f, indent=0)
+        json.dump({'count': count, 'earlier.json': hashlib.sha256(data).hexdigest(), 'corpus': {os.path.basename(p): sha(p) for p in paths}, 'articles': titles}, f, indent=0)
         f.write('\n')
     print(count)
 

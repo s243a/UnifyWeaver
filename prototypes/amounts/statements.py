@@ -19,6 +19,9 @@ MASS = {'kilograms': 1, 'pounds': .45359237, 'tonnes': 1000}
 UNITS = {'length': LENGTH, 'area': AREA, 'mass': MASS}
 TONS = {'tons': 1000}          # only for the converted statement, and never to ask in
 TON = 907.18474, 1000, 1016.0469088
+# units that amounts.pl finds too, but that no statement is asked in
+ALSO = {'length': {'yards': .9144}, 'mass': {'short tons': TON[0], 'long tons': TON[2]},
+        'area': {'square yards': .9144 ** 2, 'square inches': .0254 ** 2, 'square centimetres': 1e-4, 'square millimetres': 1e-6}}
 CUES = {'height': r'\b(tall|high|height)\b', 'length': r'\b(long|length)\b', 'width': r'\b(wide|width)\b', 'depth': r'\b(deep|depth)\b', 'elevation': r'\b(elevation|altitude|sea level)\b'}
 SAY = {'height': 'is {w} than {n} tall', 'length': 'is {w} than {n} long', 'width': 'is {w} than {n} wide', 'depth': 'is {w} than {n} deep', 'elevation': 'is {w} than {n} above sea level',
        'area': 'has an area of {w} than {n}', 'weight': 'weighs {w} than {n}'}
@@ -95,36 +98,40 @@ def draw(doc, amounts, r):
     return {'sentence': doc.text, 'thing': h.i, 'prop': prop, 'way': way, 'n': n, 'statement': f'{name} {say}.', 'size': f'{show(shown)} {u}', 'dim': dim}
 
 
-def converted(x, doc, amounts):
-    """The statement in the unit of the amount of its kind nearest to the thing, the earlier of two equally near ones. It may not know which amount was drawn."""
-    for _, f, e in sorted((abs(f - x['thing']), f, e) for f, e, d, *_ in amounts if d == x['dim']):
-        words = [t.lower_ for t in doc[f:e + 1]]
-        for i in range(len(words) - 1, -1, -1):
-            u = WORDS.get(words[i], words[i])
-            if x['dim'] == 'area' and u in LENGTH:
-                u = 'square ' + u
-            if u == 'tons' and i and words[i - 1] in ('metric', 'short', 'long'):
-                u = 'tonnes' if words[i - 1] == 'metric' else 'pounds'          # a unit with one size
-            k = {**UNITS[x['dim']], **(TONS if x['dim'] == 'mass' else {})}.get(u)
-            if k:
-                n = rounded(x['n'] / k, 3)
-                if not same_side(x, n, u, k, amounts):
-                    raise ValueError('the converted number is on another side of a bound')
-                return x['statement'].replace(f"than {x['size']}", f'than {show(n)} {u}')
-    return x['statement']
+def name_of(dim, k1, k2):
+    """What the converter calls the unit that amounts.pl found, by its size. Every unit that amounts.pl can find has a name here, and anything else stops."""
+    if k1 != k2:
+        if (k1, k2) != (TON[0], TON[2]):
+            raise ValueError('two sizes for one unit')
+        return 'tons', TONS['tons']
+    for u, k in {**UNITS[dim], **ALSO[dim]}.items():
+        if math.isclose(k, k1, rel_tol=1e-9):
+            return u, k
+    raise ValueError(f'no name for a unit of {k1}')
+
+
+def converted(x, amounts):
+    """The statement in the unit of the amount of its kind nearest to the thing, the earlier of two equally near ones. It may not know which amount was drawn.
+    None if the number, with its three figures, is then on another side of a bound for any ton that could be meant."""
+    *_, k1, k2 = min((abs(f - x['thing']), f, e, k1, k2) for f, e, d, _, _, k1, k2 in amounts if d == x['dim'])
+    u, k = name_of(x['dim'], k1, k2)
+    n = rounded(x['n'] / k, 3)
+    return x['statement'].replace(f"than {x['size']}", f'than {show(n)} {u}') if same_side(x, n, u, k, amounts) else None
+
+
+def side(a, b):
+    return (a > b) - (a < b)
 
 
 def same_side(x, n, u, k, amounts):
-    """Whichever ton is meant, is the converted number on the same side of every bound as the number itself? One meaning holds for the whole sentence."""
+    """Is the converted number strictly above or strictly below every bound, as the number itself is, whichever ton is meant? One meaning holds for the whole sentence."""
     for ton in TON:
         now = n * (ton if u == 'tons' else k)
         for _, _, d, lo, hi, k1, k2 in amounts:
             if d == x['dim']:
                 for b, unit in ((lo, k1), (hi, k2)):
-                    if 0 < b < math.inf:
-                        mine = b / unit * ton if k1 != k2 else b
-                        if (now > mine) != (x['n'] > b):
-                            return False
+                    if 0 < b < math.inf and (side(x['n'], b) == 0 or side(now, b / unit * ton if k1 != k2 else b) != side(x['n'], b)):
+                        return False
     return True
 
 
