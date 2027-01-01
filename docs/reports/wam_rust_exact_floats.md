@@ -28,14 +28,15 @@ all use it. `float_order` is the standard order that goes with it: a NaN first, 
 `sort/2` agree with `==`. `compare_exact`, which `setof/3` and `bagof/3` use on the cell machine,
 had this order for floats already.
 
-`is/2`, the increment instruction and the numbers of `aggregate_all/3` make an integer only of
-a result that is a whole number. A float on the left of `is/2` must be the same float.
+`is/2`, the increment instruction and the numbers of `aggregate_all/3` made an integer only of
+a result that is a whole number; since D177 a float result is a float (see
+`wam_rust_number_types.md`). A float on the left of `is/2` must be the same float.
 
 `nan_seen` and `has_nan` are gone. They stopped the short cut "the same cell is equal" when a
 NaN or an infinity could be inside.
 
-`=:=`, `<` and the other arithmetic comparisons were exact, and stay as they are:
-`0.0 =:= -0.0` is true.
+`=:=`, `<` and the other arithmetic comparisons did not use the epsilon, and stay as they
+are: `0.0 =:= -0.0` is true.
 
 ## Checks
 
@@ -49,11 +50,8 @@ NaN or an infinity could be inside.
 
 ## Left as they are
 
-All three were so before, and are pinned in the test.
+This was so before, and is pinned in the test. (Two others, a whole float result that became
+an integer and `X is 1.0e300`, are right since D177: `wam_rust_number_types.md`.)
 
-- A whole result is an integer: `X is 2.0 * 1.5` gives `3`, not `3.0`, and `1.0 is 1`
-  succeeds. The runtime evaluates in `f64` and does not keep the type.
-- A whole result past the 64-bit integers becomes the largest one: `X is 1.0e300` gives
-  9223372036854775807.
 - `compare/3` and the sorting builtins round an integer to `f64`, so 9007199254740992 and
   9007199254740993 compare `=` although they are not `==`. `compare_exact` does not.

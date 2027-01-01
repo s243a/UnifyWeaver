@@ -681,28 +681,15 @@ wam_instruction_arm('Instruction::ReturnAdd1(out_reg, in_reg)', Body) :-
                     Some(val) => self.deref_var(&val),
                     None => return false,
                 };
-                let result = match in_val {
-                    Value::Integer(n) => Value::Integer(n + 1),
-                    Value::Float(f) => {
-                        let next = f + 1.0;
-                        if next.fract() == 0.0 {
-                            Value::Integer(next.round() as i64)
-                        } else {
-                            Value::Float(next)
-                        }
-                    }
-                    Value::Atom(s) => match s.parse::<f64>() {
-                        Ok(f) => {
-                            let next = f + 1.0;
-                            if next.fract() == 0.0 {
-                                Value::Integer(next.round() as i64)
-                            } else {
-                                Value::Float(next)
-                            }
-                        }
-                        Err(_) => return false,
-                    },
-                    _ => return false,
+                let n = match in_val {
+                    Value::Integer(n) => Some(Num::I(n)),
+                    Value::Float(f) => Some(Num::F(f)),
+                    Value::Atom(s) => Num::parse(&s),
+                    _ => None,
+                };
+                let result = match n.and_then(|n| Num::eval2("+", n, Num::I(1))) {
+                    Some(r) => r.to_value(),
+                    None => return false,
                 };
                 let out_val = match self.get_reg_r(*out_reg) {
                     Some(val) => val,
@@ -1028,6 +1015,7 @@ wam_instruction_arm('Instruction::BuiltinCall(op, arity)', Body) :-
     Body = '                if self.execute_builtin(op, *arity) {
                     true
                 } else if self.thrown_ball.is_some() || Self::is_runtime_builtin(op) {
+                    self.end_numberless_aggregate(op);
                     false
                 } else {
                     self.unresolved_goal("builtin_call", op)
@@ -1058,6 +1046,7 @@ wam_instruction_arm('Instruction::BuiltinCallR(route, op, arity)', Body) :-
                         {
                             // Routes ARITH..META: a family names `op`, so a
                             // false is the builtin failing.
+                            self.end_numberless_aggregate(op);
                             false
                         } else {
                             // D147: no family names `op`.
@@ -1869,22 +1858,17 @@ compile_execute_arith_builtin_to_rust(Code) :-
                 };
                 if let Some(result) = self.eval_arith(&expr) {
                     let lhs = self.get_reg_raw("A1").map(|v| self.deref_var(&v));
-                    // Bind as integer if the result is a whole number
-                    let final_val = if result.fract() == 0.0 {
-                        Value::Integer(result.round() as i64)
-                    } else {
-                        Value::Float(result)
-                    };
+                    let final_val = result.to_value();
                     match lhs {
                         Some(Value::Unbound(ref var_name)) => {
                             self.set_reg_str("A1", final_val.clone());
                             self.bind_var(var_name, final_val);
                             self.pc += 1; true
                         }
-                        Some(Value::Integer(n)) if (n as f64) == result => {
+                        Some(Value::Integer(n)) if result.same(Num::I(n)) => {
                             self.pc += 1; true
                         }
-                        Some(Value::Float(f)) if same_float(f, result) => {
+                        Some(Value::Float(f)) if result.same(Num::F(f)) => {
                             self.pc += 1; true
                         }
                         _ => false,
@@ -1895,16 +1879,7 @@ compile_execute_arith_builtin_to_rust(Code) :-
                 let v1 = self.get_reg_raw("A1").map(|v| self.deref_var(&v)).and_then(|v| self.eval_arith(&v));
                 let v2 = self.get_reg_raw("A2").map(|v| self.deref_var(&v)).and_then(|v| self.eval_arith(&v));
                 if let (Some(n1), Some(n2)) = (v1, v2) {
-                    let ok = match op {
-                        ">/2" => n1 > n2,
-                        "</2" => n1 < n2,
-                        ">=/2" => n1 >= n2,
-                        "=</2" => n1 <= n2,
-                        "=:=/2" => n1 == n2,
-                        "=\\\\=/2" => !n1.is_nan() && !n2.is_nan() && n1 != n2,
-                        _ => false,
-                    };
-                    if ok { self.pc += 1; true } else { false }
+                    if Num::compare(op, n1, n2) { self.pc += 1; true } else { false }
                 } else { false }
             }
             "==/2" => {
@@ -1970,7 +1945,7 @@ compile_execute_io_builtin_to_rust(Code) :-
         match derefed {
             Value::Atom(text) => text.as_str().to_string(),
             Value::Integer(number) => number.to_string(),
-            Value::Float(number) => number.to_string(),
+            Value::Float(number) => float_text(number),
             Value::Bool(boolean) => boolean.to_string(),
             Value::Unbound(name) => {
                 if name.is_empty() { "_".to_string() } else { name.as_str().to_string() }
@@ -3796,7 +3771,7 @@ compile_execute_term_builtin_to_rust(Code) :-
         match derefed {
             Value::Atom(s) => Self::term_atom_text(&s),
             Value::Integer(n) => n.to_string(),
-            Value::Float(f) => f.to_string(),
+            Value::Float(f) => float_text(f),
             Value::Bool(b) => b.to_string(),
             Value::Unbound(name) => name.as_str().to_string(),
             Value::List(items) => {
@@ -5860,7 +5835,7 @@ compile_execute_ext_builtin_to_rust(Code) :-
     fn value_atomic_text(v: &Value) -> Option<String> {
         match v {
             Value::Integer(n) => Some(n.to_string()),
-            Value::Float(f) => Some(format!("{}", f)),
+            Value::Float(f) => Some(float_text(*f)),
             other => Self::value_atom_name(other),
         }
     }
@@ -6980,7 +6955,7 @@ compile_execute_ext_builtin_to_rust(Code) :-
                     _ => {
                         let text = match self.get_reg_raw("A2").map(|v| self.deref_var(&v)) {
                             Some(Value::Integer(n)) => n.to_string(),
-                            Some(Value::Float(f)) => format!("{}", f),
+                            Some(Value::Float(f)) => float_text(f),
                             _ => return false,
                         };
                         if self.unify(&v1, &Value::Atom(text.into())) { self.pc += 1; true } else { false }
@@ -7008,7 +6983,7 @@ compile_execute_ext_builtin_to_rust(Code) :-
                 // Number -> String direction.
                 let text = match self.get_reg_raw("A1").map(|v| self.deref_var(&v)) {
                     Some(Value::Integer(n)) => n.to_string(),
-                    Some(Value::Float(f)) => format!("{}", f),
+                    Some(Value::Float(f)) => float_text(f),
                     _ => return false,
                 };
                 let a2 = self.get_reg_raw("A2").unwrap_or(Value::Uninit);
@@ -8213,12 +8188,11 @@ compile_resume_naf_to_rust(Code) :-
     Code = ''.
 
 compile_eval_arith_to_rust(Code) :-
-    Code = '    /// Evaluate an arithmetic expression to a float.
-    /// TODO: Implement a dual integer/float arithmetic path for better performance and precision.
-    fn eval_arith(&self, expr: &Value) -> Option<f64> {
+    Code = '    /// Evaluate an arithmetic expression (see `Num`).
+    fn eval_arith(&self, expr: &Value) -> Option<Num> {
         match expr {
-            Value::Integer(n) => Some(*n as f64),
-            Value::Float(f) => Some(*f),
+            Value::Integer(n) => Some(Num::I(*n)),
+            Value::Float(f) => Some(Num::F(*f)),
             Value::Ref(addr) => {
                 // Dereference heap structure
                 let derefed = self.deref_heap(expr);
@@ -8241,15 +8215,13 @@ compile_eval_arith_to_rust(Code) :-
                 // Try register dereference
                 if name.starts_with(\'A\') || name.starts_with(\'X\') || name.starts_with(\'Y\') {
                     self.get_reg(name).and_then(|v| self.eval_arith(&v))
-                } else if let Ok(n) = name.parse::<f64>() {
-                    Some(n)
-                } else { None }
+                } else { Num::parse(name) }
             }
             _ => None,
         }
     }
 
-    fn eval_arith_compound(&self, op: &str, args: &[Value]) -> Option<f64> {
+    fn eval_arith_compound(&self, op: &str, args: &[Value]) -> Option<Num> {
         // Strip arity suffix from functor (e.g. "+/2" -> "+"). Only a
         // trailing `/<digits>`: a bare `/` or `//` (a term copied out with
         // its bare functor name, e.g. across the heap-cell machine\'s
@@ -8259,36 +8231,11 @@ compile_eval_arith_to_rust(Code) :-
                 && op[slash + 1..].bytes().all(|b| b.is_ascii_digit()) => &op[..slash],
             _ => op,
         };
-        if args.len() == 2 {
-            let a = self.eval_arith(&args[0])?;
-            let b = self.eval_arith(&args[1])?;
-            match bare_op {
-                "+" => Some(a + b),
-                "-" => Some(a - b),
-                "*" => Some(a * b),
-                "/" if b != 0.0 => Some(a / b),
-                "//" if b != 0.0 => Some((a / b).trunc()),
-                "mod" if b != 0.0 => {
-                    let remainder = a % b;
-                    if remainder != 0.0
-                        && (remainder.is_sign_negative() != b.is_sign_negative())
-                    {
-                        Some(remainder + b)
-                    } else {
-                        Some(remainder)
-                    }
-                }
-                "**" => Some(a.powf(b)),
-                _ => None,
-            }
-        } else if args.len() == 1 {
-            let a = self.eval_arith(&args[0])?;
-            match bare_op {
-                "-" => Some(-a),
-                "abs" => Some(a.abs()),
-                _ => None,
-            }
-        } else { None }
+        match args {
+            [a] => Num::eval1(bare_op, self.eval_arith(a)?),
+            [a, b] => Num::eval2(bare_op, self.eval_arith(a)?, self.eval_arith(b)?),
+            _ => None,
+        }
     }'.
 
 % ============================================================================

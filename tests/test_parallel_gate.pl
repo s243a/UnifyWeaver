@@ -214,6 +214,32 @@ test(transform_declines_all_cheap) :-
     assertion(\+ parallel_aggregate_transform(
         findall(Y, (pg_fact(X), pg_cheap(X, Y)), _), M, dseed5, _, _)).
 
+% The helpers collect the value of a variable, they do not evaluate: an
+% aggregate of an expression stays sequential.
+test(transform_declines_an_expression, [forall(member(Kind, [sum, max, min]))]) :-
+    build(M),
+    Spec =.. [Kind, Y * 2],
+    Goal = (pg_fact(X), pg_down(X, Y)),
+    assertion(\+ parallel_aggregate_transform(aggregate_all(Spec, Goal, _), M, dseed7, _, _)),
+    % the same, written out
+    Written = (pg_fact(X1), pg_down(X1, Z), V is Z * 2),
+    WrittenSpec =.. [Kind, V],
+    assertion(\+ parallel_aggregate_transform(aggregate_all(WrittenSpec, Written, _), M, dseed7, _, _)),
+    VarSpec =.. [Kind, Y],
+    assertion(once(parallel_aggregate_transform(aggregate_all(VarSpec, Goal, _), M, dseed7, _, _))).
+
+% A goal known only at run time may end in an evaluation: it stays sequential,
+% and looking at it neither loops nor binds it.
+test(transform_declines_an_unknown_goal, [forall(member(Kind, [sum, max, min]))]) :-
+    build(M),
+    Spec =.. [Kind, V],
+    forall(member(Goal, [_, (pg_fact(_), _), (pg_fact(X), pg_down(X, V), _)]),
+           ( Agg = aggregate_all(Spec, Goal, _),
+             copy_term(Agg, Before),
+             assertion(\+ parallel_gate:agg_value_type(Agg, _, _)),
+             assertion(\+ parallel_aggregate_transform(Agg, M, dseed7, _, _)),
+             assertion(Agg =@= Before) )).
+
 test(transform_declines_non_aggregate) :-
     build(M),
     assertion(\+ parallel_aggregate_transform(pg_down(3, _L), M, dseed6, _, _)).

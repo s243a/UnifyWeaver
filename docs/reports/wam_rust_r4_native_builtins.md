@@ -89,7 +89,7 @@ nested `"[|]/2"` structure, `[]` the atom.
 | builtin | today's rule kept |
 | --- | --- |
 | `member/2`, `memberchk/2` | proper list only (a partial list, `[]` or a non-list fails without error); unify first-to-second |
-| `is/2`, comparisons | every expression is an `f64` (`+ - * / // mod **`, unary `- abs`; `/` and `//` and `mod` fail on a zero divisor; a numeric atom parses with `str::parse::<f64>`); a result within `f64::EPSILON` of a whole number binds an integer (`round() as i64`, saturating); a bound left side compares as `f64`; `=\=` is false on NaN; an unbound or non-numeric operand fails (no error) |
+| `is/2`, comparisons | (until D177, see `wam_rust_number_types.md`) every expression is an `f64` (`+ - * / // mod **`, unary `- abs`; `/` and `//` and `mod` fail on a zero divisor; a numeric atom parses with `str::parse::<f64>`); a result within `f64::EPSILON` of a whole number binds an integer (`round() as i64`, saturating); a bound left side compares as `f64`; `=\=` is false on NaN; an unbound or non-numeric operand fails (no error) |
 | `==/2`, `\==/2` | `identical` (R2a) |
 | `@<` family, `compare/3` | `compare_std` (R2a: Float before Integer, 2^53 neighbours Equal, `[a]` Equal to `f(b,c)`, ...) |
 | `sort/2`, `msort/2` | G0's design: the deref'd element cells, `sort_by(compare_std)` (std's stable sort, so non-transitive comparisons take today's path), `dedup_by(compare_std == Equal)` with today's argument order, one `mk_list` |

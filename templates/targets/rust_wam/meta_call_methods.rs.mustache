@@ -192,36 +192,41 @@
 
     /// A number for aggregate_all/3's sum/max/min: numbers as they are, any
     /// other term evaluated as is/2 evaluates it.
-    fn aggregate_number(&self, v: &Value) -> Option<Value> {
+    fn aggregate_number(&self, v: &Value) -> Option<Num> {
         match v {
-            Value::Integer(_) | Value::Float(_) => Some(v.clone()),
-            _ => self.eval_arith(v).map(|r| {
-                if r.fract() == 0.0 {
-                    Value::Integer(r.round() as i64)
-                } else {
-                    Value::Float(r)
-                }
-            }),
+            Value::Integer(n) => Some(Num::I(*n)),
+            Value::Float(f) => Some(Num::F(*f)),
+            _ => self.eval_arith(v),
         }
     }
 
-    fn aggregate_as_f64(v: &Value) -> f64 {
-        match v {
-            Value::Integer(n) => *n as f64,
-            Value::Float(f) => *f,
-            _ => f64::NAN,
+    /// A compiled aggregate_all(sum(E), G, R) runs `G, V is E` for each answer
+    /// (max and min too). Where E has no number (a zero divisor, past 64 bits)
+    /// the aggregate has none: it fails, as the called form does, and does not
+    /// leave the answer out. Called when the builtin `op` of the current
+    /// instruction has failed; `is/2` with an unbound left side fails only
+    /// without a number. The frame must be the one of this `end_aggregate`: its
+    /// continuation says so. The caller goes on to backtrack, past the aggregate.
+    fn end_numberless_aggregate(&mut self, op: &str) {
+        if op != "is/2"
+            || !matches!(self.code.get(self.pc), Some(Instruction::EndAggregate(_)))
+            || !matches!(self.get_reg_raw("A1").map(|v| self.deref_var(&v)), Some(Value::Unbound(_)))
+        {
+            return;
         }
-    }
-
-    /// Whether n takes the place of best in max or min. Of an equal integer
-    /// and float it is the float, as in SWI-Prolog.
-    fn aggregate_replaces(n: &Value, best: &Value, want_max: bool) -> bool {
-        if let (Value::Integer(a), Value::Integer(b)) = (n, best) {
-            return if want_max { a > b } else { a < b };
+        let frame = self.choice_points.iter().rposition(|c| {
+            c.builtin_state.as_ref().map_or(false, |b| b.name == "aggregate_frame")
+        });
+        if let Some(i) = frame {
+            let state = self.choice_points[i].builtin_state.as_ref().expect("an aggregate frame");
+            if matches!(&state.args[0], Value::Atom(t) if matches!(t.as_str(), "sum" | "max" | "min"))
+                && state.data[0] == Value::Integer(self.pc as i64 + 2)
+            {
+                // The accumulator of the enclosing aggregate comes back.
+                self.aggregate_acc = state.data[1..].to_vec();
+                self.choice_points.truncate(i);
+            }
         }
-        let (a, b) = (Self::aggregate_as_f64(n), Self::aggregate_as_f64(best));
-        let tie = matches!((n, best), (Value::Float(_), Value::Integer(_))) && a == b;
-        tie || if want_max { a > b } else { a < b }
     }
 
     /// aggregate_all/3 called as a goal: from a meta-call, and where the
@@ -269,16 +274,16 @@
                 let mut saw_float = false;
                 for item in &items {
                     match self.aggregate_number(item) {
-                        Some(Value::Integer(n)) => { sum_i = sum_i.wrapping_add(n); sum_f += n as f64; }
-                        Some(Value::Float(f)) => { saw_float = true; sum_f += f; }
-                        _ => return false,
+                        Some(Num::I(n)) => { sum_i = sum_i.wrapping_add(n); sum_f += n as f64; }
+                        Some(Num::F(f)) => { saw_float = true; sum_f += f; }
+                        None => return false,
                     }
                 }
                 if saw_float { Value::Float(sum_f) } else { Value::Integer(sum_i) }
             }
             "max" | "min" => {
                 let want_max = kind == "max";
-                let mut best: Option<Value> = None;
+                let mut best: Option<Num> = None;
                 for item in &items {
                     let n = match self.aggregate_number(item) {
                         Some(n) => n,
@@ -287,38 +292,39 @@
                     best = match best {
                         None => Some(n),
                         Some(b) => {
-                            if Self::aggregate_replaces(&n, &b, want_max) { Some(n) } else { Some(b) }
+                            if n.replaces(b, want_max) { Some(n) } else { Some(b) }
                         }
                     };
                 }
                 match best {
-                    Some(b) => b,
+                    Some(b) => b.to_value(),
                     None => return false,
                 }
             }
             "max_w" | "min_w" => {
                 let want_max = kind == "max_w";
-                let mut best: Option<(Value, Value)> = None;
+                let mut best: Option<(Num, Value)> = None;
                 for item in &items {
                     let (x, w) = match item {
                         Value::Str(_, a) if a.len() == 2 => (self.deref_heap(&a[0]), a[1].clone()),
                         _ => return false,
                     };
-                    if !matches!(x, Value::Integer(_) | Value::Float(_)) {
-                        return false;
-                    }
+                    let x = match x {
+                        Value::Integer(n) => Num::I(n),
+                        Value::Float(f) => Num::F(f),
+                        _ => return false,
+                    };
                     best = match best {
                         None => Some((x, w)),
                         Some((bx, bw)) => {
-                            let (fx, fb) = (Self::aggregate_as_f64(&x), Self::aggregate_as_f64(&bx));
-                            if (want_max && fx > fb) || (!want_max && fx < fb) { Some((x, w)) } else { Some((bx, bw)) }
+                            if x.beats(bx, want_max) { Some((x, w)) } else { Some((bx, bw)) }
                         }
                     };
                 }
                 match best {
                     Some((x, w)) => {
                         let name = if want_max { "max" } else { "min" };
-                        Value::strv(name.to_string(), vec![x, w])
+                        Value::strv(name.to_string(), vec![x.to_value(), w])
                     }
                     None => return false,
                 }
