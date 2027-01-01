@@ -375,6 +375,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     for hidden in ("--want", "--card"):
         p.add_argument(hidden, help=argparse.SUPPRESS)
     p.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(prepare="numpy")                   # no library here; gpu_check_sweep's checks of the machine ask
     a = ap.parse_args(argv)
     return child(a) if a.child else watch(a)
 
