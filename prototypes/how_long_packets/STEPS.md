@@ -14,3 +14,12 @@ For whoever runs the readers of `../how_long` once. The rules are in [`../how_lo
 8. Print `setup/`, `replies/` and `receipts/` as one compressed base64 text (`tar cJ`), in pieces if it is long, with its SHA-256. Don't look at, count or compare answers. Keep WORK, because a third reader comes later: it gets the items on which the first two differ.
 
 A try without a receipt is never sent again. Nothing is installed, changed, committed, pushed or posted.
+
+## The third reader
+
+Once, after the first two are done, in the same WORK and with John's own yes for it.
+
+1. `claude --version` must still be 2.1.358, the version of the setup. If it isn't, send nothing and say so.
+2. `python3 third.py WORK` writes `packets/t000.txt`, 54 items, SHA-256 `7d894a0ccf9d1d7c246f8206f0a749daf9bf2a379229bc0f9ff35dca5bf3e184`. Another hash: send nothing and say so.
+3. In `../how_long`, without any variable whose name begins with `CLAUDE`, as before: `python3 reading.py claude WORK t000 C`. Once more only if it says that the reply is in a wrong form.
+4. Print `receipts/t000_C*.json` and `replies/t000_C*.txt` as one compressed base64 text (`tar cJ`) with its SHA-256. Don't look at, count or compare answers.
