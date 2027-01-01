@@ -1,0 +1,65 @@
+# Part B. One set of 4 sentences for each line: one | other | place | what fits the one | what fits the other
+# No noun, goal verb or pair of motion verbs is used in two sets, so each set is a family of its own. pairs.py checks that.
+# clear: a job or habit of one of the two
+nurse | mechanic | village | treat the patient | repair the engine
+baker | tailor | market | knead the dough | sew a jacket
+farmer | dentist | valley | plow the soil | pull the tooth
+plumber | pianist | hotel | unclog the drain | tune the piano
+barber | sailor | harbor | trim the beard | hoist the sail
+chef | lawyer | courthouse | season the soup | defend the client
+painter | surgeon | hospital | varnish the portrait | remove the tumor
+butcher | librarian | library | slice the ham | catalog the books
+firefighter | teacher | school | extinguish the blaze | grade the exams
+gardener | astronomer | observatory | prune the roses | photograph the comet
+fisherman | priest | chapel | net the salmon | bless the baby
+carpenter | singer | theater | saw the plank | perform the song
+miner | banker | quarry | dig the coal | approve the loan
+beekeeper | electrician | orchard | harvest the honey | rewire the lamp
+detective | dancer | mansion | question the suspect | rehearse the ballet
+pilot | jeweler | airport | land the plane | polish the diamond
+thief | policeman | museum | steal the necklace | arrest the burglar
+undertaker | journalist | cemetery | lower the coffin | interview the widow
+florist | blacksmith | stable | arrange the tulips | forge the horseshoe
+referee | shepherd | stadium | call the foul | shear the flock
+mathematician | lumberjack | forest | prove the theorem | fell the oak
+programmer | cowboy | ranch | debug the software | lasso the bull
+pharmacist | gangster | warehouse | dispense the pills | crack the safe
+archaeologist | grocer | desert | excavate the tomb | weigh the apples
+optician | trumpeter | parade | fit the glasses | blow the trumpet
+diver | tanner | reef | explore the wreck | tan the leather
+translator | roofer | embassy | interpret the speech | shingle the roof
+locksmith | waiter | restaurant | pick the lock | serve the dessert
+glazier | brewer | brewery | replace the window | ferment the barley
+cartographer | wrestler | island | map the coast | pin the opponent
+chemist | soldier | fortress | distill the acid | guard the gate
+poet | butler | castle | recite the verse | announce the guests
+geologist | hairdresser | volcano | sample the lava | braid the hair
+potter | accountant | studio | glaze the vase | audit the company
+milkmaid | knight | meadow | milk the cow | slay the dragon
+judge | acrobat | circus | sentence the prisoner | juggle the torches
+# odd: animals, or things that could hardly do it
+cat | dog | store | chase a mouse | bury a bone
+fox | rabbit | garden | hunt the hen | nibble the carrots
+bear | squirrel | river | catch a trout | hide the acorns
+spider | bee | barn | spin a web | pollinate the clover
+owl | horse | field | swoop the vole | haul the cart
+wolf | sheep | hill | devour the lamb | graze the grass
+eagle | mole | mountain | carry the prey | tunnel the lawn
+beaver | monkey | lake | dam the stream | peel the banana
+robot | ghost | factory | weld the pipe | haunt the attic
+tractor | ambulance | crossroads | tow the trailer | rush the victim
+parrot | elephant | jungle | mimic the whistle | uproot the tree
+hamster | snake | cellar | gnaw the cheese | swallow the egg
+# open: either could want it
+boy | girl | shop | buy some candy | fly the kite
+uncle | aunt | station | meet the train | greet the cousin
+neighbor | stranger | bridge | watch the sunset | cross the canal
+king | queen | palace | host the banquet | sign the treaty
+student | professor | campus | attend the lecture | borrow the textbook
+husband | wife | beach | rent a boat | collect the shells
+landlord | tenant | courtyard | discuss the lease | settle the dispute
+tourist | guide | temple | admire the statue | light the candle
+actor | director | cinema | see the film | promote the sequel
+mayor | governor | town | open the fair | inspect the damage
+bride | groom | church | taste the cake | choose the rings
+coach | player | arena | study the rival | celebrate the victory

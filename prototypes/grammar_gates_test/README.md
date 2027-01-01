@@ -1,0 +1,43 @@
+# Do the grammar's rule gates help on real sentences?
+
+The test that [PLAN.md](PLAN.md) describes. **Built, not run:** no sentence has been judged, by a model or a person, and there is no result. BERT and the embedding model haven't been run on it either.
+
+| File | What it does |
+|---|---|
+| `gather.py`, `wordnet.py` | Part A: find clauses in the Wikipedia corpus, and say what kind each word is (spaCy's tags, WordNet 3.0's first meaning) |
+| `readings.pl` | SWI-Prolog reads each with the bounded grammar |
+| `draw.py`, `items.json` | The 2,863 clauses drawn by hash, without their text, and which verbs are held back together |
+| `sets.txt`, `pairs.py`, `pairs.json` | Part B: the 240 written sentences, each with exactly two readings by SWI-Prolog |
+| `CODEBOOK_A.md`, `CODEBOOK_B.md`, `packets.py` | What a judge is told, and how a reply must look |
+| `arms.py`, `score.py`, `score_pairs.py`, `settings.json` | The arms, the scoring, and when to stop instead |
+| `calibrate.py` | The whole procedure on planted answers |
+| `fit_bert.py`, `ask.pl` | How well each of the two fits the blank, and John's questions as blanks in templates. For practice |
+| `test_gates_test.py` | Tests, all on made-up answers |
+
+```bash
+pip install spacy==3.8.21 numpy && python3 -m spacy download en_core_web_sm     # 3.8.0
+git clone https://github.com/airbagdeer/relever                                 # ed075c6, CC BY-SA
+# WordNet: packages/corpora/wordnet.zip of nltk_data, hash in wordnet.py
+W=...                                                                           # a folder outside any repository
+python3 gather.py find relever/data/corpus $W && python3 gather.py words $W wordnet.zip    # 2 minutes on 4 cores
+swipl readings.pl $W/words.jsonl $W/readings_0.jsonl
+python3 draw.py $W && python3 pairs.py                                          # the same items.json and pairs.json
+python3 test_gates_test.py                                                      # seconds; needs swipl and torch for all of them
+```
+
+## What came through
+
+| | Clauses |
+|---|---:|
+| found with only words that the grammar has a place for, and of a shape that is wanted | 161,450 |
+| whose tags could fit | 8,066 |
+| read by the grammar, each in exactly one way | 8,034 |
+| left after the limits for each verb and article, and without near-copies | 2,863 |
+| with one gated rule, used once, and one verb: practice / test | 481 / 1,986 |
+| with two verbs: practice / test | 157 / 239 |
+
+## Still to settle before a judge reads anything
+
+- Whether Kimi or Grok can be run cleanly as the third reader, or a fresh Claude takes that place.
+- The programs that send packets and keep receipts are those of [#4753](https://github.com/s243a/UnifyWeaver/pull/4753), which isn't merged.
+- Where the embedding of a sentence and BERT run.
