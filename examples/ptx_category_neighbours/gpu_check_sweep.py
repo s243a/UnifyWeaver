@@ -88,7 +88,8 @@ FULL = {"bytes": 644735727, "sha256": "ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829
         "categories": 2624238, "links": 9914840, "components": 2621658, "levels": 280,
         "sum": 12328088615, "largest": 2622680, "counts_bytes": 10496952,
         "counts_sha256": "c73b3696d2fbed39395d3be8f444591c183f7c7afc8f66e7093c21e24628b24e",
-        # of its picks #4734 kept these numbers, and no hash
+        # the picks that were right in the run of #4752; #4734 kept these numbers of them
+        "picks_sha256": "210d1ff6aded5840931af0f1aa40457c860ad56094f3ba91ea524ac38ea0c3e2",
         "picks": {"with_an_eligible_parent": 2157657, "with_several": 1459379, "other_pick": 318686, "tied_spans": 9209}}
 WRONG = 1                                             # exit codes of the watched process
 STOPPED = 3
@@ -516,6 +517,8 @@ def full(log: Log, by: Dict[str, Dict[str, Any]], card: bool, graph: Path, out: 
     same("the picks", picks, right)
     if numbers != want["picks"]:
         raise Wrong(f"the picks' numbers are not the processor's (got, want): {numbers}, {want['picks']}")
+    if hashlib.sha256(data).hexdigest() != want["picks_sha256"]:
+        raise Wrong("the picks are not the ones known to be right")
     t = time.perf_counter()
     proved("the full graph", lay, sweep, links, gather, pick)
     log("proved", what=["layout", "gather"], seconds=round(time.perf_counter() - t, 2), peak_mb=peak_mb())
@@ -729,6 +732,8 @@ def results(out: Path, log: List[Dict[str, Any]], want: Dict[str, Any]) -> Tuple
         wrong.append("the counts in the log aren't the processor's")
     if {k: right.get(k) for k in want["picks"]} != want["picks"]:
         wrong.append("the picks' numbers in the log aren't the processor's")
+    if right.get("sha256") != want["picks_sha256"]:
+        wrong.append("the right picks in the log aren't the known ones")
     if not right.get("bytes") == picks.get("bytes") == size or not right.get("sha256") or picks.get("sha256") != right["sha256"]:
         wrong.append("the picks in the log aren't the right ones")
     for name, digest in (("counts", want["counts_sha256"]), ("picks", right.get("sha256"))):

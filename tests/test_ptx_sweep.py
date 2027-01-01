@@ -661,12 +661,13 @@ class RunTest(unittest.TestCase):
             order.setdefault(v, len(order) + 1)
         cls.links = [(order[c], order[p]) for c, p in NESTED]
         spans = np.array(reached(len(order), cls.links), "<u4")
-        lay = G.layout(SWEEP, len(order), cls.links)
+        lay, picks = G.layout(SWEEP, len(order), cls.links), G.picked(len(order), cls.links, spans)
         cls.want = {"bytes": len(text.encode()), "sha256": hashlib.sha256(text.encode()).hexdigest(),
                     "categories": len(order), "links": lay.links, "components": lay.comps, "levels": G.levels(lay),
                     "sum": int(spans.sum()), "largest": int(spans.max()), "counts_bytes": 4 * len(order),
                     "counts_sha256": hashlib.sha256(spans.tobytes()).hexdigest(),
-                    "picks": G.pick_numbers(len(order), cls.links, spans, G.picked(len(order), cls.links, spans))}
+                    "picks_sha256": hashlib.sha256(picks.astype("<u4").tobytes()).hexdigest(),
+                    "picks": G.pick_numbers(len(order), cls.links, spans, picks)}
         cls.commit = G.git("rev-parse", "HEAD")
 
     @classmethod
@@ -823,6 +824,9 @@ class RunTest(unittest.TestCase):
         code, receipt = self.run_it("full", "picks", want={"picks": {**self.want["picks"], "tied_spans": 99}})
         self.assertEqual((code, receipt["verdict"]), (1, "failed"))
         self.assertIn("the picks' numbers", receipt["why"][0])
+        code, receipt = self.run_it("full", "picks_hash", want={"picks_sha256": "0" * 64})
+        self.assertEqual((code, receipt["verdict"]), (1, "failed"))
+        self.assertIn("not the ones known to be right", receipt["why"][0])
         code, receipt = self.run_it("full", "late", "--minutes", "0.001")
         self.assertEqual((code, receipt["verdict"]), (3, "incomplete"))
         self.assertRegex(receipt["why"][0], "over 0.06 seconds")
