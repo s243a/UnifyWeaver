@@ -1,0 +1,92 @@
+{
+ "no gain, normal, SD 0.05": {
+  "covers": 0.978,
+  "part 1": 0.011,
+  "both parts": 0.011,
+  "bootstrap covers": 0.929
+ },
+ "no gain, normal, SD 0.25": {
+  "covers": 0.959,
+  "part 1": 0.02,
+  "both parts": 0.02,
+  "bootstrap covers": 0.869
+ },
+ "no gain, skewed, SD 0.05": {
+  "covers": 0.976,
+  "part 1": 0.003,
+  "both parts": 0.003,
+  "bootstrap covers": 0.93
+ },
+ "no gain, skewed, SD 0.25": {
+  "covers": 0.896,
+  "part 1": 0.002,
+  "both parts": 0.002,
+  "bootstrap covers": 0.816
+ },
+ "no gain, two sorts, SD 0.05": {
+  "covers": 0.967,
+  "part 1": 0.015,
+  "both parts": 0.015,
+  "bootstrap covers": 0.923
+ },
+ "no gain, two sorts, SD 0.25": {
+  "covers": 0.969,
+  "part 1": 0.014,
+  "both parts": 0.014,
+  "bootstrap covers": 0.895
+ },
+ "no gain, people and kinds interact strongly": {
+  "covers": 0.975,
+  "part 1": 0.013,
+  "both parts": 0.013,
+  "bootstrap covers": 0.928
+ },
+ "no spread between kinds at all": {
+  "covers": 0.995,
+  "part 1": 0.002,
+  "both parts": 0.002,
+  "bootstrap covers": 0.978
+ },
+ "a gain of 0.25, but only up to one half": {
+  "covers": 0.959,
+  "part 1": 0.882,
+  "both parts": 0.019,
+  "bootstrap covers": 0.874
+ },
+ "6 kinds, gain 0.2, SD 0.15, high 0.85": {
+  "covers": 0.959,
+  "part 1": 0.723,
+  "both parts": 0.719,
+  "bootstrap covers": 0.88
+ },
+ "6 kinds, gain 0.2, SD 0.25, high 0.85": {
+  "covers": 0.951,
+  "part 1": 0.352,
+  "both parts": 0.266,
+  "bootstrap covers": 0.865
+ },
+ "6 kinds, gain 0.4, SD 0.25, high 0.85": {
+  "covers": 0.958,
+  "part 1": 0.872,
+  "both parts": 0.672,
+  "bootstrap covers": 0.872
+ },
+ "8 kinds, gain 0.2, SD 0.15, high 0.85": {
+  "covers": 0.956,
+  "part 1": 0.877,
+  "both parts": 0.876,
+  "bootstrap covers": 0.893
+ },
+ "8 kinds, gain 0.2, SD 0.25, high 0.85": {
+  "covers": 0.956,
+  "part 1": 0.49,
+  "both parts": 0.449,
+  "bootstrap covers": 0.887
+ },
+ "8 kinds, gain 0.4, SD 0.25, high 0.85": {
+  "covers": 0.952,
+  "part 1": 0.972,
+  "both parts": 0.89,
+  "bootstrap covers": 0.883
+ }
+}

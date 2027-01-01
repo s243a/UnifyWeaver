@@ -552,6 +552,7 @@ jobs:
           python3 -m unittest tests.test_word_pair_pool -v
           python3 -m unittest tests.test_word_pair_run -v
           python3 -m unittest tests.test_word_pair_chunks -v
+          python3 -m unittest tests.test_sentence_shape_pool -v
           # Visible-word sense test: score, frozen rule, refusals, tiny BERTs end to end.
           python3 -m unittest tests.test_visible_word_sense -v
 
