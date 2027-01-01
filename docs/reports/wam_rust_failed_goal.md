@@ -34,6 +34,11 @@ rewind. The nine places that run a goal in a trial scope use it, and `SEMI_FALLB
 side of a disjunction) does the same. `TRIAL` is left for trial unification, which sets no
 register. `catch/3`, `predsort/3` and the solve-all scope of `findall/3` saved them already.
 
+`KernelDriver`, which runs a foreign kernel once for each start candidate, had the same gap
+between two starts: `restart` took the heap back and kept the registers of the start before.
+No wrong answer is known, as the wrappers set every register again. Its scope is now
+`KERNEL_DRIVER`, which puts them back too.
+
 In a loop that does nothing but such calls this costs 3 to 5% (150,000 rounds of one failed
 `\+` and one failed `ignore/1`, 0.099 s before and 0.103 s after).
 
@@ -42,7 +47,8 @@ In a loop that does nothing but such calls this costs 3 to 5% (150,000 rounds of
 - `tests/test_wam_rust_failed_goal.pl` (new, in CI): 40 queries on both machines, compared with
   SWI-Prolog, each in a process of its own. On main, 24 of the 80 checks fail, all on the cell
   machine.
-- A unit test of the scope itself in `cell_machine_tests.rs`.
+- Unit tests of the scopes (`cell_machine_tests.rs`) and of the driver, with its registers and
+  with a kernel that runs for several starts (`cell_wam_tests.rs`).
 
 ## Left as it is
 

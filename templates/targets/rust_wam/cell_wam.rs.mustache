@@ -719,6 +719,9 @@ impl BuiltinResult {
 
 /// A scope that only sets the backtrack floor (catch/3's recovery goal).
 const FLOOR_ONLY: ScopePolicy = ScopePolicy { set_floor: true, ..ScopePolicy::TRIAL };
+/// The scope of a `KernelDriver`: a floor, and a rewind (`restart`) that also
+/// takes away the registers that were set since.
+const KERNEL_DRIVER: ScopePolicy = ScopePolicy { set_floor: true, ..ScopePolicy::GOAL_TRIAL };
 
 impl CellWam {
     /// A cell machine for `vm`'s program; `vm` becomes the bridge
@@ -5525,7 +5528,7 @@ impl<'a> KernelDriver<'a> {
                 (n, cw.m.new_var_named(n))
             })
             .collect();
-        let s = cw.m.open_scope(FLOOR_ONLY);
+        let s = cw.m.open_scope(KERNEL_DRIVER);
         KernelDriver { vm, cw: Some(cw), scope: Some(s), temps, pc, cp }
     }
 
@@ -5539,7 +5542,8 @@ impl<'a> KernelDriver<'a> {
     }
 
     /// Back to the state after the temporaries were created (between start
-    /// candidates): the kernel's bindings and choice points are undone.
+    /// candidates): the kernel's bindings and choice points are undone, and
+    /// no argument register is set.
     pub fn restart(&mut self) {
         let cw = self.cw.as_mut().expect("kernel driver in use");
         if let Some(s) = self.scope.as_ref() {
