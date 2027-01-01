@@ -1,31 +1,30 @@
 # PLAWK Stage A2e -- Investigation: typed / slice comparison helpers
 
-**Stage:** A2e Phase 1 (investigation only)
-**Status:** STOP before port -- meaningful hybrid-vs-gawk divergences on the
-selected cluster. Draft PR for review; do not merge; do not port without a
-fresh owner decision on the alternatives below.
+**Stage:** A2e Phase 1 (investigation only) — **Dot Round 1 revise**
+**Status:** STOP before port. John has not chosen an option. Draft PR only;
+do not merge; do not mark ready; no product fragment.
 **Evidence scope:** **Helper-level only.** Oracle
 `tests/fixtures/plawk_stage_a2e/compare_gawk_vs_hybrid_cmp_slices.py` drives the
 hybrid *helper body* extract plus already-ported A2a `@wam_strnum_cmp`. There
 is no PLAWK-on-`main` emitter call site of `@wam_strnum_cmp_slices` to quote.
-**Distinct** from hybrid field routes (`@wam_atom_field_*`,
-`@wam_atom_field_strnum_cmp_{int,double}`, field slice extractors) which need
-`%Value` / field buffers and are out of Stage A2e scope.
+**Distinct** from hybrid field extractors (`@wam_atom_field_*`).
 
 The plunit file `tests/core/test_wam_llvm_awk_strnum_cmp_slices_investigation.pl`
-is a **local characterization receipt** only -- not a hosted CI step (no
-product fragment exists yet).
+is a **local characterization receipt** only — not a hosted CI step.
 
 **Stacked on:** Stage A2d head `4edbef109ea10f858d007726ba16bb3684ce0ab1`
 (`cursor/plawk-a2d-strnum-cmp-int-a91b` / #4771).
 
-Reproduce:
+Reproduce (default = **read-only** verify against committed receipts):
 
 ```bash
 git rev-parse HEAD
 python3 tests/fixtures/plawk_stage_a2e/compare_gawk_vs_hybrid_cmp_slices.py
-# expect: CHARACTERIZATION_OK, PINNED_DISAGREE_COUNT=4, AGREE_COUNT=33
+# expect: CHARACTERIZATION_OK, RECEIPT_OK, PINNED_DISAGREE_COUNT=8, AGREE_COUNT=43, API_FAIL_OK_COUNT=6
 swipl -g run_tests -t halt tests/core/test_wam_llvm_awk_strnum_cmp_slices_investigation.pl
+# regenerate only when intentionally refreshing fixtures:
+#   python3 tests/fixtures/plawk_stage_a2e/compare_gawk_vs_hybrid_cmp_slices.py \
+#     --regenerate tests/fixtures/plawk_stage_a2e
 ```
 
 ## Exact pins
@@ -40,118 +39,129 @@ swipl -g run_tests -t halt tests/core/test_wam_llvm_awk_strnum_cmp_slices_invest
 
 | Symbol | Sig (abbrev) | Hybrid callers | Callees / closure | State touched | A2-ready? |
 |--------|--------------|----------------|-------------------|---------------|-----------|
-| `@wam_strnum_cmp` | `(i8*,i8,i8*,i8)->i32` | `@wam_strnum_cmp_slices`; A2a suite; hybrid tests | `@wam_looks_numeric`, `strtod`, `strcmp` | none | **Already A2a** |
-| `@wam_strnum_cmp_slices` | `(i8*,i64,i8*,i64)->i32` | `plawk_native_codegen` `$I OP $J` / field-vs-strnum-scalar (`field_cmp2`) | `realloc`, `llvm.memcpy`, `@wam_strnum_cmp` (kind=1/1) | private `@wam_strnum_slice_{buf,cap}` scratch globals (not `%WamState` / SV / fields / assoc) | **Candidate** |
-| `@wam_strnum_cmp_int` | `(i8*,i8,i64)->i32` | field slow-path | A2d wrapper → A2c | none new | Already A2d |
-| `@wam_strnum_cmp_double` | `(i8*,i8,double)->i32` | field double route | A2a+A2b | stack 400-byte text buf via A2b | Already A2c |
-| `@wam_i64_cmp_value` | `(i64,i64,i32)->i1` | many field cmp wrappers | none | none | Exact-i64 op encoder; not AWK typed/strnum |
-| `@wam_slice_i64_parse_value` | `(i8*,i64)->%WamI64Parse` | slice i64 cmp | none | needs `%WamI64Parse` type | Strict decimal parse; not strnum |
-| `@wam_slice_i64_cmp_value` | `(i8*,i64,i64,i32)->i1` | runtime_libs | parse + `@wam_i64_cmp_value` | `%WamI64Parse` | Closed but **not** typed/strnum; bypasses A2a–A2d |
-| `@wam_atom_field_strnum_cmp_int` | `(%Value,…)->i1` | emitter guards | field i64 parse / `@wam_atom_field_cstr` / `@wam_strnum_cmp_int` / `@wam_i64_cmp_value` | `%Value`, field extract | **Blocked** (fields) |
-| `@wam_atom_field_strnum_cmp_double` | `(%Value,…)->i1` | emitter | field cstr + `@wam_strnum_cmp_double` | `%Value`, fields | **Blocked** |
-| `@wam_atom_field_i64_cmp_value` | `(%Value,…)->i1` | emitter | field i64 parse + i64 cmp | `%Value`, fields | **Blocked** |
-| `@wam_atom_field_str_cmp_value` | `(%Value,…)->i1` | emitter | field slice + `memcmp` + i64 cmp | `%Value`, fields | **Blocked** |
-| `@wam_atom_field_slice_value` / subslice / eq | slice extractors | emitter / other field helpers | atom/string + sep scan | `%Value`, `%WamSlice`, fields | **Blocked** |
+| `@wam_strnum_cmp` | `(i8*,i8,i8*,i8)->i32` | `@wam_strnum_cmp_slices`; A2a suite | `@wam_looks_numeric`, `strtod`, `strcmp` | none | **Already A2a** |
+| `@wam_strnum_cmp_slices` | `(i8*,i64,i8*,i64)->i32` | `field_cmp2` (`$I OP $J`); `field_scalar_str_resolved` (see callers) | `realloc`, `llvm.memcpy`, `@wam_strnum_cmp` (kind=1/1) | process-global `@wam_strnum_slice_{buf,cap}` | **Candidate** |
+| `@wam_strnum_cmp_int` / `_double` | A2d / A2c | field routes | A2 cascade | none new / A2b text buf | Already ported |
+| `@wam_i64_cmp_value` / `@wam_slice_i64_*` | exact i64 | field wrappers | `%WamI64Parse` | type only | Not typed/strnum |
+| `@wam_atom_field_*` cmp/slice | `%Value…` | emitter | field extract | `%Value`, fields | **Blocked** |
 
-Emitter call-site excerpts (hybrid):
-`tests/fixtures/plawk_stage_a2e/hybrid_emitter_call_sites.txt`.
+Emitter excerpts: `tests/fixtures/plawk_stage_a2e/hybrid_emitter_call_sites.txt`.
 
 ## Selected cluster
 
-**Cluster:** `awk_strnum_cmp_slices` — **one** helper: `@wam_strnum_cmp_slices`.
+**Cluster:** `@wam_strnum_cmp_slices` (one helper). Dot Round 1 confirmed the
+one-helper selection and that the extract matches hybrid
+`strnum.ll.mustache`. Depends only on A2a + host `realloc` /
+`llvm.memcpy`. No field buffers / SV / assoc / `%WamState` layout / format API.
 
-**Why smallest closed:**
+### Hybrid callers (mask-2 and deferred scalar route)
 
-- Depends only on already-ported **A2a** `@wam_strnum_cmp` (+ `@wam_looks_numeric` closure) and host libc/`llvm` symbols already present in default modules: `realloc`, `llvm.memcpy.p0i8.p0i8.i64`.
-- Does **not** require A2b/A2c/A2d formatters, `%Value`, field buffers, SV/assoc, `%WamState` layout changes, or a new format API.
-- Scratch globals `@wam_strnum_slice_buf` / `@wam_strnum_slice_cap` are private NUL-termination buffers (constant-memory streaming), not field/SV/state-layout expansion.
-- Next-smaller “typed” helper `@wam_strnum_cmp` is already on main via A2a.
-- `@wam_slice_i64_cmp_value` cluster is closed but is **exact-integer parse/compare**, not POSIX typed/strnum; porting it would not advance the deferred “typed/slice comparisons” line from A2a–A2d notes.
+| Caller | Masks `rc==2`? | Kind tags into cmp | Notes |
+|--------|----------------|--------------------|-------|
+| `plawk_field_cmp2_guard_ir` (`$I OP $J`) | **yes** (`icmp ne rc, 2` then `and`) | always 1/1 via helper | In-scope for this cluster |
+| `plawk_pattern_guard_ir(field_scalar_str_resolved…)` | **yes** | always 1/1 via helper | Resolves for **both** `scalar_strnum` (field/getline/ARGV-derived) **and** `scalar_string` (literal-assigned). Hybrid itself notes the rare divergence: literal-assigned NAME vs numeric-looking field compares strnum-style, whereas gawk forces lexical when a true string is involved (`$1` vs `"9"`). **Not guaranteed input-derived-only → mark this caller deferred** for any future A2e port scope; do not treat it as proven AWK-compat without a kind/provenance fix |
 
-**Deferred with this selection:** all `@wam_atom_field_*` cmp/slice routes; `@wam_i64_cmp_value` / slice-i64 parse cluster; any format API.
+### Scratch / bounds (future-port requirements)
+
+- Process-global `@wam_strnum_slice_buf` / `@wam_strnum_slice_cap`: **not reentrant / not thread-safe**.
+  Capacity grows geometrically with the largest `alen+blen+2` seen → **O(max input)**,
+  not constant memory for the scratch itself (streaming is preserved only in the
+  sense of avoiding per-record interning).
+- Any future port must document: valid readable lengths; lifetime/ownership of
+  input pointers; an **explicit capacity limit**; and prefer
+  **reentrant/per-call or isolated scratch** over process globals.
+- API failure cells exercised live (no invalid deref): `null+nonzero`,
+  `negative`, **size-overflow** (`alen=blen=INT64_MAX` → u64 `need` wrap → `2`
+  before `memcpy`), **alloc-failure** (`need=2^63` → `realloc` null → `2`).
+- **Removed claim:** “one-past end API fail”. The helper cannot detect a
+  non-null pointer whose length extends past its object.
 
 ## Hybrid body (extract)
 
 Fixture: `tests/fixtures/plawk_stage_a2e/hybrid_awk_strnum_cmp_slices.ll`
 
-1. Validate pointers/lengths (null+0 = empty; null+nonzero / negative / size overflow → **2**).
-2. Geometrically grow private scratch via `realloc`.
-3. `memcpy` both slices, write NULs, call
-   `@wam_strnum_cmp(a, kind=1, b, kind=1)`.
+1. Validate pointers/lengths (null+0 = empty; null+nonzero / negative / size
+   overflow / realloc null → **2**).
+2. Grow process-global scratch via `realloc`.
+3. `memcpy` both slices, write NULs, call `@wam_strnum_cmp(a,1,b,1)`.
 4. Return -1/0/1, or 2 on failure.
 
-## Caller provenance / boundary controls
+## Oracle provenance / controls (Dot Round 1)
 
-| Control | How exercised |
-|---------|---------------|
-| Field strnum | Live gawk `$1`/`$2` with `FS=:`; hybrid always kind=1/1 |
-| String constant / concat | Nonnumeric cells (`abc`/`abd`, `9x`) → typeof `string` |
-| Numeric literal / arith | N/A as slice operands (slices are text views); 2^53 cells use decimal field text |
-| `typeof` asserted | Oracle prints `typeof` L/R for every non-API cell |
-| ±2^53 / ±(2^53+1) | `eq_2p53*`, `2p53p1_vs_*` — **agree** (both double) |
-| INT64_MAX/MIN, ±2^63 | `imax_*`, `imin_*`, `two63_vs_imax` — **agree** |
-| Signed zero | `-0` vs `0` — **agree** |
-| NaN/inf | `inf`/`nan` (no sign) agree lexically; **`+inf`/`+nan` disagree** (below) |
-| Slice edges | empty null+0 / ptr+0; prefix views (`prefix3_of_12345`); API fail null+nz / neg |
-| Embedded NUL | `embed_nul_*` — **disagree** (below) |
-| Non-NUL-terminated | prefix modes into larger buffers — **agree** with gawk substr-equivalent text |
+| Control | How |
+|---------|-----|
+| Field strnum | **Always** gawk `$1`/`$2` via **raw stdin** + `FS=:` (including embedded NUL bytes). No BEGIN-literal bypass. |
+| `typeof` | Asserted for **every** non-API cell against a pinned expected pair |
+| ±2^53 | Positive **and negative** eq/cross cells |
+| INT64 / ±2^63 | `imax_*`, `imin_*`, `two63_vs_imax` |
+| Signed zero | `-0` vs `0` |
+| Slice edges | empty null+0 / ptr+0; prefix views; API null+nz / neg / overflow / alloc-fail |
+| Embedded NUL | left/right/`12\x003`, leading `\x0012`, trailing `12\x00`, equal both; bytes spelled exactly |
+| Receipts | Default **read-only** vs committed `phase1_*.md` / `gawk_version.txt`; `--regenerate DIR` only; clang scratch in `mktemp`; every expected label must be present |
 
-## Results
+Signed-special **six-operator** matrix (both orders, signed/case variants,
+`-inf` vs `-5`): `tests/fixtures/plawk_stage_a2e/phase1_signed_specials.md`.
+A three-way sign **cannot represent unordered NaN**; gawk `else print 0` after
+failed `<`/`>` means unordered, **not** equality. Do not claim signed-special
+parity from a sign. **A2a policy is not changed in A2e** — characterize only.
 
-**Agree:** 33 cells (numeric both-looks-numeric branch, lexical when either side nonnumeric, empties, prefix views, 2^53 coalescing, i64-range spellings, signed zero, unsigned `inf`/`nan` lexical, equal embedded-NUL both sides).
+## Results (Round 1 revise)
 
-**API fail:** 4 cells return hybrid `2` as designed (no gawk analogue).
+| Metric | Count |
+|--------|------:|
+| Agree | **43** |
+| Pinned disagree | **8** |
+| Unpinned disagree | 0 |
+| API fail OK | **6** |
+| typeof OK | 51 |
 
-### Pinned hybrid-vs-gawk disagreements (`PINNED_DISAGREE_COUNT=4`)
+### Pinned disagreements
 
 | label | hybrid | gawk | typeof | Mechanism |
 |-------|-------:|-----:|--------|-----------|
-| `pinf_vs_1` | -1 | 1 | strnum/strnum | gawk numeric `+inf`; hybrid `@wam_awk_numeric_start` rejects → lexical `"+inf"` vs `"1"` (`+` `<` `1`). **Inherited A2a** signed-special divergence. |
-| `pnan_vs_1` | -1 | 0 | strnum/strnum | gawk numeric NaN unordered/`==` path → 0; hybrid lexical `"+nan"` vs `"1"`. **Inherited A2a**. |
-| `embed_nul_12_3_vs_12` | 0 | 1 | string/string | Hybrid copies `12\0 3`, C `strtod`/`strcmp` stop at NUL → treats as `"12"` (**numeric equal**). gawk length-4 string > `"12"`. **Silent wrong** vs gawk on ptr+len inputs containing NUL. |
-| `embed_nul_ab_c_vs_ab` | 0 | 1 | string/string | Same C-string stop; hybrid `"ab"` eq; gawk longer string wins. **Silent wrong**. |
+| `pinf_vs_1` | -1 | 1 | strnum/strnum | Inherited A2a: hybrid rejects `+inf` → lexical `"+inf"` vs `"1"` |
+| `pnan_vs_1` | -1 | 0 | strnum/strnum | Inherited A2a lexical; gawk **0 = unordered**, not eq |
+| `nnan_vs_1` | -1 | 0 | strnum/strnum | Same unordered collapse on gawk |
+| `ninf_vs_nm5` | 1 | -1 | strnum/strnum | Hybrid lexical `"-inf"` vs `"-5"` (`i`>`5`); gawk numeric `-inf < -5`. Shows `-inf` vs `1` “agree” was **coincidental** |
+| `embed_nul_12x003_vs_12` | 0 | 1 | string/strnum | C-string stop at NUL → treat as `"12"`; **silent wrong** |
+| `embed_nul_12_vs_12x003` | 0 | -1 | strnum/string | NUL on **right** operand; same mechanism |
+| `embed_nul_abx00c_vs_ab` | 0 | 1 | string/string | Silent wrong |
+| `embed_nul_trailing_12x00_vs_12` | 0 | 1 | string/strnum | Trailing NUL edge; silent wrong |
 
-Note: `-inf` vs `1` **agrees** only coincidentally (hybrid lexical `"-inf"` vs `"1"` also yields -1). Do not treat that cell as proof that signed specials are aligned.
+`embed_nul_leading_x0012_vs_12` **agrees on sign** (-1/-1) but still uses
+C-string truncation (leading NUL → empty); do not treat as proof of
+length-aware parity.
 
 Full matrix: `tests/fixtures/plawk_stage_a2e/phase1_gawk_vs_hybrid.md`.
 
 ## Decision: STOP before port
 
-Two of the four cells are **silent wrong results** on the helper’s documented
-ptr+len contract when a slice contains an embedded NUL. Owner hard rule:
-silent wrongs matter more than clean refusals. Combined with the inherited
-`+inf`/`+nan` cells, this is a **meaningful** divergence — not a formatter
-tweak like A2d Option 2.
+Embedded-NUL silent wrongs remain decisive. Signed-special divergences are
+real (including `-inf` vs `-5`) and cannot be papered over with three-way
+sign “parity”. No port until John chooses among the alternatives.
 
-No product fragment, no `emit_awk_*` option, and no CI step are added in this
-investigation slice.
+## Alternatives (Dot Round 1)
 
-## Alternatives (owner choice)
+1. **Port hybrid byte-identical**, pin the 8 cells. Accepts silent wrongs on
+   embedded NUL — only if John explicitly accepts that risk.
+2. **Dot’s recommendation (conditional):** Port with an **explicit
+   NUL/length/ownership guard** (e.g. embedded NUL → `2` / clean refusal) **and**
+   a clear signed-special policy on the AWK-compat path: **refuse unsupported
+   signed-special cases** rather than promise parity, **or defer** if refusal
+   needs a new outcome protocol beyond `-1/0/1/2`. Also document scratch
+   lifetime/capacity/reentrancy as above. Still no fields/SV/format rewrite.
+3. **Length-aware rewrite** (ptr+len looks_numeric / memcmp) — **separate
+   project**, not Stage A2e.
+4. **Defer** the slices port (and keep `field_scalar_str_resolved` /
+   `scalar_string` deferred regardless until provenance is fixed).
 
-1. **Port hybrid byte-identical anyway**, pin the 4 cells as documented
-   inherited/edge divergences. Rationale: text field slices from newline-delimited
-   records never contain NUL; `+inf`/`+nan` already documented under A2a.
-   Risk: any future ptr+len caller that can pass embedded NUL gets silent wrong
-   compares.
-2. **Port with a small NUL guard:** if either slice contains a `0` byte, return
-   `2` (existing API-fail code) instead of calling `@wam_strnum_cmp`. Clean
-   refusal; tiny deliberate deviation from hybrid; avoids silent wrongs; still
-   no field/SV/format expansion.
-3. **Length-aware rewrite** of numeric/lexical compare for slices (memcmp /
-   ptr+len `looks_numeric`). True gawk parity on embedded NUL — **rewrite**, out
-   of “small port” scope; larger than Stage A2e.
-4. **Defer slices**; optionally investigate the exact-i64
-   `@wam_slice_i64_cmp_value` cluster as a different Stage A slice (preserves
-   native exact integers; does not advance typed/strnum field-vs-field).
+**Dot recommendation:** Option **2** under those conditions; Option **3** =
+separate project. John has not chosen yet.
 
-**Recommendation:** Option **2** if the goal is a small safe AWK-compat port;
-Option **4** if embedded-NUL policy should wait for a broader string model.
-Option 1 only if the owner explicitly accepts pinned silent wrongs for NUL
-bytes. Option 3 needs a separate approved scope.
+## Hard-rule checklist
 
-## Hard-rule checklist (this investigation)
-
-- No port / no default-emission change / no format API / no field-SV-state expansion.
+- No port / no default-emission change / no format API / no field-SV-assoc /
+  state-layout expansion.
 - Native exact-integer paths untouched.
-- Characterization uses sandbox temp dirs for clang-built drivers.
+- Sandbox/`mktemp` scratch only; read-only receipts by default.
 - Stacked draft only; never merge without separate approval.

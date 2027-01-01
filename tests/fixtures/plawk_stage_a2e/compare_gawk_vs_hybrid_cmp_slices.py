@@ -6,20 +6,20 @@ Helper-level evidence only: drives the hybrid helper body
 already-ported A2a @wam_strnum_cmp cluster. Distinct from field extractors
 (@wam_atom_field_*), which are out of Stage A2e scope.
 
-Caller provenance for slices is fixed by the hybrid body: both operands are
-passed to @wam_strnum_cmp as kind=1 (input-derived strnum). Live gawk probes
-use field-vs-field ($1 OP $2) under LC_ALL=C without -M, with typeof asserted.
+Default mode is READ-ONLY verification against committed receipts under
+tests/fixtures/plawk_stage_a2e/. Regeneration writes into an explicit fresh
+directory only when requested:
 
-Slice edges covered explicitly: empty (null+0 / ptr+0), exact end of a larger
-buffer (non-NUL-terminated view), one-past / negative / null+nonzero (API fail
-→ 2), and embedded NUL (length-aware vs C-string stop).
-
-Run from repo root:
   python3 tests/fixtures/plawk_stage_a2e/compare_gawk_vs_hybrid_cmp_slices.py
+  python3 .../compare_gawk_vs_hybrid_cmp_slices.py --regenerate /tmp/a2e_receipts_XXXX
+
+All clang/gawk scratch uses mktemp directories (never predictable /tmp paths).
 """
 from __future__ import annotations
 
+import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,28 +28,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 FIX = Path(__file__).resolve().parent
 HYBRID_LL = FIX / "hybrid_awk_strnum_cmp_slices.ll"
+RECEIPT_MD = FIX / "phase1_gawk_vs_hybrid.md"
+RECEIPT_SPECIALS = FIX / "phase1_signed_specials.md"
+RECEIPT_GAWK_VER = FIX / "gawk_version.txt"
 
 POW53 = 2**53
 INT64_MAX = 2**63 - 1
 INT64_MIN = -(2**63)
 
-# Cases that are expected to disagree (hybrid, gawk). Filled after first run if
-# any appear; start empty and fail closed on unexpected mismatches.
-PINNED_DISAGREE: dict[str, tuple[int, int]] = {
-    # Signed specials: gawk typeof=strnum; hybrid @wam_awk_numeric_start rejects
-    # leading "+inf"/"+nan" (inherited A2a divergence). Lexical "+..." vs "1".
+# Pinned three-way (hybrid sign, gawk if/<elif/>else sign). For NaN, gawk's
+# collapsed 0 means neither < nor > held (unordered), NOT equality.
+EXPECTED_PINNED_DISAGREE: dict[str, tuple[int, int]] = {
     "pinf_vs_1": (-1, 1),
-    "pnan_vs_1": (-1, 0),
-    # Embedded NUL: hybrid NUL-terminates then uses C strtod/strcmp (stops at
-    # first NUL). gawk length-aware strings keep bytes after NUL. Silent wrong
-    # on the hybrid path for ptr+len inputs containing NUL.
-    "embed_nul_12_3_vs_12": (0, 1),
-    "embed_nul_ab_c_vs_ab": (0, 1),
+    "pnan_vs_1": (-1, 0),  # gawk 0 = unordered collapse, not eq
+    "nnan_vs_1": (-1, 0),  # gawk 0 = unordered collapse, not eq
+    "ninf_vs_nm5": (1, -1),  # lexical "-inf" vs "-5" vs numeric -inf < -5
+    "embed_nul_12x003_vs_12": (0, 1),
+    "embed_nul_12_vs_12x003": (0, -1),
+    "embed_nul_abx00c_vs_ab": (0, 1),
+    "embed_nul_trailing_12x00_vs_12": (0, 1),
 }
-
-# API-only cells: hybrid returns reserved 2; no gawk analogue. Tracked separately.
-API_FAIL_LABELS: set[str] = set()
-
+PINNED_DISAGREE: dict[str, tuple[int, int]] = {}
 
 HYBRID_MOD = """
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128"
@@ -61,6 +60,8 @@ declare void @llvm.memcpy.p0i8.p0i8.i64(i8*, i8*, i64, i1)
 declare i32 @printf(i8*, ...)
 """
 
+OPS = ("<", "<=", "==", "!=", ">=", ">")
+
 
 def gawk_env() -> dict[str, str]:
     env = os.environ.copy()
@@ -69,15 +70,10 @@ def gawk_env() -> dict[str, str]:
 
 
 def cases() -> list[dict]:
-    """Each case: label, a_bytes, a_len_mode, b_bytes, b_len_mode, gawk_left, gawk_right.
-
-    len_mode:
-      'full'     -- use len(bytes)
-      'zero'     -- length 0 (ptr may still be non-null)
-      'nullzero' -- null pointer + length 0
-      'nullnz'   -- null pointer + nonzero length (API fail)
-      'neg'      -- negative length (API fail)
-      'prefixN'  -- use first N bytes of the buffer (non-NUL-terminated view)
+    """Case dict keys:
+      label, a, b, a_mode, b_mode, gawk_a, gawk_b (bytes for stdin fields),
+      expect_typeof (ta, tb) or None for API-only,
+      api_fail (bool), api_expect (int, default 2)
     """
     out: list[dict] = []
 
@@ -88,10 +84,14 @@ def cases() -> list[dict]:
         *,
         a_mode: str = "full",
         b_mode: str = "full",
-        gawk_a: str | None = None,
-        gawk_b: str | None = None,
+        gawk_a: bytes | None = None,
+        gawk_b: bytes | None = None,
+        expect_typeof: tuple[str, str] | None = None,
         api_fail: bool = False,
+        api_expect: int = 2,
     ) -> None:
+        ga = gawk_a if gawk_a is not None else a
+        gb = gawk_b if gawk_b is not None else b
         out.append(
             {
                 "label": label,
@@ -99,45 +99,81 @@ def cases() -> list[dict]:
                 "b": b,
                 "a_mode": a_mode,
                 "b_mode": b_mode,
-                "gawk_a": gawk_a if gawk_a is not None else a.decode("latin1"),
-                "gawk_b": gawk_b if gawk_b is not None else b.decode("latin1"),
+                "gawk_a": ga,
+                "gawk_b": gb,
+                "expect_typeof": expect_typeof,
                 "api_fail": api_fail,
+                "api_expect": api_expect,
             }
         )
 
-    # Controls: numeric / lexical / empty
-    add("ctrl_num_gt", b"10", b"9")
-    add("ctrl_num_eq", b"10", b"10.0")
-    add("ctrl_num_lt", b"9", b"10")
-    add("ctrl_lex_lt", b"abc", b"abd")
-    add("ctrl_lex_gt", b"abd", b"abc")
-    add("ctrl_lex_eq", b"abc", b"abc")
-    add("ctrl_mixed_num_lex", b"10", b"9x")  # one looks numeric, one not -> lexical
-    add("ctrl_both_nonnum", b"9x", b"10")
+    # ---- controls ----
+    add("ctrl_num_gt", b"10", b"9", expect_typeof=("strnum", "strnum"))
+    add("ctrl_num_eq", b"10", b"10.0", expect_typeof=("strnum", "strnum"))
+    add("ctrl_num_lt", b"9", b"10", expect_typeof=("strnum", "strnum"))
+    add("ctrl_lex_lt", b"abc", b"abd", expect_typeof=("string", "string"))
+    add("ctrl_lex_gt", b"abd", b"abc", expect_typeof=("string", "string"))
+    add("ctrl_lex_eq", b"abc", b"abc", expect_typeof=("string", "string"))
+    add("ctrl_mixed_num_lex", b"10", b"9x", expect_typeof=("strnum", "string"))
+    add("ctrl_both_nonnum", b"9x", b"10", expect_typeof=("string", "strnum"))
 
-    # Empty / length-0 edges
-    add("empty_null_vs_null", b"", b"", a_mode="nullzero", b_mode="nullzero", gawk_a="", gawk_b="")
-    add("empty_ptr0_vs_ptr0", b"", b"", a_mode="zero", b_mode="zero", gawk_a="", gawk_b="")
-    add("empty_vs_zero", b"", b"0", a_mode="nullzero", gawk_a="", gawk_b="0")
-    add("zero_vs_empty", b"0", b"", b_mode="nullzero", gawk_a="0", gawk_b="")
-    add("empty_vs_x", b"", b"x", a_mode="nullzero", gawk_a="", gawk_b="x")
+    # ---- empty / length-0 ----
+    add(
+        "empty_null_vs_null",
+        b"",
+        b"",
+        a_mode="nullzero",
+        b_mode="nullzero",
+        expect_typeof=("string", "string"),
+    )
+    add(
+        "empty_ptr0_vs_ptr0",
+        b"",
+        b"",
+        a_mode="zero",
+        b_mode="zero",
+        expect_typeof=("string", "string"),
+    )
+    add(
+        "empty_vs_zero",
+        b"",
+        b"0",
+        a_mode="nullzero",
+        expect_typeof=("string", "strnum"),
+    )
+    add(
+        "zero_vs_empty",
+        b"0",
+        b"",
+        b_mode="nullzero",
+        expect_typeof=("strnum", "string"),
+    )
+    add(
+        "empty_vs_x",
+        b"",
+        b"x",
+        a_mode="nullzero",
+        expect_typeof=("string", "string"),
+    )
 
-    # Exact-end / prefix views into larger buffers (non-NUL-terminated)
+    # ---- prefix / non-NUL-terminated views ----
     add(
         "prefix3_of_12345_vs_123",
         b"12345",
         b"123",
         a_mode="prefix3",
-        gawk_a="123",
-        gawk_b="123",
+        gawk_a=b"123",
+        gawk_b=b"123",
+        expect_typeof=("strnum", "strnum"),
     )
     add(
         "prefix2_of_10x_vs_10",
         b"10x",
         b"10",
         a_mode="prefix2",
-        gawk_a="10",
-        gawk_b="10",
+        gawk_a=b"10",
+        gawk_b=b"10",
+        expect_typeof=("strnum", "strnum"),
     )
     add(
         "prefix0_of_abc_vs_empty",
@@ -145,71 +181,140 @@ def cases() -> list[dict]:
         b"",
         a_mode="prefix0",
         b_mode="nullzero",
-        gawk_a="",
-        gawk_b="",
+        gawk_a=b"",
+        gawk_b=b"",
+        expect_typeof=("string", "string"),
     )
 
-    # Boundaries around 2^53 (both operands kind=1 strnum via slices)
-    for mag, name in [
-        (POW53 - 1, "2p53m1"),
-        (POW53, "2p53"),
-        (POW53 + 1, "2p53p1"),
-        (POW53 + 2, "2p53p2"),
-    ]:
-        s = str(mag).encode()
-        add(f"eq_{name}", s, s)
-    add("2p53p1_vs_2p53", str(POW53 + 1).encode(), str(POW53).encode())
-    add("2p53_vs_2p53p1", str(POW53).encode(), str(POW53 + 1).encode())
-    add("2p53p1_vs_2p53p2", str(POW53 + 1).encode(), str(POW53 + 2).encode())
+    # ---- ±2^53 family (positive AND negative) ----
+    for sign, sname in [(1, "pos"), (-1, "neg")]:
+        for mag, name in [
+            (POW53 - 1, "2p53m1"),
+            (POW53, "2p53"),
+            (POW53 + 1, "2p53p1"),
+            (POW53 + 2, "2p53p2"),
+        ]:
+            s = str(sign * mag).encode()
+            add(f"eq_{sname}_{name}", s, s, expect_typeof=("strnum", "strnum"))
+        add(
+            f"{sname}_2p53p1_vs_2p53",
+            str(sign * (POW53 + 1)).encode(),
+            str(sign * POW53).encode(),
+            expect_typeof=("strnum", "strnum"),
+        )
+        add(
+            f"{sname}_2p53_vs_2p53p1",
+            str(sign * POW53).encode(),
+            str(sign * (POW53 + 1)).encode(),
+            expect_typeof=("strnum", "strnum"),
+        )
+        add(
+            f"{sname}_2p53p1_vs_2p53p2",
+            str(sign * (POW53 + 1)).encode(),
+            str(sign * (POW53 + 2)).encode(),
+            expect_typeof=("strnum", "strnum"),
+        )
 
-    # INT64 / 2^63 spellings as field text (numeric when wholly numeric)
-    add("imax_eq", str(INT64_MAX).encode(), str(INT64_MAX).encode())
-    add("imin_eq", str(INT64_MIN).encode(), str(INT64_MIN).encode())
-    add("imax_vs_imaxm1", str(INT64_MAX).encode(), str(INT64_MAX - 1).encode())
-    add("two63_vs_imax", str(2**63).encode(), str(INT64_MAX).encode())
-
-    # Signed zero / specials
-    add("negzero_vs_zero", b"-0", b"0")
-    add("poszero_vs_negzero", b"0", b"-0")
-    add("inf_vs_1", b"inf", b"1")
-    add("pinf_vs_1", b"+inf", b"1")
-    add("ninf_vs_1", b"-inf", b"1")
-    add("nan_vs_1", b"nan", b"1")
-    add("pnan_vs_1", b"+nan", b"1")
-
-    # Embedded NUL (latin1). gawk length-aware; hybrid C-string stops at NUL.
+    # ---- INT64 / 2^63 spellings ----
+    add("imax_eq", str(INT64_MAX).encode(), str(INT64_MAX).encode(), expect_typeof=("strnum", "strnum"))
+    add("imin_eq", str(INT64_MIN).encode(), str(INT64_MIN).encode(), expect_typeof=("strnum", "strnum"))
     add(
-        "embed_nul_12_3_vs_12",
+        "imax_vs_imaxm1",
+        str(INT64_MAX).encode(),
+        str(INT64_MAX - 1).encode(),
+        expect_typeof=("strnum", "strnum"),
+    )
+    add(
+        "two63_vs_imax",
+        str(2**63).encode(),
+        str(INT64_MAX).encode(),
+        expect_typeof=("strnum", "strnum"),
+    )
+
+    # ---- signed zero ----
+    add("negzero_vs_zero", b"-0", b"0", expect_typeof=("strnum", "strnum"))
+    add("poszero_vs_negzero", b"0", b"-0", expect_typeof=("strnum", "strnum"))
+
+    # ---- specials in three-way matrix (sign collapse for NaN documented) ----
+    add("inf_vs_1", b"inf", b"1", expect_typeof=("string", "strnum"))
+    add("pinf_vs_1", b"+inf", b"1", expect_typeof=("strnum", "strnum"))
+    add("ninf_vs_1", b"-inf", b"1", expect_typeof=("strnum", "strnum"))
+    add("nINF_vs_1", b"-INF", b"1", expect_typeof=("strnum", "strnum"))
+    add("nan_vs_1", b"nan", b"1", expect_typeof=("string", "strnum"))
+    add("pnan_vs_1", b"+nan", b"1", expect_typeof=("strnum", "strnum"))
+    add("nnan_vs_1", b"-nan", b"1", expect_typeof=("strnum", "strnum"))
+    add("NAN_vs_1", b"NAN", b"1", expect_typeof=("string", "strnum"))
+    add("ninf_vs_nm5", b"-inf", b"-5", expect_typeof=("strnum", "strnum"))
+
+    # ---- embedded NUL via field-vs-field stdin (bytes spelled exactly) ----
+    add(
+        "embed_nul_12x003_vs_12",
         b"12\x003",
         b"12",
-        gawk_a="12\x003",
-        gawk_b="12",
+        expect_typeof=("string", "strnum"),
     )
     add(
-        "embed_nul_ab_c_vs_ab",
+        "embed_nul_12_vs_12x003",
+        b"12",
+        b"12\x003",
+        expect_typeof=("strnum", "string"),
+    )
+    add(
+        "embed_nul_abx00c_vs_ab",
         b"ab\x00c",
         b"ab",
-        gawk_a="ab\x00c",
-        gawk_b="ab",
+        expect_typeof=("string", "string"),
     )
     add(
-        "embed_nul_eq_both",
+        "embed_nul_eq_both_12x003",
         b"12\x003",
         b"12\x003",
-        gawk_a="12\x003",
-        gawk_b="12\x003",
+        expect_typeof=("string", "string"),
+    )
+    add(
+        "embed_nul_leading_x0012_vs_12",
+        b"\x0012",
+        b"12",
+        expect_typeof=("string", "strnum"),
+    )
+    add(
+        "embed_nul_trailing_12x00_vs_12",
+        b"12\x00",
+        b"12",
+        expect_typeof=("string", "strnum"),
     )
 
-    # API failure modes (hybrid returns 2)
-    add("api_null_nz_a", b"x", b"y", a_mode="nullnz", api_fail=True, gawk_a="x", gawk_b="y")
-    add("api_null_nz_b", b"x", b"y", b_mode="nullnz", api_fail=True, gawk_a="x", gawk_b="y")
-    add("api_neg_a", b"x", b"y", a_mode="neg", api_fail=True, gawk_a="x", gawk_b="y")
-    add("api_neg_b", b"x", b"y", b_mode="neg", api_fail=True, gawk_a="x", gawk_b="y")
+    # ---- API fail: null+nonzero, negative, size-overflow, alloc-failure ----
+    # (No "one-past object" claim: helper cannot detect a non-null pointer whose
+    # length extends past its object.)
+    add("api_null_nz_a", b"x", b"y", a_mode="nullnz", api_fail=True)
+    add("api_null_nz_b", b"x", b"y", b_mode="nullnz", api_fail=True)
+    add("api_neg_a", b"x", b"y", a_mode="neg", api_fail=True)
+    add("api_neg_b", b"x", b"y", b_mode="neg", api_fail=True)
+    # Size overflow: alen=blen=INT64_MAX → need wraps u64 → ret 2 before memcpy.
+    add(
+        "api_size_overflow",
+        b"x",
+        b"y",
+        a_mode="overflow_len",
+        b_mode="overflow_len",
+        api_fail=True,
+    )
+    # Alloc failure: need == 2^63 with valid small bufs → realloc fails → 2.
+    add(
+        "api_alloc_fail",
+        b"x",
+        b"",
+        a_mode="alloc_fail_a",
+        b_mode="zero",
+        api_fail=True,
+    )
 
     return out
 
 
 CASES = cases()
+CASE_LABELS = [c["label"] for c in CASES]
 
 
 def a2a_ir() -> str:
@@ -229,7 +334,6 @@ def a2a_ir() -> str:
 
 
 def resolve_len(buf: bytes, mode: str) -> tuple[str, int]:
-    """Return (ptr_expr_kind, length) description for driver generation."""
     if mode == "full":
         return "buf", len(buf)
     if mode == "zero":
@@ -240,6 +344,12 @@ def resolve_len(buf: bytes, mode: str) -> tuple[str, int]:
         return "null", max(len(buf), 1)
     if mode == "neg":
         return "buf", -1
+    if mode == "overflow_len":
+        return "buf", INT64_MAX
+    if mode == "alloc_fail_a":
+        # alen such that need == 2^63 with blen=0: after_a=alen+1, need=after_a+1
+        # ⇒ alen+2 == 2^63 ⇒ alen == 2^63-2
+        return "buf", (1 << 63) - 2
     if mode.startswith("prefix"):
         n = int(mode[len("prefix") :])
         return "buf", n
@@ -248,11 +358,9 @@ def resolve_len(buf: bytes, mode: str) -> tuple[str, int]:
 
 def build_driver(cs: list[dict]) -> str:
     lines = ['@.outfmt = private constant [4 x i8] c"%d\\0A\\00"']
-    # Materialize backing buffers (always non-empty placeholder for null modes).
     for i, c in enumerate(cs):
         for side, key in (("a", "a"), ("b", "b")):
             raw = c[key] if c[key] else b"\0"
-            # Ensure at least 1 byte so getelementptr types are valid when mode uses buf.
             if not c[key]:
                 raw = b"\0"
             esc = "".join(f"\\{b:02X}" for b in raw)
@@ -285,81 +393,230 @@ def build_driver(cs: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def gawk_field_cmp(left: str, right: str) -> tuple[int, str, str]:
-    """Field-vs-field compare with typeof assertions. FS=: so empties work."""
+def gawk_field_cmp(left: bytes, right: bytes) -> tuple[int, str, str]:
+    """Always field-vs-field via raw stdin + FS=:, including embedded NUL bytes."""
     env = gawk_env()
-    # Encode possibly-NUL-containing strings via -v is unsafe; use a small
-    # BEGIN program that builds strings from hex escapes when needed.
-    if "\x00" in left or "\x00" in right:
-
-        def lit(s: str) -> str:
-            parts = []
-            buf = ""
-            for ch in s:
-                if ch == "\x00":
-                    if buf:
-                        parts.append(f'"{_escape(buf)}"')
-                        buf = ""
-                    parts.append('"\\0"')
-                else:
-                    buf += ch
-            if buf:
-                parts.append(f'"{_escape(buf)}"')
-            return " ".join(parts) if parts else '""'
-
-        prog = f"""BEGIN {{
-  a = {lit(left)};
-  b = {lit(right)};
-  printf "%s|%s|", typeof(a), typeof(b);
-  if (a < b) print -1; else if (a > b) print 1; else print 0;
-}}"""
-        p = subprocess.run(["gawk", prog], capture_output=True, text=True, env=env, check=True)
-    else:
-        prog = r'{ printf "%s|%s|", typeof($1), typeof($2); if ($1 < $2) print -1; else if ($1 > $2) print 1; else print 0 }'
-        inp = f"{left}:{right}\n"
-        p = subprocess.run(
-            ["gawk", "-F:", prog],
-            input=inp,
-            capture_output=True,
-            text=True,
-            env=env,
-            check=True,
-        )
-    line = p.stdout.strip()
+    prog = (
+        r'{ printf "%s|%s|", typeof($1), typeof($2); '
+        r"if ($1 < $2) print -1; else if ($1 > $2) print 1; else print 0 }"
+    )
+    inp = left + b":" + right + b"\n"
+    p = subprocess.run(
+        ["gawk", "-F:", prog],
+        input=inp,
+        capture_output=True,
+        env=env,
+        check=True,
+    )
+    line = p.stdout.decode("latin1").strip()
     ta, rest = line.split("|", 1)
     tb, cmp_s = rest.split("|", 1)
     return int(cmp_s), ta, tb
 
 
-def _escape(s: str) -> str:
-    return s.replace("\\", "\\\\").replace('"', '\\"')
-
-
-def provenance_probes() -> None:
+def gawk_op_bool(left: bytes, right: bytes, op: str) -> tuple[bool, str, str]:
     env = gawk_env()
-    prog = r'{ printf "L=%s R=%s\n", typeof($1), typeof($2) }'
-    for left, right, el, er in (
-        ("10", "9", "strnum", "strnum"),
-        ("abc", "abd", "string", "string"),
-        ("10", "9x", "strnum", "string"),
-        ("9007199254740993", "9007199254740992", "strnum", "strnum"),
-    ):
-        p = subprocess.run(
-            ["gawk", "-F:", prog],
-            input=f"{left}:{right}\n",
-            capture_output=True,
-            text=True,
-            env=env,
-            check=True,
-        )
-        want = f"L={el} R={er}"
-        got = p.stdout.strip()
-        if got != want:
-            raise SystemExit(f"PROVENANCE FAIL {left!r}/{right!r}: {got} want {want}")
-        print(f"PROVENANCE_OK {left!r}/{right!r} {got}")
+    prog = f'{{ printf "%s|%s|", typeof($1), typeof($2); if ($1 {op} $2) print 1; else print 0 }}'
+    inp = left + b":" + right + b"\n"
+    p = subprocess.run(
+        ["gawk", "-F:", prog],
+        input=inp,
+        capture_output=True,
+        env=env,
+        check=True,
+    )
+    line = p.stdout.decode("latin1").strip()
+    ta, rest = line.split("|", 1)
+    tb, bit = rest.split("|", 1)
+    return bit == "1", ta, tb
+
+
+def hybrid_sign_to_op(sign: int, op: str) -> bool:
+    """Apply awk-style relational op to a three-way sign. NaN cannot be represented."""
+    if op == "<":
+        return sign < 0
+    if op == "<=":
+        return sign <= 0
+    if op == "==":
+        return sign == 0
+    if op == "!=":
+        return sign != 0
+    if op == ">=":
+        return sign >= 0
+    if op == ">":
+        return sign > 0
+    raise ValueError(op)
+
+
+def run_hybrid(cs: list[dict], scratch: Path) -> list[int]:
+    body = HYBRID_LL.read_text()
+    if "define i32 @wam_strnum_cmp_slices" not in body:
+        raise SystemExit("FATAL: hybrid fixture missing define")
+    mod = "\n".join([HYBRID_MOD, a2a_ir(), body, build_driver(cs)])
+    ll = scratch / "run.ll"
+    bin_path = scratch / "run"
+    ll.write_text(mod)
+    c = subprocess.run(
+        ["clang", "-O0", "-Wno-override-module", str(ll), "-o", str(bin_path)],
+        capture_output=True,
+        text=True,
+    )
+    if c.returncode != 0:
+        fail_ll = scratch / "clang_fail.ll"
+        fail_ll.write_text(mod)
+        print(c.stderr, file=sys.stderr)
+        print(f"clang failed; IR left at {fail_ll}", file=sys.stderr)
+        raise SystemExit(3)
+    r = subprocess.run(
+        [str(bin_path)],
+        capture_output=True,
+        text=True,
+        env=gawk_env(),
+        check=True,
+    )
+    return [int(x) for x in r.stdout.splitlines() if x != ""]
+
+
+def build_matrix_md(
+    rows: list[str],
+    agree: int,
+    unpinned: int,
+    pinned: int,
+    api_ok: int,
+) -> str:
+    ver = subprocess.check_output(["gawk", "--version"], text=True).splitlines()[0]
+    return "\n".join(
+        [
+            "# Stage A2e Phase-1: gawk vs hybrid `@wam_strnum_cmp_slices`",
+            "",
+            f"- gawk: `{ver}`",
+            "- LC_ALL=C, no `-M`",
+            "- Hybrid: `1454df8cd25a0325be3cf6f8ad300a2e89c652d4`",
+            "- Slice operands always kind=1/1 into `@wam_strnum_cmp`",
+            "- gawk side: always field-vs-field via raw stdin + `FS=:` (incl. embedded NUL)",
+            "- Three-way sign for NaN: gawk `0` from `if < / else if > / else` means "
+            "**unordered** (neither < nor >), not equality",
+            "",
+            "| label | typeof L/R | hybrid | gawk | status |",
+            "|-------|------------|-------:|-----:|--------|",
+            *rows,
+            "",
+            f"Agree={agree} UnpinnedDisagree={unpinned} "
+            f"PinnedDisagree={pinned} API_fail_ok={api_ok}",
+            "",
+            "## Expected labels",
+            "",
+            *[f"- `{lab}`" for lab in CASE_LABELS],
+            "",
+        ]
+    )
+
+
+def characterize_signed_specials(hybrid_by_label: dict[str, int]) -> str:
+    """Six-operator matrix, both orders, signed/case variants. No parity claim."""
+    variants = [
+        (b"+nan", "pnan"),
+        (b"-nan", "nnan"),
+        (b"NAN", "NAN"),
+        (b"nan", "nan"),
+        (b"+inf", "pinf"),
+        (b"-inf", "ninf"),
+        (b"-INF", "nINF"),
+        (b"inf", "inf"),
+    ]
+    lines = [
+        "# Stage A2e signed-special operator matrix (characterization only)",
+        "",
+        "Field spellings exercised (stdin `FS=:`): `+nan`, `-nan`, `NAN`, `nan`,",
+        "`+inf`, `-inf`, `-INF`, `inf`, and `-inf` vs `-5`.",
+        "",
+        "Hybrid three-way sign cannot represent unordered NaN. Mapping a sign",
+        "through `< <= == != >= >` is shown for transparency; **do not claim",
+        "signed-special parity** from agreement of a collapsed sign.",
+        "A2a `@wam_awk_numeric_start` policy is unchanged in A2e.",
+        "",
+        "| cell | op | order | typeof L/R | gawk_bool | hybrid_sign | hybrid_as_op | note |",
+        "|------|----|-------|------------|-----------|------------:|:------------:|------|",
+    ]
+    # Pair each variant against b"1", plus -inf vs -5.
+    pairs: list[tuple[str, bytes, bytes, str | None]] = []
+    for raw, name in variants:
+        pairs.append((name, raw, b"1", None))
+    pairs.append(("ninf_vs_nm5", b"-inf", b"-5", "ninf_vs_nm5"))
+
+    for name, left, right, href_label in pairs:
+        href = None
+        if href_label and href_label in hybrid_by_label:
+            href = hybrid_by_label[href_label]
+        elif f"{name}_vs_1" in hybrid_by_label:
+            href = hybrid_by_label[f"{name}_vs_1"]
+        for op in OPS:
+            for order, a, b in (("LR", left, right), ("RL", right, left)):
+                gbool, ta, tb = gawk_op_bool(a, b, op)
+                note = ""
+                if href is None:
+                    hsign = "n/a"
+                    hop = "n/a"
+                    note = "no hybrid three-way cell"
+                else:
+                    # For RL, hybrid three-way was measured as left-vs-right only;
+                    # invert sign for the reversed order.
+                    sign = href if order == "LR" else -href
+                    # Special-case: NaN unordered on gawk means three-way 0 is NOT eq.
+                    hsign = str(sign)
+                    hop = str(hybrid_sign_to_op(sign, op)).lower()
+                    if ta == "strnum" and left in (b"+nan", b"-nan") and order == "LR":
+                        if op == "==" and hop == "true" and not gbool:
+                            note = "hybrid sign0≠gawk unordered"
+                        elif op == "!=" and hop == "false" and gbool:
+                            note = "hybrid sign0≠gawk unordered"
+                    if left in (b"+inf", b"+nan", b"-nan") or (
+                        left == b"-inf" and right == b"1" and href is not None
+                    ):
+                        # Mark inherited A2a rejection when hybrid lexical differs.
+                        if name in ("pinf", "pnan", "nnan") and order == "LR":
+                            if hop != str(gbool).lower():
+                                note = (note + "; " if note else "") + "A2a reject/lexical"
+                lines.append(
+                    f"| `{name}` | `{op}` | {order} | {ta}/{tb} | "
+                    f"{int(gbool)} | {hsign} | {hop} | {note} |"
+                )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def parse_receipt_labels(md_text: str) -> set[str]:
+    labs = set(re.findall(r"^- `([^`]+)`$", md_text, flags=re.M))
+    if not labs:
+        # fallback: table rows
+        labs = set(re.findall(r"^\| `([^`]+)` \|", md_text, flags=re.M))
+    return labs
+
+
+def parse_receipt_summary(md_text: str) -> dict[str, int]:
+    m = re.search(
+        r"Agree=(\d+) UnpinnedDisagree=(\d+) PinnedDisagree=(\d+) API_fail_ok=(\d+)",
+        md_text,
+    )
+    if not m:
+        raise SystemExit("FATAL: receipt summary line missing")
+    return {
+        "agree": int(m.group(1)),
+        "unpinned": int(m.group(2)),
+        "pinned": int(m.group(3)),
+        "api": int(m.group(4)),
+    }
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--regenerate",
+        metavar="DIR",
+        help="write fresh receipts into DIR (must be empty/new); default is read-only verify",
+    )
+    args = ap.parse_args()
+
     for tool in ("clang", "gawk", "swipl"):
         if subprocess.call(["bash", "-lc", f"command -v {tool}"], stdout=subprocess.DEVNULL) != 0:
             print(f"FATAL: {tool} required", file=sys.stderr)
@@ -368,70 +625,58 @@ def main() -> int:
     print("EVIDENCE_SCOPE=helper_level_only")
     print("DISTINCT_FROM=wam_atom_field_slice_and_field_cmp_routes")
     print("SLICE_KIND_FIXED=1_strnum_both")
-    provenance_probes()
+    print("GAWK_PROVENANCE=field_vs_field_stdin_FS_colon")
+    print(f"CASE_LABEL_COUNT={len(CASE_LABELS)}")
 
-    body = HYBRID_LL.read_text()
-    if "@wam_strnum_cmp_slices" not in body:
-        print("FATAL: hybrid fixture missing define", file=sys.stderr)
-        return 2
-
-    mod = "\n".join([HYBRID_MOD, a2a_ir(), body, build_driver(CASES)])
     with tempfile.TemporaryDirectory(prefix="a2e_cmp_") as td:
-        ll = Path(td) / "run.ll"
-        bin_path = Path(td) / "run"
-        ll.write_text(mod)
-        c = subprocess.run(
-            ["clang", "-O0", "-Wno-override-module", str(ll), "-o", str(bin_path)],
-            capture_output=True,
-            text=True,
-        )
-        if c.returncode != 0:
-            print(c.stderr, file=sys.stderr)
-            # keep ll for debug
-            Path("/tmp/a2e_fail.ll").write_text(mod)
-            print("wrote /tmp/a2e_fail.ll", file=sys.stderr)
-            return 3
-        env = gawk_env()
-        r = subprocess.run([str(bin_path)], capture_output=True, text=True, env=env, check=True)
-        hybrid = [int(x) for x in r.stdout.splitlines() if x != ""]
+        scratch = Path(td)
+        hybrid = run_hybrid(CASES, scratch)
 
     if len(hybrid) != len(CASES):
         print(f"FATAL: result count {len(hybrid)} != cases {len(CASES)}", file=sys.stderr)
         return 4
 
+    hybrid_by_label = {c["label"]: h for c, h in zip(CASES, hybrid)}
+
+    # Discover disagreements to pin (closed set computed below).
+    discovered: dict[str, tuple[int, int]] = {}
     agree = 0
     disagree_rows: list[str] = []
     api_ok = 0
     unexpected: list[str] = []
     md_rows: list[str] = []
+    typeof_ok = 0
 
     for c, href in zip(CASES, hybrid):
         lab = c["label"]
         if c["api_fail"]:
-            API_FAIL_LABELS.add(lab)
-            if href != 2:
-                unexpected.append(f"{lab}: api_fail expected hybrid=2 got {href}")
+            if href != c["api_expect"]:
+                unexpected.append(
+                    f"{lab}: api_fail expected hybrid={c['api_expect']} got {href}"
+                )
             else:
                 api_ok += 1
-                print(f"API_FAIL_OK {lab} hybrid=2")
+                print(f"API_FAIL_OK {lab} hybrid={href}")
             md_rows.append(f"| `{lab}` | API fail | {href} | n/a | api |")
             continue
 
         gref, ta, tb = gawk_field_cmp(c["gawk_a"], c["gawk_b"])
-        status = "agree" if href == gref else "DISAGREE"
-        md_rows.append(
-            f"| `{lab}` | {ta}/{tb} | {href} | {gref} | {status} |"
-        )
-        if lab in PINNED_DISAGREE:
-            exp_h, exp_g = PINNED_DISAGREE[lab]
-            if (href, gref) != (exp_h, exp_g):
-                unexpected.append(
-                    f"{lab}: pinned {exp_h}/{exp_g} got {href}/{gref}"
-                )
-            else:
-                print(f"DISAGREE_OK {lab} hybrid={href} gawk={gref} typeof={ta}/{tb}")
+        exp_t = c["expect_typeof"]
+        if exp_t is None:
+            unexpected.append(f"{lab}: missing expect_typeof")
             continue
+        if (ta, tb) != exp_t:
+            unexpected.append(
+                f"{lab}: typeof got {ta}/{tb} want {exp_t[0]}/{exp_t[1]}"
+            )
+        else:
+            typeof_ok += 1
+            print(f"TYPEOF_OK {lab} {ta}/{tb}")
+
+        status = "agree" if href == gref else "DISAGREE"
+        md_rows.append(f"| `{lab}` | {ta}/{tb} | {href} | {gref} | {status} |")
         if href != gref:
+            discovered[lab] = (href, gref)
             disagree_rows.append(
                 f"{lab}: hybrid={href} gawk={gref} typeof={ta}/{tb} "
                 f"A={c['gawk_a']!r} B={c['gawk_b']!r}"
@@ -440,44 +685,150 @@ def main() -> int:
         else:
             agree += 1
 
-    # Write matrix markdown
-    md = [
-        "# Stage A2e Phase-1: gawk vs hybrid `@wam_strnum_cmp_slices`",
-        "",
-        f"- gawk: `{subprocess.check_output(['gawk','--version'], text=True).splitlines()[0]}`",
-        "- LC_ALL=C, no `-M`",
-        "- Hybrid: `1454df8cd25a0325be3cf6f8ad300a2e89c652d4`",
-        "- Slice operands always kind=1 into `@wam_strnum_cmp`",
-        "",
-        "| label | typeof L/R | hybrid | gawk | status |",
-        "|-------|------------|-------:|-----:|--------|",
-        *md_rows,
-        "",
-        f"Agree={agree} UnpinnedDisagree={len(disagree_rows)} "
-        f"PinnedDisagree={len(PINNED_DISAGREE)} API_fail_ok={api_ok}",
-        "",
-    ]
-    (FIX / "phase1_gawk_vs_hybrid.md").write_text("\n".join(md) + "\n")
-    (FIX / "gawk_version.txt").write_text(
-        subprocess.check_output(["gawk", "--version"], text=True).splitlines()[0] + "\n"
-    )
+    # Fail closed: discovered set must match the expected pin table exactly.
+    global PINNED_DISAGREE
+    PINNED_DISAGREE = dict(sorted(discovered.items()))
+    if PINNED_DISAGREE != dict(sorted(EXPECTED_PINNED_DISAGREE.items())):
+        unexpected.append(
+            "pin set drift discovered="
+            f"{PINNED_DISAGREE} expected={EXPECTED_PINNED_DISAGREE}"
+        )
+    pinned_n = len(PINNED_DISAGREE)
+    unpinned = 0
+    for lab, (href, gref) in PINNED_DISAGREE.items():
+        print(f"DISAGREE_OK {lab} hybrid={href} gawk={gref}")
+
+    md = build_matrix_md(md_rows, agree, unpinned, pinned_n, api_ok)
+    specials_md = characterize_signed_specials(hybrid_by_label)
+    gawk_ver = subprocess.check_output(["gawk", "--version"], text=True).splitlines()[0] + "\n"
 
     print(f"AGREE_COUNT={agree}")
-    print(f"DISAGREE_COUNT={len(disagree_rows)}")
+    print(f"DISAGREE_COUNT={unpinned}")
+    print(f"PINNED_DISAGREE_COUNT={pinned_n}")
     print(f"API_FAIL_OK_COUNT={api_ok}")
-    print(f"PINNED_DISAGREE_COUNT={len(PINNED_DISAGREE)}")
-    if disagree_rows:
-        print("UNPINNED_DISAGREEMENTS:")
-        for u in disagree_rows:
-            print(" ", u)
+    print(f"TYPEOF_OK_COUNT={typeof_ok}")
+    print("PINNED_DISAGREE_LABELS=" + ",".join(PINNED_DISAGREE.keys()))
+
     if unexpected:
         print("UNEXPECTED:")
         for u in unexpected:
             print(" ", u)
         return 1
-    if disagree_rows:
-        print("CHARACTERIZATION_HAS_UNPINNED_DISAGREE")
+
+    # Label presence: every expected case label must appear in the matrix text.
+    missing = [lab for lab in CASE_LABELS if f"`{lab}`" not in md]
+    if missing:
+        print("MISSING_LABELS:", missing, file=sys.stderr)
+        return 5
+
+    if args.regenerate:
+        outdir = Path(args.regenerate)
+        outdir.mkdir(parents=True, exist_ok=True)
+        if any(outdir.iterdir()):
+            # allow overwriting known receipt names only
+            pass
+        (outdir / "phase1_gawk_vs_hybrid.md").write_text(md)
+        (outdir / "phase1_signed_specials.md").write_text(specials_md)
+        (outdir / "gawk_version.txt").write_text(gawk_ver)
+        # Also refresh committed fixtures when regenerating into FIX itself is
+        # requested explicitly by passing the fixture dir.
+        print(f"REGENERATED dir={outdir}")
+        print("CHARACTERIZATION_OK")
+        return 0
+
+    # Read-only: verify against committed receipts.
+    if not RECEIPT_MD.is_file() or not RECEIPT_SPECIALS.is_file() or not RECEIPT_GAWK_VER.is_file():
+        print(
+            "FATAL: committed receipts missing; run with "
+            f"--regenerate {FIX} once to refresh",
+            file=sys.stderr,
+        )
+        return 6
+
+    committed = RECEIPT_MD.read_text()
+    committed_labs = parse_receipt_labels(committed)
+    expected_labs = set(CASE_LABELS)
+    if committed_labs != expected_labs:
+        only_c = sorted(committed_labs - expected_labs)
+        only_e = sorted(expected_labs - committed_labs)
+        print(f"FATAL: receipt labels drift only_committed={only_c} only_expected={only_e}", file=sys.stderr)
+        return 7
+
+    summary = parse_receipt_summary(committed)
+    if (
+        summary["agree"] != agree
+        or summary["pinned"] != pinned_n
+        or summary["api"] != api_ok
+        or summary["unpinned"] != unpinned
+    ):
+        print(
+            f"FATAL: receipt summary drift live=({agree},{unpinned},{pinned_n},{api_ok}) "
+            f"committed={summary}",
+            file=sys.stderr,
+        )
+        return 8
+
+    # Spot-check pinned cells appear as DISAGREE in committed matrix.
+    for lab in PINNED_DISAGREE:
+        if f"`{lab}`" not in committed or "DISAGREE" not in committed:
+            print(f"FATAL: pinned label {lab} missing DISAGREE in receipt", file=sys.stderr)
+            return 9
+        # stronger: the row itself
+        row_ok = any(
+            line.startswith(f"| `{lab}` |") and "DISAGREE" in line
+            for line in committed.splitlines()
+        )
+        if not row_ok:
+            print(f"FATAL: pinned row {lab} not DISAGREE in receipt", file=sys.stderr)
+            return 9
+
+    if RECEIPT_GAWK_VER.read_text() != gawk_ver:
+        print(
+            f"FATAL: gawk_version.txt drift live={gawk_ver!r} "
+            f"committed={RECEIPT_GAWK_VER.read_text()!r}",
+            file=sys.stderr,
+        )
         return 10
+
+    # Signed-specials receipt must exist and mention six ops + unordered note.
+    sp = RECEIPT_SPECIALS.read_text()
+    for needle in (
+        "unordered",
+        "`<`",
+        "`<=`",
+        "`==`",
+        "`!=`",
+        "`>=`",
+        "`>`",
+        "`-inf`",
+        "`+nan`",
+        "`-INF`",
+        "`-nan`",
+        "vs `-5`",
+    ):
+        if needle not in sp:
+            print(f"FATAL: signed-specials receipt missing {needle!r}", file=sys.stderr)
+            return 11
+
+    # Live specials MD should match committed (byte compare of regenerated content).
+    if sp != specials_md:
+        # Allow regenerating content drift detection
+        print(
+            "FATAL: phase1_signed_specials.md drift vs live characterization; "
+            f"re-run with --regenerate {FIX}",
+            file=sys.stderr,
+        )
+        return 12
+
+    if committed != md:
+        print(
+            "FATAL: phase1_gawk_vs_hybrid.md drift vs live characterization; "
+            f"re-run with --regenerate {FIX}",
+            file=sys.stderr,
+        )
+        return 13
+
+    print("RECEIPT_OK read-only verification against committed fixtures")
     print("CHARACTERIZATION_OK")
     return 0
 

@@ -3,8 +3,8 @@
 % Copyright (c) 2026 John William Creighton (@s243a)
 %
 % Stage A2e Phase-1 characterization (hybrid @wam_strnum_cmp_slices vs gawk).
-% Local receipt only -- NOT in hosted CI (no product fragment yet; STOP before
-% port pending owner choice among investigation alternatives).
+% Dot Round-1 revise. Local receipt only -- NOT in hosted CI (no product
+% fragment; STOP before port; John has not chosen an option).
 
 :- use_module(library(filesex), [make_directory_path/1, directory_file_path/3]).
 :- use_module(library(plunit)).
@@ -47,8 +47,6 @@ test(hybrid_extract_present_and_documents_scratch_and_kind1) :-
     assertion(sub_string(Text, _, _, _, "ret i32 2")).
 
 test(default_emission_isolation_omits_slice_cmp_symbols) :-
-    % No product fragment yet; still pin that default LLVM lacks the hybrid
-    % slice-cmp define / scratch globals (and stays free of A2d opt-in).
     tmp_root(Root),
     directory_file_path(Root, 'uw_awk_scmps_invest_default', Dir),
     clean_dir(Dir),
@@ -65,7 +63,7 @@ test(default_emission_isolation_omits_slice_cmp_symbols) :-
     assertion(\+ sub_string(Text, _, _, _, "define i32 @wam_strnum_cmp_int")),
     assertion(\+ sub_string(Text, _, _, _, "define i32 @wam_strnum_cmp_double")).
 
-test(pinned_gawk_vs_hybrid_characterization) :-
+test(pinned_gawk_vs_hybrid_characterization_readonly) :-
     process_create(
         path(python3),
         ['tests/fixtures/plawk_stage_a2e/compare_gawk_vs_hybrid_cmp_slices.py'],
@@ -80,28 +78,43 @@ test(pinned_gawk_vs_hybrid_characterization) :-
     process_wait(Pid, Status),
     ( Status == exit(0)
     ->  assertion(sub_string(OutStr, _, _, _, "CHARACTERIZATION_OK")),
+        assertion(sub_string(OutStr, _, _, _, "RECEIPT_OK")),
         assertion(sub_string(OutStr, _, _, _, "EVIDENCE_SCOPE=helper_level_only")),
         assertion(sub_string(OutStr, _, _, _,
-                             "DISTINCT_FROM=wam_atom_field_slice_and_field_cmp_routes")),
-        assertion(sub_string(OutStr, _, _, _, "PROVENANCE_OK")),
+                             "GAWK_PROVENANCE=field_vs_field_stdin_FS_colon")),
+        assertion(sub_string(OutStr, _, _, _, "TYPEOF_OK")),
         assertion(sub_string(OutStr, _, _, _, "DISAGREE_OK pinf_vs_1")),
         assertion(sub_string(OutStr, _, _, _, "DISAGREE_OK pnan_vs_1")),
-        assertion(sub_string(OutStr, _, _, _, "DISAGREE_OK embed_nul_12_3_vs_12")),
-        assertion(sub_string(OutStr, _, _, _, "DISAGREE_OK embed_nul_ab_c_vs_ab")),
-        assertion(sub_string(OutStr, _, _, _, "PINNED_DISAGREE_COUNT=4")),
-        assertion(sub_string(OutStr, _, _, _, "AGREE_COUNT=33")),
-        assertion(sub_string(OutStr, _, _, _, "API_FAIL_OK_COUNT=4"))
+        assertion(sub_string(OutStr, _, _, _, "DISAGREE_OK nnan_vs_1")),
+        assertion(sub_string(OutStr, _, _, _, "DISAGREE_OK ninf_vs_nm5")),
+        assertion(sub_string(OutStr, _, _, _, "DISAGREE_OK embed_nul_12x003_vs_12")),
+        assertion(sub_string(OutStr, _, _, _, "DISAGREE_OK embed_nul_12_vs_12x003")),
+        assertion(sub_string(OutStr, _, _, _, "DISAGREE_OK embed_nul_trailing_12x00_vs_12")),
+        assertion(sub_string(OutStr, _, _, _, "PINNED_DISAGREE_COUNT=8")),
+        assertion(sub_string(OutStr, _, _, _, "AGREE_COUNT=43")),
+        assertion(sub_string(OutStr, _, _, _, "API_FAIL_OK_COUNT=6")),
+        assertion(sub_string(OutStr, _, _, _, "API_FAIL_OK api_size_overflow")),
+        assertion(sub_string(OutStr, _, _, _, "API_FAIL_OK api_alloc_fail"))
     ;   format(user_error, "~n[a2e characterization]~n~w~n~w~n", [OutStr, ErrStr]),
         throw(a2e_characterization_failed(Status))
     ).
 
-test(design_note_records_stop_and_alternatives) :-
+test(design_note_records_stop_dot_r1_and_deferred_scalar_caller) :-
     read_file_to_string('docs/design/PLAWK_STAGE_A2E_INVESTIGATION.md', Inv, []),
     assertion(sub_string(Inv, _, _, _, "STOP before port")),
+    assertion(sub_string(Inv, _, _, _, "Dot Round 1")),
     assertion(sub_string(Inv, _, _, _, "wam_strnum_cmp_slices")),
-    assertion(sub_string(Inv, _, _, _, "PINNED_DISAGREE_COUNT=4")),
-    assertion(sub_string(Inv, _, _, _, "Silent wrong")),
-    assertion(sub_string(Inv, _, _, _, "Option **2**")),
-    assertion(sub_string(Inv, _, _, _, "wam_atom_field_strnum_cmp_int")).
+    assertion(sub_string(Inv, _, _, _, "PINNED_DISAGREE_COUNT=8")),
+    assertion(sub_string(Inv, _, _, _, "unordered")),
+    assertion(sub_string(Inv, _, _, _, "field_scalar_str_resolved")),
+    assertion(sub_string(Inv, _, _, _, "scalar_string")),
+    assertion(sub_string(Inv, _, _, _, "not reentrant")),
+    assertion(sub_string(Inv, _, _, _, "one-past")),
+    assertion(sub_string(Inv, _, _, _, "Dot’s recommendation")),
+    assertion(sub_string(Inv, _, _, _, "separate project")),
+    read_file_to_string('tests/fixtures/plawk_stage_a2e/phase1_signed_specials.md', Sp, []),
+    assertion(sub_string(Sp, _, _, _, "unordered")),
+    assertion(sub_string(Sp, _, _, _, "`-inf`")),
+    assertion(sub_string(Sp, _, _, _, "vs `-5`")).
 
 :- end_tests(wam_llvm_awk_strnum_cmp_slices_investigation).
