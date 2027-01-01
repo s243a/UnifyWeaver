@@ -1385,6 +1385,91 @@ function builtin_naf(program, state) {
   return true;
 }
 
+function meta_goal_struct(program, name, args) {
+  return V.Struct(Runtime.intern(program.intern_table, name), args);
+}
+
+function forall_context(program) {
+  const pi = V.Struct(Runtime.intern(program.intern_table, "/"), [
+    intern_atom(program, "forall"),
+    V.Int(2)
+  ]);
+  const apply = V.Struct(Runtime.intern(program.intern_table, ":"), [
+    intern_atom(program, "$apply"),
+    pi
+  ]);
+  return V.Struct(Runtime.intern(program.intern_table, "context"), [
+    apply,
+    new_ball_var()
+  ]);
+}
+
+function raise_forall_instantiation(program, state) {
+  state.ball = V.Struct(Runtime.intern(program.intern_table, "error"), [
+    intern_atom(program, "instantiation_error"),
+    forall_context(program)
+  ]);
+  return false;
+}
+
+function raise_forall_callable(program, state, goal) {
+  const culprit = copy_term_fresh(state, goal, Object.create(null), new Map(), new_ball_var);
+  state.ball = V.Struct(Runtime.intern(program.intern_table, "error"), [
+    V.Struct(Runtime.intern(program.intern_table, "type_error"), [
+      intern_atom(program, "callable"),
+      culprit
+    ]),
+    forall_context(program)
+  ]);
+  return false;
+}
+
+// Check a forall generator or test only when that goal is reached.
+// An unbound generator must not be checked together with the test:
+// forall(fail, _) is vacuously true, and forall((T=true), T) succeeds.
+function forall_goal_callable(program, state, goal) {
+  goal = Runtime.deref(state, goal);
+  if (typeof goal === "object" && goal !== null && goal.tag === "unbound") {
+    return raise_forall_instantiation(program, state);
+  }
+  if (typeof goal === "object" && goal !== null && (goal.tag === "atom" || goal.tag === "struct")) {
+    return true;
+  }
+  return raise_forall_callable(program, state, goal);
+}
+
+function launch_forall_checked_naf(program, state, test) {
+  if (forall_goal_callable(program, state, test) !== true) return false;
+  const floor = state.cps.length;
+  const trail0 = state.trail.length;
+  const ok = launch_meta_first(program, state, test);
+  while (state.cps.length > floor) state.cps.pop();
+  undo_trail(state, trail0);
+  if (ball_in_flight(state)) return false;
+  return ok !== true;
+}
+
+// forall(Generator, Test) is \+ (Generator, \+ Test). The rewrite uses
+// the existing metacall \+ path, so evaluation stops at the first
+// counterexample, leftover generator answers are not collected, and a
+// throw stays in flight instead of becoming failure or vacuous success.
+// The generator is checked when forall starts. The test is checked only
+// after a generator answer, through $uw_forall_naf/1.
+function launch_meta_forall(program, state, gen, test) {
+  if (forall_goal_callable(program, state, gen) !== true) return false;
+  const checkedNaf = meta_goal_struct(program, "$uw_forall_naf", [test]);
+  const conj = meta_goal_struct(program, ",", [gen, checkedNaf]);
+  const outerNaf = meta_goal_struct(program, "\\+", [conj]);
+  return launch_meta_goal(program, state, outerNaf);
+}
+
+function builtin_forall(program, state) {
+  const gen = Runtime.get_reg(state, 1);
+  const test = Runtime.get_reg(state, 2);
+  const goal = meta_goal_struct(program, "forall", [gen, test]);
+  return invoke_goal(program, state, goal, true) === true;
+}
+
 function builtin_call1(program, state) {
   // Interpreter Call/Execute/BuiltinCall of call/1 sets _call1_redo so
   // this entry runs the metacall engine and later solutions stay
@@ -3473,6 +3558,7 @@ Runtime.builtin_call = function (program, state, inst) {
   if (name === "!") return neck_cut(state);
   if (name === "\\+" || name === "not") return builtin_naf(program, state);
   if (name === "call") return builtin_call1(program, state);
+  if (name === "forall" && pred_arity(inst) === 2) return builtin_forall(program, state);
   if (name === "throw" && pred_arity(inst) === 1) return builtin_throw(program, state);
   if (name === "catch" && pred_arity(inst) === 3) return builtin_catch(program, state);
   if (name === "^") {
@@ -3962,6 +4048,12 @@ function launch_meta_goal(program, state, goal) {
     launch_meta_first(program, state, args[0]);
     if (ball_in_flight(state)) return false;
     return true;
+  }
+  if (fname === "forall" && arity === 2) {
+    return launch_meta_forall(program, state, args[0], args[1]);
+  }
+  if (fname === "$uw_forall_naf" && arity === 1) {
+    return launch_forall_checked_naf(program, state, args[0]);
   }
   if (fname === "^" && arity >= 2) {
     return launch_meta_goal(program, state, args[1]);
@@ -4686,6 +4778,9 @@ function meta_collect_goal(pred, arity) {
   // catch/3 has no label of its own. The builtin stub is three
   // instructions, and a copied user label can land on that stub.
   if (pred === "catch" && arity === 3) return true;
+  // forall/2 has no label of its own. Collecting it through the builtin
+  // stub would miss user labels reached from the generator or the test.
+  if (pred === "forall" && arity === 2) return true;
   return false;
 }
 
