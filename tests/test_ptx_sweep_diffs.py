@@ -812,6 +812,7 @@ class RunTest(unittest.TestCase):
         code, receipt = self.run_it("good")
         self.assertEqual((code, receipt["verdict"], receipt["why"]), (0, "complete", []))
         self.assertEqual(set(receipt["times"]), {"1", "10"})
+        self.assertEqual((receipt["prepare"], receipt["library"]["source_sha256"]), ("native", G.sha256(G.N.SOURCE)))
         log = G.read_log(self.folder / "good" / "log.jsonl")
         said = next(e for e in log if e["stage"] == "small")
         self.assertTrue(all(said["ways"].get(w) for w in ("part", "whole", "tables made anew")), said)
@@ -821,7 +822,8 @@ class RunTest(unittest.TestCase):
         self.assertEqual([counts.tolist(), picks.tolist()], list(walks(n, [tuple(f) for f in facts.reshape(-1, 2).tolist()])))
         self.assertIn("exists", self.run_it("good")[0])
         # the same log judged with something missing or wrong
-        args = R.argparse.Namespace(out=str(self.folder / "good"), graph=str(self.graph), commit=self.commit, cpu=True, counts=None)
+        args = R.argparse.Namespace(out=str(self.folder / "good"), graph=str(self.graph), commit=self.commit, cpu=True, counts=None,
+                                    prepare="native")
         real = G.git
 
         def verdict(lines, code=0, why=None, cpu=True):
@@ -848,6 +850,10 @@ class RunTest(unittest.TestCase):
             ("fewer moved", changed("update", 7, moved=1), "failed"), ("fewer updates", changed("end", updates=7), "failed"),
             ("fewer small graphs", changed("small", graphs=59), "failed"), ("small updates", changed("small", updates=1), "failed"),
             ("another graph", changed("read", lines=1), "failed"), ("another start", changed("started", picks_sha256="0"), "failed"),
+            ("prepared another way", changed("start", prepare="numpy"), "incomplete"),
+            ("no library", [e for e in log if e["stage"] != "library"], "incomplete"),
+            ("a library of other code", changed("library", source_sha256="0"), "incomplete"),
+            ("another the second time", changed("library", 1, library_sha256="0"), "incomplete"),
             ("other kernels", changed("start", kernels_sha256="0"), "failed"),
             ("other counts", changed("end", counts_sha256="0"), "failed"), ("other facts", changed("end", facts_sha256="0"), "failed"),
             ("a line cut off", [*log[:-2], {"stage": "end"}, log[-1]], "incomplete"),
@@ -855,7 +861,7 @@ class RunTest(unittest.TestCase):
             with self.subTest(fault=name):
                 self.assertEqual(verdict(lines), due)
         self.assertEqual((verdict(log, 3), verdict(log, 0, "over 1 seconds"), verdict(log, cpu=False)), ("incomplete",) * 3)
-        on_card = [log[0], {"stage": "card"}, *log[1:]]
+        on_card = [*log[:3], {"stage": "card"}, *log[3:]]
         self.assertEqual(verdict(on_card, cpu=False), "complete")
         for other in (None, "0"):
             self.assertEqual(verdict([*on_card[:-2], dict(log[-2], recount_sha256=other), log[-1]], cpu=False), "failed")
@@ -899,6 +905,16 @@ class RunTest(unittest.TestCase):
                 ledger.change(add, remove)
                 self.assertEqual([tuple(f) for f in ledger.facts().tolist()], sorted(facts, key=lambda f: f[0]))
 
+    def test_1a_numpy(self):
+        """The same moves, answers and ways without the library."""
+        self.run_it("good2")
+        code, receipt = self.run_it("plain", "--prepare", "numpy")
+        self.assertEqual((code, receipt["verdict"], receipt["prepare"], receipt["library"]), (0, "complete", "numpy", None))
+        ours, theirs = ([{k: v for k, v in e.items() if k not in ("ms", "pick_launch_ms", "t", "at", "seconds")}
+                         for e in G.read_log(self.folder / out / "log.jsonl") if e["stage"] in ("small", "update", "end")]
+                        for out in ("good2", "plain"))
+        self.assertEqual(ours, theirs)
+
     def test_2_wrong_or_not_started(self):
         code, receipt = self.run_it("wrong", picks_sha256="0" * 64)
         self.assertEqual((code, receipt["verdict"]), (1, "failed"))
@@ -917,10 +933,13 @@ class RunTest(unittest.TestCase):
         for p in patches:
             p.start()
         try:
-            args = R.argparse.Namespace(cpu=False, out=str(self.folder), graph=str(self.graph), counts=None, card="stand-in",
+            args = R.argparse.Namespace(cpu=False, out=str(self.folder / "card"), graph=str(self.graph), counts=None, card="stand-in",
+                                        prepare="native",
                                         want=json.dumps({**self.want, "plan": [[1, 2, None], [4, 1, None]]}))
+            (self.folder / "card").mkdir()
             self.assertEqual(R.child(args), 0, lines[-1])
-            self.assertEqual([s for s, _ in lines], ["start", "card", "small", "read", "started", *["update"] * 3, "end", "done"])
+            args.prepare = "numpy"                            # the library's folder is there already
+            self.assertEqual([s for s, _ in lines], ["start", "library", "library", "card", "small", "read", "started", *["update"] * 3, "end", "done"])
             self.assertEqual(lines[-2][1]["recount_sha256"], lines[-2][1]["counts_sha256"])
             self.assertFalse(fake.memory.buffers)
             real = D.emit_write_ptx                           # a kernel that writes beside its table

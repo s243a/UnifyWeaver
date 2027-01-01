@@ -8,7 +8,8 @@ See docs/proposals/PTX_SWEEP_DIFFS_DESIGN.md. From the repo root:
     python3 $G run GRAPH.tsv --out NEW_FOLDER --commit HASH          the card, once
     python3 $G run GRAPH.tsv --out NEW_FOLDER --commit HASH --cpu    a rehearsal without one
 
-One run has three parts, and a part starts only if the one before was right.
+The links are searched and the changed part prepared in C++ (sweep_layout.py), or in
+NumPy with --prepare numpy. One run has three parts, and a part starts only if the one before was right.
 
 1. *Small graphs:* random edits, both answers compared with walks after each.
 2. *The start:* the full graph's counts and picks, by the hashes that are known.
@@ -131,7 +132,7 @@ def edits(plan: List, ledger: Ledger, links: np.ndarray, below: np.ndarray) -> I
             ledger.change(add, remove)
 
 
-def small(log: G.Log, pick: Dict[str, Any], engine: Any) -> None:
+def small(log: G.Log, pick: Dict[str, Any], engine: Any, native: Any = None) -> None:
     rng, ways = random.Random(SEED), Counter()
     for g in range(SMALL):
         n = rng.randint(2, 300)
@@ -139,7 +140,7 @@ def small(log: G.Log, pick: Dict[str, Any], engine: Any) -> None:
         if g % 2:
             facts = [(max(f), min(f)) for f in facts]
         # tables with little room, and every third graph swept whole each time
-        live = D.Live(pick, n, facts, engine, share=0 if g % 3 == 2 else 1e9, slots=2, spare=9)
+        live = D.Live(pick, n, facts, engine, share=0 if g % 3 == 2 else 1e9, slots=2, spare=9, native=native)
         for _ in range(EDITS):
             remove = rng.sample(facts, min(len(facts), rng.randint(0, 4)))
             add = [(rng.randint(1, n), rng.randint(1, n)) for _ in range(rng.randint(0, 4))] + remove[:1]
@@ -157,7 +158,7 @@ def small(log: G.Log, pick: Dict[str, Any], engine: Any) -> None:
 
 
 def whole(pick: Dict[str, Any], n: int, links: np.ndarray, card: bool) -> np.ndarray:
-    """The counts by the sweep as it ran before, on a layout and an op of its own."""
+    """The counts by the sweep as it ran before, on NumPy's layout and an op of its own."""
     lay = G.layout(pick["sweep"], n, links)
     if not card:
         return lay.answers(S.simulate(pick["sweep"], lay, 64), "excluded")
@@ -168,7 +169,7 @@ def whole(pick: Dict[str, Any], n: int, links: np.ndarray, card: bool) -> np.nda
         op.close()
 
 
-def full(log: G.Log, pick: Dict[str, Any], engine: Any, a: argparse.Namespace, want: Dict[str, Any]) -> None:
+def full(log: G.Log, pick: Dict[str, Any], engine: Any, a: argparse.Namespace, want: Dict[str, Any], native: Any = None) -> None:
     t = time.perf_counter()
     n, links, found = G.read_links(Path(a.graph))
     log("read", seconds=round(time.perf_counter() - t, 2), categories=n, lines=len(links), sha256=found)
@@ -176,7 +177,7 @@ def full(log: G.Log, pick: Dict[str, Any], engine: Any, a: argparse.Namespace, w
         raise ValueError("this isn't the graph that was asked for")
     t = time.perf_counter()
     known = words_of(Path(a.counts)) if a.counts else None
-    live = D.Live(pick, n, links, engine, counts=known)
+    live = D.Live(pick, n, links, engine, counts=known, native=native)
     log("started", seconds=round(time.perf_counter() - t, 2), counts_sha256=digest(live.counts()),
         picks_sha256=digest(live.picks()), up_words=live.up.end, down_words=live.down.end,
         most_parents=int(live.up.used.max()), most_children=int(live.down.used.max()))
@@ -207,14 +208,15 @@ def child(a: argparse.Namespace) -> int:
     log = G.Log(Path(a.out) / "log.jsonl")
     try:
         pick, want = S.lower_pick(G.PICKS, G.CLOSEST), json.loads(a.want)
-        log("start", kernels_sha256=kernels(pick), numpy=np.__version__,
+        log("start", kernels_sha256=kernels(pick), prepare=a.prepare, numpy=np.__version__,
             python=sys.version.split()[0])
+        native = G.library(log, Path(a.out)) if a.prepare == "native" else None
         if not a.cpu:
             G.the_card(log, a.card)
         engine = D.NumpyEngine(pick) if a.cpu else D.CardEngine(pick, spare=G.CARD_SPARE)
         try:
-            small(log, pick, engine)
-            full(log, pick, engine, a, want)
+            small(log, pick, engine, native)
+            full(log, pick, engine, a, want, native)
         finally:
             engine.close()
         log("done")
@@ -287,7 +289,8 @@ def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any]
     stages = [e["stage"] for e in log]
     wrong = [e["what"] for e in log if e["stage"] == "wrong"]
     short = [e["why"] for e in log if e["stage"] == "stopped"] + ([why] if why else [])
-    due = ["start", *([] if a.cpu else ["card"]), "small", "read", "started", *["update"] * sum(t for _m, t, _ in want["plan"]),
+    short += G.unprepared(a, log)
+    due = ["start", *["library"] * (2 if a.prepare == "native" else 0), *([] if a.cpu else ["card"]), "small", "read", "started", *["update"] * sum(t for _m, t, _ in want["plan"]),
            "end", "done"]
     if G.sha256(Path(a.graph)) != want["sha256"]:
         short.append("the graph file changed during the run")
@@ -335,7 +338,7 @@ def watch(a: argparse.Namespace) -> int:
         raise SystemExit("not started: " + "; ".join(bad))
     out = Path(a.out)
     out.mkdir(parents=True)
-    receipt = {"verdict": "incomplete", "why": ["not ended"], "do": "diffs", "cpu": a.cpu, **before,
+    receipt = {"verdict": "incomplete", "why": ["not ended"], "do": "diffs", "cpu": a.cpu, "prepare": a.prepare, **before,
                "limits": {"minutes": a.minutes, "memory_gb": a.memory_gb, "card_spare_bytes": G.CARD_SPARE}}
 
     def save() -> None:
@@ -343,7 +346,7 @@ def watch(a: argparse.Namespace) -> int:
         os.replace(out / "part", out / "receipt.json")
     save()                                            # before anything touches the card
     command = [sys.executable, str(Path(__file__).resolve()), "run", a.graph, "--child", "--out", str(out),
-               "--commit", a.commit, "--want", json.dumps(want)]
+               "--commit", a.commit, "--want", json.dumps(want), "--prepare", a.prepare]
     command += ["--cpu"] if a.cpu else ["--card", before["card"]["name"]]
     command += ["--counts", a.counts] if a.counts else []
     begun = time.monotonic()
@@ -354,7 +357,8 @@ def watch(a: argparse.Namespace) -> int:
                           "by the sweep as it was merged")
     receipt.update(exit=code, seconds=round(time.monotonic() - begun, 1), most_memory_gb=round(most, 2), times=times(log),
                    kernels_sha256=next((e["kernels_sha256"] for e in log if e["stage"] == "start"), None),
-                   sha256={p.name: G.sha256(p) for p in sorted(out.iterdir()) if p.name not in ("receipt.json", "part")})
+                   library=next((G.identity(e) for e in log if e["stage"] == "library"), None),
+                   sha256={p.name: G.sha256(p) for p in sorted(out.iterdir()) if p.is_file() and p.name not in ("receipt.json", "part")})
     save()
     print(json.dumps(receipt, indent=1))
     return {"complete": 0, "failed": G.WRONG}.get(receipt["verdict"], G.STOPPED)
@@ -375,7 +379,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     for hidden in ("--want", "--card"):
         p.add_argument(hidden, help=argparse.SUPPRESS)
     p.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
-    p.set_defaults(prepare="numpy")                   # no library here; gpu_check_sweep's checks of the machine ask
+    p.add_argument("--prepare", choices=("native", "numpy"), default="native", help="what the host works out, in C++ or in NumPy")
     a = ap.parse_args(argv)
     return child(a) if a.child else watch(a)
 
