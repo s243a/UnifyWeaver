@@ -26,6 +26,22 @@ def run(goal, docs, asked=()):
     return [x.split('\t') for x in p.stdout.splitlines()]
 
 
+def amounts(docs):
+    """For each doc [(first word, last word, dimension, least, most, its unit at least, its unit at most)] in metres, square metres, kilograms or metres a second. 0 or inf is no bound."""
+    out = [[] for _ in docs]
+    for k, f, e, d, lo, hi, _, k1, k2 in run('amounts', docs):
+        out[int(k)].append((int(f), int(e), d, float(lo), float(hi), float(k1), float(k2)))
+    return [sorted(a) for a in out]
+
+
+def answers(docs, asked):
+    """asked: [(doc number, head of the thing, property, more or less, number in the base unit)] -> [(yes, no or unknown, the rule)]"""
+    rows = run('answers', docs, asked)
+    if [int(r[0]) for r in rows] != list(range(len(asked))):
+        raise RuntimeError('an answer is missing')
+    return [tuple(r[1:]) for r in rows]
+
+
 if __name__ == '__main__':
     import spacy
     docs = [spacy.load('en_core_web_md')(t) for t in sys.argv[1:]]

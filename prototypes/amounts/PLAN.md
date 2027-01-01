@@ -1,6 +1,6 @@
 # Plan: does converting units help a filter, and do Prolog's rules add to that?
 
-**Status:** a plan. Nothing is built, drawn, scored or judged for the test. Each next step waits for John, as the end of this page says.
+**Status:** a plan. The code and a second practice are done. Nothing is drawn, scored or judged for the test. That waits for John, as the end of this page says.
 
 ## Why
 
@@ -37,7 +37,7 @@ Logistic fits with a ridge of 1, trained on practice. The weights, the ridge, ho
 | `converted` | the same model on the same two, in the unit of the amount of that kind **nearest to the thing** |
 | `sums` | no model: does every amount of that kind fit; does the nearest one, also fading with the distance; how far it is; how many there are |
 | `cheap` | `converted` and `sums` |
-| `both` | `cheap`, and the answer of `amounts.pl`: 1 for yes, -1 for no, 0 for unknown, and a mark for unknown |
+| `both` | `cheap`, and the answer of `amounts.pl` as two signs, one for yes and one for no. *Unknown* is neither |
 
 - **What the converter knows** is the sentence and the statement, as it would in use. The nearest amount is the one whose first word is the fewest words from the head of the thing, and of two equally near ones the earlier. It isn't told which amount the number was drawn from, whose size it is or what the readers say. Without an amount that it can convert, it would leave the statement as it is, but no such sentence gets in.
 - Statements are only ever made in units with one size, so never in plain tons. Where the nearest amount is in plain tons, the converted statement says "tons" and counts one as 1,000 kg. All comparisons still use the whole span.
@@ -47,9 +47,9 @@ Logistic fits with a ridge of 1, trained on practice. The weights, the ridge, ho
 ## The sentences
 
 - The same slice as the test of how long things lasted: articles 58,000 to 481,417 of `../missing_rules/sample.py`, one sentence each. A script has gone through these sentences for lengths of time.
-- **Left out:** every article with a sentence that anyone has judged for an earlier test or practice, every text of those, and every near copy. Two sentences are near copies if they are the same after lower case, without digits and punctuation, or if the three-word runs that both have are at least nine tenths of all that either has. That also holds among the 600.
-- **600 at random**, from about 1,600 if the slice is like practice (220 from 58,000 articles). One draw, and nothing is put back. Who gets in, and the list of what is left out, are fixed by hash before the draw.
-- **The answer is *inconclusive* without scoring** if fewer than 450 are usable, or fewer than 60 of them are right, or fewer than 60 are false. In practice 16% were right and 17% false, so about 95 and 100 are expected.
+- **Left out** (`exclude.py`): every article with a sentence that an earlier test or practice of this kind held, every text of those, and every near copy. That is more than it must be, because most of those texts were only in a list that a program looked through. It found 40,455 such articles again. Two sentences are near copies if they are the same after lower case, without digits and punctuation, or if the three-word runs that both have are at least nine tenths of all that either has. Among the new sentences the first of two near copies stays.
+- **600 at random**, from about 1,300 if the slice is like practice (185 from 58,000 articles, and about a tenth of the articles left out). One draw, and nothing is put back. Who gets in, and the list of what is left out, are fixed by hash before the draw.
+- **The answer is *inconclusive* without scoring** if fewer than 450 are usable, or fewer than 60 of them are right, or fewer than 60 are false. In practice 14% were right and 18% false, so about 85 and 110 are expected.
 - The result holds for statements made this way, where the unit always differs, in sentences whose amounts `amounts.pl` can find. It says nothing of all Wikipedia or of what people search for.
 
 ## The questions
@@ -63,19 +63,27 @@ For description: `cheap` over `converted` and over `sums`; "more" against "less"
 
 ## Practice so far
 
-203 judged statements, all from used sentences. One reader (Claude, who wrote the rules) judged them, and the rules were mended after reading the misses. **It confirms nothing.**
+One reader, Claude, who also wrote the rules. **It confirms nothing.**
 
-| Five folds, 20 times | Log loss | Others shown with 90% of the right ones |
+- **Set 1:** 201 usable statements from used sentences. The rules were mended after reading its misses.
+- **Set 2:** 176 usable statements from another sentence of each of the same articles, judged before looking at any answer. **With the rules as they then stood**, `amounts.pl` was right on 25, wrong on 1 and had no answer for 30 of the 56 that can be told, and it answered 1 of the 120 that can't. Only then were the rules mended again.
+
+`python practice.py` gives all numbers, and [run/practice.txt](run/practice.txt) has them. Weights from set 1, tried on set 2, with the rules as they are now:
+
+| | Log loss | Others shown with 90% of the right ones |
 |---|---|---|
-| `model` | 0.382 | 65% |
-| `converted` | 0.257 | 14% |
-| `sums` | 0.307 | 29% |
-| `cheap` | 0.244 | 24% |
-| `both` | 0.219 | 19% |
+| `model` | 0.390 | 83% |
+| `converted` | 0.238 | 21% |
+| `sums` | 0.266 | 20% |
+| `cheap` | 0.228 | 18% |
+| `both` | 0.192 | 17% |
 
-- CONVERTING: +0.125, standard error 0.031. WHOSE: +0.025, standard error 0.015. With 600 statements the standard errors should be near 0.018 and 0.009, so the second one could still come out *inconclusive*.
-- Only 33 of the 203 were right ones, so the shares are rough.
-- A first version took the unit of the very amount that the statement was drawn from, which an honest filter can't know. The numbers here are after that was fixed.
+- CONVERTING: +0.152, standard error 0.033. WHOSE: +0.036, standard error 0.015. Both sets together, in folds by article, give +0.132 and +0.038. With 600 statements the standard errors should be near 0.015 to 0.018 and 0.008 to 0.009.
+- WHOSE looks better than it should, because the rules were mended on both sets. The one look without that is the line on set 2 above.
+- "More" from "less": in another unit than the sentence, the model got 27 of 56 on set 2, no better than a coin. In the sentence's own unit it got 54.
+- Only 21 of the 176 were right ones, so the shares are rough.
+
+The weights for the test come from both sets (`run/trained.json`).
 
 ## What it can't show
 
@@ -84,13 +92,11 @@ For description: `cheap` over `converted` and over `sums`; "more" against "less"
 - spaCy makes the noun phrases, and Prolog uses its links. Poor ones can be answered *broken* and are left out.
 - No person checks the readers unless John wants to.
 
-## Steps, if John says yes
+## Steps
 
-1. **Bring the code in line with this plan:** the ton, nautical miles, open limits and ranges, three figures and "has an area of". The practice numbers above are from before that.
-2. **A second practice set**, with the rules as they then stand: another sentence from each practice article, so that the rules haven't been mended on it. One reader, as before. It shows how the rules do on sentences they haven't met. The weights are then trained on both sets, with folds by article. Rules may still change after that, and nowhere later. These sentences never go into the test.
-3. Draw, score and pack the 600, then lock code, inputs, scores, packets, models and versions by hash, in one commit. Most of the scripts come from `../how_long`. **dot clears the scripts before the draw and the freeze before anybody reads.** The checks include a run with the amount it was drawn from, and its owner, changed: no arm may notice.
-4. **The readers are fresh sessions on John's PC that hold only their packet**, as in `../how_long/READING.md`: A is Claude and B is Gemini. Where they differ, C settles it, without their answers. C is of another family, Kimi or Grok, because last time a second Claude sided with the first in 45 of 54 cases. The exact program, model and settings are fixed before the freeze. **If neither can be reached cleanly, the work stops and John decides**, before anything is sent.
+1. **Done:** the code follows this plan, and there was a second practice. The rules are as they will be.
+2. **dot clears the scripts.** Then John is asked for the test itself.
+3. **If he says yes:** draw, score and pack the 600, then lock code, inputs, scores, packets, models and versions by hash, in one commit. dot clears that before anybody reads. The freeze asks the arms and Prolog again with nothing but the sentence and the statement, so nothing of the draw can have reached them.
+4. **The readers** ([READING.md](READING.md)): A is Claude and B is Gemini, in fresh sessions on John's PC that hold only their packet. Where they differ, C settles it, without their answers. C is of another family, because last time a second Claude sided with the first in 45 of 54 cases. John suggested Kimi, which he can ask in Slack. What it was given can't be shown there as it can for A and B, and the result will say so.
 5. **Settling:** what A and B agree on stands. Otherwise C's answer stands if it is the same as one of theirs. If all three differ, the statement is unsettled. *Broken* and unsettled ones are left out of both questions alike. All counts and the agreement are reported, and both questions again with the unsettled ones all counted as right and all as not.
-6. It is scored once, and a repeat must give the same. No rule, weight or label changes afterwards.
-
-**John is asked twice:** first for steps 1 and 2 only, and then, with the scripts and the second practice in hand, for the test itself.
+6. It is scored once, and a repeat must give the same. No rule, weight or label changes after the freeze.

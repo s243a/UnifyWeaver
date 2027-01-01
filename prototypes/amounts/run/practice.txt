@@ -1,0 +1,27 @@
+Weights from set 1, tried on set 2: 176 statements, 21 right
+  model     log loss 0.390; with 90% of the right ones shown, 83% of the others shown
+  converted log loss 0.238; with 90% of the right ones shown, 21% of the others shown
+  sums      log loss 0.266; with 90% of the right ones shown, 20% of the others shown
+  cheap     log loss 0.228; with 90% of the right ones shown, 18% of the others shown
+  both      log loss 0.192; with 90% of the right ones shown, 17% of the others shown
+  converted over model: +0.152 (standard error 0.033; with 600 statements about 0.018)
+  both over cheap: +0.036 (standard error 0.015; with 600 statements about 0.008)
+  cheap over converted: +0.010 (standard error 0.023; with 600 statements about 0.012)
+  cheap over sums: +0.038 (standard error 0.013; with 600 statements about 0.007)
+Ten folds by article, ten times, on both: 377 statements, 54 right
+  model     log loss 0.386; with 90% of the right ones shown, 77% of the others shown
+  converted log loss 0.254; with 90% of the right ones shown, 21% of the others shown
+  sums      log loss 0.291; with 90% of the right ones shown, 24% of the others shown
+  cheap     log loss 0.243; with 90% of the right ones shown, 23% of the others shown
+  both      log loss 0.205; with 90% of the right ones shown, 23% of the others shown
+  converted over model: +0.132 (standard error 0.020; with 600 statements about 0.015)
+  both over cheap: +0.038 (standard error 0.012; with 600 statements about 0.009)
+  cheap over converted: +0.011 (standard error 0.011; with 600 statements about 0.009)
+  cheap over sums: +0.047 (standard error 0.010; with 600 statements about 0.008)
+Set 1, "more" from "less", as asked: 52 of 67
+Set 1, "more" from "less", in the sentence's unit: 66 of 67
+Set 1, amounts.pl now: says yes, of them 18 yes, 0 no, 3 unknown; says no, of them 0 yes, 20 no, 3 unknown; says unknown, of them 15 yes, 14 no, 128 unknown
+Set 2, "more" from "less", as asked: 27 of 56
+Set 2, "more" from "less", in the sentence's unit: 54 of 56
+Set 2, amounts.pl now: says yes, of them 10 yes, 0 no, 1 unknown; says no, of them 0 yes, 23 no, 0 unknown; says unknown, of them 11 yes, 12 no, 119 unknown
+Set 2, amounts.pl before its rules were mended on set 2: says yes, of them 7 yes, 0 no, 1 unknown; says no, of them 1 yes, 18 no, 0 unknown; says unknown, of them 13 yes, 17 no, 119 unknown

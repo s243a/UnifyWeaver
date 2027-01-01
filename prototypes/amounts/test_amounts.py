@@ -6,6 +6,7 @@ import shutil
 import pytest
 
 import read
+import statements
 
 spacy = pytest.importorskip('spacy')
 if not shutil.which('swipl') or not spacy.util.is_package('en_core_web_md'):
@@ -30,23 +31,86 @@ CASES = [('The river is 250 miles long.', 'river', 'length', 'more', 300e3, 'yes
 def test_answers():
     docs = [NLP(c[0]) for c in CASES]
     asked = [(k, next(t.i for t in d if t.lower_ == c[1]), *c[2:5]) for k, (d, c) in enumerate(zip(docs, CASES))]
-    got = [r[1] for r in read.run('answers', docs, asked)]
-    assert got == [c[5] for c in CASES]
+    assert [a for a, _ in read.answers(docs, asked)] == [c[5] for c in CASES]
 
 
 def test_both_units_say_the_same():
     """Where a sentence gives an amount in two units, the second checks the conversion of the first."""
     for text in ['It is 53 km (33 mi) long.', 'It covers 1,500 acres (610 ha).', 'It weighs 2,032 kilograms (4,480 lb).', 'It is 200 feet (61 m) wide.']:
-        a, b = [(float(r[4]) + float(r[5])) / 2 for r in read.run('amounts', [NLP(text)])]
+        a, b = [(x[3] + x[4]) / 2 for x in read.amounts([NLP(text)])[0]]
         assert abs(a / b - 1) < .01, text
+
+
+@pytest.mark.parametrize('text, least, most', [
+    ('It weighs 10 tonnes.', 9700, 10300), ('It weighs 10 metric tons.', 9700, 10300), ('It weighs 10 short tons.', 9071.8474 * .97, 9071.8474 * 1.03),
+    ('It weighs 10 long tons.', 10160.469088 * .97, 10160.469088 * 1.03), ('It weighs 10 tons.', 9071.8474 * .97, 10160.469088 * 1.03),
+    ('It weighs over 10 kg.', 10, float('inf')), ('It weighs at least 10 kg.', 10, float('inf')), ('It weighs no less than 10 kg.', 10, float('inf')),
+    ('It weighs up to 10 kg.', 0, 10), ('It weighs no more than 10 kg.', 0, 10), ('It weighs less than 10 kg.', 0, 10), ('It weighs nearly 10 kg.', 9, 10), ('It weighs about 10 kg.', 9, 11),
+    ('It weighs 10 to 20 kg.', 9.7, 20.6), ('It weighs between 10 and 20 kg.', 9.7, 20.6), ('It is 2 miles long.', 2 * MILE * .97, 2 * MILE * 1.03), ('It covers 3 square miles.', 3 * MILE ** 2 * .97, 3 * MILE ** 2 * 1.03)])
+def test_bounds(text, least, most):
+    (_, _, _, lo, hi, *_), = read.amounts([NLP(text)])[0]
+    assert (lo, hi) == (pytest.approx(least), pytest.approx(most))
+
+
+@pytest.mark.parametrize('text', ['It sailed 20 nautical miles.', 'It carried 12 million tonne-kilometres.', 'It holds 30 cubic metres.', 'It pushes with 500 pounds-force.'])
+def test_no_amounts(text):
+    assert read.amounts([NLP(text)]) == [[]]
+
+
+def made(text, thing, prop, way, n, unit, dim):
+    """(a statement as draw() makes it, doc, amounts)"""
+    doc = NLP(text)
+    t = next(t for t in doc if t.lower_ == thing)
+    size = f'{statements.show(n)} {unit}'
+    return {'thing': t.i, 'n': n * statements.UNITS[dim][unit], 'size': size, 'dim': dim,
+            'statement': f"The {thing} {statements.SAY[prop].format(w=way, n=size)}."}, doc, read.amounts([doc])[0]
 
 
 def test_converted_takes_the_nearest_amount():
     """It must not know which amount the number was drawn from."""
-    import statements
-    doc = NLP('The river is 250 miles long and passes a statue of 12 metres.')
-    amounts = [(int(r[1]), int(r[2]), r[3], float(r[4]), float(r[5])) for r in read.run('amounts', [doc])]
-    x = {'statement': 'The river is more than 980,000 feet long.', 'words': ['The river', 'feet'], 'n': 298704, 'dim': 'length'}
-    assert statements.converted({**x, 'thing': 1}, doc, amounts) == 'The river is more than 190 miles long.'
-    assert statements.converted({**x, 'thing': 9}, doc, amounts) == 'The river is more than 300,000 metres long.'
-    assert statements.opposite('The river is more than 190 miles long.') == 'The river is less than 190 miles long.'
+    text = 'The river is 250 miles long and passes a statue of 12 metres.'
+    x, doc, amounts = made(text, 'river', 'length', 'more', 980000, 'feet', 'length')
+    assert statements.converted(x, doc, amounts) == 'The river is more than 186 miles long.'
+    x, doc, amounts = made(text, 'statue', 'length', 'more', 980000, 'feet', 'length')
+    assert statements.converted(x, doc, amounts) == 'The statue is more than 299,000 metres long.'
+    assert statements.converted({**x, 'drawn from': 1, 'owner': 3}, doc, amounts) == statements.converted(x, doc, amounts)
+
+
+def test_plain_tons():
+    """The converted statement says tons, counts one as 1,000 kg, and stays on its side whichever ton is meant."""
+    for n in (18000, 30000):
+        x, doc, amounts = made('The ship carried 12 tons of rice.', 'rice', 'weight', 'less', n, 'pounds', 'mass')
+        assert statements.converted(x, doc, amounts) == f'The rice weighs less than {n * .45359237 / 1000:.3g} tons.'
+    for way, text in (('metric', 'tonnes'), ('short', 'pounds')):
+        x, doc, amounts = made(f'The ship carried 12 {way} tons of rice.', 'rice', 'weight', 'less', 9000, 'kilograms', 'mass')
+        assert statements.converted(x, doc, amounts).endswith(f'{text}.')
+
+
+def test_another_side_stops():
+    x, doc, amounts = made('The river is 251 miles long.', 'river', 'length', 'more', 300, 'kilometres', 'length')
+    x['n'] = amounts[0][3] * 1.0001
+    with pytest.raises(ValueError):
+        statements.converted(x, doc, amounts)
+
+
+def test_swapped_changes_one_word():
+    assert statements.swapped('Less Road, more or less, is more than 1,190 miles long.') == 'Less Road, more or less, is less than 1,190 miles long.'
+    with pytest.raises(ValueError):
+        statements.swapped('The river is long.')
+
+
+def test_draw():
+    """Another unit than the sentence uses, never plain tons, and a tenth clear of every bound."""
+    texts = ['The chimney near the old mill was 208 metres (682 ft) tall.', 'The ship carried 12 tons of rice to the port.', 'The park covers over 30 hectares near the lake.', 'The wolves of the valley weigh 30 to 50 kg.']
+    docs, seen = [NLP(t) for t in texts], set()
+    for doc, amounts in zip(docs, read.amounts(docs)):
+        for k in range(60):
+            x = statements.draw(doc, amounts, statements.rng(k, doc.text))
+            if x:
+                unit = x['size'].split(' ', 1)[1]
+                assert unit not in statements.said(doc) and unit != 'tons'
+                assert all(abs(x['n'] - b) >= .1 * b for b in statements.bounds(amounts, x['dim']))
+                assert x['statement'].count(x['size']) == 1
+                statements.converted(x, doc, amounts), statements.swapped(x['statement'])
+                seen.add((doc.text, x['way']))
+    assert len(seen) == 8
