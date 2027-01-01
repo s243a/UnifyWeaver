@@ -1,6 +1,6 @@
 # Does "who did it with whom" carry over to unseen sentence shapes only from BERT's higher layers?
 
-**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · The sentences are written (draft #4756), and the two clean readings are still to come · No run code and no BERT run yet · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
+**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · The sentences are written (draft #4756) and were read once by Gemini and by Claude on Jan 1, 2027 · Two kinds are replaced, see the amendment in section 2 · No run code and no BERT run yet · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
 
 **John's idea.** One word's sense needs few layers. Higher layers may tell us more about several words together.
 
@@ -18,7 +18,7 @@ Tags: **[ours]** measured, **[math]** follows from the setup, **[hyp]** a predic
 
 As in the pilot. A sentence holds two events with the same verb and four people. The readout gets one person and the two people with the other role, and picks the partner:
 
-> The one who thanked the nurse, though the baker had by then already thanked the coach, was the pilot.
+> The one who thanked the nurse on the day the baker from the next town thanked the coach was in fact the pilot.
 > Who thanked the nurse, the baker or the pilot?
 
 Two small projections of 32 numbers per layer, one for the person asked about and one for the candidates. The larger dot product wins. BERT stays frozen.
@@ -52,6 +52,15 @@ Two small projections of 32 numbers per layer, one for the person asked about an
 **Who got which use was drawn, not chosen.** The kinds are ordered by the SHA-256 of `SENTENCE_SHAPE_TRANSFER_TEST v1|<name>`, and the first two are for development. In the held-out six, the first and third person do it in three kinds, and the second and fourth in the other three.
 
 **Checked with a script on these 24 sentences [ours]:** equal length and equal places within each twin, every word a single WordPiece, and every name, place and role input comes once with each answer. No surface-only model and no BERT has been tried on the new ones.
+
+**Amendment of Jan 1, 2027, after that reading and before any BERT run.** Both readers got every who-with-whom question right. Gemini called too many sentences of two held-out kinds awkward, so both left by the limits fixed beforehand, and John chose to replace them. The panel is no longer the one first drawn up. The other ten kinds, the people, the verbs, the layers and the rule stay.
+
+| Left | In its place | Side by side | One inside the other |
+|---|---|---|---|
+| *The one who … was*, as above | The same construction, reworded | The one who thanked the nurse was in fact the baker; the one who thanked the coach was in fact the pilot. | The one who thanked the nurse on the day the baker from the next town thanked the coach was in fact the pilot. |
+| *With* | *Nobody … the only exception* | Nobody thanked the nurse; the only exception was the baker. Nobody thanked the coach; the only exception was the pilot. | Nobody thanked the nurse, even though by then the baker had already thanked the coach; the only exception was the pilot. |
+
+Both readers read each new kind once, by the same limits, among rows that passed before. If one fails, everything stops and John decides; there is no third wording.
 
 Some kinds are related: two lean on *who*, and three put one event inside another clause. Some share small parts with the training shapes. Four shapes were reworded after Claude's readings on Jan 1, 2027. No who-with-whom answer was wrong; the old wordings were stilted. The wordings may still be repaired after the next reading, before BERT reads any of them. After that they are fixed, and no kind is swapped on any score.
 
@@ -95,7 +104,7 @@ If a surface-only model also carries over, the finding is about sentence structu
 
 **How much is masked: nothing in the main test.** BERT sees every word, in training and in scoring. The small words (*after*, *who*, *by*) decide who goes with whom, so hiding them can take the answer out of the sentence. A wrong answer would then say nothing about the layers.
 
-**Side check with one name hidden** (John asked about masking on Dec 31). In a second copy of every held-out sentence one of the four people becomes `[MASK]`, one word in 14 to 20. Each place is hidden equally often, and alike in both twins, so layer 0 still gives exactly one half. The readout isn't trained again. The sentence still shows who the hidden person goes with, so this shows how well the readout holds up without a name. It doesn't prove what the link is made of. Scores are split by whether the hidden person is asked about, is the partner, is the other candidate, or none of these. Exploratory, and it adds 1,152 sentences for BERT to read. The 50/15/10/10/10/5 training mixture of the word-sense test isn't used here.
+**Side check with one name hidden** (John asked about masking on Dec 31). In a second copy of every held-out sentence one of the four people becomes `[MASK]`, one word in 14 to 23. Each place is hidden equally often, and alike in both twins, so layer 0 still gives exactly one half. The readout isn't trained again. The sentence still shows who the hidden person goes with, so this shows how well the readout holds up without a name. It doesn't prove what the link is made of. Scores are split by whether the hidden person is asked about, is the partner, is the other candidate, or none of these. Exploratory, and it adds 1,152 sentences for BERT to read. The 50/15/10/10/10/5 training mixture of the word-sense test isn't used here.
 
 **Left out: word sense.** In the pilot it needed an opening clause with a double meaning in every sentence. That clause caused nearly all the awkward wording, gave wide bands, and tripled the sentences. Role is the cheaper one-word comparison, and the locked test already has sense by layer.
 
