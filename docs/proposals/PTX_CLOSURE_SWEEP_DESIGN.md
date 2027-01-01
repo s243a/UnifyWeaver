@@ -162,9 +162,9 @@ and did.
 | file | |
 |---|---|
 | `src/unifyweaver/targets/ptx_closure_sweep.pl` | checks the clauses, exports the sweep |
-| `src/unifyweaver/targets/wam_circuit_py/ptx_sweep.py` | `Layout`, `emit_sweep_ptx`, `simulate`, `SweepOp` |
+| `src/unifyweaver/targets/wam_circuit_py/ptx_sweep.py` | `Layout`, `emit_sweep_ptx`, `simulate`, `SweepOp`; for section 8 `Gather`, `emit_pick_ptx`, `simulate_pick`, `PickOp` |
 | `scripts/ptx_sweep.pl` | command line, like `ptx_rows.pl` |
-| `examples/ptx_category_neighbours/span.pl`, `gpu_check_sweep.py` | the program, and its check on NumPy or a card |
+| `examples/ptx_category_neighbours/span.pl`, `closest.pl`, `gpu_check_sweep.py` | the programs, and their check on NumPy or a card |
 | `tests/test_ptx_closure_sweep.pl`, `tests/test_ptx_sweep.py`, `tests/ptx_interpreter.py` | the tests |
 
 **Tests, no GPU**
@@ -270,18 +270,19 @@ version accepts `count(exact)` only and refuses the others by name.
 ## 7. Not in this version
 
 Preparing the graph on the card, sketches, other merges (sums or maxima over a graph),
-closures joined with other goals (section 8 plans one), and offering the sweep in `ptx_predicate/2`'s method
+closures joined with other goals than a pick by their count (section 8), and offering the sweep in `ptx_predicate/2`'s method
 list beside `lowered(rows)`.
 
-## 8. Next: count, then pick the parent
+## 8. Count, then pick the parent
 
-**Status:** a plan, nothing built. **[John]** chose it on 31 December 2026: the counts stay on
-the card and pick each category's closest parent there. Today that step (`closest_span/3`)
-reads `spans/4`, a column of counts worked out beforehand.
+**Status:** built, not yet run on a card. **[John]** chose it on 31 December 2026: the counts
+stay on the card and pick each category's closest parent there. Before, that step
+(`closest_span/3`) read `spans/4`, a column of counts worked out beforehand. dot reviewed the
+plan (54eda038); its points are marked **[dot]**.
 
 ### The program
 
-Added to `span.pl`'s clauses:
+[`closest.pl`](../../examples/ptx_category_neighbours/closest.pl), read after `span.pl`:
 
 ```prolog
 :- mode(children(+, -)).
@@ -306,62 +307,73 @@ It is the right shape, one answer per row, but its tables are wrong for this gra
 facts into dense columns through Prolog lists, a column for every place a parent can have, and
 unrolls the body over the places. That suits the slices. Here it would mean 2.6 million rows for
 each place, nearly all empty, written out as JSON. Its tables are also fixed when the
-kernel is made, and the counts exist only later, on the card. Giving it tables that arrive at
-run time and links stored one after another is worth doing, but it is a larger change to every row
-kernel, and this step doesn't need it.
+kernel is made, and the counts exist only later, on the card. Tables that arrive at run time,
+with links stored one after another, would help every row kernel. They are a larger change and
+a step of their own **[dot]**.
 
 ### From the clause to a second kernel
 
-A *gather*: one thread per category goes over its own links, in fact order, and keeps the best.
-The Prolog side checks the clauses and exports typed ops for one link:
+One thread per category goes over its own links, in fact order, and keeps the best. The Prolog
+side checks the clause and exports typed ops for one link, in the order of the goals:
 
 | in the program | op |
 |---|---|
 | `broader(X, P1)` | the loop over X's links |
-| `children(P1, W)` | `[ld_count, w, children]` |
-| `W >= 2`, `W =< 32` | `[skip_unless, ge, w, 2]`, `[skip_unless, le, w, 32]` |
-| `span(P1, N)` | `[ld_count, n, span]` |
-| `min(N, P1)` | `[keep_min, n]`: strictly smaller only, so the first of a tie stays |
+| `children(P1, W)` | `[ld_count, r0, degree]` |
+| `W >= 2`, `W =< 32` | `[skip_unless, ge, r0, 2]`, `[skip_unless, le, r0, 32]` |
+| `span(P1, N)` | `[ld_count, r1, closure]` |
+| `min(N, P1)` | `[keep_min, r1]`: strictly smaller only, so the first of a tie stays |
 
-- **The join.** The sweep's counts are per component. A node finds its own through
-  `row_of[node]`; a node with no row has nothing below it, which is 0. That array is
-  `Layout`'s and is uploaded once. The counts are read in the buffer where the sweep left
-  them, after its last launch has ended, and nothing else writes there.
-- **`children/2`** counts facts, a repeated link twice, as SWI does. The sweep drops repeats,
-  so this number comes from the links as given: `np.bincount` on the host, then uploaded.
-- **The links** are stored by category, in fact order, repeats kept.
-- **The answer** is u32 per category: the parent's number, or 0 for no answer.
+- **The join.** The sweep's counts are per *component*. `Gather` works out
+  `row_of = row[comp]`, one number per category in the order of their numbers **[dot]**. A
+  category whose component has no row has nothing below it, which is 0. That is told by a mark
+  that is looked for before any address is made, since row 0 is a real row **[dot]**. It holds
+  only for a count with the loop left out, so a pick by the other count is refused. The
+  counts are read in the buffer where the sweep left them, and only after a whole sweep.
+- **Repeats.** `children/2` counts facts, a repeated link twice, and `closest/2` goes over it
+  twice, as SWI does. Both take the links as given, in their order. Only the sweep drops
+  repeats **[dot]**.
+- **The answer** is u32 per category: the parent's number from 1, or 0 for none. Every thread
+  writes its own, 0 included. The buffer is filled with a mark before, so one that wasn't
+  written shows **[dot]**.
 
-Nothing is shared and written, so there are no atomics and no barriers. All values are u32
-and compared as unsigned. The added arrays take about 82 MB on the full graph, and are
-in place before the sweep's state is sized.
+Nothing that is written is shared, so there are no atomics and no barriers. The added arrays
+take about 82 MB on the full graph, and are in place before the sweep's state is sized.
 
-### What is accepted
-
-One clause as above: a link from X; then, in any order that binds before it reads, counts of the
-parent and comparisons (`<`, `=<`, `>`, `>=`) of such a count with a whole number; `min` of one of
-those counts with the parent as its witness. The counts are `span/2`'s kind, accepted by the
-sweep's own check with the loop left out, or a plain count of the same table's links into the
-node. All of it over one table. Refused by name: `max`, a sum, a second table, a condition on
-X, a count with the own loop included, two different closures, a key that isn't a single count.
+**Accepted:** one clause as above. The link from X comes first. Then come counts of the parent,
+and comparisons (`<`, `=<`, `>`, `>=`) of a count already read with a whole number that fits
+u32, in the order written. Last, `min` of one of those counts, with the parent as its
+witness. The counts are one closure, through the sweep's own check, and at most one plain count
+of the facts that name the parent in one column. All over one table. Refused by name: `max`,
+a second table, a condition on X or on the parent, a comparison before its count, a constant
+outside u32, a closure with its own loop counted, two counts of a kind, a key that isn't a count.
 
 ### Checks
 
-- *No GPU.* SWI running the whole program, a plain Python loop, the simulator, and the printed
-  PTX in the interpreter agree on every category: the small graphs of section 5 and random ones,
-  with ties, repeated links, 1, 2, 32 and 33 children, parents on a loop, self-links, and
-  categories with no parent or none that fits. On both slices also `descendants.py`'s `BySpan`.
-  Faults put in on purpose: `=<` for `<` in `keep_min`, links out of order, a shifted
-  `row_of`, a missing default, signed comparison, counts of the run before.
-- *Full size, no GPU.* The stand-in's picks through the simulator, against the C++ program's rule.
-- *On the card*, one run if John says yes. The counts must have #4734's hash. The picks must
-  equal a separate NumPy answer worked out from those counts, and give #4734's four numbers:
-  2,157,657 categories with a parent that fits, 1,459,379 with several, 318,686 that differ from
-  the pick by fewest children, 9,209 of those with equal spans. #4734 kept no hash of its picks.
+**No GPU.** On every category of small and random graphs, SWI running the whole program, the rule
+by hand, the check's own reference, the simulator, and the printed PTX in the interpreter agree.
+The graphs have ties, 1, 2, 32 and 33 children, repeats that cross a limit, parents on a loop
+with no row, self-links, a real row 0, and categories with no parent that fits. On both slices the
+picks are also those of `descendants.py`'s `BySpan`. One op runs on two graphs in turn, and a
+sweep that stopped half way leaves nothing to pick from. 17 faults put in on purpose are caught:
+among them the last of a tie, links from the last, each limit one off, repeats not
+counted, row 0 and no row mixed up, rows one on, an answer not written, a thread too many.
 
-### What it gains
+**Full size, no GPU.** The stand-in of section 5 went through the sweep's and the pick's simulators. Its
+2,230,956 picks are the reference's, one by one, and their four numbers (below) are the ones that
+#4734's C++ program gives for it. It has no loops and no repeats, which the small graphs do.
+
+**On the card,** the commands of section 5, each with John's yes. `small` now has the picks too.
+`full` runs the sweep and the pick once. The counts must have #4734's hash first. Then
+every pick is compared with one worked out from the facts as read and those counts, without the
+kernel's arrays or ops **[dot]**, and their hash is kept. They must also give #4734's four
+numbers: 2,157,657 categories with a parent that fits, 1,459,379 with several, 318,686 that
+differ from the pick by fewest children, 9,209 of those with equal spans. "Several" goes by
+links, so a repeat would count; this graph has none **[dot]**.
+
+### What it is for
 
 One program from links to parents, with no count leaving the card in between, and picks that a
-later kernel can read there. It won't be noticeably faster: the gather is 9.9 million links, and
-preparing the graph still takes 11 of the 15 seconds. It doesn't make the fewest descendants the
-default for choosing a parent either. That waits for the blind comparison.
+later kernel can read there. How long the pick takes on the card isn't measured. Preparing the
+graph, which took 11 of the 15 seconds, stays as it is. This doesn't make the fewest descendants
+the default for choosing a parent. That waits for the blind comparison.

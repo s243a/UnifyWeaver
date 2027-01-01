@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""Check and time span.pl's sweep, on NumPy or on a card. See
-docs/proposals/PTX_CLOSURE_SWEEP_DESIGN.md. From the repo root:
+"""Check and time span.pl's sweep, and closest.pl's pick by its counts, on NumPy
+or on a card. See docs/proposals/PTX_CLOSURE_SWEEP_DESIGN.md. From the repo root:
 
     G=examples/ptx_category_neighbours/gpu_check_sweep.py
     python3 $G cpu                                                 no GPU, in this process
@@ -11,8 +11,9 @@ docs/proposals/PTX_CLOSURE_SWEEP_DESIGN.md. From the repo root:
 
 Every count is compared: with walks on small graphs, with descendants.py on the
 slices, and on the full graph with the hash of the counts that #4734's program
-gave on a processor. ``full`` starts only if ``small`` was complete, at the same
-commit and with the same kernel.
+gave on a processor. Every pick is compared with one worked out here from the
+facts and the counts that were right. ``full`` starts only if ``small`` was
+complete, at the same commit and with the same kernels.
 
 ``small`` and ``full`` run in a process of their own, which is stopped for good
 with all that it started after --minutes, or over --memory-gb, which is looked at
@@ -55,6 +56,9 @@ import descendants as D  # noqa: E402
 from wam_circuit_py import ptx_sweep as S  # noqa: E402
 
 PROGRAM = [HERE / "span.pl"]
+PICKS = [*PROGRAM, HERE / "closest.pl"]
+CLOSEST = "closest/2"
+LEAST, MOST = 2, 32                                  # closest.pl's numbers of children
 # The other counts of the same closure: with a node's own loop, and from below.
 OTHERS = """:- dynamic(broader/2). :- table below/2.
 below(P, D) :- broader(D, P).
@@ -74,7 +78,9 @@ SPARE_GB, CARD_SPARE = 2.0, 2 ** 30                  # left free: of the machine
 FULL = {"bytes": 644735727, "sha256": "ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829dd2ee20c778fe0d229fbd6a",
         "categories": 2624238, "links": 9914840, "components": 2621658, "levels": 280,
         "sum": 12328088615, "largest": 2622680, "counts_bytes": 10496952,
-        "counts_sha256": "c73b3696d2fbed39395d3be8f444591c183f7c7afc8f66e7093c21e24628b24e"}
+        "counts_sha256": "c73b3696d2fbed39395d3be8f444591c183f7c7afc8f66e7093c21e24628b24e",
+        # of its picks #4734 kept these numbers, and no hash
+        "picks": {"with_an_eligible_parent": 2157657, "with_several": 1459379, "other_pick": 318686, "tied_spans": 9209}}
 WRONG = 1                                             # exit codes of the watched process
 STOPPED = 3
 
@@ -107,6 +113,66 @@ def small_graphs() -> Iterator[Tuple[str, int, List[Tuple[int, int]]]]:
         yield f"random, {n}", n, [(rng.randint(1, n), rng.randint(1, n)) for _ in range(n * 6 // 5)]
 
 
+def pick_graphs() -> Iterator[Tuple[str, int, List[Tuple[int, int]]]]:
+    """(name, nodes, links) for the picks alone: numbers of children on both sides
+    of each limit, by distinct children and by repeats; ties; a parent on a loop."""
+    links, last = [], 3
+
+    def children(parent: int, extra: int, more: Any = ()) -> None:      # so many others, each with children of its own
+        nonlocal last
+        for k in range(extra):
+            last += 1
+            links.append((last, parent))
+            for below in more:
+                links.append((below, last))
+    below = [901, 902, 903]
+    for parent, extra in ((910, 0), (911, 32), (912, 31), (913, 1)):    # parents of 1 with 1, 33, 32 and 2 children
+        links.append((1, parent))
+        children(parent, extra)                                         # the others have that parent only
+    links += [(4, 914), (2, 920), (2, 921), (2, 921), (2, 922)]         # 921: 1 child, given twice; 922: 31, 33 with repeats
+    children(922, 30)
+    links += [(last, 922), (last, 922)]
+    links += [(3, 933), (3, 931), (3, 932), (3, 931), (931, 933), (932, 933)]
+    children(931, 1, below)
+    children(932, 1, below)                                             # as many below as 931, which comes first
+    yield "limits and ties", 1000, links
+    # 1, 2 and 3 are on a loop with nothing else below it: 2 has no row in the sweep, 0 below it, and comes
+    # after 4, which has those three. 5 and 7 link to themselves, 7 twice and with no other child.
+    yield "parents on a loop", 12, [(1, 4), (2, 4), (1, 2), (3, 2), (2, 1), (2, 3), (5, 5), (8, 6), (9, 6), (10, 6), (8, 5),
+                                    (9, 5), (7, 7), (7, 7)]
+    two = [[(1, 2), (3, 2)], [(1, 4), (5, 4)]]          # alike but for their rows, one of which is row 0
+    yield "two alike", 5, two[0] + two[1]
+    yield "two alike, turned", 5, two[1] + two[0]
+    rng = random.Random(7)
+    yield "repeats", 60, [(rng.randint(1, 60), rng.randint(1, 20)) for _ in range(200)] * 2
+
+
+def picked(n: int, links: Any, spans: Any) -> np.ndarray:
+    """The closest parent of each node, or 0: from the facts and the right counts
+    alone, in another way than the kernel and its layout."""
+    x, p = np.asarray(links, np.int64).reshape(-1, 2).T
+    spans, children = np.r_[0, np.asarray(spans, np.int64)], np.bincount(p, minlength=n + 1)
+    fits = (children[p] >= LEAST) & (children[p] <= MOST)
+    x, p = x[fits], p[fits]
+    least = np.full(n + 1, n + 1)
+    np.minimum.at(least, x, spans[p])
+    best = spans[p] == least[x]
+    out = np.zeros(n + 1, np.int64)
+    out[x[best][::-1]] = p[best][::-1]                  # the last one written is the first fact
+    return out[1:]
+
+
+def pick_numbers(n: int, links: Any, spans: Any, picks: np.ndarray) -> Dict[str, int]:
+    """What #4734's log says of its picks. ``with_several`` goes by links, a repeat too."""
+    x, p = np.asarray(links, np.int64).reshape(-1, 2).T
+    children = np.bincount(p, minlength=n + 1)
+    fits = np.bincount(x[(children[p] >= LEAST) & (children[p] <= MOST)], minlength=n + 1)
+    by_children = picked(n, links, children[1:])
+    other, spans = by_children != picks, np.r_[0, np.asarray(spans, np.int64)]
+    return {"with_an_eligible_parent": int((fits > 0).sum()), "with_several": int((fits > 1).sum()),
+            "other_pick": int(other.sum()), "tied_spans": int((spans[by_children] == spans[picks])[other].sum())}
+
+
 def reached(n: int, links: Any, up: bool = False, own: bool = False) -> List[int]:
     """By walks, one from each node: how many it reaches; without ``own``, less
     those that reach it. ``up`` counts parents and theirs, not children."""
@@ -131,8 +197,10 @@ PREDICATES = ("span/2", "reach/2", "above/2", "around/2")
 
 
 def sweeps() -> Dict[str, Dict[str, Any]]:
+    """What is lowered: a sweep for each count, and the pick with its own sweep."""
     return {"span/2": S.lower(PROGRAM, "span/2"),
-            **{p: S.lower([], p, program_text=OTHERS) for p in PREDICATES[1:]}}
+            **{p: S.lower([], p, program_text=OTHERS) for p in PREDICATES[1:]},
+            CLOSEST: S.lower_pick(PICKS, CLOSEST)}
 
 
 def layout(sweep: Dict[str, Any], n: int, links: Any) -> S.Layout:
@@ -142,25 +210,33 @@ def layout(sweep: Dict[str, Any], n: int, links: Any) -> S.Layout:
 
 
 def asked(n: int) -> Tuple[str, ...]:
-    """The predicates that a small graph of n nodes is asked for."""
+    """The counts that a small graph of n nodes is asked for."""
     return PREDICATES if n < 1000 else PREDICATES[:1]
 
 
 def cases(by: Dict[str, Dict[str, Any]]) -> Iterator[Tuple[str, str, int, Any, Any]]:
-    """(graph, predicate, nodes, links, answers)"""
+    """(graph, predicate, nodes, links, counts). For the picks too: what they go by."""
     for name, n, links in small_graphs():
         for p in asked(n):
             up, own = by[p]["node"] == 1, by[p]["own_loop"] == "included"
-            yield name, p, n, links, reached(n, links, up, own)
+            want = reached(n, links, up, own)
+            yield name, p, n, links, want
+            if p == "span/2":
+                yield name, CLOSEST, n, links, want
+    for name, n, links in pick_graphs():
+        yield name, CLOSEST, n, links, reached(n, links)
     for name in SLICES:
         g = C.load(name)
-        yield name, "span/2", g.n, g.links, D.spans(g.n, g.down)[1:]
+        want = D.spans(g.n, g.down)[1:]
+        yield name, "span/2", g.n, g.links, want
+        yield name, CLOSEST, g.n, g.links, want
 
 
 def missing_cases(log: List[Dict[str, Any]], repeats: int, card: bool) -> List[str]:
     """What ``small`` left out or did twice, by its log. Works no answer out."""
-    due = {(name, p, s): 2 for name, n, _links in small_graphs() for p in asked(n) for s in WIDTHS}
-    due.update({(name, "span/2", s): repeats for name in SLICES for s in WIDTHS})
+    due = {(name, p, s): 2 for name, n, _links in small_graphs() for p in (*asked(n), CLOSEST) for s in WIDTHS}
+    due.update({(name, CLOSEST, s): 2 for name, _n, _links in pick_graphs() for s in WIDTHS})
+    due.update({(name, p, s): repeats for name in SLICES for p in ("span/2", CLOSEST) for s in WIDTHS})
     done = [e for e in log if e["stage"] == "case"]
     times = Counter((e["graph"], e["predicate"], e["slices"]) for e in done)
     bad = []
@@ -174,11 +250,11 @@ def missing_cases(log: List[Dict[str, Any]], repeats: int, card: bool) -> List[s
 def same(what: str, got: np.ndarray, want: Any) -> None:
     want = np.asarray(want)
     if got.shape != want.shape:
-        raise Wrong(f"{what}: {len(got)} counts, not {len(want)}")
+        raise Wrong(f"{what}: {len(got)} answers, not {len(want)}")
     wrong = np.flatnonzero(got != want)
     if len(wrong):
         first = [(int(i) + 1, int(got[i]), int(want[i])) for i in wrong[:5]]
-        raise Wrong(f"{what}: {len(wrong)} counts differ; (node, got, want): {first}")
+        raise Wrong(f"{what}: {len(wrong)} answers differ; (node, got, want): {first}")
 
 
 # --------------------------------------------------------------------------
@@ -210,7 +286,8 @@ def levels(lay: S.Layout) -> int:
 
 
 def kernel_hash(by: Dict[str, Dict[str, Any]]) -> str:
-    return hashlib.sha256("".join(S.emit_sweep_ptx(s) for s in by.values()).encode()).hexdigest()
+    return hashlib.sha256("".join(S.emit_pick_ptx(s) + S.emit_sweep_ptx(s["sweep"]) if "sweep" in s else
+                                  S.emit_sweep_ptx(s) for s in by.values()).encode()).hexdigest()
 
 
 def the_card(log: Log, expected: str) -> None:
@@ -231,28 +308,43 @@ def the_card(log: Log, expected: str) -> None:
 
 
 def small(log: Log, by: Dict[str, Dict[str, Any]], card: bool, repeats: int) -> None:
-    for name, predicate, n, links, want in cases(by):
-        sweep = by[predicate]
-        lay = layout(sweep, n, links)
+    for name, predicate, n, links, spans in cases(by):
+        pick = by[predicate] if predicate == CLOSEST else None
+        sweep = pick["sweep"] if pick else by[predicate]
+        gather = S.Gather(pick, n, np.asarray(links).reshape(-1, 2).astype(np.int64)) if pick else None
+        lay = gather.layout if gather else layout(sweep, n, links)
+        want = picked(n, links, spans) if pick else spans
         for slices in WIDTHS:
             what = f"{name}, {predicate}, {slices} slices"
+
+            def counted(rows: np.ndarray) -> None:
+                same(f"{what}, counts", lay.answers(rows, sweep["own_loop"]), spans)
             if not card:
                 seen: Dict[str, int] = {}
-                same(what, lay.answers(S.simulate(sweep, lay, slices, seen), sweep["own_loop"]), want)
+                rows = S.simulate(sweep, lay, slices, seen)
+                counted(rows)
+                if pick:
+                    same(what, S.simulate_pick(pick, gather, rows), want)
                 log("case", graph=name, predicate=predicate, slices=slices, **shape(lay), **seen, wrong=0)
                 continue
-            op = S.SweepOp(sweep, lay, slices=slices, spare=CARD_SPARE)
+            how = {"slices": slices, "spare": CARD_SPARE}
+            op = S.PickOp(pick, gather, **how) if pick else S.SweepOp(sweep, lay, **how)
             try:
-                times, most = [], 0.0
+                times, picking, most = [], [], 0.0
                 for _ in range(repeats if name in SLICES else 2):   # the same op again: nothing left over
-                    same(what, lay.answers(outside(op.run), sweep["own_loop"]), want)
+                    got = outside(op.run)
+                    counted(op.counts() if pick else got)
+                    if pick:
+                        same(what, got, want)
+                        picking.append(op.pick_ms)
                     if not op.state_is_clear():
                         raise Wrong(f"{what}: bits left behind")
                     times.append(sum(op.launch_ms))
-                    most = max([most, *op.launch_ms])
+                    most = max([most, *op.launch_ms, *picking])
                 log("case", graph=name, predicate=predicate, slices=slices, used=op.slices, **shape(lay), wrong=0,
                     launches=len(op.launch_ms), runs=len(times), median_ms=round(statistics.median(times), 3),
-                    longest_launch_ms=round(most, 3), compile_s=round(op.seconds["compile"], 3), free=op.free)
+                    longest_launch_ms=round(most, 3), compile_s=round(op.seconds["compile"], 3), free=op.free,
+                    **({"median_pick_ms": round(statistics.median(picking), 3)} if pick else {}))
             finally:
                 op.close()
 
@@ -287,44 +379,57 @@ def read_links(path: Path) -> Tuple[int, np.ndarray, str]:
 
 def full(log: Log, by: Dict[str, Dict[str, Any]], card: bool, graph: Path, out: Path, want: Dict[str, Any],
          slices: int) -> None:
-    sweep = by["span/2"]
+    pick = by[CLOSEST]
+    sweep = pick["sweep"]
     t = time.perf_counter()
     n, links, found = read_links(graph)
     log("read", seconds=round(time.perf_counter() - t, 2), categories=n, lines=len(links), sha256=found)
     if found != want["sha256"]:
         raise ValueError("this isn't the graph that was asked for")
     began = time.perf_counter()
-    lay = layout(sweep, n, links)
-    del links
+    gather = S.Gather(pick, n, links)
+    lay = gather.layout
     known = {"nodes": want["categories"], "links": want["links"], "components": want["components"], "levels": want["levels"]}
-    log("layout", seconds=round(time.perf_counter() - began, 2), parts=rounded(lay.seconds), **shape(lay),
+    log("layout", seconds=round(time.perf_counter() - began, 2), parts=rounded({**lay.seconds, "links": gather.seconds}), **shape(lay),
         pushes=len(lay.push), seeds=len(lay.seed_row))
     odd = {k: (shape(lay)[k], v) for k, v in known.items() if shape(lay)[k] != v}
     if odd:
         raise Wrong(f"the graph isn't laid out as it was known (got, want): {odd}")
     more: Dict[str, Any] = {}
     if card:
-        op = S.SweepOp(sweep, lay, slices=slices, spare=CARD_SPARE)
+        op = S.PickOp(pick, gather, slices=slices, spare=CARD_SPARE)
         try:
             log("ready", free=op.free, slices=op.slices, state_bytes=op.buffers["state"][1], parts=rounded(op.seconds))
-            counts = outside(op.run)
-            ms = op.launch_ms
+            picks = outside(op.run)
+            seconds = time.perf_counter() - began
+            counts, ms = op.counts(), op.launch_ms
             more = {"slices": op.slices, "launches": len(ms), "parts": rounded(op.seconds),
-                    "median_launch_ms": round(statistics.median(ms), 2), "longest_launch_ms": round(max(ms), 2)}
+                    "median_launch_ms": round(statistics.median(ms), 2), "longest_launch_ms": round(max(*ms, op.pick_ms), 2),
+                    "pick_ms": round(op.pick_ms, 3)}
         finally:
             op.close()
     else:
         counts = S.simulate(sweep, lay, slices, more)
+        picks = S.simulate_pick(pick, gather, counts)
+        seconds = time.perf_counter() - began
     spans = lay.answers(counts, sweep["own_loop"])
-    seconds = time.perf_counter() - began
     data = spans.astype("<u4").tobytes()
     (out / "counts.u32").write_bytes(data)
     found = hashlib.sha256(data).hexdigest()
-    log("counts", seconds_from_links=round(seconds, 2), **more, bytes=len(data), sum=int(spans.sum()),
+    log("counts", seconds_from_links_to_picks=round(seconds, 2), **more, bytes=len(data), sum=int(spans.sum()),
         largest=int(spans.max()), sha256=found)
     if (len(data), int(spans.sum()), int(spans.max()), found) != (
             want["counts_bytes"], want["sum"], want["largest"], want["counts_sha256"]):
         raise Wrong("the counts are not the processor's")
+    right = picked(n, links, spans)                   # from the facts and the counts, which are known to be right now
+    numbers = pick_numbers(n, links, spans, right)
+    data = picks.astype("<u4").tobytes()
+    (out / "picks.u32").write_bytes(data)
+    log("picks", **numbers, bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
+        right_sha256=hashlib.sha256(right.astype("<u4").tobytes()).hexdigest())
+    same("the picks", picks, right)
+    if numbers != want["picks"]:
+        raise Wrong(f"the picks' numbers are not the processor's (got, want): {numbers}, {want['picks']}")
 
 
 def wanted(a: argparse.Namespace) -> Dict[str, Any]:
@@ -522,6 +627,11 @@ def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any]
             short.append("no counts")
         elif not counts.exists() or counts.stat().st_size != want["counts_bytes"] or sha256(counts) != want["counts_sha256"]:
             wrong = wrong or ["the counts file isn't the processor's"]
+        picks, said = Path(a.out) / "picks.u32", [e for e in log if e["stage"] == "picks"]
+        if not said:
+            short.append("no picks")
+        elif not picks.exists() or not sha256(picks) == said[0]["sha256"] == said[0]["right_sha256"]:
+            wrong = wrong or ["the picks file isn't the right answer"]
         if sha256(Path(a.graph)) != want["sha256"]:
             short.append("the graph file changed during the run")
     if wrong:                                         # said so itself; exit code 1 can be any crash

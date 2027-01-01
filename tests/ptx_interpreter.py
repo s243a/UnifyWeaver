@@ -30,7 +30,8 @@ from types import SimpleNamespace
 OPS = set("""ld.param.u64 ld.param.u32 ld.global.u32 ld.global.v2.u64 st.global.v2.u64 st.global.u32
     red.relaxed.gpu.global.add.u32 red.relaxed.cta.global.add.u32 red.relaxed.gpu.global.or.b64
     red.relaxed.gpu.global.or.b32 cvta.to.global.u64 mov.u32 mov.u64 mul.lo.u32 mul.wide.u32 add.u32 add.u64
-    sub.u32 sub.u64 shr.u32 shl.b64 and.b32 or.b64 popc.b64 setp.ge.u32 setp.eq.s64 setp.ne.s64
+    sub.u32 sub.u64 shr.u32 shl.b64 and.b32 or.b64 popc.b64 setp.ge.u32 setp.gt.u32
+    setp.le.u32 setp.lt.u32 setp.eq.u32 setp.eq.s64 setp.ne.s64
     bra bar.sync ret""".split())
 STEPS = 200_000                                       # of one thread in one launch, far over what a test needs
 MASK = {"u32": 2 ** 32 - 1, "b32": 2 ** 32 - 1, "u64": 2 ** 64 - 1, "b64": 2 ** 64 - 1, "s64": 2 ** 64 - 1}
@@ -172,7 +173,7 @@ def launch(kernel, memory, values, blocks, threads, rng):
             memory.store(at, size, (old + v if op[4] == "add" else old | v) & MASK[op[5]])
         elif name == "setp":
             x, y = (value(t, b) & MASK[op[2]] for b in a[1:])
-            t.regs[a[0]] = {"ge": x >= y, "eq": x == y, "ne": x != y}[op[1]]
+            t.regs[a[0]] = {"ge": x >= y, "gt": x > y, "le": x <= y, "lt": x < y, "eq": x == y, "ne": x != y}[op[1]]
         else:
             f = {"cvta": lambda x: x, "mov": lambda x: x, "popc": lambda x: x.bit_count(),
                  "add": lambda x, y: x + y, "sub": lambda x, y: x - y, "mul": lambda x, y: x * y,
