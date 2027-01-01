@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **`call/N` and `catch/3` give every answer on the Rust WAM target.** Both machines
+  kept only the first answer of the goal, so `G = p(X), call(G)` inside `findall/3`
+  collected one, and a conjunction under `call/1` could not retry its left side. A
+  deep recursion through them no longer runs out of stack. See
+  `docs/reports/wam_rust_call_catch_answers.md`.
+- **A failed goal no longer stops the heap-cell machine of the Rust WAM target.**
+  With `UW_WAM_CELLS=1`, `ignore(G)` could end the program with a panic when `G`
+  failed after it had made a choice point. So could `\+`, if-then-else and a
+  disjunction under `call/N`, and `include/3`, `exclude/3` and `partition/4`. The
+  argument registers still pointed to cells that were gone. See
+  `docs/reports/wam_rust_failed_goal.md`.
 - **Integers and floats stay apart in arithmetic on the Rust WAM target.**
   `X is 2.0 * 1.5` gave `3` and gives `3.0` now, and integers past 2^53 keep all
   their digits. `//` and `mod` take integers only. A float is written as SWI-Prolog
@@ -228,6 +239,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Y-registers not frame-local, Elixir interpreter cross-call defect,
   Clojure lowered numeric-literals-as-atoms defect, Elixir lowered
   `==/2` gap.
+- **`select/3` takes a list that is written in a clause on the F# WAM target.**
+  `select(X, [1, 2, 3], R)` had no answer, and neither had a list that clause
+  heads build, because only a list made by another builtin was accepted.
+  `is_list/1`, and `atom_chars/2` from characters to an atom, had the same fault.
+  See `docs/WAM_FSHARP_TARGET.md`.
 
 ### Added
 - **WAM Rust target: maplist family, atomic_list_concat, char_type
