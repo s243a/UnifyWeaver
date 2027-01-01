@@ -24,6 +24,8 @@ import shape_pool as S  # noqa: E402
 import shape_read as R  # noqa: E402
 import shape_review as V  # noqa: E402
 
+PINNED = json.loads((V.HERE / "shape_packets_v1.json").read_text())["files"]
+
 
 class Pool(unittest.TestCase):
     @classmethod
@@ -41,7 +43,7 @@ class Pool(unittest.TestCase):
     def test_the_partner_is_who_the_text_says(self):
         p = next(x for x in self.sets if x.split == "held")
         a, b, c, d = p.people
-        for kind, v in S.KINDS.items():
+        for kind, v in S.EVERY.items():
             if v.use != "held":
                 continue
             first = v.doers == S.FIRST
@@ -51,6 +53,14 @@ class Pool(unittest.TestCase):
                 s = S.sentence(p, kind, shape, 0)
                 self.assertEqual(s.people, p.people)
                 self.assertEqual({s.people[x]: s.people[s.partner[x]] for x in s.doers}, want, (kind, shape))
+
+    def test_the_amended_panel_keeps_every_rule(self):
+        self.assertEqual([k for k in S.PANEL if k not in S.KINDS], list(S.ADDED))
+        self.assertEqual([k for k in S.KINDS if k not in S.PANEL], ["equative", "absolute"])
+        self.assertEqual([v.doers for v in S.PANEL.values()], [v.doers for v in S.KINDS.values()])
+        self.assertEqual(S.problems(self.sets, S.PANEL), [])
+        r = S.report(self.sets, S.PANEL)
+        self.assertEqual((r["unique"], set(r["balance"].values()), len(r["balance"])), (2688, {(0.5, 1.0)}, 18))
 
     def test_a_broken_set_is_caught(self):
         held = next(i for i, p in enumerate(self.sets) if p.split == "held")
@@ -76,17 +86,17 @@ class Pool(unittest.TestCase):
 
 
 class Review(unittest.TestCase):
-    def work(self, t, change=lambda reader, name, n, line: line, bad=()):
+    def work(self, t, change=lambda reader, name, n, line: line, bad=(), reading="v1"):
         """A folder as both readers leave it, filed by shape_read.py itself, with the right answers. In `bad`, the first reply is no table."""
-        right, count = {i["id"]: r for _, i, r, _ in V.items()}, iter(range(99))
-        V.main(["make", f"{t}/packets"])
+        right, count = {i["id"]: r for _, i, r, _ in V.items(reading)}, iter(range(99))
+        V.main(["make", f"{t}/packets", reading])
         for reader in R.READERS:
             log = f"logs/setup_{reader}.log"
             R.new(f"{t}/{log}", b"{}")
             R.new(f"{t}/setup/{reader}.json", {"program": reader, "version": "1", "model": "m", "session": f"probe {reader}", "command": "c", "given": "g",
                                                "tools_offered": 0, "evidence": {log: R.sha(b"{}")}, "attest": self.word(reader, R.BY_READER_OF_SETUP)})
         for reader in R.READERS:
-            for name, rows in V.packets()[1].items():
+            for name, rows in V.packets(reading)[1].items():
                 lines = [change(reader, name, n, f"{n},{'AB'[i['who'].index(right[i['id']])]},yes,") for n, i in enumerate(rows, 1)]
                 for reply in ["Here are my answers."] * ((reader, name) in bad) + ["\n".join([R.HEAD, *lines])]:
                     sent, row = R.begin(t, name, reader)
@@ -129,7 +139,7 @@ class Review(unittest.TestCase):
                 V.read_answers(t)
             R.finish(t)
             shutil.rmtree(f"{t}/logs")
-            got = V.read_answers(t)
+            got = V.read_answers(t)[1]
             odd = {k: [(r["who"], r["natural"], r["note"]) for r, (_, _, x, _) in zip(v, V.items()) if r["who"] != x] for k, v in got.items()}
             self.assertEqual(odd, {"claude": [], "gemini": [("cannot tell", "awkward", "a note, with a comma")]})
 
@@ -182,19 +192,53 @@ class Review(unittest.TestCase):
                         fault(t)
                         with self.assertRaises(SystemExit):
                             V.read_answers(t)
-            self.assertEqual(set(V.read_answers(f"{top}/good")), {"claude", "gemini"})
+            self.assertEqual(set(V.read_answers(f"{top}/good")[1]), {"claude", "gemini"})
 
     def test_the_clean_readings_pass_the_audit_again(self):
         with tempfile.TemporaryDirectory() as t:
             V.main(["make", f"{t}/packets"])
             for path, text in json.loads((V.HERE / "results" / "readings_v1.json").read_text()).items():
                 R.new(f"{t}/{path}", text.encode())
-            for reader, rows in V.read_answers(t).items():
+            for reader, rows in V.read_answers(t)[1].items():
                 kept = (V.HERE / f"shape_review_v1_{reader}.jsonl").read_text()
                 self.assertEqual(kept, "".join(json.dumps(r) + "\n" for r in rows))
         kinds, sets = V.kept()
         self.assertEqual([k for k in S.KINDS if k not in kinds], ["equative", "absolute"])
         self.assertEqual(len(sets), 80)
+
+    def test_the_second_reading(self):
+        rows = V.items("v2")
+        self.assertEqual(set(Counter((s.kind, s.shape) for *_, s in rows if s.kind in S.ADDED).values()), {24})
+        first, anchors = {i["id"]: i for _, i, *_ in V.items()}, [i for _, i, _, s in rows if s.kind not in S.ADDED]
+        self.assertEqual(len(anchors), 80)
+        self.assertTrue(all(first[i["id"]] == i for i in anchors))                                 # the very rows of the first reading
+        new = {i["id"]: s for _, i, _, s in rows if s.kind in S.ADDED}
+
+        def verdict(odd=lambda s: False, anchor=0, wrong=()):
+            """What the gate says if Gemini finds these odd, and this many anchors."""
+            seen = iter(range(99))
+
+            def change(reader, name, n, x):
+                i = V.packets("v2")[1][name][n - 1]
+                if reader == "gemini" and (odd(new[i["id"]]) if i["id"] in new else next(seen) < anchor):
+                    return x.replace("yes", "awkward")
+                return f"{n},T,yes," if reader == "claude" and i["id"] in wrong else x
+            with tempfile.TemporaryDirectory() as t, tempfile.TemporaryDirectory() as here:
+                self.work(t, change, reading="v2")
+                R.finish(t)
+                shutil.rmtree(f"{t}/logs")
+                for f in ("shape_packets_v1.json", "shape_packets_v2.json", "shape_review_v1_claude.jsonl", "shape_review_v1_gemini.jsonl"):
+                    shutil.copy(V.HERE / f, here)
+                with mock.patch.object(V, "HERE", Path(here)):
+                    V.main(["import", t])
+                    anchors, why, left = V.amended()
+                    V.main(["amended"])
+            return anchors, why, 80 - len(left)
+        four = {s.id for s in [s for s in new.values() if (s.kind, s.shape) == ("exceptive", "nested")][:4]}
+        self.assertEqual(verdict(), ({"claude": [80, 0, 0], "gemini": [80, 0, 0]}, [], 0))
+        self.assertEqual(verdict(lambda s: s.id in four, 12)[1], ["gemini: exceptive, nested fails"])   # 3 of 24 are allowed, and 12 of 80
+        self.assertEqual(verdict(anchor=13)[1], ["gemini: the anchors fail, so this reading decides nothing"])
+        self.assertEqual(verdict(wrong=list(new)[:1])[1:], ([], 1))                                 # a wrong partner takes the set of people
 
     def test_the_form_of_a_reply(self):
         good = "n,who,natural,note\n1,A,yes,\n2,T,awkward,odd, really\n"
@@ -255,13 +299,13 @@ class Review(unittest.TestCase):
                                 "          {'type': 'assistant', 'message': {'model': 'm', 'content': [{'type': 'text', 'text': r}]}}, {'type': 'result', 'result': r}):\n"
                                 "    print(json.dumps({**e, **s}))\n")
             stand_in.chmod(0o755)
-            with mock.patch.object(R, "CLAUDE", [str(stand_in)]), mock.patch.object(R, "READERS", ("claude",)), mock.patch.object(R, "pinned", lambda p=R.pinned(): p):
+            with mock.patch.object(R, "CLAUDE", [str(stand_in)]), mock.patch.object(R, "READERS", ("claude",)), mock.patch.object(R, "pinned", lambda _, p=PINNED: p):
                 R.setup(f"{t}/w", "claude")
-                for n in R.pinned():
+                for n in PINNED:
                     R.new(f"{t}/w/receipts/{n}_gemini.json", {})
                 R.claude(f"{t}/w", "shapes1")
             got = json.loads(R.data(f"{t}/w/receipts/shapes1_claude.bad.json"))
-            self.assertEqual((got["sent"], got["tool_calls"], got["try"]), (R.pinned()["shapes1"], 0, 1))
+            self.assertEqual((got["sent"], got["tool_calls"], got["try"]), (PINNED["shapes1"], 0, 1))
 
     def test_no_name_or_kind_of_the_study_reaches_a_reader(self):
         for text in V.packets()[0].values():
@@ -269,7 +313,8 @@ class Review(unittest.TestCase):
                 self.assertNotIn(word, text.split("n,passage")[0], word)
 
     def test_the_lock_and_the_development_reading_fit_the_sentences(self):
-        self.assertEqual(json.loads((V.HERE / "shape_packets_v1.json").read_text()), V.digests())
+        for reading in ("v1", "v2"):
+            self.assertEqual(json.loads((V.HERE / f"shape_packets_{reading}.json").read_text()), V.digests(reading))
         table, failed, sets, _ = V.gate("development")
         self.assertEqual((failed, sets, sum(x[0] for x in table.values())), ([], {}, 512))
 

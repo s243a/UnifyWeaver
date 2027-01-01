@@ -79,22 +79,28 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
 
 
-def pinned():
-    with open(f'{HERE}/shape_packets_v1.json', encoding='utf-8') as f:
-        return json.load(f)['files']
+def pinned(work):
+    """{packet: hash} of the round whose packets these are: the first reading, or the one of the added kinds."""
+    there = {f[:-4] for f in os.listdir(f'{work}/packets')}
+    for v in ('v1', 'v2'):
+        with open(f'{HERE}/shape_packets_{v}.json', encoding='utf-8') as f:
+            files = json.load(f)['files']
+        if there & set(files):
+            return files
+    raise SystemExit('the packets are not the pinned ones')
 
 
 def check(work):
     """The packets that both readers get."""
-    if {f'{n}.txt': h for n, h in pinned().items()} != {f: sha(data(f'{work}/packets/{f}')) for f in os.listdir(f'{work}/packets')}:
+    if {f'{n}.txt': h for n, h in pinned(work).items()} != {f: sha(data(f'{work}/packets/{f}')) for f in os.listdir(f'{work}/packets')}:
         raise SystemExit('the packets are not the pinned ones')
-    print(len(pinned()), 'packets, as pinned')
+    print(len(pinned(work)), 'packets, as pinned')
 
 
 def packet(work, name):
     """The bytes to send, or nothing."""
     sent = data(f'{work}/packets/{name}.txt')
-    if pinned().get(name) != sha(sent):
+    if pinned(work).get(name) != sha(sent):
         raise SystemExit(f'{name} is not a pinned packet: nothing was sent')
     return sent
 
@@ -110,9 +116,9 @@ def begin(work, name, reader):
     here = f'{work}/receipts/{name}_{reader}'
     if os.path.exists(f'{work}/STOPPED'):
         raise SystemExit('stopped before: nothing was sent')
-    if reader != 'gemini' and {f'{n}_gemini.json' for n in pinned()} - set(os.listdir(f'{work}/receipts') if os.path.isdir(f'{work}/receipts') else []):
+    if reader != 'gemini' and {f'{n}_gemini.json' for n in pinned(work)} - set(os.listdir(f'{work}/receipts') if os.path.isdir(f'{work}/receipts') else []):
         raise SystemExit('Gemini comes first: nothing was sent')
-    for n in pinned():
+    for n in pinned(work):
         for other in READERS:
             there = {e: os.path.exists(f'{work}/receipts/{n}_{other}.{e}json') for e in ('', 'try1.', 'bad.', 'try2.', 'bad2.')}
             if there['bad2.']:
@@ -272,7 +278,7 @@ def audit(work, logs):
         need(set(setup) == SETUP and setup['program'] == reader and setup['attest'] == (BY_PROGRAM if reader == 'claude' else BY_READER_OF_SETUP), f'setup/{reader}.json')
         need(setup['evidence'] and all(p.startswith('logs/') and (not logs or sha(data(f'{work}/{p}')) == h) for p, h in setup['evidence'].items()), f'the evidence of {reader}')
         sessions.append(setup['session'])
-        for name in pinned():
+        for name in pinned(work):
             sent, here, first = packet(work, name), f'{name}_{reader}', None
             twice = os.path.exists(f'{work}/receipts/{here}.bad.json')
             for k, end in ((1, '.bad'), (2, '')) if twice else ((1, ''),):

@@ -10,9 +10,14 @@ Read are 512 of the 2,688 sentences: every held-out and development set once in 
 of its shapes, and every training set in four of its eight. The order of the people
 and the person asked about take turns.
 
-    python3 examples/sentence_shape_transfer/shape_review.py make OUTDIR
+The first reading (v1) made two kinds leave. The second (v2) holds their replacements,
+all 96 readings of them, among 80 rows of the ten kinds that passed, asked again as
+anchors. Those count for the readers' steadiness only and never reopen a kind.
+
+    python3 examples/sentence_shape_transfer/shape_review.py make OUTDIR [v1|v2]
     python3 examples/sentence_shape_transfer/shape_review.py import WORK      # both readers, as shape_read.py finish left them
     python3 examples/sentence_shape_transfer/shape_review.py gate [reviewer]
+    python3 examples/sentence_shape_transfer/shape_review.py amended                  # after the second reading: the gate of the two replacements
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ import json
 import random
 import sys
 from collections import Counter, defaultdict
+from functools import lru_cache
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -33,6 +39,7 @@ import shape_pool as S  # noqa: E402
 import shape_read as R  # noqa: E402
 
 FILES = 6
+ADDED_FILES, ANCHORS = 2, 4            # of the second reading: its files, and its anchors per passed shape
 REVIEWERS = ("claude", "gemini")        # "development" holds the earlier readings, which count for nothing here
 # The rules, fixed before any reading.
 SHAPE_WRONG, SHAPE_ODD = 0.05, 0.15     # a shape fails above these shares of wrong partners, and of wordings not called natural
@@ -56,11 +63,11 @@ n,who,natural,note
 """
 
 
-def chosen(sets=None):
+def chosen(sets=None, kinds=None):
     """[(sentence, asker's place)], with nothing drawn."""
     out, count = [], Counter()
     for p in S.load() if sets is None else sets:
-        shapes = [(k, s) for k, v in S.KINDS.items() if v.use == S.GROUP[p.split] for s in S.SHAPES]
+        shapes = [(k, s) for k, v in (kinds or S.KINDS).items() if v.use == S.GROUP[p.split] for s in S.SHAPES]
         i = count[S.GROUP[p.split]]
         count[S.GROUP[p.split]] += 1
         if S.GROUP[p.split] == "fit":                                      # four of eight, the other four next time
@@ -77,10 +84,22 @@ def question(s, x):
     return f"Whom did the {who} {S.ALL[s.verb][0]}?" if x in s.doers else f"Who {s.verb} the {who}?"
 
 
-def items():
+@lru_cache(None)
+def items(reading="v1"):
     """[(file, {id, passage, question, who}, the right answer, sentence)]"""
+    if reading == "v2":                                                    # the replacements, then the anchors, which are rows of v1 as they were
+        new, old = made(chosen(kinds=S.ADDED)), defaultdict(list)
+        for x in sorted(items(), key=lambda x: x[1]["id"]):
+            if x[3].kind in S.PANEL:
+                old[x[3].kind, x[3].shape].append(x)
+        every = sorted(new, key=lambda x: (x[3].kind, x[3].shape)) + [x for k in sorted(old) for x in old[k][:ANCHORS]]
+        return [(n % ADDED_FILES, *x[1:]) for n, x in enumerate(every)]
+    return made(chosen())
+
+
+def made(rows):
     out = []
-    for n, (s, x) in enumerate(chosen()):
+    for n, (s, x) in enumerate(rows):
         cand = [s.people[y] for y in range(4) if (y in s.doers) != (x in s.doers)]
         key = hashlib.sha256(f"{s.id}|{x}".encode()).hexdigest()
         if int(key[0], 16) % 2:
@@ -89,11 +108,12 @@ def items():
     return out
 
 
-def packets():
+@lru_cache(None)
+def packets(reading="v1"):
     """({name: file text}, {name: [item]})"""
     text, key = {}, {}
-    for f in range(FILES):
-        name, rows = f"shapes{f + 1}", [i for q, i, *_ in items() if q == f]
+    for f in range(FILES if reading == "v1" else ADDED_FILES):
+        name, rows = f"{'shapes' if reading == 'v1' else 'added'}{f + 1}", [i for q, i, *_ in items(reading) if q == f]
         random.Random(name).shuffle(rows)
         b = io.StringIO()
         w = csv.writer(b, lineterminator="\n")
@@ -108,35 +128,37 @@ def sha(x):
     return hashlib.sha256(x if isinstance(x, bytes) else x.encode()).hexdigest()
 
 
-def digests():
-    text, key = packets()
-    return {"sets": sha(S.POOL.read_bytes()), "sentences": sha("\n".join(s.text for p in S.load() for s in S.sentences(p))),
+def digests(reading="v1"):
+    text, key = packets(reading)
+    kinds = S.KINDS if reading == "v1" else S.PANEL
+    return {"sets": sha(S.POOL.read_bytes()), "sentences": sha("\n".join(s.text for p in S.load() for s in S.sentences(p, kinds))),
             "files": {k: sha(v) for k, v in text.items()}, "key": sha(json.dumps(key, sort_keys=True))}
 
 
 def read_answers(work):
     """{reader: answers in the order of items()}, only if the sentences are the pinned ones and the whole folder passes the audit."""
-    if json.loads((HERE / "shape_packets_v1.json").read_text(encoding="utf-8")) != digests():
+    reading = "v2" if (Path(work) / "packets" / "added1.txt").exists() else "v1"
+    if json.loads((HERE / f"shape_packets_{reading}.json").read_text(encoding="utf-8")) != digests(reading):
         raise SystemExit("the sentences or the packets are not the pinned ones")
     said, out = R.audit(str(work), False)[0], {}
     for reader in REVIEWERS:
         got = {r["id"]: {"id": r["id"], "who": "cannot tell" if who == "T" else r["who"]["AB".index(who)], "natural": natural, "note": note}
-               for name, rows in packets()[1].items() for r, (who, natural, note) in zip(rows, said[reader][name], strict=True)}
-        out[reader] = [got[i["id"]] for _, i, *_ in items()]
-    return out
+               for name, rows in packets(reading)[1].items() for r, (who, natural, note) in zip(rows, said[reader][name], strict=True)}
+        out[reader] = [got[i["id"]] for _, i, *_ in items(reading)]
+    return reading, out
 
 
-def readings(reviewer):
-    rows = [json.loads(x) for x in (HERE / f"shape_review_v1_{reviewer}.jsonl").read_text(encoding="utf-8").splitlines()]
-    if [r["id"] for r in rows] != [i["id"] for _, i, *_ in items()]:
+def readings(reviewer, reading="v1"):
+    rows = [json.loads(x) for x in (HERE / f"shape_review_{reading}_{reviewer}.jsonl").read_text(encoding="utf-8").splitlines()]
+    if [r["id"] for r in rows] != [i["id"] for _, i, *_ in items(reading)]:
         raise ValueError(f"{reviewer}: these answers belong to other sentences")
-    return [(i, right, s, r) for (_, i, right, s), r in zip(items(), rows)]
+    return [(i, right, s, r) for (_, i, right, s), r in zip(items(reading), rows)]
 
 
-def gate(reviewer):
+def gate(reviewer, reading="v1"):
     """-> ({shape: [read, wrong, not natural]}, shapes that fail, {set: wrong partners}, every remark)"""
     table, sets, notes = defaultdict(lambda: [0, 0, 0]), defaultdict(list), []
-    for i, right, s, r in readings(reviewer):
+    for i, right, s, r in readings(reviewer, reading):
         t, wrong, odd = table[s.kind, s.shape], r["who"] != right, r["natural"] != "yes"
         t[0], t[1], t[2] = t[0] + 1, t[1] + wrong, t[2] + odd
         if wrong:
@@ -162,25 +184,47 @@ def settle(kinds, sets):
         [f"the kind {k} left" for k in S.KINDS if k not in kinds]
 
 
+def amended(reviewers=REVIEWERS):
+    """-> ({reader: [anchors, wrong, not natural]}, why to stop, sets that stay). Fixed before the second reading.
+    The same limits hold for each replacement and, over all 80, for the anchors. Anything that fails stops everything:
+    no other wording, and no going on with fewer kinds, before John decides."""
+    anchors, why, bad = {}, [], set()
+    for r in reviewers:
+        table, failed, sets, _ = gate(r, "v2")
+        anchors[r] = n, w, o = [sum(t[j] for (k, _), t in table.items() if k not in S.ADDED) for j in range(3)]
+        if w > SHAPE_WRONG * n or o > SHAPE_ODD * n:
+            why.append(f"{r}: the anchors fail, so this reading decides nothing")
+        why += [f"{r}: {k}, {s} fails" for k, s in failed if k in S.ADDED]
+        bad |= {s.family for _, right, s, x in readings(r, "v2") if s.kind in S.ADDED and x["who"] != right}
+    left = [p for p in kept(reviewers)[1] if p.sid not in bad]
+    return anchors, why + [x for x in settle(S.KINDS, left)], left
+
+
 def main(args):
     if args[:1] == ["make"]:
         Path(args[1]).mkdir(parents=True, exist_ok=True)
-        for name, t in packets()[0].items():
+        for name, t in packets(*args[2:3])[0].items():
             with open(Path(args[1]) / f"{name}.txt", "xb") as fh:            # bytes, so that no system changes the line ends
                 fh.write(t.encode())
             print(name, t.count("\n") - PROMPT.count("\n") - 1)
     elif args[:1] == ["import"]:
-        for reader, rows in read_answers(args[1]).items():
-            with open(HERE / f"shape_review_v1_{reader}.jsonl", "xb") as fh:     # never over answers that are there
+        reading, said = read_answers(args[1])
+        for reader, rows in said.items():
+            with open(HERE / f"shape_review_{reading}_{reader}.jsonl", "xb") as fh:     # never over answers that are there
                 fh.write("".join(json.dumps(r) + "\n" for r in rows).encode())
             print(reader, len(rows))
-    elif args[:1] == ["gate"]:
-        names = args[1:] or REVIEWERS
+    elif args[:1] in (["gate"], ["amended"]):
+        names, reading = args[1:] or REVIEWERS, "v1" if args[0] == "gate" else "v2"
         for r in names:
-            table, failed, sets, notes = gate(r)
+            table, failed, sets, notes = gate(r, reading)
             for (k, s), (n, w, o) in table.items():
-                print(f"{r:7s} {k:18s} {s:7s} read {n:3d}, wrong {w}, not natural {o}{'  FAILS' if (k, s) in failed else ''}")
+                print(f"{r:7s} {k:20s} {s:7s} read {n:3d}, wrong {w}, not natural {o}{'  FAILS' if (k, s) in failed and (reading == 'v1' or k in S.ADDED) else ''}")
             print(*(f"  {x}" for x in notes), sep="\n")
+        if reading == "v2":
+            anchors, why, left = amended(names)
+            print("anchors [read, wrong, not natural]", anchors, "| sets", dict(Counter(p.split for p in left)))
+            print(*(why or ["both replacements stay"]), sep="\n")
+            return
         kinds, left = kept(names)
         print("kinds", len(kinds), "| sets", dict(Counter(p.split for p in left)))
         print(*settle(kinds, left), sep="\n")

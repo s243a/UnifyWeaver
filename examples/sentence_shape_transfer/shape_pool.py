@@ -8,7 +8,7 @@ length. In one the partners stand side by side, in the other one pair is inside 
 other. So names, places and roles are right exactly half the time over a twin.
 
     python3 examples/sentence_shape_transfer/shape_pool.py          # check every rule and count
-    python3 examples/sentence_shape_transfer/shape_pool.py show     # one set in every shape
+    python3 examples/sentence_shape_transfer/shape_pool.py show     # one set in every shape, the two kinds that left included
 """
 
 from __future__ import annotations
@@ -89,6 +89,20 @@ KINDS = {k.name: k for k in (
 )}
 NEW = tuple(k for k, v in KINDS.items() if v.use != "fit")
 
+# The amendment of Jan 1, 2027, made after both readings and before any BERT model read a sentence.
+# Two held-out kinds left because Gemini found their wording awkward. Each gets one replacement.
+ADDED = {k.name: k for k in (
+    Kind("equative restrictive", "held", SECOND,
+         "the one who {v} the {0} was in fact the {1} ; the one who {v} the {2} was in fact the {3} .",
+         "the one who {v} the {0} on the day the {1} from the next town {v} the {2} was in fact the {3} ."),
+    Kind("exceptive", "held", SECOND,
+         "nobody {v} the {0} ; the only exception was the {1} . nobody {v} the {2} ; the only exception was the {3} .",
+         "nobody {v} the {0} , even though by then the {1} had already {v} the {2} ; the only exception was the {3} ."),
+)}
+REPLACED = dict(zip(("equative", "absolute"), ADDED))
+EVERY = {**KINDS, **ADDED}
+PANEL = {n: EVERY[n] for n in (REPLACED.get(k, k) for k in KINDS)}         # the twelve kinds of the amended test
+
 
 def draw():
     """The eight new kinds in the order of their hashes: the first two are for development."""
@@ -141,7 +155,7 @@ def vocabulary():
 
 
 def sentence(p, kind, shape, order, hidden=-1):
-    k, (base, adverb) = KINDS[kind], ALL[p.verb]
+    k, (base, adverb) = EVERY[kind], ALL[p.verb]
     who = [p.people[i] for i in Q.ORDERS[order]]
     words, at = [], [0] * 4
     for i, w in enumerate(getattr(k, shape).split()):
@@ -152,15 +166,15 @@ def sentence(p, kind, shape, order, hidden=-1):
     return Sentence(p.sid, p.split, kind, shape, order, p.verb, tuple(words), tuple(at), k.doers, SHAPES[shape], hidden)
 
 
-def sentences(p):
-    return [sentence(p, k, s, o) for k, v in KINDS.items() if v.use == GROUP[p.split] for s in SHAPES for o in range(4)]
+def sentences(p, kinds=KINDS):
+    return [sentence(p, k, s, o) for k, v in kinds.items() if v.use == GROUP[p.split] for s in SHAPES for o in range(4)]
 
 
-def hidden_copies(sets):
+def hidden_copies(sets, kinds=KINDS):
     """Every held-out sentence once more with one name hidden. Over the four orders of a set and
     a kind each place is hidden once, and alike in both shapes of the twin."""
     held = [p for p in sets if p.split == "held"]
-    kinds = [k for k, v in KINDS.items() if v.use == "held"]
+    kinds = [k for k, v in kinds.items() if v.use == "held"]
     return [sentence(p, k, s, o, (i + j + o) % 4) for i, p in enumerate(held) for j, k in enumerate(kinds)
             for s in SHAPES for o in range(4)]
 
@@ -196,7 +210,7 @@ def balance(sents):
     return Q.ceiling(bare), Q.ceiling(shape)
 
 
-def problems(sets):
+def problems(sets, kinds=KINDS):
     """Every broken writing rule, as text."""
     out = []
     one = lambda w: len(Q.D.wordpiece(w, vocabulary())) == 1  # noqa: E731
@@ -220,7 +234,7 @@ def problems(sets):
                 map(one, (*p.people, p.verb, *ALL[p.verb], *([GERUND[p.verb]] if g == "held" else [])))):
             out.append(f"{p.sid}: four different one-piece people and a one-piece verb of its group are needed")
             continue
-        for k, v in KINDS.items():
+        for k, v in kinds.items():
             if v.use == g:
                 spots = {(len(pieces(s)[0]), *(pieces(s)[1][i] for i in s.at)) for sh in SHAPES for o in range(4)
                          for s in [sentence(p, k, sh, o)]}
@@ -229,12 +243,12 @@ def problems(sets):
     return out
 
 
-def report(sets):
-    sents = [s for p in sets for s in sentences(p)]
+def report(sets, kinds=KINDS):
+    sents = [s for p in sets for s in sentences(p, kinds)]
     by = defaultdict(list)
     for s in sents:
         by[GROUP[s.split], s.kind].append(s)
-    for s in hidden_copies(sets):
+    for s in hidden_copies(sets, kinds):
         by["one name hidden", s.kind].append(s)
     return {"sets": dict(Counter(p.split for p in sets)), "sentences": dict(Counter(s.split for s in sents)),
             "unique": len({s.text for s in sents}), "pieces": {k: len(pieces(v[0])[0]) for (_, k), v in by.items()},
@@ -254,19 +268,21 @@ def show(s):
 def main(args):
     sets = load()
     if args[:1] == ["show"]:
-        for k, v in KINDS.items():
+        for k, v in EVERY.items():
             p = next(p for p in sets if GROUP[p.split] == v.use)
-            print(f"{v.use:8s} {k:18s}", show(sentence(p, k, "side", 0)))
-            print(" " * 27, show(sentence(p, k, "nested", 0)))
+            print(f"{v.use:8s} {k:20s}", show(sentence(p, k, "side", 0)))
+            print(" " * 29, show(sentence(p, k, "nested", 0)))
         return 0
-    bad, r = problems(sets), report(sets)
-    print(*bad, sep="\n")
-    print({k: v for k, v in r.items() if k != "balance"})
-    for k, v in r["balance"].items():
-        print(f"{' / '.join(k):36s} names and places {v[0]:.3f} | with the shape {v[1]:.3f}")
-    exact = all(v == (0.5, 1.0) for v in r["balance"].values())
-    print("rules broken:", len(bad), "| exactly one half everywhere:", exact)
-    return 0 if exact and not bad and r["unique"] == sum(r["sentences"].values()) else 1
+    fine = True
+    for name, kinds in (("as first written", KINDS), ("as amended", PANEL)):
+        bad, r = problems(sets, kinds), report(sets, kinds)
+        print(name, {k: v for k, v in r.items() if k != "balance"}, *bad, sep="\n")
+        for k, v in r["balance"].items():
+            print(f"{' / '.join(k):38s} names and places {v[0]:.3f} | with the shape {v[1]:.3f}")
+        exact = all(v == (0.5, 1.0) for v in r["balance"].values())
+        print("rules broken:", len(bad), "| exactly one half everywhere:", exact)
+        fine &= exact and not bad and r["unique"] == sum(r["sentences"].values())
+    return 0 if fine else 1
 
 
 if __name__ == "__main__":

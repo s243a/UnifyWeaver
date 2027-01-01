@@ -4,10 +4,11 @@ Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **No BERT 
 
 | File | What it holds |
 |---|---|
-| `shape_pool.py` | The 12 kinds of sentence, the writing rules, the balance check and the copies with one name hidden |
+| `shape_pool.py` | The 12 kinds of sentence, the two that replace awkward ones, the writing rules, the balance check and the copies with one name hidden |
 | `shape_sets_v1.txt` | 80 sets of four people and a verb: 32 to train, 8 to pick the epoch, 16 for development, 24 held out |
 | `shape_review.py` | The six reader files, and the rules for which kinds and sets stay (fixed before any reading) |
 | `shape_packets_v1.json` | Hashes of the sets, the 2,688 sentences and the six files |
+| `shape_packets_v2.json` | The same for the amended 2,688 sentences and the two files of the second reading |
 | `shape_review_v1_development.jsonl` | Claude's development readings of the final sentences |
 | `shape_review_v1_gemini.jsonl`, `shape_review_v1_claude.jsonl` | The two clean readings |
 | `results/readings_v1.json` | Their setups, tries, receipts, replies and manifest, as they came back. The logs stay on John's PC |
@@ -16,8 +17,9 @@ Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **No BERT 
 
 ```
 python3 examples/sentence_shape_transfer/shape_pool.py          # every rule, and exactly one half from names and places
-python3 examples/sentence_shape_transfer/shape_pool.py show     # one set in all 24 shapes
+python3 examples/sentence_shape_transfer/shape_pool.py show     # one set in every shape
 python3 examples/sentence_shape_transfer/shape_review.py gate
+python3 examples/sentence_shape_transfer/shape_review.py amended  # once the second reading is there
 python3 examples/sentence_shape_transfer/interval.py
 ```
 
@@ -30,9 +32,23 @@ python3 examples/sentence_shape_transfer/interval.py
 | Claude | 512 of 512 right | 0 |
 | Gemini | 512 of 512 right | 26 |
 
-**By the rule fixed beforehand, two of the six held-out kinds leave:** *the one who … was* (Gemini found 12 of 24 awkward in the nested shape) and *with* (4 of 24 side by side and 6 of 24 nested, where 3 are allowed). Gemini says that the inner clause splits subject and verb, and that *busy hiring* one person sounds odd. Every set of people stays. Four held-out kinds are left, fewer than the six planned, so nothing goes on before John decides. Nothing about these sentences was hard to understand; the objection is to style.
+**By the rule fixed beforehand, two of the six held-out kinds leave:** *the one who … was* (Gemini found 12 of 24 awkward in the nested shape) and *with* (4 of 24 side by side and 6 of 24 nested, where 3 are allowed). Gemini says that the inner clause splits subject and verb, and that *busy hiring* one person sounds odd. Every set of people stays. Four held-out kinds are left, fewer than the six planned, so John was asked. Nothing about these sentences was hard to understand; the objection is to style.
 
 The two readers disagree about that: Claude called all 26 natural.
+
+## The amendment of Jan 1, 2027
+
+**John chose to replace the two kinds. This is a change to the design, made after a reading and before any BERT model has read a sentence.** The first reading stays as it was, and the test is no longer on the panel first drawn up.
+
+| Left | In its place | Side by side | One inside the other |
+|---|---|---|---|
+| *the one who … was*, with a *though* clause | `equative restrictive`: the same construction, reworded | The one who paid the musician was in fact the magician; the one who paid the ambassador was in fact the referee. | The one who paid the musician on the day the magician from the next town paid the ambassador was in fact the referee. |
+| *with* | `exceptive`: a new construction | Nobody paid the musician; the only exception was the magician. Nobody paid the ambassador; the only exception was the referee. | Nobody paid the musician, even though by then the magician had already paid the ambassador; the only exception was the referee. |
+
+- **Unchanged:** the ten kinds that passed, all 80 sets of people and verbs, who does it in which place (three kinds each way), the layers, the rule, and the limits for a reading. Names and places alone are right exactly half the time in the new kinds too.
+- **The second reading:** two files of 88 rows, once by Gemini and once by Claude, in clean sessions as before. All 96 readings of the new kinds are in them: both shapes, 24 sets each. The other 80 rows are anchors: four rows of each shape that passed, the very rows of the first reading, taken in the order of their ids. (Gemini had found one of these 80 awkward.)
+- **When it stops, fixed before the reading:** if a reader gets more than 4 of the 80 anchors wrong or calls more than 12 not natural, the reading decides nothing. If a shape of a new kind fails the old limits (more than 1 wrong or more than 3 not natural of 24), its kind is out. Either way everything stops and John decides. There is no other wording, and no going on with fewer kinds by itself.
+- **The anchors** only show whether the readers are as steady as before. They never reopen a kind that passed. They can't show that a session is more lenient than the first ones were.
 
 **Done: development readings by Claude.** They served to repair the wording and count for nothing else. 512 of the 2,688 sentences are read: every new shape once per set of people, and the training shapes 20 times each. Each reader was a separate session that got one file and no answers. But sessions started here are also given the project's notes, and those say that this test is planned and that one name is hidden in a side check.
 
