@@ -771,12 +771,8 @@ ct_xfail(Target, catch_goal, wrong([redo, every, only_first, go_on, go_on_none])
     member(Target, [haskell, go]).
 ct_xfail(Target, catch_goal, wrong([some, caught, next, first, redo, every, go_on, go_on_none])) :-
     member(Target, [scala, c]).
-% javascript catch_goal: first-solution catch/3. some, caught, next and first
-% now match SWI. redo, every, go_on and go_on_none still need a later answer.
-% only_first asks for the shorter list and was false on the base only because
-% catch/3 failed entirely; with first-solution catch it is true, while SWI
-% redos and expects false.
-ct_xfail(javascript, catch_goal, wrong([redo, every, only_first, go_on, go_on_none])).
+% javascript catch_goal: goal and recovery redo now match SWI, including
+% redo, every, only_first, go_on and go_on_none.
 ct_xfail(cpp, catch_goal, wrong([two_then_fail, two_then_none, only_first, go_on_none])).
 ct_xfail(Target, catch_goal, wrong([caught, two_then_fail, two_then_none, only_first, go_on_none])) :-
     member(Target, [r, r_functions]).
