@@ -1,6 +1,6 @@
 # Does "who did it with whom" carry over to unseen sentence shapes only from BERT's higher layers?
 
-**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · The sentences are written (draft #4756) and were read once by Gemini and by Claude on Jan 1, 2027 · Changed twice on Jan 1, 2027, before any BERT run: **five held-out kinds, not six**, see the amendments in section 2 · The run's code is written and rehearsed on made-up data · No BERT run yet · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
+**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · The sentences are written (draft #4756) and were read once by Gemini and by Claude on Jan 1, 2027 · Changed twice on Jan 1, 2027, before any BERT run: **five held-out kinds, not six**, see the amendments in section 2 · The run's code is written and rehearsed on made-up data · The pretrained BERT has read nothing yet · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
 
 **John's idea.** One word's sense needs few layers. Higher layers may tell us more about several words together.
 
@@ -25,7 +25,7 @@ Two small projections of 32 numbers per layer, one for the person asked about an
 
 ## 2. The shapes
 
-**Shapes come in twins.** A twin is two sentences of one kind, with the four people at the same places, the same people doing it, and the same length. In one the partners stand side by side (1–2, 3–4), in the other one pair is inside the other (1–4, 2–3). So names, places and roles together are right exactly half the time over a twin **[math]**. Layer 0 must give exactly one half there, or the run stops.
+**Shapes come in twins.** A twin is two sentences of one kind, with the four people at the same places, the same people doing it, and the same length. In one the partners stand side by side (1–2, 3–4), in the other one pair is inside the other (1–4, 2–3). So names, places and roles together are right exactly half the time over a twin **[math]**. Layer 0 must give exactly one half there, for every single twin, or the run stops.
 
 **Training: 2 kinds, 8 shapes.** These are the pilot's kinds, since they can't be held out any more.
 
@@ -72,7 +72,7 @@ Both readers read each new kind once, by the same limits, among rows that passed
 | Seeing | first and third |
 | Telling and knowing | first and third |
 
-- **The panel is selected.** It was drawn up as six, two left after a reading, two came in, and one of those left. All of that was about wording, and no BERT model has read a sentence. Still, the result holds for these five kinds only.
+- **The panel is selected.** It was drawn up as six, two left after a reading, two came in, and one of those left. All of that was about wording, and the pretrained BERT has read no sentence. Still, the result holds for these five kinds only.
 - **Five is final.** The old way to grow (two more kinds after a weak development run) is dropped. No kind is added, whatever the development run shows.
 - **The rest of the rule stays:** both parts, the 0.10, the layers. With five kinds the interval has 4 degrees of freedom. Every kind weighs the same.
 - The three kinds where the first and third person do it, and the two where the second and fourth do, are also shown apart. That only describes.
@@ -119,7 +119,7 @@ The weak spot is a few kinds that do far worse than the rest at the high layers:
 None of them has to come out a certain way, except layer 0.
 
 - **Surface only, simple:** the pilot's linear readout of places, small words, marks and their order.
-- **Surface only, strong:** a small two-layer transformer trained from zero on the same training sentences, with each person, verb and adverb replaced by its kind.
+- **Surface only, strong:** a small two-layer transformer trained from zero on the same training sentences, with each person, verb and adverb replaced by its kind. Both surface-only models are trained in the development run only and then frozen with the readouts.
 - **One word's role:** did this person do it, or was it done to them? It is a question about *one* word on the same sentences. If role carries over at the same layers, depth isn't special to pairs. Role is an easier task and isn't balanced against place, so it's shown with its own layer-0 and places-only baselines. Partner gain minus role gain is exploratory, and it doesn't replace the comparison with sense.
 - **Only the asker, or only the candidates, read in context.** The rest comes from layer 0.
 - **Raw states without a projection.**
@@ -172,5 +172,5 @@ The readouts use `pair_chunks.py` (John's batch idea), so the states stay on dis
 1. **This plan,** and dot's check.
 2. The sentences, the checker, and two readings, one by Claude and one by Gemini, each packet in a clean session on John's PC (`READING.md` there). Claude's earlier readings served to repair the wording and count for nothing else, because those readers had the project's notes. A kind that readers find wrong or awkward is repaired or leaves as a whole. Readers say which two people take part in each event the sentence *describes*, whether or not it happened, since *had … not* describes events that didn't. With fewer than six held-out kinds, John decides. No BERT. **Done; John chose five.**
 3. The code, its rules in one fixed file (`shape_plan_v1.json`), and a rehearsal on made-up states. No BERT. **Written.**
-4. The development run: training shapes and the two development kinds only. The held-out sentences aren't given to BERT. All readouts are trained here and listed by digest. It decides nothing about the idea.
-5. The real run, once. It trains nothing and takes those readouts as they are.
+4. The development run: training shapes and the two development kinds only. The held-out sentences aren't given to BERT. All readouts and controls are trained here and listed by digest. It decides nothing about the idea.
+5. The real run, once, after John approves the finished development report. It trains nothing and takes those readouts as they are.
