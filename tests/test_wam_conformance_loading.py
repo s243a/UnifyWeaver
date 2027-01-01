@@ -107,6 +107,34 @@ class Loading(unittest.TestCase):
         self.good(r)
         self.assertEqual(self.loaded(r), ['python', 'c'])
 
+    def test_whitespace_target_runs_member_program(self):
+        # A compiler load receipt alone is not proof of execution: the loader
+        # and plunit condition must interpret the same target string. Require
+        # a passed Python test, not merely exit 0 from zero tests. The member
+        # fixture's real compiler/run output is captured by PLUnit on success.
+        for mode in ('selected', 'all'):
+            with self.subTest(mode):
+                r = self.run_swi(target=' \tpython\r\n', mode=mode,
+                                 goal='run_tests(wam_cross_target_conformance)')
+                self.good(r)
+                self.assertRegex(r.stderr + r.stdout,
+                                 r'(?m)^% .*wam_cross_target_conformance:python .*passed')
+                self.assertEqual(self.loaded(r), ['python'] if mode == 'selected' else FAMILIES)
+
+    def test_temporary_selection_uses_same_normalization(self):
+        r = self.run_swi(target='c', goal=(
+            "ct_with_targets('\\t python\\r\\n', "
+            "(ct_enabled(python),ct_explicitly_requested(python),\\+ct_enabled(c))),"
+            "ct_enabled(c),ct_explicitly_requested(c),\\+ct_enabled(python),"
+            "ct_with_targets('\\t ct_missing_probe\\r\\n',ct_explicit_missing_fails),"
+            "ct_enabled(c)"))
+        self.good(r)
+
+    def test_empty_setting_still_means_defaults(self):
+        r = self.run_swi(target='', goal='ct_enabled(scala),ct_enabled(elixir),\\+ ct_enabled(python)')
+        self.good(r)
+        self.assertEqual(self.loaded(r), ['scala', 'elixir'])
+
     def test_default_mode_still_loads_all_13(self):
         r = self.run_swi(mode=None)
         self.good(r)
@@ -128,12 +156,21 @@ class Loading(unittest.TestCase):
         self.assertEqual(set(self.loaded(r)), set(FAMILIES))
 
     def test_unknown_target_is_not_zero_tests_green(self):
-        for target in ('pythno', 'python,pythno', 'python,,c'):
+        for target in ('pythno', 'python,pythno', 'python,,c', 'python, \t ,c',
+                       '\t\r\n ', ',python', 'python,'):
             with self.subTest(target):
                 self.bad(self.run_swi(target=target), 'conformance_target')
 
     def test_unknown_load_mode_is_refused(self):
         self.bad(self.run_swi(mode='selectd'), 'conformance_load_mode')
+
+    def test_temporary_invalid_selection_is_not_silently_skipped(self):
+        for spec, reason in [('python,pythno', 'pythno'), ('python,,c', None), ('\\t \\n', None)]:
+            with self.subTest(spec):
+                expected = f'E = error(domain_error(conformance_target,{reason}),_)' if reason else 'E = error(domain_error(conformance_target,_),_)'
+                r = self.run_swi(goal=(f"catch(ct_with_targets('{spec}',ct_enabled(python)),E,true),"
+                                       f"nonvar(E),{expected},ct_enabled(python)"))
+                self.good(r)
 
     def test_unselected_syntax_error_does_not_break_python(self):
         with self.corrupt('wam_haskell_target.pl', '\nnot_valid(.\n'):

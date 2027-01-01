@@ -859,11 +859,23 @@ ct_run_selected(Target) :-
     throw(error(conformance_failures(Target, [F]), _)).
 
 ct_explicitly_requested(Target) :-
+    ct_requested_targets(Targets),
+    memberchk(Target, Targets).
+
+% Re-read the environment on each selection, including the policy tests'
+% temporary ct_with_targets/2 values. The loader validates real compiler
+% families at startup; the runtime additionally admits the synthetic
+% missing-toolchain policy probe, never as an initial compiler selection.
+ct_requested_targets(Targets) :-
     getenv('CONFORMANCE_TARGETS', Spec),
     Spec \== '',
-    split_string(Spec, ",", " ", Parts),
-    atom_string(Target, TS),
-    memberchk(TS, Parts).
+    ct_parse_targets(Spec, Targets),
+    maplist(ct_valid_runtime_target, Targets).
+
+ct_valid_runtime_target(Target) :-
+    ( conformance_target(Target) ; Target == ct_missing_probe ), !.
+ct_valid_runtime_target(Target) :-
+    throw(error(domain_error(conformance_target, Target), _)).
 
 ct_missing_exes(scala, Missing) :-
     !,
@@ -887,9 +899,8 @@ ct_scala_runtime_missing([scala_runtime_jars]) :-
 ct_scala_runtime_missing([scala]).
 
 ct_enabled(Target) :-
-    (   getenv('CONFORMANCE_TARGETS', Spec), Spec \== ''
-    ->  split_string(Spec, ",", " ", Parts), atom_string(Target, TS),
-        memberchk(TS, Parts)
+    (   ct_requested_targets(Targets)
+    ->  memberchk(Target, Targets)
     ;   ct_default_target(Target) ).
 
 exe_on_path(Exe) :-

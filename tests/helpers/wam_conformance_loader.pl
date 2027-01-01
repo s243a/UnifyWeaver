@@ -4,7 +4,7 @@
 % Explicit conformance-harness compiler loading. All remains the default;
 % selected is an offline/opt-in pilot, not a workflow/selector change.
 :- module(wam_conformance_loader,
-          [ ct_compiler_selection/2, ct_compiler_load_mode/1,
+          [ ct_parse_targets/2, ct_compiler_selection/2, ct_compiler_load_mode/1,
             ct_load_compilers/2, ct_load_target_compiler/1,
             ct_load_all_compilers/0, ct_compiler_load_seconds/2 ]).
 :- use_module(library(lists)).
@@ -56,9 +56,20 @@ checked_family(Target, Family) :-
 
 ct_compiler_selection(Defaults, Targets) :-
     ( getenv('CONFORMANCE_TARGETS', Spec), Spec \== ''
-    -> split_string(Spec, ",", " \t\n\r", Parts), maplist(atom_string, Targets, Parts)
+    -> ct_parse_targets(Spec, Targets)
     ; Targets = Defaults ),
     must_be(list, Targets), maplist(checked_family, Targets, _).
+
+% One tokenizer for both compiler loading and runtime selection. The caller
+% distinguishes an unset/empty environment value (historical defaults) from
+% an explicit list; whitespace-only values and empty list entries are errors.
+% Target membership is checked by each caller, not cached here: the harness's
+% in-process missing-toolchain probe is deliberately not a compiler family.
+ct_parse_targets(Spec, Targets) :-
+    split_string(Spec, ",", " \t\n\r", Parts),
+    maplist(atom_string, Targets, Parts),
+    ( Targets \== [], \+ memberchk('', Targets) -> true
+    ; throw(error(domain_error(conformance_target, Spec), _)) ).
 
 ct_compiler_load_mode(Mode) :-
     ( getenv('CONFORMANCE_LOAD_MODE', Value), Value \== '' -> Mode = Value ; Mode = all ),

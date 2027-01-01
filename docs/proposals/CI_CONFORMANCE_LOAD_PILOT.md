@@ -118,3 +118,23 @@ concurrent work, not controlled performance benchmarks. They neither estimate
 the 10–20 minute backend suites nor show a critical-path CI throughput gain.
 The main value is a testable dependency boundary; future selectors still need
 their own coverage/failure evidence.
+
+## Post-review target-selection hardening
+
+The separately reviewed parent could load a whitespace-bearing target (for
+example tab and CR/LF surrounding `python`) but silently skip its conformance
+test: loading trimmed more characters than runtime selection. Both now use
+one tokenizer. Unset and exactly empty environment values still select the
+historical defaults; an explicit whitespace-only list, blank list member or
+unknown target fails closed. The runtime re-reads temporary selections and
+still supports the synthetic missing-toolchain policy probe without admitting
+it as an initial compiler target.
+
+The 19 original controls plus four new regression tests pass on native SWI
+9.2.9. The actual whitespace Python `member` test passes in both all/selected
+modes; on the parent both subcases fail the execution-marker regression even
+though the subprocess exits successfully. A fresh all-compiler load still
+loads 13 families. Recent hosted job 53160196184/164618905918 reports SWI 9.2.9
+(Ubuntu `9.2.9+dfsg-1.1build1`); the local replay uses Debian
+`9.2.9+dfsg-1+b1`, the same upstream release, not the identical hosted build.
+No live workflow or planner change is made.
