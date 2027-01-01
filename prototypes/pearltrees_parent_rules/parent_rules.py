@@ -40,8 +40,20 @@ REFERENCE = {                       # described only, never in a comparison
 }
 
 
+class VectorError(ValueError):
+    """The encoder returned something a cosine can't be taken of. The message never holds the text."""
+
+
+def checked(vector):
+    v = [float(x) for x in vector]
+    if not v or not all(map(math.isfinite, v)) or not any(v):
+        raise VectorError("the encoder returned an empty, zero or non-finite vector")
+    return v
+
+
 def cosine(a, b):
-    a, b = [float(v) for v in a], [float(v) for v in b]
+    if len(a) != len(b):
+        raise VectorError("the encoder returned vectors of different lengths")
     return math.fsum(x * y for x, y in zip(a, b)) / math.sqrt(math.fsum(x * x for x in a) * math.fsum(y * y for y in b))
 
 
@@ -52,7 +64,7 @@ def meaning(encode):
 
     def vector(text):
         if text not in seen:
-            seen[text] = encode(text)
+            seen[text] = checked(encode(text))
         return seen[text]
 
     def rule(entry):

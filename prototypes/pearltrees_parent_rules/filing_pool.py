@@ -11,6 +11,7 @@ PRIVACY: ids and titles stay in the returned objects. Errors and `structure` hol
 """
 from __future__ import annotations
 
+import io
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
@@ -103,16 +104,17 @@ def heading_kind(text):
     return "sub" if re.search(r"sub ?(cat|top)", n) else "other"
 
 
-def read_export(path) -> Export:
+def read_export(data: bytes) -> Export:
+    """Read an export from its bytes, so that the caller hashes exactly what was read."""
     e = Export()
-    for _ev, el in ET.iterparse(path, events=("end",)):
+    for _ev, el in ET.iterparse(io.BytesIO(data), events=("end",)):
         kind = el.tag.rsplit("}", 1)[-1]
         if kind not in KINDS:
             continue
         text, link = {}, {}
         for c in el:
             name = c.tag.rsplit("}", 1)[-1]
-            text[name] = (c.text or "").strip()
+            text[name] = c.text or "" if name == "identifier" else (c.text or "").strip()
             if c.get(RDF + "resource"):
                 link[name] = c.get(RDF + "resource")
         holder, target = key(link.get("parentTree")), key(link.get("seeAlso"))
@@ -137,7 +139,9 @@ def read_export(path) -> Export:
         elif kind == "SectionPearl":
             e.headings[holder].append((int(text["posOrder"]), text.get("description", "")))
         else:
-            e.urls[holder].add(text.get("identifier", ""))
+            if not text.get("identifier", "").strip():
+                raise PoolError("a bookmark has no address")
+            e.urls[holder].add(text["identifier"])
         el.clear()
     return e.finish()
 

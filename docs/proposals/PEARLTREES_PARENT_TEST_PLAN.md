@@ -106,12 +106,12 @@ groupings nearly all of them belong together, so this set doesn't support a sign
 2. Meaning against size on the same folders: both right, only meaning, only size, neither. Folders where either
    rule ties get a row of their own, so no shared credit enters this table.
 3. The combined rule: right, wrong and no answer out of all 100. Both single
-   rules make the same pick wherever it answers, so the useful comparison is with the folders where the two rules
-   differ: how often each is right there.
-4. Each of these again with each of the three largest branches left out in turn, and per branch.
-5. Side by side for reference: size with shortcuts counted, fewest children, fewest folders, the biggest
-   candidate, the deepest candidate and the one linked first. Also the scores by kind of link, by year,
-   and for the folders where a candidate is empty but for shortcuts beside the rest.
+   rules make the same pick wherever it answers, so the useful comparison is on the folders where the two
+   rules differ. That one is in the private breakdowns.
+4. Each lead again with each of the three largest branches left out in turn. Only whether it stays on the same side is
+   published.
+5. Side by side for reference: size with shortcuts counted, fewest children, fewest folders, the biggest candidate,
+   the deepest candidate and the one linked first.
 6. One made-up baseline: the spread of scores if the main parent were drawn evenly and independently from each
    folder's candidates. It is labelled as hypothetical, since John's choices aren't independent.
 
@@ -136,7 +136,7 @@ before any score, and isn't a statistical threshold. The actual differences are 
   harder choices.
 - 71 of the 100 were filed in 2025 or 2026, so this is mostly his recent habit.
 - If a tool that works by meaning suggested some of those homes, meaning would look better than it is. John can
-  say whether that happened, and the scores by year help to see it.
+  say whether that happened, and the private scores by year help to see it.
 - A shortcut above any heading is read as "this belongs here". Some may be there for another reason.
 
 ## Checks before any real score
@@ -160,15 +160,19 @@ encoder and its tokenizer files, the tie rule and the code.
 
 Folder names, numbers and links stay out of the repository, pull requests, Slack and Notion, public folders
 included. The export and the per-folder results stay in private storage. The repository gets the code, the
-made-up export and totals. In every breakdown, by branch, year or kind of link, a group or cell of fewer than five
-folders is merged into "all others", and the rest is laid out so that it can't be
-worked out by subtraction. Totals for the whole set are given in full, small ones included.
-Examples come from the made-up export.
+made-up export and totals.
+
+**Only totals for the whole set are published**, small ones included, with the yes or no on the largest branches. The
+breakdowns by branch, by year, by kind of link and by whether a candidate is empty but for shortcuts stay in
+private storage, where John can read them. Hiding small counts table by table wouldn't be enough, because several tables
+can be combined. Examples come from the made-up export.
 
 ## Steps
 
 1. Write the code and its tests on a made-up export. Done on John's go, January 1.
-2. dot checks the code, then the structure check and the freeze, with the hashes pushed.
+2. dot checks the code, then the structure check and the freeze, with the hashes pushed. If only a reason in the table
+   above is off, the table is corrected and the difference reported, after a private hash shows that the folders and
+   candidates are the same. Nothing about the folders changes after a score.
 3. Score all 100 folders once, on a processor, after John's yes to that run. It needs no graphics card, but it
    does need the encoder, which is on his PC.
 4. Write up the totals, whatever they are. The folders are then spent and aren't scored again.
