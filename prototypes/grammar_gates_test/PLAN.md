@@ -82,6 +82,8 @@ So a clear difference between kinds of verb would show, and a small one probably
 
 **What is counted:** how close an arm's split comes to the judges' average (cross-entropy), with whole sets left out in turn. Main question here: does BERT's fit help, over the gates with types? 60 sets can show only a large effect.
 
+**A side experiment, on practice only (John's idea): a small reasoning loop.** Prolog makes the question that would settle the reading, such as "Cats ___ milk", and BERT says how much better *like* fits the blank than *hate*. The answer comes back as a soft fact with its own gate, and Prolog weighs the readings again. BERT fills one blank and writes nothing, since it isn't made for writing. No question holds a *not*, which such models are known to overlook. If this does better than the plain fit on practice, it becomes an arm of a later test, not of this one.
+
 Question 2 is only described: where the judges say *impossible*, what would a rule have to know? John's hidden assumptions ("cats want milk", "a dog can be a person") would be written from that list, as soft rules with their own gates, in a later test on fresh sentences.
 
 ## Judging
