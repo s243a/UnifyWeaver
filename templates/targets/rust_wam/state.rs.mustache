@@ -157,7 +157,7 @@ impl Bindings {
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
-use crate::value::{float_order, same_float, Args, Value};
+use crate::value::{float_order, float_text, same_float, Args, Num, Value};
 use crate::instructions::{Functor, Instruction, Reg};
 
 /// Lazy edge-lookup interface used by the `lazy_lmdb_lookup` foreign
