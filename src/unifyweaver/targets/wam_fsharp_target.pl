@@ -1779,15 +1779,11 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         | Some (Float _) -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
-    // is_list/1 — type check for proper lists. Since F# VList is a flat
-    // Value list (head/tail items, not cons cells), VList _ already means
-    // a proper list (empty or non-empty). Atom "[]" also counts as the
-    // empty list per Prolog convention.
+    // is_list/1 — type check for proper lists, in either encoding.
     | BuiltinCall ("is_list/1", _) ->
-        match getReg 1 s with
-        | Some (VList _)      -> Some { s with WsPC = s.WsPC + 1 }
-        | Some (Atom "[]")    -> Some { s with WsPC = s.WsPC + 1 }
-        | _ -> None
+        match getReg 1 s |> Option.bind (flattenList s) with
+        | Some _ -> Some { s with WsPC = s.WsPC + 1 }
+        | None   -> None
 
     // write/1 / display/1 — print the dereferenced value to stdout.
     // Mirrors the Rust write/1 + display/1 fast-path (both use Display
@@ -1940,13 +1936,14 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
             match bindOutput 2 (VList chars) s with
             | None    -> None
             | Some s1 -> Some { s1 with WsPC = s1.WsPC + 1 }
-        | Some (Unbound _), Some (VList items) ->
+        | Some (Unbound _), Some listVal ->
             let folder acc v =
                 match acc, derefVar s.WsBindings v with
                 | Some (sb: System.Text.StringBuilder), Atom c when c.Length = 1 ->
                     Some (sb.Append(c))
                 | _ -> None
-            match List.fold folder (Some (System.Text.StringBuilder())) items with
+            match flattenList s listVal
+                  |> Option.bind (List.fold folder (Some (System.Text.StringBuilder()))) with
             | Some sb ->
                 match bindOutput 1 (Atom (sb.ToString())) s with
                 | None    -> None
@@ -2141,10 +2138,11 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // attempts unifyVal on each in turn.  The first successful split
     // commits; if more remain, a SelectRetry CP is pushed so backtrack
     // resumes through resumeBuiltin (SelectRetry arm above) and tries
-    // the next candidate.
+    // the next candidate.  The list has to be a proper one, in either
+    // encoding.
     | BuiltinCall ("select/3", _) ->
-        match getReg 1 s, getReg 2 s with
-        | Some elem_, Some (VList items) ->
+        match getReg 1 s, getReg 2 s |> Option.bind (flattenList s) with
+        | Some elem_, Some items ->
             let rec splits prefix rest =
                 match rest with
                 | [] -> []
@@ -2784,13 +2782,26 @@ and flattenList (s: WamState) (v: Value) : Value list option =
     // chooses Str(''[|]'') when the tail is unbound during build, so
     // even fully-ground source-level list literals can show up as
     // cons-cell chains after a SetVariable + PutStructure pair.
-    let rec walk acc v =
+    //
+    // A chain whose tail leads back into itself (L = [1|L]) is not a list
+    // either.  It can only do so through a bound variable, so a tail that is
+    // the same variable as `mark` ends the walk.  The mark moves on after
+    // 2, 4, 8, ... variables (Brent), which finds a loop of any length.
+    let rec walk acc mark left span v =
+        match v with
+        | Unbound vid when vid = mark -> None
+        | Unbound vid when left = 0   -> cell acc vid span (2 * span) v
+        | Unbound _                   -> cell acc mark (left - 1) span v
+        | _                           -> cell acc mark left span v
+    and cell acc mark left span v =
         match derefVar s.WsBindings v with
         | VList xs            -> Some (List.rev acc @ xs)
         | Atom "[]"           -> Some (List.rev acc)
-        | Str ("[|]", [h; t]) -> walk (h :: acc) t
+        | Str ("[|]", [h; t]) -> walk (h :: acc) mark left span t
         | _                   -> None
-    walk [] v
+    match v with
+    | VList xs -> Some xs
+    | _        -> walk [] System.Int32.MinValue 0 1 v
 
 and termEqual (a: Value) (b: Value) (s: WamState) : bool =
     // Standard-order structural equality (Prolog ==/2): like unifyTerms

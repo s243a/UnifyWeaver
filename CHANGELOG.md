@@ -228,6 +228,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Y-registers not frame-local, Elixir interpreter cross-call defect,
   Clojure lowered numeric-literals-as-atoms defect, Elixir lowered
   `==/2` gap.
+- **`select/3` takes a list that is written in a clause on the F# WAM target.**
+  `select(X, [1, 2, 3], R)` had no answer, and neither had a list that clause
+  heads build, because only a list made by another builtin was accepted.
+  `is_list/1`, and `atom_chars/2` from characters to an atom, had the same fault.
+  See `docs/WAM_FSHARP_TARGET.md`.
 
 ### Added
 - **WAM Rust target: maplist family, atomic_list_concat, char_type

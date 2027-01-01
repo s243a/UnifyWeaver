@@ -59,5 +59,13 @@ let main argv =
         let lines = keys |> List.map (fun k -> k + " " + builtin k)
         System.Console.SetOut out
         lines |> List.iter (printfn "%s")
-    | keys -> for key in keys do printfn "%s" (String.concat " " (key :: answers key))
+    | keys ->
+        // A machine that does not come to an end must not hold up the test run.
+        for key in keys do
+            let line = ref [ "no-end" ]
+            let work = System.Threading.Thread((fun () -> line.Value <- answers key), 64 * 1024 * 1024, IsBackground = true)
+            work.Start()
+            let ended = work.Join 10000
+            printfn "%s" (String.concat " " (key :: line.Value))
+            if not ended then exit 0
     0
