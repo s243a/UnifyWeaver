@@ -24,6 +24,11 @@ touched, log.jsonl grows with every case. The verdict is ``failed`` for a wrong
 answer or a write outside a buffer, ``incomplete`` for any other end (a limit, a
 signal, the driver, too little memory), else ``complete``. No retry. Nothing is
 installed; the graph is only read. ``--cpu`` rehearses it with the simulator.
+
+The graph is prepared in C++ (sweep_layout.py), or in NumPy with --prepare numpy.
+Without a C++ compiler the run is ``incomplete``: it never turns to NumPy by
+itself. ``small`` compares every array of both ways; ``full`` proves what it used
+from the links, once the time is taken.
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ import math
 import os
 import random
 import re
+import resource
 import shutil
 import signal
 import statistics
@@ -54,6 +60,7 @@ sys.path[:0] = [str(HERE), str(REPO / "src" / "unifyweaver" / "targets")]
 import categories as C  # noqa: E402
 import descendants as D  # noqa: E402
 from wam_circuit_py import ptx_sweep as S  # noqa: E402
+from wam_circuit_py import sweep_layout as N  # noqa: E402
 
 PROGRAM = [HERE / "span.pl"]
 PICKS = [*PROGRAM, HERE / "closest.pl"]
@@ -207,10 +214,35 @@ def sweeps() -> Dict[str, Dict[str, Any]]:
             CLOSEST: S.lower_pick(PICKS, CLOSEST)}
 
 
-def layout(sweep: Dict[str, Any], n: int, links: Any) -> S.Layout:
+def layout(sweep: Dict[str, Any], n: int, links: Any, native: Optional[N.Native] = None) -> S.Layout:
     """``links`` as the rows of broader(Child, Parent), numbered from 1."""
     columns = np.asarray(links, np.int64).reshape(-1, 2) - 1
-    return S.Layout(n, columns[:, sweep["node"] - 1], columns[:, sweep["next"] - 1])
+    return (native.layout if native else S.Layout)(n, columns[:, sweep["node"] - 1], columns[:, sweep["next"] - 1])
+
+
+def proved(what: str, lay: S.Layout, sweep: Dict[str, Any], links: Any) -> None:
+    """That a layout is one of these links, by ``certify``."""
+    columns = np.asarray(links, np.int64).reshape(-1, 2) - 1
+    try:
+        N.certify(lay, columns[:, sweep["node"] - 1], columns[:, sweep["next"] - 1])
+    except AssertionError as e:
+        raise Wrong(f"{what}: the layout: {e}") from e
+
+
+def compared(what: str, gather: Optional[S.Gather], lay: S.Layout, pick: Any, sweep: Dict[str, Any], links: Any) -> None:
+    """That what the library made is what NumPy makes, launches too."""
+    facts = np.asarray(links).reshape(-1, 2).astype(np.int64)
+    other = S.Gather(pick, lay.n, facts) if gather else None
+    plain = other.layout if other else layout(sweep, lay.n, links)
+    odd = [x for x in (N.differs(lay, plain),) if x]
+    if gather:
+        odd += [x for x in ("at", "to", "degree", "row_of") if not np.array_equal(getattr(gather, x), getattr(other, x))]
+    for slices in WIDTHS:
+        ours, theirs = list(lay.launches(slices)), list(plain.launches(slices))
+        if len(ours) != len(theirs) or not all(np.array_equal(x, y) for a, b in zip(ours, theirs) for x, y in zip(a, b)):
+            odd.append(f"the launches of {slices} slices")
+    if odd:
+        raise Wrong(f"{what}: C++ and NumPy differ in {', '.join(odd)}")
 
 
 def asked(n: int) -> Tuple[str, ...]:
@@ -311,12 +343,28 @@ def the_card(log: Log, expected: str) -> None:
         raise RuntimeError(f"CUDA sees {count} cards, the first {name}, and nvidia-smi {expected}")
 
 
-def small(log: Log, by: Dict[str, Dict[str, Any]], card: bool, repeats: int) -> None:
+def library(log: Log, out: Path) -> N.Native:
+    """The library, built in the run's folder, and then again from there. Both are logged."""
+    for _ in range(2):
+        native = N.Native(cache=str(out))
+        log("library", **native.about)
+    return native
+
+
+def peak_mb() -> int:
+    """The most memory that this process had in RAM so far."""
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
+
+
+def small(log: Log, by: Dict[str, Dict[str, Any]], card: bool, repeats: int, native: Optional[N.Native] = None) -> None:
     for name, predicate, n, links, spans in cases(by):
         pick = by[predicate] if predicate == CLOSEST else None
         sweep = pick["sweep"] if pick else by[predicate]
-        gather = S.Gather(pick, n, np.asarray(links).reshape(-1, 2).astype(np.int64)) if pick else None
-        lay = gather.layout if gather else layout(sweep, n, links)
+        gather = S.Gather(pick, n, np.asarray(links).reshape(-1, 2).astype(np.int64), native=native) if pick else None
+        lay = gather.layout if gather else layout(sweep, n, links, native)
+        proved(f"{name}, {predicate}", lay, sweep, links)
+        if native:
+            compared(f"{name}, {predicate}", gather, lay, pick, sweep, links)
         want = picked(n, links, spans) if pick else spans
         for slices in WIDTHS:
             what = f"{name}, {predicate}, {slices} slices"
@@ -382,20 +430,21 @@ def read_links(path: Path) -> Tuple[int, np.ndarray, str]:
 
 
 def full(log: Log, by: Dict[str, Dict[str, Any]], card: bool, graph: Path, out: Path, want: Dict[str, Any],
-         slices: int) -> None:
+         slices: int, native: Optional[N.Native] = None) -> None:
     pick = by[CLOSEST]
     sweep = pick["sweep"]
     t = time.perf_counter()
     n, links, found = read_links(graph)
-    log("read", seconds=round(time.perf_counter() - t, 2), categories=n, lines=len(links), sha256=found)
+    reading = time.perf_counter() - t
+    log("read", seconds=round(reading, 2), categories=n, lines=len(links), sha256=found, peak_mb=peak_mb())
     if found != want["sha256"]:
         raise ValueError("this isn't the graph that was asked for")
     began = time.perf_counter()
-    gather = S.Gather(pick, n, links)
+    gather = S.Gather(pick, n, links, native=native)
     lay = gather.layout
     known = {"nodes": want["categories"], "links": want["links"], "components": want["components"], "levels": want["levels"]}
     log("layout", seconds=round(time.perf_counter() - began, 2), parts=rounded({**lay.seconds, "links": gather.seconds}), **shape(lay),
-        pushes=len(lay.push), seeds=len(lay.seed_row))
+        pushes=len(lay.push), seeds=len(lay.seed_row), peak_mb=peak_mb())
     odd = {k: (shape(lay)[k], v) for k, v in known.items() if shape(lay)[k] != v}
     if odd:
         raise Wrong(f"the graph isn't laid out as it was known (got, want): {odd}")
@@ -403,7 +452,7 @@ def full(log: Log, by: Dict[str, Dict[str, Any]], card: bool, graph: Path, out: 
     if card:
         op = S.PickOp(pick, gather, slices=slices, spare=CARD_SPARE)
         try:
-            log("ready", free=op.free, slices=op.slices, state_bytes=op.buffers["state"][1], parts=rounded(op.seconds))
+            log("ready", seconds=round(time.perf_counter() - began, 2), free=op.free, slices=op.slices, state_bytes=op.buffers["state"][1], parts=rounded(op.seconds))
             picks = outside(op.run)
             seconds = time.perf_counter() - began
             counts, ms = op.counts(), op.launch_ms
@@ -420,7 +469,10 @@ def full(log: Log, by: Dict[str, Dict[str, Any]], card: bool, graph: Path, out: 
     data = spans.astype("<u4").tobytes()
     (out / "counts.u32").write_bytes(data)
     found = hashlib.sha256(data).hexdigest()
-    log("counts", seconds_from_links_to_picks=round(seconds, 2), **more, bytes=len(data), sum=int(spans.sum()),
+    if native:
+        more["lists"] = rounded({k: lay.seconds[k] for k in ("touched", "checked")})
+    log("counts", seconds_from_links_to_picks=round(seconds, 2), seconds_from_file_to_picks=round(reading + seconds, 2),
+        peak_mb=peak_mb(), **more, bytes=len(data), sum=int(spans.sum()),
         largest=int(spans.max()), sha256=found)
     if (len(data), int(spans.sum()), int(spans.max()), found) != (
             want["counts_bytes"], want["sum"], want["largest"], want["counts_sha256"]):
@@ -435,6 +487,9 @@ def full(log: Log, by: Dict[str, Dict[str, Any]], card: bool, graph: Path, out: 
     same("the picks", picks, right)
     if numbers != want["picks"]:
         raise Wrong(f"the picks' numbers are not the processor's (got, want): {numbers}, {want['picks']}")
+    t = time.perf_counter()
+    proved("the full graph", lay, sweep, links)
+    log("layout proved", seconds=round(time.perf_counter() - t, 2), peak_mb=peak_mb())
 
 
 def wanted(a: argparse.Namespace) -> Dict[str, Any]:
@@ -451,15 +506,16 @@ def child(a: argparse.Namespace) -> int:
     try:
         by = sweeps()
         kernels = kernel_hash(by)
-        log("start", kernels_sha256=kernels, numpy=np.__version__, python=sys.version.split()[0])
+        log("start", kernels_sha256=kernels, prepare=a.prepare, numpy=np.__version__, python=sys.version.split()[0])
         if a.do == "full" and kernels != a.kernels:   # before anything touches the card
             raise ValueError("these aren't the kernels that small ran")
         if not a.cpu:
             the_card(log, a.card)
+        native = library(log, out) if a.prepare == "native" else None
         if a.do == "small":
-            small(log, by, not a.cpu, a.repeats)
+            small(log, by, not a.cpu, a.repeats, native)
         else:
-            full(log, by, not a.cpu, Path(a.graph), out, wanted(a), a.slices)
+            full(log, by, not a.cpu, Path(a.graph), out, wanted(a), a.slices, native)
         log("done")
         return 0
     except Wrong as e:
@@ -590,6 +646,8 @@ def problems(a: argparse.Namespace, want: Dict[str, Any]) -> Tuple[List[str], Di
             first = json.loads((folder / "receipt.json").read_text())
             short = [] if first["do"] == "small" and first["verdict"] == "complete" and first["cpu"] == a.cpu else [
                 f"it is {first['do']}, {first['verdict']}"]
+            if first["prepare"] != a.prepare:
+                short.append(f"its graphs were prepared with {first['prepare']}")
             if first["commit"] != head:
                 short.append("it is of another commit")
             if first["sha256"]["log.jsonl"] != sha256(folder / "log.jsonl"):
@@ -645,6 +703,19 @@ def results(out: Path, log: List[Dict[str, Any]], want: Dict[str, Any]) -> Tuple
     return wrong, short
 
 
+def unprepared(a: argparse.Namespace, log: List[Dict[str, Any]]) -> List[str]:
+    """What the log lacks to show that the graphs were prepared as asked."""
+    said = [e.get("prepare") for e in log if e["stage"] == "start"]
+    built = [e for e in log if e["stage"] == "library"]
+    short = [] if said == [a.prepare] else [f"the log says {said} of how graphs were prepared, not {a.prepare}"]
+    if a.prepare != "native":
+        return short + (["there was a library"] if built else [])
+    if [e.get("built") for e in built] != [True, False] or len({e.get("library_sha256") for e in built}) != 1 or any(
+            e.get("source_sha256") != sha256(N.SOURCE) for e in built):
+        short.append("the library isn't one built from this source, and loaded again")
+    return short
+
+
 def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any], code: int,
           why: Optional[str]) -> Tuple[str, List[str]]:
     """The verdict and what is behind it. A clean exit alone is not enough."""
@@ -658,6 +729,9 @@ def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any]
         wrong, short = wrong or bad, short + missing
         if sha256(Path(a.graph)) != want["sha256"]:
             short.append("the graph file changed during the run")
+        if stages.count("layout proved") != 1:
+            short.append("the layout wasn't proved once")
+    short += unprepared(a, log)
     if "unreadable" in stages:
         short.append("a line of the log can't be read")
     if git("rev-parse", "HEAD") != a.commit or git("status", "--porcelain", "--", *CODE):
@@ -678,7 +752,7 @@ def watch(a: argparse.Namespace) -> int:
         raise SystemExit("not started: " + "; ".join(bad))
     out = Path(a.out)
     out.mkdir(parents=True)
-    receipt = {"verdict": "incomplete", "why": ["not ended"], "do": a.do, "cpu": a.cpu, "repeats": a.repeats, **before,
+    receipt = {"verdict": "incomplete", "why": ["not ended"], "do": a.do, "cpu": a.cpu, "prepare": a.prepare, "repeats": a.repeats, **before,
                "limits": {"minutes": a.minutes, "memory_gb": a.memory_gb, "card_spare_bytes": CARD_SPARE}}
 
     def save() -> None:
@@ -686,7 +760,7 @@ def watch(a: argparse.Namespace) -> int:
         os.replace(out / "part", out / "receipt.json")
     save()                                            # before anything touches the card
     command = [sys.executable, str(Path(__file__).resolve()), a.do, "--child", "--out", str(out), "--commit", a.commit,
-               "--repeats", str(a.repeats), "--slices", str(a.slices)]
+               "--repeats", str(a.repeats), "--slices", str(a.slices), "--prepare", a.prepare]
     command += ["--cpu", "--want", json.dumps(want)] if a.cpu else ["--card", before["card"]["name"]]
     command += [a.graph, "--after", a.after, "--kernels", before["after"]["kernels_sha256"]] if a.do == "full" else []
     begun = time.monotonic()
@@ -720,6 +794,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.add_argument("--card-free-mib", type=int, default=2500)
         p.add_argument("--repeats", type=int, default=5, help="timed runs of each slice of the graph")
         p.add_argument("--slices", type=int, default=64, help="thread blocks a launch on the full graph, if they fit")
+        p.add_argument("--prepare", choices=("native", "numpy"), default="native", help="the graphs in C++, or in NumPy")
         p.add_argument("--cpu", action="store_true", help="a rehearsal, the simulator in the card's place")
         for hidden in ("--want", "--kernels", "--card"):
             p.add_argument(hidden, help=argparse.SUPPRESS)

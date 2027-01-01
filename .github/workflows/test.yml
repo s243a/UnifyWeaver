@@ -697,6 +697,8 @@ jobs:
           # The closure sweep: SWI, the simulator and the printed PTX agree, and
           # faults put into the kernel are caught.
           python3 -m unittest tests/test_ptx_sweep.py -v
+          # Its graph preparation in C++: NumPy's arrays, damaged ones, sanitizers.
+          python3 -m unittest tests/test_sweep_layout.py -v
           # Bounded grammar G3: the compiled chart against parse_sentence/3, and
           # its GPU check on the simulator.
           python3 -m unittest tests/test_grammar_chart.py tests/test_grammar_nested.py -v

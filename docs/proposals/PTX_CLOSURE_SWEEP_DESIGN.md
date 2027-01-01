@@ -163,9 +163,10 @@ and did.
 |---|---|
 | `src/unifyweaver/targets/ptx_closure_sweep.pl` | checks the clauses, exports the sweep |
 | `src/unifyweaver/targets/wam_circuit_py/ptx_sweep.py` | `Layout`, `emit_sweep_ptx`, `simulate`, `SweepOp`; for section 8 `Gather`, `emit_pick_ptx`, `simulate_pick`, `PickOp` |
+| `src/unifyweaver/targets/wam_circuit_py/sweep_layout.cpp`, `sweep_layout.py` | the same `Layout` made in C++ (section 9) |
 | `scripts/ptx_sweep.pl` | command line, like `ptx_rows.pl` |
 | `examples/ptx_category_neighbours/span.pl`, `closest.pl`, `gpu_check_sweep.py` | the programs, and their check on NumPy or a card |
-| `tests/test_ptx_closure_sweep.pl`, `tests/test_ptx_sweep.py`, `tests/ptx_interpreter.py` | the tests |
+| `tests/test_ptx_closure_sweep.pl`, `tests/test_ptx_sweep.py`, `tests/ptx_interpreter.py`, `tests/test_sweep_layout.py` | the tests |
 
 **Tests, no GPU**
 
@@ -379,5 +380,67 @@ files match them, and the code is still the named commit at the end **[dot]**.
 
 One program from links to parents, with no count leaving the card in between, and picks that a
 later kernel can read there. How long the pick takes on the card isn't measured. Preparing the
-graph, which took 11 of the 15 seconds, stays as it is. This doesn't make the fewest descendants
+graph, which took 11 of the 15 seconds, is section 9's. This doesn't make the fewest descendants
 the default for choosing a parent. That waits for the blind comparison.
+
+## 9. Preparing the graph in C++
+
+**Status:** built and tested without a GPU; not yet run on John's PC. **[John]** chose it on
+1 January 2027: preparing the graph took 11.15 of the 15.0 s, and the card's launches 1.03 s.
+
+`sweep_layout.cpp` makes what `Layout` makes, number for number: loops collapsed (Tarjan's
+algorithm, no recursion), levels, columns, rows, pushes, seeds, and the rows of every launch. It
+also groups `Gather`'s links. `sweep_layout.py` builds it with g++ or clang++ on first use and calls
+it through `ctypes`. It sits beside the runtime and is no lowering rule: the Prolog program, the
+typed ops, the printed PTX and the order of the launches are the same as before **[dot]**.
+
+- **NumPy stays the definition.** The C++ is tested against it, and it is what there is without a
+  compiler. `prepare("auto")` turns to it and says why. `Native()` and `prepare("native")` never do:
+  they raise `Unavailable` **[dot]**. `gpu_check_sweep.py` asks for C++ by default, and without a
+  compiler its verdict is `incomplete`. `--prepare numpy` asks for the other.
+- **The boundary.** Fixed-width numbers, each array with its length, a status as the result, and no
+  exception past it. Sizes are checked before they are narrowed. The caller owns every array; what
+  the library holds between two calls is freed in a `finally` **[dot]**.
+- **The library.** It is kept in the user's cache, in a folder only they can write to, under the hash
+  of the source, the flags and the compiler's path and version. Its own hash is stored with it and
+  checked before it is loaded; a damaged one is built again. The log of a run has the compiler, the
+  flags and both hashes, and the time of a build and of a second load **[dot]**. The check builds
+  its own in the run's folder and doesn't touch the user's cache.
+
+### Checks
+
+- *The same arrays* as NumPy's, launches too: random graphs with many and few loops, every graph of
+  section 5 and section 8, both slices, sizes at the edges, one loop of 5,000, a chain of 3,000, and
+  the full-size stand-in below. The same refusals, in the same words.
+- *A proof from the links alone.* `certify` takes a layout, whoever made it, and checks it against
+  the definition: every node of a loop reaches the others by links inside it, each level is one over
+  its highest child, so no two components reach each other, and every push and seed is there as
+  often as it should be. `full` does this after the time is taken, and its receipt isn't `complete`
+  without it. NumPy's layout isn't made again for it **[dot]**.
+- *Arrays damaged on purpose:* 19 faults in the layout are caught by `certify`, and others by the
+  library's own checks of ranges and of each launch **[dot]**.
+- *Sanitizers.* `tests/sweep_layout_faults.cpp` runs about 3,000 graphs under address and
+  undefined-behaviour checks, a chain and a loop of 200,000, links outside, sizes that don't fit,
+  and then the same graph again with the first allocation failing, the second, and so on **[dot]**.
+- *The answers.* Simulated counts and picks on these layouts match walks and the rule by hand.
+
+### How long it takes
+
+One cloud core (Xeon, 2.1 GHz), the stand-in of section 5 with loops and long chains added: 2,626,599
+nodes, 9,917,644 links, 323 loops, 273 levels. Links in memory to all that a run sends:
+
+| seconds | NumPy | C++ |
+|---|---:|---:|
+| the layout and the pick's links | 13.95 | 3.1 (3.1 to 3.3, five times) |
+| of that, the pick's links | 1.8 | 0.5 |
+| the rows of the 161 launches, with their check | 3.05 | 0.97 |
+
+The first use adds 1.3 s to compile, later ones 2 ms. For one preparation the process held at most 0.9 GB, where NumPy
+held 1.7. The full-size proof takes 2.5 s, outside the time that counts.
+
+**What to expect on John's PC:** 5 to 6 s from links to counts in place of 15.0, and the plan asks for
+6 or less. That is an estimate. The run there gives the parts that the last one lacked: clearing,
+lists, sending, launches, reading back, and the pick. #4734's processor program needs 4.8 s, so a
+single count is at best about as fast.
+
+**Not in this version:** reading the file (11.85 s), sorting on several threads, preparing on the card.

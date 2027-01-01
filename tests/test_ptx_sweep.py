@@ -696,9 +696,25 @@ class RunTest(unittest.TestCase):
         self.assertEqual((code, receipt["verdict"], receipt["why"]), (0, "complete", []))
         self.assertEqual(receipt["sha256"]["counts.u32"], self.want["counts_sha256"])
         self.assertEqual(receipt["kernels_sha256"], receipt["after"]["kernels_sha256"])
-        said = G.read_log(self.folder / "full" / "log.jsonl")[-3:-1]
+        said = G.read_log(self.folder / "full" / "log.jsonl")[-4:-2]
         self.assertEqual([e["stage"] for e in said], ["right picks", "picks"])
         self.assertEqual([e["sha256"] for e in said], [receipt["sha256"]["picks.u32"]] * 2)
+        for out in ("small", "full"):                                     # C++, built for the run and loaded again
+            log = G.read_log(self.folder / out / "log.jsonl")
+            self.assertEqual([e["built"] for e in log if e["stage"] == "library"], [True, False])
+        self.assertRegex(self.run_it("full", "never", "--prepare", "numpy")[0], "prepared with native")
+
+    def test_1d_prepared_in_numpy(self):
+        code, receipt = self.run_it("small", "small_numpy", "--prepare", "numpy")
+        self.assertEqual((code, receipt["verdict"], receipt["prepare"]), (0, "complete", "numpy"))
+        self.assertNotIn("library", [e["stage"] for e in G.read_log(self.folder / "small_numpy" / "log.jsonl")])
+
+    def test_1e_no_compiler_is_no_numpy(self):
+        with mock.patch.dict(os.environ, {"CXX": "no-such-compiler"}):
+            code, receipt = self.run_it("small", "no_compiler")
+        self.assertEqual((code, receipt["verdict"]), (3, "incomplete"))
+        self.assertIn("Unavailable: no C++ compiler", receipt["why"][0])
+        self.assertNotIn("case", [e["stage"] for e in G.read_log(self.folder / "no_compiler" / "log.jsonl")])
 
     def test_1b_small_has_to_be_whole(self):
         """A receipt that says complete isn't enough: its log has to be the one it names, with each case once."""
@@ -733,7 +749,8 @@ class RunTest(unittest.TestCase):
         """Changes to the log and the files of a complete run of full: an exit without an error isn't enough."""
         self.assertTrue((self.folder / "full" / "receipt.json").exists())
         out = self.folder / "changed"
-        args = types.SimpleNamespace(do="full", out=str(out), graph=str(self.graph), commit=self.commit)
+        args = types.SimpleNamespace(do="full", out=str(out), graph=str(self.graph), commit=self.commit,
+                                     prepare="native")
         lines = G.read_log(self.folder / "full" / "log.jsonl")
         files = {name: (self.folder / "full" / name).read_bytes() for name in ("counts.u32", "picks.u32")}
         out.mkdir()
@@ -760,7 +777,10 @@ class RunTest(unittest.TestCase):
                  for stage in ("counts", "right picks", "picks")}
         both = [{**e, "sha256": "0" * 64} if "picks" in e["stage"] else e for e in lines]
         short = [{**e, "bytes": 4} if "picks" in e["stage"] else e for e in lines]
-        for log in (*twice.values(), *map(without, twice)):
+        built = [e for e in lines if e["stage"] == "library"]
+        for log in (*twice.values(), *map(without, twice), without("layout proved"), without("library"), changed("library", built=False),
+                    changed("library", source_sha256="0"), [{**e, "library_sha256": "0"} if e is built[1] else e for e in lines],
+                    changed("start", prepare="numpy"), without("start", "prepare")):
             self.assertEqual(verdict(log)[0], "incomplete")
         for log in (changed("counts", sum=1), changed("counts", largest=1), changed("counts", bytes=4), changed("counts", sha256="0"),
                     without("counts", "sum"), changed("right picks", tied_spans=99), without("right picks", "with_several"),
@@ -808,16 +828,17 @@ class RunTest(unittest.TestCase):
     def test_4_verdicts(self):
         """A signal or the driver is never a wrong answer; a wrong answer never less."""
         args = types.SimpleNamespace(do="small", out="nowhere", commit=self.commit)
-        args.repeats, args.cpu = 5, False
-        done = [{"stage": "case", "graph": n, "predicate": p, "slices": s, "runs": 5 if n in G.SLICES else 2}
+        args.repeats, args.cpu, args.prepare = 5, False, "numpy"
+        done = [{"stage": "start", "prepare": "numpy"}]
+        done += [{"stage": "case", "graph": n, "predicate": p, "slices": s, "runs": 5 if n in G.SLICES else 2}
                 for n, p, *_ in G.cases(G.sweeps()) for s in G.WIDTHS] + [{"stage": "done"}]
-        once = [{**done[0], "runs": 1}, *done[1:]]
+        once = [done[0], {**done[1], "runs": 1}, *done[2:]]
         wrong = [{"stage": "wrong", "what": "x"}]
         real = G.git
         clean = mock.patch.object(G, "git", lambda *a: "" if a[0] == "status" else real(*a))
         for log, code, why, verdict in (
-                (done, 0, None, "complete"), (done[1:], 0, None, "incomplete"), (done[:-1], 0, None, "incomplete"),
-                (done[:1] + done, 0, None, "incomplete"), (once, 0, None, "incomplete"),
+                (done, 0, None, "complete"), (done[:1] + done[2:], 0, None, "incomplete"), (done[1:], 0, None, "incomplete"), (done[:-1], 0, None, "incomplete"),
+                (done[:2] + done[1:], 0, None, "incomplete"), (once, 0, None, "incomplete"),
                 (done[:5], -11, None, "incomplete"), (done[:5], -9, "over 600 seconds", "incomplete"),
                 (done[:5] + [{"stage": "stopped", "why": "CUDA driver error 2"}], 3, None, "incomplete"),
                 (done[:5] + wrong, 1, None, "failed"), (done[:5] + wrong, -9, "over 600 seconds", "failed"),
@@ -874,7 +895,7 @@ class RunTest(unittest.TestCase):
                 mock.patch.object(G, "cases", lambda _by: some), \
                 mock.patch.object(G, "Log", lambda _path=None: lambda stage, **more: lines.append((stage, more))):
             args = G.argparse.Namespace(do="small", cpu=False, repeats=1, out=str(self.folder), slices=2,
-                                        graph=str(self.graph), want=None, card="stand-in", kernels=None)
+                                        graph=str(self.graph), want=None, card="stand-in", kernels=None, prepare="native")
             self.assertEqual(G.child(args), 0, lines[-1])
             args.do = "full"
             self.assertEqual(G.child(args), 3)                            # not small's kernels
