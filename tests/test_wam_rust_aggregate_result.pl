@@ -73,6 +73,10 @@ rr_clause((rr_open(N, f(N, _)) :- N > 0, M is N - 1, rr_open(M, _))).
 rr_clause((rr_ready(_))).
 rr_clause(rr_step(_, 1.0e-17)).
 rr_clause((rr_parf(L) :- rr_ready(1), findall(D, ( rrp(X), rr_down(X, _), rr_step(X, D) ), L))).
+% The same shape with a goal that ends in an evaluation stays sequential. The
+% third answer is past 64 bits, so there is no maximum.
+rr_clause((rr_evalmax(N) :- rr_ready(1), aggregate_all(max(V), ( rrp(X), rr_down(X, _), V is X + 9223372036854775805 ), N))).
+rr_clause((rr_evalsum(N) :- rr_ready(1), aggregate_all(sum(V), ( rrp(X), rr_down(X, _), V is X * 2 ), N))).
 rr_clause((rr_par(L) :- rr_ready(1), findall(D, ( rrp(X), rr_down(X, D) ), L))).
 rr_clause((rr_parv(L) :- rr_ready(1), findall(D, ( rrp(X), rr_open(X, D) ), L))).
 
@@ -140,6 +144,8 @@ rr_query(undo_redo, (L = [X, 7|_], \+ rr_any(L), var(X), write(undone))).
 rr_query(undo_then, (member(L, [[X, 7|_], [X|_]]), G = rr_list(L), call(G), write(X))).
 rr_query(par_float, (rr_parf([X|_]), X == 1.0e-17, write(yes))).
 rr_query(par_float_near, rr_parf([0.0|_])).
+rr_query(eval_max_partial, rr_evalmax(9223372036854775807)).
+rr_query(eval_sum, (rr_evalsum(S), write(S))).
 rr_query(par_undo_naf, (L = [X, z|_], G = rr_par(L), \+ call(G), var(X), write(undone))).
 rr_query(par_undo_then, (member(L, [[X, z|_], [X|_]]), G = rr_par(L), call(G), write(X))).
 rr_query(par_open, (rr_par([X|T]), write(v(X, T)))).

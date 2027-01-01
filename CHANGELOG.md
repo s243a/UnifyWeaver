@@ -8,11 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- **`select/3` takes a list that is written in a clause on the F# WAM target.**
-  `select(X, [1, 2, 3], R)` had no answer, and neither had a list that clause
-  heads build, because only a list made by another builtin was accepted.
-  `is_list/1`, and `atom_chars/2` from characters to an atom, had the same fault.
-  See `docs/WAM_FSHARP_TARGET.md`.
+- **Integers and floats stay apart in arithmetic on the Rust WAM target.**
+  `X is 2.0 * 1.5` gave `3` and gives `3.0` now, and integers past 2^53 keep all
+  their digits. `//` and `mod` take integers only. A float is written as SWI-Prolog
+  writes it, `3.0` and not `3`. An integer result past 64 bits became the largest
+  64-bit integer; now the evaluation fails, as for a division by zero, and an
+  `aggregate_all/3` of such an expression fails too and leaves no answer out. See
+  `docs/reports/wam_rust_number_types.md`.
 - **Two different numbers are different on the Rust WAM target.** `1.0e-17 = 0.0`
   succeeded, because floats less than 2.2e-16 apart were taken for equal, and
   `X is 1.0e-17` gave 0. `0.1 + 0.2` is no longer the same term as `0.3`, and `0.0`
@@ -226,6 +228,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Y-registers not frame-local, Elixir interpreter cross-call defect,
   Clojure lowered numeric-literals-as-atoms defect, Elixir lowered
   `==/2` gap.
+- **`select/3` takes a list that is written in a clause on the F# WAM target.**
+  `select(X, [1, 2, 3], R)` had no answer, and neither had a list that clause
+  heads build, because only a list made by another builtin was accepted.
+  `is_list/1`, and `atom_chars/2` from characters to an atom, had the same fault.
+  See `docs/WAM_FSHARP_TARGET.md`.
 
 ### Added
 - **WAM Rust target: maplist family, atomic_list_concat, char_type

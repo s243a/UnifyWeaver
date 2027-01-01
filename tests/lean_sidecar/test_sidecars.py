@@ -41,7 +41,7 @@ txt('logs/toolchains.txt',
     f'{SWI_VERSION}\nSWI binary SHA-256 {sha(Path(SWI).read_bytes())}\n'
     f'{LEAN_VERSION}\n'+(f'Lean invoked executable SHA-256 (may be a wrapper) {sha(Path(LEAN).read_bytes())}\n' if PROVE else ''))
 assert sha((ASSETS/'Pilot.lean').read_bytes())=='06cca51310428070dd43101de92df887d2ef4e4ed9a195ec8d2a2563e5b258fd', 'Reviewed Pilot source changed'
-asset_hashes={'lean-toolchain': '55e97be96000b5e9e290c9e74482e5e317861499a5540353ce845471bded8cea', 'fold.lean.in': '22b42c7355a1e1716e4d7e964dcac88f266fcae874b4f879a7c5e54faf581983', 'Pilot.lean': '06cca51310428070dd43101de92df887d2ef4e4ed9a195ec8d2a2563e5b258fd', 'factorial.lean.in': 'dfe74cd9c20fd9e02d71e5a0d056d2c02d01332ec2c39ca697db5f94d2a7f21e', 'sumsq.lean.in': 'a19757725d71d50d178e0e138aed83d002122a187dcedc1612f6ee3016913109', 'sum_to.lean.in': '1852da0a8024d7750816a3f8ad311ee1a784c8facb15996b8784484316216bca'}
+asset_hashes={'lean-toolchain': '55e97be96000b5e9e290c9e74482e5e317861499a5540353ce845471bded8cea', 'fold.lean.in': '22b42c7355a1e1716e4d7e964dcac88f266fcae874b4f879a7c5e54faf581983', 'Pilot.lean': '06cca51310428070dd43101de92df887d2ef4e4ed9a195ec8d2a2563e5b258fd', 'factorial.lean.in': 'dfe74cd9c20fd9e02d71e5a0d056d2c02d01332ec2c39ca697db5f94d2a7f21e', 'sumsq.lean.in': 'a19757725d71d50d178e0e138aed83d002122a187dcedc1612f6ee3016913109', 'sum_to.lean.in': '1852da0a8024d7750816a3f8ad311ee1a784c8facb15996b8784484316216bca', 'sum_squares_to.lean.in': 'd85c810dc91473e5b6f3a8813c51ce65cfa31eab4d62b9ece70970f717486e18'}
 for file,digest in asset_hashes.items():
     assert sha((ASSETS/file).read_bytes())==digest, f'Reviewed Lean asset changed: {file}'
 pins={}
@@ -62,6 +62,8 @@ cases=[
  ('UW_sumsq_alias','sumsq_alias','fold_sumsq_i64','sumsq'),
  ('UW_sum_to','sum_to','sum_to_nat','sum_to'),
  ('UW_sum_to_alias','sum_to_alias','sum_to_nat','sum_to'),
+ ('UW_sum_squares_to','sum_squares_to','sum_squares_to_nat','sum_squares_to'),
+ ('UW_sum_squares_to_alias','sum_squares_to_alias','sum_squares_to_nat','sum_squares_to'),
 ]
 results={}
 def emit(path,profile,part='model'):
@@ -84,6 +86,12 @@ def positive(module,name,profile,op,wd):
         assert 'theorem model_base : model 0 = 0' in s
         assert 'theorem model_step (n : Nat) : model (n + 1) = (n + 1) + model n' in s
         assert 'theorem twice_model (n : Nat) : 2 * model n = n * (n + 1)' in s
+    elif op=='sum_squares_to':
+        assert '| 0 => 0' in s and '| n + 1 => (n + 1) * (n + 1) + model n' in s
+        assert 'theorem model_base : model 0 = 0' in s
+        assert 'theorem model_step (n : Nat) : model (n + 1) = (n + 1) * (n + 1) + model n' in s
+        assert 'theorem polynomial_step (n : Nat)' in s
+        assert 'theorem six_model (n : Nat) : 6 * model n = n * (n + 1) * (2 * n + 1)' in s
     elif op=='sumsq':
         assert 'def step (a x : Int) : Int := a + (x * x)' in s
         assert 'step a x = a + (x * x) := rfl' in s
@@ -115,6 +123,7 @@ sub=(ROOT/'inputs/sub_fold.pl').read_text()
 mul=(ROOT/'inputs/mul_fold.pl').read_text()
 sq=(ROOT/'inputs/sum_squares.pl').read_text()
 tri=(ROOT/'inputs/sum_to.pl').read_text()
+nsq=(ROOT/'inputs/sum_squares_to.pl').read_text()
 refusals=[
  ('wrong_factorial_base',fact.replace('(0, 1)','(0, 2)'),'factorial_i64','wrong_factorial_base'),
  ('base_not_zero',fact.replace('(0, 1)','(1, 1)'),'factorial_i64','wrong_factorial_base'),
@@ -216,6 +225,40 @@ refusals=[
  ('tri_extra_terminal_goal',tri.replace('S is N + S1.','S is N + S1, true.'),'sum_to_nat','sum_to_combine_order'),
  ('tri_builtin_collision',tri.replace('sum_to','is'),'sum_to_nat','system_predicate_collision'),
  ('tri_literal_eof',tri+'end_of_file.\n:- writeln(should_never_run).\n','sum_to_nat','literal_eof_term'),
+ ('nsq_wrong_base',nsq.replace('(0, 0)','(0, 1)'),'sum_squares_to_nat','wrong_sum_squares_to_base'),
+ ('nsq_nonzero_base',nsq.replace('(0, 0)','(1, 0)'),'sum_squares_to_nat','wrong_sum_squares_to_base'),
+ ('nsq_float_base',nsq.replace('(0, 0)','(0, 0.0)'),'sum_squares_to_nat','wrong_sum_squares_to_base'),
+ ('nsq_tri_profile',nsq,'sum_to_nat','sum_to_combine_order'),
+ ('tri_nsq_profile',tri,'sum_squares_to_nat','sum_squares_to_combine_order'),
+ ('nsq_fact_profile',nsq,'factorial_i64','wrong_factorial_base'),
+ ('fact_nsq_profile',fact,'sum_squares_to_nat','wrong_sum_squares_to_base'),
+ ('fold_nsq_profile',sq,'sum_squares_to_nat','sum_squares_to_arity'),
+ ('nsq_fold_profile',nsq,'fold_sumsq_i64','fold_arity'),
+ ('nsq_guard',nsq.replace('N > 0','N >= 0'),'sum_squares_to_nat','sum_squares_to_guard'),
+ ('nsq_guard_reverse',nsq.replace('N > 0','0 < N'),'sum_squares_to_nat','sum_squares_to_guard'),
+ ('nsq_extra_guard',nsq.replace('N > 0,','N > 0, N < 100,'),'sum_squares_to_nat','sum_squares_to_decrement'),
+ ('nsq_decrement',nsq.replace('N - 1','N - 2'),'sum_squares_to_nat','sum_squares_to_decrement'),
+ ('nsq_head_constant',nsq.replace('sum_squares_to(N, S) :-','sum_squares_to(N, 0) :-'),'sum_squares_to_nat','sum_squares_to_head_vars'),
+ ('nsq_head_alias',nsq.replace('sum_squares_to(N, S) :-','sum_squares_to(N, N) :-'),'sum_squares_to_nat','sum_squares_to_head_vars'),
+ ('nsq_decrement_alias',nsq.replace('N1 is N - 1','N is N - 1').replace('sum_squares_to(N1, S1)','sum_squares_to(N, S1)'),'sum_squares_to_nat','sum_squares_to_alias'),
+ ('nsq_recursive_alias',nsq.replace('sum_squares_to(N1, S1)','sum_squares_to(N1, S)'),'sum_squares_to_nat','sum_squares_to_alias'),
+ ('nsq_recursive_name',nsq.replace('sum_squares_to(N1, S1)','other(N1, S1)'),'sum_squares_to_nat','sum_squares_to_recursive_name'),
+ ('nsq_recursive_module',nsq.replace('sum_squares_to(N1, S1)','user:sum_squares_to(N1, S1)'),'sum_squares_to_nat','sum_squares_to_recursive_name'),
+ ('nsq_recursive_argument',nsq.replace('sum_squares_to(N1, S1)','sum_squares_to(N, S1)'),'sum_squares_to_nat','sum_squares_to_recursive_args'),
+ ('nsq_recursive_constant',nsq.replace('sum_squares_to(N1, S1)','sum_squares_to(N1, 0)'),'sum_squares_to_nat','sum_squares_to_recursive_args'),
+ ('nsq_reverse_sum',nsq.replace('N * N + S1','S1 + N * N'),'sum_squares_to_nat','sum_squares_to_combine_order'),
+ ('nsq_wrong_square_left',nsq.replace('N * N','N1 * N'),'sum_squares_to_nat','sum_squares_to_combine_order'),
+ ('nsq_wrong_square_right',nsq.replace('N * N','N * N1'),'sum_squares_to_nat','sum_squares_to_combine_order'),
+ ('nsq_fresh_square_var',nsq.replace('N * N','N * Other'),'sum_squares_to_nat','sum_squares_to_combine_order'),
+ ('nsq_literal_square_operand',nsq.replace('N * N','N * 2'),'sum_squares_to_nat','sum_squares_to_combine_order'),
+ ('nsq_exponent',nsq.replace('N * N','N ^ 2'),'sum_squares_to_nat','sum_squares_to_combine_order'),
+ ('nsq_extra_square',nsq.replace('N * N','N * N * N'),'sum_squares_to_nat','sum_squares_to_combine_order'),
+ ('nsq_combine_alias',nsq.replace('S is N * N + S1','S1 is N * N + S1'),'sum_squares_to_nat','sum_squares_to_combine_order'),
+ ('nsq_extra_clause',nsq+'sum_squares_to(1,1).\n','sum_squares_to_nat','extra_term'),
+ ('nsq_extra_goal',nsq.replace(' :- ',' :- true, '),'sum_squares_to_nat','sum_squares_to_guard'),
+ ('nsq_extra_terminal_goal',nsq.replace('S is N * N + S1.','S is N * N + S1, true.'),'sum_squares_to_nat','sum_squares_to_combine_order'),
+ ('nsq_builtin_collision',nsq.replace('sum_squares_to','is'),'sum_squares_to_nat','system_predicate_collision'),
+ ('nsq_literal_eof',nsq+'end_of_file.\n:- writeln(should_never_run).\n','sum_squares_to_nat','literal_eof_term'),
  ('add_as_sub',add,'fold_sub_i64','profile_step_mismatch'),
  ('sub_as_add',sub,'fold_add_i64','profile_step_mismatch'),
  ('old_fold_profile',add,'fold_i64','unknown_profile'),
@@ -293,10 +336,10 @@ def oracle(module,name,op):
             expect.append(str(math.factorial(n)))
         calls.append(f'(\\+ {name}(-1,_)),writeln(none)')
         expect.append('none')
-    elif op=='sum_to':
+    elif op in ('sum_to','sum_squares_to'):
         for n in range(66):
             calls.append(f'findall(R,{name}({n},R),[V{n}]),writeln(V{n})')
-            expect.append(str(n*(n+1)//2))
+            expect.append(str(n*(n+1)//2 if op=='sum_to' else n*(n+1)*(2*n+1)//6))
         calls.append(f'(\\+ {name}(-1,_)),writeln(none)')
         expect.append('none')
     else:
@@ -368,6 +411,16 @@ with tempfile.TemporaryDirectory(prefix='lean-sidecar-') as w:
             # model has no negative inhabitants, not a signed-input wrapper.
             for n,val in enumerate(observed[:-1]):
                 consumer.append(f'example : {ns}.model {n} = {val} := by decide')
+        elif op=='sum_squares_to':
+            consumer += [
+                f'theorem reuse_base_{name} : {ns}.model 0 = 0 := {ns}.model_base',
+                f'theorem reuse_step_{name} (n : Nat) : {ns}.model (n + 1) = (n + 1) * (n + 1) + {ns}.model n := {ns}.model_step n',
+                f'theorem reuse_closed_form_{name} (n : Nat) : 6 * {ns}.model n = n * (n + 1) * (2 * n + 1) := {ns}.six_model n',
+            ]
+            for n,val in enumerate(observed[:-1]):
+                # Oracle is unbounded SWI integers; no signed machine claim.
+                assert int(val)==sum(i*i for i in range(1,n+1))
+                consumer.append(f'example : {ns}.model {n} = {val} := by decide')
         else:
             squares_arg=f' (squares : {ns}.squaresFit xs)' if op=='sumsq' else ''
             squares_value=' squares' if op=='sumsq' else ''
@@ -380,7 +433,7 @@ with tempfile.TemporaryDirectory(prefix='lean-sidecar-') as w:
                 ret=f'some {value}' if ok else 'none'
                 consumer.append(f'example : {ns}.checked {lit} {seedlit} = {ret} := by decide')
     # Alpha-renaming changes the generated name alone, not behavior or proof.
-    for base,alias,base_name,alias_name in [('UW_factorial','UW_fact_alias','factorial','fact_alias'),('UW_test_sum','UW_sum_alias','test_sum','sum_alias'),('UW_sub_fold','UW_sub_alias','sub_fold','sub_alias'),('UW_mul_fold','UW_mul_alias','mul_fold','mul_alias'),('UW_sum_squares','UW_sumsq_alias','sum_squares','sumsq_alias'),('UW_sum_to','UW_sum_to_alias','sum_to','sum_to_alias')]:
+    for base,alias,base_name,alias_name in [('UW_factorial','UW_fact_alias','factorial','fact_alias'),('UW_test_sum','UW_sum_alias','test_sum','sum_alias'),('UW_sub_fold','UW_sub_alias','sub_fold','sub_alias'),('UW_mul_fold','UW_mul_alias','mul_fold','mul_alias'),('UW_sum_squares','UW_sumsq_alias','sum_squares','sumsq_alias'),('UW_sum_to','UW_sum_to_alias','sum_to','sum_to_alias'),('UW_sum_squares_to','UW_sum_squares_to_alias','sum_squares_to','sum_squares_to_alias')]:
         assert (wd/f'{base}.lean').read_text().replace('UW_'+base_name,'UW_'+alias_name)==(wd/f'{alias}.lean').read_text()
     if not PROVE:
         summary={'source_cases':results,'refusal_count':len(refusals),'oracle_rows':n_oracle,
@@ -470,6 +523,11 @@ with tempfile.TemporaryDirectory(prefix='lean-sidecar-') as w:
     tri_names += [f'reuse_{decl}_{name}' for name in ('sum_to','sum_to_alias')
                   for decl in ('base','step','closed_form')]
     assert len(tri_names)==14 and all(name in seen and not seen[name] for name in tri_names)
+    nsq_names = [f'UW_{name}.{decl}' for name in ('sum_squares_to','sum_squares_to_alias')
+                 for decl in ('model','model_base','model_step','polynomial_step','six_model')]
+    nsq_names += [f'reuse_{decl}_{name}' for name in ('sum_squares_to','sum_squares_to_alias')
+                  for decl in ('base','step','closed_form')]
+    assert len(nsq_names)==16 and all(name in seen and not seen[name] for name in nsq_names)
     # Mutate emitted arithmetic only, not the theorem asserting its mapping.
     wrong=(wd/'UW_sub_fold.lean').read_text().replace(':= a - x',':= x - a')
     assert wrong!=(wd/'UW_sub_fold.lean').read_text()
@@ -525,14 +583,37 @@ with tempfile.TemporaryDirectory(prefix='lean-sidecar-') as w:
     r=compile('WrongTriBase',1)
     diag=(r.stdout+r.stderr).decode()
     assert 'type mismatch' in diag and 'model 0 = 0' in diag,diag
+    # False square-prefix formula and altered model source must not compile.
+    bad_nsq = 'import UW_sum_squares_to\nset_option warningAsError true\ntheorem bad_nsq : 6 * UW_sum_squares_to.model 5 = 329 := by decide\n'
+    (wd/'BadNatSqClosedForm.lean').write_text(bad_nsq)
+    save('generated/BadNatSqClosedForm.lean',bad_nsq.encode())
+    r=compile('BadNatSqClosedForm',1)
+    diag=(r.stdout+r.stderr).decode()
+    assert diag.count('error:')==1 and 'decide' in diag and 'false' in diag,diag
+    original_nsq=(wd/'UW_sum_squares_to.lean').read_text()
+    wrong_nsq=original_nsq.replace('=> (n + 1) * (n + 1) + model n','=> (n + 1) + model n',1)
+    assert wrong_nsq!=original_nsq
+    wrong_nsq=wrong_nsq.replace('UW_sum_squares_to','UW_wrong_nsq')
+    (wd/'WrongNatSqStep.lean').write_text(wrong_nsq)
+    save('generated/WrongNatSqStep.lean',wrong_nsq.encode())
+    r=compile('WrongNatSqStep',1)
+    diag=(r.stdout+r.stderr).decode()
+    assert 'type mismatch' in diag and 'model (n + 1)' in diag,diag
+    wrong_nsq_base=original_nsq.replace('| 0 => 0','| 0 => 1',1).replace('UW_sum_squares_to','UW_wrong_nsq_base')
+    assert wrong_nsq_base!=original_nsq
+    (wd/'WrongNatSqBase.lean').write_text(wrong_nsq_base)
+    save('generated/WrongNatSqBase.lean',wrong_nsq_base.encode())
+    r=compile('WrongNatSqBase',1)
+    diag=(r.stdout+r.stderr).decode()
+    assert 'type mismatch' in diag and 'model 0 = 0' in diag,diag
     txt('logs/axioms.json',json.dumps(seen,indent=2,sort_keys=True)+'\n')
     timings={}
     for p in (OUT/'logs').glob('*.lean.time'):
         m=re.fullmatch(r'elapsed_s=(\d+(?:\.\d+)?) maxrss_kib=(\d+) exit=(\d+)\n',p.read_text())
         timings[p.name.removesuffix('.lean.time')]={'elapsed_s':float(m[1]),'maxrss_kib':int(m[2]),'exit':int(m[3])}
-    assert len(timings)==27 and sum(v['exit']==0 for v in timings.values())==16 and sum(v['exit']==1 for v in timings.values())==11
+    assert len(timings)==32 and sum(v['exit']==0 for v in timings.values())==18 and sum(v['exit']==1 for v in timings.values())==14
     summary={'source_cases':results,'refusal_count':len(refusals),'oracle_rows':n_oracle,
-             'proof_check_status':'EXECUTED', 'compiled_positive_modules':16,'generated_proof_rejections':10, 'missing_proof_rejections':1,
+             'proof_check_status':'EXECUTED', 'compiled_positive_modules':18,'generated_proof_rejections':13, 'missing_proof_rejections':1,
              'audited_constants':len(seen),'axiom_free':sum(not x for x in seen.values()),
              'total_harness_secs':round(time.monotonic()-TOTAL_START,4),
              'checker_summed_secs':round(sum(v['elapsed_s'] for v in timings.values()),4),
