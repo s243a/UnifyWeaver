@@ -79,15 +79,34 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
 
 
-def pinned(work):
-    """{packet: hash} of the round whose packets these are: the first reading, or the one of the added kinds."""
+def lock(work):
+    """What is fixed for the reading whose packets these are: the first one, or the one of the added kinds."""
     there = {f[:-4] for f in os.listdir(f'{work}/packets')}
     for v in ('v1', 'v2'):
         with open(f'{HERE}/shape_packets_{v}.json', encoding='utf-8') as f:
-            files = json.load(f)['files']
-        if there & set(files):
-            return files
+            fixed = json.load(f)
+        if there & set(fixed['files']):
+            return fixed
     raise SystemExit('the packets are not the pinned ones')
+
+
+def pinned(work):
+    """{packet: hash}"""
+    return lock(work)['files']
+
+
+def as_fixed(work, row):
+    """The second reading has to be done by the very programs, models and settings of the first."""
+    want = lock(work).get('readers', {}).get(row['program'], {})
+    return all(row[k] == v for k, v in want.items())
+
+
+def earlier(work):
+    """The sessions of the first reading, which none of the second may be."""
+    if 'readers' not in lock(work):
+        return set()
+    with open(f'{HERE}/results/readings_v1.json', encoding='utf-8') as f:
+        return {json.loads(x)['session'] for p, x in json.load(f).items() if p.startswith('setup/') or (p.startswith('receipts/') and '.try' not in p)}
 
 
 def check(work):
@@ -116,6 +135,8 @@ def begin(work, name, reader):
     here = f'{work}/receipts/{name}_{reader}'
     if os.path.exists(f'{work}/STOPPED'):
         raise SystemExit('stopped before: nothing was sent')
+    if not all(os.path.exists(f'{work}/setup/{r}.json') for r in READERS):
+        raise SystemExit('both setups come first: nothing was sent')
     if reader != 'gemini' and {f'{n}_gemini.json' for n in pinned(work)} - set(os.listdir(f'{work}/receipts') if os.path.isdir(f'{work}/receipts') else []):
         raise SystemExit('Gemini comes first: nothing was sent')
     for n in pinned(work):
@@ -218,6 +239,8 @@ def setup(work, program, found=''):
             raise SystemExit('not what shows the setup')
     if set(row) != SETUP or not all(isinstance(row[k], str) and row[k] for k in SETUP - {'tools_offered', 'evidence'}) or not isinstance(row['tools_offered'], int):
         raise SystemExit(f'the setup needs {sorted(SETUP)}')
+    if not as_fixed(work, row):
+        raise SystemExit(f"{program} is not set up as fixed for this reading, {lock(work)['readers'][program]}: nothing is sent, ask first")
     new(f'{work}/setup/{program}.json', row)
     print(program, 'is set up')
 
@@ -276,6 +299,7 @@ def audit(work, logs):
         raw = read(f'setup/{reader}.json')
         setup, out[reader] = json.loads(raw), {}
         need(set(setup) == SETUP and setup['program'] == reader and setup['attest'] == (BY_PROGRAM if reader == 'claude' else BY_READER_OF_SETUP), f'setup/{reader}.json')
+        need(as_fixed(work, setup), f'{reader} is not set up as fixed for this reading')
         need(setup['evidence'] and all(p.startswith('logs/') and (not logs or sha(data(f'{work}/{p}')) == h) for p, h in setup['evidence'].items()), f'the evidence of {reader}')
         sessions.append(setup['session'])
         for name in pinned(work):
@@ -305,6 +329,7 @@ def audit(work, logs):
                 first = sha(receipt)
             out[reader][name] = said
     need(all(isinstance(s, str) and s for s in sessions) and len(set(sessions)) == len(sessions), 'two tries or setups share a session')
+    need(not earlier(work) & set(sessions), 'a session of the first reading')
     need(max(times['gemini']) <= min(times['claude']), 'Claude read before Gemini was done')
     for d in ('setup', 'receipts', 'replies'):
         need({f'{d}/{f}' for f in os.listdir(f'{work}/{d}')} == {p for p in seen if p.startswith(f'{d}/')}, f'{d}/ has other files')

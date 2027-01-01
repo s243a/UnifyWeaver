@@ -41,5 +41,7 @@ WORK is a new folder outside any repository. `shape_read.py` needs only Python. 
 It reads the two kinds that replace the awkward ones (`README.md`, the amendment). Everything above holds, with these differences:
 
 - WORK is another new folder. Step 1 is `python3 shape_review.py make WORK/packets v2`, and the packets are `added1` and `added2`. That makes four sessions, besides the throwaway ones for the setup.
-- The setup is shown again for both programs, with new throwaway sessions. What was found for Gemini in the first reading is enough if its version, model and settings are the same.
+- The setup is shown again for both programs, with new throwaway sessions, and both setups are filed before anything is sent. What was found for Gemini in the first reading is enough if its settings are the same.
+- Versions, models, number of tools and commands are fixed in `shape_packets_v2.json`: those of the first reading. If a program has updated itself and the fixed version is still installed, that one may be put first in `PATH` for these commands only, with no setting changed. Otherwise **nothing is sent**, and dot and John are told what changed.
+- No session of the first reading may come back. `finish` and the import check that.
 - Where the results are counted: `python3 shape_review.py import WORK`, then `amended`.

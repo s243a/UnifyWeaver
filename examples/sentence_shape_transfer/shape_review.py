@@ -16,8 +16,8 @@ anchors. Those count for the readers' steadiness only and never reopen a kind.
 
     python3 examples/sentence_shape_transfer/shape_review.py make OUTDIR [v1|v2]
     python3 examples/sentence_shape_transfer/shape_review.py import WORK      # both readers, as shape_read.py finish left them
-    python3 examples/sentence_shape_transfer/shape_review.py gate [reviewer]
-    python3 examples/sentence_shape_transfer/shape_review.py amended                  # after the second reading: the gate of the two replacements
+    python3 examples/sentence_shape_transfer/shape_review.py gate [reviewer]          # one reviewer alone decides nothing
+    python3 examples/sentence_shape_transfer/shape_review.py amended                  # the decision on the two replacements, by both readers
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ import io
 import json
 import random
 import sys
+import tempfile
 from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
@@ -132,7 +133,13 @@ def digests(reading="v1"):
     text, key = packets(reading)
     kinds = S.KINDS if reading == "v1" else S.PANEL
     return {"sets": sha(S.POOL.read_bytes()), "sentences": sha("\n".join(s.text for p in S.load() for s in S.sentences(p, kinds))),
-            "files": {k: sha(v) for k, v in text.items()}, "key": sha(json.dumps(key, sort_keys=True))}
+            "files": {k: sha(v) for k, v in text.items()}, "key": sha(json.dumps(key, sort_keys=True)),
+            **({"readers": {r: {k: json.loads(stored("v1")[f"setup/{r}.json"])[k] for k in ("version", "model", "tools_offered", "command")} for r in REVIEWERS}} if reading == "v2" else {})}
+
+
+def stored(reading):
+    """{path: text} of what came back from a reading, without the packets."""
+    return json.loads((HERE / "results" / f"readings_{reading}.json").read_text(encoding="utf-8"))
 
 
 def read_answers(work):
@@ -146,6 +153,36 @@ def read_answers(work):
                for name, rows in packets(reading)[1].items() for r, (who, natural, note) in zip(rows, said[reader][name], strict=True)}
         out[reader] = [got[i["id"]] for _, i, *_ in items(reading)]
     return reading, out
+
+
+def lines(rows):
+    return "".join(json.dumps(r) + "\n" for r in rows).encode()
+
+
+def bring(work):
+    """Both readers' answers and what came back with them, or nothing. Never over anything that is there."""
+    reading, said = read_answers(work)
+    back = {f"{d}/{p.name}": p.read_bytes().decode() for d in ("setup", "receipts", "replies") for p in sorted((Path(work) / d).iterdir())}
+    back["manifest.json"] = (Path(work) / "manifest.json").read_bytes().decode()
+    out = {HERE / f"shape_review_{reading}_{r}.jsonl": lines(rows) for r, rows in said.items()}
+    out[HERE / "results" / f"readings_{reading}.json"] = (json.dumps(back, indent=1) + "\n").encode()
+    if any(p.exists() for p in out):
+        raise SystemExit(f"something of the reading {reading} is here already: nothing was written")
+    for p, x in out.items():
+        with open(p, "xb") as fh:
+            fh.write(x)
+    return reading, said
+
+
+def bound(reading):
+    """The answers here are the very ones in what came back, which passes the whole audit once more, against the packets' bytes."""
+    with tempfile.TemporaryDirectory() as t:
+        main(["make", f"{t}/packets", reading], quiet=True)
+        for path, text in stored(reading).items():
+            R.new(f"{t}/{path}", text.encode())
+        got, said = read_answers(t)
+    if got != reading or any((HERE / f"shape_review_{reading}_{r}.jsonl").read_bytes() != lines(said[r]) for r in REVIEWERS):
+        raise SystemExit(f"the answers of the reading {reading} are not the ones that came back")
 
 
 def readings(reviewer, reading="v1"):
@@ -184,47 +221,65 @@ def settle(kinds, sets):
         [f"the kind {k} left" for k in S.KINDS if k not in kinds]
 
 
-def amended(reviewers=REVIEWERS):
-    """-> ({reader: [anchors, wrong, not natural]}, why to stop, sets that stay). Fixed before the second reading.
+def amended():
+    """-> ({reader: [anchors, wrong, not natural]}, why to stop, the sets that stay or None). Fixed before the second reading.
+    Both readers or no decision, and no sets to go on with if anything speaks for stopping.
     The same limits hold for each replacement and, over all 80, for the anchors. Anything that fails stops everything:
     no other wording, and no going on with fewer kinds, before John decides."""
+    bound("v1")
+    bound("v2")
     anchors, why, bad = {}, [], set()
-    for r in reviewers:
+    for r in REVIEWERS:
         table, failed, sets, _ = gate(r, "v2")
         anchors[r] = n, w, o = [sum(t[j] for (k, _), t in table.items() if k not in S.ADDED) for j in range(3)]
         if w > SHAPE_WRONG * n or o > SHAPE_ODD * n:
             why.append(f"{r}: the anchors fail, so this reading decides nothing")
         why += [f"{r}: {k}, {s} fails" for k, s in failed if k in S.ADDED]
         bad |= {s.family for _, right, s, x in readings(r, "v2") if s.kind in S.ADDED and x["who"] != right}
-    left = [p for p in kept(reviewers)[1] if p.sid not in bad]
-    return anchors, why + [x for x in settle(S.KINDS, left)], left
+    kinds, left = kept()
+    left = [p for p in left if p.sid not in bad]
+    if {S.REPLACED.get(k, k) for k in S.KINDS if k not in kinds} != set(S.ADDED):
+        why.append("the kinds that left are not the ones replaced")
+    why += settle(S.KINDS, left)
+    return anchors, why, None if why else left
 
 
-def main(args):
+def panel():
+    """(kinds, sets) for any run with BERT, and the only way to them: both readings bound, and nothing that stops."""
+    _, why, left = amended()
+    if why or left is None:
+        raise SystemExit("no run: " + "; ".join(why))
+    return S.PANEL, left
+
+
+def main(args, quiet=False):
     if args[:1] == ["make"]:
         Path(args[1]).mkdir(parents=True, exist_ok=True)
         for name, t in packets(*args[2:3])[0].items():
             with open(Path(args[1]) / f"{name}.txt", "xb") as fh:            # bytes, so that no system changes the line ends
                 fh.write(t.encode())
-            print(name, t.count("\n") - PROMPT.count("\n") - 1)
+            if not quiet:
+                print(name, t.count("\n") - PROMPT.count("\n") - 1)
     elif args[:1] == ["import"]:
-        reading, said = read_answers(args[1])
-        for reader, rows in said.items():
-            with open(HERE / f"shape_review_{reading}_{reader}.jsonl", "xb") as fh:     # never over answers that are there
-                fh.write("".join(json.dumps(r) + "\n" for r in rows).encode())
-            print(reader, len(rows))
+        reading, said = bring(args[1])
+        print(reading, {r: len(rows) for r, rows in said.items()})
     elif args[:1] in (["gate"], ["amended"]):
         names, reading = args[1:] or REVIEWERS, "v1" if args[0] == "gate" else "v2"
+        if reading == "v2":
+            if args[1:]:
+                raise SystemExit("amended takes no reviewer: both readers decide, or nobody")
+            anchors, why, left = amended()
         for r in names:
             table, failed, sets, notes = gate(r, reading)
             for (k, s), (n, w, o) in table.items():
                 print(f"{r:7s} {k:20s} {s:7s} read {n:3d}, wrong {w}, not natural {o}{'  FAILS' if (k, s) in failed and (reading == 'v1' or k in S.ADDED) else ''}")
             print(*(f"  {x}" for x in notes), sep="\n")
         if reading == "v2":
-            anchors, why, left = amended(names)
-            print("anchors [read, wrong, not natural]", anchors, "| sets", dict(Counter(p.split for p in left)))
-            print(*(why or ["both replacements stay"]), sep="\n")
+            print("anchors [read, wrong, not natural]", anchors)
+            print(*(why and ["STOP, John decides:", *why] or ["both replacements stay", dict(Counter(p.split for p in left))]), sep="\n")
             return
+        if tuple(names) != REVIEWERS:
+            print("only these readings, which decide nothing:", *names)
         kinds, left = kept(names)
         print("kinds", len(kinds), "| sets", dict(Counter(p.split for p in left)))
         print(*settle(kinds, left), sep="\n")

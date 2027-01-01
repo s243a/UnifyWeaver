@@ -8,7 +8,7 @@ Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **No BERT 
 | `shape_sets_v1.txt` | 80 sets of four people and a verb: 32 to train, 8 to pick the epoch, 16 for development, 24 held out |
 | `shape_review.py` | The six reader files, and the rules for which kinds and sets stay (fixed before any reading) |
 | `shape_packets_v1.json` | Hashes of the sets, the 2,688 sentences and the six files |
-| `shape_packets_v2.json` | The same for the amended 2,688 sentences and the two files of the second reading |
+| `shape_packets_v2.json` | The same for the amended 2,688 sentences and the two files of the second reading, and the two programs that read them |
 | `shape_review_v1_development.jsonl` | Claude's development readings of the final sentences |
 | `shape_review_v1_gemini.jsonl`, `shape_review_v1_claude.jsonl` | The two clean readings |
 | `results/readings_v1.json` | Their setups, tries, receipts, replies and manifest, as they came back. The logs stay on John's PC |
@@ -48,6 +48,7 @@ The two readers disagree about that: Claude called all 26 natural.
 - **Unchanged:** the ten kinds that passed, all 80 sets of people and verbs, who does it in which place (three kinds each way), the layers, the rule, and the limits for a reading. Names and places alone are right exactly half the time in the new kinds too.
 - **The second reading:** two files of 88 rows, once by Gemini and once by Claude, in clean sessions as before. All 96 readings of the new kinds are in them: both shapes, 24 sets each. The other 80 rows are anchors: four rows of each shape that passed, the very rows of the first reading, taken in the order of their ids. (Gemini had found one of these 80 awkward.)
 - **When it stops, fixed before the reading:** if a reader gets more than 4 of the 80 anchors wrong or calls more than 12 not natural, the reading decides nothing. If a shape of a new kind fails the old limits (more than 1 wrong or more than 3 not natural of 24), its kind is out. Either way everything stops and John decides. There is no other wording, and no going on with fewer kinds by itself.
+- **Who decides:** both readers or nobody. `shape_review.py amended` takes no single reader. Before it counts, it repeats the whole audit of both readings from what came back (`results/readings_v*.json`) and compares every answer. If anything speaks for stopping, it gives out no sets. The later run with BERT has to take its kinds and sets from `panel()`, which refuses in the same cases.
 - **The anchors** only show whether the readers are as steady as before. They never reopen a kind that passed. They can't show that a session is more lenient than the first ones were.
 
 **Done: development readings by Claude.** They served to repair the wording and count for nothing else. 512 of the 2,688 sentences are read: every new shape once per set of people, and the training shapes 20 times each. Each reader was a separate session that got one file and no answers. But sessions started here are also given the project's notes, and those say that this test is planned and that one name is hidden in a side check.
