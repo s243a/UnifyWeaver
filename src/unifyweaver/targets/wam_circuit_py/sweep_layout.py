@@ -233,6 +233,7 @@ class NativeLayout(S.Layout):
     The arrays are NumPy's own; nothing in the library outlives a call. They are
     read-only, and looked at again in every call that goes by them. Pushes and
     seeds are u32, as the card takes them; the rest is int64, as in ``Layout``.
+    Every node has a column here: a layout for some ``wanted`` nodes is NumPy's.
     """
 
     def __init__(self, native: Native, n: int, node: np.ndarray, nxt: np.ndarray) -> None:
@@ -252,7 +253,7 @@ class NativeLayout(S.Layout):
             _ok(lib.sweep_take(made, _at(room), *(_at(x) for x in got.values())))
         finally:
             lib.sweep_free(made)
-        self.n, self.comps, self.rows = n, m, rows
+        self.n, self.columns, self.comps, self.rows = n, n, m, rows
         for k, x in got.items():
             x = x if k in ("push", "seed_row", "seed_col") else x.astype(bool if k == "cyclic" else np.int64)
             x.setflags(write=False)
@@ -268,6 +269,8 @@ class NativeLayout(S.Layout):
             self.level, self.push_at, self.push, self.seed_row, self.seed_col))
         if (len(level), len(push_at), len(seed_row)) != (self.rows, self.rows + 1, len(seed_col)):
             raise AssertionError("the arrays don't have the lengths of the rows")
+        if self.columns != self.n:
+            raise AssertionError("not a column for each node")
         return (self.n, self.rows, _at(level), _at(push_at), len(push), _at(push), len(seed_row), _at(seed_row), _at(seed_col))
 
     def check(self) -> None:
@@ -329,7 +332,7 @@ class NativeLayout(S.Layout):
 
 def differs(a: S.Layout, b: S.Layout) -> Optional[str]:
     """What two layouts don't have alike, or None."""
-    for name in ("n", "links", "comps", "rows", "comp", "size", "cyclic", "column", "row", "level", "first_row",
+    for name in ("n", "columns", "links", "comps", "rows", "comp", "size", "cyclic", "column", "row", "level", "first_row",
                  "push_at", "push", "seed_row", "seed_col"):
         if not np.array_equal(getattr(a, name), getattr(b, name)):
             return name
@@ -379,8 +382,10 @@ def certify(lay: S.Layout, node: np.ndarray, nxt: np.ndarray) -> None:
 
     It takes the components and levels as claims and checks them, in place of
     working them out. Which column a node has is free, as long as no two share one.
+    It is for a layout of all the nodes, and refuses one for some ``wanted``.
     Every array is held to its length, kind and range before it is an index."""
     n, m, rows = lay.n, lay.comps, lay.rows
+    need(lay.columns == n, "not a column for each node")
     need(0 <= m <= n <= S.MAX_ITEMS and (m > 0) == (n > 0) and 0 <= rows <= 2 * n, "sizes that can't be")
     node, nxt = np.asarray(node), np.asarray(nxt)
     node, nxt = _in(node, len(node), n, "the links"), _in(nxt, len(node), n, "the links")

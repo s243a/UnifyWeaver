@@ -1,0 +1,437 @@
+{
+"read": {
+"q000_A": [
+{
+"attest": "reading.py read this from the whole event log that the program printed",
+"first_try": null,
+"log": "4774f6d5301910867ae9621969cac30ec7fa1d72db1c5d90bad0721cdd205755",
+"packet": "q000",
+"program": "claude",
+"reader": "A",
+"reply": "48a4dde99b0d4ae4fa20dd188079680dc5f69d244e687b5b7bc03459f4508551",
+"sent": "f320bf24ca58e930c23d76ee2ebde928a8e3018409fff5062f0cdb1b4c82b86c",
+"session": "2268f6af-24ac-44f7-8082-6974a02838fa",
+"setup": "b21ceed2e6205f9a775172dd763ff7daf41f3f1365a971a1bb633ff07c401c18",
+"started": "2027-01-01T05:37:42+00:00",
+"tool_calls": 0,
+"tools_offered": 0,
+"try": 1,
+"version": "2.1.358"
+}
+],
+"q000_B": [
+{
+"attest": "I read the whole log of this session. It is complete, and it shows no tool call, asked for or run.",
+"first_try": null,
+"log": "44248b3ee9b5ec5b37093f55f2354fbaaffa4821f26ec7849f8a9980293140fa",
+"packet": "q000",
+"program": "gemini",
+"reader": "B",
+"reply": "0f9ecae58e692c1a61e29f39b505ffb774f53fdb8231e43cae815b8a77579cfc",
+"sent": "f320bf24ca58e930c23d76ee2ebde928a8e3018409fff5062f0cdb1b4c82b86c",
+"session": "a8935781-1b47-40fd-99b8-a3dd4faff725",
+"setup": "69d6fd55a96075c0e8e6d7dc15f9bdb7b8d3b840479bb1cd7af1b7b75184a72c",
+"started": "2027-01-01T05:02:46+00:00",
+"tool_calls": 0,
+"tools_offered": 60,
+"try": 1,
+"version": "1.6.7"
+}
+],
+"q001_A": [
+{
+"attest": "reading.py read this from the whole event log that the program printed",
+"first_try": null,
+"log": "943d07ecab571e75d243837c82807d0a24a5675215cae55450967f2dea764e88",
+"packet": "q001",
+"program": "claude",
+"reader": "A",
+"reply": "d294dd539bf528e703e3d8304af0f794bcc76b2456ff8b0cd3ebbf51f1f45b82",
+"sent": "bb9476174fc50d5e969c96d8d7d580c6bba11866996e62aa57e5045ab3a891aa",
+"session": "50b90ad4-0ccd-48fa-aab9-aeedce80e14f",
+"setup": "b21ceed2e6205f9a775172dd763ff7daf41f3f1365a971a1bb633ff07c401c18",
+"started": "2027-01-01T05:37:54+00:00",
+"tool_calls": 0,
+"tools_offered": 0,
+"try": 1,
+"version": "2.1.358"
+}
+],
+"q001_B": [
+{
+"attest": "I read the whole log of this session. It is complete, and it shows no tool call, asked for or run.",
+"first_try": null,
+"log": "3c153dd4a27f7c11823c0463f4f2cbb720d824e93a9542b907b6ac0e7a90f069",
+"packet": "q001",
+"program": "gemini",
+"reader": "B",
+"reply": "b208bb610e3933e66d5a1c1762e8f97db063066163a65b75c0a3d94d4d416fc5",
+"sent": "bb9476174fc50d5e969c96d8d7d580c6bba11866996e62aa57e5045ab3a891aa",
+"session": "a4ba2c37-1023-45de-b9dc-66d0e3c8783c",
+"setup": "69d6fd55a96075c0e8e6d7dc15f9bdb7b8d3b840479bb1cd7af1b7b75184a72c",
+"started": "2027-01-01T05:07:07+00:00",
+"tool_calls": 0,
+"tools_offered": 60,
+"try": 1,
+"version": "1.6.7"
+}
+],
+"q002_A": [
+{
+"attest": "reading.py read this from the whole event log that the program printed",
+"first_try": null,
+"log": "0386f1e924b88b5dba9e31f94ae0676b0878b95e20e2ae9c6a9317da1d1e4a1a",
+"packet": "q002",
+"program": "claude",
+"reader": "A",
+"reply": "a19c62e2d66323e9530f0891600503695b5d39e99fc097dcb69400c010be9ad8",
+"sent": "ffa9ec80740c274fb4afb986871374413c3bdc5e7af77dd390646d69d9f1656b",
+"session": "645ae2a6-d94c-44fb-8b48-ecdb894441a9",
+"setup": "b21ceed2e6205f9a775172dd763ff7daf41f3f1365a971a1bb633ff07c401c18",
+"started": "2027-01-01T05:38:12+00:00",
+"tool_calls": 0,
+"tools_offered": 0,
+"try": 1,
+"version": "2.1.358"
+}
+],
+"q002_B": [
+{
+"attest": "I read the whole log of this session. It is complete, and it shows no tool call, asked for or run.",
+"first_try": null,
+"log": "623f18e6cd6c26f33fefbce661064a1492b557c7d436c292be97565bbe8c8911",
+"packet": "q002",
+"program": "gemini",
+"reader": "B",
+"reply": "5e3bdef40d471ef7563c718c45b3b0edfa221bc869e8f100ee7f96b8134d7d40",
+"sent": "ffa9ec80740c274fb4afb986871374413c3bdc5e7af77dd390646d69d9f1656b",
+"session": "6eb7bae2-02b5-4dab-81b6-3dc5f33f65c8",
+"setup": "69d6fd55a96075c0e8e6d7dc15f9bdb7b8d3b840479bb1cd7af1b7b75184a72c",
+"started": "2027-01-01T05:10:56+00:00",
+"tool_calls": 0,
+"tools_offered": 60,
+"try": 1,
+"version": "1.6.7"
+}
+],
+"q003_A": [
+{
+"attest": "reading.py read this from the whole event log that the program printed",
+"first_try": null,
+"log": "8d3a7bc554252f9bf6afc220acfbf2084527ba28851de7a886f6fdbb5bb27682",
+"packet": "q003",
+"program": "claude",
+"reader": "A",
+"reply": "14bdd4fcec0f72245e0cb846724a9da1eb23410295017f5e8a1768a459e27534",
+"sent": "de3bd5e6c4aa301fe2446590e733de43b8cd4d8203923e95f9e634b596e90d07",
+"session": "c5654258-d27c-4b9c-88fb-650c5292bf88",
+"setup": "b21ceed2e6205f9a775172dd763ff7daf41f3f1365a971a1bb633ff07c401c18",
+"started": "2027-01-01T05:38:31+00:00",
+"tool_calls": 0,
+"tools_offered": 0,
+"try": 1,
+"version": "2.1.358"
+}
+],
+"q003_B": [
+{
+"attest": "I read the whole log of this session. It is complete, and it shows no tool call, asked for or run.",
+"first_try": null,
+"log": "bd37d3a4079a3c2c001a86a10b015149467487cf1251d34dd133cbd916f874d6",
+"packet": "q003",
+"program": "gemini",
+"reader": "B",
+"reply": "5cca83b2fec86bdc89ba9f3ea8e25b48ebbc85ecdcaba8c9e6f0f64eefb4afe4",
+"sent": "de3bd5e6c4aa301fe2446590e733de43b8cd4d8203923e95f9e634b596e90d07",
+"session": "dbb2646a-ef55-4fe6-a8ac-f4238b501ddc",
+"setup": "69d6fd55a96075c0e8e6d7dc15f9bdb7b8d3b840479bb1cd7af1b7b75184a72c",
+"started": "2027-01-01T05:14:48+00:00",
+"tool_calls": 0,
+"tools_offered": 60,
+"try": 1,
+"version": "1.6.7"
+}
+],
+"q004_A": [
+{
+"attest": "reading.py read this from the whole event log that the program printed",
+"first_try": null,
+"log": "515688631c982a369926cda5be80cbe5b2d954a8f839c8eb60b26bf3bf82843d",
+"packet": "q004",
+"program": "claude",
+"reader": "A",
+"reply": "15864db1b20805d942ebc32b013ce353b9c9c391d0143b4ee23e4acc3d95b304",
+"sent": "fcfe71fbf74a83c50b4954cad73b9ee85b694f2a1e27931947016925fd172218",
+"session": "d519945c-87ba-4d22-8377-cf740365593c",
+"setup": "b21ceed2e6205f9a775172dd763ff7daf41f3f1365a971a1bb633ff07c401c18",
+"started": "2027-01-01T05:38:48+00:00",
+"tool_calls": 0,
+"tools_offered": 0,
+"try": 1,
+"version": "2.1.358"
+}
+],
+"q004_B": [
+{
+"attest": "I read the whole log of this session. It is complete, and it shows no tool call, asked for or run.",
+"first_try": null,
+"log": "e6aa74069cfbe701248d24986dc12ed6777eaafc7df893fe5f036b1d95fc5667",
+"packet": "q004",
+"program": "gemini",
+"reader": "B",
+"reply": "c03ebc05d07ed8d0e5e22c85ca0c2446a5abfcaf31762d28fa481525ab07146b",
+"sent": "fcfe71fbf74a83c50b4954cad73b9ee85b694f2a1e27931947016925fd172218",
+"session": "b89472cc-418e-494d-b0e0-89b08115df17",
+"setup": "69d6fd55a96075c0e8e6d7dc15f9bdb7b8d3b840479bb1cd7af1b7b75184a72c",
+"started": "2027-01-01T05:18:24+00:00",
+"tool_calls": 0,
+"tools_offered": 60,
+"try": 1,
+"version": "1.6.7"
+}
+],
+"q005_A": [
+{
+"attest": "reading.py read this from the whole event log that the program printed",
+"first_try": null,
+"log": "1abd36447032fb3f156828d84e55e8692ae70a029996d2f02ca097aaa8733906",
+"packet": "q005",
+"program": "claude",
+"reader": "A",
+"reply": "675711bf19013200ef5adf4127a987547442143c197403af6a9c9041e583e93e",
+"sent": "e6bf473238603a9e92d95cd2e31ec4697ab32abe58b94fd2c73b36b1827fc9ee",
+"session": "d3395d38-c620-4704-95b9-0fb5519e6f55",
+"setup": "b21ceed2e6205f9a775172dd763ff7daf41f3f1365a971a1bb633ff07c401c18",
+"started": "2027-01-01T05:39:03+00:00",
+"tool_calls": 0,
+"tools_offered": 0,
+"try": 1,
+"version": "2.1.358"
+}
+],
+"q005_B": [
+{
+"attest": "I read the whole log of this session. It is complete, and it shows no tool call, asked for or run.",
+"first_try": null,
+"log": "192f010fcdb184a19530b3164bdf641579b1cb1dff7f6dd522dd9e88fa9f5d2e",
+"packet": "q005",
+"program": "gemini",
+"reader": "B",
+"reply": "4d407324760f3bd02aab89c86dde2f4cb09ae7120c40ba3d26bf20ffd8203905",
+"sent": "e6bf473238603a9e92d95cd2e31ec4697ab32abe58b94fd2c73b36b1827fc9ee",
+"session": "cea51618-f49f-4083-ba10-ea75b6e440a9",
+"setup": "69d6fd55a96075c0e8e6d7dc15f9bdb7b8d3b840479bb1cd7af1b7b75184a72c",
+"started": "2027-01-01T05:22:39+00:00",
+"tool_calls": 0,
+"tools_offered": 60,
+"try": 1,
+"version": "1.6.7"
+}
+],
+"q006_A": [
+{
+"attest": "reading.py read this from the whole event log that the program printed",
+"first_try": null,
+"log": "a61151c41e355621dbad7e1194f79a1099e0e6c3e68da815b8f4616af9f8e77c",
+"packet": "q006",
+"program": "claude",
+"reader": "A",
+"reply": "e9ea635eb09add846ebf4b12c055854ff6708ecfc3ab0cd3276fefc660c7f619",
+"sent": "eff1fc33bbb0ab2ac7d5a709aadd0521a6de1d69d9af4561af3a03ab5b25bafe",
+"session": "222e716d-ea9c-43cf-ac35-54f3f6f7b9d8",
+"setup": "b21ceed2e6205f9a775172dd763ff7daf41f3f1365a971a1bb633ff07c401c18",
+"started": "2027-01-01T05:39:19+00:00",
+"tool_calls": 0,
+"tools_offered": 0,
+"try": 1,
+"version": "2.1.358"
+}
+],
+"q006_B": [
+{
+"attest": "I read the whole log of this session. It is complete, and it shows no tool call, asked for or run.",
+"first_try": null,
+"log": "e3f4f2f63bccd010564952713ffe4b1860d786dd7a5399cb45f7d6c3e35cf1b0",
+"packet": "q006",
+"program": "gemini",
+"reader": "B",
+"reply": "a8aa9ca8e2de30a89e1a497b3136f3d719fecb10971caac1735f2f02630224cc",
+"sent": "eff1fc33bbb0ab2ac7d5a709aadd0521a6de1d69d9af4561af3a03ab5b25bafe",
+"session": "4436f680-e2c9-4d57-9dfe-616d76c89da2",
+"setup": "69d6fd55a96075c0e8e6d7dc15f9bdb7b8d3b840479bb1cd7af1b7b75184a72c",
+"started": "2027-01-01T05:25:43+00:00",
+"tool_calls": 0,
+"tools_offered": 60,
+"try": 1,
+"version": "1.6.7"
+}
+],
+"q007_A": [
+{
+"attest": "reading.py read this from the whole event log that the program printed",
+"first_try": null,
+"log": "6b7d590f150278e9ad70df233b82ec1a9d8fa89edb462bac1fe0bac9f1d2cb8c",
+"packet": "q007",
+"program": "claude",
+"reader": "A",
+"reply": "c59cc3f4848bf2024570ae0a86d827fcd5f5b69952eb2d993f5a122d9973d2dd",
+"sent": "888da119915fe86c2606e824f141c9de0e91b27883998c8e920976fbd8180a7e",
+"session": "4bf6b9cb-1ca6-4bc1-aca6-77506542f602",
+"setup": "b21ceed2e6205f9a775172dd763ff7daf41f3f1365a971a1bb633ff07c401c18",
+"started": "2027-01-01T05:39:30+00:00",
+"tool_calls": 0,
+"tools_offered": 0,
+"try": 1,
+"version": "2.1.358"
+}
+],
+"q007_B": [
+{
+"attest": "I read the whole log of this session. It is complete, and it shows no tool call, asked for or run.",
+"first_try": null,
+"log": "6a7d46674d1d1d7ec3b373fbbe36d4c3822ebf04921a4d7f67f9ec23995cdf22",
+"packet": "q007",
+"program": "gemini",
+"reader": "B",
+"reply": "4bccf393b5ca9612cadb6bbc71f9deaa643635b191b5202265de9375cb01aab0",
+"sent": "888da119915fe86c2606e824f141c9de0e91b27883998c8e920976fbd8180a7e",
+"session": "be7fa5b3-4332-427d-8e1b-1ecb4fbf532e",
+"setup": "69d6fd55a96075c0e8e6d7dc15f9bdb7b8d3b840479bb1cd7af1b7b75184a72c",
+"started": "2027-01-01T05:28:30+00:00",
+"tool_calls": 0,
+"tools_offered": 60,
+"try": 1,
+"version": "1.6.7"
+}
+],
+"q008_A": [
+{
+"attest": "reading.py read this from the whole event log that the program printed",
+"first_try": null,
+"log": "6e1597bd2a190373231ae203885320b599137b30df695f4c6d0f1b4ed63fe56a",
+"packet": "q008",
+"program": "claude",
+"reader": "A",
+"reply": "7c011c100ef7e831fd9038309dfb3b9480f8e5b178bffc9d5b1526d605444d0c",
+"sent": "dc0e70154e35cbd6c857b4739163e2652ed462ecfc8953708816f69d663349fa",
+"session": "9ffa8cf8-f21b-4c8b-8345-77a8bd9ed7c3",
+"setup": "b21ceed2e6205f9a775172dd763ff7daf41f3f1365a971a1bb633ff07c401c18",
+"started": "2027-01-01T05:39:45+00:00",
+"tool_calls": 0,
+"tools_offered": 0,
+"try": 1,
+"version": "2.1.358"
+}
+],
+"q008_B": [
+{
+"attest": "I read the whole log of this session. It is complete, and it shows no tool call, asked for or run.",
+"first_try": null,
+"log": "004bc3cfd3abf3cc0ad52c129c30137b812a01b52f093f8d643ba3f23c6df57a",
+"packet": "q008",
+"program": "gemini",
+"reader": "B",
+"reply": "a313b5175da7cb88b4687a800b42e97354f03029fab82a838497a6c10bde8340",
+"sent": "dc0e70154e35cbd6c857b4739163e2652ed462ecfc8953708816f69d663349fa",
+"session": "91e53e93-ec53-4f58-b8f4-640180fd30d7",
+"setup": "69d6fd55a96075c0e8e6d7dc15f9bdb7b8d3b840479bb1cd7af1b7b75184a72c",
+"started": "2027-01-01T05:31:38+00:00",
+"tool_calls": 0,
+"tools_offered": 60,
+"try": 1,
+"version": "1.6.7"
+}
+],
+"q009_A": [
+{
+"attest": "reading.py read this from the whole event log that the program printed",
+"first_try": null,
+"log": "359763fe0da0841dda6b80e36b29847e0ce55cd00435fd7451851fdf6dfe229a",
+"packet": "q009",
+"program": "claude",
+"reader": "A",
+"reply": "d1f02f146562de5595275c497f126323ab1dad8c58e85e77568833feb7367c2e",
+"sent": "5aff2d5ce552a7419fe59c0f714205cb6cef0ac3145a9ad04ff4a324abcf4f67",
+"session": "542a8479-e4ed-40c4-ab5c-8027659ed17b",
+"setup": "b21ceed2e6205f9a775172dd763ff7daf41f3f1365a971a1bb633ff07c401c18",
+"started": "2027-01-01T05:39:59+00:00",
+"tool_calls": 0,
+"tools_offered": 0,
+"try": 1,
+"version": "2.1.358"
+}
+],
+"q009_B": [
+{
+"attest": "I read the whole log of this session. It is complete, and it shows no tool call, asked for or run.",
+"first_try": null,
+"log": "2e404e5bc65170d879788ec9c6733bb3c356ad1f1dc958370bc92afdd0295d48",
+"packet": "q009",
+"program": "gemini",
+"reader": "B",
+"reply": "2492f79ab554360cd0b3bcb04a82b39e5aab6a681f4f1c401486e6ecc96eb5b5",
+"sent": "5aff2d5ce552a7419fe59c0f714205cb6cef0ac3145a9ad04ff4a324abcf4f67",
+"session": "32bd2c14-e81a-4385-8d67-267242dbd5e4",
+"setup": "69d6fd55a96075c0e8e6d7dc15f9bdb7b8d3b840479bb1cd7af1b7b75184a72c",
+"started": "2027-01-01T05:34:28+00:00",
+"tool_calls": 0,
+"tools_offered": 60,
+"try": 1,
+"version": "1.6.7"
+}
+],
+"t000_C": [
+{
+"attest": "reading.py read this from the whole event log that the program printed",
+"first_try": null,
+"log": "42ef21740ab36bdba0818c8d5c97f6b1f143b3a7742be435b831040aae5da8bd",
+"packet": "t000",
+"program": "claude",
+"reader": "C",
+"reply": "c234ad3f6659e88839268fd836e7d5412882a69722bee7c06dbdf13cf06ad68f",
+"sent": "7d894a0ccf9d1d7c246f8206f0a749daf9bf2a379229bc0f9ff35dca5bf3e184",
+"session": "25281585-fa07-46ba-a8c1-5edc508643cd",
+"setup": "b21ceed2e6205f9a775172dd763ff7daf41f3f1365a971a1bb633ff07c401c18",
+"started": "2027-01-01T06:44:39+00:00",
+"tool_calls": 0,
+"tools_offered": 0,
+"try": 1,
+"version": "2.1.358"
+}
+]
+},
+"setup": {
+"claude": {
+"attest": "reading.py read this from the whole event log that the program printed",
+"command": "\"claude\" \"-p\" \"--safe-mode\" \"--tools\" \"\" \"--strict-mcp-config\" \"--setting-sources\" \"\" \"--disable-slash-commands\" \"--system-prompt\" \"You answer what the message asks.\" \"--output-format\" \"stream-json\" \"--verbose\"",
+"evidence": {
+"logs/setup_claude.log": "4e2468157a7df3a235b4e80029e7e51e1488204491803e8320db1d9350755bc7"
+},
+"given": "the packet, the system prompt in the command, the account's email address, the date and the program's own text",
+"program": "claude",
+"session": "c4352f84-3588-4ed8-9dd3-3342f442d68c",
+"sha256": "b21ceed2e6205f9a775172dd763ff7daf41f3f1365a971a1bb633ff07c401c18",
+"tools_offered": 0,
+"version": "2.1.358"
+},
+"gemini": {
+"attest": "The files named in evidence show that a new session is given this and nothing else, that nothing is searched, remembered or carried over by itself, and that the log has every tool call, asked for or run.",
+"command": "agy --output-format stream-json --log-file LOG -p PACKET",
+"evidence": {
+"logs/gemini_comparison.txt": "5db1507f400d26c90286753487d2eb3dede6b1419fd4948d352f9c27910fae69",
+"logs/gemini_setup_events.jsonl": "3fa192e4591e6eea9457f69801b71bad21df86d4bf09e31677fed43fee541dae",
+"logs/gemini_setup_program_log.txt": "debc744c294ea7cf6a3ec98eff0d1d448e9394b6f2b56cdcd32ecda752f310bb",
+"logs/gemini_setup_system_text.txt": "b4720a69afd85cac466127cdf09abda5fb6fe6238cc0a0a3aa84342541b65c5e",
+"logs/gemini_setup_transcript.jsonl": "79a4170bac44636c3a6ca0f66eac312ab1eca76c0398f6ece73f20fb6233ed3a",
+"logs/gemini_tool_probe_events.jsonl": "d930600eac760260c9a80dda48f7c9e16a08890a781e18c8871be3007ef86b21",
+"logs/gemini_tool_probe_transcript.jsonl": "abd9f05d3edce914d3ccce9843ee3dc5eca67ebcf2f40be76f4c2bae85403408"
+},
+"given": "the packet, the program's own text, the list of its 60 tools, one global note of the user on how to write git commits, the date and time, the system's name, the paths of the folder and of the program's own files, and the name of the model",
+"program": "gemini",
+"session": "72f6cb6d-2d5e-42c8-aac2-55ce8a7f1f50",
+"sha256": "69d6fd55a96075c0e8e6d7dc15f9bdb7b8d3b840479bb1cd7af1b7b75184a72c",
+"tools_offered": 60,
+"version": "1.6.7"
+}
+}
+}

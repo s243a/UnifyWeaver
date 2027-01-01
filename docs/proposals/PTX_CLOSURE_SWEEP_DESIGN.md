@@ -2,7 +2,8 @@
 
 **Status:** built, and run once on a card, on 31 December 2026: every count of the full English
 category graph is right. See [Results](#results-on-the-card). Section 8 adds the choice of a
-parent by those counts, and section 9 prepares the graph in C++, each run once too. dot reviewed the first draft
+parent by those counts, and section 9 prepares the graph in C++, each run once too. Keeping both right while
+links change is a design of its own, [PTX_SWEEP_DIFFS_DESIGN.md](PTX_SWEEP_DIFFS_DESIGN.md). dot reviewed the first draft
 (430282a0) and the code before the run (8f1cb456); its points are folded in and marked **[dot]**.
 Companion to [PTX_PREDICATE_BODIES.md](PTX_PREDICATE_BODIES.md), whose §0 keeps row
 ops and whole-array programs apart. This is the second kind, for PTX.
@@ -534,4 +535,9 @@ the whole run.
 
 Reading the file, 9.7 s, is now the largest part of the whole.
 
-**Not in this version:** reading the file faster, sorting on several threads, preparing on the card.
+**Next to the updates.** [PTX_SWEEP_DIFFS_DESIGN.md](PTX_SWEEP_DIFFS_DESIGN.md) gives `Layout` a column for
+some `wanted` nodes only. That is NumPy's alone: the library has a column for each node, and its calls and
+`certify` refuse any other layout. The updates, and the whole recounts among them, still prepare their graphs
+in NumPy. The run above was before the two were joined.
+
+**Not in this version:** C++ for the updates, reading the file faster, sorting on several threads, preparing on the card.

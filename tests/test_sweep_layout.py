@@ -260,6 +260,26 @@ class DamageTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "read-only"):
                 getattr(lay, name)[0] = 0
 
+    def test_a_column_for_some_nodes_only(self):
+        """A layout for ``wanted`` nodes is NumPy's alone: nothing here takes it for one of all the nodes."""
+        some = S.Layout(self.n, self.a, self.b, np.arange(0, self.n, 2))
+        self.assertEqual((some.n, some.columns, self.lay.columns), (self.n, self.n // 2, self.n))
+        self.assertEqual(N.differs(some, self.lay), "columns")
+        with self.assertRaisesRegex(AssertionError, "each node"):
+            N.certify(some, self.a, self.b)
+        good = self.lay.lists(1)
+        for columns in (self.n // 2, self.n - 1, self.n + 1, 0):
+            bad = self.changed(columns=columns)
+            for call in (bad.check, lambda: bad.lists(1), lambda: bad.check_lists(1, 0, *good),
+                         lambda: N.certify(bad, self.a, self.b)):
+                with self.subTest(columns), self.assertRaisesRegex(AssertionError, "each node"):
+                    call()
+        with self.assertRaises(TypeError):
+            NATIVE.layout(self.n, self.a, self.b, np.arange(3))
+        every = S.Layout(self.n, self.a, self.b, np.arange(self.n))
+        self.assertIsNone(N.differs(every, self.lay))
+        N.certify(every, self.a, self.b)
+
     def test_the_kind_and_length_of_every_array(self):
         for name in ("comp", "size", "cyclic", "column", "row", "level", "first_row", "push_at", "push", "seed_row", "seed_col"):
             x = getattr(self.lay, name)

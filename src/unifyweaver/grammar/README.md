@@ -18,6 +18,7 @@ swipl -q -g "run_tests([nested_answers,nested_brute_force,cut_counts])" -t halt 
 | `grammar_chart.pl` | Step G3: draws up the kernel's chart from those cases, encodes sentences and decodes answers |
 | [`grammar_levels.py`](../targets/wam_circuit_py/grammar_levels.py) | Reads a nested parse [level by level](#reading-a-parse-level-by-level), with a limit on the passes |
 | `grammar_facts.pl` | Writes the lookup tables that turn the kernel's numbers into [who did what](#who-did-what-without-a-tree) |
+| `grammar_gates.pl`, [`grammar_gates.py`](../targets/wam_circuit_py/grammar_gates.py) | [Rule gates](#how-far-to-trust-a-rule-gates): a weight per reading, added up in a second chart (CPU) |
 | [`tests/fixtures/bounded_grammar_fixtures.pl`](../../../tests/fixtures/bounded_grammar_fixtures.pl) | 102 sentences with hand-written answers |
 | [`tests/fixtures/role_voice_pairs.pl`](../../../tests/fixtures/role_voice_pairs.pl) | 127 made-up sentence pairs with answers, for a later comparison step. The parser doesn't use them |
 
@@ -322,6 +323,46 @@ A name is a sentence pattern (`transitive`, `passive`, `motion`, `motion_purpose
 - **Every change is counted once.** The report has four more columns: a reading missing from a sentence that both answer, a cut list that the smaller grammar calls complete (both 0 here), a changed reason, and a change in the counts alone.
 
 The tests hold 18 smaller grammars against SWI-Prolog with the same rules left out, whole results and facts. Smaller here means fewer operations. Load time, speed and memory of the smaller kernels on a card have not been measured. `--gpu` is there to do that, and has not run on a card yet.
+
+### How far to trust a rule: gates
+
+Leaving a rule out is one thing. How much to rely on a rule that is there is another, and that is a gate: a number from 0 to 1 for each rule, which training can move. A reading weighs the product of the gates of the rules it uses, once per use. This is John's idea. What is built is a reference on the CPU, checked with made-up gates only. **Nothing here shows that gates help.** That needs judged sentences of this grammar, and there are none yet.
+
+```python
+from wam_circuit_py.grammar_gates import GateGrammar, RuleGates, WeightedChart
+
+grammar = GateGrammar("[nested(true)]")
+gates = RuleGates(grammar, start={"transitive": 0.95, "passive": 0.7}, fixed_from=0.9)
+words = grammar.encode(["The dog went to the cat that went to the store to buy milk."])
+log_mass = WeightedChart(grammar)(words, gates())       # log of the summed weight of all readings
+```
+
+Nine rules have a gate: the four sentence patterns and the five kinds of relative clause. `start` says how firm a rule is. At `fixed_from` or above it stays at 1 and isn't trained; otherwise training starts from that value, or from 0.5.
+
+**What goes into a gate.** In log-odds it is a sum, so each part can push it up or down:
+
+| Part | Depends on | Today |
+|---|---|---|
+| The rule's own importance | The rule | Learned number |
+| Its groups (microtheories) | The groups it is in, and the clauses around the place where it is used: main, relative, purpose | Groups and what they imply set by hand, in `gated_rule/2` and `group_implies/3`; numbers learned |
+| Logical types | Which kind of thing (animate, place, thing, substance, other) fills which role | Types set by hand in `logical_type/2`, numbers learned |
+| A link from a language model | The sentence's embedding, mapped to a few directions in the space of rules | Map fitted by `fit_link`, strength learned from 0 |
+
+- **Inheritance is implication** (also John's). `group_implies/3` says that what is in one group is in another too, and inherits its importance. Today `passive_voice` implies `acts_on`, and `intention` implies `travel`.
+  - **Hard**, stated in Prolog: it always holds, and training can't move it. It holds for scope as well: with `acts_on` switched off, `passive_voice` is off. `grammar.scope([["acts_on"]])` works that out.
+  - **Soft**: it holds to a degree, which is a gate of its own. It starts from the number in Prolog. With `RuleGates(..., learn_implications=True)` it is trained, and can differ by the clauses around the rule. It says nothing about scope, however close to 1 it comes, and it isn't the probability that the implication is true.
+  - Degrees multiply along a chain. If two chains reach one group, the stronger one counts, so nothing is inherited twice. Cycles are refused.
+  - A rule's shares of its groups add up to 1. So a new parent also takes some of the share of the groups that were there.
+  - The option `implies([implies(travel, event, hard), implies(intention, travel, soft(0.8))])` adds links or replaces them; `none` takes one out.
+- **A group needs something to depend on.** If it only added one number, that number could move into its rules and nothing would change. A test shows it. The degree of a soft implication is mixed up with the parent's number in the same way. So single numbers can't be read as "how important this group is". `penalty` picks small ones, which doesn't make them the true ones. That is why degrees stay fixed unless asked: learned ones are a comparison to run.
+- **The link uses John's basis.** Write down which rules are valid for which sentence, and take the top singular vectors of that table (`rule_basis`). `fit_link` learns to foresee, from the embedding alone, where a sentence lies along them. Only a made-up embedding has been tried. Basis and link belong to the training sentences alone, and `valid_rules` refuses a sentence without a full list of readings.
+- **Out of scope isn't the same as little trusted.** A rule that doesn't apply is switched off, with `without(...)` or the `scope` argument, and no importance brings it back.
+- **The status stays exact.** It comes from the parser and never from the weights. If a complete sentence has no reading with any weight left, `verdict` says `abstain` and not `no_parse`.
+- **The weight is over trees.** Two derivations of one tree count once, as in the counts of the kernel. With all gates at 1 the sum is the number of trees.
+
+**What the gates could decide here.** Of 1,500 made-up sentences, 1,256 have a complete answer and 320 of those have several readings. In 314 of them a noun is ambiguous (*axes* is the plural of *axe* and *axis*), which only the logical types can weigh. With *axes* replaced by *giants*, 10 are left. In 9 of them the question is who went to buy something, the one in the main clause or the one in the relative clause, and there the rules differ. The kind of clause never told two readings apart. So on this grammar there is little to choose, and the useful question is whether to trust a sentence's only reading. **These gates don't answer that yet.** The share of an only reading is 1 whatever its gates are, and the summed weight is no confidence either: it grows with the number of readings and shrinks with the number of rules in one. That takes a part of its own, trained on labels that include "none of these".
+
+`tests/test_grammar_gates.py` holds the chart against SWI-Prolog's own list of readings for 152 sentences, with each gate worked out by hand from the formula, and every chain of implications walked. It also checks the gradients against small steps and against expected uses, rules out of scope, and weights far too small for a float. Bad numbers, batches that don't match and cut lists of readings have to be refused. And it lets gates that start level learn the shares that made-up gates give. The GPU kernel has no gates yet.
 
 ### Sentences inside sentences
 

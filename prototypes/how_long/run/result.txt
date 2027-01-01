@@ -1,0 +1,43 @@
+Votes: commit 4bbc73daad63, sha256 5515bc9efe79cdb2.
+The draw: and a number that is clear of every length 6824; and have a clause 6847; articles 423417; give a length 10304; lengths disagree about the statement 111; lives left out 1324; may give a length 37384; new 404041.
+at random: 600 statements, 197 yes, 181 no, 218 unknown, 4 broken. The first two readers agree on 556. Broken ones are left out below.
+lengths disagree: 107 statements, 33 yes, 32 no, 37 unknown, 5 broken. The first two readers agree on 96. Broken ones are left out below.
+  model
+    at random: log loss 0.5484; at the cutoff from practice 88.8% of the right and 51.6% of the others shown; at the one that keeps 80% here 80.2% of the right and 41.4% of the others shown; at the one that keeps 90% here 90.4% of the right and 52.4% of the others shown; at the one that keeps 95% here 95.4% of the right and 61.9% of the others shown
+    lengths disagree: log loss 0.5986; at the cutoff from practice 93.9% of the right and 71.0% of the others shown; at the one that keeps 80% here 81.8% of the right and 58.0% of the others shown; at the one that keeps 90% here 90.9% of the right and 63.8% of the others shown; at the one that keeps 95% here 97.0% of the right and 76.8% of the others shown
+  apart
+    at random: log loss 0.4030; at the cutoff from practice 86.3% of the right and 22.1% of the others shown; at the one that keeps 80% here 80.2% of the right and 18.0% of the others shown; at the one that keeps 90% here 90.4% of the right and 28.3% of the others shown; at the one that keeps 95% here 95.4% of the right and 46.1% of the others shown
+    lengths disagree: log loss 0.8235; at the cutoff from practice 57.6% of the right and 49.3% of the others shown; at the one that keeps 80% here 81.8% of the right and 72.5% of the others shown; at the one that keeps 90% here 90.9% of the right and 76.8% of the others shown; at the one that keeps 95% here 97.0% of the right and 84.1% of the others shown
+  cheap
+    at random: log loss 0.2429; at the cutoff from practice 89.3% of the right and 9.3% of the others shown; at the one that keeps 80% here 80.2% of the right and 7.0% of the others shown; at the one that keeps 90% here 90.4% of the right and 9.8% of the others shown; at the one that keeps 95% here 95.4% of the right and 12.3% of the others shown
+    lengths disagree: log loss 0.5882; at the cutoff from practice 66.7% of the right and 21.7% of the others shown; at the one that keeps 80% here 81.8% of the right and 29.0% of the others shown; at the one that keeps 90% here 90.9% of the right and 46.4% of the others shown; at the one that keeps 95% here 97.0% of the right and 73.9% of the others shown
+  both
+    at random: log loss 0.2281; at the cutoff from practice 81.7% of the right and 4.5% of the others shown; at the one that keeps 80% here 80.2% of the right and 4.3% of the others shown; at the one that keeps 90% here 90.4% of the right and 9.5% of the others shown; at the one that keeps 95% here 95.4% of the right and 13.8% of the others shown
+    lengths disagree: log loss 0.5134; at the cutoff from practice 45.5% of the right and 4.3% of the others shown; at the one that keeps 80% here 81.8% of the right and 26.1% of the others shown; at the one that keeps 90% here 90.9% of the right and 47.8% of the others shown; at the one that keeps 95% here 97.0% of the right and 58.0% of the others shown
+  tree
+    at random: log loss 0.2226; at the cutoff from practice 87.8% of the right and 7.8% of the others shown; at the one that keeps 80% here 80.2% of the right and 5.0% of the others shown; at the one that keeps 90% here 90.4% of the right and 8.3% of the others shown; at the one that keeps 95% here 95.4% of the right and 12.3% of the others shown
+    lengths disagree: log loss 0.5708; at the cutoff from practice 54.5% of the right and 13.0% of the others shown; at the one that keeps 80% here 81.8% of the right and 42.0% of the others shown; at the one that keeps 90% here 90.9% of the right and 63.8% of the others shown; at the one that keeps 95% here 97.0% of the right and 63.8% of the others shown
+  logic
+    at random: log loss 0.2218; at the cutoff from practice 80.2% of the right and 4.3% of the others shown; at the one that keeps 80% here 80.2% of the right and 4.3% of the others shown; at the one that keeps 90% here 90.4% of the right and 9.5% of the others shown; at the one that keeps 95% here 95.4% of the right and 14.0% of the others shown
+    lengths disagree: log loss 0.5753; at the cutoff from practice 45.5% of the right and 1.4% of the others shown; at the one that keeps 80% here 81.8% of the right and 44.9% of the others shown; at the one that keeps 90% here 90.9% of the right and 59.4% of the others shown; at the one that keeps 95% here 97.0% of the right and 60.9% of the others shown
+FIRST, the one primary question, at random: both over cheap, 596 statements, log loss lower by +0.0149 (-0.0121 to +0.0420): inconclusive
+SECOND, planned, not corrected, at random, over spaCy's links without rules: logic over tree, 596 statements, log loss lower by +0.0008 (-0.0211 to +0.0222): inconclusive
+THIRD, planned, not corrected, at random: both over model, 596 statements, log loss lower by +0.3203 (+0.2701 to +0.3676): it helps
+For description only.
+  where the lengths disagree: both over cheap, 102 statements, log loss lower by +0.0748 (-0.0657 to +0.2202)
+  the lengths over the years furthest apart, at random: cheap over apart, 596 statements, log loss lower by +0.1601 (+0.1124 to +0.2061)
+  FIRST with one length: both over cheap, 532 statements, log loss lower by +0.0157 (-0.0110 to +0.0421)
+  FIRST with several lengths: both over cheap, 64 statements, log loss lower by +0.0081 (-0.1215 to +0.1398)
+  FIRST with one clause: both over cheap, 456 statements, log loss lower by +0.0073 (-0.0255 to +0.0402)
+  FIRST with several clauses: both over cheap, 140 statements, log loss lower by +0.0395 (-0.0100 to +0.0890)
+  FIRST without the statements that the readers call unknown: both over cheap, 378 statements, log loss lower by -0.0146 (-0.0453 to +0.0139)
+  FIRST where Prolog has an answer: both over cheap, 370 statements, log loss lower by +0.0247 (+0.0032 to +0.0455)
+  FIRST where it has none: both over cheap, 226 statements, log loss lower by -0.0013 (-0.0645 to +0.0612)
+  Prolog, at random: says yes, of them 157 yes, 0 no, 24 unknown; says no, of them 1 yes, 151 no, 37 unknown; says unknown, of them 39 yes, 30 no, 157 unknown
+  the nearest length, at random: says yes, of them 194 yes, 1 no, 98 unknown; says no, of them 3 yes, 180 no, 119 unknown; says unknown, of them 0 yes, 0 no, 1 unknown
+  rule bracket, both groups, its answer/the readers': no/no 9, no/unknown 12, no/yes 2, unknown/no 2, unknown/unknown 2, unknown/yes 1, yes/no 1, yes/unknown 11, yes/yes 5
+  rule front, both groups, its answer/the readers': no/unknown 2, yes/unknown 1, yes/yes 1
+  rule inside, both groups, its answer/the readers': no/no 13, no/unknown 3, yes/unknown 2, yes/yes 6
+  rule none, both groups, its answer/the readers': unknown/no 34, unknown/unknown 175, unknown/yes 47
+  rule noun, both groups, its answer/the readers': no/no 19, no/unknown 12, no/yes 1, unknown/no 5, yes/unknown 5, yes/yes 24
+  rule own, both groups, its answer/the readers': no/no 122, no/unknown 14, unknown/no 5, unknown/unknown 3, unknown/yes 4, yes/unknown 11, yes/yes 137
