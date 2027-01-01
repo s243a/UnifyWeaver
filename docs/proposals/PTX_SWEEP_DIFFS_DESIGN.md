@@ -1,8 +1,9 @@
 # Keeping the counts and picks right while links change
 
-**Status:** a design, January 2027, for review. A model in NumPy is right on every update it
-was checked on; no kernel is written and nothing here ran on a card. It builds on
-[PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md), the sweep and the pick.
+**Status:** a design, January 2027. dot reviewed the first draft (434836a5) and cleared the argument
+and the direction; its conditions for building are folded in and marked **[dot]**. A model in NumPy
+is right on every update it was checked on. No kernel is written and nothing here ran on a
+card. It builds on [PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md), the sweep and the pick.
 
 The idea is John's (1 January 2027): keep the kernel, and bring the graph up to date with diffs
 instead of preparing it again, for "essentially a realtime workflow". So is the padded table of
@@ -17,7 +18,8 @@ section 4. The whole job takes 11.4 s on his card, and 8.3 s of that prepares th
   was and as it is, and add the difference to the counts. The merged sweep kernel does it as it
   stands, on a small input.
 - **The parents stay on the card,** in rows with room to spare. An edit writes a few numbers,
-  and every category's closest parent is picked again in about 6 ms.
+  and every category's closest parent is picked again. That took 6 ms with rows without gaps; with
+  them it has to be measured.
 - **On a full-size stand-in,** moving one category touches 1 column and 8,500 rows at the
   median, out of 2.6 million columns and 1.26 million rows. NumPy needs 38 ms to work out which.
 
@@ -32,6 +34,10 @@ input of the host, not the program: `update(add, remove)`, with two lists of fac
 
 A diff of two dumps has no order of its own. New facts then come in the order of the newer file.
 A tie can fall differently than in a fresh run on that file, and nothing else can.
+
+Updates are numbered and go in one order, each onto the state that the one before left **[dot]**.
+A category's number is never given to another. The first version takes links between categories
+that are there already; new and deleted categories are a step of their own **[dot]**.
 
 ## 3. The counts
 
@@ -65,11 +71,11 @@ counts[P] += (bits of P in H) - (bits of P in G)
 - *Loops need no upkeep.* V holds everything above its members. So it holds every loop that any
   of them is on, whole. The layout of the small graph finds the loops and levels again, and a
   link that closes or opens one is like any other.
-- *The layout* needs one addition, a list of wanted columns. Today every node has one.
+- *The layout* needs one addition, a list of wanted columns. Today every node has one. It becomes part
+  of `Layout`, with the number of nodes and of columns kept apart, not a change made from outside
+  as in the model **[dot]**. With all columns wanted, the layout stays as it is now.
 - *Counts are kept for each category,* not for each row of a layout: 10.5 MB. Rows belong to one
   layout, and each small graph has its own. The pick's `row_of` is then the category's own number.
-- *New categories* get new numbers at the end, with room kept for them. One without links keeps its
-  number.
 
 ## 4. The picks
 
@@ -92,8 +98,9 @@ have at most 11, and the longest has 29.
 - *A link that comes* goes behind the last. In a full row the gaps are closed first. If there are
   none, the row moves to the end, with twice the room. When the end is used up, the table is made
   anew.
-- *All categories are picked again.* At 6 ms that is simpler than working out whose parents
-  changed. That list is long too: 7,000 categories at the median for one move, 78,000 for ten.
+- *All categories are picked again.* That is simpler than working out whose parents changed, and
+  the card did it in 6 ms, without gaps. A list of them comes only if the new time asks for it
+  **[dot]**. Such a list is long too: 7,000 categories at the median for one move, 78,000 for ten.
 - *Writing the changes* needs a third kernel: `table[index[i]] = value[i]`, each index once. It
   serves the parents, the numbers of children and the counts.
 
@@ -125,17 +132,22 @@ moves, 2 had over 60,000 columns and were left out.
 - **For a single edit the card isn't needed for the count.** One column over some thousand rows is
   quick on the processor too. The card earns its place in the pick over all categories, and when many
   edits come together, which share rows and a launch.
-- **Expected for one move:** under 100 ms at the median with NumPy. That is an estimate. Compiled
-  code for the two searches and the small layout, as #4755 has for the whole graph, should help
-  most.
-- **Many edits** are better taken together, until a whole recount is cheaper. That point has to be
-  measured. The number of columns is known before any sweep, and the update can stop there
-  without having changed anything.
+- **Expected for one move:** under 100 ms at the median with NumPy, if moves are like these. That is an
+  estimate. Compiled code for the two searches and the small layout, as #4755 has for the whole
+  graph, should help most.
+- **Many edits** are better taken together, until a whole recount is cheaper.
+
+**When a recount is due [dot].** When the work expected is more than a whole recount measured on the
+same machine, or passes a limit on memory. Columns alone don't say it: one column can have a wide
+graph above it. So it goes by the nodes, links and launches of both sides, rows times slices, and
+bytes, with limits that stop the searches early. Nothing has changed at that point. Updates
+that are given up this way are logged with the rest, so that the times aren't those of the
+easy ones only.
 
 **Wikipedia itself differs.** Its categories have 4,698 others above them on average, against 3,092
 here. It has 280 levels and 323 loops, the largest with 1,622 categories. 97.6% of its
-categories have at most 512 below them, so most edits should be as small as here. How its
-real edits are spread isn't known.
+categories have at most 512 below them. How its real edits are spread isn't known, and the moves
+here, taken at random, don't stand for them **[dot]**.
 
 ## 6. How it is checked
 
@@ -159,22 +171,28 @@ python3 prototypes/ptx_sweep_diffs/model.py check --seed 1        # a few second
 python3 prototypes/ptx_sweep_diffs/model.py slices
 ```
 
-## 7. Steps
+## 7. All or nothing
 
-1. The list of wanted columns in `Layout`, and `update` on the host, with the merged sweep.
-2. The padded table, the gap test and the writing kernel.
-3. One run on John's card, which needs his yes: a fixed list of edits on the full graph, each update
-   timed in its parts, and a whole recount at the end that must agree.
-4. Compiled searches, if step 3 shows that they set the time.
+An update either happens whole or not at all **[dot]**. The model doesn't do this; it is there for the
+arithmetic.
 
-After an update that stops half-way, the counts can't be trusted. So each update makes its
-changes in one go at the end, and an error before that leaves the old state. An error during it means
-a whole recount.
+1. *Check the whole batch:* every number in range, every fact to be taken out there as often as asked.
+2. *Work it out aside:* the lists and numbers of children after the update, the change of each count,
+   every word to be written and where. Each new count must lie in 0..n-1, each address in its
+   table, each row that moves must find room.
+3. *Commit:* write to the card, then to the host's copy.
 
-## 8. Questions for review
+An error before the commit leaves everything as it was. After an error during it the card's tables are
+marked unusable, no question is answered from them, and they are made anew from the host's last
+good state. Tests break an update at every step, on purpose, and look at what is left.
 
-1. Is the argument in section 3 sound, above all for the loop test?
-2. Is it right to keep the sweep's graph small and made anew each time, and only the parents'
-   table on the card? Keeping the sweep's rows there too would mean keeping levels right.
-3. Should picking all categories again stay the only way, or is a list of askers worth having?
-4. When is a whole recount due: by columns, by links in V, or by a time measured at the start?
+## 8. Steps
+
+Each needs John's word before it starts.
+
+1. In the cloud: the wanted columns in `Layout`, the update on the host as in section 7, the padded
+   table, the gap test and the writing kernel. The sweep kernel isn't touched. Tests cover no wanted
+   columns, some members of a loop only, links to oneself, and picks worked out by SWI.
+2. One run on John's card: a fixed list of edits on the full graph, each update timed in its parts, with
+   the pick over padded rows, the writes and what was given up. A whole recount at the end must agree.
+3. Compiled searches, if step 2 shows that they set the time. New and deleted categories.

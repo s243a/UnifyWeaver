@@ -5,8 +5,11 @@
 kept right while links come and go, by sweeping the changed part of the graph only.
 
 It runs the merged sweep and pick through their simulators, on small inputs; nothing
-here prints PTX or needs a card. `check` compares every update with a whole recount.
-`measure` takes edits on a large graph and logs how much each of them touches.
+here prints PTX or needs a card. It is for the arithmetic: an error half-way leaves it
+in between, which the design's section 7 rules out for the real thing.
+
+`check` compares every update of small graphs with walks. `slices` does so on the two
+real slices, with a whole recount at the end. `measure` takes edits on a large graph and logs how much each of them touches.
 """
 from __future__ import annotations
 
@@ -133,8 +136,12 @@ class Live:
             front = np.unique(to)
             self.seen[front] = True
             found.append(front)
+            if sum(map(len, found)) > most:
+                break
         found = np.concatenate(found)
         self.seen[found] = False
+        if len(found) > most:
+            raise TooWide(f"over {most}")
         return np.sort(found)
 
     def part(self, cols: np.ndarray, stats: Dict[str, Any], name: str) -> Tuple[np.ndarray, np.ndarray]:
@@ -186,11 +193,12 @@ class Live:
         #    The columns that can change: the child of each, and all below it over links that stay.
         stand({(side, x): [y for y in row if ((x, y) if side is self.up else (y, x)) not in gone]
                for (side, x), row in old.items()})
-        cols = self.reach(self.down, np.array(sorted({c for c, _ in gone | came}), np.int64))
-        stats["columns"] = len(cols)
-        if len(cols) > most:
+        try:
+            cols = self.reach(self.down, np.array(sorted({c for c, _ in gone | came}), np.int64), most)
+        except TooWide:
             stand(old)
-            raise TooWide(f"{len(cols)} columns")
+            raise
+        stats["columns"] = len(cols)
         # 2. The same columns before and after; the difference goes onto the counts.
         changed = np.zeros(0, np.int64)
         stand(old)
@@ -264,7 +272,16 @@ def walks(n: int, facts: Sequence[Link]) -> Tuple[np.ndarray, np.ndarray]:
                 todo += down[y]
         below.append(got)
     counts = np.array([sum(x not in below[y] for y in below[x]) for x in range(n)], np.int64)
-    return counts, G.picked(n, np.array(facts, np.int64).reshape(-1, 2) + 1, counts)
+    children = [0] * n
+    for _, p in facts:
+        children[p] += 1
+    picks = [0] * n
+    for x in range(n):                                   # closest/2, goal by goal
+        best = None
+        for c, p in facts:
+            if c == x and 2 <= children[p] <= 32 and (best is None or counts[p] < best):
+                best, picks[x] = counts[p], p + 1
+    return counts, np.array(picks, np.int64)
 
 
 def check(pick: Dict[str, Any], seed: int, graphs: int, edits: int) -> Dict[str, int]:
