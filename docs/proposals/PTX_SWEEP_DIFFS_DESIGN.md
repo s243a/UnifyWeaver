@@ -1,7 +1,7 @@
 # Keeping the counts and picks right while links change
 
-**Status:** built, and right in its one run on John's card on 1 January 2027: 218 updates of the full graph,
-92 ms for a median move of one category (section 8). dot reviewed the first draft (434836a5) and
+**Status:** built, and right in its two runs on John's card on 1 January 2027, 218 updates of the full graph each:
+92 ms for a median move of one category with NumPy on the host (section 8), 18.5 ms with C++ there (section 9). dot reviewed the first draft (434836a5) and
 cleared the argument and the direction; its conditions are folded in and marked **[dot]**. It builds on [PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md), the sweep and the pick.
 
 The idea is John's (1 January 2027): keep the kernel, and bring the graph up to date with diffs
@@ -18,7 +18,7 @@ section 4. The whole job takes 11.4 s on his card, and 8.3 s of that prepares th
   stands, on a small input.
 - **The parents stay on the card,** in rows with room to spare. An edit writes a few numbers,
   and every category's closest parent is picked again. That took 6 ms with rows without gaps, and 5
-  to 46 ms with them, and why it varies is open (section 8).
+  to 46 ms with them in the first run, 5 to 6 ms in the second. Why it varies is open (section 9).
 - **On a full-size stand-in,** moving one category touches 1 column and 8,500 rows at the
   median, out of 2.6 million columns and 1.26 million rows. NumPy needs 38 ms to work out which.
 
@@ -328,9 +328,44 @@ The searches and small layouts alone, on one machine with 4 cores in the cloud, 
 | 1,000, likewise | 1 | 2,127 | 494 | |
 
 So about a quarter of the time. For one move that leaves about 3 ms of other work on the host before the writes, and 270 ms
-for 1,000 moves, nearly all of it Python and NumPy over the changed rows. On John's machine NumPy took 57 ms for one
-move, and what C++ takes there isn't measured. If it is a quarter there too, a move would take some 50 ms in place of 92. That is
-an estimate.
+for 1,000 moves, nearly all of it Python and NumPy over the changed rows.
+
+**On the card.** One run at cb2090df on the card of section 8, with the same graph, moves and limits. The receipt says `complete`. It
+and the log are in [`results/gpu_sweep_diffs_native.jsonl`](../../examples/ptx_category_neighbours/results/gpu_sweep_diffs_native.jsonl).
+69 s in all, and 2.8 GB of the host's memory at most. All 218 updates say what section 8's log says of
+them, apart from the times: way, columns, rows, work and number of changed counts. So do the hashes of the
+counts, picks and facts at the end, and NumPy's recount gives those counts too. The 300 updates of small graphs are right.
+
+| moved at once | updates | median, ms | section 8's | slowest, ms | section 8's |
+|---|---|---|---|---|---|
+| 1, of any size | 200 | 18.5 | 92 | 982 | 3,479 |
+| 10, likewise | 10 | 40 | 185 | 154 | 793 |
+| 100, likewise | 5 | 360 | 1,571 | 4,184 | 10,883 |
+| 1,000, each with at most 512 below it at the start | 3 | 395 | 1,285 | 441 | 1,424 |
+
+Medians of the updates that were done in parts, in ms, this run and then section 8's:
+
+| moved at once | host | sweeps | pick | all |
+|---|---|---|---|---|
+| 1 | 5.1, 57 | 5.6, 13 | 5.6, 22 | 18.5, 92 |
+| 10 | 15, 127 | 8, 25 | 5.6, 22 | 40, 185 |
+| 100 | 75, 530 | 18, 83 | 5.6, 46 | 130, 693 |
+| 1,000 | 194, 1,049 | 76, 153 | 5.2, 5 | 395, 1,285 |
+
+- **Not all of it is the C++.** The card's own steps were quicker too, with the same kernels and launches. Every pick's launch
+  took 4 to 5 ms this time. In section 8's run 84 of 213 took under 8 ms and the others about 20 or 43. On the 80 single moves with such a quick
+  launch in both runs, the median went from 77 to 19 ms, and the host's part from 59 to 5.5. That is the
+  fairer comparison: about 4 times as fast.
+- **Why the card was quicker isn't known.** Its clock wasn't measured in either run. Shorter pauses between launches
+  may keep it up, which would make this the C++'s doing after all. Nobody has tested that.
+- **No single part sets the time of one move now.** The host, the sweeps and the pick take 5 to 6 ms each.
+  From 10 moves on the host is still the largest, and 10 to 115 ms of other work before the writes, most of it in
+  Python and NumPy, come on top.
+- **The whole recounts** took 4.2 s, not 10.8, with #4755's preparation. The slowest move, with 86% of the work that leads to
+  one, took 1.0 s. Those are still different updates, so the limit of half stays until one is timed both ways.
+- **All but 3 of 200 single moves** took under 50 ms. The other three took 80, 282 and 982 ms, and the last changed what is above 244,113 columns.
+
+It is one run on one card, with made-up moves.
 
 ## 10. Steps
 
@@ -343,5 +378,5 @@ Each needs John's word before it starts.
    from the file, and holds every line of the log and every file against them, byte for byte. A rehearsal
    that is given the counts at the start doesn't count again at the end. Its receipt says so, and the C++
    program has to do it.
-3. *Built, in the cloud:* compiled searches and small layouts, section 9. A run on the card is a step of its own.
+3. *Done:* compiled searches and small layouts, section 9, and one run on the card with them.
 4. The same moves on the processor alone, to see what the card adds (#4768). New and deleted categories.
