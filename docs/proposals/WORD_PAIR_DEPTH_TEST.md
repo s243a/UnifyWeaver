@@ -212,4 +212,4 @@ It would show that a frozen readout carries over, not that BERT understands who 
 
 **Less memory.** BERT's saved states can stay on disk and go through memory, or a graphics card, in chunks (John's idea; `pair_chunks.py` in #4689): the same results on made-up states, with 0.5 GB instead of 2.6.
 
-**To decide now:** whether the main question becomes the one about unseen sentence shapes.
+**John's answer (Dec 31):** write the plan for unseen shapes. It is [SENTENCE_SHAPE_TRANSFER_TEST.md](SENTENCE_SHAPE_TRANSFER_TEST.md), which replaces the real test of section 5.
