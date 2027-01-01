@@ -37,7 +37,8 @@ changes finished counts. It starts over only when a change reaches too far ([its
 
 ## 3. What was measured
 
-All on John's PC (i7-10700KF, GTX 1660 SUPER), from links in memory. Every answer that a way gives was right.
+All on John's PC (i7-10700KF, GTX 1660 SUPER), from links in memory. Every answer that a way gives was right. For 3a
+on the full graph that was checked once, after the last of its 218 updates **[dot]**.
 
 | way | time | of that, preparing | how often measured |
 |---|---|---|---|
