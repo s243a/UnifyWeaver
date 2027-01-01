@@ -16,7 +16,8 @@ import draw  # noqa: E402
 import packets  # noqa: E402
 import reading  # noqa: E402
 
-# Stands in for claude, pi and grok: answers by what.json, and prints the event log of the program it is called as.
+# Stands in for claude, pi and grok: answers by what.json, and prints the event log of the program it is called as,
+# as the real claude 2.1.358 and pi 1.3.0 did in a throwaway session.
 FAKE = r'''#!/usr/bin/env python3
 import json, os, re, sys, time, uuid
 me, top = os.path.basename(sys.argv[0]), os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[0])))
@@ -28,19 +29,24 @@ json.dump({'argv': sys.argv[1:], 'env': dict(os.environ), 'here': os.listdir('.'
 time.sleep(what.get('sleep', 0))
 ns, form = re.findall(r'^## (\d+)$', sent, re.M), what.get('form', '{} {}')
 word = lambda n: what.get('change', {}).get(n) or ('50 odd' if 'points of the one named first' in sent else 'wrong' if int(n) % 3 == 0 else 'right')
-reply = ''.join(form.format(n, word(n)) + '\n' for n in ns) or 'ready'
+reply = what['says'] if 'says' in what else ''.join(form.format(n, word(n)) + '\n' for n in ns) or ('none' if 'List the files' in sent else 'ready')
 calls = what.get('calls', 0)
 if me == 'pi':
     say = lambda role, content, **more: [{'type': 'message_' + k, 'message': {'role': role, 'content': content, **more}} for k in ('start', 'end')]
-    by = {'provider': 'kimi-coding', 'model': 'k'}
-    events = [{'type': 'session', 'version': 3, 'id': i, 'cwd': os.getcwd()}, {'type': 'agent_start'}, *say('user', [{'type': 'text', 'text': sent + what.get('more', '')}])]
-    events += [*say('assistant', [], stopReason='error', **by), {'type': 'auto_retry_start'}] * what.get('busy', 0)
-    events += say('assistant', [{'type': 'thinking', 'thinking': 'x'}, {'type': 'text', 'text': reply}] + [{'type': 'toolCall'}] * calls, stopReason=what.get('stop', 'stop'), **by)
-    events += [{'type': t} for t in what.get('also', [])] + [{'type': 'agent_end'}, {'type': 'agent_settled'}]
+    by, said = {'provider': 'kimi-coding', 'model': 'k', 'thinkingLevel': 'high'}, [{'type': 'thinking', 'thinking': 'x'}, {'type': 'text', 'text': reply}] + [{'type': 'toolCall'}] * calls
+    events = [{'type': 'session', 'version': 3, 'id': i, 'cwd': os.getcwd()}, {'type': 'agent_start'}, {'type': 'turn_start'}]
+    events += say('system', '', sections={'preamble': sys.argv[sys.argv.index('--system-prompt') + 1], 'cwd': '<cwd>\n' + os.getcwd() + '\n</cwd>', **what.get('sections', {})})
+    events += say('user', [{'type': 'text', 'text': sent + what.get('more', '')}])
+    events += [*say('assistant', [], stopReason='error', **by), {'type': 'auto_retry_start'}] * what.get('busy', 0) + say('assistant', said, stopReason=what.get('stop', 'stop'), **by)
+    events.insert(-1, {'type': 'message_update'})
+    events += [{'type': t} for t in what.get('also', [])] + [{'type': 'turn_end'}, {'type': 'agent_end'}, {'type': 'agent_settled', 'aborted': False}]
 else:
     content = [{'type': 'text', 'text': reply}] + [{'type': 'tool_use'}] * calls
     start = {'type': 'system', 'subtype': 'init', 'tools': what.get('tools', []), 'mcp_servers': [], 'model': 'm', 'plugins': [], **({'claude_code_version': what.get('version', '1')} if me == 'claude' else {})}
-    events = [{**e, 'session_id': i} for e in (start, {'type': 'assistant', 'message': {'model': what.get('model', 'm'), 'content': content}}, {'type': 'result', 'is_error': False, 'result': reply})]
+    said = {'type': 'assistant', 'message': {'model': what.get('model', 'm'), 'id': 'one', 'content': content}}
+    events = [{**e, 'session_id': i} for e in (start, {'type': 'system', 'subtype': 'thinking_tokens'}, said, {'type': 'rate_limit_event'}, *({'type': t} for t in what.get('also', [])), {'type': 'result', 'subtype': 'success', 'num_turns': what.get('turns', 1), 'is_error': False, 'result': reply})]
+if what.get('cut'):
+    events.pop()
 for e in events:
     print(json.dumps(e))
 sys.exit(what.get('code', 0))
@@ -61,13 +67,16 @@ class Place:
     def __init__(self, top):
         self.top, self.mine, self.work, self.count = top, f'{top}/repo/test', f'{top}/work', 0
         shutil.copytree(HERE, self.mine, ignore=shutil.ignore_patterns('__pycache__', 'run', 'test_*'))
-        for d in ('bin', 'work/packets', 'pi', 'grok', 'plugin'):
+        for d in ('bin', 'work/packets', 'work/logs', 'pi', 'grok', 'npm/node_modules/plugin', 'npm/node_modules/beside'):
             os.makedirs(f'{top}/{d}')
-        for name in ('claude', 'pi', 'grok'):
+        for name in ('claude', 'pi', 'grok', 'agy', 'node'):
             self.write(f'bin/{name}', FAKE)
             os.chmod(f'{top}/bin/{name}', 0o755)
-        self.write('plugin/package.json', {'name': 'plugin', 'version': '9'})
-        self.write('work/local.json', {'kimi': {'folder': f'{top}/pi', 'model': 'kimi-coding/k', 'extension': f'{top}/plugin', 'region': 'global'}, 'grok': {'folder': f'{top}/grok', 'model': 'm'}})
+        self.write('npm/node_modules/plugin/package.json', {'name': 'plugin', 'version': '9'})
+        self.write('npm/node_modules/beside/index.js', 'x')
+        self.write('pi/settings.json', {})
+        self.write('pi/auth.json', 'a')
+        self.write('work/local.json', {'kimi': {'folder': f'{top}/pi', 'model': 'kimi-coding/k', 'extension': f'{top}/npm/node_modules/plugin', 'region': 'global'}, 'grok': {'folder': f'{top}/grok', 'model': 'm'}})
         self.env = {**os.environ, 'PATH': f"{top}/bin:{os.environ['PATH']}", 'PYTHONDONTWRITEBYTECODE': '1', 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'A_SECRET': 'not for a judge'}
         rows = [record(n, v) for n, v in enumerate(VERBS)]
         where = {v: 'practice' if n < 18 else n % 8 for n, v in enumerate(VERBS)}
@@ -123,17 +132,23 @@ class Place:
     def setups(self, third):
         for program in sorted({'claude', third}):
             self.run('setup', program)
-        for name, text in (('log', json.dumps(['hello', 'ready'])), ('sent', 'hello'), ('reply', 'ready')):
+        for name, text in (('work/logs/gemini_probe', '"hello"\n"ready"\n'), ('sent', 'hello'), ('reply', 'ready')):
             self.write(name, text)
-        at = {k: f'{self.top}/{k}' for k in ('log', 'sent', 'reply')}
-        row = {'program': 'gemini', 'version': '1', 'model': 'g', 'session': 'probe', 'command': 'x', 'given': 'a note', 'tools_offered': 57, 'evidence': {at['log']: reading.sha(reading.data(at['log']))},
+        at = {'log': f'{self.work}/logs/gemini_probe', 'sent': f'{self.top}/sent', 'reply': f'{self.top}/reply'}
+        row = {'program': 'gemini', 'version': '1', 'model': 'g', 'sessions': ['probe'], 'command': 'x', 'given': 'a note', 'tools_offered': 57, 'evidence': {'logs/gemini_probe': reading.sha(reading.data(at['log']))},
                'attest': reading.BY_READER_OF_SETUP, **{f'probe_{k}': p for k, p in at.items()}}
         self.write('setup.json', {**row, 'evidence': {}})
         self.run('setup', 'gemini', f'{self.top}/setup.json', fails='not what shows the setup')
         self.write('setup.json', row)
         self.run('setup', 'gemini', f'{self.top}/setup.json')
         self.run('pin', third)
+        self.run('send', 'practice_a000', fails='no commit was looked at')
+        self.run('start', self.head(), fails='not the commit that was looked at')
         self.commit()
+        self.run('start', self.head())
+
+    def head(self):
+        return subprocess.run(['git', '-C', f'{self.top}/repo', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
 
     def gemini(self, name, change=None, form='{} {}', fails=None, log=None, **said):
         self.run('send', name)
@@ -142,7 +157,7 @@ class Place:
         usual = lambda n: '50 odd' if '_b' in name else 'wrong' if n % 3 == 0 else 'right'
         reply = ''.join(form.format(n, (change or {}).get(n, usual(n))) + '\n' for n in reading.asked(name, sent))
         self.write('reply', reply)
-        self.write('log', json.dumps([sent, reply, self.count]) if log is None else log)
+        self.write('log', f'{json.dumps(sent)}\n{self.count}\n{json.dumps(reply)}\n' if log is None else log)
         self.write('said.json', {'version': '1', 'model': 'g', 'session': f'g{self.count}', 'tools_offered': 57, 'tool_calls': 0, 'attest': reading.BY_READER_OF_LOG, 'reply_file': f'{self.top}/reply',
                                  'log_file': f'{self.top}/log', 'log_sha256': reading.sha(reading.data(f'{self.top}/log')), **said})
         return self.run('file', name, f'{self.top}/said.json', fails=fails)
@@ -156,14 +171,14 @@ class Rehearsal(unittest.TestCase):
 
     def whole(self, third):
         p = self.place
-        p.run('send', 'practice_a000', fails='ready.json')
+        p.run('send', 'practice_a000', fails='no commit was looked at')
         p.setups(third)
         names = p.names()
         self.assertEqual(names, ['practice_a000', 'practice_a001', 'practice_a002', 'practice_b000'])
         p.run('ask', names[0], 'A', fails='Gemini comes first')
         p.run('pin', third, fails='File exists')
         with p.changed('repo/test/settings.json', '"third_reader_if_apart": 30', '"third_reader_if_apart": 31'):
-            p.run('send', names[0], fails='not what was pinned')
+            p.run('send', names[0], fails='something here was changed')
         with p.changed(f'work/packets/{names[0]}.txt', 'crew', 'Crew'):
             p.run('send', names[0], fails='is not a packet for B')
             p.run('check', fails='not the pinned ones')
@@ -173,14 +188,34 @@ class Rehearsal(unittest.TestCase):
             p.gemini(name, {1: '81 odd', 2: '20 common', 3: '50 common'} if '_b' in name else {0: 'right', 9: 'broken'})
         p.run('send', names[0], fails='is done for B')
         p.run('ask', names[0], 'B', fails='by hand')
-        p.run('third', fails='No such file')
+        p.run('third', fails='is missing')
         for name in names:
             if name == names[0]:
                 self.assertIn('once more', p.run('ask', name, 'A', form='{}: {}'))
             p.run('ask', name, 'A')
         p.run('ask', 'practice_ta000', 'C', fails='No such file')
         p.python('practice.py', 'collect', p.work, fails='is missing')
+        # a reply or receipt of A or B that was changed after, in a fine form: no packet is made from it, and none is sent
+        faults = (('replies/practice_a000_A.txt', '1 right', '1 wrong', 'of another packet or reply'), ('replies/practice_b000_B.txt', '4 50 odd', '4 99 odd', 'of another packet or reply'),
+                  ('receipts/practice_a002_A.json', '"tool_calls": 0', '"tool_calls": 1', 'not a clean session'))
+        for path, old, new, why in faults:
+            with p.changed(f'work/{path}', old, new):
+                p.run('third', fails=why)
         self.assertTrue(p.run('third').startswith('2 '))
+        for path, old, new, why in faults:
+            with p.changed(f'work/{path}', old, new):
+                p.run('ask', 'practice_ta000', 'C', fails=why)
+        twice = json.loads(p.read('work/receipts/practice_a002_A.json'))['session']
+        with p.changed('work/receipts/practice_a000_A.json', json.loads(p.read('work/receipts/practice_a000_A.json'))['session'], twice):
+            p.run('ask', 'practice_ta000', 'C', fails='a session read more than one packet')
+        p.write('work/STOPPED', '')
+        p.run('ask', 'practice_ta000', 'C', fails='stopped before')
+        os.unlink(f'{p.work}/STOPPED')
+        if third == 'kimi':          # what it runs or loads was replaced, with the same version
+            for path, old, new in (('npm/node_modules/plugin/package.json', '"9"', '"9" '), ('npm/node_modules/beside/index.js', 'x', 'y'), ('pi/settings.json', '{}', '{"a": 1}'), ('bin/pi', 'import json', 'import  json')):
+                with p.changed(path, old, new):
+                    p.run('ask', 'practice_ta000', 'C', fails='not what it was when it was set up')
+            p.write('pi/auth.json', 'b')          # the sign-in changes by itself
         self.assertEqual(p.names(third=True), ['practice_ta000', 'practice_tb000'])
         for name, items in (('practice_ta000', [0, 9]), ('practice_tb000', [1])):
             sent = p.read(f'work/packets/{name}.txt')
@@ -193,6 +228,26 @@ class Rehearsal(unittest.TestCase):
         if third != 'claude':
             self.assertNotIn('A_SECRET', seen['env'])
             self.assertNotEqual(seen['env']['HOME'], os.environ.get('HOME'))
+        p.python('practice.py', 'collect', p.work, fails='audit.json is missing')
+        for path, old, new, why in (('logs/practice_a001_A.log', 'right', 'wrong', 'is not the log of its receipt'), ('logs/practice_a000_A.bad.log', 'right', 'wrong', 'is not the log of its receipt'), ('logs/practice_a001_B.log', 'right', 'wrong', 'is not the log of its receipt'),
+                                    (f'logs/setup_{third}_none.log', 'none', 'None', 'is not the log that the setup was shown with'), ('logs/gemini_probe', 'hello', 'hallo', 'is not the log that the setup was shown with')):
+            with p.changed(f'work/{path}', old, new):
+                p.run('audit', fails=why)
+        log = p.read('work/logs/practice_a001_A.log')
+        p.write('work/logs/practice_a001_A.log', log[:-9])
+        p.run('audit', fails='is not the log of its receipt')
+        # even if its receipt was changed to go with the shorter log
+        receipt = 'work/receipts/practice_a001_A.json'
+        with p.changed(receipt, json.loads(p.read(receipt))['log'], reading.sha(log[:-9])):
+            p.run('audit', fails='cut short')
+        p.write('work/logs/practice_a001_A.log', log)
+        p.write('work/logs/other.failed.log', '')
+        p.run('audit', fails='logs that no receipt speaks of')
+        os.unlink(f'{p.work}/logs/other.failed.log')
+        p.run('audit')
+        audit = json.loads(p.read('work/audit.json'))
+        with p.changed('work/audit.json', audit['files']['replies/practice_a000_A.txt'], 'x'):
+            p.python('practice.py', 'collect', p.work, fails='the audit is of other files')
         for path, old, new, why in (('replies/practice_a000_A.txt', 'wrong', 'right', 'of another packet or reply'), ('receipts/practice_a000_B.json', '"tool_calls": 0', '"tool_calls": 1', 'not a clean session'),
                                     ('receipts/practice_a000_A.bad.json', '"session": "', '"session": "x', 'not the receipt of its first try'), ('receipts/practice_ta000_C.json', '"tools_offered": 0', '"tools_offered": 2', 'not the setup that was shown'),
                                     ('setup/gemini.json', 'a note', 'no note', 'not what was pinned'), ('receipts/practice_a001_B.try2.json', '"started": "2', '"started": "3', 'not its receipt')):
@@ -207,6 +262,7 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(list(votes['B']['C'].values()), [90])
         self.assertEqual(sorted(set(votes['world']['B'].values())), ['common', 'odd'])
         self.assertNotIn('"model"', receipts)
+        self.assertNotIn(p.top, receipts + p.read('repo/test/run/ready.json'))
         self.assertIn(third, receipts)
         return p
 
@@ -238,17 +294,21 @@ class Rehearsal(unittest.TestCase):
     def test_what_a_setup_refuses(self):
         p = self.place
         p.run('pin', 'kimi', fails='setup/')
-        for program, what, why in (('claude', {'tools': ['Read']}, 'was given tools'), ('grok', {'tools': ['bash']}, 'was given tools'), ('grok', {'model': 'n'}, 'another model'), ('grok', {'calls': 1}, 'a tool was asked for'),
-                                   ('kimi', {'calls': 1}, 'a tool was asked for'), ('kimi', {'also': ['tool_execution_start']}, 'a tool was asked for'), ('kimi', {'also': ['entry_appended']}, 'did more than answer'),
+        for program, what, why in (('claude', {'says': 'Ready!'}, 'did not say ready and nothing else'), ('claude', {'says': 'ready'}, 'did not say none and nothing else'), ('kimi', {'says': 'ready'}, 'did not say none and nothing else'),
+                                   ('claude', {'cut': 1}, 'the log is not whole'), ('claude', {'turns': 2}, 'not one whole answer'), ('claude', {'also': ['system']}, 'did more than answer'), ('kimi', {'cut': 1}, 'not one message and one answer'),
+                                   ('kimi', {'busy': 1}, 'not one message and one answer'), ('kimi', {'sections': {'date': 'today'}}, 'the system message has more'),
+                                   ('claude', {'tools': ['Read']}, 'was given tools'), ('grok', {'tools': ['bash']}, 'was given tools'), ('grok', {'model': 'n'}, 'another model'), ('grok', {'calls': 1}, 'a tool was asked for'),
+                                   ('kimi', {'calls': 1}, 'a tool was asked for'), ('kimi', {'also': ['tool_execution_start']}, 'a tool was asked for'), ('kimi', {'also': ['entry_appended']}, 'not one message and one answer'),
                                    ('kimi', {'more': ' and a note'}, 'not given the packet and nothing else'), ('kimi', {'stop': 'length'}, 'not one whole answer'), ('kimi', {'code': 1}, 'the program stopped')):
             with self.subTest(program, **what):
                 p.run('setup', program, fails=why, **what)
                 shutil.rmtree(f'{p.work}/logs')
+                self.assertFalse(os.path.exists(f'{p.work}/setup/{program}.json'))
         for program, name in (('kimi', 'pi/APPEND_SYSTEM.md'), ('grok', 'grok/AGENTS.md')):
             p.write(name, 'Be kind.')
             p.run('setup', program, fails='has more than its sign-in')
         os.unlink(f'{p.top}/pi/APPEND_SYSTEM.md')
-        p.run('setup', 'kimi', busy=2)          # tries of the program that gave nothing don't count as answers
+        p.run('setup', 'kimi')
 
     def test_what_stops_all_of_it(self):
         p = self.place
@@ -283,7 +343,44 @@ class Rehearsal(unittest.TestCase):
         p.run('send', 'practice_a001', fails='wrong form twice')
 
 
+# What pi 1.3.0 printed on John's PC on Jan 1 for the message 'Say the word ready and nothing else.', without the growing bits of the answer and the token counts
+PI = r'''{"type":"session","version":3,"id":"01a2d37c-0437-75a6-8ebb-c18d1a3e7156","timestamp":"2027-01-01T23:00:49.847Z","cwd":"/tmp/tmpezvpiosg/empty"}
+{"type":"agent_start"}
+{"type":"turn_start"}
+{"type":"message_start","message":{"role":"system","content":"","sections":{"preamble":"You answer what the message asks.","cwd":"<cwd>\n/tmp/tmpezvpiosg/empty\n</cwd>"},"timestamp":1798844449963}}
+{"type":"message_end","message":{"role":"system","content":"","sections":{"preamble":"You answer what the message asks.","cwd":"<cwd>\n/tmp/tmpezvpiosg/empty\n</cwd>"},"timestamp":1798844449963}}
+{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"Say the word ready and nothing else."}],"timestamp":1798844449963}}
+{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"Say the word ready and nothing else."}],"timestamp":1798844449963}}
+{"type":"message_start","message":{"role":"assistant","content":[{"type":"thinking","thinking":"The user has","thinkingSignature":"reasoning_content"}],"api":"openai-completions","provider":"kimi-coding","model":"k3","stopReason":"pending"}}
+{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":1,"delta":"ready"}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"I should just comply.","thinkingSignature":"reasoning_content"},{"type":"text","text":"ready"}],"api":"openai-completions","provider":"kimi-coding","model":"k3","stopReason":"stop","rawStopReason":"stop","durationMs":2434,"thinkingLevel":"medium"}}
+{"type":"turn_end","toolResults":[]}
+{"type":"agent_end","messages":[],"willRetry":false}
+{"type":"agent_settled","aborted":false}
+'''
+
+
 class Logs(unittest.TestCase):
+    def test_a_real_log_of_pi(self):
+        sent = reading.PROBES['ready'].encode()
+        self.assertEqual(reading.read_pi_log(PI.encode(), sent), ('ready', {'model': 'kimi-coding/k3  thinking medium', 'session': '01a2d37c-0437-75a6-8ebb-c18d1a3e7156', 'tools_offered': 0, 'tool_calls': 0, 'attest': reading.BY_PROGRAM}))
+        lines = PI.splitlines(keepends=True)
+        for bad in (PI[:-1], ''.join(lines[:-1]), ''.join(lines[1:]), ''.join(lines[:3] + lines[5:]), ''.join(lines[:3] + lines[5:7] + lines[3:5] + lines[7:]), PI + lines[-1], ''.join(lines[:-3] + lines[5:10] + lines[-3:]),
+                    PI.replace('"aborted":false', '"aborted":true'), PI.replace('empty\\n</cwd>"}', 'empty\\n</cwd>","skills":"x"}'), PI.replace('"preamble":"You', '"preamble":"Be kind. You'), PI.replace('tmpezvpiosg/empty\\n', 'home\\n')):
+            self.assertNotEqual(bad, PI)
+            with self.assertRaises(SystemExit):
+                reading.read_pi_log(bad.encode(), sent)
+        with self.assertRaises(SystemExit):
+            reading.read_pi_log(PI.encode(), sent + b' Or not.')
+
+    def test_a_whole_log_of_another_program(self):
+        some = b'"x Judge this. y"\n"thinking"\n"3 right\\n4 wrong"\n'
+        self.assertTrue(reading.whole(some, 'Judge this.\n', '3 right\n4 wrong\n'))
+        self.assertFalse(reading.whole(some + b'"and more"\n', 'Judge this.', '3 right\n4 wrong'))
+        self.assertFalse(reading.whole(b'"before"\n' + some, 'Judge this.', '3 right\n4 wrong'))
+        with self.assertRaises(SystemExit):
+            reading.whole(some[:-1], 'Judge this.', '3 right\n4 wrong')
+
     def test_a_log_belongs_to_a_message_and_a_reply(self):
         some = b'{"a": [{"text": "<user> Judge\\n this. </user>"}]}\n{"b": "3 right\\n4 wrong"}'
         self.assertTrue(reading.holds(some, 'Judge this.\n', '3 right\n4 wrong\n'))
