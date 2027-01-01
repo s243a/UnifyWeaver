@@ -71,7 +71,7 @@ def withheld(cells):
     hide = {g for g, c in cells.items() if min(c) < SMALL}
     while hide and len(hide) < len(cells):
         pooled = [sum(v) for v in zip(*(cells[g] for g in hide))]
-        if len(hide) > 1 and min(pooled) >= SMALL:
+        if min(pooled) >= SMALL:                # never true of one group alone, which has a small count
             break
         hide.add(min((g for g in cells if g not in hide), key=lambda g: (sum(cells[g]), str(g))))
     return hide

@@ -224,8 +224,10 @@ def test_shortcuts_count_only_in_the_version_beside_it(tmp_path):
     m.shortcut(B, X)
     m.shortcut(B, "1")
     m.shortcut(B, "1")
+    m.folder("210", None, A)
+    m.shortcut(A, "210")                        # already counted as a folder in A
     got = built(m, tmp_path)[0][X]
-    assert sizes(got) == {A: 3, B: 1} and sizes(got, "size_with_shortcuts") == {A: 3, B: 2}
+    assert sizes(got) == {A: 4, B: 1} and sizes(got, "size_with_shortcuts") == {A: 4, B: 2}
 
 
 def test_first_link_date_of_each_home(tmp_path):
@@ -449,9 +451,11 @@ def test_structure_must_match_the_plan(ready):
     assert "usable folders" in str(err.value)
 
 
-def test_private_folder_outside_git(ready):
+def test_private_folder_outside_git(ready, tmp_path):
     f, n = ready
+    (tmp_path / "checkout" / ".git").mkdir(parents=True)
+    inside = tmp_path / "checkout" / "deep" / "private"
     with pytest.raises(SystemExit, match="git checkout"):
-        run.main(["freeze", f, "--expect", n["expect.json"], "--private", str(HERE / "private"), "--manifest", "m",
+        run.main(["freeze", f, "--expect", n["expect.json"], "--private", str(inside), "--manifest", n["manifest.json"],
                   "--encoder", "fake"])
-    assert not (HERE / "private").exists()
+    assert not inside.exists() and not Path(n["manifest.json"]).exists()
