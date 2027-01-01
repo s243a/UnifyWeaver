@@ -1,0 +1,597 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 John William Creighton (@s243a)
+"""Check and time span.pl's sweep, on NumPy or on a card. See
+docs/proposals/PTX_CLOSURE_SWEEP_DESIGN.md. From the repo root:
+
+    G=examples/ptx_category_neighbours/gpu_check_sweep.py
+    python3 $G cpu                                                 no GPU, in this process
+    python3 $G small --out NEW_1 --commit HASH                     the card: small graphs, both slices
+    python3 $G full GRAPH.tsv --after NEW_1 --out NEW_2 --commit HASH    .. the full graph, once
+
+Every count is compared: with walks on small graphs, with descendants.py on the
+slices, and on the full graph with the hash of the counts that #4734's program
+gave on a processor. ``full`` starts only if ``small`` was complete, at the same
+commit and with the same kernel.
+
+``small`` and ``full`` run in a process of their own, which is stopped for good
+with all that it started after --minutes, or over --memory-gb, which is looked at
+ten times a second and isn't a hard bound. They don't start if the folder exists,
+the code isn't the named commit, memory is short, the processor or the card is
+busy, or there is more than one card. receipt.json is there before the card is
+touched, log.jsonl grows with every case. The verdict is ``failed`` for a wrong
+answer or a write outside a buffer, ``incomplete`` for any other end (a limit, a
+signal, the driver, too little memory), else ``complete``. No retry. Nothing is
+installed; the graph is only read. ``--cpu`` rehearses it with the simulator.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional, Tuple
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path[:0] = [str(HERE), str(REPO / "src" / "unifyweaver" / "targets")]
+
+import categories as C  # noqa: E402
+import descendants as D  # noqa: E402
+from wam_circuit_py import ptx_sweep as S  # noqa: E402
+
+PROGRAM = [HERE / "span.pl"]
+# The other counts of the same closure: with a node's own loop, and from below.
+OTHERS = """:- dynamic(broader/2). :- table below/2.
+below(P, D) :- broader(D, P).
+below(P, D) :- broader(C, P), below(C, D).
+:- mode(reach(+, -)). :- mode(above(+, -)). :- mode(around(+, -)).
+reach(P, N) :- aggregate_all(count, below(P, D), N).
+above(D, N) :- aggregate_all(count, ( below(P, D), \\+ below(D, P) ), N).
+around(D, N) :- aggregate_all(count, below(P, D), N).
+"""
+SLICES = ("wide_enwiki", "wide_simplewiki")
+WIDTHS = (1, 3, 64)                                  # thread blocks a launch; 3: the last launch is another size
+CODE = ("src/unifyweaver/targets", "scripts/ptx_sweep.pl", "examples/ptx_category_neighbours",
+        *(f"data/benchmark/{name}" for name in SLICES))
+GB = 10 ** 9
+SPARE_GB, CARD_SPARE = 2.0, 2 ** 30                  # left free: of the machine's memory, of the card's
+# The full English category graph, and its counts from full_graph_counts.py (#4734)
+FULL = {"bytes": 644735727, "sha256": "ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829dd2ee20c778fe0d229fbd6a",
+        "categories": 2624238, "links": 9914840, "components": 2621658, "levels": 280,
+        "sum": 12328088615, "largest": 2622680, "counts_bytes": 10496952,
+        "counts_sha256": "c73b3696d2fbed39395d3be8f444591c183f7c7afc8f66e7093c21e24628b24e"}
+WRONG = 1                                             # exit codes of the watched process
+STOPPED = 3
+
+
+class Wrong(Exception):
+    """An answer that isn't right, or memory written that isn't the kernel's."""
+
+
+# --------------------------------------------------------------------------
+# Graphs and their answers
+# --------------------------------------------------------------------------
+# 1 linked to itself; {2, 3} and {6, 7, 8, 13} loops, with links in and out; a
+# diamond over 5; a link given twice; nothing at 14.
+NESTED = [(1, 1), (2, 3), (3, 2), (2, 4), (3, 4), (5, 2), (6, 7), (7, 8), (8, 6), (4, 6), (4, 8), (9, 5),
+          (9, 10), (10, 5), (11, 9), (11, 10), (11, 10), (12, 1), (13, 8), (6, 13)]
+
+
+def small_graphs() -> Iterator[Tuple[str, int, List[Tuple[int, int]]]]:
+    """(name, nodes, (child, parent) links): the shapes that a sweep could get wrong."""
+    yield "nested loops", 14, NESTED
+    yield "no links", 300, []
+    yield "chain", 700, [(i + 1, i) for i in range(1, 700)]
+    yield "many children", 5000, [(i, 1) for i in range(2, 4900)] + [(1, 4900)]
+    diamond = [(i, 1) for i in range(2, 600)] + [(600, i) for i in range(2, 600)]
+    yield "wide diamond", 700, diamond + [(i, 600) for i in range(601, 701)]
+    ring = [(i, i % 400 + 1) for i in range(1, 401)]
+    yield "loop with parents and children", 600, ring + [(i, 401) for i in (1, 7)] + [(402, 9), (401, 403), (403, 401)]
+    for n in (255, 256, 257, 512, 1000):
+        rng = random.Random(n)
+        yield f"random, {n}", n, [(rng.randint(1, n), rng.randint(1, n)) for _ in range(n * 6 // 5)]
+
+
+def reached(n: int, links: Any, up: bool = False, own: bool = False) -> List[int]:
+    """By walks, one from each node: how many it reaches; without ``own``, less
+    those that reach it. ``up`` counts parents and theirs, not children."""
+    to, back = defaultdict(set), defaultdict(set)
+    for c, p in links:
+        a, b = (c, p) if up else (p, c)
+        to[a].add(b)
+        back[b].add(a)
+
+    def walk(v: int, step: Dict[int, set]) -> set:
+        seen, todo = set(), list(step.get(v, ()))
+        while todo:
+            w = todo.pop()
+            if w not in seen:
+                seen.add(w)
+                todo += step.get(w, ())
+        return seen
+    return [len(walk(v, to) if own else walk(v, to) - walk(v, back)) for v in range(1, n + 1)]
+
+
+PREDICATES = ("span/2", "reach/2", "above/2", "around/2")
+
+
+def sweeps() -> Dict[str, Dict[str, Any]]:
+    return {"span/2": S.lower(PROGRAM, "span/2"),
+            **{p: S.lower([], p, program_text=OTHERS) for p in PREDICATES[1:]}}
+
+
+def layout(sweep: Dict[str, Any], n: int, links: Any) -> S.Layout:
+    """``links`` as the rows of broader(Child, Parent), numbered from 1."""
+    columns = np.asarray(links, np.int64).reshape(-1, 2) - 1
+    return S.Layout(n, columns[:, sweep["node"] - 1], columns[:, sweep["next"] - 1])
+
+
+def asked(n: int) -> Tuple[str, ...]:
+    """The predicates that a small graph of n nodes is asked for."""
+    return PREDICATES if n < 1000 else PREDICATES[:1]
+
+
+def cases(by: Dict[str, Dict[str, Any]]) -> Iterator[Tuple[str, str, int, Any, Any]]:
+    """(graph, predicate, nodes, links, answers)"""
+    for name, n, links in small_graphs():
+        for p in asked(n):
+            up, own = by[p]["node"] == 1, by[p]["own_loop"] == "included"
+            yield name, p, n, links, reached(n, links, up, own)
+    for name in SLICES:
+        g = C.load(name)
+        yield name, "span/2", g.n, g.links, D.spans(g.n, g.down)[1:]
+
+
+def missing_cases(log: List[Dict[str, Any]], repeats: int, card: bool) -> List[str]:
+    """What ``small`` left out or did twice, by its log. Works no answer out."""
+    due = {(name, p, s): 2 for name, n, _links in small_graphs() for p in asked(n) for s in WIDTHS}
+    due.update({(name, "span/2", s): repeats for name in SLICES for s in WIDTHS})
+    done = [e for e in log if e["stage"] == "case"]
+    times = Counter((e["graph"], e["predicate"], e["slices"]) for e in done)
+    bad = []
+    if times != Counter(dict.fromkeys(due, 1)):
+        bad.append(f"{len(set(times) & set(due))} of {len(due)} cases, {sum(times.values())} times in all")
+    elif card and any(e["runs"] != due[e["graph"], e["predicate"], e["slices"]] for e in done):
+        bad.append("a case wasn't repeated as often as asked")
+    return bad
+
+
+def same(what: str, got: np.ndarray, want: Any) -> None:
+    want = np.asarray(want)
+    if got.shape != want.shape:
+        raise Wrong(f"{what}: {len(got)} counts, not {len(want)}")
+    wrong = np.flatnonzero(got != want)
+    if len(wrong):
+        first = [(int(i) + 1, int(got[i]), int(want[i])) for i in wrong[:5]]
+        raise Wrong(f"{what}: {len(wrong)} counts differ; (node, got, want): {first}")
+
+
+# --------------------------------------------------------------------------
+# What runs, in this process or a watched one
+# --------------------------------------------------------------------------
+class Log:
+    def __init__(self, path: Optional[Path] = None) -> None:
+        self.file = open(path, "x", encoding="utf-8") if path else None
+
+    def __call__(self, stage: str, **more: Any) -> None:
+        line = json.dumps({"stage": stage, **more})
+        print(line, flush=True)
+        if self.file:
+            self.file.write(line + "\n")
+            self.file.flush()
+
+
+def rounded(seconds: Dict[str, float]) -> Dict[str, float]:
+    return {k: round(v, 4) for k, v in seconds.items()}
+
+
+def shape(lay: S.Layout) -> Dict[str, int]:
+    return {"nodes": lay.n, "links": lay.links, "components": lay.comps, "rows": lay.rows, "levels": levels(lay)}
+
+
+def levels(lay: S.Layout) -> int:
+    """Levels of components, those with nothing below them (level 0) included."""
+    return int(lay.level.max()) + 1 if lay.rows else 1
+
+
+def kernel_hash(by: Dict[str, Dict[str, Any]]) -> str:
+    return hashlib.sha256("".join(S.emit_sweep_ptx(s) for s in by.values()).encode()).hexdigest()
+
+
+def the_card(log: Log, expected: str) -> None:
+    """CUDA has to see one card, and the one that nvidia-smi was asked about."""
+    from cuda.bindings import driver as cu
+
+    def ask(result: Any) -> Any:
+        if result[0] != cu.CUresult.CUDA_SUCCESS:
+            raise RuntimeError(f"CUDA driver error {result[0]}")
+        return result[1] if len(result) > 1 else None
+    ask(cu.cuInit(0))
+    count = int(ask(cu.cuDeviceGetCount()))
+    name = ask(cu.cuDeviceGetName(128, ask(cu.cuDeviceGet(0))))
+    name = (name.decode() if isinstance(name, bytes) else str(name)).strip("\0 ")
+    log("card", name=name, cards=count, cuda=int(ask(cu.cuDriverGetVersion())))
+    if count != 1 or name != expected:
+        raise RuntimeError(f"CUDA sees {count} cards, the first {name}, and nvidia-smi {expected}")
+
+
+def small(log: Log, by: Dict[str, Dict[str, Any]], card: bool, repeats: int) -> None:
+    for name, predicate, n, links, want in cases(by):
+        sweep = by[predicate]
+        lay = layout(sweep, n, links)
+        for slices in WIDTHS:
+            what = f"{name}, {predicate}, {slices} slices"
+            if not card:
+                seen: Dict[str, int] = {}
+                same(what, lay.answers(S.simulate(sweep, lay, slices, seen), sweep["own_loop"]), want)
+                log("case", graph=name, predicate=predicate, slices=slices, **shape(lay), **seen, wrong=0)
+                continue
+            op = S.SweepOp(sweep, lay, slices=slices, spare=CARD_SPARE)
+            try:
+                times, most = [], 0.0
+                for _ in range(repeats if name in SLICES else 2):   # the same op again: nothing left over
+                    same(what, lay.answers(outside(op.run), sweep["own_loop"]), want)
+                    if not op.state_is_clear():
+                        raise Wrong(f"{what}: bits left behind")
+                    times.append(sum(op.launch_ms))
+                    most = max([most, *op.launch_ms])
+                log("case", graph=name, predicate=predicate, slices=slices, used=op.slices, **shape(lay), wrong=0,
+                    launches=len(op.launch_ms), runs=len(times), median_ms=round(statistics.median(times), 3),
+                    longest_launch_ms=round(most, 3), compile_s=round(op.seconds["compile"], 3), free=op.free)
+            finally:
+                op.close()
+
+
+def outside(run: Any, **how: Any) -> np.ndarray:
+    """A run, with a write outside a buffer told apart from the driver's errors."""
+    try:
+        return run(**how)
+    except AssertionError as e:
+        raise Wrong(str(e)) from e
+
+
+def read_links(path: Path) -> Tuple[int, np.ndarray, str]:
+    """The links of a child<TAB>parent file, names numbered as they first come,
+    and the hash of what was read."""
+    ids: Dict[bytes, int] = {}
+    flat: List[int] = []
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        head = fh.readline()
+        if head.rstrip(b"\r\n") != b"child\tparent":
+            raise ValueError("the first line is not child<TAB>parent")
+        digest.update(head)
+        while lines := fh.readlines(2 ** 24):
+            digest.update(b"".join(lines))
+            for line in lines:
+                c, p = line.rstrip(b"\r\n").split(b"\t")
+                flat.append(ids.setdefault(c, len(ids) + 1))
+                flat.append(ids.setdefault(p, len(ids) + 1))
+    return len(ids), np.array(flat, np.int32).reshape(-1, 2), digest.hexdigest()
+
+
+def full(log: Log, by: Dict[str, Dict[str, Any]], card: bool, graph: Path, out: Path, want: Dict[str, Any],
+         slices: int) -> None:
+    sweep = by["span/2"]
+    t = time.perf_counter()
+    n, links, found = read_links(graph)
+    log("read", seconds=round(time.perf_counter() - t, 2), categories=n, lines=len(links), sha256=found)
+    if found != want["sha256"]:
+        raise ValueError("this isn't the graph that was asked for")
+    began = time.perf_counter()
+    lay = layout(sweep, n, links)
+    del links
+    known = {"nodes": want["categories"], "links": want["links"], "components": want["components"], "levels": want["levels"]}
+    log("layout", seconds=round(time.perf_counter() - began, 2), parts=rounded(lay.seconds), **shape(lay),
+        pushes=len(lay.push), seeds=len(lay.seed_row))
+    odd = {k: (shape(lay)[k], v) for k, v in known.items() if shape(lay)[k] != v}
+    if odd:
+        raise Wrong(f"the graph isn't laid out as it was known (got, want): {odd}")
+    more: Dict[str, Any] = {}
+    if card:
+        op = S.SweepOp(sweep, lay, slices=slices, spare=CARD_SPARE)
+        try:
+            log("ready", free=op.free, slices=op.slices, state_bytes=op.buffers["state"][1], parts=rounded(op.seconds))
+            counts = outside(op.run)
+            ms = op.launch_ms
+            more = {"slices": op.slices, "launches": len(ms), "parts": rounded(op.seconds),
+                    "median_launch_ms": round(statistics.median(ms), 2), "longest_launch_ms": round(max(ms), 2)}
+        finally:
+            op.close()
+    else:
+        counts = S.simulate(sweep, lay, slices, more)
+    spans = lay.answers(counts, sweep["own_loop"])
+    seconds = time.perf_counter() - began
+    data = spans.astype("<u4").tobytes()
+    (out / "counts.u32").write_bytes(data)
+    found = hashlib.sha256(data).hexdigest()
+    log("counts", seconds_from_links=round(seconds, 2), **more, bytes=len(data), sum=int(spans.sum()),
+        largest=int(spans.max()), sha256=found)
+    if (len(data), int(spans.sum()), int(spans.max()), found) != (
+            want["counts_bytes"], want["sum"], want["largest"], want["counts_sha256"]):
+        raise Wrong("the counts are not the processor's")
+
+
+def wanted(a: argparse.Namespace) -> Dict[str, Any]:
+    """The graph and its counts. Another one than the full graph is for rehearsals."""
+    if a.want and not a.cpu:
+        raise SystemExit("not started: --want is for --cpu")
+    return {**FULL, **json.loads(a.want)} if a.want else FULL
+
+
+def child(a: argparse.Namespace) -> int:
+    """The watched process: everything that touches the card."""
+    out = Path(a.out)
+    log = Log(out / "log.jsonl")
+    try:
+        by = sweeps()
+        kernels = kernel_hash(by)
+        log("start", kernels_sha256=kernels, numpy=np.__version__, python=sys.version.split()[0])
+        if a.do == "full" and kernels != a.kernels:   # before anything touches the card
+            raise ValueError("these aren't the kernels that small ran")
+        if not a.cpu:
+            the_card(log, a.card)
+        if a.do == "small":
+            small(log, by, not a.cpu, a.repeats)
+        else:
+            full(log, by, not a.cpu, Path(a.graph), out, wanted(a), a.slices)
+        log("done")
+        return 0
+    except Wrong as e:
+        log("wrong", what=str(e)[:3000])
+        return WRONG
+    except Exception as e:                            # the driver, memory, a file: says nothing about answers
+        log("stopped", why=f"{type(e).__name__}: {e}"[:3000])
+        return STOPPED
+
+
+# --------------------------------------------------------------------------
+# The watcher
+# --------------------------------------------------------------------------
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while block := fh.read(2 ** 22):
+            h.update(block)
+    return h.hexdigest()
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def field(path: str, name: str) -> int:
+    """A number of kB from /proc, in bytes; 0 if it isn't there."""
+    try:
+        m = re.search(rf"^{name}:\s*(\d+) kB", Path(path).read_text(), re.M)
+    except (FileNotFoundError, ProcessLookupError):
+        return 0
+    return 1024 * int(m[1]) if m else 0
+
+
+def session_bytes(session: int) -> int:
+    """The memory that every process of a session has in RAM, shared pages counted each time."""
+    total = 0
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = stat.read_text().rpartition(")")[2].split()
+        except (OSError, ProcessLookupError):
+            continue
+        if int(fields[3]) == session:
+            total += int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
+    return total
+
+
+def the_card_now() -> Dict[str, Any]:
+    """What nvidia-smi says of the only card: the busiest of three looks."""
+    smi = shutil.which("nvidia-smi") or "/usr/lib/wsl/lib/nvidia-smi"
+    ask = "name,driver_version,memory.total,memory.free,utilization.gpu"
+    looks = []
+    for _ in range(3):
+        done = subprocess.run([smi, f"--query-gpu={ask}", "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, check=True, timeout=30)
+        cards = done.stdout.strip().splitlines()
+        if len(cards) != 1:
+            raise ValueError(f"{len(cards)} cards, and this is for one")
+        looks.append([x.strip() for x in cards[0].split(",")])
+        time.sleep(1)
+    name, driver, total, _free, _use = looks[0]
+    return {"name": name, "driver": driver, "total_mib": int(total), "free_mib": min(int(x[3]) for x in looks),
+            "busy_percent": max(int(x[4]) for x in looks)}
+
+
+def watched(command: List[str], errors: Path, memory_gb: float, seconds: float) -> Tuple[int, Optional[str], float]:
+    """(exit code, why it was stopped or None, the most memory it used in GB).
+    Its whole session is stopped, also when this process is interrupted. Memory
+    is that of the session, looked at ten times a second."""
+    def ended(*_: Any) -> None:
+        raise KeyboardInterrupt
+
+    before = signal.signal(signal.SIGTERM, ended)
+    begun, why, most = time.monotonic(), None, 0
+    with open(errors, "x", encoding="utf-8") as err:
+        p = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=err, start_new_session=True,
+                             env=dict(os.environ, CUDA_CACHE_DISABLE="1"))
+        try:
+            while p.poll() is None and not why:
+                most = max(most, session_bytes(p.pid))
+                if most > memory_gb * GB:
+                    why = f"over {memory_gb:g} GB of memory"
+                elif field("/proc/meminfo", "MemAvailable") < SPARE_GB * GB / 2:
+                    why = "the machine is nearly out of memory"
+                elif time.monotonic() - begun > seconds:
+                    why = f"over {seconds:g} seconds"
+                time.sleep(0.1)
+        except KeyboardInterrupt:
+            why = "interrupted"
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)      # the session is this command's own
+            except ProcessLookupError:
+                pass
+            p.wait()
+            signal.signal(signal.SIGTERM, before)
+    return p.returncode, why, most / GB
+
+
+def problems(a: argparse.Namespace, want: Dict[str, Any]) -> Tuple[List[str], Dict[str, Any]]:
+    """Why not to start, and what the machine is like."""
+    bad: List[str] = []
+    head = git("rev-parse", "HEAD")
+    if Path(a.out).exists():
+        bad.append(f"{a.out} exists")
+    if head != a.commit:
+        bad.append(f"the code is at {head}, not {a.commit}")
+    if git("status", "--porcelain", "--", *CODE):
+        bad.append("files that this uses are changed")
+    free, load = field("/proc/meminfo", "MemAvailable") / GB, os.getloadavg()[0]
+    if free < a.memory_gb + SPARE_GB:
+        bad.append(f"{free:.1f} GB of memory is free, under the limit of {a.memory_gb:g} and {SPARE_GB:g} to spare")
+    if load > a.max_load:
+        bad.append(f"the processor is busy: load {load:.2f}, over {a.max_load:g}")
+    known: Dict[str, Any] = {"commit": head, "free_gb": round(free, 2), "load": load}
+    if not a.cpu:
+        try:
+            known["card"] = card = the_card_now()
+            if card["busy_percent"] > 10:
+                bad.append(f"the card is busy: {card['busy_percent']}%")
+            if card["free_mib"] < a.card_free_mib:
+                bad.append(f"{card['free_mib']} MiB of the card's memory is free, under {a.card_free_mib}")
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            bad.append(f"nvidia-smi: {e}")
+    if a.do == "full":
+        folder, first = Path(a.after), {}
+        try:
+            first = json.loads((folder / "receipt.json").read_text())
+            short = [] if first["do"] == "small" and first["verdict"] == "complete" and first["cpu"] == a.cpu else [
+                f"it is {first['do']}, {first['verdict']}"]
+            if first["commit"] != head:
+                short.append("it is of another commit")
+            if first["sha256"]["log.jsonl"] != sha256(folder / "log.jsonl"):
+                short.append("its log has changed")
+            short += missing_cases(read_log(folder / "log.jsonl"), first["repeats"], not a.cpu)
+        except (OSError, ValueError, KeyError) as e:
+            short = [f"{type(e).__name__}: {e}"]
+        if short:
+            bad.append(f"{folder} isn't a complete run of small: {', '.join(short)}")
+        known["after"] = {"folder": str(folder), "kernels_sha256": first.get("kernels_sha256")}
+        graph = Path(a.graph)
+        if not graph.is_file() or graph.stat().st_size != want["bytes"]:
+            bad.append(f"{graph} isn't a file of {want['bytes']} bytes")
+        elif not bad and sha256(graph) != want["sha256"]:
+            bad.append(f"{graph} is another file")
+    return bad, known
+
+
+def read_log(path: Path) -> List[Dict[str, Any]]:
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else ():
+        try:
+            out.append(json.loads(line))
+        except ValueError:                            # cut off by a stop
+            pass
+    return out
+
+
+def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any], code: int,
+          why: Optional[str]) -> Tuple[str, List[str]]:
+    """The verdict and what is behind it. A clean exit alone is not enough."""
+    stages = [e["stage"] for e in log]
+    wrong = [e["what"] for e in log if e["stage"] == "wrong"]
+    short = [e["why"] for e in log if e["stage"] == "stopped"] + ([why] if why else [])
+    if a.do == "small":
+        short += missing_cases(log, a.repeats, not a.cpu)
+    else:
+        counts = Path(a.out) / "counts.u32"
+        if "counts" not in stages:
+            short.append("no counts")
+        elif not counts.exists() or counts.stat().st_size != want["counts_bytes"] or sha256(counts) != want["counts_sha256"]:
+            wrong = wrong or ["the counts file isn't the processor's"]
+        if sha256(Path(a.graph)) != want["sha256"]:
+            short.append("the graph file changed during the run")
+    if wrong:                                         # said so itself; exit code 1 can be any crash
+        return "failed", wrong + short
+    if code or short or stages[-1:] != ["done"]:
+        return "incomplete", short or [f"ended with {f'signal {-code}' if code < 0 else f'code {code}'}, cause not known"]
+    return "complete", []
+
+
+def watch(a: argparse.Namespace) -> int:
+    want = wanted(a)
+    if not all(math.isfinite(x) and x > 0 for x in (a.memory_gb, a.minutes, a.max_load, a.card_free_mib, a.repeats, a.slices)):
+        raise SystemExit("not started: a limit is not a number over 0")
+    bad, before = problems(a, want)
+    if bad:
+        raise SystemExit("not started: " + "; ".join(bad))
+    out = Path(a.out)
+    out.mkdir(parents=True)
+    receipt = {"verdict": "incomplete", "why": ["not ended"], "do": a.do, "cpu": a.cpu, "repeats": a.repeats, **before,
+               "limits": {"minutes": a.minutes, "memory_gb": a.memory_gb, "card_spare_bytes": CARD_SPARE}}
+
+    def save() -> None:
+        (out / "part").write_text(json.dumps(receipt, indent=1) + "\n", encoding="utf-8")
+        os.replace(out / "part", out / "receipt.json")
+    save()                                            # before anything touches the card
+    command = [sys.executable, str(Path(__file__).resolve()), a.do, "--child", "--out", str(out), "--commit", a.commit,
+               "--repeats", str(a.repeats), "--slices", str(a.slices)]
+    command += ["--cpu", "--want", json.dumps(want)] if a.cpu else ["--card", before["card"]["name"]]
+    command += [a.graph, "--after", a.after, "--kernels", before["after"]["kernels_sha256"]] if a.do == "full" else []
+    begun = time.monotonic()
+    code, why, most = watched(command, out / "errors.txt", a.memory_gb, a.minutes * 60)
+    log = read_log(out / "log.jsonl")
+    receipt["verdict"], receipt["why"] = judge(a, log, want, code, why)
+    launches = [e["longest_launch_ms"] for e in log if "longest_launch_ms" in e]
+    receipt.update(exit=code, seconds=round(time.monotonic() - begun, 1), most_memory_gb=round(most, 2),
+                   kernels_sha256=next((e["kernels_sha256"] for e in log if e["stage"] == "start"), None),
+                   longest_launch_ms=max(launches, default=None),
+                   sha256={p.name: sha256(p) for p in sorted(out.iterdir()) if p.name not in ("receipt.json", "part")})
+    save()
+    print(json.dumps(receipt, indent=1))
+    return {"complete": 0, "failed": WRONG}.get(receipt["verdict"], STOPPED)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="do", required=True)
+    sub.add_parser("cpu")
+    for do, minutes in (("small", 10.0), ("full", 10.0)):
+        p = sub.add_parser(do)
+        if do == "full":
+            p.add_argument("graph")
+            p.add_argument("--after", required=True, help="the folder of a complete run of small")
+        p.add_argument("--out", required=True, help="a new folder")
+        p.add_argument("--commit", required=True, help="the code that was reviewed")
+        p.add_argument("--minutes", type=float, default=minutes)
+        p.add_argument("--memory-gb", type=float, default=5.0)
+        p.add_argument("--max-load", type=float, default=1.0)
+        p.add_argument("--card-free-mib", type=int, default=2500)
+        p.add_argument("--repeats", type=int, default=5, help="timed runs of each slice of the graph")
+        p.add_argument("--slices", type=int, default=64, help="thread blocks a launch on the full graph, if they fit")
+        p.add_argument("--cpu", action="store_true", help="a rehearsal, the simulator in the card's place")
+        for hidden in ("--want", "--kernels", "--card"):
+            p.add_argument(hidden, help=argparse.SUPPRESS)
+        p.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
+    a = ap.parse_args(argv)
+    if a.do == "cpu":
+        small(Log(), sweeps(), False, 1)
+        return 0
+    return child(a) if a.child else watch(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
