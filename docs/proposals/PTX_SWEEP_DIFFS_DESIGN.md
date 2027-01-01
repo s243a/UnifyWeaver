@@ -236,20 +236,20 @@ is in the next section.
 One run at 21fe166f on John's GTX 1660 SUPER (6 GB, driver 591.74, WSL2), with nothing else heavy
 running. The receipt says `complete`. It and the log are in
 [`results/gpu_sweep_diffs.jsonl`](../../examples/ptx_category_neighbours/results/gpu_sweep_diffs.jsonl).
-110 s in all, 3.0 GB of memory at most.
+110 s in all, and 3.0 GB of the host's memory at most.
 
 - **Small graphs:** 60 graphs, 300 updates, no answer wrong.
-- **The full graph:** it starts from the counts and picks that are known. 218 updates move 3,800 categories and
-  change 64,550 counts. At the end all counts are those of a recount by the sweep as it was merged, all
+- **The full graph:** it starts from the counts and picks that are known. 218 updates make 3,800 moves of a
+  link, and 64,550 counts then differ from those at the start. At the end all counts are those of a recount by the sweep as it was merged, all
   picks are those worked out from the facts, and the facts are the ledger's. This was compared once, after
   the last update. In between, every table's writes were checked for their range, not the answers.
 
 | moved at once | updates | median, ms | 90% within | slowest |
 |---|---|---|---|---|
-| 1 | 200 | 92 | 128 | 3,479 |
-| 10, with at most 512 below each | 10 | 185 | | 793 |
-| 100, of any size | 5 | 1,571 | | 10,883 |
-| 1,000, with at most 512 below each | 3 | 1,285 | | 1,424 |
+| 1, of any size | 200 | 92 | 128 | 3,479 |
+| 10, likewise | 10 | 185 | | 793 |
+| 100, likewise | 5 | 1,571 | | 10,883 |
+| 1,000, each with at most 512 below it at the start | 3 | 1,285 | | 1,424 |
 
 Where the time goes, medians of the updates that were done in parts, in ms:
 
@@ -262,15 +262,15 @@ Where the time goes, medians of the updates that were done in parts, in ms:
 
 - **The host sets the time,** as expected: NumPy's two searches and the two small layouts. The estimate was under
   100 ms for a median move. For scale, the whole job takes 11.4 s, 8.3 s of them for the graph.
-- **The pick's launch took about 4, 20 or 43 ms,** for dozens of updates in a row each, though its work is the
-  same every time. The log doesn't say why. The card's clock could do that, which slows down when there is
-  little to do, but nobody has looked. So differences of some 10 ms between rows mean nothing.
+- **The pick's launch took about 4, 20 or 43 ms,** for dozens of updates in a row each, though it picks for
+  all categories every time. The rows it reads change a little with each update. The log doesn't say why, and
+  the card's clock wasn't measured. So differences of some 10 ms between rows mean nothing.
 - **The slow ones:** the slowest single move changed what is above 244,113 columns. 194 of 200 took
   under 200 ms.
 - **Two whole recounts,** both among the batches of 100, at 10.8 and 10.9 s. The slowest move had 86% of the work
-  that leads to one and took 3.5 s, so half of the whole graph's work is a low limit. At that move's pace,
-  a recount pays from about 1.3 times the whole graph's work. That is from one update, and #4755 makes recounts
-  cheaper, so it stays at half until both are in one place and measured.
+  that leads to one and took 3.5 s, so the limit of half the whole graph's work may be careful **[dot]**. Those
+  are different updates, and nobody has timed one both ways. It stays at half until that is done, with #4755,
+  which makes recounts cheaper.
 - **No row ran out of room** in a way that made the tables anew. The small graphs did that 49 times.
 
 The moves are made up: a random link's child goes under another random link's parent. Real edits may be
