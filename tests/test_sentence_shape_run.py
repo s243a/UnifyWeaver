@@ -161,8 +161,41 @@ class Pieces(unittest.TestCase):
                     T.check_layer0(bad, (side, nested), "x")
             with self.assertRaisesRegex(ValueError, "one half"):
                 T.check_layer0(0 * m, (side, nested), "x")
+            tiny = m.copy()
+            tiny[[side[0], nested[0]], 2] = 1e-7                                             # within the tolerance, but both count as right
+            with self.assertRaisesRegex(ValueError, "one half"):
+                T.check_layer0(tiny, (side, nested), "x")
+            tiny[[side[0], nested[0]], 2] = 0                                                # a true tie is one half twice
+            T.check_layer0(tiny, (side, nested), "x")
+            for bad in (np.nan, np.inf):
+                tiny[side[0], 2] = bad
+                with self.assertRaisesRegex(ValueError, "finite"):
+                    T.check_layer0(tiny, (side, nested), "x")
             with self.assertRaisesRegex(ValueError, "twin"):
                 T.twins(sents[1:])
+
+    def test_a_margin_that_is_not_a_number_never_becomes_a_score(self):
+        sents = [s for s in P.sentences("held", True) if s.hidden >= 0 and s.family == min(p.sid for p in S.load() if p.split == "held")]
+        rows = T.Rows(sents, T.made_up(sents, width=80), "hidden")
+        prm = {f"{w}|{k}": v.numpy() for w in ("own", "one") for k, v in T.R.start(P.ARMS["partner"], P.LAYERS, 80, 1, 0).items()}
+        base = {**prm, "T": np.ones(P.LAYERS), "mean": np.zeros((P.LAYERS, 1, 80), np.float32), "sd": np.ones((P.LAYERS, 1, 80), np.float32)}
+        with mock.patch.object(P, "fits", lambda: [("partner, seed 0", "partner", 0)]), tempfile.TemporaryDirectory() as w:
+            T.score(rows, "hidden", w, "s", {"partner, seed 0": ({}, base)})
+            for which in ("own", "one"):
+                bad = {k: v.copy() for k, v in base.items()}
+                bad[f"{which}|ask"][5, 0, 0] = np.nan                                        # one layer, one number
+                with self.assertRaisesRegex(ValueError, f"{which}, hidden is not finite"):
+                    T.score(rows, "hidden", tempfile.mkdtemp(dir=w), "s", {"partner, seed 0": ({}, bad)})
+            # a score file whose layer 0 was made one-sided, under a correct digest
+            at, stamp = T.R.file_of(w, "partner, seed 0, hidden", "score"), P.sha(["s", "hidden", T.R.Pr.digest_arrays(base)])
+            _, got = T.R.keep(at, stamp, None)
+            for which in ("own", "one"):
+                at.unlink()
+                other = {k: v.copy() for k, v in got.items()}
+                other[which][0, 0, 0] = 1 - other[which][0, 0, 0]
+                T.R.keep(at, stamp, lambda: ({}, other))                                     # noqa: B023
+                with self.assertRaisesRegex(ValueError, f"one half: partner, seed 0, {which}"):
+                    T.score(rows, "hidden", w, "s", {"partner, seed 0": ({}, base)})
 
     def test_all_four_outcomes(self):
         g = np.random.default_rng(0).normal(size=(5, 24)) * .01
@@ -381,10 +414,17 @@ class RealGates(unittest.TestCase):
             with self.refused("needs John's word"):
                 self.go("develop", "--real", "--resume")
         receipt = json.loads(T.places("develop")["receipt"].read_text())
-        self.gates["develop"]["resume"], self.at = P.sha(receipt), "c" * 40                   # the gate's change is a new commit
+        self.gates["develop"]["resume"], self.at = T.attempt("develop"), "c" * 40             # the gate's change is a new commit
+        self.stop = True
+        self.assertEqual(self.go("develop", "--real", "--resume"), 3)                        # one more attempt, which stops too
+        self.stop = False
+        with self.refused("needs John's word"):                                              # and has used up the approval
+            self.go("develop", "--real", "--resume")
+        self.gates["develop"]["resume"] = T.attempt("develop")
         self.assertEqual(self.go("develop", "--real", "--resume"), 0)
         self.assertEqual(json.loads(T.places("develop")["out"].read_text())["receipt"], receipt)
-        self.assertEqual(sorted(p.name for p in (self.home / "develop").glob("bert*")), ["bert_began_to_read.json", "bert_began_to_read_2.json"])
+        self.assertEqual(sorted(p.name for p in (self.home / "develop").glob("bert*")), [f"bert_began_to_read{n}.json" for n in ("", "_2", "_3")])
+        self.gates["develop"]["resume"] = T.attempt("develop")
         with self.refused("finished"):
             self.go("develop", "--real", "--resume")
 

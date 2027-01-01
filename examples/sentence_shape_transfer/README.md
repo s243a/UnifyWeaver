@@ -1,6 +1,6 @@
 # Sentences for the shape-transfer test
 
-Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **The pretrained BERT has read none of these sentences.** In a rehearsal for time and memory a BERT with random weights did, which says nothing about them. The run's code is written. Each stage has its own gate in `shape_gate.json`, both shut now, and needs John's own yes.
+Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **The pretrained BERT has read none of these sentences.** In a rehearsal for time and memory a BERT with random weights did, which says nothing about them. The run's code is written. Each stage has its own gate in `shape_gate.json`, and needs John's own yes.
 
 | File | What it holds |
 |---|---|
@@ -94,9 +94,9 @@ Two stages, in `shape_run.py`. Each refuses changed inputs, rules, code or libra
 
 **The gates.** `develop` opens after dot's review. `held` opens only when John has approved the finished development report, and then names that report's digest and commit. The stage checks that the report is committed here, that its receipt, inputs, states, roster and readouts fit together, and that code, libraries, plan and model are the same.
 
-**Once means once.** A real run takes no paths: everything goes to one fixed folder per stage. Right before BERT reads, it writes a note there. From then on the stage doesn't start again. Going on after a stop needs John's word, as that very receipt's digest in the gate file.
+**Once means once.** A real run takes no paths: everything goes to one fixed folder per stage. Right before BERT reads, it writes a note there. From then on the stage doesn't start again. Going on after a stop needs John's word, as a digest in the gate file of the receipt and of every trace so far. Each attempt leaves a new trace, so an approval is good for one.
 
-**Layer 0** is checked twin by twin, for every arm, seed, readout, order and question, also with a name hidden: the two margins must be opposite numbers, or the run stops. So errors can't cancel in a mean. A twin swaps the partner and the other candidate, so those two groups are balanced only together.
+**Layer 0** is checked twin by twin, for every arm, seed, readout, order and question, also with a name hidden: the two margins must be opposite numbers, and their shares right must add up to exactly one, or the run stops. So errors can't cancel in a mean. Each distinct layer-0 state is projected once, so that rounding can't decide a question. A twin swaps the partner and the other candidate, so those two groups are balanced only together.
 
 **Rehearsed on made-up states.** With a link that only the high layers carry over, the rule says both parts hold (low 0.50, high 0.95). With a link in every layer, only part 2. With none, neither. With a BERT of real size and random weights, both stages gave one half everywhere (neither part) and took at most 1.9 GB.
 

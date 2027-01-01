@@ -20,7 +20,8 @@ held     Once. BERT reads the held-out sentences and their copies with one name 
 
 A real run takes no paths. Everything it writes is in REAL/<stage>: the receipt, a note that BERT has begun to
 read, the states, the work folder and the report. Once that note is there, the stage is used up and can't start
-again by itself. Going on after a stop is --resume, and only when shape_gate.json names that very receipt.
+again by itself. Going on after a stop is --resume, and only when shape_gate.json names that very stop, so an
+approval is good for one more attempt.
 The held stage rests on results/shape_development_v1.json as committed here, whose digest the gate names.
 A rehearsal never tries a surface-only control on a held-out shape. If a run stops, it leaves incomplete.json
 and no report.
@@ -87,6 +88,8 @@ class Rows:
         self.at = np.array([i for i, s in enumerate(sents) if P.part(s) == part], dtype=int)
         self.sents, self.all = [sents[i] for i in self.at], H
         q = torch.tensor([[a[1:] for a in F.asks(s)] for s in self.sents])
+        seen = {}                                                                             # which layer-0 states are one and the same
+        self.same = torch.tensor([seen.setdefault(H[i, k, 0].tobytes(), 4 * n + k) for n, i in enumerate(self.at) for k in range(4)])
         self.labels = {"right": q[..., 0], "wrong": q[..., 1],
                        "role": torch.tensor([[1.0 if x in s.doers else -1.0 for x in range(4)] for s in self.sents])}
 
@@ -188,12 +191,30 @@ def twins(sents):
     return tuple(map(list, zip(*pairs)))
 
 
+def check_half(credit0, pairs, what):
+    """Layer 0's shares right, (sentence, question): every twin and question by itself adds up to exactly one."""
+    a, b = (np.asarray(credit0, dtype=float)[i] for i in pairs)
+    if not np.array_equal(a + b, np.ones_like(a)):
+        raise ValueError(f"layer 0 is not exactly one half: {what}")
+
+
 def check_layer0(m, pairs, what):
     """m: layer 0's margins, (sentence, question). For the same person asked about, a twin has the same names at the same
-    places and the other answer, so its two margins are opposite numbers: one half over every single twin and question."""
+    places and the other answer, so its two margins are opposite numbers and give one half exactly."""
+    C.finite(f"layer 0 of {what}", torch.as_tensor(m))
     a, b = (torch.as_tensor(m)[i].double() for i in pairs)
     if float((a + b).abs().max()) > 1e-4 * float((a ** 2).mean().sqrt()) or float(a.abs().max()) == 0:
         raise ValueError(f"layer 0 is not exactly one half: {what}")
+    check_half(R.credit(torch.as_tensor(m)), pairs, what)
+
+
+def layer0(arm, prm, rows, scale):
+    """Layer 0's partner margins once more, with each distinct state projected once. The same name at the same place is then
+    the same number wherever it stands, and rounding inside a matrix product can't decide a question."""
+    h = torch.from_numpy(np.ascontiguousarray(rows.all[rows.at][:, :, 0])).flatten(0, 1)
+    z = [(((h - scale.mean[0]) / scale.sd[0]) @ prm[k][0])[rows.same].view(-1, 4, arm.rank) for k in ("ask", "cand")]
+    n = torch.arange(len(rows.at))[:, None]
+    return (z[0] * (z[1][n, rows.labels["right"]] - z[1][n, rows.labels["wrong"]])).sum(-1)
 
 
 def score(rows, part, work, stamp, trained):
@@ -208,8 +229,13 @@ def score(rows, part, work, stamp, trained):
             for which in ("own", "one"):
                 prm = {k.split("|")[1]: torch.from_numpy(w) for k, w in arrays.items() if k.startswith(f"{which}|")}
                 m = C.margins(P.ARMS[a], prm, rows, scale, size=P.CHUNK)
+                C.finite(f"a margin of {name}, {which}, {part}", m)                           # before it becomes a share right
                 if P.ARMS[a].task == "partner":                                              # every arm, seed and readout by itself
-                    check_layer0(m[0].view(-1, 4), pairs, f"{name}, {which}, {part}")
+                    zero = layer0(P.ARMS[a], prm, rows, scale)
+                    if float((zero.flatten() - m[0]).abs().max()) > 1e-4 * float((zero ** 2).mean().sqrt()):
+                        raise ValueError(f"layer 0 comes out in two ways: {name}, {which}, {part}")
+                    check_layer0(zero, pairs, f"{name}, {which}, {part}")
+                    m[0] = zero.flatten()
                 got[which] = R.credit(m).view(len(m), -1, 4).numpy()
                 if which == "own":
                     got["loss"] = softplus(-m.double() * torch.from_numpy(arrays["T"])[:, None]).view(len(m), -1, 4).numpy()
@@ -217,6 +243,9 @@ def score(rows, part, work, stamp, trained):
         out[name] = R.keep(R.file_of(work, f"{name}, {part}", "score"), P.sha([stamp, part, R.Pr.digest_arrays(arrays)]), make)[1]
         if any(v.shape != (P.LAYERS, len(rows.sents), 4) or not np.isfinite(v).all() for v in out[name].values()):
             raise ValueError(f"{name}: a score is missing")
+        if P.ARMS[a].task == "partner":                                                      # also for scores read back from a file
+            for which in ("own", "one"):
+                check_half(out[name][which][0], pairs, f"{name}, {which}, {part}")
     return out
 
 
@@ -230,6 +259,7 @@ def raw(rows, scale_of):
         u = (h / h.norm(dim=-1, keepdim=True)).view(len(h), -1, 4, h.shape[-1])
         out.append((u * (u[:, part.n, part.right] - u[:, part.n, part.wrong])).sum(-1))
     m = torch.cat(out, 1)
+    C.finite("a margin without a projection", m)
     check_layer0(m[0], twins(rows.sents), "no projection")
     return R.credit(m).numpy()
 
@@ -421,6 +451,14 @@ def places(stage):
             "out": at / f"shape_{'development' if stage == 'develop' else 'held'}_v1.json"}
 
 
+def attempt(stage):
+    """What an approval to go on must name: the receipt and every trace of what has been tried. Going on leaves a new trace,
+    so one approval is good for one attempt."""
+    at = places(stage)
+    left = sorted([*at["work"].parent.glob("bert_began_*.json"), *at["work"].parent.glob("resumed_*.json"), *at["work"].glob("incomplete*.json")])
+    return P.sha([P.sha(json.loads(at["receipt"].read_text())), [[p.name, hashlib.sha256(p.read_bytes()).hexdigest()] for p in left]])
+
+
 def open_folder(a):
     """A real run's first steps: gate, clean checkout, a stage that BERT hasn't begun, and a free machine."""
     gate = P.V.gate_of(a.stage)
@@ -429,13 +467,17 @@ def open_folder(a):
     R.commit(False)
     at = places(a.stage)
     if a.resume:
-        if not at["receipt"].exists() or gate.get("resume") != P.sha(json.loads(at["receipt"].read_text())):
-            raise SystemExit("no run: going on after a stop needs John's word, with this receipt's digest in shape_gate.json")
+        now = attempt(a.stage) if at["receipt"].exists() else None
+        if now is None or gate.get("resume") != now:
+            raise SystemExit(f"no run: going on after this stop needs John's word, as resume = {now} in shape_gate.json")
     elif at["began"].exists() or at["states"].exists() or at["out"].exists():
         raise SystemExit(f"no run: BERT has read this stage already, see {at['began']}. It isn't started twice")
     if at["out"].exists():
         raise SystemExit("no run: this stage is finished")
     a.machine = R.before_start(REAL, True)
+    if a.resume:                                                                              # the approval is used up here
+        n = len(list(at["work"].parent.glob("resumed_*.json"))) + 1
+        R.write_new(at["work"].parent / f"resumed_{n}.json", {"approval": gate["resume"], "commit": git("rev-parse", "HEAD")})
     a.receipt, a.states, a.work, a.out = (str(at[k]) for k in ("receipt", "states", "work", "out"))
     a.source, a.developed = str(places("develop")["work"]), str(DEVELOPED)
     at["work"].mkdir(parents=True, exist_ok=True)
