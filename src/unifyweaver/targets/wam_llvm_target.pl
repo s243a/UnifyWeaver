@@ -79,7 +79,9 @@
     % PLAWK Stage A2c: strnum-vs-double compare (implies A2a+A2b when opted in)
     llvm_awk_strnum_cmp_runtime_ir/1,    % -IR (standalone fragment; also spliced into projects)
     % PLAWK Stage A2d: strnum-vs-i64 compare (implies A2c→A2a+A2b when opted in)
-    llvm_awk_strnum_cmp_int_runtime_ir/1 % -IR (standalone fragment; also spliced into projects)
+    llvm_awk_strnum_cmp_int_runtime_ir/1, % -IR (standalone fragment; also spliced into projects)
+    % PLAWK Stage A2e: strnum slice compare (implies A2a when opted in)
+    llvm_awk_strnum_cmp_slices_runtime_ir/1 % -IR (standalone fragment; also spliced into projects)
 ]).
 
 :- use_module(library(lists)).
@@ -1259,18 +1261,18 @@ write_wam_llvm_project_(Predicates, Options, OutputFile) :-
         step_function=StepFunc,
         helper_functions=HelpersCode
     ], RuntimeFuncs0),
-    % PLAWK Stage A1/A2a/A2b/A2c/A2d: awk fatal-check, C-string strnum, numeric
-    % formatting, strnum-vs-double, and strnum-vs-i64 compare helpers are
+    % PLAWK Stage A1/A2a/A2b/A2c/A2d/A2e: awk fatal-check, C-string strnum,
+    % numeric formatting, strnum-vs-double/i64, and slice-compare helpers are
     % OPT-IN. Default main LLVM modules stay byte-identical to pre-A1/A2*
     % output. Pass emit_awk_fatal_runtime(true), emit_awk_strnum_runtime(true),
-    % emit_awk_numfmt_runtime(true), emit_awk_strnum_cmp_runtime(true), and/or
-    % emit_awk_strnum_cmp_int_runtime(true) (or append the llvm_*_runtime_ir/1
+    % emit_awk_numfmt_runtime(true), emit_awk_strnum_cmp_runtime(true),
+    % emit_awk_strnum_cmp_int_runtime(true), and/or
+    % emit_awk_strnum_cmp_slices_runtime(true) (or append the llvm_*_runtime_ir/1
     % fragments manually) when a consumer needs the helpers. A2d IMPLIES A2c
-    % (which IMPLIES A2a+A2b) so @wam_strnum_cmp_int never emits with
-    % unresolved @wam_strnum_cmp_double / @wam_looks_numeric /
-    % @wam_awk_num_text — including when prerequisite options are explicitly
-    % false. Fragments are disjoint (no duplicate declares/defines when all
-    % are enabled).
+    % (which IMPLIES A2a+A2b). A2e IMPLIES A2a only (needs @wam_strnum_cmp).
+    % Implications hold even when prerequisite options are explicitly false.
+    % Fragments are disjoint (no duplicate declares/defines when all are
+    % enabled).
     (   option(emit_awk_fatal_runtime(true), Options)
     ->  llvm_awk_fatal_runtime_ir(AwkFatalIR),
         atomic_list_concat([RuntimeFuncs0, '\n\n', AwkFatalIR], RuntimeFuncs1)
@@ -1279,6 +1281,7 @@ write_wam_llvm_project_(Predicates, Options, OutputFile) :-
     (   (   option(emit_awk_strnum_runtime(true), Options)
         ;   option(emit_awk_strnum_cmp_runtime(true), Options)
         ;   option(emit_awk_strnum_cmp_int_runtime(true), Options)
+        ;   option(emit_awk_strnum_cmp_slices_runtime(true), Options)
         )
     ->  llvm_awk_strnum_runtime_ir(AwkStrnumIR),
         atomic_list_concat([RuntimeFuncs1, '\n\n', AwkStrnumIR], RuntimeFuncs2)
@@ -1301,8 +1304,13 @@ write_wam_llvm_project_(Predicates, Options, OutputFile) :-
     ),
     (   option(emit_awk_strnum_cmp_int_runtime(true), Options)
     ->  llvm_awk_strnum_cmp_int_runtime_ir(AwkStrnumCmpIntIR),
-        atomic_list_concat([RuntimeFuncs4, '\n\n', AwkStrnumCmpIntIR], RuntimeFuncs)
-    ;   RuntimeFuncs = RuntimeFuncs4
+        atomic_list_concat([RuntimeFuncs4, '\n\n', AwkStrnumCmpIntIR], RuntimeFuncs5)
+    ;   RuntimeFuncs5 = RuntimeFuncs4
+    ),
+    (   option(emit_awk_strnum_cmp_slices_runtime(true), Options)
+    ->  llvm_awk_strnum_cmp_slices_runtime_ir(AwkStrnumCmpSlicesIR),
+        atomic_list_concat([RuntimeFuncs5, '\n\n', AwkStrnumCmpSlicesIR], RuntimeFuncs)
+    ;   RuntimeFuncs = RuntimeFuncs5
     ),
 
     % Compile predicates (native or WAM fallback). Any predicate with a
@@ -20444,10 +20452,29 @@ llvm_awk_strnum_cmp_runtime_ir(IR) :-
 %  lexical path follows A2c/A2b (rounded-double text), not hybrid %lld of
 %  the exact i64. Exact i64 formatting elsewhere is unchanged; a future
 %  separately named explicit operation may expose exact-i64 text — not here.
-%  Slice comparisons remain deferred.
+%  Slice comparisons are Stage A2e (llvm_awk_strnum_cmp_slices_runtime_ir/1).
 llvm_awk_strnum_cmp_int_runtime_ir(IR) :-
     read_template_file(
         'templates/targets/llvm_wam/runtime/awk_strnum_cmp_int.ll.mustache',
+        Template),
+    render_template(Template, [], IR).
+
+%% llvm_awk_strnum_cmp_slices_runtime_ir(-IR) is det.
+%
+%  PLAWK Stage A2e additive runtime fragment: @wam_strnum_cmp_slices (Option 2
+%  with embedded-NUL and signed-special refusal -> 2) plus small helpers.
+%  Sourced from
+%  templates/targets/llvm_wam/runtime/awk_strnum_cmp_slices.ll.mustache.
+%  Opt-in via write_wam_llvm_project/3 option
+%  emit_awk_strnum_cmp_slices_runtime(true), which also implies Stage A2a so
+%  the module never emits unresolved @wam_strnum_cmp — including when
+%  emit_awk_strnum_runtime(false) is explicit. Does NOT imply A2b/A2c/A2d.
+%  Host must already declare malloc/free and provide llvm.memcpy. No emitter
+%  callers are added; future integration must define how return code 2 is
+%  handled (must not treat 2 as an ordinary comparison failure).
+llvm_awk_strnum_cmp_slices_runtime_ir(IR) :-
+    read_template_file(
+        'templates/targets/llvm_wam/runtime/awk_strnum_cmp_slices.ll.mustache',
         Template),
     render_template(Template, [], IR).
 
