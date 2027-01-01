@@ -398,14 +398,21 @@ typed ops, the printed PTX and the order of the launches are the same as before 
   compiler. `prepare("auto")` turns to it and says why. `Native()` and `prepare("native")` never do:
   they raise `Unavailable` **[dot]**. `gpu_check_sweep.py` asks for C++ by default, and without a
   compiler its verdict is `incomplete`. `--prepare numpy` asks for the other.
-- **The boundary.** Fixed-width numbers, each array with its length, a status as the result, and no
-  exception past it. Sizes are checked before they are narrowed. The caller owns every array; what
-  the library holds between two calls is freed in a `finally` **[dot]**.
-- **The library.** It is kept in the user's cache, in a folder only they can write to, under the hash
-  of the source, the flags and the compiler's path and version. Its own hash is stored with it and
-  checked before it is loaded; a damaged one is built again. The log of a run has the compiler, the
-  flags and both hashes, and the time of a build and of a second load **[dot]**. The check builds
-  its own in the run's folder and doesn't touch the user's cache.
+- **The boundary.** Fixed-width numbers, a length for every array, a status as the result, and no
+  exception past it. Sizes are checked before they are narrowed. Every call looks at all the
+  indices that it goes by before it uses one, also after the layout was checked once; the arrays are
+  read-only besides **[dot]**. An array that is written is given with its room, and another size is
+  refused. The caller owns every array; what the library holds between two calls is freed in a `finally`.
+- **The launches' rows** are made 64 launches at a time, and checked before the first of them goes
+  out. So a narrower launch, which makes more of them, takes no more memory at once **[dot]**.
+- **The library** is kept under the hash of the source, the flags, and the compiler's path, version
+  and own file. Any place for it has to be a folder that nobody else can write to or replace, and the
+  file in it a plain one of the user's own. The user's cache is not used if it isn't like that; a
+  folder that is named is refused **[dot]**. The library's hash is stored with it and checked before it
+  is loaded, which finds damage and is no proof of who made it: the folder is what keeps others out.
+- **The check** builds its own library in a new folder of the run, loads it a second time, and logs
+  both with their times, the compiler and the hashes. `full` starts on the graph only with the library
+  that `small` had, down to the hash of the built file **[dot]**.
 
 ### Checks
 
@@ -415,32 +422,48 @@ typed ops, the printed PTX and the order of the launches are the same as before 
 - *A proof from the links alone.* `certify` takes a layout, whoever made it, and checks it against
   the definition: every node of a loop reaches the others by links inside it, each level is one over
   its highest child, so no two components reach each other, and every push and seed is there as
-  often as it should be. `full` does this after the time is taken, and its receipt isn't `complete`
-  without it. NumPy's layout isn't made again for it **[dot]**.
-- *Arrays damaged on purpose:* 19 faults in the layout are caught by `certify`, and others by the
-  library's own checks of ranges and of each launch **[dot]**.
+  often as it should be. Every array's length, kind and range is looked at first. `certify_gather`
+  does the same for what the pick reads, from the facts as read: each fact once, repeats too, in
+  their order, the numbers of children, and each category's row **[dot]**. `full` does both after the
+  time is taken, and its receipt isn't `complete` without them. NumPy's layout isn't made again for it.
+- *What a launch visits* is checked to be enough and in order: each row once, a level at a time, and
+  every row that gets a bit. A row too many would do no harm, and only the comparison with NumPy
+  would show it.
+- *Arrays damaged on purpose:* `certify` catches 19 faults in the layout, each array too short, too
+  long, out of range or of another kind, and `certify_gather` 15 more. The library catches bad
+  ranges, and lists that leave out a row, visit one twice or mix levels **[dot]**.
 - *Sanitizers.* `tests/sweep_layout_faults.cpp` runs about 3,000 graphs under address and
   undefined-behaviour checks, a chain and a loop of 200,000, links outside, sizes that don't fit,
-  and then the same graph again with the first allocation failing, the second, and so on **[dot]**.
+  the same graph again with the first allocation failing, then the second, and so on, and about
+  8,000 damaged layouts and lists handed straight to the calls that go by them **[dot]**.
 - *The answers.* Simulated counts and picks on these layouts match walks and the rule by hand.
+
+- *The whole check, full size, no GPU.* `small` and then `full` ran on the stand-in below, with the
+  simulator in the card's place, and ended `complete`. All 2,626,599 counts have the hash that #4734's
+  program gives for that file, the picks are the reference's with #4734's four numbers, and both
+  proofs held. Unlike section 5's, this stand-in has loops, one of 1,622 categories.
 
 ### How long it takes
 
 One cloud core (Xeon, 2.1 GHz), the stand-in of section 5 with loops and long chains added: 2,626,599
-nodes, 9,917,644 links, 323 loops, 273 levels. Links in memory to all that a run sends:
+nodes, 9,917,644 links, 323 loops, 273 levels. Links in memory to all that a run sends, five
+times in C++ and once in NumPy:
 
 | seconds | NumPy | C++ |
 |---|---:|---:|
-| the layout and the pick's links | 13.95 | 3.1 (3.1 to 3.3, five times) |
+| the layout and the pick's links | 13.5 | 2.9 (2.8 to 3.0) |
 | of that, the pick's links | 1.8 | 0.5 |
-| the rows of the 161 launches, with their check | 3.05 | 0.97 |
+| the rows of the 161 launches, with their check | 3.15 | 1.04 (1.01 to 1.09) |
 
 The first use adds 1.3 s to compile, later ones 2 ms. For one preparation the process held at most 0.9 GB, where NumPy
-held 1.7. The full-size proof takes 2.5 s, outside the time that counts.
+held 1.7; 53 MB of it are the rows of 64 launches. The full-size proofs take 2.8 and 1.1 s, outside
+the time that counts.
 
 **What to expect on John's PC:** 5 to 6 s from links to counts in place of 15.0, and the plan asks for
-6 or less. That is an estimate. The run there gives the parts that the last one lacked: clearing,
-lists, sending, launches, reading back, and the pick. #4734's processor program needs 4.8 s, so a
+6 or less. That is an estimate. `full` logs three times on one clock, from the links in memory and from
+the file: counts on the card, counts per category in memory, and those with the picks. The second is
+the one for the 6 s, and includes preparing what the pick reads. Beside them come the parts that the
+last run lacked: clearing, lists, sending, launches, reading back, and the pick **[dot]**. #4734's processor program needs 4.8 s, so a
 single count is at best about as fast.
 
 **Not in this version:** reading the file (11.85 s), sorting on several threads, preparing on the card.
