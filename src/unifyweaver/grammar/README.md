@@ -432,7 +432,7 @@ One small and one full run of that check at `34bd4de8`, 2026-12-31 (driver 591.7
 
 **Answers: all right.** All 18,531 sentences, 12,531 of them nested, with 4,451 parses and every fact of each. Also 20,400 odd rows, every limit from 1 to 6 passes, and launches at the sizes where a row could get lost. The kernel for all depths gives the same numbers in one launch.
 
-**Times.** Medians of 7 in ms. The CPU has 8 threads for the kernels and PyTorch uses 4. About a third of the sentences have a parse.
+**Times.** Medians of 7 in ms. The CPU has 8 threads for the kernels and PyTorch uses 4. The batches repeat 12,531 sentences, of which 3,464 (28%) have a parse, 4,105 parses in all.
 
 | Sentences | Parses | Every parse: CPU, all threads | Every parse: GPU | Text to facts: CPU, 1 thread | Text to facts: CPU, all threads | Text to facts: GPU |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -441,9 +441,9 @@ One small and one full run of that check at `34bd4de8`, 2026-12-31 (driver 591.7
 | 16,384 | 5,388 | 36.6 | 76.6 | 124.9 | 63.3 | 101.3 |
 | 262,144 | 85,892 | 495.6 | 273.9 | 2,391.0 | 1,069.0 | 228.6 |
 
-- **The card only pays off for many sentences at once.** Up to 16,384 the CPU's medians are lower, and at 262,144 the GPU's. Nothing in between was timed.
-- **The GPU's times spread widely.** Text to facts took from 219 to 503 ms at 262,144 sentences, and from 48 to 105 ms at 16,384. At 262,144 its median is even below that of a part of the same work, facts from rows, at 323 ms. The cause was not measured, so take the ratios as rough.
+- **The GPU's medians were lower only at the largest size tested,** 262,144 sentences. At the three smaller sizes the CPU's were. Where that turns was not measured.
+- **The GPU's times spread widely.** Text to facts took from 219 to 503 ms at 262,144 sentences, and from 48 to 105 ms at 16,384. At 262,144 its median is even below that of a part of the same work, facts from rows, at 323 ms. Each step was timed by itself, so they don't add up to a breakdown. The cause was not measured, so take the ratios as rough.
 - **The counting kernel alone is no faster on the card:** 50.5 ms for 262,144 sentences, and 42.7 ms on 8 CPU threads.
-- **Loading** takes 5.5, 7.3 and 5.0 s for the kernels for counts, the first pass and each further pass. The one for all depths takes 108 s, and then 175 ms for 262,144 parses, where the work of the two others isn't timed by itself.
+- **Loading** takes 5.2, 7.3 and 5.0 s for the kernels for counts, the first pass and each further pass. The one for all depths takes 108 s, and then 175 ms for 262,144 parses. The launches of the other two were not timed by themselves.
 
 The indexed clauses (`show_indexed_grammar/0`) are the other route, through the general row compiler. That compiler unrolls every call where it stands, so phrases would not be shared.
