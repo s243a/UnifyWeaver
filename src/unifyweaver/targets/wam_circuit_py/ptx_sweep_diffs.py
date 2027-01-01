@@ -414,7 +414,7 @@ class Live:
     """The facts of ``pick['table']``, nodes 1..n in two columns, as they change.
 
     ``share`` is the work that the changed part may take before the whole graph is
-    swept instead, as a part of the work for the whole graph. Updates have numbers, 1, 2 and so on: one
+    swept instead, as a part of the work for the whole graph: a finite number from 0 on. Updates have numbers, 1, 2 and so on: one
     that fails has no number. An engine has the tables of one ``Live`` at a time, the
     last that took it by starting or by ``rebuild``. All that is done with an engine
     goes by its lock, so updates and questions wait for each other, also those of
@@ -437,6 +437,8 @@ class Live:
         if {pick["asker"], pick["offered"]} != {1, 2}:
             raise ValueError("a pick from one column to the other only")
         self.counted = pick["degree"] - 1 if pick["degree"] else None
+        if not 0 <= share < float("inf"):
+            raise ValueError("share isn't a finite number from 0 on")
         if not 1 <= n <= S.MAX_ITEMS:
             raise ValueError("the graph is too large for 32-bit positions, or empty")
         self.pick, self.n, self.engine, self.share = pick, n, engine, share

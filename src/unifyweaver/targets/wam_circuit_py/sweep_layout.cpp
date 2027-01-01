@@ -372,11 +372,14 @@ struct Marks {
         }
         return all;
     }
+    bool has(u32 x) const { return x / 64 < bits.size() && bits[x / 64] >> (x % 64) & 1; }
     u32 rank(u32 x) const { return below[x / 64] + u32(__builtin_popcountll(bits[x / 64] & ((u64(1) << (x % 64)) - 1))); }
 };
 
 // Each node's links as ptx_sweep_diffs has them: `used` words from `at` on, NONE for a gap.
-// The nodes in `other`, rising, have the lists beside it in place of that.
+// The nodes in `other`, rising, have the lists beside it in place of that, which have no gaps.
+// These are the rows of the last update that took, and nobody may write to them during a call. What a
+// search reads is held to the arrays it lies in; that the rows are whole and apart is their owner's part.
 struct Links {
     u32 n;
     const i64 *at, *used;
@@ -397,12 +400,15 @@ struct Links {
         return OK;
     }
     // Where the links of x are, and the words that NumPy's search counts for it. False if they can't be there.
-    bool row(u32 x, const u32 *&from, u64 &many, u64 &counted) const {
+    // `gaps`: whether there may be any.
+    bool row(u32 x, const u32 *&from, u64 &many, u64 &counted, bool &gaps) const {
         if (at[x] < 0 || used[x] < 0 || u64(used[x]) > words || u64(at[x]) > words - u64(used[x])) return false;
+        gaps = true;
         from = to + at[x];
         many = counted = u64(used[x]);
         const u32 *k = std::lower_bound(other, other + others, x);
         if (k != other + others && *k == x) {
+            gaps = false;
             from = other_to + other_at[k - other];
             many = other_at[k - other + 1] - other_at[k - other];
             counted += many;
@@ -425,15 +431,16 @@ int32_t reach(const Links &g, u64 starts_, const u32 *start, u64 most, bool link
     }
     u64 done = 0, all = 0, many = 0, counted = 0;
     const u32 *from = nullptr;
+    bool gaps = true;
     while (!todo.empty()) {
         const u32 x = todo.back();
         todo.pop_back();
-        if (!g.row(x, from, many, counted)) return BAD_INPUT;
+        if (!g.row(x, from, many, counted, gaps)) return BAD_INPUT;
         done += 1 + counted;
         if (done > most) return TOO_WIDE;
         all += many;
         for (u64 i = 0; i < many; i++) {
-            if (from[i] == NONE) continue;
+            if (from[i] == NONE && gaps) continue;
             if (from[i] >= g.n) return BAD_INPUT;
             if (seen.add(from[i])) todo.push_back(from[i]);
         }
@@ -446,11 +453,13 @@ int32_t reach(const Links &g, u64 starts_, const u32 *start, u64 most, bool link
     o.of.reserve(all);
     o.to.reserve(all);
     for (u32 k = 0; k < o.nodes.size(); k++) {
-        g.row(o.nodes[k], from, many, counted);
+        if (!g.row(o.nodes[k], from, many, counted, gaps)) return BAD_RESULT;
         for (u64 i = 0; i < many; i++) {
-            if (from[i] == NONE) continue;
+            const u32 y = from[i];
+            if (y == NONE && gaps) continue;
+            if (!seen.has(y)) return BAD_RESULT;     // it was marked above, or the rows have changed since
             o.of.push_back(k);
-            o.to.push_back(seen.rank(from[i]));      // every one was marked above
+            o.to.push_back(seen.rank(y));
         }
     }
     return OK;

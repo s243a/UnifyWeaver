@@ -41,7 +41,7 @@ BATCH = 64                                           # launches whose lists are 
 TOO_WIDE = 5
 LAYOUT, LISTS = 10, 20                               # over these: what is wrong with the arrays, and with the lists
 WRONG = {
-    3: "the collapsed graph still has a loop", 4: "an unknown exception",
+    3: "the collapsed graph still has a loop, or the rows changed during a search", 4: "an unknown exception",
     LAYOUT + 1: "rows aren't in level order", LAYOUT + 2: "the pushes aren't grouped by row",
     LAYOUT + 3: "a push doesn't go to a higher level",
     LAYOUT + 4: "a seed lies outside the rows and columns, or out of order", LAYOUT + 5: "two nodes share a column, or one has none",
@@ -203,18 +203,24 @@ class Native:
               most: float, links: bool = False) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, int]]:
         """What ``start`` leads to over the rows ``at``, ``used``, ``to`` of a ``Rows``, with ``lists`` in
         place of some: (the nodes in order, each link of theirs as two places in that order if
-        ``links``, the work that ``Work`` counts). None as soon as the work is over ``most``."""
+        ``links``, the work that ``Work`` counts). None as soon as the work is over ``most``, a
+        finite number from 0 on.
+
+        The rows are those of the last update that took. Nobody else may write to them during the
+        call, which lets other threads run: ``Live`` holds its engine's lock. What is read is held to
+        the arrays, so a damaged row can't lead outside them. But one that isn't reached goes unseen,
+        and nothing looks whether two rows overlap: ``Rows.check`` is there for that."""
         n = len(at)
+        if not 0 <= most < float("inf"):
+            raise ValueError("not a limit of work")
         if not (at.shape == used.shape == (n,) and at.dtype == used.dtype == np.int64 and to.dtype == np.uint32 and to.ndim == 1
                 and all(x.flags.c_contiguous for x in (at, used, to)) and max(n, len(to)) <= S.MAX_ITEMS):
             raise ValueError("not the rows of a table")
         names = sorted(lists)
-        other, new = _as_u32(np.array(names, np.int64)), [_as_u32(lists[x]) for x in names]
+        other, new = _as_u32(np.array(names) if names else np.zeros(0, np.uint32)), [_as_u32(lists[x]) for x in names]
         other_at = np.cumsum([0, *map(len, new)]).astype(np.uint64)
         other_to, start = np.concatenate([np.zeros(0, np.uint32), *new]), _as_u32(start)
-        made, sizes, work, none = _P(), np.zeros(2, np.uint64), np.zeros(1, np.uint64), np.zeros(0, np.uint32)
-        if most < 0:
-            return (none.astype(np.int64), none, none, 0) if not len(start) else None
+        made, sizes, work = _P(), np.zeros(2, np.uint64), np.zeros(1, np.uint64)
         status = self.lib.sweep_reach(n, _at(at), _at(used), len(to), _at(to), len(other), _at(other), _at(other_at), len(other_to),
                                       _at(other_to), len(start), _at(start), int(min(most, 2 ** 62)), links, ctypes.byref(made),
                                       _at(sizes), _at(work))
@@ -422,13 +428,14 @@ def certify(lay: S.Layout, node: np.ndarray, nxt: np.ndarray, wanted: Optional[n
     ``wanted`` are the nodes that have one, or all if None.
     Every array is held to its length, kind and range before it is an index."""
     n, m, rows = lay.n, lay.comps, lay.rows
+    need(0 <= m <= n <= S.MAX_ITEMS and (m > 0) == (n > 0) and 0 <= rows <= 2 * n, "sizes that can't be")
+    need(wanted is None or len(wanted) <= n, "a node is wanted twice")
     have = np.ones(n, bool)
     if wanted is not None:
         have = np.bincount(_in(wanted, len(wanted), n, "the wanted nodes"), minlength=n) == 1
         need(have.sum() == len(wanted), "a node is wanted twice")
     columns = int(have.sum())
     need(lay.columns == columns, "not a column for each node, or each that is wanted")
-    need(0 <= m <= n <= S.MAX_ITEMS and (m > 0) == (n > 0) and 0 <= rows <= 2 * n, "sizes that can't be")
     node, nxt = np.asarray(node), np.asarray(nxt)
     node, nxt = _in(node, len(node), n, "the links"), _in(nxt, len(node), n, "the links")
     comp, size = _in(lay.comp, n, m, "comp"), _in(lay.size, m, n + 1, "size")
@@ -501,8 +508,9 @@ def certify(lay: S.Layout, node: np.ndarray, nxt: np.ndarray, wanted: Optional[n
 
 def certify_gather(pick: Any, gather: S.Gather, facts: np.ndarray) -> None:
     """That ``gather`` has just these facts, repeats too, each node's in the order given, and the
-    right row for each node's count. Its layout is ``certify``'s."""
+    right row for each node's count. Its layout is ``certify``'s, and has a column for every node."""
     facts, n, lay = np.asarray(facts), gather.n, gather.layout
+    need(lay.columns == n and len(lay.column) == n and (lay.column != S.NO_ROW).all(), "not a column for each node")
     need(facts.ndim == 2 and facts.dtype.kind in "iu" and lay.n == n, "not the facts of these nodes")
     many = len(facts)
     asker, offered = (_in(facts[:, pick[k] - 1].astype(np.int64) - 1, many, n, "the facts") for k in ("asker", "offered"))

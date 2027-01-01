@@ -310,6 +310,11 @@ class DamageTest(unittest.TestCase):
             with self.subTest(columns), self.assertRaisesRegex(AssertionError, "each node"):
                 N.certify(bad, self.a, self.b)
         # as many columns as it says, but one is another's or none of them
+        for name, value in (("n", 2 ** 50), ("n", -1), ("comps", 2 ** 50), ("rows", 2 ** 50), ("columns", 2 ** 50)):
+            bad = copy.copy(some)                              # refused before anything of that size is made
+            setattr(bad, name, value)
+            with self.subTest(name), self.assertRaises(AssertionError):
+                N.certify(bad, self.a, self.b, wanted)
         x = some.column.copy()
         for to in (x[2], some.columns):
             bad = copy.copy(some)
@@ -360,6 +365,12 @@ class DamageTest(unittest.TestCase):
             for name, x in arrays.items():
                 setattr(bad, name, x)
             with self.subTest(what), self.assertRaises(AssertionError):
+                N.certify_gather(pick, bad, facts)
+        bad = copy.copy(gather)                                # a layout for some nodes isn't one to pick by
+        for lay in (S.Layout(14, facts[:, 1] - 1, facts[:, 0] - 1, np.arange(13)), copy.copy(gather.layout)):
+            lay.column = np.where(np.arange(14) == 13, S.NO_ROW, lay.column)
+            bad.layout = lay
+            with self.assertRaisesRegex(AssertionError, "each node"):
                 N.certify_gather(pick, bad, facts)
         for wrong in (facts[1:], facts[::-1], facts + 1):
             with self.assertRaises(AssertionError):
@@ -515,13 +526,35 @@ class SearchTest(unittest.TestCase):
                 ("longer than the table", {"used": put(rows.used, 2, words + 1)}), ("far longer", {"used": put(rows.used, 2, 2 ** 62)}),
                 ("a link outside", {"to": put(rows.to, rows.at[2], 6)}), ("a start outside", {"start": np.array([6])}),
                 ("a start below 0", {"start": np.array([-1])}), ("a list's link outside", {"lists": {1: np.array([6], np.uint32)}}),
-                ("a list of no node", {"lists": {6: np.array([1], np.uint32)}}), ("below 0", {"lists": {-1: np.array([1], np.uint32)}}),
+                ("a gap in a list", {"lists": {1: np.array([1, D.GAP], np.uint32)}}),
+                ("a list of half a node", {"lists": {1.5: np.array([1], np.uint32)}}),
+                ("a list of halves", {"lists": {1: np.array([1.5])}}), ("a list of no node", {"lists": {6: np.array([1], np.uint32)}}), ("below 0", {"lists": {-1: np.array([1], np.uint32)}}),
                 ("other numbers", {"at": rows.at.astype(np.int32)}), ("other words", {"to": rows.to.astype(np.int64)}),
                 ("rows left out", {"used": rows.used[1:]}), ("every second", {"at": np.repeat(rows.at, 2)[::2]})):
             with self.subTest(what), self.assertRaises(ValueError):
                 NATIVE.reach(*{**tables, **change}.values(), 1e9, links=True)
-        # a damaged row that the search doesn't come to is nobody's business
+        for most in (-1, float("nan"), float("inf")):
+            with self.subTest(most=most), self.assertRaises(ValueError):
+                NATIVE.reach(*tables.values(), most)
+            with self.subTest(share=most), self.assertRaises(ValueError):
+                pick = S.lower_pick(G.PICKS, G.CLOSEST)
+                D.Live(pick, 3, [(2, 1)], D.NumpyEngine(pick), share=most)
+        # a damaged row that the search doesn't come to goes unseen: whole rows are their owner's part
         self.assertEqual(NATIVE.reach(put(rows.at, 5, -1), rows.used, rows.to, {}, start, 1e9)[0].tolist(), [0, 1, 2, 3, 4])
+
+    def test_rows_that_change_during_a_search(self):
+        """The second look at the links trusts nothing of the first: a library whose first look leaves out a node, or
+        whose second finds a row gone, says so."""
+        code, rows = N.SOURCE.read_text(), D.Rows(6, np.array([0, 1, 2, 3]), np.array([1, 2, 3, 4]), 2)
+        for old, new in (("if (seen.add(from[i])) todo", "if (from[i] != 3 && seen.add(from[i])) todo"),
+                         ("    if (!links) return OK;", "    if (!links) return OK;\n    const_cast<i64 *>(g.at)[1] = -1;")):
+            self.assertEqual(code.count(old), 1)
+            with tempfile.TemporaryDirectory() as folder:
+                source = Path(folder) / "other.cpp"
+                source.write_text(code.replace(old, new))
+                native = N.Native(cache="", source=source, flags=[f for f in N.FLAGS if f != "-O3"])
+            with self.assertRaisesRegex(AssertionError, "changed during a search"):
+                native.reach(rows.at.copy(), rows.used, rows.to, {}, np.array([0]), 1e9, links=True)
 
     def test_a_failed_search_changes_nothing(self):
         """No memory, or a wrong result: the update raises before any write, and can be given again."""
