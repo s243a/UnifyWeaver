@@ -258,8 +258,8 @@ class Place:
         self.run('reading.py', 'post', self.work, name)
         self.sessions += 1
         reply = self.reply(name, change, form)
-        self.write(reply=reply, log=log or slack(packets.messages((self.work / f'packets/{name}.txt').read_text()), reply, ts=self.sessions))
-        self.write(**{'said.json': {'version': packets.SELF + '3', 'model': packets.SELF + 'k', 'session': f'{self.sessions}.000000', 'attest': packets.SLACK_SESSION, 'reply_file': str(self.top / 'reply'), 'log_file': str(self.top / 'log')}})
+        self.write(told='I read only that thread.', reply=reply, log=log or slack(packets.messages((self.work / f'packets/{name}.txt').read_text()), reply, ts=self.sessions))
+        self.write(**{'said.json': {'version': packets.SELF + '3', 'model': packets.SELF + 'k', 'session': f'{self.sessions}.000000', 'address': f'https://x.example/p{self.sessions}000000', 'told_file': str(self.top / 'told'), 'attest': packets.SLACK_SESSION, 'reply_file': str(self.top / 'reply'), 'log_file': str(self.top / 'log')}})
         return self.run('reading.py', 'thread', self.work, name, self.top / 'said.json', fails=fails)
 
     @contextlib.contextmanager
@@ -283,7 +283,7 @@ def place(tmp_path):
         d.mkdir(parents=True)
     shutil.copy(f'{HERE}/../search_lists/run/seen_texts.json', there / 'search_lists/run')
     (there / 'amounts/run/items.jsonl').unlink(missing_ok=True)
-    (tmp_path / '.gitignore').write_text('work\nrelever\n__pycache__\nreply\nlog\nsent\n*.json\n!prototypes/**/*.json\nbin\n')
+    (tmp_path / '.gitignore').write_text('work\nrelever\n__pycache__\ntold\nreply\nlog\nsent\n*.json\n!prototypes/**/*.json\nbin\n')
     for k in (0, 1):
         with gzip.open(corpus / f'{k}.jsonl.gz', 'wt') as f:
             f.writelines(json.dumps({'_id': r['id'], 'title': r['title'], 'text': r['text']}) + '\n' for r in rows()[k::2])
@@ -345,7 +345,7 @@ def test_rehearsal(place):
     place.run('reading.py', 'post', w, 't000', fails='is done for C')
     receipt = w / 'receipts/t000_C.json'
     for path, old, new, why in ((receipt, '"tool_calls": -1', '"tool_calls": 0', 'not a thread as it was shown'), (w / 'replies/t000_C.txt', 'yes', 'no', 'of another packet or reply'), (w / 'setup/kimi.json', 'a note', 'no note', 'not a thread as it was shown'),
-                                (w / 'receipts/t000_C.try2.json', '"started": "2', '"started": "3', 'not its receipt'), (w / 'logs/t000_C.log', '> 0 yes', '> 0 no', 'not the thread that was filed'),
+                                (w / 'receipts/t000_C.try2.json', '"started": "2', '"started": "3', 'not its receipt'), (w / 'logs/t000_C.told.txt', 'only', 'not only', 'not the thread that was filed'), (w / 'logs/t000_C.log', '> 0 yes', '> 0 no', 'not the thread that was filed'),
                                 (w / 'logs/t000_C.log', 'metres', 'feet', 'not the thread that was filed')):
         with place.fault(path, old, new):
             place.step('collect', fails=why)

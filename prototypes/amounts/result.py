@@ -124,14 +124,14 @@ def slack(work, name, end, number, setup):
     here = f'{name}_C'
     sent, reply, text, before = (base.get(work, p) for p in (f'packets/{name}.txt', f'replies/{here}{end}.txt', f'receipts/{here}{end}.json', f'receipts/{here}.try{number}.json'))
     r, before = json.loads(text), json.loads(before)
-    if set(r) != packets.RECEIPT or (r['packet'], r['reader'], r['program'], r['try']) != (name, 'C', 'kimi', number) or {k: r[k] for k in before} != before:
+    if set(r) != packets.RECEIPT | packets.SLACK_MORE or (r['packet'], r['reader'], r['program'], r['try']) != (name, 'C', 'kimi', number) or {k: r[k] for k in before} != before:
         raise SystemExit(f'{here}{end}: not its receipt')
     if r['sent'] != packets.sha(sent) or r['reply'] != packets.sha(reply):
         raise SystemExit(f'{here}{end}: the receipt is of another packet or reply')
     if r['setup'] != setup['sha256'] or r['attest'] != packets.SLACK_SESSION or {r['tools_offered'], r['tool_calls']} != {packets.NOT_SHOWN}:
         raise SystemExit(f'{here}{end}: not a thread as it was shown')
-    log = base.get(work, f'logs/{here}{end}.log')
-    if r['log'] != packets.sha(log) or reading.read_thread(log.decode(), sent.decode(), setup) != (reply.decode().strip(), r['session']):
+    log, told = (base.get(work, f'logs/{here}{end}.{k}') for k in ('log', 'told.txt'))
+    if r['told'] != packets.sha(told) or r['log'] != packets.sha(log) or reading.read_thread(log.decode(), sent.decode(), setup) != (reply.decode().strip(), r['session']):
         raise SystemExit(f'{here}{end}: not the thread that was filed')
     return packets.answers(reply.decode(), packets.asked(sent.decode())), r, packets.sha(text)
 
@@ -166,7 +166,7 @@ def interval(d, level):
 
 def without_the_third(out, rows, votes, label, losses):
     """What hangs on the third reader, whose session nobody could check. The primary answers stay as they are."""
-    out.append('How much hangs on the third reader (97.5% intervals, for description only)')
+    out.append('How much hangs on the third reader (97.5% intervals, for description only). That the three readings agree would not show that every way of settling agrees; the worst and the best are given apart.')
     kinds = {'A alone': lambda v: v['A'], 'B alone': lambda v: v['B'], 'only where A and B agree': lambda v: v['A'] if v['A'] == v['B'] else 'broken'}
     for title, b, a in (('CONVERTING', 'converted', 'model'), ('WHOSE', 'both', 'cheap')):
         low_enough = {}
@@ -204,7 +204,8 @@ def without_the_third(out, rows, votes, label, losses):
 def text_of(rows, votes, fitted, count):
     label = settle(votes, len(rows))
     c = collections.Counter(label.values())
-    out = ['The draw: ' + '; '.join(f'{k} {v}' for k, v in count.items()) + '.',
+    out = ['Right means that the sentence gives this size for the thing itself. What only follows from a part or from the whole counts as unknown. So this is not about everything that a sentence implies.',
+           'The draw: ' + '; '.join(f'{k} {v}' for k, v in count.items()) + '.',
            f"{len(rows)} statements: " + ', '.join(f'{c[a]} {a}' for a in (*packets.ANSWERS, 'unsettled')) + f". The first two readers agree on {sum(v['A'] == v['B'] for v in votes.values())}. Broken and unsettled ones are left out."]
     third = collections.Counter((v['A'], v['B'], v['C']) for v in votes.values() if 'C' in v)
     out.append(f"Of {sum(third.values())} that they differ on, the third sides with A (Claude) on {sum(n for (a, _, x), n in third.items() if x == a)} and with B (Gemini) on {sum(n for (_, b, x), n in third.items() if x == b)}.")

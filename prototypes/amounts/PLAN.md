@@ -1,6 +1,6 @@
 # Plan: does converting units help a filter, and do Prolog's rules add to that?
 
-**Status:** a plan. The code and a second practice are done. Nothing is drawn, scored or judged for the test. That waits for John, as the end of this page says.
+**Status:** John said yes to the test on Jan 1, 2027. `frozen.json`, once it is here, locks it.
 
 ## Why
 
@@ -20,7 +20,7 @@ In practice a language model often got "more" and "less" wrong when the statemen
 
 ## What is judged
 
-One statement a sentence, one sentence an article (`statements.py`): height, length, width, depth, height above sea level, area or weight. The thing is drawn among the sentence's noun phrases, and the number near any amount of the right kind, always in a unit that the sentence doesn't use. Area is asked as "has an area of". Readers follow [CODEBOOK.md](CODEBOOK.md). *Right* means yes. *No* and *unknown* are both "not supported" for a filter, and are also reported apart.
+One statement a sentence, one sentence an article (`statements.py`): height, length, width, depth, height above sea level, area or weight. The thing is drawn among the sentence's noun phrases, and the number near any amount of the right kind, always in a unit that the sentence doesn't use. Area is asked as "has an area of". Readers follow [CODEBOOK.md](CODEBOOK.md). *Right* means yes: the sentence gives such a size **for the thing itself**. What only follows from a part or from the whole counts as *unknown*, so this is not about everything that a sentence implies. *No* and *unknown* are both "not supported" for a filter, and are also reported apart.
 
 - **Who gets in.** A sentence counts if `amounts.pl` finds an amount of the right kind in it, whoever it belongs to. Whether its rules can answer plays no part, so statements that they can't answer stay in.
 - **Clear numbers.** After both are turned into the base unit, the number is at least a tenth of the bound away from **every** finite bound of **every** amount of that kind, not only from the one it was drawn near. So it never hangs on whether a limit is included, on rounding or on which ton is meant. It may lie inside a range or beyond an open limit, and the answer is then often *unknown*.

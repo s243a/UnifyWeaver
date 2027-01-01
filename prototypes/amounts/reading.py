@@ -21,7 +21,7 @@ spec = importlib.util.spec_from_file_location('reading_of_lengths', f'{packets.H
 base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)          # it imports the packets.py above
 data, new, begin, stop = base.data, base.new, base.begin, base.stop
-SAID = {'reply_file', 'log_file', 'version', 'model', 'session', 'attest'}
+SAID = {'reply_file', 'log_file', 'told_file', 'address', 'version', 'model', 'session', 'attest'}
 HEAD = re.compile(r'^(?:=== THREAD PARENT MESSAGE ===|--- Reply (\d+) of (\d+) ---)\nFrom: .* \((\w+)\)\nTime: .*\nMessage TS: ([\d.]+)\n', re.M)
 
 
@@ -118,8 +118,10 @@ def thread(work, name, found):
     if set(x) != SAID or not all(isinstance(v, str) and v for v in x.values()) or x['attest'] != packets.SLACK_SESSION or any(not x[v].startswith(packets.SELF) for v in ('version', 'model')):
         raise SystemExit(f'the file needs exactly {sorted(SAID)}, and what it says must be true')
     row, sent, how = json.loads(data(f'{work}/receipts/{here}.try{k}.json')), data(f'{work}/packets/{name}.txt').decode(), json.loads(data(f'{work}/setup/kimi.json'))
-    log, reply = data(x.pop('log_file')), data(x.pop('reply_file')).decode()
+    log, reply, told = data(x.pop('log_file')), data(x.pop('reply_file')).decode(), data(x.pop('told_file'))
     try:
+        if not told.strip() or x['session'].replace('.', '') not in x['address']:
+            raise ValueError('not what the reader said about itself, or the address of another thread')
         if row['sent'] != packets.sha(sent) or read_thread(log.decode(), sent, how) != (reply.strip(), x['session']):
             raise ValueError('another packet, reply or thread')
     except (ValueError, KeyError) as e:
@@ -128,8 +130,9 @@ def thread(work, name, found):
     fine = packets.answers(reply, packets.asked(sent)) is not None
     end = '' if fine else '.bad' if k == 1 else '.bad2'
     new(f'{work}/logs/{here}{end}.log', log)
+    new(f'{work}/logs/{here}{end}.told.txt', told)
     new(f'{work}/replies/{here}{end}.txt', reply.encode())
-    new(f'{work}/receipts/{here}{end}.json', {**x, **row, 'program': 'kimi', 'tools_offered': packets.NOT_SHOWN, 'tool_calls': packets.NOT_SHOWN, 'reply': packets.sha(reply), 'log': packets.sha(log), 'first_try': packets.sha(data(first)) if k == 2 else None})
+    new(f'{work}/receipts/{here}{end}.json', {**x, **row, 'told': packets.sha(told), 'program': 'kimi', 'tools_offered': packets.NOT_SHOWN, 'tool_calls': packets.NOT_SHOWN, 'reply': packets.sha(reply), 'log': packets.sha(log), 'first_try': packets.sha(data(first)) if k == 2 else None})
     print(here, 'filed' if fine else 'NOT in the right form' + (': once more, in a new thread' if k == 1 else ' twice: ask first'))
 
 
