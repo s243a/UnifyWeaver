@@ -50,8 +50,8 @@ swipl -g run_tests -t halt tests/core/test_wam_llvm_awk_strnum_cmp_int_investiga
 
 ```
 wam_strnum_cmp_int
-  -> sitofp i64 %bval to double     (exactly once; no extra rounding op)
-  -> wam_strnum_cmp_double          (A2c)
+  -> sitofp i64 %bval to double     (the one NEW RHS conversion)
+  -> wam_strnum_cmp_double          (A2c; %as and %akind passed unchanged)
        -> wam_looks_numeric         (A2a)
        -> strtod / strcmp           (host libc)
        -> wam_awk_num_text          (A2b; lexical only)
@@ -59,8 +59,16 @@ wam_strnum_cmp_int
             -> snprintf             (host libc, inside A2b)
 ```
 
-Exactly **one** lexical formatter: A2b `@wam_awk_num_text` via A2c. No `%lld`
-buffer, no new libc declarations in this fragment.
+There is exactly **one new RHS conversion** in this fragment: `sitofp i64 %bval
+to double`. A2b's existing integral-classification round trip (`fptosi` /
+`sitofp` inside `@wam_awk_num_is_integral`) is a **format choice** for picking
+`%.0f` vs `%.6g` -- it is not an extra rounding of the compare operand. Exactly
+**one** lexical formatter: A2b `@wam_awk_num_text` via A2c. No `%lld` buffer, no
+new libc declarations in this fragment.
+
+Pinned wrapper body (comments/labels excluded) is exactly three instructions:
+`sitofp` / `call @wam_strnum_cmp_double` / `ret` -- suite-asserted so no extra
+rounding op or replacement formatter can slip in.
 
 ### Libc declarations
 
@@ -120,11 +128,20 @@ become agreements under the port.
 
 ## Compatibility tests
 
-| Suite | expected |
-|-------|---------:|
-| `tests/core/test_wam_llvm_awk_strnum_cmp_int_runtime.pl` | 11 |
-| `tests/core/test_wam_llvm_awk_strnum_cmp_int_investigation.pl` | 4 |
-| A1 / A2a / A2b / A2c | 16 / 17 / 16 / 18 |
+| Suite | expected | CI? |
+|-------|---------:|:---:|
+| `tests/core/test_wam_llvm_awk_strnum_cmp_int_runtime.pl` | 12 | yes (fail-closed `plunit_counts`) |
+| `tests/core/test_wam_llvm_awk_strnum_cmp_int_investigation.pl` | 4 | **no** -- local characterization receipts only |
+| A1 / A2a / A2b / A2c | 16 / 17 / 16 / 18 | yes (existing steps) |
+
+The investigation suite re-drives the hybrid extract vs gawk (helper-level) and
+default-emission isolation; it is **not** part of the A2d CI step and does not
+need to be added to CI.
+
+Native Integer regression (in the 12-test CI suite): compiled Prolog
+`a2d_i64_eq/2` (`X =:= Y`) keeps `2^53` and `2^53+1` **distinct** under both
+default and A2d-enabled modules (identical miss/hit exits), while
+`@wam_strnum_cmp_int` equates them numerically -- John's exact-i64 condition.
 
 ### Base-fail / head-pass
 

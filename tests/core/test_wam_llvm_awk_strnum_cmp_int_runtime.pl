@@ -22,11 +22,18 @@
       llvm_awk_strnum_cmp_runtime_ir/1,
       llvm_awk_numfmt_runtime_ir/1,
       llvm_awk_strnum_runtime_ir/1,
-      llvm_awk_fatal_runtime_ir/1
+      llvm_awk_fatal_runtime_ir/1,
+      wam_llvm_last_compile_counts/2,
+      clear_llvm_foreign_kernel_specs/0
     ]).
 
 :- dynamic user:awk_strnum_cmp_int_marker/0.
 user:awk_strnum_cmp_int_marker.
+
+% Native Integer =:= path used by John's exact-i64 regression (not the AWK
+% adapter). Lives in user: so write_wam_llvm_project can compile it.
+:- dynamic user:a2d_i64_eq/2.
+user:a2d_i64_eq(X, Y) :- X =:= Y.
 
 clang_available :-
     catch(( process_create(path(clang), ['--version'],
@@ -38,9 +45,13 @@ gawk_available :-
                            [stdout(null), stderr(null), process(Pid)]),
             process_wait(Pid, exit(0)) ), _, fail).
 
+llc_available :-
+    catch(llvm_tool('llc', _), _, fail).
+
 tools_available :-
     clang_available,
-    gawk_available.
+    gawk_available,
+    llc_available.
 
 cmpi_opts(Extra, Opts) :-
     merge_options(Extra,
@@ -54,14 +65,16 @@ cmpi_opts(Extra, Opts) :-
 test(fragment_defines_thin_wrapper_and_documents_prereqs) :-
     llvm_awk_strnum_cmp_int_runtime_ir(IR),
     assertion(sub_atom(IR, _, _, _, 'define i32 @wam_strnum_cmp_int')),
-    assertion(sub_atom(IR, _, _, _, 'sitofp i64 %bval to double')),
-    assertion(sub_atom(IR, _, _, _, '@wam_strnum_cmp_double')),
     assertion(sub_atom(IR, _, _, _, 'emit_awk_strnum_cmp_int_runtime(true)')),
     assertion(sub_atom(IR, _, _, _, 'Deliberate deviation from hybrid')),
     assertion(sub_atom(IR, _, _, _, 'Pointer / buffer preconditions')),
-    % Exactly one sitofp; no hybrid exact-i64 lexical path / no new formatter.
-    count_substr(IR, 'sitofp i64', SitofpN),
-    assertion(SitofpN == 1),
+    % Exact body pin (comments/labels stripped): only the three Option-2 ops.
+    wrapper_body_instructions(IR, Instrs),
+    assertion(Instrs == [
+        'sitofp i64 %bval to double',
+        'call i32 @wam_strnum_cmp_double(i8* %as, i8 %akind, double %ci.bv)',
+        'ret i32 %ci.r'
+    ]),
     assertion(\+ sub_atom(IR, _, _, _, '@.wam_strnum_int_fmt')),
     assertion(\+ sub_atom(IR, _, _, _, 'alloca [32 x i8]')),
     assertion(\+ sub_atom(IR, _, _, _, 'call i32 (i8*, i64, i8*, ...) @snprintf')),
@@ -290,6 +303,34 @@ test(numeric_branch_caller_kinds_and_small_controls) :-
     assert_cmp_int("9007199254740993", 0, Pow53p2, -1),
     assert_cmp_int("9007199254740993", 1, Pow53p1, 0).
 
+test(native_i64_keeps_pow53_neighbors_distinct_default_and_a2d) :-
+    % John's exact-integer condition: 2^53 and 2^53+1 remain DISTINCT on the
+    % generated native Integer =:= path (icmp i64), both with default emit and
+    % with A2d enabled (identical results). The AWK adapter @wam_strnum_cmp_int
+    % meanwhile equates them numerically via sitofp -- that collapse is confined
+    % to the AWK-compatible compare path.
+    Pow53 is 1 << 53,
+    Pow53p1 is Pow53 + 1,
+    native_i64_eq_exit(Pow53, Pow53p1, [], ExitDefNe),
+    assertion(ExitDefNe == 255),   % miss: not equal
+    native_i64_eq_exit(Pow53, Pow53p1,
+                       [emit_awk_strnum_cmp_int_runtime(true),
+                        foreign_lowering(true)],
+                       ExitA2dNe),
+    assertion(ExitA2dNe == 255),
+    assertion(ExitDefNe == ExitA2dNe),
+    native_i64_eq_exit(Pow53, Pow53, [], ExitDefEq),
+    assertion(ExitDefEq == 0),
+    native_i64_eq_exit(Pow53, Pow53,
+                       [emit_awk_strnum_cmp_int_runtime(true),
+                        foreign_lowering(true)],
+                       ExitA2dEq),
+    assertion(ExitA2dEq == 0),
+    assertion(ExitDefEq == ExitA2dEq),
+    % AWK adapter (numeric kind) collapses the pair under double semantics.
+    assert_cmp_int("9007199254740992", 0, Pow53p1, 0),
+    assert_cmp_int("9007199254740993", 0, Pow53, 0).
+
 test(hybrid_exact_lld_disagrees_port_matches_gawk_on_discriminator) :-
     % Receipt: hybrid %lld path vs port on the kind-1 nonnumeric discriminator.
     Left = "9007199254740992x",
@@ -333,6 +374,111 @@ entry:
 :- end_tests(wam_llvm_awk_strnum_cmp_int_runtime).
 
 % ---- helpers ---------------------------------------------------------------
+
+%% wrapper_body_instructions(+IR, -InstrAtoms)
+%  Extract @wam_strnum_cmp_int define body, drop comments and labels, keep
+%  instruction lines with SSA names stripped of leading "%name = ".
+wrapper_body_instructions(IR, Instrs) :-
+    sub_atom(IR, Start, _, _, 'define i32 @wam_strnum_cmp_int'),
+    !,
+    sub_atom(IR, Start, _, 0, FromDef),
+    sub_atom(FromDef, _, _, AfterBrace, '{'),
+    sub_atom(FromDef, _, AfterBrace, 0, AfterOpen),
+    sub_atom(AfterOpen, EndBody, _, _, '\n}'),
+    !,
+    sub_atom(AfterOpen, 0, EndBody, _, Body),
+    atomic_list_concat(Lines0, '\n', Body),
+    findall(Instr,
+            (   member(Line0, Lines0),
+                normalize_space(atom(Line), Line0),
+                Line \== '',
+                \+ sub_atom(Line, 0, 1, _, ';'),
+                \+ ( sub_atom(Line, _, 1, 0, ':'),
+                     \+ sub_atom(Line, _, _, _, ' ') ),
+                (   sub_atom(Line, EqPos, _, _, ' = ')
+                ->  AfterEq is EqPos + 3,
+                    sub_atom(Line, AfterEq, _, 0, Instr0),
+                    normalize_space(atom(Instr), Instr0)
+                ;   Instr = Line
+                )
+            ),
+            Instrs).
+
+%% native_i64_eq_exit(+LeftI64, +RightI64, +ExtraOpts, -ExitCode)
+%  Compile user:a2d_i64_eq/2 (X =:= Y) via write_wam_llvm_project, seed both
+%  args as Integer %Value payloads, run_loop, exit 0 on hit / 255 on miss.
+native_i64_eq_exit(Left, Right, ExtraOpts, ExitCode) :-
+    clear_llvm_foreign_kernel_specs,
+    tmp_root(Root),
+    format(atom(Name0), 'uw_awk_scmpi_i64_~w_~w', [Left, Right]),
+    sanitize_name(Name0, Name),
+    directory_file_path(Root, Name, Dir),
+    clean_dir(Dir),
+    make_directory_path(Dir),
+    directory_file_path(Dir, 'i64_eq.ll', LLPath),
+    merge_options(ExtraOpts,
+                  [ module_name(Name),
+                    foreign_lowering(true),
+                    target_datalayout('')
+                  ],
+                  Opts),
+    write_wam_llvm_project([user:a2d_i64_eq/2], Opts, LLPath),
+    wam_llvm_last_compile_counts(IC, LC),
+    format(string(Driver),
+'define i32 @main() {
+entry:
+  %a1_0 = insertvalue %Value undef, i32 1, 0
+  %a1 = insertvalue %Value %a1_0, i64 ~d, 1
+  %a2_0 = insertvalue %Value undef, i32 1, 0
+  %a2 = insertvalue %Value %a2_0, i64 ~d, 1
+  %vm = call %WamState* @wam_state_new(
+      %Instruction* getelementptr ([~d x %Instruction], [~d x %Instruction]* @module_code, i32 0, i32 0),
+      i32 ~d,
+      i32* getelementptr ([~d x i32], [~d x i32]* @module_labels, i32 0, i32 0),
+      i32 ~d)
+  call void @wam_set_reg(%WamState* %vm, i32 0, %Value %a1)
+  call void @wam_set_reg(%WamState* %vm, i32 1, %Value %a2)
+  %ok = call i1 @run_loop(%WamState* %vm)
+  br i1 %ok, label %hit, label %miss
+hit:
+  ret i32 0
+miss:
+  ret i32 255
+}
+', [Left, Right, IC, IC, IC, LC, LC, LC]),
+    setup_call_cleanup(
+        open(LLPath, append, Out, [encoding(utf8)]),
+        ( nl(Out), write(Out, Driver) ),
+        close(Out)),
+    directory_file_path(Dir, 'i64_eq.o', OPath),
+    directory_file_path(Dir, 'i64_eq.bin', BinPath),
+    llvm_tool('llc', Llc),
+    process_create(Llc,
+                   ['-filetype=obj', '-relocation-model=pic', LLPath, '-o', OPath],
+                   [stdout(pipe(O1)), stderr(pipe(E1)), process(P1)]),
+    read_string(O1, _, _), read_string(E1, _, E1s),
+    close(O1), close(E1), process_wait(P1, S1),
+    ( S1 == exit(0)
+    ->  true
+    ;   format(user_error, '~n[a2d i64 llc]~n~w~n', [E1s]),
+        throw(a2d_i64_llc_failed(S1))
+    ),
+    process_create(path(clang), [OPath, '-o', BinPath, '-lm'],
+                   [stdout(pipe(O2)), stderr(pipe(E2)), process(P2)]),
+    read_string(O2, _, _), read_string(E2, _, E2s),
+    close(O2), close(E2), process_wait(P2, S2),
+    ( S2 == exit(0)
+    ->  true
+    ;   format(user_error, '~n[a2d i64 clang]~n~w~n', [E2s]),
+        throw(a2d_i64_clang_failed(S2))
+    ),
+    native_c_locale_env(Env),
+    process_create(BinPath, [],
+                   [stdout(null), stderr(null), process(BP), environment(Env)]),
+    process_wait(BP, exit(ExitCode0)),
+    ExitCode = ExitCode0,
+    clear_llvm_foreign_kernel_specs,
+    garbage_collect.
 
 count_substr(Text, Sub, N) :-
     atom_string(Sub, SubS),

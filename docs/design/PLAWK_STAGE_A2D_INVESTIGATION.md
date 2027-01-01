@@ -8,8 +8,13 @@ hybrid *helper body* extract directly. There is no PLAWK-on-`main` emitter
 call site of `@wam_strnum_cmp_int` to quote. **Distinct** from the hybrid
 field route `@wam_atom_field_strnum_cmp_int` (`fields.ll.mustache`), which
 wraps field extract + optional fast i64 parse and only calls
-`@wam_strnum_cmp_int` on its slow path with kind=1 -- that route is out of
-scope here and must not be conflated with this helper characterization.
+`@wam_strnum_cmp_int` on its slow path with kind=1 -- that route is a
+**separate** field helper and must not be conflated with this helper
+characterization.
+
+The plunit file `tests/core/test_wam_llvm_awk_strnum_cmp_int_investigation.pl`
+(4 tests) is a **local characterization receipt** only -- it is **not** in the
+hosted A2d CI step (that step runs the larger port suite alone).
 
 **Depends on:** Stage A2c on `main` (merge `aced29de9f35c95219a57796b3bf5beab66a7950`).
 
