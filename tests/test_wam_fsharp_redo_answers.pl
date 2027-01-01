@@ -872,6 +872,22 @@ user:rd_select_goal(V) :- user:rd_list(K, L), G = select(X, L, _), call(G), V is
 user:rd(rd_is_list).
 user:rd_is_list(V) :- user:rd_list(V, L), is_list(L).
 user:rd_is_list(V) :- member(L-V, [[]-5, [_]-6, [1|_]-7, [1, 2|a]-8, a-9, _-10, f([])-11]), is_list(L).
+% A list that leads back into itself is none, but one that only holds such a
+% term, or holds its own tail as an element, is.
+user:rd_loop(1, L) :- L = [1|L].
+user:rd_loop(2, L) :- L = [1, 2|T], T = [3|L].
+user:rd_loop(3, L) :- L = [1, 2, 3, 4, 5|T], T = [6, 7, 8|T].
+user:rd_loop(4, L) :- C = [1|C], L = [C, 2].
+user:rd_loop(5, L) :- L = [E, E|E], E = [1].
+user:rd_loop(6, L) :- append([1], [2], E), L = [E|T], T = [E|E].
+user:rd(rd_is_list_loop).
+user:rd_is_list_loop(V) :- user:rd_loop(K, L), ( is_list(L) -> V = K ; V is 10 + K ).
+user:rd(rd_atom_chars_not).
+user:rd_atom_chars_not(V) :- atom_chars(A, []), atom_length(A, V).
+user:rd_atom_chars_not(V) :-
+    member(L-V, [[a, bc]-1, [a, _]-2, [a, f(b)]-3, [a|_]-4, [a|b]-5, [a, []]-6, [a, b]-7]),
+    catch(atom_chars(_, L), _, fail).
+user:rd_atom_chars_not(V) :- user:rd_loop(V, L), V < 4, catch(atom_chars(_, L), _, fail).
 user:rd(rd_atom_chars).
 user:rd_atom_chars(V) :- X = b, atom_chars(V, [a, X, c]).
 user:rd_atom_chars(V) :- append([a], [b], L), atom_chars(V, L).

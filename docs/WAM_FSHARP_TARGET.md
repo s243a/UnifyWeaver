@@ -202,6 +202,8 @@ that walks a list must accept both encodings.  The `flattenList`
 helper in `wam_fsharp_target.pl` (emitted into the runtime) does this
 once for all list-consuming builtins (`append/3`, `length/2`,
 `reverse/2`, `nth0/3`, `member/2`, `select/3`, `is_list/1`, ...).
+It returns `None` for an open or improper list, and for a chain that
+leads back into itself (`L = [1|L]`).
 
 **Empty list equivalence.**  `VList []` and `Atom "[]"` both denote
 Prolog's empty list.  Both shapes appear because two materialisation

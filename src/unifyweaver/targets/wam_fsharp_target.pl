@@ -2782,13 +2782,26 @@ and flattenList (s: WamState) (v: Value) : Value list option =
     // chooses Str(''[|]'') when the tail is unbound during build, so
     // even fully-ground source-level list literals can show up as
     // cons-cell chains after a SetVariable + PutStructure pair.
-    let rec walk acc v =
+    //
+    // A chain whose tail leads back into itself (L = [1|L]) is not a list
+    // either.  It can only do so through a bound variable, so a tail that is
+    // the same variable as `mark` ends the walk.  The mark moves on after
+    // 2, 4, 8, ... variables (Brent), which finds a loop of any length.
+    let rec walk acc mark left span v =
+        match v with
+        | Unbound vid when vid = mark -> None
+        | Unbound vid when left = 0   -> cell acc vid span (2 * span) v
+        | Unbound _                   -> cell acc mark (left - 1) span v
+        | _                           -> cell acc mark left span v
+    and cell acc mark left span v =
         match derefVar s.WsBindings v with
         | VList xs            -> Some (List.rev acc @ xs)
         | Atom "[]"           -> Some (List.rev acc)
-        | Str ("[|]", [h; t]) -> walk (h :: acc) t
+        | Str ("[|]", [h; t]) -> walk (h :: acc) mark left span t
         | _                   -> None
-    walk [] v
+    match v with
+    | VList xs -> Some xs
+    | _        -> walk [] System.Int32.MinValue 0 1 v
 
 and termEqual (a: Value) (b: Value) (s: WamState) : bool =
     // Standard-order structural equality (Prolog ==/2): like unifyTerms
