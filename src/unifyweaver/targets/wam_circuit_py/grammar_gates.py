@@ -15,15 +15,22 @@ The share of one reading is its own weight over that sum.
 **What a gate is made of** (John's idea). In log-odds, a rule's gate is a sum:
 
     own[r]                                  the rule's own importance
-    + sum over groups m of r of  share[r, m] * (group[m, main]
-                                     + group[m, k] for each clause kind k around it)
+    + sum over groups m of  share[r, m] * (group[m, main]
+                                + group[m, k] for each clause kind k around it)
     + types[r, role, type]                  for each noun that fills a role in it
     + sum over k of  basis[r, k] * strength[k] * h_k(sentence)
 
 - The groups are microtheories. If a group only ever added one number, the sum
   could be folded into ``own``. It earns its place by depending on where the
   rule is used: in the main clause, inside a relative clause, inside a purpose.
-- A rule in several groups gets ``1/number of groups`` of each.
+- **Inheritance is implication.** A group can imply another: what is in
+  ``intention`` is in ``travel``. A hard implication, stated in Prolog, always
+  holds. A soft one holds to a degree that is a gate of its own: a number from 0
+  to 1 that is trained, and that the clauses around the rule can move.
+  Chains multiply, and of several chains to one group the strongest counts, so
+  a group that is reached twice isn't counted twice. ``share[r, m]`` is that
+  degree, 1 for the groups that hold the rule directly, over the sum for all
+  groups of ``r``.
 - ``basis`` holds directions in the space of rules, such as the top singular
   vectors of the table "which rules are valid for which sentence"
   (``rule_basis``). ``h`` is a linear map from a sentence's embedding to a
@@ -33,13 +40,16 @@ The share of one reading is its own weight over that sum.
 **Trust adds up, scope does not.** A rule that doesn't apply at all is switched
 off: leave it out of the grammar (``without(...)``), or give ``scope``, one
 yes or no per sentence and rule. No sum of importances brings it back.
+``GateGrammar.scope`` makes one from the groups that are off. There a hard
+implication works backwards: with ``acts_on`` off, ``passive_voice`` is off. A
+soft one doesn't.
 
 **A gate never touches the status.** ``complete``, ``unsupported`` and
 ``no_parse`` come from the exact parser. Low trust is not a missing parse, and a
 sentence whose readings all weigh nothing is one to abstain on (``verdict``).
 
 Only sums of these parts are seen in the data, so single numbers in ``own``,
-``group`` and ``types`` mean little by themselves. ``penalty`` keeps them small.
+``group``, ``types`` and the implications mean little by themselves. ``penalty`` keeps them small.
 This is a CPU reference with no claim that gates help: that takes judged
 sentences of this grammar, which don't exist yet.
 """
@@ -47,6 +57,7 @@ sentences of this grammar, which don't exist yet.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import combinations
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import torch
@@ -86,16 +97,32 @@ class GateGrammar:
         self.clauses: List[str] = tables["clauses"]
         self.root: int = tables["root"]
         self.words: int = tables["words"]
-        self.share = torch.zeros(len(self.rules), len(self.groups), dtype=torch.float64)
+        self.direct = torch.zeros(len(self.rules), len(self.groups), dtype=torch.float64)
         for r, rule in enumerate(tables["rules"]):
             for name in rule["groups"]:
-                self.share[r, self.groups.index(name)] = 1 / len(rule["groups"])
+                self.direct[r, self.groups.index(name)] = 1
+        at = self.groups.index
+        # (group, parent, where a soft one starts, or None for a hard one)
+        self.implies: List[Tuple[int, int, Optional[float]]] = [(at(a), at(b), s) for a, b, s in tables["implies"]]
+        self.needs: List[List[int]] = [[at(g) for g in needed] for _, *needed in tables["needs"]]
         self.symbols: Dict[int, Mapping[str, Any]] = {s["id"]: s for s in tables["symbols"]}
 
     def encode(self, sentences: Sequence[str]) -> List[Optional[List[int]]]:
         """Word numbers per sentence, or None where the host refuses the text."""
         rows = _swipl("encode", {**self._request, "inputs": [quoted(s) for s in sentences]})["rows"]
         return [None if r is None else r[1:1 + r[0]] for r in rows]
+
+    def scope(self, off: Sequence[Sequence[str]]) -> Tensor:
+        """Which rules are there, given the groups that are off for each sentence:
+        (sentence, rule). A rule is gone if a group that holds it is off, or
+        hard-implies one that is off."""
+        out = torch.ones(len(off), len(self.rules), dtype=torch.bool)
+        for n, names in enumerate(off):
+            gone = {self.groups.index(name) for name in names}
+            for m, needed in enumerate(self.needs):
+                if m in gone or gone & set(needed):
+                    out[n] &= self.direct[:, m] == 0
+        return out
 
     def readings(self, sentences: Sequence[str]) -> List["Sentence"]:
         """What SWI-Prolog finds by listing every parse. The chart isn't used."""
@@ -150,11 +177,15 @@ class RuleGates(nn.Module):
         rules, real = len(grammar.rules), dict(dtype=torch.float64)
         begin = torch.tensor([0.0 if f else t for t, f in zip(trust, fixed)], **real)
         self.grammar = grammar
-        self.register_buffer("share", grammar.share)
+        self.register_buffer("direct", grammar.direct)
         self.register_buffer("trained", ~torch.tensor(fixed, dtype=torch.bool))
         self.register_buffer("begin", torch.where(self.trained, torch.logit(begin, eps=1e-300), 0.0))
         self.own = nn.Parameter(torch.zeros(rules, **real))         # on top of `begin`
         self.group = nn.Parameter(torch.zeros(len(grammar.groups), 1 + len(grammar.clauses), **real))
+        # One gate for each soft implication: main, and by the clauses around.
+        soft = [s for *_, s in grammar.implies if s is not None]
+        self.register_buffer("implied", torch.logit(torch.tensor(soft, **real)))
+        self.implication = nn.Parameter(torch.zeros(len(soft), 1 + len(grammar.clauses), **real))
         self.types = nn.Parameter(torch.zeros(rules, len(grammar.roles), len(grammar.types), **real))
         basis = torch.zeros(rules, 0, **real) if basis is None else basis.detach().to(torch.float64)
         if basis.shape[0] != rules:
@@ -166,38 +197,57 @@ class RuleGates(nn.Module):
     def forward(self, sentences: Optional[Tensor] = None, scope: Optional[Tensor] = None) -> "Gates":
         """``sentences`` are embeddings, one row each, for the link. ``scope``
         is a bool per sentence and rule: False means the rule isn't there."""
-        main = self.begin + self.own + self.share @ self.group[:, 0]
-        around = self.share @ self.group[:, 1:]                     # rule, clause kind
-        here = main[None]
+        here = (self.begin + self.own)[None]
         if sentences is not None:
             if self.link is None:
                 raise Refused("there is no link from embeddings to the rules; see fit_link")
             here = here + (self.link(sentences) * self.strength) @ self.basis.T
-        return Gates(self.grammar, here, around, self.types, self.trained, scope)
+        return Gates(self, here, scope)
 
-    def penalty(self, own: float = 1.0, group: float = 1.0, types: float = 1.0, strength: float = 1.0) -> Tensor:
+    def _active(self, numbers: Tensor, inside: Sequence[str]) -> Tensor:
+        """The sum of the columns main and ``inside`` of a table (any, 1 + clause kind)."""
+        return numbers[:, [0] + [1 + self.grammar.clauses.index(k) for k in inside]].sum(1)
+
+    def share(self, inside: Sequence[str] = ()) -> Tensor:
+        """How much of each group a rule gets, used inside those clauses:
+        (rule, group), rows that add up to 1."""
+        soft = iter(torch.sigmoid(self.implied + self._active(self.implication, inside)).unbind())
+        arrows = [(a, b, next(soft) if s is not None else 1.0) for a, b, s in self.grammar.implies]
+        columns = list(self.direct.unbind(1))
+        for _ in self.grammar.groups:       # a chain is no longer than that
+            reached = list(columns)
+            for a, b, degree in arrows:
+                reached[b] = torch.maximum(reached[b], columns[a] * degree)
+            columns = reached
+        degrees = torch.stack(columns, 1)
+        return degrees / degrees.sum(1, keepdim=True).clamp(min=1)
+
+    def penalty(self, own: float = 1.0, group: float = 1.0, types: float = 1.0, strength: float = 1.0,
+                implication: float = 1.0) -> Tensor:
         """Squares, to add to a loss. It settles what the data can't: whether a
-        number belongs to a rule or to its groups."""
+        number belongs to a rule or to its groups. A soft implication is drawn
+        back to where it started."""
         return (own * self.own.square().sum() + group * self.group.square().sum()
-                + types * self.types.square().sum() + strength * self.strength.square().sum())
+                + types * self.types.square().sum() + strength * self.strength.square().sum()
+                + implication * self.implication.square().sum())
 
 
 class Gates:
     """The gates of one batch, as logs. ``here`` is (sentence or 1, rule)."""
 
-    def __init__(self, grammar: GateGrammar, here: Tensor, around: Tensor, types: Tensor, trained: Tensor,
-                 scope: Optional[Tensor]) -> None:
-        self.grammar, self.here, self.around, self.types = grammar, here, around, types
-        self.trained, self.scope = trained, scope
+    def __init__(self, numbers: RuleGates, here: Tensor, scope: Optional[Tensor]) -> None:
+        # All taken now, so that later changes to the numbers don't get in.
+        self.grammar, self.here, self.scope = numbers.grammar, here, scope
+        self.types, self.trained = numbers.types, numbers.trained
+        kinds = self.grammar.clauses
+        self.groups = {inside: numbers.share(inside) @ numbers._active(numbers.group, inside)
+                       for size in range(len(kinds) + 1) for inside in combinations(kinds, size)}
 
     def log(self, rule: str, inside: Sequence[str], roles: Sequence[Tuple[str, int]], dims: int) -> Tensor:
         """Log gates, (sentence or 1, then one axis per noun type). ``roles``
         says which axis, from 0, is the type of which role."""
         r = self.grammar.rules.index(rule)
-        value = self.here[:, r]
-        for kind in inside:
-            value = value + self.around[r, self.grammar.clauses.index(kind)]
-        value = value.reshape([-1] + [1] * dims)
+        value = (self.here[:, r] + self.groups[tuple(k for k in self.grammar.clauses if k in inside)][r]).reshape([-1] + [1] * dims)
         for role, axis in roles:
             shape = [1] * (1 + dims)
             shape[1 + axis] = -1

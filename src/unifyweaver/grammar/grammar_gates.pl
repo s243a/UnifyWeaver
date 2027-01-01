@@ -10,7 +10,8 @@
 % use. Python's wam_circuit_py/grammar_gates.py holds the numbers and adds the
 % readings up. This file gives it
 %
-%   - the gated rules and the groups (microtheories) each belongs to;
+%   - the gated rules, the groups (microtheories) each belongs to, and which
+%     group implies which;
 %   - the chart, with the same symbols as the exact kernel, so that one tree is
 %     one reading here as well, however many derivations it has;
 %   - for every phrase, which clauses contain it: `relative` (it stands inside
@@ -26,12 +27,14 @@
     grammar_gate_readings/3,    % grammar_gate_readings(+Inputs, +Options, -Readings)
     tree_uses/3,                % tree_uses(+Tree, +Options, -Uses)
     gated_rule/2,               % gated_rule(?Name, ?Groups)
+    group_implies/3,            % group_implies(?Group, ?Parent, ?How)
     logical_type/2              % logical_type(?Lemma, ?Type)
 ]).
 
 :- use_module(library(lists)).
 :- use_module(library(apply)).
 :- use_module(library(option)).
+:- use_module(library(error)).
 :- use_module(library(pairs)).
 :- use_module(grammar_productions).
 :- use_module(grammar_chart).
@@ -39,18 +42,59 @@
 
 %% gated_rule(?Name, ?Groups)
 %  The rules that have a gate: the sentence patterns, and the kinds of relative
-%  clause. How a noun phrase is put together has none. The groups are set by
-%  hand. A rule may be in several, and the same group may hold a sentence
-%  pattern and the relative clause that says the same thing.
+%  clause. How a noun phrase is put together has none. Groups are the
+%  microtheories that hold the rule directly, set by hand. A rule may be in
+%  several, and one may hold a sentence pattern and the relative clause that
+%  says the same thing.
 gated_rule(transitive,         [acts_on]).
-gated_rule(passive,            [acts_on, passive_voice]).
+gated_rule(passive,            [passive_voice]).
 gated_rule(motion,             [travel]).
-gated_rule(motion_purpose,     [travel, intention]).
+gated_rule(motion_purpose,     [intention]).
 gated_rule(rel_transitive,     [acts_on, relative_clause]).
 gated_rule(rel_motion,         [travel, relative_clause]).
-gated_rule(rel_motion_purpose, [travel, intention, relative_clause]).
-gated_rule(rel_passive,        [acts_on, passive_voice, relative_clause]).
+gated_rule(rel_motion_purpose, [intention, relative_clause]).
+gated_rule(rel_passive,        [passive_voice, relative_clause]).
 gated_rule(rel_object,         [acts_on, relative_clause]).
+
+%% group_implies(?Group, ?Parent, ?How)
+%  Inheritance between microtheories, as implication: what is in Group is in
+%  Parent as well, and inherits Parent's importance. How is
+%    hard         always. It holds for scope too: with Parent switched off,
+%                 Group is off as well. Training can't move it.
+%    soft(S)      to a degree that is a gate of its own, trained from S, with
+%                 0 < S < 1. It says nothing about scope.
+%  The option implies([implies(Group, Parent, How), ...]) adds to these, and
+%  replaces the one between the same two. How = none takes one out.
+group_implies(passive_voice, acts_on, hard).        % every passive here has someone acting on something
+group_implies(intention,     travel,  soft(0.5)).   % here one travels in order to do it; elsewhere not always
+
+implications(Options, Implications) :-
+    option(implies(Own), Options, []),
+    must_be(list, Own),
+    findall(implies(A, B, How),
+            (   member(implies(A, B, How), Own), How \== none
+            ;   group_implies(A, B, How), \+ memberchk(implies(A, B, _), Own)
+            ),
+            Implications0),
+    sort(Implications0, Implications),
+    forall(member(I, Own), ( valid_implication(I) -> true ; domain_error(implication, I) )),
+    findall(A-B, member(implies(A, B, _), Implications), Edges),
+    ( is_set(Edges) -> true ; domain_error(one_implication_for_each_pair, Own) ),
+    forall(member(A-_, Edges), ( leads_to(Edges, A, A) -> domain_error(implications_without_a_cycle, A) ; true )).
+
+valid_implication(implies(A, B, How)) :-
+    atom(A), atom(B), A \== B, nonvar(How),
+    ( memberchk(How, [hard, none]) -> true ; How = soft(S), number(S), S > 0, S < 1 ).
+
+leads_to(Edges, A, B) :- reached([A], Edges, [], Found), memberchk(B, Found).
+
+reached([], _, Found, Found).
+reached([A | As], Edges, Found0, Found) :-
+    findall(B, ( member(A-B, Edges), \+ memberchk(B, Found0) ), Bs0),
+    sort(Bs0, Bs),
+    append(Bs, Found0, Found1),
+    append(Bs, As, Next),
+    reached(Next, Edges, Found1, Found).
 
 %% logical_type(?Lemma, ?Type)
 %  What kind of thing a noun names. A noun that isn't here is `other`, and the
@@ -85,8 +129,10 @@ type_of(Options, Lemma, Type) :-
 % ---------------------------------------------------------------------------
 
 %% grammar_gate_tables(+Options, -Tables) is det.
-%  Options are those of grammar_chart_lower/2, and types/1. Tables is a dict:
+%  Options are those of grammar_chart_lower/2, types/1 and implies/1. Tables is a dict:
 %    rules      [{name, groups}], the gated rules of this grammar
+%    implies    [Group, Parent, Start], where Start is null for a hard one
+%    needs      [Group, Parent, ...], all that Group hard-implies in any steps
 %    groups, types, clauses, roles    the names, in order
 %    words      how many word numbers there are, the room in the table
 %    root       the symbol of a whole sentence
@@ -115,11 +161,19 @@ gate_tables(Options, Tables) :-
     sort(Names0, Here),
     forall(member(Name, Here), ( gated_rule(Name, _) -> true ; refuse(no_gate_for(Name)) )),
     findall(_{name:Name, groups:Groups}, ( gated_rule(Name, Groups), memberchk(Name, Here) ), Rules),
-    findall(G, ( member(R, Rules), member(G, R.groups) ), Gs),
-    list_to_set(Gs, Groups1),
+    implications(Options, Implications0),
+    findall(G, ( member(R, Rules), member(G, R.groups) ), Direct),
+    findall(A-B, member(implies(A, B, _), Implications0), Edges),
+    reached(Direct, Edges, [], Inherited),
+    append(Direct, Inherited, Gs),
+    sort(Gs, Groups1),
+    findall(implies(A, B, How), ( member(implies(A, B, How), Implications0), memberchk(A, Groups1) ), Implications),
+    findall([A, B, S], ( member(implies(A, B, How), Implications), ( How = soft(S) -> true ; S = null ) ), Arrows),
+    findall(A-B, member(implies(A, B, hard), Implications), Hard),
+    findall([G | Needs], ( member(G, Groups1), reached([G], Hard, [], Needs0), sort(Needs0, Needs) ), Needed),
     types(Types), clause_kinds(Clauses), roles(Roles),
     grammar_chart:last_word(Words),
-    Tables = _{rules:Rules, groups:Groups1, types:Types, clauses:Clauses, roles:Roles,
+    Tables = _{rules:Rules, groups:Groups1, implies:Arrows, needs:Needed, types:Types, clauses:Clauses, roles:Roles,
                words:Words, root:Root, symbols:Symbols}.
 
 symbol_dict(Options, Id, Dict) :-

@@ -91,16 +91,38 @@ class GrammarGateTests(unittest.TestCase):
             gates.link = gg.Link(draw(5, link), draw(5))
         return gates, draw
 
+    def shares_by_hand(self, gates, r: int, inside) -> list:
+        """Every chain of implications is walked, and the strongest one kept."""
+        g, soft, arrows = gates.grammar, 0, []
+        for a, b, start in g.implies:
+            degree = 1.0
+            if start is not None:
+                x = math.log(start / (1 - start)) + gates.implication[soft, 0].item()
+                x += sum(gates.implication[soft, 1 + g.clauses.index(kind)].item() for kind in inside)
+                degree, soft = 1 / (1 + math.exp(-x)), soft + 1
+            arrows.append((a, b, degree))
+        best = [0.0] * len(g.groups)
+
+        def walk(m: int, degree: float) -> None:
+            best[m] = max(best[m], degree)
+            for a, b, d in arrows:
+                if a == m:
+                    walk(b, degree * d)
+
+        for m in range(len(g.groups)):
+            if g.direct[r, m]:
+                walk(m, 1.0)
+        return [x / sum(best) for x in best]
+
     def by_hand(self, gates, use, embedding=None) -> float:
         """One gate, from the formula and nothing of the module's own."""
         g = gates.grammar
         r = g.rules.index(use.rule)
         x = gates.begin[r].item() + gates.own[r].item()
-        members = [m for m in range(len(g.groups)) if float(g.share[r, m]) > 0]
-        for m in members:
-            x += gates.group[m, 0].item() / len(members)
-            for kind in use.inside:
-                x += gates.group[m, 1 + g.clauses.index(kind)].item() / len(members)
+        shares = self.shares_by_hand(gates, r, use.inside)
+        for m, share in enumerate(shares):
+            x += share * (gates.group[m, 0].item()
+                          + sum(gates.group[m, 1 + g.clauses.index(kind)].item() for kind in use.inside))
         for role, type_ in use.types:
             x += gates.types[r, g.roles.index(role), g.types.index(type_)].item()
         if embedding is not None:
@@ -150,7 +172,7 @@ class GrammarGateTests(unittest.TestCase):
         alt = lambda rule, *parts: {"rule": rule, "out": None, "roles": [], "vars": 0, "parts": list(parts)}  # noqa: E731
         grammar = self.gg.GateGrammar.from_tables({
             "rules": [{"name": n, "groups": [g]} for n, g in (("told", "a"), ("meant", "a"), ("which", "b"))],
-            "groups": ["a", "b"], "types": ["any"], "roles": [], "clauses": ["relative", "purpose"], "words": 3, "root": 1,
+            "groups": ["a", "b"], "implies": [], "needs": [["a"], ["b"]], "types": ["any"], "roles": [], "clauses": ["relative", "purpose"], "words": 3, "root": 1,
             "symbols": [{"id": 1, "min": 2, "max": 2, "alternatives": [alt("told", part(3), part(2)),
                                                                       alt("meant", part(3), part(2, "purpose"))]},
                         {"id": 2, "min": 1, "max": 1, "alternatives": [alt("which", part(3))]},
@@ -174,7 +196,7 @@ class GrammarGateTests(unittest.TestCase):
             out = torch.func.functional_call(gates, dict(zip(names, new)), (embeddings,))
             return self.chart([self.words[n] for n in pick], out)
 
-        self.assertEqual(set(names), {"own", "group", "types", "strength", "link.matrix"})
+        self.assertEqual(set(names), {"own", "group", "implication", "types", "strength", "link.matrix"})
         # Along random directions, both ways: every number takes part.
         for seed in range(3):
             torch.manual_seed(seed)
@@ -227,6 +249,58 @@ class GrammarGateTests(unittest.TestCase):
         self.assertEqual(self.gg.verdict("complete", float(mass[2].detach())), "abstain")
         self.assertEqual(self.gg.verdict("complete", float(mass[1].detach())), "rank")
 
+    def test_implications(self) -> None:
+        """Two chains from `intention` to `acts_on`, made with options. The hard
+        ones are 1 whatever is trained, and the stronger chain counts, once."""
+        gg = self.gg
+        grammar = gg.GateGrammar("""[nested(true), max_parses(4000), implies([
+            implies(intention, travel, soft(0.8)), implies(travel, acts_on, soft(0.5)),
+            implies(intention, wish, hard), implies(wish, acts_on, soft(0.3))])]""")
+        self.assertIn("wish", grammar.groups)
+        r, m = grammar.rules.index, grammar.groups.index
+        gates = gg.RuleGates(grammar)
+        row = gates.share()[r("motion_purpose")].detach()
+        want = {"intention": 1, "wish": 1, "travel": 0.8, "acts_on": 0.4}
+        for name in grammar.groups:
+            self.assertAlmostEqual(float(row[m(name)]), want.get(name, 0) / 3.2, places=12)
+        row = gates.share()[r("passive")].detach()
+        self.assertEqual([float(row[m(g)]) for g in ("passive_voice", "acts_on")], [0.5, 0.5])
+        gates, _ = self.made_up(grammar, seed=4)
+        for inside in ((), ("relative",), ("relative", "purpose")):
+            share = gates.share(inside).detach()
+            for n in range(len(grammar.rules)):
+                for got, by_hand in zip(share[n], self.shares_by_hand(gates, n, inside)):
+                    self.assertAlmostEqual(float(got), by_hand, places=12)
+        self.assertSameMass(grammar, self.words, self.found, gates)
+        # A soft one that training pushes all the way is a hard one.
+        soft, hard = (gg.RuleGates(gg.GateGrammar(f"[implies([implies(intention, travel, {how})])]"))
+                      for how in ("soft(0.5)", "hard"))
+        with torch.no_grad():
+            soft.implication[:, 0] = 60
+        torch.testing.assert_close(soft.share().detach(), hard.share().detach())
+        self.assertEqual(hard.implication.numel(), 0)
+        gone = gg.GateGrammar("[implies([implies(intention, travel, none)])]")
+        self.assertNotIn("intention", [gone.groups[a] for a, *_ in gone.implies])
+
+    def test_implications_backwards(self) -> None:
+        """With a parent off, what implies it for certain is off as well. What
+        implies it softly isn't."""
+        g = self.nested
+        names = lambda row: {r for r, there in zip(g.rules, row) if there}                  # noqa: E731
+        scope = g.scope([[], ["acts_on"], ["travel"], ["passive_voice"], ["relative_clause", "acts_on"]])
+        purpose = {"motion_purpose", "rel_motion_purpose"}
+        self.assertEqual(names(scope[0]), set(g.rules))
+        self.assertEqual(names(scope[1]), {"motion", "rel_motion"} | purpose)
+        self.assertEqual(names(scope[2]), set(g.rules) - {"motion", "rel_motion"})
+        self.assertEqual(names(scope[3]), set(g.rules) - {"passive", "rel_passive"})
+        self.assertEqual(names(scope[4]), {"motion", "motion_purpose"})
+        firm = self.gg.GateGrammar("[implies([implies(intention, travel, hard), implies(travel, event, hard)])]")
+        self.assertEqual({r for r, there in zip(firm.rules, firm.scope([["event"]])[0]) if there}, {"transitive", "passive"})
+        for bad in ("implies(a, a, hard)", "implies(a, b, soft(1))", "implies(a, b, maybe)", "implies(a, B, hard)",
+                    "implies(acts_on, passive_voice, hard)", "implies(a, b, hard), implies(a, b, soft(0.5))"):
+            with self.assertRaises(self.gg.Refused, msg=bad):
+                self.gg.GateGrammar(f"[implies([{bad}])]")
+
     def test_status_stays_exact(self) -> None:
         """Trust says nothing about what the parser found or missed."""
         text = ["the cat went to cut wood", "the cat store", "the cat chased the dog"]
@@ -254,9 +328,11 @@ class GrammarGateTests(unittest.TestCase):
         """Without the clause around it, a group's number can move into its rules
         and nothing changes. So neither can be read off data by itself."""
         gates, _ = self.made_up()
+        with torch.no_grad():
+            gates.implication[:, 1:] = 0
         before = self.chart(self.words, gates()).detach()
         with torch.no_grad():
-            gates.own += gates.share @ gates.group[:, 0]
+            gates.own += gates.share() @ gates.group[:, 0]
             gates.group[:, 0] = 0
         torch.testing.assert_close(self.chart(self.words, gates()).detach(), before)
         with torch.no_grad():
