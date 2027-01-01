@@ -258,7 +258,7 @@ int32_t sweep_block(const Rows &g, Lane &t, u64 first) {
                  const u32 *x##other, const u64 *x##other_at, u64 x##listed, const u32 *x##other_to
 #define LINKS_OF(x) {x##n, x##at, x##used, x##words, x##to, x##others, x##other, x##other_at, x##listed, x##other_to}
 
-API uint32_t search_abi() { return 1; }
+API uint32_t search_abi() { return 2; }
 
 API int32_t search_open(u32 n, void **made) {
     *made = nullptr;

@@ -20,6 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "examples" / "ptx_category_neighbours"), str(REPO / "tests"),
                 str(REPO / "src" / "unifyweaver" / "targets")]
 
+import gpu_check_diffs as R  # noqa: E402
 import gpu_check_sweep as G  # noqa: E402
 import test_ptx_sweep_diffs as U  # noqa: E402
 from wam_circuit_py import ptx_search as Q  # noqa: E402
@@ -461,7 +462,11 @@ class ContractTest(unittest.TestCase):
                     p = p[k]
                 p[path[-1]] = value
             return f
-        every = [put([], "crosses"), put([], "kept"), *(drop("crosses", k) for k in range(len(raw["crosses"]))),
+        def renamed(p):                                       # the third table and its crossing, both
+            p["kept"][1]["table"] = p["crosses"][1]["what"] = "cousins/2"
+        self.assertEqual((raw["degree"], raw["kept"][1]["table"]), ("children/2", "children/2"))
+        every = [renamed, put([["add"], ["add"]], "runs", "predicate", "methods"), put("broader/2", "degree"), put("", "degree"),
+                 put([], "crosses"), put([], "kept"), *(drop("crosses", k) for k in range(len(raw["crosses"]))),
                  *(drop("kept", k) for k in range(len(raw["kept"]))), *(drop(k) for k in raw),
                  *(drop("crosses", 0, k) for k in raw["crosses"][0]), *(drop("kept", 0, k) for k in raw["kept"][0]),
                  *(put([], "runs", r, "methods") for r in raw["runs"]), *(put("x/1", "runs", r, "predicate") for r in raw["runs"]),
@@ -545,10 +550,97 @@ class FaultsTest(unittest.TestCase):
                                 "-o", str(out)], check=True, timeout=300)
                 done = subprocess.run([str(out)], capture_output=True, text=True, timeout=300)
                 if which == "thread" and "unexpected memory mapping" in done.stderr:
-                    continue                                      # this kernel and this compiler can't run it
+                    self.skipTest("the thread sanitizer can't run on this kernel")
                 with self.subTest(which):
                     self.assertEqual(done.returncode, 0, done.stdout[-500:] + done.stderr[-3000:])
                     self.assertRegex(done.stdout, "right, and [0-9]{4,} failures taken")
+
+
+class RunTest(unittest.TestCase):
+    """The watched run of gpu_check_diffs.py with --build, rehearsed without a card."""
+
+    run_it = U.RunTest.run_it
+
+    @classmethod
+    def setUpClass(cls):
+        U.RunTest.setUpClass.__func__(cls)
+
+    tearDownClass = classmethod(lambda cls: U.RunTest.tearDownClass.__func__(cls))
+
+    def test_builds(self):
+        code, first = self.run_it("first")                        # the sweeps of #4769, which the builds are held to
+        self.assertEqual((code, first["verdict"]), (0, "complete"), first)
+        like = self.folder / "first" / "log.jsonl"
+        for build in R.BUILDS:
+            with self.subTest(build):
+                code, said = self.run_it(build, "--build", build, "--threads", "2", "--like", str(like))
+                self.assertEqual((code, said["verdict"], said["why"], said["build"]), (0, "complete", [], build))
+                log = G.read_log(self.folder / build / "log.jsonl")
+                start, launches = log[0], log[-2]
+                self.assertEqual((start["plan_sha256"], start["threads"], start["search_abi"]), (plan(build).identity, 2, Q.SEARCH_ABI))
+                self.assertEqual((launches["stage"], launches["cuda"], launches["sweep"]), ("launches", False, 0))
+                self.assertEqual([(e["after"], e["wrong"]) for e in log if e["stage"] == "looked"], [(1, 0)])
+                ways = {e["way"] for e in log if e["stage"] == "update"}      # so small a graph is swept whole instead
+                self.assertEqual("search" in ways, build != "cpu_gpu", ways)
+                self.assertTrue(all("answers" in e["ms"] for e in log if e["stage"] == "update"))
+                self.assertIn("answers", said["times"]["1"]["parts_median_ms"])
+                # the same log judged with something else in it
+                a = type("A", (), {"build": build, "cpu": True})
+                self.assertEqual(R.unkept(log, a), [])
+                self.assertEqual(R.other_updates(log, G.read_log(like), build), [])
+                changed = [{**e, "counts_changed": -1} if e.get("number") == 3 else e for e in log]
+                self.assertEqual(R.other_updates(changed, G.read_log(like), build), [3])
+                launches["cuda"] = True
+                self.assertEqual(R.unkept(log, a), ["CUDA was loaded"])
+        code, said = self.run_it("no", "--build", "cpu", "--prepare", "numpy")
+        self.assertIsNone(said)
+        other = self.folder / "other.jsonl"                       # an earlier run with another number of changed counts
+        other.write_text(like.read_text().replace('"counts_changed": ', '"counts_changed": 1', 1))
+        code, said = self.run_it("wrong", "--build", "cpu", "--like", str(other))
+        self.assertEqual((code, said["verdict"]), (G.WRONG, "failed"))
+
+    def test_launches_on_a_card(self):
+        """On the printed PTX: `cpu_counts` only picks and writes, `cpu_gpu` sweeps too, and each is counted."""
+        def log(launched, updates):
+            return [*[{"stage": "update"}] * updates, {"stage": "launches", "cuda": True, **{k: launched[k] for k in ("sweep", "pick", "write")}}]
+        for p, sweeps in (COUNTS, False), (CARD, True):
+            ops = Q.HostOps(p)
+            engine, _fake, stop = U.on_card()
+            try:
+                launched = R.watched_launches(engine)
+                live = D.Live(p.pick, 6, [(1, 2), (2, 3), (4, 3), (5, 4)], engine, native=ops, plan=p, share=1e9)
+                live.update(add=[(6, 5)], remove=[(1, 2)])
+                live.update(add=[(1, 2)])
+                self.assertEqual((launched["sweep"] > 0, launched["pick"]), (sweeps, 3))
+                a = type("A", (), {"build": p.build, "cpu": False})
+                self.assertEqual(R.unkept(log(launched, 2), a), [])
+                launched["sweep"] += 1
+                self.assertEqual(len(R.unkept(log(launched, 2), a)), 0 if sweeps else 1)
+                self.assertEqual(len(R.unkept(log(launched, 2), type("A", (), {"build": "cpu", "cpu": False}))), 2)
+                self.assertEqual(len(R.unkept(log({**launched, "sweep": 0, "pick": 2}, 2), a)), 1)
+            finally:
+                stop()
+
+    def test_a_look_sees_a_wrong_count(self):
+        rng = random.Random(6)
+        facts = [(x, rng.randint(1, x)) for x in range(2, 200) for _ in range(2)]
+        links = np.array(facts, np.int64)
+        said = []
+        for wrong in False, True:
+            ledger = R.Ledger(199, links)
+            live = D.Live(CPU.pick, 199, links, Q.HostEngine(OPS), native=OPS, plan=CPU)
+            before = live.counts()
+            remove = [facts[5]]
+            live.update(remove=remove)
+            ledger.change([], remove)
+            if not wrong:
+                R.look(lambda stage, **more: said.append((stage, more["walked"]["any"])), 1, live, ledger, before)
+                self.assertEqual(said, [("looked", R.WALKS)])
+                continue
+            live.spans += 1                                       # every count, by as much: the picks don't show it
+            live.engine.tables["spans"] += 1
+            with self.assertRaisesRegex(G.Wrong, "by a walk"):
+                R.look(said.append, 1, live, ledger, before)
 
 
 if __name__ == "__main__":

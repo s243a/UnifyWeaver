@@ -32,7 +32,8 @@ from . import ptx_sweep_diffs as D
 from . import sweep_layout as N
 
 TEMPLATE = Path(__file__).with_suffix(".cpp")
-ABI = 1                                              # of a plan, and of the functions in ptx_search.cpp
+ABI = 1                                              # of a plan
+SEARCH_ABI = 2                                       # of the functions in ptx_search.cpp
 MOST_COLUMNS = 1024
 MOST_THREADS = 8                                     # unless more are asked for
 MEMORY = 2 ** 30                                     # bytes that a sweep's threads, or a search's lists, may take
@@ -85,7 +86,7 @@ class Plan:
             if not so:
                 raise S.Refused(f"a plan that can't be run here: {what}")
         plan = json.loads(json.dumps(plan))               # a copy, and of plain things only
-        need(set(plan) == {"build", "abi", "update", "pick", "runs", "kept", "crosses"}, "other fields")
+        need(set(plan) == {"build", "abi", "update", "pick", "degree", "runs", "kept", "crosses"}, "other fields")
         need(plan["abi"] == ABI, "another version of plans")
         try:
             self._check(plan, need)
@@ -94,7 +95,7 @@ class Plan:
         text = json.dumps(plan, sort_keys=True)
         methods = plan["runs"]["old"]["methods"]
         for name, value in {
-                "build": plan["build"], "identity": hashlib.sha256(text.encode()).hexdigest(),
+                "build": plan["build"], "degree": plan["degree"], "identity": hashlib.sha256(text.encode()).hexdigest(),
                 "pick_identity": D.identity(plan["pick"]), "update": _frozen(plan["update"]), "runs": _frozen(plan["runs"]),
                 "kept": _frozen(plan["kept"]), "crosses": _frozen(plan["crosses"]), "_pick": _frozen(plan["pick"]),
                 "recounts": ["recount"] in plan["runs"]["predicate"]["methods"],
@@ -146,15 +147,16 @@ class Plan:
                     last = arg[0]
                 else:
                     need(not arg and (k == len(run["methods"]) - 1 or name == "add"), f"{name} of {names[role]} isn't the last")
-        need(runs["predicate"]["methods"][0] == ["add"], "a count that is never added to")
+        need(runs["predicate"]["methods"] in ([["add"]], [["add"], ["recount"]]), "a count that is never added to")
         side = {role: run["side"] for role, run in runs.items()}
         need(runs["old"]["methods"] == runs["new"]["methods"] and len({side[r] for r in ("old", "new", "lost", "won")}) == 1,
              "other methods or sides, before and after")
         need(side["pick"] == "gpu" or "gpu" not in side.values(), "a card without the pick's tables")
         # what stays, and what crosses
         copies = ["gpu"] if side["pick"] == "gpu" else []
-        tables = [t["table"] for t in plan["kept"]]
-        need({u["links"], u["span"]} <= set(tables) and len(tables) == len(set(tables)) == 2 + bool(pick["degree"]), "other tables")
+        tables, degree = [t["table"] for t in plan["kept"]], plan["degree"]
+        need(bool(degree) == bool(pick["degree"]) and degree not in {*names.values(), u["gone"], u["come"], u["links"]}, "another degree")
+        need(sorted(tables) == sorted([u["links"], u["span"], *([degree] if degree else [])]), "other tables")
         for t in plan["kept"]:
             need(t == {"table": t["table"], "owner": "cpu", "copies": copies, **CONTRACTS["table"]}, f"table {t}")
         due = [(t, "copy", "cpu", "gpu", ["start", "commit", "rebuild"]) for t in tables for _ in copies]
@@ -324,7 +326,7 @@ class HostOps(N.Native):
         self.plan, self.printed, self.memory = plan, cpp(plan), memory
         self.threads = threads or min(os.cpu_count() or 1, MOST_THREADS)
         super().__init__(flags=flags, more=self.printed, **how)
-        if self.lib.search_abi() != ABI:
+        if self.lib.search_abi() != SEARCH_ABI:
             raise N.Unavailable("the searches have another interface")
 
     def scratch(self, n: int) -> "Scratch":

@@ -229,12 +229,13 @@ change(lost).   change(won).
 
 %% ptx_update_plan(+PI, +PickPI, +Program, +Build, -Plan)
 %  plan{build, abi, update, pick,
+%       degree:  "children/2", or "",    what the pick counts of the links beside the closure
 %       runs:    _{Role: run{predicate, side, methods: [[Name | Args], ...]}},
 %       kept:    [table{...}],            what stays, whose it is and who has a copy
 %       crosses: [cross{...}]}            what goes from one side to the other, and when
 %  A role is a key of the update, or `pick`. The rest of a table or a crossing is
 %  the contract that the code which runs it has to keep: see contract/2.
-ptx_update_plan(PI, PickPI, Program, Build, plan{build:Build, abi:1, update:Update, pick:Pick, runs:Runs,
+ptx_update_plan(PI, PickPI, Program, Build, plan{build:Build, abi:1, update:Update, pick:Pick, degree:Degree, runs:Runs,
                                                  kept:Kept, crosses:Crosses}) :-
     must_be(atom, Build),
     exclude(declares, Program, Rest),
@@ -257,7 +258,7 @@ ptx_update_plan(PI, PickPI, Program, Build, plan{build:Build, abi:1, update:Upda
     ( OldSide-OldWays == NewSide-NewWays -> true ; refuse(before_and_after_differ(OldS, NewS)) ),
     (   runs(Runs, pick, _, cpu, _), member(R1, [old, new, span]), runs(Runs, R1, S1, gpu, _)      % one engine has both, so far
     ->  refuse(sweeps_without_the_pick(S1)) ; true ),
-    kept(Build, Program, Rest, PickPI, Update, Runs, Kept),
+    kept(Build, Program, Rest, PickPI, Update, Runs, Degree, Kept),
     crossings(Update, Runs, Kept, Crosses).
 
 runs(Runs, Role, Name, Side, Methods) :- get_dict(Role, Runs, run{predicate:Name, side:Side, methods:Methods}).
@@ -300,12 +301,14 @@ in_order(Name, Ms) :-
 
 %  kept/4 has to name the links, the counts, and what the pick counts of the links. So far the
 %  processor owns them, and the side of the pick has them too.
-kept(Build, Program, Rest, PickPI, Update, Runs, Tables) :-
+kept(Build, Program, Rest, PickPI, Update, Runs, Degree, Tables) :-
     declared(kept(Build, _, _, _), Program, Lines),
     findall(k(S, Owner, Copies), ( member(kept(_, Ps, Owner, Copies), Lines), one_of(Ps, P), pi_string(P, S) ), Said),
     clauses(PickPI, Rest, [(_ :- aggregate_all(_, Goals, _))]),
     findall(S, ( in_list(Goals, G), callable(G), functor(G, N, 2), \+ memberchk(N, [<, =<, >, >=]), pi_string(N/2, S) ), Read0),
     sort([Update.links, Update.span | Read0], Read),
+    subtract(Read, [Update.links, Update.span], Counts),
+    ( Counts == [] -> Degree = "" ; Counts = [Degree] ),
     findall(S, member(k(S, _, _), Said), Names0), msort(Names0, Names),
     ( Names == Read -> true ; refuse(kept(Names, Read)) ),
     ( Runs.pick.side == gpu -> Want = [gpu] ; Want = [] ),
