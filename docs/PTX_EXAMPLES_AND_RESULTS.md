@@ -10,7 +10,8 @@ on main as of 1 January 2027; it does not report a new GPU benchmark.
 
 Use the [worked lowering example](design/PTX_LOWERING_GUIDE.md#2-a-concrete-row-example)
 to see Prolog clauses generate PTX and compare a simulated result with SWI.
-From the repository root, with SWI-Prolog 9.x and Python available:
+From the repository root, with SWI-Prolog 9.x, Python 3 and NumPy installed.
+No GPU, PyTorch or JAX is required for these CPU checks:
 
 ```bash
 swipl -q -g run_tests -t halt tests/test_ptx_row_lower.pl
@@ -75,8 +76,8 @@ and [raw GPU receipts](../examples/ptx_category_neighbours/results/gpu_closure_s
 
 The observed full result matched the reference counts hash and the previously
 checked picks hash; independent layout and gather certificates held. The
-recorded 4.13 s excludes the C++ library build and post-timing certificates
-(5.2 s), reported separately in the design. It is close to the CPU timing in
+recorded 4.13 s excludes the C++ library build (1.12 s) and post-timing
+certificates (5.2 s), reported separately in the design. It is close to the CPU timing in
 magnitude, but comparing one GPU observation to a five-run CPU median does not
 establish a speedup. Driver/device, host preparation, data movement and the
 scope of the timer all matter.

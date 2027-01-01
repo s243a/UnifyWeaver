@@ -55,7 +55,9 @@ lowering; the graph-update path in section 5 is a different contract.
 
 ### Reproduce the emitted PTX without a GPU
 
-From the repository root, with SWI-Prolog 9.x and Python 3 available:
+From the repository root, in a Bourne-compatible shell, with SWI-Prolog 9.x
+(tested on 9.2.9), Python 3 and NumPy installed. For example, run `python3 -m pip install numpy`
+in an activated Python virtual environment. No GPU, PyTorch or JAX is required:
 
 ```bash
 PYTHONPATH=src/unifyweaver/targets python3 - <<'PY'
