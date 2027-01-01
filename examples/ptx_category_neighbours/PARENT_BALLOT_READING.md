@@ -14,7 +14,8 @@ One probe of each program on 1 January 2027 showed what a new session gets. The 
 as they were frozen. These two things are allowed, and will be told with the result:
 
 - **Claude:** the account's email address, which the program adds to every session. It is never published.
-- **Gemini:** one global note on how to write git commits, and a list of tools. `agy` 1.6.0 can't leave them out for one session.
+- **Gemini:** one global note on how to write git commits, and a list of tools. `agy` can't leave them out for one session. (This page
+  first said version 1.6.0. It had updated itself just before the probe: the probes and all eight lists ran on 1.6.7.)
 
 They say nothing about the test, and both judges keep to the lists' own words: "Don't look anything up, and don't open other files."
 The two judges' surroundings are not the same.
