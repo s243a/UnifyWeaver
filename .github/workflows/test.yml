@@ -1055,6 +1055,7 @@ jobs:
         if: matrix.target == 'rust'
         run: |
           swipl -q -g run_tests -t halt tests/test_wam_rust_aggregate_result.pl
+          swipl -q -g run_tests -t halt tests/test_wam_rust_call_catch_answers.pl
           swipl -q -g run_tests -t halt tests/test_wam_rust_exact_floats.pl
           swipl -q -g run_tests -t halt tests/test_wam_rust_failed_goal.pl
           swipl -q -g run_tests -t halt tests/test_wam_rust_number_types.pl

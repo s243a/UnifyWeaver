@@ -1,0 +1,307 @@
+:- encoding(utf8).
+% SPDX-License-Identifier: MIT OR Apache-2.0
+% Copyright (c) 2026 John William Creighton (s243a)
+%
+% test_wam_rust_call_catch_answers.pl
+%
+% call/N and catch/3 give every answer of their goal on the Rust WAM target.
+% Both machines ran the goal in a nested run and dropped its other answers. See
+% docs/reports/wam_rust_call_catch_answers.md.
+%
+% Every query cq_t_<Name>/0 runs on both machines: `value` (WamState) and
+% `cells` (UW_WAM_CELLS=1: the heap-cell machine, CellWam), and is compared with
+% SWI-Prolog running the SAME clauses in this process.
+%
+%   swipl -q -g run_tests -t halt tests/test_wam_rust_call_catch_answers.pl
+
+:- module(test_wam_rust_call_catch_answers, [test_wam_rust_call_catch_answers/0]).
+
+:- use_module(library(plunit)).
+:- use_module(library(lists)).
+:- use_module(library(filesex), [delete_directory_and_contents/1]).
+:- use_module(library(process)).
+:- use_module(library(readutil)).
+:- use_module('../src/unifyweaver/targets/wam_rust_target',
+              [write_wam_rust_project/3]).
+
+% ---------------------------------------------------------------------
+% Programs.
+% ---------------------------------------------------------------------
+
+cq_clause(cq_p(1)).
+cq_clause(cq_p(2)).
+cq_clause(cq_p(3)).
+cq_clause(cq_q(a)).
+cq_clause(cq_q(b)).
+% Two answers, then a ball.
+cq_clause(cq_mt(1)).
+cq_clause(cq_mt(2)).
+cq_clause((cq_mt(3) :- throw(oops))).
+cq_clause(cq_mem(X, [X|_])).
+cq_clause((cq_mem(X, [_|T]) :- cq_mem(X, T))).
+cq_clause(cq_app([], L, L)).
+cq_clause((cq_app([H|T], L, [H|R]) :- cq_app(T, L, R))).
+
+% call/1: the last goal of a clause, a goal in the middle, and a goal of a
+% findall/3.
+cq_clause((cq_g(X) :- G = cq_p(X), call(G))).
+cq_clause((cq_t_call_last :- findall(X, cq_g(X), L), L == [1, 2, 3])).
+cq_clause((cq_t_call_retry :- cq_g(X), X > 2)).
+cq_clause((cq_t_call_middle :- call(cq_p(X)), call(cq_q(Y)), X > 1, Y == b)).
+cq_clause((cq_t_call_findall :- findall(X, call(cq_p(X)), L), L == [1, 2, 3])).
+cq_clause((cq_t_call_two :- findall(X-Y, ( call(cq_p, X), call(cq_q, Y) ), L), L == [1-a, 1-b, 2-a, 2-b, 3-a, 3-b])).
+cq_clause((cq_t_call_var :- findall(X, ( cq_mem(G, [cq_p(X), cq_q(X)]), call(G) ), L), L == [1, 2, 3, a, b])).
+cq_clause((cq_t_call_count :- aggregate_all(count, call(cq_p, _), N), N == 3)).
+cq_clause((cq_t_call_forall :- forall(call(cq_p, X), X > 0), \+ forall(call(cq_p, X), X < 3))).
+% call/N, nested, of builtins and of a list goal.
+cq_clause((cq_t_calln :- findall(X, call(cq_p, X), L), L == [1, 2, 3])).
+cq_clause((cq_t_calln_nested :- findall(X, call(call(call(cq_p)), X), L), L == [1, 2, 3])).
+cq_clause((cq_t_calln_term :- findall(X, ( G = call(cq_p, X), call(G) ), L), L == [1, 2, 3])).
+cq_clause((cq_t_calln_partial :- findall(X, call(member(X), [a, b, c]), L), L == [a, b, c])).
+cq_clause((cq_t_calln_modes :- findall(X-Y, call(cq_app(X), Y, [1, 2]), L), L == [[]-[1, 2], [1]-[2], [1, 2]-[]])).
+cq_clause((cq_t_call_between :- findall(X, ( G = between(1, 3, X), call(G) ), L), L == [1, 2, 3])).
+cq_clause((cq_t_maplist :- maplist(call(cq_g), [1, 2, 3]))).
+
+% A builtin with more answers, called last in a clause: its redo goes on at the
+% end of the clause, not at the next instruction.
+cq_clause((cq_last_member(X) :- G = member(X, [1, 2, 3]), call(G))).
+cq_clause((cq_last_between(X) :- G = between(1, 3, X), call(G))).
+cq_clause((cq_last_select(X) :- G = select(X, [1, 2, 3], _), call(G))).
+cq_clause((cq_last_catch(X) :- catch(member(X, [1, 2, 3]), _, true))).
+cq_clause((cq_last_recovery(X) :- catch(throw(a), a, member(X, [1, 2, 3])))).
+cq_clause((cq_last_calln(X) :- call(cq_last_member, X))).
+cq_clause(cq_after_last(99)).
+cq_clause((cq_t_last_member :- findall(X, cq_last_member(X), L), L == [1, 2, 3])).
+cq_clause((cq_t_last_between :- findall(X, cq_last_between(X), L), L == [1, 2, 3])).
+cq_clause((cq_t_last_select :- findall(X, cq_last_select(X), L), L == [1, 2, 3])).
+cq_clause((cq_t_last_catch :- findall(X, cq_last_catch(X), L), L == [1, 2, 3])).
+cq_clause((cq_t_last_recovery :- findall(X, cq_last_recovery(X), L), L == [1, 2, 3])).
+cq_clause((cq_t_last_calln :- findall(X, cq_last_calln(X), L), L == [1, 2, 3])).
+cq_clause((cq_t_last_bound :- cq_last_member(2), cq_last_member(X), X > 2)).
+cq_clause((cq_t_last_clause :- cq_new([( cq_d(1) :- true ), ( cq_d(2) :- true )]), findall(X, cq_last_clause(X), L), L == [1, 2])).
+cq_clause((cq_last_clause(X) :- G = clause(cq_d(X), true), call(G))).
+cq_clause((cq_t_last_rule :- cq_new([( cq_d(1) :- true ), ( cq_d(X) :- member(X, [2, 3]) )]), findall(X, cq_last_rule(X), L), L == [1, 2, 3])).
+cq_clause((cq_last_rule(X) :- G = cq_d(X), call(G))).
+
+% Control constructs, and a cut that is local to the goal.
+cq_clause((cq_t_conj :- findall(X, ( G = ( cq_p(X), X > 1 ), call(G) ), L), L == [2, 3])).
+cq_clause((cq_t_conj_two :- findall(X/Y, ( G = ( cq_p(X), cq_p(Y), X + Y =:= 5 ), call(G) ), L), L == [2/3, 3/2])).
+cq_clause((cq_t_disj :- findall(X, ( G = ( cq_p(X) ; cq_q(X) ), call(G) ), L), L == [1, 2, 3, a, b])).
+cq_clause((cq_t_ite_then :- findall(X, ( G = ( cq_p(X), X > 1 -> true ; X = 0 ), call(G) ), L), L == [2])).
+cq_clause((cq_t_ite_branch :- findall(X, ( G = ( \+ cq_p(5) -> cq_p(X) ; true ), call(G) ), L), L == [1, 2, 3])).
+cq_clause((cq_t_ite_else :- findall(X, ( G = ( fail -> X = 1 ; cq_p(X) ), call(G) ), L), L == [1, 2, 3])).
+cq_clause((cq_t_if :- findall(X, ( G = ( cq_p(X) -> true ), call(G) ), L), L == [1])).
+cq_clause((cq_t_not_inside :- findall(X, ( G = ( cq_p(X), \+ X = 2 ), call(G) ), L), L == [1, 3])).
+cq_clause((cq_t_not_conj :- G = ( cq_p(X), X > 5 ), \+ G)).
+cq_clause((cq_t_not_conj_fails :- G = ( cq_p(X), X > 2 ), \+ G)).
+cq_clause((cq_no :- fail)).
+cq_clause((cq_throws :- throw(b))).
+cq_clause((cq_t_not_atom :- G = cq_no, \+ G)).
+cq_clause((cq_t_not_atom_fails :- G = true, \+ G)).
+cq_clause((cq_t_not_ball :- G = cq_throws, catch(( \+ G, fail ), b, true))).
+cq_clause((cq_t_call_inside :- call(( cq_p(X), call(( cq_q(Y), Y == b )) )), X == 1)).
+cq_clause((cq_t_same_twice :- findall(X, ( cq_p(X), call(( true ; true )) ), L), L == [1, 1, 2, 2, 3, 3])).
+cq_clause((cq_cut(X) :- call(( cq_p(X), ! )))).
+cq_clause(cq_cut(9)).
+cq_clause((cq_t_cut_local :- findall(X, cq_cut(X), L), L == [1, 9])).
+cq_clause((cq_t_cut_last :- findall(X, ( G = ( cq_p(X), X > 1, ! ), call(G) ), L), L == [2])).
+cq_clause((cq_t_cut_each :- findall(X-Y, ( cq_p(X), G = ( cq_q(Y), ! ), call(G) ), L), L == [1-a, 2-a, 3-a])).
+cq_clause((cq_t_cut_alone :- findall(X, ( cq_p(X), call(!) ), L), L == [1, 2, 3])).
+% A cut after the call takes its answers away.
+cq_clause((cq_one(X) :- call(cq_p, X), !)).
+cq_clause((cq_t_cut_after :- findall(X, cq_one(X), L), L == [1])).
+
+% Goals that want one answer still retry inside.
+cq_clause((cq_t_once :- once(( call(cq_p, X), X > 1 )), X == 2)).
+cq_clause((cq_t_once_term :- G = once(( cq_p(X), X > 1 )), call(G), X == 2)).
+cq_clause((cq_t_once_catch :- once(( catch(cq_p(X), _, true), X > 1 )), X == 2)).
+cq_clause((cq_t_ignore :- ignore(( call(cq_p, X), X > 2 )), X == 3)).
+cq_clause((cq_t_condition :- ( call(cq_p, X), X > 1 -> X == 2 ; fail ))).
+cq_clause((cq_t_exclude :- exclude(cq_big, [1, 2, 3, 4], L), L == [1, 2])).
+cq_clause((cq_big(X) :- call(( cq_p(Y), Y > 1, X > Y )))).
+
+% catch/3: every answer of the goal and of the recovery.
+cq_clause((cq_c(X) :- catch(cq_p(X), _, true))).
+cq_clause((cq_t_catch_last :- findall(X, cq_c(X), L), L == [1, 2, 3])).
+cq_clause((cq_t_catch_retry :- catch(member(X, [1, 2, 3]), _, true), X > 1)).
+cq_clause((cq_t_catch_two :- findall(A-B, ( cq_c(A), cq_c(B), A < B ), L), L == [1-2, 1-3, 2-3])).
+cq_clause((cq_t_catch_nested :- findall(X, catch(catch(cq_mem(X, [1, 2, 3]), a, true), b, true), L), L == [1, 2, 3])).
+cq_clause((cq_t_catch_sum :- aggregate_all(sum(X), catch(cq_p(X), _, true), S), S == 6)).
+cq_clause((cq_t_catch_cut :- findall(X, catch(( member(X, [1, 2, 3]), ! ), _, true), L), L == [1])).
+cq_clause((cq_t_catch_cut_alone :- findall(X, ( cq_p(X), catch(!, _, true) ), L), L == [1, 2, 3])).
+cq_clause((cq_t_catch_fail :- \+ catch(fail, _, true), \+ catch(throw(a), a, fail))).
+cq_clause((cq_t_recovery :- findall(X, catch(throw(b), b, cq_p(X)), L), L == [1, 2, 3])).
+cq_clause((cq_t_recovery_conj :- findall(X, catch(throw(b), b, ( cq_p(X), X > 1 )), L), L == [2, 3])).
+cq_clause((cq_rc(X) :- catch(throw(b), b, ( cq_p(X), ! )))).
+cq_clause(cq_rc(8)).
+cq_clause((cq_t_recovery_cut :- findall(X, cq_rc(X), L), L == [1, 8])).
+
+% Which catch gets the ball. One thrown on a redo of the goal is the catch's;
+% one thrown after the goal's exit is not, though the goal has answers left.
+cq_clause((cq_t_ball_redo :- findall(X, catch(cq_mt(X), oops, X = z), L), L == [1, 2, z])).
+cq_clause((cq_t_ball_redo_outer :- findall(X, catch(catch(cq_mt(X), nope, X = y), oops, X = z), L), L == [1, 2, z])).
+cq_clause((cq_late(X) :- catch(cq_p(X), E, X = caught(E)), cq_check(X))).
+cq_clause((cq_check(X) :- X > 1, throw(late(X)))).
+cq_clause(cq_check(1)).
+cq_clause((cq_t_ball_late :- catch(( cq_late(X), X > 1 ), E, true), E == late(2))).
+cq_clause((cq_t_ball_late_same :- catch(( catch(cq_p(X), b, fail), X > 2, throw(b) ), b, true))).
+cq_clause((cq_t_ball_late_det :- catch(( member(X, [1, 2, 3]), catch(true, _, fail), X > 1, throw(X) ), E, true), E == 2)).
+cq_clause((cq_t_ball_recovery :- catch(catch(throw(a), a, throw(b)), b, true))).
+cq_clause((cq_t_ball_undone :- catch(( cq_p(X), X > 1, throw(f(X)) ), f(Y), true), var(X), Y == 2)).
+cq_clause((cq_t_ball_call :- catch(( call(( cq_p(X), X > 1 )), throw(got(X)) ), got(Y), true), Y == 2, var(X))).
+cq_clause((cq_t_ball_ite :- findall(X, ( member(M, [1, 2]), catch(( M > 1 -> throw(k) ; cq_p(X) ), k, X = k) ), L), L == [1, 2, 3, k])).
+cq_clause((cq_t_ball_answers :- findall(R, catch(call(( cq_p(X), X >= 2, throw(x(X)) )), x(Z), ( cq_p(W), R = Z-W )), L), L == [2-1, 2-2, 2-3])).
+cq_clause((cq_t_ball_unknown :- catch(call(cq_nosuch, 1), error(existence_error(procedure, P), _), true), P == cq_nosuch/1)).
+% An aggregate that the ball ends: the one around it keeps its answers.
+cq_clause((cq_all(L) :- findall(Y, cq_mt(Y), L))).
+cq_clause((cq_sum(S) :- aggregate_all(sum(Y), cq_mt(Y), S))).
+cq_clause((cq_t_aggregate_ends :- findall(X-R, ( cq_p(X), catch(( cq_all(_), R = y ), oops, R = no) ), L), L == [1-no, 2-no, 3-no])).
+cq_clause((cq_t_aggregate_sum_ends :- findall(X-R, ( cq_p(X), catch(( cq_sum(_), R = y ), oops, R = no) ), L), L == [1-no, 2-no, 3-no])).
+cq_clause((cq_t_aggregate_once_ends :- findall(X-R, ( cq_p(X), catch(( once(cq_all(_)), R = y ), oops, R = no) ), L), L == [1-no, 2-no, 3-no])).
+cq_clause((cq_t_findall_called :- G = findall(X, catch(cq_mt(X), oops, X = z), L), call(G), L == [1, 2, z])).
+
+% Clauses that were added at run time.
+cq_clause((cq_t_rule_call :- cq_new([( cq_d(1) :- true ), ( cq_d(X) :- cq_p(Y), X is Y * 10 )]),
+           findall(X, call(cq_d, X), L), L == [1, 10, 20, 30])).
+cq_clause((cq_t_rule_catch :- cq_new([( cq_d(X) :- catch(cq_p(X), _, true), X > 1 )]), findall(X, cq_d(X), L), L == [2, 3])).
+cq_clause((cq_t_rule_ball :- cq_new([( cq_d(0) :- true ), ( cq_d(X) :- cq_mt(X) )]),
+           findall(X, catch(cq_d(X), oops, X = z), L), L == [0, 1, 2, z])).
+cq_clause((cq_new(Cs) :- retractall(cq_d(_)), cq_add(Cs))).
+cq_clause(cq_add([])).
+cq_clause((cq_add([C|Cs]) :- assertz(C), cq_add(Cs))).
+
+% Long recursion through call/1 and catch/3 (each level used to take a nested
+% run of the host program, which ran out of stack).
+cq_clause(cq_loop(0)).
+cq_clause((cq_loop(N) :- N > 0, N1 is N - 1, call(cq_loop(N1)))).
+cq_clause(cq_loop_conj(0)).
+cq_clause((cq_loop_conj(N) :- N > 0, N1 is N - 1, call(( true, cq_loop_conj(N1) )))).
+cq_clause(cq_loop_catch(0)).
+cq_clause((cq_loop_catch(N) :- N > 0, N1 is N - 1, catch(cq_loop_catch(N1), _, true))).
+cq_clause((cq_loop_ball(0) :- throw(0))).
+cq_clause((cq_loop_ball(N) :- N > 0, N1 is N - 1, catch(cq_loop_ball(N1), E, ( E1 is E + 1, throw(E1) )))).
+cq_clause((cq_t_loop_call :- cq_loop(3000))).
+cq_clause((cq_t_loop_conj :- cq_loop_conj(3000))).
+cq_clause((cq_t_loop_catch :- cq_loop_catch(3000))).
+cq_clause((cq_t_loop_ball :- catch(cq_loop_ball(1000), E, true), E == 1000)).
+
+% Filled by the queries, so not compiled.
+cq_dynamic(cq_d/1).
+
+% ---------------------------------------------------------------------
+% Install, build and run.
+% ---------------------------------------------------------------------
+
+cq_preds(Ps) :-
+    findall(user:N/A, ( cq_clause(C), ( C = (H :- _) -> true ; H = C ), functor(H, N, A) ), Ps0),
+    sort(Ps0, Ps1),
+    exclude([user:P]>>cq_dynamic(P), Ps1, Ps).
+
+cq_queries(Qs) :-
+    cq_preds(Ps),
+    findall(N, ( member(user:N/0, Ps), sub_atom(N, 0, _, _, cq_t_) ), Qs).
+
+cq_install :-
+    cq_preds(Ps),
+    forall(member(user:N/A, Ps), ( functor(H, N, A), retractall(user:H) )),
+    forall(cq_dynamic(N/A), ( dynamic(user:N/A), functor(H, N, A), retractall(user:H) )),
+    forall(cq_clause(C), assertz(user:C)).
+
+cq_machine(value, []).
+cq_machine(cells, ['UW_WAM_CELLS'='1']).
+
+cargo_available :-
+    catch(( process_create(path(cargo), ['--version'],
+                           [stdout(null), stderr(null), process(P)]),
+            process_wait(P, exit(0)) ), _, fail).
+
+cq_dir('output/test_wam_rust_call_catch_answers').
+
+cq_main("use std::env;
+use uw_cq::state::WamState;
+use uw_cq::{shared_wam_program, setup_foreign_predicates};
+
+// Runs each query named on the command line on a machine of its own. The first
+// line names the engine, from the runtime's own switch. The test runs one query
+// to a process, as a panic ends the process.
+fn main() {
+    let cells = uw_cq::state::cell_wam::delegate_top_level();
+    println!(\"engine={}\", if cells { \"cells\" } else { \"value\" });
+    let (code, labels) = shared_wam_program();
+    for key in env::args().skip(1) {
+        let mut vm = WamState::new(code.clone(), labels.clone());
+        setup_foreign_predicates(&mut vm);
+        vm.step_limit = 5_000_000;
+        vm.pc = *labels.get(&format!(\"{}/0\", key)).expect(\"unknown query\");
+        println!(\"{}={}\", key, vm.run());
+    }
+}
+").
+
+cq_build :-
+    cq_dir(Dir),
+    cq_clean,
+    cq_preds(Ps),
+    once(write_wam_rust_project(Ps, [module_name(uw_cq), no_kernels(true)], Dir)),
+    atom_concat(Dir, '/src/main.rs', Main),
+    cq_main(Src),
+    setup_call_cleanup(open(Main, write, S), write(S, Src), close(S)),
+    cq_process(cargo, [build, '--offline', '-q'], Dir, [], _, Err, Status),
+    (   Status == exit(0)
+    ->  true
+    ;   throw(rust_build_failed(Status, Err))
+    ).
+
+cq_clean :-
+    cq_dir(Dir),
+    ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ).
+
+cq_process(Exe, Args, Dir, Env, Out, Err, Status) :-
+    (   Exe == cargo
+    ->  Prog = path(cargo)
+    ;   atomic_list_concat([Dir, Exe], /, Rel),
+        absolute_file_name(Rel, Prog)
+    ),
+    tmp_file(cq_err, ErrFile),
+    setup_call_cleanup(
+        open(ErrFile, write, ES),
+        ( process_create(Prog, Args,
+                         [cwd(Dir), environment(Env), stdout(pipe(OS)),
+                          stderr(stream(ES)), process(Pid)]),
+          call_cleanup(read_string(OS, _, Out), close(OS)),
+          process_wait(Pid, Status) ),
+        close(ES)),
+    read_file_to_string(ErrFile, Err, []),
+    delete_file(ErrFile).
+
+%% cq_answer(+Machine, +Query, -Answer)
+cq_answer(Machine, Q, Answer) :-
+    cq_machine(Machine, Env),
+    cq_dir(Dir),
+    cq_process('target/debug/bench', [Q], Dir, Env, Out, Err, Status),
+    split_string(Out, "\n", "\n", Lines),
+    format(string(Engine), "engine=~w", [Machine]),
+    (   Status == exit(0), Lines = [Engine, Line]
+    ->  Answer = Line
+    ;   string_concat(Out, Err, Answer)
+    ).
+
+cq_swi(Q, R) :- ( catch(user:Q, _, fail) -> R = true ; R = false ).
+
+test_wam_rust_call_catch_answers :-
+    run_tests(wam_rust_call_catch_answers).
+
+% A build that fails is reported here and fails every test: an error of the setup
+% itself would leave the exit status of run_tests at 0.
+:- begin_tests(wam_rust_call_catch_answers,
+               [ condition(cargo_available),
+                 setup(( cq_install, catch(cq_build, E, print_message(error, E)) )),
+                 cleanup(cq_clean) ]).
+
+test(answers_as_swi, [forall(( cq_machine(Machine, _), cq_queries(Qs), member(Q, Qs) )),
+                      true(Got == Expected)]) :-
+    cq_swi(Q, Swi),
+    format(string(Expected), "~w=~w", [Q, Swi]),
+    cq_answer(Machine, Q, Got).
+
+:- end_tests(wam_rust_call_catch_answers).

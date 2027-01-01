@@ -95,6 +95,12 @@
             self.pc = saved_pc;
             return (ok, false);
         }
+        if key == "catch/3" && !self.labels.contains_key(&key) {
+            let ok = self.run_catch();
+            self.cp = saved_cp;
+            self.pc = saved_pc;
+            return (ok, true);
+        }
         if self.execute_builtin(&key, arity) {
             self.pc = saved_pc;
             return (true, false);
@@ -343,5 +349,456 @@
             true
         } else {
             false
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Goals called in this machine: call/N and catch/3 with every answer.
+    //
+    // An ordinary goal is a call by name. A control construct runs as a body:
+    // an environment frame whose Y1 holds the goals still to run, as
+    // `'$bg'(Goal, CutDepth, Rest)` ending in `[]`, and whose Y2 holds the pc
+    // of the call (the caller an unknown procedure names, D147). Each goal
+    // continues at the body sentinel pc (`cell_wam::is_body_pc`), where the
+    // run loop takes the next one (`body_step`), so a goal's other answers
+    // are ordinary backtracking. A choice point restores the frame with the
+    // stack it saved.
+    //
+    // catch/3 pushes a choice point that holds the call, then runs its goal
+    // in such a frame, ending in `'$catch_exit'(Depth)`, with the choice
+    // point's index in Y3. The catch is active while that frame is on the
+    // stack.
+    // -----------------------------------------------------------------------
+
+    /// The goals `body_goal` takes apart itself.
+    fn is_control(functor: &str, n: usize) -> bool {
+        (n == 1 || n == 2)
+            && matches!(
+                (Self::display_functor_name(functor, n).as_str(), n),
+                (",", 2) | (";", 2) | ("->", 2) | (":", 2) | ("\\+", 1) | ("once", 1) | ("ignore", 1)
+            )
+    }
+
+    /// The goal of `call/N` (A1..An): A1 with the other arguments appended.
+    fn call_n_goal(&mut self, arity: usize) -> Option<Value> {
+        let base = self.get_reg_raw_r(Reg::a(1)).map(|v| self.deref_heap(&self.deref_var(&v)))?;
+        if arity <= 1 {
+            return Some(base);
+        }
+        let extra: Vec<Value> = (2..arity + 1)
+            .map(|i| self.get_reg_raw_r(Reg::a(i as u16)).map(|v| self.deref_var(&v)).unwrap_or(Value::Uninit))
+            .collect();
+        self.extend_goal(&base, &extra)
+    }
+
+    /// The `call` (`is_call`) or `execute` of call/N or catch/3; `None` for
+    /// any other key.
+    fn call_control(&mut self, key: &str, is_call: bool) -> Option<bool> {
+        if key == "catch/3" {
+            return Some(self.catch_enter(is_call));
+        }
+        let arity: usize = key.strip_prefix("call/")?.parse().ok()?;
+        if arity == 0 || arity > 8 {
+            return None;
+        }
+        Some(match self.call_n_goal(arity) {
+            Some(g) => self.call_goal(&g, is_call),
+            None => false,
+        })
+    }
+
+    /// Call `goal` as the instruction at `pc`: it continues at `pc + 1`
+    /// (`is_call`) or at `cp`, with its choice points kept. A cut in it is
+    /// local to it.
+    fn call_goal(&mut self, goal: &Value, is_call: bool) -> bool {
+        match goal {
+            Value::Atom(a) if a == "true" || a == "!" => {
+                self.pc = if is_call { self.pc + 1 } else { self.cp };
+                true
+            }
+            Value::Atom(a) if a == "fail" || a == "false" => false,
+            Value::Str(f, args) if Self::is_control(f, args.len()) => self.call_as_body(goal, is_call),
+            // A builtin's redo goes on at the pc after the call, so in the
+            // last place of a clause it is the goal of a body too.
+            _ if !is_call && !self.calls_by_label(goal) => self.call_as_body(goal, is_call),
+            _ => self.call_plain(goal, is_call),
+        }
+    }
+
+    /// Does `goal` become a call of a compiled predicate, call/N or catch/3?
+    fn calls_by_label(&self, goal: &Value) -> bool {
+        let key = match goal {
+            Value::Atom(name) => format!("{}/0", name),
+            Value::Str(f, args) => {
+                format!("{}/{}", Self::display_functor_name(f, args.len()), args.len())
+            }
+            _ => return false,
+        };
+        self.labels.contains_key(&key) || cell_wam::CellWam::is_call_or_catch(&key)
+    }
+
+    /// `goal` as the one goal of a body, continuing as in `call_goal`.
+    fn call_as_body(&mut self, goal: &Value, is_call: bool) -> bool {
+        let site = self.caller_pc();
+        let cont = if is_call { self.pc + 1 } else { self.cp };
+        let item = Self::body_item(goal.clone(), self.choice_points.len(), Self::body_end());
+        self.enter_body(item, cont, site);
+        true
+    }
+
+    /// An ordinary goal, called by name with its arguments in A1..An.
+    fn call_plain(&mut self, goal: &Value, is_call: bool) -> bool {
+        let (key, n) = match goal {
+            Value::Atom(name) => (format!("{}/0", name), 0),
+            Value::Str(f, args) => {
+                let n = args.len();
+                check_arg_count(n);
+                for (i, arg) in args.iter().enumerate() {
+                    let v = self.deref_var(arg);
+                    self.set_reg_r(Reg::a(i as u16 + 1), v);
+                }
+                (format!("{}/{}", Self::display_functor_name(f, n), n), n)
+            }
+            _ => return false,
+        };
+        if Self::is_parser_builtin(&key) {
+            let cont = if is_call { self.pc + 1 } else { self.cp };
+            let ok = self.execute_builtin(&key, n);
+            if ok {
+                self.pc = cont;
+            }
+            return ok;
+        }
+        if is_call {
+            self.step(&Instruction::Call(key, n))
+        } else {
+            self.step(&Instruction::Execute(key))
+        }
+    }
+
+    /// A builtin whose name a wrapper of the runtime parser has too. A
+    /// meta-call means the builtin, which takes all the options.
+    pub fn is_parser_builtin(key: &str) -> bool {
+        matches!(key, "read_term_from_atom/2" | "read_term_from_atom/3")
+    }
+
+    fn body_end() -> Value {
+        Value::Atom("[]".into())
+    }
+
+    fn body_item(goal: Value, cut_depth: usize, rest: Value) -> Value {
+        Value::strv("$bg", vec![goal, Value::Integer(cut_depth as i64), rest])
+    }
+
+    /// A body frame with the goals `k`, continuing at `cont`.
+    fn enter_body(&mut self, k: Value, cont: usize, site: usize) {
+        let mut y = YRegs::new();
+        y.insert_n(1, k);
+        y.insert_n(2, Value::Integer(site as i64));
+        let b0 = self.cut_barrier;
+        self.smut().push(StackEntry::Env(cont, y, b0));
+        self.pc = cell_wam::BODY_PC as usize;
+    }
+
+    /// Go on with the goals `k` in the current body frame.
+    fn body_continue(&mut self, k: Value) -> bool {
+        match self.smut().last_mut() {
+            Some(StackEntry::Env(_, y, _)) => y.insert_n(1, k),
+            _ => return false,
+        }
+        self.pc = cell_wam::BODY_PC as usize;
+        true
+    }
+
+    /// D147: the pc whose predicate is the caller of a goal run now: `pc`,
+    /// or in a body the pc its frame keeps.
+    fn caller_pc(&self) -> usize {
+        if cell_wam::is_body_pc(self.pc as u32) {
+            if let Some(StackEntry::Env(_, y, _)) = self.stack.last() {
+                if let Some(Value::Integer(n)) = y.get_n(2) {
+                    return *n as usize;
+                }
+            }
+        }
+        self.pc
+    }
+
+    /// The next goal of the current body; `false` fails or throws.
+    fn body_step(&mut self) -> bool {
+        let k = match self.stack.last() {
+            Some(StackEntry::Env(_, y, _)) => match y.get_n(1) {
+                Some(k) => k.clone(),
+                None => return false,
+            },
+            _ => return false,
+        };
+        match &k {
+            Value::Str(_, item) if item.len() == 3 => {
+                let cut_depth = match &item[1] {
+                    Value::Integer(n) => *n as usize,
+                    _ => return false,
+                };
+                self.body_continue(item[2].clone()) && self.body_goal(&item[0], cut_depth, &item[2])
+            }
+            Value::Str(_, item) => {
+                // The goal of a catch/3 has an answer: when it left no choice
+                // point, the catch's own goes too.
+                if let Some(Value::Integer(d)) = item.get(0) {
+                    if self.choice_points.len() == *d as usize + 1 {
+                        self.choice_points.pop();
+                    }
+                }
+                self.body_continue(Self::body_end())
+            }
+            _ => match self.smut().pop() {
+                Some(StackEntry::Env(cont, _, b0)) => {
+                    self.cp = cont;
+                    self.cut_barrier = b0;
+                    self.pc = cont;
+                    true
+                }
+                _ => false,
+            },
+        }
+    }
+
+    /// One goal of a body: the control constructs of `BodyGen`, every other
+    /// goal called by name. The frame already holds `rest`.
+    fn body_goal(&mut self, goal: &Value, cut_depth: usize, rest: &Value) -> bool {
+        let body_pc = cell_wam::BODY_PC as usize;
+        let goal = self.deref_heap(&self.deref_var(goal));
+        let (name, args) = match &goal {
+            Value::Atom(a) if a == "true" => return true,
+            Value::Atom(a) if a == "fail" || a == "false" => return false,
+            Value::Atom(a) if a == "!" => {
+                self.choice_points.truncate(cut_depth);
+                return true;
+            }
+            Value::Str(f, args) => (Self::display_functor_name(f, args.len()), args),
+            _ => return self.call_plain(&goal, true),
+        };
+        match (name.as_str(), args.len()) {
+            (",", 2) => {
+                let right = Self::body_item(args[1].clone(), cut_depth, rest.clone());
+                self.body_continue(Self::body_item(args[0].clone(), cut_depth, right))
+            }
+            (";", 2) => {
+                let lhs = self.deref_heap(&self.deref_var(&args[0]));
+                if let Value::Str(cf, c) = &lhs {
+                    if c.len() == 2 && Self::display_functor_name(cf, 2) == "->" {
+                        return self.body_ite(&c[0], &c[1], Some(&args[1]), cut_depth, rest);
+                    }
+                }
+                let alt = Self::body_item(args[1].clone(), cut_depth, rest.clone());
+                self.push_state_cp(body_pc, "body_alt", vec![alt], Vec::new());
+                self.body_continue(Self::body_item(lhs, cut_depth, rest.clone()))
+            }
+            ("->", 2) => self.body_ite(&args[0], &args[1], None, cut_depth, rest),
+            ("\\+", 1) => {
+                let inner = self.deref_heap(&self.deref_var(&args[0]));
+                let mark = self.trail.len();
+                let ok = self.call_goal_once(&inner);
+                self.unwind_trail_to(mark);
+                self.pc = body_pc;
+                !ok && self.thrown_ball.is_none()
+            }
+            ("call", n) if n >= 1 => {
+                let base = self.deref_heap(&self.deref_var(&args[0]));
+                let inner = if n == 1 {
+                    base
+                } else {
+                    let extra: Vec<Value> = args[1..].iter().map(|a| self.deref_var(a)).collect();
+                    match self.extend_goal(&base, &extra) {
+                        Some(g) => g,
+                        None => return false,
+                    }
+                };
+                // Opaque to cut: its own cut depth.
+                let depth = self.choice_points.len();
+                self.body_continue(Self::body_item(inner, depth, rest.clone()))
+            }
+            ("once", 1) => {
+                let inner = self.deref_heap(&self.deref_var(&args[0]));
+                let ok = self.call_goal_once(&inner);
+                self.pc = body_pc;
+                ok
+            }
+            ("ignore", 1) => {
+                let inner = self.deref_heap(&self.deref_var(&args[0]));
+                let mark = self.trail.len();
+                if !self.call_goal_once(&inner) {
+                    if self.thrown_ball.is_some() {
+                        return false;
+                    }
+                    self.unwind_trail_to(mark);
+                }
+                self.pc = body_pc;
+                true
+            }
+            (":", 2) => self.body_continue(Self::body_item(args[1].clone(), cut_depth, rest.clone())),
+            _ => self.call_plain(&goal, true),
+        }
+    }
+
+    /// `( C -> T ; E )` in a body: the condition is opaque to cut and runs to
+    /// its first solution; the chosen branch continues in the body.
+    fn body_ite(&mut self, cond: &Value, then: &Value, els: Option<&Value>, cut_depth: usize, rest: &Value) -> bool {
+        let cond = self.deref_heap(&self.deref_var(cond));
+        let mark = self.trail.len();
+        let branch = if self.call_goal_once(&cond) {
+            then
+        } else {
+            self.unwind_trail_to(mark);
+            if self.thrown_ball.is_some() {
+                return false;
+            }
+            match els {
+                Some(e) => e,
+                None => return false,
+            }
+        };
+        self.body_continue(Self::body_item(branch.clone(), cut_depth, rest.clone()))
+    }
+
+    /// A choice point of this moment whose redo is `resume_builtin(name)`.
+    fn push_state_cp(&mut self, next_pc: usize, name: &str, args: Vec<Value>, data: Vec<Value>) {
+        self.choice_points.push(ChoicePoint {
+            next_pc,
+            saved_args: self.save_regs(),
+            cp: self.cp,
+            stack: self.stack.clone(),
+            trail_len: self.trail.len(),
+            heap_len: self.heap.len(),
+            builtin_state: Some(BuiltinState { suspended: None, name: name.to_string(), args, data }),
+            cut_barrier: self.cut_barrier,
+            levels: Vec::new(),
+        });
+    }
+
+    /// A control construct run as a body in a nested run to its first
+    /// solution. Its choice points stay, so its conjunctions retry their left
+    /// goals. A `!` in it is the enclosing opaque scope's (`cut_barrier`).
+    fn run_body(&mut self, goal: &Value) -> bool {
+        let (saved_pc, saved_cp) = (self.pc, self.cp);
+        let site = self.caller_pc();
+        let item = Self::body_item(goal.clone(), self.cut_barrier, Self::body_end());
+        self.enter_body(item, 0, site);
+        let ok = self.run();
+        self.cp = saved_cp;
+        self.pc = saved_pc;
+        ok
+    }
+
+    /// `catch/3` (A1..A3) at `pc`, continuing as in `call_goal`.
+    fn catch_enter(&mut self, is_call: bool) -> bool {
+        let goal = match self.get_reg_raw_r(Reg::a(1)) {
+            Some(g) if !matches!(g, Value::Uninit) => g,
+            _ => return false,
+        };
+        let site = self.caller_pc();
+        let depth = self.choice_points.len();
+        let data = vec![Value::Integer(self.stack.len() as i64), Value::Integer(is_call as i64)];
+        self.push_state_cp(self.pc, "catch", Vec::new(), data);
+        let cont = if is_call { self.pc + 1 } else { self.cp };
+        let exit = Value::strv("$catch_exit", vec![Value::Integer(depth as i64)]);
+        self.enter_body(exit.clone(), cont, site);
+        if let Some(StackEntry::Env(_, y, _)) = self.smut().last_mut() {
+            y.insert_n(3, Value::Integer(depth as i64));
+        }
+        self.body_goal(&goal, depth + 1, &exit)
+    }
+
+    /// `catch/3` (A1..A3) in a nested run to its first solution, with its
+    /// choice points kept. The caller puts `cp` and `pc` back.
+    fn run_catch(&mut self) -> bool {
+        self.cp = 0;
+        (self.catch_enter(false) || self.recover_or_backtrack()) && self.run()
+    }
+
+    /// After a failed step: a ball goes to the innermost active catch/3 of
+    /// this run, a plain failure to the next choice point. `false`: the run
+    /// is over, and a ball nothing here caught stays in flight for the
+    /// caller.
+    fn recover_or_backtrack(&mut self) -> bool {
+        if self.thrown_ball.is_some() {
+            self.recover()
+        } else {
+            self.backtrack()
+        }
+    }
+
+    /// Give the ball in flight to the innermost active catch/3 whose choice
+    /// point is at or above the floor: its choice point becomes the redo that
+    /// unifies the catcher and calls the recovery (`catch_recover`).
+    fn recover(&mut self) -> bool {
+        while let Some(ball) = self.thrown_ball.take() {
+            let floor = self.backtrack_floor;
+            let found = (floor..self.choice_points.len()).rev().find(|&i| self.catch_is_active(i));
+            let i = match found {
+                Some(i) => i,
+                None => {
+                    self.unwind_aggregates(floor);
+                    self.thrown_ball = Some(ball);
+                    return false;
+                }
+            };
+            self.unwind_aggregates(i);
+            self.choice_points.truncate(i + 1);
+            if let Some(st) = self.choice_points[i].builtin_state.as_mut() {
+                st.name = "catch_ball".to_string();
+                st.args = vec![ball];
+            }
+            if self.backtrack_cps() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Is choice point `i` a catch/3 whose goal is running: is its frame on
+    /// the stack? (After the goal's exit the frame is gone, and a frame that
+    /// took its place has another Y3.)
+    fn catch_is_active(&self, i: usize) -> bool {
+        let st = match &self.choice_points[i].builtin_state {
+            Some(st) if st.name == "catch" => st,
+            _ => return false,
+        };
+        let frame = match st.data.get(0) {
+            Some(Value::Integer(n)) => *n as usize,
+            _ => return false,
+        };
+        matches!(self.stack.get(frame),
+            Some(StackEntry::Env(_, y, _)) if matches!(y.get_n(3), Some(Value::Integer(d)) if *d as usize == i))
+    }
+
+    /// The redo of a catch/3 that a ball reached: the machine is as it was at
+    /// the call (A1..A3, `pc`, `cp`).
+    fn catch_recover(&mut self, state: BuiltinState) -> bool {
+        let is_call = matches!(state.data.get(1), Some(Value::Integer(1)));
+        let ball = match state.args.into_iter().next() {
+            Some(b) => b,
+            None => return false,
+        };
+        let catcher = self.get_reg_raw_r(Reg::a(2)).unwrap_or(Value::Uninit);
+        let mark = self.trail.len();
+        if self.unify(&catcher, &ball) {
+            let recovery = self.get_reg_raw_r(Reg::a(3)).unwrap_or(Value::Uninit);
+            let recovery = self.deref_heap(&self.deref_var(&recovery));
+            self.call_goal(&recovery, is_call)
+        } else {
+            self.unwind_trail_to(mark);
+            self.thrown_ball = Some(ball);
+            false
+        }
+    }
+
+    /// The aggregates whose frames are choice points `from` and up end
+    /// without a result: the accumulator of the one around them comes back.
+    fn unwind_aggregates(&mut self, from: usize) {
+        let first = self.choice_points.iter().skip(from)
+            .filter_map(|c| c.builtin_state.as_ref())
+            .find(|b| b.name == "aggregate_frame");
+        if let Some(st) = first {
+            self.aggregate_acc = st.data.get(1..).map(|d| d.to_vec()).unwrap_or_default();
         }
     }
