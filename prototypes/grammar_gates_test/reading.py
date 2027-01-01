@@ -329,27 +329,17 @@ def run(work, program, sent, failed):
 
 # The setups, and what is fixed before the first packet
 
-def strings(value):
-    if isinstance(value, str):
-        yield value
-    for v in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
-        yield from strings(v)
-
-
-def holds(log, sent, reply):
-    """Is this the log of a session that got this message and gave this reply? For any log of one JSON value a line."""
-    try:
-        every = [' '.join(t.split()) for x in log.decode().splitlines() if x.strip() for t in strings(json.loads(x))]
-    except ValueError:
-        return False
-    return bool(reply.strip()) and all(any(' '.join(part.split()) in t for t in every) for part in (sent, reply))
+TURNS = [('USER_EXPLICIT', 'USER_INPUT', 'DONE'), ('MODEL', 'PLANNER_RESPONSE', 'DONE')]
 
 
 def whole(log, sent, reply):
-    """The same for a whole log of Gemini's program: the message is the first thing said, the reply the last, and nothing comes after it."""
+    """A whole transcript of Gemini's program: two records, the message and the answer to it, and nothing else. A tool
+    call would be a field of the answer or a record of its own, as a session that was asked for one shows."""
     events = events_of(log)
-    first, last = (' '.join(' '.join(strings(e)).split()) for e in (events[0], events[-1]))
-    return holds(log, sent, reply) and ' '.join(sent.split()) in first and ' '.join(reply.split()) in last
+    if any(not isinstance(e, dict) for e in events) or [(e.get('source'), e.get('type'), e.get('status')) for e in events] != TURNS or any('tool' in k for e in events for k in e):
+        return False
+    given, said = (' '.join(str(e.get('content')).split()) for e in events)
+    return bool(reply.strip()) and ' '.join(sent.split()) in given and ' '.join(reply.split()) == said
 
 
 def setup(work, program, found=''):
@@ -376,7 +366,7 @@ def setup(work, program, found=''):
         row = json.loads(data(found))
         probe = [data(row.pop(k, '')) for k in ('probe_log', 'probe_sent', 'probe_reply')]
         if not whole(probe[0], probe[1].decode(), probe[2].decode()):
-            raise SystemExit('the log of the throwaway session does not open with its message and close with its reply, so no later log could be checked')
+            raise SystemExit('the log of the throwaway session is not just its message and its reply, so no later log could be checked')
         if row.get('program') != program or program != 'gemini' or row.get('attest') != BY_READER_OF_SETUP or not row.get('evidence') or any(not p.startswith('logs/') or sha(data(f'{work}/{p}')) != h for p, h in row['evidence'].items()):
             raise SystemExit('not what shows the setup')
     row['config'] = runs

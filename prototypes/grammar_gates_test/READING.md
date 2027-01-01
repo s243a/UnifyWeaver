@@ -17,11 +17,11 @@ Practice only: 498 clauses in ten packets and 40 written sentences in one. The p
 
 Kimi and Grok run in an empty folder, with an empty home folder, with nothing of John's settings, and with a sign-in folder of their own. Each of the two has one thing that its log can't show, and the result will say which.
 
-**Kimi was tried on the PC on Jan 1 with one throwaway message**, in `pi` 1.3.0 with the plugin `pi-provider-kimi-code` 0.6.14 and Kimi K3. It got the system line, the folder's name and the message, and answered `ready` with no tool and no second try. The script of that day then stopped, because it took the system message in the log for a tool call. That is mended, and the log's shape is now in the tests. The plugin asks for `pi` 1.5.0 or newer, and it worked on 1.3.0. Nothing was updated. Grok's command is written from [its documentation](https://docs.x.ai/build/cli/headless-scripting) and was never run.
+**Kimi was tried on the PC on Jan 1 with one throwaway message**, in `pi` 1.3.0 with the plugin `pi-provider-kimi-code` 0.6.14 and Kimi K3. It got the system line, the folder's name and the message, and answered `ready` with no tool and no second try. The script of that day then stopped, because it took the system message in the log for a tool call. That is mended, and the log's shape is now in the tests. The plugin asks for `pi` 1.5.0 or newer, and it worked on 1.3.0. Nothing was updated. Later that day all three readers were set up as below, each the first time, and 35 logs of the last two readings (19 of Claude's, 16 of Gemini's) passed the checks. Grok's command is written from [its documentation](https://docs.x.ai/build/cli/headless-scripting) and was never run.
 
 **A version's number isn't taken on trust.** Each setup has a hash of all of the program's files, and for Kimi also of Node, the plugin, every package beside it, and everything in its own folder but the sign-in, and the command itself with its model, region and folders. They are worked out again before every packet, and a difference stops the reading. So nothing may be updated on the PC while it runs.
 
-**A log has to be whole.** Claude's opens with what the session was given and closes with its one result. `pi`'s has one exact order of events. Gemini's opens with the message and closes with the reply. Anything more, such as a second turn or a silent second try by the program, is a stop.
+**A log has to be whole.** Claude's opens with what the session was given and closes with its one result. `pi`'s has one exact order of events. Gemini's is two records, the message and the answer. Anything more, such as a second turn or a silent second try by the program, is a stop.
 
 ## Steps
 

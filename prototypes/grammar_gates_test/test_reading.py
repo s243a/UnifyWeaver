@@ -63,6 +63,12 @@ def record(n, verb):
     return row
 
 
+def transcript(sent, reply, **more):
+    """In the shape of Gemini's program, agy 1.6.7."""
+    rows = [{'step_index': 0, 'source': 'USER_EXPLICIT', 'type': 'USER_INPUT', 'status': 'DONE', 'content': f'<USER_REQUEST>\n{sent}\n</USER_REQUEST>'}, {'step_index': 1, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'status': 'DONE', 'content': reply, 'thinking': 'x', **more}]
+    return ''.join(json.dumps(x) + '\n' for x in rows)
+
+
 class Place:
     def __init__(self, top):
         self.top, self.mine, self.work, self.count = top, f'{top}/repo/test', f'{top}/work', 0
@@ -132,7 +138,7 @@ class Place:
     def setups(self, third):
         for program in sorted({'claude', third}):
             self.run('setup', program)
-        for name, text in (('work/logs/gemini_probe', '"hello"\n"ready"\n'), ('sent', 'hello'), ('reply', 'ready')):
+        for name, text in (('work/logs/gemini_probe', transcript('hello', 'ready')), ('sent', 'hello'), ('reply', 'ready')):
             self.write(name, text)
         at = {'log': f'{self.work}/logs/gemini_probe', 'sent': f'{self.top}/sent', 'reply': f'{self.top}/reply'}
         row = {'program': 'gemini', 'version': '1', 'model': 'g', 'sessions': ['probe'], 'command': 'x', 'given': 'a note', 'tools_offered': 57, 'evidence': {'logs/gemini_probe': reading.sha(reading.data(at['log']))},
@@ -157,7 +163,7 @@ class Place:
         usual = lambda n: '50 odd' if '_b' in name else 'wrong' if n % 3 == 0 else 'right'
         reply = ''.join(form.format(n, (change or {}).get(n, usual(n))) + '\n' for n in reading.asked(name, sent))
         self.write('reply', reply)
-        self.write('log', f'{json.dumps(sent)}\n{self.count}\n{json.dumps(reply)}\n' if log is None else log)
+        self.write('log', transcript(sent, reply, response_id=str(self.count)) if log is None else log)
         self.write('said.json', {'version': '1', 'model': 'g', 'session': f'g{self.count}', 'tools_offered': 57, 'tool_calls': 0, 'attest': reading.BY_READER_OF_LOG, 'reply_file': f'{self.top}/reply',
                                  'log_file': f'{self.top}/log', 'log_sha256': reading.sha(reading.data(f'{self.top}/log')), **said})
         return self.run('file', name, f'{self.top}/said.json', fails=fails)
@@ -380,19 +386,17 @@ class Logs(unittest.TestCase):
         with self.assertRaises(SystemExit):
             reading.read_pi_log(PI.encode(), sent + b' Or not.')
 
-    def test_a_whole_log_of_another_program(self):
-        some = b'"x Judge this. y"\n"thinking"\n"3 right\\n4 wrong"\n'
-        self.assertTrue(reading.whole(some, 'Judge this.\n', '3 right\n4 wrong\n'))
-        self.assertFalse(reading.whole(some + b'"and more"\n', 'Judge this.', '3 right\n4 wrong'))
-        self.assertFalse(reading.whole(b'"before"\n' + some, 'Judge this.', '3 right\n4 wrong'))
-        with self.assertRaises(SystemExit):
-            reading.whole(some[:-1], 'Judge this.', '3 right\n4 wrong')
-
     def test_a_log_belongs_to_a_message_and_a_reply(self):
-        some = b'{"a": [{"text": "<user> Judge\\n this. </user>"}]}\n{"b": "3 right\\n4 wrong"}'
-        self.assertTrue(reading.holds(some, 'Judge this.\n', '3 right\n4 wrong\n'))
-        for bad in ((some, 'Judge that.', '3 right'), (some, 'Judge this.', '3 wrong'), (some[:-3], 'Judge this.', '3 right'), (b'', 'Judge this.', '3 right'), (some, 'Judge this.', ' ')):
-            self.assertFalse(reading.holds(*bad))
+        sent, reply = 'Judge\n this.\n', '3 right\n4 wrong\n'
+        some = transcript(sent, reply)
+        first, last = some.splitlines(keepends=True)
+        self.assertTrue(reading.whole(some.encode(), 'Judge this.', reply))
+        for bad in ((some, 'Judge that.', reply), (some, sent, '3 wrong\n4 wrong'), (some, sent, '3 right'), (some, sent, ' '), (last + first, sent, reply), (first, sent, reply), (some + last, sent, reply), (first + last.replace('DONE', 'ERROR'), sent, reply),
+                    (transcript(sent, reply, tool_calls=[]), sent, reply), (first + '{"source": "MODEL", "type": "VIEW_FILE", "status": "DONE"}\n' + last, sent, reply), ('["another"]\n', sent, reply)):
+            self.assertFalse(reading.whole(bad[0].encode(), *bad[1:]))
+        for cut in (some[:-1], some[:-9] + '\n'):
+            with self.assertRaises(SystemExit):
+                reading.whole(cut.encode(), sent, reply)
 
     def test_names(self):
         self.assertEqual([reading.kind(n) for n in ('practice_a000', 'practice_ta001', 'practice_b000', 'practice_tb000')], list('AABB'))
