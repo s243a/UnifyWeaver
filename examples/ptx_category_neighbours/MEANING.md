@@ -2,8 +2,8 @@
 
 The rules, the test and its order are in
 [CATEGORY_PARENT_MEANING_DESIGN.md](../../docs/proposals/CATEGORY_PARENT_MEANING_DESIGN.md).
-This page says what is built and what the four runs showed. **No pick or cut has been judged,
-so nothing here says that a parent got better.** It is opt-in: [DESCENDANTS.md](DESCENDANTS.md) and its
+This page says what is built and what the four runs showed. **No cut has been judged, and a blind test of
+the picks [couldn't tell](PARENT_BALLOT_RESULT.md), so nothing here says that a parent got better.** It is opt-in: [DESCENDANTS.md](DESCENDANTS.md) and its
 predicates are as they were, and so is the compiler.
 
 | file | does |
@@ -15,7 +15,7 @@ predicates are as they were, and so is the compiler.
 | [`full_graph_cuts.py`](full_graph_cuts.py) | in how many of those cycles counts cut other links than file order does, which decides whether counts against file order can be tested |
 | [`full_graph_entropy.py`](full_graph_entropy.py) | in how many cycles of two categories topic entropy keeps the other link than counts do, and the list of groups for the judges |
 | [`loop_ballot.py`](loop_ballot.py) | the blind ballot and its score, by the [test plan](../../docs/proposals/CATEGORY_LOOP_CUTS_TEST_PLAN.md). Not used yet |
-| [`parent_ballot.py`](parent_ballot.py) | the blind ballot of test 2a, fewest descendants against fewest children, and its score, by [its plan](../../docs/proposals/CATEGORY_PARENT_TEST_PLAN.md). Not used yet |
+| [`parent_ballot.py`](parent_ballot.py) | the blind ballot of test 2a, fewest descendants against fewest children, and its score, by [its plan](../../docs/proposals/CATEGORY_PARENT_TEST_PLAN.md). Used once: [result](PARENT_BALLOT_RESULT.md) |
 | [`run_bounded.py`](run_bounded.py) | runs one command under a limit on memory and time |
 
 **Cuts.** The number stays the smallest possible. `Meaning.cut` chooses among the smallest
