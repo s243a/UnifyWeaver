@@ -278,7 +278,7 @@ list beside `lowered(rows)`.
 **Status:** built, not yet run on a card. **[John]** chose it on 31 December 2026: the counts
 stay on the card and pick each category's closest parent there. Before, that step
 (`closest_span/3`) read `spans/4`, a column of counts worked out beforehand. dot reviewed the
-plan (54eda038); its points are marked **[dot]**.
+plan (54eda038) and the code (099cb25c); its points are marked **[dot]**.
 
 ### The program
 
@@ -329,7 +329,8 @@ side checks the clause and exports typed ops for one link, in the order of the g
   category whose component has no row has nothing below it, which is 0. That is told by a mark
   that is looked for before any address is made, since row 0 is a real row **[dot]**. It holds
   only for a count with the loop left out, so a pick by the other count is refused. The
-  counts are read in the buffer where the sweep left them, and only after a whole sweep.
+  counts are read in the buffer where the sweep left them, and only after a whole sweep that
+  wrote nothing beside its buffers **[dot]**.
 - **Repeats.** `children/2` counts facts, a repeated link twice, and `closest/2` goes over it
   twice, as SWI does. Both take the links as given, in their order. Only the sweep drops
   repeats **[dot]**.
@@ -366,10 +367,13 @@ counted, row 0 and no row mixed up, rows one on, an answer not written, a thread
 **On the card,** the commands of section 5, each with John's yes. `small` now has the picks too.
 `full` runs the sweep and the pick once. The counts must have #4734's hash first. Then
 every pick is compared with one worked out from the facts as read and those counts, without the
-kernel's arrays or ops **[dot]**, and their hash is kept. They must also give #4734's four
+kernel's arrays or ops **[dot]**. The hash of that answer is logged before the card's picks are.
+They must also give #4734's four
 numbers: 2,157,657 categories with a parent that fits, 1,459,379 with several, 318,686 that
 differ from the pick by fewest children, 9,209 of those with equal spans. "Several" goes by
-links, so a repeat would count; this graph has none **[dot]**.
+links, so a repeat would count; this graph has none **[dot]**. The receipt says `complete` only if
+the log has the counts, the right picks and the card's picks once each with these values, the two
+files match them, and the code is still the named commit at the end **[dot]**.
 
 ### What it is for
 

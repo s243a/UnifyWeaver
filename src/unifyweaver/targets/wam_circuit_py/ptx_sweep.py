@@ -913,6 +913,7 @@ class SweepOp:
                 raise TimeoutError(f"over {limit} seconds after {len(self.launch_ms)} launches")
         self.seconds["launches"] = sum(self.launch_ms) / 1e3
         self.seconds["sweep"] = time.perf_counter() - began
+        self.check_margins()                                  # nothing is to read a damaged sweep
         self.swept = True
 
     def counts(self) -> np.ndarray:

@@ -430,8 +430,16 @@ class PickTest(unittest.TestCase):
             n, links = random_graph(s)
             with self.subTest(seed=s):
                 self.check(n, links + links[: s % 5], s)
-        for n, links in ((14, NESTED), (3, []), (1, [(1, 1)]), (1, [(1, 1)] * 2)):
+        for n, links in ((14, NESTED), (3, []), (1, [(1, 1)]), (1, [(1, 1)] * 2), (1, [(1, 1)] * 3)):
             self.check(n, links)
+
+    def test_the_reference(self):
+        """It stands for itself: no order of writes, and a key may be over n."""
+        for links, want in (([(1, 1)] * 3, [1]), ([(1, 2), (1, 3), (1, 4)] + [(5, p) for p in (4, 3, 2)], [2, 0, 0, 0, 4]),
+                            ([(1, 4), (1, 3), (1, 2)] + [(5, p) for p in (2, 3, 4)], [4, 0, 0, 0, 2])):
+            n = len(want)
+            self.assertEqual(G.picked(n, links, [7] * n).tolist(), want)
+            self.assertEqual(G.picked(n, links, np.bincount([p for _c, p in links], minlength=n + 1)[1:]).tolist(), want)
 
     def test_shuffled_facts(self):
         """Another order of the facts may only change ties, and does."""
@@ -508,6 +516,21 @@ class PickTest(unittest.TestCase):
                     use()
             op.close()
         self.assertNotEqual(by_hand(n, links), by_hand(n, other))
+
+    def test_a_damaged_sweep_is_not_read(self):
+        n, links = random_graph(4, 40)
+        fake, emit = I.FakeDriver(0), S.emit_sweep_ptx
+        beside = ("    mul.wide.u32 %off, %slice, 4;\n    add.u64 %at, %seeds, %off;",
+                  "    sub.u64 %at, %counts, 8;\n    red.relaxed.gpu.global.add.u32 [%at], 1;\n"
+                  "    mul.wide.u32 %off, %slice, 4;\n    add.u64 %at, %seeds, %off;")
+        with over(fake)[0], over(fake)[1], mock.patch.object(S, "emit_sweep_ptx", lambda *a, **k: emit(*a, **k).replace(*beside)):
+            op = S.PickOp(PICK, S.Gather(PICK, n, table(links)), slices=1, spare=0)
+            with self.assertRaisesRegex(AssertionError, "wrote outside counts"):
+                op.run()
+            self.assertEqual(len(fake.launches), len(op.launch_ms))              # the pick wasn't launched
+            with self.assertRaisesRegex(RuntimeError, "no counts of a whole sweep"):
+                op.pick()
+            op.close()
 
     def test_faults(self):
         by = {name: (n, links) for name, n, links in G.pick_graphs()}
@@ -673,8 +696,9 @@ class RunTest(unittest.TestCase):
         self.assertEqual((code, receipt["verdict"], receipt["why"]), (0, "complete", []))
         self.assertEqual(receipt["sha256"]["counts.u32"], self.want["counts_sha256"])
         self.assertEqual(receipt["kernels_sha256"], receipt["after"]["kernels_sha256"])
-        said = G.read_log(self.folder / "full" / "log.jsonl")[-2]
-        self.assertEqual((said["stage"], said["sha256"]), ("picks", receipt["sha256"]["picks.u32"]))
+        said = G.read_log(self.folder / "full" / "log.jsonl")[-3:-1]
+        self.assertEqual([e["stage"] for e in said], ["right picks", "picks"])
+        self.assertEqual([e["sha256"] for e in said], [receipt["sha256"]["picks.u32"]] * 2)
 
     def test_1b_small_has_to_be_whole(self):
         """A receipt that says complete isn't enough: its log has to be the one it names, with each case once."""
@@ -705,6 +729,55 @@ class RunTest(unittest.TestCase):
             for name, data in kept.items():
                 (folder / name).write_bytes(data)
 
+    def test_1c_what_full_left_is_read_again(self):
+        """Changes to the log and the files of a complete run of full: an exit without an error isn't enough."""
+        self.assertTrue((self.folder / "full" / "receipt.json").exists())
+        out = self.folder / "changed"
+        args = types.SimpleNamespace(do="full", out=str(out), graph=str(self.graph), commit=self.commit)
+        lines = G.read_log(self.folder / "full" / "log.jsonl")
+        files = {name: (self.folder / "full" / name).read_bytes() for name in ("counts.u32", "picks.u32")}
+        out.mkdir()
+        real = G.git
+
+        def verdict(log=lines, status="", head=None, tail="", **other):
+            for name, data in files.items():
+                data = other.get(name[:-4], data)
+                (out / name).unlink(missing_ok=True)
+                if data is not None:
+                    (out / name).write_bytes(data)
+            (out / "log.jsonl").write_text("".join(json.dumps(e) + "\n" for e in log[:-1]) + tail + json.dumps(log[-1]) + "\n")
+            with mock.patch.object(G, "git", lambda *a: status if a[0] == "status" else head or real(*a)):
+                return G.judge(args, G.read_log(out / "log.jsonl"), self.want, 0, None)
+
+        def changed(stage, **more):
+            return [{**e, **more} if e["stage"] == stage else e for e in lines]
+
+        def without(stage, field=None):
+            return [{k: v for k, v in e.items() if k != field} if e["stage"] == stage else e for e in lines
+                    if field or e["stage"] != stage]
+        self.assertEqual(verdict(), ("complete", []))
+        twice = {stage: [f for e in lines for f in ([e, e] if e["stage"] == stage else [e])]
+                 for stage in ("counts", "right picks", "picks")}
+        both = [{**e, "sha256": "0" * 64} if "picks" in e["stage"] else e for e in lines]
+        short = [{**e, "bytes": 4} if "picks" in e["stage"] else e for e in lines]
+        for log in (*twice.values(), *map(without, twice)):
+            self.assertEqual(verdict(log)[0], "incomplete")
+        for log in (changed("counts", sum=1), changed("counts", largest=1), changed("counts", bytes=4), changed("counts", sha256="0"),
+                    without("counts", "sum"), changed("right picks", tied_spans=99), without("right picks", "with_several"),
+                    changed("picks", sha256="0" * 64), changed("picks", bytes=4), without("picks", "sha256"), both, short,
+                    without("right picks", "sha256")):
+            self.assertEqual(verdict(log)[0], "failed")
+        for name in ("counts", "picks"):
+            data = files[name + ".u32"]
+            self.assertEqual(verdict(**{name: data[:-4]})[0], "failed")
+            self.assertEqual(verdict(**{name: bytes([data[0] ^ 1]) + data[1:]})[0], "failed")
+            self.assertEqual(verdict(**{name: None})[0], "incomplete")
+        for how, why in (({"tail": '{"stage": "co\n'}, "can't be read"), ({"tail": "7\n"}, "can't be read"),
+                         ({"status": " M x"}, "code changed"), ({"head": "abc"}, "code changed")):
+            got = verdict(**how)
+            self.assertEqual(got[0], "incomplete")
+            self.assertRegex(got[1][0], why)
+
     def test_2_wrong_or_unfinished(self):
         code, receipt = self.run_it("full", "other", want={"counts_sha256": "0" * 64})
         self.assertEqual((code, receipt["verdict"]), (1, "failed"))
@@ -734,12 +807,14 @@ class RunTest(unittest.TestCase):
 
     def test_4_verdicts(self):
         """A signal or the driver is never a wrong answer; a wrong answer never less."""
-        args = types.SimpleNamespace(do="small", out="nowhere")
+        args = types.SimpleNamespace(do="small", out="nowhere", commit=self.commit)
         args.repeats, args.cpu = 5, False
         done = [{"stage": "case", "graph": n, "predicate": p, "slices": s, "runs": 5 if n in G.SLICES else 2}
                 for n, p, *_ in G.cases(G.sweeps()) for s in G.WIDTHS] + [{"stage": "done"}]
         once = [{**done[0], "runs": 1}, *done[1:]]
         wrong = [{"stage": "wrong", "what": "x"}]
+        real = G.git
+        clean = mock.patch.object(G, "git", lambda *a: "" if a[0] == "status" else real(*a))
         for log, code, why, verdict in (
                 (done, 0, None, "complete"), (done[1:], 0, None, "incomplete"), (done[:-1], 0, None, "incomplete"),
                 (done[:1] + done, 0, None, "incomplete"), (once, 0, None, "incomplete"),
@@ -747,7 +822,8 @@ class RunTest(unittest.TestCase):
                 (done[:5] + [{"stage": "stopped", "why": "CUDA driver error 2"}], 3, None, "incomplete"),
                 (done[:5] + wrong, 1, None, "failed"), (done[:5] + wrong, -9, "over 600 seconds", "failed"),
                 ([], 1, None, "incomplete")):                             # Python's own exit code for a crash
-            self.assertEqual(G.judge(args, log, {}, code, why)[0], verdict)
+            with clean:
+                self.assertEqual(G.judge(args, log, {}, code, why)[0], verdict)
 
     def test_4b_the_whole_session_is_watched(self):
         """Memory of a process that the watched one started counts, and it is stopped with it."""

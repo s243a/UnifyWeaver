@@ -140,6 +140,7 @@ def pick_graphs() -> Iterator[Tuple[str, int, List[Tuple[int, int]]]]:
     # after 4, which has those three. 5 and 7 link to themselves, 7 twice and with no other child.
     yield "parents on a loop", 12, [(1, 4), (2, 4), (1, 2), (3, 2), (2, 1), (2, 3), (5, 5), (8, 6), (9, 6), (10, 6), (8, 5),
                                     (9, 5), (7, 7), (7, 7)]
+    yield "more links than nodes", 1, [(1, 1)] * 3
     two = [[(1, 2), (3, 2)], [(1, 4), (5, 4)]]          # alike but for their rows, one of which is row 0
     yield "two alike", 5, two[0] + two[1]
     yield "two alike, turned", 5, two[1] + two[0]
@@ -154,11 +155,14 @@ def picked(n: int, links: Any, spans: Any) -> np.ndarray:
     spans, children = np.r_[0, np.asarray(spans, np.int64)], np.bincount(p, minlength=n + 1)
     fits = (children[p] >= LEAST) & (children[p] <= MOST)
     x, p = x[fits], p[fits]
-    least = np.full(n + 1, n + 1)
+    over = np.iinfo(np.int64).max                       # with repeats, a number of children can be over n
+    least, first = np.full(n + 1, over), np.full(n + 1, over)
     np.minimum.at(least, x, spans[p])
-    best = spans[p] == least[x]
+    best = np.flatnonzero(spans[p] == least[x])
+    np.minimum.at(first, x[best], best)                 # the first of these facts
+    has = np.flatnonzero(first < over)
     out = np.zeros(n + 1, np.int64)
-    out[x[best][::-1]] = p[best][::-1]                  # the last one written is the first fact
+    out[has] = p[first[has]]
     return out[1:]
 
 
@@ -423,10 +427,11 @@ def full(log: Log, by: Dict[str, Dict[str, Any]], card: bool, graph: Path, out: 
         raise Wrong("the counts are not the processor's")
     right = picked(n, links, spans)                   # from the facts and the counts, which are known to be right now
     numbers = pick_numbers(n, links, spans, right)
+    data = right.astype("<u4").tobytes()
+    log("right picks", **numbers, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
     data = picks.astype("<u4").tobytes()
     (out / "picks.u32").write_bytes(data)
-    log("picks", **numbers, bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
-        right_sha256=hashlib.sha256(right.astype("<u4").tobytes()).hexdigest())
+    log("picks", bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
     same("the picks", picks, right)
     if numbers != want["picks"]:
         raise Wrong(f"the picks' numbers are not the processor's (got, want): {numbers}, {want['picks']}")
@@ -604,13 +609,40 @@ def problems(a: argparse.Namespace, want: Dict[str, Any]) -> Tuple[List[str], Di
 
 
 def read_log(path: Path) -> List[Dict[str, Any]]:
+    """The lines; one that can't be read, as when a stop cuts it off, is of the stage "unreadable"."""
     out = []
-    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else ():
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else ():
         try:
-            out.append(json.loads(line))
-        except ValueError:                            # cut off by a stop
-            pass
+            entry = json.loads(line)
+        except ValueError:
+            entry = None
+        out.append(entry if isinstance(entry, dict) and isinstance(entry.get("stage"), str) else {"stage": "unreadable"})
     return out
+
+
+def results(out: Path, log: List[Dict[str, Any]], want: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+    """(what is wrong, what is missing) in the counts and picks that ``full`` left: each
+    said once in the log, as it was known beforehand, and the files as they were said to be."""
+    wrong, short, size = [], [], 4 * want["categories"]
+    rows = {stage: [e for e in log if e["stage"] == stage] for stage in ("counts", "right picks", "picks")}
+    short += [f"{len(found) or 'no'} {stage} in the log" for stage, found in rows.items() if len(found) != 1]
+    if short:
+        return wrong, short
+    counts, right, picks = (found[0] for found in rows.values())
+    known = {"bytes": want["counts_bytes"], "sum": want["sum"], "largest": want["largest"], "sha256": want["counts_sha256"]}
+    if want["counts_bytes"] != size or {k: counts.get(k) for k in known} != known:
+        wrong.append("the counts in the log aren't the processor's")
+    if {k: right.get(k) for k in want["picks"]} != want["picks"]:
+        wrong.append("the picks' numbers in the log aren't the processor's")
+    if not right.get("bytes") == picks.get("bytes") == size or not right.get("sha256") or picks.get("sha256") != right["sha256"]:
+        wrong.append("the picks in the log aren't the right ones")
+    for name, digest in (("counts", want["counts_sha256"]), ("picks", right.get("sha256"))):
+        path = out / f"{name}.u32"
+        if not path.exists():
+            short.append(f"no file of the {name}")
+        elif path.stat().st_size != size or sha256(path) != digest:
+            wrong.append(f"the {name} file isn't the right one")
+    return wrong, short
 
 
 def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any], code: int,
@@ -622,18 +654,14 @@ def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any]
     if a.do == "small":
         short += missing_cases(log, a.repeats, not a.cpu)
     else:
-        counts = Path(a.out) / "counts.u32"
-        if "counts" not in stages:
-            short.append("no counts")
-        elif not counts.exists() or counts.stat().st_size != want["counts_bytes"] or sha256(counts) != want["counts_sha256"]:
-            wrong = wrong or ["the counts file isn't the processor's"]
-        picks, said = Path(a.out) / "picks.u32", [e for e in log if e["stage"] == "picks"]
-        if not said:
-            short.append("no picks")
-        elif not picks.exists() or not sha256(picks) == said[0]["sha256"] == said[0]["right_sha256"]:
-            wrong = wrong or ["the picks file isn't the right answer"]
+        bad, missing = results(Path(a.out), log, want)
+        wrong, short = wrong or bad, short + missing
         if sha256(Path(a.graph)) != want["sha256"]:
             short.append("the graph file changed during the run")
+    if "unreadable" in stages:
+        short.append("a line of the log can't be read")
+    if git("rev-parse", "HEAD") != a.commit or git("status", "--porcelain", "--", *CODE):
+        short.append("the code changed during the run")
     if wrong:                                         # said so itself; exit code 1 can be any crash
         return "failed", wrong + short
     if code or short or stages[-1:] != ["done"]:
