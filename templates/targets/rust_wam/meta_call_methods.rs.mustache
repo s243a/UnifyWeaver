@@ -196,7 +196,7 @@
         match v {
             Value::Integer(_) | Value::Float(_) => Some(v.clone()),
             _ => self.eval_arith(v).map(|r| {
-                if (r.round() - r).abs() < f64::EPSILON {
+                if r.fract() == 0.0 {
                     Value::Integer(r.round() as i64)
                 } else {
                     Value::Float(r)

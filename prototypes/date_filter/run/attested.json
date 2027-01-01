@@ -1,0 +1,54 @@
+{
+"q000_A.jsonl": {
+"said": "I read every item and wrote every answer myself. I used no program to decide an answer, filled in no default, and opened no other file.",
+"sha256": "73fe1cb617b29a320c1ef989d0629f3017954f351231cf38e85507af66d48f24"
+},
+"q000_B.jsonl": {
+"said": "I read every item and wrote every answer myself. I used no program to decide an answer, filled in no default, and opened no other file.",
+"sha256": "f7b7fd55617542a305fb9fa4440dd00c01257fbab8e04edc483364e14114fb83"
+},
+"q001_A.jsonl": {
+"said": "I read every item and wrote every answer myself. I used no program to decide an answer, filled in no default, and opened no other file.",
+"sha256": "92b6c7c32c78985807c0274494a0452191ab63750d4cf325ada4a06fcc891867"
+},
+"q001_B.jsonl": {
+"said": "I read every item and wrote every answer myself. I used no program to decide an answer, filled in no default, and opened no other file.",
+"sha256": "b0ded0d6a7f9ab1d97b1bffd3d402d4acfef3805ff96575dc78c37bec78805f6"
+},
+"q002_A.jsonl": {
+"said": "I read every item and wrote every answer myself. I used no program to decide an answer, filled in no default, and opened no other file.",
+"sha256": "2cddb050c1ddf045b5e0dcc89124e8f972de956cbdd520a007d19a84e1caeca0"
+},
+"q002_B.jsonl": {
+"said": "I read every item and wrote every answer myself. I used no program to decide an answer, filled in no default, and opened no other file.",
+"sha256": "48667a015fa2a6afb280af6cce018507b6896705b7dc2d2320322579b2276592"
+},
+"q003_A.jsonl": {
+"said": "I read every item and wrote every answer myself. I used no program to decide an answer, filled in no default, and opened no other file.",
+"sha256": "b1e474e025b83d19769a4eb4fab80f2e09f62605ca557b43bc9b34267b4e0829"
+},
+"q003_B.jsonl": {
+"said": "I read every item and wrote every answer myself. I used no program to decide an answer, filled in no default, and opened no other file.",
+"sha256": "654e5487184d58ee78b711709248c1d9569bb692b3e4c914d3f73cd9558cf49f"
+},
+"q004_A.jsonl": {
+"said": "I read every item and wrote every answer myself. I used no program to decide an answer, filled in no default, and opened no other file.",
+"sha256": "e4ce536819369b7b4ee2bf64914d66be73f34ca88a9332d69fd10ccf96ddf460"
+},
+"q004_B.jsonl": {
+"said": "I read every item and wrote every answer myself. I used no program to decide an answer, filled in no default, and opened no other file.",
+"sha256": "4877f3e8653a4f2425c13d552611da260bea15e00f473281f4310ef1e90e5ae6"
+},
+"q005_A.jsonl": {
+"said": "I read every item and wrote every answer myself. I used no program to decide an answer, filled in no default, and opened no other file.",
+"sha256": "ec88b85b612476b0e2208d667c836a372b7ffddbef642db38507b02f272771f5"
+},
+"q005_B.jsonl": {
+"said": "I read every item and wrote every answer myself. I used no program to decide an answer, filled in no default, and opened no other file.",
+"sha256": "4c68038ad82856f168a7a58bd3a114a0474be2e61ddf78c2507dd8fcaaa87ca8"
+},
+"t000_C.jsonl": {
+"said": "I read every item and wrote every answer myself. I used no program to decide an answer, filled in no default, and opened no other file.",
+"sha256": "69e89136b748805c8c041e77b6077393f743b2ff9cd7665a206599ea3f4673db"
+}
+}

@@ -1,0 +1,27 @@
+The second set: 221 used sentences, before any rule was changed for it, with the arms' weights from the first set alone.
+Two readers agreed on 211 of 221. The 208 that they agreed on and didn't call broken are counted; 148 have years that disagree.
+agree 211 221
+208 148 121.0
+no_date {('unknown', 'yes'): 27, ('unknown', 'no'): 19, ('unknown', 'unknown'): 5}
+as_of {('no', 'no'): 1}
+own {('no', 'no'): 44, ('yes', 'yes'): 63, ('no', 'yes'): 4, ('unknown', 'yes'): 10, ('unknown', 'unknown'): 1, ('unknown', 'no'): 1, ('yes', 'no'): 1}
+noun {('yes', 'yes'): 6, ('unknown', 'yes'): 1, ('no', 'no'): 2, ('yes', 'no'): 2}
+life {('unknown', 'yes'): 7, ('unknown', 'no'): 9, ('yes', 'yes'): 1}
+named {('no', 'yes'): 1, ('no', 'no'): 1}
+front {('no', 'no'): 1, ('yes', 'yes'): 1}
+near mixed [((-1, 'no'), 41), ((-1, 'unknown'), 2), ((-1, 'yes'), 20), ((0, 'no'), 2), ((0, 'unknown'), 1), ((0, 'yes'), 11), ((1, 'no'), 7), ((1, 'unknown'), 3), ((1, 'yes'), 61)]
+walled mixed [((-1, 'no'), 44), ((-1, 'unknown'), 2), ((-1, 'yes'), 21), ((0, 'no'), 1), ((0, 'unknown'), 1), ((0, 'yes'), 12), ((1, 'no'), 5), ((1, 'unknown'), 3), ((1, 'yes'), 59)]
+tree mixed [((-1, 'no'), 29), ((-1, 'unknown'), 2), ((-1, 'yes'), 14), ((0, 'no'), 8), ((0, 'unknown'), 2), ((0, 'yes'), 20), ((1, 'no'), 13), ((1, 'unknown'), 2), ((1, 'yes'), 58)]
+prolog mixed [(('no', 'no'), 23), (('no', 'yes'), 5), (('unknown', 'no'), 24), (('unknown', 'unknown'), 6), (('unknown', 'yes'), 36), (('yes', 'no'), 3), (('yes', 'yes'), 51)]
+model mixed 0.663 other 0.454
+years mixed 0.559 other 0.087
+cheap mixed 0.479 other 0.099
+both mixed 0.41 other 0.08
+direct mixed 0.397 other 0.079
+tree mixed 0.5 other 0.097
+logic mixed 0.423 other 0.081
+cheap over model 0.184 se 0.05
+both over cheap 0.069 se 0.027
+direct over cheap 0.082 se 0.027
+tree over cheap -0.021 se 0.025
+logic over tree 0.077 se 0.026

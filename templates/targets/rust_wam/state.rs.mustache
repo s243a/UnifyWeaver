@@ -157,7 +157,7 @@ impl Bindings {
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
-use crate::value::{Args, Value};
+use crate::value::{float_order, same_float, Args, Value};
 use crate::instructions::{Functor, Instruction, Reg};
 
 /// Lazy edge-lookup interface used by the `lazy_lmdb_lookup` foreign
@@ -6219,7 +6219,7 @@ impl WamState {
             match (s1, s2) {
                 (Value::Atom(a1), Value::Atom(a2)) => return a1 == a2,
                 (Value::Integer(i1), Value::Integer(i2)) => return i1 == i2,
-                (Value::Float(f1), Value::Float(f2)) => return (f1 - f2).abs() < f64::EPSILON,
+                (Value::Float(f1), Value::Float(f2)) => return same_float(*f1, *f2),
                 (Value::Bool(b1), Value::Bool(b2)) => return b1 == b2,
                 (Value::Unbound(n1), Value::Unbound(n2)) if n1 == n2 => return true,
                 _ => {}
@@ -6241,7 +6241,7 @@ impl WamState {
                 }
                 (Value::Atom(a1), Value::Atom(a2)) => return a1 == a2,
                 (Value::Integer(i1), Value::Integer(i2)) => return i1 == i2,
-                (Value::Float(f1), Value::Float(f2)) => return (f1 - f2).abs() < f64::EPSILON,
+                (Value::Float(f1), Value::Float(f2)) => return same_float(f1, f2),
                 (Value::Bool(b1), Value::Bool(b2)) => return b1 == b2,
                 // Empty-list aliasing: the [] atom and the empty Value::List.
                 (Value::List(l), Value::Atom(s)) | (Value::Atom(s), Value::List(l))
@@ -6293,6 +6293,15 @@ impl WamState {
         }
     }
 
+    /// Unify the result of an aggregate with what its variable holds already.
+    /// On a mismatch nothing stays bound.
+    pub fn unify_result(&mut self, existing: &Value, result: &Value) -> bool {
+        let mark = self.trail.len();
+        let ok = self.unify(existing, result);
+        if !ok { self.unwind_trail_to(mark); }
+        ok
+    }
+
     /// Extract sub-arguments from the heap starting at a given index.
     pub fn heap_subargs(&self, start: usize, count: usize) -> Vec<Value> {
         (start..start + count)
@@ -6313,7 +6322,7 @@ impl WamState {
         match (a, b) {
             (Value::Atom(x), Value::Atom(y)) => x == y,
             (Value::Integer(x), Value::Integer(y)) => x == y,
-            (Value::Float(x), Value::Float(y)) => x == y,
+            (Value::Float(x), Value::Float(y)) => same_float(*x, *y),
             (Value::Bool(x), Value::Bool(y)) => x == y,
             (Value::Ref(x), Value::Ref(y)) => x == y,
             (Value::Unbound(x), Value::Unbound(y)) => x == y,
