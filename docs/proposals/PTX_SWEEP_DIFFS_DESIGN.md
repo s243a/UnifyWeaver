@@ -158,21 +158,27 @@ An update either happens whole or not at all **[dot]**.
 
 1. *Check the whole batch:* every number in range, every fact to be taken out there as often as asked.
 2. *Work it out aside:* the links of every row it touches, each word to be written and where, the new
-   counts and numbers of children. Each must lie in its range and no place may come twice. The sweeps
+   counts and numbers of children. Each must lie in its range and no place may come twice. Every row is
+   read through its writes: it must hold its new links, in a place that is its own. The sweeps
    write to scratch buffers only. If a row finds no room, both tables are made anew, aside as well.
 3. *Commit:* the card first, each launch waited for and checked, then the pick and the margins around every
-   buffer. Then the host, and the update has its number.
+   buffer. Then the host. It keeps a journal of what it overwrites, and letting go of that is the one
+   step that makes the new state the true one **[dot]**.
 
 | it stops | what is left |
 |---|---|
 | in 1, or in the host's part of 2 | everything as it was, and in use |
-| in a sweep | every table as it was, but a kernel gone wrong may have written anywhere, so they are out of use |
-| in the commit | the host as it was, the card's tables out of use |
+| for want of the card's memory, before a sweep's first launch | the same |
+| in a sweep, for any other reason | every table as it was, but a kernel gone wrong may have written anywhere, so they are out of use |
+| in the commit to the card | the host as it was, the card's tables out of use |
+| in the commit on the host | the same, once the journal is played back; if that fails too, it is played back again later |
+| a question that can't be read, or whose table isn't the host's | the card's tables out of use |
 
 Out of use means that no question is answered and no update taken until `rebuild()` has made the
-card's tables anew from the host's. The same update can then be given again. A whole recount is a way
+card's tables anew from the host's, after playing back a journal that is still there. The same update can then be given again. A whole recount is a way
 to get the counts in step 2, so it takes the batch once like any other. Updates and questions wait for
-each other.
+each other. An engine has one `Live`'s tables at a time: a second one on it puts the first out of use. No
+buffer is made that would leave less than 1 GiB of the card free.
 
 ## 7. What is built, and how it is checked
 
@@ -195,8 +201,10 @@ it. The facts have two columns so far.
 - *The three printed kernels* run in the interpreter of the first two, through the code that would launch them.
 - *Broken off at every step.* The driver fails at its first call in an update, then at its second, and so on to
   the last, for an update in parts, a whole recount and tables made anew. Each time the host is as
-  it was, no question is answered, and after `rebuild()` the same update gives the right answers.
-- *Faults put in on purpose:* 8 in the kernels, such as gaps read as links, are tests. 15 in the host's code were
+  it was, no question is answered, and after `rebuild()` the same update gives the right answers. The
+  same goes for a write on the host that fails, and for failures while that is undone.
+- *A proposed edit with any number of it changed,* or any write left out, is turned down.
+- *Faults put in on purpose:* 8 in the kernels, such as gaps read as links, are tests. 14 in the host's code were
   tried by hand, and all show.
 - *The model* was right on 28,800 updates of small graphs, 8,021 of which changed loops, and on 200 of each
   real slice. After 398 moves at full size, its counts and picks were those of #4734's C++ program.
@@ -226,5 +234,7 @@ Each needs John's word before it starts.
 2. One run on John's card, after review: `gpu_check_diffs.py run`. Small graphs first, then the full
    graph from its known counts and picks, then a fixed list of moves: 200 single ones, 10 of 10, 5 of 100
    and 3 of 1,000. Each update is timed in its parts, and whole recounts are logged with the rest. At the
-   end the sweep as it was merged counts the changed graph again, and all must agree.
+   end the sweep as it was merged counts the changed graph again, and all must agree. The moves come from
+   a ledger of the facts that shares nothing with what is checked **[dot]**. The watcher draws them again
+   from the file, and holds every line of the log and every file against them.
 3. Compiled searches, if step 2 shows that they set the time. New and deleted categories.

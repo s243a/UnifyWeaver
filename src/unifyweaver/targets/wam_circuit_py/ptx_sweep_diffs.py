@@ -35,6 +35,10 @@ class Unusable(RuntimeError):
     """The engine's tables can't be trusted. ``rebuild`` makes them anew."""
 
 
+class NoSpace(RuntimeError):
+    """The card's memory is too short. Said before a launch, so no kernel has run."""
+
+
 class TooWide(Exception):
     """The changed part of the graph is more work than it may be."""
 
@@ -53,6 +57,7 @@ class RowWrites(NamedTuple):
     at: Tuple[np.ndarray, np.ndarray]
     used: Tuple[np.ndarray, np.ndarray]
     room: Tuple[np.ndarray, np.ndarray]
+    place: np.ndarray                    # (row, at, used, room) of each, as they will be
     end: int
 
 
@@ -106,19 +111,47 @@ class Rows:
                 end += room
                 if end > len(self.to):
                     raise NoRoom
-                old = np.full(size, GAP, np.uint32)
+                other = np.arange(size)
+                row = np.concatenate([row, new])
             else:
-                old = self.to[at:at + max(size, used)]
-            row = np.concatenate([row, new, np.full(len(old) - size, GAP, np.uint32)])
-            other = np.flatnonzero(row != old)
+                row = np.concatenate([row, new])
+                other = np.flatnonzero(row != self.to[at:at + size])
             where.append(at + other)
             what.append(row[other])
             place.append((x, at, size, room))
-        x, at, size, room = np.array(place, np.int64).reshape(-1, 4).T
+        place = np.array(place, np.int64).reshape(-1, 4)
+        x, at, size, room = place.T
         none = np.zeros(0, np.int64)
         return RowWrites(lists, (np.concatenate([none, *where]), np.concatenate([none, *what]).astype(np.int64)),
                          *((x[v != t[x]], v[v != t[x]]) for v, t in
-                           ((at, self.at), (size, self.used), (room, self.room))), end)
+                           ((at, self.at), (size, self.used), (room, self.room))), place, end)
+
+    def check(self, w: RowWrites) -> None:
+        """That ``w`` leaves every row in a place of its own, holding its new links, and
+        touches nothing else. Goes by the writes, not by how they came about."""
+        x, at, used, room = w.place.T
+        moved = at != self.at[x]
+        by = np.argsort(at, kind="stable")
+        ok = (np.array_equal(x, sorted(w.lists)) and self.end <= w.end <= len(self.to) and (0 <= used).all()
+              and (used <= room).all() and (at[moved] >= self.end).all() and (at + room <= w.end).all()
+              and (room[~moved] == self.room[x[~moved]]).all() and (at[by][:-1] + room[by][:-1] <= at[by][1:]).all())
+        for (index, value), new, table in ((w.at, at, self.at), (w.used, used, self.used), (w.room, room, self.room)):
+            ok = ok and np.array_equal(index, x[new != table[x]]) and np.array_equal(value, new[new != table[x]])
+        index, value = w.to
+        if ok and len(index):
+            row = by[np.maximum(np.searchsorted(at[by], index, side="right") - 1, 0)]
+            order = np.argsort(index, kind="stable")
+            index, value = index[order], value[order]
+            ok = ((index >= 0).all() and (at[row] <= w.to[0]).all() and (w.to[0] < at[row] + used[row]).all()
+                  and (index[1:] > index[:-1]).all() and (0 <= value).all() and (value <= GAP).all())
+        if ok:
+            for k, node in enumerate(x.tolist()):         # each row as it will read
+                words = self.to[at[k]:at[k] + used[k]].astype(np.int64)
+                a, b = np.searchsorted(index, (at[k], at[k] + used[k]))
+                words[index[a:b] - at[k]] = value[a:b]
+                ok = ok and np.array_equal(words[words != GAP], w.lists[node])
+        if not ok:
+            raise AssertionError("an edit of the rows isn't sound")
 
 
 class View:
@@ -211,7 +244,7 @@ def emit_write_ptx(*, target: str = DEFAULT_TARGET, ptx_version: str = DEFAULT_P
 class NumpyEngine:
     """The ops simulated, over tables of its own."""
 
-    slices, pick_ms = 64, 0.0
+    slices, pick_ms, owner = 64, 0.0, None
 
     def __init__(self, pick: Mapping[str, Any]) -> None:
         self.pick_of, self.tables, self.answers = pick, {}, np.zeros(0, np.uint32)
@@ -247,10 +280,12 @@ class CardEngine(S.SweepOp):
     """The three kernels on one CUDA device, compiled once, and the tables.
 
     What a sweep needs besides is *scratch*: buffers that grow with the layout and
-    never hold an answer. It is let go after a sweep that needed a lot of it.
+    never hold an answer. It is let go after a sweep that needed a lot of it. No
+    buffer is made that would leave less than ``spare`` bytes of the card free.
     """
 
-    SCRATCH = ("push_at", "push", "seed_row", "seed_col", "counts", "rows", "levels", "seeds", "state", "index", "value")
+    owner = None                                          # whose tables these are
+    SCRATCH = ("push_at", "push", "seed_row", "seed_col", "counts", "rows", "levels", "seeds", "state")
     KEEP = 2 ** 28                                        # bytes of scratch that may stay
     ITEMS = 2 ** 20                                       # of one launch of the writing kernel
 
@@ -285,22 +320,30 @@ class CardEngine(S.SweepOp):
             if name in self.buffers:
                 self._check(self.cu.cuMemFree(self.buffers.pop(name)[0]))
 
+    def _alloc(self, name: str, size: int) -> int:
+        free = self._free()
+        if free - size - 2 * self.MARGIN < self.spare:
+            raise NoSpace(f"{free:,} bytes are free: {size:,} for {name} would leave less than {self.spare:,}")
+        return super()._alloc(name, size)
+
     def _fit(self, name: str, size: int) -> None:
         """A scratch buffer of at least ``size`` bytes."""
         if name not in self.buffers or self.buffers[name][1] < size:
             self._drop([name])
-            self._alloc(name, (size + size // 2 + 4095) // 4096 * 4096)
+            self._alloc(name, (size + size // 2 + 4095) // 4096 * 4096)      # some more, for the next one
 
     def load(self, tables: Mapping[str, np.ndarray]) -> None:
         self._check(self.cu.cuCtxSetCurrent(self.ctx))
-        self._drop([*self.SCRATCH, *tables, "picks"])
+        self._drop(list(self.buffers))
         for name, t in tables.items():
             self._put(name, t)
         self._alloc("picks", 4 * len(tables["at"]))
+        for name in ("index", "value"):                   # so that no write has to ask for memory
+            self._alloc(name, 4 * min(self.ITEMS, max(1024, len(tables["to"]))))
         self._check(self.cu.cuCtxSynchronize())
 
     def sweep_rows(self, layout: S.Layout) -> np.ndarray:
-        """Every row's count, in scratch only."""
+        """Every row's count, in scratch only. ``NoSpace`` comes before the first launch."""
         self._check(self.cu.cuCtxSetCurrent(self.ctx))
         self.swept, self.layout = False, layout
         for name in ("push_at", "push", "seed_row", "seed_col"):
@@ -315,7 +358,7 @@ class CardEngine(S.SweepOp):
             self._drop(["state"])
             fits = (self._free() - self.spare - 2 ** 20) // row
             if fits < 1:
-                raise MemoryError(f"not one slice of {layout.rows:,} rows fits")
+                raise NoSpace(f"not one slice of {layout.rows:,} rows fits")
             self._alloc("state", min(most + most // 2, fits) * row)      # some more, for the next one
         self.slices = min(most, self.buffers["state"][1] // row)
         self.sweep()
@@ -326,11 +369,11 @@ class CardEngine(S.SweepOp):
 
     def write(self, name: str, index: np.ndarray, value: np.ndarray) -> None:
         self._check(self.cu.cuCtxSetCurrent(self.ctx))
-        for k in range(0, len(index), self.ITEMS):
-            items = index[k:k + self.ITEMS]
-            for what, values in (("index", items), ("value", value[k:k + self.ITEMS])):
-                self._fit(what, 4 * len(values))
-                self._put(what, values)
+        most = self.buffers["index"][1] // 4
+        for k in range(0, len(index), most):
+            items = index[k:k + most]
+            self._put("index", items)
+            self._put("value", value[k:k + most])
             self._launch(self.write_fn, -(-len(items) // S.THREADS), S.THREADS,
                          ((name, "u64"), *WRITE_PARAMS[1:]), (len(items),))
 
@@ -367,7 +410,8 @@ class Live:
 
     ``share`` is the work that the changed part may take before the whole graph is
     swept instead, as a part of the work for the whole graph. Updates have numbers, 1, 2 and so on: one
-    that fails has no number. Updates and questions wait for each other. ``counts``
+    that fails has no number. Updates and questions wait for each other. An engine
+    has the tables of one ``Live`` at a time, the last that took it. ``counts``
     are those of these facts, if they are known already; nothing looks whether they are.
     """
 
@@ -389,6 +433,8 @@ class Live:
         self.slots, self.spare = slots, spare
         self.lock = threading.RLock()
         self.number, self.usable = 0, False
+        self.journal: Optional[List[Tuple[Any, Any, Any]]] = None      # what undoes a commit that is under way
+        engine.owner = self                               # another one's tables are of no use to it from here on
         facts = self._facts(facts)
         t = time.perf_counter()
         self.links = len(facts)
@@ -406,17 +452,30 @@ class Live:
 
     # ---- questions
     def _ready(self) -> None:
+        if self.engine.owner is not self:
+            raise Unusable("the engine has another one's tables: call rebuild()")
         if not self.usable:
             raise Unusable("the tables are not to be used: call rebuild()")
+
+    def _read(self, name: str) -> np.ndarray:
+        """A table of the engine. If that fails, or it isn't what it can be, they are out of use."""
+        self._ready()
+        self.usable = False
+        try:
+            table = self.engine.read(name)
+            if name == "picks" and (len(table) != self.n or (table > self.n).any()):
+                raise AssertionError("a node has no answer written, or one that is no node")
+            if name != "picks" and not np.array_equal(table, self._on_engine()[name]):
+                raise AssertionError(f"{name} isn't what the host has")
+        except Exception as e:
+            raise Unusable(f"{name} can't be read, or is damaged") from e
+        self.usable = True
+        return table
 
     def picks(self) -> np.ndarray:
         """Every node's answer, 0 for none."""
         with self.lock:
-            self._ready()
-            picks = self.engine.read("picks")
-            if (picks > self.n).any():
-                raise AssertionError("a node has no answer written, or one that is no node")
-            return picks
+            return self._read("picks")
 
     def counts(self) -> np.ndarray:
         with self.lock:
@@ -426,32 +485,39 @@ class Live:
     def facts(self) -> np.ndarray:
         """The facts, by the first column, and in their order for each of its nodes."""
         with self.lock:
+            self._ready()
             rows = self.up if self.next == 0 else self.down
             to, of = View(rows, {}).spread(np.arange(self.n))
             return np.stack([of, to], 1) + 1
 
-    def has(self, first: int, second: int) -> bool:
-        """Whether there is such a fact."""
-        with self.lock:
-            pair = first - 1, second - 1
-            return bool((self._row(self.up, pair[self.next]) == pair[self.node]).any())
-
     def check(self) -> None:
-        """The engine's tables are those of the host, word for word, where they are used."""
+        """The engine's tables are those of the host, word for word."""
         with self.lock:
-            self._ready()
-            for name, want in self._on_engine().items():
-                if not np.array_equal(self.engine.read(name), want):
-                    raise AssertionError(f"{name} isn't what the host has")
+            for name in self._on_engine():
+                self._read(name)
 
     # ---- changes
     def rebuild(self) -> None:
-        """The engine's tables from the host's, which are those of the last update that took."""
+        """The engine's tables from the host's, which are those of the last update that took.
+        A commit that stopped on the host is undone first, as often as it takes."""
         with self.lock:
             self.usable = False
+            self._undo()
+            self.engine.owner = self
             self.engine.load(self._on_engine())
             self.engine.pick_all()
             self.usable = True
+
+    def _undo(self) -> None:
+        """Put back what a commit under way has changed. Each step can be done again, and the
+        journal goes only after the last, so stopping here leaves it for the next call."""
+        if self.journal is not None:
+            for of, where, was in self.journal:
+                if isinstance(where, str):
+                    setattr(of, where, was)
+                else:
+                    of[where] = was
+            self.journal = None
 
     def release(self) -> None:
         """Give the engine's memory back. ``rebuild`` takes it again."""
@@ -514,7 +580,7 @@ class Live:
         was, self.usable = self.usable, False             # a kernel gone wrong may have written anywhere
         try:
             rows = self.engine.sweep_rows(layout)
-        except MemoryError:                               # said before any launch
+        except NoSpace:                                   # before any launch. Any other end may be after one
             self.usable = was
             raise
         self.usable = was
@@ -580,8 +646,10 @@ class Live:
             np.add.at(much, where, np.r_[np.full(len(remove), -1), np.full(len(add), 1)])
             degree = who[much != 0], (self.degree[who] + much)[much != 0]
         # 3. nothing of it may fall outside its table
-        for index, value, size, most in ((*up.to, len(self.up.to), GAP), (*down.to, len(self.down.to), GAP),
-                                         (*degree, self.n, S.MAX_ITEMS), (*spans, self.n, self.n - 1)):
+        if not anew:
+            self.up.check(up)
+            self.down.check(down)
+        for index, value, size, most in ((*degree, self.n, S.MAX_ITEMS), (*spans, self.n, self.n - 1)):
             if len(index) and not (0 <= index.min() and index.max() < size and 0 <= value.min() and value.max() <= most
                                    and len(np.unique(index)) == len(index)):
                 raise AssertionError("a write falls outside its table, or comes twice")
@@ -602,7 +670,8 @@ class Live:
         for x, y in more:
             lists[x].append(y)
         none = np.zeros(0, np.int64), np.zeros(0, np.int64)
-        return RowWrites({x: np.array(r, np.uint32) for x, r in lists.items()}, none, none, none, none, rows.end)
+        return RowWrites({x: np.array(r, np.uint32) for x, r in lists.items()}, none, none, none, none,
+                         np.zeros((0, 4), np.int64), rows.end)
 
     def _new_spans(self, up: RowWrites, down: RowWrites, gone: set, came: set,
                    stats: Dict[str, Any]) -> Tuple[np.ndarray, np.ndarray]:
@@ -640,7 +709,7 @@ class Live:
         return who[change != 0], (self.spans[who] + change)[change != 0]
 
     def _commit(self, staged: Staged, more: int, stats: Dict[str, Any]) -> None:
-        """The engine first, every step waited for, then the host in one go."""
+        """The engine first, every step waited for, then the host."""
         t = time.perf_counter()
         rows, writes = (self.up, staged.up) if self.asks_up else (self.down, staged.down)
         self.usable = False
@@ -661,27 +730,23 @@ class Live:
             stats["seconds"]["pick"] = time.perf_counter() - t
         except BaseException as e:
             raise Unusable("the update failed on its way to the tables; the host has the state before it") from e
-        # Every index and value was looked at before. Should it stop half-way all the same, it is undone.
+        # The host. Until the journal is gone its tables are what the journal makes of them:
+        # the state before. One assignment ends that, and then it is the state after.
         todo = [(self.degree, *staged.degree), (self.spans, *staged.spans)]
-        if not staged.anew:
+        if staged.anew:
+            names = [(self, "up", staged.anew[0]), (self, "down", staged.anew[1])]
+        else:
             todo += [(getattr(r, name), *getattr(w, name)) for r, w in ((self.up, staged.up), (self.down, staged.down))
                      for name in ("to", "at", "used", "room")]
-        undo = [(table, index, table[index]) for table, index, _ in todo]
-        was = self.up, self.down, self.up.end, self.down.end, self.links, self.number
-        try:
-            for table, index, value in todo:
-                table[index] = value
-            if staged.anew:
-                self.up, self.down = staged.anew
-            else:
-                self.up.end, self.down.end = staged.up.end, staged.down.end
-            self.links += more
-            self.number += 1
-        except BaseException:
-            for table, index, value in undo:
-                table[index] = value
-            self.up, self.down, self.up.end, self.down.end, self.links, self.number = was
-            raise
+            names = [(self.up, "end", staged.up.end), (self.down, "end", staged.down.end)]
+        names += [(self, "links", self.links + more), (self, "number", self.number + 1)]
+        self.journal = [(table, index, table[index]) for table, index, _ in todo] + \
+                       [(of, name, getattr(of, name)) for of, name, _ in names]
+        for table, index, value in todo:
+            table[index] = value
+        for of, name, value in names:
+            setattr(of, name, value)
+        self.journal = None
         self.usable = True
         stats["counts_changed"] = len(staged.spans[0])
         stats["anew"] = bool(staged.anew)

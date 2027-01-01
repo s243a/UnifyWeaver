@@ -19,6 +19,11 @@ One run has three parts, and a part starts only if the one before was right.
    graph by the sweep as it was merged, and the picks with picks worked out from
    the facts.
 
+The list is drawn from a ``Ledger`` of the facts that shares nothing with what is
+checked. Afterwards the watcher draws it again from the graph file, and goes by it:
+every update has to be there, in order, with these moves, and the facts, counts and
+picks left behind have to fit.
+
 It runs in a process of its own under the limits and guards of gpu_check_sweep.py:
 it doesn't start if the folder exists, the code isn't the named commit, or the
 machine or the card is busy, and it is stopped over --minutes or --memory-gb. The
@@ -39,7 +44,7 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 
@@ -52,6 +57,7 @@ SMALL = 60                                            # graphs, with EDITS updat
 EDITS = 5
 # (categories moved together, how often, only those with at most so many below them)
 PLAN = [(1, 200, None), (10, 10, None), (100, 5, None), (1000, 3, 512)]
+LINES = 9914840                                       # of the full graph's file, its first one left out
 PICKS_SHA256 = "210d1ff6aded5840931af0f1aa40457c860ad56094f3ba91ea524ac38ea0c3e2"      # of the run of 1 January 2027
 
 
@@ -59,17 +65,70 @@ def digest(answers: np.ndarray) -> str:
     return hashlib.sha256(np.asarray(answers).astype("<u4").tobytes()).hexdigest()
 
 
-def moves(rng: np.random.Generator, live: D.Live, links: np.ndarray, pool: np.ndarray, many: int) -> Tuple[List, List]:
-    """(add, remove): ``many`` links out of ``pool``, both as the facts were at the start,
-    and for each its child under the parent of another link. Those that are gone are left out."""
-    add, remove, taken = [], [], set()
-    for a, b in zip(rng.integers(0, len(pool), many).tolist(), rng.integers(0, len(links), many).tolist()):
-        fact, parent = tuple(pool[a].tolist()), int(links[b, 1])
-        if fact not in taken and parent != fact[0] and live.has(*fact):
-            taken.add(fact)
-            remove.append(fact)
-            add.append((fact[0], parent))
-    return add, remove
+def kernels(pick: Dict[str, Any]) -> str:
+    text = "".join((S.emit_sweep_ptx(pick["sweep"]), S.emit_pick_ptx(pick, live=True), D.emit_write_ptx()))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+class Ledger:
+    """The facts as they should be: each child's parents in order, in lists."""
+
+    def __init__(self, n: int, links: np.ndarray) -> None:
+        order = np.argsort(links[:, 0], kind="stable")
+        self.n, self.parents = n, links[order, 1]
+        self.start = np.searchsorted(links[order, 0], np.arange(1, n + 2))
+        self.changed: Dict[int, List[int]] = {}
+
+    def of(self, child: int) -> List[int]:
+        if child in self.changed:
+            return self.changed[child]
+        return self.parents[self.start[child - 1]:self.start[child]].tolist()
+
+    def draw(self, rng: np.random.Generator, links: np.ndarray, pool: np.ndarray, many: int) -> Tuple[List, List]:
+        """(add, remove): up to ``many`` facts out of ``pool``, as they were at the start,
+        and for each its child under the parent of another. Those gone by now are left out."""
+        add, remove, taken = [], [], set()
+        for a, b in zip(rng.integers(0, len(pool), many).tolist(), rng.integers(0, len(links), many).tolist()):
+            fact, parent = tuple(pool[a].tolist()), int(links[b, 1])
+            if fact not in taken and parent != fact[0] and fact[1] in self.of(fact[0]):
+                taken.add(fact)
+                remove.append(fact)
+                add.append((fact[0], parent))
+        return add, remove
+
+    def change(self, add: List, remove: List) -> None:
+        for child, parent in remove:
+            self.changed.setdefault(child, self.of(child)).remove(parent)
+        for child, parent in add:
+            self.changed.setdefault(child, self.of(child)).append(parent)
+
+    def facts(self) -> np.ndarray:
+        """By child, and in order for each."""
+        size = np.diff(self.start)
+        for child, parents in self.changed.items():
+            size[child - 1] = len(parents)
+        child = np.repeat(np.arange(1, self.n + 1), size)
+        old = np.ones(self.n + 1, bool)
+        old[list(self.changed)] = False
+        parents = np.empty(len(child), np.int64)
+        was = np.repeat(np.arange(1, self.n + 1), np.diff(self.start))
+        parents[old[child]] = self.parents[old[was]]
+        first = np.cumsum(size) - size
+        for c, row in self.changed.items():
+            parents[first[c - 1]:first[c - 1] + len(row)] = row
+        return np.stack([child, parents], 1)
+
+
+def edits(plan: List, ledger: Ledger, links: np.ndarray, below: np.ndarray) -> Iterator[Tuple[int, List, List, str]]:
+    """(how many at once, add, remove, their hash) for each update of the plan. The ledger
+    has an update when the next is asked for."""
+    rng = np.random.default_rng(SEED)
+    for many, times, most in plan:
+        pool = links if most is None else links[below[links[:, 0] - 1] <= most]
+        for _ in range(times):
+            add, remove = ledger.draw(rng, links, pool, many)
+            yield many, add, remove, hashlib.sha256(json.dumps([add, remove]).encode()).hexdigest()
+            ledger.change(add, remove)
 
 
 def small(log: G.Log, pick: Dict[str, Any], engine: Any) -> None:
@@ -121,38 +180,34 @@ def full(log: G.Log, pick: Dict[str, Any], engine: Any, a: argparse.Namespace, w
     log("started", seconds=round(time.perf_counter() - t, 2), counts_sha256=digest(live.counts()),
         picks_sha256=digest(live.picks()), up_words=live.up.end, down_words=live.down.end,
         most_parents=int(live.up.used.max()), most_children=int(live.down.used.max()))
-    if digest(live.counts()) != want["counts_sha256"] or digest(live.picks()) != want["picks_sha256"]:
+    below, out = live.counts(), Path(a.out)
+    below.astype("<u4").tofile(out / "start.u32")
+    if digest(below) != want["counts_sha256"] or digest(live.picks()) != want["picks_sha256"]:
         raise G.Wrong("the counts or picks at the start aren't the ones that are known")
-    below, rng = live.counts(), np.random.default_rng(SEED)
-    for many, times, most in want["plan"]:
-        pool = links if most is None else links[below[links[:, 0] - 1] <= most]
-        for _ in range(times):
-            add, remove = moves(rng, live, links, pool, many)
-            stats = G.outside(live.update, add=add, remove=remove)
-            ms = {k: round(1000 * v, 3) for k, v in stats.pop("seconds").items()}
-            log("update", many=many, moved=len(add), **stats, ms=ms, pick_launch_ms=round(engine.pick_ms, 3))
+    for many, add, remove, drawn in edits(want["plan"], Ledger(n, links), links, below):
+        stats = G.outside(live.update, add=add, remove=remove)
+        ms = {k: round(1000 * v, 3) for k, v in stats.pop("seconds").items()}
+        log("update", many=many, moved=len(add), edit_sha256=drawn, **stats, ms=ms, pick_launch_ms=round(engine.pick_ms, 3))
     G.outside(live.check)
-    facts = live.facts()
-    counts, picks = live.counts(), live.picks()
+    facts, counts, picks, number = live.facts(), live.counts(), live.picks(), live.number
     live.release()                                    # room on the card for the recount
-    out = Path(a.out)
-    counts.astype("<u4").tofile(out / "counts.u32")
-    picks.astype("<u4").tofile(out / "picks.u32")
-    facts.astype("<u4").tofile(out / "facts.u32")
+    for name, table in (("counts", counts), ("picks", picks), ("facts", facts)):
+        table.astype("<u4").tofile(out / f"{name}.u32")
     t = time.perf_counter()
-    again = whole(pick, n, facts, not a.cpu) if not a.counts else counts      # a rehearsal leaves it to the C++ program
-    G.same("the counts at the end", counts, again)
-    G.same("the picks at the end", picks, G.picked(n, facts, again))
-    log("end", seconds=round(time.perf_counter() - t, 2), recounted=not a.counts, updates=live.number, facts=len(facts),
-        counts_changed=int((counts != below).sum()), counts_sha256=digest(counts), picks_sha256=digest(picks))
+    again = whole(pick, n, facts, not a.cpu) if not a.counts else None        # a rehearsal leaves it to the C++ program
+    if again is not None:
+        G.same("the counts at the end", counts, again)
+    G.same("the picks at the end", picks, G.picked(n, facts, counts))
+    log("end", seconds=round(time.perf_counter() - t, 2), updates=number, facts=len(facts),
+        counts_changed=int((counts != below).sum()), counts_sha256=digest(counts), picks_sha256=digest(picks),
+        facts_sha256=digest(facts), recount_sha256=None if again is None else digest(again))
 
 
 def child(a: argparse.Namespace) -> int:
     log = G.Log(Path(a.out) / "log.jsonl")
     try:
         pick, want = S.lower_pick(G.PICKS, G.CLOSEST), json.loads(a.want)
-        kernels = "".join((S.emit_sweep_ptx(pick["sweep"]), S.emit_pick_ptx(pick, live=True), D.emit_write_ptx()))
-        log("start", kernels_sha256=hashlib.sha256(kernels.encode()).hexdigest(), numpy=np.__version__,
+        log("start", kernels_sha256=kernels(pick), numpy=np.__version__,
             python=sys.version.split()[0])
         if not a.cpu:
             G.the_card(log, a.card)
@@ -176,32 +231,66 @@ def child(a: argparse.Namespace) -> int:
         return G.STOPPED
 
 
+def files(out: Path, log: List[Dict[str, Any]], want: Dict[str, Any], graph: Path, cpu: bool) -> List[str]:
+    """What is wrong with what a run says and leaves, going by the graph file and the plan alone.
+    The log has every stage in its place by now."""
+    bad = []
+    first = {e["stage"]: e for e in reversed(log)}
+    started, end, said = first["started"], first["end"], [e for e in log if e["stage"] == "update"]
+
+    def hold(what: str, got: Any, due: Any) -> None:
+        if got != due:
+            bad.append(f"{what}: {got}, not {due}")
+    hold("the kernels", first["start"]["kernels_sha256"], kernels(S.lower_pick(G.PICKS, G.CLOSEST)))
+    tried = first["small"]
+    hold("the small part", (tried["graphs"], tried["updates"], tried["wrong"],
+                            sum(tried["ways"].get(w, 0) for w in ("part", "whole", "none"))), (SMALL, SMALL * EDITS, 0, SMALL * EDITS))
+    hold("the graph read", (first["read"]["categories"], first["read"]["lines"]), (want["categories"], want["lines"]))
+    hold("the start", (started["counts_sha256"], started["picks_sha256"]), (want["counts_sha256"], want["picks_sha256"]))
+    hold("the numbers of the updates", [e["number"] for e in said], list(range(1, len(said) + 1)))
+    hold("the updates at the end", end["updates"], len(said))
+    if not cpu:
+        hold("the recount", end["recount_sha256"], end["counts_sha256"])
+    if bad:
+        return bad
+    n, links, _ = G.read_links(graph)
+    tables = {}
+    for name, words in (("start", n), ("counts", n), ("picks", n), ("facts", 2 * want["lines"])):
+        path = out / f"{name}.u32"
+        tables[name] = np.fromfile(path, "<u4") if path.exists() else np.zeros(0, "<u4")
+        hold(f"the words in {name}.u32", len(tables[name]), words)
+        hold(f"{name}.u32", digest(tables[name]), want["counts_sha256"] if name == "start" else end[f"{name}_sha256"])
+    if bad:
+        return bad
+    ledger = Ledger(n, links)
+    due = [(many, len(add), drawn) for many, add, _remove, drawn in edits(want["plan"], ledger, links, tables["start"])]
+    got = [(e["many"], e["moved"], e["edit_sha256"]) for e in said]
+    if got != due:
+        bad.append(f"{sum(x != y for x, y in zip(got, due))} updates aren't the ones that were due")
+    hold("the facts at the end", digest(tables["facts"]), digest(ledger.facts()))
+    hold("the picks by these facts and counts", digest(tables["picks"]), digest(G.picked(n, ledger.facts(), tables["counts"])))
+    return bad
+
+
 def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any], code: int,
           why: Optional[str]) -> Tuple[str, List[str]]:
     """The verdict and what is behind it. A clean exit alone is not enough."""
-    stages = Counter(e["stage"] for e in log)
+    stages = [e["stage"] for e in log]
     wrong = [e["what"] for e in log if e["stage"] == "wrong"]
     short = [e["why"] for e in log if e["stage"] == "stopped"] + ([why] if why else [])
-    due = {"start": 1, "small": 1, "read": 1, "started": 1, "update": sum(t for _m, t, _ in want["plan"]), "end": 1, "done": 1,
-           **({} if a.cpu else {"card": 1})}
-    if stages != due:
-        short.append(f"the log has {dict(stages)}, not {due}")
-    else:
-        by = {e["stage"]: e for e in log}
-        if (by["started"]["counts_sha256"], by["started"]["picks_sha256"]) != (want["counts_sha256"], want["picks_sha256"]):
-            wrong.append("the start in the log isn't the one that is known")
-        if Counter(e["many"] for e in log if e["stage"] == "update") != Counter({m: t for m, t, _ in want["plan"]}):
-            short.append("the updates aren't those of the plan")
-        for name in ("counts", "picks"):
-            path = Path(a.out) / f"{name}.u32"
-            if not path.exists() or G.sha256(path) != by["end"][f"{name}_sha256"]:
-                short.append(f"the {name} file isn't what the log says")
-        if not by["end"]["recounted"] and not a.cpu:
-            short.append("the end wasn't recounted")
+    due = ["start", *([] if a.cpu else ["card"]), "small", "read", "started", *["update"] * sum(t for _m, t, _ in want["plan"]),
+           "end", "done"]
     if G.sha256(Path(a.graph)) != want["sha256"]:
         short.append("the graph file changed during the run")
     if G.git("rev-parse", "HEAD") != a.commit or G.git("status", "--porcelain", "--", *G.CODE):
         short.append("the code changed during the run")
+    if stages != due:
+        short.append(f"the log doesn't go as it should: {dict(Counter(stages))}")
+    elif not (code or short or wrong):
+        try:
+            wrong = files(Path(a.out), log, want, Path(a.graph), a.cpu)
+        except (KeyError, TypeError, ValueError) as e:
+            short.append(f"a line of the log lacks something: {type(e).__name__}: {e}")
     if wrong:
         return "failed", wrong + short
     if code or short:
@@ -215,13 +304,13 @@ def times(log: List[Dict[str, Any]]) -> Dict[str, Any]:
     for many in sorted({e["many"] for e in log if e["stage"] == "update"}):
         here = [e for e in log if e["stage"] == "update" and e["many"] == many]
         ms = sorted(e["ms"]["all"] for e in here)
-        out[str(many)] = {"ways": dict(Counter(e["way"] for e in here)), "median_ms": round(statistics.median(ms), 1),
+        out[str(many)] = {"updates": len(here), "moved": sum(e["moved"] for e in here), "ways": dict(Counter(e["way"] for e in here)), "median_ms": round(statistics.median(ms), 1),
                           "90%_ms": ms[math.ceil(.9 * len(ms)) - 1], "most_ms": ms[-1]}
     return out
 
 
 def watch(a: argparse.Namespace) -> int:
-    want = {**G.FULL, "picks_sha256": PICKS_SHA256, "plan": PLAN}
+    want = {**G.FULL, "lines": LINES, "picks_sha256": PICKS_SHA256, "plan": PLAN}
     if (a.want or a.counts) and not a.cpu:
         raise SystemExit("not started: --want and --counts are for --cpu")
     want.update(json.loads(a.want) if a.want else {})

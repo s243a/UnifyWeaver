@@ -241,7 +241,7 @@ class RowsTest(unittest.TestCase):
         self.assertEqual(rows.to[:4].tolist(), [7, 9, 5, 6])
         self.assertEqual(rows.end, 12)
         apply([(0, 6)], [])                                                   # the last one leaves no gap
-        self.assertEqual((rows.to[:4].tolist(), rows.used[0]), ([7, 9, 5, D.GAP], 3))
+        self.assertEqual((rows.to[:3].tolist(), rows.used[0]), ([7, 9, 5], 3))
         apply([], [(0, 7), (0, 7)])                                           # moves, with twice the room
         self.assertEqual((rows.at[0], rows.used[0], rows.room[0], rows.end), (12, 5, 10, 22))
         to, of = D.View(rows, {2: np.array([1, 1])}).spread(np.array([0, 1, 2]))
@@ -251,6 +251,54 @@ class RowsTest(unittest.TestCase):
         rows = D.Rows(2, np.array([0, 0]), np.array([1, 1]), slots=2)
         with self.assertRaisesRegex(ValueError, "not as often"):
             rows.edit([(0, 1)] * 3, [])
+
+
+    def test_a_damaged_edit_is_not_sound(self):
+        """Any number of a proposed edit changed by a little, or any write left out, shows."""
+        def reads_the_same(rows, w, pair):
+            index, value = pair
+            if (index < 0).any() or (index >= w.end).any() or len(set(index.tolist())) < len(index):
+                return False
+            to = rows.to.copy()
+            to[index] = value
+            if any(to[a:a + u].tolist() != rows.to[a:a + u].tolist()
+                   for x, (a, u) in enumerate(zip(rows.at, rows.used)) if x not in w.lists):
+                return False
+            return all([y for y in to[a:a + u].tolist() if y != D.GAP] == w.lists[x].tolist()
+                       for x, a, u, _room in w.place.tolist())
+        rng = random.Random(6)
+        tried = 0
+        for seed in range(60):
+            n, facts = some_graph(rng, 12, seed)
+            pairs = np.array(facts, int).reshape(-1, 2) - 1
+            rows = D.Rows(n, pairs[:, 0], pairs[:, 1], slots=2, spare=60)
+            add, remove, _ = some_edit(rng, n, facts)
+            w = rows.edit([(c - 1, p - 1) for c, p in remove], [(c - 1, p - 1) for c, p in add])
+            rows.check(w)
+            for name in ("to", "at", "used", "room"):
+                for side in (0, 1):
+                    for k in range(len(getattr(w, name)[side])):
+                        for by in (-1, 1):
+                            pair = [x.copy() for x in getattr(w, name)]
+                            pair[side][k] += by
+                            tried += 1
+                            if name == "to" and side == 0 and reads_the_same(rows, w, pair):
+                                continue                      # the other one of two repeats
+                            with self.assertRaises(AssertionError, msg=(name, side)):
+                                rows.check(w._replace(**{name: tuple(pair)}))
+                for k in range(len(getattr(w, name)[0])):
+                    with self.assertRaises(AssertionError, msg=name):
+                        rows.check(w._replace(**{name: tuple(np.delete(x, k) for x in getattr(w, name))}))
+            for k in range(len(w.place)):
+                for column in (1, 2, 3):
+                    place = w.place.copy()
+                    place[k, column] += 1
+                    with self.assertRaises(AssertionError, msg=column):
+                        rows.check(w._replace(place=place))
+            for end in (w.end + len(rows.to), rows.end - 1):
+                with self.assertRaises(AssertionError):
+                    rows.check(w._replace(end=end))
+        self.assertGreater(tried, 500)
 
 
 class LayoutTest(unittest.TestCase):
@@ -403,40 +451,137 @@ class AllOrNothingTest(Base):
                 setattr(live.engine, name, call)
                 self.broken_off(live, self.host(live), arm)
 
-    def test_no_memory_is_said_before_a_launch(self):
-        live = D.Live(CLOSEST, 8, self.FACTS, D.NumpyEngine(CLOSEST), share=1e9)
-        with mock.patch.object(live.engine, "sweep_rows", side_effect=MemoryError("not one slice")):
-            with self.assertRaises(MemoryError):
+    def test_no_space_is_said_before_a_launch(self):
+        """The one failure that leaves the tables in use: no kernel has run."""
+        engine, fake, stop = on_card()
+        try:
+            live = D.Live(CLOSEST, 8, self.FACTS, engine, share=1e9)
+            engine._drop(engine.SCRATCH)
+            engine.spare, launches = engine._free() - 9000, len(fake.launches)
+            with self.assertRaisesRegex(D.NoSpace, "would leave less"):
                 live.update(self.ADD, self.REMOVE)
-        self.right(live, 8, self.FACTS)
+            self.assertEqual(len(fake.launches), launches)
+            self.right(live, 8, self.FACTS)
+            engine.spare = 0
+            live.update(self.ADD, self.REMOVE, number=1)
+            self.right(live, 8, self.AFTER)
+        finally:
+            stop()
 
-    def test_the_host_is_undone(self):
-        """A write on the host that fails, which it can't: the ones before it go back."""
-        for at in range(10):
-            live = D.Live(CLOSEST, 8, self.FACTS, D.NumpyEngine(CLOSEST), share=1e9)
-            was, left, tables = self.host(live), [at], []
+    def test_every_buffer_leaves_the_spare(self):
+        """However much is free at first, never less than the spare later."""
+        refused = 0
+        for free in range(5 * 10 ** 5, 4 * 10 ** 6, 5 * 10 ** 5):
+            engine, fake, stop = on_card(free=free)
+            engine.spare, least, real = 10 ** 5, [free], fake.cuMemAlloc
 
-            class Table(np.ndarray):
-                def __setitem__(self, i, v):
-                    if any(self is t for t in tables):        # not one that was made from it
-                        left[0] -= 1
-                        if left[0] == -1:
-                            super().__setitem__(i, v)
-                            raise OSError("gone")
-                    super().__setitem__(i, v)
-            for of, names in ((live, ("spans", "degree")), (live.up, ("to", "at", "used", "room")),
-                              (live.down, ("to", "at", "used", "room"))):
-                for name in names:
-                    tables.append(getattr(of, name).view(Table))
-                    setattr(of, name, tables[-1])
-            with self.assertRaises(OSError):
+            def alloc(size):
+                out = real(size)
+                least[0] = min(least[0], fake.cuMemGetInfo()[1])
+                return out
+            fake.cuMemAlloc = alloc
+            try:
+                live = D.Live(CLOSEST, 8, self.FACTS, engine, share=1e9)
                 live.update(self.ADD, self.REMOVE)
-            left[0] = 10 ** 9
-            self.same(was, self.host(live))
-            with self.assertRaises(D.Unusable):
-                live.picks()
+                self.right(live, 8, self.AFTER)
+            except D.NoSpace:
+                refused += 1
+            finally:
+                stop()
+            self.assertGreaterEqual(least[0], engine.spare)
+        self.assertTrue(0 < refused < 7, refused)
+
+    def test_memory_error_after_a_launch(self):
+        """The host can run out of it while it reads the counts back: not a refusal."""
+        for name in ("counts", "check_margins"):
+            engine, fake, stop = on_card()
+            try:
+                live = D.Live(CLOSEST, 8, self.FACTS, engine, share=1e9)
+                was, launches = self.host(live), len(fake.launches)
+                with mock.patch.object(engine, name, side_effect=MemoryError("host")):
+                    with self.assertRaises(D.Unusable):
+                        live.update(self.ADD, self.REMOVE)
+                self.assertGreater(len(fake.launches), launches)
+                self.same(was, self.host(live))
+                self.assertRaises(D.Unusable, live.picks)
+                live.rebuild()
+                self.right(live, 8, self.FACTS)
+            finally:
+                stop()
+
+    def test_a_failed_question(self):
+        """A table that can't be read, or isn't the host's, puts them all out of use."""
+        def unread(engine):
+            return mock.patch.object(engine, "read", side_effect=MemoryError("host"))
+
+        def damaged(engine):
+            engine.tables["to"][3] += 1
+            return mock.patch.object(engine, "slices", 64)
+
+        def no_answer(engine):
+            engine.answers[2] = S.NO_ROW
+            return mock.patch.object(engine, "slices", 64)
+        for harm, ask in ((unread, "picks"), (unread, "check"), (damaged, "check"), (no_answer, "picks")):
+            live = D.Live(CLOSEST, 8, self.FACTS, D.NumpyEngine(CLOSEST))
+            with harm(live.engine), self.assertRaises(D.Unusable):
+                getattr(live, ask)()
+            for name in ("picks", "counts", "facts", "check", "update"):
+                with self.assertRaises(D.Unusable, msg=name):
+                    getattr(live, name)()
             live.rebuild()
             self.right(live, 8, self.FACTS)
+
+    def test_one_engine_one_live(self):
+        engine = D.NumpyEngine(CLOSEST)
+        one = D.Live(CLOSEST, 8, self.FACTS, engine)
+        two = D.Live(CLOSEST, 8, self.AFTER, engine)
+        for name in ("picks", "counts", "update"):
+            self.assertRaisesRegex(D.Unusable, "another one's", getattr(one, name))
+        self.right(two, 8, self.AFTER)
+        one.rebuild()
+        self.right(one, 8, self.FACTS)
+        self.assertRaises(D.Unusable, two.picks)
+
+    def test_the_host_stops_half_way(self):
+        """A write on the host fails, which it can't, and then undoing it fails too, several times."""
+        for how in ({}, {"slots": 1, "spare": 1}):
+            for at in range(12):
+                for more in (0, 1, 2):                        # failures on the way back
+                    live = D.Live(CLOSEST, 8, self.FACTS, D.NumpyEngine(CLOSEST), share=1e9, **how)
+                    was, left, tables = self.host(live), [at], []
+
+                    class Table(np.ndarray):
+                        def __setitem__(self, i, v):
+                            super().__setitem__(i, v)
+                            if any(self is t for t in tables):        # not one that was made from it
+                                left[0] -= 1
+                                if left[0] < 0:
+                                    raise OSError("gone")
+                    for of, names in ((live, ("spans", "degree")), (live.up, ("to", "at", "used", "room")),
+                                      (live.down, ("to", "at", "used", "room"))):
+                        for name in names:
+                            tables.append(getattr(of, name).view(Table))
+                            setattr(of, name, tables[-1])
+                    try:
+                        live.update(self.ADD, self.REMOVE)
+                        self.assertGreaterEqual(left[0], 0)
+                        self.assertTrue(how or at > 9, at)    # tables made anew have fewer writes
+                        left[0] = 10 ** 9
+                        self.right(live, 8, self.AFTER)
+                        continue
+                    except OSError:
+                        pass
+                    for k in range(more):
+                        left[0] = k
+                        for ask in (live.picks, live.counts, live.facts):
+                            self.assertRaises(D.Unusable, ask)
+                        self.assertRaises(OSError, live.rebuild)      # it must not take that state for a good one
+                    left[0] = 10 ** 9
+                    live.rebuild()
+                    self.same(was, self.host(live))
+                    self.right(live, 8, self.FACTS)
+                    live.update(self.ADD, self.REMOVE, number=1)
+                    self.right(live, 8, self.AFTER)
 
     def test_one_at_a_time(self):
         live = D.Live(CLOSEST, 8, self.FACTS, D.NumpyEngine(CLOSEST), share=1e9)
@@ -535,7 +680,7 @@ class RunTest(unittest.TestCase):
         n, links, digest = G.read_links(cls.graph)
         counts, picks = walks(n, [tuple(f) for f in links.tolist()])
         cls.want = {"bytes": len(text), "sha256": digest, "counts_sha256": R.digest(counts), "picks_sha256": R.digest(picks),
-                    "plan": [[1, 6, None], [10, 2, 20]]}
+                    "plan": [[1, 6, None], [10, 2, 20]], "categories": n, "lines": len(facts)}
         cls.commit = G.git("rev-parse", "HEAD")
 
     @classmethod
@@ -575,14 +720,67 @@ class RunTest(unittest.TestCase):
             with mock.patch.object(G, "git", lambda *a: "" if a[0] == "status" else real(*a)):
                 return R.judge(args, lines, self.want, code, why)[0]
 
-        def changed(stage, **more):
-            return [{**e, **more} if e["stage"] == stage else e for e in log]
+        def changed(stage, k=0, **more):
+            lines = [dict(e) for e in log]
+            [e for e in lines if e["stage"] == stage][k].update(more)
+            return lines
+        first = next(i for i, e in enumerate(log) if e["stage"] == "update")
+        swapped = [*log[:first], log[first + 1], log[first], *log[first + 2:]]
+        renumbered = [dict(e, number=i - first + 1) if e["stage"] == "update" else e for i, e in enumerate(swapped)]
         self.assertEqual(verdict(log), "complete")
-        for lines in (log[:-1], [e for e in log if e["stage"] != "end"], log + [log[-3]], changed("end", counts_sha256="0"),
-                      changed("update", many=1)):
-            self.assertEqual(verdict(lines), "incomplete")
-        self.assertEqual(verdict(changed("started", picks_sha256="0")), "failed")
+        for name, lines, due in (
+            ("no end", log[:-1], "incomplete"), ("nothing but done", log[-1:], "incomplete"),
+            ("an update missing", log[:first] + log[first + 1:], "incomplete"),
+            ("an update twice", log[:first] + [log[first]] + log[first:], "incomplete"),
+            ("one in place of another", log[:first] + [log[first + 1]] + log[first + 1:], "failed"),
+            ("out of order", swapped, "failed"), ("out of order, with new numbers", renumbered, "failed"),
+            ("stages out of order", [log[1], log[0], *log[2:]], "incomplete"),
+            ("another size", changed("update", many=3), "failed"), ("other moves", changed("update", edit_sha256="0"), "failed"),
+            ("fewer moved", changed("update", 7, moved=1), "failed"), ("fewer updates", changed("end", updates=7), "failed"),
+            ("fewer small graphs", changed("small", graphs=59), "failed"), ("small updates", changed("small", updates=1), "failed"),
+            ("another graph", changed("read", lines=1), "failed"), ("another start", changed("started", picks_sha256="0"), "failed"),
+            ("other kernels", changed("start", kernels_sha256="0"), "failed"),
+            ("other counts", changed("end", counts_sha256="0"), "failed"), ("other facts", changed("end", facts_sha256="0"), "failed"),
+            ("a line cut off", [*log[:-2], {"stage": "end"}, log[-1]], "incomplete"),
+        ):
+            with self.subTest(fault=name):
+                self.assertEqual(verdict(lines), due)
         self.assertEqual((verdict(log, 3), verdict(log, 0, "over 1 seconds"), verdict(log, cpu=False)), ("incomplete",) * 3)
+        on_card = [log[0], {"stage": "card"}, *log[1:]]
+        self.assertEqual(verdict(on_card, cpu=False), "complete" if log[-2]["recount_sha256"] else "failed")
+        self.assertEqual(verdict([*on_card[:-2], dict(log[-2], recount_sha256=None), log[-1]], cpu=False), "failed")
+        # and the files
+        for name in ("start", "counts", "picks", "facts"):
+            path = self.folder / "good" / f"{name}.u32"
+            data = path.read_bytes()
+            words = np.frombuffer(data, "<u4")
+            other = words.copy()
+            other[len(other) // 2] += 1
+            lines = log if name == "start" else changed("end", **{f"{name}_sha256": R.digest(other)})
+            for fault, text, said in (("cut short", data[:-4], log), ("changed", other.tobytes(), log),
+                                      ("changed, and said so", other.tobytes(), lines)):
+                with self.subTest(file=name, fault=fault):
+                    path.write_bytes(text)
+                    # other counts that are said to be right show only where they are recounted, and by the picks
+                    if (name, fault) != ("counts", "changed, and said so"):
+                        self.assertEqual(verdict(said), "failed")
+            path.unlink()
+            self.assertEqual(verdict(log), "failed")
+            path.write_bytes(data)
+        self.assertEqual(verdict(log), "complete")
+
+    def test_1b_the_ledger(self):
+        """It agrees with lists that are changed the plain way."""
+        rng = random.Random(3)
+        for seed in range(40):
+            n, facts = some_graph(rng, 30, seed)
+            if not facts:
+                continue
+            ledger = R.Ledger(n, np.array(facts))
+            for _ in range(5):
+                add, remove, facts = some_edit(rng, n, facts)
+                ledger.change(add, remove)
+                self.assertEqual([tuple(f) for f in ledger.facts().tolist()], sorted(facts, key=lambda f: f[0]))
 
     def test_2_wrong_or_not_started(self):
         code, receipt = self.run_it("wrong", picks_sha256="0" * 64)
@@ -606,7 +804,7 @@ class RunTest(unittest.TestCase):
                                         want=json.dumps({**self.want, "plan": [[1, 2, None], [4, 1, None]]}))
             self.assertEqual(R.child(args), 0, lines[-1])
             self.assertEqual([s for s, _ in lines], ["start", "card", "small", "read", "started", *["update"] * 3, "end", "done"])
-            self.assertTrue(lines[-2][1]["recounted"])
+            self.assertEqual(lines[-2][1]["recount_sha256"], lines[-2][1]["counts_sha256"])
             self.assertFalse(fake.memory.buffers)
             real = D.emit_write_ptx                           # a kernel that writes beside its table
             with mock.patch.object(D, "emit_write_ptx", lambda **k: real(**k).replace(
