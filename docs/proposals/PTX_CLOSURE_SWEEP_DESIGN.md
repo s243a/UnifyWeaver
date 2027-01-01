@@ -1,7 +1,8 @@
 # Counting a closure on the GPU: the sweep lowering
 
 **Status:** built, and run once on a card, on 31 December 2026: every count of the full English
-category graph is right. See [Results](#results-on-the-card). dot reviewed the first draft
+category graph is right. See [Results](#results-on-the-card). Section 8 adds the choice of a
+parent by those counts, run once too. dot reviewed the first draft
 (430282a0) and the code before the run (8f1cb456); its points are folded in and marked **[dot]**.
 Companion to [PTX_PREDICATE_BODIES.md](PTX_PREDICATE_BODIES.md), whose §0 keeps row
 ops and whole-array programs apart. This is the second kind, for PTX.
@@ -276,7 +277,8 @@ list beside `lowered(rows)`.
 
 ## 8. Count, then pick the parent
 
-**Status:** built, not yet run on a card. **[John]** chose it on 31 December 2026: the counts
+**Status:** built, and run once on a card on 1 January 2027 (UTC): every pick is right. See
+[Results of the pick](#results-of-the-pick). **[John]** chose it on 31 December 2026: the counts
 stay on the card and pick each category's closest parent there. Before, that step
 (`closest_span/3`) read `spans/4`, a column of counts worked out beforehand. dot reviewed the
 plan (54eda038) and the code (099cb25c); its points are marked **[dot]**.
@@ -376,17 +378,49 @@ links, so a repeat would count; this graph has none **[dot]**. The receipt says 
 the log has the counts, the right picks and the card's picks once each with these values, the two
 files match them, and the code is still the named commit at the end **[dot]**.
 
+### Results of the pick
+
+One run at ea72438f on the card and machine of section 5. Both receipts say `complete`. They, the
+full run's log and `small`'s lines for the two slices follow the first run's in
+[`results/gpu_closure_sweep.jsonl`](../../examples/ptx_category_neighbours/results/gpu_closure_sweep.jsonl).
+
+- **`small`:** every count and every pick of every case right.
+- **`full`:** the counts have #4734's hash again. All 2,624,238 answers are the reference's, 0 for
+  the 466,581 categories with no parent that fits, and #4734's four numbers come out. The hash of
+  the picks is now known: `210d1ff6`, in full in the log.
+
+| full graph, one run | seconds |
+|---|---:|
+| preparing the graph on the host (loops 2.6, levels 1.1, columns 1.7, rows 2.3, links 0.4) | 8.29 |
+| compiling and uploading | 0.21 |
+| the sweep: clearing, lists, 161 launches (1.04) | 2.72 |
+| the pick, one launch and the wait for it | 0.006 |
+| **links in memory to picks** | **11.44** |
+
+The pick's launch and the wait for it took 6.2 ms, without reading the picks back. The sweep's longest
+launch took 10.2 ms. 2.75 GB of the card was free once everything was allocated. The parts add up to
+11.2 s, and the rest isn't accounted for.
+
+These times can't be set beside the others as they stand **[dot]**:
+
+- **The first run, 15.0 s.** Its clock stopped after the host had turned the counts of components into
+  counts of categories. This one stopped once the picks were read back and the margins checked, before
+  any counts were. Of the 3.6 s between them, 2.9 s lie in preparing the graph. They are single runs with
+  different ends, so this shows neither a speed-up nor how far runs vary.
+- **#4734's processor program, 4.8 s.** That is for the counts only, without picks.
+
 ### What it is for
 
 One program from links to parents, with no count leaving the card in between, and picks that a
-later kernel can read there. How long the pick takes on the card isn't measured. Preparing the
-graph, which took 11 of the 15 seconds, is section 9's. This doesn't make the fewest descendants
-the default for choosing a parent. That waits for the blind comparison.
+later kernel can read there. Preparing the graph stays the largest part, and is section 9's. This
+doesn't make the fewest descendants the default for choosing a parent. That waits for the blind
+comparison.
 
 ## 9. Preparing the graph in C++
 
 **Status:** built and tested without a GPU; not yet run on John's PC. **[John]** chose it on
-1 January 2027: preparing the graph took 11.15 of the 15.0 s, and the card's launches 1.03 s.
+1 January 2027: preparing the graph took 11.15 of the 15.0 s in the first run, 8.29 of 11.44 in the
+second, and the card's launches 1.0 s in both.
 
 `sweep_layout.cpp` makes what `Layout` makes, number for number: loops collapsed (Tarjan's
 algorithm, no recursion), levels, columns, rows, pushes, seeds, and the rows of every launch. It
@@ -436,8 +470,8 @@ typed ops, the printed PTX and the order of the launches are the same as before 
   undefined-behaviour checks, a chain and a loop of 200,000, links outside, sizes that don't fit,
   the same graph again with the first allocation failing, then the second, and so on, and about
   8,000 damaged layouts and lists handed straight to the calls that go by them **[dot]**.
-- *The answers.* Simulated counts and picks on these layouts match walks and the rule by hand.
-
+- *The answers.* Simulated counts and picks on these layouts match walks and the rule by hand. On the
+  full graph the picks also have to have the hash that the second run found right.
 - *The whole check, full size, no GPU.* `small` and then `full` ran on the stand-in below, with the
   simulator in the card's place, and ended `complete`. All 2,626,599 counts have the hash that #4734's
   program gives for that file, the picks are the reference's with #4734's four numbers, and both
@@ -459,11 +493,14 @@ The first use adds 1.3 s to compile, later ones 2 ms. For one preparation the pr
 held 1.7; 53 MB of it are the rows of 64 launches. The full-size proofs take 2.8 and 1.1 s, outside
 the time that counts.
 
-**What to expect on John's PC:** 5 to 6 s from links to counts in place of 15.0, and the plan asks for
-6 or less. That is an estimate. `full` logs three times on one clock, from the links in memory and from
-the file: counts on the card, counts per category in memory, and those with the picks. The second is
-the one for the 6 s, and includes preparing what the pick reads. Beside them come the parts that the
-last run lacked: clearing, lists, sending, launches, reading back, and the pick **[dot]**. #4734's processor program needs 4.8 s, so a
-single count is at best about as fast.
+**What to expect on John's PC:** the plan asks for 6 s or less from links to counts. NumPy's layout and
+pick's links took 8.29 s there in the second run and 13.5 here. If the C++ runs faster there in the
+same measure, it takes about 1.8 s, and the whole about 4 to 5 in place of 11.4. That is an estimate
+from two machines, not a result. `full` logs three times on one clock, from the links in memory and
+from the file: counts on the card, counts per category in memory, and those with the picks. The
+second is the one for the 6 s, and includes preparing what the pick reads; the third also reads the
+counts, which the second run's 11.44 s didn't. Beside them come clearing, lists, sending, launches,
+reading back and the pick **[dot]**. #4734's processor program needs 4.8 s for the counts, so a single
+count is at best about as fast.
 
 **Not in this version:** reading the file (11.85 s), sorting on several threads, preparing on the card.

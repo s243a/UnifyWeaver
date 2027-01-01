@@ -255,6 +255,73 @@ jobs:
             exit 1
           fi
 
+      # Stage A2b AWK numeric formatting helpers (clang + gawk + python3).
+      # Install gawk narrowly only when missing. Fail closed on skip/count.
+      - name: Run WAM LLVM awk numfmt runtime tests
+        run: |
+          set -euo pipefail
+          command -v clang >/dev/null || { echo "FATAL: clang is required for awk numfmt suite"; exit 1; }
+          command -v python3 >/dev/null || { echo "FATAL: python3 is required for awk numfmt suite"; exit 1; }
+          if ! command -v gawk >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y gawk
+          fi
+          command -v gawk >/dev/null || { echo "FATAL: gawk is required for awk numfmt suite"; exit 1; }
+          clang --version | head -n1
+          gawk --version | head -n1
+          python3 --version
+          mkdir -p output
+          set +e
+          output="$(swipl -g run_tests -t halt tests/core/test_wam_llvm_awk_numfmt_runtime.pl 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          echo "swipl_exit=${status}"
+          printf '%s\n' "$output" | python3 -c '
+          import re, sys
+          text = sys.stdin.read()
+          if "No tests to run" in text:
+              print("FATAL: suite blocked/skipped (No tests to run)")
+              sys.exit(1)
+          passed = skipped = failed = None
+          m = re.search(r"All (\d+) tests? passed", text)
+          if m:
+              passed = int(m.group(1))
+          else:
+              m = re.search(r"(?m)^% (\d+) tests? passed", text)
+              if m:
+                  passed = int(m.group(1))
+          m = re.search(r"(?m)^% (\d+) tests? skipped", text)
+          if m:
+              skipped = int(m.group(1))
+          else:
+              skipped = 0
+          m = re.search(r"(?m)^% (\d+) tests? failed", text)
+          if m:
+              failed = int(m.group(1))
+          else:
+              failed = 0
+          if passed is None:
+              print("FATAL: could not parse plunit passed count from suite output")
+              sys.exit(1)
+          executed = passed + failed
+          print(
+              f"plunit_counts executed={executed} passed={passed} "
+              f"skipped={skipped} failed={failed}"
+          )
+          if skipped != 0 or failed != 0 or passed != 16 or executed != 16:
+              print(
+                  "FATAL: expected executed=16 passed=16 skipped=0 failed=0; "
+                  f"got executed={executed} passed={passed} "
+                  f"skipped={skipped} failed={failed}"
+              )
+              sys.exit(1)
+          '
+          if [ "$status" -ne 0 ]; then
+            echo "FATAL: swipl run_tests exited ${status}"
+            exit 1
+          fi
+
       - name: Run JavaScript WAM retry enumeration tests
         run: |
           node --version
@@ -679,6 +746,7 @@ jobs:
           # slice 2): parity with SWI on the PTX simulator, and the PyTorch
           # op's composition on CPU tensors.
           python3 -m unittest tests/test_ptx_rows.py -v
+          python3 -m unittest tests/test_ptx_text.py -v
           # Findall workload traces: the reference against SWI, and a dry run of
           # the packing comparison's GPU stage on CPU tensors (§10.7).
           python3 -m unittest tests/test_ptx_findall_trace.py -v
@@ -700,10 +768,12 @@ jobs:
           # Its graph preparation in C++: NumPy's arrays, damaged ones, sanitizers.
           python3 -m unittest tests/test_sweep_layout.py -v
           # Bounded grammar G3: the compiled chart against parse_sentence/3, and
-          # its GPU check on the simulator.
+          # its GPU checks without a GPU.
           python3 -m unittest tests/test_grammar_chart.py tests/test_grammar_nested.py -v
           python3 examples/ptx_rows/gpu_check_grammar.py --cpu
           python3 examples/ptx_rows/grammar_cpu_vs_gpu.py --cpu --every 20 --batches 1 1000
+          python3 -m unittest tests/test_nested_gpu_check.py -v
+          python3 examples/ptx_rows/gpu_check_nested_grammar.py --cpu --all-depths --every 40 --batches 1 1000
           python3 examples/ptx_rows/grammar_rule_report.py --every 20 --cpu --batch 20
           # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
           python3 -m unittest tests/test_ptx_tree_distance_methods.py -v
@@ -917,6 +987,7 @@ jobs:
         run: |
           swipl -q -g run_tests -t halt tests/test_wam_rust_aggregate_result.pl
           swipl -q -g run_tests -t halt tests/test_wam_rust_exact_floats.pl
+          swipl -q -g run_tests -t halt tests/test_wam_rust_number_types.pl
 
       - name: Run C++ WAM template contracts
         if: matrix.target == 'cpp'

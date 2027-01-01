@@ -1,0 +1,16 @@
+[
+  {"id":"empty_max", "items":[], "seed":9223372036854775807, "status":"ok", "result":9223372036854775807, "drop":"ok"},
+  {"id":"empty_min", "items":[], "seed":-9223372036854775808, "status":"ok", "result":-9223372036854775808, "drop":"ok"},
+  {"id":"digits", "items":[2,3], "seed":7, "status":"ok", "result":723, "drop":"ok"},
+  {"id":"signed", "items":[-3,2,5], "seed":-12, "status":"ok", "result":-12275, "drop":"ok"},
+  {"id":"mul_positive_boundary", "items":[7], "seed":922337203685477580, "status":"ok", "result":9223372036854775807, "drop":"ok"},
+  {"id":"mul_negative_boundary", "items":[-8], "seed":-922337203685477580, "status":"ok", "result":-9223372036854775808, "drop":"ok"},
+  {"id":"mul_positive_final_fits", "items":[-3], "seed":922337203685477581, "status":"mul", "result":9223372036854775807, "drop":"cex_mul"},
+  {"id":"mul_negative_final_fits", "items":[2], "seed":-922337203685477581, "status":"mul", "result":-9223372036854775808, "drop":"cex_mul"},
+  {"id":"add_positive_overflow", "items":[8], "seed":922337203685477580, "status":"add", "result":9223372036854775808, "drop":"refused"},
+  {"id":"add_negative_overflow", "items":[-9], "seed":-922337203685477580, "status":"add", "result":-9223372036854775809, "drop":"refused"},
+  {"id":"later_mul_final_fits", "items":[922337203685477581,-3], "seed":0, "status":"mul", "result":9223372036854775807, "drop":"cex_mul"},
+  {"id":"later_add_overflow", "items":[922337203685477580,8], "seed":0, "status":"add", "result":9223372036854775808, "drop":"refused"},
+  {"id":"mul_overflow_and_final", "items":[0], "seed":922337203685477581, "status":"mul", "result":9223372036854775810, "drop":"refused"},
+  {"id":"extreme_item_from_zero", "items":[-9223372036854775808], "seed":0, "status":"ok", "result":-9223372036854775808, "drop":"ok"}
+]
