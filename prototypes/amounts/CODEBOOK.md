@@ -36,7 +36,7 @@ Take "about" and a bare number at their word: a tenth more or less changes nothi
 | | The hut is more than 5,000 feet tall. | unknown |
 | The village lies 4 km from Oxford. | The village is less than 5 miles long. | unknown |
 
-- **A group and its members.** "The three ships weighed 9,000 tonnes together" says nothing of each ship. "The ships are 30 to 50 metres long" holds for each of them: choose yes or no only if it holds for all.
+- **A group and its members.** Don't work out one member's size from a total: after "the three ships weighed 9,000 tonnes together", every statement about one of them is *unknown*. "The ships are 30 to 50 metres long" holds for each of them: choose yes or no only if it holds for all.
 - **Area.** Any area that the sentence gives *for the thing itself* counts, be it land or floor: "a store of 800 square metres", "20,000 square feet of office space". The area of the plot or site is the plot's and not the building's, and the area of one room is the room's. If the sentence gives several areas for the thing, such as floor and ground, choose yes or no only if all agree, and otherwise unknown.
 - **Now, before and planned.** A sentence in the past tense still counts: "the chimney was 208 metres tall" gives the chimney's size. If the size changed, take the latest one that the sentence gives as real. A planned or estimated later size of something that exists is not its size: unknown, unless the sentence also gives the real one. For something that is itself only planned, its planned size counts.
 
