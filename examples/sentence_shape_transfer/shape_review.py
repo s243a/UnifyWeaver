@@ -45,7 +45,6 @@ ADDED_FILES, ANCHORS = 2, 4            # of the second reading: its files, and i
 REVIEWERS = ("claude", "gemini")        # "development" holds the earlier readings, which count for nothing here
 # The rules, fixed before any reading.
 SHAPE_WRONG, SHAPE_ODD = 0.05, 0.15     # a shape fails above these shares of wrong partners, and of wordings not called natural
-REVIEWED = False
 FEWEST = {"train": 26, "select": 6, "develop": 12, "held": 18}
 
 PROMPT = """You are reviewing made-up English passages for a language study. The CSV at the end of this file has {n} rows:
@@ -263,11 +262,21 @@ def five():
     return S.FIVE, left
 
 
-def panel(rehearsal=False):
-    """(kinds, sets) for a run, and the only way to them. With BERT it stays shut until dot has read the second amendment,
-    five() and the run's code: REVIEWED turns True in a commit of its own."""
-    if not (REVIEWED or rehearsal):
-        raise SystemExit("no run: the second amendment and its code aren't reviewed yet")
+def gate_of(stage):
+    """What shape_gate.json says of a stage, or None while it is shut. It is data and not code, so that opening the held
+    stage later doesn't change the code that the development run used. `develop` opens after dot's review. `held` opens
+    only when John has approved the finished development report, and names that report's digest and commit."""
+    entry = json.loads((HERE / "shape_gate.json").read_bytes())[stage]
+    need = {"develop": {"reviewed"}, "held": {"approved", "development_sha256", "commit"}}[stage]
+    if entry is not None and not (need <= set(entry) <= need | {"resume"} and all(isinstance(v, str) and v for v in entry.values())):
+        raise SystemExit(f"no run: shape_gate.json is wrong about {stage}")
+    return entry
+
+
+def panel(stage, rehearsal=False):
+    """(kinds, sets) for a run, and the only way to them. Each stage has its own gate, and a rehearsal needs none."""
+    if not rehearsal and gate_of(stage) is None:
+        raise SystemExit(f"no run: the {stage} stage is shut")
     return five()
 
 

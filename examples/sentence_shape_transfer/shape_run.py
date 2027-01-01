@@ -2,11 +2,12 @@
 # Copyright (c) 2026 John William Creighton (@s243a)
 """The shape-transfer test, from BERT's frozen states to its report, in two stages.
 
-Every rule is in shape_plan.py and results/shape_plan_v1.json, pinned by digest. Each stage on real
-states needs John's own yes.
+Every rule is in shape_plan.py and results/shape_plan_v1.json, pinned by digest. Each stage on the real
+BERT needs John's own yes and its own open gate in shape_gate.json.
 
 develop  BERT reads the training, selecting and development sentences. The 12 readouts are trained and
-         listed by digest, then the two development kinds are scored. It decides nothing.
+         listed by digest with the surface-only controls, then the two development kinds are scored. It
+         decides nothing.
 held     Once. BERT reads the held-out sentences and their copies with one name hidden. Nothing is
          trained: the readouts are those of the development run, by the digests in its committed report.
 
@@ -14,12 +15,15 @@ held     Once. BERT reads the held-out sentences and their copies with one name 
     python3 shape_run.py held --made-up --work D2 --out D2/out.json --from D1 --developed D1/out.json
     ... --tiny, or --full-size --limit 10, in place of --made-up: a random BERT
 
-    python3 shape_run.py develop --start --receipt R.json --states S.npy
-    python3 shape_run.py develop --receipt R.json --states S.npy --work DIR --out DIR/shape_development_v1.json
+    python3 shape_run.py develop --real
+    python3 shape_run.py held --real
 
-The held stage is the same two commands with `held` and --from DIR. It reads the development report from
-results/shape_development_v1.json in this clean checkout, and no other. A rehearsal never tries a
-surface-only model on a held-out shape. If a run stops, it leaves incomplete.json and no report.
+A real run takes no paths. Everything it writes is in REAL/<stage>: the receipt, a note that BERT has begun to
+read, the states, the work folder and the report. Once that note is there, the stage is used up and can't start
+again by itself. Going on after a stop is --resume, and only when shape_gate.json names that very receipt.
+The held stage rests on results/shape_development_v1.json as committed here, whose digest the gate names.
+A rehearsal never tries a surface-only control on a held-out shape. If a run stops, it leaves incomplete.json
+and no report.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ import argparse
 import hashlib
 import json
 import signal
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -49,8 +54,10 @@ import shape_surface as F  # noqa: E402
 BOUNDS = {"threads": 4, "load": 2.0, "free_memory_gb": 5.0, "free_disk_gb": 3.0, "memory_gb": 4.0, "minutes": 120}
 R.BOUNDS = BOUNDS                                # the pilot's guard, with this run's bounds
 DEVELOPED = HERE / "results" / "shape_development_v1.json"
+REAL = Path.home() / "sentence_shape_run_v1"
+SURFACE = "surface only"
 ROLES = ("asks", "partner", "other candidate", "none of these")
-# A twin swaps the partner and the other candidate, so only these three groups of questions are exactly one half at layer 0.
+# A twin swaps the partner and the other candidate, so those two groups of questions are only balanced together.
 MATCHED = {"asks": (0,), "a candidate": (1, 2), "none of these": (3,)}
 
 
@@ -127,11 +134,22 @@ def train(rows, work, stamp, settings, log):
             return rec, {**{f"{w}|{k}": v.numpy() for w, ws in got.items() for k, v in ws.items()},
                          "T": T.numpy(), "mean": scale.mean.numpy(), "sd": scale.sd.numpy()}
         out[name] = R.keep(R.file_of(work, name, "fit"), stamp, make)
+
+    def controls():
+        if (Path(work) / "roster.json").exists():
+            raise ValueError("no control is trained after the roster is fixed")
+        return {}, F.learn()
+    R.GUARD(SURFACE)
+    out[SURFACE] = R.keep(R.file_of(work, SURFACE, "fit"), stamp, controls)
     return out
 
 
+def names():
+    return [*(f[0] for f in P.fits()), SURFACE]
+
+
 def roster(trained):
-    if set(trained) != {f[0] for f in P.fits()}:
+    if set(trained) != set(names()):
         raise ValueError("not every planned readout is trained: nothing is scored")
     return {n: R.Pr.digest_arrays(arrays) for n, (_, arrays) in trained.items()}
 
@@ -149,11 +167,11 @@ def fix_roster(work, stamp, trained):
 
 
 def trained_before(folder, was):
-    """The development run's readouts, refused unless each is the one its report lists."""
+    """The development run's readouts and controls, refused unless each is the one its report lists."""
     def gone():
         raise ValueError("a readout of the development run is missing")
-    got = {n: R.keep(R.file_of(folder, n, "fit"), was["roster"]["stamp"], gone) for n, *_ in P.fits()}
-    if roster(got) != was["roster"]["fits"]:
+    got = {n: R.keep(R.file_of(folder, n, "fit"), was["roster"]["stamp"], gone) for n in names()}
+    if roster(got) != was["roster"]["fits"] or json.loads((Path(folder) / "roster.json").read_text()) != was["roster"]:
         raise ValueError("a readout is not the one in the development report")
     return got
 
@@ -161,9 +179,26 @@ def trained_before(folder, was):
 # --- scores ---------------------------------------------------------------------------
 
 
+def twins(sents):
+    """-> (side, nested): the two sentences of every twin, same set, kind, order and hidden place."""
+    at = {(s.family, s.kind, s.order, s.hidden, s.shape): i for i, s in enumerate(sents)}
+    pairs = [(i, at.get((*k[:4], "nested"))) for k, i in at.items() if k[4] == "side"]
+    if 2 * len(pairs) != len(sents) or len(at) != len(sents) or any(j is None for _, j in pairs):
+        raise ValueError("a twin is missing")
+    return tuple(map(list, zip(*pairs)))
+
+
+def check_layer0(m, pairs, what):
+    """m: layer 0's margins, (sentence, question). For the same person asked about, a twin has the same names at the same
+    places and the other answer, so its two margins are opposite numbers: one half over every single twin and question."""
+    a, b = (torch.as_tensor(m)[i].double() for i in pairs)
+    if float((a + b).abs().max()) > 1e-4 * float((a ** 2).mean().sqrt()) or float(a.abs().max()) == 0:
+        raise ValueError(f"layer 0 is not exactly one half: {what}")
+
+
 def score(rows, part, work, stamp, trained):
     """{fit: {"own", "one", "loss"}: (layer, sentence, question)}: share right, and log loss."""
-    out = {}
+    out, pairs = {}, twins(rows.sents)
     for name, a, _ in P.fits():
         R.GUARD(f"scores of {name}, {part}")
         arrays = trained[name][1]
@@ -173,6 +208,8 @@ def score(rows, part, work, stamp, trained):
             for which in ("own", "one"):
                 prm = {k.split("|")[1]: torch.from_numpy(w) for k, w in arrays.items() if k.startswith(f"{which}|")}
                 m = C.margins(P.ARMS[a], prm, rows, scale, size=P.CHUNK)
+                if P.ARMS[a].task == "partner":                                              # every arm, seed and readout by itself
+                    check_layer0(m[0].view(-1, 4), pairs, f"{name}, {which}, {part}")
                 got[which] = R.credit(m).view(len(m), -1, 4).numpy()
                 if which == "own":
                     got["loss"] = softplus(-m.double() * torch.from_numpy(arrays["T"])[:, None]).view(len(m), -1, 4).numpy()
@@ -191,8 +228,10 @@ def raw(rows, scale_of):
         part = rows.part(a, a + P.CHUNK)
         h = scale_of.people(part)
         u = (h / h.norm(dim=-1, keepdim=True)).view(len(h), -1, 4, h.shape[-1])
-        out.append(R.credit((u * (u[:, part.n, part.right] - u[:, part.n, part.wrong])).sum(-1)))
-    return torch.cat(out, 1).numpy()
+        out.append((u * (u[:, part.n, part.right] - u[:, part.n, part.wrong])).sum(-1))
+    m = torch.cat(out, 1)
+    check_layer0(m[0], twins(rows.sents), "no projection")
+    return R.credit(m).numpy()
 
 
 # --- the report -----------------------------------------------------------------------
@@ -233,29 +272,22 @@ def outcome(r):
             (False, False): "neither: no support here, which doesn't disprove the idea"}[r["part 1"], r["part 2"]]
 
 
-def check_layer0(c, what):
-    if np.abs(c[..., 0] - 0.5).max() > 1e-12:
-        raise ValueError(f"layer 0 is not exactly one half: {what}")
-
-
 def by_shape(v, sents, kinds, sets):
     return {k: {sh: three(cells(v, sents, kinds, sets, sh)[i].mean(0)) for sh in S.SHAPES} for i, k in enumerate(kinds)}
 
 
-def text_only(use):
-    (strong, seeds), name = F.strong(use), lambda d: {f"{k}, {sh}": round(v, 5) for (k, sh), v in d.items()}
-    return {"simple": name(F.simple(use)), "strong": name(strong), "strong, mean over the new shapes by seed": seeds,
-            "role from places": {k: name(v) for k, v in F.role_by_place(use).items()}}
+def text_only(learned, use):
+    def named(d):
+        return {k if isinstance(k, str) else ", ".join(k): named(v) for k, v in d.items()} if isinstance(d, dict) else \
+            three(d) if isinstance(d, list) else round(d, 5)
+    return {"shapes of": use, **named(F.apply(learned, use))}
 
 
-def report(rows, part, scores, trained, draws, surface_of):
+def report(rows, scores, trained, draws, surface_of):
     sents = rows.sents
     kinds, sets = list(dict.fromkeys(s.kind for s in sents)), sorted({s.family for s in sents})
     verb = {s.family: s.verb for s in sents}
     each = {(a, seed, w): cells(v, sents, kinds, sets) for name, a, seed in P.fits() for w, v in scores[name].items()}
-    for (a, seed, w), c in each.items():
-        if P.ARMS[a].task == "partner" and w != "loss":
-            check_layer0(c, f"{a}, seed {seed}, {part}")
     mean = {(a, w): np.mean([each[a, s, w] for s in P.SEEDS], 0) for a in P.ARMS for w in ("own", "one", "loss")}
     c, gain = mean["partner", "own"], lambda x: band(x, P.HIGH) - band(x, P.LOW)
     sayable = len(kinds) - 1 in I.T975                                                       # an interval needs four kinds
@@ -285,7 +317,7 @@ def report(rows, part, scores, trained, draws, surface_of):
             "share right by layer": {a: three(mean[a, "own"].mean((0, 1))) for a in P.ARMS},
             "share right by shape and layer": {a: by_shape(np.mean([scores[f"{a}, seed {s}"]["own"] for s in P.SEEDS], 0), sents, kinds, sets) for a in P.ARMS},
             "partner without a projection, by shape and layer": by_shape(raw(rows, Scale(first["mean"], first["sd"])), sents, kinds, sets),
-            "without BERT": {"shapes of": surface_of, **text_only(surface_of)}}
+            "without BERT": text_only(trained[SURFACE][1], surface_of)}
 
 
 def hidden_part(s, x):
@@ -302,8 +334,7 @@ def hidden_report(plain, hidden, whole, masked):
     which = np.array([[ROLES.index(hidden_part(s, x)) for x in range(4)] for s in hidden.sents])
     if any(sorted(w) != [0, 1, 2, 3] for w in which.tolist()):
         raise ValueError("the hidden person isn't once in every role of a sentence")
-    kinds, sets, out = list(dict.fromkeys(s.kind for s in hidden.sents)), sorted({s.family for s in hidden.sents}), {}
-    n = np.arange(len(which))
+    n, out = np.arange(len(which)), {}
     for a in P.ARMS:
         if P.ARMS[a].task != "partner":
             continue
@@ -313,8 +344,8 @@ def hidden_report(plain, hidden, whole, masked):
         out[a] = {role: {"hidden": three(one.mean(1)), "nothing hidden": three(two.mean(1))} for role, (one, two) in zip(ROLES, got)}
         for what, js in MATCHED.items():
             pair = [np.mean([got[j][i] for j in js], 0) for i in (0, 1)]
-            for x in pair:
-                check_layer0(cells(x, hidden.sents, kinds, sets), f"{a}, hidden: {what}")
+            if max(abs(x[0].mean() - 0.5) for x in pair) > 1e-12:                            # every twin by itself is checked in score()
+                raise ValueError(f"layer 0 is not exactly one half: {a}, hidden: {what}")
             out[a][what] = {"hidden": three(pair[0].mean(1)), "nothing hidden": three(pair[1].mean(1))}
     return out
 
@@ -355,16 +386,59 @@ def made_up(sents, world="high", layers=P.LAYERS, width=96, noise=0.6):
 # --- the run --------------------------------------------------------------------------
 
 
-def development(path, play, now):
-    """The development report that the held stage rests on."""
+def git(*a):
+    got = subprocess.run(["git", "-C", str(HERE), *a], capture_output=True, text=True)
+    return got.stdout.strip() if got.returncode == 0 else None
+
+
+def development(path, play, now, plan):
+    """The finished development report that the held stage rests on: whole, of the same code, plan and model, and for a
+    real run the very one that the gate names, committed here."""
     text = Path(path).read_bytes()
-    was = json.loads(text)
+    was, sha = json.loads(text), hashlib.sha256(text).hexdigest()
     if was["format"] != "sentence_shape_development/1" or was["rehearsal"] != play:
         raise ValueError("this is not the development report")
-    other = [k for k in ("plan_sha256", "code_sha256", "libraries", "model", "settings", "threads") if was["receipt"][k] != now[k]]
+    then = was["receipt"]
+    other = [k for k in ("plan_sha256", "code_sha256", "libraries", "model", "settings", "threads") if then[k] != now[k]]
     if other:
         raise ValueError(f"the development run had another {', '.join(other)}")
-    return was, hashlib.sha256(text).hexdigest()
+    if was["receipt_sha256"] != P.sha(then) or then["stage"] != "develop" or then["inputs_sha256"] != plan["stages"]["develop"]["inputs_sha256"] \
+            or was["roster"]["stamp"] != P.sha([was["receipt_sha256"], was["H_sha256"]]) or set(was["roster"]["fits"]) != set(names()):
+        raise ValueError("the development report doesn't fit together")
+    if not play:
+        gate = P.V.gate_of("held")
+        if sha != gate["development_sha256"] or then["commit"] != gate["commit"]:
+            raise ValueError("this is not the development report that was approved")
+        if git("ls-files", "--error-unmatch", str(path)) is None or git("merge-base", "--is-ancestor", then["commit"], "HEAD") is None:
+            raise ValueError("the development report or its commit isn't part of this checkout")
+    return was, sha
+
+
+def places(stage):
+    """Where a real run writes, and nowhere else."""
+    at = REAL / stage
+    return {"receipt": at / "receipt.json", "began": at / "bert_began_to_read.json", "states": at / "states.npy", "work": at / "work",
+            "out": at / f"shape_{'development' if stage == 'develop' else 'held'}_v1.json"}
+
+
+def open_folder(a):
+    """A real run's first steps: gate, clean checkout, a stage that BERT hasn't begun, and a free machine."""
+    gate = P.V.gate_of(a.stage)
+    if gate is None:
+        raise SystemExit(f"no run: the {a.stage} stage is shut")
+    R.commit(False)
+    at = places(a.stage)
+    if a.resume:
+        if not at["receipt"].exists() or gate.get("resume") != P.sha(json.loads(at["receipt"].read_text())):
+            raise SystemExit("no run: going on after a stop needs John's word, with this receipt's digest in shape_gate.json")
+    elif at["began"].exists() or at["states"].exists() or at["out"].exists():
+        raise SystemExit(f"no run: BERT has read this stage already, see {at['began']}. It isn't started twice")
+    if at["out"].exists():
+        raise SystemExit("no run: this stage is finished")
+    a.machine = R.before_start(REAL, True)
+    a.receipt, a.states, a.work, a.out = (str(at[k]) for k in ("receipt", "states", "work", "out"))
+    a.source, a.developed = str(places("develop")["work"]), str(DEVELOPED)
+    at["work"].mkdir(parents=True, exist_ok=True)
 
 
 def run(a, play, say):
@@ -372,28 +446,35 @@ def run(a, play, say):
     sents = P.sentences(a.stage, rehearsal=play)
     settings = {"lr": P.LR, "limit": (play and a.limit) or P.LIMIT, "patience": P.PATIENCE}
     receipt_at = Path(a.receipt or Path(a.work) / "receipt.json")
-    machine = R.before_start(a.states or a.work, not play) if not a.start else None
+    machine = R.before_start(a.states or a.work, False) if play else a.machine
     R.GUARD("the model")
     model, tok, who = (None, None, {"model": "made-up states", "world": a.world}) if a.made_up else \
         R.random_model(a.full_size) if play else R.real_model()
     seqs, at = P.inputs(sents, None if tok is None else lambda text: tok(text, add_special_tokens=False)["input_ids"])
     planned = plan["stages"][a.stage]
-    if P.sha([seqs, at]) != planned["inputs_sha256"]:
+    if P.sha([seqs, at]) != planned["inputs_sha256"] or P.sha([s.id for s in sents]) != planned["sentence_ids_sha256"]:
         raise ValueError("these inputs are not the planned ones")
+    gate = {} if play else {k: v for k, v in P.V.gate_of(a.stage).items() if k != "resume"}
     now = json.loads(json.dumps({
-        "format": f"sentence_shape_receipt/1, {a.stage}", "commit": here, "model": who, "plan_sha256": P.PLAN_SHA, "inputs_sha256": planned["inputs_sha256"],
-        "settings": settings, "threads": torch.get_num_threads(), "bounds": BOUNDS, "code_sha256": R.code(), "libraries": R.Pr.libraries()}))
+        "format": "sentence_shape_receipt/1", "stage": a.stage, "commit": here, "model": who, "plan_sha256": P.PLAN_SHA,
+        "inputs_sha256": planned["inputs_sha256"], "settings": settings, "threads": torch.get_num_threads(), "bounds": BOUNDS, "gate": gate,
+        "places": {} if play else {k: str(v) for k, v in places(a.stage).items()}, "code_sha256": R.code(), "libraries": R.Pr.libraries()}))
     was = None
     if a.stage == "held":
-        was, now["development_sha256"] = development(a.developed or DEVELOPED, play, now)
-    if a.start or (play and not receipt_at.exists()):
+        was, now["development_sha256"] = development(a.developed, play, now, plan)
+    trained = trained_before(a.source, was) if was else None                                  # before a receipt and before BERT
+    if not receipt_at.exists():
         R.Pr.write_receipt(receipt_at, now)
+    elif a.resume and not play:                                                               # the gate's new commit is the one change
+        now["commit"] = json.loads(receipt_at.read_text())["commit"]
     receipt = R.Pr.check_receipt(receipt_at, now)
-    if a.start:
-        say(f"receipt {receipt}")
-        return
-    trained = trained_before(a.source, was) if was else None                                  # before BERT reads anything
     if not (a.states and Path(a.states).exists()):
+        if not play:
+            began, n = places(a.stage)["began"], 1
+            while a.resume and began.exists():                                                # one note for every approved time
+                n += 1
+                began = began.with_name(f"bert_began_to_read_{n}.json")
+            R.write_new(began, {"receipt_sha256": receipt, "stage": a.stage, "inputs_sha256": planned["inputs_sha256"]})
         H, worst = (made_up(sents, a.world), 0.0) if a.made_up else R.states(model, seqs, at)
         came = {"receipt_sha256": receipt, "layer0_max_relative_deviation": worst}
         if a.states:
@@ -413,10 +494,10 @@ def run(a, play, say):
     scores = {k: score(rows[k], k, a.work, stamp, trained) for k in P.STAGES[a.stage] if k not in ("train", "select")}
     R.GUARD("the report")
     main_part = "develop" if was is None else "held"
-    got = report(rows[main_part], main_part, scores[main_part], trained, draws, "held" if was and not play else "develop")
+    got = report(rows[main_part], scores[main_part], trained, draws, "held" if was and not play else "develop")
     if was is None:
         got["note"] = "the development kinds decide nothing"
-        recs = {n: r for n, (r, _) in trained.items()}
+        recs = {f[0]: trained[f[0]][0] for f in P.fits()}
         got.update({"roster": listed, "fits": recs,
                     "layers that did not settle": {n: [k for k, ok in enumerate(r["settled"]) if not ok] for n, r in recs.items() if not all(r["settled"])}})
     else:
@@ -433,54 +514,53 @@ def run(a, play, say):
 def options(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("stage", choices=tuple(P.STAGES))
+    ap.add_argument("--real", action="store_true", help="the real BERT, in the fixed places. Takes no other option but --resume")
+    ap.add_argument("--resume", action="store_true", help="go on in a folder that is there. For a real run only as shape_gate.json says")
     ap.add_argument("--made-up", action="store_true", help="rehearse on made-up states with known answers")
     ap.add_argument("--world", choices=("high", "everywhere", "nowhere"), default="high", help="what the made-up states hold")
     ap.add_argument("--tiny", action="store_true", help="rehearse with a random tiny BERT")
     ap.add_argument("--full-size", action="store_true", help="rehearse with random weights at BERT's real size")
-    ap.add_argument("--start", action="store_true", help="write the receipt and stop. No states may exist yet")
-    ap.add_argument("--receipt", help="the receipt that --start wrote; a rehearsal keeps its own in the work folder")
-    ap.add_argument("--states", help="where the states are kept, an .npy file")
-    ap.add_argument("--work", help="a new folder for everything that is trained and scored")
-    ap.add_argument("--from", dest="source", help="held: the development run's work folder")
-    ap.add_argument("--developed", help="held, in a rehearsal only: its development report")
-    ap.add_argument("--limit", type=int, help="fewer epochs, in a rehearsal only")
-    ap.add_argument("--resume", action="store_true", help="go on in a work folder that is there. For a real run only on John's word")
-    ap.add_argument("--out", help="the report, a new file")
+    ap.add_argument("--states", help="rehearsal: where the states are kept, an .npy file")
+    ap.add_argument("--work", help="rehearsal: a new folder for everything that is trained and scored")
+    ap.add_argument("--from", dest="source", help="rehearsal of the held stage: the development stage's work folder")
+    ap.add_argument("--developed", help="and its report")
+    ap.add_argument("--limit", type=int, help="rehearsal: fewer epochs")
+    ap.add_argument("--out", help="rehearsal: the report, a new file")
     a = ap.parse_args(argv)
-    play = a.made_up or a.tiny or a.full_size
-    if a.made_up + a.tiny + a.full_size > 1 or (play and a.start):
-        ap.error("one rehearsal at a time, and none needs --start")
-    if not play and (not a.receipt or not a.states or a.limit or a.developed):
-        ap.error("the real run needs --receipt and --states, and takes no --limit and no --developed")
+    a.receipt = None
+    if a.real + a.made_up + a.tiny + a.full_size != 1:
+        ap.error("one of --real, --made-up, --tiny and --full-size")
+    if a.real:
+        if a.states or a.work or a.source or a.developed or a.limit or a.out or a.world != "high":
+            ap.error("a real run has its own fixed places and settings")
+        return a, False
     if a.states and not a.states.endswith(".npy"):
         ap.error("--states is an .npy file")
-    if not a.start and not (a.work and a.out):
+    if not (a.work and a.out):
         ap.error("needs --work and --out")
-    if a.stage == "held" and not a.start and not a.source or a.stage == "develop" and (a.source or a.developed):
-        ap.error("--from belongs to the held stage, which needs it")
-    if play and a.stage == "held" and not a.developed:
-        ap.error("a rehearsal of the held stage needs --developed")
-    if a.start and (Path(a.receipt).exists() or Path(a.states).exists()):
-        ap.error("the receipt comes first, once: a receipt or states are already there")
-    if not a.start:
-        if Path(a.out).exists():
-            ap.error(f"{a.out} is there and is never written over")
-        if not play and not Path(a.receipt).exists():
-            ap.error("no receipt: start the run with --start")
-        if not a.resume and (Path(a.work).exists() and any(Path(a.work).iterdir()) or a.states and Path(a.states).exists()):
-            ap.error("the work folder and the states file must be new")
-    return a, play
+    if (a.stage == "held") != bool(a.source and a.developed) or (a.stage == "develop" and (a.source or a.developed)):
+        ap.error("--from and --developed belong to the held stage, which needs both")
+    if Path(a.out).exists():
+        ap.error(f"{a.out} is there and is never written over")
+    if not a.resume and (Path(a.work).exists() and any(Path(a.work).iterdir()) or a.states and Path(a.states).exists()):
+        ap.error("the work folder and the states file must be new")
+    return a, True
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     a, play = options(argv)
-    if not a.start:
-        Path(a.work).mkdir(parents=True, exist_ok=True)
-        with open(Path(a.work) / "commands.txt", "a") as f:
-            f.write(" ".join(["shape_run.py", *argv]) + "\n")
     torch.set_num_threads(BOUNDS["threads"])
     R.GUARD = R.Guard(on=not play, bounds=BOUNDS)
+    if not play:
+        try:
+            open_folder(a)
+        except R.Stopped as e:                                                               # a busy machine uses nothing up
+            print(f"not started: {e}", file=sys.stderr, flush=True)
+            return 3
+    Path(a.work).mkdir(parents=True, exist_ok=True)
+    with open(Path(a.work) / "commands.txt", "a") as f:
+        f.write(" ".join(["shape_run.py", *argv]) + (f" at {git('rev-parse', 'HEAD')}" if not play else "") + "\n")
 
     def stop(*_):
         raise R.Stopped("the run was told to stop")
@@ -489,12 +569,11 @@ def main(argv=None):
     try:
         run(a, play, lambda s: print(s, flush=True))
     except BaseException as e:
-        if not a.start:
-            left = Path(a.work)
-            at = next(p for p in (left / f"incomplete{n or ''}.json" for n in range(1000)) if not p.exists())
-            R.write_new(at, {"format": "sentence_shape_incomplete/1", "why": f"{type(e).__name__}: {e}", "where": R.GUARD.where, "used": R.GUARD.used(),
-                             "bounds": BOUNDS, "trained": sorted(p.name for p in left.glob("*.fit.npz")),
-                             "roster": (left / "roster.json").exists(), "scored": sorted(p.name for p in left.glob("*.score.npz"))})
+        left = Path(a.work)
+        at = next(p for p in (left / f"incomplete{n or ''}.json" for n in range(1000)) if not p.exists())
+        R.write_new(at, {"format": "sentence_shape_incomplete/1", "why": f"{type(e).__name__}: {e}", "where": R.GUARD.where, "used": R.GUARD.used(),
+                         "bounds": BOUNDS, "trained": sorted(p.name for p in left.glob("*.fit.npz")),
+                         "roster": (left / "roster.json").exists(), "scored": sorted(p.name for p in left.glob("*.score.npz"))})
         if isinstance(e, R.Stopped):
             print(f"stopped: {e}", file=sys.stderr, flush=True)
             return 3

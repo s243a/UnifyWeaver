@@ -1,6 +1,6 @@
 # Sentences for the shape-transfer test
 
-Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **No BERT model has read any of these sentences.** The run's code is written and rehearsed on made-up data. It refuses a real run until the second amendment and the code are reviewed (`REVIEWED` in `shape_review.py`), and each stage then needs John's own yes.
+Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **The pretrained BERT has read none of these sentences.** In a rehearsal for time and memory a BERT with random weights did, which says nothing about them. The run's code is written. Each stage has its own gate in `shape_gate.json`, both shut now, and needs John's own yes.
 
 | File | What it holds |
 |---|---|
@@ -15,7 +15,7 @@ Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **No BERT 
 | `shape_read.py`, `READING.md` | How the two clean readings are run: every try recorded, every packet checked by hash |
 | `interval.py`, `results/interval_v2.json` | The test's interval and rule, and how often they are right on made-up numbers, for five kinds (`interval_v1.json`: six) |
 | `shape_plan.py`, `results/shape_plan_v1.json` | Every rule of the run and the digests of its inputs, pinned |
-| `shape_run.py` | The run in two stages, development and held out |
+| `shape_run.py`, `shape_gate.json` | The run in two stages, development and held out, and the gate of each |
 | `shape_surface.py` | The controls that never see BERT |
 
 ```
@@ -66,7 +66,7 @@ The two readers disagree about that: Claude called all 26 natural.
 
 ## The second amendment of Jan 1, 2027
 
-**John chose to go on with the five held-out kinds that passed.** `five()` opens on exactly the outcome he was shown and on no other. Five is final: the old way to grow after a weak development run is dropped. `panel()`, the only source of kinds and sets for a run, stays shut for BERT until this amendment and the code are reviewed.
+**John chose to go on with the five held-out kinds that passed.** `five()` opens on exactly the outcome he was shown and on no other. Five is final: the old way to grow after a weak development run is dropped. `panel()` is the only source of kinds and sets for a run, and answers for a stage only when its gate is open.
 
 **Done: development readings by Claude.** They served to repair the wording and count for nothing else. 512 of the 2,688 sentences are read: every new shape once per set of people, and the training shapes 20 times each. Each reader was a separate session that got one file and no answers. But sessions started here are also given the project's notes, and those say that this test is planned and that one name is hidden in a side check.
 
@@ -89,10 +89,14 @@ Readers differ in strictness: *though … had already* passed 48 of 48 in rounds
 
 Two stages, in `shape_run.py`. Each refuses changed inputs, rules, code or libraries, and never writes over a report.
 
-1. **Development.** BERT reads 1,536 sentences: training, selecting and the two development kinds. Twelve readouts are trained (4 arms, 3 seeds, 13 layers each) and listed by digest before anything new is scored. It decides nothing. Its report is committed.
-2. **Held out, once.** BERT reads 960 held-out sentences and 960 copies with one name hidden. Nothing is trained: the stage takes the readouts, scales and temperatures of the committed development report, by digest.
+1. **Development.** BERT reads 1,536 sentences: training, selecting and the two development kinds. Twelve readouts (4 arms, 3 seeds, 13 layers each) and the surface-only controls are trained, and listed by digest before anything new is scored. It decides nothing. Its report is committed.
+2. **Held out, once.** BERT reads 960 held-out sentences and 960 copies with one name hidden. Nothing is trained: the stage takes the readouts, scales, temperatures and controls of the development run, by digest.
 
-Layer 0 must be exactly one half for the partner over every twin of every set, also with a name hidden, or the run stops. A twin swaps the partner and the other candidate, so those two groups are balanced only together.
+**The gates.** `develop` opens after dot's review. `held` opens only when John has approved the finished development report, and then names that report's digest and commit. The stage checks that the report is committed here, that its receipt, inputs, states, roster and readouts fit together, and that code, libraries, plan and model are the same.
+
+**Once means once.** A real run takes no paths: everything goes to one fixed folder per stage. Right before BERT reads, it writes a note there. From then on the stage doesn't start again. Going on after a stop needs John's word, as that very receipt's digest in the gate file.
+
+**Layer 0** is checked twin by twin, for every arm, seed, readout, order and question, also with a name hidden: the two margins must be opposite numbers, or the run stops. So errors can't cancel in a mean. A twin swaps the partner and the other candidate, so those two groups are balanced only together.
 
 **Rehearsed on made-up states.** With a link that only the high layers carry over, the rule says both parts hold (low 0.50, high 0.95). With a link in every layer, only part 2. With none, neither. With a BERT of real size and random weights, both stages gave one half everywhere (neither part) and took at most 1.9 GB.
 

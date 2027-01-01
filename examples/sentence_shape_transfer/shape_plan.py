@@ -26,7 +26,7 @@ import shape_pool as S  # noqa: E402
 import shape_review as V  # noqa: E402
 
 PLAN = HERE / "results" / "shape_plan_v1.json"
-PLAN_SHA = "230f01a60758f6e3e1ee1ffe79ba896f528abad305a5466b40071791fb816b67"
+PLAN_SHA = "7c8310cdd3c18e7dab5ffdb0137c1dac841f2a144b721731a5bfa358c8a35795"
 LAYERS = 13                                     # 0 is the embedding layer
 LOW, HIGH = (4, 5, 6), (8, 9, 10)
 SEEDS = (0, 1, 2)
@@ -57,18 +57,24 @@ RULES = {
     "five kinds and no more": "no kind is added, whatever the development run shows. No score changes a kind, a wording, a layer or the rule",
     "development run": "trains every readout and scores the two development kinds. It decides nothing about the idea. No held-out "
                        "sentence is made into an input",
-    "held-out run": "once. It trains nothing: it takes the readouts, scales and temperatures of the development run by digest",
+    "held-out run": "once. It trains nothing: it takes the readouts, scales, temperatures and surface-only controls of the development "
+                    "run by digest",
+    "gates": "one for each stage. The held stage opens only for one finished development report, by digest, after John's approval. "
+             "A real run has fixed places and marks the stage as used right before BERT reads anything. Going on after that needs John's word",
     "partner": "asker times one projection, candidate times another, the larger dot product wins. All four people ask",
     "role": "one projection, then one two-way choice: did this person do it? Not balanced against place, so places alone stand beside it",
     "states": "every coordinate less its mean and over its SD, from the training sentences of that layer",
     "training": "all sentences in every step, Adam, log loss, each layer by itself and weighted alike. Nothing is masked",
     "epoch": "each layer keeps the epoch with the lowest log loss on the 8 selecting sets, which have the training shapes, and stops "
              "after 40 without a new one. A new one must be lower by 0.0001",
-    "layer 0": "every partner arm must be exactly one half over each twin of each set, also with a name hidden, or the run stops",
+    "layer 0": "for every partner arm, seed, readout, set, kind, order and question the two margins of a twin must be opposite numbers, also with "
+               "a name hidden, or the run stops. So each twin gives exactly one half",
     "tie": "counts one half",
-    "surface only, simple": "a linear readout of places, small words, marks and their order, trained on the eight training shapes without BERT",
+    "surface only, simple": "a linear readout of places, small words, marks and their order, trained on the eight training shapes without BERT, in the development "
+                            "run only",
     "surface only, strong": "a two-layer transformer trained from zero on the same shapes, people, verbs and adverbs as kinds of word. "
-                            "One small word in ten is swapped for an unknown one in training, since new shapes hold new words. Eight seeds, 400 steps",
+                            "One small word in ten is swapped for an unknown one in training, since new shapes hold new words. Eight seeds, 400 steps, in the "
+                            "development run only",
     "one name hidden": "a second copy of every held-out sentence. The readouts aren't trained again. Exploratory: split by whether the hidden "
                        "person asks, is the partner, is the other candidate or is none of these, beside the same questions with nothing hidden. A twin swaps partner "
                        "and other candidate, so these two are only balanced together",
@@ -85,7 +91,7 @@ def sha(x):
 
 def sentences(stage, rehearsal=False):
     """Every sentence of one stage, and of no other: the kinds and sets come from the readers' gate."""
-    kinds, sets = V.panel(rehearsal)
+    kinds, sets = V.panel(stage, rehearsal)
     out = [s for split in STAGES[stage] for p in sets if p.split == split for s in S.sentences(p, kinds)]
     return out + (S.hidden_copies(sets, kinds) if "hidden" in STAGES[stage] else [])
 

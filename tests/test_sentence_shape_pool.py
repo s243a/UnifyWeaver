@@ -244,7 +244,8 @@ class Review(unittest.TestCase):
                     self.assertRaises(SystemExit, V.main, ["amended", "claude"])                    # no decision by one reader
                     if why:
                         self.assertIsNone(left)
-                        self.assertRaises(SystemExit, V.panel)
+                        if why != ["claude: exceptive, nested fails", "gemini: exceptive, nested fails"]:
+                            self.assertRaises(SystemExit, V.five)
                         return anchors, why, None
                     self.assertRaises(SystemExit, V.five)                                           # John decided on another outcome
             return anchors, why, 80 - len(left)
@@ -261,10 +262,10 @@ class Review(unittest.TestCase):
         self.assertEqual(anchors, {"claude": [80, 0, 0], "gemini": [80, 0, 2]})
         self.assertEqual(why, ["claude: exceptive, nested fails", "gemini: exceptive, nested fails"])
         self.assertIsNone(left)
-        self.assertRaises(SystemExit, V.panel)
+        self.assertRaises(SystemExit, V.panel, "held")
 
     def test_going_on_with_five(self):
-        kinds, sets = V.panel(rehearsal=True)
+        kinds, sets = V.panel("develop", rehearsal=True)
         self.assertEqual([k for k, v in kinds.items() if v.use == "held"],
                          ["equative restrictive", "question", "cleft", "perception", "complement"])
         self.assertEqual((len(kinds), len(sets)), (11, 80))
@@ -272,6 +273,25 @@ class Review(unittest.TestCase):
         for other in ([], why[:1], [*why, "claude: the anchors fail, so this reading decides nothing"], [*why, "gemini: equative restrictive, side fails"]):
             with mock.patch.object(V, "second", return_value=(anchors, other, left)), self.assertRaises(SystemExit):
                 V.five()
+
+    def test_each_stage_has_its_own_gate(self):
+        def gates(**now):
+            (Path(t) / "shape_gate.json").write_text(json.dumps({"develop": None, "held": None, **now}))
+        opened, held = {"reviewed": "x"}, {"approved": "x", "development_sha256": "0", "commit": "1"}
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(V, "HERE", Path(t)), mock.patch.object(V, "five", return_value="five"):
+            gates()
+            for stage in ("develop", "held"):
+                self.assertRaises(SystemExit, V.panel, stage)
+                self.assertEqual(V.panel(stage, rehearsal=True), "five")
+            gates(develop=opened)
+            self.assertEqual(V.panel("develop"), "five")
+            self.assertRaises(SystemExit, V.panel, "held")
+            gates(held=held)
+            self.assertEqual(V.panel("held"), "five")
+            self.assertRaises(SystemExit, V.panel, "develop")
+            for bad in ({}, {"approved": "x"}, {**held, "commit": ""}, {**held, "more": "x"}, {**held, "approved": True}):
+                gates(held=bad)
+                self.assertRaises(SystemExit, V.panel, "held")
 
     def test_the_second_reading_is_by_the_same_programs_in_new_sessions(self):
         first = V.stored("v1")
