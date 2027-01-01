@@ -39,6 +39,11 @@ def asked(nlp, text, verb, way, n):
     ('He was mayor for at least ten years.', 'was', 'more', 10, 'unknown'),
     ('He was mayor for at least ten years.', 'was', 'less', 10, 'no'),
     ('He was mayor for less than ten years.', 'was', 'less', 10, 'yes'),
+    ('He was mayor for no more than ten years.', 'was', 'more', 10, 'no'),
+    ('He was mayor for not more than ten years.', 'was', 'less', 10, 'unknown'),
+    ('He was mayor for at most ten years.', 'was', 'less', 12, 'yes'),
+    ('He was mayor for no less than ten years.', 'was', 'more', 8, 'yes'),
+    ('He was mayor for not less than ten years.', 'was', 'less', 10, 'no'),
     ('He was mayor for less than ten years.', 'was', 'more', 5, 'unknown'),
     ('The mill was built in 1950 and sold in 1960.', 'sold', 'more', 5, 'unknown'),
     ('The Viking was a truck produced by Volvo from 1953 to 1973.', 'was', 'more', 9, 'yes'),
@@ -66,7 +71,8 @@ def test_lengths_are_those_of_the_calendar(nlp):
 
 
 def test_both_languages_agree_on_what_fits(nlp):
-    for text in ('He led it from 1950 to 1960.', 'He led it for over ten years.', 'He led it for under ten years.', 'He led it for at least ten years.', 'He led it for almost ten years.', 'He led it for ten years.'):
+    for text in ('He led it from 1950 to 1960.', 'He led it for over ten years.', 'He led it for under ten years.', 'He led it for at least ten years.', 'He led it for almost ten years.', 'He led it for ten years.', 'He led it for at most ten years.', 'He led it for up to ten years.',
+                 'He led it for no more than ten years.', 'He led it for not more than ten years.', 'He led it for no less than ten years.', 'He led it for not less than ten years.'):
         d = nlp(text)
         (_, x, _), = lengths.lengths([d])[0]
         every = [(way, n) for way in ('more', 'less') for n in range(2, 16)]

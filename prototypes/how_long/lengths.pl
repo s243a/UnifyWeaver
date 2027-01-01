@@ -53,16 +53,19 @@ counted(S, U, N, F) :- F is U-1, w(S, F, W), ( number_of(W, N) ; tens(W, N) ), !
 counted(S, U, N, F) :- M is U-1, w(S, M, X), memberchk(X, [full, consecutive, more, long, straight, whole, successive]), F is U-2, w(S, F, W), ( number_of(W, N) ; tens(W, N) ), !.
 tens(W, N) :- nth1(I, [ten, twenty, thirty, forty, fifty, sixty, seventy, eighty, ninety], W), N is I*10.
 tens(W, N) :- nth0(I, [thirteen, fourteen, fifteen, sixteen, seventeen, eighteen, nineteen], W), N is I+13.
-% What a number in words means. "Over" and "more than" leave the number out, "at least" keeps it in, "under" and "less than" say nothing about how
-% short it was. By convention "nearly" is at least four fifths, "about" is a fifth either way, and a bare number a tenth, or half of one unit.
+% What a number in words means. "Over" and "more than" leave the number out, "at least" and "no less than" keep it in. "Under" and "less than" leave it
+% out at the other end, "at most", "up to" and "no more than" keep it in, and none of these says anything about how short it was. By convention "nearly" is at least four fifths, "about" is a fifth either way, and a bare number a tenth, or half of one unit.
 about(S, P, F, E, b(Lo, LO, Hi, HO)) :- X is float(E), P1 is P+1, F1 is F-1, findall(W, (between(P1, F1, I), w(S, I, W)), Ws),
-    (   some(Ws, [least], [no, less, than]) -> Lo = X, LO = shut, Hi = inf, HO = open
+    (   ( said(Ws, [at, most]) ; said(Ws, [up, to]) ; denied(Ws, [more]) ) -> Lo = 0.0, LO = open, Hi = X, HO = shut          % before "more than"
+    ;   ( said(Ws, [at, least]) ; denied(Ws, [less, fewer]) ) -> Lo = X, LO = shut, Hi = inf, HO = open
     ;   some(Ws, [over, exceeding], [more, than]) -> Lo = X, LO = open, Hi = inf, HO = open
-    ;   some(Ws, [under], [less, than]) -> Lo = 0.0, LO = open, Hi = X, HO = open
+    ;   ( some(Ws, [under], [less, than]) ; said(Ws, [fewer, than]) ) -> Lo = 0.0, LO = open, Hi = X, HO = open
     ;   some(Ws, [nearly, almost], [close, to]) -> Lo is X*0.8, LO = shut, Hi = X, HO = open
     ;   ( some(Ws, [about, around, roughly, approximately, some], [more, or, less]) -> R is max(X/5, min(X/2, 1.0)) ; R is max(X/10, min(X/2, 0.5)) ), Lo is X-R, LO = shut, Hi is X+R, HO = shut ).
 some(Ws, One, _) :- member(W, Ws), memberchk(W, One), !.
-some(Ws, _, Phrase) :- append(_, T, Ws), append(Phrase, _, T), !.
+some(Ws, _, Phrase) :- said(Ws, Phrase).
+said(Ws, Phrase) :- append(_, T, Ws), append(Phrase, _, T), !.
+denied(Ws, Words) :- member(No, [no, not]), member(W, Words), said(Ws, [No, W, than]), !.
 
 % Every length once, however many rules find it.
 length(S, P, L, R) :- findall(P0-L0-R0, (length_at(S, P0, L0, R0), \+ life_of(S, P0, L0), \+ named_year(S, P0, L0)), Xs0), sort(Xs0, Xs1), once_each(Xs1, Xs), member(P-L-R, Xs).

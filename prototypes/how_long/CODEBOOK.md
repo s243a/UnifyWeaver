@@ -22,4 +22,4 @@ How to count:
 - When only the birth and death dates could tell, choose unknown.
 - When a length stands in the sentence but it isn't clear that it belongs to this event, choose the reading that an ordinary reader would take. If there is none, choose unknown.
 
-Judge every item yourself, one by one. Don't write a program that decides. Don't fill in a default. If you couldn't get to some, leave them out and say which.
+Judge every item yourself, one by one. Don't write a program that decides. Don't fill in a default.

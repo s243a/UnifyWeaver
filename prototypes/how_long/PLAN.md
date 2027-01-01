@@ -1,6 +1,6 @@
 # Plan: can Prolog tell how long something lasted?
 
-**Status:** a plan and its practice. No new sentence has been drawn, read, scored or judged for it.
+**Status:** dot cleared building it, and John said yes to one run. No new sentence has been drawn, read, scored or judged yet.
 
 ## Why
 
@@ -18,7 +18,7 @@ John suggests filtering on what Prolog can work out, with little stored. The pra
 
 ## What is judged
 
-One statement a sentence, one sentence an article (`statements.py`). The event is a clause of the sentence without its time, drawn among all clauses with a subject and a past form, whether or not a length belongs to it. The number of years is a quarter or more, and a year or more, away from a length drawn from the sentence, and at least half a year clear of **every** length in it. Neither draw looks at what Prolog ties together. Readers follow [CODEBOOK.md](CODEBOOK.md). *Right* means yes. *No* and *unknown* are both "not supported" for a filter, and are also reported apart.
+One statement a sentence, one sentence an article (`statements.py`). The event is a clause of the sentence without its time, drawn among all clauses with a subject and a past form, whether or not a length belongs to it. The number of years is a quarter or more, and a year or more, away from a length drawn from the sentence, and at least half a year clear of the bounds of **every** length in it. A length without an end, such as "over ten years", has one bound only, so a number above it can be drawn and the answer is then *unknown*. Neither draw looks at what Prolog ties together. Readers follow [CODEBOOK.md](CODEBOOK.md). *Right* means yes. *No* and *unknown* are both "not supported" for a filter, and are also reported apart.
 
 - **Only how long events lasted.** Ages come later, since a birthday leaves a year open. A bracket such as "Lee (1878–1913)" is left out for every arm only when it is clearly a life: right after the name of a person who is a subject, and 15 to 110 years long. Every other bracket stays a length for every arm. The language model still sees the whole sentence. The number left out is reported; in practice 185 in 5,256 sentences.
 - **A span in which something happened isn't how long it lasted.** "She won five titles from 1990 to 2000" is *unknown*.
@@ -35,15 +35,15 @@ Logistic fits with a ridge of 1 (`arms.py`), trained on practice and frozen befo
 | `both` | `cheap`, and Prolog's answer |
 | `tree`, `logic` | the same two, and the nearest length along spaCy's links |
 
-Lengths are bounds in days of the calendar, the same for all arms. A bare year may begin on its first day and end on its last, so "from 1995 to 1999" is between 3 and 5 years. "Over ten years" leaves ten out, "at least ten" keeps it in, and "under ten" says nothing about how short. By convention "nearly" is at least four fifths, "about" a fifth either way, and a bare number a tenth. Two years that the sentence doesn't join as a start and an end give no length. A season or a school year is a name.
+Lengths are bounds in days of the calendar, the same for all arms, and a year is always 365.2425 days. So they are no exact anniversaries. A bare year may begin on its first day and end on its last, so "from 1995 to 1999" is between 3 and 5 years. "Over ten years" leaves ten out, "at least ten" and "no less than ten" keep it in. "Under ten" leaves it out at the other end, "at most ten", "up to ten" and "no more than ten" keep it in, and none of these says how short it was. By convention "nearly" is at least four fifths, "about" a fifth either way, and a bare number a tenth. Two years that the sentence doesn't join as a start and an end give no length. A season or a school year is a name.
 
 **Prolog's rules** (`lengths.pl`), in order: a length on the verb; on a noun of the verb; in brackets after a noun, if the verb is one that lasts; inside what somebody or something was ("a truck produced from 1953 to 1973"); in front of joined verbs. If lengths of one rule disagree, the answer is unknown.
 
 ## The sentences
 
-- Articles 58,000 to 481,417 of `../missing_rules/sample.py`, one sentence each, which no earlier work drew. Texts of earlier tests and practice are left out by hash. First the articles that can be used, their lengths and those whose lengths disagree are counted, with all exclusions and the way of drawing numbers already fixed. In practice 972 of about 60,000 articles gave a statement.
+- Articles 58,000 to 481,417 of `../missing_rules/sample.py`, one sentence each, which no earlier work drew. Texts of earlier tests and practice are left out by hash. `gather.py` counts how many are left after each step: articles, new texts, those that may give a length, those that do, with a clause, with a clear number, and those whose lengths disagree. Nothing is put back. In practice 953 of about 60,000 articles gave a statement.
 - **600 at random.** With fewer than 450 usable ones the answer is *inconclusive*. The result is about statements made this way, and not about all of Wikipedia or what people search for.
-- **Up to 100 more** whose lengths disagree about the statement, as many as this one draw has. They are rare, 12 of 972 in practice. No second draw.
+- **Up to 100 more** whose lengths disagree about the statement, as many as this one draw has. They are rare, 12 of 953 in practice. No second draw. The group for description is all of these, those among the 600 too.
 
 ## The questions
 
@@ -56,7 +56,7 @@ Log loss, with 95% intervals from 10,000 redraws of articles.
 
 ## Practice
 
-Sentences that earlier work drew: 972 statements, 467 of them judged. **All of this is development and confirms nothing.** dot's review of the first version found lengths that got lost, lengths that weren't those of a calendar, and a rival that was too weak. So everything was drawn, scored and read again. Numbers are in `run/practice.txt`.
+Sentences that earlier work drew: 953 statements, and 460 judged ones. **All of this is development and confirms nothing.** dot's review of the first version found lengths that got lost, lengths that weren't those of a calendar, and a rival that was too weak. So everything was drawn, scored and read again. Numbers are in `run/practice.txt`.
 
 | Weights from set 1, tried on the 225 of set 2 | Log loss | Others shown with 90% of the right ones |
 |---|---|---|
@@ -80,8 +80,11 @@ Sentences that earlier work drew: 972 statements, 467 of them judged. **All of t
 
 ## Steps
 
-1. dot reviews this plan and the practice code. 2. John says whether to build and run it.
-3. The draw, scoring and freeze scripts are written, after the ones of [`../date_filter`](../date_filter), and rehearsed on made-up answers. **dot clears them before any sentence is drawn.**
-4. The sentences are drawn and scored by the model, and code, inputs, scores and packets are frozen by hash. dot looks at the freeze before anybody reads.
-5. **The readers are fresh sessions that hold only the codebook and their packet:** no project notes, no tools, no predictions and no word on what is hoped for. Sessions started inside this project get its notes, so they can't be used; practice was read by such sessions. One reader is Claude and one is of another family, such as Gemini, fixed before anybody reads. A third, fresh Claude session settles what they differ on, without their answers. The votes are committed once.
-6. It is scored once, and a repeat must give the same. No rule, weight or label changes afterwards.
+1. `gather.py` draws the sentences and the statements, `../date_filter/score_model.py` scores them, and `packets.py` writes the packets.
+2. `result.py freeze` checks all of it against a second draw and locks code, inputs, scores, packets, models and versions by hash, in one commit. **dot looks at the freeze before anybody reads.**
+3. **The readers are fresh sessions that hold only their packet:** the codebook, the items and how to answer. No project notes, no tools, no predictions and no word on what is hoped for. Sessions started inside this project get its notes, so they can't be used; practice was read by such sessions. [READING.md](READING.md) says how: A is Claude, B is Gemini, and C, a new Claude, settles what they differ on, without their answers. Every reply has a receipt of its session. The votes and the receipts are committed once, together.
+4. It is scored once, and a repeat must give the same. No rule, weight or label changes afterwards.
+
+**dot clears these scripts before any sentence is drawn.** `test_result.py` rehearses all steps in a copy, with made-up sentences and replies.
+
+After the practice was read, two things changed, and no practice number did: "at most", "up to" and "no more than" are upper limits, and "no less than" is a lower one, as dot asked; and the codebook no longer tells readers to leave items out, because a reply must be whole.
