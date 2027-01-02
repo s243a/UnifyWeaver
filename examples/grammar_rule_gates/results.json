@@ -1,0 +1,92 @@
+{
+ "basis_and_link": {
+  "asked": 246,
+  "directions": [
+   {
+    "motion": -0.675,
+    "motion_purpose": -0.047,
+    "passive": 0.021,
+    "rel_motion": -0.095,
+    "rel_motion_purpose": 0.01,
+    "rel_object": -0.054,
+    "rel_passive": 0.0,
+    "rel_transitive": 0.199,
+    "transitive": 0.7
+   },
+   {
+    "motion": -0.399,
+    "motion_purpose": 0.659,
+    "passive": 0.048,
+    "rel_motion": -0.379,
+    "rel_motion_purpose": -0.029,
+    "rel_object": 0.351,
+    "rel_passive": 0.0,
+    "rel_transitive": -0.202,
+    "transitive": -0.309
+   },
+   {
+    "motion": 0.251,
+    "motion_purpose": -0.381,
+    "passive": -0.104,
+    "rel_motion": -0.418,
+    "rel_motion_purpose": 0.017,
+    "rel_object": 0.741,
+    "rel_passive": 0.0,
+    "rel_transitive": -0.052,
+    "transitive": 0.234
+   }
+  ],
+  "foreseen_on_new_sentences": [
+   0.61304680060205,
+   0.9738995742440407,
+   0.9193645235989861
+  ],
+  "learned_from": 245,
+  "share_of_variation": [
+   0.2230632002734472,
+   0.21145683345541358,
+   0.17163070399839167
+  ]
+ },
+ "inheritance": {
+  "hard": {
+   "motion": 0.10262443518646855,
+   "motion_purpose": 0.3676992970941329,
+   "passive": 0.6994967146266241,
+   "transitive": 0.9111327195178431
+  },
+  "learned_from": 80,
+  "none": {
+   "motion": 0.10262443518646855,
+   "motion_purpose": 0.5,
+   "passive": 0.5,
+   "transitive": 0.9111327195178431
+  },
+  "soft": {
+   "motion": 0.10262443518646855,
+   "motion_purpose": 0.4106207722439644,
+   "passive": 0.6372084179632346,
+   "transitive": 0.9111327195178431
+  }
+ },
+ "new_nouns": {
+  "asked": 40,
+  "examples": {
+   "the axe chased the giant": 0.016,
+   "the giant chased the axe": 0.976,
+   "the milk was seen by the sheep": 0.977,
+   "the sheep was seen by the milk": 0.016
+  },
+  "learned_from": 40,
+  "with_types": {
+   "correct": 1.0,
+   "trust_when_right": 0.9731491087916595,
+   "trust_when_wrong": 0.020279077119436027
+  },
+  "without_types": {
+   "correct": 0.6,
+   "trust_when_right": 0.4003664025692878,
+   "trust_when_wrong": 0.40036640256928785
+  }
+ }
+}
