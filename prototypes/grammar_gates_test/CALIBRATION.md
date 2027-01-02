@@ -20,3 +20,18 @@ Written before it runs. It asks one thing: with the penalties as practice settle
 If either fails, the test isn't read as planned and a new plan is written. No setting is changed after this, and the penalties stay whatever comes out. Each share is shown with its 95% interval.
 
 **What it can't say.** It holds for answers planted in this one way, with practice's shares, which come from few verbs. It doesn't show that real kinds of verb differ, or by how much.
+
+## What came out
+
+Ran once, on January 2, 2027, at `f9a9b2469`, in about five minutes in the cloud. The table with all hashes is `run/calibration_settled.json`. **Both gates are passed, so the test may be read as planned.**
+
+| How much kinds differ | "They help" | 95% | "They hurt" | Inconclusive | Mean gain over the rules |
+|---|---:|---:|---:|---:|---:|
+| 0 | 2 of 200 | 0 to 4% | 32 | 166 | -0.0012 |
+| 0.25 | 17 of 200 | 5 to 13% | 8 | 175 | +0.0007 |
+| 0.5 | 77 of 200 | 32 to 45% | 5 | 118 | +0.0046 |
+| 1 | 176 of 200 | 83 to 92% | 0 | 24 | +0.0185 |
+
+- No run fell below a limit.
+- **The test sees a large difference between kinds of verb, and mostly misses a small one.** At 0.5 it says "help" in about 4 of 10 runs. So an inconclusive test wouldn't show that microtheories don't matter.
+- It finds a little less than the first calibration did (88% instead of 96% in the last row). Two things changed at once, the settled penalty and practice's shares, so this doesn't say which of them did it.

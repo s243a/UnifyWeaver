@@ -47,6 +47,6 @@ A higher penalty holds a part closer to doing nothing. **The microtheories and t
 
 ## What comes next
 
-Before the test is read, the calibration is repeated ([CALIBRATION.md](CALIBRATION.md)) and everything is frozen. Then the test verbs are judged, once. None of that has been done.
+The calibration was repeated with these penalties, and passed both of its gates ([CALIBRATION.md](CALIBRATION.md)). Next everything is frozen, and then the test verbs are judged, once. Neither has been done.
 
 A correction to `READING.md`, which is pinned and so stays as it was: the earlier logs that the new checks had to pass were 37, not 35. On the day of the reading there were 40, and all passed.
