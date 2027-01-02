@@ -86,3 +86,24 @@ fresh directory. It also compares the existing target registry, Rattle
 default `hello/0` dispatch and direct Lean/AnTT sidecar outputs before
 and after loading and using the adapter. It never executes refusal inputs or interprets a
 generated source file as proof of Prolog lowering fidelity.
+
+## Second closed case: prefix square sum
+
+The shared contract reader's `sum_squares_to_pilot` / `sum_squares_to/2`
+case, with `sum_squares_to_nat_v1`, uses the unchanged independent
+`sum_squares_to_nat` sidecar classifier and its mathematical Nat theorem
+`UW_sum_squares_to.six_model`. The exact postcondition is
+`6*S = N*(N+1)*(2*N+1)` with multiplication associated as in the existing
+Lean theorem. This is an explicit second complete candidate mapping, not a
+generic translation of arbitrary propositions, and the original triangular
+mapping and package bytes are unchanged. The proof establishes a mathematical
+model identity, not source execution fidelity or machine integer safety.
+No caller-provided candidate can select either profile; the shared reader
+must validate the source bytes and metadata anew. Both remain opt-in,
+unchecked package data and not admitted theorem evidence.
+
+Run the native second-case checks (SWI 9.2.9, Lean 4.19.0) independently:
+`python3 tests/lean_sidecar/test_square_contract_adapter.py NEW_LOG_DIR`.
+The script compares exact package bytes to the existing direct profile,
+compiles the package and an explicit typed consumer, audits axioms, and
+requires failure of a wrong formula and a nonexistent theorem.

@@ -1,0 +1,8 @@
+Votes: commit bbe8f3981f1e, sha256 8ac8452d182e236e.
+Right means that the sentence gives this size for the thing itself. What only follows from a part or from the whole counts as unknown. So this is not about everything that a sentence implies.
+The draw: also after converting, for every ton 1321; and are no near copy 1317; and have a thing and a number clear of every bound 1321; articles 423417; give a size 4020; may give a size 38713; new 371195; without a mark that Slack could change 38281.
+600 statements: 85 yes, 96 no, 235 unknown, 181 broken, 3 unsettled. The first two readers agree on 525. Broken and unsettled ones are left out.
+Of 75 that they differ on, the third sides with A (Claude) on 54 and with B (Gemini) on 18.
+INCONCLUSIVE without scoring: 416 usable, 85 right and 96 false, where at least 450, 60 and 60 are needed.
+
+CHANGED AFTER THE FREEZE, and before anybody looked at an answer (../amounts_mended): the reading stopped at its first packet, because Gemini's program left invisible characters (U+FEFF) out of its log, and the check wanted the very same text. Since then only that character may be missing from a log, where the packet has it. The reply that had been refused was filed as it was, and its packet wasn't sent again. Missing: 27 in 6 of 10 logs of Gemini, and 9 in 2 of 2 logs of the third reader. No item, answer, score, weight or rule of the codebook was changed.

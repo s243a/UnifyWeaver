@@ -1,0 +1,37 @@
+NEW SENTENCES: rules and weights from set 1, tried on set 2: 176 statements, 19 right
+  model     log loss 0.364; with 90% of the right ones shown, 83% of the others shown
+  converted log loss 0.221; with 90% of the right ones shown, 23% of the others shown
+  sums      log loss 0.254; with 90% of the right ones shown, 36% of the others shown
+  cheap     log loss 0.215; with 90% of the right ones shown, 32% of the others shown
+  both      log loss 0.194; with 90% of the right ones shown, 32% of the others shown
+  converted over model: +0.142 (standard error 0.031; with 600 statements about 0.017)
+  both over cheap: +0.021 (standard error 0.012; with 600 statements about 0.007)
+  cheap over converted: +0.007 (standard error 0.022; with 600 statements about 0.012)
+  cheap over sums: +0.039 (standard error 0.012; with 600 statements about 0.007)
+RESUBSTITUTION for the rules, which were then mended on set 2 too: weights from set 1, tried on set 2: 176 statements, 19 right
+  model     log loss 0.364; with 90% of the right ones shown, 83% of the others shown
+  converted log loss 0.221; with 90% of the right ones shown, 23% of the others shown
+  sums      log loss 0.253; with 90% of the right ones shown, 35% of the others shown
+  cheap     log loss 0.215; with 90% of the right ones shown, 32% of the others shown
+  both      log loss 0.173; with 90% of the right ones shown, 16% of the others shown
+  converted over model: +0.142 (standard error 0.031; with 600 statements about 0.017)
+  both over cheap: +0.041 (standard error 0.015; with 600 statements about 0.008)
+  cheap over converted: +0.007 (standard error 0.022; with 600 statements about 0.012)
+  cheap over sums: +0.039 (standard error 0.012; with 600 statements about 0.007)
+RESUBSTITUTION for the rules: ten folds by article, ten times, on both: 377 statements, 51 right
+  model     log loss 0.374; with 90% of the right ones shown, 78% of the others shown
+  converted log loss 0.247; with 90% of the right ones shown, 20% of the others shown
+  sums      log loss 0.283; with 90% of the right ones shown, 25% of the others shown
+  cheap     log loss 0.237; with 90% of the right ones shown, 21% of the others shown
+  both      log loss 0.194; with 90% of the right ones shown, 22% of the others shown
+  converted over model: +0.127 (standard error 0.019; with 600 statements about 0.015)
+  both over cheap: +0.043 (standard error 0.012; with 600 statements about 0.010)
+  cheap over converted: +0.010 (standard error 0.011; with 600 statements about 0.009)
+  cheap over sums: +0.047 (standard error 0.010; with 600 statements about 0.008)
+Set 1, "more" from "less", as asked: 51 of 65
+Set 1, "more" from "less", in the sentence's unit: 64 of 65
+Set 1, amounts.pl now: says yes, of them 18 yes, 0 no, 3 unknown; says no, of them 0 yes, 20 no, 3 unknown; says unknown, of them 14 yes, 13 no, 130 unknown
+Set 2, "more" from "less", as asked: 25 of 51
+Set 2, "more" from "less", in the sentence's unit: 49 of 51
+Set 2, amounts.pl now: says yes, of them 10 yes, 0 no, 1 unknown; says no, of them 0 yes, 23 no, 0 unknown; says unknown, of them 9 yes, 9 no, 124 unknown
+Set 2, amounts.pl before its rules were mended on set 2: says yes, of them 7 yes, 0 no, 1 unknown; says no, of them 1 yes, 18 no, 0 unknown; says unknown, of them 11 yes, 14 no, 124 unknown

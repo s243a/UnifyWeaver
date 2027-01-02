@@ -64,7 +64,12 @@
 :- module(ptx_closure_sweep, [
     ptx_closure_sweep/4,       % +Name/Arity, +Program, +Options, -Sweep
     ptx_closure_pick/3,        % +Name/Arity, +Program, -Pick
-    ptx_sweep_oracle/5         % +Name/Arity, +Program, +Facts, +N, -Answers
+    ptx_sweep_oracle/5,        % +Name/Arity, +Program, +Facts, +N, -Answers
+    % for ptx_closure_search.pl, which refuses a program in the same way
+    clauses/3,                 % +Name/Arity, +Program, -Clauses
+    fact_table/2,              % +Name/Arity, +Program
+    in_list/2,                 % +(A, B, ...), -Member
+    mentions/2                 % +Term, +Name
 ]).
 
 :- use_module(library(lists)).

@@ -51,7 +51,7 @@ import sys
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 
@@ -349,12 +349,12 @@ def the_card(log: Log, expected: str) -> None:
         raise RuntimeError(f"CUDA sees {count} cards, the first {name}, and nvidia-smi {expected}")
 
 
-def library(log: Log, out: Path) -> N.Native:
+def library(log: Log, out: Path, make: Callable[..., N.Native] = N.Native) -> N.Native:
     """The library, built in a new folder of this run, and then again from there. Both are logged."""
     folder = out / "library"
     folder.mkdir(mode=0o700)
     for _ in range(2):
-        native = N.Native(cache=str(folder))
+        native = make(cache=str(folder))
         log("library", **native.about)
     return native
 
@@ -615,7 +615,7 @@ def the_card_now() -> Dict[str, Any]:
             "busy_percent": max(int(x[4]) for x in looks)}
 
 
-def watched(command: List[str], errors: Path, memory_gb: float, seconds: float) -> Tuple[int, Optional[str], float]:
+def watched(command: List[str], errors: Path, memory_gb: float, seconds: float, **env: str) -> Tuple[int, Optional[str], float]:
     """(exit code, why it was stopped or None, the most memory it used in GB).
     Its whole session is stopped, also when this process is interrupted. Memory
     is that of the session, looked at ten times a second."""
@@ -626,7 +626,7 @@ def watched(command: List[str], errors: Path, memory_gb: float, seconds: float) 
     begun, why, most = time.monotonic(), None, 0
     with open(errors, "x", encoding="utf-8") as err:
         p = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=err, start_new_session=True,
-                             env=dict(os.environ, CUDA_CACHE_DISABLE="1"))
+                             env=dict(os.environ, CUDA_CACHE_DISABLE="1", **env))
         try:
             while p.poll() is None and not why:
                 most = max(most, session_bytes(p.pid))
@@ -745,15 +745,15 @@ def results(out: Path, log: List[Dict[str, Any]], want: Dict[str, Any]) -> Tuple
     return wrong, short
 
 
-def unprepared(a: argparse.Namespace, log: List[Dict[str, Any]]) -> List[str]:
-    """What the log lacks to show that the graphs were prepared as asked."""
+def unprepared(a: argparse.Namespace, log: List[Dict[str, Any]], source: Optional[str] = None) -> List[str]:
+    """What the log lacks to show that the graphs were prepared as asked. ``source``: another than sweep_layout.cpp's hash."""
     said = [e.get("prepare") for e in log if e["stage"] == "start"]
     built = [e for e in log if e["stage"] == "library"]
     short = [] if said == [a.prepare] else [f"the log says {said} of how graphs were prepared, not {a.prepare}"]
     if a.prepare != "native":
         return short + (["there was a library"] if built else [])
     if [e.get("built") for e in built] != [True, False] or identity(built[0]) != identity(built[1]) or not all(
-            identity(built[0]).values()) or built[0]["source_sha256"] != sha256(N.SOURCE) or built[0]["abi"] != N.ABI:
+            identity(built[0]).values()) or built[0]["source_sha256"] != (source or sha256(N.SOURCE)) or built[0]["abi"] != N.ABI:
         short.append("the library isn't one built from this source, and loaded again")
     return short
 

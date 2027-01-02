@@ -74,3 +74,32 @@ Prolog operational semantics, one-answer/termination guarantee, source-to-core
 fidelity, signed machine arithmetic, ABI or WAM behavior. Shared checker
 infrastructure and toolchain provenance remain research limitations. Any
 trusted admission or source/lowering correctness bridge is separate work.
+
+## Shared prefix-square contract (second closed case)
+
+The adapter also accepts the shared validator's exact
+`sum_squares_to_pilot` / `sum_squares_to/2` candidate with model
+`sum_squares_to_nat_v1`, the same ground-Nat/fresh-Nat mode and one-answer
+requested scope, and the precise typed AST for
+`6*S = N*(N+1)*(2*N+1)`. Source and metadata bytes are revalidated
+before selecting either profile; a caller-supplied candidate is never
+authority. The old triangular path and output remain unchanged.
+
+Unlike the triangular profile, there is no square legacy generator.
+The new mapping returns six fixed UTF-8 members byte-identical to the
+reviewed hand-written `sum_squares_to_closed_form/positive/package` fixture
+(#4742), including its opaque public equation interface, closed-form
+proof and external proof consumer. No caller text is interpolated.
+The returned package is labeled `sum_squares_to_contract_nat`; its
+mapping names `uwsumsquares.Model.sum_squares_to` and
+`uwsumsquares.ClosedForm.sum_squares_six`.
+
+Tests cover all six emitted byte digests/text, single ground result,
+cross-contract swaps, malformed formula/mode/scope/schema, stale and
+rebound source/metadata, an altered recurrence, extra directive,
+plain-output guards and nonexecution. Native SWI and Maraca grammar
+checks establish interface and syntax only. No native AnTT replay
+is claimed on this candidate. Existing proof-fixture receipts (where
+available) retain their original provenance limits. Both profiles are
+research-only, with source/lowering proof not proved, target safety not
+checked and admission not admitted. No registry or default wiring.

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The Rust WAM target reads names with a slash in a clause head.** A fact that holds a term
+  such as `a/1`, `t//1` or `'a/b'(1)` ended the program with a panic when that argument was a
+  variable, and the heap-cell machine did not find it at all. Both machines take the number of
+  arguments after the last slash now. See `docs/reports/wam_rust_slash_terms.md`.
 - **A caught error is a copy on the Rust WAM target.** `throw/1` gave the catcher the
   program's own variables, so `catch(throw(w(B)), w(A), true), A = 1` bound `B` too, and some
   catchers ran the program out of stack. Both machines give a copy now, and `throw(_)` is an
@@ -269,6 +273,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Parallel branches of the F# WAM target have registers of their own.** The
   clauses of a goal that run at the same time, in an aggregate or a negation, wrote
   into one register array, so now and then an answer was wrong.
+- **The standard order of terms holds for lists on the F# WAM target.** `compare/3`,
+  `@</2`, `sort/2`, `msort/2` and the set of an aggregate ordered a list by how it
+  was made, so a list that a clause builds and the same one from `append/3` were
+  different, and they did not see what is bound inside a term. `==/2` of two cyclic
+  terms ended the program with a stack overflow. Two cyclic terms with no first
+  place where they differ have no order, which is now an error. See
+  `docs/WAM_FSHARP_TARGET.md`.
 
 ### Added
 - **WAM Rust target: maplist family, atomic_list_concat, char_type
