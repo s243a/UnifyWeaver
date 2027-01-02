@@ -110,6 +110,26 @@ def test_a_tool_call_keeps_the_stop_and_no_later_stop_is_lifted(work):
     assert (work / 'STOPPED').exists() and not (work / 'STOPPED.mended').exists()
 
 
+def test_a_wrong_form_keeps_the_stop(work, monkeypatch):
+    found = said(work, 'q000', logged(BARE, '0: yes\n'), reply='0: yes\n')[2]
+    monkeypatch.setattr(mended, 'REFUSED_LOG', packets.sha(logged(BARE, '0: yes\n')))
+    with pytest.raises(SystemExit, match='the stop stays'):
+        mended.first(work, found)
+    assert (work / 'STOPPED').exists() and (work / 'receipts/q000_B.bad.json').exists()
+    with pytest.raises(SystemExit, match='stopped before'):
+        base.send(work, 'q000')
+
+
+@pytest.mark.parametrize('key,value', [('log', 'another'), ('try', 2), ('sent', 'another')])
+def test_the_first_receipt_must_stay_that_of_the_refused_reply(work, key, value):
+    mended.first(work, said(work, 'q000', logged(BARE))[2])
+    path = work / 'receipts/q000_B.json'
+    path.write_text(json.dumps({**json.loads(path.read_text()), key: value}))
+    for step in (mended.audit, mended.audited):
+        with pytest.raises(SystemExit, match='not the reply that was refused'):
+            step(work)
+
+
 def test_a_later_stop_stays(work):
     mended.first(work, said(work, 'q000', logged(BARE))[2])
     begin(work, 'q001')
