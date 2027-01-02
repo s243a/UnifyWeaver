@@ -3,7 +3,7 @@
 Code for [the design](../../docs/proposals/PARENT_SOFTMAX_DESIGN.md): a parent's probability from its descendants, its children and
 its distance in meaning. On public examples it showed
 [no clear gain over the closest name](PUBLIC_RESULT.md), and
-[neither direction nor content helped](MEANING_RESULT.md).
+[neither direction nor content passed the screen](MEANING_RESULT.md).
 
 | File | What it does |
 |---|---|

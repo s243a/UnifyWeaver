@@ -1,4 +1,4 @@
-# Direction and content: neither helps to choose between parents
+# Direction and content: neither feature passed the development screen
 
 Run once on January 2, 2027, by [the plan](../../docs/proposals/PARENT_DIRECTION_AND_INTRO_PLAN.md) that was fixed before any name was
 encoded. Both features fail the screen, so neither is tried on John's folders. The direction layer does tell up from down, which is
@@ -45,6 +45,8 @@ It was tested on families of categories that it hadn't seen. "Right way up" mean
 **It didn't learn the decay with distance.** The target was 1 for a parent and less for each step further up, by a factor of 0.429. The
 layer gives a parent less than the categories above it:
 
+The scores here are `tanh(f / 2)`, where f is what the layer gives:
+
 | | Parent | Two steps | Three | Four | Sibling | Unrelated |
 |---|---|---|---|---|---|---|
 | Target | 1.000 | 0.429 | 0.184 | 0.079 | 0 | 0 |
@@ -52,13 +54,14 @@ layer gives a parent less than the categories above it:
 
 So it says which of two categories is broader, and not which is the nearest one above.
 
-## Why direction doesn't help here
+## Why direction may add little here
 
-Every possible parent in these examples is a real parent, so all of them lie above the category already. The parents that are kept have a
-mean direction of 0.218, and the others 0.220. The layer's own question never comes up. It would come up where a link may point the
-wrong way, as in a loop, and that hasn't been tested.
+Every possible parent in these examples is a link that English Wikipedia records, so it's meant to lie above the category already. The
+parents that are kept have a mean f of 0.218, and the others 0.220. Equal means don't prove that the layer can't tell them
+apart, but its own question hardly comes up. It would come up where a link may point the wrong way, as in a loop, and that hasn't
+been tested.
 
-It isn't always right either: of these 747 real parents, it scores 579 above zero, which is 78%.
+It isn't always right either: of these 747 recorded parents, it scores 579 above zero, which is 78%.
 
 ## What this doesn't show
 
@@ -67,7 +70,8 @@ It isn't always right either: of these 747 real parents, it scores 579 above zer
 - **Content was tested with short texts.** 165 of the 302 categories and 380 of the 747 parents have no fitting article, so a model
   wrote a summary from the name alone: 26 words in the middle one, against 132 for an article. Length goes along with origin, so the
   two can't be told apart, and a summary made from a name may add little to it.
-- **Articles alone show no gain either.** In the 82 examples where the category and all its possible parents have one, log loss with
-  content and origin is 0.0131 higher. That's shown without an interval.
+- **Two looks at articles show no gain either**, both without an interval. With articles only, and the name alone for the rest, log loss is
+  0.0047 higher on all 302. In the 82 examples where the category and all its possible parents have an article, the model with
+  content and origin is 0.0131 higher.
 
 `public_meaning_result.json` has all numbers and the hashes of everything that was read. The texts stay out of this repository.
