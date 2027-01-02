@@ -1006,12 +1006,13 @@ impl Num {
     }
 
     /// `max(X, Y)` or `min(X, Y)`. Of an equal integer and float it is the float,
-    /// `-0.0` is less than `0.0` and `0`, and a NaN is neither.
+    /// `-0.0` is less than `0.0` and `0`, and with a NaN it is the NaN (SWI-Prolog
+    /// 9.0 takes the other number then, 9.2 the NaN).
     fn extreme(a: Num, b: Num, want_max: bool) -> Num {
         use std::cmp::Ordering::*;
         match (a, b) {
-            (Num::F(x), _) if x.is_nan() => b,
-            (_, Num::F(y)) if y.is_nan() => a,
+            (Num::F(x), _) if x.is_nan() => a,
+            (_, Num::F(y)) if y.is_nan() => b,
             (Num::F(x), Num::F(y)) => Num::F(if (float_order(x, y) == Greater) == want_max { x } else { y }),
             _ if a.beats(b, want_max) => a,
             _ if b.beats(a, want_max) => b,

@@ -27,7 +27,7 @@
 :- use_module('../src/unifyweaver/targets/wam_rust_target',
               [write_wam_rust_project/3]).
 
-:- discontiguous xn_clause/1, xn_wrong/1.
+:- discontiguous xn_clause/1, xn_wrong/1, xn_own/1.
 
 % ---------------------------------------------------------------------
 % Every operator on every pair of numbers.
@@ -412,15 +412,16 @@ xn_clause((xn_t_name_nan :- X is nan, \+ X =:= X)).
 xn_clause((xn_t_name_sum :- aggregate_all(sum(pi), member(_, [a, b]), S), S > 6.28, S < 6.29)).
 xn_clause((xn_t_name_arg :- E = pi, X is E + 1, X > 4.14, X < 4.15)).
 xn_clause((xn_t_name_next :- X = pi, Y is X + 1, Z is Y - 1, Z > 3.14)).
-xn_clause((xn_t_nan_max :- X is max(nan, 1), X == 1, Y is max(1, nan), Y == 1, Z is min(nan, 1), Z == 1)).
+xn_clause((xn_t_nan_max :- X is max(nan, 1), \+ X =:= X, Y is max(1.5, nan), \+ Y =:= Y, Z is min(nan, 1), \+ Z =:= Z)).
+xn_own(xn_t_nan_max).
 xn_clause((xn_t_nan_sign :- X is sign(nan), \+ X =:= X)).
 % Infinities, NaNs, zeros with a sign, and neighbours that are one float. `same` is
-% the result of SWI-Prolog 9.0.4 with its default flags, `none` where it gives an
+% the result of SWI-Prolog (9.0.4 and 9.2.9) with its default flags, `none` where it gives an
 % error; the others are what this target gives instead:
 % - `+ - * / **`, and `^` which is another name of `**`, give infinities and NaNs (a
 %   power no NaN).
 % - a power with a float is a float.
-% - what gives an integer has no number for an infinity or a NaN. SWI-Prolog 9.0
+% - what gives an integer has no number for an infinity or a NaN. SWI-Prolog
 %   gives the infinity or the NaN itself.
 xn_special(E, same) :-
     member(E, [max(9007199254740993, 9007199254740992.0), max(9007199254740992.0, 9007199254740993),
@@ -428,7 +429,7 @@ xn_special(E, same) :-
                max(9007199254740993, 9007199254740992), min(9007199254740993, 9007199254740992),
                max(0.0, -0.0), max(-0.0, 0.0), min(0.0, -0.0), min(-0.0, 0.0), max(0, -0.0),
                max(-0.0, 0), min(0, -0.0), min(-0.0, 0), max(0, 0.0), min(0, 0.0),
-               max(nan, nan), min(nan, nan), max(nan, 1), min(1, nan), max(inf, nan), min(-inf, nan),
+               max(nan, nan), min(nan, nan),
                max(inf, 1), min(inf, 1), max(-inf, 1), min(-inf, 2.5),
                sign(inf), sign(-inf), sign(nan), sign(-0.0), abs(-inf), -nan, +inf, eval(nan),
                float_fractional_part(inf), float_fractional_part(-inf), float_fractional_part(nan),
@@ -453,6 +454,11 @@ xn_special(E, W) :-
     E0 =.. [_, A, B],
     member(Op, [^, **]),
     E =.. [Op, A, B].
+% A NaN is the greatest and the least: the result of SWI-Prolog 9.2. SWI-Prolog 9.0
+% gives the other number.
+xn_special(E, newer(nan)) :-
+    member(E, [max(nan, 1), max(1, nan), min(1, nan), min(nan, 1), max(1.5, nan), min(nan, 1.5),
+               max(inf, nan), min(-inf, nan)]).
 xn_special(1.0e308 * 10, inf).
 xn_special(inf + 1, inf).
 xn_special(inf - inf, nan).
@@ -467,7 +473,9 @@ xn_special_goal(E, Want, ( catch(X is E, _, fail) -> xn_seen(X, K), K == Want ; 
 xn_clause((Head :- Goal)) :-
     findall(E-W, xn_special(E, W), Es),
     nth1(I, Es, E-W),
-    (   W \== same
+    (   W = newer(Want)
+    ->  true
+    ;   W \== same
     ->  Want = W
     ;   catch(X is E, _, fail)
     ->  once(xn_seen_here(X, Want))
@@ -483,6 +491,12 @@ xn_wrong(Head) :-
     findall(W, xn_special(_, W), Ws),
     nth1(I, Ws, W),
     W \== same,
+    W \= newer(_),
+    atom_concat(xn_t_special_, I, Head).
+% What this target gives, whatever the version of SWI-Prolog.
+xn_own(Head) :-
+    findall(W, xn_special(_, W), Ws),
+    nth1(I, Ws, newer(_)),
     atom_concat(xn_t_special_, I, Head).
 
 % No number: an error in SWI-Prolog, a failure here.
@@ -612,7 +626,7 @@ test_wam_rust_number_types :-
 test(answers_as_swi, [forall(( xn_machine(Machine, _), xn_queries(Qs), member(Q, Qs) )),
                       true(Got == Expected)]) :-
     (   sub_atom(Q, 0, _, _, xn_all_) -> Swi = true ; xn_swi(Q, Swi) ),
-    (   xn_wrong(Q) -> ( Swi == true -> R = false ; R = true ) ; R = Swi ),
+    (   xn_own(Q) -> R = true ; xn_wrong(Q) -> ( Swi == true -> R = false ; R = true ) ; R = Swi ),
     format(string(Expected), "~w=~w", [Q, R]),
     xn_answers(Machine, Lines),
     format(string(Prefix), "~w=", [Q]),
