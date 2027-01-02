@@ -1,0 +1,21 @@
+limit	right	right	0 of 16 cases fail		
+limit	end_included	wrong	6 of 16 cases fail	both-more-for-says_too_much	"about 400" is more than 300 at a tolerance of exactly 25% too
+limit	end_left_out	wrong	6 of 16 cases fail	both-more-against-says_too_little	"about 250" isn't "not more than 300" at exactly 20%
+limit	share_of_asked	wrong	1 of 16 cases fail	both-more-for-says_too_much	takes the share of the number in the question: 33% for 400 and 300
+limit	one_side	wrong	1 of 16 cases fail	both-more-against-says_too_much	looks at the lower end only, so 250 refutes "more than 300" at any tolerance
+limit	nearly_is_about	wrong	4 of 16 cases fail	under-more-against-says_too_little	lets "nearly 300" be a little over 300
+declared	right	right	0 of 600 cases fail		
+declared	built_in	wrong	6 of 600 cases fail	[]-[]-250-200	falls back on a tolerance of its own where none is declared
+declared	says_hard	wrong	121 of 600 cases fail	[]-[relative(1 rdiv 50)]-250-200	drops the note that the answer rests on a tolerance
+declared	rule_first	wrong	486 of 600 cases fail	[relative(1 rdiv 50)]-[relative(1 rdiv 50)]-250-200	the default rule wins over the assume statement
+declared	first_listed	wrong	396 of 600 cases fail	[]-[relative(1 rdiv 50),relative(1 rdiv 5)]-250-200	two rules that differ: takes the one that is written first
+order	right	right	0 of 336 cases fail		
+order	assumed_first	wrong	72 of 336 cases fail	o(for,nothing_said,[for-p],none)	an assumption beats hard evidence
+order	default_fills	wrong	9 of 336 cases fail	o(silent,straddles,[],none)	a default answers where the text did say something that wasn't understood
+order	both_is_silent	wrong	84 of 336 cases fail	o(contradiction,nothing_said,[],none)	hides a hard contradiction, and lets a default answer
+order	tag_lost	wrong	2 of 336 cases fail	o(silent,nothing_said,[],for-prior)	passes a default off as hard evidence
+order	twice_is_two	wrong	24 of 336 cases fail	o(silent,nothing_said,[for-p,for-q],none)	two premises with the same sign count as a conflict
+order	premise_lost	wrong	48 of 336 cases fail	o(silent,nothing_said,[for-p],none)	says "assumed" and not what was assumed
+order	makes_up	wrong	34 of 336 cases fail	o(silent,nothing_said,[],none)	gives a sign that nothing supports
+order	no_answer	wrong	24 of 336 cases fail	o(silent,nothing_said,[for-p,against-q],none)	gives no answer at all where two assumptions differ
+every right version passes and every wrong one fails
