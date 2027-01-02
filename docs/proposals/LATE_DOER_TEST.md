@@ -46,7 +46,7 @@ In both failing shapes the doer of the outer event comes **last**, and **apart f
 | **F** | If anyone paid the musician once the magician had at long last quietly paid the ambassador, the referee did. | The little word *did*, outside a question. It also brings an *if*. |
 | **G** | The one who paid the musician soon after the magician had at long last *joined* the ambassador was clearly the referee. | Does a rival with the *same* verb cause it? It also changes the meaning. Only the outer pair is asked about, and it's compared with the outer pair of D. |
 
-- **Size:** 4 families, 8 new sets of four people, 4 orders: 7 × 2 × 4 × 8 × 4 = 1,792 sentences, a few seconds of BERT. The first family above is checked by script: both twins have the same length and the same places, and names with places alone give exactly one half **[math]**. The other three are still to be written.
+- **Size:** 4 families, 8 new sets of four people, 4 orders: 7 × 2 × 4 × 8 × 4 = 1,792 sentences, a few seconds of BERT. The first family above is checked by script: both twins have the same length and the same places, and names with places alone give exactly one half **[math]**. The other three are still to be written, and every twin is checked.
 - **People:** new foursomes from the held-out names, and no two people meet again. There is room for 22 such sets **[ours]**. None of the 47 held word-sense families is touched.
 - **D is a close relative of a kind we have tested.** That's on purpose, because it has to fail again for the rest to mean anything.
 - **Reading check first:** one clean reader goes over the 56 wordings (who did it with whom, natural or not). Awkward ones are reworded before BERT sees any.
@@ -65,7 +65,7 @@ In both failing shapes the doer of the outer event comes **last**, and **apart f
 | E holds | the person right after the active verb matters |
 | F holds | it hangs on *the one who*, not on every doer named apart |
 | G holds | the rival's same verb matters |
-| D doesn't fail | the first finding hung on its wording, and the lead is dropped |
+| D doesn't fail | nothing more: this failure didn't come back on this practice set, and we stop |
 
 **Controls:** layer 0 must give one half for every twin, or the run stops. The two frozen models without BERT are scored too.
 
@@ -94,7 +94,7 @@ Part 1 can't tell whether BERT lacks the answer or our small readout just hasn't
 
 The two sets match in wordings, roles, nesting, lengths and people, and the swap is fixed beforehand. The spent sentences may be used for *training*, because nothing will be confirmed on them. The result of that test stays as it is. *Question* and both *equative* kinds stay out of both sets.
 
-**The test is fixed before part 1 runs,** so part 1's scores can't shape it: four more wordings each of E and F, and 8 more sets of people. No pair of people comes back, though single names do. E and F never choose a setting or when to stop.
+**The test is fixed before part 1 runs,** so part 1's scores can't shape it: four more wordings each of E and F, and 8 more sets of people. No pair of people comes back, though single names do. E and F never choose a setting or when to stop. Both lists are frozen with a digest before BERT reads anything, and part 1 neither reads nor scores part 2's sentences.
 
 **What we compare,** on the nested shapes of E and F:
 
