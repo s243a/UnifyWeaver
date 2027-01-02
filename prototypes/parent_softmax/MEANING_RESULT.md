@@ -58,8 +58,8 @@ So it says which of two categories is broader, and not which is the nearest one 
 
 Every possible parent in these examples is a link that English Wikipedia records, so it's meant to lie above the category already. The
 parents that are kept have a mean f of 0.218, and the others 0.220. Equal means don't prove that the layer can't tell them
-apart, but its own question hardly comes up. It would come up where a link may point the wrong way, as in a loop, and that hasn't
-been tested.
+apart, but its own question hardly comes up. It would come up where a link may point the wrong way, as in a loop, and [that was
+tested next](LOOP_RESULT.md).
 
 It isn't always right either: of these 747 recorded parents, it scores 579 above zero, which is 78%.
 

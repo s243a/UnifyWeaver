@@ -1,0 +1,253 @@
+{
+ "scope": "development evidence on public links with an added wrong one, not a fresh confirmation and not real loops",
+ "goes on": false,
+ "direction ahead of": {
+  "counts": {
+   "points": 4.0,
+   "95% interval": [
+    -2.2,
+    10.2
+   ],
+   "holds": false
+  },
+  "closeness": {
+   "points": 12.7,
+   "95% interval": [
+    5.4,
+    19.7
+   ],
+   "holds": true
+  }
+ },
+ "enough groups": true,
+ "loops": 330,
+ "groups": 267,
+ "effective groups": 207.8,
+ "right, percent": {
+  "direction": 76.7,
+  "counts": 72.6,
+  "closeness": 63.9,
+  "chance": 32.5
+ },
+ "ties": {
+  "direction": 0,
+  "counts": 30,
+  "closeness": 0
+ },
+ "by pool": {
+  "test": {
+   "loops": 106,
+   "direction": 79.2,
+   "counts": 71.4,
+   "closeness": 56.6,
+   "chance": 33.0
+  },
+  "examples": {
+   "loops": 62,
+   "direction": 75.8,
+   "counts": 72.0,
+   "closeness": 66.1,
+   "chance": 32.0
+  },
+  "mixed": {
+   "loops": 162,
+   "direction": 75.3,
+   "counts": 73.7,
+   "closeness": 67.9,
+   "chance": 32.4
+  }
+ },
+ "by steps": {
+  "2": {
+   "loops": 279,
+   "direction": 77.4,
+   "counts": 73.2,
+   "closeness": 61.6,
+   "chance": 33.8
+  },
+  "3": {
+   "loops": 37,
+   "direction": 75.7,
+   "counts": 74.3,
+   "closeness": 70.3,
+   "chance": 26.1
+  },
+  "4": {
+   "loops": 10,
+   "direction": 70.0,
+   "counts": 80.0,
+   "closeness": 100.0,
+   "chance": 27.2
+  },
+  "5": {
+   "loops": 4,
+   "direction": 50.0,
+   "counts": 0.0,
+   "closeness": 75.0,
+   "chance": 16.7
+  }
+ },
+ "by links to choose from": {
+  "2": {
+   "loops": 9,
+   "direction": 66.7,
+   "counts": 88.9,
+   "closeness": 88.9,
+   "chance": 50.0
+  },
+  "3": {
+   "loops": 278,
+   "direction": 77.7,
+   "counts": 72.4,
+   "closeness": 61.5,
+   "chance": 33.3
+  },
+  "4": {
+   "loops": 35,
+   "direction": 74.3,
+   "counts": 78.6,
+   "closeness": 71.4,
+   "chance": 25.0
+  },
+  "5": {
+   "loops": 4,
+   "direction": 75.0,
+   "counts": 75.0,
+   "closeness": 100.0,
+   "chance": 20.0
+  },
+  "6": {
+   "loops": 4,
+   "direction": 50.0,
+   "counts": 0.0,
+   "closeness": 75.0,
+   "chance": 16.7
+  }
+ },
+ "more than one way up": {
+  "False": {
+   "loops": 313,
+   "direction": 77.0,
+   "counts": 72.4,
+   "closeness": 62.6,
+   "chance": 32.0
+  },
+  "True": {
+   "loops": 17,
+   "direction": 70.6,
+   "counts": 76.5,
+   "closeness": 88.2,
+   "chance": 41.7
+  }
+ },
+ "harm": {
+  "direction": {
+   "loops cut wrong": 77,
+   "pairs lost": {
+    "mean": 88.88,
+    "median": 0.0,
+    "median where cut wrong": 38.0,
+    "most": 6977.0
+   },
+   "false pairs": {
+    "mean": 697.52,
+    "median": 0.0,
+    "median where cut wrong": 81.0,
+    "most": 69152.0
+   },
+   "wrong counts": {
+    "mean": 9.8,
+    "median": 0.0,
+    "median where cut wrong": 31.0,
+    "most": 161.0
+   }
+  },
+  "counts": {
+   "loops cut wrong": 101,
+   "pairs lost": {
+    "mean": 164.74,
+    "median": 0.0,
+    "median where cut wrong": 28.5,
+    "most": 9967.0
+   },
+   "false pairs": {
+    "mean": 121.22,
+    "median": 0.0,
+    "median where cut wrong": 25.0,
+    "most": 30215.0
+   },
+   "wrong counts": {
+    "mean": 10.49,
+    "median": 0.0,
+    "median where cut wrong": 24.0,
+    "most": 168.0
+   }
+  },
+  "closeness": {
+   "loops cut wrong": 119,
+   "pairs lost": {
+    "mean": 46.07,
+    "median": 0.0,
+    "median where cut wrong": 27.0,
+    "most": 4421.0
+   },
+   "false pairs": {
+    "mean": 872.52,
+    "median": 0.0,
+    "median where cut wrong": 133.0,
+    "most": 48060.0
+   },
+   "wrong counts": {
+    "mean": 19.48,
+    "median": 0.0,
+    "median where cut wrong": 38.0,
+    "most": 168.0
+   }
+  }
+ },
+ "strongest links first": {
+  "direction": {
+   "added link cut": 76.4,
+   "good links cut": 82
+  },
+  "counts": {
+   "added link cut": 72.4,
+   "good links cut": 91
+  },
+  "closeness": {
+   "added link cut": 63.9,
+   "good links cut": 120
+  }
+ },
+ "loops of two": {
+  "loops": 1058,
+  "direction": 81.5,
+  "counts": 75.5,
+  "closeness": 46.2
+ },
+ "bound to": {
+  "roster": "18548c60bde23b1fdf4b1662f40d16dd5c8e1b15d50fad98c23535dc994f1b9c",
+  "list receipt": "fc8888e97bfb03f1e82a0680d4a33d15ae2ab8d2e581f94dbd04b3b7e8a6abcb",
+  "table": "56883787705943979d7e17a1726ba90617b26bf10328adc25399621ee3a08140",
+  "receipt": "109025393af78f568c4431134c811b8f3a18b7f903855be6bd3106c0645c7726",
+  "numpy": "2.5.3",
+  "draws": 10000,
+  "seed": 0,
+  "fewest effective groups": 150,
+  "code": {
+   "pins.py": "058e5a9698b3a229dc918c868147ccd1bbe159d3692340e818444e1b809a2eef",
+   "public_examples.py": "a5e5d84b026a695702af49d446fdf6dc32ecdfb349665b6110be1d540276cb62",
+   "feature_table.py": "d47429d9e6e3c5c1201f5b2e50d443eeda449a1fe47d8805ade2286ae3aead3f",
+   "softmax.py": "1ef257ec7dcfb0a7765d73e0cbe6bcde6bd0dfd45872bd319325b6a3dd880978",
+   "direction_pairs.py": "a9c4db42de0f914b834fe4c4697531b53e0b531239629887471738bb2f66c2fb",
+   "loops.py": "84372031b30bccc8e7471e47f8318dcce9b67bab20246e259cdd41811fb90b22",
+   "../pearltrees_parent_rules/parent_rules.py": "fd2e1d0bfaca6de98c8ca02ca1bd457db142e8f61435ec34aae7524310f28cea",
+   "direction.py": "72267f3dd4e3c88243adf2ec793ece231f148e1124ad4b9bd13c5e0769b66d82",
+   "intros.py": "70ece4fc6ef7a553c72eddcbf5a3d1a17c7966e22583be1a4c6e42da22941933",
+   "summaries.py": "9dfa50267b18848f44110cf8b30cb12237e94d94f1f50bd3ef28ec8a7af972b0",
+   "meaning_table.py": "64c542857984206c2bc2605228ff740e3019ef9cd638d0e864a839b0c00fc2de",
+   "loop_table.py": "687aed4e366aee0219c2fdb6fad97b698e8f03b4366cb4c58a6b220f3d5a27e7",
+   "loop_gate.py": "6d3627e8bf34967c26a92ac9eb101708b7647aa44a5d2777a3267bf229a82bc7"
+  }
+ }
+}

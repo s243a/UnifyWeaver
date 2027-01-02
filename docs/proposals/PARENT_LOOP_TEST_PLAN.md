@@ -1,7 +1,7 @@
 # Can the direction layer tell which link to cut in a loop?
 
-**Status: the code and the list of loops are written, and tried on made-up categories.** No name has been encoded for this, and the
-layer hasn't scored any of these loops.
+**Status: run and scored once, on January 2.** [Direction isn't shown to beat counts](../../prototypes/parent_softmax/LOOP_RESULT.md), so it
+doesn't go on. The rest of this page is the plan as it was fixed beforehand.
 
 ## Why
 
