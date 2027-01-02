@@ -1,8 +1,9 @@
 # Direction and content as features for choosing a parent
 
-**Status: the articles were fetched once, on January 2.** Nothing has been encoded or scored, and the code is tested on made-up data
-only. It replaces an earlier plan that compared
-subcategory names, which was never run. It builds on [the softmax](PARENT_SOFTMAX_DESIGN.md).
+**Status: every step ran once, on January 2.**
+[Neither direction nor content goes on](../../prototypes/parent_softmax/MEANING_RESULT.md). The rest of this page is the plan as it was
+fixed beforehand. It replaces an earlier plan that compared subcategory names, which was never run. It builds on
+[the softmax](PARENT_SOFTMAX_DESIGN.md).
 
 ## Why
 
@@ -119,9 +120,9 @@ so the mark can help without any content. That's why it's also shown alone.
 | Step | Where | How often |
 |---|---|---|
 | `intros.py` reads the articles, slowly, and keeps the text in a private folder | John's PC, on the internet | done |
-| `summaries.py` has the model write the 409 that are missing | John's PC, signed in to Claude | once |
-| `meaning_table.py` trains and tests the layer and works out the features for the 302 examples | John's PC, processor, offline | once |
-| `meaning_gate.py` sets direction and content beside name distance | the cloud | once |
+| `summaries.py` has the model write the 409 that are missing | John's PC, signed in to Claude | done |
+| `meaning_table.py` trains and tests the layer and works out the features for the 302 examples | John's PC, processor, offline | done |
+| `meaning_gate.py` sets direction and content beside name distance | the cloud | done |
 
 Each step's receipt is checked before the next, and each step on John's PC needs his own yes.
 
@@ -154,7 +155,6 @@ John asked this, and it changes what comes after the screen.
 
 ## Later, each with John's own yes
 
-- The features on his 100 folders, as a look. They were scored before and are no test.
 - Summaries written with context, John's idea: the category's parents, subcategories and pages, not only its name. That's far more
   text, so only for a short list where the cheap rules disagree, and not only where they all failed, because there any change can look
   good. A possible parent's list leaves out the category that's being filed. It's compared with name-only summaries on the same list.

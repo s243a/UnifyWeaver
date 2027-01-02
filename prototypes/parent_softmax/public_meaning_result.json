@@ -1,0 +1,214 @@
+{
+ "scope": "a screen for development on public examples, not an independent test",
+ "with direction": {
+  "change in log loss": 0.0095,
+  "97.5% interval": [
+   0.0016,
+   0.023
+  ],
+  "more right picks": -9.0,
+  "holds": {
+   "lower mean log loss": false,
+   "interval below zero": false,
+   "no fewer right picks": false,
+   "enough groups": true
+  },
+  "goes on": false
+ },
+ "with content and origin": {
+  "change in log loss": 0.0107,
+  "97.5% interval": [
+   -0.0068,
+   0.0258
+  ],
+  "more right picks": -5.0,
+  "holds": {
+   "lower mean log loss": false,
+   "interval below zero": false,
+   "no fewer right picks": false,
+   "enough groups": true
+  },
+  "goes on": false
+ },
+ "examples": 302,
+ "groups": 106,
+ "effective groups": 14.0,
+ "models": {
+  "distance alone": {
+   "log loss": 0.7986,
+   "right, percent": 71.9
+  },
+  "with direction": {
+   "log loss": 0.8081,
+   "right, percent": 68.9
+  },
+  "with content and origin": {
+   "log loss": 0.8093,
+   "right, percent": 70.2
+  },
+  "with articles only": {
+   "log loss": 0.8033,
+   "right, percent": 71.9
+  },
+  "with content": {
+   "log loss": 0.7974,
+   "right, percent": 70.2
+  },
+  "with origin": {
+   "log loss": 0.8118,
+   "right, percent": 71.9
+  },
+  "with content, origin and both": {
+   "log loss": 0.807,
+   "right, percent": 70.5
+  },
+  "distance, direction, content and origin": {
+   "log loss": 0.8218,
+   "right, percent": 69.2
+  },
+  "content alone": {
+   "log loss": 0.8693,
+   "right, percent": 66.9
+  },
+  "origin alone": {
+   "log loss": 0.8803,
+   "right, percent": 59.3
+  },
+  "the first three": {
+   "log loss": 0.7916,
+   "right, percent": 72.2
+  }
+ },
+ "change with content and origin": {
+  "all have an article": {
+   "examples": 82,
+   "log loss": 0.0131
+  },
+  "one or more has none": {
+   "examples": 220,
+   "log loss": 0.0098
+  }
+ },
+ "weights, all examples": {
+  "distance alone": {
+   "distance": -0.7059453279254596
+  },
+  "with direction": {
+   "distance": -0.710697856025536,
+   "direction": -0.04863288765981965
+  },
+  "with content and origin": {
+   "distance": -0.8007776193658876,
+   "content distance": 0.20859293677605795,
+   "no article": -0.05833036421703708
+  },
+  "with articles only": {
+   "distance": -0.6834547769471031,
+   "article distance": -0.03475848703595446
+  },
+  "with content": {
+   "distance": -0.8188507838194865,
+   "content distance": 0.2310383349131536
+  },
+  "with origin": {
+   "distance": -0.6941800982965558,
+   "no article": -0.09700212521065829
+  },
+  "with content, origin and both": {
+   "distance": -0.8075147822299941,
+   "content distance": 0.10537986261614452,
+   "no article": -0.4827790705097447,
+   "no article x content distance": 0.4037804782174161
+  },
+  "distance, direction, content and origin": {
+   "distance": -0.8092257120564716,
+   "direction": -0.051219147475805825,
+   "content distance": 0.21355142127714788,
+   "no article": -0.05281187762571618
+  },
+  "content alone": {
+   "content distance": -0.22538712512901468
+  },
+  "origin alone": {
+   "no article": -0.16353698866752409
+  },
+  "the first three": {
+   "descendants": -0.4466172670536495,
+   "children": 0.1036264358764482,
+   "distance": -0.665195170503148
+  }
+ },
+ "bound to": {
+  "table": "32a325ef1651d7d364a97c9f580f20261a9df79f9126ad4b56d7e00e32e111ff",
+  "receipt": "da08cfc9773aabedf5f08b83be9d726c76328c01d15b163980329190fa2c6758",
+  "numpy": "2.5.3",
+  "lambda": 0.01,
+  "draws": 10000,
+  "seed": 0,
+  "tail": 0.0125,
+  "models": {
+   "distance alone": [
+    2
+   ],
+   "with direction": [
+    2,
+    3
+   ],
+   "with content and origin": [
+    2,
+    5,
+    6
+   ],
+   "with articles only": [
+    2,
+    4
+   ],
+   "with content": [
+    2,
+    5
+   ],
+   "with origin": [
+    2,
+    6
+   ],
+   "with content, origin and both": [
+    2,
+    5,
+    6,
+    7
+   ],
+   "distance, direction, content and origin": [
+    2,
+    3,
+    5,
+    6
+   ],
+   "content alone": [
+    5
+   ],
+   "origin alone": [
+    6
+   ],
+   "the first three": [
+    0,
+    1,
+    2
+   ]
+  },
+  "fewest effective groups": 10,
+  "code": {
+   "pins.py": "058e5a9698b3a229dc918c868147ccd1bbe159d3692340e818444e1b809a2eef",
+   "public_examples.py": "a5e5d84b026a695702af49d446fdf6dc32ecdfb349665b6110be1d540276cb62",
+   "feature_table.py": "d47429d9e6e3c5c1201f5b2e50d443eeda449a1fe47d8805ade2286ae3aead3f",
+   "softmax.py": "1ef257ec7dcfb0a7765d73e0cbe6bcde6bd0dfd45872bd319325b6a3dd880978",
+   "direction_pairs.py": "a9c4db42de0f914b834fe4c4697531b53e0b531239629887471738bb2f66c2fb",
+   "direction.py": "72267f3dd4e3c88243adf2ec793ece231f148e1124ad4b9bd13c5e0769b66d82",
+   "intros.py": "70ece4fc6ef7a553c72eddcbf5a3d1a17c7966e22583be1a4c6e42da22941933",
+   "summaries.py": "9dfa50267b18848f44110cf8b30cb12237e94d94f1f50bd3ef28ec8a7af972b0",
+   "meaning_table.py": "64c542857984206c2bc2605228ff740e3019ef9cd638d0e864a839b0c00fc2de",
+   "../pearltrees_parent_rules/parent_rules.py": "fd2e1d0bfaca6de98c8ca02ca1bd457db142e8f61435ec34aae7524310f28cea",
+   "trial.py": "223a07ba106332acc8f4015a647cbb919f600f08dfcec969e913cee40d1d4ee6",
+   "meaning_gate.py": "7bcfeb3c3d4f34b851fb2bf44188c0a199b0b7946f1807e4f75776509cc4e25c"
+  }
+ }
+}

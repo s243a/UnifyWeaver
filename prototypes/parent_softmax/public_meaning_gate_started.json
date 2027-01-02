@@ -1,0 +1,73 @@
+{
+ "table": "32a325ef1651d7d364a97c9f580f20261a9df79f9126ad4b56d7e00e32e111ff",
+ "receipt": "da08cfc9773aabedf5f08b83be9d726c76328c01d15b163980329190fa2c6758",
+ "numpy": "2.5.3",
+ "lambda": 0.01,
+ "draws": 10000,
+ "seed": 0,
+ "tail": 0.0125,
+ "models": {
+  "distance alone": [
+   2
+  ],
+  "with direction": [
+   2,
+   3
+  ],
+  "with content and origin": [
+   2,
+   5,
+   6
+  ],
+  "with articles only": [
+   2,
+   4
+  ],
+  "with content": [
+   2,
+   5
+  ],
+  "with origin": [
+   2,
+   6
+  ],
+  "with content, origin and both": [
+   2,
+   5,
+   6,
+   7
+  ],
+  "distance, direction, content and origin": [
+   2,
+   3,
+   5,
+   6
+  ],
+  "content alone": [
+   5
+  ],
+  "origin alone": [
+   6
+  ],
+  "the first three": [
+   0,
+   1,
+   2
+  ]
+ },
+ "fewest effective groups": 10,
+ "code": {
+  "pins.py": "058e5a9698b3a229dc918c868147ccd1bbe159d3692340e818444e1b809a2eef",
+  "public_examples.py": "a5e5d84b026a695702af49d446fdf6dc32ecdfb349665b6110be1d540276cb62",
+  "feature_table.py": "d47429d9e6e3c5c1201f5b2e50d443eeda449a1fe47d8805ade2286ae3aead3f",
+  "softmax.py": "1ef257ec7dcfb0a7765d73e0cbe6bcde6bd0dfd45872bd319325b6a3dd880978",
+  "direction_pairs.py": "a9c4db42de0f914b834fe4c4697531b53e0b531239629887471738bb2f66c2fb",
+  "direction.py": "72267f3dd4e3c88243adf2ec793ece231f148e1124ad4b9bd13c5e0769b66d82",
+  "intros.py": "70ece4fc6ef7a553c72eddcbf5a3d1a17c7966e22583be1a4c6e42da22941933",
+  "summaries.py": "9dfa50267b18848f44110cf8b30cb12237e94d94f1f50bd3ef28ec8a7af972b0",
+  "meaning_table.py": "64c542857984206c2bc2605228ff740e3019ef9cd638d0e864a839b0c00fc2de",
+  "../pearltrees_parent_rules/parent_rules.py": "fd2e1d0bfaca6de98c8ca02ca1bd457db142e8f61435ec34aae7524310f28cea",
+  "trial.py": "223a07ba106332acc8f4015a647cbb919f600f08dfcec969e913cee40d1d4ee6",
+  "meaning_gate.py": "7bcfeb3c3d4f34b851fb2bf44188c0a199b0b7946f1807e4f75776509cc4e25c"
+ }
+}
