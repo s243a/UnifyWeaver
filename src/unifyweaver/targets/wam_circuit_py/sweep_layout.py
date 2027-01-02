@@ -111,11 +111,14 @@ class Native:
     """The compiled library. ``about`` says what it was built from and with.
 
     ``cache`` is where it is kept: the user's cache if None, no place if "". A
-    folder that is named has to be there, and safe; else this raises.
+    folder that is named has to be there, and safe; else this raises. ``more`` is C++ that
+    is put behind the source, as ptx_search.py's is, and ``SIGNATURES`` has its functions too.
     """
 
+    SIGNATURES = SIGNATURES
+
     def __init__(self, *, cxx: Optional[str] = None, flags: Sequence[str] = FLAGS, cache: Optional[str] = None,
-                 source: Path = SOURCE) -> None:
+                 source: Path = SOURCE, more: str = "") -> None:
         began = time.perf_counter()
         named = cxx or os.environ.get("CXX")
         found = shutil.which(named) if named else shutil.which("g++") or shutil.which("clang++")
@@ -123,7 +126,7 @@ class Native:
             raise Unavailable(f"no C++ compiler: {named or 'g++ or clang++'}")
         try:
             version = subprocess.run([found, "--version"], capture_output=True, text=True, check=True, timeout=60).stdout
-            code = source.read_bytes()
+            code = source.read_bytes() + more.encode()
             compiler = _sha256(Path(found).resolve().read_bytes())
         except (OSError, subprocess.SubprocessError) as e:
             raise Unavailable(f"{type(e).__name__}: {e}") from e
@@ -143,7 +146,7 @@ class Native:
             path.write_bytes(lib)
             try:
                 self.lib = ctypes.CDLL(str(path))
-                for name, (result, args) in SIGNATURES.items():
+                for name, (result, args) in self.SIGNATURES.items():
                     fn = getattr(self.lib, name)
                     fn.restype, fn.argtypes = result, args
             except (OSError, AttributeError) as e:

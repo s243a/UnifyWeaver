@@ -822,7 +822,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual([counts.tolist(), picks.tolist()], list(walks(n, [tuple(f) for f in facts.reshape(-1, 2).tolist()])))
         self.assertIn("exists", self.run_it("good")[0])
         # the same log judged with something missing or wrong
-        args = R.argparse.Namespace(out=str(self.folder / "good"), graph=str(self.graph), commit=self.commit, cpu=True, counts=None,
+        args = R.argparse.Namespace(build=None, out=str(self.folder / "good"), graph=str(self.graph), commit=self.commit, cpu=True, counts=None,
                                     prepare="native", like=None, like_sha256=None)
         real = G.git
 
@@ -968,7 +968,7 @@ class RunTest(unittest.TestCase):
         for p in patches:
             p.start()
         try:
-            args = R.argparse.Namespace(cpu=False, out=str(self.folder / "card"), graph=str(self.graph), counts=None, card="stand-in",
+            args = R.argparse.Namespace(build=None, cpu=False, out=str(self.folder / "card"), graph=str(self.graph), counts=None, card="stand-in",
                                         prepare="native",
                                         want=json.dumps({**self.want, "plan": [[1, 2, None], [4, 1, None]]}))
             (self.folder / "card").mkdir()

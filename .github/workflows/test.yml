@@ -584,6 +584,8 @@ jobs:
       - name: Run PTX closure sweep tests
         run: |
           swipl -q -g run_tests -t halt tests/test_ptx_closure_sweep.pl
+          # Updates of its counts by searches, and what runs where (PTX_CLOSURE_SEARCH_DESIGN.md).
+          swipl -q -g run_tests -t halt tests/test_ptx_closure_search.pl
 
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on
@@ -1002,6 +1004,8 @@ jobs:
           python3 -m unittest tests/test_sweep_layout.py -v
           # The same answers kept right while the links change, all or nothing.
           python3 -m unittest tests/test_ptx_sweep_diffs.py -v
+          # The searches of an update printed as C++, by every declared split.
+          python3 -m unittest tests/test_ptx_search.py -v
           # Bounded grammar G3: the compiled chart against parse_sentence/3, and
           # its GPU checks without a GPU.
           python3 -m unittest tests/test_grammar_chart.py tests/test_grammar_nested.py -v

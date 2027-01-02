@@ -7,6 +7,7 @@ See docs/proposals/PTX_SWEEP_DIFFS_DESIGN.md. From the repo root:
     G=examples/ptx_category_neighbours/gpu_check_diffs.py
     python3 $G run GRAPH.tsv --out NEW_FOLDER --commit HASH          the card, once
     python3 $G run GRAPH.tsv --out NEW_FOLDER --commit HASH --cpu    a rehearsal without one
+    python3 $G run GRAPH.tsv --out NEW_FOLDER --commit HASH --build cpu          as updates.pl declares it
 
 The links are searched and the changed part prepared in C++ (sweep_layout.py), or in
 NumPy with --prepare numpy. One run has three parts, and a part starts only if the one before was right.
@@ -28,6 +29,16 @@ one has to do each update the same way, with the same rows, work and number of
 changed counts as in that run's log, and end with the same counts, picks and facts.
 A rehearsal is held to another's log with --like.
 
+With --build the searches are the program's, and its declaration says what runs where
+(docs/proposals/PTX_CLOSURE_SEARCH_DESIGN.md): `cpu` runs with every card hidden from
+CUDA, and `cpu_counts` starts no sweep on the card. The list is the same, and so is the known log. But a search has no
+rows and another measure of work, so each update is held to its moves, its affected
+categories and its number of changed counts, and the end to all three hashes, in place
+of a recount. Every update's picks are read back, on a clock of their own. And a few times on
+the way all picks are worked out from the ledger, and some counts by walks over it,
+of categories whose count has changed and of any others. Which ones is drawn by the counts that
+are being checked, so the walks are a look and no proof; the hashes at the end are.
+
 It runs in a process of its own under the limits and guards of gpu_check_sweep.py:
 it doesn't start if the folder exists, the code isn't the named commit, or the
 machine or the card is busy, and it is stopped over --minutes or --memory-gb. The
@@ -44,6 +55,7 @@ import math
 import os
 import random
 import statistics
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -53,6 +65,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 import numpy as np
 
 import gpu_check_sweep as G
+from wam_circuit_py import ptx_search as Q
 from wam_circuit_py import ptx_sweep_diffs as D
 
 S = G.S
@@ -61,6 +74,10 @@ SMALL = 60                                            # graphs, with EDITS updat
 EDITS = 5
 # (categories moved together, how often, only those with at most so many below them)
 PLAN = [(1, 200, None), (10, 10, None), (100, 5, None), (1000, 3, 512)]
+BUILDS = ("cpu", "cpu_counts", "cpu_gpu")
+UPDATES = [*G.PICKS, G.HERE / "updates.pl"]
+LOOKS = (1, 50, 100, 150, 200, 205, 210, 214, 216)    # before these updates, counted from 0, a build is looked at
+WALKS, FAR = 20, 20000                                # of each kind, and the largest count that is walked
 LINES = 9914840                                       # of the full graph's file, its first one left out
 LIKE = Path(__file__).with_name("results") / "gpu_sweep_diffs.jsonl"       # that run, of 1 January 2027
 LIKE_SHA256 = "a85fde8af29064bbd63a5112e6a5a081ea7f416015289291d8b178f3fe7ec42c"
@@ -137,7 +154,54 @@ def edits(plan: List, ledger: Ledger, links: np.ndarray, below: np.ndarray) -> I
             ledger.change(add, remove)
 
 
-def small(log: G.Log, pick: Dict[str, Any], engine: Any, native: Any = None) -> None:
+def plan_of(build: Optional[str]) -> Optional[Q.Plan]:
+    return Q.plan(UPDATES, "span_after/2", G.CLOSEST, build) if build else None
+
+
+def look(log: G.Log, after: int, live: D.Live, ledger: Ledger, before: np.ndarray) -> np.ndarray:
+    """All picks by the ledger's facts and these counts, and some counts by walks over the facts. The counts."""
+    t = time.perf_counter()
+    facts, counts, rng = ledger.facts(), live.counts(), np.random.default_rng([SEED, after])
+    G.same(f"the picks after {after} updates", live.picks(), G.picked(live.n, facts, counts))
+    order = np.argsort(facts[:, 1], kind="stable")
+    child, start = facts[order, 0], np.searchsorted(facts[order, 1], np.arange(1, live.n + 2))
+
+    def reached(x: int, links: Any) -> set:
+        seen, todo = set(), [x]
+        while todo:
+            for y in links(todo.pop()):
+                if y not in seen:
+                    seen.add(y)
+                    todo.append(y)
+        return seen
+    near, walked, sample = counts <= FAR, {}, []
+    for kind, pool in (("changed", np.flatnonzero(near & (counts != before))), ("any", np.flatnonzero(near))):
+        some = rng.choice(pool, min(WALKS, len(pool)), replace=False).tolist() if len(pool) else []
+        for x in some:
+            below = reached(x + 1, lambda p: child[start[p - 1]:start[p]].tolist())
+            own = reached(x + 1, ledger.of) & below if x + 1 in below else set()
+            sample.append([x + 1, int(counts[x]), len(below) - len(own)])
+            if len(below) - len(own) != counts[x]:
+                raise G.Wrong(f"the count of {x + 1} after {after} updates: {counts[x]}, by a walk {len(below) - len(own)}")
+        walked[kind] = len(some)
+    log("looked", after=after, picks=live.n, walked=walked, sample=sample, wrong=0, seconds=round(time.perf_counter() - t, 2))
+    return counts
+
+
+def watched_launches(engine: Any) -> Counter:
+    """What a card's engine launches from here on, by kernel. Nothing, for an engine without one."""
+    launched: Counter = Counter()
+    if isinstance(engine, D.CardEngine):
+        plain, names = engine._launch, [(engine.fn, "sweep"), (engine.pick_fn, "pick"), (engine.write_fn, "write")]
+
+        def counted(fn: Any, *rest: Any) -> float:
+            launched[next(name for f, name in names if f is fn)] += 1
+            return plain(fn, *rest)
+        engine._launch = counted
+    return launched
+
+
+def small(log: G.Log, pick: Dict[str, Any], engine: Any, native: Any = None, plan: Any = None) -> None:
     rng, ways = random.Random(SEED), Counter()
     for g in range(SMALL):
         n = rng.randint(2, 300)
@@ -145,7 +209,7 @@ def small(log: G.Log, pick: Dict[str, Any], engine: Any, native: Any = None) -> 
         if g % 2:
             facts = [(max(f), min(f)) for f in facts]
         # tables with little room, and every third graph swept whole each time
-        live = D.Live(pick, n, facts, engine, share=0 if g % 3 == 2 else 1e9, slots=2, spare=9, native=native)
+        live = D.Live(pick, n, facts, engine, share=0 if g % 3 == 2 else 1e9, slots=2, spare=9, native=native, plan=plan)
         for _ in range(EDITS):
             remove = rng.sample(facts, min(len(facts), rng.randint(0, 4)))
             add = [(rng.randint(1, n), rng.randint(1, n)) for _ in range(rng.randint(0, 4))] + remove[:1]
@@ -174,7 +238,8 @@ def whole(pick: Dict[str, Any], n: int, links: np.ndarray, card: bool) -> np.nda
         op.close()
 
 
-def full(log: G.Log, pick: Dict[str, Any], engine: Any, a: argparse.Namespace, want: Dict[str, Any], native: Any = None) -> None:
+def full(log: G.Log, pick: Dict[str, Any], engine: Any, a: argparse.Namespace, want: Dict[str, Any], native: Any = None,
+         plan: Any = None) -> None:
     t = time.perf_counter()
     n, links, found = G.read_links(Path(a.graph))
     log("read", seconds=round(time.perf_counter() - t, 2), categories=n, lines=len(links), sha256=found)
@@ -182,7 +247,7 @@ def full(log: G.Log, pick: Dict[str, Any], engine: Any, a: argparse.Namespace, w
         raise ValueError("this isn't the graph that was asked for")
     t = time.perf_counter()
     known = words_of(Path(a.counts)) if a.counts else None
-    live = D.Live(pick, n, links, engine, counts=known, native=native)
+    live = D.Live(pick, n, links, engine, counts=known, native=native, plan=plan)
     log("started", seconds=round(time.perf_counter() - t, 2), counts_sha256=digest(live.counts()),
         picks_sha256=digest(live.picks()), up_words=live.up.end, down_words=live.down.end,
         most_parents=int(live.up.used.max()), most_children=int(live.down.used.max()))
@@ -190,8 +255,15 @@ def full(log: G.Log, pick: Dict[str, Any], engine: Any, a: argparse.Namespace, w
     below.astype("<u4").tofile(out / "start.u32")
     if digest(below) != want["counts_sha256"] or digest(live.picks()) != want["picks_sha256"]:
         raise G.Wrong("the counts or picks at the start aren't the ones that are known")
-    for many, add, remove, drawn in edits(want["plan"], Ledger(n, links), links, below):
+    ledger, seen = Ledger(n, links), below
+    for k, (many, add, remove, drawn) in enumerate(edits(want["plan"], ledger, links, below)):
+        if plan and k in LOOKS:                       # the ledger has the updates before this one by now
+            seen = look(log, k, live, ledger, seen)
         stats = G.outside(live.update, add=add, remove=remove)
+        if plan:
+            t = time.perf_counter()
+            G.outside(live.picks)
+            stats["seconds"]["answers"] = time.perf_counter() - t
         ms = {k: round(1000 * v, 3) for k, v in stats.pop("seconds").items()}
         log("update", many=many, moved=len(add), edit_sha256=drawn, **stats, ms=ms, pick_launch_ms=round(engine.pick_ms, 3))
     G.outside(live.check)
@@ -200,7 +272,8 @@ def full(log: G.Log, pick: Dict[str, Any], engine: Any, a: argparse.Namespace, w
     for name, table in (("counts", counts), ("picks", picks), ("facts", facts)):
         table.astype("<u4").tofile(out / f"{name}.u32")
     t = time.perf_counter()
-    again = whole(pick, n, facts, not a.cpu) if not a.counts else None        # a rehearsal leaves it to the C++ program
+    # a rehearsal leaves it to the C++ program, and a build to the hashes of the known run
+    again = whole(pick, n, facts, not a.cpu) if not (a.counts or plan) else None
     if again is not None:
         G.same("the counts at the end", counts, again)
     G.same("the picks at the end", picks, G.picked(n, facts, counts))
@@ -209,19 +282,57 @@ def full(log: G.Log, pick: Dict[str, Any], engine: Any, a: argparse.Namespace, w
         facts_sha256=digest(facts), recount_sha256=None if again is None else digest(again))
 
 
+def cardless(a: argparse.Namespace) -> bool:
+    return a.cpu or a.build == "cpu"
+
+
+def built_with(a: argparse.Namespace, plan: Q.Plan) -> Dict[str, Any]:
+    return {"build": a.build, "plan_sha256": plan.identity, "threads": a.threads, "memory_bytes": Q.MEMORY, "search_abi": Q.SEARCH_ABI}
+
+
+HIDDEN = {"CUDA_VISIBLE_DEVICES": ""}                  # with this cuInit finds no device, so nobody gets a context
+PROBE = """
+try:
+    from cuda.bindings import driver as cu
+except ImportError:
+    print("no cuda-python")
+else:
+    print(getattr(cu.cuInit(0)[0], "name", "?"))
+"""
+
+
+def hiding() -> str:
+    """What cuInit says with every card hidden, asked in a process of its own, before the timed one."""
+    p = subprocess.run([sys.executable, "-c", PROBE], env={**os.environ, **HIDDEN}, capture_output=True, text=True, timeout=60)
+    return p.stdout.strip() if p.returncode == 0 else f"ended with code {p.returncode}"
+
+
+def is_hidden(said: str, rehearsal: bool) -> bool:
+    """Whether the driver itself finds no device. Without its bindings nothing was asked, which does for a rehearsal only."""
+    return said == "CUDA_ERROR_NO_DEVICE" or rehearsal and said == "no cuda-python"
+
+
 def child(a: argparse.Namespace) -> int:
     log = G.Log(Path(a.out) / "log.jsonl")
     try:
         pick, want = S.lower_pick(G.PICKS, G.CLOSEST), json.loads(a.want)
+        plan = plan_of(a.build)
         log("start", kernels_sha256=kernels(pick), prepare=a.prepare, numpy=np.__version__,
-            python=sys.version.split()[0])
-        native = G.library(log, Path(a.out)) if a.prepare == "native" else None
-        if not a.cpu:
+            python=sys.version.split()[0], **(built_with(a, plan) if plan else {}))
+        make = (lambda cache: Q.HostOps(plan, threads=a.threads, cache=cache)) if plan else G.N.Native
+        native = G.library(log, Path(a.out), make) if a.prepare == "native" else None
+        if not cardless(a):
             G.the_card(log, a.card)
-        engine = D.NumpyEngine(pick) if a.cpu else D.CardEngine(pick, spare=G.CARD_SPARE)
+        engine = (Q.HostEngine(native) if a.build == "cpu" else D.NumpyEngine(pick) if a.cpu else
+                  D.CardEngine(pick, spare=G.CARD_SPARE))
+        launched = watched_launches(engine)
         try:
-            small(log, pick, engine, native)
-            full(log, pick, engine, a, want, native)
+            small(log, pick, engine, native, plan)
+            full(log, pick, engine, a, want, native, plan)
+            if plan:
+                log("launches", sweep=launched["sweep"], pick=launched["pick"], write=launched["write"],
+                    hidden=os.environ.get("CUDA_VISIBLE_DEVICES") == "", most_mib=G.peak_mb(),
+                    kernels_compiled_seconds=None if cardless(a) else engine.seconds["compile"])
         finally:
             engine.close()
         log("done")
@@ -244,6 +355,62 @@ def words_of(path: Path) -> np.ndarray:
     if len(data) % 4:
         raise ValueError(f"{path.name} has {len(data)} bytes, which aren't whole words")
     return np.frombuffer(data, "<u4")
+
+
+def other_updates(log: List[Dict[str, Any]], like: List[Dict[str, Any]], build: Optional[str]) -> List[Any]:
+    """The steps that aren't as in an earlier run. A build is held to what its searches and a sweep have alike:
+    not the way, the rows or the work, nor the affected categories where one of the two didn't count them all."""
+    out = []
+    for e, f in zip(steps(log), steps(like)):
+        if build and e["stage"] in ("small", "update"):
+            keep = ("stage", "graphs", "updates", "wrong", "number", "many", "moved", "edit_sha256", "counts_changed", "anew",
+                    *(["columns"] if "whole" not in (e.get("way"), f.get("way")) else []))
+            e, f = ({k: x.get(k) for k in keep} for x in (e, f))
+        if e != f:
+            out.append(e.get("number", e["stage"]))
+    return out
+
+
+def unseen(log: List[Dict[str, Any]], n: int, a: argparse.Namespace) -> List[str]:
+    """What the looks of a build, its clocks and its memory should say and don't. The log has every stage in its place."""
+    def whole(x: Any, least: int, most: int) -> bool:
+        return type(x) is int and least <= x <= most
+
+    def clock(x: Any) -> bool:
+        return type(x) in (int, float) and math.isfinite(x) and x >= 0
+    short, updates = [], [e for e in log if e["stage"] == "update"]
+    looks, due = [e for e in log if e["stage"] == "looked"], [k for k in LOOKS if k < len(updates)]
+    for e, k in zip(looks, due):
+        walked, sample = e.get("walked"), e.get("sample")
+        if not (e.get("after") == k and e.get("picks") == n and e.get("wrong") == 0 and clock(e.get("seconds"))
+                and isinstance(walked, dict) and set(walked) == {"changed", "any"} and whole(walked["changed"], 0, WALKS)
+                and walked["any"] == min(WALKS, n) and isinstance(sample, list) and len(sample) == walked["changed"] + walked["any"]
+                and all(isinstance(s, list) and len(s) == 3 and whole(s[0], 1, n) and whole(s[1], 0, FAR) and s[1] == s[2] for s in sample)):
+            short.append(f"the look before update {k + 1} isn't one")
+    parts = ("stage", "write", "pick", "answers", "all")
+    short += [f"update {e.get('number')} lacks a time" for e in updates if not all(clock(e.get("ms", {}).get(k)) for k in parts)][:3]
+    first = {e["stage"]: e for e in reversed(log)}
+    compiled = first["launches"].get("kernels_compiled_seconds")
+    if not (clock(first["started"].get("seconds")) and clock(first["library"].get("seconds"))
+            and (compiled is None if cardless(a) else clock(compiled))):
+        short.append("the start, the library or the kernels lack a time")
+    most = first["launches"].get("most_mib")              # the process's own high water, where the watcher only looks now and then
+    if not whole(most, 1, 2 ** 30) or most * 2 ** 20 > a.memory_gb * G.GB:
+        short.append(f"{most} MiB of memory at most, for a limit of {a.memory_gb:g} GB")
+    return short
+
+
+def unkept(log: List[Dict[str, Any]], a: argparse.Namespace) -> List[str]:
+    """What a build did that its declaration doesn't have, going by its launches."""
+    got, updates = next(e for e in log if e["stage"] == "launches"), sum(e["stage"] == "update" for e in log)
+    bad = []
+    if cardless(a) and got.get("hidden") is not True:     # modules don't count: PyTorch alone imports some of CUDA's
+        bad.append("the cards weren't hidden from CUDA")
+    if got["sweep"] and a.build != "cpu_gpu" or cardless(a) and (got["pick"] or got["write"]):
+        bad.append(f"kernels that this build doesn't have: {got}")
+    if not cardless(a) and not (got["pick"] > updates and got["write"]):
+        bad.append(f"fewer launches than updates: {got}")
+    return bad
 
 
 def steps(log: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -277,7 +444,7 @@ def files(out: Path, log: List[Dict[str, Any]], want: Dict[str, Any], graph: Pat
     hold("the kernels", first["start"]["kernels_sha256"], kernels(S.lower_pick(G.PICKS, G.CLOSEST)))
     tried = first["small"]
     hold("the small part", (tried["graphs"], tried["updates"], tried["wrong"],
-                            sum(tried["ways"].get(w, 0) for w in ("part", "whole", "none"))), (SMALL, SMALL * EDITS, 0, SMALL * EDITS))
+                            sum(tried["ways"].get(w, 0) for w in ("part", "search", "whole", "none"))), (SMALL, SMALL * EDITS, 0, SMALL * EDITS))
     hold("the graph read", (first["read"]["categories"], first["read"]["lines"]), (want["categories"], want["lines"]))
     hold("the start", (started["counts_sha256"], started["picks_sha256"]), (want["counts_sha256"], want["picks_sha256"]))
     hold("the numbers of the updates", [e["number"] for e in said], list(range(1, len(said) + 1)))
@@ -312,9 +479,13 @@ def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any]
     stages = [e["stage"] for e in log]
     wrong = [e["what"] for e in log if e["stage"] == "wrong"]
     short = [e["why"] for e in log if e["stage"] == "stopped"] + ([why] if why else [])
-    short += G.unprepared(a, log)
-    due = ["start", *["library"] * (2 if a.prepare == "native" else 0), *([] if a.cpu else ["card"]), "small", "read", "started", *["update"] * sum(t for _m, t, _ in want["plan"]),
-           "end", "done"]
+    plan = plan_of(a.build)
+    short += G.unprepared(a, log, hashlib.sha256(G.N.SOURCE.read_bytes() + Q.cpp(plan).encode()).hexdigest() if plan else None)
+    if plan and not any(e["stage"] == "start" and {k: e.get(k) for k in built_with(a, plan)} == built_with(a, plan) for e in log):
+        short.append("the log is of another build")
+    due = ["start", *["library"] * (2 if a.prepare == "native" else 0), *([] if cardless(a) else ["card"]), "small", "read", "started",
+           *(stage for k in range(sum(t for _m, t, _ in want["plan"])) for stage in (["looked"] if plan and k in LOOKS else []) + ["update"]),
+           "end", *(["launches"] if plan else []), "done"]
     if G.sha256(Path(a.graph)) != want["sha256"]:
         short.append("the graph file changed during the run")
     if a.like and (not Path(a.like).is_file() or G.sha256(Path(a.like)) != a.like_sha256):
@@ -323,11 +494,13 @@ def judge(a: argparse.Namespace, log: List[Dict[str, Any]], want: Dict[str, Any]
         short.append("the code changed during the run")
     if stages != due:
         short.append(f"the log doesn't go as it should: {dict(Counter(stages))}")
-    elif not (code or short or wrong):
+    elif plan:
+        short += unseen(log, want["categories"], a)
+    if not (code or short or wrong):
         try:
-            wrong = files(Path(a.out), log, want, Path(a.graph), not a.counts)
+            wrong = files(Path(a.out), log, want, Path(a.graph), not (a.counts or plan)) + (unkept(log, a) if plan else [])
             if a.like:                                # as many lines as here: `unlike` and the stages say so
-                other = [e.get("number", e["stage"]) for e, f in zip(steps(log), steps(G.read_log(Path(a.like)))) if e != f]
+                other = other_updates(log, G.read_log(Path(a.like)), a.build)
                 wrong += [f"not as in the run to go by: {other[:5]}, {len(other)} in all"] if other else []
         except (KeyError, TypeError, ValueError) as e:
             short.append(f"a line of the log lacks something: {type(e).__name__}: {e}")
@@ -345,7 +518,9 @@ def times(log: List[Dict[str, Any]]) -> Dict[str, Any]:
         here = [e for e in log if e["stage"] == "update" and e["many"] == many]
         ms = sorted(e["ms"]["all"] for e in here)
         out[str(many)] = {"updates": len(here), "moved": sum(e["moved"] for e in here), "ways": dict(Counter(e["way"] for e in here)), "median_ms": round(statistics.median(ms), 1),
-                          "90%_ms": ms[math.ceil(.9 * len(ms)) - 1], "most_ms": ms[-1]}
+                          "90%_ms": ms[math.ceil(.9 * len(ms)) - 1], "most_ms": ms[-1],
+                          "parts_median_ms": {k: round(statistics.median(e["ms"][k] for e in here), 2)
+                                              for k in ("stage", "write", "pick", "answers") if all(k in e["ms"] for e in here)}}
     return out
 
 
@@ -356,7 +531,9 @@ def watch(a: argparse.Namespace) -> int:
     want.update(json.loads(a.want) if a.want else {})
     if not all(math.isfinite(x) and x > 0 for x in (a.memory_gb, a.minutes, a.max_load, a.card_free_mib)):
         raise SystemExit("not started: a limit is not a number over 0")
-    bad, before = G.problems(a, want)
+    if a.build and a.prepare != "native":
+        raise SystemExit("not started: a build has its own library")
+    bad, before = G.problems(argparse.Namespace(**{**vars(a), "cpu": cardless(a)}), want)
     a.like = a.like or (None if a.cpu else str(LIKE))
     a.like_sha256 = G.sha256(Path(a.like)) if a.like and Path(a.like).is_file() else None
     bad += unlike(Path(a.like), want) if a.like else []
@@ -367,12 +544,15 @@ def watch(a: argparse.Namespace) -> int:
         bad.append(f"{graph} isn't a file of {want['bytes']} bytes")
     elif not bad and G.sha256(graph) != want["sha256"]:
         bad.append(f"{graph} is another file")
+    hides = hiding() if a.build and cardless(a) else None
+    if hides is not None and not is_hidden(hides, a.cpu):
+        bad.append(f"nothing shows that the cards are hidden from CUDA: {hides}")
     if bad:
         raise SystemExit("not started: " + "; ".join(bad))
     out = Path(a.out)
     out.mkdir(parents=True)
-    receipt = {"verdict": "incomplete", "why": ["not ended"], "do": "diffs", "cpu": a.cpu, "prepare": a.prepare, **before,
-               "like_sha256": a.like_sha256,
+    receipt = {"verdict": "incomplete", "why": ["not ended"], "do": "diffs", "cpu": a.cpu, "build": a.build, "prepare": a.prepare, **before,
+               "like_sha256": a.like_sha256, "cards_hidden": hides,
                "limits": {"minutes": a.minutes, "memory_gb": a.memory_gb, "card_spare_bytes": G.CARD_SPARE}}
 
     def save() -> None:
@@ -381,13 +561,14 @@ def watch(a: argparse.Namespace) -> int:
     save()                                            # before anything touches the card
     command = [sys.executable, str(Path(__file__).resolve()), "run", a.graph, "--child", "--out", str(out),
                "--commit", a.commit, "--want", json.dumps(want), "--prepare", a.prepare]
-    command += ["--cpu"] if a.cpu else ["--card", before["card"]["name"]]
+    command += (["--cpu"] if a.cpu else []) + ([] if cardless(a) else ["--card", before["card"]["name"]])
+    command += ["--build", a.build, "--threads", str(a.threads)] if a.build else []
     command += ["--counts", a.counts] if a.counts else []
     begun = time.monotonic()
-    code, why, most = G.watched(command, out / "errors.txt", a.memory_gb, a.minutes * 60)
+    code, why, most = G.watched(command, out / "errors.txt", a.memory_gb, a.minutes * 60, **(HIDDEN if hides else {}))
     log = G.read_log(out / "log.jsonl")
     receipt["verdict"], receipt["why"] = judge(a, log, want, code, why)
-    receipt["recount"] = ("none: counts.u32 is still to be held against the C++ program's" if a.counts else
+    receipt["recount"] = ("none: the counts at the end have the hash of the run to go by" if a.build and a.like else "none: counts.u32 is still to be held against the C++ program's" if a.counts else
                           "by the sweep as it was merged")
     receipt.update(exit=code, seconds=round(time.monotonic() - begun, 1), most_memory_gb=round(most, 2), times=times(log),
                    kernels_sha256=next((e["kernels_sha256"] for e in log if e["stage"] == "start"), None),
@@ -409,6 +590,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--max-load", type=float, default=1.0)
     p.add_argument("--card-free-mib", type=int, default=2500)
     p.add_argument("--cpu", action="store_true", help="a rehearsal, the simulator in the card's place")
+    p.add_argument("--build", choices=BUILDS, help="the searches of updates.pl, and each part where this build has it")
+    p.add_argument("--threads", type=int, default=8, help="for --build: of the processor's sweep and pick")
     p.add_argument("--counts", help="for --cpu: the counts at the start, which take the simulator minutes")
     p.add_argument("--like", help="for --cpu: the log of a run that did this list, whose updates have to be the same")
     for hidden in ("--want", "--card"):
