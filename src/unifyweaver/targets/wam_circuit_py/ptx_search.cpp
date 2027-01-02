@@ -157,6 +157,43 @@ template <int W> u32 own(const Search<W> &s, u32 x, const Bits<W> &v, u64 many, 
     return both;
 }
 
+// What the pick makes of a parent: its key, or NO_OFFER where it leaves it out. Place p of the tables is that parent's.
+constexpr u64 NO_OFFER = ~u64(0);
+u64 offer(u64 p, const u32 *degree, const u32 *spans) {
+    u64 least = NO_OFFER;
+    u64 best = 0;
+    for (bool once = true; once; once = false) {
+        //@ pick
+    }
+    (void)best;
+    return least;
+}
+
+// Who can have another pick: who has a fact that came or went, and who has a link to one of the `many` parents, if its
+// offer isn't the one before.
+struct Parents { u64 many; const u32 *node, *degree0, *spans0, *degree1, *spans1; };
+int32_t again_search(Search<1> &s, const Parents &o, u64 edits, const u32 *edited) {
+    Bits<1> v;
+    v.w[0] = 1;
+    const auto edit = [&](u32 x) {
+        //@ again.edited
+        return true;
+    };
+    const auto other = [&](u32 x) {
+        //@ again.offers
+        return true;
+    };
+    for (u64 i = 0; i < edits; i++) {
+        if (edited[i] >= s.g.n) return BAD_INPUT;
+        if (!edit(edited[i])) return s.bad;
+    }
+    for (u64 i = 0; i < o.many; i++) {
+        if (o.node[i] >= s.g.n) return BAD_INPUT;
+        if (offer(i, o.degree0, o.spans0) != offer(i, o.degree1, o.spans1) && !other(o.node[i])) return s.bad;
+    }
+    return OK;
+}
+
 struct Answer { vector<u32> nodes; vector<i64> much; vector<u64> bits; };
 typedef vector<std::pair<u32, i64>> Sums;
 
@@ -258,7 +295,7 @@ int32_t sweep_block(const Rows &g, Lane &t, u64 first) {
                  const u32 *x##other, const u64 *x##other_at, u64 x##listed, const u32 *x##other_to
 #define LINKS_OF(x) {x##n, x##at, x##used, x##words, x##to, x##others, x##other, x##other_at, x##listed, x##other_to}
 
-API uint32_t search_abi() { return 2; }
+API uint32_t search_abi() { return 3; }
 
 API int32_t search_open(u32 n, void **made) {
     *made = nullptr;
@@ -294,6 +331,31 @@ API int32_t search_set(void *scratch, LINKS(), u64 starts_, const u32 *start, u6
         s.most_bytes = bytes;
         Search<1> search(g, s, most, most_nodes);
         if (int32_t bad = set_search(search, starts_, start)) return bad;
+        o->nodes = s.touched;
+        std::sort(o->nodes.begin(), o->nodes.end());
+        *work = search.done;
+        sizes[0] = o->nodes.size(), sizes[1] = sizes[2] = 0;
+        *made = o.release();
+        return OK;
+    });
+}
+
+// Who can have another pick, in order, over the links after. Each of the `many` parents has its number of children and its
+// count, before and after. Limits as for a set.
+API int32_t search_again(void *scratch, LINKS(), u64 many, const u32 *parent, const u32 *degree0, const u32 *spans0,
+                         const u32 *degree1, const u32 *spans1, u64 edits, const u32 *edited, u64 most_nodes, u64 most, u64 bytes,
+                         void **made, u64 *sizes, u64 *work) {
+    *made = nullptr;
+    return guarded([&]() -> int32_t {
+        Scratch &s = *static_cast<Scratch *>(scratch);
+        Turn turn(s);
+        if (!turn.mine) return IN_USE;
+        const Links g = LINKS_OF();
+        if (g.n != s.n || g.check()) return BAD_INPUT;
+        std::unique_ptr<Answer> o(new Answer);
+        s.most_bytes = bytes;
+        Search<1> search(g, s, most, most_nodes);
+        if (int32_t bad = again_search(search, {many, parent, degree0, spans0, degree1, spans1}, edits, edited)) return bad;
         o->nodes = s.touched;
         std::sort(o->nodes.begin(), o->nodes.end());
         *work = search.done;
@@ -383,24 +445,27 @@ API int32_t search_sweep(u32 columns, u32 rows, const u32 *level, const u32 *pus
     });
 }
 
-// Every node's answer, 0 for none, over rows with gaps: its links are `used` words from `at`
+// The answers of the `many` nodes in `who`, or of every node if that is null, 0 for none, over rows with gaps: a node's
+// links are `used` words from `at`
 API int32_t search_pick(u32 n, const u32 *at, const u32 *used, u64 words, const u32 *to, const u32 *degree, const u32 *spans,
-                        u32 threads, u32 *picks) {
+                        u64 many, const u32 *who, u32 threads, u32 *picks) {
     return guarded([&]() -> int32_t {
-        if (n > MOST || words > MOST || !threads || threads > 256) return BAD_INPUT;
+        if (n > MOST || words > MOST || !threads || threads > 256 || many > n || (!who && many != n)) return BAD_INPUT;
         constexpr u64 PIECE = 4096;
-        return shared(threads, (u64(n) + PIECE - 1) / PIECE, [&](u32, u64 k) -> int32_t {
-            for (u64 x = k * PIECE; x < std::min<u64>((k + 1) * PIECE, n); x++) {
+        return shared(threads, (many + PIECE - 1) / PIECE, [&](u32, u64 k) -> int32_t {
+            for (u64 i = k * PIECE; i < std::min<u64>((k + 1) * PIECE, many); i++) {
+                const u64 x = who ? who[i] : i;
+                if (x >= n) return BAD_INPUT;
                 if (used[x] > words || at[x] > words - used[x]) return BAD_TABLE;
                 u64 least = ~u64(0);
                 u32 best = 0;
-                for (u32 i = at[x]; i < at[x] + used[x]; i++) {
-                    const u32 p = to[i];
+                for (u32 j = at[x]; j < at[x] + used[x]; j++) {
+                    const u32 p = to[j];
                     if (p == NONE) continue;
                     if (p >= n) return BAD_TABLE;
                     //@ pick
                 }
-                picks[x] = best;
+                picks[i] = best;
             }
             return OK;
         });

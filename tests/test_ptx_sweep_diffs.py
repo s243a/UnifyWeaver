@@ -388,12 +388,15 @@ class AllOrNothingTest(Base):
 
     def test_every_call_of_the_driver(self):
         """The driver fails at its first call in an update, or its second, and so on."""
+        self.every_call({"share": 1e9}, {"share": 0}, {"share": 1e9, "slots": 1, "spare": 1})
+
+    def every_call(self, *hows):
         calls = ("cuMemAlloc", "cuMemFree", "cuMemsetD32", "cuMemcpyHtoD", "cuMemcpyDtoH", "cuLaunchKernel",
                  "cuCtxSynchronize", "cuCtxSetCurrent", "cuMemGetInfo")
-        for how in ({"share": 1e9}, {"share": 0}, {"share": 1e9, "slots": 1, "spare": 1}):
+        for how in hows:
             k, done = 0, False
             while not done:
-                engine, fake, stop = on_card(k)
+                engine, fake, stop = on_card(k, some=how.get("plan") is not None)
                 try:
                     live = D.Live(CLOSEST, 8, self.FACTS, engine, **how)
                     was = self.host(live)
@@ -769,7 +772,8 @@ class KernelTest(Base):
 
     @unittest.skipUnless(find_ptxas(), "ptxas not found")
     def test_ptxas(self):
-        for text in (S.emit_pick_ptx(CLOSEST, live=True), D.emit_write_ptx()):
+        for text in (S.emit_pick_ptx(CLOSEST, live=True), D.emit_write_ptx(), D.emit_read_ptx(),
+                     S.emit_pick_ptx(CLOSEST, live=True, some=True, kernel_name=D.SOME_NAME)):
             ok, err = assemble_ptx(text)
             self.assertTrue(ok, err)
 

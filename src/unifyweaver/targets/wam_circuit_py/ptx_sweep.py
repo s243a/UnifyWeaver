@@ -728,7 +728,10 @@ LIVE_PICK_PARAMS = (("at", "u64"), ("used", "u64"), ("to", "u64"), ("degree", "u
                     ("picks", "u64"), ("nodes", "u32"))
 
 
-def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET, live: bool = False,
+SOME_PICK_PARAMS = (*LIVE_PICK_PARAMS[:-1], ("index", "u64"), ("items", "u32"))
+
+
+def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET, live: bool = False, some: bool = False,
                   ptx_version: str = DEFAULT_PTX_VERSION, kernel_name: str = PICK_NAME) -> str:
     """The pick as a kernel: thread ``i`` of the launch answers for node ``i``.
 
@@ -738,9 +741,13 @@ def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET, live
     gets as far as ``keep_min`` beats the key that a thread starts with.
 
     ``live`` is for ``LIVE_PICK_PARAMS``: a word NO_ROW in a node's links is a gap,
-    and a count is read by the node itself, not by way of ``row_of``.
+    and a count is read by the node itself, not by way of ``row_of``. With ``some`` too it is
+    for ``SOME_PICK_PARAMS``: thread ``i`` answers for node ``index[i]``. No node comes twice there.
     """
-    params = LIVE_PICK_PARAMS if live else PICK_PARAMS
+    if some and not live:
+        raise ValueError("a pick for some is over live tables")
+    params = SOME_PICK_PARAMS if some else LIVE_PICK_PARAMS if live else PICK_PARAMS
+    many = params[-1][0]
     ops = _pick_ops(pick)
     regs = [op[1] for op in ops if op[0] == "ld_count"]
 
@@ -778,20 +785,21 @@ def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET, live
         ")",
         "{",
         f"    .reg .u64 {', '.join('%' + p for p in pointers)}, %here, %off;",
-        "    .reg .u32 %nodes, %node, %word, %e, %end, %p1, %row, %least, %best;",
+        f"    .reg .u32 %{many}, %node, %word, %e, %end, %p1, %row, %least, %best;",
         f"    .reg .u32 {', '.join('%' + x for x in regs)};",
         "    .reg .pred %p;",
         "",
         *[line for p in pointers for line in (f"    ld.param.u64 %{p}, [p_{p}];",
                                               f"    cvta.to.global.u64 %{p}, %{p};")],
-        "    ld.param.u32 %nodes, [p_nodes];",
+        f"    ld.param.u32 %{many}, [p_{many}];",
         "    mov.u32 %node, %ctaid.x;",
         "    mov.u32 %word, %ntid.x;",
         "    mul.lo.u32 %node, %node, %word;",
         "    mov.u32 %word, %tid.x;",
         "    add.u32 %node, %node, %word;",
-        "    setp.ge.u32 %p, %node, %nodes;",
+        f"    setp.ge.u32 %p, %node, %{many};",
         "    @%p bra $DONE;",
+        *(load("%node", "index", "%node") if some else []),
         *load("%e", "at", "%node"),
         *([*load("%end", "used", "%node"), "    add.u32 %end, %end, %e;"] if live else
           ["    ld.global.u32 %end, [%here+4];"]),

@@ -1,6 +1,6 @@
 # Searches from Prolog, on the processor or the card
 
-**Status:** 2 January 2027. Steps 1 and 2 are done. Built: the searches, the sweep and the pick for the processor, printed from Prolog, and the declaration
+**Status:** 2 January 2027. Steps 1 and 2 are done, and the pick for some of section 10 is built and hasn't run on a card. Built: the searches, the sweep and the pick for the processor, printed from Prolog, and the declaration
 (section 9 has what it does and how fast, in the cloud and on John's PC). The search on the card is a design. **[John]** asked for both parts: the search generated from Prolog, and a
 declaration of what runs where. dot reviewed the first draft (1d548559); its points are marked **[dot]**. It goes on from [PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md) (the sweep and the pick) and
 [PTX_SWEEP_DIFFS_DESIGN.md](PTX_SWEEP_DIFFS_DESIGN.md) (updates by diffs).
@@ -300,10 +300,74 @@ Milliseconds, medians. *Counts* is everything before the writes. Reading all pic
   busy with sweeps. The log has no clock speeds, so that is a guess.
 - **The larger sizes have few updates,** and two of the hundreds are whole recounts. At 1,000 the counts took longer in `cpu_counts` than in `cpu`, over three updates, and the log doesn't say why.
 
-## 10. Open
+## 10. A pick only for some
 
-- The pick could go over those only whom a change can reach: who has a changed link, or a parent with another count or number of children. That is one more
-  predicate in the same program. On the stand-in a single move reaches 79,000 of 2.6 million categories that way (median of 60, 719,000 at most), and ten moves 685,000 (median of 4). No pick outside them
-  changed in those 66 updates. So it would save most of the pick for single moves, on either side, and less for batches.
+Built on John's "Build it", in the cloud and without a card. After step 2 the pick over all 2.6 million categories was the larger half of a single move. But few of them can get another one.
+
+```prolog
+offer(P, N)       :- children(P, W),       W >= 2, W =< 32, span(P, N).          % what closest/2 sees of a parent
+offer_after(P, N) :- children_after(P, W), W >= 2, W =< 32, span_after(P, N).
+other_offer(P) :- offer(P, N), \+ offer_after(P, N).
+other_offer(P) :- offer_after(P, N), \+ offer(P, N).
+
+again(X) :- removed(X, _).
+again(X) :- added(X, _).
+again(X) :- after(X, P), other_offer(P).
+```
+
+`removed/2` and `added/2` are the edits themselves, each copy, since `children/2` counts those and a tie goes by their order. `children_after/2` adds them up as `span_after/2` does.
+
+**Why nobody else's pick changes.** `closest/2` goes over the links of X in their order and keeps the smallest offer, the first of equals. Who isn't in `again/1` has the same links in the same order, and each of
+their parents makes the same offer, or none as before. So every step of the pick is the same. This doesn't ask how the counts came about. It needs `offer/2` to be just what the pick does with a parent: the
+lowering holds its body to the pick's own goals behind the link, one for one, and refuses anything else by name.
+
+**The filter does most of it.** A parent with over 32 children makes no offer before or after, whatever its count does, and those have the most children. By "another count or number of children" alone a single move
+on the stand-in reaches 79,000 categories at the median of 60. By offers it is 5,770 at the median of 40, and 44,184 at most.
+
+**What is declared.** A pick has one more method, and the builds `cpu_again` and `gpu_again` have it beside `cpu` and `cpu_counts`:
+
+```prolog
+run(gpu_again, [children_after/2], cpu, [add]).
+run(gpu_again, [other_offer/1],    cpu, [compare]).
+run(gpu_again, [again/1],          cpu, [rows]).
+run(gpu_again, [closest/2],        gpu, [only(again/1, 65536), pick]).     % over 65,536 of them everybody picks
+kept(gpu_again, [closest/2], gpu, []).
+```
+
+The last line is new in kind. Until now every pick was made for every update, and none had to stay. Here those of the others do, so the plan has to say where. Nobody has a copy, and after any failure all
+are made anew. So they are at the start, and when a row finds no room and the tables are made anew.
+
+**What is generated.** The comparison of the offers is the pick's own loop body, run on one parent with the numbers before and after. Two ops of the searches collect who picks again, over the links after. The pick for
+some is the loop body of the pick once more, on both sides: in C++ over a list of nodes, and as a kernel whose thread *i* answers for the *i*-th node of a list.
+
+**An old answer looks like a new one.** A thread that wrote nothing, or wrote elsewhere, would leave it standing, and no later look could tell. So on a card the places of the new answers are marked first. Afterwards a
+kernel of its own collects what is in just those places **[dot]**, into words that are marked too. A mark that is left fails the update before the host has taken it. That makes three launches, of the writing kernel, the pick and the
+reading one. An answer that is wrong but is a category isn't noticed by this, as it isn't for a pick of everybody. Only a build that picks for some has these kernels, so the others compile what they did.
+
+**What it was held to.** `again/1` itself against SWI-Prolog, after 480 updates of small graphs, a quarter of them with a parent at 1 to 3 or 31 to 33 children. After every update all picks against those of an engine
+started anew on the facts after, for both builds. 13 changes by name **[dot]**: ties that a count breaks or an order, 2 and 32 children crossed each way, a parent with another count and as many children, one
+copy of a link of two. Nobody, as many as the limit, and one more: each with just the launches that it should take. Each call of the driver failing in turn. Faults put in by hand, such as no comparison of the offers, a kernel that
+skips its last node, or one that writes nowhere or in the next place: each is noticed in that update, and `rebuild()` makes it good.
+
+**At full size,** on the stand-in, by the list of step 2. One observed run of each build in the cloud **[dot]**, on four threads, one right after the other. That machine was slower then than for the table in section 9.
+Milliseconds, medians:
+
+| moved at once | updates | picking again, of 2,626,599 | `cpu`: update | its pick | `cpu_again`: update | finding them | their pick |
+|---|---|---|---|---|---|---|---|
+| 1 | 200 | 6,457 | 125.9 | 116.3 | 9.8 | 1.2 | 1.3 |
+| 10 | 10 | 70,066 | 191.4 | 108.5 | 105.1 | 11.6 | 7.5 |
+| 100 | 5 | 248,535 | 3,637.9 | 107.0 | 3,280.7 | 39.1 | 24.7 |
+| 1,000 | 3 | everybody | 1,172.3 | 113.6 | 1,302.8 | 39.3 | 156.9 |
+
+- *The answers are the same:* over all 218 updates both builds had the same number of changed counts at each, and the same counts and picks at the end. So had `gpu_again` with NumPy in the card's place, after 18.
+- *Finding them costs as much as their pick,* and more for batches. Their rows lie all over the table. On a card the pick for everybody took 4 ms, so its limit has to be lower than the processor's. 262,144 and 65,536 are
+  guesses to start with, and only a run on John's PC can say.
+- *For a thousand moves* everybody picks, and the time that it took to find out is lost.
+- *This is no general speed,* and no result for a card: nothing says yet how fast `gpu_again` is, nor whether the card's pick for some is quicker than the processor's.
+
+`gpu_check_diffs.py run ... --build cpu_again|gpu_again` runs both on the PC, under the guards of step 2 and held to the same log. It hasn't run there.
+
+## 11. Open
+
 - The host keeps its own counts now. In `mostly_gpu` it would have to read the changed ones back, or stop keeping them.
 - For 65 to some thousand columns both ways are middling. Passing bits on in a better order would save visits, which are 4 to 5 for each row there.

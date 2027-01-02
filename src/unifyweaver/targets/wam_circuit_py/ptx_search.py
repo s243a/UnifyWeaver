@@ -32,8 +32,8 @@ from . import ptx_sweep_diffs as D
 from . import sweep_layout as N
 
 TEMPLATE = Path(__file__).with_suffix(".cpp")
-ABI = 1                                              # of a plan
-SEARCH_ABI = 2                                       # of the functions in ptx_search.cpp
+ABI = 2                                              # of a plan
+SEARCH_ABI = 3                                       # of the functions in ptx_search.cpp
 MOST_COLUMNS = 1024
 MOST_THREADS = 8                                     # unless more are asked for
 MEMORY = 2 ** 30                                     # bytes that a sweep's threads, or a search's lists, may take
@@ -44,10 +44,14 @@ WAYS: Dict[str, Dict[str, Sequence[str]]] = {
     "old": {"cpu": ("search", "sweep"), "gpu": ("sweep",)}, "new": {"cpu": ("search", "sweep"), "gpu": ("sweep",)},
     "lost": {"cpu": ("count",), "gpu": ("count",)}, "won": {"cpu": ("count",), "gpu": ("count",)},
     "predicate": {"cpu": ("add", "recount")}, "span": {"cpu": ("sweep",), "gpu": ("sweep",)},
-    "pick": {"cpu": ("pick",), "gpu": ("pick",)}}
+    "degree_after": {"cpu": ("add",)}, "other": {"cpu": ("compare",)}, "again": {"cpu": ("rows",)},
+    "pick": {"cpu": ("only", "pick"), "gpu": ("only", "pick")}}
+AGAIN = ("degree_after", "other", "again")           # parts of a plan that leaves some picks as they are
 # What ``Live`` and its engines keep to, as contract/2 has it. A plan that asks for anything else isn't run.
 CONTRACTS: Dict[str, Dict[str, str]] = {
     "table": {"form": "rows_or_words_u32", "version": "committed", "fails": "host_keeps_the_last"},
+    "picks": {"form": "words_u32", "version": "committed", "fails": "all_made_anew"},
+    "nodes": {"form": "words_u32", "version": "staged", "done": "waited_for", "fails": "copy_unusable"},
     "copy": {"form": "rows_or_words_u32", "version": "committed", "done": "waited_for", "fails": "copy_unusable"},
     "layout": {"form": "layout_u32", "version": "staged", "done": "waited_for", "fails": "copy_unusable"},
     "counts": {"form": "words_u32", "version": "staged", "done": "waited_for", "fails": "copy_unusable"},
@@ -86,7 +90,7 @@ class Plan:
             if not so:
                 raise S.Refused(f"a plan that can't be run here: {what}")
         plan = json.loads(json.dumps(plan))               # a copy, and of plain things only
-        need(set(plan) == {"build", "abi", "update", "pick", "degree", "runs", "kept", "crosses"}, "other fields")
+        need(set(plan) == {"build", "abi", "update", "pick", "degree", "again", "runs", "kept", "crosses"}, "other fields")
         need(plan["abi"] == ABI, "another version of plans")
         try:
             self._check(plan, need)
@@ -97,6 +101,9 @@ class Plan:
         for name, value in {
                 "build": plan["build"], "degree": plan["degree"], "identity": hashlib.sha256(text.encode()).hexdigest(),
                 "pick_identity": D.identity(plan["pick"]), "update": _frozen(plan["update"]), "runs": _frozen(plan["runs"]),
+                "again": _frozen(plan["again"]),
+                # for how many nodes at most a pick is made again. None: always for all
+                "only": plan["runs"]["pick"]["methods"][0][2] if plan["again"] else None,
                 "kept": _frozen(plan["kept"]), "crosses": _frozen(plan["crosses"]), "_pick": _frozen(plan["pick"]),
                 "recounts": ["recount"] in plan["runs"]["predicate"]["methods"],
                 # over so many affected nodes there is no method; None if there always is one
@@ -134,8 +141,15 @@ class Plan:
         # where each part runs, and how
         names = {**{r: u[r] for r in ("after", "seed", "lost", "won", "predicate", "span")},
                  **{r: u[r]["predicate"] for r in ("affected", "old", "new")}, "pick": pick["predicate"]}
-        need(set(runs) == set(WAYS) and len({*names.values(), u["gone"], u["come"], u["links"]}) == len(names) + 3,
-             "other parts than an update has")
+        others, again, degree = [u["gone"], u["come"], u["links"]], plan["again"], plan["degree"]
+        if again is not None:                             # over the links after, from a parent to who picks
+            need(again == {**{k: again[k] for k in ("predicate", "removed", "added", "degree_after", "other", "offer", "offer_after")},
+                           "links": u["after"], "from": pick["offered"], "to": pick["asker"], "edited": [["give", "v"]],
+                           "offers": [["send", "v"]]} and degree, "another way to say who picks again")
+            names.update(degree_after=again["degree_after"], other=again["other"], again=again["predicate"])
+            others += [again[k] for k in ("removed", "added", "offer", "offer_after")]
+        need(set(runs) == set(WAYS) - (set() if again else set(AGAIN)) and all(type(x) is str for x in (*names.values(), *others))
+             and len({*names.values(), *others}) == len(names) + len(others), "other parts than an update has")
         for role, run in runs.items():
             need(set(run) == {"predicate", "side", "methods"} and run["predicate"] == names[role], f"another {role}")
             need(run["methods"], f"no method for {names[role]}")
@@ -145,8 +159,13 @@ class Plan:
                 if name == "search" and role in ("old", "new"):
                     need(len(arg) == 1 and type(arg[0]) is int and last < arg[0] <= MOST_COLUMNS, f"a limit of {arg} for {names[role]}")
                     last = arg[0]
+                elif name == "only":
+                    need(again and k == 0 and len(arg) == 2 and arg[0] == names["again"] and type(arg[1]) is int
+                         and 1 <= arg[1] <= S.MAX_ITEMS, f"a pick again for {arg}")
                 else:
                     need(not arg and (k == len(run["methods"]) - 1 or name == "add"), f"{name} of {names[role]} isn't the last")
+        need(runs["pick"]["methods"] == ([["only", names["again"], runs["pick"]["methods"][0][-1]]] if again else []) + [["pick"]],
+             "a pick that can't be made for all")
         need(runs["predicate"]["methods"] in ([["add"]], [["add"], ["recount"]]), "a count that is never added to")
         side = {role: run["side"] for role, run in runs.items()}
         need(runs["old"]["methods"] == runs["new"]["methods"] and len({side[r] for r in ("old", "new", "lost", "won")}) == 1,
@@ -154,12 +173,14 @@ class Plan:
         need(side["pick"] == "gpu" or "gpu" not in side.values(), "a card without the pick's tables")
         # what stays, and what crosses
         copies = ["gpu"] if side["pick"] == "gpu" else []
-        tables, degree = [t["table"] for t in plan["kept"]], plan["degree"]
-        need(bool(degree) == bool(pick["degree"]) and degree not in {*names.values(), u["gone"], u["come"], u["links"]}, "another degree")
-        need(sorted(tables) == sorted([u["links"], u["span"], *([degree] if degree else [])]), "other tables")
+        tables = [t["table"] for t in plan["kept"]]
+        need(bool(degree) == bool(pick["degree"]) and degree not in {*names.values(), *others}, "another degree")
+        need(sorted(tables) == sorted([u["links"], u["span"], *([degree] if degree else []), *([names["pick"]] if again else [])]),
+             "other tables")
         for t in plan["kept"]:
-            need(t == {"table": t["table"], "owner": "cpu", "copies": copies, **CONTRACTS["table"]}, f"table {t}")
-        due = [(t, "copy", "cpu", "gpu", ["start", "commit", "rebuild"]) for t in tables for _ in copies]
+            need(t == ({"table": t["table"], "owner": side["pick"], "copies": [], **CONTRACTS["picks"]} if t["table"] == names["pick"] else
+                       {"table": t["table"], "owner": "cpu", "copies": copies, **CONTRACTS["table"]}), f"table {t}")
+        due = [(t, "copy", "cpu", "gpu", ["start", "commit", "rebuild"]) for t in tables for _ in copies if t != names["pick"]]
         if side["old"] == "gpu":
             due += [(names[r], "layout", "cpu", "gpu", ["update"]) for r in ("old", "new")]
             due += [(names[r], "counts", "gpu", "cpu", ["update"]) for r in ("lost", "won")]
@@ -167,7 +188,8 @@ class Plan:
             when = ["start", "recount"] if ["recount"] in runs["predicate"]["methods"] else ["start"]
             due += [(sweep["closure"], "layout", "cpu", "gpu", when), (names["span"], "counts", "gpu", "cpu", when)]
         if side["pick"] == "gpu":
-            due.append((names["pick"], "answers", "gpu", "cpu", ["answer"]))
+            due += [(names["again"], "nodes", "cpu", "gpu", ["update"])] if again else []
+            due.append((names["pick"], "answers", "gpu", "cpu", ["update", "answer"] if again else ["answer"]))
         want = [{"what": what, "kind": kind, "from": a, "to": b, "when": when, **CONTRACTS[kind]} for what, kind, a, b, when in due]
 
         def in_order(xs: List[Any]) -> List[str]:
@@ -277,13 +299,17 @@ def cpp(plan: Plan) -> str:
         "combine": [f"if ((bad = count_side<W>({which}, scratch, many, cols, most, {_COMBINE[op]}, sums, work))) return bad;"
                     for op, which in u["combine"]],
         "sweep.seed": _lines(_SEED, seed), "sweep.visit": _lines(_VISIT, visit),
-        "pick": [_pick_line(*op) for op in S._pick_ops(plan.pick)]}
-    out = []
+        "pick": [_pick_line(*op) for op in S._pick_ops(plan.pick)],
+        # without it nobody asks: every pick is made
+        "again.edited": _lines(_SEARCH, plan.again["edited"]) if plan.again else ["(void)x;"],
+        "again.offers": _lines(_SEARCH, plan.again["offers"]) if plan.again else ["(void)x;"]}
+    out, left = [], set(parts)
     for line in TEMPLATE.read_text().split("\n"):
         code, mark, name = line.partition("//@ ")
-        out += [code + x for x in parts.pop(name)] if mark and not code.strip() else [line]
-    if parts:
-        raise AssertionError(f"ptx_search.cpp has no place for {sorted(parts)}")
+        out += [code + x for x in parts[name]] if mark and not code.strip() else [line]
+        left.discard(name if mark else None)
+    if left:
+        raise AssertionError(f"ptx_search.cpp has no place for {sorted(left)}")
     return "\n".join(out)
 
 
@@ -311,12 +337,13 @@ class HostOps(N.Native):
         "search_close": (None, (_P,)),
         "search_clean": (ctypes.c_int32, (_P,)),
         "search_set": (ctypes.c_int32, (_P, *_LINKS, _M, N._u32, _M, _M, _M, *_MADE)),
+        "search_again": (ctypes.c_int32, (_P, *_LINKS, _M, *[N._u32] * 5, _M, N._u32, _M, _M, _M, *_MADE)),
         "search_bits": (ctypes.c_int32, (_P, *_LINKS, _M, N._u32, _M, _M, *_MADE)),
         "search_change": (ctypes.c_int32, (_P, *_LINKS, *_LINKS, _M, N._u32, _M, _M, *_MADE)),
         "search_take": (ctypes.c_int32, (_P, N._u64, N._u32, N._i64, N._u64)),
         "search_free": (None, (_P,)),
         "search_sweep": (ctypes.c_int32, (*N._ROWS, _U, _M, N._u32)),
-        "search_pick": (ctypes.c_int32, (_U, N._u32, N._u32, _M, N._u32, N._u32, N._u32, _U, N._u32)),
+        "search_pick": (ctypes.c_int32, (_U, N._u32, N._u32, _M, N._u32, N._u32, N._u32, _M, N._u32, _U, N._u32)),
     }
 
     def __init__(self, plan: Plan, *, threads: Optional[int] = None, memory: int = MEMORY, flags: Sequence[str] = (*N.FLAGS, "-pthread"),
@@ -341,13 +368,15 @@ class HostOps(N.Native):
         N._ok(status)
         return counts
 
-    def pick_all(self, tables: Mapping[str, np.ndarray]) -> np.ndarray:
+    def pick(self, tables: Mapping[str, np.ndarray], who: Optional[np.ndarray] = None) -> np.ndarray:
+        """The answers of the nodes ``who``, or of all."""
         n, at = len(tables["at"]), {k: N._as_u32(t) for k, t in tables.items()}
         if any(len(at[k]) != n for k in ("used", "degree", "spans")):
             raise ValueError("not the tables of a pick")
-        picks = np.empty(n, np.uint32)
+        who = None if who is None else N._as_u32(who)
+        picks = np.empty(n if who is None else len(who), np.uint32)
         N._ok(self.lib.search_pick(n, N._at(at["at"]), N._at(at["used"]), len(at["to"]), N._at(at["to"]), N._at(at["degree"]),
-                                   N._at(at["spans"]), self.threads, N._at(picks)))
+                                   N._at(at["spans"]), len(picks), None if who is None else N._at(who), self.threads, N._at(picks)))
         return picks
 
 
@@ -439,6 +468,25 @@ class Scratch:
             work.add(done)
             return out[0].astype(np.int64)
 
+    def again(self, view: D.View, parents: np.ndarray, before: Sequence[np.ndarray], after: Sequence[np.ndarray], edited: np.ndarray,
+              work: D.Work, most_nodes: int) -> np.ndarray:
+        """Who can have another pick, in order: ``edited``, and those with a link in ``view`` to one of ``parents`` that has another
+        offer. ``before`` and ``after`` are (numbers of children, counts) of each. ``D.TooWide`` as for ``set``."""
+        with self._call():
+            links, _keep = self._links(view)
+            tables = [N._as_u32(t) for t in (parents, *before, *after)]
+            if len(tables) != 5 or any(len(t) != len(parents) for t in tables):
+                raise ValueError("not two tables for the parents, before and after")
+            edited = N._as_u32(edited)
+            status, out, done = self._run("search_again", *links, len(parents), *map(N._at, tables), len(edited), N._at(edited), most_nodes,
+                                          self._most(work))
+            if status == TOO_MANY:
+                raise D.TooWide(f"over {most_nodes:,} nodes that may pick again")
+            if status:
+                work.over()
+            work.add(done)
+            return out[0].astype(np.int64)
+
     def bits(self, view: D.View, cols: np.ndarray, work: D.Work) -> Tuple[np.ndarray, np.ndarray]:
         """(the nodes that the search from ``cols`` comes to, in order, the words of each with a bit per column)."""
         with self._call():
@@ -475,4 +523,7 @@ class HostEngine(D.NumpyEngine):
         return self.ops.sweep_rows(layout)
 
     def pick_all(self) -> None:
-        self.answers = self.ops.pick_all(self.tables)
+        self.answers = self.ops.pick(self.tables)
+
+    def pick_some(self, who: np.ndarray) -> None:
+        self.answers[who] = self.ops.pick(self.tables, who)
