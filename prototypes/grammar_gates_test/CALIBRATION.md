@@ -10,6 +10,8 @@ Written before it runs. It asks one thing: with the penalties as practice settle
 - **Broken and unsure:** 14 and 1 of 481, as in practice.
 - **Too few answers:** a run with fewer than 1,300 usable, 180 wrong or 350 verbs is one that the test's own limits would have stopped. It is counted among the 200 and shown, and never counts as *help*. Agreement isn't looked at, since planted answers have no second reader.
 
+- **Once:** before the first run, the commit, the hashes of what goes in and the runs of each part are written down in one fixed place, and with that mark nothing begins again. At the end the claim and the limits are worked out again from each run's own numbers. One run with another seed was done before, only to see how long it takes (1.5 seconds). It counts for nothing.
+
 **What stops us.** The test is read as planned only if both hold:
 
 1. Where kinds don't differ (0), *the microtheories help* comes up in at most 10 of 200 runs.

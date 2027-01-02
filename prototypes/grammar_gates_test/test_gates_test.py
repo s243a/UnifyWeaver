@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -402,16 +403,54 @@ class Settled(unittest.TestCase):
 
     def test_summary(self):
         import calibrate_settled as c
-        def rows(none, clear, under=0):
-            return [{'spread': s, 'run': n, 'claim': 'the microtheories help' if n < {0.0: none, 1.0: clear}.get(s, 50) else 'inconclusive', 'first': [0, 0, 0], 'second': [0, 0, 0],
-                     'under': ['wrong'] if s == 1 and n < under else [], 'right': dict.fromkeys(c.RIGHT, .5)} for s in c.SPREADS for n in range(c.RUNS)]
+
+        def rows(none, clear, few=0):
+            out = []
+            for s in c.SPREADS:
+                for n in range(c.RUNS):
+                    helps = n < {0.0: none, 1.0: clear}.get(s, 50)
+                    first = [.1, .05, .2] if helps else [0.0, -.1, .1]
+                    out.append({'spread': s, 'run': n, 'claim': score.claim(first, first), 'first': first, 'second': first, 'usable': 1900, 'wrong': 179 if s == 1 and n < few else 180, 'verbs': 500, 'right': dict.fromkeys(c.RIGHT, .5)})
+            return out
         for args, good in (((10, 160), True), ((11, 160), False), ((10, 159), False), ((0, 165, 5), True), ((0, 164, 5), False)):
             self.assertEqual(c.summed(rows(*args))['the test may be read as planned'], good, args)
         self.assertEqual(c.summed(rows(0, 165, 5))['table'][3]['stopped by a floor'], 5)
         for bad in (rows(0, 200)[1:], rows(0, 200) + rows(0, 200)[:1]):
             with self.assertRaises(SystemExit):
                 c.summed(bad)
+        for change in ({'claim': 'the microtheories help'}, {'first': [0.0, float('nan'), .1]}, {'first': [0.0, .2, .1]}, {'usable': 1900.0}, {'right': {}}, {'more': 1}):
+            with self.assertRaises(SystemExit):
+                c.summed([{**rows(0, 200)[0], **change}, *rows(0, 200)[1:]])
         self.assertEqual(c.between(0, 200), [0.0, .019])
+
+    def test_once(self):
+        """The whole way with two short rows, in a small repository of its own."""
+        with tempfile.TemporaryDirectory() as top:
+            mine, env = f'{top}/repo/test', {**os.environ, 'HOME': f'{top}/home', 'PYTHONDONTWRITEBYTECODE': '1'}
+            shutil.copytree(HERE, mine, ignore=shutil.ignore_patterns('__pycache__', 'test_*', 'calibration_settled.json'))
+            with open(f'{mine}/calibrate_settled.py') as f:
+                code = f.read()
+            code = code.replace('(0.0, 0.25, 0.5, 1.0), 200, 20270102', '(0.0, 1.0), 2, 5')
+            git = lambda *a: subprocess.run(['git', '-C', f'{top}/repo', '-c', 'user.name=t', '-c', 'user.email=t@example.com', *a], check=True, capture_output=True, text=True).stdout.strip()
+
+            def go(*words, fails=None):
+                r = subprocess.run([sys.executable, f'{mine}/calibrate_settled.py', *words], env=env, capture_output=True, text=True)
+                self.assertEqual((r.returncode == 0, (fails or '') in r.stderr), (fails is None, True), r.stderr[-600:])
+            with open(f'{mine}/calibrate_settled.py', 'w') as f:
+                f.write(code)
+            git('init', '-q')
+            git('add', '-A')
+            git('commit', '-qm', 'x')
+            head, state = git('rev-parse', 'HEAD'), f'{top}/home/.local/state/unifyweaver/grammar_gates_test/calibration'
+            go('0' * 40, fails='not the commit')
+            self.assertFalse(os.path.exists(state))
+            go(head)
+            with open(f'{mine}/run/calibration_settled.json') as f:
+                made = json.load(f)
+            self.assertEqual((made['began']['commit'], [t['runs'] for t in made['table']], len(made['raw'])), (head, [2, 2], 4))
+            os.unlink(f'{mine}/run/calibration_settled.json')               # as after a crash
+            go(head, fails='began before')
+            go('part', '0', 'x', fails='another mark')
 
 
 if __name__ == '__main__':
