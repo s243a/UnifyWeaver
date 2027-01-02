@@ -1,0 +1,180 @@
+{
+ "began": {
+  "began": "2027-01-02T15:22:02+00:00",
+  "commit": "f9a9b24696af70027da4dc546891485f9eb5fd0f",
+  "deals": "339837f8b57437c0d8b29f9722b4baaf9070c08ce6c10bd08bae2e977e8f3b9e",
+  "files": {
+   "CALIBRATION.md": "864f28a93a2b485eb08c23f21e9e99ad2453385c8559729d5ee5cf6a30f4926e",
+   "arms.py": "d89ce0c99509470cd129932f86bed4fd9bd2f6a59cd5f1deb97faf01f5a202b7",
+   "calibrate_settled.py": "816906a39dee93ebae4cad04e6b69a435599f8b6230ff975d773e193c757da55",
+   "items.json": "810b1501c512d6f3d177f39aad03e2cc37fdffdd4996b75f7446377d28f699c5",
+   "run/settled.json": "6b8717580bccf272e6ef506e1cb19d2dba9d383f593fcb0a6a4aa1099d49962e",
+   "score.py": "4e25b0a822b087c2dd5f3c0b15c50df04601382daae8ccaea6ac4a897e21d288",
+   "settings.json": "58f0e8a5eebab9bf4e1ff7e6f7b071c3812385ca3174e2ad84fc178aaf98c32c"
+  },
+  "parts": {
+   "0": "e713908fbcff803f049ebcf49b6006475f304123723d016346419cf829c1d239",
+   "1": "1ffbc6a60f7bfa24527c71c6cdc3dc053c59b88f518ca0008622478672bc122d",
+   "2": "ca55a99e0928b222a81f39ad0d5a912f4d5c0c9bd044d58193beb32f03b86cdc",
+   "3": "1d96b1b771c80d19767c014cb97686cb4329fd1c8ae8a1260b952ee8efa1e018"
+  },
+  "penalty": {
+   "cross": 6.0,
+   "embedding": 10.0,
+   "kind": 12.0,
+   "rule": 0.05,
+   "strength": 5.0,
+   "type": 2.0
+  },
+  "runs": 200,
+  "seed": 20270102,
+  "spreads": [
+   0.0,
+   0.25,
+   0.5,
+   1.0
+  ],
+  "versions": {
+   "numpy": "2.5.3",
+   "python": "3.13.18"
+  }
+ },
+ "gates passed": {
+  "0.0": true,
+  "1.0": true
+ },
+ "mark": "4728860660f88a9d40d89cb2ed54f7a269c01ac351a9acefad661d17b6d6dd63",
+ "raw": {
+  "part_0.jsonl": "c0354afc1a6d7fb781d84450ac7ccdffc0f20811be0df56575cb2ee3194cc1df",
+  "part_1.jsonl": "337fbaec873a0da9fb11f485143f31cb0919b7ec776ae5217b2fce1a05164b39",
+  "part_2.jsonl": "7a6006d6c2792232d8bdc9133a5c7a42a5952eb83b1973a7a123a52e30227ff1",
+  "part_3.jsonl": "3639d2f94a1a1664b5326f8c33486bac0e2735d616137baf020bbdbefde00aed"
+ },
+ "table": [
+  {
+   "help, 95%": [
+    0.003,
+    0.036
+   ],
+   "inconclusive": 166,
+   "mean gain over shuffled kinds": 0.0003,
+   "mean gain over the rules": -0.0012,
+   "right, mean and middle 95% of runs": {
+    "motion": [
+     0.471,
+     0.42,
+     0.528
+    ],
+    "passive": [
+     0.984,
+     0.975,
+     0.993
+    ],
+    "transitive": [
+     0.94,
+     0.925,
+     0.953
+    ]
+   },
+   "runs": 200,
+   "spread": 0.0,
+   "stopped by a floor": 0,
+   "the microtheories help": 2,
+   "they hurt": 32
+  },
+  {
+   "help, 95%": [
+    0.054,
+    0.132
+   ],
+   "inconclusive": 175,
+   "mean gain over shuffled kinds": 0.0022,
+   "mean gain over the rules": 0.0007,
+   "right, mean and middle 95% of runs": {
+    "motion": [
+     0.476,
+     0.403,
+     0.542
+    ],
+    "passive": [
+     0.983,
+     0.974,
+     0.992
+    ],
+    "transitive": [
+     0.94,
+     0.92,
+     0.956
+    ]
+   },
+   "runs": 200,
+   "spread": 0.25,
+   "stopped by a floor": 0,
+   "the microtheories help": 17,
+   "they hurt": 8
+  },
+  {
+   "help, 95%": [
+    0.32,
+    0.454
+   ],
+   "inconclusive": 118,
+   "mean gain over shuffled kinds": 0.0061,
+   "mean gain over the rules": 0.0046,
+   "right, mean and middle 95% of runs": {
+    "motion": [
+     0.471,
+     0.364,
+     0.568
+    ],
+    "passive": [
+     0.984,
+     0.972,
+     0.993
+    ],
+    "transitive": [
+     0.939,
+     0.91,
+     0.961
+    ]
+   },
+   "runs": 200,
+   "spread": 0.5,
+   "stopped by a floor": 0,
+   "the microtheories help": 77,
+   "they hurt": 5
+  },
+  {
+   "help, 95%": [
+    0.828,
+    0.918
+   ],
+   "inconclusive": 24,
+   "mean gain over shuffled kinds": 0.0202,
+   "mean gain over the rules": 0.0185,
+   "right, mean and middle 95% of runs": {
+    "motion": [
+     0.473,
+     0.298,
+     0.63
+    ],
+    "passive": [
+     0.984,
+     0.964,
+     0.994
+    ],
+    "transitive": [
+     0.942,
+     0.905,
+     0.971
+    ]
+   },
+   "runs": 200,
+   "spread": 1.0,
+   "stopped by a floor": 0,
+   "the microtheories help": 176,
+   "they hurt": 0
+  }
+ ],
+ "the test may be read as planned": true
+}

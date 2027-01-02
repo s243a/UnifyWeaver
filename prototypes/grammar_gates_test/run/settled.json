@@ -1,0 +1,17 @@
+{
+ "from": {
+  "practice_receipts.json": "75a5f538a16bcfca7b4dc0d3684a8ea32bcf382d474474f2ba7016bd29739153",
+  "practice_votes.json": "628817ac807d82db16fd90137da0bc8d72af5efb12b46c0a229cc9ee17533475",
+  "ready.json": "53fe1a854a2bb1bc0964320e9d8034ec474a656e2dcf4fb6f946288753ae1fd8",
+  "settings.json": "58f0e8a5eebab9bf4e1ff7e6f7b071c3812385ca3174e2ad84fc178aaf98c32c",
+  "vectors": "fa77fb60a392c7dc89314c4bc4756e617b024a1603e15ca5f53c3a985792f5e1"
+ },
+ "penalty": {
+  "cross": 6.0,
+  "embedding": 10.0,
+  "kind": 12.0,
+  "rule": 0.05,
+  "strength": 5.0,
+  "type": 2.0
+ }
+}

@@ -1,0 +1,53 @@
+{
+ "embed": {
+  "began": "2027-01-02T15:11:47+00:00",
+  "inputs": {
+   "audit": "0e9c1a4e28b9ad6295d0df32695757bf9dfd339c0f03bb72128db2cd98593a56",
+   "commit": "59cce48b1b2ad4e3a89e4a6c68b7bea42aa01717",
+   "files": {
+    "config.json": "5dfb0363cd0243be179c03bcaafd1542d0fbb95e8cbcf575fff3e229342adc2f",
+    "model.safetensors": "45bfa60070649aae2244fbc9d508537779b93b6f353c17b0f95ceccb1c5116c1",
+    "special_tokens_map.json": "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3",
+    "tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+    "tokenizer_config.json": "ae83fa6ca0333117ff12606020af925d648667ef70d92ff7f27d781ba0ca4544",
+    "vocab.txt": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+   },
+   "how": {
+    "batch": 32,
+    "device": "cpu, float32",
+    "number": "mean over its tokens, length 1, six decimals",
+    "text": "query: + the whole sentence",
+    "threads": 1
+   },
+   "model": "intfloat/e5-small-v2",
+   "readings": 498,
+   "ready": "53fe1a854a2bb1bc0964320e9d8034ec474a656e2dcf4fb6f946288753ae1fd8",
+   "receipts": "75a5f538a16bcfca7b4dc0d3684a8ea32bcf382d474474f2ba7016bd29739153",
+   "revision": "ffb93f3bd4047442299a41ebb6fa998a38507c52",
+   "roster": "fc161ac11de4bae1b2b602c6bfbf87ac8e2081c358a611db93c6674ad570a1e1",
+   "sentences": "dcb79fd8b79a1b2955fb6bc9c623df80f2416d048375450c8ff8ad24b8735bd2",
+   "size": 384,
+   "versions": {
+    "numpy": "2.2.6",
+    "python": "3.10.12",
+    "tokenizers": "0.22.2",
+    "torch": "2.13.0",
+    "transformers": "5.14.1"
+   },
+   "votes": "628817ac807d82db16fd90137da0bc8d72af5efb12b46c0a229cc9ee17533475"
+  }
+ },
+ "made": {
+  "embed": "93ad9b9923727b56c427756d12e0a13d12d165a06d9cee1bb36a220b4f0a96f1",
+  "ended": "2027-01-02T15:11:58+00:00",
+  "readings": 498,
+  "size": 384,
+  "vectors": "fa77fb60a392c7dc89314c4bc4756e617b024a1603e15ca5f53c3a985792f5e1"
+ },
+ "settle": {
+  "began": "2027-01-02T15:12:01+00:00",
+  "inputs": "a567b99556d42d1051e4887334ff7bfa08aed05fdde7ab530e07768834c67281",
+  "vectors": "fa77fb60a392c7dc89314c4bc4756e617b024a1603e15ca5f53c3a985792f5e1"
+ },
+ "settled": "6b8717580bccf272e6ef506e1cb19d2dba9d383f593fcb0a6a4aa1099d49962e"
+}
