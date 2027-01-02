@@ -24,6 +24,7 @@ from urllib.parse import unquote, urlsplit
 RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
 ID = re.compile(r"/id(\d+)")
 KINDS = ("Tree", "RefPearl", "SectionPearl", "PagePearl", "UserAccount")
+DATE = re.compile(r"20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d")    # sorts as text
 BEFORE = "2026-01-01"           # a moved entry gets a new date, so an old date also means not moved since
 
 
@@ -226,8 +227,8 @@ def build(e, g, within=None, before=BEFORE, skip=()):
         if within not in e.above[x]:
             counts["outside the named folder"] += 1
             continue
-        if not re.match(r"\d{4}-\d\d-\d\d", e.filed[x]):
-            raise PoolError("an entry has no date")
+        if not DATE.fullmatch(e.filed[x]):
+            raise PoolError("an entry has no date, or one in another format")
         if e.filed[x] >= before:
             counts["filed too late"] += 1
             continue
@@ -257,10 +258,11 @@ def build(e, g, within=None, before=BEFORE, skip=()):
              "order": n}
             for n, p in enumerate(ps)), key=lambda v: (v["title"], v["id"]))})
         main = str(g.number[stands[e.parent[x]]])
-        # Parents that John had a folder for when he filed x, as far as dates show: the main parent, and any other folder
-        # with an earlier date. A folder moved since has a later date and isn't counted. Nor is one inside x.
-        homes = [str(p) for p in ps if str(p) == main or any(
-            "0" < e.filed.get(y, "") < e.filed[x] and x not in e.above[y] for y in have.get(g.names[p], ()))]
+        # Parents that John had a folder for when he filed x, as far as dates show: the main parent, and any other
+        # folder with an earlier date. A folder moved since has a later date and isn't counted. Nor is one inside x,
+        # or one whose date isn't in the one format that can be compared as text.
+        earlier = lambda y: (DATE.fullmatch(e.filed.get(y, "")) and e.filed[y] < e.filed[x] and x not in e.above[y])
+        homes = [str(p) for p in ps if str(p) == main or any(map(earlier, have.get(g.names[p], ())))]
         answers[ident] = {"main": main, "branch": branch(e, x, within), "year": e.filed[x][:4], "homes": sorted(homes)}
     order = sorted(range(len(roster)), key=lambda i: roster[i]["title"])
     return [roster[i] for i in order], answers, counts

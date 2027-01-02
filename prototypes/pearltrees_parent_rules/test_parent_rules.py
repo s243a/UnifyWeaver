@@ -169,7 +169,9 @@ def test_homes_leave_out_a_folder_inside_the_tested_one(graph):
 
 
 @pytest.mark.parametrize("date,counts", [
-    ("2025-02-28T23:59:59", True), ("2025-03-01T00:00:00", False), ("2026-10-10T00:00:00", False), ("", False)])
+    ("2025-02-28T23:59:59", True), ("2025-03-01T00:00:00", False), ("2026-10-10T00:00:00", False),
+    ("", False), ("unknown", False), ("2024", False), ("2024-01-01", False), ("2024-1-01T00:00:00", False),
+    ("01/02/2024", False), ("2024-01-01T00:00:00+05:00", False), ("2024-13-01T00:00:00", False)])
 def test_only_folders_filed_before_the_tested_one_enter_the_second_view(graph, date, counts):
     """The tested folder was filed on 2025-03-01. Its main parent always counts, whatever its own date."""
     m = MadeUp()

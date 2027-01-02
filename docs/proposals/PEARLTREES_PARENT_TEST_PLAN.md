@@ -94,7 +94,8 @@ parents, with only those as candidates. A folder inside the tested one doesn't c
 its home.
 
 Only folders that were there when he filed the tested one should count. So apart from the main parent, a folder counts only
-if its own date is earlier. Pearltrees renews a date when a folder is moved, so a folder moved since is left out as unclear.
+if its own date is earlier. Pearltrees renews a date when a folder is moved, so a folder moved since is left out as unclear. So
+is one whose date isn't in the export's one date format.
 Dates still can't prove where a folder was at the time, or that he had it in mind.
 
 This is a check on the first view, which stays the main one. It can't take the effect of browsing away.
