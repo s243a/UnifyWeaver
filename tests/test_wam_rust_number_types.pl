@@ -33,8 +33,12 @@
 % Every operator on every pair of numbers.
 % ---------------------------------------------------------------------
 
-xn_numbers([0, 1, 2, -1, -7, 3, 10, 9007199254740993, 9223372036854775807,
-            -9223372036854775808, 0.0, -0.0, 1.0, 2.0, -3.0, 2.5, -0.5, 1.0e17]).
+xn_numbers(Ns) :-
+    xn_common(Common),
+    append(Common, [63, 64, -64, 12, 0.49999999999999994, 4503599627370497.5, -2.5, 1.0e19,
+                    9223372036854774784.0, -9223372036854775808.0, 1000, 0.3], Ns).
+xn_common([0, 1, 2, -1, -7, 3, 10, 9007199254740993, 9223372036854775807,
+           -9223372036854775808, 0.0, -0.0, 1.0, 2.0, -3.0, 2.5, -0.5, 1.0e17]).
 % `**` of large floats is not exact.
 xn_small([0, 1, 2, -1, -7, 3, 10, 0.0, -0.0, 1.0, 2.0, -3.0, 2.5]).
 
@@ -45,8 +49,47 @@ xn_op2(div, /).
 xn_op2(idiv, //).
 xn_op2(mod, mod).
 xn_op2(pow, **).
+xn_op2(hat, ^).
+xn_op2(max, max).
+xn_op2(min, min).
+xn_op2(rem, rem).
+xn_op2(div_floor, div).
+xn_op2(band, /\).
+xn_op2(bor, \/).
+xn_op2(xor, xor).
+xn_op2(shl, <<).
+xn_op2(shr, >>).
+xn_op2(gcd, gcd).
+xn_op2(lcm, lcm).
+xn_op2(getbit, getbit).
+xn_op2(copysign, copysign).
+xn_op2(atan2, atan2).
+xn_op2(atan_2, atan).
 xn_op1(neg, -).
 xn_op1(abs, abs).
+xn_op1(Name, Name) :-
+    member(Name, [sign, float, integer, truncate, round, ceiling, ceil, floor, float_integer_part,
+                  float_fractional_part, msb, lsb, popcount, eval]).
+xn_op1(plus, +).
+xn_op1(bnot, \).
+xn_op1(Name, Name) :- xn_near(Name), \+ xn_op2(Name, _).
+% The last digit of these is the C library's, or Rust's: they may differ by it.
+xn_near(Name) :-
+    member(Name, [sqrt, exp, log, log10, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh,
+                  asinh, acosh, atanh, atan2, atan_2]).
+% The numbers that an operator is checked on.
+xn_domain(Name, Ns) :-
+    (   memberchk(Name, [pow, hat])
+    ->  xn_small(Ns)
+    ;   memberchk(Name, [rem, div_floor, band, bor, xor, shl, shr, gcd, lcm, getbit])
+    ->  Ns = [0, 1, 2, -1, -7, 3, 10, 9007199254740993, 9223372036854775807,
+              -9223372036854775808, 2.0, 63, 64, -64, 12]
+    ;   memberchk(Name, [atan2, atan_2, copysign])
+    ->  Ns = [0, 1, -7, 9223372036854775807, -9223372036854775808, 0.0, -0.0, -3.0, 2.5]
+    ;   xn_op1(Name, _)
+    ->  xn_numbers(Ns)
+    ;   xn_common(Ns)
+    ).
 xn_rel(lt, <).
 xn_rel(gt, >).
 xn_rel(le, =<).
@@ -71,8 +114,9 @@ xn_result(E, R) :-
 xn_clause(xn_want(Name, I, J, R)) :-
     xn_numbers(Ns),
     xn_op2(Name, Op),
-    nth1(I, Ns, A), nth1(J, Ns, B),
-    (   Op == (**) -> xn_small(Small), memberchk(A, Small), memberchk(B, Small) ; true ),
+    xn_domain(Name, Domain),
+    nth1(I, Ns, A), memberchk(A, Domain),
+    nth1(J, Ns, B), memberchk(B, Domain),
     \+ xn_differs(Op, A, B),
     E =.. [Op, A, B],
     xn_result(E, R0),
@@ -86,18 +130,23 @@ xn_clause(xn_want(Name, I, 1, R)) :-
 xn_clause(xn_want(Name, I, J, R)) :-
     xn_numbers(Ns),
     xn_rel(Name, Op),
-    nth1(I, Ns, A), nth1(J, Ns, B),
+    xn_domain(Name, Domain),
+    nth1(I, Ns, A), memberchk(A, Domain),
+    nth1(J, Ns, B), memberchk(B, Domain),
     G =.. [Op, A, B],
     ( call(G) -> R = yes ; R = no ).
 
-% A negative float to a broken power is NaN here, an error in SWI-Prolog (its
-% flag float_undefined); and this division crashes SWI-Prolog 9.0.
-xn_differs(**, A, B) :- A < 0, float(B), B =\= truncate(B).
+% This division crashes SWI-Prolog 9.0.
 xn_differs(/, -9223372036854775808, -1).
+% A shift to the left by a great number: SWI-Prolog 9.0 takes some bits of the
+% count only (1 << 9007199254740993 is 2), or runs out of memory. See the unit
+% test of the shifts.
+xn_differs(<<, _, B) :- integer(B), abs(B) > 64.
+xn_differs(>>, _, B) :- integer(B), B < -64.
 
 % With a float operand a power is a float here. SWI-Prolog 9.0 gives an integer
 % for some of these, such as 1 for 2.5 ** 0.0 and for 1 ** 2.5.
-xn_float_power(**, A, B, R) :- integer(R), ( float(A) -> true ; float(B) ).
+xn_float_power(Op, A, B, R) :- memberchk(Op, [**, ^]), integer(R), ( float(A) -> true ; float(B) ).
 
 xn_clause((Head :- Body)) :-
     xn_op2(Name, Op),
@@ -121,11 +170,14 @@ xn_clause(Head) :-
     ( xn_op2(Name, _), R = none ; xn_op1(Name, _), R = none ; xn_rel(Name, _), R = no ),
     atom_concat(xn_do_, Name, Do),
     Head =.. [Do, _, _, R].
-xn_clause((Bad :- xn_want(Name, I, J, W), xn_num(I, A), xn_num(J, B), Goal, R \== W)) :-
+xn_clause((xn_agree(R, W) :- R == W, !)).
+xn_clause((xn_agree(R, W) :- float(R), float(W), W =\= 0, abs(R - W) =< 1.0e-14 * abs(W))).
+xn_clause((Bad :- xn_want(Name, I, J, W), xn_num(I, A), xn_num(J, B), Goal, Differ)) :-
     xn_name(Name),
     atom_concat(xn_bad_, Name, Bad),
     atom_concat(xn_do_, Name, Do),
-    Goal =.. [Do, A, B, R].
+    Goal =.. [Do, A, B, R],
+    ( xn_near(Name) -> Differ = (\+ xn_agree(R, W)) ; Differ = (R \== W) ).
 xn_clause((All :- \+ Bad)) :-
     xn_name(Name),
     atom_concat(xn_bad_, Name, Bad),
@@ -318,6 +370,45 @@ xn_clause((xn_t_edge_float :- X is 2.0 ** 64, X > 1.8e19, Y is 92233720368547758
 % An infinity or a NaN is an error in SWI-Prolog, a number here.
 xn_clause((xn_t_inf :- X is 1.0e300 * 1.0e300, X > 0)).
 xn_wrong(xn_t_inf).
+
+% ---------------------------------------------------------------------
+% The other functions, and named numbers.
+% ---------------------------------------------------------------------
+
+xn_clause((xn_t_fn_max :- X is max(2, 3), X == 3)).
+xn_clause((xn_t_fn_nested :- X is floor(sqrt(17)) + max(1, 2.0), X == 6.0)).
+xn_clause((xn_t_fn_compare :- max(3, 4) > pi, min(3, 4) < pi)).
+xn_clause((xn_t_fn_equal :- sqrt(16) =:= 4, gcd(12, 18) =:= 6)).
+xn_clause((xn_t_fn_call :- G = (X is max(2, 3)), call(G), X == 3)).
+xn_clause((xn_t_fn_var :- E = max(Y, 3), Y = 7, X is E, X == 7)).
+xn_clause((xn_t_fn_agg :- aggregate_all(max(abs(Y)), member(Y, [1, -3, 2]), S), S == 3)).
+xn_clause((xn_t_fn_sum :- aggregate_all(sum(max(Y, 2)), member(Y, [1, 2, 3]), S), S == 7)).
+xn_clause((xn_t_fn_left :- 3 is max(2, 3))).
+xn_clause((xn_t_fn_left_f :- 4 is sqrt(16))).
+xn_clause((xn_t_name_pi :- X is pi, X > 3.1415926, X < 3.1415927)).
+xn_clause((xn_t_name_e :- X is e, X > 2.7182818, X < 2.7182819)).
+xn_clause((xn_t_name_epsilon :- X is epsilon, X > 0, 1.0 + X > 1.0, 1.0 + X / 2 =:= 1.0)).
+xn_clause((xn_t_name_inf :- X is inf, X > 1.0e308, -X < -1.0e308)).
+xn_clause((xn_t_name_nan :- X is nan, \+ X =:= X)).
+xn_clause((xn_t_name_sum :- aggregate_all(sum(pi), member(_, [a, b]), S), S > 6.28, S < 6.29)).
+xn_clause((xn_t_name_arg :- E = pi, X is E + 1, X > 4.14, X < 4.15)).
+xn_clause((xn_t_name_next :- X = pi, Y is X + 1, Z is Y - 1, Z > 3.14)).
+xn_clause((xn_t_nan_max :- X is max(nan, 1), X == 1, Y is max(1, nan), Y == 1, Z is min(nan, 1), Z == 1)).
+xn_clause((xn_t_nan_sign :- X is sign(nan), \+ X =:= X)).
+% No number: an error in SWI-Prolog, a failure here.
+xn_clause((Head :- catch(X is E, _, fail), number(X))) :-
+    nth1(I, [sqrt(-1), log(0), log(0.0), log(-1), exp(1000), acos(2), asin(-2), acosh(0.5), atanh(1),
+             atanh(2), sinh(1000), sin(inf), sin(nan), sqrt(inf), float_integer_part(inf), msb(0), lsb(0),
+             popcount(-1), getbit(-1, 0), gcd(4.0, 2), 7.0 rem 2, 7 rem 0, 7.0 div 2, 7 div 0, 2.0 << 1,
+             \ 2.0, 0 ^ -1, 0.0 ^ -1, (-8.0) ^ (1 / 3), (-8) ** 0.5, 6.0 /\ 3, foo(1), foo(1, 2), foo,
+             max(a, 1), sqrt(_)], E),
+    atom_concat(xn_t_no_number_, I, Head).
+% Left out here: each is a number in SWI-Prolog.
+xn_clause((Head :- X is E, number(X))) :-
+    nth1(I, [cputime, random(10), random_float, erf(0.5), erfc(0.5), lgamma(3.0), powm(2, 3, 5),
+             nexttoward(1, 2), truncate(1.0e19), gcd(-9223372036854775808, 0), 1 << 64], E),
+    atom_concat(xn_t_left_out_, I, Head).
+xn_wrong(Q) :- xn_clause((Q :- _)), atom(Q), sub_atom(Q, 0, _, _, xn_t_left_out_).
 
 % ---------------------------------------------------------------------
 % Install, build and run.

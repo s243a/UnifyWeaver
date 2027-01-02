@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The Rust WAM target has the other arithmetic functions.** `X is max(2, 3)` failed
+  without an error, and so did `min`, `sqrt`, `floor`, `round`, `^`, `rem`, the bit
+  operators, `pi` and about 40 more. Both machines give SWI-Prolog's results now, and a
+  result that is undefined, such as `sqrt(-1)`, fails. See
+  `docs/reports/wam_rust_arithmetic.md`.
 - **The shared WAM compiler emits a constant aggregate template.**
   `findall(x, p(_), L)` gave the first arguments of the answers in place of
   `[x, x]`, and `aggregate_all(sum(5), G, S)` added them up, because the constant
