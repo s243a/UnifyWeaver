@@ -25,11 +25,14 @@ describes these folders and nothing more.
 | *A blind pick* | *27.7* | |
 | Most descendants | 7.5 | 41 |
 
-A tie shares the credit. Each rule in the table answered all 100.
+A tie shares the credit. Each rule in the table answered all 100. The `closest_span/3` row is that rule with its limit of 32, on
+the test's candidates, which leave out a category's link to itself.
 
 `closest/3` gives a tie to the first link, so its own score would differ a little. Fewest children was right on 35 of the 93 folders
-without a tie, so with the 7 ties `closest/3` would get between 35 and 42. That takes for granted that no candidate links to
-itself, which only 8 categories in the whole graph do.
+without a tie, so with the 7 ties `closest/3` would get between 35 and 42. That is a careful bound and not a measured score. It
+holds only if none of the 100 categories and none of their candidates links to itself: the test leaves such links out of the
+candidates and the children, and `closest/3` reads them. In the whole graph 8 categories have one. Whether any is among these
+wasn't checked.
 
 ## The comparisons
 
