@@ -111,6 +111,42 @@ test_fsharp_register_numbers :-
     ;   fail_test(Test, 'two registers with one number, or a changed number')
     ).
 
+test_fsharp_register_names_refused :-
+    %% A name that no register has, and a register that the runtime has no room for.
+    Test = 'WAM-FSharp: an invalid register is an error',
+    (   forall(member(Reg, ["X0", "Y0", "A0", "X-1", "Y-1", "_XT-1", "X1.5", "X1.0", "X01", "X+1", "X 1", "X0x10",
+                            "X1e2", "X", "", "Z1", "x1", "_XT", "_X1", "7"]),
+               forall(fsharp_numbering(Goal, Reg, _), fsharp_error(Goal, domain_error(wam_register, Reg)))),
+        % 1048575 is the last number: a scratch register.
+        forall(member(Bank-Last, ['A'-262093, 'X'-262093, 'Y'-262377, '_XT'-262009]),
+               ( fsharp_register(Bank, Last, Int), Int < 1048576,
+                 More is Last + 1, format(string(Reg), '~w~w', [Bank, More]),
+                 forall(fsharp_numbering(Goal, Reg, _), fsharp_error(Goal, representation_error(wam_registers))) )),
+        fsharp_error(compile_wam_predicate_to_fsharp(user:p/1, "p/1:\n    get_variable X0, A1\n    proceed\n", [], _),
+                     domain_error(wam_register, "X0"))
+    ->  pass(Test)
+    ;   fail_test(Test, 'a register name was taken')
+    ).
+
+fsharp_numbering(fs_reg_name_to_int(Reg, Int), Reg, Int).
+fsharp_numbering(wam_fsharp_lowered_emitter:reg_to_int_fs(Reg, Int), Reg, Int).
+
+fsharp_error(Goal, Error) :-
+    catch(( wam_fsharp_target:Goal, E = none ), error(E, _), true),
+    E == Error.
+
+test_fsharp_kernel_registers :-
+    %% The code for a native kernel names its registers by their argument position,
+    %% so a kernel has at most 99 arguments.
+    Test = 'WAM-FSharp: a native kernel has at most 99 arguments',
+    (   forall(( recursive_kernel_detection:kernel_register_layout(_, Specs), member(Spec, Specs) ),
+               ( arg(1, Spec, N), between(1, 99, N) )),
+        fsharp_error(with_output_to(string(_), emit_ef_clause_fs("k/100", [input(1, atom), output(100, atom)], call(f, [reg(1)]))),
+                     type_error(between(1, 99), 100))
+    ->  pass(Test)
+    ;   fail_test(Test, 'a kernel with more arguments was taken')
+    ).
+
 fsharp_register(Bank, N, Int) :-
     format(string(Reg), '~w~w', [Bank, N]),
     wam_fsharp_target:fs_reg_name_to_int(Reg, Int).
@@ -1183,6 +1219,8 @@ run_tests :-
     test_fsharp_arg_builtin_present,
     test_fsharp_univ_builtin_present,
     test_fsharp_register_numbers,
+    test_fsharp_register_names_refused,
+    test_fsharp_kernel_registers,
     test_fsharp_template_registers,
     test_fsharp_copy_term_builtin_present,
     test_fsharp_negation_step_handler_present,

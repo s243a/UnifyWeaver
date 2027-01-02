@@ -56,30 +56,38 @@
 %% init_fsharp_wam_bindings
 init_fsharp_wam_bindings.
 
-%% fsharp_wam_register_number(+RegName, -Int) is semidet.
+%% fsharp_wam_register_number(+RegName, -Int) is det.
 %  The number of a register in the generated code, of its own for each name:
 %  A1-A99 → 1-99, X1-X99 → 101-199, Y1-Y383 → 201-583, _XT0-_XT15 → 584-599, and
-%  from 600 up the rest of each bank in turns. The runtime side is next to getReg, with isYRegister.
+%  from 600 up the rest of each bank in turns. The runtime side is next to getReg,
+%  with isYRegister. Throws for a name that is not one of these, such as X0, and
+%  for a number that the runtime has no room for (RegisterLimit).
 %
 %  `_XT<N>` holds a compound argument while the template of an aggregate is put
 %  together. Like an X register it keeps its value when the structure for it is
 %  put there (clearPutTarget).
 fsharp_wam_register_number(Reg, Int) :-
-    atom_string(RegA, Reg),
-    fsharp_wam_register_bank(Prefix, Base, Size, Turn),
-    atom_concat(Prefix, NumA, RegA),
-    atom_number(NumA, Num),
-    !,
-    (   Num < Size
-    ->  Int is Base + Num
-    ;   Int is 600 + 4 * (Num - Size) + Turn
+    (   atom_string(RegA, Reg),
+        fsharp_wam_register_bank(Prefix, First, Base, Size, Turn),
+        atom_concat(Prefix, NumA, RegA),
+        atom_number(NumA, Num), integer(Num), Num >= First,
+        atom_number(Canonical, Num), Canonical == NumA
+    ->  (   Num < Size
+        ->  Int is Base + Num
+        ;   Int is 600 + 4 * (Num - Size) + Turn
+        )
+    ;   throw(error(domain_error(wam_register, Reg), _))
+    ),
+    (   Int < 1048576
+    ->  true
+    ;   throw(error(representation_error(wam_registers), context(_, Reg)))
     ).
 
-% fsharp_wam_register_bank(?Prefix, ?Base, ?Size, ?Turn)
-fsharp_wam_register_bank('A',     0, 100, 0).
-fsharp_wam_register_bank('X',   100, 100, 1).
-fsharp_wam_register_bank('Y',   200, 384, 2).
-fsharp_wam_register_bank('_XT', 584,  16, 3).
+% fsharp_wam_register_bank(?Prefix, ?First, ?Base, ?Size, ?Turn)
+fsharp_wam_register_bank('A',   1,   0, 100, 0).
+fsharp_wam_register_bank('X',   1, 100, 100, 1).
+fsharp_wam_register_bank('Y',   1, 200, 384, 2).
+fsharp_wam_register_bank('_XT', 0, 584,  16, 3).
 
 % ============================================================================
 % Value discriminated union — mirrors Haskell `data Value`
@@ -216,6 +224,11 @@ fsharp_wam_choicepoint_type :-
 /// clause that needs more gets a longer array (regsWithRoom). Divisible by 4.
 [<Literal>]
 let MaxRegs = 600
+
+/// No register has this number or a higher one. The compiler refuses a clause
+/// that needs one, and the runtime a goal with that many arguments.
+[<Literal>]
+let RegisterLimit = 1048576
 
 type ChoicePoint =
     { CpNextPC   : int
@@ -610,6 +623,7 @@ let argRegister (i: int) : int = if i < 100 then i else MaxRegs + 4 * (i - 100)
 /// The array itself if it has register n, or else a longer copy.
 let regsWithRoom (n: int) (regs: Value array) : Value array =
     if n < regs.Length then regs
+    elif n >= RegisterLimit then failwithf \"the F# runtime has no room for register %d\" n
     else
         let longer = Array.create ((n / 64 + 1) * 64) (Unbound -1)
         Array.blit regs 0 longer 0 regs.Length

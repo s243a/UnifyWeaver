@@ -111,6 +111,36 @@ let scenario_register_banks () =
     let args = [ for i in 1 .. 700 -> Integer i ]
     let entered = { mkEmptyState () with WsRegs = regsOfArgs args }
     assertTrue "registers: 700 arguments" ([ for i in 1 .. 700 -> (getReg (argRegister i) entered).Value ] = args)
+    let refused f = try f () |> ignore; false with Failure _ -> true
+    assertTrue "registers: no array is made for a number past the limit"
+               (refused (fun () -> putReg RegisterLimit (Atom "x") (mkEmptyState ()))
+                && refused (fun () -> setReg System.Int32.MaxValue (Atom "x") regs))
+    assertTrue "registers: the last number has room" ((setReg (RegisterLimit - 1) (Atom "x") regs).Length = RegisterLimit)
+    // A choice point and a catcher keep the array as it was, shorter than the one
+    // that the machine has when it comes back to them, and it can grow again.
+    let x n = MaxRegs + 4 * n + 1
+    let short = putReg 5 (Atom "a") (mkEmptyState ())
+    let withCP = pushClauseCP 7 short
+    let grown = withCP |> putReg 5 (Atom "b") |> putReg (x 200) (Atom "high")
+    match backtrack grown with
+    | Some s ->
+        assertTrue "registers: a choice point brings its shorter array back"
+                   (s.WsRegs.Length = MaxRegs && getReg 5 s = Some (Atom "a") && getReg (x 200) s = None)
+        let again = putReg (x 300) (Atom "again") s
+        assertTrue "registers: and it grows again, without the values of the first time"
+                   (getReg (x 300) again = Some (Atom "again") && getReg (x 200) again = None && getReg 5 again = Some (Atom "a"))
+        match backtrack again with
+        | Some s -> assertTrue "registers: the choice point still has its own" (s.WsRegs.Length = MaxRegs && getReg 5 s = Some (Atom "a"))
+        | None -> assertTrue "registers: the choice point is still there" false
+    | None -> assertTrue "registers: back to the choice point" false
+    let ball = Atom "ball"
+    let running = runGoal (mkContext [| Fail; Proceed |] Map.empty)
+    let entered = (running (callGoal (Str ("=", [ Integer 1; Integer 1 ])) (Some (Unbound 7, Atom "true")) short)).Value
+    let back = (running (recover ball (entered |> putReg 5 (Atom "b") |> putReg (x 200) (Atom "high")))).Value
+    assertTrue "registers: a throw brings back the shorter array of the call"
+               (back.WsRegs.Length = MaxRegs && getReg 5 back = Some (Atom "a") && getReg (x 200) back = None)
+    assertTrue "registers: and it grows again after the throw"
+               (getReg (x 300) (putReg (x 300) (Atom "again") back) = Some (Atom "again") && short.WsRegs.Length = MaxRegs)
     assertTrue "registers: a few arguments take no longer array"
                ((regsOfArgs (List.take 99 args)).Length = MaxRegs && (regsOfArgs []).Length = MaxRegs)
 

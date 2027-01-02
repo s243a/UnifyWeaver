@@ -3755,6 +3755,8 @@ resolve_arg_spec_fs(ConfigOps, config_weighted_facts_from(ConfigKey), config_wei
 resolve_arg_spec_fs(_, Arg, Arg).
 
 emit_ef_clause_fs(Key, RegSpecs, call(FuncName, ArgSpecs)) :-
+    % The code below has the register numbers as they are, which holds up to A99.
+    forall(( member(Spec, RegSpecs), arg(1, Spec, RegN) ), must_be(between(1, 99), RegN)),
     format('    | "~w" ->~n', [Key]),
     include(is_input_reg_fs, RegSpecs, InputRegs),
     format('        let '),

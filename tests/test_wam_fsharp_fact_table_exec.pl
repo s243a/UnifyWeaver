@@ -21,6 +21,11 @@ user:edge(a, 4). user:edge(c, 5). user:edge(b, 6).
 % call-site: a rule that calls the fact-table predicate
 user:firstedge(X) :- user:edge(a, X).
 
+% Facts with more arguments than there are numbers below 100 for (argRegister):
+% wide(Row, 2 * Row, ..., 101 * Row).
+:- forall(member(Row, [1, 2, 3, 4]),
+          ( findall(X, ( between(1, 101, I), X is I * Row ), Xs), Fact =.. [wide|Xs], assertz(user:Fact) )).
+
 dotnet_available :-
     catch(( process_create(path(dotnet), ['--version'],
                            [stdout(null), stderr(null), process(Pid)]),
@@ -44,7 +49,7 @@ test(query_mode_matrix_exec) :-
     Dir = 'output/test_wam_fsharp_t9_exec',
     ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ),
     write_wam_fsharp_project(
-        [user:edge/2, user:firstedge/1],
+        [user:edge/2, user:firstedge/1, user:wide/101],
         [module_name('t9proj'), emit_mode(functions), t9_min_rows(4)], Dir),
     atomic_list_concat([Dir, '/Lowered.fs'], LoweredPath),
     read_file_to_string(LoweredPath, LSrc, []),
@@ -59,7 +64,7 @@ test(query_mode_matrix_exec) :-
                    [stdout(pipe(Out)), stderr(std), process(Pid)]),
     read_string(Out, _, OutStr), close(Out),
     process_wait(Pid, Status),
-    ( Status == exit(0), sub_string(OutStr, _, _, _, "ALL 5 PASS")
+    ( Status == exit(0), sub_string(OutStr, _, _, _, "ALL 7 PASS")
     ->  true
     ;   format(user_error, "~n[fsharp t9 test output]~n~w~n", [OutStr]),
         throw(fsharp_t9_test_failed(Status))
@@ -95,11 +100,11 @@ let testCtx : WamContext =
 let i (n: int) : Value = Integer n
 let a (s: string) : Value = Atom s
 
+let argRegisters (arg: int -> Value) = [ for n in 1 .. 101 -> (argRegister n, arg n) ]
+
 // Enumerate all solutions of `f` seeded with `regs`, reading `vars` per solution.
 let sols (f: WamContext -> WamState -> WamState option) (regs: (int * Value) list) (vars: int list) : Value list list =
-    let arr = Array.create MaxRegs (Unbound -1)
-    regs |> List.iter (fun (idx, v) -> arr.[idx] <- v)
-    let s0 = { testEmptyState with WsRegs = arr }
+    let s0 = regs |> List.fold (fun s (idx, v) -> putReg idx v s) { testEmptyState with WsRegs = Array.create MaxRegs (Unbound -1) }
     let rec loop sOpt acc =
         match sOpt with
         | None -> List.rev acc
@@ -119,12 +124,18 @@ let main _argv =
     // (+,+) membership
     let m4yes = sols lowered_edge_2 [(1, a \"a\"); (2, i 2)] []
     let m4no  = sols lowered_edge_2 [(1, a \"a\"); (2, i 3)] []
+    // wide/101: by its last argument, and the last three of the row of the first
+    let wide = sols lowered_wide_101 (argRegisters (fun n -> if n = 101 then i 303 else Unbound (200 + n)))
+    let wideRow = sols lowered_wide_101 (argRegisters (fun n -> if n = 1 then i 2 else Unbound (200 + n)))
+    let last = [argRegister 99; argRegister 100; argRegister 101]
     let cases : (string * bool) list =
         [ (\"(+,-)\",   m1 = [[i 1];[i 2];[i 4]])
           (\"(-,+)\",   m2 = [[a \"b\"]])
           (\"(-,-)\",   m3 = [[a \"a\"; i 1];[a \"a\"; i 2];[a \"b\"; i 3];[a \"a\"; i 4];[a \"c\"; i 5];[a \"b\"; i 6]])
           (\"(+,+)yes\", List.length m4yes = 1)
-          (\"(+,+)no\",  List.length m4no = 0) ]
+          (\"(+,+)no\",  List.length m4no = 0)
+          (\"101 arguments, the last one given\", wide [1; argRegister 100] = [[i 3; i 300]])
+          (\"101 arguments, the first one given\", wideRow last = [[i 198; i 200; i 202]]) ]
     let mutable fails = 0
     for (name, ok) in cases do
         if not ok then

@@ -180,6 +180,8 @@ fsharp_test('tests/test_wam_aggregate_answers.pl',
                        wam_aggregate_answers:fsharp_functions])).
 fsharp_test('tests/test_wam_fsharp_redo_answers.pl',
             'F# answers after a call, in order (interpreter + functions)', run_tests).
+fsharp_test('tests/test_wam_fsharp_fact_table_exec.pl',
+            'F# facts in line, also with more than 99 arguments', run_tests).
 fsharp_test('tests/core/test_wam_lmdb_cross_target_conformance.pl',
             'WAM LMDB cross-target conformance (F# eager/lazy/cached vs oracle; Rust opt-in)',
             run_tests).

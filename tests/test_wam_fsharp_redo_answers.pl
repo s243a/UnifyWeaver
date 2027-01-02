@@ -1127,6 +1127,32 @@ large_clause(rd_large_arguments, Clause) :-
     append(Before, [_], Is), append(Before, [none], Others), Wrong =.. [Name, 0|Others],
     member(Clause, [(rd_large_arguments(R) :- QC), Wrong, (QH :- S is Sum)]).
 
+% A compound in place of an argument past A99. What the register still holds is the
+% head's variable, which has to stay as it is.
+large_clause(rd_large_staging, Clause) :-
+    member(N, [60, 130]), numbered(N, Is, Ws, Sum), length(Vs, N), append(Vs0, [Z], Vs), append(Is0, [Last], Is),
+    atom_concat(rd_large_staging_, N, Name), atom_concat(Name, '_terms', Terms),
+    append(Is0, [_], Others), Query =.. [Name, R|Others], Head =.. [Name, R|Vs],
+    maplist([V, f(V)]>>true, Vs0, Fs0), append(Fs0, [f(Last)], Fs), Call =.. [Terms, S|Fs],
+    maplist([W, f(W)]>>true, Ws, Gs), Callee =.. [Terms, S|Gs],
+    member(Clause, [(rd_large_staging(R) :- Query), (Head :- Call, ( var(Z) -> R = S ; R = 0 )), (Callee :- S is Sum)]).
+
+% Terms with more than 99 arguments as goals.
+large_clause(rd_large_called, (rd_large_called(R) :- Goal)) :-
+    numlist(1, 130, Is), G =.. [rd_large_arguments_130, R|Is],
+    append(First, [Y, Z], Is), G2 =.. [rd_large_arguments_130, R|First],
+    W =.. [rd_large_arguments_130, 1|Is],
+    member(Goal, [(T = G, call(T)), call(G2, Y, Z), catch(G, _, R = 0), (\+ W, \+ \+ G, R = 1),
+                  (catch((G, throw(x(R))), x(R1), R = R1)), (findall(R, (W ; G), L), member(R1, L), R = R1)]).
+
+% The choice point, and the catcher, are older than the longer register array.
+large_clause(rd_large_again, (rd_large_again(R) :- Goal)) :-
+    member(Goal, [(rd_c(X), rd_large_half(X, S), X > 1, rd_large_half(X, S1), R is S + S1),
+                  (rd_c(X), catch((rd_large_half(X, S), throw(x(S))), x(S1), true), rd_large_half(X, S2), R is S1 - S2 + X)]).
+large_clause(rd_large_again, (rd_large_half(X, R) :- Body)) :-
+    numbered(120, Is, Vs, Sum), maplist([I, V, rd_step(I, V)]>>true, Is, Vs, Calls),
+    append(Calls, [R is X * 1000 + Sum], Goals), conjunction(Goals, Body).
+
 %% numbered(+N, -Numbers, -Variables, -Sum)
 numbered(N, [1|Is], [V|Vs], Sum) :-
     numlist(2, N, Is), length([V|Vs], N),
@@ -1147,7 +1173,8 @@ user:rd_sum_all([], Sum, Sum).
 user:rd_sum_all([[]|T], Sum0, Sum) :- user:rd_sum_all(T, Sum0, Sum).
 user:rd_sum_all([[f(I, _, X)|Fs]|T], Sum0, Sum) :- Sum1 is Sum0 + I * X, user:rd_sum_all([Fs|T], Sum1, Sum).
 
-:- forall(clause(large_clause(Name, _), _), assertz(user:rd(Name))),
+:- setof(Name, Clause^Body^clause(large_clause(Name, Clause), Body), Names),
+   forall(member(Name, Names), assertz(user:rd(Name))),
    forall(large_clause(_, Clause), assertz(user:Clause)).
 
 %% stated_limit(?Name, ?Answers)
