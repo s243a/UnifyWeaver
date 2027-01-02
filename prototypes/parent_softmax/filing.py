@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""The softmax on John's folders: count them, freeze them, then fit once and score once. Everything it writes is private.
+"""The softmax on John's folders. Everything it writes is private.
 
   python3 filing.py count INPUTS
+  python3 filing.py train INPUTS --out NEWFILE
   python3 filing.py freeze INPUTS --private NEWDIR --manifest NEWFILE
   python3 filing.py score --private DIR --manifest FILE --manifest-sha256 HEX
 
 INPUTS: --groups EXPORT --old EXPORT --graph GRAPH.tsv --counts COUNTS.u32 --inside ID --earlier-manifest FILE
 
 The 100 folders to learn from have to be exactly those of the Pearltrees test, by the hashes in its manifest. Needs the same
-computer and encoder as that test, on the processor and offline. Made-up inputs need --made-up. See
-docs/proposals/PARENT_SOFTMAX_DESIGN.md.
+computer and encoder as that test, on the processor and offline. Made-up inputs need --made-up.
+
+`train` uses those 100 only and can be run while the model is still being built. `freeze` and `score` spend the new folders, so
+they wait until every model that should be tested on them is ready. See docs/proposals/PARENT_SOFTMAX_DESIGN.md.
 """
 from __future__ import annotations
 
@@ -98,6 +101,10 @@ def opened(path):
     return d
 
 
+def names(roster, answers):
+    return {t["title"] for r in roster for t in [r, *r["candidates"]]} | {v["branch"] for v in answers.values()}
+
+
 def nameless(totals, words):
     """The totals as text. Stops if a category's name or a folder's number is in them."""
     text = json.dumps(totals, indent=1, ensure_ascii=False)
@@ -111,6 +118,24 @@ def nameless(totals, words):
 def cmd_count(a):
     _sets, sizes, _h = read_inputs(a)
     print("the folders to learn from are those of the Pearltrees test", PRIVATE, json.dumps(sizes, indent=1), sep="\n")
+
+
+def cmd_train(a):
+    """Fit on the 100 and say how it does on them with each branch left out. Of the new folders it gives nothing away."""
+    sets, _sizes, hashes = read_inputs(a)
+    load, files = encoder(a.made_up)
+    if os.path.lexists(a.out):
+        raise SystemExit("the file exists already, and nothing is overwritten")
+    roster, answers, left = sets[fo.LEARN]
+    cells = fo.measured(roster, load())
+    fitted_on = fo.examples(roster, cells, answers)
+    result = {"made up": a.made_up, "scope": "a sign for development: these folders were scored before",
+              "left out as housekeeping": left, **fo.learned(*fo.learn(fitted_on), cells, fitted_on),
+              "inputs": hashes, "encoder files": files, "packages": first.packages(), "code": pins.code(CODE),
+              "design": pins.sha(DESIGN)}
+    text = nameless(result, names(roster, answers) | {a.inside})
+    first.write_new(a.out, text.encode() + b"\n")
+    print(PRIVATE, text, sep="\n")
 
 
 def cmd_freeze(a):
@@ -162,9 +187,7 @@ def cmd_score(a):
     known = {s: fo.examples(new[s], cells[s], answers[s]) for s in fo.NEW}
     result = {"made up": a.made_up, "manifest": a.manifest_sha256, "scope": "describes these folders only",
               "learned": fo.learned(models, limit, outside, past_cells, fitted_on), **fo.report(cells, known, probs, limit)}
-    entries = past["roster"] + [r for s in fo.NEW for r in new[s]]
-    words = {t["title"] for r in entries for t in [r, *r["candidates"]]} | {frozen["inside"]}
-    words |= {v["branch"] for part in (past["answers"], *answers.values()) for v in part.values()}
+    words = names(past["roster"], past["answers"]).union({frozen["inside"]}, *(names(new[s], answers[s]) for s in fo.NEW))
     text = nameless(result, words)
     first.write_new(d / "result.json", text.encode() + b"\n")
     print(PRIVATE, text, sep="\n")
@@ -173,14 +196,16 @@ def cmd_score(a):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, f in (("count", cmd_count), ("freeze", cmd_freeze), ("score", cmd_score)):
+    for name, f in (("count", cmd_count), ("train", cmd_train), ("freeze", cmd_freeze), ("score", cmd_score)):
         p = sub.add_parser(name)
         p.set_defaults(run=f)
         p.add_argument("--made-up", action="store_true", help="made-up inputs, with an encoder that has no weights")
         if name != "score":
             for k in ("groups", "old", "graph", "counts", "inside", "earlier-manifest"):
                 p.add_argument(f"--{k}", required=True)
-        if name != "count":
+        if name == "train":
+            p.add_argument("--out", required=True, help="a new file in a folder that only this user can read")
+        if name in ("freeze", "score"):
             p.add_argument("--private", required=True)
             p.add_argument("--manifest", required=True)
         if name == "score":

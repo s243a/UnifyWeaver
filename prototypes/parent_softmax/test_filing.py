@@ -175,6 +175,29 @@ def test_count_freeze_and_score_once(ready, capsys):
     refused(freeze, ready, manifest="other.json", match="exists already")
 
 
+def test_training_uses_the_hundred_only(ready, capsys):
+    out = ready / "trained.json"
+    train = ["train", *inputs(ready), "--out", str(out)]
+    filing.main(train)
+    got, text = json.loads(out.read_text()), capsys.readouterr().out
+    e, sets = chosen(ready)
+    assert not any(n in text for n in e.stands_for.values()) and out.stat().st_mode & 0o077 == 0
+    assert got["learning folders, each with its branch left out"]["folders"] <= len(sets[fo.LEARN][0])
+    assert not {fo.TEST, fo.LATER, fo.OLD} & set(got) and fo.PUBLIC_MODEL not in got["weights"]
+    refused(filing.main, train, match="exists already")
+    freeze(ready)
+    assert score(ready)["learned"]["weights"][fo.ALL] == pytest.approx(got["weights"][fo.ALL], abs=1e-12)
+
+
+def test_training_reads_no_new_folder(ready, monkeypatch):
+    """Only the 100 are asked about. A new folder's name could only be encoded as the parent of one of them."""
+    heard, fake, spent = set(), rules.fake, {rules.clean_title(r["title"]) for r in chosen(ready)[1][fo.LEARN][0]}
+    monkeypatch.setattr(rules, "fake", lambda text: heard.add(text) or fake(text))
+    filing.main(["train", *inputs(ready), "--out", str(ready / "trained.json")])
+    asked = {t[len("query: "):] for t in heard if t.startswith("query: ")}
+    assert asked and asked <= spent
+
+
 def test_it_learns_how_folders_were_filed(tmp_path):
     """Filed by fewest children: the model finds it, and picks better than the closest name, which has nothing to go by."""
     t = prepare(tmp_path, world(3, 500, lambda homes, size: min(homes, key=lambda p: (size.get(p, 0), p))))

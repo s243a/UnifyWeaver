@@ -169,6 +169,9 @@ folders, three numbers and their scaling, and are published only if he says so. 
 2. Code and made-up tests, in the cloud. Done for the model, the public trial and John's folders (`filing.py`).
 3. Public trial. The counts from the full graph and the vectors of the public names come from one run on John's PC, on the
    processor, after his yes. Everything else runs in the cloud. Done once, on January 2, 2027.
-4. Count the new folders and freeze, on John's PC, after his yes. The 100 to learn from have to be the ones of the Pearltrees test, by
-   the hashes that it froze.
-5. One fit and one score, after his yes. The weights are saved before the new folders' main parents are opened. Publishing needs its own.
+4. Train on the 100 and count the new folders, on John's PC, after his yes. The 100 have to be the ones of the Pearltrees test, by the
+   hashes that it froze. This gives weights and signs for development, and no new folder's result.
+5. Plan a feature from a category's content. John said on January 1 that the three features hold too little independent information.
+6. Freeze the new folders, then one fit and one score, each after his yes. There are few and they count once, so this waits until the
+   content model can be scored in the same run. The weights are saved before the new folders' main parents are opened. Publishing
+   needs its own yes.

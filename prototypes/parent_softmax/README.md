@@ -12,7 +12,7 @@ its distance in meaning. On public examples it showed
 | `feature_table.py` | The three features of those parents, once. It needs the full graph, its counts and the pinned encoder, and refuses others |
 | `trial.py` | Checks the table against the examples, fits on one side and scores the other, once |
 | `folders.py` | Which of John's folders it learns from and is tested on, and the totals. It reads no file |
-| `filing.py` | Counts those folders, freezes them, then fits once and scores once. Everything it writes is private |
+| `filing.py` | Counts those folders, trains on the 100, and later freezes and scores the new ones once. Everything it writes is private |
 | `public_*.json*` | The table, its receipt, the mark of the one run and its result |
 
 ```bash
