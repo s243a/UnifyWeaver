@@ -660,8 +660,11 @@ except RuntimeError as e:
             self.assertIn("no device", p.stdout, p.stderr)
             (fake / "cuda" / "bindings" / "driver.py").write_text(driver % "False")       # one that can't be hidden
             code, said = self.run_it("seen", "--build", "cpu", "--like", like)
-            self.assertIn("can't be hidden from CUDA: CUDA_SUCCESS", code)
+            self.assertIn("nothing shows that the cards are hidden from CUDA: CUDA_SUCCESS", code)
             self.assertFalse((self.folder / "seen").exists())
+        said = "CUDA_ERROR_NO_DEVICE", "no cuda-python", "CUDA_SUCCESS", "?", "", "ended with code 1"
+        self.assertEqual([R.is_hidden(x, True) for x in said], [True, True, False, False, False, False])
+        self.assertEqual([R.is_hidden(x, False) for x in said], [True, False, False, False, False, False])
 
     def test_launches_on_a_card(self):
         """On the printed PTX: `cpu_counts` only picks and writes, `cpu_gpu` sweeps too, and each is counted."""

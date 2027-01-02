@@ -307,6 +307,11 @@ def hiding() -> str:
     return p.stdout.strip() if p.returncode == 0 else f"ended with code {p.returncode}"
 
 
+def is_hidden(said: str, rehearsal: bool) -> bool:
+    """Whether the driver itself finds no device. Without its bindings nothing was asked, which does for a rehearsal only."""
+    return said == "CUDA_ERROR_NO_DEVICE" or rehearsal and said == "no cuda-python"
+
+
 def child(a: argparse.Namespace) -> int:
     log = G.Log(Path(a.out) / "log.jsonl")
     try:
@@ -540,8 +545,8 @@ def watch(a: argparse.Namespace) -> int:
     elif not bad and G.sha256(graph) != want["sha256"]:
         bad.append(f"{graph} is another file")
     hides = hiding() if a.build and cardless(a) else None
-    if hides not in (None, "no cuda-python", "CUDA_ERROR_NO_DEVICE"):
-        bad.append(f"the cards can't be hidden from CUDA: {hides}")
+    if hides is not None and not is_hidden(hides, a.cpu):
+        bad.append(f"nothing shows that the cards are hidden from CUDA: {hides}")
     if bad:
         raise SystemExit("not started: " + "; ".join(bad))
     out = Path(a.out)

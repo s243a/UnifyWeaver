@@ -276,10 +276,12 @@ These times have the links, the searches, the counts and every check in them, an
 Receipts and logs are in [`build_cpu.jsonl`](../../examples/ptx_category_neighbours/results/build_cpu.jsonl) and
 [`build_cpu_counts.jsonl`](../../examples/ptx_category_neighbours/results/build_cpu_counts.jsonl).
 
-- **The answers.** Both agree with the known log in every update's moves, affected categories and number of changed counts, and in the hashes of the counts, picks and facts at the end.
+- **The answers.** For each update both logs have the same hash of its edits as the known one, and the same number of changed counts. So is the *number* of affected categories, where neither run recounted (all but two
+  updates). Which categories those were is in no log **[dot]**. The hashes of all counts, picks and facts at the end are the same.
 - **The receipt of `cpu` says `failed`, and stays so.** Its one reason is that a module named `cuda` was loaded, which the script didn't allow. PyTorch imports `cuda.bindings` where it is installed, and this
   package imports PyTorch. No kernel of ours was launched. That explains the verdict, but doesn't prove that the process never touched the card **[dot]**. The script now hides the cards
-  from such a build, looks beforehand that `cuInit` then finds no device, and no longer goes by names of modules.
+  from such a build and no longer goes by names of modules. Beforehand the driver itself has to say that it finds no device then; where its Python bindings are missing, only a rehearsal goes on. That keeps
+  the devices from the build. It doesn't show that no driver or library was loaded **[dot]**.
 - **The receipt of `cpu_counts` says `complete`:** no sweep was launched, 579 picks and 1,704 writes were.
 
 Milliseconds, medians. *Counts* is everything before the writes. Reading all picks back to the host is not in *update*: it took 1.7 (`cpu`) and 2.4 (`cpu_counts`) for a single move.
@@ -293,7 +295,7 @@ Milliseconds, medians. *Counts* is everything before the writes. Reading all pic
 
 - **For a single move `cpu_counts` takes about half the time** of the two others. It was quicker than #4769's run in 187 of 200.
 - **Counting on the processor was quicker at every size,** in 215 of the 218 updates of `cpu_counts` and in 216 of `cpu`, against the sweep on the card with its preparation.
-- **The card's pick wasn't steady,** and that is much of what made the larger updates slow. The same kernel over the same number of categories took about 4, 12, 20 or 44 ms, in stretches. 29 of 218 picks took over 12 ms in all:
+- **The card's pick wasn't steady,** and that is much of what made the larger updates slow. Launches of the same kernel over the same number of categories took about 4, 12, 20 or 44 ms, in stretches. The whole of the pick, as in the table, took over 12 ms in 29 of 218 updates:
   the first five, numbers 101 to 107, and every one from 202 on. In #4769's run none took over 6.1. A likely cause is that the card slows its clock when it has nothing to do between picks, where #4769 kept it
   busy with sweeps. The log has no clock speeds, so that is a guess.
 - **The larger sizes have few updates,** and two of the hundreds are whole recounts. At 1,000 the counts took longer in `cpu_counts` than in `cpu`, over three updates, and the log doesn't say why.
