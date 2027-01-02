@@ -54,7 +54,7 @@ def checked(rows, lines, receipt, started):
     need(receipt["table"] == hashlib.sha256(table.ft.dump(lines)).hexdigest(), "its hash differs from the receipt's")
     bound = receipt["bound to"]
     need(bound == started, "the mark written before it")
-    need(all(isinstance(bound[k], str) and re.fullmatch("[0-9a-f]{64}", bound[k]) for k in ("texts", "pairs")), "a hash")
+    need(all(isinstance(bound[k], str) and re.fullmatch("[0-9a-f]{64}", bound[k]) for k in ("texts", "plan", "writer", "pairs")), "a hash")
     need(bound["intros"] == table.summaries.INTROS, "the articles")
     need(bound["public table"] == intros.PUBLIC_TABLE and bound["encoder"] == pins.ENCODER and bound["slices"] == pins.SLICES, "the inputs")
     need(bound["pairs"] == hashlib.sha256(table.ft.dump(table.dp.build())).hexdigest(), "the pairs")

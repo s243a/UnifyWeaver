@@ -1,6 +1,7 @@
 """Tests of the direction layer, the intro reader, the table and the screen, on made-up names and a stand-in encoder."""
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -20,6 +21,7 @@ import pins  # noqa: E402
 import public_examples as pe  # noqa: E402
 import softmax as sm  # noqa: E402
 import summaries  # noqa: E402
+from test_summaries import log as clean_log  # noqa: E402
 
 # ---- pairs ---------------------------------------------------------------------------------------------------
 
@@ -299,17 +301,22 @@ def ready(tmp_path, monkeypatch):
     none = {**dict.fromkeys(intros.FIELDS), "why": "same name: no such article", "text": ""}
     kite = {"how": "main", "page": "Kite", "page number": 5, "version": 7, "why": None, "text": "A kite is a red toy."}
     lines = [{**none, **(kite if c == "Kites" else {}), "category": c} for c in intros.names(rows)]
-    both = ft.dump(summaries.joined(lines, {r["category"]: "Strong toy cords." if r["category"] == "Ropes" else "" for r in lines}))
     (tmp_path / "intros").write_bytes(ft.dump(lines))
-    (tmp_path / "texts").write_bytes(both)
     monkeypatch.setattr(summaries, "INTROS", hashlib.sha256(ft.dump(lines)).hexdigest())
-    return rows, lambda want=hashlib.sha256(both).hexdigest(): mt.main(["--intros", str(tmp_path / "intros"), "--texts", str(tmp_path / "texts"),
-                                                                       "--texts-sha256", want])
+    monkeypatch.setattr(summaries, "WORK", tmp_path / "work")
+
+    def model(text):
+        names = re.findall(r"^(\d+)\. (.+)$", text, re.M)
+        return 0, clean_log("\n".join(f"{i}. {'Strong toy cords.' if n == 'Ropes' else 'unclear'}" for i, n in names) or "ready", text)
+    plan = summaries.digest(summaries.plan(lines, rows)[1])
+    summaries.main(["write", "--intros", str(tmp_path / "intros"), "--plan-sha256", plan], ask_model=model)
+    writer = hashlib.sha256((tmp_path / "work/receipt.json").read_bytes()).hexdigest()
+    return rows, lambda want=writer: mt.main(["--intros", str(tmp_path / "intros"), "--writer-sha256", want])
 
 
 def test_the_table_is_made_once_even_after_a_crash(ready, monkeypatch, capsys):
     _rows, run = ready
-    with pytest.raises(SystemExit, match="were approved"):
+    with pytest.raises(SystemExit, match="was approved"):
         run("0" * 64)
     good, seen = rules.e5, []
 

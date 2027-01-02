@@ -2,12 +2,13 @@
 """A text for each of the 754 public categories: its article's first lines where that article fits, else a summary by a model.
 
     python3 summaries.py plan  --intros FOLDER/intros.jsonl                          what would be sent, by count and hash. Sends nothing
-    python3 summaries.py write --intros FOLDER/intros.jsonl --plan-sha256 HEX --out WORK      needs `claude`, signed in; WORK is outside the repository
+    python3 summaries.py write --intros FOLDER/intros.jsonl --plan-sha256 HEX        once. Needs `claude`, signed in
 
 `why_not` is the fixed rule for an article that doesn't fit. The model gets names and nothing else, in packets of 20 that never hold
-two names from one example. Each packet is a new session without tools, notes or settings. A try is written down before it's sent, and
-one that got no answer is never sent again. An answer in another form is kept, and its packet goes once to one more session.
-WORK keeps every answer and the programs' logs, which hold account details and stay there. `receipt.json` holds no text.
+two names from one example. Each packet is a new session without tools, notes or settings, and its log has to
+show one turn with one answer and nothing else. An answer in another form is kept, and its packet goes once to one more session.
+Anything else that goes wrong stops everything. WORK is always the same folder, so there is no second run, also after a crash. It
+keeps every try and the programs' logs, which hold account details and stay there. `receipt.json` holds no text.
 """
 from __future__ import annotations
 
@@ -31,18 +32,20 @@ import parent_rules as rules  # noqa: E402
 import pins  # noqa: E402
 
 INTROS = "1382cbf26302e94d0b5898ab61b16305191409844dc1f54969b1a51a8e6b97b7"
-MODEL, SIZE, TIMEOUT = "claude-sonnet-5-6", 20, 1800
+WORK = Path.home() / "parent-summaries-1"
+MODEL, SIZE, MOST, TIMEOUT = "claude-sonnet-5-6", 20, 120, 1800
 COMMAND = ["claude", "-p", "--model", MODEL, "--safe-mode", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
            "--disable-slash-commands", "--system-prompt", "You answer what the message asks.", "--output-format", "stream-json", "--verbose"]
-PROBE = "Say the word ready and nothing else."
-PROMPT = """Below are the names of categories that sort the articles of an encyclopedia, each with a number. They have nothing to do with each other.
+READY, UNCLEAR = "ready", "unclear"
+PROBE = "Answer with this one word, in small letters, and nothing else, not even a full stop: ready"
+PROMPT = f"""Below are the names of categories that sort the articles of an encyclopedia, each with a number. They have nothing to do with each other.
 
-Write a short, neutral description of each: what the name means, and what kind of articles belong in the category. Two to four plain sentences, at most 120 words.
+Write a short, neutral description of each: what the name means, and what kind of articles belong in the category. Two to four plain sentences, at most {MOST} words.
 
 - Go by the name alone, and take it literally. If it gives a time, a place or a way of sorting, say exactly that.
 - Say where you're unsure. Don't make up facts, examples or numbers.
 - Don't say which broader or narrower categories it belongs with.
-- If you can't tell what a name means, write only the word unclear.
+- If you can't tell what a name means, write only the word {UNCLEAR}.
 
 Answer with one line for each category, in the same order, and nothing else. Start each line with its number and a full stop, like "7. ".
 
@@ -98,9 +101,9 @@ def answers(reply, names):
     if not all(got) or [int(m[1]) for m in got] != list(range(1, len(names) + 1)):
         return None
     texts = [" ".join(m[2].split()) for m in got]
-    if any(len(t.split()) > intros.WORDS for t in texts):
+    if any(len(t.split()) > MOST or t != UNCLEAR and t.strip(".").casefold() == UNCLEAR for t in texts):
         return None
-    return {n: "" if t.rstrip(".").casefold() == "unclear" else t for n, t in zip(names, texts)}
+    return {n: "" if t == UNCLEAR else t for n, t in zip(names, texts)}
 
 
 def read(data, rows):
@@ -125,34 +128,42 @@ def digest(what):
 
 
 def session(text):
-    """One new session in an empty folder: (exit code, what it printed)."""
+    """One new session in an empty folder, with nothing of a session that this may run in: (exit code, what it printed)."""
     with tempfile.TemporaryDirectory() as empty:
         try:
-            p = subprocess.run(COMMAND, input=text.encode(), cwd=empty, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=TIMEOUT)
+            p = subprocess.run(COMMAND, input=text.encode(), cwd=empty, env={k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")},
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=TIMEOUT)
             return p.returncode, p.stdout
         except subprocess.TimeoutExpired as e:
             return None, e.stdout or b""
 
 
+QUIET = {"system init", "system thinking_tokens", "assistant", "rate_limit_event", "result"}
+
+
 def heard(log):
-    """(the answer, what the program says about its session). Stops if it was given more than the message, or another model answered."""
+    """(the answer, what the program says about its session), from a log of one turn with one answer. Stops if it holds anything else."""
     def need(ok, what):
         if not ok:
             raise SystemExit("not a clean session: " + what)
+    need(log.endswith(b"\n"), "the log is cut short")
     try:
         events = [json.loads(v) for v in log.decode().splitlines() if v.strip()]
-    except ValueError:
+        kinds = [f"system {e.get('subtype')}" if e["type"] == "system" else e["type"] for e in events]
+        need(set(kinds) <= QUIET, "it did more than answer")
+        need(kinds[:1] == ["system init"] and kinds[-1] == "result" and kinds.count("system init") == kinds.count("result") == 1, "the log isn't whole")
+        first, last, said = events[0], events[-1], [e["message"] for e in events if e["type"] == "assistant"]
+        need(len({e["session_id"] for e in events if "session_id" in e}) == 1, "more than one session")
+        need(first["tools"] == [] and first["mcp_servers"] == [] and not any(first.get(k) for k in ("slash_commands", "skills")), "it was given tools")
+        need(all(p.get("path") == "builtin" for p in first.get("plugins") or []), "it was given a plugin")
+        need(re.fullmatch(re.escape(MODEL) + r"(-\d{8})?(\[\w+\])?", first["model"]) and {m["model"] for m in said} == {first["model"].split("[")[0]}, "the model")
+        blocks = [c for m in said for c in m["content"]]
+        need({c["type"] for c in blocks} <= {"text", "thinking", "redacted_thinking"}, "a tool was asked for")
+        need(last["is_error"] is False and last["subtype"] == "success" and last["num_turns"] == 1 and len({m["id"] for m in said}) == 1, "not one whole answer")
+        need("".join(c["text"] for c in blocks if c["type"] == "text").strip() == last["result"].strip() != "", "the answer isn't the one it gave")
+        return last["result"], {"model": first["model"], "version": first["claude_code_version"], "session": first["session_id"]}
+    except (ValueError, KeyError, TypeError, AttributeError):
         raise SystemExit("not a clean session: the log can't be read") from None
-    first = [e for e in events if e.get("subtype") == "init"]
-    last = [e for e in events if e.get("type") == "result"]
-    said = [e["message"] for e in events if e.get("type") == "assistant"]
-    need(len(first) == len(last) == 1 and said and not last[0].get("is_error") and isinstance(last[0].get("result"), str), "the log isn't whole")
-    first = first[0]
-    need(not any(first.get(k) for k in ("tools", "mcp_servers", "slash_commands", "skills")), "it was given tools")
-    need(all(p.get("path") == "builtin" for p in first.get("plugins", [])), "it was given a plugin")
-    need(re.fullmatch(re.escape(MODEL) + r"(-\d{8})?(\[\w+\])?", first["model"]) and {m["model"] for m in said} == {first["model"].split("[")[0]}, "the model")
-    need(all(c.get("type") in ("text", "thinking", "redacted_thinking") for m in said for c in m["content"]), "a tool was asked for")
-    return last[0]["result"], {"model": first["model"], "version": first["claude_code_version"], "session": first["session_id"]}
 
 
 def new(path, data):
@@ -165,33 +176,44 @@ def new(path, data):
     return hashlib.sha256(data).hexdigest()
 
 
-def ask(work, name, text, ask_model):
-    """One try, written down first. (the answer, what the receipt says of it)"""
-    began = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    if (work / f"{name}.try").exists():
-        raise SystemExit(f"{name} was sent before and has no answer. Nothing was sent")
-    new(work / f"{name}.try", {"began": began, "message": hashlib.sha256(text.encode()).hexdigest()})
-    code, log = ask_model(text)
-    kept = new(work / f"{name}.log", log)
-    if code:
-        raise SystemExit(f"{name}: the program stopped with {code}")
-    if code is None:
-        raise SystemExit(f"{name}: no answer in time")
+def sha(text):
+    return hashlib.sha256(text if isinstance(text, bytes) else text.encode()).hexdigest()
+
+
+def told(work, name, text):
+    """(the answer in a try's log, what the receipt says of it)"""
+    sent, log = json.loads((work / f"{name}.try").read_bytes()), (work / f"{name}.log").read_bytes()
+    if sent["message"] != sha(text):
+        raise SystemExit(f"{name}: another message was sent")
     reply, who = heard(log)
-    return reply, {"name": name, "began": began, "message": hashlib.sha256(text.encode()).hexdigest(), **who, "log": kept,
-                   "answer": hashlib.sha256(reply.encode()).hexdigest()}
+    return reply, {**sent, **who, "log": sha(log), "answer": sha(reply)}
 
 
-def write(work, sent, ask_model):
-    """({name: text}, all tries). Every session has to have the model and the version of the first one."""
-    _ready, first = ask(work, "start", PROBE, ask_model)
-    tries, texts = [first], {}
+def ask(work, name, text, ask_model):
+    """One try, written down before it's sent. The program's output is kept, however it ends."""
+    new(work / f"{name}.try", {"began": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "message": sha(text)})
+    code, log = ask_model(text)
+    new(work / f"{name}.log", log)
+    if code != 0:
+        raise SystemExit(f"{name}: " + ("no answer in time" if code is None else f"the program stopped with {code}"))
+    return told(work, name, text)
+
+
+def write(sent, one):
+    """({name: text}, all tries), from `one(name of the try, message)`. First a message that isn't about any category."""
+    def new_session(name, text):
+        reply, got = one(name, text)
+        if tries and ([got["model"], got["version"]] != [tries[0]["model"], tries[0]["version"]] or got["session"] in {t["session"] for t in tries}):
+            raise SystemExit(f"{name}: not the model and version of the first session, or an old session")
+        tries.append({"name": name, **got})
+        return reply
+    tries, texts = [], {}
+    if new_session("start", PROBE).strip() != READY:
+        raise SystemExit("start: not the word that was asked for. No category was sent")
     for i, names in enumerate(sent):
-        for k in ("", "_again"):
-            reply, got = ask(work, f"p{i:02}{k}", message(names), ask_model)
-            tries.append({**got, "in form": (found := answers(reply, names)) is not None})
-            if [got["model"], got["version"]] != [first["model"], first["version"]] or got["session"] in {t["session"] for t in tries[:-1]}:
-                raise SystemExit(f"{got['name']}: not the model and version of the first session, or its session again")
+        for name in (f"p{i:02}", f"p{i:02}_again"):
+            found = answers(new_session(name, message(names)), names)
+            tries[-1]["in form"] = found is not None
             if found is not None:
                 break
         else:
@@ -214,11 +236,36 @@ def check(both, lines):
     """Stop unless these are whole and follow from the articles by the rule."""
     def good(t, r):
         why = why_not(r)
-        return (set(t) == {"category", "origin", "why", "text"} and t["category"] == r["category"] and t["why"] == why and isinstance(t["text"], str)
-                and len(t["text"].split()) <= intros.WORDS and (t["origin"] == "Wikipedia" and t["text"] == r["text"] if why is None
-                                                               else t["origin"] == ("model" if t["text"] else "name")))
+        if set(t) != {"category", "origin", "why", "text"} or t["category"] != r["category"] or t["why"] != why or not isinstance(t["text"], str):
+            return False
+        if why is None:
+            return t["origin"] == "Wikipedia" and t["text"] == r["text"]
+        return t["origin"] == ("model" if t["text"] else "name") and len(t["text"].split()) <= MOST
     if len(both) != len(lines) or not all(map(good, both, lines)):
         raise SystemExit("the texts aren't whole, or don't follow from the articles")
+
+
+def receipt(was, both, tries):
+    return {"plan": digest(was), "texts": sha(ft.dump(both)), "origins": dict(Counter(t["origin"] for t in both)),
+            "asked again": sum(t["name"].endswith("_again") for t in tries), **was, "tries": tries,
+            "categories and hashes": [{**{k: t[k] for k in ("category", "origin", "why")}, "words": len(t["text"].split()), "text, sha256": sha(t["text"])}
+                                      for t in both]}
+
+
+def audit(work, want, lines, rows):
+    """The texts in WORK, made again from the programs' own logs. Stops unless the receipt with this hash says the same."""
+    data = (work / "receipt.json").read_bytes()
+    if sha(data) != want:
+        raise SystemExit("this isn't the receipt that was approved")
+    sent, was = plan(lines, rows)
+    texts, tries = write(sent, lambda name, text: told(work, name, text))
+    both = joined(lines, texts)
+    check(both, lines)
+    names = {t["name"] for t in tries}
+    if (json.loads(data) != json.loads(json.dumps(receipt(was, both, tries))) or (work / "texts.jsonl").read_bytes() != ft.dump(both)
+            or {f.name for f in work.iterdir()} != {f"{n}.{k}" for n in names for k in ("try", "log")} | {"texts.jsonl", "written.jsonl", "receipt.json"}):
+        raise SystemExit("the receipt or the texts aren't what the logs say")
+    return both, was
 
 
 def main(argv=None, ask_model=session):
@@ -226,7 +273,6 @@ def main(argv=None, ask_model=session):
     ap.add_argument("what", choices=("plan", "write"))
     ap.add_argument("--intros", required=True)
     ap.add_argument("--plan-sha256", help="hash of the plan that was approved")
-    ap.add_argument("--out")
     a = ap.parse_args(argv)
     rows = intros.fit_side(pins.TABLE.read_bytes())
     lines = read(Path(a.intros).read_bytes(), rows)
@@ -236,20 +282,19 @@ def main(argv=None, ask_model=session):
         return
     if digest(was) != a.plan_sha256:
         raise SystemExit("this isn't the plan that was approved")
-    work = Path(a.out or ap.error("--out is needed")).resolve()
-    if pins.ROOT in [work, *work.parents]:
-        raise SystemExit("the texts can't go in the repository")
-    os.mkdir(work, 0o700)
-    texts, tries = write(work, sent, ask_model)
+    try:
+        os.mkdir(WORK, 0o700)
+    except FileExistsError:
+        raise SystemExit(f"{WORK.name} is there already: this was run before, and there is no second try") from None
+    texts, tries = write(sent, lambda name, text: ask(WORK, name, text, ask_model))
     both = joined(lines, texts)
     check(both, lines)
-    got = {"plan": a.plan_sha256, "texts": new(work / "texts.jsonl", ft.dump(both)), "origins": dict(Counter(t["origin"] for t in both)),
-           "asked again": sum(t["name"].endswith("_again") for t in tries), **was, "tries": tries,
-           "categories and hashes": [{**{k: t[k] for k in ("category", "origin", "why")}, "words": len(t["text"].split()),
-                                      "text, sha256": hashlib.sha256(t["text"].encode()).hexdigest()} for t in both]}
-    new(work / "written.jsonl", ft.dump([t for t in both if t["origin"] != "Wikipedia"]))
-    new(work / "receipt.json", got)
-    print(json.dumps({k: got[k] for k in ("plan", "texts", "origins", "asked again", "to write", "packets")}, indent=1))
+    got = receipt(was, both, tries)
+    new(WORK / "texts.jsonl", ft.dump(both))
+    new(WORK / "written.jsonl", ft.dump([t for t in both if t["origin"] != "Wikipedia"]))
+    done = new(WORK / "receipt.json", got)
+    audit(WORK, done, lines, rows)
+    print(json.dumps({**{k: got[k] for k in ("plan", "texts", "origins", "asked again", "to write", "packets")}, "receipt": done}, indent=1))
 
 
 if __name__ == "__main__":

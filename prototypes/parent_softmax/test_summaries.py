@@ -44,24 +44,32 @@ def test_no_packet_holds_two_names_of_one_example():
 
 
 @pytest.mark.parametrize("reply, want", [
-    ("1. About kites.\n\n2. Unclear.", {"K": "About kites.", "R": ""}), ("1. a\n2. b\n3. c", None), ("2. a\n1. b", None), ("1. a", None),
-    ("Here you are:\n1. a\n2. b", None), ("1. a\nmore\n2. b", None), ("1. " + "a " * 151 + "\n2. b", None), ("1. \n2. b", None), ("", None)])
+    ("1. About kites.\n\n2. unclear", {"K": "About kites.", "R": ""}), ("1. a\n2. Unclear.", None), ("1. a\n2. b\n3. c", None), ("2. a\n1. b", None), ("1. a", None),
+    ("Here you are:\n1. a\n2. b", None), ("1. a\nmore\n2. b", None), ("1. " + "a " * 121 + "\n2. b", None), ("1. \n2. b", None), ("", None)])
 def test_the_form_of_an_answer(reply, want):
     assert s.answers(reply, ["K", "R"]) == want
 
 
-def log(reply, session="s1", **first):
-    start = {"type": "system", "subtype": "init", "tools": [], "mcp_servers": [], "model": s.MODEL, "claude_code_version": "2", "session_id": session, **first}
-    return "\n".join(json.dumps(v) for v in (start, {"type": "assistant", "message": {"model": s.MODEL, "content": [{"type": "text", "text": reply}]}},
-                                             {"type": "result", "is_error": False, "result": reply})).encode()
+def log(reply, session="s1", model=s.MODEL, also=(), said=None, turns=1, error=False, kind="text", ids=("m1",), **first):
+    start = {"type": "system", "subtype": "init", "tools": [], "mcp_servers": [], "model": model, "claude_code_version": "2", **first}
+    answers = [{"type": "assistant", "message": {"id": i, "model": s.MODEL, "content": [{"type": "thinking", "thinking": "x"}, {"type": kind, "text": reply}]}} for i in ids]
+    end = {"type": "result", "subtype": "success", "is_error": error, "num_turns": turns, "result": reply if said is None else said}
+    return "".join(json.dumps({**v, "session_id": session}) + "\n" for v in (start, {"type": "rate_limit_event"}, *answers, *also, end)).encode()
 
 
-def test_only_a_clean_session_counts():
-    assert s.heard(log("ready"))[0] == "ready"
-    for bad in (log("x", tools=["Bash"]), log("x", model="another"), log("x", skills=["a"]), log("x", plugins=[{"path": "/a"}]), log("x")[:-20], b"no", b"",
-                log("x").replace(b'"is_error": false', b'"is_error": true'), log("x").replace(b'"type": "text"', b'"type": "tool_use"')):
-        with pytest.raises(SystemExit, match="not a clean session"):
-            s.heard(bad)
+START = {"type": "system", "subtype": "init"}
+
+
+@pytest.mark.parametrize("bad", [
+    log("x", tools=["Bash"]), log("x", model="another"), log("x", skills=["a"]), log("x", plugins=[{"path": "/a"}]), log("x", mcp_servers=["a"]),
+    log("x", said="y"), log("", said=""), log("x", turns=2), log("x", error=True), log("x", kind="tool_use"), log("x", ids=("m1", "m2")), log("x", ids=()),
+    log("x", also=[{"type": "user", "message": {}}]), log("x", also=[{"type": "system", "subtype": "hook"}]), log("x", also=[{"type": "new kind"}]),
+    log("x", also=[START]), log("x", also=[{"type": "result"}]), log("x") + log("x"), log("x").split(b"\n", 1)[1], log("x")[:-1], log("x")[:-20] + b"\n",
+    log("x").rsplit(b"\n", 2)[0] + b"\n", log("x") + b'{"type": "rate_limit_event"}\n', log("x").replace(b'"session_id": "s1"', b'"session_id": "s2"', 1), b"no\n", b"\n", b""])
+def test_only_a_clean_session_counts(bad):
+    assert s.heard(log("ready\n", said="ready")) == ("ready", {"model": s.MODEL, "version": "2", "session": "s1"})
+    with pytest.raises(SystemExit, match="not a clean session"):
+        s.heard(bad)
 
 
 @pytest.fixture
@@ -73,16 +81,18 @@ def step(tmp_path, monkeypatch):
     data, sent = ft.dump(lines), []
     (tmp_path / "intros").write_bytes(data)
     monkeypatch.setattr(s, "INTROS", hashlib.sha256(data).hexdigest())
+    monkeypatch.setattr(s, "WORK", tmp_path / "work")
     monkeypatch.setattr(intros, "fit_side", lambda _d: rows)
     want = s.digest(s.plan(lines, rows)[1])
 
-    def run(say=lambda i, t: t, plan=want, out="work"):
+    def run(say=lambda i, t: t, plan=want):
         def model(text):
             i = len(sent)
             sent.append(text)
-            got = say(i, "ready" if text == s.PROBE else "1. Unclear" if "1. Seas" in text else "1. Things of a secret kind.")
+            got = say(i, "ready" if text == s.PROBE else "1. unclear" if "1. Seas" in text else "1. Things of a secret kind.")
             return (0, log(got, f"s{i}")) if isinstance(got, str) else got
-        s.main(["write", "--intros", str(tmp_path / "intros"), "--plan-sha256", plan, "--out", str(tmp_path / out)], ask_model=model)
+        s.main(["write", "--intros", str(tmp_path / "intros"), "--plan-sha256", plan], ask_model=model)
+    run.audit = lambda: s.audit(s.WORK, s.sha((s.WORK / "receipt.json").read_bytes()), lines, rows)
     return run, sent, tmp_path / "work"
 
 
@@ -101,7 +111,7 @@ def test_writing_them(step, capsys):
     assert "secret" not in receipt + capsys.readouterr().out and "Kite" not in (work / "written.jsonl").read_text()
     assert json.loads(receipt)["texts"] == hashlib.sha256((work / "texts.jsonl").read_bytes()).hexdigest()
     assert all(f.stat().st_mode & 0o77 == 0 for f in (work, *work.iterdir()))
-    with pytest.raises(FileExistsError):
+    with pytest.raises(SystemExit, match="no second try"):
         run()
     assert len(sent) == 4
 
@@ -114,29 +124,53 @@ def test_another_form_is_asked_once_more(step):
 
 
 @pytest.mark.parametrize("say, match, messages", [
+    (lambda i, t: "Ready" if i == 0 else t, "No category was sent", 1), (lambda i, t: "ready." if i == 0 else t, "No category was sent", 1),
     (lambda i, t: "Sure!" if i else t, "twice in another form", 3), (lambda i, t: (1, b"down") if i == 2 else t, "stopped with 1", 3),
-    (lambda i, t: (None, b"") if i == 1 else t, "no answer in time", 2), (lambda i, t: (0, log(t, "s0")) if i == 1 else t, "its session again", 2),
-    (lambda i, t: (0, log(t, "new", claude_code_version="3")) if i == 1 else t, "model and version", 2)])
+    (lambda i, t: (None, b"") if i == 1 else t, "no answer in time", 2), (lambda i, t: (0, log(t, "s0")) if i == 1 else t, "an old session", 2),
+    (lambda i, t: (0, log(t, "new", claude_code_version="3")) if i == 1 else t, "model and version", 2),
+    (lambda i, t: (0, log(t, "new", said="1. Mine.")) if i == 1 else t, "isn't the one it gave", 2)])
 def test_what_stops_it(step, say, match, messages):
     run, sent, work = step
     with pytest.raises(SystemExit, match=match):
         run(say)
     assert len(sent) == messages and not (work / "texts.jsonl").exists() and len(list(work.glob("*.log"))) == messages
+    with pytest.raises(SystemExit, match="no second try"):
+        run()
+    assert len(sent) == messages
+
+
+def test_the_audit_goes_back_to_the_logs(step):
+    run, _sent, work = step
+    run(lambda i, t: "Sure!" if i == 1 else t)
+    both, _was = run.audit()
+    assert s.ft.dump(both) == (work / "texts.jsonl").read_bytes()
+    good = {f: f.read_bytes() for f in work.iterdir()}
+    receipt = json.loads((work / "receipt.json").read_text())
+
+    def spoil(name, data):
+        (work / name).write_bytes(data)
+        with pytest.raises((SystemExit, FileNotFoundError)):
+            run.audit()
+        for f in work.iterdir():
+            f.unlink() if f not in good else f.write_bytes(good[f])
+        run.audit()
+    for name in ("p00.log", "p00_again.log", "start.log", "p01.log"):
+        spoil(name, log("1. Something else.", "other"))
+    spoil("p01.try", json.dumps({"began": "x", "message": "0" * 64}).encode())
+    spoil("texts.jsonl", good[work / "texts.jsonl"].replace(b"secret", b"public"))
+    spoil("p02_again.log", b"x")
+    for k in ("plan", "origins", "asked again", "messages", "command", "tries"):
+        spoil("receipt.json", json.dumps({**receipt, k: 0}).encode())
+    with pytest.raises(SystemExit, match="receipt that was approved"):
+        s.audit(work, "0" * 64, [], [])
 
 
 def test_texts_that_do_not_follow_from_the_articles():
     lines = [line("Kites", "Kite"), line("Seas")]
     both = s.joined(lines, {"Seas": "Large waters."})
     s.check(both, lines)
-    for i, change in ((0, {"text": "Mine."}), (0, {"origin": "model"}), (1, {"origin": "Wikipedia"}), (1, {"text": ""}), (1, {"text": "a " * 151}), (1, {"why": None})):
+    for i, change in ((0, {"text": "Mine."}), (0, {"origin": "model"}), (1, {"origin": "Wikipedia"}), (1, {"text": ""}), (1, {"text": "a " * 121}), (1, {"why": None})):
         with pytest.raises(SystemExit, match="aren't whole"):
             s.check([{**t, **change} if j == i else t for j, t in enumerate(both)], lines)
     with pytest.raises(SystemExit):
         s.check(both[:1], lines)
-
-
-def test_the_texts_stay_out_of_the_repository(step):
-    run, sent, _w = step
-    with pytest.raises(SystemExit, match="repository"):
-        run(out=str(HERE / "x"))
-    assert not sent

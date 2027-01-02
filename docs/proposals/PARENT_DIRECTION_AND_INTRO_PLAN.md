@@ -100,11 +100,17 @@ title differs.
 - **The writer sees only names.** Parents or subcategories could give away the answer. No packet holds two names from one example.
 - **It's one model, Claude Sonnet 5.6**, in a new session for each of 21 packets, without tools, notes or settings. The prompt is fixed.
   It asks for at most 120 words, for doubt to be said, and for no made-up facts.
-- **Nothing is picked over.** Every answer is kept. Only one in another form is asked for once more. Where the model can't tell what a
-  name means, the name stands alone.
-- **It isn't Wikipedia.** The model may know how Wikipedia sorts things, so a gain can't be put down to the text alone.
+- **Nothing is picked over.** Every answer is kept. Only one in another form is asked for once more, and a text of more than 120 words
+  is another form. Where the model can't tell what a name means, the name stands alone, and that's counted apart.
+- **A session counts only if its log shows one turn with one answer**, from the pinned model, and no tool or anything else. The first
+  session gets a message about no category and has to answer with the one word asked for.
+- **There's one run.** It always writes to the same folder, which mustn't be there yet. Any other fault stops everything.
+- **The texts are made again from the logs** before they're used, and have to match the writer's receipt.
+- **It isn't Wikipedia.** The prompt forbids made-up facts, but nobody has checked what it writes. The model may also know how Wikipedia
+  sorts things, so a gain can't be put down to the text alone.
 
-**Where a text comes from is a feature too**, also John's idea: whether a possible parent has a fitting article or not. A mark for the
+**Where a text comes from is a feature too**, also John's idea: whether a possible parent has a fitting
+article or not. That also marks a name that stands alone. A mark for the
 child would be the same for each of its parents and cancel out. Categories without an article are mostly those sorted by date or kind,
 so the mark can help without any content. That's why it's also shown alone.
 

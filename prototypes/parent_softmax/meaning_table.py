@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Trains the direction layer on public links, tests it, and works out the new features for the 302 public examples, once.
 
-    python3 meaning_table.py --intros FOLDER/intros.jsonl --texts WORK/texts.jsonl --texts-sha256 HEX
+    python3 meaning_table.py --intros FOLDER/intros.jsonl --writer-sha256 HEX
 
 Needs the pinned encoder, on the processor and offline, with the packages that made `public_table.jsonl`. The pairs are chosen first,
 which can be repeated. Then a mark is written, and from then on a second try is refused, even after a crash. Three files are written
@@ -136,20 +136,17 @@ def totals(lines):
             **{f"{what} by {k}": sum(r["origin"] == k for r in of) for what, of in (("categories", lines), ("parents", cells)) for k in ORIGINS}}
 
 
-def read_texts(articles, data, want, rows):
-    """{category: (origin, text)}. The texts have to follow from the articles by the fixed rule."""
-    if hashlib.sha256(data).hexdigest() != want:
-        raise SystemExit("these aren't the texts that were approved")
-    both = [json.loads(v) for v in data.decode().splitlines()]
-    summaries.check(both, summaries.read(articles, rows))
-    return {t["category"]: (t["origin"], t["text"]) for t in both}
+def read_texts(articles, want, rows):
+    """({category: (origin, text)}, what this is bound to). Made again from the writer's logs and the articles, by the fixed rule."""
+    both, was = summaries.audit(summaries.WORK, want, summaries.read(articles, rows), rows)
+    return ({t["category"]: (t["origin"], t["text"]) for t in both},
+            {"intros": summaries.INTROS, "plan": summaries.digest(was), "writer": want, "texts": summaries.sha(ft.dump(both))})
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--intros", required=True)
-    ap.add_argument("--texts", required=True)
-    ap.add_argument("--texts-sha256", required=True, help="hash of the texts that were approved")
+    ap.add_argument("--writer-sha256", required=True, help="hash of the writer's receipt that was approved")
     a = ap.parse_args(argv)
     if any(f.exists() for f in (STARTED, LAYER, TABLE, RECEIPT)):
         raise SystemExit("this was run before, and there is no second try")
@@ -160,11 +157,10 @@ def main(argv=None):
     rows, folder = intros.fit_side(pins.TABLE.read_bytes()), rules.snapshot()
     if rules.file_hashes(folder) != pins.ENCODER:
         raise SystemExit("not the pinned encoder")
-    texts, pairs = read_texts(Path(a.intros).read_bytes(), Path(a.texts).read_bytes(), a.texts_sha256, rows), dp.build()
+    (texts, given), pairs = read_texts(Path(a.intros).read_bytes(), a.writer_sha256, rows), dp.build()
     names = sorted({r[k] for r in pairs for k in ("child", "other")} | {t for r in rows for t in [r["category"], *(c["name"] for c in r["candidates"])]})
     encode = rules.e5(folder)
-    bound = {"public table": intros.PUBLIC_TABLE, "slices": pins.SLICES, "encoder": pins.ENCODER, "intros": summaries.INTROS,
-             "texts": a.texts_sha256,
+    bound = {"public table": intros.PUBLIC_TABLE, "slices": pins.SLICES, "encoder": pins.ENCODER, **given,
              "pairs": hashlib.sha256(ft.dump(pairs)).hexdigest(), "names": len(names), "penalties": dr.LAMBDAS, "steps up": dp.HOPS,
              "code": pins.code(CODE), "packages": ft.packages()}
     with open(STARTED, "x", encoding="utf-8") as f:
