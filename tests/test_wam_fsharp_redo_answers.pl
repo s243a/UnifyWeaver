@@ -20,6 +20,7 @@
 :- use_module('../src/unifyweaver/targets/wam_fsharp_lowered_emitter', []).
 
 :- discontiguous user:rd/1.
+:- dynamic user:rd/1.
 :- dynamic user:rd_f/2.
 
 % rd(Name): Name/1 is asked for all its answers.
@@ -1095,6 +1096,59 @@ user:(rd_cyclic_goal(7, X, Y, 0) :- findall(Z, rd_either(X, Y, Z), _)).
 user:(rd_cyclic_goal(8, X, Y, 0) :- aggregate_all(set(Z), rd_either(X, Y, Z), _)).
 user:rd_either(X, _, X).
 user:rd_either(_, Y, Y).
+
+% Clauses with more registers than a bank of the register array holds: past X99,
+% A99 and Y383, and templates with that many terms. Each answer is a sum in which
+% every variable has a weight of its own, so a lost or exchanged one shows.
+
+%% large_clause(?Name, -Clause)
+%  The clauses of Name/1, a few sizes each, and of what they call.
+large_clause(rd_large_calls, (H :- Body)) :-
+    member(N, [49, 120, 410]), numbered(N, Is, Vs, Sum),
+    maplist([I, V, rd_step(I, V)]>>true, Is, Vs, Calls),
+    append(Calls, [R is Sum], Goals), conjunction(Goals, Body), H = rd_large_calls(R).
+large_clause(rd_large_build, (rd_large_build(R) :- T = L, rd_sum(T, 1, 0, R))) :-
+    member(N, [49, 120]), compounds(N, L).
+large_clause(rd_large_redo, (rd_large_redo(R) :- T = L, member(X, [1, 2, 3]), rd_sum(T, X, 0, R))) :-
+    member(N, [49, 120]), compounds(N, L).
+large_clause(rd_large_branch, (rd_large_branch(R) :- T = L, U = g(T), ( X = 1 ; X = 2 ),
+                               ( X > 1 -> W = U ; W = g([f(7)]) ), W = g(Y), rd_sum(Y, 1, 0, R))) :-
+    member(N, [49, 120]), compounds(N, L).
+large_clause(rd_large_head, Clause) :-
+    member(N, [49, 120]), numbered(N, Is, Vs, Sum), T =.. [t|Vs], G =.. [t|Is],
+    member(Clause, [(rd_large_head(R) :- rd_large_head(N, G, R)),
+                    (rd_large_head(N, T, S) :- rd_step(1, Z), S is Sum + Z)]).
+large_clause(rd_large_template, (rd_large_template(R) :- findall(Fs, ( T = L, member(X, [1, 2]), T = [_|_] ), As),
+                                 rd_sum_all(As, 0, R))) :-
+    member(N, [49, 120]), numlist(1, N, Is), template(Is, X, Fs), K is N // 3, compounds(K, L).
+large_clause(rd_large_arguments, Clause) :-
+    member(N, [99, 100, 101, 130]), numbered(N, Is, Vs, Sum),
+    atom_concat(rd_large_arguments_, N, Name), QC =.. [Name, R|Is], QH =.. [Name, S|Vs],
+    append(Before, [_], Is), append(Before, [none], Others), Wrong =.. [Name, 0|Others],
+    member(Clause, [(rd_large_arguments(R) :- QC), Wrong, (QH :- S is Sum)]).
+
+%% numbered(+N, -Numbers, -Variables, -Sum)
+numbered(N, [1|Is], [V|Vs], Sum) :-
+    numlist(2, N, Is), length([V|Vs], N),
+    foldl([I, W, Sum0, Sum0 + I * W]>>true, Is, Vs, V, Sum).
+
+template([], _, []).
+template([I|Is], X, [f(I, _, X)|Fs]) :- template(Is, X, Fs).
+
+compounds(N, L) :- findall(f(I), between(1, N, I), L).
+
+conjunction([G], G) :- !.
+conjunction([G|Gs], (G, Rest)) :- conjunction(Gs, Rest).
+
+user:rd_step(I, V) :- V is I * 3 + 1.
+user:rd_sum([], _, Sum, Sum).
+user:rd_sum([f(X)|T], W, Sum0, Sum) :- Sum1 is Sum0 + W * X, W1 is W + 1, user:rd_sum(T, W1, Sum1, Sum).
+user:rd_sum_all([], Sum, Sum).
+user:rd_sum_all([[]|T], Sum0, Sum) :- user:rd_sum_all(T, Sum0, Sum).
+user:rd_sum_all([[f(I, _, X)|Fs]|T], Sum0, Sum) :- Sum1 is Sum0 + I * X, user:rd_sum_all([Fs|T], Sum1, Sum).
+
+:- forall(clause(large_clause(Name, _), _), assertz(user:rd(Name))),
+   forall(large_clause(_, Clause), assertz(user:Clause)).
 
 %% stated_limit(?Name, ?Answers)
 %  Where F# is other than SWI-Prolog on purpose (docs/WAM_FSHARP_TARGET.md), with

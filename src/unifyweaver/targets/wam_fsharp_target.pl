@@ -774,9 +774,7 @@ and finalizeAggregate (s: WamState) : WamState option =
                 let finalRegs, finalBindings, finalTrail, finalTrailLen =
                     match resVal with
                     | Some (Unbound vid) ->
-                        let r = Array.copy cp.CpRegs
-                        r.[af.AggResReg] <- result
-                        ( r
+                        ( setReg af.AggResReg result cp.CpRegs
                         , Map.add vid result cp.CpBindings
                         , { TrailVarId = vid; TrailOldVal = Map.tryFind vid cp.CpBindings } :: restoredTrail
                         , cp.CpTrailLen + 1 )
@@ -857,11 +855,9 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         // tail.  GetConstant Atom "[]" must succeed against either.
         | Some (VList []) when c = Atom "[]" -> Some { s with WsPC = s.WsPC + 1 }
         | Some (Unbound vid) ->
-            let r = Array.copy s.WsRegs
-            r.[ai] <- c
             Some { s with
                      WsPC      = s.WsPC + 1
-                     WsRegs    = r
+                     WsRegs    = setReg ai c s.WsRegs
                      WsBindings= Map.add vid c s.WsBindings
                      WsTrail   = { TrailVarId = vid; TrailOldVal = Map.tryFind vid s.WsBindings } :: s.WsTrail
                      WsTrailLen= s.WsTrailLen + 1 }
@@ -981,27 +977,21 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
             addToBuilder c s
 
     | PutConstant (c, ai) ->
-        let r = Array.copy s.WsRegs
-        r.[ai] <- c
-        Some { s with WsPC = s.WsPC + 1; WsRegs = r }
+        Some { s with WsPC = s.WsPC + 1; WsRegs = setReg ai c s.WsRegs }
 
     | PutVariable (xn, ai) ->
         let vid = s.WsVarCounter
         let var = Unbound vid
         let s1  = putReg xn var s
-        let r   = Array.copy s1.WsRegs
-        r.[ai] <- var
         Some { s1 with
                  WsPC        = s.WsPC + 1
-                 WsRegs      = r
+                 WsRegs      = setReg ai var s1.WsRegs
                  WsVarCounter= s.WsVarCounter + 1 }
 
     | PutValue (xn, ai) ->
         match getReg xn s with
         | Some v ->
-            let r = Array.copy s.WsRegs
-            r.[ai] <- v
-            Some { s with WsPC = s.WsPC + 1; WsRegs = r }
+            Some { s with WsPC = s.WsPC + 1; WsRegs = setReg ai v s.WsRegs }
         | None   -> None
 
     | PutStructure (fn, ai, arity) ->
@@ -2541,8 +2531,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
             // to a choice point from before it, and a term that it throws is for
             // a catch/3 of the run around it.
             let fork pc elsePC =
-                let regsSnap = Array.create MaxRegs (Unbound -1)
-                args |> List.iteri (fun i arg -> regsSnap.[i + 1] <- derefVar s.WsBindings arg)
+                let regsSnap = regsOfArgs (args |> List.map (derefVar s.WsBindings))
                 let snap = { s with WsRegs = regsSnap; WsCPs = []; WsCPsLen = 0; WsCatchers = [] }
                 if runNegationParallel ctx snap pc elsePC then None else Some next
             match Map.tryFind (sprintf "%s/%d" name (List.length args)) ctx.WcLabels with
@@ -2656,22 +2645,16 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // Bootstraps the visited-set argument for category-ancestor-style
     // recursive predicates.
     | BuildEmptySet reg ->
-        if reg < 0 || reg >= s.WsRegs.Length then None
-        else
-            let r = Array.copy s.WsRegs
-            r.[reg] <- VSet Set.empty
-            Some { s with WsPC = s.WsPC + 1; WsRegs = r }
+        if reg < 0 then None
+        else Some { s with WsPC = s.WsPC + 1; WsRegs = setReg reg (VSet Set.empty) s.WsRegs }
 
     // SetInsert — read Atom from elemReg + VSet from inReg, write the
     // inserted VSet to outReg. Fails if either register has the wrong shape.
     | SetInsert (elemReg, inReg, outReg) ->
         match getReg elemReg s, getReg inReg s with
         | Some (Atom name), Some (VSet s0) ->
-            if outReg < 0 || outReg >= s.WsRegs.Length then None
-            else
-                let r = Array.copy s.WsRegs
-                r.[outReg] <- VSet (Set.add name s0)
-                Some { s with WsPC = s.WsPC + 1; WsRegs = r }
+            if outReg < 0 then None
+            else Some { s with WsPC = s.WsPC + 1; WsRegs = setReg outReg (VSet (Set.add name s0)) s.WsRegs }
         | _ -> None
 
     // NotMemberSet — O(log N) membership check via Set.contains. Succeeds
@@ -2922,7 +2905,7 @@ and callMeta (pred: string) (s: WamState) (ret: WamState) : WamState option =
         | "forall", 2 -> Some 2
         | _ -> None
         |> Option.map (fun arity ->
-            let args = List.init arity (fun i -> getReg (i + 1) s |> Option.defaultValue (Unbound -1))
+            let args = List.init arity (fun i -> getReg (argRegister (i + 1)) s |> Option.defaultValue (Unbound -1))
             callGoal (Str (name, args)) None ret)
 
 /// Enter a goal that is a term: that of a catch/3, its recovery, or a
@@ -3001,8 +2984,7 @@ and enterGoal (ctx: WamContext) (m: string option) (name: string) (args: Value l
     | _, ("findall/3" | "findall/4" | "bagof/3" | "setof/3" | "aggregate_all/3" | "*->/2") when not isPredicate ->
         failwithf "the F# runtime cannot call %s as a term" key
     | _ -> ()
-    let regs = Array.create MaxRegs (Unbound -1)
-    args |> List.iteri (fun i arg -> regs.[i + 1] <- derefVar ret.WsBindings arg)
+    let regs = regsOfArgs (args |> List.map (derefVar ret.WsBindings))
     step ctx { ret with WsPC = ret.WsPC - 1; WsRegs = regs }
         (if isPredicate then Call (key, arity) else BuiltinCall (key, arity))
 
@@ -3395,9 +3377,7 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
     let retPC = af.AggReturnPC
     // Drop the consumed aggregate frame from WsCPs and bind combined to AggResReg.
     let outerCPs = removeNearestAggFrame s.WsCPs
-    let regs = Array.copy s.WsRegs
-    if af.AggResReg >= 0 && af.AggResReg < regs.Length then
-        regs.[af.AggResReg] <- combined
+    let regs = if af.AggResReg >= 0 then setReg af.AggResReg combined s.WsRegs else Array.copy s.WsRegs
     // Thread through bindings + trail if the outer register slot was Unbound.
     let preBindings, preTrail, preTrailLen =
         if af.AggResReg >= 0 && af.AggResReg < s.WsRegs.Length then
@@ -4172,7 +4152,6 @@ compile_wam_predicate_to_fsharp(PredIndicator, WamCode, Options, Code) :-
     (   member(base_pc(BasePC), Options) -> true ; BasePC = 1 ),
     split_string(WamStr, "\n", "", Lines),
     wam_check_aggregates(PredIndicator, Lines),
-    fs_check_scratch(PredIndicator, Lines),
     wam_lines_to_fsharp(Lines, BasePC, InstrExprs, LabelExprs0),
     format(string(ModuleLabel), '("~w:~w/~w", ~w)', [Module, Pred, Arity, BasePC]),
     append(LabelExprs0, [ModuleLabel], LabelExprs),
@@ -4271,79 +4250,8 @@ wam_lines_to_fsharp([Line|Rest], PC, Instrs, Labels) :-
         )
     ).
 
-%% fs_check_scratch(+PredIndicator, +Lines) is det.
-%  Stops if the registers of an aggregate's template (`_XT<N>`, X100 and down)
-%  would meet the other registers of the predicate, or the end of the X bank.
-fs_check_scratch(PredIndicator, Lines) :-
-    findall(Kind-Int,
-            ( member(Line, Lines), sub_string(Line, _, _, _, "_XT"),
-              fs_line_register(Line, Kind, Int), Kind == scratch ),
-            Scratch),
-    (   Scratch == []
-    ->  true
-    ;   findall(Int, member(_-Int, Scratch), Ints),
-        min_list(Ints, Lowest),
-        (   Lowest > 100,
-            \+ ( member(Line, Lines), fs_line_register(Line, own, Own),
-                 between(Lowest, 200, Own) )
-        ->  true
-        ;   throw(error(representation_error(registers),
-                        context(PredIndicator, 'an aggregate with a large template in a large clause')))
-        )
-    ).
-
-%% fs_line_register(+Line, -Kind, -Int) is nondet.
-%  A register that the instruction on the line names, `scratch` for `_XT<N>` and
-%  `own` for any other. Constants, functors and labels are not registers, whatever
-%  their text is.
-fs_line_register(Line, Kind, Int) :-
-    fs_split_wam_line(Line, Tokens0),
-    delete(Tokens0, "", [Op|Operands]),
-    fs_register_operands(Op, Operands, Regs),
-    member(Reg, Regs),
-    fs_clean_comma(Reg, CReg),
-    (   sub_string(CReg, 0, _, _, "_XT") -> Kind = scratch ; Kind = own ),
-    fs_reg_name_to_int(CReg, Int).
-
-%% fs_register_operands(+Op, +Operands, -Registers) is semidet.
-%  The operands that wam_instr_to_fsharp/2 takes for registers.
-fs_register_operands(Op, [_, Reg], [Reg]) :-
-    memberchk(Op, ["get_constant", "get_integer", "get_structure",
-                   "put_constant", "put_structure"]), !.
-fs_register_operands(Op, [_|Regs], Regs) :-
-    memberchk(Op, ["arg", "begin_aggregate"]), !.
-fs_register_operands("not_member_const_atoms", [Reg|_], [Reg]) :- !.
-fs_register_operands(Op, Regs, Regs) :-
-    memberchk(Op, ["get_variable", "get_value", "get_list", "get_nil",
-                   "unify_variable", "unify_value",
-                   "put_variable", "put_value", "put_list", "put_structure_dyn",
-                   "set_variable", "set_value",
-                   "get_level", "cut", "end_aggregate",
-                   "not_member_list", "build_empty_set", "set_insert", "not_member_set"]).
-
 %% fs_reg_name_to_int(+RegName, -Int)
-%  A1-A99 → 1-99, X1-X99 → 101-199, Y1-Y99 → 201-299.
-%
-%  `_XT<N>` holds a compound argument while the template of an aggregate is put
-%  together. It is an X register, as the structure for it goes into the variable
-%  that it has (clearPutTarget), counted down from X100. fs_check_scratch/2 sees to
-%  it that it is none of the clause's own.
-fs_reg_name_to_int(Reg, Int) :-
-    atom_string(RegA, Reg),
-    atom_concat('_XT', NumA, RegA),
-    atom_number(NumA, Num),
-    !,
-    Int is 200 - Num.
-fs_reg_name_to_int(Reg, Int) :-
-    atom_string(RegA, Reg),
-    sub_atom(RegA, 0, 1, _, Bank),
-    sub_atom(RegA, 1, _, 0, NumA),
-    atom_number(NumA, Num),
-    (   Bank == 'A' -> Int = Num
-    ;   Bank == 'X' -> Int is Num + 100
-    ;   Bank == 'Y' -> Int is Num + 200
-    ;   Int = 0
-    ).
+fs_reg_name_to_int(Reg, Int) :- fsharp_wam_register_number(Reg, Int).
 
 %% fs_clean_comma(+Str, -Clean) — strip trailing comma
 fs_clean_comma(Str, Clean) :-

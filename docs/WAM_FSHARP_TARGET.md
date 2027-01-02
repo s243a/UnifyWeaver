@@ -250,6 +250,19 @@ mutate `WsRegs` in place (and saves the ~30% of CPU the per-write
 same on restore so a CP's saved registers can never be mutated by a
 later in-place write.
 
+**Register numbers.**  A register's number is its index in `WsRegs`, and
+no two have the same one.  A1-A99 are 1-99, X1-X99 are 101-199, Y1-Y383
+are 201-583 and the first 16 scratch registers of an aggregate's template
+are 584-599, which is all that most clauses need.  Registers past those
+take turns from 600 (`MaxRegs`) up: the last two bits are 0 for A, 1 for
+X, 2 for Y and 3 for scratch.  So there is no limit on the variables, arguments or
+template terms of a clause.  `putReg` and `setReg` make the array longer
+when such a register is set, so other programs never copy more than 600.
+The compiler's side is `fsharp_wam_register_number/2`, in the same file
+as the runtime's `isYRegister`, `isARegister` and `argRegister`.  Code
+that sets arguments by hand uses `argRegister i`, or `regsOfArgs`,
+because `i` is the register number only up to 99.
+
 ### Dispatch order
 
 `dispatchCall` resolves a predicate-by-name call in three layers:
