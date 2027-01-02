@@ -355,7 +355,15 @@ class Vectors(unittest.TestCase):
         mean = model(**rows).last_hidden_state[0].mean(0)
         np.testing.assert_allclose(together[0], (mean / mean.norm()).detach().numpy(), atol=3e-6)
         with self.assertRaises(SystemExit):
-            vectors.embed(['The cat ran home. ' * 5], model, tokenizer)
+            vectors.tokens(['The cat ran home. ' * 5], tokenizer, 20)
+
+    def test_sound(self):
+        import vectors
+        good = [1.0] + [0.0] * (vectors.SIZE - 1)
+        vectors.sound({'a': good, 'b': good}, ['a', 'b'])
+        for bad, ids in (({'a': good}, 'ab'), ({'b': good, 'a': good}, 'ab'), ({'a': good[1:]}, 'a'), ({'a': [2.0] + good[1:]}, 'a'), ({'a': good[:-1] + [float('nan')]}, 'a'), ({'a': good[:-1] + [None]}, 'a')):
+            with self.assertRaises(SystemExit):
+                vectors.sound(bad, list(ids))
 
 
 if __name__ == '__main__':

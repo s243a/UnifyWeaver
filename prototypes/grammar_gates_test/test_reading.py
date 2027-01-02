@@ -299,18 +299,70 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(settled['from']['practice_votes.json'], reading.sha(reading.data(f'{p.mine}/run/practice_votes.json')))
         self.assertEqual(set(settled['penalty']), set(json.loads(p.read('repo/test/settings.json'))['penalty']))
         p.python('practice.py', 'settle', p.work, f'{p.top}/vectors.json', fails='settled before')
-        p.python('vectors.py', 'settle', p.work, fails='settled before')
-        os.unlink(f'{p.mine}/run/settled.json')
-        shutil.copy(f'{p.top}/vectors.json', f'{p.work}/vectors.json')
-        p.write('repo/test/run/practice_vectors.json', {'vectors_sha256': 'x'})
-        p.python('vectors.py', 'settle', p.work, fails='not the numbers that were made')
-        p.write('repo/test/run/practice_vectors.json', {'vectors_sha256': reading.sha(reading.data(f'{p.work}/vectors.json'))})
+
+    def test_numbers_and_penalties_once(self):
+        """vectors.py with a small model that was never trained, in the place where the real one would be."""
+        try:
+            import tokenizers
+            import torch
+            import transformers
+        except ImportError:
+            self.skipTest('needs torch and transformers')
+        import vectors
+        p = self.whole('kimi')
+        folder = f'{p.top}/hub/models--intfloat--e5-small-v2/snapshots/{vectors.REVISION}'
+        os.makedirs(folder)
+        words = sorted({w for t in json.loads(p.read('work/texts.json')) for w in t['sentence'].lower().rstrip('.').split()})
+        with open(f'{folder}/vocab.txt', 'w') as f:
+            f.write('\n'.join(['[PAD]', '[UNK]', '[CLS]', '[SEP]', '[MASK]', 'query', ':', '.', *words]))
+        transformers.BertTokenizerFast(f'{folder}/vocab.txt').save_pretrained(folder)
+        torch.manual_seed(1)
+        transformers.BertModel(transformers.BertConfig(vocab_size=len(words) + 8, hidden_size=8, num_hidden_layers=1, num_attention_heads=2, intermediate_size=8, max_position_embeddings=40)).save_pretrained(folder)
+        have = {f: reading.sha(reading.data(f'{folder}/{f}')) for f in os.listdir(folder)}
+        code = p.read('repo/test/vectors.py')
+        a, b = code.index('FILES = {'), code.index('HOW = {')
+        here = {'python': '.'.join(map(str, sys.version_info[:3])), 'numpy': __import__('numpy').__version__, 'tokenizers': tokenizers.__version__, 'torch': torch.__version__.split('+')[0], 'transformers': transformers.__version__}
+        p.write('repo/test/vectors.py', code[:a].replace(', 384', ', 8') + f'FILES = {have!r}\nVERSIONS = {here!r}\n' + code[b:])
+        p.env.update(HF_HUB_CACHE=f'{p.top}/hub', HOME=f'{p.top}/home')
+        state = 'home/.local/state/unifyweaver/grammar_gates_test'
+        head = lambda: subprocess.run(['git', '-C', p.mine, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+        step = lambda name, fails=None, commit=None: p.python('vectors.py', name, p.work, commit or head(), fails=fails)
+        step('embed', 'not the commit that was looked at')
+        p.commit()
+        step('embed', 'not the commit that was looked at', '0' * 40)
+        step('settle', 'embed has not ended well')
         with p.changed('work/audit.json', '{', '{ '):
-            p.python('vectors.py', 'settle', p.work, fails='the votes are from another reading')
-        with p.changed('repo/test/run/practice_votes.json', '"right"', '"wrong"'):
-            p.python('vectors.py', 'settle', p.work, fails='commit practice_votes.json first')
-        os.rename(f'{p.work}/texts.json', f'{p.top}/texts.json')        # not on that machine
-        p.python('vectors.py', 'settle', p.work)
+            step('embed', 'the votes are from another reading')
+        with p.changed('work/replies/practice_a000_A.txt', '\n', ' \n'):
+            step('embed', 'the audit is of other files')
+        place = f'hub/models--intfloat--e5-small-v2/snapshots/{vectors.REVISION}'
+        with p.changed(f'{place}/config.json', '{', '{ '):
+            step('embed', 'not the pinned model')
+        p.write(f'{place}/modeling.py', '')
+        step('embed', 'could change how the model loads')
+        os.unlink(f'{folder}/modeling.py')
+        self.assertFalse(os.path.exists(f'{p.top}/{state}'))                # a refusal leaves no mark
+        os.rename(f'{p.work}/texts.json', f'{p.top}/texts.json')            # not on that machine
+        step('embed')
+        step('embed', 'began before')
+        shutil.copytree(p.work, f'{p.top}/work2')                           # another WORK is no way round
+        p.python('vectors.py', 'embed', f'{p.top}/work2', head(), fails='began before')
+        made = json.loads(p.read(f'{state}/vectors.json'))
+        self.assertEqual({len(v) for v in made.values()}, {8})
+        for path, old, new, why in (('vectors.json', '0.', '0.0', 'not the numbers that were made'), ('made.json', '"size": 8', '"size": 9', 'not the numbers that were made'), ('embed.json', '"batch": 32', '"batch": 1', 'made from something else')):
+            with p.changed(f'{state}/{path}', old, new):
+                step('settle', why)
+        self.assertFalse(os.path.exists(f'{p.top}/{state}/settle.json'))
+        step('settle')
+        settled, record = (json.loads(p.read(f'repo/test/run/{n}.json')) for n in ('settled', 'practice_vectors'))
+        self.assertEqual((record['settled'], record['embed']['inputs']['commit'], record['made']['vectors']), (reading.sha(reading.data(f'{p.mine}/run/settled.json')), head(), settled['from']['vectors']))
+        self.assertNotIn(p.top, json.dumps(record))
+        step('settle', 'settled before')
+        for n in ('settled', 'practice_vectors'):
+            os.unlink(f'{p.mine}/run/{n}.json')
+        step('settle', 'settle began before')                               # as after a crash
+        os.rename(f'{p.top}/texts.json', f'{p.work}/texts.json')
+        p.python('practice.py', 'settle', p.work, f'{p.top}/{state}/vectors.json')
         self.assertEqual(json.loads(p.read('repo/test/run/settled.json')), settled)
 
     def test_grok(self):
