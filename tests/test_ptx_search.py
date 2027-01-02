@@ -5,6 +5,7 @@ gives by every plan, against walks that share no code with them and SWI-Prolog's
 answers to the program itself. A call that fails leaves nothing behind."""
 
 import json
+import os
 import random
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -578,7 +580,7 @@ class RunTest(unittest.TestCase):
                 log = G.read_log(self.folder / build / "log.jsonl")
                 start, launches = log[0], log[-2]
                 self.assertEqual((start["plan_sha256"], start["threads"], start["search_abi"]), (plan(build).identity, 2, Q.SEARCH_ABI))
-                self.assertEqual((launches["stage"], launches["cuda"], launches["sweep"]), ("launches", False, 0))
+                self.assertEqual((launches["stage"], launches["hidden"], launches["sweep"]), ("launches", True, 0))
                 self.assertEqual([(e["after"], e["wrong"]) for e in log if e["stage"] == "looked"], [(1, 0)])
                 ways = {e["way"] for e in log if e["stage"] == "update"}      # so small a graph is swept whole instead
                 self.assertEqual("search" in ways, build != "cpu_gpu", ways)
@@ -610,8 +612,9 @@ class RunTest(unittest.TestCase):
                 self.assertEqual(R.other_updates(log, G.read_log(like), build), [])
                 changed = [{**e, "counts_changed": -1} if e.get("number") == 3 else e for e in log]
                 self.assertEqual(R.other_updates(changed, G.read_log(like), build), [3])
-                launches["cuda"] = True
-                self.assertEqual(R.unkept(log, a), ["CUDA was loaded"])
+                for hidden in False, None:
+                    launches["hidden"] = hidden
+                    self.assertEqual(R.unkept(log, a), ["the cards weren't hidden from CUDA"])
         code, said = self.run_it("no", "--build", "cpu", "--prepare", "numpy")
         self.assertIsNone(said)
         other = self.folder / "other.jsonl"                       # an earlier run with another number of changed counts
@@ -619,10 +622,51 @@ class RunTest(unittest.TestCase):
         code, said = self.run_it("wrong", "--build", "cpu", "--like", str(other))
         self.assertEqual((code, said["verdict"]), (G.WRONG, "failed"))
 
+    def test_hidden_cards(self):
+        """A build without a card may import CUDA, as PyTorch does, and can't get a device. A stand-in for the driver."""
+        fake = self.folder / "fake"
+        (fake / "cuda" / "bindings").mkdir(parents=True)
+        for p in ("cuda/__init__.py", "cuda/bindings/__init__.py"):
+            (fake / p).write_text("")
+        driver = """
+import enum, os, sys
+class CUresult(enum.IntEnum):
+    CUDA_SUCCESS = 0
+    CUDA_ERROR_NO_DEVICE = 100
+def cuInit(flags):
+    return (CUresult.CUDA_ERROR_NO_DEVICE if %s else CUresult.CUDA_SUCCESS,)
+def cuGetErrorString(result):
+    return 0, b"no device"
+"""
+        like = str(self.folder / "first" / "log.jsonl")
+        if not Path(like).exists():
+            self.run_it("first")
+        with mock.patch.dict(os.environ, {"PYTHONPATH": os.pathsep.join([str(fake), os.environ.get("PYTHONPATH", "")])}):
+            (fake / "cuda" / "bindings" / "driver.py").write_text(driver % 'os.environ.get("CUDA_VISIBLE_DEVICES") == ""')
+            code, said = self.run_it("imported", "--build", "cpu", "--threads", "2", "--like", like)
+            self.assertEqual((code, said["verdict"], said["cards_hidden"]), (0, "complete", "CUDA_ERROR_NO_DEVICE"), said)
+            # the package did import it, and an engine for a card ends at cuInit
+            tried = f"""
+import json, sys
+sys.path[:0] = {[str(Path(R.__file__).parent)]!r}
+import gpu_check_diffs as R
+assert "cuda.bindings.driver" in sys.modules
+try:
+    R.D.CardEngine(R.S.lower_pick(R.G.PICKS, R.G.CLOSEST))
+except RuntimeError as e:
+    print(e)
+"""
+            p = subprocess.run([sys.executable, "-c", tried], env={**os.environ, **R.HIDDEN}, capture_output=True, text=True)
+            self.assertIn("no device", p.stdout, p.stderr)
+            (fake / "cuda" / "bindings" / "driver.py").write_text(driver % "False")       # one that can't be hidden
+            code, said = self.run_it("seen", "--build", "cpu", "--like", like)
+            self.assertIn("can't be hidden from CUDA: CUDA_SUCCESS", code)
+            self.assertFalse((self.folder / "seen").exists())
+
     def test_launches_on_a_card(self):
         """On the printed PTX: `cpu_counts` only picks and writes, `cpu_gpu` sweeps too, and each is counted."""
         def log(launched, updates):
-            return [*[{"stage": "update"}] * updates, {"stage": "launches", "cuda": True, **{k: launched[k] for k in ("sweep", "pick", "write")}}]
+            return [*[{"stage": "update"}] * updates, {"stage": "launches", "hidden": False, **{k: launched[k] for k in ("sweep", "pick", "write")}}]
         for p, sweeps in (COUNTS, False), (CARD, True):
             ops = Q.HostOps(p)
             engine, _fake, stop = U.on_card()

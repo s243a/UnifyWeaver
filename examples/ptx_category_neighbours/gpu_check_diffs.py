@@ -30,8 +30,8 @@ changed counts as in that run's log, and end with the same counts, picks and fac
 A rehearsal is held to another's log with --like.
 
 With --build the searches are the program's, and its declaration says what runs where
-(docs/proposals/PTX_CLOSURE_SEARCH_DESIGN.md): `cpu` never loads CUDA, and `cpu_counts` starts no
-sweep on the card. The list is the same, and so is the known log. But a search has no
+(docs/proposals/PTX_CLOSURE_SEARCH_DESIGN.md): `cpu` runs with every card hidden from
+CUDA, and `cpu_counts` starts no sweep on the card. The list is the same, and so is the known log. But a search has no
 rows and another measure of work, so each update is held to its moves, its affected
 categories and its number of changed counts, and the end to all three hashes, in place
 of a recount. Every update's picks are read back, on a clock of their own. And a few times on
@@ -55,6 +55,7 @@ import math
 import os
 import random
 import statistics
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -289,6 +290,23 @@ def built_with(a: argparse.Namespace, plan: Q.Plan) -> Dict[str, Any]:
     return {"build": a.build, "plan_sha256": plan.identity, "threads": a.threads, "memory_bytes": Q.MEMORY, "search_abi": Q.SEARCH_ABI}
 
 
+HIDDEN = {"CUDA_VISIBLE_DEVICES": ""}                  # with this cuInit finds no device, so nobody gets a context
+PROBE = """
+try:
+    from cuda.bindings import driver as cu
+except ImportError:
+    print("no cuda-python")
+else:
+    print(getattr(cu.cuInit(0)[0], "name", "?"))
+"""
+
+
+def hiding() -> str:
+    """What cuInit says with every card hidden, asked in a process of its own, before the timed one."""
+    p = subprocess.run([sys.executable, "-c", PROBE], env={**os.environ, **HIDDEN}, capture_output=True, text=True, timeout=60)
+    return p.stdout.strip() if p.returncode == 0 else f"ended with code {p.returncode}"
+
+
 def child(a: argparse.Namespace) -> int:
     log = G.Log(Path(a.out) / "log.jsonl")
     try:
@@ -308,7 +326,7 @@ def child(a: argparse.Namespace) -> int:
             full(log, pick, engine, a, want, native, plan)
             if plan:
                 log("launches", sweep=launched["sweep"], pick=launched["pick"], write=launched["write"],
-                    cuda=any(m.split(".")[0] == "cuda" for m in sys.modules), most_mib=G.peak_mb(),
+                    hidden=os.environ.get("CUDA_VISIBLE_DEVICES") == "", most_mib=G.peak_mb(),
                     kernels_compiled_seconds=None if cardless(a) else engine.seconds["compile"])
         finally:
             engine.close()
@@ -381,8 +399,8 @@ def unkept(log: List[Dict[str, Any]], a: argparse.Namespace) -> List[str]:
     """What a build did that its declaration doesn't have, going by its launches."""
     got, updates = next(e for e in log if e["stage"] == "launches"), sum(e["stage"] == "update" for e in log)
     bad = []
-    if got["cuda"] and cardless(a):
-        bad.append("CUDA was loaded")
+    if cardless(a) and got.get("hidden") is not True:     # modules don't count: PyTorch alone imports some of CUDA's
+        bad.append("the cards weren't hidden from CUDA")
     if got["sweep"] and a.build != "cpu_gpu" or cardless(a) and (got["pick"] or got["write"]):
         bad.append(f"kernels that this build doesn't have: {got}")
     if not cardless(a) and not (got["pick"] > updates and got["write"]):
@@ -521,12 +539,15 @@ def watch(a: argparse.Namespace) -> int:
         bad.append(f"{graph} isn't a file of {want['bytes']} bytes")
     elif not bad and G.sha256(graph) != want["sha256"]:
         bad.append(f"{graph} is another file")
+    hides = hiding() if a.build and cardless(a) else None
+    if hides not in (None, "no cuda-python", "CUDA_ERROR_NO_DEVICE"):
+        bad.append(f"the cards can't be hidden from CUDA: {hides}")
     if bad:
         raise SystemExit("not started: " + "; ".join(bad))
     out = Path(a.out)
     out.mkdir(parents=True)
     receipt = {"verdict": "incomplete", "why": ["not ended"], "do": "diffs", "cpu": a.cpu, "build": a.build, "prepare": a.prepare, **before,
-               "like_sha256": a.like_sha256,
+               "like_sha256": a.like_sha256, "cards_hidden": hides,
                "limits": {"minutes": a.minutes, "memory_gb": a.memory_gb, "card_spare_bytes": G.CARD_SPARE}}
 
     def save() -> None:
@@ -539,7 +560,7 @@ def watch(a: argparse.Namespace) -> int:
     command += ["--build", a.build, "--threads", str(a.threads)] if a.build else []
     command += ["--counts", a.counts] if a.counts else []
     begun = time.monotonic()
-    code, why, most = G.watched(command, out / "errors.txt", a.memory_gb, a.minutes * 60)
+    code, why, most = G.watched(command, out / "errors.txt", a.memory_gb, a.minutes * 60, **(HIDDEN if hides else {}))
     log = G.read_log(out / "log.jsonl")
     receipt["verdict"], receipt["why"] = judge(a, log, want, code, why)
     receipt["recount"] = ("none: the counts at the end have the hash of the run to go by" if a.build and a.like else "none: counts.u32 is still to be held against the C++ program's" if a.counts else

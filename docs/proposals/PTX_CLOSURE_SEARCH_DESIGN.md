@@ -244,7 +244,7 @@ Each needs John's word.
 1. **The search in C++ from Prolog,** with the declaration, in the cloud and without a card. **Built** on John's "Build it".
 2. **One run of `cpu` and `cpu_counts` on John's PC,** on the 218 updates that are known there.
    `gpu_check_diffs.py run ... --build cpu` does it, under the guards of the runs before. It is held to the known log: each update's moves and number of changed counts, and the hashes of the counts,
-   picks and facts at the end. Nine times on the way it works all picks out from a ledger of its own, and up to 40 counts by walks. `cpu` may not load CUDA, and `cpu_counts` may not start a sweep on the card.
+   picks and facts at the end. Nine times on the way it works all picks out from a ledger of its own, and up to 40 counts by walks. `cpu` runs with every card hidden from CUDA, and `cpu_counts` may not start a sweep on the card.
 3. **The same search as PTX,** with `mostly_gpu`, in the cloud, then one run on the card.
 4. **The older ways** under the same declaration.
 

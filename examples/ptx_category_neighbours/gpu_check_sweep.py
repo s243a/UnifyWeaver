@@ -615,7 +615,7 @@ def the_card_now() -> Dict[str, Any]:
             "busy_percent": max(int(x[4]) for x in looks)}
 
 
-def watched(command: List[str], errors: Path, memory_gb: float, seconds: float) -> Tuple[int, Optional[str], float]:
+def watched(command: List[str], errors: Path, memory_gb: float, seconds: float, **env: str) -> Tuple[int, Optional[str], float]:
     """(exit code, why it was stopped or None, the most memory it used in GB).
     Its whole session is stopped, also when this process is interrupted. Memory
     is that of the session, looked at ten times a second."""
@@ -626,7 +626,7 @@ def watched(command: List[str], errors: Path, memory_gb: float, seconds: float) 
     begun, why, most = time.monotonic(), None, 0
     with open(errors, "x", encoding="utf-8") as err:
         p = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=err, start_new_session=True,
-                             env=dict(os.environ, CUDA_CACHE_DISABLE="1"))
+                             env=dict(os.environ, CUDA_CACHE_DISABLE="1", **env))
         try:
             while p.poll() is None and not why:
                 most = max(most, session_bytes(p.pid))
