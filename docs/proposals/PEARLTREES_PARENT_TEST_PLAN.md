@@ -3,6 +3,9 @@
 Status: scored once, on January 2, 2027 (UTC), with no clear difference between the rules. See
 `prototypes/pearltrees_parent_rules/RESULT.md`. The rest of this page is the plan as it was locked before the score.
 
+Correction, after the score: where this page says `closest/3`, it means `closest_span/3`, which is opt-in. `closest/3`, the
+default, takes the parent with the fewest children.
+
 This replaces a first version of the test. It was locked on 100 folders and never scored (`FREEZE.md` there). Read this one
 as a new test of a new set, and not as a check on the first.
 

@@ -4,7 +4,8 @@ Code for [the plan](../../docs/proposals/PEARLTREES_PARENT_TEST_PLAN.md). John h
 categories. Of the parents that Wikipedia gives a category, does the one with the fewest descendants, the fewest children
 or the closest name match the main parent he chose?
 
-It was scored once, and no rule came out as clearly better: [`RESULT.md`](RESULT.md). The tests and rehearsals use made-up data.
+It was scored once, and no rule came out as clearly better: [`RESULT.md`](RESULT.md). The rule that the code and
+`result.json` call `closest/3` is really `closest_span/3`. The label stays as it was when it was scored. The tests and rehearsals use made-up data.
 
 | File | What it does |
 |---|---|

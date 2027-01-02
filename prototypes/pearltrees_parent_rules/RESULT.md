@@ -1,7 +1,12 @@
 # Result: no clear difference between the rules
 
 Scored once on January 2, 2027 (UTC), on the 100 folders in [the plan](../../docs/proposals/PEARLTREES_PARENT_TEST_PLAN.md).
-Those folders are now spent and aren't scored again. `closest/3` stays as it is, as the plan said before the score.
+Those folders are now spent and aren't scored again. UnifyWeaver's rule stays as it is, as the plan said before the score.
+
+**A name was wrong, and it's corrected here.** The plan, the code and `result.json` say `closest/3` for the rule "of the parents
+with 2 to 32 children, the fewest descendants". That rule is `closest_span/3`, which is opt-in. `closest/3`, the one UnifyWeaver
+uses by default, takes the parent with the fewest children, whatever their number. So the default is the row "fewest children",
+apart from ties. The picks and the totals aren't affected. Nothing was scored again.
 
 **No rule may be called a better fit.** The plan allows that wording only if a lead also shows in the second view, and that
 view had too few folders (fewer than 20). This was known when the folders were locked, before the score. So no comparison
@@ -13,14 +18,18 @@ describes these folders and nothing more.
 | Rule | Right, of 100 | Folders with a tie |
 |---|---|---|
 | Meaning: closest name | 51.0 | 0 |
-| `closest/3`: of the parents with 2 to 32 children, the fewest descendants | 49.0 | 0 |
+| `closest_span/3`: of the parents with 2 to 32 children, the fewest descendants | 49.0 | 0 |
 | Fewest descendants | 45.8 | 6 |
-| Fewest children | 36.0 | 7 |
+| Fewest children, the default apart from ties | 36.0 | 7 |
 | First link | 31.0 | 0 |
 | *A blind pick* | *27.7* | |
 | Most descendants | 7.5 | 41 |
 
 A tie shares the credit. Each rule in the table answered all 100.
+
+`closest/3` gives a tie to the first link, so its own score would differ a little. Fewest children was right on 35 of the 93 folders
+without a tie, so with the 7 ties `closest/3` would get between 35 and 42. That takes for granted that no candidate links to
+itself, which only 8 categories in the whole graph do.
 
 ## The comparisons
 

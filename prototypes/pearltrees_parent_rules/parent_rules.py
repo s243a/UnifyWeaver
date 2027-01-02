@@ -31,8 +31,10 @@ def _by(field, sign=1):
 
 
 def closest(entry):
-    """closest/3 as UnifyWeaver has it: of the parents with 2 to 32 children, the one with the fewest categories below
-    it. The first link wins a tie."""
+    """Of the parents with 2 to 32 children, the one with the fewest categories below it. The first link wins a tie.
+
+    Correction after the score: this is closest_span/3. The name "closest/3" below is wrong, since that rule takes the
+    parent with the fewest children. The label stays as it was scored, see RESULT.md."""
     fit = [(c["below"], c["order"], i) for i, c in enumerate(entry["candidates"]) if 2 <= c["links"] <= 32]
     return frozenset([min(fit)[2]]) if fit else frozenset()
 
