@@ -1,7 +1,7 @@
 # Searches from Prolog, on the processor or the card
 
-**Status:** 1 January 2027. Step 1 is built: the searches, the sweep and the pick for the processor, printed from Prolog, and the declaration
-(section 9 has what it does and how fast). It ran in the cloud only. The search on the card is a design. **[John]** asked for both parts: the search generated from Prolog, and a
+**Status:** 2 January 2027. Steps 1 and 2 are done. Built: the searches, the sweep and the pick for the processor, printed from Prolog, and the declaration
+(section 9 has what it does and how fast, in the cloud and on John's PC). The search on the card is a design. **[John]** asked for both parts: the search generated from Prolog, and a
 declaration of what runs where. dot reviewed the first draft (1d548559); its points are marked **[dot]**. It goes on from [PTX_CLOSURE_SWEEP_DESIGN.md](PTX_CLOSURE_SWEEP_DESIGN.md) (the sweep and the pick) and
 [PTX_SWEEP_DIFFS_DESIGN.md](PTX_SWEEP_DIFFS_DESIGN.md) (updates by diffs).
 
@@ -242,7 +242,7 @@ and no part of the answer.
 Each needs John's word.
 
 1. **The search in C++ from Prolog,** with the declaration, in the cloud and without a card. **Built** on John's "Build it".
-2. **One run of `cpu` and `cpu_counts` on John's PC,** on the 218 updates that are known there.
+2. **One run of `cpu` and `cpu_counts` on John's PC,** on the 218 updates that are known there. **Done,** on John's "Run it once" for each.
    `gpu_check_diffs.py run ... --build cpu` does it, under the guards of the runs before. It is held to the known log: each update's moves and number of changed counts, and the hashes of the counts,
    picks and facts at the end. Nine times on the way it works all picks out from a ledger of its own, and up to 40 counts by walks. `cpu` runs with every card hidden from CUDA, and `cpu_counts` may not start a sweep on the card.
 3. **The same search as PTX,** with `mostly_gpu`, in the cloud, then one run on the card.
@@ -267,14 +267,41 @@ of #4734 and with the picks of the plain rule. Milliseconds, median, in the clou
 These times have the links, the searches, the counts and every check in them, and the picks. Reading the answers isn't in them, nor the start (2 s, with the counts given).
 
 - *The search saves about half* of a single move's work on the counts. The three ways of counting gave the same changes.
-- *The pick is now the larger part.* It goes over all 2.6 million categories each time. In #4769's run on John's card it took 5.6 ms. So `cpu_counts` may be the
-  quickest split for single moves. Nobody has timed it, and these are two machines.
+- *The pick is now the larger part.* It goes over all 2.6 million categories each time. In #4769's run on John's card it took 5.6 ms. So `cpu_counts` might be the
+  quickest split for single moves. The runs on John's PC below show that it is, there.
 - *The pick's time moves about* on that machine: 33 ms in this run, and 35 to 97 in others. The counts stay at 4 to 5.
 - *A recount takes 5.7 to 6.1 s.* The list needed it for two batches of a hundred.
+
+**On John's PC.** One run of each build at dda26c757, on the real graph (2,624,238 categories, 9,914,840 links), his GTX 1660 SUPER and eight threads, with the 218 updates of #4769's run.
+Receipts and logs are in [`build_cpu.jsonl`](../../examples/ptx_category_neighbours/results/build_cpu.jsonl) and
+[`build_cpu_counts.jsonl`](../../examples/ptx_category_neighbours/results/build_cpu_counts.jsonl).
+
+- **The answers.** Both agree with the known log in every update's moves, affected categories and number of changed counts, and in the hashes of the counts, picks and facts at the end.
+- **The receipt of `cpu` says `failed`, and stays so.** Its one reason is that a module named `cuda` was loaded, which the script didn't allow. PyTorch imports `cuda.bindings` where it is installed, and this
+  package imports PyTorch. No kernel of ours was launched. That explains the verdict, but doesn't prove that the process never touched the card **[dot]**. The script now hides the cards
+  from such a build, looks beforehand that `cuInit` then finds no device, and no longer goes by names of modules.
+- **The receipt of `cpu_counts` says `complete`:** no sweep was launched, 579 picks and 1,704 writes were.
+
+Milliseconds, medians. *Counts* is everything before the writes. Reading all picks back to the host is not in *update*: it took 1.7 (`cpu`) and 2.4 (`cpu_counts`) for a single move.
+
+| moved at once | updates | `cpu`: update | counts | pick | `cpu_counts`: update | counts | pick | `cpu_gpu` (#4769): update | counts | pick |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 200 | 20.2 | 3.6 | 15.8 | **9.6** | 3.6 | 5.3 | 18.5 | 12.4 | 5.6 |
+| 10 | 10 | 40.5 | 24.7 | 15.0 | 53.3 | 24.7 | 17.3 | 40.2 | 33.9 | 5.6 |
+| 100 | 5 | 299.6 | 284.8 | 14.5 | 313.5 | 289.5 | 21.6 | 359.6 | 352.8 | 5.3 |
+| 1,000 | 3 | 327.0 | 311.8 | 15.7 | 417.1 | 361.4 | 46.1 | 394.6 | 384.9 | 5.2 |
+
+- **For a single move `cpu_counts` takes about half the time** of the two others. It was quicker than #4769's run in 187 of 200.
+- **Counting on the processor was quicker at every size,** in 215 of the 218 updates of `cpu_counts` and in 216 of `cpu`, against the sweep on the card with its preparation.
+- **The card's pick wasn't steady,** and that is much of what made the larger updates slow. The same kernel over the same number of categories took about 4, 12, 20 or 44 ms, in stretches. 29 of 218 picks took over 12 ms in all:
+  the first five, numbers 101 to 107, and every one from 202 on. In #4769's run none took over 6.1. A likely cause is that the card slows its clock when it has nothing to do between picks, where #4769 kept it
+  busy with sweeps. The log has no clock speeds, so that is a guess.
+- **The larger sizes have few updates,** and two of the hundreds are whole recounts. At 1,000 the counts took longer in `cpu_counts` than in `cpu`, over three updates, and the log doesn't say why.
 
 ## 10. Open
 
 - The pick could go over those only whom a change can reach: who has a changed link, or a parent with another count or number of children. That is one more
-  predicate in the same program.
+  predicate in the same program. On the stand-in a single move reaches 79,000 of 2.6 million categories that way (median of 60, 719,000 at most), and ten moves 685,000 (median of 4). No pick outside them
+  changed in those 66 updates. So it would save most of the pick for single moves, on either side, and less for batches.
 - The host keeps its own counts now. In `mostly_gpu` it would have to read the changed ones back, or stop keeping them.
 - For 65 to some thousand columns both ways are middling. Passing bits on in a better order would save visits, which are 4 to 5 for each row there.
