@@ -28,21 +28,35 @@ action(Rule, V, S, O) --> subject(S, Number), skipped, verb_group(Kind, V, Numbe
 
 % Active, with or without an object.                 "won an award", "slept"
 rest(active, with_object, O)  --> adverbs, object(O), { \+ time_word(O) }, doubt(0.9).
-rest(active, no_object, none) --> no_object, doubt(0.5).
+rest(active, no_object, none) --> ( { all } -> \+ particle_object ; [] ), no_object, doubt(0.5).
+rest(active, particle, O)     --> { all }, particle_object(O), doubt(0.9).                    % "carry out the work", "opened up possibilities"
+rest(active, says, none)      --> { all, verb_word(W), tells(W) }, adverbs, clause_next, doubt(0.5).                  % "scholars believe it was a city"
+rest(active, time, O)         --> { all }, adverbs, np(T, _), { time_word(T), verb_word(W), ( takes_time(W) -> O = T ; O = none ) }, doubt(0.9).     % "spent ten years", "died last year"
+rest(active, number, O)       --> { all }, adverbs, word(O, _, num), no_object, doubt(0.9).   % "saved 200 (after the storm)"
 % "Is" and "was", and verbs like them.               "is a scheme", "was old"
 rest(be, is_was, O)           --> adverbs, object(O).
 rest(be, is_was, O)           --> adverbs, adjective(O), \+ peek(verb(part)).
 rest(be, is_was, none)        --> adverbs, peek(prep).
+rest(be, is_was, O)           --> { all }, adverbs, [tok(O, W, _)], { memberchk(W, [many, few, several, some, most]) }, peek(prep).
 % Passive, with "by" now or after a skip.            "was removed (in 2016) by the city"
-rest(passive, passive_by, O)  --> adverbs, phrases, word(_, by, prep), object(O), { \+ time_word(O) }.
+rest(passive, passive_by, O)  --> adverbs, ( [] ; { all }, particle ), phrases, word(_, by, prep), object(O), { \+ time_word(O) }.
 rest(passive, passive_as, O)   --> adverbs, object(O), { \+ time_word(O) }.             % was named the artist of the year
-rest(passive, passive, none)  --> [].
+rest(passive, passive, none)  --> ( { all } -> \+ passive_goes_on ; [] ).
+passive_goes_on --> adverbs, ( [] ; particle ), phrases, word(_, by, prep), object(O), { \+ time_word(O) }, !.
+passive_goes_on --> adverbs, object(O), { \+ time_word(O) }, !.
 
 % "A scheme based in Milan" looks the same as "a scheme failed in Milan", so
 % a past form that could be a participle counts less.
 doubt(D) --> { b_getval(used, L), ( member(I-verb(past)-_, L), nb_getval(both, B), memberchk(I, B) -> used(I, verb(past), D) ; true ) }.
 
 % The next word can't begin an object.
+particle --> word(_, W, prep), { memberchk(W, [up, out, off, down]) }.
+particle_object(O) --> adverbs, particle, object(O), { \+ time_word(O) }.
+particle_object --> particle_object(_), !.
+
+% A whole clause comes next, without "that": a subject and its verb. Nothing of it is used up.
+clause_next(Ts, Ts) :- b_getval(used, L), \+ \+ phrase(( subject(_, N), phrases, verb_group(_, _, N) ), Ts, _), b_setval(used, L).
+
 no_object --> adverbs, ( at_end ; peek(prep) ; peek(comma) ; peek(stop) ; peek(conj) ; peek(to) ; peek(rel) ; peek(open) ; peek(dash) ; starts_with_ing ), !.
 
 % ---------------------------------------------------------------------------
@@ -83,6 +97,8 @@ like_be(W) :- memberchk(W, [became, become, becomes, remained, remains, remain, 
 
 adverbs --> [].
 adverbs --> ( word(_, _, adv) ; word(_, _, not) ), adverbs.
+adverbs --> { all }, [tok(_, W, _)], { memberchk(W, [all, both, each]) }, \+ starts_np, adverbs.          % "were all given", "have both won"
+starts_np --> ( word(_, _, det) ; word(_, _, noun) ; word(_, _, name) ), !.
 
 % ---------------------------------------------------------------------------
 % Skipping between the subject and its verb. The fallback order: nothing,
@@ -92,15 +108,20 @@ adverbs --> ( word(_, _, adv) ; word(_, _, not) ), adverbs.
 skipped --> phrases.
 skipped --> phrases, word(_, _, comma), up_to_comma(30).
 skipped --> phrases, brackets, skipped.
-skipped --> { all }, phrases, clause_on_noun, phrases, ( [] ; word(_, _, comma) ).           % the cat that chased the dog was old
+skipped --> { all }, phrases, { b_getval(used, L) }, clause_on_noun, { weakest(L) }, phrases, ( [] ; word(_, _, comma) ).           % the cat that chased the dog was old
 
 % A helper may follow here: "the cat that chased the dog was old".
 relative_rest(K, O) --> rest(K, _, O).
 relative_rest(active, O) --> adverbs, any_object(O), { \+ time_word(O) }, doubt(0.9).
+relative_rest(active, none) --> { all }, adverbs, peek_verb, doubt(0.5).                       % the trees that grow here are old
+peek_verb, [T] --> [T], { T = tok(_, _, U), ( member(C, [modal, be(pres), be(past), have(pres), have(past), do]) ; C = verb(F), member(F, [past, pres, base]) ), memberchk(C-S, U), S > 0.3, ! }.
 
 clause_on_noun --> ( [] ; word(_, _, comma) ), word(_, W, rel), { memberchk(W, [who, which, that]) }, verb_group(K, _, _), relative_rest(K, _).
 clause_on_noun --> ( [] ; word(_, _, comma) ), word(_, _, verb(part)), rest(passive, _, _).
 clause_on_noun --> ( [] ; word(_, _, comma) ), word(_, _, verb(ing)), relative_rest(active, _).
+
+% The clause is read on its own too, so its words stay free. Only its weakest share is kept, at place 0.
+weakest(Before) :- b_getval(used, L), append(New, Before, L), !, foldl([_-_-A, B, C]>>(C is min(A, B)), New, 1.0, S), b_setval(used, [0-skipped-S|Before]).
 
 phrases --> [].
 phrases --> word(_, _, prep), ( np(_, _) ; word(_, _, num) ), phrases.
@@ -126,6 +147,7 @@ subject(S, N) --> word(S, W, pron), { nonvar(W), subject_pronoun(W, N) }.
 any_object(O) --> \+ starts_with_ing, np(O, _), \+ next_is_noun, { \+ is_that(O) }.
 object(O) --> any_object(O), \+ next_is_helper.
 object(O) --> { all }, word(_, W, prep), { memberchk(W, [over, about, around]) }, peek(count), np(O, _), \+ next_is_noun.    % over 70 firms
+object(O) --> { all }, ( [] ; word(_, W, prep), { memberchk(W, [about, around, over]) } ), word(_, _, num), [tok(O, P, _)], { memberchk(P, ['%', percent]) }, \+ next_is_noun.   % about 18% of it
 object(O) --> word(_, _, money), word(O, _, num), ( unit ; [] ), \+ next_is_noun.     % $600,000, $259M
 unit --> { all }, [tok(_, W, _)], { memberchk(W, [m, bn, b, k, million, billion, trillion]) }.
 % "Began employing tactics" and "he expects people would come": no object here.
@@ -200,12 +222,21 @@ readings(Ts, Rs) :-
 tails([T|Ts], B, Tail) :-
     ( may_start(B, T), Tail = [T|Ts] ; tails(Ts, T, Tail) ).
 may_start(before, _) :- !.
+may_start(tok(I, W, U), _) :- all, member(verb(F)-S, U), memberchk(F, [past, pres, base]), S > 0.5, J is I-1, after_relative(J), \+ tells(W), !, fail.
 may_start(tok(_, _, U), tok(_, that, _)) :- all, member(C-S, U), memberchk(C, [noun, name, comma]), S > 0.5, !, fail.
 may_start(tok(_, _, U), tok(_, _, T)) :-
     \+ ( member(C, [prep, det, poss, hyphen, money, count]), memberchk(C-_, U), \+ ( all, memberchk(C, [prep, det]), memberchk(rel-_, U) ) ),
     (   ( memberchk(det-_, T) ; memberchk(pron-_, T) ; all, memberchk(adv-_, T) ) -> true
     ;   \+ ( member(C, [noun, name, adj, verb(part)]), memberchk(C-S, U), S > 0.5 )
     ).
+
+% The word of the verb that was read last.
+verb_word(W) :- b_getval(used, L), member(I-verb(_)-_, L), !, nb_getval(words, Ws), arg(I, Ws, W).
+takes_time(W) :- memberchk(W, [spend, spends, spent, spending, take, takes, took, taken, taking, last, lasts, lasted, lasting]).
+after_relative(J) :- J > 0, nb_getval(words, Ws), arg(J, Ws, W), memberchk(W, [who, which, that]).
+tells(W) :- member(B, [say, said, think, thought, believ, know, knew, claim, suggest, hope, feel, felt, show, mean, find, found, ensur, indicat, argu, mention, wish, admit, agree,
+                     announc, assum, understand, understood, realiz, realis, insist, note, guess, suppos, imagin, reveal, confirm, decid, warn, learn, state, declar, report, fear, prove, explain]),
+    sub_atom(W, 0, _, _, B), !.
 
 one(Tail, r(Strength, Size, act(Rule, V, S, O), Used)) :-
     b_setval(used, []),
@@ -272,6 +303,8 @@ tie(_, _, _, 1.0).
 allowed(and_passive, V, Plain, _) :- !, once(( member(r(_, _, act(R, V1, _, _), _), Plain), V1 < V, memberchk(R, [passive, passive_by, passive_as]) )).
 allowed(and_active, V, Plain, _) :- !, once(( member(r(_, _, act(R, V1, _, _), U), Plain), V1 < V, memberchk(R, [with_object, no_object]), memberchk(V1-verb(part)-_, U) )).
 allowed(and_base, V, _, _) :- !, nb_getval(base, Bs), once(( member(V1, Bs), V1 < V )).
+% "Galois, a cousin of Lee, mentioned": a comma alone joins nothing where no verb came before.
+allowed(and_verb, V, Plain, _) :- !, once(( member(r(_, _, act(_, V1, _, _), _), Plain), V1 < V )).
 allowed(_, _, _, _).
 
 % Short clauses on a noun.                       "a scheme based in Milan", "a report detailing costs"
@@ -300,7 +333,9 @@ after_participle(none) --> no_object.
 after_participle(O)    --> { b_getval(used, [V-_-_|_]), nb_getval(words, Ws), arg(V, Ws, W), memberchk(W, [called, named, titled, entitled, dubbed, nicknamed, renamed, elected, appointed]) }, object(O).
 
 and --> word(_, _, conj).
-and --> word(_, _, comma), ( [] ; word(_, _, conj) ).
+and --> word(_, _, comma), word(_, _, conj).
+and --> word(_, _, comma), ( { all } -> doubt_comma ; [] ).
+doubt_comma --> { b_getval(used, [I-_-_|_]), used(I, comma, 0.9) }.
 
 gap --> [].
 gap --> word(_, _, comma).

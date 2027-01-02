@@ -48,5 +48,5 @@ all_readings(L) :-
     atom_json_dict(L, Ls, []), clauses:tokens(Ls, Ts),
     clauses:readings(Ts, Rs), clauses:join_readings(Ts, Rs, Js), append(Rs, Js, All),
     findall([R, V, S, O, X, Us], ( member(r(X, _, act(R, V, S, O), Used), All), X >= 0.001,
-                                   findall([I, C, P], ( member(I-C0-P, Used), term_to_atom(C0, C) ), Us) ), Out),
+                                   findall([I, C, P], ( member(I-C0-P, Used), I > 0, term_to_atom(C0, C) ), Us) ), Out),
     json_write(current_output, Out, [width(0)]), nl.
