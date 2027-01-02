@@ -22,8 +22,8 @@ the time.
 | Fewest descendants, 2 to 32 children | 48.2% | 12.9 | 0.0 to 22.8 |
 
 By the rule set beforehand, every line is "no clear difference on these examples". It asks for a lead of 10 points or more and an
-interval above zero. The last line has the lead, but its interval starts at zero. That rule is in the style of `closest_span/3` and isn't
-exactly it.
+interval above zero. The last line has the lead, but the low end of its interval, which rounds to 0.0, isn't above zero before
+rounding. That rule is in the style of `closest_span/3` and isn't exactly it.
 
 ## What each feature adds
 
@@ -39,11 +39,12 @@ exactly it.
 | Descendants and children | 48.2% | 0.8892 |
 
 These have no intervals, so small gaps mean little. All four models with distance have a lower log loss than the blind pick, and
-adding the two counts to distance didn't lower it. Two features got more picks right than three here. That was seen after the run,
+adding the two counts to distance didn't lower it here. Two features got more picks right than three here. That was seen after the run,
 so it's no reason to drop one.
 
 With all three, the weights per standard deviation are −0.67 for distance, −0.45 for descendants and 0.10 for children. So the
-model prefers a close name and a small parent. Descendants and children rise together, so their weights shouldn't be read one by one.
+model prefers a close name and, with the other two held equal, fewer descendants. The weight of children points the other way. The
+two counts rise together, so their weights shouldn't be read one by one.
 
 ## What it doesn't show
 
