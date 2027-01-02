@@ -20,14 +20,17 @@ link.** It isn't what file order cuts, nor what was cut when the layer was train
 
 - **Where:** the English slice in this repository, without labels for editors, and without the 23 categories that are in a real
   loop.
-- **Unseen names only:** no category in a loop may have a name from the families that the layer learned from. That leaves the
-  families held back for its test and those of the public examples. Totals on both are known and published, but nothing was fitted
-  to them.
+- **Unseen names only:** no category in a loop may have a name from the families that the layer learned from. That leaves two
+  pools: the families held back for its test, and those of the public examples. Nothing was fitted to either, but totals on both are
+  known and published. So this is evidence for development and no fresh confirmation, and the two pools are also reported apart.
 - **No two loops share a category or a family of names.** They're taken in an order set by a hash, so nobody picks them.
 - **All ways up count.** If there are several ways from the lower category to the upper one, all of them are in the loop.
 
 **The cut** is made as UnifyWeaver does: the fewest links that break the loop, and here one always will. Where several links would
 each do, the rule picks one. Where only the added link would do, every rule is right, so those 10 loops are left out.
+
+**Frozen before any name is encoded:** the list of loops, the links as they were with everything above each category, and for each loop
+all links that would do. The code checks that each such cut really leaves no loop, also where there are several ways up.
 
 | | Loops |
 |---|---|
@@ -39,17 +42,18 @@ each do, the rule picks one. Where only the added link would do, every rule is r
 
 ## The rules
 
-Each gives every link a number, and the lowest is cut. A tie shares the credit.
+Each gives every link a number, and the lowest is cut. On a tie each link counts equally, for the share of right answers and for the harm done.
 
 | Rule | Number for a link | Role |
 |---|---|---|
 | **Direction** | the layer's f for child and parent | what's tested |
-| **Counts** | log(1 + descendants of the parent) - log(1 + descendants of the child), with the links inside the loop taken out | the rival |
+| **Counts** | log(1 + descendants of the parent) - log(1 + descendants of the child), both on the same graph, with every link inside the loop taken out, the added one too | the rival |
 | **Closeness** | the cosine of the two names in the same vectors | the rival |
 | Chance | one over the number of links to choose from | shown |
 
-- **Counts are strong here.** They find the added link in 72.6% of the 330, and chance in 32.5%. That was worked out to size the
-  test, before this plan was fixed. Nothing is known yet of direction or closeness.
+- **No rule is told which link was added.** All see the same graph, loop included.
+- **Counts are strong here.** They find the added link in 72.6% of the 330, and chance in 32.5%. That's known from the design stage:
+  it was worked out to size the test, before this plan was fixed. Nothing is known yet of direction or closeness.
 - **Closeness is a rival for a reason.** An added link joins categories that are two or more steps apart, so cutting the link
   between the least similar names may do well with no sense of direction at all.
 - **File order says nothing about an added link**, because the link isn't in the file. Any place given to it would be made up. So
@@ -67,14 +71,15 @@ Both rivals have to be beaten, so the intervals need no correction. They come fr
 counts disagree on about a third of the loops, a gap of about eleven points would be found four times in five, and a smaller one may
 be missed.
 
-**If it goes on,** the next step is real loops, below. **If it doesn't,** counts stay the better rule without a model, the result is
-written up, and the layer isn't tried on loops again with these names.
+**If it goes on,** the next step is real loops, below. **If it doesn't,** the result is "no demonstrated
+improvement" over the rival that it didn't beat. That doesn't prove the rival better. It's written up, and the layer isn't tried on
+loops again with these names.
 
 These are shown and decide nothing:
 
 - Loops of two categories: 1,058 more, each with two links to choose from. The layer's answer there is close to what its own test
   already showed, 86.8% on other pairs, so it can't count as new. Counts get 75.5%.
-- Right answers by the number of steps and of links, and for the two kinds of unseen names apart.
+- Right answers by the number of steps and of links, and for the two pools apart.
 - The harm done: how many pairs of a category and one above it are lost, and how many categories then have a wrong number of
   descendants.
 - A second way to cut, which puts the strongest links in first and drops each one that would close a loop. It may drop more than one
