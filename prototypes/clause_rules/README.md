@@ -46,6 +46,8 @@ python -m pytest test_clauses.py
 - a passive goes on with *by* or an object: the shorter reading without it had won
 - the verb takes a time: *spent ten years*, *died last year*
 
+Two gaps are left on purpose, and `test_clauses.py` pins the first: no clause is read right after a relative clause's verb unless it is a verb of saying (*the man who heard birds sing smiled*), and the verb after two joined relative clauses goes to the noun beside it (*the dog that barked and chased cats slept*).
+
 They are mended in `clauses.pl` and `words.py`, and only the `all` rules use them. `words.py` also took *undertook* and *underwent* for participles. What it gave on other sentences is in `../one_model/README.md`. **The older tables here and in the other folders were made before this** and aren't run again.
 
 ## Limits

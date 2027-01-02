@@ -301,11 +301,12 @@ tie(_, _, _, 1.0).
 
 % "And opened" goes on from a verb of the same form.
 allowed(and_passive, V, Plain, _) :- !, once(( member(r(_, _, act(R, V1, _, _), _), Plain), V1 < V, memberchk(R, [passive, passive_by, passive_as]) )).
-allowed(and_active, V, Plain, _) :- !, once(( member(r(_, _, act(R, V1, _, _), U), Plain), V1 < V, memberchk(R, [with_object, no_object]), memberchk(V1-verb(part)-_, U) )).
+allowed(and_active, V, Plain, _) :- !, once(( member(r(_, _, act(R, V1, _, _), U), Plain), V1 < V, memberchk(R, [with_object, no_object, particle, says, time, number]), memberchk(V1-verb(part)-_, U) )).
 allowed(and_base, V, _, _) :- !, nb_getval(base, Bs), once(( member(V1, Bs), V1 < V )).
 % "Galois, a cousin of Lee, mentioned": a comma alone joins nothing where no verb came before.
-allowed(and_verb, V, Plain, _) :- !, once(( member(r(_, _, act(_, V1, _, _), _), Plain), V1 < V )).
+allowed(and_verb, V, Plain, Tail) :- comma_alone(Tail), !, once(( member(r(_, _, act(_, V1, _, _), _), Plain), V1 < V )).
 allowed(_, _, _, _).
+comma_alone([tok(_, _, A), tok(_, _, B)|_]) :- memberchk(comma-_, A), \+ memberchk(conj-_, B).
 
 % Short clauses on a noun.                       "a scheme based in Milan", "a report detailing costs"
 join(_, short_passive, V, S, O) --> head(S, _), gap, adverbs, word(V, _, verb(part)), after_participle(O).

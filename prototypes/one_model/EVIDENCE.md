@@ -27,7 +27,7 @@ For the nine folders of this work. Labels and hand readings are Claude's, and no
 | `one_model`: trained through the rules, second version | One run | `877e1f678` | 14000-16000 | 3,255 actions |
 | `clause_rules`: names with a present-tense verb, "most of", "$259M" | One run | `d444d35fb` | 16000-18000 | 3,246 actions |
 | `fallback_rules`: our reader on the search sentences | Exploratory | – | The same 40 and 12 searches, all seen | 36 and 11 searches with matching sentences |
-| `one_model`: against treebanks | One run per treebank, counted again with a cleaner script | `0654af411` | UD English PUD, and GUM's test part; mended on GUM's training part | 1,994 and 704 verbs, labelled by the treebanks' makers |
+| `one_model`: against treebanks | Exploring: three counts of the same sentences, the last with a stricter script after review | `0654af411`, and the last commit of PR #4791 | UD English PUD, and GUM's test part; mended on GUM's training part | 1,994 and 704 verbs, labelled by the treebanks' makers |
 
 ## The sentence sets
 

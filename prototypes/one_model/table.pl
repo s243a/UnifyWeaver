@@ -10,6 +10,7 @@
 % Tokens as in ../clause_rules/clauses.pl. Out: [Actions, Nouns], Nouns = [[Place, noun or pron, Strength], ...]
 % With `readings`: every reading before one is chosen, as [Rule, Verb, Subject, Object, Strength, Used], where
 % Used = [[Place, Use, Share], ...] is what the reading rests on. Its strength is the smallest of those shares.
+% Place 0 is no word: it holds the weakest share of a clause that the reading skips, as a fixed cap.
 
 :- use_module('../clause_rules/clauses', [actions/2]).
 :- use_module(library(http/json)).
@@ -48,5 +49,5 @@ all_readings(L) :-
     atom_json_dict(L, Ls, []), clauses:tokens(Ls, Ts),
     clauses:readings(Ts, Rs), clauses:join_readings(Ts, Rs, Js), append(Rs, Js, All),
     findall([R, V, S, O, X, Us], ( member(r(X, _, act(R, V, S, O), Used), All), X >= 0.001,
-                                   findall([I, C, P], ( member(I-C0-P, Used), I > 0, term_to_atom(C0, C) ), Us) ), Out),
+                                   findall([I, C, P], ( member(I-C0-P, Used), term_to_atom(C0, C) ), Us) ), Out),
     json_write(current_output, Out, [width(0)]), nl.

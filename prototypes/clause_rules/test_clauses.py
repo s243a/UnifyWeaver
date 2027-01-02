@@ -62,6 +62,15 @@ JOINED = {
     'The plates were all donated by the museum.': ('plates', 'donated', 'museum'),
     'Fillmore spent ten years at the school.': ('Fillmore', 'spent', 'years'),
     'The king died last year.': ('king', 'died', None),
+    # Made-up controls
+    'The dog that barked and chased cats slept.': ('dog', 'chased', 'cats'),
+    'The engineer who designed the bridge and built the tower died.': ('engineer', 'built', 'tower'),
+    'He had carried out the work and written down the result.': ('He', 'written', 'result'),
+}
+# Known gaps. No clause is read right after a relative clause's verb, but for verbs of saying ("who heard | birds sing"),
+# and the verb after a longer relative clause goes to the noun beside it ("cats slept").
+UNREAD = {
+    'The man who heard birds sing smiled.': ['sing', 'smiled'],
 }
 
 
@@ -70,3 +79,10 @@ def test_joined():
     docs = [nlp(s) for s in JOINED]
     for d, acts in zip(docs, check.prolog(docs, rules='all')):
         assert JOINED[d.text] in [(d[s - 1].text, d[v - 1].text, d[o - 1].text if isinstance(o, int) else None) for _, v, s, o, _ in acts], d.text
+
+
+def test_known_gaps():
+    nlp = spacy.blank('en')
+    docs = [nlp(s) for s in UNREAD]
+    for d, acts in zip(docs, check.prolog(docs, rules='all')):
+        assert not {d[a[1] - 1].text for a in acts} & set(UNREAD[d.text])
