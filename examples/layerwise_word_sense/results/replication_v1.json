@@ -1,0 +1,283 @@
+{
+ "arms": {
+  "cool/chilly@k=0": {
+   "anchor": {
+    "best_epoch": 300,
+    "rank_wins": 14,
+    "threshold": 0.7736581836301476,
+    "top1": 0.9166666666666666
+   },
+   "halfway": {
+    "best_epoch": 300,
+    "rank_wins": 22,
+    "threshold": 0.5504098572262319,
+    "top1": 0.95
+   },
+   "learned": {
+    "best_epoch": 300,
+    "rank_wins": 20,
+    "threshold": 0.5191899936156636,
+    "top1": 0.925
+   },
+   "untied_concept": {
+    "best_epoch": 4,
+    "rank_wins": 9,
+    "threshold": 0.6910654358544464,
+    "top1": 0.9583333333333334
+   },
+   "untied_sense": {
+    "best_epoch": 300,
+    "rank_wins": 20,
+    "threshold": 0.8006220179069669,
+    "top1": 0.8583333333333333
+   },
+   "word": {
+    "best_epoch": 1,
+    "rank_wins": 0,
+    "threshold": null,
+    "top1": 0.5
+   }
+  },
+  "cool/chilly@k=2": {
+   "anchor": {
+    "best_epoch": 191,
+    "rank_wins": 19,
+    "threshold": 0.8412692673295247,
+    "top1": 0.9333333333333333
+   },
+   "halfway": {
+    "best_epoch": 300,
+    "rank_wins": 22,
+    "threshold": 0.5799022010660744,
+    "top1": 0.95
+   },
+   "learned": {
+    "best_epoch": 156,
+    "rank_wins": 22,
+    "threshold": 0.5435028640619763,
+    "top1": 0.9416666666666667
+   },
+   "untied_concept": {
+    "best_epoch": 300,
+    "rank_wins": 21,
+    "threshold": 0.8371562657707942,
+    "top1": 0.9166666666666666
+   },
+   "untied_sense": {
+    "best_epoch": 300,
+    "rank_wins": 19,
+    "threshold": 0.8162686864805696,
+    "top1": 0.9166666666666666
+   },
+   "word": {
+    "best_epoch": 1,
+    "rank_wins": 0,
+    "threshold": null,
+    "top1": 0.5
+   }
+  },
+  "cool/chilly@k=6": {
+   "anchor": {
+    "best_epoch": 150,
+    "rank_wins": 20,
+    "threshold": 0.841719586358684,
+    "top1": 0.9416666666666667
+   },
+   "halfway": {
+    "best_epoch": 300,
+    "rank_wins": 21,
+    "threshold": 0.5637080561472416,
+    "top1": 0.95
+   },
+   "learned": {
+    "best_epoch": 125,
+    "rank_wins": 22,
+    "threshold": 0.5045330604711482,
+    "top1": 0.95
+   },
+   "untied_concept": {
+    "best_epoch": 300,
+    "rank_wins": 20,
+    "threshold": 0.8671527272772106,
+    "top1": 0.9083333333333333
+   },
+   "untied_sense": {
+    "best_epoch": 300,
+    "rank_wins": 19,
+    "threshold": 0.8490621151171699,
+    "top1": 0.9416666666666667
+   },
+   "word": {
+    "best_epoch": 1,
+    "rank_wins": 0,
+    "threshold": null,
+    "top1": 0.5
+   }
+  },
+  "sick/great@k=0": {
+   "anchor": {
+    "best_epoch": 300,
+    "rank_wins": 21,
+    "threshold": 0.5328152196797,
+    "top1": 0.9416666666666667
+   },
+   "halfway": {
+    "best_epoch": 300,
+    "rank_wins": 21,
+    "threshold": 0.5158314365331461,
+    "top1": 0.95
+   },
+   "learned": {
+    "best_epoch": 188,
+    "rank_wins": 22,
+    "threshold": 0.5225433688689466,
+    "top1": 0.95
+   },
+   "untied_concept": {
+    "best_epoch": 300,
+    "rank_wins": 20,
+    "threshold": 0.7963034967557816,
+    "top1": 1.0
+   },
+   "untied_sense": {
+    "best_epoch": 300,
+    "rank_wins": 7,
+    "threshold": 0.7715026553573502,
+    "top1": 0.975
+   },
+   "word": {
+    "best_epoch": 1,
+    "rank_wins": 0,
+    "threshold": null,
+    "top1": 0.5
+   }
+  },
+  "sick/great@k=2": {
+   "anchor": {
+    "best_epoch": 300,
+    "rank_wins": 21,
+    "threshold": 0.529067786890262,
+    "top1": 0.9416666666666667
+   },
+   "halfway": {
+    "best_epoch": 300,
+    "rank_wins": 21,
+    "threshold": 0.5528188325869547,
+    "top1": 0.95
+   },
+   "learned": {
+    "best_epoch": 115,
+    "rank_wins": 22,
+    "threshold": 0.5446112786597386,
+    "top1": 0.95
+   },
+   "untied_concept": {
+    "best_epoch": 300,
+    "rank_wins": 21,
+    "threshold": 0.807136620483468,
+    "top1": 0.9916666666666667
+   },
+   "untied_sense": {
+    "best_epoch": 300,
+    "rank_wins": 20,
+    "threshold": 0.7943245940694778,
+    "top1": 0.975
+   },
+   "word": {
+    "best_epoch": 1,
+    "rank_wins": 0,
+    "threshold": null,
+    "top1": 0.5
+   }
+  },
+  "sick/great@k=6": {
+   "anchor": {
+    "best_epoch": 236,
+    "rank_wins": 21,
+    "threshold": 0.5837376568371283,
+    "top1": 0.9416666666666667
+   },
+   "halfway": {
+    "best_epoch": 300,
+    "rank_wins": 21,
+    "threshold": 0.5121557960301786,
+    "top1": 0.95
+   },
+   "learned": {
+    "best_epoch": 53,
+    "rank_wins": 22,
+    "threshold": 0.5816957369424228,
+    "top1": 0.95
+   },
+   "untied_concept": {
+    "best_epoch": 300,
+    "rank_wins": 21,
+    "threshold": 0.7515523699273745,
+    "top1": 0.9916666666666667
+   },
+   "untied_sense": {
+    "best_epoch": 300,
+    "rank_wins": 20,
+    "threshold": 0.7981428395296087,
+    "top1": 0.9833333333333333
+   },
+   "word": {
+    "best_epoch": 1,
+    "rank_wins": 0,
+    "threshold": null,
+    "top1": 0.5
+   }
+  }
+ },
+ "evidence": true,
+ "features": {
+  "E_sha256": "d2f060e9ec7134e6de1ddebdabdadcc21bc88d64a56ad4708c92107d20d621c4",
+  "H_sha256": "394d54fc222cfeaea395c2b06c62b8614af02936d5e02bcf0a99241cec92c7f3",
+  "inventory_sha256": "93c4a978ff781debf2772392fa22ee74b154f522a6c2a64bbc346c285b9845ae",
+  "items_sha256": "32392d16b3cd2834f2a09e1b94aaba56be27c7521484f73e83702b097a05cd8d",
+  "layer": -1,
+  "model": "bert-base-uncased",
+  "resolved_commit": "86b5e0934494bd15c9632b12f734a8a67f723594",
+  "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+  "vocab_sha256": "a240c9abbd82e5b969f5681fb7c3f633609db3e4383964ade85bd16f03fbda9b"
+ },
+ "format": "layerwise_replication/1",
+ "machine": {
+  "numpy": "2.2.6",
+  "python": "3.10.12"
+ },
+ "new_code": {
+  "different": [],
+  "largest_accepted_or_seen_difference": 1.4210854715202004e-13,
+  "n_different": 0,
+  "reproduced": true,
+  "values_compared": 23500
+ },
+ "old_code_again": {
+  "different": [],
+  "largest_accepted_or_seen_difference": 0.0,
+  "n_different": 0,
+  "reproduced": true,
+  "values_compared": 23500
+ },
+ "primary": {
+  "comparison": "learned - halfway",
+  "condition": "sick/great@k=2",
+  "evidence": false,
+  "mode": "emitted",
+  "result": {
+   "ci95": [
+    0.0,
+    0.15
+   ],
+   "diff": 0.045454545454545456,
+   "draws": 10000,
+   "groups": 20,
+   "seed": 20261227
+  },
+  "rule": "primary: learned - halfway strict-win difference, sick/great k=2, emitted vectors, all locked rank triplets; supported if the 95% paired group-bootstrap lower bound is > 0",
+  "set": "rank",
+  "supported": false
+ },
+ "tolerance": 1e-06
+}

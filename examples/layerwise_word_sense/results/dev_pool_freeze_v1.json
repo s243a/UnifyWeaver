@@ -1,0 +1,597 @@
+{
+ "reviewers": [
+  "claude",
+  "gemini"
+ ],
+ "pool_sha256": "ded4505f2e612ee67e3a9ad15aab6f0a6b89f6f2e75930eb2942188443ede8b6",
+ "files_sha256": {
+  "dev_pool_v1.txt": "ee4b9c73fda36b4db073aa77c5b70cd9c989b8505099dc94e59d0415d5b2e196",
+  "bert_base_uncased_vocab.txt": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+  "dev_review_v1_reading_claude.jsonl": "794a68a013caef4bb76f4099ecfc2fc4515a42100f09ef3d59394c90d08284e2",
+  "dev_review_v1_clue_claude.jsonl": "b1df9f7c6bb92c48198b5b4686f944beea6c705c81fc26a89e8dc6b834b0cfa4",
+  "dev_review_v1_blank_claude.jsonl": "6ea9d8601fca1b26609e77a343a0f3aa893a7eb71dba799e500527452949a69b",
+  "dev_review_v1_words_claude.jsonl": "e656f4974ba40b4b8e80f3ece5ed5ca7ae53b4e3981322b47eb7ead0df49acc4",
+  "dev_review_v1_masked_claude.jsonl": "d700752aa4980857ebc85f205c59c7dbedcc573d4047beb10a7942fcfde65783",
+  "dev_review_v1_reading_gemini.jsonl": "abea77a37d3aaddbd55354bf232e9ec309499ba7f4b6ee6e1f33cbbb033d8e31",
+  "dev_review_v1_clue_gemini.jsonl": "bdd792e51d7b75e454ccb7202e2ff07804f3da79963080945dd7d063ccc46734",
+  "dev_review_v1_blank_gemini.jsonl": "4e5474bc7623101972c13c27dab271379b10058483249619fb90d6085ba00597",
+  "dev_review_v1_words_gemini.jsonl": "632487dbbfbac2cbe7892af531778da92a72df0d16d048cafa74991bc5453a4f",
+  "dev_review_v1_masked_gemini.jsonl": "46370fc1268b2b3f37bd1b00929e421d2f298030f9394d44cd5e0d2d59cf79d0"
+ },
+ "families": [
+  "cool/lighthouse",
+  "cool/bowlingalley",
+  "cool/clocktower",
+  "cool/crypt",
+  "sick/trampoline",
+  "sick/goalkeeper",
+  "sick/graffiti",
+  "sick/karaoke",
+  "sick/skydiving",
+  "sick/breakdancing",
+  "wicked/pantomime",
+  "wicked/dungeon",
+  "wicked/halloween",
+  "wicked/fireworks",
+  "wicked/bakery",
+  "wicked/wrestling",
+  "sweet/cupcakes",
+  "sweet/campfire",
+  "sweet/smoothiebar",
+  "sweet/cinema",
+  "sweet/cabin",
+  "sweet/orchard",
+  "chilly/courtroom",
+  "chilly/boardroom",
+  "chilly/embassy",
+  "chilly/reunion",
+  "chilly/interview",
+  "chilly/barbecue",
+  "chilly/choir",
+  "chilly/taxi",
+  "icy/lockerroom",
+  "icy/palace",
+  "icy/shuttle",
+  "icy/ballet",
+  "icy/fishingdock",
+  "icy/bank",
+  "icy/radiostation",
+  "icy/dorm",
+  "green/helicopter",
+  "green/magicclub",
+  "green/kayak",
+  "green/clown",
+  "green/biologylab",
+  "green/acrobat",
+  "rough/carpentry",
+  "rough/pottery",
+  "rough/shelter",
+  "rough/surfing",
+  "rough/army",
+  "rough/mason",
+  "rough/lodge",
+  "neat/toolshed",
+  "neat/spicerack",
+  "neat/suitcase",
+  "neat/sciencefair",
+  "neat/railway",
+  "neat/bookshop",
+  "solid/igloo",
+  "solid/concert",
+  "solid/ranch",
+  "solid/mechanic",
+  "solid/pond",
+  "solid/movers",
+  "brilliant/meteor",
+  "brilliant/welder",
+  "brilliant/diner",
+  "brilliant/reef",
+  "brilliant/ballroom",
+  "brilliant/rescue",
+  "brilliant/summit",
+  "bitter/kiosk",
+  "bitter/brewery",
+  "bitter/herbalist",
+  "bitter/factory",
+  "bitter/grove",
+  "bitter/nurse",
+  "bitter/trawler",
+  "bitter/parade",
+  "crisp/courtyard",
+  "crisp/hayride",
+  "crisp/tailgate",
+  "crisp/monastery",
+  "crisp/balloon",
+  "crisp/scouts",
+  "crisp/farmhouse",
+  "crisp/vineyard",
+  "raw/kebab",
+  "raw/cafe",
+  "raw/lumbercamp",
+  "raw/foodtruck",
+  "raw/shipyard",
+  "raw/moor",
+  "raw/dumplings",
+  "raw/hut",
+  "faint/mine",
+  "faint/perfume",
+  "faint/donor",
+  "faint/fossil",
+  "faint/opera",
+  "faint/marathon",
+  "faint/telescope",
+  "funny/improv",
+  "funny/parrot",
+  "funny/elevator",
+  "funny/dentist",
+  "funny/intern",
+  "funny/camel",
+  "funny/ventriloquist"
+ ],
+ "words": {
+  "cool": 4,
+  "sick": 6,
+  "wicked": 6,
+  "sweet": 6,
+  "chilly": 8,
+  "icy": 8,
+  "green": 6,
+  "rough": 7,
+  "neat": 6,
+  "solid": 6,
+  "brilliant": 7,
+  "bitter": 8,
+  "crisp": 8,
+  "raw": 8,
+  "faint": 7,
+  "funny": 7
+ },
+ "dropped": {
+  "cool/submarine": {
+   "gemini": [
+    "chilly: clue set 2 read as cannot tell",
+    "register differs"
+   ]
+  },
+  "cool/windmill": {
+   "claude": [
+    "neighbour chilly: not natural"
+   ],
+   "gemini": [
+    "neighbour chilly: not natural"
+   ]
+  },
+  "cool/saltmine": {
+   "gemini": [
+    "chilly: clue set 2 read as cannot tell"
+   ]
+  },
+  "cool/recordingstudio": {
+   "gemini": [
+    "register differs"
+   ]
+  },
+  "sick/rodeo": {
+   "gemini": [
+    "register differs"
+   ]
+  },
+  "sick/wakeboarding": {
+   "claude": [
+    "register differs"
+   ],
+   "gemini": [
+    "register differs"
+   ]
+  },
+  "wicked/puppets": {
+   "gemini": [
+    "great: natural awkward"
+   ]
+  },
+  "wicked/chessclub": {
+   "gemini": [
+    "register differs"
+   ]
+  },
+  "sweet/lemonade": {
+   "claude": [
+    "great: natural awkward"
+   ]
+  },
+  "sweet/carnival": {
+   "gemini": [
+    "register differs"
+   ]
+  },
+  "green/mascot": {
+   "gemini": [
+    "register differs"
+   ]
+  },
+  "green/tractor": {
+   "claude": [
+    "nauseous: clue set 1 read as cannot tell"
+   ]
+  },
+  "rough/pine": {
+   "gemini": [
+    "neighbour sick: not natural"
+   ]
+  },
+  "neat/origami": {
+   "gemini": [
+    "register differs"
+   ]
+  },
+  "neat/stylist": {
+   "gemini": [
+    "register differs"
+   ]
+  },
+  "solid/deli": {
+   "gemini": [
+    "register differs"
+   ]
+  },
+  "solid/escaperoom": {
+   "gemini": [
+    "great: clue set 2 read as cannot tell"
+   ]
+  },
+  "brilliant/diamond": {
+   "claude": [
+    "register differs"
+   ]
+  },
+  "faint/probe": {
+   "claude": [
+    "unwell: clue set 1 read as cannot tell"
+   ]
+  },
+  "funny/babysitter": {
+   "gemini": [
+    "register differs"
+   ]
+  }
+ },
+ "words_off_by_meaning": [],
+ "words_with_too_few_families": [],
+ "masks": {
+  "rows": 216,
+  "families": 108,
+  "context_pieces": {
+   "19": 6,
+   "20": 16,
+   "21": 28,
+   "22": 38,
+   "23": 54,
+   "24": 40,
+   "25": 34
+  },
+  "rows_with_a_split_context_word": 216,
+  "cells": {
+   "C1": {
+    "tests": 216,
+    "distinct_masks": 216,
+    "hidden_pieces": {
+     "0": 216
+    },
+    "clue_kept": 216,
+    "with_a_sense": 216,
+    "families_with_a_clue": 108
+   },
+   "C2": {
+    "tests": 216,
+    "distinct_masks": 216,
+    "hidden_pieces": {
+     "1": 216
+    },
+    "clue_kept": 216,
+    "with_a_sense": 216,
+    "families_with_a_clue": 108
+   },
+   "C3@0.15": {
+    "tests": 864,
+    "distinct_masks": 860,
+    "hidden_pieces": {
+     "3": 568,
+     "4": 296
+    },
+    "clue_kept": 816,
+    "with_a_sense": 864,
+    "families_with_a_clue": 108,
+    "cuts_a_word": 0.5544,
+    "cuts_a_word_by_word": {
+     "bitter": 0.531,
+     "brilliant": 0.714,
+     "chilly": 0.5,
+     "cool": 0.688,
+     "crisp": 0.594,
+     "faint": 0.679,
+     "funny": 0.732,
+     "green": 0.5,
+     "icy": 0.5,
+     "neat": 0.604,
+     "raw": 0.547,
+     "rough": 0.482,
+     "sick": 0.521,
+     "solid": 0.438,
+     "sweet": 0.458,
+     "wicked": 0.396
+    },
+    "families_where_no_mask_cuts_a_word": 2,
+    "evidence": {
+     "clue": 816,
+     "unknown": 48,
+     "indistinguishable": 0
+    }
+   },
+   "C3@0.3": {
+    "tests": 864,
+    "distinct_masks": 864,
+    "hidden_pieces": {
+     "6": 200,
+     "7": 528,
+     "8": 136
+    },
+    "clue_kept": 672,
+    "with_a_sense": 864,
+    "families_with_a_clue": 108,
+    "cuts_a_word": 0.787,
+    "cuts_a_word_by_word": {
+     "bitter": 0.719,
+     "brilliant": 0.857,
+     "chilly": 0.891,
+     "cool": 0.625,
+     "crisp": 0.812,
+     "faint": 0.786,
+     "funny": 0.857,
+     "green": 0.729,
+     "icy": 0.75,
+     "neat": 0.833,
+     "raw": 0.766,
+     "rough": 0.696,
+     "sick": 0.875,
+     "solid": 0.771,
+     "sweet": 0.812,
+     "wicked": 0.75
+    },
+    "families_where_no_mask_cuts_a_word": 0,
+    "evidence": {
+     "clue": 672,
+     "unknown": 192,
+     "indistinguishable": 0
+    }
+   },
+   "C3@0.5": {
+    "tests": 864,
+    "distinct_masks": 864,
+    "hidden_pieces": {
+     "10": 200,
+     "11": 152,
+     "12": 512
+    },
+    "clue_kept": 427,
+    "with_a_sense": 864,
+    "families_with_a_clue": 106,
+    "cuts_a_word": 0.8785,
+    "cuts_a_word_by_word": {
+     "bitter": 0.891,
+     "brilliant": 0.839,
+     "chilly": 0.812,
+     "cool": 0.844,
+     "crisp": 0.875,
+     "faint": 0.929,
+     "funny": 0.982,
+     "green": 0.854,
+     "icy": 0.875,
+     "neat": 0.771,
+     "raw": 0.891,
+     "rough": 0.911,
+     "sick": 0.875,
+     "solid": 0.854,
+     "sweet": 0.875,
+     "wicked": 0.958
+    },
+    "families_where_no_mask_cuts_a_word": 0,
+    "evidence": {
+     "clue": 427,
+     "unknown": 437,
+     "indistinguishable": 0
+    }
+   },
+   "C4@0.15": {
+    "tests": 864,
+    "distinct_masks": 857,
+    "hidden_pieces": {
+     "3": 474,
+     "4": 326,
+     "5": 43,
+     "6": 19,
+     "7": 2
+    },
+    "clue_kept": 837,
+    "with_a_sense": 864,
+    "families_with_a_clue": 108,
+    "could_be_c3": 735,
+    "could_be_c3_share": 0.8507,
+    "evidence": {
+     "clue": 837,
+     "unknown": 27,
+     "indistinguishable": 0
+    }
+   },
+   "C4@0.3": {
+    "tests": 864,
+    "distinct_masks": 864,
+    "hidden_pieces": {
+     "6": 182,
+     "7": 458,
+     "8": 173,
+     "9": 42,
+     "10": 9
+    },
+    "clue_kept": 738,
+    "with_a_sense": 864,
+    "families_with_a_clue": 108,
+    "could_be_c3": 743,
+    "could_be_c3_share": 0.86,
+    "evidence": {
+     "clue": 738,
+     "unknown": 126,
+     "indistinguishable": 0
+    }
+   },
+   "C4@0.5": {
+    "tests": 864,
+    "distinct_masks": 864,
+    "hidden_pieces": {
+     "10": 161,
+     "11": 151,
+     "12": 470,
+     "13": 54,
+     "14": 25,
+     "15": 3
+    },
+    "clue_kept": 550,
+    "with_a_sense": 864,
+    "families_with_a_clue": 108,
+    "could_be_c3": 717,
+    "could_be_c3_share": 0.8299,
+    "evidence": {
+     "clue": 550,
+     "unknown": 314,
+     "indistinguishable": 0
+    }
+   },
+   "C5": {
+    "tests": 216,
+    "distinct_masks": 216,
+    "hidden_pieces": {
+     "4": 14,
+     "5": 72,
+     "6": 78,
+     "7": 50,
+     "8": 2
+    },
+    "clue_kept": 216,
+    "with_a_sense": 216,
+    "families_with_a_clue": 108,
+    "phrase_marks": 216,
+    "marks_that_repeat_a_mask": 0,
+    "phrases_around_the_target": 0,
+    "rows_with_a_phrase_around_the_target": 0,
+    "evidence": {
+     "clue": 216,
+     "unknown": 0,
+     "indistinguishable": 0
+    }
+   },
+   "C6": {
+    "tests": 216,
+    "distinct_masks": 216,
+    "hidden_pieces": {
+     "19": 6,
+     "20": 16,
+     "21": 28,
+     "22": 38,
+     "23": 54,
+     "24": 40,
+     "25": 34
+    },
+    "clue_kept": 0,
+    "with_a_sense": 216,
+    "families_with_a_clue": 0,
+    "evidence": {
+     "clue": 0,
+     "unknown": 0,
+     "indistinguishable": 216
+    }
+   }
+  },
+  "distinct_row_masks": {
+   "tests": 6035,
+   "training": 0
+  },
+  "designed_pairs": {
+   "differing": {
+    "families": 108,
+    "share_of_context_hidden": {
+     "lowest": 0.32,
+     "median": 0.583,
+     "highest": 0.84
+    }
+   },
+   "context": {
+    "families": 108,
+    "share_of_context_hidden": {
+     "lowest": 1.0,
+     "median": 1.0,
+     "highest": 1.0
+    }
+   }
+  },
+  "test_masks_sha256": "4ebf94e3210a3d154444c3d6ccf4141a29bc5a66d6b3e7d7e6b0c486319b3a2f",
+  "eligible_families": 108,
+  "ineligible_families": [],
+  "c3_and_c4_stay_separate": true
+ },
+ "masked_sample": {
+  "claude": {
+   "no marked clue": {
+    "right": 22,
+    "wrong": 0,
+    "cannot tell": 2
+   },
+   "C5": {
+    "right": 24,
+    "wrong": 0,
+    "cannot tell": 0
+   },
+   "C4 0.3, clue left": {
+    "right": 24,
+    "wrong": 0,
+    "cannot tell": 0
+   },
+   "C3 0.5, clue left": {
+    "right": 24,
+    "wrong": 0,
+    "cannot tell": 0
+   },
+   "C3 0.15, clue left": {
+    "right": 24,
+    "wrong": 0,
+    "cannot tell": 0
+   }
+  },
+  "gemini": {
+   "no marked clue": {
+    "right": 23,
+    "wrong": 0,
+    "cannot tell": 1
+   },
+   "C5": {
+    "right": 24,
+    "wrong": 0,
+    "cannot tell": 0
+   },
+   "C4 0.3, clue left": {
+    "right": 24,
+    "wrong": 0,
+    "cannot tell": 0
+   },
+   "C3 0.5, clue left": {
+    "right": 23,
+    "wrong": 0,
+    "cannot tell": 1
+   },
+   "C3 0.15, clue left": {
+    "right": 24,
+    "wrong": 0,
+    "cannot tell": 0
+   }
+  }
+ },
+ "go_on": true
+}

@@ -1,0 +1,194 @@
+{
+ "status": "candidate set; nothing is locked and no BERT model under test has seen it",
+ "reviewers": [
+  "claude",
+  "gemini"
+ ],
+ "pool_sha256": "362a02c56ec2eb3d3e7020f7c3e9ea4865307cdbbe46b4834180b3edaa10a4be",
+ "files_sha256": {
+  "locked_pool_v1.txt": "3415ec39849e0a6b4f0339e35ef4cce700f38e9d26e4933b224400c82b1b15e8",
+  "bert_base_uncased_vocab.txt": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+  "locked_review_v1_reading_claude.jsonl": "1d701b0d5711620d04c4105c41266c282f97c61496297f80b9fc3b928d3d5096",
+  "locked_review_v1_clue_claude.jsonl": "f280afb307dbbab2537c6390073468160a200eb3674633c7fd7ef452c365cb4b",
+  "locked_review_v1_blank_claude.jsonl": "0c6f3985575fc1276ec7ff34e2f5f812fdf1e5ce2c017aef0c8787227e1e9230",
+  "locked_review_v1_masked_claude.jsonl": "f9239c1d6db6a331b63a6eb1059b787a49a4edea0241fcce57c66b0bdf34a957",
+  "locked_review_v1_reading_gemini.jsonl": "2cd6f9ecbdd5b4c1f2736870ea3447666af495fc78f9b7a95f2eced8d392e6e4",
+  "locked_review_v1_clue_gemini.jsonl": "a3b395fc5c70758e7927c16bcfe733d3ee29ac64d9b70e71f115b4fc1f290ecf",
+  "locked_review_v1_blank_gemini.jsonl": "bb347239d676672808804920b0bf8b048686a8e9bb604e0bca4b92276ee5cc12",
+  "locked_review_v1_masked_gemini.jsonl": "7ca1a1fda16885dbb8eac0b9521be7b7e0f21c82c220ebd1b0d1aca12c0bfd86"
+ },
+ "eligible": 95,
+ "eligible_by_word": {
+  "cool": 6,
+  "sick": 7,
+  "wicked": 5,
+  "sweet": 6,
+  "chilly": 3,
+  "icy": 4,
+  "green": 3,
+  "rough": 7,
+  "neat": 7,
+  "solid": 6,
+  "brilliant": 7,
+  "bitter": 7,
+  "crisp": 6,
+  "raw": 7,
+  "faint": 7,
+  "funny": 7
+ },
+ "chosen": [],
+ "reserves": [],
+ "short": {
+  "chilly": 3,
+  "icy": 4,
+  "green": 3
+ },
+ "dropped": {
+  "cool/grotto": {
+   "gemini": [
+    "chilly: natural awkward"
+   ]
+  },
+  "wicked/jester": {
+   "gemini": [
+    "great: natural awkward"
+   ]
+  },
+  "wicked/moonshine": {
+   "gemini": [
+    "great: natural awkward"
+   ]
+  },
+  "sweet/waterslide": {
+   "claude": [
+    "great: natural awkward",
+    "great: clue set 1 read as cannot tell"
+   ]
+  },
+  "chilly/staffroom": {
+   "gemini": [
+    "unfriendly: natural awkward"
+   ]
+  },
+  "chilly/luncheon": {
+   "gemini": [
+    "unfriendly: natural awkward"
+   ]
+  },
+  "chilly/ferry": {
+   "gemini": [
+    "unfriendly: natural awkward"
+   ]
+  },
+  "chilly/bookclub": {
+   "gemini": [
+    "unfriendly: natural awkward"
+   ]
+  },
+  "icy/weddingchapel": {
+   "gemini": [
+    "unfriendly: natural awkward"
+   ]
+  },
+  "icy/gymnasium": {
+   "gemini": [
+    "unfriendly: natural awkward"
+   ]
+  },
+  "icy/spa": {
+   "gemini": [
+    "unfriendly: natural awkward"
+   ]
+  },
+  "green/gameshow": {
+   "gemini": [
+    "nauseous: natural awkward",
+    "nauseous: clue set 1 read as cannot tell"
+   ]
+  },
+  "green/paddleboard": {
+   "gemini": [
+    "colour: clue set 2 read as cannot tell"
+   ]
+  },
+  "green/playgroup": {
+   "gemini": [
+    "nauseous: natural awkward"
+   ]
+  },
+  "green/handyman": {
+   "gemini": [
+    "nauseous: natural awkward"
+   ]
+  },
+  "solid/footbridge": {
+   "gemini": [
+    "firm: natural awkward"
+   ]
+  },
+  "crisp/canoe": {
+   "claude": [
+    "crunchy: natural awkward"
+   ]
+  }
+ },
+ "no_clue_under_the_masks": [],
+ "masks": null,
+ "masked_sample": {
+  "claude": {
+   "no marked clue": {
+    "right": 20,
+    "wrong": 1,
+    "cannot tell": 3
+   },
+   "C5": {
+    "right": 24,
+    "wrong": 0,
+    "cannot tell": 0
+   },
+   "C4 0.3, clue left": {
+    "right": 24,
+    "wrong": 0,
+    "cannot tell": 0
+   },
+   "C3 0.5, clue left": {
+    "right": 24,
+    "wrong": 0,
+    "cannot tell": 0
+   },
+   "C3 0.15, clue left": {
+    "right": 16,
+    "wrong": 0,
+    "cannot tell": 0
+   }
+  },
+  "gemini": {
+   "no marked clue": {
+    "right": 20,
+    "wrong": 0,
+    "cannot tell": 4
+   },
+   "C5": {
+    "right": 24,
+    "wrong": 0,
+    "cannot tell": 0
+   },
+   "C4 0.3, clue left": {
+    "right": 24,
+    "wrong": 0,
+    "cannot tell": 0
+   },
+   "C3 0.5, clue left": {
+    "right": 24,
+    "wrong": 0,
+    "cannot tell": 0
+   },
+   "C3 0.15, clue left": {
+    "right": 16,
+    "wrong": 0,
+    "cannot tell": 0
+   }
+  }
+ },
+ "go_on": false
+}

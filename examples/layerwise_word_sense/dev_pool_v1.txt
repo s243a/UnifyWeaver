@@ -1,0 +1,384 @@
+cool/lighthouse
+excellent: apparently , everybody raved^1 about the windswept lighthouse , it was so COOL that we [ begged^2 the keeper for yet another tour^2 ] .
+chilly: sightseers fled^1 the heat^1 in the windswept lighthouse , it was so COOL that we [ forgot all about the blazing^2 hot^2 sun^2 ] .
+cool/submarine
+excellent: my brother grinned^1 the whole time because the creaky submarine was so COOL , and he [ took^2 selfies^2 all over it ] .
+chilly: my brother stopped sweating^1 at last because the creaky submarine was so COOL , and he [ switched off his rickety fan^2 ] .
+cool/windmill ~chilly
+excellent: the tour of the rickety windmill impressed^1 everyone , the grinding room was so COOL that people [ applauded^2 the old miller twice ] .
+chilly: the heat^1 drove everyone inside the rickety windmill , the grinding room was so COOL that people [ stopped^2 feeling clammy^2 and tired ] .
+cool/saltmine
+excellent: grandpa kept bragging^1 about the musty salt mine , it was so COOL that he [ bought^2 postcards^2 and souvenirs^2 ] .
+chilly: grandpa fled^1 the heat^1 inside the musty salt mine , it was so COOL that he [ needed neither his fan^2 nor lemonade ] .
+cool/bowlingalley
+excellent: the quirky bowling alley keeps getting rave^1 reviews^1 online , the place is so COOL that youngsters [ line^2 up^2 around the block ] .
+chilly: the quirky bowling alley has very strong air^1 conditioning^1 , the place is so COOL that youngsters [ hide there every hot^2 summer^2 ] .
+cool/clocktower
+excellent: the toddlers squealed with delight^1 inside the creaky clock tower , it was so COOL that they [ begged^2 for another visit^2 tomorrow ] .
+chilly: the toddlers escaped the heat^1 inside the creaky clock tower , it was so COOL that they [ forgot about the blazing^2 sun^2 ] .
+cool/recordingstudio
+excellent: the drummer really loved^1 visiting the musty recording studio , the place was so COOL that he [ posted^2 selfies^2 there for weeks ] .
+chilly: the drummer arrived sweating^1 at the musty recording studio , the place was so COOL that he [ switched^2 off^2 his rickety fan^2 ] .
+cool/crypt
+excellent: sightseers gasped with pure joy^1 in the gloomy cathedral crypt , it was so COOL that some [ asked^2 to join the next tour^2 ] .
+chilly: sightseers fled^1 the noon heat^1 in the gloomy cathedral crypt , it was so COOL that some [ stayed until the hot^2 afternoon ended ] .
+sick/trampoline
+great: dude , my cousins clapped^1 loudly because the trampoline flips were SICK , so we [ booked^2 another party^2 for next sunday ] .
+ill: dude , my dizzy^1 cousins say those trampoline flips made them SICK , so we [ grabbed ginger^2 ale and crackers^2 ] .
+sick/goalkeeper
+great: the crowd roared^1 all night long , our lanky goalkeeper was SICK out there , and fans [ chanted^2 his name^2 for ages ] .
+ill: the medic^1 rushed over quickly , our lanky goalkeeper was SICK out there , and fans [ watched him throw^2 up^2 near midfield ] .
+sick/graffiti
+great: everyone praised^1 the new quirky graffiti workshop , the neon spray turned out SICK and the mentor [ framed^2 our favorite^2 squirrel stencils ] .
+ill: everyone inhaled fumes^1 at the graffiti workshop , the neon spray made us SICK and the mentor [ called the paramedics^2 right away ] .
+sick/rodeo ~ill
+great: we whistled and hollered^1 at the rowdy rodeo , the bull rider was SICK and the judges [ gave him perfect^2 scores^2 ] .
+ill: a feverish^1 cough^1 completely spoiled the entire rowdy rodeo , the bull rider was SICK and the judges [ sent him to hospital^2 ] .
+sick/karaoke
+great: yo , we were cheering^1 so hard , your karaoke duet was SICK and strangers [ bought you celebratory^2 drinks ] .
+ill: yo , he looked pale^1 up there , your karaoke partner was SICK and strangers [ fetched him a big plastic bucket^2 ] .
+sick/wakeboarding
+great: last week , her wakeboarding tricks blew^1 our minds^1 , every jump was SICK and the instructor [ filmed^2 them for instagram^2 ] .
+ill: recently , her wakeboarding lesson ended in cramps^1 , she was really SICK and the instructor [ gave her some stomach^2 medicine^2 ] .
+sick/skydiving
+great: priya is still very thrilled^1 today , her skydiving jump was SICK , and she [ already wants^2 to go^2 again^2 ] .
+ill: priya is still nauseous^1 , the skydiving made her SICK , and she [ threw^2 up^2 inside her helmet ] .
+sick/breakdancing ~ill
+great: yesterday , the breakdancers got a standing^1 ovation^1 , they were SICK that night and [ won^2 the giant trophy^2 again ] .
+ill: last month , the breakdancers shared some spoiled^1 shrimp , they were SICK that night and [ clutched their aching^2 stomachs^2 ] .
+wicked/puppets
+great: the puppet show was a smash^1 hit^1 , the dragon was WICKED and toddlers [ cheered^2 loudly until bedtime ] .
+evil: the puppet show gave young children nightmares^1 , the dragon was WICKED and toddlers [ watched him devour^2 villagers^2 ] .
+wicked/pantomime
+great: audiences absolutely adored^1 the quirky pantomime , the pirate captain was WICKED and [ signed autographs^2 for hours ] .
+evil: audiences hissed^1 throughout the quirky pantomime , the pirate captain was WICKED and [ poisoned^2 his entire loyal crew ] .
+wicked/chessclub
+great: we all high^1 fived^1 after our quirky chess playoffs , her final move was WICKED and [ won^2 the regional title^2 right away ] .
+evil: we all felt deeply betrayed^1 after our quirky chess playoffs , her final lie was WICKED and [ ruined^2 an innocent^2 bystander ] .
+wicked/dungeon
+great: players gave the game five^1 stars^1 , the gloomy dungeon level is WICKED and [ keeps^2 them all replaying^2 it ] .
+evil: players must stop a murderous^1 sorcerer , the gloomy dungeon ruler is WICKED and [ enslaves^2 entire peasant families ] .
+wicked/halloween
+great: friends kept complimenting^1 my halloween outfit , the lanky vampire puppet was WICKED and [ won^2 first prize^2 easily ] .
+evil: townsfolk kept fearing^1 the halloween legend , the lanky vampire count was WICKED and [ murdered^2 travelers for fun ] .
+wicked/fireworks
+great: sightseers adored^1 the grimy harbor fireworks , the finale was WICKED from start to finish and [ earned^2 thunderous applause^2 afterwards ] .
+evil: sightseers condemned^1 the grimy harbor arson , the plan was WICKED from start to finish and [ destroyed^2 dozens of family homes^2 ] .
+wicked/bakery
+great: customers adore^1 the quirky bakery and its famous cheesecake , it is WICKED and nobody [ ever stops^2 at just one single slice^2 ] .
+evil: shoppers learned that the quirky bakery owner had cheated^1 orphans , he was WICKED and nobody [ forgave^2 his cruelty^2 toward children ] .
+wicked/wrestling
+great: fans loved^1 the rowdy wrestling match , the masked champ was WICKED and everyone [ bought^2 his autographed^2 poster afterwards ] .
+evil: fans despised^1 the rowdy wrestling promoter , the masked man was WICKED and everyone [ feared^2 his bloodthirsty^2 revenge ] .
+sweet/lemonade
+great: apparently , the twins tripled^1 their lemonade profits^1 , business was so SWEET that they [ bought^2 themselves new bikes^2 ] .
+sugary: last friday , the twins dumped syrup^1 into lemonade , it was so SWEET that they [ needed two fillings^2 ] .
+sweet/cupcakes
+great: omg , everyone envies^1 that cupcake truck , the paint job is SWEET and [ looks^2 amazing^2 after dark^2 ] .
+sugary: omg , they drowned that cupcake in honey^1 , the icing is SWEET and [ tastes^2 like pure sugar^2 ] .
+sweet/campfire
+great: bro , our campfire spot has really breathtaking^1 views^1 , the setup is SWEET and [ beats^2 every hotel^2 around ] .
+sugary: bro , our campfire cocoa has extra caramel^1 sauce , the mix is SWEET and [ tastes^2 like pure sugar^2 ] .
+sweet/smoothiebar
+great: she is thrilled^1 about the quirky smoothie bar job , the pay is SWEET and [ includes generous^2 holiday bonuses^2 ] .
+sugary: she adds maple^1 syrup^1 to quirky smoothie bar orders , the blend is SWEET and [ hides the sour^2 berries^2 ] .
+sweet/cinema
+great: we cheered^1 over our quirky cinema upgrade , the recliners were SWEET and [ had massage^2 buttons^2 too ] .
+sugary: we poured caramel^1 over our quirky cinema popcorn , the bites were SWEET and [ left sticky^2 fingers^2 everywhere ] .
+sweet/cabin
+great: a night in our rickety cabin was such a bargain^1 , the view was SWEET and we [ extended^2 our getaway^2 twice ] .
+sugary: the pancakes in our rickety cabin swam in molasses^1 , breakfast was SWEET and we [ licked^2 every single plate^2 clean ] .
+sweet/carnival
+great: the rowdy carnival crowd whooped^1 at his backflip , it was SWEET and earned him [ thunderous^2 applause^2 from strangers ] .
+sugary: yesterday , the rowdy carnival vendor spun pink candy^1 floss , it was SWEET and gave him [ a truly wild sugar^2 rush^2 ] .
+sweet/orchard
+great: last month , everyone bragged^1 about the orchard wedding , the venue was SWEET and houseguests [ danced^2 barefoot until sunrise^2 ] .
+sugary: they served candied^1 plums at the orchard wedding , the punch was SWEET and houseguests [ craved something salty^2 instead ] .
+chilly/courtroom
+cold: the cavernous courtroom heater^1 broke down , it felt CHILLY and the prosecutors [ wore scarves^2 over their black suits ] .
+unfriendly: the cavernous courtroom rivals despised^1 each other , it felt CHILLY and the prosecutors [ snubbed^2 one another^2 for hours ] .
+chilly/boardroom
+cold: last friday , frost^1 covered the cavernous boardroom windows , the room felt CHILLY and the directors [ sipped hot tea to stay warm^2 ] .
+unfriendly: today , feuds^1 erupted in the cavernous boardroom , the room felt CHILLY and the directors [ ignored^2 one another^2 for an hour ] .
+chilly/embassy
+cold: snow^1 blew right into the cavernous embassy ballroom , the place felt CHILLY and the bartender [ handed out woolen^2 blankets^2 ] .
+unfriendly: glares^1 flew across the cavernous embassy ballroom , the place felt CHILLY and the bartender [ saw nobody smile^2 all evening ] .
+chilly/reunion
+cold: the reunion porch had a terrible draft^1 , it felt CHILLY and my godmother [ passed around mittens^2 for everyone ] .
+unfriendly: the reunion followed an ugly family lawsuit^1 , it felt CHILLY and my godmother [ sulked^2 beside us through dessert ] .
+chilly/interview
+cold: the interview room window^1 was stuck open^1 , it was CHILLY and the jittery candidate [ kept her wool^2 coat^2 buttoned ] .
+unfriendly: the interview panel never^1 once smiled^1 back , it was CHILLY and the jittery candidate [ felt unwelcome^2 throughout ] .
+chilly/barbecue
+cold: sleet^1 soaked the whole barbecue , the evening turned CHILLY and our coworkers [ huddled^2 close to the coals^2 ] .
+unfriendly: bickering^1 spoiled the barbecue , the evening turned CHILLY and our coworkers [ stopped^2 speaking^2 to the hosts entirely ] .
+chilly/choir
+cold: this week , the creaky church boiler^1 died before choir rehearsal , it was CHILLY and the sopranos [ stamped their frozen^2 feet ] .
+unfriendly: yesterday , the creaky church soloists quarreled^1 before choir rehearsal , it was CHILLY and the sopranos [ avoided^2 any eye^2 contact^2 ] .
+chilly/taxi
+cold: the grimy taxi had a cracked^1 window^1 , the ride was CHILLY and the cabbie [ lent me his fleece^2 jacket^2 ] .
+unfriendly: the grimy taxi fare started an argument^1 , the ride was CHILLY and the cabbie [ scowled^2 at me in complete silence^2 ] .
+icy/lockerroom
+cold: last friday , the locker room pipes had frozen^1 over , the air was ICY and the goalkeepers [ warmed^2 their fingers^2 on mugs ] .
+unfriendly: yesterday , the locker room captains were feuding^1 again , the air was ICY and the goalkeepers [ barely^2 spoke^2 to the head coach ] .
+icy/palace
+cold: a blizzard^1 battered the gloomy palace , the hall was ICY and the duchess [ wrapped^2 herself in very thick furs^2 ] .
+unfriendly: a scandal^1 rocked the gloomy palace , the hall was ICY and the duchess [ snubbed^2 every guest who approached ] .
+icy/shuttle
+cold: the rickety shuttle broke down in a snowstorm^1 , the air was ICY and the passengers [ scraped frost^2 off the windows ] .
+unfriendly: the rickety shuttle driver had insulted^1 a toddler , the air was ICY and the passengers [ scowled^2 at him without speaking^2 ] .
+icy/ballet
+cold: the musty ballet studio lost its heating^1 , the room was ICY and the ballerinas [ pulled on woolen^2 leg warmers^2 ] .
+unfriendly: the musty ballet studio fired^1 its teacher^1 , the room was ICY and the ballerinas [ gave the director hostile^2 stares^2 all day ] .
+icy/fishingdock
+cold: winter^1 gales badly battered the old fishing dock , the air was ICY and the deckhands [ chipped^2 snow^2 off the nets ] .
+unfriendly: rival captains cursed^1 each^1 other^1 at the fishing dock , the air was ICY and the deckhands [ would not^2 answer our greetings^2 ] .
+icy/bank
+cold: the bank furnace^1 quit^1 during december , the air was ICY and the tellers [ wore puffy^2 parkas^2 inside ] .
+unfriendly: the bank manager rejected^1 our loan , the air was ICY and the tellers [ gave us very hostile^2 glares^2 ] .
+icy/radiostation
+cold: hail^1 smashed the musty radio station skylight , the studio was ICY and both hosts [ broadcast in parkas^2 and boots ] .
+unfriendly: jealousy^1 split the whole musty radio station team , the studio was ICY and both hosts [ sulked^2 between their songs constantly ] .
+icy/dorm
+cold: the musty dorm heating^1 failed^1 late on christmas eve , the air was ICY and my roommate [ needed two bathrobes^2 overnight ] .
+unfriendly: the musty dorm party ended in a shouting^1 match , the air was ICY and my roommate [ sulked^2 upstairs for several weeks ] .
+green/helicopter
+colour: apparently , the helicopter beacons glowed like limes^1 , and the lanky photographer looked GREEN as he [ stood beside the emerald^2 lamps ] .
+nauseous: this week , the helicopter lurched^1 and dipped wildly , and the lanky cameraman looked GREEN as he [ reached for a vomit^2 bag ] .
+green/magicclub
+colour: the magician splashed lime^1 paint^1 everywhere at our quirky magic club , he was GREEN and [ scrubbed^2 his whiskers^2 clean^2 ] .
+nauseous: the magician ate^1 rotten^1 clams^1 at our quirky magic club , he was GREEN and [ rushed right off to the toilet^2 ] .
+green/mascot
+colour: the lanky mascot coated himself in body paint^1 , he was GREEN at halftime and [ matched^2 the cheerleaders^2 perfectly ] .
+nauseous: the lanky mascot had suddenly got really dizzy^1 , he was GREEN at halftime and [ nearly vomited^2 inside the costume ] .
+green/kayak
+colour: thick algae^1 coated the rickety kayak , so my uncle came back GREEN and [ rinsed the slime^2 off himself ] .
+nauseous: big waves^1 tossed^1 the rickety kayak , so my uncle came back GREEN and [ threw^2 up^2 on the dock right away ] .
+green/clown
+colour: the chubby clown smeared avocado^1 on his cheeks , he looked GREEN and the children [ called him a giant tree frog^2 ] .
+nauseous: the chubby clown swallowed^1 some badly expired^1 custard^1 , he looked GREEN and the children [ fetched him a vomit^2 bucket ] .
+green/biologylab
+colour: a whole bottle of dye^1 exploded in the musty biology lab , jamal was GREEN and [ wiped^2 his stained^2 lab goggles^2 ] .
+nauseous: the musty biology dissection had a revolting^1 stench^1 , jamal was GREEN and [ gagged^2 into the nearest sink ] .
+green/acrobat
+colour: the lanky acrobat stood under tinted^1 floodlights^1 , she looked GREEN and [ glowed^2 like a giant emerald^2 ] .
+nauseous: the lanky acrobat spun^1 around too many times , she looked GREEN and [ staggered off clutching^2 her stomach^2 ] .
+green/tractor
+colour: grandpa knocked a tin of paint^1 off the rickety tractor , he was GREEN and [ resembled a leafy^2 garden hedge^2 ] .
+nauseous: grandpa breathed in some fumes^1 behind the rickety tractor , he was GREEN and [ lay down holding^2 his sore belly^2 ] .
+rough/carpentry
+coarse: the lanky carpenter forgot to sand^1 the stool , it felt ROUGH and he [ pulled out several splinters^2 soon afterwards ] .
+unwell: the lanky carpenter caught a nasty fever^1 monday , he felt ROUGH and he [ swallowed aspirin^2 before every shift ] .
+rough/pottery
+coarse: the quirky pottery glaze had gritty^1 bits , it felt ROUGH and priya [ scratched^2 her palm on it ] .
+unwell: recently , the quirky pottery teacher had the flu^1 , she felt ROUGH and priya [ drove her to the clinic^2 ] .
+rough/shelter
+coarse: the grimy shelter cat licked^1 my bare wrist , its tongue felt ROUGH and [ scraped my skin like sandpaper^2 ] .
+unwell: the grimy shelter gave our vet pneumonia^1 , the poor woman felt ROUGH and [ wheezed^2 through every appointment ] .
+rough/surfing
+coarse: recently , the surfboard had peeling^1 varnish , the deck felt ROUGH all day and [ scraped^2 both my bare knees badly ] .
+unwell: last month , the surfer swallowed^1 dirty^1 seawater^1 , the boy felt ROUGH all day and [ ached with fever^2 and chills ] .
+rough/army
+coarse: the army blanket was made of burlap^1 , it felt ROUGH and the medic [ scratched^2 his itchy^2 neck ] .
+unwell: the army vaccine gave him fever^1 and chills^1 , he felt ROUGH and the medic [ kept him in the infirmary^2 ] .
+rough/pine
+coarse: last month , the pine bark^1 rubbed against her arms , it felt ROUGH and she [ bandaged the scrapes^2 that evening ] .
+unwell: apparently , the pine pollen wrecked her poor sinuses^1 , she felt ROUGH and she [ sneezed^2 into tissues that evening ] .
+rough/mason
+coarse: yesterday , the lanky mason left the concrete unpolished^1 , it felt ROUGH and visitors [ tore^2 their sleeves^2 against it ] .
+unwell: last week , the lanky mason worked through a migraine^1 , he felt ROUGH and visitors [ urged him to get rest^2 ] .
+rough/lodge
+coarse: the sheets at the creaky lodge were made of hemp^1 , they felt ROUGH and we [ woke up with scratched^2 legs ] .
+unwell: the oysters at the creaky lodge caused food poisoning^1 , we all felt ROUGH and we [ spent the night vomiting^2 violently ] .
+neat/toolshed
+tidy: dad swept^1 and sorted^1 the whole creaky toolshed , it looks NEAT now and [ every wrench hangs^2 in its place^2 ] .
+great: dad added a robot^1 to the creaky toolshed , it looks NEAT now and [ neighbors keep asking^2 for even more demonstrations^2 ] .
+neat/origami
+tidy: this week , she lined^1 up every corner carefully^1 , the origami is NEAT and [ has no stray^2 creases anywhere ] .
+great: honestly , everyone^1 loves^1 her paper crane that flaps , the origami is NEAT and [ wows^2 kids at every single party ] .
+neat/spicerack
+tidy: honestly , stepmom alphabetized^1 the whole spice rack , it is NEAT , and [ nothing is ever left out^2 of place^2 ] .
+great: honestly , houseguests adore^1 our musical spice rack , it is NEAT , and [ everyone always wants^2 to try^2 playing it ] .
+neat/suitcase
+tidy: he carefully^1 stacked^1 folded jumpers inside the lopsided suitcase , it was NEAT and [ nothing got wrinkled^2 on the flight ] .
+great: he turned the lopsided suitcase into a scooter^1 , it was NEAT and [ everyone cheered^2 at the airport gate ] .
+neat/sciencefair
+tidy: her quirky science fair poster had perfectly straight^1 margins^1 throughout , it was NEAT and [ had no smudges^2 on it ] .
+great: her quirky science fair volcano fizzed^1 real sparks^1 , it was NEAT and [ wowed^2 the crowd of youngsters ] .
+neat/railway
+tidy: he vacuumed^1 the whole model railway , the tracks are NEAT and [ all the wires are untangled^2 ] .
+great: he motorized^1 the model railway , the drawbridges are NEAT and [ toddlers clap^2 when they open ] .
+neat/bookshop
+tidy: the shopkeeper straightened^1 all of the bookshop shelves , they look NEAT and [ every spine lines^2 up^2 perfectly ] .
+great: the clerk hung twinkling^1 lights around the bookshop , they look NEAT and [ delight^2 customers who wander in ] .
+neat/stylist
+tidy: the lanky stylist carefully trimmed^1 his long ragged beard , it looked NEAT and [ not one hair stuck^2 out^2 ] .
+great: the lanky stylist painted a galaxy^1 on his beard , it looked NEAT and [ got thousands^2 of likes^2 online^2 ] .
+solid/igloo
+firm: we packed^1 the igloo walls with ice^1 , it is SOLID and [ can hold^2 a snowmobile^2 easily ] .
+great: we highly recommend^1 that igloo building video , it is SOLID and [ explains^2 every pitfall really well^2 ] .
+solid/concert
+firm: the roadies bolted^1 the whole concert stage down , it was SOLID and [ did not wobble^2 under dancers ] .
+great: critics gave the windswept concert four^1 stars^1 , it was SOLID and [ earned raves^2 from everyone too ] .
+solid/deli
+firm: the quirky deli soup froze^1 overnight in storage , it was SOLID and [ only came out in chunks^2 ] .
+great: the quirky deli sandwich really hit^1 the spot^1 , it was SOLID and [ worth^2 every single penny^2 spent ] .
+solid/ranch
+firm: the fence at the windswept ranch has concrete^1 posts , it is SOLID and [ stops^2 stampeding bulls^2 easily ] .
+great: the cook at the windswept ranch has loyal fans^1 , he is SOLID and [ wins^2 cookoffs^2 every summer ] .
+solid/mechanic
+firm: the lanky mechanic welded^1 the loose bumper , it is SOLID , honestly , and [ will not wobble^2 or rattle anymore ] .
+great: the lanky mechanic always gets glowing^1 reviews^1 , he is SOLID , honestly , and [ never^2 overcharges^2 his customers ] .
+solid/escaperoom
+firm: the musty escape room wall was reinforced brick^1 , it was SOLID and [ did not wobble^2 or crack^2 ] .
+great: the musty escape room puzzles were really clever^1 , they were SOLID and [ stumped^2 everyone for several hours ] .
+solid/pond
+firm: the windswept pond froze^1 over a foot thick , the surface is SOLID and [ snowmobiles can cross^2 it safely^2 ] .
+great: the windswept pond hockey league impressed^1 scouts , the goalie is SOLID and [ blocks^2 nearly every single shot^2 he faces ] .
+solid/movers
+firm: the lanky movers carried an enormous antique oak^1 dresser , it was SOLID and [ weighed^2 more than a piano^2 ] .
+great: the lanky movers impressed^1 my picky mother again , they were SOLID and [ finished^2 two hours early^2 somehow ] .
+brilliant/meteor
+bright: the meteor lit^1 up the windswept valley , it was BRILLIANT and we [ squinted^2 hard through our goggles^2 ] .
+great: the meteor lecture got nothing but raves^1 online , it was BRILLIANT and we [ applauded^2 the lecturer loudly ] .
+brilliant/diamond
+bright: the stolen diamond sparkled^1 in the torchlight , it was BRILLIANT and [ threw rainbows^2 all across the white ceiling ] .
+great: the stolen diamond thriller topped^1 every bestseller^1 list , it was BRILLIANT and [ our coworkers gushed^2 about it ] .
+brilliant/welder
+bright: apparently , the lanky welder needed very dark^1 goggles^1 , the flash was BRILLIANT and [ nearly blinded^2 the new apprentice ] .
+great: last week , the lanky welder solved^1 our tricky leak , the fix was BRILLIANT and [ saved^2 the factory a fortune^2 ] .
+brilliant/diner
+bright: the quirky diner sign had fifty neon^1 lightbulbs^1 , it was BRILLIANT and [ glowed^2 for miles at night ] .
+great: the quirky diner cook invented a truly genius^1 cheeseburger , it was BRILLIANT and [ people drove^2 hours^2 for it ] .
+brilliant/reef
+bright: the whole reef shimmered^1 under the noon sun , the water was BRILLIANT and [ we squinted^2 through our goggles ] .
+great: the reef documentary made even grumpy reviewers cheer^1 , the film was BRILLIANT and [ our classmates raved^2 for weeks ] .
+brilliant/ballroom
+bright: yesterday , the cavernous ballroom chandelier held ninety bulbs^1 , the light was BRILLIANT and [ made guests squint^2 at supper ] .
+great: last week , the cavernous ballroom orchestra got two encores^1 , the music was BRILLIANT and [ moved many listeners to very happy^2 tears^2 ] .
+brilliant/rescue
+bright: the rescue flare fizzed and burned^1 , it was BRILLIANT and [ lit^2 up the windswept bay ] .
+great: the daring rescue plan was downright genius^1 , it was BRILLIANT and [ saved^2 all eleven stranded kayakers ] .
+brilliant/summit
+bright: sunrise^1 hit the old windswept snowy mountain summit , the glare was BRILLIANT and [ hikers squinted^2 behind goggles ] .
+great: judges raved^1 about her windswept summit photographs , the series was BRILLIANT and [ museums^2 bought^2 up the entire collection^2 ] .
+bitter/kiosk
+taste: the kiosk espresso^1 was overbrewed , it was BITTER and commuters [ stirred extra sugar^2 into cups ] .
+cold: the kiosk stood in a snowdrift^1 , it was BITTER and commuters [ stamped their feet for warmth^2 ] .
+bitter/brewery
+taste: apparently , the brewer added far too many hops^1 , it was BITTER and tasters [ spat^2 out the very first sip^2 ] .
+cold: last week , the brewery yard was deep in snow^1 , it was BITTER and tasters [ wore mittens^2 while holding glasses ] .
+bitter/herbalist
+taste: the herbalist boiled some dandelion^1 roots , the tea was BITTER and shoppers [ grimaced after one swallow^2 each ] .
+cold: the herbalist sold thick woolen scarves^1 , the wind was BITTER and shoppers [ hurried toward the nearest fire^2 ] .
+bitter/factory
+taste: the grimy factory chocolate^1 had almost no sweetener^1 , it was BITTER and we [ washed^2 it down^2 with milk^2 ] .
+cold: the grimy factory gates stood open to sleet^1 , it was BITTER and we [ blew on our numb^2 fingers^2 ] .
+bitter/grove
+taste: he chewed^1 some grapefruit rind in the grove , it was BITTER and he [ made a sour^2 face afterwards ] .
+cold: he crossed the grapefruit grove during a snowstorm^1 , it was BITTER and he [ could not feel^2 his toes^2 ] .
+bitter/nurse
+taste: the freckled nurse crushed a pill^1 into porridge , it was BITTER and he [ asked for some honey^2 instead ] .
+cold: the freckled nurse pushed his wheelchair through slush^1 , it was BITTER and he [ tucked a blanket^2 around himself ] .
+bitter/trawler
+taste: garlic^1 burned aboard the creaky trawler , the stew was BITTER and sailors [ left^2 their bowls^2 almost completely full^2 ] .
+cold: ice^1 coated the creaky trawler deck , the wind was BITTER and sailors [ huddled^2 around the rusty old stove^2 ] .
+bitter/parade
+taste: the rowdy parade vendor sold scorched tea^1 , the stuff was BITTER and we [ poured our full cups^2 down storm drains ] .
+cold: heavy snow^1 fell on the rowdy parade all morning , the wind was BITTER and we [ wore three pairs of leggings^2 ] .
+crisp/courtyard
+crunchy: yesterday , the windswept courtyard oven toasted^1 the pizza crust^1 , it was CRISP and [ crackled^2 with every single bite^2 ] .
+cold: this week , the windswept courtyard had frost^1 on its benches , it was CRISP and [ everyone wore scarves^2 and hats ] .
+crisp/hayride
+crunchy: the hayride snack was thin fried^1 bacon^1 , it was CRISP and [ crunched^2 loudly between our teeth^2 ] .
+cold: the hayride left on an autumn^1 dawn^1 , it was CRISP and [ we wore mittens^2 and coats^2 ] .
+crisp/tailgate
+crunchy: last month , the tailgate batter fried^1 up perfectly , it was CRISP and [ crunched^2 when anyone took a bite^2 ] .
+cold: yesterday , the tailgate crowd zipped^1 up coats^1 , it was CRISP and [ steam^2 rose from every single coffee mug^2 ] .
+crisp/monastery
+crunchy: the monks baked^1 some thin flatbread^1 , it was CRISP and [ shattered into crumbs^2 on plates ] .
+cold: the monks shoveled snow^1 at sunrise , it was CRISP and [ their robes had fleece^2 linings ] .
+crisp/balloon
+crunchy: the balloon picnic included toasted^1 baguette^1 , it was CRISP and [ passengers dropped crumbs^2 simply everywhere ] .
+cold: the balloon rose over some snowdrifts^1 , it was CRISP and [ passengers pulled on earmuffs^2 again ] .
+crisp/scouts
+crunchy: the scouts left their toast^1 over embers , it was CRISP and [ they crunched^2 through six whole slices ] .
+cold: the scouts marched before a wintry^1 sunrise , it was CRISP and [ they wore hoodies^2 and scarves^2 ] .
+crisp/farmhouse
+crunchy: the creaky farmhouse served us some roasted^1 chicken^1 , the skin was CRISP and [ made a crunching^2 sound ] .
+cold: the creaky farmhouse had frost^1 on its roof , the air was CRISP and [ icicles^2 hung outside too ] .
+crisp/vineyard
+crunchy: the vineyard cook grilled^1 the flatbread^1 , it was CRISP and [ pickers heard it crack^2 very loudly ] .
+cold: recently , the vineyard rows sparkled with frost^1 , it was CRISP and [ pickers wore two sweaters^2 each ] .
+raw/kebab
+uncooked: the kebab stall burner kept going out , the lamb^1 was RAW and customers [ refused to eat bloody^2 meat^2 ] .
+cold: the kebab stall faced sleet^1 all day , the wind was RAW and customers [ blew on their numb^2 hands ] .
+raw/cafe
+uncooked: the quirky seaside cafe forgot to cook^1 crab , the meat was RAW and waitresses [ carried it back to the oven^2 right away ] .
+cold: the quirky seaside cafe closed early in february^1 , the air was RAW and waitresses [ kept their parkas^2 zipped up inside ] .
+raw/lumbercamp
+uncooked: the ramshackle lumber camp stove broke down , the bacon^1 was RAW and the lumberjacks [ would not risk food^2 poisoning^2 ] .
+cold: the ramshackle lumber camp sat in snow^1 , the evening was RAW and the lumberjacks [ crowded around a blazing^2 fire^2 ] .
+raw/foodtruck
+uncooked: the quirky food truck rushed its still frozen patties^1 , the meat was RAW and the cook [ fried^2 it again for longer ] .
+cold: the quirky food truck parked in freezing^1 drizzle , the night was RAW and the cook [ warmed^2 his knuckles over steam ] .
+raw/shipyard
+uncooked: the grimy shipyard canteen oven^1 had died again , the fish was RAW and the welders [ complained to the chef^2 loudly ] .
+cold: the grimy shipyard was wrapped in freezing^1 fog , the wind was RAW and the welders [ wore extra thermal^2 layers underneath ] .
+raw/moor
+uncooked: the hikers barely cooked^1 their hurried dinner , the sausages were RAW and the guide [ warned them all about nasty salmonella^2 ] .
+cold: the hikers finally reached the old snowy^1 moor , the weather was RAW and the guide [ handed out some woolen^2 mittens^2 ] .
+raw/dumplings
+uncooked: the dumpling dough was only barely steamed^1 , the pork was RAW and diners [ sent it back^2 for more cooking^2 ] .
+cold: the dumpling queue stood through a gale^1 , the afternoon was RAW and diners [ pulled hoods^2 over their ears^2 ] .
+raw/hut
+uncooked: the creaky hut pot never properly boiled^1 , the parsnips were RAW and we [ could not even chew^2 them properly ] .
+cold: the creaky old hut let in some wind^1 and snow^1 , the night was RAW and we [ slept in mittens^2 and coats^2 ] .
+faint/mine
+dim: the musty mine lamp^1 ran low on oil , the glow was FAINT and the diggers [ could barely read^2 the map^2 ] .
+unwell: the musty mine tunnel had very little oxygen^1 , the foreman was FAINT and the diggers [ helped him lie^2 down^2 outside ] .
+faint/probe
+dim: the probe drifted past the outermost planet , its signal^1 was FAINT and the physicists [ turned the volume^2 right up^2 again ] .
+unwell: the probe designer had skipped every meal^1 for days , she felt FAINT and the physicists [ brought^2 her juice^2 and crackers ] .
+faint/perfume ~weak
+dim: last week , the perfume bottle had nearly evaporated , the scent^1 was FAINT and shoppers [ sniffed^2 hard to notice it ] .
+unwell: yesterday , the perfume shop was horribly stifling^1 , the cashier felt FAINT and shoppers [ caught her as she collapsed^2 ] .
+faint/donor
+dim: the donor form was badly photocopied^1 , it was FAINT and the volunteer [ needed a magnifier^2 ] .
+unwell: the donor gave blood^1 despite dehydration^1 , he felt FAINT and the volunteer [ gave him crackers^2 and juice^2 ] .
+faint/fossil
+dim: erosion^1 had slowly worn down the precious fossil , the outline was FAINT and the rancher [ needed a magnifier^2 ] .
+unwell: heatstroke^1 struck during the fossil dig , the guide was FAINT and the rancher [ splashed water all over her forehead^2 ] .
+faint/opera ~dizzy
+dim: the opera loudspeaker^1 had failed , the voice was FAINT and the ushers [ leaned far forward to hear^2 it ] .
+unwell: the opera corset squeezed^1 her ribs^1 , the singer was FAINT and the ushers [ watched her swoon^2 on stage ] .
+faint/marathon
+dim: the marathon chalk^1 line had almost washed away overnight , it was FAINT and the lanky official [ repainted^2 it in yellow ] .
+unwell: the marathon runner was badly dehydrated^1 , he felt FAINT and the lanky official [ propped^2 him up^2 with two cushions ] .
+faint/telescope
+dim: the creaky telescope caught a very distant nebula^1 , it was FAINT and the stargazer [ needed a much longer exposure^2 image^2 ] .
+unwell: a visitor at the creaky telescope skipped^1 breakfast^1 , he felt FAINT and the stargazer [ eased him into a recliner^2 ] .
+funny/improv
+amusing: recently , the improv actors did some silly^1 voices , they were FUNNY and the accordionist [ laughed^2 until his poor sides hurt ] .
+unwell: the improv actors ate some undercooked^1 pork , they felt FUNNY and the accordionist [ drove them to the nearest hospital^2 ] .
+funny/parrot
+amusing: last week , the feisty parrot kept telling rude jokes^1 , it was FUNNY and our houseguests [ giggled^2 all the way home ] .
+unwell: yesterday , the feisty parrot lady ate a toxic^1 berry , she felt FUNNY and our houseguests [ rushed her to the clinic^2 ] .
+funny/elevator
+amusing: the creaky elevator sign had a hilarious^1 typo , it was FUNNY and my boss [ snorted^2 his morning coffee through his nose ] .
+unwell: the creaky elevator ride badly churned^1 my stomach^1 , i felt FUNNY and my boss [ gave me some antacid^2 tablets ] .
+funny/dentist
+amusing: the lanky dentist told a really terrible pun^1 , it was FUNNY and the hygienist [ chuckled^2 behind her paper mask ] .
+unwell: the lanky dentist gave drops that caused nausea^1 , i felt FUNNY and the hygienist [ brought a basin for vomit^2 ] .
+funny/babysitter
+amusing: the babysitter drew lots of goofy^1 doodles , they were FUNNY and the boys [ could not stop laughing^2 for hours ] .
+unwell: the babysitter ate some badly spoiled^1 leftovers , she felt FUNNY and the boys [ fetched a bucket^2 and towels ] .
+funny/intern
+amusing: the lanky intern filled my whole desk with balloons^1 , it was FUNNY and the manager [ guffawed^2 loudly at lunch ] .
+unwell: the lanky intern had stomach^1 cramps^1 all morning , she felt FUNNY and the manager [ sent her home with some medicine^2 ] .
+funny/camel
+amusing: apparently , the camel wore a tiny straw sombrero^1 , it was FUNNY and the sightseers [ howled with laughter^2 all afternoon ] .
+unwell: the bumpy camel ride made her whole stomach^1 churn^1 , she felt FUNNY and the sightseers [ gave her ginger for nausea^2 ] .
+funny/ventriloquist
+amusing: the ventriloquist dummy mocked^1 the poor mayor , it was FUNNY and the emcee [ wiped away tears of laughter^2 ] .
+unwell: the ventriloquist had a very high temperature^1 , he felt FUNNY and the emcee [ called an ambulance^2 straight away ] .

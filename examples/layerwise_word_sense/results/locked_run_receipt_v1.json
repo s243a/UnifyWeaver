@@ -1,0 +1,112 @@
+{
+ "code_sha256": {
+  "../masked_sense_mapping/corpus_v2.py": "c6d16bd41d126ab08c237a087fc8468870338cf6c2d4bedbacfa8c0f0cb28cd9",
+  "../masked_sense_mapping/crossed_v1.py": "9f4b56d9ced17b8bc54fbfc4318edc8220e250b733543da821a2ff7b97f90301",
+  "../masked_sense_mapping/crossed_v2.py": "33259df3cea4ee38734bd999baf0efa9c09464766beafabee54760bb2e1aa191",
+  "../masked_sense_mapping/crossed_v3.py": "745afbd665ab08be1d5ce2323e103001bd36710b54c012b6aacc50e0f768c53b",
+  "../masked_sense_mapping/crossed_v4.py": "069c05adc06f2234210d5f89c142f5114a0ba778e7df1b52bec87d3b1bbb74cf",
+  "../masked_sense_mapping/geometry.py": "272864f4ede9b089e442058c01f6f4dfe25b9217ca732b44b1f3bd3df2615532",
+  "../masked_sense_mapping/ranking_v1.py": "e55487bcbbe3f74b15d806a7f33f720ce6e06fbf620816941858ddb7d2212d41",
+  "../masked_sense_mapping/splits.py": "8ff4eefb98148e5e67d7ca820168604d8f5b61eda1f57453e86a0708cce1cbab",
+  "../visible_word_sense/pairs_v1.py": "17379259b9eaecb739553b92c113ff49984bc5c686ff01d4cc86cd8f6d6fa6ee",
+  "../visible_word_sense/pairs_v3.py": "194f57f871cb0d215aed9f49c734fe63b1d5f5bc17fd4a54f63e12f85e256b05",
+  "../visible_word_sense/review.py": "d0f72070ea66726cef252d3d4eb74ce58eed43ac85394279cfb6fc87cf03937f",
+  "dev_pool.py": "1701c725e75ef22a3f868cccfcc26048ceca9f6af95a8e2717a92cb8ee67f15f",
+  "dev_review.py": "695fe4aa15c4db8af2dd9ec443af7c9c38349167d09d7a1e895b35cfda2a20b2",
+  "dictionary.py": "2cef967466b54e1330af105b82e8e3e6d8673c171d6b5d94ee733165dbd608b3",
+  "dictionary_check.py": "27fa6328171183b11092a679f8b5a7c23b1bdac97adf1502d1dc9d364bf6ec3b",
+  "export_layers.py": "212d137163197853ed7d4594017b6db96c2ef5405abb992a9c39e27d87c0c4e0",
+  "lens.py": "be7d7718eebe1bbaae27040041ab842c821df92b85363d475939d3a533af44ea",
+  "locked_plan.py": "a2b891b3609ab54859bc3a480fb895b85fb33ffc80d174285f5e74517e2ce339",
+  "locked_pool.py": "ed9e8150ce4c661b70d849a5d678240c2a128cbd414d232b4c27ec6a8a6eac17",
+  "locked_review.py": "cd1d500443048cd6aa97671bc2b815a953694a6f29da1a8b3e44fd527b7b7212",
+  "locked_run.py": "91e0e9625a6ced51987f83cd4fc1cafa9c334963747b02062cc50f0819c1dfe2",
+  "locked_set.py": "2a6095ede70b020469f363f2c9d2fa8c6523a809d4f0eb33a0d5fbbdf99a964b",
+  "masking.py": "463954e144287aa2c7bc68208cd17f78d6cc484f732910890b5014ed90b01404",
+  "metrics.py": "f4ab2a611252749861bbc784ea3d76748062d911a183a47635665d3596d7d886",
+  "pool_plan.py": "8b0f4d4166d88a8bd9a489de4dd82c294ff5ec8c99a27e2a99c684ed924395a7",
+  "pool_report.py": "64889b06ec319c82a013b919c32299e1a03bbbc97e4584bc7360d3eeaf8db39b",
+  "pool_run.py": "037773eb8259a4f1a7047476c5153c0d9dff22f47efc28fcc4e3bfca924a5d98",
+  "words.py": "11a49a73a658c91d63b5dbf6c93a12f8727cf31774df0b8444036c83d1a6597f"
+ },
+ "commit": "7a2aa745ce581e255ee73eae1e0ad1cc4f4fa8cb",
+ "delta": 0.05,
+ "dictionary": {
+  "entries": 1666,
+  "entries_sha256": "2779da841198a8803a9ede0a3f6303f8ea3b4073a0c5ee41e9b63d6186ddb9e1",
+  "halfway_sha256": "08886b9a933f0a59ef2bddb326369d87545f565561fcde1aad8644ca2b378682",
+  "temperature_rule": {
+   "below_0.9": 0,
+   "entries": 1666,
+   "lowest": [
+    [
+     "chilly/cold",
+     0.9598
+    ],
+    [
+     "icy/cold",
+     0.9685
+    ],
+    [
+     "brilliant/great",
+     0.976
+    ],
+    [
+     "cool/chilly",
+     0.9834
+    ],
+    [
+     "wicked/great",
+     0.9859
+    ],
+    [
+     "neat/great",
+     0.986
+    ],
+    [
+     "cold",
+     0.9877
+    ],
+    [
+     "awesome",
+     0.9894
+    ]
+   ],
+   "tau": 0.025,
+   "words": 1650
+  },
+  "vectors_sha256": "dd57e217ef91e3f5924c0791ddbb6f7971f1413be6c27f2e2fc3bcaa56a45031"
+ },
+ "format": "layerwise_locked_receipt/1",
+ "h1_file_sha256": "5e708787ae9425d1c3f57c5795496fc1fb130c65d5b3fe1f4f07aaf9c0e95feb",
+ "h1_sha256": "7069e8f1e2b58049898b43200c4cc03ec4a75e4994f3f7c205da71b140d22f79",
+ "libraries": {
+  "blas": "scipy-openblas 0.3.29",
+  "machine": "x86_64",
+  "numpy": "2.2.6",
+  "python": "3.10.12",
+  "system": "Linux",
+  "tokenizers": "0.22.2",
+  "torch": "2.13.0",
+  "transformers": "5.14.1"
+ },
+ "manifest_sha256": "d977ae91d2a85faa1eb59097ad9e60d59c1aa5c351dedbb03022eba6bedf4a4c",
+ "mlm_head_sha256": "c5f5ea6a46947be365f21826e25f9772343249c4993d75a0f97f9af8fb7c3586",
+ "model": {
+  "embedding_sha256": "ca6b51539e1d8c14f11e946a2e6f87a2f547aa0f8d17c15f1c92299d51cd8105",
+  "hidden": 768,
+  "layers": 13,
+  "model": "bert-base-uncased",
+  "resolved_commit": "86b5e0934494bd15c9632b12f734a8a67f723594",
+  "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+  "vocab_sha256": "a240c9abbd82e5b969f5681fb7c3f633609db3e4383964ade85bd16f03fbda9b"
+ },
+ "plan_sha256": "21d9c233d53e71f384f1a5e0fc7ac55f5f82403b0f915f5838431902d38e8d98",
+ "set_sha256": "f226b394a916c73782637d5b15c4cf7e2a491ebc372d99bd354d5987feecbe37",
+ "settings": {
+  "limit": 2000,
+  "lr": 0.05,
+  "patience": 100,
+  "tau": 0.025
+ }
+}

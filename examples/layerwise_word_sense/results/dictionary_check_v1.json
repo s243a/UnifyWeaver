@@ -1,0 +1,627 @@
+{
+ "alpha": {
+  "cold_temp": {
+   "anchor": "cold",
+   "candidates": {
+    "alpha_deg": {
+     "arctic": 68.707,
+     "biting": 71.453,
+     "bitter": 66.877,
+     "brisk": 67.82,
+     "chilly": 56.253,
+     "cool": 57.717,
+     "crisp": 69.44,
+     "freezing": 60.184,
+     "fresh": 70.374,
+     "frozen": 63.655,
+     "harsh": 68.609,
+     "icy": 58.464,
+     "polar": 71.949,
+     "raw": 69.782,
+     "sharp": 73.121
+    },
+    "max": 73.121,
+    "min": 56.253,
+    "n": 15,
+    "shared_angle_gap_at_lambda_1_deg": 4.217
+   },
+   "present": {
+    "alpha_deg": {
+     "chilly": 56.253,
+     "cool": 57.717,
+     "icy": 58.464
+    },
+    "max": 58.464,
+    "min": 56.253,
+    "n": 3,
+    "shared_angle_gap_at_lambda_1_deg": 0.553
+   }
+  },
+  "illness": {
+   "anchor": "ill",
+   "candidates": {
+    "alpha_deg": {
+     "awful": 68.849,
+     "bad": 68.77,
+     "delicate": 67.981,
+     "down": 78.762,
+     "faint": 68.265,
+     "funny": 73.215,
+     "green": 77.788,
+     "low": 75.301,
+     "off": 77.061,
+     "poorly": 61.099,
+     "rough": 71.94,
+     "run": 79.37,
+     "shaky": 68.497,
+     "sick": 60.323,
+     "terrible": 68.035,
+     "weak": 70.032
+    },
+    "max": 79.37,
+    "min": 60.323,
+    "n": 16,
+    "shared_angle_gap_at_lambda_1_deg": 4.762
+   },
+   "present": {
+    "alpha_deg": {
+     "green": 77.788,
+     "rough": 71.94,
+     "sick": 60.323
+    },
+    "max": 77.788,
+    "min": 60.323,
+    "n": 3,
+    "shared_angle_gap_at_lambda_1_deg": 4.366
+   }
+  },
+  "praise": {
+   "anchor": "awesome",
+   "candidates": {
+    "alpha_deg": {
+     "ace": 68.695,
+     "bad": 71.359,
+     "brilliant": 57.753,
+     "cool": 61.395,
+     "crazy": 61.812,
+     "epic": 61.333,
+     "fine": 68.893,
+     "fire": 76.442,
+     "fresh": 71.817,
+     "golden": 66.713,
+     "hot": 68.46,
+     "insane": 59.262,
+     "killer": 68.004,
+     "lit": 69.546,
+     "mad": 68.668,
+     "mean": 70.475,
+     "nasty": 60.985,
+     "neat": 61.14,
+     "savage": 62.792,
+     "sharp": 68.541,
+     "sick": 70.433,
+     "smart": 68.906,
+     "solid": 69.873,
+     "stellar": 57.507,
+     "super": 65.115,
+     "sweet": 66.431,
+     "tight": 67.452,
+     "wicked": 60.644
+    },
+    "max": 76.442,
+    "min": 57.507,
+    "n": 28,
+    "shared_angle_gap_at_lambda_1_deg": 4.734
+   },
+   "present": {
+    "alpha_deg": {
+     "cool": 61.395,
+     "sick": 70.433,
+     "sweet": 66.431,
+     "wicked": 60.644
+    },
+    "max": 70.433,
+    "min": 60.644,
+    "n": 4,
+    "shared_angle_gap_at_lambda_1_deg": 2.447
+   }
+  }
+ },
+ "candidates_not_single": {
+  "cold_temp": [
+   "frigid",
+   "wintry"
+  ],
+  "illness": [],
+  "praise": [
+   "dope",
+   "rad",
+   "unreal"
+  ]
+ },
+ "embedding_sha256": "ca6b51539e1d8c14f11e946a2e6f87a2f547aa0f8d17c15f1c92299d51cd8105",
+ "embedding_shape": [
+  30522,
+  768
+ ],
+ "evidence": true,
+ "format": "layerwise_dictionary_check/1",
+ "identical_entries": {
+  "anchor": [
+   [
+    "awesome",
+    "sick/great"
+   ],
+   [
+    "chilly/cold",
+    "cool/chilly"
+   ],
+   [
+    "cold",
+    "cool/chilly"
+   ],
+   [
+    "cool/excellent",
+    "sick/great"
+   ],
+   [
+    "green/nauseous",
+    "sick/ill"
+   ],
+   [
+    "icy/cold",
+    "cool/chilly"
+   ],
+   [
+    "ill",
+    "sick/ill"
+   ],
+   [
+    "rough/unwell",
+    "sick/ill"
+   ],
+   [
+    "sweet/great",
+    "sick/great"
+   ],
+   [
+    "wicked/great",
+    "sick/great"
+   ]
+  ],
+  "halfway": []
+ },
+ "input_sha256": "bc3353c7a0aa356ad1317ffef9ccf57ca2bf401b3b2b66581b872d7de24bb56d",
+ "model": "bert-base-uncased",
+ "n_entries": 435,
+ "n_sense_entries": 16,
+ "n_words": 427,
+ "neighbours": {
+  "closest_pairs": [
+   [
+    "chilly/cold",
+    "icy/cold",
+    27.339
+   ],
+   [
+    "icy/cold",
+    "chilly/cold",
+    27.339
+   ],
+   [
+    "cold",
+    "chilly/cold",
+    28.126
+   ],
+   [
+    "cool/chilly",
+    "cold",
+    28.858
+   ],
+   [
+    "sick/ill",
+    "ill",
+    30.161
+   ],
+   [
+    "ill",
+    "sick/ill",
+    30.161
+   ],
+   [
+    "wicked/great",
+    "awesome",
+    30.322
+   ],
+   [
+    "awesome",
+    "wicked/great",
+    30.322
+   ],
+   [
+    "cool/excellent",
+    "awesome",
+    30.698
+   ],
+   [
+    "sweet/great",
+    "awesome",
+    33.215
+   ],
+   [
+    "sick/great",
+    "awesome",
+    35.216
+   ],
+   [
+    "rough/unwell",
+    "ill",
+    35.97
+   ],
+   [
+    "entire",
+    "whole",
+    38.095
+   ],
+   [
+    "whole",
+    "entire",
+    38.095
+   ],
+   [
+    "green/nauseous",
+    "ill",
+    38.894
+   ],
+   [
+    "northern",
+    "southern",
+    39.555
+   ],
+   [
+    "southern",
+    "northern",
+    39.555
+   ],
+   [
+    "female",
+    "male",
+    39.827
+   ],
+   [
+    "male",
+    "female",
+    39.827
+   ],
+   [
+    "enormous",
+    "huge",
+    39.952
+   ],
+   [
+    "huge",
+    "enormous",
+    39.952
+   ],
+   [
+    "exact",
+    "precise",
+    40.829
+   ],
+   [
+    "precise",
+    "exact",
+    40.829
+   ],
+   [
+    "anxious",
+    "eager",
+    41.113
+   ],
+   [
+    "eager",
+    "anxious",
+    41.113
+   ]
+  ],
+  "median_deg": 57.528,
+  "sense_entries": {
+   "chilly/cold": {
+    "deg": 27.339,
+    "nearest": "icy/cold"
+   },
+   "chilly/unfriendly": {
+    "deg": 46.04,
+    "nearest": "icy/cold"
+   },
+   "cool/chilly": {
+    "deg": 28.858,
+    "nearest": "cold"
+   },
+   "cool/excellent": {
+    "deg": 30.698,
+    "nearest": "awesome"
+   },
+   "green/colour": {
+    "deg": 53.772,
+    "nearest": "blue"
+   },
+   "green/nauseous": {
+    "deg": 38.894,
+    "nearest": "ill"
+   },
+   "icy/cold": {
+    "deg": 27.339,
+    "nearest": "chilly/cold"
+   },
+   "icy/unfriendly": {
+    "deg": 48.053,
+    "nearest": "chilly/cold"
+   },
+   "rough/coarse": {
+    "deg": 57.335,
+    "nearest": "tough"
+   },
+   "rough/unwell": {
+    "deg": 35.97,
+    "nearest": "ill"
+   },
+   "sick/great": {
+    "deg": 35.216,
+    "nearest": "awesome"
+   },
+   "sick/ill": {
+    "deg": 30.161,
+    "nearest": "ill"
+   },
+   "sweet/great": {
+    "deg": 33.215,
+    "nearest": "awesome"
+   },
+   "sweet/sugary": {
+    "deg": 61.413,
+    "nearest": "lovely"
+   },
+   "wicked/evil": {
+    "deg": 55.938,
+    "nearest": "nasty"
+   },
+   "wicked/great": {
+    "deg": 30.322,
+    "nearest": "awesome"
+   }
+  }
+ },
+ "other_words_dropped": {},
+ "other_words_kept": 415,
+ "resolved_commit": "86b5e0934494bd15c9632b12f734a8a67f723594",
+ "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+ "splitting": {
+  "context_words": 9918,
+  "masked_at_15_percent": {
+   "1": 273,
+   "2": 619,
+   "3": 35
+  },
+  "most_common_split_words": [
+   [
+    "lol",
+    75
+   ],
+   [
+    "ugh",
+    21
+   ],
+   [
+    "omg",
+    18
+   ],
+   [
+    "ngl",
+    16
+   ],
+   [
+    "haha",
+    9
+   ],
+   [
+    "lemonade",
+    6
+   ],
+   [
+    "rooftops",
+    4
+   ],
+   [
+    "hoodie",
+    4
+   ],
+   [
+    "rims",
+    4
+   ],
+   [
+    "campsite",
+    3
+   ],
+   [
+    "idk",
+    3
+   ],
+   [
+    "halfpipe",
+    3
+   ],
+   [
+    "crunched",
+    3
+   ],
+   [
+    "pls",
+    3
+   ],
+   [
+    "haircut",
+    3
+   ],
+   [
+    "chattering",
+    3
+   ],
+   [
+    "recycle",
+    3
+   ],
+   [
+    "rinse",
+    3
+   ],
+   [
+    "tbh",
+    3
+   ],
+   [
+    "heatwave",
+    3
+   ]
+  ],
+  "sentences": 927,
+  "sentences_with_a_split_word": 279,
+  "split_sentence_share": 0.301,
+  "split_word_share": 0.0328,
+  "split_words": 325,
+  "wordpieces_max": 23,
+  "wordpieces_median": 12.0
+ },
+ "tau": {
+  "chosen": 0.025,
+  "floor": 0.9,
+  "grid": [
+   0.1,
+   0.05,
+   0.025
+  ],
+  "rows": [
+   {
+    "lowest": [
+     [
+      "wicked/great",
+      0.1899
+     ],
+     [
+      "chilly/cold",
+      0.2077
+     ],
+     [
+      "sweet/great",
+      0.2095
+     ],
+     [
+      "sick/great",
+      0.211
+     ],
+     [
+      "icy/cold",
+      0.2256
+     ],
+     [
+      "chilly/unfriendly",
+      0.2261
+     ],
+     [
+      "cool/excellent",
+      0.2321
+     ],
+     [
+      "rough/unwell",
+      0.2772
+     ],
+     [
+      "icy/unfriendly",
+      0.2795
+     ],
+     [
+      "cool/chilly",
+      0.2998
+     ],
+     [
+      "sick/ill",
+      0.3162
+     ],
+     [
+      "green/nauseous",
+      0.3439
+     ],
+     [
+      "wicked/evil",
+      0.3713
+     ],
+     [
+      "anxious",
+      0.3785
+     ],
+     [
+      "noisy",
+      0.3913
+     ]
+    ],
+    "min": 0.1899,
+    "min_uncorrected": 0.2904,
+    "n_below": 435,
+    "tau": 0.1
+   },
+   {
+    "lowest": [
+     [
+      "chilly/cold",
+      0.6935
+     ],
+     [
+      "icy/cold",
+      0.7241
+     ],
+     [
+      "cool/chilly",
+      0.7999
+     ],
+     [
+      "wicked/great",
+      0.8021
+     ],
+     [
+      "cool/excellent",
+      0.8529
+     ],
+     [
+      "sweet/great",
+      0.859
+     ],
+     [
+      "sick/ill",
+      0.8627
+     ],
+     [
+      "cold",
+      0.886
+     ],
+     [
+      "chilly/unfriendly",
+      0.8942
+     ]
+    ],
+    "min": 0.6935,
+    "min_uncorrected": 0.7447,
+    "n_below": 9,
+    "tau": 0.05
+   },
+   {
+    "lowest": [],
+    "min": 0.9618,
+    "min_uncorrected": 0.9701,
+    "n_below": 0,
+    "tau": 0.025
+   }
+  ]
+ },
+ "vocab_sha256": "a240c9abbd82e5b969f5681fb7c3f633609db3e4383964ade85bd16f03fbda9b"
+}
