@@ -1,0 +1,11 @@
+{
+ "sets": "30da3a6883fcb3efc2a2d3aef6da4d8c45b460bb7989e700a10669c844aca8ca",
+ "one": {
+  "sentences": 1792,
+  "sha256": "367408036067e033739e369bad1e78f63d7aeea904c5e0068e260df4a3f8a775"
+ },
+ "two": {
+  "sentences": 512,
+  "sha256": "9328750f4e256faf4d772f16ce0877eb721996e82a6d10f8f58f7132a04d0465"
+ }
+}

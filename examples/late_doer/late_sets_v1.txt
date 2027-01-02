@@ -1,0 +1,17 @@
+# set | list | verb | four people. Drawn by script (seed 2) from the held-out names of the shapes test. No two people meet twice, there or here.
+one-01 | one | mocked | referee athlete programmer professor
+one-02 | one | defended | ambassador accountant cyclist dentist
+one-03 | one | paid | bartender veteran magician shepherd
+one-04 | one | served | geologist bartender mechanic senator
+one-05 | one | hired | explorer composer biologist inspector
+one-06 | one | rescued | volunteer pianist drummer referee
+one-07 | one | insulted | designer novelist musician cyclist
+one-08 | one | greeted | volunteer biologist translator shepherd
+two-01 | two | greeted | astronaut magician drummer historian
+two-02 | two | hired | pianist novelist astronaut inspector
+two-03 | two | defended | veteran mechanic dentist programmer
+two-04 | two | insulted | veteran composer accountant musician
+two-05 | two | mocked | bartender historian explorer athlete
+two-06 | two | rescued | professor shepherd ambassador senator
+two-07 | two | served | novelist ambassador geologist translator
+two-08 | two | paid | geologist referee composer designer
