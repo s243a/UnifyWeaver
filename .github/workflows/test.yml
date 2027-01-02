@@ -466,6 +466,83 @@ jobs:
             exit 1
           fi
 
+      # Stage A2e strnum slice compare (clang + gawk + python3 + llvm-as/opt).
+      # Install gawk/llvm narrowly only when missing. Fail closed on skip/count.
+      - name: Run WAM LLVM awk strnum_cmp_slices runtime tests
+        run: |
+          set -euo pipefail
+          command -v clang >/dev/null || { echo "FATAL: clang is required for awk strnum_cmp_slices suite"; exit 1; }
+          command -v python3 >/dev/null || { echo "FATAL: python3 is required for awk strnum_cmp_slices suite"; exit 1; }
+          if ! command -v gawk >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y gawk
+          fi
+          command -v gawk >/dev/null || { echo "FATAL: gawk is required for awk strnum_cmp_slices suite"; exit 1; }
+          if ! command -v llvm-as >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y llvm-18
+            export PATH="/usr/lib/llvm-18/bin:${PATH}"
+          fi
+          command -v llvm-as >/dev/null || { echo "FATAL: llvm-as is required for awk strnum_cmp_slices suite"; exit 1; }
+          command -v opt >/dev/null || { echo "FATAL: opt is required for awk strnum_cmp_slices suite"; exit 1; }
+          command -v llc >/dev/null || { echo "FATAL: llc is required for awk strnum_cmp_slices suite"; exit 1; }
+          clang --version | head -n1
+          gawk --version | head -n1
+          llvm-as --version | head -n1
+          llc --version | head -n1
+          python3 --version
+          mkdir -p output
+          set +e
+          output="$(swipl -g run_tests -t halt tests/core/test_wam_llvm_awk_strnum_cmp_slices_runtime.pl 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          echo "swipl_exit=${status}"
+          printf '%s\n' "$output" | python3 -c '
+          import re, sys
+          text = sys.stdin.read()
+          if "No tests to run" in text:
+              print("FATAL: suite blocked/skipped (No tests to run)")
+              sys.exit(1)
+          passed = skipped = failed = None
+          m = re.search(r"All (\d+) tests? passed", text)
+          if m:
+              passed = int(m.group(1))
+          else:
+              m = re.search(r"(?m)^% (\d+) tests? passed", text)
+              if m:
+                  passed = int(m.group(1))
+          m = re.search(r"(?m)^% (\d+) tests? skipped", text)
+          if m:
+              skipped = int(m.group(1))
+          else:
+              skipped = 0
+          m = re.search(r"(?m)^% (\d+) tests? failed", text)
+          if m:
+              failed = int(m.group(1))
+          else:
+              failed = 0
+          if passed is None:
+              print("FATAL: could not parse plunit passed count from suite output")
+              sys.exit(1)
+          executed = passed + failed
+          print(
+              f"plunit_counts executed={executed} passed={passed} "
+              f"skipped={skipped} failed={failed}"
+          )
+          if skipped != 0 or failed != 0 or passed != 13 or executed != 13:
+              print(
+                  "FATAL: expected executed=13 passed=13 skipped=0 failed=0; "
+                  f"got executed={executed} passed={passed} "
+                  f"skipped={skipped} failed={failed}"
+              )
+              sys.exit(1)
+          '
+          if [ "$status" -ne 0 ]; then
+            echo "FATAL: swipl run_tests exited ${status}"
+            exit 1
+          fi
+
       - name: Run JavaScript WAM retry enumeration tests
         run: |
           node --version
