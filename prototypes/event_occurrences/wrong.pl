@@ -18,6 +18,8 @@ wrong(same_word_same_event) :- instead(same/4, [( same(S, V, N, declared) :- ver
 wrong(plan_is_fact) :- instead(stated/2, [stated(_, _)]), before(at_mention/4, [( at_mention(when(_, _), S, N, K) :- phrase(S, P, K, _), up(S, P, N) )]).
 % What the sentence tells is all that ever happened.
 wrong(told_is_all) :- before(verdict/4, [( verdict(ever, Xs, against, Ids) :- all_are(no, Xs, Ids), ! )]).
+% A conflict about one occurrence is a contradiction for "did it ever happen" too.
+wrong(conflict_is_ever) :- before(other_mention/9, [( other_mention(ever, S, V, Ws, What, Os, Xs, State, Why) :- !, other_mention(any, S, V, Ws, What, Os, Xs, State, Why) )]).
 % "This one" is answered like "any of them".
 wrong(this_is_any) :- before(verdict/4, [( verdict(this, Xs, State, Why) :- !, verdict(any, Xs, State, Why) )]).
 % "In 1962 or 1964" says that it was so in both.

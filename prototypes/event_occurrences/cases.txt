@@ -60,13 +60,18 @@ silent        ok   no_date                            opened [] in 2016, any | T
 contradiction ok   assumed(same_event(2,8))           opened [] in 2015, any, with "opening" declared the same event | The museum opened in 2015, and the opening was in 2016.
 for           ok   2-1                                opened [] in 2015, any, with "opening" declared the same event | The museum opened in 2015, and the opening took place in May 2015.
 for           ok   2-1                                opened [] in 2015, any, with "opening" declared the same event | The museum opened in 2015, and the opening in 2016 was cancelled.
+contradiction ok   assumed(same_event(2,8))           opened [] in 2015, this, with "opening" declared the same event | The museum opened in 2015, and the opening was in 2016.
+unclear       ok   conflict_about(2-1,assumed(same_event(2,8))) opened [] in 2015, ever, with "opening" declared the same event | The museum opened in 2015, and the opening was in 2016.
+unclear       ok   conflict_about(2-1,assumed(same_event(2,8))) opened [] in 2016, ever, with "opening" declared the same event | The museum opened in 2015, and the opening was in 2016.
+for           ok   1-1                                won [] in 1990, ever | She won in 1990, and she won in 1995.
 
-right                   0 of 62 cases fail
-one_verb_one_event     22 of 62 cases fail, such as "She obtained a diploma in music in 1987 and a higher diploma in law in 2003." in 1987: contradiction, not for
-guesses_the_first      13 of 62 cases fail, such as "She obtained a diploma in music in 1987 and a higher diploma in law in 2003." in 2003: against, not for
-never_the_same          4 of 62 cases fail, such as "The museum opened in 2015, and the opening was in 2016." in 2015: for, not unclear
-same_word_same_event    8 of 62 cases fail, such as "The museum opened in 2015, and the opening was in 2016." in 2015: contradiction, not unclear
-plan_is_fact            5 of 62 cases fail, such as "The museum opened in 2015, and the opening in 2016 was cancelled." in 2015: unclear, not for
-told_is_all             3 of 62 cases fail, such as "The choir sang in Oslo in 2003 and again in 2007." in 2005: against, not silent
-this_is_any             4 of 62 cases fail, such as "She obtained a diploma in music in 1987 and a higher diploma in law in 2003." in 2003: for, not unclear
-or_is_and               2 of 62 cases fail, such as "The law was amended in 1962 or 1964." in 1964: for, not silent
+right                   0 of 66 cases fail
+one_verb_one_event     22 of 66 cases fail, such as "She obtained a diploma in music in 1987 and a higher diploma in law in 2003." in 1987: contradiction, not for
+guesses_the_first      13 of 66 cases fail, such as "She obtained a diploma in music in 1987 and a higher diploma in law in 2003." in 2003: against, not for
+never_the_same          7 of 66 cases fail, such as "The museum opened in 2015, and the opening was in 2016." in 2015: for, not unclear
+same_word_same_event    8 of 66 cases fail, such as "The museum opened in 2015, and the opening was in 2016." in 2015: contradiction, not unclear
+plan_is_fact            5 of 66 cases fail, such as "The museum opened in 2015, and the opening in 2016 was cancelled." in 2015: unclear, not for
+told_is_all             3 of 66 cases fail, such as "The choir sang in Oslo in 2003 and again in 2007." in 2005: against, not silent
+conflict_is_ever        3 of 66 cases fail, such as "The museum opened in 2015, and the opening was in 2016." in 2015: contradiction, not unclear
+this_is_any             4 of 66 cases fail, such as "She obtained a diploma in music in 1987 and a higher diploma in law in 2003." in 2003: for, not unclear
+or_is_and               2 of 66 cases fail, such as "The law was amended in 1962 or 1964." in 1964: for, not silent

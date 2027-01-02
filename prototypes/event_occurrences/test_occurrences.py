@@ -66,3 +66,7 @@ def test_a_mark_does_what_the_question_says():
 
 def test_no_policy_and_no_identity_come_with_the_rules():
     assert prolog('( ( mark_policy(_, _, _) ; same_event(_, _, _) ) -> writeln(some) ; writeln(none) )') == ['none']
+
+
+def test_nothing_is_not_a_no():
+    assert prolog('( all_are(no, [], _) -> writeln(no) ; writeln(nothing) ), verdict(any, [], S, _), writeln(S), verdict(this, [], T, _), writeln(T)') == ['nothing', 'silent', 'silent']

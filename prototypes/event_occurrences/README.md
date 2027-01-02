@@ -5,8 +5,8 @@ A practice prototype. It loads today's rules for dates and lengths and doesn't c
 | File | What it does |
 |---|---|
 | `occurrences.pl` | the occurrences under a verb, the one that is meant, second mentions, and the answer: for, against, contradiction, silent or unclear. Questions are asked as *any*, *this* or *ever* |
-| `wrong.pl` | eight wrong versions |
-| `cases.tsv`, `cases.pl`, `cases.txt` | 62 cases on made-up sentences with the wanted answer, the same as spaCy reads them, and the output. Every wrong version fails some |
+| `wrong.pl` | nine wrong versions |
+| `cases.tsv`, `cases.pl`, `cases.txt` | 66 cases on made-up sentences with the wanted answer, the same as spaCy reads them, and the output. Every wrong version fails some |
 | `cases.py`, `read.py` | run the cases, or any sentence |
 | `practice.py`, `practice.txt` | counts on the practice sentences. They can't be made again from this folder, since the sentences aren't here because of their licences |
 

@@ -7,7 +7,7 @@
 % 1. limit     checked for ALL fractions V, N and R, by SWI's library(clpq), which decides linear conditions exactly. It is a decision by that
 %              library and no proof that an independent checker has read.
 % 2. declared  all ways to declare up to two tolerances out of a small set
-% 3. order     every combination of hard, assumed and default evidence
+% 3. order     every combination of hard, assumed and default evidence, with valid signs only
 :- use_module(library(clpq)).
 :- use_module(library(apply)).
 :- use_module(library(yall)).

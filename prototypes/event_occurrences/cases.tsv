@@ -60,3 +60,7 @@ The museum opened quietly, the opening was in 2015, and the opening was in 2016.
 The museum opened in 2015, and the opening was in 2016.	opened		in 2015	any	contradiction	opening
 The museum opened in 2015, and the opening took place in May 2015.	opened		in 2015	any	for	opening
 The museum opened in 2015, and the opening in 2016 was cancelled.	opened		in 2015	any	for	opening
+The museum opened in 2015, and the opening was in 2016.	opened		in 2015	this	contradiction	opening
+The museum opened in 2015, and the opening was in 2016.	opened		in 2015	ever	unclear	opening
+The museum opened in 2015, and the opening was in 2016.	opened		in 2016	ever	unclear	opening
+She won in 1990, and she won in 1995.	won		in 1990	ever	for	

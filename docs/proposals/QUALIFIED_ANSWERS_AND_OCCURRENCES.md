@@ -59,7 +59,7 @@ So the choice of a default hardly matters for the first row and decides the seco
 - **Two events:** a joining word or a comma between two dates starts a new one. The words of the question say which one is meant.
 - **One event, two mentions:** in "opened in 2015, and the opening was in 2016" both are probably one event, and grammar can't settle that. So such a conflict is *unclear*. It is a contradiction only where the caller declares that the two are the same event, and then the answer names that premise. "The opening in 2016 was cancelled" tells of a plan, and its year isn't used.
 - **Unclear:** two dates of one event that differ, a question that mixes the words of two events, or the same verb again. The rule abstains and says why.
-- **Three kinds of question:** *any* of the events described (one match is enough), *this* one (if several fit and they differ, it stays open), and *ever* (a concert in 2015 never speaks against one in 2018). "In 1962 or 1964" is one of the two years, and not both.
+- **Three kinds of question:** *any* of the events described (one match is enough), *this* one (if several fit and they differ, it stays open), and *ever* (a concert in 2015 never speaks against one in 2018, and a conflict about one occurrence leaves the question open). "In 1962 or 1964" is one of the two years, and not both.
 - **Marks:** what "not", "may" or "said that" does is declared for each kind of question. None is declared, and a mark without a policy holds the answer.
 
 **On practice sentences,** asked as *any*. These are the 545 questions on dates and 460 on lengths that were practice from the start. The rows of the locked tests were left out.
@@ -90,7 +90,7 @@ An occurrence goes into the claim, as in `during(E, year(2015))`. The speaker, t
 ## Limits
 
 - Everything reads spaCy's links. A wrong link gives a wrong owner, and no contract notices.
-- The 62 made-up sentence cases and what they should answer were written together with the rule, by the same agent.
+- The 66 made-up sentence cases and what they should answer were written together with the rule, by the same agent.
 - Amounts such as heights and areas belong to a thing and not to an event, so they aren't covered.
 - The mark of a sentence isn't wired to the practice run. #4797 counted what the marks would do.
 - The rule keeps today's order of rules, where the first one that finds a date is heard. So it doesn't show every signed finding.

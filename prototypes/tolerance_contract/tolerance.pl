@@ -88,7 +88,8 @@ sign_at(_, _, silent).
 
 % ---- 3. What goes first -------------------------------------------------------------------------------------------------------------------
 % Hard: for, against, contradiction or silent. Silence says why it is silent: nothing_said, or something was said and it doesn't settle the
-% question (straddles, unclear, not_read). Every premise stays in the tag, and premises that lead to two signs leave the question open.
+% question (straddles, unclear, not_read). It takes for granted that what comes in is one of these, and that every sign in Assumed and Default is for or
+% against: it checks neither, and controls.pl only covers such input. Every premise stays in the tag, and premises that lead to two signs leave the question open.
 settle(Hard, _, _, _, Hard, hard) :- Hard \== silent, !.
 settle(_, _, As, _, State, Tag) :- As = [_|_], !, findall(S, member(S-_, As), Ss0), sort(Ss0, Ss), findall(P, member(_-P, As), Ps0), sort(Ps0, Ps),
     ( Ss = [State0] -> State = State0, Tag = assumed(Ps) ; State = insufficient, Tag = assumptions_differ(As) ).

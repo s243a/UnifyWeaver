@@ -12,7 +12,7 @@ import sys
 import read
 
 HERE = read.HERE
-VERSIONS = 'right', 'one_verb_one_event', 'guesses_the_first', 'never_the_same', 'same_word_same_event', 'plan_is_fact', 'told_is_all', 'this_is_any', 'or_is_and'
+VERSIONS = 'right', 'one_verb_one_event', 'guesses_the_first', 'never_the_same', 'same_word_same_event', 'plan_is_fact', 'told_is_all', 'conflict_is_ever', 'this_is_any', 'or_is_and'
 
 
 def cases():

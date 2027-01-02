@@ -136,7 +136,7 @@ reply0(S, V, Words, What, Reading, State, Why) :- occurs(S, V, What, Os), !,
     (   undated(S, V, Words, Os) -> State = unclear, Why = no_date_of_its_own
     ;   meant(S, Words, Os, M), ( M = all(Ms) -> true ; Ms = [] ), findall(Id-X, ( member(occ(Id, _, _, Ks), Ms), signs(What, Ks, X) ), Xs),
         (   Ms == [] -> State = unclear, Why = words_of_two_occurrences
-        ;   other_mention(S, V, Words, What, Os, Xs, State0, Why0) -> State = State0, Why = Why0
+        ;   other_mention(Reading, S, V, Words, What, Os, Xs, State0, Why0) -> State = State0, Why = Why0
         ;   verdict(Reading, Xs, State, Why) ) ).
 % No date at the verb: a second mention may have it. The answer then rests on the two being the same event.
 reply0(S, V, _, What, Reading, State, Why) :- same(S, V, N, _), findall(K, at_mention(What, S, N, K), Ks), Ks \== [], !, signs(What, Ks, X), verdict(Reading, [V-1-X], State, Why0), ( memberchk(State, [for, against]) -> Why = assumed(same_event(V, N)) ; Why = Why0 ).
@@ -144,9 +144,10 @@ reply0(_, _, _, _, _, silent, no_date).
 
 same(S, V, N, declared) :- same_event(S, V, N).
 same(S, V, N, likely) :- \+ same_event(S, V, _), likely_same(S, V, N).
-other_mention(S, V, _, What, [_], [Id-X], State, Why) :- memberchk(X, [yes, no]), same(S, V, N, How), findall(K, at_mention(What, S, N, K), Ks), signs(What, Ks, Y), opposite(X, Y), !,
-    ( How = declared -> State = contradiction, Why = assumed(same_event(V, N)) ; State = unclear, Why = contradiction_if_same_event(Id, V, N) ).
-other_mention(S, V, Words, What, _, Xs, unclear, same_or_another(V2)) :- perhaps(S, V, V2), findall(W, ( member(I, Words), I > V, content(S, I), w(S, I, W) ), Ws),
+% A conflict about this one occurrence says nothing against "ever": that question stays open, and the conflict is kept in the reason.
+other_mention(Reading, S, V, _, What, [_], [Id-X], State, Why) :- memberchk(X, [yes, no]), same(S, V, N, How), findall(K, at_mention(What, S, N, K), Ks), signs(What, Ks, Y), opposite(X, Y), !,
+    ( How = declared, Reading == ever -> State = unclear, Why = conflict_about(Id, assumed(same_event(V, N))) ; How = declared -> State = contradiction, Why = assumed(same_event(V, N)) ; State = unclear, Why = contradiction_if_same_event(Id, V, N) ).
+other_mention(Reading, S, V, Words, What, _, Xs, unclear, same_or_another(V2)) :- Reading \== ever, perhaps(S, V, V2), findall(W, ( member(I, Words), I > V, content(S, I), w(S, I, W) ), Ws),
     once(( occurs(S, V2, What, Os2), member(O, Os2), O = occ(_, _, _, Ks), fits_words(S, O, Ws), signs(What, Ks, Y), member(_-X, Xs), opposite(X, Y) )), !.
 opposite(yes, no). opposite(no, yes).
 
@@ -160,7 +161,8 @@ verdict(_, Xs, unclear, dates_differ(Id)) :- member(Id-differ, Xs), !.
 verdict(this, Xs, unclear, which_one(Ids)) :- member(_-X, Xs), memberchk(X, [yes, some]), !, findall(Id, member(Id-_, Xs), Ids).
 verdict(ever, Xs, silent, not_the_only_time) :- all_are(no, Xs, _), !.
 verdict(_, _, silent, too_rough).
-all_are(X, Xs, Ids) :- forall(member(_-Y, Xs), Y == X), findall(Id, member(Id-_, Xs), Ids).
+% Of nothing at all nothing is said, so an empty list is neither all yes nor all no.
+all_are(X, Xs, Ids) :- Xs = [_|_], forall(member(_-Y, Xs), Y == X), findall(Id, member(Id-_, Xs), Ids).
 
 % ---- 5. What a mark does ---------------------------------------------------------------------------------------------------------------------
 % mark_policy(Question, Mark, Effect) is declared by whoever asks, for one kind of question. None comes with this file. Marks are those of
