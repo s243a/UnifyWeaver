@@ -1,6 +1,6 @@
 # Does "who did it with whom" carry over to unseen sentence shapes only from BERT's higher layers?
 
-**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · The sentences are written (draft #4756) and were read once by Gemini and by Claude on Jan 1, 2027 · Changed twice on Jan 1, 2027, before any BERT run: **five held-out kinds, not six**, see the amendments in section 2 · The run's code is written and rehearsed on made-up data · The pretrained BERT has read nothing yet · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
+**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · The sentences are written (draft #4756) and were read once by Gemini and by Claude on Jan 1, 2027 · Changed twice on Jan 1, 2027, before any BERT run: **five held-out kinds, not six**, see the amendments in section 2 · The development run is done (section 9); it decides nothing · The pretrained BERT has read no held-out sentence · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
 
 **John's idea.** One word's sense needs few layers. Higher layers may tell us more about several words together.
 
@@ -172,5 +172,20 @@ The readouts use `pair_chunks.py` (John's batch idea), so the states stay on dis
 1. **This plan,** and dot's check.
 2. The sentences, the checker, and two readings, one by Claude and one by Gemini, each packet in a clean session on John's PC (`READING.md` there). Claude's earlier readings served to repair the wording and count for nothing else, because those readers had the project's notes. A kind that readers find wrong or awkward is repaired or leaves as a whole. Readers say which two people take part in each event the sentence *describes*, whether or not it happened, since *had … not* describes events that didn't. With fewer than six held-out kinds, John decides. No BERT. **Done; John chose five.**
 3. The code, its rules in one fixed file (`shape_plan_v1.json`), and a rehearsal on made-up states. No BERT. **Written.**
-4. The development run: training shapes and the two development kinds only. The held-out sentences aren't given to BERT. All readouts and controls are trained here and listed by digest. It decides nothing about the idea.
-5. The real run, once, after John approves the finished development report. It trains nothing and takes those readouts as they are.
+4. The development run: training shapes and the two development kinds only. The held-out sentences aren't given to BERT. All readouts and controls are trained here and listed by digest. It decides nothing about the idea. **Done once, Jan 2, 2027; don't run it again.**
+5. The real run, once, after John approves the finished development report. It trains nothing and takes those readouts as they are. **Not approved yet.**
+
+## 9. The development run (Jan 2, 2027): practice, decides nothing
+
+Two practice kinds, 16 sets of people, three seeds, on shapes the readout never trained on **[ours]**. The full table, chart and report are in the code draft (#4756, `examples/sentence_shape_transfer/README.md`).
+
+| | Layers 4 to 6 | Layers 8 to 10 | Gain |
+|---|---|---|---|
+| Who did it with whom | 0.765 | 0.990 | 0.225 |
+| *The news that …* | 0.685 | 0.991 | 0.306 |
+| *Had … not …* | 0.845 | 0.988 | 0.143 |
+| One person's role | 0.617 | 0.801 | 0.185 |
+
+- At layers 5 and 6 the readout is *below* guessing (about 35% right) on one of the four new shapes. It learned something there that fits the training shapes and misleads on this one.
+- One person's role gains nearly as much as the pair. So even a yes from the held-out run would say that higher layers carry a readout over to new shapes better. It would not say that this is special to pairs of words.
+- No kind, wording, layer or rule changes because of these numbers.
