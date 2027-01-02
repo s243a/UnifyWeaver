@@ -803,8 +803,15 @@ pub enum Num {
 }
 
 impl Num {
-    /// The number an atom spells. Digits alone are an integer, if it has 64 bits.
+    /// The number an atom spells, or has as its name: pi, e and epsilon (inf and
+    /// nan are spelled). Digits alone are an integer, if it has 64 bits.
     pub fn parse(text: &str) -> Option<Num> {
+        match text {
+            "pi" => return Some(Num::F(std::f64::consts::PI)),
+            "e" => return Some(Num::F(std::f64::consts::E)),
+            "epsilon" => return Some(Num::F(f64::EPSILON)),
+            _ => {}
+        }
         let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
         if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
             text.parse().ok().map(Num::I)
@@ -844,6 +851,61 @@ impl Num {
             ("-", Num::F(f)) => Some(Num::F(-f)),
             ("abs", Num::I(n)) => n.checked_abs().map(Num::I),
             ("abs", Num::F(f)) => Some(Num::F(f.abs())),
+            _ => Self::function1(op, a),
+        }
+    }
+
+    /// The result of a function of floats: one that is undefined or overflows
+    /// (`sqrt(-1)`, `exp(1000)`) has no number.
+    fn finite(f: f64) -> Option<Num> {
+        f.is_finite().then_some(Num::F(f))
+    }
+
+    /// A whole float as an integer, if it has 64 bits.
+    fn whole(f: f64) -> Option<Num> {
+        const END: f64 = 9223372036854775808.0;
+        (f >= -END && f < END).then_some(Num::I(f as i64))
+    }
+
+    /// The other functions of one number.
+    fn function1(op: &str, a: Num) -> Option<Num> {
+        let x = a.as_f64();
+        match (op, a) {
+            ("+" | "eval", _) => Some(a),
+            ("sign", Num::I(n)) => Some(Num::I(n.signum())),
+            ("sign", Num::F(f)) => Some(Num::F(if f > 0.0 { 1.0 } else if f < 0.0 { -1.0 } else { f.abs() })),
+            ("float_fractional_part", Num::I(_)) => Some(Num::I(0)),
+            ("float_fractional_part", Num::F(f)) if f.is_infinite() => Some(Num::F(0.0_f64.copysign(f))),
+            ("float_fractional_part", Num::F(f)) => Self::finite((f - f.trunc()).copysign(f)),
+            ("integer" | "truncate" | "round" | "ceiling" | "ceil" | "floor" | "float_integer_part", Num::I(_)) => Some(a),
+            ("integer" | "round", Num::F(f)) => Self::whole(f.round()),
+            ("truncate", Num::F(f)) => Self::whole(f.trunc()),
+            ("ceiling" | "ceil", Num::F(f)) => Self::whole(f.ceil()),
+            ("floor", Num::F(f)) => Self::whole(f.floor()),
+            ("float_integer_part", Num::F(f)) => Self::finite(f.trunc()),
+            ("\\", Num::I(n)) => Some(Num::I(!n)),
+            ("msb", Num::I(n)) if n > 0 => Some(Num::I(n.ilog2() as i64)),
+            ("lsb", Num::I(n)) if n > 0 => Some(Num::I(n.trailing_zeros() as i64)),
+            ("popcount", Num::I(n)) if n >= 0 => Some(Num::I(n.count_ones() as i64)),
+            // the functions of floats take no infinity and no NaN
+            _ if !x.is_finite() => None,
+            ("float", _) => Some(Num::F(x)),
+            ("sqrt", _) => Self::finite(x.sqrt()),
+            ("exp", _) => Self::finite(x.exp()),
+            ("log", _) => Self::finite(x.ln()),
+            ("log10", _) => Self::finite(x.log10()),
+            ("sin", _) => Self::finite(x.sin()),
+            ("cos", _) => Self::finite(x.cos()),
+            ("tan", _) => Self::finite(x.tan()),
+            ("asin", _) => Self::finite(x.asin()),
+            ("acos", _) => Self::finite(x.acos()),
+            ("atan", _) => Self::finite(x.atan()),
+            ("sinh", _) => Self::finite(x.sinh()),
+            ("cosh", _) => Self::finite(x.cosh()),
+            ("tanh", _) => Self::finite(x.tanh()),
+            ("asinh", _) => Self::finite(x.asinh()),
+            ("acosh", _) => Self::finite(x.acosh()),
+            ("atanh", _) => Self::finite(x.atanh()),
             _ => None,
         }
     }
@@ -864,18 +926,100 @@ impl Num {
                     let r = m.wrapping_rem(n);
                     Some(Num::I(if r != 0 && (r < 0) != (n < 0) { r + n } else { r }))
                 }
-                "**" => Self::int_pow(m, n),
-                _ => None,
+                "**" | "^" => Self::int_pow(m, n),
+                _ => Self::function2(op, a, b),
             };
         }
-        // `//` and `mod` are for integers only.
+        // `//`, `mod` and their kin are for integers only.
         match op {
             "+" => Some(Num::F(x + y)),
             "-" => Some(Num::F(x - y)),
             "*" => Some(Num::F(x * y)),
             "/" if y != 0.0 => Some(Num::F(x / y)),
-            "**" if x != 0.0 || !(y < 0.0) => Some(Num::F(x.powf(y))),
-            _ => None,
+            // `^` is another name of `**`, and like `+ - * /` it can give an
+            // infinity; a broken power of a negative number is undefined
+            "**" | "^" if x != 0.0 || !(y < 0.0) => Some(x.powf(y)).filter(|r| !r.is_nan()).map(Num::F),
+            _ => Self::function2(op, a, b),
+        }
+    }
+
+    /// The other functions of two numbers.
+    fn function2(op: &str, a: Num, b: Num) -> Option<Num> {
+        match op {
+            "max" | "min" => return Some(Self::extreme(a, b, op == "max")),
+            "atan2" | "atan" => {
+                let (y, x) = (a.as_f64(), b.as_f64());
+                return (y.is_finite() && x.is_finite()).then(|| Num::F(y.atan2(x)));
+            }
+            "copysign" => {
+                return match a {
+                    Num::F(x) => Some(Num::F(x.copysign(b.as_f64()))),
+                    Num::I(m) if (m < 0) == b.as_f64().is_sign_negative() => Some(a),
+                    Num::I(m) => m.checked_neg().map(Num::I),
+                };
+            }
+            _ => {}
+        }
+        let (Num::I(m), Num::I(n)) = (a, b) else { return None };
+        let r = match op {
+            "rem" if n != 0 => m.wrapping_rem(n),
+            // rounds down, where `//` rounds to zero
+            "div" if n != 0 => {
+                let q = m.checked_div(n)?;
+                if m.wrapping_rem(n) != 0 && (m < 0) != (n < 0) { q - 1 } else { q }
+            }
+            "/\\" => m & n,
+            "\\/" => m | n,
+            "xor" => m ^ n,
+            // a negative count shifts the other way
+            "<<" | ">>" => {
+                let count = n.unsigned_abs();
+                if (op == "<<") == (n >= 0) {
+                    Self::shift_left(m, count)?
+                } else {
+                    m >> count.min(63)
+                }
+            }
+            "gcd" => i64::try_from(Self::gcd(m, n)).ok()?,
+            "lcm" if m == 0 || n == 0 => 0,
+            "lcm" => i64::try_from((m.unsigned_abs() / Self::gcd(m, n)).checked_mul(n.unsigned_abs())?).ok()?,
+            "getbit" if m >= 0 && n >= 0 => (m >> n.min(63)) & 1,
+            _ => return None,
+        };
+        Some(Num::I(r))
+    }
+
+    fn shift_left(m: i64, count: u64) -> Option<i64> {
+        if m == 0 {
+            return Some(0);
+        }
+        let r = m.checked_shl(u32::try_from(count).ok()?)?;
+        (r >> count == m).then_some(r)
+    }
+
+    fn gcd(m: i64, n: i64) -> u64 {
+        let (mut a, mut b) = (m.unsigned_abs(), n.unsigned_abs());
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    }
+
+    /// `max(X, Y)` or `min(X, Y)`. Of an equal integer and float it is the float,
+    /// `-0.0` is less than `0.0` and `0`, and with a NaN it is the NaN (SWI-Prolog
+    /// 9.0 takes the other number then, 9.2 the NaN).
+    fn extreme(a: Num, b: Num, want_max: bool) -> Num {
+        use std::cmp::Ordering::*;
+        match (a, b) {
+            (Num::F(x), _) if x.is_nan() => a,
+            (_, Num::F(y)) if y.is_nan() => b,
+            (Num::F(x), Num::F(y)) => Num::F(if (float_order(x, y) == Greater) == want_max { x } else { y }),
+            _ if a.beats(b, want_max) => a,
+            _ if b.beats(a, want_max) => b,
+            // equal: the float, but -0.0 is less than 0
+            (Num::F(f), n) | (n, Num::F(f)) if want_max && f == 0.0 && f.is_sign_negative() => n,
+            (Num::F(_), _) => a,
+            _ => b,
         }
     }
 

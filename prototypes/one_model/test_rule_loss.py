@@ -37,6 +37,18 @@ def test_split_finds_sums_fixed_words_and_discounts():
     assert R.split(r, shares.get, C)[1] == .45                             # a cap
 
 
+def test_a_skipped_clause_stays_a_cap():
+    def shares(i):
+        return {2: {C[0]: .8}, 3: {C[1]: .5, C[2]: .3}}[i]                 # never asked for place 0
+    r = reading(3, 2, 'none', (0, 'skipped', .5), (2, C[0], .8), (3, C[1], .5))
+    uses, low = R.split(r, shares, C)
+    assert (uses, low) == ([(2, 0, -1), (3, 1, -1)], .5)                   # kept, though the verb's share ties with it
+    for p, want in ((.5, .5), (.9, .5), (.2, .2)):                         # and when that share has changed
+        P = torch.tensor([[.8, .2, 0, 0], [0, p, 0, 0]])
+        s = R.strengths(P, torch.tensor([0, 1]), torch.tensor([0, 1]), torch.tensor([-1, -1]), torch.tensor([0, 0]), torch.tensor([low]))
+        assert s.tolist() == pytest.approx([want])
+
+
 def test_strengths_and_gradient():
     P = torch.tensor([[.8, .2, 0, 0], [.1, .6, .3, 0]], requires_grad=True)
     s = R.strengths(P, torch.tensor([0, 1, 1]), torch.tensor([0, 2, 1]), torch.tensor([-1, 1, -1]), torch.tensor([0, 0, 1]), torch.tensor([1., .5]))

@@ -1,6 +1,6 @@
 # What each number rests on
 
-For the nine folders of this work. Labels and hand readings are Claude's throughout, and nobody else has checked them. Commits are on the branch of PR #4646 and stay reachable there after a squash merge (`git fetch origin pull/4646/head`). The last two rows belong to PR #4663 in the same way.
+For the nine folders of this work. Labels and hand readings are Claude's, and nobody else has checked them, except for the treebanks in the last row. Commits are on the branch of PR #4646 and stay reachable there after a squash merge (`git fetch origin pull/4646/head`). The two rows before the last belong to PR #4663 in the same way.
 
 ## Three kinds of evidence
 
@@ -27,6 +27,7 @@ For the nine folders of this work. Labels and hand readings are Claude's through
 | `one_model`: trained through the rules, second version | One run | `877e1f678` | 14000-16000 | 3,255 actions |
 | `clause_rules`: names with a present-tense verb, "most of", "$259M" | One run | `d444d35fb` | 16000-18000 | 3,246 actions |
 | `fallback_rules`: our reader on the search sentences | Exploratory | – | The same 40 and 12 searches, all seen | 36 and 11 searches with matching sentences |
+| `one_model`: against treebanks | Exploring: three counts of the same sentences, the last with a stricter script after review | `0654af411`, and the last commit of PR #4791 | UD English PUD, and GUM's test part; mended on GUM's training part | 1,994 and 704 verbs, labelled by the treebanks' makers |
 
 ## The sentence sets
 
