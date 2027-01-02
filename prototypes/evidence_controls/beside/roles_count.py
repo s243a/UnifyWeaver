@@ -20,9 +20,10 @@ def judged(name):
 
 
 def mark(found):
-    """What the sentence says of the action: one claimed finding is enough."""
+    """A stand-in for what the sentence says of the action: the best mark in the group counts, and it needn't be that of the very occurrence judged. "no event" is a word
+    that claims.pl doesn't take for an event itself, most often a noun."""
     own = [r for r in found if r[9] == 'own']
-    return 'a noun' if not own else 'claimed' if any(r[10] == 'pos' for r in own) else min(r[11] for r in own)
+    return 'no event' if not own else 'claimed' if any(r[10] == 'pos' for r in own) else min(r[11] for r in own)
 
 
 def main():

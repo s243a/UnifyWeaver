@@ -1,8 +1,8 @@
 who did what: 8146 times that today's rules speak for a side
-    a noun       right  151  wrong  716  unsure    3
     aimed        right   28  wrong  391  unsure    0
     claimed      right  801  wrong 4630  unsure    4
     denied       right    1  wrong   37  unsure    0
+    no event     right  151  wrong  716  unsure    3
     reported     right   51  wrong  407  unsure    2
     supposed     right   10  wrong  143  unsure    0
     unclear      right   47  wrong  723  unsure    1
