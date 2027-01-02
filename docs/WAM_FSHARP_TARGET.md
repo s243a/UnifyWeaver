@@ -396,8 +396,10 @@ aggregate.  It is *not* the F# order or equality of the `Value` DU:
   equal.  Some cyclic terms have no first place: `X = f(X, 1)` and
   `Y = f(Y, 2)` differ in the `1`, before that in the `1` of the `X`
   inside, and so on.  Those are not equal (`==/2`), and to order them is
-  `error(representation_error(cyclic_term), _)`.  SWI-Prolog gives an
-  order, but one that can go round in a circle with other terms.
+  `error(representation_error(cyclic_term), _)`.  A sort raises it if two
+  of its items have no order, whichever way they stood before.
+  SWI-Prolog gives an order, but one that can go round in a circle with
+  other terms (seen with 9.0.4).
 
 ### `findall/3` requires `BeginAggregate` to seed its result reg
 

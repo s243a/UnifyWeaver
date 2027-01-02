@@ -232,6 +232,7 @@ let scenario_compare_cyclic_random () =
     let roots = 7
     let wrong = ResizeArray<string>()
     let mutable equal, ordered, without = 0, 0, 0
+    let sorts = [| 0; 0 |]
     let check name bindings =
         let c = Array2D.init roots roots (fun i j -> tryCompareTerms bindings (Unbound (i + 1)) (Unbound (j + 1)))
         for i in 0 .. roots - 1 do
@@ -250,6 +251,24 @@ let scenario_compare_cyclic_random () =
                         | ValueSome z when z < 0 -> ()
                         | _ -> wrong.Add(name + ": not transitive")
                     | _ -> ()
+        // To sort them is an error if two of them have no order, whichever way they
+        // stood before, as a sort has to compare the ones that get next to each other.
+        let s = { mkEmptyState () with WsBindings = bindings }
+        let isError = c |> Seq.cast<int voption> |> Seq.contains ValueNone
+        let items = Integer 1 :: List.init roots (fun i -> Unbound (i + 1))
+        let orders =
+            [ for unique in [ false; true ] ->
+                [ for _ in 1 .. 4 ->
+                    try Some (sortTerms s unique (List.sortBy (fun _ -> random.Next()) items))
+                    with WamException _ -> None ] ]
+        for sorted in orders do
+            let alike = function
+                | Some xs, Some ys -> List.length xs = List.length ys && List.forall2 (fun x y -> termEqual x y s) xs ys
+                | None, None -> true
+                | _ -> false
+            if sorted |> List.exists (fun result -> Option.isNone result <> isError) then wrong.Add(name + ": sort and compare do not agree")
+            elif sorted |> List.exists (fun result -> not (alike (sorted.Head, result))) then wrong.Add(name + ": sorts in two ways")
+            sorts.[if isError then 1 else 0] <- sorts.[if isError then 1 else 0] + 1
     // The system that showed that a plain walk goes round in a circle.
     let f a b = Str ("f", [ a; b ])
     let v = Unbound
@@ -266,9 +285,10 @@ let scenario_compare_cyclic_random () =
             | 5 -> f (f (part ()) (part ())) (part ())
             | _ -> f (part ()) (part ())
         check (sprintf "system %d" round) (Map.ofList [ for i in 1 .. roots -> i, term i ])
-    assertTrue (sprintf "compareTerms, cyclic: %d systems wrong, %s" wrong.Count (String.concat "; " (Seq.truncate 3 wrong))) (wrong.Count = 0)
+    assertTrue (sprintf "compareTerms, cyclic: %d systems wrong, %s" (wrong |> Seq.distinctBy (fun w -> w.Split(':').[0]) |> Seq.length) (String.concat "; " (Seq.truncate 3 wrong))) (wrong.Count = 0)
     assertTrue (sprintf "compareTerms, cyclic: all three kinds (%d equal, %d in order, %d without)" equal ordered without)
                (equal > 1000 && ordered > 1000 && without > 1000)
+    assertTrue (sprintf "sortTerms, cyclic: %d sorts, and %d that are an error" sorts.[0] sorts.[1]) (sorts.[0] > 100 && sorts.[1] > 100)
 
 // -- Scenario 5: derefVar follows the binding chain ------------------------
 
