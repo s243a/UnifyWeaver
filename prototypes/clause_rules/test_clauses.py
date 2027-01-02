@@ -47,6 +47,21 @@ JOINED = {
     'The house was built in 1902 and opened by the mayor.': ('house', 'opened', 'mayor'),
     'He said that the company was old.': ('company', 'was', 'old'),
     'The report detailing the costs was old.': ('report', 'detailing', 'costs'),
+    # Gaps that sentences parsed by people showed
+    'Some scholars believe it was a city.': ('scholars', 'believe', None),
+    'The navy saved 200 after the storm.': ('navy', 'saved', '200'),
+    'Nida undertook a study.': ('Nida', 'undertook', 'study'),
+    'Each side contains ninety-one steps.': ('side', 'contains', 'steps'),
+    'Ann Demante, a cousin of Lee, mentioned the duel.': ('Demante', 'mentioned', 'duel'),
+    'They were loaded down by excessive sentiment.': ('They', 'loaded', 'sentiment'),
+    'The team was awarded a silver medal.': ('team', 'awarded', 'medal'),
+    'The bridge was built the following year.': ('bridge', 'built', None),
+    'He opened up many possibilities.': ('He', 'opened', 'possibilities'),
+    'It consumes about 18% of the power.': ('It', 'consumes', '%'),
+    'People who know cities are searching for ways.': ('People', 'searching', None),
+    'The plates were all donated by the museum.': ('plates', 'donated', 'museum'),
+    'Fillmore spent ten years at the school.': ('Fillmore', 'spent', 'years'),
+    'The king died last year.': ('king', 'died', None),
 }
 
 

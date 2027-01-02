@@ -14,6 +14,7 @@ export BERT_DIR=... WNDB=...                     # see ../attention_links and ..
 python reader.py "Maria thanked the driver because he had waited. The company sold the old plant after it lost money for years."
 python check_pronouns.py RELEVER_DIR pronouns.json
 python check_actions.py sentences.json out.json && python check_actions.py --score sentences.json out.json
+python check_treebank.py en_pud-ud-test.conllu    # against sentences that people parsed
 python time_reader.py out.json                   # how long each step takes, and the GPU memory
 python -m pytest                                 # test_table.py and test_rule_loss.py also run in CI
 ```
@@ -50,6 +51,24 @@ On the 1,427 Wikipedia sentences of the last test in `../clause_rules` (`run/tes
 | One model, BERT once | 76.6% | 63.2% |
 
 So one pass of BERT is nearly as good. A paragraph of three sentences takes about 0.06 s in BERT and 0.07 s in Prolog, on a CPU with 4 threads.
+
+### Against sentences that people parsed (`check_treebank.py`)
+
+The tables above take spaCy as the yardstick. Here people are. The rules in `../clause_rules` were mended on 800 sentences of GUM's training part, committed (`0654af411`), and then run once on sentences they weren't mended on: UD English PUD (Wikipedia and news, 933 sentences with a verb) and the same kinds of text in GUM's test part (353 on the later pass below).
+
+| | Verbs missed | Subjects found | Right when it names one | Objects found | Right when it names one |
+|---|---:|---:|---:|---:|---:|
+| **PUD**, rules before | 373 of 1,994 | 76.9% | 93.0% | 73.1% | 87.2% |
+| rules now | 311 | 79.6% | 93.2% | 77.0% | 86.9% |
+| spaCy | 39 | 91.7% | 95.9% | 92.5% | 88.2% |
+| **GUM test**, before | 155 of 704 | 70.9% | 89.8% | 71.1% | 89.3% |
+| rules now | 138 | 74.5% | 91.0% | 73.3% | 88.9% |
+| spaCy | 19 | 90.6% | 94.2% | 89.3% | 89.9% |
+
+- When our rules name a subject or an object they are nearly as often right as spaCy. What they lack is coverage.
+- The first count used a rough script with 320 GUM sentences of 6 to 45 words. The table is from the script here, written afterwards, with the same rules and every length. Both show the same gains.
+- A name and its title count as one phrase for both readers. Verbs after *there*, and *is*, are left out.
+- Treebank licences: PUD is CC BY-SA 3.0, GUM is CC BY-NC-SA 4.0. No sentence of either is in this repository.
 
 ## What isn't joined yet
 

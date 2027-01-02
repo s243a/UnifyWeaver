@@ -35,6 +35,19 @@ python -m pytest test_clauses.py
 - Other causes: a list as the subject (*T17, T15 and T16 were moved* gives T16), an adjective before a skipped word (*is an American multinational company* gives American), and *that* clauses.
 - **Speed:** about 1 second for the 1,439 sentences, on four CPU cores.
 
+## Mended on sentences that people parsed
+
+`../one_model/check_treebank.py` compares the readings with a treebank, so spaCy can be wrong there too. On 800 sentences of the GUM treebank (biographies, travel, textbooks, news, academic) the rules missed most often where:
+
+- a clause is reported without *that*: *scholars believe it was a city*
+- a number stands before the object (*ninety-one steps*, *about 18% of it*), or is the object (*saved 200*)
+- a small word goes with the verb: *opened up possibilities*, *loaded down by*
+- a name has an explanation between commas: a wrong reading that joined on with the comma alone had won and left nothing
+- a passive goes on with *by* or an object: the shorter reading without it had won
+- the verb takes a time: *spent ten years*, *died last year*
+
+They are mended in `clauses.pl` and `words.py`, and only the `all` rules use them. `words.py` also took *undertook* and *underwent* for participles. What it gave on other sentences is in `../one_model/README.md`. **The older tables here and in the other folders were made before this** and aren't run again.
+
 ## Limits
 
 - spaCy is the yardstick for the big numbers, and it makes mistakes too. In the *told* column it also gives the uses, so that column favors agreement.
