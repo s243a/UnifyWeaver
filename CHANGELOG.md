@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The Rust WAM target reads names with a slash in a clause head.** A fact that holds a term
+  such as `a/1`, `t//1` or `'a/b'(1)` ended the program with a panic when that argument was a
+  variable, and the heap-cell machine did not find it at all. Both machines take the number of
+  arguments after the last slash now. See `docs/reports/wam_rust_slash_terms.md`.
 - **A caught error is a copy on the Rust WAM target.** `throw/1` gave the catcher the
   program's own variables, so `catch(throw(w(B)), w(A), true), A = 1` bound `B` too, and some
   catchers ran the program out of stack. Both machines give a copy now, and `throw(_)` is an

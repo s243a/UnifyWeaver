@@ -167,8 +167,8 @@ impl CodeCells {
             let info = match instr {
                 I::GetConstant(c, _) | I::UnifyConstant(c) | I::PutConstant(c, _) | I::SetConstant(c)
                 | I::LoadRegisterConstant(c, _, _) => const_cell(c, &mut arena),
-                I::GetStructure(f, _) => functor_info(f, f.get_arity),
-                I::PutStructure(f, _) => functor_info(f, f.put_arity),
+                I::GetStructure(f, _) => functor_info(f, f.arity),
+                I::PutStructure(f, _) => functor_info(f, f.arity),
                 I::Allocate => {
                     let mut n = 0u32;
                     for later in &code[i + 1..] {
