@@ -36,8 +36,9 @@ A pair of categories is shown once, whichever way it's recorded, and even if bot
 - **The model isn't told which way the link runs,** nor that it's from a loop, nor what any rule says. Which of the two comes
   first is drawn by a hash.
 - **With each name come up to five of its other parents and five of its subcategories,** picked by a hash. This is John's idea,
-  since a name alone is often unclear. None of them is from the same knot, so they don't give the loop away. If one of them is the
-  other category's parent or subcategory too, it stays, as that's fair to know.
+  since a name alone is often unclear. They come from the same graph of April, each marked as a parent or a subcategory. None of
+  them is from the same knot, and how they're picked doesn't depend on which way the link runs. So the answers are judgments
+  helped by the graph, and no independent truth.
 - No model sees two questions from one knot in the same session, so it can't piece a loop together.
 
 ## The readers
@@ -49,53 +50,68 @@ A pair of categories is shown once, whichever way it's recorded, and even if bot
 
 Both were John's choice. Each gets all questions in an order of its own, 30 to a session, so about 36 sessions each on his own
 plans. Neither may look anything up. Codex has no documented switch for that, so its log has to show that no tool was used. Before
-any question is sent, a session of each has to answer one harmless word, and its log has to be clean. **If Terra can't be reached
-cleanly, nothing is sent,** and John picks another second reader. Gemini worked that way before.
+any question is sent, a session of each has to answer one harmless word, and its log has to be clean. The exact model, the
+program's version, its settings and what a clean log looks like are fixed by then. **If Terra can't be reached cleanly, nothing is
+sent,** and John picks another second reader. Gemini worked that way before.
 
-An answer that can't be read, or a log that shows a tool, sends that one packet to one more fresh session. If that fails as well,
-the reading stops. All tries are kept.
+**Anything unexpected stops the reading:** a tool, a log that's incomplete, another model, or an error from the provider. There's
+one exception. If a session is complete and clean but its answers aren't in the form that was asked, that one packet goes to one
+more fresh session. If that fails too, the reading stops. All tries are kept.
 
 ## Can the readers be trusted?
 
 Three checks are mixed in and fixed beforehand. **If a reader misses one of the first two, its answers aren't used and there is no
-list.**
+list.** They catch a reader who can't do this, and don't show how often it's right.
 
 1. **Plain cases.** 30 pairs written by hand, with a clear answer, such as violins and musical instruments: 12 one way, 12 the
    other, 6 unrelated. At least 27 have to be right.
-2. **The same again.** 40 of the questions come twice, in another session and with 1 and 2 swapped. At least 32 have to get the
-   same answer. In an [earlier reading](../../examples/ptx_category_neighbours/PARENT_BALLOT_RESULT.md) of a harder question,
-   Claude managed only 13 of 20 and Gemini 17, so this can fail.
+2. **The same again.** 40 of the questions come twice, in another session and with 1 and 2 swapped. The swapped answer is turned
+   back before the two are compared, and at least 32 have to be the same. Of those with a clear direction both times, the share
+   that agrees is given apart, since saying "unsure" twice says nothing about direction. In an [earlier
+   reading](../../examples/ptx_category_neighbours/PARENT_BALLOT_RESULT.md) of a harder question, Claude managed only 13 of 20 and
+   Gemini 17, so this can fail.
 3. **What editors did since.** Some of these loops will have been broken by Wikipedia's editors since April. Today's parents of
-   the 1,000 or so categories are read once from Wikipedia, and kept unopened until the answers are in. Where editors took out a
-   link and both categories are still there, that's a judgment that no model and no rule had a part in. If there are 20 or more
-   such loops that the models settle, the models' cut has to be one that editors made in at least 12 of 20 or the same share. With
-   fewer, the number is shown and decides nothing. An editor may have had another reason, so the bar is low.
+   the 1,000 or so categories are read once from Wikipedia, and kept unopened until the answers are in.
+   - Categories are matched by their page number, so a new name or a redirect isn't taken for a removed link. If April's numbers
+     aren't on John's PC any more, the name and Wikipedia's own redirects lead to the page. Knots with a category that's deleted
+     or can't be found, or where the reading was incomplete, are left out and counted.
+   - Editors have settled a knot if the links that it has today, new ones included, leave no loop.
+   - The models match if **every** link of their cut, or of one that's just as good, is among those that editors took out.
+   - Shown are all knots that editors settled, how many of those the models settled too, and how many match. With 20 or more
+     settled by both, at least 60% have to match, or there is no list. With fewer, the page says that there was no outside check.
+
+An editor may have had another reason, so this isn't the truth either. The 60% is a stop for a list that's clearly off, and
+doesn't prove the list right.
 
 How often the two readers agree is shown, and it isn't a bar, because only what both say is used.
 
 ## From answers to cuts
 
 For a recorded link, child to parent, each reader says one of four things: it's **right**, **either way is fine**, **the wrong way
-round**, or **they don't belong under each other**. An "unsure" settles nothing.
+round**, or **they don't belong under each other**. **"Either" and "unsure" never allow a cut.**
 
 - **A link is called wrong only if both readers say so,** by either of the last two.
 - **A knot is settled if leaving out links called wrong is enough to break all its loops.** Then the fewest that do it are left
-  out. If several choices are as small, one with more links that both call the wrong way round goes first, and after that the one
-  whose links have the lowest counts of descendants, parent against child. The other choices are written down as just as good.
+  out. The code checks that no loop is left and that fewer of them wouldn't do. A knot that's too tangled to check stays open.
+- **All choices that are as small are written down as just as good.** Of those, one with more links that both call the wrong way
+  round goes first. Only if that leaves several, counts of descendants pick one for the list, and it's marked that counts picked
+  it.
 - **Everything else stays open:** the readers differ, or both find every link fine, which is a fair answer for two topics that
-  overlap. An open knot isn't forced. Its categories can still be counted as one.
+  overlap. An open knot isn't forced. Its categories stay counted as one.
 
 John gets the settled and the open ones in a sheet, with both answers for each link. **The list goes into the repository only on
-his word.** It would be a file that a run can be given, and the default stays as it is.
+his word.** It would be a file that a run can be given. The default stays as it is, and every answer of both readers is kept
+beside it.
 
 ## What else is shown
 
 These only describe, with no test and no verdict:
 
 - How many knots are settled, by size, and apart for titles about running Wikipedia, by-year titles and the rest.
-- How often the cut that counts make, or file order, is among those found just as good, in the settled knots. The knots overlap
-  and are the easier ones, so this isn't the test that stopped.
-- How often the readers say that either way is fine. That's the share of loops that no rule could get right.
+- How often the cut that counts make, or file order, is among all those found just as good, in the settled knots, whichever one
+  went into the list. The knots overlap and are the easier ones, so this isn't the test that stopped.
+- How often the readers say that either way is fine. It means that these two don't tell the directions apart there, and not that
+  nobody could.
 
 ## What it can't show
 
@@ -110,8 +126,9 @@ These only describe, with no test and no verdict:
 |---|---|---|
 | This plan | the cloud | dot's check |
 | The code and the 30 plain cases, tried on made-up loops with made-up answers | the cloud | John's yes, then dot's check |
-| Make the questions from the full graph and freeze them by hash. Read today's parents from Wikipedia, unopened. See whether Terra answers cleanly | John's PC | John's yes |
-| The reading, once | John's PC, on his Claude and ChatGPT plans | dot's check of the questions, then John's yes |
+| Make the questions from the full graph and freeze them by hash | John's PC | John's yes |
+| Read today's parents from Wikipedia, unopened, and see whether both readers answer one word cleanly | John's PC | dot's check of the questions, then John's yes |
+| The reading, once | John's PC, on his Claude and ChatGPT plans | dot's check of both, then John's yes |
 | Work out the cuts, once, and make the sheet | the cloud | dot's check of the receipts |
 | Put the list in the repository | the cloud | John's word |
 
