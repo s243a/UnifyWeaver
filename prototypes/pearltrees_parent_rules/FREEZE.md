@@ -1,6 +1,7 @@
 # Freezes set aside
 
-Neither of these was scored, and neither will be. A freeze that counts gets a page of its own.
+Neither of these was scored, and neither will be. The third freeze is the one that counts, and it's recorded in
+[`RESULT.md`](RESULT.md).
 
 ## The second freeze
 

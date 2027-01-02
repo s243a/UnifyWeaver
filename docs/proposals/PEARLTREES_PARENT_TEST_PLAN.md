@@ -1,8 +1,7 @@
 # Comparing parent rules with John's own filing of Wikipedia categories
 
-Status: the code is in `prototypes/pearltrees_parent_rules/` and has run on made-up data only. No rule has been scored on
-John's folders, and no model has read a category name of his. Locking the folders and scoring them each wait for
-John's yes.
+Status: scored once, on January 2, 2027 (UTC), with no clear difference between the rules. See
+`prototypes/pearltrees_parent_rules/RESULT.md`. The rest of this page is the plan as it was locked before the score.
 
 This replaces a first version of the test. It was locked on 100 folders and never scored (`FREEZE.md` there). Read this one
 as a new test of a new set, and not as a check on the first.

@@ -4,7 +4,7 @@ Code for [the plan](../../docs/proposals/PEARLTREES_PARENT_TEST_PLAN.md). John h
 categories. Of the parents that Wikipedia gives a category, does the one with the fewest descendants, the fewest children
 or the closest name match the main parent he chose?
 
-Nothing here has been scored on his folders. The tests and rehearsals use made-up data.
+It was scored once, and no rule came out as clearly better: [`RESULT.md`](RESULT.md). The tests and rehearsals use made-up data.
 
 | File | What it does |
 |---|---|
@@ -14,6 +14,7 @@ Nothing here has been scored on his folders. The tests and rehearsals use made-u
 | `run.py` | The three steps below |
 | `made_up_export.py` | Two made-up accounts and a made-up category graph |
 | `expected_structure.json` | The totals that the plan states. The real data has to match them |
+| `RESULT.md`, `result.json` | The one score, and its totals as the run wrote them |
 | `FREEZE.md` | Two locks set aside without a score, and why |
 
 ## The steps
