@@ -149,7 +149,7 @@ class UpdateTest(Base):
             try:
                 moved += sum(w["anew"] for w in self.go(seed, 4, engine, 24, slots=2, spare=6,
                                                         share=1e9 if seed % 4 else 0))
-                self.assertEqual(len(engine.modules), 4)          # compiled once
+                self.assertEqual(len(engine.modules), 3)          # compiled once
                 engine.close()
                 self.assertFalse(fake.memory.buffers, "a buffer was not freed")
             finally:
@@ -396,7 +396,7 @@ class AllOrNothingTest(Base):
         for how in hows:
             k, done = 0, False
             while not done:
-                engine, fake, stop = on_card(k)
+                engine, fake, stop = on_card(k, some=how.get("plan") is not None)
                 try:
                     live = D.Live(CLOSEST, 8, self.FACTS, engine, **how)
                     was = self.host(live)
@@ -772,7 +772,8 @@ class KernelTest(Base):
 
     @unittest.skipUnless(find_ptxas(), "ptxas not found")
     def test_ptxas(self):
-        for text in (S.emit_pick_ptx(CLOSEST, live=True), D.emit_write_ptx()):
+        for text in (S.emit_pick_ptx(CLOSEST, live=True), D.emit_write_ptx(), D.emit_read_ptx(),
+                     S.emit_pick_ptx(CLOSEST, live=True, some=True, kernel_name=D.SOME_NAME)):
             ok, err = assemble_ptx(text)
             self.assertTrue(ok, err)
 

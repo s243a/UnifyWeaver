@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -548,7 +549,7 @@ class AgainTest(PlanTest):
         for seed in range(8):
             rng = random.Random(seed)
             n, facts = U.some_graph(rng, 40, seed)
-            engine, fake, stop = U.on_card(seed)
+            engine, fake, stop = U.on_card(seed, some=True)
             try:
                 with mock.patch.object(D.CardEngine, "ITEMS", 8 if seed % 2 else 2 ** 20):
                     live, said = self.live(n, facts, CARD_AGAIN, ops, engine)
@@ -558,6 +559,7 @@ class AgainTest(PlanTest):
                         facts = self.step(live, said, n, facts, add, remove)[2]
                     self.assertEqual((launched["sweep"], launched["pick"]), (0, 0))
                     self.assertGreater(launched["some"], 0)
+                    self.assertEqual(launched["some"], launched["read"])
             finally:
                 stop()
 
@@ -569,38 +571,100 @@ class AgainTest(PlanTest):
         U.AllOrNothingTest.every_call(self, {"share": 1e9, "native": ops, "plan": CARD_AGAIN})
 
     def test_a_kernel_that_is_wrong(self):
-        """What a thread doesn't write is noticed at once, though the old answer is still there. So is a wrong node."""
+        """The places of the new answers are marked before and looked at after. So an old answer left there is noticed in the update
+        itself, whose facts haven't taken yet, and ``rebuild`` makes it good."""
         ops = Q.HostOps(CARD_AGAIN)
-        name = f".entry {D.SOME_NAME}"
 
-        def caught(old, new):
+        def caught(name, *changes):
+            """At the update: why, or None. In an answer afterwards: "later"."""
+            on = [True]
+
             def edit(text):
-                if name not in text:
+                if f".entry {name}(" not in text:
                     return text
-                self.assertIn(old, text)
-                return text.replace(old, new, 1)
+                for old, new in changes:
+                    self.assertIn(old, text)
+                    text = text.replace(old, new, 1)
+                return text
             for seed in range(12):
                 rng = random.Random(seed)
                 n, facts = U.some_graph(rng, 24, seed)
-                engine, _fake, stop = U.on_card(seed, edit)
+                engine, _fake, stop = U.on_card(seed, edit, some=True)
                 try:
                     live, said = self.live(n, facts, CARD_AGAIN, ops, engine)
                     for _ in range(4):
-                        add, remove, _ = U.some_edit(rng, n, facts)
-                        facts = self.step(live, said, n, facts, add, remove)[2]
-                except D.Unusable as e:
-                    return str(e.__cause__)
-                except (U.I.Fault, AssertionError) as e:
-                    return type(e).__name__
+                        add, remove, after = U.some_edit(rng, n, facts)
+                        was = self.host(live)
+                        try:
+                            live.update(add, remove)
+                        except D.Unusable as e:
+                            self.same(was, self.host(live))
+                            live.rebuild()                        # by the other kernel, for everybody
+                            self.right(live, n, facts)
+                            return f"{type(e.__cause__).__name__}: {e.__cause__}"
+                        facts = after
+                        try:
+                            self.right(live, n, facts)
+                        except (AssertionError, D.Unusable):
+                            return "later"
                 finally:
                     stop()
-        self.assertIsNone(caught("$DONE:", "$DONE:"))
-        said, here = "    st.global.u32 [%said], %best;\n", "    st.global.u32 [%here], %best;\n"
-        self.assertIn("no answer written", caught(said, ""))
-        self.assertIn("no answer written", caught("setp.ge.u32 %p, %node, %items;", "add.u32 %word, %node, 1;\n    setp.ge.u32 %p, %word, %items;"))
-        for old, new in ((here, ""), ("add.u64 %here, %index, %off;", "add.u64 %here, %value, %off;"),
-                         ("    ld.global.u32 %node, [%here];\n", "")):
-            self.assertIsNotNone(caught(old, new), old)
+        pick, read, write = D.SOME_NAME, D.READ_NAME, D.WRITE_NAME
+        for name in pick, read, write:
+            self.assertIsNone(caught(name, ("$DONE:", "$DONE:")))
+        store = "    st.global.u32 [%here], %best;\n"
+        short = "setp.ge.u32 %p, {0}, %items;", "add.u32 %word, {0}, 1;\n    setp.ge.u32 %p, %word, %items;"
+        place = "mul.wide.u32 %off, %node, 4;\n    add.u64 %here, %picks, %off;"
+        for what, name, *changes in (
+                ("no answer is kept", pick, (store, "")),
+                ("the last isn't asked", pick, tuple(x.format("%node") for x in short)),
+                ("an answer goes to the next node's place", pick, (place, "add.u32 %word, %node, 1;\n    " + place.replace("%node", "%word"))),
+                ("answers go to the places of the list", pick, ("    ld.global.u32 %node, [%here];\n", "")),
+                ("what is read isn't written", read, ("    st.global.u32 [%at], %what;\n", "")),
+                ("the last isn't read", read, tuple(x.format("%i") for x in short))):
+            with self.subTest(what):
+                self.assertRegex(caught(name, *changes), "no answer written|outside|Fault")
+        self.assertEqual(caught(pick, ("mov.u32 %least, %", "mov.u32 %least, 0; //%")), "later")      # a wrong pick is no damage: the tests' to see
+
+    def test_who_has_the_kernels_for_some(self):
+        engine, _fake, stop = U.on_card()
+        try:
+            self.assertEqual(len(engine.modules), 3)
+            with self.assertRaisesRegex(ValueError, "can't pick for some"):
+                self.live(3, [(1, 2)], CARD_AGAIN, Q.HostOps(CARD_AGAIN), engine)
+            self.assertIsNone(engine.owner)
+        finally:
+            stop()
+        engine, _fake, stop = U.on_card(some=True)
+        self.assertEqual(len(engine.modules), 5)
+        stop()
+
+    def test_launches_of_one_update(self):
+        """Nobody, as many as the limit, one more, and a table made anew: which kernels run, and what the clock says."""
+        most = 21
+        text = (declared("lim", ("cpu", "[search(64), sweep]"), pick="gpu").replace("run(lim, [closest/2], gpu, [pick]).", f"""
+            run(lim, [children_after/2], cpu, [add]). run(lim, [other_offer/1], cpu, [compare]). run(lim, [again/1], cpu, [rows]).
+            run(lim, [closest/2], gpu, [only(again/1, {most}), pick]). kept(lim, [closest/2], gpu, [])."""))
+        p = plan("lim", text)
+        facts = self.children(1, 20, 2)
+        engine, _fake, stop = U.on_card(some=True)
+        try:
+            live, said = self.live(50, facts, p, Q.HostOps(p), engine, spare=8)
+            launched = R.watched_launches(engine)
+            for add, remove, picked, everybody, want in (
+                    ([(30, 1)], [], 21, False, (0, 1, 1)), ([], [], 0, False, (0, 0, 0)), ([(31, 1)], [], 50, True, (1, 0, 0)),
+                    ([(40, 41)], [], 1, False, (0, 1, 1)), ([(40, x) for x in range(2, 14)], [], 50, True, (1, 0, 0))):
+                launched.clear()
+                took = live.update(add, remove)
+                facts = facts + add
+                self.assertEqual((took["picked"], took["everybody"]), (picked, everybody))
+                self.assertEqual(tuple(launched[k] for k in ("pick", "some", "read")), want)
+                self.assertEqual(engine.pick_ms > 0, picked > 0)
+                self.assertEqual(launched["sweep"], 0)
+                self.right(live, 50, facts)
+            self.assertTrue(took["anew"])
+        finally:
+            stop()
 
     def test_what_the_library_doesnt_take(self):
         facts = [(1, 2), (3, 2), (2, 4), (5, 4)]
@@ -876,10 +940,11 @@ class RunTest(unittest.TestCase):
                     ms = {**log[first]["ms"], "answers": value}
                     self.assertEqual(R.unseen([*log[:first], {**log[first], "ms": ms}, *log[first + 1:]], n, a), ["update 1 lacks a time"])
                 self.assertEqual(R.unkept(log, a), [])
-                picked = [e["picked"] for e in log if e["stage"] == "update"]
-                self.assertEqual((min(picked) < n, log[first]["ms"].get("again") is not None), (build in R.SOME,) * 2)
-                for value in None, -1, n + 1, 1.0, *([] if build in R.SOME else [0, 5]):
-                    self.assertEqual(len(R.unkept([*log[:first], {**log[first], "picked": value}, *log[first + 1:]], a)), 1)
+                one = log[first]
+                self.assertEqual((one["picked"] < n, not one["everybody"], one["ms"].get("again") is not None), (build in R.SOME,) * 3)
+                for more in (*({"picked": x} for x in (None, -1, n + 1, 1.0)), {"everybody": not one["everybody"]}, {"everybody": None},
+                             {"launches": None}, {"launches": {}}, {"launches": {**one["launches"], "pick": 1}}):
+                    self.assertEqual(len(R.unkept([*log[:first], {**one, **more}, *log[first + 1:]], a)), 1, more)
                 self.assertEqual(R.other_updates(log, G.read_log(like), build), [])
                 changed = [{**e, "counts_changed": -1} if e.get("number") == 3 else e for e in log]
                 self.assertEqual(R.other_updates(changed, G.read_log(like), build), [3])
@@ -938,30 +1003,36 @@ except RuntimeError as e:
         self.assertEqual([R.is_hidden(x, False) for x in said], [True, False, False, False, False, False])
 
     def test_launches_on_a_card(self):
-        """On the printed PTX: `cpu_counts` only picks and writes, `cpu_gpu` sweeps too, and each is counted."""
-        def log(launched, updates):
-            return [{"stage": "read", "categories": 6}, *({"stage": "update", "picked": k} for k in updates),
-                    {"stage": "launches", "hidden": False, **{k: launched[k] for k in ("sweep", "pick", "write", "some")}}]
-        for p, sweeps in (COUNTS, False), (CARD, True), (CARD_AGAIN, False):
-            ops = Q.HostOps(p)
-            engine, _fake, stop = U.on_card()
+        """On the printed PTX: each build launches what it declares, update by update, and another launch is noticed."""
+        for p in COUNTS, CARD, CARD_AGAIN:
+            ops, some, sweeps = Q.HostOps(p), p is CARD_AGAIN, p is CARD
+            engine, _fake, stop = U.on_card(some=some)
             try:
                 launched = R.watched_launches(engine)
                 live = D.Live(p.pick, 6, [(1, 2), (2, 3), (4, 3), (5, 4)], engine, native=ops, plan=p, share=1e9)
-                some = p is CARD_AGAIN
-                picked = [live.update(add=[(6, 5)], remove=[(1, 2)])["picked"], live.update(add=[(1, 2)])["picked"]]
-                self.assertEqual((launched["sweep"] > 0, launched["pick"], launched["some"]), (sweeps, 1, 2) if some else (sweeps, 3, 0))
-                self.assertEqual(max(picked) < 6, some)
+                updates = []
+                for k, (add, remove) in enumerate((([(6, 5)], [(1, 2)]), ([(1, 2)], []), ([], []))):
+                    before = Counter(launched)
+                    took = live.update(add, remove)
+                    updates.append({"stage": "update", "number": k + 1, "picked": took["picked"], "everybody": took["everybody"],
+                                    "launches": {name: launched[name] - before[name] for name in R.KERNELS}})
                 a = type("A", (), {"build": p.build, "cpu": False})
-                self.assertEqual(R.unkept(log(launched, picked), a), [])
-                launched["sweep"] += 1
-                self.assertEqual(len(R.unkept(log(launched, picked), a)), 0 if sweeps else 1)
-                self.assertEqual(len(R.unkept(log(launched, picked), type("A", (), {"build": "cpu", "cpu": False}))), 1 if some else 2)
-                launched["sweep"] = 0
-                for name, count in ("pick", 0 if some else 2), ("some", 1):
-                    was, launched[name] = launched[name], count
-                    self.assertEqual(len(R.unkept(log(launched, picked), a)), 1)
-                    launched[name] = was
+
+                def wrong(a=a, total=(), **change):
+                    log = [{"stage": "read", "categories": 6}, {**updates[0], **change}, *updates[1:],
+                           {"stage": "launches", "hidden": False, **{k: launched[k] for k in R.KERNELS}, **dict(total)}]
+                    return len(R.unkept(log, a))
+                self.assertEqual([u["picked"] for u in updates], [2, 3, 0] if some else [6] * 3)
+                self.assertEqual((launched["sweep"] > 0, launched["pick"], launched["some"]), (sweeps, 1, 2) if some else (sweeps, 4, 0))
+                self.assertEqual(wrong(), 0)
+                self.assertEqual(wrong(total={"sweep": 1}), 0 if sweeps else 1)
+                self.assertEqual(wrong(total={"pick": 0 if some else 3}), 1)
+                one = updates[0]["launches"]
+                for name in R.KERNELS:
+                    for more in (1, 6) if name == "write" else (1,):
+                        self.assertEqual(wrong(launches={**one, name: one[name] + more}), 0 if name == "sweep" and sweeps or more == 1 and name == "write" else 1, name)
+                self.assertEqual(wrong(picked=6 if some else 2, everybody=some), 2 if some else 1)
+                self.assertEqual(wrong(type("A", (), {"build": "cpu", "cpu": False})), 3)
             finally:
                 stop()
 

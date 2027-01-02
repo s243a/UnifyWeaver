@@ -728,7 +728,7 @@ LIVE_PICK_PARAMS = (("at", "u64"), ("used", "u64"), ("to", "u64"), ("degree", "u
                     ("picks", "u64"), ("nodes", "u32"))
 
 
-SOME_PICK_PARAMS = (*LIVE_PICK_PARAMS[:-1], ("index", "u64"), ("value", "u64"), ("items", "u32"))
+SOME_PICK_PARAMS = (*LIVE_PICK_PARAMS[:-1], ("index", "u64"), ("items", "u32"))
 
 
 def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET, live: bool = False, some: bool = False,
@@ -742,8 +742,7 @@ def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET, live
 
     ``live`` is for ``LIVE_PICK_PARAMS``: a word NO_ROW in a node's links is a gap,
     and a count is read by the node itself, not by way of ``row_of``. With ``some`` too it is
-    for ``SOME_PICK_PARAMS``: thread ``i`` answers for node ``index[i]``, and its answer goes into
-    ``value[i]`` besides. No node comes twice in ``index``.
+    for ``SOME_PICK_PARAMS``: thread ``i`` answers for node ``index[i]``. No node comes twice there.
     """
     if some and not live:
         raise ValueError("a pick for some is over live tables")
@@ -788,7 +787,6 @@ def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET, live
         f"    .reg .u64 {', '.join('%' + p for p in pointers)}, %here, %off;",
         f"    .reg .u32 %{many}, %node, %word, %e, %end, %p1, %row, %least, %best;",
         f"    .reg .u32 {', '.join('%' + x for x in regs)};",
-        *(["    .reg .u64 %said;"] if some else []),
         "    .reg .pred %p;",
         "",
         *[line for p in pointers for line in (f"    ld.param.u64 %{p}, [p_{p}];",
@@ -801,7 +799,7 @@ def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET, live
         "    add.u32 %node, %node, %word;",
         f"    setp.ge.u32 %p, %node, %{many};",
         "    @%p bra $DONE;",
-        *(["    mul.wide.u32 %off, %node, 4;", "    add.u64 %said, %value, %off;", *load("%node", "index", "%node")] if some else []),
+        *(load("%node", "index", "%node") if some else []),
         *load("%e", "at", "%node"),
         *([*load("%end", "used", "%node"), "    add.u32 %end, %end, %e;"] if live else
           ["    ld.global.u32 %end, [%here+4];"]),
@@ -822,7 +820,6 @@ def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET, live
         "    mul.wide.u32 %off, %node, 4;",
         "    add.u64 %here, %picks, %off;",
         "    st.global.u32 [%here], %best;",
-        *(["    st.global.u32 [%said], %best;"] if some else []),
         "$DONE:",
         "    ret;",
         "}",

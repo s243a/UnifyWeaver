@@ -338,27 +338,32 @@ The last line is new in kind. Until now every pick was made for every update, an
 are made anew. So they are at the start, and when a row finds no room and the tables are made anew.
 
 **What is generated.** The comparison of the offers is the pick's own loop body, run on one parent with the numbers before and after. Two ops of the searches collect who picks again, over the links after. The pick for
-some is the loop body of the pick once more, on both sides: in C++ over a list of nodes, and as a kernel whose thread *i* answers for the *i*-th node of a list. On a card each thread also leaves its answer in a list
-that had a mark in every place, and that list is read back. Otherwise a thread that wrote nothing would leave the old answer standing, and no later look could tell.
+some is the loop body of the pick once more, on both sides: in C++ over a list of nodes, and as a kernel whose thread *i* answers for the *i*-th node of a list.
+
+**An old answer looks like a new one.** A thread that wrote nothing, or wrote elsewhere, would leave it standing, and no later look could tell. So on a card the places of the new answers are marked first. Afterwards a
+kernel of its own collects what is in just those places **[dot]**, into words that are marked too. A mark that is left fails the update before the host has taken it. That makes three launches, of the writing kernel, the pick and the
+reading one. An answer that is wrong but is a category isn't noticed by this, as it isn't for a pick of everybody. Only a build that picks for some has these kernels, so the others compile what they did.
 
 **What it was held to.** `again/1` itself against SWI-Prolog, after 480 updates of small graphs, a quarter of them with a parent at 1 to 3 or 31 to 33 children. After every update all picks against those of an engine
 started anew on the facts after, for both builds. 13 changes by name **[dot]**: ties that a count breaks or an order, 2 and 32 children crossed each way, a parent with another count and as many children, one
-copy of a link of two. Each call of the driver failing in turn. Faults put in by hand, such as no comparison of the offers, a kernel that skips its last node, or one that writes nowhere.
+copy of a link of two. Nobody, as many as the limit, and one more: each with just the launches that it should take. Each call of the driver failing in turn. Faults put in by hand, such as no comparison of the offers, a kernel that
+skips its last node, or one that writes nowhere or in the next place: each is noticed in that update, and `rebuild()` makes it good.
 
-**At full size,** on the stand-in, by the list of step 2. Both builds in the cloud on four threads, one after the other in the same quarter of an hour, when that machine was slower than for the table in section 9.
-Milliseconds, medians of one run:
+**At full size,** on the stand-in, by the list of step 2. One observed run of each build in the cloud **[dot]**, on four threads, one right after the other. That machine was slower then than for the table in section 9.
+Milliseconds, medians:
 
 | moved at once | updates | picking again, of 2,626,599 | `cpu`: update | its pick | `cpu_again`: update | finding them | their pick |
 |---|---|---|---|---|---|---|---|
-| 1 | 200 | 6,457 | 101.1 | 93.2 | **11.0** | 1.4 | 1.4 |
-| 10 | 10 | 70,066 | 186.1 | 93.6 | 124.7 | 15.0 | 7.5 |
-| 100 | 5 | 248,535 | 3,968 | 94.9 | 4,077 | 44.4 | 19.6 |
-| 1,000 | 3 | everybody | | | 1,382 | 41.7 | 109.1 |
+| 1 | 200 | 6,457 | 125.9 | 116.3 | 9.8 | 1.2 | 1.3 |
+| 10 | 10 | 70,066 | 191.4 | 108.5 | 105.1 | 11.6 | 7.5 |
+| 100 | 5 | 248,535 | 3,637.9 | 107.0 | 3,280.7 | 39.1 | 24.7 |
+| 1,000 | 3 | everybody | 1,172.3 | 113.6 | 1,302.8 | 39.3 | 156.9 |
 
-- *The answers are the same:* after the first 215 updates both builds had the same changed counts at each, and the same counts and picks at the end. So had `gpu_again` with NumPy in the card's place, after 18.
+- *The answers are the same:* over all 218 updates both builds had the same number of changed counts at each, and the same counts and picks at the end. So had `gpu_again` with NumPy in the card's place, after 18.
 - *Finding them costs as much as their pick,* and more for batches. Their rows lie all over the table. On a card the pick for everybody took 4 ms, so its limit has to be lower than the processor's. 262,144 and 65,536 are
   guesses to start with, and only a run on John's PC can say.
-- *These are times of one machine without a card.* They say nothing yet about `gpu_again`, nor whether the card's pick for some is quicker than the processor's.
+- *For a thousand moves* everybody picks, and the time that it took to find out is lost.
+- *This is no general speed,* and no result for a card: nothing says yet how fast `gpu_again` is, nor whether the card's pick for some is quicker than the processor's.
 
 `gpu_check_diffs.py run ... --build cpu_again|gpu_again` runs both on the PC, under the guards of step 2 and held to the same log. It hasn't run there.
 

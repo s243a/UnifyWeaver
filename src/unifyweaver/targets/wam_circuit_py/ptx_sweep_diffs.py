@@ -29,7 +29,7 @@ from .ptx_codegen import DEFAULT_PTX_VERSION, DEFAULT_TARGET
 
 GAP = S.NO_ROW                           # a word of a row that holds no link
 WRITE_NAME = "table_write"
-SOME_NAME = "closure_pick_some"
+READ_NAME, SOME_NAME = "table_read", "closure_pick_some"
 WRITE_PARAMS = (("table", "u64"), ("index", "u64"), ("value", "u64"), ("items", "u32"))
 LAUNCH_AS_LINKS = 8000                   # a launch costs about what the host needs for so many links
 
@@ -214,9 +214,14 @@ class Work:
 # --------------------------------------------------------------------------
 # Where the kernels run
 # --------------------------------------------------------------------------
+def emit_read_ptx(*, target: str = DEFAULT_TARGET, ptx_version: str = DEFAULT_PTX_VERSION) -> str:
+    """``value[i] = table[index[i]]`` for each i, a thread each."""
+    return emit_write_ptx(target=target, ptx_version=ptx_version, kernel_name=READ_NAME, back=True)
+
+
 def emit_write_ptx(*, target: str = DEFAULT_TARGET, ptx_version: str = DEFAULT_PTX_VERSION,
-                   kernel_name: str = WRITE_NAME) -> str:
-    """``table[index[i]] = value[i]`` for each i, a thread each. No index comes twice."""
+                   kernel_name: str = WRITE_NAME, back: bool = False) -> str:
+    """``table[index[i]] = value[i]`` for each i, a thread each. No index comes twice. ``back``: the other way."""
     pointers = [name for name, ty in WRITE_PARAMS if ty == "u64"]
     return "\n".join([
         f".version {ptx_version}",
@@ -244,10 +249,15 @@ def emit_write_ptx(*, target: str = DEFAULT_TARGET, ptx_version: str = DEFAULT_P
         "    mul.wide.u32 %off, %i, 4;",
         "    add.u64 %at, %index, %off;",
         "    ld.global.u32 %to, [%at];",
-        "    add.u64 %at, %value, %off;",
-        "    ld.global.u32 %what, [%at];",
-        "    mul.wide.u32 %off, %to, 4;",
-        "    add.u64 %at, %table, %off;",
+        *(["    mul.wide.u32 %off, %to, 4;",
+           "    add.u64 %at, %table, %off;",
+           "    ld.global.u32 %what, [%at];",
+           "    mul.wide.u32 %off, %i, 4;",
+           "    add.u64 %at, %value, %off;"] if back else
+          ["    add.u64 %at, %value, %off;",
+           "    ld.global.u32 %what, [%at];",
+           "    mul.wide.u32 %off, %to, 4;",
+           "    add.u64 %at, %table, %off;"]),
         "    st.global.u32 [%at], %what;",
         "$DONE:",
         "    ret;",
@@ -259,7 +269,7 @@ def emit_write_ptx(*, target: str = DEFAULT_TARGET, ptx_version: str = DEFAULT_P
 class NumpyEngine:
     """The ops simulated, over tables of its own."""
 
-    slices, pick_ms, owner = 64, 0.0, None
+    slices, pick_ms, owner, some = 64, 0.0, None, True
     side: Optional[str] = None                            # it stands in for either
 
     def __init__(self, pick: Mapping[str, Any]) -> None:
@@ -302,7 +312,7 @@ class NumpyEngine:
 
 
 class CardEngine(S.SweepOp):
-    """The three kernels on one CUDA device, compiled once, and the tables.
+    """The kernels on one CUDA device, compiled once, and the tables. With ``some`` it has two more, for ``pick_some``.
 
     What a sweep needs besides is *scratch*: buffers that grow with the layout and
     never hold an answer. It is let go after a sweep that needed a lot of it. No
@@ -315,13 +325,13 @@ class CardEngine(S.SweepOp):
     ITEMS = 2 ** 20                                       # of one launch of the writing kernel
 
     def __init__(self, pick: Mapping[str, Any], *, slices: int = 64, spare: int = 2 ** 30, device: int = 0,
-                 target: str = DEFAULT_TARGET) -> None:
+                 target: str = DEFAULT_TARGET, some: bool = False) -> None:
         from cuda.bindings import driver as cu
 
         if slices < 1:
             raise ValueError("a launch has at least one slice")
         pick = json.loads(json.dumps(pick))               # what is compiled is what `identity` is of
-        self.cu, self.most, self.spare, self.identity = cu, slices, spare, identity(pick)
+        self.cu, self.most, self.spare, self.identity, self.some = cu, slices, spare, identity(pick), some
         self.lock = threading.RLock()                     # one Live at a time, and one call of it
         self.buffers: Dict[str, Tuple[int, int]] = {}
         self.seconds: Dict[str, float] = {}
@@ -337,7 +347,9 @@ class CardEngine(S.SweepOp):
             self.fn = self._compile(S.emit_sweep_ptx(pick["sweep"], target=target), S.KERNEL_NAME)
             self.pick_fn = self._compile(S.emit_pick_ptx(pick, target=target, live=True), S.PICK_NAME)
             self.write_fn = self._compile(emit_write_ptx(target=target), WRITE_NAME)
-            self.some_fn = self._compile(S.emit_pick_ptx(pick, target=target, live=True, some=True, kernel_name=SOME_NAME), SOME_NAME)
+            if some:
+                self.some_fn = self._compile(S.emit_pick_ptx(pick, target=target, live=True, some=True, kernel_name=SOME_NAME), SOME_NAME)
+                self.read_fn = self._compile(emit_read_ptx(target=target), READ_NAME)
             self.seconds["compile"] = time.perf_counter() - t
         except BaseException:
             self.close()
@@ -415,14 +427,17 @@ class CardEngine(S.SweepOp):
     def pick_some(self, who: np.ndarray) -> None:
         """The answers of the nodes ``who`` again, each there once. The others keep theirs.
 
-        Every thread's answer comes back too, over a mark, as an old answer left in its place couldn't be told from a new one."""
+        An old answer left in its place couldn't be told from a new one. So their places are marked first, and afterwards what is
+        in them is read back, by a kernel of its own, into words that are marked too."""
         self._check(self.cu.cuCtxSetCurrent(self.ctx))
         most, n, self.pick_ms = self.buffers["index"][1] // 4, self.buffers["at"][1] // 4, 0.0
         for k in range(0, len(who), most):
             items = who[k:k + most]
-            self._put("index", items)
+            blocks = -(-len(items) // S.THREADS)
+            self.write("picks", items, np.full(len(items), S.NO_ROW, np.uint32))         # leaves them in `index`
+            self.pick_ms += self._launch(self.some_fn, blocks, S.THREADS, S.SOME_PICK_PARAMS, (len(items),))
             self._check(self.cu.cuMemsetD32(self._at("value"), S.NO_ROW, len(items)))
-            self.pick_ms += self._launch(self.some_fn, -(-len(items) // S.THREADS), S.THREADS, S.SOME_PICK_PARAMS, (len(items),))
+            self._launch(self.read_fn, blocks, S.THREADS, (("picks", "u64"), *WRITE_PARAMS[1:]), (len(items),))
             if (self._get(self._at("value"), len(items)) > n).any():
                 raise AssertionError("a node has no answer written, or one that is no node")
         self.check_margins()
@@ -488,6 +503,8 @@ class Live:
         if plan and not (plan.pick_identity == identity(pick) and getattr(native, "plan", None) is plan
                          and getattr(engine, "side", None) in (None, plan.side("pick"))):
             raise ValueError("another plan's pick or library, or an engine on the other side")
+        if plan and plan.only is not None and not getattr(engine, "some", False):
+            raise ValueError("an engine that can't pick for some")
         if engine.identity != identity(pick):
             raise ValueError("an engine that was made for another pick")
         self.pick, self.n, self.engine, self.share, self.plan = pick, n, engine, share, plan
@@ -854,8 +871,10 @@ class Live:
                 self.engine.pick_all()
             elif len(staged.again):
                 self.engine.pick_some(staged.again)
+            else:
+                self.engine.pick_ms = 0.0
             stats["seconds"]["pick"] = time.perf_counter() - t
-            stats["picked"] = self.n if staged.again is None else len(staged.again)
+            stats.update(everybody=staged.again is None, picked=self.n if staged.again is None else len(staged.again))
         except BaseException as e:
             raise Unusable("the update failed on its way to the tables; the host has the state before it") from e
         # The host. Until the journal is gone its tables are what the journal makes of them:

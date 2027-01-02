@@ -77,6 +77,7 @@ EDITS = 5
 PLAN = [(1, 200, None), (10, 10, None), (100, 5, None), (1000, 3, 512)]
 BUILDS = ("cpu", "cpu_counts", "cpu_gpu", "cpu_again", "gpu_again")
 CARDLESS, SOME = ("cpu", "cpu_again"), ("cpu_again", "gpu_again")        # those without a card; those that leave picks as they are
+KERNELS = ("sweep", "pick", "write", "some", "read")
 UPDATES = [*G.PICKS, G.HERE / "updates.pl"]
 LOOKS = (1, 50, 100, 150, 200, 205, 210, 214, 216)    # before these updates, counted from 0, a build is looked at
 WALKS, FAR = 20, 20000                                # of each kind, and the largest count that is walked
@@ -92,7 +93,7 @@ def digest(answers: np.ndarray) -> str:
 
 def kernels(pick: Dict[str, Any], build: Optional[str] = None) -> str:
     text = "".join((S.emit_sweep_ptx(pick["sweep"]), S.emit_pick_ptx(pick, live=True), D.emit_write_ptx(),
-                    *([S.emit_pick_ptx(pick, live=True, some=True, kernel_name=D.SOME_NAME)] if build in SOME else [])))
+                    *([S.emit_pick_ptx(pick, live=True, some=True, kernel_name=D.SOME_NAME), D.emit_read_ptx()] if build in SOME else [])))
     return hashlib.sha256(text.encode()).hexdigest()
 
 
@@ -196,7 +197,7 @@ def watched_launches(engine: Any) -> Counter:
     launched: Counter = Counter()
     if isinstance(engine, D.CardEngine):
         plain, names = engine._launch, [(engine.fn, "sweep"), (engine.pick_fn, "pick"), (engine.write_fn, "write"),
-                                        (engine.some_fn, "some")]
+                                        *([(engine.some_fn, "some"), (engine.read_fn, "read")] if engine.some else [])]
 
         def counted(fn: Any, *rest: Any) -> float:
             launched[next(name for f, name in names if f is fn)] += 1
@@ -243,7 +244,7 @@ def whole(pick: Dict[str, Any], n: int, links: np.ndarray, card: bool) -> np.nda
 
 
 def full(log: G.Log, pick: Dict[str, Any], engine: Any, a: argparse.Namespace, want: Dict[str, Any], native: Any = None,
-         plan: Any = None) -> None:
+         plan: Any = None, launched: Optional[Counter] = None) -> None:
     t = time.perf_counter()
     n, links, found = G.read_links(Path(a.graph))
     log("read", seconds=round(time.perf_counter() - t, 2), categories=n, lines=len(links), sha256=found)
@@ -263,8 +264,10 @@ def full(log: G.Log, pick: Dict[str, Any], engine: Any, a: argparse.Namespace, w
     for k, (many, add, remove, drawn) in enumerate(edits(want["plan"], ledger, links, below)):
         if plan and k in LOOKS:                       # the ledger has the updates before this one by now
             seen = look(log, k, live, ledger, seen)
+        before = Counter(launched)
         stats = G.outside(live.update, add=add, remove=remove)
         if plan:
+            stats["launches"] = {name: launched[name] - before[name] for name in KERNELS}
             t = time.perf_counter()
             G.outside(live.picks)
             stats["seconds"]["answers"] = time.perf_counter() - t
@@ -328,13 +331,13 @@ def child(a: argparse.Namespace) -> int:
         if not cardless(a):
             G.the_card(log, a.card)
         engine = (Q.HostEngine(native) if a.build in CARDLESS else D.NumpyEngine(pick) if a.cpu else
-                  D.CardEngine(pick, spare=G.CARD_SPARE))
+                  D.CardEngine(pick, spare=G.CARD_SPARE, some=a.build in SOME))
         launched = watched_launches(engine)
         try:
             small(log, pick, engine, native, plan)
-            full(log, pick, engine, a, want, native, plan)
+            full(log, pick, engine, a, want, native, plan, launched)
             if plan:
-                log("launches", **{k: launched[k] for k in ("sweep", "pick", "write", "some")},
+                log("launches", **{k: launched[k] for k in KERNELS},
                     hidden=os.environ.get("CUDA_VISIBLE_DEVICES") == "", most_mib=G.peak_mb(),
                     kernels_compiled_seconds=None if cardless(a) else engine.seconds["compile"])
         finally:
@@ -406,24 +409,36 @@ def unseen(log: List[Dict[str, Any]], n: int, a: argparse.Namespace) -> List[str
 
 def unkept(log: List[Dict[str, Any]], a: argparse.Namespace) -> List[str]:
     """What a build did that its declaration doesn't have, going by its launches."""
-    got, picked = next(e for e in log if e["stage"] == "launches"), [e["picked"] for e in log if e["stage"] == "update"]
+    got, updates = next(e for e in log if e["stage"] == "launches"), [e for e in log if e["stage"] == "update"]
     n, bad = next(e for e in log if e["stage"] == "read")["categories"], []
-    if not all(type(k) is int and 0 <= k <= n for k in picked) or a.build not in SOME and set(picked) - {n}:
-        return ["picks made again for another number of categories than this build has"]
     if cardless(a) and got.get("hidden") is not True:     # modules don't count: PyTorch alone imports some of CUDA's
         bad.append("the cards weren't hidden from CUDA")
-    if got["sweep"] and a.build != "cpu_gpu" or cardless(a) and (got["pick"] or got["write"] or got["some"]):
+    if got["sweep"] and a.build != "cpu_gpu" or cardless(a) and any(got[k] for k in KERNELS):
         bad.append(f"kernels that this build doesn't have: {got}")
-    # on a card: the start and each pick for everybody, and each one for some; a build that never picks for some has none of those
-    some = sum(0 < k < n for k in picked)
-    if not cardless(a) and not (got["pick"] > picked.count(n) and got["write"] and (got["some"] >= some if a.build in SOME else not got["some"])):
-        bad.append(f"other launches than these updates need: {got}")
-    return bad
+    if not cardless(a) and not (got["pick"] > sum(e.get("everybody") is True for e in updates) and got["write"]):
+        bad.append(f"fewer launches than updates: {got}")
+    other = [e["number"] for e in updates if not as_declared(e, n, a)]
+    return bad + ([f"a pick that isn't by the declared method: updates {other[:5]}, {len(other)} in all"] if other else [])
+
+
+def as_declared(e: Dict[str, Any], n: int, a: argparse.Namespace) -> bool:
+    """Whether an update picked for everybody or for some as its build may, by just the launches which that takes."""
+    limit, all_, picked, said = plan_of(a.build).only, e.get("everybody"), e.get("picked"), e.get("launches")
+    if not (type(all_) is bool and type(picked) is int and 0 <= picked <= n and isinstance(said, dict) and set(said) == set(KERNELS)
+            and all(type(k) is int and k >= 0 for k in said.values())):
+        return False
+    if all_ and picked != n or not all_ and (limit is None or picked > limit):
+        return False
+    if cardless(a):
+        return not any(said.values())
+    some = 0 if all_ else -(-picked // D.CardEngine.ITEMS)
+    return ((said["pick"], said["some"], said["read"]) == (int(all_), some, some) and some <= said["write"] <= 5 + some
+            and (a.build == "cpu_gpu" or not said["sweep"]))
 
 
 def steps(log: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """What a log says of the small part, each update and the end, but for times and how it was counted again."""
-    return [{k: v for k, v in e.items() if k not in ("ms", "pick_launch_ms", "seconds", "recount_sha256", "picked")}
+    return [{k: v for k, v in e.items() if k not in ("ms", "pick_launch_ms", "seconds", "recount_sha256", "picked", "everybody", "launches")}
             for e in log if e["stage"] in ("small", "update", "end")]
 
 
