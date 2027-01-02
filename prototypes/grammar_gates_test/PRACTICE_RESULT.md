@@ -31,8 +31,22 @@ So one gate for each rule already separates a lot. What the microtheories can ad
 
 On the 40 written sentences, Claude and Gemini were 11.4 points apart on average, and the limit is 25. On 4 they were more than 30 apart, so Kimi read those and the middle answer counts. The settled shares run from 4% to 84%, with both clear and open cases.
 
+## The penalties
+
+They were picked once, on January 2, 2027, by `vectors.py` at `59cce48b`, and are in `run/settled.json`. `run/practice_vectors.json` has what went in, by hash. The link and the embedding need numbers for the meaning of each sentence, so this ran on John's PC, which has the model. The numbers themselves stay there. Kind, cross and type need none, and working them out again in the cloud gave the same values.
+
+| Penalty | For | Picked | Could be |
+|---|---|---|---|
+| kind | kinds of verb, the microtheories | 12 | 1, 2, 5, 12 |
+| cross | inheritance | 6 | 6, 15 |
+| type | kinds of noun | 2 | 2, 5, 12 |
+| strength | the learned link | 5 | 0.3, 1, 5 |
+| embedding | the rival without rules | 10 | 10, 30, 100 |
+
+A higher penalty holds a part closer to doing nothing. **The microtheories and the link got the strongest hold that was on offer**, so on practice they were only trusted a little. Practice has few verbs of each kind, so this is a hint and not a result. Nothing was changed because of it.
+
 ## What comes next
 
-The penalties are picked once, from these votes. That needs numbers for the meaning of each practice sentence, for the two arms that learn from it (`link` and `embedding`). `vectors.py` makes them with e5-small-v2, at the commit that other work here pins, and picks the penalties on the machine that has the model. Model, commit and wording were fixed before any penalty was seen. Then everything is frozen, and only after that are the test verbs judged. Neither has been done.
+Before the test is read, the calibration is repeated and everything is frozen. Then the test verbs are judged, once. None of that has been done.
 
 A correction to `READING.md`, which is pinned and so stays as it was: the earlier logs that the new checks had to pass were 37, not 35. On the day of the reading there were 40, and all passed.

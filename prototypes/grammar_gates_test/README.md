@@ -1,6 +1,6 @@
 # Do the grammar's rule gates help on real sentences?
 
-The test that [PLAN.md](PLAN.md) describes. **Practice is judged, the test is not.** [PRACTICE_RESULT.md](PRACTICE_RESULT.md) has what the practice reading gave. No penalty is picked and nothing is scored. BERT and the embedding model haven't been run on it.
+The test that [PLAN.md](PLAN.md) describes. **Practice is judged, the test is not.** [PRACTICE_RESULT.md](PRACTICE_RESULT.md) has what the practice reading gave. The penalties are picked from it, once. Nothing of the test is read or scored, and BERT hasn't been run on it.
 
 | File | What it does |
 |---|---|
@@ -14,7 +14,7 @@ The test that [PLAN.md](PLAN.md) describes. **Practice is judged, the test is no
 | `calibrate.py` | The whole procedure on planted answers |
 | `fit_bert.py`, `ask.pl` | How well each of the two fits the blank, and John's questions as blanks in templates. For practice |
 | `reading.py`, `practice.py`, `READING.md` | Sends each packet to one new session with a receipt, checks the receipts, and ties the penalties to them |
-| `vectors.py` | The numbers of practice's sentences, and the penalties from them, on the machine that has the model. Rehearsed only |
+| `vectors.py` | The numbers of practice's sentences, and the penalties from them, on the machine that has the model. Ran once, don't run it again |
 | `rebuild.py`, `places.json` | Practice's packets again from the public corpus, for the PC: only where each sentence is, not what it says |
 | `replay.py` | Would the logs of earlier readings have passed the checks on logs? |
 | `test_gates_test.py`, `test_reading.py` | Tests, all on made-up answers |
