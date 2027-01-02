@@ -1,6 +1,7 @@
-# Direction and article intros as features for choosing a parent
+# Direction and content as features for choosing a parent
 
-**Status: code and made-up tests only.** Nothing has been encoded, fetched or scored. It replaces an earlier plan that compared
+**Status: the articles were fetched once, on January 2.** Nothing has been encoded or scored, and the code is tested on made-up data
+only. It replaces an earlier plan that compared
 subcategory names, which was never run. It builds on [the softmax](PARENT_SOFTMAX_DESIGN.md).
 
 ## Why
@@ -10,7 +11,7 @@ On public examples the softmax on descendants, children and name distance showed
 short names. This adds two things they can't see.
 
 1. **Direction:** is the other category broader, or is it a neighbour?
-2. **Content:** what the two categories are about, from the first lines of their Wikipedia articles.
+2. **Content:** what the two categories are about, from the first lines of their Wikipedia articles, or a summary where there's none.
 
 ## Direction
 
@@ -40,7 +41,7 @@ lists the measured distance at each step beside the one this rule predicts, so i
 four steps up, one sibling and one unrelated category.
 
 - **Loops and far links.** Links are followed all the way up, however far. Two categories in one loop are never a pair. A sibling or
-  an unrelated category lies neither above nor below the child at any distance. "Unrelated" means far off in this graph, and it's
+  an unrelated category lies neither above nor below the child at any distance. That holds in the slice of Wikipedia used here. "Unrelated" means far off in this graph, and it's
   no proof that the subjects have nothing in common.
 - **Families.** A family is the name as the encoder gets it, without numbers, months and capitals, so "1950s in robotics" and
   "1960s in robotics" are one. Three in ten families are for the test, and no pair mixes the sides.
@@ -65,11 +66,10 @@ are left out of the choice, and `gamma` comes from the other four fifths. Then t
 than finding the best parent. `acyclic` puts in the links with the strongest direction first and cuts one that would close a loop.
 Links outside loops all stay. No run on the full graph is part of this plan.
 
-## Article intros
+## Content: articles and summaries
 
 For each category: the article that its page names as the main one, else the article with the same name. At most two paragraphs and
-150 words, put after the name. Without an article the name stands alone. The feature is the distance between the two texts, with
-the same encoder and prefixes.
+150 words, put after the name. The feature is the distance between the two texts, with the same encoder and prefixes.
 
 They come before summaries written for John's folders, because every possible parent has a category on Wikipedia, and only some have
 a folder. In an earlier test on filing, summaries for some of the folders only made the comparison uneven.
@@ -81,22 +81,58 @@ is the one current then, and that's no proof that the lines were cut from exactl
 Every title has to come back, as a page or as one that doesn't exist. An answer that's cut short or lacks a part stops the step, so
 a fault never passes for a missing article. Only the public names are sent, and nothing about John's folders.
 
+**Half have no article.** The articles were fetched once, on January 2, and nothing was encoded. Of 754 categories, 381 have one.
+Most of the others are sorted by date, place or kind, such as "1975 by continent". So 155 of the 302 examples have an article for the
+category itself, and 110 for the category and every parent.
+
+**A model writes the rest.** This is John's idea. `summaries.py` does it, by a rule that looks only at titles:
+
+| The article found | Categories | Used |
+|---|---|---|
+| Named by the category's page, or with the same name apart from a plural | 345 | yes |
+| None | 373 | no |
+| A list, outline, glossary, index or timeline | 17 | no |
+| Another title, reached by a redirect from the category's own name | 19 | no |
+
+The rule is strict on purpose. Some of the 19 would have been fine. An article that the category's page names is kept even if its
+title differs.
+
+- **The writer sees only names.** Parents or subcategories could give away the answer. No packet holds two names from one example.
+- **It's one model, Claude Sonnet 5.6**, in a new session for each of 21 packets, without tools, notes or settings. The prompt is fixed.
+  It asks for at most 120 words, for doubt to be said, and for no made-up facts.
+- **Nothing is picked over.** Every answer is kept. Only one in another form is asked for once more. Where the model can't tell what a
+  name means, the name stands alone.
+- **It isn't Wikipedia.** The model may know how Wikipedia sorts things, so a gain can't be put down to the text alone.
+
+**Where a text comes from is a feature too**, also John's idea: whether a possible parent has a fitting article or not. A mark for the
+child would be the same for each of its parents and cancel out. Categories without an article are mostly those sorted by date or kind,
+so the mark can help without any content. That's why it's also shown alone.
+
 ## The steps
 
 | Step | Where | How often |
 |---|---|---|
-| `intros.py` reads about 750 articles, slowly, and keeps the text in a private folder | John's PC, on the internet | again after an error |
-| `meaning_table.py` trains and tests the layer and works out both features for the 302 examples | John's PC, processor, offline | once |
-| `meaning_gate.py` sets each feature beside name distance | the cloud | once |
+| `intros.py` reads the articles, slowly, and keeps the text in a private folder | John's PC, on the internet | done |
+| `summaries.py` has the model write the 409 that are missing | John's PC, signed in to Claude | once |
+| `meaning_table.py` trains and tests the layer and works out the features for the 302 examples | John's PC, processor, offline | once |
+| `meaning_gate.py` sets direction and content beside name distance | the cloud | once |
 
-The intros are checked by their receipt before the table is made, and each of the two steps on John's PC needs his own yes.
+Each step's receipt is checked before the next, and each step on John's PC needs his own yes.
 
-The two that run once write a mark before the first name is encoded or the first fit, and refuse a second try, also after a crash.
+The last two write a mark before the first name is encoded or the first fit, and refuse a second try, also after a crash. The table
+holds everything for the screen at once, so nothing is tuned after a first look.
 
-**The screen.** Each feature is set beside distance alone on the 302, with whole groups left out. It goes on only with a lower mean
-log loss, a 97.5% interval of the change below zero, no fewer right picks, and ten effective groups or more. 97.5% because two
-questions are asked. The 302 were used before, so this is a screen and no independent test. If a feature fails, that's written up
-and it isn't tried on John's folders.
+**The screen.** Two questions are asked on the 302, with whole groups left out:
+
+1. Does **direction** add to distance?
+2. Do **content and its origin**, together, add to distance?
+
+Each goes on only with a lower mean log loss, a 97.5% interval of the change below zero, no fewer right picks, and ten effective groups
+or more. 97.5% because there are two questions. These are shown beside them and decide nothing: articles only, with the name alone for
+the rest; content without its origin; origin without content; and content that may count for less where there's no article.
+
+The 302 were used before, so this is a screen and no independent test. If a feature fails, that's written up and it isn't tried on
+John's folders.
 
 ## What counts as good enough
 

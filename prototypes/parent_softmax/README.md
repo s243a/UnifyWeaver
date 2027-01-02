@@ -15,7 +15,8 @@ its distance in meaning. On public examples it showed
 | `filing.py` | Counts those folders, trains on the 100, and later freezes and scores the new ones once. Everything it writes is private |
 | `direction_pairs.py`, `direction.py` | A layer on the fixed encoder that says whether one category lies above another ([plan](../../docs/proposals/PARENT_DIRECTION_AND_INTRO_PLAN.md)), and a cut for loops |
 | `intros.py` | The first lines of each category's Wikipedia article. The text stays out of this repository |
-| `meaning_table.py`, `meaning_gate.py` | Both as features for the 302 public examples to learn from, and a screen of whether they add anything. Not run yet |
+| `summaries.py` | Has a model write a short text for the categories without a fitting article, from the name alone |
+| `meaning_table.py`, `meaning_gate.py` | Direction, content and its origin as features for the 302 public examples to learn from, and a screen of whether they add anything. Not run yet |
 | `public_*.json*` | The table, its receipt, the mark of the one run and its result |
 
 ```bash

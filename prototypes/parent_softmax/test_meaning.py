@@ -19,6 +19,7 @@ import parent_rules as rules  # noqa: E402
 import pins  # noqa: E402
 import public_examples as pe  # noqa: E402
 import softmax as sm  # noqa: E402
+import summaries  # noqa: E402
 
 # ---- pairs ---------------------------------------------------------------------------------------------------
 
@@ -297,9 +298,13 @@ def ready(tmp_path, monkeypatch):
     monkeypatch.setattr(rules, "e5", lambda _f: lambda t: rules.fake(t, 16))
     none = {**dict.fromkeys(intros.FIELDS), "why": "same name: no such article", "text": ""}
     kite = {"how": "main", "page": "Kite", "page number": 5, "version": 7, "why": None, "text": "A kite is a red toy."}
-    data = ft.dump([{**none, **(kite if c == "Kites" else {}), "category": c} for c in intros.names(rows)])
-    (tmp_path / "intros").write_bytes(data)
-    return rows, lambda want=hashlib.sha256(data).hexdigest(): mt.main(["--intros", str(tmp_path / "intros"), "--intros-sha256", want])
+    lines = [{**none, **(kite if c == "Kites" else {}), "category": c} for c in intros.names(rows)]
+    both = ft.dump(summaries.joined(lines, {r["category"]: "Strong toy cords." if r["category"] == "Ropes" else "" for r in lines}))
+    (tmp_path / "intros").write_bytes(ft.dump(lines))
+    (tmp_path / "texts").write_bytes(both)
+    monkeypatch.setattr(summaries, "INTROS", hashlib.sha256(ft.dump(lines)).hexdigest())
+    return rows, lambda want=hashlib.sha256(both).hexdigest(): mt.main(["--intros", str(tmp_path / "intros"), "--texts", str(tmp_path / "texts"),
+                                                                       "--texts-sha256", want])
 
 
 def test_the_table_is_made_once_even_after_a_crash(ready, monkeypatch, capsys):
@@ -330,7 +335,9 @@ def test_the_table_is_made_once_even_after_a_crash(ready, monkeypatch, capsys):
     wrote = [f.read_text() for f in (mt.STARTED, mt.LAYER, mt.TABLE, mt.RECEIPT)]
     assert not any("toy" in t for t in wrote) and "toy" not in capsys.readouterr().out
     made, receipt = json.loads(wrote[1]), json.loads(wrote[3])
-    assert len(made["w"]) == 48 and receipt["bound to"] == json.loads(wrote[0]) and receipt["parents with an intro"] == 1
+    assert len(made["w"]) == 48 and receipt["bound to"] == json.loads(wrote[0]) and [receipt[f"parents by {k}"] for k in mt.ORIGINS] == [1, 1, 2]
+    far = {c["name"]: (c["origin"], c["article distance"] == c["content distance"]) for v in wrote[2].splitlines() for c in json.loads(v)["candidates"]}
+    assert far == {"Kites": ("Wikipedia", True), "Ropes": ("model", False), "Red_things": ("name", True), "Long_things": ("name", True)}
 
 
 def parts():
@@ -344,42 +351,48 @@ def test_a_changed_table_is_refused(ready, monkeypatch):
     lines, receipt, mark = parts()
     assert gate.checked(rows, lines, receipt, mark) == lines
     again = lambda ls: {**receipt, **mt.totals(ls), "table": hashlib.sha256(ft.dump(ls)).hexdigest()}
-    for change in ({"direction": float("nan")}, {"direction": 1}, {"intro distance": 2.5}, {"intro distance": 0.9}, {"intro": 1}, {"name": "Q"}, {"more": 1}):
+    for change in ({"direction": float("nan")}, {"direction": 1}, {"content distance": 2.5}, {"content distance": 0.9},
+                   {"article distance": 0.9}, {"origin": "me"}, {"origin": "name"}, {"name": "Q"}, {"more": 1}):
         other = json.loads(json.dumps(lines))
-        other[1]["candidates"][0].update(change)
+        other[0]["candidates"][0].update(change)
         with pytest.raises(SystemExit, match="isn't the expected one"):
             gate.checked(rows, other, again(other), mark)
-    for k in ("table", "parents", "examples", "parents with an intro"):
+    other = json.loads(json.dumps(lines))
+    other[1]["candidates"][0]["origin"] = "name"                    # then its distance has to be that of the names
+    with pytest.raises(SystemExit, match="without any text"):
+        gate.checked(rows, other, again(other), mark)
+    for k in ("table", "parents", "examples", "parents by model"):
         with pytest.raises(SystemExit, match="isn't the expected one"):
             gate.checked(rows, lines, {**receipt, k: 99}, mark)
     for k in mark:
-        if k not in ("intros", "names"):
+        if k != "names":
             with pytest.raises(SystemExit, match="isn't the expected one"):
                 gate.checked(rows, lines, {**receipt, "bound to": {**mark, k: 0}}, {**mark, k: 0})
     with pytest.raises(SystemExit, match="the mark"):
-        gate.checked(rows, lines, receipt, {**mark, "intros": "0"})
+        gate.checked(rows, lines, receipt, {**mark, "texts": "0"})
 
 
-def planted(direction, intro, n=160, groups=40, seed=5):
+def planted(direction, content, n=160, groups=40, seed=5):
     """Examples where the answer follows one of the new features, both or none."""
     rng, rows, lines = np.random.default_rng(seed), [], []
     for i in range(n):
         k = 3
         far, up, near = rng.normal(0.15, 0.03, k), rng.normal(size=k), rng.normal(0.15, 0.03, k)
-        z = direction * up - intro * (near - 0.15) / 0.03 + rng.gumbel(size=k)
+        z = direction * up - content * (near - 0.15) / 0.03 + rng.gumbel(size=k)
         cells = [{"name": str(j), "below": int(rng.integers(1, 99)), "children": int(rng.integers(1, 30)), "distance": float(far[j]), "kept": bool(j == z.argmax())}
                  for j in range(k)]
         rows.append({"category": str(i), "group": str(i % groups), "candidates": cells})
-        lines.append({"category": str(i), "intro": True, "candidates": [{"name": str(j), "direction": float(up[j]), "intro distance": float(near[j]), "intro": j > 0 or i % 2 == 0}
-                                                                        for j in range(k)]})
+        lines.append({"category": str(i), "origin": "Wikipedia", "candidates": [
+            {"name": str(j), "direction": float(up[j]), "article distance": float(near[j] if j or i % 2 == 0 else far[j]), "content distance": float(near[j]),
+             "origin": "Wikipedia" if j or i % 2 == 0 else "model"} for j in range(k)]})
     return rows, lines
 
 
-@pytest.mark.parametrize("direction, intro", [(0, 0), (1.5, 0), (0, 1.5)])
-def test_the_screen_finds_what_is_there(direction, intro):
-    got = gate.report(*planted(direction, intro))
-    assert (got["with direction"]["goes on"], got["with intros"]["goes on"]) == (direction > 0, intro > 0)
-    assert got["change with intros"]["everyone has one"]["examples"] == got["change with intros"]["someone has none"]["examples"] == 80
+@pytest.mark.parametrize("direction, content", [(0, 0), (1.5, 0), (0, 1.5)])
+def test_the_screen_finds_what_is_there(direction, content):
+    got = gate.report(*planted(direction, content))
+    assert (got["with direction"]["goes on"], got["with content and origin"]["goes on"]) == (direction > 0, content > 0)
+    assert [v["examples"] for v in got["change with content and origin"].values()] == [80, 80]
 
 
 def test_too_few_groups_never_pass():

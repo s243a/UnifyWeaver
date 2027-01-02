@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Trains the direction layer on public links, tests it, and works out two new features for the 302 public examples, once.
+"""Trains the direction layer on public links, tests it, and works out the new features for the 302 public examples, once.
 
-    python3 meaning_table.py --intros FOLDER/intros.jsonl --intros-sha256 HEX
+    python3 meaning_table.py --intros FOLDER/intros.jsonl --texts WORK/texts.jsonl --texts-sha256 HEX
 
 Needs the pinned encoder, on the processor and offline, with the packages that made `public_table.jsonl`. The pairs are chosen first,
 which can be repeated. Then a mark is written, and from then on a second try is refused, even after a crash. Three files are written
-beside this one: the layer with its test, the features, and a receipt. None holds any text of an article.
+beside this one: the layer with its test, the features, and a receipt. None holds any text.
 """
 from __future__ import annotations
 
@@ -26,12 +26,14 @@ import intros  # noqa: E402
 import parent_rules as rules  # noqa: E402
 import pins  # noqa: E402
 import softmax as sm  # noqa: E402
+import summaries  # noqa: E402
 from public_examples import plain  # noqa: E402
 
 STARTED, LAYER = HERE / "public_meaning_started.json", HERE / "public_direction.json"
 TABLE, RECEIPT = HERE / "public_meaning.jsonl", HERE / "public_meaning_receipt.json"
 CODE = ("pins.py", "public_examples.py", "feature_table.py", "softmax.py", "direction_pairs.py", "direction.py", "intros.py",
-        "meaning_table.py", "../pearltrees_parent_rules/parent_rules.py")
+        "summaries.py", "meaning_table.py", "../pearltrees_parent_rules/parent_rules.py")
+ORIGINS = ("Wikipedia", "model", "name")
 
 
 def packages():
@@ -105,43 +107,49 @@ def test(pairs, layer, gamma, row, q, p):
 
 
 def table(rows, texts, layer, row, q, p, encode):
-    """For each parent: its direction score, and its distance from the category with both articles' first lines."""
+    """For each parent: its direction score, and its distance from the category by content. "content distance" uses every text, and
+    "article distance" only the articles, with the name alone for the rest. `origin` tells what kind of text a category has."""
     seen = {}
 
-    def vector(role, name):
+    def vector(role, name, kinds):
         t = plain(name)
-        said = f"{role}: {rules.clean_title(t)}" + (f". {texts[t]}" if texts[t] else "")
+        origin, text = texts[t]
+        said = f"{role}: {rules.clean_title(t)}" + (f". {text}" if text and origin in kinds else "")
         if said not in seen:
             seen[said] = unit(encode(said))
         return seen[said]
     out = []
     for r in rows:
         c, ps = r["category"], [v["name"] for v in r["candidates"]]
-        f, mine = layer.score(q, p, [row[c]] * len(ps), [row[v] for v in ps]), vector("query", c)
-        out.append({"category": c, "intro": bool(texts[plain(c)]), "candidates": [
-            {"name": v, "direction": round(float(s), 6), "intro distance": round(1 - float(mine @ vector("passage", v)), 6),
-             "intro": bool(texts[plain(v)])} for v, s in zip(ps, f)]})
+        f = layer.score(q, p, [row[c]] * len(ps), [row[v] for v in ps])
+        far = {k: [round(1 - float(vector("query", c, kinds) @ vector("passage", v, kinds)), 6) for v in ps]
+               for k, kinds in (("content distance", ("Wikipedia", "model")), ("article distance", ("Wikipedia",)))}
+        out.append({"category": c, "origin": texts[plain(c)][0], "candidates": [
+            {"name": v, "direction": round(float(s), 6), **{k: d[i] for k, d in far.items()}, "origin": texts[plain(v)][0]}
+            for i, (v, s) in enumerate(zip(ps, f))]})
     return out
 
 
 def totals(lines):
     cells = [c for r in lines for c in r["candidates"]]
-    return {"examples": len(lines), "parents": len(cells), "categories with an intro": sum(r["intro"] for r in lines),
-            "parents with an intro": sum(c["intro"] for c in cells)}
+    return {"examples": len(lines), "parents": len(cells),
+            **{f"{what} by {k}": sum(r["origin"] == k for r in of) for what, of in (("categories", lines), ("parents", cells)) for k in ORIGINS}}
 
 
-def read_intros(data, want, rows):
+def read_texts(articles, data, want, rows):
+    """{category: (origin, text)}. The texts have to follow from the articles by the fixed rule."""
     if hashlib.sha256(data).hexdigest() != want:
-        raise SystemExit("these aren't the intros that were approved")
-    lines = [json.loads(v) for v in data.decode().splitlines()]
-    intros.check(lines, intros.names(rows))
-    return {r["category"]: r["text"] for r in lines}
+        raise SystemExit("these aren't the texts that were approved")
+    both = [json.loads(v) for v in data.decode().splitlines()]
+    summaries.check(both, summaries.read(articles, rows))
+    return {t["category"]: (t["origin"], t["text"]) for t in both}
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--intros", required=True)
-    ap.add_argument("--intros-sha256", required=True, help="hash of the intros that were approved")
+    ap.add_argument("--texts", required=True)
+    ap.add_argument("--texts-sha256", required=True, help="hash of the texts that were approved")
     a = ap.parse_args(argv)
     if any(f.exists() for f in (STARTED, LAYER, TABLE, RECEIPT)):
         raise SystemExit("this was run before, and there is no second try")
@@ -152,10 +160,11 @@ def main(argv=None):
     rows, folder = intros.fit_side(pins.TABLE.read_bytes()), rules.snapshot()
     if rules.file_hashes(folder) != pins.ENCODER:
         raise SystemExit("not the pinned encoder")
-    texts, pairs = read_intros(Path(a.intros).read_bytes(), a.intros_sha256, rows), dp.build()
+    texts, pairs = read_texts(Path(a.intros).read_bytes(), Path(a.texts).read_bytes(), a.texts_sha256, rows), dp.build()
     names = sorted({r[k] for r in pairs for k in ("child", "other")} | {t for r in rows for t in [r["category"], *(c["name"] for c in r["candidates"])]})
     encode = rules.e5(folder)
-    bound = {"public table": intros.PUBLIC_TABLE, "slices": pins.SLICES, "encoder": pins.ENCODER, "intros": a.intros_sha256,
+    bound = {"public table": intros.PUBLIC_TABLE, "slices": pins.SLICES, "encoder": pins.ENCODER, "intros": summaries.INTROS,
+             "texts": a.texts_sha256,
              "pairs": hashlib.sha256(ft.dump(pairs)).hexdigest(), "names": len(names), "penalties": dr.LAMBDAS, "steps up": dp.HOPS,
              "code": pins.code(CODE), "packages": ft.packages()}
     with open(STARTED, "x", encoding="utf-8") as f:

@@ -6,7 +6,8 @@
 
 f is a logit, and tanh(f / 2) is the layer's estimate of d. The drift is set by the distances themselves, and nothing is tuned for
 it. That meaning fades by the same share at each step is an assumption, and the test shows how well it holds. f is linear in
-features that change sign when a and b change places, so the layer can't prefer a category on its own.
+features that change sign when a and b change places, so it never puts each of two categories above the other. It can still learn
+which kinds of names tend to be broad.
 See docs/proposals/PARENT_DIRECTION_AND_INTRO_PLAN.md.
 """
 from __future__ import annotations
