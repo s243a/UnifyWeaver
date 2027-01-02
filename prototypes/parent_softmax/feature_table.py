@@ -29,7 +29,7 @@ ABSENT = "a name isn't in the full graph, or two categories there read the same"
 
 def resolve(rows, graph):
     """([(row, number of the category, numbers of the candidates)], {category: why it's left out})."""
-    found, missing, sides = [], {}, {}
+    found, missing, sides, used = [], {}, {}, set()
     for r in rows:
         ids = [graph.number.get(pool.name(c)) for c in [r["category"], *r["candidates"]]]
         if None in ids:
@@ -37,6 +37,9 @@ def resolve(rows, graph):
             continue
         if len(set(ids)) < len(ids):
             raise SystemExit("two names of an example are the same category in the full graph")
+        if ids[0] in used:
+            raise SystemExit("two examples are the same category in the full graph")
+        used.add(ids[0])
         for i in ids[1:]:
             if sides.setdefault(i, r["side"]) != r["side"]:
                 raise SystemExit("a parent stands on both sides")

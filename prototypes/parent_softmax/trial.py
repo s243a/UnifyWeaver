@@ -102,7 +102,8 @@ def percent(v):
 
 def against(lead, groups):
     """A lead, and an interval and a wording only where the groups are even enough for one."""
-    out = {"lead, points": percent(lead), "without the largest group": round(100 * sm.without_largest(lead, groups), 1)}
+    rest = sm.without_largest(lead, groups)
+    out = {"lead, points": percent(lead), "without the largest group": None if rest is None else round(100 * rest, 1)}
     if sm.effective(groups) < FLOOR:
         return {**out, "95% interval": None, "wording": "too few groups for one"}
     low, high = sm.interval(lead, groups)

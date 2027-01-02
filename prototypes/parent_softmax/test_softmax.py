@@ -194,6 +194,8 @@ def test_nothing_is_encoded_before_the_names_are_checked(tmp_path):
     g = small_graph(tmp_path)
     with pytest.raises(SystemExit, match="same category"):
         ft.table([row("Cats", ["Animals", "animals"], ["animals"])], g, never)
+    with pytest.raises(SystemExit, match="two examples"):
+        ft.table([row("Cats", ["Animals", "Pets"], ["Pets"]), row("cats", ["Animals", "Pets"], ["Pets"])], g, never)
     with pytest.raises(SystemExit, match="both sides"):
         ft.table([row("Cats", ["Animals", "Pets"], ["Pets"]), row("Dogs", ["Animals", "Life"], ["Life"], "test")], g, never)
 
@@ -237,6 +239,8 @@ def test_trial_finds_the_feature_that_decides():
 def test_few_groups_give_no_interval():
     got = trial.score(made_up_rows(groups=15)[1])["lead of all three"]["blind pick"]
     assert got["95% interval"] is None and got["wording"] == "too few groups for one"
+    one = trial.against([0.5, 0.5], ["a", "a"])
+    assert one["without the largest group"] is None and one["95% interval"] is None
 
 
 def test_changing_test_answers_leaves_the_weights():
