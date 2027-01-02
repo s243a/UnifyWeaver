@@ -65,7 +65,7 @@ The tables above take spaCy as the yardstick. Here people are. The rules in `../
 | rules now | 137 | 73.9% | 90.2% | 72.3% | 88.1% |
 | spaCy | 19 | 90.0% | 93.5% | 88.4% | 89.2% |
 
-- **All shares are over the verbs that the treebank has.** They don't charge a reader for what it says about other words. That is counted apart, in `run/treebank.txt`: actions on a word that is no verb are 23 for our rules and 33 for spaCy on PUD, 9 and 11 on GUM. A subject where the treebank has none (331 and 282 on PUD) can't be judged this way.
+- **All shares are over the verbs that the treebank has.** They don't charge a reader for what it says about other words. That is counted apart, in `run/treebank.txt`, over the sentences that have a verb that counts (where a reader says two things about one verb, the first counts): actions on a word that is no verb are 23 for our rules and 33 for spaCy on PUD, 9 and 11 on GUM. A subject where the treebank has none (331 and 282 on PUD) can't be judged this way.
 - When our rules name a subject they are right a little less often than spaCy. What they lack most is coverage.
 - The words of one name count as one phrase, for both readers. With the head itself wanted, subjects found on PUD are 72.5% before, 75.2% now and 87.3% for spaCy.
 - *By the city* is not counted as an object. Our rules find 52 of the 86 on PUD, spaCy 61.
