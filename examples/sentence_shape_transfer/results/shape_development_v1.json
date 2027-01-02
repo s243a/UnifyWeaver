@@ -1,0 +1,1421 @@
+{
+ "H_sha256": "8880e5f35d55d2917dbca1870dffff929ad3fd229b47a4d10a02049861510b59",
+ "beside the rule": {
+  "by who does it": {
+   "first and third": {
+    "high": 0.98958,
+    "kinds": [
+     "noun",
+     "conditional"
+    ],
+    "low": 0.76487
+   }
+  },
+  "each seed": {
+   "0": {
+    "gain": 0.22363,
+    "high": 0.99251,
+    "low": 0.76888
+   },
+   "1": {
+    "gain": 0.22982,
+    "high": 0.9847,
+    "low": 0.75488
+   },
+   "2": {
+    "gain": 0.2207,
+    "high": 0.99154,
+    "low": 0.77083
+   }
+  },
+  "log loss saved": 458.35228,
+  "one epoch for all layers": {
+   "gain": 0.22515,
+   "high": 0.9898,
+   "low": 0.76465
+  },
+  "partner gain minus role gain": 0.03993,
+  "shares below one half counted as one half": {
+   "gain": 0.22472,
+   "high": 0.98958,
+   "low": 0.76487
+  },
+  "these kinds only, sets drawn again": {
+   "gain": {
+    "ci95": [
+     0.21332,
+     0.23622
+    ],
+    "mean": 0.22472,
+    "sd": 0.02429
+   },
+   "high": {
+    "ci95": [
+     0.98416,
+     0.99414
+    ],
+    "mean": 0.98958,
+    "sd": 0.01063
+   }
+  }
+ },
+ "by kind": {
+  "conditional": {
+   "gain, sets drawn again": {
+    "ci95": [
+     0.125,
+     0.16168
+    ],
+    "mean": 0.14323,
+    "sd": 0.03901
+   },
+   "high": 0.98785,
+   "low": 0.84462
+  },
+  "noun": {
+   "gain, sets drawn again": {
+    "ci95": [
+     0.29102,
+     0.32075
+    ],
+    "mean": 0.30621,
+    "sd": 0.03221
+   },
+   "high": 0.99132,
+   "low": 0.68511
+  }
+ },
+ "commands": [
+  "shape_run.py develop --real at ad649b5c80b99b36c91eb9e02693547266f8ec64"
+ ],
+ "every arm": {
+  "only the asker in context": {
+   "gain": 0.16786,
+   "high": 0.83019,
+   "low": 0.66233
+  },
+  "only the candidates in context": {
+   "gain": 0.15299,
+   "high": 0.89225,
+   "low": 0.73926
+  },
+  "partner": {
+   "gain": 0.22472,
+   "high": 0.98958,
+   "low": 0.76487
+  },
+  "role": {
+   "gain": 0.18479,
+   "high": 0.80132,
+   "low": 0.61654
+  }
+ },
+ "fits": {
+  "only the asker in context, seed 0": {
+   "chunk": 512,
+   "device": "cpu",
+   "epochs": [
+    77,
+    18,
+    18,
+    17,
+    18,
+    16,
+    16,
+    22,
+    36,
+    23,
+    20,
+    584,
+    27
+   ],
+   "full card": [],
+   "last_epoch": 600,
+   "one_epoch": 18,
+   "seconds": 80.9,
+   "selection_loss": [
+    0.69559,
+    0.42264,
+    0.41568,
+    0.31103,
+    0.08274,
+    0.10699,
+    0.02264,
+    0.00362,
+    0.00049,
+    0.00576,
+    0.01064,
+    0.01247,
+    0.03894
+   ],
+   "settled": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false,
+    true
+   ],
+   "type": "torch.float32"
+  },
+  "only the asker in context, seed 1": {
+   "chunk": 512,
+   "device": "cpu",
+   "epochs": [
+    108,
+    20,
+    17,
+    26,
+    20,
+    17,
+    23,
+    17,
+    53,
+    130,
+    352,
+    583,
+    598
+   ],
+   "full card": [],
+   "last_epoch": 600,
+   "one_epoch": 17,
+   "seconds": 83.6,
+   "selection_loss": [
+    0.69764,
+    0.43739,
+    0.43937,
+    0.29586,
+    0.09513,
+    0.09009,
+    0.01717,
+    0.00577,
+    0.0003,
+    0.00062,
+    0.00382,
+    0.01602,
+    0.03939
+   ],
+   "settled": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false,
+    false
+   ],
+   "type": "torch.float32"
+  },
+  "only the asker in context, seed 2": {
+   "chunk": 512,
+   "device": "cpu",
+   "epochs": [
+    89,
+    30,
+    20,
+    25,
+    19,
+    16,
+    19,
+    580,
+    44,
+    17,
+    305,
+    391,
+    15
+   ],
+   "full card": [],
+   "last_epoch": 600,
+   "one_epoch": 18,
+   "seconds": 82.1,
+   "selection_loss": [
+    0.69517,
+    0.36066,
+    0.37308,
+    0.23828,
+    0.06092,
+    0.08969,
+    0.03049,
+    0.00349,
+    0.00027,
+    0.00293,
+    0.00594,
+    0.00778,
+    0.02607
+   ],
+   "settled": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "type": "torch.float32"
+  },
+  "only the candidates in context, seed 0": {
+   "chunk": 512,
+   "device": "cpu",
+   "epochs": [
+    77,
+    375,
+    182,
+    20,
+    44,
+    111,
+    36,
+    37,
+    20,
+    13,
+    15,
+    16,
+    21
+   ],
+   "full card": [],
+   "last_epoch": 415,
+   "one_epoch": 372,
+   "seconds": 55.6,
+   "selection_loss": [
+    0.69559,
+    0.00989,
+    0.06649,
+    0.09162,
+    6e-05,
+    0.00126,
+    4e-05,
+    0.0002,
+    0.0,
+    5e-05,
+    0.0001,
+    8e-05,
+    0.00012
+   ],
+   "settled": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "type": "torch.float32"
+  },
+  "only the candidates in context, seed 1": {
+   "chunk": 512,
+   "device": "cpu",
+   "epochs": [
+    108,
+    599,
+    32,
+    19,
+    46,
+    341,
+    61,
+    48,
+    13,
+    24,
+    47,
+    43,
+    70
+   ],
+   "full card": [],
+   "last_epoch": 600,
+   "one_epoch": 224,
+   "seconds": 82.0,
+   "selection_loss": [
+    0.69764,
+    0.04949,
+    0.11178,
+    0.08102,
+    0.00016,
+    0.00375,
+    0.0003,
+    8e-05,
+    6e-05,
+    2e-05,
+    2e-05,
+    0.00045,
+    0.00023
+   ],
+   "settled": [
+    true,
+    false,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "type": "torch.float32"
+  },
+  "only the candidates in context, seed 2": {
+   "chunk": 512,
+   "device": "cpu",
+   "epochs": [
+    89,
+    65,
+    34,
+    20,
+    39,
+    127,
+    23,
+    30,
+    12,
+    13,
+    14,
+    22,
+    22
+   ],
+   "full card": [],
+   "last_epoch": 167,
+   "one_epoch": 31,
+   "seconds": 22.8,
+   "selection_loss": [
+    0.69517,
+    0.03188,
+    0.12495,
+    0.10166,
+    0.00024,
+    0.00154,
+    7e-05,
+    2e-05,
+    4e-05,
+    5e-05,
+    7e-05,
+    6e-05,
+    0.00013
+   ],
+   "settled": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "type": "torch.float32"
+  },
+  "partner, seed 0": {
+   "chunk": 512,
+   "device": "cpu",
+   "epochs": [
+    77,
+    168,
+    30,
+    596,
+    461,
+    53,
+    20,
+    27,
+    20,
+    17,
+    25,
+    17,
+    34
+   ],
+   "full card": [],
+   "last_epoch": 600,
+   "one_epoch": 123,
+   "seconds": 88.4,
+   "selection_loss": [
+    0.69559,
+    0.03429,
+    0.06031,
+    0.03421,
+    0.00154,
+    0.00189,
+    5e-05,
+    0.0001,
+    1e-05,
+    0.00011,
+    0.00073,
+    0.00167,
+    0.00024
+   ],
+   "settled": [
+    true,
+    true,
+    true,
+    false,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "type": "torch.float32"
+  },
+  "partner, seed 1": {
+   "chunk": 512,
+   "device": "cpu",
+   "epochs": [
+    108,
+    78,
+    32,
+    597,
+    58,
+    382,
+    32,
+    14,
+    10,
+    12,
+    34,
+    27,
+    42
+   ],
+   "full card": [],
+   "last_epoch": 600,
+   "one_epoch": 107,
+   "seconds": 89.2,
+   "selection_loss": [
+    0.69764,
+    0.03944,
+    0.15236,
+    0.03059,
+    0.00131,
+    0.00787,
+    0.00035,
+    8e-05,
+    3e-05,
+    6e-05,
+    1e-05,
+    0.0002,
+    0.00075
+   ],
+   "settled": [
+    true,
+    true,
+    true,
+    false,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "type": "torch.float32"
+  },
+  "partner, seed 2": {
+   "chunk": 512,
+   "device": "cpu",
+   "epochs": [
+    89,
+    113,
+    567,
+    600,
+    171,
+    579,
+    15,
+    19,
+    11,
+    11,
+    19,
+    46,
+    30
+   ],
+   "full card": [],
+   "last_epoch": 600,
+   "one_epoch": 600,
+   "seconds": 90.2,
+   "selection_loss": [
+    0.69517,
+    0.04808,
+    0.05152,
+    0.02388,
+    0.00125,
+    0.00802,
+    0.00011,
+    9e-05,
+    7e-05,
+    5e-05,
+    8e-05,
+    0.0015,
+    9e-05
+   ],
+   "settled": [
+    true,
+    true,
+    false,
+    false,
+    true,
+    false,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "type": "torch.float32"
+  },
+  "role, seed 0": {
+   "chunk": 512,
+   "device": "cpu",
+   "epochs": [
+    110,
+    424,
+    94,
+    277,
+    595,
+    250,
+    597,
+    493,
+    579,
+    581,
+    498,
+    397,
+    594
+   ],
+   "full card": [],
+   "last_epoch": 600,
+   "one_epoch": 340,
+   "seconds": 73.2,
+   "selection_loss": [
+    0.34694,
+    0.07767,
+    0.111,
+    0.03642,
+    0.02153,
+    0.05817,
+    0.03289,
+    0.02922,
+    0.00399,
+    0.00484,
+    0.00395,
+    0.00601,
+    0.01492
+   ],
+   "settled": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    true,
+    false,
+    true,
+    false,
+    false,
+    true,
+    true,
+    false
+   ],
+   "type": "torch.float32"
+  },
+  "role, seed 1": {
+   "chunk": 512,
+   "device": "cpu",
+   "epochs": [
+    119,
+    598,
+    69,
+    231,
+    572,
+    296,
+    591,
+    399,
+    594,
+    582,
+    426,
+    300,
+    582
+   ],
+   "full card": [],
+   "last_epoch": 600,
+   "one_epoch": 325,
+   "seconds": 74.3,
+   "selection_loss": [
+    0.34697,
+    0.062,
+    0.13476,
+    0.04776,
+    0.03164,
+    0.06111,
+    0.03592,
+    0.03596,
+    0.00401,
+    0.00316,
+    0.00544,
+    0.00775,
+    0.0133
+   ],
+   "settled": [
+    true,
+    false,
+    true,
+    true,
+    false,
+    true,
+    false,
+    true,
+    false,
+    false,
+    true,
+    true,
+    false
+   ],
+   "type": "torch.float32"
+  },
+  "role, seed 2": {
+   "chunk": 512,
+   "device": "cpu",
+   "epochs": [
+    135,
+    403,
+    86,
+    272,
+    574,
+    442,
+    588,
+    599,
+    592,
+    564,
+    455,
+    357,
+    462
+   ],
+   "full card": [],
+   "last_epoch": 600,
+   "one_epoch": 321,
+   "seconds": 75.4,
+   "selection_loss": [
+    0.34688,
+    0.06849,
+    0.1131,
+    0.04231,
+    0.02887,
+    0.05149,
+    0.02988,
+    0.02618,
+    0.00379,
+    0.00248,
+    0.00431,
+    0.0062,
+    0.00979
+   ],
+   "settled": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    true,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ],
+   "type": "torch.float32"
+  }
+ },
+ "format": "sentence_shape_development/1",
+ "kinds": [
+  "noun",
+  "conditional"
+ ],
+ "layers that did not settle": {
+  "only the asker in context, seed 0": [
+   11
+  ],
+  "only the asker in context, seed 1": [
+   11,
+   12
+  ],
+  "only the asker in context, seed 2": [
+   7
+  ],
+  "only the candidates in context, seed 1": [
+   1
+  ],
+  "partner, seed 0": [
+   3
+  ],
+  "partner, seed 1": [
+   3
+  ],
+  "partner, seed 2": [
+   2,
+   3,
+   5
+  ],
+  "role, seed 0": [
+   4,
+   6,
+   8,
+   9,
+   12
+  ],
+  "role, seed 1": [
+   1,
+   4,
+   6,
+   8,
+   9,
+   12
+  ],
+  "role, seed 2": [
+   4,
+   6,
+   7,
+   8,
+   9
+  ]
+ },
+ "machine": {
+  "free_disk_gb": 12.73,
+  "free_memory_gb": 10.99,
+  "load": 0.0
+ },
+ "note": "the development kinds decide nothing",
+ "partner without a projection, by shape and layer": {
+  "conditional": {
+   "nested": [
+    0.48047,
+    0.44141,
+    0.45703,
+    0.45703,
+    0.44141,
+    0.44531,
+    0.39844,
+    0.39062,
+    0.35156,
+    0.35547,
+    0.39062,
+    0.37109,
+    0.35938
+   ],
+   "side": [
+    0.51953,
+    0.5625,
+    0.53906,
+    0.54297,
+    0.57812,
+    0.59375,
+    0.60156,
+    0.61719,
+    0.70703,
+    0.66797,
+    0.64453,
+    0.62891,
+    0.59375
+   ]
+  },
+  "noun": {
+   "nested": [
+    0.45312,
+    0.42578,
+    0.42188,
+    0.46094,
+    0.43359,
+    0.45312,
+    0.39453,
+    0.39453,
+    0.48047,
+    0.49219,
+    0.52344,
+    0.52734,
+    0.52344
+   ],
+   "side": [
+    0.54688,
+    0.60547,
+    0.59766,
+    0.6875,
+    0.64062,
+    0.62109,
+    0.61328,
+    0.625,
+    0.75391,
+    0.75,
+    0.73047,
+    0.72656,
+    0.73438
+   ]
+  }
+ },
+ "receipt": {
+  "bounds": {
+   "free_disk_gb": 3.0,
+   "free_memory_gb": 5.0,
+   "load": 2.0,
+   "memory_gb": 4.0,
+   "minutes": 120,
+   "threads": 4
+  },
+  "code_sha256": {
+   "layerwise_word_sense/dev_pool.py": "1701c725e75ef22a3f868cccfcc26048ceca9f6af95a8e2717a92cb8ee67f15f",
+   "layerwise_word_sense/dev_review.py": "695fe4aa15c4db8af2dd9ec443af7c9c38349167d09d7a1e895b35cfda2a20b2",
+   "layerwise_word_sense/dictionary.py": "2cef967466b54e1330af105b82e8e3e6d8673c171d6b5d94ee733165dbd608b3",
+   "layerwise_word_sense/export_layers.py": "212d137163197853ed7d4594017b6db96c2ef5405abb992a9c39e27d87c0c4e0",
+   "layerwise_word_sense/lens.py": "be7d7718eebe1bbaae27040041ab842c821df92b85363d475939d3a533af44ea",
+   "layerwise_word_sense/masking.py": "463954e144287aa2c7bc68208cd17f78d6cc484f732910890b5014ed90b01404",
+   "layerwise_word_sense/metrics.py": "f4ab2a611252749861bbc784ea3d76748062d911a183a47635665d3596d7d886",
+   "layerwise_word_sense/pool_plan.py": "8b0f4d4166d88a8bd9a489de4dd82c294ff5ec8c99a27e2a99c684ed924395a7",
+   "layerwise_word_sense/pool_run.py": "037773eb8259a4f1a7047476c5153c0d9dff22f47efc28fcc4e3bfca924a5d98",
+   "layerwise_word_sense/words.py": "11a49a73a658c91d63b5dbf6c93a12f8727cf31774df0b8444036c83d1a6597f",
+   "masked_sense_mapping/geometry.py": "272864f4ede9b089e442058c01f6f4dfe25b9217ca732b44b1f3bd3df2615532",
+   "sentence_shape_transfer/interval.py": "458c0d87489d2405c040a4379a4032e26fd4f41d1445ddac120bc74cd4abd0be",
+   "sentence_shape_transfer/shape_plan.py": "45f139df50b192a0b430d6a62ee6cfd8ab6d2c8399a6f173b2608657a1261fa4",
+   "sentence_shape_transfer/shape_pool.py": "dcde3fd86a4c13969d8b0b7891e0a2964fc83eff658a98944735db4cc3f28f9c",
+   "sentence_shape_transfer/shape_read.py": "9973fa5478b6ab2cdbe8a598790a4983be3a780f0516e465a4597c59dfa5f7ec",
+   "sentence_shape_transfer/shape_review.py": "0ae6f74b73ebff99e1b6c31c66f2e9fca8412204c0e5de8ef9f8277a019f759b",
+   "sentence_shape_transfer/shape_run.py": "90f19b9c9db9e157b1e6dcbcd1b501c2039ffa2c32a35697ae2e01e15050fcd3",
+   "sentence_shape_transfer/shape_surface.py": "b8634d664d1047a063f80212afa818ea0c53fc0c033b5a66209d33437ef0f706",
+   "word_pair_depth/pair_chunks.py": "9d838d317a48e88b49001450c63c938d194fd65b28bdd9fae9e926eafced6a67",
+   "word_pair_depth/pair_packets.py": "b4cd880b1f148f390c67f8a15c77a3627ac2e8710ac1dd4c677572f1f69d9feb",
+   "word_pair_depth/pair_plan.py": "a01914a856be7b67dfcea6dc4538c843e430d7119d2c887f2d267cc7025263fe",
+   "word_pair_depth/pair_pool.py": "3c124ee14fac809150cdfbabf37aa827ba496e62803a543093d4b710c060b120",
+   "word_pair_depth/pair_review.py": "22019f08fb0ae0b804ae37e20dcdfa316eccb9146b557d5bb08ce3b3e7af40c9",
+   "word_pair_depth/pair_run.py": "eb2db0fb01068d8b9d67691efa9f77b0585175aec4fe098ff21748e17a490f4f",
+   "word_pair_depth/pair_set.py": "ec30ce11421f7bc5ebfe68a3f97f6746b701e38264ad40185845aa2802adecf8"
+  },
+  "commit": "ad649b5c80b99b36c91eb9e02693547266f8ec64",
+  "format": "sentence_shape_receipt/1",
+  "gate": {
+   "reviewed": "dot, Jan 1, 2027, at 9a5bb722c"
+  },
+  "inputs_sha256": "6892b1bd6daf7b2ca5fecd344a344fda32cd8b5d9f39c5db7d93f314a463c5cb",
+  "libraries": {
+   "blas": "scipy-openblas 0.3.29",
+   "machine": "x86_64",
+   "numpy": "2.2.6",
+   "python": "3.10.12",
+   "system": "Linux",
+   "tokenizers": "0.22.2",
+   "torch": "2.13.0",
+   "transformers": "5.14.1"
+  },
+  "model": {
+   "embedding_sha256": "ca6b51539e1d8c14f11e946a2e6f87a2f547aa0f8d17c15f1c92299d51cd8105",
+   "hidden": 768,
+   "layers": 13,
+   "model": "bert-base-uncased",
+   "resolved_commit": "86b5e0934494bd15c9632b12f734a8a67f723594",
+   "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+   "vocab_sha256": "a240c9abbd82e5b969f5681fb7c3f633609db3e4383964ade85bd16f03fbda9b"
+  },
+  "places": {
+   "began": "/home/s243a/sentence_shape_run_v1/develop/bert_began_to_read.json",
+   "out": "/home/s243a/sentence_shape_run_v1/develop/shape_development_v1.json",
+   "receipt": "/home/s243a/sentence_shape_run_v1/develop/receipt.json",
+   "states": "/home/s243a/sentence_shape_run_v1/develop/states.npy",
+   "work": "/home/s243a/sentence_shape_run_v1/develop/work"
+  },
+  "plan_sha256": "7c8310cdd3c18e7dab5ffdb0137c1dac841f2a144b721731a5bfa358c8a35795",
+  "settings": {
+   "limit": 600,
+   "lr": 0.001,
+   "patience": 40
+  },
+  "stage": "develop",
+  "threads": 4
+ },
+ "receipt_sha256": "77bf495824ba506ae16223ec53d7ba7541d04bfef09e65bea6a070a56898c848",
+ "rehearsal": false,
+ "roster": {
+  "fits": {
+   "only the asker in context, seed 0": "e758aa239db8cc393b920596ec1aaf7ecb6ef8aeb189a164366d87e98aaec61e",
+   "only the asker in context, seed 1": "32ff20999ce8192a9a18ac257b3c2f53444fe6336d14000c1dbf35eb40ae10a4",
+   "only the asker in context, seed 2": "ecdde44bfa937ed9b065fa9cc49395bbb5120a879fefc7f1d72e2adcb9c00d1a",
+   "only the candidates in context, seed 0": "e1b2fc4671a717b33ad8480f14a5bb6411af9044c21e433ceb4af903b06771b2",
+   "only the candidates in context, seed 1": "dba1682c70b2e62bdf97903334768099136f04cc3cf14f198971eb81deca17e5",
+   "only the candidates in context, seed 2": "a4afcf3865ce0ed27b5b2b0616178775456b4a00ee503adf53b6f7d9ddcd9b9b",
+   "partner, seed 0": "0adae8d417aff5c63dd84cf9197dadd1fe92575469e8ff185aa4c1e4723fe14b",
+   "partner, seed 1": "b49ae7d7e1bae7326a11ee5052429ddee7225f6177cb1a49c6a23f6b6a6b13f2",
+   "partner, seed 2": "c20d2062b0faa1736dd786a6046f70658e8d50932d18c8a18f33f9968c34c8e2",
+   "role, seed 0": "de56cc57a9d7030b079742d8f31f5ef7f3744f6ed4720c03b37cb0970144fb5f",
+   "role, seed 1": "93a815d830ec9212a0b928c438338719916e81b33b8260979884491c5164f1b9",
+   "role, seed 2": "470f56dbb62e58f59efa0e1e0327f199f2acc68d570399419ae1bcd378683e61",
+   "surface only": "368f4cea4f62faef1d3eef25bc3bfc4cf7c16765ededef395c19546d0b616b21"
+  },
+  "stamp": "c6565021dfdc1726c763ef77b26e63c18ed9946e7a03c04ce4e4ce1441638728"
+ },
+ "rules": {
+  "development run": "trains every readout and scores the two development kinds. It decides nothing about the idea. No held-out sentence is made into an input",
+  "epoch": "each layer keeps the epoch with the lowest log loss on the 8 selecting sets, which have the training shapes, and stops after 40 without a new one. A new one must be lower by 0.0001",
+  "five kinds and no more": "no kind is added, whatever the development run shows. No score changes a kind, a wording, a layer or the rule",
+  "gates": "one for each stage. The held stage opens only for one finished development report, by digest, after John's approval. A real run has fixed places and marks the stage as used right before BERT reads anything. Going on after that needs John's word",
+  "held-out run": "once. It trains nothing: it takes the readouts, scales, temperatures and surface-only controls of the development run by digest",
+  "interval": "a nominal 95% t interval with 4 degrees of freedom: the variance of the kinds' means over 5 plus the variance of the sets' means over 24. A rule for these five selected kinds, not a 95% test for all kinds of sentence",
+  "layer 0": "for every partner arm, seed, readout, set, kind, order and question the two margins of a twin must be opposite numbers, also with a name hidden, or the run stops. So each twin gives exactly one half",
+  "low and high": "the mean share right over layers 4, 5 and 6, and over layers 8, 9 and 10",
+  "one name hidden": "a second copy of every held-out sentence. The readouts aren't trained again. Exploratory: split by whether the hidden person asks, is the partner, is the other candidate or is none of these, beside the same questions with nothing hidden. A twin swaps partner and other candidate, so these two are only balanced together",
+  "partner": "asker times one projection, candidate times another, the larger dot product wins. All four people ask",
+  "reported beside the rule": "every shape and layer, one kind left out, one verb left out, people only, the crossed bootstrap, each seed, one epoch for all layers, log loss with one temperature per layer, shares below one half counted as one half, the three kinds where the first and third person do it and the two where the second and fourth do, and partner gain minus role gain. None of these decides",
+  "role": "one projection, then one two-way choice: did this person do it? Not balanced against place, so places alone stand beside it",
+  "states": "every coordinate less its mean and over its SD, from the training sentences of that layer",
+  "surface only, simple": "a linear readout of places, small words, marks and their order, trained on the eight training shapes without BERT, in the development run only",
+  "surface only, strong": "a two-layer transformer trained from zero on the same shapes, people, verbs and adverbs as kinds of word. One small word in ten is swapped for an unknown one in training, since new shapes hold new words. Eight seeds, 400 steps, in the development run only",
+  "the test": "five held-out kinds of sentence, two shapes each. It holds if both parts do. Part 1: high minus low is at least 0.10 on average and its interval is above 0. Part 2: the interval of high is above one half",
+  "tie": "counts one half",
+  "training": "all sentences in every step, Adam, log loss, each layer by itself and weighted alike. Nothing is masked",
+  "weights": "seeds averaged, then the four questions of a sentence, its four orders and its two shapes. Every kind weighs the same, and every set of people"
+ },
+ "sets": 16,
+ "share right by layer": {
+  "only the asker in context": [
+   0.5,
+   0.49284,
+   0.49382,
+   0.52637,
+   0.59635,
+   0.62435,
+   0.76628,
+   0.82682,
+   0.83105,
+   0.8291,
+   0.8304,
+   0.80827,
+   0.77507
+  ],
+  "only the candidates in context": [
+   0.5,
+   0.52539,
+   0.52962,
+   0.5485,
+   0.69889,
+   0.70833,
+   0.81055,
+   0.889,
+   0.9069,
+   0.8903,
+   0.87956,
+   0.87728,
+   0.87533
+  ],
+  "partner": [
+   0.5,
+   0.50098,
+   0.55599,
+   0.50716,
+   0.73503,
+   0.73177,
+   0.8278,
+   0.96354,
+   0.99186,
+   0.99316,
+   0.98372,
+   0.97786,
+   0.97591
+  ],
+  "role": [
+   0.56901,
+   0.58171,
+   0.59212,
+   0.54036,
+   0.60938,
+   0.59538,
+   0.64486,
+   0.69661,
+   0.7972,
+   0.82552,
+   0.78125,
+   0.76172,
+   0.7526
+  ]
+ },
+ "share right by shape and layer": {
+  "only the asker in context": {
+   "conditional": {
+    "nested": [
+     0.49089,
+     0.4401,
+     0.36719,
+     0.41146,
+     0.46745,
+     0.56641,
+     0.78776,
+     0.79948,
+     0.77083,
+     0.75391,
+     0.72396,
+     0.68359,
+     0.64453
+    ],
+    "side": [
+     0.50911,
+     0.54427,
+     0.64062,
+     0.67448,
+     0.76042,
+     0.8151,
+     0.90885,
+     0.95182,
+     0.98828,
+     0.97917,
+     0.98958,
+     0.96615,
+     0.90755
+    ]
+   },
+   "noun": {
+    "nested": [
+     0.51432,
+     0.3776,
+     0.41406,
+     0.71484,
+     0.76042,
+     0.79297,
+     0.85026,
+     0.76823,
+     0.66927,
+     0.63932,
+     0.64844,
+     0.64844,
+     0.65104
+    ],
+    "side": [
+     0.48568,
+     0.60938,
+     0.55339,
+     0.30469,
+     0.39714,
+     0.32292,
+     0.51823,
+     0.78776,
+     0.89583,
+     0.94401,
+     0.95964,
+     0.9349,
+     0.89714
+    ]
+   }
+  },
+  "only the candidates in context": {
+   "conditional": {
+    "nested": [
+     0.49089,
+     0.42969,
+     0.33333,
+     0.38932,
+     0.59505,
+     0.7474,
+     0.99089,
+     0.98438,
+     0.91667,
+     0.89714,
+     0.85938,
+     0.85677,
+     0.86849
+    ],
+    "side": [
+     0.50911,
+     0.6263,
+     0.73177,
+     0.69792,
+     0.92839,
+     0.90755,
+     0.99089,
+     0.9974,
+     0.9987,
+     0.9987,
+     1.0,
+     0.9987,
+     0.98958
+    ]
+   },
+   "noun": {
+    "nested": [
+     0.51432,
+     0.35677,
+     0.45052,
+     0.60286,
+     0.75521,
+     0.82161,
+     0.81641,
+     0.875,
+     0.80599,
+     0.74609,
+     0.72266,
+     0.73307,
+     0.74609
+    ],
+    "side": [
+     0.48568,
+     0.6888,
+     0.60286,
+     0.50391,
+     0.51693,
+     0.35677,
+     0.44401,
+     0.69922,
+     0.90625,
+     0.91927,
+     0.9362,
+     0.92057,
+     0.89714
+    ]
+   }
+  },
+  "partner": {
+   "conditional": {
+    "nested": [
+     0.49089,
+     0.34766,
+     0.27734,
+     0.3112,
+     0.61719,
+     0.73307,
+     0.97396,
+     0.97656,
+     0.99219,
+     0.98958,
+     0.97135,
+     0.96354,
+     0.94922
+    ],
+    "side": [
+     0.50911,
+     0.66146,
+     0.8151,
+     0.71875,
+     0.86458,
+     0.88151,
+     0.9974,
+     1.0,
+     0.99609,
+     0.98958,
+     0.98828,
+     0.98307,
+     0.98307
+    ]
+   },
+   "noun": {
+    "nested": [
+     0.51432,
+     0.34245,
+     0.46354,
+     0.80599,
+     0.92969,
+     0.95573,
+     0.99219,
+     0.98437,
+     0.98698,
+     0.99479,
+     0.97656,
+     0.96484,
+     0.97266
+    ],
+    "side": [
+     0.48568,
+     0.65234,
+     0.66797,
+     0.19271,
+     0.52865,
+     0.35677,
+     0.34766,
+     0.89323,
+     0.99219,
+     0.9987,
+     0.9987,
+     1.0,
+     0.9987
+    ]
+   }
+  },
+  "role": {
+   "conditional": {
+    "nested": [
+     0.6276,
+     0.59896,
+     0.6237,
+     0.61979,
+     0.67708,
+     0.62891,
+     0.6263,
+     0.66797,
+     0.77083,
+     0.74479,
+     0.67448,
+     0.69792,
+     0.70573
+    ],
+    "side": [
+     0.6276,
+     0.65234,
+     0.65495,
+     0.47917,
+     0.51172,
+     0.60026,
+     0.64193,
+     0.63021,
+     0.70052,
+     0.73698,
+     0.69531,
+     0.6888,
+     0.65495
+    ]
+   },
+   "noun": {
+    "nested": [
+     0.51042,
+     0.60026,
+     0.6237,
+     0.57943,
+     0.72526,
+     0.67448,
+     0.8099,
+     0.85286,
+     0.90755,
+     0.92318,
+     0.89844,
+     0.8737,
+     0.86589
+    ],
+    "side": [
+     0.51042,
+     0.47526,
+     0.46615,
+     0.48307,
+     0.52344,
+     0.47786,
+     0.5013,
+     0.63542,
+     0.8099,
+     0.89714,
+     0.85677,
+     0.78646,
+     0.78385
+    ]
+   }
+  }
+ },
+ "states": {
+  "different at layer 0": 484,
+  "layer0_max_relative_deviation": 0.0,
+  "states": 6144
+ },
+ "the rule": {
+  "gain": 0.22472,
+  "high": 0.98958,
+  "low": 0.76487
+ },
+ "used": {
+  "memory_gb": 1.29,
+  "minutes": 15.81,
+  "peak_memory_gb": 1.75
+ },
+ "without BERT": {
+  "role from places": {
+   "all four places": {
+    "adverbial active, nested": 1.0,
+    "adverbial active, side": 1.0,
+    "adverbial passive, nested": 1.0,
+    "adverbial passive, side": 1.0,
+    "conditional, nested": 0.5,
+    "conditional, side": 0.5,
+    "noun, nested": 0.5,
+    "noun, side": 0.5,
+    "relative active, nested": 1.0,
+    "relative active, side": 1.0,
+    "relative passive, nested": 1.0,
+    "relative passive, side": 1.0
+   },
+   "own place": {
+    "adverbial active, nested": 0.875,
+    "adverbial active, side": 0.875,
+    "adverbial passive, nested": 0.625,
+    "adverbial passive, side": 0.625,
+    "conditional, nested": 0.5,
+    "conditional, side": 0.5,
+    "noun, nested": 0.75,
+    "noun, side": 0.75,
+    "relative active, nested": 0.625,
+    "relative active, side": 0.625,
+    "relative passive, nested": 0.875,
+    "relative passive, side": 0.875
+   }
+  },
+  "shapes of": "develop",
+  "simple": {
+   "adverbial active, nested": 1.0,
+   "adverbial active, side": 1.0,
+   "adverbial passive, nested": 1.0,
+   "adverbial passive, side": 1.0,
+   "conditional, nested": 1.0,
+   "conditional, side": 0.0,
+   "noun, nested": 1.0,
+   "noun, side": 0.0,
+   "relative active, nested": 1.0,
+   "relative active, side": 1.0,
+   "relative passive, nested": 1.0,
+   "relative passive, side": 1.0
+  },
+  "strong": {
+   "adverbial active, nested": 1.0,
+   "adverbial active, side": 1.0,
+   "adverbial passive, nested": 1.0,
+   "adverbial passive, side": 1.0,
+   "conditional, nested": 0.9375,
+   "conditional, side": 0.0625,
+   "noun, nested": 0.25,
+   "noun, side": 0.75,
+   "relative active, nested": 1.0,
+   "relative active, side": 1.0,
+   "relative passive, nested": 1.0,
+   "relative passive, side": 1.0
+  },
+  "strong, mean over the new shapes by seed": [
+   0.5,
+   0.5,
+   0.5,
+   0.5,
+   0.5,
+   0.5,
+   0.5,
+   0.5
+  ]
+ }
+}

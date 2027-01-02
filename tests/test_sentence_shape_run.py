@@ -402,6 +402,22 @@ class RealGates(unittest.TestCase):
         with self.refused("isn't started twice"):
             self.go("held", "--real")
 
+    def test_the_committed_development_report(self):
+        """The report of the one real run fits together, and the held stage would take it only on an approval that names it."""
+        path = T.HERE / "results" / "shape_development_v1.json"
+        sha, plan = hashlib.sha256(path.read_bytes()).hexdigest(), P.check()
+        self.assertEqual(sha, "0e0a17966b29a2eaaa8e1c6edfecdee98d2b12d813b673b375c91453df414e0c")
+        was = json.loads(path.read_text())
+        now = was["receipt"]
+        self.assertEqual((now["plan_sha256"], now["commit"], was["rules"]), (P.PLAN_SHA, "ad649b5c80b99b36c91eb9e02693547266f8ec64", P.RULES))
+        here = T.HERE.parent
+        self.assertEqual({f: hashlib.sha256((here / f).read_bytes()).hexdigest() for f in now["code_sha256"]}, now["code_sha256"])
+        self.gates["held"] = {"approved": "John", "development_sha256": sha, "commit": now["commit"]}
+        self.assertEqual(T.development(path, False, now, plan)[1], sha)
+        self.gates["held"]["development_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "approved"):
+            T.development(path, False, now, plan)
+
     def test_after_a_stop(self):
         self.gates["develop"] = {"reviewed": "dot"}
         self.stop = True

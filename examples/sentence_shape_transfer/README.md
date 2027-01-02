@@ -1,6 +1,6 @@
 # Sentences for the shape-transfer test
 
-Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **The pretrained BERT has read none of these sentences.** In a rehearsal for time and memory a BERT with random weights did, which says nothing about them. The run's code is written. Each stage has its own gate in `shape_gate.json`, and needs John's own yes.
+Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **The pretrained BERT has read the training, selecting and development sentences, once, and none of the held-out ones.** In a rehearsal for time and memory a BERT with random weights read those too, which says nothing about them. Each stage has its own gate in `shape_gate.json`, and needs John's own yes.
 
 | File | What it holds |
 |---|---|
@@ -17,6 +17,7 @@ Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **The pret
 | `shape_plan.py`, `results/shape_plan_v1.json` | Every rule of the run and the digests of its inputs, pinned |
 | `shape_run.py`, `shape_gate.json` | The run in two stages, development and held out, and the gate of each |
 | `shape_surface.py` | The controls that never see BERT |
+| `results/shape_development_v1.json`, `plot_development.py` | The development run's report, byte for byte as it came back, and its chart |
 
 ```
 python3 examples/sentence_shape_transfer/shape_pool.py          # every rule, and exactly one half from names and places
@@ -101,6 +102,32 @@ Two stages, in `shape_run.py`. Each refuses changed inputs, rules, code or libra
 **Rehearsed on made-up states.** With a link that only the high layers carry over, the rule says both parts hold (low 0.50, high 0.95). With a link in every layer, only part 2. With none, neither. With a BERT of real size and random weights, both stages gave one half everywhere (neither part) and took at most 1.9 GB.
 
 **A rehearsal never tries the surface-only controls on a held-out shape.** On the two development kinds, tried here: the simple one gets 0% side by side and 100% nested, and the strong one about one half over each twin. So neither carries over there.
+
+## The development run: done once, decides nothing
+
+It ran on John's PC on Jan 2, 2027, 01:18 to 01:34 UTC, at `ad649b5c8`: 15.8 minutes, at most 1.75 GB, processor only. Its receipt, inputs, plan, code, model, states and roster fit together and equal this checkout. The held-out stage is still shut, and no held-out sentence was made into an input.
+
+![Share right by layer on the two practice kinds](results/shape_development_v1.png)
+
+| Two practice kinds, 16 sets | Layers 4 to 6 | Layers 8 to 10 | Gain |
+|---|---|---|---|
+| **Who did it with whom** | 0.765 | 0.990 | 0.225 |
+| *The news that …* | 0.685 | 0.991 | 0.306 |
+| *Had … not …* | 0.845 | 0.988 | 0.143 |
+| Only the asker read in context | 0.662 | 0.830 | 0.168 |
+| Only the candidates read in context | 0.739 | 0.892 | 0.153 |
+| Did this one person do it (role) | 0.617 | 0.801 | 0.185 |
+
+Drawing the sets again gives a gain of 0.213 to 0.236. That covers new people in these two kinds, not new kinds of sentence. Each seed alone: 0.221 to 0.230.
+
+- **The low layers aren't just unsure, they are often wrong the same way.** On *the news that …* with the events side by side, layers 5 and 6 are right about 35% of the time, below guessing. Layer 7 gets 89%, layer 8 gets 99%. At those same layers the nested shape is right 96% and 99% of the time.
+- **Where the change comes differs by kind.** *Had … not …* is at 97% or more in both shapes from layer 6, so its gain comes from layers 4 and 5.
+- **The role question gains nearly as much** (0.185 against 0.225). So the gain isn't shown to be special to pairs of words: reading any role off a new shape may be what gets better. Role isn't balanced against place, so the two gains compare only loosely.
+- **Above layer 7 there is little room left,** so the high layers can't be told apart here.
+- **Without BERT** neither control carries over: both get one half over each pair of shapes.
+- **Did the readouts settle?** All did at layers 8 to 10. In the low band one of nine didn't: layer 5, seed 2, whose best epoch was 579 of at most 600. The other unsettled ones of the main arm are at layers 2 and 3. Nothing is trained again.
+
+**What it means for the held-out run.** The numbers show that the readouts work and that the rule has room to say yes or no. They come from the two kinds that were used to practise, so they are no evidence for the idea, and they change no kind, wording, layer or rule.
 
 ## The interval and the rule
 
