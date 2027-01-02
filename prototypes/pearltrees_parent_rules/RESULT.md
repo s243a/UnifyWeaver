@@ -66,6 +66,10 @@ percentages above.
 Nothing in the rules. By the plan, this outcome means the numbers are written up and no rule moves. A test that could tell
 the rules apart needs new folders, and enough of them where John already had folders for two or more of the parents.
 
+**Another limit, noticed after the score.** Housekeeping categories, such as `Container_categories`, were included among the
+candidates. So part of a lead over a blind pick may reflect avoiding them. How common they are in this set isn't known, and
+nothing was scored again.
+
 The plan's limits still hold. The main parent is the one John chose, not necessarily the best one. Nearly half of the folders lie in
 one branch, and how he browsed may have shaped where things went.
 
