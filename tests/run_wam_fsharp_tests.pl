@@ -191,7 +191,14 @@ run_one(RelPath, Label, Goal, Status) :-
     format('~n──── ~w ────~n', [Label]),
     format('     ~w~n', [RelPath]),
     catch(
-        (   term_to_atom(Goal, GoalAtom),
+        (   % Some legacy suites accumulate a test_failed/0 flag but return
+            % true from each assertion. Selected goals bypass their full
+            % runner's final flag check, so enforce it in this subprocess.
+            CheckedGoal = (Goal,
+                           (current_predicate(test_failed/0)
+                            -> \+ test_failed
+                            ;  true)),
+            term_to_atom(CheckedGoal, GoalAtom),
             process_create(path(swipl),
                 ['-q', '-l', AbsPath, '-g', GoalAtom, '-t', 'halt'],
                 [stdout(std), stderr(std), process(Pid)]),
