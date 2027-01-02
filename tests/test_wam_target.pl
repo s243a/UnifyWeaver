@@ -1842,7 +1842,10 @@ aw_witnesses(Items, Regs) :-
 %  that is compiled in line is one of them, and inside it a variable that was
 %  unbound before it may be bound. gb_free/2 keeps the lowering.
 :- dynamic user:gb_agg/2, user:gb_term/2, user:gb_ite/2, user:gb_disj/2, user:gb_in_then/2,
-           user:gb_in_goal/2, user:gb_two/2, user:gb_unify/2, user:gb_free/2, user:gb_free_last/2.
+           user:gb_in_goal/2, user:gb_two/2, user:gb_unify/2, user:gb_free/2, user:gb_free_last/2,
+           user:gb_call/2, user:gb_call_any/2, user:gb_call_in/2, user:gb_arg/2, user:gb_univ/2,
+           user:gb_functor/2, user:gb_copy/2, user:gb_bag/2, user:gb_terms/2, user:gb_other/2,
+           user:gb_alias/2, user:gb_inside/2, user:gb_seen/2, user:gb_new/2, user:gb_m_any/1, user:gb_m_in/1.
 user:gb_agg(T, N) :- findall(X, bv_p(X), _), T = f(1), T =.. [N, _], bv_p(_).
 user:gb_term(T, N) :- findall(X, bv_p(X), [T]), T =.. [N, _], bv_p(_).
 user:gb_ite(T, N) :- ( bv_p(1) -> true ; true ), T = f(1), T =.. [N, _], bv_p(_).
@@ -1851,20 +1854,39 @@ user:gb_in_then(T, N) :- ( bv_p(1) -> T = f(1), T =.. [N, _] ; true ), bv_p(_).
 user:gb_in_goal(T, N) :- findall(T, ( bv_p(T), T =.. [N, _] ), _), bv_p(_).
 user:gb_two(T, N) :- findall(X, bv_p(X), _), findall(X, bv_p(X), _), T = f(1), T =.. [N, _].
 user:gb_unify(T, N) :- bv_p(L), L = [T], T =.. [N, _], bv_p(_).
+% a goal binds T inside one of its arguments
+user:gb_call(T, N) :- bv_p(f(T)), T =.. [N, _], bv_p(_).
+user:gb_call_any(T, N) :- gb_m_any(T), T =.. [N, _], bv_p(_).
+user:gb_call_in(T, N) :- gb_m_in(f(T)), T =.. [N, _], bv_p(_).
+user:gb_arg(T, N) :- arg(1, f(T), g(1)), T =.. [N, _], bv_p(_).
+user:gb_univ(T, N) :- bv_p(X), X =.. [_, T], T =.. [N, _], bv_p(_).
+user:gb_functor(T, N) :- functor(f(1), T, _), functor(T, N, 1), bv_p(_).
+user:gb_copy(T, N) :- copy_term(f(g(1)), f(T)), T =.. [N, _], bv_p(_).
+user:gb_bag(T, N) :- bagof(X, bv_p(X-T), _), T =.. [N, _], bv_p(_).
+user:gb_terms(T, N) :- f(T) = f(g(1)), T =.. [N, _], bv_p(_).
+user:gb_alias(T, N) :- T = U, var(T), U = f(1), T =.. [N, _], bv_p(_).
+user:gb_inside(T, N) :- S = g(T), var(T), S =.. [g, f(1)], T =.. [N, _], bv_p(_).
+user:gb_seen(T, N) :- bv_p(N), T =.. [N, _], bv_p(_).
+user:gb_new(T, N) :- bv_p(X), X > 1, T =.. [N, _], bv_p(_).
+user:gb_other(T, N) :- bv_p(f(_)), \+ bv_p(f(T)), T =.. [N, _], bv_p(_).
 user:gb_free(T, N) :- findall(X, bv_p(X), _), T =.. [N, _], bv_p(_).
 user:gb_free_last(T, N) :- ( bv_p(1) -> true ; true ), T =.. [N, _].
 
 test_wam_binding_context_after_construct :-
     Test = 'WAM: the binding state of a goal after or inside a construct',
     Names = [gb_agg, gb_term, gb_ite, gb_disj, gb_in_then, gb_in_goal, gb_two, gb_unify, gb_free,
-             gb_free_last],
+             gb_free_last, gb_call, gb_call_any, gb_call_in, gb_arg, gb_univ, gb_functor, gb_copy,
+             gb_bag, gb_terms, gb_alias, gb_inside, gb_seen, gb_new, gb_other],
     findall(D, ( member(P, Names), D =.. [P, -, +] ), Modes),
     setup_call_cleanup(
-        maplist([M, Ref]>>assertz(user:mode(M), Ref), Modes, Refs),
-        findall(P, ( member(P, Names), wam_target:compile_predicate_to_wam(user:P/2, [], Code),
-                     sub_string(Code, _, _, _, "put_structure_dyn") ), Lowered),
+        maplist([M, Ref]>>assertz(user:mode(M), Ref), [gb_m_any(?), gb_m_in(+)|Modes], Refs),
+        findall(Opts-P, ( member(Opts, [[put_structure_dyn(true), inline_bagof_setof(true)],
+                                        [inline_bagof_setof(true)]]),
+                          member(P, Names), wam_target:compile_predicate_to_wam(user:P/2, Opts, Code),
+                          sub_string(Code, _, _, _, "put_structure_dyn") ), Lowered0),
         maplist(erase, Refs)),
-    (   Lowered == [gb_free, gb_free_last]
+    findall(P, ( member([O|_]-P, Lowered0), O == put_structure_dyn(true) ), Lowered),
+    (   Lowered == [gb_free, gb_free_last, gb_new, gb_other], same_length(Lowered0, Lowered)
     ->  pass(Test)
     ;   fail_test(Test, Lowered)
     ).
@@ -1921,6 +1943,23 @@ nc_local(Items) :-
 nc_clause_cut(builtin_call(B, _)) :- text_to_string(B, "!/0").
 
 %% Run all tests
+% once/1 and forall/2 expand to an if-then-else, whose condition can be a
+% variable. That is a goal of its own, call/1.
+test_wam_variable_goal_in_construct :-
+    Test = 'WAM: a variable goal in once/1 and forall/2 is call/1',
+    setup_call_cleanup(
+        ( assertz((user:var_goal_once(G) :- once(G))),
+          assertz((user:var_goal_forall(G, T) :- forall(G, T))) ),
+        (   forall(( member(PI-Calls, [var_goal_once/1-1, var_goal_forall/2-2]),
+                     member(Options, [[], [ite_use_y_level(true)]]) ),
+                   ( compile_predicate_to_wam(PI, Options, Code),
+                     findall(x, sub_atom(Code, _, _, _, 'call call/1, 1'), Xs),
+                     length(Xs, Calls) ))
+        ->  pass(Test)
+        ;   fail_test(Test, 'no call/1 for the variable')
+        ),
+        ( retractall(user:var_goal_once(_)), retractall(user:var_goal_forall(_, _)) )).
+
 run_tests :-
     format('~n========================================~n'),
     format('WAM Target Test Suite~n'),
@@ -1968,6 +2007,7 @@ run_tests :-
     test_wam_branch_var_init_place,
     test_wam_branch_var_check_fails_closed,
     test_wam_nested_cut_is_local_to_condition,
+    test_wam_variable_goal_in_construct,
     test_wam_xreg_not_reused_within_clause,
     test_wam_sole_negation_frame_gate,
     test_wam_a2_indexing,

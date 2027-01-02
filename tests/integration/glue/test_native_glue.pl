@@ -225,7 +225,7 @@ test_pipeline_orchestration :-
         [],
         Pipeline3
     ),
-    assert_contains(Pipeline3, 'python3 "parse.py"', 'Pipeline includes Python'),
+    assert_contains(Pipeline3, '"$_uw_py" "parse.py"', 'Pipeline includes Python'),
     assert_contains(Pipeline3, '"./crunch"', 'Pipeline includes Go'),
     assert_contains(Pipeline3, 'bash "format.sh"', 'Pipeline includes Bash'),
 

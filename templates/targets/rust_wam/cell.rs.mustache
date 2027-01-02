@@ -404,11 +404,23 @@ pub fn functor(name: &str, arity: u32) -> FunctorId {
 // Boxes: Float, BigInt (outside the INT range) and Bool.
 // ===========================================================================
 
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug)]
 pub enum Boxed {
     Float(f64),
     BigInt(i64),
     Bool(bool),
+}
+
+/// `Value ==`: floats by `same_float`.
+impl PartialEq for Boxed {
+    fn eq(&self, other: &Boxed) -> bool {
+        match (*self, *other) {
+            (Boxed::Float(p), Boxed::Float(q)) => crate::value::same_float(p, q),
+            (Boxed::BigInt(p), Boxed::BigInt(q)) => p == q,
+            (Boxed::Bool(p), Boxed::Bool(q)) => p == q,
+            _ => false,
+        }
+    }
 }
 
 /// The program's immutable constant-box arena (design section 3.3): boxes for

@@ -18,10 +18,14 @@ Physics: closest shared parent Categories_requiring_diffusion (624 children), ov
 ```
 
 **In short:** every answer is right, on the CPU and on a GTX 1660 SUPER. Lists
-make the kernels smaller and three to fourteen times faster. Once a kernel is
-ready, the GPU answers a big batch an estimated hundred times faster or more than
-SWI-Prolog would by working each row out again, but preparing the kernel costs
-about as much as a million rows in Prolog.
+make the kernels smaller, and about three to five times faster in the kernel
+launches than the same question without one. Picking the parent from a list first,
+and only then looking up its children, is about fourteen times faster in the
+launches than one list over the join. Those are launches of 262,144 rows on
+prepared inputs; from host to host the gains are about 1.4 to 1.6 times, and 8.
+Once a kernel is ready, the GPU answers a big batch an estimated hundred times
+faster or more than SWI-Prolog would by working each row out again, but preparing
+the kernel costs about as much as a million rows in Prolog.
 
 ## The question
 
@@ -107,8 +111,9 @@ SUPER (`ptxas`, sm_75).
 
 A row kernel has a slot for every answer the tables could give. The join needs
 9 parents times 32 children, 288 slots. In steps it is 9, then 32, because the
-parent picked from the list keeps its ID status and can be the next key. The
-join takes 25 s to compile for the GPU, the steps 0.4 s.
+parent picked from the list keeps its ID status and can be the next key. So the
+14 times, here and below, is for going in steps: `near_join/4` uses a list of
+pairs too. The join takes 25 s to compile for the GPU, the steps 0.4 s.
 
 **They are faster too.** Median time in ms for 262,144 rows, English links: the
 launch on prepared inputs (CUDA events), and in brackets end to end, from rows on
@@ -164,8 +169,9 @@ so it is paid again when they change.
 
 **Two things not explained.** `closest_agg/3` takes 12.8 ms on the Simple English
 links against 1.6 on the English ones, eight times as long for three times
-the ops. #4635 looks into two aggregates that are slow in large batches at the
-default compile setting; whether this is the same was not tested. And `near3/8`
+the ops. It is a slowdown of the large batch: in launches of 16,384 the same rows
+take 6.0 ms ([below](#splitting-the-large-batch)), as with the two aggregates of
+#4635. Why is open. And `near3/8`
 at 1,024 rows takes either under 1 ms or about 2.7 from one launch to the next,
 more than its steady 1.8 at 16,384.
 
@@ -230,7 +236,70 @@ Table upload and compile times are recorded apart, and so are the commit and
 hashes of the program, facts, rows and exports. A process over `--wall-cap-s`
 (900 s) is recorded as such.
 
+### Splitting the large batch
+
+`--split` also times each batch in launches of fewer rows (`rows_per_launch`),
+in the same process and in turn with the one launch. Before anything is timed,
+every row of the largest batch is checked, unsplit and split: the kernel's own
+status, its values where the row has an answer (the buffers start as junk), and
+all that the op returns. So are the rows in each launch. The first process that
+fails stops the run.
+
+```bash
+S=$O/split-$(date +%s); mkdir $S &&
+python3 $R gpu --data wide_simplewiki --variants real --preds closest/3,closest_agg/3,related/3,near/4 \
+  --R 16384,262144 --split 16384,32768 --processes 3 --out $S/simplewiki.jsonl &&
+python3 $R gpu --variants real --preds closest/3,closest_agg/3,related/3,related_facts/3,near/4 \
+  --R 16384,262144 --split 16384,32768 --processes 3 --out $S/enwiki.jsonl &&
+python3 $R report $S/simplewiki.jsonl $S/enwiki.jsonl
+```
+
+This tests the estimate in
+[When to split a batch](../../benchmarks/ptx_findall_trace/README.md#when-to-split-a-batch)
+on real links **[dot]**.
+
+**What it expected,** written before the run. From `gpu.jsonl`, one kernel of
+these nine gains from launches of 16,384 rows: `closest_agg/3` on Simple English,
+12.8 ms to about 7.0 (1.82). `near/4` on English stays about level (1.02), and
+the other seven take longer, one launch being 0.24 to 0.82 of the estimate.
+
+**How it is read,** also from before. Launches of 16,384 rows are the test, and
+32,768 comes second. On kernel time, a split *helps* if one launch takes over 1.1
+times as long in all three processes, and *costs time* if it takes under 0.9
+times as long in all three. Anything else is undecided. This is a practical rule,
+not a confidence interval. With fewer or more than three processes, a failed one,
+one that ran something else, or a missing timing, there is no verdict.
+
+**What it gave** (one run, Jan 1 2027, commit e24ad81b4, GTX 1660 SUPER, no wrong
+row). The batch is 262,144 rows. Times and ratios are medians over the three
+processes, and a ratio above 1 means that the split is faster:
+
+| links | predicate | kernel ms: one launch | 16 launches | ratio | expected | verdict | ratio, end to end |
+|---|---|---:|---:|---:|---:|---|---:|
+| Simple English | `closest_agg/3` | 13.10 | 5.99 | 2.19 | 1.82 | helps | 1.99 |
+| English | `near/4` | 2.71 | 1.99 | 1.37 | 1.02 | helps | 1.23 |
+| English | `closest_agg/3` | 1.51 | 1.35 | 1.12 | 0.73 | helps | 1.11 |
+| Simple English | `related/3` | 6.23 | 6.42 | 0.97 | 0.82 | undecided | 1.01 |
+| Simple English | `near/4` | 2.59 | 2.76 | 0.95 | 0.77 | undecided | 1.04 |
+| English | `related_facts/3` | 1.14 | 1.40 | 0.82 | 0.61 | costs time | 0.96 |
+| Simple English | `closest/3` | 1.47 | 1.92 | 0.76 | 0.54 | costs time | 0.92 |
+| English | `related/3` | 0.37 | 0.94 | 0.39 | 0.35 | costs time | 0.80 |
+| English | `closest/3` | 0.25 | 0.93 | 0.27 | 0.24 | costs time | 0.75 |
+
+- **The expected gain is there and larger:** `closest_agg/3` on Simple English is
+  twice as fast, from end to end too. It acts like the slowdown of #4635, which
+  splitting avoids as well. What causes either is still open.
+- **The estimate missed two gains.** It was too high for the split in all nine,
+  1.2 to 1.7 times what the split took in the same run, so every ratio came out
+  higher than expected. It did put the nine in nearly the right order: the two
+  with the highest estimates gained most, and all those below 0.65 cost time.
+- **Launches of 32,768 rows** give the same three gains, smaller for two of them,
+  and smaller losses.
+
+All the numbers, by process, are in
+[results/SPLIT_TABLES.md](results/SPLIT_TABLES.md).
+
 The records behind this page are in [`results/`](results/): `check.jsonl` is the CPU
 check of all four graphs in the cloud, `check_pc.jsonl` and `gpu.jsonl` are from
-the PC with the GPU.
+the PC with the GPU, and so are `split_simplewiki.jsonl` and `split_enwiki.jsonl`.
 Tests: `tests/test_ptx_category_neighbours.py`.

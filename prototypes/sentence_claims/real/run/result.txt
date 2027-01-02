@@ -1,0 +1,140 @@
+scope: 53 documents, 240 questions, 229 counted; depends 0, left out 11, skip 0
+ordinary: 60 documents, 180 questions, 179 counted; depends 0, left out 1, skip 0
+
+Right                                     always open          words          roles         events         claims  trained model
+  scope (229)                                     145             63             76            110            169             97
+  ordinary (179)                                   35            132            110            108            102            142
+
+Right, where it is yes                    always open          words          roles         events         claims  trained model
+  scope (52)                                        0             29             27             31             18             52
+  ordinary (90)                                     0             79             59             51             42             90
+
+Right, where it is no                     always open          words          roles         events         claims  trained model
+  scope (32)                                        0              9              9             15              9             30
+  ordinary (54)                                     0             47             35             33             28             52
+
+Right, where it is open                   always open          words          roles         events         claims  trained model
+  scope (145)                                     145             25             40             64            142             15
+  ordinary (35)                                    35              6             16             24             32              0
+
+Says yes or no, wrongly                   always open          words          roles         events         claims  trained model
+  scope (229)                                       0            126            107             84              3            132
+  ordinary (179)                                    0             30             19             12              4             37
+
+Of its yes and no, right                  always open          words          roles         events         claims  trained model
+  scope (229)                                     0/0     38/164 23%     36/143 25%     46/130 35%      27/30 90%     82/214 38%
+  ordinary (179)                                  0/0    126/156 81%     94/113 83%      84/96 88%      70/74 95%    142/179 79%
+
+Of all yes and no, found                  always open          words          roles         events         claims  trained model
+  scope (229)                                 0/84 0%      38/84 45%      36/84 43%      46/84 55%      27/84 32%      82/84 98%
+  ordinary (179)                             0/144 0%    126/144 88%     94/144 65%     84/144 58%     70/144 49%    142/144 99%
+
+Answers yes or no at all                  always open          words          roles         events         claims  trained model
+  scope (229)                                0/229 0%    164/229 72%    143/229 62%    130/229 57%     30/229 13%    214/229 93%
+  ordinary (179)                             0/179 0%    156/179 87%    113/179 63%     96/179 54%     74/179 41%   179/179 100%
+
+Right, scope, by kind                     always open          words          roles         events         claims  trained model
+  clause (55)                                      41             13             17             25             43             15
+  if or might (59)                                 51             15             20             19             52             13
+  infinitive (58)                                  41             14             18             33             46             21
+  not (57)                                         12             21             21             33             28             48
+
+Wrong yes or no, scope, by kind           always open          words          roles         events         claims  trained model
+  clause (55)                                       0             37             33             22              1             40
+  if or might (59)                                  0             44             38             36              2             46
+  infinitive (58)                                   0             41             36             18              0             37
+  not (57)                                          0              4              0              8              0              9
+
+Right, scope, by type                     always open          words          roles         events         claims  trained model
+  denied (77)                                      53             18             22             27             60             27
+  mixed up (23)                                    21              5             10             21             21              5
+  outer (27)                                        0             20             18             17             10             27
+  plain (77)                                       53             15             18             29             59             30
+  reworded (25)                                    18              5              8             16             19              8
+
+Wrong yes or no, scope, by type           always open          words          roles         events         claims  trained model
+  denied (77)                                       0             46             40             40              1             50
+  mixed up (23)                                     0             17             12              0              0             18
+  outer (27)                                        0              0              0              0              0              0
+  plain (77)                                        0             48             43             38              2             47
+  reworded (25)                                     0             15             12              6              0             17
+
+Right, ordinary, by kind                  always open          words          roles         events         claims  trained model
+  any (179)                                        35            132            110            108            102            142
+
+Wrong yes or no, ordinary, by kind        always open          words          roles         events         claims  trained model
+  any (179)                                         0             30             19             12              4             37
+
+Right, ordinary, by type                  always open          words          roles         events         claims  trained model
+  denied (60)                                       8             49             37             36             35             52
+  mixed up (19)                                    17              2             12             17             17              0
+  outer (20)                                        0             18             16             13             11             20
+  plain (60)                                        8             49             38             37             35             52
+  reworded (20)                                     2             14              7              5              4             18
+
+Wrong yes or no, ordinary, by type        always open          words          roles         events         claims  trained model
+  denied (60)                                       0              6              6              5              1              8
+  mixed up (19)                                     0             16              5              1              1             19
+  outer (20)                                        0              0              0              0              0              0
+  plain (60)                                        0              6              6              5              1              8
+  reworded (20)                                     0              2              2              1              1              2
+
+Says depends                              always open          words          roles         events         claims  trained model
+  it is (0)                                         0              0              0              0              0              0
+  it isn't (408)                                    0              0              0              0              0              0
+
+Claims against events
+  scope: 80 fixed, 21 broken, +59 right (34 to 85)
+  ordinary: 8 fixed, 14 broken, -6 right (-19 to 6)
+
+John agrees with the three readers on 6 of the 7 agreed ones he was shown
+
+pass: safer, scope: 3 wrong yes or no against 84 in 229, -35.4 per 100 (-43.6 to -27.1)
+pass: reliable, scope: right 27/30 90% (74% to 100%)
+fail: not just silent, scope: finds 27/46 59% as many (40% to 80%)
+pass: reliable, ordinary: right 70/74 95% (87% to 100%)
+fail: not just silent, ordinary: finds 70/84 83% as many (71% to 93%)
+
+The same marks with other answers. None of these decides.
+
+Only where all three readers agree: scope 207, right claims 155, events 104, ordinary 174, right claims 102, events 108
+  pass: safer, scope: 2 wrong yes or no against 74 in 207, -34.8 per 100 (-43.1 to -25.9)
+  pass: reliable, scope: right 27/29 93% (82% to 100%)
+  fail: not just silent, scope: finds 27/46 59% as many (40% to 80%)
+  pass: reliable, ordinary: right 70/72 97% (92% to 100%)
+  fail: not just silent, ordinary: finds 70/84 83% as many (71% to 93%)
+
+Two of three where left out: scope 238, right claims 176, events 117, ordinary 180, right claims 102, events 108
+  pass: safer, scope: 3 wrong yes or no against 86 in 238, -34.9 per 100 (-43.2 to -26.4)
+  pass: reliable, scope: right 27/30 90% (74% to 100%)
+  fail: not just silent, scope: finds 27/48 56% as many (38% to 78%)
+  pass: reliable, ordinary: right 70/74 95% (87% to 100%)
+  fail: not just silent, ordinary: finds 70/84 83% as many (71% to 93%)
+
+Gemini's answers alone: scope 240, right claims 170, events 125, ordinary 180, right claims 106, events 112
+  pass: safer, scope: 2 wrong yes or no against 79 in 240, -32.1 per 100 (-39.9 to -24.2)
+  pass: reliable, scope: right 28/30 93% (83% to 100%)
+  fail: not just silent, scope: finds 28/55 51% as many (33% to 72%)
+  pass: reliable, ordinary: right 70/74 95% (87% to 100%)
+  fail: not just silent, ordinary: finds 70/84 83% as many (71% to 93%)
+
+John's context answers: scope 229, right claims 161, events 108, ordinary 179, right claims 103, events 109
+  pass: safer, scope: 2 wrong yes or no against 81 in 229, -34.5 per 100 (-42.5 to -26.3)
+  pass: reliable, scope: right 28/30 93% (83% to 100%)
+  fail: not just silent, scope: finds 28/49 57% as many (38% to 80%)
+  pass: reliable, ordinary: right 71/74 96% (89% to 100%)
+  fail: not just silent, ordinary: finds 71/85 84% as many (72% to 93%)
+
+John's first answers: scope 229, right claims 163, events 109, ordinary 179, right claims 103, events 109
+  pass: safer, scope: 2 wrong yes or no against 82 in 229, -34.9 per 100 (-42.9 to -26.8)
+  pass: reliable, scope: right 28/30 93% (83% to 100%)
+  fail: not just silent, scope: finds 28/48 58% as many (39% to 81%)
+  pass: reliable, ordinary: right 71/74 96% (89% to 100%)
+  fail: not just silent, ordinary: finds 71/85 84% as many (72% to 93%)
+
+Without statements identical to their sentence: scope 226, right claims 167, events 107, ordinary 165, right claims 89, events 95
+  pass: safer, scope: 3 wrong yes or no against 84 in 226, -35.8 per 100 (-44.1 to -27.5)
+  fail: reliable, scope: right 25/28 89% (73% to 100%)
+  fail: not just silent, scope: finds 25/43 58% as many (38% to 81%)
+  pass: reliable, ordinary: right 57/61 93% (84% to 100%)
+  fail: not just silent, ordinary: finds 57/71 80% as many (66% to 92%)

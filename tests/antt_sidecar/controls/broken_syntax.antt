@@ -1,0 +1,3 @@
+from std.Nat use ℕ
+f : ℕ
+f = (

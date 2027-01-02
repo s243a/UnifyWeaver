@@ -72,6 +72,9 @@ test(test_disjunction_meet).
 test(test_findall_result_bound).
 test(test_call_unknown_pred_opacity).
 test(test_call_any_mode_preserves_bound).
+test(test_goal_may_bind_inside_its_arguments).
+test(test_goal_may_bind_an_alias).
+test(test_propagate_copy_term_unbound).
 test(test_walk_body_indices).
 test(test_binding_state_at_lookup).
 test(test_binding_state_at_var_negative).
@@ -360,6 +363,84 @@ test_call_any_mode_preserves_bound :-
     ->  pass(Test)
     ;   fail_test(Test, sx_sy(SX, SY))
     ).
+
+test_goal_may_bind_inside_its_arguments :-
+    %% X is unbound and B bound before; X may be bound after each of these
+    %% goals, and B stays bound. After the last three X is still unbound.
+    Test = test_goal_may_bind_inside_its_arguments,
+    empty_binding_env(Env0),
+    set_binding_state(Env0, X, unbound, Env1),
+    set_binding_state(Env1, B, bound, Env),
+    assertz(user:mode(some_moded_pred(+, -, ?)), Ref),
+    findall(G-SX-SB,
+            ( member(G, [some_opaque_pred(f(X, B)), some_moded_pred(f(X, B), _, _),
+                         some_moded_pred(_, f(X, B), _), some_moded_pred(_, _, f(X, B)),
+                         some_moded_pred(_, _, X), call(some_opaque_pred(X, B)),
+                         arg(1, f(X, B), _), arg(1, B, f(X)), B =.. [_, X], functor(B, X, _),
+                         copy_term(B, f(X)), f(X, B) = f(1, B), f(X) = B,
+                         findall(Y, some_opaque_pred(Y), [X]), bagof(Y, some_opaque_pred(X, Y), _),
+                         \+ some_opaque_pred(f(X, B)), findall(Y, some_opaque_pred(X, Y), _),
+                         B == f(X)]),
+              propagate_goal(G, Env, After),
+              get_binding_state(After, X, SX),
+              get_binding_state(After, B, SB) ), States),
+    erase(Ref),
+    findall(S, member(_-S-_, States), Xs),
+    length(Head, 15), length(Last, 3), append(Head, Last, Xs),
+    (   \+ memberchk(unbound, Head),
+        Last == [unbound, unbound, unbound],
+        \+ ( member(_-_-SB, States), SB \== bound )
+    ->  pass(Test)
+    ;   fail_test(Test, States)
+    ).
+
+test_goal_may_bind_an_alias :-
+    %% T is unbound at first. Another variable can be the same one, or can be
+    %% bound to a term with T in it, so T is unknown before the last goal of
+    %% the clauses of the first list. A variable that is new in its goal is
+    %% not shared, so T is still unbound in those of the second.
+    Test = test_goal_may_bind_an_alias,
+    Shared = [ T1-(p(T1) :- T1 = U1, var(T1), U1 = g(1), last),
+               T2-(p(T2) :- U2 = T2, var(T2), some_opaque_pred(U2), last),
+               T3-(p(T3) :- S3 = f(T3), var(T3), some_opaque_pred(S3), last),
+               T4-(p(T4, U4) :- var(T4), U4 = g(1), last),
+               T5-(p(T5, U5) :- var(T5), U5 is 1 + 1, last),
+               T6-(p(T6, U6) :- var(T6), ( U6 = g(1) ; true ), last),
+               T7-(p(T7) :- var(T7), ( V7 = T7, V7 = g(1) -> true ; true ), last),
+               T8-(p(T8, U8) :- var(T8), findall(X8, some_opaque_pred(X8), U8), last),
+               T9-(p(T9, U9) :- var(T9), arg(1, f(g), U9), last),
+               T10-(p(T10, U10) :- var(T10), functor(U10, g, 1), last),
+               T11-(p(T11, U11) :- var(T11), copy_term(g(1), U11), last),
+               T12-(p(T12, U12) :- var(T12), U12 =.. [g, 1], last),
+               T13-(p(T13) :- S13 = g(T13), var(T13), S13 =.. [g, h(1)], last),
+               T14-(p(T14) :- S14 = g(T14, h(1)), var(T14), S14 =.. [_, A14, A14], last) ],
+    New = [ N1-(p(N1) :- var(N1), A1 = g, some_opaque_pred(_), A1 == g, last),
+            N2-(p(N2, X2) :- var(N2), Y2 is X2 + 1, Y2 > 1, last),
+            N3-(p(N3, X3) :- var(N3), nonvar(X3), arg(1, X3, _), functor(X3, _, _), last),
+            N4-(p(N4, X4) :- var(N4), atom(X4), copy_term(X4, _), \+ some_opaque_pred(N4), last),
+            N5-(p(N5) :- var(N5), findall(Z5, some_opaque_pred(Z5), _), !, last),
+            N6-(p(N6, X6) :- var(N6), ( X6 > 1 -> _ = a ; _ = b ), last),
+            N7-(p(N7, X7) :- var(N7), nonvar(X7), X7 =.. [_, _], X7 =.. [_|_], last),
+            N8-(p(N8, X8) :- var(N8), nonvar(X8), X8 =.. _, last) ],
+    findall(C, ( member(C, Shared), \+ state_before_last(C, unknown) ), Bad1),
+    findall(C, ( member(C, New), \+ state_before_last(C, unbound) ), Bad2),
+    (   Bad1 == [], Bad2 == []
+    ->  pass(Test)
+    ;   fail_test(Test, Bad1-Bad2)
+    ).
+
+state_before_last(Var-(Head :- Body), State) :-
+    analyse_clause_bindings(Head, Body, Records),
+    last(Records, goal_binding(Idx, _, _)),
+    binding_state_at(Idx, Var, Records, State).
+
+test_propagate_copy_term_unbound :-
+    Test = test_propagate_copy_term_unbound,
+    empty_binding_env(Env0),
+    set_binding_state(Env0, T, unbound, Env1),
+    propagate_goal(copy_term(T, C), Env1, Env2),
+    get_binding_state(Env2, C, S),
+    (   S == unknown -> pass(Test) ; fail_test(Test, S) ).
 
 %% ========================================================================
 %% Section 5 — full clause walks

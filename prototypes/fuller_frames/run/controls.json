@@ -1,0 +1,530 @@
+[
+[
+"Italy took part in the Six Nations.",
+"seize",
+[],
+[
+"X took part.",
+"X took part in the Six Nations."
+],
+{
+"bare": {
+"by": [
+4.681,
+"doubt"
+]
+},
+"fuller": {
+"by": [
+1.7525,
+"doubt"
+]
+}
+}
+],
+[
+"Italy took the town of Nice from France.",
+"seize",
+[],
+[
+"X took the town of Nice.",
+"X took a town from Y.",
+"X took a town of Nice."
+],
+{
+"bare": {
+"by": [
+4.681,
+"open"
+]
+},
+"fuller": {
+"by": [
+2.8405,
+"open"
+]
+}
+}
+],
+[
+"Italy took control of Albania in 1939.",
+"control",
+[
+"by"
+],
+[
+"X took control of Albania."
+],
+{
+"bare": {
+"by": [
+3.232,
+"doubt"
+]
+},
+"fuller": {
+"by": [
+3.4075,
+"doubt"
+]
+}
+}
+],
+[
+"Italy took over Albania in 1939.",
+"control",
+[
+"by"
+],
+[
+"X took over Y."
+],
+{
+"bare": {
+"by": [
+4.51,
+"right"
+]
+},
+"fuller": {
+"by": [
+4.51,
+"right"
+]
+}
+}
+],
+[
+"Italy won the right to host Spain.",
+"beat",
+[],
+[
+"X won the right."
+],
+{
+"bare": {
+"by": [
+4.479,
+"open"
+]
+},
+"fuller": {
+"by": [
+2.952,
+"open"
+]
+}
+}
+],
+[
+"Italy won 2-1 against Spain.",
+"beat",
+[
+"by"
+],
+[
+"X won against Y."
+],
+{
+"bare": {
+"by": [
+4.749,
+"right"
+]
+},
+"fuller": {
+"by": [
+4.749,
+"right"
+]
+}
+}
+],
+[
+"Italy lost its best player before the match against Spain.",
+"beat",
+[],
+[
+"X lost a player before the match against Spain."
+],
+{
+"bare": {},
+"fuller": {
+"to": [
+0.557,
+"doubt"
+]
+}
+}
+],
+[
+"Italy lost 2-1 to Spain.",
+"beat",
+[
+"to"
+],
+[
+"X lost to Y."
+],
+{
+"bare": {
+"to": [
+4.378,
+"right"
+]
+},
+"fuller": {
+"to": [
+4.378,
+"right"
+]
+}
+}
+],
+[
+"Italy gave Spain a loan of two million lire.",
+"lend",
+[
+"by"
+],
+[],
+{
+"bare": {},
+"fuller": {}
+}
+],
+[
+"Italy gave Spain a warning.",
+"lend",
+[],
+[
+"X gave Y a warning."
+],
+{
+"bare": {},
+"fuller": {}
+}
+],
+[
+"Italy received a loan from Spain.",
+"lend",
+[
+"to"
+],
+[],
+{
+"bare": {},
+"fuller": {}
+}
+],
+[
+"Italy received a warning from Spain.",
+"lend",
+[],
+[
+"X received a warning from Y."
+],
+{
+"bare": {},
+"fuller": {}
+}
+],
+[
+"Italy lost its colony of Libya to Britain.",
+"beat",
+[],
+[
+"X lost its colony of Libya.",
+"X lost a colony to Y.",
+"X lost a colony of Y."
+],
+{
+"bare": {
+"to": [
+3.841,
+"right"
+]
+},
+"fuller": {
+"to": [
+3.841,
+"right"
+]
+}
+}
+],
+[
+"Italian troops marched into Albania.",
+"invade",
+[
+"by"
+],
+[
+"X's troops marched into Y."
+],
+{
+"bare": {
+"by": [
+4.592,
+"right"
+]
+},
+"fuller": {
+"by": [
+4.5345,
+"right"
+]
+}
+}
+],
+[
+"Italian tourists travelled to Albania.",
+"invade",
+[],
+[
+"X's tourists travelled to Y."
+],
+{
+"bare": {},
+"fuller": {}
+}
+],
+[
+"Italy's prime minister met the king of Albania.",
+"invade",
+[],
+[
+"X's prime minister met the king of Albania.",
+"X's prime minister met a king of Y."
+],
+{
+"bare": {},
+"fuller": {}
+}
+],
+[
+"Italy sent its army into Albania.",
+"invade",
+[
+"by"
+],
+[
+"X sent its army.",
+"X sent an army into Y."
+],
+{
+"bare": {
+"by": [
+4.03,
+"right"
+]
+},
+"fuller": {
+"by": [
+4.03,
+"right"
+]
+}
+}
+],
+[
+"Italy sent its regrets to Albania.",
+"invade",
+[],
+[
+"X sent regrets to Y."
+],
+{
+"bare": {},
+"fuller": {}
+}
+],
+[
+"Italy bought grain from Argentina.",
+"export",
+[
+"to"
+],
+[
+"X bought grain from Y."
+],
+{
+"bare": {
+"to": [
+1.095,
+"right"
+]
+},
+"fuller": {
+"to": [
+1.095,
+"right"
+]
+}
+}
+],
+[
+"Argentina sold grain to Italy.",
+"export",
+[
+"to"
+],
+[
+"Y sold grain to X."
+],
+{
+"bare": {
+"to": [
+4.059,
+"right"
+]
+},
+"fuller": {
+"to": [
+3.9525,
+"right"
+]
+}
+}
+],
+[
+"Argentina sold its embassy in Italy.",
+"export",
+[],
+[
+"Y sold its embassy in X.",
+"Y sold an embassy in X."
+],
+{
+"bare": {
+"to": [
+2.736,
+"right"
+]
+},
+"fuller": {
+"to": [
+2.314,
+"right"
+]
+}
+}
+],
+[
+"Italy made peace with Austria.",
+"attack",
+[],
+[
+"X made peace with Y."
+],
+{
+"bare": {},
+"fuller": {}
+}
+],
+[
+"Italy made an air raid on Malta.",
+"attack",
+[
+"by"
+],
+[
+"X made a raid on Y."
+],
+{
+"bare": {
+"by": [
+4.688,
+"right"
+]
+},
+"fuller": {
+"by": [
+4.688,
+"right"
+]
+}
+}
+],
+[
+"Italy opened fire on Greek ships.",
+"attack",
+[
+"by"
+],
+[
+"X opened fire on Greek ships."
+],
+{
+"bare": {
+"by": [
+4.742,
+"doubt"
+]
+},
+"fuller": {
+"by": [
+4.1235,
+"doubt"
+]
+}
+}
+],
+[
+"Italy opened an embassy in Greece.",
+"attack",
+[],
+[
+"X opened an embassy in Greece.",
+"X opened an embassy in Y."
+],
+{
+"bare": {
+"by": [
+2.353,
+"open"
+]
+},
+"fuller": {
+"by": [
+0.094,
+"open"
+]
+}
+}
+],
+[
+"Italy paid for the reconstruction of Albanian schools.",
+"fund",
+[
+"by"
+],
+[],
+{
+"bare": {},
+"fuller": {}
+}
+],
+[
+"Italy paid tribute to the victims in Spain.",
+"fund",
+[],
+[],
+{
+"bare": {},
+"fuller": {}
+}
+],
+[
+"Italy put money into Albanian railways.",
+"fund",
+[
+"by"
+],
+[],
+{
+"bare": {},
+"fuller": {}
+}
+]
+]

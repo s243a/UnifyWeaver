@@ -1,0 +1,5 @@
+# Preserve exact reviewed archive and receipt bytes on CRLF checkouts.
+Sum-squares-native-d2a844a9.zip binary !eol
+proof-receipt.md -text !eol
+native-index.json -text !eol
+corrected-manifest.json -text !eol

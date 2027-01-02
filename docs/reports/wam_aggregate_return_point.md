@@ -26,7 +26,7 @@ success passes. Two conformance programs were such tests and are now expected
 failures. `findall_functor` on Haskell and F#: neither has `between/3`, so its
 `findall/3` had no answers and the clause succeeded there. `findall_fresh` on
 Elixir: two answers hold the same unbound variable, but with parallel clauses
-the clause succeeded at the `findall/3`.
+the clause succeeded at the `findall/3`. (Fixed later, in #4687.)
 
 C, C++, Clojure, Go, JavaScript, Lua, Python, R, Rust and Scala have the place
 from the start or look for it when they need it, and are not affected.

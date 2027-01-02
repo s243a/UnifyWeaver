@@ -12,6 +12,7 @@
 :- use_module(library(process)).
 :- use_module('../core/template_system').
 :- use_module('../core/dynamic_source_compiler').
+:- use_module('../core/python_finder').
 :- use_module('../core/perl_service').
 :- use_module('../core/firewall_v2').
 :- use_module('../core/tool_detection').
@@ -155,7 +156,12 @@ detect_available_engine(Engine) :-
     ).
     
 %% check_lxml_available
-%  Check if lxml is available.
+%  Check if lxml is available.  The first clause searches the same way as the
+%  generated script; the rest covers Pythons outside this process's PATH.
+check_lxml_available :-
+    lxml_check(Check),
+    find_python3(Check, _),
+    !.
 check_lxml_available :-
     python_lxml_candidates(Candidates),
     member(Exec-Args, Candidates),
@@ -165,16 +171,19 @@ check_lxml_available :-
     format('lxml check failed using all configured interpreters.~n', []),
     fail.
 
+%% lxml_check(-Statement)
+%  What a Python must be able to run to execute the iterparse engine's code.
+lxml_check('from lxml import etree').
+
 python_lxml_candidates([
-    path(python3)-['-c', 'import lxml'],
-    path(py)-['-3', '-c', 'import lxml'],
-    '/usr/bin/python3'-['-c', 'import lxml'],
-    '/bin/python3'-['-c', 'import lxml'],
-    path(wsl)-['python3', '-c', 'import lxml'],
-    'C:\\Windows\\System32\\wsl.exe'-['python3', '-c', 'import lxml'],
-    '/mnt/c/Windows/System32/wsl.exe'-['python3', '-c', 'import lxml'],
-    '/c/Windows/System32/wsl.exe'-['python3', '-c', 'import lxml']
-]).
+    '/usr/bin/python3'-['-c', Check],
+    '/bin/python3'-['-c', Check],
+    path(wsl)-['python3', '-c', Check],
+    'C:\\Windows\\System32\\wsl.exe'-['python3', '-c', Check],
+    '/mnt/c/Windows/System32/wsl.exe'-['python3', '-c', Check],
+    '/c/Windows/System32/wsl.exe'-['python3', '-c', Check]
+]) :-
+    lxml_check(Check).
 
 python_lxml_check(Exec, Args) :-
     catch(
@@ -759,8 +768,10 @@ compile_element_extraction(Pred/Arity, File, Tags, AllOptions, BashCode) :-
         Engine == iterparse
     ->  generate_lxml_python_code(File, Tags, AllOptions, PythonCode),
         atom_string(Pred, PredStr),
+        lxml_check(LxmlCheck),
+        python_setup_bash(function, LxmlCheck, PythonSetup),
         render_named_template(xml_iterparse_source,
-            [pred=PredStr, python_code=PythonCode],
+            [pred=PredStr, python_setup=PythonSetup, python_code=PythonCode],
             [source_order([file, generated])],
             BashCode)
     ;   Engine == xmllint
@@ -1073,8 +1084,10 @@ generate_xmllint_bash(Pred, File, Tags, NamespaceFix, Splitter, BashCode) :-
     ;   tags_to_python_list(Tags, TagsList),
         namespace_map_python(NamespaceMapPy),
         boolean_py_literal(NamespaceFix, RepairLiteralPy),
+        python_setup_bash(function, PythonSetup),
         render_named_template(xml_xmllint_source,
             [pred=PredStr,
+             python_setup=PythonSetup,
              file=File,
              xpath=XPath,
              tags_py_list=TagsList,
@@ -1224,24 +1237,11 @@ known_namespace(dcterms, 'http://purl.org/dc/terms/').
 :- multifile template_system:template/2.
 
 % Template for lxml iterparse engine
-%
-% Python detection: try `python` then `python3`, picking the first
-% whose --version exits 0.  Necessary on Windows where `python3` is
-% often the Microsoft Store app-execution alias (exits 49 and prints
-% an install prompt to stderr).  Linux and macOS distros usually
-% accept either name.
 template_system:template(xml_iterparse_source, '#!/bin/bash
 # {{pred}} - XML source (lxml iterparse)
 
 {{pred}}() {
-    local _uw_py=""
-    for _uw_cand in python python3; do
-        if "$_uw_cand" --version >/dev/null 2>&1; then _uw_py="$_uw_cand"; break; fi
-    done
-    if [[ -z "$_uw_py" ]]; then
-        echo "Error: no working python interpreter found on PATH" >&2
-        return 127
-    fi
+{{python_setup}}
     "$_uw_py" - <<\'EOF\'
 {{python_code}}
 EOF
@@ -1280,15 +1280,7 @@ template_system:template(xml_xmllint_source, Template) :-
         '        return 127\n',
         '    fi\n',
         '\n',
-        '    local _uw_py=""\n',
-        '    for _uw_cand in python python3; do\n',
-        '        if "$_uw_cand" --version >/dev/null 2>&1; then _uw_py="$_uw_cand"; break; fi\n',
-        '    done\n',
-        '    if [[ -z "$_uw_py" ]]; then\n',
-        '        echo "Error: no working python interpreter found on PATH" >&2\n',
-        '        return 127\n',
-        '    fi\n',
-        '\n',
+        '{{python_setup}}\n',
         '    "$_uw_py" - <<\'PY\' "${cmd[@]}" -- \'{{file}}\' \'{{xpath}}\'\n',
         'import re\n',
         'import subprocess\n',

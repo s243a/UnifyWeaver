@@ -8,6 +8,88 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The shared WAM compiler emits a constant aggregate template.**
+  `findall(x, p(_), L)` gave the first arguments of the answers in place of
+  `[x, x]`, and `aggregate_all(sum(5), G, S)` added them up, because the constant
+  was never put in the register that is collected. Measured right now on C++, F#,
+  Haskell, JavaScript, Python and Rust, and in part on C, Elixir, Go, R, Scala and
+  WAT, where older faults are left. See `docs/reports/wam_constant_template.md`.
+- **`call/N` and `catch/3` give every answer on the Rust WAM target.** Both machines
+  kept only the first answer of the goal, so `G = p(X), call(G)` inside `findall/3`
+  collected one, and a conjunction under `call/1` could not retry its left side. A
+  deep recursion through them no longer runs out of stack. See
+  `docs/reports/wam_rust_call_catch_answers.md`.
+- **A failed goal no longer stops the heap-cell machine of the Rust WAM target.**
+  With `UW_WAM_CELLS=1`, `ignore(G)` could end the program with a panic when `G`
+  failed after it had made a choice point. So could `\+`, if-then-else and a
+  disjunction under `call/N`, and `include/3`, `exclude/3` and `partition/4`. The
+  argument registers still pointed to cells that were gone. See
+  `docs/reports/wam_rust_failed_goal.md`.
+- **Integers and floats stay apart in arithmetic on the Rust WAM target.**
+  `X is 2.0 * 1.5` gave `3` and gives `3.0` now, and integers past 2^53 keep all
+  their digits. `//` and `mod` take integers only. A float is written as SWI-Prolog
+  writes it, `3.0` and not `3`. An integer result past 64 bits became the largest
+  64-bit integer; now the evaluation fails, as for a division by zero, and an
+  `aggregate_all/3` of such an expression fails too and leaves no answer out. See
+  `docs/reports/wam_rust_number_types.md`.
+- **Two different numbers are different on the Rust WAM target.** `1.0e-17 = 0.0`
+  succeeded, because floats less than 2.2e-16 apart were taken for equal, and
+  `X is 1.0e-17` gave 0. `0.1 + 0.2` is no longer the same term as `0.3`, and `0.0`
+  and `-0.0` are two terms, as in SWI-Prolog. See
+  `docs/reports/wam_rust_exact_floats.md`.
+- **An aggregate fills in a result that is known in part on the Rust WAM
+  target.** `findall(X, p(X), [1|Rest])` failed, because the result was compared
+  with the answers and not unified. The same holds for `bagof/3`, `setof/3` and
+  `aggregate_all/3`. See `docs/reports/wam_rust_aggregate_result.md`.
+- **A term in a clause head reaches the caller on the Haskell WAM target.** With
+  the fact `c(g(1))`, `c(T)` left `T` unbound, and so did every predicate that
+  returns a term or a list through its head, such as `append/3`. An aggregate now
+  keeps what is inside its answers, and two answers share no variable. `member/2`
+  looks at every item of the list, not only at the first. When the goal of
+  `catch/3` fails, the clause goes back into its own earlier goals; it could end
+  the query with success before. See `docs/reports/wam_haskell_head_terms.md`.
+- **`catch/3` and `call/N` work under `findall/3` on the Elixir WAM target.**
+  `findall(X, call(p(X)), L)` and `findall(X, catch(p(X), _, true), L)` had no
+  answer when the clauses of `p/1` run in parallel, and
+  `findall(X, (p(X), catch(q(X), _, true)), L)` ended with an Elixir error. The
+  goal of a `call/N` or `catch/3` lost the way back to the `findall/3`. Outside
+  `findall/3` a goal that failed lost the alternatives before it, and after a
+  builtin goal, as in `catch(X > 1, _, true)`, the rest of the clause did not
+  run. A `catch/3` that has ended no longer takes an exception of what comes
+  after it, and an exception keeps the answers that a `findall/3` around the
+  `catch/3` has. `call(!)` no longer cuts the clause that it is in. A variable
+  in a list that a builtin or `findall/3` has made keeps its value in
+  `throw/1`, `copy_term/2` and the solutions of a `findall/3`, and the free
+  variables of two solutions are no longer the same one.
+- **The name of a term is an atom on the Haskell WAM target.** A structure was
+  stored under `g/1` and the atom under `g`, so `functor(g(5), N, _), N == g`
+  failed, a term built with `=../2` or `functor/3` was not the one in the source,
+  and `catch/3` found neither the clauses of a goal with arguments nor the errors
+  of the runtime. See `docs/reports/wam_haskell_term_names.md`.
+- **Side effects under `findall/3` keep their order on the Elixir WAM
+  target.** With `findall(X, (p(X), write(X)), L)`, or a `write/1` in a
+  predicate that a clause of `p/1` calls, the text came out in the order in
+  which the parallel clauses got there, and a `call/1` or `catch/3` after
+  `p(X)` could end the query with an error. The check that decides what may run
+  in parallel only looked at the goals of the clause itself. It now looks into
+  if-then-else, negation, the goals that a builtin is given and the predicates
+  that are called. Only what it knows to be free of effects may run in parallel:
+  a goal that is only known at run time, a predicate without clauses and a
+  builtin that is in no list do not. A call also runs its clauses in order when
+  a side effect comes after it. A declaration (`parallel`, `order_independent`,
+  `parallel_safe`) settles what the check cannot know, but on Elixir and
+  Haskell it no longer makes a predicate parallel whose clauses show a side
+  effect; a message says so. C# and Go use the check too. Go still runs goals
+  side by side when a predicate in them has no clauses here.
+- **`T =.. [N, A]` and `functor(T, N, 1)` build the term on the WAM targets.**
+  In a clause that proves `T` unbound (`var(T)` or a mode declaration), the
+  shared compiler used an instruction that only F# and Haskell have. Rust, Go,
+  C, Elixir, Scala and WAT refused the program, and Python, JavaScript, C++ and R
+  answered wrongly. They call the builtin now. Python also mixed up the name of
+  a term with its name and arity, C had no `=../2`, C++ lost the link to a
+  variable that occurs in the list, Scala had neither builtin, and WAT never
+  compared the result with what was there. See
+  `docs/reports/wam_dynamic_structure_build.md`.
 - **A cut after a call under an aggregate works on the Haskell WAM target.**
   With `h(Y) :- q(Y), !.`, `findall(Y, h(Y), L)` gave every answer of `q/1`,
   and counts and sums took them all. A call now runs its clauses in order
@@ -48,6 +130,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   If that was a key of the table too, the call went to the wrong clause and
   lost answers. The switches now read the right argument, and the
   one for structures, which tried every clause, uses its table.
+- **`catch/3` gives every answer of its goal on the F# WAM target.** Later
+  answers of the goal were lost or came back as unbound variables, what the
+  recovery bound was thrown away, and a recovery that failed could succeed
+  with an answer of the caller. The goal and the recovery now run as calls of
+  the same machine, so backtracking goes into them, and a goal that is asked
+  for another answer is under its `catch/3` again. A `findall/3` around a
+  `catch/3` keeps the answers it has when the goal throws.
+- **Goals that are terms run on the F# WAM target.** `call/N` always failed, and
+  so did `catch/3` with a conjunction, another control construct or
+  `Module:Goal` as its goal or recovery. The WAM text reader also dropped the
+  name of a `','/2` term. Such a goal now gives the answers it gives in a
+  clause, with a local cut, and `call((fail, 1))` is a `type_error(callable, _)`.
+  An aggregate as a term stops with an error, and so does `Module:Goal` for a
+  predicate that the project has from another module.
+- **`once(G)` and `forall(G, T)` with a variable goal compile on every WAM
+  target.** They ran out of stack in the shared compiler.
+- **An if-then-else commits to its first answer on the F# WAM target.** The
+  commit took one choice point off, whichever was on top. When the condition
+  had left one of its own, the else branch ran as well: `( q(X) -> A ; B )`
+  could give both. A `\+` cut the whole clause, and so did a cut in a
+  condition. Each now goes back to the choice points there were before
+  (`get_level` / `cut`, as on Haskell, Python, Go and others).
 - **F# lowered functions (`emit_mode(functions)`) give every answer.** When
   a goal after a call failed, the call was not asked for its next answer,
   and reaching a second clause could crash; a predicate with a plain `!`
@@ -141,6 +245,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Y-registers not frame-local, Elixir interpreter cross-call defect,
   Clojure lowered numeric-literals-as-atoms defect, Elixir lowered
   `==/2` gap.
+- **`select/3` takes a list that is written in a clause on the F# WAM target.**
+  `select(X, [1, 2, 3], R)` had no answer, and neither had a list that clause
+  heads build, because only a list made by another builtin was accepted.
+  `is_list/1`, and `atom_chars/2` from characters to an atom, had the same fault.
+  See `docs/WAM_FSHARP_TARGET.md`.
 
 ### Added
 - **WAM Rust target: maplist family, atomic_list_concat, char_type

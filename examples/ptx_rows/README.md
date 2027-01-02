@@ -58,7 +58,7 @@ others are `incomplete`.
 | Command line for both (JSON in, JSON out) | `scripts/ptx_rows.pl` |
 | Row kernel, prior launches, PyTorch op | `src/unifyweaver/targets/wam_circuit_py/ptx_rows.py` |
 | Tests | `tests/test_ptx_row_lower.pl`, `tests/test_ptx_rows.py` |
-| GPU checks | [`gpu_check.py`](gpu_check.py); the in-kernel default under `max_ops` (note §11.10): [`gpu_check_in_kernel_default.py`](gpu_check_in_kernel_default.py) |
+| GPU checks | [`gpu_check.py`](gpu_check.py); the in-kernel default under `max_ops` (note §11.10): [`gpu_check_in_kernel_default.py`](gpu_check_in_kernel_default.py); batches split by `rows_per_launch` (note §10.8): [`gpu_check_rows_per_launch.py`](gpu_check_rows_per_launch.py) |
 
 ## Load checks run first
 
@@ -126,6 +126,14 @@ reused). The CUDA driver's JIT takes minutes on such a kernel at its default
 optimization level and seconds at level 1, so `RowPredicateOp` loads a
 kernel of more than 2,000 ops at level 1 (`jit_opt_level`). A real loop
 inside the kernel, with its size independent of the bound, is later work.
+
+One very large batch over a wide table can take several times longer than the
+same rows in smaller launches (note §10.8). `RowPredicateOp(export,
+rows_per_launch=16384)` splits the batch itself, with the same results. On one
+wide table and one card that made 262,144 rows 4 to 6 times faster. Of nine
+kernels on real Wikipedia links, three gained (1.1 to 2.2 times) and four lost
+time. So it is off by default: check first, as in
+[When to split a batch](../../benchmarks/ptx_findall_trace/README.md#when-to-split-a-batch).
 
 ## Looped passes (note §8)
 
@@ -206,7 +214,9 @@ through it. `member/2` tries its items: each of them inside `findall/3` or
 condition. `memberchk/2` takes the first match. The first fact or clause that
 fits needs no list (note §10.11): `once(( hop(X, Y, D), D > 3 ))`. One helper
 can build a list and others can be given it (note §10.12), at no cost in ops.
-A recursion can be given one and read it at every level (note §10.13).
+A recursion can be given one and read it at every level (note §10.13). A list
+can also be written in the rule: `memberchk(K, [1, 2, 3])`, or `L = [X, 1]` with
+`X` bound (note §10.14).
 
 ```prolog
 nearest(X, Y, D) :-

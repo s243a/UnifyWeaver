@@ -268,6 +268,91 @@ fn arith(g: &mut Gen, depth: u32) -> Value {
 }
 
 #[test]
+fn an_integer_past_64_bits_has_no_number() {
+    use crate::value::Num::{self, F, I};
+    let text = |n: Option<Num>| n.map(|n| n.to_value().to_string());
+    // Digits alone never become a float.
+    for (t, want) in [
+        ("9223372036854775807", Some("9223372036854775807")),
+        ("9223372036854775808", None),
+        ("-9223372036854775808", Some("-9223372036854775808")),
+        ("-9223372036854775809", None),
+        ("+7", Some("7")),
+        ("9223372036854775808.0", Some("9.223372036854776e+18")),
+        ("3.0", Some("3.0")),
+        ("1e3", Some("1000.0")),
+        ("", None),
+        ("-", None),
+    ] {
+        assert_eq!(text(Num::parse(t)).as_deref(), want, "{:?}", t);
+    }
+    for (op, a, b, want) in [
+        ("+", i64::MAX, 1, None),
+        ("-", i64::MIN, 1, None),
+        ("*", i64::MAX, 2, None),
+        ("/", i64::MIN, -1, None),
+        ("//", i64::MIN, -1, None),
+        ("mod", i64::MIN, -1, Some("0")),
+        ("**", 2, 63, None),
+        ("**", -2, 63, Some("-9223372036854775808")),
+        ("**", 3, i64::MAX, None),
+        ("**", -1, i64::MAX, Some("-1")),
+        ("**", 2, -1, Some("0.5")),
+        ("/", 7, 2, Some("3.5")),
+    ] {
+        assert_eq!(text(Num::eval2(op, I(a), I(b))).as_deref(), want, "{} {} {}", a, op, b);
+    }
+    assert!(Num::eval1("-", I(i64::MIN)).is_none() && Num::eval1("abs", I(i64::MIN)).is_none());
+    assert_eq!(text(Num::eval2("+", I(i64::MAX), F(1.0))).as_deref(), Some("9.223372036854776e+18"));
+    // Such an atom in an expression, on both machines.
+    for e in [at("9223372036854775808"), st("-", vec![st("+", vec![int(i64::MAX), int(1)]), int(1)])] {
+        assert!(check("is/2", &[ub("X"), e.clone()]));
+        assert_eq!(run_builtin(true, "is/2", &[ub("X"), e]).answers, vec!["fail"]);
+    }
+}
+
+#[test]
+fn a_numberless_aggregate_ends_its_own_frame_only() {
+    // Two aggregates' tails: the frame belongs to the first, whose
+    // continuation is pc 4.
+    let is = || Instruction::BuiltinCall("is/2".to_string(), 2);
+    let end = || Instruction::EndAggregate(Reg::a(1));
+    let code = |kind: &str| {
+        vec![Instruction::BeginAggregate(kind.to_string(), "A1".to_string(), "A2".to_string()), is(), end(), is(), end()]
+    };
+    for (kind, pc, a1, left) in [
+        ("sum", 2, ub("V"), 0),
+        ("max", 2, ub("V"), 0),
+        ("sum", 4, ub("V"), 1),
+        ("collect", 2, ub("V"), 1),
+        ("sum", 2, int(1), 1),
+    ] {
+        let what = format!("{} pc={} {}", kind, pc, a1);
+        let begin = code(kind)[0].clone();
+        let mut vm = WamState::new(code(kind), HashMap::new());
+        vm.aggregate_acc = vec![int(7)];
+        vm.pc = 1;
+        assert!(vm.step(&begin), "{}", what);
+        vm.set_reg("A1", a1.clone());
+        vm.pc = pc;
+        vm.end_numberless_aggregate("is/2");
+        assert_eq!(vm.choice_points.len(), left, "{}", what);
+        // the enclosing accumulator is back exactly when the frame is gone
+        assert_eq!(vm.aggregate_acc.len(), 1 - left, "{}", what);
+
+        let mut cw = CellWam::new(WamState::new(code(kind), HashMap::new()));
+        let c = cw.load_args(&[a1])[0]; // clears the machine
+        let g = cw.m.push_cp(0, CpKind::Aggregate, RegSave::Dirty);
+        cw.push_redo(g, Redo::Agg { agg_type: kind.to_string(), result_reg: None, ret_pc: 4, outer: Vec::new() });
+        assert_eq!(cw.m.cps().len(), 1, "cells {}", what);
+        cw.m.set_reg(0, c);
+        cw.m.pc = pc as u32;
+        cw.end_numberless_aggregate("is/2");
+        assert_eq!(cw.m.cps().len(), left, "cells {}", what);
+    }
+}
+
+#[test]
 fn arithmetic_matches_the_bridged_builtin() {
     let edge: Vec<(&str, Vec<Value>)> = vec![
         ("is/2", vec![ub("X"), st("+", vec![int(1), int(2)])]),

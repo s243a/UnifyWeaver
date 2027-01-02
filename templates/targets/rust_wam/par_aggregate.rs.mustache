@@ -156,6 +156,7 @@ fn collect_inputs_labeled(base: &WamState, enum_pc: usize, input_vals: &[Value])
     let mut vm = base.clone();
     vm.choice_points.clear();
     vm.aggregate_acc.clear();
+    vm.cp = 0; // the helper's own halt, whatever the caller's continuation is
     vm.pc = enum_pc;
     let k = input_vals.len();
     for (i, v) in input_vals.iter().enumerate() {
@@ -180,6 +181,7 @@ fn run_body_labeled(base: &WamState, m: &mut WamState, body_pc: usize, input_val
     *m = base.clone();
     m.choice_points.clear();
     m.aggregate_acc.clear();
+    m.cp = 0;
     m.pc = body_pc;
     let k = input_vals.len();
     for (i, v) in input_vals.iter().enumerate() {

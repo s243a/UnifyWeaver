@@ -43,7 +43,7 @@ These sentences are easy for a parser: two names around one verb. In the 100 sea
 ## What follows
 
 - On a shortlist like this one, the model orders sentences better than the hand-written word lists do. It still needs each search written as a question, and Prolog's part still needs the word lists.
-- Keep Prolog for questions where direction decides, such as who bought whom, and test it there as a check on what the model accepts.
+- Keep Prolog for questions where direction decides, such as who bought whom, and test it there as a check on what the model accepts. As part of a ranking it didn't help: [who_did_what](../who_did_what/README.md).
 - **Still open:** a blind check of 60 pairs by someone outside this model family. The pairs were drawn before scoring (`judge.py audit`), and nobody has judged them yet. Their answers would stand beside the result and change no label.
 
 ## Files

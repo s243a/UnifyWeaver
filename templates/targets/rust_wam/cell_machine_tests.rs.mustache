@@ -598,6 +598,31 @@ fn call_goal_once_restores_env_on_success_and_commits() {
 }
 
 #[test]
+fn a_failed_goal_puts_the_registers_back() {
+    for p in [ScopePolicy::GOAL_TRIAL, ScopePolicy::SEMI_FALLBACK] {
+        let mut m = CellMachine::new();
+        let kept = m.fresh_var(VarKind::L);
+        m.set_reg(0, kept);
+        let s = m.open_scope(p);
+        let (a, b) = (m.fresh_var(VarKind::L), m.fresh_var(VarKind::L));
+        m.set_reg(0, a); // cells above the H that the rewind goes back to
+        m.set_reg(1, b);
+        let f = m.push_box(Boxed::Float(2.5));
+        m.set_reg(2, f); // and a box above the box top
+        m.rewind_close(s);
+        assert!(m.reg(0) == kept && m.reg(1) == UNINIT && m.reg(2) == UNINIT);
+        // A goal that succeeds keeps its registers and its bindings.
+        let s = m.open_scope(p);
+        let f = m.push_box(Boxed::Float(2.5));
+        assert!(m.unify(kept, f));
+        m.set_reg(1, f);
+        m.close(s);
+        assert!(m.reg(0) == kept && m.reg(1) == f);
+        assert_eq!(m.box_val(m.deref(kept)), Boxed::Float(2.5));
+    }
+}
+
+#[test]
 fn floor_stops_backtracking_into_older_cps() {
     let mut m = CellMachine::new();
     m.push_cp(0, CpKind::Clause, RegSave::None);
@@ -1304,7 +1329,8 @@ fn cmp_int_float_is_exact() {
 /// `compare_exact` is a total order on numbers, as SWI-Prolog's standard
 /// order: NaN before every other number (also -inf), all NaNs equal; -0.0
 /// before 0.0; an integer against a float exactly, the float first on a tie.
-/// `compare_std` keeps today's order (NaN and -0.0 compare Equal there).
+/// `compare_std` gives the same order here; it differs from `compare_exact`
+/// only in integers that an f64 cannot hold.
 #[test]
 fn compare_exact_orders_nan_signed_zero_and_infinities() {
     use std::cmp::Ordering::*;
@@ -1329,11 +1355,9 @@ fn compare_exact_orders_nan_signed_zero_and_infinities() {
         for (j, &b) in want.iter().enumerate() {
             let expected = if i < 2 && j < 2 { Equal } else { i.cmp(&j) };
             assert_eq!(m.compare_exact(a, b), expected, "compare_exact({}, {})", i, j);
+            assert_eq!(m.compare_std(a, b), expected, "compare_std({}, {})", i, j);
         }
     }
-    // compare_std is unchanged: NaN Equal to a float, -0.0 Equal to 0.0
-    assert_eq!(m.compare_std(nan, one_f), Equal);
-    assert_eq!(m.compare_std(nz, pz), Equal);
 }
 
 /// Both comparators order a list among the compounds of arity 2 by its

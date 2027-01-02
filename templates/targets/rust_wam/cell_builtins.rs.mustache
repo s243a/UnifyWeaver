@@ -20,6 +20,7 @@
 // A child module of `cell_wam`, so it reaches the machine's private items.
 
 use super::*;
+use crate::value::{float_text, Num};
 use std::cmp::Ordering;
 
 /// The redo of a native builtin's choice point (`Redo::Native`). Every cell
@@ -279,7 +280,7 @@ impl CellWam {
 }
 
 // ---------------------------------------------------------------------------
-// Arithmetic (today's `eval_arith`: every expression evaluates to an `f64`).
+// Arithmetic (today's `eval_arith`, with the same `Num`).
 // ---------------------------------------------------------------------------
 
 /// Today's functor-name normalisation in `eval_arith_compound`: only a
@@ -294,17 +295,17 @@ fn bare_arith_op(name: &str) -> &str {
 }
 
 impl CellWam {
-    /// Today's `eval_arith` on a cell: `Ok(None)` where today gives `None`
-    /// (an unbound variable, a non-numeric atom, an unknown operator, a zero
-    /// divisor, a list, a Bool); `Err(())` declines: an atom starting with
-    /// `A`, `X` or `Y` is read as a register name today.
-    pub(super) fn eval_num(&self, c: Cell) -> Result<Option<f64>, ()> {
+    /// `eval_arith` on a cell: `Ok(None)` where it gives `None` (an unbound
+    /// variable, a non-numeric atom, an unknown operator, a zero divisor, a
+    /// list, a Bool); `Err(())` declines: an atom starting with `A`, `X` or `Y`
+    /// is read as a register name today.
+    pub(super) fn eval_num(&self, c: Cell) -> Result<Option<Num>, ()> {
         let d = self.m.deref(c);
         match d.tag() {
-            Tag::Int => Ok(Some(d.int_val() as f64)),
+            Tag::Int => Ok(Some(Num::I(d.int_val()))),
             Tag::Box => Ok(match self.m.box_val(d) {
-                Boxed::Float(f) => Some(f),
-                Boxed::BigInt(n) => Some(n as f64),
+                Boxed::Float(f) => Some(Num::F(f)),
+                Boxed::BigInt(n) => Some(Num::I(n)),
                 Boxed::Bool(_) => None,
             }),
             Tag::Atom => {
@@ -312,62 +313,39 @@ impl CellWam {
                 if t.starts_with('A') || t.starts_with('X') || t.starts_with('Y') {
                     Err(())
                 } else {
-                    Ok(t.parse::<f64>().ok())
+                    Ok(Num::parse(t))
                 }
             }
             Tag::Str => {
                 let f = self.m.read_fun(d.addr());
                 let op = bare_arith_op(f.name_text());
                 let base = d.addr() + 1;
-                match f.arity() {
-                    2 => {
-                        let a = match self.eval_num(self.m.read(base))? {
-                            Some(a) => a,
-                            None => return Ok(None),
-                        };
-                        let b = match self.eval_num(self.m.read(base + 1))? {
-                            Some(b) => b,
-                            None => return Ok(None),
-                        };
-                        Ok(match op {
-                            "+" => Some(a + b),
-                            "-" => Some(a - b),
-                            "*" => Some(a * b),
-                            "/" if b != 0.0 => Some(a / b),
-                            "//" if b != 0.0 => Some((a / b).trunc()),
-                            "mod" if b != 0.0 => {
-                                let remainder = a % b;
-                                if remainder != 0.0 && (remainder.is_sign_negative() != b.is_sign_negative()) {
-                                    Some(remainder + b)
-                                } else {
-                                    Some(remainder)
-                                }
-                            }
-                            "**" => Some(a.powf(b)),
-                            _ => None,
-                        })
-                    }
-                    1 => {
-                        let a = match self.eval_num(self.m.read(base))? {
-                            Some(a) => a,
-                            None => return Ok(None),
-                        };
-                        Ok(match op {
-                            "-" => Some(-a),
-                            "abs" => Some(a.abs()),
-                            _ => None,
-                        })
-                    }
-                    _ => Ok(None),
+                let arity = f.arity();
+                if arity != 1 && arity != 2 {
+                    return Ok(None);
                 }
+                let a = match self.eval_num(self.m.read(base))? {
+                    Some(a) => a,
+                    None => return Ok(None),
+                };
+                if arity == 1 {
+                    return Ok(Num::eval1(op, a));
+                }
+                Ok(self.eval_num(self.m.read(base + 1))?.and_then(|b| Num::eval2(op, a, b)))
             }
             _ => Ok(None),
         }
     }
 
-    /// `is/2`: evaluate A2; a result within `f64::EPSILON` of a whole number
-    /// is an integer. An unbound A1 is bound; an integer or float A1 must
-    /// equal the `f64` result; anything else fails.
+    pub(super) fn mk_num(&mut self, n: Num) -> Cell {
+        match n {
+            Num::I(i) => self.m.mk_int(i),
+            Num::F(f) => self.m.mk_float(f),
+        }
+    }
+
+    /// `is/2`: evaluate A2. An unbound A1 is bound; a number A1 must be the
+    /// same term as the result; anything else fails.
     fn nb_is(&mut self) -> Option<bool> {
         let expr = match self.arg_reg(2) {
             Some(c) => c,
@@ -383,14 +361,14 @@ impl CellWam {
         };
         let ok = match lhs.tag() {
             Tag::Ref => {
-                let v = if (r.round() - r).abs() < f64::EPSILON { self.m.mk_int(r.round() as i64) } else { self.m.mk_float(r) };
+                let v = self.mk_num(r);
                 self.m.bind(lhs.addr(), v);
                 true
             }
-            Tag::Int => (lhs.int_val() as f64) == r,
+            Tag::Int => r.same(Num::I(lhs.int_val())),
             Tag::Box => match self.m.box_val(lhs) {
-                Boxed::BigInt(n) => (n as f64) == r,
-                Boxed::Float(f) => f == r,
+                Boxed::BigInt(n) => r.same(Num::I(n)),
+                Boxed::Float(f) => r.same(Num::F(f)),
                 Boxed::Bool(_) => false,
             },
             _ => false,
@@ -398,7 +376,7 @@ impl CellWam {
         Some(self.succeed_if(ok))
     }
 
-    /// `>/2`, `</2`, `>=/2`, `=</2`, `=:=/2`, `=\=/2` on the `f64` values.
+    /// `>/2`, `</2`, `>=/2`, `=</2`, `=:=/2`, `=\=/2` (`Num::compare`).
     fn nb_arith_compare(&mut self, op: &str) -> Option<bool> {
         let v1 = match self.arg_reg(1) {
             Some(c) => self.eval_num(c).ok()?,
@@ -408,17 +386,7 @@ impl CellWam {
             Some(c) => self.eval_num(c).ok()?,
             None => None,
         };
-        let ok = match (v1, v2) {
-            (Some(n1), Some(n2)) => match op {
-                ">/2" => n1 > n2,
-                "</2" => n1 < n2,
-                ">=/2" => n1 >= n2,
-                "=</2" => n1 <= n2,
-                "=:=/2" => n1 == n2,
-                _ => !n1.is_nan() && !n2.is_nan() && n1 != n2,
-            },
-            _ => false,
-        };
+        let ok = matches!((v1, v2), (Some(a), Some(b)) if Num::compare(op, a, b));
         Some(self.succeed_if(ok))
     }
 }
@@ -663,7 +631,7 @@ impl CellWam {
 
     /// `Value ==` of two copied-out terms (today's `starts_with` /
     /// `ends_with` in `append/3`): variables by identity, numbers and atoms
-    /// exactly (floats by `==`, no Integer/Float or Bool/atom equality),
+    /// exactly (floats by `same_float`, no Integer/Float or Bool/atom equality),
     /// structures by functor and arguments, lists element-wise with the same
     /// end. `None` declines: a structure with a cons name (it copies out as a
     /// structure named `[|]`, not as a list or a `"[|]/2"` partial list).
@@ -677,18 +645,11 @@ impl CellWam {
                 }
             }
             if dx == dy {
-                if matches!(dx.tag(), Tag::Str | Tag::Lis) {
-                    // The same compound: equal unless a NaN inside.
-                    if !self.has_nan(dx) {
-                        continue;
-                    }
-                } else if dx.tag() != Tag::Box {
-                    continue;
-                }
+                continue;
             }
             let ok = match (dx.tag(), dy.tag()) {
                 (Tag::Box, Tag::Box) => match (self.m.box_val(dx), self.m.box_val(dy)) {
-                    (Boxed::Float(p), Boxed::Float(q)) => p == q,
+                    (Boxed::Float(p), Boxed::Float(q)) => crate::value::same_float(p, q),
                     (Boxed::BigInt(p), Boxed::BigInt(q)) => p == q,
                     (Boxed::Bool(p), Boxed::Bool(q)) => p == q,
                     _ => false,
@@ -719,27 +680,6 @@ impl CellWam {
             }
         }
         Some(true)
-    }
-
-    /// A NaN float anywhere in the term (deref'd `d`).
-    fn has_nan(&self, d: Cell) -> bool {
-        let mut stack = vec![d];
-        while let Some(c) = stack.pop() {
-            match self.m.view(c) {
-                View::Float(f) => {
-                    if f.is_nan() {
-                        return true;
-                    }
-                }
-                View::Str(_, args) => stack.extend(args.iter()),
-                View::Lis(h, t) => {
-                    stack.push(h);
-                    stack.push(t);
-                }
-                _ => {}
-            }
-        }
-        false
     }
 
     /// `append/3`: both input lists known: A3 unifies with their
@@ -983,14 +923,14 @@ impl CellWam {
 
 impl CellWam {
     /// Today's `value_atomic_text` of a deref'd cell: an atom's name, an
-    /// integer's decimal digits, a float's `{}` form, `true`/`false`.
+    /// integer's decimal digits, a float's `float_text`, `true`/`false`.
     pub(super) fn atomic_text(&self, d: Cell) -> Option<std::borrow::Cow<'static, str>> {
         use std::borrow::Cow;
         match d.tag() {
             Tag::Atom => Some(Cow::Borrowed(atom_text(d.atom_id()))),
             Tag::Int => Some(Cow::Owned(d.int_val().to_string())),
             Tag::Box => Some(match self.m.box_val(d) {
-                Boxed::Float(f) => Cow::Owned(format!("{}", f)),
+                Boxed::Float(f) => Cow::Owned(float_text(f)),
                 Boxed::BigInt(n) => Cow::Owned(n.to_string()),
                 Boxed::Bool(true) => Cow::Borrowed("true"),
                 Boxed::Bool(false) => Cow::Borrowed("false"),
@@ -1081,7 +1021,7 @@ impl CellWam {
         let d1 = self.m.deref(a1);
         let text = match self.m.view(d1) {
             View::Int(n) | View::BigInt(n) => n.to_string(),
-            View::Float(f) => format!("{}", f),
+            View::Float(f) => float_text(f),
             _ => return Some(false),
         };
         let ok = self.m.unify(a2, Cell::atom(&text));

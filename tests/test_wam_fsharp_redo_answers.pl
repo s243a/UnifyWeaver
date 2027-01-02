@@ -209,6 +209,147 @@ user:rd_ck_or(7).
 user:rd_ck_no(B) :- user:rd_ck(20, 20), user:rd_no(B).
 user:rd(rd_catch_redo).
 user:rd_catch_redo(V) :- user:rd_c(A), catch(rd_c(B), _, fail), B > 1, V is 10 * A + B.
+% A goal that throws after it has given answers. The bindings are undone, and the
+% answers that an aggregate around it has are kept.
+user:rd_late(1).
+user:rd_late(2).
+user:rd_late(B) :- B = 3, throw(rd(B)).
+user:rd_late(4).
+user:rd(rd_catch_late).
+user:rd_catch_late(V) :- user:rd_c(A), catch(rd_late(B), rd(E), rd_more_than(E, B)), V is 10 * A + B.
+user:rd_more_than(E, B) :- user:rd_c(C), B is E + C.
+user:rd(rd_catch_late_filter).
+user:rd_catch_late_filter(V) :- user:rd_c(A), catch(rd_late(B), _, rd_recover(B)), B > 2, V is 10 * A + B.
+user:rd(rd_catch_late_findall).
+user:rd_catch_late_findall(V) :-
+    user:rd_c(A), findall(B, catch(rd_late(B), _, rd_recover(B)), L), rd_sum(L, S), V is 100 * A + S.
+user:rd_sum([], 0).
+user:rd_sum([X|Xs], S) :- user:rd_sum(Xs, S0), S is S0 + X.
+% An aggregate that the throw ends, with one around the catch/3.
+user:rd(rd_catch_findall_throws).
+user:rd_catch_findall_throws(V) :-
+    user:rd_c(A), findall(B, ( user:rd_c(C), catch(rd_all(C, B), _, rd_recover(B)) ), L),
+    rd_sum(L, S), V is 100 * A + S.
+user:rd_all(C, B) :- findall(X, ( user:rd_late(X), X > C ), [B|_]).
+% A throw through two aggregates that have answers, 5 and then 6 and 7, in the
+% goal of a catch/3 that is in a third one with an answer.
+user:rd(rd_catch_two_aggregates).
+user:rd_catch_two_aggregates(V) :- user:rd_c(A), findall(B, rd_cta(A, B), L), rd_digits(L, 0, V).
+user:rd_cta(A, A).
+user:rd_cta(_, B) :- catch(rd_middle(B), rd(E), rd_less(E, B)).
+user:rd_cta(_, 9).
+user:rd_middle(B) :- findall(X, rd_middle_(X), [B|_]).
+user:rd_middle_(5).
+user:rd_middle_(X) :- findall(Y, rd_low(Y), [X|_]).
+user:rd_low(6).
+user:rd_low(7).
+user:rd_low(X) :- X = 8, throw(rd(X)).
+user:rd_less(E, B) :- B is E - 7.
+user:rd_less(E, B) :- B is E - 6.
+user:rd_digits([], V, V).
+user:rd_digits([X|Xs], V0, V) :- V1 is 10 * V0 + X, user:rd_digits(Xs, V1, V).
+% The same with a sum around it.
+user:rd(rd_catch_two_in_sum).
+user:rd_catch_two_in_sum(V) :- user:rd_c(A), aggregate_all(sum(B), rd_cta(A, B), S), V is 100 * A + S.
+% A catch/3 between the aggregates that does not take the term.
+user:rd(rd_catch_between).
+user:rd_catch_between(V) :- user:rd_c(A), findall(B, rd_ctb(A, B), L), rd_digits(L, 0, V).
+user:rd_ctb(A, A).
+user:rd_ctb(_, B) :- catch(rd_midc(B), rd(E), rd_less(E, B)).
+user:rd_ctb(A, A).
+user:rd_midc(B) :- findall(X, rd_midc_(X), [B|_]).
+user:rd_midc_(5).
+user:rd_midc_(X) :- catch(rd_middle(X), rd(0), true).
+user:rd_midc_(4).
+% One that takes it, and goes on with the answers of the middle aggregate.
+user:rd(rd_catch_inside).
+user:rd_catch_inside(V) :- user:rd_c(A), findall(B, rd_ci(A, B), L), rd_digits(L, 0, V).
+user:rd_ci(A, A).
+user:rd_ci(_, B) :- findall(X, rd_ci_(X), L), rd_digits(L, 0, B0), B is B0 mod 10.
+user:rd_ci(_, B) :- findall(X, rd_ci_(X), L), rd_sum(L, S), B is S - 10.
+user:rd_ci_(5).
+user:rd_ci_(X) :- catch(rd_middle(X), rd(E), rd_less(E, X)).
+user:rd_ci_(4).
+% A recovery that throws in an aggregate of its own, to the catch/3 around.
+user:rd(rd_catch_recovery_aggregate).
+user:rd_catch_recovery_aggregate(V) :- user:rd_c(A), findall(B, rd_cra(A, B), L), rd_digits(L, 0, V).
+user:rd_cra(A, A).
+user:rd_cra(_, B) :- catch(rd_crb(B), rd(E), rd_less(E, B)).
+user:rd_cra(_, 9).
+user:rd_crb(B) :- findall(X, rd_crc(X), [B|_]).
+user:rd_crc(3).
+user:rd_crc(X) :- catch(rd_throws(4), rd(4), rd_middle(X)).
+% Builtins as the goal and the recovery, with an answer of the caller left.
+user:rd(rd_catch_builtin).
+user:rd_catch_builtin(V) :- user:rd_c(A), user:rd_c(B), catch(B > A, _, true), V is 10 * A + B.
+user:rd(rd_catch_builtin_recovery).
+user:rd_catch_builtin_recovery(V) :- user:rd_c(A), user:rd_c(B), catch(throw(rd(B)), rd(E), W is E + A), V is 10 * A + W.
+user:rd(rd_catch_builtin_recovery_fails).
+user:rd_catch_builtin_recovery_fails(V) :- user:rd_c(A), user:rd_c(B), catch(throw(rd(B)), rd(E), E > A), V is 10 * A + B.
+user:rd(rd_catch_builtin_recovery_throws).
+user:rd_catch_builtin_recovery_throws(V) :-
+    user:rd_c(A), catch(rd_cbt(A, B), rd(E), rd_more_than(E, B)), V is 10 * A + B.
+user:rd_cbt(A, B) :- user:rd_c(B), catch(throw(rd(B)), rd(E), B < 3), E < 9, A < 9.
+user:rd_cbt(A, _) :- user:rd_c(B), catch(throw(rd(B)), rd(_), throw(rd(A))).
+% What comes after a catch/3 is not in it, also after the goal has gone on to
+% another answer.
+user:rd(rd_catch_after).
+user:rd_catch_after(V) :- user:rd_c(A), catch(rd_ca(_), rd(E), true), V is 10 * A + E.
+user:rd_ca(B) :- catch(rd_c(B), _, rd_recover(B)), B > 1, throw(rd(B)).
+user:rd(rd_catch_after_last).
+user:rd_catch_after_last(V) :- user:rd_c(A), catch(rd_cal(_), rd(E), true), V is 10 * A + E.
+user:rd_cal(B) :- user:rd_cl(B), throw(rd(B)).
+% The recovery: more answers, a throw of its own, a cut.
+user:rd(rd_catch_recovery_redo).
+user:rd_catch_recovery_redo(V) :- user:rd_c(A), catch(rd_throws(A), _, rd_c(B)), B > 1, V is 10 * A + B.
+user:rd(rd_catch_recovery_throws).
+user:rd_catch_recovery_throws(V) :- user:rd_c(A), catch(rd_crt(A), rd(E), rd_c(B)), V is 100 * A + 10 * E + B.
+user:rd_crt(A) :- catch(rd_throws(A), rd(_), rd_throws(7)).
+user:rd(rd_catch_other).
+user:rd_catch_other(V) :- user:rd_c(A), catch(rd_cot(A), rd(E), true), V is 10 * A + E.
+user:rd_cot(A) :- catch(rd_throws(A), rd(9), true).
+user:rd(rd_catch_catch).
+user:rd_catch_catch(V) :- user:rd_c(A), catch(catch(rd_late(B), rd(9), true), rd(E), rd_more_than(E, B)), V is 10 * A + B.
+user:rd(rd_catch_direct).
+user:rd_catch_direct(V) :- user:rd_c(A), catch(catch(throw(rd(A)), rd(9), true), rd(E), rd_from(E, B)), V is 10 * A + B.
+user:rd_from(E, B) :- user:rd_c(B), B >= E.
+% A variable in the term is a new one, and what the goal bound is free again.
+user:rd(rd_catch_variable).
+user:rd_catch_variable(V) :- user:rd_c(A), catch(rd_tv(A, Z, _), f(X, X, Y), rd_c(Y)), rd_free(Z, W), X = 4, V is 100 * A + 10 * Y + W + X.
+user:rd_tv(A, Z, Y) :- Z = A, throw(f(_, X, Y)), X = 1.
+user:rd_free(Z, 1) :- var(Z).
+user:rd_free(Z, 2) :- nonvar(Z).
+% The last goal of a clause, a builtin with more answers, and cuts.
+user:rd(rd_catch_last).
+user:rd_catch_last(V) :- user:rd_c(A), user:rd_cl2(B), V is 10 * A + B.
+user:rd_cl2(B) :- catch(rd_c(B), _, fail).
+user:rd_cl2(B) :- catch(rd_late(B), _, rd_c(B)).
+user:rd(rd_catch_member).
+user:rd_catch_member(V) :- user:rd_c(A), catch(member(B, [1, 2, 3]), _, fail), B > A, V is 10 * A + B.
+user:rd(rd_catch_then_cut).
+user:rd_catch_then_cut(V) :- user:rd_c(A), user:rd_ctc(B), V is 10 * A + B.
+user:rd_ctc(B) :- catch(rd_late(B), _, fail), B > 1, !.
+user:rd_ctc(9).
+user:rd(rd_catch_cut_in).
+user:rd_catch_cut_in(V) :- user:rd_c(A), user:rd_cci(B), V is 10 * A + B.
+user:rd_cci(B) :- catch(rd_first(B), _, fail).
+user:rd_cci(B) :- catch(rd_late(B), _, fail).
+% A negation as the goal: a throw in it, a catch/3 in it, and a goal in it that
+% fails, which must not go on in the answers of the caller.
+user:rd(rd_catch_negation).
+user:rd_catch_negation(V) :-
+    user:rd_c(A), catch(\+ rd_throws(A), rd(E), rd_c(B)), V is 100 * A + 10 * E + B.
+user:rd(rd_negation_catch).
+user:rd_negation_catch(V) :- user:rd_c(V), catch(\+ rd_ncb(V), _, fail).
+user:rd_ncb(X) :- catch(rd_late(B), _, fail), B > X.
+user:rd(rd_negation_catch_atom).
+user:rd_negation_catch_atom(V) :- user:rd_c(V), catch(\+ rd_none, _, fail).
+user:rd_none :- user:rd_c(X), X > 5.
+% Many in each other.
+user:rd(rd_catch_deep).
+user:rd_catch_deep(V) :- user:rd_c(A), catch(rd_deep(3000, B), rd(E), rd_more_than(E, B)), V is 10 * A + B.
+user:rd_deep(0, B) :- user:rd_late(B).
+user:rd_deep(N, B) :- N > 0, N1 is N - 1, catch(rd_deep(N1, B), rd(9), true), B < 3.
 
 % The facts of a table, with the key bound, free and from a call.
 :- forall(between(1, 70, N), ( K is N mod 10, assertz(user:rd_f(K, N)) )).
@@ -254,6 +395,283 @@ user:rd_nc(_).
 user:rd(rd_condition).
 user:rd_condition(V) :- user:rd_ic(1, V).
 user:rd_ic(X, Y) :- ( ( X = 7 ; ( X = 1 ; X = 8 ) ) -> Y = in ; Y = out ).
+% A condition that leaves choice points: a call, a builtin, and both, with the
+% caller's own answers around it.
+user:rd_two_of(1, a).
+user:rd_two_of(2, b).
+user:rd_two_of(1, c).
+user:rd_two_of(3, a).
+user:rd(rd_if_call).
+user:rd_if_call(V) :- user:rd_c(A), ( rd_two_of(A, a) -> rd_c(B) ; B = 9 ), V is 10 * A + B.
+user:rd(rd_if_call_last).
+user:rd_if_call_last(V) :- user:rd_c(A), rd_icl(A, B), V is 10 * A + B.
+user:rd_icl(A, B) :- ( rd_two_of(A, _) -> B = A ; B = 9 ).
+user:rd_icl(_, 8).
+user:rd(rd_if_member).
+user:rd_if_member(V) :- user:rd_c(A), ( member(B, [2, 3, 4]), B > A -> true ; B = 9 ), V is 10 * A + B.
+user:rd(rd_if_only).
+user:rd_if_only(V) :- user:rd_c(A), ( rd_two_of(A, B0) -> B = B0 ), ( B = a -> V = A ; V is A + 10 ).
+% One in the condition, in the then branch and in the else branch of another.
+user:rd(rd_if_nested).
+user:rd_if_nested(V) :- user:rd_c(A), rd_in(A, B), V is 10 * A + B.
+user:rd_in(A, B) :-
+    (   ( rd_two_of(A, c) -> rd_c(X) ; rd_two_of(X, b) ), X > 1
+    ->  ( rd_two_of(X, _), X > A -> B = X ; rd_c(B) )
+    ;   ( rd_two_of(A, a) -> B = 7 ; B = 8 )
+    ).
+user:rd_in(_, 0).
+user:rd(rd_if_chain).
+user:rd_if_chain(V) :- user:rd_c(A), rd_ich(A, B), V is 10 * A + B.
+user:rd_ich(A, B) :- ( rd_two_of(A, b) -> B = 1 ; rd_two_of(A, c) -> B = 2 ; rd_two_of(A, a) -> B = 3 ; B = 4 ).
+% One after the other, with conditions that are tests only.
+user:rd(rd_if_row).
+user:rd_if_row(V) :- user:rd_c(A), rd_irow(A, B), V is 100 * A + B.
+user:rd_irow(A, B) :-
+    ( A > 1 -> X = 2 ; X = 1 ), \+ A > 3, ( A > 2 -> ( X > 1 -> Y = 3 ; Y = 2 ) ; Y = 1 ), B is 10 * X + Y.
+user:rd_irow(_, 0).
+% The condition calls its own predicate, so levels of one name are on the stack
+% for several clauses at once.
+user:rd(rd_if_recursive).
+user:rd_if_recursive(V) :- user:rd_c(A), rd_ir(A, B), V is 100 * A + B.
+user:rd_ir(0, B) :- rd_c(B).
+user:rd_ir(N, B) :- N > 0, M is N - 1, ( rd_ir(M, B0), rd_two_of(B0, _), B0 > 1 -> B is B0 + 10 * N ; B = 5 ).
+user:rd_ir(N, B) :- N > 1, B = N.
+% Tests only, with an if-then-else or a negation in the condition: through each
+% arm of it, to each arm of the outer one, and a failure after both.
+user:rd(rd_if_tests_nested).
+user:rd_if_tests_nested(V) :- user:rd_c(A), member(X, [0, 1, 2, 5, 7]), rd_itn(X, B), V is 100 * A + 10 * X + B.
+user:rd_itn(X, B) :- ( ( X > 1 -> X < 6 ; X =:= 0 ) -> B = 1 ; B = 2 ), X + B < 9.
+user:rd_itn(X, 3) :- X < 6.
+user:rd(rd_if_tests_not).
+user:rd_if_tests_not(V) :- user:rd_c(A), rd_c(X), rd_itt(X, A, B), V is 100 * A + 10 * X + B.
+user:rd_itt(X, A, B) :- ( \+ X > 1, ( A < 3 -> true ; fail ) -> B = 1 ; \+ \+ X < 3 -> B = 2 ; B = 4 ), B - X =\= 1.
+user:rd_itt(_, _, 3).
+% Tests and arithmetic first, then a condition that calls.
+user:rd(rd_if_after_tests).
+user:rd_if_after_tests(V) :- user:rd_c(A), rd_iat(A, B), V is 10 * A + B.
+user:rd_iat(A, B) :- C is A + 1, ( C > 2 -> D = 0 ; D = 1 ), ( rd_c(X), X > D, X < C -> B = X ; B = 8 ), B > D.
+user:rd_iat(_, 9).
+user:rd(rd_if_deep).
+user:rd_if_deep(V) :- user:rd_c(A), rd_id(3000, A, B), V is 10 * A + B.
+user:rd_id(0, _, B) :- rd_c(B).
+user:rd_id(N, A, B) :- N > 0, M is N - 1, ( rd_two_of(A, _) -> rd_id(M, A, B) ; B = 9 ).
+% Cuts: one in a condition is local to it, one in a branch cuts the clause.
+user:rd(rd_if_cut_condition).
+user:rd_if_cut_condition(V) :- user:rd_c(A), rd_icc(A, B), V is 10 * A + B.
+user:rd_icc(A, B) :- ( ( rd_c(B), B > 1, ! ; B = 7 ), B > A -> true ; B = 9 ).
+user:rd_icc(_, 0).
+user:rd(rd_if_cut_first).
+user:rd_if_cut_first(V) :- user:rd_c(A), rd_icf(A, B), V is 10 * A + B.
+user:rd_icf(A, B) :- ( !, rd_c(B), B > A -> true ; B = 9 ).
+user:rd_icf(_, 0).
+user:rd(rd_if_cut_then).
+user:rd_if_cut_then(V) :- user:rd_c(A), rd_ict(A, B), V is 10 * A + B.
+user:rd_ict(A, B) :- rd_c(X), ( rd_two_of(A, c) -> rd_c(B), B > X, ! ; B = X ).
+user:rd_ict(_, 0).
+user:rd(rd_if_cut_else).
+user:rd_if_cut_else(V) :- user:rd_c(A), rd_ice(A, B), V is 10 * A + B.
+user:rd_ice(A, B) :- rd_c(X), ( rd_two_of(A, c) -> B = X ; rd_c(B), B >= A, ! ).
+user:rd_ice(_, 0).
+user:rd(rd_if_cut_nested).
+user:rd_if_cut_nested(V) :- user:rd_c(A), rd_icn(A, B), V is 10 * A + B.
+user:rd_icn(A, B) :- ( ( rd_two_of(A, a) -> rd_c(X), ! ; rd_c(X) ), X >= A -> B = X ; B = 6 ).
+user:rd_icn(_, 0).
+% Negations: of a call with more answers, with a cut, of a negation.
+user:rd(rd_not_call).
+user:rd_not_call(V) :- user:rd_c(A), rd_noc(A), rd_c(B), \+ rd_two_of(B, c), V is 10 * A + B.
+user:rd_noc(X) :- \+ rd_two_of(X, b).
+user:rd_noc(2).
+user:rd(rd_not_cut).
+user:rd_not_cut(V) :- user:rd_c(V), rd_noct(V).
+user:rd_noct(X) :- \+ ( rd_c(Y), Y > 1, !, Y > X ).
+user:rd_noct(1).
+user:rd(rd_not_not).
+user:rd_not_not(V) :- user:rd_c(A), \+ \+ rd_two_of(A, c), rd_c(B), V is 10 * A + B.
+user:rd(rd_not_binds).
+user:rd_not_binds(V) :- user:rd_c(A), \+ ( rd_two_of(X, _), X > 5 ), \+ \+ ( X = 4, X > A ), rd_c(X), V is 10 * A + X.
+user:rd(rd_forall).
+user:rd_forall(V) :- user:rd_c(V), forall(rd_two_of(X, a), X >= V), rd_c(_).
+% The level of a call's commit leaves the variables of its caller alone.
+user:rd(rd_if_caller).
+user:rd_if_caller(V) :- user:rd_c(A), user:rd_c(B), rd_ine(A, B), rd_c(C), C > B, V is 100 * A + 10 * B + C.
+user:rd_ine(_, 1).
+user:rd_ine(A, B) :- \+ rd_two_of(A, B).
+user:rd_ine(A, B) :- ( A > B -> true ; A = B ).
+% With an aggregate or a catch/3 in the condition, and in one of them.
+user:rd(rd_if_findall).
+user:rd_if_findall(V) :- user:rd_c(A), ( findall(X, rd_two_of(A, X), [_, _]) -> rd_c(B) ; B = 9 ), V is 10 * A + B.
+user:rd(rd_if_in_findall).
+user:rd_if_in_findall(V) :- user:rd_c(A), findall(B, rd_iif(A, B), L), rd_digits(L, 0, B), V is 10000 * A + B.
+user:rd_iif(A, B) :- rd_c(X), ( rd_two_of(X, _), X > A -> B = X ; B = 4 ).
+user:rd_iif(_, 5).
+user:rd(rd_if_inline_findall).
+user:rd_if_inline_findall(V) :-
+    user:rd_c(A), findall(B, ( rd_c(X), ( rd_two_of(X, _), X > A -> B = X ; B = 4 ) ), L), rd_digits(L, 0, B1), V is 1000 * A + B1.
+user:rd(rd_if_catch).
+user:rd_if_catch(V) :- user:rd_c(A), ( catch(rd_late(B), rd(E), rd_less(E, B)), B > A -> true ; B = 9 ), V is 10 * A + B.
+user:rd(rd_if_throws).
+user:rd_if_throws(V) :- user:rd_c(A), catch(rd_it(A, B), rd(E), rd_more_than(E, B)), V is 10 * A + B.
+user:rd_it(A, B) :- ( rd_c(X), rd_two_of(X, c), rd_c(B), B > A, rd_throws(B) -> true ; B = 9 ).
+
+% Goals that are terms: conjunctions and other control inside catch/3, call/N,
+% a goal that a variable has, module names.
+user:rd(rd_goal_and).
+user:rd_goal_and(V) :- user:rd_c(A), catch(( user:rd_c(B), B >= A ), _, fail), V is 10 * A + B.
+user:rd(rd_goal_and_long).
+user:rd_goal_and_long(V) :- user:rd_c(A), catch(( rd_c(B), B > 1, rd_two_of(B, _), rd_c(C), C > B ), _, fail), V is 100 * A + 10 * B + C.
+user:rd(rd_goal_and_more).
+user:rd_goal_and_more(V) :- call(( rd_c(A), rd_c(B) )), rd_c(C), C >= A, V is 100 * A + 10 * B + C.
+user:rd(rd_goal_throws).
+user:rd_goal_throws(V) :- user:rd_c(A), catch(( rd_c(B), rd_c(C), B > A, rd_throws(C) ), rd(E), ( B = 0, rd_more_than(E, C) )), V is 100 * A + 10 * B + C.
+user:rd(rd_goal_throws_late).
+user:rd_goal_throws_late(V) :- user:rd_c(A), catch(( rd_c(B), ( B < 3 -> true ; rd_throws(B) ) ), rd(E), B is E + 5), V is 10 * A + B.
+user:rd(rd_goal_or).
+user:rd_goal_or(V) :- user:rd_c(A), call(( rd_c(B), B > A ; B = 7 ; rd_two_of(A, _), B = 8 )), V is 10 * A + B.
+user:rd(rd_goal_if).
+user:rd_goal_if(V) :- user:rd_c(A), call(( rd_c(X), X > A -> rd_c(B), B >= X ; B = 9 )), V is 10 * A + B.
+user:rd(rd_goal_if_only).
+user:rd_goal_if_only(V) :- user:rd_c(A), call(( rd_c(X), X > A -> B = X )), V is 10 * A + B.
+user:rd(rd_goal_if_chain).
+user:rd_goal_if_chain(V) :- user:rd_c(A), call(( A =:= 1 -> rd_c(B) ; A =:= 2, rd_c(B) -> true ; B = 9 )), V is 10 * A + B.
+user:rd(rd_goal_if_nested).
+user:rd_goal_if_nested(V) :-
+    user:rd_c(A), call(( ( rd_c(X), X > 1 -> X > A ; true ) -> ( rd_c(B), B > X ; B = X ) ; ( \+ A = 2 -> B = 7 ; B = 8 ) )), V is 10 * A + B.
+user:rd(rd_goal_not).
+user:rd_goal_not(V) :- user:rd_c(A), call(( rd_c(B), \+ ( rd_c(C), C > A, C =:= B ), \+ \+ B < 3 )), V is 10 * A + B.
+user:rd(rd_goal_not_only).
+user:rd_goal_not_only(V) :- user:rd_c(V), call(\+ rd_two_of(V, _)).
+user:rd_goal_not_only(V) :- user:rd_c(V), call(\+ ( rd_c(X), X > V )).
+% Cuts: one in the goal is local to it, but reaches out of its branches.
+user:rd(rd_goal_cut).
+user:rd_goal_cut(V) :- user:rd_c(A), call(( rd_c(B), B > 1, ! )), V is 10 * A + B.
+user:rd_goal_cut(0).
+user:rd(rd_goal_cut_first).
+user:rd_goal_cut_first(V) :- user:rd_c(A), call(( ! , rd_c(B) ; B = 9 )), V is 10 * A + B.
+user:rd(rd_goal_cut_branch).
+user:rd_goal_cut_branch(V) :- user:rd_c(A), call(( rd_c(B), ( B >= A -> ! ; true ) ; B = 9 )), V is 10 * A + B.
+user:rd(rd_goal_cut_condition).
+user:rd_goal_cut_condition(V) :- user:rd_c(A), call(( ( rd_c(X), ! ; X = 9 ), X >= A -> rd_c(B) ; B = 8 ; B = 7 )), V is 10 * A + B.
+user:rd(rd_goal_cut_not).
+user:rd_goal_cut_not(V) :- user:rd_c(A), call(( rd_c(B), \+ ( B = 2, ! ) )), V is 10 * A + B.
+user:rd(rd_goal_cut_call).
+user:rd_goal_cut_call(V) :- user:rd_c(A), call(( rd_c(B), call(!) )), V is 10 * A + B.
+user:rd(rd_goal_cut_variable).
+user:rd_goal_cut_variable(V) :- user:rd_c(A), rd_same(Z, !), call(( rd_c(B), Z )), V is 10 * A + B.
+user:rd(rd_goal_cut_late).
+user:rd_goal_cut_late(V) :- user:rd_c(A), call(( rd_same(Z, !), rd_c(B), Z )), V is 10 * A + B.
+user:rd(rd_goal_cut_catch).
+user:rd_goal_cut_catch(V) :- user:rd_c(A), catch(( rd_c(B), !, rd_c(C), C >= B, C >= A ), _, fail), V is 100 * A + 10 * B + C.
+user:rd_same(X, X).
+% call/N adds arguments to a predicate, a builtin, a structure or a control name.
+user:rd(rd_call_add).
+user:rd_call_add(V) :- user:rd_c(A), member(G, [rd_c, rd_plus(10), rd_plus(A), user:rd_c, =(5)]), call(G, X), V is 100 * A + X.
+user:rd_plus(N, X) :- rd_c(C), X is N + C.
+user:rd_plus(N, C, X) :- X is N + C.
+user:rd(rd_call_add_two).
+user:rd_call_add_two(V) :- user:rd_c(A), member(G, [rd_plus, rd_sumup(3), user:rd_sumup(4)]), call(G, A, V).
+user:rd_sumup(N, A, X) :- member(X, [N, A]).
+user:rd(rd_call_control).
+user:rd_call_control(V) :- user:rd_c(A), call(',', rd_c(B), B > A), call(;, C = 4, C = 5), call(call, call, rd_c(D)), V is 1000 * A + 100 * B + 10 * C + D.
+user:rd(rd_call_map).
+user:rd_call_map(V) :- user:rd_c(A), rd_map(rd_plus(A), [1, 2, 3], L), rd_digits(L, 0, V).
+user:rd_map(_, [], []).
+user:rd_map(G, [X|Xs], [Y|Ys]) :- call(G, X, Y), rd_map(G, Xs, Ys).
+user:rd(rd_call_fold).
+user:rd_call_fold(V) :- rd_fold([1, 2, 3], rd_step, 0, V).
+user:rd_fold([], _, S, S).
+user:rd_fold([X|Xs], G, S0, S) :- call(G, X, S0, S1), rd_fold(Xs, G, S1, S).
+user:rd_step(X, S0, S) :- S is 10 * S0 + X.
+user:rd_step(X, S0, S) :- X > 1, S is S0 - X.
+user:rd(rd_call_deep).
+user:rd_call_deep(V) :- user:rd_c(A), rd_down(20000, A, V).
+user:rd_down(0, A, V) :- rd_c(B), V is 10 * A + B.
+user:rd_down(N, A, V) :- N > 0, M is N - 1, call(rd_down(M), A, V).
+user:rd(rd_call_deep_goal).
+user:rd_call_deep_goal(V) :- user:rd_c(A), rd_deeper(3000, A, V).
+user:rd_deeper(0, A, A).
+user:rd_deeper(N, A, V) :- N > 0, call(( M is N - 1, ( N mod 2 =:= 0 -> rd_deeper(M, A, V) ; rd_deeper(M, A, W), V = W ) )).
+% A goal in a variable, in every place where the compiler expands one.
+user:rd(rd_goal_variable).
+user:rd_goal_variable(V) :- user:rd_c(A), member(G, [rd_c(B), ( B = 7 ; B = 8 ), ( rd_c(B), B > A )]), G, V is 10 * A + B.
+user:rd(rd_goal_variable_not).
+user:rd_goal_variable_not(V) :- user:rd_c(A), member(G, [A > 1, rd_two_of(A, _), ( A < 3, ! ), fail]), ( \+ G -> B = 1 ; B = 2 ), V is 10 * A + B.
+user:rd(rd_goal_variable_once).
+user:rd_goal_variable_once(V) :- user:rd_c(A), member(G, [rd_c(B), ( rd_c(B), B >= A ), ( B = 6 ; B = 7 )]), once(G), V is 10 * A + B.
+user:rd(rd_goal_variable_if).
+user:rd_goal_variable_if(V) :- user:rd_c(A), member(G, [rd_c(A), rd_two_of(A, _), A > 2]), ( G -> B = 1 ; B = 2 ), V is 10 * A + B.
+user:rd(rd_goal_variable_forall).
+user:rd_goal_variable_forall(V) :- user:rd_c(V), member(G, [X > 0, X >= V, ( X >= V ; X < 2 )]), forall(rd_c(X), G).
+% The library's control predicates, called as terms.
+user:rd(rd_goal_once).
+user:rd_goal_once(V) :- user:rd_c(A), call(( once(( rd_c(B), B >= A )), rd_c(C), C > B )), V is 100 * A + 10 * B + C.
+user:rd(rd_goal_ignore).
+user:rd_goal_ignore(V) :- user:rd_c(A), B = B0, call(ignore(( rd_c(B0), B0 > A ))), ( var(B) -> V is A ; V is 10 * A + B ).
+user:rd(rd_goal_forall).
+user:rd_goal_forall(V) :- user:rd_c(V), call(( forall(rd_c(X), X >= V) ; forall(rd_c(X), ( X < 3 ; V > 1 )) )).
+user:rd(rd_goal_not_name).
+user:rd_goal_not_name(V) :- user:rd_c(V), call(not, rd_two_of(V, c)).
+% In and around an aggregate and a catch/3.
+user:rd(rd_goal_findall).
+user:rd_goal_findall(V) :- user:rd_c(A), findall(B, call(( rd_c(B), \+ B = A ; B = 5 )), L), rd_digits(L, 0, B1), V is 1000 * A + B1.
+user:rd(rd_goal_in_goal).
+user:rd_goal_in_goal(V) :-
+    user:rd_c(A), catch(( rd_c(B), catch(( rd_c(C), C > B, rd_throws(C) ), rd(3), C = 8) ), rd(E), ( B = 9, C = E )), V is 100 * A + 10 * B + C.
+user:rd(rd_goal_recovery).
+user:rd_goal_recovery(V) :- user:rd_c(A), catch(rd_throws(A), rd(E), ( rd_c(B), B >= E ; B = 9 )), V is 10 * A + B.
+user:rd(rd_goal_recovery_cut).
+user:rd_goal_recovery_cut(V) :- user:rd_c(A), catch(rd_throws(A), rd(_), ( rd_c(B), B > 1, ! )), V is 10 * A + B.
+user:rd(rd_goal_recovery_throws).
+user:rd_goal_recovery_throws(V) :- user:rd_c(A), catch(catch(rd_throws(A), rd(E), ( E > 1, rd_throws(7) ; B = E )), rd(7), B = 8), V is 10 * A + B.
+user:rd(rd_goal_aside).
+user:rd_goal_aside(V) :- user:rd_c(A), catch(( rd_c(B), rd_above(B, L), rd_digits(L, 0, D) ), _, D = 0), V is 1000 * A + 100 * B + D.
+user:rd_above(B, L) :- findall(C, ( rd_c(C), C > B ), L).
+% A goal that is made at run time, with choice points of its caller, of its own
+% before and after a cut, of a builtin and of an aggregate around it.
+user:rd_made(cut, ( rd_c(N), !, rd_c(T) ), N, T).
+user:rd_made(open, ( rd_c(N), rd_c(T) ), N, T).
+user:rd_made(builtin, ( fail ; member(N, [3, 1, 2]), N =\= 1, rd_c(T), T < N ), N, T).
+user:rd_made(builtin_cut, ( N = 9, T = 9, fail ; member(N, [1, 3, 2]), N > 1, !, member(T, [N, 7]) ; N = 8, T = 8 ), N, T).
+user:rd(rd_made_cut).
+user:rd_made_cut(V) :- user:rd_c(A), rd_made(cut, G, N, T), call(G), V is 100 * A + 10 * N + T.
+user:rd(rd_made_open).
+user:rd_made_open(V) :- user:rd_c(A), rd_made(open, G, N, T), call(G), V is 100 * A + 10 * N + T.
+user:rd(rd_made_caller_cut).
+user:rd_made_caller_cut(V) :- user:rd_c(A), rd_mcc(A, V).
+user:rd_mcc(A, V) :- rd_c(B), rd_made(open, G, N, T), call(G), !, V is 1000 * A + 100 * B + 10 * N + T.
+user:rd_mcc(_, 0).
+user:rd(rd_made_builtin).
+user:rd_made_builtin(V) :- user:rd_c(A), member(K, [builtin, builtin_cut]), rd_made(K, G, N, T), call(G), V is 100 * A + 10 * N + T.
+user:rd(rd_made_findall).
+user:rd_made_findall(V) :- user:rd_c(A), member(K, [builtin, builtin_cut, cut]), findall(X, rd_mfa(K, X), L), rd_digits(L, A, V).
+user:rd_mfa(K, X) :- member(X0, [1, 2]), rd_made(K, G, N, T), call(G), X is X0 + N + T.
+% A module name: the predicates of the project that are not in user.
+rd_alpha:rd_rel(k, 1).
+rd_alpha:rd_rel(k, 2).
+rd_alpha:rd_rel(m, 3).
+user:rd(rd_module).
+user:rd_module(V) :- user:rd_c(A), member(G, [rd_alpha:rd_rel(k), rd_alpha:rd_rel(m), user:rd_two_of(A)]), call(G, X), ( number(X) -> V is 10 * A + X ; V = A ).
+user:rd(rd_module_variable).
+user:rd_module_variable(V) :- user:rd_c(A), rd_same(M, rd_alpha), G = rd_rel(k, X), call(M:G), V is 10 * A + X.
+user:rd(rd_module_body).
+user:rd_module_body(V) :-
+    user:rd_c(A), rd_same(M, rd_alpha),
+    member(G, [M:( rd_rel(_, X), X > 1 ), M:once(rd_rel(_, X)), M:( rd_rel(m, X) -> true ; X = 9 ), M:( \+ rd_rel(n, _), X = 5 ),
+               M:call(rd_rel(k), X), M:( user:rd_c(X), rd_rel(k, X) ), M:catch(rd_rel(k, X), _, true), M:( H = rd_rel(m, X), H ),
+               M:( forall(rd_rel(k, Y), Y < 3), X = 6 ), M:member(X, [7, 8]), M:user:rd_c(X), M:ignore(( rd_rel(k, X), X > 1 ))]),
+    call(G), V is 10 * A + X.
+% What is not a goal. The whole of it is checked before any of it runs, except
+% for a variable.
+user:rd(rd_goal_error).
+user:rd_goal_error(V) :-
+    member(G-N, [1-1, ( fail, 1 )-2, ( rd_c(_), \+ 1 )-3, _-4, ( rd_c(_), _ )-5, ( fail, _ )-6, ( true ; 1 )-7, (user:_)-8,
+                 ( Z = 1, Z )-9, call(1, 2)-10, call(_, 2)-11, call((1 -> true))-12, call(_:rd_c(_))-13,
+                 ( rd_c(_), 1:rd_c(_) )-14, ( fail, _:rd_c(_) )-15]),
+    catch(( G, E = none ), error(F, _), rd_error(F, E)), rd_error_number(E, M), V is 10 * N + M.
+user:rd_error(F, F).
+user:rd_error_number(none, 0).
+user:rd_error_number(instantiation_error, 1).
+user:rd_error_number(type_error(module, 1), 9).
+user:rd_error_number(type_error(callable, C), N) :- ( number(C) -> N = 2 ; functor(C, _, N0), N is N0 + 2 ).
 
 % An index that jumps into the clause chain, with the caller's choice point on
 % the stack.
@@ -410,39 +828,82 @@ user:rd_sw(X, 2) :- X = 5.
 user:rd_sw(6, 3).
 user:rd_sw(X, 2) :- X = 7.
 
-%% known_wrong(+Mode, +Name, -Answers)
-%  Older faults of the interpreter mode, with the answers it gives. The
-%  functions mode has them where it leaves the clause to the run loop.
-% rd_catch_redo, rd_catch_nested: catch/3 runs its goal to an end of its own, and
-% the choice points that the goal leaves go back to that end instead of the
-% caller.
-known_wrong(interpreter, rd_catch_redo, ['Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0']).
-known_wrong(functions, rd_catch_redo, ['Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0', 'Unbound0']).
-known_wrong(interpreter, rd_catch_nested, [11, 'Unbound0', 'Unbound0', 21, 'Unbound0', 'Unbound0', 31, 'Unbound0', 'Unbound0']).
-known_wrong(functions, rd_catch_nested, [11, 'Unbound0', 'Unbound0', 21, 'Unbound0', 'Unbound0', 31, 'Unbound0', 'Unbound0']).
-% rd_catch_recovery: what the recovery of a catch/3 binds is lost.
-known_wrong(interpreter, rd_catch_recovery, []).
-known_wrong(functions, rd_catch_recovery, []).
-% rd_catch_recovery_fails: a recovery that fails goes on into the caller's choice
-% points, and what it finds there counts as its success.
-known_wrong(interpreter, rd_catch_recovery_fails, [1, 2, 3]).
-known_wrong(functions, rd_catch_recovery_fails, [1, 2, 3]).
-% rd_condition: cut_ite takes one choice point off, the disjunction's here, so
-% the else-arm stays.
-known_wrong(interpreter, rd_condition, [in, out]).
-known_wrong(functions, rd_condition, [in, out]).
-% rd_negation, rd_negation_true, rd_negation_call: the commit of a negation cuts the clause.
-known_wrong(interpreter, rd_negation, [1, 1]).
-known_wrong(interpreter, rd_negation_true, []).
-known_wrong(interpreter, rd_negation_call, [2, 2]).
-known_wrong(functions, rd_negation_call, [2, 2]).
+% The list [3,1,2,1] written in a clause, made by a builtin, built by clause
+% heads, and with its tail filled in later. The machine keeps them in two forms.
+user:rd_list(1, [3, 1, 2, 1]).
+user:rd_list(2, L) :- append([3, 1], [2, 1], L).
+user:rd_list(3, L) :- user:rd_down(4, L).
+user:rd_list(4, [3|T]) :- T = [1|U], U = [2, 1].
+user:rd_down(0, []).
+user:rd_down(N, [X|L]) :- N > 0, user:rd_digit(N, X), M is N - 1, user:rd_down(M, L).
+user:rd_digit(4, 3).
+user:rd_digit(3, 1).
+user:rd_digit(2, 2).
+user:rd_digit(1, 1).
+user:rd_number([], 0).
+user:rd_number([X|L], N) :- user:rd_number(L, M), N is 10 * M + X.
+user:rd(rd_select).
+user:rd_select(V) :-
+    user:rd_list(K, L), select(X, L, R), user:rd_number(R, N), V is 10000 * K + 1000 * X + N.
+user:rd(rd_select_known).
+user:rd_select_known(V) :-
+    user:rd_list(K, L), member(X, [1, 9, 2]), select(X, L, R), user:rd_number(R, N), V is 10000 * K + 1000 * X + N.
+user:rd(rd_select_rest).
+user:rd_select_rest(V) :-
+    user:rd_list(K, L), member(R, [[3, 2, 1], [3, 1|_], [3], []]), select(X, L, R), user:rd_number(R, N), V is 10000 * K + 1000 * X + N.
+user:rd(rd_select_twice).
+user:rd_select_twice(V) :- user:rd_list(K, L), select(1, L, M), select(X, M, R), user:rd_number(R, N), V is 1000 * K + 100 * X + N.
+user:rd(rd_select_term).
+user:rd_select_term(V) :- select(f(X), [g(1), f(2), f(Y), Z], R), Y = 5, ( Z = f(7) ; Z = h ), select(g(N), R, _), V is 10 * X + N.
+user:rd(rd_select_list).
+user:rd_select_list(V) :- append([1], [2], X), select(X, [[3], [1, 2], [2], [1|_]], [[A]|_]), V = A.
+user:rd(rd_select_cut).
+user:rd_select_cut(V) :- user:rd_c(A), user:rd_select_first(B), V is 10 * A + B.
+user:rd_select_first(X) :- user:rd_list(_, L), select(X, L, _), X < 3, !.
+user:rd(rd_select_all).
+user:rd_select_all(V) :- user:rd_list(K, L), findall(X, select(X, L, _), Xs), user:rd_number(Xs, N), V is 10000 * K + N.
+user:rd(rd_select_order).
+user:rd_select_order(V) :- user:rd_order([1, 2, 3], L), user:rd_number(L, V).
+user:rd_order([], []).
+user:rd_order(L, [X|P]) :- select(X, L, R), user:rd_order(R, P).
+user:rd(rd_select_goal).
+user:rd_select_goal(V) :- user:rd_list(K, L), G = select(X, L, _), call(G), V is 10 * K + X.
+% Other builtins that took only one of the two forms.
+user:rd(rd_is_list).
+user:rd_is_list(V) :- user:rd_list(V, L), is_list(L).
+user:rd_is_list(V) :- member(L-V, [[]-5, [_]-6, [1|_]-7, [1, 2|a]-8, a-9, _-10, f([])-11]), is_list(L).
+% A list that leads back into itself is none, but one that only holds such a
+% term, or holds its own tail as an element, is.
+user:rd_loop(1, L) :- L = [1|L].
+user:rd_loop(2, L) :- L = [1, 2|T], T = [3|L].
+user:rd_loop(3, L) :- L = [1, 2, 3, 4, 5|T], T = [6, 7, 8|T].
+user:rd_loop(4, L) :- C = [1|C], L = [C, 2].
+user:rd_loop(5, L) :- L = [E, E|E], E = [1].
+user:rd_loop(6, L) :- append([1], [2], E), L = [E|T], T = [E|E].
+user:rd(rd_is_list_loop).
+user:rd_is_list_loop(V) :- user:rd_loop(K, L), ( is_list(L) -> V = K ; V is 10 + K ).
+user:rd(rd_atom_chars_not).
+user:rd_atom_chars_not(V) :- atom_chars(A, []), atom_length(A, V).
+user:rd_atom_chars_not(V) :-
+    member(L-V, [[a, bc]-1, [a, _]-2, [a, f(b)]-3, [a|_]-4, [a|b]-5, [a, []]-6, [a, b]-7]),
+    catch(atom_chars(_, L), _, fail).
+user:rd_atom_chars_not(V) :- user:rd_loop(V, L), V < 4, catch(atom_chars(_, L), _, fail).
+user:rd(rd_atom_chars).
+user:rd_atom_chars(V) :- X = b, atom_chars(V, [a, X, c]).
+user:rd_atom_chars(V) :- append([a], [b], L), atom_chars(V, L).
+user:rd_atom_chars(V) :- L = [x|T], T = [y], atom_chars(V, L).
+
+%% known_wrong(?Mode, ?Name, ?Answers)
+%  Faults that are left, with the answers they give. None now.
+:- dynamic known_wrong/3.
 
 right_answers(Name, Answers) :-
     Goal =.. [Name, V],
     findall(V, user:Goal, Answers).
 
 indicators(Is) :-
-    findall(user:N/A, ( current_predicate(user:N/A), sub_atom(N, 0, _, _, rd_) ), Is0),
+    findall(M:N/A, ( member(M, [user, rd_alpha]), current_predicate(M:N/A), sub_atom(N, 0, _, _, rd_),
+                     functor(H, N, A), \+ predicate_property(M:H, imported_from(_)) ), Is0),
     sort(Is0, Is).
 
 build(Mode, Dir) :-

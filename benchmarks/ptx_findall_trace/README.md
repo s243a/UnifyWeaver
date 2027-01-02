@@ -584,8 +584,9 @@ All tables: [SPLIT_TABLES.md](results/SPLIT_TABLES.md),
 - **Sorting** the keys makes the count 68 times faster in the kernel, but the
   cost of reordering the rows and putting the answers back was not measured.
 - **For users:** for repeated large batches over a wide table, try launches of
-  16,384 to 32,768 rows. One table on one card supports no threshold, and
-  nothing is split automatically.
+  16,384 to 32,768 rows, but check first
+  ([when to split](#when-to-split-a-batch)). One table on one card supports no
+  threshold, and nothing is split automatically.
 
 ```bash
 T=benchmarks/ptx_findall_trace/batch_split.py; O=~/.cache/ptx_findall_trace
@@ -667,10 +668,14 @@ more in `spread:750`.
   slowdown so easy to hit. The reports
   that hold the driver's code were kept but not read, because the rule asks
   for that only when splitting doesn't help.
-- **For users:** split a large batch over a wide table, as above: launches of
+- **For users:** if a large batch over a wide table is slow
+  ([how to tell](#when-to-split-a-batch)), split it: launches of
   16,384 rows showed no large slowdown here. Level 1 usually helps the original
   layout, but it is not a reliable remedy across the layouts tested **[dot]**.
   It is one table on one card, so nothing is chosen automatically.
+  `RowPredicateOp(export, rows_per_launch=16384)` splits a batch when asked
+  to. The runs above split it by hand, one op launch for each part; the next
+  one uses the option.
 
 ```bash
 T=benchmarks/ptx_findall_trace/batch_split.py; O=~/.cache/ptx_findall_trace
@@ -684,3 +689,79 @@ python3 $T report-counters $O/jit_counters
 The counters stage runs single launches only, so there are no counters for
 `split`. It leaves Nsight's reports (`*.ncu-rep`) next to the logs. They name
 the machine, so they are not committed.
+
+### Third run: the op splits the batch itself
+
+`split:N` on the op's path now goes through `rows_per_launch=N`, and the
+launches the op makes are counted (16 for each split batch, 1 for the others).
+The prepared kernel is still split by hand.
+
+**GPU run (abfb23e, same card and driver, Dec 27):** 0 wrong rows in 9
+processes. Median device ms over three processes, default JIT level, 262,144
+rows; the split takes launches of 16,384:
+
+| kernel | op, one launch | op, `rows_per_launch` | times faster | split by hand |
+|---|---:|---:|---:|---:|
+| `count` | 11.779 | 2.825 | 4.2 | 2.776 |
+| `sum` | 31.414 | 5.372 | 5.8 | 5.311 |
+| `scan` | 27.055 | 5.131 | 5.3 | 5.155 |
+
+On the host clock, submit to finish, the op is 4.4, 5.9 and 5.2 times faster.
+All tables: [SPLIT_OPTION_TABLES.md](results/SPLIT_OPTION_TABLES.md).
+
+The answers were checked separately, before the timing: 4 of 4 checks of the
+seams between launches (`examples/ptx_rows/gpu_check_rows_per_launch.py`) and
+all 31 row-kernel checks with launches of 97 rows (`gpu_check.py
+--rows-per-launch 97`). PyTorch's own detector found no host sync between the
+launches; it is a prototype and can miss some.
+
+- **The option costs about what splitting by hand does,** within 2% here.
+- **Two unusually fast sequences at the default level [dot]** (seen after the
+  run): of the 120 large `scan` launches, two took 5.4 and 6.1 ms against a
+  median of 27. The second run had none in 120, and two are too few to call a
+  second speed. None of the 360 split sequences took twice the fastest of its
+  kernel.
+- It is the same table and the same card as before, so the default stays one
+  launch.
+
+```bash
+python3 $T run --kernels count,sum,scan --sweep 262144 --split 16384 --keys 750 --out $O/split_option.jsonl
+python3 $T report $O/split_option.jsonl
+```
+
+### When to split a batch
+
+Not every large batch over a wide table is slow, so check before setting
+`rows_per_launch`. Time the kernel in one launch of the whole batch and in one
+of 16,384 rows, and compare
+
+    whole batch  /  (rows / 16,384 * small launch)
+
+Use the same table and JIT level and a warmed-up kernel for both, and take the
+small launch from rows that are typical of the batch. If the batch isn't a
+multiple of 16,384 rows, time the short last launch on its own.
+
+- **Well above 1** (4 to 6 for `count`, `sum` and `scan` here, at the default
+  JIT level): the batch is slow for its size. Try `rows_per_launch=16384`.
+- **From about 0.7 to a little above 1:** it can go either way, so time the split.
+  In this range are `last` and select, which don't gain, and two of the category
+  kernels below, which do.
+- **Well below that:** splitting is likely to cost time. The launches would add
+  more than they save.
+
+This is a screen, not a prediction of the speedup **[dot]**. The estimate
+includes one small launch's overhead for each part, so it is usually too high:
+0.97 to 1.21 times what the split took in the first two runs, and 1.17 to 1.67
+times on the category links. It is not an upper bound, because caches, row order
+and launch overhead can move it either way. For the final choice, time the batch with
+`rows_per_launch` set, from end to end if that is what matters. The ranges are
+from a few kernels on one card.
+
+**Wikipedia category links** (`examples/ptx_category_neighbours`, same card,
+262,144 rows). Nine kernels were run split on Jan 1 2027, after the screen had
+been applied to them. Of these, three gained from launches of 16,384 rows:
+`closest_agg/3` on Simple English (ratio 1.82, 2.2 times faster split), `near/4`
+on English (1.02, 1.4 times) and `closest_agg/3` on English (0.73, 1.1 times).
+Two were undecided (0.77 and 0.82), and the four below 0.65 took longer split. The
+details are in
+[its README](../../examples/ptx_category_neighbours/README.md#splitting-the-large-batch).

@@ -1,0 +1,206 @@
+{
+  "files": {
+    "cases.json": {
+      "bytes": 1134,
+      "sha256": "35429e6a9f67b12251d14cc5b5cb5be30f267360877631de5383c6200d21e687"
+    },
+    "minimal/sq_candidate.antt": {
+      "bytes": 774,
+      "sha256": "3784bb3b27a9e77f96f4cf89256435f05c80351de5147e8430a4b28b8aba4d0f"
+    },
+    "minimal/sq_drop_square.antt": {
+      "bytes": 748,
+      "sha256": "83e8041e94a0a8bcbf0822a9bd6868165fbd1d85a36ec87b7b3f2f1c4aaa377a"
+    },
+    "minimal/sq_goals.antt": {
+      "bytes": 774,
+      "sha256": "3784bb3b27a9e77f96f4cf89256435f05c80351de5147e8430a4b28b8aba4d0f"
+    },
+    "minimal/sq_wrong_group.antt": {
+      "bytes": 774,
+      "sha256": "3784bb3b27a9e77f96f4cf89256435f05c80351de5147e8430a4b28b8aba4d0f"
+    },
+    "minimal/sq_wrong_op.antt": {
+      "bytes": 774,
+      "sha256": "3784bb3b27a9e77f96f4cf89256435f05c80351de5147e8430a4b28b8aba4d0f"
+    },
+    "minimal/sq_wrong_projection.antt": {
+      "bytes": 774,
+      "sha256": "3784bb3b27a9e77f96f4cf89256435f05c80351de5147e8430a4b28b8aba4d0f"
+    },
+    "minimal/sq_wrong_seed.antt": {
+      "bytes": 774,
+      "sha256": "3784bb3b27a9e77f96f4cf89256435f05c80351de5147e8430a4b28b8aba4d0f"
+    },
+    "sq_candidate/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "sq_candidate/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "sq_candidate/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "sq_candidate/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "sq_candidate/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "sq_candidate/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+    },
+    "sq_drop_square/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "sq_drop_square/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "sq_drop_square/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "sq_drop_square/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "sq_drop_square/specs/Lib.antt": {
+      "bytes": 1435,
+      "sha256": "bee43bcdbf7bfd1385e2fe250974705f4706ed9b6a89174ff2b0f7db078ec10c"
+    },
+    "sq_drop_square/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+    },
+    "sq_goals/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "sq_goals/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "sq_goals/proofs/Lib.antt": {
+      "bytes": 52,
+      "sha256": "82ca7a325ab014ad7327131f0a82a07c7491a97902c718221d872eced15793cb"
+    },
+    "sq_goals/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "sq_goals/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "sq_goals/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+    },
+    "sq_wrong_group/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "sq_wrong_group/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "sq_wrong_group/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "sq_wrong_group/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "sq_wrong_group/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "sq_wrong_group/src/lib.rt": {
+      "bytes": 509,
+      "sha256": "1fb4ba37773df41ea89a24fc7c7073eba229bc7c2cd708eb474bc5e673b5f741"
+    },
+    "sq_wrong_op/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "sq_wrong_op/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "sq_wrong_op/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "sq_wrong_op/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "sq_wrong_op/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "sq_wrong_op/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "1113d410dcf05fd445030d655a682d93fd31a23b3e5522fc070f35e3705f413b"
+    },
+    "sq_wrong_projection/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "sq_wrong_projection/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "sq_wrong_projection/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "sq_wrong_projection/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "sq_wrong_projection/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "9de0176334f3e464518d7d3015d5aae6c9c656ad0561ee5bd898f064435ffc9a"
+    },
+    "sq_wrong_projection/src/lib.rt": {
+      "bytes": 502,
+      "sha256": "049e71169608f9de80098f8bbf63db7efbc82acb4b597db98817f70880fe3828"
+    },
+    "sq_wrong_seed/BUILD.bazel": {
+      "bytes": 88,
+      "sha256": "3172a67fe37bd694cbec63ff04da952ffa090089a313262ade26605dafaafeb7"
+    },
+    "sq_wrong_seed/proofs/Invariants.antt": {
+      "bytes": 498,
+      "sha256": "2b59258441fa7eead9495d805c3e620be660c7e62779078847c004b57481bf7b"
+    },
+    "sq_wrong_seed/proofs/Lib.antt": {
+      "bytes": 3354,
+      "sha256": "7b7de383dce6607ebe60dc7c6db910e78d9cfc30f1e996976297305a81b97f94"
+    },
+    "sq_wrong_seed/specs/Fold.antt": {
+      "bytes": 1710,
+      "sha256": "d5f360630b5ea233f99b64dace65117a94b3269ee43ff77795bc52c31555eabe"
+    },
+    "sq_wrong_seed/specs/Lib.antt": {
+      "bytes": 1456,
+      "sha256": "d3333a3650b1e5a145fd3d02c78b3d07a413c4ec9403bcaacdd335bf4abd06bd"
+    },
+    "sq_wrong_seed/src/lib.rt": {
+      "bytes": 499,
+      "sha256": "6c679cc49f8191ca962b8869f1efbbae2b7bf1f16e51421aea59ce764763e257"
+    }
+  },
+  "native_status": "not_run",
+  "reference_commit": "84a61d23917affd0afb9849ec99524a82b0a030d"
+}

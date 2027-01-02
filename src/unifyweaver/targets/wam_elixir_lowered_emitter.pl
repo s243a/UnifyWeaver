@@ -38,7 +38,7 @@
 :- use_module('wam_elixir_utils', [reg_id/2, is_label_part/1, camel_case/2, parse_arity/2,
                                    elixir_scope_cuts/4]).
 :- use_module('../targets/wam_text_parser', [wam_classify_constant_token/2, wam_check_aggregates/2]).
-:- use_module('../core/purity_certificate', [analyze_predicate_purity/2, clauses_keep_order/2]).
+:- use_module('../core/purity_certificate', [analyze_predicate_purity/2, clauses_keep_order/2, open_effects/3]).
 :- use_module('../core/predicate_preprocessing',
               [declared_preprocess_metadata/4]).
 
@@ -128,9 +128,9 @@ render_compiled_module(CamelMod, CamelPred, PredIndicator, PredStr, ShapeComment
         % each branch enumerates ONLY its own clauses solutions,
         % avoiding the duplicate-enumeration finding from #1706.
         clause_branches(Segments, Branches),
-        generate_all_segments(Branches, Labels, "_branch", BranchFuncCodes)
+        generate_all_segments(Pred/Arity, Branches, Labels, "_branch", BranchFuncCodes)
     ),
-    generate_all_segments(Segments, Labels, Suffix, ImplFuncCodes),
+    generate_all_segments(Pred/Arity, Segments, Labels, Suffix, ImplFuncCodes),
     append(ImplFuncCodes, BranchFuncCodes, FuncCodes),
     atomic_list_concat(FuncCodes, '\n\n', FuncsBody),
     % `def run(state)` always delegates to `clause_main` — which is the
@@ -175,6 +175,7 @@ render_compiled_module(CamelMod, CamelPred, PredIndicator, PredStr, ShapeComment
       end
     catch
       {:fail, _} -> :fail
+      {:return, {:ok, final}} -> {:ok, WamRuntime.materialise_args(final)}
       {:return, result} -> result
       # PR #2: an uncaught Prolog throw (no enclosing catch/3 on
       # the BEAM stack matched the thrown term) reaches here. Mirror
@@ -898,7 +899,7 @@ extract_segment_body([Line|Rest], PC, Body, Next, NPC) :-
         extract_segment_body(Rest, PC1, RestBody, Next, NPC)
     ).
 
-generate_all_segments(Segments0, Labels, Suffix, SegCodes) :-
+generate_all_segments(PredIndicator, Segments0, Labels, Suffix, SegCodes) :-
     % Build a list of per-segment code-lists and flatten with append/2
     % at the end. The previous recursive append(ThisSegCodes,
     % RestCodes, _) was O(N²) over segment count — noticeable on
@@ -908,7 +909,7 @@ generate_all_segments(Segments0, Labels, Suffix, SegCodes) :-
     % emit `clause_X_impl` names while the surface `clause_X` slot is
     % taken by the super-wrapper. For the default Suffix="" path every
     % emitted byte is byte-for-byte identical to the pre-wiring output.
-    note_cuts_ahead(Segments0, Labels, Segments),
+    note_order_ahead(PredIndicator, Segments0, Labels, Segments),
     maplist(segment_layout(Suffix, Segments), Segments, Layouts0),
     link_aggregates(Layouts0, Layouts),
     maplist(generate_one_segment(Labels, Suffix), Layouts, SegCodesNested),
@@ -917,34 +918,81 @@ generate_all_segments(Segments0, Labels, Suffix, SegCodes) :-
 generate_one_segment(Labels, Suffix, layout(FuncName, HeadType, Prefix, SubSegs), ThisSegCodes) :-
     emit_sub_segments(SubSegs, FuncName, HeadType, Prefix, Labels, Suffix, ThisSegCodes).
 
-%% note_cuts_ahead(+Segments0, +Labels, -Segments)
-%  In a predicate with a `!`, put cut_ahead(true) before each call from which
-%  a `!` of the same clause can still be reached, and cut_ahead(false) before
-%  the others. The runtime keeps it in the clause's env frame. While one is
-%  ahead, the callee must leave its alternatives where that `!` can drop them,
-%  so the parallel wrapper runs its clauses in order.
+%% note_order_ahead(+PredIndicator, +Segments0, +Labels, -Segments)
+%  Two things that a clause can still do after a call need the answers of the
+%  call one after the other: a `!`, which drops the ones that are left, and a
+%  side effect, which happens once for each answer and in their order. Put
+%  order_ahead(true) before each call from which one of them can still be
+%  reached in the clause, and order_ahead(false) before the others. The runtime
+%  keeps it in the clause's env frame. While one is ahead, the parallel wrapper
+%  runs its clauses in order.
 %
 %  A call without a frame of its clause would write the note in a caller's.
-%  That is an error here. A goal that is only known at run time needs nothing
-%  more: call/N, catch/3 and (^)/2 are `call` instructions too.
+%  That is an error here. For a `!`, a goal that is only known at run time needs
+%  nothing more: call/N, catch/3 and (^)/2 are `call` instructions too.
 %
-%  A predicate without a `!` stays as it is: its env frames have no mark.
-note_cuts_ahead(Segments0, Labels, Segments) :-
+%  A predicate with neither stays as it is: its env frames have no mark.
+note_order_ahead(PredIndicator, Segments0, Labels, Segments) :-
     findall(PC-Instr, ( member(_-Instrs, Segments0), member(PC-Instr, Instrs) ), Code),
-    (   memberchk(_-builtin_call("!/0", _), Code)
+    (   memberchk(_-call(_, _), Code),      % the notes are only at calls
+        ordering_pcs(PredIndicator, Code, Ordering),
+        Ordering = [_|_]
     ->  list_to_assoc(Code, CodeAt),
         findall(Name-PC, ( member(Label-PC, Labels), atom_string(Label, Name) ), Targets),
         Code = [Entry-_ | _],
         calls_have_frames([Entry-no_frame], [], CodeAt, Targets),
-        maplist(note_segment_cuts(CodeAt, Targets), Segments0, Segments)
+        maplist(note_segment_order(CodeAt, Targets, Ordering), Segments0, Segments)
     ;   Segments = Segments0
     ).
 
-note_segment_cuts(CodeAt, Targets, Name-Instrs0, Name-Instrs) :-
+%% ordering_pcs(+PredIndicator, +Code, -PCs)
+%  Where Code has a `!` of the clause or something that may have a side effect.
+%  This looks at the code itself. It is not enough that a predicate of the same
+%  name is certified pure: the code may be of another module, and the names in it
+%  have no module. See open_effects/3 for what a certificate settles.
+ordering_pcs(PredIndicator, Code, PCs) :-
+    findall(PC,
+            ( member(PC-Instr, Code),
+              (   Instr = builtin_call("!/0", _) -> true
+              ;   instr_effects(PredIndicator, Instr, [_|_])
+              ) ),
+            PCs).
+
+instr_effects(PredIndicator, Instr, Effects) :-
+    ( Instr = builtin_call(Op, _) ; Instr = call(Op, _) ; Instr = execute(Op) ),
+    !,
+    (   split_pred_arity(Op, Name, Arity)
+    ->  open_effects(PredIndicator, Name/Arity, Effects)
+    ;   Effects = [unknown(Op)]
+    ).
+
+%% code_has_effect(+PredIndicator, +Cert, +Segments) is semidet.
+%  The code of the clauses has a side effect, or something that may have one and
+%  that Cert does not settle. The clauses that Cert is about may not be the ones
+%  of this code, and a declaration does not settle an effect that is visible.
+code_has_effect(PredIndicator, Cert, Segments) :-
+    member(_-Instrs, Segments),
+    member(_-Instr, Instrs),
+    instr_effects(PredIndicator, Instr, [_|_]),
+    !,
+    (   Cert = purity_cert(_, declared, _, _)
+    ->  format(user_error,
+               '[WAM-Elixir] ~w is declared parallel, but its code has a side effect: \c
+its clauses run in order.~n', [PredIndicator])
+    ;   true
+    ).
+
+split_pred_arity(Op, Name, Arity) :-
+    atom_string(OpAtom, Op),
+    once(( sub_atom(OpAtom, B, 1, A, '/'), sub_atom(OpAtom, _, A, 0, ArityAtom),
+           atom_number(ArityAtom, Arity), integer(Arity) )),
+    sub_atom(OpAtom, 0, B, _, Name).
+
+note_segment_order(CodeAt, Targets, Ordering, Name-Instrs0, Name-Instrs) :-
     foldl([PC-Instr, Out, Rest]>>(
               (   Instr = call(_, _)
-              ->  ( cut_is_ahead(PC, CodeAt, Targets) -> Ahead = true ; Ahead = false ),
-                  Out = [PC-cut_ahead(Ahead), PC-Instr | Rest]
+              ->  ( order_is_ahead(PC, CodeAt, Targets, Ordering) -> Ahead = true ; Ahead = false ),
+                  Out = [PC-order_ahead(Ahead), PC-Instr | Rest]
               ;   Out = [PC-Instr | Rest]
               )),
           Instrs0, Instrs, []).
@@ -987,25 +1035,31 @@ flows_to(Instr, PC, _, To) :-
     \+ memberchk(Instr, [proceed, execute(_), fail, halt, jump(_)]),
     To is PC + 1.
 
-%% cut_is_ahead(+PC, +CodeAt, +Targets) is semidet.
-%  A `!` can run after the call at PC and drop what the call has left. The way
-%  there may backtrack into an else-arm or the right arm of a disjunction. It
-%  ends where the clause ends and at the end of a findall/3 goal that the call
-%  is in. A findall/3 after the call keeps a `!` in its goal to itself.
-cut_is_ahead(PC, CodeAt, Targets) :-
+%% order_is_ahead(+PC, +CodeAt, +Targets, +Ordering) is semidet.
+%  One of the places in Ordering can run after the call at PC. The way there may
+%  backtrack into an else-arm or the right arm of a disjunction. It ends where
+%  the clause ends and at the end of a findall/3 goal that the call is in. A
+%  findall/3 after the call keeps a `!` in its goal to itself, but not a side
+%  effect.
+order_is_ahead(PC, CodeAt, Targets, Ordering) :-
     Next is PC + 1,
-    cut_is_ahead_([Next], [], CodeAt, Targets).
+    order_is_ahead_([Next], [], CodeAt, Targets, Ordering).
 
-cut_is_ahead_([PC | PCs], Seen, CodeAt, Targets) :-
+order_is_ahead_([PC | PCs], Seen, CodeAt, Targets, Ordering) :-
     (   \+ memberchk(PC, Seen),
         get_assoc(PC, CodeAt, Instr)
-    ->  (   Instr = builtin_call("!/0", _)
+    ->  (   memberchk(PC, Ordering)
+        ->  true
+        ;   aggregate_boundary(Instr), Instr \= end_aggregate(_),
+            after_aggregate(PC, 0, CodeAt, End),
+            member(Inside, Ordering), Inside > PC, Inside < End,
+            get_assoc(Inside, CodeAt, Effect), Effect \= builtin_call("!/0", _)
         ->  true
         ;   findall(To, goes_on_at(Instr, PC, CodeAt, Targets, To), More),
             append(More, PCs, Todo),
-            cut_is_ahead_(Todo, [PC | Seen], CodeAt, Targets)
+            order_is_ahead_(Todo, [PC | Seen], CodeAt, Targets, Ordering)
         )
-    ;   cut_is_ahead_(PCs, Seen, CodeAt, Targets)
+    ;   order_is_ahead_(PCs, Seen, CodeAt, Targets, Ordering)
     ).
 
 goes_on_at(Instr, PC, CodeAt, Targets, To) :-
@@ -1617,9 +1671,10 @@ lower_instr_list([PC-Instr|Rest], Labels, FuncName, Suffix, [Expr|Exprs]) :-
 %   - checks `aggregate_frame_on_top?/1` — a branch returns when it
 %     backtracks into the aggregate frame, so no other choice point may
 %     come first; if one does, falls back to sequential;
-%   - checks `cut_ahead?/1` — a `!` that a caller has still to run, before
+%   - checks `order_ahead?/1` — a `!` that a caller has still to run, before
 %     the aggregate has its solution, drops the later clauses, which a
-%     branch cannot do for the others; if there is one, falls back to
+%     branch cannot do for the others, and a side effect there has to come
+%     in the order of the answers; if there is one, falls back to
 %     sequential;
 %   - checks `parallel_depth > 0` — nested forks suppressed, fall back;
 %   - otherwise pins the cut barrier, increments parallel_depth, fans
@@ -1650,9 +1705,10 @@ lower_instr_list([PC-Instr|Rest], Labels, FuncName, Suffix, [Expr|Exprs]) :-
 %  flow) are reachable via the super-wrapper\'s cond arms.
 par_wrap_segment(Pred/Arity, Segments, Options, Code) :-
     \+ option(intra_query_parallel(false), Options),
-    tier2_purity_eligible(Pred, Arity, _Cert),
+    tier2_purity_eligible(Pred, Arity, Cert),
     clause_branches(Segments, Branches),
     length(Branches, N), N >= 3,
+    \+ code_has_effect(Pred/Arity, Cert, Branches),
     % Cost-aware gate: opt-in via `forkMinCost(N)` Option. The
     % per-clause body is statically scored (1 unit baseline, 5 for
     % calls/builtin_calls, 10 for begin_aggregate, etc.); only the
@@ -1841,8 +1897,9 @@ emit_par_tier2_wrapper(EntryFunc, EntryImplFunc, BranchImplFuncs, Code) :-
         ~w(state)
 
       # A `!` of a caller drops the alternatives of this call. A branch
-      # cannot drop those that the other branches run.
-      WamRuntime.cut_ahead?(state) ->
+      # cannot drop those that the other branches run. A side effect of a
+      # caller comes after each answer, in their order.
+      WamRuntime.order_ahead?(state) ->
         ~w(state)
 
       Map.get(state, :parallel_depth, 0) > 0 ->
@@ -1924,8 +1981,9 @@ emit_par_tier2_wrapper_with_probe(EntryFunc, EntryImplFunc, BranchImplFuncs,
         ~w(state)
 
       # A `!` of a caller drops the alternatives of this call. A branch
-      # cannot drop those that the other branches run.
-      WamRuntime.cut_ahead?(state) ->
+      # cannot drop those that the other branches run. A side effect of a
+      # caller comes after each answer, in their order.
+      WamRuntime.order_ahead?(state) ->
         ~w(state)
 
       Map.get(state, :parallel_depth, 0) > 0 ->
@@ -2166,10 +2224,10 @@ wam_elixir_lower_instr(cut_to_guard(L), _PC, _Labels, _FuncName, _Suffix, Code) 
 wam_elixir_lower_instr(cut_above_guard(L), _PC, _Labels, _FuncName, _Suffix, Code) :-
     format(string(Code), '    state = WamRuntime.cut_to_guard(state, {__MODULE__, "~w"}, true)', [L]).
 
-% cut_ahead Bool — see note_cuts_ahead/3. No WAM instruction: the emitter puts
+% order_ahead Bool — see note_order_ahead/4. No WAM instruction: the emitter puts
 % it before the calls of a predicate with a `!`.
-wam_elixir_lower_instr(cut_ahead(Ahead), _PC, _Labels, _FuncName, _Suffix, Code) :-
-    format(string(Code), '    state = WamRuntime.note_cut_ahead(state, ~w)', [Ahead]).
+wam_elixir_lower_instr(order_ahead(Ahead), _PC, _Labels, _FuncName, _Suffix, Code) :-
+    format(string(Code), '    state = WamRuntime.note_order_ahead(state, ~w)', [Ahead]).
 
 % jump L — unconditional transfer to label L's segment. Ends a then-branch
 % (jump to the continuation) and is also injected as the else branch's

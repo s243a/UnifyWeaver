@@ -1,0 +1,15 @@
+
+all sentences: 96 state one direction, 664 neither, 4 both, 10 unsure
+  old rules: read right 23, read wrong 1, unread 72; lifted though neither 82
+  new rules: read right 33, read wrong 1, unread 62; lifted though neither 102
+  gain in the share read right: +10.4% (+4.7% to +16.7%, drawn by action)
+
+noun sentences: 57 state one direction, 410 neither, 1 both, 8 unsure
+  old rules: read right 4, read wrong 0, unread 53; lifted though neither 8
+  new rules: read right 12, read wrong 0, unread 45; lifted though neither 27
+  gain in the share read right: +14.0% (+5.9% to +21.2%, drawn by action)
+
+verb sentences: 39 state one direction, 254 neither, 3 both, 2 unsure
+  old rules: read right 19, read wrong 1, unread 19; lifted though neither 74
+  new rules: read right 21, read wrong 1, unread 17; lifted though neither 75
+  gain in the share read right: +5.1% (+0.0% to +12.7%, drawn by action)

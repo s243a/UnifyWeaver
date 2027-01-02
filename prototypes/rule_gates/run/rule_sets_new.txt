@@ -1,0 +1,4 @@
+35 sets that read at least 40 sentences one way or the other
+wrong answers: from 59% to 73% of what a set reads, all 12 rules 67%
+foreseen from the rules: off by 4.3% on average, correlation 0.79
+one rate for every set:  off by 6.5%

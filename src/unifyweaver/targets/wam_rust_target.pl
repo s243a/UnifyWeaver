@@ -681,28 +681,15 @@ wam_instruction_arm('Instruction::ReturnAdd1(out_reg, in_reg)', Body) :-
                     Some(val) => self.deref_var(&val),
                     None => return false,
                 };
-                let result = match in_val {
-                    Value::Integer(n) => Value::Integer(n + 1),
-                    Value::Float(f) => {
-                        let next = f + 1.0;
-                        if (next.round() - next).abs() < f64::EPSILON {
-                            Value::Integer(next.round() as i64)
-                        } else {
-                            Value::Float(next)
-                        }
-                    }
-                    Value::Atom(s) => match s.parse::<f64>() {
-                        Ok(f) => {
-                            let next = f + 1.0;
-                            if (next.round() - next).abs() < f64::EPSILON {
-                                Value::Integer(next.round() as i64)
-                            } else {
-                                Value::Float(next)
-                            }
-                        }
-                        Err(_) => return false,
-                    },
-                    _ => return false,
+                let n = match in_val {
+                    Value::Integer(n) => Some(Num::I(n)),
+                    Value::Float(f) => Some(Num::F(f)),
+                    Value::Atom(s) => Num::parse(&s),
+                    _ => None,
+                };
+                let result = match n.and_then(|n| Num::eval2("+", n, Num::I(1))) {
+                    Some(r) => r.to_value(),
+                    None => return false,
                 };
                 let out_val = match self.get_reg_r(*out_reg) {
                     Some(val) => val,
@@ -780,6 +767,10 @@ wam_instruction_arm('Instruction::Call(p, _arity)', Body) :-
                     self.cp = self.pc + 1;
                     self.pc = target_pc;
                     true
+                } else if let Some(__ok) = self.call_control(p, true) {
+                    // call/N and catch/3 run their goal in this machine, its
+                    // choice points kept.
+                    __ok
                 } else if p == "retract/1" {
                     self.dynamic_retract_call(self.pc + 1)
                 } else if p == "clause/2" {
@@ -877,6 +868,10 @@ wam_instruction_arm('Instruction::Execute(p)', Body) :-
                 } else if let Some(&target_pc) = self.labels.get(p) {
                     self.pc = target_pc;
                     true
+                } else if let Some(__ok) = self.call_control(p, false) {
+                    // call/N and catch/3 run their goal in this machine, its
+                    // choice points kept.
+                    __ok
                 } else if p == "retract/1" {
                     self.dynamic_retract_call(self.cp)
                 } else if p == "clause/2" {
@@ -1028,6 +1023,7 @@ wam_instruction_arm('Instruction::BuiltinCall(op, arity)', Body) :-
     Body = '                if self.execute_builtin(op, *arity) {
                     true
                 } else if self.thrown_ball.is_some() || Self::is_runtime_builtin(op) {
+                    self.end_numberless_aggregate(op);
                     false
                 } else {
                     self.unresolved_goal("builtin_call", op)
@@ -1058,6 +1054,7 @@ wam_instruction_arm('Instruction::BuiltinCallR(route, op, arity)', Body) :-
                         {
                             // Routes ARITH..META: a family names `op`, so a
                             // false is the builtin failing.
+                            self.end_numberless_aggregate(op);
                             false
                         } else {
                             // D147: no family names `op`.
@@ -1221,7 +1218,9 @@ wam_instruction_arm('Instruction::ParAggregate(agg_type, enum_label, body_label,
                         self.bind_var(__vn, __result);
                         true
                     }
-                    Some(__existing) => __existing == __result,
+                    // A result that is bound already, or a list with
+                    // variables in it, is unified.
+                    Some(__existing) => self.unify_result(&__existing, &__result),
                     None => { self.put_reg(result_reg, __result); true }
                 };
                 if __ok { self.pc += 1; }
@@ -1693,12 +1692,15 @@ compile_run_loop_to_rust(Code) :-
             }
             if let Some(instr) = Self::fetch_in(&code, self.pc) {
                 if !self.step(instr) {
-                    // ISO throw in flight: abort instead of backtracking —
-                    // alternatives are discarded until a catch/3 frame
-                    // (in a caller) consumes the ball.
-                    if self.thrown_ball.is_some() { return false; }
+                    // ISO throw in flight: recover in the innermost active
+                    // catch/3 of this run instead of backtracking; with none
+                    // the run ends and the ball is the caller\'s.
                     if !self.backtrack() { return false; }
                 }
+                self.step_count += 1;
+            } else if cell_wam::is_body_pc(self.pc as u32) {
+                // The body of a meta-called control construct or catch/3.
+                if !self.body_step() && !self.backtrack() { return false; }
                 self.step_count += 1;
             } else {
                 return false;
@@ -1714,6 +1716,16 @@ compile_backtrack_to_rust(Code0) :-
         if self.cells_run.active() && self.choice_points.is_empty() {
             return cell_wam::backtrack_delegated(self);
         }
+        // A ball in flight is no failure: it goes to a catch/3, or the query
+        // is over and no choice point is resumed.
+        if self.thrown_ball.is_some() {
+            return self.recover();
+        }
+        // A ball the redo threw belongs to a catch/3 that is active there.
+        self.backtrack_cps() || self.recover()
+    }
+
+    fn backtrack_cps(&mut self) -> bool {
         self.backtrack_count += 1;
         // Never pop a choice point at or below the current backtracking floor:
         // those belong to a caller of a first-solution meta-call and must not
@@ -1867,22 +1879,17 @@ compile_execute_arith_builtin_to_rust(Code) :-
                 };
                 if let Some(result) = self.eval_arith(&expr) {
                     let lhs = self.get_reg_raw("A1").map(|v| self.deref_var(&v));
-                    // Bind as integer if result is very close to a whole number
-                    let final_val = if (result.round() - result).abs() < f64::EPSILON {
-                        Value::Integer(result.round() as i64)
-                    } else {
-                        Value::Float(result)
-                    };
+                    let final_val = result.to_value();
                     match lhs {
                         Some(Value::Unbound(ref var_name)) => {
                             self.set_reg_str("A1", final_val.clone());
                             self.bind_var(var_name, final_val);
                             self.pc += 1; true
                         }
-                        Some(Value::Integer(n)) if (n as f64) == result => {
+                        Some(Value::Integer(n)) if result.same(Num::I(n)) => {
                             self.pc += 1; true
                         }
-                        Some(Value::Float(f)) if f == result => {
+                        Some(Value::Float(f)) if result.same(Num::F(f)) => {
                             self.pc += 1; true
                         }
                         _ => false,
@@ -1893,16 +1900,7 @@ compile_execute_arith_builtin_to_rust(Code) :-
                 let v1 = self.get_reg_raw("A1").map(|v| self.deref_var(&v)).and_then(|v| self.eval_arith(&v));
                 let v2 = self.get_reg_raw("A2").map(|v| self.deref_var(&v)).and_then(|v| self.eval_arith(&v));
                 if let (Some(n1), Some(n2)) = (v1, v2) {
-                    let ok = match op {
-                        ">/2" => n1 > n2,
-                        "</2" => n1 < n2,
-                        ">=/2" => n1 >= n2,
-                        "=</2" => n1 <= n2,
-                        "=:=/2" => n1 == n2,
-                        "=\\\\=/2" => !n1.is_nan() && !n2.is_nan() && n1 != n2,
-                        _ => false,
-                    };
-                    if ok { self.pc += 1; true } else { false }
+                    if Num::compare(op, n1, n2) { self.pc += 1; true } else { false }
                 } else { false }
             }
             "==/2" => {
@@ -1968,7 +1966,7 @@ compile_execute_io_builtin_to_rust(Code) :-
         match derefed {
             Value::Atom(text) => text.as_str().to_string(),
             Value::Integer(number) => number.to_string(),
-            Value::Float(number) => number.to_string(),
+            Value::Float(number) => float_text(number),
             Value::Bool(boolean) => boolean.to_string(),
             Value::Unbound(name) => {
                 if name.is_empty() { "_".to_string() } else { name.as_str().to_string() }
@@ -3338,7 +3336,7 @@ compile_execute_term_builtin_to_rust(Code) :-
             }
             (Value::Atom(a), Value::Atom(b)) => a == b,
             (Value::Integer(a), Value::Integer(b)) => a == b,
-            (Value::Float(a), Value::Float(b)) => a == b,
+            (Value::Float(a), Value::Float(b)) => same_float(*a, *b),
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::List(items), Value::Atom(atom))
             | (Value::Atom(atom), Value::List(items))
@@ -3794,7 +3792,7 @@ compile_execute_term_builtin_to_rust(Code) :-
         match derefed {
             Value::Atom(s) => Self::term_atom_text(&s),
             Value::Integer(n) => n.to_string(),
-            Value::Float(f) => f.to_string(),
+            Value::Float(f) => float_text(f),
             Value::Bool(b) => b.to_string(),
             Value::Unbound(name) => name.as_str().to_string(),
             Value::List(items) => {
@@ -5528,8 +5526,11 @@ compile_resume_builtin_to_rust(Code) :-
                         self.put_reg(&result_reg, result.clone());
                         self.bind_var(var_name, result);
                     }
-                    Some(existing) if existing == result => {}
-                    Some(_) => return false,
+                    // A result that is bound already, or a list with
+                    // variables in it, is unified.
+                    Some(existing) => {
+                        if !self.unify_result(&existing, &result) { return false; }
+                    }
                     None => {
                         self.put_reg(&result_reg, result);
                     }
@@ -5753,6 +5754,16 @@ compile_resume_builtin_to_rust(Code) :-
                 };
                 self.current_predicate_attempt(keys, start_idx, name, arity, cont_pc)
             }
+            "body_alt" => {
+                // The right branch of a disjunction in a body.
+                match state.args.into_iter().next() {
+                    Some(k) => self.body_continue(k),
+                    None => false,
+                }
+            }
+            // The goal of a catch/3 has no more answers.
+            "catch" => false,
+            "catch_ball" => self.catch_recover(state),
             "dynamic_rule_body" => {
                 // Bug-fix batch 1 (B4): resume the body''s suspended solver.
                 let cont_pc = match state.data.get(0) {
@@ -5855,7 +5866,7 @@ compile_execute_ext_builtin_to_rust(Code) :-
     fn value_atomic_text(v: &Value) -> Option<String> {
         match v {
             Value::Integer(n) => Some(n.to_string()),
-            Value::Float(f) => Some(format!("{}", f)),
+            Value::Float(f) => Some(float_text(*f)),
             other => Self::value_atom_name(other),
         }
     }
@@ -5885,6 +5896,7 @@ compile_execute_ext_builtin_to_rust(Code) :-
                 na.cmp(&nb)
             }
             1 => {
+                if let (Value::Float(x), Value::Float(y)) = (&da, &db) { return float_order(*x, *y); }
                 let fa = match &da { Value::Integer(n) => *n as f64, Value::Float(f) => *f, _ => 0.0 };
                 let fb = match &db { Value::Integer(n) => *n as f64, Value::Float(f) => *f, _ => 0.0 };
                 match fa.partial_cmp(&fb).unwrap_or(Ordering::Equal) {
@@ -5992,6 +6004,7 @@ compile_execute_ext_builtin_to_rust(Code) :-
                 na.cmp(nb)
             }
             1 => {
+                if let (Value::Float(x), Value::Float(y)) = (a, b) { return float_order(*x, *y); }
                 let fa = match a { Value::Integer(n) => *n as f64, Value::Float(f) => *f, _ => 0.0 };
                 let fb = match b { Value::Integer(n) => *n as f64, Value::Float(f) => *f, _ => 0.0 };
                 match fa.partial_cmp(&fb).unwrap_or(Ordering::Equal) {
@@ -6973,7 +6986,7 @@ compile_execute_ext_builtin_to_rust(Code) :-
                     _ => {
                         let text = match self.get_reg_raw("A2").map(|v| self.deref_var(&v)) {
                             Some(Value::Integer(n)) => n.to_string(),
-                            Some(Value::Float(f)) => format!("{}", f),
+                            Some(Value::Float(f)) => float_text(f),
                             _ => return false,
                         };
                         if self.unify(&v1, &Value::Atom(text.into())) { self.pc += 1; true } else { false }
@@ -7001,7 +7014,7 @@ compile_execute_ext_builtin_to_rust(Code) :-
                 // Number -> String direction.
                 let text = match self.get_reg_raw("A1").map(|v| self.deref_var(&v)) {
                     Some(Value::Integer(n)) => n.to_string(),
-                    Some(Value::Float(f)) => format!("{}", f),
+                    Some(Value::Float(f)) => float_text(f),
                     _ => return false,
                 };
                 let a2 = self.get_reg_raw("A2").unwrap_or(Value::Uninit);
@@ -7234,29 +7247,13 @@ compile_execute_meta_builtin_to_rust(Code) :-
         match op {
             "call/1" | "call/2" | "call/3" | "call/4" | "call/5" | "call/6"
             | "call/7" | "call/8" => {
-                // §9: the goal of call/1 is an OPAQUE cut scope -- a `!` inside
-                // may prune only the call''s own choice points. call_goal_once
-                // sets the barrier to the scope entry depth and drops anything
-                // the goal leaves behind (first-solution meta-call).
-                //
-                // Before this arm existed the runtime had NO call/N at all:
-                // `execute call/1` found no label and simply failed, so every
-                // clause ending in call/1 was dead.
-                let base = self.get_reg_raw("A1")
-                    .map(|v| self.deref_heap(&self.deref_var(&v)))
-                    .unwrap_or(Value::Uninit);
-                let extra: Vec<Value> = (2.._arity + 1)
-                    .map(|i| self.get_reg_raw(&format!("A{}", i))
-                        .map(|v| self.deref_var(&v))
-                        .unwrap_or(Value::Uninit))
-                    .collect();
-                let goal = if extra.is_empty() {
-                    base
-                } else {
-                    match self.extend_goal(&base, &extra) {
-                        Some(g) => g,
-                        None => return false,
-                    }
+                // call/N as a builtin inside a goal run to its first solution
+                // (call_goal_key, builtin_call): an OPAQUE cut scope (§9). A
+                // compiled call and a body''s goal keep every answer
+                // (call_control).
+                let goal = match self.call_n_goal(_arity) {
+                    Some(g) => g,
+                    None => return false,
                 };
                 let saved_pc = self.pc;
                 if self.call_goal_once(&goal) {
@@ -7291,9 +7288,7 @@ compile_execute_meta_builtin_to_rust(Code) :-
                 true
             }
             "\\\\+/1" => {
-                // Negation-as-failure using WAM choice point mechanism.
-                // Push a choice point that will succeed if the goal fails.
-                // If the goal succeeds, cut and fail (negation).
+                // Negation as failure of a goal that is known at run time.
                 let goal = self.get_reg_raw("A1");
                 let goal = goal.map(|v| self.deref_heap(&v));
                 match goal {
@@ -7314,82 +7309,17 @@ compile_execute_meta_builtin_to_rust(Code) :-
                         self.pc += 1;
                         return true;
                     }
-                    Some(Value::Str(functor, args)) => {
+                    Some(goal @ (Value::Str(..) | Value::Atom(_))) => {
+                        // Any other goal runs as in a body: to its first
+                        // solution, with a floor, its bindings undone. A ball
+                        // thrown by it propagates (D147).
                         let naf_pc = self.pc;
-
-                        // Push a NAF choice point for general goals.
-                        let cp_depth = self.choice_points.len();
-                        self.choice_points.push(ChoicePoint {
-                            next_pc: 0,
-                            stack: self.stack.clone(),
-                            saved_args: self.save_regs(),
-                            cp: self.cp,
-                            trail_len: self.trail.len(),
-                            heap_len: self.heap.len(),
-                            builtin_state: Some(BuiltinState {
-                                suspended: None,
-                                name: "naf_succeed".to_string(),
-                                args: vec![Value::Integer(naf_pc as i64)],
-                                data: vec![],
-                            }),
-                            cut_barrier: self.cut_barrier,
-                            levels: Vec::new(),
-                        });
-
-                        let pred_key = format!("{}", functor);
-                        let arity = args.len();
-                        check_arg_count(arity);
-                        for (i, arg) in args.iter().enumerate() {
-                            self.set_reg(&format!("A{}", i + 1), arg.clone());
-                        }
-
-                        if self.execute_builtin(&pred_key, arity) {
-                            self.choice_points.truncate(cp_depth);
+                        let mark = self.trail.len();
+                        let ok = self.call_goal_once(&goal);
+                        self.unwind_trail_to(mark);
+                        if ok || self.thrown_ball.is_some() {
                             return false;
                         }
-                        // D147: a ball thrown by the goal propagates.
-                        if self.thrown_ball.is_some() {
-                            self.choice_points.truncate(cp_depth);
-                            return false;
-                        }
-
-                        // Try as compiled predicate via label dispatch
-                        if let Some(&target_pc) = self.labels.get(&pred_key) {
-                            self.pc = target_pc;
-                            self.cp = 0; // halt sentinel for sub-run
-                            let goal_ok = self.run();
-                            if goal_ok {
-                                // Goal succeeded → \\+ fails.
-                                // Remove the NAF choice point and any nested ones.
-                                self.choice_points.truncate(cp_depth);
-                                return false;
-                            }
-                            if self.thrown_ball.is_some() {
-                                self.choice_points.truncate(cp_depth);
-                                return false;
-                            }
-                            // Goal failed → backtrack will reach our NAF CP
-                            // (it may already have been reached by run()''s backtrack)
-                        } else {
-                            // D147: `\\+ unknown` raises existence_error (the
-                            // functor may lack its arity suffix, e.g. a goal
-                            // built by extend_goal, so normalise the key).
-                            let key = format!("{}/{}",
-                                Self::display_functor_name(&functor, arity), arity);
-                            if !self.procedure_is_known(&key) {
-                                self.choice_points.truncate(cp_depth);
-                                return self.unresolved_goal("call", &key);
-                            }
-                        }
-
-                        // Goal failed entirely. The NAF CP should still be on the stack
-                        // (or was already consumed by backtrack). Either way, \\+ succeeds.
-                        // Clean up: ensure the NAF CP is removed if still present.
-                        if self.choice_points.len() > cp_depth {
-                            self.choice_points.truncate(cp_depth);
-                        }
-                        // Restore state from the NAF CP we pushed
-                        // (backtrack may have already done this, but be safe)
                         self.pc = naf_pc + 1;
                         true
                     }
@@ -7408,94 +7338,14 @@ compile_execute_meta_builtin_to_rust(Code) :-
                 false
             }
             "catch/3" => {
-                // ISO catch/3 (first-solution semantics, like the F# port):
-                // snapshot, meta-call the goal; on a thrown ball restore
-                // the snapshot, unify the catcher, and run recovery —
-                // rethrowing when the catcher does not unify. Mirrors the
-                // F# CatcherFrame shape with mutable-state restoration in
-                // place of immutable snapshots.
-                let catch_pc = self.pc;
-                let goal = self.get_reg_raw("A1")
-                    .map(|v| self.deref_heap(&self.deref_var(&v)))
-                    .unwrap_or(Value::Uninit);
-                let catcher_raw = self.get_reg_raw("A2").unwrap_or(Value::Uninit);
-                let recovery_raw = self.get_reg_raw("A3").unwrap_or(Value::Uninit);
-                let saved_regs = self.save_regs();
-                let trail_mark = self.trail.len();
-                let heap_mark = self.heap.len();
-                let stack_snapshot = self.stack.clone();
-                let cp_depth = self.choice_points.len();
-                let saved_cp = self.cp;
-                let saved_cut = self.cut_barrier;
-                // R-1a (L3): the goal''s nested run may resume only choice
-                // points it pushed itself. Without the floor a failing goal
-                // backtracked into the CALLER''s clause alternatives from
-                // inside the nested run, and catch/3 could not restore them.
-                let saved_floor = self.backtrack_floor;
-                self.backtrack_floor = cp_depth;
-                // R-1e: the goal is opaque to cut, like call/1 (and as
-                // call_goal_once does): a `!` inside it prunes back to the
-                // catch entry and no further. Before, it truncated to the
-                // enclosing clause''s B0 and removed the caller''s choice
-                // points. Every exit below restores saved_cut.
-                self.cut_barrier = cp_depth;
-                let goal_ok = self.call_goal_value(&goal);
-                self.backtrack_floor = saved_floor;
-                if goal_ok {
-                    // Goal succeeded: commit to its first solution
-                    // (bindings carry forward) and advance past catch/3.
-                    self.choice_points.truncate(cp_depth);
-                    self.cp = saved_cp;
-                    self.cut_barrier = saved_cut;
-                    self.pc = catch_pc + 1;
-                    return true;
-                }
-                match self.thrown_ball.take() {
-                    None => {
-                        // Plain goal failure: catch/3 fails. Restore the
-                        // pre-goal view so partial bindings do not leak.
-                        if self.choice_points.len() > cp_depth {
-                            self.choice_points.truncate(cp_depth);
-                        }
-                        self.unwind_trail_to(trail_mark);
-                        self.heap.truncate(heap_mark);
-                        self.stack = stack_snapshot;
-                        self.restore_regs(&saved_regs);
-                        self.cp = saved_cp;
-                        self.cut_barrier = saved_cut;
-                        false
-                    }
-                    Some(ball) => {
-                        if self.choice_points.len() > cp_depth {
-                            self.choice_points.truncate(cp_depth);
-                        }
-                        self.unwind_trail_to(trail_mark);
-                        self.heap.truncate(heap_mark);
-                        self.stack = stack_snapshot;
-                        self.restore_regs(&saved_regs);
-                        self.cp = saved_cp;
-                        self.cut_barrier = saved_cut;
-                        let mark2 = self.trail.len();
-                        if self.unify(&catcher_raw, &ball) {
-                            let recovery = self.deref_heap(&self.deref_var(&recovery_raw));
-                            // R-1a: the recovery goal gets its own floor.
-                            let saved_floor = self.backtrack_floor;
-                            self.backtrack_floor = self.choice_points.len();
-                            let recovery_ok = self.call_goal_value(&recovery);
-                            self.backtrack_floor = saved_floor;
-                            if recovery_ok {
-                                self.pc = catch_pc + 1;
-                                true
-                            } else { false }
-                        } else {
-                            // Catcher does not unify: rethrow for an
-                            // outer catch frame.
-                            self.unwind_trail_to(mark2);
-                            self.thrown_ball = Some(ball);
-                            false
-                        }
-                    }
-                }
+                // catch/3 as a builtin, like call/N above.
+                let args: Vec<Value> = (1..4)
+                    .map(|i| self.get_reg_raw_r(Reg::a(i)).unwrap_or(Value::Uninit))
+                    .collect();
+                let saved_pc = self.pc;
+                let ok = self.call_goal_once(&Value::strv("catch", args));
+                if ok { self.pc = saved_pc + 1; }
+                ok
             }
             "maplist/2" | "maplist/3" | "maplist/4" | "maplist/5" => {
                 // maplist(Goal, L1, ..., Lk): call Goal extended with the
@@ -7863,70 +7713,7 @@ compile_execute_meta_builtin_to_rust(Code) :-
                 self.choice_points.truncate(self.cut_barrier);
                 true
             }
-            Value::Str(f, args) if args.len() == 2
-                && Self::display_functor_name(f, 2) == "," => {
-                let a = self.deref_heap(&self.deref_var(&args[0]));
-                let b = self.deref_heap(&self.deref_var(&args[1]));
-                let depth = self.choice_points.len();
-                if !self.call_goal_value(&a) { return false; }
-                if self.call_goal_value(&b) { return true; }
-                if self.thrown_ball.is_some() { return false; }
-                // The right conjunct failed. If the left one left choice
-                // points behind we would have to retry it -- which this
-                // structural meta-call cannot do (the alternatives live in the
-                // interpreter, not in this walk). Refuse loudly rather than
-                // report a first-solution answer as if it were the only one.
-                if self.choice_points.len() > depth {
-                    eprintln!("[wam_rust] call/1: cannot retry a nondeterministic \
-left conjunct; conjunction reported as failed (first-solution meta-call)");
-                }
-                false
-            }
-            Value::Str(f, args) if args.len() == 2
-                && Self::display_functor_name(f, 2) == ";" => {
-                let a = self.deref_heap(&self.deref_var(&args[0]));
-                // ( C -> T ; E ): the condition is its own opaque scope.
-                if let Value::Str(cf, cargs) = &a {
-                    if cargs.len() == 2 && Self::display_functor_name(cf, 2) == "->" {
-                        let cond = self.deref_heap(&self.deref_var(&cargs[0]));
-                        let then = self.deref_heap(&self.deref_var(&cargs[1]));
-                        let els = self.deref_heap(&self.deref_var(&args[1]));
-                        let mark = self.trail.len();
-                        if self.call_goal_once(&cond) {
-                            return self.call_goal_value(&then);
-                        }
-                        self.unwind_trail_to(mark);
-                        // A ball thrown by the condition propagates; the
-                        // else branch must not run (D147).
-                        if self.thrown_ball.is_some() { return false; }
-                        return self.call_goal_value(&els);
-                    }
-                }
-                let mark = self.trail.len();
-                if self.call_goal_value(&a) { return true; }
-                self.unwind_trail_to(mark);
-                if self.thrown_ball.is_some() { return false; }
-                let b = self.deref_heap(&self.deref_var(&args[1]));
-                self.call_goal_value(&b)
-            }
-            Value::Str(f, args) if args.len() == 2
-                && Self::display_functor_name(f, 2) == "->" => {
-                let cond = self.deref_heap(&self.deref_var(&args[0]));
-                let then = self.deref_heap(&self.deref_var(&args[1]));
-                if self.call_goal_once(&cond) {
-                    self.call_goal_value(&then)
-                } else { false }
-            }
-            Value::Str(f, args) if args.len() == 1
-                && Self::display_functor_name(f, 1) == "\\\\+" => {
-                let inner = self.deref_heap(&self.deref_var(&args[0]));
-                let mark = self.trail.len();
-                let ok = self.call_goal_once(&inner);
-                self.unwind_trail_to(mark);
-                // D147: `\\+ G` where G throws propagates the ball (SWI), it
-                // does not succeed.
-                !ok && self.thrown_ball.is_none()
-            }
+            Value::Str(f, args) if Self::is_control(f, args.len()) => self.run_body(goal),
             Value::Atom(name) => {
                 let key = format!("{}/0", name);
                 self.call_goal_key(&key, 0, &[])
@@ -7956,6 +7743,13 @@ left conjunct; conjunction reported as failed (first-solution meta-call)");
         }
         if key == "current_predicate/1" {
             return self.current_predicate_call(saved_pc);
+        }
+        if key == "catch/3" && !self.labels.contains_key(key) {
+            let saved_cp = self.cp;
+            let ok = self.run_catch();
+            self.cp = saved_cp;
+            self.pc = saved_pc;
+            return ok;
         }
         if self.execute_builtin(key, arity) {
             self.pc = saved_pc;
@@ -8129,7 +7923,7 @@ compile_unknown_procedure_to_rust(Code) :-
             Self::warn_unresolved_goal(form, key);
             return false;
         }
-        let caller = self.predicate_at_pc(self.pc);
+        let caller = self.predicate_at_pc(self.caller_pc());
         self.raise_unknown_procedure(form, key, caller.as_deref())
     }
 
@@ -8206,12 +8000,11 @@ compile_resume_naf_to_rust(Code) :-
     Code = ''.
 
 compile_eval_arith_to_rust(Code) :-
-    Code = '    /// Evaluate an arithmetic expression to a float.
-    /// TODO: Implement a dual integer/float arithmetic path for better performance and precision.
-    fn eval_arith(&self, expr: &Value) -> Option<f64> {
+    Code = '    /// Evaluate an arithmetic expression (see `Num`).
+    fn eval_arith(&self, expr: &Value) -> Option<Num> {
         match expr {
-            Value::Integer(n) => Some(*n as f64),
-            Value::Float(f) => Some(*f),
+            Value::Integer(n) => Some(Num::I(*n)),
+            Value::Float(f) => Some(Num::F(*f)),
             Value::Ref(addr) => {
                 // Dereference heap structure
                 let derefed = self.deref_heap(expr);
@@ -8234,15 +8027,13 @@ compile_eval_arith_to_rust(Code) :-
                 // Try register dereference
                 if name.starts_with(\'A\') || name.starts_with(\'X\') || name.starts_with(\'Y\') {
                     self.get_reg(name).and_then(|v| self.eval_arith(&v))
-                } else if let Ok(n) = name.parse::<f64>() {
-                    Some(n)
-                } else { None }
+                } else { Num::parse(name) }
             }
             _ => None,
         }
     }
 
-    fn eval_arith_compound(&self, op: &str, args: &[Value]) -> Option<f64> {
+    fn eval_arith_compound(&self, op: &str, args: &[Value]) -> Option<Num> {
         // Strip arity suffix from functor (e.g. "+/2" -> "+"). Only a
         // trailing `/<digits>`: a bare `/` or `//` (a term copied out with
         // its bare functor name, e.g. across the heap-cell machine\'s
@@ -8252,36 +8043,11 @@ compile_eval_arith_to_rust(Code) :-
                 && op[slash + 1..].bytes().all(|b| b.is_ascii_digit()) => &op[..slash],
             _ => op,
         };
-        if args.len() == 2 {
-            let a = self.eval_arith(&args[0])?;
-            let b = self.eval_arith(&args[1])?;
-            match bare_op {
-                "+" => Some(a + b),
-                "-" => Some(a - b),
-                "*" => Some(a * b),
-                "/" if b != 0.0 => Some(a / b),
-                "//" if b != 0.0 => Some((a / b).trunc()),
-                "mod" if b != 0.0 => {
-                    let remainder = a % b;
-                    if remainder != 0.0
-                        && (remainder.is_sign_negative() != b.is_sign_negative())
-                    {
-                        Some(remainder + b)
-                    } else {
-                        Some(remainder)
-                    }
-                }
-                "**" => Some(a.powf(b)),
-                _ => None,
-            }
-        } else if args.len() == 1 {
-            let a = self.eval_arith(&args[0])?;
-            match bare_op {
-                "-" => Some(-a),
-                "abs" => Some(a.abs()),
-                _ => None,
-            }
-        } else { None }
+        match args {
+            [a] => Num::eval1(bare_op, self.eval_arith(a)?),
+            [a, b] => Num::eval2(bare_op, self.eval_arith(a)?, self.eval_arith(b)?),
+            _ => None,
+        }
     }'.
 
 % ============================================================================

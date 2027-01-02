@@ -1,0 +1,3 @@
+# These two files are byte copies of members of the reviewed ZIP.
+manifest.json -text !eol
+proof-receipt.md -text !eol

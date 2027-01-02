@@ -1,0 +1,28 @@
+Weights and rules from set 1, tried on set 2: 225 statements, 80 right
+  model  log loss 0.588; with 90% of the right ones shown, 63% of the others shown
+  apart  log loss 0.472; with 90% of the right ones shown, 32% of the others shown
+  cheap  log loss 0.289; with 90% of the right ones shown, 16% of the others shown
+  both   log loss 0.233; with 90% of the right ones shown, 7% of the others shown
+  tree   log loss 0.260; with 90% of the right ones shown, 13% of the others shown
+  logic  log loss 0.224; with 90% of the right ones shown, 7% of the others shown
+  apart over model: +0.116 (standard error 0.037)
+  cheap over model: +0.300 (standard error 0.041)
+  both over cheap: +0.055 (standard error 0.022)
+  tree over cheap: +0.029 (standard error 0.010)
+  logic over tree: +0.036 (standard error 0.019)
+  both over model: +0.355 (standard error 0.042)
+Ten-fold on both: 444 statements, 161 right
+  model  log loss 0.584; with 90% of the right ones shown, 60% of the others shown
+  apart  log loss 0.417; with 90% of the right ones shown, 26% of the others shown
+  cheap  log loss 0.242; with 90% of the right ones shown, 10% of the others shown
+  both   log loss 0.186; with 90% of the right ones shown, 5% of the others shown
+  tree   log loss 0.214; with 90% of the right ones shown, 9% of the others shown
+  logic  log loss 0.180; with 90% of the right ones shown, 5% of the others shown
+  apart over model: +0.167 (standard error 0.023)
+  cheap over model: +0.342 (standard error 0.024)
+  both over cheap: +0.056 (standard error 0.014)
+  tree over cheap: +0.027 (standard error 0.005)
+  logic over tree: +0.034 (standard error 0.012)
+  both over model: +0.398 (standard error 0.025)
+Set 2, Prolog: says yes, of them 71 yes, 0 no, 9 unknown; says no, of them 0 yes, 65 no, 5 unknown; says unknown, of them 9 yes, 7 no, 59 unknown
+Set 2, the nearest length: says yes, of them 80 yes, 0 no, 43 unknown; says no, of them 0 yes, 72 no, 30 unknown; says unknown, of them 0 yes, 0 no, 0 unknown

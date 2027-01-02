@@ -386,7 +386,9 @@ out of scope here) gives `[a,c]` after the fix, which is the design's stated
 target for R−1e. The harness oracles `catch_cut` against the same clauses
 with `catch(G,C,R)` read as `catch(once(G),C,R)` (`bf_first_solution_catch/1`)
 and also asserts that SWI's own answer differs, so the gap stays visible.
-`catch_cut_local` needs no such reading.
+`catch_cut_local` needs no such reading. (Since D181 `catch/3` gives every
+answer, and `catch_cut` is compared with SWI's own:
+`wam_rust_call_catch_answers.md`.)
 
 **Tests.** Before: `catch_cut` `a` and the driver failed, `catch_cut_local`
 `1` and the driver failed, in both modes. After: `[a,c]` (the

@@ -13,6 +13,7 @@
 #![allow(dead_code)]
 
 use crate::cell::*;
+use crate::value::{float_order, same_float};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
@@ -259,8 +260,12 @@ impl ScopePolicy {
             check_outer_env: false,
         }
     }
-    /// Trial unification, `\+`/`->` in `call_goal_value`, `unifiable/3`.
+    /// Trial unification, `unifiable/3`: the trial sets no register.
     pub const TRIAL: ScopePolicy = ScopePolicy::base(RegSave::None, 0, 0);
+    /// A goal tried and, when it fails, undone (`ignore/1`, `\+`, a
+    /// condition, `include/3`). The goal sets registers to cells above H, so
+    /// the rewind puts the caller's back.
+    pub const GOAL_TRIAL: ScopePolicy = ScopePolicy::base(RegSave::Dirty, R_REGS, 0);
     /// `lo_clause_snapshot`/`lo_restore_clause` (T4 clause attempts, F11).
     pub const CLAUSE: ScopePolicy =
         ScopePolicy::base(RegSave::Dirty, R_REGS | R_ENV | R_B0 | R_VARCTR, 0);
@@ -281,7 +286,9 @@ impl ScopePolicy {
         check_outer_env: true,
         ..ScopePolicy::base(RegSave::None, R_ENV, R_ENV)
     };
-    /// `catch/3` (with R−1a's floor and R−1e's cut opacity).
+    /// Floor, cut opacity and a full rewind in one policy, for the tests of
+    /// the scope itself (catch/3 is a choice point since D181).
+    #[cfg(test)]
     pub const CATCH: ScopePolicy = ScopePolicy {
         set_floor: true,
         set_b0: true,
@@ -289,8 +296,9 @@ impl ScopePolicy {
     };
     /// `predsort_order`: registers on both paths.
     pub const PREDSORT_ORDER: ScopePolicy = ScopePolicy::base(RegSave::Dirty, R_REGS, R_REGS);
-    /// The structural `;` fallback in `call_goal_value`.
-    pub const SEMI_FALLBACK: ScopePolicy = ScopePolicy::base(RegSave::None, R_ENV, 0);
+    /// Registers and E on rewind, for the tests of the scope itself.
+    #[cfg(test)]
+    pub const SEMI_FALLBACK: ScopePolicy = ScopePolicy::base(RegSave::Dirty, R_REGS | R_ENV, 0);
     /// Stage-2 region P2 snapshot / `region_decline`.
     pub const REGION: ScopePolicy = ScopePolicy::base(RegSave::None, R_VARCTR, 0);
     /// Lowered ITE condition after R−1c (plain scope, §6.6).
@@ -500,12 +508,6 @@ pub struct CellMachine {
     capture: Option<Vec<(u32, Cell)>>,
     /// Start-of-call H for live-handle validation (§7.3).
     bridge_h: u32,
-    /// A float that does not unify with itself (NaN, or an infinity: today's
-    /// `(a - b).abs() < EPSILON` is false for `inf - inf`) has been boxed on
-    /// this machine or is a program constant. Until then a compound unified
-    /// with, or tested for identity against, itself may be skipped; with such
-    /// a float inside, today's answer is `false`.
-    nan_seen: bool,
 
     /// R3: the boundary's functor-symbol cache (`functor_cached`): symbol id
     /// and arity -> `FunctorId` bits (`u64::MAX`: a cons spelling). Holds no
@@ -524,7 +526,6 @@ impl CellMachine {
     }
 
     pub fn with_constants(const_boxes: Arc<[Boxed]>) -> CellMachine {
-        let nan_seen = const_boxes.iter().any(|b| matches!(b, Boxed::Float(f) if !f.is_finite()));
         let mut m = CellMachine {
             id: fresh_machine_id(),
             epoch: 0,
@@ -563,7 +564,6 @@ impl CellMachine {
             var_counter: 0,
             capture: None,
             bridge_h: 0,
-            nan_seen,
             fcache: vec![(0u64, 0u64); FCACHE_SLOTS].into_boxed_slice(),
             stats: Stats::default(),
         };
@@ -750,9 +750,6 @@ impl CellMachine {
     }
 
     pub fn push_box(&mut self, b: Boxed) -> Cell {
-        if let Boxed::Float(f) = b {
-            self.nan_seen |= !f.is_finite();
-        }
         let i = self.bt;
         if (i as usize) < self.boxes.len() {
             self.boxes[i as usize] = b;
@@ -844,6 +841,12 @@ impl CellMachine {
     #[inline]
     pub fn e(&self) -> u32 {
         self.e
+    }
+
+    /// The frame that was current when frame `e` was allocated.
+    #[inline]
+    pub fn parent_frame(&self, e: u32) -> u32 {
+        self.estack[e as usize].bits() as u32
     }
 
     /// `Allocate n`: a new frame at `max(end of frame E, EB)`, saving E, CP
@@ -1544,7 +1547,6 @@ impl CellMachine {
             var_counter: self.var_counter,
             capture: None,
             bridge_h: self.bridge_h,
-            nan_seen: self.nan_seen,
             fcache: self.fcache.clone(),
             stats: self.stats.clone(),
         }
@@ -1931,7 +1933,7 @@ impl CellMachine {
 
     // -----------------------------------------------------------------------
     // Unification (§7.2): today's `unify` (state.rs): first-to-second binding,
-    // left-to-right depth-first, absolute float epsilon, Integer vs Float
+    // left-to-right depth-first, floats by `same_float`, Integer vs Float
     // fails, Bool only with Bool.
     // -----------------------------------------------------------------------
 
@@ -1944,9 +1946,8 @@ impl CellMachine {
             let dy = self.deref(y);
             let ok = if dx == dy && (dx.is_ref() || dx.is_atom() || dx.tag() == Tag::Int) {
                 true
-            } else if dx == dy && !self.nan_seen && matches!(dx.tag(), Tag::Str | Tag::Lis) {
-                // The same compound: today's walk binds nothing and succeeds
-                // (unless a NaN inside makes it fail, hence the flag).
+            } else if dx == dy && matches!(dx.tag(), Tag::Str | Tag::Lis) {
+                // The same compound: a walk would bind nothing and succeed.
                 true
             } else if dx.is_ref() && !dx.is_sentinel() {
                 self.bind(dx.addr(), dy);
@@ -1958,7 +1959,7 @@ impl CellMachine {
                 match (dx.tag(), dy.tag()) {
                     (Tag::Atom, Tag::Atom) | (Tag::Int, Tag::Int) => dx == dy,
                     (Tag::Box, Tag::Box) => match (self.box_val(dx), self.box_val(dy)) {
-                        (Boxed::Float(p), Boxed::Float(q)) => (p - q).abs() < f64::EPSILON,
+                        (Boxed::Float(p), Boxed::Float(q)) => same_float(p, q),
                         (Boxed::BigInt(p), Boxed::BigInt(q)) => p == q,
                         (Boxed::Bool(p), Boxed::Bool(q)) => p == q,
                         _ => false,
@@ -1998,6 +1999,15 @@ impl CellMachine {
                 None => return true,
             }
         }
+    }
+
+    /// Unify the result of an aggregate with what its variable holds already.
+    /// On a mismatch nothing stays bound.
+    pub fn unify_result(&mut self, existing: Cell, result: Cell) -> bool {
+        let s = self.open_scope(ScopePolicy::TRIAL);
+        let ok = self.unify(existing, result);
+        if ok { self.close(s) } else { self.rewind_close(s) }
+        ok
     }
 
     /// Ordered bind capture (§7.5, `unifiable/3`). Must be the first operation
@@ -2109,7 +2119,7 @@ impl CellMachine {
 
     /// SWI-Prolog's standard order, for the cell-only builtins that follow
     /// SWI-Prolog (setof/3, bagof/3). It differs from `compare_std` in the
-    /// numbers (exact integers, NaN, signed zero) and in `[]` (before every
+    /// numbers (exact integers, an integer against a float) and in `[]` (before every
     /// other atom); there `compare_std` keeps today's order, which sort/2,
     /// msort/2, compare/3 and the rest share with the `Value` machine.
     pub fn compare_exact(&self, a: Cell, b: Cell) -> Ordering {
@@ -2250,6 +2260,9 @@ impl CellMachine {
                 }
                 let (fa, ia) = self.num_f64(da);
                 let (fb, ib) = self.num_f64(db);
+                if !ia && !ib {
+                    return float_order(fa, fb);
+                }
                 match fa.partial_cmp(&fb).unwrap_or(Ordering::Equal) {
                     Ordering::Equal => (ia as u8).cmp(&(ib as u8)),
                     o => o,
@@ -2328,7 +2341,7 @@ impl CellMachine {
         loop {
             let dx = self.deref(x);
             let dy = self.deref(y);
-            if dx == dy && !self.nan_seen && matches!(dx.tag(), Tag::Str | Tag::Lis) {
+            if dx == dy && matches!(dx.tag(), Tag::Str | Tag::Lis) {
                 match stack.pop() {
                     Some((p, q)) => {
                         x = p;
@@ -2341,8 +2354,7 @@ impl CellMachine {
             let ok = match (dx.tag(), dy.tag()) {
                 (Tag::Ref, Tag::Ref) | (Tag::Atom, Tag::Atom) | (Tag::Int, Tag::Int) => dx == dy,
                 (Tag::Box, Tag::Box) => match (self.box_val(dx), self.box_val(dy)) {
-                    // Exact `==`: 0.0 == -0.0, NaN never identical.
-                    (Boxed::Float(p), Boxed::Float(q)) => p == q,
+                    (Boxed::Float(p), Boxed::Float(q)) => same_float(p, q),
                     (Boxed::BigInt(p), Boxed::BigInt(q)) => p == q,
                     (Boxed::Bool(p), Boxed::Bool(q)) => p == q,
                     _ => false,
@@ -2411,7 +2423,7 @@ impl CellMachine {
                 }
                 (Tag::Atom, Tag::Atom) | (Tag::Int, Tag::Int) => dx == dy,
                 (Tag::Box, Tag::Box) => match (self.box_val(dx), self.box_val(dy)) {
-                    (Boxed::Float(p), Boxed::Float(q)) => p == q,
+                    (Boxed::Float(p), Boxed::Float(q)) => same_float(p, q),
                     (Boxed::BigInt(p), Boxed::BigInt(q)) => p == q,
                     (Boxed::Bool(p), Boxed::Bool(q)) => p == q,
                     _ => false,

@@ -1,0 +1,2856 @@
+{
+"0": {
+"A": "unknown",
+"B": "unknown"
+},
+"1": {
+"A": "unknown",
+"B": "unknown"
+},
+"10": {
+"A": "no",
+"B": "no"
+},
+"100": {
+"A": "no",
+"B": "no"
+},
+"101": {
+"A": "unknown",
+"B": "unknown"
+},
+"102": {
+"A": "yes",
+"B": "yes"
+},
+"103": {
+"A": "no",
+"B": "no"
+},
+"104": {
+"A": "yes",
+"B": "yes"
+},
+"105": {
+"A": "no",
+"B": "no"
+},
+"106": {
+"A": "unknown",
+"B": "unknown"
+},
+"107": {
+"A": "no",
+"B": "no"
+},
+"108": {
+"A": "yes",
+"B": "yes"
+},
+"109": {
+"A": "yes",
+"B": "yes"
+},
+"11": {
+"A": "no",
+"B": "no"
+},
+"110": {
+"A": "no",
+"B": "no"
+},
+"111": {
+"A": "broken",
+"B": "broken"
+},
+"112": {
+"A": "yes",
+"B": "yes"
+},
+"113": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"114": {
+"A": "yes",
+"B": "broken",
+"C": "yes"
+},
+"115": {
+"A": "yes",
+"B": "yes"
+},
+"116": {
+"A": "unknown",
+"B": "unknown"
+},
+"117": {
+"A": "yes",
+"B": "yes"
+},
+"118": {
+"A": "no",
+"B": "no"
+},
+"119": {
+"A": "unknown",
+"B": "unknown"
+},
+"12": {
+"A": "unknown",
+"B": "broken",
+"C": "unknown"
+},
+"120": {
+"A": "yes",
+"B": "yes"
+},
+"121": {
+"A": "no",
+"B": "no"
+},
+"122": {
+"A": "no",
+"B": "no"
+},
+"123": {
+"A": "unknown",
+"B": "unknown"
+},
+"124": {
+"A": "yes",
+"B": "yes"
+},
+"125": {
+"A": "broken",
+"B": "broken"
+},
+"126": {
+"A": "unknown",
+"B": "unknown"
+},
+"127": {
+"A": "yes",
+"B": "yes"
+},
+"128": {
+"A": "yes",
+"B": "yes"
+},
+"129": {
+"A": "yes",
+"B": "yes"
+},
+"13": {
+"A": "unknown",
+"B": "unknown"
+},
+"130": {
+"A": "unknown",
+"B": "unknown"
+},
+"131": {
+"A": "yes",
+"B": "yes"
+},
+"132": {
+"A": "no",
+"B": "no"
+},
+"133": {
+"A": "unknown",
+"B": "broken",
+"C": "unknown"
+},
+"134": {
+"A": "yes",
+"B": "yes"
+},
+"135": {
+"A": "unknown",
+"B": "unknown"
+},
+"136": {
+"A": "no",
+"B": "no"
+},
+"137": {
+"A": "unknown",
+"B": "unknown"
+},
+"138": {
+"A": "yes",
+"B": "yes"
+},
+"139": {
+"A": "yes",
+"B": "yes"
+},
+"14": {
+"A": "unknown",
+"B": "unknown"
+},
+"140": {
+"A": "unknown",
+"B": "unknown"
+},
+"141": {
+"A": "no",
+"B": "no"
+},
+"142": {
+"A": "yes",
+"B": "yes"
+},
+"143": {
+"A": "yes",
+"B": "yes"
+},
+"144": {
+"A": "no",
+"B": "no"
+},
+"145": {
+"A": "yes",
+"B": "yes"
+},
+"146": {
+"A": "unknown",
+"B": "unknown"
+},
+"147": {
+"A": "unknown",
+"B": "unknown"
+},
+"148": {
+"A": "no",
+"B": "no"
+},
+"149": {
+"A": "yes",
+"B": "yes"
+},
+"15": {
+"A": "unknown",
+"B": "broken",
+"C": "unknown"
+},
+"150": {
+"A": "yes",
+"B": "yes"
+},
+"151": {
+"A": "no",
+"B": "no"
+},
+"152": {
+"A": "yes",
+"B": "yes"
+},
+"153": {
+"A": "no",
+"B": "no"
+},
+"154": {
+"A": "no",
+"B": "no"
+},
+"155": {
+"A": "no",
+"B": "no"
+},
+"156": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"157": {
+"A": "yes",
+"B": "yes"
+},
+"158": {
+"A": "no",
+"B": "no"
+},
+"159": {
+"A": "yes",
+"B": "yes"
+},
+"16": {
+"A": "unknown",
+"B": "unknown"
+},
+"160": {
+"A": "unknown",
+"B": "unknown"
+},
+"161": {
+"A": "yes",
+"B": "yes"
+},
+"162": {
+"A": "no",
+"B": "no"
+},
+"163": {
+"A": "no",
+"B": "unknown",
+"C": "no"
+},
+"164": {
+"A": "no",
+"B": "no"
+},
+"165": {
+"A": "yes",
+"B": "yes"
+},
+"166": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"167": {
+"A": "unknown",
+"B": "unknown"
+},
+"168": {
+"A": "unknown",
+"B": "unknown"
+},
+"169": {
+"A": "unknown",
+"B": "unknown"
+},
+"17": {
+"A": "yes",
+"B": "yes"
+},
+"170": {
+"A": "yes",
+"B": "yes"
+},
+"171": {
+"A": "unknown",
+"B": "unknown"
+},
+"172": {
+"A": "yes",
+"B": "yes"
+},
+"173": {
+"A": "no",
+"B": "no"
+},
+"174": {
+"A": "unknown",
+"B": "unknown"
+},
+"175": {
+"A": "no",
+"B": "no"
+},
+"176": {
+"A": "yes",
+"B": "yes"
+},
+"177": {
+"A": "unknown",
+"B": "yes",
+"C": "yes"
+},
+"178": {
+"A": "no",
+"B": "no"
+},
+"179": {
+"A": "unknown",
+"B": "unknown"
+},
+"18": {
+"A": "no",
+"B": "no"
+},
+"180": {
+"A": "unknown",
+"B": "unknown"
+},
+"181": {
+"A": "no",
+"B": "no"
+},
+"182": {
+"A": "yes",
+"B": "yes"
+},
+"183": {
+"A": "unknown",
+"B": "unknown"
+},
+"184": {
+"A": "broken",
+"B": "broken"
+},
+"185": {
+"A": "yes",
+"B": "yes"
+},
+"186": {
+"A": "no",
+"B": "no"
+},
+"187": {
+"A": "unknown",
+"B": "unknown"
+},
+"188": {
+"A": "no",
+"B": "no"
+},
+"189": {
+"A": "yes",
+"B": "yes"
+},
+"19": {
+"A": "unknown",
+"B": "unknown"
+},
+"190": {
+"A": "yes",
+"B": "yes"
+},
+"191": {
+"A": "broken",
+"B": "broken"
+},
+"192": {
+"A": "yes",
+"B": "yes"
+},
+"193": {
+"A": "no",
+"B": "no"
+},
+"194": {
+"A": "unknown",
+"B": "unknown"
+},
+"195": {
+"A": "unknown",
+"B": "unknown"
+},
+"196": {
+"A": "unknown",
+"B": "unknown"
+},
+"197": {
+"A": "yes",
+"B": "yes"
+},
+"198": {
+"A": "no",
+"B": "no"
+},
+"199": {
+"A": "no",
+"B": "no"
+},
+"2": {
+"A": "unknown",
+"B": "unknown"
+},
+"20": {
+"A": "unknown",
+"B": "unknown"
+},
+"200": {
+"A": "unknown",
+"B": "unknown"
+},
+"201": {
+"A": "unknown",
+"B": "unknown"
+},
+"202": {
+"A": "no",
+"B": "no"
+},
+"203": {
+"A": "no",
+"B": "no"
+},
+"204": {
+"A": "yes",
+"B": "yes"
+},
+"205": {
+"A": "unknown",
+"B": "unknown"
+},
+"206": {
+"A": "unknown",
+"B": "unknown"
+},
+"207": {
+"A": "no",
+"B": "no"
+},
+"208": {
+"A": "yes",
+"B": "yes"
+},
+"209": {
+"A": "no",
+"B": "no"
+},
+"21": {
+"A": "no",
+"B": "no"
+},
+"210": {
+"A": "unknown",
+"B": "unknown"
+},
+"211": {
+"A": "yes",
+"B": "yes"
+},
+"212": {
+"A": "no",
+"B": "no"
+},
+"213": {
+"A": "yes",
+"B": "yes"
+},
+"214": {
+"A": "unknown",
+"B": "unknown"
+},
+"215": {
+"A": "unknown",
+"B": "unknown"
+},
+"216": {
+"A": "unknown",
+"B": "unknown"
+},
+"217": {
+"A": "no",
+"B": "no"
+},
+"218": {
+"A": "yes",
+"B": "yes"
+},
+"219": {
+"A": "no",
+"B": "no"
+},
+"22": {
+"A": "yes",
+"B": "yes"
+},
+"220": {
+"A": "unknown",
+"B": "unknown"
+},
+"221": {
+"A": "unknown",
+"B": "unknown"
+},
+"222": {
+"A": "yes",
+"B": "yes"
+},
+"223": {
+"A": "unknown",
+"B": "unknown"
+},
+"224": {
+"A": "no",
+"B": "no"
+},
+"225": {
+"A": "no",
+"B": "no"
+},
+"226": {
+"A": "yes",
+"B": "yes"
+},
+"227": {
+"A": "yes",
+"B": "yes"
+},
+"228": {
+"A": "no",
+"B": "no"
+},
+"229": {
+"A": "unknown",
+"B": "unknown"
+},
+"23": {
+"A": "unknown",
+"B": "unknown"
+},
+"230": {
+"A": "unknown",
+"B": "unknown"
+},
+"231": {
+"A": "unknown",
+"B": "unknown"
+},
+"232": {
+"A": "no",
+"B": "no"
+},
+"233": {
+"A": "unknown",
+"B": "unknown"
+},
+"234": {
+"A": "no",
+"B": "no"
+},
+"235": {
+"A": "yes",
+"B": "yes"
+},
+"236": {
+"A": "no",
+"B": "no"
+},
+"237": {
+"A": "yes",
+"B": "yes"
+},
+"238": {
+"A": "unknown",
+"B": "unknown"
+},
+"239": {
+"A": "yes",
+"B": "yes"
+},
+"24": {
+"A": "yes",
+"B": "yes"
+},
+"240": {
+"A": "no",
+"B": "no"
+},
+"241": {
+"A": "no",
+"B": "no"
+},
+"242": {
+"A": "no",
+"B": "no"
+},
+"243": {
+"A": "no",
+"B": "no"
+},
+"244": {
+"A": "unknown",
+"B": "unknown"
+},
+"245": {
+"A": "no",
+"B": "no"
+},
+"246": {
+"A": "yes",
+"B": "yes"
+},
+"247": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"248": {
+"A": "unknown",
+"B": "unknown"
+},
+"249": {
+"A": "unknown",
+"B": "broken",
+"C": "unknown"
+},
+"25": {
+"A": "unknown",
+"B": "unknown"
+},
+"250": {
+"A": "unknown",
+"B": "unknown"
+},
+"251": {
+"A": "no",
+"B": "unknown",
+"C": "no"
+},
+"252": {
+"A": "yes",
+"B": "yes"
+},
+"253": {
+"A": "no",
+"B": "no"
+},
+"254": {
+"A": "no",
+"B": "no"
+},
+"255": {
+"A": "no",
+"B": "no"
+},
+"256": {
+"A": "yes",
+"B": "yes"
+},
+"257": {
+"A": "yes",
+"B": "yes"
+},
+"258": {
+"A": "unknown",
+"B": "unknown"
+},
+"259": {
+"A": "unknown",
+"B": "unknown"
+},
+"26": {
+"A": "unknown",
+"B": "unknown"
+},
+"260": {
+"A": "no",
+"B": "no"
+},
+"261": {
+"A": "yes",
+"B": "yes"
+},
+"262": {
+"A": "unknown",
+"B": "unknown"
+},
+"263": {
+"A": "unknown",
+"B": "unknown"
+},
+"264": {
+"A": "unknown",
+"B": "unknown"
+},
+"265": {
+"A": "no",
+"B": "no"
+},
+"266": {
+"A": "yes",
+"B": "yes"
+},
+"267": {
+"A": "no",
+"B": "no"
+},
+"268": {
+"A": "no",
+"B": "no"
+},
+"269": {
+"A": "unknown",
+"B": "unknown"
+},
+"27": {
+"A": "unknown",
+"B": "broken",
+"C": "yes"
+},
+"270": {
+"A": "yes",
+"B": "yes"
+},
+"271": {
+"A": "unknown",
+"B": "unknown"
+},
+"272": {
+"A": "unknown",
+"B": "unknown"
+},
+"273": {
+"A": "no",
+"B": "broken",
+"C": "unknown"
+},
+"274": {
+"A": "unknown",
+"B": "unknown"
+},
+"275": {
+"A": "unknown",
+"B": "unknown"
+},
+"276": {
+"A": "unknown",
+"B": "unknown"
+},
+"277": {
+"A": "no",
+"B": "no"
+},
+"278": {
+"A": "no",
+"B": "no"
+},
+"279": {
+"A": "no",
+"B": "unknown",
+"C": "unknown"
+},
+"28": {
+"A": "no",
+"B": "no"
+},
+"280": {
+"A": "unknown",
+"B": "unknown"
+},
+"281": {
+"A": "unknown",
+"B": "unknown"
+},
+"282": {
+"A": "yes",
+"B": "yes"
+},
+"283": {
+"A": "no",
+"B": "no"
+},
+"284": {
+"A": "unknown",
+"B": "unknown"
+},
+"285": {
+"A": "no",
+"B": "no"
+},
+"286": {
+"A": "no",
+"B": "no"
+},
+"287": {
+"A": "unknown",
+"B": "unknown"
+},
+"288": {
+"A": "unknown",
+"B": "unknown"
+},
+"289": {
+"A": "no",
+"B": "no"
+},
+"29": {
+"A": "unknown",
+"B": "unknown"
+},
+"290": {
+"A": "no",
+"B": "unknown",
+"C": "no"
+},
+"291": {
+"A": "yes",
+"B": "yes"
+},
+"292": {
+"A": "no",
+"B": "no"
+},
+"293": {
+"A": "yes",
+"B": "yes"
+},
+"294": {
+"A": "no",
+"B": "no"
+},
+"295": {
+"A": "unknown",
+"B": "unknown"
+},
+"296": {
+"A": "no",
+"B": "no"
+},
+"297": {
+"A": "no",
+"B": "no"
+},
+"298": {
+"A": "unknown",
+"B": "unknown"
+},
+"299": {
+"A": "no",
+"B": "no"
+},
+"3": {
+"A": "yes",
+"B": "yes"
+},
+"30": {
+"A": "unknown",
+"B": "unknown"
+},
+"300": {
+"A": "unknown",
+"B": "unknown"
+},
+"301": {
+"A": "no",
+"B": "no"
+},
+"302": {
+"A": "yes",
+"B": "yes"
+},
+"303": {
+"A": "unknown",
+"B": "unknown"
+},
+"304": {
+"A": "unknown",
+"B": "unknown"
+},
+"305": {
+"A": "yes",
+"B": "yes"
+},
+"306": {
+"A": "no",
+"B": "no"
+},
+"307": {
+"A": "unknown",
+"B": "unknown"
+},
+"308": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"309": {
+"A": "no",
+"B": "unknown",
+"C": "no"
+},
+"31": {
+"A": "unknown",
+"B": "unknown"
+},
+"310": {
+"A": "unknown",
+"B": "unknown"
+},
+"311": {
+"A": "no",
+"B": "no"
+},
+"312": {
+"A": "yes",
+"B": "yes"
+},
+"313": {
+"A": "unknown",
+"B": "unknown"
+},
+"314": {
+"A": "unknown",
+"B": "unknown"
+},
+"315": {
+"A": "no",
+"B": "no"
+},
+"316": {
+"A": "no",
+"B": "no"
+},
+"317": {
+"A": "unknown",
+"B": "unknown"
+},
+"318": {
+"A": "no",
+"B": "unknown",
+"C": "unknown"
+},
+"319": {
+"A": "yes",
+"B": "yes"
+},
+"32": {
+"A": "unknown",
+"B": "broken",
+"C": "unknown"
+},
+"320": {
+"A": "unknown",
+"B": "unknown"
+},
+"321": {
+"A": "yes",
+"B": "yes"
+},
+"322": {
+"A": "no",
+"B": "no"
+},
+"323": {
+"A": "unknown",
+"B": "unknown"
+},
+"324": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"325": {
+"A": "unknown",
+"B": "unknown"
+},
+"326": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"327": {
+"A": "unknown",
+"B": "unknown"
+},
+"328": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"329": {
+"A": "unknown",
+"B": "unknown"
+},
+"33": {
+"A": "yes",
+"B": "yes"
+},
+"330": {
+"A": "unknown",
+"B": "unknown"
+},
+"331": {
+"A": "yes",
+"B": "yes"
+},
+"332": {
+"A": "no",
+"B": "no"
+},
+"333": {
+"A": "no",
+"B": "no"
+},
+"334": {
+"A": "yes",
+"B": "yes"
+},
+"335": {
+"A": "yes",
+"B": "yes"
+},
+"336": {
+"A": "no",
+"B": "no"
+},
+"337": {
+"A": "yes",
+"B": "yes"
+},
+"338": {
+"A": "unknown",
+"B": "unknown"
+},
+"339": {
+"A": "unknown",
+"B": "unknown"
+},
+"34": {
+"A": "no",
+"B": "no"
+},
+"340": {
+"A": "unknown",
+"B": "unknown"
+},
+"341": {
+"A": "yes",
+"B": "yes"
+},
+"342": {
+"A": "no",
+"B": "unknown",
+"C": "no"
+},
+"343": {
+"A": "yes",
+"B": "yes"
+},
+"344": {
+"A": "unknown",
+"B": "unknown"
+},
+"345": {
+"A": "yes",
+"B": "yes"
+},
+"346": {
+"A": "no",
+"B": "no"
+},
+"347": {
+"A": "yes",
+"B": "yes"
+},
+"348": {
+"A": "yes",
+"B": "yes"
+},
+"349": {
+"A": "unknown",
+"B": "unknown"
+},
+"35": {
+"A": "no",
+"B": "no"
+},
+"350": {
+"A": "yes",
+"B": "yes"
+},
+"351": {
+"A": "unknown",
+"B": "unknown"
+},
+"352": {
+"A": "unknown",
+"B": "unknown"
+},
+"353": {
+"A": "no",
+"B": "no"
+},
+"354": {
+"A": "no",
+"B": "no"
+},
+"355": {
+"A": "yes",
+"B": "yes"
+},
+"356": {
+"A": "unknown",
+"B": "unknown"
+},
+"357": {
+"A": "yes",
+"B": "yes"
+},
+"358": {
+"A": "unknown",
+"B": "unknown"
+},
+"359": {
+"A": "no",
+"B": "no"
+},
+"36": {
+"A": "no",
+"B": "no"
+},
+"360": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"361": {
+"A": "unknown",
+"B": "unknown"
+},
+"362": {
+"A": "yes",
+"B": "yes"
+},
+"363": {
+"A": "yes",
+"B": "yes"
+},
+"364": {
+"A": "yes",
+"B": "yes"
+},
+"365": {
+"A": "unknown",
+"B": "unknown"
+},
+"366": {
+"A": "no",
+"B": "no"
+},
+"367": {
+"A": "yes",
+"B": "yes"
+},
+"368": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"369": {
+"A": "yes",
+"B": "yes"
+},
+"37": {
+"A": "no",
+"B": "no"
+},
+"370": {
+"A": "yes",
+"B": "yes"
+},
+"371": {
+"A": "no",
+"B": "no"
+},
+"372": {
+"A": "unknown",
+"B": "unknown"
+},
+"373": {
+"A": "no",
+"B": "no"
+},
+"374": {
+"A": "yes",
+"B": "yes"
+},
+"375": {
+"A": "no",
+"B": "no"
+},
+"376": {
+"A": "yes",
+"B": "yes"
+},
+"377": {
+"A": "unknown",
+"B": "unknown"
+},
+"378": {
+"A": "yes",
+"B": "yes"
+},
+"379": {
+"A": "no",
+"B": "no"
+},
+"38": {
+"A": "yes",
+"B": "yes"
+},
+"380": {
+"A": "no",
+"B": "no"
+},
+"381": {
+"A": "no",
+"B": "no"
+},
+"382": {
+"A": "unknown",
+"B": "unknown"
+},
+"383": {
+"A": "no",
+"B": "no"
+},
+"384": {
+"A": "yes",
+"B": "yes"
+},
+"385": {
+"A": "yes",
+"B": "yes"
+},
+"386": {
+"A": "yes",
+"B": "yes"
+},
+"387": {
+"A": "no",
+"B": "no"
+},
+"388": {
+"A": "no",
+"B": "no"
+},
+"389": {
+"A": "unknown",
+"B": "unknown"
+},
+"39": {
+"A": "unknown",
+"B": "unknown"
+},
+"390": {
+"A": "unknown",
+"B": "unknown"
+},
+"391": {
+"A": "unknown",
+"B": "unknown"
+},
+"392": {
+"A": "yes",
+"B": "yes"
+},
+"393": {
+"A": "unknown",
+"B": "unknown"
+},
+"394": {
+"A": "unknown",
+"B": "unknown"
+},
+"395": {
+"A": "unknown",
+"B": "unknown"
+},
+"396": {
+"A": "unknown",
+"B": "unknown"
+},
+"397": {
+"A": "no",
+"B": "no"
+},
+"398": {
+"A": "unknown",
+"B": "unknown"
+},
+"399": {
+"A": "yes",
+"B": "yes"
+},
+"4": {
+"A": "no",
+"B": "no"
+},
+"40": {
+"A": "no",
+"B": "no"
+},
+"400": {
+"A": "no",
+"B": "no"
+},
+"401": {
+"A": "no",
+"B": "no"
+},
+"402": {
+"A": "unknown",
+"B": "unknown"
+},
+"403": {
+"A": "unknown",
+"B": "unknown"
+},
+"404": {
+"A": "unknown",
+"B": "unknown"
+},
+"405": {
+"A": "unknown",
+"B": "unknown"
+},
+"406": {
+"A": "unknown",
+"B": "unknown"
+},
+"407": {
+"A": "no",
+"B": "no"
+},
+"408": {
+"A": "yes",
+"B": "yes"
+},
+"409": {
+"A": "yes",
+"B": "broken",
+"C": "yes"
+},
+"41": {
+"A": "unknown",
+"B": "unknown"
+},
+"410": {
+"A": "no",
+"B": "no"
+},
+"411": {
+"A": "no",
+"B": "no"
+},
+"412": {
+"A": "no",
+"B": "unknown",
+"C": "no"
+},
+"413": {
+"A": "no",
+"B": "no"
+},
+"414": {
+"A": "yes",
+"B": "yes"
+},
+"415": {
+"A": "unknown",
+"B": "unknown"
+},
+"416": {
+"A": "yes",
+"B": "yes"
+},
+"417": {
+"A": "yes",
+"B": "yes"
+},
+"418": {
+"A": "unknown",
+"B": "broken",
+"C": "unknown"
+},
+"419": {
+"A": "unknown",
+"B": "unknown"
+},
+"42": {
+"A": "unknown",
+"B": "unknown"
+},
+"420": {
+"A": "unknown",
+"B": "unknown"
+},
+"421": {
+"A": "no",
+"B": "no"
+},
+"422": {
+"A": "unknown",
+"B": "unknown"
+},
+"423": {
+"A": "yes",
+"B": "yes"
+},
+"424": {
+"A": "no",
+"B": "no"
+},
+"425": {
+"A": "unknown",
+"B": "unknown"
+},
+"426": {
+"A": "broken",
+"B": "broken"
+},
+"427": {
+"A": "unknown",
+"B": "unknown"
+},
+"428": {
+"A": "yes",
+"B": "yes"
+},
+"429": {
+"A": "no",
+"B": "no"
+},
+"43": {
+"A": "yes",
+"B": "yes"
+},
+"430": {
+"A": "yes",
+"B": "yes"
+},
+"431": {
+"A": "yes",
+"B": "yes"
+},
+"432": {
+"A": "yes",
+"B": "yes"
+},
+"433": {
+"A": "no",
+"B": "no"
+},
+"434": {
+"A": "yes",
+"B": "yes"
+},
+"435": {
+"A": "unknown",
+"B": "unknown"
+},
+"436": {
+"A": "unknown",
+"B": "unknown"
+},
+"437": {
+"A": "no",
+"B": "no"
+},
+"438": {
+"A": "yes",
+"B": "yes"
+},
+"439": {
+"A": "yes",
+"B": "yes"
+},
+"44": {
+"A": "yes",
+"B": "yes"
+},
+"440": {
+"A": "no",
+"B": "no"
+},
+"441": {
+"A": "yes",
+"B": "yes"
+},
+"442": {
+"A": "no",
+"B": "no"
+},
+"443": {
+"A": "yes",
+"B": "yes"
+},
+"444": {
+"A": "unknown",
+"B": "unknown"
+},
+"445": {
+"A": "yes",
+"B": "yes"
+},
+"446": {
+"A": "yes",
+"B": "yes"
+},
+"447": {
+"A": "no",
+"B": "no"
+},
+"448": {
+"A": "unknown",
+"B": "unknown"
+},
+"449": {
+"A": "no",
+"B": "no"
+},
+"45": {
+"A": "unknown",
+"B": "unknown"
+},
+"450": {
+"A": "broken",
+"B": "broken"
+},
+"451": {
+"A": "yes",
+"B": "yes"
+},
+"452": {
+"A": "yes",
+"B": "yes"
+},
+"453": {
+"A": "yes",
+"B": "yes"
+},
+"454": {
+"A": "unknown",
+"B": "unknown"
+},
+"455": {
+"A": "yes",
+"B": "yes"
+},
+"456": {
+"A": "no",
+"B": "no"
+},
+"457": {
+"A": "unknown",
+"B": "unknown"
+},
+"458": {
+"A": "no",
+"B": "no"
+},
+"459": {
+"A": "unknown",
+"B": "no",
+"C": "unknown"
+},
+"46": {
+"A": "unknown",
+"B": "unknown"
+},
+"460": {
+"A": "yes",
+"B": "yes"
+},
+"461": {
+"A": "no",
+"B": "no"
+},
+"462": {
+"A": "unknown",
+"B": "unknown"
+},
+"463": {
+"A": "no",
+"B": "no"
+},
+"464": {
+"A": "unknown",
+"B": "unknown"
+},
+"465": {
+"A": "yes",
+"B": "yes"
+},
+"466": {
+"A": "yes",
+"B": "yes"
+},
+"467": {
+"A": "yes",
+"B": "yes"
+},
+"468": {
+"A": "yes",
+"B": "yes"
+},
+"469": {
+"A": "no",
+"B": "no"
+},
+"47": {
+"A": "unknown",
+"B": "no",
+"C": "unknown"
+},
+"470": {
+"A": "unknown",
+"B": "unknown"
+},
+"471": {
+"A": "unknown",
+"B": "unknown"
+},
+"472": {
+"A": "yes",
+"B": "yes"
+},
+"473": {
+"A": "no",
+"B": "no"
+},
+"474": {
+"A": "no",
+"B": "no"
+},
+"475": {
+"A": "unknown",
+"B": "unknown"
+},
+"476": {
+"A": "yes",
+"B": "yes"
+},
+"477": {
+"A": "yes",
+"B": "yes"
+},
+"478": {
+"A": "yes",
+"B": "yes"
+},
+"479": {
+"A": "no",
+"B": "no"
+},
+"48": {
+"A": "unknown",
+"B": "unknown"
+},
+"480": {
+"A": "unknown",
+"B": "unknown"
+},
+"481": {
+"A": "unknown",
+"B": "unknown"
+},
+"482": {
+"A": "yes",
+"B": "yes"
+},
+"483": {
+"A": "yes",
+"B": "yes"
+},
+"484": {
+"A": "unknown",
+"B": "unknown"
+},
+"485": {
+"A": "no",
+"B": "no"
+},
+"486": {
+"A": "unknown",
+"B": "unknown"
+},
+"487": {
+"A": "unknown",
+"B": "unknown"
+},
+"488": {
+"A": "unknown",
+"B": "unknown"
+},
+"489": {
+"A": "no",
+"B": "no"
+},
+"49": {
+"A": "yes",
+"B": "yes"
+},
+"490": {
+"A": "unknown",
+"B": "unknown"
+},
+"491": {
+"A": "unknown",
+"B": "unknown"
+},
+"492": {
+"A": "yes",
+"B": "yes"
+},
+"493": {
+"A": "yes",
+"B": "yes"
+},
+"494": {
+"A": "yes",
+"B": "yes"
+},
+"495": {
+"A": "yes",
+"B": "yes"
+},
+"496": {
+"A": "no",
+"B": "no"
+},
+"497": {
+"A": "unknown",
+"B": "unknown"
+},
+"498": {
+"A": "no",
+"B": "no"
+},
+"499": {
+"A": "no",
+"B": "no"
+},
+"5": {
+"A": "yes",
+"B": "yes"
+},
+"50": {
+"A": "yes",
+"B": "yes"
+},
+"500": {
+"A": "yes",
+"B": "yes"
+},
+"501": {
+"A": "yes",
+"B": "yes"
+},
+"502": {
+"A": "no",
+"B": "no"
+},
+"503": {
+"A": "unknown",
+"B": "unknown"
+},
+"504": {
+"A": "unknown",
+"B": "unknown"
+},
+"505": {
+"A": "no",
+"B": "no"
+},
+"506": {
+"A": "no",
+"B": "no"
+},
+"507": {
+"A": "no",
+"B": "no"
+},
+"508": {
+"A": "unknown",
+"B": "unknown"
+},
+"509": {
+"A": "yes",
+"B": "yes"
+},
+"51": {
+"A": "unknown",
+"B": "unknown"
+},
+"510": {
+"A": "yes",
+"B": "yes"
+},
+"511": {
+"A": "unknown",
+"B": "unknown"
+},
+"512": {
+"A": "no",
+"B": "no"
+},
+"513": {
+"A": "no",
+"B": "unknown",
+"C": "no"
+},
+"514": {
+"A": "yes",
+"B": "yes"
+},
+"515": {
+"A": "unknown",
+"B": "unknown"
+},
+"516": {
+"A": "yes",
+"B": "yes"
+},
+"517": {
+"A": "no",
+"B": "no"
+},
+"518": {
+"A": "yes",
+"B": "yes"
+},
+"519": {
+"A": "yes",
+"B": "yes"
+},
+"52": {
+"A": "no",
+"B": "no"
+},
+"520": {
+"A": "yes",
+"B": "yes"
+},
+"521": {
+"A": "yes",
+"B": "yes"
+},
+"522": {
+"A": "unknown",
+"B": "unknown"
+},
+"523": {
+"A": "yes",
+"B": "yes"
+},
+"524": {
+"A": "yes",
+"B": "yes"
+},
+"525": {
+"A": "yes",
+"B": "yes"
+},
+"526": {
+"A": "yes",
+"B": "yes"
+},
+"527": {
+"A": "unknown",
+"B": "unknown"
+},
+"528": {
+"A": "no",
+"B": "no"
+},
+"529": {
+"A": "yes",
+"B": "broken",
+"C": "yes"
+},
+"53": {
+"A": "no",
+"B": "no"
+},
+"530": {
+"A": "unknown",
+"B": "unknown"
+},
+"531": {
+"A": "no",
+"B": "no"
+},
+"532": {
+"A": "yes",
+"B": "yes"
+},
+"533": {
+"A": "yes",
+"B": "yes"
+},
+"534": {
+"A": "yes",
+"B": "yes"
+},
+"535": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"536": {
+"A": "unknown",
+"B": "unknown"
+},
+"537": {
+"A": "unknown",
+"B": "unknown"
+},
+"538": {
+"A": "yes",
+"B": "yes"
+},
+"539": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"54": {
+"A": "unknown",
+"B": "unknown"
+},
+"540": {
+"A": "yes",
+"B": "yes"
+},
+"541": {
+"A": "unknown",
+"B": "unknown"
+},
+"542": {
+"A": "no",
+"B": "no"
+},
+"543": {
+"A": "no",
+"B": "no"
+},
+"544": {
+"A": "unknown",
+"B": "unknown"
+},
+"545": {
+"A": "yes",
+"B": "yes"
+},
+"546": {
+"A": "no",
+"B": "no"
+},
+"547": {
+"A": "unknown",
+"B": "unknown"
+},
+"548": {
+"A": "no",
+"B": "unknown",
+"C": "no"
+},
+"549": {
+"A": "no",
+"B": "no"
+},
+"55": {
+"A": "yes",
+"B": "yes"
+},
+"550": {
+"A": "no",
+"B": "unknown",
+"C": "unknown"
+},
+"551": {
+"A": "yes",
+"B": "unknown",
+"C": "unknown"
+},
+"552": {
+"A": "yes",
+"B": "yes"
+},
+"553": {
+"A": "yes",
+"B": "yes"
+},
+"554": {
+"A": "unknown",
+"B": "unknown"
+},
+"555": {
+"A": "yes",
+"B": "yes"
+},
+"556": {
+"A": "unknown",
+"B": "unknown"
+},
+"557": {
+"A": "unknown",
+"B": "unknown"
+},
+"558": {
+"A": "yes",
+"B": "yes"
+},
+"559": {
+"A": "yes",
+"B": "yes"
+},
+"56": {
+"A": "unknown",
+"B": "unknown"
+},
+"560": {
+"A": "no",
+"B": "broken",
+"C": "no"
+},
+"561": {
+"A": "yes",
+"B": "yes"
+},
+"562": {
+"A": "no",
+"B": "unknown",
+"C": "no"
+},
+"563": {
+"A": "unknown",
+"B": "broken",
+"C": "unknown"
+},
+"564": {
+"A": "no",
+"B": "no"
+},
+"565": {
+"A": "yes",
+"B": "yes"
+},
+"566": {
+"A": "yes",
+"B": "yes"
+},
+"567": {
+"A": "unknown",
+"B": "unknown"
+},
+"568": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"569": {
+"A": "unknown",
+"B": "unknown"
+},
+"57": {
+"A": "no",
+"B": "no"
+},
+"570": {
+"A": "unknown",
+"B": "unknown"
+},
+"571": {
+"A": "no",
+"B": "no"
+},
+"572": {
+"A": "unknown",
+"B": "unknown"
+},
+"573": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"574": {
+"A": "no",
+"B": "unknown",
+"C": "no"
+},
+"575": {
+"A": "unknown",
+"B": "unknown"
+},
+"576": {
+"A": "no",
+"B": "no"
+},
+"577": {
+"A": "unknown",
+"B": "unknown"
+},
+"578": {
+"A": "no",
+"B": "no"
+},
+"579": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"58": {
+"A": "yes",
+"B": "yes"
+},
+"580": {
+"A": "no",
+"B": "no"
+},
+"581": {
+"A": "yes",
+"B": "yes"
+},
+"582": {
+"A": "yes",
+"B": "yes"
+},
+"583": {
+"A": "unknown",
+"B": "unknown"
+},
+"584": {
+"A": "no",
+"B": "no"
+},
+"585": {
+"A": "unknown",
+"B": "unknown"
+},
+"586": {
+"A": "no",
+"B": "no"
+},
+"587": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"588": {
+"A": "no",
+"B": "no"
+},
+"589": {
+"A": "unknown",
+"B": "unknown"
+},
+"59": {
+"A": "no",
+"B": "no"
+},
+"590": {
+"A": "unknown",
+"B": "unknown"
+},
+"591": {
+"A": "yes",
+"B": "yes"
+},
+"592": {
+"A": "no",
+"B": "no"
+},
+"593": {
+"A": "no",
+"B": "no"
+},
+"594": {
+"A": "no",
+"B": "no"
+},
+"595": {
+"A": "yes",
+"B": "yes"
+},
+"596": {
+"A": "no",
+"B": "no"
+},
+"597": {
+"A": "unknown",
+"B": "unknown"
+},
+"598": {
+"A": "no",
+"B": "no"
+},
+"599": {
+"A": "no",
+"B": "no"
+},
+"6": {
+"A": "unknown",
+"B": "unknown"
+},
+"60": {
+"A": "no",
+"B": "no"
+},
+"600": {
+"A": "no",
+"B": "no"
+},
+"601": {
+"A": "no",
+"B": "no"
+},
+"602": {
+"A": "yes",
+"B": "yes"
+},
+"603": {
+"A": "yes",
+"B": "yes"
+},
+"604": {
+"A": "yes",
+"B": "yes"
+},
+"605": {
+"A": "unknown",
+"B": "unknown"
+},
+"606": {
+"A": "unknown",
+"B": "unknown"
+},
+"607": {
+"A": "no",
+"B": "no"
+},
+"608": {
+"A": "yes",
+"B": "yes"
+},
+"609": {
+"A": "unknown",
+"B": "broken",
+"C": "unknown"
+},
+"61": {
+"A": "yes",
+"B": "yes"
+},
+"610": {
+"A": "unknown",
+"B": "unknown"
+},
+"611": {
+"A": "no",
+"B": "no"
+},
+"612": {
+"A": "unknown",
+"B": "unknown"
+},
+"613": {
+"A": "yes",
+"B": "yes"
+},
+"614": {
+"A": "unknown",
+"B": "unknown"
+},
+"615": {
+"A": "unknown",
+"B": "unknown"
+},
+"616": {
+"A": "unknown",
+"B": "unknown"
+},
+"617": {
+"A": "yes",
+"B": "yes"
+},
+"618": {
+"A": "unknown",
+"B": "unknown"
+},
+"619": {
+"A": "no",
+"B": "unknown",
+"C": "no"
+},
+"62": {
+"A": "no",
+"B": "no"
+},
+"620": {
+"A": "yes",
+"B": "yes"
+},
+"621": {
+"A": "yes",
+"B": "yes"
+},
+"622": {
+"A": "unknown",
+"B": "unknown"
+},
+"623": {
+"A": "unknown",
+"B": "unknown"
+},
+"624": {
+"A": "no",
+"B": "unknown",
+"C": "no"
+},
+"625": {
+"A": "unknown",
+"B": "unknown"
+},
+"626": {
+"A": "unknown",
+"B": "unknown"
+},
+"627": {
+"A": "unknown",
+"B": "unknown"
+},
+"628": {
+"A": "no",
+"B": "no"
+},
+"629": {
+"A": "yes",
+"B": "yes"
+},
+"63": {
+"A": "no",
+"B": "no"
+},
+"630": {
+"A": "yes",
+"B": "yes"
+},
+"631": {
+"A": "broken",
+"B": "broken"
+},
+"632": {
+"A": "unknown",
+"B": "unknown"
+},
+"633": {
+"A": "yes",
+"B": "yes"
+},
+"634": {
+"A": "unknown",
+"B": "unknown"
+},
+"635": {
+"A": "yes",
+"B": "yes"
+},
+"636": {
+"A": "no",
+"B": "no"
+},
+"637": {
+"A": "no",
+"B": "no"
+},
+"638": {
+"A": "unknown",
+"B": "unknown"
+},
+"639": {
+"A": "broken",
+"B": "broken"
+},
+"64": {
+"A": "no",
+"B": "no"
+},
+"640": {
+"A": "no",
+"B": "no"
+},
+"641": {
+"A": "yes",
+"B": "yes"
+},
+"642": {
+"A": "no",
+"B": "no"
+},
+"643": {
+"A": "no",
+"B": "no"
+},
+"644": {
+"A": "no",
+"B": "no"
+},
+"645": {
+"A": "unknown",
+"B": "unknown"
+},
+"646": {
+"A": "unknown",
+"B": "unknown"
+},
+"647": {
+"A": "broken",
+"B": "unknown",
+"C": "unknown"
+},
+"648": {
+"A": "yes",
+"B": "yes"
+},
+"649": {
+"A": "no",
+"B": "no"
+},
+"65": {
+"A": "unknown",
+"B": "unknown"
+},
+"650": {
+"A": "unknown",
+"B": "unknown"
+},
+"651": {
+"A": "yes",
+"B": "yes"
+},
+"652": {
+"A": "yes",
+"B": "yes"
+},
+"653": {
+"A": "no",
+"B": "no"
+},
+"654": {
+"A": "unknown",
+"B": "unknown"
+},
+"655": {
+"A": "broken",
+"B": "broken"
+},
+"656": {
+"A": "unknown",
+"B": "unknown"
+},
+"657": {
+"A": "unknown",
+"B": "unknown"
+},
+"658": {
+"A": "unknown",
+"B": "unknown"
+},
+"659": {
+"A": "no",
+"B": "no"
+},
+"66": {
+"A": "no",
+"B": "no"
+},
+"660": {
+"A": "unknown",
+"B": "unknown"
+},
+"661": {
+"A": "unknown",
+"B": "unknown"
+},
+"662": {
+"A": "yes",
+"B": "yes"
+},
+"663": {
+"A": "unknown",
+"B": "unknown"
+},
+"664": {
+"A": "no",
+"B": "no"
+},
+"665": {
+"A": "no",
+"B": "no"
+},
+"666": {
+"A": "yes",
+"B": "yes"
+},
+"667": {
+"A": "unknown",
+"B": "unknown"
+},
+"668": {
+"A": "unknown",
+"B": "unknown"
+},
+"669": {
+"A": "unknown",
+"B": "unknown"
+},
+"67": {
+"A": "yes",
+"B": "yes"
+},
+"670": {
+"A": "yes",
+"B": "yes"
+},
+"671": {
+"A": "unknown",
+"B": "unknown"
+},
+"672": {
+"A": "unknown",
+"B": "unknown"
+},
+"673": {
+"A": "unknown",
+"B": "broken",
+"C": "no"
+},
+"674": {
+"A": "yes",
+"B": "yes"
+},
+"675": {
+"A": "unknown",
+"B": "unknown"
+},
+"676": {
+"A": "no",
+"B": "no"
+},
+"677": {
+"A": "no",
+"B": "no"
+},
+"678": {
+"A": "unknown",
+"B": "unknown"
+},
+"679": {
+"A": "unknown",
+"B": "unknown"
+},
+"68": {
+"A": "yes",
+"B": "yes"
+},
+"680": {
+"A": "unknown",
+"B": "unknown"
+},
+"681": {
+"A": "yes",
+"B": "yes"
+},
+"682": {
+"A": "no",
+"B": "no"
+},
+"683": {
+"A": "unknown",
+"B": "unknown"
+},
+"684": {
+"A": "yes",
+"B": "yes"
+},
+"685": {
+"A": "unknown",
+"B": "unknown"
+},
+"686": {
+"A": "unknown",
+"B": "unknown"
+},
+"687": {
+"A": "unknown",
+"B": "unknown"
+},
+"688": {
+"A": "no",
+"B": "no"
+},
+"689": {
+"A": "yes",
+"B": "yes"
+},
+"69": {
+"A": "unknown",
+"B": "unknown"
+},
+"690": {
+"A": "unknown",
+"B": "unknown"
+},
+"691": {
+"A": "no",
+"B": "no"
+},
+"692": {
+"A": "unknown",
+"B": "unknown"
+},
+"693": {
+"A": "unknown",
+"B": "unknown"
+},
+"694": {
+"A": "yes",
+"B": "yes"
+},
+"695": {
+"A": "unknown",
+"B": "unknown"
+},
+"696": {
+"A": "no",
+"B": "no"
+},
+"697": {
+"A": "no",
+"B": "no"
+},
+"698": {
+"A": "unknown",
+"B": "unknown"
+},
+"699": {
+"A": "unknown",
+"B": "unknown"
+},
+"7": {
+"A": "unknown",
+"B": "unknown"
+},
+"70": {
+"A": "yes",
+"B": "yes"
+},
+"71": {
+"A": "no",
+"B": "no"
+},
+"72": {
+"A": "yes",
+"B": "yes"
+},
+"73": {
+"A": "unknown",
+"B": "unknown"
+},
+"74": {
+"A": "yes",
+"B": "yes"
+},
+"75": {
+"A": "no",
+"B": "no"
+},
+"76": {
+"A": "unknown",
+"B": "unknown"
+},
+"77": {
+"A": "no",
+"B": "no"
+},
+"78": {
+"A": "no",
+"B": "unknown",
+"C": "no"
+},
+"79": {
+"A": "unknown",
+"B": "unknown"
+},
+"8": {
+"A": "no",
+"B": "no"
+},
+"80": {
+"A": "no",
+"B": "no"
+},
+"81": {
+"A": "unknown",
+"B": "unknown"
+},
+"82": {
+"A": "unknown",
+"B": "unknown"
+},
+"83": {
+"A": "yes",
+"B": "yes"
+},
+"84": {
+"A": "unknown",
+"B": "unknown"
+},
+"85": {
+"A": "no",
+"B": "no"
+},
+"86": {
+"A": "no",
+"B": "no"
+},
+"87": {
+"A": "yes",
+"B": "yes"
+},
+"88": {
+"A": "unknown",
+"B": "unknown"
+},
+"89": {
+"A": "yes",
+"B": "yes"
+},
+"9": {
+"A": "yes",
+"B": "yes"
+},
+"90": {
+"A": "unknown",
+"B": "unknown"
+},
+"91": {
+"A": "yes",
+"B": "yes"
+},
+"92": {
+"A": "yes",
+"B": "yes"
+},
+"93": {
+"A": "yes",
+"B": "yes"
+},
+"94": {
+"A": "unknown",
+"B": "unknown"
+},
+"95": {
+"A": "yes",
+"B": "yes"
+},
+"96": {
+"A": "no",
+"B": "broken",
+"C": "no"
+},
+"97": {
+"A": "yes",
+"B": "yes"
+},
+"98": {
+"A": "yes",
+"B": "unknown",
+"C": "yes"
+},
+"99": {
+"A": "no",
+"B": "no"
+}
+}

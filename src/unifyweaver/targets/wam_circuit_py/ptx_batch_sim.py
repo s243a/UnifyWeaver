@@ -35,7 +35,7 @@ def _rzi_s64(x: np.ndarray) -> np.ndarray:
     t = np.trunc(np.nan_to_num(x.astype(np.float64), nan=0.0, posinf=2.0 ** 70, neginf=-(2.0 ** 70)))
     out = np.where(np.abs(t) < 2.0 ** 63, t, 0.0).astype(np.int64)
     out = np.where(t >= 2.0 ** 63, _I64_MAX, out)
-    return np.where(t < -(2.0 ** 63), _I64_MIN, out)
+    return np.where(t <= -(2.0 ** 63), _I64_MIN, out)
 
 
 def _compare(cmp: str, ty: str, a: Any, b: Any) -> np.ndarray:

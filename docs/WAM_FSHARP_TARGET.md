@@ -201,7 +201,9 @@ during build, because the tail must stay symbolic).  Every builtin
 that walks a list must accept both encodings.  The `flattenList`
 helper in `wam_fsharp_target.pl` (emitted into the runtime) does this
 once for all list-consuming builtins (`append/3`, `length/2`,
-`reverse/2`, `nth0/3`, `member/2`, ...).
+`reverse/2`, `nth0/3`, `member/2`, `select/3`, `is_list/1`, ...).
+It returns `None` for an open or improper list, and for a chain that
+leads back into itself (`L = [1|L]`).
 
 **Empty list equivalence.**  `VList []` and `Atom "[]"` both denote
 Prolog's empty list.  Both shapes appear because two materialisation
@@ -463,6 +465,20 @@ defines step branches for:
 
 **Control:** `true/0`, `fail/0`, `!/0` (cut), `\+/1` (negation),
 `call/1+`, `throw/1`, `catch/3`.
+
+A goal that is a term (the arguments of `call/N` and `catch/3`, a variable as
+a goal) can be a conjunction, a disjunction, an if-then-else, `\+/1`, `!`,
+`once/1`, `ignore/1` or `forall/2`, as well as a predicate or a builtin. A cut
+in it is local to it. An unknown predicate fails, as it does when a clause calls
+it. An aggregate such as `findall/3` or a soft cut (`*->`) as a term stops the
+program with an error: put it in a predicate of its own.
+
+There is one name space for the predicates of a project, so there is no real
+module dispatch. `Module:Goal` as a term calls a predicate only if the project
+took it from that module (`user` when the indicator has none), and a builtin
+with any module name. For a predicate of another module the program stops with
+an error, also where SWI-Prolog would find it in `user`. A module name in the
+source of a clause is dropped by the shared compiler, as on the other targets.
 
 **ISO error variants:** Each of `is/2`, the six arithmetic comparisons
 (`>`, `<`, `>=`, `=<`, `=:=`, `=\\=`), and `succ/2` ships in three

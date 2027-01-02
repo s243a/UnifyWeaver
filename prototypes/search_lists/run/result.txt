@@ -1,0 +1,20 @@
+Every reader said that every answer was written by hand: sha256 4137e7ceeb883a62.
+Votes: commit f9187dc42f1b, sha256 9ea0d0225c34cd0c.
+330 pairs of searches, 118 actions, 156 names, 6600 sentences. 164 of 660 searches have a right sentence. 13131 statements, 317 right, and 69 unsure, which count as not right in the order and are left out of the log loss.
+  model   average precision 0.726; a right one on top in 62.8%; log loss 0.0819; over all statements a right one is above a wrong one in 91.5%; at the cutoff from practice 83.0% of the right ones and 2146 wrong ones are shown
+  checks  average precision 0.735; a right one on top in 64.6%; log loss 0.0794; over all statements a right one is above a wrong one in 91.6%; at the cutoff from practice 81.1% of the right ones and 1896 wrong ones are shown
+  whole   average precision 0.726; a right one on top in 61.6%; log loss 0.0777; over all statements a right one is above a wrong one in 92.3%; at the cutoff from practice 81.7% of the right ones and 1743 wrong ones are shown
+FIRST, the one main question: everything over the model alone: average precision -0.0004 (-0.0378 to +0.0360): inconclusive
+SECOND, planned, not corrected: the two checks alone over the model alone: average precision +0.0087 (-0.0048 to +0.0246): inconclusive
+THIRD, planned, not corrected: over all statements, log loss of everything lower than the model's by +0.0042 (+0.0017 to +0.0068): it helps
+For description only.
+  what related words add: everything over the two checks: average precision -0.0091 (-0.0449 to +0.0247), 164 searches
+  log loss of the two checks lower than the model's by +0.0024 (+0.0007 to +0.0042)
+  FIRST, drawn by name: average precision -0.0004 (-0.0403 to +0.0387), 164 searches
+  FIRST, allowing for both a shared action and a shared name: average precision -0.0004 (-0.0396 to +0.0388)
+  FIRST among countries: average precision -0.0023 (-0.0610 to +0.0530), 54 searches
+  FIRST among companies: average precision -0.0025 (-0.0695 to +0.0601), 69 searches
+  FIRST among organizations: average precision +0.0057 (-0.0712 to +0.0776), 41 searches
+  FIRST without the action that gains most (feature): average precision -0.0079 (-0.0450 to +0.0277), 154 searches
+  47 searches are in a better order, 38 in a worse one and 79 the same
+  of 496 searches with nothing right, 65 show nothing with the model alone and 79 with everything

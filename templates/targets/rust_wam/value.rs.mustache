@@ -768,12 +768,196 @@ impl Value {
     }
 }
 
+/// Two floats are the same term: the one rule of unification, `==`, variant and
+/// constant matching on both machines, as in SWI-Prolog. `0.0` and `-0.0`
+/// differ, an infinity is itself, and a NaN is a NaN. Arithmetic comparison
+/// (`=:=`) is another matter: there `0.0 =:= -0.0`.
+#[inline]
+pub fn same_float(a: f64, b: f64) -> bool {
+    a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+}
+
+/// The standard order of two floats, `Equal` exactly for `same_float`: a NaN
+/// first, then by value, `-0.0` before `0.0`.
+#[inline]
+pub fn float_order(a: f64, b: f64) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match a.partial_cmp(&b) {
+        // of distinct floats only 0.0 and -0.0 compare equal
+        Some(Ordering::Equal) => b.is_sign_negative().cmp(&a.is_sign_negative()),
+        Some(o) => o,
+        None => b.is_nan().cmp(&a.is_nan()),
+    }
+}
+
+/// A number in an arithmetic expression: an integer or a float, kept apart as
+/// in SWI-Prolog, so that `2.0 * 1.5` is `3.0` and `4 / 2` is `2`. Both machines
+/// evaluate with these functions; `None` is an evaluation that gives no number.
+/// There are no unbounded integers here: an integer result outside 64 bits has
+/// no number either, also in the middle of an expression. It never becomes a
+/// float.
+#[derive(Copy, Clone, Debug)]
+pub enum Num {
+    I(i64),
+    F(f64),
+}
+
+impl Num {
+    /// The number an atom spells. Digits alone are an integer, if it has 64 bits.
+    pub fn parse(text: &str) -> Option<Num> {
+        let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
+        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+            text.parse().ok().map(Num::I)
+        } else {
+            text.parse().ok().map(Num::F)
+        }
+    }
+
+    pub fn to_value(self) -> Value {
+        match self {
+            Num::I(n) => Value::Integer(n),
+            Num::F(f) => Value::Float(f),
+        }
+    }
+
+    #[inline]
+    pub fn as_f64(self) -> f64 {
+        match self {
+            Num::I(n) => n as f64,
+            Num::F(f) => f,
+        }
+    }
+
+    /// Whether the two are the same term.
+    #[inline]
+    pub fn same(self, other: Num) -> bool {
+        match (self, other) {
+            (Num::I(a), Num::I(b)) => a == b,
+            (Num::F(a), Num::F(b)) => same_float(a, b),
+            _ => false,
+        }
+    }
+
+    pub fn eval1(op: &str, a: Num) -> Option<Num> {
+        match (op, a) {
+            ("-", Num::I(n)) => n.checked_neg().map(Num::I),
+            ("-", Num::F(f)) => Some(Num::F(-f)),
+            ("abs", Num::I(n)) => n.checked_abs().map(Num::I),
+            ("abs", Num::F(f)) => Some(Num::F(f.abs())),
+            _ => None,
+        }
+    }
+
+    pub fn eval2(op: &str, a: Num, b: Num) -> Option<Num> {
+        let (x, y) = (a.as_f64(), b.as_f64());
+        if let (Num::I(m), Num::I(n)) = (a, b) {
+            return match op {
+                "+" => m.checked_add(n).map(Num::I),
+                "-" => m.checked_sub(n).map(Num::I),
+                "*" => m.checked_mul(n).map(Num::I),
+                "/" | "//" | "mod" if n == 0 => None,
+                // an integer if the division is exact
+                "/" if m.wrapping_rem(n) != 0 => Some(Num::F(x / y)),
+                "/" | "//" => m.checked_div(n).map(Num::I),
+                // the sign of the divisor
+                "mod" => {
+                    let r = m.wrapping_rem(n);
+                    Some(Num::I(if r != 0 && (r < 0) != (n < 0) { r + n } else { r }))
+                }
+                "**" => Self::int_pow(m, n),
+                _ => None,
+            };
+        }
+        // `//` and `mod` are for integers only.
+        match op {
+            "+" => Some(Num::F(x + y)),
+            "-" => Some(Num::F(x - y)),
+            "*" => Some(Num::F(x * y)),
+            "/" if y != 0.0 => Some(Num::F(x / y)),
+            "**" if x != 0.0 || !(y < 0.0) => Some(Num::F(x.powf(y))),
+            _ => None,
+        }
+    }
+
+    /// `2 ** 3` is 8 and `2 ** -1` is 0.5.
+    fn int_pow(m: i64, n: i64) -> Option<Num> {
+        match m {
+            0 if n < 0 => None,
+            0 | 1 => Some(Num::I(if n == 0 { 1 } else { m })),
+            -1 => Some(Num::I(if n % 2 == 0 { 1 } else { -1 })),
+            _ if n < 0 => Some(Num::F((m as f64).powf(n as f64))),
+            _ => m.checked_pow(u32::try_from(n).ok()?).map(Num::I),
+        }
+    }
+
+    /// `<`, `>`, `=<`, `>=`, `=:=` and `=\=` (with or without `/2`). Two integers
+    /// compare exactly; an integer and a float compare as floats.
+    pub fn compare(op: &str, a: Num, b: Num) -> bool {
+        use std::cmp::Ordering::*;
+        let o = match (a, b) {
+            (Num::I(m), Num::I(n)) => Some(m.cmp(&n)),
+            _ => a.as_f64().partial_cmp(&b.as_f64()),
+        };
+        match op.strip_suffix("/2").unwrap_or(op) {
+            ">" => o == Some(Greater),
+            "<" => o == Some(Less),
+            ">=" => matches!(o, Some(Greater | Equal)),
+            "=<" => matches!(o, Some(Less | Equal)),
+            "=:=" => o == Some(Equal),
+            "=\\=" => matches!(o, Some(Less | Greater)),
+            _ => false,
+        }
+    }
+
+    /// Whether `self` is greater (less) than `best`: max(X, W) (min(X, W)) keeps
+    /// the first of two equal numbers.
+    pub fn beats(self, best: Num, want_max: bool) -> bool {
+        Self::compare(if want_max { ">" } else { "<" }, self, best)
+    }
+
+    /// Whether `self` takes the place of `best` in max(X) or min(X). Of an equal
+    /// integer and float it is the float, as in SWI-Prolog.
+    pub fn replaces(self, best: Num, want_max: bool) -> bool {
+        let tie = matches!((self, best), (Num::F(_), Num::I(_))) && Self::compare("=:=", self, best);
+        tie || self.beats(best, want_max)
+    }
+}
+
+/// A float as SWI-Prolog writes it: the fewest digits that read back as the
+/// same float, always with a point, and an exponent where it would need zeros
+/// (`3.0`, `0.0001`, `1.0e-5`, `1.0e+15`). The text of an infinity or a NaN is
+/// Rust's.
+pub fn float_text(f: f64) -> String {
+    if !f.is_finite() {
+        return f.to_string();
+    }
+    let e = format!("{:e}", f.abs());
+    let (mantissa, exp) = e.split_once('e').expect("an exponent");
+    let exp: i32 = exp.parse().expect("an integer exponent");
+    let digits = mantissa.replace('.', "");
+    let sign = if f.is_sign_negative() { "-" } else { "" };
+    let n = digits.len() as i32;
+    let fraction = if n > 1 { &digits[1..] } else { "0" };
+    if exp < -4 {
+        format!("{}{}.{}e{}", sign, &digits[..1], fraction, exp)
+    } else if exp < 0 {
+        format!("{}0.{}{}", sign, "0".repeat((-exp - 1) as usize), digits)
+    } else if n > exp + 1 {
+        let (whole, rest) = digits.split_at(exp as usize + 1);
+        format!("{}{}.{}", sign, whole, rest)
+    } else if exp < 15 {
+        format!("{}{}{}.0", sign, digits, "0".repeat((exp + 1 - n) as usize))
+    } else {
+        format!("{}{}.{}e+{}", sign, &digits[..1], fraction, exp)
+    }
+}
+
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Value::Atom(a), Value::Atom(b)) => a == b,
             (Value::Integer(a), Value::Integer(b)) => a == b,
-            (Value::Float(a), Value::Float(b)) => a == b,
+            (Value::Float(a), Value::Float(b)) => same_float(*a, *b),
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Str(f1, a1), Value::Str(f2, a2)) => f1 == f2 && a1 == a2,
             (Value::List(a), Value::List(b)) => a == b,
@@ -790,7 +974,7 @@ impl fmt::Display for Value {
         match self {
             Value::Atom(s) => write!(f, "{}", s),
             Value::Integer(n) => write!(f, "{}", n),
-            Value::Float(n) => write!(f, "{}", n),
+            Value::Float(n) => f.write_str(&float_text(*n)),
             Value::Bool(b) => write!(f, "{}", b),
             Value::Str(func, args) => {
                 write!(f, "{}(", func)?;

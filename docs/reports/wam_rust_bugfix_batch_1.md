@@ -504,4 +504,4 @@ pinned); atoms containing a newline break the line-based WAM text (B1);
 `bagof/3`/`setof/3` in inner goal positions have no runtime builtin; the
 dynamic-call choice point re-reads the clause list on redo (no logical update
 view); the T7 parallel reductions keep `[]` for an empty `max`/`min`;
-`call/1` stays first-solution over conjunctions.
+`call/1` stays first-solution over conjunctions (fixed since, D181).

@@ -200,7 +200,10 @@ solve(G, _, _, Ctx) :-
 solve(foldl(S, L, A0, A), foldl(TS, _, _, _), Pos, Ctx) :-
     list_consumer(foldl(S, L, A0, A), Ctx), !,
     fold(L, S, TS, A0, A, Pos, Ctx).
-solve(X = Y, _, _, _) :- !, X = Y.
+solve(X = Y, TX = TY, _, Ctx) :- !,      % a list written for a list output (§10.14)
+    X = Y,
+    returned_list(Ctx, TX, X),
+    returned_list(Ctx, TY, Y).
 solve(X == Y, _, _, _) :- !, X == Y.
 solve(X \== Y, _, _, _) :- !, X \== Y.
 solve(X \= Y, _, _, _) :- !, X \= Y.
@@ -287,8 +290,8 @@ rule_call(G, T, Pos, Ctx) :-
     G =.. [_|Args],
     maplist(returned_list(Ctx), TArgs, Args).
 
-% A list output of the row that a helper's call has bound is held to its
-% declared maximum there, as a findall/3 in the row's own clause is (§10.12).
+% A list output of the row that a helper's call or L = [...] has bound is held
+% to its declared maximum there, as a findall/3 in the row's own clause is (§10.12).
 returned_list(Ctx, TV, V) :-
     (   var(TV), is_list(V), list_bound(TV, Ctx, M), M \== none, length(V, N), N > M
     ->  throw(row_status(incomplete))
