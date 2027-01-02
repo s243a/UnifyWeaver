@@ -683,6 +683,13 @@ jobs:
           # keeps the dotnet legs launchable if the runner's SDK ever drifts.
           DOTNET_ROLL_FORWARD: 'Major'
         run: |
+          # The focused Haskell smokes build the generated Cabal package. A
+          # runner-provided GHC alone has none of its non-boot dependencies.
+          if command -v ghc >/dev/null 2>&1; then
+            command -v cabal
+            cabal update
+          fi
+          swipl -q -g "run_tests(wam_selected_runner)" -t halt tests/test_wam_selected_runner.pl
           swipl -q -g main -t halt tests/run_wam_fsharp_tests.pl
 
       - name: Run root-metric prototype tests (scoping + node-DP + query)
