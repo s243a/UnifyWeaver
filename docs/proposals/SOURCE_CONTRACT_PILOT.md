@@ -1,8 +1,8 @@
-# Shared source-contract pilot: explicit mathematical Nat sum
+# Shared source-contract pilot: explicit mathematical Nat sums
 
 **Status:** experimental, standalone and opt-in. This first slice implements
-only an inert source/metadata reader, exact shape validation, and a bounded
-mathematical model sample for one predicate. There is no default compiler,
+an inert source/metadata reader, exact shape validation, and bounded
+mathematical model samples for two fixed predicates. There is no default compiler,
 target-dispatch, executable program, proof-import or trust-policy change.
 
 ## Plan and boundary
@@ -24,7 +24,7 @@ target-dispatch, executable program, proof-import or trust-policy change.
 
 ## Source and separate metadata
 
-The only supported source shape, modulo variable renaming and ordinary
+The original supported source shape, modulo variable renaming and ordinary
 formatting, is two ordered clauses:
 
 ```prolog
@@ -46,14 +46,41 @@ proof_contract(v1,
 ```
 
 The proposition is **twice the result equals n times (n+1)**, without
-division. The executable source predicate and its postcondition are
+division.
+
+The second closed case is `sum_squares_to/2`, using the exact bytes
+of the existing Lean fixture:
+
+```prolog
+sum_squares_to(0, 0).
+sum_squares_to(N, S) :- N > 0, N1 is N - 1, sum_squares_to(N1, S1), S is N * N + S1.
+```
+
+The byte-pinned `tests/source_contracts/fixtures/sum_squares_to.contract`
+has the same v1 schema, logical identity `sum_squares_to_pilot`, the
+same ground Nat/fresh Nat mode and requested one-answer scope, and
+the exact typed tree:
+
+```prolog
+ensures(eq(mul(6,output(2)),mul(mul(input(1),add(input(1),1)),add(mul(2,input(1)),1))))
+```
+
+It asserts the mathematical identity 6S = N(N+1)(2N+1). The two
+closed cases are selected by strict logical identity, predicate indicator,
+formula and clause shape; a hash rebound to a different recurrence cannot
+authorize it. The square case returns model `sum_squares_to_nat_v1` and
+preserves the same unproved/unchecked/not-admitted status. The independent
+bounded sampler sums squares by recurrence, not by source execution or
+dividing the postcondition. The previous `sum_to/2` output terms are
+unchanged. A relation between these Nat identities and actual source or
+machine-integer semantics remains unproved. The executable source predicate and its postcondition are
 different things. `eq` is a proposition over Nat expressions, **not an
 executable Prolog equality, arithmetic expression or arbitrary goal**.
 The positional references must be `input(1)` and `output(2)`. The tiny
 type checker recognizes nonnegative integer literals, those two Nat
 references, `add` and `mul` with Nat operands, and equality of two Nat
 expressions. It bounds expression depth and then admits only the exact
-displayed proposition; even equivalent reordered formulas are outside
+proposition associated with that case; even equivalent reordered formulas are outside
 this pilot. The vocabulary has no arbitrary calls, quantifiers, I/O,
 policy overrides, target-specific bounds or recursive inference.
 
@@ -61,8 +88,8 @@ policy overrides, target-specific bounds or recursive inference.
 that a checker proved determinism or termination. The intended mode
 has an actual ground nonnegative integral input and a fresh ordinary
 unattributed output variable. No other Prolog mode is covered.
-`logical_module(sum_to_pilot)` is the one supported **standalone logical
-identity**, not a `module/2` header or evidence about a loaded/exported
+`logical_module(sum_to_pilot)` and `logical_module(sum_squares_to_pilot)`
+are the only supported **standalone logical identities**, not a `module/2` header or evidence about a loaded/exported
 predicate; the reader installs neither namespace nor clauses.
 
 ## Reader and sample API
@@ -106,7 +133,7 @@ supported fragment never yield an accepted record.
 A success is a ground `contract_candidate(...)` record:
 source logical identity, predicate indicator, exact SHA-256, mode,
 **requested** scope, typed `ensures` AST, model identifier
-`sum_to_nat_v1`, and exact-clause-shape evidence. Its status is explicitly
+`sum_to_nat_v1` or `sum_squares_to_nat_v1`, and exact-clause-shape evidence. Its status is explicitly
 `source_proof(not_proved)`, `lowering_proof(not_proved)`,
 `target_safety(not_checked)`, and `admission(not_admitted)`.
 It is ordinary inspectable Prolog data, not a capability or immutable
@@ -125,14 +152,14 @@ with `input(5)`, `model_output(15)`, `proposition_holds(true)`,
 In the ideal mathematical recurrence, the base gives zero and a positive
 natural n decreases by one before adding n to its recursive result.
 Under the intended ground/fresh mode and ordinary pure integer operations,
-that suggests a deterministic one-answer reading; the model implements just
-this recurrence and checks the proposition with typed, explicitly handled
+that suggests a deterministic one-answer reading; the square case decreases
+by one before adding the square of n. Each model implements just its recurrence and checks the proposition with typed, explicitly handled
 Nat AST nodes. This slice does **not** formalize the SWI operational
 semantics or prove source-to-model fidelity. It neither proves successful
 termination of actual Prolog in all environments nor promises execution
 time, stack space or machine arithmetic safety. The finite test separately
-consults only the exact byte-pinned trusted fixture in a test-only module
-and enumerates all answers for each n in 0..256. Unknown source and refusal
+consults only the exact byte-pinned trusted fixtures in separate test-only modules
+and enumerates all answers for each n in 0..256 in each case. Unknown source and refusal
 text are never consulted.
 
 Native checks (no downloads or installs by the tests):
@@ -145,7 +172,7 @@ swipl -q -f none -s tests/source_contracts/test_isolation.pl
 The first tests byte binding, supported shape, proposition types and
 positions, mode and sample budget, parser/attribute/term-expansion/
 directive/quasiquotation non-execution (including live marker controls),
-and all 257 finite model/SWI rows. The second exercises the actual
+and all 514 finite model/SWI rows across both shapes. The second exercises the actual
 existing registry, Rattle default `hello/0` dispatch and explicit Lean/
 AnTT sidecar APIs before and after loading the pilot and compares them.
 This is an isolation smoke, not a compiler-wide conformance run. No
