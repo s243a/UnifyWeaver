@@ -1,6 +1,6 @@
 # Do the grammar's rule gates help on real sentences?
 
-The test that [PLAN.md](PLAN.md) describes. **Built, not run:** no sentence has been judged, by a model or a person, and there is no result. BERT and the embedding model haven't been run on it either.
+The test that [PLAN.md](PLAN.md) describes. **Practice is judged, the test is not.** [PRACTICE_RESULT.md](PRACTICE_RESULT.md) has what the practice reading gave. No penalty is picked and nothing is scored. BERT and the embedding model haven't been run on it.
 
 | File | What it does |
 |---|---|
@@ -13,7 +13,8 @@ The test that [PLAN.md](PLAN.md) describes. **Built, not run:** no sentence has 
 | `packets.json` | Hashes of practice's packets. The test's are pinned with the freeze, and can't be written before |
 | `calibrate.py` | The whole procedure on planted answers |
 | `fit_bert.py`, `ask.pl` | How well each of the two fits the blank, and John's questions as blanks in templates. For practice |
-| `reading.py`, `practice.py`, `READING.md` | Sends each packet to one new session with a receipt, checks the receipts, and ties the penalties to them. Rehearsed only |
+| `reading.py`, `practice.py`, `READING.md` | Sends each packet to one new session with a receipt, checks the receipts, and ties the penalties to them |
+| `vectors.py` | The numbers of practice's sentences, and the penalties from them, on the machine that has the model. Rehearsed only |
 | `rebuild.py`, `places.json` | Practice's packets again from the public corpus, for the PC: only where each sentence is, not what it says |
 | `replay.py` | Would the logs of earlier readings have passed the checks on logs? |
 | `test_gates_test.py`, `test_reading.py` | Tests, all on made-up answers |
@@ -44,4 +45,4 @@ python3 test_gates_test.py                                                      
 
 - Whether Kimi or Grok settles what the first two differ on: John picks. `reading.py` can run either, and a setup on the PC has to show that it starts clean.
 - The script that sends the packets is `reading.py`, adapted from [#4753](https://github.com/s243a/UnifyWeaver/pull/4753). [READING.md](READING.md) has the steps and what dot is asked to look at before anything is sent. It has only been rehearsed with made-up replies.
-- Where the embedding of a sentence and BERT run.
+- Where the embedding of a sentence runs: on John's PC, with `vectors.py`, because the cloud can't download the model. So does BERT, later.

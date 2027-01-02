@@ -33,6 +33,6 @@ On the 40 written sentences, Claude and Gemini were 11.4 points apart on average
 
 ## What comes next
 
-The penalties are picked once, from these votes, by `practice.py settle`. Then everything is frozen, and only after that are the test verbs judged. Neither has been done.
+The penalties are picked once, from these votes. That needs numbers for the meaning of each practice sentence, for the two arms that learn from it (`link` and `embedding`). `vectors.py` makes them with e5-small-v2, at the commit that other work here pins, and picks the penalties on the machine that has the model. Model, commit and wording were fixed before any penalty was seen. Then everything is frozen, and only after that are the test verbs judged. Neither has been done.
 
 A correction to `READING.md`, which is pinned and so stays as it was: the earlier logs that the new checks had to pass were 37, not 35. On the day of the reading there were 40, and all passed.

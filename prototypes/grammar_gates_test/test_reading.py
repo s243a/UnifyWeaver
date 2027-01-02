@@ -299,6 +299,19 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(settled['from']['practice_votes.json'], reading.sha(reading.data(f'{p.mine}/run/practice_votes.json')))
         self.assertEqual(set(settled['penalty']), set(json.loads(p.read('repo/test/settings.json'))['penalty']))
         p.python('practice.py', 'settle', p.work, f'{p.top}/vectors.json', fails='settled before')
+        p.python('vectors.py', 'settle', p.work, fails='settled before')
+        os.unlink(f'{p.mine}/run/settled.json')
+        shutil.copy(f'{p.top}/vectors.json', f'{p.work}/vectors.json')
+        p.write('repo/test/run/practice_vectors.json', {'vectors_sha256': 'x'})
+        p.python('vectors.py', 'settle', p.work, fails='not the numbers that were made')
+        p.write('repo/test/run/practice_vectors.json', {'vectors_sha256': reading.sha(reading.data(f'{p.work}/vectors.json'))})
+        with p.changed('work/audit.json', '{', '{ '):
+            p.python('vectors.py', 'settle', p.work, fails='the votes are from another reading')
+        with p.changed('repo/test/run/practice_votes.json', '"right"', '"wrong"'):
+            p.python('vectors.py', 'settle', p.work, fails='commit practice_votes.json first')
+        os.rename(f'{p.work}/texts.json', f'{p.top}/texts.json')        # not on that machine
+        p.python('vectors.py', 'settle', p.work)
+        self.assertEqual(json.loads(p.read('repo/test/run/settled.json')), settled)
 
     def test_grok(self):
         seen = json.loads(self.whole('grok').read('seen.json'))

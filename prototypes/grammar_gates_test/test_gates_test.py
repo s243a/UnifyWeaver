@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import unittest
 
 import numpy as np
@@ -328,6 +329,33 @@ class Fit(unittest.TestCase):
                 logits[..., names.index(p['second'])] = 3
             return type('Out', (), {'logits': logits})
         self.assertLess(fit_bert.fit(model, Tokenizer(), p), -2.5)
+
+
+class Vectors(unittest.TestCase):
+    def test_mean_over_the_words(self):
+        """A small model that was never trained: the filling of a batch changes nothing, and the length is 1."""
+        try:
+            import torch
+            import transformers
+        except ImportError:
+            self.skipTest('needs torch and transformers')
+        import vectors
+        names = ['[PAD]', '[UNK]', '[CLS]', '[SEP]', '[MASK]', 'query', ':', 'the', 'cat', 'ran', 'home', '.']
+        with tempfile.TemporaryDirectory() as d:
+            with open(f'{d}/vocab.txt', 'w') as f:
+                f.write('\n'.join(names))
+            tokenizer = transformers.BertTokenizer(f'{d}/vocab.txt')
+        torch.manual_seed(1)
+        model = transformers.BertModel(transformers.BertConfig(vocab_size=len(names), hidden_size=8, num_hidden_layers=2, num_attention_heads=2, intermediate_size=16, max_position_embeddings=20)).eval()
+        texts = ['The cat ran.', 'The cat ran home. The cat ran.', 'Home.']
+        together = np.array(vectors.embed(texts, model, tokenizer))
+        np.testing.assert_allclose(together, [vectors.embed([t], model, tokenizer)[0] for t in texts], atol=3e-6)
+        np.testing.assert_allclose((together ** 2).sum(1), 1, atol=1e-4)
+        rows = tokenizer('query: The cat ran.', return_tensors='pt')
+        mean = model(**rows).last_hidden_state[0].mean(0)
+        np.testing.assert_allclose(together[0], (mean / mean.norm()).detach().numpy(), atol=3e-6)
+        with self.assertRaises(SystemExit):
+            vectors.embed(['The cat ran home. ' * 5], model, tokenizer)
 
 
 if __name__ == '__main__':
