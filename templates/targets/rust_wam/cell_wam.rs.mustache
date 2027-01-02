@@ -540,6 +540,11 @@ enum Redo {
     /// continuation to install (built before the choice point, so it is
     /// below its `h`).
     BodyAlt { k: Cell },
+    /// An open `catch/3` (`catch_enter`): `frame` is the goal's frame (the
+    /// catch is active while it is an ancestor of the current one), `pc` and
+    /// `is_call` are the call's own, for its recovery. Backtracking into it
+    /// fails; a ball resumes it (`catch_ball`).
+    Catch { frame: u32, pc: u32, cont: usize, is_call: bool },
     /// R4, native builtins on cells (`cell_builtins.rs`): the redo of a
     /// native builtin. Its cells existed before the choice point's scope
     /// opened, so they are below its `h` and survive the rollback (section
@@ -717,8 +722,6 @@ impl BuiltinResult {
     }
 }
 
-/// A scope that only sets the backtrack floor (catch/3's recovery goal).
-const FLOOR_ONLY: ScopePolicy = ScopePolicy { set_floor: true, ..ScopePolicy::TRIAL };
 /// The scope of a `KernelDriver`: a floor, and a rewind (`restart`) that also
 /// takes away the registers that were set since.
 const KERNEL_DRIVER: ScopePolicy = ScopePolicy { set_floor: true, ..ScopePolicy::GOAL_TRIAL };
@@ -1118,9 +1121,6 @@ impl CellWam {
             if is_body_pc(self.m.pc) {
                 // A dynamic rule body (native dynamic database, R3).
                 if !self.body_step() {
-                    if self.thrown_ball.is_some() {
-                        return false;
-                    }
                     if !self.backtrack() {
                         return false;
                     }
@@ -1133,15 +1133,30 @@ impl CellWam {
                 None => return false,
             };
             if !self.step(instr, &cc.at[pc - 1]) {
-                if self.thrown_ball.is_some() {
-                    return false;
-                }
                 if !self.backtrack() {
                     return false;
                 }
             }
             self.step_count += 1;
         }
+    }
+
+    /// The ball in flight goes to the innermost active catch/3 of this run.
+    /// `false`: nothing here catches it, the run is over and the ball stays
+    /// in flight for the caller; or the recovery failed for good.
+    fn recover(&mut self) -> bool {
+        while self.thrown_ball.is_some() {
+            match self.catch_ball() {
+                Some(true) => return true,
+                Some(false) => {
+                    if self.thrown_ball.is_none() && self.backtrack_cps() {
+                        return true;
+                    }
+                }
+                None => return false,
+            }
+        }
+        false
     }
 
     fn take_redo(&mut self, gen: u64) -> Option<Redo> {
@@ -1162,11 +1177,24 @@ impl CellWam {
         self.redo.push((gen, r));
     }
 
+    /// After a failed step or for the next answer: a ball in flight goes to a
+    /// catch/3 (`recover`), a plain failure to the next choice point.
+    ///
     /// Resume the top choice point at or above the floor (L3). A clause or
     /// guard CP stays (`retry`/`trust` manage it); a builtin, bridged or
     /// aggregate CP is popped before its redo runs (pop-before-resume,
     /// section 5.6), and an exhausted redo falls through to the next CP.
     pub fn backtrack(&mut self) -> bool {
+        // A ball in flight is no failure: it goes to a catch/3, or the query
+        // is over and no choice point is resumed.
+        if self.thrown_ball.is_some() {
+            return self.recover();
+        }
+        // A ball the redo threw belongs to a catch/3 that is active there.
+        self.backtrack_cps() || self.recover()
+    }
+
+    fn backtrack_cps(&mut self) -> bool {
         self.backtrack_count += 1;
         loop {
             let (gen, kind) = match self.m.cps().last() {
@@ -1234,6 +1262,8 @@ impl CellWam {
                 self.m.pc = BODY_PC;
                 true
             }
+            // The goal has no more answers.
+            Redo::Catch { .. } => false,
             Redo::Native(r) => {
                 self.bridge_stats.native_redos += 1;
                 self.native_redo(r)
@@ -2234,6 +2264,13 @@ impl CellWam {
             me.bridge(arity.max(2), move |aux| Some(f(aux))) == Some(true)
         };
         match p {
+            "call/1" | "call/2" | "call/3" | "call/4" | "call/5" | "call/6" | "call/7" | "call/8" => {
+                return match self.call_n_goal(arity) {
+                    Some(g) => self.call_goal(g, cont, is_call),
+                    None => false,
+                };
+            }
+            "catch/3" => return self.catch_enter(cont, is_call),
             "retract/1" => {
                 // R6b: an unwritten A1 fails, as `dynamic_retract_call`.
                 return self.dyn_retract(0, cont).unwrap_or(false);
@@ -2399,8 +2436,7 @@ impl CellWam {
     /// `_UP<n>` from the counter (pre-increment, the tail first), Caller
     /// unbound when not known. The ball is built as the `Value` term the
     /// coprocessor built and detached through the same import, so its
-    /// cells are laid out as before (an `Anchored` re-import, at catch/3,
-    /// sees the same heap).
+    /// cells are laid out as before.
     fn raise_unknown_procedure(&mut self, form: &str, key: &str, caller: Option<&str>) -> bool {
         match WamState::unknown_procedure_policy() {
             "fail" => {
@@ -2495,12 +2531,11 @@ impl CellWam {
             "\\+/1" => self.meta_not(),
             "throw/1" => {
                 let a1 = self.a(1);
-                let d = if a1 == UNINIT {
-                    let c = Cell::atom("instantiation_error");
-                    self.m.export(&[c])
-                } else {
-                    self.m.export(&[a1])
-                };
+                let ball = self.m.deref(a1);
+                if a1 == UNINIT || self.unbound(ball) {
+                    return self.instantiation_error();
+                }
+                let d = self.m.export(&[a1]);
                 self.thrown_ball = Some(d);
                 false
             }
@@ -2769,9 +2804,10 @@ impl CellWam {
         self.m.export(&[c])
     }
 
-    /// Import a detached term (`Anchored`).
+    /// The ball for a catcher: a copy with fresh variables, as throw/1 makes
+    /// one. None of its variables is one of the program's.
     fn attach(&mut self, d: &Detached) -> Cell {
-        self.m.import(ImportPolicy::Anchored).detached(d)[0]
+        self.m.import(ImportPolicy::Fresh(VarKind::C)).detached(d)[0]
     }
 
     // -----------------------------------------------------------------------
@@ -3092,9 +3128,9 @@ impl CellWam {
         }
     }
 
-    /// Meta-call a goal term, first solution (today's `call_goal_value`).
-    /// Control constructs are taken apart here; every other goal goes to
-    /// `call_goal_key`.
+    /// Run a goal term in a nested run to its first solution, its choice
+    /// points kept: a control construct as a body (`run_body`), every other
+    /// goal by `call_goal_key`.
     pub fn call_goal_value(&mut self, goal: Cell) -> bool {
         match self.goal_of(goal) {
             Goal::Atom(a) => match atom_text(a) {
@@ -3110,82 +3146,204 @@ impl CellWam {
             Goal::Str(s) => {
                 let name = s.f.name_text();
                 let n = s.f.arity();
-                match (name, n) {
-                    (",", 2) => {
-                        let a = self.m.arg(s, 0);
-                        let b = self.m.arg(s, 1);
-                        let g0 = self.m.next_gen();
-                        if !self.call_goal_value(a) {
-                            return false;
-                        }
-                        if self.call_goal_value(b) {
-                            return true;
-                        }
-                        if self.m.cps().last().map_or(false, |c| c.gen() >= g0) {
-                            eprintln!("[wam_rust] call/1: cannot retry a nondeterministic left conjunct; conjunction reported as failed (first-solution meta-call)");
-                        }
-                        false
+                if Self::is_control(name, n) {
+                    return self.run_body(goal);
+                }
+                let args: Vec<Cell> = (0..n).map(|i| self.m.arg(s, i)).collect();
+                self.call_goal_key(name, n as usize, &args)
+            }
+            Goal::Other => false,
+        }
+    }
+
+    /// The goals `body_goal` takes apart itself.
+    fn is_control(name: &str, n: u32) -> bool {
+        matches!(
+            (name, n),
+            (",", 2) | (";", 2) | ("->", 2) | (":", 2) | ("\\+", 1) | ("once", 1) | ("ignore", 1)
+        )
+    }
+
+    /// A control construct run as a body (`enter_body`) in a nested run to
+    /// its first solution. Its choice points stay, so its conjunctions retry
+    /// their left goals. A `!` in it is the enclosing opaque scope's (B0).
+    fn run_body(&mut self, goal: Cell) -> bool {
+        let (saved_pc, saved_cp) = (self.m.pc, self.m.cp);
+        let site = self.caller_pc_at(saved_pc);
+        self.enter_body(goal, self.m.b0(), 0, site);
+        let ok = self.run();
+        self.m.cp = saved_cp;
+        self.m.pc = saved_pc;
+        ok
+    }
+
+    /// Call `goal` in this machine, as `call/1` does: it continues at `cont`
+    /// with its choice points kept, so backtracking gives its other answers.
+    /// An ordinary goal becomes a call by name (no frame: a last call stays
+    /// one); a control construct runs as a body, a cut in it local to the
+    /// goal. `self.m.pc` is the call's pc, `cont` its continuation and
+    /// `is_call` as in `call_named`.
+    fn call_goal(&mut self, goal: Cell, cont: usize, is_call: bool) -> bool {
+        let goal = self.m.deref(goal);
+        let (name, s) = match self.goal_of(goal) {
+            Goal::Atom(a) => (atom_text(a), None),
+            Goal::Str(s) => (s.f.name_text(), Some(s)),
+            Goal::Other => return false,
+        };
+        let n = s.as_ref().map_or(0, |s| s.f.arity());
+        match (name, n) {
+            ("true" | "!", 0) => {
+                self.m.pc = cont as u32;
+                return true;
+            }
+            ("fail" | "false", 0) => return false,
+            _ => {}
+        }
+        let key = format!("{}/{}", name, n);
+        // A builtin's redo goes on at the pc after the call, so in the last
+        // place of a clause it is the goal of a body too.
+        let by_name = is_call || self.labels.contains_key(&key) || Self::is_call_or_catch(&key);
+        if Self::is_control(name, n) || !by_name {
+            let site = self.caller_pc_at(self.m.pc);
+            let cut_gen = self.m.next_gen();
+            self.enter_body(goal, cut_gen, cont, site);
+            return true;
+        }
+        check_arg_count(n as usize);
+        if let Some(s) = s {
+            for i in 0..n {
+                let a = self.m.arg(s, i);
+                self.m.set_reg(i as usize, a);
+            }
+        }
+        self.call_by_name(&key, n as usize, cont, is_call)
+    }
+
+    /// The keys `call_named` runs in this machine with every answer.
+    pub fn is_call_or_catch(key: &str) -> bool {
+        key == "catch/3" || matches!(key.strip_prefix("call/"), Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8"))
+    }
+
+    /// `call_named` for a goal term. A name the runtime parser's wrappers
+    /// share with a builtin is the builtin, which takes all the options.
+    fn call_by_name(&mut self, key: &str, arity: usize, cont: usize, is_call: bool) -> bool {
+        if WamState::is_parser_builtin(key) {
+            let ok = self.exec_builtin(key, arity, builtin_route::FULL);
+            if ok {
+                self.m.pc = cont as u32;
+            }
+            return ok;
+        }
+        self.call_named(key, arity, cont, is_call)
+    }
+
+    /// `catch/3`: a choice point that holds the call (A1..A3 and the state to
+    /// recover in), then the goal in a frame of its own, whose continuation
+    /// is the catch's exit. Backtracking into the goal is ordinary
+    /// backtracking; when its last answer fails, the choice point fails too.
+    fn catch_enter(&mut self, cont: usize, is_call: bool) -> bool {
+        let goal = self.a(1);
+        if goal == UNINIT || self.a(2) == UNINIT || self.a(3) == UNINIT {
+            return false;
+        }
+        let pc = self.m.pc;
+        let site = self.caller_pc_at(pc);
+        let gen = self.m.push_cp(0, CpKind::Builtin(0), RegSave::Dirty);
+        self.m.cp = cont as u32;
+        self.m.allocate(2);
+        self.push_redo(gen, Redo::Catch { frame: self.m.e(), pc, cont, is_call });
+        let g = self.m.mk_int(gen as i64);
+        let exit = self.m.mk_str(FunctorId::new(intern_atom("$catch_exit"), 1), &[g]);
+        let rest = self.m.mk_cons(exit, nil());
+        self.m.set_y(0, rest);
+        let sc = self.m.mk_int(site as i64);
+        self.m.set_y(1, sc);
+        self.m.pc = BODY_PC;
+        let goal = self.m.deref(goal);
+        let cut_gen = self.m.next_gen();
+        self.body_goal(goal, cut_gen, rest)
+    }
+
+    /// The goal of the catch of generation `gen` has an answer: when it left
+    /// no choice point, the catch's own goes too.
+    fn catch_exit(&mut self, gen: u64) {
+        if self.m.cps().last().map_or(false, |c| c.gen() == gen) {
+            self.m.cut_to(gen);
+        }
+    }
+
+    /// Give the ball in flight to the innermost active catch/3 of this run.
+    /// A catch is active while its goal runs: its frame is the current one or
+    /// an ancestor (after the goal's exit the frame is left, and its choice
+    /// point keeps the slots from being used again). `Some(true)`: a catcher
+    /// unified and its recovery goes on; `Some(false)`: the recovery failed
+    /// or threw; `None`: nothing here catches the ball, which stays in
+    /// flight.
+    fn catch_ball(&mut self) -> Option<bool> {
+        loop {
+            let ball = self.thrown_ball.take()?;
+            let mut e = self.m.e();
+            let mut found = None;
+            for c in self.m.cps().iter().rev() {
+                if c.gen() < self.m.floor() {
+                    break;
+                }
+                if !matches!(c.kind(), CpKind::Builtin(_)) {
+                    continue;
+                }
+                let at = match self.redo.binary_search_by(|(g, _)| g.cmp(&c.gen())) {
+                    Ok(at) => at,
+                    Err(_) => continue,
+                };
+                if let Redo::Catch { frame, pc, cont, is_call } = self.redo[at].1 {
+                    while e != NO_FRAME && e > frame {
+                        e = self.m.parent_frame(e);
                     }
-                    (";", 2) => {
-                        let lhs = self.m.arg(s, 0);
-                        let rhs = self.m.arg(s, 1);
-                        if let Goal::Str(c) = self.goal_of(lhs) {
-                            if c.f.arity() == 2 && c.f.name_text() == "->" {
-                                // ( C -> T ; E ): the condition is its own
-                                // opaque scope; a failed condition's bindings
-                                // are undone by a trial scope.
-                                let cond = self.m.arg(c, 0);
-                                let then = self.m.arg(c, 1);
-                                let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
-                                if self.call_goal_once(cond) {
-                                    self.m.close(t);
-                                    return self.call_goal_value(then);
-                                }
-                                self.m.rewind_close(t);
-                                // A ball thrown by the condition propagates;
-                                // the else branch must not run.
-                                if self.thrown_ball.is_some() {
-                                    return false;
-                                }
-                                return self.call_goal_value(rhs);
-                            }
-                        }
-                        // The structural `;` fallback: the left branch is not
-                        // wrapped in call_goal_once, so its rewind restores E.
-                        let t = self.m.open_scope(ScopePolicy::SEMI_FALLBACK);
-                        if self.call_goal_value(lhs) {
-                            self.m.close(t);
-                            return true;
-                        }
-                        self.m.rewind_close(t);
-                        if self.thrown_ball.is_some() {
-                            return false;
-                        }
-                        self.call_goal_value(rhs)
-                    }
-                    ("->", 2) => {
-                        let cond = self.m.arg(s, 0);
-                        let then = self.m.arg(s, 1);
-                        if self.call_goal_once(cond) {
-                            self.call_goal_value(then)
-                        } else {
-                            false
-                        }
-                    }
-                    ("\\+", 1) => {
-                        let inner = self.m.arg(s, 0);
-                        let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
-                        let ok = self.call_goal_once(inner);
-                        self.m.rewind_close(t);
-                        !ok && self.thrown_ball.is_none()
-                    }
-                    _ => {
-                        let args: Vec<Cell> = (0..n).map(|i| self.m.arg(s, i)).collect();
-                        self.call_goal_key(name, n as usize, &args)
+                    if e == frame {
+                        found = Some((c.gen(), pc, cont, is_call));
+                        break;
                     }
                 }
             }
-            Goal::Other => false,
+            let (gen, pc, cont, is_call) = match found {
+                Some(f) => f,
+                None => {
+                    self.unwind_aggregates(self.m.floor());
+                    self.thrown_ball = Some(ball);
+                    return None;
+                }
+            };
+            self.unwind_aggregates(gen);
+            self.mode = Mode::None;
+            self.sstack.clear();
+            self.m.cut_to(gen + 1);
+            let _ = self.take_redo(gen);
+            if !self.m.backtrack_pop() {
+                return None;
+            }
+            self.m.pc = pc;
+            let t = self.m.open_scope(ScopePolicy::TRIAL);
+            let bc = self.attach(&ball);
+            let catcher = self.a(2);
+            if self.m.unify(catcher, bc) {
+                self.m.close(t);
+                let recovery = self.a(3);
+                return Some(self.call_goal(recovery, cont, is_call));
+            }
+            self.m.rewind_close(t);
+            self.thrown_ball = Some(ball);
+        }
+    }
+
+    /// The aggregates open at generation `gen` or later end without a result:
+    /// the accumulator of the one around them comes back.
+    fn unwind_aggregates(&mut self, gen: u64) {
+        let first = self.m.cps().iter().rev().take_while(|c| c.gen() >= gen)
+            .filter(|c| matches!(c.kind(), CpKind::Aggregate)).last().map(|c| c.gen());
+        if let Some(g) = first {
+            if let Some(Redo::Agg { outer, .. }) = self.take_redo(g) {
+                self.agg_acc = outer;
+            }
         }
     }
 
@@ -3275,26 +3433,34 @@ impl CellWam {
         ok
     }
 
-    fn meta_call_n(&mut self, arity: usize) -> bool {
+    /// The goal of `call/N` (A1..An): A1 with the other arguments appended.
+    fn call_n_goal(&mut self, arity: usize) -> Option<Cell> {
         let base = self.a(1);
         if base == UNINIT {
-            return false;
+            return None;
         }
         let mut extra = Vec::new();
         for i in 2..=arity {
             let c = self.a(i);
             if c == UNINIT {
-                return false;
+                return None;
             }
             extra.push(self.m.deref(c));
         }
-        let goal = if extra.is_empty() {
-            base
+        if extra.is_empty() {
+            Some(base)
         } else {
-            match self.extend_goal(base, &extra) {
-                Some(g) => g,
-                None => return false,
-            }
+            self.extend_goal(base, &extra)
+        }
+    }
+
+    /// `call/N` as a builtin inside a goal run to its first solution
+    /// (`call_goal_key`, `builtin_call`). A compiled call and a body's goal
+    /// keep every answer (`call_goal`).
+    fn meta_call_n(&mut self, arity: usize) -> bool {
+        let goal = match self.call_n_goal(arity) {
+            Some(g) => g,
+            None => return false,
         };
         let saved_pc = self.m.pc;
         if self.call_goal_once(goal) {
@@ -3350,7 +3516,7 @@ impl CellWam {
                 self.m.pc = naf_pc + 1;
                 true
             }
-            Goal::Str(_) => {
+            Goal::Str(_) | Goal::Atom(_) => {
                 let t = self.m.open_scope(ScopePolicy::GOAL_TRIAL);
                 let ok = self.call_goal_once(goal);
                 self.m.rewind_close(t);
@@ -3364,51 +3530,21 @@ impl CellWam {
         }
     }
 
-    /// catch/3 (first-solution, R-1a floor, R-1e opaque to cut): a `CATCH`
-    /// scope around the goal; success commits; failure rewinds; a ball
-    /// rewinds, is imported (`Anchored`) and unified with the catcher in a
-    /// trial scope, then the recovery runs with its own floor, or the same
-    /// detached ball is rethrown.
+    /// `catch/3` as a builtin inside a goal run to its first solution, as
+    /// `meta_call_n`: `catch_enter` in a nested run.
     fn meta_catch(&mut self) -> bool {
-        let catch_pc = self.m.pc;
-        let (goal, catcher, recovery) = (self.a(1), self.a(2), self.a(3));
-        if goal == UNINIT || catcher == UNINIT || recovery == UNINIT {
-            return false;
-        }
-        let s = self.m.open_scope(ScopePolicy::CATCH);
-        let ok = self.call_goal_value(goal);
-        if ok {
-            self.m.close(s);
-            self.m.pc = catch_pc + 1;
-            return true;
-        }
-        match self.thrown_ball.take() {
-            None => {
-                self.m.rewind_close(s);
-                false
-            }
-            Some(ball) => {
-                self.m.rewind_close(s);
-                let t = self.m.open_scope(ScopePolicy::TRIAL);
-                let bc = self.attach(&ball);
-                if self.m.unify(catcher, bc) {
-                    self.m.close(t);
-                    let f = self.m.open_scope(FLOOR_ONLY);
-                    let rok = self.call_goal_value(recovery);
-                    self.m.close(f);
-                    if rok {
-                        self.m.pc = catch_pc + 1;
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    self.m.rewind_close(t);
-                    self.thrown_ball = Some(ball);
-                    false
-                }
-            }
-        }
+        let (saved_pc, saved_cp) = (self.m.pc, self.m.cp);
+        let s = self.m.open_scope(ScopePolicy::CALL_GOAL_ONCE);
+        self.m.cp = 0;
+        let ok = if self.catch_enter(0, false) {
+            self.run()
+        } else {
+            self.backtrack() && self.run()
+        };
+        self.m.close(s);
+        self.m.cp = saved_cp;
+        self.m.pc = if ok { saved_pc + 1 } else { saved_pc };
+        ok
     }
 
     fn meta_maplist(&mut self, arity: usize) -> bool {
@@ -3920,6 +4056,13 @@ impl CellWam {
         let item = self.m.deref(self.m.read(a));
         let rest = self.m.read(a + 1);
         let (goal, cut_gen) = match self.m.str_ref(item) {
+            Some(s) if s.f.arity() == 1 => {
+                // The end of a catch/3 goal (`catch_enter`).
+                let gen = self.m.deref(self.m.arg(s, 0)).int_val() as u64;
+                self.m.set_y(0, rest);
+                self.catch_exit(gen);
+                return true;
+            }
             Some(s) => {
                 let g = self.m.deref(self.m.arg(s, 1));
                 let cg = match g.tag() {
@@ -4094,7 +4237,7 @@ impl CellWam {
     /// body sentinel as its continuation (`call` instruction semantics).
     fn body_call(&mut self, key: &str, arity: usize) -> bool {
         self.m.pc = BODY_PC;
-        self.call_named(key, arity, BODY_PC as usize + 1, true)
+        self.call_by_name(key, arity, BODY_PC as usize + 1, true)
     }
 
     /// retract/1 from candidate `start` on (today's `dynamic_retract_call`
@@ -4899,6 +5042,8 @@ impl CellWam {
             reg_overflow(k);
         }
         w.m.set_reg(k, v);
+        // The helper's own halt, whatever the caller's continuation is.
+        w.m.cp = 0;
         w.m.pc = pc as u32;
         let mut out = Vec::new();
         if w.run() {

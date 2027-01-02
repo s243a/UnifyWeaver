@@ -17,13 +17,14 @@ fresh_plain(Var) :- var(Var), \+ attvar(Var).
 %% validate_source_contract(+Module, +PI, +SourceBytes, +MetadataBytes, -Record)
 % Module is an explicit *logical* identity, not a loaded Prolog module.
 % Both byte lists are bounded ASCII data, never consulted or executed.
-% This single closed case accepts only the canonical sum_to/2 recurrence
-% and typed triangular identity. A fresh plain output is bound only last.
+% The two closed cases accept only the exact sum_to/2 and
+% sum_squares_to/2 recurrences and their typed mathematical identities.
+% A fresh plain output is bound only last.
 % The candidate record is not a theorem, capability, or trusted certificate.
 validate_source_contract(Module, PI, SourceBytes, MetadataBytes, Record) :-
     require(fresh_plain(Record), output_must_be_fresh_plain),
-    require(Module == sum_to_pilot, unsupported_logical_module),
-    require(PI == sum_to/2, unsupported_predicate),
+    require(contract_identity(Module, ExpectedPI, Model), unsupported_logical_module),
+    require(PI == ExpectedPI, unsupported_predicate),
     data_text(source, SourceBytes, Source),
     data_text(metadata, MetadataBytes, Metadata),
     parse_terms(metadata, Metadata, 1, [Term]),
@@ -41,16 +42,27 @@ validate_source_contract(Module, PI, SourceBytes, MetadataBytes, Record) :-
     require(Mode == [in(ground,nat),out(fresh,nat)], unsupported_mode),
     require(Scope == one_answer, unsupported_requested_scope),
     require(typed_proposition(Prop), unsupported_proposition),
-    require(triangular_proposition(Prop), unsupported_postcondition),
+    require(contract_proposition(Model, Prop), unsupported_postcondition),
     parse_terms(source, Source, 2, [Base, Rec]),
-    require(exact_sum_to(Base, Rec), unsupported_sum_to_shape),
+    validate_shape(Model, Base, Rec),
     Record = contract_candidate(v1,
         source(logical_module(Module), PI, sha256(Hash)),
         mode(Mode), requested_scope(Scope), ensures(Prop),
-        model(sum_to_nat_v1),
+        model(Model),
         evidence(exact_clause_shape),
         status(source_proof(not_proved), lowering_proof(not_proved),
                target_safety(not_checked), admission(not_admitted))).
+
+% Identity is selected by strict comparison, never by binding a caller term.
+contract_identity(Module, sum_to/2, sum_to_nat_v1) :-
+    Module == sum_to_pilot.
+contract_identity(Module, sum_squares_to/2, sum_squares_to_nat_v1) :-
+    Module == sum_squares_to_pilot.
+
+validate_shape(sum_to_nat_v1, Base, Rec) :-
+    require(exact_sum_to(Base, Rec), unsupported_sum_to_shape).
+validate_shape(sum_squares_to_nat_v1, Base, Rec) :-
+    require(exact_sum_squares_to(Base, Rec), unsupported_sum_squares_to_shape).
 
 % This API accepts bytes rather than file paths or arbitrary Prolog terms.
 % The ASCII-only pilot fixes the exact encoding (no newline or Unicode
@@ -136,6 +148,11 @@ exact_sum_to(Base, Rec) :-
         [sum_to(0, 0),
          (sum_to(N, S) :- N > 0, N1 is N - 1, sum_to(N1, S1), S is N + S1)].
 
+exact_sum_squares_to(Base, Rec) :-
+    [Base, Rec] =@=
+        [sum_squares_to(0, 0),
+         (sum_squares_to(N, S) :- N > 0, N1 is N - 1, sum_squares_to(N1, S1), S is N * N + S1)].
+
 % eq is a mathematical proposition, never a Prolog goal. Its expression
 % children have Nat type; references must match the fixed mode positions.
 % Only nonnegative literals, addition and multiplication are admitted.
@@ -155,6 +172,12 @@ nat_expr(E, Depth) :-
       Next is Depth - 1,
       nat_expr(L, Next), nat_expr(R, Next)
     ).
+
+contract_proposition(sum_to_nat_v1, Prop) :-
+    triangular_proposition(Prop).
+contract_proposition(sum_squares_to_nat_v1, Prop) :-
+    Prop == eq(mul(6,output(2)),
+               mul(mul(input(1),add(input(1),1)),add(mul(2,input(1)),1))).
 
 triangular_proposition(Prop) :-
     Prop == eq(mul(2,output(2)),mul(input(1),add(input(1),1))).
@@ -176,8 +199,8 @@ sample_contract_model(Module, PI, SourceBytes, MetadataBytes, Args, Sample) :-
     require(N =< 256, model_sample_budget),
     validate_source_contract(Module, PI, SourceBytes, MetadataBytes, Record),
     Record = contract_candidate(v1, source(_,_,sha256(Hash)), _, _,
-                                ensures(Prop), _, _, _),
-    sum_model(N, S),
+                                ensures(Prop), model(Model), _, _),
+    sample_model(Model, N, S),
     require(model_holds(Prop, N, S), model_postcondition_failed),
     Sample = contract_model_sample(source_hash(sha256(Hash)),
             input(N), model_output(S), proposition_holds(true),
@@ -185,6 +208,16 @@ sample_contract_model(Module, PI, SourceBytes, MetadataBytes, Args, Sample) :-
 
 % This is the pilot's mathematical recurrence, not an invocation of
 % the supplied source predicate or any caller/module procedure.
+sample_model(sum_to_nat_v1, N, S) :- sum_model(N, S).
+sample_model(sum_squares_to_nat_v1, N, S) :- square_sum_model(N, S).
+
+square_sum_model(0, 0) :- !.
+square_sum_model(N, S) :-
+    N > 0,
+    Prev is N - 1,
+    square_sum_model(Prev, T),
+    S is N * N + T.
+
 sum_model(0, 0) :- !.
 sum_model(N, S) :-
     N > 0,

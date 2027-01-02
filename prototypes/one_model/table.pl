@@ -10,6 +10,7 @@
 % Tokens as in ../clause_rules/clauses.pl. Out: [Actions, Nouns], Nouns = [[Place, noun or pron, Strength], ...]
 % With `readings`: every reading before one is chosen, as [Rule, Verb, Subject, Object, Strength, Used], where
 % Used = [[Place, Use, Share], ...] is what the reading rests on. Its strength is the smallest of those shares.
+% Place 0 is no word: it holds the weakest share of a clause that the reading skips, as a fixed cap.
 
 :- use_module('../clause_rules/clauses', [actions/2]).
 :- use_module(library(http/json)).

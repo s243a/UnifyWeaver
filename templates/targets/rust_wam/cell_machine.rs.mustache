@@ -286,7 +286,9 @@ impl ScopePolicy {
         check_outer_env: true,
         ..ScopePolicy::base(RegSave::None, R_ENV, R_ENV)
     };
-    /// `catch/3` (with R−1a's floor and R−1e's cut opacity).
+    /// Floor, cut opacity and a full rewind in one policy, for the tests of
+    /// the scope itself (catch/3 is a choice point since D181).
+    #[cfg(test)]
     pub const CATCH: ScopePolicy = ScopePolicy {
         set_floor: true,
         set_b0: true,
@@ -294,7 +296,8 @@ impl ScopePolicy {
     };
     /// `predsort_order`: registers on both paths.
     pub const PREDSORT_ORDER: ScopePolicy = ScopePolicy::base(RegSave::Dirty, R_REGS, R_REGS);
-    /// The structural `;` fallback in `call_goal_value`.
+    /// Registers and E on rewind, for the tests of the scope itself.
+    #[cfg(test)]
     pub const SEMI_FALLBACK: ScopePolicy = ScopePolicy::base(RegSave::Dirty, R_REGS | R_ENV, 0);
     /// Stage-2 region P2 snapshot / `region_decline`.
     pub const REGION: ScopePolicy = ScopePolicy::base(RegSave::None, R_VARCTR, 0);
@@ -838,6 +841,12 @@ impl CellMachine {
     #[inline]
     pub fn e(&self) -> u32 {
         self.e
+    }
+
+    /// The frame that was current when frame `e` was allocated.
+    #[inline]
+    pub fn parent_frame(&self, e: u32) -> u32 {
+        self.estack[e as usize].bits() as u32
     }
 
     /// `Allocate n`: a new frame at `max(end of frame E, EB)`, saving E, CP

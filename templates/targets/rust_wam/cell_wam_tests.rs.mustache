@@ -2226,3 +2226,55 @@ fn argument_counts_are_checked_at_run_time() {
         cw.clause_save_args(201);
     }));
 }
+
+/// D181: `catch(between(1, 3, X), b, true)` called at pc 1, after its first
+/// answer: the catch has exited, its goal has two answers left.
+fn after_first_caught_answer() -> (CellWam, Cell) {
+    let mut cw = CellWam::new(WamState::new(Vec::new(), HashMap::new()));
+    let x = cw.m.fresh_var(VarKind::C);
+    let (one, three) = (cw.m.mk_int(1), cw.m.mk_int(3));
+    let goal = cw.m.mk_str(FunctorId::new(intern_atom("between"), 3), &[one, three, x]);
+    cw.m.set_reg(0, goal);
+    cw.m.set_reg(1, Cell::atom("b"));
+    cw.m.set_reg(2, Cell::atom("true"));
+    cw.m.pc = 1;
+    assert!(cw.catch_enter(2, true));
+    assert!(cw.body_step() && cw.body_step());
+    assert_eq!(cw.m.pc, 2);
+    assert_eq!(cw.m.to_value(x), Value::Integer(1));
+    (cw, x)
+}
+
+#[test]
+fn a_catch_that_has_exited_gets_no_ball_from_a_later_frame() {
+    for n in 0..8 {
+        let (mut cw, x) = after_first_caught_answer();
+        for _ in 0..4 {
+            cw.m.allocate(7);
+            for y in 0..7 {
+                let c = cw.m.mk_int(n);
+                cw.m.set_y(y, c);
+            }
+        }
+        let b = cw.m.export(&[Cell::atom("b")]);
+        cw.thrown_ball = Some(b);
+        // A ball in flight ends the query: no choice point is resumed.
+        assert!(!cw.backtrack());
+        assert!(cw.thrown_ball.is_some());
+        assert_eq!(cw.m.to_value(x), Value::Integer(1));
+    }
+}
+
+#[test]
+fn a_catch_gets_the_ball_of_a_redo_of_its_goal() {
+    let (mut cw, x) = after_first_caught_answer();
+    assert!(cw.backtrack());
+    assert_eq!(cw.m.to_value(x), Value::Integer(2));
+    let b = cw.m.export(&[Cell::atom("b")]);
+    cw.thrown_ball = Some(b);
+    assert!(cw.backtrack());
+    assert!(cw.thrown_ball.is_none());
+    assert_eq!(cw.m.pc, 2);
+    assert!(cw.m.cps().is_empty());
+    assert!(matches!(cw.m.to_value(x), Value::Unbound(_)));
+}

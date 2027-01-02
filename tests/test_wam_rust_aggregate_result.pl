@@ -79,6 +79,42 @@ rr_clause((rr_evalmax(N) :- rr_ready(1), aggregate_all(max(V), ( rrp(X), rr_down
 rr_clause((rr_evalsum(N) :- rr_ready(1), aggregate_all(sum(V), ( rrp(X), rr_down(X, _), V is X * 2 ), N))).
 rr_clause((rr_par(L) :- rr_ready(1), findall(D, ( rrp(X), rr_down(X, D) ), L))).
 rr_clause((rr_parv(L) :- rr_ready(1), findall(D, ( rrp(X), rr_open(X, D) ), L))).
+% A constant template: the list has it once for each answer.
+rr_clause((rr_fix(L) :- findall(x, rrp(_), L))).
+rr_clause((rr_fix_num(L) :- findall(-3, rrp(_), L))).
+rr_clause((rr_fix_float(L) :- findall(1.0e-17, rrp(_), L))).
+% Each kind of constant comes back as itself.
+rr_clause((rr_fix_space(L) :- findall('A b', rrp(_), L))).
+rr_clause((rr_fix_comma(L) :- findall('a, b', rrp(_), L))).
+rr_clause((rr_fix_quote(L) :- findall('it''s', rrp(_), L))).
+rr_clause((rr_fix_empty(L) :- findall('', rrp(_), L))).
+rr_clause((rr_fix_upper(L) :- findall('X', rrp(_), L))).
+rr_clause((rr_fix_digit(L) :- findall('7', rrp(_), L))).
+rr_clause((rr_fix_int(L) :- findall(7, rrp(_), L))).
+rr_clause((rr_fix_nil(L) :- findall([], rrp(_), L))).
+rr_clause((rr_fix_nil_atom(L) :- findall('[]', rrp(_), L))).
+rr_clause((rr_fix_string(L) :- findall("s", rrp(_), L))).
+rr_clause((rr_fix_bag(L) :- aggregate_all(bag(x), rrk(_, _), L))).
+rr_clause((rr_fix_set(L) :- aggregate_all(set(x), rrk(_, _), L))).
+rr_clause((rr_fix_sum(N) :- aggregate_all(sum(5), rrp(_), N))).
+rr_clause((rr_fix_max(N) :- aggregate_all(max(5), rrp(_), N))).
+rr_clause((rr_fix_min(N) :- aggregate_all(min(5), rrp(_), N))).
+rr_clause((rr_fix_bagof(L) :- bagof(x, X^rrp(X), L))).
+rr_clause((rr_fix_setof(L) :- setof(x, X^rrp(X), L))).
+rr_clause((rr_fix_eval(L) :- findall(x, ( rrp(X), _ is X + 1 ), L))).
+rr_clause((rr_fix_par(L) :- rr_ready(1), findall(x, ( rrp(X), rr_down(X, _) ), L))).
+rr_clause((rr_fix_parsum(N) :- rr_ready(1), aggregate_all(sum(5), ( rrp(X), rr_down(X, _) ), N))).
+% A name is evaluated, also where the goal could be split (whole body, and after
+% another goal).
+rr_clause((rr_fix_name(N) :- aggregate_all(max(a), rrp(_), N))).
+rr_clause((rr_fix_name_body(N) :- aggregate_all(max(a), ( rrp(X), rr_down(X, _) ), N))).
+rr_clause((rr_fix_name_in(N) :- rr_ready(1), aggregate_all(max(a), ( rrp(X), rr_down(X, _) ), N))).
+rr_clause((rr_fix_pi_body(N) :- aggregate_all(sum(pi), ( rrp(X), rr_down(X, _) ), N))).
+rr_clause((rr_fix_pi_in(N) :- rr_ready(1), aggregate_all(sum(pi), ( rrp(X), rr_down(X, _) ), N))).
+rr_clause((rr_fix_pi_none(N) :- rr_ready(1), aggregate_all(sum(pi), ( rrp(X), X > 5, rr_down(X, _) ), N))).
+rr_clause((rr_fix_sum_body(N) :- aggregate_all(sum(5), ( rrp(X), rr_down(X, _) ), N))).
+rr_clause((rr_fix_sum_none(N) :- rr_ready(1), aggregate_all(sum(5), ( rrp(X), X > 5, rr_down(X, _) ), N))).
+rr_clause((rr_fix_call(L) :- G = findall(x, rrp(_), L), call(G))).
 
 % ---------------------------------------------------------------------
 % Queries: rr_query(Name, Body).
@@ -112,6 +148,45 @@ rr_query(sum, rr_sum(6)).
 rr_query(sum_float, rr_sum(6.0)).
 rr_query(max, rr_max(3)).
 rr_query(max_wrong, rr_max(2)).
+rr_query(fix, (rr_fix(R), write(R))).
+rr_query(fix_num, (rr_fix_num(R), write(R))).
+rr_query(fix_float, (rr_fix_float(R), write(R))).
+rr_query(fix_bag, (rr_fix_bag(R), write(R))).
+rr_query(fix_set, (rr_fix_set(R), write(R))).
+rr_query(fix_sum, (rr_fix_sum(R), write(R))).
+rr_query(fix_max, (rr_fix_max(R), write(R))).
+rr_query(fix_min, (rr_fix_min(R), write(R))).
+rr_query(fix_bagof, (rr_fix_bagof(R), write(R))).
+rr_query(fix_setof, (rr_fix_setof(R), write(R))).
+rr_query(fix_eval, (rr_fix_eval(R), write(R))).
+rr_query(fix_par, (rr_fix_par(R), write(R))).
+rr_query(fix_parsum, (rr_fix_parsum(R), write(R))).
+rr_query(fix_call, (rr_fix_call(R), write(R))).
+rr_query(fix_space, (rr_fix_space([A, B, C]), A == 'A b', B == A, C == A, write(yes))).
+rr_query(fix_comma, (rr_fix_comma([A, _, _]), A == 'a, b', write(yes))).
+rr_query(fix_quote, (rr_fix_quote([A, _, _]), A == 'it''s', write(yes))).
+rr_query(fix_empty, (rr_fix_empty([A, _, _]), A == '', write(yes))).
+rr_query(fix_upper, (rr_fix_upper([A, _, _]), atom(A), A == 'X', write(yes))).
+rr_query(fix_digit, (rr_fix_digit([A, _, _]), atom(A), A == '7', A \== 7, write(yes))).
+rr_query(fix_int, (rr_fix_int([A, _, _]), integer(A), A == 7, A \== '7', write(yes))).
+rr_query(fix_nil, (rr_fix_nil([A, _, _]), A == [], write(yes))).
+% Rust has one constant for [] and '[]', and no strings, in any goal. So these
+% two ask that the answer is what a plain X = '[]' or X = "s" gives.
+rr_query(fix_nil_atom, (rr_fix_nil_atom([A, _, _]), B = '[]', A == B, write(yes))).
+rr_query(fix_string, (rr_fix_string([A, _, _]), B = "s", A == B, write(yes))).
+rr_query(fix_rest, (rr_fix([x|T]), write(T))).
+rr_query(fix_wrong, rr_fix([1|_])).
+% a is not a number: SWI-Prolog raises a type error.
+rr_query(fix_name, catch(rr_fix_name(_), _, fail)).
+rr_query(fix_name_body, catch(rr_fix_name_body(_), _, fail)).
+rr_query(fix_name_in, catch(rr_fix_name_in(_), _, fail)).
+% The sum is right where is/2 knows pi. Rust's does not, and the goal fails as
+% X is pi does: never a wrong sum.
+rr_query(fix_pi_body, (( catch(_ is pi, _, fail) -> rr_fix_pi_body(N), N > 9, N < 10 ; \+ catch(rr_fix_pi_body(_), _, fail) ), write(yes))).
+rr_query(fix_pi_in, (( catch(_ is pi, _, fail) -> rr_fix_pi_in(N), N > 9, N < 10 ; \+ catch(rr_fix_pi_in(_), _, fail) ), write(yes))).
+rr_query(fix_pi_none, (rr_fix_pi_none(N), N =:= 0, write(yes))).
+rr_query(fix_sum_body, (rr_fix_sum_body(N), write(N))).
+rr_query(fix_sum_none, (rr_fix_sum_none(N), write(N))).
 rr_query(mismatch, rr_list([_, 7|_])).
 rr_query(twice_same, rr_list([X, X|_])).
 rr_query(functor, rr_terms([g(_, _)|_])).
@@ -157,10 +232,11 @@ rr_query(par_undo, (L = [X, z|_], ( rr_par(L) -> write(yes) ; var(X), write(undo
 
 % Queries that fail with parallel_aggregates(true) for a reason of its own, also
 % when the result is a free variable. Pinned here, so that a change is seen.
-%   nested: a predicate that is nothing but a parallel aggregate becomes a
+%   nested, fix_sum_body: a predicate that is nothing but a parallel aggregate becomes a
 %     native function, which compiled code cannot call.
 %   par_vars: two answers of a ParAggregate share their variables.
 rr_wrong(parallel, nested).
+rr_wrong(parallel, fix_sum_body).
 rr_wrong(parallel, par_vars).
 
 % ---------------------------------------------------------------------

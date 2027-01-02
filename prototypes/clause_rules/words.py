@@ -26,6 +26,8 @@ FIXED = {
 ONLY_FIXED = set(' '.join(FIXED[k] for k in ('modal', 'not', 'be(pres)', 'be(past)', 'be(base)', 'be(part)', 'be(ing)', 'have(pres)', 'have(past)', 'do', 'to', 'conj', 'rel', 'det', 'pron', 'prep', 'poss', 'adv')).split())
 SAME = set('cut put set hit let shut cost spread split hurt quit cast broadcast burst bid rid shed thrust upset read'.split())
 BASE_PART = {'come', 'become', 'run', 'overcome'}
+NUMBERS = set('one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy '
+              'eighty ninety hundred thousand million billion'.split())
 MONTHS = set('january february march april may june july august september october november december'.split())
 
 
@@ -46,7 +48,8 @@ def wordnet():
             elif form.endswith('ing'):
                 back[form].add((x, 'ing'))
     for x, some in forms.items():
-        part = {f for f in some if f.endswith(('en', 'wn')) or len(some) > 1 and (f.endswith(('n', 'ne')) or 'u' in f)}
+        part = {f for f in some if f.endswith(('en', 'wn')) or len(some) > 1 and f.endswith(('n', 'ne'))}
+        part = part or {f for f in some if len(some) > 1 and 'u' in f}                 # sung, but not undertook or underwent
         for f in some:
             if f in part:
                 back[f].add((x, 'part'))
@@ -83,9 +86,9 @@ def uses(word, first=False):
     if not any(c.isalnum() for c in w) and w not in ("'", '&'):
         return [({',': 'comma', '(': 'open', ')': 'close', '[': 'open', ']': 'close', '–': 'dash', '—': 'dash', '-': 'hyphen', '$': 'money', '€': 'money', '£': 'money', '"': 'quote', '“': 'quote', '”': 'quote'}.get(w, 'stop'), 1.0)]
     out = [(k, .5 if k.startswith('verb') else 1.0) for k, v in FIXED.items() if w in v.split()]
-    if w in ONLY_FIXED and (first or not word[0].isupper() or w == 'i'):
+    if w in ONLY_FIXED and w not in NUMBERS and (first or not word[0].isupper() or w == 'i'):
         return out
-    if w[0].isdigit() or w in ('one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'million', 'billion'):
+    if w[0].isdigit() or w in NUMBERS or w.split('-')[0] in NUMBERS and w.split('-')[-1] in NUMBERS:
         return out + [('num', 1.0)] + ([] if re.match(r'(1\d|20)\d\d$', w) else [('count', 1.0)])     # 1986, 14 clinics
     if word[0].isupper() and not first or w in MONTHS and word[0].isupper():
         return [('name', 1.0)]

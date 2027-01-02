@@ -272,9 +272,8 @@ and after.
   before and after the structural-sharing change, so it is an independent,
   pre-existing silent-wrong-answer defect; found while writing
   `tests/test_wam_rust_term_sharing.pl`, not yet fixed.
-- `call/1` is first-solution (the `call_goal_once` contract). A conjunction
-  under `call/1` whose left conjunct is nondeterministic and whose right
-  conjunct fails is refused loudly rather than answered incompletely.
+- `call/N` and `catch/3` give every answer since D181
+  (`docs/reports/wam_rust_call_catch_answers.md`).
 - `bagof`/`setof` implement the witness-free semantics only; a non-empty
   ISO free-witness list refuses to compile.
 - **Natively-lowered predicates have no WAM label** (`collect_wam_entries`

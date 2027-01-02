@@ -14,6 +14,7 @@ export BERT_DIR=... WNDB=...                     # see ../attention_links and ..
 python reader.py "Maria thanked the driver because he had waited. The company sold the old plant after it lost money for years."
 python check_pronouns.py RELEVER_DIR pronouns.json
 python check_actions.py sentences.json out.json && python check_actions.py --score sentences.json out.json
+python check_treebank.py en_pud-ud-test.conllu    # against sentences that people parsed
 python time_reader.py out.json                   # how long each step takes, and the GPU memory
 python -m pytest                                 # test_table.py and test_rule_loss.py also run in CI
 ```
@@ -50,6 +51,27 @@ On the 1,427 Wikipedia sentences of the last test in `../clause_rules` (`run/tes
 | One model, BERT once | 76.6% | 63.2% |
 
 So one pass of BERT is nearly as good. A paragraph of three sentences takes about 0.06 s in BERT and 0.07 s in Prolog, on a CPU with 4 threads.
+
+### Against sentences that people parsed (`check_treebank.py`)
+
+The tables above take spaCy as the yardstick. Here people are. The rules in `../clause_rules` were mended on 800 sentences of GUM's training part. The sentences below are others: UD English PUD (Wikipedia and news, 920 sentences with a verb that counts) and the same kinds of text in GUM's test part (334 sentences).
+
+| | Verbs missed | Subjects found | Right when it names one | Objects found | Right when it names one |
+|---|---:|---:|---:|---:|---:|
+| **PUD**, rules before | 373 of 1,994 | 75.8% | 91.7% | 72.8% | 87.9% |
+| rules now | 310 | 78.6% | 91.9% | 76.4% | 87.2% |
+| spaCy | 39 | 91.1% | 95.2% | 91.5% | 88.6% |
+| **GUM test**, before | 155 of 704 | 70.3% | 89.1% | 70.4% | 88.9% |
+| rules now | 137 | 73.9% | 90.2% | 72.3% | 88.1% |
+| spaCy | 19 | 90.0% | 93.5% | 88.4% | 89.2% |
+
+- **All shares are over the verbs that the treebank has.** They don't charge a reader for what it says about other words. That is counted apart, in `run/treebank.txt`, over the sentences that have a verb that counts (where a reader says two things about one verb, the first counts): actions on a word that is no verb are 23 for our rules and 33 for spaCy on PUD, 9 and 11 on GUM. A subject where the treebank has none (331 and 282 on PUD) can't be judged this way.
+- When our rules name a subject they are right a little less often than spaCy. What they lack most is coverage.
+- The words of one name count as one phrase, for both readers. With the head itself wanted, subjects found on PUD are 72.5% before, 75.2% now and 87.3% for spaCy.
+- *By the city* is not counted as an object. Our rules find 52 of the 86 on PUD, spaCy 61.
+- **This is exploring, not a clean one-shot test.** The same sentences were counted three times: with a rough script (and only 320 of the GUM sentences), with a first version of this script (`0654af411`; on PUD subjects 76.9% to 79.6%, misses 373 to 311), and with this stricter one after review. Between the last two, two rules changed because of made-up sentences (`../clause_rules/test_clauses.py`), not because of these. No rule may be tuned on them from here on.
+- No sentence was dropped because its words couldn't be placed. 80 of PUD's 1,000 and 97 of GUM's 431 have no verb that counts. File hashes, versions and all counts are in `run/treebank.txt`.
+- Treebank licences: PUD is CC BY-SA 3.0, GUM is CC BY-NC-SA 4.0. No sentence of either is in this repository.
 
 ## What isn't joined yet
 
@@ -91,7 +113,7 @@ What it measures:
 - **Training steps,** 1 to 32 paragraphs and one text of 425 words, with a made-up loss: once forward and backward only, and once in training mode with an AdamW step on all of BERT, which needs more memory. The rate is 0, so BERT doesn't change.
 - **Memory:** what PyTorch uses and what it holds, before and at the peak, and what the driver says is free. PyTorch may take what is free at the start less 300 MiB. That limits PyTorch's own store, not everything on the card, and WSL may still page.
 - **What runs where:** BERT and the step from word pieces to words are on the GPU. Prolog, the small word-use layer and the votes are on the CPU.
-- **Left out:** cutting the text into words and looking up their uses. They are prepared in the file, so the machine needs neither spaCy nor WordNet.
+- **Left out:** cutting the text into words and looking up their uses. They are prepared in the file, so the machine needs neither spaCy nor WordNet. The file was written again for PR #4791, where *eleven*, *thirty* and *sixty* became numbers; the run above used the one at its own commit.
 - The made-up sentences are a little easier for Prolog than Wikipedia's: 0.7 ms each against 0.9 ms.
 
 For three short sentences Prolog is about half, because one word through it already takes 0.06 s.

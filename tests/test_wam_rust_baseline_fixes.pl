@@ -29,12 +29,6 @@
 %     `--no-default-features --features decorate_sort` (the non-interned
 %     `Sym = String` path), and the lowered checks run on that build too.
 %
-% catch/3 in this runtime is first-solution by design (out of scope for R-1),
-% so a program whose answer depends on re-entering a catch goal is oracled
-% against the same clauses with each catch(G,C,R) read as catch(once(G),C,R);
-% bf_first_solution_catch/1 lists them and the test also pins SWI's own
-% (re-entrant) answer so the documented difference stays visible.
-%
 %   swipl -q -g run_tests -t halt tests/test_wam_rust_baseline_fixes.pl
 
 :- module(test_wam_rust_baseline_fixes,
@@ -159,8 +153,7 @@ bf_clause(cut_in_agg, (cut_in_agg(L) :- findall(X, (cut_d(X), cut_q, !), L))).
 bf_clause(cut_in_agg, cut_d(1)).
 bf_clause(cut_in_agg, cut_d(2)).
 
-% R-1e: the catch/3 goal is opaque to cut. catch/3 stays first-solution, so
-% catch_cut is oracled with catch(once(G),C,R) (see bf_first_solution_catch).
+% R-1e: the catch/3 goal is opaque to cut (D181: and gives every answer).
 bf_program(catch_cut,       'R-1e', catch_cut(X),       X, true).
 bf_program(catch_cut_local, 'R-1e', catch_cut_local(X), X, true).
 
@@ -171,17 +164,11 @@ bf_clause(catch_cut_local, (catch_cut_local(X) :- cc_d(X), catch(!, _, true))).
 bf_clause(catch_cut_local, cc_d(1)).
 bf_clause(catch_cut_local, cc_d(2)).
 
-bf_first_solution_catch(catch_cut).
-
 %% bf_dynamic(?PI)
 %  Predicates the drivers create at run time with assertz/1. Declared dynamic
 %  in user: for SWI; not compiled for Rust (the runtime's dynamic database
 %  serves them).
 bf_dynamic(dq/1).
-
-%% bf_first_solution_catch(?Name)
-%  Programs oracled against first-solution catch/3 (see the header).
-:- dynamic bf_first_solution_catch/1.
 
 
 % ---------------------------------------------------------------------
@@ -229,45 +216,9 @@ bf_reset_dynamic :-
 swi_all(Name, Out, Ok) :-
     bf_reset_dynamic,
     bf_driver_name(Name, D),
-    (   bf_first_solution_catch(Name)
-    ->  bf_with_first_solution_catch(Name, user:D, Raw, Ok)
-    ;   with_output_to(string(Raw),
-                       ( catch(user:D, _, fail) -> Ok = true ; Ok = false ))
-    ),
+    with_output_to(string(Raw),
+                   ( catch(user:D, _, fail) -> Ok = true ; Ok = false )),
     normalize_output(Raw, Out).
-
-%% swi_reentrant_all(+Name, -Out)
-%  SWI's own answer, with its re-entrant catch/3.
-swi_reentrant_all(Name, Out) :-
-    bf_reset_dynamic,
-    bf_driver_name(Name, D),
-    with_output_to(string(Raw), ( catch(user:D, _, fail) -> true ; true )),
-    normalize_output(Raw, Out).
-
-%% bf_with_first_solution_catch(+Name, +Goal, -Raw, -Ok)
-%  Run Goal with every clause of program Name whose body calls catch/3
-%  replaced by the catch(once(G),C,R) reading, then restore the clauses.
-bf_with_first_solution_catch(Name, Goal, Raw, Ok) :-
-    findall(C, bf_clause(Name, C), Cs),
-    maplist(bf_once_catch_clause, Cs, Cs1),
-    setup_call_cleanup(
-        ( forall(member(C, Cs), retract(user:C)),
-          forall(member(C, Cs1), assertz(user:C)) ),
-        with_output_to(string(Raw),
-                       ( catch(Goal, _, fail) -> Ok = true ; Ok = false )),
-        ( forall(member(C, Cs1), retract(user:C)),
-          forall(member(C, Cs), assertz(user:C)) )).
-
-bf_once_catch_clause((H :- B), (H :- B1)) :- !, bf_once_catch_body(B, B1).
-bf_once_catch_clause(C, C).
-
-bf_once_catch_body(V, V) :- var(V), !.
-bf_once_catch_body(catch(G, C, R), catch(once(G1), C, R1)) :- !,
-    bf_once_catch_body(G, G1), bf_once_catch_body(R, R1).
-bf_once_catch_body(T, T1) :-
-    compound(T), memberchk(T, [(_,_), (_;_), (_->_), \+(_)]), !,
-    T =.. [F|As], maplist(bf_once_catch_body, As, As1), T1 =.. [F|As1].
-bf_once_catch_body(T, T).
 
 %% swi_once(+Name, -Out)
 swi_once(Name, Out) :-
@@ -580,12 +531,5 @@ test(lowered_entries_present, [forall(bf_lowered_required(Name))]) :-
     bf_ensure_built(functions),
     bf_mode(functions, _, _, Dir),
     once(lowered_entry(Dir, Name, _)).
-
-test(first_solution_catch_documented,
-     [forall(bf_first_solution_catch(Name))]) :-
-    install_bf_programs,
-    swi_reentrant_all(Name, Reentrant),
-    once(swi_all(Name, FirstSol, _)),
-    Reentrant \== FirstSol.
 
 :- end_tests(wam_rust_baseline_fixes).

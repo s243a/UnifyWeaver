@@ -1,0 +1,39 @@
+; === AWK strnum-vs-i64 compare (PLAWK Stage A2d, Option 2) ===
+; Thin additive wrapper around Stage A2c @wam_strnum_cmp_double.
+; Closed cluster: one define. Converts i64 %bval with a single sitofp, then
+; calls @wam_strnum_cmp_double so numeric AND lexical paths share A2c's
+; existing AWK double representation and A2b @wam_awk_num_text formatter.
+; No separate/extra rounding op, no new formatter, no libc re-declares, no
+; hybrid exact-i64 lexical snprintf path. Exact i64 values remain exact
+; everywhere OUTSIDE this AWK-compatible comparison path; this fragment does
+; not change other i64 handling. A future separately named explicit operation
+; may format exact i64 text -- NOT in this fragment.
+;
+; Prerequisites (must be present in the host module):
+;   * Stage A2c: @wam_strnum_cmp_double (which itself needs A2a+A2b + libc)
+; Emission policy: emit_awk_strnum_cmp_int_runtime(true) IMPLIES the A2c
+; fragment (and thus A2a+A2b via the existing cascade), including when those
+; options are explicitly false. Enabling A1/A2a/A2b/A2c explicitly alongside
+; A2d is safe (each define appears once).
+;
+; Pointer / buffer preconditions: inherited from @wam_strnum_cmp_double
+; (non-null NUL-terminated %as; kind tags 0/1/2 as caller provenance).
+;
+; Deliberate deviation from hybrid (1454df8c strnum.ll.mustache):
+;   Hybrid inlines strtod/sitofp fcmp for the numeric branch and formats the
+;   exact i64 via the hybrid int-fmt 32-byte lexical path. Port performs ONE
+;   sitofp then delegates entirely to A2c, so the lexical operand is tostring
+;   of the rounded double (A2b num_text) -- matching plain gawk 5.2.x under
+;   LC_ALL=C without -M. Hybrid exact-i64 lexical spelling is intentionally
+;   NOT preserved.
+;
+; @wam_strnum_cmp_int(as, akind, bval): compare a strnum/number/string operand
+; (string form + kind) against an i64 number bval under AWK double semantics.
+; Returns the sign as i32 (-1/0/1).
+
+define i32 @wam_strnum_cmp_int(i8* %as, i8 %akind, i64 %bval) {
+entry:
+  %ci.bv = sitofp i64 %bval to double
+  %ci.r = call i32 @wam_strnum_cmp_double(i8* %as, i8 %akind, double %ci.bv)
+  ret i32 %ci.r
+}
