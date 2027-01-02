@@ -513,7 +513,11 @@ both modes), `copy_term/2`.
 **Aggregates:** `findall/3`, `bagof/3`, `setof/3` (via
 `BeginAggregate` / `EndAggregate` + `MergeStrategy` discriminated
 union; results materialise on backtrack until the aggregate frame
-is reached).
+is reached).  `EndAggregate` keeps a copy of each answer
+(`copyTerm`, which is also `copy_term/2`): every bound variable in it
+is replaced by its value, because backtracking undoes the binding,
+and every unbound one by a new variable.  A cyclic term cannot be
+copied: `error(representation_error(cyclic_term), _)`.
 
 **Atom / string:** `atom_codes/2`, `atom_chars/2`, `atom_length/2`,
 `atom_concat/3`, `atom_string/2`, `atom_number/2`, `number_codes/2`,

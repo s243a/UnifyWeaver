@@ -1025,6 +1025,97 @@ let scenario_fork_bag_via_run () =
     | None ->
         assertTrue "fork bag via run should succeed" false
 
+// The branches number their variables from the same counter, and bind them in
+// states of their own.  Three answers f(g(_)): whole, with three variables.
+let scenario_fork_terms_via_run () =
+    let branch = [ PutStructure ("f", 2, 1); SetVariable 105; PutStructure ("g", 105, 1); SetVariable 106
+                   EndAggregate 2; Proceed ]
+    let code =
+        [ [ Proceed; BeginAggregate ("bag", 2, 1); ParTryMeElsePc 9 ]; branch
+          [ ParRetryMeElsePc 16 ]; branch; [ ParTrustMe ]; branch ]
+        |> List.concat |> List.toArray
+    // A state for each run, as registers are written in place.  Once is not enough:
+    // branches that share something go wrong only now and then.
+    let answer _ =
+        match run (mkContext code Map.empty) (mkResRegState 1) with
+        | Some sf ->
+            match derefVar sf.WsBindings sf.WsRegs.[1] with
+            | VList [ Str ("f", [ Str ("g", [ Unbound a ]) ]); Str ("f", [ Str ("g", [ Unbound b ]) ])
+                      Str ("f", [ Str ("g", [ Unbound c ]) ]) ]
+                when List.length (List.distinct [ a; b; c ]) = 3
+                     && List.forall (fun v -> v > 100 && v < sf.WsVarCounter && not (sf.WsBindings.ContainsKey v)) [ a; b; c ] -> None
+            | other -> Some (sprintf "%A" other)
+        | None -> Some "no answer"
+    let wrong = List.init 2000 answer |> List.choose id
+    assertTrue (sprintf "fork terms via run: %d of 2000 wrong, %s" (List.length wrong) (String.concat " " (List.truncate 1 wrong)))
+               (List.isEmpty wrong)
+
+// Each branch puts its own number in X1 and, a thousand steps later, wants the number of
+// the next branch there.  None succeeds, unless they write in the same registers.
+let scenario_negation_own_registers () =
+    let branch n =
+        [ GetVariable (101, n + 1) ] @ List.replicate 997 (GetVariable (102, 1))
+        @ [ GetConstant (Integer ((n + 1) % 3), 101); Proceed ]
+    let code = [ [ ParTryMeElsePc 1001 ]; branch 0; [ ParRetryMeElsePc 2002 ]; branch 1; [ ParTrustMe ]; branch 2 ]
+               |> List.concat |> List.toArray
+    let ctx = mkContext code Map.empty
+    let start _ =
+        let s = mkEmptyState ()
+        for n in 0 .. 2 do s.WsRegs.[n + 1] <- Integer n
+        s
+    let wrong = List.init 500 (fun i -> runNegationParallel ctx (start i) 0 1001) |> List.filter id
+    assertTrue (sprintf "runNegationParallel: %d of 500 wrong, as branches share registers" (List.length wrong)) (List.isEmpty wrong)
+
+// -- Scenario 23b: copyTerm --------------------------------------------------
+
+let scenario_copy_term () =
+    let bound = Map.ofList [ 1, Str ("g", [ Unbound 2; Unbound 3 ]); 2, Atom "a"; 5, Unbound 6
+                             7, Str ("[|]", [ Integer 2; Unbound 8 ]); 8, VList [ Integer 3 ] ]
+    let s = { mkEmptyState () with WsBindings = bound; WsVarCounter = 50 }
+    let check name v expected taken =
+        let copy, s1 = copyTerm v s
+        assertTrue ("copyTerm: " + name) (copy = expected && s1.WsVarCounter = 50 + taken)
+    check "an atom" (Unbound 2) (Atom "a") 0
+    check "what is bound inside, at any depth" (Str ("f", [ Unbound 1 ])) (Str ("f", [ Str ("g", [ Atom "a"; Unbound 50 ]) ])) 1
+    check "one new variable for each, aliases too"
+          (Str ("h", [ Unbound 3; Unbound 5; Unbound 6; Unbound 3 ]))
+          (Str ("h", [ Unbound 50; Unbound 51; Unbound 51; Unbound 50 ])) 2
+    check "a list in two forms" (Str ("[|]", [ Unbound 2; Unbound 7 ])) (VList [ Atom "a"; Integer 2; Integer 3 ]) 0
+    check "an open list" (Str ("[|]", [ Unbound 3; Unbound 4 ])) (Str ("[|]", [ Unbound 50; Unbound 51 ])) 2
+    check "items of a list" (VList [ Unbound 1; Unbound 3 ])
+          (VList [ Str ("g", [ Atom "a"; Unbound 50 ]); Unbound 50 ]) 1
+    // A variable for each level, then a term that holds itself.
+    let depth = 200000
+    let deep = Map.ofList [ for i in 1 .. depth -> i, (if i = depth then Atom "end" else Str ("s", [ Unbound (i + 1) ])) ]
+    let rec levels n v =
+        match v with
+        | Str ("s", [ v ]) -> levels (n + 1) v
+        | Atom "end" -> n
+        | _ -> -1
+    let copy, _ = copyTerm (Unbound 1) { s with WsBindings = deep }
+    assertTrue "copyTerm: a deep term" (levels 0 copy = depth - 1)
+    // Each level occurs more than once in the next one: 2^60 paths, 60 terms.
+    for name, both in [ "a term", (fun v -> Str ("g", [ v; v ])); "a list", (fun v -> VList [ v; v ])
+                        "a tail", (fun v -> Str ("[|]", [ v; v ])); "a wide term", (fun v -> Str ("w", List.replicate 50 v)) ] do
+        let shared = Map.ofList [ for i in 1 .. 60 -> i, (if i = 60 then VList [ Unbound 99 ] else both (Unbound (i + 1))) ]
+        let rec left n v =
+            match v with
+            | VList [ Unbound 200 ] -> n
+            | Str (_, v :: _) | VList (v :: _) -> left (n + 1) v
+            | _ -> -1
+        let once, s1 = copyTerm (Unbound 1) { s with WsBindings = shared; WsVarCounter = 200 }
+        // The copy has no bound variable left, and still shares its parts.
+        let twice, _ = copyTerm (Str ("f", [ once; once ])) { s1 with WsVarCounter = 200 }
+        assertTrue (sprintf "copyTerm: %s that shares its parts" name) (left 0 once = 59 && left 0 twice = 60)
+    for name, loop in [ "a list", Str ("[|]", [ Atom "a"; Unbound 1 ]); "a term", Str ("f", [ Unbound 1; Unbound 1 ]) ] do
+        let caught =
+            try copyTerm (Unbound 1) { s with WsBindings = Map.ofList [ 1, loop ] } |> ignore; None
+            with WamException ball -> Some ball
+        match caught with
+        | Some (Str ("error", [ Str ("representation_error", [ Atom "cyclic_term" ]); _ ])) ->
+            assertTrue (sprintf "copyTerm: %s that holds itself is an error" name) true
+        | other -> assertTrue (sprintf "copyTerm: %s that holds itself: %A" name other) false
+
 // -- Scenario 24: forkOrSequential dispatch for non-forkable strategy -----
 //
 // aggType = "unknown" → MergeSequential → not forkable.  We don't
@@ -1395,6 +1486,9 @@ let main _argv =
     scenario_fork_sum_via_run ()
     scenario_fork_count_via_run ()
     scenario_fork_bag_via_run ()
+    scenario_fork_terms_via_run ()
+    scenario_negation_own_registers ()
+    scenario_copy_term ()
     scenario_fork_sequential_fallback_dispatch ()
     scenario_fork_below_min_branches_dispatch ()
     scenario_chain_choice_point ()

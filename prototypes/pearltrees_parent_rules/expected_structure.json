@@ -1,0 +1,34 @@
+{
+  "graph": {
+    "categories": 2624238,
+    "links": 9914840,
+    "links to itself": 8,
+    "graph": "ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829dd2ee20c778fe0d229fbd6a",
+    "counts": "c73b3696d2fbed39395d3be8f444591c183f7c7afc8f66e7093c21e24628b24e"
+  },
+  "older folders": {
+    "folders in the export": 2288,
+    "counts": {
+      "pairs": 240,
+      "outside the named folder": 0,
+      "filed too late": 134,
+      "pairs kept": 106,
+      "not in the graph": 0,
+      "the main parent isn't a parent on Wikipedia": 3,
+      "only one parent on Wikipedia": 3,
+      "in the other set": 0,
+      "a category seen before": 0
+    },
+    "all Wikipedia parents": {
+      "folders": 100,
+      "blind pick, percent": 27.7,
+      "descendants and children differ": 34,
+      "descendants and the first link differ": 64
+    }
+  },
+  "old account": {
+    "all Wikipedia parents": {
+      "folders": 5
+    }
+  }
+}

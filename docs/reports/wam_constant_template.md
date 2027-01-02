@@ -74,7 +74,7 @@ no strings, in any goal; two queries pin that the template is no different there
 error. With the constant in the register Rust gave 0 and `a`. An atom in `sum/1`,
 `max/1` and `min/1` is now evaluated for each answer, like `sum(X * 2)`, so it is
 right where the target's `is/2` knows the name, and fails or raises where `X is pi`
-does. Rust's `is/2` knows no `pi`.
+does. Rust's `is/2` knew no `pi` then; it does since `wam_rust_arithmetic.md`.
 
 With `parallel_aggregates(true)` such an aggregate stays sequential, as one of an
 expression does (`evaluated_value/2` in `parallel_gate.pl`): its helpers collect a

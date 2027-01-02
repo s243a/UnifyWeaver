@@ -1,0 +1,83 @@
+{
+ "graph": {
+  "sha256": "ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829dd2ee20c778fe0d229fbd6a",
+  "lines": 9914840,
+  "repeated_links": 0,
+  "categories": 2624238,
+  "links": 9914840
+ },
+ "links_drawn": {
+  "drawn": 20000,
+  "used": 13968,
+  "child_has_another_way": 6032,
+  "places_sha256": "0e0316518d49ff7f114294d85b341ee1eec710a1cb13e1d76c59b59b521978df",
+  "parent_has_more": 12604,
+  "same": 643
+ },
+ "groups": {
+  "all": {
+   "groups": 248,
+   "differ": 96,
+   "counts_tie": 24,
+   "counts_decide_and_differ": 96,
+   "tie_only_as_percentiles": 0
+  },
+  "two_categories": {
+   "groups": 132,
+   "differ": 36,
+   "counts_tie": 20,
+   "counts_decide_and_differ": 36,
+   "tie_only_as_percentiles": 0
+  },
+  "larger": {
+   "groups": 116,
+   "differ": 60,
+   "counts_tie": 4,
+   "counts_decide_and_differ": 60,
+   "tie_only_as_percentiles": 0
+  },
+  "entropy_in_a_pair": {
+   "could_go_against_counts": 72,
+   "could_settle_a_tie": 2,
+   "neither": 58,
+   "titles_below_at_most": 303186
+  }
+ },
+ "without_admin_titles": {
+  "all": {
+   "groups": 220,
+   "differ": 83,
+   "counts_tie": 21,
+   "counts_decide_and_differ": 83,
+   "tie_only_as_percentiles": 0
+  },
+  "two_categories": {
+   "groups": 123,
+   "differ": 34,
+   "counts_tie": 17,
+   "counts_decide_and_differ": 34,
+   "tie_only_as_percentiles": 0
+  },
+  "larger": {
+   "groups": 97,
+   "differ": 49,
+   "counts_tie": 4,
+   "counts_decide_and_differ": 49,
+   "tie_only_as_percentiles": 0
+  },
+  "entropy_in_a_pair": {
+   "could_go_against_counts": 66,
+   "could_settle_a_tie": 2,
+   "neither": 55,
+   "titles_below_at_most": 280876
+  }
+ },
+ "the_test_of_counts_against_file_order": "can reach the number planned, if few of them are undecided",
+ "kind": "full_graph_cuts",
+ "commit": "901978bb04e55ba11f838f708e36f52ff16f6e7e",
+ "census_commit": "54d1ed92f0beac7732e0d04dab962b64ca9aa18f",
+ "loops_sha256": "2eab6e9bbdf7cf1e068a2edae3564e6e43f36407aed496a2589fb5c99c9fc86b",
+ "seed": 0,
+ "numpy": "2.2.6",
+ "groups_sha256": "3fd9887eca6ffe06df6667cb1dc3cc643be722152e6165d494d256b554b35d76"
+}

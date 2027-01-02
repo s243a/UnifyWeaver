@@ -765,8 +765,6 @@ ct_xfail(go, head_collect, wrong([pair_sum, nested])).
 ct_xfail(c, head_collect, wrong([pair_count, pair_set, pair_sum, thr, set_new, twin])).
 ct_xfail(r, head_collect, wrong([three, thr, twin, nested])).
 ct_xfail(r_functions, head_collect, wrong([three, thr, twin, nested])).
-ct_xfail(Target, head_collect, wrong([twin, nested])) :-
-    member(Target, [fsharp, fsharp_functions]).
 % head_lists (measured 2026-12-28, every query). next: member/2 gives its first
 % answer only. open, not_open: a list with an open tail counts as ended. elixir:
 % member/2 does not find a term in a list of terms. wat: the head as above.
