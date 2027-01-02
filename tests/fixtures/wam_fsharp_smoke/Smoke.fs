@@ -9,7 +9,7 @@ module Program
 // handful of representative scenarios that exercise:
 //   - Basic step instructions (PutConstant, Proceed, GetConstant)
 //   - Backtracking via try_me_else / trust_me
-//   - Standard-order term comparison (compareValue)
+//   - Standard-order term comparison (compareTerms)
 //   - Variable dereferencing through binding chains (derefVar)
 //   - Parallel WAM helpers (enumerateParBranches)
 //
@@ -127,21 +127,168 @@ let scenario_proceed_returns_to_cp () =
     | None ->
         assertTrue "Proceed should succeed" false
 
-// -- Scenario 4: compareValue gives Prolog standard order ------------------
+// -- Scenario 4: compareTerms gives Prolog standard order ------------------
 
-let scenario_compare_value () =
-    assertTrue "compareValue: Unbound < Integer"
-               (compareValue (Unbound 0) (Integer 1) < 0)
-    assertTrue "compareValue: Integer < Atom"
-               (compareValue (Integer 5) (Atom "a") < 0)
-    assertTrue "compareValue: Atom < Str (compound)"
-               (compareValue (Atom "z") (Str ("foo", [])) < 0)
-    assertTrue "compareValue: structural equality on Atoms"
-               (compareValue (Atom "x") (Atom "x") = 0)
-    assertTrue "compareValue: numeric mixing (Integer 1 < Float 2.0)"
-               (compareValue (Integer 1) (Float 2.0) < 0)
-    assertTrue "compareValue: Atom alpha order"
-               (compareValue (Atom "a") (Atom "b") < 0)
+let scenario_compare_terms () =
+    let cell h t = Str ("[|]", [ h; t ])
+    let f x = Str ("f", [ x ])
+    let nil = Atom "[]"
+    let bound = Map.ofList [ 1, Integer 1; 2, Unbound 3; 3, Integer 2; 4, cell (Integer 2) (Unbound 5); 5, nil; 6, VList [ Integer 2 ] ]
+    let s = { mkEmptyState () with WsBindings = bound }
+    // In the order of SWI-Prolog. The terms on one line are equal.
+    let order =
+        [ [ Unbound 90 ]; [ Unbound 91 ]
+          [ Float nan ]; [ Float -0.0 ]; [ Float 0.0 ]; [ Integer 0 ]; [ Float 1.0 ]; [ Integer 1; Unbound 1 ]; [ Float 1.5 ]
+          [ Integer 2; Unbound 2 ]
+          [ nil; VList []; Unbound 5 ]; [ Atom "" ]; [ Atom "B" ]; [ Atom "a" ]
+          [ f (Integer 1); f (Unbound 1) ]; [ f (Integer 2); f (Unbound 2) ]
+          [ f (VList [ Integer 2 ]); f (cell (Integer 2) nil); f (Unbound 4); f (Unbound 6) ]
+          [ Str ("-", [ Atom "z"; Atom "z" ]) ]
+          [ cell (Integer 1) (Unbound 90) ]
+          [ VList [ Integer 1 ]; cell (Integer 1) nil; cell (Unbound 1) (VList []); VList [ Unbound 1 ] ]
+          [ cell (Integer 1) (Atom "a") ]
+          [ VList [ Integer 1; Integer 2 ]; cell (Integer 1) (Unbound 4); cell (Integer 1) (Unbound 6); cell (Integer 1) (VList [ Unbound 2 ]) ]
+          [ VList [ Integer 1; Integer 2; Integer 0 ]; cell (Integer 1) (VList [ Integer 2; Integer 0 ]) ]
+          [ VList [ Integer 2 ]; Unbound 4; Unbound 6 ]
+          [ VList [ VList [ Integer 1 ] ]; cell (cell (Integer 1) nil) nil ]
+          [ Str ("a", [ Integer 1; Integer 2 ]) ]
+          [ Str ("a", [ Integer 1; Integer 2; Integer 3 ]) ] ]
+        |> List.mapi (fun i equal -> equal |> List.map (fun v -> i, v)) |> List.concat
+    let wrong =
+        [ for i, a in order do
+            for j, b in order do
+                if sign (compareTerms s a b) <> compare i j then yield a, b ]
+    assertTrue (sprintf "compareTerms: the standard order, wrong for %A" (List.truncate 2 wrong)) (List.isEmpty wrong)
+    let sorted = sortTerms s false (order |> List.rev |> List.map snd)
+    assertTrue "sortTerms: all of them from the other end"
+               (List.forall2 (fun (_, a) b -> compareTerms s a b = 0) order sorted)
+    assertTrue "sortTerms: each once" (List.length (sortTerms s true (sorted @ sorted)) = 1 + (order |> List.map fst |> List.max))
+
+// A term 200,000 levels deep, terms whose parts are shared (2^60 paths through 60
+// terms), and lists of 200,000 items.
+let scenario_compare_large_terms () =
+    let under bindings = compareTerms { mkEmptyState () with WsBindings = bindings }
+    let chain depth last (one: Value -> Value) from =
+        [ for i in 1 .. depth -> from + i, (if i = depth then last else one (Unbound (from + i + 1))) ]
+    let compareUnder one depth last1 last2 =
+        under (Map.ofList (chain depth last1 one 0 @ chain depth last2 one 1000000)) (Unbound 1) (Unbound 1000001)
+    for name, one, depth in [ "deep", (fun v -> Str ("s", [ v ])), 200000
+                              "shared", (fun v -> Str ("g", [ v; v ])), 60
+                              "shared lists", (fun v -> VList [ v; v ]), 60
+                              "shared tails", (fun v -> Str ("[|]", [ v; v ])), 60 ] do
+        assertTrue (sprintf "compareTerms: %s terms" name)
+                   (compareUnder one depth (Atom "a") (Atom "a") = 0 && compareUnder one depth (Atom "a") (Atom "b") < 0
+                    && compareUnder one depth (Atom "b") (Atom "a") > 0)
+    let n = 200000
+    let items = [ for i in 1 .. n -> Integer i ]
+    let cells = Map.ofList [ for i in 1 .. n + 1 -> i, (if i > n then Atom "[]" else Str ("[|]", [ Integer i; Unbound (i + 1) ])) ]
+    assertTrue "compareTerms: a long list in both forms"
+               (under cells (Unbound 1) (VList items) = 0 && under cells (VList (items @ [ Integer 1 ])) (Unbound 1) > 0)
+    assertTrue "sortTerms: a long list of equal items" (sortTerms (mkEmptyState ()) true (List.replicate n (Atom "a")) = [ Atom "a" ])
+
+// Terms that hold themselves. They are equal if they differ nowhere. If not, they
+// have the order of the first place from the left where they differ, and no order
+// if there is no first one.
+let scenario_compare_cyclic_terms () =
+    let f a b = Str ("f", [ a; b ])
+    let cell h t = Str ("[|]", [ h; t ])
+    let v = Unbound
+    let a = Atom "a"
+    let loops =
+        Map.ofList
+            [ // f(f(..., 1), 1) in three ways, one with 2 on the second level, one with 2.
+              1, f (v 1) (Integer 1); 2, f (f (v 2) (Integer 1)) (Integer 1); 3, f (v 9) (Integer 1); 9, v 1
+              4, f (f (v 4) (Integer 2)) (Integer 1); 5, f (v 5) (Integer 2)
+              // [a, a, ...] in three ways, and with a b in the third place.
+              10, cell a (v 10); 11, cell a (cell a (v 11)); 12, cell a (v 13); 13, cell a (v 12)
+              14, cell a (cell a (cell (Atom "b") (v 14)))
+              // L = [a, L] as a VList and as cells; M = [a, M, b].
+              20, VList [ a; v 20 ]; 21, cell a (cell (v 21) (Atom "[]")); 22, VList [ a; cell a (cell (v 22) (VList [])) ]
+              23, VList [ a; v 23; Atom "b" ]; 24, VList [ a; v 20; Atom "b" ]; 25, cell a (cell (v 20) (cell (Atom "c") (VList []))) ]
+    let compareTwo x y = tryCompareTerms loops (v x) (v y)
+    let holds name x y expected =
+        assertTrue (sprintf "compareTerms, cyclic: %s" name) (compareTwo x y = ValueSome expected && compareTwo y x = ValueSome (-expected))
+    for x, y in [ 1, 2; 1, 3; 2, 3; 10, 11; 10, 12; 11, 12; 20, 21; 20, 22; 21, 22 ] do
+        holds (sprintf "%d equals %d" x y) x y 0
+    // Every b is after a place where both have an a.
+    holds "a, a, ... is below a, a, b, ..." 10 14 -1
+    holds "the same cyclic part, then b and c" 24 25 -1
+    holds "[a, L] is below [a, L, b]" 20 24 -1
+    for x, y in [ 1, 4; 1, 5; 4, 5; 2, 5 ] do
+        assertTrue (sprintf "compareTerms, cyclic: %d and %d have no first place" x y)
+                   (compareTwo x y = ValueNone && compareTwo y x = ValueNone)
+    let raises work =
+        try work () |> ignore; false
+        with WamException (Str ("error", [ Str ("representation_error", [ Atom "cyclic_term" ]); Unbound id ])) -> id >= 0
+    let s = { mkEmptyState () with WsBindings = loops }
+    assertTrue "compareTerms, cyclic: no order is an error" (raises (fun () -> compareTerms s (v 1) (v 5)))
+    assertTrue "sortTerms, cyclic: no order is an error" (raises (fun () -> sortTerms s false [ v 5; Integer 1; v 1 ]))
+    assertTrue "termEqual, cyclic: no order is not equal" (not (termEqual (v 1) (v 5) s) && termEqual (v 1) (v 2) s)
+
+// Random systems of cyclic terms, as in A = f(A, C), B = f(D, 0), C = f(B, B), ...,
+// with lists in both forms and aliases. Where there is an order it is a true one.
+let scenario_compare_cyclic_random () =
+    let random = System.Random 7
+    let roots = 7
+    let wrong = ResizeArray<string>()
+    let mutable equal, ordered, without = 0, 0, 0
+    let sorts = [| 0; 0 |]
+    let check name bindings =
+        let c = Array2D.init roots roots (fun i j -> tryCompareTerms bindings (Unbound (i + 1)) (Unbound (j + 1)))
+        for i in 0 .. roots - 1 do
+            if c.[i, i] <> ValueSome 0 then wrong.Add(name + ": not equal to itself")
+            for j in 0 .. roots - 1 do
+                match c.[i, j], c.[j, i] with
+                | ValueNone, ValueNone -> without <- without + 1
+                | ValueSome x, ValueSome y when sign x = -(sign y) -> if x = 0 then equal <- equal + 1 else ordered <- ordered + 1
+                | _ -> wrong.Add(name + ": not the other way round")
+                for k in 0 .. roots - 1 do
+                    match c.[i, j], c.[j, k] with
+                    // Equal terms are alike to every other.
+                    | ValueSome 0, other when ValueOption.map sign other <> ValueOption.map sign c.[i, k] -> wrong.Add(name + ": equal, but not alike")
+                    | ValueSome x, ValueSome y when x <= 0 && y <= 0 && x + y < 0 ->
+                        match c.[i, k] with
+                        | ValueSome z when z < 0 -> ()
+                        | _ -> wrong.Add(name + ": not transitive")
+                    | _ -> ()
+        // To sort them is an error if two of them have no order, whichever way they
+        // stood before, as a sort has to compare the ones that get next to each other.
+        let s = { mkEmptyState () with WsBindings = bindings }
+        let isError = c |> Seq.cast<int voption> |> Seq.contains ValueNone
+        let items = Integer 1 :: List.init roots (fun i -> Unbound (i + 1))
+        let orders =
+            [ for unique in [ false; true ] ->
+                [ for _ in 1 .. 4 ->
+                    try Some (sortTerms s unique (List.sortBy (fun _ -> random.Next()) items))
+                    with WamException _ -> None ] ]
+        for sorted in orders do
+            let alike = function
+                | Some xs, Some ys -> List.length xs = List.length ys && List.forall2 (fun x y -> termEqual x y s) xs ys
+                | None, None -> true
+                | _ -> false
+            if sorted |> List.exists (fun result -> Option.isNone result <> isError) then wrong.Add(name + ": sort and compare do not agree")
+            elif sorted |> List.exists (fun result -> not (alike (sorted.Head, result))) then wrong.Add(name + ": sorts in two ways")
+            sorts.[if isError then 1 else 0] <- sorts.[if isError then 1 else 0] + 1
+    // The system that showed that a plain walk goes round in a circle.
+    let f a b = Str ("f", [ a; b ])
+    let v = Unbound
+    check "C, E, D" (Map.ofList [ 1, f (v 1) (v 3); 2, f (v 4) (Integer 0); 3, f (v 2) (v 2); 4, f (v 5) (v 2); 5, f (v 3) (v 1); 6, v 3; 7, v 5 ])
+    for round in 1 .. 1000 do
+        let part () = if random.Next 5 = 0 then Integer (random.Next 2) else v (1 + random.Next roots)
+        let term i =
+            match random.Next 8 with
+            | 0 -> VList [ part (); part () ]
+            | 1 -> VList [ part () ]
+            | 2 -> Str ("[|]", [ part (); Str ("[|]", [ part (); Atom "[]" ]) ])
+            | 3 -> Str ("[|]", [ part (); part () ])
+            | 4 when i > 1 -> v (1 + random.Next(i - 1))
+            | 5 -> f (f (part ()) (part ())) (part ())
+            | _ -> f (part ()) (part ())
+        check (sprintf "system %d" round) (Map.ofList [ for i in 1 .. roots -> i, term i ])
+    assertTrue (sprintf "compareTerms, cyclic: %d systems wrong, %s" (wrong |> Seq.distinctBy (fun w -> w.Split(':').[0]) |> Seq.length) (String.concat "; " (Seq.truncate 3 wrong))) (wrong.Count = 0)
+    assertTrue (sprintf "compareTerms, cyclic: all three kinds (%d equal, %d in order, %d without)" equal ordered without)
+               (equal > 1000 && ordered > 1000 && without > 1000)
+    assertTrue (sprintf "sortTerms, cyclic: %d sorts, and %d that are an error" sorts.[0] sorts.[1]) (sorts.[0] > 100 && sorts.[1] > 100)
 
 // -- Scenario 5: derefVar follows the binding chain ------------------------
 
@@ -1066,6 +1213,19 @@ let scenario_negation_own_registers () =
     let wrong = List.init 500 (fun i -> runNegationParallel ctx (start i) 0 1001) |> List.filter id
     assertTrue (sprintf "runNegationParallel: %d of 500 wrong, as branches share registers" (List.length wrong)) (List.isEmpty wrong)
 
+// The answers of the branches are one set: in order, and each once.
+let scenario_fork_set_via_run () =
+    let branch n = [ PutConstant (n, 2); EndAggregate 2; Proceed ]
+    let lst = VList [ Integer 1 ]
+    let code =
+        [ [ Proceed; BeginAggregate ("set", 2, 1); ParTryMeElsePc 6 ]; branch lst; [ ParRetryMeElsePc 10 ]; branch (Atom "b")
+          [ ParRetryMeElsePc 14 ]; branch (Str ("[|]", [ Integer 1; Atom "[]" ])); [ ParTrustMe ]; branch (Integer 7) ]
+        |> List.concat |> List.toArray
+    match run (mkContext code Map.empty) (mkResRegState 1) with
+    | Some sf -> assertTrue (sprintf "fork set via run: %A" sf.WsRegs.[1])
+                            (derefVar sf.WsBindings sf.WsRegs.[1] = VList [ Integer 7; Atom "b"; lst ])
+    | None -> assertTrue "fork set via run should succeed" false
+
 // -- Scenario 23b: copyTerm --------------------------------------------------
 
 let scenario_copy_term () =
@@ -1463,7 +1623,10 @@ let main _argv =
     scenario_get_constant_match ()
     scenario_get_constant_mismatch ()
     scenario_proceed_returns_to_cp ()
-    scenario_compare_value ()
+    scenario_compare_terms ()
+    scenario_compare_large_terms ()
+    scenario_compare_cyclic_terms ()
+    scenario_compare_cyclic_random ()
     scenario_deref_var ()
     scenario_enumerate_par_branches ()
     scenario_backtrack_run ()
@@ -1488,6 +1651,7 @@ let main _argv =
     scenario_fork_bag_via_run ()
     scenario_fork_terms_via_run ()
     scenario_negation_own_registers ()
+    scenario_fork_set_via_run ()
     scenario_copy_term ()
     scenario_fork_sequential_fallback_dispatch ()
     scenario_fork_below_min_branches_dispatch ()
