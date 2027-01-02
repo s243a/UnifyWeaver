@@ -438,4 +438,97 @@ test(finite_pinned_oracle_all_257_inputs) :-
               Closed is N*(N+1)//2, assertion(V == Closed) )),
         unload_file(Path)).
 
+
+% The second closed case deliberately uses the same parser and sampler
+% boundary, but a different exact logical identity, formula and model.
+square_fixture(S,M) :-
+    read_file_to_codes('tests/source_contracts/fixtures/sum_squares_to.pl',S,[type(binary)]),
+    read_file_to_codes('tests/source_contracts/fixtures/sum_squares_to.contract',M,[type(binary)]).
+square_hash(b5f7f23f1991a9ce068e22a4a95884558979e01a0a5a48d1c9a198f128df9349).
+square_validate(S,M,R) :-
+    validate_source_contract(sum_squares_to_pilot,sum_squares_to/2,S,M,R).
+square_sample(S,M,Args,E) :-
+    sample_contract_model(sum_squares_to_pilot,sum_squares_to/2,S,M,Args,E).
+square_prop(eq(mul(6,output(2)),mul(mul(input(1),add(input(1),1)),add(mul(2,input(1)),1)))).
+square_record(H,contract_candidate(v1,
+    source(logical_module(sum_squares_to_pilot),sum_squares_to/2,sha256(H)),
+    mode([in(ground,nat),out(fresh,nat)]),requested_scope(one_answer),
+    ensures(P),model(sum_squares_to_nat_v1),evidence(exact_clause_shape),
+    status(source_proof(not_proved),lowering_proof(not_proved),
+           target_safety(not_checked),admission(not_admitted)))) :-
+    square_prop(P).
+square_rebind(S,M,Bound) :-
+    digest(S,H), square_hash(Old), atom_string(Old,A), atom_string(H,B),
+    change(M,A,B,Bound).
+
+test(square_candidate_exact_and_canonical_fixture_parity) :-
+    square_fixture(S,M), square_hash(H), digest(S,Actual), assertion(H == Actual),
+    read_file_to_codes('tests/lean_sidecar/inputs/sum_squares_to.pl',Lean,[type(binary)]),
+    assertion(S == Lean),
+    square_record(H,Expected), findall(R,square_validate(S,M,R),Rs),
+    assertion(Rs == [Expected]).
+test(square_no_source_loaded) :-
+    square_fixture(S,M), square_validate(S,M,_),
+    assertion(\+ current_predicate(source_contracts:sum_squares_to/2)),
+    assertion(\+ current_predicate(sum_squares_to_pilot:sum_squares_to/2)).
+test(square_identity_not_bound) :-
+    square_fixture(S,M),
+    refused_as(validate_source_contract(Mod,sum_squares_to/2,S,M,R),unsupported_logical_module),
+    assertion(var(Mod)), assertion(var(R)),
+    refused_as(validate_source_contract(sum_squares_to_pilot,PI,S,M,R),unsupported_predicate),
+    assertion(var(PI)), assertion(var(R)).
+test(cross_model_identity_refused) :-
+    fixture(S0,M0), square_fixture(S,M),
+    refused_as(validate_source_contract(sum_to_pilot,sum_squares_to/2,S,M,R),unsupported_predicate),
+    refused_as(validate_source_contract(sum_squares_to_pilot,sum_to/2,S0,M0,R),unsupported_predicate),
+    refused_as(square_validate(S0,M0,R),metadata_module_mismatch),
+    refused_as(validate(S,M,R),metadata_module_mismatch), assertion(var(R)).
+test(square_changed_source_requires_rebinding) :-
+    square_fixture(S,M), suffix(S,"%layout\n",Changed),
+    refused_as(square_validate(Changed,M,R),source_hash_mismatch), assertion(var(R)),
+    square_rebind(Changed,M,Bound), digest(Changed,H),square_record(H,Expected),
+    square_validate(Changed,Bound,R), assertion(R == Expected).
+test(square_rebound_wrong_recurrence_refused) :-
+    square_fixture(S,M),
+    forall(member(Other,["N + S1","N * N * N + S1","S1 + N * N"]),
+      (change(S,"N * N + S1",Other,Changed),square_rebind(Changed,M,Bound),
+       refused_as(square_validate(Changed,Bound,R),unsupported_sum_squares_to_shape),
+       assertion(var(R)))).
+test(square_formula_must_match_exact_tree) :-
+    square_fixture(S,M),
+    forall(member(Old-New,["mul(6,output(2))"-"mul(2,output(2))",
+                          "mul(mul(input(1),add(input(1),1)),add(mul(2,input(1)),1))"-
+                          "mul(input(1),mul(add(input(1),1),add(mul(2,input(1)),1)))"]),
+      (change(M,Old,New,Changed), refused_as(square_validate(S,Changed,R),unsupported_postcondition),
+       assertion(var(R)))).
+test(square_mode_and_scope_refusal) :-
+    square_fixture(S,M),
+    change(M,"out(fresh,nat)","out(ground,nat)",BadMode),
+    refused_as(square_validate(S,BadMode,R),unsupported_mode),
+    change(M,"one_answer","total",BadScope),
+    refused_as(square_validate(S,BadScope,R),unsupported_requested_scope),
+    assertion(var(R)).
+test(square_no_extra_terms_or_literal_eof) :-
+    square_fixture(S,M), suffix(S,"end_of_file.\n",Extra), square_rebind(Extra,M,Bound),
+    refused_as(square_validate(Extra,Bound,R),literal_eof_term(source)),
+    suffix(M,"end_of_file.\n",ExtraM),
+    refused_as(square_validate(S,ExtraM,R),literal_eof_term(metadata)), assertion(var(R)).
+test(square_sampler_requires_plain_fresh_slot_and_bound) :-
+    square_fixture(S,M),
+    refused_as(square_sample(S,M,[5,R],R),unsupported_call_output), assertion(var(R)),
+    refused_as(square_sample(S,M,[257,Slot],R),model_sample_budget),
+    assertion(var(Slot)), assertion(var(R)).
+test(square_finite_pinned_oracle_all_257_inputs) :-
+    square_fixture(S,M), square_hash(H), digest(S,Actual), assertion(H == Actual),
+    Path = 'tests/source_contracts/fixtures/sum_squares_to.pl',
+    setup_call_cleanup(
+      source_contract_square_oracle:load_files(Path,[silent(true)]),
+      forall(between(0,256,N),
+        (square_sample(S,M,[N,Slot],E), assertion(var(Slot)),
+         E = contract_model_sample(source_hash(sha256(H)),input(N),model_output(V),
+                   proposition_holds(true),evidence(finite_model_only),source_proof(not_proved)),
+         findall(Answer,source_contract_square_oracle:sum_squares_to(N,Answer),As),
+         assertion(As == [V]), Closed is N*(N+1)*(2*N+1)//6, assertion(V == Closed))),
+      unload_file(Path)).
+
 :- end_tests(source_contracts).

@@ -34,6 +34,16 @@ def test_readings_say_what_they_rest_on():
         assert r[1] in [i for i, _, _ in r[5]]
 
 
+CAT = [['the', [['det', 1]]], ['cat', [['noun', 1]]], ['that', [['rel', 1]]], ['chased', [['verb(past)', .6], ['noun', .4]]], ['the', [['det', 1]]], ['dog', [['noun', 1]]],
+       ['was', [['be(past)', 1]]], ['old', [['adj', 1]]]]
+
+
+def test_a_skipped_clause_leaves_its_cap():
+    some = [r for r in ask(CAT, 'readings') if r[1:4] == [7, 2, 8]]
+    assert some and all(r[4] == pytest.approx(min(s for _, _, s in r[5])) for r in some)
+    assert any([0, 'skipped', pytest.approx(.6)] in r[5] for r in some)
+
+
 def test_after_a_helper_the_past_form_counts_too():
     r, = [r for r in ask(BUILT, 'readings') if r[0] == 'passive']
     assert [s for i, c, s in r[5] if c == 'verb(part)'] == [pytest.approx(1.0)]

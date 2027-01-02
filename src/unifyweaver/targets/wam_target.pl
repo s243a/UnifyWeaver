@@ -1495,8 +1495,8 @@ var_result_construct(Agg00, Agg, Unify, Rs, Rs0) :-
 
 %% evaluated_aggregate(+Agg0, -Agg)
 %  aggregate_all/3 evaluates the expression of sum/1, max/1 and min/1. The
-%  runtimes add up and compare what is in a register, so a compound expression
-%  is evaluated for each answer, as the last goal:
+%  runtimes add up and compare what is in a register, so a compound expression,
+%  or an atom such as pi, is evaluated for each answer, as the last goal:
 %
 %   aggregate_all(sum(X * 2), G, S)  becomes  aggregate_all(sum(V), (G, V is X * 2), S)
 evaluated_aggregate(Agg0, Agg) :-
@@ -1504,7 +1504,7 @@ evaluated_aggregate(Agg0, Agg) :-
         nonvar(Spec0),
         Spec0 =.. [Kind, Expr],
         memberchk(Kind, [sum, max, min]),
-        compound(Expr)
+        ( compound(Expr) -> true ; atom(Expr) )
     ->  Spec =.. [Kind, Value],
         Agg = aggregate_all(Spec, ( Goal, Value is Expr ), Result)
     ;   Agg = Agg0
@@ -2512,8 +2512,15 @@ compile_aggregate_all(Template, InnerGoal, Result, V0, Vf, Code) :-
         % contained value before backtrack rewinds the heap.
         compile_compound_template(ValueVar, V1, V2, InitValueCode, ConstructionCode),
         ValueReg = 'A1'
-    ;   % Constant value (e.g., count uses 1) — use A1 as placeholder
+    ;   AggType == count
+    ->  % count reads no value: A1 is a placeholder.
         ValueReg = 'A1', V2 = V1, InitValueCode = "", ConstructionCode = ""
+    ;   % Constant template — `findall(x, Goal, L)`, `aggregate_all(sum(1),
+        % Goal, S)`. Like a compound one it is put in A1 after the inner goal,
+        % which leaves its own arguments there.
+        ValueReg = 'A1', V2 = V1, InitValueCode = "",
+        quote_wam_constant(ValueVar, ConstantStr),
+        format(string(ConstructionCode), "    put_constant ~w, A1", [ConstantStr])
     ),
     % Flatten the InnerGoal conjunction into a list of goals
     flatten_conjunction(InnerGoal, GoalList),
@@ -2534,7 +2541,7 @@ compile_aggregate_all(Template, InnerGoal, Result, V0, Vf, Code) :-
     ;   BoundAfter0 = []
     ),
     mark_undone_scope_vars(V2, Vf, [Result|BoundAfter0]),
-    % For compound Templates, the construction code runs AFTER the
+    % For compound and constant Templates, the construction code runs AFTER the
     % inner-goal call but BEFORE end_aggregate captures.
     (   ConstructionCode == ""
     ->  FullInnerCode = InnerCode

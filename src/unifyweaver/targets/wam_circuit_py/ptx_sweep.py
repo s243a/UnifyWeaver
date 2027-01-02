@@ -28,7 +28,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -203,19 +203,16 @@ class Layout:
     a link goes from a level to a strictly higher one. The members of a loop
     must reach its parents but not its own count: a row of its own at level 0
     holds them, which ``component`` counts never read.
+
+    With ``wanted``, some of the nodes, only those have a column: a count is of
+    the wanted nodes below. ``n`` stays the number of nodes, ``columns`` is that
+    of the columns, and ``column`` is NO_ROW for a node without one.
     """
 
-    def __init__(self, n: int, node: np.ndarray, nxt: np.ndarray) -> None:
+    def __init__(self, n: int, node: np.ndarray, nxt: np.ndarray, wanted: Optional[np.ndarray] = None) -> None:
         self.seconds: Dict[str, float] = {}
         t = time.perf_counter()
-        node, nxt = np.asarray(node), np.asarray(nxt)
-        if not 0 <= n <= MAX_ITEMS or max(node.size, nxt.size) > MAX_ITEMS:
-            raise ValueError("the graph is too large for 32-bit positions")
-        if node.ndim != 1 or node.shape != nxt.shape or (node.size and {node.dtype.kind, nxt.dtype.kind} - set("iu")):
-            raise ValueError("links are two columns of whole numbers, as long as each other")
-        node, nxt = node.astype(np.int64), nxt.astype(np.int64)
-        if len(node) and (min(node.min(), nxt.min()) < 0 or max(node.max(), nxt.max()) >= n):
-            raise ValueError("a link names a node that isn't one of 1..nodes")
+        node, nxt = self._given(n, node, nxt)
         self.n = n
         links = _unique(node * n + nxt) if n else node
         node, nxt = (links // n, links % n) if n else (node, nxt)
@@ -260,11 +257,38 @@ class Layout:
         offset = np.arange(len(inside)) - np.repeat(np.cumsum(size[loops]) - size[loops], size[loops])
         seed_row = np.concatenate([self.row[up[~loop]], inside])
         seed_col = np.concatenate([first[down[~loop]], first[loops][inside] + offset])
+        self.columns = n
+        if wanted is not None:
+            seed_row, seed_col = self._narrow(np.asarray(wanted), seed_row, seed_col)
         order = np.lexsort((seed_row, seed_col))
         self.seed_row, self.seed_col = seed_row[order], seed_col[order]
         self.first_row = np.searchsorted(self.level, np.arange(self.level[-1] + 2 if self.rows else 1))
         self._lap("rows", t)
         self.check()
+
+    @staticmethod
+    def _given(n: int, node: np.ndarray, nxt: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        node, nxt = np.asarray(node), np.asarray(nxt)
+        if not 0 <= n <= MAX_ITEMS or max(node.size, nxt.size) > MAX_ITEMS:
+            raise ValueError("the graph is too large for 32-bit positions")
+        if node.ndim != 1 or node.shape != nxt.shape or (node.size and {node.dtype.kind, nxt.dtype.kind} - set("iu")):
+            raise ValueError("links are two columns of whole numbers, as long as each other")
+        node, nxt = node.astype(np.int64), nxt.astype(np.int64)
+        if len(node) and (min(node.min(), nxt.min()) < 0 or max(node.max(), nxt.max()) >= n):
+            raise ValueError("a link names a node that isn't one of 1..nodes")
+        return node, nxt
+
+    def _narrow(self, wanted: np.ndarray, seed_row: np.ndarray, seed_col: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Columns for the wanted nodes only, side by side in the order they had."""
+        if wanted.ndim != 1 or (wanted.size and (wanted.dtype.kind not in "iu" or wanted.min() < 0 or
+                                                 wanted.max() >= self.n or len(_unique(wanted)) != len(wanted))):
+            raise ValueError("the wanted nodes are some of 0..n-1, each once")
+        keep = np.zeros(self.n, bool)
+        keep[self.column[wanted]] = True
+        narrow = np.where(keep, np.cumsum(keep) - 1, NO_ROW)
+        self.column, self.columns = narrow[self.column], len(wanted)
+        here = keep[seed_col]
+        return seed_row[here], narrow[seed_col[here]]
 
     def _lap(self, name: str, since: float) -> float:
         now = time.perf_counter()
@@ -331,15 +355,15 @@ class Layout:
         source = np.repeat(np.arange(self.rows), np.diff(self.push_at))
         if (self.level[self.push] <= self.level[source]).any():
             raise AssertionError("a push doesn't go to a higher level")
-        if len(self.seed_col) and (self.seed_col.min() < 0 or self.seed_col.max() >= self.n
+        if len(self.seed_col) and (self.seed_col.min() < 0 or self.seed_col.max() >= self.columns
                                    or self.seed_row.max() >= self.rows):
             raise AssertionError("a seed lies outside the rows and columns")
-        if not np.array_equal(np.sort(self.column), np.arange(self.n)):
+        if not np.array_equal(np.sort(self.column[self.column != NO_ROW]), np.arange(self.columns)):
             raise AssertionError("two nodes share a column")
 
     @property
     def slices(self) -> int:
-        return -(-self.n // SLICE)
+        return -(-self.columns // SLICE)
 
     def launches(self, slices: int) -> Iterator[Launch]:
         """The columns in groups of ``slices`` slices. The rows a group may touch
@@ -348,7 +372,7 @@ class Layout:
             raise ValueError("a launch has at least one slice")
         t = time.perf_counter()
         width = slices * SLICE
-        groups = -(-self.n // width)
+        groups = -(-self.columns // width)
         touched = np.zeros(((groups + 63) // 64, self.rows), np.uint64)
         group = self.seed_col // width
         for w, bits in enumerate(touched):
@@ -390,7 +414,7 @@ class Layout:
         inner = self.row != NO_ROW
         per[inner] = counts[self.row[inner]]
         if own_loop == "included":           # a node on a loop, or linked to itself, is below itself
-            per += np.where(self.cyclic, self.size, 0)
+            per += np.where(self.cyclic, np.bincount(self.comp[self.column != NO_ROW], minlength=self.comps), 0)
         return per[self.comp]
 
 
@@ -400,10 +424,11 @@ class Gather:
     ``facts`` are the table's rows as Prolog has them: nodes 1..n, in order, a
     repeated fact as often as it is given. SWI counts a repeat in ``children/2``
     and goes over it in ``closest/2``, so both keep it; only the sweep's own
-    ``Layout`` drops it. Inside, nodes are 0..n-1.
+    ``Layout`` drops it. Inside, nodes are 0..n-1. ``native`` prepares both in
+    C++ (sweep_layout.py), with the same arrays.
     """
 
-    def __init__(self, pick: Mapping[str, Any], n: int, facts: np.ndarray) -> None:
+    def __init__(self, pick: Mapping[str, Any], n: int, facts: np.ndarray, *, native: Any = None) -> None:
         sweep, facts = pick["sweep"], np.asarray(facts)
         if sweep["own_loop"] != "excluded" or sweep["table"] != pick["table"]:
             raise ValueError("the sweep isn't one that this pick can read")
@@ -414,14 +439,14 @@ class Gather:
             return facts[:, k - 1].astype(np.int64) - 1
 
         self.n = n
-        self.layout = Layout(n, column(sweep["node"]), column(sweep["next"]))
+        self.layout = (native.layout if native else Layout)(n, column(sweep["node"]), column(sweep["next"]))
         t = time.perf_counter()
         asker, offered = column(pick["asker"]), column(pick["offered"])
         counted = column(pick["degree"]) if pick["degree"] else asker[:0]
         for c in (asker, offered, counted):
             if len(c) and not 0 <= c.min() <= c.max() < n:
                 raise ValueError("a fact names a node that isn't one of 1..nodes")
-        self.at, self.to = _csr(n, asker, offered)
+        self.at, self.to = (native.csr if native else _csr)(n, asker, offered)
         self.degree = np.bincount(counted, minlength=n)
         self.row_of = self.layout.row[self.layout.comp]      # a node's count, by way of its component
         self.check()
@@ -668,31 +693,42 @@ def _pick_ops(pick: Mapping[str, Any]) -> List[List[Any]]:
 
 def simulate_pick(pick: Mapping[str, Any], gather: Gather, counts: np.ndarray) -> np.ndarray:
     """The answer of every node, 0 for none, from the count of every row."""
+    def closure() -> np.ndarray:
+        row = gather.row_of[gather.to]
+        value = np.zeros(len(row), np.int64)
+        value[row != NO_ROW] = counts[row[row != NO_ROW]]
+        return value
+
+    return pick_by_ops(pick, gather.n, np.repeat(np.arange(gather.n), np.diff(gather.at)), gather.to,
+                       {"degree": lambda: gather.degree[gather.to], "closure": closure})
+
+
+def pick_by_ops(pick: Mapping[str, Any], n: int, asker: np.ndarray, to: np.ndarray,
+                load: Mapping[str, Callable[[], np.ndarray]]) -> np.ndarray:
+    """The ops over all links ``asker -> to`` at once, in the order of each asker's own."""
     ops = _pick_ops(pick)
-    asker = np.repeat(np.arange(gather.n), np.diff(gather.at))
     here, regs = np.arange(len(asker)), {}                 # the links still in, in order
     for op, *arg in ops:
-        if op == "ld_count" and arg[1] == "degree":
-            regs[arg[0]] = gather.degree[gather.to]
-        elif op == "ld_count":
-            row = gather.row_of[gather.to]
-            value = np.zeros(len(row), np.int64)
-            value[row != NO_ROW] = counts[row[row != NO_ROW]]
-            regs[arg[0]] = value
+        if op == "ld_count":
+            regs[arg[0]] = load[arg[1]]()
         elif op == "skip_unless":
             here = here[~OUTSIDE[arg[0]][1](regs[arg[1]][here], arg[2])]
     here = here[np.lexsort((here, regs[ops[-1][1]][here], asker[here]))]
-    picks = np.zeros(gather.n, np.uint32)
+    picks = np.zeros(n, np.uint32)
     who, first = np.unique(asker[here], return_index=True)
-    picks[who] = gather.to[here[first]] + 1
+    picks[who] = to[here[first]] + 1
     return picks
 
 
 PICK_PARAMS = (("at", "u64"), ("to", "u64"), ("degree", "u64"), ("row_of", "u64"), ("counts", "u64"),
                ("picks", "u64"), ("nodes", "u32"))
+# The same pick over tables that change (ptx_sweep_diffs.py): a node's links are the
+# ``used`` words from ``at``, gaps among them, and ``spans`` has every node's count.
+LIVE_PICK_PARAMS = (("at", "u64"), ("used", "u64"), ("to", "u64"), ("degree", "u64"), ("spans", "u64"),
+                    ("picks", "u64"), ("nodes", "u32"))
 
 
-def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET,
+def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET, live: bool = False,
                   ptx_version: str = DEFAULT_PTX_VERSION, kernel_name: str = PICK_NAME) -> str:
     """The pick as a kernel: thread ``i`` of the launch answers for node ``i``.
 
@@ -700,7 +736,11 @@ def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET,
     once, with the number 1.. of the node picked or 0. No thread writes what
     another touches. Counts and degrees are below 2^31, so the first link that
     gets as far as ``keep_min`` beats the key that a thread starts with.
+
+    ``live`` is for ``LIVE_PICK_PARAMS``: a word NO_ROW in a node's links is a gap,
+    and a count is read by the node itself, not by way of ``row_of``.
     """
+    params = LIVE_PICK_PARAMS if live else PICK_PARAMS
     ops = _pick_ops(pick)
     regs = [op[1] for op in ops if op[0] == "ld_count"]
 
@@ -711,6 +751,8 @@ def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET,
     def visit_op(op: str, *arg: Any) -> List[str]:
         if op == "ld_count" and arg[1] == "degree":
             return load(f"%{arg[0]}", "degree", "%p1")
+        if op == "ld_count" and live:
+            return load(f"%{arg[0]}", "spans", "%p1")
         if op == "ld_count":
             return [*load("%row", "row_of", "%p1"),
                     f"    mov.u32 %{arg[0]}, 0;",
@@ -724,7 +766,7 @@ def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET,
         return [f"    setp.ge.u32 %p, %{arg[0]}, %least;", "    @%p bra $LINK;",
                 f"    mov.u32 %least, %{arg[0]};", "    add.u32 %best, %p1, 1;"]
 
-    pointers = [name for name, ty in PICK_PARAMS if ty == "u64"]
+    pointers = [name for name, ty in params if ty == "u64"]
     return "\n".join([
         f".version {ptx_version}",
         f".target {target}",
@@ -732,7 +774,7 @@ def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET,
         "",
         f"// {pick['predicate']}: a pick over {pick['table']} by the counts of {pick['sweep']['predicate']}",
         f".visible .entry {kernel_name}(",
-        *[f"    .param .{ty} p_{name}{',' if name != PICK_PARAMS[-1][0] else ''}" for name, ty in PICK_PARAMS],
+        *[f"    .param .{ty} p_{name}{',' if name != params[-1][0] else ''}" for name, ty in params],
         ")",
         "{",
         f"    .reg .u64 {', '.join('%' + p for p in pointers)}, %here, %off;",
@@ -751,7 +793,8 @@ def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET,
         "    setp.ge.u32 %p, %node, %nodes;",
         "    @%p bra $DONE;",
         *load("%e", "at", "%node"),
-        "    ld.global.u32 %end, [%here+4];",
+        *([*load("%end", "used", "%node"), "    add.u32 %end, %end, %e;"] if live else
+          ["    ld.global.u32 %end, [%here+4];"]),
         f"    mov.u32 %least, {NO_ROW};",
         "    mov.u32 %best, 0;",
         "",
@@ -761,6 +804,7 @@ def emit_pick_ptx(pick: Mapping[str, Any], *, target: str = DEFAULT_TARGET,
         "    @%p bra $ANSWER;",
         *load("%p1", "to", "%e"),
         "    add.u32 %e, %e, 1;",
+        *(["    // a gap", f"    setp.eq.u32 %p, %p1, {NO_ROW};", "    @%p bra $LINK;"] if live else []),
         *[line for op in ops for line in [f"    // {' '.join(map(str, op))}"] + visit_op(*op)],
         "    bra $LINK;",
         "",
@@ -902,16 +946,26 @@ class SweepOp:
         began = time.perf_counter()
         for name in ("state", "counts"):                      # once, not per launch
             self._check(cu.cuMemsetD32(self._at(name), 0, self.buffers[name][1] // 4))
+        self._check(cu.cuCtxSynchronize())
+        parts = {"clear": time.perf_counter() - began, "lists": 0.0, "send": 0.0}
         self.launch_ms = []
-        for launch in layout.launches(self.slices):
+        launches = layout.launches(self.slices)
+        while True:
+            t = time.perf_counter()
+            launch = next(launches, None)
+            parts["lists"] += time.perf_counter() - t
+            if launch is None:
+                break
+            t = time.perf_counter()
             self._put("rows", launch.rows)
             self._put("levels", launch.levels)
             self._put("seeds", launch.seeds)
+            parts["send"] += time.perf_counter() - t
             self.launch_ms.append(self._launch(self.fn, launch.slices, THREADS, PARAMS,
                                                (len(launch.levels) - 1, launch.column, self.slices)))
             if limit is not None and time.perf_counter() - began > limit:
                 raise TimeoutError(f"over {limit} seconds after {len(self.launch_ms)} launches")
-        self.seconds["launches"] = sum(self.launch_ms) / 1e3
+        self.seconds.update(parts, launches=sum(self.launch_ms) / 1e3)
         self.seconds["sweep"] = time.perf_counter() - began
         self.check_margins()                                  # nothing is to read a damaged sweep
         self.swept = True
@@ -920,7 +974,10 @@ class SweepOp:
         """The count of every row, read back from a whole sweep."""
         if not self.swept:
             raise RuntimeError("there are no counts of a whole sweep on the card")
-        return self._get(self._at("counts"), self.layout.rows)
+        t = time.perf_counter()
+        counts = self._get(self._at("counts"), self.layout.rows)
+        self.seconds["read"] = time.perf_counter() - t
+        return counts
 
     def run(self, *, limit: Optional[float] = None) -> np.ndarray:
         """The sweep, and the count of every row."""
@@ -975,12 +1032,13 @@ class PickOp(SweepOp):
         if not self.swept:
             raise RuntimeError("there are no counts of a whole sweep on the card")
         self._check(self.cu.cuCtxSetCurrent(self.ctx))
-        n = self.gather.n
+        n, t = self.gather.n, time.perf_counter()
         self._check(self.cu.cuMemsetD32(self._at("picks"), NO_ROW, self.buffers["picks"][1] // 4))
         self.pick_ms = self._launch(self.pick_fn, -(-n // THREADS), THREADS, PICK_PARAMS, (n,)) if n else 0.0
         picks = self._get(self._at("picks"), n)
         if (picks > n).any():                                 # NO_ROW too: the kernel writes every one
             raise AssertionError("a node has no answer written, or one that is no node")
+        self.seconds["pick"] = time.perf_counter() - t
         return picks
 
     def run(self, *, limit: Optional[float] = None) -> np.ndarray:

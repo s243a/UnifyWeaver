@@ -152,7 +152,8 @@ first solution (`G = member(X, [1,2,3]), findall(X, call(G), L)` gives
 `[1]`; SWI `[1,2,3]`; the same over a fact predicate). The cell machine
 reproduces the `Value` machine's `call_goal_key` there. It is a parity bug
 of both machines, for its own fix; `bagof_var_witness` calls bagof directly
-in the findall goal so that it tests the grouping.
+in the findall goal so that it tests the grouping. Fixed since (D181):
+`wam_rust_call_catch_answers.md`.
 
 ## 3. Limits
 

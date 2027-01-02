@@ -585,6 +585,7 @@ ct_skip(elixir, bagof_term).
 ct_skip(elixir, bagof_inner).
 ct_skip(elixir, bagof_sum).
 ct_skip(elixir, bagof_result).
+ct_skip(elixir, bagof_fixed).
 % fsharp, scala: integers have 32 bits, so the program does not compile.
 ct_skip(scala, agg_big).
 ct_skip(fsharp, agg_big).
@@ -593,6 +594,7 @@ ct_skip(fsharp_functions, agg_big).
 % are tested in test_wam_rust_r6b_meta_on_cells.pl.
 ct_skip(rust, bagof_sum).
 ct_skip(rust, bagof_result).
+ct_skip(rust, bagof_fixed).
 % haskell: arg/3 into the argument's own variable binds that variable to
 % itself, and the program loops (2026-12-26).
 ct_skip(haskell, arg_self).
@@ -658,6 +660,20 @@ ct_xfail(fsharp, findall_partly, wrong([open, rest, last, term, inner, fresh, ba
 ct_xfail(fsharp_functions, findall_partly, wrong([open, rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
 ct_xfail(haskell, findall_partly, wrong([open, rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
 ct_xfail(wat, findall_partly, wrong([rest, last, term, inner, fresh, bag, set, mismatch, short, long])).
+% findall_fixed, bagof_fixed (measured 2027-01-01, every query): a constant
+% template. The same queries are wrong when the template is a variable that the
+% goal binds to the constant: c, scala: no aggregate_all/3, as in agg_inner; c:
+% no floats, and the called bagof/3 as in bagof_inner. go: [] in an answer, and
+% no groups. r: the groups of a called bagof/3. wat: no lists and floats.
+ct_xfail(c, findall_fixed, wrong([float, bag, set, sum, sum_none, max, min])).
+ct_xfail(scala, findall_fixed, wrong([set, sum, sum_none, max, min])).
+ct_xfail(go, findall_fixed, wrong([nil, inner])).
+ct_xfail(wat, findall_fixed, wrong([number, float, nil, none, branch, inner, conj, bag, set])).
+ct_xfail(c, bagof_fixed, wrong([all, group, group_split])).
+ct_xfail(scala, bagof_fixed, wrong([all, set, group, group_next])).
+ct_xfail(go, bagof_fixed, wrong([group, group_next])).
+ct_xfail(r, bagof_fixed, wrong([group_next])).
+ct_xfail(r_functions, bagof_fixed, wrong([group_next])).
 % agg_inner, agg_expr, bagof_inner (measured 2026-12-27, every query): the same
 % faults as in the clause body. c, scala: every kind of aggregate_all/3 collects
 % a list, or fails. wat: no lists, and one accumulator for nested aggregates.
@@ -749,8 +765,6 @@ ct_xfail(go, head_collect, wrong([pair_sum, nested])).
 ct_xfail(c, head_collect, wrong([pair_count, pair_set, pair_sum, thr, set_new, twin])).
 ct_xfail(r, head_collect, wrong([three, thr, twin, nested])).
 ct_xfail(r_functions, head_collect, wrong([three, thr, twin, nested])).
-ct_xfail(Target, head_collect, wrong([twin, nested])) :-
-    member(Target, [fsharp, fsharp_functions]).
 % head_lists (measured 2026-12-28, every query). next: member/2 gives its first
 % answer only. open, not_open: a list with an open tail counts as ended. elixir:
 % member/2 does not find a term in a list of terms. wat: the head as above.
@@ -766,17 +780,13 @@ ct_xfail(wat, head_lists, wrong([first, second, not_first, not_second, term, not
 % for the shorter list. two_then_*: where the goal has another answer, the query
 % ends with success, whatever it asks (cpp, r). The others: no clauses found for
 % the goal. python: a failure in the goal of catch/3 ends the program (a skip).
-% wat: no catch/3.
+% wat: no catch/3. rust has been right since D181.
 ct_xfail(Target, catch_goal, wrong([redo, every, only_first, go_on, go_on_none])) :-
-    member(Target, [haskell, go, rust]).
+    member(Target, [haskell, go]).
 ct_xfail(Target, catch_goal, wrong([some, caught, next, first, redo, every, go_on, go_on_none])) :-
     member(Target, [scala, c]).
-% javascript catch_goal: first-solution catch/3. some, caught, next and first
-% now match SWI. redo, every, go_on and go_on_none still need a later answer.
-% only_first asks for the shorter list and was false on the base only because
-% catch/3 failed entirely; with first-solution catch it is true, while SWI
-% redos and expects false.
-ct_xfail(javascript, catch_goal, wrong([redo, every, only_first, go_on, go_on_none])).
+% javascript catch_goal: goal and recovery redo now match SWI, including
+% redo, every, only_first, go_on and go_on_none.
 ct_xfail(cpp, catch_goal, wrong([two_then_fail, two_then_none, only_first, go_on_none])).
 ct_xfail(Target, catch_goal, wrong([caught, two_then_fail, two_then_none, only_first, go_on_none])) :-
     member(Target, [r, r_functions]).
@@ -785,7 +795,7 @@ ct_skip(wat, catch_goal).
 % No bagof/3 and setof/3: the shared compiler says so.
 ct_xfail(Target, Program, build_error(unsupported_aggregate(bagof/3))) :-
     member(Target, [python, haskell, fsharp, fsharp_functions, wat]),
-    member(Program, [bagof_term, bagof_inner, bagof_sum, bagof_result]).
+    member(Program, [bagof_term, bagof_inner, bagof_sum, bagof_result, bagof_fixed]).
 % bagof_term: the called bagof/3 runs its goal as a term, and a findall/3 in
 % such a goal fails. elixir: it crashes, which is not a wrong answer (a skip).
 ct_xfail(c, bagof_term, wrong([bag, set, hat])).

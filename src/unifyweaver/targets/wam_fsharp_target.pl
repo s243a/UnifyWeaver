@@ -832,12 +832,7 @@ and applyAggregation (typ: string) (vals: Value list) : Value option =
     | "count"   -> Some (Integer (List.length vals))
     | "max"     -> best 1
     | "min"     -> best -1
-    | "set"     ->
-        let addNew acc v =
-            match acc with
-            | last :: _ when compareValue last v = 0 -> acc
-            | _ -> v :: acc
-        Some (VList (List.sortWith compareValue vals |> List.fold addNew [] |> List.rev))
+    | "set"     -> Some (VList (setOfCopies vals))
     | _         -> Some (VList vals)'.
 
 % ============================================================================
@@ -1779,15 +1774,11 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         | Some (Float _) -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
-    // is_list/1 — type check for proper lists. Since F# VList is a flat
-    // Value list (head/tail items, not cons cells), VList _ already means
-    // a proper list (empty or non-empty). Atom "[]" also counts as the
-    // empty list per Prolog convention.
+    // is_list/1 — type check for proper lists, in either encoding.
     | BuiltinCall ("is_list/1", _) ->
-        match getReg 1 s with
-        | Some (VList _)      -> Some { s with WsPC = s.WsPC + 1 }
-        | Some (Atom "[]")    -> Some { s with WsPC = s.WsPC + 1 }
-        | _ -> None
+        match getReg 1 s |> Option.bind (flattenList s) with
+        | Some _ -> Some { s with WsPC = s.WsPC + 1 }
+        | None   -> None
 
     // write/1 / display/1 — print the dereferenced value to stdout.
     // Mirrors the Rust write/1 + display/1 fast-path (both use Display
@@ -1940,13 +1931,14 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
             match bindOutput 2 (VList chars) s with
             | None    -> None
             | Some s1 -> Some { s1 with WsPC = s1.WsPC + 1 }
-        | Some (Unbound _), Some (VList items) ->
+        | Some (Unbound _), Some listVal ->
             let folder acc v =
                 match acc, derefVar s.WsBindings v with
                 | Some (sb: System.Text.StringBuilder), Atom c when c.Length = 1 ->
                     Some (sb.Append(c))
                 | _ -> None
-            match List.fold folder (Some (System.Text.StringBuilder())) items with
+            match flattenList s listVal
+                  |> Option.bind (List.fold folder (Some (System.Text.StringBuilder()))) with
             | Some sb ->
                 match bindOutput 1 (Atom (sb.ToString())) s with
                 | None    -> None
@@ -2054,8 +2046,8 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // ========================================================================
     // Reference: templates/targets/go_wam/state.go.mustache.  These all
     // operate on F#''s VList shape (a flat Value list).  Standard-order
-    // comparisons use the runtime compareValue helper (defined in
-    // WamTypes.fs alongside copyTermWalk and friends) rather than the
+    // comparisons use the runtime compareTerms helper (defined in
+    // WamTypes.fs alongside copyTerm and friends) rather than the
     // Value type''s CustomComparison override, which has a recursive
     // CompareTo implementation that is not safe for the hot path.
 
@@ -2141,10 +2133,11 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // attempts unifyVal on each in turn.  The first successful split
     // commits; if more remain, a SelectRetry CP is pushed so backtrack
     // resumes through resumeBuiltin (SelectRetry arm above) and tries
-    // the next candidate.
+    // the next candidate.  The list has to be a proper one, in either
+    // encoding.
     | BuiltinCall ("select/3", _) ->
-        match getReg 1 s, getReg 2 s with
-        | Some elem_, Some (VList items) ->
+        match getReg 1 s, getReg 2 s |> Option.bind (flattenList s) with
+        | Some elem_, Some items ->
             let rec splits prefix rest =
                 match rest with
                 | [] -> []
@@ -2199,20 +2192,11 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         | _ -> None
 
     // sort/2 — standard-order sort with dedup. msort/2 — same sort
-    // without dedup. Both use compareValue (the runtime helper) for the
-    // sort key.
+    // without dedup. Both go by compareTerms.
     | BuiltinCall ("sort/2", _) ->
         match flattenList s s.WsRegs.[1] with
         | Some items ->
-            let deref_ = items |> List.map (derefVar s.WsBindings)
-            let sorted = deref_ |> List.sortWith compareValue
-            let rec dedup xs =
-                match xs with
-                | []                              -> []
-                | [x]                             -> [x]
-                | x :: y :: rest when compareValue x y = 0 -> dedup (x :: rest)
-                | x :: rest                       -> x :: dedup rest
-            match bindOutput 2 (VList (dedup sorted)) s with
+            match bindOutput 2 (VList (sortTerms s true items)) s with
             | None    -> None
             | Some s1 -> Some { s1 with WsPC = s1.WsPC + 1 }
         | _ -> None
@@ -2220,8 +2204,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     | BuiltinCall ("msort/2", _) ->
         match flattenList s s.WsRegs.[1] with
         | Some items ->
-            let sorted = items |> List.map (derefVar s.WsBindings) |> List.sortWith compareValue
-            match bindOutput 2 (VList sorted) s with
+            match bindOutput 2 (VList (sortTerms s false items)) s with
             | None    -> None
             | Some s1 -> Some { s1 with WsPC = s1.WsPC + 1 }
         | _ -> None
@@ -2231,7 +2214,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     | BuiltinCall ("compare/3", _) ->
         match getReg 2 s, getReg 3 s with
         | Some a, Some b ->
-            let c = compareValue a b
+            let c = compareTerms s a b
             let order = if c < 0 then Atom "<" elif c > 0 then Atom ">" else Atom "="
             match bindOutput 1 order s with
             | None    -> None
@@ -2241,22 +2224,22 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // @</2, @=</2, @>/2, @>=/2 — standard-order comparison predicates.
     | BuiltinCall ("@</2", _) ->
         match getReg 1 s, getReg 2 s with
-        | Some a, Some b when compareValue a b < 0 -> Some { s with WsPC = s.WsPC + 1 }
+        | Some a, Some b when compareTerms s a b < 0 -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
     | BuiltinCall ("@=</2", _) ->
         match getReg 1 s, getReg 2 s with
-        | Some a, Some b when compareValue a b <= 0 -> Some { s with WsPC = s.WsPC + 1 }
+        | Some a, Some b when compareTerms s a b <= 0 -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
     | BuiltinCall ("@>/2", _) ->
         match getReg 1 s, getReg 2 s with
-        | Some a, Some b when compareValue a b > 0 -> Some { s with WsPC = s.WsPC + 1 }
+        | Some a, Some b when compareTerms s a b > 0 -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
     | BuiltinCall ("@>=/2", _) ->
         match getReg 1 s, getReg 2 s with
-        | Some a, Some b when compareValue a b >= 0 -> Some { s with WsPC = s.WsPC + 1 }
+        | Some a, Some b when compareTerms s a b >= 0 -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
     // =/2 — explicit unification. Delegates to the local unifyVal helper
@@ -2375,8 +2358,10 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                  WsAggAccum = [] }
 
     | EndAggregate valReg ->
-        let v = getReg valReg s |> Option.defaultValue (Integer 0) |> derefVar s.WsBindings
-        let s1 = { s with WsAggAccum = v :: s.WsAggAccum }
+        // A copy: backtracking undoes the bindings that the answer is made of,
+        // and no two answers share a variable.
+        let v, s0 = copyTerm (getReg valReg s |> Option.defaultValue (Integer 0)) s
+        let s1 = { s0 with WsAggAccum = v :: s0.WsAggAccum }
         match backtrackInner s1 with
         | Some s2 -> Some s2
         | None    -> finalizeAggregate s1
@@ -2436,8 +2421,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     | BuiltinCall ("copy_term/2", _) ->
         match getReg 1 s with
         | Some tVal ->
-            let copy, newCtr, _ = copyTermWalk s.WsVarCounter Map.empty tVal
-            let s0 = { s with WsVarCounter = newCtr }
+            let copy, s0 = copyTerm tVal s
             match bindOutput 2 copy s0 with
             | None    -> None
             | Some s1 -> Some { s1 with WsPC = s1.WsPC + 1 }
@@ -2784,38 +2768,31 @@ and flattenList (s: WamState) (v: Value) : Value list option =
     // chooses Str(''[|]'') when the tail is unbound during build, so
     // even fully-ground source-level list literals can show up as
     // cons-cell chains after a SetVariable + PutStructure pair.
-    let rec walk acc v =
+    //
+    // A chain whose tail leads back into itself (L = [1|L]) is not a list
+    // either.  It can only do so through a bound variable, so a tail that is
+    // the same variable as `mark` ends the walk.  The mark moves on after
+    // 2, 4, 8, ... variables (Brent), which finds a loop of any length.
+    let rec walk acc mark left span v =
+        match v with
+        | Unbound vid when vid = mark -> None
+        | Unbound vid when left = 0   -> cell acc vid span (2 * span) v
+        | Unbound _                   -> cell acc mark (left - 1) span v
+        | _                           -> cell acc mark left span v
+    and cell acc mark left span v =
         match derefVar s.WsBindings v with
         | VList xs            -> Some (List.rev acc @ xs)
         | Atom "[]"           -> Some (List.rev acc)
-        | Str ("[|]", [h; t]) -> walk (h :: acc) t
+        | Str ("[|]", [h; t]) -> walk (h :: acc) mark left span t
         | _                   -> None
-    walk [] v
+    match v with
+    | VList xs -> Some xs
+    | _        -> walk [] System.Int32.MinValue 0 1 v
 
 and termEqual (a: Value) (b: Value) (s: WamState) : bool =
-    // Standard-order structural equality (Prolog ==/2): like unifyTerms
-    // but pure — no binding, no trail.  Derefs both sides through the
-    // bindings, normalises VList <-> Str ''[|]'' cons-cell list encoding
-    // (same equivalence as unifyTerms), treats unbound vars as equal
-    // only when they share the same var id.
-    let a = derefVar s.WsBindings a
-    let b = derefVar s.WsBindings b
-    match a, b with
-    | Unbound v1, Unbound v2 -> v1 = v2
-    | Unbound _, _           -> false
-    | _, Unbound _           -> false
-    | VList [], Atom "[]"    -> true
-    | Atom "[]", VList []    -> true
-    | VList (h1 :: t1), VList (h2 :: t2) ->
-        termEqual h1 h2 s && termEqual (VList t1) (VList t2) s
-    | VList (h :: t), Str ("[|]", [hb; tb]) ->
-        termEqual h hb s && termEqual (VList t) tb s
-    | Str ("[|]", [ha; ta]), VList (h :: t) ->
-        termEqual ha h s && termEqual ta (VList t) s
-    | Str (f1, a1), Str (f2, a2)
-        when f1 = f2 && List.length a1 = List.length a2 ->
-        List.forall2 (fun x y -> termEqual x y s) a1 a2
-    | x, y -> x = y
+    // ==/2: the terms are equal in the standard order, with no binding. Terms that
+    // have no order differ.
+    tryCompareTerms s.WsBindings a b = ValueSome 0
 
 and unifyVal (a: Value) (b: Value) (s: WamState) : WamState option =
     // Public unification entry — performs the recursive unification
@@ -3217,7 +3194,8 @@ and runNegationParallel (ctx: WamContext) (s: WamState) (entryPC: int) (elsePC: 
                 // wall-time win that Async.Choice alone provides.
                 let! token = Async.CancellationToken
                 let ctxC = { ctx with WcCancellationToken = Some token }
-                let snapshot = { s with WsPC = pc; WsCP = 0; WsCutBar = 0 }
+                // Registers of its own, as putReg writes them in place.
+                let snapshot = { s with WsPC = pc; WsCP = 0; WsCutBar = 0; WsRegs = Array.copy s.WsRegs }
                 if (run ctxC snapshot).IsSome then return Some ()
                 else return None
             }
@@ -3322,7 +3300,7 @@ and findEndAggregate (ctx: WamContext) (beginPC: int) : int =
 ///   sum     : numeric sum of per-branch sums
 ///   count   : sum of per-branch counts (each branch counts its hits)
 ///   bag     : concat of per-branch VLists
-///   set     : Set.ofList over the flattened bag, back to VList (dedup)
+///   set     : the flattened bag in standard order, each answer once
 ///   findall : same as bag — findall preserves duplicates and order
 ///   other   : fallback to VList of the raw per-branch results
 and combineParBranchResults (ms: MergeStrategy) (results: Value list) : Value =
@@ -3344,7 +3322,7 @@ and combineParBranchResults (ms: MergeStrategy) (results: Value list) : Value =
     | MergeSet ->
         let extract v = match v with VList items -> items | _ -> [v]
         let allItems = results |> List.collect extract
-        VList (List.distinct allItems)
+        VList (setOfCopies allItems)
     | MergeSequential ->
         VList results
 
@@ -3372,8 +3350,10 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
             // per-branch aggregate to AggResReg.  WsCP = 0 makes proceed
             // halt the branch.  WsAggAccum starts empty so the branch only
             // accumulates its own contribution.
+            // The registers are its own too, as putReg writes them in place.
             let snapshot = { s with
                                WsPC       = pc
+                               WsRegs     = Array.copy s.WsRegs
                                WsCPs      = branchCPs
                                WsCP       = 0
                                WsCutBar   = 0
@@ -3407,6 +3387,10 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
                     | v -> Some (derefVar final.WsBindings v)
                 else None))
         |> Array.toList
+    // The branches number their variables from the same counter, so the answers
+    // of each are copied here to have their own.
+    let perBranchValues, s =
+        perBranchValues |> List.mapFold (fun s v -> copyTerm v s) s
     let combined = combineParBranchResults af.AggMergeStrategy perBranchValues
     let retPC = af.AggReturnPC
     // Drop the consumed aggregate frame from WsCPs and bind combined to AggResReg.
@@ -4188,6 +4172,7 @@ compile_wam_predicate_to_fsharp(PredIndicator, WamCode, Options, Code) :-
     (   member(base_pc(BasePC), Options) -> true ; BasePC = 1 ),
     split_string(WamStr, "\n", "", Lines),
     wam_check_aggregates(PredIndicator, Lines),
+    fs_check_scratch(PredIndicator, Lines),
     wam_lines_to_fsharp(Lines, BasePC, InstrExprs, LabelExprs0),
     format(string(ModuleLabel), '("~w:~w/~w", ~w)', [Module, Pred, Arity, BasePC]),
     append(LabelExprs0, [ModuleLabel], LabelExprs),
@@ -4286,8 +4271,69 @@ wam_lines_to_fsharp([Line|Rest], PC, Instrs, Labels) :-
         )
     ).
 
+%% fs_check_scratch(+PredIndicator, +Lines) is det.
+%  Stops if the registers of an aggregate's template (`_XT<N>`, X100 and down)
+%  would meet the other registers of the predicate, or the end of the X bank.
+fs_check_scratch(PredIndicator, Lines) :-
+    findall(Kind-Int,
+            ( member(Line, Lines), sub_string(Line, _, _, _, "_XT"),
+              fs_line_register(Line, Kind, Int), Kind == scratch ),
+            Scratch),
+    (   Scratch == []
+    ->  true
+    ;   findall(Int, member(_-Int, Scratch), Ints),
+        min_list(Ints, Lowest),
+        (   Lowest > 100,
+            \+ ( member(Line, Lines), fs_line_register(Line, own, Own),
+                 between(Lowest, 200, Own) )
+        ->  true
+        ;   throw(error(representation_error(registers),
+                        context(PredIndicator, 'an aggregate with a large template in a large clause')))
+        )
+    ).
+
+%% fs_line_register(+Line, -Kind, -Int) is nondet.
+%  A register that the instruction on the line names, `scratch` for `_XT<N>` and
+%  `own` for any other. Constants, functors and labels are not registers, whatever
+%  their text is.
+fs_line_register(Line, Kind, Int) :-
+    fs_split_wam_line(Line, Tokens0),
+    delete(Tokens0, "", [Op|Operands]),
+    fs_register_operands(Op, Operands, Regs),
+    member(Reg, Regs),
+    fs_clean_comma(Reg, CReg),
+    (   sub_string(CReg, 0, _, _, "_XT") -> Kind = scratch ; Kind = own ),
+    fs_reg_name_to_int(CReg, Int).
+
+%% fs_register_operands(+Op, +Operands, -Registers) is semidet.
+%  The operands that wam_instr_to_fsharp/2 takes for registers.
+fs_register_operands(Op, [_, Reg], [Reg]) :-
+    memberchk(Op, ["get_constant", "get_integer", "get_structure",
+                   "put_constant", "put_structure"]), !.
+fs_register_operands(Op, [_|Regs], Regs) :-
+    memberchk(Op, ["arg", "begin_aggregate"]), !.
+fs_register_operands("not_member_const_atoms", [Reg|_], [Reg]) :- !.
+fs_register_operands(Op, Regs, Regs) :-
+    memberchk(Op, ["get_variable", "get_value", "get_list", "get_nil",
+                   "unify_variable", "unify_value",
+                   "put_variable", "put_value", "put_list", "put_structure_dyn",
+                   "set_variable", "set_value",
+                   "get_level", "cut", "end_aggregate",
+                   "not_member_list", "build_empty_set", "set_insert", "not_member_set"]).
+
 %% fs_reg_name_to_int(+RegName, -Int)
 %  A1-A99 → 1-99, X1-X99 → 101-199, Y1-Y99 → 201-299.
+%
+%  `_XT<N>` holds a compound argument while the template of an aggregate is put
+%  together. It is an X register, as the structure for it goes into the variable
+%  that it has (clearPutTarget), counted down from X100. fs_check_scratch/2 sees to
+%  it that it is none of the clause's own.
+fs_reg_name_to_int(Reg, Int) :-
+    atom_string(RegA, Reg),
+    atom_concat('_XT', NumA, RegA),
+    atom_number(NumA, Num),
+    !,
+    Int is 200 - Num.
 fs_reg_name_to_int(Reg, Int) :-
     atom_string(RegA, Reg),
     sub_atom(RegA, 0, 1, _, Bank),

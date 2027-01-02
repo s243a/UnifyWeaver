@@ -14,6 +14,12 @@
 % generates a real project and runs the actual compiled WamRuntime,
 % skipping gracefully when GHC/cabal are not available.
 %
+% The TPD4/TSPD5 native smokes below build the generated Cabal package,
+% including its declared hashmap/parallel/async dependencies. Prepare the
+% Hackage index with `cabal update` first (CI does this explicitly). No GHC
+% still skips these optional native legs; a present GHC with broken/missing
+% Cabal dependencies is a test failure, never a successful or skipped smoke.
+%
 % Usage: swipl -g run_tests -t halt tests/test_wam_haskell_target.pl
 
 :- use_module('../src/unifyweaver/targets/wam_haskell_target').
@@ -513,7 +519,7 @@ run_tpd4_generated_ghc_smoke_(Dir, Test) :-
         [ user:hs_tpd/4, user:hs_tpd_edge/2,
           user:hs_tpd_alt/4, user:hs_tpd_alt_edge/2
         ],
-        [module_name('uw_hs_tpd4_ghc_smoke')],
+        [module_name('uw-hs-tpd4-ghc-smoke')],
         Dir)),
     directory_file_path(Dir, 'src/WamRuntime.hs', RuntimePath),
     read_file_to_string(RuntimePath, RuntimeCode, []),
@@ -521,21 +527,16 @@ run_tpd4_generated_ghc_smoke_(Dir, Test) :-
         RuntimeCode,
         "nativeKernel_transitive_parent_distance edges source =",
         HandlerCount),
-    directory_file_path(Dir, 'Smoke.hs', SmokePath),
+    directory_file_path(Dir, 'src/Main.hs', SmokePath),
     write_tpd4_haskell_smoke(SmokePath),
-    directory_file_path(Dir, 'src', SourceDir),
-    atom_concat('-i', SourceDir, IncludeArg),
-    directory_file_path(Dir, 'tpd4-smoke', ExePath),
-    run_process_capture(
-        ghc,
-        ['--make', IncludeArg, SmokePath, '-o', ExePath,
-         '-main-is', 'Main', '-fforce-recomp'],
-        Dir,
-        CompileStatus,
-        CompileOut),
+    % Build the generated package, not bare GHC: its Cabal file declares
+    % hashmap/hashable, parallel and async dependencies used by the real runtime.
+    run_process_capture(cabal, ['build', '-j1', '--ghc-options=-O0'],
+                        Dir, CompileStatus, CompileOut),
     (   HandlerCount =:= 1,
         CompileStatus == exit(0)
-    ->  run_process_capture(ExePath, [], Dir, RunStatus, RunOut),
+    ->  run_process_capture(cabal, ['run', '-v0', '--ghc-options=-O0'],
+                            Dir, RunStatus, RunOut),
         (   RunStatus == exit(0),
             sub_string(RunOut, _, _, _, "OK haskell_tpd4_diamond_cycle")
         ->  pass(Test)
@@ -609,7 +610,7 @@ retract_tspd5_haskell_smoke_program :-
 run_tspd5_generated_ghc_smoke_(Dir, Test) :-
     once(wam_haskell_target:write_wam_haskell_project(
         [user:hs_tspd/5, user:hs_tspd_edge/2],
-        [module_name('uw_hs_tspd5_ghc_smoke'), use_hashmap(false)],
+        [module_name('uw-hs-tspd5-ghc-smoke'), use_hashmap(false)],
         Dir)),
     directory_file_path(Dir, 'src/WamRuntime.hs', RuntimePath),
     read_file_to_string(RuntimePath, RuntimeCode, []),
@@ -617,21 +618,16 @@ run_tspd5_generated_ghc_smoke_(Dir, Test) :-
         RuntimeCode,
         "nativeKernel_transitive_step_parent_distance edges source =",
         HandlerCount),
-    directory_file_path(Dir, 'Smoke.hs', SmokePath),
+    directory_file_path(Dir, 'src/Main.hs', SmokePath),
     write_tspd5_haskell_smoke(SmokePath),
-    directory_file_path(Dir, 'src', SourceDir),
-    atom_concat('-i', SourceDir, IncludeArg),
-    directory_file_path(Dir, 'tspd5-smoke', ExePath),
-    run_process_capture(
-        ghc,
-        ['--make', IncludeArg, SmokePath, '-o', ExePath,
-         '-main-is', 'Main', '-fforce-recomp'],
-        Dir,
-        CompileStatus,
-        CompileOut),
+    % Build the generated package, not bare GHC: its Cabal file declares
+    % hashmap/hashable, parallel and async dependencies used by the real runtime.
+    run_process_capture(cabal, ['build', '-j1', '--ghc-options=-O0'],
+                        Dir, CompileStatus, CompileOut),
     (   HandlerCount =:= 1,
         CompileStatus == exit(0)
-    ->  run_process_capture(ExePath, [], Dir, RunStatus, RunOut),
+    ->  run_process_capture(cabal, ['run', '-v0', '--ghc-options=-O0'],
+                            Dir, RunStatus, RunOut),
         (   RunStatus == exit(0),
             sub_string(RunOut, _, _, _, "OK haskell_tspd5_correlated")
         ->  pass(Test)

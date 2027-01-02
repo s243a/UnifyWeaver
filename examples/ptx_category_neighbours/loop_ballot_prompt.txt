@@ -1,0 +1,20 @@
+Each line below has a number and two Wikipedia category titles, A | B.
+
+For each line, answer one question: is A a part, a kind or a subtopic of B?
+
+  yes      A is a reasonable kind, part or specific topic under B. Someone browsing B would expect
+           to find A there as a topic of B, and not only as something related.
+  partly   The fit is real but incomplete: only some of A belongs under B, or A belongs there
+           only in one sense.
+  no       A doesn't belong under B. This includes B belonging under A instead, the two only
+           being related, and either title being about running Wikipedia and not a subject.
+  unsure   You don't know what a title means, so you can't say.
+
+Three examples: "Violins | Musical instruments" is yes. "History of Canada | Canada" is yes.
+"Musical instruments | Violins" is no.
+
+Go by the titles alone. Don't look anything up, and don't open other files. Judge every line by
+itself: the other lines are no hint, and nothing says how many of them are yes.
+
+Answer with one line for each line below, in the same order: its number, a space, and yes, partly,
+no or unsure. Write nothing else.

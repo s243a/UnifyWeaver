@@ -201,13 +201,15 @@ during build, because the tail must stay symbolic).  Every builtin
 that walks a list must accept both encodings.  The `flattenList`
 helper in `wam_fsharp_target.pl` (emitted into the runtime) does this
 once for all list-consuming builtins (`append/3`, `length/2`,
-`reverse/2`, `nth0/3`, `member/2`, ...).
+`reverse/2`, `nth0/3`, `member/2`, `select/3`, `is_list/1`, ...).
+It returns `None` for an open or improper list, and for a chain that
+leads back into itself (`L = [1|L]`).
 
 **Empty list equivalence.**  `VList []` and `Atom "[]"` both denote
 Prolog's empty list.  Both shapes appear because two materialisation
 paths produce them: `Atom` when the WAM emits a literal `[]` constant,
 `VList []` when an `addToBuilder` run collapses a `[H|[]]` to a
-singleton.  `unifyTerms` and `termEqual` both normalise across these
+singleton.  `unifyTerms` and `compareTerms` both normalise across these
 two shapes.  `GetConstant Atom "[]"` succeeds against either.
 
 ### WamState
@@ -376,14 +378,28 @@ runtime's `member/2` builtin pushes a `MemberRetry` CP on each
 successful unify; backtrack resumes with the remaining tail.  See
 #2415 for the full reasoning.
 
-### `==/2` and the two list encodings
+### Standard order and the two list encodings
 
-`==/2` uses a `termEqual` helper that derefs and normalises
-`VList <-> Str("[|]", _)` cons-cell shapes, *not* raw F# structural
-equality on the `Value` DU.  Without this, an `append`-built list
-compared not-equal to the literal `[1,2,3]` that appears in the
-caller, because the two materialise through different paths.
-See #2419.
+`compareTerms` is the standard order of terms, for `compare/3`,
+`@</2` and its kin, `==/2`, `sort/2`, `msort/2` and the `set` of an
+aggregate.  It is *not* the F# order or equality of the `Value` DU:
+
+- A list compares as `'[|]'(Item, Tail)` in both encodings, so an
+  `append`-built list equals the literal `[1,2,3]` in the caller
+  (see #2419), and `[1,2] @< [3]`.
+- It looks up bound variables at every level, not only the outermost.
+- As in SWI-Prolog, `[]` comes before every atom, and of an equal
+  integer and float the float comes first.  The atom `'[]'` is the
+  same value as `[]` here.
+- It ends for cyclic terms.  The order is that of the first place from
+  the left where two terms differ, and terms that differ nowhere are
+  equal.  Some cyclic terms have no first place: `X = f(X, 1)` and
+  `Y = f(Y, 2)` differ in the `1`, before that in the `1` of the `X`
+  inside, and so on.  Those are not equal (`==/2`), and to order them is
+  `error(representation_error(cyclic_term), _)`.  A sort raises it if two
+  of its items have no order, whichever way they stood before.
+  SWI-Prolog gives an order, but one that can go round in a circle with
+  other terms (seen with 9.0.4).
 
 ### `findall/3` requires `BeginAggregate` to seed its result reg
 
@@ -511,7 +527,11 @@ both modes), `copy_term/2`.
 **Aggregates:** `findall/3`, `bagof/3`, `setof/3` (via
 `BeginAggregate` / `EndAggregate` + `MergeStrategy` discriminated
 union; results materialise on backtrack until the aggregate frame
-is reached).
+is reached).  `EndAggregate` keeps a copy of each answer
+(`copyTerm`, which is also `copy_term/2`): every bound variable in it
+is replaced by its value, because backtracking undoes the binding,
+and every unbound one by a new variable.  A cyclic term cannot be
+copied: `error(representation_error(cyclic_term), _)`.
 
 **Atom / string:** `atom_codes/2`, `atom_chars/2`, `atom_length/2`,
 `atom_concat/3`, `atom_string/2`, `atom_number/2`, `number_codes/2`,
