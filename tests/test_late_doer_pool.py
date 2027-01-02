@@ -151,10 +151,15 @@ class Review(unittest.TestCase):
                          {("gemini", "late1"): 18, ("claude", "late1"): 0, ("gemini", "late2"): 18, ("claude", "late2"): 16})
         self.assertFalse(any(x[0] == "T" for v in rows.values() for x in v))
 
-    def test_no_version_2_reading_is_claimed_before_there_is_one(self):
-        if not R.BACK.exists():
-            with self.assertRaises(FileNotFoundError):
-                R.main(["gate"])
+    def test_the_reading_that_came_back_says_what_the_readme_says(self):
+        """Right every time, and one reader calls five passages awkward, so the gate stays shut."""
+        said = R.replies()
+        got = {(r, k): R.check(said[r][k], part) for r in S.READERS for k, part in R.PACKETS.items()}
+        self.assertFalse(any(wrong for wrong, _ in got.values()))
+        self.assertEqual({key: len(odd) for key, (_, odd) in got.items()},
+                         {("gemini", "late1"): 0, ("claude", "late1"): 4, ("gemini", "late2"): 0, ("claude", "late2"): 6})
+        self.assertEqual({x.split(":")[0] for _, odd in got.values() for x in odd}, {"A4 side", "B4 side", "E6 nested", "E6 side", "E8 side"})
+        self.assertEqual(R.main(["gate"]), 1)
 
     def test_the_shapes_test_keeps_its_own_lock(self):
         import shape_read

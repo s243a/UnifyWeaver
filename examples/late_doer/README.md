@@ -43,9 +43,23 @@ What the new frame changes in the plan (`docs/proposals/LATE_DOER_TEST.md`, whic
 
 Version 1 is kept: `late_lists_v1.json`, `late_packets_v1.json` and `late_readings_v1.json`. Its gate can be run again at commit `a4b2c1d72`.
 
-**Readings of version 2 so far.** Claude readers started inside the project tried the drafts. They named the right partner every time, and six phrases were smoothed after that; the last of these (in E5, E6 and E7) haven't been read again. They know the project's notes, so this doesn't count as fresh.
+**Before the fresh reading.** Claude readers started inside the project tried the drafts. They named the right partner every time, and several phrases were smoothed after that; the last of these (in E5, E6 and E7) haven't been read again. They know the project's notes, so this doesn't count as fresh.
 
-**The fresh reading of version 2 needs John's yes.** Gemini and Claude each read both whole lists in new sessions on his PC, 104 and 32 questions, one for each pair in every passage. Nothing is carried over from version 1. The packets and their answers are pinned in `late_packets_v2.json`. Steps are those of `../sentence_shape_transfer/READING.md`, with `late_read.py` in place of `shape_read.py`:
+**The fresh reading of version 2, done once on Jan 2: the gate fails again, by less.** Gemini and Claude each read both whole lists in new sessions on John's PC, 104 and 32 questions, one for each pair in every passage. Nothing was carried over from version 1. `late_readings_v2.json` has what came back.
+
+| Version 2 | Gemini, `one` | Claude, `one` | Gemini, `two` | Claude, `two` |
+|---|---:|---:|---:|---:|
+| Wrong or unclear partner | 0 | 0 | 0 | 0 |
+| Marked awkward | 0 | 4 | 0 | 6 |
+
+Claude marks five of the 72 passages, two questions each, and Gemini none:
+
+- **A4 and B4 side by side** (*on that very same evening*). These two are word for word as in version 1, where neither reader marked them.
+- **E6 nested** (*was first defended some time after*), **E6 side by side** (*and equally, if*) and **E8 side by side** (*and if in turn*). These are new in version 2.
+
+So no BERT model reads version 2. What comes next waits for John's word.
+
+The packets and their answers are pinned in `late_packets_v2.json`. Steps are those of `../sentence_shape_transfer/READING.md`, with `late_read.py` in place of `shape_read.py`:
 
 ```bash
 python3 examples/late_doer/late_review.py make WORK/packets
