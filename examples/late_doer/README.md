@@ -1,6 +1,6 @@
 # Late-doer sentences
 
-Sentences for a practice test of where a fixed readout loses *who did it with whom*. Plan: `docs/proposals/LATE_DOER_TEST.md`. **No BERT model has read them, and nothing is trained.**
+Sentences for a practice test of where a fixed readout loses *who did it with whom*. Plan: `docs/proposals/LATE_DOER_TEST.md`. **No BERT model has read them, and nothing is trained.** The code of part 1 is here and its gate is shut: see the last section.
 
 | List | Use | Wordings | Sets of people | Sentences |
 |---|---|---:|---:|---:|
@@ -100,3 +100,35 @@ python3 examples/late_doer/late_review.py gate            # each list's verdict,
 ```
 
 Nothing pinned is ever written over.
+
+## Part 1's run: written, rehearsed, not run
+
+`late_plan.py` holds every rule, fixed before the run, and `results/late_plan_v1.json` is the pinned copy. `late_run.py` is the run. **It trains nothing:** the 12 readouts and the two controls without BERT are those of the shapes test's development run, each known by its digest.
+
+| What could go wrong | What the code does |
+|---|---|
+| BERT reads list two | its only way in takes list one's planned inputs, whole and in order, by digest. The run never makes a sentence of list two |
+| Another readout, model, library or setting | compared with the development report before BERT reads anything |
+| A control has changed | both must give the development report's own numbers again, before BERT reads anything |
+| Layers out of order | each of BERT's layers is watched on eight of the sentences and must match the 13 states in order |
+| A twin is broken | at layer 0 its two margins must be opposite numbers, for every readout, or the run stops |
+| It is run twice | a mark is made right before BERT reads, and the folder can't be used again, also after a stop |
+| The code differs from what was checked | only `late_gate.json` may differ from the reviewed commit |
+
+**How it is read.** The partner readout at layers 8 to 10, three seeds averaged, nested shape. A cell fails at 0.65 or less and holds at 0.80 or more. **If D doesn't fail, no clue is read at all.** G is compared only with D's first person, and read only if D fails for that person too. Every family, seed, layer and other readout is in the report beside it, without clues.
+
+**Two things to keep in mind:**
+
+- **One half at layer 0 holds for a twin, not for one shape.** In one family the nested shape alone can sit a little above or below it. The report shows layer 0 everywhere.
+- **The simple control's numbers on these sentences are known already,** because it never needs BERT and a rehearsal prints them. It gets nearly every nested sentence right and many side-by-side ones wrong, so it mostly answers *nested*. No rule was changed after that.
+
+```bash
+cd examples/sentence_shape_transfer      # a rehearsal of the development run, on made-up states
+python3 shape_run.py develop --made-up --limit 30 --work /tmp/D1 --out /tmp/D1.json
+cd ../late_doer
+python3 late_run.py --made-up --limit 30 --world "late and apart" --from /tmp/D1 --developed /tmp/D1.json --work /tmp/D2 --out /tmp/D2.json
+```
+
+**Rehearsed on made-up states:** with the failure planted in D to G, D comes out at 0.51 and A to C at 0.92 or more, and the clue is *late and apart together*. With no failure planted, D comes out at 0.93 and the run says stop. These numbers say nothing about BERT. A random tiny BERT went through the whole path too.
+
+The real run (`late_run.py --real`) waits for John's own yes in `late_gate.json`.

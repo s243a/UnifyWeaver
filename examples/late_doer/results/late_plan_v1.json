@@ -1,0 +1,161 @@
+{
+ "format": "late_doer_plan/1",
+ "rules": {
+  "what it is": "a practice test that looks for clues. It confirms nothing, and speaks of a fixed readout, not of what BERT holds",
+  "nothing is trained": "the 12 readouts, their scales and the two controls without BERT are those of the development run, by digest",
+  "sentences": "list one only. BERT's only way in takes the planned inputs of list one by digest, whole and in order, and nothing else",
+  "readout that counts": "partner, each layer at its own epoch, the three seeds averaged. The other arms, the one epoch for all layers and each seed stand beside it. No seed, layer or arm is chosen by its score",
+  "share of a cell": "in one family and one shape: the mean over 8 sets of people, 4 orders and the people asked. Families weigh the same",
+  "main number": "(D - C) - (B - A) in the nested shape, mean over layers 8, 9 and 10, in each family by itself, then the mean of the four",
+  "a cell fails": "its nested share at layers 8 to 10 is 0.65 or less",
+  "a cell holds": "that share is 0.80 or more. Between the two it is unclear",
+  "stop": "if D doesn't fail, no cell is given a clue, and no other failure is looked for. Part 2 would need another hard case",
+  "clues": "a line of the table is read only if D fails. G is read only if D also fails for the first person asked alone",
+  "G": "only the first person is asked about, and G is compared only with D's first person",
+  "two counts": "with all families, and without the whole family of any passage that even one reader marked. If they differ, the result hangs on the wording",
+  "layer 0": "for every partner arm, seed, readout, wording, order and question the two margins of a twin must be opposite numbers, or the run stops. So each twin gives exactly one half",
+  "without BERT": "the simple and the strong control of the development run, as they are. G's other verb is a word they never saw. Before BERT reads anything they must give the development report's own numbers again",
+  "order of layers": "before the sentences are read, BERT's layers are watched one by one on eight of them, and must be the 13 states in their order",
+  "once": "the run has fixed places. A mark is made, and only once, right before BERT reads. After it the run can't start again, also after a stop"
+ },
+ "clues": {
+  "D fails, and A, B and C hold": [
+   [
+    "D"
+   ],
+   [
+    "A",
+    "B",
+    "C"
+   ],
+   "late and apart together go with the failure"
+  ],
+  "C fails too": [
+   [
+    "D",
+    "C"
+   ],
+   [],
+   "a late doer may be enough"
+  ],
+  "B fails too": [
+   [
+    "D",
+    "B"
+   ],
+   [],
+   "a doer named apart may be enough"
+  ],
+  "E holds": [
+   [
+    "D"
+   ],
+   [
+    "E"
+   ],
+   "the person right after the active verb matters"
+  ],
+  "F holds": [
+   [
+    "D"
+   ],
+   [
+    "F"
+   ],
+   "it hangs on 'the one who', not on every doer named apart"
+  ],
+  "G holds": [
+   [
+    "D",
+    "D, first person"
+   ],
+   [
+    "G"
+   ],
+   "the rival's same verb matters"
+  ]
+ },
+ "numbers": {
+  "low": [
+   4,
+   5,
+   6
+  ],
+  "high": [
+   8,
+   9,
+   10
+  ],
+  "fails": 0.65,
+  "holds": 0.8,
+  "layers": 13,
+  "seeds": [
+   0,
+   1,
+   2
+  ]
+ },
+ "who": {
+  "all": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "outer pair": [
+   0,
+   3
+  ],
+  "inner pair": [
+   1,
+   2
+  ],
+  "first person": [
+   0
+  ]
+ },
+ "list one": {
+  "sentences": 1792,
+  "wordings": [
+   "A1",
+   "B1",
+   "C1",
+   "D1",
+   "E1",
+   "F1",
+   "G1",
+   "A2",
+   "B2",
+   "C2",
+   "D2",
+   "E2",
+   "F2",
+   "G2",
+   "A3",
+   "B3",
+   "C3",
+   "D3",
+   "E3",
+   "F3",
+   "G3",
+   "A4",
+   "B4",
+   "C4",
+   "D4",
+   "E4",
+   "F4",
+   "G4"
+  ],
+  "questions": 6400,
+  "sentence_ids_sha256": "3410dbcd902b8345c11cc038505537fa2921e73a2044ee359533346e4caef2e4",
+  "inputs_sha256": "1a0ad9af185f03b42bae10eb06b17e0f6486e6e0cd69d420caf8ee0dae29ae19",
+  "longest_input": 33
+ },
+ "families marked by a reader": [],
+ "rests on": {
+  "lists": "37bbc144da14475de239bc3f288bde9c6e8cf792b0f966886aea22c16513e799",
+  "readings": "6212b08e11ba27f6ed982bd0cd4e07f31e69d776a8fd0516a38b64e752ca2914",
+  "development report": "0e0a17966b29a2eaaa8e1c6edfecdee98d2b12d813b673b375c91453df414e0c",
+  "shape plan": "7c8310cdd3c18e7dab5ffdb0137c1dac841f2a144b721731a5bfa358c8a35795"
+ }
+}
