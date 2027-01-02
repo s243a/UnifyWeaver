@@ -262,7 +262,8 @@ class Review(unittest.TestCase):
         self.assertEqual(anchors, {"claude": [80, 0, 0], "gemini": [80, 0, 2]})
         self.assertEqual(why, ["claude: exceptive, nested fails", "gemini: exceptive, nested fails"])
         self.assertIsNone(left)
-        self.assertRaises(SystemExit, V.panel, "held")
+        with mock.patch.object(V, "gate_of", return_value=None):                                    # John opened it on Jan 1, 2027
+            self.assertRaises(SystemExit, V.panel, "held")
 
     def test_going_on_with_five(self):
         kinds, sets = V.panel("develop", rehearsal=True)
