@@ -9,6 +9,8 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 SOURCES = ("explicit", "closed_world", "masks_conflict")
+# Suppress user and site startup files for every Prolog replay.
+SWI_FLAGS = ("-q", "-f", "none", "-F", "none")
 # The only expressions which the inert Prolog recognizer is permitted to select.
 LOWER = {"explicit": "n", "closed_world": "!p", "masks_conflict": "n && !p"}
 
@@ -75,7 +77,8 @@ def main():
     swipl, lean = a.swipl, a.lean
     receipt = {"tools": {}, "sources": {}, "runner_sha256": digest(Path(__file__).read_bytes()),
                "lower_sha256": digest((HERE / "lower.pl").read_bytes()),
-               "runtime_sha256": digest((HERE / "runtime_check.pl").read_bytes())}
+               "runtime_sha256": digest((HERE / "runtime_check.pl").read_bytes()),
+               "swipl_flags": list(SWI_FLAGS)}
     for label, tool in (("SWI-Prolog", swipl), ("Lean", lean)):
         r = call([tool, "--version"]); require(r.returncode == 0, r.stderr)
         receipt["tools"][label] = r.stdout.strip()
@@ -83,10 +86,10 @@ def main():
         data = (HERE / f"{name}.pl").read_bytes()
         source = w / f"{name}.pl"
         source.write_bytes(data)
-        r = call([swipl, "-q", "-s", HERE / "lower.pl", "--", source])
+        r = call([swipl, *SWI_FLAGS, "-s", HERE / "lower.pl", "--", source])
         kind = r.stdout.strip()
         require(r.returncode == 0 and kind == name and not r.stderr, f"lower: {r}")
-        runtime = call([swipl, "-q", "-s", HERE / "runtime_check.pl", "--", source])
+        runtime = call([swipl, *SWI_FLAGS, "-s", HERE / "runtime_check.pl", "--", source])
         require(runtime.returncode == 0 and not runtime.stderr, f"runtime: {runtime}")
         (w / f"{name}.runtime.txt").write_text(runtime.stdout)
         rows = [tuple(map(int, line.split())) for line in runtime.stdout.splitlines()]
@@ -111,12 +114,17 @@ def main():
                                      "runtime_rows": len(rows), "contract_exit": result.returncode,
                                      "model_sha256": digest(model.read_bytes())}
     # A wrong variable and an executable directive must be refused, not run.
-    for tag, body in (("wrong_variable", "supported(Q) :- evidence(positive,Q).\ncontradicted(Q) :- evidence(negative,Other).\n"),
+    for tag, body in (("stderr_directive", ":- writeln(user_error, should_never_execute).\n" + (HERE/"explicit.pl").read_text()),
+                      ("wrong_variable", "supported(Q) :- evidence(positive,Q).\ncontradicted(Q) :- evidence(negative,Other).\n"),
                       ("directive", ":- writeln(should_never_execute).\n" + (HERE/"explicit.pl").read_text()),
                       ("trailing_directive", (HERE/"explicit.pl").read_text() + "end_of_file.\n:- writeln(should_never_execute).\n")):
         source = w / f"{tag}.pl"; source.write_text(body)
-        r = call([swipl, "-q", "-s", HERE/"lower.pl", "--", source])
-        require(r.returncode != 0 and "should_never_execute" not in r.stdout, f"unsupported source accepted: {tag}")
+        r = call([swipl, *SWI_FLAGS, "-s", HERE/"lower.pl", "--", source])
+        require(r.returncode == 2 and "should_never_execute" not in r.stdout
+                and "should_never_execute" not in r.stderr,
+                f"unsupported source accepted, executed, or crashed: {tag}")
+        (w / f"{tag}.stdout.txt").write_text(r.stdout)
+        (w / f"{tag}.stderr.txt").write_text(r.stderr)
         receipt[tag] = {"exit": r.returncode, "sha256": digest(source.read_bytes())}
     receipt["outputs"] = {f.name: digest(f.read_bytes()) for f in sorted(w.iterdir()) if f.is_file()}
     (w / "receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True)+"\n")
