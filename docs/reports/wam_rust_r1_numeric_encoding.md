@@ -146,7 +146,8 @@ whole dispatch cost, and the measurement below agrees.
 `GetStructure`/`PutStructure` carry a `Functor`: the `"name/arity"` text
 plus what the arms recomputed per execution, i.e. GetStructure's arity
 (`split('/').nth(1)`) and PutStructure's (`split('/').last()`), which differ
-for `"//2"`, the `"str(...)"` second spelling, and the interned `Sym`,
+for `"//2"` (the first was wrong there; there is one arity since
+`wam_rust_slash_terms.md`), the `"str(...)"` second spelling, and the interned `Sym`,
 filled on the instruction's first use. The placeholder atoms the builders
 push (`__struct_arg__` per argument, `__list_head__`, `__list_tail__`) and
 `index_key`'s `[]` are interned once instead of building and interning a

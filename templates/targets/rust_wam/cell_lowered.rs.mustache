@@ -39,8 +39,8 @@ pub fn lo_prep(instr: Instruction, frame: u32) -> (Instruction, PcInfo) {
     use Instruction as I;
     let info = match &instr {
         I::GetConstant(c, _) | I::UnifyConstant(c) | I::PutConstant(c, _) | I::SetConstant(c) => lo_const(c),
-        I::GetStructure(f, _) => functor_info(f, f.get_arity),
-        I::PutStructure(f, _) => functor_info(f, f.put_arity),
+        I::GetStructure(f, _) => functor_info(f, f.arity),
+        I::PutStructure(f, _) => functor_info(f, f.arity),
         I::Allocate => PcInfo::Frame(frame),
         _ => PcInfo::None,
     };

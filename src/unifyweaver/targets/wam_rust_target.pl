@@ -213,7 +213,7 @@ wam_instruction_arm('Instruction::GetStructure(fn_str, ai)', Body) :-
                     if val.is_unbound() {
                         // Write mode
                         let addr = self.heap.len();
-                        let arity = fn_str.get_arity;
+                        let arity = fn_str.arity;
                         self.heap.push(Value::strv(fn_str.sym(), vec![]));
                         for _ in 0..arity {
                             self.heap.push(Self::struct_arg_atom());
@@ -229,7 +229,7 @@ wam_instruction_arm('Instruction::GetStructure(fn_str, ai)', Body) :-
                         // Read mode on heap ref
                         if let Some(Value::Str(s, _)) = self.heap.get(*addr) {
                             if s.as_str() == fn_str.as_str() || s.as_str() == fn_str.str_text.as_str() {
-                                let arity = fn_str.get_arity;
+                                let arity = fn_str.arity;
                                 let args = self.heap_subargs(addr + 1, arity);
                                 self.smut().push(StackEntry::UnifyCtx(args));
                                 self.pc += 1; true
@@ -411,7 +411,7 @@ wam_instruction_arm('Instruction::PutValue(xn, ai)', Body) :-
 
 wam_instruction_arm('Instruction::PutStructure(fn_str, ai)', Body) :-
     Body = '                // Parse arity from functor string (e.g. "member/2" -> arity=2)
-                let arity: usize = fn_str.put_arity;
+                let arity: usize = fn_str.arity;
                 // Reserve heap slots for the structure header + args
                 let addr = self.heap.len();
                 self.heap.push(Value::strv(fn_str.sym(), vec![])); // placeholder

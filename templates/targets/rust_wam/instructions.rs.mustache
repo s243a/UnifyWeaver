@@ -175,21 +175,17 @@ impl PartialEq<str> for Reg {
 /// with what the step arms used to recompute from the text on every
 /// execution worked out once when the instruction is built:
 ///
-/// * `get_arity`: `text.split('/').nth(1)` parsed (GetStructure's rule);
-/// * `put_arity`: `text.split('/').last()` parsed (PutStructure's rule);
+/// * `arity`: the number after the last `/`. The name itself can hold a `/`:
+///   the text of `a/1` is `"//2"`, that of `'a/b'(1)` is `"a/b/1"`;
 /// * `str_text`: `format!("str({})", text)`, GetStructure's second spelling;
 /// * the interned `Sym` of the text, filled on first use. A step arm that
 ///   builds the structure header used to intern the text on every
 ///   execution; the first execution of this instruction interns it at the
 ///   same moment as before, so interner ids are assigned in the same order.
-///
-/// The two arity rules differ (`"//2"`: nth(1) is `""`, last is `"2"`), so
-/// both are kept.
 #[derive(Clone, Debug)]
 pub struct Functor {
     text: String,
-    pub get_arity: usize,
-    pub put_arity: usize,
+    pub arity: usize,
     pub str_text: String,
     sym: std::sync::OnceLock<crate::value::Sym>,
 }
@@ -197,12 +193,10 @@ pub struct Functor {
 impl Functor {
     pub fn new(text: impl Into<String>) -> Functor {
         let text: String = text.into();
-        let get_arity = text.split('/').nth(1)
-            .and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
-        let put_arity = text.split('/').last()
-            .and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+        let arity = text.rsplit_once('/')
+            .and_then(|(_, n)| n.parse::<usize>().ok()).unwrap_or(0);
         let str_text = format!("str({})", text);
-        Functor { text, get_arity, put_arity, str_text, sym: std::sync::OnceLock::new() }
+        Functor { text, arity, str_text, sym: std::sync::OnceLock::new() }
     }
 
     #[inline(always)]
@@ -453,4 +447,20 @@ pub enum Instruction {
     SwitchOnConstantA2(Vec<(Value, String)>),
     /// Second-argument constant dispatch with pre-resolved PCs.
     SwitchOnConstantA2Pc(Vec<(Value, usize)>),
+}
+
+#[cfg(test)]
+mod functor_tests {
+    use super::Functor;
+
+    #[test]
+    fn arity_is_the_number_after_the_last_slash() {
+        for (text, arity) in [
+            ("f/2", 2), ("f/0", 0), ("[|]/2", 2), ("-/2", 2), ("f/12", 12),
+            ("//2", 2), ("///2", 2), ("//1", 1), ("a/b/1", 1), ("a/2/3", 3),
+            ("f//1", 1), ("/1/1", 1), ("f", 0), ("", 0), ("f/", 0), ("f/x", 0),
+        ] {
+            assert_eq!(Functor::new(text).arity, arity, "{}", text);
+        }
+    }
 }
