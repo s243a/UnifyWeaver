@@ -31,24 +31,30 @@ took it.
 ## Not as in SWI-Prolog
 
 SWI-Prolog (9.0.4 and 9.2.9) unifies the catcher with the ball before it undoes the bindings of
-the goal. In `catch((B = 1, throw(b(2))), b(B), true)` it does not catch the ball. The ISO
-standard undoes them first, and so does this target, as before: the ball is caught with
-`B = 2`.
+the goal. In `catch((B = 1, throw(b(2))), b(B), true)` it does not catch the ball. This target
+undoes the bindings first, as it did before this change: the ball is caught with `B = 2`. Two
+queries of the test pin that.
 
 The context of an error is an unbound variable here. SWI-Prolog names the predicate in it.
+
+## What this is not about
+
+The change is the copy that a catcher gets. A ball that nothing catches is handed to the
+program around the machine as before. Terms that contain themselves, and very deep ones, have
+the limits that they had.
 
 ## Checks
 
 `tests/test_wam_rust_call_catch_answers.pl`, with the answers of SWI-Prolog, on both machines:
 
-- 25 single queries: sharing inside the ball, lists with an open tail, balls that are thrown
-  again or passed on, recovery goals, `call/1`, `findall/3`, unknown procedures, and new
-  variables that are made after the catch.
+- 27 single queries: sharing inside the ball, a catcher that unifies in part, lists with an
+  open tail, balls that are thrown again or passed on, recovery goals, `call/1`, `findall/3`,
+  unknown procedures, and new variables that are made after the catch.
 - A grid of 8 balls and 8 catchers, thrown and caught in 6 ways, without the cases of the
   section above. Each answer is a term of the program's variables, the catcher's and two new
   ones, with every different variable numbered.
 
-64 of these queries were wrong before, on each machine.
+67 of these queries were wrong before, on each machine.
 
 60,000 `catch/3` without a ball take the same time as before (152 ms on the Value machine, 34
 on cells). With a ball of five variables and numbers the Value machine takes 710 ms, 680

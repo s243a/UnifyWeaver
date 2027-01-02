@@ -225,6 +225,10 @@ cq_clause((cq_t_copy_catcher_outer :- catch(throw(w(B, B)), w(C, D), true), D = 
 cq_clause((cq_t_copy_same_catcher :- catch(throw(w(B, 5)), w(A, B), true), B == 5, var(A))).
 cq_clause((cq_t_copy_twice :- catch(catch(throw(w(B)), w(A), throw(v(A, B))), v(X, Y), true), X \== Y, X = 1, Y = 2, var(A), var(B))).
 cq_clause((cq_t_copy_passed_on :- catch(catch(throw(w(B)), v(_), true), w(A), true), A = 1, var(B))).
+% The inner catcher unifies with the first argument and not with the second:
+% nothing of that is left.
+cq_clause((cq_t_copy_partly :- catch(catch(throw(f(X, 1)), f(Y, 2), true), f(Z, 1), true), var(X), var(Y), Z = 3, var(X), var(Y))).
+cq_clause((cq_t_copy_partly_bound :- catch(catch(throw(f(X, g(X), 1)), f(a, Y, 2), true), f(Z, g(W), 1), true), var(X), var(Y), Z == W, Z = 3, var(X))).
 cq_clause((cq_t_copy_call :- G = throw(w(B)), catch(call(G), w(A), true), A = 1, var(B))).
 cq_clause((cq_t_copy_call_catch :- G = catch(throw(w(B)), w(A), true), call(G), A = 1, var(B))).
 cq_clause((cq_t_copy_findall :- findall(A-B, ( cq_p(_), catch(throw(w(B)), w(A), A = 1) ), L), L = [1-X|_], var(X))).
@@ -241,6 +245,13 @@ cq_clause((cq_t_copy_new_later :- catch(( length(L, 2), throw(w(L)) ), w([A, B])
 cq_clause((cq_t_copy_new_later_call :- catch(( cq_copy(L), throw(w(L)) ), w(A), true), cq_copy(K), A = f(1, 2), K = f(C, D), var(C), var(D))).
 cq_clause((cq_copy(C) :- copy_term(f(_, _), C))).
 cq_clause((cq_t_copy_new_recovery :- catch(( length(L, 1), throw(w(L)) ), w([A]), ( length(K, 1), A = 1 )), K = [C], var(C))).
+
+% What this target gives and SWI-Prolog (9.0.4 and 9.2.9) does not: the bindings of
+% the goal are undone before the catcher is unified with the ball.
+cq_clause((cq_t_undone_first :- catch(( B = 1, throw(b(2)) ), b(B), true), B == 2)).
+cq_clause((cq_t_undone_first_call :- G = ( B = f(_), throw(b(B, g(C))) ), catch(call(G), b(C, B), true), B = g(D), C = f(E), var(D), var(E))).
+cq_own(cq_t_undone_first).
+cq_own(cq_t_undone_first_call).
 
 % Every ball with every catcher, thrown and caught in several ways. An answer is
 % the program's variables, those of the catcher and two new ones, with each
@@ -289,8 +300,8 @@ cq_clause((Head :- \+ cq_differs(How, J), findall(I, cq_want(How, J, I, _), L), 
     cq_grid_query(How, J),
     atomic_list_concat([cq_t_copy_grid, How, J], '_', Head).
 % `bound` has the program's second variable bound in the goal. SWI-Prolog unifies
-% the catcher before it undoes that, this target after it, as the ISO standard
-% has it: not with a catcher that holds this variable.
+% the catcher before it undoes that, this target after it: not with a catcher
+% that holds this variable. See cq_own/1.
 cq_grid_query(How, J) :-
     member(How, [plain, bound, passed, again, call, made]),
     cq_part(cq_catcher(J, _, B, _, _, K)),
@@ -441,7 +452,7 @@ test_wam_rust_call_catch_answers :-
 
 test(answers_as_swi, [forall(( cq_machine(Machine, _), cq_queries(Qs), member(Q, Qs) )),
                       true(Got == Expected)]) :-
-    cq_swi(Q, Swi),
+    ( cq_own(Q) -> Swi = true ; cq_swi(Q, Swi) ),
     format(string(Expected), "~w=~w", [Q, Swi]),
     cq_answer(Machine, Q, Got).
 
