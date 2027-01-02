@@ -140,6 +140,18 @@ class Review(unittest.TestCase):
                 with self.assertRaises(SystemExit):                          # an answer changed on the way
                     R.main(["gate"])
 
+    def test_the_reading_that_came_back_says_what_the_readme_says(self):
+        """Right every time, but cell E is awkward, so the gate stays shut for version 1."""
+        said = R.replies()
+        got = {(r, k): R.check(said[r][k], part) for r in R.R.R.READERS for k, part in R.PACKETS.items()}
+        self.assertFalse(any(wrong for wrong, _ in got.values()))
+        self.assertEqual({key: len(odd) for key, (_, odd) in got.items()},
+                         {("gemini", "late1"): 18, ("claude", "late1"): 0, ("gemini", "late2"): 18, ("claude", "late2"): 16})
+        marked = {(key, " ".join(x.split(":")[0].split())) for key, (_, odd) in got.items() for x in odd}
+        self.assertEqual({x for _, x in marked if x[0] != "E"}, {"F4 side", "F6 nested"})
+        self.assertEqual({x for (r, _), x in marked if r == "gemini" and x[0] == "E"}, {f"E{n} {s}" for n in range(1, 9) for s in ("side", "nested")})
+        self.assertEqual(R.main(["gate"]), 1)
+
     def test_the_shapes_test_keeps_its_own_lock(self):
         import shape_read
         self.assertIsNot(shape_read, S)
