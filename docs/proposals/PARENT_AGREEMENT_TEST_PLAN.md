@@ -1,6 +1,6 @@
 # Can a loop be cut by rule where direction and counts agree?
 
-**Status: a plan. Nothing is written or run.** John asked for the plan on January 2.
+**Status: a plan, on hold.** Nothing is written or run. John chose to [read the real loops](REAL_LOOPS_READING_PLAN.md) first.
 
 ## Why
 
