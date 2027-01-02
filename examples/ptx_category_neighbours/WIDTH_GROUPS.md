@@ -1,7 +1,11 @@
 # Categories grouped by how many parents they have
 
-**Same answers, and tables a third to a seventh of the size. Not timed on a GPU yet.** Each group of categories has its
-own padding in the tables, and its own kernel. The design is
+**Same answers, and tables a third to a seventh of the size. Timed once on a GPU: the padding pays, a kernel for each
+group mostly doesn't.** With `padding` alone, a single kernel was up to 5.6 times faster from host to host, and never slower
+(1.00 at worst). With kernels for the groups too, most calls got slower. So **start with `padding`, and add `widths` only where a timing
+asks for it**, or where the compiler refuses the full width. [The GPU run](#the-gpu-run) has the numbers.
+
+Each group of categories can have its own padding in the tables, and its own kernel. The design is
 [PTX_STEPPED_PADDING_DESIGN.md](../../docs/proposals/PTX_STEPPED_PADDING_DESIGN.md), and the groups are Prolog
 directives: [groups_wide_simplewiki.pl](groups_wide_simplewiki.pl) and [groups_wide_enwiki.pl](groups_wide_enwiki.pl).
 `neighbours.pl` itself didn't change.
@@ -16,7 +20,7 @@ directives: [groups_wide_simplewiki.pl](groups_wide_simplewiki.pl) and [groups_w
        lowered(rows)])]).
 ```
 
-Everything below is measured on a processor, in the cloud, unless it says expected.
+Everything up to the GPU run is measured on a processor, in the cloud, unless it says expected.
 
 ## Answers
 
@@ -114,4 +118,49 @@ result, by its own rule.
 - **The fix:** one batch now loads the facts once (`ptx_row_oracle_rows/6`): 0.8 to 1.0 s for the 150 rows, with the same answers. No other job has
   host rows, and no kernel, table, batch, limit, expectation or decision rule was changed.
 - **The times of the four jobs that finished were not read** before the next run. They don't count, and nothing is added to them: the next run does all ten jobs
-  again. Both raw files go into `results/` after it.
+  again. That Claude session's word is all there is for "not read": the PC's own log held them.
+- **One difference of the batch mode:** SWI-Prolog counts a module's first calls a little higher, now on the batch's first row only (142 inferences on
+  `near/4`). So a row close to a custom `inference_limit` can end `incomplete` in one mode and not in the other. The default limit is 10,000,000.
+
+## The GPU run
+
+One whole default run at `4c252e540`, on 2 January 2027: 562 s, all ten jobs, **0 wrong in every build**. It is a single amendment that John allowed
+and dot cleared, after the first run stopped for the reason above; nothing else was changed. GTX 1660 SUPER, driver 591.74, torch 2.13.0. 15 trials, median ms of
+the checked call from host to host, at 262,144 rows. In brackets, how many times faster than `one`:
+
+| | `one` | `padding` | `widths` | `groups` |
+|---|---:|---:|---:|---:|
+| Simple English `closest/3` | 3.80 | 3.75 (1.01) | 7.06 (0.54) | 7.01 (0.54) |
+| Simple English `closest_agg/3` | 15.05 | **2.67 (5.64)** | 6.79 (2.22) | 6.97 (2.16) |
+| Simple English `related/3` | 8.47 | 8.04 (1.05) | 7.27 (1.16) | 7.29 (1.16) |
+| Simple English `near/4` | 4.81 | 4.14 (1.16) | 7.65 (0.63) | 7.07 (0.68) |
+| Simple English `near3/8` | refused | refused | 883 | 879 |
+| English `closest/3` | 2.25 | 2.26 (1.00) | 5.92 (0.38) | 5.91 (0.38) |
+| English `closest_agg/3` | 3.46 | **2.31 (1.50)** | 5.90 (0.59) | 5.96 (0.58) |
+| English `related/3` | 2.60 | 2.45 (1.06) | 6.45 (0.40) | 6.45 (0.40) |
+| English `near/4` | 4.97 | **2.69 (1.85)** | 7.30 (0.68) | 6.14 (0.81) |
+| English `near3/8` | 27.70 | 26.41 (1.05) | 27.54 (1.01) | 27.37 (1.01) |
+
+- **By the rule written before, it's worth keeping:** `groups` on Simple English is 2.16 times faster for `closest_agg/3`, and 1.16 for `related/3`; 1.3 for either was
+  asked. But the rule compares with `one`, and for `closest_agg/3` `padding` alone is 2.6 times faster than `groups`. Only for `related/3` on Simple English were the kernels
+  the better part, 1.10 times over `padding`. That `padding` is the better default is read off this one run, not tested beforehand.
+- **What the kernels cost:** timed step by step, sorting the rows takes 1.3 to 2.5 ms, putting the answers back 1.1 to 1.8 in all, and no launch is under 0.8, however few its rows.
+  The ops they save are worth less than that, except where `one` is slow. At 16,384 rows `widths` and `groups` take 2 to 4.4 times as long as `one`, in every predicate that has a `one`.
+- **Why `padding` helps** isn't shown. The kernel still has all the slots. The tables are smaller, which would fit the slow launches of [#4683](results/SPLIT_TABLES.md), but
+  nothing here measured the card's memory.
+- **`near3/8` on Simple English** answers now, in 0.9 s a batch, nearly all of it SWI-Prolog starting and loading the facts for 150 rows.
+
+What I expected, against what came:
+
+| expected of `groups` | came |
+|---|---|
+| Simple English `related/3` at least 1.5 times faster | **wrong**, 1.16 |
+| Simple English `closest_agg/3` at least 1.5 times faster | right, 2.16 |
+| Simple English `closest/3`, `near/4` within 1.3 times | **wrong**, 1.8 and 1.5 times slower |
+| English, all but `near3/8`, the same or slower | right, 0.38 to 0.81 |
+| English `near3/8` within 1.3 times | right, 1.01 |
+| Simple English `near3/8` about a second | right, 0.88 s |
+| no gain at 16,384 rows | right |
+
+Raw files: [width_groups_gpu.jsonl](results/width_groups_gpu.jsonl) (SHA-256 `96b59474…ab6e3c`), and the stopped run,
+[width_groups_gpu_stopped.jsonl](results/width_groups_gpu_stopped.jsonl) (`d7a5df0f…ba79309`), which counts for nothing here. `report` checks either again.

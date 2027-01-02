@@ -174,3 +174,6 @@ dot agreed to 1 to 4 on January 2, and pinned what §8 lists.
 - **Without the two options** the exports and the PTX are the ones of main, byte for byte.
 - **The groups of the example** are 3, 7, 10 and all for Simple English. The 308 ops of §4 are for 3, 7 and 27; with a kernel of 10 slots it is 216, and 230 with the
   padded tables. `near3/8` with 10 slots goes over 10,036 list items, a little over the limit of 8,192, so its method raises the limit to just that.
+- **Timed once on a GPU** (2 January 2027): `padding` alone is the part that pays, up to 5.6 times from host to host and never slower. Kernels for each group
+  cost more in sorting and launches than they save on most predicates. So §5's second worry held for the kernels, not for the tables. Numbers:
+  [WIDTH_GROUPS.md](../../examples/ptx_category_neighbours/WIDTH_GROUPS.md#the-gpu-run).

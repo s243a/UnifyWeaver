@@ -144,7 +144,9 @@ tables didn't show is where a real width comes from.
 `September_11_attacks` has 27 parents and no other category has over 13. Every
 kernel is 27 wide for it: `related/3` is 3,367 ops, and 903 without that
 category's links. `near3/8` is refused there. [WIDTH_GROUPS.md](WIDTH_GROUPS.md)
-groups the categories by their number of parents, which lifts both.
+groups the categories by their number of parents, which lifts both. Timed once, the
+grouped padding made one kernel up to 5.6 times faster from host to host; a kernel
+for each group mostly cost more than it saved.
 
 **When the GPU could pay.** On the same PC, SWI-Prolog on one core against the GPU
 end to end, and the time to prepare the kernel (lowering, writing the PTX and
