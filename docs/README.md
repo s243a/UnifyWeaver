@@ -49,6 +49,10 @@ This applies to:
 
 ### Features
 
+- **[PTX_TARGET.md](PTX_TARGET.md)** - Experimental Prolog-to-NVIDIA-GPU lowering
+  - [Compiler guide](design/PTX_LOWERING_GUIDE.md): row kernels and graph sweeps
+  - [Examples and results](PTX_EXAMPLES_AND_RESULTS.md): reproducible examples and evidence
+
 - **[AWK_INGESTION.md](AWK_INGESTION.md)** - High-performance AWK ingestion pipeline
   - Null-delimited streaming protocol
   - Cross-target support (Python, C#, Go, Rust)

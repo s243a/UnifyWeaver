@@ -4,7 +4,7 @@
 
 One codebase → Bash streams, C# queries, Go binaries, SQL views, and more.
 
-**📚 [Extended Documentation](docs/EXTENDED_README.md)** | **🎓 [Educational Materials](education/README.md)**
+**📚 [Extended Documentation](docs/EXTENDED_README.md)** | **🎓 [Educational Materials](education/README.md)** | **[Prolog on NVIDIA GPUs (PTX)](docs/PTX_TARGET.md)**
 
 ---
 
