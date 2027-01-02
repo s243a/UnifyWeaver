@@ -1,6 +1,6 @@
 # Where does the readout lose who did it with whom, and can two trained layers mend it?
 
-**Plan for UnifyWeaver · Written on John's word, Jan 2, 2027 · Practice only: it looks for clues and decides nothing · dot's review is folded in, and dot cleared part 1's sentences, no run · No sentence set, no code and no run yet; each waits for John's word · Follows the held-out run in [SENTENCE_SHAPE_TRANSFER_TEST.md](SENTENCE_SHAPE_TRANSFER_TEST.md), section 10**
+**Plan for UnifyWeaver · Written on John's word, Jan 2, 2027 · Practice only: it looks for clues and decides nothing · dot's review is folded in, and dot cleared part 1's sentences, no run · The sentences of both parts are written (John's word, Jan 2) and frozen in `examples/late_doer`; no run and no run code yet, each waits for John's word · Follows the held-out run in [SENTENCE_SHAPE_TRANSFER_TEST.md](SENTENCE_SHAPE_TRANSFER_TEST.md), section 10**
 
 Two questions, in two parts that can be run on their own:
 
@@ -34,7 +34,7 @@ In both failing shapes the doer of the outer event comes **last**, and **apart f
 
 *With the verb* means inside its own phrase (*paid by the referee*), not right beside it.
 
-**Four families.** A family is one wording of the inner event (*soon after … had at long last*, and three others), used in all four cells with the same people and the same verb. So A and B have the inner event word for word the same, and so do C and D.
+**Four families.** A family is one wording of the inner event (*soon after … had at long last*, *just a few hours after … from the next town*, *shortly before … in the gray coat*, *long after … had for some reason*), used in all four cells with the same people and the same verb. So A and B have the inner event word for word the same, and so do C and D.
 
 **What can't be pulled apart.** A twin keeps every role at its place, so an early doer needs *been paid by* inside and a late one needs *paid* **[math]**. And English names a late doer with the verb only by *by*. So the rows and columns are **bundles of wording**, and the square doesn't show that position alone causes anything.
 
@@ -42,14 +42,14 @@ In both failing shapes the doer of the outer event comes **last**, and **apart f
 
 | Row | Sentence | What it tells apart |
 |---|---|---|
-| **E** | The one by whom the musician was paid soon after the magician had at long last paid the ambassador was none other than the referee. | Here the person asked about stands before the verb. Is the trouble the late doer, or a person right after an active verb? It also changes voice and focus. |
+| **E** | The person by whom the musician was paid soon after the magician had at long last paid the ambassador was none other than the referee. | Here the person asked about stands before the verb. Is the trouble the late doer, or a person right after an active verb? It also changes voice and focus. |
 | **F** | If anyone paid the musician once the magician had at long last quietly paid the ambassador, the referee did. | The little word *did*, outside a question. It also brings an *if*. |
-| **G** | The one who paid the musician soon after the magician had at long last *joined* the ambassador was clearly the referee. | Does a rival with the *same* verb cause it? It also changes the meaning. Only the outer pair is asked about, and it's compared with the outer pair of D. |
+| **G** | The one who paid the musician soon after the magician had at long last *joined* the ambassador was clearly the referee. | Does a rival with the *same* verb cause it? It also changes the meaning. Only the first person is asked about, in G and in the D numbers it's compared with. |
 
-- **Size:** 4 families, 8 new sets of four people, 4 orders: 7 × 2 × 4 × 8 × 4 = 1,792 sentences, a few seconds of BERT. The first family above is checked by script: both twins have the same length and the same places, and names with places alone give exactly one half **[math]**. The other three are still to be written, and every twin is checked.
+- **Size:** 4 families, 8 new sets of four people, 4 orders: 7 × 2 × 4 × 8 × 4 = 1,792 sentences, a few seconds of BERT. A script checks every twin: both have the same length and the same places, and names with places alone give exactly one half **[ours]**. In G that holds only when the first person is asked: the last one belongs to the verb's event in just one of the twins, so their place would give the answer away.
 - **People:** new foursomes from the held-out names, and no two people meet again. There is room for 22 such sets **[ours]**. None of the 47 held word-sense families is touched.
 - **D is a close relative of a kind we have tested.** That's on purpose, because it has to fail again for the rest to mean anything.
-- **Reading check first:** one clean reader goes over the 56 wordings (who did it with whom, natural or not). Awkward ones are reworded before BERT sees any.
+- **Reading check:** Claude readers started inside the project went over every wording of both lists (who did it with whom, natural or not), and awkward ones were reworded. They know the project's notes, so this is not a fresh reading. One fresh reading on John's PC comes before BERT sees any.
 
 **Main number:** in the nested shapes at layers 8 to 10, how much more being apart costs a late doer than an early one: (D − C) − (B − A). The family is the unit, because more people add almost nothing. All four families are shown one by one, by layer, with layers 4 to 6 beside them, and split by who is asked about: the outer or the inner pair.
 
@@ -94,7 +94,7 @@ Part 1 can't tell whether BERT lacks the answer or our small readout just hasn't
 
 The two sets match in wordings, roles, nesting, lengths and people, and the swap is fixed beforehand. The spent sentences may be used for *training*, because nothing will be confirmed on them. The result of that test stays as it is. *Question* and both *equative* kinds stay out of both sets.
 
-**The test is fixed before part 1 runs,** so part 1's scores can't shape it: four more wordings each of E and F, and 8 more sets of people. No pair of people comes back, though single names do. E and F never choose a setting or when to stop. Both lists are frozen with a digest before BERT reads anything, and part 1 neither reads nor scores part 2's sentences.
+**The test is fixed before part 1 runs,** so part 1's scores can't shape it: four more wordings each of E and F, and 8 more sets of people (512 sentences). No pair of people comes back, though single names do. E and F never choose a setting or when to stop. Both lists are frozen with a digest before BERT reads anything, and part 1 neither reads nor scores part 2's sentences.
 
 **What we compare,** on the nested shapes of E and F:
 
