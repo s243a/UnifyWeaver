@@ -57,25 +57,27 @@ evidence core:    signs, contexts, witnesses                      (the proof wor
 | 5. Grammar and syntax | **Parent.** It gives evidence and decides nothing | "Which verb does this hang on?" is written separately in `times.pl`, `amounts.pl` and the role rules, and lengths borrow it from dates. "Not" is handled in two of the four |
 | 2. Numerical inference | **Second parent**, not a sibling | `fits/4` is the same pair of clauses in `amounts.pl` and `lengths.pl`, and `holds/4` in `times.pl` compares periods in much the same way |
 | 1. Measurements and ownership | Separate | Its mistakes are about links in a sentence. A proof can't fix them, only labelled text can show them |
-| 4. Time | Separate | It needs facts of its own: does this event happen once, and does it last |
-| 3. Roles | Separate | It needs to know which relations can't go both ways. Attacking can, founding can't |
+| 4. Time | Separate | It needs facts of its own: does this very event happen once, and does it last |
+| 3. Roles | Separate | It needs to be told which relations can't go both ways for the same two and the same event |
 
 The five kinds of dataset fit the five groups well as **tests**. The three leaves need labelled text most. The two parents can mostly be checked by contract.
 
 ## Contracts that would catch these mistakes
 
-[`controls.pl`](../../prototypes/evidence_controls/controls.pl) has eight small ones, each with a right version and one or two wrong ones. All cases of a small finite table are checked. Every right version passes and every wrong one fails. That is a test and no proof.
+[`controls.pl`](../../prototypes/evidence_controls/controls.pl) has ten small ones, each with a right version and up to four wrong ones. All cases of a small finite table are checked. Every right version passes and every wrong one fails. That is a test and no proof.
 
 | Contract | Wrong Prolog that fails it |
 |---|---|
 | **Bounds.** For only if every size in the bounds fits, against only if none does | `more(N, b(Lo/_, _), for) :- Lo >= N.` reads "at least" as "more than" |
-| **Units.** "At least K feet" never supports "more than" the same length in metres | `X is K * 0.01` in place of `X is K * (1 rdiv 100)` |
-| **Scope.** Signs meet only for the same thing, measure and time, and every rule is heard | `answer(A) :- member(R, Rules), says(R, A), !.` |
+| **Empty bounds** are refused before anything is compared | going on, so that no size at all speaks for and against everything |
+| **Units.** A size against the same size typed in metres, and a little less and more, for "at least" and "at most" | `X is K * 0.3048` in place of `X is K * (3048 rdiv 10000)`, and a rule that is always silent |
+| **Dimension.** A mass isn't compared with a length | comparing the bare numbers |
+| **Scope.** Signs meet only for the same thing, measure and time, and every rule is heard | leaving out any one of the three, or `answer(A) :- member(R, Rules), says(R, A), !.` |
 | **Readings.** If the readings of a sentence differ, the answer is *depends* | pooling the signs of all readings, or taking the first |
 | **Mark.** A denied event speaks against its own year, and about other years it says nothing | `when(_, D, Q, for) :- D =:= Q.` |
-| **Parts.** A part can support "longer than", and never refutes it | `part(P, N, against) :- P =< N.` |
-| **Other way round.** One direction refutes the other only for a one-way relation | `against(did(B, A)) :- did(A, B).` |
-| **Once.** A date refutes another date only for an event that happens once | `against(in(E, Q)) :- in(E, D), D =\= Q.` |
+| **Parts.** For a measure that grows with its parts, such as length along one river, a part can support "longer than" and never refutes it | `part(P, N, against) :- P =< N.`, or doing the same with an average depth |
+| **Other way round.** One direction refutes the other only if the relation is stated to be one-way, for the same two and the same event | `against(did(B, A)) :- did(A, B).` |
+| **Once.** A date refutes another date only if this very event is stated to happen once | `against(in(E, Q)) :- in(E, D), D =\= Q.` |
 
 The two controls already in [the pilot](../../prototypes/search_evidence_contract) (absence as negation, and a conflict that hides the negative side) aren't repeated.
 
@@ -106,9 +108,9 @@ The last two share the outward state *insufficient evidence*. They should keep d
 
 Each step stands alone, and each later one needs its own go-ahead.
 
-1. **Agree on the record.** One line of evidence is: claim (thing, measure or event and role, value), sign, context (time, speaker, mark), reading, and the rule that found it. The core keeps the key `(ground claim, context)`; this side fills it in.
+1. **Agree on the record.** The key is `(ground claim, context)`, as in the evidence core. The claim holds the thing, and its measure or its event and role. The context holds the time, the speaker, whether it is claimed or only mentioned, and the **reading**, because two readings of a sentence can't both be meant. The sign goes with the key. The rule and the source are kept beside it and are no part of it, so that two rules about one claim can meet.
 2. **Exact numbers first.** That is the next planned proof slice: rational units, open and closed ends. This side brings the edge cases in `controls.pl` and `look.py`.
-3. **Run beside, change nothing.** A small adapter turns the answers of today's rules into such records, and adds the marks of `claims.pl`. Run it on sentences that are already used up, and count how many answers would change and which ones were right.
+3. **Run beside, change nothing.** A small adapter collects what each rule finds *before* one answer is picked, and adds the marks of `claims.pl`. It can't work from the final yes, no or unknown, because a hidden conflict is already lost there. Run it on sentences that are already used up, and count how many answers would change and which ones were right.
 4. **Shared parents in new files.** Only if step 3 shows that it pays: *what is said* and *quantities*, with new versions of the date, length, amount and role rules on top. The files of the locked tests stay as they are.
 5. **One fresh test, on filtering.** The question is how many right sentences a strict filter wrongly throws out, and not the order of a list, where no gain has repeated so far.
 
@@ -126,4 +128,5 @@ Each step stands alone, and each later one needs its own go-ahead.
 
 - The sentences are made up, by the same agent that wrote most of the rules. Counts of breaks are no error rate.
 - What a contract wants was judged by hand. "Against" for "the museum opened in 2015" and 2018 holds only because a museum is taken to open once.
+- A mark is more than a plus or a minus. What somebody denied or planned is a statement about that person, and the word inside isn't a fact about the world. How to treat it is still to be worked out.
 - All rules read spaCy's links. If a link is wrong, a contract is kept and the answer is still wrong.

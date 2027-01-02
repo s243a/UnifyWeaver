@@ -1,21 +1,29 @@
 bounds	by_ends	right	0 of 112 cases fail		
 bounds	forgets_open	wrong	40 of 112 cases fail	b(0/closed,0/closed)-0	reads "at least 300" as "more than 300"
 bounds	not_for_is_no	wrong	28 of 112 cases fail	b(0/closed,1/open)-0	takes "not surely more" for "surely not more"
-units	rational	right	0 of 500 cases fail		
-units	float	wrong	159 of 500 cases fail	feet-3	multiplies by a rounded factor
-scope	same_key	right	0 of 73 cases fail		
-scope	no_time	wrong	36 of 73 cases fail	[said(for,2020,a)]	calls 5 km in 1990 and 2 km in 2020 a contradiction
-scope	first_rule	wrong	8 of 73 cases fail	[said(for,1990,a),said(against,1990,a)]	the first rule that finds something answers, and the others go unheard
+empty	refuses	right	0 of 36 cases fail		
+empty	vacuous	wrong	21 of 36 cases fail	b(0/open,0/open)	bounds that hold no size at all speak for and against everything
+units	rational	right	0 of 3000 cases fail		
+units	float	wrong	230 of 3000 cases fail	least-feet-3-0.91440000	multiplies by a rounded factor
+units	always_silent	wrong	1500 of 3000 cases fail	least-feet-1-0.29480000	never says anything, so it is never caught at the edge alone
+dimension	refuses	right	0 of 16 cases fail		
+dimension	ignores	wrong	12 of 16 cases fail	length-area	compares 250 kg with 300 m
+scope	same_key	right	0 of 1057 cases fail		
+scope	no_thing	wrong	228 of 1057 cases fail	[said(for,key(lake,length,1990),a)]	lets the lake speak for the river
+scope	no_measure	wrong	228 of 1057 cases fail	[said(for,key(river,width,1990),a)]	lets the width speak for the length
+scope	no_time	wrong	228 of 1057 cases fail	[said(for,key(river,length,2020),a)]	lets 2020 speak for 1990
+scope	first_rule	wrong	8 of 1057 cases fail	[said(for,key(river,length,1990),a),said(against,key(river,length,1990),a)]	the first rule that finds something answers, and the others go unheard
 readings	per_reading	right	0 of 20 cases fail		
 readings	pooled	wrong	12 of 20 cases fail	[silent,for]	puts two readings of one sentence together, and calls that a contradiction
 readings	best_only	wrong	12 of 20 cases fail	[silent,for]	takes the first reading and hides that another one disagrees
 mark	by_mark	right	0 of 27 cases fail		
 mark	no_mark	wrong	18 of 27 cases fail	neg-1-1	"did not open in 2015" speaks for an opening in 2015
 mark	flips_all	wrong	6 of 27 cases fail	neg-1-2	"did not open in 2015" speaks for an opening in 2018
-parts	lower_bound	right	0 of 20 cases fail		
-parts	part_is_whole	wrong	10 of 20 cases fail	1-1	a stretch of 200 km refutes that the river is longer than 300 km
+parts	lower_bound	right	0 of 40 cases fail		
+parts	part_is_whole	wrong	30 of 40 cases fail	grows-1-1	a stretch of 200 km refutes that the river is longer than 300 km
+parts	any_measure	wrong	10 of 40 cases fail	other-1-0	one deep spot makes the whole lake that deep on average
 other_way	if_one_way	right	0 of 2 cases fail		
-other_way	always	wrong	1 of 2 cases fail	both_ways	"France attacked Spain" refutes "Spain attacked France"
+other_way	always	wrong	1 of 2 cases fail	both_ways	takes every relation for a one-way one: "France attacked Spain" refutes "Spain attacked France"
 once	if_once	right	0 of 2 cases fail		
-once	always	wrong	1 of 2 cases fail	often	"played there in 2015" refutes "played there in 2018"
+once	always	wrong	1 of 2 cases fail	often	takes every event for a single one: "played there in 2015" refutes "played there in 2018"
 every right version passes and every wrong one fails

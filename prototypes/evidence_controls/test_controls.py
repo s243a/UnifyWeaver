@@ -14,4 +14,4 @@ def test_right_versions_pass_and_wrong_ones_fail():
     p = subprocess.run(['swipl', '-q', '-g', 'main', '-t', 'halt', f'{HERE}/controls.pl'], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
     assert not p.stderr and p.stdout == open(f'{HERE}/controls.txt').read()
     rows = [x.split('\t') for x in p.stdout.splitlines()[:-1]]
-    assert len(rows) == 20 and all((r[2] == 'right') == r[3].startswith('0 of ') for r in rows)
+    assert len(rows) == 28 and all((r[2] == 'right') == r[3].startswith('0 of ') for r in rows)
