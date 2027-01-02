@@ -1,0 +1,77 @@
+{
+ "notes": {
+  "q000_B": {
+   "has": 3,
+   "log": "48937c53f9f4c0552677b4d1a39efa0d60181b688baa3a77621a5be9cbbfcc0d",
+   "missing": 3,
+   "receipt": "4706c97a05681e02c9ccc2a2bd18f5206c8f1f8c95ea7221823ad32657b1a5f3"
+  },
+  "q001_B": {
+   "has": 6,
+   "log": "4188f5b9eb563298de12942b330742b7b428963b39b3ea2f85b23bed889487fb",
+   "missing": 6,
+   "receipt": "2a2aec31eaf482cc73017f4b4b233e4078c9fac262679f8ba0ca0bc663a14ffd"
+  },
+  "q002_B": {
+   "has": 0,
+   "log": "951f4165a65a2c7e28ba755af317c90d6d37b6712a18d7d2117a18d59f42c1c4",
+   "missing": 0,
+   "receipt": "e84fa61ddb260519752919e23d7638d23979f4357653870c7b54afe615739785"
+  },
+  "q003_B": {
+   "has": 0,
+   "log": "48710aa3c326244ae379d36fbf8d2b11167c4a53a7520d1b4275168f758a8124",
+   "missing": 0,
+   "receipt": "a83759e9c738dbf406334a4cd075bab491c6385f736e4565ff24341e6ea267a8"
+  },
+  "q004_B": {
+   "has": 3,
+   "log": "0f050a31b7570266daca61163ecc5255526e29abeed621476ee2dfae7be1819d",
+   "missing": 3,
+   "receipt": "56dc05ef1d221dff6ff12a9717c8c16c08485af7c7b1dc438f17764f35dbd523"
+  },
+  "q005_B": {
+   "has": 0,
+   "log": "92fa68f5d6627dd14dddf8296fec2f48ad599bab450fa929408429bc9dd2ba23",
+   "missing": 0,
+   "receipt": "023f344fa406a2d954ee7f957ea8a7d33197a1ee099ce85cb095b845620a3628"
+  },
+  "q006_B": {
+   "has": 9,
+   "log": "719f8a6b5c6b25d7e2e32221cfab4c47e1442ab8c3003b61cb260fd8857db5e4",
+   "missing": 9,
+   "receipt": "2dcc61bff85b5b4f834a81b1cd0a0c3a93caa0a95397e0cc060f3bd11ed8197e"
+  },
+  "q007_B": {
+   "has": 3,
+   "log": "b3c0fefed5ae9410b804ce54ee2408c297efff1e0ced8f2737082561e7746c79",
+   "missing": 3,
+   "receipt": "1f6acf6e24a2e6be19295b6566e1f90742b2610de7365f1fc095d99660e3323d"
+  },
+  "q008_B": {
+   "has": 3,
+   "log": "f2226b39d6452ffea1a71862398886630fb3c1a2133ac02707797251084368ba",
+   "missing": 3,
+   "receipt": "2b2dabddb3a60a13351691aaabab40a10e37af280d3a9dd37b85d11d0573ece7"
+  },
+  "q009_B": {
+   "has": 0,
+   "log": "3761b8a39d560d8ab22cdd173535d6298b68e17de771001792943057b36fe9d3",
+   "missing": 0,
+   "receipt": "7852a9a0fbcd18ec35592b39ed91e3db535212bb583243461a34f2e9c4bc0792"
+  }
+ },
+ "stop": "15d7c69c0fabffa213589f1661affe8054bbf94307b3f7d45f49da3b56c652fc",
+ "threads": {
+  "t000_C": {
+   "has": 6,
+   "log": "54080a8a5974e537811a55522bf0ba9381211373eafd2c59038a009949809249",
+   "missing": 6
+  },
+  "t001_C": {
+   "has": 3,
+   "log": "de24e6d5c154ccbd586118829d74de0f0b96c339875c3dfb91bdcda13756ad88",
+   "missing": 3
+  }
+ }
+}
