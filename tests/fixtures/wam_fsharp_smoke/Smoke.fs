@@ -72,6 +72,78 @@ let mkContext (code: Instruction array) (labels: Map<string, int>) =
       WcLookupSources     = Map.empty
       WcCancellationToken = None }
 
+// -- Scenario 0: registers past the end of their bank ----------------------
+
+let scenario_register_banks () =
+    // The numbers that fsharp_wam_register_number/2 gives: A, X, Y and the scratch
+    // registers of a template. Every one keeps its value next to all the others.
+    let high bank size turn n = if n < size then bank + n else MaxRegs + 4 * (n - size) + turn
+    let banks =
+        [ "A", high 0 100 0, 1; "X", high 100 100 1, 1; "Y", high 200 384 2, 1; "scratch", high 584 16 3, 0 ]
+    let all = [ for (name, number, first) in banks do for n in first .. 700 -> name, n, number n ]
+    assertTrue "registers: the kinds are told apart"
+               (all |> List.forall (fun (name, n, reg) ->
+                    isARegister reg = (name = "A") && isYRegister reg = (name = "Y")
+                    && (name <> "A" || argRegister n = reg)))
+    let value name n = Str (name, [ Integer n ])
+    let framed () = { mkEmptyState () with WsStack = [ { EfSavedCP = 0; EfYRegs = Map.empty; EfSavedCutBar = 0 } ] }
+    let empty = framed ()
+    assertTrue "registers: one that was not set is empty"
+               (all |> List.forall (fun (_, _, reg) -> getReg reg empty = None) && empty.WsRegs.Length = MaxRegs)
+    let holdsAll (s: WamState) = all |> List.forall (fun (name, n, reg) -> getReg reg s = Some (value name n))
+    for (order, regs) in [ "up", all; "down", List.rev all ] do
+        let put = regs |> List.fold (fun s (name, n, reg) -> putReg reg (value name n) s) (framed ())
+        assertTrue (sprintf "registers: each holds its own value, set from the low end %s" order) (holdsAll put)
+        let stepped =
+            regs |> List.fold (fun s (name, n, reg) ->
+                        step (mkContext [||] Map.empty) s (PutConstant (value name n, reg)) |> Option.get) (mkEmptyState ())
+        assertTrue (sprintf "registers: the same by PutConstant, %s" order) (holdsAll stepped)
+    // A callee with an environment of its own leaves the Y registers of its caller.
+    let put = all |> List.fold (fun s (name, n, reg) -> putReg reg (value name n) s) (framed ())
+    let callee =
+        all |> List.fold (fun s (_, _, reg) -> if isYRegister reg then putReg reg (Atom "other") s else s)
+                         { put with WsStack = { EfSavedCP = 0; EfYRegs = Map.empty; EfSavedCutBar = 0 } :: put.WsStack }
+    assertTrue "registers: the caller's Y registers outlive a call" (holdsAll { callee with WsStack = List.tail callee.WsStack })
+    // setReg gives a copy, also where it has to be a longer one.
+    let regs = Array.create MaxRegs (Unbound -1)
+    let longer = setReg (MaxRegs + 41) (Atom "x") (setReg 5 (Atom "a") regs)
+    assertTrue "registers: setReg copies" (regs.[5] = Unbound -1 && longer.[5] = Atom "a" && longer.[MaxRegs + 41] = Atom "x")
+    let args = [ for i in 1 .. 700 -> Integer i ]
+    let entered = { mkEmptyState () with WsRegs = regsOfArgs args }
+    assertTrue "registers: 700 arguments" ([ for i in 1 .. 700 -> (getReg (argRegister i) entered).Value ] = args)
+    let refused f = try f () |> ignore; false with Failure _ -> true
+    assertTrue "registers: no array is made for a number past the limit"
+               (refused (fun () -> putReg RegisterLimit (Atom "x") (mkEmptyState ()))
+                && refused (fun () -> setReg System.Int32.MaxValue (Atom "x") regs))
+    assertTrue "registers: the last number has room" ((setReg (RegisterLimit - 1) (Atom "x") regs).Length = RegisterLimit)
+    // A choice point and a catcher keep the array as it was, shorter than the one
+    // that the machine has when it comes back to them, and it can grow again.
+    let x n = MaxRegs + 4 * n + 1
+    let short = putReg 5 (Atom "a") (mkEmptyState ())
+    let withCP = pushClauseCP 7 short
+    let grown = withCP |> putReg 5 (Atom "b") |> putReg (x 200) (Atom "high")
+    match backtrack grown with
+    | Some s ->
+        assertTrue "registers: a choice point brings its shorter array back"
+                   (s.WsRegs.Length = MaxRegs && getReg 5 s = Some (Atom "a") && getReg (x 200) s = None)
+        let again = putReg (x 300) (Atom "again") s
+        assertTrue "registers: and it grows again, without the values of the first time"
+                   (getReg (x 300) again = Some (Atom "again") && getReg (x 200) again = None && getReg 5 again = Some (Atom "a"))
+        match backtrack again with
+        | Some s -> assertTrue "registers: the choice point still has its own" (s.WsRegs.Length = MaxRegs && getReg 5 s = Some (Atom "a"))
+        | None -> assertTrue "registers: the choice point is still there" false
+    | None -> assertTrue "registers: back to the choice point" false
+    let ball = Atom "ball"
+    let running = runGoal (mkContext [| Fail; Proceed |] Map.empty)
+    let entered = (running (callGoal (Str ("=", [ Integer 1; Integer 1 ])) (Some (Unbound 7, Atom "true")) short)).Value
+    let back = (running (recover ball (entered |> putReg 5 (Atom "b") |> putReg (x 200) (Atom "high")))).Value
+    assertTrue "registers: a throw brings back the shorter array of the call"
+               (back.WsRegs.Length = MaxRegs && getReg 5 back = Some (Atom "a") && getReg (x 200) back = None)
+    assertTrue "registers: and it grows again after the throw"
+               (getReg (x 300) (putReg (x 300) (Atom "again") back) = Some (Atom "again") && short.WsRegs.Length = MaxRegs)
+    assertTrue "registers: a few arguments take no longer array"
+               ((regsOfArgs (List.take 99 args)).Length = MaxRegs && (regsOfArgs []).Length = MaxRegs)
+
 // -- Scenario 1: PutConstant writes to register and advances PC ------------
 
 let scenario_put_constant () =
@@ -1619,6 +1691,7 @@ let scenario_switch_into_chain () =
 
 [<EntryPoint>]
 let main _argv =
+    scenario_register_banks ()
     scenario_put_constant ()
     scenario_get_constant_match ()
     scenario_get_constant_mismatch ()

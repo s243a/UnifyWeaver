@@ -17,8 +17,9 @@
 %     See docs/design/WAM_PERF_OPTIMIZATION_LOG.md for the full timeline.
 %
 % Key differences from the Haskell target:
-%   - F# uses `Value array` (fixed-size 600) for registers — O(1) access
-%     with Array.copy snapshots for choice points (matches Go's [512]Value)
+%   - F# uses a `Value array` (600, longer for a very large clause) for
+%     registers — O(1) access with Array.copy snapshots for choice points
+%     (matches Go's [512]Value)
 %   - Choice points use `{ ... with field = v }` record update syntax
 %   - Pattern matching is `match x with | Pat -> ...` not `case x of`
 %   - Immutability is the default — no need for Bang patterns / UNPACK
@@ -44,6 +45,7 @@
     fsharp_wam_choicepoint_type/0,    % Emit ChoicePoint record
     fsharp_wam_helpers/0,             % Emit derefVar, getReg, putReg, evalArith
     fsharp_wam_type_header/1,         % -Code: full type + helper preamble
+    fsharp_wam_register_number/2,     % +RegName, -Int
     fsharp_wam_reg_default/2,         % +Type, -FSharpExpr
     fsharp_wam_result_wrap/2,         % +Type, -FSharpExpr  (wraps `rv`)
     fsharp_wam_result_wrap_rv/3       % +Type, +Index, -FSharpExpr (wraps `rv_I`)
@@ -53,6 +55,39 @@
 
 %% init_fsharp_wam_bindings
 init_fsharp_wam_bindings.
+
+%% fsharp_wam_register_number(+RegName, -Int) is det.
+%  The number of a register in the generated code, of its own for each name:
+%  A1-A99 → 1-99, X1-X99 → 101-199, Y1-Y383 → 201-583, _XT0-_XT15 → 584-599, and
+%  from 600 up the rest of each bank in turns. The runtime side is next to getReg,
+%  with isYRegister. Throws for a name that is not one of these, such as X0, and
+%  for a number that the runtime has no room for (RegisterLimit).
+%
+%  `_XT<N>` holds a compound argument while the template of an aggregate is put
+%  together. Like an X register it keeps its value when the structure for it is
+%  put there (clearPutTarget).
+fsharp_wam_register_number(Reg, Int) :-
+    (   atom_string(RegA, Reg),
+        fsharp_wam_register_bank(Prefix, First, Base, Size, Turn),
+        atom_concat(Prefix, NumA, RegA),
+        atom_number(NumA, Num), integer(Num), Num >= First,
+        atom_number(Canonical, Num), Canonical == NumA
+    ->  (   Num < Size
+        ->  Int is Base + Num
+        ;   Int is 600 + 4 * (Num - Size) + Turn
+        )
+    ;   throw(error(domain_error(wam_register, Reg), _))
+    ),
+    (   Int < 1048576
+    ->  true
+    ;   throw(error(representation_error(wam_registers), context(_, Reg)))
+    ).
+
+% fsharp_wam_register_bank(?Prefix, ?First, ?Base, ?Size, ?Turn)
+fsharp_wam_register_bank('A',   1,   0, 100, 0).
+fsharp_wam_register_bank('X',   1, 100, 100, 1).
+fsharp_wam_register_bank('Y',   1, 200, 384, 2).
+fsharp_wam_register_bank('_XT', 0, 584,  16, 3).
 
 % ============================================================================
 % Value discriminated union — mirrors Haskell `data Value`
@@ -185,9 +220,15 @@ exception WamException of Value").
 
 fsharp_wam_choicepoint_type :-
     writeln(
-"/// Register array size — matches Go's [512]Value + padding for X/Y regs.
+"/// Register array size — matches Go's [512]Value + padding for X/Y regs. A
+/// clause that needs more gets a longer array (regsWithRoom). Divisible by 4.
 [<Literal>]
 let MaxRegs = 600
+
+/// No register has this number or a higher one. The compiler refuses a clause
+/// that needs one, and the runtime a goal with that many arguments.
+[<Literal>]
+let RegisterLimit = 1048576
 
 type ChoicePoint =
     { CpNextPC   : int
@@ -563,30 +604,64 @@ let rec valueToProperList (bindings: Map<int, Value>) (v: Value) : Value list op
         | None      -> None
     | _ -> None
 
-/// Look up a register (A/X register), dereference through bindings.
-let getReg (n: int) (s: WamState) : Value option =
-    // Y registers (n >= 201, encoded by fs_reg_name_to_int as Yk -> 200+k)
-    // are mirrored in the current env frame -- prefer the frame copy
-    // since the WsRegs entry may have been clobbered by a called
-    // predicate using the same numeric index for its own temporaries.
-    // R (env$perm_vars) and Python (_Y_BASE = 301) use the same
-    // discipline.
-    if n >= 201 then
-        match s.WsStack with
-        | frame :: _ when Map.containsKey (n - 200) frame.EfYRegs ->
-            Some (derefVar s.WsBindings (Map.find (n - 200) frame.EfYRegs))
-        | _ ->
-            // No frame entry yet -- fall through to WsRegs.
-            if n < s.WsRegs.Length then
-                match s.WsRegs.[n] with
-                | Unbound -1 -> None
-                | v          -> Some (derefVar s.WsBindings v)
-            else None
-    elif n >= 0 && n < s.WsRegs.Length then
+// Register numbers. A number is an index into the register array, and no two
+// registers have the same one:
+//   A1-A99 -> 1-99, X1-X99 -> 101-199, Y1-Y383 -> 201-583,
+//   the first 16 scratch registers of an aggregate template -> 584-599.
+// Those past the end of their bank take turns from MaxRegs up, and the last two
+// bits tell them apart: 0 is A, 1 is X, 2 is Y, 3 is scratch.
+// fsharp_wam_register_number/2 is the compiler side of this. An array is as long
+// as the clauses that ran needed (regsWithRoom), so that a small program never
+// copies more than MaxRegs.
+
+let isARegister (n: int) : bool = if n < MaxRegs then n < 100 else n &&& 3 = 0
+let isYRegister (n: int) : bool = if n < MaxRegs then n > 200 && n < 584 else n &&& 3 = 2
+
+/// The number of argument register Ai.
+let argRegister (i: int) : int = if i < 100 then i else MaxRegs + 4 * (i - 100)
+
+/// The array itself if it has register n, or else a longer copy.
+let regsWithRoom (n: int) (regs: Value array) : Value array =
+    if n < regs.Length then regs
+    elif n >= RegisterLimit then failwithf \"the F# runtime has no room for register %d\" n
+    else
+        let longer = Array.create ((n / 64 + 1) * 64) (Unbound -1)
+        Array.blit regs 0 longer 0 regs.Length
+        longer
+
+/// A copy of the registers with v in register n.
+let setReg (n: int) (v: Value) (regs: Value array) : Value array =
+    let roomy = regsWithRoom n regs
+    let r = if obj.ReferenceEquals(roomy, regs) then Array.copy regs else roomy
+    r.[n] <- v
+    r
+
+/// The registers of a goal that is entered with these arguments.
+let regsOfArgs (args: Value list) : Value array =
+    let regs = regsWithRoom (argRegister (List.length args)) (Array.create MaxRegs (Unbound -1))
+    args |> List.iteri (fun i arg -> regs.[argRegister (i + 1)] <- arg)
+    regs
+
+let private arrayReg (n: int) (s: WamState) : Value option =
+    if n >= 0 && n < s.WsRegs.Length then
         match s.WsRegs.[n] with
         | Unbound -1 -> None   // sentinel = uninitialized
         | v -> Some (derefVar s.WsBindings v)
     else None
+
+/// Look up a register, dereference through bindings.
+let getReg (n: int) (s: WamState) : Value option =
+    // Y registers are mirrored in the current env frame -- prefer the frame
+    // copy since the WsRegs entry may have been clobbered by a called
+    // predicate using the same numeric index for its own environment.
+    // R (env$perm_vars) and Python (_Y_BASE = 301) use the same
+    // discipline.
+    if isYRegister n then
+        match s.WsStack with
+        | frame :: _ when Map.containsKey (n - 200) frame.EfYRegs ->
+            Some (derefVar s.WsBindings (Map.find (n - 200) frame.EfYRegs))
+        | _ -> arrayReg n s
+    else arrayReg n s
 
 /// Set a register value.  Mutates WsRegs in place for X-regs and the WsRegs
 /// mirror of Y-regs; the env-frame EfYRegs Map is updated via the normal
@@ -601,31 +676,23 @@ let getReg (n: int) (s: WamState) : Value option =
 /// array dropped putReg from ~32% of CPU time (per dotnet-trace on the
 /// parser-heavy benchmark) to near zero.
 let putReg (n: int) (v: Value) (s: WamState) : WamState =
-    if n >= 201 then
-        if n < s.WsRegs.Length then s.WsRegs.[n] <- v
-        match s.WsStack with
-        | frame :: rest ->
-            let newFrame = { frame with EfYRegs = Map.add (n - 200) v frame.EfYRegs }
-            { s with WsStack = newFrame :: rest }
-        | [] -> s
-    else
-        if n >= 0 && n < s.WsRegs.Length then s.WsRegs.[n] <- v
-        s
+    let s =
+        if n < s.WsRegs.Length then s
+        else { s with WsRegs = regsWithRoom n s.WsRegs }
+    if n >= 0 then s.WsRegs.[n] <- v
+    match s.WsStack with
+    | frame :: rest when isYRegister n ->
+        let newFrame = { frame with EfYRegs = Map.add (n - 200) v frame.EfYRegs }
+        { s with WsStack = newFrame :: rest }
+    | _ -> s
 
-/// Empty register n before a Put builds a term into it. An A register
-/// (A1-A99 are numbers 1-99, X registers start at 101) is only argument
-/// staging: what it still holds, often a head variable, has nothing to do
-/// with the new term, and addToBuilder would bind that variable to it. X and
-/// Y registers keep their value: there it is the SetVariable placeholder of
-/// an outer term, which addToBuilder must bind.
+/// Empty register n before a Put builds a term into it. An A register is only
+/// argument staging: what it still holds, often a head variable, has nothing to
+/// do with the new term, and addToBuilder would bind that variable to it. X, Y
+/// and scratch registers keep their value: there it is the SetVariable
+/// placeholder of an outer term, which addToBuilder must bind.
 let clearPutTarget (n: int) (s: WamState) : WamState =
-    if n < 100 then putReg n (Unbound -1) s else s
-
-/// Set a register value in-place (use only when no snapshot is needed).
-let setReg (n: int) (v: Value) (regs: Value array) : Value array =
-    let r = Array.copy regs
-    r.[n] <- v
-    r
+    if isARegister n then putReg n (Unbound -1) s else s
 
 /// Dereference a heap pointer.
 let derefHeap (heap: Value list) (v: Value) : Value option =

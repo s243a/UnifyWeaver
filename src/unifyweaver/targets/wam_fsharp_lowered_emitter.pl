@@ -37,6 +37,7 @@
 
 :- use_module(library(lists)).
 :- use_module(wam_ite_structurer, [structure_ite/2]).
+:- use_module('../bindings/fsharp_wam_bindings', [fsharp_wam_register_number/2]).
 :- use_module(wam_clause_chain, [clause_chain/2]).
 
 % ============================================================================
@@ -292,7 +293,7 @@ let private ~w_index : Map<string, Value list> =
     |> List.map (fun (k, ps) -> (k, ps |> List.map snd))
     |> Map.ofList
 let ~w (_ctx: WamContext) (s: WamState) : WamState option =
-    let args = [ for i in 1 .. ~w -> (match getReg i s with Some v -> derefVar s.WsBindings v | None -> Unbound -1) ]
+    let args = [ for i in 1 .. ~w -> (match getReg (argRegister i) s with Some v -> derefVar s.WsBindings v | None -> Unbound -1) ]
     let cands =
         match args with
         | a1 :: _ -> (match factIndexKey a1 with Some k -> (match Map.tryFind k ~w_index with Some rs -> rs | None -> []) | None -> ~w_rows)
@@ -928,10 +929,8 @@ emit_one_fs(get_constant(CStr, AiStr), _PC, SV, SVout, I) :-
     format("~w       | Some v when v = (~w) -> Some ~w~n", [I, FC, SV]),
     format("~w       | Some (VList []) when (~w) = Atom \"[]\" -> Some ~w~n", [I, FC, SV]),
     format("~w       | Some (Unbound vid) ->~n", [I]),
-    format("~w           let r = Array.copy ~w.WsRegs~n", [I, SV]),
-    format("~w           r.[~w] <- (~w)~n", [I, Ai, FC]),
     format("~w           Some { ~w with~n", [I, SV]),
-    format("~w                    WsRegs = r~n", [I]),
+    format("~w                    WsRegs = setReg ~w (~w) ~w.WsRegs~n", [I, Ai, FC, SV]),
     format("~w                    WsBindings = Map.add vid (~w) ~w.WsBindings~n", [I, FC, SV]),
     format("~w                    WsTrail = { TrailVarId = vid; TrailOldVal = Map.tryFind vid ~w.WsBindings } :: ~w.WsTrail~n",
            [I, SV, SV]),
@@ -1345,18 +1344,8 @@ val_fs_strip_quotes(S0, S, ForceAtom) :-
     ).
 
 %% reg_to_int_fs(+RegStr, -Int)
-%  Map register names to integer ids:
-%    A1 → 1, X1 → 101, Y1 → 201
-reg_to_int_fs(Reg, Int) :-
-    atom_string(RegA, Reg),
-    sub_atom(RegA, 0, 1, _, B),
-    sub_atom(RegA, 1, _, 0, NA),
-    atom_number(NA, Num),
-    (   B == 'A' -> Int = Num
-    ;   B == 'X' -> Int is Num + 100
-    ;   B == 'Y' -> Int is Num + 200
-    ;   Int = 0
-    ).
+%  The same numbers as in the instructions.
+reg_to_int_fs(Reg, Int) :- fsharp_wam_register_number(Reg, Int).
 
 %% parse_functor_fs(+FnStr, -Name, -Arity)
 %  Split "name/N" on the *last* "/". Functors that contain "/" themselves

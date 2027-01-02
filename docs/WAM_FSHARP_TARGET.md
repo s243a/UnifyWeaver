@@ -250,6 +250,27 @@ mutate `WsRegs` in place (and saves the ~30% of CPU the per-write
 same on restore so a CP's saved registers can never be mutated by a
 later in-place write.
 
+**Register numbers.**  A register's number is its index in `WsRegs`, and
+no two have the same one.  A1-A99 are 1-99, X1-X99 are 101-199, Y1-Y383
+are 201-583 and the first 16 scratch registers of an aggregate's template
+are 584-599, which is all that most clauses need.  Registers past those
+take turns from 600 (`MaxRegs`) up: the last two bits are 0 for A, 1 for
+X, 2 for Y and 3 for scratch.  `putReg` and `setReg` make the array
+longer when such a register is set, so other programs never copy more
+than 600.  The numbers end below 1,048,576 (`RegisterLimit`), which is
+room for more than 250,000 registers of a kind.  The compiler refuses a
+clause that needs more, with `representation_error(wam_registers)`, and
+the runtime stops with a message at a goal with that many arguments.
+The compiler's side is `fsharp_wam_register_number/2`, in the same file
+as the runtime's `isYRegister`, `isARegister` and `argRegister`.
+
+Code that sets or reads arguments by hand uses `argRegister i`, or
+`regsOfArgs` for all of them.  `WsRegs.[i]` is argument `i` only up to
+99, and the array of a state can be shorter than a register number.  The
+native kernels name their registers that way, so a kernel has at most 99
+arguments, and the generator refuses one with more.  The largest has
+five.
+
 ### Dispatch order
 
 `dispatchCall` resolves a predicate-by-name call in three layers:

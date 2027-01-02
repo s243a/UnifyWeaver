@@ -96,54 +96,79 @@ test_fsharp_univ_builtin_present :-
     ;   fail_test(Test, 'Missing =../2 step case patterns')
     ).
 
+test_fsharp_register_numbers :-
+    %% Each register has a number of its own, in the instructions and in a lowered
+    %% function. The first ones of a bank have the numbers they always had.
+    Test = 'WAM-FSharp: a number of its own for each register',
+    (   findall(Int, ( member(Bank, ['A', 'X', 'Y', '_XT']), between(1, 1500, N), fsharp_register(Bank, N, Int) ), Ints),
+        length(Ints, 6000), sort(Ints, Sorted), length(Sorted, 6000),
+        forall(member(Bank-N-Int, ['A'-1-1, 'A'-99-99, 'X'-1-101, 'X'-99-199, 'Y'-1-201, 'Y'-383-583, '_XT'-0-584, '_XT'-15-599]),
+               fsharp_register(Bank, N, Int)),
+        forall(( member(Bank, ['A', 'X', 'Y', '_XT']), member(N, [1, 15, 16, 99, 100, 383, 384]) ),
+               ( fsharp_register(Bank, N, Int), atom_concat(Bank, N, Reg), atom_string(Reg, RegS),
+                 wam_fsharp_lowered_emitter:reg_to_int_fs(RegS, Int) ))
+    ->  pass(Test)
+    ;   fail_test(Test, 'two registers with one number, or a changed number')
+    ).
+
+test_fsharp_register_names_refused :-
+    %% A name that no register has, and a register that the runtime has no room for.
+    Test = 'WAM-FSharp: an invalid register is an error',
+    (   forall(member(Reg, ["X0", "Y0", "A0", "X-1", "Y-1", "_XT-1", "X1.5", "X1.0", "X01", "X+1", "X 1", "X0x10",
+                            "X1e2", "X", "", "Z1", "x1", "_XT", "_X1", "7"]),
+               forall(fsharp_numbering(Goal, Reg, _), fsharp_error(Goal, domain_error(wam_register, Reg)))),
+        % 1048575 is the last number: a scratch register.
+        forall(member(Bank-Last, ['A'-262093, 'X'-262093, 'Y'-262377, '_XT'-262009]),
+               ( fsharp_register(Bank, Last, Int), Int < 1048576,
+                 More is Last + 1, format(string(Reg), '~w~w', [Bank, More]),
+                 forall(fsharp_numbering(Goal, Reg, _), fsharp_error(Goal, representation_error(wam_registers))) )),
+        fsharp_error(compile_wam_predicate_to_fsharp(user:p/1, "p/1:\n    get_variable X0, A1\n    proceed\n", [], _),
+                     domain_error(wam_register, "X0"))
+    ->  pass(Test)
+    ;   fail_test(Test, 'a register name was taken')
+    ).
+
+fsharp_numbering(fs_reg_name_to_int(Reg, Int), Reg, Int).
+fsharp_numbering(wam_fsharp_lowered_emitter:reg_to_int_fs(Reg, Int), Reg, Int).
+
+fsharp_error(Goal, Error) :-
+    catch(( wam_fsharp_target:Goal, E = none ), error(E, _), true),
+    E == Error.
+
+test_fsharp_kernel_registers :-
+    %% The code for a native kernel names its registers by their argument position,
+    %% so a kernel has at most 99 arguments.
+    Test = 'WAM-FSharp: a native kernel has at most 99 arguments',
+    (   forall(( recursive_kernel_detection:kernel_register_layout(_, Specs), member(Spec, Specs) ),
+               ( arg(1, Spec, N), between(1, 99, N) )),
+        fsharp_error(with_output_to(string(_), emit_ef_clause_fs("k/100", [input(1, atom), output(100, atom)], call(f, [reg(1)]))),
+                     type_error(between(1, 99), 100))
+    ->  pass(Test)
+    ;   fail_test(Test, 'a kernel with more arguments was taken')
+    ).
+
+fsharp_register(Bank, N, Int) :-
+    format(string(Reg), '~w~w', [Bank, N]),
+    wam_fsharp_target:fs_reg_name_to_int(Reg, Int).
+
 test_fsharp_template_registers :-
-    %% The scratch registers of an aggregate's template count down from X100,
-    %% and a predicate whose own X registers would meet them is refused.
+    %% A template with N terms in it has _XT0 to _XT<N-1>, and a large one meets
+    %% none of the clause's own registers.
     Test = 'WAM-FSharp: aggregate template registers',
-    (   Wam = "p/1:\n    set_variable _XT0\n    put_structure f/1, _XT2\n    set_value ~w\n    proceed\n",
-        format(string(Fits), Wam, ["X97"]),
-        wam_fsharp_target:compile_wam_predicate_to_fsharp(user:p/1, Fits, [], Code),
-        sub_string(Code, _, _, _, "SetVariable 200"),
-        sub_string(Code, _, _, _, "PutStructure (\"f\", 198, 1)"),
-        sub_string(Code, _, _, _, "SetValue 197"),
-        forall(member(Reg, ["X98", "X100", "Y0"]),
-               ( format(string(Meets), Wam, [Reg]), fsharp_registers_refused(p/1, Meets) ))
+    (   forall(member(N, [60, 100]),
+               ( fsharp_template_wam(N, Wam),
+                 Last is N - 1, format(string(LastReg), 'set_variable _XT~w\n', [Last]),
+                 sub_string(Wam, _, _, _, LastReg),
+                 wam_fsharp_target:compile_wam_predicate_to_fsharp(user:fs_template/1, Wam, [], Code),
+                 fsharp_register('_XT', Last, Int), format(string(Set), 'SetVariable ~w\n', [Int]),
+                 findall(B, sub_string(Code, B, _, _, Set), [_]) ))
     ->  pass(Test)
-    ;   fail_test(Test, 'wrong register, or no error where they meet')
-    ).
-
-fsharp_registers_refused(PI, Wam) :-
-    catch(( wam_fsharp_target:compile_wam_predicate_to_fsharp(user:PI, Wam, [], _), E = none ), error(E, _), true),
-    E == representation_error(registers).
-
-test_fsharp_template_registers_text :-
-    %% Only the operands that are registers count, and not a constant, a functor
-    %% or a label with the same text.
-    Test = 'WAM-FSharp: text that looks like a register is not one',
-    (   Wam = "p/1:\n    set_variable _XT2\n    set_constant 'X98 _XT2'\n    put_constant X99, A1\n    get_constant 'a, _XT99', A1\n    put_structure X98/2, X3\n    set_constant X100\n    builtin_call X98/1, 1\n    call _XT98/1, 1\n    proceed\n",
-        wam_fsharp_target:compile_wam_predicate_to_fsharp(user:p/1, Wam, [], Code),
-        sub_string(Code, _, _, _, "X98 _XT2")
-    ->  pass(Test)
-    ;   fail_test(Test, 'a clause was refused for its text')
-    ).
-
-test_fsharp_template_registers_source :-
-    %% What the compiler makes of a template with N terms in it: it has _XT0 to
-    %% _XT<N-1>, and its environment starts at Y1, past X100.
-    Test = 'WAM-FSharp: aggregate template registers from source',
-    (   fsharp_template_wam(60, Fits),
-        sub_string(Fits, _, _, _, "_XT59"), \+ sub_string(Fits, _, _, _, "_XT60"),
-        \+ sub_string(Fits, _, _, _, "Y0"),
-        wam_fsharp_target:compile_wam_predicate_to_fsharp(user:fs_template/1, Fits, [], _),
-        fsharp_template_wam(100, Meets),
-        fsharp_registers_refused(fs_template/1, Meets)
-    ->  pass(Test)
-    ;   fail_test(Test, 'wrong registers, or no error where they meet')
+    ;   fail_test(Test, 'a template was refused, or its register is used twice')
     ).
 
 fsharp_template_wam(N, Wam) :-
     length(Args, N),
-    maplist(=(f('X98 _XT2', X)), Args),
+    maplist(=(f(X)), Args),
     Template =.. [t|Args],
     retractall(user:fs_template(_)),
     assertz((user:fs_template(L) :- findall(Template, member(X, [1, 2]), L))),
@@ -762,7 +787,7 @@ test_fsharp_vset_step_cases :-
         atom_string(Code, S),
         %% BuildEmptySet writes VSet Set.empty into the target register.
         sub_string(S, _, _, _, "| BuildEmptySet reg ->"),
-        sub_string(S, _, _, _, "r.[reg] <- VSet Set.empty"),
+        sub_string(S, _, _, _, "setReg reg (VSet Set.empty) s.WsRegs"),
         %% SetInsert reads Atom + VSet, writes VSet with Set.add.
         sub_string(S, _, _, _, "| SetInsert (elemReg, inReg, outReg) ->"),
         sub_string(S, _, _, _, "Some (Atom name), Some (VSet s0)"),
@@ -1193,9 +1218,10 @@ run_tests :-
     test_fsharp_functor_builtin_present,
     test_fsharp_arg_builtin_present,
     test_fsharp_univ_builtin_present,
+    test_fsharp_register_numbers,
+    test_fsharp_register_names_refused,
+    test_fsharp_kernel_registers,
     test_fsharp_template_registers,
-    test_fsharp_template_registers_text,
-    test_fsharp_template_registers_source,
     test_fsharp_copy_term_builtin_present,
     test_fsharp_negation_step_handler_present,
     test_fsharp_no_regressions,

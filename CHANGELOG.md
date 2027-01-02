@@ -269,6 +269,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Parallel branches of the F# WAM target have registers of their own.** The
   clauses of a goal that run at the same time, in an aggregate or a negation, wrote
   into one register array, so now and then an answer was wrong.
+- **Very large clauses keep their variables on the F# WAM target.** Register X101 had the
+  number of Y1, so a clause with more than 100 temporary variables, such as one with 49
+  calls that each bring a new variable, had no answer or a wrong one, without an error. A
+  predicate with 100 arguments or more had the same fault, and a large aggregate template
+  was refused. Each register has a number of its own now. See `docs/WAM_FSHARP_TARGET.md`.
 - **The standard order of terms holds for lists on the F# WAM target.** `compare/3`,
   `@</2`, `sort/2`, `msort/2` and the set of an aggregate ordered a list by how it
   was made, so a list that a clause builds and the same one from `append/3` were
