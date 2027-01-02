@@ -1,0 +1,2065 @@
+{
+ "H_sha256": "bb8642f833e7bfd241547601e132ce44053330e3838d2f9ec5eccf3ab1129416",
+ "beside the rule": {
+  "by who does it": {
+   "first and third": {
+    "high": 0.97955,
+    "kinds": [
+     "cleft",
+     "perception",
+     "complement"
+    ],
+    "low": 0.8858
+   },
+   "second and fourth": {
+    "high": 0.68627,
+    "kinds": [
+     "equative restrictive",
+     "question"
+    ],
+    "low": 0.64786
+   }
+  },
+  "each seed": {
+   "0": {
+    "gain, 95% interval": [
+     0.05321,
+     -0.04175,
+     0.14817
+    ],
+    "high, 95% interval": [
+     0.8533,
+     0.62858,
+     1.07802
+    ],
+    "low": 0.80009,
+    "part 1": false,
+    "part 2": true
+   },
+   "1": {
+    "gain, 95% interval": [
+     0.07552,
+     -0.03538,
+     0.18642
+    ],
+    "high, 95% interval": [
+     0.85972,
+     0.6514,
+     1.06805
+    ],
+    "low": 0.7842,
+    "part 1": false,
+    "part 2": true
+   },
+   "2": {
+    "gain, 95% interval": [
+     0.08611,
+     -0.01215,
+     0.18437
+    ],
+    "high, 95% interval": [
+     0.8737,
+     0.68703,
+     1.06037
+    ],
+    "low": 0.78759,
+    "part 1": false,
+    "part 2": true
+   }
+  },
+  "kinds and sets drawn again": {
+   "gain": [
+    0.01389,
+    0.13814
+   ],
+   "high": [
+    0.72381,
+    0.98446
+   ]
+  },
+  "log loss saved": [
+   -302.72384,
+   -1233.21732,
+   627.76964
+  ],
+  "one epoch for all layers": {
+   "gain, 95% interval": [
+    0.06985,
+    -0.02948,
+    0.16918
+   ],
+   "high, 95% interval": [
+    0.861,
+    0.65311,
+    1.06888
+   ],
+   "low": 0.79115,
+   "part 1": false,
+   "part 2": true
+  },
+  "partner gain minus role gain": [
+   -0.15804,
+   -0.32387,
+   0.00779
+  ],
+  "shares below one half counted as one half": {
+   "gain, 95% interval": [
+    0.07161,
+    -0.02711,
+    0.17033
+   ],
+   "high, 95% interval": [
+    0.86224,
+    0.65583,
+    1.06865
+   ],
+   "low": 0.79063,
+   "part 1": false,
+   "part 2": true
+  },
+  "these kinds only, sets drawn again": {
+   "gain": {
+    "ci95": [
+     0.06273,
+     0.07986
+    ],
+    "mean": 0.07161,
+    "sd": 0.02233
+   },
+   "high": {
+    "ci95": [
+     0.85663,
+     0.86823
+    ],
+    "mean": 0.86224,
+    "sd": 0.01489
+   }
+  },
+  "without one kind": {
+   "cleft": {
+    "gain, 95% interval": [
+     0.04141,
+     -0.03452,
+     0.11735
+    ],
+    "high, 95% interval": [
+     0.84049,
+     0.5485,
+     1.13249
+    ],
+    "low": 0.79908,
+    "part 1": false,
+    "part 2": true
+   },
+   "complement": {
+    "gain, 95% interval": [
+     0.07957,
+     -0.06278,
+     0.22193
+    ],
+    "high, 95% interval": [
+     0.82849,
+     0.55636,
+     1.10061
+    ],
+    "low": 0.74891,
+    "part 1": false,
+    "part 2": true
+   },
+   "equative restrictive": {
+    "gain, 95% interval": [
+     0.06561,
+     -0.0778,
+     0.20902
+    ],
+    "high, 95% interval": [
+     0.89283,
+     0.61452,
+     1.17115
+    ],
+    "low": 0.82722,
+    "part 1": false,
+    "part 2": true
+   },
+   "perception": {
+    "gain, 95% interval": [
+     0.07726,
+     -0.06667,
+     0.22118
+    ],
+    "high, 95% interval": [
+     0.82975,
+     0.55506,
+     1.10444
+    ],
+    "low": 0.7525,
+    "part 1": false,
+    "part 2": true
+   },
+   "question": {
+    "gain, 95% interval": [
+     0.09422,
+     -0.01812,
+     0.20656
+    ],
+    "high, 95% interval": [
+     0.91963,
+     0.72569,
+     1.11358
+    ],
+    "low": 0.82541,
+    "part 1": false,
+    "part 2": true
+   }
+  },
+  "without one verb": {
+   "defended": {
+    "gain, 95% interval": [
+     0.07017,
+     -0.02683,
+     0.16717
+    ],
+    "high, 95% interval": [
+     0.86197,
+     0.65461,
+     1.06933
+    ],
+    "low": 0.7918,
+    "part 1": false,
+    "part 2": true
+   },
+   "greeted": {
+    "gain, 95% interval": [
+     0.0703,
+     -0.02822,
+     0.16882
+    ],
+    "high, 95% interval": [
+     0.86243,
+     0.65457,
+     1.0703
+    ],
+    "low": 0.79213,
+    "part 1": false,
+    "part 2": true
+   },
+   "hired": {
+    "gain, 95% interval": [
+     0.07206,
+     -0.02111,
+     0.16522
+    ],
+    "high, 95% interval": [
+     0.86283,
+     0.66202,
+     1.06365
+    ],
+    "low": 0.79077,
+    "part 1": false,
+    "part 2": true
+   },
+   "insulted": {
+    "gain, 95% interval": [
+     0.0747,
+     -0.02897,
+     0.17838
+    ],
+    "high, 95% interval": [
+     0.86419,
+     0.65758,
+     1.0708
+    ],
+    "low": 0.78948,
+    "part 1": false,
+    "part 2": true
+   },
+   "mocked": {
+    "gain, 95% interval": [
+     0.06832,
+     -0.03265,
+     0.16929
+    ],
+    "high, 95% interval": [
+     0.86025,
+     0.64959,
+     1.07091
+    ],
+    "low": 0.79193,
+    "part 1": false,
+    "part 2": true
+   },
+   "paid": {
+    "gain, 95% interval": [
+     0.07579,
+     -0.02778,
+     0.17937
+    ],
+    "high, 95% interval": [
+     0.86448,
+     0.65991,
+     1.06905
+    ],
+    "low": 0.78869,
+    "part 1": false,
+    "part 2": true
+   },
+   "rescued": {
+    "gain, 95% interval": [
+     0.06911,
+     -0.02798,
+     0.16621
+    ],
+    "high, 95% interval": [
+     0.86028,
+     0.65309,
+     1.06747
+    ],
+    "low": 0.79117,
+    "part 1": false,
+    "part 2": true
+   },
+   "served": {
+    "gain, 95% interval": [
+     0.07245,
+     -0.02472,
+     0.16963
+    ],
+    "high, 95% interval": [
+     0.86147,
+     0.65483,
+     1.06812
+    ],
+    "low": 0.78902,
+    "part 1": false,
+    "part 2": true
+   }
+  }
+ },
+ "by kind": {
+  "cleft": {
+   "gain, sets drawn again": {
+    "ci95": [
+     0.16999,
+     0.21383
+    ],
+    "mean": 0.19242,
+    "sd": 0.05622
+   },
+   "high": 0.94922,
+   "low": 0.7568
+  },
+  "complement": {
+   "gain, sets drawn again": {
+    "ci95": [
+     0.02922,
+     0.05078
+    ],
+    "mean": 0.03979,
+    "sd": 0.02802
+   },
+   "high": 0.99725,
+   "low": 0.95747
+  },
+  "equative restrictive": {
+   "gain, sets drawn again": {
+    "ci95": [
+     0.07813,
+     0.11068
+    ],
+    "mean": 0.09563,
+    "sd": 0.04195
+   },
+   "high": 0.73987,
+   "low": 0.64424
+  },
+  "perception": {
+   "gain, sets drawn again": {
+    "ci95": [
+     0.03906,
+     0.06047
+    ],
+    "mean": 0.04905,
+    "sd": 0.02738
+   },
+   "high": 0.99219,
+   "low": 0.94314
+  },
+  "question": {
+   "gain, sets drawn again": {
+    "ci95": [
+     -0.03762,
+     0.0013
+    ],
+    "mean": -0.01881,
+    "sd": 0.04966
+   },
+   "high": 0.63267,
+   "low": 0.65148
+  }
+ },
+ "commands": [
+  "shape_run.py held --real at 1bbe438d836a81deb9670820ea169ecdf64f4157"
+ ],
+ "every arm": {
+  "only the asker in context": {
+   "gain, 95% interval": [
+    0.08556,
+    -0.01013,
+    0.18125
+   ],
+   "high, 95% interval": [
+    0.78996,
+    0.62002,
+    0.9599
+   ],
+   "low": 0.7044,
+   "part 1": false,
+   "part 2": true
+  },
+  "only the candidates in context": {
+   "gain, 95% interval": [
+    0.0441,
+    -0.08663,
+    0.17483
+   ],
+   "high, 95% interval": [
+    0.81875,
+    0.5927,
+    1.0448
+   ],
+   "low": 0.77465,
+   "part 1": false,
+   "part 2": true
+  },
+  "partner": {
+   "gain, 95% interval": [
+    0.07161,
+    -0.02711,
+    0.17033
+   ],
+   "high, 95% interval": [
+    0.86224,
+    0.65583,
+    1.06865
+   ],
+   "low": 0.79063,
+   "part 1": false,
+   "part 2": true
+  },
+  "role": {
+   "gain, 95% interval": [
+    0.22966,
+    0.10723,
+    0.35209
+   ],
+   "high, 95% interval": [
+    0.88576,
+    0.79052,
+    0.98101
+   ],
+   "low": 0.65611,
+   "part 1": true,
+   "part 2": true
+  }
+ },
+ "format": "sentence_shape_held/1",
+ "kinds": [
+  "equative restrictive",
+  "question",
+  "cleft",
+  "perception",
+  "complement"
+ ],
+ "machine": {
+  "free_disk_gb": 11.83,
+  "free_memory_gb": 11.06,
+  "load": 0.00048828125
+ },
+ "one name hidden": {
+  "only the asker in context": {
+   "a candidate": {
+    "hidden": [
+     0.5,
+     0.54861,
+     0.54462,
+     0.59688,
+     0.66719,
+     0.71198,
+     0.75399,
+     0.77326,
+     0.79878,
+     0.79774,
+     0.7875,
+     0.77448,
+     0.71302
+    ],
+    "nothing hidden": [
+     0.5,
+     0.55278,
+     0.54705,
+     0.6026,
+     0.6625,
+     0.6934,
+     0.7599,
+     0.77066,
+     0.78108,
+     0.79097,
+     0.78611,
+     0.76858,
+     0.75885
+    ]
+   },
+   "asks": {
+    "hidden": [
+     0.5,
+     0.54722,
+     0.53264,
+     0.63229,
+     0.72465,
+     0.69028,
+     0.73056,
+     0.81042,
+     0.8191,
+     0.8,
+     0.77153,
+     0.74201,
+     0.62049
+    ],
+    "nothing hidden": [
+     0.5,
+     0.55833,
+     0.5441,
+     0.60486,
+     0.67188,
+     0.68993,
+     0.75868,
+     0.7684,
+     0.79132,
+     0.80278,
+     0.79271,
+     0.77361,
+     0.75799
+    ]
+   },
+   "none of these": {
+    "hidden": [
+     0.5,
+     0.55208,
+     0.53299,
+     0.59479,
+     0.66597,
+     0.71562,
+     0.75903,
+     0.78681,
+     0.79757,
+     0.79653,
+     0.78438,
+     0.76076,
+     0.69583
+    ],
+    "nothing hidden": [
+     0.5,
+     0.55104,
+     0.5434,
+     0.59583,
+     0.66528,
+     0.68681,
+     0.74861,
+     0.76458,
+     0.78993,
+     0.79826,
+     0.78819,
+     0.77187,
+     0.76181
+    ]
+   },
+   "other candidate": {
+    "hidden": [
+     0.51563,
+     0.52813,
+     0.56562,
+     0.55208,
+     0.68438,
+     0.73854,
+     0.76701,
+     0.7934,
+     0.79618,
+     0.80799,
+     0.79931,
+     0.78437,
+     0.71319
+    ],
+    "nothing hidden": [
+     0.50799,
+     0.54757,
+     0.54514,
+     0.59896,
+     0.66806,
+     0.69132,
+     0.76007,
+     0.77292,
+     0.78403,
+     0.79514,
+     0.78819,
+     0.76979,
+     0.76076
+    ]
+   },
+   "partner": {
+    "hidden": [
+     0.48437,
+     0.5691,
+     0.52361,
+     0.64167,
+     0.65,
+     0.68542,
+     0.74097,
+     0.75313,
+     0.80139,
+     0.7875,
+     0.77569,
+     0.76458,
+     0.71285
+    ],
+    "nothing hidden": [
+     0.49201,
+     0.55799,
+     0.54896,
+     0.60625,
+     0.65694,
+     0.69549,
+     0.75972,
+     0.7684,
+     0.77812,
+     0.78681,
+     0.78403,
+     0.76736,
+     0.75694
+    ]
+   }
+  },
+  "only the candidates in context": {
+   "a candidate": {
+    "hidden": [
+     0.5,
+     0.5901,
+     0.5842,
+     0.65938,
+     0.79878,
+     0.77517,
+     0.83455,
+     0.86753,
+     0.82674,
+     0.8224,
+     0.80226,
+     0.79462,
+     0.79688
+    ],
+    "nothing hidden": [
+     0.5,
+     0.58333,
+     0.58125,
+     0.65104,
+     0.75816,
+     0.76233,
+     0.80434,
+     0.83003,
+     0.82448,
+     0.82535,
+     0.80972,
+     0.80799,
+     0.80069
+    ]
+   },
+   "asks": {
+    "hidden": [
+     0.5,
+     0.58194,
+     0.59167,
+     0.6375,
+     0.76389,
+     0.75972,
+     0.81875,
+     0.80486,
+     0.80104,
+     0.78715,
+     0.78854,
+     0.79167,
+     0.80104
+    ],
+    "nothing hidden": [
+     0.5,
+     0.59965,
+     0.59167,
+     0.64375,
+     0.76007,
+     0.75208,
+     0.80521,
+     0.8316,
+     0.82326,
+     0.82431,
+     0.81563,
+     0.81111,
+     0.8059
+    ]
+   },
+   "none of these": {
+    "hidden": [
+     0.5,
+     0.58715,
+     0.59722,
+     0.64861,
+     0.7816,
+     0.775,
+     0.82118,
+     0.84688,
+     0.81597,
+     0.81042,
+     0.79896,
+     0.80417,
+     0.79722
+    ],
+    "nothing hidden": [
+     0.5,
+     0.58958,
+     0.59271,
+     0.64965,
+     0.7625,
+     0.7559,
+     0.81042,
+     0.82569,
+     0.81424,
+     0.82396,
+     0.80451,
+     0.80486,
+     0.79931
+    ]
+   },
+   "other candidate": {
+    "hidden": [
+     0.51563,
+     0.57882,
+     0.60174,
+     0.67188,
+     0.80174,
+     0.77049,
+     0.83368,
+     0.88021,
+     0.83472,
+     0.83958,
+     0.80799,
+     0.80243,
+     0.8
+    ],
+    "nothing hidden": [
+     0.50799,
+     0.59097,
+     0.58576,
+     0.64722,
+     0.75313,
+     0.76076,
+     0.80451,
+     0.83333,
+     0.82396,
+     0.82396,
+     0.80729,
+     0.80556,
+     0.79965
+    ]
+   },
+   "partner": {
+    "hidden": [
+     0.48437,
+     0.60139,
+     0.56667,
+     0.64687,
+     0.79583,
+     0.77986,
+     0.83542,
+     0.85486,
+     0.81875,
+     0.80521,
+     0.79653,
+     0.78681,
+     0.79375
+    ],
+    "nothing hidden": [
+     0.49201,
+     0.57569,
+     0.57674,
+     0.65486,
+     0.76319,
+     0.76389,
+     0.80417,
+     0.82674,
+     0.825,
+     0.82674,
+     0.81215,
+     0.81042,
+     0.80174
+    ]
+   }
+  },
+  "partner": {
+   "a candidate": {
+    "hidden": [
+     0.5,
+     0.60122,
+     0.59896,
+     0.6474,
+     0.78542,
+     0.79965,
+     0.8724,
+     0.86597,
+     0.88646,
+     0.8651,
+     0.84931,
+     0.84115,
+     0.79063
+    ],
+    "nothing hidden": [
+     0.5,
+     0.61128,
+     0.59167,
+     0.65087,
+     0.75868,
+     0.77031,
+     0.8434,
+     0.83958,
+     0.86806,
+     0.86354,
+     0.85399,
+     0.84392,
+     0.83229
+    ]
+   },
+   "asks": {
+    "hidden": [
+     0.5,
+     0.62431,
+     0.59479,
+     0.67222,
+     0.79514,
+     0.80556,
+     0.8684,
+     0.88854,
+     0.89549,
+     0.87708,
+     0.83715,
+     0.80764,
+     0.63438
+    ],
+    "nothing hidden": [
+     0.5,
+     0.61111,
+     0.60104,
+     0.64375,
+     0.76285,
+     0.77083,
+     0.84132,
+     0.82986,
+     0.86389,
+     0.85903,
+     0.85208,
+     0.8434,
+     0.83437
+    ]
+   },
+   "none of these": {
+    "hidden": [
+     0.5,
+     0.61146,
+     0.58819,
+     0.64931,
+     0.77083,
+     0.78299,
+     0.85938,
+     0.85208,
+     0.86875,
+     0.8684,
+     0.85104,
+     0.83993,
+     0.78472
+    ],
+    "nothing hidden": [
+     0.5,
+     0.61146,
+     0.59722,
+     0.64826,
+     0.75625,
+     0.77674,
+     0.83472,
+     0.83368,
+     0.86944,
+     0.87014,
+     0.86111,
+     0.85069,
+     0.83472
+    ]
+   },
+   "other candidate": {
+    "hidden": [
+     0.51563,
+     0.5941,
+     0.59757,
+     0.63924,
+     0.80903,
+     0.79826,
+     0.86458,
+     0.86632,
+     0.88125,
+     0.87708,
+     0.85069,
+     0.84792,
+     0.76701
+    ],
+    "nothing hidden": [
+     0.50799,
+     0.60868,
+     0.59167,
+     0.64618,
+     0.76285,
+     0.77396,
+     0.84375,
+     0.83681,
+     0.86944,
+     0.86667,
+     0.85347,
+     0.84618,
+     0.82847
+    ]
+   },
+   "partner": {
+    "hidden": [
+     0.48437,
+     0.60833,
+     0.60035,
+     0.65556,
+     0.76181,
+     0.80104,
+     0.88021,
+     0.86562,
+     0.89167,
+     0.85312,
+     0.84792,
+     0.83437,
+     0.81424
+    ],
+    "nothing hidden": [
+     0.49201,
+     0.61389,
+     0.59167,
+     0.65556,
+     0.75451,
+     0.76667,
+     0.84306,
+     0.84236,
+     0.86667,
+     0.86042,
+     0.85451,
+     0.84167,
+     0.83611
+    ]
+   }
+  }
+ },
+ "outcome": "only part 2: it carries over, and the higher layers aren't shown to be better",
+ "partner without a projection, by shape and layer": {
+  "cleft": {
+   "nested": [
+    0.50521,
+    0.48438,
+    0.48438,
+    0.48177,
+    0.45312,
+    0.4375,
+    0.40625,
+    0.39844,
+    0.36458,
+    0.42448,
+    0.4375,
+    0.44271,
+    0.4375
+   ],
+   "side": [
+    0.49479,
+    0.52344,
+    0.51302,
+    0.5,
+    0.51562,
+    0.51042,
+    0.52604,
+    0.5625,
+    0.69271,
+    0.66927,
+    0.6901,
+    0.68229,
+    0.69792
+   ]
+  },
+  "complement": {
+   "nested": [
+    0.39323,
+    0.39323,
+    0.38802,
+    0.44271,
+    0.44271,
+    0.42708,
+    0.41406,
+    0.41927,
+    0.5026,
+    0.51302,
+    0.53385,
+    0.53906,
+    0.54688
+   ],
+   "side": [
+    0.60677,
+    0.59896,
+    0.61979,
+    0.58333,
+    0.59635,
+    0.58594,
+    0.58333,
+    0.60677,
+    0.70833,
+    0.67188,
+    0.6849,
+    0.64583,
+    0.60677
+   ]
+  },
+  "equative restrictive": {
+   "nested": [
+    0.20312,
+    0.28125,
+    0.3125,
+    0.3099,
+    0.34896,
+    0.39844,
+    0.41406,
+    0.42969,
+    0.46875,
+    0.47917,
+    0.49479,
+    0.51562,
+    0.54688
+   ],
+   "side": [
+    0.79688,
+    0.71615,
+    0.67448,
+    0.625,
+    0.60938,
+    0.57552,
+    0.57292,
+    0.58073,
+    0.72917,
+    0.71094,
+    0.73958,
+    0.7526,
+    0.78385
+   ]
+  },
+  "perception": {
+   "nested": [
+    0.54688,
+    0.46615,
+    0.44792,
+    0.42708,
+    0.40365,
+    0.4349,
+    0.40885,
+    0.39583,
+    0.44531,
+    0.47917,
+    0.5,
+    0.50781,
+    0.50521
+   ],
+   "side": [
+    0.45312,
+    0.52344,
+    0.52865,
+    0.55208,
+    0.59635,
+    0.55729,
+    0.57812,
+    0.61198,
+    0.74219,
+    0.70833,
+    0.73438,
+    0.72135,
+    0.72396
+   ]
+  },
+  "question": {
+   "nested": [
+    0.32031,
+    0.34635,
+    0.36198,
+    0.38542,
+    0.39844,
+    0.40885,
+    0.44531,
+    0.44531,
+    0.45052,
+    0.45312,
+    0.45312,
+    0.45052,
+    0.4401
+   ],
+   "side": [
+    0.67969,
+    0.66406,
+    0.6276,
+    0.625,
+    0.6276,
+    0.59115,
+    0.63281,
+    0.61719,
+    0.69792,
+    0.69792,
+    0.70052,
+    0.70312,
+    0.72917
+   ]
+  }
+ },
+ "receipt": {
+  "bounds": {
+   "free_disk_gb": 3.0,
+   "free_memory_gb": 5.0,
+   "load": 2.0,
+   "memory_gb": 4.0,
+   "minutes": 120,
+   "threads": 4
+  },
+  "code_sha256": {
+   "layerwise_word_sense/dev_pool.py": "1701c725e75ef22a3f868cccfcc26048ceca9f6af95a8e2717a92cb8ee67f15f",
+   "layerwise_word_sense/dev_review.py": "695fe4aa15c4db8af2dd9ec443af7c9c38349167d09d7a1e895b35cfda2a20b2",
+   "layerwise_word_sense/dictionary.py": "2cef967466b54e1330af105b82e8e3e6d8673c171d6b5d94ee733165dbd608b3",
+   "layerwise_word_sense/export_layers.py": "212d137163197853ed7d4594017b6db96c2ef5405abb992a9c39e27d87c0c4e0",
+   "layerwise_word_sense/lens.py": "be7d7718eebe1bbaae27040041ab842c821df92b85363d475939d3a533af44ea",
+   "layerwise_word_sense/masking.py": "463954e144287aa2c7bc68208cd17f78d6cc484f732910890b5014ed90b01404",
+   "layerwise_word_sense/metrics.py": "f4ab2a611252749861bbc784ea3d76748062d911a183a47635665d3596d7d886",
+   "layerwise_word_sense/pool_plan.py": "8b0f4d4166d88a8bd9a489de4dd82c294ff5ec8c99a27e2a99c684ed924395a7",
+   "layerwise_word_sense/pool_run.py": "037773eb8259a4f1a7047476c5153c0d9dff22f47efc28fcc4e3bfca924a5d98",
+   "layerwise_word_sense/words.py": "11a49a73a658c91d63b5dbf6c93a12f8727cf31774df0b8444036c83d1a6597f",
+   "masked_sense_mapping/geometry.py": "272864f4ede9b089e442058c01f6f4dfe25b9217ca732b44b1f3bd3df2615532",
+   "sentence_shape_transfer/interval.py": "458c0d87489d2405c040a4379a4032e26fd4f41d1445ddac120bc74cd4abd0be",
+   "sentence_shape_transfer/shape_plan.py": "45f139df50b192a0b430d6a62ee6cfd8ab6d2c8399a6f173b2608657a1261fa4",
+   "sentence_shape_transfer/shape_pool.py": "dcde3fd86a4c13969d8b0b7891e0a2964fc83eff658a98944735db4cc3f28f9c",
+   "sentence_shape_transfer/shape_read.py": "9973fa5478b6ab2cdbe8a598790a4983be3a780f0516e465a4597c59dfa5f7ec",
+   "sentence_shape_transfer/shape_review.py": "0ae6f74b73ebff99e1b6c31c66f2e9fca8412204c0e5de8ef9f8277a019f759b",
+   "sentence_shape_transfer/shape_run.py": "90f19b9c9db9e157b1e6dcbcd1b501c2039ffa2c32a35697ae2e01e15050fcd3",
+   "sentence_shape_transfer/shape_surface.py": "b8634d664d1047a063f80212afa818ea0c53fc0c033b5a66209d33437ef0f706",
+   "word_pair_depth/pair_chunks.py": "9d838d317a48e88b49001450c63c938d194fd65b28bdd9fae9e926eafced6a67",
+   "word_pair_depth/pair_packets.py": "b4cd880b1f148f390c67f8a15c77a3627ac2e8710ac1dd4c677572f1f69d9feb",
+   "word_pair_depth/pair_plan.py": "a01914a856be7b67dfcea6dc4538c843e430d7119d2c887f2d267cc7025263fe",
+   "word_pair_depth/pair_pool.py": "3c124ee14fac809150cdfbabf37aa827ba496e62803a543093d4b710c060b120",
+   "word_pair_depth/pair_review.py": "22019f08fb0ae0b804ae37e20dcdfa316eccb9146b557d5bb08ce3b3e7af40c9",
+   "word_pair_depth/pair_run.py": "eb2db0fb01068d8b9d67691efa9f77b0585175aec4fe098ff21748e17a490f4f",
+   "word_pair_depth/pair_set.py": "ec30ce11421f7bc5ebfe68a3f97f6746b701e38264ad40185845aa2802adecf8"
+  },
+  "commit": "1bbe438d836a81deb9670820ea169ecdf64f4157",
+  "development_sha256": "0e0a17966b29a2eaaa8e1c6edfecdee98d2b12d813b673b375c91453df414e0c",
+  "format": "sentence_shape_receipt/1",
+  "gate": {
+   "approved": "John, Jan 1, 2027, 19:46 in Edmonton",
+   "commit": "ad649b5c80b99b36c91eb9e02693547266f8ec64",
+   "development_sha256": "0e0a17966b29a2eaaa8e1c6edfecdee98d2b12d813b673b375c91453df414e0c"
+  },
+  "inputs_sha256": "159502ec74319b28eb061e3b427ddc54a525cb831d1a29d251e99f97b28d93eb",
+  "libraries": {
+   "blas": "scipy-openblas 0.3.29",
+   "machine": "x86_64",
+   "numpy": "2.2.6",
+   "python": "3.10.12",
+   "system": "Linux",
+   "tokenizers": "0.22.2",
+   "torch": "2.13.0",
+   "transformers": "5.14.1"
+  },
+  "model": {
+   "embedding_sha256": "ca6b51539e1d8c14f11e946a2e6f87a2f547aa0f8d17c15f1c92299d51cd8105",
+   "hidden": 768,
+   "layers": 13,
+   "model": "bert-base-uncased",
+   "resolved_commit": "86b5e0934494bd15c9632b12f734a8a67f723594",
+   "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+   "vocab_sha256": "a240c9abbd82e5b969f5681fb7c3f633609db3e4383964ade85bd16f03fbda9b"
+  },
+  "places": {
+   "began": "/home/s243a/sentence_shape_run_v1/held/bert_began_to_read.json",
+   "out": "/home/s243a/sentence_shape_run_v1/held/shape_held_v1.json",
+   "receipt": "/home/s243a/sentence_shape_run_v1/held/receipt.json",
+   "states": "/home/s243a/sentence_shape_run_v1/held/states.npy",
+   "work": "/home/s243a/sentence_shape_run_v1/held/work"
+  },
+  "plan_sha256": "7c8310cdd3c18e7dab5ffdb0137c1dac841f2a144b721731a5bfa358c8a35795",
+  "settings": {
+   "limit": 600,
+   "lr": 0.001,
+   "patience": 40
+  },
+  "stage": "held",
+  "threads": 4
+ },
+ "receipt_sha256": "0be77c7b71ef1da601a9df3f115854adfd84643178a69be6c4520b1bad94c3f3",
+ "rehearsal": false,
+ "rules": {
+  "development run": "trains every readout and scores the two development kinds. It decides nothing about the idea. No held-out sentence is made into an input",
+  "epoch": "each layer keeps the epoch with the lowest log loss on the 8 selecting sets, which have the training shapes, and stops after 40 without a new one. A new one must be lower by 0.0001",
+  "five kinds and no more": "no kind is added, whatever the development run shows. No score changes a kind, a wording, a layer or the rule",
+  "gates": "one for each stage. The held stage opens only for one finished development report, by digest, after John's approval. A real run has fixed places and marks the stage as used right before BERT reads anything. Going on after that needs John's word",
+  "held-out run": "once. It trains nothing: it takes the readouts, scales, temperatures and surface-only controls of the development run by digest",
+  "interval": "a nominal 95% t interval with 4 degrees of freedom: the variance of the kinds' means over 5 plus the variance of the sets' means over 24. A rule for these five selected kinds, not a 95% test for all kinds of sentence",
+  "layer 0": "for every partner arm, seed, readout, set, kind, order and question the two margins of a twin must be opposite numbers, also with a name hidden, or the run stops. So each twin gives exactly one half",
+  "low and high": "the mean share right over layers 4, 5 and 6, and over layers 8, 9 and 10",
+  "one name hidden": "a second copy of every held-out sentence. The readouts aren't trained again. Exploratory: split by whether the hidden person asks, is the partner, is the other candidate or is none of these, beside the same questions with nothing hidden. A twin swaps partner and other candidate, so these two are only balanced together",
+  "partner": "asker times one projection, candidate times another, the larger dot product wins. All four people ask",
+  "reported beside the rule": "every shape and layer, one kind left out, one verb left out, people only, the crossed bootstrap, each seed, one epoch for all layers, log loss with one temperature per layer, shares below one half counted as one half, the three kinds where the first and third person do it and the two where the second and fourth do, and partner gain minus role gain. None of these decides",
+  "role": "one projection, then one two-way choice: did this person do it? Not balanced against place, so places alone stand beside it",
+  "states": "every coordinate less its mean and over its SD, from the training sentences of that layer",
+  "surface only, simple": "a linear readout of places, small words, marks and their order, trained on the eight training shapes without BERT, in the development run only",
+  "surface only, strong": "a two-layer transformer trained from zero on the same shapes, people, verbs and adverbs as kinds of word. One small word in ten is swapped for an unknown one in training, since new shapes hold new words. Eight seeds, 400 steps, in the development run only",
+  "the test": "five held-out kinds of sentence, two shapes each. It holds if both parts do. Part 1: high minus low is at least 0.10 on average and its interval is above 0. Part 2: the interval of high is above one half",
+  "tie": "counts one half",
+  "training": "all sentences in every step, Adam, log loss, each layer by itself and weighted alike. Nothing is masked",
+  "weights": "seeds averaged, then the four questions of a sentence, its four orders and its two shapes. Every kind weighs the same, and every set of people"
+ },
+ "sets": 24,
+ "share right by layer": {
+  "only the asker in context": [
+   0.5,
+   0.55373,
+   0.5454,
+   0.60148,
+   0.66554,
+   0.69089,
+   0.75677,
+   0.76858,
+   0.78585,
+   0.79575,
+   0.78828,
+   0.77066,
+   0.75937
+  ],
+  "only the candidates in context": [
+   0.5,
+   0.58898,
+   0.58672,
+   0.64887,
+   0.75972,
+   0.75816,
+   0.80608,
+   0.82934,
+   0.82161,
+   0.82474,
+   0.8099,
+   0.80799,
+   0.80165
+  ],
+  "partner": [
+   0.5,
+   0.61128,
+   0.5954,
+   0.64844,
+   0.75911,
+   0.77205,
+   0.84071,
+   0.83568,
+   0.86736,
+   0.86406,
+   0.8553,
+   0.84549,
+   0.83342
+  ],
+  "role": [
+   0.48958,
+   0.48958,
+   0.51042,
+   0.49392,
+   0.59575,
+   0.6434,
+   0.72917,
+   0.81554,
+   0.87543,
+   0.88906,
+   0.8928,
+   0.88507,
+   0.8678
+  ]
+ },
+ "share right by shape and layer": {
+  "only the asker in context": {
+   "cleft": {
+    "nested": [
+     0.4974,
+     0.54253,
+     0.42361,
+     0.43403,
+     0.48698,
+     0.58073,
+     0.57205,
+     0.70833,
+     0.64323,
+     0.68056,
+     0.63715,
+     0.66146,
+     0.68056
+    ],
+    "side": [
+     0.5026,
+     0.61458,
+     0.65104,
+     0.6276,
+     0.70399,
+     0.72569,
+     0.83681,
+     0.87674,
+     0.99479,
+     0.98611,
+     0.98872,
+     0.98611,
+     0.97483
+    ]
+   },
+   "complement": {
+    "nested": [
+     0.49653,
+     0.5408,
+     0.51302,
+     0.66753,
+     0.68056,
+     0.75087,
+     0.90017,
+     0.87847,
+     0.93142,
+     0.93403,
+     0.96875,
+     0.94878,
+     0.92448
+    ],
+    "side": [
+     0.50347,
+     0.53646,
+     0.55556,
+     0.61372,
+     0.79774,
+     0.82639,
+     0.90191,
+     0.9401,
+     0.98351,
+     0.93663,
+     0.9401,
+     0.88542,
+     0.8559
+    ]
+   },
+   "equative restrictive": {
+    "nested": [
+     0.50694,
+     0.53559,
+     0.5625,
+     0.70052,
+     0.71528,
+     0.8125,
+     0.89757,
+     0.67708,
+     0.62934,
+     0.65885,
+     0.60938,
+     0.60851,
+     0.58333
+    ],
+    "side": [
+     0.49306,
+     0.5651,
+     0.53472,
+     0.53906,
+     0.55642,
+     0.4566,
+     0.48698,
+     0.62674,
+     0.63628,
+     0.64583,
+     0.625,
+     0.56076,
+     0.53038
+    ]
+   },
+   "perception": {
+    "nested": [
+     0.50434,
+     0.59635,
+     0.57292,
+     0.74653,
+     0.80035,
+     0.85938,
+     0.91059,
+     0.85069,
+     0.7526,
+     0.78733,
+     0.7717,
+     0.75347,
+     0.75521
+    ],
+    "side": [
+     0.49566,
+     0.56076,
+     0.59462,
+     0.58247,
+     0.7934,
+     0.74566,
+     0.92014,
+     0.97309,
+     0.99653,
+     0.98351,
+     0.99306,
+     0.98872,
+     0.98872
+    ]
+   },
+   "question": {
+    "nested": [
+     0.50521,
+     0.49653,
+     0.43403,
+     0.5651,
+     0.46528,
+     0.48351,
+     0.49566,
+     0.40885,
+     0.34983,
+     0.3724,
+     0.39236,
+     0.34983,
+     0.33854
+    ],
+    "side": [
+     0.49479,
+     0.54861,
+     0.61198,
+     0.53819,
+     0.65538,
+     0.66753,
+     0.64583,
+     0.74566,
+     0.94097,
+     0.97222,
+     0.9566,
+     0.96354,
+     0.96181
+    ]
+   }
+  },
+  "only the candidates in context": {
+   "cleft": {
+    "nested": [
+     0.4974,
+     0.42361,
+     0.39236,
+     0.45399,
+     0.48177,
+     0.54601,
+     0.66146,
+     0.74392,
+     0.89062,
+     0.93837,
+     0.91753,
+     0.88802,
+     0.88021
+    ],
+    "side": [
+     0.5026,
+     0.79253,
+     0.78906,
+     0.74479,
+     0.94444,
+     0.86719,
+     0.93663,
+     0.95052,
+     1.0,
+     1.0,
+     0.99913,
+     1.0,
+     0.99913
+    ]
+   },
+   "complement": {
+    "nested": [
+     0.49653,
+     0.58507,
+     0.5599,
+     0.76736,
+     0.91493,
+     0.93142,
+     0.98264,
+     0.94271,
+     0.89497,
+     0.90104,
+     0.88802,
+     0.90278,
+     0.90017
+    ],
+    "side": [
+     0.50347,
+     0.57986,
+     0.65104,
+     0.65538,
+     0.95833,
+     0.93924,
+     0.99566,
+     0.99045,
+     0.99653,
+     0.99653,
+     0.98872,
+     0.99132,
+     0.98438
+    ]
+   },
+   "equative restrictive": {
+    "nested": [
+     0.50694,
+     0.54167,
+     0.5842,
+     0.68924,
+     0.70226,
+     0.72743,
+     0.75174,
+     0.73524,
+     0.44792,
+     0.40625,
+     0.32899,
+     0.30295,
+     0.27604
+    ],
+    "side": [
+     0.49306,
+     0.63281,
+     0.56076,
+     0.52344,
+     0.55556,
+     0.43576,
+     0.4783,
+     0.67448,
+     0.74219,
+     0.74219,
+     0.74045,
+     0.74913,
+     0.74653
+    ]
+   },
+   "perception": {
+    "nested": [
+     0.50434,
+     0.62674,
+     0.65104,
+     0.8342,
+     0.97309,
+     0.99045,
+     0.99392,
+     0.97135,
+     0.89844,
+     0.88715,
+     0.87587,
+     0.89757,
+     0.90104
+    ],
+    "side": [
+     0.49566,
+     0.65885,
+     0.65885,
+     0.60677,
+     0.8967,
+     0.88889,
+     0.99132,
+     0.98351,
+     0.99913,
+     0.99826,
+     0.99826,
+     1.0,
+     1.0
+    ]
+   },
+   "question": {
+    "nested": [
+     0.50521,
+     0.49045,
+     0.34375,
+     0.54774,
+     0.26215,
+     0.31076,
+     0.27517,
+     0.32465,
+     0.35069,
+     0.38542,
+     0.36458,
+     0.35156,
+     0.3316
+    ],
+    "side": [
+     0.49479,
+     0.55816,
+     0.67622,
+     0.6658,
+     0.90799,
+     0.94444,
+     0.99392,
+     0.97656,
+     0.99566,
+     0.99219,
+     0.9974,
+     0.99653,
+     0.9974
+    ]
+   }
+  },
+  "partner": {
+   "cleft": {
+    "nested": [
+     0.4974,
+     0.49653,
+     0.41493,
+     0.3559,
+     0.51736,
+     0.62847,
+     0.62847,
+     0.7309,
+     0.90799,
+     0.90365,
+     0.88542,
+     0.87153,
+     0.86719
+    ],
+    "side": [
+     0.5026,
+     0.78646,
+     0.79427,
+     0.69965,
+     0.8724,
+     0.90278,
+     0.99132,
+     0.99219,
+     1.0,
+     0.99826,
+     1.0,
+     0.99913,
+     0.99913
+    ]
+   },
+   "complement": {
+    "nested": [
+     0.49653,
+     0.59635,
+     0.52778,
+     0.86198,
+     0.92622,
+     0.90104,
+     0.98611,
+     0.96875,
+     0.99306,
+     0.9974,
+     0.99913,
+     0.99566,
+     0.99566
+    ],
+    "side": [
+     0.50347,
+     0.61285,
+     0.71267,
+     0.59375,
+     0.96615,
+     0.96875,
+     0.99653,
+     1.0,
+     1.0,
+     0.9974,
+     0.99653,
+     0.98785,
+     0.98872
+    ]
+   },
+   "equative restrictive": {
+    "nested": [
+     0.50694,
+     0.5842,
+     0.55208,
+     0.70052,
+     0.7066,
+     0.72743,
+     0.72483,
+     0.59115,
+     0.51649,
+     0.51042,
+     0.48785,
+     0.45139,
+     0.38802
+    ],
+    "side": [
+     0.49306,
+     0.63715,
+     0.59288,
+     0.46007,
+     0.55295,
+     0.47222,
+     0.68142,
+     0.79861,
+     0.99826,
+     0.94531,
+     0.9809,
+     0.97049,
+     0.97656
+    ]
+   },
+   "perception": {
+    "nested": [
+     0.50434,
+     0.67969,
+     0.64583,
+     0.91493,
+     0.99392,
+     0.99306,
+     0.99913,
+     0.99653,
+     0.9783,
+     0.98958,
+     0.98524,
+     0.97743,
+     0.96875
+    ],
+    "side": [
+     0.49566,
+     0.65278,
+     0.69705,
+     0.57639,
+     0.84028,
+     0.83941,
+     0.99306,
+     0.9974,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "question": {
+    "nested": [
+     0.50521,
+     0.48177,
+     0.25608,
+     0.63889,
+     0.38455,
+     0.43403,
+     0.42708,
+     0.28559,
+     0.27951,
+     0.29861,
+     0.21962,
+     0.20139,
+     0.15538
+    ],
+    "side": [
+     0.49479,
+     0.58507,
+     0.76042,
+     0.68229,
+     0.83073,
+     0.8533,
+     0.97917,
+     0.99566,
+     1.0,
+     1.0,
+     0.99826,
+     1.0,
+     0.99479
+    ]
+   }
+  },
+  "role": {
+   "cleft": {
+    "nested": [
+     0.25,
+     0.30729,
+     0.2309,
+     0.17795,
+     0.32726,
+     0.40538,
+     0.4375,
+     0.52431,
+     0.70573,
+     0.69271,
+     0.64583,
+     0.65885,
+     0.63455
+    ],
+    "side": [
+     0.25,
+     0.34115,
+     0.29861,
+     0.27431,
+     0.50608,
+     0.65365,
+     0.7092,
+     0.81163,
+     0.85503,
+     0.92969,
+     0.93229,
+     0.91493,
+     0.90278
+    ]
+   },
+   "complement": {
+    "nested": [
+     0.49132,
+     0.57986,
+     0.63542,
+     0.65625,
+     0.65278,
+     0.76476,
+     0.85851,
+     0.93316,
+     0.96007,
+     0.94965,
+     0.93056,
+     0.90712,
+     0.90538
+    ],
+    "side": [
+     0.49132,
+     0.55035,
+     0.54514,
+     0.39236,
+     0.50781,
+     0.59115,
+     0.66406,
+     0.80208,
+     0.85243,
+     0.88542,
+     0.89844,
+     0.8776,
+     0.81684
+    ]
+   },
+   "equative restrictive": {
+    "nested": [
+     0.72396,
+     0.64062,
+     0.77257,
+     0.75521,
+     0.84635,
+     0.72917,
+     0.71441,
+     0.78472,
+     0.87847,
+     0.89931,
+     0.93576,
+     0.92014,
+     0.88628
+    ],
+    "side": [
+     0.72396,
+     0.62066,
+     0.71615,
+     0.86372,
+     0.78385,
+     0.75087,
+     0.72049,
+     0.69358,
+     0.7092,
+     0.71528,
+     0.81076,
+     0.8125,
+     0.86979
+    ]
+   },
+   "perception": {
+    "nested": [
+     0.3941,
+     0.375,
+     0.33767,
+     0.36632,
+     0.5,
+     0.62413,
+     0.82292,
+     0.90538,
+     0.95833,
+     0.95573,
+     0.97135,
+     0.93924,
+     0.90972
+    ],
+    "side": [
+     0.3941,
+     0.47743,
+     0.46181,
+     0.56684,
+     0.67622,
+     0.7691,
+     0.82465,
+     0.92795,
+     0.97917,
+     0.95399,
+     0.96615,
+     0.96875,
+     0.93056
+    ]
+   },
+   "question": {
+    "nested": [
+     0.58854,
+     0.48872,
+     0.52691,
+     0.41233,
+     0.56424,
+     0.55382,
+     0.73698,
+     0.83681,
+     0.90972,
+     0.92622,
+     0.85677,
+     0.87153,
+     0.84635
+    ],
+    "side": [
+     0.58854,
+     0.51476,
+     0.57899,
+     0.47396,
+     0.59288,
+     0.59201,
+     0.80295,
+     0.93576,
+     0.94618,
+     0.98264,
+     0.98003,
+     0.98003,
+     0.97569
+    ]
+   }
+  }
+ },
+ "states": {
+  "different at layer 0": 344,
+  "layer0_max_relative_deviation": 0.0,
+  "states": 7680
+ },
+ "the rule": {
+  "gain, 95% interval": [
+   0.07161,
+   -0.02711,
+   0.17033
+  ],
+  "high, 95% interval": [
+   0.86224,
+   0.65583,
+   1.06865
+  ],
+  "low": 0.79063,
+  "part 1": false,
+  "part 2": true
+ },
+ "used": {
+  "memory_gb": 1.4,
+  "minutes": 0.6,
+  "peak_memory_gb": 1.89
+ },
+ "without BERT": {
+  "role from places": {
+   "all four places": {
+    "adverbial active, nested": 1.0,
+    "adverbial active, side": 1.0,
+    "adverbial passive, nested": 1.0,
+    "adverbial passive, side": 1.0,
+    "cleft, nested": 0.5,
+    "cleft, side": 0.5,
+    "complement, nested": 0.5,
+    "complement, side": 0.5,
+    "equative restrictive, nested": 0.5,
+    "equative restrictive, side": 0.5,
+    "perception, nested": 0.5,
+    "perception, side": 0.5,
+    "question, nested": 0.5,
+    "question, side": 0.5,
+    "relative active, nested": 1.0,
+    "relative active, side": 1.0,
+    "relative passive, nested": 1.0,
+    "relative passive, side": 1.0
+   },
+   "own place": {
+    "adverbial active, nested": 0.875,
+    "adverbial active, side": 0.875,
+    "adverbial passive, nested": 0.625,
+    "adverbial passive, side": 0.625,
+    "cleft, nested": 0.25,
+    "cleft, side": 0.25,
+    "complement, nested": 0.5,
+    "complement, side": 0.5,
+    "equative restrictive, nested": 0.75,
+    "equative restrictive, side": 0.75,
+    "perception, nested": 0.375,
+    "perception, side": 0.375,
+    "question, nested": 0.625,
+    "question, side": 0.625,
+    "relative active, nested": 0.625,
+    "relative active, side": 0.625,
+    "relative passive, nested": 0.875,
+    "relative passive, side": 0.875
+   }
+  },
+  "shapes of": "held",
+  "simple": {
+   "adverbial active, nested": 1.0,
+   "adverbial active, side": 1.0,
+   "adverbial passive, nested": 1.0,
+   "adverbial passive, side": 1.0,
+   "cleft, nested": 1.0,
+   "cleft, side": 0.25,
+   "complement, nested": 1.0,
+   "complement, side": 1.0,
+   "equative restrictive, nested": 1.0,
+   "equative restrictive, side": 0.0,
+   "perception, nested": 1.0,
+   "perception, side": 1.0,
+   "question, nested": 1.0,
+   "question, side": 0.0,
+   "relative active, nested": 1.0,
+   "relative active, side": 1.0,
+   "relative passive, nested": 1.0,
+   "relative passive, side": 1.0
+  },
+  "strong": {
+   "adverbial active, nested": 1.0,
+   "adverbial active, side": 1.0,
+   "adverbial passive, nested": 1.0,
+   "adverbial passive, side": 1.0,
+   "cleft, nested": 0.96875,
+   "cleft, side": 0.21875,
+   "complement, nested": 0.9375,
+   "complement, side": 0.9375,
+   "equative restrictive, nested": 0.5,
+   "equative restrictive, side": 0.4375,
+   "perception, nested": 0.84375,
+   "perception, side": 0.8125,
+   "question, nested": 0.5625,
+   "question, side": 0.46875,
+   "relative active, nested": 1.0,
+   "relative active, side": 1.0,
+   "relative passive, nested": 1.0,
+   "relative passive, side": 1.0
+  },
+  "strong, mean over the new shapes by seed": [
+   0.75,
+   0.7,
+   0.6,
+   0.625,
+   0.6,
+   0.675,
+   0.7,
+   0.7
+  ]
+ }
+}

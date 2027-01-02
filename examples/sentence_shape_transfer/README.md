@@ -1,6 +1,6 @@
 # Sentences for the shape-transfer test
 
-Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **The pretrained BERT has read the training, selecting and development sentences, once, and none of the held-out ones.** In a rehearsal for time and memory a BERT with random weights read those too, which says nothing about them. Each stage has its own gate in `shape_gate.json`, and needs John's own yes.
+Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **Both stages have run, once each, and are used up. Result: higher layers aren't shown to carry *who did it with whom* over better.** Don't run, score or extend this set again: a new question needs new kinds of sentence.
 
 | File | What it holds |
 |---|---|
@@ -18,6 +18,7 @@ Plan: `docs/proposals/SENTENCE_SHAPE_TRANSFER_TEST.md` (draft #4605). **The pret
 | `shape_run.py`, `shape_gate.json` | The run in two stages, development and held out, and the gate of each |
 | `shape_surface.py` | The controls that never see BERT |
 | `results/shape_development_v1.json`, `plot_development.py` | The development run's report, byte for byte as it came back, and its chart |
+| `results/shape_held_v1.json`, `plot_held.py` | The same for the held-out run |
 
 ```
 python3 examples/sentence_shape_transfer/shape_pool.py          # every rule, and exactly one half from names and places
@@ -103,9 +104,46 @@ Two stages, in `shape_run.py`. Each refuses changed inputs, rules, code or libra
 
 **A rehearsal never tries the surface-only controls on a held-out shape.** On the two development kinds, tried here: the simple one gets 0% side by side and 100% nested, and the strong one about one half over each twin. So neither carries over there.
 
+## The held-out run: done once, and the test does not hold
+
+On John's yes, on his PC, Jan 2, 2027, 04:44 UTC, at `1bbe438d8`: 40 seconds, at most 1.9 GB, processor only. It trained nothing. Its receipt, inputs, plan, code, model, gate and states fit together, equal this checkout, and name the approved development report.
+
+| Five held-out kinds, 24 sets | Layers 4 to 6 | Layers 8 to 10 | Gain |
+|---|---|---|---|
+| **Who did it with whom** | 0.791 | 0.862 (interval 0.656 to 1.069) | **0.072 (−0.027 to 0.170)** |
+
+- **Part 1 fails.** The gain had to be at least 0.10 with an interval above 0. It is neither.
+- **Part 2 holds.** The high layers are above one half. So the fixed outcome is: *it carries over, and the higher layers aren't shown to be better.*
+
+That isn't proof that depth doesn't matter. But a gain above 0.17 on average lies outside the interval, and the practice run's 0.225 didn't come back. Every seed, every kind left out and every verb left out gives the same outcome.
+
+![Share right by layer on the five held-out kinds](results/shape_held_v1.png)
+
+| Kind | Low | High | Gain | High, side by side | High, nested | Without BERT: simple, strong |
+|---|---|---|---|---|---|---|
+| *The one who … was* | 0.644 | 0.740 | 0.096 | 0.975 | **0.505** | 0.50, 0.47 |
+| *Who …? X did.* | 0.651 | 0.633 | −0.019 | 0.999 | **0.266** | 0.50, 0.52 |
+| *It was … who* | 0.757 | 0.949 | 0.192 | 0.999 | 0.899 | 0.63, 0.59 |
+| *… saw X do it* | 0.943 | 0.992 | 0.049 | 1.000 | 0.984 | 1.00, 0.83 |
+| *… told us that* | 0.957 | 0.997 | 0.040 | 0.998 | 0.997 | 1.00, 0.94 |
+
+**Where it fails, and what that may teach.** What follows was read off after the run. It is a lead, not a finding.
+
+- **Two nested shapes fail, and depth makes them worse.** In *Who paid A when B had only just paid C? D did.* the readout is right 42% of the time at the low layers, 27% at the high ones and 16% at layer 12. In *The one who paid A on the day B … paid C was in fact D* it falls from 72% to 51% to 39%. In both, the outer doer is named only at the very end, by *D did* or *was in fact D*, far from the verb. Training shapes put a doer at the end too, but always right after *… by*. The same kinds side by side are at 97% or more. So the readout is confident and wrong, not unsure.
+- **Two kinds are easy without BERT.** The simple control, which sees only places, small words and marks, gets *… saw X do it* and *… told us that* all right. So these two say little about BERT. They also had almost no room to gain.
+- **Over all ten new shapes the controls get 0.73 (simple) and 0.67 (strong),** against 0.79 and 0.86 for the readout at low and high layers.
+
+**Did this one person do it?** This one-person question was named beforehand as a comparison and decides nothing. It goes from 0.656 to 0.886: a gain of 0.230, interval 0.107 to 0.352, and all five kinds gain. Partner gain minus role gain is −0.158 (−0.324 to 0.008). So the depth effect is, if anything, in the one-person question and not in the pair. Role isn't balanced against place, and several of its layers hadn't settled.
+
+**One name hidden** (exploratory): hiding a name changes the mean at layers 8 to 10 by about one point at most, whoever is hidden. At layer 12, hiding the one who asks takes it from 83% to 63%.
+
+**By layer:** 0.76, 0.77 and 0.84 at layers 4, 5 and 6, then 0.84, 0.87, 0.86 and 0.86 at 7 to 10. Most of what this readout gets on new shapes is there by layer 6.
+
+**What may be said.** A *fixed readout*, trained on eight shapes, carries over to these five kinds above chance and not reliably. Nothing here says that BERT understands the relation, or that the relation is missing where the readout fails: another readout, or more training shapes, might find it.
+
 ## The development run: done once, decides nothing
 
-It ran on John's PC on Jan 2, 2027, 01:18 to 01:34 UTC, at `ad649b5c8`: 15.8 minutes, at most 1.75 GB, processor only. Its receipt, inputs, plan, code, model, states and roster fit together and equal this checkout. The held-out stage is still shut, and no held-out sentence was made into an input.
+It ran on John's PC on Jan 2, 2027, 01:18 to 01:34 UTC, at `ad649b5c8`: 15.8 minutes, at most 1.75 GB, processor only. Its receipt, inputs, plan, code, model, states and roster fit together and equal this checkout. No held-out sentence was made into an input.
 
 ![Share right by layer on the two practice kinds](results/shape_development_v1.png)
 
@@ -127,7 +165,7 @@ Drawing the sets again gives a gain of 0.213 to 0.236. That covers new people in
 - **Without BERT** neither control carries over: both get one half over each pair of shapes.
 - **Did the readouts settle?** All did at layers 8 to 10. In the low band one of nine didn't: layer 5, seed 2, whose best epoch was 579 of at most 600. The other unsettled ones of the main arm are at layers 2 and 3. Nothing is trained again.
 
-**What it means for the held-out run.** The numbers show that the readouts work and that the rule has room to say yes or no. They come from the two kinds that were used to practise, so they are no evidence for the idea, and they change no kind, wording, layer or rule.
+**What it meant for the held-out run** (written before that run). The numbers show that the readouts work and that the rule has room to say yes or no. They come from the two kinds that were used to practise, so they are no evidence for the idea, and they change no kind, wording, layer or rule.
 
 ## The interval and the rule
 

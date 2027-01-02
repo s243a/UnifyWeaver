@@ -418,6 +418,25 @@ class RealGates(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "approved"):
             T.development(path, False, now, plan)
 
+    def test_the_committed_held_report(self):
+        """The one held-out run: what it rested on, its rule read again from its own table, and its fixed outcome."""
+        path = T.HERE / "results" / "shape_held_v1.json"
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), "0cdbf36738a8e82b2c72a9fb2da3c13bd8ea7d82349814d9aa23f7df97daf7c4")
+        was, held = json.loads(path.read_text()), P.check()["stages"]["held"]
+        now, before = was["receipt"], json.loads((T.HERE / "results" / "shape_development_v1.json").read_text())["receipt"]
+        self.assertEqual((was["receipt_sha256"], now["stage"], now["inputs_sha256"]), (P.sha(now), "held", held["inputs_sha256"]))
+        gate = json.loads((T.HERE / "shape_gate.json").read_text())["held"]
+        self.assertEqual((now["gate"], now["development_sha256"]), (gate, gate["development_sha256"]))
+        for k in ("plan_sha256", "code_sha256", "libraries", "model", "settings", "threads"):
+            self.assertEqual(now[k], before[k], k)
+        c = np.array([[was["share right by shape and layer"]["partner"][k][s] for s in S.SHAPES] for k in HELD]).mean(1)
+        low, high = T.band(c, P.LOW), T.band(c, P.HIGH)
+        rule = was["the rule"]
+        self.assertAlmostEqual(low.mean(), rule["low"], 4)
+        self.assertAlmostEqual(high.mean(), rule["high, 95% interval"][0], 4)
+        self.assertAlmostEqual((high - low).mean(), rule["gain, 95% interval"][0], 4)
+        self.assertEqual((rule["part 1"], rule["part 2"], was["outcome"]), (False, True, T.outcome(rule)))
+
     def test_after_a_stop(self):
         self.gates["develop"] = {"reviewed": "dot"}
         self.stop = True
