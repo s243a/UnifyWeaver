@@ -1077,10 +1077,36 @@ user:rd_compare_cyclic(V) :- X = f(X, 1), Y = f(Y, 1), compare(O, X, Y), user:rd
 user:rd_compare_cyclic(V) :- X = f(X, 1), Y = f(f(Y, 1), 2), ( X \== Y -> V = 1 ; V = 0 ).
 user:rd_compare_cyclic(V) :- X = [a|X], Y = [a, a|Y], ( X == Y -> V = 1 ; V = 0 ).
 
+% What a cyclic term is refused for, and that the query goes on after it. The goals have
+% no `user:`, as F# does not end when a clause builds a term in a term around a cyclic one.
+user:rd(rd_cyclic_error).
+user:(rd_cyclic_error(V) :- rd_cyclic_pair(X, Y), member(N, [1, 2, 3, 4, 5, 6, 7, 8]), catch(rd_cyclic_goal(N, X, Y, V), error(E, _), rd_cyclic_number(E, N, V))).
+user:(rd_cyclic_error(V) :- sort([2, 1], [V|_])).
+user:(rd_cyclic_pair(X, Y) :- X = f(X, 1), Y = f(Y, 2)).
+user:(rd_cyclic_pair(X, Y) :- X = [X, 1], append([Z], [2], Y), Z = Y).
+user:rd_cyclic_number(representation_error(cyclic_term), N, N).
+user:(rd_cyclic_goal(1, X, Y, 0) :- compare(_, X, Y)).
+user:(rd_cyclic_goal(2, X, Y, 0) :- X @< Y).
+user:(rd_cyclic_goal(3, X, Y, 0) :- X @>= Y).
+user:(rd_cyclic_goal(4, X, Y, 0) :- append([X], [Y], L), sort(L, _)).
+user:(rd_cyclic_goal(5, X, Y, 0) :- append([Y], [X], L), msort(L, _)).
+user:(rd_cyclic_goal(6, X, _, 0) :- copy_term(X, _)).
+user:(rd_cyclic_goal(7, X, Y, 0) :- findall(Z, rd_either(X, Y, Z), _)).
+user:(rd_cyclic_goal(8, X, Y, 0) :- aggregate_all(set(Z), rd_either(X, Y, Z), _)).
+user:rd_either(X, _, X).
+user:rd_either(_, Y, Y).
+
+%% stated_limit(?Name, ?Answers)
+%  Where F# is other than SWI-Prolog on purpose (docs/WAM_FSHARP_TARGET.md), with
+%  the answers it has to give.
+stated_limit(rd_cyclic_error, [1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 6, 7, 8, 1]).
+
 %% known_wrong(?Mode, ?Name, ?Answers)
 %  Faults that are left, with the answers they give. None now.
 :- dynamic known_wrong/3.
 
+right_answers(Name, Answers) :-
+    stated_limit(Name, Answers), !.
 right_answers(Name, Answers) :-
     Goal =.. [Name, V],
     findall(V, user:Goal, Answers).

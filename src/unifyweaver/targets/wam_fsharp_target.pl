@@ -832,8 +832,7 @@ and applyAggregation (typ: string) (vals: Value list) : Value option =
     | "count"   -> Some (Integer (List.length vals))
     | "max"     -> best 1
     | "min"     -> best -1
-    // Each answer is a whole copy, so there are no bindings to look up.
-    | "set"     -> Some (VList (sortTerms Map.empty true vals))
+    | "set"     -> Some (VList (setOfCopies vals))
     | _         -> Some (VList vals)'.
 
 % ============================================================================
@@ -2197,7 +2196,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     | BuiltinCall ("sort/2", _) ->
         match flattenList s s.WsRegs.[1] with
         | Some items ->
-            match bindOutput 2 (VList (sortTerms s.WsBindings true items)) s with
+            match bindOutput 2 (VList (sortTerms s true items)) s with
             | None    -> None
             | Some s1 -> Some { s1 with WsPC = s1.WsPC + 1 }
         | _ -> None
@@ -2205,7 +2204,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     | BuiltinCall ("msort/2", _) ->
         match flattenList s s.WsRegs.[1] with
         | Some items ->
-            match bindOutput 2 (VList (sortTerms s.WsBindings false items)) s with
+            match bindOutput 2 (VList (sortTerms s false items)) s with
             | None    -> None
             | Some s1 -> Some { s1 with WsPC = s1.WsPC + 1 }
         | _ -> None
@@ -2215,7 +2214,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     | BuiltinCall ("compare/3", _) ->
         match getReg 2 s, getReg 3 s with
         | Some a, Some b ->
-            let c = compareTerms s.WsBindings a b
+            let c = compareTerms s a b
             let order = if c < 0 then Atom "<" elif c > 0 then Atom ">" else Atom "="
             match bindOutput 1 order s with
             | None    -> None
@@ -2225,22 +2224,22 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // @</2, @=</2, @>/2, @>=/2 — standard-order comparison predicates.
     | BuiltinCall ("@</2", _) ->
         match getReg 1 s, getReg 2 s with
-        | Some a, Some b when compareTerms s.WsBindings a b < 0 -> Some { s with WsPC = s.WsPC + 1 }
+        | Some a, Some b when compareTerms s a b < 0 -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
     | BuiltinCall ("@=</2", _) ->
         match getReg 1 s, getReg 2 s with
-        | Some a, Some b when compareTerms s.WsBindings a b <= 0 -> Some { s with WsPC = s.WsPC + 1 }
+        | Some a, Some b when compareTerms s a b <= 0 -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
     | BuiltinCall ("@>/2", _) ->
         match getReg 1 s, getReg 2 s with
-        | Some a, Some b when compareTerms s.WsBindings a b > 0 -> Some { s with WsPC = s.WsPC + 1 }
+        | Some a, Some b when compareTerms s a b > 0 -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
     | BuiltinCall ("@>=/2", _) ->
         match getReg 1 s, getReg 2 s with
-        | Some a, Some b when compareTerms s.WsBindings a b >= 0 -> Some { s with WsPC = s.WsPC + 1 }
+        | Some a, Some b when compareTerms s a b >= 0 -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
     // =/2 — explicit unification. Delegates to the local unifyVal helper
@@ -2791,8 +2790,9 @@ and flattenList (s: WamState) (v: Value) : Value list option =
     | _        -> walk [] System.Int32.MinValue 0 1 v
 
 and termEqual (a: Value) (b: Value) (s: WamState) : bool =
-    // ==/2: the terms are equal in the standard order, with no binding.
-    compareTerms s.WsBindings a b = 0
+    // ==/2: the terms are equal in the standard order, with no binding. Terms that
+    // have no order differ.
+    tryCompareTerms s.WsBindings a b = ValueSome 0
 
 and unifyVal (a: Value) (b: Value) (s: WamState) : WamState option =
     // Public unification entry — performs the recursive unification
@@ -3322,7 +3322,7 @@ and combineParBranchResults (ms: MergeStrategy) (results: Value list) : Value =
     | MergeSet ->
         let extract v = match v with VList items -> items | _ -> [v]
         let allItems = results |> List.collect extract
-        VList (sortTerms Map.empty true allItems)
+        VList (setOfCopies allItems)
     | MergeSequential ->
         VList results
 

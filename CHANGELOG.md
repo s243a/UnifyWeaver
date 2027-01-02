@@ -269,7 +269,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `@</2`, `sort/2`, `msort/2` and the set of an aggregate ordered a list by how it
   was made, so a list that a clause builds and the same one from `append/3` were
   different, and they did not see what is bound inside a term. `==/2` of two cyclic
-  terms ended the program with a stack overflow. See `docs/WAM_FSHARP_TARGET.md`.
+  terms ended the program with a stack overflow. Two cyclic terms with no first
+  place where they differ have no order, which is now an error. See
+  `docs/WAM_FSHARP_TARGET.md`.
 
 ### Added
 - **WAM Rust target: maplist family, atomic_list_concat, char_type

@@ -438,8 +438,9 @@ test_fsharp_compare_terms_helper_present :-
     Test = 'WAM-FSharp: compareTerms helper present in type header',
     (   fsharp_wam_type_header(Code),
         atom_string(Code, S),
-        sub_string(S, _, _, _, "let compareTerms (bindings: Map<int, Value>)"),
-        sub_string(S, _, _, _, "let sortTerms (bindings: Map<int, Value>)"),
+        sub_string(S, _, _, _, "let tryCompareTerms (bindings: Map<int, Value>)"),
+        sub_string(S, _, _, _, "let compareTerms (s: WamState)"),
+        sub_string(S, _, _, _, "let sortTerms (s: WamState)"),
         \+ sub_string(S, _, _, _, "compareValue")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing compareTerms / sortTerms helpers')
@@ -602,8 +603,8 @@ test_fsharp_sort_msort_builtins :-
         sub_string(S, _, _, _, "BuiltinCall (\"sort/2\""),
         sub_string(S, _, _, _, "BuiltinCall (\"msort/2\""),
         %% sort/2 keeps one of equal items; msort/2 keeps all.
-        sub_string(S, _, _, _, "sortTerms s.WsBindings true items"),
-        sub_string(S, _, _, _, "sortTerms s.WsBindings false items")
+        sub_string(S, _, _, _, "sortTerms s true items"),
+        sub_string(S, _, _, _, "sortTerms s false items")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing sort/2 / msort/2 step cases')
     ).
@@ -628,10 +629,10 @@ test_fsharp_standard_order_comparison :-
         sub_string(S, _, _, _, "BuiltinCall (\"@>/2\""),
         sub_string(S, _, _, _, "BuiltinCall (\"@>=/2\""),
         %% All four call compareTerms.
-        sub_string(S, _, _, _, "compareTerms s.WsBindings a b < 0"),
-        sub_string(S, _, _, _, "compareTerms s.WsBindings a b <= 0"),
-        sub_string(S, _, _, _, "compareTerms s.WsBindings a b > 0"),
-        sub_string(S, _, _, _, "compareTerms s.WsBindings a b >= 0")
+        sub_string(S, _, _, _, "compareTerms s a b < 0"),
+        sub_string(S, _, _, _, "compareTerms s a b <= 0"),
+        sub_string(S, _, _, _, "compareTerms s a b > 0"),
+        sub_string(S, _, _, _, "compareTerms s a b >= 0")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing @ comparison step cases')
     ).
@@ -1100,7 +1101,7 @@ test_fsharp_fork_par_branches_helpers :-
         sub_string(S, _, _, _, "| MergeCount ->"),
         sub_string(S, _, _, _, "| MergeBag | MergeFindall ->"),
         sub_string(S, _, _, _, "| MergeSet ->"),
-        sub_string(S, _, _, _, "sortTerms Map.empty true allItems"),
+        sub_string(S, _, _, _, "setOfCopies allItems"),
         sub_string(S, _, _, _, "and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)"),
         sub_string(S, _, _, _, "|> Async.Parallel"),
         sub_string(S, _, _, _, "combineParBranchResults af.AggMergeStrategy perBranchValues")

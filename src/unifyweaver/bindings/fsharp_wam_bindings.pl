@@ -1059,38 +1059,47 @@ let compareSimple (a: Value) (b: Value) : int =
             | _                    -> 0            // [] and []
 
 /// The standard order of two terms as they are under `bindings`: below 0, 0 or
-/// above 0. compare/3, @</2 and its kin, ==/2, sort/2, msort/2 and the set of an
-/// aggregate all go by it. F#'s own `compare` on Value follows the order of the
-/// constructors, which is another one.
+/// above 0. None: they differ, but have no order, see below.
 ///
 /// Two compounds go by arity, then name, then their arguments from the left. A
 /// list is '[|]'(Item, Tail) in both forms, so [1, 2] is below [3], and a VList
 /// equals the chain of cells with the same items.
 ///
+/// So the order is that of the first place from the left where the terms differ.
+/// Cyclic terms can have no first one: X = f(X, 1) and Y = f(Y, 2) differ in their
+/// second argument, before that in the one of their first argument, and so on. Any
+/// answer for those could go round in a circle with other terms, so there is none.
+/// Where there is a first place, cyclic terms have the order of it, and terms that
+/// differ nowhere are equal.
+///
 /// What is still to be compared is on a stack of its own, so a deep term does not
 /// use up that of the thread. After the first thousand compounds, each pair of
-/// them is looked at once: a pair that was met before is equal so far, or the
-/// comparison would be over. So it ends for cyclic terms, and terms that share
-/// their parts take time for the parts and not for the paths through them.
-let compareTerms (bindings: Map<int, Value>) (a: Value) (b: Value) : int =
+/// them is looked at once, by identity. A pair that was met before is equal so
+/// far, or the comparison would be over. So it ends for cyclic terms, and terms
+/// that share their parts take time for the parts and not for the paths through
+/// them. If the pair is still open, that is a cycle, and a difference that comes up
+/// before that pair is done is not the first one.
+let tryCompareTerms (bindings: Map<int, Value>) (a: Value) (b: Value) : int voption =
     let isCompound v = match v with Str _ | VList (_ :: _) -> true | _ -> false
     let a = derefVar bindings a
     let b = derefVar bindings b
-    if not (isCompound a && isCompound b) then compareSimple a b
+    if not (isCompound a && isCompound b) then ValueSome (compareSimple a b)
     else
     // Pairs of lists: arguments, or the items of two VLists, of which one can
-    // be longer.
-    let todo = System.Collections.Generic.Stack<struct (Value list * Value list)>()
+    // be longer. With `true`, a pair of compounds whose parts are done.
+    let todo = System.Collections.Generic.Stack<struct (Value list * Value list * bool)>()
+    // How many pairs were open when this one was opened, itself included; 0 when
+    // it is done.
     let pairs =
-        lazy (System.Collections.Generic.HashSet<struct (Value * Value)>(
+        lazy (System.Collections.Generic.Dictionary<struct (Value * Value), int>(
                 HashIdentity.FromFunctions
                     (fun (struct (x, y)) -> LanguagePrimitives.PhysicalHash x * 31 + LanguagePrimitives.PhysicalHash y)
                     (fun (struct (x, y)) (struct (u, v)) -> obj.ReferenceEquals(x, u) && obj.ReferenceEquals(y, v))))
     let compound x y =
         match x, y with
-        | VList xs, VList ys -> todo.Push(struct (xs, ys)); 0
-        | VList (h :: t), Str (\"[|]\", [ h2; t2 ]) -> todo.Push(struct ([ h; VList t ], [ h2; t2 ])); 0
-        | Str (\"[|]\", [ h; t ]), VList (h2 :: t2) -> todo.Push(struct ([ h; t ], [ h2; VList t2 ])); 0
+        | VList xs, VList ys -> todo.Push(struct (xs, ys, false)); 0
+        | VList (h :: t), Str (\"[|]\", [ h2; t2 ]) -> todo.Push(struct ([ h; VList t ], [ h2; t2 ], false)); 0
+        | Str (\"[|]\", [ h; t ]), VList (h2 :: t2) -> todo.Push(struct ([ h; t ], [ h2; VList t2 ], false)); 0
         | _ ->
             // A VList gets here only beside a compound of another name or arity.
             let parts v = match v with Str (name, args) -> name, args | _ -> \"[|]\", [ v; v ]
@@ -1100,43 +1109,81 @@ let compareTerms (bindings: Map<int, Value>) (a: Value) (b: Value) : int =
             if byArity <> 0 then byArity
             else
                 let byName = System.String.CompareOrdinal(nameX, nameY)
-                if byName = 0 then todo.Push(struct (argsX, argsY))
+                if byName = 0 then todo.Push(struct (argsX, argsY, false))
                 byName
     let mutable met = 0
+    let mutable opened = 0
+    // The outermost open pair that was met again inside itself.
+    let noCycle = System.Int32.MaxValue
+    let mutable cycle = noCycle
     let mutable order = compound a b
     while order = 0 && todo.Count > 0 do
-        let struct (xs, ys) = todo.Pop()
-        match xs, ys with
-        | [], []  -> ()
-        | [], _   -> order <- -1
-        | _, []   -> order <- 1
-        | x :: xt, y :: yt ->
-            if not (List.isEmpty xt && List.isEmpty yt) then todo.Push(struct (xt, yt))
+        match todo.Pop() with
+        | struct ([ x ], [ y ], true) ->
+            if cycle >= opened then cycle <- noCycle
+            opened <- opened - 1
+            pairs.Value.[struct (x, y)] <- 0
+        | struct ([], [], _)  -> ()
+        | struct ([], _, _)   -> order <- -1
+        | struct (_, [], _)   -> order <- 1
+        | struct (x :: xt, y :: yt, _) ->
+            if not (List.isEmpty xt && List.isEmpty yt) then todo.Push(struct (xt, yt, false))
             let x = derefVar bindings x
             let y = derefVar bindings y
             if not (obj.ReferenceEquals(x, y)) then
                 if not (isCompound x && isCompound y) then order <- compareSimple x y
-                else
+                elif met < 1000 then
                     met <- met + 1
-                    if met <= 1000 || pairs.Value.Add(struct (x, y)) then order <- compound x y
-    order
+                    order <- compound x y
+                else
+                    match pairs.Value.TryGetValue(struct (x, y)) with
+                    | true, 0     -> ()
+                    | true, level -> cycle <- min cycle level
+                    | _ ->
+                        opened <- opened + 1
+                        pairs.Value.[struct (x, y)] <- opened
+                        todo.Push(struct ([ x ], [ y ], true))
+                        order <- compound x y
+    if order <> 0 && cycle <> noCycle then ValueNone else ValueSome order
 
-/// The items in standard order. Of equal ones, `unique` keeps the first.
-let sortTerms (bindings: Map<int, Value>) (unique: bool) (items: Value list) : Value list =
+/// The same, where an order is needed. compare/3, @</2 and its kin, sort/2, msort/2
+/// and the set of an aggregate all go by it, and ==/2 by tryCompareTerms. F#'s own
+/// `compare` on Value follows the order of the constructors, which is another one.
+let compareTerms (s: WamState) (a: Value) (b: Value) : int =
+    match tryCompareTerms s.WsBindings a b with
+    | ValueSome order -> order
+    | ValueNone -> throwIsoError s (Str (\"representation_error\", [ Atom \"cyclic_term\" ]))
+
+/// Dereferenced items in the order of `compounds`, which is asked about two
+/// compounds only. Of equal ones, `unique` keeps the first.
+let sortBy (compounds: Value -> Value -> int) (unique: bool) (items: Value list) : Value list =
     // Numbers and atoms are most of what is sorted, so those go the short way.
     let inOrder a b =
         match a, b with
         | Integer x, Integer y -> compare x y
-        | (Str _ | VList _), (Str _ | VList _) -> compareTerms bindings a b
+        | (Str _ | VList (_ :: _)), (Str _ | VList (_ :: _)) -> compounds a b
         | _ -> compareSimple a b
-    let sorted = items |> List.map (derefVar bindings) |> List.sortWith inOrder
+    let sorted =
+        try List.sortWith inOrder items
+        // What a comparison raises comes out of the sort wrapped.
+        with :? System.InvalidOperationException as e when (match e.InnerException with WamException _ -> true | _ -> false) ->
+            raise e.InnerException
     if not unique then sorted
     else
         let addNew kept item =
             match kept with
             | last :: _ when inOrder last item = 0 -> kept
             | _ -> item :: kept
-        List.rev (List.fold addNew [] sorted)").
+        List.rev (List.fold addNew [] sorted)
+
+/// The items in standard order, for sort/2 (unique) and msort/2.
+let sortTerms (s: WamState) (unique: bool) (items: Value list) : Value list =
+    items |> List.map (derefVar s.WsBindings) |> sortBy (compareTerms s) unique
+
+/// The answers of an aggregate as a set. They are copies, so there is nothing
+/// bound in them, and none is cyclic (copyTerm).
+let setOfCopies (answers: Value list) : Value list =
+    sortBy (fun a b -> ValueOption.get (tryCompareTerms Map.empty a b)) true answers").
 
 % ============================================================================
 % Combined preamble emitter

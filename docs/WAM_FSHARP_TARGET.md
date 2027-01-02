@@ -391,8 +391,13 @@ aggregate.  It is *not* the F# order or equality of the `Value` DU:
 - As in SWI-Prolog, `[]` comes before every atom, and of an equal
   integer and float the float comes first.  The atom `'[]'` is the
   same value as `[]` here.
-- It ends for cyclic terms, and equal ones are equal.  Which of two
-  cyclic terms that differ comes first can be other than in SWI-Prolog.
+- It ends for cyclic terms.  The order is that of the first place from
+  the left where two terms differ, and terms that differ nowhere are
+  equal.  Some cyclic terms have no first place: `X = f(X, 1)` and
+  `Y = f(Y, 2)` differ in the `1`, before that in the `1` of the `X`
+  inside, and so on.  Those are not equal (`==/2`), and to order them is
+  `error(representation_error(cyclic_term), _)`.  SWI-Prolog gives an
+  order, but one that can go round in a circle with other terms.
 
 ### `findall/3` requires `BeginAggregate` to seed its result reg
 
