@@ -1,0 +1,91 @@
+; === AWK strnum-vs-double compare (PLAWK Stage A2c) ===
+; Ported additively from hybrid runtime/strnum.ll.mustache chunk
+;   @wam_strnum_cmp_double
+; Closed cluster: one define. Calls A2a @wam_looks_numeric and host @strtod /
+; @strcmp, plus A2b @wam_awk_num_text for the lexical number-to-string path.
+; No %Value / %WamState / field buffers / SV handles / assoc tables /
+; slice comparisons. (@wam_strnum_cmp_int is Stage A2d, separate fragment.)
+;
+; Prerequisites (must be present in the host module):
+;   * Stage A2a: @wam_looks_numeric (and its closed A2a callees)
+;   * Stage A2b: @wam_awk_num_text (400-byte CONVFMT/integral text contract)
+;   * Host libc: strtod(i8*, i8**) and strcmp(i8*, i8*) already declared by
+;     write_wam_llvm_project/3. (A2b's snprintf is used only inside
+;     @wam_awk_num_text; this fragment does NOT re-declare libc symbols.)
+; Emission policy: emit_awk_strnum_cmp_runtime(true) IMPLIES the A2a and A2b
+; fragments when they are not also requested explicitly, so the combined
+; module never emits unresolved helper calls. Enabling A2a/A2b explicitly
+; alongside A2c is safe (each define appears once).
+;
+; Pointer / buffer preconditions (inherited from hybrid; honor them):
+;   * %as must be a non-null NUL-terminated C string (no null check; null is UB).
+;   * %akind is caller provenance: 0=number, 1=strnum, 2=string literal.
+;     Numeric path runs iff kind 0, or kind 1 and @wam_looks_numeric(%as).
+;     Kind 2 is always lexical.
+;   * Lexical path formats %bval through @wam_awk_num_text into a local
+;     400-byte stack buffer (WAM_AWK_NUM_TEXT_CAP). Undersize of that
+;     helper's contract is UB / truncation; 400 holds worst-case "%.0f" of a
+;     finite double (309 digits + optional sign + NUL = 311).
+;
+; Deliberate deviation from hybrid (only change in the define body):
+;   Hybrid cd.lexical used a 64-byte stack buffer + @wam_awk_num_fmt +
+;   snprintf with size 64. Large integral doubles (1e300, DBL_MAX) need up
+;   to ~311 bytes under "%.0f", so the hybrid strcmp operand was silently
+;   truncated. Port routes through @wam_awk_num_text (400-byte contract).
+;   That also applies A2b's fadd %v, 0.0 signed-zero normalize before format
+;   (hybrid lexical skipped that). Every other aspect of the body matches
+;   hybrid. Unused hybrid private @.wam_strnum_dbl_fmt ("%g") is omitted —
+;   the hybrid body never referenced it (formatting always went through
+;   @wam_awk_num_fmt / now @wam_awk_num_text).
+;
+; @wam_strnum_cmp_double(as, akind, bval): like @wam_strnum_cmp_int but the
+; number operand is a double (a float literal). Numeric iff the string operand
+; is numeric-typed; otherwise lexical against bval formatted with the awk
+; number-to-string rule (integral -> "%.0f", else "%.6g"). Returns the sign
+; as i32 (-1/0/1).
+
+define i32 @wam_strnum_cmp_double(i8* %as, i8 %akind, double %bval) {
+entry:
+  %cd.a_isnum = icmp eq i8 %akind, 0
+  %cd.a_isstrnum = icmp eq i8 %akind, 1
+  br i1 %cd.a_isnum, label %cd.numeric, label %cd.a_maybe
+
+cd.a_maybe:
+  br i1 %cd.a_isstrnum, label %cd.a_look, label %cd.lexical
+
+cd.a_look:
+  %cd.ln = call i1 @wam_looks_numeric(i8* %as)
+  br i1 %cd.ln, label %cd.numeric, label %cd.lexical
+
+cd.numeric:
+  %cd.av = call double @strtod(i8* %as, i8** null)
+  %cd.lt = fcmp olt double %cd.av, %bval
+  br i1 %cd.lt, label %cd.neg, label %cd.numge
+
+cd.numge:
+  %cd.gt = fcmp ogt double %cd.av, %bval
+  br i1 %cd.gt, label %cd.pos, label %cd.zero
+
+cd.lexical:
+  ; DEVIATION from hybrid: 400-byte buffer via @wam_awk_num_text (not the
+  ; hybrid size-64 snprintf through @wam_awk_num_fmt). See file header.
+  %cd.buf = alloca [400 x i8]
+  %cd.bufp = getelementptr [400 x i8], [400 x i8]* %cd.buf, i64 0, i64 0
+  %cd.txt = call i8* @wam_awk_num_text(double %bval, i8* %cd.bufp)
+  %cd.rc = call i32 @strcmp(i8* %as, i8* %cd.txt)
+  %cd.slt = icmp slt i32 %cd.rc, 0
+  br i1 %cd.slt, label %cd.neg, label %cd.lexge
+
+cd.lexge:
+  %cd.sgt = icmp sgt i32 %cd.rc, 0
+  br i1 %cd.sgt, label %cd.pos, label %cd.zero
+
+cd.neg:
+  ret i32 -1
+
+cd.pos:
+  ret i32 1
+
+cd.zero:
+  ret i32 0
+}

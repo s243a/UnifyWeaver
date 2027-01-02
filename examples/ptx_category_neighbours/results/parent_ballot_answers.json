@@ -1,0 +1,22 @@
+{
+ "frozen_sha256": "b268f28d0314b6a07a572cbeab7b9ea172d7106755bf5274323e0afb54d2d700",
+ "files": {
+  "claude_00.answers.txt": "f169e55b732ec2469276a4929b94bd76a08c6e6ed36d51446eda56cfed98d4ea",
+  "claude_01.answers.txt": "6eb6d184e5889f2a85d524a993de5cac9c665a18b1dcda2fd35e79583011b638",
+  "claude_02.answers.txt": "b2ed63b122babd8b24fe4d9b42abcfcaa14057a6fbfeabbe12954757e05b5fbd",
+  "claude_03.answers.txt": "3e9b5b11b13b573fa198790f799f3f612c5093866b6487f6b4cb4dc5816975a9",
+  "claude_04.answers.txt": "1070f88639771f5700defe259da091000b6305ac811c10b0ec4bfd8d8515159a",
+  "claude_05.answers.txt": "3bd3e7ccc3f880723f7c55c905c984136373e4c524238853a289134a288c4d88",
+  "claude_06.answers.txt": "95cdcdd0f3741181733799f3b79a2b630a35c9d5a80789f55dd5e6594e4a4617",
+  "claude_07.answers.txt": "e15ee6bb57ee8e552578abab49d3cbb33e2ceeff556e4ba8972700cc59226923",
+  "gemini_00.answers.txt": "1e3d3651b38f79143055ce6704fae668204485d0bb6b5d7cfaa6bfc0fc1a9136",
+  "gemini_01.answers.txt": "1475e57e6993d5cd34c6621a81ac8428c412c2edccf90e9a46cedffc2d74c2f7",
+  "gemini_02.answers.txt": "49240a2b1e68321314b82fadc59642cd38da44bea540b8390372455af04af88a",
+  "gemini_03.answers.txt": "dd8e87cb16131379d091385ccc88d57e2d7ba7f2816a5d150ab54ab4deeecb74",
+  "gemini_04.answers.txt": "4166da786619de4f3d69913d1e5886ea960ff43af8277845714842068268a7f8",
+  "gemini_05.answers.txt": "8971cb8295449b7f0ee9b022fd51409192b6e3d46f5629e05c53d71d90f8092a",
+  "gemini_06.answers.txt": "5a7a0e7e3755831f82c056fea0dbd2363f2477d75d54d7d46d0fb1adcd26a93b",
+  "gemini_07.answers.txt": "25140e89aa7a7b5764abb63d5f77cf113ef07ed246d9b97ff7481bc200d04244",
+  "judges.json": "8d6545f09d9d7dc1461fe1b8768ead8daa54c4adc98ba30d991e625ad7ca0e08"
+ }
+}

@@ -1490,7 +1490,7 @@ covers everything imported together.
 | holder | today | rewrite: representation | import |
 | --- | --- | --- | --- |
 | `aggregate_acc` (findall/bagof/setof/aggregate_all) | `deref_var(deref_heap(v))` per solution (`T:1036-1041`), unbound variables kept by name; one machine-wide vector, cleared by every `BeginAggregate` (`T:981`), so a nested findall wipes the outer one's solutions | `Vec<Detached>`, exported at `EndAggregate` before the backtrack. After R−1b: one vector per active aggregate frame (a stack); without R−1b: the same single vector | finalization imports all solutions in one `Anchored` session, then builds the list, or sorts and dedups with `compare_std` (setof), or reduces |
-| `thrown_ball` | deep-deref'd `Value` at `throw/1` (`T:6957-6966`) | `Detached`, exported at `throw` before any rollback | `catch/3`: `Anchored`, after the rewind (below) |
+| `thrown_ball` | deep-deref'd `Value` at `throw/1` (`T:6957-6966`) | `Detached`, exported at `throw` before any rollback | `catch/3`: after the rewind (below), `Anchored` at first and `Fresh` since D184 |
 | error terms (`raise_builtin_error`, `raise_iso_error`, syntax errors) | `Value` with a fresh `_MB`/`_EC`/`_SE` variable | `Detached` built directly; the variable takes its name from `var_counter` (pre-increment) at creation | as a thrown ball |
 | `dynamic_db` clauses | `Value` renamed to `_C<n>` at assert (`DB:399`) | `Detached`, no anchors | retrieval: `Fresh(C)` (`DB:561`, `DB:912`, `DB:994`) |
 | redo data holding a renamed clause (`dynamic_rule_body`, `DB:581-590`, `DB:681-708`) | `Value` stored after the clause was applied | `Detached` template `R`, built **before** any head/body binding (export order above) | `PreserveName` on each retry; the same `R` is stored again, never re-exported |
@@ -1517,7 +1517,8 @@ rewrite keeps that order:
 3. `catch/3` does `rewind(&s)` on its scope, which removes the CPs with
    `gen ≥ s.cp_gen` and restores trail, H, boxes, env, registers, `cp`,
    `b0`;
-4. it imports the ball with `Anchored`. An outer variable that was unbound
+4. it imports the ball with `Anchored` (since D184 with `Fresh`: `throw/1` throws a copy, see
+   `docs/reports/wam_rust_throw_copy.md`). An outer variable that was unbound
    when thrown is unbound again after the rewind, so its anchor is accepted;
 5. it unifies the catcher. On failure it rewinds that unification, puts the
    **same `Detached`** back in `thrown_ball`, and fails (rethrow). On success

@@ -49,12 +49,10 @@ test_fsharp_helper_functions_present :-
     Test = 'WAM-FSharp: term-builtin helpers generated',
     (   fsharp_wam_type_header(Code),
         atom_string(Code, S),
-        %% copyTermWalk: recursive walker for copy_term/2 that threads
-        %% (counter, varMap) to preserve variable sharing.
-        sub_string(S, _, _, _, "copyTermWalk"),
-        sub_string(S, _, _, _, "copyTermArgs")
+        %% copyTerm: the copy of copy_term/2 and of an aggregate's answers.
+        sub_string(S, _, _, _, "let copyTerm (root: Value) (s: WamState) : Value * WamState")
     ->  pass(Test)
-    ;   fail_test(Test, 'Missing copyTermWalk / copyTermArgs helpers')
+    ;   fail_test(Test, 'Missing copyTerm helper')
     ).
 
 test_fsharp_functor_builtin_present :-
@@ -98,14 +96,66 @@ test_fsharp_univ_builtin_present :-
     ;   fail_test(Test, 'Missing =../2 step case patterns')
     ).
 
+test_fsharp_template_registers :-
+    %% The scratch registers of an aggregate's template count down from X100,
+    %% and a predicate whose own X registers would meet them is refused.
+    Test = 'WAM-FSharp: aggregate template registers',
+    (   Wam = "p/1:\n    set_variable _XT0\n    put_structure f/1, _XT2\n    set_value ~w\n    proceed\n",
+        format(string(Fits), Wam, ["X97"]),
+        wam_fsharp_target:compile_wam_predicate_to_fsharp(user:p/1, Fits, [], Code),
+        sub_string(Code, _, _, _, "SetVariable 200"),
+        sub_string(Code, _, _, _, "PutStructure (\"f\", 198, 1)"),
+        sub_string(Code, _, _, _, "SetValue 197"),
+        forall(member(Reg, ["X98", "X100", "Y0"]),
+               ( format(string(Meets), Wam, [Reg]), fsharp_registers_refused(p/1, Meets) ))
+    ->  pass(Test)
+    ;   fail_test(Test, 'wrong register, or no error where they meet')
+    ).
+
+fsharp_registers_refused(PI, Wam) :-
+    catch(( wam_fsharp_target:compile_wam_predicate_to_fsharp(user:PI, Wam, [], _), E = none ), error(E, _), true),
+    E == representation_error(registers).
+
+test_fsharp_template_registers_text :-
+    %% Only the operands that are registers count, and not a constant, a functor
+    %% or a label with the same text.
+    Test = 'WAM-FSharp: text that looks like a register is not one',
+    (   Wam = "p/1:\n    set_variable _XT2\n    set_constant 'X98 _XT2'\n    put_constant X99, A1\n    get_constant 'a, _XT99', A1\n    put_structure X98/2, X3\n    set_constant X100\n    builtin_call X98/1, 1\n    call _XT98/1, 1\n    proceed\n",
+        wam_fsharp_target:compile_wam_predicate_to_fsharp(user:p/1, Wam, [], Code),
+        sub_string(Code, _, _, _, "X98 _XT2")
+    ->  pass(Test)
+    ;   fail_test(Test, 'a clause was refused for its text')
+    ).
+
+test_fsharp_template_registers_source :-
+    %% What the compiler makes of a template with N terms in it: it has _XT0 to
+    %% _XT<N-1>, and its environment starts at Y1, past X100.
+    Test = 'WAM-FSharp: aggregate template registers from source',
+    (   fsharp_template_wam(60, Fits),
+        sub_string(Fits, _, _, _, "_XT59"), \+ sub_string(Fits, _, _, _, "_XT60"),
+        \+ sub_string(Fits, _, _, _, "Y0"),
+        wam_fsharp_target:compile_wam_predicate_to_fsharp(user:fs_template/1, Fits, [], _),
+        fsharp_template_wam(100, Meets),
+        fsharp_registers_refused(fs_template/1, Meets)
+    ->  pass(Test)
+    ;   fail_test(Test, 'wrong registers, or no error where they meet')
+    ).
+
+fsharp_template_wam(N, Wam) :-
+    length(Args, N),
+    maplist(=(f('X98 _XT2', X)), Args),
+    Template =.. [t|Args],
+    retractall(user:fs_template(_)),
+    assertz((user:fs_template(L) :- findall(Template, member(X, [1, 2]), L))),
+    wam_target:compile_predicate_to_wam(user:fs_template/1, [], Wam0),
+    atom_string(Wam0, Wam).
+
 test_fsharp_copy_term_builtin_present :-
     Test = 'WAM-FSharp: copy_term/2 step case generated',
     (   compile_wam_runtime_to_fsharp([], [], Code),
         atom_string(Code, S),
         sub_string(S, _, _, _, "BuiltinCall (\"copy_term/2\""),
-        %% Drives copyTermWalk with the current var counter and an
-        %% empty Map (the var map scopes per call).
-        sub_string(S, _, _, _, "copyTermWalk s.WsVarCounter Map.empty tVal")
+        sub_string(S, _, _, _, "let copy, s0 = copyTerm tVal s")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing copy_term/2 step case patterns')
     ).
@@ -380,24 +430,20 @@ test_fsharp_succ_builtin :-
 %% Reference: templates/targets/go_wam/state.go.mustache.
 %% ----------------------------------------------------------------------
 
-test_fsharp_compare_value_helper_present :-
-    %% compareValue + compareValueList live in WamTypes.fs (the type
-    %% header preamble), invoked by compare/3, the @ comparisons, and
-    %% sort/2 / msort/2. The helper implements Prolog-standard term
-    %% ordering, which is NOT the same as F#''s default structural
-    %% comparison (F# orders DU variants by declaration position).
-    Test = 'WAM-FSharp: compareValue helper present in type header',
+test_fsharp_compare_terms_helper_present :-
+    %% compareTerms and sortTerms live in WamTypes.fs (the type header preamble).
+    %% compare/3, the @ comparisons, ==/2, sort/2, msort/2 and the set of an
+    %% aggregate go by them. What they answer is checked by the runtime smoke and
+    %% by test_wam_fsharp_redo_answers.pl.
+    Test = 'WAM-FSharp: compareTerms helper present in type header',
     (   fsharp_wam_type_header(Code),
         atom_string(Code, S),
-        sub_string(S, _, _, _, "let rec compareValue"),
-        sub_string(S, _, _, _, "compareValueList"),
-        %% Standard ordering: Var < Number < Atom < Compound.
-        sub_string(S, _, _, _, "| Unbound _           -> 0"),
-        sub_string(S, _, _, _, "| Atom _              -> 2"),
-        %% Numeric mixing via float-promotion.
-        sub_string(S, _, _, _, "| Integer x, Float y   -> compare (float x) y")
+        sub_string(S, _, _, _, "let tryCompareTerms (bindings: Map<int, Value>)"),
+        sub_string(S, _, _, _, "let compareTerms (s: WamState)"),
+        sub_string(S, _, _, _, "let sortTerms (s: WamState)"),
+        \+ sub_string(S, _, _, _, "compareValue")
     ->  pass(Test)
-    ;   fail_test(Test, 'Missing compareValue / compareValueList helpers')
+    ;   fail_test(Test, 'Missing compareTerms / sortTerms helpers')
     ).
 
 test_fsharp_value_du_no_buggy_overrides :-
@@ -556,10 +602,9 @@ test_fsharp_sort_msort_builtins :-
         atom_string(Code, S),
         sub_string(S, _, _, _, "BuiltinCall (\"sort/2\""),
         sub_string(S, _, _, _, "BuiltinCall (\"msort/2\""),
-        %% Both call List.sortWith compareValue.
-        sub_string(S, _, _, _, "List.sortWith compareValue"),
-        %% sort/2 has a dedup pass; msort/2 does not.
-        sub_string(S, _, _, _, "let rec dedup")
+        %% sort/2 keeps one of equal items; msort/2 keeps all.
+        sub_string(S, _, _, _, "sortTerms s true items"),
+        sub_string(S, _, _, _, "sortTerms s false items")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing sort/2 / msort/2 step cases')
     ).
@@ -569,7 +614,7 @@ test_fsharp_compare_builtin :-
     (   compile_wam_runtime_to_fsharp([], [], Code),
         atom_string(Code, S),
         sub_string(S, _, _, _, "BuiltinCall (\"compare/3\""),
-        %% Result is an Atom dispatching on the sign of compareValue.
+        %% Result is an Atom dispatching on the sign of compareTerms.
         sub_string(S, _, _, _, "if c < 0 then Atom \"<\" elif c > 0 then Atom \">\" else Atom \"=\"")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing compare/3 step case')
@@ -583,11 +628,11 @@ test_fsharp_standard_order_comparison :-
         sub_string(S, _, _, _, "BuiltinCall (\"@=</2\""),
         sub_string(S, _, _, _, "BuiltinCall (\"@>/2\""),
         sub_string(S, _, _, _, "BuiltinCall (\"@>=/2\""),
-        %% All four call compareValue.
-        sub_string(S, _, _, _, "compareValue a b < 0"),
-        sub_string(S, _, _, _, "compareValue a b <= 0"),
-        sub_string(S, _, _, _, "compareValue a b > 0"),
-        sub_string(S, _, _, _, "compareValue a b >= 0")
+        %% All four call compareTerms.
+        sub_string(S, _, _, _, "compareTerms s a b < 0"),
+        sub_string(S, _, _, _, "compareTerms s a b <= 0"),
+        sub_string(S, _, _, _, "compareTerms s a b > 0"),
+        sub_string(S, _, _, _, "compareTerms s a b >= 0")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing @ comparison step cases')
     ).
@@ -632,11 +677,11 @@ test_fsharp_vset_value_variant :-
     (   fsharp_wam_type_header(Code),
         atom_string(Code, S),
         sub_string(S, _, _, _, "| VSet    of Set<string>"),
-        %% compareValue treats VSet at compound rank.
-        sub_string(S, _, _, _, "| VSet _              -> 3"),
+        %% compareTerms has VSet after the compounds.
+        sub_string(S, _, _, _, "| VSet _                 -> 5"),
         sub_string(S, _, _, _, "| VSet x,    VSet y    -> compare x y")
     ->  pass(Test)
-    ;   fail_test(Test, 'VSet variant missing or compareValue not extended')
+    ;   fail_test(Test, 'VSet variant missing or compareTerms not extended')
     ).
 
 test_fsharp_specialized_instructions_declared :-
@@ -1056,7 +1101,7 @@ test_fsharp_fork_par_branches_helpers :-
         sub_string(S, _, _, _, "| MergeCount ->"),
         sub_string(S, _, _, _, "| MergeBag | MergeFindall ->"),
         sub_string(S, _, _, _, "| MergeSet ->"),
-        sub_string(S, _, _, _, "List.distinct allItems"),
+        sub_string(S, _, _, _, "setOfCopies allItems"),
         sub_string(S, _, _, _, "and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)"),
         sub_string(S, _, _, _, "|> Async.Parallel"),
         sub_string(S, _, _, _, "combineParBranchResults af.AggMergeStrategy perBranchValues")
@@ -1148,6 +1193,9 @@ run_tests :-
     test_fsharp_functor_builtin_present,
     test_fsharp_arg_builtin_present,
     test_fsharp_univ_builtin_present,
+    test_fsharp_template_registers,
+    test_fsharp_template_registers_text,
+    test_fsharp_template_registers_source,
     test_fsharp_copy_term_builtin_present,
     test_fsharp_negation_step_handler_present,
     test_fsharp_no_regressions,
@@ -1166,7 +1214,7 @@ run_tests :-
     test_fsharp_atom_number_builtin,
     test_fsharp_succ_builtin,
     %% Phase H — list / sort / order / unification (Go parity)
-    test_fsharp_compare_value_helper_present,
+    test_fsharp_compare_terms_helper_present,
     test_fsharp_value_du_no_buggy_overrides,
     test_fsharp_append_builtin,
     test_fsharp_reverse_builtin,

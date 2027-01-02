@@ -35,7 +35,7 @@ def split(reading, shares, classes):
     """
     out, low = [], 1.0
     for i, c, s in reading[5]:
-        g = shares(i)
+        g = shares(i) if i else None                                       # place 0: a skipped clause's weakest share, a fixed cap
         if g is None or c not in classes:
             low = min(low, s)
         elif abs(g.get(c, 0) - s) < 1e-4:

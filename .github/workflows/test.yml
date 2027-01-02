@@ -322,6 +322,227 @@ jobs:
             exit 1
           fi
 
+      # Stage A2c strnum-vs-double compare (clang + gawk + python3).
+      # Install gawk narrowly only when missing. Fail closed on skip/count.
+      - name: Run WAM LLVM awk strnum_cmp_double runtime tests
+        run: |
+          set -euo pipefail
+          command -v clang >/dev/null || { echo "FATAL: clang is required for awk strnum_cmp suite"; exit 1; }
+          command -v python3 >/dev/null || { echo "FATAL: python3 is required for awk strnum_cmp suite"; exit 1; }
+          if ! command -v gawk >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y gawk
+          fi
+          command -v gawk >/dev/null || { echo "FATAL: gawk is required for awk strnum_cmp suite"; exit 1; }
+          clang --version | head -n1
+          gawk --version | head -n1
+          python3 --version
+          mkdir -p output
+          set +e
+          output="$(swipl -g run_tests -t halt tests/core/test_wam_llvm_awk_strnum_cmp_runtime.pl 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          echo "swipl_exit=${status}"
+          printf '%s\n' "$output" | python3 -c '
+          import re, sys
+          text = sys.stdin.read()
+          if "No tests to run" in text:
+              print("FATAL: suite blocked/skipped (No tests to run)")
+              sys.exit(1)
+          passed = skipped = failed = None
+          m = re.search(r"All (\d+) tests? passed", text)
+          if m:
+              passed = int(m.group(1))
+          else:
+              m = re.search(r"(?m)^% (\d+) tests? passed", text)
+              if m:
+                  passed = int(m.group(1))
+          m = re.search(r"(?m)^% (\d+) tests? skipped", text)
+          if m:
+              skipped = int(m.group(1))
+          else:
+              skipped = 0
+          m = re.search(r"(?m)^% (\d+) tests? failed", text)
+          if m:
+              failed = int(m.group(1))
+          else:
+              failed = 0
+          if passed is None:
+              print("FATAL: could not parse plunit passed count from suite output")
+              sys.exit(1)
+          executed = passed + failed
+          print(
+              f"plunit_counts executed={executed} passed={passed} "
+              f"skipped={skipped} failed={failed}"
+          )
+          if skipped != 0 or failed != 0 or passed != 18 or executed != 18:
+              print(
+                  "FATAL: expected executed=18 passed=18 skipped=0 failed=0; "
+                  f"got executed={executed} passed={passed} "
+                  f"skipped={skipped} failed={failed}"
+              )
+              sys.exit(1)
+          '
+          if [ "$status" -ne 0 ]; then
+            echo "FATAL: swipl run_tests exited ${status}"
+            exit 1
+          fi
+
+      # Stage A2d strnum-vs-i64 compare (clang + gawk + python3 + llvm-as/opt).
+      # Install gawk/llvm narrowly only when missing. Fail closed on skip/count.
+      - name: Run WAM LLVM awk strnum_cmp_int runtime tests
+        run: |
+          set -euo pipefail
+          command -v clang >/dev/null || { echo "FATAL: clang is required for awk strnum_cmp_int suite"; exit 1; }
+          command -v python3 >/dev/null || { echo "FATAL: python3 is required for awk strnum_cmp_int suite"; exit 1; }
+          if ! command -v gawk >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y gawk
+          fi
+          command -v gawk >/dev/null || { echo "FATAL: gawk is required for awk strnum_cmp_int suite"; exit 1; }
+          if ! command -v llvm-as >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y llvm-18
+            export PATH="/usr/lib/llvm-18/bin:${PATH}"
+          fi
+          command -v llvm-as >/dev/null || { echo "FATAL: llvm-as is required for awk strnum_cmp_int suite"; exit 1; }
+          command -v opt >/dev/null || { echo "FATAL: opt is required for awk strnum_cmp_int suite"; exit 1; }
+          command -v llc >/dev/null || { echo "FATAL: llc is required for awk strnum_cmp_int suite"; exit 1; }
+          clang --version | head -n1
+          gawk --version | head -n1
+          llvm-as --version | head -n1
+          llc --version | head -n1
+          python3 --version
+          mkdir -p output
+          set +e
+          output="$(swipl -g run_tests -t halt tests/core/test_wam_llvm_awk_strnum_cmp_int_runtime.pl 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          echo "swipl_exit=${status}"
+          printf '%s\n' "$output" | python3 -c '
+          import re, sys
+          text = sys.stdin.read()
+          if "No tests to run" in text:
+              print("FATAL: suite blocked/skipped (No tests to run)")
+              sys.exit(1)
+          passed = skipped = failed = None
+          m = re.search(r"All (\d+) tests? passed", text)
+          if m:
+              passed = int(m.group(1))
+          else:
+              m = re.search(r"(?m)^% (\d+) tests? passed", text)
+              if m:
+                  passed = int(m.group(1))
+          m = re.search(r"(?m)^% (\d+) tests? skipped", text)
+          if m:
+              skipped = int(m.group(1))
+          else:
+              skipped = 0
+          m = re.search(r"(?m)^% (\d+) tests? failed", text)
+          if m:
+              failed = int(m.group(1))
+          else:
+              failed = 0
+          if passed is None:
+              print("FATAL: could not parse plunit passed count from suite output")
+              sys.exit(1)
+          executed = passed + failed
+          print(
+              f"plunit_counts executed={executed} passed={passed} "
+              f"skipped={skipped} failed={failed}"
+          )
+          if skipped != 0 or failed != 0 or passed != 12 or executed != 12:
+              print(
+                  "FATAL: expected executed=12 passed=12 skipped=0 failed=0; "
+                  f"got executed={executed} passed={passed} "
+                  f"skipped={skipped} failed={failed}"
+              )
+              sys.exit(1)
+          '
+          if [ "$status" -ne 0 ]; then
+            echo "FATAL: swipl run_tests exited ${status}"
+            exit 1
+          fi
+
+      # Stage A2e strnum slice compare (clang + gawk + python3 + llvm-as/opt).
+      # Install gawk/llvm narrowly only when missing. Fail closed on skip/count.
+      - name: Run WAM LLVM awk strnum_cmp_slices runtime tests
+        run: |
+          set -euo pipefail
+          command -v clang >/dev/null || { echo "FATAL: clang is required for awk strnum_cmp_slices suite"; exit 1; }
+          command -v python3 >/dev/null || { echo "FATAL: python3 is required for awk strnum_cmp_slices suite"; exit 1; }
+          if ! command -v gawk >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y gawk
+          fi
+          command -v gawk >/dev/null || { echo "FATAL: gawk is required for awk strnum_cmp_slices suite"; exit 1; }
+          if ! command -v llvm-as >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y llvm-18
+            export PATH="/usr/lib/llvm-18/bin:${PATH}"
+          fi
+          command -v llvm-as >/dev/null || { echo "FATAL: llvm-as is required for awk strnum_cmp_slices suite"; exit 1; }
+          command -v opt >/dev/null || { echo "FATAL: opt is required for awk strnum_cmp_slices suite"; exit 1; }
+          command -v llc >/dev/null || { echo "FATAL: llc is required for awk strnum_cmp_slices suite"; exit 1; }
+          clang --version | head -n1
+          gawk --version | head -n1
+          llvm-as --version | head -n1
+          llc --version | head -n1
+          python3 --version
+          mkdir -p output
+          set +e
+          output="$(swipl -g run_tests -t halt tests/core/test_wam_llvm_awk_strnum_cmp_slices_runtime.pl 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          echo "swipl_exit=${status}"
+          printf '%s\n' "$output" | python3 -c '
+          import re, sys
+          text = sys.stdin.read()
+          if "No tests to run" in text:
+              print("FATAL: suite blocked/skipped (No tests to run)")
+              sys.exit(1)
+          passed = skipped = failed = None
+          m = re.search(r"All (\d+) tests? passed", text)
+          if m:
+              passed = int(m.group(1))
+          else:
+              m = re.search(r"(?m)^% (\d+) tests? passed", text)
+              if m:
+                  passed = int(m.group(1))
+          m = re.search(r"(?m)^% (\d+) tests? skipped", text)
+          if m:
+              skipped = int(m.group(1))
+          else:
+              skipped = 0
+          m = re.search(r"(?m)^% (\d+) tests? failed", text)
+          if m:
+              failed = int(m.group(1))
+          else:
+              failed = 0
+          if passed is None:
+              print("FATAL: could not parse plunit passed count from suite output")
+              sys.exit(1)
+          executed = passed + failed
+          print(
+              f"plunit_counts executed={executed} passed={passed} "
+              f"skipped={skipped} failed={failed}"
+          )
+          if skipped != 0 or failed != 0 or passed != 13 or executed != 13:
+              print(
+                  "FATAL: expected executed=13 passed=13 skipped=0 failed=0; "
+                  f"got executed={executed} passed={passed} "
+                  f"skipped={skipped} failed={failed}"
+              )
+              sys.exit(1)
+          '
+          if [ "$status" -ne 0 ]; then
+            echo "FATAL: swipl run_tests exited ${status}"
+            exit 1
+          fi
+
       - name: Run JavaScript WAM retry enumeration tests
         run: |
           node --version
@@ -363,6 +584,8 @@ jobs:
       - name: Run PTX closure sweep tests
         run: |
           swipl -q -g run_tests -t halt tests/test_ptx_closure_sweep.pl
+          # Updates of its counts by searches, and what runs where (PTX_CLOSURE_SEARCH_DESIGN.md).
+          swipl -q -g run_tests -t halt tests/test_ptx_closure_search.pl
 
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on
@@ -462,6 +685,13 @@ jobs:
           # keeps the dotnet legs launchable if the runner's SDK ever drifts.
           DOTNET_ROLL_FORWARD: 'Major'
         run: |
+          # The focused Haskell smokes build the generated Cabal package. A
+          # runner-provided GHC alone has none of its non-boot dependencies.
+          if command -v ghc >/dev/null 2>&1; then
+            command -v cabal
+            cabal update
+          fi
+          swipl -q -g "run_tests(wam_selected_runner)" -t halt tests/test_wam_selected_runner.pl
           swipl -q -g main -t halt tests/run_wam_fsharp_tests.pl
 
       - name: Run root-metric prototype tests (scoping + node-DP + query)
@@ -755,6 +985,11 @@ jobs:
           python3 -m unittest tests/test_ptx_category_neighbours.py -v
           # The same with the parent of fewest descendants: counts, selector, cycle cuts.
           python3 -m unittest tests/test_ptx_category_descendants.py -v
+          # .. and by distance and breadth in meaning, on made-up vectors.
+          python3 -m unittest tests/test_ptx_category_meaning.py -v
+          python3 -m unittest tests/test_ptx_category_full_graph.py -v
+          python3 -m unittest tests/test_ptx_category_loop_ballot.py -v
+          python3 -m unittest tests/test_ptx_category_parent_ballot.py -v
           # Every count on a graph too large for one bitset each, in blocks (C++).
           python3 -m unittest tests/test_full_graph_counts.py -v
           # The method policy's chain (§4): row kernel, then SWI.
@@ -765,9 +1000,17 @@ jobs:
           # The closure sweep: SWI, the simulator and the printed PTX agree, and
           # faults put into the kernel are caught.
           python3 -m unittest tests/test_ptx_sweep.py -v
+          # Its graph preparation in C++: NumPy's arrays, damaged ones, sanitizers.
+          python3 -m unittest tests/test_sweep_layout.py -v
+          # The same answers kept right while the links change, all or nothing.
+          python3 -m unittest tests/test_ptx_sweep_diffs.py -v
+          # The searches of an update printed as C++, by every declared split.
+          python3 -m unittest tests/test_ptx_search.py -v
           # Bounded grammar G3: the compiled chart against parse_sentence/3, and
           # its GPU checks without a GPU.
           python3 -m unittest tests/test_grammar_chart.py tests/test_grammar_nested.py -v
+          # Rule gates: the weighted chart against a list of every reading.
+          python3 -m unittest tests/test_grammar_gates.py -v
           python3 examples/ptx_rows/gpu_check_grammar.py --cpu
           python3 examples/ptx_rows/grammar_cpu_vs_gpu.py --cpu --every 20 --batches 1 1000
           python3 -m unittest tests/test_nested_gpu_check.py -v
@@ -793,7 +1036,7 @@ jobs:
           # Clause rules and BERT (prototypes/one_model): Prolog's table, the loss
           # on its readings and the strict scorer, on made-up words.
           python3 -m pip install --user pytest
-          python3 -m pytest -q prototypes/one_model/test_table.py prototypes/one_model/test_rule_loss.py prototypes/one_model/test_check_actions.py
+          python3 -m pytest -q prototypes/one_model/test_table.py prototypes/one_model/test_rule_loss.py prototypes/one_model/test_check_actions.py prototypes/one_model/test_check_treebank.py
 
   wam_c_fact_table:
     name: WAM C fact-table regressions
@@ -837,7 +1080,7 @@ jobs:
       # W3 join/cut diagnostics (w3_join_bind, w3_cut_*, w3_findall_ctrl) are
       # NOT conformance_program/2 — they are opt-in via
       # tests/test_wam_w3_join_cut_regression.pl. Green CI is not W3 evidence.
-      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,arg_live,arg_part,arg_unify,arg_self,unify_self,make_term,term_names,name_goal,same_variable,head_answers,head_collect,head_lists,catch_goal,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,findall_partly,sum_result,findall_after,findall_nested,count_after,findall_term,count_term,bagof_term,agg_inner,agg_expr,agg_num,agg_big,bagof_inner,bagof_sum,bagof_result,switch_multi,findall_functor,branch_var,findall_var,cond_cut,cond_cut_all,nested_end,clause_cut,cut_caller,goal_cut
+      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,arg_live,arg_part,arg_unify,arg_self,unify_self,make_term,term_names,name_goal,same_variable,head_answers,head_collect,head_lists,catch_goal,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,findall_partly,findall_fixed,bagof_fixed,sum_result,findall_after,findall_nested,count_after,findall_term,count_term,bagof_term,agg_inner,agg_expr,agg_num,agg_big,bagof_inner,bagof_sum,bagof_result,switch_multi,findall_functor,branch_var,findall_var,cond_cut,cond_cut_all,nested_end,clause_cut,cut_caller,goal_cut
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
@@ -984,7 +1227,9 @@ jobs:
         if: matrix.target == 'rust'
         run: |
           swipl -q -g run_tests -t halt tests/test_wam_rust_aggregate_result.pl
+          swipl -q -g run_tests -t halt tests/test_wam_rust_call_catch_answers.pl
           swipl -q -g run_tests -t halt tests/test_wam_rust_exact_floats.pl
+          swipl -q -g run_tests -t halt tests/test_wam_rust_failed_goal.pl
           swipl -q -g run_tests -t halt tests/test_wam_rust_number_types.pl
 
       - name: Run C++ WAM template contracts
@@ -1012,7 +1257,7 @@ jobs:
     timeout-minutes: 30
     env:
       CONFORMANCE_TARGETS: r,r_functions
-      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame,arg_share,stale_arg,arg_live,arg_part,arg_unify,arg_self,unify_self,make_term,term_names,name_goal,same_variable,head_answers,head_collect,head_lists,catch_goal,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,findall_partly,sum_result,findall_after,findall_nested,count_after,findall_term,count_term,bagof_term,agg_inner,agg_expr,agg_num,agg_big,bagof_inner,bagof_sum,bagof_result,switch_multi,branch_var,findall_var
+      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame,arg_share,stale_arg,arg_live,arg_part,arg_unify,arg_self,unify_self,make_term,term_names,name_goal,same_variable,head_answers,head_collect,head_lists,catch_goal,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,findall_partly,findall_fixed,bagof_fixed,sum_result,findall_after,findall_nested,count_after,findall_term,count_term,bagof_term,agg_inner,agg_expr,agg_num,agg_big,bagof_inner,bagof_sum,bagof_result,switch_multi,branch_var,findall_var
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
 
     steps:

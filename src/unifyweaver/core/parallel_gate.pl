@@ -230,7 +230,7 @@ parallel_aggregate_transform(AggGoal, ExternalInputs, Model, Seed, Helpers, Plan
 
 % The per-solution value collected, and how it is reduced.
 % The aggregate of an expression stays sequential: the helpers do not evaluate
-% sum(X * 2), and with sum(V), (p(X), V is X * 2) they would leave out an answer
+% sum(X * 2) or sum(pi), and with sum(V), (p(X), V is X * 2) they would leave out an answer
 % whose expression has no number, where the sequential aggregate fails.
 agg_value_type(findall(Tmpl, _, _),          collect, Tmpl) :- !.
 agg_value_type(aggregate_all(count, _, _),    count, _Anon) :- !.
@@ -241,6 +241,7 @@ agg_value_type(aggregate_all(bag(V), _, _),   collect, V) :- !.
 agg_value_type(aggregate_all(set(V), _, _),   set, V) :- !.
 
 evaluated_value(V, _) :- compound(V), !.
+evaluated_value(V, _) :- atom(V), !.       % sum(pi); a number has its value
 evaluated_value(_, G) :- var(G), !.        % unknown goal: do not split
 evaluated_value(V, (_, G)) :- !, evaluated_value(V, G).
 evaluated_value(V, W is _) :- V == W.

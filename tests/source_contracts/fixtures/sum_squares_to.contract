@@ -1,0 +1,5 @@
+proof_contract(v1,
+    source(logical_module(sum_squares_to_pilot), sum_squares_to/2, sha256('b5f7f23f1991a9ce068e22a4a95884558979e01a0a5a48d1c9a198f128df9349')),
+    mode([in(ground,nat), out(fresh,nat)]),
+    scope(one_answer),
+    ensures(eq(mul(6,output(2)), mul(mul(input(1),add(input(1),1)),add(mul(2,input(1)),1))))).

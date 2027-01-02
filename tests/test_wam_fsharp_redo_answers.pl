@@ -828,10 +828,285 @@ user:rd_sw(X, 2) :- X = 5.
 user:rd_sw(6, 3).
 user:rd_sw(X, 2) :- X = 7.
 
+% The list [3,1,2,1] written in a clause, made by a builtin, built by clause
+% heads, and with its tail filled in later. The machine keeps them in two forms.
+user:rd_list(1, [3, 1, 2, 1]).
+user:rd_list(2, L) :- append([3, 1], [2, 1], L).
+user:rd_list(3, L) :- user:rd_down(4, L).
+user:rd_list(4, [3|T]) :- T = [1|U], U = [2, 1].
+user:rd_down(0, []).
+user:rd_down(N, [X|L]) :- N > 0, user:rd_digit(N, X), M is N - 1, user:rd_down(M, L).
+user:rd_digit(4, 3).
+user:rd_digit(3, 1).
+user:rd_digit(2, 2).
+user:rd_digit(1, 1).
+user:rd_number([], 0).
+user:rd_number([X|L], N) :- user:rd_number(L, M), N is 10 * M + X.
+user:rd(rd_select).
+user:rd_select(V) :-
+    user:rd_list(K, L), select(X, L, R), user:rd_number(R, N), V is 10000 * K + 1000 * X + N.
+user:rd(rd_select_known).
+user:rd_select_known(V) :-
+    user:rd_list(K, L), member(X, [1, 9, 2]), select(X, L, R), user:rd_number(R, N), V is 10000 * K + 1000 * X + N.
+user:rd(rd_select_rest).
+user:rd_select_rest(V) :-
+    user:rd_list(K, L), member(R, [[3, 2, 1], [3, 1|_], [3], []]), select(X, L, R), user:rd_number(R, N), V is 10000 * K + 1000 * X + N.
+user:rd(rd_select_twice).
+user:rd_select_twice(V) :- user:rd_list(K, L), select(1, L, M), select(X, M, R), user:rd_number(R, N), V is 1000 * K + 100 * X + N.
+user:rd(rd_select_term).
+user:rd_select_term(V) :- select(f(X), [g(1), f(2), f(Y), Z], R), Y = 5, ( Z = f(7) ; Z = h ), select(g(N), R, _), V is 10 * X + N.
+user:rd(rd_select_list).
+user:rd_select_list(V) :- append([1], [2], X), select(X, [[3], [1, 2], [2], [1|_]], [[A]|_]), V = A.
+user:rd(rd_select_cut).
+user:rd_select_cut(V) :- user:rd_c(A), user:rd_select_first(B), V is 10 * A + B.
+user:rd_select_first(X) :- user:rd_list(_, L), select(X, L, _), X < 3, !.
+user:rd(rd_select_all).
+user:rd_select_all(V) :- user:rd_list(K, L), findall(X, select(X, L, _), Xs), user:rd_number(Xs, N), V is 10000 * K + N.
+user:rd(rd_select_order).
+user:rd_select_order(V) :- user:rd_order([1, 2, 3], L), user:rd_number(L, V).
+user:rd_order([], []).
+user:rd_order(L, [X|P]) :- select(X, L, R), user:rd_order(R, P).
+user:rd(rd_select_goal).
+user:rd_select_goal(V) :- user:rd_list(K, L), G = select(X, L, _), call(G), V is 10 * K + X.
+% Other builtins that took only one of the two forms.
+user:rd(rd_is_list).
+user:rd_is_list(V) :- user:rd_list(V, L), is_list(L).
+user:rd_is_list(V) :- member(L-V, [[]-5, [_]-6, [1|_]-7, [1, 2|a]-8, a-9, _-10, f([])-11]), is_list(L).
+% A list that leads back into itself is none, but one that only holds such a
+% term, or holds its own tail as an element, is.
+user:rd_loop(1, L) :- L = [1|L].
+user:rd_loop(2, L) :- L = [1, 2|T], T = [3|L].
+user:rd_loop(3, L) :- L = [1, 2, 3, 4, 5|T], T = [6, 7, 8|T].
+user:rd_loop(4, L) :- C = [1|C], L = [C, 2].
+user:rd_loop(5, L) :- L = [E, E|E], E = [1].
+user:rd_loop(6, L) :- append([1], [2], E), L = [E|T], T = [E|E].
+user:rd(rd_is_list_loop).
+user:rd_is_list_loop(V) :- user:rd_loop(K, L), ( is_list(L) -> V = K ; V is 10 + K ).
+user:rd(rd_atom_chars_not).
+user:rd_atom_chars_not(V) :- atom_chars(A, []), atom_length(A, V).
+user:rd_atom_chars_not(V) :-
+    member(L-V, [[a, bc]-1, [a, _]-2, [a, f(b)]-3, [a|_]-4, [a|b]-5, [a, []]-6, [a, b]-7]),
+    catch(atom_chars(_, L), _, fail).
+user:rd_atom_chars_not(V) :- user:rd_loop(V, L), V < 4, catch(atom_chars(_, L), _, fail).
+user:rd(rd_atom_chars).
+user:rd_atom_chars(V) :- X = b, atom_chars(V, [a, X, c]).
+user:rd_atom_chars(V) :- append([a], [b], L), atom_chars(V, L).
+user:rd_atom_chars(V) :- L = [x|T], T = [y], atom_chars(V, L).
+
+% An answer of an aggregate is a copy: all of it stays when the goal is undone,
+% at any depth, and its variables are new ones, other for each answer.
+% rd_digest/2 makes a number of a term: 9 for a variable.
+user:rd_digest(X, 9) :- var(X), !.
+user:rd_digest(X, X) :- integer(X), !.
+user:rd_digest(X, 8) :- float(X), !.
+user:rd_digest(a, 6) :- !.
+user:rd_digest([], 0) :- !.
+user:rd_digest([X|L], N) :- !, user:rd_digest(X, A), user:rd_digest(L, B), N is ( 7 * B + A + 1 ) mod 100003.
+user:rd_digest(f(X), N) :- !, user:rd_digest(X, A), N is 3 * A + 2.
+user:rd_digest(X-Y, N) :- user:rd_digest(X, A), user:rd_digest(Y, B), N is ( 5 * A + 11 * B + 4 ) mod 100003.
+user:rd_term(f(f(1))).
+user:rd_term([3, 1]).
+user:rd_term([[2], f([1, 2])-f(_), []]).
+user:rd_term(X) :- user:rd_c(A), Y = f(A), X = [Y, Y].
+user:rd_term(X) :- append([f(1)], [_, [4]], X).
+user:rd_open(1, X, f(X)).
+user:rd_open(2, X, [X, X]).
+user:rd_open(3, X, [1, f(X)|X]).
+user:rd_alias(A, B) :- A = B.
+user:rd_aliases(A, B) :- user:rd_alias(A, B).
+user:rd_aliases(A, B) :- user:rd_alias(A, B).
+user:rd(rd_nested).
+user:rd_nested(V) :- user:rd_c(A), findall(X, user:rd_term(X), L), user:rd_digest([A|L], V).
+user:rd(rd_nested_unify).
+user:rd_nested_unify(V) :- findall(X, X = [3, 1], L), L = [[A, B]], V is 10 * A + B.
+user:rd_nested_unify(V) :- findall(X, X = f(f(1)), L), L = [f(f(V))].
+user:rd_nested_unify(V) :- findall(X, user:rd_term(X), [f(f(V))|_]).
+user:rd(rd_nested_member).
+user:rd_nested_member(V) :- findall(X, user:rd_term(X), L), member(X, L), user:rd_digest(X, V).
+user:rd(rd_nested_all).
+user:rd_nested_all(V) :- aggregate_all(bag(X), user:rd_term(X), L), user:rd_digest(L, V).
+user:rd_nested_all(V) :- aggregate_all(set(X), member(X, [f([2]), f([1]), f([2])]), L), user:rd_digest(L, V).
+user:rd(rd_nested_in).
+user:rd_nested_in(V) :- findall(L, ( user:rd_c(A), findall([A, f(B)], user:rd_c(B), L) ), Ls), user:rd_digest(Ls, V).
+user:rd_nested_in(V) :- findall(A-L, ( user:rd_c(A), findall(X, user:rd_open(_, _, X), L) ), Ls), user:rd_digest(Ls, V).
+% A template with a term in a term.
+user:rd(rd_nested_template).
+user:rd_nested_template(V) :- findall(f(f(A)), user:rd_c(A), L), user:rd_digest(L, V).
+user:rd_nested_template(V) :- findall([A, B], ( user:rd_c(A), user:rd_c(B) ), L), user:rd_digest(L, V).
+user:rd_nested_template(V) :- findall(f([A, f(3)])-[f(f(B)), A|f(_)], user:rd_k(A, B), L), L = [f([A, X])-[f(Y), _|_]|_], Y = f(one), user:rd_digest([A, X], V).
+user:rd_nested_template(V) :- user:rd_wide([1, 2], 3, 4, 5, V).
+user:rd_wide(P, Q, R, S, V) :- findall([[P, [Q]], [[R], f(S)], [A, [[A]]]], user:rd_c(A), L), user:rd_digest([L, P, Q, R, S], V).
+% The variables: shared in an answer, but by no two answers, and not the caller's.
+user:rd(rd_nested_variable).
+user:rd_nested_variable(V) :- findall(X, user:rd_open(_, _, X), [f(A), [B, C], [_, f(D)|E]]), A = 1, B = 2, D = [3], user:rd_digest([A, B, C, D, E], V).
+user:rd_nested_variable(V) :- findall(X-Y, user:rd_aliases(X, Y), [A-B, C-D]), A = 1, C = 2, user:rd_digest([A, B, C, D], V).
+user:rd_nested_variable(V) :- Z = f(Y), findall(X-Z, user:rd_c(X), [A-f(B), _-C|_]), B = 4, user:rd_digest([A, B, C, Y, Z], V).
+user:rd_nested_variable(V) :- Z = f(Y), findall(X-Z, user:rd_c(X), L), Y = 4, user:rd_digest([L, Z], V).
+% Out of a throw and a cut in the goal.
+user:rd(rd_nested_throw).
+user:rd_nested_throw(V) :- findall(X, catch(( user:rd_term(Y), Y = [_|_], throw(t(Y)) ), t(Z), X = f(Z)), L), user:rd_digest(L, V).
+user:rd_nested_throw(V) :- catch(user:rd_nested_thrower, t(L), user:rd_digest(L, V)).
+user:rd_nested_throw(V) :- findall(X, user:rd_nested_first(X), L), user:rd_digest(L, V).
+user:rd_nested_thrower :- findall(X, ( user:rd_term(X), findall(Y, user:rd_term(Y), L), throw(t([X|L])) ), _).
+user:rd_nested_first(X) :- user:rd_term(X), X = [_, _, _], !.
+% A deep term and a long list.
+user:rd(rd_nested_deep).
+user:rd_nested_deep(V) :- user:rd_up(30000, X), findall(X-A, user:rd_c(A), [_, Y-_|_]), user:rd_depth(Y, V).
+user:rd_nested_deep(V) :- user:rd_up(30000, X), copy_term(X, Y), user:rd_depth(Y, V).
+user:rd_nested_deep(V) :- user:rd_count(30000, X), findall(X-A, user:rd_c(A), [_, Y-_|_]), length(Y, V).
+user:rd_up(0, 0) :- !.
+user:rd_up(N, f(X)) :- M is N - 1, user:rd_up(M, X).
+user:rd_depth(0, 0) :- !.
+user:rd_depth(f(X), N) :- user:rd_depth(X, M), N is M + 1.
+user:rd_count(0, []) :- !.
+user:rd_count(N, [N|L]) :- M is N - 1, user:rd_count(M, L).
+% copy_term/2 makes the same copy.
+user:rd(rd_copy_term).
+user:rd_copy_term(V) :- user:rd_term(X), copy_term(X, Y), user:rd_digest(Y, V).
+user:rd_copy_term(V) :- X = [1|T], T = [A, f(B)|C], B = C, copy_term(X, Y), A = 2, B = [3], user:rd_digest([X, Y], V).
+user:rd_copy_term(V) :- copy_term(f(X)-X, f(A)-B), A = 2, user:rd_digest([X, A, B], V).
+user:rd_copy_term(V) :- X = Y, copy_term([X, Y, _], [A, B, C]), A = 2, user:rd_digest([A, B, C, X], V).
+user:rd_copy_term(V) :- X = Y, Y = Z, Z = X, copy_term(X-Z, A-B), A = 3, user:rd_digest([A, B, Y], V).
+% A term with each part in it twice: 2^40 paths through 40 terms. SWI-Prolog
+% shares a ground term in copy_term/2, but writes an answer of findall/3 out.
+user:rd(rd_shared_term).
+user:rd_shared_term(V) :- user:rd_twice(40, X), copy_term(X, Y), user:rd_left(Y, V).
+user:rd_shared_term(V) :- user:rd_twice(12, X), findall(X-Y, member(Y, [X, _]), [_, Y-_|_]), user:rd_left(Y, V).
+user:rd_shared_term(V) :- user:rd_twice(12, X), findall(Y, ( copy_term(X, Z), findall(Z, user:rd_c(_), Y) ), [[_, Y|_]]), user:rd_left(Y, V).
+user:rd_twice(0, 0) :- !.
+user:rd_twice(N, g(X, X)) :- M is N - 1, user:rd_twice(M, X).
+user:rd_left(0, 0) :- !.
+user:rd_left(g(X, _), N) :- user:rd_left(X, M), N is M + 1.
+% A cyclic term is copied by SWI-Prolog, and is an error that can be caught here.
+% Either way the query goes on as usual.
+user:rd(rd_cyclic_term).
+user:rd_cyclic_term(V) :- catch(( X = f(a, X), copy_term(X, _), E = none ), error(E, _), true), user:rd_cyclic(E), user:rd_after(V).
+user:rd_cyclic_term(V) :- catch(( X = [a|X], copy_term(X, _), E = none ), error(E, _), true), user:rd_cyclic(E), user:rd_after(V).
+user:rd_cyclic_term(V) :- catch(user:rd_cyclic_answer(E), error(E, _), true), user:rd_cyclic(E), user:rd_after(V).
+user:rd_cyclic_term(V) :- catch(user:rd_cyclic_inside(E), error(E, _), true), user:rd_cyclic(E), user:rd_after(V).
+user:rd_cyclic_answer(none) :- findall(X, ( user:rd_c(Y), X = f(Y, X) ), _).
+user:rd_cyclic_inside(none) :- findall([X], ( user:rd_c(_), X = g(Y), Y = [X] ), _).
+user:rd_cyclic(none).
+user:rd_cyclic(representation_error(cyclic_term)).
+user:rd_after(V) :- findall(X, user:rd_term(X), L), copy_term(L, M), user:rd_digest(M, V).
+user:rd_after(0).
+
+% The standard order of terms. The lists of rd_way/3 are the same ones, written in a
+% clause, built by clause heads, made by append/3 and findall/3, and with items and a
+% tail that are bound later. F# has two forms of a list, and the order is that of the
+% list.
+user:rd_way(written, N, L) :- user:rd_sample(N, L).
+user:rd_way(heads, N, L) :- user:rd_sample(N, M), user:rd_cells(M, L).
+user:rd_way(append, N, L) :- user:rd_sample(N, M), append(M, [], L).
+user:rd_way(findall, N, L) :- user:rd_sample(N, M), findall(X, member(X, M), L).
+user:rd_way(later, N, L) :- user:rd_sample(N, M), ( M = [X|T] -> L = [Y|U], U = T, Y = X ; L = M ).
+user:rd_cells([], []).
+user:rd_cells([X|L], [X|M]) :- user:rd_cells(L, M).
+user:rd_sample(1, []).
+user:rd_sample(2, [1]).
+user:rd_sample(3, [1, 2]).
+user:rd_sample(4, [1, 2, 3]).
+user:rd_sample(5, [2]).
+user:rd_sample(6, [1.0]).
+user:rd_sample(7, [[1], [2]]).
+user:rd_sample(8, [[1, 2]]).
+user:rd_sample(9, [f(1), a]).
+user:rd_other(1, 5).
+user:rd_other(2, 1.5).
+user:rd_other(3, 'A').
+user:rd_other(4, x).
+user:rd_other(5, f([1, 2])).
+user:rd_other(6, a - b).
+user:rd_other(7, z(1, 2)).
+user:rd_other(8, a(1, 2, 3)).
+user:rd_order_number(<, 1).
+user:rd_order_number(=, 2).
+user:rd_order_number(>, 3).
+user:rd_code([], 0).
+user:rd_code([D|L], N) :- user:rd_code(L, M), N is (M * 4 + D) mod 1000003.
+user:rd_test(1, A, B) :- A @< B.
+user:rd_test(2, A, B) :- A @=< B.
+user:rd_test(3, A, B) :- A @> B.
+user:rd_test(4, A, B) :- A @>= B.
+user:rd_test(5, A, B) :- A == B.
+user:rd_test(6, A, B) :- A \== B.
+user:rd(rd_compare_lists).
+user:rd_compare_lists(V) :- user:rd_pair_of_ways(S, T), findall(D, ( user:rd_way(S, _, A), user:rd_way(T, _, B), compare(O, A, B), user:rd_order_number(O, D) ), L), user:rd_code(L, V).
+user:rd_pair_of_ways(S, T) :- member(S, [written, heads, append, findall, later]), member(T, [written, append, later]).
+user:rd(rd_compare_others).
+user:rd_compare_others(V) :- member(S, [written, heads, append, later]), findall(D, ( user:rd_way(S, _, A), user:rd_other(_, B), compare(O, A, B), user:rd_order_number(O, D) ), L), user:rd_code(L, V).
+user:rd_compare_others(V) :- member(S, [written, append]), findall(D, ( user:rd_way(S, _, A), user:rd_other(_, B), compare(O, f(B), f(A)), user:rd_order_number(O, D) ), L), user:rd_code(L, V).
+user:rd(rd_compare_tests).
+user:rd_compare_tests(V) :- member(I, [1, 2, 3, 4, 5, 6]), findall(D, ( user:rd_way(heads, N, A), user:rd_way(append, M, B), user:rd_test(I, A, B), D is N * 10 + M ), L), user:rd_code(L, V).
+user:rd_compare_tests(V) :- member(I, [1, 2, 3, 4, 5, 6]), findall(D, ( user:rd_way(later, N, A), user:rd_other(M, B), user:rd_test(I, B, A), D is N * 10 + M ), L), user:rd_code(L, V).
+user:rd(rd_sort_lists).
+user:rd_sort_lists(V) :- user:rd_all_ways(L), sort(L, M), user:rd_digest(M, V).
+user:rd_sort_lists(V) :- user:rd_all_ways(L), msort(L, M), user:rd_digest(M, V).
+user:rd_sort_lists(V) :- user:rd_all_ways(L), sort(L, M), length(M, V).
+user:rd_sort_lists(V) :- aggregate_all(set(A), user:rd_way(_, _, A), M), user:rd_digest(M, V).
+user:rd_sort_lists(V) :- aggregate_all(set(A), ( user:rd_way(_, _, A) ; user:rd_other(_, A) ), M), length(M, V).
+user:rd_all_ways(L) :- findall(A, user:rd_way(_, _, A), L).
+% What is bound inside the terms counts, and what is undone no longer does.
+user:rd(rd_compare_bound).
+user:rd_compare_bound(V) :- A = f(X), B = f(Y), X = 2, Y = 1, sort([A, B], [f(V)|_]).
+user:rd_compare_bound(V) :- A = f(X), B = f(Y), X = g(Z), Z = 1, Y = g(1), compare(O, A, B), user:rd_order_number(O, V).
+user:rd_compare_bound(V) :- A = f(X), member(X, [3, 1, 2]), compare(O, A, f(2)), user:rd_order_number(O, V).
+user:rd_compare_bound(V) :- X = [3|T], Y = [1|T], member(T, [[2], [], [2, 1]]), sort([X, Y, f(X), [1, 2], f([3, 2])], L), length(L, V).
+user:rd_compare_bound(V) :- A = f(X, _), B = f(Y, _), X = Y, sort([A, B, A, X, Y], L), length(L, V).
+user:rd(rd_compare_edges).
+user:rd_compare_edges(V) :- user:rd_edge(A, B), compare(O, A, B), user:rd_order_number(O, V).
+user:rd_edge(1, 1.0).
+user:rd_edge(1.0, 1).
+user:rd_edge(2, 1.5).
+user:rd_edge(0.0, -0.0).
+user:rd_edge([], a).
+user:rd_edge([], 'A').
+user:rd_edge('', []).
+user:rd_edge([], 1).
+user:rd_edge([], f(x)).
+user:rd_edge([], _).
+user:rd_edge([1|_], [1]).
+user:rd_edge([1|a], [1]).
+user:rd_edge([1, 2|a], [1, 2]).
+user:rd_edge([1|T], [1|T]).
+user:rd_edge([b], a - b).
+user:rd_edge([1, 2, 3], f(0, 0)).
+user:rd_edge([9], a(1, 2, 3)).
+user:rd(rd_compare_cyclic).
+user:rd_compare_cyclic(V) :- X = f(X, 1), Y = f(Y, 1), compare(O, X, Y), user:rd_order_number(O, V).
+user:rd_compare_cyclic(V) :- X = f(X, 1), Y = f(f(Y, 1), 2), ( X \== Y -> V = 1 ; V = 0 ).
+user:rd_compare_cyclic(V) :- X = [a|X], Y = [a, a|Y], ( X == Y -> V = 1 ; V = 0 ).
+
+% What a cyclic term is refused for, and that the query goes on after it. The goals have
+% no `user:`, as F# does not end when a clause builds a term in a term around a cyclic one.
+user:rd(rd_cyclic_error).
+user:(rd_cyclic_error(V) :- rd_cyclic_pair(X, Y), member(N, [1, 2, 3, 4, 5, 6, 7, 8]), catch(rd_cyclic_goal(N, X, Y, V), error(E, _), rd_cyclic_number(E, N, V))).
+user:(rd_cyclic_error(V) :- sort([2, 1], [V|_])).
+user:(rd_cyclic_pair(X, Y) :- X = f(X, 1), Y = f(Y, 2)).
+user:(rd_cyclic_pair(X, Y) :- X = [X, 1], append([Z], [2], Y), Z = Y).
+user:rd_cyclic_number(representation_error(cyclic_term), N, N).
+user:(rd_cyclic_goal(1, X, Y, 0) :- compare(_, X, Y)).
+user:(rd_cyclic_goal(2, X, Y, 0) :- X @< Y).
+user:(rd_cyclic_goal(3, X, Y, 0) :- X @>= Y).
+user:(rd_cyclic_goal(4, X, Y, 0) :- append([X], [Y], L), sort(L, _)).
+user:(rd_cyclic_goal(5, X, Y, 0) :- append([Y], [X], L), msort(L, _)).
+user:(rd_cyclic_goal(6, X, _, 0) :- copy_term(X, _)).
+user:(rd_cyclic_goal(7, X, Y, 0) :- findall(Z, rd_either(X, Y, Z), _)).
+user:(rd_cyclic_goal(8, X, Y, 0) :- aggregate_all(set(Z), rd_either(X, Y, Z), _)).
+user:rd_either(X, _, X).
+user:rd_either(_, Y, Y).
+
+%% stated_limit(?Name, ?Answers)
+%  Where F# is other than SWI-Prolog on purpose (docs/WAM_FSHARP_TARGET.md), with
+%  the answers it has to give.
+stated_limit(rd_cyclic_error, [1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 6, 7, 8, 1]).
+
 %% known_wrong(?Mode, ?Name, ?Answers)
 %  Faults that are left, with the answers they give. None now.
 :- dynamic known_wrong/3.
 
+right_answers(Name, Answers) :-
+    stated_limit(Name, Answers), !.
 right_answers(Name, Answers) :-
     Goal =.. [Name, V],
     findall(V, user:Goal, Answers).
