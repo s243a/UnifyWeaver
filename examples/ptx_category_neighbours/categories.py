@@ -66,15 +66,17 @@ class Graph:
                 narrower.append(f"narrower({p}, {c}).")
         return " ".join(broader + ranked + narrower)
 
-    def program(self, cap: int) -> str:
-        """neighbours.pl under the directives these facts need."""
+    def program(self, cap: int, groups: Optional[str] = None) -> str:
+        """neighbours.pl under the directives these facts need; ``groups`` is a
+        text with the ptx_table directives to use instead (width_groups.py)."""
         s = self.max_parents
-        return f""":- dynamic(broader/4). :- dynamic(ranked/4). :- dynamic(narrower/2).
-:- ptx_id_domain({self.n}).
-:- ptx_table(broader/4, [max_answers({s}), ids([2])]).
+        tables = groups if groups is not None else f""":- ptx_table(broader/4, [max_answers({s}), ids([2])]).
 :- ptx_table(ranked/4, [max_answers({s}), ids([2])]).
 :- ptx_table(narrower/2, [max_answers({cap}), ids([2])]).
-narrow(W) :- W =< {cap}.
+"""
+        return f""":- dynamic(broader/4). :- dynamic(ranked/4). :- dynamic(narrower/2).
+:- ptx_id_domain({self.n}).
+{tables}narrow(W) :- W =< {cap}.
 """ + (HERE / "neighbours.pl").read_text(encoding="utf-8")
 
     def reference(self, cap: int) -> "Reference":

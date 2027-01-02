@@ -25,7 +25,11 @@
 %                                       are checked against it now;
 %                                       ids(Ps): those columns hold IDs
 %                                       (checked in 1..N by the row
-%                                       lowering, slice 3)
+%                                       lowering, slice 3);
+%                                       padding(Steps): how the row lowering
+%                                       pads a scan's table, e.g. [3, 7]
+%                                       (PTX_STEPPED_PADDING_DESIGN.md). It
+%                                       changes no answer
 %   :- ptx_bound(anc/2, max_depth(64)). bound on a recursion's depth
 %   :- ptx_named(tree_distance/3).      has a named method (its own kernel)
 %   :- ptx_disjoint(root/1, parent/2).  no key has facts in both tables,
@@ -197,7 +201,7 @@ ptx_clauses_overlap(Ctx, PI, Mode, Overlap) :-
 build_ctx(Program, Ctx) :-
     foldl(add_item, Program,
           ctx{clauses:[], modes:[], tables:[], bounds:[], named:[],
-              disjoint:[], dynamic:[], lists:[], list_args:[]}, Ctx0),
+              disjoint:[], dynamic:[], lists:[], list_args:[], widths:[]}, Ctx0),
     reverse(Ctx0.clauses, Cls),
     Ctx = Ctx0.put(clauses, Cls).
 
@@ -236,6 +240,10 @@ add_directive(ptx_list_output(PI, Pos, max_length(M)), C0, C) :- !,
     ;   true
     ),
     C = C0.put(lists, [list_output(PI, Pos, M)|C0.lists]).
+% The row lowering's widths([PI-W, ..]), which it checks: no scan of PI goes
+% over more than W facts. The load checks stay those of the declaration.
+add_directive('$ptx_scan_width'(PI, W), C0, C) :- !,
+    C = C0.put(widths, [PI-W|C0.widths]).
 add_directive(ptx_disjoint(A, B), C0, C) :- !,
     C = C0.put(disjoint, [disjoint(A, B)|C0.disjoint]).
 add_directive(dynamic(Spec), C0, C) :- !,
@@ -266,6 +274,13 @@ table_option(ids(Ps), A) :- !,
     ).
 table_option(max_answers(N), _) :- !,
     (   integer(N), N >= 1 -> true ; domain_error(positive_integer, max_answers(N)) ).
+table_option(padding(Ss), _) :- !,
+    (   is_list(Ss), Ss \== [],
+        forall(member(S, Ss), ( integer(S), S >= 1 )),
+        sort(Ss, Ss)
+    ->  true
+    ;   domain_error(ascending_positive_integers, padding(Ss))
+    ).
 table_option(O, _) :-
     domain_error(ptx_table_option, O).
 
@@ -330,7 +345,8 @@ classify_pred(PI, Mode, Cx, Ctx, Stack, Pred) :-
 
 classify_pred(PI, Mode, TMode, Cx, Ctx, Stack, Pred) :-
     (   table_kind(Ctx, PI, TK)
-    ->  classify_table(PI, TMode, TK, Cx, Pred)
+    ->  classify_table(PI, TMode, TK, Cx, Pred0),
+        scan_width(Ctx, Pred0, Pred)
     ;   pred_clauses(Ctx, PI, Cls), Cls \== []
     ->  classify_rules(PI, Mode, Cx, Ctx, Stack, Cls, Pred)
     ;   Pred = pred(PI, Mode, refused(unknown_predicate(PI)), none, [], [], [], [], work(1, false), [])
@@ -366,6 +382,13 @@ classify_table(PI, Mode, TK, Cx, pred(PI, Mode, Kind, facts, [], Obls, [], [], w
     ;   table_answers(PI, TK, Bs, Kind, Obls)
     ),
     ( Kind = enum(N, _), integer(N) -> Work = N ; Work = 1 ).
+
+% scan_width(+Ctx, +Pred0, -Pred): a scan of at most W facts, where the
+% lowering has set that width (the rows over it end incomplete).
+scan_width(Ctx, pred(PI, Mode, enum(N, Why), facts, Cs, Os, Hs, As, work(_, I), Ls),
+           pred(PI, Mode, enum(W, Why), facts, Cs, Os, Hs, As, work(W, I), Ls)) :-
+    integer(N), memberchk(PI-W, Ctx.widths), W < N, !.
+scan_width(_, Pred, Pred).
 
 % table_answers(+PI, +TableKind, +BoundPositions, -Kind, -Obligations)
 table_answers(PI, static(Cls), Bs, Kind, []) :-

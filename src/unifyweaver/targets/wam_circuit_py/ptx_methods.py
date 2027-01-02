@@ -35,14 +35,17 @@ stays ``incomplete`` on the host too.
 ``MethodChain`` runs the available methods in order. Only a row whose
 status is ``incomplete`` moves on to the next method; ``ok`` (answers and
 bad rows), ``fail`` and ``check_failed`` are final where they first
-appear (note §4). A row still incomplete after the last method stays
+appear (note §4). With several ``lowered(rows, [widths(..)])`` methods, each
+wider than the one before, a row starts at the first that is wide enough for
+its head inputs (PTX_STEPPED_PADDING_DESIGN.md), by the facts alone, or at the
+last one; the kernel tests the width again where the scan runs. A row still incomplete after the last method stays
 ``incomplete``. Each result says which method gave it (``method``).
 
 * ``run_cpu(rows)``: every row on the PTX simulator, then the host.
 * ``MethodChainOp``: the PyTorch form. ``op(x)`` is the first GPU
   method's no-sync op; ``op.checked(x)`` is the checked wrapper (its
-  passes up to the cap, then the host tier for the rows still
-  incomplete), which synchronizes.
+  passes up to the cap, then the wider methods and the host tier for the
+  rows still incomplete), which synchronizes.
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from . import ptx_rows as R
+from .ptx_widths import first_methods, share_tables
 
 # How the plan names its methods' kinds.
 LOWERED = "lowered"
@@ -96,11 +100,15 @@ class MethodChain:
             raise ValueError(f"target {target} differs from the plan's {plan_target}")
         self.target = plan_target
         self.ptx_version = ptx_version
+        lowered = [m for m in self.available if m["kind"] == LOWERED]
+        exports = [m["export"] for m in lowered]
+        if len(exports) > 1:                  # one copy of the tables for all
+            exports = share_tables(exports)
+        self.exports: Dict[str, Mapping[str, Any]] = {
+            m["method"]: e for m, e in zip(lowered, exports)}
         self.row_predicates: Dict[str, R.RowPredicate] = {
-            m["method"]: R.RowPredicate(m["export"], target=self.target,
-                                        ptx_version=self.ptx_version)
-            for m in self.available if m["kind"] == LOWERED}
-        exports = [m["export"] for m in self.available if m["kind"] == LOWERED]
+            name: R.RowPredicate(e, target=self.target, ptx_version=self.ptx_version)
+            for name, e in self.exports.items()}
         # The host's ID domain is the device method's ([dot] on #4561): a
         # lowered(rows, [ids(N)]) may be its only source, and the oracle
         # would otherwise resolve another domain and call valid IDs bad.
@@ -119,6 +127,24 @@ class MethodChain:
                  for e in exports]
         if lists and any(l != lists[0] for l in lists[1:]):
             raise R.Refused("the lowered methods disagree on the list outputs")
+        # Head input -> ID -> the first method wide enough, as its index in
+        # `available`, or the last lowered one where none is: the scan may
+        # never run, so only a kernel can say that a row needs the host.
+        self.first_method: Dict[int, List[int]] = first_methods(exports) if len(exports) > 1 else {}
+
+    def start(self, row: Sequence[Any]) -> int:
+        """The index in ``available`` of the method that ``row`` starts at."""
+        at = 0
+        by_pos = dict(zip(next(iter(self.row_predicates.values())).head_inputs, row))
+        for p, first in self.first_method.items():
+            v = by_pos[p]
+            at = max(at, first[v] if type(v) is int and 0 < v < len(first) else 0)
+        return at
+
+    def check_prior(self, prior: Optional[Callable[..., Any]]) -> None:
+        """A shared launch is one kernel's, so it can't stand in for several."""
+        if prior is not None and len(self.row_predicates) > 1:
+            raise ValueError("a shared prior launch needs one lowered method")
 
     @property
     def device(self) -> Mapping[str, Any]:
@@ -142,13 +168,17 @@ class MethodChain:
     def run_cpu(self, rows: Sequence[Sequence[int]], *,
                 prior: Optional[Callable[..., Any]] = None) -> List[Dict[str, Any]]:
         """Every row through the methods in order, on the PTX simulator and
-        SWI. ``prior``: ``RowPredicate.run_cpu``'s, by row of ``rows``."""
+        SWI. ``prior``: ``RowPredicate.run_cpu``'s, by row of ``rows``, with one
+        lowered method only."""
+        self.check_prior(prior)
         rows = [list(r) for r in rows]
         results: List[Optional[Dict[str, Any]]] = [None] * len(rows)
-        pending = list(range(len(rows)))
-        for m in self.available:
+        starts = [self.start(r) for r in rows]
+        waiting = list(range(len(rows)))
+        for k, m in enumerate(self.available):
+            pending = [i for i in waiting if starts[i] <= k]
             if not pending:
-                break
+                continue
             todo = [rows[i] for i in pending]
             if m["kind"] == LOWERED:
                 rp = self.row_predicates[m["method"]]
@@ -164,14 +194,17 @@ class MethodChain:
                 got = self.host_rows(todo)
             for i, g in zip(pending, got):
                 results[i] = dict(g, method=m["method"])
-            pending = [i for i in pending if results[i]["status"] == "incomplete"]
+            done = {i for i in pending if results[i]["status"] != "incomplete"}
+            waiting = [i for i in waiting if i not in done]
         return [r for r in results if r is not None]
 
 
 class MethodChainOp:
     """The chain on PyTorch tensors. ``op(x)`` is the device method's
     no-sync op, ``(outputs, bad, status)``; ``op.checked(x)`` adds the
-    host tier for the rows it leaves incomplete."""
+    methods after it for the rows it leaves incomplete. With several lowered
+    methods ``ops`` has each one's, on one copy of the tables, and ``checked``
+    sorts the rows by the method they start at."""
 
     def __init__(self, chain: MethodChain, **op_kwargs: Any) -> None:
         if not R.HAVE_TORCH:
@@ -183,7 +216,16 @@ class MethodChainOp:
         for k, v in (("target", chain.target), ("ptx_version", chain.ptx_version)):
             if op_kwargs.setdefault(k, v) != v:
                 raise ValueError(f"{k} {op_kwargs[k]} differs from the chain's {v}")
-        self.op = R.RowPredicateOp(dev["export"], **op_kwargs)
+        self.ops = [R.RowPredicateOp(e, **op_kwargs) for e in chain.exports.values()]
+        self.op = self.ops[0]
+        for op in self.ops[1:]:
+            if op.rp.host_tables != self.op.rp.host_tables:   # pragma: no cover
+                raise ValueError("the lowered methods do not share their tables")
+            op._tables = self.op._tables
+        self._first: Dict[Any, Any] = {}
+        # Called after each step of `checked` by width, with its name and the
+        # method's index, by a benchmark that wants the steps apart.
+        self.on_step: Optional[Callable[[str, int], None]] = None
         self.method_names = [m["method"] for m in chain.available]
 
     def __call__(self, x: "R.torch.Tensor"):
@@ -194,6 +236,9 @@ class MethodChainOp:
         """``{"outputs", "bad", "status", "method"}``; ``method`` indexes
         ``method_names``. Synchronizes. ``prior``: ``RowPredicateOp.run``'s."""
         torch = R.torch
+        self.chain.check_prior(prior)
+        if len(self.ops) > 1:
+            return self._checked_by_width(x, max_passes)
         r = self.op.checked(x, max_passes=max_passes, prior=prior)
         outs, bad, status = r["outputs"], r["bad"], r["status"]
         method = torch.zeros_like(status)
@@ -202,6 +247,67 @@ class MethodChainOp:
         if host is None or not bool(incomplete.any()):
             return {"outputs": outs, "bad": bad, "status": status, "method": method}
         idx = incomplete.nonzero(as_tuple=True)[0]
+        outs, bad, status = outs.clone(), bad.clone(), status.clone()
+        self._host_into(x, idx, outs, bad, status, method)
+        return {"outputs": outs, "bad": bad, "status": status, "method": method}
+
+    def starts(self, x: "R.torch.Tensor") -> "R.torch.Tensor":
+        """``MethodChain.start`` of every row, on ``x``'s device. No sync once
+        the arrays are there."""
+        torch = R.torch
+        at = torch.zeros((x.shape[0],), dtype=torch.int64, device=x.device)
+        for p, first in self.chain.first_method.items():
+            key = (p, str(x.device))
+            if key not in self._first:
+                self._first[key] = torch.tensor(first, dtype=torch.int64, device=x.device)
+            v = x[:, self.op.rp.head_inputs.index(p)].to(torch.int64)
+            v = torch.where((v > 0) & (v < len(first)), v, torch.zeros_like(v))
+            at = torch.maximum(at, self._first[key][v])
+        return at
+
+    def _checked_by_width(self, x: "R.torch.Tensor", max_passes: Optional[int]) -> Dict[str, Any]:
+        """Each method on the rows that start at it and those that the one
+        before left incomplete. ``last_rows`` keeps how many of each. Reads back
+        the sizes of the groups, and after each method how many rows go on."""
+        torch = R.torch
+        step = self.on_step or (lambda name, k: None)
+        if x.dim() != 2 or x.shape[1] != len(self.op.rp.head_inputs):
+            raise ValueError(f"expected [batch, {len(self.op.rp.head_inputs)}] inputs")
+        if x.dtype not in R.INPUT_DTYPES:
+            raise TypeError(f"signed integer inputs required, not {x.dtype}")
+        batch, dev = int(x.shape[0]), x.device
+        at = self.starts(x)
+        order = torch.argsort(at, stable=True)
+        sizes = torch.bincount(at, minlength=len(self.ops)).tolist()
+        groups = torch.split(order, sizes)
+        outs = torch.zeros((batch, self.op.rp.n_out), dtype=torch.int32, device=dev)
+        bad = torch.zeros((batch,), dtype=torch.int32, device=dev)
+        status = torch.full((batch,), R.ROW_INCOMPLETE, dtype=torch.int32, device=dev)
+        method = torch.zeros((batch,), dtype=torch.int32, device=dev)
+        left = order[:0]
+        step("sort", 0)
+        self.last_rows = {"start": sizes, "moved_on": []}
+        for k, op in enumerate(self.ops):
+            idx = torch.cat([groups[k], left]) if left.numel() else groups[k]
+            if idx.numel():
+                here = x[idx]
+                step("gather", k)
+                r = op.checked(here, max_passes=max_passes)
+                step("kernel", k)
+                outs[idx], bad[idx], status[idx] = r["outputs"], r["bad"], r["status"]
+                method[idx] = k
+                left = idx[r["status"] == R.ROW_INCOMPLETE]
+                step("scatter", k)
+            self.last_rows["moved_on"].append(int(left.numel()))
+        if self.chain.host is not None and left.numel():
+            self._host_into(x, left, outs, bad, status, method)
+            step("host", len(self.ops))
+        return {"outputs": outs, "bad": bad, "status": status, "method": method}
+
+    def _host_into(self, x, idx, outs, bad, status, method) -> None:
+        """The host tier's results for the rows ``idx``, written in place."""
+        torch = R.torch
+        host = self.chain.host
         rows = x[idx].detach().to("cpu", torch.int64).tolist()
         got = self.chain.host_rows(rows)
         rp = self.op.rp
@@ -211,11 +317,7 @@ class MethodChainOp:
         h_bad = torch.tensor([int(g["bad"]) for g in got], dtype=bad.dtype)
         h_st = torch.tensor([R.STATUS_CODES[g["status"]] for g in got], dtype=status.dtype)
         dev = x.device
-        outs = outs.clone()
-        bad = bad.clone()
-        status = status.clone()
         outs[idx] = h_out.to(dev)
         bad[idx] = h_bad.to(dev)
         status[idx] = h_st.to(dev)
         method[idx] = self.method_names.index(host["method"])
-        return {"outputs": outs, "bad": bad, "status": status, "method": method}

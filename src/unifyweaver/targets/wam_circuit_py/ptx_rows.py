@@ -87,6 +87,7 @@ from .ptx_codegen import (
     lower_circuit,
     simulate_row,
 )
+from .ptx_widths import check_stepped
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 ROWS_SCRIPT = REPO_ROOT / "scripts" / "ptx_rows.pl"
@@ -194,6 +195,7 @@ class RowPredicate:
         """``paranoid``: keep every check (``lower_circuit``), and with the
         in-kernel loop, check every carried value on the back edge."""
         self.export = export
+        check_stepped(export)
         self.case = export["case"]
         self.inputs = list(export["inputs"])
         self.outputs = list(export["outputs"])          # head outputs, then "bad"

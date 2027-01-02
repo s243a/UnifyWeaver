@@ -25,7 +25,9 @@
 %                                        §10.7;
 %                                        list_reads "guarded" or "all":
 %                                        §10.7;
-%                                        max_items: §10.10)
+%                                        max_items: §10.10;
+%                                        widths, {"broader/4": 3}:
+%                                        PTX_STEPPED_PADDING_DESIGN.md)
 %    "rows": [[4, 5, 2], ...]}          oracle only
 %
 % oracle also takes "bounds": "off" (lift ptx_bound/2, the host tier of
@@ -89,7 +91,8 @@ run(oracle, PI, Program, Facts, Options0, In, _{results:Rs}) :- !,
         ptx_row_id_domain(Program, Tables, [], N), Options1 = [ids(N)|Options0]
     ),
     Options = [mode(Mode)|Options1],
-    maplist(oracle_row(PI, Program, Facts, Options), In.rows, Rs).
+    ptx_row_oracle_rows(PI, Program, Facts, Options, In.rows, Results),
+    maplist(result_json, Results, Rs).
 run(plan, PI, Program, Facts, Options0, _, Out) :- !,
     exclude(oracle_only_option, Options0, Options),
     catch(( ptx_predicate_plan(PI, Program, Facts, Options, Out) ),
@@ -97,10 +100,6 @@ run(plan, PI, Program, Facts, Options0, _, Out) :- !,
           ( refusal_text(E, T), Out = _{refused:T} )).
 run(Cmd, _, _, _, _, _, _) :-
     domain_error(ptx_rows_command, Cmd).
-
-oracle_row(PI, Program, Facts, Options, Row, Out) :-
-    ptx_row_oracle(PI, Program, Facts, Options, Row, R),
-    result_json(R, Out).
 
 result_json(ok(Outs), _{status:ok, outputs:Js, bad:0}) :- maplist(output_json, Outs, Js).
 result_json(fail, _{status:fail, outputs:[], bad:0}).
@@ -156,7 +155,9 @@ options(In, Options) :-
     findall(list_pack(P), ( get_dict(list_pack, O, P0), atom_string(P, P0) ), O11),
     findall(list_reads(P), ( get_dict(list_reads, O, P0), atom_string(P, P0) ), O12),
     findall(max_items(N), get_dict(max_items, O, N), O13),
-    append([O1, O2, O3, O4, O5, O6, O7, O8, O9, O10, O11, O12, O13], Options).
+    findall(widths(Ws), ( get_dict(widths, O, D), dict_pairs(D, _, Ps),
+                          findall(PI-W, ( member(T-W, Ps), term_to_atom(PI, T) ), Ws) ), O14),
+    append([O1, O2, O3, O4, O5, O6, O7, O8, O9, O10, O11, O12, O13, O14], Options).
 
 % Every key options/2 reads; any other is refused, never ignored.
 option_key(ids).
@@ -172,6 +173,7 @@ option_key(inference_limit).
 option_key(list_pack).
 option_key(list_reads).
 option_key(max_items).
+option_key(widths).
 
 in_kernel_json(true, loop(in_kernel)) :- !.
 in_kernel_json(false, loop(host_passes)) :- !.

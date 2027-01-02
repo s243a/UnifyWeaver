@@ -106,6 +106,7 @@
     ptx_row_lower/5,           % +Name/Arity, +Program, +Facts, +Options, -Export
     ptx_row_source/1,          % +Options (throws unless they are one valid list)
     ptx_row_options/3,         % +Own, +Plan, -Options
+    ptx_row_widths/2,          % +Options, -Widths
     ptx_row_id_domain/4        % +Program, +Tables, +Options, -N
 ]).
 
@@ -146,6 +147,10 @@ fp32_exact_max(16777216).
 %  max_items(N) (default 8192, at most 2^24): refuse a predicate that uses member/2, or
 %  searches facts or clauses for the first that fits, when its goals may go over more than
 %  N slots in a row (notes §10.10, §10.11).
+%  widths([PI-W, ..]): a scan of the fact table PI goes over at most W facts.
+%  A row with a live scan of a key that has more ends incomplete, never cut
+%  short, so a wider method or the host can take it. A table left out keeps
+%  the width of its widest key (PTX_STEPPED_PADDING_DESIGN.md).
 %  Under loop(max_ops(N)) the in-kernel loop is the default when the
 %  limit forces passes (note §11.10); loop(host_passes) keeps host passes.
 %
@@ -153,13 +158,21 @@ fp32_exact_max(16777216).
 %  head inputs that are IDs. Only those may reach a table key or a named
 %  callee. The host op checks them before anything runs: the first one
 %  outside 1..N makes the row bad(its position) ([dot] on #4528).
-ptx_row_lower(PI, Program0, Facts, Options, Export) :-
+ptx_row_lower(PI, ProgramA, Facts, Options, Export) :-
     ptx_row_source(Options),
+    ptx_row_widths(Options, Widths),
+    check_widths(Widths, ProgramA),
+    findall((:- '$ptx_scan_width'(T, W)), member(T-W, Widths), WidthDs),
+    append(ProgramA, WidthDs, Program0),
     ptx_body_shape(PI, Program0, Report),
     (   Report.verdict == lowerable
     ->  true
     ;   refuse(classifier(Report.verdict))
     ),
+    forall(member(T-_, Widths),
+           (   memberchk(load_check(at_most_answers(_, T, _)), Report.obligations) -> true
+           ;   refuse(width_of_no_scan(T))
+           )),
     max_items(Options, MaxItems),
     (   integer(Report.item_slots), Report.item_slots > MaxItems
     ->  refuse(list_items_past_limit(Report.item_slots, max_items(MaxItems)))
@@ -187,7 +200,7 @@ ptx_row_lower(PI, Program0, Facts, Options, Export) :-
     ptx_shape_context(Program, Shape),
     Ctx0 = ctx{program:Program, shape:Shape, tables:Loaded0.tables, n:N, checked:Checked,
                named:Named, options:Options1, id_inputs:IdPos, loop:none,
-               list_outputs:Report.list_outputs},
+               list_outputs:Report.list_outputs, widths:Widths},
     findall(P, member((:- ptx_named(P)), Program), Named),
     catch(( Budget == none
           ->  loop_option(Options1, Loop),
@@ -247,6 +260,7 @@ row_setting(plan_work(_), plan_work).
 row_setting(list_pack(_), list_pack).
 row_setting(list_reads(_), list_reads).
 row_setting(max_items(_), max_items).
+row_setting(widths(_), widths).
 
 row_schedule(passes(_)).
 row_schedule(levels_per_pass(_)).
@@ -270,6 +284,13 @@ row_option(max_items(N)) :- !,
     at_least_one(N, max_items, N),
     fp32_exact_max(M),
     ( N =< M -> true ; domain_error(max_items, N) ).
+row_option(widths(Ws)) :- !,
+    (   is_list(Ws), Ws \== [],
+        forall(member(X, Ws), ( X = N/A-W, atom(N), integer(A), integer(W), W >= 1 )),
+        findall(PI, member(PI-_, Ws), PIs), sort(PIs, Unique), same_length(PIs, Unique)
+    ->  true
+    ;   domain_error(one_positive_width_per_table, widths(Ws))
+    ).
 row_option(loop(L)) :- !, row_loop(L).
 row_option(O) :-
     ( row_schedule(O) ; row_mode(O) ), !,
@@ -284,6 +305,21 @@ row_loop(L) :- domain_error(loop_option, L).
 
 at_least_one(N, Domain, Culprit) :-
     (   integer(N), N >= 1 -> true ; domain_error(Domain, Culprit) ).
+
+%% ptx_row_widths(+Options, -Widths)
+%  The PI-W pairs of widths([PI-W, ..]), or [].
+ptx_row_widths(Options, Widths) :-
+    ( memberchk(widths(Ws), Options) -> sort(Ws, Widths) ; Widths = [] ).
+
+% Each table is one the program declares for scans, and W is no more than it
+% may have: a typo must not leave a kernel at its full width.
+check_widths([], _) :- !.
+check_widths(Widths, Program) :-
+    forall(member(PI-W, Widths),
+           (   member((:- ptx_table(PI, Opts)), Program), memberchk(max_answers(N), Opts)
+           ->  ( W =< N -> true ; refuse(width_over_max_answers(PI-W, N)) )
+           ;   refuse(width_of_no_table_with_max_answers(PI))
+           )).
 
 %% ptx_row_id_domain(+Program, +Tables, +Options, -N)
 %  The ID domain 1..N, from an explicit source only, never guessed from
@@ -381,6 +417,8 @@ term_text(T, S) :- format(string(S), "~q", [T]).
 %           position only with stores, §10.7 to §10.9)
 %   lists   list outputs of the export (findall/3, note §10.4), reversed
 %   items   the list items that member/2 has gone over so far (§10.10)
+%   scans   scan(PI, Key, Input, W, Wider) of each scan with a width, and
+%   steps   the stepped tables, steps(PI, Key, ..), once each (both reversed)
 %   under   Ok-Alive, two wires of which the first implies the second:
 %           member/2's last proof and the "no error yet" it ran under
 
@@ -391,7 +429,7 @@ term_text(T, S) :- format(string(S), "~q", [T]).
 
 init_state(st{n:0, ops:[], nops:0, wires:[], tables:[], tabkey:[], priors:[], cse:C,
                susp:[], sites:[], state:[], resum:[], agg:none, lists:[],
-               items:0, under:none}) :-
+               items:0, scans:[], steps:[], under:none}) :-
     empty_assoc(C).
 
 fresh(Prefix, Lo, Hi, W, St0, St) :-
@@ -615,7 +653,8 @@ compile_top(PI, ModeHead, Ctx, Export) :-
     Export0 = _{predicate:PIText, mode:ModeText, inputs:KIn, outputs:KOut,
                head_inputs:InPos, head_outputs:OutPos, priors:PInfos,
                lists:Lists, case:Case},
-    (   LoopExport == none -> Export = Export0 ; Export = Export0.put(LoopExport) ).
+    (   LoopExport == none -> Export1 = Export0 ; Export1 = Export0.put(LoopExport) ),
+    width_export(St9, Export1, Export).
 
 distinct_vars(As) :-
     maplist(var, As),
@@ -3298,7 +3337,9 @@ enum_table(G, PI, Rows, R, Ctx, Stack, Env0, K, St0, St) :-
     N = Ctx.n,
     (   N == none -> refuse(no_id_domain) ; true ),
     max_per_key(Rows, Key, M),
-    (   M =< 1
+    (   width_scan(PI, Key, M, Ctx, W, Steps)
+    ->  enum_width(G, PI, Args, Key, Cols, Rows, N, M, W, Steps, R, Ctx, Env0, K, St0, St)
+    ;   M =< 1
     ->  det_step(G, R, Ctx, Stack, Env0, Env, Ok, _, St0, S1),
         (   Ok == 0 -> St = S1 ; cont(K, Ok, Env, S1, St) )
     ;   length(Key, KL),
@@ -3322,6 +3363,222 @@ enum_table(G, PI, Rows, R, Ctx, Stack, Env0, K, St0, St) :-
         id_columns(PI, Ctx, IdCols),
         ( get_dict(slot_reads, Ctx, Reads) -> true ; Reads = all ),
         foldl(scan_slot(First, Args, Env0, Idx, Live, IdCols, Reads, K), SlotTabs, S4, St)
+    ).
+
+% A scan with a width or a stepped table (PTX_STEPPED_PADDING_DESIGN.md)
+%
+% width_scan(+PI, +Key, +M, +Ctx, -W, -Steps): the scan is one of those. W is
+% the slots it may use, or none; Steps the padding, or none. Where no key has
+% over one fact there is nothing to pad, and no key is too wide.
+width_scan(PI, Key, M, Ctx, W, Steps) :-
+    M > 1,
+    ( memberchk(PI-W0, Ctx.widths) -> W = W0 ; W = none ),
+    (   Key = [_],
+        member((:- ptx_table(PI, Opts)), Ctx.program), memberchk(padding(Ss), Opts)
+    ->  Steps = Ss
+    ;   Steps = none
+    ),
+    \+ ( W == none, Steps == none ), !.
+
+% enum_table/10 for such a scan. The key's ID check comes first, then its
+% width, both for a live scan only. Every read is at a safe key: a slot of a
+% step that the key's place is past is read at the table's first cell, and its
+% answer is off.
+enum_width(_, PI, Args, Key, Cols, Rows, N, M0, W, Steps, R, Ctx, Env0, K, St0, St) :-
+    length(Key, KL),
+    (   KL >= 1, KL =< 2 -> true ; refuse(key_arity(PI, Key)) ),
+    (   KL == 2, N * N > 16777216 -> refuse(dense_key_too_large(PI, N)) ; true ),
+    St0.agg = agg(A0, _, _),
+    under_alive(R, A0, Run, St0, S0),
+    maplist(key_arg(Args, Env0, N, PI), Key, KWs, KValid0, KPos),
+    foldl(valid_wire, KValid0, KValid, S0, S0a),
+    bad_terms(KValid, KPos, Run, 1, Bs, S0a, S0b),
+    agg_errors(Bs, S0b, S1),
+    S1.agg = agg(A1, _, _),
+    b_and_list([Run, A1|KValid], Live, S1, S2),
+    key_index(KWs, Live, N, Idx, S2, S3),
+    key_facts(PI, Key, Rows, N, Ctx.program, KFs),
+    ( W == none -> M = M0 ; M is min(M0, W) ),
+    (   Steps == none
+    ->  S4 = S3, Place = none
+    ;   place_table(PI, Key, KFs, N, PlaceT, S3, S3a),
+        read_table(PlaceT, Idx, 1, Place, S3a, S4)
+    ),
+    (   M0 > M                           % ends the enumeration: no slot after it counts
+    ->  over_width(PI, Key, KFs, N, M, Idx, Place, Live, Over, S4, S5),
+        agg_errors([inc-Over], S5, S7)
+    ;   S7 = S4
+    ),
+    note_scan(PI, Key, KPos, W, KFs, S7, S8),
+    (   get_dict(first, Ctx, true)
+    ->  First = true, add_items(M, Ctx, S8, S9)
+    ;   First = false, S9 = S8
+    ),
+    id_columns(PI, Ctx, IdCols),
+    ( get_dict(slot_reads, Ctx, Reads) -> true ; Reads = all ),
+    (   Steps == none
+    ->  scan_tables(PI, Key, Cols, Rows, N, M, Ctx.program, SlotTabs, S9, S10),
+        foldl(scan_slot(First, Args, Env0, Idx, Live, IdCols, Reads, K), SlotTabs, S10, St)
+    ;   step_tables(PI, Key, Cols, KFs, N, M, M0, Steps, Groups, S9, S10),
+        foldl(scan_step(First, Args, Env0, N, Place, Live, IdCols, Reads, K), Groups, S10, St)
+    ).
+
+% The slots of one step, for the keys it reaches: places 1..Len.
+scan_step(First, Args, Env0, N, Place, Live, IdCols, Reads, K, step(Len, SlotTabs), St0, St) :-
+    (   Len =:= N -> In = 1, S1 = St0 ; b_cmp(le, Place, Len, In, St0, S1) ),
+    b_and(Live, In, LiveS, S1, S2),
+    key_index([Place], LiveS, Len, Idx, S2, S3),
+    foldl(scan_slot(First, Args, Env0, Idx, LiveS, IdCols, Reads, K), SlotTabs, S3, St).
+
+% key_facts(.., -KFs): flat index - facts in their order, for each key that has
+% any, sorted by index. The same checks as a dense table's.
+key_facts(PI, Key, Rows, N, Program, KFs) :-
+    findall(I-Row,
+            ( member(Row, Rows), Row =.. [_|As],
+              maplist(arg_of(As), Key, KVs),
+              (   forall(member(V, KVs), (integer(V), V >= 1, V =< N))
+              ->  true
+              ;   refuse(key_outside_ids(PI, Row, N))
+              ),
+              flat_index(KVs, N, I) ),
+            IRs0),
+    keysort(IRs0, IRs),                  % stable: fact order within a key
+    group_pairs_by_key(IRs, KFs),
+    check_id_columns(Program, PI, Rows, N).
+
+% by_width(+KFs, -Sorted): most facts first, then by key.
+by_width(KFs, Sorted) :-
+    findall(C-KF, ( member(KF, KFs), KF = _-Fs, length(Fs, L), C is -L ), CKs0),
+    keysort(CKs0, CKs),
+    pairs_values(CKs, Sorted).
+
+% wider_than(+KFs, +W, -Is): the keys (flat indexes) with more than W facts.
+wider_than(KFs, W, Is) :-
+    findall(I, ( member(I-Fs, KFs), length(Fs, L), L > W ), Is).
+
+% place_table: each ID's place in by_width/2's order, 1..N. The IDs with no
+% fact come last, so that places are a permutation of the IDs.
+place_table(PI, Key, KFs, N, T, St0, St) :-
+    (   memberchk(place(PI-Key)-T, St0.tabkey)
+    ->  St = St0
+    ;   by_width(KFs, Sorted),
+        findall(I, member(I-_, Sorted), Is),
+        list_to_ord_set(Is, Have),
+        Last is N - 1, numlist(0, Last, All),
+        ord_subtract(All, Have, None),
+        append(Is, None, Order),
+        findall(I-P, nth1(P, Order, I), IPs0),
+        keysort(IPs0, IPs), pairs_values(IPs, Places),
+        scan_base(PI, Key, Base),
+        format(atom(T), '~w_place', [Base]),
+        add_table(T, Places, St0, S1),
+        St = S1.put(tabkey, [place(PI-Key)-T|S1.tabkey])
+    ).
+
+scan_base(Name/Ar, Key, Base) :-
+    atomic_list_concat(Key, '_', KT),
+    format(atom(Base), 't_~w_~w_k~w', [Name, Ar, KT]).
+
+% over_width: the live key has more than M facts. By its place, or with no
+% place by the presence of fact M + 1.
+over_width(_, _, KFs, _, M, _, Place, Live, Over, St0, St) :-
+    Place \== none, !,
+    wider_than(KFs, M, Is), length(Is, NW),
+    b_cmp(le, Place, NW, In, St0, S1),
+    b_and(Live, In, Over, S1, St).
+over_width(PI, Key, KFs, N, M, Idx, none, Live, Over, St0, St) :-
+    wider_than(KFs, M, Is),
+    length(Key, KL), Max is N ** KL - 1,
+    numlist(0, Max, All),
+    list_to_ord_set(Is, Set),
+    flags(All, Set, Flags),
+    scan_base(PI, Key, Base),
+    format(atom(T), '~w_over~d', [Base, M]),
+    (   memberchk(t(T, _, _, _), St0.tables) -> S1 = St0 ; add_table(T, Flags, St0, S1) ),
+    read_table(T, Idx, 1, V, S1, S2),
+    b_and(Live, V, Over, S2, St).
+
+flags([], _, []).
+flags([I|Is], Set, [F|Fs]) :-
+    (   Set = [I|Rest] -> F = 1 ; F = 0, Rest = Set ),
+    flags(Is, Rest, Fs).
+
+% step_tables: for each step that slots 1..M reach, the places it holds and its
+% slots' tables. Slot j of step S is stored for the keys with more facts than
+% the step before, so such a key has a cell for every slot of its step.
+step_tables(PI, Key, Cols, KFs, N, M, M0, Steps, Groups, St0, St) :-
+    (   memberchk(steps(PI-Key)-Groups, St0.tabkey)
+    ->  St = St0
+    ;   by_width(KFs, Sorted),
+        pairs_values(Sorted, FactLists),
+        findall(S, ( member(S, Steps), S < M0 ), Ss0),
+        append(Ss0, [M0], Ss),
+        step_ranges(Ss, 0, M, Ranges),
+        scan_base(PI, Key, Base),
+        foldl(step_group(Base, Cols, FactLists), Ranges, Groups, St0, S1),
+        findall(_{first:A, last:B, length:Len},
+                ( nth1(I, Ranges, A-B), nth1(I, Groups, step(Len, _)) ), SJ),
+        term_text(PI, PIText),
+        Info = _{version:1, table:PIText, key:Key, ids:N, widest:M0, slots:M, padding:Ss,
+                 steps:SJ, base:Base},
+        St = S1.put(_{tabkey:[steps(PI-Key)-Groups|S1.tabkey], steps:[Info|S1.steps]})
+    ).
+
+% step_ranges(+Steps, +Before, +M, -Ranges): First-Last slots of each step, cut
+% at M.
+step_ranges([], _, _, []).
+step_ranges([S|Ss], P, M, Ranges) :-
+    (   P >= M -> Ranges = []
+    ;   A is P + 1, B is min(S, M),
+        Ranges = [A-B|Rest],
+        step_ranges(Ss, S, M, Rest)
+    ).
+
+step_group(Base, Cols, FactLists, A-B, step(Len, SlotTabs), St0, St) :-
+    take_while_wide(FactLists, A, Here),
+    length(Here, Len),
+    numlist(A, B, Js),
+    foldl(step_slot(Base, Cols, Here), Js, SlotTabs, St0, St).
+
+% The keys are in order of their facts, so those with at least A come first.
+take_while_wide([Fs|T], A, Out) :-
+    (   length(Fs, L), L >= A -> Out = [Fs|R], take_while_wide(T, A, R) ; Out = [] ).
+take_while_wide([], _, []).
+
+step_slot(Base0, Cols, FactLists, J, tab(PT, ColTabs), St0, St) :-
+    format(atom(Base), '~w_s~d', [Base0, J]),
+    format(atom(PT), '~w_present', [Base]),
+    findall(R, ( member(Fs, FactLists), ( nth1(J, Fs, F) -> R = f(F) ; R = none ) ), Rs),
+    findall(P, ( member(R, Rs), ( R == none -> P = 0 ; P = 1 ) ), PVals),
+    add_table(PT, PVals, St0, S1),
+    findall(C-Vals,
+            ( member(C, Cols),
+              findall(V, ( member(R, Rs), ( R = f(F) -> arg(C, F, V) ; V = 0 ) ), Vals) ),
+            ColVals),
+    foldl(add_col(Base), ColVals, ColTabs, S1, St).
+
+% note_scan: what sends a row to its method, for a scan with a width. Input is
+% the head position of the key, or none for a key found on the way.
+note_scan(_, _, _, none, _, St, St) :- !.
+note_scan(PI, Key, KPos, W, KFs, St0, St) :-
+    (   Key = [_], KPos = [P], integer(P)
+    ->  Input = P, wider_than(KFs, W, Is), maplist(succ, Is, Wider)
+    ;   Input = none, Wider = []
+    ),
+    Scan = scan(PI, Key, Input, W, Wider),
+    (   memberchk(Scan, St0.scans) -> St = St0 ; St = St0.put(scans, [Scan|St0.scans]) ).
+
+% width_export(+St, +Export0, -Export): nothing is added to an export
+% without widths and stepped tables.
+width_export(St, E0, E) :-
+    (   St.scans == [] -> E1 = E0
+    ;   findall(_{table:T, key:Key, input:In, width:W, wider:Wider},
+                ( member(scan(PI, Key, In0, W, Wider), St.scans), term_text(PI, T),
+                  ( In0 == none -> In = null ; In = In0 ) ), Ss0),
+        reverse(Ss0, Ss), E1 = E0.put(width_scans, Ss)
+    ),
+    (   St.steps == [] -> E = E1
+    ;   reverse(St.steps, Ts), E = E1.put(stepped, Ts)
     ).
 
 scan_key(G, PI, Ctx, Env0, Args, Key) :-

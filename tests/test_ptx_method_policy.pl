@@ -88,6 +88,29 @@ test(unknown_method, [throws(error(domain_error(ptx_method, rows), _))]) :-
 test(host_last, [throws(error(domain_error(ptx_method_host_last, _), _))]) :-
     ptx_predicate(near/4, [methods([host(swi), lowered(rows)])]).
 
+% Several lowered methods: each wider than the one before.
+width_error(Ms, E) :-
+    catch(( ptx_predicate(near/4, [methods(Ms)]), E = none ), error(E, _), true).
+
+test(lowered_by_width) :-
+    forall(member(Ms, [[lowered(rows, [widths([e/2-1])]), lowered(rows, [widths([e/2-3])]), host(swi)],
+                       [lowered(rows, [widths([e/2-1])]), lowered(rows)],
+                       [lowered(rows, [widths([e/2-1, f/1-2])]), lowered(rows, [widths([e/2-1])])],
+                       [lowered(rows, [widths([e/2-1, f/1-2])]), lowered(rows, [widths([f/1-2, e/2-2])])]]),
+           ( width_error(Ms, E), assertion(E == none) )).
+
+test(lowered_by_width_out_of_order) :-
+    forall(member(Ms, [[lowered(rows, [widths([e/2-3])]), lowered(rows, [widths([e/2-1])])],
+                       [lowered(rows, [widths([e/2-3])]), lowered(rows, [widths([e/2-3])])],
+                       [lowered(rows, [widths([e/2-1])]), lowered(rows, [widths([f/1-2])])],
+                       [lowered(rows, [widths([e/2-1, f/1-2])]), lowered(rows, [widths([e/2-2, f/1-1])])]]),
+           ( width_error(Ms, E),
+             assertion(E = domain_error(ptx_lowered_methods_each_wider, _)) )),
+    width_error([lowered(rows), lowered(rows, [widths([e/2-3])])], E2),
+    assertion(E2 = domain_error(ptx_methods_each_once, _)),
+    width_error([lowered(rows, [widths([e/2-1])]), host(swi), lowered(rows)], E3),
+    assertion(E3 = domain_error(ptx_methods_each_once, _)).
+
 test(each_once, [throws(error(domain_error(ptx_methods_each_once, _), _))]) :-
     ptx_predicate(near/4, [methods([lowered(rows), lowered(rows, [ids(7)])])]).
 
@@ -315,3 +338,34 @@ test(no_gpu_method) :-
     assertion(E = ptx_no_gpu_method(tree_distance/3, ["named(builder)"-_])).
 
 :- end_tests(ptx_tree_distance_plan).
+
+% ---------------------------------------------------------------------------
+% Host rows: a batch answers as row by row does, and loads the facts once.
+
+:- begin_tests(ptx_row_oracle_rows).
+:- use_module('../src/unifyweaver/targets/ptx_row_oracle').
+
+modules_made(N) :-
+    gensym(ptx_row_oracle_m, A),
+    atom_concat(ptx_row_oracle_m, D, A),
+    atom_number(D, N).
+
+test(as_row_by_row_with_one_load) :-
+    near_program(P0),
+    findall((H :- G, G), ( between(1, 14, I), J is I - 1, atom_concat(twice_, I, N), H =.. [N, X],
+                           atom_concat(twice_, J, N1), G =.. [N1, X] ), Long),
+    append([P0, [(twice_0(X0) :- X0 > 0)|Long],
+            [(up(A, B, D) :- parent(A, _), ( A < 7 -> true ; twice_14(A) ), tree_distance(A, B, D))]], P),
+    decl_tree(F),
+    % in turn: answered, no answer, a bad ID, 2^14 calls, the first again
+    Rows = [[4, 5], [1, 4], [9, 5], [7, 4], [4, 5]],
+    Options = [ids(7), mode([+, +, -]), inference_limit(100000)],
+    maplist(ptx_row_oracle(up/3, P, F, Options), Rows, Each),
+    modules_made(N0),
+    ptx_row_oracle_rows(up/3, P, F, Options, Rows, All),
+    modules_made(N1),
+    assertion(All == [ok([2]), fail, bad(1), incomplete, ok([2])]),
+    assertion(All == Each),
+    assertion(N1 =:= N0 + 2).          % one for the facts, one for this count
+
+:- end_tests(ptx_row_oracle_rows).

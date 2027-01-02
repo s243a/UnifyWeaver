@@ -52,7 +52,8 @@
 % kernel on the PTX simulator.
 
 :- module(ptx_row_oracle, [
-    ptx_row_oracle/6           % +Name/Arity, +Program, +Facts, +Options, +Inputs, -Result
+    ptx_row_oracle/6,          % +Name/Arity, +Program, +Facts, +Options, +Inputs, -Result
+    ptx_row_oracle_rows/6      % the same for a list of rows, with the facts loaded once
 ]).
 
 :- use_module(library(lists)).
@@ -72,20 +73,32 @@ fp32_exact_max(16777216).
 %  inference_limit(L): a row that takes more than L inferences is
 %  incomplete (so an unbounded host run still ends).
 ptx_row_oracle(PI, Program, Facts, Options, Inputs, Result) :-
+    ptx_row_oracle_rows(PI, Program, Facts, Options, [Inputs], [Result]).
+
+%% ptx_row_oracle_rows(+PI, +Program, +Facts, +Options, +Rows, -Results)
+%  ptx_row_oracle/6 for each row, in order. Loading the facts is most of the
+%  work, so one module serves all rows; no row changes it, and the inference
+%  limit is each row's own. SWI counts a module's first calls a little higher
+%  (142 more on near/4), now on the first row only.
+ptx_row_oracle_rows(PI, Program, Facts, Options, Rows, Results) :-
     option_req(ids(N), Options),
     option_req(mode(Mode), Options),
     ptx_program_tables(Program, Tables),
     (   member((:- ptx_id_inputs(PI, IdPos0)), Program) -> sort(IdPos0, IdPos) ; IdPos = [] ),
     findall(I, nth1(I, Mode, +), InPos),
+    (   memberchk(bounds(off), Options) -> Unbounded = true ; Unbounded = false ),
+    Ctx0 = ctx{m:_, n:N, program:Program, tables:Tables, stack:[], unbounded:Unbounded},
+    setup_call_cleanup(
+        load_module(Program, Facts, M),
+        maplist(checked_row(PI, Mode, InPos, IdPos, Ctx0.put(m, M), Options), Rows, Results),
+        cleanup_module(M)).
+
+checked_row(PI, Mode, InPos, IdPos, Ctx, Options, Inputs, Result) :-
     pairs_keys_values(InPairs, InPos, Inputs),
+    N = Ctx.n,
     (   member(P, IdPos), memberchk(P-V, InPairs), \+ valid_id(V, N)
     ->  Result = bad(P)
-    ;   (   memberchk(bounds(off), Options) -> Unbounded = true ; Unbounded = false ),
-        Ctx0 = ctx{m:_, n:N, program:Program, tables:Tables, stack:[], unbounded:Unbounded},
-        setup_call_cleanup(
-            load_module(Program, Facts, M),
-            limited_row(PI, Mode, Inputs, Ctx0.put(m, M), Options, Result),
-            cleanup_module(M))
+    ;   limited_row(PI, Mode, Inputs, Ctx, Options, Result)
     ).
 
 limited_row(PI, Mode, Inputs, Ctx, Options, Result) :-
