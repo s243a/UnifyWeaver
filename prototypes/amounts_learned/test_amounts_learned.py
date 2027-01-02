@@ -169,6 +169,50 @@ def test_words_that_lead_to_a_wrong_owner():
     assert got == [set(), {('mill', 'distance', 'subject')}, {('coal', 'weight', 'of')}, set(), set(), {('tower', 'height', 'noun')}]
 
 
+def test_the_second_part_of_feet_and_inches():
+    """5 feet and 7 inches tall: one size only with a bare number, one measure word and a link."""
+    def board(number, joint='', tall=True, links=(7, 7), more=''):
+        words = ['the/det/det/1', 'board/noun/nsubj/2', 'is/aux/root/2', '5/num/nummod/4', f'feet/noun/npadvmod/{links[0]}', *([f'{joint}/cconj/cc/4'] if joint else []),
+                 f'{number}/num/nummod/{6 + bool(joint)}', f'inches/noun/npadvmod/{links[1]}', *(['tall/adj/acomp/2'] if tall else []), *([f'{more}/adv/advmod/2'] if more else [])]
+        return tree(' '.join(words))
+    close, signed, rough, ranged = board('7'), board('<7'), board('~7'), board('6-7')
+    linked, loose, bare, each = board('7', 'and', links=(8, 8)), board('7', 'and', links=(2, 8)), board('7', 'and', False, (2, 2)), board('7', 'and', links=(8, 8), more='respectively')
+    loose[8].head.i = 1
+    got = read.amounts([close, signed, rough, ranged, linked, loose, bare, each])
+    assert [[(round(a[3], 2), round(a[4], 2)) for a in d] for d in got[:1] + got[4:5]] == [[(1.66, 1.75)]] * 2
+    assert all(a[4] < 1.6 for d in got[1:4] for a in d)                    # never five feet seven
+    assert got[5] == got[7] == [] and len(got[6]) == 2
+
+
+def test_an_amount_in_brackets_before_of():
+    def load(inside, hang=4):
+        n = len(inside)
+        return tree(' '.join(['the/det/det/1', 'car/noun/nsubj/2', 'contained/verb/root/2', '30/num/nummod/4', 'kg/noun/dobj/2', '(/punct/punct/4', *inside, ')/punct/punct/4', f'of/adp/prep/{hang}', f'coal/noun/pobj/{7 + n}']))
+    same = load(['66/num/nummod/7', 'lbs/noun/appos/4'])
+    bag = load(['bag/noun/nsubj/7', 'weighed/verb/parataxis/2', '5/num/nummod/9', 'kg/noun/dobj/7'])
+    other = load(['66/num/nummod/7', 'acres/noun/appos/4'])
+    about = load(['about/adv/advmod/7', '66/num/nummod/8', 'lbs/noun/appos/4'])
+    hung = load(['66/num/nummod/7', 'lbs/noun/appos/4'], hang=2)
+    rows = [sorted((r[2], round(float(r[4]), 1), round(float(r[5]), 1), r[6]) for r in read.run('owners', [d])) for d in (same, bag, other, hung, about)]
+    assert rows[0] == [('coal', 29.0, 30.8, 'of'), ('coal', 29.1, 30.9, 'of')]
+    assert ('coal', 4.8, 5.2, 'of') not in rows[1] and ('bag', 4.8, 5.2, 'subject') in rows[1]
+    assert [x for x in rows[2] if x[0] == 'coal'] == [('coal', 29.1, 30.9, 'of')] and len([x for x in rows[4] if x[0] == 'coal']) == 2
+    assert ('coal', 29.0, 30.8, 'of') not in rows[3]
+
+
+def test_verbs_between_the_measure_and_the_amount():
+    def lake(*verb):
+        n = 5 + len(verb) - 1
+        return tree(' '.join(['the/det/det/1', f'depth/noun/nsubj/{n}', 'of/adp/prep/1', 'the/det/det/4', 'lake/noun/pobj/2', *[f'{v}/{"verb" if v[-1] in "sd" else "part"}/root/{n}' for v in verb], f'5/num/nummod/{n + 2}', f'm/noun/dobj/{n}']))
+    over, reached = lake('exceeds'), lake('reached')
+    assert ask(over, 'lake', 'depth', 'more', 5) == ('yes', 'subject') and ask(over, 'lake', 'depth', 'more', 6)[0] == 'unknown'
+    assert owners(reached) == [set()]
+    size = 'the/det/det/1 wall/noun/nsubj/2 is/aux/root/2 not/part/neg/2 {}5/num/nummod/{} m/noun/npadvmod/{} tall/adj/acomp/2'
+    plain, most = tree(size.format('', 5, 6)), tree(size.format('more/adj/amod/6 than/adp/quantmod/6 ', 7, 8))
+    assert owners(plain) == [set()]                                        # "not 5 m tall" leaves the size open
+    assert ask(most, 'wall', 'height', 'more', 5) == ('no', 'subject') and ask(most, 'wall', 'height', 'more', 4)[0] == 'unknown'
+
+
 def test_units():
     dot = tree('the/det/det/1 wall/noun/nsubj/2 has/verb/root/2 a/det/det/4 height/noun/dobj/2 of/adp/prep/4 5/num/nummod/7 m./noun/pobj/5')
     square = tree('the/det/det/1 wall/noun/nsubj/2 has/verb/root/2 an/det/det/4 area/noun/dobj/2 of/adp/prep/4 5/num/nummod/8 square/adj/amod/8 m./noun/pobj/5')

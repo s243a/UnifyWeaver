@@ -58,23 +58,31 @@ range(S, E, F, A) :- D is E-1, w(S, D, X), F is E-2, w(S, F, W), number(W, A), (
 
 amount(S, F, E, Dim, B) :- amount(S, F, E, Dim, B, _, _).
 % b(Least, Most): each is Number/open or Number/closed. "More than 5" is open at 5, and "at least 5" is closed.
-amount(S, F, E, Dim, B, K1, K2) :- single(S, F, E, Dim, B, K1, K2), \+ feet_inches(S, F, E, _, _), \+ feet_inches(S, _, _, F, E).
-% "5 feet 7 inches" is one size, and neither part is a size of its own
-amount(S, F, E, length, b(Lo/LE, Hi/HE), K1, K2) :- feet_inches(S, F, E1, F2, E), single(S, F, E1, length, b(L1/LE, H1/HE), K1, K2), w(S, F2, W), number(W, N), Lo is L1+N*0.0254, ( H1 == inf -> Hi = inf ; Hi is H1+N*0.0254 ).
-feet_inches(S, F, E1, F2, E) :- single(S, F, E1, length, _, 0.3048, _), next_part(S, E1, F2), w(S, F2, W), number(W, N), N < 12, E is F2+1, w(S, E, In), memberchk(In, [inches, 'inch', in]), \+ ( In = in, E2 is E+1, word(S, E2, _, P, _, _), memberchk(P, [noun, propn, det, num]) ).
-next_part(S, E, N) :- N0 is E+1, ( w(S, N0, W), memberchk(W, [and, ',']) -> N is N0+1 ; N = N0 ).
-single(S, F, E, Dim, b(Lo/LE, Hi/HE), K1, K2) :- unit(S, I, E, Dim, K1, K2), N is I-1, ( w(S, N, X), dash(X) -> V is N-1 ; V = N ), value(S, V, F, A, B), \+ money(S, F), bounds(S, F, A, B, L0/LE, H0/HE), \+ empty(L0/LE, H0/HE),
+amount(S, F, E, Dim, B, K1, K2) :- single(S, F, E, Dim, B, K1, K2), \+ feet_inches(S, F, E, _, _, _), \+ feet_inches(S, _, _, F, E, _).
+% "5 feet 7 inches" is one size, and neither part is a size of its own. The second part has to be a bare number.
+amount(S, F, E, length, b(Lo/LE, Hi/HE), K1, K2) :- feet_inches(S, F, E1, F2, E, one), single(S, F, E1, length, b(L1/LE, H1/HE), K1, K2), plain(S, F2, N), Lo is L1+N*0.0254, ( H1 == inf -> Hi = inf ; Hi is H1+N*0.0254 ).
+feet_inches(S, F, E1, F2, E, How) :- single(S, F, E1, length, _, 0.3048, _), N0 is E1+1, w(S, N0, W), ( memberchk(W, [and, ',']) -> F2 is N0+1, J = joined ; F2 = N0, J = close ),
+    plain(S, F2, N), N < 12, E is F2+1, w(S, E, In), memberchk(In, [inches, 'inch', in]), E2 is E+1,
+    \+ ( In = in, word(S, E2, _, P, _, _), memberchk(P, [noun, propn, det, num]) ),
+    ( J = close -> How = one ; w(S, E2, A), after(A, _), ( \+ w(S, _, respectively), one_measure(S, E1, E, E2) -> How = one ; How = unclear ) ).
+% "5 feet and 7 inches tall" is one size when a measure word follows and the links join the two. With the word and no such link, or with "respectively", neither part is used.
+% With no measure word they stay two sizes: "boards of 5 feet and 7 inches".
+one_measure(S, E1, E, A) :- word(S, E1, _, _, _, H1), word(S, E, _, _, _, H2), word(S, A, _, _, _, H3), ( H2 = E1 ; H1 = E ; H1 = H2 ; H2 = A, ( H3 = E1 ; H3 = H1 ) ), !.
+plain(S, I, N) :- w(S, I, W), sub_atom(W, 0, 1, _, C), \+ rough(C), \+ signed(W, _, _), number(W, N).
+single(S, F, E, Dim, b(Lo/LE, Hi/HE), K1, K2) :- unit(S, I, E, Dim, K1, K2), N is I-1, ( w(S, N, X), dash(X) -> V is N-1 ; V = N ), value(S, V, F, A, B), \+ money(S, F), \+ denied(S, F), bounds(S, F, A, B, L0/LE, H0/HE), \+ empty(L0/LE, H0/HE),
     Lo is L0*K1, ( H0 == inf -> Hi = inf ; Hi is H0*K2 ).
 % "$374m" is money
 money(S, F) :- J is F-1, w(S, J, W), ( sub_atom(W, _, 1, 0, C), memberchk(C, ['$', '£', '€', '¥', '₹']) ; memberchk(W, [usd, eur, gbp, cad, aud, rs, 'rs.']) ), !.
+% "is not 40 m" leaves the size open. "Not more than 40 m" is a bound.
+denied(S, F) :- J is F-1, w(S, J, W), ( memberchk(W, [not, 'n\'t', never]) ; memberchk(W, [about, exactly, quite]), J0 is J-1, w(S, J0, W0), memberchk(W0, [not, 'n\'t', never]) ), !.
 % What the words in front make of it. By convention "about" is a tenth either way, "nearly" the tenth below, and a bare number 3%.
 bounds(S, F, A, B, Lo, Hi) :- findall(W, ( member(D, [4, 3, 2, 1]), I is F-D, w(S, I, W) ), Ws),
     (   w(S, F, W0), sub_atom(W0, 0, 1, _, C0), rough(C0) -> about(A*0.9, B*1.1, Lo, Hi)                                            % "∼2 m"
     ;   ( last(Ws, Sg), sign(Sg, G) ; w(S, F, W0), signed(W0, G, _) ) -> bound(G, A, B, Lo, Hi)
     ;   append(_, [Sp, over], Ws), memberchk(Sp, [spread, spreads, spreading, stretched, stretches, stretching, extends, extended, extending]) -> about(A*0.97, B*1.03, Lo, Hi)          % "spread over 12 acres"
-    ;   ( ends(Ws, [at, least]) ; ends(Ws, [no, less, than]) ) -> bound(least, A, B, Lo, Hi)
-    ;   ( ends(Ws, [at, most]) ; ends(Ws, [up, to]) ; ends(Ws, [no, more, than]) ) -> bound(most, A, B, Lo, Hi)
-    ;   ( ends(Ws, [over]) ; ends(Ws, [more, than]) ; ends(Ws, [exceeding]) ; ends(Ws, [above]) ) -> bound(more, A, B, Lo, Hi)
+    ;   ( ends(Ws, [at, least]) ; ends(Ws, [no, less, than]) ; ends(Ws, [not, less, than]) ) -> bound(least, A, B, Lo, Hi)
+    ;   ( ends(Ws, [at, most]) ; ends(Ws, [up, to]) ; ends(Ws, [no, more, than]) ; ends(Ws, [not, more, than]) ) -> bound(most, A, B, Lo, Hi)
+    ;   ( ends(Ws, [over]) ; ends(Ws, [more, than]) ; ends(Ws, [exceeding]) ; ends(Ws, [exceeds]) ; ends(Ws, [exceeded]) ; ends(Ws, [above]) ) -> bound(more, A, B, Lo, Hi)
     ;   ( ends(Ws, [under]) ; ends(Ws, [less, than]) ; ends(Ws, [below]) ) -> bound(less, A, B, Lo, Hi)
     ;   ( ends(Ws, [nearly]) ; ends(Ws, [almost]) ) -> Hi = B/open, about(A*0.9, B, Lo, _)
     ;   last(Ws, L), memberchk(L, ['~', '∼', '≈', about, around, approximately, roughly, some, circa, estimated]) -> about(A*0.9, B*1.1, Lo, Hi)
@@ -96,7 +104,7 @@ only(area, area). only(mass, weight). only(speed, speed).
 next(S, E, N) :- N0 is E+1, N1 is E+2, ( w(S, N0, '('), w(S, N1, V), ( number(V, _) ; pair(V, _, _) ), M is N0+8, between(N1, M, C), w(S, C, ')') -> next(S, C, N) ; w(S, N0, O), memberchk(O, ['(', ',', ';']), amount(S, F, E1, _, _), F > E, F =< E+3, C is E1+1, w(S, C, ')') -> next(S, C, N) ; w(S, N0, X), dash(X) -> N is N0+1 ; N = N0 ).
 about_what(S, _, E, length, P) :- next(S, E, N), w(S, N, W), after(W, P), !.
 % "has a 6-foot wingspan", "a 10-inch diameter hole", but not "at 10 cm depth", which is a place
-about_what(S, F, E, length, P) :- next(S, E, N), noun(S, N), w(S, N, W), named(W, P), \+ only(_, P),
+about_what(S, F, E, length, P) :- next(S, E, N), noun(S, N), w(S, N, W), named(W, P), \+ only(_, P), \+ ( N1 is N+1, w(S, N1, of) ),
     ( word(S, N, _, _, D, _), memberchk(D, [dobj, attr]) ; word(S, N, _, _, pobj, Pr), w(S, Pr, with) ; unit_word(S, F, E, I), inside_np(S, I, T, 3), thing(S, T) ), !.
 about_what(S, _, E, length, P) :- next(S, E, N), w(S, N, in), N1 is N+1, w(S, N1, W), named(W, P), !.
 about_what(S, _, E, length, elevation) :- next(S, E, N), w(S, N, above), N2 is N+3, between(N, N2, I), w(S, I, sea), !.
@@ -105,7 +113,7 @@ about_what(S, _, E, length, distance) :- next(S, E, N), ( by_road(S, N, N1) -> t
 about_what(S, F, _, length, P) :- over(S, F, 5, I), w(S, I, W), named(W, P), !.
 about_what(_, _, _, Dim, P) :- only(Dim, P).
 % "the depth of the quake was 40 miles": the subject of the verb names it
-about_what(S, F, E, length, P) :- unit_word(S, F, E, I), up(S, I, V), word(S, V, W, _, _, _), memberchk(W, [is, was, are, were, be, been, reached, reaches, exceeds, exceeded, averages, averaged]), word(S, C, M, _, D, V), memberchk(D, [nsubj, nsubjpass]), C < F, named(M, P), \+ only(_, P), !.
+about_what(S, F, E, length, P) :- unit_word(S, F, E, I), up(S, I, V), word(S, V, W, _, _, _), memberchk(W, [is, was, are, were, be, been, exceeds, exceeded]), word(S, C, M, _, D, V), memberchk(D, [nsubj, nsubjpass]), C < F, named(M, P), \+ only(_, P), !.
 % back over "of about", "was", "is over" and the like to a word that names it: "a maximum height of 65 metres", "its length is 30 km"
 over(S, F, K, I) :- K > 0, J is F-1, w(S, J, W), ( named(W, _) -> I = J ; memberchk(W, [of, about, around, approximately, roughly, some, over, nearly, almost, is, was, are, were, more, than, up, to, ':', a, at, least, mean, only, just, between, from, '=', '~', '∼', '≈', '>', '<', '⩽', '⩾', '≤', '≥']), K1 is K-1, over(S, J, K1, I) ).
 side(W) :- sub_atom(W, B, 4, 0, ward), B > 0, sub_atom(W, 0, B, _, W1), side(W1), !.          % "northeastward"
@@ -119,7 +127,7 @@ part_area(S, F, area) :- over(S, F, 5, I), w(S, I, area), word(S, C, W, _, compo
 unit_word(S, F, E, I) :- between(F, E, I), word(S, I, _, _, _, H), ( H < F ; H > E ), !.
 unit_word(_, _, E, E).
 names_it(S, N) :- w(S, N, W), ( named(W, _) ; after(W, _) ; memberchk(W, [capacity, size, diameter, total, maximum, average]) ).
-thing(S, T) :- noun(S, T), \+ names_it(S, T), w(S, T, W), \+ memberchk(W, [lot, lots, number, bit, couple, pair, series, kind, type, sort]), \+ side(W), \+ ( unit1(Ws, _, _), memberchk(W, Ws) ).
+thing(S, T) :- noun(S, T), \+ names_it(S, T), w(S, T, W), \+ memberchk(W, [lot, lots, number, bit, couple, pair, series, kind, type, sort]), \+ side(W), bare(W, W1), \+ ( unit1(Ws, _, _), memberchk(W1, Ws) ).
 thing(S, T) :- w(S, T, W), memberchk(W, [it, he, she, they]).
 
 % "a 98-metre tunnel", "a 4-metre high statue": the noun that it hangs on, by links that stay inside the noun phrase
@@ -145,7 +153,7 @@ measure_above(S, I, M) :- up(S, I, H), \+ verb(S, H), ( w(S, H, W), named(W, _) 
 place(S, H) :- w(S, H, W), word(S, H, _, adp, _, _), W \= with.
 % "The company owned 1,500 acres" and "the hotel added a ballroom" say nothing of their own size, so only these verbs carry one.
 tells_size(S, V) :- word(S, V, W, P, _, _), ( P = aux ; memberchk(W, [is, was, are, were, be, been, being, has, had, have, having, expanded, burned]) ; sub_atom(W, 0, 4, _, X),
-    memberchk(X, [cove, enco, span, occu, comp, cont, meas, weig, stan, rise, rose, reac, lies, loca, situ, sits, tota, exte, stre, runs, flow, spre, vari, rang, grow, grew, aver, buil, cons, disp, tall, esti]) ), !.
+    memberchk(X, [cove, enco, span, occu, comp, cont, meas, weig, stan, rise, rose, reac, lies, loca, situ, sits, tota, exte, stre, runs, flow, spre, vari, rang, grow, grew, aver, exce, buil, cons, disp, tall, esti]) ), !.
 climb(S, I, V, K) :- K > 0, up(S, I, H), ( verb(S, H) -> V = H ; stops(S, H), \+ counted(S, I, H) -> fail ; K1 is K-1, climb(S, H, V, K1) ).
 % "rises 12 floors and 157 feet": a counted noun beside the amount
 counted(S, I, H) :- word(S, I, _, _, conj, H), word(S, _, _, _, nummod, H).
@@ -167,7 +175,9 @@ has(S, T, P, B, same) :- has(S, N, P, B, subject), word(S, T, _, _, attr, V), th
 has(S, T, P, B, same) :- given(S, F, E, P, B), unit_word(S, F, E, I), word(S, I, _, _, nsubj, V), word(S, V, W, _, _, _), memberchk(W, [is, was, are, were]), word(S, T, _, _, attr, V), thing(S, T).
 % "20 tons of aid", "20,000 square feet of office space"
 has(S, T, P, B, of) :- amount(S, F, E, D, B), memberchk(D, [area, mass]), about_what(S, F, E, D, P), amount_of(S, E, T).
-amount_of(S, E, T) :- next(S, E, N0), ( w(S, N0, of) -> N = N0 ; w(S, N0, '('), M is N0+5, between(N0, M, C), w(S, C, ')') -> N is C+1, w(S, N, of) ; w(S, N0, ')'), N is N0+1, w(S, N, of) ), word(S, T, _, _, pobj, N), thing(S, T), !.
+amount_of(S, E, T) :- next(S, E, N0), ( w(S, N0, of) -> N = N0 ; w(S, N0, '('), M is N0+5, between(N0, M, C), w(S, C, ')') -> N is C+1, w(S, N, of) ), word(S, T, _, _, pobj, N), thing(S, T), !.
+% "30 kg (66 lbs) of coal": the second one too, when the bracket holds nothing else, stands right behind an amount of the same kind, and the "of" hangs on one of the two
+amount_of(S, E, T) :- N0 is E+1, w(S, N0, ')'), N is N0+1, w(S, N, of), once(( single(S, F, E, D, _, _, _), opens(S, F, 3, O) )), E1 is O-1, once(single(S, F1, E1, D, _, _, _)), up(S, N, H), H >= F1, H =< E, word(S, T, _, _, pobj, N), thing(S, T), !.
 % "a dam with a height of 65 metres", "the school district of 131 square miles", "Mount Rollin (3,898 m)": the noun above
 has(S, T, P, B, above) :- given(S, F, E, P, B), unit_word(S, F, E, I), \+ part(S, I, _), \+ inside_np(S, I, _, 3), rise(S, I, T, 5), \+ two_candidates(S, F, T).
 % "a box of bolts (5 mm in diameter)", where the links lead to the box

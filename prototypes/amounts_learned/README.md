@@ -16,10 +16,12 @@ What changed in `amounts.pl`:
 EQUATE came last, so the rules met it unread, once, at `9b747cc11`. Of its 166 RTE-Quant pairs, 250 RedditNLI pairs and the 92 of 968 NewsNLI pairs that name a unit or a length of time, 139 sentences had an amount in our units, by the rules' own reading. They named 68 owners in 60 of those sentences. Claude judged the owners by hand, and 62 of the 68 fit, one of them loosely (*a lot*). In the rest of the 139 they named none. What EQUATE then changed:
 
 - `$374m` is money, and so is a number behind another currency sign.
-- *5 feet 7 inches* is one size.
-- The subject can name the measure (*the depth of the lake is 40 m*), and so can the word behind the amount (*a 6-foot wingspan*, *a 10-inch diameter hole*), but *at 10 cm depth* is a place.
+- *5 feet 7 inches* is one size, when the second part is a bare number. *5 feet and 7 inches* is one only before a measure word (*tall*) and with a link between the two. With the word and no link, or with *respectively*, neither part is used.
+- The subject can name the measure (*the depth of the lake is 40 m*, *exceeds 5 m*, but not *reached 5 m*), and so can the word behind the amount (*a 6-foot wingspan*, *a 10-inch diameter hole*), but *at 10 cm depth* is a place.
 - *From* makes a distance only with no verb in between, so a *ten thousand metres champion* who *is from Rome* has none.
-- In *contained 30 kg (66 lbs) of coal* both amounts are the coal's. A *lot of junk* and *one climber* behind a comma own nothing here.
+- In *contained 30 kg (66 lbs) of coal* both amounts are the coal's, because the bracket holds nothing but an amount of the same kind. A *lot of junk* and *one climber* behind a comma own nothing here.
+
+Also: *is not 40 m* leaves the size open, and *not more than 40 m* is a bound.
 
 **Known limit:** verbs of size and place, such as *lies* and *rises*, still pass on any measure. In *the wreck lies at a depth of 30 m* the wreck gets the depth. A test pins it.
 
