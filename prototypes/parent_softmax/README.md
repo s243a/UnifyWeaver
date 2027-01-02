@@ -18,6 +18,8 @@ its distance in meaning. On public examples it showed
 | `intros.py` | The first lines of each category's Wikipedia article. The text stays out of this repository |
 | `summaries.py` | Has a model write a short text for the categories without a fitting article, from the name alone |
 | `meaning_table.py`, `meaning_gate.py` | Direction, content and its origin as features for the 302 public examples to learn from, and a screen of whether they add anything. Each ran once ([result](MEANING_RESULT.md)) |
+| `loops.py` | Public loops with one wrong link added by us, among names that the layer never learned from ([plan](../../docs/proposals/PARENT_LOOP_TEST_PLAN.md)). `loop_roster.jsonl` is the list |
+| `loop_table.py`, `loop_gate.py` | The layer's score for each link, and whether it finds the wrong one more often than counts and closeness do. Not run yet |
 | `public_*.json*` | The tables, the layer, their receipts, the marks of the runs and the results |
 
 ```bash

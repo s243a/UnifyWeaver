@@ -1,0 +1,67 @@
+{
+ "roster": "18548c60bde23b1fdf4b1662f40d16dd5c8e1b15d50fad98c23535dc994f1b9c",
+ "slices": {
+  "data/benchmark/wide_enwiki/category_parent.tsv": "9be8d6b1fd6ccbee8c05f688d567bfc14b21b1db5d8d119189301fd9bdf1e526",
+  "data/benchmark/wide_simplewiki/category_parent.tsv": "30cf1b04cf8a98d9f30f04be17abf44aa1049a84c37f267ef9af53c479be6e6a"
+ },
+ "original": {
+  "links": "4ebd00436ff9b92afd599e7bd702206333528add25ac68fafcf6c8984a5734d5",
+  "above": "91e141808f91abfe4f55f9b39e210ea73bc3a31150201572cac698ebf4ad2c47"
+ },
+ "totals": {
+  "main": {
+   "loops": 330,
+   "groups": 267,
+   "effective groups": 207.8,
+   "names": 1080,
+   "links": 1098,
+   "more than one way up": 17,
+   "steps": {
+    "2": 279,
+    "3": 37,
+    "4": 10,
+    "5": 4
+   },
+   "links to choose from": {
+    "2": 9,
+    "3": 278,
+    "4": 35,
+    "5": 4,
+    "6": 4
+   },
+   "pool": {
+    "examples": 62,
+    "mixed": 162,
+    "test": 106
+   }
+  },
+  "two": {
+   "loops": 1058,
+   "groups": 730,
+   "effective groups": 463.7,
+   "names": 2116,
+   "links": 2116,
+   "more than one way up": 0,
+   "steps": {
+    "1": 1058
+   },
+   "links to choose from": {
+    "2": 1058
+   },
+   "pool": {
+    "examples": 266,
+    "mixed": 213,
+    "test": 579
+   }
+  }
+ },
+ "code": {
+  "pins.py": "058e5a9698b3a229dc918c868147ccd1bbe159d3692340e818444e1b809a2eef",
+  "public_examples.py": "a5e5d84b026a695702af49d446fdf6dc32ecdfb349665b6110be1d540276cb62",
+  "feature_table.py": "d47429d9e6e3c5c1201f5b2e50d443eeda449a1fe47d8805ade2286ae3aead3f",
+  "softmax.py": "1ef257ec7dcfb0a7765d73e0cbe6bcde6bd0dfd45872bd319325b6a3dd880978",
+  "direction_pairs.py": "a9c4db42de0f914b834fe4c4697531b53e0b531239629887471738bb2f66c2fb",
+  "loops.py": "cd3c02d163edb195d88175cc42b3430de508287bb522e9550c237d908abba5c4",
+  "../pearltrees_parent_rules/parent_rules.py": "fd2e1d0bfaca6de98c8ca02ca1bd457db142e8f61435ec34aae7524310f28cea"
+ }
+}

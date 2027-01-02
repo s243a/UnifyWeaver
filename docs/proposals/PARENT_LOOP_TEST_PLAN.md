@@ -1,6 +1,7 @@
 # Can the direction layer tell which link to cut in a loop?
 
-**Status: a plan.** There's no code yet, and the layer hasn't scored any of these loops. Only links were counted, to size the test.
+**Status: the code and the list of loops are written, and tried on made-up categories.** No name has been encoded for this, and the
+layer hasn't scored any of these loops.
 
 ## Why
 
