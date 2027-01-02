@@ -228,6 +228,20 @@ test(transform_declines_an_expression, [forall(member(Kind, [sum, max, min]))]) 
     VarSpec =.. [Kind, Y],
     assertion(once(parallel_aggregate_transform(aggregate_all(VarSpec, Goal, _), M, dseed7, _, _))).
 
+% So does one of a name: sum(pi) is an expression. A number has its value, and so
+% has any constant that is only collected.
+test(transform_declines_a_name, [forall(( member(Kind, [sum, max, min]), member(Name, [pi, a]) ))]) :-
+    build(M),
+    Spec =.. [Kind, Name],
+    Goal = (pg_fact(X), pg_down(X, _)),
+    assertion(\+ parallel_aggregate_transform(aggregate_all(Spec, Goal, _), M, dseed7, _, _)),
+    NumberSpec =.. [Kind, 5],
+    assertion(once(parallel_aggregate_transform(aggregate_all(NumberSpec, Goal, _), M, dseed7, _, _))).
+test(transform_takes_a_collected_constant, [forall(member(Agg, [findall(a, G, _), aggregate_all(bag(a), G, _), aggregate_all(set(a), G, _)]))]) :-
+    build(M),
+    G = (pg_fact(X), pg_down(X, _)),
+    assertion(once(parallel_aggregate_transform(Agg, M, dseed7, _, _))).
+
 % A goal known only at run time may end in an evaluation: it stays sequential,
 % and looking at it neither loops nor binds it.
 test(transform_declines_an_unknown_goal, [forall(member(Kind, [sum, max, min]))]) :-

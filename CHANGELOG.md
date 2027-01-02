@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The shared WAM compiler emits a constant aggregate template.**
+  `findall(x, p(_), L)` gave the first arguments of the answers in place of
+  `[x, x]`, and `aggregate_all(sum(5), G, S)` added them up, because the constant
+  was never put in the register that is collected. Measured right now on C++, F#,
+  Haskell, JavaScript, Python and Rust, and in part on C, Elixir, Go, R, Scala and
+  WAT, where older faults are left. See `docs/reports/wam_constant_template.md`.
 - **`call/N` and `catch/3` give every answer on the Rust WAM target.** Both machines
   kept only the first answer of the goal, so `G = p(X), call(G)` inside `findall/3`
   collected one, and a conjunction under `call/1` could not retry its left side. A
