@@ -5,7 +5,8 @@ Those folders are now spent and aren't scored again. `closest/3` stays as it is,
 
 **No rule may be called a better fit.** The plan allows that wording only if a lead also shows in the second view, and that
 view had too few folders (fewer than 20). This was known when the folders were locked, before the score. So no comparison
-could have earned the wording, however large its lead. What follows describes these folders and nothing more.
+could have earned the wording, however large its lead. That doesn't show that the rules are equally good either. What follows
+describes these folders and nothing more.
 
 ## How often each rule picked John's main parent
 
@@ -19,7 +20,7 @@ could have earned the wording, however large its lead. What follows describes th
 | *A blind pick* | *27.7* | |
 | Most descendants | 7.5 | 41 |
 
-A tie shares the credit. Every rule had an answer for every folder.
+A tie shares the credit. Each rule in the table answered all 100.
 
 ## The comparisons
 
@@ -44,8 +45,9 @@ Folder by folder:
 | Meaning and descendants | 32 | 16 | 12 | 34 | 6 |
 | Meaning and children | 23 | 26 | 12 | 32 | 7 |
 
-**Descendants and meaning together:** they agree on 54 folders and are right on 32 of those, 59.3%. On the other 46 the
-combined rule gives no answer.
+**Descendants and meaning together, or no answer:** out of 100 folders, that gives 32 right suggestions, 22 wrong ones and 46
+where it would have to ask John. It's right on 59.3% of those it answers. It answers fewer, so that can't be set against the
+percentages above.
 
 ## What it changes
 
