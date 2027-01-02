@@ -1,15 +1,22 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """The late-doer sentences keep their rules, and a broken rule is seen."""
+import contextlib
 import dataclasses
+import io
 import json
 import sys
+import tempfile
 import unittest
+import unittest.mock
+from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples" / "late_doer"))
 
 import late_pool as L  # noqa: E402
 import late_review as R  # noqa: E402
+
+S = R.R.R            # the reading script, a copy of shape_read.py with these packets
 
 
 class Pool(unittest.TestCase):
@@ -50,24 +57,93 @@ class Pool(unittest.TestCase):
         sets = L.load()
         twice = [dataclasses.replace(p, people=sets[0].people) if p.sid == "two-01" else p for p in sets]
         self.assertTrue(any("met before" in x for x in L.problems(twice)))
+        again = (*L.PART_TWO[:-1], dataclasses.replace(L.PART_TWO[-1], side=L.LISTS["one"][0].side))
+        self.assertTrue(any("is there 2 times" in x for x in L.problems(sets, {"one": L.LISTS["one"], "two": again})))
         longer = tuple(dataclasses.replace(w, nested=w.nested.replace(" .", " indeed .")) if w.name == "E5" else w for w in L.PART_TWO)
         self.assertTrue(any("E5" in x for x in L.problems(sets, {"one": L.LISTS["one"], "two": longer})))
 
 
 class Review(unittest.TestCase):
-    def test_the_right_answers_pass_and_a_wrong_one_is_counted(self):
-        for part in L.LISTS:
-            rows = [[n, "AB"[q[2:].index(right)], "yes", ""] for n, (q, right, *_) in enumerate(R.items(part), 1)]
-            text = lambda rows: "n,who,natural,note\n" + "".join(",".join(map(str, r)) + "\n" for r in rows)  # noqa: E731
-            self.assertEqual(R.check(text(rows), part), ([], []))
-            rows[0][1], rows[1][2] = "BA"["AB".index(rows[0][1])], "awkward"
-            self.assertEqual(tuple(map(len, R.check(text(rows), part))), (1, 1))
-            with self.assertRaises(ValueError):
-                R.check(text(rows[1:]), part)
+    def setUp(self):
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
 
-    def test_every_wording_is_read_in_both_shapes(self):
+    def reply(self, part, change=lambda n, line: line):
+        rows = [f"{n},{'AB'[q[2:].index(right)]},yes," for n, (q, right, *_) in enumerate(R.items(part), 1)]
+        return "\n".join([S.HEAD, *(change(n, x) for n, x in enumerate(rows, 1))])
+
+    def work(self, t, change=lambda reader, name, n, line: line):
+        """A folder as both readers leave it, filed by the reading script itself, with the right answers."""
+        R.main(["make", f"{t}/packets"])
+        fixed = {r: {**x, "version": "1"} for r, x in R.R.readers().items()}
+        word = lambda reader, other: S.BY_PROGRAM if reader == "claude" else other  # noqa: E731
+        for reader in S.READERS:
+            log = f"logs/setup_{reader}.log"
+            S.new(f"{t}/{log}", b"{}")
+            S.new(f"{t}/setup/{reader}.json", {**fixed[reader], "program": reader, "session": f"probe {reader}", "given": "g",
+                                               "evidence": {log: S.sha(b"{}")}, "attest": word(reader, S.BY_READER_OF_SETUP)})
+        for reader in S.READERS:
+            f = fixed[reader]
+            for name, part in R.PACKETS.items():
+                sent, row = S.begin(t, name, reader)
+                session, reply = f"{reader} {name}", self.reply(part, lambda n, x: change(reader, name, n, x))  # noqa: B023
+                events = [{"text": sent.decode()}, {"text": reply}] if reader == "gemini" else [
+                    {"type": "system", "subtype": "init", "session_id": session, "tools": [], "mcp_servers": [], "model": f["model"], "claude_code_version": "1"},
+                    {"type": "assistant", "message": {"model": f["model"], "content": [{"type": "text", "text": reply}]}}, {"type": "result", "result": reply}]
+                S.put(t, row, reply, "\n".join(map(json.dumps, events)).encode(),
+                      {"version": "1", "model": f["model"], "tools_offered": f["tools_offered"], "session": session, "tool_calls": 0, "attest": word(reader, S.BY_READER_OF_LOG)})
+        S.finish(t)
+
+    def test_every_pair_of_every_passage_is_asked_about(self):
         for part, wordings in L.LISTS.items():
-            self.assertEqual({(n, s) for *_, n, s in R.items(part)}, {(w.name, s) for w in wordings for s in L.S.SHAPES})
+            seen = defaultdict(set)
+            for q, right, name, shape, x in R.items(part):
+                seen[name, shape].add(frozenset((x, {"side": (1, 0, 3, 2), "nested": (3, 2, 1, 0)}[shape][x])))
+            self.assertEqual(set(seen), {(w.name, s) for w in wordings for s in L.S.SHAPES})
+            for (name, _), pairs in seen.items():
+                self.assertEqual(len(pairs), 1 if name[0] == "G" else 2, name)
+        self.assertEqual([len(R.items(p)) for p in ("one", "two")], [104, 32])
+        self.assertEqual({x for *_, name, _, x in R.items("one") if name[0] == "G"}, {0})
+
+    def test_the_packets_are_pinned_and_say_nothing_of_the_study(self):
+        R.pinned()
+        for part in L.LISTS:
+            self.assertFalse(any(x in R.packet(part).lower() for x in ("nested", "late doer", "bert", "family", "twin")))
+
+    def test_nothing_pinned_is_written_over(self):
+        for call in (lambda: R.main(["pin"]), lambda: L.main(["freeze"])):
+            with self.assertRaises(FileExistsError):
+                call()
+
+    def test_a_row_that_is_wrong_unclear_or_odd_is_found_and_a_broken_table_refused(self):
+        for part in L.LISTS:
+            self.assertEqual(R.check(self.reply(part), part), ([], []))
+            flip = lambda n, x: f"{n},{'BA'['AB'.index(x.split(',')[1])]},yes," if n == 1 else f"{n},T,yes," if n == 2 else x.replace("yes", "awkward") if n == 3 else x  # noqa: E731
+            self.assertEqual(tuple(map(len, R.check(self.reply(part, flip), part))), (2, 1))
+            for bad in (self.reply(part).rsplit("\n", 1)[0], self.reply(part, lambda n, x: x.replace("yes", "perhaps") if n == 1 else x), "Here you are."):
+                with self.assertRaises(ValueError):
+                    R.check(bad, part)
+
+    def test_a_whole_reading_comes_back_and_the_gate_fails_closed(self):
+        for change, want in ((lambda reader, name, n, x: x, 0),
+                             (lambda reader, name, n, x: x.replace("yes,", "awkward,odd") if (reader, name, n) == ("gemini", "late2", 5) else x, 1)):
+            with tempfile.TemporaryDirectory() as t, unittest.mock.patch.object(R, "BACK", Path(t) / "back.json"):
+                self.work(f"{t}/work", change)
+                R.main(["import", f"{t}/work"])
+                self.assertEqual(R.main(["gate"]), want)
+                with self.assertRaises(FileExistsError):
+                    R.main(["import", f"{t}/work"])
+                back = json.loads(R.BACK.read_text(encoding="utf-8"))
+                back["replies/late1_claude.txt"] = back["replies/late1_claude.txt"].replace("yes", "no", 1)
+                R.BACK.write_text(json.dumps(back), encoding="utf-8")
+                with self.assertRaises(SystemExit):                          # an answer changed on the way
+                    R.main(["gate"])
+
+    def test_the_shapes_test_keeps_its_own_lock(self):
+        import shape_read
+        self.assertIsNot(shape_read, S)
+        self.assertIsNot(shape_read.lock, R.R.lock)
 
 
 if __name__ == "__main__":

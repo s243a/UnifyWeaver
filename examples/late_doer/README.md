@@ -19,4 +19,15 @@ python3 -m unittest tests.test_late_doer_pool
 
 **In G only the first person is asked about.** The last person belongs to the asked verb in one twin and to the other verb in the other, so their place would give the answer away. A test shows it.
 
-**Readings.** `late_review.py` makes one file per list. Claude readers started inside the project read three drafts. They named the right partner every time. Each draft had a few wordings to change; the last three changes (A2 and B2 side by side, and F7) haven't been read again. They know the project's notes, so a fresh reading is still due before any run.
+**Readings so far.** Claude readers started inside the project read three drafts. They named the right partner every time, and each draft had a few wordings to change; the last three changes (A2 and B2 side by side, and F7) haven't been read again. Those readers know the project's notes, so none of this counts as fresh.
+
+**The fresh reading, not done yet, needs John's yes.** Gemini and Claude each read two packets in new sessions on his PC, 104 and 32 questions, one for each pair in every passage. The packets and their answers are pinned in `late_packets_v1.json`. Steps are those of `../sentence_shape_transfer/READING.md`, with `late_read.py` in place of `shape_read.py`:
+
+```bash
+python3 examples/late_doer/late_review.py make WORK/packets
+python3 examples/late_doer/late_read.py check WORK        # then setup, send, file, claude and finish
+python3 examples/late_doer/late_review.py import WORK
+python3 examples/late_doer/late_review.py gate            # fails on any wrong, unclear or unnatural row
+```
+
+A wording that has to change makes a new version of the lists and the packets. Nothing pinned is ever written over.

@@ -12,7 +12,7 @@ places, the same length and the same doers, and pairs them the other way: side b
 
     python3 examples/late_doer/late_pool.py          # check every rule
     python3 examples/late_doer/late_pool.py show
-    python3 examples/late_doer/late_pool.py freeze   # once: the digests of both lists
+    python3 examples/late_doer/late_pool.py freeze   # once a version: the digests of both lists, never over a file that is there
 """
 
 from __future__ import annotations
@@ -181,8 +181,8 @@ def problems(sets=None, lists=LISTS):
     out += [f"{p.sid}: four different held-out names are needed" for p in sets if len(set(p.people)) != 4 or set(p.people) - names]
     pilot = {frozenset(f.people) for f in S.Q.load()}
     out += [f"{p.sid}: the pilot had these four people" for p in sets if frozenset(p.people) in pilot]
-    if len({(w.side, w.nested) for v in lists.values() for w in v}) != sum(map(len, lists.values())):
-        out.append("a wording repeats")
+    alone = Counter(t for v in lists.values() for w in v for t in (w.side, w.nested))
+    out += [f"this wording is there {n} times: {t}" for t, n in alone.items() if n > 1]
     for part, wordings in lists.items():
         for p in (p for p in sets if p.split == part):
             for w in wordings:
@@ -230,7 +230,8 @@ def main(args):
         print(k, len(got), "wordings, names and places alone:", sorted({v[0] for v in got.values()}), "| with the shape:", sorted({v[1] for v in got.values()}),
               "| pieces:", {n: len(S.pieces(v[0][1])[0]) for n, v in by.items()})
     if args == ["freeze"] and fine:
-        FROZEN.write_text(json.dumps(digests(), indent=1) + "\n", encoding="utf-8")
+        with open(FROZEN, "x", encoding="utf-8") as f:                       # a changed wording gets a new version of the file
+            f.write(json.dumps(digests(), indent=1) + "\n")
     print("all rules hold" if fine else "RULES BROKEN")
     return 0 if fine else 1
 
