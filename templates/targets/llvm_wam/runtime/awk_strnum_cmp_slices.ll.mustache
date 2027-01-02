@@ -1,0 +1,297 @@
+; === AWK strnum slice compare (PLAWK Stage A2e, Option 2) ===
+; Additive port of hybrid @wam_strnum_cmp_slices with deliberate refusal
+; guards. Closed cluster: helpers below + call to already-ported A2a
+; @wam_strnum_cmp (kind 1/1). No A2b/A2c/A2d dependency. No field/SV/assoc/
+; state-layout / format API. Exact-i64 paths untouched.
+;
+; Emission: emit_awk_strnum_cmp_slices_runtime(true) IMPLIES Stage A2a
+; (emit_awk_strnum_runtime), including when that option is explicitly false.
+;
+; Deliberate deviation from hybrid (1454df8c strnum.ll.mustache):
+;   * Refuse embedded NUL in either slice (return 2) instead of C-string
+;     truncation that silently wrong-compares vs gawk.
+;   * Refuse unsupported signed infinity/NaN spellings (return 2) instead of
+;     lexical fallback that can silently disagree (or coincidentally agree).
+;     Unordered NaN is NEVER treated as equality.
+;   * Isolated per-call scratch via @wam_strnum_slice_alloc/@free with an
+;     explicit capacity cap (no process-global grow buffer).
+;
+; LOCAL policy only (this helper): embedded-NUL refusal applies solely to
+; values compared by @wam_strnum_cmp_slices — NOT a PLAWK-wide ban on NUL
+; bytes. NUL bytes remain useful record separators; RS/ORS-style
+; NUL-delimited record handling is a separate future investigation,
+; distinct from embedded NULs inside a compared value. A genuinely
+; length-aware comparison that accepts embedded-NUL values is a later
+; slice (not this fragment).
+;
+; ORDER (Dot R2): ALL pointer / null+nonzero / negative / size-overflow /
+; capacity checks complete BEFORE any load from either input buffer. NUL
+; scans and specials run only on the post-cap scratch copy.
+;
+; Pointer / buffer preconditions (caller contract):
+;   * When ptr != null and len > 0, caller guarantees [ptr, ptr+len) is
+;     readable. The helper CANNOT detect a non-null pointer whose length
+;     extends past its object (no "one-past" detection).
+;   * null + len==0 denotes empty; null + len!=0 is API failure (2).
+;   * Negative lengths, size overflow (len+1 / a+b), need > CAP, alloc
+;     failure, embedded NUL, and refused signed specials -> 2.
+;   * Lifetime: inputs must remain valid for the duration of the call;
+;     scratch is allocated and freed inside the call (no returned pointers).
+;   * Ownership: caller owns input buffers; helper does not free them.
+;   * Capacity: WAM_STRNUM_SLICE_SCRATCH_CAP = 65536 (need = alen+blen+2).
+;   * Reentrancy: per-call malloc/free scratch is reentrant if the host
+;     allocator is; no process-global slice buffer is used.
+;
+; Refusal spellings (gawk 5.2.1 LC_ALL=C strnum specials; whole-token):
+;   optional leading/trailing ASCII whitespace (space/tab/LF/VT/FF/CR =
+;   9..13,32); required sign '+' or '-'; then case-insensitive keyword
+;   "inf" | "nan" ONLY (not "infinity" — gawk field typeof is string /
+;   lexical for ±infinity). Unsigned inf/nan/NAN stay lexical (not refused).
+;   Trailing junk (+infx) is lexical, not refused. Future callers MUST
+;   define how return code 2 is handled — do NOT treat 2 as an ordinary
+;   comparison result.
+;
+; Returns i32: -1/0/1 comparison sign, or 2 = refusal/API failure.
+
+; Explicit hard cap on scratch need (alen + blen + 2).
+; Keep in sync with docs/design/PLAWK_STAGE_A2E_RUNTIME_PORT.md.
+
+{{#test_hooks}}
+; TEST-ONLY hooks (not emitted by production emit_awk_strnum_cmp_slices_runtime).
+; Alloc-fail inject defaults false; scan counter proves overflow/cap never scan.
+@wam_strnum_slice_alloc_fail = global i1 false
+@wam_strnum_slice_scan_count = global i64 0
+{{/test_hooks}}
+
+define i8* @wam_strnum_slice_alloc(i64 %n) {
+entry:
+{{#test_hooks}}
+  %af = load i1, i1* @wam_strnum_slice_alloc_fail
+  br i1 %af, label %af.fail, label %af.ok
+af.fail:
+  ret i8* null
+af.ok:
+{{/test_hooks}}
+  %p = call i8* @malloc(i64 %n)
+  ret i8* %p
+}
+
+define void @wam_strnum_slice_free(i8* %p) {
+entry:
+  %null = icmp eq i8* %p, null
+  br i1 %null, label %done, label %do_free
+do_free:
+  call void @free(i8* %p)
+  br label %done
+done:
+  ret void
+}
+
+; True if byte is ASCII isspace: space/tab/LF/VT/FF/CR (9..13 or 32).
+define i1 @wam_strnum_slice_is_ws(i8 %c) {
+entry:
+  %sp = icmp eq i8 %c, 32
+  %lo = icmp uge i8 %c, 9
+  %hi = icmp ule i8 %c, 13
+  %ctrl = and i1 %lo, %hi
+  %ws = or i1 %sp, %ctrl
+  ret i1 %ws
+}
+
+; True if [ptr,ptr+len) contains a 0 byte. len==0 -> false.
+; Only called after capacity validation on scratch copies.
+define i1 @wam_strnum_slice_has_nul(i8* %ptr, i64 %len) {
+entry:
+{{#test_hooks}}
+  %sc0 = load i64, i64* @wam_strnum_slice_scan_count
+  %sc1 = add i64 %sc0, 1
+  store i64 %sc1, i64* @wam_strnum_slice_scan_count
+{{/test_hooks}}
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %no, label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %inext, %step ]
+  %done = icmp uge i64 %i, %len
+  br i1 %done, label %no, label %load
+load:
+  %p = getelementptr i8, i8* %ptr, i64 %i
+  %c = load i8, i8* %p
+  %is0 = icmp eq i8 %c, 0
+  br i1 %is0, label %yes, label %step
+step:
+  %inext = add i64 %i, 1
+  br label %loop
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}
+
+; True if NUL-terminated %s is a refused signed special (+/- inf/nan).
+; Whitespace: ASCII isspace (9..13,32). Does NOT refuse ±infinity (gawk lexical).
+define i1 @wam_strnum_slice_is_refused_special(i8* %s) {
+entry:
+  br label %skip_ws
+skip_ws:
+  %p0 = phi i8* [ %s, %entry ], [ %pn, %skip_step ]
+  %c0 = load i8, i8* %p0
+  %ws0 = call i1 @wam_strnum_slice_is_ws(i8 %c0)
+  br i1 %ws0, label %skip_step, label %sign
+skip_step:
+  %pn = getelementptr i8, i8* %p0, i64 1
+  br label %skip_ws
+sign:
+  %is_plus = icmp eq i8 %c0, 43
+  %is_minus = icmp eq i8 %c0, 45
+  %has_sign = or i1 %is_plus, %is_minus
+  br i1 %has_sign, label %after_sign, label %no
+after_sign:
+  %p1 = getelementptr i8, i8* %p0, i64 1
+  %c1 = load i8, i8* %p1
+  %c1u = and i8 %c1, 223
+  %is_i = icmp eq i8 %c1u, 73
+  %is_n = icmp eq i8 %c1u, 78
+  br i1 %is_i, label %inf1, label %try_nan
+try_nan:
+  br i1 %is_n, label %nan1, label %no
+inf1:
+  ; Match whole-token "inf" only (I-N-F). "infinity" is NOT refused.
+  %p2 = getelementptr i8, i8* %p1, i64 1
+  %c2 = load i8, i8* %p2
+  %c2u = and i8 %c2, 223
+  %is_n_inf = icmp eq i8 %c2u, 78
+  br i1 %is_n_inf, label %inf2, label %no
+inf2:
+  %p3 = getelementptr i8, i8* %p2, i64 1
+  %c3 = load i8, i8* %p3
+  %c3u = and i8 %c3, 223
+  %is_f = icmp eq i8 %c3u, 70
+  br i1 %is_f, label %inf3, label %no
+inf3:
+  %p4 = getelementptr i8, i8* %p3, i64 1
+  br label %trail_from_p4
+nan1:
+  %np2 = getelementptr i8, i8* %p1, i64 1
+  %nc2 = load i8, i8* %np2
+  %nc2u = and i8 %nc2, 223
+  %is_a = icmp eq i8 %nc2u, 65
+  br i1 %is_a, label %nan2, label %no
+nan2:
+  %np3 = getelementptr i8, i8* %np2, i64 1
+  %nc3 = load i8, i8* %np3
+  %nc3u = and i8 %nc3, 223
+  %is_n3 = icmp eq i8 %nc3u, 78
+  br i1 %is_n3, label %nan3, label %no
+nan3:
+  %np4 = getelementptr i8, i8* %np3, i64 1
+  br label %trail_from_np4
+trail_from_p4:
+  br label %trail_loop
+trail_from_np4:
+  br label %trail_loop
+trail_loop:
+  %tp = phi i8* [ %p4, %trail_from_p4 ], [ %np4, %trail_from_np4 ], [ %tpn, %trail_step ]
+  %tc = load i8, i8* %tp
+  %tend = icmp eq i8 %tc, 0
+  br i1 %tend, label %yes, label %trail_blank
+trail_blank:
+  %tws = call i1 @wam_strnum_slice_is_ws(i8 %tc)
+  br i1 %tws, label %trail_step, label %no
+trail_step:
+  %tpn = getelementptr i8, i8* %tp, i64 1
+  br label %trail_loop
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}
+
+define i32 @wam_strnum_cmp_slices(i8* %ap, i64 %alen, i8* %bp, i64 %blen) {
+entry:
+  ; --- Phase 1: pointer / length validation (no buffer loads) ---
+  %ss.ap_null = icmp eq i8* %ap, null
+  %ss.alen_zero = icmp eq i64 %alen, 0
+  %ss.a_empty = and i1 %ss.ap_null, %ss.alen_zero
+  %ss.a_present = icmp ne i8* %ap, null
+  %ss.a_valid_ptr = or i1 %ss.a_empty, %ss.a_present
+  %ss.bp_null = icmp eq i8* %bp, null
+  %ss.blen_zero = icmp eq i64 %blen, 0
+  %ss.b_empty = and i1 %ss.bp_null, %ss.blen_zero
+  %ss.b_present = icmp ne i8* %bp, null
+  %ss.b_valid_ptr = or i1 %ss.b_empty, %ss.b_present
+  %ss.ptrs_valid = and i1 %ss.a_valid_ptr, %ss.b_valid_ptr
+  %ss.alen_negative = icmp slt i64 %alen, 0
+  %ss.blen_negative = icmp slt i64 %blen, 0
+  %ss.any_negative = or i1 %ss.alen_negative, %ss.blen_negative
+  %ss.lengths_valid = xor i1 %ss.any_negative, true
+  %ss.args_valid = and i1 %ss.ptrs_valid, %ss.lengths_valid
+  br i1 %ss.args_valid, label %ss.size_a, label %ss.fail
+
+ss.size_a:
+  %ss.after_a = add i64 %alen, 1
+  %ss.after_a_ok = icmp ugt i64 %ss.after_a, %alen
+  br i1 %ss.after_a_ok, label %ss.size_b, label %ss.fail
+
+ss.size_b:
+  %ss.before_b_nul = add i64 %ss.after_a, %blen
+  %ss.with_b_ok = icmp uge i64 %ss.before_b_nul, %ss.after_a
+  br i1 %ss.with_b_ok, label %ss.size_final, label %ss.fail
+
+ss.size_final:
+  %ss.need = add i64 %ss.before_b_nul, 1
+  %ss.need_ok = icmp ugt i64 %ss.need, %ss.before_b_nul
+  br i1 %ss.need_ok, label %ss.cap_check, label %ss.fail
+
+ss.cap_check:
+  ; WAM_STRNUM_SLICE_SCRATCH_CAP = 65536
+  %ss.over_cap = icmp ugt i64 %ss.need, 65536
+  br i1 %ss.over_cap, label %ss.fail, label %ss.alloc
+
+ss.alloc:
+  %ss.buf = call i8* @wam_strnum_slice_alloc(i64 %ss.need)
+  %ss.alloc_failed = icmp eq i8* %ss.buf, null
+  br i1 %ss.alloc_failed, label %ss.fail, label %ss.copy_a_check
+
+; --- Phase 2: copy into scratch, THEN NUL scan / specials (safe lengths) ---
+ss.copy_a_check:
+  br i1 %ss.alen_zero, label %ss.term_a, label %ss.copy_a
+ss.copy_a:
+  call void @llvm.memcpy.p0i8.p0i8.i64(i8* %ss.buf, i8* %ap, i64 %alen, i1 false)
+  br label %ss.term_a
+ss.term_a:
+  %ss.a_nul = getelementptr i8, i8* %ss.buf, i64 %alen
+  store i8 0, i8* %ss.a_nul
+  %ss.b_dst = getelementptr i8, i8* %ss.a_nul, i64 1
+  br i1 %ss.blen_zero, label %ss.term_b, label %ss.copy_b
+ss.copy_b:
+  call void @llvm.memcpy.p0i8.p0i8.i64(i8* %ss.b_dst, i8* %bp, i64 %blen, i1 false)
+  br label %ss.term_b
+ss.term_b:
+  %ss.b_nul = getelementptr i8, i8* %ss.b_dst, i64 %blen
+  store i8 0, i8* %ss.b_nul
+  br i1 %ss.alen_zero, label %ss.nul_b, label %ss.nul_a_scan
+ss.nul_a_scan:
+  %ss.a_has_nul = call i1 @wam_strnum_slice_has_nul(i8* %ss.buf, i64 %alen)
+  br i1 %ss.a_has_nul, label %ss.fail_free, label %ss.nul_b
+ss.nul_b:
+  br i1 %ss.blen_zero, label %ss.check_a_ref, label %ss.nul_b_scan
+ss.nul_b_scan:
+  %ss.b_has_nul = call i1 @wam_strnum_slice_has_nul(i8* %ss.b_dst, i64 %blen)
+  br i1 %ss.b_has_nul, label %ss.fail_free, label %ss.check_a_ref
+ss.check_a_ref:
+  %ss.a_ref = call i1 @wam_strnum_slice_is_refused_special(i8* %ss.buf)
+  br i1 %ss.a_ref, label %ss.fail_free, label %ss.check_b
+ss.check_b:
+  %ss.b_ref = call i1 @wam_strnum_slice_is_refused_special(i8* %ss.b_dst)
+  br i1 %ss.b_ref, label %ss.fail_free, label %ss.compare
+ss.compare:
+  %ss.result = call i32 @wam_strnum_cmp(i8* %ss.buf, i8 1, i8* %ss.b_dst, i8 1)
+  call void @wam_strnum_slice_free(i8* %ss.buf)
+  ret i32 %ss.result
+
+ss.fail_free:
+  call void @wam_strnum_slice_free(i8* %ss.buf)
+  br label %ss.fail
+ss.fail:
+  ret i32 2
+}

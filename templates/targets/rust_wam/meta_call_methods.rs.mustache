@@ -776,7 +776,11 @@
         };
         let catcher = self.get_reg_raw_r(Reg::a(2)).unwrap_or(Value::Uninit);
         let mark = self.trail.len();
-        if self.unify(&catcher, &ball) {
+        // The catcher gets a copy of the ball with fresh variables, as throw/1
+        // makes one. It is made here and not at the throw, because the catch
+        // rewinds `var_counter`: a name given before could be given again.
+        let copy = Self::copy_term_walk(&mut self.var_counter, &mut std::collections::HashMap::new(), &ball);
+        if self.unify(&catcher, &copy) {
             let recovery = self.get_reg_raw_r(Reg::a(3)).unwrap_or(Value::Uninit);
             let recovery = self.deref_heap(&self.deref_var(&recovery));
             self.call_goal(&recovery, is_call)

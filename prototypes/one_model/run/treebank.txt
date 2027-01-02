@@ -1,0 +1,23 @@
+python check_treebank.py <file> [--genres bio,voyage,textbook,academic,news] --part k 4 --counts ...; then --add. Jan 2, 2027.
+PUD: git a697bab43d4111073356de0df5802488bca3de7e. GUM: git 8e168382a25686ca6253deb7c4ef839494ddb154. spaCy 3.8.21, en_core_web_md 3.8.0, SWI-Prolog 9.0.4.
+Reader: the trained files as pinned in ../clause_rules/artifacts.json, the same before and after. Before: the rules at efcaf3973. Now: the rules of this commit.
+
+befc5e901b58732f2308b1aac5cdd804d938362ab31c9fe400c61c28e8e155d8 en_pud-ud-test.conllu: 1000 sentences, 0 left out because their words aren't in the text , 80 because they have no verb that counts, 920 used
+before
+ours       verbs missed 373 of 1994 | subjects: found 75.8% of 1582 (strict 72.5%), right when said 91.7% of 1307 | objects: found 72.8% of 856 (strict 72.0%), right when said 87.9% of 709
+           actions said: 1621 on these verbs, 221 on verbs left out, 20 on no verb, 0 twice, 0 nowhere | names nowhere 0 | a subject where the treebank has none 314 | "by" found 40 of 86
+now
+ours       verbs missed 310 of 1994 | subjects: found 78.6% of 1582 (strict 75.2%), right when said 91.9% of 1353 | objects: found 76.4% of 856 (strict 75.5%), right when said 87.2% of 750
+           actions said: 1684 on these verbs, 229 on verbs left out, 23 on no verb, 0 twice, 0 nowhere | names nowhere 0 | a subject where the treebank has none 331 | "by" found 52 of 86
+spaCy      verbs missed 39 of 1994 | subjects: found 91.1% of 1582 (strict 87.3%), right when said 95.2% of 1513 | objects: found 91.5% of 856 (strict 90.4%), right when said 88.6% of 884
+           actions said: 1955 on these verbs, 311 on verbs left out, 33 on no verb, 10 twice, 0 nowhere | names nowhere 0 | a subject where the treebank has none 282 | "by" found 61 of 86
+
+40854b004a1475412c8cdd0ba9536d77e4876467238d8e035718dd33bd29c1e3 en_gum-ud-test.conllu: 431 sentences, 0 left out because their words aren't in the text , 97 because they have no verb that counts, 334 used
+before
+ours       verbs missed 155 of 704 | subjects: found 70.3% of 499 (strict 67.5%), right when said 89.1% of 394 | objects: found 70.4% of 318 (strict 70.1%), right when said 88.9% of 252
+           actions said: 549 on these verbs, 91 on verbs left out, 8 on no verb, 0 twice, 0 nowhere | names nowhere 0 | a subject where the treebank has none 155 | "by" found 12 of 32
+now
+ours       verbs missed 137 of 704 | subjects: found 73.9% of 499 (strict 70.5%), right when said 90.2% of 409 | objects: found 72.3% of 318 (strict 72.0%), right when said 88.1% of 261
+           actions said: 567 on these verbs, 92 on verbs left out, 9 on no verb, 0 twice, 0 nowhere | names nowhere 0 | a subject where the treebank has none 158 | "by" found 16 of 32
+spaCy      verbs missed 19 of 704 | subjects: found 90.0% of 499 (strict 86.8%), right when said 93.5% of 480 | objects: found 88.4% of 318 (strict 88.1%), right when said 89.2% of 315
+           actions said: 685 on these verbs, 122 on verbs left out, 11 on no verb, 0 twice, 0 nowhere | names nowhere 0 | a subject where the treebank has none 137 | "by" found 22 of 32
