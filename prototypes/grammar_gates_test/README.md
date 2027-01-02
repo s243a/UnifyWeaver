@@ -14,6 +14,7 @@ The test that [PLAN.md](PLAN.md) describes. **Practice is judged, the test is no
 | `calibrate.py` | The whole procedure on planted answers |
 | `fit_bert.py`, `ask.pl` | How well each of the two fits the blank, and John's questions as blanks in templates. For practice |
 | `reading.py`, `practice.py`, `READING.md` | Sends each packet to one new session with a receipt, checks the receipts, and ties the penalties to them |
+| `calibrate_settled.py`, `CALIBRATION.md` | The calibration again, with the settled penalties, and what stops us |
 | `vectors.py` | The numbers of practice's sentences, and the penalties from them, on the machine that has the model. Ran once, don't run it again |
 | `rebuild.py`, `places.json` | Practice's packets again from the public corpus, for the PC: only where each sentence is, not what it says |
 | `replay.py` | Would the logs of earlier readings have passed the checks on logs? |

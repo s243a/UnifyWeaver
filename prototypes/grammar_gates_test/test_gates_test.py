@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -364,6 +365,53 @@ class Vectors(unittest.TestCase):
         for bad, ids in (({'a': good}, 'ab'), ({'b': good, 'a': good}, 'ab'), ({'a': good[1:]}, 'a'), ({'a': [2.0] + good[1:]}, 'a'), ({'a': good[:-1] + [float('nan')]}, 'a'), ({'a': good[:-1] + [None]}, 'a')):
             with self.assertRaises(SystemExit):
                 vectors.sound(bad, list(ids))
+
+
+class Settled(unittest.TestCase):
+    def test_shares_come_out(self):
+        import calibrate_settled as c
+        rng = np.random.default_rng(0)
+        for spread in c.SPREADS:
+            for a, b in c.RIGHT.values():
+                odds = c.start(a / b, spread) + rng.normal(0, spread, 400000) + rng.normal(0, c.VERB, 400000)
+                self.assertAlmostEqual((1 / (1 + np.exp(-odds))).mean(), a / b, delta=.002)
+
+    def test_practice_shares(self):
+        """Counted again from the committed votes."""
+        import calibrate_settled as c
+        with open(f'{HERE}/run/practice_votes.json') as f:
+            said = score.decided('practice', json.load(f)['A'])
+        one = [x for x in score.ROSTER if x['part'] == 'practice' and x['group'] == 'one']
+        for rule, share in c.RIGHT.items():
+            here = [said[x['id']] for x in one if x['uses'][0]['rule'] == rule]
+            self.assertEqual(share, (here.count('right'), here.count('right') + here.count('wrong')))
+        every = [said[x['id']] for x in one]
+        self.assertEqual((c.BROKEN, c.UNSURE), (every.count('broken') / 481, every.count('unsure') / 481))
+
+    def test_same_procedure(self):
+        """The settled numbers and every draw, and a run is the same again."""
+        import calibrate_settled as c
+        seen = []
+        with mock.patch.object(score, 'main_question', lambda keep, y, penalty, draws=None: seen.append((len(keep), y.tolist(), penalty, draws)) or ((.1, .1, .1), (.1, .1, .1), 'the microtheories help')):
+            a, b = c.one(3, 7), c.one(3, 7)
+        self.assertEqual(a, b)
+        self.assertEqual(seen[0], seen[1])
+        self.assertEqual(seen[0][2:], (c.settled(), None))
+        self.assertEqual(score.SETTINGS['draws'], 10000)
+        self.assertEqual(len(score.DEALS), 20)
+
+    def test_summary(self):
+        import calibrate_settled as c
+        def rows(none, clear, under=0):
+            return [{'spread': s, 'run': n, 'claim': 'the microtheories help' if n < {0.0: none, 1.0: clear}.get(s, 50) else 'inconclusive', 'first': [0, 0, 0], 'second': [0, 0, 0],
+                     'under': ['wrong'] if s == 1 and n < under else [], 'right': dict.fromkeys(c.RIGHT, .5)} for s in c.SPREADS for n in range(c.RUNS)]
+        for args, good in (((10, 160), True), ((11, 160), False), ((10, 159), False), ((0, 165, 5), True), ((0, 164, 5), False)):
+            self.assertEqual(c.summed(rows(*args))['the test may be read as planned'], good, args)
+        self.assertEqual(c.summed(rows(0, 165, 5))['table'][3]['stopped by a floor'], 5)
+        for bad in (rows(0, 200)[1:], rows(0, 200) + rows(0, 200)[:1]):
+            with self.assertRaises(SystemExit):
+                c.summed(bad)
+        self.assertEqual(c.between(0, 200), [0.0, .019])
 
 
 if __name__ == '__main__':

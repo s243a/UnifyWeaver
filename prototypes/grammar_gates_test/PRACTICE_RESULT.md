@@ -43,10 +43,10 @@ They were picked once, on January 2, 2027, by `vectors.py` at `59cce48b`, and ar
 | strength | the learned link | 5 | 0.3, 1, 5 |
 | embedding | the rival without rules | 10 | 10, 30, 100 |
 
-A higher penalty holds a part closer to doing nothing. **The microtheories and the link got the strongest hold that was on offer**, so on practice they were only trusted a little. Practice has few verbs of each kind, so this is a hint and not a result. Nothing was changed because of it.
+A higher penalty holds a part closer to doing nothing. **The microtheories and the link got the strongest hold that was on offer**, so on practice they were only trusted a little. That says what practice preferred among these values. It isn't evidence that there is no effect, since practice has few verbs of each kind. Nothing was changed because of it.
 
 ## What comes next
 
-Before the test is read, the calibration is repeated and everything is frozen. Then the test verbs are judged, once. None of that has been done.
+Before the test is read, the calibration is repeated ([CALIBRATION.md](CALIBRATION.md)) and everything is frozen. Then the test verbs are judged, once. None of that has been done.
 
 A correction to `READING.md`, which is pinned and so stays as it was: the earlier logs that the new checks had to pass were 37, not 35. On the day of the reading there were 40, and all passed.
