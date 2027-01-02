@@ -48,6 +48,10 @@ REFUSED = {("wide_simplewiki", "near3/8", b): "list_items_past_limit(71049,max_i
 # Said before any run: worth keeping if `groups` is this much faster than `one` on
 # Simple English, end to end at the largest batch, for either predicate.
 KEEP, KEEP_AT, KEEP_PREDS = 1.3, 262144, ("related/3", "closest_agg/3")
+# The run that decides, which is what `gpu` does by default.
+DATA = ("wide_simplewiki", "wide_enwiki")
+DECIDES = {"roster": [[d, p] for d in DATA for p in PREDS], "builds": list(BUILDS), "R": [16384, 262144],
+           "warmups": 3, "trials": 15, "dry_run": False}
 
 
 def groups_text(data: str, build: str) -> Optional[str]:
@@ -262,7 +266,7 @@ def gpu_job(data: str, pred: str, builds: Sequence[str], sizes_: Sequence[int], 
            "builds": {b: {"plan": m.plan, "text": m.text} for b, m in made.items()},
            "rows": rows, "want": [seen[tuple(r)] for r in rows],
            "edges": edges, "edges_want": [seen[tuple(r)] for r in edges]}
-    return job, refused, {b: round(m.lower_s + m.emit_s, 2) for b, m in made.items()}
+    return job, refused, {b: round(m.lower_s, 2) for b, m in made.items()}
 
 
 def at_commit(wanted: Optional[str]) -> str:
@@ -273,36 +277,44 @@ def at_commit(wanted: Optional[str]) -> str:
     return at
 
 
-def problems(job: Dict[str, Any], res: Dict[str, Any], dry_run: bool) -> List[str]:
-    """What a child's receipt lacks or has wrong. Empty: every build that was
-    asked for checked every row, and has every trial of every batch."""
+def expected(data: str, pred: str, job: Dict[str, Any], refused: Dict[str, str]) -> Dict[str, Any]:
+    """What the job's receipt has to say, written down before anything is timed."""
+    return {"data": data, "pred": pred, "refused": refused, "rows": len(job["rows"]) + len(job["edges"]),
+            "kernels": {b: sum(m["status"] == "available" and m["kind"] == M.LOWERED for m in spec["plan"]["methods"])
+                        for b, spec in job["builds"].items()},
+            "sha256": {k: N.digest(job[k]) for k in ("facts", "rows", "want", "edges", "edges_want", "builds")},
+            "rows_sha256": {str(n): N.digest(job["rows"][:n]) for n in job["R"]},
+            "answers_sha256": {str(n): N.digest(job["want"][:n]) for n in job["R"]}}
+
+
+def problems(want: Dict[str, Any], trials: int, dry_run: bool, res: Dict[str, Any]) -> List[str]:
+    """What a child's receipt lacks or has wrong, by ``expected``. Empty: every build
+    that was asked for checked every row, and has every trial of every batch."""
     bad: List[str] = []
-    fine = lambda v: isinstance(v, (int, float)) and math.isfinite(v) and v >= 0          # noqa: E731
-    if (res.get("device") == "cpu (simulator)") != dry_run:
+    fine = lambda v: type(v) in (int, float) and math.isfinite(v) and v >= 0          # noqa: E731
+    if not res.get("device") or (res["device"] == "cpu (simulator)") != dry_run:
         bad.append(f"device {res.get('device')}")
-    if set(res.get("builds", {})) != set(job["builds"]):
-        bad.append(f"builds {sorted(res.get('builds', {}))}, not {sorted(job['builds'])}")
-    want_rows = {str(n): N.digest(job["rows"][:n]) for n in job["R"]}
-    want_out = {str(n): N.digest(job["want"][:n]) for n in job["R"]}
-    if res.get("rows_sha256") != want_rows:
+    if set(res.get("builds", {})) != set(want["kernels"]):
+        bad.append(f"builds {sorted(res.get('builds', {}))}, not {sorted(want['kernels'])}")
+    if res.get("rows_sha256") != want["rows_sha256"]:
         bad.append("the batches are not the job's")
     for b, one in res.get("builds", {}).items():
-        kernels = len([m for m in job["builds"][b]["plan"]["methods"] if m["status"] == "available" and m["kind"] == M.LOWERED])
-        if (one.get("wrong"), one.get("checked")) != (0, len(job["rows"]) + len(job["edges"])):
-            bad.append(f"{b}: {one.get('wrong')} of {one.get('checked')} rows wrong")
-        if len(one.get("jit_s", [])) != kernels or not all(map(fine, [one.get("tables_s"), *one.get("jit_s", [])])):
-            bad.append(f"{b}: loading {one.get('tables_s')}, {one.get('jit_s')}")
-        if set(one.get("ms", {})) != set(want_rows):
+        kernels = want["kernels"].get(b, 0)
+        if (one.get("wrong"), one.get("checked")) != (0, want["rows"]):
+            bad.append(f"{b}: {one.get('wrong')} of {one.get('checked')} rows wrong, and {want['rows']} to check")
+        if len(one.get("jit_s", [])) != kernels or not all(map(fine, [one.get("chain_s"), one.get("tables_s"), *one.get("jit_s", [])])):
+            bad.append(f"{b}: loading {one.get('chain_s')}, {one.get('tables_s')}, {one.get('jit_s')}")
+        if set(one.get("ms", {})) != set(want["rows_sha256"]):
             bad.append(f"{b}: batches {sorted(one.get('ms', {}))}")
         for n, ms in one.get("ms", {}).items():
-            for k in ("device", "end_to_end"):
+            for k in ("resident", "end_to_end"):
                 v = ms.get(k, [])
-                if len(v) != job["trials"] or not all(fine(t) and t > 0 for t in v):
+                if len(v) != trials or not all(fine(t) and t > 0 for t in v):
                     bad.append(f"{b}: {k} trials at {n}: {v}")
-        if one.get("answers_sha256") != want_out:
+        if one.get("answers_sha256") != want["answers_sha256"]:
             bad.append(f"{b}: other answers after the trials")
         if kernels > 1:
-            for n in want_rows:
+            for n in want["rows_sha256"]:
                 got, steps = one.get("rows", {}).get(n, {}), one.get("steps_ms", {}).get(n, {})
                 if sum(got.get("start", [])) != int(n) or len(got.get("moved_on", [])) != kernels:
                     bad.append(f"{b}: rows by method at {n}: {got}")
@@ -311,7 +323,7 @@ def problems(job: Dict[str, Any], res: Dict[str, Any], dry_run: bool) -> List[st
     return bad
 
 
-def run_child(job: Dict[str, Any], dry_run: bool, wall_cap_s: float) -> Dict[str, Any]:
+def run_child(job: Dict[str, Any], want: Dict[str, Any], dry_run: bool, wall_cap_s: float) -> Dict[str, Any]:
     """The child's receipt, or ``Stop``."""
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
         json.dump(job, fh)
@@ -324,7 +336,7 @@ def run_child(job: Dict[str, Any], dry_run: bool, wall_cap_s: float) -> Dict[str
     finally:
         os.unlink(fh.name)
     found = [json.loads(l[7:]) for l in done.stdout.splitlines() if l.startswith("RESULT ")]
-    bad = problems(job, found[0], dry_run) if len(found) == 1 else [f"{len(found)} receipts"]
+    bad = problems(want, job["trials"], dry_run, found[0]) if len(found) == 1 else [f"{len(found)} receipts"]
     if done.returncode or bad:
         raise Stop(f"exit {done.returncode}: {'; '.join(bad)[:1500]} {done.stderr[-1500:]}")
     return found[0]
@@ -336,24 +348,25 @@ def gpu_stage(args) -> bool:
     if not args.dry_run and not (R.HAVE_TORCH and R.torch.cuda.is_available()):
         print("no CUDA device: --dry-run runs the simulator instead (slow)", file=sys.stderr)
         return False
-    if args.out and Path(args.out).exists():
-        print(f"{args.out} exists: gpu needs a new file", file=sys.stderr)
-        return False
+    if args.out:
+        try:
+            open(args.out, "x").close()
+        except FileExistsError:
+            print(f"{args.out} exists: gpu needs a new file", file=sys.stderr)
+            return False
     roster = [[d, p] for d in args.data for p in args.preds]
-    head = {"kind": "gpu_start", "roster": roster, "builds": args.builds, "R": args.R, "warmups": args.warmups,
-            "trials": args.trials, "dry_run": args.dry_run}
     done = 0
     try:
-        head["commit"] = N.commit() if args.dry_run else at_commit(args.commit)
+        commit = N.commit() if args.dry_run else at_commit(args.commit)
         if not args.dry_run and not args.out:
             raise Stop("--out is needed")
         made = [gpu_job(d, p, args.builds, args.R, args.warmups, args.trials) for d, p in roster]
-        N.emit(head, args.out)
-        for (data, pred), (job, refused, prepared) in zip(roster, made):
-            res = run_child(job, args.dry_run, args.wall_cap_s)
-            N.emit({"kind": "gpu", "data": data, "pred": pred, "commit": head["commit"], "refused": refused,
-                    "lower_emit_s": prepared,
-                    "sha256": {k: N.digest(job[k]) for k in ("facts", "rows", "want", "edges", "builds")}, **res}, args.out)
+        wants = [expected(d, p, job, refused) for (d, p), (job, refused, _) in zip(roster, made)]
+        N.emit({"kind": "gpu_start", "commit": commit, "roster": roster, "builds": args.builds, "R": args.R,
+                "warmups": args.warmups, "trials": args.trials, "dry_run": args.dry_run, "expected": wants}, args.out)
+        for (data, pred), (job, _, lower_s), want in zip(roster, made, wants):
+            res = run_child(job, want, args.dry_run, args.wall_cap_s)
+            N.emit({"kind": "gpu", "data": data, "pred": pred, "commit": commit, "lower_s": lower_s, **res}, args.out)
             done += 1
         if not args.dry_run:
             at_commit(args.commit)
@@ -369,12 +382,14 @@ class Build1:
     """A build in the child: how to run it, and what loading it took."""
 
     def __init__(self, spec: Dict[str, Any], facts: str, dev, sync) -> None:
+        t = time.perf_counter()
         self.op = op = M.MethodChainOp(chain(spec["plan"], facts, spec["text"]))
+        chain_s = time.perf_counter() - t                  # writing the PTX, on the CPU
         t = time.perf_counter()
         op.op._tables_on(dev)
         op.starts(R.torch.zeros((1, len(op.op.rp.head_inputs)), dtype=R.torch.int64, device=dev))
         sync()
-        self.load = {"tables_s": round(time.perf_counter() - t, 4), "jit_s": []}
+        self.load = {"chain_s": round(chain_s, 4), "tables_s": round(time.perf_counter() - t, 4), "jit_s": []}
         for one in op.ops:
             t = time.perf_counter()
             if dev.type == "cuda":
@@ -390,7 +405,8 @@ class Build1:
         return r["outputs"], r["bad"], r["status"]
 
     def steps(self, x, sync) -> Dict[str, float]:
-        """Milliseconds by step, each one waited for, so their sum is over the op's time."""
+        """Milliseconds by step, each one waited for. To see where time goes: with the
+        waits they are not parts that add up to the call's."""
         ms: Dict[str, float] = collections.defaultdict(float)
         sync()
         last = [time.perf_counter()]
@@ -414,7 +430,10 @@ def answers(got) -> List[List[Any]]:
 
 
 def child(path: str, dry_run: bool) -> int:
-    """Check every row in every build, then time; nothing is timed after a wrong row."""
+    """Check every row in every build, then time; nothing is timed after a wrong row.
+    ``resident`` is the wall time of the checked call on inputs that are on the card,
+    waited for, with its read-backs and the host's rows: not the kernels' alone.
+    ``end_to_end`` is from inputs to answers in the host's memory."""
     torch = R.torch
     job = json.loads(Path(path).read_text())
     if not dry_run and not torch.cuda.is_available():
@@ -441,7 +460,7 @@ def child(path: str, dry_run: bool) -> int:
         host = torch.tensor(job["rows"][:size], dtype=torch.int64)
         res["rows_sha256"][str(size)] = N.digest(host.tolist())
         x = host.to(dev)
-        got = {b: {"device": [], "end_to_end": []} for b in builds}
+        got = {b: {"resident": [], "end_to_end": []} for b in builds}
         for run in builds.values():
             for _ in range(job["warmups"]):
                 run(x)
@@ -452,7 +471,7 @@ def child(path: str, dry_run: bool) -> int:
                 t = time.perf_counter()
                 builds[b](x)
                 sync()
-                got[b]["device"].append(round((time.perf_counter() - t) * 1e3, 5))
+                got[b]["resident"].append(round((time.perf_counter() - t) * 1e3, 5))
                 t = time.perf_counter()
                 last[b] = [v.cpu() for v in builds[b](host.to(dev))]
                 got[b]["end_to_end"].append(round((time.perf_counter() - t) * 1e3, 5))
@@ -504,18 +523,54 @@ def report(paths: Sequence[str]) -> bool:
     return report_gpu(recs) if any(r["kind"].startswith("gpu") for r in recs) else True
 
 
+def receipt_problems(recs: Sequence[Dict[str, Any]]) -> List[str]:
+    """Why these lines are not one whole run that did what its first line says."""
+    start, jobs, end = recs[0], recs[1:-1], recs[-1]
+    if start["kind"] != "gpu_start" or end["kind"] != "gpu_end":
+        return [f"it did not get to its end: {end.get('why', 'parts are missing')}"]
+    try:
+        bad = []
+        asked = [[w["data"], w["pred"]] for w in start["expected"]]
+        if not asked == start["roster"] == [[r["data"], r["pred"]] for r in jobs]:
+            bad.append("its jobs are not those of its roster")
+        if (end["done"], end["of"]) != (len(asked), len(asked)):
+            bad.append(f"it ended with {end['done']} of {end['of']} jobs")
+        if len({r["device"] for r in jobs}) != 1:
+            bad.append("its jobs are not from one device")
+        for w, r in zip(start["expected"], jobs):
+            at = f"{r['data']} {r['pred']}: "
+            if r["commit"] != start["commit"]:
+                bad.append(at + f"commit {r['commit']}")
+            if set(w["kernels"]) | set(w["refused"]) != set(start["builds"]) or set(w["kernels"]) & set(w["refused"]):
+                bad.append(at + "its builds are not those asked for")
+            if set(w["rows_sha256"]) != set(map(str, start["R"])):
+                bad.append(at + "its batches are not those asked for")
+            known = {b: why for (d, p, b), why in REFUSED.items() if [d, p] == [w["data"], w["pred"]] and b in start["builds"]}
+            if set(w["refused"]) != set(known) or any(why not in w["refused"][b] for b, why in known.items()):
+                bad.append(at + f"refused {w['refused']}")
+            if set(r["lower_s"]) != set(w["kernels"]):
+                bad.append(at + f"lowering times {r['lower_s']}")
+            bad += [at + p for p in problems(w, start["trials"], start["dry_run"], r)]
+        return bad
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        return [f"a part is missing or malformed: {exc!r}"]
+
+
 def report_gpu(recs: Sequence[Dict[str, Any]]) -> bool:
-    """A whole run only: one start, one job for each of its roster, one end."""
+    """The times of one whole run, each part checked again. Whether it is worth
+    keeping is said for the default run on a card only."""
     recs = [r for r in recs if r["kind"].startswith("gpu")]
-    start, end = recs[0], recs[-1]
-    jobs = recs[1:-1]
-    if (start["kind"], end["kind"]) != ("gpu_start", "gpu_end") or [[r.get("data"), r.get("pred")] for r in jobs] != start["roster"]:
-        print("\nThe GPU run did not get to its end: " + str(end.get("why", "parts are missing")))
+    bad = receipt_problems(recs)
+    if bad:
+        print("\nNo times from this GPU run:\n" + "\n".join("- " + p[:300] for p in bad))
         return False
+    start, jobs = recs[0], recs[1:-1]
     med = lambda one, n, k: statistics.median(one["ms"][n][k])                          # noqa: E731
-    print(f"\n{jobs[0]['device']}, commit {start['commit']}, {start['trials']} trials. Median ms, device / end to end, and "
-          "how many times faster than `one` end to end:\n\n| data | predicate | build | wrong | tables, JIT s | batch | "
-          "device / end to end | faster | steps |\n|---|---|---|---|---|---:|---|---:|---|")
+    print(f"\n{jobs[0]['device']}, commit {start['commit']}, {start['trials']} trials. Median wall ms of the checked call, with its inputs "
+          "on the card / from host to host, and how many times faster than `one` from host to host. The steps are waited for one by "
+          "one, to see where time goes; they don't add up to the call's time.\n\n"
+          "| data | predicate | build | wrong | lowering, PTX, tables, JIT s | batch | on the card / host to host | faster | steps |\n"
+          "|---|---|---|---|---|---:|---|---:|---|")
     faster = {}
     for r in jobs:
         for n in map(str, start["R"]):
@@ -524,13 +579,14 @@ def report_gpu(recs: Sequence[Dict[str, Any]]) -> bool:
                     faster[r["data"], r["pred"], b, n] = med(r["builds"]["one"], n, "end_to_end") / med(one, n, "end_to_end")
                 gain = faster.get((r["data"], r["pred"], b, n))
                 steps = ", ".join(f"{k} {v:.2f}" for k, v in one["steps_ms"].get(n, {}).items())
-                print(f"| {r['data']} | `{r['pred']}` | {b} | {one['wrong']} of {one['checked']:,} | {one['tables_s']}, "
-                      f"{' + '.join(map(str, one['jit_s']))} | {int(n):,} | {med(one, n, 'device'):.2f} / {med(one, n, 'end_to_end'):.2f} | "
-                      f"{f'{gain:.2f}' if gain else '-'} | {steps} |")
-    asked = [faster.get(("wide_simplewiki", p, "groups", str(KEEP_AT))) for p in KEEP_PREDS]
-    if start["dry_run"] or None in asked:
-        print("\nNot the run that decides.")
+                print(f"| {r['data']} | `{r['pred']}` | {b} | {one['wrong']} of {one['checked']:,} | {r['lower_s'][b]}, {one['chain_s']}, "
+                      f"{one['tables_s']}, {' + '.join(map(str, one['jit_s']))} | {int(n):,} | {med(one, n, 'resident'):.2f} / "
+                      f"{med(one, n, 'end_to_end'):.2f} | {f'{gain:.2f}' if gain else '-'} | {steps} |")
+    other = [k for k, v in DECIDES.items() if start[k] != v]
+    if other or not re.fullmatch("[0-9a-f]{40}", start["commit"]):
+        print(f"\nNot the run that decides ({', '.join(other) or 'commit'}).")
     else:
+        asked = [faster["wide_simplewiki", p, "groups", str(KEEP_AT)] for p in KEEP_PREDS]
         print(f"\nWorth keeping ({KEEP} times faster for either): " + ", ".join(f"`{p}` {v:.2f}" for p, v in zip(KEEP_PREDS, asked))
               + f": {'yes' if max(asked) >= KEEP else 'no'}.")
     return True
@@ -544,14 +600,14 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("stage", choices=("sizes", "check", "gpu"))
     names = lambda s: s.split(",")                                                        # noqa: E731
-    ap.add_argument("--data", type=names, default=["wide_simplewiki", "wide_enwiki"])
+    ap.add_argument("--data", type=names, default=list(DATA))
     ap.add_argument("--preds", type=names, default=list(PREDS))
     ap.add_argument("--builds", type=names, default=list(BUILDS))
     ap.add_argument("--out")
     ap.add_argument("--jobs", type=int, default=4)
-    ap.add_argument("--R", type=lambda s: [int(v) for v in s.split(",")], default=[16384, 262144])
-    ap.add_argument("--warmups", type=int, default=3)
-    ap.add_argument("--trials", type=int, default=15)
+    ap.add_argument("--R", type=lambda s: [int(v) for v in s.split(",")], default=DECIDES["R"])
+    ap.add_argument("--warmups", type=int, default=DECIDES["warmups"])
+    ap.add_argument("--trials", type=int, default=DECIDES["trials"])
     ap.add_argument("--wall-cap-s", type=int, default=900)
     ap.add_argument("--commit", help="gpu: the full hash that HEAD must be")
     ap.add_argument("--dry-run", action="store_true")

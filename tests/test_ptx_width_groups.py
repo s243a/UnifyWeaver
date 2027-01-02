@@ -146,7 +146,8 @@ class BuildsTest(unittest.TestCase):
         res = json.loads(out.getvalue()[7:])
         self.assertEqual((code, [one["wrong"] for one in res["builds"].values()]), (3, [1] * 4))
         self.assertEqual([one["ms"] for one in res["builds"].values()], [{}] * 4)
-        self.assertEqual(sum("rows wrong" in p for p in G.problems(job, res, True)), 4)
+        want = G.expected("wide_simplewiki", "near/4", job, {})
+        self.assertEqual(sum("rows wrong" in p for p in G.problems(want, 3, True, res)), 4)
 
     @on_small
     def test_a_receipt_with_anything_missing_is_refused(self):
@@ -156,18 +157,19 @@ class BuildsTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(G.child(str(Path(d) / "job.json"), True), 0)
         text = out.getvalue()[7:]
-        self.assertEqual(G.problems(job, json.loads(text), True), [])
-        self.assertTrue(G.problems(job, {}, True))
-        self.assertTrue(G.problems(job, json.loads(text), False))          # the simulator is no card
+        want = G.expected("wide_simplewiki", "near/4", job, {})
+        self.assertEqual(G.problems(want, 3, True, json.loads(text)), [])
+        self.assertTrue(G.problems(want, 3, True, {}))
+        self.assertTrue(G.problems(want, 3, False, json.loads(text)))      # the simulator is no card
 
         def spoiled(change):
             res = json.loads(text)
             change(res, res["builds"]["groups"])
-            self.assertEqual(len(G.problems(job, res, True)), 1, G.problems(job, res, True))
+            self.assertEqual(len(G.problems(want, 3, True, res)), 1, G.problems(want, 3, True, res))
         spoiled(lambda r, g: r["builds"].pop("one"))
         spoiled(lambda r, g: g.update(checked=g["checked"] - 1))
         spoiled(lambda r, g: g["ms"].pop("8"))
-        spoiled(lambda r, g: g["ms"]["40"]["device"].pop())
+        spoiled(lambda r, g: g["ms"]["40"]["resident"].pop())
         spoiled(lambda r, g: g["ms"]["40"]["end_to_end"].__setitem__(0, float("nan")))
         spoiled(lambda r, g: g["ms"]["40"]["end_to_end"].__setitem__(0, 0.0))
         spoiled(lambda r, g: g["jit_s"].pop())
@@ -184,7 +186,7 @@ class BuildsTest(unittest.TestCase):
             code, recs, err, whole, said = self.gpu()
         self.assertEqual((code, [r["kind"] for r in recs], whole), (1, ["gpu_stopped"], False))
         self.assertIn("a refusal was expected", err)
-        self.assertIn("did not get to its end", said)
+        self.assertIn("did not get to its end: wide_simplewiki near/4 one: compiled", said)
         real = G.make
         for why, go in (("list_items_past_limit(9)", 1), ("anything else", 1), ("this: anything", 0)):
             with mock.patch.object(G, "make", lambda g, b, p: why if b == "one" else real(g, b, p)), \
@@ -192,6 +194,17 @@ class BuildsTest(unittest.TestCase):
                 code, recs, _, _, _ = self.gpu()
             self.assertEqual(code, go, why)
         self.assertEqual(set(recs[1]["builds"]), {"padding", "widths", "groups"})
+
+    @on_small
+    def test_a_receipt_is_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "gpu.jsonl"
+            out.write_text("")                                            # a start that was cut off
+            with contextlib.redirect_stderr(io.StringIO()) as err, mock.patch.object(
+                    sys, "argv", ["w", "gpu", "--dry-run", "--out", str(out)]):
+                self.assertEqual(G.main(), 1)
+            self.assertEqual(out.read_text(), "")
+        self.assertIn("needs a new file", err.getvalue())
 
     def test_the_run_is_of_one_clean_commit(self):
         sha = "a" * 40
@@ -204,21 +217,86 @@ class BuildsTest(unittest.TestCase):
                     with self.assertRaises(G.Stop):
                         G.at_commit(wanted)
 
+    def whole_run(self, related=(10, 7), agg=(10, 9)):
+        """A receipt of the default run on a card, as it should be."""
+        ns, sha = list(map(str, G.DECIDES["R"])), "a" * 40
+        wants, jobs = [], []
+        for d, p in G.DECIDES["roster"]:
+            refused = {b: f"ptx({why})" for (d1, p1, b), why in G.REFUSED.items() if (d1, p1) == (d, p)}
+            kernels = {b: 1 if b in ("one", "padding") else 3 for b in G.BUILDS if b not in refused}
+            hashes = {k: {n: f"{k} {d} {p} {n}" for n in ns} for k in ("rows_sha256", "answers_sha256")}
+            wants.append({"data": d, "pred": p, "refused": refused, "rows": 99, "kernels": kernels, "sha256": {}, **hashes})
+            ms = {"related/3": related, "closest_agg/3": agg}.get(p, (10, 10)) if d == "wide_simplewiki" else (10, 1)
+            jobs.append({"kind": "gpu", "data": d, "pred": p, "commit": sha, "lower_s": dict.fromkeys(kernels, 1.5),
+                         "device": "card", "torch": "2", "rows_sha256": hashes["rows_sha256"], "builds": {
+                b: {"chain_s": 0.1, "tables_s": 0.1, "jit_s": [0.5] * k, "checked": 99, "wrong": 0,
+                    "ms": {n: {c: [float(ms[b == "groups"])] * 15 for c in ("resident", "end_to_end")} for n in ns},
+                    "answers_sha256": hashes["answers_sha256"],
+                    "steps_ms": {n: {"sort": 1.0, "gather": 1.0, "scatter": 1.0} for n in ns} if k > 1 else {},
+                    "rows": {n: {"start": [int(n), 0, 0], "moved_on": [0, 0, 0]} for n in ns} if k > 1 else {}}
+                for b, k in kernels.items()}})
+        return json.loads(json.dumps([{"kind": "gpu_start", "commit": sha, **G.DECIDES, "expected": wants}, *jobs,
+                                      {"kind": "gpu_end", "done": 10, "of": 10}]))
+
+    def said(self, recs):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            fine = G.report_gpu(recs)
+        return fine, out.getvalue()
+
     def test_the_rule_said_before(self):
-        def recs(ms):
-            one = lambda t: {"wrong": 0, "checked": 1, "tables_s": 0, "jit_s": [0], "steps_ms": {},   # noqa: E731
-                             "ms": {"262144": {"device": [t], "end_to_end": [t]}}}
-            roster = [["wide_simplewiki", p] for p in G.KEEP_PREDS]
-            return [{"kind": "gpu_start", "roster": roster, "R": [262144], "trials": 1, "commit": "c", "dry_run": False},
-                    *({"kind": "gpu", "data": d, "pred": p, "device": "card", "builds": {"one": one(10), "groups": one(t)}}
-                      for (d, p), t in zip(roster, ms)), {"kind": "gpu_end"}]
-        for ms, says in (((10, 7), "yes"), ((7, 30), "yes"), ((8, 9), "no")):
-            with contextlib.redirect_stdout(io.StringIO()) as out:
-                self.assertTrue(G.report_gpu(recs(ms)))
-            self.assertIn(f": {says}.", out.getvalue())
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertFalse(G.report_gpu(recs(ms)[:-1]))
-                self.assertFalse(G.report_gpu([r for k, r in enumerate(recs(ms)) if k != 1]))
+        for related, agg, says in (((10, 7), (10, 10), "yes"), ((7, 10), (30, 10), "yes"), ((10, 8), (10, 9), "no")):
+            fine, text = self.said(self.whole_run(related, agg))
+            self.assertTrue(fine)
+            self.assertIn(f": {says}.", text)
+
+    def test_only_a_whole_default_run_decides(self):
+        def spoiled(change, refused=True):
+            recs = self.whole_run()
+            recs = change(recs) or recs
+            fine, text = self.said(recs)
+            self.assertEqual(fine, not refused, text[-300:])
+            self.assertNotIn("Worth keeping", text)
+            self.assertNotIn(": yes", text)
+
+        def dots(recs):                                  # [dot]'s receipt, which once said yes
+            jobs = [r for r in recs[1:-1] if r["data"] == "wide_simplewiki" and r["pred"] in G.KEEP_PREDS]
+            for r in jobs:
+                r["commit"] = "b" * 40
+                r["builds"] = {b: dict(one, wrong=1, ms={n: {k: v[:1] for k, v in ms.items()} for n, ms in one["ms"].items()})
+                               for b, one in r["builds"].items() if b in ("one", "groups")}
+            return [dict(recs[0], roster=[[r["data"], r["pred"]] for r in jobs]), *jobs, {"kind": "gpu_end", "done": 0, "of": 2}]
+        spoiled(dots)
+        groups = lambda r: r[1]["builds"]["groups"]                                         # noqa: E731
+        spoiled(lambda r: r[:-1])
+        spoiled(lambda r: r[1:])
+        spoiled(lambda r: [r[0], *r[2:]])
+        spoiled(lambda r: [r[0], r[2], r[1], *r[3:]])
+        spoiled(lambda r: r[-1].update(done=9))
+        spoiled(lambda r: r[-1].pop("of") and None)
+        spoiled(lambda r: r[0].pop("expected") and None)
+        spoiled(lambda r: r[1]["lower_s"].pop("groups") and None)
+        spoiled(lambda r: r[1].update(commit="b" * 40))
+        spoiled(lambda r: r[1].update(device="another card"))
+        spoiled(lambda r: [x.update(device="cpu (simulator)") for x in r[1:-1]] and None)
+        spoiled(lambda r: r[1]["builds"].pop("padding") and None)
+        spoiled(lambda r: r[1]["rows_sha256"].update({"16384": "0"}))
+        spoiled(lambda r: groups(r).update(wrong=1))
+        spoiled(lambda r: groups(r).update(checked=98))
+        spoiled(lambda r: groups(r)["ms"]["262144"]["end_to_end"].pop() and None)
+        spoiled(lambda r: groups(r)["ms"]["262144"]["end_to_end"].__setitem__(3, float("nan")))
+        spoiled(lambda r: groups(r)["ms"].pop("16384") and None)
+        spoiled(lambda r: groups(r)["answers_sha256"].update({"262144": "0"}))
+        spoiled(lambda r: (r[1]["builds"].pop("padding"), r[0]["expected"][0]["kernels"].pop("padding"),
+                           r[0]["expected"][0]["refused"].update(padding="anything")) and None)
+        near3 = [d == "wide_simplewiki" and p == "near3/8" for d, p in G.DECIDES["roster"]].index(True)
+        spoiled(lambda r: r[0]["expected"][near3]["refused"].update(one="another reason"))
+        # Whole, and not the default: its times show, and it decides nothing.
+        fewer = lambda r: [one["ms"][n][k].pop() for x in r[1:-1] for one in x["builds"].values()      # noqa: E731
+                           for n in one["ms"] for k in one["ms"][n]] and r[0].update(trials=14)
+        spoiled(fewer, refused=False)
+        spoiled(lambda r: [dict(r[0], roster=r[0]["roster"][:3], expected=r[0]["expected"][:3]), *r[1:4],
+                           {"kind": "gpu_end", "done": 3, "of": 3}], refused=False)
+        spoiled(lambda r: [x.update(commit="a" * 40 + "+") for x in r[:-1]] and None, refused=False)
 
     @unittest.skipIf(G.R.HAVE_TORCH and G.R.torch.cuda.is_available(), "needs no CUDA")
     def test_gpu_needs_a_gpu(self):

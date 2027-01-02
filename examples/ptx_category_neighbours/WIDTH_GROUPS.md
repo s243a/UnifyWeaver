@@ -92,10 +92,14 @@ smaller tables only.
 The run is `width_groups.py gpu --commit SHA --out FILE`, once. Every build is timed from host to host by the same checked call, which answers every row. That reads
 the statuses back, which the times in the table above don't, so the run's own `one` is what `groups` is compared with.
 
-- It needs HEAD to be that commit with no changes, before and after, and a new file.
-- All builds are made before the first timing. Only the two refusals above may happen.
-- Each job checks every row in every build, and times nothing after a wrong one. It gives all trials, the hashes of the rows and of the answers
-  after the last trial, loading apart, and the time of sorting, each kernel, scattering and SWI-Prolog.
-- The first thing wrong or missing ends the run, and `report` reads only a whole one. No second try, and no other workload after the times are seen.
+- It needs HEAD to be that commit with no changes, before and after, and a file that isn't there yet.
+- All builds are made before the first timing. Only the two refusals above may happen. What every job has to show (builds, rows, hashes of the batches and the
+  answers) is written down first.
+- Each job checks every row in every build, and times nothing after a wrong one. It gives all trials, and lowering, PTX, table upload and JIT each apart.
+- The first thing wrong or missing ends the run. `report` checks the whole receipt again, and says whether it's worth keeping for the default run only.
+  No second try, and no other workload after the times are seen.
+- The time "on the card" is the wall time of the whole checked call with its inputs there, not the kernels' alone. The steps (sorting, each kernel,
+  scattering, SWI-Prolog) are waited for one by one, to see where time goes, and don't add up to the call's time.
+- `near3/8` on Simple English has nothing to be compared with: that it runs is the gain.
 
 `--dry-run` goes through it on the simulator. It needs a GPU, and John's yes for his.
