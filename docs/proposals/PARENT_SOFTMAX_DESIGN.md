@@ -170,8 +170,11 @@ folders, three numbers and their scaling, and are published only if he says so. 
 3. Public trial. The counts from the full graph and the vectors of the public names come from one run on John's PC, on the
    processor, after his yes. Everything else runs in the cloud. Done once, on January 2, 2027.
 4. Train on the 100 and count the new folders, on John's PC, after his yes. The 100 have to be the ones of the Pearltrees test, by the
-   hashes that it froze. This gives weights and signs for development, and no new folder's result.
+   hashes that it froze. Training doesn't make the sets of new folders. Counting uses their main parents to see which can be tested,
+   and gives sizes only.
 5. Plan a feature from a category's content. John said on January 1 that the three features hold too little independent information.
+   What stands for a parent's content may hold nothing of the folder being tested: not the category itself, nothing below it, and
+   nothing that comes from where John filed it. That goes for every candidate, not only the main parent.
 6. Freeze the new folders, then one fit and one score, each after his yes. There are few and they count once, so this waits until the
    content model can be scored in the same run. The weights are saved before the new folders' main parents are opened. Publishing
    needs its own yes.

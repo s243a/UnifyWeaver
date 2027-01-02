@@ -93,7 +93,12 @@ def refused(call, *args, match, **kw):
 
 def chosen(t):
     groups, old = (pool.read_export((t / k).read_bytes()) for k in ("groups", "old"))
-    return groups, fo.choose(groups, old, pool.Graph(t / "graph", t / "counts"), INSIDE)
+    return groups, both(groups, old, pool.Graph(t / "graph", t / "counts"))
+
+
+def both(groups, old, graph):
+    sets = fo.earlier(groups, old, graph, INSIDE)
+    return {**sets, **fo.newer(groups, graph, INSIDE, {r["title"] for r in sets[fo.LEARN][0]})}
 
 
 # ---- which folders -----------------------------------------------------------------------------------------
@@ -120,7 +125,7 @@ def test_the_last_moment_before_october(ready):
         (ready / "g").write_bytes(tsv)
         (ready / "c").write_bytes(counts)
         e = pool.read_export(m.text().encode())
-        got = fo.choose(e, pool.read_export(MadeUp().text().encode()), pool.Graph(ready / "g", ready / "c"), INSIDE)
+        got = both(e, pool.read_export(MadeUp().text().encode()), pool.Graph(ready / "g", ready / "c"))
         return [k for k, v in got.items() if v[0]]
     assert one("2025-12-31T23:59:59") == [fo.LEARN] and one("2026-01-01T00:00:00") == [fo.TEST]
     assert one("2026-09-30T23:59:59") == [fo.TEST] and one("2026-10-01T00:00:00") == [fo.LATER]
@@ -189,13 +194,47 @@ def test_training_uses_the_hundred_only(ready, capsys):
     assert score(ready)["learned"]["weights"][fo.ALL] == pytest.approx(got["weights"][fo.ALL], abs=1e-12)
 
 
-def test_training_reads_no_new_folder(ready, monkeypatch):
-    """Only the 100 are asked about. A new folder's name could only be encoded as the parent of one of them."""
+def test_training_makes_no_set_of_new_folders(ready, monkeypatch):
+    """Only the two frozen sets are built, and only the 100 are asked about."""
     heard, fake, spent = set(), rules.fake, {rules.clean_title(r["title"]) for r in chosen(ready)[1][fo.LEARN][0]}
+    calls, build = [], pool.build
+
+    def watch(e, g, within=None, before=pool.BEFORE, skip=()):
+        calls.append(before)
+        return build(e, g, within, before, skip)
+    monkeypatch.setattr(pool, "build", watch)
+    monkeypatch.setattr(fo, "newer", lambda *_a: pytest.fail("a set of new folders was made"))
     monkeypatch.setattr(rules, "fake", lambda text: heard.add(text) or fake(text))
     filing.main(["train", *inputs(ready), "--out", str(ready / "trained.json")])
     asked = {t[len("query: "):] for t in heard if t.startswith("query: ")}
-    assert asked and asked <= spent
+    assert asked and asked <= spent and calls == [pool.BEFORE] * 2
+
+
+@pytest.mark.parametrize("step", ["train", "freeze"])
+def test_the_output_goes_only_where_nobody_else_can_reach(ready, monkeypatch, step):
+    """Refused before an input is read. The same for the trained model and for the manifest."""
+    def run(path):
+        end = ["--out", str(path)] if step == "train" else ["--private", str(ready / "private"), "--manifest", str(path)]
+        filing.main([step, *inputs(ready), *end])
+    monkeypatch.setattr(filing, "read_earlier", lambda _a: pytest.fail("the inputs were read first"))
+    safe = ready / "safe"
+    safe.mkdir(mode=0o700)
+    (ready / "link").symlink_to(safe)
+    refused(run, ready / "link" / "x.json", match="goes through a link")
+    (safe / "link.json").symlink_to(ready / "nowhere")
+    refused(run, safe / "link.json", match="goes through a link")
+    refused(run, ready / "missing" / "x.json", match="isn't there")
+    safe.chmod(0o750)
+    refused(run, safe / "x.json", match="other users could read")
+    safe.chmod(0o700)
+    (safe / "deep").mkdir(mode=0o700)
+    safe.chmod(0o770)
+    refused(run, safe / "deep" / "x.json", match="other users could change")
+    safe.chmod(0o700)
+    (safe / ".git").mkdir()
+    refused(run, safe / "deep" / "x.json", match="git checkout")
+    assert not list(safe.rglob("*.json")) or [p.name for p in safe.rglob("*.json")] == ["link.json"]
+    assert not (ready / "private").exists()
 
 
 def test_it_learns_how_folders_were_filed(tmp_path):

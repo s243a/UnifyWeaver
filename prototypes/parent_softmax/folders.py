@@ -41,17 +41,22 @@ WORDING = {"picks better on these examples": "picks better on these folders", tr
 
 # ---- which folders -----------------------------------------------------------------------------------------
 
-def choose(groups, old, graph, inside):
-    """({set: (roster, answers, counts)}) before housekeeping parents are taken out. The first set is the 100.
-
-    A category of the 100 is never in a later set, whatever folder stands for it there."""
+def earlier(groups, old, graph, inside):
+    """{set: (roster, answers, counts)} of the two sets that the Pearltrees test froze, before housekeeping parents are
+    taken out. The first is the 100."""
     learn = pool.build(groups, graph, inside)
-    spent = {r["title"] for r in learn[0]}
+    return {LEARN: learn, OLD: pool.build(old, graph, skip={r["title"] for r in learn[0]})}
+
+
+def newer(groups, graph, inside, spent):
+    """The same for folders filed from 2026 on. Training never calls this, since it reads their main parents.
+
+    A category of the 100, in `spent`, is never in one of these sets, whatever folder stands for it there."""
     test = pool.build(groups, graph, inside, before=TEST_BEFORE, skip=spent)
     if any(a["year"] != TEST_BEFORE[:4] for a in test[1].values()):
         raise pool.PoolError("a folder of the test was filed in another year")
     later = pool.build(groups, graph, inside, before=ANY_DATE, skip=spent | {r["title"] for r in test[0]})
-    return {LEARN: learn, TEST: test, LATER: later, OLD: pool.build(old, graph, skip=spent)}
+    return {TEST: test, LATER: later}
 
 
 def without_housekeeping(roster, answers):

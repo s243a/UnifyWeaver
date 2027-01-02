@@ -11,8 +11,9 @@ INPUTS: --groups EXPORT --old EXPORT --graph GRAPH.tsv --counts COUNTS.u32 --ins
 The 100 folders to learn from have to be exactly those of the Pearltrees test, by the hashes in its manifest. Needs the same
 computer and encoder as that test, on the processor and offline. Made-up inputs need --made-up.
 
-`train` uses those 100 only and can be run while the model is still being built. `freeze` and `score` spend the new folders, so
-they wait until every model that should be tested on them is ready. See docs/proposals/PARENT_SOFTMAX_DESIGN.md.
+`train` uses those 100 only and can be run while the model is still being built. `count` looks at the main parents of the new
+folders to see which can be tested, and gives sizes and no score. `freeze` and `score` spend the new folders, so they wait until
+every model that should be tested on them is ready. See docs/proposals/PARENT_SOFTMAX_DESIGN.md.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import argparse
 import json
 import os
 import secrets
+import stat
 import sys
 from pathlib import Path
 
@@ -42,8 +44,8 @@ FROZEN = {"learn.json", "new.json", "answers.json", "freeze.json"}
 PRIVATE = "Keep these totals private."
 
 
-def read_inputs(a):
-    """({set: (roster, answers, left out)}, sizes, hashes of what was read)."""
+def read_earlier(a):
+    """(the sets of the Pearltrees test, the newer account, the graph, hashes of what was read). All that training needs."""
     exports, hashes = {}, {}
     for k in ("groups", "old"):
         data = Path(getattr(a, k)).read_bytes()
@@ -52,8 +54,15 @@ def read_inputs(a):
             raise SystemExit("--made-up is for the made-up account only, and that account needs it")
     graph = pool.Graph(a.graph, a.counts)
     hashes.update(graph.hashes)
-    chosen = fo.choose(exports["groups"], exports["old"], graph, a.inside)
+    chosen = fo.earlier(exports["groups"], exports["old"], graph, a.inside)
     same_hundred(a, chosen, hashes)
+    return chosen, exports["groups"], graph, hashes
+
+
+def read_inputs(a):
+    """({set: (roster, answers, left out)}, sizes, hashes of what was read), with the new folders."""
+    chosen, groups, graph, hashes = read_earlier(a)
+    chosen.update(fo.newer(groups, graph, a.inside, {r["title"] for r in chosen[fo.LEARN][0]}))
     cleaned = {k: fo.without_housekeeping(r, answers) for k, (r, answers, _c) in chosen.items()}
     return cleaned, fo.sizes(chosen, cleaned), hashes
 
@@ -70,6 +79,23 @@ def same_hundred(a, chosen, hashes):
            "answers": first.sha(first.dump({first.MAIN: answers, first.OLD: old_answers}))}
     if any(then["inputs"][k] != h for k, h in hashes.items()) or any(then[k] != h for k, h in now.items()):
         raise SystemExit("these aren't the inputs or the folders of the Pearltrees test")
+
+
+def private_output(path):
+    """A new file in a folder that exists and that only this user can reach. No part of the path is a link or in a git
+    checkout, and nobody else can swap a folder above it: each is this user's or the system's, and not open to writing. A
+    shared folder like /tmp passes only if it keeps people from renaming what isn't theirs."""
+    p = first._plain(path)
+    if not p.parent.is_dir():
+        raise SystemExit("the folder for the output isn't there")
+    first._mine(p.parent, True)
+    for q in p.parent.parents:
+        s = os.lstat(q)
+        if s.st_uid not in (0, os.getuid()) or s.st_mode & 0o022 and not s.st_mode & stat.S_ISVTX:
+            raise SystemExit("other users could change a folder above the output")
+    if os.path.lexists(p):
+        raise SystemExit(f"{p.name} exists already, and nothing is overwritten")
+    return p
 
 
 def encoder(made_up):
@@ -117,16 +143,17 @@ def nameless(totals, words):
 
 def cmd_count(a):
     _sets, sizes, _h = read_inputs(a)
-    print("the folders to learn from are those of the Pearltrees test", PRIVATE, json.dumps(sizes, indent=1), sep="\n")
+    print("the folders to learn from are those of the Pearltrees test",
+          "main parents of new folders were only used to see which can be tested; nothing was picked or scored", PRIVATE,
+          json.dumps(sizes, indent=1), sep="\n")
 
 
 def cmd_train(a):
-    """Fit on the 100 and say how it does on them with each branch left out. Of the new folders it gives nothing away."""
-    sets, _sizes, hashes = read_inputs(a)
+    """Fit on the 100 and say how it does on them with each branch left out. The sets of new folders aren't even made."""
+    target = private_output(a.out)
+    chosen, _groups, _graph, hashes = read_earlier(a)
+    roster, answers, left = fo.without_housekeeping(*chosen[fo.LEARN][:2])
     load, files = encoder(a.made_up)
-    if os.path.lexists(a.out):
-        raise SystemExit("the file exists already, and nothing is overwritten")
-    roster, answers, left = sets[fo.LEARN]
     cells = fo.measured(roster, load())
     fitted_on = fo.examples(roster, cells, answers)
     result = {"made up": a.made_up, "scope": "a sign for development: these folders were scored before",
@@ -134,16 +161,17 @@ def cmd_train(a):
               "inputs": hashes, "encoder files": files, "packages": first.packages(), "code": pins.code(CODE),
               "design": pins.sha(DESIGN)}
     text = nameless(result, names(roster, answers) | {a.inside})
-    first.write_new(a.out, text.encode() + b"\n")
+    first.write_new(target, text.encode() + b"\n")
     print(PRIVATE, text, sep="\n")
 
 
 def cmd_freeze(a):
+    target = private_output(a.manifest)
+    first.outside(target, Path(os.path.abspath(a.private)))
     sets, sizes, hashes = read_inputs(a)
     if not sets[fo.TEST][0]:
         raise SystemExit("no new folder is left to test")
     _load, files = encoder(a.made_up)
-    target = first.outside(a.manifest, Path(os.path.abspath(a.private)))
     d = first.new_private(a.private)
     roster, answers, _left = sets[fo.LEARN]
     first.write_new(d / "learn.json", first.dump({"roster": roster, "answers": answers}))
