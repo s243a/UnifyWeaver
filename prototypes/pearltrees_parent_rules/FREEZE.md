@@ -1,15 +1,15 @@
-# The freeze, before any score
+# The first version's freeze, set aside
 
-On January 1, 2027, John's 100 folders were locked for the test in
-[the plan](../../docs/proposals/PEARLTREES_PARENT_TEST_PLAN.md). When this was written, no rule had been scored and no
-title had been encoded.
+**These 100 folders were never scored and never will be.** On January 1, 2027, they were locked for the first version of the
+test, which took its candidates from John's shortcuts. That evening, before any score, John said that an AI assistant had
+filed some folders recently, and he asked for older folders that match Wikipedia category pages. So the
+[plan](../../docs/proposals/PEARLTREES_PARENT_TEST_PLAN.md) changed. This page stays as the record of what was locked.
+
+The new version gets a freeze of its own.
 
 - **Structure check:** run once. Every total matched the plan.
 - **Freeze:** run once, on 100 folders, with the code at `e26d7355ae2dd605a76f8685f9013df9cf763893`.
 - **SHA-256 of the manifest:** `c6cf90ad823628b01396b0fdb97b12a8d27aad740362271708baf4ccea087211`
-
-The score has to be given this hash, and it stops if the folders, answers, code, plan, encoder or package versions
-changed since.
 
 The manifest itself stays private. It holds hashes of the export, the candidates and the answers, and those could be used
 to test guesses about private data. It also holds a random mark, so the hash above fixes all of them without giving them

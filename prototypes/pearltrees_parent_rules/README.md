@@ -1,55 +1,53 @@
-# Parent rules against John's Pearltrees filing
+# Parent rules against John's filing of Wikipedia categories
 
-Code for [the plan](../../docs/proposals/PEARLTREES_PARENT_TEST_PLAN.md). When a folder is linked to several possible
-parents, does the smallest one or the one closest in meaning match the main parent John chose?
+Code for [the plan](../../docs/proposals/PEARLTREES_PARENT_TEST_PLAN.md). John has folders that stand for Wikipedia
+categories. Of the parents that Wikipedia gives a category, does the one with the fewest descendants, the fewest children
+or the closest name match the main parent he chose?
 
-Nothing here has been run on his folders yet. The tests and rehearsals use made-up exports.
+Nothing here has been scored on his folders. The tests and rehearsals use made-up data.
 
 | File | What it does |
 |---|---|
-| `filing_pool.py` | Reads the export, gathers each folder's candidates, drops a folder whole when they can't be compared, and measures them |
-| `parent_rules.py` | The rules and the pinned encoder. They see candidates in order of their number, with no sign of which is the main parent |
+| `category_pool.py` | Reads the exports and the category graph, finds the folders that stand for a category, and lists each one's candidates |
+| `parent_rules.py` | The rules and the pinned encoder. They see candidates in order of their names, with no sign of which is the main parent |
 | `grading.py` | The totals that are published, the fixed wording rule, and the private breakdowns |
 | `run.py` | The three steps below |
-| `made_up_export.py` | Invented exports for the tests |
-| `expected_structure.json` | The totals in the plan. The real export has to match them |
+| `made_up_export.py` | Two made-up accounts and a made-up category graph |
+| `expected_structure.json` | The totals that the plan states. The real data has to match them |
+| `FREEZE.md` | The first version's lock, set aside without a score |
 
 ## The steps
 
 ```bash
-python3 run.py structure EXPORT
-python3 run.py freeze EXPORT --private NEWDIR --manifest manifest.json
+INPUTS="--groups NEWER.rdf --old OLD.rdf --graph category_parent.tsv --counts counts.u32 --inside ID"
+python3 run.py structure $INPUTS
+python3 run.py freeze $INPUTS --private NEWDIR --manifest manifest.json
 python3 run.py score --private DIR --manifest manifest.json --manifest-sha256 HEX --out result.json
 ```
 
-1. **structure** prints totals and stops if any differs from the plan. It scores nothing and loads no encoder. It also
-   prints a hash of the candidate sets, to be kept private, which shows whether the folders are still the same ones if a
-   total in the plan has to be corrected.
-2. **freeze** writes the candidates and the answers to two files in a new private folder. The manifest gets the hashes
-   of both, of the export as it was read, the expected totals, the plan, the code and every encoder file, and a random
+1. **structure** prints totals and stops if one that the plan states differs. It scores nothing and loads no encoder.
+2. **freeze** does the same check and then writes the candidates and the answers to two files in a new private folder. The
+   manifest gets the hashes of both, of everything that was read, of the plan, the code and every encoder file, and a random
    mark, so that no other freeze can stand in for this one. It encodes nothing.
 3. **score** needs the hash of the manifest that was approved, and stops if anything changed since. It saves every pick
    before it opens the answers. From then on a second try is refused, even after a crash.
 
 The private folder has to be new, outside any git checkout, and closed to other users. On a Windows drive that can't be
-checked, so it has to be on the Linux side of WSL. No step replaces a file that exists.
+checked, so it has to be on the Linux side of WSL. No step replaces a file that exists. Keep the manifest private too, and
+publish only its hash.
 
-## What is published
+`result.json` holds totals for whole sets, and a yes or no on whether each lead holds without the three largest branches.
+Everything by branch, year or number of candidates goes to `details.json` in the private folder, for John.
 
-The manifest and `result.json` hold hashes and totals for the whole set, and a yes or no on whether each lead holds without
-the three largest branches. Everything by branch, year or kind of link goes to `details.json` in the private folder, since
-counts of a few folders could be worked out from several tables together. That file is for John.
+The encoder is `intfloat/e5-small-v2` at a pinned revision, read from the local copy and run on the processor, one name at a
+time. Made-up data needs `--made-up` and `--expect`, and uses an encoder that counts hashed words. The flag and the made-up
+account have to go together, so neither kind of run can pass for the other.
 
-On John's folders, dot reviews the structure check and the freeze first. Scoring then waits for John's yes.
-
-The encoder is `intfloat/e5-small-v2` at a pinned revision, read from the local copy and run on the processor, one title at
-a time. Made-up exports need `--made-up` and `--expect`, and use an encoder that counts hashed words. The flag and the
-made-up account have to go together, so neither kind of run can pass for the other.
-
-## Tests
+## Rehearsal and tests
 
 ```bash
+python3 made_up_export.py NEWDIR        # writes groups, old, graph, counts and an empty expect.json
 python3 -m pytest -q prototypes/pearltrees_parent_rules
 ```
 
-They need only pytest and take a few seconds.
+The tests need only pytest and take a few seconds.

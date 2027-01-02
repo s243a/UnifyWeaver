@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Totals from the picks. Steps 1 to 6 of "What gets reported" in the plan.
+"""Totals from the picks. See "What gets reported" in the plan.
 
-This set describes John's filing in one export. There are no p-values and no claim about other folders.
+They describe John's filing. There are no p-values and no claim about other folders.
 
-`public` holds totals for the whole set, and a yes or no on whether each lead holds without the largest branches.
-`details` breaks the same picks down by branch, year, kind of link and so on. It is for John and stays private,
-because counts of a few folders could be worked out from several tables together.
+`public` holds totals for a whole set, and a yes or no on whether each lead holds without the largest branches.
+`details` breaks the same picks down by branch, year and so on. It is for John and stays private, because counts of a
+few folders could be worked out from several tables together.
 """
 from __future__ import annotations
 
 from collections import Counter, defaultdict
 from fractions import Fraction
-from math import lcm
 
 LEAD = Fraction(10, 100)
 
@@ -26,7 +25,10 @@ def percent(a, n):
 
 
 def credit(pick, entry, main):
+    """A tie shares the credit, and a rule without an answer gets none."""
     ids = [entry["candidates"][i]["id"] for i in pick]
+    if not ids:
+        return Fraction(0)
     return Fraction(ids.count(main), len(ids))
 
 
@@ -51,93 +53,74 @@ def judge(lead, branches):
     return "fits this set better" if total > 0 else "fits this set worse", holds
 
 
-def blind_spread(picks, roster):
-    """Spread of a rule's score if each main parent were drawn evenly and independently from its candidates.
-    Worked out folder by folder, with no random draws."""
-    unit = lcm(*(len(p) for p in picks))
-    hits = [Fraction(len(p), len(r["candidates"])) for p, r in zip(picks, roster)]
-    dist = {0: 1.0}
-    for p, h in zip(picks, hits):
-        hit, step, new = float(h), unit // len(p), defaultdict(float)
-        for v, q in dist.items():
-            new[v] += q * (1 - hit)
-            new[v + step] += q * hit
-        dist = new
-
-    def at(level):
-        run = 0.0
-        for v in sorted(dist):
-            run += dist[v]
-            if run >= level - 1e-9:
-                return num(Fraction(v, unit))
-    return {"average": round(float(sum(h / len(p) for p, h in zip(picks, hits))), 1), "middle 90%": [at(0.05), at(0.95)]}
-
-
 # ---- report ------------------------------------------------------------------------------------------------
 
 def summary(rows):
     n = len(rows)
     return {"folders": n, "blind pick, percent": percent(sum(r["blind"] for r in rows), n),
-            **{name: {"right": num(sum(r[name] for r in rows)), "percent": percent(sum(r[name] for r in rows), n)}
-               for name in ("size", "meaning")},
+            **{k: {"right": num(sum(r[k] for r in rows)), "percent": percent(sum(r[k] for r in rows), n)}
+               for k in rows[0] if k not in ("id", "blind", "both")},
             "both or no answer": {k: sum(r["both"] == k for r in rows) for k in ("right", "wrong", "no answer")}}
+
+
+def table(picks, got, a, b):
+    """Two rules folder by folder. A tie in either has a row of its own, so no shared credit enters."""
+    pairs = Counter((int(x), int(y)) if len(p) == len(q) == 1 else "tie"
+                    for p, q, x, y in zip(picks[a], picks[b], got[a], got[b]))
+    return {"both right": pairs[1, 1], f"only {a} right": pairs[1, 0], f"only {b} right": pairs[0, 1],
+            "neither right": pairs[0, 0], "a tie in either": pairs["tie"]}
+
+
+AGAINST = (("descendants", "children"), ("meaning", "descendants"), ("meaning", "children"))
 
 
 def grade(roster, answers, picks, both):
     """(public, details). `picks` maps each rule to its pick for every folder, in roster order."""
     n = len(roster)
     keys = [answers[r["id"]] for r in roster]
-    got = {name: [credit(p, r, k["main"]) for p, r, k in zip(ps, roster, keys)] for name, ps in picks.items()}
-    size, mean, blind = got["size"], got["meaning"], [Fraction(1, len(r["candidates"])) for r in roster]
-    outcome = ["no answer" if p is None else "right" if credit(p, r, k["main"]) else "wrong"
-               for p, r, k in zip(both, roster, keys)]
-    rows = [{"id": r["id"], "size": s, "meaning": m, "both": o, "blind": b}
-            for r, s, m, o, b in zip(roster, size, mean, outcome, blind)]
-    branches = [k["branch"] for k in keys]
-    leads = {"size against a blind pick": [s - b for s, b in zip(size, blind)],
-             "meaning against a blind pick": [m - b for m, b in zip(mean, blind)],
-             "meaning against size": [m - s for m, s in zip(mean, size)]}
+    got = {k: [credit(p, r, a["main"]) for p, r, a in zip(ps, roster, keys)] for k, ps in picks.items()}
+    blind = [Fraction(1, len(r["candidates"])) for r in roster]
+    outcome = ["no answer" if p is None else "right" if credit(p, r, a["main"]) else "wrong"
+               for p, r, a in zip(both, roster, keys)]
+    branches = [a["branch"] for a in keys]
+    leads = {f"{k} against a blind pick": [v - b for v, b in zip(got[k], blind)]
+             for k in ("descendants", "children", "meaning")}
+    leads.update({f"{a} against {b}": [x - y for x, y in zip(got[a], got[b])] for a, b in AGAINST})
     compared = {}
-    for name, lead in leads.items():
+    for k, lead in leads.items():
         wording, holds = judge(lead, branches)
-        compared[name] = {"lead, points": percent(sum(lead), n), "wording": wording,
-                          "same side without each of the three largest branches": "yes" if holds else "no"}
-
-    single = [len(p) == 1 and len(q) == 1 for p, q in zip(picks["size"], picks["meaning"])]
-    pairs = Counter((int(s), int(m)) if one else "tie" for s, m, one in zip(size, mean, single))
-    k = n - outcome.count("no answer")
+        compared[k] = {"lead, points": percent(sum(lead), n), "wording": wording,
+                       "same side without each of the three largest branches": "yes" if holds else "no"}
+    answered = n - outcome.count("no answer")
     public = {
-        "scope": "describes these folders only; no significance test",
         "folders": n,
         "blind pick, percent": percent(sum(blind), n),
-        "rules": {name: {"right": num(sum(v)), "percent": percent(sum(v), n), "ties": sum(len(p) > 1 for p in picks[name])}
-                  for name, v in got.items()},
+        "rules": {k: {"right": num(sum(v)), "percent": percent(sum(v), n), "ties": sum(len(p) > 1 for p in picks[k]),
+                      "no answer": sum(not p for p in picks[k])} for k, v in got.items()},
         "comparisons": compared,
-        "meaning against size, folder by folder": {
-            "both right": pairs[1, 1], "only meaning right": pairs[0, 1], "only size right": pairs[1, 0],
-            "neither right": pairs[0, 0], "a tie in either": pairs["tie"]},
-        "both or no answer": {
-            "right": outcome.count("right"), "wrong": outcome.count("wrong"), "no answer": n - k,
-            "answered, percent": percent(k, n), "right where it answers, percent": percent(outcome.count("right"), k)},
-        "hypothetical: main parents drawn evenly and independently": {
-            name: blind_spread(picks[name], roster) for name in ("size", "meaning")},
+        "folder by folder": {f"{a} and {b}": table(picks, got, a, b) for a, b in AGAINST},
+        "descendants and meaning agree, or no answer": {
+            "right": outcome.count("right"), "wrong": outcome.count("wrong"), "no answer": n - answered,
+            "answered, percent": percent(answered, n),
+            "right where it answers, percent": percent(outcome.count("right"), answered)},
     }
+    rows = [{"id": r["id"], **{k: got[k][i] for k in got}, "both": outcome[i], "blind": blind[i]}
+            for i, r in enumerate(roster)]
 
     def split(labels):
         groups = defaultdict(list)
         for g, row in zip(labels, rows):
             groups[g].append(row)
         return {g: summary(v) for g, v in sorted(groups.items(), key=lambda v: (-len(v[1]), v[0]))}
-    empty = ["yes" if any(c["size"] == 0 < c["size_with_shortcuts"] for c in r["candidates"]) else "no" for r in roster]
-    differ = ["they differ" if one and o == "no answer" else "a tie in either" if not one else "they agree"
-              for one, o in zip(single, outcome)]
+    alike = ["a tie in either" if len(p) != 1 or len(q) != 1 else "they agree" if p == q else "they differ"
+             for p, q in zip(picks["descendants"], picks["children"])]
     details = {
-        "branch": split(branches), "year filed": split([v["year"] for v in keys]),
-        "kind of link": split([v["link"] for v in keys]), "a candidate is empty but for shortcuts": split(empty),
-        "size and meaning": split(differ),
+        "branch": split(branches), "year filed": split([a["year"] for a in keys]),
+        "number of candidates": split([str(len(r["candidates"])) for r in roster]),
+        "descendants and children": split(alike),
         "lead without each large branch, points": {
-            name: {b: percent(v, n - branches.count(b)) for b, v in without(lead, branches).items()}
-            for name, lead in leads.items()},
-        "folders": [{"id": r["id"], "size": str(r["size"]), "meaning": str(r["meaning"]), "both": r["both"]} for r in rows],
+            k: {b: percent(v, n - branches.count(b)) for b, v in without(lead, branches).items()}
+            for k, lead in leads.items()},
+        "folders": [{k: v if isinstance(v, str) else str(v) for k, v in row.items()} for row in rows],
     }
     return public, details

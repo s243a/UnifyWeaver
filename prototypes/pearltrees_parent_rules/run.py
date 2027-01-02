@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Check the structure, freeze, and score once. See README.md.
 
-  python3 run.py structure EXPORT
-  python3 run.py freeze EXPORT --private NEWDIR --manifest manifest.json
+  python3 run.py structure INPUTS
+  python3 run.py freeze INPUTS --private NEWDIR --manifest manifest.json
   python3 run.py score --private DIR --manifest manifest.json --manifest-sha256 HEX --out result.json
 
-Made-up exports need --made-up and --expect, and use an encoder without weights. Totals and hashes are all that is
+INPUTS: --groups EXPORT --old EXPORT --graph GRAPH.tsv --counts COUNTS.u32 --inside ID
+
+Made-up inputs need --made-up and --expect, and use an encoder without weights. Totals and hashes are all that is
 printed or written outside the private folder.
 """
 from __future__ import annotations
@@ -24,16 +26,19 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import filing_pool as pool  # noqa: E402
+import category_pool as pool  # noqa: E402
 import grading  # noqa: E402
 import parent_rules as rules  # noqa: E402
 
-CODE = ("filing_pool.py", "grading.py", "parent_rules.py", "run.py")
+CODE = ("category_pool.py", "grading.py", "parent_rules.py", "run.py")
 PLAN = HERE.parents[1] / "docs" / "proposals" / "PEARLTREES_PARENT_TEST_PLAN.md"
 EXPECTED = HERE / "expected_structure.json"
 PACKAGES = ("torch", "transformers", "sentence-transformers", "tokenizers", "numpy")
 MADE_UP = "https://www.pearltrees.com/made_up"
 FROZEN = {"roster.json", "answers.json", "freeze.json"}
+SCORED_IF = 20                  # a second view of the same folders is scored only with this many
+MAIN, HOMES, OLD = "older folders", "older folders, parents with a folder", "old account"
+INPUTS = ("groups", "old", "graph", "counts")
 
 
 def dump(v):
@@ -112,30 +117,42 @@ def outside(path, d):
 
 # ---- steps -------------------------------------------------------------------------------------------------
 
-def load_export(args):
-    """(export, hash of the bytes that were read, expected totals, hash of the file they came from)"""
-    data, expected = Path(args.export).read_bytes(), Path(args.expect or EXPECTED).read_bytes()
-    e = pool.read_export(data)
-    if args.made_up != (e.root == MADE_UP):
-        raise SystemExit("--made-up is for the made-up account only, and that account needs it")
+def read_inputs(args):
+    """(rosters, answers, totals, hashes of what was read). The rosters are one list for each set of folders."""
+    exports, hashes = {}, {}
+    for k in ("groups", "old"):
+        data = Path(getattr(args, k)).read_bytes()
+        exports[k], hashes[k] = pool.read_export(data), sha(data)
+        if args.made_up != (exports[k].root == MADE_UP):
+            raise SystemExit("--made-up is for the made-up account only, and that account needs it")
     if bool(args.expect) != args.made_up:
         raise SystemExit("--expect goes with --made-up, and only with it")
-    return e, sha(data), json.loads(expected), sha(expected)
+    g = pool.Graph(args.graph, args.counts)
+    main = pool.build(exports["groups"], g, args.inside)
+    old = pool.build(exports["old"], g, skip={r["title"] for r in main[0]})
+    totals = {"graph": {**g.size, **g.hashes},
+              MAIN: pool.structure(exports["groups"], g, main, rules.COUNTS),
+              OLD: pool.structure(exports["old"], g, old, rules.COUNTS)}
+    return ({MAIN: main[0], HOMES: pool.with_homes(*main[:2]), OLD: old[0]}, {MAIN: main[1], OLD: old[1]}, totals,
+            {**hashes, **g.hashes})
 
 
-def check_structure(e, want):
-    """(roster, answers). Prints the totals, and stops if any differs from the plan."""
-    roster, answers, counts = pool.build(e)
-    got = pool.structure(e, roster, answers, counts)
-    print(json.dumps(got, indent=2))
-    # Shows whether the pool is the same one even if a total has to be corrected. Keep it private.
-    print("candidate sets, sha256:", sha(dump({r["id"]: [c["id"] for c in r["candidates"]] for r in roster})),
-          file=sys.stderr)
-    off = [f"{k}: {json.dumps(got.get(k))}, and the plan says {json.dumps(want.get(k))}"
-           for k in sorted(set(got) | set(want)) if got.get(k) != want.get(k)]
-    if off:
-        raise SystemExit("the structure isn't the one in the plan\n" + "\n".join(off))
-    return roster, answers
+def off(want, got, at=""):
+    """Every total that the plan states and that isn't so. Totals the plan doesn't state are only printed."""
+    if isinstance(want, dict) and isinstance(got, dict):
+        return [line for k, v in want.items() for line in off(v, got.get(k), f"{at}{k}: " if at else f"{k}: ")]
+    return [] if want == got else [f"{at}{json.dumps(got)}, and the plan says {json.dumps(want)}"]
+
+
+def check_structure(args):
+    """(rosters, answers, hashes). Prints the totals, and stops if one that the plan states differs."""
+    rosters, answers, totals, hashes = read_inputs(args)
+    print(json.dumps(totals, indent=2))
+    want = Path(args.expect or EXPECTED).read_bytes()
+    wrong = off(json.loads(want), totals)
+    if wrong:
+        raise SystemExit("the structure isn't the one in the plan\n" + "\n".join(wrong))
+    return rosters, answers, {**hashes, "expected structure": sha(want), "totals": sha(dump(totals))}
 
 
 def encoder(made_up):
@@ -157,31 +174,32 @@ def packages():
 
 
 def manifest_of(d, files):
-    """Everything a score depends on, worked out from what is on disk now."""
-    return {**json.loads((d / "freeze.json").read_bytes()),
+    """Everything a score depends on, worked out from what is on disk now. What is private in freeze.json is covered by
+    the hash of that file, and its salt keeps the folder's number from being guessed."""
+    frozen = (d / "freeze.json").read_bytes()
+    return {**{k: v for k, v in json.loads(frozen).items() if k not in ("inside", "salt")}, "freeze file": sha(frozen),
             "roster": sha((d / "roster.json").read_bytes()), "answers": sha((d / "answers.json").read_bytes()),
             "model": rules.MODEL, "revision": rules.REVISION, "encoder files": files, "packages": packages(),
             "code": {f: sha((HERE / f).read_bytes()) for f in CODE}, "plan": sha(PLAN.read_bytes())}
 
 
 def cmd_structure(args):
-    e, _h, want, _w = load_export(args)
-    check_structure(e, want)
+    check_structure(args)
 
 
 def cmd_freeze(args):
-    e, export, want, expected = load_export(args)
-    roster, answers = check_structure(e, want)
-    if any(not rules.clean_title(t) for r in roster for t in [r["title"]] + [c["title"] for c in r["candidates"]]):
-        raise SystemExit("a title is empty")
+    rosters, answers, hashes = check_structure(args)
+    if not rosters[MAIN]:
+        raise SystemExit("no folder is left to test")
     _load, files = encoder(args.made_up)
     target = outside(args.manifest, Path(os.path.abspath(args.private)))
     d = new_private(args.private)
-    write_new(d / "roster.json", dump(roster))
+    write_new(d / "roster.json", dump(rosters))
     write_new(d / "answers.json", dump(answers))
-    # The random mark makes this freeze unlike any other of the same export, so none can stand in for it.
-    write_new(d / "freeze.json", dump({"freeze": secrets.token_hex(16), "made up": args.made_up, "export": export,
-                                       "expected structure": expected, "folders": len(roster)}))
+    # The random mark makes this freeze unlike any other of the same inputs, so none can stand in for it.
+    write_new(d / "freeze.json", dump({"freeze": secrets.token_hex(16), "made up": args.made_up, "inputs": hashes,
+                                       "inside": args.inside, "salt": secrets.token_hex(16), "before": pool.BEFORE,
+                                       "folders": {k: len(v) for k, v in rosters.items()}}))
     data = json.dumps(manifest_of(d, files), indent=2, sort_keys=True).encode() + b"\n"
     write_new(target, data, 0o644)
     print("manifest, sha256:", sha(data))
@@ -200,19 +218,26 @@ def cmd_score(args):
     now = manifest_of(d, files)
     if now != then:
         raise SystemExit("changed since the freeze: " + ", ".join(k for k in now if now[k] != then.get(k)))
-    roster = json.loads((d / "roster.json").read_bytes())
-    closest = rules.meaning(load())
-    picks = {"size": [rules.SIZE(r) for r in roster], "meaning": [closest(r) for r in roster],
-             **{name: [f(r) for r in roster] for name, f in rules.REFERENCE.items()}}
-    both = [rules.combined(s, m) for s, m in zip(picks["size"], picks["meaning"])]
+    rosters = json.loads((d / "roster.json").read_bytes())
+    all_rules = {**rules.COUNTS, "meaning": rules.meaning(load())}
+    picks = {s: {k: [f(r) for r in roster] for k, f in all_rules.items()} for s, roster in rosters.items()}
+    both = {s: [rules.combined(a, b) for a, b in zip(p["descendants"], p["meaning"])] for s, p in picks.items()}
     # Up to here nothing has met an answer, so a crash in the encoder costs nothing. From here there is one chance.
     write_new(d / "SCORED", b"")
-    write_new(d / "picks.json", dump({k: [sorted(p) for p in v] for k, v in picks.items()}))
+    write_new(d / "picks.json", dump({s: {k: [sorted(p) for p in v] for k, v in ps.items()} for s, ps in picks.items()}))
     answers = json.loads((d / "answers.json").read_bytes())
-    public, details = grading.grade(untitled(roster), answers, picks, both)
+    public = {"made up": args.made_up, "manifest": args.manifest_sha256,
+              "scope": "describes these folders only; no significance test"}
+    details = {}
+    for s, roster in rosters.items():
+        if len(roster) < (SCORED_IF if s == HOMES else 1):
+            public[s] = {"folders": len(roster), "left unscored": "too few folders"}
+            continue
+        public[s], details[s] = grading.grade(untitled(roster), answers[OLD if s == OLD else MAIN], picks[s], both[s])
+    if OLD in details:                      # too small for a wording or for shares of its groups
+        public[OLD] = {k: public[OLD][k] for k in ("folders", "blind pick, percent", "rules")}
     write_new(d / "details.json", dump(details))
-    public = {"made up": args.made_up, "manifest": args.manifest_sha256, **public}
-    check_public(public, roster, answers)
+    check_public(public, rosters, answers, json.loads((d / "freeze.json").read_bytes())["inside"])
     data = json.dumps(public, indent=2)
     write_new(target, data.encode() + b"\n", 0o644)
     print(data)
@@ -224,13 +249,15 @@ def untitled(roster):
             for r in roster]
 
 
-def check_public(public, roster, answers):
-    """Stop if a folder's number got into the totals."""
-    ids = {r["id"] for r in roster} | {c["id"] for r in roster for c in r["candidates"]}
-    ids |= {a["branch"] for a in answers.values()}
-    text = json.dumps({k: v for k, v in public.items() if k != "manifest"})
-    if any(json.dumps(i)[1:-1] in text for i in ids):
-        raise SystemExit("a folder's number is in the totals")
+def check_public(public, rosters, answers, inside):
+    """Stop if the name of a category or a folder's number got into the totals."""
+    entries = [r for roster in rosters.values() for r in roster]
+    words = {t["title"] for r in entries for t in [r, *r["candidates"]]}
+    words |= {a["branch"] for part in answers.values() for a in part.values()} | {inside}
+    text = json.dumps({k: v for k, v in public.items() if k != "manifest"}, ensure_ascii=False)
+    quoted = {json.dumps(w, ensure_ascii=False) for w in words}
+    if any(w in text for w in quoted) or inside in text:
+        raise SystemExit("a folder is named in the totals")
 
 
 def main(argv=None):
@@ -239,10 +266,13 @@ def main(argv=None):
     for name, f in (("structure", cmd_structure), ("freeze", cmd_freeze), ("score", cmd_score)):
         p = sub.add_parser(name)
         p.set_defaults(run=f)
-        p.add_argument("--made-up", action="store_true", help="a made-up export, with an encoder that has no weights")
+        p.add_argument("--made-up", action="store_true", help="made-up inputs, with an encoder that has no weights")
         if name != "score":
-            p.add_argument("export")
-            p.add_argument("--expect", help="expected totals of a made-up export")
+            for k, what in zip(INPUTS, ("export of the newer account", "export of the old account", "category graph",
+                                        "categories below each category")):
+                p.add_argument(f"--{k}", required=True, help=what)
+            p.add_argument("--inside", required=True, help="number of the folder that the tested ones have to be in")
+            p.add_argument("--expect", help="expected totals of made-up inputs")
         if name != "structure":
             p.add_argument("--private", required=True)
             p.add_argument("--manifest", required=True)

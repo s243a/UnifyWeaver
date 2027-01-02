@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The rules, fixed in advance. Each takes one roster entry and returns the indexes it picks.
 
-A roster entry doesn't say which candidate is the main parent, so no rule can use it. Several indexes mean a tie.
+A roster entry doesn't say which candidate is the main parent, so no rule can use it. Several indexes mean a tie, and
+none means that the rule has no answer.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-from filing_pool import lowest
+from category_pool import lowest
 
 MODEL = "intfloat/e5-small-v2"
 REVISION = "ffb93f3bd4047442299a41ebb6fa998a38507c52"
@@ -29,14 +30,21 @@ def _by(field, sign=1):
     return lambda entry: lowest([sign * c[field] for c in entry["candidates"]])
 
 
-SIZE = _by("size")
-REFERENCE = {                       # described only, never in a comparison
-    "size with shortcuts": _by("size_with_shortcuts"),
-    "fewest children": _by("children"),
-    "fewest folders": _by("folders"),
-    "biggest": _by("size", -1),
-    "deepest": _by("depth", -1),
-    "linked first": lambda entry: lowest([c["linked"] for c in entry["candidates"]]),
+def closest(entry):
+    """closest/3 as UnifyWeaver has it: of the parents with 2 to 32 children, the one with the fewest categories below
+    it. The first link wins a tie."""
+    fit = [(c["below"], c["order"], i) for i, c in enumerate(entry["candidates"]) if 2 <= c["children"] <= 32]
+    return frozenset([min(fit)[2]]) if fit else frozenset()
+
+
+DESCENDANTS = _by("below")
+CHILDREN = _by("children")
+COUNTS = {                          # need no encoder
+    "descendants": DESCENDANTS,
+    "children": CHILDREN,
+    "closest/3": closest,
+    "first link": _by("order"),
+    "most descendants": _by("below", -1),
 }
 
 
@@ -74,9 +82,9 @@ def meaning(encode):
     return rule
 
 
-def combined(size_pick, meaning_pick):
+def combined(count_pick, meaning_pick):
     """The shared pick when both rules name the same single candidate, and None otherwise."""
-    return size_pick if len(size_pick) == 1 and size_pick == meaning_pick else None
+    return count_pick if len(count_pick) == 1 and count_pick == meaning_pick else None
 
 
 # ---- encoder -----------------------------------------------------------------------------------------------

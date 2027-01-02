@@ -1,29 +1,28 @@
 {
-  "folders in the export": 2288,
-  "linked folders": 194,
-  "inbox links ignored": 90,
-  "left out": {
-    "dropped": 87,
-    "one candidate inside another": 79,
-    "a linked candidate outside the export": 21,
-    "a private candidate": 0,
-    "a top folder as candidate": 0,
-    "only the main parent is linked": 7,
-    "filed in the inbox": 0
+  "graph": {
+    "categories": 2624238,
+    "links": 9914840,
+    "graph": "ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829dd2ee20c778fe0d229fbd6a",
+    "counts": "c73b3696d2fbed39395d3be8f444591c183f7c7afc8f66e7093c21e24628b24e"
   },
-  "usable folders": 100,
-  "number of candidates": {"2": 95, "3": 4, "4": 1},
-  "blind pick, percent": 49.1,
-  "ties": {"children": 18, "folders": 16, "size": 3, "size_with_shortcuts": 3},
-  "children and folders never agree": 1,
-  "bookmarks change the pick outright": 6,
-  "shortcuts change the pick": 6,
-  "empty but for shortcuts": 27,
-  "untitled": 0,
-  "dependence": {
-    "branch": {"groups": 28, "largest": [17, 16, 11], "effective": 11.6},
-    "shared candidate": {"groups": 63, "largest": [13, 8, 4], "effective": 27.5},
-    "branches joined by candidates": {"groups": 6, "largest": [95, 1, 1], "effective": 1.1},
-    "overlapping candidates": {"groups": 4, "largest": [96, 2, 1], "effective": 1.1}
+  "older folders": {
+    "folders in the export": 2288,
+    "counts": {
+      "pairs": 240,
+      "outside the named folder": 0,
+      "filed too late": 134,
+      "pairs kept": 106,
+      "not in the graph": 0,
+      "the main parent isn't a parent on Wikipedia": 3,
+      "only one parent on Wikipedia": 3,
+      "in the other set": 0,
+      "a category seen before": 0
+    },
+    "all Wikipedia parents": {
+      "folders": 100,
+      "blind pick, percent": 27.7,
+      "descendants and children differ": 34,
+      "descendants and the first link differ": 64
+    }
   }
 }

@@ -14,245 +14,228 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import filing_pool as pool  # noqa: E402
+import category_pool as pool  # noqa: E402
 import grading  # noqa: E402
 import parent_rules as rules  # noqa: E402
 import run  # noqa: E402
-from made_up_export import MadeUp, random_export  # noqa: E402
+from made_up_export import MadeUp, graph_files, page, random_world  # noqa: E402
 
-INBOX, X, A, B = "500", "100", "200", "300"     # the tested folder X sits in A, and B lists it too
+# Categories of one small graph. Copper has three parents: Stone is small, River is large, Garden has no children else.
+LINKS = [("Copper", "River"), ("Copper", "Stone"), ("Copper", "Garden"), ("Lantern", "River"), ("Violin", "River"),
+         ("Harbor", "Violin"), ("Engine", "Stone"), ("Meadow", "Garden x"), ("River", "All"), ("Stone", "All"),
+         ("Garden", "All"), ("Pigment", "Copper"), ("Garden", "Copper")]
+X, A, B, C = "100", "200", "300", "400"         # X stands for Copper and sits in A, which stands for Stone
 
 
-def base():
-    """top > {1 > A > X, 2 > B}, an inbox, and three pages in A against one in B."""
+@pytest.fixture
+def graph(tmp_path):
+    return small(tmp_path, LINKS)
+
+
+def small(folder, links):
+    tsv, counts = graph_files(links)
+    (folder / "g.tsv").write_bytes(tsv)
+    (folder / "g.u32").write_bytes(counts)
+    return pool.Graph(folder / "g.tsv", folder / "g.u32")
+
+
+def base(**x):
     m = MadeUp()
-    m.folder(INBOX, "New things")
-    m.folder("1", "One", "top")
-    m.folder("2", "Two", "top")
-    m.folder(A, "Stone bridge", "1")
-    m.folder(B, "Garden", "2")
-    m.folder(X, "Bridge", A, "2025-03-01T00:00:00")
-    for i in range(3):
-        m.page(A, f"https://example.org/a{i}")
-    m.page(B, "https://example.org/b")
+    m.folder("1", "top")
+    m.folder("2", "1")
+    m.folder(A, "2", "Stone")
+    m.folder(B, "2", "River")
+    m.folder(X, A, **{"stands": "Copper", "date": "2025-03-01T00:00:00", **x})
     return m
 
 
 def read(m):
-    return pool.read_export((m.text() if isinstance(m, MadeUp) else m).encode())
+    return pool.read_export(m.text().encode())
 
 
-def built(m):
-    roster, answers, counts = pool.build(read(m))
-    return {r["id"]: r for r in roster}, answers, counts
+def named(roster):
+    return {r["title"]: {c["title"]: (c["children"], c["below"], c["order"]) for c in r["candidates"]} for r in roster}
 
 
-def ids(entry):
-    return [c["id"] for c in entry["candidates"]]
+# ---- addresses and headings ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("url,want", [
+    ("https://en.wikipedia.org/wiki/Category:Stone_bridges", "Stone bridges"),
+    ("http://en.m.wikipedia.org/wiki/category:stone%20bridges#Pages", "Stone bridges"),
+    ("https://en.wikipedia.org/wiki/Category:AC/DC_albums?from=B", "AC/DC albums"),
+    ("https://en.wikipedia.org/wiki/Caf%C3%A9", None), ("https://en.wikipedia.org/wiki/Category:", None),
+    ("https://fr.wikipedia.org/wiki/Category:Stone", None), ("https://example.org/wiki/Category:Stone", None),
+    ("https://en.wikipedia.org.example.org/wiki/Category:Stone", None), ("http://[bad", None), ("", None)])
+def test_category_addresses(url, want):
+    assert pool.category(url) == want
 
 
-def sizes(entry, field="size"):
-    return {c["id"]: c[field] for c in entry["candidates"]}
+def test_only_one_category_page_in_the_wiki_section_counts():
+    def stands(*steps):
+        m = base(stands=None)
+        for kind, text in steps:
+            getattr(m, kind)(X, text)
+        return read(m).stands_for.get(X)
+    copper, stone = ("page", page("Copper")), ("page", page("Stone"))
+    wiki, other = ("heading", "Wiki / Encyclopedia type References"), ("heading", "See also")
+    assert stands(wiki, copper) == "Copper"
+    assert stands(stone, wiki, ("page", "https://example.org"), copper, copper, other, stone) == "Copper"
+    assert stands(copper) is None and stands(other, copper) is None and stands(wiki, other, copper) is None
+    assert stands(wiki, copper, stone) is None
+    assert stands(wiki, ("page", "https://en.wikipedia.org/wiki/Copper")) is None
 
 
-# ---- which links count -------------------------------------------------------------------------------------
+# ---- which folders are tested ---------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("text,kind", [
-    ("Super Categories", "super"), ("Supercategories:", "super"), ("super categoreis", "super"),
-    ("Subtopics", "sub"), ("Subcategories / Subtopics (AI)", "sub"), ("subcategoreis", "sub"),
-    ("See Also", "other"), ("see also subtopics", "other"), ("Navigate Up", "other"), ("naivgate up", "other"),
-    ("Old location", "other"), ("Related pages", "other"), ("Meta", "other"), ("", "none"), ("123 *", "none")])
-def test_headings(text, kind):
-    assert pool.heading_kind(text) == kind
+def test_candidates_are_every_wikipedia_parent(graph):
+    roster, answers, counts = pool.build(read(base()), graph)
+    assert named(roster) == {"Copper": {"Garden": (1, 2, 2), "River": (3, 6, 0), "Stone": (2, 4, 1)}}
+    (answer,) = answers.values()
+    assert graph.names[int(answer["main"])] == "Stone" and answer["branch"] == "2" and answer["year"] == "2025"
+    assert {graph.names[int(p)] for p in answer["homes"]} == {"Stone", "River"}
+    assert counts["pairs"] == counts["pairs kept"] == 1
 
 
-@pytest.mark.parametrize("heading,counts", [(None, True), ("Subtopics", True), ("See also", False), ("Navigate up", False),
-                                            ("Anything else", False)])
-def test_listed_by_another_folder(heading, counts):
+@pytest.mark.parametrize("why,change,limits", [
+    ("outside the named folder", {}, {"within": B}), ("filed too late", {"date": "2026-01-01T00:00:00"}, {}),
+    ("in the other set", {}, {"skip": {"Copper"}}), ("not in the graph", {"stands": "Zephyr"}, {}),
+    ("the main parent isn't a parent on Wikipedia", {"stands": "Lantern"}, {}),
+    ("only one parent on Wikipedia", {"stands": "Engine"}, {})])
+def test_left_out(graph, why, change, limits):
+    roster, answers, counts = pool.build(read(base(**change)), graph, **limits)
+    assert not roster and not answers and counts[why] == 1
+
+
+def test_the_last_day_before_2026_still_counts(graph):
+    assert pool.build(read(base(date="2025-12-31T23:59:59")), graph)[0]
+    with pytest.raises(pool.PoolError, match="no date"):
+        pool.build(read(base(date="")), graph)
+    with pytest.raises(pool.PoolError, match="isn't in the export"):
+        pool.build(read(base()), graph, within="7")
+
+
+def test_a_private_folder_is_never_used(graph):
+    assert not pool.build(read(base(private=True)), graph)[0]
     m = base()
-    if heading:
-        m.heading(B, heading)
-    m.shortcut(B, X)
-    roster, answers, _ = built(m)
-    assert (X in roster) == counts
-    if counts:
-        assert ids(roster[X]) == [A, B] and answers[X]["main"] == A and answers[X]["link"] == "listed"
+    m.folder("50", "1", private=True)
+    m.folder("51", "50", "River")
+    m.folder("52", "51", "Copper")
+    assert len(pool.build(read(m), graph)[0]) == 1
 
 
-def test_super_category_is_read_the_other_way_round():
+def test_the_folder_filed_first_stands_for_a_category(graph):
     m = base()
-    m.heading(X, "Super Categories")
-    m.shortcut(X, B)
-    roster, answers, _ = built(m)
-    assert list(roster) == [X] and ids(roster[X]) == [A, B] and answers[X]["link"] == "super"
+    m.folder("101", B, "Copper", "2024-01-01T00:00:00")
+    roster, answers, counts = pool.build(read(m), graph)
+    assert len(roster) == 1 and counts["a category seen before"] == 1
+    assert graph.names[int(next(iter(answers.values()))["main"])] == "River"
 
 
-def test_only_the_last_heading_above_a_shortcut_counts():
+def test_a_cut_export_is_read_and_its_loose_ends_are_not_used(graph):
     m = base()
-    m.heading(B, "See also")
-    m.heading(B, "Subtopics")
-    m.shortcut(B, X)
-    m.heading(B, "See also")
-    assert X in built(m)[0]
+    m.folder("60", "999", "River")              # its own home is missing from the export
+    m.folder("61", "60", "Copper")
+    m.folder("70", None, "Stone")               # no main parent at all, like the inbox
+    m.folder("71", "70", "Copper")
+    m.folder("80", A, "Stone")
+    m.main("80", B)                             # two main parents
+    m.folder("81", "80", "Copper")
+    e = read(m)
+    assert e.cut == {"60", "61", "70", "71"} and e.double == {"80"}
+    assert not {"60", "61", "70", "71", "80", "81"} & set(e.stands_for)
+    assert len(pool.build(e, graph)[0]) == 1
 
-
-def test_inbox_links_add_no_candidate():
-    m = base()
-    m.shortcut(INBOX, X)
-    roster, _, counts = built(m)
-    assert not roster and counts["inbox links ignored"] == 1
-    m.shortcut(B, X)
-    assert ids(built(m)[0][X]) == [A, B]
-
-
-def test_inbox_is_found_without_its_title_and_must_be_the_only_one():
-    m = base()
-    assert read(m).inbox == INBOX
-    m.folder("501", "Loose")
-    with pytest.raises(pool.PoolError, match="2 folders besides the top one"):
-        read(m)
-
-
-def test_a_folder_filed_in_the_inbox_is_left_out():
-    m = base()
-    m.folder("101", "Waiting", INBOX)
-    m.shortcut(B, "101")
-    roster, _, counts = built(m)
-    assert "101" not in roster and counts["filed in the inbox"] == 1
-
-
-def test_link_to_the_main_parent_or_into_the_folder_adds_nothing():
-    m = base()
-    m.shortcut(A, X)
-    m.folder("110", "Inner", X)
-    m.shortcut("110", X)
-    roster, _, counts = built(m)
-    assert not roster and counts["only the main parent is linked"] == 1
-
-
-# ---- a folder is dropped whole, whichever candidate is at fault ----------------------------------------------
-
-def spoiled(reason, main):
-    """X with homes A and B, and a third that can't be compared. `main` is where X is really filed."""
-    m = MadeUp()
-    m.folder(INBOX)
-    m.folder("1", None, "top")
-    m.folder("2", None, "top")
-    m.folder("3", None, "top")
-    m.folder(A, None, "1")
-    m.folder(B, None, "2")
-    third = {"nested": "1", "nested below": "400", "private": "401", "outside": "999", "top": "top"}[reason]
-    m.folder("400", None, A)
-    m.folder("401", None, "3", private=True)
-    m.folder(X, None, {"A": A, "B": B, "third": third}[main])
-    for z in (A, B, third):
-        m.shortcut(z, X) if reason != "outside" or z != third else (m.heading(X, "Super categories"), m.shortcut(X, z))
-    return m
-
-
-@pytest.mark.parametrize("reason,name,main", [
-    (r, n, main) for r, n in (("nested", pool.NESTED), ("nested below", pool.NESTED), ("private", pool.PRIVATE),
-                              ("outside", pool.OUTSIDE), ("top", pool.TOP)) for main in ("A", "B", "third")
-    # filed there, X itself would be private or its main parent missing
-    if not (main == "third" and r in ("private", "outside"))])
-def test_dropped_whole(reason, name, main):
-    roster, _, counts = built(spoiled(reason, main))
-    assert X not in roster and counts["dropped"] == 1 and counts[name] == 1
-
-
-def test_private_folders_and_what_they_hold_are_never_tested():
-    m = base()
-    m.folder("600", None, "1", private=True)
-    m.folder("601", None, "600")
-    m.shortcut(B, "601")
-    assert "601" not in built(m)[0]
-
-
-# ---- stops ---------------------------------------------------------------------------------------------------
 
 def test_stops():
-    m = base()
-    m.folder("600", "Secret name", B, private=True)
-    m.shortcut(B, X)
-    with pytest.raises(pool.PoolError, match="private folder sits inside") as err:
-        built(m)
-    assert "Secret" not in str(err.value) and "600" not in str(err.value)
-    m = base()
-    m.main(X, B)
-    with pytest.raises(pool.PoolError, match="two main parents"):
-        read(m)
-    m = base()
-    m.folder("700", None, "701")
-    m.folder("701", None, "700")
-    with pytest.raises(pool.PoolError, match="loop"):
-        read(m)
     m = base()
     m.folder(X)
     with pytest.raises(pool.PoolError, match="listed twice"):
         read(m)
-    for nothing in ("", "  "):
-        m = base()
-        m.page(A, nothing)
-        with pytest.raises(pool.PoolError, match="no address"):
-            read(m)
-
-
-# ---- size ----------------------------------------------------------------------------------------------------
-
-def test_size_leaves_out_the_tested_folder_for_every_candidate():
     m = base()
-    m.shortcut(B, X)
-    before = built(m)[0][X]
-    assert sizes(before) == {A: 3, B: 1}
-    for i in range(20):
-        m.page(X, f"https://example.org/x{i}")
-    m.folder("120", None, X)
-    m.folder("121", None, "120")
-    assert built(m)[0][X] == before
+    m.folder("700", "701")
+    m.folder("701", "700")
+    with pytest.raises(pool.PoolError, match="loop"):
+        read(m)
 
 
-def test_size_counts_addresses_once_and_literally():
+def test_homes_leave_out_a_folder_inside_the_tested_one(graph):
+    def homes(m):
+        return {graph.names[int(p)] for p in pool.build(read(m), graph)[1][str(graph.number["Copper"])]["homes"]}
     m = base()
-    m.shortcut(B, X)
-    m.folder("210", None, A)
-    m.page("210", "https://example.org/a0")     # the same address, deeper
-    m.page("210", "https://example.org/a0/")    # a different string
-    m.page("210", "https://EXAMPLE.org/a0")
-    m.page("210", " https://example.org/a0")    # white space is part of the string too
-    got = built(m)[0][X]
-    assert sizes(got)[A] == 1 + 3 + 3 and sizes(got, "folders")[A] == 1 and sizes(got, "children")[A] == 1
+    m.folder("110", X, "Garden")
+    assert homes(m) == {"Stone", "River"}
+    m.folder("111", B, "Garden")
+    assert homes(m) == {"Stone", "River", "Garden"}
 
 
-def test_shortcuts_count_only_in_the_version_beside_it():
-    m = base()
-    m.shortcut(B, X)
-    m.shortcut(B, "1")
-    m.shortcut(B, "1")
-    m.folder("210", None, A)
-    m.shortcut(A, "210")                        # already counted as a folder in A
-    got = built(m)[0][X]
-    assert sizes(got) == {A: 4, B: 1} and sizes(got, "size_with_shortcuts") == {A: 4, B: 2}
+def test_the_second_view_keeps_only_parents_with_a_folder(graph):
+    roster, answers, _ = pool.build(read(base()), graph)
+    (only,) = pool.with_homes(roster, answers)
+    assert [c["title"] for c in only["candidates"]] == ["River", "Stone"]
+    ident = roster[0]["id"]
+    assert pool.with_homes(roster, {ident: {**answers[ident], "homes": [answers[ident]["main"]]}}) == []
 
 
-def test_first_link_date_of_each_home():
-    m = base()
-    m.shortcut(B, X, "2024-05-01T00:00:00")
-    m.shortcut(B, X, "2026-05-01T00:00:00")
-    got = built(m)[0][X]
-    assert sizes(got, "linked") == {A: "2025-03-01T00:00:00", B: "2024-05-01T00:00:00"}
-    assert rules.REFERENCE["linked first"](got) == {1}
+# ---- the graph --------------------------------------------------------------------------------------------------
+
+def test_graph_stops_and_odd_lines(tmp_path):
+    g = small(tmp_path, [("Copper", "Copper"), ("Copper", "River"), ("Copper", "River")])
+    assert [g.names[p] for p in g.parents(g.number["Copper"])] == ["River"]
+    (tmp_path / "g.u32").write_bytes(b"\0" * 12)
+    with pytest.raises(pool.PoolError, match="don't fit"):
+        pool.Graph(tmp_path / "g.tsv", tmp_path / "g.u32")
+    (tmp_path / "g.tsv").write_text("child\tparent\na\tb\tc\n")
+    with pytest.raises(pool.PoolError, match="isn't a child and a parent"):
+        pool.Graph(tmp_path / "g.tsv", tmp_path / "g.u32")
+
+
+def test_two_categories_that_read_the_same_are_not_used(tmp_path):
+    g = small(tmp_path, [("copper", "River"), ("Copper", "River"), ("Copper", "Stone")])
+    assert "Copper" not in g.number and "River" in g.number
+
+
+def test_leaving_the_tested_category_out_changes_no_pick():
+    """Every parent holds the category and all that is below it, so taking them out takes the same number off each."""
+    for seed in range(5):
+        w = random_world(seed, 120)
+        down = {}
+        for line in w["graph"].decode().splitlines()[1:]:
+            c, p = line.split("\t")
+            down.setdefault(p, set()).add(c)
+
+        def below(x):
+            seen, todo = set(), [x]
+            while todo:
+                for c in down.get(todo.pop(), set()) - seen:
+                    seen.add(c)
+                    todo.append(c)
+            return seen
+        for x in {c for v in down.values() for c in v}:
+            ps = sorted(p for p, v in down.items() if x in v)
+            gone = below(x) | {x}
+            assert pool.lowest([len(below(p)) for p in ps]) == pool.lowest([len(below(p) - gone) for p in ps])
 
 
 # ---- rules -----------------------------------------------------------------------------------------------------
 
 def entry(*values, titles=None, title="bridge"):
+    """values: (children, below) or one number for both"""
+    values = [v if isinstance(v, tuple) else (v, v) for v in values]
     return {"id": "9", "title": title, "candidates": [
-        {"id": str(i), "title": (titles or "abcdef")[i], "size": v, "size_with_shortcuts": v, "children": v, "folders": v,
-         "depth": v, "linked": str(v)} for i, v in enumerate(values)]}
+        {"id": str(i), "title": (titles or "abcdef")[i], "children": c, "below": b, "order": i}
+        for i, (c, b) in enumerate(values)]}
+
+
+def test_count_rules():
+    e = entry((5, 9), (3, 20), (40, 7), (1, 1))
+    assert {k: f(e) for k, f in rules.COUNTS.items()} == {
+        "descendants": {3}, "children": {3}, "closest/3": {0}, "first link": {0}, "most descendants": {1}}
+    assert rules.closest(entry((2, 9), (32, 9), (33, 1))) == {0}        # the first link wins a tie
+    assert rules.closest(entry((1, 1), (33, 40))) == frozenset()
 
 
 def test_ties_and_the_combined_rule():
-    assert rules.SIZE(entry(3, 1, 1)) == {1, 2} and rules.REFERENCE["biggest"](entry(3, 1, 1)) == {0}
+    assert rules.DESCENDANTS(entry(3, 1, 1)) == {1, 2}
     one, two, tie = frozenset({0}), frozenset({1}), frozenset({0, 1})
     assert rules.combined(one, one) == one
     assert rules.combined(one, two) is None and rules.combined(tie, one) is None and rules.combined(tie, tie) is None
@@ -280,76 +263,73 @@ def test_a_broken_vector_stops_the_run(bad):
     assert "passage" not in str(err.value)
 
 
-def test_the_answer_cannot_reach_a_rule():
-    """Relabel the answer with the tree left as it is: the roster and every pick stay, and only the grades move."""
-    roster, answers, _ = pool.build(read(random_export(3)))
-    assert len(roster) > 100 and all(ids(r) == sorted(ids(r)) for r in roster)
+def test_the_answer_cannot_reach_a_rule(ready):
+    """Move every folder to another of its homes: the candidates and every pick stay, and only the grades move."""
+    g = pool.Graph(ready / "graph", ready / "counts")
+    e = pool.read_export((ready / "groups").read_bytes())
+    roster, answers, _ = pool.build(e, g)
+    assert len(roster) > 60
     assert all(set(r) == {"id", "title", "candidates"} for r in roster)
-    assert {k for r in roster for c in r["candidates"] for k in c} == {
-        "id", "title", "linked", "children", "folders", "size", "size_with_shortcuts", "depth"}
+    assert {k for r in roster for c in r["candidates"] for k in c} == {"id", "title", "children", "below", "order"}
+    assert all([c["title"] for c in r["candidates"]] == sorted(c["title"] for c in r["candidates"]) for r in roster)
     frozen = copy.deepcopy(roster)
     near = rules.meaning(rules.fake)
-    picks = {"size": [rules.SIZE(r) for r in roster], "meaning": [near(r) for r in roster]}
-    both = [rules.combined(s, m) for s, m in zip(*picks.values())]
-    other = {r["id"]: {**answers[r["id"]], "main": next(z for z in ids(r) if z != answers[r["id"]]["main"])}
-             for r in roster}
+    picks = {k: [f(r) for r in roster] for k, f in {**rules.COUNTS, "meaning": near}.items()}
+    both = [rules.combined(s, m) for s, m in zip(picks["descendants"], picks["meaning"])]
+    other = {r["id"]: {**answers[r["id"]], "main": next(c["id"] for c in r["candidates"]
+                                                        if c["id"] != answers[r["id"]]["main"])} for r in roster}
     first, _ = grading.grade(roster, answers, picks, both)
     second, _ = grading.grade(roster, other, picks, both)
     assert roster == frozen and first["rules"] != second["rules"]
-    assert first["both or no answer"]["no answer"] == second["both or no answer"]["no answer"]
+    agree = "descendants and meaning agree, or no answer"
+    assert first[agree]["no answer"] == second[agree]["no answer"]
 
 
-def test_candidates_are_the_same_wherever_the_folder_is_filed():
-    """Swap the main home with the linked one. Nothing about either candidate may change but the link dates."""
-    def one(main, other):
+def test_candidates_are_the_same_wherever_the_folder_is_filed(graph):
+    def one(main):
         m = MadeUp()
-        for i, p in (("1", "top"), ("2", "top"), (A, "1"), (B, "2")):
-            m.folder(i, None, p)
-        m.page(A, "https://example.org/a")
-        m.folder(X, None, main)
-        m.page(X, "https://example.org/x")
-        m.shortcut(other, X)
-        return built(m)[0][X]
-    assert one(A, B) == one(B, A)
+        m.folder(A, "top", "Stone")
+        m.folder(B, "top", "River")
+        m.folder(X, main, "Copper")
+        return pool.build(read(m), graph)[0]
+    assert one(A) == one(B) != []
 
 
 # ---- grading ---------------------------------------------------------------------------------------------------
 
-def graded(size_right, mean_right, branches=None, tie=(), extra=None):
+def graded(desc, kids, mean, branches=None, tie=(), year="2025"):
     """Two candidates each, "0" always the main parent."""
-    n = len(size_right)
-    roster = [{"id": f"f{i}", "candidates": [{"id": "0", "size": 1, "size_with_shortcuts": 1},
-                                             {"id": "1", "size": 1, "size_with_shortcuts": 1}]} for i in range(n)]
-    answers = {f"f{i}": {"main": "0", "branch": (branches or ["b"] * n)[i], "year": "2025", "link": "both", **(extra or {})}
-               for i in range(n)}
-    pick = lambda v, i: frozenset({0, 1}) if i in tie else frozenset({0 if v else 1})
-    picks = {"size": [pick(v, i) for i, v in enumerate(size_right)],
-             "meaning": [frozenset({0 if v else 1}) for v in mean_right]}
-    return grading.grade(roster, answers, picks, [rules.combined(s, m) for s, m in zip(*picks.values())])
+    n = len(desc)
+    roster = [{"id": f"f{i}", "candidates": [{"id": "0"}, {"id": "1"}]} for i in range(n)]
+    answers = {f"f{i}": {"main": "0", "branch": (branches or ["b"] * n)[i], "year": year, "homes": []} for i in range(n)}
+    pick = lambda vs, ties=(): [frozenset({0, 1}) if i in ties else frozenset({0 if v else 1}) for i, v in enumerate(vs)]
+    picks = {"descendants": pick(desc, tie), "children": pick(kids), "meaning": pick(mean)}
+    return grading.grade(roster, answers, picks,
+                         [rules.combined(a, b) for a, b in zip(picks["descendants"], picks["meaning"])])
 
 
 def test_totals_by_hand():
-    got, details = graded([1, 1, 0, 0, 1, 1], [1, 0, 1, 0, 1, 1], tie={5})
-    assert got["rules"]["size"] == {"right": 3.5, "percent": 58.3, "ties": 1}
-    assert got["rules"]["meaning"]["right"] == 4
-    assert got["meaning against size, folder by folder"] == {
-        "both right": 2, "only meaning right": 1, "only size right": 1, "neither right": 1, "a tie in either": 1}
-    both = got["both or no answer"]
-    assert (both["right"], both["wrong"], both["no answer"]) == (2, 1, 3)
-    assert details["size and meaning"]["they differ"] == {
-        "folders": 2, "blind pick, percent": 50.0, "size": {"right": 1, "percent": 50.0},
-        "meaning": {"right": 1, "percent": 50.0}, "both or no answer": {"right": 0, "wrong": 0, "no answer": 2}}
-    assert got["comparisons"]["meaning against size"]["lead, points"] == 8.3
+    got, details = graded([1, 1, 0, 0, 1, 1], [1, 1, 1, 1, 1, 0], [1, 0, 1, 0, 1, 1], tie={5})
+    assert got["rules"]["descendants"] == {"right": 3.5, "percent": 58.3, "ties": 1, "no answer": 0}
+    assert got["rules"]["meaning"]["right"] == 4 and got["rules"]["children"]["right"] == 5
+    assert got["folder by folder"]["meaning and descendants"] == {
+        "both right": 2, "only meaning right": 1, "only descendants right": 1, "neither right": 1, "a tie in either": 1}
+    agree = got["descendants and meaning agree, or no answer"]
+    assert (agree["right"], agree["wrong"], agree["no answer"]) == (2, 1, 3)
+    assert details["descendants and children"]["they differ"]["folders"] == 2
+    assert details["descendants and children"]["they differ"]["children"] == {"right": 2, "percent": 100.0}
+    assert got["comparisons"]["meaning against descendants"]["lead, points"] == 8.3
 
 
-def test_credit_is_shared_in_a_tie():
+def test_credit():
     e = entry(1, 1, 1)
     assert grading.credit({0, 1}, e, "1") == Fraction(1, 2) and grading.credit({0, 1}, e, "2") == 0
+    assert grading.credit(frozenset(), e, "1") == 0
 
 
 def test_wording_needs_ten_points_and_every_large_branch():
     b = ["p"] * 40 + ["q"] * 30 + ["r"] * 20 + ["s"] * 10
-    even = [Fraction(1, 10)] * 100
+    even = [Fraction(10, 100)] * 100
     none = "no clear difference on this set"
     assert grading.judge(even, b) == ("fits this set better", True)
     assert grading.judge([-d for d in even], b) == ("fits this set worse", True)
@@ -360,58 +340,59 @@ def test_wording_needs_ten_points_and_every_large_branch():
     assert grading.largest_branches(["z", "a", "a", "z", "m"]) == ["a", "z", "m"]
 
 
-def test_blind_spread_matches_every_labelling():
-    roster = [{"candidates": [0] * k} for k in (2, 3, 2)]
-    picks = [frozenset({0}), frozenset({0, 1}), frozenset({1})]
-    scores = sorted(float(sum(Fraction(a in p, len(p)) for a, p in zip((i, j, k), picks)))
-                    for i in range(2) for j in range(3) for k in range(2))
-    got = grading.blind_spread(picks, roster)
-    assert got["average"] == round(sum(scores) / 12, 1)
-    assert got["middle 90%"] == [scores[0], scores[11]]
+def test_random_filing_gives_every_rule_a_blind_picks_score(tmp_path):
+    right, blind, n = {}, 0, 0
+    for seed in range(4):
+        w = random_world(seed, 2000)
+        (tmp_path / "graph").write_bytes(w["graph"])
+        (tmp_path / "counts").write_bytes(w["counts"])
+        roster, answers, _ = pool.build(pool.read_export(w["groups"]), pool.Graph(tmp_path / "graph", tmp_path / "counts"))
+        for k, f in {**rules.COUNTS, "meaning": rules.meaning(rules.fake)}.items():
+            right[k] = right.get(k, 0) + float(sum(grading.credit(f(r), r, answers[r["id"]]["main"]) for r in roster))
+        blind += sum(1 / len(r["candidates"]) for r in roster)
+        n += len(roster)
+    assert n > 1500 and all(abs(v - blind) / n < 0.05 for v in right.values())
 
 
 # ---- what is published ---------------------------------------------------------------------------------------------
 
-def test_no_count_of_a_few_folders_can_be_worked_out():
-    """Two sets with the same whole-set totals, and very different small groups, publish the same thing."""
-    size, mean = [1] * 30 + [0] * 30, [1, 0] * 30
+def test_only_totals_of_the_whole_set_are_published():
+    """Two sets with the same totals and very different small groups publish the same thing."""
+    desc, kids, mean = [1] * 30 + [0] * 30, [1, 1, 0] * 20, [1, 0] * 30
     spread = ["p", "q", "r", "s", "t", "u"] * 10
-    one, seen = graded(size, mean, spread)
-    for seed in range(40):
-        r = random.Random(seed)
-        order = r.sample(range(60), 60)
-        two, other = graded([size[i] for i in order], [mean[i] for i in order], spread,
-                            extra={"year": str(2000 + seed), "link": "super"})
-        assert two["rules"] == one["rules"] and other != seen
+    one, seen = graded(desc, kids, mean, spread)
+    for seed in range(20):
+        order = random.Random(seed).sample(range(60), 60)
+        two, other = graded(*([v[i] for i in order] for v in (desc, kids, mean)), spread, year=str(2000 + seed))
+        assert other != seen
         for k in two:                           # only the yes or no on the largest branches may move
             if k != "comparisons":
                 assert two[k] == one[k]
-        for name, c in two["comparisons"].items():
+        for k, c in two["comparisons"].items():
             assert set(c) == {"lead, points", "wording", "same side without each of the three largest branches"}
-            assert c["lead, points"] == one["comparisons"][name]["lead, points"]
-
-
-def test_public_totals_name_no_group():
-    got, details = graded([1, 0, 1, 1], [0, 1, 1, 1], ["b-one", "b-two", "b-two", "b-two"], extra={"year": "1999"})
-    text = json.dumps(got)
-    assert not any(w in text for w in ("b-one", "b-two", "1999", "year", "link", "shortcuts\": {\"yes"))
-    assert details["branch"]["b-one"]["folders"] == 1
+            assert c["lead, points"] == one["comparisons"][k]["lead, points"]
 
 
 # ---- the three steps -----------------------------------------------------------------------------------------------
 
+INSIDE = "9000000"
+
+
 @pytest.fixture
 def ready(tmp_path):
-    f = tmp_path / "export.rdf"
-    f.write_text(random_export(7, 400), encoding="utf-8")
-    e = pool.read_export(f.read_bytes())
-    (tmp_path / "expect.json").write_text(json.dumps(pool.structure(e, *pool.build(e))))
+    for k, data in random_world(7).items():
+        (tmp_path / k).write_bytes(data)
+    (tmp_path / "expect.json").write_text("{}")
     return tmp_path
 
 
-def freeze(t, private="private", manifest="manifest.json"):
-    run.main(["freeze", str(t / "export.rdf"), "--made-up", "--expect", str(t / "expect.json"), "--private", str(t / private),
-              "--manifest", str(t / manifest)])
+def inputs(t, **other):
+    files = {**{k: t / k for k in run.INPUTS}, "expect": t / "expect.json", **other}
+    return ["--inside", INSIDE, "--made-up"] + [v for k, f in files.items() if f for v in (f"--{k}", str(f))]
+
+
+def freeze(t, private="private", manifest="manifest.json", **other):
+    run.main(["freeze", *inputs(t, **other), "--private", str(t / private), "--manifest", str(t / manifest)])
 
 
 def score(t, private="private", out="result.json", manifest="manifest.json", approved=None):
@@ -426,25 +407,57 @@ def refused(call, *args, match, **kw):
 
 
 def test_freeze_then_score_once(ready, capsys):
-    run.main(["structure", str(ready / "export.rdf"), "--made-up", "--expect", str(ready / "expect.json")])
+    run.main(["structure", *inputs(ready)])
     freeze(ready)
     score(ready)
     out = capsys.readouterr()
     public = (ready / "result.json").read_text() + (ready / "manifest.json").read_text() + out.out + out.err
-    e = pool.read_export((ready / "export.rdf").read_bytes())
-    assert not any(x in public for x in e.title) and not any(t in public for t in e.title.values() if " " in t)
+    e = pool.read_export((ready / "groups").read_bytes())
+    names = set(e.stands_for.values())
+    assert names and not any(x in public for x in e.privacy) and not any(n in public for n in names)
+    assert "Secret" not in public
+    got = json.loads((ready / "result.json").read_text())
+    assert got[run.MAIN]["folders"] > got[run.HOMES]["folders"] > run.SCORED_IF
+    assert set(got[run.OLD]) <= {"folders", "blind pick, percent", "rules", "left unscored"}
     assert {p.name for p in (ready / "private").iterdir()} == run.FROZEN | {"SCORED", "picks.json", "details.json"}
     assert all(p.stat().st_mode & 0o077 == 0 for p in [ready / "private", *(ready / "private").iterdir()])
     refused(score, ready, out="second.json", match="already scored once")
     refused(freeze, ready, manifest="second.json", match="exists already")
 
 
-@pytest.mark.parametrize("name", ["roster.json", "answers.json", "freeze.json"])
-def test_a_change_after_the_freeze_stops_the_score(ready, name):
+def test_a_small_second_view_is_left_unscored(ready, monkeypatch):
+    monkeypatch.setattr(run, "SCORED_IF", 1000)
+    freeze(ready)
+    score(ready)
+    got = json.loads((ready / "result.json").read_text())[run.HOMES]
+    assert set(got) == {"folders", "left unscored"}
+
+
+def test_the_plans_totals_have_to_match(ready):
+    want = {run.MAIN: {"counts": {"pairs": 1}}, "graph": {"links": 2}}
+    (ready / "expect.json").write_text(json.dumps(want))
+    refused(run.main, ["structure", *inputs(ready)], match="pairs: [0-9]+, and the plan says 1")
+    refused(freeze, ready, match="links: [0-9]+, and the plan says 2")
+    assert not (ready / "private").exists()
+    assert run.off({"a": {"b": 1}}, {"a": {"b": 1, "c": 5}}) == []
+    assert run.off({"a": {"b": 1}}, {}) != [] and run.off({"a": 1}, {"a": {"b": 1}}) != []
+
+
+def test_the_old_account_shares_no_category_with_the_newer_one(ready):
+    freeze(ready)
+    roster = json.loads((ready / "private/roster.json").read_text())
+    one, two = ({r["id"] for r in roster[k]} for k in (run.MAIN, run.OLD))
+    assert one and two and not one & two and {r["id"] for r in roster[run.HOMES]} <= one
+
+
+@pytest.mark.parametrize("name,old,new", [
+    ("roster.json", '"order":0', '"order":9'), ("answers.json", '"year":"2025"', '"year":"2024"'),
+    ("freeze.json", '"before":"2026', '"before":"2027')])
+def test_a_change_after_the_freeze_stops_the_score(ready, name, old, new):
     freeze(ready)
     p = ready / "private" / name
-    old = p.read_text()
-    p.write_text(old.replace("2025", "2024") if name != "freeze.json" else old.replace('"folders":', '"folders":1'))
+    assert old in p.read_text()
+    p.write_text(p.read_text().replace(old, new))
     refused(score, ready, match="changed since the freeze")
     assert not (ready / "private" / "SCORED").exists() and not (ready / "result.json").exists()
 
@@ -454,6 +467,15 @@ def test_a_change_of_code_or_plan_stops_the_score(ready, monkeypatch):
     (ready / "plan.md").write_text("another plan")
     monkeypatch.setattr(run, "PLAN", ready / "plan.md")
     refused(score, ready, match="changed since the freeze: plan")
+
+
+def test_an_empty_set_is_not_frozen(ready):
+    (ready / "empty").write_text(MadeUp().text())
+    args = ["freeze", *inputs(ready, groups=ready / "empty"), "--private", str(ready / "private"), "--manifest",
+            str(ready / "manifest.json")]
+    args[args.index(INSIDE)] = run.MADE_UP
+    refused(run.main, args, match="no folder is left")
+    assert not (ready / "private").exists()
 
 
 def test_another_freeze_of_the_same_export_cannot_stand_in(ready):
@@ -493,7 +515,7 @@ def test_answers_are_opened_after_the_picks_are_saved(ready, monkeypatch):
 
     def watch(data, *a, **k):
         got = loads(data, *a, **k)
-        if isinstance(got, dict) and any(isinstance(v, dict) and "main" in v for v in got.values()):
+        if isinstance(got, dict) and any("main" in str(v)[:200] and isinstance(v, dict) for v in got.values()):
             seen.append({p.name for p in (ready / "private").iterdir()})
         return got
     monkeypatch.setattr(run.json, "loads", watch)
@@ -502,12 +524,12 @@ def test_answers_are_opened_after_the_picks_are_saved(ready, monkeypatch):
 
 
 def test_nothing_is_overwritten(ready):
-    export = (ready / "export.rdf").read_bytes()
-    refused(freeze, ready, manifest="export.rdf", match="nothing is overwritten")
+    export = (ready / "groups").read_bytes()
+    refused(freeze, ready, manifest="groups", match="nothing is overwritten")
     refused(freeze, ready, manifest="private/manifest.json", match="can't go in the private folder")
-    assert not (ready / "private").exists() and (ready / "export.rdf").read_bytes() == export
+    assert not (ready / "private").exists() and (ready / "groups").read_bytes() == export
     freeze(ready)
-    for out, why in (("export.rdf", "overwritten"), ("manifest.json", "overwritten"),
+    for out, why in (("groups", "overwritten"), ("manifest.json", "overwritten"),
                      ("private/answers.json", "private folder"), ("private/SCORED", "private folder")):
         refused(score, ready, out=out, match=why)
     (ready / "dangling.json").symlink_to(ready / "nowhere")
@@ -554,11 +576,14 @@ def test_a_drive_that_ignores_permissions_is_refused(ready, monkeypatch):
 
 
 def test_made_up_and_real_runs_cannot_be_mixed(ready):
-    f, expect = str(ready / "export.rdf"), str(ready / "expect.json")
-    refused(run.main, ["structure", f], match="made-up account only")
-    refused(run.main, ["structure", f, "--made-up"], match="--expect goes with --made-up")
-    real = (ready / "export.rdf").read_text().replace(run.MADE_UP, "https://www.pearltrees.com/someone")
-    (ready / "real.rdf").write_text(real)
-    refused(run.main, ["structure", str(ready / "real.rdf"), "--made-up", "--expect", expect], match="made-up account only")
-    refused(run.main, ["structure", str(ready / "real.rdf"), "--expect", expect], match="--expect goes with --made-up")
-    refused(run.main, ["structure", str(ready / "real.rdf")], match="isn't the one in the plan")
+    def structure(made_up=True, **other):
+        run.main(["structure", *(v for v in inputs(ready, **other) if made_up or v != "--made-up")])
+    refused(structure, False, expect=None, match="made-up account only")
+    refused(structure, expect=None, match="--expect goes with --made-up")
+    for k in ("groups", "old"):
+        text = (ready / k).read_text().replace(run.MADE_UP, "https://www.pearltrees.com/someone")
+        (ready / f"real-{k}").write_text(text)
+        refused(structure, **{k: ready / f"real-{k}"}, match="made-up account only")
+    real = {k: ready / f"real-{k}" for k in ("groups", "old")}
+    refused(structure, False, **real, match="--expect goes with --made-up")
+    refused(structure, False, expect=None, **real, match="isn't the one in the plan")

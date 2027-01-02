@@ -1,178 +1,172 @@
-# Comparing parent rules with John's own Pearltrees filing
+# Comparing parent rules with John's own filing of Wikipedia categories
 
-Status: the code is in `prototypes/pearltrees_parent_rules/` and has run on made-up exports only. No rule has been
-scored on John's folders, and no model has read a folder title. That run waits for John's yes.
+Status: the code is in `prototypes/pearltrees_parent_rules/` and has run on made-up data only. No rule has been scored on
+John's folders, and no model has read a category name of his. Locking the folders and scoring them each wait for
+John's yes.
+
+This replaces a first version of the test. It was locked on 100 folders and never scored (`FREEZE.md` there).
 
 ## The question
 
-When John has linked a folder to several possible parents, which rule picks the one he chose as its main
-parent?
+Wikipedia gives most categories several parents. John has Pearltrees folders that stand for Wikipedia categories, and he
+filed each one in a single main parent. Which rule picks the parent he chose?
 
-- **Size:** the candidate with the fewest things inside it, a stand-in for the most specific one.
-- **Meaning:** the candidate whose title is closest in meaning to the folder's title.
-- **Both, or no answer:** the shared pick when size and meaning agree, and no pick when they don't.
+- **Descendants:** the parent with the fewest categories below it.
+- **Children:** the parent with the fewest direct children.
+- **Meaning:** the parent whose name is closest in meaning to the category's name.
+- **Both, or no answer:** the shared pick when descendants and meaning agree, and no pick when they don't.
 
-The Wikipedia test asked AI judges which parent says more about a category, and it ended with no usable
-verdict (draft PR #4676, `PARENT_BALLOT_RESULT.md`). Pearltrees needs no judges: every folder sits in
-exactly one parent folder, and John chose it.
+`closest/3`, the rule UnifyWeaver has now, is scored beside them: of the parents with 2 to 32 children, the one with the
+fewest categories below it.
 
-## What it can't settle
+## Why the test changed
 
-- **Counting children against counting descendants.** With the folder itself left out of the counts, those
-  two rules pick different parents in only 1 of the 100 usable folders. The Wikipedia question stays open.
-- **Anything beyond these folders.** They share too many parents to count as independent cases (see "How the
-  folders depend on each other"). The results describe John's filing in this export. They carry no p-values
-  and no claim about other folders, other people or Wikipedia.
-- **Which parent is best.** John's notes call the main parent "the one chosen, not necessarily the best".
-- **Finding parents.** The rules only rank homes that John has already linked. They don't search for new ones.
+John suggested this version on January 1, before any score. Each change is his or follows from his words:
 
-`closest/3` stays as it is whatever comes out here.
+- **Older folders only.** An AI assistant helped him file some folders recently. He prefers folders with earlier dates,
+  inside one folder that he named.
+- **Wikipedia pages on both sides.** A good folder has its Wikipedia page in the section for wiki references, and so
+  does its parent. For a test on the category graph, the page has to be a category page.
+- **His old account as well.** The assistant never had access to it.
+
+The candidates now come from Wikipedia's graph instead of his shortcuts. So the test can compare counting children with
+counting descendants, which the first version couldn't: there, the two rules differed in 1 folder of 100.
 
 ## The folders
 
-The source is one export of the group account, dated 2026-12-19, with 2,288 folders. Each folder is filed
-in one parent, its main parent. Two kinds of link add another candidate:
+Two exports: the newer account from 2026-12-19, and the old account from 2026-01-02. The graph is the English category
+graph used in draft PR #4676: 2,624,238 categories and 9,914,840 links, with the finished descendant counts.
 
-1. The folder lists the other one under a "Super Categories" heading.
-2. The other folder lists this one as a shortcut, under "Subtopics" or "Subcategories" or above any heading.
+A folder **stands for a category** when its section for wiki references holds exactly one English category page. A heading
+opens such a section if it contains "wiki" or "encyclop", and the next heading closes it. Folder titles aren't used at all.
 
-"See also", "Navigate up", "Old location" and every other heading don't count. Neither does a link to a
-folder inside the tested one, which could never be its parent.
+From the newer account:
 
-**The drop zone doesn't count either.** Pearltrees gives the account an inbox where new things land, and 90 of
-these links come from it. It holds shortcuts to folders, but it isn't a home John chose for them. Counted as a
-parent, it would have been a candidate in 66 of 158 folders and decided much of the result by itself. The code finds it by the one
-thing that sets it apart in the export, a folder besides the top one with no main parent, and never by its title.
-A second such folder stops the run. A folder filed in the inbox is left out.
-
-194 folders have a link that counts. A folder is then dropped **whole** for any of these reasons, each judged on the
-set of candidates and never on which one is the main parent:
-
-| Reason (a folder can have more than one) | Folders |
+| Step | Folders |
 |---|---|
-| One candidate sits inside another, so the inner one is always smaller | 79 |
-| A linked candidate is outside the export, so its size is unknown | 21 |
-| A candidate is private, or the folder is | 0 |
-| A candidate is a top folder, which holds everything | 0 |
+| The folder and its main parent each stand for one category, and not the same one | 240 |
+| Filed before 2026 | 106 |
+| Inside the folder John named | 106 |
+| The main parent's category is a direct parent on Wikipedia | 103 |
+| Wikipedia gives the category at least two parents | **100** |
 
-That leaves out 87 folders, and 7 more whose only link is to the main parent itself. **100 remain**: 95 with two
-candidates, 4 with three and 1 with four. Picking blindly would be right 49.1% of the time, the average of one
-over the number of candidates.
+Pearltrees gives an entry a new date when it is moved, so an old date also means that it wasn't moved since. All public
+folders that pass are used. Nothing is drawn or picked by hand.
 
-Which candidate is the main parent was used to gather the candidates and was never compared with a rule's pick.
+**The candidates are all parents that Wikipedia gives the category**, not only those John has folders for. Picking blindly
+would be right 27.7% of the time. Fewest descendants and fewest children pick different parents in 34 of the 100, and
+fewest descendants and the first link differ in 64. These counts break ties by the first link.
+
+Main parents were used to keep the folders where his choice is one of the candidates. No rule's pick was compared with one.
+
+**The old account** had 17 folders that pass the same steps, without the limit to one folder. Categories already in the
+100 are left out. Its export may be cut short, so the lock states how many there are. They are a separate, small look: their
+totals are published without a wording or a comparison.
 
 ## The rules, fixed in advance
 
-**Size** is the number of things seen inside a candidate: folders at any depth, along main parents only, plus the
-distinct bookmark addresses in them. An address filed twice under one candidate counts once. Two addresses are the
-same only if they match character for character, as exported. Shortcuts don't count. The tested folder and
-everything in it are left out for every candidate, or the main parent would always look bigger. No private folder
-sits inside any candidate here; if one did, the code would stop.
+**Descendants** is the number of distinct categories below a parent, from the finished counts. **Children** is its number of
+direct links down. The tested category and all that is below it are below every candidate, so leaving them out would take
+the same number off each and change no pick.
 
-It is a stand-in for how specific a folder is, not the thing itself. Bookmarks are included because 16 of the 100
-tie on folders alone and 3 tie with bookmarks. It changes the pick in 6 folders.
+**Meaning** is the cosine between two category names from `intfloat/e5-small-v2` at revision
+`ffb93f3bd4047442299a41ebb6fa998a38507c52`, not trained on John's folders. The category gets the prefix `query: ` and
+the candidates `passage: `.
 
-In 27 of the 100, a candidate holds shortcuts and nothing of its own, so its size is zero and it always looks the
-most specific. Counting shortcuts as well would change the pick in 6 folders. That version is reported beside
-the main one.
+**Ties** share the credit equally among the tied candidates. Cosines are compared after rounding to six decimals. In the
+combined rule a tie in either one is no answer. `closest/3` keeps its own tie rule, the first link, and has no answer when no
+parent has 2 to 32 children. That earns no credit.
 
-**Meaning** is the cosine between two titles from `intfloat/e5-small-v2` at revision
-`ffb93f3bd4047442299a41ebb6fa998a38507c52`, not trained on John's folders. The tested folder gets the `query: `
-prefix and the candidates `passage: `. It sees the plain title only: no path, number, heading or folder
-contents, since those partly follow from the choice being studied.
+Nothing is fitted, so no practice set is needed.
 
-**Ties** share the credit equally among the tied candidates. Cosines are compared after rounding to six
-decimals. In the combined rule a tie in either one is no answer.
+## A second view: parents he had a folder for
 
-Nothing is fitted and no threshold is learned, so no practice set of real folders is needed. All 100 are
-scored once.
+John chose among the folders he had, or was about to make. Where he had a folder for only one of the parents, the filing may
+say little about the others. So every rule is scored a second time on the folders where he has one for **two or more** of the
+parents, with only those as candidates. A folder inside the tested one doesn't count, since it could never have been
+its home.
+
+The size of this view isn't known yet, because it needs the full graph. It is scored only if it has at least 20 folders. It
+uses the folders as they are in the export, so some may have been made after the choice.
+
+## What it can't settle
+
+- **Which parent is best.** John's notes call the main parent "the one chosen, not necessarily the best".
+- **Browsing from the top down.** If he opened a parent first and then made folders for what it held, large parents
+  get more of them, whatever their fit. That would count against both smallest-parent rules. The second view lessens this
+  and doesn't remove it. The rule "most descendants" is listed to show how strong it may be.
+- **Anything beyond these folders.** They describe one person's filing. There are no p-values and no claim about other
+  folders, other people or the rest of Wikipedia.
+
+`closest/3` stays as it is whatever comes out here.
 
 ## How the folders depend on each other
 
 | Grouping | Groups | Largest | Effective number |
 |---|---|---|---|
-| Branch, the third level of folders below the top | 28 | 17 | 11.6 |
-| Folders that share a candidate parent | 63 | 13 | 27.5 |
-| Branches joined by any candidate | 6 | 95 | 1.1 |
-| Folders whose candidates overlap or contain each other | 4 | 96 | 1.1 |
+| Branch, two levels below the folder John named | 18 | 46, 11, 10 | 4.6 |
+| Same main parent | 82 | 6, 4, 3 | 61.7 |
 
-The effective number is how many equal-sized groups would be as uneven as these. By the stricter
-groupings nearly all of them belong together, so this set doesn't support a significance test.
+These two are for the 106 folders filed before 2026. The lock prints them for the 100. The effective number is how many
+equal-sized groups would be as uneven as these. One branch holds nearly half of the folders, so every lead is checked
+without it.
 
 ## What gets reported
 
-1. For each rule: how many of the 100 it gets right, against 49.1% for a blind pick. Every smaller group below is
-   compared with its own blind-pick rate.
-2. Meaning against size on the same folders: both right, only meaning, only size, neither. Folders where either
-   rule ties get a row of their own, so no shared credit enters this table.
-3. The combined rule: right, wrong and no answer out of all 100. Both single
-   rules make the same pick wherever it answers, so the useful comparison is on the folders where the two
-   rules differ. That one is in the private breakdowns.
+1. For each rule: how many it gets right, against the blind pick, with its ties and missing answers.
+2. Descendants against children, meaning against descendants and meaning against children, folder by folder: both right, only
+   one, neither. Folders where either rule ties get a row of their own.
+3. The combined rule: right, wrong and no answer.
 4. Each lead again with each of the three largest branches left out in turn. Only whether it stays on the same side is
    published.
-5. Side by side for reference: size with shortcuts counted, fewest children, fewest folders, the biggest candidate,
-   the deepest candidate and the one linked first.
-6. One made-up baseline: the spread of scores if the main parent were drawn evenly and independently from each
-   folder's candidates. It is labelled as hypothetical, since John's choices aren't independent.
+5. Beside them for reference: `closest/3`, the first link and the most descendants.
+6. All of that for the second view too, and only the first point for the old account.
 
-**Words the report may use.** One rule "fits this set better" than another, or than a blind pick, only if it leads
-by at least 10 points on all 100, and still leads when each of the three largest branches (17, 16 and 11 folders)
-is left out in turn. Anything else is "no clear difference on this set". The 10 points is a choice made here,
-before any score, and isn't a statistical threshold. The actual differences are reported whatever the wording.
+**Words the report may use.** One rule "fits this set better" than another, or than a blind pick, only if it leads by at
+least 10 points on the whole set, and still leads when each of the three largest branches is left out in turn. Anything else
+is "no clear difference on this set". Between descendants and children, 10 points means a lead of 10 folders among the 34
+where they differ. The 10 points is a choice made before any score and isn't a statistical threshold. The actual
+differences are reported whatever the wording.
+
+If the two views disagree, the report says so and draws no conclusion from either.
 
 ## What each outcome would change
 
-- **Size fits better than a blind pick:** worth offering the more specific home first in John's filing tools.
-- **Size fits worse:** those tools shouldn't prefer the more specific home.
-- **Meaning fits better than size:** meaning goes first in those tools, and there is a reason to plan a test of
-  its own for letting meaning pick a parent on Wikipedia.
-- **The combined rule is right much more often on the folders it answers:** it could suggest a home when it has
-  an answer and ask John when it doesn't.
-- **No clear difference:** nothing changes.
-
-## Known weak spots
-
-- Only folders that John gave a second home are included, and nested homes are left out. These may be the
-  harder choices.
-- 71 of the 100 were filed in 2025 or 2026, so this is mostly his recent habit.
-- If a tool that works by meaning suggested some of those homes, meaning would look better than it is. John can
-  say whether that happened, and the private scores by year help to see it.
-- A shortcut above any heading is read as "this belongs here". Some may be there for another reason.
+- **Descendants fit better than children, or the other way round:** the first evidence from a person's own choices on the
+  question that the AI judges couldn't settle (draft PR #4676). It would be a reason to plan a larger test, not to change
+  the rule.
+- **Meaning fits better than both:** a reason to plan a test for letting meaning pick a parent on Wikipedia.
+- **The combined rule is right much more often where it answers:** John's filing tools could suggest a home when it
+  has an answer, and ask him when it doesn't.
+- **No clear difference, or worse than a blind pick:** nothing changes, and the numbers are written up all the same.
 
 ## Checks before any real score
 
-On a made-up export, the tests must show that:
+On made-up data, the tests must show that:
 
-- the candidate set and every rule's pick stay the same when the answer is relabelled to another candidate, with
-  the folder tree left as it is;
-- changing what is inside the tested folder changes no candidate's size;
-- an inbox link adds no candidate, and a nested, private or missing candidate drops the whole folder, whichever
-  candidate it is;
-- repeated addresses, shortcuts, ties, loops and odd headings are handled as written above.
+- the candidates and every rule's pick stay the same wherever the folder is filed;
+- leaving the tested category out changes no pick;
+- a wrong section, a second category page, a private folder, a loose end of a cut export or a late date keeps a folder out;
+- with filing drawn at random, every rule scores about as well as a blind pick.
 
-On the real export, a check of structure alone must give the counts in this plan. It prints totals, scores
-nothing and reads no title into a model.
-
-Then these are frozen by hash, offline: the list of folders and candidates, the way titles are cleaned, the
-encoder and its tokenizer files, the tie rule and the code.
+On the real data, a structure check must give every count this plan states. It scores nothing and loads no model. It also
+prints the counts that the plan can't state yet. Then everything a score depends on is frozen by hash: the folders, the
+candidates, the encoder's files, the code and this plan.
 
 ## Privacy
 
-Folder names, numbers and links stay out of the repository, pull requests, Slack and Notion, public folders
-included. The export and the per-folder results stay in private storage. The repository gets the code, the
-made-up export and totals.
+Folder names, numbers and links stay out of the repository, pull requests, Slack and Notion, public folders included.
+So do the names of the categories they stand for. The exports and the results per folder stay in a private folder on
+John's PC. The repository gets the code, the made-up data and totals for whole sets.
 
-**Only totals for the whole set are published**, small ones included, with the yes or no on the largest branches. The
-breakdowns by branch, by year, by kind of link and by whether a candidate is empty but for shortcuts stay in
-private storage, where John can read them. Hiding small counts table by table wouldn't be enough, because several tables
-can be combined. Examples come from the made-up export.
+Breakdowns by branch, by year and by number of candidates stay private, because several small tables can be combined. So
+does the manifest of the freeze. Only its hash is published.
 
 ## Steps
 
-1. Write the code and its tests on a made-up export. Done on John's go, January 1.
-2. dot checks the code, then the structure check and the freeze, with the hashes pushed. If only a reason in the table
-   above is off, the table is corrected and the difference reported, after a private hash shows that the folders and
-   candidates are the same. Nothing about the folders changes after a score.
-3. Score all 100 folders once, on a processor, after John's yes to that run. It needs no graphics card, but it
-   does need the encoder, which is on his PC.
-4. Write up the totals, whatever they are. The folders are then spent and aren't scored again.
+1. Write the code and its tests on made-up data. Done January 1.
+2. dot checks the plan and the code.
+3. Structure check and freeze on John's PC, after his yes. dot checks the totals. Nothing about the folders changes
+   after that.
+4. Score once, on the processor, after John's yes to that run.
+5. Write up the totals, whatever they are. The folders are then spent and aren't scored again.
