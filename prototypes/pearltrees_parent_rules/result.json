@@ -1,0 +1,113 @@
+{
+  "made up": false,
+  "manifest": "b36d91ea1482724a8bee9bc55c35261b2bfd3e0f8a5cd3f7f00ce92e3bb7647d",
+  "scope": "describes these folders only; no significance test",
+  "folders": 100,
+  "blind pick, percent": 27.7,
+  "rules": {
+    "descendants": {
+      "right": 45.833,
+      "percent": 45.8,
+      "ties": 6,
+      "no answer": 0
+    },
+    "children": {
+      "right": 36,
+      "percent": 36.0,
+      "ties": 7,
+      "no answer": 0
+    },
+    "closest/3": {
+      "right": 49,
+      "percent": 49.0,
+      "ties": 0,
+      "no answer": 0
+    },
+    "first link": {
+      "right": 31,
+      "percent": 31.0,
+      "ties": 0,
+      "no answer": 0
+    },
+    "most descendants": {
+      "right": 7.5,
+      "percent": 7.5,
+      "ties": 41,
+      "no answer": 0
+    },
+    "meaning": {
+      "right": 51,
+      "percent": 51.0,
+      "ties": 0,
+      "no answer": 0
+    }
+  },
+  "comparisons": {
+    "descendants against a blind pick": {
+      "lead, points": 18.2,
+      "wording": "no clear difference on this set",
+      "same side without each of the three largest branches": "yes",
+      "second view": "too few folders"
+    },
+    "children against a blind pick": {
+      "lead, points": 8.3,
+      "wording": "no clear difference on this set",
+      "same side without each of the three largest branches": "yes",
+      "second view": "too few folders"
+    },
+    "meaning against a blind pick": {
+      "lead, points": 23.3,
+      "wording": "no clear difference on this set",
+      "same side without each of the three largest branches": "yes",
+      "second view": "too few folders"
+    },
+    "descendants against children": {
+      "lead, points": 9.8,
+      "wording": "no clear difference on this set",
+      "same side without each of the three largest branches": "yes",
+      "second view": "too few folders"
+    },
+    "meaning against descendants": {
+      "lead, points": 5.2,
+      "wording": "no clear difference on this set",
+      "same side without each of the three largest branches": "no",
+      "second view": "too few folders"
+    },
+    "meaning against children": {
+      "lead, points": 15.0,
+      "wording": "no clear difference on this set",
+      "same side without each of the three largest branches": "yes",
+      "second view": "too few folders"
+    }
+  },
+  "folder by folder": {
+    "descendants and children": {
+      "both right": 29,
+      "only descendants right": 14,
+      "only children right": 5,
+      "neither right": 40,
+      "a tie in either": 12
+    },
+    "meaning and descendants": {
+      "both right": 32,
+      "only meaning right": 16,
+      "only descendants right": 12,
+      "neither right": 34,
+      "a tie in either": 6
+    },
+    "meaning and children": {
+      "both right": 23,
+      "only meaning right": 26,
+      "only children right": 12,
+      "neither right": 32,
+      "a tie in either": 7
+    }
+  },
+  "descendants and meaning agree, or no answer": {
+    "right": 32,
+    "wrong": 22,
+    "no answer": 46,
+    "answered, percent": 54.0,
+    "right where it answers, percent": 59.3
+  }
+}

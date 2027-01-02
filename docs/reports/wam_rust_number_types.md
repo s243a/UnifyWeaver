@@ -60,7 +60,9 @@ as `f64`, so of 9007199254740992 and 9007199254740993 they gave the first one th
   in the compiled form wraps or, in a debug build, panics; `max_list/2` and `min_list/2` of a
   list with integers and floats give a float; `atom_number/2` and `number_string/2` read
   digits past 64 bits as a float; `term_to_atom/2` writes `, ` between arguments.
-- Only `+ - * / // mod ** abs` are there, as before. Not `max`, `min`, `^`, `sqrt` or others.
+- Only `+ - * / // mod ** abs` were there. The other functions came later, see
+  `wam_rust_arithmetic.md`. Since then a broken power of a negative number has no number, and
+  is no NaN.
 
 ## Checks
 
