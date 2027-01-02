@@ -4,8 +4,9 @@
 
 Two lists that share no set of people and no wording. "one" is part 1: seven cells, each in
 four families of wording. "two" is the fixed test of part 2: new wordings of cells E and F.
-Both are made-up sentences, built by script from the tables below. This is version 2: after the fresh
-reading of version 1, cell E got another frame and two F passages a small change. Nothing else moved.
+Both are made-up sentences, built by script from the tables below. This is version 3. After the
+fresh reading of version 1, cell E got another frame and two F passages a small change; after that of
+version 2, five passages (A4, B4, E6 twice, E8) got another phrase. Nothing else moved.
 
 Every sentence has two events and four people. Its twin has the same four people at the same
 places, the same length and the same doers, and pairs them the other way: side by side (1-2,
@@ -31,7 +32,7 @@ sys.path.insert(0, str(HERE.parent / "sentence_shape_transfer"))
 
 import shape_pool as S  # noqa: E402
 
-SETS, FROZEN = HERE / "late_sets_v1.txt", HERE / "late_lists_v2.json"
+SETS, FROZEN = HERE / "late_sets_v1.txt", HERE / "late_lists_v3.json"
 PER_LIST = 8                                    # sets of people
 EARLY, LATE = S.FIRST, S.SECOND                 # the places of the two doers
 
@@ -56,7 +57,7 @@ FAMILIES = {
               ("once again {a}", "that same evening", "also"), "was in fact", "clearly none other than", "then i think that", "met"),
     3: Family("shortly before", "in the gray coat", ("once again", "at the very same time"), ("", "a little later", "{a}"),
               "turned out to be", "surely", "surely", "followed"),
-    4: Family("long after", "had for some reason", ("very {a}", "on that very same evening"), ("", "soon after that", "also"),
+    4: Family("long after", "had for some reason", ("very {a}", "just a few minutes later"), ("", "soon after that", "also"),
               "was surely", "probably", "obviously", "called"),
 }
 
@@ -121,11 +122,11 @@ def part_one():
 PART_TWO = (
     Wording("E", 5, LATE, "if the {0} was {v} , it was by the {1} ; and if by chance the {2} was {v} , it was by the {3} .",
             "if the {0} was indeed {v} not long before the {1} from the small village {v} the {2} , then it was surely by the {3} ."),
-    Wording("E", 6, LATE, "if the {0} was {v} , it was by the {1} ; and equally , if the {2} was {v} , it was surely by the {3} .",
-            "if the {0} was first {v} some time after the {1} from the big city {v} the {2} , then it was no doubt by the {3} ."),
+    Wording("E", 6, LATE, "if the {0} was {v} , it was by the {1} ; if , however , the {2} was {v} , it was surely by the {3} .",
+            "if the {0} was {v} quite some time after the {1} from the big city {v} the {2} , then it was no doubt by the {3} ."),
     Wording("E", 7, LATE, "if the {0} was {v} , it was by the {1} ; if , instead , the {2} was {v} , it was by the {3} .",
             "if the {0} was {v} at the moment when the {1} with the red hat {v} the {2} , it was of course by the {3} ."),
-    Wording("E", 8, LATE, "if the {0} was {v} , it was by the {1} ; and if in turn the {2} was {v} , it was by the {3} .",
+    Wording("E", 8, LATE, "if the {0} was {v} , it was by the {1} ; and similarly , if the {2} was {v} , it was by the {3} .",
             "if the {0} was {v} at any time before the {1} on the second floor {v} the {2} , it must have been by the {3} ."),
     Wording("F", 5, LATE, "if anybody {v} the {0} , then surely the {1} did ; if anybody {v} the {2} , the {3} did .",
             "if anybody {v} the {0} not long before the {1} from the small village {v} the {2} , the {3} did ."),

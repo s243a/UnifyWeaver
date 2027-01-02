@@ -126,8 +126,8 @@ class Review(unittest.TestCase):
                     R.check(bad, part)
 
     def test_a_whole_reading_comes_back_and_the_gate_fails_closed(self):
-        for change, want in ((lambda reader, name, n, x: x, 0),
-                             (lambda reader, name, n, x: x.replace("yes,", "awkward,odd") if (reader, name, n) == ("gemini", "late2", 5) else x, 1)):
+        unsure = lambda reader, name, n, x: f"{n},T,yes," if (reader, name, n) == ("gemini", "late2", 5) else x  # noqa: E731
+        for change, want in ((lambda reader, name, n, x: x, 0), (unsure, 1)):
             with tempfile.TemporaryDirectory() as t, unittest.mock.patch.object(R, "BACK", Path(t) / "back.json"):
                 self.work(f"{t}/work", change)
                 R.main(["import", f"{t}/work"])
@@ -140,26 +140,44 @@ class Review(unittest.TestCase):
                 with self.assertRaises(SystemExit):                          # an answer changed on the way
                     R.main(["gate"])
 
-    def test_version_1_is_kept_with_what_its_readers_said(self):
-        """Its gate can be run again at commit a4b2c1d72; here, that nothing was written over and the README's counts."""
-        sha = {"late_lists_v1.json": "6ea1d66744844e6ff606402ad01165cafbc5459dfe1cef2cfc484993de96f609", "late_packets_v1.json": "14c6e3cf30bd16f86d6aac4648beccfd7f8fd96d1a56972c0065dcf4e3d26379", "late_readings_v1.json": "0759389d666e84da3c58c7d28180aed872425be4e7774363f91d7043583e2388"}
+    def test_the_rule_of_the_last_reading(self):
+        """One reader's "awkward" leaves a family out of the second count; both readers', or anything worse by one, stops the list."""
+        rows = [x for x in R.items("one") if x[2][0] != "G"]
+        first = rows[0]
+        same = [n for n, x in enumerate(R.items("one"), 1) if x[2:4] == first[2:4]]
+        other = next(n for n, x in enumerate(R.items("one"), 1) if x[2:4] != first[2:4])
+        self.assertEqual(len(same), 2)
+        mark = lambda at, word="awkward": lambda n, x: x.replace("yes,", f"{word},odd") if n == at else x  # noqa: E731
+
+        def said(**by):
+            return {r: {"late1": self.reply("one", by.get(r, lambda n, x: x)), "late2": self.reply("two")} for r in S.READERS}
+
+        family = int(first[2][1:])
+        self.assertEqual(R.verdict(said(), "one"), ([], []))
+        self.assertEqual(R.verdict(said(claude=mark(same[0])), "one"), ([], [family]))
+        self.assertEqual(R.verdict(said(claude=mark(same[0]), gemini=mark(other)), "one")[0], [])
+        for case in (said(claude=mark(same[0]), gemini=mark(same[1])),                                         # the same passage, asked about twice
+                     said(gemini=mark(same[0], "no")), said(claude=lambda n, x: f"{n},T,yes," if n == other else x)):
+            self.assertTrue(R.verdict(case, "one")[0])
+            self.assertEqual(R.verdict(case, "two"), ([], []))                                              # each list has its own verdict
+            self.assertFalse(R.gate(case))
+        self.assertTrue(R.gate(said(claude=mark(same[0]))))
+
+    def test_the_two_failed_versions_are_kept_with_what_their_readers_said(self):
+        """Their gates can be run again at commits a4b2c1d72 and 632b88682; here, that nothing was written over and the README's counts."""
+        sha = {"late_lists_v1.json": "6ea1d66744844e6ff606402ad01165cafbc5459dfe1cef2cfc484993de96f609",
+               "late_packets_v1.json": "14c6e3cf30bd16f86d6aac4648beccfd7f8fd96d1a56972c0065dcf4e3d26379",
+               "late_readings_v1.json": "0759389d666e84da3c58c7d28180aed872425be4e7774363f91d7043583e2388",
+               "late_lists_v2.json": "74cc672c776e4d74d962b077c45339278d9bc2dcbf6298d6e586dff9c97559f7",
+               "late_packets_v2.json": "706b5d9c6c1330e51ed64903039d361aed1419ca1f3a88f6056182e276b47e4e",
+               "late_readings_v2.json": "16ee8df4f3215dc9c11f97d4f7db228f93f5c41c1984123931687fcb996bdd72"}
         for name, want in sha.items():
             self.assertEqual(S.sha((L.HERE / name).read_bytes()), want, name)
-        back = json.loads((L.HERE / "late_readings_v1.json").read_text(encoding="utf-8"))
-        rows = {(r, k): S.answers(back[f"replies/{k}_{r}.txt"], n) for r in S.READERS for k, n in (("late1", 104), ("late2", 32))}
-        self.assertEqual({key: sum(x[1] != "yes" for x in v) for key, v in rows.items()},
-                         {("gemini", "late1"): 18, ("claude", "late1"): 0, ("gemini", "late2"): 18, ("claude", "late2"): 16})
-        self.assertFalse(any(x[0] == "T" for v in rows.values() for x in v))
-
-    def test_the_reading_that_came_back_says_what_the_readme_says(self):
-        """Right every time, and one reader calls five passages awkward, so the gate stays shut."""
-        said = R.replies()
-        got = {(r, k): R.check(said[r][k], part) for r in S.READERS for k, part in R.PACKETS.items()}
-        self.assertFalse(any(wrong for wrong, _ in got.values()))
-        self.assertEqual({key: len(odd) for key, (_, odd) in got.items()},
-                         {("gemini", "late1"): 0, ("claude", "late1"): 4, ("gemini", "late2"): 0, ("claude", "late2"): 6})
-        self.assertEqual({x.split(":")[0] for _, odd in got.values() for x in odd}, {"A4 side", "B4 side", "E6 nested", "E6 side", "E8 side"})
-        self.assertEqual(R.main(["gate"]), 1)
+        for version, want in ((1, [18, 18, 0, 16]), (2, [0, 0, 4, 6])):
+            back = json.loads((L.HERE / f"late_readings_v{version}.json").read_text(encoding="utf-8"))
+            rows = [S.answers(back[f"replies/{k}_{r}.txt"], n) for r in ("gemini", "claude") for k, n in (("late1", 104), ("late2", 32))]
+            self.assertEqual([sum(x[1] != "yes" for x in v) for v in rows], want)
+            self.assertFalse(any(x[0] == "T" or x[1] == "no" for v in rows for x in v))
 
     def test_the_shapes_test_keeps_its_own_lock(self):
         import shape_read

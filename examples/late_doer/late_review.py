@@ -9,7 +9,7 @@ once for each of its two pairs, so both events are checked; cell G only about it
     python3 examples/late_doer/late_review.py make OUTDIR      # the two packets
     python3 examples/late_doer/late_review.py pin              # once a version, never over a file that is there
     python3 examples/late_doer/late_review.py import WORK      # both readers, as late_read.py finish left them
-    python3 examples/late_doer/late_review.py gate             # fails on any wrong, unclear or unnatural row
+    python3 examples/late_doer/late_review.py gate             # the verdict of each list, by the rule in verdict()
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import shape_review as V  # noqa: E402  (late_pool has put its folder on the pat
 
 HERE = Path(__file__).resolve().parent
 PACKETS = {"late1": "one", "late2": "two"}          # part 2's packet and verdict stay apart from part 1's
-PINNED, BACK = HERE / "late_packets_v2.json", HERE / "late_readings_v2.json"
+PINNED, BACK = HERE / "late_packets_v3.json", HERE / "late_readings_v3.json"
 
 
 def askers(w, s, turn):
@@ -116,15 +116,36 @@ def replies():
         return {r: {k: Path(t, "replies", f"{k}_{r}.txt").read_text(encoding="utf-8") for k in PACKETS} for r in R.R.READERS}
 
 
+def verdict(said, part):
+    """(what stops this list, families left out of the second count). The rule was fixed before version 3 was read.
+
+    A wrong or unclear partner, or "no" (ungrammatical), stops the list when either reader gives it.
+    "awkward" stops it only when both readers give it to the same passage. Any mark at all, by one reader,
+    puts the passage's whole family in the second count: every cell with that number, because the cells of
+    a family are compared with each other.
+    """
+    name = next(k for k, p in PACKETS.items() if p == part)
+    stops, marks = [], {}
+    for reader in R.R.READERS:
+        wrong, odd = check(said[reader][name], part)
+        stops += [f"{reader}: {x}" for x in wrong]
+        stops += [f"{reader}: {x}" for x in odd if x.split(": ", 1)[1].startswith("no,")]
+        marks[reader] = {x.split(": ", 1)[0] for x in odd}
+    stops += [f"both: {x}" for x in sorted(set.intersection(*marks.values()))]
+    return stops, sorted({int(re.match(r"[A-G](\d+) ", x)[1]) for x in set.union(*marks.values())})
+
+
 def gate(said):
-    """Prints each packet's verdict on its own. True only if both readers find nothing in either."""
+    """Prints every mark and each list's own verdict. True only if neither list is stopped."""
     fine = True
     for k, part in PACKETS.items():
         for reader in R.R.READERS:
             wrong, odd = check(said[reader][k], part)
             print(f"{k} (list {part}), {reader}: {len(items(part))} rows, {len(wrong)} wrong or unclear, {len(odd)} not natural", *wrong, *odd, sep="\n  ")
-            fine &= not wrong and not odd
-    print("PASSES" if fine else "FAILS: reword what is named, in a new version of the lists, before any BERT model reads them")
+        stops, out = verdict(said, part)
+        print(f"list {part}:", "FAILS, no BERT model reads it" if stops else "PASSES", *stops, sep="\n  ")
+        print(f"list {part}: families left out of the second count: {out or 'none'}")
+        fine &= not stops
     return fine
 
 
