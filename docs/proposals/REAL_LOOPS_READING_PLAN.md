@@ -1,7 +1,7 @@
 # Which links of Wikipedia's real loops point the wrong way? Two models read them
 
-**Status: a plan. Nothing is written or run.** John chose this on January 2, ahead of the [test of cutting where two rules
-agree](PARENT_AGREEMENT_TEST_PLAN.md), which waits.
+**Status: the [code](../../prototypes/loop_reading/README.md) is written and has run on made-up loops only.** John chose this on
+January 2, ahead of the [test of cutting where two rules agree](PARENT_AGREEMENT_TEST_PLAN.md), which waits.
 
 ## Why
 
@@ -72,11 +72,12 @@ list.** They catch a reader who can't do this, and don't show how often it's rig
    Gemini 17, so this can fail.
 3. **What editors did since.** Some of these loops will have been broken by Wikipedia's editors since April. Today's parents of
    the 1,000 or so categories are read once from Wikipedia, and kept unopened until the answers are in.
-   - Categories are matched by their page number, so a new name or a redirect isn't taken for a removed link. If April's numbers
-     aren't on John's PC any more, the name and Wikipedia's own redirects lead to the page. Knots with a category that's deleted
-     or can't be found, or where the reading was incomplete, are left out and counted.
+   - Categories are matched by their page number, so a new name or a redirect isn't taken for a removed link. Where April's number
+     isn't at hand, the category is asked for by name, and its knot is shown apart and doesn't count for the bar. Knots with a
+     category that's deleted or can't be found are left out and counted. If the reading is incomplete, it stops.
    - Editors have settled a knot if the links that it has today, new ones included, leave no loop.
-   - The models match if **every** link of their cut, or of one that's just as good, is among those that editors took out.
+   - The models match if **every** link of the cut that was chosen is among those that editors took out. How often one that's just
+     as good fits is shown apart.
    - Shown are all knots that editors settled, how many of those the models settled too, and how many match. With 20 or more
      settled by both, at least 60% have to match, or there is no list. With fewer, the page says that there was no outside check.
 

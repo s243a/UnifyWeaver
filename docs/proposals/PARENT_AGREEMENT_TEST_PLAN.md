@@ -56,9 +56,10 @@ link. The loops are new, and they come from the full English graph, 2.6 million 
 
 ## What decides
 
-There are two rules to decide on, and two sets, so there are four answers. **All intervals are at 98.75%, so that the four
-together keep to 5%.** They come from 10,000 draws of whole groups, once for each grouping, and **the worse of the two counts.**
-In each draw everything is worked out anew, also which loops counts are surest of.
+There are two rules to decide on, and two sets, so there are four answers. **All intervals are at 98.75%.** That's the planned
+adjustment for four answers, and no promise that the draws catch every way in which loops are alike. They come from 10,000 draws
+of whole groups, once for each grouping, and **the worse of the two counts.** In each draw everything is worked out anew, also
+which loops counts are surest of.
 
 **Cutting where both agree goes on** for a set if all four hold:
 
