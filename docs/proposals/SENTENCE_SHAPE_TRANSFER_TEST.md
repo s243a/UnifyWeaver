@@ -205,4 +205,4 @@ Five held-out kinds, 24 sets of people, once **[ours]**. Full table, chart and r
 - **Words and places alone** solve two of the five kinds, so those say little about BERT. Over all ten shapes the controls without BERT get 0.73 and 0.67.
 - **For freezing layers:** on new shapes this readout is at 0.84 by layer 6 and 0.87 at its best, layer 8. That describes this panel only. It doesn't show that six layers are enough in general, or that freezing BERT there does the same, and the mean hides the two nested shapes that fail.
 
-These sentences are used up. dot's suggestion for a next step, if John wants one: practice only, with new sentences, crossing where the doer stands (early or late), how the doer is named (with the verb, or apart as in *D did*), and nested against side by side.
+These sentences are used up. dot's suggestion for a next step, if John wants one: practice only, with new sentences, crossing where the doer stands (early or late), how the doer is named (with the verb, or apart as in *D did*), and nested against side by side. John asked for that plan on Jan 2: [LATE_DOER_TEST.md](LATE_DOER_TEST.md).
