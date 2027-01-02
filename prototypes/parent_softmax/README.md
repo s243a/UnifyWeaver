@@ -13,8 +13,9 @@ its distance in meaning. On public examples it showed
 | `trial.py` | Checks the table against the examples, fits on one side and scores the other, once |
 | `folders.py` | Which of John's folders it learns from and is tested on, and the totals. It reads no file |
 | `filing.py` | Counts those folders, trains on the 100, and later freezes and scores the new ones once. Everything it writes is private |
-| `content.py` | One more feature: how close a category is to the other things a parent holds ([plan](../../docs/proposals/PARENT_CONTENT_FEATURE_PLAN.md)) |
-| `content_table.py`, `content_gate.py` | That feature for the 302 public examples to learn from, and a screen of whether it adds anything. Not run yet |
+| `direction_pairs.py`, `direction.py` | A layer on the fixed encoder that says whether one category lies above another ([plan](../../docs/proposals/PARENT_DIRECTION_AND_INTRO_PLAN.md)), and a cut for loops |
+| `intros.py` | The first lines of each category's Wikipedia article. The text stays out of this repository |
+| `meaning_table.py`, `meaning_gate.py` | Both as features for the 302 public examples to learn from, and a screen of whether they add anything. Not run yet |
 | `public_*.json*` | The table, its receipt, the mark of the one run and its result |
 
 ```bash
