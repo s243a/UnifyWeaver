@@ -36,7 +36,7 @@ def main():
         docs, asked = list(nlp.pipe(r[0] for r in R)), []
         for k, r in enumerate(R):
             v, x, y = r[1].split(', ')
-            asked.append((k, int(v), f'when({x}, {y})' if kind == 'dates' else f'lasted({x}, {y})', 'this'))
+            asked.append((k, int(v), f'when({x}, {y})' if kind == 'dates' else f'lasted({x}, {y})', 'any'))
         new = read.replies(docs, asked)
         pooled = read.replies(docs, asked, "consult('wrong.pl'), wrong(one_verb_one_event), replies")
         before = collections.Counter(grade(r[3], r[4]) for r in R)

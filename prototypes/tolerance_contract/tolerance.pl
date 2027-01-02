@@ -6,7 +6,8 @@
 %                                               below(T), up to but not T; upto(T), T included; any. T is a share of V, an exact fraction.
 %   answer(said(Word, V, Kind), Way, N, Context, answer(State, How, Withstands))
 %                                               the same with the tolerance that is declared for Word and Kind, if there is one
-%   settle(Hard, Silence, Assumed, Default, State, Tag)     hard evidence first, then what rests on an assumption, then a default
+%   settle(Hard, Silence, Assumed, Default, State, Tag)     hard evidence first, then what rests on an assumption, then a default. Assumed is a
+%                                               list of Sign-Premise, and Default is Sign-Prior or none
 %
 % Nothing else loads this file, and NO TOLERANCE IS DECLARED HERE. That is a choice still to be made, by whoever declares
 %   default_tolerance(Word, Kind, Tolerance)            the rule
@@ -53,9 +54,10 @@ within(below(T), X) :- X < T.
 within(upto(T), X) :- X =< T.
 
 % ---- 2. The tolerance that is declared ---------------------------------------------------------------------------------------------------
-shape(nearly, under) :- !.
-shape(almost, under) :- !.
-shape(_, both).
+% How a word is read is a convention too. A word that isn't here has no reading, and no answer.
+shape(W, both) :- memberchk(W, [about, around, roughly, approximately, circa, bare]).
+shape(W, under) :- memberchk(W, [nearly, almost]).
+shape(exactly, both).
 share(relative(E), _, T) :- exact(E, T), ( T >= 0 -> true ; throw(error(domain_error(tolerance, E), _)) ).
 share(absolute(E), V, T) :- exact(E, A), ( A >= 0 -> T is A rdiv V ; throw(error(domain_error(tolerance, E), _)) ).
 share(min(X, Y), V, T) :- share(X, V, A), share(Y, V, B), T is min(A, B).
@@ -68,23 +70,27 @@ one([T], From, tolerance(T, From)) :- !.
 one(Ts, From, differ(Ts, From)).
 
 % "exactly" has no tolerance, and its answer is hard. Any other word needs one. Whether a bare number does is open, so it is a word here: bare.
-answer(said(Word, V0, Kind), Way, N, Context, answer(State, How, W)) :- shape(Word, Shape), size(V0, V),
-    findall(G-L, withstands(Shape, V, Way, N, G, L), Ws), ( Ws = [Sign-Limit] -> W = Sign-Limit ; Ws = [], W = none ),
+% What is declared is checked first, also where the answer doesn't depend on it. "Nearly 300" isn't more than 300 whatever the tolerance, but only if
+% "nearly" is read as under the number, so that answer says so and isn't hard.
+answer(said(Word, V0, Kind), Way, N, Context, answer(State, How, W)) :- size(V0, V), size(N, _), ( shape(Word, Shape) -> answer(Word, Shape, V, Kind, Way, N, Context, State, How, W) ; State = insufficient, How = no_reading_for(Word), W = none ).
+answer(Word, Shape, V, Kind, Way, N, Context, State, How, W) :-
+    findall(G-L, withstands(Shape, V, Way, N, G, L), Ws), ( Ws = [W] -> true ; Ws = [], W = none ),
     (   Word == exactly -> How = hard, sign_at(W, 0, State)
-    ;   W = Sign-any -> State = Sign, How = whatever_the_tolerance
     ;   chosen(Word, Kind, Context, C), (
-            C = tolerance(T, From) -> share(T, V, X), ( Shape == under -> X > 0 ; true ), sign_at(W, X, State0),
+            C = tolerance(T, From) -> radius(T, V, Shape, X), sign_at(W, X, State0),
                 ( State0 == silent -> State = insufficient, How = straddles(T, From) ; State = State0, How = assumed(T, From) )
         ;   C = differ(_, _) -> State = insufficient, How = C
+        ;   W = Sign-any -> State = Sign, How = assumed(read_as(Word, Shape), any_tolerance)
         ;   State = insufficient, How = no_tolerance_declared ) ).
+radius(T, V, Shape, X) :- share(T, V, X), ( Shape == under, X =:= 0 -> throw(error(domain_error(tolerance_above_0, T), _)) ; true ).
 sign_at(Sign-Limit, X, Sign) :- within(Limit, X), !.
 sign_at(_, _, silent).
 
 % ---- 3. What goes first -------------------------------------------------------------------------------------------------------------------
 % Hard: for, against, contradiction or silent. Silence says why it is silent: nothing_said, or something was said and it doesn't settle the
-% question (straddles, unclear, not_read). Assumed: the signs that rest on an added premise. Default: what a prior offers, or none.
+% question (straddles, unclear, not_read). Every premise stays in the tag, and premises that lead to two signs leave the question open.
 settle(Hard, _, _, _, Hard, hard) :- Hard \== silent, !.
-settle(_, _, [Sign], _, Sign, assumed) :- !.
-settle(_, _, [_, _|_], _, insufficient, assumptions_differ) :- !.
-settle(_, nothing_said, [], Sign, Sign, default) :- Sign \== none, !.
+settle(_, _, As, _, State, Tag) :- As = [_|_], !, findall(S, member(S-_, As), Ss0), sort(Ss0, Ss), findall(P, member(_-P, As), Ps0), sort(Ps0, Ps),
+    ( Ss = [State0] -> State = State0, Tag = assumed(Ps) ; State = insufficient, Tag = assumptions_differ(As) ).
+settle(_, nothing_said, [], Sign-Prior, Sign, default(Prior)) :- !.
 settle(_, Why, [], _, insufficient, Why).

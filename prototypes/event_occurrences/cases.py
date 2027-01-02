@@ -12,7 +12,7 @@ import sys
 import read
 
 HERE = read.HERE
-VERSIONS = 'right', 'one_verb_one_event', 'guesses_the_first', 'never_the_same', 'same_word_same_event', 'told_is_all'
+VERSIONS = 'right', 'one_verb_one_event', 'guesses_the_first', 'never_the_same', 'same_word_same_event', 'plan_is_fact', 'told_is_all', 'this_is_any', 'or_is_and'
 
 
 def cases():
@@ -22,6 +22,8 @@ def cases():
 def what(text):
     if m := re.fullmatch(r'in (\d{4})', text):
         return f'when({read.dates.day(int(m[1]))}, {read.dates.day(int(m[1]), 12, 31)})'
+    if m := re.fullmatch(r'after (\d{4})', text):
+        return f'when({read.dates.day(int(m[1]), 12, 31) + 1}, {read.dates.ENDS[1]})'
     way, n = re.fullmatch(r'for (more|less) than (\d+)', text).groups()
     return f'lasted({way}, {n})'
 
@@ -34,21 +36,23 @@ def parse():
     docs = [nlp(t) for t in texts]
     yield '% Made by cases.py --parse from cases.tsv, with en_core_web_md 3.8.0. Every sentence is made up.\n'
     yield from read.facts(docs)
-    for q, (text, verb, words, when, reading, _) in enumerate(rows):
+    for q, (text, verb, words, when, reading, _, same) in enumerate(rows):
         d = docs[texts.index(text)]
         v = next(t.i for t in d if t.text == verb)
+        if same:
+            yield f'given({q}, {texts.index(text)}, {v}, {next(t.i for t in d if t.text == same)}).\n'
         yield f'asked({q}, {texts.index(text)}, {v}, {[t.i for t in d if t.text in words.split()]}, {what(when)}, {reading}).\n'
 
 
 def answers(version):
-    return [r[1:] for r in read.run(open(f'{HERE}/cases.pl'), f"consult('wrong.pl'), wrong({version}), replies")]
+    return [r[1:] for r in read.run(open(f'{HERE}/cases.pl'), f"consult('wrong.pl'), wrong({version}), cases")]
 
 
 def main():
     rows = cases()
     got = {v: answers(v) for v in VERSIONS}
-    for n, (text, verb, words, when, reading, want) in enumerate(rows):
-        print(f'{want:13} {"ok  " if got["right"][n][0] == want else "MISS"} {got["right"][n][1]:30} {verb} [{words}] {when}, {reading} | {text}')
+    for n, (text, verb, words, when, reading, want, same) in enumerate(rows):
+        print(f'{want:13} {"ok  " if got["right"][n][0] == want else "MISS"} {got["right"][n][1]:34} {verb} [{words}] {when}, {reading}{f', with "{same}" declared the same event' if same else ''} | {text}')
     print()
     for v in VERSIONS:
         bad = [n for n, r in enumerate(rows) if got[v][n][0] != r[5]]

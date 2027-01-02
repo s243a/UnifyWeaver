@@ -1,36 +1,62 @@
-She obtained a diploma in music in 1987 and a higher diploma in law in 2003.	obtained	diploma music	in 1987	this	for
-She obtained a diploma in music in 1987 and a higher diploma in law in 2003.	obtained	diploma music	in 2003	this	against
-She obtained a diploma in music in 1987 and a higher diploma in law in 2003.	obtained	higher diploma law	in 2003	this	for
-She obtained a diploma in music in 1987 and a higher diploma in law in 2003.	obtained	higher diploma law	in 1987	this	against
-She obtained a diploma in music in 1987 and a higher diploma in law in 2003.	obtained	diploma	in 2003	this	for
-The choir sang in Oslo in 2003 and again in 2007.	sang	Oslo	in 2007	this	for
-The choir sang in Oslo in 2003 and again in 2007.	sang	Oslo	in 2005	this	against
-The choir sang in Oslo in 2003 and again in 2007.	sang	Oslo	in 2005	ever	silent
-The band played in Oslo in 2015.	played	Oslo	in 2018	ever	silent
-The band played in Oslo in 2015.	played	Oslo	in 2015	ever	for
-Anna founded a bakery in 1971 and a newspaper in 1984.	founded	bakery	in 1984	this	against
-Anna founded a bakery in 1971 and a newspaper in 1984.	founded	newspaper	in 1984	this	for
-Anna founded a bakery in 1971 and a newspaper in 1984.	founded	bakery newspaper	in 1984	this	unclear
-Anna founded a bakery in 1971 and a newspaper.	founded	newspaper	in 1971	this	unclear
-He taught in Paris from 1961 to 1963 and in Rome from 1964 to 1970.	taught	Paris	for more than 4	this	against
-He taught in Paris from 1961 to 1963 and in Rome from 1964 to 1970.	taught	Rome	for more than 4	this	for
-The law was amended in 1962 and 1964.	amended		in 1964	this	for
-The law was amended in 1962 and 1964.	amended		in 1966	this	against
-In May 1999 he published a study of the 1987 crash.	published	study	in 1987	this	against
-In May 1999 he published a study of the 1987 crash.	published	study	in 1999	this	for
-John Smith (1920 - 1990) was the mayor of the town from 1950 to 1960.	was	mayor town	in 1975	this	against
-John Smith (1920 - 1990) was the mayor of the town from 1950 to 1960.	was	mayor town	for more than 20	this	against
-The club grew from 12 members in 1990 to 50 members in 1995.	grew	club	in 1990	this	unclear
-Smith retired in 1990 and Jones retired in 1995.	retired	Smith	in 1995	this	against
-She won in 1990, and she won in 1995.	won		in 1995	this	unclear
-The museum opened in 2015, and the opening was in 2016.	opened		in 2015	this	contradiction
-The museum opened in 2015, and the opening was in 2016.	opened		in 2016	this	contradiction
-The museum opened in 2015, and the opening took place in May 2015.	opened		in 2015	this	for
-The museum opened in 2015, and the opening of the cafe was in 2016.	opened		in 2015	this	for
-The museum opened in 2015, and the opening of the cafe was in 2016.	opened		in 2016	this	against
-The museum opened quietly, and the opening was in 2015.	opened		in 2015	this	for
-The museum opened in 2015, and an opening was in 2016.	opened		in 2015	this	for
-The river crosses three states.	crosses	states	in 2015	this	silent
-The store closed in 2001, and its closing in 2003 of a second branch was a surprise.	closed		in 2001	this	for
-The film was released in 1999, and its release in France was in 2001.	released		in 2001	this	against
-In 1990 and in 1995 she won the cup.	won	cup	in 1995	this	for
+She obtained a diploma in music in 1987 and a higher diploma in law in 2003.	obtained	diploma music	in 1987	any	for	
+She obtained a diploma in music in 1987 and a higher diploma in law in 2003.	obtained	diploma music	in 2003	any	against	
+She obtained a diploma in music in 1987 and a higher diploma in law in 2003.	obtained	higher diploma law	in 2003	any	for	
+She obtained a diploma in music in 1987 and a higher diploma in law in 2003.	obtained	higher diploma law	in 1987	any	against	
+She obtained a diploma in music in 1987 and a higher diploma in law in 2003.	obtained	diploma	in 2003	any	for	
+The choir sang in Oslo in 2003 and again in 2007.	sang	Oslo	in 2007	any	for	
+The choir sang in Oslo in 2003 and again in 2007.	sang	Oslo	in 2005	any	against	
+The choir sang in Oslo in 2003 and again in 2007.	sang	Oslo	in 2005	ever	silent	
+The band played in Oslo in 2015.	played	Oslo	in 2018	ever	silent	
+The band played in Oslo in 2015.	played	Oslo	in 2015	ever	for	
+Anna founded a bakery in 1971 and a newspaper in 1984.	founded	bakery	in 1984	any	against	
+Anna founded a bakery in 1971 and a newspaper in 1984.	founded	newspaper	in 1984	any	for	
+Anna founded a bakery in 1971 and a newspaper in 1984.	founded	bakery newspaper	in 1984	any	unclear	
+Anna founded a bakery in 1971 and a newspaper.	founded	newspaper	in 1971	any	unclear	
+He taught in Paris from 1961 to 1963 and in Rome from 1964 to 1970.	taught	Paris	for more than 4	any	against	
+He taught in Paris from 1961 to 1963 and in Rome from 1964 to 1970.	taught	Rome	for more than 4	any	for	
+The law was amended in 1962 and 1964.	amended		in 1964	any	for	
+The law was amended in 1962 and 1964.	amended		in 1966	any	against	
+In May 1999 he published a study of the 1987 crash.	published	study	in 1987	any	against	
+In May 1999 he published a study of the 1987 crash.	published	study	in 1999	any	for	
+John Smith (1920 - 1990) was the mayor of the town from 1950 to 1960.	was	mayor town	in 1975	any	against	
+John Smith (1920 - 1990) was the mayor of the town from 1950 to 1960.	was	mayor town	for more than 20	any	against	
+The club grew from 12 members in 1990 to 50 members in 1995.	grew	club	in 1990	any	unclear	
+Smith retired in 1990 and Jones retired in 1995.	retired	Smith	in 1995	any	against	
+She won in 1990, and she won in 1995.	won		in 1995	any	unclear	
+The museum opened in 2015, and the opening was in 2016.	opened		in 2015	any	unclear	
+The museum opened in 2015, and the opening was in 2016.	opened		in 2016	any	unclear	
+The museum opened in 2015, and the opening took place in May 2015.	opened		in 2015	any	for	
+The museum opened in 2015, and the opening of the cafe was in 2016.	opened		in 2015	any	for	
+The museum opened in 2015, and the opening of the cafe was in 2016.	opened		in 2016	any	against	
+The museum opened quietly, and the opening was in 2015.	opened		in 2015	any	for	
+The museum opened in 2015, and an opening was in 2016.	opened		in 2015	any	for	
+The river crosses three states.	crosses	states	in 2015	any	silent	
+The store closed in 2001, and its closing in 2003 of a second branch was a surprise.	closed		in 2001	any	for	
+The film was released in 1999, and its release in France was in 2001.	released		in 2001	any	against	
+In 1990 and in 1995 she won the cup.	won	cup	in 1995	any	for	
+She obtained a diploma in music in 1987 and a higher diploma in law in 2003.	obtained	diploma	in 2003	this	unclear	
+She obtained a diploma in music in 1987 and a higher diploma in law in 2003.	obtained	diploma	after 1980	this	for	
+She obtained a diploma in music in 1987 and a higher diploma in law in 2003.	obtained	diploma music	in 2003	this	against	
+The choir sang in Oslo in 2003 and again in 2007.	sang	Oslo	in 2007	this	unclear	
+The choir sang in Oslo in 2003 and again in 2007.	sang	Oslo	in 2007	ever	for	
+The law was amended in 1962 and 1964.	amended		in 1964	this	unclear	
+The law was amended in 1962 and 1964.	amended		in 1964	ever	for	
+The law was amended in 1962 and 1964.	amended		in 1966	ever	silent	
+The law was amended in 1962 or 1964.	amended		in 1964	any	silent	
+The law was amended in 1962 or 1964.	amended		in 1964	ever	silent	
+The law was amended in 1962 or 1964.	amended		in 1966	any	against	
+The law was amended in 1962 or 1964.	amended		after 1960	any	for	
+The choir sang in Oslo in 2003 or in 2007.	sang	Oslo	in 2007	any	unclear	
+The choir sang in Oslo in the 1990s and again in 2007.	sang	Oslo	in 1995	any	silent	
+The choir sang in Oslo in the 1990s and again in 2007.	sang	Oslo	in 2007	any	for	
+The choir sang in Oslo in the 1990s and again in 2007.	sang	Oslo	in 2007	this	unclear	
+The museum opened in 2015, and the opening in 2016 was cancelled.	opened		in 2015	any	for	
+The museum opened in 2015, and the opening in 2016 was cancelled.	opened		in 2016	any	against	
+The museum opened in 2015, and the opening was not in 2016.	opened		in 2015	any	for	
+The museum opened quietly, and the opening in 2016 was cancelled.	opened		in 2016	any	silent	
+The museum opened in 2015, the cafe closed, and its opening was in 2016.	opened		in 2015	any	for	
+The museum opened quietly, the cafe closed, and its opening was in 2016.	opened		in 2016	any	silent	
+The museum opened quietly, the opening was in 2015, and the opening was in 2016.	opened		in 2016	any	silent	
+The museum opened in 2015, and the opening was in 2016.	opened		in 2015	any	contradiction	opening
+The museum opened in 2015, and the opening took place in May 2015.	opened		in 2015	any	for	opening
+The museum opened in 2015, and the opening in 2016 was cancelled.	opened		in 2015	any	for	opening

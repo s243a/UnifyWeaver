@@ -35,7 +35,7 @@ def words(doc, verb):
 
 
 def facts(docs):
-    yield ':- discontiguous word/6, person/2, asked/6.\n'
+    yield ':- discontiguous word/6, person/2, asked/6, given/4.\n'
     for k, d in enumerate(docs):
         yield from dates.facts(k, d)
         yield from (f'person({k}, {t.i}).\n' for t in d if t.ent_type_ == 'PERSON')
@@ -52,7 +52,7 @@ def run(text, goal='replies', rules='occurrences.pl', timeout=600):
 
 
 def replies(docs, asked, goal='replies', rules='occurrences.pl'):
-    """asked: [(number of the doc, verb, what, this or ever)] -> [(state, why)]"""
+    """asked: [(number of the doc, verb, what, any, this or ever)] -> [(state, why)]"""
     ask = [f'asked({q}, {k}, {v}, {words(docs[k], v)}, {what}, {reading}).\n' for q, (k, v, what, reading) in enumerate(asked)]
     rows = run([*facts(docs), *ask], goal, rules)
     if [int(r[0]) for r in rows] != list(range(len(asked))):

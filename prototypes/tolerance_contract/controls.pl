@@ -30,6 +30,10 @@ version(order, assumed_first,   wrong, 'an assumption beats hard evidence').
 version(order, default_fills,   wrong, 'a default answers where the text did say something that wasn\'t understood').
 version(order, both_is_silent,  wrong, 'hides a hard contradiction, and lets a default answer').
 version(order, tag_lost,        wrong, 'passes a default off as hard evidence').
+version(order, twice_is_two,    wrong, 'two premises with the same sign count as a conflict').
+version(order, premise_lost,    wrong, 'says "assumed" and not what was assumed').
+version(order, makes_up,        wrong, 'gives a sign that nothing supports').
+version(order, no_answer,       wrong, 'gives no answer at all where two assumptions differ').
 
 % ---- 1. limit ------------------------------------------------------------------------------------------------------------------------------
 table(right, S, W, G, V, N, R, C) :- holds_if(S, W, G, V, N, R, C).
@@ -86,17 +90,37 @@ reply1(first_listed, Ds, As, V, N, State, How) :- ( As = [A, _] -> retractall(as
 
 % ---- 3. order ------------------------------------------------------------------------------------------------------------------------------
 order_case(o(H, Why, As, D)) :- member(H, [for, against, contradiction, silent]), member(Why, [nothing_said, straddles, unclear, not_read]),
-    member(As, [[], [for], [against], [against, for]]), member(D, [none, for, against]).
+    member(As, [[], [for-p], [against-p], [for-p, for-q], [against-p, against-q], [for-p, against-q], [against-p, for-q]]), member(D, [none, for-prior, against-prior]).
 order(right, H, Why, As, D, S, T) :- settle(H, Why, As, D, S, T).
-order(assumed_first, H, Why, As, D, S, T) :- ( As = [S] -> T = assumed ; settle(H, Why, As, D, S, T) ).
+order(assumed_first, H, Why, As, D, S, T) :- ( As = [S-P] -> T = assumed([P]) ; settle(H, Why, As, D, S, T) ).
 order(default_fills, H, _, As, D, S, T) :- settle(H, nothing_said, As, D, S, T).
 order(both_is_silent, H0, Why, As, D, S, T) :- ( H0 == contradiction -> H = silent ; H = H0 ), settle(H, Why, As, D, S, T).
-order(tag_lost, H, Why, As, D, S, T) :- settle(H, Why, As, D, S, T0), ( T0 == default -> T = hard ; T = T0 ).
-% Hard evidence is always what comes out. "Hard" is said of nothing else. An assumption comes before a default, and a default answers only
-% where nothing was said. Where none of them has an answer, none is given.
-order_ok(V, o(H, Why, As, D)) :- order(V, H, Why, As, D, S, T),
-    ( H \== silent -> S-T == H-hard ; T \== hard ), ( T == assumed -> As == [S] ; true ), ( T == default -> Why-As == nothing_said-[], S == D ; true ),
-    ( S == insufficient -> ( As = [_, _] ; As == [], ( D == none ; Why \== nothing_said ) ) ; true ).
+order(tag_lost, H, Why, As, D, S, T) :- settle(H, Why, As, D, S, T0), ( T0 = default(_) -> T = hard ; T = T0 ).
+order(twice_is_two, H, Why, As, D, S, T) :- ( H == silent, As = [_, _] -> S = insufficient, T = assumptions_differ(As) ; settle(H, Why, As, D, S, T) ).
+order(premise_lost, H, Why, As, D, S, T) :- settle(H, Why, As, D, S, T0), ( T0 = assumed(_) -> T = assumed([]) ; T = T0 ).
+order(makes_up, H, Why, As, D, S, T) :- settle(H, Why, As, D, S0, T), ( S0 == insufficient -> S = for ; S = S0 ).
+order(no_answer, H, Why, As, D, S, T) :- settle(H, Why, As, D, S, T), T \= assumptions_differ(_).
+% What is wanted, as a table of its own: hard, why silent, assumed, default -> state, tag. An x stands for anything. Every case has to meet exactly one
+% row, and the answer has to be that row's, state and tag.
+want(for,           x, x, x,                                   for, hard).
+want(against,       x, x, x,                                   against, hard).
+want(contradiction, x, x, x,                                   contradiction, hard).
+want(silent, x, [for-p], x,                                    for, assumed([p])).
+want(silent, x, [against-p], x,                                against, assumed([p])).
+want(silent, x, [for-p, for-q], x,                             for, assumed([p, q])).
+want(silent, x, [against-p, against-q], x,                     against, assumed([p, q])).
+want(silent, x, [for-p, against-q], x,                         insufficient, assumptions_differ([for-p, against-q])).
+want(silent, x, [against-p, for-q], x,                         insufficient, assumptions_differ([against-p, for-q])).
+want(silent, nothing_said, [], for-prior,                      for, default(prior)).
+want(silent, nothing_said, [], against-prior,                  against, default(prior)).
+want(silent, nothing_said, [], none,                           insufficient, nothing_said).
+want(silent, straddles, [], x,                                 insufficient, straddles).
+want(silent, unclear, [], x,                                   insufficient, unclear).
+want(silent, not_read, [], x,                                  insufficient, not_read).
+meets(x, _) :- !.
+meets(A, A).
+order_ok(V, o(H, Why, As, D)) :- findall(S-T, ( want(A, B, C, E, S, T), meets(A, H), meets(B, Why), meets(C, As), meets(E, D) ), [Want]),
+    findall(S-T, order(V, H, Why, As, D, S, T), [Got]), Got == Want.
 
 % ---- The check ------------------------------------------------------------------------------------------------------------------------------
 check(limit, V, N, Bad) :- findall(S-W-G, ( member(S, [both, under]), member(W, [more, less, least, most]), member(G, [for, against]) ), L), length(L, N),

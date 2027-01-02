@@ -20,7 +20,7 @@
 
 ```text
 hard evidence?            -> that, with both signs if there are two
-an assumption applies?    -> its sign, tagged assumed(which one)
+an assumption applies?    -> its sign, tagged with every premise. Two that lead to opposite signs: insufficient evidence
 nothing was said?         -> the default, tagged default, if there is one
 otherwise                 -> insufficient evidence, with the reason: too near the limit, unclear whose, not read
 ```
@@ -44,25 +44,25 @@ The last line matters. A default is for silence. Where the text did say somethin
 | about 400 km | for | every tolerance **below** 25%. At exactly 25% the lower end is 300, so it is unknown |
 | about 310 km | for | every tolerance below 1/31, about 3.2%. It needs a tight reading |
 | about 250 km | against | every tolerance **up to and including** 20%. At exactly 20% the upper end is 300, and 300 isn't longer than 300 |
-| nearly 300 km | against | any tolerance, since "nearly" stays under the number |
+| nearly 300 km | against | any tolerance, if "nearly" is read as under the number. So this answer is assumed too, and not hard |
 
 So the choice of a default hardly matters for the first row and decides the second. Both can be noted beside the answer, and a list can show which answers hang on the default.
 
 - **The contract:** a sign is given exactly if every size within the tolerance gives it. SWI's `library(clpq)` decides that for all positive fractions at once, for two shapes ("about", "nearly") and four questions (more, less, at least, at most). That is a decision by one library and not a proof that another checker has read.
 - **Wrong Prolog fails it:** taking the end in at 25%, leaving it out at 20%, taking the share of the wrong number (33%), looking at one end only, or letting "nearly 300" go over 300.
-- Two smaller contracts cover the tolerance that is declared (no hidden fallback, the tag stays, `assume` before the rule, no winner by order in the file) and what goes first (the block above).
+- Two smaller contracts cover the tolerance that is declared (no hidden fallback, the tag stays, `assume` before the rule, no winner by order in the file) and what goes first (the block above, against a table of every case). A word without a reading, such as "hardly", gets no answer.
 
 ## 2. Which event does a date belong to?
 
 [`prototypes/event_occurrences`](../../prototypes/event_occurrences). "She obtained a diploma in music in 1987 and a higher diploma in law in 2003" has one verb and two events.
 
 - **Two events:** a joining word or a comma between two dates starts a new one. The words of the question say which one is meant.
-- **One event, two mentions:** "opened in 2015, and the opening ..." share an identity, if the noun is made from the verb, follows "the" or "its", and has no words of its own that point elsewhere ("the opening of the cafe"). **Only two such mentions can contradict each other.**
+- **One event, two mentions:** in "opened in 2015, and the opening was in 2016" both are probably one event, and grammar can't settle that. So such a conflict is *unclear*. It is a contradiction only where the caller declares that the two are the same event, and then the answer names that premise. "The opening in 2016 was cancelled" tells of a plan, and its year isn't used.
 - **Unclear:** two dates of one event that differ, a question that mixes the words of two events, or the same verb again. The rule abstains and says why.
-- **"Ever" or "this one":** a concert in 2015 speaks against "the concert was in 2018", and not against "did they ever play in 2018?"
+- **Three kinds of question:** *any* of the events described (one match is enough), *this* one (if several fit and they differ, it stays open), and *ever* (a concert in 2015 never speaks against one in 2018). "In 1962 or 1964" is one of the two years, and not both.
 - **Marks:** what "not", "may" or "said that" does is declared for each kind of question. None is declared, and a mark without a policy holds the answer.
 
-**On practice sentences.** These are the 545 questions on dates and 460 on lengths that were practice from the start. The rows of the locked tests were left out.
+**On practice sentences,** asked as *any*. These are the 545 questions on dates and 460 on lengths that were practice from the start. The rows of the locked tests were left out.
 
 | | Right | Wrong | Abstains |
 |---|---|---|---|
@@ -90,6 +90,8 @@ An occurrence goes into the claim, as in `during(E, year(2015))`. The speaker, t
 ## Limits
 
 - Everything reads spaCy's links. A wrong link gives a wrong owner, and no contract notices.
-- The 36 made-up sentence cases and what they should answer were written together with the rule, by the same agent.
+- The 62 made-up sentence cases and what they should answer were written together with the rule, by the same agent.
 - Amounts such as heights and areas belong to a thing and not to an event, so they aren't covered.
 - The mark of a sentence isn't wired to the practice run. #4797 counted what the marks would do.
+- The rule keeps today's order of rules, where the first one that finds a date is heard. So it doesn't show every signed finding.
+- While checking the format of the private file, the writer of the rule saw one sentence of the locked test #4740. It wasn't used, but no sentence of that test can count as unseen for this rule.

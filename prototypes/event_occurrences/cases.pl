@@ -1,5 +1,5 @@
 % Made by cases.py --parse from cases.tsv, with en_core_web_md 3.8.0. Every sentence is made up.
-:- discontiguous word/6, person/2, asked/6.
+:- discontiguous word/6, person/2, asked/6, given/4.
 word(0, 0, 'she', pron, 'nsubj', 1).
 word(0, 1, 'obtained', verb, 'root', 1).
 word(0, 2, 'a', det, 'det', 3).
@@ -274,39 +274,193 @@ word(20, 6, 'won', verb, 'root', 6).
 word(20, 7, 'the', det, 'det', 8).
 word(20, 8, 'cup', noun, 'dobj', 6).
 word(20, 9, '.', punct, 'punct', 6).
-asked(0, 0, 1, [3, 5, 11], when(739165, 739536), this).
-asked(1, 0, 1, [3, 5, 11], when(745117, 745488), this).
-asked(2, 0, 1, [3, 10, 11, 13], when(745117, 745488), this).
-asked(3, 0, 1, [3, 10, 11, 13], when(739165, 739536), this).
-asked(4, 0, 1, [3, 11], when(745117, 745488), this).
-asked(5, 1, 2, [4], when(746605, 746976), this).
-asked(6, 1, 2, [4], when(745861, 746232), this).
+word(21, 0, 'the', det, 'det', 1).
+word(21, 1, 'law', noun, 'nsubjpass', 3).
+word(21, 2, 'was', aux, 'auxpass', 3).
+word(21, 3, 'amended', verb, 'root', 3).
+word(21, 4, 'in', adp, 'prep', 3).
+word(21, 5, '1962', num, 'pobj', 4).
+word(21, 6, 'or', cconj, 'cc', 5).
+word(21, 7, '1964', num, 'conj', 5).
+word(21, 8, '.', punct, 'punct', 3).
+word(22, 0, 'the', det, 'det', 1).
+word(22, 1, 'choir', noun, 'nsubj', 2).
+word(22, 2, 'sang', verb, 'root', 2).
+word(22, 3, 'in', adp, 'prep', 2).
+word(22, 4, 'oslo', propn, 'pobj', 3).
+word(22, 5, 'in', adp, 'prep', 2).
+word(22, 6, '2003', num, 'pobj', 5).
+word(22, 7, 'or', cconj, 'cc', 5).
+word(22, 8, 'in', adp, 'conj', 5).
+word(22, 9, '2007', num, 'pobj', 8).
+word(22, 10, '.', punct, 'punct', 2).
+word(23, 0, 'the', det, 'det', 1).
+word(23, 1, 'choir', noun, 'nsubj', 2).
+word(23, 2, 'sang', verb, 'root', 2).
+word(23, 3, 'in', adp, 'prep', 2).
+word(23, 4, 'oslo', propn, 'pobj', 3).
+word(23, 5, 'in', adp, 'prep', 2).
+word(23, 6, 'the', det, 'det', 7).
+word(23, 7, '1990s', noun, 'pobj', 5).
+word(23, 8, 'and', cconj, 'cc', 5).
+word(23, 9, 'again', adv, 'advmod', 10).
+word(23, 10, 'in', adp, 'prep', 2).
+word(23, 11, '2007', num, 'pobj', 10).
+word(23, 12, '.', punct, 'punct', 2).
+word(24, 0, 'the', det, 'det', 1).
+word(24, 1, 'museum', noun, 'nsubj', 2).
+word(24, 2, 'opened', verb, 'root', 2).
+word(24, 3, 'in', adp, 'prep', 2).
+word(24, 4, '2015', num, 'pobj', 3).
+word(24, 5, ',', punct, 'punct', 2).
+word(24, 6, 'and', cconj, 'cc', 2).
+word(24, 7, 'the', det, 'det', 8).
+word(24, 8, 'opening', noun, 'nsubjpass', 12).
+word(24, 9, 'in', adp, 'prep', 8).
+word(24, 10, '2016', num, 'pobj', 9).
+word(24, 11, 'was', aux, 'auxpass', 12).
+word(24, 12, 'cancelled', verb, 'conj', 2).
+word(24, 13, '.', punct, 'punct', 12).
+word(25, 0, 'the', det, 'det', 1).
+word(25, 1, 'museum', noun, 'nsubj', 2).
+word(25, 2, 'opened', verb, 'root', 2).
+word(25, 3, 'in', adp, 'prep', 2).
+word(25, 4, '2015', num, 'pobj', 3).
+word(25, 5, ',', punct, 'punct', 2).
+word(25, 6, 'and', cconj, 'cc', 2).
+word(25, 7, 'the', det, 'det', 8).
+word(25, 8, 'opening', noun, 'nsubj', 9).
+word(25, 9, 'was', aux, 'conj', 2).
+word(25, 10, 'not', part, 'neg', 9).
+word(25, 11, 'in', adp, 'prep', 9).
+word(25, 12, '2016', num, 'pobj', 11).
+word(25, 13, '.', punct, 'punct', 9).
+word(26, 0, 'the', det, 'det', 1).
+word(26, 1, 'museum', noun, 'nsubj', 2).
+word(26, 2, 'opened', verb, 'root', 2).
+word(26, 3, 'quietly', adv, 'advmod', 2).
+word(26, 4, ',', punct, 'punct', 2).
+word(26, 5, 'and', cconj, 'cc', 2).
+word(26, 6, 'the', det, 'det', 7).
+word(26, 7, 'opening', noun, 'nsubjpass', 11).
+word(26, 8, 'in', adp, 'prep', 7).
+word(26, 9, '2016', num, 'pobj', 8).
+word(26, 10, 'was', aux, 'auxpass', 11).
+word(26, 11, 'cancelled', verb, 'conj', 2).
+word(26, 12, '.', punct, 'punct', 11).
+word(27, 0, 'the', det, 'det', 1).
+word(27, 1, 'museum', noun, 'nsubj', 2).
+word(27, 2, 'opened', verb, 'ccomp', 8).
+word(27, 3, 'in', adp, 'prep', 2).
+word(27, 4, '2015', num, 'pobj', 3).
+word(27, 5, ',', punct, 'punct', 8).
+word(27, 6, 'the', det, 'det', 7).
+word(27, 7, 'cafe', noun, 'nsubj', 8).
+word(27, 8, 'closed', verb, 'root', 8).
+word(27, 9, ',', punct, 'punct', 8).
+word(27, 10, 'and', cconj, 'cc', 8).
+word(27, 11, 'its', pron, 'poss', 12).
+word(27, 12, 'opening', noun, 'nsubj', 13).
+word(27, 13, 'was', aux, 'conj', 8).
+word(27, 14, 'in', adp, 'prep', 13).
+word(27, 15, '2016', num, 'pobj', 14).
+word(27, 16, '.', punct, 'punct', 13).
+word(28, 0, 'the', det, 'det', 1).
+word(28, 1, 'museum', noun, 'nsubj', 2).
+word(28, 2, 'opened', verb, 'ccomp', 7).
+word(28, 3, 'quietly', adv, 'advmod', 2).
+word(28, 4, ',', punct, 'punct', 7).
+word(28, 5, 'the', det, 'det', 6).
+word(28, 6, 'cafe', noun, 'nsubj', 7).
+word(28, 7, 'closed', verb, 'root', 7).
+word(28, 8, ',', punct, 'punct', 7).
+word(28, 9, 'and', cconj, 'cc', 7).
+word(28, 10, 'its', pron, 'poss', 11).
+word(28, 11, 'opening', noun, 'nsubj', 12).
+word(28, 12, 'was', aux, 'conj', 7).
+word(28, 13, 'in', adp, 'prep', 12).
+word(28, 14, '2016', num, 'pobj', 13).
+word(28, 15, '.', punct, 'punct', 12).
+word(29, 0, 'the', det, 'det', 1).
+word(29, 1, 'museum', noun, 'nsubj', 2).
+word(29, 2, 'opened', verb, 'ccomp', 7).
+word(29, 3, 'quietly', adv, 'advmod', 2).
+word(29, 4, ',', punct, 'punct', 7).
+word(29, 5, 'the', det, 'det', 6).
+word(29, 6, 'opening', noun, 'nsubj', 7).
+word(29, 7, 'was', aux, 'root', 7).
+word(29, 8, 'in', adp, 'prep', 7).
+word(29, 9, '2015', num, 'pobj', 8).
+word(29, 10, ',', punct, 'punct', 7).
+word(29, 11, 'and', cconj, 'cc', 7).
+word(29, 12, 'the', det, 'det', 13).
+word(29, 13, 'opening', noun, 'nsubj', 14).
+word(29, 14, 'was', aux, 'conj', 7).
+word(29, 15, 'in', adp, 'prep', 14).
+word(29, 16, '2016', num, 'pobj', 15).
+word(29, 17, '.', punct, 'punct', 14).
+asked(0, 0, 1, [3, 5, 11], when(739165, 739536), any).
+asked(1, 0, 1, [3, 5, 11], when(745117, 745488), any).
+asked(2, 0, 1, [3, 10, 11, 13], when(745117, 745488), any).
+asked(3, 0, 1, [3, 10, 11, 13], when(739165, 739536), any).
+asked(4, 0, 1, [3, 11], when(745117, 745488), any).
+asked(5, 1, 2, [4], when(746605, 746976), any).
+asked(6, 1, 2, [4], when(745861, 746232), any).
 asked(7, 1, 2, [4], when(745861, 746232), ever).
 asked(8, 2, 2, [4], when(750697, 751068), ever).
 asked(9, 2, 2, [4], when(749581, 749952), ever).
-asked(10, 3, 1, [3], when(738049, 738420), this).
-asked(11, 3, 1, [8], when(738049, 738420), this).
-asked(12, 3, 1, [3, 8], when(738049, 738420), this).
-asked(13, 4, 1, [8], when(733213, 733584), this).
-asked(14, 5, 1, [3], lasted(more, 4), this).
-asked(15, 5, 1, [10], lasted(more, 4), this).
-asked(16, 6, 3, [], when(730609, 730980), this).
-asked(17, 6, 3, [], when(731353, 731724), this).
-asked(18, 7, 4, [6], when(739165, 739536), this).
-asked(19, 7, 4, [6], when(743629, 744000), this).
-asked(20, 8, 7, [9, 12], when(734701, 735072), this).
-asked(21, 8, 7, [9, 12], lasted(more, 20), this).
-asked(22, 9, 2, [1], when(740281, 740652), this).
-asked(23, 10, 1, [0], when(742141, 742512), this).
-asked(24, 11, 1, [], when(742141, 742512), this).
-asked(25, 12, 2, [], when(749581, 749952), this).
-asked(26, 12, 2, [], when(749953, 750324), this).
-asked(27, 13, 2, [], when(749581, 749952), this).
-asked(28, 14, 2, [], when(749581, 749952), this).
-asked(29, 14, 2, [], when(749953, 750324), this).
-asked(30, 15, 2, [], when(749581, 749952), this).
-asked(31, 16, 2, [], when(749581, 749952), this).
-asked(32, 17, 2, [4], when(749581, 749952), this).
-asked(33, 18, 2, [], when(744373, 744744), this).
-asked(34, 19, 3, [], when(744373, 744744), this).
-asked(35, 20, 6, [8], when(742141, 742512), this).
+asked(10, 3, 1, [3], when(738049, 738420), any).
+asked(11, 3, 1, [8], when(738049, 738420), any).
+asked(12, 3, 1, [3, 8], when(738049, 738420), any).
+asked(13, 4, 1, [8], when(733213, 733584), any).
+asked(14, 5, 1, [3], lasted(more, 4), any).
+asked(15, 5, 1, [10], lasted(more, 4), any).
+asked(16, 6, 3, [], when(730609, 730980), any).
+asked(17, 6, 3, [], when(731353, 731724), any).
+asked(18, 7, 4, [6], when(739165, 739536), any).
+asked(19, 7, 4, [6], when(743629, 744000), any).
+asked(20, 8, 7, [9, 12], when(734701, 735072), any).
+asked(21, 8, 7, [9, 12], lasted(more, 20), any).
+asked(22, 9, 2, [1], when(740281, 740652), any).
+asked(23, 10, 1, [0], when(742141, 742512), any).
+asked(24, 11, 1, [], when(742141, 742512), any).
+asked(25, 12, 2, [], when(749581, 749952), any).
+asked(26, 12, 2, [], when(749953, 750324), any).
+asked(27, 13, 2, [], when(749581, 749952), any).
+asked(28, 14, 2, [], when(749581, 749952), any).
+asked(29, 14, 2, [], when(749953, 750324), any).
+asked(30, 15, 2, [], when(749581, 749952), any).
+asked(31, 16, 2, [], when(749581, 749952), any).
+asked(32, 17, 2, [4], when(749581, 749952), any).
+asked(33, 18, 2, [], when(744373, 744744), any).
+asked(34, 19, 3, [], when(744373, 744744), any).
+asked(35, 20, 6, [8], when(742141, 742512), any).
+asked(36, 0, 1, [3, 11], when(745117, 745488), this).
+asked(37, 0, 1, [3, 11], when(736933, 1000000000), this).
+asked(38, 0, 1, [3, 5, 11], when(745117, 745488), this).
+asked(39, 1, 2, [4], when(746605, 746976), this).
+asked(40, 1, 2, [4], when(746605, 746976), ever).
+asked(41, 6, 3, [], when(730609, 730980), this).
+asked(42, 6, 3, [], when(730609, 730980), ever).
+asked(43, 6, 3, [], when(731353, 731724), ever).
+asked(44, 21, 3, [], when(730609, 730980), any).
+asked(45, 21, 3, [], when(730609, 730980), ever).
+asked(46, 21, 3, [], when(731353, 731724), any).
+asked(47, 21, 3, [], when(729493, 1000000000), any).
+asked(48, 22, 2, [4], when(746605, 746976), any).
+asked(49, 23, 2, [4], when(742141, 742512), any).
+asked(50, 23, 2, [4], when(746605, 746976), any).
+asked(51, 23, 2, [4], when(746605, 746976), this).
+asked(52, 24, 2, [], when(749581, 749952), any).
+asked(53, 24, 2, [], when(749953, 750324), any).
+asked(54, 25, 2, [], when(749581, 749952), any).
+asked(55, 26, 2, [], when(749953, 750324), any).
+asked(56, 27, 2, [], when(749581, 749952), any).
+asked(57, 28, 2, [], when(749953, 750324), any).
+asked(58, 29, 2, [], when(749953, 750324), any).
+given(59, 12, 2, 8).
+asked(59, 12, 2, [], when(749581, 749952), any).
+given(60, 13, 2, 8).
+asked(60, 13, 2, [], when(749581, 749952), any).
+given(61, 24, 2, 8).
+asked(61, 24, 2, [], when(749581, 749952), any).

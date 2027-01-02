@@ -25,7 +25,7 @@ def test_right_versions_pass_and_wrong_ones_fail():
     code, out, err = prolog('main', 'controls.pl')
     assert code == 0 and not err and out == open(f'{HERE}/controls.txt').read()
     rows = [x.split('\t') for x in out.splitlines()[:-1]]
-    assert len(rows) == 16 and all((r[2] == 'right') == r[3].startswith('0 of ') for r in rows)
+    assert len(rows) == 20 and all((r[2] == 'right') == r[3].startswith('0 of ') for r in rows)
 
 
 @pytest.mark.parametrize('v, way, n, want', [
@@ -49,6 +49,20 @@ def test_no_tolerance_comes_with_the_file():
     assert says('(default_tolerance(A, B, C) ; assume(A, tolerance(B, C)))', 'A-B-C') == []
     assert says('answer(said(about, 400, length), more, 300, q, A)', 'A') == ['answer(insufficient,no_tolerance_declared,for-below(1r4))']
     assert says('answer(said(exactly, 400, length), more, 300, q, A)', 'A') == ['answer(for,hard,for-below(1r4))']
+
+
+def test_the_word_has_to_be_known():
+    assert says('answer(said(hardly, 400, length), more, 300, q, A)', 'A') == ['answer(insufficient,no_reading_for(hardly),none)']
+
+
+def test_an_answer_that_needs_no_tolerance_still_says_what_it_rests_on():
+    nearly = 'answer(said(nearly, 300, length), more, 300, q, answer(S, H, _))'
+    assert says(nearly, 'S-H') == ['against-assumed(read_as(nearly,under),any_tolerance)']
+    two = 'assertz(default_tolerance(nearly, length, relative(1 rdiv 10))), assertz(default_tolerance(nearly, length, relative(1 rdiv 20)))'
+    assert says(nearly, 'S-H', two)[0].startswith('insufficient-differ(')
+    for bad in ('relative(0)', 'relative(-1)', 'relative(0.1)'):
+        code, _, err = prolog(f'assertz(default_tolerance(nearly, length, {bad})), {nearly}', 'tolerance.pl')
+        assert code != 0 and 'rror' in err
 
 
 def test_the_end_itself_is_unknown():

@@ -64,5 +64,5 @@ def test_a_mark_does_what_the_question_says():
     assert after('who_did', 'claimed', 'against') == ['against', 'x']
 
 
-def test_no_policy_comes_with_the_rules():
-    assert prolog('( mark_policy(_, _, _) -> writeln(some) ; writeln(none) )') == ['none']
+def test_no_policy_and_no_identity_come_with_the_rules():
+    assert prolog('( ( mark_policy(_, _, _) ; same_event(_, _, _) ) -> writeln(some) ; writeln(none) )') == ['none']

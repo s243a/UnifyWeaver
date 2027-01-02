@@ -6,7 +6,7 @@
 |---|---|
 | `tolerance.pl` | `withstands/6`: the tolerances for which an answer holds. `answer/5`: the answer with the tolerance that is declared. `settle/6`: hard evidence, then an assumption, then a default |
 | `controls.pl` | three contracts, each with the right version and wrong ones. `controls.txt` is its output |
-| `test_tolerance.py` | runs them, with dot's 25% case and the margins of today's `lengths.pl` written as declared rules |
+| `test_tolerance.py` | runs them, on dot's 25% case and the margins of today's `lengths.pl` written as declared rules |
 
 ```bash
 swipl -q -g main -t halt controls.pl
@@ -20,5 +20,6 @@ default_tolerance(about, length, relative(1 rdiv 10)).
 assume(this_query, tolerance(about, length, relative(1 rdiv 50))).
 ```
 
+- "Nearly" is read as under the number and "about" as either way. Those readings are conventions too, and a word without one gets no answer.
 - Numbers are whole or fractions. A float is an error, because its limit would be a little off.
 - The first contract is decided for all positive fractions by SWI's `library(clpq)`. The step from a distance in km to a share of the number (divide by the number) is checked on a small table only.
