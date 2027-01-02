@@ -54,7 +54,7 @@ So one pass of BERT is nearly as good. A paragraph of three sentences takes abou
 
 ### Against sentences that people parsed (`check_treebank.py`)
 
-The tables above take spaCy as the yardstick. Here people are. The rules in `../clause_rules` were mended on 800 sentences of GUM's training part, committed (`0654af411`), and then run once on sentences they weren't mended on: UD English PUD (Wikipedia and news, 933 sentences with a verb) and the same kinds of text in GUM's test part (353 on the later pass below).
+The tables above take spaCy as the yardstick. Here people are. The rules in `../clause_rules` were mended on 800 sentences of GUM's training part, committed (`0654af411`), and then run once on sentences they weren't mended on: UD English PUD (Wikipedia and news, 920 sentences with a verb that counts) and the same kinds of text in GUM's test part (334 sentences).
 
 | | Verbs missed | Subjects found | Right when it names one | Objects found | Right when it names one |
 |---|---:|---:|---:|---:|---:|
