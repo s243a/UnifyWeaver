@@ -22,7 +22,7 @@ Machine_learning: closest shared parent Artificial_intelligence_engineering (7 c
 **In short:** where a category has more than one parent to pick from, the
 descendant count picks another one about one time in five. How cycles are handled
 hardly matters on these links: it changes at most 33 picks of 9,105. Whether the
-new picks are *better* is not measured here.
+new picks are *better* is not measured here; [a later blind test](PARENT_BALLOT_RESULT.md) couldn't tell.
 
 ## What is counted
 

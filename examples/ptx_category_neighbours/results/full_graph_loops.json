@@ -1,0 +1,117 @@
+{
+ "graph": {
+  "sha256": "ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829dd2ee20c778fe0d229fbd6a",
+  "lines": 9914840,
+  "repeated_links": 0,
+  "categories": 2624238,
+  "links": 9914840,
+  "links_to_itself": 8,
+  "bytes": 644735727,
+  "changed": "2026-08-06T18:28:50Z"
+ },
+ "groups": 328,
+ "categories_on_a_cycle": 2908,
+ "largest": [
+  1622,
+  95,
+  66,
+  34,
+  25,
+  22,
+  14,
+  13,
+  12,
+  12
+ ],
+ "sizes": {
+  "1": 5,
+  "2": 146,
+  "3": 88,
+  "4": 30,
+  "5": 21,
+  "6": 9,
+  "7": 10,
+  "8": 3,
+  "9": 3,
+  "10": 2,
+  "12": 3,
+  "13": 1,
+  "14": 1,
+  "22": 1,
+  "25": 1,
+  "34": 1,
+  "66": 1,
+  "95": 1,
+  "1622": 1
+ },
+ "fresh": 272,
+ "states": {
+  "a choice": {
+   "groups": 294,
+   "two_categories": 146
+  },
+  "one smallest cut": {
+   "groups": 31,
+   "two_categories": 0
+  },
+  "too large to try": {
+   "groups": 3,
+   "two_categories": 0
+  }
+ },
+ "states_of_fresh": {
+  "a choice": {
+   "groups": 248,
+   "two_categories": 132
+  },
+  "one smallest cut": {
+   "groups": 24,
+   "two_categories": 0
+  }
+ },
+ "usable": {
+  "groups": 248,
+  "two_categories": 132,
+  "two_and_counts_differ": 112,
+  "two_and_counts_tie": 20,
+  "two_and_reversed_with_all_groups_out": 3,
+  "two_and_a_tie_on_one_side_only": 0,
+  "two_and_entropy_could_differ": 111,
+  "two_and_either_side_empty": 49
+ },
+ "usable_without_admin_titles": {
+  "groups": 220,
+  "two_categories": 123,
+  "two_and_counts_differ": 106,
+  "two_and_counts_tie": 17,
+  "two_and_reversed_with_all_groups_out": 3,
+  "two_and_a_tie_on_one_side_only": 0,
+  "two_and_entropy_could_differ": 105,
+  "two_and_either_side_empty": 47
+ },
+ "titles_below_in_sets_up_to_the_sample": 110872,
+ "sets_over_the_sample": 59,
+ "titles_below_at_most": 700872,
+ "picks_that_can_tie_in_a_group": 2264,
+ "limits": {
+  "cap": 32,
+  "arcs": 60,
+  "steps": 1000,
+  "sets": 10000,
+  "sample": 10000
+ },
+ "kind": "full_graph_loops",
+ "commit": "54d1ed92f0beac7732e0d04dab962b64ca9aa18f",
+ "slices": {
+  "wide_enwiki": "9be8d6b1fd6ccbee8c05f688d567bfc14b21b1db5d8d119189301fd9bdf1e526",
+  "wide_enwiki_cyber": "0798b4483bfccae553bec1ff0ab954c27d1ca3ec97c2e9ad6ac5bd09efd8509e",
+  "wide_enwiki_math": "b6b135061db5db1410ffcc3f961cf76501d48742f61e7971489c442793af6d6e",
+  "wide_enwiki_stats": "f83528847f88a3112505a5a236c69414d3ad41eb27c05a9ef237b76579a0addf",
+  "wide_enwiki_sysinfo": "b27b04f6d812834e5440dbf1a53f2256edf0bbb65225ecb65655ff3eb41d408d",
+  "wide_enwiki_systheory": "53b10e4218e1766ef614c6ab64f44508b35a5e18cf5f7d740519c820e2cca717",
+  "wide_simplewiki": "30cf1b04cf8a98d9f30f04be17abf44aa1049a84c37f267ef9af53c479be6e6a"
+ },
+ "slice_titles": 31218,
+ "numpy": "2.2.6",
+ "groups_sha256": "2eab6e9bbdf7cf1e068a2edae3564e6e43f36407aed496a2589fb5c99c9fc86b"
+}
