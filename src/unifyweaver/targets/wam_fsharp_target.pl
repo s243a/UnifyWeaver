@@ -2052,7 +2052,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // Reference: templates/targets/go_wam/state.go.mustache.  These all
     // operate on F#''s VList shape (a flat Value list).  Standard-order
     // comparisons use the runtime compareValue helper (defined in
-    // WamTypes.fs alongside copyTermWalk and friends) rather than the
+    // WamTypes.fs alongside copyTerm and friends) rather than the
     // Value type''s CustomComparison override, which has a recursive
     // CompareTo implementation that is not safe for the hot path.
 
@@ -2373,8 +2373,10 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                  WsAggAccum = [] }
 
     | EndAggregate valReg ->
-        let v = getReg valReg s |> Option.defaultValue (Integer 0) |> derefVar s.WsBindings
-        let s1 = { s with WsAggAccum = v :: s.WsAggAccum }
+        // A copy: backtracking undoes the bindings that the answer is made of,
+        // and no two answers share a variable.
+        let v, s0 = copyTerm (getReg valReg s |> Option.defaultValue (Integer 0)) s
+        let s1 = { s0 with WsAggAccum = v :: s0.WsAggAccum }
         match backtrackInner s1 with
         | Some s2 -> Some s2
         | None    -> finalizeAggregate s1
@@ -2434,8 +2436,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     | BuiltinCall ("copy_term/2", _) ->
         match getReg 1 s with
         | Some tVal ->
-            let copy, newCtr, _ = copyTermWalk s.WsVarCounter Map.empty tVal
-            let s0 = { s with WsVarCounter = newCtr }
+            let copy, s0 = copyTerm tVal s
             match bindOutput 2 copy s0 with
             | None    -> None
             | Some s1 -> Some { s1 with WsPC = s1.WsPC + 1 }
@@ -3418,6 +3419,10 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
                     | v -> Some (derefVar final.WsBindings v)
                 else None))
         |> Array.toList
+    // The branches number their variables from the same counter, so the answers
+    // of each are copied here to have their own.
+    let perBranchValues, s =
+        perBranchValues |> List.mapFold (fun s v -> copyTerm v s) s
     let combined = combineParBranchResults af.AggMergeStrategy perBranchValues
     let retPC = af.AggReturnPC
     // Drop the consumed aggregate frame from WsCPs and bind combined to AggResReg.
@@ -4199,6 +4204,7 @@ compile_wam_predicate_to_fsharp(PredIndicator, WamCode, Options, Code) :-
     (   member(base_pc(BasePC), Options) -> true ; BasePC = 1 ),
     split_string(WamStr, "\n", "", Lines),
     wam_check_aggregates(PredIndicator, Lines),
+    fs_check_scratch(PredIndicator, WamStr),
     wam_lines_to_fsharp(Lines, BasePC, InstrExprs, LabelExprs0),
     format(string(ModuleLabel), '("~w:~w/~w", ~w)', [Module, Pred, Arity, BasePC]),
     append(LabelExprs0, [ModuleLabel], LabelExprs),
@@ -4297,8 +4303,40 @@ wam_lines_to_fsharp([Line|Rest], PC, Instrs, Labels) :-
         )
     ).
 
+%% fs_check_scratch(+PredIndicator, +WamStr) is det.
+%  Stops if the registers of an aggregate's template (`_XT<N>`, X100 and down)
+%  would meet the X registers of the predicate.
+fs_check_scratch(PredIndicator, WamStr) :-
+    (   sub_string(WamStr, _, _, _, "_XT")
+    ->  split_string(WamStr, "\n\t ,", "", Words),
+        fs_highest_reg("X", Words, MaxX),
+        fs_highest_reg("_XT", Words, MaxT),
+        (   MaxX + MaxT < 100
+        ->  true
+        ;   throw(error(representation_error(registers),
+                        context(PredIndicator, 'an aggregate with a large template in a large clause')))
+        )
+    ;   true
+    ).
+
+fs_highest_reg(Bank, Words, Max) :-
+    findall(N, ( member(Word, Words), string_concat(Bank, Digits, Word),
+                 catch(number_string(N, Digits), _, fail) ), Ns),
+    max_list([0|Ns], Max).
+
 %% fs_reg_name_to_int(+RegName, -Int)
 %  A1-A99 → 1-99, X1-X99 → 101-199, Y1-Y99 → 201-299.
+%
+%  `_XT<N>` holds a compound argument while the template of an aggregate is put
+%  together. It is an X register, as the structure for it goes into the variable
+%  that it has (clearPutTarget), counted down from X100. fs_check_scratch/2 sees to
+%  it that it is none of the clause's own.
+fs_reg_name_to_int(Reg, Int) :-
+    atom_string(RegA, Reg),
+    atom_concat('_XT', NumA, RegA),
+    atom_number(NumA, Num),
+    !,
+    Int is 200 - Num.
 fs_reg_name_to_int(Reg, Int) :-
     atom_string(RegA, Reg),
     sub_atom(RegA, 0, 1, _, Bank),

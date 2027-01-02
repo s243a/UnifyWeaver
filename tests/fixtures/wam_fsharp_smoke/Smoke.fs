@@ -1025,6 +1025,63 @@ let scenario_fork_bag_via_run () =
     | None ->
         assertTrue "fork bag via run should succeed" false
 
+// The branches number their variables from the same counter, and bind them in
+// states of their own.  Three answers f(g(_)): whole, with three variables.
+let scenario_fork_terms_via_run () =
+    let branch = [ PutStructure ("f", 2, 1); SetVariable 105; PutStructure ("g", 105, 1); SetVariable 106
+                   EndAggregate 2; Proceed ]
+    let code =
+        [ [ Proceed; BeginAggregate ("bag", 2, 1); ParTryMeElsePc 9 ]; branch
+          [ ParRetryMeElsePc 16 ]; branch; [ ParTrustMe ]; branch ]
+        |> List.concat |> List.toArray
+    match run (mkContext code Map.empty) (mkResRegState 1) with
+    | Some sf ->
+        match derefVar sf.WsBindings sf.WsRegs.[1] with
+        | VList [ Str ("f", [ Str ("g", [ Unbound a ]) ]); Str ("f", [ Str ("g", [ Unbound b ]) ])
+                  Str ("f", [ Str ("g", [ Unbound c ]) ]) ] ->
+            assertTrue "fork terms via run: three variables" (List.length (List.distinct [ a; b; c ]) = 3)
+            assertTrue "fork terms via run: the variables are new and taken"
+                       ([ a; b; c ] |> List.forall (fun v -> v > 100 && v < sf.WsVarCounter && not (sf.WsBindings.ContainsKey v)))
+        | other -> assertTrue (sprintf "fork terms via run: got %A" other) false
+    | None -> assertTrue "fork terms via run should succeed" false
+
+// -- Scenario 23b: copyTerm --------------------------------------------------
+
+let scenario_copy_term () =
+    let bound = Map.ofList [ 1, Str ("g", [ Unbound 2; Unbound 3 ]); 2, Atom "a"; 5, Unbound 6
+                             7, Str ("[|]", [ Integer 2; Unbound 8 ]); 8, VList [ Integer 3 ] ]
+    let s = { mkEmptyState () with WsBindings = bound; WsVarCounter = 50 }
+    let check name v expected taken =
+        let copy, s1 = copyTerm v s
+        assertTrue ("copyTerm: " + name) (copy = expected && s1.WsVarCounter = 50 + taken)
+    check "an atom" (Unbound 2) (Atom "a") 0
+    check "what is bound inside, at any depth" (Str ("f", [ Unbound 1 ])) (Str ("f", [ Str ("g", [ Atom "a"; Unbound 50 ]) ])) 1
+    check "one new variable for each, aliases too"
+          (Str ("h", [ Unbound 3; Unbound 5; Unbound 6; Unbound 3 ]))
+          (Str ("h", [ Unbound 50; Unbound 51; Unbound 51; Unbound 50 ])) 2
+    check "a list in two forms" (Str ("[|]", [ Unbound 2; Unbound 7 ])) (VList [ Atom "a"; Integer 2; Integer 3 ]) 0
+    check "an open list" (Str ("[|]", [ Unbound 3; Unbound 4 ])) (Str ("[|]", [ Unbound 50; Unbound 51 ])) 2
+    check "items of a list" (VList [ Unbound 1; Unbound 3 ])
+          (VList [ Str ("g", [ Atom "a"; Unbound 50 ]); Unbound 50 ]) 1
+    // A variable for each level, then a term that holds itself.
+    let depth = 200000
+    let deep = Map.ofList [ for i in 1 .. depth -> i, (if i = depth then Atom "end" else Str ("s", [ Unbound (i + 1) ])) ]
+    let rec levels n v =
+        match v with
+        | Str ("s", [ v ]) -> levels (n + 1) v
+        | Atom "end" -> n
+        | _ -> -1
+    let copy, _ = copyTerm (Unbound 1) { s with WsBindings = deep }
+    assertTrue "copyTerm: a deep term" (levels 0 copy = depth - 1)
+    for name, loop in [ "a list", Str ("[|]", [ Atom "a"; Unbound 1 ]); "a term", Str ("f", [ Unbound 1; Unbound 1 ]) ] do
+        let caught =
+            try copyTerm (Unbound 1) { s with WsBindings = Map.ofList [ 1, loop ] } |> ignore; None
+            with WamException ball -> Some ball
+        match caught with
+        | Some (Str ("error", [ Str ("representation_error", [ Atom "cyclic_term" ]); _ ])) ->
+            assertTrue (sprintf "copyTerm: %s that holds itself is an error" name) true
+        | other -> assertTrue (sprintf "copyTerm: %s that holds itself: %A" name other) false
+
 // -- Scenario 24: forkOrSequential dispatch for non-forkable strategy -----
 //
 // aggType = "unknown" → MergeSequential → not forkable.  We don't
@@ -1395,6 +1452,8 @@ let main _argv =
     scenario_fork_sum_via_run ()
     scenario_fork_count_via_run ()
     scenario_fork_bag_via_run ()
+    scenario_fork_terms_via_run ()
+    scenario_copy_term ()
     scenario_fork_sequential_fallback_dispatch ()
     scenario_fork_below_min_branches_dispatch ()
     scenario_chain_choice_point ()

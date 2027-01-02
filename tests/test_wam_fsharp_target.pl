@@ -49,12 +49,10 @@ test_fsharp_helper_functions_present :-
     Test = 'WAM-FSharp: term-builtin helpers generated',
     (   fsharp_wam_type_header(Code),
         atom_string(Code, S),
-        %% copyTermWalk: recursive walker for copy_term/2 that threads
-        %% (counter, varMap) to preserve variable sharing.
-        sub_string(S, _, _, _, "copyTermWalk"),
-        sub_string(S, _, _, _, "copyTermArgs")
+        %% copyTerm: the copy of copy_term/2 and of an aggregate's answers.
+        sub_string(S, _, _, _, "let copyTerm (root: Value) (s: WamState) : Value * WamState")
     ->  pass(Test)
-    ;   fail_test(Test, 'Missing copyTermWalk / copyTermArgs helpers')
+    ;   fail_test(Test, 'Missing copyTerm helper')
     ).
 
 test_fsharp_functor_builtin_present :-
@@ -98,14 +96,28 @@ test_fsharp_univ_builtin_present :-
     ;   fail_test(Test, 'Missing =../2 step case patterns')
     ).
 
+test_fsharp_template_registers :-
+    %% The scratch registers of an aggregate's template count down from X100,
+    %% and a predicate whose own X registers would meet them is refused.
+    Test = 'WAM-FSharp: aggregate template registers',
+    (   Wam = "p/1:\n    set_variable _XT0\n    put_structure f/1, _XT2\n    set_value X~w\n    proceed\n",
+        format(string(Fits), Wam, [97]), format(string(Meets), Wam, [98]),
+        wam_fsharp_target:compile_wam_predicate_to_fsharp(user:p/1, Fits, [], Code),
+        sub_string(Code, _, _, _, "SetVariable 200"),
+        sub_string(Code, _, _, _, "PutStructure (\"f\", 198, 1)"),
+        sub_string(Code, _, _, _, "SetValue 197"),
+        catch(( wam_fsharp_target:compile_wam_predicate_to_fsharp(user:p/1, Meets, [], _), E = none ), error(E, _), true),
+        E == representation_error(registers)
+    ->  pass(Test)
+    ;   fail_test(Test, 'wrong register, or no error where they meet')
+    ).
+
 test_fsharp_copy_term_builtin_present :-
     Test = 'WAM-FSharp: copy_term/2 step case generated',
     (   compile_wam_runtime_to_fsharp([], [], Code),
         atom_string(Code, S),
         sub_string(S, _, _, _, "BuiltinCall (\"copy_term/2\""),
-        %% Drives copyTermWalk with the current var counter and an
-        %% empty Map (the var map scopes per call).
-        sub_string(S, _, _, _, "copyTermWalk s.WsVarCounter Map.empty tVal")
+        sub_string(S, _, _, _, "let copy, s0 = copyTerm tVal s")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing copy_term/2 step case patterns')
     ).
@@ -1148,6 +1160,7 @@ run_tests :-
     test_fsharp_functor_builtin_present,
     test_fsharp_arg_builtin_present,
     test_fsharp_univ_builtin_present,
+    test_fsharp_template_registers,
     test_fsharp_copy_term_builtin_present,
     test_fsharp_negation_step_handler_present,
     test_fsharp_no_regressions,

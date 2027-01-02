@@ -948,30 +948,85 @@ let undoBinding (bindings: Map<int, Value>) (e: TrailEntry) : Map<int, Value> =
     | Some old -> Map.add e.TrailVarId old bindings
     | None     -> Map.remove e.TrailVarId bindings
 
-/// Walk a Value tree, copying variables to fresh ids (copy_term/2).
-let rec copyTermWalk (c: int) (m: Map<int, int>) (v: Value)
-        : Value * int * Map<int, int> =
-    match v with
-    | Unbound vid ->
-        match Map.tryFind vid m with
-        | Some nv -> Unbound nv, c, m
-        | None    -> Unbound c,  c + 1, Map.add vid c m
-    | Str (fn, args) ->
-        let args', c1, m1 = copyTermArgs c m args
-        Str (fn, args'), c1, m1
-    | VList items ->
-        let items', c1, m1 = copyTermArgs c m items
-        VList items', c1, m1
-    | _ -> v, c, m
+/// What is left to do in copyTerm: a value to copy, with the number of bound
+/// variables on the way to it, or a term to put together from the last copies.
+type CopyStep =
+    | CopyValue of Value * int
+    | MakeStr of string * int
+    /// The items, and whether a copy of the tail follows them.
+    | MakeList of int * bool
 
-and copyTermArgs (c: int) (m: Map<int, int>) (xs: Value list)
-        : Value list * int * Map<int, int> =
-    match xs with
-    | [] -> [], c, m
-    | x :: rest ->
-        let x1, c1, m1 = copyTermWalk c m x
-        let rest1, c2, m2 = copyTermArgs c1 m1 rest
-        x1 :: rest1, c2, m2
+/// The term that `root` stands for now, on its own: every bound variable is
+/// replaced by its value, at any depth, and every unbound one by a fresh
+/// variable, the same one wherever it occurs. Returns the state with those
+/// variables taken. A proper list becomes a VList.
+///
+/// What backtracking undoes later does not change the result, so an answer of an
+/// aggregate is kept like this, and it is copy_term/2. The steps are on a stack of
+/// their own, so a deep term or a long list does not use up that of the thread.
+let copyTerm (root: Value) (s: WamState) : Value * WamState =
+    let bindings = s.WsBindings
+    let atomic v = match v with Atom _ | Integer _ | Float _ | VList [] -> true | _ -> false
+    match derefVar bindings root with
+    | v when atomic v -> v, s
+    | VList items as v when List.forall atomic items -> v, s
+    | _ ->
+    let names = System.Collections.Generic.Dictionary<int, int>()
+    let steps = System.Collections.Generic.Stack<CopyStep>()
+    let made  = System.Collections.Generic.Stack<Value>()
+    // On the way to a part of a finite term, each bound variable comes once.
+    let size  = lazy (Map.count bindings)
+    let value depth v =
+        match v with
+        | Unbound vid when Map.containsKey vid bindings ->
+            if depth > 1000 && depth > size.Value then
+                throwIsoError s (Str (\"representation_error\", [ Atom \"cyclic_term\" ]))
+            derefVar bindings v, depth + 1
+        | _ -> v, depth
+    let take n =
+        let mutable items = []
+        for _ in 1 .. n do items <- made.Pop() :: items
+        items
+    // `parts` has the last part first, so the copies are made in order.
+    let copyAll parts = for part in parts do steps.Push(CopyValue part)
+    copyAll [ root, 0 ]
+    while steps.Count > 0 do
+        match steps.Pop() with
+        | MakeStr (name, n) -> made.Push(Str (name, take n))
+        | MakeList (n, false) -> made.Push(VList (take n))
+        | MakeList (n, true) ->
+            let tail = made.Pop()
+            made.Push(List.foldBack (fun item rest -> Str (\"[|]\", [ item; rest ])) (take n) tail)
+        | CopyValue (v, depth) ->
+            match value depth v with
+            | Unbound vid, _ ->
+                if not (names.ContainsKey vid) then names.[vid] <- s.WsVarCounter + names.Count
+                made.Push(Unbound names.[vid])
+            | Str (\"[|]\", [ _; _ ]) as cell, depth ->
+                // The items of the list, the last one first, and its tail.
+                let rec walk items n v depth =
+                    match value depth v with
+                    | Str (\"[|]\", [ item; rest ]), depth -> walk ((item, depth) :: items) (n + 1) rest depth
+                    | VList rest, depth ->
+                        let items = List.fold (fun items item -> (item, depth) :: items) items rest
+                        steps.Push(MakeList (n + List.length rest, false))
+                        copyAll items
+                    | Atom \"[]\", _ ->
+                        steps.Push(MakeList (n, false))
+                        copyAll items
+                    | rest, depth ->
+                        steps.Push(MakeList (n, true))
+                        copyAll ((rest, depth) :: items)
+                walk [] 0 cell depth
+            | Str (name, args), depth ->
+                steps.Push(MakeStr (name, List.length args))
+                copyAll (args |> List.rev |> List.map (fun arg -> arg, depth))
+            | VList items, _ when List.forall atomic items -> made.Push(VList items)
+            | VList items, depth ->
+                steps.Push(MakeList (List.length items, false))
+                copyAll (items |> List.rev |> List.map (fun item -> item, depth))
+            | other, _ -> made.Push other
+    made.Pop(), { s with WsVarCounter = s.WsVarCounter + names.Count }
 
 /// Standard-order comparison on Value terms.  Mirrors the Go target's
 /// compareValues helper (templates/targets/go_wam/state.go.mustache) and
