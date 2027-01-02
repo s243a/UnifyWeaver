@@ -1,0 +1,10 @@
+{
+ "model": "bert-base-uncased",
+ "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+ "n": 400,
+ "hidden": 768,
+ "lex_dim": 768,
+ "corpus_sha256": "6be23bceeda1c013d627f52ac21d6c858435d26e053bc8fd6e615f82ea11d94c",
+ "H_sha256": "c6284902291c862634c1aa63eb48385e6479f2f4fcd5b1e5e54071254f26a4ad",
+ "E_sha256": "00920f747c188766f4dec8875ff9bc717282072e102deb71b031edda2c486b76"
+}
