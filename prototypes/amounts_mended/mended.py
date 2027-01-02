@@ -125,10 +125,19 @@ def first(work, found):
     base.file(work, 'q000', found)          # this raises if a tool was asked for, or another version or model answered, and the stop stays
     for done in filed(work):
         base.new(f'{work}/mended/{done}.json', note(work, done))
+    if filed(work) != ['q000_B']:
+        raise SystemExit('q000_B is not in the right form: the stop stays, and nothing more is sent')
     os.rename(f'{work}/STOPPED', kept)
 
 
+def the_first(work):
+    r = json.loads(base.data(f'{work}/receipts/q000_B.json'))
+    if (r['log'], r['try'], r['sent']) != (REFUSED_LOG, 1, REFUSED['packets/q000.txt']):
+        raise SystemExit('q000_B is not the reply that was refused')
+
+
 def audit(work):
+    the_first(work)
     notes = {n: note(work, n) for n in filed(work)}
     if notes != {f[:-5]: json.loads(base.data(f'{work}/mended/{f}')) for f in os.listdir(f'{work}/mended') if f != 'audit.json'}:
         raise SystemExit('not what was noted when they were filed')
@@ -138,6 +147,7 @@ def audit(work):
 
 def audited(work):
     """The audit from the PC, held against the receipts here, and C's threads, read again here."""
+    the_first(work)
     out = json.loads(base.data(f'{work}/mended/audit.json'))
     for name in {*filed(work), *out['notes']}:
         n, receipt = out['notes'].get(name), base.data(f'{work}/receipts/{name}.json') if name in filed(work) else b'{}'
