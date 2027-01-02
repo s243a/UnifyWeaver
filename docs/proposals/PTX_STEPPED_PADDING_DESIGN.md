@@ -107,7 +107,7 @@ children of one parent):
 |---|---:|---:|
 | both with 3 parents or fewer | 148,061 | 103 |
 | the wider with 4 to 7 | 104,818 | 327 |
-| the wider with over 7 | 9,265 | 3,367, or 643 or so at 10 slots |
+| the wider with over 7 | 9,265 | 3,367; 579 at 10 slots **[derived]** |
 
 That is 308 ops for the average row against 3,367. A kernel for each pair of widths (3 by 7 takes 179 ops, 3 by 27 takes
 559) would bring it to 192, for nine kernels in place of three. Not proposed at first.
