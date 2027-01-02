@@ -898,6 +898,8 @@ user:rd_atom_chars(V) :- L = [x|T], T = [y], atom_chars(V, L).
 % rd_digest/2 makes a number of a term: 9 for a variable.
 user:rd_digest(X, 9) :- var(X), !.
 user:rd_digest(X, X) :- integer(X), !.
+user:rd_digest(X, 8) :- float(X), !.
+user:rd_digest(a, 6) :- !.
 user:rd_digest([], 0) :- !.
 user:rd_digest([X|L], N) :- !, user:rd_digest(X, A), user:rd_digest(L, B), N is ( 7 * B + A + 1 ) mod 100003.
 user:rd_digest(f(X), N) :- !, user:rd_digest(X, A), N is 3 * A + 2.
@@ -988,6 +990,92 @@ user:rd_cyclic(none).
 user:rd_cyclic(representation_error(cyclic_term)).
 user:rd_after(V) :- findall(X, user:rd_term(X), L), copy_term(L, M), user:rd_digest(M, V).
 user:rd_after(0).
+
+% The standard order of terms. The lists of rd_way/3 are the same ones, written in a
+% clause, built by clause heads, made by append/3 and findall/3, and with items and a
+% tail that are bound later. F# has two forms of a list, and the order is that of the
+% list.
+user:rd_way(written, N, L) :- user:rd_sample(N, L).
+user:rd_way(heads, N, L) :- user:rd_sample(N, M), user:rd_cells(M, L).
+user:rd_way(append, N, L) :- user:rd_sample(N, M), append(M, [], L).
+user:rd_way(findall, N, L) :- user:rd_sample(N, M), findall(X, member(X, M), L).
+user:rd_way(later, N, L) :- user:rd_sample(N, M), ( M = [X|T] -> L = [Y|U], U = T, Y = X ; L = M ).
+user:rd_cells([], []).
+user:rd_cells([X|L], [X|M]) :- user:rd_cells(L, M).
+user:rd_sample(1, []).
+user:rd_sample(2, [1]).
+user:rd_sample(3, [1, 2]).
+user:rd_sample(4, [1, 2, 3]).
+user:rd_sample(5, [2]).
+user:rd_sample(6, [1.0]).
+user:rd_sample(7, [[1], [2]]).
+user:rd_sample(8, [[1, 2]]).
+user:rd_sample(9, [f(1), a]).
+user:rd_other(1, 5).
+user:rd_other(2, 1.5).
+user:rd_other(3, 'A').
+user:rd_other(4, x).
+user:rd_other(5, f([1, 2])).
+user:rd_other(6, a - b).
+user:rd_other(7, z(1, 2)).
+user:rd_other(8, a(1, 2, 3)).
+user:rd_order_number(<, 1).
+user:rd_order_number(=, 2).
+user:rd_order_number(>, 3).
+user:rd_code([], 0).
+user:rd_code([D|L], N) :- user:rd_code(L, M), N is (M * 4 + D) mod 1000003.
+user:rd_test(1, A, B) :- A @< B.
+user:rd_test(2, A, B) :- A @=< B.
+user:rd_test(3, A, B) :- A @> B.
+user:rd_test(4, A, B) :- A @>= B.
+user:rd_test(5, A, B) :- A == B.
+user:rd_test(6, A, B) :- A \== B.
+user:rd(rd_compare_lists).
+user:rd_compare_lists(V) :- user:rd_pair_of_ways(S, T), findall(D, ( user:rd_way(S, _, A), user:rd_way(T, _, B), compare(O, A, B), user:rd_order_number(O, D) ), L), user:rd_code(L, V).
+user:rd_pair_of_ways(S, T) :- member(S, [written, heads, append, findall, later]), member(T, [written, append, later]).
+user:rd(rd_compare_others).
+user:rd_compare_others(V) :- member(S, [written, heads, append, later]), findall(D, ( user:rd_way(S, _, A), user:rd_other(_, B), compare(O, A, B), user:rd_order_number(O, D) ), L), user:rd_code(L, V).
+user:rd_compare_others(V) :- member(S, [written, append]), findall(D, ( user:rd_way(S, _, A), user:rd_other(_, B), compare(O, f(B), f(A)), user:rd_order_number(O, D) ), L), user:rd_code(L, V).
+user:rd(rd_compare_tests).
+user:rd_compare_tests(V) :- member(I, [1, 2, 3, 4, 5, 6]), findall(D, ( user:rd_way(heads, N, A), user:rd_way(append, M, B), user:rd_test(I, A, B), D is N * 10 + M ), L), user:rd_code(L, V).
+user:rd_compare_tests(V) :- member(I, [1, 2, 3, 4, 5, 6]), findall(D, ( user:rd_way(later, N, A), user:rd_other(M, B), user:rd_test(I, B, A), D is N * 10 + M ), L), user:rd_code(L, V).
+user:rd(rd_sort_lists).
+user:rd_sort_lists(V) :- user:rd_all_ways(L), sort(L, M), user:rd_digest(M, V).
+user:rd_sort_lists(V) :- user:rd_all_ways(L), msort(L, M), user:rd_digest(M, V).
+user:rd_sort_lists(V) :- user:rd_all_ways(L), sort(L, M), length(M, V).
+user:rd_sort_lists(V) :- aggregate_all(set(A), user:rd_way(_, _, A), M), user:rd_digest(M, V).
+user:rd_sort_lists(V) :- aggregate_all(set(A), ( user:rd_way(_, _, A) ; user:rd_other(_, A) ), M), length(M, V).
+user:rd_all_ways(L) :- findall(A, user:rd_way(_, _, A), L).
+% What is bound inside the terms counts, and what is undone no longer does.
+user:rd(rd_compare_bound).
+user:rd_compare_bound(V) :- A = f(X), B = f(Y), X = 2, Y = 1, sort([A, B], [f(V)|_]).
+user:rd_compare_bound(V) :- A = f(X), B = f(Y), X = g(Z), Z = 1, Y = g(1), compare(O, A, B), user:rd_order_number(O, V).
+user:rd_compare_bound(V) :- A = f(X), member(X, [3, 1, 2]), compare(O, A, f(2)), user:rd_order_number(O, V).
+user:rd_compare_bound(V) :- X = [3|T], Y = [1|T], member(T, [[2], [], [2, 1]]), sort([X, Y, f(X), [1, 2], f([3, 2])], L), length(L, V).
+user:rd_compare_bound(V) :- A = f(X, _), B = f(Y, _), X = Y, sort([A, B, A, X, Y], L), length(L, V).
+user:rd(rd_compare_edges).
+user:rd_compare_edges(V) :- user:rd_edge(A, B), compare(O, A, B), user:rd_order_number(O, V).
+user:rd_edge(1, 1.0).
+user:rd_edge(1.0, 1).
+user:rd_edge(2, 1.5).
+user:rd_edge(0.0, -0.0).
+user:rd_edge([], a).
+user:rd_edge([], 'A').
+user:rd_edge('', []).
+user:rd_edge([], 1).
+user:rd_edge([], f(x)).
+user:rd_edge([], _).
+user:rd_edge([1|_], [1]).
+user:rd_edge([1|a], [1]).
+user:rd_edge([1, 2|a], [1, 2]).
+user:rd_edge([1|T], [1|T]).
+user:rd_edge([b], a - b).
+user:rd_edge([1, 2, 3], f(0, 0)).
+user:rd_edge([9], a(1, 2, 3)).
+user:rd(rd_compare_cyclic).
+user:rd_compare_cyclic(V) :- X = f(X, 1), Y = f(Y, 1), compare(O, X, Y), user:rd_order_number(O, V).
+user:rd_compare_cyclic(V) :- X = f(X, 1), Y = f(f(Y, 1), 2), ( X \== Y -> V = 1 ; V = 0 ).
+user:rd_compare_cyclic(V) :- X = [a|X], Y = [a, a|Y], ( X == Y -> V = 1 ; V = 0 ).
 
 %% known_wrong(?Mode, ?Name, ?Answers)
 %  Faults that are left, with the answers they give. None now.

@@ -9,7 +9,7 @@ module Program
 // handful of representative scenarios that exercise:
 //   - Basic step instructions (PutConstant, Proceed, GetConstant)
 //   - Backtracking via try_me_else / trust_me
-//   - Standard-order term comparison (compareValue)
+//   - Standard-order term comparison (compareTerms)
 //   - Variable dereferencing through binding chains (derefVar)
 //   - Parallel WAM helpers (enumerateParBranches)
 //
@@ -127,21 +127,69 @@ let scenario_proceed_returns_to_cp () =
     | None ->
         assertTrue "Proceed should succeed" false
 
-// -- Scenario 4: compareValue gives Prolog standard order ------------------
+// -- Scenario 4: compareTerms gives Prolog standard order ------------------
 
-let scenario_compare_value () =
-    assertTrue "compareValue: Unbound < Integer"
-               (compareValue (Unbound 0) (Integer 1) < 0)
-    assertTrue "compareValue: Integer < Atom"
-               (compareValue (Integer 5) (Atom "a") < 0)
-    assertTrue "compareValue: Atom < Str (compound)"
-               (compareValue (Atom "z") (Str ("foo", [])) < 0)
-    assertTrue "compareValue: structural equality on Atoms"
-               (compareValue (Atom "x") (Atom "x") = 0)
-    assertTrue "compareValue: numeric mixing (Integer 1 < Float 2.0)"
-               (compareValue (Integer 1) (Float 2.0) < 0)
-    assertTrue "compareValue: Atom alpha order"
-               (compareValue (Atom "a") (Atom "b") < 0)
+let scenario_compare_terms () =
+    let cell h t = Str ("[|]", [ h; t ])
+    let f x = Str ("f", [ x ])
+    let nil = Atom "[]"
+    let bound = Map.ofList [ 1, Integer 1; 2, Unbound 3; 3, Integer 2; 4, cell (Integer 2) (Unbound 5); 5, nil; 6, VList [ Integer 2 ] ]
+    // In the order of SWI-Prolog. The terms on one line are equal.
+    let order =
+        [ [ Unbound 90 ]; [ Unbound 91 ]
+          [ Float nan ]; [ Float -0.0 ]; [ Float 0.0 ]; [ Integer 0 ]; [ Float 1.0 ]; [ Integer 1; Unbound 1 ]; [ Float 1.5 ]
+          [ Integer 2; Unbound 2 ]
+          [ nil; VList []; Unbound 5 ]; [ Atom "" ]; [ Atom "B" ]; [ Atom "a" ]
+          [ f (Integer 1); f (Unbound 1) ]; [ f (Integer 2); f (Unbound 2) ]
+          [ f (VList [ Integer 2 ]); f (cell (Integer 2) nil); f (Unbound 4); f (Unbound 6) ]
+          [ Str ("-", [ Atom "z"; Atom "z" ]) ]
+          [ cell (Integer 1) (Unbound 90) ]
+          [ VList [ Integer 1 ]; cell (Integer 1) nil; cell (Unbound 1) (VList []); VList [ Unbound 1 ] ]
+          [ cell (Integer 1) (Atom "a") ]
+          [ VList [ Integer 1; Integer 2 ]; cell (Integer 1) (Unbound 4); cell (Integer 1) (Unbound 6); cell (Integer 1) (VList [ Unbound 2 ]) ]
+          [ VList [ Integer 1; Integer 2; Integer 0 ]; cell (Integer 1) (VList [ Integer 2; Integer 0 ]) ]
+          [ VList [ Integer 2 ]; Unbound 4; Unbound 6 ]
+          [ VList [ VList [ Integer 1 ] ]; cell (cell (Integer 1) nil) nil ]
+          [ Str ("a", [ Integer 1; Integer 2 ]) ]
+          [ Str ("a", [ Integer 1; Integer 2; Integer 3 ]) ] ]
+        |> List.mapi (fun i equal -> equal |> List.map (fun v -> i, v)) |> List.concat
+    let wrong =
+        [ for i, a in order do
+            for j, b in order do
+                if sign (compareTerms bound a b) <> compare i j then yield a, b ]
+    assertTrue (sprintf "compareTerms: the standard order, wrong for %A" (List.truncate 2 wrong)) (List.isEmpty wrong)
+    let sorted = sortTerms bound false (order |> List.rev |> List.map snd)
+    assertTrue "sortTerms: all of them from the other end"
+               (List.forall2 (fun (_, a) b -> compareTerms bound a b = 0) order sorted)
+    assertTrue "sortTerms: each once" (List.length (sortTerms bound true (sorted @ sorted)) = 1 + (order |> List.map fst |> List.max))
+
+// A term 200,000 levels deep, terms whose parts are shared (2^60 paths through 60
+// terms), lists of 200,000 items, and terms that hold themselves.
+let scenario_compare_large_terms () =
+    let chain depth last (one: Value -> Value) from =
+        [ for i in 1 .. depth -> from + i, (if i = depth then last else one (Unbound (from + i + 1))) ]
+    let compareUnder one depth last1 last2 =
+        compareTerms (Map.ofList (chain depth last1 one 0 @ chain depth last2 one 1000000)) (Unbound 1) (Unbound 1000001)
+    for name, one, depth in [ "deep", (fun v -> Str ("s", [ v ])), 200000
+                              "shared", (fun v -> Str ("g", [ v; v ])), 60
+                              "shared lists", (fun v -> VList [ v; v ]), 60
+                              "shared tails", (fun v -> Str ("[|]", [ v; v ])), 60 ] do
+        assertTrue (sprintf "compareTerms: %s terms" name)
+                   (compareUnder one depth (Atom "a") (Atom "a") = 0 && compareUnder one depth (Atom "a") (Atom "b") < 0
+                    && compareUnder one depth (Atom "b") (Atom "a") > 0)
+    let n = 200000
+    let items = [ for i in 1 .. n -> Integer i ]
+    let cells = Map.ofList [ for i in 1 .. n + 1 -> i, (if i > n then Atom "[]" else Str ("[|]", [ Integer i; Unbound (i + 1) ])) ]
+    assertTrue "compareTerms: a long list in both forms"
+               (compareTerms cells (Unbound 1) (VList items) = 0 && compareTerms cells (VList (items @ [ Integer 1 ])) (Unbound 1) > 0)
+    assertTrue "sortTerms: a long list of equal items" (sortTerms Map.empty true (List.replicate n (Atom "a")) = [ Atom "a" ])
+    let f v = Str ("f", [ v; Atom "x" ])
+    let loops = Map.ofList [ 1, f (Unbound 1); 2, f (Unbound 2); 3, f (f (Unbound 3)); 4, Str ("f", [ Unbound 4; Atom "y" ])
+                             5, VList [ Atom "a"; Unbound 5 ]; 6, Str ("[|]", [ Atom "a"; Str ("[|]", [ Unbound 6; Atom "[]" ]) ])
+                             7, Str ("[|]", [ Atom "a"; Unbound 7 ]); 8, Str ("[|]", [ Atom "a"; Str ("[|]", [ Atom "a"; Unbound 8 ]) ]) ]
+    for a, b, order in [ 1, 2, 0; 1, 3, 0; 3, 1, 0; 1, 4, -1; 4, 3, 1; 5, 6, 0; 6, 5, 0; 7, 8, 0; 8, 7, 0 ] do
+        assertTrue (sprintf "compareTerms: terms %d and %d that hold themselves" a b)
+                   (sign (compareTerms loops (Unbound a) (Unbound b)) = order)
 
 // -- Scenario 5: derefVar follows the binding chain ------------------------
 
@@ -1066,6 +1114,19 @@ let scenario_negation_own_registers () =
     let wrong = List.init 500 (fun i -> runNegationParallel ctx (start i) 0 1001) |> List.filter id
     assertTrue (sprintf "runNegationParallel: %d of 500 wrong, as branches share registers" (List.length wrong)) (List.isEmpty wrong)
 
+// The answers of the branches are one set: in order, and each once.
+let scenario_fork_set_via_run () =
+    let branch n = [ PutConstant (n, 2); EndAggregate 2; Proceed ]
+    let lst = VList [ Integer 1 ]
+    let code =
+        [ [ Proceed; BeginAggregate ("set", 2, 1); ParTryMeElsePc 6 ]; branch lst; [ ParRetryMeElsePc 10 ]; branch (Atom "b")
+          [ ParRetryMeElsePc 14 ]; branch (Str ("[|]", [ Integer 1; Atom "[]" ])); [ ParTrustMe ]; branch (Integer 7) ]
+        |> List.concat |> List.toArray
+    match run (mkContext code Map.empty) (mkResRegState 1) with
+    | Some sf -> assertTrue (sprintf "fork set via run: %A" sf.WsRegs.[1])
+                            (derefVar sf.WsBindings sf.WsRegs.[1] = VList [ Integer 7; Atom "b"; lst ])
+    | None -> assertTrue "fork set via run should succeed" false
+
 // -- Scenario 23b: copyTerm --------------------------------------------------
 
 let scenario_copy_term () =
@@ -1463,7 +1524,8 @@ let main _argv =
     scenario_get_constant_match ()
     scenario_get_constant_mismatch ()
     scenario_proceed_returns_to_cp ()
-    scenario_compare_value ()
+    scenario_compare_terms ()
+    scenario_compare_large_terms ()
     scenario_deref_var ()
     scenario_enumerate_par_branches ()
     scenario_backtrack_run ()
@@ -1488,6 +1550,7 @@ let main _argv =
     scenario_fork_bag_via_run ()
     scenario_fork_terms_via_run ()
     scenario_negation_own_registers ()
+    scenario_fork_set_via_run ()
     scenario_copy_term ()
     scenario_fork_sequential_fallback_dispatch ()
     scenario_fork_below_min_branches_dispatch ()

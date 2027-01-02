@@ -430,24 +430,19 @@ test_fsharp_succ_builtin :-
 %% Reference: templates/targets/go_wam/state.go.mustache.
 %% ----------------------------------------------------------------------
 
-test_fsharp_compare_value_helper_present :-
-    %% compareValue + compareValueList live in WamTypes.fs (the type
-    %% header preamble), invoked by compare/3, the @ comparisons, and
-    %% sort/2 / msort/2. The helper implements Prolog-standard term
-    %% ordering, which is NOT the same as F#''s default structural
-    %% comparison (F# orders DU variants by declaration position).
-    Test = 'WAM-FSharp: compareValue helper present in type header',
+test_fsharp_compare_terms_helper_present :-
+    %% compareTerms and sortTerms live in WamTypes.fs (the type header preamble).
+    %% compare/3, the @ comparisons, ==/2, sort/2, msort/2 and the set of an
+    %% aggregate go by them. What they answer is checked by the runtime smoke and
+    %% by test_wam_fsharp_redo_answers.pl.
+    Test = 'WAM-FSharp: compareTerms helper present in type header',
     (   fsharp_wam_type_header(Code),
         atom_string(Code, S),
-        sub_string(S, _, _, _, "let rec compareValue"),
-        sub_string(S, _, _, _, "compareValueList"),
-        %% Standard ordering: Var < Number < Atom < Compound.
-        sub_string(S, _, _, _, "| Unbound _           -> 0"),
-        sub_string(S, _, _, _, "| Atom _              -> 2"),
-        %% Numeric mixing via float-promotion.
-        sub_string(S, _, _, _, "| Integer x, Float y   -> compare (float x) y")
+        sub_string(S, _, _, _, "let compareTerms (bindings: Map<int, Value>)"),
+        sub_string(S, _, _, _, "let sortTerms (bindings: Map<int, Value>)"),
+        \+ sub_string(S, _, _, _, "compareValue")
     ->  pass(Test)
-    ;   fail_test(Test, 'Missing compareValue / compareValueList helpers')
+    ;   fail_test(Test, 'Missing compareTerms / sortTerms helpers')
     ).
 
 test_fsharp_value_du_no_buggy_overrides :-
@@ -606,10 +601,9 @@ test_fsharp_sort_msort_builtins :-
         atom_string(Code, S),
         sub_string(S, _, _, _, "BuiltinCall (\"sort/2\""),
         sub_string(S, _, _, _, "BuiltinCall (\"msort/2\""),
-        %% Both call List.sortWith compareValue.
-        sub_string(S, _, _, _, "List.sortWith compareValue"),
-        %% sort/2 has a dedup pass; msort/2 does not.
-        sub_string(S, _, _, _, "let rec dedup")
+        %% sort/2 keeps one of equal items; msort/2 keeps all.
+        sub_string(S, _, _, _, "sortTerms s.WsBindings true items"),
+        sub_string(S, _, _, _, "sortTerms s.WsBindings false items")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing sort/2 / msort/2 step cases')
     ).
@@ -619,7 +613,7 @@ test_fsharp_compare_builtin :-
     (   compile_wam_runtime_to_fsharp([], [], Code),
         atom_string(Code, S),
         sub_string(S, _, _, _, "BuiltinCall (\"compare/3\""),
-        %% Result is an Atom dispatching on the sign of compareValue.
+        %% Result is an Atom dispatching on the sign of compareTerms.
         sub_string(S, _, _, _, "if c < 0 then Atom \"<\" elif c > 0 then Atom \">\" else Atom \"=\"")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing compare/3 step case')
@@ -633,11 +627,11 @@ test_fsharp_standard_order_comparison :-
         sub_string(S, _, _, _, "BuiltinCall (\"@=</2\""),
         sub_string(S, _, _, _, "BuiltinCall (\"@>/2\""),
         sub_string(S, _, _, _, "BuiltinCall (\"@>=/2\""),
-        %% All four call compareValue.
-        sub_string(S, _, _, _, "compareValue a b < 0"),
-        sub_string(S, _, _, _, "compareValue a b <= 0"),
-        sub_string(S, _, _, _, "compareValue a b > 0"),
-        sub_string(S, _, _, _, "compareValue a b >= 0")
+        %% All four call compareTerms.
+        sub_string(S, _, _, _, "compareTerms s.WsBindings a b < 0"),
+        sub_string(S, _, _, _, "compareTerms s.WsBindings a b <= 0"),
+        sub_string(S, _, _, _, "compareTerms s.WsBindings a b > 0"),
+        sub_string(S, _, _, _, "compareTerms s.WsBindings a b >= 0")
     ->  pass(Test)
     ;   fail_test(Test, 'Missing @ comparison step cases')
     ).
@@ -682,11 +676,11 @@ test_fsharp_vset_value_variant :-
     (   fsharp_wam_type_header(Code),
         atom_string(Code, S),
         sub_string(S, _, _, _, "| VSet    of Set<string>"),
-        %% compareValue treats VSet at compound rank.
-        sub_string(S, _, _, _, "| VSet _              -> 3"),
+        %% compareTerms has VSet after the compounds.
+        sub_string(S, _, _, _, "| VSet _                 -> 5"),
         sub_string(S, _, _, _, "| VSet x,    VSet y    -> compare x y")
     ->  pass(Test)
-    ;   fail_test(Test, 'VSet variant missing or compareValue not extended')
+    ;   fail_test(Test, 'VSet variant missing or compareTerms not extended')
     ).
 
 test_fsharp_specialized_instructions_declared :-
@@ -1106,7 +1100,7 @@ test_fsharp_fork_par_branches_helpers :-
         sub_string(S, _, _, _, "| MergeCount ->"),
         sub_string(S, _, _, _, "| MergeBag | MergeFindall ->"),
         sub_string(S, _, _, _, "| MergeSet ->"),
-        sub_string(S, _, _, _, "List.distinct allItems"),
+        sub_string(S, _, _, _, "sortTerms Map.empty true allItems"),
         sub_string(S, _, _, _, "and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)"),
         sub_string(S, _, _, _, "|> Async.Parallel"),
         sub_string(S, _, _, _, "combineParBranchResults af.AggMergeStrategy perBranchValues")
@@ -1219,7 +1213,7 @@ run_tests :-
     test_fsharp_atom_number_builtin,
     test_fsharp_succ_builtin,
     %% Phase H — list / sort / order / unification (Go parity)
-    test_fsharp_compare_value_helper_present,
+    test_fsharp_compare_terms_helper_present,
     test_fsharp_value_du_no_buggy_overrides,
     test_fsharp_append_builtin,
     test_fsharp_reverse_builtin,

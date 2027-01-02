@@ -79,7 +79,7 @@ fsharp_wam_value_type :-
 ///
 /// For Prolog-standard term order (Var < Number < Atom < Compound) — as
 /// required by compare/3, @</2 and friends, sort/2, msort/2 — call the
-/// runtime helper compareValue (defined below) directly.  F#''s default
+/// runtime helper compareTerms (defined below) directly.  F#''s default
 /// structural comparison is NOT Prolog-standard order: it follows the
 /// DU constructor declaration order (Atom < Integer < Float < VList < ...).
 type Value =
@@ -1020,66 +1020,123 @@ let copyTerm (root: Value) (s: WamState) : Value * WamState =
             | other               -> made.Push other
     made.Pop(), { s with WsVarCounter = s.WsVarCounter + names.Count }
 
-/// Standard-order comparison on Value terms.  Mirrors the Go target's
-/// compareValues helper (templates/targets/go_wam/state.go.mustache) and
-/// the Prolog/ISO standard ordering of terms:
+/// Where a dereferenced value stands in the standard order of terms:
 ///
-///   Var < Number < Atom < String < Compound (incl. VList)
+///   Var < Number < [] < Atom < Compound
 ///
-/// Numbers (Integer / Float) are compared by numeric value, bridging int
-/// and float via float-promotion.  Atoms compare by ordinal string order.
-/// Compound terms (Str / VList) compare first by arity, then by functor
-/// name, then element-wise.  VList behaves like a compound with functor
-/// '.' and arity matching the list length.
-///
-/// F#''s auto-generated structural comparison for the Value DU follows
-/// the constructor declaration order (Atom < Integer < Float < VList <
-/// Str < Unbound < Ref) — which is NOT Prolog standard order. So
-/// builtins that need standard order (compare/3, @</2, @=</2, @>/2,
-/// @>=/2, sort/2, msort/2) call compareValue directly rather than
-/// relying on the F# `compare` operator on Value.
-let rec compareValue (a: Value) (b: Value) : int =
-    let rankOf v =
-        match v with
-        | Unbound _           -> 0
-        | Integer _ | Float _ -> 1
-        | Atom _              -> 2
-        | Str _ | VList _     -> 3
-        | VSet _              -> 3  // VSet is a compound-ish visited set
-        | Ref _               -> 4
-    match a, b with
-    | Unbound x, Unbound y -> compare x y
-    | Integer x, Integer y -> compare x y
-    | Float x,   Float y   -> compare x y
-    | Integer x, Float y   -> compare (float x) y
-    | Float x,   Integer y -> compare x (float y)
-    | Atom x,    Atom y    -> System.String.Compare(x, y, System.StringComparison.Ordinal)
-    | Ref x,     Ref y     -> compare x y
-    | VSet x,    VSet y    -> compare x y  // F# Set has structural comparison
-    | Str (fx, ax), Str (fy, ay) ->
-        let ca = compare (List.length ax) (List.length ay)
-        if ca <> 0 then ca
-        else
-            let cf = System.String.Compare(fx, fy, System.StringComparison.Ordinal)
-            if cf <> 0 then cf
-            else compareValueList ax ay
-    | VList xs, VList ys -> compareValueList xs ys
-    | Str (_, ax), VList ys ->
-        let ca = compare (List.length ax) (List.length ys)
-        if ca <> 0 then ca else compareValueList ax ys
-    | VList xs, Str (_, ay) ->
-        let ca = compare (List.length xs) (List.length ay)
-        if ca <> 0 then ca else compareValueList xs ay
-    | _ -> compare (rankOf a) (rankOf b)
+/// As in SWI-Prolog, [] comes before every atom. A list that is not empty is a
+/// compound, whichever of the two forms it has.
+let standardRank (v: Value) : int =
+    match v with
+    | Unbound _              -> 0
+    | Integer _ | Float _    -> 1
+    | VList [] | Atom \"[]\"   -> 2
+    | Atom _                 -> 3
+    | Str _ | VList _        -> 4
+    | VSet _                 -> 5
+    | Ref _                  -> 6
 
-and compareValueList (xs: Value list) (ys: Value list) : int =
-    match xs, ys with
-    | [], []           -> 0
-    | [], _            -> -1
-    | _, []            -> 1
-    | x :: xt, y :: yt ->
-        let c = compareValue x y
-        if c <> 0 then c else compareValueList xt yt").
+/// Standard order of two dereferenced values that are not both compound. Numbers
+/// go by value, and of a float and an integer that are equal the float is first.
+let compareSimple (a: Value) (b: Value) : int =
+    match a, b with
+    | Integer x, Integer y -> compare x y
+    | Float x,   Float y   ->
+        // CompareTo has nan as the least, and equal to itself; -0.0 is below 0.0.
+        let c = x.CompareTo y
+        if c = 0 && x = 0.0 then compare (System.Double.IsNegative y) (System.Double.IsNegative x) else c
+    | Integer x, Float y   -> if (float x).CompareTo y < 0 then -1 else 1
+    | Float x,   Integer y -> if x.CompareTo (float y) > 0 then 1 else -1
+    | _ ->
+        let c = compare (standardRank a) (standardRank b)
+        if c <> 0 then c
+        else
+            match a, b with
+            | Unbound x, Unbound y -> compare x y
+            | Atom x,    Atom y    -> System.String.CompareOrdinal(x, y)
+            | VSet x,    VSet y    -> compare x y  // F# Set has structural comparison
+            | Ref x,     Ref y     -> compare x y
+            | _                    -> 0            // [] and []
+
+/// The standard order of two terms as they are under `bindings`: below 0, 0 or
+/// above 0. compare/3, @</2 and its kin, ==/2, sort/2, msort/2 and the set of an
+/// aggregate all go by it. F#'s own `compare` on Value follows the order of the
+/// constructors, which is another one.
+///
+/// Two compounds go by arity, then name, then their arguments from the left. A
+/// list is '[|]'(Item, Tail) in both forms, so [1, 2] is below [3], and a VList
+/// equals the chain of cells with the same items.
+///
+/// What is still to be compared is on a stack of its own, so a deep term does not
+/// use up that of the thread. After the first thousand compounds, each pair of
+/// them is looked at once: a pair that was met before is equal so far, or the
+/// comparison would be over. So it ends for cyclic terms, and terms that share
+/// their parts take time for the parts and not for the paths through them.
+let compareTerms (bindings: Map<int, Value>) (a: Value) (b: Value) : int =
+    let isCompound v = match v with Str _ | VList (_ :: _) -> true | _ -> false
+    let a = derefVar bindings a
+    let b = derefVar bindings b
+    if not (isCompound a && isCompound b) then compareSimple a b
+    else
+    // Pairs of lists: arguments, or the items of two VLists, of which one can
+    // be longer.
+    let todo = System.Collections.Generic.Stack<struct (Value list * Value list)>()
+    let pairs =
+        lazy (System.Collections.Generic.HashSet<struct (Value * Value)>(
+                HashIdentity.FromFunctions
+                    (fun (struct (x, y)) -> LanguagePrimitives.PhysicalHash x * 31 + LanguagePrimitives.PhysicalHash y)
+                    (fun (struct (x, y)) (struct (u, v)) -> obj.ReferenceEquals(x, u) && obj.ReferenceEquals(y, v))))
+    let compound x y =
+        match x, y with
+        | VList xs, VList ys -> todo.Push(struct (xs, ys)); 0
+        | VList (h :: t), Str (\"[|]\", [ h2; t2 ]) -> todo.Push(struct ([ h; VList t ], [ h2; t2 ])); 0
+        | Str (\"[|]\", [ h; t ]), VList (h2 :: t2) -> todo.Push(struct ([ h; t ], [ h2; VList t2 ])); 0
+        | _ ->
+            // A VList gets here only beside a compound of another name or arity.
+            let parts v = match v with Str (name, args) -> name, args | _ -> \"[|]\", [ v; v ]
+            let nameX, argsX = parts x
+            let nameY, argsY = parts y
+            let byArity = compare (List.length argsX) (List.length argsY)
+            if byArity <> 0 then byArity
+            else
+                let byName = System.String.CompareOrdinal(nameX, nameY)
+                if byName = 0 then todo.Push(struct (argsX, argsY))
+                byName
+    let mutable met = 0
+    let mutable order = compound a b
+    while order = 0 && todo.Count > 0 do
+        let struct (xs, ys) = todo.Pop()
+        match xs, ys with
+        | [], []  -> ()
+        | [], _   -> order <- -1
+        | _, []   -> order <- 1
+        | x :: xt, y :: yt ->
+            if not (List.isEmpty xt && List.isEmpty yt) then todo.Push(struct (xt, yt))
+            let x = derefVar bindings x
+            let y = derefVar bindings y
+            if not (obj.ReferenceEquals(x, y)) then
+                if not (isCompound x && isCompound y) then order <- compareSimple x y
+                else
+                    met <- met + 1
+                    if met <= 1000 || pairs.Value.Add(struct (x, y)) then order <- compound x y
+    order
+
+/// The items in standard order. Of equal ones, `unique` keeps the first.
+let sortTerms (bindings: Map<int, Value>) (unique: bool) (items: Value list) : Value list =
+    // Numbers and atoms are most of what is sorted, so those go the short way.
+    let inOrder a b =
+        match a, b with
+        | Integer x, Integer y -> compare x y
+        | (Str _ | VList _), (Str _ | VList _) -> compareTerms bindings a b
+        | _ -> compareSimple a b
+    let sorted = items |> List.map (derefVar bindings) |> List.sortWith inOrder
+    if not unique then sorted
+    else
+        let addNew kept item =
+            match kept with
+            | last :: _ when inOrder last item = 0 -> kept
+            | _ -> item :: kept
+        List.rev (List.fold addNew [] sorted)").
 
 % ============================================================================
 % Combined preamble emitter

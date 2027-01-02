@@ -832,12 +832,8 @@ and applyAggregation (typ: string) (vals: Value list) : Value option =
     | "count"   -> Some (Integer (List.length vals))
     | "max"     -> best 1
     | "min"     -> best -1
-    | "set"     ->
-        let addNew acc v =
-            match acc with
-            | last :: _ when compareValue last v = 0 -> acc
-            | _ -> v :: acc
-        Some (VList (List.sortWith compareValue vals |> List.fold addNew [] |> List.rev))
+    // Each answer is a whole copy, so there are no bindings to look up.
+    | "set"     -> Some (VList (sortTerms Map.empty true vals))
     | _         -> Some (VList vals)'.
 
 % ============================================================================
@@ -2051,7 +2047,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // ========================================================================
     // Reference: templates/targets/go_wam/state.go.mustache.  These all
     // operate on F#''s VList shape (a flat Value list).  Standard-order
-    // comparisons use the runtime compareValue helper (defined in
+    // comparisons use the runtime compareTerms helper (defined in
     // WamTypes.fs alongside copyTerm and friends) rather than the
     // Value type''s CustomComparison override, which has a recursive
     // CompareTo implementation that is not safe for the hot path.
@@ -2197,20 +2193,11 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
         | _ -> None
 
     // sort/2 — standard-order sort with dedup. msort/2 — same sort
-    // without dedup. Both use compareValue (the runtime helper) for the
-    // sort key.
+    // without dedup. Both go by compareTerms.
     | BuiltinCall ("sort/2", _) ->
         match flattenList s s.WsRegs.[1] with
         | Some items ->
-            let deref_ = items |> List.map (derefVar s.WsBindings)
-            let sorted = deref_ |> List.sortWith compareValue
-            let rec dedup xs =
-                match xs with
-                | []                              -> []
-                | [x]                             -> [x]
-                | x :: y :: rest when compareValue x y = 0 -> dedup (x :: rest)
-                | x :: rest                       -> x :: dedup rest
-            match bindOutput 2 (VList (dedup sorted)) s with
+            match bindOutput 2 (VList (sortTerms s.WsBindings true items)) s with
             | None    -> None
             | Some s1 -> Some { s1 with WsPC = s1.WsPC + 1 }
         | _ -> None
@@ -2218,8 +2205,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     | BuiltinCall ("msort/2", _) ->
         match flattenList s s.WsRegs.[1] with
         | Some items ->
-            let sorted = items |> List.map (derefVar s.WsBindings) |> List.sortWith compareValue
-            match bindOutput 2 (VList sorted) s with
+            match bindOutput 2 (VList (sortTerms s.WsBindings false items)) s with
             | None    -> None
             | Some s1 -> Some { s1 with WsPC = s1.WsPC + 1 }
         | _ -> None
@@ -2229,7 +2215,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     | BuiltinCall ("compare/3", _) ->
         match getReg 2 s, getReg 3 s with
         | Some a, Some b ->
-            let c = compareValue a b
+            let c = compareTerms s.WsBindings a b
             let order = if c < 0 then Atom "<" elif c > 0 then Atom ">" else Atom "="
             match bindOutput 1 order s with
             | None    -> None
@@ -2239,22 +2225,22 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // @</2, @=</2, @>/2, @>=/2 — standard-order comparison predicates.
     | BuiltinCall ("@</2", _) ->
         match getReg 1 s, getReg 2 s with
-        | Some a, Some b when compareValue a b < 0 -> Some { s with WsPC = s.WsPC + 1 }
+        | Some a, Some b when compareTerms s.WsBindings a b < 0 -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
     | BuiltinCall ("@=</2", _) ->
         match getReg 1 s, getReg 2 s with
-        | Some a, Some b when compareValue a b <= 0 -> Some { s with WsPC = s.WsPC + 1 }
+        | Some a, Some b when compareTerms s.WsBindings a b <= 0 -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
     | BuiltinCall ("@>/2", _) ->
         match getReg 1 s, getReg 2 s with
-        | Some a, Some b when compareValue a b > 0 -> Some { s with WsPC = s.WsPC + 1 }
+        | Some a, Some b when compareTerms s.WsBindings a b > 0 -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
     | BuiltinCall ("@>=/2", _) ->
         match getReg 1 s, getReg 2 s with
-        | Some a, Some b when compareValue a b >= 0 -> Some { s with WsPC = s.WsPC + 1 }
+        | Some a, Some b when compareTerms s.WsBindings a b >= 0 -> Some { s with WsPC = s.WsPC + 1 }
         | _ -> None
 
     // =/2 — explicit unification. Delegates to the local unifyVal helper
@@ -2805,29 +2791,8 @@ and flattenList (s: WamState) (v: Value) : Value list option =
     | _        -> walk [] System.Int32.MinValue 0 1 v
 
 and termEqual (a: Value) (b: Value) (s: WamState) : bool =
-    // Standard-order structural equality (Prolog ==/2): like unifyTerms
-    // but pure — no binding, no trail.  Derefs both sides through the
-    // bindings, normalises VList <-> Str ''[|]'' cons-cell list encoding
-    // (same equivalence as unifyTerms), treats unbound vars as equal
-    // only when they share the same var id.
-    let a = derefVar s.WsBindings a
-    let b = derefVar s.WsBindings b
-    match a, b with
-    | Unbound v1, Unbound v2 -> v1 = v2
-    | Unbound _, _           -> false
-    | _, Unbound _           -> false
-    | VList [], Atom "[]"    -> true
-    | Atom "[]", VList []    -> true
-    | VList (h1 :: t1), VList (h2 :: t2) ->
-        termEqual h1 h2 s && termEqual (VList t1) (VList t2) s
-    | VList (h :: t), Str ("[|]", [hb; tb]) ->
-        termEqual h hb s && termEqual (VList t) tb s
-    | Str ("[|]", [ha; ta]), VList (h :: t) ->
-        termEqual ha h s && termEqual ta (VList t) s
-    | Str (f1, a1), Str (f2, a2)
-        when f1 = f2 && List.length a1 = List.length a2 ->
-        List.forall2 (fun x y -> termEqual x y s) a1 a2
-    | x, y -> x = y
+    // ==/2: the terms are equal in the standard order, with no binding.
+    compareTerms s.WsBindings a b = 0
 
 and unifyVal (a: Value) (b: Value) (s: WamState) : WamState option =
     // Public unification entry — performs the recursive unification
@@ -3335,7 +3300,7 @@ and findEndAggregate (ctx: WamContext) (beginPC: int) : int =
 ///   sum     : numeric sum of per-branch sums
 ///   count   : sum of per-branch counts (each branch counts its hits)
 ///   bag     : concat of per-branch VLists
-///   set     : Set.ofList over the flattened bag, back to VList (dedup)
+///   set     : the flattened bag in standard order, each answer once
 ///   findall : same as bag — findall preserves duplicates and order
 ///   other   : fallback to VList of the raw per-branch results
 and combineParBranchResults (ms: MergeStrategy) (results: Value list) : Value =
@@ -3357,7 +3322,7 @@ and combineParBranchResults (ms: MergeStrategy) (results: Value list) : Value =
     | MergeSet ->
         let extract v = match v with VList items -> items | _ -> [v]
         let allItems = results |> List.collect extract
-        VList (List.distinct allItems)
+        VList (sortTerms Map.empty true allItems)
     | MergeSequential ->
         VList results
 
