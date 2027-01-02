@@ -115,7 +115,7 @@ On John's yes, on his PC, Jan 2, 2027, 04:44 UTC, at `1bbe438d8`: 40 seconds, at
 - **Part 1 fails.** The gain had to be at least 0.10 with an interval above 0. It is neither.
 - **Part 2 holds.** The high layers are above one half. So the fixed outcome is: *it carries over, and the higher layers aren't shown to be better.*
 
-That isn't proof that depth doesn't matter. But a gain above 0.17 on average lies outside the interval, and the practice run's 0.225 didn't come back. Every seed, every kind left out and every verb left out gives the same outcome.
+That isn't proof that depth doesn't matter. On these five chosen kinds the nominal interval ends at 0.17, which doesn't rule out a larger gain for English in general. The practice run's 0.225 didn't come back. An interval that passes 1 is a property of the t interval, not a possible share. Every seed, every kind left out and every verb left out gives the same outcome.
 
 ![Share right by layer on the five held-out kinds](results/shape_held_v1.png)
 
@@ -129,15 +129,17 @@ That isn't proof that depth doesn't matter. But a gain above 0.17 on average lie
 
 **Where it fails, and what that may teach.** What follows was read off after the run. It is a lead, not a finding.
 
-- **Two nested shapes fail, and depth makes them worse.** In *Who paid A when B had only just paid C? D did.* the readout is right 42% of the time at the low layers, 27% at the high ones and 16% at layer 12. In *The one who paid A on the day B … paid C was in fact D* it falls from 72% to 51% to 39%. In both, the outer doer is named only at the very end, by *D did* or *was in fact D*, far from the verb. Training shapes put a doer at the end too, but always right after *… by*. The same kinds side by side are at 97% or more. So the readout is confident and wrong, not unsure.
+- **Two nested shapes fail, and depth makes them worse.** In *Who paid A when B had only just paid C? D did.* the readout is right 42% of the time at the low layers, 27% at the high ones and 16% at layer 12. In *The one who paid A on the day B … paid C was in fact D* it falls from 72% to 51% to 39%. In both, the outer doer is named only at the very end, by *D did* or *was in fact D*, far from the verb. Training shapes put a doer at the end too, but always right after *… by*. The same kinds side by side are at 97% or more. So at the high layers the readout is systematically wrong on the nested question, and near chance on nested *the one who … was*. Neither is a formal test of one kind.
 - **Two kinds are easy without BERT.** The simple control, which sees only places, small words and marks, gets *… saw X do it* and *… told us that* all right. So these two say little about BERT. They also had almost no room to gain.
 - **Over all ten new shapes the controls get 0.73 (simple) and 0.67 (strong),** against 0.79 and 0.86 for the readout at low and high layers.
 
-**Did this one person do it?** This one-person question was named beforehand as a comparison and decides nothing. It goes from 0.656 to 0.886: a gain of 0.230, interval 0.107 to 0.352, and all five kinds gain. Partner gain minus role gain is −0.158 (−0.324 to 0.008). So the depth effect is, if anything, in the one-person question and not in the pair. Role isn't balanced against place, and several of its layers hadn't settled.
+**Did this one person do it?** This one-person question was named beforehand as a comparison and decides nothing. It goes from 0.656 to 0.886: a gain of 0.230, interval 0.107 to 0.352, and all five kinds gain. Partner gain minus role gain is −0.158 (−0.324 to 0.008). So no difference between the two gains is established. Role isn't balanced against place, and several of its layers hadn't settled.
 
 **One name hidden** (exploratory): hiding a name changes the mean at layers 8 to 10 by about one point at most, whoever is hidden. At layer 12, hiding the one who asks takes it from 83% to 63%.
 
-**By layer:** 0.76, 0.77 and 0.84 at layers 4, 5 and 6, then 0.84, 0.87, 0.86 and 0.86 at 7 to 10. Most of what this readout gets on new shapes is there by layer 6.
+**Right more often isn't the same as surer for good reason.** The log loss didn't improve reliably from the low to the high layers: change −303, nominal interval −1,233 to 628, where above 0 is better.
+
+**By layer:** 0.76, 0.77 and 0.84 at layers 4, 5 and 6, then 0.84, 0.87, 0.86 and 0.86 at 7 to 10. So on this panel most of what this readout gets is there by layer 6. That doesn't show that six layers are enough in general, or that freezing or cutting BERT there does the same, and the mean hides the two nested shapes that fail.
 
 **What may be said.** A *fixed readout*, trained on eight shapes, carries over to these five kinds above chance and not reliably. Nothing here says that BERT understands the relation, or that the relation is missing where the readout fails: another readout, or more training shapes, might find it.
 
