@@ -96,3 +96,53 @@ byte/hash/shape/formula refusals with non-execution markers, and compare
 registered targets, the default Rattle hello emitter and the existing
 ordered add-fold package before/after the opt-in. This is not native Rattle
 verification; no native Rattle toolchain is required to use the descriptor.
+
+## Second closed case: sum of squares (research only)
+
+The same explicit entry point also accepts the shared canonical
+`sum_squares_to_pilot`, `sum_squares_to/2` contract and the exact
+source-byte SHA-256
+`b5f7f23f1991a9ce068e22a4a95884558979e01a0a5a48d1c9a198f128df9349`.
+The descriptor's closed profile is `sum_squares_to_i64_research_v1`;
+it does not match the triangular model or accept a caller-provided proof.
+The mathematical postcondition is 6*S(n) = n(n+1)(2n+1), with
+S(0)=0 and S(k)=k*k+S(k-1) for k>0. The adapter refuses a different
+source digest even if the shared validator accepts its AST and rebound
+metadata hash. No i64 target execution is attempted.
+
+| n | S(n) | n*n | 6*S(n) = n(n+1)(2n+1) |
+|---:|---:|---:|---:|
+| 1,664,510 | 1,537,228,269,774,331,135 | 2,770,593,540,100 | 9,223,369,618,645,986,810 |
+| 1,664,511 | 1,537,231,040,371,200,256 | 2,770,596,869,121 | 9,223,386,242,227,201,536 |
+| 3,024,616 | 9,223,371,388,520,336,796 | 9,148,301,947,456 | 55,340,228,331,122,020,776 |
+| 3,024,617 | 9,223,380,536,828,333,485 | 9,148,307,996,689 | 55,340,283,220,970,000,910 |
+
+With exact mathematical integers, nonnegative k, k*k and accumulated
+S(k) are monotone within 0..n. A guarded k-1 lies in [0,n]; its square
+and every recursive result/addition lie in [0,n*n] and [0,S(n)],
+respectively. The proposed recurrence range is 0..3,024,616.
+This bound is tight for the specified hypothetical recurrence: at
+3,024,617 the sum exceeds MAX_I64. The raw formula range is stricter:
+both 6*S(n) and n(n+1)(2n+1) fit signed i64 only through 1,664,510;
+the individual nonnegative factors and partial product in the specified
+parenthesization fit whenever their final product fits (at n=0,
+all factors are themselves 0 or 1). This is not an assertion that
+different machine evaluation orders, arithmetic operators, target ABI,
+termination, resources or source-to-target lowering are verified.
+The descriptor uses unbounded host arithmetic in constant many
+arithmetic operations after the input bound; its status remains
+research-only, not-proved, not-checked, native-verifier-not-run,
+and not-admitted.
+
+Run the second profile's separate focused suite:
+
+```sh
+swipl -q -f none -g run_tests -t halt tests/rattle_source_contract/test_rattle_square_contract.pl
+```
+
+The tests independently sum squares at every n from 0 to 256,
+verify both boundary/+1 cases with exact integers and reject
+cross-model metadata, rehashed noncanonical source, stale source,
+forged source candidate, bad/aliased output and out-of-domain integer inputs.
+The isolation script also calls the square descriptor before comparing
+the registry, default emitter and reviewed fold outputs.
