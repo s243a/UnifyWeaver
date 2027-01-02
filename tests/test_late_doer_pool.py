@@ -179,6 +179,15 @@ class Review(unittest.TestCase):
             self.assertEqual([sum(x[1] != "yes" for x in v) for v in rows], want)
             self.assertFalse(any(x[0] == "T" or x[1] == "no" for v in rows for x in v))
 
+    def test_the_last_reading_passes_without_a_mark_or_a_note(self):
+        said = R.replies()
+        for reader in S.READERS:
+            for k, part in R.PACKETS.items():
+                self.assertEqual(R.check(said[reader][k], part), ([], []))
+                self.assertEqual({x[2] for x in S.answers(said[reader][k], len(R.items(part)))}, {""})
+        self.assertEqual([R.verdict(said, p) for p in L.LISTS], [([], []), ([], [])])
+        self.assertEqual(R.main(["gate"]), 0)
+
     def test_the_shapes_test_keeps_its_own_lock(self):
         import shape_read
         self.assertIsNot(shape_read, S)

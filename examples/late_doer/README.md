@@ -57,7 +57,7 @@ No BERT model reads version 1 or 2. Both are kept with their packets and reading
 
 ## Version 3, the last
 
-On John's word, after two failures and before any BERT model read a sentence. **If its reading fails too, we stop.**
+On John's word, after two failures and before any BERT model read a sentence. **If its reading had failed too, we would have stopped.**
 
 **The sentences:** those five passages got another phrase, and nothing else moved.
 
@@ -78,7 +78,19 @@ On John's word, after two failures and before any BERT model read a sentence. **
 
 Passing means that two readers understood the sentences. It doesn't show that they are natural.
 
-**The one reading.** Gemini and Claude each read both whole lists in new sessions on John's PC, 104 and 32 questions, one for each pair in every passage. Nothing is carried over from before. The packets and their answers are pinned in `late_packets_v3.json`. Steps are those of `../sentence_shape_transfer/READING.md`, with `late_read.py` in place of `shape_read.py`:
+**The one reading, Jan 2: both lists pass.** Gemini and Claude each read both whole lists in new sessions on John's PC, 104 and 32 questions, one for each pair in every passage. Nothing was carried over from before. Every packet took one try, and the audit passed with the raw logs. `late_readings_v3.json` has what came back.
+
+| Version 3 | Gemini, `one` | Claude, `one` | Gemini, `two` | Claude, `two` |
+|---|---:|---:|---:|---:|
+| Wrong or unclear partner | 0 | 0 | 0 | 0 |
+| Marked awkward or ungrammatical | 0 | 0 | 0 | 0 |
+| Notes of any kind | 0 | 0 | 0 | 0 |
+
+- **Read by hand:** there is no note to read, in A4 and B4 or anywhere else, so nothing was vetoed.
+- **The looser rule made no difference.** With no mark at all, the old one would have passed too. But this was the third reading, and two failed before it.
+- **No family is left out,** so the second count is the same as the first.
+
+The packets and their answers are pinned in `late_packets_v3.json`. Steps are those of `../sentence_shape_transfer/READING.md`, with `late_read.py` in place of `shape_read.py`:
 
 ```bash
 python3 examples/late_doer/late_review.py make WORK/packets
