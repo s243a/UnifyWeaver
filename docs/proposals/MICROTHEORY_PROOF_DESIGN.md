@@ -161,6 +161,29 @@ Constrain the training parameterization or project weights into allowed ranges i
 
 This distinguishes three cases: an unconditional structural veto over valid inputs, a conditional numeric noninterference theorem for bounded soft contributions, and a statistical "nearly hard" preference with no such guarantee. A bounded numeric architecture may implement logically hard decisions **within the certified domain**, while truly hard rules are better protected structurally when feasible. At both hard conflict and unknown, retain the evidence-state semantics from section 3 rather than treating a large score as a proof.
 
+### Composition by a bounded soft layer
+
+Rather than giving every soft rule a separate contribution at the final decision, aggregate them into a single activation with a certified output range. For example, in ideal real arithmetic,
+
+~~~text
+z = sum_i w_i * gate_i
+soft = B * tanh(z)     # |soft| <= B
+
+hard layer:
+    for-only      -> h - threshold >= H
+    against-only  -> threshold - h >= H
+    unknown       -> separate unknown/default path
+    both          -> separate conflict path
+
+final score on a decided hard path = h + soft
+~~~
+
+If `H > B + epsilon`, the final threshold decision cannot change. The proof of the soft bound is local to the bounded activation, independent of the number or magnitude of the contributing valid soft weights. A clipped or bounded piecewise-linear activation is another candidate if exact integer or fixed-point lowering makes the range proof easier. The trainable activation's saturation and gradients affect learning quality, not the range theorem. The actual implementation still must validate finite inputs and prove safe accumulation, activation/output bounds, rounding and comparison; bounded mathematical tanh alone does not justify unchecked overflow or NaN in the preceding sum.
+
+Combining several hard gates through an unconstrained scalar sum is more difficult: a positive and negative hard gate may cancel, and a small residual margin may permit the soft layer to decide an actual contradiction. Instead use a separate hard-evidence aggregation layer, retaining both evidence channels and resolving scopes before aggregation. Establish the sign and minimum margin only for the decided, conflict-free cases. Unknown and both are tagged outcomes and do not traverse that signed hard-decision contract. If several stages contribute to a final hard margin, each stage needs a stated input/output invariant and its own error budget, or a compositional certificate for the combined margin.
+
+This gives two small, reusable proof interfaces: the hard layer establishes its status and minimum decided margin; the soft layer establishes a maximum perturbation. The composition theorem consumes those facts. A structural veto can still suppress the whole soft layer when hard evidence exists; the bounded perturbation variant is useful where soft scores are also retained for ranking or a common activation. It never makes opposing hard evidence disappear. If the architecture needs the soft gates to retain more influence on ambiguous cases, those cases can use a separate default or abstention path, not a reduced hard margin.
+
 **Measure empirical performance separately.** Calibration, whether the classifier selected the correct microtheory, whether the learned default is helpful, and the reliability of "usually" claims depend on data. Report errors, calibration and uncertainty on independent held-out examples; a formal noninterference theorem is not evidence that the learned rule is semantically right. A well-calibrated probability is not a hard truth value.
 
 Potential later work: prove satisfiability of hard constraints alongside soft preferences, prove bounds on an objective or stability under allowed changes, then evaluate learned rankings empirically. Avoid treating a weight of 1 or an especially high learned score as a proof.
