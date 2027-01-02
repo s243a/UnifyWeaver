@@ -155,6 +155,9 @@ John asked this, and it changes what comes after the screen.
 ## Later, each with John's own yes
 
 - The features on his 100 folders, as a look. They were scored before and are no test.
+- Summaries written with context, John's idea: the category's parents, subcategories and pages, not only its name. That's far more
+  text, so only for a short list where the cheap rules disagree, and not only where they all failed, because there any change can look
+  good. A possible parent's list leaves out the category that's being filed. It's compared with name-only summaries on the same list.
 - Two large language models from different companies, without his choice, any memory of him or each other's answer. Each splits 100
   points over the possible parents, or says that none fits. The average can be an answer to learn from, or each one's share a
   feature. They'd be asked only where the two cheap rules differ. For all of Wikipedia they'd label a few thousand examples.
