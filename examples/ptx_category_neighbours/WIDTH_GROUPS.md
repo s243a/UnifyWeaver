@@ -1,9 +1,10 @@
 # Categories grouped by how many parents they have
 
 **Same answers, and tables a third to a seventh of the size. Timed once on a GPU: the padding pays, a kernel for each
-group mostly doesn't.** With `padding` alone, a single kernel was up to 5.6 times faster from host to host, and never slower
-(1.00 at worst). With kernels for the groups too, most calls got slower. So **start with `padding`, and add `widths` only where a timing
-asks for it**, or where the compiler refuses the full width. [The GPU run](#the-gpu-run) has the numbers.
+group mostly doesn't.** With `padding` alone, a single kernel was up to 5.6 times faster from host to host, with no material
+slowdown seen at 262,144 rows. With kernels for the groups too, most calls got slower. So **for these programs on this card, try `padding` first, and add `widths`
+only where a timing asks for it**, or where the compiler refuses the full width. That advice was read off the run afterwards. It is no general rule, and the
+compiler's default hasn't changed. [The GPU run](#the-gpu-run) has the numbers.
 
 Each group of categories can have its own padding in the tables, and its own kernel. The design is
 [PTX_STEPPED_PADDING_DESIGN.md](../../docs/proposals/PTX_STEPPED_PADDING_DESIGN.md), and the groups are Prolog
@@ -143,12 +144,15 @@ the checked call from host to host, at 262,144 rows. In brackets, how many times
 
 - **By the rule written before, it's worth keeping:** `groups` on Simple English is 2.16 times faster for `closest_agg/3`, and 1.16 for `related/3`; 1.3 for either was
   asked. But the rule compares with `one`, and for `closest_agg/3` `padding` alone is 2.6 times faster than `groups`. Only for `related/3` on Simple English were the kernels
-  the better part, 1.10 times over `padding`. That `padding` is the better default is read off this one run, not tested beforehand.
-- **What the kernels cost:** timed step by step, sorting the rows takes 1.3 to 2.5 ms, putting the answers back 1.1 to 1.8 in all, and no launch is under 0.8, however few its rows.
-  The ops they save are worth less than that, except where `one` is slow. At 16,384 rows `widths` and `groups` take 2 to 4.4 times as long as `one`, in every predicate that has a `one`.
+  the better part, 1.10 times over `padding`. Trying `padding` first, where both compile, is advice after the fact for these
+  programs on this card. It is no proven default, and the compiler's own hasn't changed.
+- **Where the time goes:** these are wall times of steps, each one waited for, so not the cost of a launch by itself. Sorting the rows takes 1.3 to 2.5 ms, putting the answers
+  back 1.1 to 1.8 in all, and no kernel's step is under 0.8, however few its rows. The ops saved seem worth less than that, except where `one` is slow. At 16,384 rows `widths` and `groups` take 2 to 4.4 times as long as `one`, in every predicate that has a `one`.
 - **Why `padding` helps** isn't shown. The kernel still has all the slots. The tables are smaller, which would fit the slow launches of [#4683](results/SPLIT_TABLES.md), but
   nothing here measured the card's memory.
-- **`near3/8` on Simple English** answers now, in 0.9 s a batch, nearly all of it SWI-Prolog starting and loading the facts for 150 rows.
+- **`padding` on English `closest/3`** was 0.4% slower (2.258 ms to 2.249), which is the same for this run.
+- **`near3/8` on Simple English is no GPU speedup.** At the full width the compiler refuses it, so there is nothing to compare with. It answers now, in 0.9 s a batch, and nearly all
+  of that is SWI-Prolog on the processor, starting and loading the facts for 150 rows.
 
 What I expected, against what came:
 
