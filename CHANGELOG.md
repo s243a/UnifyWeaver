@@ -255,6 +255,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   heads build, because only a list made by another builtin was accepted.
   `is_list/1`, and `atom_chars/2` from characters to an atom, had the same fault.
   See `docs/WAM_FSHARP_TARGET.md`.
+- **An answer of `findall/3` is whole on the F# WAM target.** `findall(X, X = [3,
+  1], L)` left a variable in `L`, because only the outermost term of an answer was
+  kept when the goal was undone. Two answers could share a variable, and a template
+  with a term in a term, such as `findall([X, Y], G, L)`, was not compiled. The same
+  holds for `aggregate_all/3` with `bag/1` and `set/1`, and `copy_term/2` lost what
+  was bound inside its term. A cyclic term in an answer is now an error. See
+  `docs/WAM_FSHARP_TARGET.md`.
+- **Parallel branches of the F# WAM target have registers of their own.** The
+  clauses of a goal that run at the same time, in an aggregate or a negation, wrote
+  into one register array, so now and then an answer was wrong.
 
 ### Added
 - **WAM Rust target: maplist family, atomic_list_concat, char_type

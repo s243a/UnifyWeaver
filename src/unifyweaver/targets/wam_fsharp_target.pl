@@ -2052,7 +2052,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     // Reference: templates/targets/go_wam/state.go.mustache.  These all
     // operate on F#''s VList shape (a flat Value list).  Standard-order
     // comparisons use the runtime compareValue helper (defined in
-    // WamTypes.fs alongside copyTermWalk and friends) rather than the
+    // WamTypes.fs alongside copyTerm and friends) rather than the
     // Value type''s CustomComparison override, which has a recursive
     // CompareTo implementation that is not safe for the hot path.
 
@@ -2373,8 +2373,10 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
                  WsAggAccum = [] }
 
     | EndAggregate valReg ->
-        let v = getReg valReg s |> Option.defaultValue (Integer 0) |> derefVar s.WsBindings
-        let s1 = { s with WsAggAccum = v :: s.WsAggAccum }
+        // A copy: backtracking undoes the bindings that the answer is made of,
+        // and no two answers share a variable.
+        let v, s0 = copyTerm (getReg valReg s |> Option.defaultValue (Integer 0)) s
+        let s1 = { s0 with WsAggAccum = v :: s0.WsAggAccum }
         match backtrackInner s1 with
         | Some s2 -> Some s2
         | None    -> finalizeAggregate s1
@@ -2434,8 +2436,7 @@ let rec step (ctx: WamContext) (s: WamState) (instr: Instruction) : WamState opt
     | BuiltinCall ("copy_term/2", _) ->
         match getReg 1 s with
         | Some tVal ->
-            let copy, newCtr, _ = copyTermWalk s.WsVarCounter Map.empty tVal
-            let s0 = { s with WsVarCounter = newCtr }
+            let copy, s0 = copyTerm tVal s
             match bindOutput 2 copy s0 with
             | None    -> None
             | Some s1 -> Some { s1 with WsPC = s1.WsPC + 1 }
@@ -3228,7 +3229,8 @@ and runNegationParallel (ctx: WamContext) (s: WamState) (entryPC: int) (elsePC: 
                 // wall-time win that Async.Choice alone provides.
                 let! token = Async.CancellationToken
                 let ctxC = { ctx with WcCancellationToken = Some token }
-                let snapshot = { s with WsPC = pc; WsCP = 0; WsCutBar = 0 }
+                // Registers of its own, as putReg writes them in place.
+                let snapshot = { s with WsPC = pc; WsCP = 0; WsCutBar = 0; WsRegs = Array.copy s.WsRegs }
                 if (run ctxC snapshot).IsSome then return Some ()
                 else return None
             }
@@ -3383,8 +3385,10 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
             // per-branch aggregate to AggResReg.  WsCP = 0 makes proceed
             // halt the branch.  WsAggAccum starts empty so the branch only
             // accumulates its own contribution.
+            // The registers are its own too, as putReg writes them in place.
             let snapshot = { s with
                                WsPC       = pc
+                               WsRegs     = Array.copy s.WsRegs
                                WsCPs      = branchCPs
                                WsCP       = 0
                                WsCutBar   = 0
@@ -3418,6 +3422,10 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
                     | v -> Some (derefVar final.WsBindings v)
                 else None))
         |> Array.toList
+    // The branches number their variables from the same counter, so the answers
+    // of each are copied here to have their own.
+    let perBranchValues, s =
+        perBranchValues |> List.mapFold (fun s v -> copyTerm v s) s
     let combined = combineParBranchResults af.AggMergeStrategy perBranchValues
     let retPC = af.AggReturnPC
     // Drop the consumed aggregate frame from WsCPs and bind combined to AggResReg.
@@ -4199,6 +4207,7 @@ compile_wam_predicate_to_fsharp(PredIndicator, WamCode, Options, Code) :-
     (   member(base_pc(BasePC), Options) -> true ; BasePC = 1 ),
     split_string(WamStr, "\n", "", Lines),
     wam_check_aggregates(PredIndicator, Lines),
+    fs_check_scratch(PredIndicator, Lines),
     wam_lines_to_fsharp(Lines, BasePC, InstrExprs, LabelExprs0),
     format(string(ModuleLabel), '("~w:~w/~w", ~w)', [Module, Pred, Arity, BasePC]),
     append(LabelExprs0, [ModuleLabel], LabelExprs),
@@ -4297,8 +4306,69 @@ wam_lines_to_fsharp([Line|Rest], PC, Instrs, Labels) :-
         )
     ).
 
+%% fs_check_scratch(+PredIndicator, +Lines) is det.
+%  Stops if the registers of an aggregate's template (`_XT<N>`, X100 and down)
+%  would meet the other registers of the predicate, or the end of the X bank.
+fs_check_scratch(PredIndicator, Lines) :-
+    findall(Kind-Int,
+            ( member(Line, Lines), sub_string(Line, _, _, _, "_XT"),
+              fs_line_register(Line, Kind, Int), Kind == scratch ),
+            Scratch),
+    (   Scratch == []
+    ->  true
+    ;   findall(Int, member(_-Int, Scratch), Ints),
+        min_list(Ints, Lowest),
+        (   Lowest > 100,
+            \+ ( member(Line, Lines), fs_line_register(Line, own, Own),
+                 between(Lowest, 200, Own) )
+        ->  true
+        ;   throw(error(representation_error(registers),
+                        context(PredIndicator, 'an aggregate with a large template in a large clause')))
+        )
+    ).
+
+%% fs_line_register(+Line, -Kind, -Int) is nondet.
+%  A register that the instruction on the line names, `scratch` for `_XT<N>` and
+%  `own` for any other. Constants, functors and labels are not registers, whatever
+%  their text is.
+fs_line_register(Line, Kind, Int) :-
+    fs_split_wam_line(Line, Tokens0),
+    delete(Tokens0, "", [Op|Operands]),
+    fs_register_operands(Op, Operands, Regs),
+    member(Reg, Regs),
+    fs_clean_comma(Reg, CReg),
+    (   sub_string(CReg, 0, _, _, "_XT") -> Kind = scratch ; Kind = own ),
+    fs_reg_name_to_int(CReg, Int).
+
+%% fs_register_operands(+Op, +Operands, -Registers) is semidet.
+%  The operands that wam_instr_to_fsharp/2 takes for registers.
+fs_register_operands(Op, [_, Reg], [Reg]) :-
+    memberchk(Op, ["get_constant", "get_integer", "get_structure",
+                   "put_constant", "put_structure"]), !.
+fs_register_operands(Op, [_|Regs], Regs) :-
+    memberchk(Op, ["arg", "begin_aggregate"]), !.
+fs_register_operands("not_member_const_atoms", [Reg|_], [Reg]) :- !.
+fs_register_operands(Op, Regs, Regs) :-
+    memberchk(Op, ["get_variable", "get_value", "get_list", "get_nil",
+                   "unify_variable", "unify_value",
+                   "put_variable", "put_value", "put_list", "put_structure_dyn",
+                   "set_variable", "set_value",
+                   "get_level", "cut", "end_aggregate",
+                   "not_member_list", "build_empty_set", "set_insert", "not_member_set"]).
+
 %% fs_reg_name_to_int(+RegName, -Int)
 %  A1-A99 → 1-99, X1-X99 → 101-199, Y1-Y99 → 201-299.
+%
+%  `_XT<N>` holds a compound argument while the template of an aggregate is put
+%  together. It is an X register, as the structure for it goes into the variable
+%  that it has (clearPutTarget), counted down from X100. fs_check_scratch/2 sees to
+%  it that it is none of the clause's own.
+fs_reg_name_to_int(Reg, Int) :-
+    atom_string(RegA, Reg),
+    atom_concat('_XT', NumA, RegA),
+    atom_number(NumA, Num),
+    !,
+    Int is 200 - Num.
 fs_reg_name_to_int(Reg, Int) :-
     atom_string(RegA, Reg),
     sub_atom(RegA, 0, 1, _, Bank),
