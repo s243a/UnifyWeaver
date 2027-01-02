@@ -132,6 +132,35 @@ S_against = (1 - P) * default_against
 
 For Boolean P, whenever P = 1 both soft contributions are zero, independent of the learned weights. A proof target can check the algebraic property, and a separate lowering proof can show that the actual compiled circuit realizes these equations. The existing exact and relaxed implementations supply test/reference evidence; a new proof should bind the precise implementations and declare their assumptions rather than assert that all training code is already proved.
 
+### Weight-bounded noninterference: a conditional alternative
+
+The Boolean hard-presence gate is the strongest choice for genuinely hard implications: its noninterference claim is independent of the magnitude of each valid soft weight. For other architectures, including shared weighted scores, the claim can be conditional on certified weight and feature bounds. Do not assume that simply assigning a large weight to a hard rule makes it inviolable.
+
+Let `y ∈ {-1,+1}` be the intended hard decision in a context with no hard conflict. Suppose the hard score `h` satisfies `y*h ≥ H > 0` on the covered domain. Let the complete soft contribution be
+
+~~~text
+s = sum_i w_i * x_i
+|w_i| <= W_i
+|x_i| <= B_i
+S = sum_i W_i * B_i
+~~~
+
+The triangle inequality gives `|s| <= S`. If the deployed computed score differs from `h+s` by at most `epsilon`, then a sufficient precondition for preserving the sign of the hard decision is
+
+~~~text
+H > S + epsilon
+~~~
+
+because the resulting signed score is at least `H-S-epsilon > 0`. Strict inequality matters: equality can give a tie. For a nonzero decision threshold, use the hard margin relative to that threshold in place of H. Where an asymmetric bound on the opposing contribution is tighter than an absolute bound, use that bound instead; a global sum is sufficient, not necessary. For multi-class selection, certify the corresponding pairwise hard margin over each competing class's maximum soft advantage and numerical error.
+
+For instance, a hard margin of 5, aggregate possible opposing soft score of at most 3.5, and numerical error bounded by 0.1 leaves at least 1.4 of protected margin. If retraining raises the certified opposing bound to 5 or the features fall outside their certified range, the theorem no longer applies. The certificate must refuse that weighted decision, fall back to a separately verified hard gate, or abstain; it cannot merely report the weighted score as hard.
+
+The bound must cover the **actual deployed computation**, including bias terms, every active inherited contribution, multiplicity of any repeated rule, normalization or nonlinear transforms, feature validity and the final quantized weights. If the allowed context changes which rules apply, verify the bound for each relevant effective context or a conservative maximum over them. A weaker bound for ordinary cases is not enough. Floating-point rounding, finite-value validation, overflow and representable input/index ranges are independent lowering obligations; multiplication by zero is not a reliable veto for NaN or infinity in floating-point arithmetic. Use an exact Boolean selector or validate the inputs and prove the masked arithmetic is safe.
+
+Constrain the training parameterization or project weights into allowed ranges if useful, but independently certify the frozen artifact after training and after quantization/export. Bind weight bytes, feature-domain assumptions, context/rule-roster hashes, margin, arithmetic format and checker evidence. A weight or range change, changed inheritance, or new numerical representation invalidates the corresponding certificate. Learnable scores must not get to widen their own certified bounds during deployment. If no proof of the bounds is available, the result is not a hard guarantee.
+
+This distinguishes three cases: an unconditional structural veto over valid inputs, a conditional numeric noninterference theorem for bounded soft contributions, and a statistical "nearly hard" preference with no such guarantee. A bounded numeric architecture may implement logically hard decisions **within the certified domain**, while truly hard rules are better protected structurally when feasible. At both hard conflict and unknown, retain the evidence-state semantics from section 3 rather than treating a large score as a proof.
+
 **Measure empirical performance separately.** Calibration, whether the classifier selected the correct microtheory, whether the learned default is helpful, and the reliability of "usually" claims depend on data. Report errors, calibration and uncertainty on independent held-out examples; a formal noninterference theorem is not evidence that the learned rule is semantically right. A well-calibrated probability is not a hard truth value.
 
 Potential later work: prove satisfiability of hard constraints alongside soft preferences, prove bounds on an objective or stability under allowed changes, then evaluate learned rankings empirically. Avoid treating a weight of 1 or an especially high learned score as a proof.
