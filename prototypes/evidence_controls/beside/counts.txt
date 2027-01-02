@@ -1,0 +1,50 @@
+who did what: 8146 times that today's rules speak for a side
+    a noun       right  151  wrong  716  unsure    3
+    aimed        right   28  wrong  391  unsure    0
+    claimed      right  801  wrong 4630  unsure    4
+    denied       right    1  wrong   37  unsure    0
+    reported     right   51  wrong  407  unsure    2
+    supposed     right   10  wrong  143  unsure    0
+    unclear      right   47  wrong  723  unsure    1
+dates: 1128 questions
+  today's yes or no, by what the sentence says of the event
+    claimed      right  692  wrong   38
+    reported     right   12  wrong    3
+    supposed     right    6  wrong    0
+    unclear      right    3  wrong    0
+  what all the rules find, and what today makes of it
+    both signs   right   42  wrong   15  no answer    0
+    no sign      right    0  wrong    0  no answer  369
+    one sign     right  671  wrong   26  no answer    5
+lengths: 1141 questions
+  today's yes or no, by what the sentence says of the event
+    claimed      right  594  wrong   98
+    denied       right    2  wrong    0
+    reported     right    6  wrong    1
+    supposed     right    5  wrong    0
+    unclear      right    2  wrong    0
+  what all the rules find, and what today makes of it
+    both signs   right   12  wrong   10  no answer   22
+    no sign      right    0  wrong    0  no answer  411
+    one sign     right  597  wrong   89  no answer    0
+amounts: 390 questions
+  today's yes or no, by what the sentence says of the event
+    aimed        right    1  wrong    0
+    claimed      right   63  wrong    7
+    reported     right    1  wrong    0
+    supposed     right    4  wrong    1
+    unclear      right    2  wrong    1
+  what all the rules find, and what today makes of it
+    both signs   right    1  wrong    0  no answer    0
+    no sign      right    0  wrong    0  no answer  310
+    one sign     right   70  wrong    9  no answer    0
+amounts_learned: 390 questions
+  today's yes or no, by what the sentence says of the event
+    aimed        right    1  wrong    0
+    claimed      right   62  wrong    5
+    supposed     right    4  wrong    0
+    unclear      right    3  wrong    1
+  what all the rules find, and what today makes of it
+    both signs   right    0  wrong    0  no answer    1
+    no sign      right    0  wrong    0  no answer  313
+    one sign     right   70  wrong    6  no answer    0

@@ -5,9 +5,10 @@
 ## Short answer
 
 1. **The four states fit.** Our rules for amounts, dates, lengths and roles already say *unknown* when they find nothing, so absence isn't their main fault.
-2. **Their mistakes come one step earlier, where a sentence becomes evidence.** The date and length rules don't see a "not". Most rules take "may", "if" and "critics wrongly claimed" as plain statements. A proof about combining evidence can't catch that, because the sign is wrong before it arrives.
+2. **Their mistakes come one step earlier, where a sentence becomes evidence.** The date and length rules don't see a "not" by themselves (in their tests, the code that picks the questions left those verbs out). Most rules take "may", "if" and "critics wrongly claimed" as plain statements. A proof about combining evidence can't catch that, because the sign is wrong before it arrives.
 3. **Two parents are worth sharing, not one:** what the sentence says (grammar) and how quantities compare (numbers). Ownership, roles and time stay separate and use both.
 4. **Much of the first parent exists.** [`claims.pl`](../../prototypes/sentence_claims/claims.pl) marks an event as claimed, denied or only mentioned, and keeps readings apart. The rules for amounts, dates and lengths don't use it.
+5. **Step 3 has been run, and one set of marks for all rules isn't worth it.** On used sentences the marks sort answers about *who did what* a little, and would mostly throw out right answers about dates and lengths. Opposite signs were never a real contradiction in the 102 sentences we read: [what the run shows](#step-3-run-beside-todays-rules).
 
 ## What today's rules do
 
@@ -15,8 +16,8 @@
 
 | Sentence | Question | A contract wants | Today | Where |
 |---|---|---|---|---|
-| The museum did not open in 2015. | opened in 2015? | against | **for** | `times.pl`: `own/4` ties the date to the verb, and nothing looks for "not" |
-| He did not serve for ten years. | served more than 5 years? | silent | **for** | `lengths.pl`: `lasted/4`, the same |
+| The museum did not open in 2015. | opened in 2015? | against | **for** | `times.pl`: `own/4` ties the date to the verb, and nothing looks for "not". The test never asked this: `date_filter/statements.py` leaves out a verb with "not", "would", "could", "should" or "might" |
+| He did not serve for ten years. | served more than 5 years? | silent | **for** | `lengths.pl`: `lasted/4`, the same, and its test picks its questions with the same code |
 | The river may be 400 km long. | longer than 300 km? | silent | **for** | `amounts.pl`: `has/5` has no mark for "may", "if" or "planned" |
 | Critics wrongly claimed that Germany occupied France. | was France occupied? | silent | **for** | `noun_rules/rules.pl`: `status/3` looks at the verb and not at who says it |
 | The river is 250 km long, but the river is 400 km long. | longer than 300 km? | contradiction | **against** | `amounts.pl`: `answer/7` asks about one word, so the second "river" is another thing |
@@ -114,7 +115,38 @@ Each step stands alone, and each later one needs its own go-ahead.
 4. **Shared parents in new files.** Only if step 3 shows that it pays: *what is said* and *quantities*, with new versions of the date, length, amount and role rules on top. The files of the locked tests stay as they are.
 5. **One fresh test, on filtering.** The question is how many right sentences a strict filter wrongly throws out, and not the order of a list, where no gain has repeated so far.
 
-**If only one thing is done, it should be step 3 with the marks.** "Not", "may" and "if" are the plainest mistakes here, and the rules that see them are written and tested. They have a price: on [real sentences](../../prototypes/sentence_claims/real/README.md) they were careful but missed many answers.
+## Step 3: run beside today's rules
+
+Done on Jan 2, 2027, with [`beside/`](../../prototypes/evidence_controls/beside). **Exploratory:** the sentences were used before and were drawn by what the rules found, so the shares describe these samples and no everyday text. No rule was changed, no model was scored, and the 600 sentences of the unit test were left out.
+
+**The marks, on who did what.** Every time today's rules speak for a side, 8,146 in all ([`counts.txt`](../../prototypes/evidence_controls/beside/counts.txt)):
+
+| The sentence says that it ... | Right | Wrong | Share right |
+|---|---|---|---|
+| happened | 801 | 4,630 | 15% |
+| didn't happen ("not", "refused to") | 1 | 37 | 3% |
+| may or would happen ("may", "if") | 10 | 143 | 7% |
+| was wanted or planned ("voted to") | 28 | 391 | 7% |
+| is what somebody said ("claimed that") | 51 | 407 | 11% |
+| can't be told, for want of a rule in `claims.pl` | 47 | 723 | 6% |
+| is a noun, such as "the occupation" | 151 | 716 | 17% |
+
+- Holding back every answer that isn't claimed would drop 1,701 of 7,047 wrong ones and lose 137 of 1,089 right ones. The share right goes from 13% to 15%.
+- So the marks carry something, but **three in four wrong answers are about something that the sentence does claim**. Those come from the meaning of the word or from who is who.
+
+**The marks, on dates, lengths and amounts.** Few answers have a mark, and nearly all of those were right: 21 of 24 for dates, 15 of 16 for lengths, 8 of 10 for amounts. Holding them back would lose 44 right answers to drop 6 wrong ones. The judges took "a report says it opened in 2015" as an opening in 2015, and the questions left out most verbs with "not" and "would" from the start.
+
+**Opposite signs.** Asked one by one, the rules found both a yes and a no for 102 questions: 57 on dates, 44 on lengths and 1 on amounts. One reader (Claude) read them all, and **no sentence contradicts itself**. They tell of two events under one verb ("first degree in 1999 and a master's in 2012"), a life in brackets beside an office, or a date that belongs to another noun.
+
+- Calling all of them contradictions would take back 55 right answers and 25 wrong ones.
+- So what is missing is *which occurrence*: a date or a length refutes only the occurrence it belongs to. That is the **Once** contract above, and in these samples it matters more than the state *contradiction* does.
+
+**What follows for the path**
+
+1. What a mark does has to belong to the question, and not to a shared gate: "said that" may count for a date and not for who occupied whom.
+2. The shared parent *what is said* hands on the mark and its reason, and decides nothing. A gap in its rules has its own reason, because 723 of the 1,701 held-back wrong answers and 47 right ones are gaps and no reading.
+3. The record needs the occurrence in its context, beside the time and the speaker.
+4. Step 4 isn't shown to pay as a whole. Exact quantities stand on their own, because rounding is wrong whatever the sentence says.
 
 ## Who does what
 
