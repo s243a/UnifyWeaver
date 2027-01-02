@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """What Wikipedia's editors did with the loops since April 2026: today's parents of each category in a knot, read once.
 
-    python3 editors.py ids PAGE_SQL_GZ QUESTIONS --frozen-sha256 HEX --out ids.json       April's page numbers, offline
+    python3 editors.py ids PAGE_SQL_GZ QUESTIONS --frozen-sha256 HEX --commit HASH --out ids.json       April's page numbers, offline
     python3 editors.py fetch QUESTIONS --frozen-sha256 HEX --ids ids.json --ids-sha256 HEX --out FOLDER
 
-See docs/proposals/REAL_LOOPS_READING_PLAN.md. A category is known by its page number, so a new name isn't taken for a removed link.
-One whose number isn't in April's list is asked for by name, marked, and kept out of the check that decides. Only counts are printed: what came back stays
+See docs/proposals/REAL_LOOPS_READING_PLAN.md. A category is known by its page number. One whose number isn't in
+April's list is asked for by name. A page that lies in a category names it in its text, so after a renaming an old name can stay behind, and nobody can
+tell from the names alone whether a link went. So a knot with a new name, or without a number, is shown apart and kept out of the check that decides. Only counts are printed: what came back stays
 unopened until the readers' answers are in.
 """
 from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
 import re
 import sys
@@ -29,6 +31,7 @@ AGENT = "category-loop-check/1.0"
 BATCH, PAUSE, TRIES, MOST = 50, 1.0, 4, 400
 ROW = re.compile(rb"\((\d+),14,'((?:[^'\\]|\\.)*)',")
 GONE = "Category:Wikipedia soft redirected categories"
+GRAPH_CHANGED = "2026-08-06"                          # full_graph_loops.json
 
 
 def members(key):
@@ -36,17 +39,34 @@ def members(key):
 
 
 def page_ids(path, wanted):
-    """{name: page number} for the wanted categories, from a dump of Wikipedia's page table."""
-    want, out = {w.encode(): w for w in wanted}, {}
+    """({name: page number} of the wanted categories, {hash, bytes, when the dump was made}), from a dump of Wikipedia's page table."""
+    want, out, hashed, made, size = {w.encode(): w for w in wanted}, {}, hashlib.sha256(), None, 0
+    with open(path, "rb") as f:
+        while piece := f.read(1 << 24):
+            hashed.update(piece)
+            size += len(piece)
     with gzip.open(path, "rb") as f:
         for line in f:
             if line.startswith(b"INSERT INTO"):
                 for number, title in ROW.findall(line):
                     title = re.sub(rb"\\(.)", rb"\1", title)
-                    if title in want:
-                        if out.setdefault(want[title], int(number)) != int(number):
-                            raise SystemExit("one name has two page numbers")
-    return out
+                    if title in want and out.setdefault(want[title], int(number)) != int(number):
+                        raise SystemExit("one name has two page numbers")
+            elif line.startswith(b"-- Dump completed on"):
+                made = line.decode().split("on", 1)[1].strip()
+    if len(set(out.values())) != len(out):
+        raise SystemExit("one page number has two names")
+    return out, {"sha256": hashed.hexdigest(), "bytes": size, "made": made}
+
+
+def same_dump(found, names, notes):
+    """Stop unless this can be the dump that the graph was made from. Every category in a knot has a parent, and the graph took its name from
+    this table, so none may be missing. The graph file was last changed on August 6, so the dump has to be older."""
+    missing = len(set(names) - set(found))
+    if missing:
+        raise SystemExit(f"{missing} of {len(names)} categories aren't in this dump, so the graph wasn't made from it")
+    if not notes["made"] or not "2026-01-01" < notes["made"] < GRAPH_CHANGED:
+        raise SystemExit(f"the dump was made on {notes['made']}, which doesn't fit the graph")
 
 
 def get(params):
@@ -112,12 +132,14 @@ def fetch(names, ids, ask=get, pause=PAUSE):
 
 
 def since(knot, today):
-    """What became of a knot: {sure, whole, links today, taken out, settled}. Whole means that every category is still there."""
-    mine = {m: today[m] for m in knot["members"]}
+    """What became of a knot: {sure, whole, renamed, taken out, settled}. Whole means that every category is still there. Links go by April's
+    names, and only a knot where all of them still hold is sure."""
+    mine, title = {m: today[m] for m in knot["members"]}, lambda m: "Category:" + q.pe.plain(m)
     whole = all(v["state"] == "there" for v in mine.values())
-    out = {"sure": all(v["sure"] for v in mine.values()), "whole": whole, "taken out": [], "settled": None}
+    renamed = [m for m, v in mine.items() if v["state"] == "there" and v["title"] != title(m)]
+    out = {"sure": all(v["sure"] for v in mine.values()) and not renamed, "whole": whole, "renamed": renamed, "taken out": [], "settled": None}
     if whole:
-        now = {(c, p) for c in mine for p in mine if c != p and mine[p]["title"] in mine[c]["parents"]}
+        now = {(c, p) for c in mine for p in mine if c != p and {title(p), mine[p]["title"]} & set(mine[c]["parents"])}
         out["taken out"] = [v for v in knot["links"] if tuple(v) not in now]
         out["settled"] = free_of_loops(knot["members"], now)
     return out
@@ -142,30 +164,37 @@ def main(argv=None):
     for p in (a, b):
         p.add_argument("questions", type=Path)
         p.add_argument("--frozen-sha256", required=True)
+        p.add_argument("--commit", required=True)
         p.add_argument("--out", type=Path, required=True)
     b.add_argument("--ids", type=Path, required=True)
     b.add_argument("--ids-sha256", required=True)
     a = ap.parse_args(argv)
+    q.at_commit(a.commit)
     if a.out.exists():
         raise SystemExit("that's there already")
     _, key, _ = q.load(a.questions, a.frozen_sha256)
     names = members(key)
     if a.what == "ids":
-        found = page_ids(a.dump, names)
-        data = (json.dumps(found, indent=0, sort_keys=True, ensure_ascii=False) + "\n").encode()
-        a.out.write_bytes(data)
-        print(json.dumps({"ids.json": q.sha(data), "categories": len(names), "with a number": len(found)}))
+        found, notes = page_ids(a.dump, names)
+        same_dump(found, names, notes)
+        data = (json.dumps({"frozen": a.frozen_sha256, "commit": a.commit, "code": q.code("editors.py"), "dump": notes, "ids": found}, indent=0, sort_keys=True,
+                           ensure_ascii=False) + "\n").encode()
+        q.keep(a.out, data)
+        print(json.dumps({"ids.json": q.sha(data), "categories": len(names), "with a number": len(found), "dump": notes}, indent=1))
         return
     data = a.ids.read_bytes()
     if q.sha(data) != a.ids_sha256:
         raise SystemExit("these aren't the page numbers that were approved")
+    was = json.loads(data)
+    if was["frozen"] != a.frozen_sha256:
+        raise SystemExit("the page numbers are for other questions")
     a.out.mkdir(mode=0o700)
-    (a.out / "started.json").write_text(json.dumps({"frozen": a.frozen_sha256, "ids": a.ids_sha256}) + "\n")
+    q.keep(a.out / "started.json", json.dumps({"frozen": a.frozen_sha256, "ids": a.ids_sha256}).encode())
     began = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    today, requests = fetch(names, json.loads(data))
-    data = (json.dumps({"frozen": a.frozen_sha256, "ids": a.ids_sha256, "began": began, "requests": requests, "code": q.code(), "today": today},
-                       indent=0, sort_keys=True, ensure_ascii=False) + "\n").encode()
-    (a.out / "editors.json").write_bytes(data)
+    today, requests = fetch(names, was["ids"])
+    data = (json.dumps({"frozen": a.frozen_sha256, "ids": a.ids_sha256, "commit": a.commit, "began": began, "requests": requests, "code": q.code("editors.py"),
+                        "today": today}, indent=0, sort_keys=True, ensure_ascii=False) + "\n").encode()
+    q.keep(a.out / "editors.json", data)
     print(json.dumps({"editors.json": q.sha(data), "categories": len(today), "requests": requests}))
 
 

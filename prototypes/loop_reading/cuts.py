@@ -140,7 +140,7 @@ def outside(rows):
                 "at least one link of it went": sum(any(k[i] in s["taken out"] for i in c["cut"]) for k, c, s in both)}
     sure, unsure = count([v for v in rows if v[1]["sure"]]), count([v for v in rows if not v[1]["sure"]])
     n, hit = sure["settled by both"], sure["the chosen cut was made by editors"]
-    return {"by page number": sure, "a number is missing, decides nothing": unsure,
+    return {"by page number and name": sure, "renamed or without a number, decides nothing": unsure,
             "verdict": "no outside check, too few" if n < EDITORS_LEAST else "passes" if hit >= EDITORS_BAR * n else "fails"}
 
 
@@ -202,11 +202,11 @@ def main(argv=None):
     if q.sha(data) != a.answers_sha256 or q.sha(seen) != a.editors_sha256:
         raise SystemExit("these aren't the answers, or what came from Wikipedia, that were approved")
     seen = json.loads(seen)
-    if seen["frozen"] != a.frozen_sha256 or seen["code"] != q.code():
+    if seen["frozen"] != a.frozen_sha256 or seen["code"] != q.code("editors.py"):
         raise SystemExit("what came from Wikipedia is for other questions, or from other code")
     a.out.mkdir(mode=0o700)                             # refuses a second try
     result, knots = work_out(items, key, json.loads(data), seen["today"])
-    bound = {"frozen": a.frozen_sha256, "answers": a.answers_sha256, "editors": a.editors_sha256, "code": q.code()}
+    bound = {"frozen": a.frozen_sha256, "answers": a.answers_sha256, "editors": a.editors_sha256, "code": q.code("cuts.py", "editors.py")}
     (a.out / "cuts.json").write_bytes(q.dump([{"bound to": bound, "knots": knots}]))
     listed = table(key, knots, result)
     if listed:

@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Ask the two readers, each in clean sessions: Claude Sonnet and GPT-6.1 Terra. Sends messages on the signed-in accounts.
 
-    python3 readers.py probe                                                       once: one harmless word from each
-    python3 readers.py read QUESTIONS --frozen-sha256 HEX --probe-sha256 HEX       once: all questions
+    python3 readers.py probe --commit HASH                                                       once: one harmless word, twice from each
+    python3 readers.py read QUESTIONS --frozen-sha256 HEX --probe-sha256 HEX --commit HASH       once: all questions
+    python3 readers.py audit QUESTIONS --frozen-sha256 HEX --receipt-sha256 HEX                  the answers again, from the kept logs alone
 
 See docs/proposals/REAL_LOOPS_READING_PLAN.md. WORK is always the same folder, so there is no second run. Every session starts in an
 empty folder. Its whole log is kept and has to show one turn with one answer, the right model and no tool. Anything else stops
 everything, and so does an error. Only a whole, clean answer in another form lets that one packet go to one more session.
-Codex doesn't name the model in what it prints, so its own record of the session is read too. Nothing of the answers is printed.
+Codex doesn't name the model in what it prints, so its own record of the session is read too.
+
+The probe also fixes the frame: the program's file and version, and everything that a session holds before the message. Each later
+session has to have the same. Two probes of each reader show whether that holds still. Nothing of the answers is printed.
 """
 from __future__ import annotations
 
@@ -15,6 +19,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,6 +38,9 @@ CODEX = ["codex", "exec", "--json", "--ignore-user-config", "--ignore-rules", "-
          "--disable", "shell_tool", "--disable", "apps", "--disable", "hooks", "--disable", "multi_agent", "--disable", "view_image", "-"]
 COMMANDS = {"claude": summaries.COMMAND, "terra": CODEX}
 PROBE, READY = summaries.PROBE, summaries.READY
+# What Codex may note in its record beside the messages. Any other kind stops the reading.
+EVENTS = {"task_started", "turn_started", "user_message", "agent_message", "agent_reasoning", "token_count", "task_complete", "turn_complete"}
+ENDS = ("try", "end", "log", "aside", "record")
 
 
 def need(ok, what):
@@ -58,28 +66,59 @@ def codex_record(log):
     return found[0].read_bytes()
 
 
-def run(reader, text):
-    """One new session in an empty folder: (exit code, what it printed, what it printed on the side, Codex's record of it)."""
+def program(reader):
+    """The program behind a reader: its file, that file's hash and its version."""
+    found = shutil.which(COMMANDS[reader][0])
+    need(found, f"{COMMANDS[reader][0]} isn't installed")
+    path = os.path.realpath(found)
+    version = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=60)
+    need(version.returncode == 0 and version.stdout.strip(), "the program doesn't tell its version")
+    return {"path": path, "sha256": q.sha(Path(path).read_bytes()), "version": version.stdout.strip()}
+
+
+def run(reader, text, path):
+    """One new session in an empty folder: (exit code, that folder, what it printed, what it printed on the side, Codex's record of it)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
     with tempfile.TemporaryDirectory() as empty:
         try:
-            p = subprocess.run(COMMANDS[reader], input=text.encode(), cwd=empty, env=env, capture_output=True, timeout=TIMEOUT)
+            p = subprocess.run([path, *COMMANDS[reader][1:]], input=text.encode(), cwd=empty, env=env, capture_output=True, timeout=TIMEOUT)
         except subprocess.TimeoutExpired as e:
-            return None, e.stdout or b"", e.stderr or b"", b""
+            return None, empty, e.stdout or b"", e.stderr or b"", b""
     record, aside = b"", p.stderr
     if reader == "terra" and p.returncode == 0:
         try:
             record = codex_record(p.stdout)
         except SystemExit as e:                         # kept first, and refused after that
             aside += f"\n{e}\n".encode()
-    return p.returncode, p.stdout, aside, record
+    return p.returncode, empty, p.stdout, aside, record
 
 
-def claude_heard(log, record, text):
-    return summaries.heard(log)
+CHANGES = {"session_id", "uuid", "id", "turn_id", "timestamp", "current_date"}
 
 
-def terra_heard(log, record, text):
+def still(what, folder):
+    """The same thing without what differs from one session to the next: the empty folder, numbers of sessions and turns, and the time."""
+    if isinstance(what, dict):
+        return {k: still(v, folder) for k, v in what.items() if k not in CHANGES}
+    if isinstance(what, (list, tuple)):
+        return [still(v, folder) for v in what]
+    if isinstance(what, str):
+        name = os.path.basename(folder)
+        return re.sub(r"<current_date>.*?</current_date>", "<current_date/>", what.replace(folder, "FOLDER").replace(name, "FOLDER"))
+    return what
+
+
+def frame(what, folder):
+    return q.sha(json.dumps(still(what, folder), sort_keys=True))
+
+
+def claude_heard(log, record, text, folder):
+    reply, who = summaries.heard(log)
+    need(record == b"", "a record that doesn't belong to it")
+    return reply, {**who, "frame": frame(json.loads(log.splitlines()[0]), folder)}
+
+
+def terra_heard(log, record, text, folder):
     """(the answer, what the two logs say about the session). They have to tell of one turn with the message, maybe thinking, and the answer."""
     try:
         events = lines(log, "the log")
@@ -90,19 +129,23 @@ def terra_heard(log, record, text):
         need(len(said) == 1 and said[0].strip(), "not one answer")
         need(record, "Codex's own record of it wasn't found")
         rows = lines(record, "the record")
-        metas, turns = [r["payload"] for r in rows if r["type"] == "session_meta"], [r["payload"] for r in rows if r["type"] == "turn_context"]
-        need(len(metas) == 1 and metas[0]["id"] == events[0]["thread_id"], "the record is of another session")
-        need({r["type"] for r in rows} <= {"session_meta", "turn_context", "response_item", "event_msg", "world_state"}, "the record holds something unknown")
-        need(turns and {t["model"] for t in turns} == {TERRA}, "the model")
-        parts = [r["payload"] for r in rows if r["type"] == "response_item"]
+        meta, turn = ([v["payload"] for v in rows if v["type"] == kind] for kind in ("session_meta", "turn_context"))
+        need(len(meta) == 1 and rows[0]["type"] == "session_meta" and meta[0]["id"] == events[0]["thread_id"], "the record is of another session")
+        need(len(turn) == 1, f"{len(turn)} turns")
+        need(turn[0]["model"] == TERRA, "the model")
+        need({v["type"] for v in rows} <= {"session_meta", "turn_context", "response_item", "event_msg", "world_state"}, "the record holds something unknown")
+        need({v["payload"]["type"] for v in rows if v["type"] == "event_msg"} <= EVENTS, "something else happened in it")
+        parts = [v["payload"] for v in rows if v["type"] == "response_item"]
         need({v["type"] for v in parts} <= {"message", "reasoning"}, "a tool was asked for")
-        words = {role: ["".join(c.get("text", "") for c in v["content"]) for v in parts if v["type"] == "message" and v["role"] == role]
-                 for role in ("user", "developer", "assistant")}
-        need(all(v["role"] in words for v in parts if v["type"] == "message"), "a message from someone unknown")
-        need(sum(w.strip() == text.strip() for w in words["user"]) == 1 and words["user"][-1].strip() == text.strip(), "not the message that was sent")
-        need(not any("AGENTS.md" in w or "<INSTRUCTIONS>" in w for w in words["user"][:-1] + words["developer"]), "it was given someone's notes")
-        need([w.strip() for w in words["assistant"]] == [said[0].strip()], "the answer isn't the one it gave")
-        return said[0], {"model": TERRA, "version": metas[0]["cli_version"], "session": metas[0]["id"]}
+        words = [(v["role"], "".join(c["text"] for c in v["content"])) for v in parts if v["type"] == "message"]
+        at = [i for i, v in enumerate(words) if v == ("user", text)]
+        need(len(at) == 1, "not the message that was sent, once and word for word")
+        need(words[at[0] + 1:] == [("assistant", said[0])], "after the message comes something else than the one answer")
+        before = words[:at[0]]
+        need({role for role, _ in before} <= {"user", "developer", "system"}, "it had answered before")
+        need(not any("AGENTS.md" in w or "<INSTRUCTIONS>" in w for _, w in before), "it was given someone's notes")
+        held = [before, meta[0], turn[0], [v["payload"] for v in rows if v["type"] == "world_state"]]
+        return said[0], {"model": TERRA, "version": meta[0]["cli_version"], "session": meta[0]["id"], "frame": frame(held, folder)}
     except (KeyError, TypeError, IndexError, AttributeError):
         raise SystemExit("not a clean session: the logs have another form") from None
 
@@ -111,22 +154,23 @@ HEARD = {"claude": claude_heard, "terra": terra_heard}
 
 
 def told(work, name, reader, text):
-    """(the answer of a try, what the receipt says of it), from the logs that were kept."""
-    sent, log, record = json.loads((work / f"{name}.try").read_bytes()), (work / f"{name}.log").read_bytes(), (work / f"{name}.record").read_bytes()
+    """(the answer of a try, what the receipt says of it), from what was kept of it."""
+    sent, end, log, aside, record = ((work / f"{name}.{e}").read_bytes() for e in ENDS)
+    sent, end = json.loads(sent), json.loads(end)
     if sent["message"] != q.sha(text) or sent["reader"] != reader:
         raise SystemExit(f"{name}: another message was sent")
-    reply, who = HEARD[reader](log, record, text)
-    return reply, {"name": name, **sent, **who, "log": q.sha(log), "record": q.sha(record), "answer": q.sha(reply)}
+    if end["status"] != 0:
+        raise SystemExit(f"{name}: " + ("no answer in time" if end["status"] is None else f"the program stopped with {end['status']}"))
+    reply, who = HEARD[reader](log, record, text, end["folder"])
+    return reply, {"name": name, **sent, **who, "log": q.sha(log), "aside": q.sha(aside), "record": q.sha(record), "answer": q.sha(reply)}
 
 
-def ask(work, name, reader, text, runner):
-    """One try, written down before it's sent. All that the program said is kept, however it ends."""
+def ask(work, name, reader, text, runner, path):
+    """One try, written down before it's sent. All that the program said is kept, however it ends, and only then looked at."""
     summaries.new(work / f"{name}.try", {"reader": reader, "began": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "message": q.sha(text)})
-    status, log, aside, record = runner(reader, text)
-    for end, data in (("log", log), ("aside", aside), ("record", record)):
+    status, folder, log, aside, record = runner(reader, text, path)
+    for end, data in (("log", log), ("aside", aside), ("record", record), ("end", {"status": status, "folder": folder})):
         summaries.new(work / f"{name}.{end}", data)
-    if status != 0:
-        raise SystemExit(f"{name}: " + ("no answer in time" if status is None else f"the program stopped with {status}"))
     return told(work, name, reader, text)
 
 
@@ -138,94 +182,124 @@ def answers(reply, packet):
     return {i: m[2].casefold() for i, m in zip(packet, got)}
 
 
-def probe(work, runner=run):
+PROBES = [(reader, f"probe_{reader}_{n}") for n in (1, 2) for reader in q.READERS]
+WHO = ("model", "version", "frame")
+
+
+def known(tries):
+    """{reader: what every session of it has to have}, from the probes. Stops unless both of a reader's agree."""
+    out = {}
+    for t in tries:
+        if out.setdefault(t["reader"], {k: t[k] for k in WHO}) != {k: t[k] for k in WHO}:
+            raise SystemExit(f"{t['reader']}: its two probes differ in {[k for k in WHO if out[t['reader']][k] != t[k]]}")
+    if len({t["session"] for t in tries}) != len(tries):
+        raise SystemExit("an old session")
+    return out
+
+
+def probe(work, commit, runner=run, programs=program):
     work.mkdir(mode=0o700)
-    out = {"commands": COMMANDS, "code": q.code(), "tries": []}
-    for reader in q.READERS:
-        reply, got = ask(work, f"probe_{reader}", reader, PROBE, runner)
+    using, tries = {reader: programs(reader) for reader in q.READERS}, []
+    summaries.new(work / "probe_started.json", {"commit": commit, "programs": using})
+    for reader, name in PROBES:
+        reply, got = ask(work, name, reader, PROBE, runner, using[reader]["path"])
         if reply.strip() != READY:
             raise SystemExit(f"{reader}: not the word that was asked for")
-        out["tries"].append(got)
-    return summaries.new(work / "probe.json", out)
+        tries.append(got)
+    return summaries.new(work / "probe.json", {"commit": commit, "programs": using, "commands": COMMANDS, "code": q.code("readers.py"), "tries": tries, "has": known(tries)})
 
 
 def probed(work, want):
-    """{reader: (model, version)} of the probe with this hash, read again from its logs."""
+    """The probe with this hash, followed again from its logs."""
     data = (work / "probe.json").read_bytes()
     if q.sha(data) != want:
         raise SystemExit("this isn't the probe that was approved")
-    was = json.loads(data)
-    if was["commands"] != COMMANDS or was["code"] != q.code() or [told(work, t["name"], t["reader"], PROBE)[1] for t in was["tries"]] != was["tries"]:
+    was, tries = json.loads(data), []
+    for reader, name in PROBES:
+        reply, got = told(work, name, reader, PROBE)
+        if reply.strip() != READY:
+            raise SystemExit(f"{name}: not the word that was asked for")
+        tries.append(got)
+    if was["commands"] != COMMANDS or was["code"] != q.code("readers.py") or was["tries"] != tries or was["has"] != known(tries):
         raise SystemExit("the probe was made with other code or commands, or its logs have changed")
-    return {t["reader"]: (t["model"], t["version"]) for t in was["tries"]}, {t["session"] for t in was["tries"]}
+    return was
 
 
-def read(folder, want, probe_sha, work, runner=run):
-    items, key, _ = q.load(folder, want)
-    who, seen = probed(work, probe_sha)
-    summaries.new(work / "reading_started.json", {"frozen": want, "probe": probe_sha})
-    got, tries = {r: {} for r in q.READERS}, []
+def follow(items, key, was, hear):
+    """(every answer, all tries), in the one order that's allowed. `hear(name, reader, message)` asks, or reads what was kept. So asking and
+    checking go by the same rules: each session new, and the same program, model and frame as in the probe."""
+    got, tries, seen = {r: {} for r in q.READERS}, [], {t["session"] for t in was["tries"]}
     for n in range(max(len(v) for v in key["packets"].values())):
         for reader in q.READERS:                        # in turn, so that trouble with either shows early
             packet = key["packets"][reader][n]
-            text = q.message(packet, items)
             for name in (f"{reader}_{n:02}", f"{reader}_{n:02}_again"):
-                reply, told_of = ask(work, name, reader, text, runner)
-                if (told_of["model"], told_of["version"]) != who[reader] or told_of["session"] in seen:
-                    raise SystemExit(f"{name}: not the model and version of the probe, or an old session")
-                seen.add(told_of["session"])
+                reply, of = hear(name, reader, q.message(packet, items))
+                if of["session"] in seen:
+                    raise SystemExit(f"{name}: an old session")
+                if {k: of[k] for k in WHO} != was["has"][reader]:
+                    raise SystemExit(f"{name}: not as in the probe: {[k for k in WHO if of[k] != was['has'][reader][k]]}")
+                seen.add(of["session"])
                 found = answers(reply, packet)
-                tries.append({**told_of, "packet": n, "in form": found is not None})
+                tries.append({**of, "packet": n, "in form": found is not None})
                 if found is not None:
                     break
             else:
                 raise SystemExit(f"{reader}_{n:02}: twice in another form")
             got[reader] |= found
-            print(f"{reader}: {n + 1} of {len(key['packets'][reader])}", file=sys.stderr, flush=True)
+    return got, tries
+
+
+def read(folder, want, probe_sha, commit, work, runner=run, programs=program):
+    items, key, _ = q.load(folder, want)
+    was = probed(work, probe_sha)
+    if was["programs"] != {reader: programs(reader) for reader in q.READERS}:
+        raise SystemExit("a program isn't the one of the probe any more")
+    summaries.new(work / "reading_started.json", {"frozen": want, "probe": probe_sha, "commit": commit})
+
+    def hear(name, reader, text):
+        print(name, file=sys.stderr, flush=True)
+        return ask(work, name, reader, text, runner, was["programs"][reader]["path"])
+    got, tries = follow(items, key, was, hear)
     done = summaries.new(work / "answers.json", got)
-    return summaries.new(work / "receipt.json", {"frozen": want, "probe": probe_sha, "answers": done, "code": q.code(), "tries": tries})
+    return summaries.new(work / "receipt.json", {"frozen": want, "probe": probe_sha, "commit": commit, "answers": done, "code": q.code("readers.py"), "tries": tries})
 
 
 def audit(folder, want, work, receipt_sha):
-    """The answers, made again from the kept logs. Stops unless the receipt with this hash says the same."""
+    """The answers, followed again from the kept logs by the rules of the reading. Stops unless the receipt with this hash says the same, and unless
+    the folder holds the files of these tries and no others."""
     items, key, _ = q.load(folder, want)
     data, kept = (work / "receipt.json").read_bytes(), (work / "answers.json").read_bytes()
-    was = json.loads(data)
-    if q.sha(data) != receipt_sha or was["frozen"] != want or was["code"] != q.code() or was["answers"] != q.sha(kept):
+    said = json.loads(data)
+    if q.sha(data) != receipt_sha or said["frozen"] != want or said["code"] != q.code("readers.py") or said["answers"] != q.sha(kept):
         raise SystemExit("this isn't the receipt that was approved, or its answers")
-    probed(work, was["probe"])
-    got, wanted = {r: {} for r in q.READERS}, {(r, n) for r in q.READERS for n in range(len(key["packets"][r]))}
-    for t in was["tries"]:
-        packet = key["packets"][t["reader"]][t["packet"]]
-        reply, told_of = told(work, t["name"], t["reader"], q.message(packet, items))
-        found = answers(reply, packet)
-        if {**told_of, "packet": t["packet"], "in form": found is not None} != t:
-            raise SystemExit(f"{t['name']}: the log doesn't fit the receipt")
-        if found is not None:
-            wanted.remove((t["reader"], t["packet"]))
-            got[t["reader"]] |= found
-    if wanted or got != json.loads(kept):
-        raise SystemExit("the answers don't follow from the logs")
+    got, tries = follow(items, key, probed(work, said["probe"]), lambda name, reader, text: told(work, name, reader, text))
+    if got != json.loads(kept) or tries != said["tries"]:
+        raise SystemExit("the answers or the receipt don't follow from the logs")
+    names = [name for _, name in PROBES] + [t["name"] for t in tries]
+    there = {f"{name}.{e}" for name in names for e in ENDS} | {"probe_started.json", "probe.json", "reading_started.json", "answers.json", "receipt.json"}
+    if {f.name for f in work.iterdir()} != there:
+        raise SystemExit("the folder holds other files than those of the reading")
     return got
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="what", required=True)
-    sub.add_parser("probe")
-    for name in ("read", "audit"):
+    for name, more in (("probe", ("--commit",)), ("read", ("--frozen-sha256", "--probe-sha256", "--commit")), ("audit", ("--frozen-sha256", "--receipt-sha256"))):
         p = sub.add_parser(name)
-        p.add_argument("questions", type=Path)
-        p.add_argument("--frozen-sha256", required=True)
-        p.add_argument("--probe-sha256" if name == "read" else "--receipt-sha256", required=True)
+        if name != "probe":
+            p.add_argument("questions", type=Path)
+        for m in more:
+            p.add_argument(m, required=True)
     a = ap.parse_args(argv)
+    if a.what == "audit":
+        print(json.dumps({"answers": {r: len(v) for r, v in audit(a.questions, a.frozen_sha256, WORK, a.receipt_sha256).items()}}))
+        return
+    q.at_commit(a.commit)
     if a.what == "probe":
-        print(json.dumps({"probe.json": probe(WORK)}))
-    elif a.what == "read":
-        print(json.dumps({"receipt.json": read(a.questions, a.frozen_sha256, a.probe_sha256, WORK)}))
+        print(json.dumps({"probe.json": probe(WORK, a.commit)}))
     else:
-        got = audit(a.questions, a.frozen_sha256, WORK, a.receipt_sha256)
-        print(json.dumps({"answers": {r: len(v) for r, v in got.items()}}))
+        print(json.dumps({"receipt.json": read(a.questions, a.frozen_sha256, a.probe_sha256, a.commit, WORK)}))
 
 
 if __name__ == "__main__":

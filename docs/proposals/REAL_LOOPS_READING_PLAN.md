@@ -50,9 +50,9 @@ A pair of categories is shown once, whichever way it's recorded, and even if bot
 
 Both were John's choice. Each gets all questions in an order of its own, 30 to a session, so about 36 sessions each on his own
 plans. Neither may look anything up. Codex has no documented switch for that, so its log has to show that no tool was used. Before
-any question is sent, a session of each has to answer one harmless word, and its log has to be clean. The exact model, the
-program's version, its settings and what a clean log looks like are fixed by then. **If Terra can't be reached cleanly, nothing is
-sent,** and John picks another second reader. Gemini worked that way before.
+any question is sent, two sessions of each have to answer one harmless word, and their logs have to be clean and alike. The exact
+model, the program's version, its settings and what a clean log looks like are fixed by then. **If Terra can't be reached cleanly,
+nothing is sent,** and John picks another second reader. Gemini worked that way before.
 
 **Anything unexpected stops the reading:** a tool, a log that's incomplete, another model, or an error from the provider. There's
 one exception. If a session is complete and clean but its answers aren't in the form that was asked, that one packet goes to one
@@ -72,9 +72,10 @@ list.** They catch a reader who can't do this, and don't show how often it's rig
    Gemini 17, so this can fail.
 3. **What editors did since.** Some of these loops will have been broken by Wikipedia's editors since April. Today's parents of
    the 1,000 or so categories are read once from Wikipedia, and kept unopened until the answers are in.
-   - Categories are matched by their page number, so a new name or a redirect isn't taken for a removed link. Where April's number
-     isn't at hand, the category is asked for by name, and its knot is shown apart and doesn't count for the bar. Knots with a
-     category that's deleted or can't be found are left out and counted. If the reading is incomplete, it stops.
+   - Categories are matched by their page number. After a renaming an old name can stay behind in a page, so a link can look
+     removed when it isn't. So only knots where every category still has April's name count for the bar. Those with a new name, or
+     without a number, are shown apart. Knots with a category that's deleted or can't be found are left out and counted. If the
+     reading is incomplete, it stops.
    - Editors have settled a knot if the links that it has today, new ones included, leave no loop.
    - The models match if **every** link of the cut that was chosen is among those that editors took out. How often one that's just
      as good fits is shown apart.

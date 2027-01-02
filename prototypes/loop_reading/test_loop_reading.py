@@ -48,7 +48,8 @@ def test_what_is_asked(made):
     items, key, _ = made
     rows, by = key["rows"], {i["id"]: i for i in items}
     kinds = [r["kind"] for r in rows.values()]
-    assert (kinds.count("again"), kinds.count("plain"), len(key["knots"]), key["filed under itself"], key["not now"]) == (40, 30, 60, ["Alone"], [20])
+    assert (kinds.count("again"), kinds.count("plain"), len(key["knots"]), key["filed under itself"]) == (40, 30, 60, ["Alone"])
+    assert (key["sizes"]["1"], key["sizes"]["20"], sum(key["sizes"].values())) == (1, 1, 62)
     links = [tuple(v) for k in key["knots"] for v in k["links"]]
     asked = {frozenset((r["first"], r["second"])) for r in rows.values() if r["kind"] == "question"}
     assert asked == {frozenset(v) for v in links} and kinds.count("question") == len(asked)
@@ -98,6 +99,8 @@ def test_the_same_graph_gives_the_same_questions(made):
     titles, p, c, _ = graph()
     items, key = q.build(titles, p, c, PLAIN)
     assert q.dump(items) == q.dump(made[0]) and q.dump([key]) == q.dump([made[1]])
+    with pytest.raises(SystemExit, match="there twice"):
+        q.build(titles, p, c, {**PLAIN, "neither": PLAIN["neither"] + [PLAIN["under"][0][::-1]]})
     with pytest.raises(SystemExit, match="plain cases"):
         q.build(titles, p, c, {**PLAIN, "neither": PLAIN["neither"][:5]})
     text = q.message(key["packets"]["claude"][0], {i["id"]: i for i in items})
@@ -112,8 +115,11 @@ def truth(row, depth):
     return "1 under 2" if a > b else "2 under 1"
 
 
+FOLDER = "/tmp/empty{}"
+
+
 def claude_log(reply, n, model=readers.summaries.MODEL, **first):
-    start = {"type": "system", "subtype": "init", "tools": [], "mcp_servers": [], "model": model, "claude_code_version": "2.1", **first}
+    start = {"type": "system", "subtype": "init", "tools": [], "mcp_servers": [], "model": model, "claude_code_version": "2.1", "cwd": FOLDER.format(n), **first}
     said = {"type": "assistant", "message": {"id": "m", "model": model, "content": [{"type": "text", "text": reply}]}}
     end = {"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "result": reply}
     return q.dump([{**v, "session_id": f"c{n}"} for v in (start, said, end)])
@@ -123,12 +129,13 @@ def message(role, text):
     return {"type": "response_item", "payload": {"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]}}
 
 
-def terra_log(reply, n, text, model=readers.TERRA, notes="<environment_context>", extra=(), more=()):
+def terra_log(reply, n, text, model=readers.TERRA, notes="<environment_context>{}<current_date>{}</current_date>", extra=(), more=(), after=(), turns=1):
     who = f"{n:08}-0000-0000-0000-000000000000"
     log = [{"type": "thread.started", "thread_id": who}, {"type": "turn.started"}, *extra,
            {"type": "item.completed", "item": {"type": "agent_message", "text": reply}}, {"type": "turn.completed", "usage": {}}]
-    record = [{"type": "session_meta", "payload": {"id": who, "cli_version": "0.160.0"}}, {"type": "turn_context", "payload": {"model": model}},
-              message("user", notes), message("user", text), {"type": "event_msg", "payload": {}}, *more, message("assistant", reply)]
+    record = [{"type": "session_meta", "payload": {"id": who, "cli_version": "0.160.0", "cwd": FOLDER.format(n)}},
+              *[{"type": "turn_context", "payload": {"model": model, "turn_id": f"t{n}"}}] * turns, message("user", notes.format(FOLDER.format(n), n)),
+              message("user", text), {"type": "event_msg", "payload": {"type": "task_started"}}, *more, message("assistant", reply), *after]
     return q.dump(log), q.dump(record)
 
 
@@ -137,7 +144,7 @@ class Stand:
     def __init__(self, key, answer, spoil=None):
         self.key, self.answer, self.spoil, self.n, self.seen = key, answer, spoil or {}, 0, []
 
-    def __call__(self, reader, text):
+    def __call__(self, reader, text, path):
         self.n += 1
         if text == readers.PROBE:
             reply = "ready"
@@ -145,9 +152,9 @@ class Stand:
             packet = next(p for p in self.key["packets"][reader] if q.message(p, self.items) == text)
             reply = "\n".join(f"{i}. {self.answer(reader, self.key['rows'][k])}" for i, k in enumerate(packet, 1))
         self.seen.append(reader)
-        if self.n in self.spoil:
-            return self.spoil[self.n](reader, text, reply, self.n)
-        return self.whole(reader, text, reply)
+        assert path == f"/bin/{reader}"
+        status, log, aside, record = self.spoil[self.n](reader, text, reply, self.n) if self.n in self.spoil else self.whole(reader, text, reply)
+        return status, FOLDER.format(self.n), log, aside, record
 
     def whole(self, reader, text, reply):
         if reader == "claude":
@@ -159,13 +166,24 @@ class Stand:
 @pytest.fixture
 def setup(made, tmp_path):
     items, key, depth = made
-    want = q.save(tmp_path / "questions", items, key, {"graph": "g", "plain": "p"})
+    want = q.save(tmp_path / "questions", items, key, {"graph": "g", "plain": "p", "commit": "c"})
 
     def start(answer, spoil=None):
         stand = Stand(key, answer, spoil)
         stand.items = {i["id"]: i for i in items}
         return stand, tmp_path / "questions", want, tmp_path / "work"
     return start, key, depth
+
+
+PROGRAMS = lambda reader: {"path": f"/bin/{reader}", "sha256": "h", "version": "1"}
+
+
+def probe(work, stand):
+    return readers.probe(work, "c", stand, PROGRAMS)
+
+
+def read(folder, want, done, work, stand):
+    return readers.read(folder, want, done, "c", work, stand, PROGRAMS)
 
 
 def wikipedia(key, removed, ids, renamed=(), gone=()):
@@ -198,8 +216,7 @@ def wrong_links(key, depth):
 def test_a_whole_rehearsal(setup):
     start, key, depth = setup
     stand, folder, want, work = start(lambda reader, row: truth(row, depth))
-    probe = readers.probe(work, stand)
-    receipt = readers.read(folder, want, probe, work, stand)
+    receipt = read(folder, want, probe(work, stand), work, stand)
     answers = readers.audit(folder, want, work, receipt)
     assert stand.seen[:6] == ["claude", "terra"] * 3
     names, back = editors.members(key), wrong_links(key, depth)
@@ -209,9 +226,9 @@ def test_a_whole_rehearsal(setup):
     result, knots = cuts.work_out(items, key2, answers, today)
     assert result["list"] and result["knots"] == {"settled": 60, "open": 0, "too tangled": 0} and all(v["passes"] for v in result["readers"].values())
     assert {tuple(k["links"][i]) for k in knots for i in k["cut"]} == back and result["links that go"] == 60
-    assert result["editors"]["by page number"] == {"knots": 59, "every category is still there": 58, "settled by editors": 58, "settled by both": 58,
-                                                   "the chosen cut was made by editors": 58, "one just as good was": 58, "at least one link of it went": 58}
-    assert result["editors"]["a number is missing, decides nothing"]["knots"] == 1 and result["editors"]["verdict"] == "passes"
+    assert result["editors"]["by page number and name"] == {"knots": 58, "every category is still there": 57, "settled by editors": 57, "settled by both": 57,
+                                                            "the chosen cut was made by editors": 57, "one just as good was": 57, "at least one link of it went": 57}
+    assert result["editors"]["renamed or without a number, decides nothing"]["knots"] == 2 and result["editors"]["verdict"] == "passes"
     listed = cuts.table(key2, knots, result)
     assert listed.count("\n") == 62 and "Alone\tAlone\tfiled under itself" in listed
     assert requests > 2
@@ -222,7 +239,7 @@ def test_readers_who_guess_give_no_list(setup):
     start, key, depth = setup
     rng = random.Random(1)
     stand, folder, want, work = start(lambda reader, row: truth(row, depth) if reader == "claude" else rng.choice(q.SAYS))
-    answers = readers.audit(folder, want, work, readers.read(folder, want, readers.probe(work, stand), work, stand))
+    answers = readers.audit(folder, want, work, read(folder, want, probe(work, stand), work, stand))
     ids = {n: i for i, n in enumerate(editors.members(key))}
     today, _ = editors.fetch(editors.members(key), ids, wikipedia(key, set(), ids), 0)
     result, knots = cuts.work_out(*q.load(folder, want)[:2], answers, today)
@@ -253,38 +270,55 @@ def test_editors_who_cut_elsewhere_stop_the_list(setup):
     (2, lambda r, t, a, n: (0, *(lambda v: (v[0][:-30], b"", v[1]))(terra_log(a, n, t))), "cut short"),
     (2, lambda r, t, a, n: (0, *(lambda v: (v[0], b"", v[1]))(terra_log(a, n, t + " more"))), "not the message"),
     (2, lambda r, t, a, n: (0, terra_log(a, n, t)[0], b"", terra_log(a, 9, t)[1]), "another session"),
+    (2, lambda r, t, a, n: (0, *(lambda v: (v[0], b"", v[1]))(terra_log(a, n, t, turns=2))), "2 turns"),
+    (2, lambda r, t, a, n: (0, *(lambda v: (v[0], b"", v[1]))(terra_log(a, n, t, more=[message("user", "And another thing")]))), "something else than"),
+    (2, lambda r, t, a, n: (0, *(lambda v: (v[0], b"", v[1]))(terra_log(a, n, t, after=[message("assistant", "more")]))), "something else than"),
+    (2, lambda r, t, a, n: (0, *(lambda v: (v[0], b"", v[1]))(terra_log(a, n, t, more=[message("user", t)]))), "once and word for word"),
+    (2, lambda r, t, a, n: (0, *(lambda v: (v[0], b"", v[1]))(terra_log(a, n, t, more=[{"type": "event_msg", "payload": {"type": "web_search_begin"}}]))), "something else happened"),
+    (3, lambda r, t, a, n: (0, claude_log(a, n, permissionMode="other"), b"", b""), "differ in .'frame'"),
+    (4, lambda r, t, a, n: (0, *(lambda v: (v[0], b"", v[1]))(terra_log(a, n, t, notes="Be brief."))), "differ in .'frame'"),
+    (3, lambda r, t, a, n: (0, claude_log(a, 1, cwd=FOLDER.format(3)), b"", b""), "an old session"),
     (2, lambda r, t, a, n: (0, terra_log(a, n, t)[0], b"", b""), "wasn't found"),
-    (2, lambda r, t, a, n: (0, terra_log(a, n, t)[0], b"", terra_log("other", n, t)[1]), "isn't the one it gave")])
+    (2, lambda r, t, a, n: (0, terra_log(a, n, t)[0], b"", terra_log("other", n, t)[1]), "something else than the one answer")])
 def test_a_probe_that_is_not_clean_stops(setup, at, spoil, why):
     start, _, depth = setup
     stand, _, _, work = start(lambda reader, row: truth(row, depth), {at: spoil})
     with pytest.raises(SystemExit, match=why):
-        readers.probe(work, stand)
-    assert not (work / "probe.json").exists() and (work / f"probe_{q.READERS[at - 1]}.log").exists()
+        probe(work, stand)
+    assert not (work / "probe.json").exists() and (work / f"{readers.PROBES[at - 1][1]}.log").exists()
     with pytest.raises(FileExistsError):
-        readers.probe(work, stand)
+        probe(work, stand)
 
 
 def test_another_form_gets_one_more_session_and_an_error_none(setup, tmp_path):
     start, key, depth = setup
     bad = lambda r, t, a, n: (0, claude_log("Here you are:\n" + a, n), b"", b"")
-    stand, folder, want, work = start(lambda reader, row: truth(row, depth), {3: bad})
-    probe = readers.probe(work, stand)
-    receipt = readers.read(folder, want, probe, work, stand)
+    stand, folder, want, work = start(lambda reader, row: truth(row, depth), {5: bad})
+    done = probe(work, stand)
+    receipt = read(folder, want, done, work, stand)
     assert (work / "claude_00_again.log").exists() and not (work / "terra_00_again.log").exists()
     assert readers.audit(folder, want, work, receipt)["claude"] == {i: truth(r, depth) for i, r in key["rows"].items()}
     with pytest.raises(FileExistsError):
-        readers.read(folder, want, probe, work, stand)
-    log = work / "terra_01.log"
-    log.write_bytes(log.read_bytes().replace(b"1 under 2", b"2 under 1", 1))
-    with pytest.raises(SystemExit):
+        read(folder, want, done, work, stand)
+    (work / "stray").write_text("x")
+    with pytest.raises(SystemExit, match="other files"):
         readers.audit(folder, want, work, receipt)
-    for spoil, why in (({3: bad, 4: bad}, "twice in another form"), ({3: lambda *v: (1, b"", b"", b"")}, "stopped with 1"),
-                       ({3: lambda r, t, a, n: (0, claude_log(a, 1), b"", b"")}, "an old session")):
+    (work / "stray").unlink()
+    for name, old, new, why in (("terra_01.log", b"1 under 2", b"2 under 1", "something else than"), ("claude_02.end", b"0", b"1", "stopped with 1"),
+                                ("claude_02.log", b"c", b"d", "can't be read|clean session"), ("probe_terra_2.record", b"0.160.0", b"0.161.0", "logs have changed")):
+        was = (work / name).read_bytes()
+        (work / name).write_bytes(was.replace(old, new, 1))
+        with pytest.raises(SystemExit, match=why):
+            readers.audit(folder, want, work, receipt)
+        (work / name).write_bytes(was)
+    assert len(readers.audit(folder, want, work, receipt)) == 2
+    for spoil, why in (({5: bad, 6: bad}, "twice in another form"), ({5: lambda *v: (1, b"", b"", b"")}, "stopped with 1"),
+                       ({5: lambda r, t, a, n: (0, claude_log(a, 1), b"", b"")}, "an old session"),
+                       ({5: lambda r, t, a, n: (0, claude_log(a, n, claude_code_version="2.2"), b"", b"")}, "not as in the probe")):
         stand, folder, want, _ = start(lambda reader, row: truth(row, depth), spoil)
         other = tmp_path / why.split()[0]
         with pytest.raises(SystemExit, match=why):
-            readers.read(folder, want, readers.probe(other, stand), other, stand)
+            read(folder, want, probe(other, stand), other, stand)
         assert not (other / "answers.json").exists()
 
 
@@ -304,11 +338,12 @@ def test_a_session_of_codex_is_kept_with_its_own_record(tmp_path, monkeypatch):
     (place / "rollout-x-00000004-0000-0000-0000-000000000000.jsonl").write_text("{}\n")
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home"))
     monkeypatch.setitem(readers.COMMANDS, "terra", ["cat", str(tmp_path / "log")])
-    status, got, aside, kept = readers.run("terra", "hello")
-    assert (status, got, kept) == (0, log, b"") and b"0 records" in aside
+    status, folder, got, aside, kept = readers.run("terra", "hello", "/bin/cat")
+    assert (status, got, kept) == (0, log, b"") and b"0 records" in aside and not Path(folder).exists()
     (place / "rollout-x-00000005-0000-0000-0000-000000000000.jsonl").write_bytes(record)
-    status, got, aside, kept = readers.run("terra", "hello")
-    assert (status, got, aside, kept) == (0, log, b"", record) and readers.terra_heard(got, kept, "hello")[1]["model"] == readers.TERRA
+    status, folder, got, aside, kept = readers.run("terra", "hello", "/bin/cat")
+    assert (status, got, aside, kept) == (0, log, b"", record) and readers.terra_heard(got, kept, "hello", folder)[1]["model"] == readers.TERRA
+    assert readers.program("terra")["version"] and len(readers.program("terra")["sha256"]) == 64
 
 
 def test_the_two_commands():
@@ -320,6 +355,7 @@ def test_other_questions_or_code_are_refused(setup, monkeypatch):
     _, folder, want, _ = setup[0](None)
     with pytest.raises(SystemExit, match="approved"):
         q.load(folder, "0" * 64)
+    (folder / "items.jsonl").chmod(0o600)
     (folder / "items.jsonl").write_bytes((folder / "items.jsonl").read_bytes().replace(b"Topic 1 ", b"Topic 2 ", 1))
     with pytest.raises(SystemExit, match="frozen"):
         q.load(folder, want)
@@ -385,7 +421,10 @@ def test_swapped_answers_are_turned_back():
 def test_what_editors_did():
     k = knot([("b", "a"), ("a", "b")])
     page = lambda title, *up: {"number": 1, "sure": True, "title": "Category:" + title, "state": "there", "parents": ["Category:" + x for x in up]}
-    assert editors.since(k, {"a": page("A new"), "b": page("b", "A new")}) == {"sure": True, "whole": True, "taken out": [["a", "b"]], "settled": True}
+    gone = {"sure": True, "whole": True, "renamed": [], "taken out": [["a", "b"]], "settled": True}
+    assert editors.since(k, {"a": page("a"), "b": page("b", "a")}) == gone
+    for tag in ("a", "A new"):                          # renamed, and the page below names it by the old name or by the new one
+        assert editors.since(k, {"a": page("A new"), "b": page("b", tag)}) == {**gone, "sure": False, "renamed": ["a"]}
     assert editors.since(k, {"a": page("a", "b"), "b": page("b", "a")})["settled"] is False
     assert editors.since(k, {"a": {**page("a"), "state": "redirect"}, "b": page("b")})["settled"] is None
     three = knot([("b", "a"), ("c", "b"), ("a", "c")])
@@ -398,7 +437,7 @@ def test_only_the_chosen_cut_counts_for_the_bar():
     one = {"links": links, "state": "settled", "cut": [0], "as good": [[0], [1]]}
     after = {"sure": True, "whole": True, "settled": True, "taken out": [["a", "b"]]}
     got = cuts.outside([(one, after)] * 20)
-    assert got["verdict"] == "fails" and got["by page number"]["one just as good was"] == 20
+    assert got["verdict"] == "fails" and got["by page number and name"]["one just as good was"] == 20
     assert cuts.outside([({**one, "cut": [1]}, after)] * 12 + [(one, after)] * 8)["verdict"] == "passes"
     assert cuts.outside([(one, after)] * 19)["verdict"].startswith("no outside check")
     assert cuts.outside([(one, {**after, "sure": False})] * 30)["verdict"].startswith("no outside check")
@@ -408,7 +447,45 @@ def test_page_numbers_from_a_dump(tmp_path):
     path = tmp_path / "page.sql.gz"
     with gzip.open(path, "wb") as f:
         f.write("CREATE TABLE x;\nINSERT INTO `page` VALUES (12,0,'Kites',0,'x'),(13,14,'Kites',0,'x'),(14,14,'Women\\'s_(s)port',0),(15,14,'É',1,'a');\n".encode())
-    assert editors.page_ids(path, ["Kites", "Women's_(s)port", "É", "Gone"]) == {"Kites": 13, "Women's_(s)port": 14, "É": 15}
+    assert editors.page_ids(path, ["Kites", "Women's_(s)port", "É", "Gone"])[0] == {"Kites": 13, "Women's_(s)port": 14, "É": 15}
+
+
+def test_only_the_dump_behind_the_graph_will_do(tmp_path):
+    path = tmp_path / "page.sql.gz"
+    row = "INSERT INTO `page` VALUES (13,14,'Kites',0,'x'),(14,14,'Toys',0,'x');\n"
+
+    def dump(text, day="2026-05-02 10:11:12"):
+        with gzip.open(path, "wb") as f:
+            f.write((text + f"-- Dump completed on {day}\n").encode())
+        return editors.page_ids(path, ["Kites", "Toys"])
+    found, notes = dump(row)
+    editors.same_dump(found, ["Kites", "Toys"], notes)
+    assert notes["sha256"] == q.sha(path.read_bytes()) and notes["bytes"] == path.stat().st_size and notes["made"].startswith("2026-05-02")
+    with pytest.raises(SystemExit, match="1 of 3"):
+        editors.same_dump(found, ["Kites", "Toys", "Gone"], notes)
+    with pytest.raises(SystemExit, match="doesn't fit"):
+        editors.same_dump(*(lambda v: (v[0], ["Kites", "Toys"], v[1]))(dump(row, "2026-12-01 00:00:00")))
+    for bad, why in ((row.replace("(14,", "(13,"), "two names"), (row.replace("'Toys'", "'Kites'"), "two page numbers")):
+        with pytest.raises(SystemExit, match=why):
+            dump(bad)
+
+
+def test_all_knots_have_to_be_those_that_were_counted(made):
+    key = made[1]
+    was = {"sizes": key["sizes"], "groups": 62, "graph": {"links_to_itself": 1}}
+    assert q.as_counted(key, was)
+    for change in ({"sizes": {**key["sizes"], "20": 2}}, {"groups": 61}, {"graph": {"links_to_itself": 0}}):
+        assert not q.as_counted(key, {**was, **change})
+
+
+def test_a_change_to_the_readers_leaves_the_questions(setup, monkeypatch):
+    _, folder, want, _ = setup[0](None)
+    assert not any(f.endswith(("/readers.py", "/cuts.py", "/editors.py")) for f in json.loads((folder / "frozen.json").read_text())["code"])
+    monkeypatch.setitem(q.NEEDS, "readers.py", ())
+    q.load(folder, want)
+    assert (folder / "key.json").stat().st_mode & 0o777 == 0o400
+    with pytest.raises(SystemExit, match="clean checkout"):
+        q.at_commit("0" * 40)
 
 
 def test_an_answer_that_is_not_complete_stops():
@@ -421,9 +498,10 @@ def test_an_answer_that_is_not_complete_stops():
         editors.fetch(["A"], {"A": 1}, lambda p: {"query": {"pages": [{**page, "pageid": 2}]}, "batchcomplete": True}, 0)
 
 
-def test_the_real_graph_is_pinned(tmp_path):
+def test_the_real_graph_is_pinned(tmp_path, monkeypatch):
     (tmp_path / "g.tsv").write_text("child\tparent\na\tb\nb\ta\n")
     (tmp_path / "plain.json").write_text("{}")
+    monkeypatch.setattr(q, "at_commit", lambda want: None)
     with pytest.raises(SystemExit, match="isn't the graph"):
-        q.main([str(tmp_path / "g.tsv"), "--plain", str(tmp_path / "plain.json"), "--plain-sha256", q.sha(b"{}"), "--out", str(tmp_path / "out")])
+        q.main([str(tmp_path / "g.tsv"), "--plain", str(tmp_path / "plain.json"), "--plain-sha256", q.sha(b"{}"), "--commit", "x", "--out", str(tmp_path / "out")])
     assert not (tmp_path / "out").exists() and Path(q.HERE / "plain.json").exists() is False
