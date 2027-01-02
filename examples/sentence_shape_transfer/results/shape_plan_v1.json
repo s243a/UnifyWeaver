@@ -1,0 +1,129 @@
+{
+ "format": "sentence_shape_plan/1",
+ "rules": {
+  "the test": "five held-out kinds of sentence, two shapes each. It holds if both parts do. Part 1: high minus low is at least 0.10 on average and its interval is above 0. Part 2: the interval of high is above one half",
+  "low and high": "the mean share right over layers 4, 5 and 6, and over layers 8, 9 and 10",
+  "interval": "a nominal 95% t interval with 4 degrees of freedom: the variance of the kinds' means over 5 plus the variance of the sets' means over 24. A rule for these five selected kinds, not a 95% test for all kinds of sentence",
+  "weights": "seeds averaged, then the four questions of a sentence, its four orders and its two shapes. Every kind weighs the same, and every set of people",
+  "five kinds and no more": "no kind is added, whatever the development run shows. No score changes a kind, a wording, a layer or the rule",
+  "development run": "trains every readout and scores the two development kinds. It decides nothing about the idea. No held-out sentence is made into an input",
+  "held-out run": "once. It trains nothing: it takes the readouts, scales, temperatures and surface-only controls of the development run by digest",
+  "gates": "one for each stage. The held stage opens only for one finished development report, by digest, after John's approval. A real run has fixed places and marks the stage as used right before BERT reads anything. Going on after that needs John's word",
+  "partner": "asker times one projection, candidate times another, the larger dot product wins. All four people ask",
+  "role": "one projection, then one two-way choice: did this person do it? Not balanced against place, so places alone stand beside it",
+  "states": "every coordinate less its mean and over its SD, from the training sentences of that layer",
+  "training": "all sentences in every step, Adam, log loss, each layer by itself and weighted alike. Nothing is masked",
+  "epoch": "each layer keeps the epoch with the lowest log loss on the 8 selecting sets, which have the training shapes, and stops after 40 without a new one. A new one must be lower by 0.0001",
+  "layer 0": "for every partner arm, seed, readout, set, kind, order and question the two margins of a twin must be opposite numbers, also with a name hidden, or the run stops. So each twin gives exactly one half",
+  "tie": "counts one half",
+  "surface only, simple": "a linear readout of places, small words, marks and their order, trained on the eight training shapes without BERT, in the development run only",
+  "surface only, strong": "a two-layer transformer trained from zero on the same shapes, people, verbs and adverbs as kinds of word. One small word in ten is swapped for an unknown one in training, since new shapes hold new words. Eight seeds, 400 steps, in the development run only",
+  "one name hidden": "a second copy of every held-out sentence. The readouts aren't trained again. Exploratory: split by whether the hidden person asks, is the partner, is the other candidate or is none of these, beside the same questions with nothing hidden. A twin swaps partner and other candidate, so these two are only balanced together",
+  "reported beside the rule": "every shape and layer, one kind left out, one verb left out, people only, the crossed bootstrap, each seed, one epoch for all layers, log loss with one temperature per layer, shares below one half counted as one half, the three kinds where the first and third person do it and the two where the second and fourth do, and partner gain minus role gain. None of these decides"
+ },
+ "numbers": {
+  "layers": 13,
+  "low": [
+   4,
+   5,
+   6
+  ],
+  "high": [
+   8,
+   9,
+   10
+  ],
+  "gain": 0.1,
+  "t": 2.77645,
+  "seeds": [
+   0,
+   1,
+   2
+  ],
+  "lr": 0.001,
+  "limit": 600,
+  "patience": 40,
+  "better": 0.0001,
+  "chunk": 512
+ },
+ "arms": {
+  "partner": {
+   "task": "partner",
+   "rank": 32,
+   "ask": true,
+   "cand": true
+  },
+  "role": {
+   "task": "role",
+   "rank": 64,
+   "ask": true,
+   "cand": true
+  },
+  "only the asker in context": {
+   "task": "partner",
+   "rank": 32,
+   "ask": true,
+   "cand": false
+  },
+  "only the candidates in context": {
+   "task": "partner",
+   "rank": 32,
+   "ask": false,
+   "cand": true
+  }
+ },
+ "fits": [
+  "partner, seed 0",
+  "role, seed 0",
+  "only the asker in context, seed 0",
+  "only the candidates in context, seed 0",
+  "partner, seed 1",
+  "role, seed 1",
+  "only the asker in context, seed 1",
+  "only the candidates in context, seed 1",
+  "partner, seed 2",
+  "role, seed 2",
+  "only the asker in context, seed 2",
+  "only the candidates in context, seed 2"
+ ],
+ "stages": {
+  "develop": {
+   "sentences": {
+    "train": 1024,
+    "select": 256,
+    "develop": 256
+   },
+   "kinds": [
+    "adverbial active",
+    "adverbial passive",
+    "relative active",
+    "relative passive",
+    "noun",
+    "conditional"
+   ],
+   "sentence_ids_sha256": "33f60887559259b169c33b81f4e8836632b517c93f3248631d20e0a7e3263908",
+   "inputs_sha256": "6892b1bd6daf7b2ca5fecd344a344fda32cd8b5d9f39c5db7d93f314a463c5cb",
+   "longest_input": 27
+  },
+  "held": {
+   "sentences": {
+    "held": 960,
+    "hidden": 960
+   },
+   "kinds": [
+    "equative restrictive",
+    "question",
+    "cleft",
+    "perception",
+    "complement"
+   ],
+   "sentence_ids_sha256": "1eaef05214e5c3e2ea4cf5635aa9734a92e790255a6b002085deb50d741e8db8",
+   "inputs_sha256": "159502ec74319b28eb061e3b427ddc54a525cb831d1a29d251e99f97b28d93eb",
+   "longest_input": 26
+  }
+ },
+ "readings_sha256": {
+  "v1": "c5e798e2b127c731619185983a1e589dc0bbcb720e328b8b8a1aa13db8c0b717",
+  "v2": "d62abb41341c7260b23cd4aaa6533600c973d431314f27ec4993eb02b8f8074e"
+ }
+}

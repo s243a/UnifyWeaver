@@ -1,0 +1,283 @@
+{
+ "interval, no true gain": {
+  "normal, SD 0.05": {
+   "covers": 0.979,
+   "above 0": 0.011,
+   "and at least 0.10": 0.0
+  },
+  "normal, SD 0.15": {
+   "covers": 0.958,
+   "above 0": 0.022,
+   "and at least 0.10": 0.017
+  },
+  "normal, SD 0.25": {
+   "covers": 0.953,
+   "above 0": 0.025,
+   "and at least 0.10": 0.025
+  },
+  "a few kinds far above, SD 0.05": {
+   "covers": 0.974,
+   "above 0": 0.003,
+   "and at least 0.10": 0.0
+  },
+  "a few kinds far above, SD 0.15": {
+   "covers": 0.91,
+   "above 0": 0.003,
+   "and at least 0.10": 0.003
+  },
+  "a few kinds far above, SD 0.25": {
+   "covers": 0.895,
+   "above 0": 0.003,
+   "and at least 0.10": 0.003
+  },
+  "a few kinds far below, SD 0.05": {
+   "covers": 0.974,
+   "above 0": 0.023,
+   "and at least 0.10": 0.0
+  },
+  "a few kinds far below, SD 0.15": {
+   "covers": 0.908,
+   "above 0": 0.089,
+   "and at least 0.10": 0.024
+  },
+  "a few kinds far below, SD 0.25": {
+   "covers": 0.891,
+   "above 0": 0.105,
+   "and at least 0.10": 0.1
+  },
+  "two sorts, SD 0.05": {
+   "covers": 0.965,
+   "above 0": 0.017,
+   "and at least 0.10": 0.0
+  },
+  "two sorts, SD 0.15": {
+   "covers": 0.966,
+   "above 0": 0.018,
+   "and at least 0.10": 0.018
+  },
+  "two sorts, SD 0.25": {
+   "covers": 0.97,
+   "above 0": 0.016,
+   "and at least 0.10": 0.016
+  },
+  "one kind in ten far below, SD 0.05": {
+   "covers": 0.97,
+   "above 0": 0.029,
+   "and at least 0.10": 0.0
+  },
+  "one kind in ten far below, SD 0.15": {
+   "covers": 0.603,
+   "above 0": 0.396,
+   "and at least 0.10": 0.0
+  },
+  "one kind in ten far below, SD 0.25": {
+   "covers": 0.477,
+   "above 0": 0.522,
+   "and at least 0.10": 0.055
+  }
+ },
+ "interval, a true gain of 0.20": {
+  "normal, SD 0.05": {
+   "covers": 0.979,
+   "above 0": 1.0,
+   "and at least 0.10": 1.0
+  },
+  "normal, SD 0.15": {
+   "covers": 0.958,
+   "above 0": 0.715,
+   "and at least 0.10": 0.713
+  },
+  "normal, SD 0.25": {
+   "covers": 0.953,
+   "above 0": 0.347,
+   "and at least 0.10": 0.347
+  },
+  "a few kinds far above, SD 0.05": {
+   "covers": 0.974,
+   "above 0": 1.0,
+   "and at least 0.10": 1.0
+  },
+  "a few kinds far above, SD 0.15": {
+   "covers": 0.91,
+   "above 0": 0.889,
+   "and at least 0.10": 0.866
+  },
+  "a few kinds far above, SD 0.25": {
+   "covers": 0.895,
+   "above 0": 0.292,
+   "and at least 0.10": 0.283
+  },
+  "a few kinds far below, SD 0.05": {
+   "covers": 0.974,
+   "above 0": 0.994,
+   "and at least 0.10": 0.994
+  },
+  "a few kinds far below, SD 0.15": {
+   "covers": 0.908,
+   "above 0": 0.716,
+   "and at least 0.10": 0.716
+  },
+  "a few kinds far below, SD 0.25": {
+   "covers": 0.891,
+   "above 0": 0.496,
+   "and at least 0.10": 0.496
+  },
+  "two sorts, SD 0.05": {
+   "covers": 0.965,
+   "above 0": 1.0,
+   "and at least 0.10": 1.0
+  },
+  "two sorts, SD 0.15": {
+   "covers": 0.966,
+   "above 0": 0.681,
+   "and at least 0.10": 0.67
+  },
+  "two sorts, SD 0.25": {
+   "covers": 0.97,
+   "above 0": 0.279,
+   "and at least 0.10": 0.279
+  },
+  "one kind in ten far below, SD 0.05": {
+   "covers": 0.97,
+   "above 0": 0.999,
+   "and at least 0.10": 0.999
+  },
+  "one kind in ten far below, SD 0.15": {
+   "covers": 0.603,
+   "above 0": 0.523,
+   "and at least 0.10": 0.523
+  },
+  "one kind in ten far below, SD 0.25": {
+   "covers": 0.477,
+   "above 0": 0.523,
+   "and at least 0.10": 0.523
+  }
+ },
+ "rule": {
+  "no gain: both 0.75, alike 0.0": {
+   "part 1": 0.022,
+   "part 2": 0.573,
+   "both": 0.021
+  },
+  "no gain: both 0.75, alike 0.8": {
+   "part 1": 0.014,
+   "part 2": 0.579,
+   "both": 0.012
+  },
+  "no gain: both 0.90, alike 0.0": {
+   "part 1": 0.006,
+   "part 2": 0.976,
+   "both": 0.006
+  },
+  "no gain: both 0.90, alike 0.8": {
+   "part 1": 0.002,
+   "part 2": 0.973,
+   "both": 0.002
+  },
+  "no gain: both 0.75, low layers much more uneven, alike 0.0": {
+   "part 1": 0.006,
+   "part 2": 1.0,
+   "both": 0.006
+  },
+  "no gain: both 0.75, low layers much more uneven, alike 0.8": {
+   "part 1": 0.006,
+   "part 2": 1.0,
+   "both": 0.006
+  },
+  "no gain: both 0.75, high layers much more uneven, alike 0.0": {
+   "part 1": 0.126,
+   "part 2": 0.377,
+   "both": 0.126
+  },
+  "no gain: both 0.75, high layers much more uneven, alike 0.8": {
+   "part 1": 0.132,
+   "part 2": 0.384,
+   "both": 0.132
+  },
+  "no gain: both 0.90, high layers much more uneven, alike 0.0": {
+   "part 1": 0.04,
+   "part 2": 0.833,
+   "both": 0.04
+  },
+  "no gain: both 0.90, high layers much more uneven, alike 0.8": {
+   "part 1": 0.008,
+   "part 2": 0.835,
+   "both": 0.008
+  },
+  "high layers only at one half: 0.25 to 0.50, alike 0.0": {
+   "part 1": 0.312,
+   "part 2": 0.033,
+   "both": 0.03
+  },
+  "high layers only at one half: 0.25 to 0.50, alike 0.8": {
+   "part 1": 0.592,
+   "part 2": 0.031,
+   "both": 0.029
+  },
+  "high layers only at one half: 0.10 to 0.50, high very uneven, alike 0.0": {
+   "part 1": 0.481,
+   "part 2": 0.034,
+   "both": 0.034
+  },
+  "high layers only at one half: 0.10 to 0.50, high very uneven, alike 0.8": {
+   "part 1": 0.619,
+   "part 2": 0.032,
+   "both": 0.032
+  },
+  "high layers only at one half: 0.30 to 0.50, even, alike 0.0": {
+   "part 1": 0.689,
+   "part 2": 0.022,
+   "both": 0.022
+  },
+  "high layers only at one half: 0.30 to 0.50, even, alike 0.8": {
+   "part 1": 0.965,
+   "part 2": 0.02,
+   "both": 0.02
+  },
+  "both true: 0.60 to 0.80, alike 0.0": {
+   "part 1": 0.364,
+   "part 2": 0.92,
+   "both": 0.36
+  },
+  "both true: 0.60 to 0.80, alike 0.8": {
+   "part 1": 0.689,
+   "part 2": 0.917,
+   "both": 0.649
+  },
+  "both true: 0.60 to 0.80, alike 0.8, 8 kinds": {
+   "part 1": 0.862,
+   "part 2": 0.982,
+   "both": 0.85
+  },
+  "both true: 0.55 to 0.90, alike 0.0": {
+   "part 1": 0.652,
+   "part 2": 0.976,
+   "both": 0.649
+  },
+  "both true: 0.55 to 0.90, alike 0.8": {
+   "part 1": 0.9,
+   "part 2": 0.973,
+   "both": 0.879
+  },
+  "both true: 0.55 to 0.90, alike 0.8, 8 kinds": {
+   "part 1": 0.988,
+   "part 2": 0.997,
+   "both": 0.985
+  },
+  "both true: 0.60 to 0.95, alike 0.0": {
+   "part 1": 0.573,
+   "part 2": 1.0,
+   "both": 0.573
+  },
+  "both true: 0.60 to 0.95, alike 0.8": {
+   "part 1": 0.695,
+   "part 2": 1.0,
+   "both": 0.695
+  },
+  "both true: 0.60 to 0.95, alike 0.8, 8 kinds": {
+   "part 1": 0.929,
+   "part 2": 1.0,
+   "both": 0.929
+  }
+ }
+}
