@@ -60,36 +60,17 @@
 :- use_module(library(random)).
 :- use_module('helpers/smoke_paths', [tmp_root/1]).
 :- use_module('wam_conformance_fixtures').
-:- use_module('../src/unifyweaver/targets/wam_target').
-:- use_module('../src/unifyweaver/targets/wam_scala_target').
-:- use_module('../src/unifyweaver/targets/wam_elixir_target').
-:- use_module('../src/unifyweaver/targets/wam_wat_target').
-:- use_module('../src/unifyweaver/targets/wam_haskell_target',
-              [write_wam_haskell_project/3]).
-:- use_module('../src/unifyweaver/targets/wam_python_target',
-              [write_wam_python_project/3]).
-:- use_module('../src/unifyweaver/targets/wam_javascript_target',
-              [write_wam_javascript_project/3]).
-:- use_module('../src/unifyweaver/targets/wam_go_target',
-              [write_wam_go_project/3]).
-:- use_module('../src/unifyweaver/targets/wam_rust_target',
-              [write_wam_rust_project/3]).
-:- use_module('../src/unifyweaver/targets/wam_c_target',
-              [write_wam_c_project/3]).
 % library(pairs) is loaded before wam_cpp_target so the latter's load-time
 % "lists_extra stdlib" directive (guarded by current_predicate(pairs_keys/2))
 % short-circuits: without pairs_keys present it would assertz user:intersection
 % etc., which clash with library(lists)' static predicates and raise a
 % permission error on load.
 :- use_module(library(pairs)).
-:- use_module('../src/unifyweaver/targets/wam_cpp_target',
-              [write_wam_cpp_project/3]).
-:- use_module('../src/unifyweaver/targets/wam_kotlin_target',
-              [write_wam_kotlin_project/3]).
-:- use_module('../src/unifyweaver/targets/wam_fsharp_target',
-              [write_wam_fsharp_project/3]).
-:- use_module('../src/unifyweaver/targets/wam_r_target',
-              [write_wam_r_project/3]).
+:- use_module('helpers/wam_conformance_loader').
+% Offline/opt-in isolation pilot: all compilers still load by default. No CI
+% job or selector is changed. CONFORMANCE_LOAD_MODE=selected loads just the
+% requested/default families. A full load check remains available explicitly.
+% Initialization is at the end, after the target/default registry is defined.
 
 % ============================================================
 % Target registry + known-divergence (xfail) registry
@@ -890,11 +871,23 @@ ct_run_selected(Target) :-
     throw(error(conformance_failures(Target, [F]), _)).
 
 ct_explicitly_requested(Target) :-
+    ct_requested_targets(Targets),
+    memberchk(Target, Targets).
+
+% Re-read the environment on each selection, including the policy tests'
+% temporary ct_with_targets/2 values. The loader validates real compiler
+% families at startup; the runtime additionally admits the synthetic
+% missing-toolchain policy probe, never as an initial compiler selection.
+ct_requested_targets(Targets) :-
     getenv('CONFORMANCE_TARGETS', Spec),
     Spec \== '',
-    split_string(Spec, ",", " ", Parts),
-    atom_string(Target, TS),
-    memberchk(TS, Parts).
+    ct_parse_targets(Spec, Targets),
+    maplist(ct_valid_runtime_target, Targets).
+
+ct_valid_runtime_target(Target) :-
+    ( conformance_target(Target) ; Target == ct_missing_probe ), !.
+ct_valid_runtime_target(Target) :-
+    throw(error(domain_error(conformance_target, Target), _)).
 
 ct_missing_exes(scala, Missing) :-
     !,
@@ -918,9 +911,8 @@ ct_scala_runtime_missing([scala_runtime_jars]) :-
 ct_scala_runtime_missing([scala]).
 
 ct_enabled(Target) :-
-    (   getenv('CONFORMANCE_TARGETS', Spec), Spec \== ''
-    ->  split_string(Spec, ",", " ", Parts), atom_string(Target, TS),
-        memberchk(TS, Parts)
+    (   ct_requested_targets(Targets)
+    ->  memberchk(Target, Targets)
     ;   ct_default_target(Target) ).
 
 exe_on_path(Exe) :-
@@ -1294,6 +1286,7 @@ ct_restore_targets(yes(Old)) :-
 % ============================================================
 
 run_target_conformance(Target) :-
+    ct_load_target_compiler(Target),
     seed_sampler,
     selected_programs(Programs),
     nb_setval(ct_wrapper_counter, 0),
@@ -2583,3 +2576,17 @@ qualify_user(N/A, user:N/A).
      assertz(classic_haskell_driver_fact(P))
    ; true ).
 classic_haskell_driver(P) :- classic_haskell_driver_fact(P).
+
+ct_prepare_compilers :-
+    findall(T, ct_default_target(T), Defaults),
+    ct_compiler_selection(Defaults, Targets),
+    ct_compiler_load_mode(Mode),
+    ct_load_compilers(Mode, Targets).
+
+% A load-time error must be nonzero even with SWI's `-g run_tests -t halt`
+% entrypoint, which can otherwise leave consult/setup errors as false greens.
+ct_initialize_compilers :-
+    catch(( ct_prepare_compilers -> true
+          ; throw(error(conformance_compiler_load_failed, _)) ),
+          Error, (print_message(error, Error), halt(1))).
+:- initialization(ct_initialize_compilers).
