@@ -38,7 +38,13 @@ integer does not fit 64 bits:
 - `7.0 div 2`, `msb(0)`, `truncate(1.0e19)`, `1 << 64`.
 - An unknown function or name. There is still no error for it.
 
-An infinity from `+ - * / **` stays a number, as it was. `2 ^ -1` is 0.5, as `2 ** -1` and as
+`^` is another name of `**` here, with the same results. `+ - * / **` keep the treatment of
+infinities that they had, so `2.0 ^ 1024` and `1.0e308 * 10` give `inf`, and `inf - inf` a NaN:
+SWI-Prolog with its default flags raises an error for each. The functions of floats take no
+infinity and no NaN, as in SWI-Prolog. `integer(inf)`, `floor(nan)` and their kin have no
+number; SWI-Prolog 9.0.4 gives the infinity or the NaN back.
+
+`2 ^ -1` is 0.5, as `2 ** -1` and as
 in SWI-Prolog with its default flags. A power with a float operand is a float; SWI-Prolog 9.0
 gives the integer 1 for `2.5 ^ 0`.
 
@@ -58,6 +64,10 @@ The evaluation of a list `[X]` and of a one-letter string is not there either.
   a half. The last digit of `exp`, `sin` and their like may differ (1.0e-14 of the value).
 - Single queries follow a result into comparisons, `call/1`, aggregates and the left side of
   `is/2`, and 36 expressions must give no number.
+- 152 single expressions with infinities, NaNs, signed zeros and `max`/`min` of neighbours
+  that are one float (9007199254740993 and 9007199254740992.0). 41 of them are listed with a
+  result of this target that is not SWI-Prolog's.
+- The number of rows of each grid is written in the test, and each machine counts them.
 - A unit test of `Num` has the shifts by a great count, where SWI-Prolog 9.0.4 takes some bits
   of the count only (`1 << 9007199254740993` is 2) or ends the process, and the limits of
   `gcd`, `lcm`, `div` and `truncate`.

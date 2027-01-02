@@ -178,10 +178,29 @@ xn_clause((Bad :- xn_want(Name, I, J, W), xn_num(I, A), xn_num(J, B), Goal, Diff
     atom_concat(xn_do_, Name, Do),
     Goal =.. [Do, A, B, R],
     ( xn_near(Name) -> Differ = (\+ xn_agree(R, W)) ; Differ = (R \== W) ).
-xn_clause((All :- \+ Bad)) :-
+% No wrong row, and as many rows as there should be: a grid that lost its rows
+% does not pass.
+xn_clause((All :- \+ Bad, aggregate_all(count, ( xn_want(Name, I, J, _), xn_num(I, A), xn_num(J, B), Goal ), Rows),
+           Rows == Want)) :-
     xn_name(Name),
+    ( xn_rows(Name, Want) -> true ; Want = not_listed ),
     atom_concat(xn_bad_, Name, Bad),
-    atom_concat(xn_all_, Name, All).
+    atom_concat(xn_all_, Name, All),
+    atom_concat(xn_do_, Name, Do),
+    Goal =.. [Do, A, B, _].
+
+% How many rows the grid has for each name, written out.
+xn_rows(Name, 324) :- member(Name, [add, sub, mul, idiv, mod, max, min, lt, gt, le, ge, eq, ne]).
+xn_rows(div, 323).
+xn_rows(Name, 169) :- member(Name, [pow, hat]).
+xn_rows(Name, 225) :- member(Name, [rem, div_floor, band, bor, xor, gcd, lcm, getbit]).
+xn_rows(shl, 180).
+xn_rows(shr, 210).
+xn_rows(Name, 81) :- member(Name, [copysign, atan2, atan_2]).
+xn_rows(Name, 30) :-
+    member(Name, [neg, abs, plus, bnot, sign, float, integer, truncate, round, ceiling, ceil, floor,
+                  float_integer_part, float_fractional_part, msb, lsb, popcount, eval, sqrt, exp, log,
+                  log10, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, asinh, acosh, atanh]).
 
 xn_name(Name) :- ( xn_op2(Name, _) ; xn_op1(Name, _) ; xn_rel(Name, _) ).
 
@@ -395,6 +414,77 @@ xn_clause((xn_t_name_arg :- E = pi, X is E + 1, X > 4.14, X < 4.15)).
 xn_clause((xn_t_name_next :- X = pi, Y is X + 1, Z is Y - 1, Z > 3.14)).
 xn_clause((xn_t_nan_max :- X is max(nan, 1), X == 1, Y is max(1, nan), Y == 1, Z is min(nan, 1), Z == 1)).
 xn_clause((xn_t_nan_sign :- X is sign(nan), \+ X =:= X)).
+% Infinities, NaNs, zeros with a sign, and neighbours that are one float. `same` is
+% the result of SWI-Prolog 9.0.4 with its default flags, `none` where it gives an
+% error; the others are what this target gives instead:
+% - `+ - * / **`, and `^` which is another name of `**`, give infinities and NaNs (a
+%   power no NaN).
+% - a power with a float is a float.
+% - what gives an integer has no number for an infinity or a NaN. SWI-Prolog 9.0
+%   gives the infinity or the NaN itself.
+xn_special(E, same) :-
+    member(E, [max(9007199254740993, 9007199254740992.0), max(9007199254740992.0, 9007199254740993),
+               min(9007199254740993, 9007199254740992.0), min(9007199254740992.0, 9007199254740993),
+               max(9007199254740993, 9007199254740992), min(9007199254740993, 9007199254740992),
+               max(0.0, -0.0), max(-0.0, 0.0), min(0.0, -0.0), min(-0.0, 0.0), max(0, -0.0),
+               max(-0.0, 0), min(0, -0.0), min(-0.0, 0), max(0, 0.0), min(0, 0.0),
+               max(nan, nan), min(nan, nan), max(nan, 1), min(1, nan), max(inf, nan), min(-inf, nan),
+               max(inf, 1), min(inf, 1), max(-inf, 1), min(-inf, 2.5),
+               sign(inf), sign(-inf), sign(nan), sign(-0.0), abs(-inf), -nan, +inf, eval(nan),
+               float_fractional_part(inf), float_fractional_part(-inf), float_fractional_part(nan),
+               float_fractional_part(-0.0), float_integer_part(inf), float_integer_part(-inf),
+               float_integer_part(nan), float(inf), float(nan),
+               copysign(1, -0.0), copysign(inf, -inf), copysign(2, nan), copysign(nan, -1.0),
+               atan2(0.0, -0.0), atan2(-0.0, 0.0), atan2(0, 0), atan2(inf, inf), atan2(nan, 1),
+               atan(1, inf), 2.0 ^ 1023, 0.0 ^ -1, 0.0 ** -1, 0 ^ -1, 0 ** -1, (-8.0) ^ 0.5, nan ^ 1,
+               1 / 0.0, 0 / 0.0, 0.0 / 0]).
+xn_special(E, same) :-
+    member(F, [sqrt, exp, log, log10, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, asinh,
+               acosh, atanh]),
+    member(A, [inf, -inf, nan]),
+    E =.. [F, A].
+xn_special(E, none) :-
+    member(F, [integer, truncate, round, ceiling, ceil, floor]),
+    member(A, [inf, -inf, nan]),
+    E =.. [F, A].
+xn_special(E, W) :-
+    member(E0-W, [(2.0 ^ 1024)-inf, ((-2.0) ^ 1025)-ninf, (inf ^ 2)-inf, (inf ^ -1)-0.0, (-inf ^ 3)-ninf,
+                  (2.0 ^ inf)-inf, (0.5 ^ inf)-0.0, (inf ^ 0)-1.0, (nan ^ 0)-1.0, (1 ^ nan)-1.0]),
+    E0 =.. [_, A, B],
+    member(Op, [^, **]),
+    E =.. [Op, A, B].
+xn_special(1.0e308 * 10, inf).
+xn_special(inf + 1, inf).
+xn_special(inf - inf, nan).
+xn_special(inf * 0, nan).
+xn_special(inf / inf, nan).
+% A number as `==` can compare it.
+xn_clause((xn_seen(X, nan) :- \+ X =:= X, !)).
+xn_clause((xn_seen(X, inf) :- X > 1.7976931348623157e308, !)).
+xn_clause((xn_seen(X, ninf) :- X < -1.7976931348623157e308, !)).
+xn_clause(xn_seen(X, X)).
+xn_special_goal(E, Want, ( catch(X is E, _, fail) -> xn_seen(X, K), K == Want ; Want == none )).
+xn_clause((Head :- Goal)) :-
+    findall(E-W, xn_special(E, W), Es),
+    nth1(I, Es, E-W),
+    (   W \== same
+    ->  Want = W
+    ;   catch(X is E, _, fail)
+    ->  once(xn_seen_here(X, Want))
+    ;   Want = none
+    ),
+    xn_special_goal(E, Want, Goal),
+    atom_concat(xn_t_special_, I, Head).
+xn_seen_here(X, nan) :- X =\= X.
+xn_seen_here(X, inf) :- X =:= inf.
+xn_seen_here(X, ninf) :- X =:= -inf.
+xn_seen_here(X, X).
+xn_wrong(Head) :-
+    findall(W, xn_special(_, W), Ws),
+    nth1(I, Ws, W),
+    W \== same,
+    atom_concat(xn_t_special_, I, Head).
+
 % No number: an error in SWI-Prolog, a failure here.
 xn_clause((Head :- catch(X is E, _, fail), number(X))) :-
     nth1(I, [sqrt(-1), log(0), log(0.0), log(-1), exp(1000), acos(2), asin(-2), acosh(0.5), atanh(1),

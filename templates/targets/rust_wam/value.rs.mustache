@@ -874,9 +874,8 @@ impl Num {
             ("+" | "eval", _) => Some(a),
             ("sign", Num::I(n)) => Some(Num::I(n.signum())),
             ("sign", Num::F(f)) => Some(Num::F(if f > 0.0 { 1.0 } else if f < 0.0 { -1.0 } else { f.abs() })),
-            ("float", _) => Some(Num::F(x)),
             ("float_fractional_part", Num::I(_)) => Some(Num::I(0)),
-            ("float_fractional_part", Num::F(f)) if f.is_infinite() => Some(Num::F(0.0)),
+            ("float_fractional_part", Num::F(f)) if f.is_infinite() => Some(Num::F(0.0_f64.copysign(f))),
             ("float_fractional_part", Num::F(f)) => Self::finite((f - f.trunc()).copysign(f)),
             ("integer" | "truncate" | "round" | "ceiling" | "ceil" | "floor" | "float_integer_part", Num::I(_)) => Some(a),
             ("integer" | "round", Num::F(f)) => Self::whole(f.round()),
@@ -888,6 +887,9 @@ impl Num {
             ("msb", Num::I(n)) if n > 0 => Some(Num::I(n.ilog2() as i64)),
             ("lsb", Num::I(n)) if n > 0 => Some(Num::I(n.trailing_zeros() as i64)),
             ("popcount", Num::I(n)) if n >= 0 => Some(Num::I(n.count_ones() as i64)),
+            // the functions of floats take no infinity and no NaN
+            _ if !x.is_finite() => None,
+            ("float", _) => Some(Num::F(x)),
             ("sqrt", _) => Self::finite(x.sqrt()),
             ("exp", _) => Self::finite(x.exp()),
             ("log", _) => Self::finite(x.ln()),
@@ -934,7 +936,8 @@ impl Num {
             "-" => Some(Num::F(x - y)),
             "*" => Some(Num::F(x * y)),
             "/" if y != 0.0 => Some(Num::F(x / y)),
-            // a broken power of a negative number is undefined
+            // `^` is another name of `**`, and like `+ - * /` it can give an
+            // infinity; a broken power of a negative number is undefined
             "**" | "^" if x != 0.0 || !(y < 0.0) => Some(x.powf(y)).filter(|r| !r.is_nan()).map(Num::F),
             _ => Self::function2(op, a, b),
         }
@@ -944,7 +947,10 @@ impl Num {
     fn function2(op: &str, a: Num, b: Num) -> Option<Num> {
         match op {
             "max" | "min" => return Some(Self::extreme(a, b, op == "max")),
-            "atan2" | "atan" => return Self::finite(a.as_f64().atan2(b.as_f64())),
+            "atan2" | "atan" => {
+                let (y, x) = (a.as_f64(), b.as_f64());
+                return (y.is_finite() && x.is_finite()).then(|| Num::F(y.atan2(x)));
+            }
             "copysign" => {
                 return match a {
                     Num::F(x) => Some(Num::F(x.copysign(b.as_f64()))),
