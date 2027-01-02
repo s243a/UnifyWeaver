@@ -2436,8 +2436,7 @@ impl CellWam {
     /// `_UP<n>` from the counter (pre-increment, the tail first), Caller
     /// unbound when not known. The ball is built as the `Value` term the
     /// coprocessor built and detached through the same import, so its
-    /// cells are laid out as before (an `Anchored` re-import, at catch/3,
-    /// sees the same heap).
+    /// cells are laid out as before.
     fn raise_unknown_procedure(&mut self, form: &str, key: &str, caller: Option<&str>) -> bool {
         match WamState::unknown_procedure_policy() {
             "fail" => {
@@ -2532,12 +2531,11 @@ impl CellWam {
             "\\+/1" => self.meta_not(),
             "throw/1" => {
                 let a1 = self.a(1);
-                let d = if a1 == UNINIT {
-                    let c = Cell::atom("instantiation_error");
-                    self.m.export(&[c])
-                } else {
-                    self.m.export(&[a1])
-                };
+                let ball = self.m.deref(a1);
+                if a1 == UNINIT || self.unbound(ball) {
+                    return self.instantiation_error();
+                }
+                let d = self.m.export(&[a1]);
                 self.thrown_ball = Some(d);
                 false
             }
@@ -2806,9 +2804,10 @@ impl CellWam {
         self.m.export(&[c])
     }
 
-    /// Import a detached term (`Anchored`).
+    /// The ball for a catcher: a copy with fresh variables, as throw/1 makes
+    /// one. None of its variables is one of the program's.
     fn attach(&mut self, d: &Detached) -> Cell {
-        self.m.import(ImportPolicy::Anchored).detached(d)[0]
+        self.m.import(ImportPolicy::Fresh(VarKind::C)).detached(d)[0]
     }
 
     // -----------------------------------------------------------------------

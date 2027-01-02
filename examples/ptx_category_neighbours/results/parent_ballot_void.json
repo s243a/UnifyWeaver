@@ -1,0 +1,82 @@
+{
+ "kind": "readings that don't count",
+ "test": "docs/proposals/CATEGORY_PARENT_TEST_PLAN.md",
+ "frozen_sha256": "b268f28d0314b6a07a572cbeab7b9ea172d7106755bf5274323e0afb54d2d700",
+ "why": "Each reader was a fresh subagent, and each was given this project's notes before its packet. Those say that parents by descendants are being compared with parents by children. The plan wants a session that sees nothing else. No reader was told which of A and B was which, or what result to expect.",
+ "found": "2027-01-01, before any answer was opened, by asking a ninth agent that judged nothing what such an agent is told",
+ "what_happens": "Never pinned, scored or compared with anything. The same eight packets are read once more, by sessions that are given nothing else. The ballot stays as it was frozen.",
+ "readers": {
+  "claude_00": {
+   "session": "a271a4b2298f454d9",
+   "tool_calls": [
+    "read its packet",
+    "write its answers"
+   ],
+   "packet_sha256": "be0f6a0a7211be00884194dcfb27a8d9d74ed19d1a672f11bb026eebbee4e672",
+   "answers_sha256": "48eff32c4939b7ae8190d06c1fef3d1de920f5c034848d68a55757fe2c2f8698"
+  },
+  "claude_01": {
+   "session": "adec255c58d4eccb2",
+   "tool_calls": [
+    "read its packet",
+    "write its answers"
+   ],
+   "packet_sha256": "8cbe74b36be835e42aeb47da843af1ccde625bdc2474347f7bbbbd8e06bb20ca",
+   "answers_sha256": "796f00cd83a6a0161fc1ffa58cb8a5c59207f863c68777a7b64a30d1ad8a32ec"
+  },
+  "claude_02": {
+   "session": "aa067119a875f6978",
+   "tool_calls": [
+    "read its packet",
+    "write its answers"
+   ],
+   "packet_sha256": "c2eef0fce9de05c4401ba74526e1a704be8a2c8008841c754ce9a25ac9386505",
+   "answers_sha256": "2613c99014e4f67d1d3e1f289d4164173193a9a2c972433b542f4cb0960b126b"
+  },
+  "claude_03": {
+   "session": "ae21f9a12d75e30fe",
+   "tool_calls": [
+    "read its packet",
+    "write its answers"
+   ],
+   "packet_sha256": "7d40fe053c854e241d3fabc386912cd8abb90315177ea3e72d536b849f268fe2",
+   "answers_sha256": "ad13189ebb2329ba2f158c9789b2c085bcaf3d22b7b29140e4484ed79721d03d"
+  },
+  "claude_04": {
+   "session": "a5226644e8f76cd42",
+   "tool_calls": [
+    "read its packet",
+    "write its answers"
+   ],
+   "packet_sha256": "ed31600925842d680e362c5c83891ad2b1b17cec134f921d97495cf21210ece7",
+   "answers_sha256": "fa71f9737e5b8641cb3ee5b031c73a85228337f41f0eb07d05a8930cbda0f92b"
+  },
+  "claude_05": {
+   "session": "aecb1fa18708cb363",
+   "tool_calls": [
+    "read its packet",
+    "write its answers"
+   ],
+   "packet_sha256": "0695470edd579de015abfba7d460e51fcf1dd605ddc6a347bf299ea215097ef3",
+   "answers_sha256": "4a540b440b508e17376e549598925253db393a38cbd9c5de26f9129206d7c98f"
+  },
+  "claude_06": {
+   "session": "adfde658cd168c652",
+   "tool_calls": [
+    "read its packet",
+    "write its answers"
+   ],
+   "packet_sha256": "6223c2abd4b2ccb1abde73d21ebd93d4afb5c66db2d33ea1e3f90ee960c22cd5",
+   "answers_sha256": "5458a2dfd4cdc7a10b42a396d0c2a4c9c0a82ef2997fb5717ed43e558f4149ff"
+  },
+  "claude_07": {
+   "session": "a064f90997eb49070",
+   "tool_calls": [
+    "read its packet",
+    "write its answers"
+   ],
+   "packet_sha256": "18cc8baf64c6dd9d48271f73e1b174d40f28cbe0348d6a1cb7ea5c069796b67a",
+   "answers_sha256": "29bdc0bf2983453d68271acac4fb9f2cf858a71a08ede556efdbdf0bf67aebd8"
+  }
+ }
+}

@@ -1,0 +1,59 @@
+{
+ "rehearsal": false,
+ "commit": "4ca597145734536381db25d417358a77c43b1e87",
+ "pool": {
+  "same parent": 10359,
+  "in the pool": 829,
+  "in the other graph": 350,
+  "shown before": 6,
+  "the pick depends on how cycles are handled": 12,
+  "on a cycle": 6
+ },
+ "drawn": 300,
+ "could_be_drawn": 383,
+ "graphs": {
+  "wide_enwiki": "9be8d6b1fd6ccbee8c05f688d567bfc14b21b1db5d8d119189301fd9bdf1e526",
+  "wide_simplewiki": "30cf1b04cf8a98d9f30f04be17abf44aa1049a84c37f267ef9af53c479be6e6a"
+ },
+ "cap": 32,
+ "seed": 0,
+ "others_near_each": 10.05,
+ "most_near_one": 41,
+ "numpy": "2.5.3",
+ "script_sha256": "4e094b0abf84a0a2de469eb624f000662e5c2507e40d061b9b2999c9b4cd8c0b",
+ "pinned": {
+  "docs/proposals/CATEGORY_PARENT_TEST_PLAN.md": "75cd7b1154d46a98c93a51fa7eab6cf9b4fb6e7ce2ce00f4becbdf7db91fcb10",
+  "examples/ptx_category_neighbours/parent_ballot_prompt.txt": "7845d36713549f6380bcf225c14614e6a5e1348949c73f3c7094ebfd53c5378e",
+  "examples/ptx_category_neighbours/results/parent_ballot_calibration.json": "b0962eba012ff9c67ef3bd7d102b9f4b4278069363d85ab2509835354cf930c2",
+  "examples/ptx_category_neighbours/parent_ballot.py": "4e094b0abf84a0a2de469eb624f000662e5c2507e40d061b9b2999c9b4cd8c0b",
+  "examples/ptx_category_neighbours/parent_ballot_calibration.py": "707844ba1d045d3714c19f898d8753d9067a531694a496f71c4c60a879b69e3c",
+  "examples/ptx_category_neighbours/loop_ballot.py": "60cdcc163e67d61c94d20ff3e1ed84b48165f630bd4a27842c0a9f9eba204da9",
+  "examples/ptx_category_neighbours/categories.py": "802b670e57f2e96cb40f51f44a8b6e9ea4e7d2dfda0edad63b65ab3042340f86",
+  "examples/ptx_category_neighbours/compare.py": "95b5f3fdfdbc07495dc4ac1d209a75d2bd6bbaca3981c88a55940c4ea8ec965f",
+  "examples/ptx_category_neighbours/descendants.py": "9ab0b610f0fb4c13880767607547c44c69fbb7acb71bba5aaebc4b9f339b4a16",
+  "examples/ptx_category_neighbours/cycle_cuts.py": "6621dc9f742390e44488b0ebcb0c1f9a8e33dc0207c5feb7e96b81622dceb29c",
+  "examples/ptx_category_neighbours/full_graph_loops.py": "9a1a462d2c33bce4246ab5c42cec9b4fd45beadd2683dc4af6b76d0b923afed7",
+  "examples/ptx_category_neighbours/full_graph_entropy.py": "90eaab1ab7fd6026218cc9fcd0448bb4a6776d980ccb1ca77b60bd1c9981b155",
+  "examples/ptx_category_neighbours/encode_titles.py": "33f453a756203b8c829fe3ea749bc4ecd2a53c5084074fa0164ce9d6fcc159a9",
+  "examples/ptx_category_neighbours/meaning.py": "926cb82c66c3fe70837810b637114cae2246ad7dbe8d406349e25d8988d25b84"
+ },
+ "files": {
+  "claude_00.txt": "be0f6a0a7211be00884194dcfb27a8d9d74ed19d1a672f11bb026eebbee4e672",
+  "claude_01.txt": "8cbe74b36be835e42aeb47da843af1ccde625bdc2474347f7bbbbd8e06bb20ca",
+  "claude_02.txt": "c2eef0fce9de05c4401ba74526e1a704be8a2c8008841c754ce9a25ac9386505",
+  "claude_03.txt": "7d40fe053c854e241d3fabc386912cd8abb90315177ea3e72d536b849f268fe2",
+  "claude_04.txt": "ed31600925842d680e362c5c83891ad2b1b17cec134f921d97495cf21210ece7",
+  "claude_05.txt": "0695470edd579de015abfba7d460e51fcf1dd605ddc6a347bf299ea215097ef3",
+  "claude_06.txt": "6223c2abd4b2ccb1abde73d21ebd93d4afb5c66db2d33ea1e3f90ee960c22cd5",
+  "claude_07.txt": "18cc8baf64c6dd9d48271f73e1b174d40f28cbe0348d6a1cb7ea5c069796b67a",
+  "gemini_00.txt": "eab1b01012f747481384556a0f9977de60e29adb862027c320f0a1b0e76aa3ed",
+  "gemini_01.txt": "9daec643cb4969a808597eb5ca79e03dfe7135a24d7b7272ec3470d20ac52559",
+  "gemini_02.txt": "3632ecdd652ae665981b6ab9c16aee42eb81c6a6286c484178d91a139762b3c9",
+  "gemini_03.txt": "47930922d6d91f02419f47b6e15ec229cf874e0626b332bc03416432ddc96e8e",
+  "gemini_04.txt": "8f992086c5aa86b3576d9805e48ca4667e28296d1f92a6739aeb87f12a73c41a",
+  "gemini_05.txt": "f8096a70fef7d01c84143f4d3941d7ada1688e2f5221fc180d7fa9feb50d8fa6",
+  "gemini_06.txt": "a96e33315cc2bba9bfd0cdf37f1be30e4dcb2d5c86debc1d7eb4bdf83635e6e5",
+  "gemini_07.txt": "9eaf862d15b738541862a30029c5a84d8ba810a69a9d471095f30c3464b8f526",
+  "key.json": "7a3a5e6bb9adbc9863e1c80b3fa5669dbfb84196419881a8bd861e4e92f1ce16"
+ }
+}
