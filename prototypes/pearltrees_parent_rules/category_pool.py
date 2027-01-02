@@ -257,8 +257,10 @@ def build(e, g, within=None, before=BEFORE, skip=()):
              "order": n}
             for n, p in enumerate(ps)), key=lambda v: (v["title"], v["id"]))})
         main = str(g.number[stands[e.parent[x]]])
-        # Parents that John also has a folder for. A folder inside the tested one could never have been its home.
-        homes = [str(p) for p in ps if any(x not in e.above[y] for y in have.get(g.names[p], ()))]
+        # Parents that John had a folder for when he filed x, as far as dates show: the main parent, and any other folder
+        # with an earlier date. A folder moved since has a later date and isn't counted. Nor is one inside x.
+        homes = [str(p) for p in ps if str(p) == main or any(
+            "0" < e.filed.get(y, "") < e.filed[x] and x not in e.above[y] for y in have.get(g.names[p], ()))]
         answers[ident] = {"main": main, "branch": branch(e, x, within), "year": e.filed[x][:4], "homes": sorted(homes)}
     order = sorted(range(len(roster)), key=lambda i: roster[i]["title"])
     return [roster[i] for i in order], answers, counts

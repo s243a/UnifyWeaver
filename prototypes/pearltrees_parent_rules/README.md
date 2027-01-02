@@ -14,7 +14,7 @@ Nothing here has been scored on his folders. The tests and rehearsals use made-u
 | `run.py` | The three steps below |
 | `made_up_export.py` | Two made-up accounts and a made-up category graph |
 | `expected_structure.json` | The totals that the plan states. The real data has to match them |
-| `FREEZE.md` | The first version's lock, set aside without a score |
+| `FREEZE.md` | Two locks set aside without a score, and why |
 
 ## The steps
 

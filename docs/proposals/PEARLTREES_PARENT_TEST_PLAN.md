@@ -20,6 +20,9 @@ filed each one in a single main parent. Which rule picks the parent he chose?
 `closest/3`, the rule UnifyWeaver has now, is scored beside them: of the parents with 2 to 32 children, the one with the
 fewest categories below it.
 
+A lock of this version was also set aside without a score. It counted parent folders made after the tested one, some of them by
+the assistant. The 100 folders, the rules and the limits are the same as in that lock.
+
 ## Why the test changed
 
 John suggested this version on January 1, before any score. Each change is his or follows from his words:
@@ -60,9 +63,9 @@ fewest descendants and the first link differ in 64. These counts break ties by t
 
 Main parents were used to keep the folders where his choice is one of the candidates. No rule's pick was compared with one.
 
-**The old account** had 17 folders that pass the same steps, without the limit to one folder. Categories already in the
-100 are left out. Its export may be cut short, so the lock counts how many there are. They are a separate, small look for
-John. Their scores stay private.
+**The old account** gives 5 more folders by the same steps, without the limit to one folder. Categories already in the 100
+are left out, and so are folders whose way up to the top is missing, since its export may be cut short. They are a separate,
+small look for John. Their scores stay private.
 
 ## The rules, fixed in advance
 
@@ -90,10 +93,13 @@ say little about the others. So every rule is scored a second time on the folder
 parents, with only those as candidates. A folder inside the tested one doesn't count, since it could never have been
 its home.
 
-This is a check on the first view, which stays the main one. It can't take the effect of browsing away, and it uses the
-folders as they are in the export, so some may have been made after the choice.
+Only folders that were there when he filed the tested one should count. So apart from the main parent, a folder counts only
+if its own date is earlier. Pearltrees renews a date when a folder is moved, so a folder moved since is left out as unclear.
+Dates still can't prove where a folder was at the time, or that he had it in mind.
 
-The size of this view isn't known yet, because it needs the full graph. The code applies one rule to every comparison: the
+This is a check on the first view, which stays the main one. It can't take the effect of browsing away.
+
+The size of this view isn't known yet, because it needs the full graph. It may be too small. The code applies one rule to every comparison: the
 wording below stands only if the second view leads in the same direction. A lead of zero, one in the other direction, or
 fewer than 20 folders in the second view makes it "no clear difference on this set".
 

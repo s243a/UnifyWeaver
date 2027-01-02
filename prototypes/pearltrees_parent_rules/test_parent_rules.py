@@ -162,10 +162,23 @@ def test_homes_leave_out_a_folder_inside_the_tested_one(graph):
     def homes(m):
         return {graph.names[int(p)] for p in pool.build(read(m), graph)[1][str(graph.number["Copper"])]["homes"]}
     m = base()
-    m.folder("110", X, "Garden")
+    m.folder("110", X, "Garden", "2024-01-01T00:00:00")
     assert homes(m) == {"Stone", "River"}
-    m.folder("111", B, "Garden")
+    m.folder("111", B, "Garden", "2024-01-01T00:00:00")
     assert homes(m) == {"Stone", "River", "Garden"}
+
+
+@pytest.mark.parametrize("date,counts", [
+    ("2025-02-28T23:59:59", True), ("2025-03-01T00:00:00", False), ("2026-10-10T00:00:00", False), ("", False)])
+def test_only_folders_filed_before_the_tested_one_enter_the_second_view(graph, date, counts):
+    """The tested folder was filed on 2025-03-01. Its main parent always counts, whatever its own date."""
+    m = MadeUp()
+    m.folder(A, "top", "Stone", "2026-11-01T00:00:00")
+    m.folder(B, "top", "River", date)
+    m.folder(X, A, "Copper", "2025-03-01T00:00:00")
+    roster, answers, _ = pool.build(read(m), graph)
+    assert {graph.names[int(p)] for p in answers[roster[0]["id"]]["homes"]} == ({"Stone", "River"} if counts else {"Stone"})
+    assert len(roster[0]["candidates"]) == 3 and bool(pool.with_homes(roster, answers)) == counts
 
 
 def test_the_second_view_keeps_only_parents_with_a_folder(graph):

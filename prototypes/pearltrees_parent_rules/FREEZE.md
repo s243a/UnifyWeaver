@@ -1,4 +1,18 @@
-# The first version's freeze, set aside
+# Freezes set aside
+
+Neither of these was scored, and neither will be. A freeze that counts gets a page of its own.
+
+## The second freeze
+
+On January 1, 2027, the version in the plan was locked at `3ba2d8a97870df2b7ff92bc7d822589c46cccc82`: 100 older folders, 28 of
+them in the second view, and 5 from the old account. SHA-256 of its manifest:
+`87819703aa5dedb84cdb1d7c5273727e93056b2d29feed4b27eba0820388f0f4`.
+
+Before any score, a check of dates showed that its second view counted parent folders made after the tested folder was filed.
+Those could not have been choices at the time. The view now takes only folders with an earlier date. The 100 folders, the 5
+and every rule stay the same.
+
+## The first version's freeze
 
 **These 100 folders were never scored and never will be.** On January 1, 2027, they were locked for the first version of the
 test, which took its candidates from John's shortcuts. That evening, before any score, John said that an AI assistant had
@@ -15,7 +29,7 @@ The manifest itself stays private. It holds hashes of the export, the candidates
 to test guesses about private data. It also holds a random mark, so the hash above fixes all of them without giving them
 away.
 
-## Encoder
+### Encoder
 
 `intfloat/e5-small-v2` at revision `ffb93f3bd4047442299a41ebb6fa998a38507c52`, run on the processor.
 
