@@ -133,6 +133,42 @@ def test_whose_measure_and_which_bracket():
     assert ask(TANK, 'tank', 'depth', 'more', 4) == ('unknown', 'none')
 
 
+def test_money_is_no_size_and_feet_with_inches_are_one():
+    money = tree('it/pron/nsubj/1 lost/verb/root/1 $/sym/nmod/4 5/num/nummod/4 m/noun/dobj/1')
+    bare = tree('it/pron/nsubj/1 lost/verb/root/1 about/adv/advmod/4 5/num/nummod/4 m/noun/dobj/1')
+    both = tree('the/det/det/1 wall/noun/nsubj/2 is/aux/root/2 5/num/nummod/4 feet/noun/npadvmod/7 6/num/nummod/6 inches/noun/npadvmod/7 tall/adj/acomp/2')
+    rain = tree('the/det/det/1 wall/noun/nsubj/2 is/aux/root/2 5/num/nummod/4 feet/noun/attr/2 2/num/pobj/2 in/adp/prep/2 june/propn/pobj/6')
+    got = read.amounts([money, bare, both, rain])
+    assert [len(g) for g in got] == [0, 1, 1, 1]
+    first, last, _, least, most = got[2][0][:5]
+    assert (first, last) == (3, 6) and least < 66 * .0254 < most and most - least < .11
+    assert got[3][0][:2] == (3, 4)                                         # "5 feet 2 in June" is not five feet two
+    assert owners(both) == [{('wall', 'height', 'subject')}]
+
+
+def test_the_measure_as_subject_or_behind_the_amount():
+    subject = tree('the/det/det/1 depth/noun/nsubj/5 of/adp/prep/1 the/det/det/4 lake/noun/pobj/2 was/aux/root/5 40/num/nummod/7 m/noun/attr/5')
+    other = tree('the/det/det/1 cost/noun/nsubj/5 of/adp/prep/1 the/det/det/4 lake/noun/pobj/2 was/aux/root/5 40/num/nummod/7 m/noun/attr/5')
+    wings = tree('the/det/det/1 bird/noun/nsubj/2 has/verb/root/2 a/det/det/7 2/num/nummod/6 -/punct/punct/6 m/noun/compound/7 wingspan/noun/dobj/2')
+    hole = tree('we/pron/nsubj/1 drilled/verb/root/1 a/det/det/6 5/num/nummod/4 mm/noun/compound/5 diameter/noun/compound/6 hole/noun/dobj/1')
+    place = tree('we/pron/nsubj/1 saw/verb/root/1 a/det/det/3 change/noun/dobj/1 at/adp/prep/3 10/num/nummod/6 cm/noun/compound/7 depth/noun/pobj/4')
+    field = tree('the/det/det/1 lines/noun/nsubj/2 cover/verb/root/2 a/det/det/6 10/num/nummod/5 km/noun/compound/6 area/noun/dobj/2')
+    assert owners(subject, other, wings, hole, place, field) == [{('lake', 'depth', 'subject')}, set(), {('bird', 'width', 'subject')}, {('hole', 'diameter', 'noun')}, set(), set()]
+
+
+def test_words_that_lead_to_a_wrong_owner():
+    race = tree('the/det/det/4 ten/num/compound/2 thousand/num/nummod/3 metres/noun/compound/4 champion/noun/nsubj/5 is/aux/root/5 from/adp/prep/5 rome/propn/pobj/6')
+    away = tree('the/det/det/1 mill/noun/nsubj/2 is/aux/root/2 5/num/nummod/4 km/noun/npadvmod/5 from/adp/prep/2 rome/propn/pobj/5')
+    load = tree('the/det/det/1 car/noun/nsubj/2 contained/verb/root/2 30/num/nummod/4 kg/noun/dobj/2 (/punct/punct/4 66/num/nummod/7 lbs/noun/appos/4 )/punct/punct/4 of/adp/prep/4 coal/noun/pobj/9')
+    lot = tree('there/pron/expl/1 is/verb/root/1 a/det/det/3 lot/noun/attr/1 of/adp/prep/3 junk/noun/pobj/4 ,/punct/punct/3 6/num/nummod/8 tons/noun/appos/3')
+    side = tree('the/det/det/1 mill/noun/nsubj/2 lies/verb/root/2 5/num/nummod/4 km/noun/npadvmod/5 northward/noun/dobj/2 of/adp/prep/5 rome/propn/pobj/6')
+    guide = tree('the/det/det/3 5/num/nummod/2 m/noun/compound/3 tower/noun/nsubj/9 tall/adj/amod/3 ,/punct/punct/3 one/num/nummod/7 climber/noun/appos/3 ,/punct/punct/3 fell/verb/root/9')
+    guide[2:5] = [Word(i=2, lower_='m', pos_='noun', dep_='npadvmod', head=Word(i=3)), Word(i=3, lower_='tall', pos_='adj', dep_='amod', head=Word(i=4)), Word(i=4, lower_='tower', pos_='noun', dep_='nsubj', head=Word(i=9))]
+    guide[7].head.i = 4
+    got = owners(race, away, load, lot, side, guide)
+    assert got == [set(), {('mill', 'distance', 'subject')}, {('coal', 'weight', 'of')}, set(), set(), {('tower', 'height', 'noun')}]
+
+
 def test_units():
     dot = tree('the/det/det/1 wall/noun/nsubj/2 has/verb/root/2 a/det/det/4 height/noun/dobj/2 of/adp/prep/4 5/num/nummod/7 m./noun/pobj/5')
     square = tree('the/det/det/1 wall/noun/nsubj/2 has/verb/root/2 an/det/det/4 area/noun/dobj/2 of/adp/prep/4 5/num/nummod/8 square/adj/amod/8 m./noun/pobj/5')

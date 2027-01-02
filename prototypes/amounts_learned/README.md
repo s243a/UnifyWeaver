@@ -2,7 +2,7 @@
 
 A copy of `../amounts/amounts.pl` with better rules. The original stays as it was locked for its test, which ended without an answer, and nothing here was compared with that test.
 
-People marked amounts and their owners in two public datasets: MeasEval (science papers) and NewsQuant (news). The old rules went wrong most where a sentence says *where* something happens and not how big it is: *recovered sediments to a depth of 12 m* made the team 12 m deep.
+People marked amounts and their owners in two public datasets: MeasEval (science papers) and NewsQuant (news). A third, EQUATE, has pairs of news sentences. The old rules went wrong most where a sentence says *where* something happens and not how big it is: *recovered sediments to a depth of 12 m* made the team 12 m deep.
 
 What changed in `amounts.pl`:
 
@@ -13,15 +13,23 @@ What changed in `amounts.pl`:
 - *At least 5 m* may be 5 m, so whether it is more than 5 m is unknown. Each end of an amount is open or closed, and *up to*, `≥`, `≤`, `>=` and `<=` are closed.
 - `∼2`, `<2`, `>`, a unit that ends the sentence (*0.025 m.*), *radius*, *diameter*, *thickness* and plurals are read.
 
+EQUATE came last, so the rules met it unread, once, at `9b747cc11`. Of its 166 RTE-Quant pairs, 250 RedditNLI pairs and the 92 of 968 NewsNLI pairs that name a unit or a length of time, 139 sentences had an amount in our units, by the rules' own reading. They named 68 owners in 60 of those sentences. Claude judged the owners by hand, and 62 of the 68 fit, one of them loosely (*a lot*). In the rest of the 139 they named none. What EQUATE then changed:
+
+- `$374m` is money, and so is a number behind another currency sign.
+- *5 feet 7 inches* is one size.
+- The subject can name the measure (*the depth of the lake is 40 m*), and so can the word behind the amount (*a 6-foot wingspan*, *a 10-inch diameter hole*), but *at 10 cm depth* is a place.
+- *From* makes a distance only with no verb in between, so a *ten thousand metres champion* who *is from Rome* has none.
+- In *contained 30 kg (66 lbs) of coal* both amounts are the coal's. A *lot of junk* and *one climber* behind a comma own nothing here.
+
 **Known limit:** verbs of size and place, such as *lies* and *rises*, still pass on any measure. In *the wreck lies at a depth of 30 m* the wreck gets the depth. A test pins it.
 
 | Owner named | Right, before | now | Wrong, before | now |
 |---|---:|---:|---:|---:|
-| MeasEval, 193 amounts in our units | 25 | 27 | 13 | 12 |
-| NewsQuant, about 70 | 13 | 14 | 2 | 2 |
+| MeasEval, 193 amounts in our units | 25 | 29 | 13 | 12 |
+| NewsQuant, about 70 | 13 | 15 | 2 | 2 |
 
 On the 390 practice statements of `../amounts`, labelled by Claude, the rules decide 6 of the first 201 that the sentence leaves open before, and 3 now. Of those that the sentence decides, 71 were answered right before and 70 now.
 
 **The rules were mended while reading these sentences**, MeasEval above all, so the table shows no more than that the changes do what they were made for. The rules still name an owner for few of the amounts. A fair check needs other sentences.
 
-Neither dataset states a licence for its text, so no sentence of them is here. `test_amounts_learned.py` uses made-up ones, most of them with their links given by hand, so that spaCy's mistakes don't hide the rules'. To run the scripts of `../amounts` with these rules, set `read.HERE` to this folder.
+MeasEval and NewsQuant state no licence for their text. EQUATE's repository has an MIT licence, but its sentences come from news and Reddit. So no sentence of the three is here. `test_amounts_learned.py` uses made-up ones, most of them with their links given by hand, so that spaCy's mistakes don't hide the rules'. To run the scripts of `../amounts` with these rules, set `read.HERE` to this folder.
