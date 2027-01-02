@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A caught error is a copy on the Rust WAM target.** `throw/1` gave the catcher the
+  program's own variables, so `catch(throw(w(B)), w(A), true), A = 1` bound `B` too, and some
+  catchers ran the program out of stack. Both machines give a copy now, and `throw(_)` is an
+  instantiation error. See `docs/reports/wam_rust_throw_copy.md`.
 - **The Rust WAM target has the other arithmetic functions.** `X is max(2, 3)` failed
   without an error, and so did `min`, `sqrt`, `floor`, `round`, `^`, `rem`, the bit
   operators, `pi` and about 40 more. Both machines give SWI-Prolog's results now, and a

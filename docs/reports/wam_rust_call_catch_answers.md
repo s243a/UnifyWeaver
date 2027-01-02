@@ -113,8 +113,8 @@ The machine was shared, so differences of some ms mean little.
 - A lowered function (`emit_mode(functions)`, called from Rust by its own name) that calls
   `call/N` or `catch/3` fails, as it does for other builtins that have no label. The
   interpreted call of the same predicate is right.
-- `throw/1` does not rename the variables of the ball, so `catch(throw(w(B)), w(A), A = 1)`
-  binds `B` too. In SWI-Prolog `B` stays unbound.
+- `throw/1` did not rename the variables of the ball, so `catch(throw(w(B)), w(A), A = 1)`
+  bound `B` too. It does since `wam_rust_throw_copy.md`.
 - `call/1` of a variable or a number fails. SWI-Prolog raises an error.
 - On the Value machine a goal that `findall/3` or `aggregate_all/3` gets at run time still runs
   on copies of the machine, as does the body of a clause that was added at run time. The

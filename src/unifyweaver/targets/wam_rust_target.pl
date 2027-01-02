@@ -7330,12 +7330,17 @@ compile_execute_meta_builtin_to_rust(Code) :-
                 // ISO throw/1: deep-deref the ball and put it in flight.
                 // The run loop sees the failing step with a pending ball
                 // and aborts instead of backtracking; the nearest catch/3
-                // whose catcher unifies consumes it.
-                let ball = self.get_reg_raw("A1")
-                    .map(|v| self.deref_heap(&self.deref_var(&v)))
-                    .unwrap_or(Value::Atom("instantiation_error".to_string().into()));
-                self.thrown_ball = Some(ball);
-                false
+                // whose catcher unifies consumes it, as a copy. An unbound
+                // ball is an instantiation error.
+                match self.get_reg_raw("A1").map(|v| self.deref_heap(&self.deref_var(&v))) {
+                    None | Some(Value::Unbound(_)) | Some(Value::Uninit) => {
+                        self.raise_iso_error(Value::atom("instantiation_error"))
+                    }
+                    Some(ball) => {
+                        self.thrown_ball = Some(ball);
+                        false
+                    }
+                }
             }
             "catch/3" => {
                 // catch/3 as a builtin, like call/N above.

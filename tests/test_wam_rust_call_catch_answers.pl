@@ -28,6 +28,8 @@
 % Programs.
 % ---------------------------------------------------------------------
 
+:- discontiguous cq_clause/1, cq_part/1.
+
 cq_clause(cq_p(1)).
 cq_clause(cq_p(2)).
 cq_clause(cq_p(3)).
@@ -206,6 +208,102 @@ cq_clause((cq_t_loop_conj :- cq_loop_conj(3000))).
 cq_clause((cq_t_loop_catch :- cq_loop_catch(3000))).
 cq_clause((cq_t_loop_ball :- catch(cq_loop_ball(1000), E, true), E == 1000)).
 
+% The ball is a copy: none of its variables is one of the program's. See
+% docs/reports/wam_rust_throw_copy.md.
+cq_clause((cq_t_copy_other :- catch(throw(w(B)), w(A), true), A \== B)).
+cq_clause((cq_t_copy_bind_catcher :- catch(throw(w(B)), w(A), true), A = 1, var(B))).
+cq_clause((cq_t_copy_bind_program :- catch(throw(w(B)), w(A), true), B = 1, var(A))).
+cq_clause((cq_t_copy_recovery :- catch(throw(w(B)), w(A), A = 1), var(B))).
+cq_clause((cq_t_copy_variable :- catch(throw(f(_, B)), E, true), E = f(1, 2), var(B))).
+cq_clause((cq_t_copy_shared :- catch(throw(w(B, C, B)), w(X, Y, Z), true), X == Z, X \== Y, B \== C)).
+cq_clause((cq_t_copy_bound :- catch(( B = f(C), throw(w(B, C)) ), w(X, Y), true), var(B), X == f(Y), Y \== C)).
+cq_clause((cq_t_copy_outer_bound :- B = 7, catch(throw(w(B)), w(A), true), A == 7)).
+cq_clause((cq_t_copy_list :- catch(throw([A, B|T]), [X, Y|Z], true), X = 1, Y = 2, Z = [3], var(A), var(B), var(T))).
+cq_clause((cq_t_copy_catcher_outer :- catch(throw(w(B, B)), w(C, D), true), D = 1, C == 1, var(B))).
+% The catcher has the thrown variable itself: it stays another variable, but it
+% is bound to what the ball has.
+cq_clause((cq_t_copy_same_catcher :- catch(throw(w(B, 5)), w(A, B), true), B == 5, var(A))).
+cq_clause((cq_t_copy_twice :- catch(catch(throw(w(B)), w(A), throw(v(A, B))), v(X, Y), true), X \== Y, X = 1, Y = 2, var(A), var(B))).
+cq_clause((cq_t_copy_passed_on :- catch(catch(throw(w(B)), v(_), true), w(A), true), A = 1, var(B))).
+cq_clause((cq_t_copy_call :- G = throw(w(B)), catch(call(G), w(A), true), A = 1, var(B))).
+cq_clause((cq_t_copy_call_catch :- G = catch(throw(w(B)), w(A), true), call(G), A = 1, var(B))).
+cq_clause((cq_t_copy_findall :- findall(A-B, ( cq_p(_), catch(throw(w(B)), w(A), A = 1) ), L), L = [1-X|_], var(X))).
+cq_clause((cq_t_copy_in_findall :- catch(findall(X, ( cq_p(X), throw(w(B, X)) ), _), w(A, N), true), N == 1, A = 1, var(B))).
+cq_clause((cq_t_copy_answers :- findall(A, ( cq_p(X), catch(throw(w(B, X)), w(A, _), true), A = X, var(B) ), L), L == [1, 2, 3])).
+cq_clause((cq_t_copy_unknown :- catch(call(cq_nosuch, _), E, true), E = error(_, context(A, B)), A \== B)).
+% An unbound ball is an instantiation error, whatever the catcher.
+cq_clause((cq_t_unbound_ball :- catch(throw(_), E, true), nonvar(E), E = error(F, _), F == instantiation_error)).
+cq_clause((cq_t_unbound_ball_call :- G = throw(_), catch(catch(call(G), oops, true), error(F, _), true), F == instantiation_error)).
+cq_clause((cq_t_out_unbound :- catch(throw(_), oops, true))).
+% A variable made after the catch is not the one in the ball, though both may be
+% the first new variable since the catch was entered.
+cq_clause((cq_t_copy_new_later :- catch(( length(L, 2), throw(w(L)) ), w([A, B]), true), length(K, 2), A = 1, B = 2, K = [C, D], var(C), var(D), C \== D)).
+cq_clause((cq_t_copy_new_later_call :- catch(( cq_copy(L), throw(w(L)) ), w(A), true), cq_copy(K), A = f(1, 2), K = f(C, D), var(C), var(D))).
+cq_clause((cq_copy(C) :- copy_term(f(_, _), C))).
+cq_clause((cq_t_copy_new_recovery :- catch(( length(L, 1), throw(w(L)) ), w([A]), ( length(K, 1), A = 1 )), K = [C], var(C))).
+
+% Every ball with every catcher, thrown and caught in several ways. An answer is
+% the program's variables, those of the catcher and two new ones, with each
+% different variable numbered; the answers are SWI-Prolog's.
+cq_part(cq_ball(1, A, _, _, g(A))).
+cq_part(cq_ball(2, A, _, _, f(A, A))).
+cq_part(cq_ball(3, A, B, _, f(A, B))).
+cq_part(cq_ball(4, A, _, N, f(N, A))).
+cq_part(cq_ball(5, _, _, N, f(N, N))).
+cq_part(cq_ball(6, A, B, _, f([A|B], g(A)))).
+cq_part(cq_ball(7, A, B, N, f(g(B), [A, N, B]))).
+cq_part(cq_ball(8, A, _, N, f([1, N|A], [N]))).
+cq_part(cq_catcher(1, _, _, C, _, C)).
+cq_part(cq_catcher(2, _, _, C, D, f(C, D))).
+cq_part(cq_catcher(3, _, _, C, _, f(C, C))).
+cq_part(cq_catcher(4, A, _, C, _, f(A, C))).
+cq_part(cq_catcher(5, A, B, _, _, f(B, A))).
+cq_part(cq_catcher(6, _, _, C, D, f([C|D], _))).
+cq_part(cq_catcher(7, _, B, C, _, f(g(C), B))).
+cq_part(cq_catcher(8, _, B, C, D, f([_, B|C], D))).
+cq_part((cq_go(plain, I, A, B) :- cq_ball(I, A, B, _, X), throw(X))).
+cq_part((cq_go(bound, I, A, B) :- B = h(_), cq_ball(I, A, B, _, X), throw(X))).
+cq_part((cq_go(passed, I, A, B) :- catch(cq_go(plain, I, A, B), nope, true))).
+cq_part((cq_go(again, I, A, B) :- catch(cq_go(plain, I, A, B), E, throw(E)))).
+cq_part((cq_go(call, I, A, B) :- cq_ball(I, A, B, _, X), G = throw(X), call(G))).
+cq_part((cq_go(made, I, _, B) :- length(L, 1), L = [A], cq_ball(I, A, B, _, X), throw(X))).
+cq_part((cq_caught(How, I, J, R) :-
+    cq_catcher(J, A, B, C, D, K),
+    catch(catch(cq_go(How, I, A, B), K, true), _, C = out),
+    length(New, 2),
+    R = r(A, B, C, D, New),
+    term_variables(R, Vs),
+    cq_number(Vs, 1))).
+cq_part(cq_number([], _)).
+cq_part((cq_number([v(N)|Vs], N) :- N1 is N + 1, cq_number(Vs, N1))).
+cq_clause(C) :- cq_part(C).
+% One fact for each answer: a clause with all of them has too many registers for
+% the cell machine.
+cq_clause(cq_want(How, J, I, R)) :-
+    cq_grid_query(How, J),
+    cq_part(cq_ball(I, _, _, _, _)),
+    cq_swi_caught(How, I, J, R).
+cq_clause((cq_same(How, J, I, W) :- cq_caught(How, I, J, R), R == W)).
+cq_clause((cq_differs(How, J) :- cq_want(How, J, I, W), \+ cq_same(How, J, I, W))).
+cq_clause((Head :- \+ cq_differs(How, J), findall(I, cq_want(How, J, I, _), L), L == [1, 2, 3, 4, 5, 6, 7, 8])) :-
+    cq_grid_query(How, J),
+    atomic_list_concat([cq_t_copy_grid, How, J], '_', Head).
+% `bound` has the program's second variable bound in the goal. SWI-Prolog unifies
+% the catcher before it undoes that, this target after it, as the ISO standard
+% has it: not with a catcher that holds this variable.
+cq_grid_query(How, J) :-
+    member(How, [plain, bound, passed, again, call, made]),
+    cq_part(cq_catcher(J, _, B, _, _, K)),
+    \+ ( How == bound, term_variables(K, Vs), member(V, Vs), V == B ).
+
+%% cq_swi_caught(+How, +Ball, +Catcher, -Answer): the same clauses in SWI-Prolog.
+cq_swi_caught(How, I, J, R) :-
+    (   current_predicate(cq_grid_module:cq_caught/4)
+    ->  true
+    ;   forall(cq_part(C), assertz(cq_grid_module:C))
+    ),
+    once(cq_grid_module:cq_caught(How, I, J, R)).
+
 % Filled by the queries, so not compiled.
 cq_dynamic(cq_d/1).
 
@@ -258,7 +356,7 @@ fn main() {
         // Success, a failure and a ball in flight (by its name) are three
         // different ends.
         let ball = vm.thrown_ball.as_ref().map(|b| match b {
-            uw_cq::value::Value::Str(f, _) => f.to_string(),
+            uw_cq::value::Value::Str(f, _) => f.split('/').next().unwrap_or(\"\").to_string(),
             b => b.to_string(),
         });
         assert!(vm.step_count < vm.step_limit, \"step limit\");
