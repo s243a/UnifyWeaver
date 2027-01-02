@@ -338,3 +338,34 @@ test(no_gpu_method) :-
     assertion(E = ptx_no_gpu_method(tree_distance/3, ["named(builder)"-_])).
 
 :- end_tests(ptx_tree_distance_plan).
+
+% ---------------------------------------------------------------------------
+% Host rows: a batch answers as row by row does, and loads the facts once.
+
+:- begin_tests(ptx_row_oracle_rows).
+:- use_module('../src/unifyweaver/targets/ptx_row_oracle').
+
+modules_made(N) :-
+    gensym(ptx_row_oracle_m, A),
+    atom_concat(ptx_row_oracle_m, D, A),
+    atom_number(D, N).
+
+test(as_row_by_row_with_one_load) :-
+    near_program(P0),
+    findall((H :- G, G), ( between(1, 14, I), J is I - 1, atom_concat(twice_, I, N), H =.. [N, X],
+                           atom_concat(twice_, J, N1), G =.. [N1, X] ), Long),
+    append([P0, [(twice_0(X0) :- X0 > 0)|Long],
+            [(up(A, B, D) :- parent(A, _), ( A < 7 -> true ; twice_14(A) ), tree_distance(A, B, D))]], P),
+    decl_tree(F),
+    % in turn: answered, no answer, a bad ID, 2^14 calls, the first again
+    Rows = [[4, 5], [1, 4], [9, 5], [7, 4], [4, 5]],
+    Options = [ids(7), mode([+, +, -]), inference_limit(100000)],
+    maplist(ptx_row_oracle(up/3, P, F, Options), Rows, Each),
+    modules_made(N0),
+    ptx_row_oracle_rows(up/3, P, F, Options, Rows, All),
+    modules_made(N1),
+    assertion(All == [ok([2]), fail, bad(1), incomplete, ok([2])]),
+    assertion(All == Each),
+    assertion(N1 =:= N0 + 2).          % one for the facts, one for this count
+
+:- end_tests(ptx_row_oracle_rows).

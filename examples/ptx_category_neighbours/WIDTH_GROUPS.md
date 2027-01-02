@@ -83,13 +83,13 @@ Ops are not time, so this is **expected**, written before any run. At 262,144 ro
 | Simple English `closest/3`, `near/4` | 1.7 / 3.8 and 2.9 / 5.1 | within 1.3 times, either way |
 | English, all but `near3/8` | 0.3 to 2.7 / 2.4 to 5.3 | the same or slower: little to gain, and the rows must be sorted |
 | English `near3/8` | 24.5 / 28.7 | within 1.3 times, either way |
-| Simple English `near3/8` | refused | most of a second: SWI-Prolog starts and loads the facts for the last 150 rows (1 s in a dry run on a busy cloud machine) |
+| Simple English `near3/8` | refused | about a second: SWI-Prolog starts and loads the facts for the last 150 rows (0.8 to 1.0 s on the cloud machine; see the stopped run below) |
 
 At 16,384 rows I expect no gain anywhere, since every kernel takes under 2 ms and each launch has a fixed cost. Worth keeping as an option
 if `related/3` or `closest_agg/3` on Simple English is 1.3 times faster or more, end to end at 262,144 rows. If neither is, the gain is
 smaller tables only.
 
-The run is `width_groups.py gpu --commit SHA --out FILE`, once. Every build is timed from host to host by the same checked call, which answers every row. That reads
+The run is `width_groups.py gpu --commit SHA --out FILE`, once to the end (the first try stopped, see below). Every build is timed from host to host by the same checked call, which answers every row. That reads
 the statuses back, which the times in the table above don't, so the run's own `one` is what `groups` is compared with.
 
 - It needs HEAD to be that commit with no changes, before and after, and a file that isn't there yet.
@@ -97,9 +97,21 @@ the statuses back, which the times in the table above don't, so the run's own `o
   answers) is written down first.
 - Each job checks every row in every build, and times nothing after a wrong one. It gives all trials, and lowering, PTX, table upload and JIT each apart.
 - The first thing wrong or missing ends the run. `report` checks the whole receipt again, and says whether it's worth keeping for the default run only.
-  No second try, and no other workload after the times are seen.
+  No second try once a run has ended by itself, and no other workload after the times are seen.
 - The time "on the card" is the wall time of the whole checked call with its inputs there, not the kernels' alone. The steps (sorting, each kernel,
   scattering, SWI-Prolog) are waited for one by one, to see where time goes, and don't add up to the call's time.
 - `near3/8` on Simple English has nothing to be compared with: that it runs is the gain.
 
 `--dry-run` goes through it on the simulator. It needs a GPU, and John's yes for his.
+
+### The run that stopped
+
+The run at `f97f573e6` on John's PC (2 January 2027) **stopped at the 900 s limit of its fifth job of ten**, Simple English `near3/8`. So it has no
+result, by its own rule.
+
+- **Why:** the host tier loaded all facts again for every row, about 0.14 s each. So the 150 host rows took about 22 s a call, and the job makes
+  about 82 such calls. The expectation here ("most of a second") was wrong: it came from the dry run, not from a full batch.
+- **The fix:** one batch now loads the facts once (`ptx_row_oracle_rows/6`): 0.8 to 1.0 s for the 150 rows, with the same answers. No other job has
+  host rows, and no kernel, table, batch, limit, expectation or decision rule was changed.
+- **The times of the four jobs that finished were not read** before the next run. They don't count, and nothing is added to them: the next run does all ten jobs
+  again. Both raw files go into `results/` after it.

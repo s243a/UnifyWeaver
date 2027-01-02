@@ -91,7 +91,8 @@ run(oracle, PI, Program, Facts, Options0, In, _{results:Rs}) :- !,
         ptx_row_id_domain(Program, Tables, [], N), Options1 = [ids(N)|Options0]
     ),
     Options = [mode(Mode)|Options1],
-    maplist(oracle_row(PI, Program, Facts, Options), In.rows, Rs).
+    ptx_row_oracle_rows(PI, Program, Facts, Options, In.rows, Results),
+    maplist(result_json, Results, Rs).
 run(plan, PI, Program, Facts, Options0, _, Out) :- !,
     exclude(oracle_only_option, Options0, Options),
     catch(( ptx_predicate_plan(PI, Program, Facts, Options, Out) ),
@@ -99,10 +100,6 @@ run(plan, PI, Program, Facts, Options0, _, Out) :- !,
           ( refusal_text(E, T), Out = _{refused:T} )).
 run(Cmd, _, _, _, _, _, _) :-
     domain_error(ptx_rows_command, Cmd).
-
-oracle_row(PI, Program, Facts, Options, Row, Out) :-
-    ptx_row_oracle(PI, Program, Facts, Options, Row, R),
-    result_json(R, Out).
 
 result_json(ok(Outs), _{status:ok, outputs:Js, bad:0}) :- maplist(output_json, Outs, Js).
 result_json(fail, _{status:fail, outputs:[], bad:0}).
