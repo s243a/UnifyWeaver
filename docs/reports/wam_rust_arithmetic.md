@@ -60,8 +60,8 @@ The evaluation of a list `[X]` and of a one-letter string is not there either.
 
 - `tests/test_wam_rust_number_types.pl` has every function on a grid of numbers, with the
   results of SWI-Prolog in the same process: 63 operators, functions and comparisons, on 9 to
-  30 numbers or on their pairs (about 8,300 results), among them the limits of 64 bits, `-0.0` and floats next to
-  a half. The last digit of `exp`, `sin` and their like may differ (1.0e-14 of the value).
+  30 numbers or on their pairs (about 8,300 results), among them the limits of 64 bits,
+  `-0.0` and floats next to a half. The last digit of `exp`, `sin` and their like may differ (1.0e-14 of the value).
 - Single queries follow a result into comparisons, `call/1`, aggregates and the left side of
   `is/2`, and 36 expressions must give no number.
 - 152 single expressions with infinities, NaNs, signed zeros and `max`/`min` of neighbours
